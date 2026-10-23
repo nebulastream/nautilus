@@ -182,7 +182,8 @@ std::unique_ptr<Executable> MLIRCompilationBackend::compile(const std::shared_pt
 	// `mlir.passPipeline` picks the optimization passes in MLIR's textual
 	// pipeline syntax; unset keeps the default (the inliner).
 	const auto mlirPassPipeline = options.getOptionOrDefault<std::string>("mlir.passPipeline", "");
-	if (mlir::MLIRPassManager::lowerAndOptimizeMLIRModule(mlirModule, {}, debugInfo, mlirPassPipeline)) {
+	if (mlir::MLIRPassManager::lowerAndOptimizeMLIRModule(mlirModule, {}, debugInfo, mlirPassPipeline,
+	                                                      options.getOptionOrDefault("mlir.verifyEachPass", false))) {
 		throw RuntimeException("Could not lower and optimize MLIR module.");
 	}
 	if (statistics != nullptr) {
