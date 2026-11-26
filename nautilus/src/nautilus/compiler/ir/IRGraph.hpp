@@ -1,6 +1,7 @@
 
 #pragma once
 
+#include "nautilus/Executable.hpp"
 #include "nautilus/JITCompiler.hpp"
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/compiler/ir/FunctionTable.hpp"
@@ -181,6 +182,14 @@ public:
 		return *arena_;
 	}
 
+	void setCoroutineMetadata(std::string name, CoroutineMetadata metadata) {
+		coroutineMetadata[std::move(name)] = std::move(metadata);
+	}
+
+	[[nodiscard]] const std::unordered_map<std::string, CoroutineMetadata>& getCoroutineMetadata() const {
+		return coroutineMetadata;
+	}
+
 private:
 	common::ArenaPool::Handle arena_;
 	std::vector<FunctionOperation*> functionOperations;
@@ -193,6 +202,7 @@ private:
 	/// Next region id to hand out; see nextRegionId().
 	uint32_t regionIdCounter = 0;
 	std::shared_ptr<const IRLocationMap> locationMap;
+	std::unordered_map<std::string, CoroutineMetadata> coroutineMetadata;
 };
 
 } // namespace nautilus::compiler::ir

@@ -20,4 +20,5 @@ add_source_files(nautilus
         NoThrowInferencePass.cpp
         FunctionAttributeInferencePass.cpp
         IRLocationPass.cpp
+        CoroSplitPass.cpp
 )

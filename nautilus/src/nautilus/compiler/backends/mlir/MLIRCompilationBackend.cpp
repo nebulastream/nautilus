@@ -157,7 +157,8 @@ std::unique_ptr<Executable> MLIRCompilationBackend::compile(const std::shared_pt
 
 	// 3. Lower MLIR module to LLVM IR and create LLVM IR optimization pipeline.
 	const auto optPipelineStart = std::chrono::steady_clock::now();
-	auto optPipeline = LLVMIROptimizer::getLLVMOptimizerPipeline(options, dumpHandler);
+	std::unordered_map<std::string, size_t> coroFrameSizes;
+	auto optPipeline = LLVMIROptimizer::getLLVMOptimizerPipeline(options, dumpHandler, &coroFrameSizes);
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("llvm.optimizerBuild.ms", optPipelineStart);
 	}
@@ -194,7 +195,19 @@ std::unique_ptr<Executable> MLIRCompilationBackend::compile(const std::shared_pt
 		statistics->recordTimingMs("backend.totalMs", backendStart);
 	}
 	// 5. Get execution function from engine. Create and return execution context.
-	return std::make_unique<MLIRExecutable>(std::move(engine));
+	auto executable = std::make_unique<MLIRExecutable>(std::move(engine));
+	if (!ir->getCoroutineMetadata().empty()) {
+		auto metaMap = ir->getCoroutineMetadata();
+		for (auto& [fnName, meta] : metaMap) {
+			if (meta.lowering == CoroutineMetadata::Lowering::LLVMSwitchABI) {
+				if (auto it = coroFrameSizes.find(meta.emissionName); it != coroFrameSizes.end()) {
+					meta.frameSize = it->second;
+				}
+			}
+		}
+		executable->setCoroutineMetadata(std::move(metaMap));
+	}
+	return executable;
 }
 
 } // namespace nautilus::compiler::mlir

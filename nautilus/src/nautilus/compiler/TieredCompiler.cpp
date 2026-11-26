@@ -4,6 +4,7 @@
 #include "nautilus/Module.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/compiler/ir/IRGraph.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/logging.hpp"
 
 #ifdef ENABLE_COMPILER
@@ -150,8 +151,16 @@ std::unique_ptr<Executable> TieredJITCompiler::compileTier(std::list<CompilableF
 
 std::unique_ptr<Executable> TieredJITCompiler::compile(std::list<CompilableFunction>& functions,
                                                        const engine::ModuleOptions& moduleOptions) const {
+	const bool llvmCoro = moduleOptions.getOptionOrDefault<std::string>("coro.lowering", "ir") == "llvm" &&
+	                      std::any_of(functions.begin(), functions.end(), [](const CompilableFunction& f) {
+		                      return f.getAttributes().contains("coroutine");
+	                      });
+	if (llvmCoro && config_.tier1.backend != "mlir") {
+		throw RuntimeException("Option 'coro.lowering = \"llvm\"' requires the 'mlir' backend, got '" +
+		                       config_.tier1.backend + "'");
+	}
 	std::shared_ptr<ir::IRGraph> ir;
-	if (!config_.backgroundPromotion || config_.tier0.backend == engine::INTERPRETER_BACKEND) {
+	if (llvmCoro || !config_.backgroundPromotion || config_.tier0.backend == engine::INTERPRETER_BACKEND) {
 		// Single-tier: compile directly with the high-performance backend.
 		// The interpreter tier-0 also lands here: without a module state
 		// there is nothing to run interpreted, so compile tier-1 up front.
@@ -167,8 +176,16 @@ std::unique_ptr<Executable> TieredJITCompiler::compile(std::list<CompilableFunct
 void TieredJITCompiler::compileModule(std::list<CompilableFunction>& functions,
                                       const engine::ModuleOptions& moduleOptions,
                                       std::shared_ptr<engine::details::ModuleState> state) const {
+	const bool llvmCoro = moduleOptions.getOptionOrDefault<std::string>("coro.lowering", "ir") == "llvm" &&
+	                      std::any_of(functions.begin(), functions.end(), [](const CompilableFunction& f) {
+		                      return f.getAttributes().contains("coroutine");
+	                      });
+	if (llvmCoro && config_.tier1.backend != "mlir") {
+		throw RuntimeException("Option 'coro.lowering = \"llvm\"' requires the 'mlir' backend, got '" +
+		                       config_.tier1.backend + "'");
+	}
 	std::shared_ptr<ir::IRGraph> ir;
-	if (!config_.backgroundPromotion) {
+	if (llvmCoro || !config_.backgroundPromotion) {
 		// Single-tier: compile directly with the high-performance backend, no promotion.
 		state->executable = compileTier(functions, moduleOptions, config_.tier1.backend, "tier1",
 		                                pipeline_.irOptimizationLevel({config_.tier1.backend}), ir);
@@ -228,6 +245,9 @@ void TieredJITCompiler::promoteAsync(std::weak_ptr<engine::details::ModuleState>
 				const auto promotionStart = std::chrono::steady_clock::now();
 				auto tier1Executable = backend->compile(ir, dumpHandler, options, statistics.get());
 				statistics->recordTimingMs("compilation.totalMs", promotionStart);
+				if (tier1Executable->getCoroutineMetadataMap().empty() && !ir->getCoroutineMetadata().empty()) {
+					tier1Executable->setCoroutineMetadata(ir->getCoroutineMetadata());
+				}
 				tier1Executable->setGeneratedFiles(dumpHandler.getGeneratedFiles());
 
 				if (options.getOptionOrDefault("engine.logStatistics", false)) {

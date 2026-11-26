@@ -4,11 +4,15 @@
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
 #include "nautilus/compiler/backends/mlir/debug/DebugInfoOptions.hpp"
+#include <algorithm>
 #include <llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h>
 #include <llvm/IR/Attributes.h>
+#include <llvm/IR/Constants.h>
 #include <llvm/IR/DebugInfoMetadata.h>
+#include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IRReader/IRReader.h>
+#include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileCollector.h>
 #include <mlir/ExecutionEngine/OptUtils.h>
 
@@ -31,10 +35,11 @@ int getOptimizationLevel(const engine::Options& options) {
 LLVMIROptimizer::LLVMIROptimizer() = default;
 LLVMIROptimizer::~LLVMIROptimizer() = default;
 
-std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipeline(const engine::Options& options,
-                                                                                    const DumpHandler& handler) {
+std::function<llvm::Error(llvm::Module*)>
+LLVMIROptimizer::getLLVMOptimizerPipeline(const engine::Options& options, const DumpHandler& handler,
+                                          std::unordered_map<std::string, size_t>* coroFrameSizes) {
 	// Return LLVM optimizer pipeline.
-	return [options, &handler](llvm::Module* llvmIRModule) {
+	return [options, &handler, coroFrameSizes](llvm::Module* llvmIRModule) {
 		// Currently, we do not increase the sizeLevel requirement of the
 		// optimizingTransformer beyond 0.
 		constexpr int SIZE_LEVEL = 0;
@@ -107,6 +112,20 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			}
 		}
 
+		// Promote string passthrough "presplitcoroutine" to LLVM's enum attribute
+		// before plugin pre-opt hooks and LLVM's optimization/coroutine pipeline.
+		std::vector<std::string> coroFuncNames;
+		for (auto& func : *llvmIRModule) {
+			if (func.isDeclaration()) {
+				continue;
+			}
+			if (func.hasFnAttribute("presplitcoroutine") || func.hasFnAttribute(llvm::Attribute::PresplitCoroutine)) {
+				func.removeFnAttr("presplitcoroutine");
+				func.addFnAttr(llvm::Attribute::PresplitCoroutine);
+				coroFuncNames.push_back(func.getName().str());
+			}
+		}
+
 		// Apply optional pre-optimization module transforms installed by plugins
 		// (e.g. the inlining plugin's JIT-time LLVM inliner).
 		if (options.getOptionOrDefault("mlir.inline_invoke_calls", false)) {
@@ -125,9 +144,59 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			return llvmIRString;
 		});
 
-		auto optPipeline =
-		    ::mlir::makeOptimizingTransformer(getOptimizationLevel(options), SIZE_LEVEL, targetMachinePtr);
-		auto optimizedModule = optPipeline(llvmIRModule);
+		const int optLevel = getOptimizationLevel(options);
+		llvm::Error optimizedModule = llvm::Error::success();
+		if (optLevel == 0 && !coroFuncNames.empty()) {
+			// mlir::makeOptimizingTransformer skips the pass pipeline at -O0
+			// (buildPerModuleDefaultPipeline asserts Level != O0), whereas
+			// buildO0DefaultPipeline runs CoroEarly/CoroSplit/CoroCleanup.
+			llvm::LoopAnalysisManager lam;
+			llvm::FunctionAnalysisManager fam;
+			llvm::CGSCCAnalysisManager cgam;
+			llvm::ModuleAnalysisManager mam;
+			llvm::PassBuilder pb(targetMachinePtr);
+			pb.registerModuleAnalyses(mam);
+			pb.registerCGSCCAnalyses(cgam);
+			pb.registerFunctionAnalyses(fam);
+			pb.registerLoopAnalyses(lam);
+			pb.crossRegisterProxies(lam, fam, cgam, mam);
+			llvm::ModulePassManager mpm = pb.buildO0DefaultPipeline(llvm::OptimizationLevel::O0);
+			mpm.run(*llvmIRModule, mam);
+		} else {
+			auto optPipeline = ::mlir::makeOptimizingTransformer(optLevel, SIZE_LEVEL, targetMachinePtr);
+			optimizedModule = optPipeline(llvmIRModule);
+		}
+
+		if (!optimizedModule && coroFrameSizes != nullptr) {
+			for (const auto& fnName : coroFuncNames) {
+				size_t frameSize = 0;
+				if (const auto* resumeFn = llvmIRModule->getFunction(fnName + ".resume")) {
+					if (!resumeFn->arg_empty()) {
+						frameSize = std::max<size_t>(frameSize, resumeFn->getArg(0)->getDereferenceableBytes());
+						frameSize = std::max<size_t>(frameSize, resumeFn->getArg(0)->getDereferenceableOrNullBytes());
+					}
+				}
+				if (const auto* rampFn = llvmIRModule->getFunction(fnName)) {
+					for (const auto& bb : *rampFn) {
+						for (const auto& inst : bb) {
+							const auto* call = llvm::dyn_cast<llvm::CallBase>(&inst);
+							if (call == nullptr) {
+								continue;
+							}
+							const auto* callee = call->getCalledFunction();
+							if (callee != nullptr && callee->getName() == "__nautilus_coro_alloc" &&
+							    call->arg_size() >= 1) {
+								if (const auto* ci = llvm::dyn_cast<llvm::ConstantInt>(call->getArgOperand(0))) {
+									frameSize = std::max<size_t>(frameSize, static_cast<size_t>(ci->getZExtValue()));
+								}
+							}
+						}
+					}
+				}
+				frameSize = (std::max<size_t>(frameSize, 64) + 7U) & ~size_t {7U};
+				(*coroFrameSizes)[fnName] = frameSize;
+			}
+		}
 
 		handler.dump("after_llvm_generation", "ll", [&]() {
 			std::string llvmIRString;

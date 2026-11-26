@@ -1,5 +1,6 @@
 
 #include "nautilus/compiler/backends/mlir/MLIRLoweringProvider.hpp"
+#include "nautilus/compiler/CoroRuntime.hpp"
 #include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
 #include "nautilus/compiler/backends/mlir/debug/RegionScopeInfo.hpp"
 #include "nautilus/compiler/backends/mlir/intrinsics/MLIRBackendIntrinsic.hpp"
@@ -221,7 +222,8 @@ mlir::Location MLIRLoweringProvider::makeDollarLoc(const ir::Operation* definiti
 	}
 	const uint32_t id = definition->getIdentifier().getId();
 	auto fileAttr = builder->getStringAttr(debugInfo_.sourceFile);
-	auto fileLine = mlir::FileLineColLoc::get(fileAttr, locationMap_->lineOf(definition), 1);
+	const uint32_t defLine = locationMap_->lineOf(definition);
+	auto fileLine = mlir::FileLineColLoc::get(fileAttr, defLine, defLine != 0 ? 1 : 0);
 	auto baseLoc = mlir::NameLoc::get(builder->getStringAttr("$" + std::to_string(id)), fileLine);
 	const uint32_t chainIndex = chainIndexOverride ? *chainIndexOverride : locationMap_->chainIndexOf(currentOp_);
 	return wrapWithRegionScope(baseLoc, chainIndex);
@@ -678,6 +680,7 @@ void MLIRLoweringProvider::visitAnd(ir::AndOperation* andOperation, ValueFrame& 
 ::mlir::func::FuncOp MLIRLoweringProvider::generateFunctionDefinitions(const ir::FunctionOperation& functionOp) {
 	// Currently, no function definitions other than the main execute function are created.
 	// This is a placeholder for future functionality.
+	const bool isLLVMCoro = functionOp.getAttribute("coroutine") == "llvm";
 
 	// Generate execute function. Set input/output types and get its entry block.
 	// The stamps are collected alongside the types, from the same source, so the
@@ -685,14 +688,20 @@ void MLIRLoweringProvider::visitAnd(ir::AndOperation* andOperation, ValueFrame& 
 	// with the signature they annotate.
 	llvm::SmallVector<mlir::Type> inputTypes(0);
 	llvm::SmallVector<Type> inputStamps(0);
+	if (isLLVMCoro) {
+		inputTypes.emplace_back(mlir::LLVM::LLVMPointerType::get(context));
+		inputStamps.emplace_back(Type::ptr);
+	}
 	for (auto& inputArg : functionOp.getFunctionBasicBlock().getArguments()) {
 		inputTypes.emplace_back(getMLIRType(inputArg->getStamp()));
 		inputStamps.emplace_back(inputArg->getStamp());
 	}
 
-	// Handle void vs non-void return types
+	// Handle void vs non-void return types (LLVM switched-resume coroutines return `%hdl` as `!llvm.ptr`).
 	llvm::SmallVector<mlir::Type> outputTypes;
-	if (functionOp.getOutputArg() != Type::v) {
+	if (isLLVMCoro) {
+		outputTypes.push_back(mlir::LLVM::LLVMPointerType::get(context));
+	} else if (functionOp.getOutputArg() != Type::v) {
 		outputTypes.push_back(getMLIRType(functionOp.getOutputArg()));
 	}
 
@@ -745,8 +754,11 @@ void MLIRLoweringProvider::visitAnd(ir::AndOperation* andOperation, ValueFrame& 
 		}
 	}
 
-	// Only set result attributes if the function returns a value
-	if (functionOp.getOutputArg() != Type::v) {
+	if (isLLVMCoro) {
+		mlirFunction->setDiscardableAttr(
+		    "passthrough", mlir::ArrayAttr::get(context, {mlir::StringAttr::get(context, "presplitcoroutine")}));
+	} else if (functionOp.getOutputArg() != Type::v) {
+		// Only set result attributes if the function returns a narrow scalar value
 		if (isUnsignedInteger(functionOp.getStamp()) || functionOp.getStamp() == Type::b) {
 			mlirFunction.setResultAttr(0, "llvm.zeroext", mlir::UnitAttr::get(context));
 		} else if (isSignedInteger(functionOp.getStamp())) {
@@ -770,9 +782,21 @@ void MLIRLoweringProvider::generateFunction(mlir::func::FuncOp& mlirFunction, co
 	inductionVars.clear();
 	debugAllocas_.clear();
 	functionAllocaSlots_.clear();
+	isLLVMCoroutine_ = false;
+	coroId_ = {};
+	coroHdl_ = {};
+	coroPromise_ = {};
+	coroCompleteBlock_ = nullptr;
+	coroCleanupBlock_ = nullptr;
+	coroEndBlock_ = nullptr;
 	currentFunction_ = &functionOp;
 	transport_ = CapturedExceptionTransport(functionOp);
 	currentFunctionHeaderLine_ = locationMap_ != nullptr ? locationMap_->lineOf(&functionOp) : 0;
+
+	if (functionOp.getAttribute("coroutine") == "llvm") {
+		generateLLVMCoroutineFunction(mlirFunction, functionOp, frame);
+		return;
+	}
 
 	// add entry block for the function
 	mlirFunction.addEntryBlock();
@@ -826,6 +850,192 @@ void MLIRLoweringProvider::generateFunction(mlir::func::FuncOp& mlirFunction, co
 	generateMLIR(&functionOp.getFunctionBasicBlock(), frame);
 
 	// Don't add the function again - it's already been added in generateFunctionDefinitions
+}
+
+void MLIRLoweringProvider::generateLLVMCoroutineFunction(mlir::func::FuncOp& mlirFunction,
+                                                         const ir::FunctionOperation& functionOp, ValueFrame& frame) {
+	isLLVMCoroutine_ = true;
+
+	auto ptrTy = LLVM::LLVMPointerType::get(context);
+	auto tokenTy = LLVM::LLVMTokenType::get(context);
+	auto i1Ty = builder->getI1Type();
+	auto i8Ty = builder->getI8Type();
+	auto i32Ty = builder->getI32Type();
+	auto i64Ty = builder->getI64Type();
+
+	// Ensure runtime allocator helpers are declared in the module.
+	if (!theModule.lookupSymbol<mlir::func::FuncOp>("__nautilus_coro_alloc")) {
+		insertExternalFunction("__nautilus_coro_alloc", reinterpret_cast<void*>(&__nautilus_coro_alloc), ptrTy, {i64Ty},
+		                       {Type::ui64}, FunctionAttributes {});
+	}
+	if (!theModule.lookupSymbol<mlir::func::FuncOp>("__nautilus_coro_free")) {
+		insertExternalFunction("__nautilus_coro_free", reinterpret_cast<void*>(&__nautilus_coro_free),
+		                       LLVM::LLVMVoidType::get(context), {ptrTy}, {Type::ptr}, FunctionAttributes {});
+	}
+
+	auto* entryBlock = mlirFunction.addEntryBlock();
+	builder->setInsertionPointToStart(entryBlock);
+	const auto loc = getNameLoc("coroPrologue");
+
+	// Materialize Nautilus stack allocas in entryBlock before `llvm.intr.coro.begin`
+	// so LLVM's CoroSplit promotes any cross-suspend allocas into the coroutine frame.
+	const auto& allocaSpecs = functionOp.getAllocaSpecs();
+	if (!allocaSpecs.empty()) {
+		functionAllocaSlots_.reserve(allocaSpecs.size());
+		for (const auto& spec : allocaSpecs) {
+			Value sizeVal = LLVM::ConstantOp::create(*builder, loc, i64Ty, builder->getI64IntegerAttr(spec.size));
+			auto align = static_cast<uint32_t>(std::max<size_t>(spec.align, 1));
+			auto slot = LLVM::AllocaOp::create(*builder, loc, ptrTy, i8Ty, sizeVal, align);
+			functionAllocaSlots_.emplace_back(slot);
+		}
+	}
+
+	// Allocate the promise at `%hdl + 16` (`CoroFrameHeader` layout):
+	//   +0  (%hdl + 16): onComplete (ptr, 8B)
+	//   +8  (%hdl + 24): userCtx    (ptr, 8B)
+	//   +16 (%hdl + 32): state      (i32, 4B)
+	//   +20 (%hdl + 36): flags      (i32, 4B)
+	//   +24 (%hdl + 40): result     (8B when non-void)
+	const uint64_t promiseBytes = (functionOp.getOutputArg() == Type::v) ? 24 : 32;
+	auto promiseArrayTy = LLVM::LLVMArrayType::get(i8Ty, promiseBytes);
+	Value oneI64 = LLVM::ConstantOp::create(*builder, loc, i64Ty, builder->getI64IntegerAttr(1));
+	coroPromise_ = LLVM::AllocaOp::create(*builder, loc, ptrTy, promiseArrayTy, oneI64, /*alignment=*/8u);
+
+	Value align8I32 = LLVM::ConstantOp::create(*builder, loc, i32Ty, builder->getI32IntegerAttr(8));
+	Value nullPtr = LLVM::ZeroOp::create(*builder, loc, ptrTy);
+	coroId_ = LLVM::CoroIdOp::create(*builder, loc, tokenTy, align8I32, coroPromise_, nullPtr, nullPtr);
+
+	auto* region = &mlirFunction.getBody();
+	auto* allocHeapBlock = new ::mlir::Block();
+	auto* coroBeginBlock = new ::mlir::Block();
+	auto* coroBodyEntry = new ::mlir::Block();
+	coroCleanupBlock_ = new ::mlir::Block();
+	coroEndBlock_ = new ::mlir::Block();
+	region->push_back(allocHeapBlock);
+	region->push_back(coroBeginBlock);
+	region->push_back(coroBodyEntry);
+	region->push_back(coroCleanupBlock_);
+	region->push_back(coroEndBlock_);
+
+	coroBeginBlock->addArgument(ptrTy, loc);
+	coroBeginBlock->addArgument(i32Ty, loc);
+
+	Value preallocBuf = mlirFunction.getArgument(0);
+	Value zeroFlags = LLVM::ConstantOp::create(*builder, loc, i32Ty, builder->getI32IntegerAttr(0));
+	Value preallocIsNull = LLVM::ICmpOp::create(*builder, loc, LLVM::ICmpPredicate::eq, preallocBuf, nullPtr);
+	cf::CondBranchOp::create(*builder, loc, preallocIsNull, allocHeapBlock, ValueRange {}, coroBeginBlock,
+	                         ValueRange {preallocBuf, zeroFlags});
+
+	// Heap allocation path (`preallocBuf == nullptr`).
+	builder->setInsertionPointToStart(allocHeapBlock);
+	Value frameSize = LLVM::CoroSizeOp::create(*builder, loc, i64Ty);
+	auto allocFn = theModule.lookupSymbol<mlir::func::FuncOp>("__nautilus_coro_alloc");
+	auto heapCall = mlir::func::CallOp::create(*builder, loc, allocFn, ValueRange {frameSize});
+	Value ownedFlags = LLVM::ConstantOp::create(
+	    *builder, loc, i32Ty, builder->getI32IntegerAttr(static_cast<int32_t>(CoroFrameHeader::kFlagOwnedAlloc)));
+	cf::BranchOp::create(*builder, loc, coroBeginBlock, ValueRange {heapCall.getResult(0), ownedFlags});
+
+	// `coro.begin` + header zero-init + initial suspend (`suspend_always`).
+	builder->setInsertionPointToStart(coroBeginBlock);
+	Value memPtr = coroBeginBlock->getArgument(0);
+	Value flagsVal = coroBeginBlock->getArgument(1);
+	coroHdl_ = LLVM::CoroBeginOp::create(*builder, loc, ptrTy, coroId_, memPtr);
+
+	auto gepPromise = [&](int64_t byteOffset) -> Value {
+		if (byteOffset == 0) {
+			return coroPromise_;
+		}
+		Value off = LLVM::ConstantOp::create(*builder, loc, i64Ty, builder->getI64IntegerAttr(byteOffset));
+		return LLVM::GEPOp::create(*builder, loc, ptrTy, i8Ty, coroPromise_, ArrayRef<Value> {off});
+	};
+
+	Value nullInit = LLVM::ZeroOp::create(*builder, loc, ptrTy);
+	Value zeroState = LLVM::ConstantOp::create(*builder, loc, i32Ty, builder->getI32IntegerAttr(0));
+	LLVM::StoreOp::create(*builder, loc, nullInit, gepPromise(0));
+	LLVM::StoreOp::create(*builder, loc, nullInit, gepPromise(8));
+	LLVM::StoreOp::create(*builder, loc, zeroState, gepPromise(16));
+	LLVM::StoreOp::create(*builder, loc, flagsVal, gepPromise(20));
+
+	// Bind user arguments (`mlirFunction.getArgument(i + 1)`): LLVM's CoroSplit
+	// automatically spills any parameter used after the initial suspend.
+	const auto& irArgs = functionOp.getFunctionBasicBlock().getArguments();
+	for (size_t i = 0; i < irArgs.size(); ++i) {
+		const unsigned argIdx = static_cast<unsigned>(i + 1);
+		bind(frame, irArgs.at(i), mlirFunction.getArgument(argIdx));
+		if (debugInfo_.enableDebug && locationMap_ != nullptr) {
+			auto argNameLoc = makeDollarLoc(irArgs.at(i), "arg");
+			mlirFunction.getArgument(argIdx).setLoc(argNameLoc);
+			auto fileAttr = builder->getStringAttr(debugInfo_.sourceFile);
+			const uint32_t argLine = locationMap_->lineOf(irArgs.at(i)) != 0 ? locationMap_->lineOf(irArgs.at(i))
+			                                                                 : currentFunctionHeaderLine_;
+			auto storeLoc = mlir::FileLineColLoc::get(fileAttr, argLine, argLine != 0 ? 1 : 0);
+			storeDebugValue(irArgs.at(i), mlirFunction.getArgument(argIdx), storeLoc);
+		}
+	}
+
+	Value initSave = LLVM::CoroSaveOp::create(*builder, loc, tokenTy, coroHdl_);
+	Value falseI1 = LLVM::ConstantOp::create(*builder, loc, i1Ty, builder->getBoolAttr(false));
+	Value initSusp = LLVM::CoroSuspendOp::create(*builder, loc, i8Ty, initSave, falseI1);
+	llvm::SmallVector<llvm::APInt, 2> initCases {llvm::APInt(8, 0), llvm::APInt(8, 1)};
+	llvm::SmallVector<::mlir::Block*, 2> initDests {coroBodyEntry, coroCleanupBlock_};
+	llvm::SmallVector<::mlir::ValueRange, 2> initCaseOps {ValueRange {}, ValueRange {}};
+	LLVM::SwitchOp::create(*builder, loc, initSusp, coroEndBlock_, ValueRange {}, initCases, initDests, initCaseOps);
+
+	// Lower coroutine body starting at `coroBodyEntry`.
+	blockMapping[functionOp.getFunctionBasicBlock().getIdentifier()] = coroBodyEntry;
+	builder->setInsertionPointToStart(coroBodyEntry);
+	generateMLIR(&functionOp.getFunctionBasicBlock(), frame);
+
+	// Shared completion epilogue (if at least one `co_return` is reachable).
+	if (coroCompleteBlock_ != nullptr) {
+		builder->setInsertionPointToStart(coroCompleteBlock_);
+		Value doneState = LLVM::ConstantOp::create(
+		    *builder, loc, i32Ty, builder->getI32IntegerAttr(static_cast<int32_t>(CoroFrameHeader::kDoneState)));
+		LLVM::StoreOp::create(*builder, loc, doneState, gepPromise(16));
+		Value nullResume = LLVM::ZeroOp::create(*builder, loc, ptrTy);
+		LLVM::StoreOp::create(*builder, loc, nullResume, coroHdl_);
+
+		Value cbPtr = LLVM::LoadOp::create(*builder, loc, ptrTy, gepPromise(0));
+		Value cbIsNull = LLVM::ICmpOp::create(*builder, loc, LLVM::ICmpPredicate::eq, cbPtr, nullResume);
+		auto* invokeCbBlock = new ::mlir::Block();
+		region->push_back(invokeCbBlock);
+		cf::CondBranchOp::create(*builder, loc, cbIsNull, coroEndBlock_, ValueRange {}, invokeCbBlock, ValueRange {});
+
+		builder->setInsertionPointToStart(invokeCbBlock);
+		Value ctxPtr = LLVM::LoadOp::create(*builder, loc, ptrTy, gepPromise(8));
+		auto cbFnTy = LLVM::LLVMFunctionType::get(LLVM::LLVMVoidType::get(context), {ptrTy, ptrTy});
+		LLVM::CallOp::create(*builder, loc, cbFnTy, ValueRange {cbPtr, ctxPtr, coroHdl_});
+		cf::BranchOp::create(*builder, loc, coroEndBlock_, ValueRange {});
+	}
+
+	// Shared destroy/cleanup epilogue.
+	builder->setInsertionPointToStart(coroCleanupBlock_);
+	Value curFlags = LLVM::LoadOp::create(*builder, loc, i32Ty, gepPromise(20));
+	Value freePtr = LLVM::CoroFreeOp::create(*builder, loc, ptrTy, coroId_, coroHdl_);
+	Value ownedMask = LLVM::ConstantOp::create(
+	    *builder, loc, i32Ty, builder->getI32IntegerAttr(static_cast<int32_t>(CoroFrameHeader::kFlagOwnedAlloc)));
+	Value masked = LLVM::AndOp::create(*builder, loc, curFlags, ownedMask);
+	Value zeroI32 = LLVM::ConstantOp::create(*builder, loc, i32Ty, builder->getI32IntegerAttr(0));
+	Value isOwned = LLVM::ICmpOp::create(*builder, loc, LLVM::ICmpPredicate::ne, masked, zeroI32);
+	Value nullFree = LLVM::ZeroOp::create(*builder, loc, ptrTy);
+	Value hasFreePtr = LLVM::ICmpOp::create(*builder, loc, LLVM::ICmpPredicate::ne, freePtr, nullFree);
+	Value shouldFree = LLVM::AndOp::create(*builder, loc, isOwned, hasFreePtr);
+	auto* callFreeBlock = new ::mlir::Block();
+	region->push_back(callFreeBlock);
+	cf::CondBranchOp::create(*builder, loc, shouldFree, callFreeBlock, ValueRange {}, coroEndBlock_, ValueRange {});
+
+	builder->setInsertionPointToStart(callFreeBlock);
+	auto freeFn = theModule.lookupSymbol<mlir::func::FuncOp>("__nautilus_coro_free");
+	mlir::func::CallOp::create(*builder, loc, freeFn, ValueRange {freePtr});
+	cf::BranchOp::create(*builder, loc, coroEndBlock_, ValueRange {});
+
+	// Shared `coro.end` + `return %hdl`.
+	builder->setInsertionPointToStart(coroEndBlock_);
+	Value nullEndHdl = LLVM::ZeroOp::create(*builder, loc, ptrTy);
+	Value falseEnd = LLVM::ConstantOp::create(*builder, loc, i1Ty, builder->getBoolAttr(false));
+	Value noneTok = LLVM::NoneTokenOp::create(*builder, loc);
+	LLVM::CoroEndOp::create(*builder, loc, i1Ty, nullEndHdl, falseEnd, noneTok);
+	mlir::func::ReturnOp::create(*builder, loc, ValueRange {coroHdl_});
 }
 
 void MLIRLoweringProvider::visitLoad(ir::LoadOperation* loadOp, ValueFrame& frame) {
@@ -971,6 +1181,24 @@ void MLIRLoweringProvider::visitStore(ir::StoreOperation* storeOp, ValueFrame& f
 }
 
 void MLIRLoweringProvider::visitReturn(ir::ReturnOperation* returnOp, ValueFrame& frame) {
+	if (isLLVMCoroutine_) {
+		const auto loc = getNameLoc("coroReturn");
+		if (returnOp->hasReturnValue()) {
+			Value retVal = resolveOperand(returnOp->getReturnValue(), frame);
+			auto ptrTy = LLVM::LLVMPointerType::get(context);
+			auto i8Ty = builder->getI8Type();
+			auto i64Ty = builder->getI64Type();
+			Value off24 = LLVM::ConstantOp::create(*builder, loc, i64Ty, builder->getI64IntegerAttr(24));
+			Value resPtr = LLVM::GEPOp::create(*builder, loc, ptrTy, i8Ty, coroPromise_, ArrayRef<Value> {off24});
+			LLVM::StoreOp::create(*builder, loc, retVal, resPtr);
+		}
+		if (coroCompleteBlock_ == nullptr) {
+			coroCompleteBlock_ = new ::mlir::Block();
+			builder->getInsertionBlock()->getParent()->push_back(coroCompleteBlock_);
+		}
+		cf::BranchOp::create(*builder, loc, coroCompleteBlock_, ValueRange {});
+		return;
+	}
 	// Insert return into function block.
 	// Use func::ReturnOp for func::FuncOp functions (not LLVM::ReturnOp)
 	if (!returnOp->hasReturnValue()) {
@@ -987,6 +1215,42 @@ void MLIRLoweringProvider::visitCall(ir::CallOperation* callOp, ValueFrame& fram
 	// demangled C++ name colliding with a traced function and silently
 	// retargeting the call.
 	const auto& target = ir->getFunctionTarget(callOp->getCalleeId());
+
+	if (isLLVMCoroutine_) {
+		const auto intrinsicRaw = static_cast<uint32_t>(target.getIntrinsic());
+		if (intrinsicRaw == getCoroFramePtrIntrinsicRawId()) {
+			bind(frame, callOp, coroHdl_);
+			return;
+		}
+		if (intrinsicRaw == getCoroSuspendIfIntrinsicRawId()) {
+			const auto loc = getNameLoc("coroSuspend");
+			Value cond = resolveOperand(callOp->getInputArguments()[0], frame);
+			auto* currentBlock = builder->getInsertionBlock();
+			auto* region = currentBlock->getParent();
+			auto* doSuspendBlock = new ::mlir::Block();
+			auto* afterSuspendBlock = new ::mlir::Block();
+			region->getBlocks().insert(std::next(::mlir::Region::iterator(currentBlock)), doSuspendBlock);
+			region->getBlocks().insert(std::next(::mlir::Region::iterator(doSuspendBlock)), afterSuspendBlock);
+
+			cf::CondBranchOp::create(*builder, loc, cond, doSuspendBlock, ValueRange {}, afterSuspendBlock,
+			                         ValueRange {});
+
+			builder->setInsertionPointToStart(doSuspendBlock);
+			auto tokenTy = LLVM::LLVMTokenType::get(context);
+			auto i1Ty = builder->getI1Type();
+			auto i8Ty = builder->getI8Type();
+			Value saveTok = LLVM::CoroSaveOp::create(*builder, loc, tokenTy, coroHdl_);
+			Value falseI1 = LLVM::ConstantOp::create(*builder, loc, i1Ty, builder->getBoolAttr(false));
+			Value suspVal = LLVM::CoroSuspendOp::create(*builder, loc, i8Ty, saveTok, falseI1);
+			llvm::SmallVector<llvm::APInt, 2> caseVals {llvm::APInt(8, 0), llvm::APInt(8, 1)};
+			llvm::SmallVector<::mlir::Block*, 2> caseDests {afterSuspendBlock, coroCleanupBlock_};
+			llvm::SmallVector<::mlir::ValueRange, 2> caseOps {ValueRange {}, ValueRange {}};
+			LLVM::SwitchOp::create(*builder, loc, suspVal, coroEndBlock_, ValueRange {}, caseVals, caseDests, caseOps);
+
+			builder->setInsertionPointToStart(afterSuspendBlock);
+			return;
+		}
+	}
 
 	// An intrinsic is an external callee this backend may expand in place.
 	// The linkage was decided when the callee was interned, so this is an id

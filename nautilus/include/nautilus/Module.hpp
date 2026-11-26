@@ -69,6 +69,9 @@ struct ModuleState {
 template <typename Signature>
 class ModuleFunction;
 
+template <typename Signature>
+class ModuleCoroutine;
+
 template <typename R, typename... Args>
 class ModuleFunction<R(Args...)> {
 	using ValReturnType = std::conditional_t<std::is_void_v<R>, void, val<R>>;
@@ -269,6 +272,15 @@ public:
 	ModuleFunction<Signature> getFunction(const std::string& name) {
 		return ModuleFunction<Signature>(state_, name);
 	}
+
+	/**
+	 * @brief Retrieve a stable coroutine handle by name (defined in `nautilus/coro.hpp`).
+	 * @tparam Signature Raw coroutine signature, e.g. int64_t(int64_t, int64_t) or void(int32_t)
+	 * @param name The coroutine name as registered in the module
+	 * @return ModuleCoroutine handle supporting init/start/resume/done/result/destroy
+	 */
+	template <typename Signature>
+	ModuleCoroutine<Signature> getCoroutine(const std::string& name);
 
 	/**
 	 * @brief Swap the underlying executable at runtime.

@@ -101,6 +101,14 @@ public:
 
 	[[nodiscard]] bool hasAttribute(const std::string& key) const;
 	[[nodiscard]] std::optional<std::string> getAttribute(const std::string& key) const;
+	void setAttribute(std::string key, std::string value);
+
+	/// Rewrites a coroutine FunctionOperation's CFG, parameter signature, return type, and
+	/// remaining stack allocas in place while preserving `name`, `regionSpecs`, `location`,
+	/// and pointer identity in `IRGraph` and `FunctionTable`.
+	void rewriteCoroutineSignature(std::vector<BasicBlock*> newBlocks, std::vector<Type> newInputArgs,
+	                               std::vector<std::string> newInputArgNames, Type newOutputArg,
+	                               std::vector<AllocaSpec> newAllocaSpecs);
 
 	/// Where this function was registered (docs/engine.md), or an unknown location for a
 	/// function traced without going through a registration entry point that captures one.

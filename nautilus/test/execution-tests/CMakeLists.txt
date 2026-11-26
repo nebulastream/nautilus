@@ -29,6 +29,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         PointerExecutionTest.cpp
         RegionTest.cpp
         SelectExecutionTest.cpp
+        CoroutineExecutionTest.cpp
 )
 
 if (ENABLE_BC_BACKEND)

@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -28,6 +29,24 @@
 namespace nautilus::compiler {
 
 class CompilationStatistics;
+
+/**
+ * @brief Frame layout and ABI metadata produced when compiling a coroutine function.
+ */
+struct CoroutineMetadata {
+	enum class Lowering : uint8_t {
+		/// Middle-end Nautilus IR state machine (`void step(void* framePtr)`), supported on all backends.
+		IRStateMachine,
+		/// Native LLVM `llvm.coro.*` switched-resume ramp (`void* ramp(void* preallocBuf, Args...)`), MLIR backend.
+		LLVMSwitchABI,
+	};
+
+	Lowering lowering = Lowering::IRStateMachine;
+	size_t frameSize = 0;
+	size_t resultOffset = 40;
+	std::vector<size_t> argOffsets;
+	std::string emissionName;
+};
 
 /**
  * @brief Represents an executable object, which enables the invocation of dynamically defined methods.
@@ -387,9 +406,16 @@ public:
 	/// the stats infrastructure).
 	[[nodiscard]] std::shared_ptr<const CompilationStatistics> getCompilationStatistics() const;
 
+	void setCoroutineMetadata(std::unordered_map<std::string, CoroutineMetadata> metadata);
+
+	[[nodiscard]] const CoroutineMetadata* getCoroutineMetadata(const std::string& name) const;
+
+	[[nodiscard]] const std::unordered_map<std::string, CoroutineMetadata>& getCoroutineMetadataMap() const;
+
 private:
 	std::map<std::string, std::string> generatedFiles;
 	std::shared_ptr<const CompilationStatistics> compilationStatistics;
+	std::unordered_map<std::string, CoroutineMetadata> coroutineMetadata;
 };
 
 } // namespace nautilus::compiler

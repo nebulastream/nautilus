@@ -28,12 +28,14 @@ if (ENABLE_MLIR_BACKEND)
             MLIRLLVMToLLVMIRTranslation             # registerLLVMDialectTranslation
             MLIRExecutionEngineUtils                # makeOptimizingTransformer (OptUtils)
             MLIRFuncAllExtensions
-            # LLVM libs for our direct LLJIT build.
+            #LLVM libs for our direct LLJIT build and coroutine lowering.
             LLVMOrcJIT
             LLVMExecutionEngine
             LLVMJITLink                            # JITLink-based object linking
             LLVMOrcDebugging                       # GDB JIT interface; DebugInfoPreservationPlugin + createDWARFContext
             LLVMOrcTargetProcess                   # llvm_orc_registerJITLoaderPerf{Start,End,Impl} (perf jitdump)
+            LLVMPasses                             # PassBuilder::buildO0DefaultPipeline for -O0 presplitcoroutine splitting
+            LLVMCoroutines                         # LLVM switched-resume coroutine passes (CoroEarly/CoroSplit/CoroCleanup)
             ${nautilus_llvm_native_libs}
             # Dialects
             MLIRMathToLLVM

@@ -20,11 +20,14 @@
 #ifdef ENABLE_COMPILER
 
 #include "nautilus/CompilableFunction.hpp"
+#include "nautilus/compiler/CoroRuntime.hpp"
+#include "nautilus/compiler/ir/operations/FunctionOperation.hpp"
 #include "nautilus/compiler/ir/passes/AlgebraicSimplificationPass.hpp"
 #include "nautilus/compiler/ir/passes/BlockArgumentPruningPass.hpp"
 #include "nautilus/compiler/ir/passes/BlockMergingPass.hpp"
 #include "nautilus/compiler/ir/passes/ConstantBranchFoldingPass.hpp"
 #include "nautilus/compiler/ir/passes/ConstantFoldingAndCopyPropagationPass.hpp"
+#include "nautilus/compiler/ir/passes/CoroSplitPass.hpp"
 #include "nautilus/compiler/ir/passes/DeadCodeEliminationPass.hpp"
 #include "nautilus/compiler/ir/passes/EmptyBlockEliminationPass.hpp"
 #include "nautilus/compiler/ir/passes/ExceptionRegionPreparationPass.hpp"
@@ -260,6 +263,19 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::compileToIR(std::list<Compilab
 		ir::createGraphVizFromIr(ir, moduleOptions, dumpHandler);
 	}
 
+	const std::string coroLowering = moduleOptions.getOptionOrDefault<std::string>("coro.lowering", "ir");
+	if (coroLowering != "ir" && coroLowering != "llvm") {
+		throw RuntimeException("Unknown value for option 'coro.lowering': '" + coroLowering +
+		                       "' (expected 'ir' or 'llvm')");
+	}
+	bool hasCoroutineFunctions = false;
+	for (const auto* fn : ir->getFunctionOperations()) {
+		if (fn != nullptr && fn->hasAttribute("coroutine")) {
+			hasCoroutineFunctions = true;
+			break;
+		}
+	}
+
 	if (moduleOptions.getOptionOrDefault("ir.runPasses", true)) {
 		ir::IRPassManager passManager(moduleOptions, &dumpHandler, statistics, &irPrintOptions);
 		// The optimization passes are for the backends that execute the IR as
@@ -273,6 +289,10 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::compileToIR(std::list<Compilab
 			                   : IROptimizationLevel::None;
 		}
 		addOptimizationPasses(passManager, moduleOptions, optimization);
+		if (hasCoroutineFunctions && coroLowering == "ir" &&
+		    !moduleOptions.getOptionOrDefault("coro.disableSplit", false)) {
+			passManager.addPass(std::make_unique<ir::CoroSplitPass>());
+		}
 		// Proves Nautilus-to-Nautilus calls noUnwind via whole-module
 		// call-graph analysis, downgrading calls the trace-time heuristic
 		// pessimistically marked exception-handling; see
@@ -306,6 +326,31 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::compileToIR(std::list<Compilab
 		}
 		passManager.run(*ir);
 		dumpHandler.dump("after_ir_passes", "nautilus", [&]() { return ir->toString(irPrintOptions); });
+	} else if (hasCoroutineFunctions && coroLowering == "ir" &&
+	           !moduleOptions.getOptionOrDefault("coro.disableSplit", false)) {
+		ir::IRPassManager passManager(moduleOptions, &dumpHandler, statistics, &irPrintOptions);
+		passManager.addPass(std::make_unique<ir::CoroSplitPass>());
+		passManager.addPass(std::make_unique<ir::ExceptionRegionPreparationPass>());
+		passManager.run(*ir);
+		dumpHandler.dump("after_ir_passes", "nautilus", [&]() { return ir->toString(irPrintOptions); });
+	}
+
+	if (hasCoroutineFunctions && coroLowering == "llvm") {
+		for (auto* fn : ir->getFunctionOperations()) {
+			if (fn == nullptr || !fn->hasAttribute("coroutine")) {
+				continue;
+			}
+			fn->setAttribute("coroutine", "llvm");
+			if (const auto fnId = ir->getFunctionTable().findByDefinition(fn); fnId != ir::INVALID_FUNCTION_ID) {
+				ir->getFunctionTableMut().getMut(fnId).setDerivedAttributes(FunctionAttributes {});
+			}
+			CoroutineMetadata meta;
+			meta.lowering = CoroutineMetadata::Lowering::LLVMSwitchABI;
+			meta.frameSize = 64;
+			meta.resultOffset = CoroFrameHeader::kResultOffset;
+			meta.emissionName = ir->getEmissionName(fn);
+			ir->setCoroutineMetadata(fn->getName(), std::move(meta));
+		}
 	}
 
 	if (statistics != nullptr) {
@@ -318,6 +363,16 @@ std::unique_ptr<Executable> CompilationPipeline::compileIR(const std::shared_ptr
                                                            const std::string& backendName,
                                                            const engine::ModuleOptions& moduleOptions,
                                                            CompilationStatistics* statistics) const {
+	const std::string coroLowering = moduleOptions.getOptionOrDefault<std::string>("coro.lowering", "ir");
+	if (coroLowering == "llvm" && backendName != "mlir") {
+		for (const auto* fn : ir->getFunctionOperations()) {
+			if (fn != nullptr && fn->hasAttribute("coroutine")) {
+				throw RuntimeException("Option 'coro.lowering = \"llvm\"' requires the 'mlir' backend, got '" +
+				                       backendName + "'");
+			}
+		}
+	}
+
 	const CompilationUnitID compilationId = createCompilationUnitID();
 	auto dumpHandler = DumpHandler(moduleOptions, compilationId);
 
@@ -330,6 +385,9 @@ std::unique_ptr<Executable> CompilationPipeline::compileIR(const std::shared_ptr
 
 	const auto backend = backends->getBackend(backendName);
 	auto executable = backend->compile(ir, dumpHandler, moduleOptions, statistics);
+	if (executable->getCoroutineMetadataMap().empty() && !ir->getCoroutineMetadata().empty()) {
+		executable->setCoroutineMetadata(ir->getCoroutineMetadata());
+	}
 	executable->setGeneratedFiles(dumpHandler.getGeneratedFiles());
 	return executable;
 }

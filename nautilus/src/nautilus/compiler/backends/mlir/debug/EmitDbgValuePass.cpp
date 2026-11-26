@@ -197,7 +197,7 @@ struct EmitDbgValuePass : public ::mlir::PassWrapper<EmitDbgValuePass, ::mlir::O
 			for (auto& block : funcOp.getBody()) {
 				const unsigned scopeLine = (&block == entryBlock) ? subprogram.getLine() : firstLineIn(block);
 				blockScopes[&block] = ::mlir::LLVM::DILexicalBlockAttr::get(ctx, subprogram, file, scopeLine,
-				                                                            /*column=*/1);
+				                                                            /*column=*/scopeLine != 0 ? 1u : 0u);
 			}
 			// A block's region chain, captured before the rewrite below consumes
 			// the markers. A Nautilus block belongs to one region, so the first
@@ -223,7 +223,9 @@ struct EmitDbgValuePass : public ::mlir::PassWrapper<EmitDbgValuePass, ::mlir::O
 			llvm::DenseMap<::mlir::Block*, ::mlir::LLVM::DIScopeAttr> blockVarScopes;
 			llvm::DenseMap<::mlir::Block*, ::mlir::LocationAttr> blockDeclLocs;
 			for (auto& block : funcOp.getBody()) {
-				::mlir::Location plainLoc = ::mlir::FileLineColLoc::get(file.getName(), firstLineIn(block), 1);
+				const unsigned declBlockLine = firstLineIn(block);
+				::mlir::Location plainLoc =
+				    ::mlir::FileLineColLoc::get(file.getName(), declBlockLine, declBlockLine != 0 ? 1u : 0u);
 				if (auto chain = blockRegionChain.lookup(&block)) {
 					blockVarScopes[&block] =
 					    resolveInnermostRegionSubprogram(ctx, chain, subprogram, file, regionSubprogramCache);

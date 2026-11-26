@@ -27,4 +27,17 @@ void Executable::setCompilationStatistics(std::shared_ptr<const CompilationStati
 std::shared_ptr<const CompilationStatistics> Executable::getCompilationStatistics() const {
 	return compilationStatistics;
 }
+
+void Executable::setCoroutineMetadata(std::unordered_map<std::string, CoroutineMetadata> metadata) {
+	coroutineMetadata = std::move(metadata);
+}
+
+const CoroutineMetadata* Executable::getCoroutineMetadata(const std::string& name) const {
+	auto it = coroutineMetadata.find(name);
+	return it != coroutineMetadata.end() ? &it->second : nullptr;
+}
+
+const std::unordered_map<std::string, CoroutineMetadata>& Executable::getCoroutineMetadataMap() const {
+	return coroutineMetadata;
+}
 } // namespace nautilus::compiler

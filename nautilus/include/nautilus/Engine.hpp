@@ -17,12 +17,21 @@
 #include "nautilus/CompilableFunction.hpp"
 #endif
 
+namespace nautilus {
+template <typename T>
+class coro;
+} // namespace nautilus
+
 namespace nautilus::common {
 class Arena;
 class ArenaPool;
 } // namespace nautilus::common
 
 namespace nautilus::engine {
+
+template <typename Signature>
+class CompiledCoroutine;
+
 namespace details {
 
 /**
@@ -192,6 +201,21 @@ public:
 	auto registerFunction(std::function<R(val<FunctionArguments>...)> func,
 	                      std::source_location location = std::source_location::current()) const;
 
+	/// Register and compile a single C++20 coroutine function pointer (defined in `nautilus/coro.hpp`).
+	template <typename T, is_val... FunctionArguments>
+	auto registerCoroutine(coro<T> (*fnptr)(val<FunctionArguments>...),
+	                       std::source_location location = std::source_location::current()) const;
+
+	/// Register and compile a single C++20 coroutine std::function (defined in `nautilus/coro.hpp`).
+	template <typename T, typename... FunctionArguments>
+	auto registerCoroutine(std::function<coro<T>(val<FunctionArguments>...)> func,
+	                       std::source_location location = std::source_location::current()) const;
+
+	/// Register and compile a single C++20 coroutine callable with explicit `coro<...>(val<...>...)` signature.
+	template <typename Signature, typename F>
+	    requires std::is_function_v<Signature>
+	auto registerCoroutine(F&& func, std::source_location location = std::source_location::current()) const;
+
 	/**
 	 * @brief Creates a new module for registering multiple functions to be compiled together.
 	 *
@@ -345,6 +369,22 @@ public:
 		}
 #endif
 	}
+
+	/// Register a C++20 coroutine callable with explicit `coro<...>(val<...>...)` signature (`nautilus/coro.hpp`).
+	template <typename Signature, typename F>
+	    requires std::is_function_v<Signature>
+	void registerCoroutine(const std::string& name, F&& func,
+	                       std::source_location location = std::source_location::current());
+
+	/// Register a C++20 coroutine from a std::function (`nautilus/coro.hpp`).
+	template <typename T, typename... FunctionArguments>
+	void registerCoroutine(const std::string& name, std::function<coro<T>(val<FunctionArguments>...)> func,
+	                       std::source_location location = std::source_location::current());
+
+	/// Register a C++20 coroutine from a function pointer (`nautilus/coro.hpp`).
+	template <typename T, is_val... FunctionArguments>
+	void registerCoroutine(const std::string& name, coro<T> (*fnptr)(val<FunctionArguments>...),
+	                       std::source_location location = std::source_location::current());
 
 	/**
 	 * @brief Compile all registered functions together into one compilation unit.

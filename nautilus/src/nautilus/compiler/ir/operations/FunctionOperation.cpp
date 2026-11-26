@@ -119,6 +119,20 @@ std::optional<std::string> FunctionOperation::getAttribute(const std::string& ke
 	return std::nullopt;
 }
 
+void FunctionOperation::setAttribute(std::string key, std::string value) {
+	attributes[std::move(key)] = std::move(value);
+}
+
+void FunctionOperation::rewriteCoroutineSignature(std::vector<BasicBlock*> newBlocks, std::vector<Type> newInputArgs,
+                                                  std::vector<std::string> newInputArgNames, Type newOutputArg,
+                                                  std::vector<AllocaSpec> newAllocaSpecs) {
+	functionBasicBlocks = std::move(newBlocks);
+	inputArgs = std::move(newInputArgs);
+	inputArgNames = std::move(newInputArgNames);
+	setStamp(newOutputArg);
+	allocaSpecs = std::move(newAllocaSpecs);
+}
+
 const SourceLocation& FunctionOperation::getLocation() const {
 	return location;
 }

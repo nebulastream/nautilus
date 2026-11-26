@@ -156,6 +156,15 @@ private:
 	/// function in generateFunction rather than once per call site.
 	CapturedExceptionTransport transport_;
 
+	/// Per-function state for `coro.lowering = "llvm"` switched-resume coroutines.
+	bool isLLVMCoroutine_ = false;
+	::mlir::Value coroId_;
+	::mlir::Value coroHdl_;
+	::mlir::Value coroPromise_;
+	::mlir::Block* coroCompleteBlock_ = nullptr;
+	::mlir::Block* coroCleanupBlock_ = nullptr;
+	::mlir::Block* coroEndBlock_ = nullptr;
+
 	/// Every SSA value produced so far for a Nautilus IR operation or block
 	/// argument, keyed by the operation's identity -- not its identifier: an
 	/// identifier is deliberately shared between a merge-block argument and
@@ -190,6 +199,8 @@ private:
 	void generateMLIR(const ir::BasicBlock* basicBlock, ValueFrame& frame);
 
 	void generateFunction(::mlir::func::FuncOp& mlirFunction, const ir::FunctionOperation& funcOp, ValueFrame& frame);
+	void generateLLVMCoroutineFunction(::mlir::func::FuncOp& mlirFunction, const ir::FunctionOperation& funcOp,
+	                                   ValueFrame& frame);
 	::mlir::func::FuncOp generateFunctionDefinitions(const ir::FunctionOperation& funcOp);
 
 	/// Build a `$N` NameLoc wrapping a FileLineColLoc at the IR dump line

@@ -212,13 +212,17 @@ protected:
 		return {buf, count};
 	}
 
+	void setStamp(Type newStamp) noexcept {
+		stamp = newStamp;
+	}
+
 	// Field order is chosen so the eight-byte sourceTag lands inside what
 	// would otherwise be tail padding: opType (1B) + stamp (1B) pack
 	// together, identifier (4B) follows in its natural 4-byte slot, and the
 	// span occupies the next 16 bytes.  Total size is identical to the
 	// pre-sourceTag layout (32 B on a 64-bit target).
 	const OperationType opType;
-	const Type stamp;
+	Type stamp;
 	/// Region provenance (docs/region.md).  Occupies the two bytes of padding
 	/// between the two one-byte fields above and the four-byte identifier, so
 	/// carrying it costs the IR nothing.
