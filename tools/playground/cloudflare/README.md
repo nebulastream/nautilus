@@ -32,6 +32,22 @@ npm run deploy      # examples + web build + wrangler deploy
 npm run dev         # local: wrangler dev (also needs Docker)
 ```
 
+## Deploy from GitHub Actions
+
+`.github/workflows/playground-cloudflare.yml` typechecks on every pull request
+that touches `tools/playground/` and deploys on pushes to `main` (and on manual
+runs of the workflow). Setup, once:
+
+1. Repository secrets: `CLOUDFLARE_API_TOKEN` (permissions: Workers Scripts,
+   Containers and Workers Routes edit on the account) and
+   `CLOUDFLARE_ACCOUNT_ID`.
+2. Optional repository variable `PLAYGROUND_URL` (the workers.dev URL): the
+   workflow then checks that `/api/meta` reports the deployed commit.
+
+The image bundles the whole repository, so changes outside `tools/playground/`
+do not redeploy by themselves; start the workflow manually to pick them up. The
+image build has no layer cache on GitHub runners and takes a while.
+
 ## Cost knobs (`wrangler.jsonc`)
 
 - `containers[0].instance_type`: `standard-3` = 2 vCPU / 8 GiB, matching the
