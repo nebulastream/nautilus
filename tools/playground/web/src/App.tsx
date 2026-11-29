@@ -100,11 +100,11 @@ export function App() {
 		}
 	};
 
-	// First run: a `#code=` permalink takes precedence — restore and compile
-	// the shared snippet. Otherwise load the default example and compile it
-	// automatically so a visitor lands on a live pipeline. The server-side
-	// result cache makes this effectively free; the guard keeps user edits
-	// untouched.
+	// First run: a `#code=` permalink takes precedence — restore the shared
+	// snippet. Otherwise load the default example. Nothing is compiled until the
+	// user clicks Compile (or presses Ctrl/Cmd+Enter): every compile can start a
+	// container, so a page view alone must not cost anything. The guard keeps user
+	// edits untouched.
 	useEffect(() => {
 		void fetchMeta().then(setMeta);
 	}, []);
@@ -124,14 +124,12 @@ export function App() {
 				setOptions(shared.options);
 				backendRef.current = shared.backend;
 				optionsRef.current = shared.options;
-				void doCompile(shared.source);
 				return;
 			}
 			const example = loaded.find((x) => x.id === DEFAULT_EXAMPLE_ID) ?? loaded[0];
 			if (example) {
 				setSource(example.source);
 				setExampleId(example.id);
-				void doCompile(example.source);
 			}
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -184,7 +182,6 @@ export function App() {
 					setSource(example.source);
 					setExampleId(example.id);
 					userEditedRef.current = false;
-					void doCompile(example.source);
 				}}
 				onCompile={() => void doCompile()}
 				makeShareUrl={makeShareUrl}
