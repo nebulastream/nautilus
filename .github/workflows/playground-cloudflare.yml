@@ -18,6 +18,10 @@ on:
   # roll the playground forward to a new nautilus revision.
   workflow_dispatch:
 
+# The jobs only read the repository; Cloudflare is reached with its own secrets.
+permissions:
+  contents: read
+
 # Never cancel a running deploy half way through the image push; queue instead.
 concurrency:
   group: playground-cloudflare-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
