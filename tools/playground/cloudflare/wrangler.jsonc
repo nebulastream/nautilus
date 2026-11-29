@@ -49,7 +49,7 @@
 		"POOL_SIZE": "2",
 		// Seconds an instance stays warm after its last request. Billing runs
 		// until it sleeps, so this is the knob between cost and cold starts.
-		"IDLE_TIMEOUT_S": "60",
+		"IDLE_TIMEOUT_S": "300",
 		"SOURCE_MAX_BYTES": "131072",
 		// Set by scripts/deploy.sh.
 		"GIT_COMMIT": "unknown",

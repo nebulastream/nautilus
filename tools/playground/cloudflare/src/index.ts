@@ -38,7 +38,7 @@ export class RunnerContainer extends DurableObject<Env> {
 	}
 
 	private idleMs(): number {
-		return Math.max(10, Number.parseInt(this.env.IDLE_TIMEOUT_S, 10) || 60) * 1000;
+		return Math.max(10, Number.parseInt(this.env.IDLE_TIMEOUT_S, 10) || 300) * 1000;
 	}
 
 	async fetch(request: Request): Promise<Response> {
