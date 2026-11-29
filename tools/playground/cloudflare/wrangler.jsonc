@@ -1,0 +1,60 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "nautilus-playground",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-11-29",
+	"compatibility_flags": ["nodejs_compat"],
+	"upload_source_maps": true,
+
+	// Web app (built from ../web) is served as static assets: no Worker or
+	// container time is billed for it. Only /api/* runs the Worker.
+	"assets": {
+		"directory": "../web/dist",
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/api/*"]
+	},
+
+	// One container image = the whole compile toolchain. Built by wrangler
+	// from the repository root (the Dockerfile COPYs the full source tree).
+	// max_instances caps parallel compiles, and therefore the maximum spend.
+	"containers": [
+		{
+			"class_name": "RunnerContainer",
+			"image": "../runner/Dockerfile.cloudflare",
+			"image_build_context": "../../..",
+			"instance_type": "standard-3", // 2 vCPU / 8 GiB / 16 GB disk
+			"max_instances": 4
+		}
+	],
+
+	"durable_objects": {
+		"bindings": [{ "name": "RUNNER", "class_name": "RunnerContainer" }]
+	},
+	"exports": {
+		"RunnerContainer": { "type": "durable-object", "storage": "sqlite" }
+	},
+
+	// Per-IP limit on /api/compile, same budget as the docker deployment
+	// (RATE_LIMIT_PER_MINUTE=10). Counters are per Cloudflare location.
+	"ratelimits": [
+		{
+			"name": "COMPILE_LIMITER",
+			"namespace_id": "1001",
+			"simple": { "limit": 10, "period": 60 }
+		}
+	],
+
+	"vars": {
+		// Number of runner instances requests are spread over (<= max_instances).
+		"POOL_SIZE": "2",
+		// Seconds an instance stays warm after its last request. Billing runs
+		// until it sleeps, so this is the knob between cost and cold starts.
+		"IDLE_TIMEOUT_S": "60",
+		"SOURCE_MAX_BYTES": "131072",
+		// Set by scripts/deploy.sh.
+		"GIT_COMMIT": "unknown",
+		"DEPLOYED_AT": ""
+	},
+
+	"observability": { "enabled": true }
+}

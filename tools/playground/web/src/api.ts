@@ -103,7 +103,9 @@ export async function compile(
 	if (!response.ok) {
 		throw new ApiError(body.error ?? `request failed (${response.status})`);
 	}
-	if (body.cached && body.result) {
+	// Cache hits and synchronous backends (the Cloudflare Worker runs the job
+	// inside this request) return the result inline instead of a job to poll.
+	if (body.result) {
 		return { status: body.result.status, result: body.result };
 	}
 	if (!body.jobId) {
