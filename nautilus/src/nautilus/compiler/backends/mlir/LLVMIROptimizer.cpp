@@ -4,11 +4,14 @@
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
 #include "nautilus/compiler/backends/mlir/debug/DebugInfoOptions.hpp"
+#include <llvm/Analysis/AliasAnalysis.h>
 #include <llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/DebugInfoMetadata.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IRReader/IRReader.h>
+#include <llvm/Passes/PassBuilder.h>
+#include <llvm/Support/Error.h>
 #include <llvm/Support/FileCollector.h>
 #include <mlir/ExecutionEngine/OptUtils.h>
 
@@ -27,6 +30,40 @@ int getOptimizationLevel(const engine::Options& options) {
 	const int defaultLevel = debugInfoOptionsFromEngineOptions(options).enableDebug ? 0 : 3;
 	return options.getOptionOrDefault("optimizationLevel", defaultLevel);
 }
+
+namespace {
+
+/// Runs a user-selected pass pipeline, in LLVM's textual new-pass-manager syntax
+/// (`opt -passes=...`), instead of one of the fixed -O levels. `default<O2>`
+/// names a preset, a comma-separated list such as `sroa,instcombine` runs those
+/// passes in that order (nesting as in `function(loop-mssa(licm))` is allowed).
+llvm::Error runLLVMPassPipeline(llvm::Module& module, const std::string& pipeline, llvm::TargetMachine* targetMachine) {
+	llvm::LoopAnalysisManager loopAnalyses;
+	llvm::FunctionAnalysisManager functionAnalyses;
+	llvm::CGSCCAnalysisManager cgsccAnalyses;
+	llvm::ModuleAnalysisManager moduleAnalyses;
+
+	llvm::PassBuilder passBuilder(targetMachine);
+	// The default alias-analysis pipeline, so GVN, DSE, LICM and friends see
+	// the same alias information as in the -O levels.
+	functionAnalyses.registerPass([&] { return passBuilder.buildDefaultAAPipeline(); });
+	passBuilder.registerModuleAnalyses(moduleAnalyses);
+	passBuilder.registerCGSCCAnalyses(cgsccAnalyses);
+	passBuilder.registerFunctionAnalyses(functionAnalyses);
+	passBuilder.registerLoopAnalyses(loopAnalyses);
+	passBuilder.crossRegisterProxies(loopAnalyses, functionAnalyses, cgsccAnalyses, moduleAnalyses);
+
+	llvm::ModulePassManager modulePasses;
+	if (auto error = passBuilder.parsePassPipeline(modulePasses, pipeline)) {
+		return llvm::make_error<llvm::StringError>("Invalid LLVM pass pipeline '" + pipeline +
+		                                               "': " + llvm::toString(std::move(error)),
+		                                           llvm::inconvertibleErrorCode());
+	}
+	modulePasses.run(module, moduleAnalyses);
+	return llvm::Error::success();
+}
+
+} // namespace
 
 LLVMIROptimizer::LLVMIROptimizer() = default;
 LLVMIROptimizer::~LLVMIROptimizer() = default;
@@ -125,9 +162,19 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			return llvmIRString;
 		});
 
-		auto optPipeline =
-		    ::mlir::makeOptimizingTransformer(getOptimizationLevel(options), SIZE_LEVEL, targetMachinePtr);
-		auto optimizedModule = optPipeline(llvmIRModule);
+		// `llvm.passPipeline` replaces the fixed -O level with an explicit pass
+		// pipeline; unset keeps `optimizationLevel` (default -O3, -O0 with debug).
+		const auto llvmPassPipeline = options.getOptionOrDefault<std::string>("llvm.passPipeline", "");
+		// (An llvm::Error must be checked before it is overwritten, so it is
+		// produced by a single expression instead of being assigned twice.)
+		auto optimizedModule = [&]() -> llvm::Error {
+			if (llvmPassPipeline.empty()) {
+				auto optPipeline =
+				    ::mlir::makeOptimizingTransformer(getOptimizationLevel(options), SIZE_LEVEL, targetMachinePtr);
+				return optPipeline(llvmIRModule);
+			}
+			return runLLVMPassPipeline(*llvmIRModule, llvmPassPipeline, targetMachinePtr);
+		}();
 
 		handler.dump("after_llvm_generation", "ll", [&]() {
 			std::string llvmIRString;
