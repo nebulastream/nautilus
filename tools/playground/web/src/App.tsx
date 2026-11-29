@@ -182,6 +182,8 @@ export function App() {
 					setSource(example.source);
 					setExampleId(example.id);
 					userEditedRef.current = false;
+					// Picking an example is an explicit user action, so it compiles right away.
+					void doCompile(example.source);
 				}}
 				onCompile={() => void doCompile()}
 				makeShareUrl={makeShareUrl}
