@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { z } from 'zod';
 import { assembleResult, type AgentOutcome } from './assemble';
 import examples from './examples.generated.json';
-import { BACKENDS, type CompileResult } from '../../server/src/types';
+import { BACKENDS, PASS_PIPELINE_MAX_LENGTH, PASS_PIPELINE_PATTERN, type CompileResult } from '../../server/src/types';
 
 interface Env {
 	RUNNER: DurableObjectNamespace<RunnerContainer>;
@@ -93,6 +93,8 @@ const compileSchema = z.object({
 			enableStrengthReduction: z.boolean().optional(),
 			enableDwarf: z.boolean().optional(),
 			maxPipelineIterations: z.number().int().min(1).max(8).optional(),
+			mlirPassPipeline: z.string().max(PASS_PIPELINE_MAX_LENGTH).regex(PASS_PIPELINE_PATTERN, 'invalid MLIR pass pipeline').optional(),
+			llvmPassPipeline: z.string().max(PASS_PIPELINE_MAX_LENGTH).regex(PASS_PIPELINE_PATTERN, 'invalid LLVM pass pipeline').optional(),
 		})
 		.optional(),
 });
@@ -190,7 +192,7 @@ export default {
 		if (url.pathname === '/api/meta') {
 			return json({
 				backends: BACKENDS,
-				passOptions: ['enableLICM', 'enableLocalCSE', 'enableStrengthReduction', 'enableDwarf'],
+				passOptions: ['enableLICM', 'enableLocalCSE', 'enableStrengthReduction', 'enableDwarf', 'mlirPassPipeline', 'llvmPassPipeline'],
 				limits: { sourceMaxBytes: Number.parseInt(env.SOURCE_MAX_BYTES, 10) || 131_072, maxPipelineIterations: 8 },
 				version: { commit: env.GIT_COMMIT, deployedAt: env.DEPLOYED_AT || new Date(0).toISOString() },
 			});

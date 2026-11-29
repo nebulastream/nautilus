@@ -5,6 +5,8 @@
 #include "nautilus/compiler/backends/mlir/debug/EmitDbgValuePass.hpp"
 #include "nautilus/compiler/backends/mlir/debug/NormalizeInlineLocationsPass.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
+#include <fmt/format.h>
 #include <mlir/Conversion/ArithToLLVM/ArithToLLVM.h>
 #include <mlir/Conversion/ControlFlowToLLVM/ControlFlowToLLVM.h>
 #include <mlir/Conversion/FuncToLLVM/ConvertFuncToLLVMPass.h>
@@ -13,7 +15,9 @@
 #include <mlir/Dialect/LLVMIR/Transforms/Passes.h>
 #include <mlir/ExecutionEngine/OptUtils.h>
 #include <mlir/Pass/PassManager.h>
+#include <mlir/Pass/PassRegistry.h>
 #include <mlir/Transforms/Passes.h>
+#include <mutex>
 
 namespace nautilus::compiler::mlir {
 
@@ -35,9 +39,20 @@ std::unique_ptr<mlir::Pass> getMLIROptimizationPass(MLIRPassManager::Optimizatio
 	throw NotImplementedException("pass is not supported");
 }
 
+namespace {
+
+/// Makes the generic MLIR transform passes (canonicalize, cse, sccp, inline,
+/// symbol-dce, ...) addressable by name from a textual pass pipeline.
+void registerTransformPassesOnce() {
+	static std::once_flag registered;
+	std::call_once(registered, [] { ::mlir::registerTransformsPasses(); });
+}
+
+} // namespace
+
 int MLIRPassManager::lowerAndOptimizeMLIRModule(mlir::OwningOpRef<mlir::ModuleOp>& module,
                                                 const std::vector<OptimizationPass>& optimizationPasses,
-                                                const DebugInfoOptions& debugInfo) {
+                                                const DebugInfoOptions& debugInfo, const std::string& passPipeline) {
 	mlir::PassManager passManager(module->getContext());
 
 	const bool debugEnabled = debugInfo.enableDebug;
@@ -51,7 +66,19 @@ int MLIRPassManager::lowerAndOptimizeMLIRModule(mlir::OwningOpRef<mlir::ModuleOp
 	// -- see NormalizeInlineLocationsPass.
 	const bool skipInliner = debugEnabled;
 
-	if (!skipInliner) {
+	if (!passPipeline.empty()) {
+		// An explicit pipeline replaces the default one, debug info or not:
+		// whoever names passes wants exactly those.
+		registerTransformPassesOnce();
+		std::string parseError;
+		llvm::raw_string_ostream parseErrorStream(parseError);
+		if (mlir::failed(mlir::parsePassPipeline(passPipeline, passManager, parseErrorStream))) {
+			parseErrorStream.flush();
+			throw RuntimeException(fmt::format("Invalid MLIR pass pipeline '{}': {}", passPipeline, parseError));
+		}
+		// Passes such as the inliner can move landing pads between functions.
+		passManager.addPass(createPropagatePersonalityPass());
+	} else if (!skipInliner) {
 		if (!optimizationPasses.empty()) {
 			for (auto optimizationPass : optimizationPasses) {
 				passManager.addPass(getMLIROptimizationPass(optimizationPass));

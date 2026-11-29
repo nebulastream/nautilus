@@ -21,6 +21,7 @@ nothing user code leaves behind can influence the next job.
 import json
 import os
 import pwd
+import re
 import shutil
 import signal
 import subprocess
@@ -36,6 +37,9 @@ RUNNER_USER = "runner"
 DIRS = ("/in", "/work", "/out")
 BACKENDS = {"mlir", "cpp", "bc", "tbc", "asmjit", "cuda", "metal"}
 READ_LIMIT = 128 * 1024  # same cap assemble.ts applies to diagnostics
+# Pass pipelines (MLIR `--pass-pipeline` / LLVM `-passes=` syntax). No `/`, quotes
+# or `$`, so a pass option cannot name a path outside the job's working directory.
+PIPELINE_RE = re.compile(r"[A-Za-z0-9_.,<>(){}=:; -]{0,2000}")
 
 # Mirrors the docker flags: --ulimit fsize/core/nofile. `ulimit -f` counts
 # 512-byte blocks in dash. exec keeps the entrypoint the direct child so the
@@ -99,6 +103,12 @@ def run_job(source: str, backend: str, options: dict) -> dict:
         env["PG_ENABLE_STRENGTH_REDUCTION"] = "1"
     if options.get("enableDwarf"):
         env["PG_ENABLE_DWARF"] = "1"
+    for key, var in (("mlirPassPipeline", "PG_MLIR_PASSES"), ("llvmPassPipeline", "PG_LLVM_PASSES")):
+        pipeline = options.get(key)
+        if isinstance(pipeline, str) and pipeline:
+            if not PIPELINE_RE.fullmatch(pipeline):
+                raise ValueError(f"invalid {key}")
+            env[var] = pipeline
     iterations = options.get("maxPipelineIterations")
     if isinstance(iterations, int) and 1 <= iterations <= 8:
         env["PG_MAX_ITERATIONS"] = str(iterations)

@@ -25,6 +25,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         MemoryIntrinsicExecutionTest.cpp
         ModuleLifecycleTest.cpp
         ModuleTest.cpp
+        PassPipelineTest.cpp
         TieredCompilationTest.cpp
         PointerExecutionTest.cpp
         RegionTest.cpp

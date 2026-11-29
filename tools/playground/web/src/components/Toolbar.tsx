@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Anchor, Badge, Button, Checkbox, Divider, Group, Popover, Select, Text, Tooltip } from '@mantine/core';
 import { BACKENDS, type Backend, type CompileOptions, type Example } from '../api';
+import { normalizePassConfig, presetLabel } from '../lib/passes';
+import { PassConfigDialog } from './PassConfigDialog';
 
 export type StatusKind = 'ready' | 'working' | 'done' | 'failed';
 
@@ -95,6 +97,10 @@ export function Toolbar({
 	busy,
 }: ToolbarProps) {
 	const selectedExample = examples.find((x) => x.id === selectedExampleId);
+	const [passDialogOpen, setPassDialogOpen] = useState(false);
+	const mlirPasses = normalizePassConfig(options.mlirPasses);
+	const llvmPasses = normalizePassConfig(options.llvmPasses);
+	const passesCustomized = mlirPasses.preset !== 'default' || llvmPasses.preset !== 'default';
 
 	const exampleSelect = (
 		<Select
@@ -208,6 +214,30 @@ export function Toolbar({
 						</Tooltip>
 					</Popover.Dropdown>
 				</Popover>
+
+				<Tooltip
+					label={
+						backend === 'mlir'
+							? `MLIR passes: ${presetLabel(mlirPasses)} · LLVM passes: ${presetLabel(llvmPasses)}`
+							: 'Pass selection applies to the MLIR backend'
+					}
+					withArrow
+				>
+					<Button
+						size="xs"
+						variant={passesCustomized && backend === 'mlir' ? 'light' : 'default'}
+						disabled={backend !== 'mlir'}
+						onClick={() => setPassDialogOpen(true)}
+					>
+						Compiler passes{passesCustomized && backend === 'mlir' ? ' •' : ''}
+					</Button>
+				</Tooltip>
+				<PassConfigDialog
+					opened={passDialogOpen}
+					onClose={() => setPassDialogOpen(false)}
+					options={options}
+					onApply={(mlir, llvm) => onOptionsChange({ ...options, mlirPasses: mlir, llvmPasses: llvm })}
+				/>
 
 				<div style={{ flex: 1 }} />
 
