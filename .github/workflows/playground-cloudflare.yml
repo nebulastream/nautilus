@@ -85,7 +85,7 @@ jobs:
         working-directory: tools/playground/cloudflare
         run: bash scripts/deploy.sh
       # Optional: set the repository variable PLAYGROUND_URL (for example
-      # https://nautilus-playground.<account>.workers.dev). Only /api/meta is
+      # https://nautilus.grulich.me). Only /api/meta is
       # called, so the check never starts a container.
       - name: Verify deployed version
         if: vars.PLAYGROUND_URL != ''

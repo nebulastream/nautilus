@@ -6,6 +6,10 @@
 	"compatibility_flags": ["nodejs_compat"],
 	"upload_source_maps": true,
 
+	// Public address. Wrangler creates the DNS record and certificate; the zone
+	// grulich.me must be on the same Cloudflare account as the Worker.
+	"routes": [{ "pattern": "nautilus.grulich.me", "custom_domain": true }],
+
 	// Web app (built from ../web) is served as static assets: no Worker or
 	// container time is billed for it. Only /api/* runs the Worker.
 	"assets": {

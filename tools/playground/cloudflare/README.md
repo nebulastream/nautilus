@@ -41,7 +41,7 @@ runs of the workflow). Setup, once:
 1. Repository secrets: `CLOUDFLARE_API_TOKEN` (permissions: Workers Scripts,
    Containers and Workers Routes edit on the account) and
    `CLOUDFLARE_ACCOUNT_ID`.
-2. Optional repository variable `PLAYGROUND_URL` (the workers.dev URL): the
+2. Optional repository variable `PLAYGROUND_URL` (`https://nautilus.grulich.me`): the
    workflow then checks that `/api/meta` reports the deployed commit.
 
 The image bundles the whole repository, so changes outside `tools/playground/`
