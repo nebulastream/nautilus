@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, CopyButton, Group, SegmentedControl, Select, Switch, Text } from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
 import { parse } from '@nautilus-ir/parser';
 import { makeTextDocument } from './lib/vscodeShim';
 import { splitTraceSections } from './lib/traceSections';
@@ -16,7 +17,7 @@ import {
 	type Stage,
 } from './api';
 import { Editor, type EditorMarker } from './components/Editor';
-import { Toolbar, type StatusKind } from './components/Toolbar';
+import { STATUS_COLORS, Toolbar, type StatusKind } from './components/Toolbar';
 import { StageTabs } from './components/StageTabs';
 import { GraphView } from './components/GraphView';
 import { StatisticsView } from './components/StatisticsView';
@@ -50,6 +51,12 @@ export function App() {
 	const [statusKind, setStatusKind] = useState<StatusKind>('ready');
 	const [busy, setBusy] = useState(false);
 	const [activeKey, setActiveKey] = useState<string>('');
+	// On phones the editor and the inspector do not fit side by side: one of
+	// them is shown at a time and a switch under the toolbar flips between them.
+	const isMobile = useMediaQuery('(max-width: 48em)');
+	const [mobilePane, setMobilePane] = useState<'code' | 'output'>('code');
+	const showCode = !isMobile || mobilePane === 'code';
+	const showOutput = !isMobile || mobilePane === 'output';
 	const userEditedRef = useRef(false);
 	const autoCompiledRef = useRef(false);
 	const sourceRef = useRef(source);
@@ -74,6 +81,7 @@ export function App() {
 			});
 			if (view.result) {
 				setResult(view.result);
+				setMobilePane('output');
 				if (view.result.status === 'done') {
 					setStatus(`done in ${(view.result.timings.totalMs / 1000).toFixed(1)}s`);
 					setStatusKind('done');
@@ -192,8 +200,32 @@ export function App() {
 				statusDetail={statusDetail}
 				busy={busy}
 			/>
+			{isMobile && (
+				<div className="mobile-switch">
+					<SegmentedControl
+						fullWidth
+						size="xs"
+						value={mobilePane}
+						onChange={(value) => setMobilePane(value as 'code' | 'output')}
+						data={[
+							{ value: 'code', label: 'Code' },
+							{ value: 'output', label: result ? 'Output' : 'Output (not compiled yet)' },
+						]}
+					/>
+					<Badge
+						className={`status-pill status-${statusKind}`}
+						variant="light"
+						color={STATUS_COLORS[statusKind]}
+						size="md"
+						radius="xl"
+						style={{ textTransform: 'none', flexShrink: 0 }}
+					>
+						{status}
+					</Badge>
+				</div>
+			)}
 			<main className="panes">
-				<section className="pane editor-pane">
+				<section className={showCode ? 'pane editor-pane' : 'pane editor-pane pane-hidden'}>
 					<Editor
 						value={source}
 						onChange={(value) => {
@@ -209,7 +241,7 @@ export function App() {
 						wordWrap
 					/>
 				</section>
-				<section className="pane inspector-pane">
+				<section className={showOutput ? 'pane inspector-pane' : 'pane inspector-pane pane-hidden'}>
 					{result ? (
 						<>
 							{result.diagnostics.phase && <DiagnosticsPanel diagnostics={result.diagnostics} />}
@@ -235,7 +267,7 @@ export function App() {
 						<div className="placeholder">
 							<h2>Welcome to the Nautilus Playground</h2>
 							<p>
-								Write a Nautilus module on the left — multiple <code>val&lt;T&gt;</code> functions per module —
+								Write a Nautilus module in the editor — multiple <code>val&lt;T&gt;</code> functions per module —
 								pick a backend, and hit <b>Compile</b> (Ctrl/Cmd+Enter).
 							</p>
 							<p>

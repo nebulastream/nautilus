@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useMediaQuery } from '@mantine/hooks';
 import { ActionIcon, Button, Code, Group, Modal, ScrollArea, SegmentedControl, Select, Stack, Tabs, Text, TextInput } from '@mantine/core';
 import {
 	DEFAULT_PASS_CONFIG,
@@ -212,6 +213,7 @@ function PipelineEditor({ title, defaultHint, catalog, config, onChange, pipelin
  * a preset (O-level) or an ordered list of single passes.
  */
 export function PassConfigDialog({ opened, onClose, options, onApply }: PassConfigDialogProps) {
+	const isMobile = useMediaQuery('(max-width: 48em)');
 	const [mlirPasses, setMlirPasses] = useState<PassConfig>(DEFAULT_PASS_CONFIG);
 	const [llvmPasses, setLlvmPasses] = useState<PassConfig>(DEFAULT_PASS_CONFIG);
 
@@ -226,7 +228,7 @@ export function PassConfigDialog({ opened, onClose, options, onApply }: PassConf
 	const invalid = (config: PassConfig) => config.preset === 'custom' && config.raw !== '' && pipelineProblem(config.raw) !== null;
 
 	return (
-		<Modal opened={opened} onClose={onClose} title="Compiler passes (MLIR backend)" size="lg" centered>
+		<Modal opened={opened} onClose={onClose} title="Compiler passes (MLIR backend)" size="lg" fullScreen={isMobile} centered>
 			<Text size="xs" c="dimmed">
 				The MLIR pipeline runs on the MLIR module before it is lowered to the LLVM dialect; the LLVM pipeline then optimizes the
 				resulting LLVM IR. The stages tab shows the result after each of them.
