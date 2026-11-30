@@ -46,7 +46,7 @@ TEST_CASE("Selected MLIR and LLVM pass pipelines compile correctly") {
 		REQUIRE(compileAndRun("", "") == 100);
 	}
 	SECTION("no MLIR optimization passes") {
-		REQUIRE(compileAndRun("builtin.module()", "") == 100);
+		REQUIRE(compileAndRun("none", "") == 100);
 	}
 	SECTION("MLIR pass list") {
 		REQUIRE(compileAndRun("inline,canonicalize,cse,sccp,symbol-dce", "") == 100);

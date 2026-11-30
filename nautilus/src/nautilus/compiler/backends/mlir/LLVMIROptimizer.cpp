@@ -55,9 +55,12 @@ llvm::Error runLLVMPassPipeline(llvm::Module& module, const std::string& pipelin
 
 	llvm::ModulePassManager modulePasses;
 	if (auto error = passBuilder.parsePassPipeline(modulePasses, pipeline)) {
-		return llvm::make_error<llvm::StringError>("Invalid LLVM pass pipeline '" + pipeline +
-		                                               "': " + llvm::toString(std::move(error)),
-		                                           llvm::inconvertibleErrorCode());
+		// createStringError, not make_error<StringError>: LLVM is built without
+		// RTTI, so instantiating ErrorInfo<StringError> in this TU crashes (see
+		// makeStringError in jit/MLIRJit.cpp).
+		const std::string message =
+		    "Invalid LLVM pass pipeline '" + pipeline + "': " + llvm::toString(std::move(error));
+		return llvm::createStringError(llvm::inconvertibleErrorCode(), message);
 	}
 	modulePasses.run(module, moduleAnalyses);
 	return llvm::Error::success();

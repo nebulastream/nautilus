@@ -68,16 +68,20 @@ int MLIRPassManager::lowerAndOptimizeMLIRModule(mlir::OwningOpRef<mlir::ModuleOp
 
 	if (!passPipeline.empty()) {
 		// An explicit pipeline replaces the default one, debug info or not:
-		// whoever names passes wants exactly those.
-		registerTransformPassesOnce();
-		std::string parseError;
-		llvm::raw_string_ostream parseErrorStream(parseError);
-		if (mlir::failed(mlir::parsePassPipeline(passPipeline, passManager, parseErrorStream))) {
-			parseErrorStream.flush();
-			throw RuntimeException(fmt::format("Invalid MLIR pass pipeline '{}': {}", passPipeline, parseError));
+		// whoever names passes wants exactly those. "none" runs no optimization
+		// pass at all (MLIR's parser rejects an empty pipeline such as
+		// `builtin.module()`).
+		if (passPipeline != "none") {
+			registerTransformPassesOnce();
+			std::string parseError;
+			llvm::raw_string_ostream parseErrorStream(parseError);
+			if (mlir::failed(mlir::parsePassPipeline(passPipeline, passManager, parseErrorStream))) {
+				parseErrorStream.flush();
+				throw RuntimeException(fmt::format("Invalid MLIR pass pipeline '{}': {}", passPipeline, parseError));
+			}
+			// Passes such as the inliner can move landing pads between functions.
+			passManager.addPass(createPropagatePersonalityPass());
 		}
-		// Passes such as the inliner can move landing pads between functions.
-		passManager.addPass(createPropagatePersonalityPass());
 	} else if (!skipInliner) {
 		if (!optimizationPasses.empty()) {
 			for (auto optimizationPass : optimizationPasses) {

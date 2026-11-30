@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useMediaQuery } from '@mantine/hooks';
 import { ActionIcon, Button, Code, Group, Modal, ScrollArea, SegmentedControl, Select, Stack, Tabs, Text, TextInput } from '@mantine/core';
 import {
 	DEFAULT_PASS_CONFIG,
 	LLVM_PASSES,
 	MLIR_PASSES,
+	MLIR_NO_PASSES,
 	MLIR_PRESET_PASSES,
 	PASS_PRESETS,
 	llvmPipelineFor,
@@ -212,6 +214,7 @@ function PipelineEditor({ title, defaultHint, catalog, config, onChange, pipelin
  * a preset (O-level) or an ordered list of single passes.
  */
 export function PassConfigDialog({ opened, onClose, options, onApply }: PassConfigDialogProps) {
+	const isMobile = useMediaQuery('(max-width: 48em)');
 	const [mlirPasses, setMlirPasses] = useState<PassConfig>(DEFAULT_PASS_CONFIG);
 	const [llvmPasses, setLlvmPasses] = useState<PassConfig>(DEFAULT_PASS_CONFIG);
 
@@ -226,7 +229,7 @@ export function PassConfigDialog({ opened, onClose, options, onApply }: PassConf
 	const invalid = (config: PassConfig) => config.preset === 'custom' && config.raw !== '' && pipelineProblem(config.raw) !== null;
 
 	return (
-		<Modal opened={opened} onClose={onClose} title="Compiler passes (MLIR backend)" size="lg" centered>
+		<Modal opened={opened} onClose={onClose} title="Compiler passes (MLIR backend)" size="lg" fullScreen={isMobile} centered>
 			<Text size="xs" c="dimmed">
 				The MLIR pipeline runs on the MLIR module before it is lowered to the LLVM dialect; the LLVM pipeline then optimizes the
 				resulting LLVM IR. The stages tab shows the result after each of them.
@@ -257,7 +260,9 @@ export function PassConfigDialog({ opened, onClose, options, onApply }: PassConf
 						config={mlirPasses}
 						onChange={setMlirPasses}
 						pipeline={mlirPipelineFor(mlirPasses)}
-						command={(pipeline) => `mlir-opt --pass-pipeline='builtin.module(${pipeline === 'builtin.module()' ? '' : pipeline})'`}
+						command={(pipeline) =>
+							pipeline === MLIR_NO_PASSES ? 'no optimization pass; only the lowering runs' : `mlir-opt --pass-pipeline='builtin.module(${pipeline})'`
+						}
 						presetPasses={MLIR_PRESET_PASSES}
 					/>
 				</Tabs.Panel>
