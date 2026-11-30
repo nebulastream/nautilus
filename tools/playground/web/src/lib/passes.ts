@@ -126,6 +126,9 @@ export const MLIR_PASSES: PassInfo[] = [
 
 const LLVM_BY_ID = new Map(LLVM_PASSES.map((p) => [p.id, p]));
 
+/** MLIR pipeline text for "run no optimization pass" (an empty pipeline does not parse). */
+export const MLIR_NO_PASSES = 'none';
+
 export const MLIR_PRESET_PASSES: Record<'O0' | 'O1' | 'O2' | 'O3', string[]> = {
 	O0: [],
 	O1: ['inline', 'canonicalize'],
@@ -220,9 +223,9 @@ export function mlirPipelineFor(config: PassConfig): string | undefined {
 		case 'default':
 			return undefined;
 		case 'custom':
-			return customPipeline(config, (ids) => ids.join(','), 'builtin.module()');
+			return customPipeline(config, (ids) => ids.join(','), MLIR_NO_PASSES);
 		default:
-			return MLIR_PRESET_PASSES[config.preset].join(',') || 'builtin.module()';
+			return MLIR_PRESET_PASSES[config.preset].join(',') || MLIR_NO_PASSES;
 	}
 }
 

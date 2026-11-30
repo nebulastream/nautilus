@@ -23,7 +23,7 @@ public:
 	// lowering to the LLVM dialect, in MLIR's textual pass-pipeline syntax
 	// (`mlir-opt --pass-pipeline`), e.g. `inline,canonicalize,cse` or
 	// `func.func(sroa),canonicalize`. Empty keeps the default (the inliner);
-	// `builtin.module()` runs no optimization pass at all. The lowering passes
+	// `none` runs no optimization pass at all. The lowering passes
 	// that follow are fixed. A malformed or unknown pipeline throws a
 	// RuntimeException carrying the parser's message.
 	static int lowerAndOptimizeMLIRModule(::mlir::OwningOpRef<::mlir::ModuleOp>& module,

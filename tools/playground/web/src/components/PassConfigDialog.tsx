@@ -5,6 +5,7 @@ import {
 	DEFAULT_PASS_CONFIG,
 	LLVM_PASSES,
 	MLIR_PASSES,
+	MLIR_NO_PASSES,
 	MLIR_PRESET_PASSES,
 	PASS_PRESETS,
 	llvmPipelineFor,
@@ -259,7 +260,9 @@ export function PassConfigDialog({ opened, onClose, options, onApply }: PassConf
 						config={mlirPasses}
 						onChange={setMlirPasses}
 						pipeline={mlirPipelineFor(mlirPasses)}
-						command={(pipeline) => `mlir-opt --pass-pipeline='builtin.module(${pipeline === 'builtin.module()' ? '' : pipeline})'`}
+						command={(pipeline) =>
+							pipeline === MLIR_NO_PASSES ? 'no optimization pass; only the lowering runs' : `mlir-opt --pass-pipeline='builtin.module(${pipeline})'`
+						}
 						presetPasses={MLIR_PRESET_PASSES}
 					/>
 				</Tabs.Panel>
