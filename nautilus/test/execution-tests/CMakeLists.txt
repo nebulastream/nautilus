@@ -93,6 +93,22 @@ list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
 
 catch_discover_tests(nautilus-execution-tests EXTRA_ARGS --allow-running-no-tests)
 
+# Save in one process, load in another (07 §6, M5.1): the helper starts itself as the second process, so the module is
+# loaded under a new process token and a new address space layout. It needs a build id to name the thunks and the
+# destructors of the portable module (the mode 2 pointers).
+if (ENABLE_TRACING AND ENABLE_COMPILER AND UNIX)
+    add_executable(nautilus-image-roundtrip ImageRoundTrip.cpp)
+    target_link_libraries(nautilus-image-roundtrip PRIVATE nautilus)
+    if (ENABLE_LOGGING)
+        target_link_libraries(nautilus-image-roundtrip PRIVATE spdlog::spdlog)
+    endif ()
+    if (NOT APPLE)
+        target_link_options(nautilus-image-roundtrip PRIVATE -Wl,--build-id)
+    endif ()
+    add_test(NAME image-roundtrip-fresh-process
+            COMMAND nautilus-image-roundtrip selftest ${CMAKE_CURRENT_BINARY_DIR}/image-roundtrip)
+endif ()
+
 if (ENABLE_TRACING)
     if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # using Clang
