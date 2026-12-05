@@ -4,8 +4,12 @@
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/RuntimeBinding.hpp"
 #include "nautilus/Symbols.hpp"
+#include "nautilus/config.hpp"
 #include "nautilus/val.hpp"
 #include <catch2/catch_all.hpp>
+
+// the tests compile modules: a build without the compiler or tracing runs them interpreted
+#if defined(ENABLE_COMPILER) && defined(ENABLE_TRACING)
 
 namespace nautilus::engine {
 namespace {
@@ -207,3 +211,5 @@ TEST_CASE("Images: getFunction accepts a type that has no NIR type word", "[arti
 }
 
 } // namespace nautilus::engine
+
+#endif
