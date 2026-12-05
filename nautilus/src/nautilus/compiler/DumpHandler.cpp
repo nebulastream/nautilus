@@ -15,19 +15,25 @@ std::filesystem::path getRootPath(const engine::Options&, const nautilus::compil
 }
 
 DumpHandler::DumpHandler(const engine::Options& options, const nautilus::compiler::CompilationUnitID& id)
-    : options(options), id(id), rootPath(getRootPath(options, id, shallCreateFolder())) {
+    : options(options), id(id) {
+	if (options.hasDumpOptions()) {
+		rootPath = getRootPath(options, id, shallCreateFolder());
+		hasRootPath = true;
+	}
 }
 
 bool DumpHandler::shallCreateFolder() const {
 	// We should only create a folder, if we dump to a file later on.
 	// This means that we must check if we generally dump something and dump something to a file
 	bool generallyDump = shouldDump("after_tracing");
+	generallyDump = generallyDump or shouldDump("after_nir_tracing");
+	generallyDump = generallyDump or shouldDump("after_nir_conversion");
 	generallyDump = generallyDump or shouldDump("after_ir_creation");
 	generallyDump = generallyDump or shouldDump("after_mlir_generation");
+	generallyDump = generallyDump or shouldDump("after_mlir_lowering");
 	generallyDump = generallyDump or shouldDump("before_llvm_optimization");
 	generallyDump = generallyDump or shouldDump("after_llvm_generation");
 	generallyDump = generallyDump or shouldDump("after_cpp_generation");
-	generallyDump = generallyDump or shouldDump("after_bc_generation");
 	generallyDump = generallyDump or shouldDump("after_tbc_generation");
 	generallyDump = generallyDump or shouldDump("after_asmjit_generation");
 	generallyDump = generallyDump or shouldDump("after_asmjit_assembly");
@@ -49,7 +55,9 @@ void DumpHandler::forceDump(std::string_view dumpName, std::string_view extensio
 		fmt::println("{}", content);
 	}
 	if (dumpToFile()) {
-		auto filePath = rootPath / fmt::format("{}.{}", dumpName, extension);
+		// Without a `dump.*` option the folder was not resolved (and, as before, is not created)
+		const auto root = hasRootPath ? rootPath : getRootPath(options, id, false);
+		auto filePath = root / fmt::format("{}.{}", dumpName, extension);
 		common::File::createFile(filePath.string(), content);
 		fmt::println("{} -- {} -- file://{}", dumpName, id, filePath.native());
 		generatedFilesByType[std::string(dumpName)] = filePath.string();
@@ -57,6 +65,9 @@ void DumpHandler::forceDump(std::string_view dumpName, std::string_view extensio
 }
 
 bool DumpHandler::shouldDump(std::string_view dumpName) const {
+	if (!options.hasDumpOptions()) {
+		return false;
+	}
 	return options.getOptionOrDefault("dump.all", false) ||
 	       options.getOptionOrDefault("dump." + std::string(dumpName), false);
 }

@@ -1,6 +1,8 @@
 // Client-side mirror of the server API types (tools/playground/server/src/types.ts).
 
-export const BACKENDS = ['mlir', 'cpp', 'bc', 'tbc', 'asmjit', 'cuda', 'metal'] as const;
+import { llvmPipelineFor, mlirPipelineFor, normalizePassConfig, type PassConfig } from './lib/passes';
+
+export const BACKENDS = ['mlir', 'cpp', 'tbc', 'asmjit', 'cuda', 'metal'] as const;
 export type Backend = (typeof BACKENDS)[number];
 
 export interface CompileOptions {
@@ -9,6 +11,32 @@ export interface CompileOptions {
 	enableStrengthReduction?: boolean;
 	enableDwarf?: boolean;
 	maxPipelineIterations?: number;
+	/** MLIR backend: which MLIR passes run before lowering (edited in the pass dialog). */
+	mlirPasses?: PassConfig;
+	/** MLIR backend: which LLVM passes run (edited in the pass dialog). */
+	llvmPasses?: PassConfig;
+}
+
+/** What the server accepts: the pass selections flattened to pipeline text. */
+type WireOptions = Omit<CompileOptions, 'mlirPasses' | 'llvmPasses'> & {
+	mlirPassPipeline?: string;
+	llvmPassPipeline?: string;
+};
+
+function toWireOptions(backend: Backend, options: CompileOptions): WireOptions {
+	const { mlirPasses, llvmPasses, ...rest } = options;
+	const wire: WireOptions = { ...rest };
+	if (backend === 'mlir') {
+		const mlirPipeline = mlirPasses && mlirPipelineFor(normalizePassConfig(mlirPasses));
+		const llvmPipeline = llvmPasses && llvmPipelineFor(normalizePassConfig(llvmPasses));
+		if (mlirPipeline) {
+			wire.mlirPassPipeline = mlirPipeline;
+		}
+		if (llvmPipeline) {
+			wire.llvmPassPipeline = llvmPipeline;
+		}
+	}
+	return wire;
 }
 
 export interface Stage {
@@ -97,13 +125,15 @@ export async function compile(
 	const response = await fetch('/api/compile', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ source, backend, options }),
+		body: JSON.stringify({ source, backend, options: toWireOptions(backend, options) }),
 	});
 	const body = (await response.json()) as { jobId?: string; cached?: boolean; result?: CompileResult; error?: string };
 	if (!response.ok) {
 		throw new ApiError(body.error ?? `request failed (${response.status})`);
 	}
-	if (body.cached && body.result) {
+	// Cache hits and synchronous backends (the Cloudflare Worker runs the job
+	// inside this request) return the result inline instead of a job to poll.
+	if (body.result) {
 		return { status: body.result.status, result: body.result };
 	}
 	if (!body.jobId) {

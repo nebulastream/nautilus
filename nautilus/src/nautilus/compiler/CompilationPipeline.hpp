@@ -83,14 +83,49 @@ public:
 	 * @param ir The IR graph
 	 * @param backendName Which backend to use
 	 * @param statistics Optional statistics sink populated by the backend.
-	 * @return Compiled executable
+	 * @param unitId The compilation unit ID of this compile (dump directory, statistics). Empty: a fresh one. A
+	 *        promotion passes the tier-0 unit ID plus `_tier1`, so the dumps of one module sit side by side.
+	 * @param cancellation Checked by the backend at stage boundaries (null for a synchronous compile).
+	 * @param latencyCritical The compile is the tier-0 compile of a module that is promoted: the optional passes
+	 *        (03 §5) do not run unless `ir.runOptimizationPasses` is true, the required passes of plugins do.
+	 * @return Compiled executable; null only if @p cancellation was set
 	 */
-	[[nodiscard]] std::unique_ptr<Executable> compileIR(const std::shared_ptr<ir::IRGraph>& ir,
-	                                                    const std::string& backendName,
-	                                                    const engine::ModuleOptions& moduleOptions,
-	                                                    CompilationStatistics* statistics = nullptr) const;
+	[[nodiscard]] std::unique_ptr<Executable>
+	compileIR(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
+	          const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics = nullptr,
+	          const CompilationUnitID& unitId = {}, const nirbackend::CancellationToken* cancellation = nullptr,
+	          bool latencyCritical = false) const;
+
+	/// The compilation unit ID of @p ir: the ID the front end gave the compile that produced the graph. Empty without
+	/// tracing, where no graph exists.
+	[[nodiscard]] static CompilationUnitID unitIdOf(const ir::IRGraph& ir);
+
+	/// Whether @p ir is the carrier of the NIR front end: it holds the NIR module and no 0.3 IR (yet).
+	[[nodiscard]] static bool carriesOnlyNir(const ir::IRGraph& ir);
+
+	/**
+	 * @brief Makes @p ir ready for the backend @p backendName.
+	 *
+	 * The NIR front end hands on a graph that only carries the NIR module. A backend that compiles NIR
+	 * (`CompilationBackend::compilesNir`) takes it as it is; for the others the 0.3 IR is built from the module (the
+	 * temporary bridge of the cut-over, `NirToIR.hpp`). A graph that has its IR already is left alone. `compileIR`
+	 * calls this; a caller that hands the graph to a backend itself (the background promotion) must call it first, on
+	 * the thread that compiles.
+	 */
+	void prepareFor(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
+	                const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics = nullptr) const;
 
 private:
+	/// The NIR front end: traces with the direct NIR tracer, converts, and returns a graph that carries the SSA module.
+	[[nodiscard]] std::shared_ptr<ir::IRGraph> traceToNir(std::list<CompilableFunction>& functions,
+	                                                      const engine::ModuleOptions& moduleOptions,
+	                                                      CompilationStatistics* statistics,
+	                                                      const CompilationUnitID& compilationId,
+	                                                      const DumpHandler& dumpHandler) const;
+	/// Builds the 0.3 IR of the graph's NIR module into the graph and runs the passes the backends need on it.
+	void lowerToIR(ir::IRGraph& graph, const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
+	               DumpHandler& dumpHandler) const;
+
 	const engine::Options options;
 	const CompilationBackendRegistry* backends;
 

@@ -1,4 +1,4 @@
-export const BACKENDS = ['mlir', 'cpp', 'bc', 'tbc', 'asmjit', 'cuda', 'metal'] as const;
+export const BACKENDS = ['mlir', 'cpp', 'tbc', 'asmjit', 'cuda', 'metal'] as const;
 export type Backend = (typeof BACKENDS)[number];
 
 export interface CompileOptions {
@@ -7,7 +7,19 @@ export interface CompileOptions {
 	enableStrengthReduction?: boolean;
 	enableDwarf?: boolean;
 	maxPipelineIterations?: number;
+	/** MLIR backend: MLIR pass pipeline run before the lowering to the LLVM dialect (`mlir-opt` syntax). */
+	mlirPassPipeline?: string;
+	/** MLIR backend: LLVM pass pipeline (`opt -passes=` syntax); replaces the fixed -O3. */
+	llvmPassPipeline?: string;
 }
+
+/**
+ * Characters a pass pipeline may contain. No `/`, quotes or `$`: a pass option
+ * (for example `location-snapshot{filename=...}`) cannot name a path, and the
+ * text can never be mistaken for shell syntax. Mirrored in runner/cf_agent.py.
+ */
+export const PASS_PIPELINE_PATTERN = /^[A-Za-z0-9_.,<>(){}=:; -]*$/;
+export const PASS_PIPELINE_MAX_LENGTH = 2000;
 
 export interface CompileRequest {
 	source: string;

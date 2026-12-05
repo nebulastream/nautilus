@@ -1,0 +1,102 @@
+name: Playground (Cloudflare)
+run-name: Playground Cloudflare ${{ github.event_name }} by ${{ github.actor }}
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'tools/playground/**'
+      - '.github/workflows/playground-cloudflare.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'tools/playground/**'
+      - '.github/workflows/playground-cloudflare.yml'
+  # The runner image bundles the whole repository (nautilus + MLIR), so changes
+  # outside tools/playground/ do not redeploy on their own. Run this by hand to
+  # roll the playground forward to a new nautilus revision.
+  workflow_dispatch:
+
+# The jobs only read the repository; Cloudflare is reached with its own secrets.
+permissions:
+  contents: read
+
+# Never cancel a running deploy half way through the image push; queue instead.
+concurrency:
+  group: playground-cloudflare-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Typecheck worker and web app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            tools/playground/cloudflare/package-lock.json
+            tools/playground/web/package-lock.json
+      - name: Typecheck worker
+        working-directory: tools/playground/cloudflare
+        run: |
+          npm ci
+          npm run typecheck
+      - name: Typecheck and build web app
+        working-directory: tools/playground/web
+        run: |
+          npm ci
+          npm run build
+
+  deploy:
+    name: Deploy to Cloudflare
+    needs: check
+    # Only main deploys; pull requests stop after the typecheck.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    # Full nautilus + MLIR image build without a layer cache.
+    timeout-minutes: 120
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check Cloudflare secrets
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Set the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      # The image build needs several GB for the toolchain, MLIR and the build tree.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Builds the web app and the example bundle, builds the runner image with
+      # the runner's Docker, pushes it and deploys the Worker (see the script).
+      - name: Deploy
+        working-directory: tools/playground/cloudflare
+        run: bash scripts/deploy.sh
+      # Optional: set the repository variable PLAYGROUND_URL (for example
+      # https://nautilus.grulich.me). Only /api/meta is
+      # called, so the check never starts a container.
+      - name: Verify deployed version
+        if: vars.PLAYGROUND_URL != ''
+        env:
+          PLAYGROUND_URL: ${{ vars.PLAYGROUND_URL }}
+        run: |
+          expected="$(git rev-parse --short HEAD)"
+          for attempt in 1 2 3 4 5; do
+            actual="$(curl -fsS "$PLAYGROUND_URL/api/meta" | jq -r '.version.commit' || true)"
+            [ "$actual" = "$expected" ] && { echo "playground serves $actual"; exit 0; }
+            echo "attempt $attempt: got '$actual', expected '$expected'"
+            sleep 10
+          done
+          exit 1

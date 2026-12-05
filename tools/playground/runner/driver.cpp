@@ -30,6 +30,11 @@ struct DriverArgs {
 	bool enableStrengthReduction = false;
 	bool enableDwarf = false;
 	int maxPipelineIterations = 4;
+	// Pass selection of the MLIR backend: MLIR pass pipeline run before the
+	// lowering to the LLVM dialect, and LLVM pass pipeline (textual syntax of
+	// `opt -passes=`). Empty keeps the engine defaults.
+	std::string mlirPasses;
+	std::string llvmPasses;
 };
 
 DriverArgs parseArgs(int argc, char** argv) {
@@ -48,6 +53,10 @@ DriverArgs parseArgs(int argc, char** argv) {
 			args.enableStrengthReduction = true;
 		} else if (arg == "--enable-dwarf") {
 			args.enableDwarf = true;
+		} else if (arg.starts_with("--mlir-passes=")) {
+			args.mlirPasses = arg.substr(14);
+		} else if (arg.starts_with("--llvm-passes=")) {
+			args.llvmPasses = arg.substr(14);
 		} else if (arg.starts_with("--max-iterations=")) {
 			args.maxPipelineIterations = std::atoi(std::string(arg.substr(17)).c_str());
 			if (args.maxPipelineIterations < 1 || args.maxPipelineIterations > 8) {
@@ -98,6 +107,9 @@ int main(int argc, char** argv) {
 	// Single-tier, synchronous compile: no background promotion threads and
 	// no second dump directory from a tier-1 recompile.
 	options.setOption("engine.tiered.backgroundPromotion", false);
+	// The playground shows the 0.3 pipeline (trace, IR, one dump per IR pass); its port to the NIR stages is M4.2's
+	// remaining item (docs/plans/nautilus-0.4/16-implementation-plan.md).
+	options.setOption("tracing.nirTracer", false);
 	options.setOption("dump.all", true);
 	options.setOption("ir.dumpAfterEachPass", true);
 	options.setOption("dump.graph", true);
@@ -120,6 +132,16 @@ int main(int argc, char** argv) {
 		// Only consumed by the MLIR backend; harmless (ignored) on the others.
 		options.setOption("debug", true);
 	}
+	if (!args.mlirPasses.empty()) {
+		options.setOption("mlir.passPipeline", args.mlirPasses);
+	}
+	if (!args.llvmPasses.empty()) {
+		options.setOption("llvm.passPipeline", args.llvmPasses);
+	}
+	// Generate machine code inside compile(): an LLVM pass pipeline only runs
+	// then, so its output (and any error in it) must exist before the manifest
+	// is written. Ignored by the other backends.
+	options.setOption("mlir.eager_compilation", true);
 
 	std::vector<playground::StatEntry> statistics;
 	try {

@@ -6,6 +6,7 @@
 #include "nautilus/compiler/backends/mlir/LLVMIROptimizer.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRExecutable.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRLoweringProvider.hpp"
+#include "nautilus/compiler/backends/mlir/MLIRNirBackend.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRPassManager.hpp"
 #include "nautilus/compiler/backends/mlir/debug/DebugInfoOptions.hpp"
 #include "nautilus/compiler/backends/mlir/intrinsics/MLIRBackendIntrinsic.hpp"
@@ -44,7 +45,16 @@ MLIRCompilationBackend::MLIRCompilationBackend() {
 std::unique_ptr<Executable> MLIRCompilationBackend::compile(const std::shared_ptr<ir::IRGraph>& ir,
                                                             const DumpHandler& dumpHandler,
                                                             const engine::Options& options,
-                                                            CompilationStatistics* statistics) const {
+                                                            CompilationStatistics* statistics,
+                                                            const nirbackend::CancellationToken* cancellation) const {
+	// The graph of the NIR front end carries the module and no IR: it compiles natively (M4.5)
+	if (ir->getNirModule() != nullptr && ir->getFunctionOperations().empty()) {
+		auto module = std::static_pointer_cast<const nir::Module>(ir->getNirModule());
+		// the traced module is process-local: its pointers are addresses, so the host resolves nothing
+		const nirbackend::CompileContext context {dumpHandler, options, statistics, cancellation,
+		                                          nirbackend::hostEnvironmentFor(ir->getImportLink())};
+		return MLIRNirBackend().compileNamed(std::move(module), context, ir->getId());
+	}
 	const auto backendStart = std::chrono::steady_clock::now();
 
 	// 1. Create the MLIRLoweringProvider and lower the given Nautilus IR. Return
@@ -59,7 +69,7 @@ std::unique_ptr<Executable> MLIRCompilationBackend::compile(const std::shared_pt
 	::mlir::LLVM::registerInlinerInterface(registry);
 
 	::mlir::MLIRContext context(registry);
-	if (not options.getOptionOrDefault("mlir.enableMultithreading", true)) {
+	if (not options.getOptionOrDefault("mlir.enableMultithreading", false)) {
 		context.disableMultithreading();
 	}
 
@@ -148,12 +158,25 @@ std::unique_ptr<Executable> MLIRCompilationBackend::compile(const std::shared_pt
 	// 2.b Take the MLIR module from the MLIRLoweringProvider and apply lowering
 	// and optimization passes.
 	const auto pipelineStart = std::chrono::steady_clock::now();
-	if (mlir::MLIRPassManager::lowerAndOptimizeMLIRModule(mlirModule, {}, debugInfo)) {
+	// `mlir.passPipeline` picks the optimization passes in MLIR's textual
+	// pipeline syntax; unset keeps the default (the inliner).
+	const auto mlirPassPipeline = options.getOptionOrDefault<std::string>("mlir.passPipeline", "");
+	if (mlir::MLIRPassManager::lowerAndOptimizeMLIRModule(mlirModule, {}, debugInfo, mlirPassPipeline)) {
 		throw RuntimeException("Could not lower and optimize MLIR module.");
 	}
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("mlir.pipeline.ms", pipelineStart);
 	}
+
+	// 2.c dump the module after the optimization passes and the lowering to the
+	// LLVM dialect, i.e. what is handed to the LLVM IR translation.
+	dumpHandler.dump("after_mlir_lowering", "mlir", [&]() {
+		::mlir::OpPrintingFlags flags;
+		std::string result;
+		auto output = llvm::raw_string_ostream(result);
+		mlirModule->print(output, flags);
+		return result;
+	});
 
 	// 3. Lower MLIR module to LLVM IR and create LLVM IR optimization pipeline.
 	const auto optPipelineStart = std::chrono::steady_clock::now();
