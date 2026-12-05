@@ -126,9 +126,9 @@ unchanged from the cut-over on, on every enabled backend.
    | `api-compat` | PR 6 | `test/api-compat/` on every enabled backend (GPU tests from PR 18) | from the cut-over |
    | `latency-corpus` | PR 2 | corpus under callgrind in the pinned container (single-tier, ASLR off, CPU dispatch pinned, [10 §2](10-observability.md)), as instruction-count ratios against the recorded 0.3 baselines (gated); wall clock (reported). Built as two jobs: `callgrind-gate` (the counts, gated, [10 §2.1](10-observability.md)) and `latency-corpus` (wall clock, reports) | from the cut-over (before: reports the 0.3 pipeline) |
    | `baselines-0.3` | PR 2 | on `nautilus-0.4`: checks out `main`, builds it in the same container with the corpus driver and refreshes `test/baselines/0.3/` | — |
-   | `nebulastream-0.4` | PR 2 | NebulaStream against `nautilus-0.4` (D16) | from the M4 exit (before: reports) |
-   | `tpch-duck` | PR 9 | nautilus-duck TPC-H tracing and execution | from the M4 exit (before: reports) |
-   | `stencil-check` | PR 5 | `tools/stencils/build_stencils.py` output matches the checked-in `tbc` stencil tables for all three targets | always |
+   | `nebulastream-0.4` | PR 2 | NebulaStream against `nautilus-0.4` (D16) | from the M4 exit (before: reports); as built (M4.10): skipped on pull requests until the `nebulastream` label or `NEBULASTREAM_04_GATING=true`; never run against 0.4 |
+   | `tpch-duck` | PR 9 | nautilus-duck TPC-H tracing and execution | from the M4 exit (before: reports); as built (M4.10): skipped until `TPCH_DUCK_ENABLED=true`, gates once it runs; never run |
+   | `stencil-check` | PR 5 | `tools/stencils/build_stencils.py` output matches the checked-in `tbc` stencil tables for all three targets | always (the job came with M4.10: `build_stencils.py --check`) |
    | `asm-diff` | PR 7 | `asmjit` assembly of the corpus against the 0.3 baseline | from PR 7 or PR 6, whichever is later (before the cut-over it would diff 0.3 against itself) |
    | `nebulastream-cache` | PR 13 | the NebulaStream suite cold, then warm, with `ENABLE_CACHE_PLUGIN=ON` (M5.7, [08 §5.1](08-caching.md)), manual or nightly | reports; the M5 exit is checked on the reference machine |
    | `llvm-ir-test` and the inlining-plugin step (existing) | — | MLIR reference IR and the `inlining` plugin suite | never switched off: MLIR stayed on through the bridge (PR 6), the LLVM IR tests pinned `tracing.nirTracer=false`; on the NIR pipeline with regenerated reference IR from PR 8 (M4.5) |
@@ -1526,6 +1526,144 @@ checked at M4.2.
   `tpch-duck` legs start gating.
 - **Done when:** [05 §9](05-backends.md) and [11 §7](11-tiered-compilation.md)
   hold; NebulaStream and TPC-H green.
+
+- **Status (PR 12, #604).** Built, on top of the stack of #596; the measurements are those of the `callgrind-gate`,
+  `asm-diff` and `latency-corpus` artifacts of the head of that PR.
+  - *Every backend on except GPU.* `tbc` (interpreter and `tbc.mode=jit`), `cpp`, `asmjit` (x86-64 and AArch64) and
+    `mlir` compile NIR as it is, with `debug`, `perf` and `perf.sample` (M4.8) and imports (M4.6); every execution test
+    runs on each of them in the default pipeline, and the fuzzer replay runs on each, also with forced promotion. Only the GPU
+    backends read the 0.3 trace (`needs03Frontend`), until M7. The `nir-tbc`, `legacy-tbc` and `legacy-asmjit` test
+    backends and the 0.3 pipeline stay as the fallback of one release (M4.2); deleting them is not part of this item.
+    `docs/options.md` and `backends/AGENTS.md` still said that `mlir` gets the bridged 0.3 IR and that `debug` and
+    `perf` stay on the 0.3 path; both are corrected. `ENABLE_ASMJIT_BACKEND` is now ON only on x86-64 and AArch64 hosts,
+    so that "`tbc` elsewhere" of D3 holds in a build.
+  - *D10/D11 on every backend, seen from `val<T>`.* `ArithmeticSemanticsTest.cpp` runs, on every backend of the default
+    pipeline, the edge cases of 05 §9 against a C++ oracle: division and remainder of every integer width by every edge
+    value (zero divisor and `MIN / -1` throw `ArithmeticException`), shifts by amounts from `INT_MIN` to `INT_MAX`
+    (masked to the promoted width), float and double to every integer width (NaN, ±inf, out-of-range saturate), and the
+    same division cases on both sides of a tier promotion. The `.nir` corpus of `nautilus-nir-run` already ran the same
+    cases on every backend; this adds the front end and the engine.
+  - *`stencil-check`.* The checked-in `tbc` stencil tables had fallen behind `TBCStencilSource.cpp` (their source hash
+    was stale; the code bytes are unchanged), and the CI job that the table of §3 lists for PR 5 did not exist.
+    `tools/stencils/build_stencils.py --check` regenerates the three targets into a scratch directory and fails on any
+    difference except the compiler line; `pr.yml` runs it (`stencil-check`), after the tables were regenerated in a
+    commit of their own.
+  - *The M4 gates against the 0.3 baselines* (`callgrind-gate`, pinned image, x86-64, Ir of one compile as a ratio to
+    the same driver built from `main`; threshold = ratchet, target = the plan's budget). Result: 0 failures, identity
+    check passed (two runs, equal counts), **47 of 48 cases meet every target, one misses**; the table lists every case.
+    A ratio is "met" when it is at or below its target (1.0 unless a target is shown).
+
+    | case | total | tracing | ir | backend |
+    |---|---|---|---|---|
+    | straight/100/tbc | 0.141 | 0.589 | 0.063 | 0.098 |
+    | straight/100/asmjit | 0.196 | 0.589 | 0.063 | 0.333 |
+    | straight/1000/tbc | 0.125 (target 0.295) | 0.561 (target 0.583) | 0.053 (target 0.142) | 0.079 |
+    | straight/1000/asmjit | 0.180 (target 0.275) | 0.561 (target 0.583) | 0.053 (target 0.142) | 0.315 (target 0.583) |
+    | straight/10000/tbc | 0.125 (target 0.295) | 0.569 (target 0.583) | 0.053 (target 0.142) | 0.079 |
+    | straight/10000/asmjit | 0.180 (target 0.275) | 0.569 (target 0.583) | 0.053 (target 0.142) | 0.311 (target 0.583) |
+    | chainedIf/10/tbc | 0.226 | 0.722 | 0.107 | 0.229 |
+    | chainedIf/10/asmjit | 0.296 | 0.722 | 0.107 | 0.505 |
+    | chainedIf/100/tbc | 0.319 | 0.519 | 0.079 | 0.202 |
+    | chainedIf/100/asmjit | 0.355 | 0.519 | 0.079 | 0.489 |
+    | chainedIf/300/tbc | 0.403 | 0.502 | 0.075 | 0.202 |
+    | chainedIf/300/asmjit | 0.419 | 0.502 | 0.075 | 0.488 |
+    | chainedIfRegion/10/tbc | 0.279 | 0.926 | 0.125 | 0.319 |
+    | chainedIfRegion/10/asmjit | 0.384 | 0.926 | 0.125 | 0.750 |
+    | chainedIfRegion/100/tbc | 0.233 | 0.839 | 0.089 | 0.273 |
+    | chainedIfRegion/100/asmjit | 0.350 | 0.839 | 0.089 | 0.777 |
+    | chainedIfRegion/300/tbc | 0.225 | 0.818 | 0.084 | 0.267 |
+    | chainedIfRegion/300/asmjit | 0.347 | 0.818 | 0.084 | 0.784 |
+    | loopBody/100/tbc | 0.161 | 0.601 | 0.082 | 0.143 |
+    | loopBody/100/asmjit | 0.242 | 0.601 | 0.082 | 0.437 |
+    | loopBody/1000/tbc | 0.139 (target 0.308) | 0.552 (target 0.674) | 0.069 (target 0.144) | 0.125 |
+    | loopBody/1000/asmjit | 0.223 (target 0.287) | 0.552 (target 0.674) | 0.069 (target 0.144) | 0.414 (target 0.426) |
+    | loopBody/10000/tbc | 0.137 (target 0.308) | 0.530 (target 0.674) | 0.068 (target 0.144) | 0.111 |
+    | loopBody/10000/asmjit | 0.220 (target 0.287) | 0.530 (target 0.674) | 0.068 (target 0.144) | 0.412 (target 0.426) |
+    | chainedIfExplicit/10/tbc | 0.187 | 0.462 | 0.106 | 0.250 |
+    | chainedIfExplicit/10/asmjit | 0.310 | 0.462 | 0.106 | 0.723 |
+    | chainedIfExplicit/100/tbc | 0.082 | 0.065 | 0.073 | 0.215 |
+    | chainedIfExplicit/100/asmjit | 0.190 | 0.065 | 0.073 | 0.885 |
+    | chainedIfExplicit/300/tbc | 0.041 | 0.023 | 0.070 | 0.213 |
+    | chainedIfExplicit/300/asmjit | 0.120 | 0.023 | 0.070 | 1.106 **MISS** |
+    | loopBodyExplicit/100/tbc | 0.139 | 0.432 | 0.080 | 0.142 |
+    | loopBodyExplicit/100/asmjit | 0.224 | 0.432 | 0.080 | 0.438 |
+    | loopBodyExplicit/1000/tbc | 0.114 | 0.370 | 0.065 | 0.124 |
+    | loopBodyExplicit/1000/asmjit | 0.200 | 0.370 | 0.065 | 0.414 |
+    | loopBodyExplicit/10000/tbc | 0.114 | 0.362 | 0.065 | 0.111 |
+    | loopBodyExplicit/10000/asmjit | 0.199 | 0.362 | 0.065 | 0.412 |
+    | loopInvariantReassign/100/tbc | 0.174 | 0.599 | 0.087 | 0.141 |
+    | loopInvariantReassign/100/asmjit | 0.252 | 0.599 | 0.087 | 0.438 |
+    | loopInvariantReassign/1000/tbc | 0.151 | 0.551 | 0.074 | 0.112 |
+    | loopInvariantReassign/1000/asmjit | 0.231 | 0.551 | 0.074 | 0.414 |
+    | calls/100/tbc | 0.418 | 0.797 | 0.205 | 0.504 |
+    | calls/100/asmjit | 0.548 | 0.797 | 0.205 | 0.710 |
+    | calls/1000/tbc | 0.404 | 0.735 | 0.177 | 0.536 |
+    | calls/1000/asmjit | 0.539 | 0.735 | 0.177 | 0.715 |
+    | calls/5000/tbc | 0.401 | 0.719 | 0.174 | 0.528 |
+    | calls/5000/asmjit | 0.538 | 0.719 | 0.174 | 0.718 |
+    | distinctSites1024/1/tbc | 0.187 | 0.296 (target 0.700) | 0.121 | 0.080 |
+    | distinctSites1024/1/asmjit | 0.246 | 0.296 (target 0.700) | 0.121 | 0.315 |
+
+    The miss: `chainedIfExplicit/300/asmjit`, backend, 1.106 against 1.0 (it is 0.89 at N = 100 and 0.73 at N = 10).
+    Its NIR keeps a phi per diamond (`conversion.removedPhis` 0, against 299 for the implicit twin `chainedIf/300`),
+    `asmjit.lowering.fusedBranches` is 0 (300 for the twin) and the code is 22,319 bytes (4,726), so AsmJit's allocator
+    has about 2.3 times the work of the twin on the same number of branches. It is not one of the targets of 05 §4.3
+    (linear code and `calls`), it is "no case slower than 0.3" of README §6.2, and it is open (below). The first
+    recording had three more unmet targets (tracer on linear code, `asmjit` backend on `loopBody`, tracer on `calls`);
+    they are met now (10 §2.1).
+  - *Code quality.* `asm-diff`: no code-size regression against the 0.3 corpus (`straight` 0.91, `loopBody` 0.91,
+    `chainedIf` 0.44, `chainedIfRegion` 0.76 of 0.3's bytes; `calls` and `distinctSites1024` equal; `straight/100` is
+    3 bytes larger, within the job's tolerance) and no loop with more instructions than in the 0.3 lowering
+    (`loop-diff`). Wall clock on the shared runner (the `latency-corpus` job, reported and not gated): `straight/10000`
+    on `asmjit` compiles in about 12 ms in total, which is 0.24 µs per 0.3 IR operation (50,001) against the budget of
+    0.75; the reference machine decides.
+  - *D3 is taken* and recorded in the README with these numbers: `asmjit` is the default on x86-64 and AArch64, `tbc`
+    elsewhere. It was already what the engine does (tier 0 prefers `asmjit`, then `tbc`).
+  - *The NebulaStream and TPC-H legs.* `tpch-duck.yml` and `nebulastream.yml` exist and are skipped cleanly: the first
+    until the repository variable `TPCH_DUCK_ENABLED` is `true`, the second on pull requests until the label
+    `nebulastream` is set or, new here, the variable `NEBULASTREAM_04_GATING` is `true` and the pull request targets
+    `nautilus-0.4`. `nebulastream-nightly-0.4.yml` records a nightly run of `nautilus-0.4` once it is on the default
+    branch. None of these has run against 0.4 (the latest `main` nightlies of `nebulastream.yml` themselves fail in
+    "Build nautilus and swap it into the image's vcpkg tree" and the system tests).
+
+  **Open: needs the reference machine** (owner: the holder of the machine named in M1.10; run the `latency-corpus` and
+  `ExecutionBenchmark` on it for `main` and for the M4.10 head and add the figures here and to the README):
+  - end to end ≤ 0.75 µs/op on linear corpus code with `asmjit`, backend ≤ 0.25 µs/op, tracing and conversion ≤ 0.25
+    µs/op (05 §9, README §6.2); D3 stands on the instruction counts above until then and is reopened by a miss;
+  - no execution-time regression per backend on `ExecutionBenchmark`, `asmjit` included (05 §9, README §6.3);
+  - the MLIR fixed cost per promotion after warm-up at the level of #561 (11 §7).
+
+  **Open: needs the `nebulastream-0.4` job** (owner: whoever maintains the NebulaStream side of D16):
+  - run `nebulastream.yml` for `nautilus-0.4` once (`gh workflow run nebulastream.yml --ref nautilus-0.4`) and fix what
+    it finds (a NebulaStream patch if its plugins need one, plan §3 rule 9);
+  - mean time to tier 1 on the NebulaStream suite, with one worker per four cores, no worse than 0.3's (11 §7);
+  - set `NEBULASTREAM_04_GATING=true` and add the job to the required checks of `nautilus-0.4`, which is what "starts
+    gating" means; until then it reports.
+
+  **Open: needs the `tpch-duck` job** (owner: nautilus-duck's maintainer; the secret `NAUTILUS_DUCK_TOKEN` if it is
+  private, the commands of `tools/tpch/run-tpch.sh` confirmed, `TPCH_DUCK_ENABLED=true`):
+  - the 0.3 baseline (`baselines-0.3`) and a first run of the 22 queries, which have never run;
+  - TPC-H execution time per backend against 0.3 (05 §9, README §6.3): `tools/tpch/summarize.py` summarizes tracing
+    statistics only, so it needs an execution-time column once the harness is known;
+  - the M2.8 and M3.10 TPC-H criteria (re-run share ≤ 35%, copies a quarter below 0.3, operation counts), which the
+    job gates once it runs.
+
+  **Open, not external:**
+  - `chainedIfExplicit/300/asmjit` backend (above): fuse the compare-branch of a diamond with a phi and avoid the
+    code growth, then re-ratchet with `callgrind-gate.py update`;
+  - the fuzzer's own generation of D10/D11 edge cases (unconstrained divisors and shift amounts, saturating casts, an
+    oracle that expects the exception): `EvalNative.hpp` still forces non-zero, non-`-1` divisors and masked shifts, so
+    the random programs do not reach them; the exit criterion of M6 (06 §6) repeats this; `ArithmeticSemanticsTest.cpp`
+    and the `.nir` corpus cover the cases on every backend until then;
+  - `callgrind-gate` keeps `continue-on-error: true` and is not a required check, as its own comment prescribes until
+    the job has been stable over several runs on the branch (two completed runs so far); flipping it is a one-line
+    change after that;
+  - the callgrind gate measures x86-64 only (the pinned image); AArch64 is covered by the execution tests of the
+    `ubuntu-24.04-arm` leg and by no instruction-count gate;
+  - the 0.3 pipeline (`tracing.nirTracer=false`, `IRGraph`, the IR passes, `MLIRLoweringProvider`, `CPPLoweringProvider`,
+    the legacy test backends) is still in the tree as the fallback of one release (M4.2); the README says it is deleted
+    at the cut-over, so its deletion needs a decision by the owner;
+  - the Caches bullet of 11 §6 (M5.7) and the other "Not done" items of M4.1–M4.9 above are unchanged by this item.
 
 ## 11. M5 Reuse
 
