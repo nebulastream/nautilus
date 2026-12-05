@@ -33,6 +33,10 @@ class ModuleRegistry;
 struct SessionAccess;
 } // namespace nautilus::link
 
+namespace nautilus::persist {
+struct Persistence;
+} // namespace nautilus::persist
+
 namespace nautilus::engine {
 
 /// The executable a module runs (11-tiered-compilation.md §4.3).
@@ -133,6 +137,14 @@ struct ModuleState {
 	/// link::ModuleHandle, type-erased). Declared first so that it is destroyed last: the module's code goes before the
 	/// modules it calls.
 	std::shared_ptr<void> link;
+	/// What `saveModule` and `explain()` read of the compile: the NIR the module was compiled from and the result of
+	/// the eligibility scan. Null for a module without NIR (the 0.3 pipeline, an interpreted module). Set once, before
+	/// the module is returned.
+	std::shared_ptr<const persist::Persistence> persistence;
+	/// Set for a module loaded from an image: checks the signature a caller requests with `getFunction<Signature>`
+	/// against the image's (width and extension kind of the result and of every parameter, 07 §2). Throws on a
+	/// mismatch.
+	std::function<void(const std::string& function, const std::vector<uint32_t>& requested)> signatureCheck;
 	std::shared_ptr<compiler::Executable> executable;
 	std::unordered_map<std::string, std::any> interpretedFunctions;
 	ModuleVersion version {*this};
@@ -196,6 +208,12 @@ uint64_t ModuleVersion::fetch_add(uint64_t delta, std::memory_order order) {
  *
  * @tparam Signature Raw function signature, e.g. int32_t(int32_t, int32_t)
  */
+namespace details {
+/// The NIR type word of the C++ type @p T at a native boundary (13 §4.5.1); defined below.
+template <typename T>
+uint32_t signatureWordOf();
+} // namespace details
+
 template <typename Signature>
 class ModuleFunction;
 
@@ -397,6 +415,9 @@ public:
 	 */
 	template <typename Signature>
 	ModuleFunction<Signature> getFunction(const std::string& name) {
+		if (state_->signatureCheck) {
+			state_->signatureCheck(name, requestedSignature<Signature>());
+		}
 		return ModuleFunction<Signature>(state_, name);
 	}
 
@@ -521,6 +542,31 @@ public:
 	}
 
 private:
+	/// The type word of @p T, or 0xFFFFFFFF for a type NIR has no word for (an enum, a user type): such a position is
+	/// not checked.
+	template <typename T>
+	static uint32_t word() {
+		if constexpr (std::is_void_v<T> || requires { tracing::TypeResolver<T>::to_type(); }) {
+			return details::signatureWordOf<T>();
+		} else if constexpr (std::is_enum_v<T>) {
+			return word<std::underlying_type_t<T>>(); // an enum crosses the boundary as its integer
+		} else {
+			return 0xFFFFFFFFu;
+		}
+	}
+	template <typename Signature>
+	struct SignatureWords;
+	template <typename R, typename... Args>
+	struct SignatureWords<R(Args...)> {
+		static std::vector<uint32_t> get() {
+			return {word<R>(), word<Args>()...};
+		}
+	};
+	template <typename Signature>
+	static std::vector<uint32_t> requestedSignature() {
+		return SignatureWords<Signature>::get();
+	}
+
 	std::shared_ptr<details::ModuleState> state_;
 };
 

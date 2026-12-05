@@ -15,7 +15,10 @@
 
 namespace nautilus {
 class NautilusFunctionDefinition;
+namespace runtime_binding {
+struct Entry;
 }
+} // namespace nautilus
 
 namespace nautilus::tracing {
 
@@ -156,6 +159,11 @@ public:
 	/// Trace the address of the runtime binding @p name of @p size bytes and @p align alignment (`bind.addr`).
 	/// Tracers that record NIR implement it; the others throw.
 	virtual TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
+
+	/// Trace the address of the runtime binding @p entry of a `RuntimeBinding<T>` handle (07 §4). The registry snapshot
+	/// of the module being traced must hold exactly this registration, else `std::invalid_argument` is thrown, also
+	/// while the trace is paused. Tracers that record NIR implement it; the others throw.
+	virtual TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
 
 	/// Whether this tracer records the explicit control-flow constructs of `nautilus/control_flow.hpp` (`If`, `While`,
 	/// `For`, `Break`, `Continue`, `Return`) as blocks. A tracer that does not has the constructs run as the implicit

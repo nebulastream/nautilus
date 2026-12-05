@@ -4,6 +4,8 @@
 #include "nautilus/Executable.hpp"
 #include "nautilus/JITCompiler.hpp"
 #include "nautilus/Module.hpp"
+#include "nautilus/RuntimeBindingInfo.hpp"
+#include "nautilus/Symbols.hpp"
 #include "nautilus/common/RegionAttributes.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/core.hpp"
@@ -242,6 +244,30 @@ public:
 	NautilusModule createModule(std::string name) const;
 	NautilusModule createModule(std::string name, ModuleOptions overrides) const;
 
+	/**
+	 * @brief Installs the namer that names the native addresses of a traced module (07 §3).
+	 *
+	 * The tracer calls it as it creates each `pointers` entry (a callee, a destructor, a thunk, a traced host address);
+	 * an entry the namer names is `Portable`: it is saved by name and the module is valid in other processes. Without
+	 * a namer an entry stays process-local unless `engine.pointers.buildId` finds it in a loaded ELF object.
+	 * Must be called before the engine compiles its first module (`std::logic_error` otherwise), so that every module
+	 * of the engine is named by one namer.
+	 */
+	void setSymbolNamer(SymbolNamer namer) {
+		symbols_->setNamer(std::move(namer));
+	}
+
+	/// Installs the resolver that `loadModule` uses for the named entries of an image, and that modules traced here
+	/// use to resolve their own named entries. Same rule as `setSymbolNamer`.
+	void setSymbolResolver(SymbolResolver resolver) {
+		symbols_->setResolver(std::move(resolver));
+	}
+
+	/// The compiler of the engine, for `loadModule` (docs/plans/nautilus-0.4/07-serialization.md §2).
+	[[nodiscard]] const compiler::JITCompiler& getCompiler() const {
+		return *jit_;
+	}
+
 	/// The compiled modules of this engine that have a name, and the links between them.
 	[[nodiscard]] const std::shared_ptr<link::ModuleRegistry>& moduleRegistry() const {
 		return registry_;
@@ -276,6 +302,8 @@ public:
 private:
 	/// Declared first: modules hold it, and it outlives everything that unregisters from it.
 	std::shared_ptr<link::ModuleRegistry> registry_;
+	/// The namer and the resolver of the engine, shared with the options of every module it creates.
+	std::shared_ptr<details::SymbolEnvironment> symbols_ = std::make_shared<details::SymbolEnvironment>();
 	/**
 	 * @brief The chunk pool both arena pools draw from (`engine.arena.retainedBytes` bounds what it keeps idle).
 	 * Declared first: it outlives the arena pools and the compiler.
@@ -413,6 +441,18 @@ public:
 		moduleOptions_.setOption(name, value);
 	}
 
+	/**
+	 * @brief The runtime bindings this module is compiled with (docs/plans/nautilus-0.4/07-serialization.md §4).
+	 *
+	 * A snapshot of @p bindings: registrations added to it later are not seen. The traced functions may use only
+	 * handles of this snapshot (`compile()` throws `std::invalid_argument` otherwise), and the module's code reaches
+	 * each bound object at the address the snapshot holds. Replaces the registry the engine's options carried, an empty
+	 * one as well.
+	 */
+	void setRuntimeBindings(RuntimeBindings bindings) {
+		moduleOptions_.setRuntimeBindings(std::move(bindings));
+	}
+
 	/// Access this module's effective options (engine defaults + overrides).
 	[[nodiscard]] const ModuleOptions& getOptions() const {
 		return moduleOptions_;
@@ -481,6 +521,10 @@ public:
 	 * @return CompiledModule with all functions accessible by name
 	 */
 	CompiledModule compile() {
+		// from the first compile on, the namer and the resolver of the engine are fixed (07 §3)
+		if (const auto& symbols = moduleOptions_.symbolEnvironment(); symbols) {
+			symbols->freeze();
+		}
 		// A named module, or one with imports, takes part in the module registry of its engine (13 §4.4): the session
 		// reserves the name now, the compilation pipeline links the imports, and the commit registers the exports.
 		const bool linked = registry_ && (!name_.empty() || !imports_.empty());
@@ -534,22 +578,22 @@ private:
 };
 
 inline NautilusModule NautilusEngine::createModule() const {
-	return NautilusModule(*jit_, isCompiled(), options.deriveModuleOptions(), {}, registry_);
+	return createModule(std::string {}, ModuleOptions {});
 }
 
 inline NautilusModule NautilusEngine::createModule(ModuleOptions overrides) const {
-	auto moduleOptions = options.deriveModuleOptions();
-	moduleOptions.applyOverrides(overrides);
-	return NautilusModule(*jit_, isCompiled(), std::move(moduleOptions), {}, registry_);
+	return createModule(std::string {}, std::move(overrides));
 }
 
 inline NautilusModule NautilusEngine::createModule(std::string name) const {
-	return NautilusModule(*jit_, isCompiled(), options.deriveModuleOptions(), std::move(name), registry_);
+	return createModule(std::move(name), ModuleOptions {});
 }
 
 inline NautilusModule NautilusEngine::createModule(std::string name, ModuleOptions overrides) const {
 	auto moduleOptions = options.deriveModuleOptions();
 	moduleOptions.applyOverrides(overrides);
+	// the engine's symbols belong to every module it creates, whatever the overrides carried
+	moduleOptions.setSymbolEnvironment(symbols_);
 	return NautilusModule(*jit_, isCompiled(), std::move(moduleOptions), std::move(name), registry_);
 }
 

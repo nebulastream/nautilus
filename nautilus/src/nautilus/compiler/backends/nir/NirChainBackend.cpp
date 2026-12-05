@@ -17,8 +17,9 @@ std::unique_ptr<Executable> NirChainBackend::compile(const std::shared_ptr<ir::I
 	if (backend == nullptr) {
 		throw RuntimeException("The backend 'nirtbc' needs the tbc backend");
 	}
-	// the traced module is process-local: its pointers are addresses, so the host resolves nothing
-	CompileContext context {dumpHandler, options, statistics, cancellation, hostEnvironmentFor(ir->getImportLink())};
+	// a pointer of the module is an address, a symbol or a build id; the options hold what resolves them
+	CompileContext context {dumpHandler, options, statistics, cancellation,
+	                        hostEnvironmentFor(ir->getImportLink(), options)};
 	return backend->compile(std::move(module), context);
 }
 

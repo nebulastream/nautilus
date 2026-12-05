@@ -72,6 +72,13 @@ TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align) {
 	return detail::activeTracer->traceBinding(name, size, align);
 }
 
+TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry) {
+	if (!detail::activeTracer) {
+		throw RuntimeException("traceRuntimeBinding outside of a trace");
+	}
+	return detail::activeTracer->traceRuntimeBinding(entry);
+}
+
 void noteExplicitCopy() {
 	if (detail::activeTracer) {
 		detail::activeTracer->noteExplicitCopy();
