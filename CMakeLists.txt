@@ -293,6 +293,12 @@ endif ()
 if (ENABLE_PROFILING_PLUGIN)
     add_subdirectory(plugins/profiling)
 endif ()
+if (ENABLE_TESTS)
+    # M6.4: no plugin source switches on a signed type (docs/plans/nautilus-0.4/06-semantics.md §5)
+    add_test(NAME plugins-no-signed-types
+            COMMAND ${CMAKE_COMMAND} -DPLUGINS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/plugins
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckPluginSources.cmake)
+endif ()
 add_make_format()
 
 
