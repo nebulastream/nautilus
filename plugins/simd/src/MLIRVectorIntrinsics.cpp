@@ -72,8 +72,10 @@ static ::mlir::Value storeVecToAlloca(std::unique_ptr<::mlir::OpBuilder>& builde
 		builder->setInsertionPointToStart(&region->front());
 		auto sizeVal = ::mlir::LLVM::ConstantOp::create(*builder, builder->getUnknownLoc(), i64Ty,
 		                                                builder->getI64IntegerAttr(byteSize));
+		// aligned as `vector_data<T, N>` is: a call of a fallback (an operation with no handler, such as the integer
+		// division that throws) reads the slot as that struct, with aligned vector loads
 		alloca = ::mlir::LLVM::AllocaOp::create(*builder, builder->getUnknownLoc(), ptrTy, builder->getI8Type(),
-		                                        sizeVal, 0u);
+		                                        sizeVal, static_cast<uint64_t>(byteSize));
 	}
 	::mlir::LLVM::StoreOp::create(*builder, builder->getUnknownLoc(), vec, alloca);
 	return alloca;

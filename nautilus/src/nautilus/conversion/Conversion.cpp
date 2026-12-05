@@ -554,8 +554,6 @@ private:
 				s.mlirThunks += op == Op::Call && t.inst.a < callees().size() &&
 				                callees()[t.inst.a].kind == static_cast<uint8_t>(CalleeKind::Imported);
 			}
-		} else if ((op == Op::Div || op == Op::Rem) && (t.inst.flags & 2) != 0) {
-			++stats().checkedDivisions;
 		}
 	}
 	/// Whether the temporary's `aux` is an index in `calls_`.
@@ -1518,6 +1516,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 	case Op::Rem:
 		if (ni.flags & 2) {
 			auto pad = convertUnwind(b, inst.c);
+			++stats().checkedDivisions;
 			temps_[t].aux = static_cast<uint32_t>(calls_.size());
 			calls_.push_back(CallInfo {0, 0, 0, 0, pad, pad != NO_CLEANUP});
 		}
@@ -1581,6 +1580,8 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 				}
 			}
 		}
+		// a call is never dead and, past the sharing above, stays: it is counted as it is made
+		countExceptionHandling(temps_[t]);
 		break;
 	}
 	default:
@@ -1887,7 +1888,6 @@ void FunctionConverter::emit() {
 				continue;
 			}
 			finalId_[t] = next++;
-			countExceptionHandling(temps_[t]);
 		}
 	}
 	const uint32_t blockCount = static_cast<uint32_t>(emitOrder_.size());
