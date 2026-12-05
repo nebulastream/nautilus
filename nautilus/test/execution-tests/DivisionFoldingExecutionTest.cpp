@@ -1,5 +1,5 @@
-// The folding rules of D10 (docs/plans/nautilus-0.4/06-semantics.md §4, M6.1) end to end: a division by 1, a divisor that
-// a range proof keeps from 0, and the constant zero divisor that always throws, on every backend.
+// The folding rules of D10 (docs/plans/nautilus-0.4/06-semantics.md §4, M6.1) end to end: a division by 1, a divisor
+// that a range proof keeps from 0, and the constant zero divisor that always throws, on every backend.
 #include "ExecutionTest.hpp"
 #include "nautilus/config.hpp"
 
@@ -41,21 +41,21 @@ TEST_CASE("division folding: identities, proven divisors and the constant zero d
 		}
 		DYNAMIC_SECTION(backend) {
 			auto engine = testing::makeEngine(backend);
-		auto one = engine.registerFunction(byOne);
-		REQUIRE(one(-7) == -7);
-		auto bounded = engine.registerFunction(byBoundedDivisor);
-		for (int64_t x : {int64_t {-1000}, int64_t {0}, int64_t {12345}}) {
-			for (int64_t y : {int64_t {0}, int64_t {6}, int64_t {255}, int64_t {-1}}) {
-				const int64_t divisor = (y & 0xff) + 1;
-				REQUIRE(bounded(x, y) == x / divisor + x % divisor);
+			auto one = engine.registerFunction(byOne);
+			REQUIRE(one(-7) == -7);
+			auto bounded = engine.registerFunction(byBoundedDivisor);
+			for (int64_t x : {int64_t {-1000}, int64_t {0}, int64_t {12345}}) {
+				for (int64_t y : {int64_t {0}, int64_t {6}, int64_t {255}, int64_t {-1}}) {
+					const int64_t divisor = (y & 0xff) + 1;
+					REQUIRE(bounded(x, y) == x / divisor + x % divisor);
+				}
 			}
-		}
-		auto zero = engine.registerFunction(byZero);
-		REQUIRE_THROWS_WITH(zero(5), Catch::Matchers::ContainsSubstring("division"));
-		auto variable = engine.registerFunction(byVariable);
-		REQUIRE(variable(9, 3) == 3);
-		REQUIRE_THROWS_WITH(variable(9, 0), Catch::Matchers::ContainsSubstring("division"));
-		REQUIRE_THROWS_WITH(variable(INT64_MIN, -1), Catch::Matchers::ContainsSubstring("division"));
+			auto zero = engine.registerFunction(byZero);
+			REQUIRE_THROWS_WITH(zero(5), Catch::Matchers::ContainsSubstring("division"));
+			auto variable = engine.registerFunction(byVariable);
+			REQUIRE(variable(9, 3) == 3);
+			REQUIRE_THROWS_WITH(variable(9, 0), Catch::Matchers::ContainsSubstring("division"));
+			REQUIRE_THROWS_WITH(variable(INT64_MIN, -1), Catch::Matchers::ContainsSubstring("division"));
 		}
 	}
 }

@@ -6,7 +6,8 @@ using namespace nautilus::nir;
 
 ExceptionCensus exceptionCensus(const Module& m, bool preSSA) {
 	ExceptionCensus census;
-	// an unwind word is a pad or NO_CLEANUP in SSA, and the offset of a cleanup list (a count, then the entries) before it
+	// an unwind word is a pad or NO_CLEANUP in SSA, and the offset of a cleanup list (a count, then the entries) before
+	// it
 	auto hasCleanup = [&](uint32_t unwind) {
 		return preSSA ? m.extra[unwind] != 0 : unwind != NO_CLEANUP;
 	};
@@ -36,8 +37,8 @@ ExceptionCensus exceptionCensus(const Module& m, bool preSSA) {
 				++census.captureThunks;
 				continue;
 			}
-			const auto kind = inst.a < m.callees.size() ? static_cast<CalleeKind>(m.callees[inst.a].kind)
-			                                            : CalleeKind::External;
+			const auto kind =
+			    inst.a < m.callees.size() ? static_cast<CalleeKind>(m.callees[inst.a].kind) : CalleeKind::External;
 			switch (kind) {
 			case CalleeKind::External:
 			case CalleeKind::Intrinsic:

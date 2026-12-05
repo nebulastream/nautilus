@@ -30,9 +30,9 @@ struct arg_mem_only {};
 namespace detail {
 
 template <typename T>
-inline constexpr bool is_declaration_v = std::is_same_v<T, no_throw> || std::is_same_v<T, pure> ||
-                                         std::is_same_v<T, readonly> || std::is_same_v<T, write_only> ||
-                                         std::is_same_v<T, arg_mem_only>;
+inline constexpr bool is_declaration_v =
+    std::is_same_v<T, no_throw> || std::is_same_v<T, pure> || std::is_same_v<T, readonly> ||
+    std::is_same_v<T, write_only> || std::is_same_v<T, arg_mem_only>;
 
 template <typename Declaration>
 constexpr void applyDeclaration(FunctionAttributes& attributes) {
