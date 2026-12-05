@@ -1,6 +1,9 @@
 import { useState } from 'react';
+import { useMediaQuery } from '@mantine/hooks';
 import { Anchor, Badge, Button, Checkbox, Divider, Group, Popover, Select, Text, Tooltip } from '@mantine/core';
 import { BACKENDS, type Backend, type CompileOptions, type Example } from '../api';
+import { normalizePassConfig, presetLabel } from '../lib/passes';
+import { PassConfigDialog } from './PassConfigDialog';
 
 export type StatusKind = 'ready' | 'working' | 'done' | 'failed';
 
@@ -30,7 +33,18 @@ const BACKEND_LABELS: Record<Backend, string> = {
 	metal: 'Metal (codegen)',
 };
 
-const STATUS_COLORS: Record<StatusKind, string> = {
+/** Phone-width selects have no room for the long names. */
+const BACKEND_SHORT_LABELS: Record<Backend, string> = {
+	mlir: 'MLIR',
+	cpp: 'C++',
+	bc: 'Bytecode',
+	tbc: 'Tiered BC',
+	asmjit: 'AsmJit',
+	cuda: 'CUDA',
+	metal: 'Metal',
+};
+
+export const STATUS_COLORS: Record<StatusKind, string> = {
 	ready: 'gray',
 	working: 'yellow',
 	done: 'nautilus',
@@ -94,12 +108,19 @@ export function Toolbar({
 	busy,
 }: ToolbarProps) {
 	const selectedExample = examples.find((x) => x.id === selectedExampleId);
+	const [passDialogOpen, setPassDialogOpen] = useState(false);
+	const isMobile = useMediaQuery('(max-width: 48em)');
+	const controlSize = isMobile ? 'sm' : 'xs';
+	const mlirPasses = normalizePassConfig(options.mlirPasses);
+	const llvmPasses = normalizePassConfig(options.llvmPasses);
+	const passesCustomized = mlirPasses.preset !== 'default' || llvmPasses.preset !== 'default';
 
 	const exampleSelect = (
 		<Select
 			className="example-select"
-			size="xs"
-			w={210}
+			aria-label="Example"
+			size={controlSize}
+			w={{ base: '100%', sm: 210 }}
 			value={selectedExampleId || null}
 			placeholder="Custom code"
 			data={examples.map((x) => ({ value: x.id, label: x.title }))}
@@ -117,7 +138,7 @@ export function Toolbar({
 	return (
 		<header className="toolbar">
 			<Group gap="lg" wrap="wrap" style={{ width: '100%' }}>
-				<Group gap={9}>
+				<Group gap={9} className="tb-brand">
 					<BrandMark />
 					<Text fw={650} size="md">
 						Nautilus{' '}
@@ -127,12 +148,12 @@ export function Toolbar({
 					</Text>
 				</Group>
 
-				<Group gap="xs">
+				<Group gap="xs" className="tb-example" wrap="nowrap">
 					<Text size="xs" c="dimmed">
 						Example
 					</Text>
 					{selectedExample?.description ? (
-						<Tooltip label={selectedExample.description} maw={360} multiline withArrow>
+						<Tooltip label={selectedExample.description} maw={360} multiline withArrow disabled={isMobile}>
 							{exampleSelect}
 						</Tooltip>
 					) : (
@@ -140,15 +161,16 @@ export function Toolbar({
 					)}
 				</Group>
 
-				<Group gap="xs">
+				<Group gap="xs" className="tb-backend" wrap="nowrap">
 					<Text size="xs" c="dimmed">
 						Backend
 					</Text>
 					<Select
-						size="xs"
-						w={150}
+						aria-label="Backend"
+						size={controlSize}
+						w={{ base: '100%', sm: 150 }}
 						value={backend}
-						data={BACKENDS.map((b) => ({ value: b, label: BACKEND_LABELS[b] }))}
+						data={BACKENDS.map((b) => ({ value: b, label: isMobile ? BACKEND_SHORT_LABELS[b] : BACKEND_LABELS[b] }))}
 						onChange={(value) => value && onBackendChange(value as Backend)}
 						comboboxProps={{ shadow: 'md' }}
 						allowDeselect={false}
@@ -157,7 +179,7 @@ export function Toolbar({
 
 				<Popover position="bottom-start" shadow="md" width={260}>
 					<Popover.Target>
-						<Button size="xs" variant="default">
+						<Button className="tb-passes" size={controlSize} variant="default">
 							Passes & debug
 						</Button>
 					</Popover.Target>
@@ -208,10 +230,43 @@ export function Toolbar({
 					</Popover.Dropdown>
 				</Popover>
 
-				<div style={{ flex: 1 }} />
+				<Tooltip
+					label={
+						backend === 'mlir'
+							? `MLIR passes: ${presetLabel(mlirPasses)} · LLVM passes: ${presetLabel(llvmPasses)}`
+							: 'Pass selection applies to the MLIR backend'
+					}
+					withArrow
+					disabled={isMobile}
+				>
+					<Button
+						className="tb-passes"
+						size={controlSize}
+						variant={passesCustomized && backend === 'mlir' ? 'light' : 'default'}
+						disabled={backend !== 'mlir'}
+						onClick={() => setPassDialogOpen(true)}
+					>
+						Compiler passes{passesCustomized && backend === 'mlir' ? ' •' : ''}
+					</Button>
+				</Tooltip>
+				<PassConfigDialog
+					opened={passDialogOpen}
+					onClose={() => setPassDialogOpen(false)}
+					options={options}
+					onApply={(mlir, llvm) => onOptionsChange({ ...options, mlirPasses: mlir, llvmPasses: llvm })}
+				/>
 
-				<Group gap="sm">
-					<Anchor href="https://github.com/nebulastream/nautilus" target="_blank" rel="noreferrer" size="xs" c="dimmed">
+				<div className="tb-spacer" style={{ flex: 1 }} />
+
+				<Group gap="sm" className="tb-actions" wrap="nowrap">
+					<Anchor
+						href="https://github.com/nebulastream/nautilus"
+						target="_blank"
+						rel="noreferrer"
+						size="xs"
+						c="dimmed"
+						visibleFrom="sm"
+					>
 						GitHub
 					</Anchor>
 					<Anchor
@@ -220,12 +275,13 @@ export function Toolbar({
 						rel="noreferrer"
 						size="xs"
 						c="dimmed"
+						visibleFrom="sm"
 					>
 						SIGMOD ’24 paper
 					</Anchor>
-					<Divider orientation="vertical" />
+					<Divider orientation="vertical" visibleFrom="sm" />
 					<ShareButton makeShareUrl={makeShareUrl} />
-					<Tooltip label={statusDetail} disabled={!statusDetail} withArrow>
+					<Tooltip label={statusDetail} disabled={!statusDetail || isMobile} withArrow>
 						<Badge
 							className={`status-pill status-${statusKind}`}
 							variant="light"
@@ -237,8 +293,8 @@ export function Toolbar({
 							{status}
 						</Badge>
 					</Tooltip>
-					<Tooltip label="Ctrl/Cmd + Enter" withArrow>
-						<Button className="compile-button" size="xs" onClick={onCompile} disabled={busy} loading={busy}>
+					<Tooltip label="Ctrl/Cmd + Enter" withArrow disabled={isMobile}>
+						<Button className="compile-button" size={controlSize} onClick={onCompile} disabled={busy} loading={busy}>
 							Compile
 						</Button>
 					</Tooltip>

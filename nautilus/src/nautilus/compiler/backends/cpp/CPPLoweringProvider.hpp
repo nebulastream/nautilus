@@ -129,6 +129,11 @@ private:
 					ss << (std::signbit(value) ? "-__builtin_nan(\"\")" : "__builtin_nan(\"\")");
 				} else if (std::isinf(value)) {
 					ss << (value < 0 ? "-__builtin_inf()" : "__builtin_inf()");
+				} else if (value == 0 && std::signbit(value)) {
+					// operator<< prints -0.0 as "-0", which re-parses as the
+					// integer expression -(0) == 0 and then converts to +0.0,
+					// dropping the sign (x / -0.0 would become +inf).
+					ss << "-0.0";
 				} else {
 					// Floating-point constants need full round-trip precision:
 					// the default stream precision is 6 significant digits, so

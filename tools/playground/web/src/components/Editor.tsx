@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useMediaQuery } from '@mantine/hooks';
 import { monaco, registerLanguages } from '../monaco/languages';
 
 export interface EditorMarker {
@@ -23,6 +24,10 @@ interface EditorProps {
 export function Editor({ value, onChange, language, readOnly = false, markers = [], onSubmit, wordWrap = false }: EditorProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+	// On phones: wrap long lines instead of scrolling sideways, and use 16px in
+	// the editable editor, because iOS zooms the page into any focused input
+	// below that size.
+	const isMobile = useMediaQuery('(max-width: 48em)');
 	const onChangeRef = useRef(onChange);
 	onChangeRef.current = onChange;
 	const onSubmitRef = useRef(onSubmit);
@@ -64,6 +69,13 @@ export function Editor({ value, onChange, language, readOnly = false, markers = 
 			editor.setValue(value);
 		}
 	}, [value]);
+
+	useEffect(() => {
+		editorRef.current?.updateOptions({
+			fontSize: isMobile && !readOnly ? 16 : 13,
+			wordWrap: wordWrap || isMobile ? 'on' : 'off',
+		});
+	}, [isMobile, readOnly, wordWrap]);
 
 	useEffect(() => {
 		const model = editorRef.current?.getModel();
