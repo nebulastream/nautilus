@@ -169,30 +169,6 @@ static bool handleIntBinary(IntrinsicCallContext& ctx) {
 	return true;
 }
 
-// Variable shift: shift count comes as the lane-0 element of the second
-// operand vector. We use psll/psrl/psra with the count in an XMM register
-// (interpreted as a 64-bit shift amount in the low qword), matching the
-// "shift each lane by the same amount" semantics of the scalar fallback.
-template <typename ElemT, int N, IOp Op>
-static bool handleIntShift(IntrinsicCallContext& ctx) {
-	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto count = loadVec(cc, argGp(ctx, 1)); // psll uses low 64 bits as count
-	if constexpr (std::is_same_v<ElemT, int32_t>) {
-		if constexpr (Op == IOp::Shl)
-			cc.pslld(a, count);
-		else if constexpr (Op == IOp::Shr)
-			cc.psrad(a, count);
-	} else {
-		if constexpr (Op == IOp::Shl)
-			cc.psllq(a, count);
-		// Arithmetic shift right on 64-bit lanes (psraq) doesn't exist on
-		// SSE2/4 → not registered for i64; falls back to scalar.
-	}
-	bindPtr(ctx, storeVecToStack(cc, a));
-	return true;
-}
-
 // ── Unary ───────────────────────────────────────────────────────────────────
 
 // Float abs: clear sign bit using AND with mask (0x7FFFFFFF for f32, 0x7FFF…F
@@ -914,43 +890,6 @@ static bool handleIntBinary(IntrinsicCallContext& ctx) {
 	return true;
 }
 
-// Variable shift: count comes as the lane-0 element of the second vector.
-// NEON's by-vector shift treats the second operand element-wise; since the
-// scalar fallback shifts every lane by the same amount, we broadcast lane 0
-// of the count vector to all lanes first.
-template <typename ElemT, int N, IOp Op>
-static bool handleIntShift(IntrinsicCallContext& ctx) {
-	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto count = loadVec(cc, argGp(ctx, 1));
-	auto r = newQ(cc);
-	auto rv = asView<ElemT, N>(r);
-	auto av = asView<ElemT, N>(a);
-	if constexpr (std::is_same_v<ElemT, int32_t>) {
-		// Broadcast lane 0 of count.4s across all lanes via dup.
-		auto cnt = newQ(cc);
-		cc.dup(cnt.s4(), count.s(0));
-		if constexpr (Op == IOp::Shl)
-			cc.sshl(rv, av, cnt.s4());
-		else if constexpr (Op == IOp::Shr) {
-			// Arithmetic right shift = negate count, then sshl.
-			cc.neg(cnt.s4(), cnt.s4());
-			cc.sshl(rv, av, cnt.s4());
-		}
-	} else {
-		auto cnt = newQ(cc);
-		cc.dup(cnt.d2(), count.d(0));
-		if constexpr (Op == IOp::Shl)
-			cc.sshl(rv, av, cnt.d2());
-		else if constexpr (Op == IOp::Shr) {
-			cc.neg(cnt.d2(), cnt.d2());
-			cc.sshl(rv, av, cnt.d2());
-		}
-	}
-	bindPtr(ctx, storeVecToStack(cc, r));
-	return true;
-}
-
 template <typename ElemT, int N>
 static bool handleAbsFloat(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
@@ -1453,15 +1392,6 @@ public:
 #define REG_BLEND(MGR, T, N, SUFFIX)                                                                                   \
 	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_blend_##SUFFIX##_impl), handleBlend<T, N>);
 
-#define REG_SHIFT_I32(MGR, T, N, SUFFIX)                                                                               \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_shl_##SUFFIX##_impl),                                  \
-	                 (handleIntShift<T, N, IOp::Shl>));                                                                 \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_shr_##SUFFIX##_impl),                                  \
-	                 (handleIntShift<T, N, IOp::Shr>));
-
-#define REG_SHIFT_I64_SHL(MGR, T, N, SUFFIX)                                                                           \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_shl_##SUFFIX##_impl),                                  \
-	                 (handleIntShift<T, N, IOp::Shl>));
 // clang-format on
 
 void AsmJitVectorIntrinsicPlugin::registerIntrinsics(AsmJitIntrinsicManager& m) {
@@ -1505,7 +1435,6 @@ void AsmJitVectorIntrinsicPlugin::registerIntrinsics(AsmJitIntrinsicManager& m) 
 	REG_EXTRACT_INSERT(m, int32_t, 4, i32x4);
 	REG_GATHER_SCATTER(m, int32_t, 4, i32x4);
 	REG_BLEND(m, int32_t, 4, i32x4);
-	REG_SHIFT_I32(m, int32_t, 4, i32x4);
 
 	// i64x2 — add/sub/bitwise/shl/cmp/broadcast/load/store/extract/insert.
 	// mul/div/min/max/abs/reduce_min_max intentionally not registered.
@@ -1519,7 +1448,6 @@ void AsmJitVectorIntrinsicPlugin::registerIntrinsics(AsmJitIntrinsicManager& m) 
 	REG_EXTRACT_INSERT(m, int64_t, 2, i64x2);
 	REG_GATHER_SCATTER(m, int64_t, 2, i64x2);
 	REG_BLEND(m, int64_t, 2, i64x2);
-	REG_SHIFT_I64_SHL(m, int64_t, 2, i64x2);
 }
 
 } // namespace

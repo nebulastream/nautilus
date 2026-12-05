@@ -110,6 +110,29 @@ bool vectorBinaryIntrinsic(NirIntrinsicCall& call) {
 	return true;
 }
 
+/// Shift of every lane by its own amount, masked to the lane width (`amount & (width - 1)`, D10): an LLVM shift by the
+/// width or more is poison, and the fallback masks.
+template <typename MLIROp, typename ElemT, int64_t N>
+bool vectorShiftIntrinsic(NirIntrinsicCall& call) {
+	[[maybe_unused]] auto& builder = call.builder;
+	auto ptrA = call.args[0];
+	auto ptrB = call.args[1];
+
+	::mlir::Type elemTy = std::is_same_v<ElemT, int32_t> ? builder->getI32Type() : builder->getI64Type();
+	auto vecTy = getVecType(elemTy, N);
+
+	auto a = loadVecFromPtr(builder, ptrA, vecTy);
+	auto b = loadVecFromPtr(builder, ptrB, vecTy);
+	const unsigned width = elemTy.getIntOrFloatBitWidth();
+	auto maskAttr =
+	    ::mlir::DenseElementsAttr::get(vecTy, ::llvm::ArrayRef<::llvm::APInt>(::llvm::APInt(width, width - 1)));
+	auto mask = ::mlir::LLVM::ConstantOp::create(*builder, builder->getUnknownLoc(), vecTy, maskAttr);
+	auto amount = ::mlir::LLVM::AndOp::create(*builder, builder->getUnknownLoc(), b, mask);
+	auto result = MLIROp::create(*builder, builder->getUnknownLoc(), a, amount);
+	call.result = storeVecToAlloca(builder, result, vecTy);
+	return true;
+}
+
 /// Unary vector operation
 template <typename MLIROp, typename ElemT, int64_t N>
 bool vectorUnaryIntrinsic(NirIntrinsicCall& call) {
@@ -787,9 +810,9 @@ bool vectorInsertIntrinsic(NirIntrinsicCall& call) {
 	manager.addIntrinsic(reinterpret_cast<void*>(&vector_sub_##SUFFIX##_impl),                                       \
 	                     vectorBinaryIntrinsic<::mlir::LLVM::SubOp, T, N>);                                          \
 	manager.addIntrinsic(reinterpret_cast<void*>(&vector_mul_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::MulOp, T, N>);                                          \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_div_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::SDivOp, T, N>);
+	                     vectorBinaryIntrinsic<::mlir::LLVM::MulOp, T, N>);
+// no handler for the integer division: it throws ArithmeticException for a zero divisor and the minimum divided by -1
+// (D10), so it is a call of the fallback
 
 // Register load/store for a given type/width
 #define REGISTER_VECTOR_LOAD_STORE(manager, T, N, SUFFIX)                                                            \
@@ -940,11 +963,11 @@ bool vectorInsertIntrinsic(NirIntrinsicCall& call) {
 // Register shift operations (integer only)
 #define REGISTER_VECTOR_SHIFT_INT(manager, T, N, SUFFIX)                                                             \
 	manager.addIntrinsic(reinterpret_cast<void*>(&vector_shl_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::ShlOp, T, N>);                                          \
+	                     vectorShiftIntrinsic<::mlir::LLVM::ShlOp, T, N>);                                          \
 	manager.addIntrinsic(reinterpret_cast<void*>(&vector_shr_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::AShrOp, T, N>);                                         \
+	                     vectorShiftIntrinsic<::mlir::LLVM::AShrOp, T, N>);                                         \
 	manager.addIntrinsic(reinterpret_cast<void*>(&vector_lshr_##SUFFIX##_impl),                                      \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::LShrOp, T, N>);
+	                     vectorShiftIntrinsic<::mlir::LLVM::LShrOp, T, N>);
 
 // Register two-source constant shuffle
 #define REGISTER_VECTOR_SHUFFLE(manager, T, N, SUFFIX)                                                               \
