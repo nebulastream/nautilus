@@ -138,7 +138,7 @@ Common build options (see `CMakeLists.txt` for the full list):
 | `ENABLE_MLIR_BACKEND` | ON | Enable the MLIR code generation backend |
 | `ENABLE_C_BACKEND` | ON | Enable the C++ code generation backend |
 | `ENABLE_TBC_BACKEND` | ON | Enable the threaded bytecode interpreter backend |
-| `ENABLE_ASMJIT_BACKEND` | ON | Enable the AsmJit backend |
+| `ENABLE_ASMJIT_BACKEND` | ON on x86-64 and AArch64 hosts, OFF elsewhere | Enable the AsmJit backend (the tier-0 default where it exists; `tbc` is the default elsewhere) |
 | `ENABLE_BUILTIN_PLUGIN` | ON | Enable the compiler builtins plugin (memory prefetch) |
 | `ENABLE_GPU_PLUGIN` | OFF | Enable the GPU plugin (CUDA + Metal backends) |
 
