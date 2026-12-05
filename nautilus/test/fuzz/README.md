@@ -45,6 +45,15 @@ bug because every generated program is fully defined by construction.
     `f64`-only one instead of merging into one bucket; an option-gated miscompile
     breaks out from a plain backend bug — see [Config sweep](#config-sweep)).
 
+## Explicit and implicit control flow
+
+The traced kernel writes the `If`, `Loop` and `While` nodes either with native control flow or with the explicit
+constructs of `nautilus/control_flow.hpp` (`If`, `For`, `While`, `Break`; docs/plans/nautilus-0.4/01-tracing-frontend.md §5).
+The choice is made per program from its shape (`TracedEvalContext::explicitMode`): none, all, or the nodes with an odd
+index, so explicit and native nodes nest in each other. The oracle is unchanged, the `legacy` peers trace the constructs
+as native control flow, and the `force-construct-restarts` peer starts every construct scope over once
+(`tracing.forceConstructRestarts`), which exercises the rollback of optimistic recording in every program.
+
 ## Scope: twelve value domains
 
 Each generated program is monomorphic in one of twelve types, picked from the
@@ -569,7 +578,7 @@ titles, and `nautilus-fuzz-replay --survey` buckets all use it.
 
 | Variable | Effect |
 |----------|--------|
-| `NAUTILUS_FUZZ_BACKENDS=a,b` | Restrict the differential peers to these backends (e.g. `interpreter,bc`); an empty selection is a startup error. |
+| `NAUTILUS_FUZZ_BACKENDS=a,b` | Restrict the differential peers to these backends (e.g. `interpreter,tbc`); an empty selection is a startup error. |
 | `NAUTILUS_FUZZ_STRICT=1` | Stop tolerating [known findings](#known-findings) (to reproduce or minimize one, or check it is fixed). |
 | `NAUTILUS_FUZZ_DUMP=1` | Dump every compilation stage to the console (triage a replayed finding). |
 | `NAUTILUS_FUZZ_LOG=1` | Keep the engine's info-level logging in `nautilus-fuzz` (silenced to warnings by default). |
