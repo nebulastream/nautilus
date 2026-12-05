@@ -158,12 +158,25 @@ std::unique_ptr<Executable> MLIRCompilationBackend::compile(const std::shared_pt
 	// 2.b Take the MLIR module from the MLIRLoweringProvider and apply lowering
 	// and optimization passes.
 	const auto pipelineStart = std::chrono::steady_clock::now();
-	if (mlir::MLIRPassManager::lowerAndOptimizeMLIRModule(mlirModule, {}, debugInfo)) {
+	// `mlir.passPipeline` picks the optimization passes in MLIR's textual
+	// pipeline syntax; unset keeps the default (the inliner).
+	const auto mlirPassPipeline = options.getOptionOrDefault<std::string>("mlir.passPipeline", "");
+	if (mlir::MLIRPassManager::lowerAndOptimizeMLIRModule(mlirModule, {}, debugInfo, mlirPassPipeline)) {
 		throw RuntimeException("Could not lower and optimize MLIR module.");
 	}
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("mlir.pipeline.ms", pipelineStart);
 	}
+
+	// 2.c dump the module after the optimization passes and the lowering to the
+	// LLVM dialect, i.e. what is handed to the LLVM IR translation.
+	dumpHandler.dump("after_mlir_lowering", "mlir", [&]() {
+		::mlir::OpPrintingFlags flags;
+		std::string result;
+		auto output = llvm::raw_string_ostream(result);
+		mlirModule->print(output, flags);
+		return result;
+	});
 
 	// 3. Lower MLIR module to LLVM IR and create LLVM IR optimization pipeline.
 	const auto optPipelineStart = std::chrono::steady_clock::now();

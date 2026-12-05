@@ -69,6 +69,12 @@ export async function runInSandbox(jobId: string, source: string, backend: Backe
 	if (options.enableDwarf) {
 		args.push('-e', 'PG_ENABLE_DWARF=1');
 	}
+	if (options.mlirPassPipeline) {
+		args.push('-e', `PG_MLIR_PASSES=${options.mlirPassPipeline}`);
+	}
+	if (options.llvmPassPipeline) {
+		args.push('-e', `PG_LLVM_PASSES=${options.llvmPassPipeline}`);
+	}
 	if (options.maxPipelineIterations !== undefined) {
 		args.push('-e', `PG_MAX_ITERATIONS=${options.maxPipelineIterations}`);
 	}

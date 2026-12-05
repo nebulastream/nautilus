@@ -29,6 +29,7 @@ if (ENABLE_MLIR_BACKEND)
             MLIRExecutionEngineUtils                # makeOptimizingTransformer (OptUtils)
             MLIRFuncAllExtensions
             # LLVM libs for our direct LLJIT build.
+            LLVMPasses                             # PassBuilder: user-selected LLVM pass pipelines
             LLVMOrcJIT
             LLVMExecutionEngine
             LLVMJITLink                            # JITLink-based object linking
