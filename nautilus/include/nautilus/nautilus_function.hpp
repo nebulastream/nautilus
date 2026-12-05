@@ -3,6 +3,7 @@
 
 #include "nautilus/Engine.hpp"                  // engine::details::createFunctionWrapper
 #include "nautilus/common/RegionAttributes.hpp" // SourceLocation
+#include "nautilus/effects.hpp"                 // declare<...>
 #include "nautilus/function.hpp"                // getArgumentReferences
 #include "nautilus/val_func.hpp"                // val<R(*)(Args...)>
 #include <functional>                           // std::invoke
@@ -132,6 +133,16 @@ public:
 	NautilusFunction& operator=(NautilusFunction&&) = delete;
 
 public:
+	/// Declares what every call of this function does (nautilus/effects.hpp): `fn.declare<pure, no_throw>()`. A
+	/// declaration takes precedence over what the conversion infers from the body (a wrong one is undefined,
+	/// docs/plans/nautilus-0.4/06-semantics.md §3.3). Declare before the first call is traced.
+	template <typename... Declarations>
+	NautilusFunction& declare() {
+		declared_ = nautilus::declare<Declarations...>();
+		hasDeclaration_ = true;
+		return *this;
+	}
+
 	template <class... Args>
 	    requires std::invocable<F&, Args...>
 	decltype(auto) operator()(Args&&... args) {
@@ -141,8 +152,8 @@ public:
 #ifdef ENABLE_TRACING
 		if (tracing::inTracer()) {
 			auto functionArgumentReferences = getArgumentReferences(std::forward<Args>(args)...);
-			FunctionAttributes attrs;
-			attrs.noUnwind = std::is_nothrow_invocable_v<F&, Args...>;
+			FunctionAttributes attrs = hasDeclaration_ ? declared_ : FunctionAttributes {};
+			attrs.noUnwind = attrs.noUnwind || std::is_nothrow_invocable_v<F&, Args...>;
 
 			if constexpr (std::is_void_v<std::invoke_result_t<F&, Args...>>) {
 				if (attrs.noUnwind) {
@@ -225,6 +236,8 @@ protected:
 
 private:
 	F f_;
+	FunctionAttributes declared_;
+	bool hasDeclaration_ = false;
 #ifdef ENABLE_TRACING
 	std::function<void()> fwrapper;
 #endif

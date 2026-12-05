@@ -289,7 +289,9 @@ nir::Module convertToSSA(const nir::Module& pre, const engine::ModuleOptions& mo
 	const auto conversionStart = std::chrono::steady_clock::now();
 	nir::Module ssa;
 	try {
-		ssa = conversion::convert(pre, {}, &conversionStats);
+		ssa = conversion::convert(
+		    pre, {.countExceptionHandling = moduleOptions.getOptionOrDefault("ir.exceptionStatistics", false)},
+		    &conversionStats);
 	} catch (const std::exception& e) {
 		if (!verify) {
 			throw;
@@ -299,6 +301,26 @@ nir::Module convertToSSA(const nir::Module& pre, const engine::ModuleOptions& mo
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("conversion.ms", conversionStart);
 		statistics->defer([conversionStats](CompilationStatistics& s) {
+			// the exception handling of the call sites (06 §3.2, §6): what the trace recorded, which is what 0.3
+			// emitted, and what is left after the conversion dropped the unwind entries of callees that cannot throw
+			s.set("exceptions.callSites", static_cast<int64_t>(conversionStats.callSites));
+			s.set("exceptions.mayUnwindCallSites", static_cast<int64_t>(conversionStats.mayUnwindCallSites));
+			s.set("exceptions.cleanupCallSites", static_cast<int64_t>(conversionStats.cleanupCallSites));
+			s.set("exceptions.captureThunks", static_cast<int64_t>(conversionStats.captureThunks));
+			s.set("exceptions.mlirThunks", static_cast<int64_t>(conversionStats.mlirThunks));
+			s.set("exceptions.share", conversionStats.callSites == 0
+			                              ? 0.0
+			                              : double(conversionStats.mayUnwindCallSites) / conversionStats.callSites);
+			s.set("exceptions.recorded.mayUnwindCallSites",
+			      static_cast<int64_t>(conversionStats.mayUnwindCallSites + conversionStats.droppedUnwinds));
+			s.set("exceptions.recorded.captureThunks",
+			      static_cast<int64_t>(conversionStats.captureThunks + conversionStats.droppedCaptureThunks));
+			s.set("exceptions.checkedDivisions", static_cast<int64_t>(conversionStats.checkedDivisions));
+			s.set("conversion.uncheckedDivisions", static_cast<int64_t>(conversionStats.uncheckedDivisions));
+			s.set("conversion.provenDivisions", static_cast<int64_t>(conversionStats.provenDivisions));
+			s.set("conversion.throwingDivisions", static_cast<int64_t>(conversionStats.throwingDivisions));
+			s.set("conversion.droppedUnwinds", static_cast<int64_t>(conversionStats.droppedUnwinds));
+			s.set("conversion.declaredFunctions", static_cast<int64_t>(conversionStats.declaredFunctions));
 			s.set("conversion.instructions", static_cast<int64_t>(conversionStats.instructions));
 			s.set("conversion.phis", static_cast<int64_t>(conversionStats.phis));
 			s.set("conversion.removedPhis", static_cast<int64_t>(conversionStats.removedPhis));

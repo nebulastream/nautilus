@@ -1,3 +1,4 @@
+#include "nautilus/exceptions/ArithmeticException.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include <cstring>
 #include <nautilus/builtin/int128/int128.hpp>
@@ -31,12 +32,30 @@ int128_data* int128_sub_impl(int128_data* a, int128_data* b) {
 int128_data* int128_mul_impl(int128_data* a, int128_data* b) {
 	return save(static_cast<native_int>(static_cast<native_uint>(load(a)) * static_cast<native_uint>(load(b))));
 }
+// D10 (06 §4): a division or remainder by zero, and the minimum divided by -1, throw ArithmeticException like the
+// checked `div`/`rem` of the core, instead of the trap or the undefined behavior of the C++ operator.
+namespace {
+void checkDivision(native_int dividend, native_int divisor) {
+	constexpr native_int minimum = static_cast<native_int>(static_cast<native_uint>(1) << 127);
+	if (divisor == 0 || (divisor == -1 && dividend == minimum)) {
+		throw ArithmeticException("integer division or remainder by zero, or the minimum divided by -1");
+	}
+}
+} // namespace
+int128_data* int128_div_impl(int128_data* a, int128_data* b) {
+	const auto dividend = load(a), divisor = load(b);
+	checkDivision(dividend, divisor);
+	return save(dividend / divisor);
+}
+int128_data* int128_rem_impl(int128_data* a, int128_data* b) {
+	const auto dividend = load(a), divisor = load(b);
+	checkDivision(dividend, divisor);
+	return save(dividend % divisor);
+}
 #define BINARY(NAME, OP)                                                                                               \
 	int128_data* NAME(int128_data* a, int128_data* b) {                                                                \
 		return save(load(a) OP load(b));                                                                               \
 	}
-BINARY(int128_div_impl, /)
-BINARY(int128_rem_impl, %)
 BINARY(int128_and_impl, &)
 BINARY(int128_or_impl, |)
 BINARY(int128_xor_impl, ^)
@@ -76,7 +95,8 @@ void int128_store_impl(void* ptr, int128_data* value) {
 } // namespace nautilus::builtin::detail
 
 // The backend-neutral registration (04 §3.5). The operations pass values as pointers into a thread-local ring, so they
-// read and write memory the optimizer cannot see; only "does not throw" holds for all of them.
+// read and write memory the optimizer cannot see; only "does not throw" holds for them, except for `div` and `rem`,
+// which throw ArithmeticException (D10) and are registered with a capture thunk instead.
 namespace {
 
 struct Int128IntrinsicRegistrar {
@@ -88,8 +108,8 @@ struct Int128IntrinsicRegistrar {
 		NAUTILUS_REGISTER_INT128(int128_add);
 		NAUTILUS_REGISTER_INT128(int128_sub);
 		NAUTILUS_REGISTER_INT128(int128_mul);
-		NAUTILUS_REGISTER_INT128(int128_div);
-		NAUTILUS_REGISTER_INT128(int128_rem);
+		registerIntrinsicFor("builtin.int128_div", &int128_div_impl);
+		registerIntrinsicFor("builtin.int128_rem", &int128_rem_impl);
 		NAUTILUS_REGISTER_INT128(int128_and);
 		NAUTILUS_REGISTER_INT128(int128_or);
 		NAUTILUS_REGISTER_INT128(int128_xor);

@@ -372,3 +372,63 @@ TEST_CASE("an intrinsic that may throw gets a capture thunk and extension kinds"
 	CHECK(info->captureThunk != nullptr);
 	CHECK((info->attrs & nautilus::ext::AttrNoUnwind) == 0);
 }
+
+// M6.4: a plugin asks the operation, not the type, what it does with the sign (06 §4)
+TEST_CASE("isUnsignedOp answers from the flags of the operation", "[registry][unsigned]") {
+	using namespace nautilus::nir;
+	auto inst = [](Op op, uint8_t flags, TypeId type = TypeId::I32) {
+		Inst i {};
+		i.op = static_cast<uint16_t>(op);
+		i.type = static_cast<uint8_t>(type);
+		i.flags = flags;
+		return i;
+	};
+	// the core rule and the registry-aware function agree on core operations
+	auto unsignedOp = [](const Inst& i) {
+		CHECK(isUnsignedCoreOp(i) == nautilus::ext::isUnsignedOp(i));
+		return nautilus::ext::isUnsignedOp(i);
+	};
+	// bit 0 of div, rem and shr
+	for (auto op : {Op::Div, Op::Rem, Op::Shr}) {
+		CHECK_FALSE(unsignedOp(inst(op, 0)));
+		CHECK(unsignedOp(inst(op, 1)));
+	}
+	// the checked bit of a division is not the sign
+	CHECK_FALSE(unsignedOp(inst(Op::Div, 2)));
+	CHECK(unsignedOp(inst(Op::Div, 3)));
+	// bit 3 of cmp, whatever the predicate
+	CHECK_FALSE(unsignedOp(inst(Op::Cmp, 2, TypeId::Bool)));
+	CHECK(unsignedOp(inst(Op::Cmp, 2 | 8, TypeId::Bool)));
+	// the casts that read their operand as unsigned
+	CHECK(unsignedOp(inst(Op::Cast, static_cast<uint8_t>(CastKind::Zext))));
+	CHECK(unsignedOp(inst(Op::Cast, static_cast<uint8_t>(CastKind::UiToFp), TypeId::F64)));
+	CHECK(unsignedOp(inst(Op::Cast, static_cast<uint8_t>(CastKind::FpToUi))));
+	for (auto kind : {CastKind::Sext, CastKind::Trunc, CastKind::SiToFp, CastKind::FpToSi, CastKind::FpExt,
+	                  CastKind::FpTrunc, CastKind::Bitcast, CastKind::PtrToInt, CastKind::IntToPtr}) {
+		CHECK_FALSE(unsignedOp(inst(Op::Cast, static_cast<uint8_t>(kind))));
+	}
+	CHECK_FALSE(unsignedOp(inst(Op::Add, 1)));
+}
+
+TEST_CASE("an extension operation names the flag bits that select its unsigned form", "[registry][unsigned]") {
+	auto& r = fresh();
+	auto op = opNamed("demo.udiv");
+	op.unsignedFlags = 0x4;
+	const auto id = r.registerOp(op);
+	auto signedOp = opNamed("demo.add");
+	const auto plain = r.registerOp(signedOp);
+	nautilus::nir::Inst inst {};
+	inst.op = id;
+	CHECK_FALSE(isUnsignedOp(inst));
+	inst.flags = 0x4;
+	CHECK(isUnsignedOp(inst));
+	inst.flags = 0x3;
+	CHECK_FALSE(isUnsignedOp(inst));
+	inst.op = plain;
+	inst.flags = 0xFF;
+	CHECK_FALSE(isUnsignedOp(inst));
+	// core operations answer through the same function
+	inst.op = static_cast<uint16_t>(nautilus::nir::Op::Shr);
+	inst.flags = 1;
+	CHECK(isUnsignedOp(inst));
+}

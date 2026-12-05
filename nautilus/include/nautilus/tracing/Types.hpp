@@ -12,6 +12,23 @@ namespace nautilus {
 
 enum class Type : uint8_t { v, b, i8, i16, i32, i64, ui8, ui16, ui32, ui64, f32, f64, ptr };
 
+/// The integer types of the 0.3 IR by width and sign, for code that must not enumerate them (06 §4: values are
+/// signless in 0.4, an operation carries the sign; the 0.3 IR that the remaining backends and the GPU plugin read still
+/// has it on its stamps). `integerBits` is 0 for a type that is not an integer.
+constexpr bool isIntegerType(Type type) {
+	return type >= Type::i8 && type <= Type::ui64;
+}
+constexpr bool isUnsignedType(Type type) {
+	return type >= Type::ui8 && type <= Type::ui64;
+}
+constexpr unsigned integerBits(Type type) {
+	if (!isIntegerType(type)) {
+		return 0;
+	}
+	// i8 i16 i32 i64 ui8 ui16 ui32 ui64: the width is the position within each group of four
+	return 8u << ((static_cast<unsigned>(type) - static_cast<unsigned>(Type::i8)) % 4);
+}
+
 using ConstantLiteral =
     std::variant<bool, uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t, float, double, void*>;
 

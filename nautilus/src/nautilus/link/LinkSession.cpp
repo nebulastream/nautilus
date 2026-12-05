@@ -1,5 +1,6 @@
 #include "nautilus/link/LinkSession.hpp"
 #include "nautilus/config.hpp"
+#include "nautilus/nir/AttributeBits.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/nir/Records.hpp"
 #include <algorithm>
@@ -49,34 +50,11 @@ uint32_t signatureWord(Type type) {
 }
 
 uint32_t attributeBits(const FunctionAttributes& a) {
-	uint32_t bits = 0;
-	if (a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Ref) {
-		bits |= nir::AttrNoArgWrite | nir::AttrNoOtherWrite;
-	}
-	if (a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Mod) {
-		bits |= nir::AttrNoArgRead | nir::AttrNoOtherRead;
-	}
-	if (a.willReturn) {
-		bits |= nir::AttrWillReturn;
-	}
-	if (a.noUnwind) {
-		bits |= nir::AttrNoUnwind;
-	}
-	return bits;
+	return nir::attributeBits(a);
 }
 
 FunctionAttributes attributesFromBits(uint32_t bits) {
-	constexpr uint32_t noRead = nir::AttrNoArgRead | nir::AttrNoOtherRead;
-	constexpr uint32_t noWrite = nir::AttrNoArgWrite | nir::AttrNoOtherWrite;
-	// a half guarantee (no read through arguments only) is none that FunctionAttributes can state
-	const bool reads = (bits & noRead) != noRead;
-	const bool writes = (bits & noWrite) != noWrite;
-	FunctionAttributes attributes;
-	attributes.modRefInfo =
-	    reads ? (writes ? ModRefInfo::ModRef : ModRefInfo::Ref) : (writes ? ModRefInfo::Mod : ModRefInfo::NoModRef);
-	attributes.willReturn = (bits & nir::AttrWillReturn) != 0;
-	attributes.noUnwind = (bits & nir::AttrNoUnwind) != 0;
-	return attributes;
+	return nir::attributesFromBits(bits);
 }
 
 std::optional<FunctionAttributes> checkImport(const std::shared_ptr<link::ModuleRegistry>& registry,

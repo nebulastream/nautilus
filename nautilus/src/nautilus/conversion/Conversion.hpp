@@ -23,6 +23,11 @@ struct ConversionStatistics {
 	/// dropped.
 	uint32_t folded = 0;
 	uint32_t uncheckedDivisions = 0;
+	/// Of those, the ones a range proof cleared (the divisor is not 0, and not -1 or the dividend not the minimum),
+	/// and the divisions that always throw (a constant 0 divisor, or the minimum divided by -1), which no longer
+	/// depend on their dividend.
+	uint32_t provenDivisions = 0;
+	uint32_t throwingDivisions = 0;
 	/// Blocks never emitted because no live edge entered them, and conditional branches that became jumps.
 	uint32_t deadBlocks = 0;
 	uint32_t foldedBranches = 0;
@@ -42,8 +47,24 @@ struct ConversionStatistics {
 	uint32_t cyclicFunctions = 0;
 	uint32_t inferredNoUnwind = 0;
 	uint32_t inferredWillReturn = 0;
+	/// Internal functions whose attributes a declaration gave, so that nothing was derived for them.
+	uint32_t declaredFunctions = 0;
 	/// Calls that lost their unwind entry because the callee cannot throw.
 	uint32_t droppedUnwinds = 0;
+	/// The exception handling of the call sites (06 §3.2, §6), counted as the instructions are emitted: `call` and
+	/// `call.indirect` instructions that stayed, those that may unwind, those with a landing pad, the ones a backend
+	/// without unwind tables makes through a capture thunk (external callees, intrinsics, indirect calls), the ones
+	/// MLIR makes through the frame thunk of an import, and the checked divisions. What the
+	/// trace recorded (what 0.3 emitted) is the count plus the unwind entries that the conversion dropped.
+	uint32_t callSites = 0;
+	uint32_t mayUnwindCallSites = 0;
+	uint32_t cleanupCallSites = 0;
+	uint32_t captureThunks = 0;
+	uint32_t mlirThunks = 0;
+	uint32_t checkedDivisions = 0;
+	/// The capture thunks of the calls whose unwind entry was dropped; the recorded count of thunks is `captureThunks`
+	/// plus this.
+	uint32_t droppedCaptureThunks = 0;
 };
 
 struct ConversionOptions {
@@ -53,6 +74,9 @@ struct ConversionOptions {
 	/// Derive the attributes of the internal functions before converting (the attribute pre-pass); off, the callee
 	/// records keep what the trace recorded.
 	bool inferAttributes = true;
+	/// Count the exception handling of the emitted call sites (`ConversionStatistics::callSites` and the others of its
+	/// group). Off by default: the default compile does not pay for what only a report reads.
+	bool countExceptionHandling = false;
 };
 
 /// Converts every function of a pre-SSA module to SSA. The result shares the module-level tables (constants, callees,

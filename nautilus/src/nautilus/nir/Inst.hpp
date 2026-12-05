@@ -117,4 +117,48 @@ constexpr bool isCoreOp(uint16_t op) {
 	return op < FIRST_EXTENSION_OP;
 }
 
+/// The kind of a `cast` (the low four bits of its flags, 13-nir-spec.md §5.5).
+enum class CastKind : uint8_t {
+	Sext = 0,
+	Zext = 1,
+	Trunc = 2,
+	SiToFp = 3,
+	UiToFp = 4,
+	FpToSi = 5,
+	FpToUi = 6,
+	FpExt = 7,
+	FpTrunc = 8,
+	Bitcast = 9,
+	PtrToInt = 10,
+	IntToPtr = 11,
+};
+constexpr uint8_t CAST_KIND_MASK = 15;
+
+/// Whether a core instruction is the unsigned form of an operation that has both: `div`, `rem` and `shr` with bit 0 of
+/// the flags, `cmp` with bit 3, and the casts that read their operand as unsigned (`zext`, `uitofp`, `fptoui`)
+/// (13 §5). NIR values are signless; this is how a pass, a backend or a plugin asks what an operation does with the
+/// sign. Plugins and backends call `ext::isUnsignedOp`, which answers for extension operations too (they say it with
+/// `ExtOpInfo::unsignedFlags`).
+constexpr bool isUnsignedCoreOp(const Inst& inst) {
+	switch (static_cast<Op>(inst.op)) {
+	case Op::Div:
+	case Op::Rem:
+	case Op::Shr:
+		return (inst.flags & 1) != 0;
+	case Op::Cmp:
+		return (inst.flags & 8) != 0;
+	case Op::Cast:
+		switch (static_cast<CastKind>(inst.flags & CAST_KIND_MASK)) {
+		case CastKind::Zext:
+		case CastKind::UiToFp:
+		case CastKind::FpToUi:
+			return true;
+		default:
+			return false;
+		}
+	default:
+		return false;
+	}
+}
+
 } // namespace nautilus::nir

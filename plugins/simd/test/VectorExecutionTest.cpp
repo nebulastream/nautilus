@@ -6,6 +6,7 @@
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace nautilus::engine {
 
@@ -1095,6 +1096,58 @@ void vectorTests(engine::NautilusEngine& engine) {
 		f(a, b, c);
 		for (size_t i = 0; i < I64L; i++)
 			REQUIRE(c[i] == (a[i] << 4));
+	}
+
+	// D10 (06 §4): the shift amount of a lane is masked to the lane width, as for the scalar shifts
+	SECTION("shift amounts are masked to the lane width") {
+		auto shl = engine.registerFunction(vectorShlInt);
+		auto shr = engine.registerFunction(vectorShrInt);
+		alignas(64) int32_t a[IL_MAX], b[IL_MAX], left[IL_MAX] = {}, right[IL_MAX] = {};
+		for (size_t i = 0; i < IL; i++) {
+			a[i] = static_cast<int32_t>((i + 1) * 64) * (i % 2 == 0 ? 1 : -1);
+			b[i] = 32 + 3; // 35 & 31 = 3
+		}
+		shl(a, b, left);
+		shr(a, b, right);
+		for (size_t i = 0; i < IL; i++) {
+			REQUIRE(left[i] == static_cast<int32_t>(static_cast<uint32_t>(a[i]) << 3));
+			REQUIRE(right[i] == (a[i] >> 3));
+		}
+		auto shl64 = engine.registerFunction(vectorShlInt64);
+		const size_t I64L = vec<int64_t>::Lanes();
+		static constexpr size_t I64L_MAX = vec<int64_t>::max_lanes;
+		alignas(64) int64_t x[I64L_MAX], y[I64L_MAX], z[I64L_MAX] = {};
+		for (size_t i = 0; i < I64L; i++) {
+			x[i] = static_cast<int64_t>(i + 1);
+			y[i] = 64 + 5; // 69 & 63 = 5
+		}
+		shl64(x, y, z);
+		for (size_t i = 0; i < I64L; i++)
+			REQUIRE(z[i] == (x[i] << 5));
+	}
+
+	// D10: an integer lane division by zero, and the minimum divided by -1, throw ArithmeticException
+	SECTION("integer division throws for a zero divisor and the minimum divided by -1") {
+		auto f = engine.registerFunction(vectorDivInt);
+		alignas(64) int32_t a[IL_MAX], b[IL_MAX], c[IL_MAX] = {};
+		for (size_t i = 0; i < IL; i++) {
+			a[i] = static_cast<int32_t>(100 + i);
+			b[i] = 7;
+		}
+		f(a, b, c);
+		for (size_t i = 0; i < IL; i++)
+			REQUIRE(c[i] == a[i] / 7);
+		b[IL - 1] = 0;
+		REQUIRE_THROWS_WITH(f(a, b, c), Catch::Matchers::ContainsSubstring("division"));
+		a[0] = std::numeric_limits<int32_t>::min();
+		b[0] = -1;
+		b[IL - 1] = 7;
+		REQUIRE_THROWS_WITH(f(a, b, c), Catch::Matchers::ContainsSubstring("division"));
+		// the function is usable after a throw
+		a[0] = 14;
+		b[0] = 7;
+		f(a, b, c);
+		REQUIRE(c[0] == 2);
 	}
 
 	SECTION("compound shift int32 (shl then shr)") {

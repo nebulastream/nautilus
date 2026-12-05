@@ -513,7 +513,10 @@ private:
 				function.setArgAttr(p, attribute, M::UnitAttr::get(&ctx_));
 			}
 		}
-		const auto guarantees = attrs & nir::GUARANTEE_MASK;
+		// The memory behavior and `willreturn` are handed to LLVM only with `nounwind`: 13 §4.6.2 lets a call be merged
+		// or moved only if it cannot throw, and LLVM would merge two calls of a `readnone willreturn` function that
+		// may unwind (valid for a function that is really pure, but not what the guarantees of NIR state).
+		const auto guarantees = (attrs & nir::AttrNoUnwind) != 0 ? attrs & nir::GUARANTEE_MASK : 0u;
 		const auto mr = modRefOf(guarantees);
 		function->setDiscardableAttr("memory_effects", M::LLVM::MemoryEffectsAttr::get(&ctx_, mr, mr, mr, mr, mr, mr));
 		llvm::SmallVector<M::Attribute> passthrough;

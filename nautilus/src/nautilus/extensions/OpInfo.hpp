@@ -48,6 +48,10 @@ struct ExtOpInfo {
 	Signature sig;
 	OperandShape shape;
 	uint8_t traits = 0;
+	/// The bits of the instruction's `flags` that select the unsigned form of the operation, if it has one (`div`-like
+	/// operations: bit 0). `ext::isUnsignedOp` answers for an instruction from it, so a plugin never switches on the
+	/// sign of a type: NIR values are signless (06 §4).
+	uint8_t unsignedFlags = 0;
 	EffectClass effects = EffectClass::None;
 	/// Plugin check run after the core checks; returns an error message, empty if the instruction is valid.
 	std::function<std::string(const nir::Module&, const nir::Inst&)> verify;

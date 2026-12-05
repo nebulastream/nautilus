@@ -102,6 +102,17 @@ private:
 	std::unordered_map<const void*, uint32_t> byFallback_;
 };
 
+/// Whether the instruction is the unsigned form of its operation: the core rule of `nir::isUnsignedCoreOp` for a core
+/// operation, the registered `ExtOpInfo::unsignedFlags` for an extension operation. This replaces every switch on a
+/// signed type in a plugin: NIR values are signless, the operations carry the sign (06 §4).
+inline bool isUnsignedOp(const nir::Inst& inst) {
+	if (nir::isCoreOp(inst.op)) {
+		return nir::isUnsignedCoreOp(inst);
+	}
+	const auto* info = ExtensionRegistry::instance().op(inst.op);
+	return info != nullptr && (inst.flags & info->unsignedFlags) != 0;
+}
+
 /// Splits "name@version" at the last '@'. Returns false if there is no '@' or the version is not a decimal u32.
 bool splitNameVersion(std::string_view text, std::string_view& name, uint32_t& version);
 

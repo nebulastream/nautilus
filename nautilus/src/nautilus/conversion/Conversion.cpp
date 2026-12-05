@@ -5,6 +5,7 @@
 #include "nautilus/nir/Semantics.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstring>
 #include <map>
@@ -303,13 +304,14 @@ public:
 	/// Binds the converter to a module; `functions` and `callees` are its tables with the attributes the pre-pass
 	/// derived.
 	void bind(const Module& pre, const std::vector<FunctionRecord>& functions, const std::vector<CalleeRecord>& callees,
-	          Module& out, ConversionStatistics& stats, bool optimize) {
+	          Module& out, ConversionStatistics& stats, bool optimize, bool countExceptions) {
 		pre_ = &pre;
 		functions_ = &functions;
 		callees_ = &callees;
 		out_ = &out;
 		stats_ = &stats;
 		optimize_ = optimize;
+		countExceptions_ = countExceptions;
 	}
 	void run(uint32_t function);
 	/// The memory the tables hold between runs.
@@ -475,6 +477,15 @@ private:
 	uint32_t padFor(const std::vector<std::pair<uint32_t, Ref>>& entries);
 	uint32_t convertUnwind(uint32_t b, uint32_t cleanupOffset);
 	Ref simplify(Inst& inst);
+	[[gnu::noinline]] Ref simplifyDivision(Inst& inst);
+	/// What the conversion can prove about the value of an integer (unsigned bounds); see `urangeOf`.
+	struct URange {
+		uint64_t lo, hi;
+	};
+	[[gnu::noinline]] URange urangeOf(Ref r, int depth) const;
+	/// Whether a checked `div`/`rem` cannot throw for the operands it has: the divisor is not 0, and, signed, it is
+	/// not -1 or the dividend not the minimum.
+	[[gnu::noinline]] bool divisionProvenSafe(const Inst& ni, bool isUnsigned, TypeId type) const;
 	/// A load from a data object at a constant offset, as the constant it reads (13 §5.8); NONE if it is not one.
 	[[gnu::noinline]] Ref foldDataLoad(const Inst& inst);
 
@@ -521,6 +532,16 @@ private:
 	void emit();
 	/// The arguments a branch along `edge` passes: the live phis of its target, in order, appended to `list_`.
 	void appendBranchArgs(uint32_t edge);
+	/// Whether a backend without unwind tables makes the call through a capture thunk: an external callee, an
+	/// intrinsic or an indirect call (a call of a function of the module needs none).
+	bool needsCaptureThunk(Op op, uint32_t callee) const {
+		if (op == Op::CallIndirect) {
+			return true;
+		}
+		const auto kind =
+		    callee < callees().size() ? static_cast<CalleeKind>(callees()[callee].kind) : CalleeKind::External;
+		return kind == CalleeKind::External || kind == CalleeKind::Intrinsic;
+	}
 	/// Whether the temporary's `aux` is an index in `calls_`.
 	static bool hasCallInfo(const Temp& t) {
 		const auto op = static_cast<Op>(t.inst.op);
@@ -537,6 +558,7 @@ private:
 	Module* out_ = nullptr;
 	ConversionStatistics* stats_ = nullptr;
 	bool optimize_ = true;
+	bool countExceptions_ = false;
 	uint32_t f_ = 0;
 	const FunctionRecord* rec_ = nullptr;
 	std::span<const Inst> insts_;
@@ -1109,16 +1131,11 @@ Ref FunctionConverter::simplify(Inst& ni) {
 			if (auto r = evalBinary(op, ni.flags, type, bitsOf(ni.a), bitsOf(ni.b))) {
 				return make(*r, type, {ni.a, ni.b});
 			}
-			return NONE; // a division that throws stays
+			// a division that throws stays, as the unconditional throw (see simplifyDivision)
+			return op == Op::Div || op == Op::Rem ? simplifyDivision(ni) : NONE;
 		}
 		if (op == Op::Div || op == Op::Rem) {
-			// a divisor that makes every division safe needs no check
-			if (!isFloatType(type) && (ni.flags & 2) && isC(ni.b) &&
-			    divisorIsAlwaysSafe(ni.flags & 1, type, bitsOf(ni.b))) {
-				ni.flags &= ~uint8_t(2);
-				++stats().uncheckedDivisions;
-			}
-			return NONE;
+			return simplifyDivision(ni);
 		}
 		if (!integer && !isBool) {
 			return NONE; // floats: no algebra (IEEE keeps x + 0.0 and x * 1.0 apart from x for -0.0 and NaN payloads)
@@ -1208,6 +1225,195 @@ Ref FunctionConverter::simplify(Inst& ni) {
 	default:
 		return NONE;
 	}
+}
+
+FunctionConverter::URange FunctionConverter::urangeOf(Ref r, int depth) const {
+	using namespace semantics;
+	const TypeId t = typeOfRef(r);
+	const uint64_t full = mask(t);
+	const URange any {0, full};
+	if (isConstRef(r)) {
+		const auto v = canon(out().consts.record(r).bits, t);
+		return {v, v};
+	}
+	if (!isTemp(r)) {
+		return any;
+	}
+	r = resolve(r);
+	if (isConstRef(r)) {
+		const auto v = canon(out().consts.record(r).bits, t);
+		return {v, v};
+	}
+	if (depth <= 0 || temps_[r].kind != Kind::Inst || t == TypeId::Ptr || isFloatType(t)) {
+		return any;
+	}
+	const Inst& i = temps_[r].inst;
+	auto constantAmount = [&](Ref amount, uint64_t& k) {
+		if (!isConstRef(amount)) {
+			return false;
+		}
+		k = canon(out().consts.record(amount).bits, t) % widthOf(t);
+		return true;
+	};
+	switch (static_cast<Op>(i.op)) {
+	case Op::Cast: {
+		const auto from = typeOfRef(i.a);
+		if (from == TypeId::Ptr || isFloatType(from)) {
+			return any;
+		}
+		const auto ra = urangeOf(i.a, depth - 1);
+		switch (i.flags & 15) {
+		case 1: // zext: the same unsigned value
+			return ra;
+		case 0: // sext: the same value where the operand is not negative
+			return ra.hi < (1ull << (widthOf(from) - 1)) ? ra : any;
+		case 2: // trunc: the same value where it fits
+			return ra.hi <= full ? ra : any;
+		default:
+			return any;
+		}
+	}
+	case Op::BAnd: {
+		const auto ra = urangeOf(i.a, depth - 1), rb = urangeOf(i.b, depth - 1);
+		return {0, std::min(ra.hi, rb.hi)};
+	}
+	case Op::BOr: {
+		// no bit is cleared, so the result is at least each operand, and below the next power of two above both
+		const auto ra = urangeOf(i.a, depth - 1), rb = urangeOf(i.b, depth - 1);
+		const uint64_t top = std::max(ra.hi, rb.hi);
+		const uint64_t cap = top == 0 ? 0 : (~0ull >> std::countl_zero(top));
+		return {std::max(ra.lo, rb.lo), cap & full};
+	}
+	case Op::Add: {
+		const auto ra = urangeOf(i.a, depth - 1), rb = urangeOf(i.b, depth - 1);
+		uint64_t lo, hi;
+		if (__builtin_add_overflow(ra.lo, rb.lo, &lo) || __builtin_add_overflow(ra.hi, rb.hi, &hi) || hi > full) {
+			return any; // may wrap
+		}
+		return {lo, hi};
+	}
+	case Op::Mul: {
+		const auto ra = urangeOf(i.a, depth - 1), rb = urangeOf(i.b, depth - 1);
+		uint64_t lo, hi;
+		if (__builtin_mul_overflow(ra.lo, rb.lo, &lo) || __builtin_mul_overflow(ra.hi, rb.hi, &hi) || hi > full) {
+			return any;
+		}
+		return {lo, hi};
+	}
+	case Op::Shr: {
+		uint64_t k;
+		if (!(i.flags & 1) || !constantAmount(i.b, k)) {
+			return any;
+		}
+		const auto ra = urangeOf(i.a, depth - 1);
+		return {ra.lo >> k, ra.hi >> k};
+	}
+	case Op::Shl: {
+		uint64_t k;
+		if (!constantAmount(i.b, k)) {
+			return any;
+		}
+		const auto ra = urangeOf(i.a, depth - 1);
+		return ra.hi <= (full >> k) ? URange {ra.lo << k, ra.hi << k} : any;
+	}
+	case Op::Div:
+	case Op::Rem: {
+		if (!(i.flags & 1)) {
+			return any;
+		}
+		const auto ra = urangeOf(i.a, depth - 1);
+		if (static_cast<Op>(i.op) == Op::Div) {
+			return {0, ra.hi};
+		}
+		const auto rb = urangeOf(i.b, depth - 1);
+		return {0, rb.hi == 0 ? ra.hi : std::min(ra.hi, rb.hi - 1)};
+	}
+	case Op::Select: {
+		const auto rb = urangeOf(i.b, depth - 1), rc = urangeOf(i.c, depth - 1);
+		return {std::min(rb.lo, rc.lo), std::max(rb.hi, rc.hi)};
+	}
+	default:
+		return any;
+	}
+}
+
+bool FunctionConverter::divisionProvenSafe(const Inst& ni, bool isUnsigned, TypeId type) const {
+	using namespace semantics;
+	const auto divisor = urangeOf(ni.b, 4);
+	if (divisor.lo == 0) {
+		return false; // may be 0
+	}
+	if (isUnsigned || divisor.hi < mask(type)) {
+		return true; // not 0, and (signed) not -1
+	}
+	// the divisor may be -1: the division is still safe if the dividend cannot be the minimum
+	const auto dividend = urangeOf(ni.a, 4);
+	const uint64_t minimum = 1ull << (widthOf(type) - 1);
+	return dividend.hi < minimum || dividend.lo > minimum;
+}
+
+/// The folding of an integer or float `div`/`rem` (D10, 06 §4): kept out of `simplify`, whose path for the other
+/// operations is the hot one.
+Ref FunctionConverter::simplifyDivision(Inst& ni) {
+	using namespace semantics;
+	const auto op = static_cast<Op>(ni.op);
+	const auto type = static_cast<TypeId>(ni.type);
+	auto isC = [&](Ref r) {
+		return isConstRef(r);
+	};
+	auto bitsOf = [&](Ref r) {
+		return out().consts.record(r).bits;
+	};
+	auto make = [&](uint64_t bits, TypeId t, std::initializer_list<Ref> from) -> Ref {
+		auto provenance = Provenance::Literal;
+		for (auto r : from) {
+			if (isC(r)) {
+				provenance = leastTrusted(provenance, static_cast<Provenance>(out().consts.record(r).provenance));
+			}
+		}
+		return out().consts.intern(t, provenance, bits);
+	};
+	if (isC(ni.a) && isC(ni.b)) {
+		if (auto r = evalBinary(op, ni.flags, type, bitsOf(ni.a), bitsOf(ni.b))) {
+			return make(*r, type, {ni.a, ni.b});
+		}
+		// a division that throws stays, as the unconditional throw: the minimum divided by -1 becomes a division by 0,
+		// which every backend and the folding below recognize
+		if ((ni.flags & 2) && canon(bitsOf(ni.b), type) != 0) {
+			ni.a = make(0, type, {});
+			ni.b = make(0, type, {});
+			++stats().throwingDivisions;
+		}
+		return NONE;
+	}
+	if (isFloatType(type)) {
+		return NONE;
+	}
+	const bool isUnsigned = ni.flags & 1;
+	if (isC(ni.b) && canon(bitsOf(ni.b), type) == 0) {
+		// a divisor of 0 throws whatever the dividend is: the instruction is the unconditional throw, and
+		// does not keep its dividend alive (13 §5.10; NIR 1.0 has no terminator that does not return)
+		if ((ni.flags & 2) && (!isC(ni.a) || canon(bitsOf(ni.a), type) != 0)) {
+			ni.a = make(0, type, {});
+			++stats().throwingDivisions;
+		}
+		return NONE;
+	}
+	if (isC(ni.b) && divisorIsAlwaysSafe(isUnsigned, type, bitsOf(ni.b))) {
+		// a divisor that makes every division safe needs no check, and by 1 the division is the identity
+		if (ni.flags & 2) {
+			ni.flags &= ~uint8_t(2);
+			++stats().uncheckedDivisions;
+		}
+		if (canon(bitsOf(ni.b), type) == 1) {
+			return op == Op::Div ? ni.a : make(0, type, {ni.a});
+		}
+	} else if ((ni.flags & 2) && divisionProvenSafe(ni, isUnsigned, type)) {
+		ni.flags &= ~uint8_t(2);
+		++stats().uncheckedDivisions;
+		++stats().provenDivisions;
+	}
+	return NONE;
 }
 
 Ref FunctionConverter::foldDataLoad(const Inst& ni) {
@@ -1352,6 +1558,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 		} else if (cannotThrow) {
 			call.unwind = NO_UNWIND;
 			++stats().droppedUnwinds;
+			stats().droppedCaptureThunks += needsCaptureThunk(op, inst.a);
 		} else {
 			auto pad = convertUnwind(b, unwind);
 			call.unwind = pad;
@@ -1630,6 +1837,43 @@ void FunctionConverter::emit() {
 					mark(t);
 				}
 			}
+		}
+		if (countExceptions_) {
+			// the exception handling of the calls and checked divisions that are emitted (they are effects, so never
+			// dead); a separate walk, run only when the statistics ask for it
+			uint32_t callSites = 0, mayUnwind = 0, withPad = 0, thunks = 0, importThunks = 0, checkedDivisions = 0;
+			for (auto b : emitOrder_) {
+				for (auto t : bodyOf(b)) {
+					const auto& inst = temps_[t].inst;
+					const bool checkedDivision =
+					    (inst.op == static_cast<uint16_t>(Op::Div) || inst.op == static_cast<uint16_t>(Op::Rem)) &&
+					    (inst.flags & 2);
+					if (inst.op == static_cast<uint16_t>(Op::Call) ||
+					    inst.op == static_cast<uint16_t>(Op::CallIndirect)) {
+						const auto& call = calls_[temps_[t].aux];
+						++callSites;
+						if (call.unwind != NO_UNWIND) {
+							++mayUnwind;
+							withPad += call.usesPad;
+							if (inst.op == static_cast<uint16_t>(Op::CallIndirect)) {
+								++thunks;
+							} else {
+								const auto kind = static_cast<CalleeKind>(callees()[inst.a].kind);
+								thunks += kind == CalleeKind::External || kind == CalleeKind::Intrinsic;
+								importThunks += kind == CalleeKind::Imported;
+							}
+						}
+					} else if (checkedDivision) {
+						++checkedDivisions;
+					}
+				}
+			}
+			stats().callSites += callSites;
+			stats().mayUnwindCallSites += mayUnwind;
+			stats().cleanupCallSites += withPad;
+			stats().captureThunks += thunks;
+			stats().mlirThunks += importThunks;
+			stats().checkedDivisions += checkedDivisions;
 		}
 		while (!markWork_.empty()) {
 			auto x = markWork_.back();
@@ -1944,6 +2188,7 @@ Module convert(const Module& preSSA, const ConversionOptions& options, Conversio
 		stats.cyclicFunctions = inferred.cyclic;
 		stats.inferredNoUnwind = inferred.noUnwind;
 		stats.inferredWillReturn = inferred.willReturn;
+		stats.declaredFunctions = inferred.declared;
 	}
 	// the result shares the tables of the input and writes the bodies anew
 	Module out = preSSA.copyTables();
@@ -1960,7 +2205,7 @@ Module convert(const Module& preSSA, const ConversionOptions& options, Conversio
 	// the tables of the converter are reused by the next conversion of this thread, unless a big function made them big
 	static thread_local FunctionConverter converter;
 	constexpr size_t RetainedBytesLimit = size_t(8) << 20;
-	converter.bind(preSSA, functions, callees, out, stats, options.optimize);
+	converter.bind(preSSA, functions, callees, out, stats, options.optimize, options.countExceptionHandling);
 	try {
 		for (uint32_t f = 0; f < preSSA.functions.size(); ++f) {
 			if (preSSA.functions[f].level != static_cast<uint8_t>(Level::PreSSA)) {

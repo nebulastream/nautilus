@@ -13,6 +13,8 @@ struct InferenceStatistics {
 	uint32_t cyclic = 0;
 	uint32_t noUnwind = 0;
 	uint32_t willReturn = 0;
+	/// Internal functions that carry a declaration (`AttrDeclared`): their bits are the declared ones, not derived.
+	uint32_t declared = 0;
 };
 
 /// The attribute pre-pass of docs/plans/nautilus-0.4/03-conversion-and-passes.md §3.5, run over the pre-SSA bodies of
@@ -28,6 +30,8 @@ struct InferenceStatistics {
 /// - A loop makes a function not `willReturn`; an indirect call makes it fully pessimistic.
 /// - A checked `div`/`rem` makes a function may-throw unless its divisor is a constant that makes every division safe
 ///   (non-zero, and not -1 when signed) or an unassigned variable that holds one.
+/// - A function with a declaration (`AttrDeclared`: `NautilusFunction::declare<...>()`, 06 §3.3) keeps the declared
+///   bits whatever its body does, and its callers see them; a wrong declaration is undefined (06 §7).
 /// - Exported functions keep what the trace recorded: callers outside the module may rely on it.
 InferenceStatistics inferAttributes(const nir::Module& preSSA, std::vector<nir::FunctionRecord>& functions,
                                     std::vector<nir::CalleeRecord>& callees);

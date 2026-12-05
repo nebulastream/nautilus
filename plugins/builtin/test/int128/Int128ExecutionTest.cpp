@@ -1,6 +1,7 @@
 #include "ExecutionTest.hpp"
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <cstring>
 #include <nautilus/Engine.hpp>
 #include <nautilus/builtin/int128/int128.hpp>
@@ -62,6 +63,35 @@ val<uint64_t> unsignedCtor(val<uint64_t> a) {
 	I128 v(c);
 	I128 sum = v + I128(a);
 	return sum.low() ^ sum.high();
+}
+
+// D10: a zero divisor and the minimum divided by -1 throw nautilus::ArithmeticException, on every backend
+val<int64_t> divide(val<int64_t> a, val<int64_t> b) {
+	return static_cast<val<int64_t>>(I128(a) / I128(b));
+}
+val<int64_t> remainder(val<int64_t> a, val<int64_t> b) {
+	return static_cast<val<int64_t>>(I128(a) % I128(b));
+}
+val<uint64_t> minimumDividedBy(val<int64_t> b) {
+	I128 minimum(val<uint64_t>(0), val<int64_t>(INT64_MIN));
+	return (minimum / I128(b)).low();
+}
+
+void exerciseDivision(const nautilus::engine::NautilusEngine& engine) {
+	using Catch::Matchers::ContainsSubstring;
+	auto divideFn = engine.registerFunction(divide);
+	auto remainderFn = engine.registerFunction(remainder);
+	auto minimumFn = engine.registerFunction(minimumDividedBy);
+	REQUIRE(divideFn(100, 7) == 14);
+	REQUIRE(divideFn(-100, 7) == -14);
+	REQUIRE(remainderFn(-100, 7) == -2);
+	REQUIRE_THROWS_WITH(divideFn(1, 0), ContainsSubstring("division"));
+	REQUIRE_THROWS_WITH(remainderFn(1, 0), ContainsSubstring("division"));
+	REQUIRE(minimumFn(1) == 0);
+	REQUIRE(minimumFn(2) == 0);
+	REQUIRE_THROWS_WITH(minimumFn(-1), ContainsSubstring("division"));
+	// the function is usable after a throw
+	REQUIRE(divideFn(9, 3) == 3);
 }
 
 void exercise(const nautilus::engine::NautilusEngine& engine) {
@@ -135,4 +165,8 @@ void exercise(const nautilus::engine::NautilusEngine& engine) {
 
 TEST_CASE("int128: every backend", "[int128]") {
 	nautilus::testing::forEachBackend([](auto& engine) { exercise(engine); });
+}
+
+TEST_CASE("int128: division by zero and the minimum divided by -1 throw", "[int128][d10]") {
+	nautilus::testing::forEachBackend([](auto& engine) { exerciseDivision(engine); });
 }

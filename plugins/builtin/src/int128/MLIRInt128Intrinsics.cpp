@@ -168,8 +168,8 @@ public:
 		ADD(int128_add_impl, binary<::mlir::LLVM::AddOp>);
 		ADD(int128_sub_impl, binary<::mlir::LLVM::SubOp>);
 		ADD(int128_mul_impl, binary<::mlir::LLVM::MulOp>);
-		ADD(int128_div_impl, binary<::mlir::LLVM::SDivOp>);
-		ADD(int128_rem_impl, binary<::mlir::LLVM::SRemOp>);
+		// no handler for div and rem: they throw ArithmeticException for a zero divisor and the minimum divided by -1
+		// (D10), so they are calls of the fallback, which the exception reaches the landing pad through
 		ADD(int128_and_impl, binary<::mlir::LLVM::AndOp>);
 		ADD(int128_or_impl, binary<::mlir::LLVM::OrOp>);
 		ADD(int128_xor_impl, binary<::mlir::LLVM::XOrOp>);
