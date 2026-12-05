@@ -30,6 +30,7 @@ bool DumpHandler::shallCreateFolder() const {
 	generallyDump = generallyDump or shouldDump("after_nir_conversion");
 	generallyDump = generallyDump or shouldDump("after_ir_creation");
 	generallyDump = generallyDump or shouldDump("after_mlir_generation");
+	generallyDump = generallyDump or shouldDump("after_mlir_lowering");
 	generallyDump = generallyDump or shouldDump("before_llvm_optimization");
 	generallyDump = generallyDump or shouldDump("after_llvm_generation");
 	generallyDump = generallyDump or shouldDump("after_cpp_generation");

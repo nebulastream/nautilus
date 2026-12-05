@@ -53,15 +53,18 @@ timeout -k 5 "$PG_LINK_TIMEOUT" clang++-21 -fuse-ld=lld \
 	-o /work/runner \
 	2> /out/link_stderr.txt || exit 11
 
-DRIVER_ARGS="--backend=$PG_BACKEND --out=/out"
-[ "${PG_ENABLE_LICM:-0}" = "1" ] && DRIVER_ARGS="$DRIVER_ARGS --enable-licm"
-[ "${PG_ENABLE_LOCAL_CSE:-0}" = "1" ] && DRIVER_ARGS="$DRIVER_ARGS --enable-local-cse"
-[ "${PG_ENABLE_STRENGTH_REDUCTION:-0}" = "1" ] && DRIVER_ARGS="$DRIVER_ARGS --enable-strength-reduction"
-[ "${PG_ENABLE_DWARF:-0}" = "1" ] && DRIVER_ARGS="$DRIVER_ARGS --enable-dwarf"
-[ -n "${PG_MAX_ITERATIONS:-}" ] && DRIVER_ARGS="$DRIVER_ARGS --max-iterations=$PG_MAX_ITERATIONS"
+# Positional parameters instead of a flag string: the pass pipelines contain
+# `<`, `>`, `(`, `)` and `{`, which must reach the driver as single arguments.
+set -- "--backend=$PG_BACKEND" "--out=/out"
+[ "${PG_ENABLE_LICM:-0}" = "1" ] && set -- "$@" --enable-licm
+[ "${PG_ENABLE_LOCAL_CSE:-0}" = "1" ] && set -- "$@" --enable-local-cse
+[ "${PG_ENABLE_STRENGTH_REDUCTION:-0}" = "1" ] && set -- "$@" --enable-strength-reduction
+[ "${PG_ENABLE_DWARF:-0}" = "1" ] && set -- "$@" --enable-dwarf
+[ -n "${PG_MAX_ITERATIONS:-}" ] && set -- "$@" "--max-iterations=$PG_MAX_ITERATIONS"
+[ -n "${PG_MLIR_PASSES:-}" ] && set -- "$@" "--mlir-passes=$PG_MLIR_PASSES"
+[ -n "${PG_LLVM_PASSES:-}" ] && set -- "$@" "--llvm-passes=$PG_LLVM_PASSES"
 
-# shellcheck disable=SC2086
-timeout -k 5 "$PG_RUN_TIMEOUT" /work/runner $DRIVER_ARGS \
+timeout -k 5 "$PG_RUN_TIMEOUT" /work/runner "$@" \
 	> /out/run_stdout.txt 2> /out/run_stderr.txt
 status=$?
 if [ "$status" -eq 13 ]; then
