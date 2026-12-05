@@ -20,6 +20,7 @@ add_library(nautilus-nir STATIC
         ../extensions/ExtensionRegistry.cpp
         ../extensions/CoreIntrinsics.cpp
         ../conversion/AttributeInference.cpp
+        ../conversion/ExceptionCensus.cpp
         ../conversion/Conversion.cpp
         ../passes/Cfg.cpp
         ../passes/Inline.cpp

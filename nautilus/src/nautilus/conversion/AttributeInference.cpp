@@ -234,6 +234,13 @@ InferenceStatistics inferAttributes(const Module& m, std::vector<FunctionRecord>
 			}
 		}
 		for (auto f : members) {
+			if (functions[f].visibility == static_cast<uint8_t>(Visibility::Internal) &&
+			    (functions[f].attrs & AttrDeclared) != 0) {
+				// a declaration takes precedence over inference, also in a cycle and for an indirect call
+				bits[f] = functions[f].attrs & GUARANTEE_MASK;
+				++stats.declared;
+				continue;
+			}
 			if (cyclic || locals[f].opaque) {
 				bits[f] = 0;
 				continue;

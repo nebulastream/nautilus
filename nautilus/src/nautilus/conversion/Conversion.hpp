@@ -23,6 +23,11 @@ struct ConversionStatistics {
 	/// dropped.
 	uint32_t folded = 0;
 	uint32_t uncheckedDivisions = 0;
+	/// Of those, the ones a range proof cleared (the divisor is not 0, and not -1 or the dividend not the minimum),
+	/// and the divisions that always throw (a constant 0 divisor, or the minimum divided by -1), which no longer
+	/// depend on their dividend.
+	uint32_t provenDivisions = 0;
+	uint32_t throwingDivisions = 0;
 	/// Blocks never emitted because no live edge entered them, and conditional branches that became jumps.
 	uint32_t deadBlocks = 0;
 	uint32_t foldedBranches = 0;
@@ -42,6 +47,8 @@ struct ConversionStatistics {
 	uint32_t cyclicFunctions = 0;
 	uint32_t inferredNoUnwind = 0;
 	uint32_t inferredWillReturn = 0;
+	/// Internal functions whose attributes a declaration gave, so that nothing was derived for them.
+	uint32_t declaredFunctions = 0;
 	/// Calls that lost their unwind entry because the callee cannot throw.
 	uint32_t droppedUnwinds = 0;
 };

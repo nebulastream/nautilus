@@ -126,6 +126,34 @@ invoke(funcAttr, myFunction, arg1, arg2);
 
 This helps the compiler optimize around function calls. A `Ref`-only function's result may be cached, while `ModRef` prevents such optimization.
 
+### Declaring what a callee does
+
+A callee that is not `noexcept` is assumed to throw, and every call is assumed to read and write any memory. State
+more with `invoke<...>` (from `nautilus/effects.hpp`, included by `function.hpp`); `function<...>(fn)` takes the same
+declarations:
+
+```cpp
+invoke<no_throw>(&hash, x);            // never throws: no exception handling at the call site
+invoke<pure, no_throw>(&lookup, x);    // merged with an equal call, hoisted out of loops, dropped if unused
+invoke<readonly, no_throw>(&size, p);  // merged while no write lies between the calls
+invoke<arg_mem_only, no_throw>(&fill, p, n);  // touches only memory behind its pointer arguments
+```
+
+`pure` and `readonly` imply that the callee returns, but not that it cannot throw: a call is merged only when it
+is declared `no_throw` too (a `noexcept` function type is as good), and hoisted or dropped only when `pure` and
+`no_throw`. A `NautilusFunction` is declared with `fn.declare<pure, no_throw>()`; the declaration takes precedence
+over what the conversion infers from its body.
+
+A wrong declaration is undefined behavior. `engine.checkDeclarations=true` verifies it on every call (a `no_throw`
+callee that throws, a `pure` or `readonly` callee whose result changes between two calls) on the backends that call
+through the recorded capture thunk (`tbc`, `asmjit`); a violation calls the handler set with
+`compiler::setDeclarationViolationHandler`, which terminates by default.
+
+The compilation statistics report the exception handling of the call sites: `exceptions.callSites`,
+`exceptions.mayUnwindCallSites`, `exceptions.cleanupCallSites`, `exceptions.captureThunks` (call sites a backend without
+unwind tables makes through a thunk), `exceptions.mlirThunks`, `exceptions.share`, and with `exceptions.recorded.*`
+what the trace recorded before the conversion dropped the unwind entries of callees that cannot throw.
+
 ## Functions in Loops
 
 `invoke()` works naturally inside loops:

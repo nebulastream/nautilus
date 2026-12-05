@@ -5,6 +5,7 @@
 #include "nautilus/nir/Semantics.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstring>
 #include <map>
@@ -475,6 +476,14 @@ private:
 	uint32_t padFor(const std::vector<std::pair<uint32_t, Ref>>& entries);
 	uint32_t convertUnwind(uint32_t b, uint32_t cleanupOffset);
 	Ref simplify(Inst& inst);
+	/// What the conversion can prove about the value of an integer (unsigned bounds); see `urangeOf`.
+	struct URange {
+		uint64_t lo, hi;
+	};
+	[[gnu::noinline]] URange urangeOf(Ref r, int depth) const;
+	/// Whether a checked `div`/`rem` cannot throw for the operands it has: the divisor is not 0, and, signed, it is
+	/// not -1 or the dividend not the minimum.
+	[[gnu::noinline]] bool divisionProvenSafe(const Inst& ni, bool isUnsigned, TypeId type) const;
 	/// A load from a data object at a constant offset, as the constant it reads (13 §5.8); NONE if it is not one.
 	[[gnu::noinline]] Ref foldDataLoad(const Inst& inst);
 
@@ -1109,14 +1118,42 @@ Ref FunctionConverter::simplify(Inst& ni) {
 			if (auto r = evalBinary(op, ni.flags, type, bitsOf(ni.a), bitsOf(ni.b))) {
 				return make(*r, type, {ni.a, ni.b});
 			}
-			return NONE; // a division that throws stays
+			// a division that throws stays, as the unconditional throw: the minimum divided by -1 becomes a division
+			// by 0, which every backend and the folding below recognize
+			if ((ni.flags & 2) && canon(bitsOf(ni.b), type) != 0) {
+				ni.a = make(0, type, {});
+				ni.b = make(0, type, {});
+				++stats().throwingDivisions;
+			}
+			return NONE;
 		}
 		if (op == Op::Div || op == Op::Rem) {
-			// a divisor that makes every division safe needs no check
-			if (!isFloatType(type) && (ni.flags & 2) && isC(ni.b) &&
-			    divisorIsAlwaysSafe(ni.flags & 1, type, bitsOf(ni.b))) {
+			if (isFloatType(type)) {
+				return NONE;
+			}
+			const bool isUnsigned = ni.flags & 1;
+			if (isC(ni.b) && canon(bitsOf(ni.b), type) == 0) {
+				// a divisor of 0 throws whatever the dividend is: the instruction is the unconditional throw, and
+				// does not keep its dividend alive (13 §5.10; NIR 1.0 has no terminator that does not return)
+				if ((ni.flags & 2) && (!isC(ni.a) || canon(bitsOf(ni.a), type) != 0)) {
+					ni.a = make(0, type, {});
+					++stats().throwingDivisions;
+				}
+				return NONE;
+			}
+			if (isC(ni.b) && divisorIsAlwaysSafe(isUnsigned, type, bitsOf(ni.b))) {
+				// a divisor that makes every division safe needs no check, and by 1 the division is the identity
+				if (ni.flags & 2) {
+					ni.flags &= ~uint8_t(2);
+					++stats().uncheckedDivisions;
+				}
+				if (canon(bitsOf(ni.b), type) == 1) {
+					return op == Op::Div ? ni.a : make(0, type, {ni.a});
+				}
+			} else if ((ni.flags & 2) && divisionProvenSafe(ni, isUnsigned, type)) {
 				ni.flags &= ~uint8_t(2);
 				++stats().uncheckedDivisions;
+				++stats().provenDivisions;
 			}
 			return NONE;
 		}
@@ -1208,6 +1245,131 @@ Ref FunctionConverter::simplify(Inst& ni) {
 	default:
 		return NONE;
 	}
+}
+
+FunctionConverter::URange FunctionConverter::urangeOf(Ref r, int depth) const {
+	using namespace semantics;
+	const TypeId t = typeOfRef(r);
+	const uint64_t full = mask(t);
+	const URange any {0, full};
+	if (isConstRef(r)) {
+		const auto v = canon(out().consts.record(r).bits, t);
+		return {v, v};
+	}
+	if (!isTemp(r)) {
+		return any;
+	}
+	r = resolve(r);
+	if (isConstRef(r)) {
+		const auto v = canon(out().consts.record(r).bits, t);
+		return {v, v};
+	}
+	if (depth <= 0 || temps_[r].kind != Kind::Inst || t == TypeId::Ptr || isFloatType(t)) {
+		return any;
+	}
+	const Inst& i = temps_[r].inst;
+	auto constantAmount = [&](Ref amount, uint64_t& k) {
+		if (!isConstRef(amount)) {
+			return false;
+		}
+		k = canon(out().consts.record(amount).bits, t) % widthOf(t);
+		return true;
+	};
+	switch (static_cast<Op>(i.op)) {
+	case Op::Cast: {
+		const auto from = typeOfRef(i.a);
+		if (from == TypeId::Ptr || isFloatType(from)) {
+			return any;
+		}
+		const auto ra = urangeOf(i.a, depth - 1);
+		switch (i.flags & 15) {
+		case 1: // zext: the same unsigned value
+			return ra;
+		case 0: // sext: the same value where the operand is not negative
+			return ra.hi < (1ull << (widthOf(from) - 1)) ? ra : any;
+		case 2: // trunc: the same value where it fits
+			return ra.hi <= full ? ra : any;
+		default:
+			return any;
+		}
+	}
+	case Op::BAnd: {
+		const auto ra = urangeOf(i.a, depth - 1), rb = urangeOf(i.b, depth - 1);
+		return {0, std::min(ra.hi, rb.hi)};
+	}
+	case Op::BOr: {
+		// no bit is cleared, so the result is at least each operand, and below the next power of two above both
+		const auto ra = urangeOf(i.a, depth - 1), rb = urangeOf(i.b, depth - 1);
+		const uint64_t top = std::max(ra.hi, rb.hi);
+		const uint64_t cap = top == 0 ? 0 : (~0ull >> std::countl_zero(top));
+		return {std::max(ra.lo, rb.lo), cap & full};
+	}
+	case Op::Add: {
+		const auto ra = urangeOf(i.a, depth - 1), rb = urangeOf(i.b, depth - 1);
+		uint64_t lo, hi;
+		if (__builtin_add_overflow(ra.lo, rb.lo, &lo) || __builtin_add_overflow(ra.hi, rb.hi, &hi) || hi > full) {
+			return any; // may wrap
+		}
+		return {lo, hi};
+	}
+	case Op::Mul: {
+		const auto ra = urangeOf(i.a, depth - 1), rb = urangeOf(i.b, depth - 1);
+		uint64_t lo, hi;
+		if (__builtin_mul_overflow(ra.lo, rb.lo, &lo) || __builtin_mul_overflow(ra.hi, rb.hi, &hi) || hi > full) {
+			return any;
+		}
+		return {lo, hi};
+	}
+	case Op::Shr: {
+		uint64_t k;
+		if (!(i.flags & 1) || !constantAmount(i.b, k)) {
+			return any;
+		}
+		const auto ra = urangeOf(i.a, depth - 1);
+		return {ra.lo >> k, ra.hi >> k};
+	}
+	case Op::Shl: {
+		uint64_t k;
+		if (!constantAmount(i.b, k)) {
+			return any;
+		}
+		const auto ra = urangeOf(i.a, depth - 1);
+		return ra.hi <= (full >> k) ? URange {ra.lo << k, ra.hi << k} : any;
+	}
+	case Op::Div:
+	case Op::Rem: {
+		if (!(i.flags & 1)) {
+			return any;
+		}
+		const auto ra = urangeOf(i.a, depth - 1);
+		if (static_cast<Op>(i.op) == Op::Div) {
+			return {0, ra.hi};
+		}
+		const auto rb = urangeOf(i.b, depth - 1);
+		return {0, rb.hi == 0 ? ra.hi : std::min(ra.hi, rb.hi - 1)};
+	}
+	case Op::Select: {
+		const auto rb = urangeOf(i.b, depth - 1), rc = urangeOf(i.c, depth - 1);
+		return {std::min(rb.lo, rc.lo), std::max(rb.hi, rc.hi)};
+	}
+	default:
+		return any;
+	}
+}
+
+bool FunctionConverter::divisionProvenSafe(const Inst& ni, bool isUnsigned, TypeId type) const {
+	using namespace semantics;
+	const auto divisor = urangeOf(ni.b, 4);
+	if (divisor.lo == 0) {
+		return false; // may be 0
+	}
+	if (isUnsigned || divisor.hi < mask(type)) {
+		return true; // not 0, and (signed) not -1
+	}
+	// the divisor may be -1: the division is still safe if the dividend cannot be the minimum
+	const auto dividend = urangeOf(ni.a, 4);
+	const uint64_t minimum = 1ull << (widthOf(type) - 1);
+	return dividend.hi < minimum || dividend.lo > minimum;
 }
 
 Ref FunctionConverter::foldDataLoad(const Inst& ni) {
@@ -1944,6 +2106,7 @@ Module convert(const Module& preSSA, const ConversionOptions& options, Conversio
 		stats.cyclicFunctions = inferred.cyclic;
 		stats.inferredNoUnwind = inferred.noUnwind;
 		stats.inferredWillReturn = inferred.willReturn;
+		stats.declaredFunctions = inferred.declared;
 	}
 	// the result shares the tables of the input and writes the bodies anew
 	Module out = preSSA.copyTables();

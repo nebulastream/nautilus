@@ -402,6 +402,46 @@ own PR after PR 9.
 - **M2.6.** `nautilus/data.hpp`; the conversion folds loads at constant offsets from `data.addr`. Persistability is M5.3.
 - **M2.7.** Not started.
 
+**PR 15 status (M6.1–M6.4; the plan's PR 15, opened as "PR 14").**
+
+- **M6.1.** Folding in `conversion/Conversion.cpp` (`simplify`): `x / 1` is `x` and `x % 1` is 0; a constant zero divisor
+  or a constant minimum divided by -1 stays as the checked instruction, which is the unconditional throw (NIR 1.0 has no
+  terminator that does not return), but no longer depends on its dividend (`div 0, 0`), so the dividend dies and
+  equal throws merge (`conversion.throwingDivisions`); an unsigned range analysis (`urangeOf`: constants, `zext`, `and`,
+  `or`, `add`, `mul`, constant `shl`/`shr`, unsigned `div`/`rem`, `select`, depth 4) clears the check when the divisor
+  cannot be 0 and, signed, cannot be -1 or the dividend cannot be the minimum (`conversion.provenDivisions`,
+  `conversion.uncheckedDivisions`). The range walk runs only for a checked division with a non-constant divisor. A
+  `.nir` text test per rule is in `ConversionTest.cpp` (`[d10]`), end to end in `DivisionFoldingExecutionTest.cpp`.
+  Plugin side: `builtin.int128_div`/`rem` and the integer `simd.div_*` throw `ArithmeticException` for a zero divisor and
+  the minimum divided by -1 and are registered with a capture thunk instead of `noUnwind`; their MLIR handlers are gone
+  (a call of the fallback); the lane shifts of `simd` mask the amount in the fallback and in the MLIR handler
+  (`vectorShiftIntrinsic`); the AsmJit lane-shift handlers were removed, because they shifted every lane by lane 0 and
+  did not mask. No `tbc` handler changed, so no stencils were regenerated. **Not measured:** the cost on
+  `ExecutionBenchmark` and TPC-H (no bench build and no nautilus-duck here); the `unchecked` fallback is not built.
+- **M6.2.** `nautilus/effects.hpp`: `no_throw`, `pure`, `readonly`, `write_only`, `arg_mem_only` for `invoke<...>`,
+  `function<...>` and `NautilusFunction::declare<...>()`; `FunctionAttributes` gained `argMemOnly` and `declared`;
+  `nir/AttributeBits.hpp` is the one mapping to the guarantee bits (a declared `pure`/`readonly` adds `willReturn`,
+  `declared` sets `AttrDeclared`). The attribute pre-pass keeps the declared bits of an internal function and its
+  callers see them (`conversion.declaredFunctions`). Debug mode: `engine.checkDeclarations` traces a declared call
+  through `checkedDeclaredCall` (`common/DeclarationChecks.hpp`): a `no_throw` callee that throws, and a `pure`/`readonly`
+  callee whose result differs in two consecutive calls, go to a violation handler (terminate by default). It runs where
+  the backend calls the thunk the trace records (`tbc`, `asmjit`); `mlir` calls the callee directly and `cpp` through
+  its own thunk, so they do not check. The "shadow" check of memory effects is the result-stability check only; memory
+  behind pointers is not compared. Tests: `DeclaredEffectsTest.cpp`, `ConversionTest.cpp` (`[declared]`).
+- **M6.3.** The MLIR lowering of NIR already calls external callees directly (the exception propagates through the
+  generated frame; only an import of another module goes through its frame thunk), so a call without cleanup has no
+  thunk there; this is now a counted fact: `exceptions.mlirThunks` is 0 for a module without imports. New statistics
+  (`conversion/ExceptionCensus`): `exceptions.callSites`, `mayUnwindCallSites`, `cleanupCallSites`, `captureThunks`,
+  `mlirThunks`, `share`, `checkedDivisions`, and `exceptions.recorded.*`, the same census of the pre-SSA module, which is
+  what 0.3 emitted (the baseline). Annotations: the C string functions of the `std` plugin (`no_throw`, the readers
+  `readonly arg_mem_only`: the macOS library does not declare them `noexcept`) and the profiling counter of the
+  `specialization` plugin; the accessors of `std::string`, `string_view` and `vector` were already `noexcept` lambdas.
+  **Not done:** the NebulaStream runtime functions are outside this repository.
+- **M6.4.** `nir::isUnsignedCoreOp` and `ext::isUnsignedOp(inst)` (core rule, or `ExtOpInfo::unsignedFlags` for an
+  extension operation); `nir::CastKind`; `isIntegerType`/`isUnsignedType`/`integerBits` for the 0.3 stamps the GPU
+  providers read, which no longer have a `case Type::ui*`. The extension headers were signless since M1. A ctest
+  (`plugins-no-signed-types`, `cmake/CheckPluginSources.cmake`) fails on `Type::ui*` in any plugin source.
+
 **Before the cut-over,** PRs 1–5 and 7 can land: they add code the engine
 does not call yet (PR 7's backends are switched on by PR 6). After PR 2,
 PRs 3 and 5 run in parallel; PR 4 needs both; PR 7 runs beside PR 4.

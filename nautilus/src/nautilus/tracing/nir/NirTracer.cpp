@@ -1,9 +1,11 @@
 #include "nautilus/tracing/nir/NirTracer.hpp"
+#include "nautilus/common/DeclarationChecks.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/logging.hpp"
 #include "nautilus/nautilus_function.hpp"
+#include "nautilus/nir/AttributeBits.hpp"
 #include "nautilus/nir/Builder.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
@@ -59,20 +61,7 @@ uint32_t probabilityWord(double p) {
 }
 
 uint32_t attrBits(const FunctionAttributes& a) {
-	uint32_t bits = 0;
-	if (a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Ref) {
-		bits |= nir::AttrNoArgWrite | nir::AttrNoOtherWrite;
-	}
-	if (a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Mod) {
-		bits |= nir::AttrNoArgRead | nir::AttrNoOtherRead;
-	}
-	if (a.willReturn) {
-		bits |= nir::AttrWillReturn;
-	}
-	if (a.noUnwind) {
-		bits |= nir::AttrNoUnwind;
-	}
-	return bits;
+	return nir::attributeBits(a);
 }
 
 } // namespace
@@ -684,6 +673,15 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	setActiveTracer(this);
 	syncAlive();
 	ActiveTracerGuard activeTracerGuard;
+	// engine.checkDeclarations: declared callees are traced through the checking thunks of DeclarationChecks.hpp
+	struct DeclarationChecksGuard {
+		explicit DeclarationChecksGuard(bool active) {
+			compiler::setDeclarationChecksActive(active);
+		}
+		~DeclarationChecksGuard() {
+			compiler::setDeclarationChecksActive(false);
+		}
+	} declarationChecksGuard(options.getOptionOrDefault("engine.checkDeclarations", false));
 	setFoldStaticConstants(options.getOptionOrDefault("engine.foldStaticConstants", true));
 	unwindPaused_ = options.getOptionOrDefault("tracing.unwindPausedPasses", false);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);

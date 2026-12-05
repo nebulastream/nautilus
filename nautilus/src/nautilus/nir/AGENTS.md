@@ -45,6 +45,11 @@ Since the cut-over (plan PR 6) the engine's default pipeline traces to NIR and c
   instruction, block and function, for the backends that point debug information or a profile at the text.
 - **Only SSA-level modules are canonicalized and hashed.** Pre-SSA modules are written as they are, for reproducers.
 
+- **One mapping of attributes.** `AttributeBits.hpp` turns `FunctionAttributes` into guarantee bits and back (a declared
+  `pure`/`readonly` implies `willReturn`; `AttrDeclared` marks a user declaration, which inference never overrides).
+- **The sign is asked of the operation.** `ext::isUnsignedOp(inst)` (or `nir::isUnsignedCoreOp`); plugins never switch
+  on a signed type (`cmake/CheckPluginSources.cmake` enforces it).
+
 ## Testing
 
 ```bash
