@@ -431,7 +431,7 @@ own PR after PR 9.
 - **M6.3.** The MLIR lowering of NIR already calls external callees directly (the exception propagates through the
   generated frame; only an import of another module goes through its frame thunk), so a call without cleanup has no
   thunk there; this is now a counted fact: `exceptions.mlirThunks` is 0 for a module without imports. New statistics
-  (`conversion/ExceptionCensus`): `exceptions.callSites`, `mayUnwindCallSites`, `cleanupCallSites`, `captureThunks`,
+  (`ConversionStatistics`, counted while the instructions are emitted): `exceptions.callSites`, `mayUnwindCallSites`, `cleanupCallSites`, `captureThunks`,
   `mlirThunks`, `share`, `checkedDivisions`, and `exceptions.recorded.*`, the same census of the pre-SSA module, which is
   what 0.3 emitted (the baseline). Annotations: the C string functions of the `std` plugin (`no_throw`, the readers
   `readonly arg_mem_only`: the macOS library does not declare them `noexcept`) and the profiling counter of the

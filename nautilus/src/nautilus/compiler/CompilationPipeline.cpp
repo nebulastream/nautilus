@@ -44,7 +44,6 @@
 #include "nautilus/compiler/ir/passes/StrengthReductionPass.hpp"
 #include "nautilus/compiler/ir/util/GraphVizUtil.hpp"
 #include "nautilus/conversion/Conversion.hpp"
-#include "nautilus/conversion/ExceptionCensus.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
@@ -296,20 +295,21 @@ nir::Module convertToSSA(const nir::Module& pre, const engine::ModuleOptions& mo
 	}
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("conversion.ms", conversionStart);
-		const auto recorded = conversion::exceptionCensus(pre, true);
-		const auto census = conversion::exceptionCensus(ssa);
-		statistics->defer([conversionStats, recorded, census](CompilationStatistics& s) {
+		statistics->defer([conversionStats](CompilationStatistics& s) {
 			// the exception handling of the call sites (06 §3.2, §6): what the trace recorded, which is what 0.3
 			// emitted, and what is left after the conversion dropped the unwind entries of callees that cannot throw
-			s.set("exceptions.callSites", static_cast<int64_t>(census.callSites));
-			s.set("exceptions.mayUnwindCallSites", static_cast<int64_t>(census.mayUnwind));
-			s.set("exceptions.cleanupCallSites", static_cast<int64_t>(census.withCleanup));
-			s.set("exceptions.captureThunks", static_cast<int64_t>(census.captureThunks));
-			s.set("exceptions.mlirThunks", static_cast<int64_t>(census.mlirThunks));
-			s.set("exceptions.share", census.callSites == 0 ? 0.0 : double(census.mayUnwind) / census.callSites);
-			s.set("exceptions.recorded.mayUnwindCallSites", static_cast<int64_t>(recorded.mayUnwind));
-			s.set("exceptions.recorded.captureThunks", static_cast<int64_t>(recorded.captureThunks));
-			s.set("exceptions.checkedDivisions", static_cast<int64_t>(census.checkedDivisions));
+			s.set("exceptions.callSites", static_cast<int64_t>(conversionStats.callSites));
+			s.set("exceptions.mayUnwindCallSites", static_cast<int64_t>(conversionStats.mayUnwindCallSites));
+			s.set("exceptions.cleanupCallSites", static_cast<int64_t>(conversionStats.cleanupCallSites));
+			s.set("exceptions.captureThunks", static_cast<int64_t>(conversionStats.captureThunks));
+			s.set("exceptions.mlirThunks", static_cast<int64_t>(conversionStats.mlirThunks));
+			s.set("exceptions.share", conversionStats.callSites == 0
+			                              ? 0.0
+			                              : double(conversionStats.mayUnwindCallSites) / conversionStats.callSites);
+			s.set("exceptions.recorded.mayUnwindCallSites",
+			      static_cast<int64_t>(conversionStats.recordedMayUnwindCallSites));
+			s.set("exceptions.recorded.captureThunks", static_cast<int64_t>(conversionStats.recordedCaptureThunks));
+			s.set("exceptions.checkedDivisions", static_cast<int64_t>(conversionStats.checkedDivisions));
 			s.set("conversion.uncheckedDivisions", static_cast<int64_t>(conversionStats.uncheckedDivisions));
 			s.set("conversion.provenDivisions", static_cast<int64_t>(conversionStats.provenDivisions));
 			s.set("conversion.throwingDivisions", static_cast<int64_t>(conversionStats.throwingDivisions));

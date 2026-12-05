@@ -530,6 +530,34 @@ private:
 	void emit();
 	/// The arguments a branch along `edge` passes: the live phis of its target, in order, appended to `list_`.
 	void appendBranchArgs(uint32_t edge);
+	/// Whether a backend without unwind tables makes the call through a capture thunk: an external callee, an
+	/// intrinsic or an indirect call (a call of a function of the module needs none).
+	bool needsCaptureThunk(Op op, uint32_t callee) const {
+		if (op == Op::CallIndirect) {
+			return true;
+		}
+		const auto kind =
+		    callee < callees().size() ? static_cast<CalleeKind>(callees()[callee].kind) : CalleeKind::External;
+		return kind == CalleeKind::External || kind == CalleeKind::Intrinsic;
+	}
+	/// The statistics of the exception handling of one emitted instruction.
+	void countExceptionHandling(const Temp& t) {
+		const auto op = static_cast<Op>(t.inst.op);
+		if (op == Op::Call || op == Op::CallIndirect) {
+			const auto& call = calls_[t.aux];
+			auto& s = stats();
+			++s.callSites;
+			if (call.unwind != NO_UNWIND) {
+				++s.mayUnwindCallSites;
+				s.cleanupCallSites += call.usesPad;
+				s.captureThunks += needsCaptureThunk(op, t.inst.a);
+				s.mlirThunks += op == Op::Call && t.inst.a < callees().size() &&
+				                callees()[t.inst.a].kind == static_cast<uint8_t>(CalleeKind::Imported);
+			}
+		} else if ((op == Op::Div || op == Op::Rem) && (t.inst.flags & 2) != 0) {
+			++stats().checkedDivisions;
+		}
+	}
 	/// Whether the temporary's `aux` is an index in `calls_`.
 	static bool hasCallInfo(const Temp& t) {
 		const auto op = static_cast<Op>(t.inst.op);
@@ -1506,6 +1534,10 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 		const uint32_t unwind = list[1 + argc];
 		// a callee that cannot throw needs no unwind entry and no cleanup (M3.5: only where the final noUnwind is
 		// clear)
+		if (unwind != NO_UNWIND) {
+			++stats().recordedMayUnwindCallSites;
+			stats().recordedCaptureThunks += needsCaptureThunk(op, inst.a);
+		}
 		const bool cannotThrow =
 		    optimize_ && op == Op::Call && inst.a < callees().size() && (callees()[inst.a].attrs & AttrNoUnwind) != 0;
 		CallInfo call;
@@ -1855,6 +1887,7 @@ void FunctionConverter::emit() {
 				continue;
 			}
 			finalId_[t] = next++;
+			countExceptionHandling(temps_[t]);
 		}
 	}
 	const uint32_t blockCount = static_cast<uint32_t>(emitOrder_.size());

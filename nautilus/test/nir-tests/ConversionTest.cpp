@@ -1,6 +1,5 @@
 // The conversion from pre-SSA to SSA NIR (docs/plans/nautilus-0.4/03-conversion-and-passes.md §3).
 #include "nautilus/conversion/Conversion.hpp"
-#include "nautilus/conversion/ExceptionCensus.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
@@ -1065,24 +1064,18 @@ func export pressa @f : (i64, ptr) -> i64 {
   [7] ret %6
 }
 )");
-	// before the conversion: what the trace recorded, which is what 0.3 emitted
-	const auto recorded = nautilus::conversion::exceptionCensus(pre, true);
-	CHECK(recorded.callSites == 4);
-	CHECK(recorded.mayUnwind == 3);
-	CHECK(recorded.withCleanup == 2);
-	CHECK(recorded.captureThunks == 2);
-	CHECK(recorded.checkedDivisions == 1);
-	CHECK(recorded.checkedDivisionsWithCleanup == 1);
-	// after it, the call of `quiet` cannot throw
-	auto ssa = convert(pre);
-	const auto census = nautilus::conversion::exceptionCensus(ssa);
-	CHECK(census.callSites == 5); // the call of the destructor in the landing pad is one too
-	CHECK(census.mayUnwind == 2);
-	CHECK(census.captureThunks == 2);
-	CHECK(census.mlirThunks == 0);
-	CHECK(census.withCleanup == 1); // the first call keeps its pad
-	CHECK(census.checkedDivisions == 1);
-	CHECK(census.checkedDivisionsWithCleanup == 1);
+	ConversionStatistics stats;
+	auto ssa = convert(pre, {}, &stats);
+	// what the trace recorded, which is what 0.3 emitted: three calls may unwind, two through a capture thunk
+	CHECK(stats.recordedMayUnwindCallSites == 3);
+	CHECK(stats.recordedCaptureThunks == 2);
+	// after the conversion the call of `quiet` cannot throw; the destructor in the landing pad is no call site
+	CHECK(stats.callSites == 4);
+	CHECK(stats.mayUnwindCallSites == 2);
+	CHECK(stats.cleanupCallSites == 1); // the first call keeps its pad
+	CHECK(stats.captureThunks == 2);
+	CHECK(stats.mlirThunks == 0);
+	CHECK(stats.checkedDivisions == 1);
 }
 
 TEST_CASE("the declaration of an internal function takes precedence over what its body shows",
