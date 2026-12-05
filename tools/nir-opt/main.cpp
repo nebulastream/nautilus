@@ -72,6 +72,7 @@ int main(int argc, char** argv) {
 		if (inspect) {
 			InspectOptions io;
 			io.hexDump = hexDump;
+			io.summary = true;
 			std::cout << inspectImage(bytes, io);
 			return 0;
 		}
