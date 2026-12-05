@@ -12,8 +12,8 @@ existing `asmjit` backend:
 - it keeps AsmJit's register allocator, so code quality stays at 0.3's
   level (**no regression against 0.3**, checked by `asm-diff`, §4.3);
 - it fixes its call-heavy compile-time cost;
-- it is proposed as the default on x86-64 and AArch64 (D3, decided at the
-  M4 exit on the criterion in §9).
+- it is the default on x86-64 and AArch64 (D3, decided at the M4 exit on
+  the criterion in §9: [README §8](README.md)).
 
 MLIR/LLVM stays for peak performance and persisted native code, and the
 remaining backends are ported to NIR, except `bc`, which is removed (§6). There is no new backend, no second
@@ -37,7 +37,7 @@ Backends take 11–30% of a compile on `bc`/`tbc`/`asmjit`
 
 | Backend | Role | Notes |
 |---|---|---|
-| **`asmjit`** (§4) | **Proposed default** on x86-64 and AArch64 (D3, §9) | Reads NIR directly; AsmJit's allocator; code quality of 0.3 |
+| **`asmjit`** (§4) | **Default** on x86-64 and AArch64 (D3, decided at the M4 exit, §9) | Reads NIR directly; AsmJit's allocator; code quality of 0.3 |
 | `tbc` (+ copy-and-patch) | Portable default; iOS and platforms without JIT; the only interpreting backend | Near 1:1 from NIR |
 | ~~`bc`~~ | **Removed in 0.4** (D6, §6) | Not ported to NIR |
 | MLIR → LLVM | Peak performance; produces the persisted native payloads ([07](07-serialization.md)) | #561's per-thread state reuse; reads NIR; maps extension types (from M6) |

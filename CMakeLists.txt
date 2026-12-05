@@ -27,7 +27,13 @@ if (DEFINED ENABLE_BC_LIBFFI AND NOT DEFINED ENABLE_FFI_CLOSURES)
 endif ()
 cmake_dependent_option(ENABLE_FFI_CLOSURES "Use libffi static-trampoline closures for the interpreting backend (tbc) instead of dyncall callbacks (iOS-safe: no runtime-generated executable memory)" OFF "ENABLE_TBC_BACKEND" OFF)
 cmake_dependent_option(ENABLE_TBC_JIT "Enable the copy-and-patch JIT execution mode of the tbc backend (tbc.mode=jit)" ON "ENABLE_TBC_BACKEND" OFF)
-cmake_dependent_option(ENABLE_ASMJIT_BACKEND "Enable the asmjit interpreter backend" ON "ENABLE_TRACING" OFF)
+# asmjit lowers x86-64 and AArch64 only, and is the tier-0 default where it exists (D3); everywhere else tbc is the default
+if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64|ARM64)$")
+    set(NAUTILUS_ASMJIT_ARCH ON)
+else ()
+    set(NAUTILUS_ASMJIT_ARCH OFF)
+endif ()
+cmake_dependent_option(ENABLE_ASMJIT_BACKEND "Enable the asmjit backend (x86-64 and AArch64 hosts)" ON "ENABLE_TRACING;NAUTILUS_ASMJIT_ARCH" OFF)
 cmake_dependent_option(ENABLE_SHORT_CIRCUIT_BOOL "Trace val<bool> && / || with C++ short-circuit semantics (drops the operator overloads so the built-in operators route through val<bool>::operator bool())" OFF "ENABLE_TRACING" OFF)
 
 

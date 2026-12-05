@@ -76,12 +76,16 @@ jobs:
     needs: changes
     # Nightly only when nautilus or NebulaStream main changed (see `changes`). On pull requests only
     # when the PR carries the `nebulastream` label: a full NebulaStream build is
-    # too slow to gate every PR on.
+    # too slow to gate every PR on. The M4 exit (docs/plans/nautilus-0.4/16-implementation-plan.md, M4.10) makes it a
+    # gate for the 0.4 branch: with the repository variable NEBULASTREAM_04_GATING set to 'true', every pull request
+    # against nautilus-0.4 runs it, and it is then added to the required checks of the branch. Unset, nothing changes.
     if: >-
       !cancelled() && (
         (github.event_name == 'schedule' && needs.changes.outputs.changed == 'true') ||
         github.event_name == 'workflow_dispatch' ||
-        (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'nebulastream')))
+        (github.event_name == 'pull_request' && (
+          contains(github.event.pull_request.labels.*.name, 'nebulastream') ||
+          (github.base_ref == 'nautilus-0.4' && vars.NEBULASTREAM_04_GATING == 'true'))))
     runs-on: ubuntu-24.04
     name: Build and test NebulaStream main
     timeout-minutes: 240
