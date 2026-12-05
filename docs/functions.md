@@ -149,7 +149,7 @@ callee that throws, a `pure` or `readonly` callee whose result changes between t
 through the recorded capture thunk (`tbc`, `asmjit`); a violation calls the handler set with
 `compiler::setDeclarationViolationHandler`, which terminates by default.
 
-The compilation statistics report the exception handling of the call sites: `exceptions.callSites`,
+With `ir.exceptionStatistics=true` the compilation statistics report the exception handling of the call sites: `exceptions.callSites`,
 `exceptions.mayUnwindCallSites`, `exceptions.cleanupCallSites`, `exceptions.captureThunks` (call sites a backend without
 unwind tables makes through a thunk), `exceptions.mlirThunks`, `exceptions.share`, and with `exceptions.recorded.*`
 what the trace recorded before the conversion dropped the unwind entries of callees that cannot throw.

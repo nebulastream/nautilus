@@ -13,19 +13,11 @@ namespace nautilus::nir {
 /// declared `pure` or `readonly` (a callee that writes nothing) also gets `willReturn`: a callee with no side effects
 /// is declared to terminate (§4.6.2, 06 §3.3). `AttrDeclared` marks bits that a user stated.
 inline uint32_t attributeBits(const FunctionAttributes& a) {
-	uint32_t bits = 0;
-	if (a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Ref) {
-		bits |= AttrNoArgWrite | AttrNoOtherWrite;
-	}
-	if (a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Mod) {
-		bits |= AttrNoArgRead | AttrNoOtherRead;
-	}
-	if (a.willReturn) {
-		bits |= AttrWillReturn;
-	}
-	if (a.noUnwind) {
-		bits |= AttrNoUnwind;
-	}
+	// by ModRefInfo: NoModRef, Ref (reads: no write), Mod (writes: no read), ModRef
+	constexpr uint32_t memory[4] = {AttrNoArgRead | AttrNoArgWrite | AttrNoOtherRead | AttrNoOtherWrite,
+	                                AttrNoArgWrite | AttrNoOtherWrite, AttrNoArgRead | AttrNoOtherRead, 0};
+	uint32_t bits = memory[static_cast<unsigned>(a.modRefInfo) & 3] | (a.willReturn ? AttrWillReturn : 0u) |
+	                (a.noUnwind ? AttrNoUnwind : 0u);
 	// the common call states none of this: one test on the hot path of every traced call
 	if (__builtin_expect(a.argMemOnly || a.declared, 0)) {
 		if (a.argMemOnly) {

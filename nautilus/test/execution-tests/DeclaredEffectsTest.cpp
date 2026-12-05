@@ -148,7 +148,8 @@ TEST_CASE("declared effects: no_throw removes the exception handling of a call s
 			continue;
 		}
 		DYNAMIC_SECTION(backend) {
-			auto engine = testing::makeEngine(backend);
+			auto engine = testing::makeEngine(
+			    backend, [](engine::Options& options) { options.setOption("ir.exceptionStatistics", true); });
 			auto declared = engine.registerFunction(twiceNoThrow);
 			auto undeclared = engine.registerFunction(twiceUndeclared);
 			REQUIRE(declared(5) == 32);

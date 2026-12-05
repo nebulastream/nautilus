@@ -286,7 +286,9 @@ nir::Module convertToSSA(const nir::Module& pre, const engine::ModuleOptions& mo
 	const auto conversionStart = std::chrono::steady_clock::now();
 	nir::Module ssa;
 	try {
-		ssa = conversion::convert(pre, {}, &conversionStats);
+		ssa = conversion::convert(
+		    pre, {.countExceptionHandling = moduleOptions.getOptionOrDefault("ir.exceptionStatistics", false)},
+		    &conversionStats);
 	} catch (const std::exception& e) {
 		if (!verify) {
 			throw;

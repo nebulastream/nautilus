@@ -1065,7 +1065,7 @@ func export pressa @f : (i64, ptr) -> i64 {
 }
 )");
 	ConversionStatistics stats;
-	auto ssa = convert(pre, {}, &stats);
+	auto ssa = convert(pre, {.countExceptionHandling = true}, &stats);
 	// what the trace recorded, which is what 0.3 emitted: three calls may unwind, two through a capture thunk
 	CHECK(stats.mayUnwindCallSites + stats.droppedUnwinds == 3);
 	CHECK(stats.captureThunks + stats.droppedCaptureThunks == 2);

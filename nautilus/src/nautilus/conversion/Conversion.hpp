@@ -74,6 +74,9 @@ struct ConversionOptions {
 	/// Derive the attributes of the internal functions before converting (the attribute pre-pass); off, the callee
 	/// records keep what the trace recorded.
 	bool inferAttributes = true;
+	/// Count the exception handling of the emitted call sites (`ConversionStatistics::callSites` and the others of its
+	/// group). Off by default: the default compile does not pay for what only a report reads.
+	bool countExceptionHandling = false;
 };
 
 /// Converts every function of a pre-SSA module to SSA. The result shares the module-level tables (constants, callees,

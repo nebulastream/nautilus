@@ -17,22 +17,23 @@ enum class ModRefInfo : uint8_t {
 /// Useful information for MLIR/LLVM backend:
 /// - eliminating function calls that have no effect
 ///		- (ModRefInfo::Ref or ModRefInfo::NoModRef) + willReturn=true + noUnwind=true
+/// One byte, so that it travels through the tracer's call layers in a register like the three bytes it was.
 struct FunctionAttributes {
 	/// Indicates whether a function reads(ref)/writes(mod) memory
-	ModRefInfo modRefInfo = ModRefInfo::ModRef;
+	ModRefInfo modRefInfo : 2 = ModRefInfo::ModRef;
 	/// Indicates that a call of this function will either exhibit undefined behavior or comes back and continues
 	/// execution at a point in the existing call stack that includes the current invocation
 	/// May still raise an exception, i.a., nounwind is not implied
-	bool willReturn = false;
+	bool willReturn : 1 = false;
 	/// Indicates that the function never raises an exception
-	bool noUnwind = false;
+	bool noUnwind : 1 = false;
 	/// The function reads and writes only memory reachable through its pointer arguments (`argmemonly`): it touches
 	/// no globals and no memory behind other pointers. With `modRefInfo` it states the NIR guarantee bits of
 	/// 13-nir-spec.md §4.6.2.
-	bool argMemOnly = false;
+	bool argMemOnly : 1 = false;
 	/// The attributes are a declaration of the user (`invoke<pure, no_throw>`, `NautilusFunction::declare`), not a
 	/// default. A declared `pure` or `readonly` implies `willReturn` (§4.6.2), a declaration of a Nautilus function
 	/// takes precedence over what the conversion infers from its body, and `engine.checkDeclarations` verifies it.
-	bool declared = false;
+	bool declared : 1 = false;
 };
 } // namespace nautilus
