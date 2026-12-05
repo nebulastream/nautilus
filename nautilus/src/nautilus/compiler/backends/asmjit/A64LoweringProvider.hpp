@@ -3,6 +3,7 @@
 
 #include "nautilus/compiler/Frame.hpp"
 #include "nautilus/compiler/backends/CapturedExceptionTransport.hpp"
+#include "nautilus/compiler/backends/asmjit/A64MemOffsetLegalizationPass.hpp"
 #include "nautilus/compiler/backends/asmjit/A64PostRAPeepholePass.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitRegister.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"

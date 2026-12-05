@@ -20,6 +20,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         FunctionPtrExecutionTest.cpp
 		InvokeExceptionExecutionTest.cpp
         LiteralOperandExecutionTest.cpp
+        ManyLiveValuesExecutionTest.cpp
         NoThrowInferenceIntegrationTest.cpp
         OptionalPassesTest.cpp
         MemoryIntrinsicExecutionTest.cpp

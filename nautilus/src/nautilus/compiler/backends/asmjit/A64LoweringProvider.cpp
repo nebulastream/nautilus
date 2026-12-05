@@ -139,6 +139,9 @@ AsmJitLoweringProvider::LoweringContext::LoweringContext(std::shared_ptr<ir::IRG
                                                          CompilationStatistics* statistics,
                                                          const AsmJitIntrinsicManager& intrinsicManager)
     : cc(&code), ir(std::move(ir)), intrinsicManager_(intrinsicManager), statistics_(statistics) {
+	// Runs after the register allocator (added when `cc` was attached), whatever the options: without it, a large frame
+	// puts stack slots out of reach of a load's or store's offset.
+	cc.addPassT<A64MemOffsetLegalizationPass>(statistics);
 	if (options.getOptionOrDefault<bool>("asmjit.enablePostRAPeephole", true)) {
 		cc.addPassT<A64PostRAPeepholePass>(statistics);
 	}
@@ -528,7 +531,12 @@ void AsmJitLoweringProvider::LoweringContext::computeFusionUses(const ir::Functi
 		for (const auto* op : block->getOperations()) {
 			const auto* load = ir::dyn_cast<ir::LoadOperation>(op);
 			const auto* store = ir::dyn_cast<ir::StoreOperation>(op);
-			const auto parts = ir::dyn_cast<ir::AddOperation>(op) != nullptr ? matchAddress(op) : std::nullopt;
+			// A reassociated add never emits itself: its inner add emits nothing
+			// and its outer one reads the remaining operands as registers (see
+			// emitReassociated), so neither can absorb a skipped scaling or cast.
+			const bool reassociated = reassociations_.contains(op) || reassociatedInners_.contains(op);
+			const auto parts =
+			    ir::dyn_cast<ir::AddOperation>(op) != nullptr && !reassociated ? matchAddress(op) : std::nullopt;
 			const auto scaled = matchScaled(op);
 			for (const auto* in : op->getInputs()) {
 				uint8_t allowed = 0;
@@ -1452,10 +1460,12 @@ void AsmJitLoweringProvider::LoweringContext::visitAdd(ir::AddOperation* op, Reg
 			return;
 		}
 		// A scaled index whose scaling was skipped, or a widened 32-bit index
-		// whose cast was skipped: one shifted- or extended-register add.
+		// whose cast was skipped: one shifted- or extended-register add. A
+		// skipped scaling can have a shift of zero (`x * 1`, `x << 0`), so test
+		// for the skip itself: the index is then the scaling's input.
 		if (parts->offset != nullptr) {
 			const auto [indexOp, shift] = addressIndex(*parts);
-			if (shift != 0 || isDeferredAddressPart(indexOp)) {
+			if (indexOp != parts->offset || isDeferredAddressPart(indexOp)) {
 				auto base = gpOperand(parts->base, frame);
 				auto index = indexOperand(indexOp, frame);
 				if (index.extended && shift <= 4) {
