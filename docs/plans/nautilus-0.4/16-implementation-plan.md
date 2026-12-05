@@ -1550,7 +1550,8 @@ checked at M4.2.
     commit of their own.
   - *The M4 gates against the 0.3 baselines* (`callgrind-gate`, pinned image, x86-64, Ir of one compile as a ratio to
     the same driver built from `main`; threshold = ratchet, target = the plan's budget). Result: 0 failures, identity
-    check passed (two runs, equal counts), **47 of 48 cases meet every target, one misses**; the table lists every case.
+    check passed (two runs, equal counts; artifact of run 47535421405, head 7a9dc8b5, the ratios of the earlier head differ by at most 0.005 in
+    the small cases because `main` is rebuilt per run), **47 of 48 cases meet every target, one misses**; the table lists every case.
     A ratio is "met" when it is at or below its target (1.0 unless a target is shown).
 
     | case | total | tracing | ir | backend |
@@ -1562,19 +1563,19 @@ checked at M4.2.
     | straight/10000/tbc | 0.125 (target 0.295) | 0.569 (target 0.583) | 0.053 (target 0.142) | 0.079 |
     | straight/10000/asmjit | 0.180 (target 0.275) | 0.569 (target 0.583) | 0.053 (target 0.142) | 0.311 (target 0.583) |
     | chainedIf/10/tbc | 0.226 | 0.722 | 0.107 | 0.229 |
-    | chainedIf/10/asmjit | 0.296 | 0.722 | 0.107 | 0.505 |
+    | chainedIf/10/asmjit | 0.296 | 0.722 | 0.107 | 0.503 |
     | chainedIf/100/tbc | 0.319 | 0.519 | 0.079 | 0.202 |
     | chainedIf/100/asmjit | 0.355 | 0.519 | 0.079 | 0.489 |
     | chainedIf/300/tbc | 0.403 | 0.502 | 0.075 | 0.202 |
     | chainedIf/300/asmjit | 0.419 | 0.502 | 0.075 | 0.488 |
     | chainedIfRegion/10/tbc | 0.279 | 0.926 | 0.125 | 0.319 |
-    | chainedIfRegion/10/asmjit | 0.384 | 0.926 | 0.125 | 0.750 |
+    | chainedIfRegion/10/asmjit | 0.383 | 0.926 | 0.125 | 0.746 |
     | chainedIfRegion/100/tbc | 0.233 | 0.839 | 0.089 | 0.273 |
     | chainedIfRegion/100/asmjit | 0.350 | 0.839 | 0.089 | 0.777 |
     | chainedIfRegion/300/tbc | 0.225 | 0.818 | 0.084 | 0.267 |
     | chainedIfRegion/300/asmjit | 0.347 | 0.818 | 0.084 | 0.784 |
-    | loopBody/100/tbc | 0.161 | 0.601 | 0.082 | 0.143 |
-    | loopBody/100/asmjit | 0.242 | 0.601 | 0.082 | 0.437 |
+    | loopBody/100/tbc | 0.161 | 0.601 | 0.082 | 0.142 |
+    | loopBody/100/asmjit | 0.242 | 0.601 | 0.082 | 0.438 |
     | loopBody/1000/tbc | 0.139 (target 0.308) | 0.552 (target 0.674) | 0.069 (target 0.144) | 0.125 |
     | loopBody/1000/asmjit | 0.223 (target 0.287) | 0.552 (target 0.674) | 0.069 (target 0.144) | 0.414 (target 0.426) |
     | loopBody/10000/tbc | 0.137 (target 0.308) | 0.530 (target 0.674) | 0.068 (target 0.144) | 0.111 |
@@ -1586,13 +1587,13 @@ checked at M4.2.
     | chainedIfExplicit/300/tbc | 0.041 | 0.023 | 0.070 | 0.213 |
     | chainedIfExplicit/300/asmjit | 0.120 | 0.023 | 0.070 | 1.106 **MISS** |
     | loopBodyExplicit/100/tbc | 0.139 | 0.432 | 0.080 | 0.142 |
-    | loopBodyExplicit/100/asmjit | 0.224 | 0.432 | 0.080 | 0.438 |
+    | loopBodyExplicit/100/asmjit | 0.224 | 0.432 | 0.080 | 0.439 |
     | loopBodyExplicit/1000/tbc | 0.114 | 0.370 | 0.065 | 0.124 |
     | loopBodyExplicit/1000/asmjit | 0.200 | 0.370 | 0.065 | 0.414 |
     | loopBodyExplicit/10000/tbc | 0.114 | 0.362 | 0.065 | 0.111 |
     | loopBodyExplicit/10000/asmjit | 0.199 | 0.362 | 0.065 | 0.412 |
     | loopInvariantReassign/100/tbc | 0.174 | 0.599 | 0.087 | 0.141 |
-    | loopInvariantReassign/100/asmjit | 0.252 | 0.599 | 0.087 | 0.438 |
+    | loopInvariantReassign/100/asmjit | 0.253 | 0.599 | 0.087 | 0.439 |
     | loopInvariantReassign/1000/tbc | 0.151 | 0.551 | 0.074 | 0.112 |
     | loopInvariantReassign/1000/asmjit | 0.231 | 0.551 | 0.074 | 0.414 |
     | calls/100/tbc | 0.418 | 0.797 | 0.205 | 0.504 |
