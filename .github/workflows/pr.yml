@@ -320,6 +320,24 @@ jobs:
         run: python3 tools/doc-check/doc-check.py
       - name: affected-tests maps a sample of changed files to the expected targets
         run: python3 tools/agent/affected-tests --self-test
+  stencil-check:
+    runs-on: ubuntu-24.04
+    if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
+    name: tbc stencil tables are current (clang-21)
+    # 05 §9 and 16 §3: the checked-in tables of the copy-and-patch JIT (all three targets) must be what
+    # tools/stencils/build_stencils.py generates from the current stencil source. The tool cross-compiles, so one
+    # Linux runner checks x86-64, AArch64 ELF and AArch64 Mach-O. Only the `// compiler:` line is ignored.
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v4
+      - name: Force apt to use IPv4
+        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
+      - name: Install clang + LLVM 21
+        uses: ./.github/actions/install-llvm
+        with:
+          llvm-version: "21"
+      - name: regenerate the tables and compare
+        run: python3 tools/stencils/build_stencils.py --check --clang clang++-21
   nir-components:
     runs-on: ubuntu-24.04
     if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
