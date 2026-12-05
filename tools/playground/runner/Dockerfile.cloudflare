@@ -1,0 +1,78 @@
+# Nautilus Playground runner image for Cloudflare Containers.
+#
+# Same toolchain and prebuilt nautilus as Dockerfile.runner, but the image runs
+# a small HTTP agent (cf_agent.py) instead of being started once per job by
+# `docker run`: a Cloudflare Container instance is already an isolated
+# micro-VM, so the sandbox flags of dockerRunner.ts have no equivalent here.
+# The agent runs as root only to drop each job to the unprivileged `runner`
+# user and to wipe state between jobs.
+#
+# The build stage below must stay in sync with Dockerfile.runner (wrangler's
+# `image` setting cannot select a build target of another Dockerfile).
+#
+# Built by wrangler with the repository root as build context
+# (see cloudflare/wrangler.jsonc: image_build_context).
+
+FROM ubuntu:24.04 AS build
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl gnupg lsb-release software-properties-common \
+        cmake ninja-build git python3 xz-utils zstd \
+    && curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh \
+    && chmod +x /tmp/llvm.sh && /tmp/llvm.sh 21 \
+    && apt-get install -y --no-install-recommends clang-21 lld-21 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY . /src
+
+# Release build of nautilus with every backend (MLIR download happens here),
+# pre-linked into libplayground_core.so + the prebuilt driver archive. The
+# playground-dist target stages lib/ + include/ + playground_pch.hpp.
+RUN cmake -S /src/tools/playground/runner -B /build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_COMPILER=clang++-21 \
+        -DCMAKE_C_COMPILER=clang-21 \
+    && cmake --build /build --target playground-dist
+
+FROM ubuntu:24.04 AS runtime
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl gnupg lsb-release software-properties-common \
+    && curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh \
+    && chmod +x /tmp/llvm.sh && /tmp/llvm.sh 21 \
+    && apt-get install -y --no-install-recommends clang-21 lld-21 libc++-21-dev clang-format-21 \
+    && apt-get purge -y curl gnupg lsb-release software-properties-common \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/* /tmp/llvm.sh
+
+# python3 + procps (pkill) for the agent.
+RUN apt-get update && apt-get install -y --no-install-recommends python3 procps \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /build/playground-dist /opt/playground
+COPY tools/playground/runner/entrypoint.sh /opt/playground/entrypoint.sh
+COPY tools/playground/runner/cf_agent.py /opt/playground/cf_agent.py
+RUN chmod +x /opt/playground/entrypoint.sh /opt/playground/cf_agent.py
+
+# The C backend compiles its generated source by shelling out to `cc`.
+RUN ln -s /usr/bin/clang-21 /usr/local/bin/cc
+
+ENV PG_HOME=/opt/playground \
+    PG_OPT_LEVEL=-O0 \
+    PG_BACKEND=mlir
+
+# Precompiled header; flags must match entrypoint.sh's CXX_FLAGS.
+RUN clang++-21 -std=c++20 ${PG_OPT_LEVEL} -fPIC -fno-omit-frame-pointer \
+        -I/opt/playground/include \
+        -x c++-header /opt/playground/playground_pch.hpp \
+        -o /opt/playground/playground_pch.pch
+
+# /in, /work and /out are (re)created and chowned by the agent per job.
+RUN useradd --system --no-create-home --shell /usr/sbin/nologin runner
+
+ENV PORT=8080
+EXPOSE 8080
+WORKDIR /
+CMD ["python3", "/opt/playground/cf_agent.py"]

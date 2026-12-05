@@ -3,6 +3,8 @@
 #include "fmt/format.h"
 #include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRLoweringProvider.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
+#include <llvm/Support/Error.h>
 #include <mlir/ExecutionEngine/OptUtils.h>
 #include <mlir/Target/LLVMIR/Dialect/Builtin/BuiltinToLLVMIRTranslation.h>
 #include <mlir/Target/LLVMIR/Dialect/LLVMIR/LLVMToLLVMIRTranslation.h>
@@ -34,7 +36,13 @@ std::unique_ptr<MLIRJit> JITCompiler::jitCompileModule(
 	jitOptions.compilationUnitId = compilationUnitId;
 
 	auto maybeJit = MLIRJit::create(*mlirModule, jitOptions);
-	assert(maybeJit && "failed to construct an execution engine");
+	// The LLVM pass pipeline runs inside create() (see `llvm.passPipeline`), so
+	// a bad pipeline surfaces here. An assert alone is compiled out in release
+	// builds, and reading the value of a failed Expected is undefined behavior.
+	if (!maybeJit) {
+		throw RuntimeException(
+		    fmt::format("Could not create the JIT execution engine: {}", llvm::toString(maybeJit.takeError())));
+	}
 
 	// We register all external functions (symbols) that we do not inline.
 	const auto runtimeSymbolMap = [&](llvm::orc::MangleAndInterner interner) {

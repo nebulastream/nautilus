@@ -70,6 +70,22 @@ void expressionTests(engine::NautilusEngine& engine) {
 		REQUIRE_FALSE(std::signbit(f(-0.0)));
 	}
 
+	SECTION("floatNegativeZeroConstant") {
+		auto div = engine.registerFunction(divideByNegativeZeroConstant<float>);
+		REQUIRE(div(1.0f) == -std::numeric_limits<float>::infinity());
+		REQUIRE(div(-1.0f) == std::numeric_limits<float>::infinity());
+		auto zero = engine.registerFunction(negativeZeroConstant<float>);
+		REQUIRE(std::signbit(zero(1.0f)));
+	}
+
+	SECTION("doubleNegativeZeroConstant") {
+		auto div = engine.registerFunction(divideByNegativeZeroConstant<double>);
+		REQUIRE(div(1.0) == -std::numeric_limits<double>::infinity());
+		REQUIRE(div(-1.0) == std::numeric_limits<double>::infinity());
+		auto zero = engine.registerFunction(negativeZeroConstant<double>);
+		REQUIRE(std::signbit(zero(1.0)));
+	}
+
 	SECTION("uintBitwiseNegate") {
 		auto f = engine.registerFunction(negate<uint32_t>);
 		REQUIRE(f((uint32_t) 0) == UINT_MAX);

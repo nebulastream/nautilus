@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { BACKENDS } from '../types.js';
+import { BACKENDS, PASS_PIPELINE_MAX_LENGTH, PASS_PIPELINE_PATTERN } from '../types.js';
 import { allowRequest } from '../rateLimit.js';
 import { cachedResult, cacheKeyFor, getJob, QueueFullError, submitJob, subscribe } from '../jobs/queue.js';
 import type { Example } from '../examples/index.js';
@@ -16,6 +16,8 @@ const compileSchema = z.object({
 			enableStrengthReduction: z.boolean().optional(),
 			enableDwarf: z.boolean().optional(),
 			maxPipelineIterations: z.number().int().min(1).max(8).optional(),
+			mlirPassPipeline: z.string().max(PASS_PIPELINE_MAX_LENGTH).regex(PASS_PIPELINE_PATTERN, 'invalid MLIR pass pipeline').optional(),
+			llvmPassPipeline: z.string().max(PASS_PIPELINE_MAX_LENGTH).regex(PASS_PIPELINE_PATTERN, 'invalid LLVM pass pipeline').optional(),
 		})
 		.optional(),
 });
@@ -93,7 +95,7 @@ export function registerRoutes(app: FastifyInstance, examples: Example[]): void 
 
 	app.get('/api/meta', async () => ({
 		backends: BACKENDS,
-		passOptions: ['enableLICM', 'enableLocalCSE', 'enableStrengthReduction', 'enableDwarf'],
+		passOptions: ['enableLICM', 'enableLocalCSE', 'enableStrengthReduction', 'enableDwarf', 'mlirPassPipeline', 'llvmPassPipeline'],
 		limits: {
 			sourceMaxBytes: config.sourceMaxBytes,
 			maxPipelineIterations: 8,

@@ -23,6 +23,8 @@ body,
 #root {
 	margin: 0;
 	height: 100%;
+	-webkit-text-size-adjust: 100%;
+	overscroll-behavior: none;
 	font-size: 14px;
 	color: var(--text-900);
 	background: var(--paper-dim);
@@ -32,6 +34,9 @@ body,
 	display: flex;
 	flex-direction: column;
 	height: 100%;
+	/* Phones: 100% of the layout viewport is taller than the visible one while
+	   the browser's address bar is shown; dvh follows the visible area. */
+	height: 100dvh;
 }
 
 /* --- unified navbar (controls are Mantine; this is just the shell) --- */
@@ -309,4 +314,151 @@ body,
 .stats-empty {
 	padding: 26px;
 	color: var(--text-600);
+}
+
+/* --- phones and narrow windows (matches Mantine's `sm` breakpoint, 48em) --- */
+.mobile-switch {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 10px;
+	background: var(--paper);
+	border-bottom: 1px solid var(--line-200);
+}
+
+.mobile-switch .mantine-SegmentedControl-root {
+	flex: 1;
+	min-width: 0;
+}
+
+.pane-hidden {
+	display: none;
+}
+
+@media (max-width: 48em) {
+	/* One pane at a time, full width. */
+	.panes {
+		flex-direction: column;
+	}
+
+	.editor-pane {
+		flex: 1 1 auto;
+		border-right: 0;
+	}
+
+	/* Toolbar: brand and the main actions on the first row, then the pickers. */
+	.toolbar {
+		padding: 8px 10px;
+		padding-left: max(10px, env(safe-area-inset-left));
+		padding-right: max(10px, env(safe-area-inset-right));
+	}
+
+	.toolbar > .mantine-Group-root {
+		gap: 8px !important;
+	}
+
+	.tb-brand {
+		order: 0;
+	}
+
+	.tb-brand .mantine-Text-root span {
+		display: none; /* "Playground": the brand mark and "Nautilus" are enough */
+	}
+
+	.tb-actions {
+		order: 1;
+		margin-left: auto;
+	}
+
+	/* The status moves into the Code/Output switch. */
+	.tb-actions .status-pill {
+		display: none;
+	}
+
+	/* Example and backend share a row; the select itself says what it is. */
+	/* Bases that add up to just under a row (not 0): a 0 basis would never wrap. */
+	.tb-example {
+		order: 2;
+		flex: 1 1 calc(60% - 4px);
+		min-width: 0;
+	}
+
+	.tb-backend {
+		order: 3;
+		flex: 1 1 calc(36% - 4px);
+		min-width: 0;
+	}
+
+	.tb-example > .mantine-Text-root,
+	.tb-backend > .mantine-Text-root {
+		display: none;
+	}
+
+	.tb-example .mantine-Select-root,
+	.tb-backend .mantine-Select-root {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.tb-passes {
+		order: 4;
+		flex: 1 1 calc(50% - 4px);
+	}
+
+	.tb-spacer {
+		display: none;
+	}
+
+	/* iOS zooms the page into any focused field below 16px. */
+	.toolbar input,
+	.mantine-Modal-content input,
+	.mantine-Combobox-dropdown input {
+		font-size: 16px !important;
+	}
+
+	/* Finger-sized targets. */
+	.stage-tab {
+		height: 32px;
+	}
+
+	/* Stage tabs: one scrolling row instead of a wall of wrapped chips. */
+	.stage-tabs {
+		flex-wrap: nowrap;
+		gap: 14px;
+		padding: 8px 10px;
+		overflow-x: auto;
+		-webkit-overflow-scrolling: touch;
+		scrollbar-width: none;
+	}
+
+	.stage-tabs::-webkit-scrollbar {
+		display: none;
+	}
+
+	.stage-group {
+		flex: 0 0 auto;
+		flex-wrap: nowrap;
+	}
+
+	.placeholder {
+		padding: 20px 16px;
+	}
+
+	.graph-canvas,
+	.stats-view {
+		padding: 12px;
+	}
+
+	.diagnostics {
+		max-height: 55%;
+	}
+
+	.footer {
+		padding: 3px 10px;
+		padding-bottom: max(3px, env(safe-area-inset-bottom));
+	}
+
+	.footer span {
+		display: none;
+	}
 }

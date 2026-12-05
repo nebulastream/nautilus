@@ -182,6 +182,19 @@ val<T> shiftRight(val<T> x, val<T> y) {
 	return x >> y;
 }
 
+// A -0.0 constant in the trace. Its sign is observable: x / -0.0 is -inf for x > 0.
+template <typename T>
+val<T> divideByNegativeZeroConstant(val<T> x) {
+	val<T> negativeZero = static_cast<T>(-0.0);
+	return x / negativeZero;
+}
+
+template <typename T>
+val<T> negativeZeroConstant(val<T> x) {
+	val<T> negativeZero = static_cast<T>(-0.0);
+	return negativeZero + (x - x) * negativeZero;
+}
+
 template <typename T>
 val<T> negate(val<T> x) {
 	if constexpr (std::is_floating_point_v<T>) {
