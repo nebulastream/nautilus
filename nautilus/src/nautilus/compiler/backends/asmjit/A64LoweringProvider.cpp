@@ -139,6 +139,9 @@ AsmJitLoweringProvider::LoweringContext::LoweringContext(std::shared_ptr<ir::IRG
                                                          CompilationStatistics* statistics,
                                                          const AsmJitIntrinsicManager& intrinsicManager)
     : cc(&code), ir(std::move(ir)), intrinsicManager_(intrinsicManager), statistics_(statistics) {
+	// Runs after the register allocator (added when `cc` was attached), whatever the options: without it, a large frame
+	// puts stack slots out of reach of a load's or store's offset.
+	cc.addPassT<A64MemOffsetLegalizationPass>(statistics);
 	if (options.getOptionOrDefault<bool>("asmjit.enablePostRAPeephole", true)) {
 		cc.addPassT<A64PostRAPeepholePass>(statistics);
 	}
