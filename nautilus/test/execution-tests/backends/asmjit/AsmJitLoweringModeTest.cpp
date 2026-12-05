@@ -7,6 +7,7 @@
 #include "nautilus/select.hpp"
 #include "nautilus/val.hpp"
 #include <catch2/catch_all.hpp>
+#include <vector>
 
 // Tests for the optional instruction-selection optimizations in the AsmJit
 // lowering (asmjit.enableBranchFusion, ...). forEachBackend only exercises
@@ -307,6 +308,36 @@ val<int64_t> widenedIndexMix(val<int64_t*> mid, val<int32_t> lo, val<int32_t> hi
 	}
 	val<int64_t*> base = mid - 8;
 	return acc + base[u];
+}
+
+// Address fusion defers a scaled index (`x * 2^k`, `x << k`) into the add
+// that consumes it. These kernels give such adds consumers other than memory
+// operands.
+//
+// An integer add of an index scaled by one (`x * 1`, `1 * x`, `x << 0`, and a
+// constant one that reaches the multiply through a widening cast). The IR
+// passes fold these scalings away, but embedders that switch the passes off
+// (NebulaStream does) hand them to the lowering.
+val<uint64_t> addIndexScaledByOne(val<uint64_t> base, val<uint64_t> x) {
+	return base + x * val<uint64_t>(1);
+}
+val<uint64_t> addIndexScaledByOneOnTheLeft(val<uint64_t> base, val<uint64_t> x) {
+	return base + val<uint64_t>(1) * x;
+}
+val<uint64_t> addIndexShiftedByZero(val<uint64_t> base, val<uint64_t> x) {
+	return base + (x << val<uint64_t>(0));
+}
+val<uint64_t> addIndexScaledByWidenedOne(val<uint64_t> base, val<uint64_t> x) {
+	return base + static_cast<val<uint64_t>>(val<int32_t>(1)) * x;
+}
+
+// Two chained adds of scaled indices on a parameter, which reassociation
+// turns into `base + (4x + 8y)` and `base + (4x - 8y)`.
+val<uint64_t> chainedScaledIndexAdds(val<uint64_t> base, val<uint64_t> x, val<uint64_t> y) {
+	return (base + x * val<uint64_t>(4)) + y * val<uint64_t>(8);
+}
+val<uint64_t> chainedScaledIndexAddSub(val<uint64_t> base, val<uint64_t> x, val<uint64_t> y) {
+	return (base + (x << val<uint64_t>(2))) - (y << val<uint64_t>(3));
 }
 
 // A loop whose body is a diamond with a small merge block: the arm that does
@@ -679,6 +710,42 @@ TEST_CASE("AsmJit widened indices: sign and zero extension") {
 				REQUIRE(ref(b + 8, lo, hi, u) == acc);
 				for (int i = 0; i < 17; i++) {
 					REQUIRE(a[i] == expected[i]);
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("AsmJit address fusion: adds of a deferred scaled index") {
+	const std::vector<uint64_t> inputs = {0, 1, 7, 0x123456789, uint64_t {1} << 63, ~uint64_t {0}};
+	auto withoutIrPasses = nautilus::testing::makeEngine("asmjit", [](engine::Options& opts) {
+		opts.setOption("ir.disableConstantFolding", true);
+		opts.setOption("ir.disableAlgebraicSimplification", true);
+	});
+	SECTION("scaled by one, without IR passes") {
+		for (auto* kernel :
+		     {addIndexScaledByOne, addIndexScaledByOneOnTheLeft, addIndexShiftedByZero, addIndexScaledByWidenedOne}) {
+			auto fn = withoutIrPasses.registerFunction(kernel);
+			for (uint64_t base : inputs) {
+				for (uint64_t x : inputs) {
+					INFO("base=" << base << " x=" << x);
+					REQUIRE(fn(base, x) == base + x);
+				}
+			}
+		}
+	}
+	SECTION("reassociated") {
+		auto withDefaults = makeAsmJitOptionEngine("asmjit.enableAddressFusion", true);
+		for (auto* engine : {&withDefaults, &withoutIrPasses}) {
+			auto adds = engine->registerFunction(chainedScaledIndexAdds);
+			auto addSub = engine->registerFunction(chainedScaledIndexAddSub);
+			for (uint64_t base : inputs) {
+				for (uint64_t x : inputs) {
+					for (uint64_t y : inputs) {
+						INFO("base=" << base << " x=" << x << " y=" << y);
+						REQUIRE(adds(base, x, y) == base + 4 * x + 8 * y);
+						REQUIRE(addSub(base, x, y) == base + 4 * x - 8 * y);
+					}
 				}
 			}
 		}
