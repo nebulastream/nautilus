@@ -74,7 +74,11 @@ jobs:
           output-file-path: benchmark_result.txt
           github-token: ${{ secrets.GITHUB_TOKEN }}
           auto-push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          comment-always: true
+          # Fork PRs get a read-only GITHUB_TOKEN, so commenting fails with
+          # "Resource not accessible by integration". They still get the
+          # comparison in the job summary.
+          comment-always: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+          summary-always: true
           save-data-file: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           gh-pages-branch: 'pages'
           max-items-in-chart: 200
