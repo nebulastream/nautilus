@@ -174,12 +174,12 @@ ModuleExplanation CompiledModule::explain() const {
 		auto& p = report.persistability;
 		p.available = true;
 		p.milestone = "M5.3";
-		if (persistence->eligibility.eligible()) {
+		if (persistence->eligibility().eligible()) {
 			p.status = "eligible";
 		} else {
 			p.status = "ineligible";
-			p.details.push_back("artifact.ineligibleReason = " + persistence->eligibility.reason());
-			const auto lines = persistence->eligibility.describe();
+			p.details.push_back("artifact.ineligibleReason = " + persistence->eligibility().reason());
+			const auto lines = persistence->eligibility().describe();
 			size_t start = 0;
 			while (start < lines.size()) {
 				const auto end = lines.find('\n', start);

@@ -14,6 +14,17 @@ extern "C" int64_t imageTestTriple(int64_t x) noexcept {
 	return 3 * x;
 }
 
+/// The backends that compile NIR: the pseudo-backends of the test harness (legacy, nir-tbc, tbc-jit) are no engines.
+std::vector<std::string> nirBackends() {
+	std::vector<std::string> result;
+	for (const auto& name : testing::availableBackends()) {
+		if (name == "tbc" || name == "cpp" || name == "asmjit" || name == "mlir") {
+			result.push_back(name);
+		}
+	}
+	return result;
+}
+
 Options backendOptions(const std::string& backend) {
 	Options options;
 	options.setOption("engine.backend", backend);
@@ -31,7 +42,7 @@ val<int64_t> plusTen(val<int64_t> x) {
 } // namespace
 
 TEST_CASE("RuntimeBindings: state is reached through the registry, per backend", "[runtime-bindings]") {
-	for (const auto& backend : testing::availableBackends()) {
+	for (const auto& backend : nirBackends()) {
 		DYNAMIC_SECTION(backend) {
 			int64_t value = 10;
 			RuntimeBindings bindings;
@@ -99,7 +110,7 @@ TEST_CASE("Images: save on one backend, load on every backend, same bytes on re-
 	REQUIRE(!info.functions.empty());
 	CHECK(info.functions.front().signatureText == "i64 (i64)");
 
-	for (const auto& backend : testing::availableBackends()) {
+	for (const auto& backend : nirBackends()) {
 		DYNAMIC_SECTION(backend) {
 			NautilusEngine target(backendOptions(backend));
 			target.setSymbolResolver(symbols.resolver());
@@ -173,6 +184,26 @@ TEST_CASE("Images: an importer is saved with its exporter bundled", "[artifact][
 	NautilusEngine other(backendOptions("tbc")); // has never seen lib.math
 	auto loaded = loadModule(other, image);
 	CHECK(loaded.getFunction<int64_t(int64_t)>("run")(1) == 22);
+}
+
+namespace {
+enum class ImageTestEnum : int32_t { a = 1, b = 2 };
+val<int32_t> enumArgument(val<int32_t> x) {
+	return x + val<int32_t>(1);
+}
+} // namespace
+
+TEST_CASE("Images: getFunction accepts a type that has no NIR type word", "[artifact][image]") {
+	NautilusEngine source(backendOptions("tbc"));
+	auto module = source.createModule();
+	module.registerFunction("f", enumArgument);
+	const auto image = saveModule(module.compile());
+	NautilusEngine target(backendOptions("tbc"));
+	auto loaded = loadModule(target, image);
+	// an enum has no type word: that position is not checked, the result still is
+	auto f = loaded.getFunction<int32_t(ImageTestEnum)>("f");
+	CHECK(f(ImageTestEnum::b) == 3);
+	CHECK_THROWS_AS(loaded.getFunction<int64_t(ImageTestEnum)>("f"), ImageError);
 }
 
 } // namespace nautilus::engine

@@ -167,6 +167,8 @@ std::string codeOf(const nir::LoadError& error) {
 
 // ---- loading -----------------------------------------------------------------------------------------------------
 
+#if defined(ENABLE_COMPILER)
+
 /// The exported functions of a loaded module and their signatures, for the check of `getFunction<Signature>`.
 std::function<void(const std::string&, const std::vector<uint32_t>&)>
 makeSignatureCheck(std::shared_ptr<const nir::Module> module) {
@@ -180,7 +182,11 @@ makeSignatureCheck(std::shared_ptr<const nir::Module> module) {
 			for (uint32_t i = 0; i < signature.paramCount; ++i) {
 				actual.push_back(module->paramType(signature, i));
 			}
-			if (actual == requested) {
+			bool same = actual.size() == requested.size();
+			for (size_t i = 0; same && i < actual.size(); ++i) {
+				same = requested[i] == 0xFFFFFFFFu || requested[i] == actual[i];
+			}
+			if (same) {
 				return;
 			}
 			const auto text = [&](const std::vector<uint32_t>& words) {
@@ -201,6 +207,8 @@ makeSignatureCheck(std::shared_ptr<const nir::Module> module) {
 std::string describeBinding(const nir::Module& m, const nir::BindingRecord& b) {
 	return fmt::format("'{}' ({} bytes, align {})", m.name(b.nameId), b.size, b.align);
 }
+
+#endif // ENABLE_COMPILER
 
 } // namespace
 
@@ -373,7 +381,6 @@ engine::CompiledModule loadImpl(engine::NautilusEngine& engine, std::span<const 
 
 	auto persistence = std::make_shared<persist::Persistence>();
 	persistence->module = ssa;
-	persistence->eligibility = nir::scanEligibility(*ssa);
 	persistence->loaded = true;
 	auto state = std::make_shared<engine::details::ModuleState>();
 	state->signatureCheck = makeSignatureCheck(ssa);

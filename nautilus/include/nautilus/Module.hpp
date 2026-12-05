@@ -542,12 +542,24 @@ public:
 	}
 
 private:
+	/// The type word of @p T, or 0xFFFFFFFF for a type NIR has no word for (an enum, a user type): such a position is
+	/// not checked.
+	template <typename T>
+	static uint32_t word() {
+		if constexpr (std::is_void_v<T> || requires { tracing::TypeResolver<T>::to_type(); }) {
+			return details::signatureWordOf<T>();
+		} else if constexpr (std::is_enum_v<T>) {
+			return word<std::underlying_type_t<T>>(); // an enum crosses the boundary as its integer
+		} else {
+			return 0xFFFFFFFFu;
+		}
+	}
 	template <typename Signature>
 	struct SignatureWords;
 	template <typename R, typename... Args>
 	struct SignatureWords<R(Args...)> {
 		static std::vector<uint32_t> get() {
-			return {details::signatureWordOf<R>(), details::signatureWordOf<Args>()...};
+			return {word<R>(), word<Args>()...};
 		}
 	};
 	template <typename Signature>

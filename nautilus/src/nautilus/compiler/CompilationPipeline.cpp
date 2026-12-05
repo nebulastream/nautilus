@@ -574,14 +574,14 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::traceToNir(std::list<Compilabl
 	if (moduleOptions.hasIrOptions()) {
 		warnRemovedPassOptions(moduleOptions);
 	}
-	// 07 §5: the eligibility scan reads the tables of the pre-SSA module, before the conversion folds anything
+	// 07 §5: the module keeps what a save and `explain()` need; the eligibility scan runs when one of them asks
 	auto persistence = std::make_shared<persist::Persistence>();
-	persistence->eligibility = nir::scanEligibility(traced.module);
 	if (statistics != nullptr) {
 		statistics->defer([persistence](CompilationStatistics& stats) {
-			stats.set("artifact.eligible", static_cast<int64_t>(persistence->eligibility.eligible() ? 1 : 0));
-			if (!persistence->eligibility.eligible()) {
-				stats.set("artifact.ineligibleReason", persistence->eligibility.reason());
+			const auto& eligibility = persistence->eligibility();
+			stats.set("artifact.eligible", static_cast<int64_t>(eligibility.eligible() ? 1 : 0));
+			if (!eligibility.eligible()) {
+				stats.set("artifact.ineligibleReason", eligibility.reason());
 			}
 		});
 	}
@@ -811,9 +811,10 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<c
 		statistics->set("compilation.unitId", compilationId);
 		const auto info = std::static_pointer_cast<const persist::Persistence>(persistence);
 		statistics->set("artifact.loaded", static_cast<int64_t>(1));
-		statistics->set("artifact.eligible", static_cast<int64_t>(info->eligibility.eligible() ? 1 : 0));
-		if (!info->eligibility.eligible()) {
-			statistics->set("artifact.ineligibleReason", info->eligibility.reason());
+		const auto& eligibility = info->eligibility();
+		statistics->set("artifact.eligible", static_cast<int64_t>(eligibility.eligible() ? 1 : 0));
+		if (!eligibility.eligible()) {
+			statistics->set("artifact.ineligibleReason", eligibility.reason());
 		}
 	}
 	auto carrier = std::make_shared<ir::IRGraph>(irArenaPool_->acquire(), compilationId);
