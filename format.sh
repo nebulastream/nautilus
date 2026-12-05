@@ -93,6 +93,8 @@ then
         ':(exclude)**/third_party/**' \
         ':(exclude)**/*.bin' \
         ':(exclude)**/*.png' \
+        ':(exclude)**/*.jpg' \
+        ':(exclude)**/*.jpeg' \
         ':(exclude)**/*.zip' \
       | xargs -0 --max-args=10 --max-procs="$NPROC" sh -c '
           for file do
@@ -121,6 +123,8 @@ else
         ':(exclude)**/third_party/**' \
         ':(exclude)**/*.bin' \
         ':(exclude)**/*.png' \
+        ':(exclude)**/*.jpg' \
+        ':(exclude)**/*.jpeg' \
         ':(exclude)**/*.zip' \
       | xargs -0 --max-args=10 --max-procs="$NPROC" tail -qc 1  | wc -cl \
       | awk '$1 != $2 { print $2-$1, "missing newline(s) at EOF. Please run \"format.sh -i\" to fix"; exit 1 }' \

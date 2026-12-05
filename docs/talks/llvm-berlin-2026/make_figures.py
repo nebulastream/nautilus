@@ -313,7 +313,7 @@ def main():
 	    "median_compile": {b: sorted(v[f"comp_{comp_key(b)}_{k}"] for k in KERNELS)[8] for b, _, _ in BACKENDS},
 	    "sum_ns_per_elem": {b: v[f"exec_{b}_sum"] / N_SUM * 1e9 for b, _, _ in BACKENDS},
 	}
-	(out / "summary.json").write_text(json.dumps(summary, indent=2))
+	(out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 	print(json.dumps(summary, indent=2))
 
 
