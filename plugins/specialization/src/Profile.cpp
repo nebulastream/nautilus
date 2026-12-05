@@ -27,7 +27,8 @@ val<bool> ConditionProfile::eval(val<bool> condition) {
 		// set probability based on profile
 		condition.setIsTrueProbability(static_cast<double>(taken) / (taken + notTaken));
 	} else if (ProfilingContext::shouldCollectProfile()) {
-		invoke(profile, val<ConditionProfile*>(this), condition);
+		// two increments of counters: it cannot throw, so the branch it profiles carries no exception handling
+		invoke<no_throw>(profile, val<ConditionProfile*>(this), condition);
 	}
 	return condition;
 }

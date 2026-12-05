@@ -1,3 +1,4 @@
+#include "nautilus/exceptions/ArithmeticException.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include "vector_impl.hpp"
 #include <algorithm>
@@ -5,8 +6,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <nautilus/function.hpp>
 #include <nautilus/vector.hpp>
+#include <type_traits>
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #include <cpuid.h>
@@ -123,6 +126,25 @@ static vector_data<T, N>* nextSlot() {
 	extern "C" vector_data<T, N>* vector_##NAME##_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) { \
 		auto* result = nextSlot<T, N>();                                                                    \
 		for (size_t i = 0; i < N; i++) result->data[i] = a->data[i] OP b->data[i];                         \
+		return result;                                                                                      \
+	}
+
+// Lane division (D10, 06 §4): IEEE for floating-point lanes; for integer lanes a zero divisor, and the minimum divided
+// by -1, throw ArithmeticException like the checked `div` of the core instead of trapping.
+template <typename T>
+inline T divideLane(T a, T b) {
+	if constexpr (std::is_integral_v<T>) {
+		if (b == 0 || (std::is_signed_v<T> && b == T(-1) && a == std::numeric_limits<T>::min())) {
+			throw ArithmeticException("integer division or remainder by zero, or the minimum divided by -1");
+		}
+	}
+	return a / b;
+}
+
+#define VECTOR_IMPL_DIV(T, N, SUFFIX)                                                                      \
+	extern "C" vector_data<T, N>* vector_div_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) { \
+		auto* result = nextSlot<T, N>();                                                                    \
+		for (size_t i = 0; i < N; i++) result->data[i] = divideLane<T>(a->data[i], b->data[i]);            \
 		return result;                                                                                      \
 	}
 
@@ -245,24 +267,25 @@ static vector_data<T, N>* nextSlot() {
 #define VECTOR_IMPL_SHL(T, N, SUFFIX)                                                                           \
 	extern "C" vector_data<T, N>* vector_shl_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) {     \
 		auto* result = nextSlot<T, N>();                                                                    \
-		for (size_t i = 0; i < N; i++) result->data[i] = a->data[i] << b->data[i];                         \
+		for (size_t i = 0; i < N; i++) result->data[i] = a->data[i] << (b->data[i] & (sizeof(T) * 8 - 1));  \
 		return result;                                                                                      \
 	}
 
 #define VECTOR_IMPL_SHR(T, N, SUFFIX)                                                                           \
 	extern "C" vector_data<T, N>* vector_shr_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) {     \
 		auto* result = nextSlot<T, N>();                                                                    \
-		for (size_t i = 0; i < N; i++) result->data[i] = a->data[i] >> b->data[i];                         \
+		for (size_t i = 0; i < N; i++) result->data[i] = a->data[i] >> (b->data[i] & (sizeof(T) * 8 - 1));  \
 		return result;                                                                                      \
 	}
 
+// Shift amounts are masked to the lane width (D10: `amount & (width - 1)`), as for the scalar shifts of the core.
 // Logical (zero-filling) right shift; `shr` is arithmetic for the signed lane types.
 #define VECTOR_IMPL_LSHR(T, N, SUFFIX)                                                                          \
 	extern "C" vector_data<T, N>* vector_lshr_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) {    \
 		using U = std::make_unsigned_t<T>;                                                                  \
 		auto* result = nextSlot<T, N>();                                                                    \
 		for (size_t i = 0; i < N; i++)                                                                      \
-			result->data[i] = static_cast<T>(static_cast<U>(a->data[i]) >> static_cast<U>(b->data[i]));     \
+			result->data[i] = static_cast<T>(static_cast<U>(a->data[i]) >> (static_cast<U>(b->data[i]) & (sizeof(T) * 8 - 1))); \
 		return result;                                                                                      \
 	}
 
@@ -286,7 +309,7 @@ static vector_data<T, N>* nextSlot() {
 	VECTOR_IMPL_BINARY(T, N, SUFFIX, add, +)                      \
 	VECTOR_IMPL_BINARY(T, N, SUFFIX, sub, -)                      \
 	VECTOR_IMPL_BINARY(T, N, SUFFIX, mul, *)                      \
-	VECTOR_IMPL_BINARY(T, N, SUFFIX, div, /)                      \
+	VECTOR_IMPL_DIV(T, N, SUFFIX)                                 \
 	VECTOR_IMPL_UNARY_FUNC(T, N, SUFFIX, abs, std::abs)           \
 	VECTOR_IMPL_NEG(T, N, SUFFIX)                                 \
 	VECTOR_IMPL_BINARY_FUNC(T, N, SUFFIX, min, std::min)          \
@@ -541,7 +564,6 @@ struct VectorIntrinsicRegistrar {
 	SIMD_REG(add, SUFFIX);                                                                                             \
 	SIMD_REG(sub, SUFFIX);                                                                                             \
 	SIMD_REG(mul, SUFFIX);                                                                                             \
-	SIMD_REG(div, SUFFIX);                                                                                             \
 	SIMD_REG(abs, SUFFIX);                                                                                             \
 	SIMD_REG(neg, SUFFIX);                                                                                             \
 	SIMD_REG(min, SUFFIX);                                                                                             \
@@ -568,9 +590,12 @@ struct VectorIntrinsicRegistrar {
 	SIMD_REG(shuffle, SUFFIX)
 #define SIMD_REG_FLOAT(SUFFIX)                                                                                         \
 	SIMD_REG_ALL(SUFFIX);                                                                                              \
+	SIMD_REG(div, SUFFIX);                                                                                             \
 	SIMD_REG(fma, SUFFIX)
 #define SIMD_REG_INT(SUFFIX)                                                                                           \
 	SIMD_REG_ALL(SUFFIX);                                                                                              \
+	/* integer lanes throw ArithmeticException (D10): registered with a capture thunk, not as `noUnwind` */            \
+	registerIntrinsicFor("simd.div_" #SUFFIX, &vector_div_##SUFFIX##_impl);                                            \
 	SIMD_REG(shl, SUFFIX);                                                                                             \
 	SIMD_REG(shr, SUFFIX);                                                                                             \
 	SIMD_REG(lshr, SUFFIX)

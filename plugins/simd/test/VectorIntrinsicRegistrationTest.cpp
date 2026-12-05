@@ -16,7 +16,10 @@ TEST_CASE("the vector intrinsics are registered without a backend", "[simd][intr
 			auto id = registry.findIntrinsic(name);
 			REQUIRE(id.has_value());
 			auto* info = registry.intrinsic(*id);
-			CHECK((info->attrs & ext::AttrNoUnwind) != 0);
+			// integer lanes throw ArithmeticException on a zero divisor (D10): a capture thunk, not noUnwind
+			const bool integerDivision = std::string(op) == "div" && std::string(type)[0] == 'i';
+			CHECK(((info->attrs & ext::AttrNoUnwind) != 0) == !integerDivision);
+			CHECK((info->captureThunk != nullptr) == integerDivision);
 			// vectors live in thread-local storage behind a pointer: never claimed pure
 			CHECK((info->attrs & ext::AttrNoOtherRead) == 0);
 			CHECK(registry.findIntrinsicByFallback(info->fallback) == id);

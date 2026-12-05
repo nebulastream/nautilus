@@ -28,7 +28,10 @@ TEST_CASE("the overflow and int128 intrinsics are registered without a backend",
 		auto id = registry.findIntrinsic(full);
 		REQUIRE(id.has_value());
 		auto* info = registry.intrinsic(*id);
-		CHECK((info->attrs & ext::AttrNoUnwind) != 0);
+		// div and rem throw ArithmeticException (D10): registered with a capture thunk, not as noUnwind
+		const bool throws = std::string(name) == "div" || std::string(name) == "rem";
+		CHECK(((info->attrs & ext::AttrNoUnwind) != 0) == !throws);
+		CHECK((info->captureThunk != nullptr) == throws);
 		// pointers to thread-local storage: never claimed pure
 		CHECK((info->attrs & ext::AttrNoOtherRead) == 0);
 	}
