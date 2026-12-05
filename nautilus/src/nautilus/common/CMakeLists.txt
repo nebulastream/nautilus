@@ -2,4 +2,6 @@
          TypedValueRefHolder.cpp
          File.cpp
          ChunkPool.cpp
-         ExceptionTransport.cpp)
+         ExceptionTransport.cpp
+         Symbols.cpp
+         RuntimeBindings.cpp)

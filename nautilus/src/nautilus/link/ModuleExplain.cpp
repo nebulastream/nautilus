@@ -2,6 +2,7 @@
 #include "nautilus/link/ModuleRegistry.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/nir/Records.hpp"
+#include "nautilus/persist/Persistence.hpp"
 #include <fmt/format.h>
 #include <string>
 #include <string_view>
@@ -168,6 +169,28 @@ ModuleExplanation CompiledModule::explain() const {
 	}
 	report.backend = current == Tier::interpreted ? "interpreter" : backendOf(statistics.get());
 
+	// whether the module can be saved portably (07 §5): the eligibility scan of its compile
+	if (const auto& persistence = state_->persistence; persistence != nullptr) {
+		auto& p = report.persistability;
+		p.available = true;
+		p.milestone = "M5.3";
+		if (persistence->eligibility.eligible()) {
+			p.status = "eligible";
+		} else {
+			p.status = "ineligible";
+			p.details.push_back("artifact.ineligibleReason = " + persistence->eligibility.reason());
+			const auto lines = persistence->eligibility.describe();
+			size_t start = 0;
+			while (start < lines.size()) {
+				const auto end = lines.find('\n', start);
+				p.details.push_back(lines.substr(start, end - start));
+				start = end == std::string::npos ? lines.size() : end + 1;
+			}
+		}
+	} else {
+		report.persistability.status = "no NIR kept (the module is interpreted or compiled with the 0.3 pipeline)";
+	}
+
 	// The tiers: a module with a promotion has two, whose backends the promotion remembers; any other has the one it
 	// runs.
 	if (state_->promotionControl != nullptr) {
@@ -241,6 +264,9 @@ std::string ModuleExplanation::toString() const {
 		                   f.instructions, f.tier, f.backend.empty() ? "" : " on " + f.backend, attributesText);
 	}
 	out += fmt::format("persistability = {} ({})\n", persistability.status, persistability.milestone);
+	for (const auto& d : persistability.details) {
+		out += "  " + d + "\n";
+	}
 	out += fmt::format("inlining = {} ({})\n", inlining.status, inlining.milestone);
 	for (const auto& d : inlining.details) {
 		out += "  " + d + "\n";

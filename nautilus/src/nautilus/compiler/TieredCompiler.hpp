@@ -116,6 +116,13 @@ public:
 	void compileModule(std::list<CompilableFunction>& functions, const engine::ModuleOptions& moduleOptions,
 	                   std::shared_ptr<engine::details::ModuleState> state) const override;
 
+	/// Compiles the SSA-level NIR module of a loaded image (a `nir::Module`; `persistence` is its
+	/// `persist::Persistence`) into @p state exactly as `compileModule` compiles a traced one: tier 0 now, tier 1 by
+	/// promotion.
+	void compileLoaded(std::shared_ptr<const void> module, std::shared_ptr<const void> persistence,
+	                   const engine::ModuleOptions& moduleOptions,
+	                   std::shared_ptr<engine::details::ModuleState> state) const override;
+
 	std::string getName() const override;
 	const engine::Options& getOptions() const override;
 
@@ -132,6 +139,9 @@ public:
 private:
 	/// Called with the converted graph, before the tier backend compiles it.
 	using GraphReady = std::function<void(const std::shared_ptr<ir::IRGraph>&)>;
+	/// Makes the graph a tier compiles: traces and converts the functions of a module, or wraps the module of a loaded
+	/// image. The statistics are null when the caller does not collect them.
+	using Frontend = std::function<std::shared_ptr<ir::IRGraph>(CompilationStatistics*, IROptimizationLevel)>;
 
 	/**
 	 * @brief Trace and compile @p functions with the named @p backend.
@@ -151,11 +161,23 @@ private:
 	            const std::string& backend, const std::string& tierLabel, IROptimizationLevel optimization,
 	            const GraphReady& graphReady = {}, bool latencyCritical = false) const;
 
+	[[nodiscard]] std::unique_ptr<Executable>
+	compileTier(const Frontend& frontend, const engine::ModuleOptions& moduleOptions, const std::string& backend,
+	            const std::string& tierLabel, IROptimizationLevel optimization, const GraphReady& graphReady = {},
+	            bool latencyCritical = false) const;
+
+	/// `compileModule` for any front end: the tiers, the promotion and the state are the same.
+	void compileModuleFrom(const Frontend& frontend, const engine::ModuleOptions& moduleOptions,
+	                       std::shared_ptr<engine::details::ModuleState> state) const;
+
 	/// The promotion job of @p state: compiles @p ir with the tier-1 backend on a worker. Installs the job as the
 	/// state's promotion control and, under the policy `manual`, parks it.
 	[[nodiscard]] std::shared_ptr<PromotionJob>
 	createPromotion(const std::shared_ptr<engine::details::ModuleState>& state, std::shared_ptr<ir::IRGraph> ir,
 	                const engine::ModuleOptions& options) const;
+
+	/// Hands what the front end recorded in @p ir (the NIR and the eligibility scan, 07 §5) to the module @p state.
+	static void keepPersistence(engine::details::ModuleState& state, const ir::IRGraph& ir);
 
 	/// Whether tier 1 can compile @p ir while tier 0 still does: both backends read the immutable NIR module
 	/// and neither builds the 0.3 IR into the graph.

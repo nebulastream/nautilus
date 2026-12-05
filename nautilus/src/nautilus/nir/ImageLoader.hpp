@@ -3,6 +3,7 @@
 #include "nautilus/nir/Diagnostics.hpp"
 #include "nautilus/nir/Image.hpp"
 #include "nautilus/nir/Verifier.hpp"
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -27,6 +28,13 @@ struct LoadOptions {
 	uint64_t processToken = 0; // 0: currentProcessToken()
 	/// Skip the process token check (inspection tools).
 	bool ignoreProcessToken = false;
+	/// Map the extensions of the image to the ids of this process (NIR-L010 to NIR-L012). Off for tools that describe
+	/// an image this process may not be able to run (`inspectModule`).
+	bool mapExtensions = true;
+	/// Checks that a portable pointer (mode 1 or 2) of the image resolves in this process: called with the module and
+	/// the index of the entry, returns why it does not, or an empty string. An entry that does not resolve rejects the
+	/// image with NIR-L015. Not called when null (tools that only read the image).
+	std::function<std::string(const Module&, uint32_t)> resolvePointer;
 	/// Accept pre-SSA functions (the debugging API; `loadModule` rejects them with NIR-L016).
 	bool allowPreSSA = false;
 	/// Run the verifier after loading (NIR-L017 carries its first code).
