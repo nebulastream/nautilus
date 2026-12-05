@@ -6,6 +6,9 @@ Usage:
     git show FETCH_HEAD:dev/bench/data.js > data.js
     python3 make_figures.py data.js out/
 
+0.4 variants (suffix _v04) from same-machine runs of main and nautilus-0.4:
+    python3 make_figures.py --local data/local-0.4-vs-main.json out/
+
 Every number comes from the latest run in data.js (GitHub Actions, ubuntu-24.04,
 Clang 21, Release; see .github/workflows/benchmark.yml). The tiering figure is a
 model computed from those measurements and says so on the figure.
@@ -95,8 +98,8 @@ KERNELS = ["add", "ifThenElse", "deeplyNestedIfElse", "loop", "ifInsideLoop", "l
 
 
 # ---------------------------------------------------------------- F1 compile latency
-def fig_compile(v, out):
-	order = ["bc", "tbc_interp", "asmjit", "mlir", "cpp"]
+def fig_compile(v, out, suffix=""):
+	order = [b for b in ["bc", "tbc_interp", "asmjit", "mlir", "cpp"] if f"comp_{comp_key(b)}_add" in v]
 	labels = {"bc": "bc", "tbc_interp": "tbc", "asmjit": "AsmJit", "mlir": "MLIR → LLVM", "cpp": "C++ (clang)"}
 	fig, ax = plt.subplots(figsize=(9.0, 3.9))
 	for i, b in enumerate(order):
@@ -119,7 +122,7 @@ def fig_compile(v, out):
 	              color=MUTED)
 	ax.invert_yaxis()
 	fig.tight_layout()
-	fig.savefig(out / "fig_compile_latency.png", dpi=220)
+	fig.savefig(out / f"fig_compile_latency{suffix}.png", dpi=220)
 	plt.close(fig)
 
 
@@ -128,8 +131,8 @@ EXEC_KERNELS = [("sum", "array sum\n(10 MiB)"), ("fibonacci", "fibonacci\nloop")
                 ("internalCall", "internal\ncalls"), ("externalCall", "external\ncalls")]
 
 
-def fig_exec(v, out):
-	order = ["mlir", "asmjit", "tbc_jit", "tbc_interp", "bc", "cpp"]
+def fig_exec(v, out, suffix=""):
+	order = [b for b in ["mlir", "asmjit", "tbc_jit", "tbc_interp", "bc", "cpp"] if f"exec_{b}_sum" in v]
 	rows = []
 	for b in order:
 		rows.append([v[f"exec_{b}_{k}"] / v[f"exec_mlir_{k}"] for k, _ in EXEC_KERNELS])
@@ -158,7 +161,7 @@ def fig_exec(v, out):
 	fig.text(0.99, 0.015, "Execution time relative to MLIR  (blue = faster than MLIR, red = slower)", ha="right",
 	         fontsize=11.5, color=MUTED)
 	fig.tight_layout(rect=(0, 0.04, 1, 1))
-	fig.savefig(out / "fig_exec_relative.png", dpi=220)
+	fig.savefig(out / f"fig_exec_relative{suffix}.png", dpi=220)
 	plt.close(fig)
 
 
@@ -170,12 +173,14 @@ def frontend(v):
 	return v["completing_trace_pointerLoop"] + v["ir_pointerLoop"]
 
 
-def fig_pareto(v, out):
+def fig_pareto(v, out, suffix=""):
 	fig, ax = plt.subplots(figsize=(9.0, 4.1))
 	offsets = {"mlir": (10, 6), "asmjit": (10, -16), "tbc_jit": (10, -4), "tbc_interp": (10, -4), "bc": (10, -4),
 	           "cpp": (-12, 10)}
 	ha = {"cpp": "right"}
 	for b, label, c in BACKENDS:
+		if f"exec_{b}_sum" not in v:
+			continue
 		x = frontend(v) + v[f"comp_{comp_key(b)}_pointerLoop"]
 		y = v[f"exec_{b}_sum"] / N_SUM * 1e9
 		ax.scatter([x], [y], s=150, color=c, edgecolors="#FAFAFA", linewidths=2, zorder=3)
@@ -194,7 +199,7 @@ def fig_pareto(v, out):
 	ax.set_ylabel("ns per element, array sum", fontsize=12, color=MUTED)
 	ax.text(6e-6, 0.36, "better ↙", fontsize=12, color=MUTED)
 	fig.tight_layout()
-	fig.savefig(out / "fig_pareto.png", dpi=220)
+	fig.savefig(out / f"fig_pareto{suffix}.png", dpi=220)
 	plt.close(fig)
 
 
@@ -212,12 +217,12 @@ def spread(ys, gap):
 	return out
 
 
-def fig_breakeven(v, out):
+def fig_breakeven(v, out, suffix="", slow="bc"):
 	import numpy as np
 	n = np.logspace(2, 9, 400)
 	fig, ax = plt.subplots(figsize=(9.0, 4.1))
 	end = {}
-	for b in ["bc", "tbc_jit", "asmjit", "mlir"]:
+	for b in [slow, "tbc_jit", "asmjit", "mlir"]:
 		c0 = frontend(v) + v[f"comp_{comp_key(b)}_pointerLoop"]
 		r = v[f"exec_{b}_sum"] / N_SUM
 		ax.plot(n, c0 + n * r, color=COLOR[b], lw=2.4, zorder=3)
@@ -249,13 +254,14 @@ def fig_breakeven(v, out):
 	ax.set_xlabel("Elements processed by one compiled query (array sum)", fontsize=12, color=MUTED)
 	ax.set_ylabel("compile + execute", fontsize=12, color=MUTED)
 	fig.tight_layout(rect=(0, 0, 0.83, 1))
-	fig.savefig(out / "fig_breakeven.png", dpi=220)
+	fig.savefig(out / f"fig_breakeven{suffix}.png", dpi=220)
 	plt.close(fig)
-	return {f"{a}->{b}": cross(a, b) for a, b in [("asmjit", "mlir"), ("tbc_jit", "asmjit"), ("bc", "mlir")]}
+	return {f"{a}->{b}": cross(a, b) for a, b in [("asmjit", "mlir"), ("tbc_jit", "asmjit"), (slow, "mlir")]}
 
 
 # ---------------------------------------------------------------- F5 tiering timeline (model)
-def fig_tiering(v, out):
+def fig_tiering(v, out, suffix="", tier0="bc", rate0="bc", t_promo=None,
+                note="Model built from measured CI compile times and array-sum throughput."):
 	import numpy as np
 	te = 30.0  # ms
 	t = np.logspace(-5, math.log10(te * 1e-3), 3000)
@@ -264,24 +270,26 @@ def fig_tiering(v, out):
 	# generates the machine code on the first call. Add that cost, measured on the
 	# same kernel as the end-to-end run with one call minus the compile alone.
 	codegen = v["e2e_single_mlir"] - v["single_compile_mlir_addOne"]
-	t_bc = v["single_compile_bc_sumLoop"]
+	t_bc = v[f"single_compile_{tier0}_sumLoop"]
 	t_mlir = v["single_compile_mlir_sumLoop"] + codegen
-	t_promo = v["tiered_twotier_sumLoop"] + codegen  # tier-0 + background tier-1 + first-call codegen
+	if t_promo is None:
+		t_promo = v["tiered_twotier_sumLoop"]  # tier-0 + background tier-1
+	t_promo += codegen  # plus first-call codegen
 	t_asm = frontend(v) + v["comp_asmjit_pointerLoop"]
 	lin = lambda t0, b: np.where(t > t0, (t - t0) * rate(b), np.nan)
-	tiered = np.where(t > t_bc, (np.minimum(t, t_promo) - t_bc) * rate("bc"), np.nan) + \
+	tiered = np.where(t > t_bc, (np.minimum(t, t_promo) - t_bc) * rate(rate0), np.nan) + \
 	    np.where(t > t_promo, (t - t_promo) * rate("mlir"), 0)
 	fig, ax = plt.subplots(figsize=(9.0, 4.1))
-	ax.plot(t * 1e3, lin(t_bc, "bc"), color=COLOR["bc"], lw=2.4)
+	ax.plot(t * 1e3, lin(t_bc, rate0), color=COLOR[rate0], lw=2.4)
 	ax.plot(t * 1e3, lin(t_mlir, "mlir"), color=COLOR["mlir"], lw=2.4)
 	ax.plot(t * 1e3, lin(t_asm, "asmjit"), color=COLOR["asmjit"], lw=2.4)
 	ax.plot(t * 1e3, tiered, color=TEXT, lw=2.6, ls=(0, (4, 2)))
 	ax.axvline(t_promo * 1e3, color=MUTED, lw=1, ls=":")
 	ax.text(t_promo * 1e3 * 0.93, 2.5e2, f"MLIR code ready\nafter {t_promo * 1e3:.1f} ms", fontsize=11.5, color=MUTED,
 	        ha="right", va="bottom")
-	ends = {"bc": lin(t_bc, "bc")[-1], "mlir": lin(t_mlir, "mlir")[-1], "asmjit": lin(t_asm, "asmjit")[-1],
+	ends = {"bc": lin(t_bc, rate0)[-1], "mlir": lin(t_mlir, "mlir")[-1], "asmjit": lin(t_asm, "asmjit")[-1],
 	        "tiered": tiered[-1]}
-	names = {"bc": "bc only", "mlir": "MLIR only", "asmjit": "AsmJit only", "tiered": "tiered bc → MLIR"}
+	names = {"bc": f"{tier0} only", "mlir": "MLIR only", "asmjit": "AsmJit only", "tiered": f"tiered {tier0} → MLIR"}
 	for k, y in spread(ends, 0.5).items():
 		ax.text(te * 1.06, y, names[k], va="center", fontsize=12.5, color=TEXT)
 	ax.set_xscale("log")
@@ -296,12 +304,12 @@ def fig_tiering(v, out):
 	ax.set_axisbelow(True)
 	ax.set_xlabel("Time since the query was registered (log scale)", fontsize=12, color=MUTED)
 	ax.set_ylabel("Elements processed", fontsize=12, color=MUTED)
-	fig.text(0.01, 0.01, "Model built from measured CI compile times and array-sum throughput.\nMLIR times include "
+	fig.text(0.01, 0.01, note + "\nMLIR times include "
 	         f"≈{codegen * 1e3:.1f} ms of machine-code generation on the first call.", fontsize=10.5, color=MUTED)
 	fig.tight_layout(rect=(0, 0.08, 0.84, 1))
-	fig.savefig(out / "fig_tiering.png", dpi=220)
+	fig.savefig(out / f"fig_tiering{suffix}.png", dpi=220)
 	plt.close(fig)
-	ra, rb, rm = rate("asmjit"), rate("bc"), rate("mlir")
+	ra, rb, rm = rate("asmjit"), rate(rate0), rate("mlir")
 	t_cross = ((t_promo - t_bc) * rb - t_promo * rm + t_asm * ra) / (ra - rm)
 	return {"t_bc": t_bc, "t_mlir": t_mlir, "t_promo": t_promo, "t_asmjit": t_asm, "mlir_codegen": codegen,
 	        "tiered_overtakes_asmjit_s": t_cross, "tiered_overtakes_asmjit_elements": (t_cross - t_asm) * ra}
@@ -318,7 +326,7 @@ TRACE_SERIES = [
 ]
 
 
-def fig_tracing_scaling(v, out):
+def fig_tracing_scaling(v, out, suffix=""):
 	fig, ax = plt.subplots(figsize=(9.0, 4.1))
 	ends, rows = [], []
 	for pre, stem, label, color, lw in TRACE_SERIES:
@@ -345,7 +353,7 @@ def fig_tracing_scaling(v, out):
 	fig.text(0.01, 0.015, "×N = growth from 10 to 100 branches. region() traces each region once and reuses it.",
 	         fontsize=10.5, color=MUTED)
 	fig.tight_layout(rect=(0, 0.05, 1, 1))
-	fig.savefig(out / "fig_tracing_scaling.png", dpi=220)
+	fig.savefig(out / f"fig_tracing_scaling{suffix}.png", dpi=220)
 	plt.close(fig)
 	return {r[1]: r[0] for r in rows}
 
@@ -358,10 +366,10 @@ BREAKDOWN_ROWS = [("asmjit", "fibonacci", "AsmJit · fibonacci"), ("asmjit", "ch
 PHASES = [("Tracing", "#13806F"), ("IR building", "#8FDCCB"), ("Backend", "#C9C9C9")]
 
 
-def fig_compile_breakdown(v, out):
+def fig_compile_breakdown(v, out, suffix="", rows=BREAKDOWN_ROWS):
 	fig, ax = plt.subplots(figsize=(9.0, 4.1))
 	shares = {}
-	for i, (b, k, label) in enumerate(BREAKDOWN_ROWS):
+	for i, (b, k, label) in enumerate(rows):
 		parts = [v[f"completing_trace_{k}"], v[f"ir_{k}"], v[f"comp_{b}_{k}"]]
 		total = sum(parts)
 		left = 0.0
@@ -374,8 +382,8 @@ def fig_compile_breakdown(v, out):
 			left += w
 		ax.text(102, i, fmt_time(total), va="center", fontsize=12, color=TEXT)
 		shares[label] = parts[0] / total + parts[1] / total
-	ax.set_yticks(range(len(BREAKDOWN_ROWS)))
-	ax.set_yticklabels([l for _, _, l in BREAKDOWN_ROWS], fontsize=12.5, color=TEXT)
+	ax.set_yticks(range(len(rows)))
+	ax.set_yticklabels([l for _, _, l in rows], fontsize=12.5, color=TEXT)
 	ax.invert_yaxis()
 	ax.set_xlim(0, 100)
 	ax.set_xticks([0, 25, 50, 75, 100])
@@ -387,7 +395,7 @@ def fig_compile_breakdown(v, out):
 	ax.legend(handles, [p for p, _ in PHASES], loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3, frameon=False,
 	          fontsize=12)
 	fig.tight_layout(rect=(0, 0, 0.93, 1))
-	fig.savefig(out / "fig_compile_breakdown.png", dpi=220)
+	fig.savefig(out / f"fig_compile_breakdown{suffix}.png", dpi=220)
 	plt.close(fig)
 	return shares
 
@@ -436,7 +444,105 @@ def fig_asmjit_history(path, out):
 	return {"fib_last10_median_us": last, "mlir_over_asmjit": last["mlir"] / last["asmjit"]}
 
 
+# ---------------------------------------------------------------- 0.4 variants (local same-machine runs)
+LOCAL_NOTE = "Model built from compile times and array-sum throughput measured on one 4-core machine."
+
+
+def geomean(xs):
+	return math.exp(sum(math.log(x) for x in xs) / len(xs))
+
+
+def fig_v04_compare(m, v, out):
+	"""0.4 / main time ratio per area, both measured on the same machine."""
+	def g(prefix, kernels=KERNELS):
+		return geomean([v[prefix + k] / m[prefix + k] for k in kernels])
+
+	def one(name):
+		return v[name] / m[name]
+
+	exec_k = [k for k, _ in EXEC_KERNELS]
+	rows = [
+	    ("MLIR compile, engine path", geomean([one("single_compile_mlir_addOne"), one("single_compile_mlir_sumLoop")])),
+	    ("MLIR backend compile", g("comp_mlir_")),
+	    ("tbc backend compile", g("comp_tbc_")),
+	    ("C++ backend compile", g("comp_cpp_")),
+	    ("AsmJit backend compile", g("comp_asmjit_")),
+	    ("Tracing", g("completing_trace_")),
+	    ("IR building", g("ir_")),
+	    ("MLIR code: fibonacci loop", one("exec_mlir_fibonacci")),
+	    ("MLIR code: internal calls", one("exec_mlir_internalCall")),
+	    ("MLIR code: external calls", one("exec_mlir_externalCall")),
+	    ("MLIR code: array sum", one("exec_mlir_sum")),
+	    ("AsmJit code (5 kernels)", geomean([one(f"exec_asmjit_{k}") for k in exec_k])),
+	    ("tbc code (5 kernels)", geomean([one(f"exec_tbc_jit_{k}") for k in exec_k])),
+	]
+	fig, ax = plt.subplots(figsize=(9.0, 4.1))
+	ax.axvspan(1 / 1.25, 1.25, color="#EDEDED", zorder=0)
+	ax.axvline(1, color=MUTED, lw=1, zorder=1)
+	for i, (label, r) in enumerate(rows):
+		faster = r < 1 / 1.25
+		c = "#13806F" if faster else "#9E9E9E"
+		ax.plot([1, r], [i, i], color=c, lw=2, zorder=2)
+		ax.scatter([r], [i], s=70, color=c, edgecolors="#FAFAFA", linewidths=1.5, zorder=3)
+		txt = f"{1 / r:.1f}× faster" if faster else f"{r:.2f}×"
+		x, ha = (r / 1.12, "right") if faster else (max(r, 1) * 1.1, "left")
+		ax.text(x, i, txt, va="center", ha=ha, fontsize=11.5, color=TEXT if faster else MUTED)
+	ax.set_xscale("log")
+	ax.set_xlim(0.18, 2.2)
+	ax.set_xticks([0.25, 0.5, 1, 2])
+	ax.set_xticklabels(["4× faster", "2× faster", "same", "2× slower"])
+	ax.minorticks_off()
+	ax.set_yticks(range(len(rows)))
+	ax.set_yticklabels([l for l, _ in rows], fontsize=12, color=TEXT)
+	ax.invert_yaxis()
+	ax.tick_params(axis="y", length=0)
+	ax.spines["left"].set_visible(False)
+	ax.set_xlabel("nautilus-0.4 time ÷ main time, same machine  ·  gray band: within run-to-run noise", fontsize=11.5,
+	              color=MUTED)
+	fig.tight_layout()
+	fig.savefig(out / "fig_v04_compare.png", dpi=220)
+	plt.close(fig)
+	return dict(rows)
+
+
+def main_local(path, out):
+	d = json.loads(Path(path).read_text())
+	m, v = d["mean"]["main"], d["mean"]["v04"]
+	sfx = "_v04"
+	fig_compile(v, out, sfx)
+	fig_exec(v, out, sfx)
+	fig_pareto(v, out, sfx)
+	cross = fig_breakeven(v, out, sfx, slow="tbc_interp")
+	# On 0.4 destroying the module cancels the background promotion, so tiered_twotier_* no longer
+	# includes the tier-1 compile. Model the promotion as tier-0 followed by the MLIR compile.
+	t_promo = v["single_compile_tbc_sumLoop"] + v["single_compile_mlir_sumLoop"]
+	tier = fig_tiering(v, out, sfx, tier0="tbc", rate0="tbc_interp", t_promo=t_promo, note=LOCAL_NOTE)
+	tracing = fig_tracing_scaling(v, out, sfx)
+	rows = [("asmjit", "fibonacci", "AsmJit · fibonacci"), ("asmjit", "chainedIf100", "AsmJit · 100 chained ifs"),
+	        ("asmjit", "chainedIf100Region", "AsmJit · same, in region()"),
+	        ("tbc", "fibonacci", "tbc · fibonacci"), ("tbc", "chainedIf100", "tbc · 100 chained ifs"),
+	        ("mlir", "fibonacci", "MLIR · fibonacci"), ("mlir", "chainedIf100", "MLIR · 100 chained ifs")]
+	breakdown = fig_compile_breakdown(v, out, sfx, rows)
+	compare = fig_v04_compare(m, v, out)
+	summary = {
+	    "commits": d["commits"], "crossovers_elements": cross, "tiering": tier,
+	    "tracing_at_100_branches_s": tracing, "frontend_share": breakdown, "v04_over_main": compare,
+	    "median_compile": {b: statistics.median(v[f"comp_{comp_key(b)}_{k}"] for k in KERNELS)
+	                       for b, _, _ in BACKENDS if f"comp_{comp_key(b)}_add" in v},
+	    "sum_ns_per_elem": {b: v[f"exec_{b}_sum"] / N_SUM * 1e9 for b, _, _ in BACKENDS if f"exec_{b}_sum" in v},
+	    "exec_fibonacci_us": {b: v[f"exec_{b}_fibonacci"] * 1e6 for b in ["mlir", "asmjit"]},
+	    "exec_relative_to_mlir": {b: {k: v[f"exec_{b}_{k}"] / v[f"exec_mlir_{k}"] for k, _ in EXEC_KERNELS}
+	                              for b in ["asmjit", "tbc_jit", "tbc_interp", "cpp"]},
+	}
+	(out / "summary_v04.json").write_text(json.dumps(summary, indent=2) + "\n")
+	print(json.dumps(summary, indent=2))
+
+
 def main():
+	if sys.argv[1] == "--local":
+		out = Path(sys.argv[3])
+		out.mkdir(parents=True, exist_ok=True)
+		return main_local(sys.argv[2], out)
 	run, v = load(sys.argv[1])
 	out = Path(sys.argv[2])
 	out.mkdir(parents=True, exist_ok=True)

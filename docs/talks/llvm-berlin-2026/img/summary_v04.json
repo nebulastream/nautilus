@@ -1,0 +1,99 @@
+{
+  "commits": {
+    "main": "6b2bb6d9ec723a61c65178f34b883dfab4061bc6",
+    "v04": "a004df5d60a8a730233010c1464dd2283cbef855"
+  },
+  "crossovers_elements": {
+    "asmjit->mlir": 17814306.463360835,
+    "tbc_jit->asmjit": 3671.6187283344957,
+    "tbc_interp->mlir": 757128.7862591813
+  },
+  "tiering": {
+    "t_bc": 2.65053e-05,
+    "t_mlir": 0.003288,
+    "t_promo": 0.0033145053000000002,
+    "t_asmjit": 2.826715e-05,
+    "mlir_codegen": 0.0015069650000000003,
+    "tiered_overtakes_asmjit_s": 0.00682751276072553,
+    "tiered_overtakes_asmjit_elements": 5553489.790801106
+  },
+  "tracing_at_100_branches_s": {
+    "Tracing: chained ifs  \u00d754": 0.00155306,
+    "Tracing: nested ifs  \u00d728": 0.0009207095,
+    "Tracing: chained ifs in region()  \u00d712": 0.00026671649999999997,
+    "AsmJit backend: chained ifs  \u00d79": 0.0005587115,
+    "IR building: chained ifs  \u00d710": 0.00011622449999999998
+  },
+  "frontend_share": {
+    "AsmJit \u00b7 fibonacci": 0.2393904892679936,
+    "AsmJit \u00b7 100 chained ifs": 0.7492313720491419,
+    "AsmJit \u00b7 same, in region()": 0.428085050420296,
+    "tbc \u00b7 fibonacci": 0.5121713923147755,
+    "tbc \u00b7 100 chained ifs": 0.7808232281748222,
+    "MLIR \u00b7 fibonacci": 0.0011855871145421554,
+    "MLIR \u00b7 100 chained ifs": 0.02652858863379829
+  },
+  "v04_over_main": {
+    "MLIR compile, engine path": 0.32436725873184674,
+    "MLIR backend compile": 0.6150474828462511,
+    "tbc backend compile": 0.6278459631383763,
+    "C++ backend compile": 0.7747237414665856,
+    "AsmJit backend compile": 1.0421779854861462,
+    "Tracing": 0.9290007663172412,
+    "IR building": 0.9013657744851994,
+    "MLIR code: fibonacci loop": 0.3954743520471302,
+    "MLIR code: internal calls": 0.44376527648438957,
+    "MLIR code: external calls": 0.45904307353515317,
+    "MLIR code: array sum": 1.0295558448816042,
+    "AsmJit code (5 kernels)": 1.0004890538072357,
+    "tbc code (5 kernels)": 1.0218919837425684
+  },
+  "median_compile": {
+    "mlir": 0.0046409725,
+    "asmjit": 2.5241749999999996e-05,
+    "tbc_jit": 7.973614999999999e-06,
+    "tbc_interp": 7.973614999999999e-06,
+    "cpp": 0.025192425
+  },
+  "sum_ns_per_elem": {
+    "mlir": 0.6606235504150391,
+    "asmjit": 1.2243194580078127,
+    "tbc_jit": 5.717906951904297,
+    "tbc_interp": 13.945484161376953,
+    "cpp": 3.9421634674072266
+  },
+  "exec_fibonacci_us": {
+    "mlir": 6.806864999999999,
+    "asmjit": 4.8823799999999995
+  },
+  "exec_relative_to_mlir": {
+    "asmjit": {
+      "sum": 1.8532785536310803,
+      "fibonacci": 0.7172729296085643,
+      "perfComposite": 1.7676051435028732,
+      "internalCall": 3.5405513905776096,
+      "externalCall": 0.8022342631614154
+    },
+    "tbc_jit": {
+      "sum": 8.655318067774001,
+      "fibonacci": 10.377383714823198,
+      "perfComposite": 13.767921122958851,
+      "internalCall": 116.51069608594516,
+      "externalCall": 7.754594191680285
+    },
+    "tbc_interp": {
+      "sum": 21.109577690071227,
+      "fibonacci": 19.9214322599317,
+      "perfComposite": 33.26803091243084,
+      "internalCall": 192.86857173590258,
+      "externalCall": 8.444215093221716
+    },
+    "cpp": {
+      "sum": 5.967337169452327,
+      "fibonacci": 4.972707700240861,
+      "perfComposite": 9.00747103967952,
+      "internalCall": 36.59306084581385,
+      "externalCall": 1.3452099041503018
+    }
+  }
+}
