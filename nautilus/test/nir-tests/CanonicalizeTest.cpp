@@ -255,3 +255,23 @@ func export @f : () -> i64 {
 	CHECK(c.module.processToken == 0);
 	CHECK(verify(c).empty());
 }
+
+TEST_CASE("canonicalization renumbers the constants of every select operand", "[nir][canonicalize]") {
+	// the third operand of a select is a value like the others: a constant there must follow the renumbering of the
+	// constant pool, or it names whatever constant took the old index
+	auto m = parseOrDie(R"(nir 1.0
+
+func export @f : (i8 zext) -> i8 zext {
+^b0(%0: i8):
+  %1 = cmp.ge.u %0, 32:i8
+  %2 = select %1, 1:i8, 0:i8
+  %3 = cast.zext %2 : i64
+  %4 = rem.u %3, 5:i64
+  %5 = cast.trunc %4 : i8
+  ret %5
+}
+)");
+	auto c = canonicalize(m, anonymous());
+	CHECK(verify(c).empty());
+	CHECK(print(c).find("select %1, 1:i8, 0:i8") != std::string::npos);
+}

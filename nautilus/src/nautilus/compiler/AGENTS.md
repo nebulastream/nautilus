@@ -55,9 +55,18 @@
 - **`explain()`:** `CompiledModule::explain()` (`nautilus/src/nautilus/link/ModuleExplain.cpp`) reads what a compile has
   already recorded: the statistics, the registry's NIR and the promotion's tier backends. A new thing worth showing to
   a user goes into the statistics or the module, then into the report, never into extra work on the compile path.
-  `persistability` stays `not available yet` until M5.3; `inlining` reads `irPasses.inline.*` of the statistics.
+  `persistability` reads the eligibility scan of `persist::Persistence` (`ModuleState::persistence`); `inlining` reads `irPasses.inline.*` of the statistics.
 - **Optional passes and plugin pass hooks** (`../passes/AGENTS.md`): `runLoweringPasses` in `CompilationPipeline.cpp` runs
   them in `compileIR` on a copy of the graph's module (the module of the graph is shared by the tiers), required
   `afterConversion` plugin passes run once in `traceToNir`. The default compile must stay free: one `hasIrOptions()`
   test and two atomic loads decide that nothing runs, and `irPasses.pipelineIterations` is 0 (the conversion's statistics
   group sets it).
+- **Persistence** (`../persist/`, `../passes/Bundle.*`): the NIR front end hands every graph a `persist::Persistence` (the SSA
+  module and a lazy eligibility scan), `TieredJITCompiler::keepPersistence` stores it in the `ModuleState`, and
+  `saveModule`/`inspectModule`/`loadModule` (`include/nautilus/ModuleImage.hpp`) read it. `loadModule` enters the tiered
+  compiler through `compileLoaded`, which wraps the loaded module in the graph a traced compile makes
+  (`CompilationPipeline::graphFromNir`) and runs the same tiers and promotion. The resolver of the named pointers and the
+  addresses of the runtime bindings reach the backends through `nirbackend::hostEnvironmentFor(importLink, options)`: a
+  per-load resolver or binding set is a copy of the module options, never engine state. Do not run the eligibility scan
+  on the compile path: it cost the callgrind `[ir]` rows 0.3% to 2%; anything that statistics defer must not touch
+  `persistence->module` before the front end has set it (a plugin pass reads the statistics mid-compile).

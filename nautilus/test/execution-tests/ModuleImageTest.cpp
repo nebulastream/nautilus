@@ -6,6 +6,7 @@
 #include "nautilus/Symbols.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/val.hpp"
+#include "nautilus/val_std.hpp"
 #include <catch2/catch_all.hpp>
 
 // the tests compile modules: a build without the compiler or tracing runs them interpreted
@@ -208,6 +209,107 @@ TEST_CASE("Images: getFunction accepts a type that has no NIR type word", "[arti
 	auto f = loaded.getFunction<int32_t(ImageTestEnum)>("f");
 	CHECK(f(ImageTestEnum::b) == 3);
 	CHECK_THROWS_AS(loaded.getFunction<int64_t(ImageTestEnum)>("f"), ImageError);
+}
+
+} // namespace nautilus::engine
+
+// ---- the negative scenarios of 07 §6: encoded addresses, laundering, callbacks and destructors, which fail closed
+// ----
+
+namespace nautilus::engine {
+namespace {
+
+int64_t imageTestGlobal = 7;
+
+struct ImageTestGuard {
+	int32_t value = 0;
+	~ImageTestGuard() noexcept {
+	}
+};
+
+void imageTestWrite(ImageTestGuard* guard, int32_t value) { // may throw: the destructor is a cleanup entry
+	guard->value = value;
+}
+
+/// An address the host cast to an integer before tracing: a literal as far as the tracer can tell.
+val<int64_t> encodedAddress(val<int64_t> x) {
+	val<uint64_t> address = val<uint64_t>(reinterpret_cast<uint64_t>(&imageTestGlobal));
+	return x + static_cast<val<int64_t>>(address) - static_cast<val<int64_t>>(address);
+}
+
+/// A traced address turned into an integer and used in arithmetic that cancels out: folding must not hide it.
+val<int64_t> laundered(val<int64_t> x) {
+	val<int64_t*> pointer = &imageTestGlobal;
+	val<uint64_t> bits = static_cast<val<uint64_t>>(pointer);
+	return x + static_cast<val<int64_t>>(bits - bits);
+}
+
+/// The only raw address is the destructor of a traced object.
+val<int32_t> destructorOnly(val<int32_t> x) {
+	val<ImageTestGuard> guard;
+	invoke(imageTestWrite, &guard, x);
+	return guard.get(&ImageTestGuard::value);
+}
+
+/// A function the code merely holds the address of, a callback it never calls.
+val<void*> callbackOnly() {
+	return val<void*>(reinterpret_cast<void*>(&imageTestTriple));
+}
+
+template <typename Registered>
+std::string reasonOf(Registered&& registerFunctions) {
+	NautilusEngine engine(backendOptions("tbc"));
+	auto module = engine.createModule();
+	registerFunctions(module);
+	auto compiled = module.compile();
+	const auto report = compiled.explain();
+	return report.persistability.status + "\n" + [&] {
+		std::string all;
+		for (const auto& d : report.persistability.details) {
+			all += d + "\n";
+		}
+		return all;
+	}();
+}
+
+} // namespace
+
+TEST_CASE("Eligibility: scenarios that must fail closed", "[artifact][eligibility]") {
+	SECTION("an address cast to an integer before tracing") {
+		const auto text = reasonOf([](NautilusModule& m) { m.registerFunction("f", encodedAddress); });
+		CHECK(text.find("constant.encodedAddress") != std::string::npos);
+	}
+	SECTION("a traced address laundered through integer arithmetic that folds away") {
+		const auto text = reasonOf([](NautilusModule& m) { m.registerFunction("f", laundered); });
+		CHECK(text.find("pointer.processLocal") != std::string::npos);
+		CHECK(text.find("traced address pointer") != std::string::npos);
+	}
+	SECTION("a destructor is the only raw address") {
+		const auto text = reasonOf([](NautilusModule& m) { m.registerFunction("f", destructorOnly); });
+		CHECK(text.find("destructor pointer") != std::string::npos);
+	}
+	SECTION("a callback whose address is only held") {
+		const auto text = reasonOf([](NautilusModule& m) { m.registerFunction("f", callbackOnly); });
+		CHECK(text.find("traced address pointer") != std::string::npos);
+	}
+}
+
+TEST_CASE("Eligibility: naming the addresses makes the same modules portable and they still run",
+          "[artifact][eligibility]") {
+	SymbolTable table;
+	table.add("global", reinterpret_cast<const void*>(&imageTestGlobal));
+	NautilusEngine source(backendOptions("tbc"));
+	source.setSymbolNamer(table.namer());
+	source.setSymbolResolver(table.resolver());
+	auto module = source.createModule();
+	module.registerFunction("f", laundered);
+	auto compiled = module.compile();
+	CHECK(compiled.explain().persistability.status == "eligible");
+	const auto image = saveModule(compiled);
+	CHECK(inspectModule(image).portable());
+	NautilusEngine target(backendOptions("tbc"));
+	target.setSymbolResolver(table.resolver());
+	CHECK(loadModule(target, image).getFunction<int64_t(int64_t)>("f")(9) == 9);
 }
 
 } // namespace nautilus::engine

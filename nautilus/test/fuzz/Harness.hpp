@@ -12,6 +12,7 @@
 #include <exception>
 #include <functional>
 #include <nautilus/Engine.hpp>
+#include <nautilus/ModuleImage.hpp>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -434,6 +435,34 @@ struct ArityTraits<T, 4> {
 template <typename T, int N>
 using ArityKernelSignature = typename ArityTraits<T, N>::Signature;
 
+/// The raw C++ signature of the arity kernel: `T(T*, T...)` with N values.
+template <typename T, int N>
+struct ArityRaw;
+template <typename T>
+struct ArityRaw<T, 1> {
+	using Signature = T(T*, T);
+};
+template <typename T>
+struct ArityRaw<T, 2> {
+	using Signature = T(T*, T, T);
+};
+template <typename T>
+struct ArityRaw<T, 3> {
+	using Signature = T(T*, T, T, T);
+};
+template <typename T>
+struct ArityRaw<T, 4> {
+	using Signature = T(T*, T, T, T, T);
+};
+
+/// The save/load mode (NAUTILUS_FUZZ_SAVE_LOAD=1, plan M5.5): besides the kernel itself, every config compiles the same
+/// kernel as a module, saves it, loads the image on a fresh engine of the same config and runs the loaded code against
+/// the same oracle. Off by default: it compiles every kernel twice.
+inline bool saveLoadMode() {
+	static const bool on = std::getenv("NAUTILUS_FUZZ_SAVE_LOAD") != nullptr;
+	return on;
+}
+
 /// Cross-domain secondary type for the "mixed" shape: a float T pairs with a
 /// 32-bit int, an integer T pairs with a double -- always the *other*
 /// register class from T, so the mixed parameter genuinely exercises
@@ -518,6 +547,23 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 					                        hasParam});
 				    }
 			    });
+			if (saveLoadMode() && cfg.backend != "interpreter" && !usesLegacyTracer(cfg) && !cfg.promotes) {
+				auto module = engine.createModule();
+				module.registerFunction("execute", kernel);
+				const auto image = saveModule(module.compile());
+				auto fresh = makeEngine(cfg.backend, cfg.tweak);
+				auto loaded = loadModule(fresh, image);
+				auto fn = loaded.template getFunction<typename ArityRaw<T, N>::Signature>("execute");
+				memory = initialMemory;
+				const T reloaded = [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+					return fn(memory.data(), args[Is]...);
+				}(std::make_index_sequence<static_cast<std::size_t>(N)> {});
+				if (!valuesEqual<T>(reloaded, expected)) {
+					findings.push_back({cfg.backend, cfg.label + "+save-load", typeSuffix<T>(), shapeName, program,
+					                    argStrs, memoryStrs, formatValue<T>(expected), formatValue<T>(reloaded), false,
+					                    "", hasParam});
+				}
+			}
 		} catch (const std::exception& e) {
 			findings.push_back({cfg.backend, cfg.label, typeSuffix<T>(), shapeName, program, argStrs, memoryStrs, "",
 			                    "", true, e.what(), hasParam});

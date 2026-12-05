@@ -287,6 +287,71 @@ auto moduleC = engine.createModule();
 moduleC.setOption("dump.after_ir_creation", true);
 ```
 
+## Saving, Loading and Reusing Modules
+
+A compiled module keeps its canonical NIR, so it can be saved, inspected and compiled again on another engine, with
+any backend and without tracing (design: [serialization](plans/nautilus-0.4/07-serialization.md)).
+
+```cpp
+#include <nautilus/ModuleImage.hpp>
+
+auto image = nautilus::saveModule(compiled);               // a self-contained NIR image (std::vector<uint8_t>)
+auto info = nautilus::inspectModule(image);                // names, signatures, bindings, pointers; nothing is compiled
+nautilus::engine::NautilusEngine other(options);
+auto loaded = nautilus::loadModule(other, image, bindings); // compiles the image: tier 0 now, tier 1 by promotion
+auto sum = loaded.getFunction<int64_t(int64_t*, int64_t)>("sum");
+```
+
+* **Self-contained.** `saveModule` bundles every module the saved one imports from, as internal functions, so the image
+  loads in an engine that has never seen the exporter. Saving again gives the same bytes.
+* **Signatures are checked** when you ask a loaded module for a function: the width of the result and of each parameter
+  and, for a narrow integer, its extension (none, zero- or sign-extended) must be those of the image. NIR records no
+  other signedness, so `int64_t` and `uint64_t` are not told apart; a type NIR has no word for (an enum) is not checked.
+* **`ImageError`** carries the stable `NIR-L` code of a rejected image (`code()`), or none for a missing binding.
+  `nautilus-nir-opt --inspect image.nir` prints the same facts for an image file.
+
+### Native addresses: portable or process-local
+
+The addresses a traced module calls or reads (callees, destructors, capture thunks, host objects whose address was
+traced) are `pointers` entries of the module. An entry nothing names is a raw address: the module, and its image, are
+**process-local** and load only in the process that wrote them (`NIR-L014` elsewhere). To make them portable:
+
+* `NautilusEngine::setSymbolNamer(namer)` and `setSymbolResolver(resolver)`, before the engine compiles anything (a later
+  call throws `std::logic_error`). The tracer asks the namer as it creates each entry; a named entry is saved by name and
+  looked up with the resolver at load. `SymbolTable` implements both for a list of functions and objects you register;
+  `dlSymbolNamer()` and `dlSymbolResolver()` use the dynamic symbol table of the process.
+* An address the namer does not name is looked up in the loaded ELF objects: the entry becomes the GNU build id of the
+  object plus an offset, which resolves in any process running the same binary. This lookup is off unless the engine has
+  a namer or `engine.pointers.buildId=true`, because it walks the loaded objects. Link with `-Wl,--build-id`.
+* `saveModule(compiled, namer)` names the entries that are still raw only in the copy it writes.
+* `loadModule(engine, image, bindings, resolver)` resolves the names with `resolver` instead of the engine's.
+
+`compiled.explain().persistability` says whether a module can be saved portably and why not
+(`artifact.eligible` and `artifact.ineligibleReason` in the statistics): a raw address (`pointer.processLocal`), a raw
+process value or an integer that is an address of this process (`constant.rawProcessValue`,
+`constant.encodedAddress`), or an extension payload that is not portable. A constant table made with `constData` is
+data of the image and never blocks it. The check is made when someone asks, not on every compile.
+
+### Runtime bindings
+
+State the application owns (a hash table, a buffer, operator state) is reached through typed handles, so the module
+does not contain its address:
+
+```cpp
+nautilus::RuntimeBindings bindings;
+auto total = bindings.bind<int64_t>("operator/17/total", &totalStorage);
+auto module = engine.createModule();
+module.setRuntimeBindings(bindings);            // a snapshot; later changes to `bindings` are not seen
+module.registerFunction<val<int64_t>(val<int64_t>)>("add", [total](val<int64_t> d) {
+	*total.get() += d;
+	return *total.get();
+});
+```
+
+Using a handle of another registry throws `std::invalid_argument` at compile time. The image records each binding's
+identity, size and alignment, never an address: `loadModule(engine, image, bindings)` binds the identities to the objects
+of that load (a missing or differently sized one is an `ImageError`), and another load can bind other objects.
+
 ## Runtime Options Reference
 
 The following table lists all available runtime options.

@@ -291,7 +291,9 @@ private:
 			};
 			ni.a = field(info->a, oi.a);
 			ni.b = field(info->b, oi.b);
-			ni.c = oi.c; // div/rem unwind entries are copied; `extra` offsets are rewritten by writeLists
+			// select's third operand is a value (a constant must be renumbered); div/rem unwind entries are copied and
+			// `extra` offsets are rewritten by writeLists
+			ni.c = info->c == OperandKind::Value ? field(info->c, oi.c) : oi.c;
 			if (info->c == OperandKind::Extra) {
 				lists_.push_back(list(oi));
 			} else {

@@ -66,7 +66,10 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 	enable_testing()
 	add_test(NAME fuzz-replay-smoke COMMAND nautilus-fuzz-replay)
 	add_test(NAME fuzz-replay-seeds COMMAND nautilus-fuzz-replay ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
-	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds PROPERTIES LABELS fuzz TIMEOUT 1200)
+	# the same smoke corpus with the save/load mode: every kernel is also saved, loaded on a fresh engine and run (M5.5)
+	add_test(NAME fuzz-replay-smoke-save-load COMMAND nautilus-fuzz-replay)
+	set_tests_properties(fuzz-replay-smoke-save-load PROPERTIES ENVIRONMENT NAUTILUS_FUZZ_SAVE_LOAD=1)
+	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds fuzz-replay-smoke-save-load PROPERTIES LABELS fuzz TIMEOUT 1200)
 endif ()
 
 # NIR format fuzzers (M1.6): the binary image loader, the verifier and the text parser. They link only nautilus-nir.

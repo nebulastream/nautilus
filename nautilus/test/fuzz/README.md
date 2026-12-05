@@ -578,6 +578,7 @@ titles, and `nautilus-fuzz-replay --survey` buckets all use it.
 
 | Variable | Effect |
 |----------|--------|
+| `NAUTILUS_FUZZ_SAVE_LOAD=1` | Save/load mode (M5.5): every arity kernel of every NIR config is also compiled as a module, saved with `saveModule`, loaded on a fresh engine of the same config with `loadModule` and run against the same oracle; a disagreement is a finding of the config `<label>+save-load`. Compiles each kernel twice, so it is off by default (ctest runs the smoke corpus with it as `fuzz-replay-smoke-save-load`). |
 | `NAUTILUS_FUZZ_BACKENDS=a,b` | Restrict the differential peers to these backends (e.g. `interpreter,tbc`); an empty selection is a startup error. |
 | `NAUTILUS_FUZZ_STRICT=1` | Stop tolerating [known findings](#known-findings) (to reproduce or minimize one, or check it is fixed). |
 | `NAUTILUS_FUZZ_DUMP=1` | Dump every compilation stage to the console (triage a replayed finding). |
