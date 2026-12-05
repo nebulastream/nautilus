@@ -18,7 +18,8 @@ Since the cut-over (plan PR 6) the engine's default pipeline traces to NIR and c
 | `Verifier.*`, `VerifierFunction.cpp` | `verify`: module tables, then each function (structure, types, levels, dominance, layout) | §6 |
 | `Printer.*`, `Parser.*` | the text form | §9 |
 | `Canonicalize.*`, `Hash.*` | canonical form, structural hash (XXH3-128, vendored in `third_party/xxhash`), key of inlined imports | §7 |
-| `Image.*`, `ImageLoader.*`, `Inspect.*` | the binary image: writer, loader (`NIR-L` codes), description without materializing | §8 |
+| `Image.*`, `ImageLoader.*`, `Inspect.*` | the binary image: writer, loader (`NIR-L` codes; `LoadOptions::resolvePointer` is the `NIR-L015` check, `mapExtensions` off for tools), description without materializing (`InspectOptions::summary` adds pointer modes and table sizes) | §8 |
+| `Eligibility.*` | `scanEligibility`: why a module cannot be persisted portably (raw pointers, raw and encoded-address constants, non-portable extensions); read the codes in `Eligibility.hpp` | 07 §5 |
 | `../passes/*` | the optional copy passes (LICM, strength reduction, inlining) and the pass manager, `../passes/AGENTS.md` | 03 §5 |
 | `../common/OptionRegistry.*` | the typed option registry; compiled into `nautilus-nir` for now | M1.4a |
 
@@ -44,6 +45,11 @@ Since the cut-over (plan PR 6) the engine's default pipeline traces to NIR and c
   conversion clears them before it writes its own. `print(module, PrintLines&)` is the text form plus the line of every
   instruction, block and function, for the backends that point debug information or a profile at the text.
 - **Only SSA-level modules are canonicalized and hashed.** Pre-SSA modules are written as they are, for reproducers.
+
+- **Persistence rules.** A `pointers` entry in mode 0 is a raw address and makes the module process-local (token, `PROCESS_LOCAL`
+  bit); canonicalization decides that from what survives. A new kind of address in a module is a new case of
+  `scanEligibility` and of `bundleImports` (`../passes/Bundle.cpp`), which copies every table an instruction can index:
+  add the table there too, or an image of an importer loses it.
 
 ## Testing
 
