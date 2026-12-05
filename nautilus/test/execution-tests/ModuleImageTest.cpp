@@ -164,7 +164,8 @@ TEST_CASE("Images: an importer is saved with its exporter bundled", "[artifact][
 	auto libCompiled = lib.compile();
 	auto user = source.createModule("app");
 	auto plus = user.importFunction<int64_t(int64_t)>("lib.math", "plusTen");
-	user.registerFunction<val<int64_t>(val<int64_t>)>("run", [plus](val<int64_t> x) { return plus(x) * val<int64_t>(2); });
+	user.registerFunction<val<int64_t>(val<int64_t>)>("run",
+	                                                  [plus](val<int64_t> x) { return plus(x) * val<int64_t>(2); });
 	auto userCompiled = user.compile();
 	const auto image = saveModule(userCompiled);
 	CHECK(inspectModule(image).imports.empty());
