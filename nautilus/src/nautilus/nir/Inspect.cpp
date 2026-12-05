@@ -2,6 +2,7 @@
 #include "nautilus/nir/Image.hpp"
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 namespace nautilus::nir {
 
@@ -48,6 +49,48 @@ std::string features(uint32_t compat, uint32_t incompat) {
 	return s.empty() ? "none" : s;
 }
 
+/// The summary of `InspectOptions::summary`. Only sections that are in bounds are read, whatever the header says.
+std::string summarize(std::span<const uint8_t> image, const std::vector<SectionEntry>& entries) {
+	const auto find = [&](uint32_t kind) -> const SectionEntry* {
+		for (const auto& e : entries) {
+			if (e.kind != kind || e.stride == 0 || (e.count != 0 && e.stride > UINT64_MAX / e.count)) {
+				continue;
+			}
+			const uint64_t size = e.count * e.stride;
+			if (e.offset <= image.size() && size <= image.size() - e.offset) {
+				return &e;
+			}
+		}
+		return nullptr;
+	};
+	const auto count = [&](uint32_t kind) {
+		return find(kind) != nullptr ? find(kind)->count : 0;
+	};
+	std::string out = "summary\n";
+	uint64_t modes[3] = {0, 0, 0};
+	if (const auto* pointers = find(SecPointers); pointers != nullptr && pointers->stride >= 3) {
+		for (uint64_t i = 0; i < pointers->count; ++i) {
+			const uint8_t mode = image[pointers->offset + i * pointers->stride + 1];
+			if (mode < 3) {
+				++modes[mode];
+			}
+		}
+	}
+	out += "  pointers: " + std::to_string(modes[0]) + " raw, " + std::to_string(modes[1]) + " by name, " +
+	       std::to_string(modes[2]) + " by build id\n";
+	uint64_t token = 0;
+	if (const auto* module = find(SecModule); module != nullptr && module->count == 1 && module->stride >= 16) {
+		std::memcpy(&token, image.data() + module->offset + 8, sizeof token);
+	}
+	out += std::string("  process-local: ") + (token != 0 ? "yes" : "no") + "\n";
+	out += "  functions: " + std::to_string(count(SecFunctions)) + "\n";
+	out += "  bindings: " + std::to_string(count(SecBindings)) + "\n";
+	out += "  imports: " + std::to_string(count(SecImports)) + "\n";
+	out += "  extensions: " + std::to_string(count(SecExtensions)) + "\n";
+	out += "  data objects: " + std::to_string(count(SecData)) + "\n";
+	return out;
+}
+
 } // namespace
 
 std::string inspectImage(std::span<const uint8_t> image, const InspectOptions& options) {
@@ -77,6 +120,9 @@ std::string inspectImage(std::span<const uint8_t> image, const InspectOptions& o
 	std::vector<SectionEntry> entries(h.sectionCount);
 	if (!entries.empty()) {
 		std::memcpy(entries.data(), image.data() + sizeof(ImageHeader), tableBytes);
+	}
+	if (options.summary) {
+		out += summarize(image, entries);
 	}
 	if (options.hexDump) {
 		out += "\nheader\n";

@@ -16,6 +16,7 @@ add_executable(nautilus-nir-tests
         ImageConformanceTest.cpp
         ConversionTest.cpp
         PassTest.cpp
+        PersistTest.cpp
 )
 
 target_link_libraries(nautilus-nir-tests PRIVATE nautilus-nir Catch2::Catch2WithMain)

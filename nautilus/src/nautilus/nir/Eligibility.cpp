@@ -100,14 +100,16 @@ EligibilityReport scanEligibility(const Module& m, const EligibilityOptions& opt
 		}
 	}
 
-	// constants: provenance, and integers that are addresses
+	// constants: provenance, and integers that are addresses. User space is 47 bits on x86-64 but up to 52 on AArch64
+	// (Linux places the heap and executable at 0xaaaa'...' with 48-bit VA), so the bound is the widest of them.
+	constexpr uint64_t USER_ADDRESS_LIMIT = 1ull << 52;
 	const auto records = m.consts.records();
 	for (size_t i = 0; i < records.size(); ++i) {
 		const auto& c = records[i];
 		if (c.provenance == static_cast<uint8_t>(Provenance::RawProcessValue)) {
 			report.add("constant.rawProcessValue", "constant #c" + std::to_string(i) + " is a raw process value");
 		} else if (options.encodedAddresses && c.provenance == static_cast<uint8_t>(Provenance::Literal) &&
-		           c.type == static_cast<uint8_t>(TypeId::I64) && c.bits >= 0x10000 && c.bits < (1ull << 47) &&
+		           c.type == static_cast<uint8_t>(TypeId::I64) && c.bits >= 0x10000 && c.bits < USER_ADDRESS_LIMIT &&
 		           process::isMapped(c.bits)) {
 			report.add("constant.encodedAddress",
 			           "constant #c" + std::to_string(i) + " is an address of this process held as an integer");

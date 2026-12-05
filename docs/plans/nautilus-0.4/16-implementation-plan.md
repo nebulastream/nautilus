@@ -1731,12 +1731,42 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   traced module with external callees is eligible at the pre-SSA scan and
   reloads in a fresh process ([07 §6](07-serialization.md)).
 
+- **As built.** `SymbolNamer`/`SymbolResolver` (`include/nautilus/Symbols.hpp`) with `SymbolTable` (a registry that is
+  both) and `dlSymbolNamer`/`dlSymbolResolver`; `NautilusEngine::setSymbolNamer`/`setSymbolResolver` store them in a
+  `SymbolEnvironment` that every module of the engine shares through its options and that freezes at the first compile or
+  load (`std::logic_error` afterwards). The tracer names each `pointers` entry in `NirTracer::pointerEntry`, cached per
+  address: the namer (mode 1, `Literal` for a traced address), then the GNU build id of the loaded ELF object plus the
+  offset (mode 2, `common/ProcessImage`, `dl_iterate_phdr`), else mode 0; the module is process-local only if a mode-0
+  entry exists. `nirbackend::resolvePointer` resolves modes 1 (the resolver of the options) and 2 (`resolveInElf`);
+  `hostEnvironmentFor(importLink, options)` builds the host from the options, so tier 0 and the promotion see the same
+  resolver. **Deviation:** the build-id step runs only when the engine has a namer or `engine.pointers.buildId=true`
+  (default false): `dl_iterate_phdr` per new entry is a cost the default compile does not pay, and it would make the
+  mode of an entry depend on whether the test binary was linked with a build id. **Tests:** `NirTracerPointersTest.cpp`
+  (pre-SSA mode 1 and the fallback), `ModuleImageTest.cpp`, and `nautilus-image-roundtrip` (ctest
+  `image-roundtrip-fresh-process`: a module with an external callee, a destructor and a thunk is saved in one process
+  and loaded and run on every backend in a child process of the same binary; a process-local image is rejected there
+  with `NIR-L014`). **Not done:** the namer sees only the address, not the kind of entry; a pointer into an object
+  without a build id (a JIT page, the heap) stays mode 0.
+
 #### M5.2 Runtime bindings · M · deps: M5.1
 - **Builds:** port of #529 onto the `bindings` section: `RuntimeBinding<T>`,
   address-free schema, fresh resolution per load, identities never merged by
   aliasing; `bind.addr` in the tracer, the conversion and every backend.
 - **Done when:** #529's binding tests pass on every backend, including
   concurrent modules.
+
+- **As built.** `RuntimeBindings` and `RuntimeBinding<T>` (`RuntimeBinding.hpp`, `RuntimeBindingInfo.hpp`), ported from
+  #529 without its cache plugin and artifacts: identities are unique strings, each registration records the compiler's
+  type spelling, size and alignment, and `ModuleOptions::setRuntimeBindings` takes a snapshot (an unset registry
+  inherits, an explicitly empty one clears, another replaces). `RuntimeBinding::get()` records `bind.addr` through
+  `TracingInterface::traceRuntimeBinding`, which throws `std::invalid_argument` unless the handle is the registration of
+  the module's snapshot (checked while paused too); the `bindings` record has the identity, size and alignment, never an
+  address, and `HostEnvironment::bindingAddress` supplies the address of the compile or load to every NIR backend
+  (nothing in the backends changed). Equal addresses never merge identities: each identity is its own `bindings` entry.
+  **Tests:** `ModuleImageTest.cpp` (state, aliasing identities across backends, foreign handle) and the per-load binding
+  case. **Not done:** the 0.3 tracer cannot record bindings; of #529's 737-line test file the tests that depend on
+  `TraceContext` internals (`Op::RUNTIME_BINDING`, `ConstantOriginTracking`) are not ported, and neither are its cache
+  and artifact tests (M5.6, M5.7).
 
 #### M5.3 Provenance and eligibility · M · deps: M5.1
 - **Builds:** provenance classes on constants, allocation evidence, pointer
@@ -1753,11 +1783,42 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
 - **Done when:** every negative test of #527 and #528 is ported and fails
   closed; a `constData` table is eligible, a traced host pointer is not.
 
+- **As built.** `nir::scanEligibility` (`nir/Eligibility.*`) reads the side tables: a mode-0 `pointers` entry of any
+  kind, a `RawProcessValue` constant, a `Literal` 64-bit integer constant that is an address mapped in this process
+  (`process::isMapped`, `mincore`; an `AuditedInvariant` constant is the user's word), and, only if a registered extension
+  is not portable, the instructions that use it. Data objects never count. The report has stable codes
+  (`pointer.processLocal`, `constant.rawProcessValue`, `constant.encodedAddress`, `extension.nonPortable`) for
+  `artifact.ineligibleReason`; `artifact.eligible` and the reason are statistics keys, and `explain().persistability` is
+  `eligible` or `ineligible` with one line per issue. **Deviation:** the scan runs on the SSA module of the compile, on
+  first use (`Persistence::eligibility()`: `explain()`, a read of the statistics, a save), not on the pre-SSA module at
+  compile time. The conversion keeps the least trusted provenance of what it folds and never folds `ptr.const`, so the SSA
+  scan finds what the pre-SSA scan would; running it per compile cost the callgrind `[ir]` rows 0.3% to 2%. A module keeps
+  its `persist::Persistence` (the SSA module and the scan) in `ModuleState`. **Tests:** `PersistTest.cpp` (every code, the
+  audited constant, data), and in `ModuleImageTest.cpp` the scenarios of 07 §6 that fail closed: an address cast to an
+  integer before tracing, a traced address laundered through arithmetic that folds away, a destructor-only address, a
+  callback address held and never called; and the same laundered module made portable by a namer. **Not done:** the
+  value-flow scans of #527/#528 (scalar certification of every leaf, allocation tables, `cacheLiteral`/`cacheInvariant`
+  markers) have no counterpart: NIR constants are `Literal` unless the module says otherwise, an alloca has only size and
+  alignment, and a raw address is a `pointers` entry, so there is nothing to certify. The audit markers are not
+  implemented, and `artifact.ineligibleReason=inlining` belongs to M5.6.
+
 #### M5.4 Self-contained export · S · deps: M4.6, M5.1
 - **Builds:** saving bundles the transitive closure of imports as internal
   functions ([13 §8.5](13-nir-spec.md)); `imports` is empty in every image.
 - **Done when:** an image of an importer loads and runs in an engine that
   has never seen the exporter.
+
+- **As built.** `passes::bundleImports` (`passes/Bundle.*`) copies the closure of the imports of a module: each imported
+  function, the internal functions it reaches and, through the exporter's own imports, theirs, named
+  `<module>::<function>` (`#2`, ... if taken) with their function attributes; imported callees become internal callees of
+  the copy, constants, signatures, callees, pointers and data are interned into the destination, bindings merge by name
+  (`BundleError` on two schemas), `imports` ends empty. `saveModule` builds the exporter graph from the registry
+  (`ModuleHandle::imports()` and `module()`), so the exporters of an importer stay reachable while it lives. **Fix on the
+  way:** the NIR tracer made only the first function of a module `exported`, so an image kept one function; every function
+  the caller registered is exported now. **Tests:** `PersistTest.cpp` (closure, one copy of a function imported twice,
+  imports of an exporter, a binding conflict, verifier and loader accept the result) and the importer case of
+  `ModuleImageTest.cpp` (loaded in an engine that never saw the exporter). **Not done:** an exporter whose pointers include
+  extension payload addresses is refused; the debug sections of the exporters are dropped.
 
 #### M5.5 Save, inspect and load NIR images · S · deps: M5.2–M5.4
 - **Builds:** `saveModule`, `inspectModule`, `loadModule` for the NIR-image
@@ -1774,6 +1835,23 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   results, identical bytes on re-save; without an engine namer,
   `saveModule(compiled, namer)` gives a `Portable` NIR-only image that
   loads in a fresh process; the save/load fuzzer mode is clean.
+
+- **As built (M5.5).** `saveModule(compiled)`/`saveModule(compiled, namer)` (`ModuleImage.hpp`, `persist/ModuleImage.cpp`):
+  copy the kept SSA module, bundle, name the raw entries with the save-time namer, set this process's token and
+  canonicalize (the canonical form keeps the token only if a raw address or raw value survives), `writeImage`.
+  `inspectModule` reads an image without verifying it or resolving anything (it uses the loader with `verify=false`,
+  `mapExtensions=false`, so it does materialize the tables; the byte-level view is `inspectImage`, which
+  `nautilus-nir-opt --inspect` prints with a summary of pointer modes, process-locality and table sizes, read from the
+  section bytes). `loadModule(engine, image, bindings[, resolver])` runs the loader of 13 §8.1 with a callback that
+  resolves every portable pointer (`NIR-L015`), checks each binding's name, size and alignment, and compiles through
+  `JITCompiler::compileLoaded` (the tiered compiler's `compileModuleFrom`: the same tier 0 and promotion as a traced
+  module, no tracing). `getFunction<Signature>` on a loaded module checks width and extension kind per position
+  (`ModuleState::signatureCheck`); types without a NIR word (enums) are skipped. Re-saving a loaded module gives the same
+  bytes. **Fuzzer:** `NAUTILUS_FUZZ_SAVE_LOAD=1` (ctest `fuzz-replay-smoke-save-load`) saves and loads every arity kernel
+  of every NIR config on a fresh engine and compares with the oracle; the mixed, narrow, enum and pointer shapes are not
+  covered. **Not done:** loading does not register the module under its name (13 §8.5 says it can; no work package
+  needs it); native payloads are M5.6; loader-fuzzer seeds for the new facts were not added because the image format
+  gained no section (the existing seeds cover the loader).
 
 #### M5.6 Artifacts and native payloads · L · deps: M5.5, M4.5
 - **Builds:** the artifact container (`NART`, [07 §2.2](07-serialization.md)),

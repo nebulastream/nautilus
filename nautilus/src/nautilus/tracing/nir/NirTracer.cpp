@@ -717,7 +717,12 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	maxPasses_ = static_cast<uint64_t>(options.getOptionOrDefault("tracing.diagnostics.maxPasses", 256));
 	maxReplayed_ = static_cast<uint64_t>(options.getOptionOrDefault("tracing.diagnostics.replayedOperations", 100000));
 
-	bool isFirstFunction = true;
+	// Every function the caller registered is an export of the module (13 §4.5), not only the first: a saved image
+	// keeps exactly its exports and what they reach. The functions traced on demand are internal.
+	std::unordered_set<std::string> rootNames;
+	for (const auto& f : functions) {
+		rootNames.insert(f.getName());
+	}
 	while (!session.functionsToTrace.empty()) {
 		auto currentFunction = session.functionsToTrace.front();
 		session.functionsToTrace.pop_front();
@@ -727,8 +732,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		}
 		session.traced.insert(currentFunction.getName());
 		const auto index = session.indexOf(currentFunction.getName());
-		const bool exported = isFirstFunction;
-		isFirstFunction = false;
+		const bool exported = rootNames.contains(currentFunction.getName());
 		session.currentFunctionName = currentFunction.getName();
 		session.currentFunctionLocation = currentFunction.getLocation();
 		auto wrapperFunc = currentFunction.getFunction();

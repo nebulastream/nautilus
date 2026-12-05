@@ -23,6 +23,9 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
   (`nautilus/src/nautilus/extensions/PassInfo.hpp`): at `afterConversion` or `beforeLowering`, *required* (part of the program's meaning, runs in
   every compile) or *optional* (runs where the optional core passes run, not on the tier-0 compile of a promoted module).
   Registration after the first engine throws. See `nautilus/test/pass-tests/PluginPassTest.cpp`.
+- An extension operation or type that keeps a process address in its payload sets `portable = false` in its
+  `ExtOpInfo`/`TypeInfo`: `scanEligibility` then reports `extension.nonPortable` and the module is not saved as a portable
+  image. Constants and payloads must otherwise hold no addresses (use a runtime binding or a named pointer).
 - D10/D11 apply to plugins: an integer division in a handler or fallback throws `ArithmeticException` (register it
   without `AttrNoUnwind`, so it gets a capture thunk), and shift amounts are masked to the width. Ask the operation for
   the sign with `ext::isUnsignedOp`; the `plugins-no-signed-types` ctest rejects `Type::ui*`.
