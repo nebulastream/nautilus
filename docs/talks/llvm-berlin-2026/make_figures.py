@@ -307,6 +307,135 @@ def fig_tiering(v, out):
 	        "tiered_overtakes_asmjit_s": t_cross, "tiered_overtakes_asmjit_elements": (t_cross - t_asm) * ra}
 
 
+# ---------------------------------------------------------------- F6 tracing cost vs. kernel size
+TRACE_SERIES = [
+    # (benchmark prefix, kernel stem, label, color, width)
+    ("completing_trace_", "chainedIf", "Tracing: chained ifs", "#13806F", 3.0),
+    ("completing_trace_", "nestedIf", "Tracing: nested ifs", "#13806F", 3.0),
+    ("completing_trace_", "chainedIf{}Region", "Tracing: chained ifs in region()", "#f47230", 3.0),
+    ("comp_asmjit_", "chainedIf", "AsmJit backend: chained ifs", "#9E9E9E", 2.0),
+    ("ir_", "chainedIf", "IR building: chained ifs", "#9E9E9E", 2.0),
+]
+
+
+def fig_tracing_scaling(v, out):
+	fig, ax = plt.subplots(figsize=(9.0, 4.1))
+	ends, rows = [], []
+	for pre, stem, label, color, lw in TRACE_SERIES:
+		name = (lambda n: pre + (stem.format(n) if "{}" in stem else f"{stem}{n}"))
+		y10, y100 = v[name(10)], v[name(100)]
+		dash = (0, (4, 2)) if stem == "nestedIf" else "solid"
+		ax.plot([10, 100], [y10, y100], color=color, lw=lw, ls=dash, marker="o", ms=7, zorder=3)
+		ends.append(y100)
+		rows.append((y100, f"{label}  ×{y100 / y10:.0f}", color))
+	ys = spread({i: y for i, y in enumerate(ends)}, 0.2)
+	for i, (y100, text, color) in enumerate(rows):
+		ax.text(125, ys[i], text, va="center", fontsize=12, color=TEXT if color != "#9E9E9E" else MUTED)
+	ax.set_xscale("log")
+	ax.set_yscale("log")
+	ax.set_xlim(7, 1000)
+	ax.set_xticks([10, 100])
+	ax.set_xticklabels(["10 branches", "100 branches"], fontsize=12.5, color=TEXT)
+	ax.minorticks_off()
+	ax.set_ylim(2e-6, 3e-3)
+	time_axis(ax, "y")
+	ax.set_ylim(2e-6, 3e-3)
+	ax.spines["bottom"].set_bounds(7, 140)
+	ax.set_ylabel("Time per compile (log scale)", fontsize=12, color=MUTED)
+	fig.text(0.01, 0.015, "×N = growth from 10 to 100 branches. region() traces each region once and reuses it.",
+	         fontsize=10.5, color=MUTED)
+	fig.tight_layout(rect=(0, 0.05, 1, 1))
+	fig.savefig(out / "fig_tracing_scaling.png", dpi=220)
+	plt.close(fig)
+	return {r[1]: r[0] for r in rows}
+
+
+# ---------------------------------------------------------------- F7 where compile time goes
+BREAKDOWN_ROWS = [("asmjit", "fibonacci", "AsmJit · fibonacci"), ("asmjit", "chainedIf100", "AsmJit · 100 chained ifs"),
+                  ("asmjit", "chainedIf100Region", "AsmJit · same, in region()"),
+                  ("bc", "fibonacci", "bc · fibonacci"), ("bc", "chainedIf100", "bc · 100 chained ifs"),
+                  ("mlir", "fibonacci", "MLIR · fibonacci"), ("mlir", "chainedIf100", "MLIR · 100 chained ifs")]
+PHASES = [("Tracing", "#13806F"), ("IR building", "#8FDCCB"), ("Backend", "#C9C9C9")]
+
+
+def fig_compile_breakdown(v, out):
+	fig, ax = plt.subplots(figsize=(9.0, 4.1))
+	shares = {}
+	for i, (b, k, label) in enumerate(BREAKDOWN_ROWS):
+		parts = [v[f"completing_trace_{k}"], v[f"ir_{k}"], v[f"comp_{b}_{k}"]]
+		total = sum(parts)
+		left = 0.0
+		for (phase, color), p in zip(PHASES, parts):
+			w = p / total * 100
+			ax.barh(i, w, left=left, color=color, height=0.62, edgecolor="#FAFAFA", linewidth=2)
+			if w >= 9:
+				ax.text(left + w / 2, i, f"{w:.0f}%", ha="center", va="center", fontsize=11.5,
+				        color="#FFFFFF" if phase == "Tracing" else TEXT)
+			left += w
+		ax.text(102, i, fmt_time(total), va="center", fontsize=12, color=TEXT)
+		shares[label] = parts[0] / total + parts[1] / total
+	ax.set_yticks(range(len(BREAKDOWN_ROWS)))
+	ax.set_yticklabels([l for _, _, l in BREAKDOWN_ROWS], fontsize=12.5, color=TEXT)
+	ax.invert_yaxis()
+	ax.set_xlim(0, 100)
+	ax.set_xticks([0, 25, 50, 75, 100])
+	ax.set_xticklabels(["0%", "25%", "50%", "75%", "100%"])
+	ax.tick_params(axis="y", length=0)
+	ax.spines["left"].set_visible(False)
+	ax.set_xlabel("Share of compile time  ·  total on the right", fontsize=12, color=MUTED)
+	handles = [plt.Rectangle((0, 0), 1, 1, color=c) for _, c in PHASES]
+	ax.legend(handles, [p for p, _ in PHASES], loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3, frameon=False,
+	          fontsize=12)
+	fig.tight_layout(rect=(0, 0, 0.93, 1))
+	fig.savefig(out / "fig_compile_breakdown.png", dpi=220)
+	plt.close(fig)
+	return shares
+
+
+# ---------------------------------------------------------------- F8 AsmJit vs. MLIR over time
+def history(path, name):
+	s = Path(path).read_text()
+	d = json.loads(s[s.index("{"):].rstrip().rstrip(";"))
+	pts = []
+	for run in d["entries"]["Tracing Benchmark"]:
+		for b in run["benches"]:
+			if b["name"] == name:
+				pts.append((run["commit"]["timestamp"], b["value"] * UNIT[b["unit"]]))
+	return pts
+
+
+def fig_asmjit_history(path, out):
+	from datetime import datetime
+	fig, ax = plt.subplots(figsize=(9.0, 4.1))
+	last = {}
+	for b in ["mlir", "asmjit"]:
+		pts = history(path, f"exec_{b}_fibonacci")
+		xs = [datetime.fromisoformat(t) for t, _ in pts]
+		ys = [y * 1e6 for _, y in pts]
+		med = [statistics.median(ys[max(0, i - 8):i + 1]) for i in range(len(ys))]
+		ax.scatter(xs, ys, s=14, color=COLOR[b], alpha=0.25, linewidths=0, zorder=2)
+		ax.plot(xs, med, color=COLOR[b], lw=2.6, zorder=3)
+		last[b] = statistics.median(ys[-10:])
+		ax.text(xs[-1], med[-1], f"  {LABEL[b]}  {last[b]:.1f} µs", va="center", fontsize=12.5, color=TEXT)
+	push = datetime.fromisoformat("2026-10-11T19:00:00+02:00")
+	ax.axvline(push, color=MUTED, lw=1, ls=":")
+	ax.text(push, 26.5, "  Oct 11: AsmJit lazy narrowing, loop rotation,\n  callee-saved registers across calls", va="top",
+	        fontsize=11, color=MUTED)
+	ax.set_ylim(0, 28)
+	ax.set_ylabel("fibonacci(15000) runtime, µs", fontsize=12, color=MUTED)
+	ax.grid(axis="y", color=GRID, lw=1)
+	ax.set_axisbelow(True)
+	import matplotlib.dates as mdates
+	ax.xaxis.set_major_locator(mdates.MonthLocator())
+	ax.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
+	fig.text(0.01, 0.015, "Each dot is one CI run on main; lines are the median of the last 9 runs.", fontsize=10.5,
+	         color=MUTED)
+	fig.tight_layout(rect=(0, 0.05, 0.8, 1))
+	fig.savefig(out / "fig_asmjit_history.png", dpi=220)
+	plt.close(fig)
+	return {"fib_last10_median_us": last, "mlir_over_asmjit": last["mlir"] / last["asmjit"]}
+
+
 def main():
 	run, v = load(sys.argv[1])
 	out = Path(sys.argv[2])
@@ -316,9 +445,13 @@ def main():
 	fig_pareto(v, out)
 	cross = fig_breakeven(v, out)
 	tier = fig_tiering(v, out)
+	tracing = fig_tracing_scaling(v, out)
+	breakdown = fig_compile_breakdown(v, out)
+	asmjit_history = fig_asmjit_history(sys.argv[1], out)
 	summary = {
 	    "commit": run["commit"]["id"], "timestamp": run["commit"]["timestamp"],
 	    "crossovers_elements": cross, "tiering": tier,
+	    "tracing_at_100_branches_s": tracing, "frontend_share": breakdown, "asmjit_history": asmjit_history,
 	    "median_compile": {b: statistics.median(v[f"comp_{comp_key(b)}_{k}"] for k in KERNELS) for b, _, _ in BACKENDS},
 	    "sum_ns_per_elem": {b: v[f"exec_{b}_sum"] / N_SUM * 1e9 for b, _, _ in BACKENDS},
 	}

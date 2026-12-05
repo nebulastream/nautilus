@@ -15,6 +15,29 @@
     "tiered_overtakes_asmjit_s": 0.01868422011473968,
     "tiered_overtakes_asmjit_elements": 25128204.973219115
   },
+  "tracing_at_100_branches_s": {
+    "Tracing: chained ifs  \u00d745": 0.00101928,
+    "Tracing: nested ifs  \u00d742": 0.000745043,
+    "Tracing: chained ifs in region()  \u00d711": 0.0002028,
+    "AsmJit backend: chained ifs  \u00d79": 0.00043338,
+    "IR building: chained ifs  \u00d79": 7.52433e-05
+  },
+  "frontend_share": {
+    "AsmJit \u00b7 fibonacci": 0.19936470943080392,
+    "AsmJit \u00b7 100 chained ifs": 0.7163563950676722,
+    "AsmJit \u00b7 same, in region()": 0.5031313657890699,
+    "bc \u00b7 fibonacci": 0.33647056834639133,
+    "bc \u00b7 100 chained ifs": 0.8124748496322562,
+    "MLIR \u00b7 fibonacci": 0.0006421383486447499,
+    "MLIR \u00b7 100 chained ifs": 0.024542794348276022
+  },
+  "asmjit_history": {
+    "fib_last10_median_us": {
+      "mlir": 12.56735,
+      "asmjit": 3.96469
+    },
+    "mlir_over_asmjit": 3.1698190779102524
+  },
   "median_compile": {
     "mlir": 0.00581975,
     "asmjit": 1.68007e-05,
