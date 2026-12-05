@@ -20,6 +20,7 @@ needs no sysroot: the stencil TU is freestanding). Requires clang >= 19
 """
 
 import argparse
+import difflib
 import hashlib
 import json
 import shutil
@@ -414,6 +415,7 @@ def detect_continue_jmp_a64_got(stencil):
 
 
 def emit_inc(stencils, data_image, target_key, triple, clang_version, out_path):
+    # `out_path` is where the table is written; `--check` points it into a scratch directory
     stencils = sorted(stencils, key=lambda s: s.name)
     src_sha = hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:16]
 
@@ -470,7 +472,7 @@ def emit_inc(stencils, data_image, target_key, triple, clang_version, out_path):
     print(f"wrote {out_path} ({len(stencils)} stencils, {sum(len(s.code) for s in stencils)} code bytes)")
 
 
-def build_target(clang, readobj, target_key, triple, clang_version):
+def build_target(clang, readobj, target_key, triple, clang_version, out_dir):
     with tempfile.TemporaryDirectory() as tmp:
         obj_path = Path(tmp) / "stencils.o"
         run([clang, f"--target={triple}", *CFLAGS,
@@ -490,7 +492,7 @@ def build_target(clang, readobj, target_key, triple, clang_version):
         else:
             detect_continue_jmp_a64(stencil)
 
-    emit_inc(stencils, data_image, target_key, triple, clang_version, OUT_DIR / f"stencils_{target_key}.inc")
+    emit_inc(stencils, data_image, target_key, triple, clang_version, out_dir / f"stencils_{target_key}.inc")
 
 
 def main():
@@ -498,6 +500,9 @@ def main():
     parser.add_argument("--clang", default=None, help="clang++ >= 19 (default: newest found on PATH)")
     parser.add_argument("--readobj", default=None, help="llvm-readobj (default: matches --clang)")
     parser.add_argument("--only", choices=sorted(TARGETS), help="regenerate a single target")
+    parser.add_argument("--check", action="store_true",
+                        help="regenerate into a scratch directory and fail if a checked-in table differs "
+                             "(the `// compiler:` line is ignored: the code bytes are what must match)")
     args = parser.parse_args()
 
     clang = args.clang
@@ -517,8 +522,28 @@ def main():
     clang_version = run([clang, "--version"]).splitlines()[0].strip()
 
     targets = {args.only: TARGETS[args.only]} if args.only else TARGETS
-    for target_key, triple in targets.items():
-        build_target(clang, readobj, target_key, triple, clang_version)
+    if not args.check:
+        for target_key, triple in targets.items():
+            build_target(clang, readobj, target_key, triple, clang_version, OUT_DIR)
+        return
+
+    stale = []
+    with tempfile.TemporaryDirectory() as scratch:
+        for target_key, triple in targets.items():
+            build_target(clang, readobj, target_key, triple, clang_version, Path(scratch))
+            name = f"stencils_{target_key}.inc"
+            checked_in = (OUT_DIR / name).read_text().splitlines() if (OUT_DIR / name).exists() else []
+            fresh = (Path(scratch) / name).read_text().splitlines()
+            drop = lambda lines: [line for line in lines if not line.startswith("// compiler:")]
+            if drop(checked_in) != drop(fresh):
+                stale.append(name)
+                diff = difflib.unified_diff(drop(checked_in), drop(fresh), f"checked-in/{name}", f"fresh/{name}",
+                                            lineterm="", n=1)
+                print("\n".join(list(diff)[:40]))
+    if stale:
+        fail("stale stencil tables: " + ", ".join(stale) + "; run `python3 tools/stencils/build_stencils.py` "
+             "and commit the result in its own commit")
+    print(f"stencil tables are current ({len(targets)} targets)")
 
 
 if __name__ == "__main__":

@@ -142,6 +142,14 @@ Status of the targets at the first recording: end to end, every case is far insi
 `asmjit`'s backend on `loopBody` (0.52 against 0.43) and the tracer on `calls`, which is 13% to 19% more expensive than
 0.3's (target: not slower). They are reported by every run and ratcheted at today's value.
 
+Status at the M4 exit (M4.10, [16 §10](16-implementation-plan.md)): all 48 cases pass their thresholds and every target is
+met but one. End to end the cases cost 0.04 to 0.55 of 0.3's instructions; tracing on linear code (N from 1000) is at 0.53 to 0.57 of
+0.3's (targets 0.58 and 0.67), `asmjit`'s backend on `loopBody` at 0.41 (target 0.43), and tracing on `calls` at 0.72 to
+0.80 (target: not slower), so the three unmet targets of the first recording are met. The remaining one is the backend
+of `chainedIfExplicit/300` on `asmjit` at 1.11 of 0.3's cost (target 1.0), reported as a `WARN` by every run: its NIR keeps
+a phi per diamond (`conversion.removedPhis` is 0, against 299 for `chainedIf`), `asmjit.lowering.fusedBranches` is 0 and the
+code is 22,319 bytes against 4,726 for the implicit twin. The per-case table is in the plan, M4.10.
+
 ## 3. Statistics
 
 `CompilationStatistics` keys, extended per component:

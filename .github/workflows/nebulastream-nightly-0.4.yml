@@ -2,7 +2,8 @@ name: NebulaStream nightly (nautilus-0.4)
 
 # A schedule runs on the default branch only. This workflow, which lives there once the 0.4 stack is merged, starts
 # nebulastream.yml for the nautilus-0.4 branch every night (docs/plans/nautilus-0.4/16-implementation-plan.md, M1.11).
-# The result is a record and not a gate until the M4 exit (plan §3 rule 9).
+# The nightly run is a record. The gate of the M4 exit (plan §3 rule 9, M4.10) is the pull-request trigger of
+# nebulastream.yml, which an owner switches on with the repository variable NEBULASTREAM_04_GATING=true.
 on:
   schedule:
     - cron: '47 3 * * *'
