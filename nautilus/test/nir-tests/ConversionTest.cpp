@@ -1067,8 +1067,8 @@ func export pressa @f : (i64, ptr) -> i64 {
 	ConversionStatistics stats;
 	auto ssa = convert(pre, {}, &stats);
 	// what the trace recorded, which is what 0.3 emitted: three calls may unwind, two through a capture thunk
-	CHECK(stats.recordedMayUnwindCallSites == 3);
-	CHECK(stats.recordedCaptureThunks == 2);
+	CHECK(stats.mayUnwindCallSites + stats.droppedUnwinds == 3);
+	CHECK(stats.captureThunks + stats.droppedCaptureThunks == 2);
 	// after the conversion the call of `quiet` cannot throw; the destructor in the landing pad is no call site
 	CHECK(stats.callSites == 4);
 	CHECK(stats.mayUnwindCallSites == 2);

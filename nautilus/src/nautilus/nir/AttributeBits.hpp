@@ -14,25 +14,31 @@ namespace nautilus::nir {
 /// is declared to terminate (§4.6.2, 06 §3.3). `AttrDeclared` marks bits that a user stated.
 inline uint32_t attributeBits(const FunctionAttributes& a) {
 	uint32_t bits = 0;
-	const bool readsNothing = a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Mod;
-	const bool writesNothing = a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Ref;
-	if (writesNothing) {
+	if (a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Ref) {
 		bits |= AttrNoArgWrite | AttrNoOtherWrite;
 	}
-	if (readsNothing) {
+	if (a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Mod) {
 		bits |= AttrNoArgRead | AttrNoOtherRead;
 	}
-	if (a.argMemOnly) {
-		bits |= AttrNoOtherRead | AttrNoOtherWrite;
-	}
-	if (a.willReturn || (a.declared && writesNothing)) {
+	if (a.willReturn) {
 		bits |= AttrWillReturn;
 	}
 	if (a.noUnwind) {
 		bits |= AttrNoUnwind;
 	}
-	if (a.declared) {
-		bits |= AttrDeclared;
+	// the common call states none of this: one test on the hot path of every traced call
+	if (__builtin_expect(a.argMemOnly || a.declared, 0)) {
+		if (a.argMemOnly) {
+			bits |= AttrNoOtherRead | AttrNoOtherWrite;
+		}
+		if (a.declared) {
+			// a declared pure or readonly callee returns (§4.6.2)
+			if ((bits & (AttrNoArgWrite | AttrNoOtherWrite)) == (AttrNoArgWrite | AttrNoOtherWrite) &&
+			    a.modRefInfo != ModRefInfo::Mod) {
+				bits |= AttrWillReturn;
+			}
+			bits |= AttrDeclared;
+		}
 	}
 	return bits;
 }

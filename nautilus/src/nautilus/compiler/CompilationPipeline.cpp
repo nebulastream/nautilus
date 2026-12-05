@@ -307,8 +307,9 @@ nir::Module convertToSSA(const nir::Module& pre, const engine::ModuleOptions& mo
 			                              ? 0.0
 			                              : double(conversionStats.mayUnwindCallSites) / conversionStats.callSites);
 			s.set("exceptions.recorded.mayUnwindCallSites",
-			      static_cast<int64_t>(conversionStats.recordedMayUnwindCallSites));
-			s.set("exceptions.recorded.captureThunks", static_cast<int64_t>(conversionStats.recordedCaptureThunks));
+			      static_cast<int64_t>(conversionStats.mayUnwindCallSites + conversionStats.droppedUnwinds));
+			s.set("exceptions.recorded.captureThunks",
+			      static_cast<int64_t>(conversionStats.captureThunks + conversionStats.droppedCaptureThunks));
 			s.set("exceptions.checkedDivisions", static_cast<int64_t>(conversionStats.checkedDivisions));
 			s.set("conversion.uncheckedDivisions", static_cast<int64_t>(conversionStats.uncheckedDivisions));
 			s.set("conversion.provenDivisions", static_cast<int64_t>(conversionStats.provenDivisions));

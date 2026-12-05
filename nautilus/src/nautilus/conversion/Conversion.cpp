@@ -542,17 +542,18 @@ private:
 	}
 	/// The statistics of the exception handling of one emitted instruction.
 	void countExceptionHandling(const Temp& t) {
-		const auto op = static_cast<Op>(t.inst.op);
-		if (op == Op::Call || op == Op::CallIndirect) {
-			const auto& call = calls_[t.aux];
-			auto& s = stats();
-			++s.callSites;
-			if (call.unwind != NO_UNWIND) {
-				++s.mayUnwindCallSites;
-				s.cleanupCallSites += call.usesPad;
-				s.captureThunks += needsCaptureThunk(op, t.inst.a);
-				s.mlirThunks += op == Op::Call && t.inst.a < callees().size() &&
-				                callees()[t.inst.a].kind == static_cast<uint8_t>(CalleeKind::Imported);
+		const auto& call = calls_[t.aux];
+		auto& s = stats();
+		++s.callSites;
+		if (call.unwind != NO_UNWIND) {
+			++s.mayUnwindCallSites;
+			s.cleanupCallSites += call.usesPad;
+			if (t.inst.op == static_cast<uint16_t>(Op::CallIndirect)) {
+				++s.captureThunks;
+			} else {
+				const auto kind = static_cast<CalleeKind>(callees()[t.inst.a].kind);
+				s.captureThunks += kind == CalleeKind::External || kind == CalleeKind::Intrinsic;
+				s.mlirThunks += kind == CalleeKind::Imported;
 			}
 		}
 	}
@@ -1533,10 +1534,6 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 		const uint32_t unwind = list[1 + argc];
 		// a callee that cannot throw needs no unwind entry and no cleanup (M3.5: only where the final noUnwind is
 		// clear)
-		if (unwind != NO_UNWIND) {
-			++stats().recordedMayUnwindCallSites;
-			stats().recordedCaptureThunks += needsCaptureThunk(op, inst.a);
-		}
 		const bool cannotThrow =
 		    optimize_ && op == Op::Call && inst.a < callees().size() && (callees()[inst.a].attrs & AttrNoUnwind) != 0;
 		CallInfo call;
@@ -1545,6 +1542,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 		} else if (cannotThrow) {
 			call.unwind = NO_UNWIND;
 			++stats().droppedUnwinds;
+			stats().droppedCaptureThunks += needsCaptureThunk(op, inst.a);
 		} else {
 			auto pad = convertUnwind(b, unwind);
 			call.unwind = pad;
