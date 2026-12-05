@@ -16,11 +16,14 @@ add_library(nautilus-nir STATIC
         ImageLoader.cpp
         Inspect.cpp
         Hash.cpp
+        Eligibility.cpp
         ../common/OptionRegistry.cpp
+        ../common/ProcessImage.cpp
         ../extensions/ExtensionRegistry.cpp
         ../extensions/CoreIntrinsics.cpp
         ../conversion/AttributeInference.cpp
         ../conversion/Conversion.cpp
+        ../passes/Bundle.cpp
         ../passes/Cfg.cpp
         ../passes/Inline.cpp
         ../passes/Licm.cpp

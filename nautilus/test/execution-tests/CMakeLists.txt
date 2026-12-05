@@ -28,6 +28,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         OptionalPassesTest.cpp
         MemoryIntrinsicExecutionTest.cpp
         ModuleExplainTest.cpp
+        ModuleImageTest.cpp
         ModuleLifecycleTest.cpp
         ModuleLinkingTest.cpp
         ModuleRegistryTest.cpp

@@ -26,6 +26,7 @@
 
 #include "nautilus/CompilableFunction.hpp"
 #include "nautilus/compiler/NirToIR.hpp"
+#include "nautilus/compiler/backends/nir/NirBackend.hpp"
 #include "nautilus/compiler/ir/passes/AlgebraicSimplificationPass.hpp"
 #include "nautilus/compiler/ir/passes/BlockArgumentPruningPass.hpp"
 #include "nautilus/compiler/ir/passes/BlockMergingPass.hpp"
@@ -45,9 +46,11 @@
 #include "nautilus/compiler/ir/util/GraphVizUtil.hpp"
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/Eligibility.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include "nautilus/passes/Passes.hpp"
+#include "nautilus/persist/Persistence.hpp"
 #include "nautilus/tracing/CopyAttribution.hpp"
 #include "nautilus/tracing/TraceContext.hpp"
 #include "nautilus/tracing/nir/NirTrace.hpp"
@@ -593,6 +596,8 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::traceToNir(std::list<Compilabl
 	if (moduleOptions.hasIrOptions()) {
 		warnRemovedPassOptions(moduleOptions);
 	}
+	// 07 §5: the module keeps what a save and `explain()` need; the eligibility scan runs when one of them asks
+	auto persistence = std::make_shared<persist::Persistence>();
 	auto ssa = convertToSSA(traced.module, moduleOptions, statistics, verify,
 	                        moduleOptions.getOptionOrDefault<std::string>("tracing.nirAttributesFile", ""));
 	dumpHandler.dump("after_nir_conversion", "nir", [&]() { return nir::print(ssa); });
@@ -614,6 +619,18 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::traceToNir(std::list<Compilabl
 	if (linkSession != nullptr) {
 		link::noteCompiledModule(*linkSession, finalModule);
 	}
+	persistence->module = finalModule;
+	// registered once the module is set: expanding deferred groups (a statistics read during the compile) runs the scan
+	if (statistics != nullptr) {
+		statistics->defer([persistence](CompilationStatistics& stats) {
+			const auto& eligibility = persistence->eligibility();
+			stats.set("artifact.eligible", static_cast<int64_t>(eligibility.eligible() ? 1 : 0));
+			if (!eligibility.eligible()) {
+				stats.set("artifact.ineligibleReason", eligibility.reason());
+			}
+		});
+	}
+	carrier->setPersistence(std::move(persistence));
 	carrier->setNirModule(std::move(finalModule));
 	carrier->setImportLink(std::move(importLink));
 	if (statistics != nullptr) {
@@ -626,7 +643,8 @@ void CompilationPipeline::lowerToIR(ir::IRGraph& graph, const engine::ModuleOpti
                                     CompilationStatistics* statistics, DumpHandler& dumpHandler) const {
 	const auto bridgeStart = std::chrono::steady_clock::now();
 	const auto module = std::static_pointer_cast<const nir::Module>(graph.getNirModule());
-	buildIRFromNir(*module, graph, moduleOptions);
+	const auto host = nirbackend::hostEnvironmentFor(graph.getImportLink(), moduleOptions);
+	buildIRFromNir(*module, graph, moduleOptions, &host);
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("bridge.ms", bridgeStart);
 		const auto snapshot = ir::computeStatistics(graph);
@@ -808,6 +826,26 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::compileToIR(std::list<Compilab
 	return ir;
 }
 
+std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<const void> module,
+                                                               std::shared_ptr<const void> persistence,
+                                                               CompilationStatistics* statistics) const {
+	const CompilationUnitID compilationId = createCompilationUnitID();
+	if (statistics != nullptr) {
+		statistics->set("compilation.unitId", compilationId);
+		const auto info = std::static_pointer_cast<const persist::Persistence>(persistence);
+		statistics->set("artifact.loaded", static_cast<int64_t>(1));
+		const auto& eligibility = info->eligibility();
+		statistics->set("artifact.eligible", static_cast<int64_t>(eligibility.eligible() ? 1 : 0));
+		if (!eligibility.eligible()) {
+			statistics->set("artifact.ineligibleReason", eligibility.reason());
+		}
+	}
+	auto carrier = std::make_shared<ir::IRGraph>(irArenaPool_->acquire(), compilationId);
+	carrier->setNirModule(std::move(module));
+	carrier->setPersistence(std::move(persistence));
+	return carrier;
+}
+
 CompilationUnitID CompilationPipeline::unitIdOf(const ir::IRGraph& ir) {
 	return ir.getId();
 }
@@ -872,6 +910,11 @@ std::unique_ptr<Executable> CompilationPipeline::compileIR(const std::shared_ptr
                                                            const engine::ModuleOptions&, CompilationStatistics*,
                                                            const CompilationUnitID&,
                                                            const nirbackend::CancellationToken*, bool) const {
+	throw RuntimeException("Jit not initialised");
+}
+
+std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<const void>, std::shared_ptr<const void>,
+                                                               CompilationStatistics*) const {
 	throw RuntimeException("Jit not initialised");
 }
 

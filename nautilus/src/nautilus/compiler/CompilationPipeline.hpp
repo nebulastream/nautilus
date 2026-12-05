@@ -96,6 +96,17 @@ public:
 	          const CompilationUnitID& unitId = {}, const nirbackend::CancellationToken* cancellation = nullptr,
 	          bool latencyCritical = false) const;
 
+	/**
+	 * @brief The graph of a module that was loaded from an image: it carries the SSA module and no IR, like the graph
+	 * of a traced one, so the backends compile it as they do that (`prepareFor`).
+	 *
+	 * @p module is the `nir::Module` and @p persistence its `persist::Persistence`. The eligibility of the loaded
+	 * module is recorded in @p statistics as `artifact.eligible` (with `artifact.loaded`).
+	 */
+	[[nodiscard]] std::shared_ptr<ir::IRGraph> graphFromNir(std::shared_ptr<const void> module,
+	                                                        std::shared_ptr<const void> persistence,
+	                                                        CompilationStatistics* statistics) const;
+
 	/// The compilation unit ID of @p ir: the ID the front end gave the compile that produced the graph. Empty without
 	/// tracing, where no graph exists.
 	[[nodiscard]] static CompilationUnitID unitIdOf(const ir::IRGraph& ir);

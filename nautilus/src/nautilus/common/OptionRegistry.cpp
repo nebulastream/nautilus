@@ -21,6 +21,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"engine.foldStaticConstants", OptionType::Bool, "true", true, {}},
 	    {"engine.demangleFunctionNames", OptionType::Bool, "true", false, {}},
 	    {"engine.resolveFunctionNames", OptionType::Bool, "", false, {}},
+	    {"engine.pointers.buildId", OptionType::Bool, "false", false, {}},
 	    {"engine.logStatistics", OptionType::Bool, "false", false, {}},
 	    {"ir.exceptionStatistics", OptionType::Bool, "false", false, {}},
 	    {"engine.checkDeclarations", OptionType::Bool, "false", false, {}},

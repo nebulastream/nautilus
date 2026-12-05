@@ -22,9 +22,9 @@ std::unique_ptr<Executable> AsmJitCompilationBackend::compile(const std::shared_
 	// The graph of the NIR front end carries the module and no IR: it compiles natively (M4.4)
 	if (ir->getNirModule() != nullptr && ir->getFunctionOperations().empty()) {
 		auto module = std::static_pointer_cast<const nir::Module>(ir->getNirModule());
-		// the traced module is process-local: its pointers are addresses, so the host resolves nothing
+		// a pointer of the module is an address, a symbol or a build id; the options hold what resolves them
 		const nirbackend::CompileContext context {dumpHandler, options, statistics, cancellation,
-		                                          nirbackend::hostEnvironmentFor(ir->getImportLink())};
+		                                          nirbackend::hostEnvironmentFor(ir->getImportLink(), options)};
 		return AsmJitNirBackend().compile(std::move(module), context);
 	}
 	const auto backendStart = std::chrono::steady_clock::now();
