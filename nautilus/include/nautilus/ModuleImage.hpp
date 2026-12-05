@@ -120,8 +120,8 @@ struct ModuleInfo {
  *
  * The checks run in the order of 13 §8.1 and fail with an `ImageError` that carries the `NIR-L` code: framing, process
  * token (a process-local image loads only in the process that wrote it), portable pointers (each named entry must
- * resolve through the engine's resolver), extensions, then the verifier. Then every runtime binding of the image must be
- * in @p bindings with the size and alignment the image records (`ImageError`, no code). The addresses of @p bindings
+ * resolve through the engine's resolver), extensions, then the verifier. Then every runtime binding of the image must
+ * be in @p bindings with the size and alignment the image records (`ImageError`, no code). The addresses of @p bindings
  * are those of this load: another load of the same image can bind other objects, concurrently.
  *
  * Request a function with `getFunction<Signature>(name)`: the width of the result and of every parameter, and for a

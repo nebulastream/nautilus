@@ -18,7 +18,8 @@
 #include <fmt/format.h>
 #include <map>
 
-// `saveModule`, `inspectModule` and `loadModule` (plan M5.4, M5.5; docs/plans/nautilus-0.4/07-serialization.md §2, 13 §8).
+// `saveModule`, `inspectModule` and `loadModule` (plan M5.4, M5.5; docs/plans/nautilus-0.4/07-serialization.md §2, 13
+// §8).
 
 namespace nautilus {
 
@@ -37,8 +38,9 @@ public:
 		}
 		auto module = handle->module();
 		if (module == nullptr) {
-			throw ImageError("", "the module '" + handle->name() + "' that the module imports from keeps no NIR, so "
-			                                                        "it cannot be bundled");
+			throw ImageError("", "the module '" + handle->name() +
+			                         "' that the module imports from keeps no NIR, so "
+			                         "it cannot be bundled");
 		}
 		modules_.push_back(module);
 		auto& entry = storage_.emplace_back();
@@ -229,7 +231,8 @@ ModuleInfo inspectModule(std::span<const uint8_t> image) {
 	info.hasDebugData = (result.header->compatFeatures & nir::FEATURE_DEBUG_V1) != 0;
 	// the names are in bounds only if the tables are consistent; inspection reports what it can read
 	const auto nameOf = [&](uint32_t id) -> std::string {
-		if (id >= m.names.size() || static_cast<uint64_t>(m.names[id].offset) + m.names[id].length > m.nameBytes.size()) {
+		if (id >= m.names.size() ||
+		    static_cast<uint64_t>(m.names[id].offset) + m.names[id].length > m.nameBytes.size()) {
 			return "?";
 		}
 		return std::string(m.name(id));
@@ -288,7 +291,8 @@ std::string ModuleInfo::toString() const {
 	std::string out;
 	out += fmt::format("image: NIR {}.{}, {} bytes\n", major, minor, size);
 	out += fmt::format("module: {}\n", name.empty() ? "(anonymous)" : name);
-	out += fmt::format("portable: {}\n", portable() ? "yes" : "no (process-local, loads in the producing process only)");
+	out +=
+	    fmt::format("portable: {}\n", portable() ? "yes" : "no (process-local, loads in the producing process only)");
 	for (const auto& f : functions) {
 		out += fmt::format("function {}{}: {}\n", f.name, f.exported ? " (exported)" : "", f.signatureText);
 	}

@@ -64,8 +64,8 @@ public:
 	[[nodiscard]] std::vector<runtime_binding::SchemaEntry> schemaEntries() const;
 
 private:
-	std::shared_ptr<const runtime_binding::Entry> add(std::string identity, std::string type, size_t size,
-	                                                  size_t align, void* address);
+	std::shared_ptr<const runtime_binding::Entry> add(std::string identity, std::string type, size_t size, size_t align,
+	                                                  void* address);
 	std::map<std::string, std::shared_ptr<const runtime_binding::Entry>> entries_;
 };
 

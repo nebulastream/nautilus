@@ -5,8 +5,9 @@
 #include <string>
 #include <string_view>
 
-/// What the nautilus library needs to know about the address space of its process (docs/plans/nautilus-0.4/07-serialization.md
-/// §3, §5): where an address lies in a loaded ELF object, and whether a number can be an address at all.
+/// What the nautilus library needs to know about the address space of its process
+/// (docs/plans/nautilus-0.4/07-serialization.md §3, §5): where an address lies in a loaded ELF object, and whether a
+/// number can be an address at all.
 namespace nautilus::process {
 
 /// An address as the identity of a loaded ELF object and an offset in it: pointers of mode 2.

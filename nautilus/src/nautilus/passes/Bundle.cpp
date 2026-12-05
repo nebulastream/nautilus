@@ -52,8 +52,8 @@ public:
 		fn.record.visibility = static_cast<uint8_t>(nir::Visibility::Internal);
 		for (const auto& attribute : e.functionAttrs) {
 			if (attribute.function == f) {
-				attributes_.push_back({index, std::string(e.name(attribute.keyNameId)),
-				                       std::string(e.name(attribute.valueNameId))});
+				attributes_.push_back(
+				    {index, std::string(e.name(attribute.keyNameId)), std::string(e.name(attribute.valueNameId))});
 			}
 		}
 		functions_[index] = std::move(fn);

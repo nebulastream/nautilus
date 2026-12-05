@@ -71,8 +71,8 @@ public:
 	}
 
 	/// The address of the object. While a function is traced this records the binding (and throws
-	/// `std::invalid_argument` if the handle does not belong to the registry snapshot of the module); otherwise it is the
-	/// plain pointer.
+	/// `std::invalid_argument` if the handle does not belong to the registry snapshot of the module); otherwise it is
+	/// the plain pointer.
 	[[nodiscard]] val<T*> get() const {
 		if (!entry_) {
 			throw std::logic_error("Runtime binding handle is unbound");

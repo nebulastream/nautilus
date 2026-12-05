@@ -52,8 +52,8 @@ struct EligibilityOptions {
 ///
 /// Data objects are `Literal` by construction and never block persistence. The scan runs on the pre-SSA module before
 /// the conversion folds anything (a folded constant keeps the least trusted provenance of its inputs, so the SSA-level
-/// scan of a module built without a pre-SSA level, and the one `saveModule` repeats on the copy it writes, find the same
-/// things). It fails closed: whatever it cannot account for is an issue.
+/// scan of a module built without a pre-SSA level, and the one `saveModule` repeats on the copy it writes, find the
+/// same things). It fails closed: whatever it cannot account for is an issue.
 EligibilityReport scanEligibility(const Module& m, const EligibilityOptions& options = {});
 
 } // namespace nautilus::nir

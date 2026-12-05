@@ -65,8 +65,8 @@ SymbolResolver dlSymbolResolver();
 namespace engine::details {
 
 /// The symbol environment of an engine: the namer and the resolver it was given. Shared with the modules the engine
-/// creates and fixed at the first compile (`NautilusEngine::setSymbolNamer`), so a module's pointer entries are named by
-/// one namer for the whole life of the engine (07 §3).
+/// creates and fixed at the first compile (`NautilusEngine::setSymbolNamer`), so a module's pointer entries are named
+/// by one namer for the whole life of the engine (07 §3).
 class SymbolEnvironment {
 public:
 	/// Throws `std::logic_error` if the first compile has happened.

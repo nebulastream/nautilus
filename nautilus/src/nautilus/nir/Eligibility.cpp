@@ -94,7 +94,8 @@ EligibilityReport scanEligibility(const Module& m, const EligibilityOptions& opt
 		const auto& p = m.pointers[i];
 		if (p.mode == static_cast<uint8_t>(PointerMode::ProcessLocal)) {
 			report.add("pointer.processLocal", std::string(kindName(static_cast<PointerKind>(p.kind))) + " pointer #p" +
-			                                       std::to_string(i) + " is a raw address (mode 0): no SymbolNamer "
+			                                       std::to_string(i) +
+			                                       " is a raw address (mode 0): no SymbolNamer "
 			                                       "named it and it is in no ELF object with a build id");
 		}
 	}
@@ -108,8 +109,8 @@ EligibilityReport scanEligibility(const Module& m, const EligibilityOptions& opt
 		} else if (options.encodedAddresses && c.provenance == static_cast<uint8_t>(Provenance::Literal) &&
 		           c.type == static_cast<uint8_t>(TypeId::I64) && c.bits >= 0x10000 && c.bits < (1ull << 47) &&
 		           process::isMapped(c.bits)) {
-			report.add("constant.encodedAddress", "constant #c" + std::to_string(i) +
-			                                          " is an address of this process held as an integer");
+			report.add("constant.encodedAddress",
+			           "constant #c" + std::to_string(i) + " is an address of this process held as an integer");
 		}
 	}
 

@@ -89,15 +89,21 @@ SymbolNamer dlSymbolNamer() {
 		return std::string(info.dli_sname);
 	};
 #else
-	return [](const void*) -> std::optional<std::string> { return std::nullopt; };
+	return [](const void*) -> std::optional<std::string> {
+		return std::nullopt;
+	};
 #endif
 }
 
 SymbolResolver dlSymbolResolver() {
 #if defined(__unix__) || defined(__APPLE__)
-	return [](std::string_view name) -> void* { return dlsym(RTLD_DEFAULT, std::string(name).c_str()); };
+	return [](std::string_view name) -> void* {
+		return dlsym(RTLD_DEFAULT, std::string(name).c_str());
+	};
 #else
-	return [](std::string_view) -> void* { return nullptr; };
+	return [](std::string_view) -> void* {
+		return nullptr;
+	};
 #endif
 }
 
