@@ -576,15 +576,6 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::traceToNir(std::list<Compilabl
 	}
 	// 07 §5: the module keeps what a save and `explain()` need; the eligibility scan runs when one of them asks
 	auto persistence = std::make_shared<persist::Persistence>();
-	if (statistics != nullptr) {
-		statistics->defer([persistence](CompilationStatistics& stats) {
-			const auto& eligibility = persistence->eligibility();
-			stats.set("artifact.eligible", static_cast<int64_t>(eligibility.eligible() ? 1 : 0));
-			if (!eligibility.eligible()) {
-				stats.set("artifact.ineligibleReason", eligibility.reason());
-			}
-		});
-	}
 	auto ssa = convertToSSA(traced.module, moduleOptions, statistics, verify,
 	                        moduleOptions.getOptionOrDefault<std::string>("tracing.nirAttributesFile", ""));
 	dumpHandler.dump("after_nir_conversion", "nir", [&]() { return nir::print(ssa); });
@@ -607,6 +598,16 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::traceToNir(std::list<Compilabl
 		link::noteCompiledModule(*linkSession, finalModule);
 	}
 	persistence->module = finalModule;
+	// registered once the module is set: expanding deferred groups (a statistics read during the compile) runs the scan
+	if (statistics != nullptr) {
+		statistics->defer([persistence](CompilationStatistics& stats) {
+			const auto& eligibility = persistence->eligibility();
+			stats.set("artifact.eligible", static_cast<int64_t>(eligibility.eligible() ? 1 : 0));
+			if (!eligibility.eligible()) {
+				stats.set("artifact.ineligibleReason", eligibility.reason());
+			}
+		});
+	}
 	carrier->setPersistence(std::move(persistence));
 	carrier->setNirModule(std::move(finalModule));
 	carrier->setImportLink(std::move(importLink));
