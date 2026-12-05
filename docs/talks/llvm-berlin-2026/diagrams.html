@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- Explanatory diagrams for the LLVM Meetup Berlin talk.
+     Rendered to img/diag_*.png by render_diagrams.js (one PNG per <section>). -->
+<style>
+  :root {
+    --bg: #FAFAFA; --ink: #191919; --muted: #666666; --line: #BDBDBD; --card: #FFFFFF; --border: #E0E0E0;
+    --accent: #13806F; --accent-tint: #E3F3F0;
+    --mlir: #257de0; --asmjit: #f47230; --tbcjit: #00b894; --tbc: #f2a600; --bc: #ee7fac; --cpp: #008a17;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); font-family: Inter, sans-serif; color: var(--ink); }
+  section { width: 1350px; height: 600px; position: relative; background: var(--bg); overflow: hidden; }
+  .card { position: absolute; background: var(--card); border: 2px solid var(--border); border-radius: 14px;
+          padding: 16px 20px; box-shadow: 0 2px 6px rgba(0,0,0,0.05); }
+  .card h3 { margin: 0 0 6px; font-size: 27px; font-weight: 700; }
+  .card p { margin: 0; font-size: 22px; color: var(--muted); line-height: 1.3; }
+  .hi { background: var(--accent-tint); border-color: var(--accent); }
+  .step { position: absolute; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: #fff;
+          font-weight: 700; font-size: 22px; display: flex; align-items: center; justify-content: center; }
+  code, .mono { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; }
+  pre { margin: 0; font-family: "DejaVu Sans Mono", monospace; font-size: 19px; line-height: 1.38; }
+  .k { color: #1757ac; } .t { color: #13806F; } .c { color: #888; } .n { color: #b5501c; }
+  svg.arrows { position: absolute; left: 0; top: 0; width: 1350px; height: 600px; pointer-events: none; }
+  .label { position: absolute; font-size: 21px; color: var(--muted); }
+  .chip { display: inline-block; width: 16px; height: 16px; border-radius: 50%; margin-right: 10px; vertical-align: -1px; }
+  .be { position: absolute; left: 700px; width: 620px; height: 92px; background: var(--card); border: 2px solid var(--border);
+        border-radius: 14px; padding: 12px 18px; }
+  .be h3 { margin: 0; font-size: 25px; } .be p { margin: 4px 0 0; font-size: 20px; color: var(--muted); }
+  .tag { position: absolute; right: 16px; top: 14px; font-size: 19px; font-weight: 600; color: var(--ink);
+         background: #F1F1F1; border-radius: 8px; padding: 3px 10px; }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ 1. Pipeline -->
+<section id="diag_pipeline">
+  <svg class="arrows"><defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
+    <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a1)">
+      <line x1="262" y1="245" x2="300" y2="245"/>
+      <line x1="532" y1="245" x2="570" y2="245"/>
+      <line x1="802" y1="245" x2="840" y2="245"/>
+      <path d="M1075,245 C1110,245 1110,107 1140,107"/>
+      <path d="M1075,245 C1110,245 1110,176 1140,176"/>
+      <line x1="1075" y1="245" x2="1140" y2="245"/>
+      <path d="M1075,245 C1110,245 1110,314 1140,314"/>
+      <path d="M1075,245 C1110,245 1110,383 1140,383"/>
+    </g></svg>
+  <div class="step" style="left:30px;top:70px">1</div>
+  <div class="card" style="left:30px;top:120px;width:232px;height:250px"><h3>C++ with val&lt;T&gt;</h3><p>Ordinary loops and branches over <span class="mono">val&lt;int&gt;</span>, <span class="mono">val&lt;T*&gt;</span></p></div>
+  <div class="step" style="left:300px;top:70px">2</div>
+  <div class="card" style="left:300px;top:120px;width:232px;height:250px"><h3>Trace</h3><p>Run it once. Every operation on a <span class="mono">val</span> is recorded.</p></div>
+  <div class="step" style="left:570px;top:70px">3</div>
+  <div class="card" style="left:570px;top:120px;width:232px;height:250px"><h3>SSA IR</h3><p>Trace becomes a CFG in SSA form, then runs through the Nautilus passes</p></div>
+  <div class="step" style="left:840px;top:70px">4</div>
+  <div class="card hi" style="left:840px;top:120px;width:235px;height:250px"><h3>Backend</h3><p>Same IR, five code generators: pick one per query</p></div>
+  <div style="position:absolute;left:1148px;top:72px;font-size:24px;line-height:69px">
+    <div><span class="chip" style="background:var(--mlir)"></span>MLIR → LLVM</div>
+    <div><span class="chip" style="background:var(--asmjit)"></span>AsmJit</div>
+    <div><span class="chip" style="background:var(--tbcjit)"></span>tbc</div>
+    <div><span class="chip" style="background:var(--bc)"></span>bc</div>
+    <div><span class="chip" style="background:var(--cpp)"></span>C++</div>
+  </div>
+  <div class="card" style="left:30px;top:410px;width:1045px;height:150px;background:#F3F3F3;border-color:#F3F3F3;box-shadow:none">
+    <pre><span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; <b>conditionalSum</b>(<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; n, <span class="t">val</span>&lt;<span class="k">bool</span>*&gt; mask, <span class="t">val</span>&lt;<span class="k">int32_t</span>*&gt; a) {
+  <span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; sum = <span class="n">0</span>;
+  <span class="k">for</span> (<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; i = <span class="n">0</span>; i &lt; n; i++)  <span class="k">if</span> (mask[i]) sum += a[i];
+  <span class="k">return</span> sum;  <span class="c">// auto f = engine.registerFunction(conditionalSum);  f(4, mask, a);</span>
+}</pre>
+  </div>
+</section>
+
+<!-- ============================================================ 2. Tracing -->
+<section id="diag_tracing">
+  <svg class="arrows"><defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
+    <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a2)">
+      <line x1="440" y1="300" x2="490" y2="300"/>
+      <line x1="890" y1="300" x2="940" y2="300"/>
+      <!-- CFG edges -->
+      <line x1="1130" y1="152" x2="1130" y2="190"/>
+      <path d="M1100,262 C1060,290 1040,300 1040,330"/>
+      <path d="M1160,262 C1200,290 1220,300 1220,330"/>
+      <path d="M1040,400 C1040,430 1100,440 1115,462"/>
+      <path d="M1220,400 C1220,430 1160,440 1145,462"/>
+    </g></svg>
+  <div class="label" style="left:30px;top:30px;font-weight:600;color:var(--ink)">C++ source</div>
+  <div class="card" style="left:30px;top:75px;width:410px;height:450px">
+    <pre style="font-size:20px"><span class="t">val</span>&lt;<span class="k">int</span>&gt; f(<span class="t">val</span>&lt;<span class="k">int</span>&gt; x) {
+  <span class="t">val</span>&lt;<span class="k">int</span>&gt; y = x * <span class="n">2</span>;
+  <span class="k">if</span> (y &gt; <span class="n">10</span>) {
+    y = y - <span class="n">10</span>;
+  } <span class="k">else</span> {
+    y = y + <span class="n">1</span>;
+  }
+  <span class="k">return</span> y;
+}</pre>
+    <p style="margin-top:22px;font-size:21px;color:var(--muted);line-height:1.35"><span class="mono">operator*</span>, <span class="mono">operator&gt;</span> … on <span class="mono">val</span> append to the trace instead of computing only a value.</p>
+  </div>
+  <div class="label" style="left:490px;top:30px;font-weight:600;color:var(--ink)">Execution trace</div>
+  <div class="card" style="left:490px;top:75px;width:400px;height:450px">
+    <pre style="font-size:20px">MUL   $2 = $1 * 2
+GT    $3 = $2 &gt; 10
+<b>CMP   $3 ? B1 : B2</b>    <span class="c">← fork</span>
+B1: SUB  $4 = $2 - 10
+    JMP  B3($4)
+B2: ADD  $5 = $2 + 1
+    JMP  B3($5)
+B3: RETURN $6</pre>
+    <p style="margin-top:22px;font-size:21px;color:var(--muted);line-height:1.35">A branch on <span class="mono">val&lt;bool&gt;</span> is a decision point: the function is re-executed until both sides are traced.</p>
+  </div>
+  <div class="label" style="left:960px;top:30px;font-weight:600;color:var(--ink)">SSA control-flow graph</div>
+  <div class="card" style="left:1030px;top:80px;width:200px;height:72px;padding:14px"><pre style="font-size:19px">B0  x*2</pre></div>
+  <div class="card" style="left:1030px;top:190px;width:200px;height:72px;padding:14px"><pre style="font-size:19px">if y &gt; 10</pre></div>
+  <div class="card" style="left:950px;top:330px;width:170px;height:70px;padding:14px"><pre style="font-size:19px">B1  y-10</pre></div>
+  <div class="card" style="left:1140px;top:330px;width:170px;height:70px;padding:14px"><pre style="font-size:19px">B2  y+1</pre></div>
+  <div class="card hi" style="left:1030px;top:462px;width:200px;height:72px;padding:14px"><pre style="font-size:19px">B3(φ) ret</pre></div>
+</section>
+
+<!-- ============================================================ 3. Backends -->
+<section id="diag_backends">
+  <svg class="arrows"><defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
+    <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a3)">
+      <path d="M300,300 C500,300 520,66 692,66"/>
+      <path d="M300,300 C500,300 520,178 692,178"/>
+      <line x1="300" y1="300" x2="692" y2="290"/>
+      <path d="M300,300 C500,300 520,402 692,402"/>
+      <path d="M300,300 C500,300 520,514 692,514"/>
+    </g></svg>
+  <div class="card hi" style="left:30px;top:200px;width:270px;height:200px"><h3>Nautilus IR</h3><p>SSA CFG, after the Nautilus passes each backend asks for</p></div>
+  <div class="label" style="left:30px;top:430px;width:290px;line-height:1.3">One IR in, five very different compile-time / code-quality trade-offs out</div>
+  <div class="be" style="top:20px"><span class="tag">ms</span><h3><span class="chip" style="background:var(--mlir)"></span>MLIR → LLVM</h3><p>arith / cf / func → LLVM dialect → LLVM IR, -O3 → ORC JIT</p></div>
+  <div class="be" style="top:132px"><span class="tag">10s of µs</span><h3><span class="chip" style="background:var(--asmjit)"></span>AsmJit</h3><p>Own lowering, register allocation, peepholes; x86-64, A64</p></div>
+  <div class="be" style="top:244px"><span class="tag">~10 µs</span><h3><span class="chip" style="background:var(--tbcjit)"></span>tbc: threaded bytecode</h3><p>Tail-call interpreter, or copy-and-patch stencils (jit mode)</p></div>
+  <div class="be" style="top:356px"><span class="tag">~10 µs</span><h3><span class="chip" style="background:var(--bc)"></span>bc: bytecode interpreter</h3><p>Portable, dyncall for calls, no machine code needed</p></div>
+  <div class="be" style="top:468px"><span class="tag">10s of ms</span><h3><span class="chip" style="background:var(--cpp)"></span>C++ source</h3><p>Emit C++, clang -shared, dlopen; for reading and debugging</p></div>
+</section>
+
+<!-- ============================================================ 4. Copy-and-patch -->
+<section id="diag_cnp">
+  <svg class="arrows"><defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
+    <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a4)">
+      <line x1="390" y1="200" x2="460" y2="200"/>
+      <line x1="390" y1="478" x2="460" y2="478"/>
+      <path d="M860,200 C910,200 910,300 950,300"/>
+      <path d="M860,478 C910,478 910,300 950,300"/>
+    </g></svg>
+  <div class="label" style="left:30px;top:30px;font-weight:700;color:var(--accent);font-size:23px">AT BUILD TIME (clang, once)</div>
+  <div class="card" style="left:30px;top:80px;width:360px;height:240px"><h3>Opcode handlers</h3><pre style="font-size:17px;margin-top:8px">ADD_I32  r[a] = r[b] + r[c]
+JLT      if r[a] &lt; r[b] goto L
+LOAD_I32 r[a] = *(int*)r[b]</pre><p style="margin-top:10px;font-size:20px">Same X-macro list as the interpreter</p></div>
+  <div class="card" style="left:460px;top:80px;width:400px;height:240px"><h3>Stencils with holes</h3><pre style="font-size:18px;margin-top:8px">mov eax, [rbp + <b style="color:var(--asmjit)">▢a</b>]
+add eax, [rbp + <b style="color:var(--asmjit)">▢b</b>]
+mov [rbp + <b style="color:var(--asmjit)">▢c</b>], eax
+jmp <b style="color:var(--asmjit)">▢next</b></pre><p style="margin-top:10px;font-size:20px">Holes are relocations on <span class="mono">_JIT_*</span> symbols</p></div>
+  <div class="label" style="left:30px;top:342px;font-weight:700;color:var(--accent);font-size:23px">AT QUERY COMPILE TIME (µs)</div>
+  <div class="card" style="left:30px;top:388px;width:360px;height:180px"><h3>tbc bytecode</h3><pre style="font-size:18px;margin-top:8px">ADD_I32  r3, r1, r2
+JLT      r3, r4, L0
+...</pre></div>
+  <div class="card" style="left:460px;top:388px;width:400px;height:180px"><h3>Copy, then patch</h3><p style="font-size:21px;margin-top:6px">memcpy one stencil per instruction, write frame offsets, immediates and jump targets into the holes</p></div>
+  <div class="card hi" style="left:950px;top:200px;width:370px;height:200px"><h3>Native code</h3><p style="font-size:21px">No dispatch loop, no operand decode. About 2× faster than the tbc interpreter on loop kernels in CI.</p></div>
+</section>
+
+<!-- ============================================================ 5. Tiering -->
+<section id="diag_tiering">
+  <svg class="arrows"><defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
+    <line x1="60" y1="548" x2="1300" y2="548" stroke="#BDBDBD" stroke-width="2" marker-end="url(#a5)"/>
+    <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a5)">
+      <path d="M1000,330 C1000,270 1000,250 1000,232"/>
+    </g>
+  </svg>
+  <div class="label" style="left:60px;top:556px">register / compile()</div>
+  <div class="label" style="left:1180px;top:556px">time</div>
+  <div class="label" style="left:30px;top:95px;width:170px;font-weight:600;color:var(--ink)">Caller thread</div>
+  <div class="label" style="left:30px;top:350px;width:170px;font-weight:600;color:var(--ink)">Background thread</div>
+  <div class="card" style="left:200px;top:70px;width:240px;height:110px;border-color:var(--asmjit)"><h3 style="font-size:23px">tier-0 compile</h3><p>AsmJit → bc → interp</p></div>
+  <div class="card" style="left:455px;top:70px;width:530px;height:110px;background:#FEF0E8;border-color:var(--asmjit)"><h3 style="font-size:23px">Running tier-0 code</h3><p>No waiting for MLIR, but the first call after the swap pays ~1.6 ms code generation</p></div>
+  <div class="card" style="left:1000px;top:70px;width:320px;height:110px;background:#E6F0FC;border-color:var(--mlir)"><h3 style="font-size:23px">Running tier-1 code</h3><p>Peak throughput</p></div>
+  <div class="card" style="left:200px;top:330px;width:785px;height:110px;border-color:var(--mlir)"><h3 style="font-size:23px">tier-1 compile: MLIR → LLVM -O3, reusing the IR built for tier-0</h3><p>Started right after tier-0 returns</p></div>
+  <div class="card hi" style="left:1015px;top:250px;width:305px;height:120px;padding:12px 16px"><h3 style="font-size:22px">Atomic swap</h3><p style="font-size:20px">Executable replaced, version counter bumped</p></div>
+  <div class="label" style="left:200px;top:460px;width:1100px;font-size:20px"><span class="mono">engine.tier0.backend</span>, <span class="mono">engine.tier1.backend</span>, <span class="mono">engine.tiered.backgroundPromotion</span>; <span class="mono">engine.backend=x</span> pins one backend</div>
+</section>
+
+<!-- ============================================================ 6. Decision guide -->
+<section id="diag_decision">
+  <div class="label" style="left:30px;top:24px;font-size:21px">Query size measured as elements processed by one compiled function (array-sum kernel, CI numbers)</div>
+  <!-- axis band -->
+  <div style="position:absolute;left:30px;top:80px;width:1290px;height:14px;border-radius:7px;background:linear-gradient(90deg,#00b894 0%,#00b894 18%,#f47230 18%,#f47230 72%,#257de0 72%)"></div>
+  <div class="label" style="left:30px;top:100px">tiny</div>
+  <div class="label" style="left:248px;top:100px">≈2 k</div>
+  <div class="label" style="left:950px;top:100px">≈40 M</div>
+  <div class="label" style="left:1240px;top:100px">huge</div>
+  <div class="card" style="left:30px;top:150px;width:390px;height:250px;border-color:var(--tbcjit)"><h3><span class="chip" style="background:var(--tbcjit)"></span>tbc</h3><p style="font-size:22px">Compile in ~10 µs. For one-shot and tiny queries, and on platforms that forbid runtime code generation (tbc interpreter, iOS).</p></div>
+  <div class="card" style="left:450px;top:150px;width:440px;height:250px;border-color:var(--asmjit)"><h3><span class="chip" style="background:var(--asmjit)"></span>AsmJit</h3><p style="font-size:22px">Compile in ~20 µs, runs within 1.4× of MLIR in CI. The default tier-0, and a strong single backend for interactive queries.</p></div>
+  <div class="card" style="left:920px;top:150px;width:400px;height:250px;border-color:var(--mlir)"><h3><span class="chip" style="background:var(--mlir)"></span>MLIR → LLVM</h3><p style="font-size:22px">Compile in ~6 ms. Long-running and streaming queries where vectorization and -O3 pay back. Usually as tier-1.</p></div>
+  <div class="card" style="left:30px;top:430px;width:1290px;height:130px;background:#F3F3F3;border-color:#F3F3F3;box-shadow:none"><h3><span class="chip" style="background:var(--cpp)"></span>C++ backend and bc: tools, not targets</h3><p style="font-size:22px">C++ for reading and debugging generated code. bc as the most portable fallback. Size unknown up front: run tiered and let MLIR take over in the background.</p></div>
+</section>
+
+</body>
+</html>
