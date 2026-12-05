@@ -145,6 +145,15 @@ public:
 	void setImportLink(std::shared_ptr<const void> link) {
 		importLink = std::move(link);
 	}
+	/// What `saveModule` and `explain()` need of the compile that made this graph (a `persist::Persistence`,
+	/// type-erased like the module): the SSA module and the result of the eligibility scan (07 §5). Set by the NIR
+	/// front end.
+	[[nodiscard]] const std::shared_ptr<const void>& getPersistence() const {
+		return persistence;
+	}
+	void setPersistence(std::shared_ptr<const void> info) {
+		persistence = std::move(info);
+	}
 	[[nodiscard]] FunctionTable& getFunctionTableMut() {
 		return functionTable;
 	}
@@ -212,6 +221,7 @@ private:
 	std::shared_ptr<const IRLocationMap> locationMap;
 	std::shared_ptr<const void> nirModule;
 	std::shared_ptr<const void> importLink;
+	std::shared_ptr<const void> persistence;
 };
 
 } // namespace nautilus::compiler::ir

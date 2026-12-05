@@ -186,8 +186,26 @@ LoadResult loadImage(std::span<const uint8_t> image, const LoadOptions& options)
 				reject(DiagCode::L014, "the image is process-local and was produced by another process");
 			}
 		}
-		if (auto error = toProcessIds(m)) {
-			reject(error->code, error->message);
+		if (options.resolvePointer) {
+			for (uint32_t i = 0; i < m.pointers.size(); ++i) {
+				const auto& p = m.pointers[i];
+				if (p.mode == static_cast<uint8_t>(PointerMode::ProcessLocal)) {
+					continue;
+				}
+				// the verifier has not run: the name must be in bounds before the callback reads it
+				if (p.nameId >= m.names.size() ||
+				    static_cast<uint64_t>(m.names[p.nameId].offset) + m.names[p.nameId].length > m.nameBytes.size()) {
+					reject(DiagCode::L015, "pointer #p" + std::to_string(i) + " names a string that does not exist");
+				}
+				if (auto why = options.resolvePointer(m, i); !why.empty()) {
+					reject(DiagCode::L015, why);
+				}
+			}
+		}
+		if (options.mapExtensions) {
+			if (auto error = toProcessIds(m)) {
+				reject(error->code, error->message);
+			}
 		}
 		if (!options.allowPreSSA) {
 			for (auto& f : m.functions) {

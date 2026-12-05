@@ -5,6 +5,7 @@
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/compiler/ir/IRGraph.hpp"
 #include "nautilus/logging.hpp"
+#include "nautilus/persist/Persistence.hpp"
 
 #ifdef ENABLE_COMPILER
 
@@ -203,13 +204,24 @@ std::unique_ptr<Executable> TieredJITCompiler::compileTier(std::list<CompilableF
                                                            const std::string& backend, const std::string& tierLabel,
                                                            IROptimizationLevel optimization,
                                                            const GraphReady& graphReady, bool latencyCritical) const {
+	const Frontend frontend = [&](CompilationStatistics* statistics, IROptimizationLevel level) {
+		return pipeline_.compileToIR(functions, moduleOptions, statistics, level);
+	};
+	return compileTier(frontend, moduleOptions, backend, tierLabel, optimization, graphReady, latencyCritical);
+}
+
+std::unique_ptr<Executable> TieredJITCompiler::compileTier(const Frontend& frontend,
+                                                           const engine::ModuleOptions& moduleOptions,
+                                                           const std::string& backend, const std::string& tierLabel,
+                                                           IROptimizationLevel optimization,
+                                                           const GraphReady& graphReady, bool latencyCritical) const {
 	// One shared statistics object covers the entire tier compile so the
 	// user's CompiledModule::getStatistics() reflects tracing + IR passes +
 	// backend work in a single report.
 	auto statistics = std::make_shared<CompilationStatistics>();
 	const auto compilationStart = std::chrono::steady_clock::now();
 
-	auto ir = pipeline_.compileToIR(functions, moduleOptions, statistics.get(), optimization);
+	auto ir = frontend(statistics.get(), optimization);
 	if (graphReady) {
 		graphReady(ir);
 	}
@@ -316,13 +328,36 @@ TieredJITCompiler::createPromotion(const std::shared_ptr<engine::details::Module
 	return job;
 }
 
+void TieredJITCompiler::keepPersistence(engine::details::ModuleState& state, const ir::IRGraph& ir) {
+	// the tiers share the module, so the state keeps one more reference to what the front end recorded (07 §2)
+	state.persistence = std::static_pointer_cast<const persist::Persistence>(ir.getPersistence());
+}
+
 void TieredJITCompiler::compileModule(std::list<CompilableFunction>& functions,
                                       const engine::ModuleOptions& moduleOptions,
                                       std::shared_ptr<engine::details::ModuleState> state) const {
+	const Frontend frontend = [&](CompilationStatistics* statistics, IROptimizationLevel level) {
+		return pipeline_.compileToIR(functions, moduleOptions, statistics, level);
+	};
+	compileModuleFrom(frontend, moduleOptions, std::move(state));
+}
+
+void TieredJITCompiler::compileLoaded(std::shared_ptr<const void> module, std::shared_ptr<const void> persistence,
+                                      const engine::ModuleOptions& moduleOptions,
+                                      std::shared_ptr<engine::details::ModuleState> state) const {
+	const Frontend frontend = [&](CompilationStatistics* statistics, IROptimizationLevel) {
+		return pipeline_.graphFromNir(module, persistence, statistics);
+	};
+	compileModuleFrom(frontend, moduleOptions, std::move(state));
+}
+
+void TieredJITCompiler::compileModuleFrom(const Frontend& frontend, const engine::ModuleOptions& moduleOptions,
+                                          std::shared_ptr<engine::details::ModuleState> state) const {
 	if (!config_.backgroundPromotion) {
 		// Single-tier: compile directly with the high-performance backend, no promotion.
-		state->executable = compileTier(functions, moduleOptions, config_.tier1.backend, "tier1",
-		                                pipeline_.irOptimizationLevel({config_.tier1.backend}));
+		state->executable = compileTier(frontend, moduleOptions, config_.tier1.backend, "tier1",
+		                                pipeline_.irOptimizationLevel({config_.tier1.backend}),
+		                                [&](const std::shared_ptr<ir::IRGraph>& ir) { keepPersistence(*state, *ir); });
 		state->tier.store(engine::Tier::tier1, std::memory_order_relaxed);
 		return;
 	}
@@ -332,8 +367,8 @@ void TieredJITCompiler::compileModule(std::list<CompilableFunction>& functions,
 		// invokes the original callables directly, and only trace to IR for
 		// the background tier-1 promotion. When the promotion completes, the
 		// executable swap and version bump re-resolve all function handles.
-		auto tracedIR = pipeline_.compileToIR(functions, moduleOptions, nullptr,
-		                                      pipeline_.irOptimizationLevel({config_.tier1.backend}));
+		auto tracedIR = frontend(nullptr, pipeline_.irOptimizationLevel({config_.tier1.backend}));
+		keepPersistence(*state, *tracedIR);
 		auto job = createPromotion(state, std::move(tracedIR), moduleOptions);
 		if (eager) {
 			service_->submit(job);
@@ -346,9 +381,10 @@ void TieredJITCompiler::compileModule(std::list<CompilableFunction>& functions,
 	std::shared_ptr<PromotionJob> job;
 	bool submitted = false;
 	auto tier0 = compileTier(
-	    functions, moduleOptions, config_.tier0.backend, "tier0",
+	    frontend, moduleOptions, config_.tier0.backend, "tier0",
 	    pipeline_.irOptimizationLevel({config_.tier0.backend, config_.tier1.backend}),
 	    [&](const std::shared_ptr<ir::IRGraph>& ir) {
+		    keepPersistence(*state, *ir);
 		    job = createPromotion(state, ir, moduleOptions);
 		    if (eager && canStartEarly(*ir)) {
 			    service_->submit(job);
@@ -421,6 +457,11 @@ std::unique_ptr<Executable> TieredJITCompiler::compile(std::list<CompilableFunct
 	throw RuntimeException("Jit not initialised");
 }
 void TieredJITCompiler::compileModule(std::list<CompilableFunction>&, const engine::ModuleOptions&,
+                                      std::shared_ptr<engine::details::ModuleState>) const {
+	throw RuntimeException("Jit not initialised");
+}
+void TieredJITCompiler::compileLoaded(std::shared_ptr<const void>, std::shared_ptr<const void>,
+                                      const engine::ModuleOptions&,
                                       std::shared_ptr<engine::details::ModuleState>) const {
 	throw RuntimeException("Jit not initialised");
 }

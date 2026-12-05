@@ -1,7 +1,9 @@
 #pragma once
 
+#include "nautilus/RuntimeBindingInfo.hpp"
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -9,6 +11,10 @@
 #include <variant>
 
 namespace nautilus::engine {
+
+namespace details {
+class SymbolEnvironment;
+}
 
 using OptionValue = std::variant<int, double, std::string, bool>;
 
@@ -82,6 +88,40 @@ public:
 		}
 		hasDumpOptions_ = hasDumpOptions_ || other.hasDumpOptions_;
 		hasIrOptions_ = hasIrOptions_ || other.hasIrOptions_;
+		// a registry that was set (even an empty one) replaces the inherited one; one that was not set inherits
+		if (other.hasRuntimeBindings_) {
+			runtimeBindings_ = other.runtimeBindings_;
+			hasRuntimeBindings_ = true;
+		}
+		if (other.symbols_) {
+			symbols_ = other.symbols_;
+		}
+	}
+
+	/**
+	 * @brief The runtime bindings (docs/plans/nautilus-0.4/07-serialization.md §4) that modules compiled with these
+	 * options use: a snapshot of @p bindings, which later changes to the registry do not reach. A module checks that
+	 * every handle its traced code uses belongs to it and takes the addresses of the bound objects from it.
+	 */
+	void setRuntimeBindings(RuntimeBindings bindings) {
+		runtimeBindings_ = std::move(bindings);
+		hasRuntimeBindings_ = true;
+	}
+	[[nodiscard]] const RuntimeBindings& getRuntimeBindings() const {
+		return runtimeBindings_;
+	}
+	/// True iff `setRuntimeBindings` was called, with an empty registry as well.
+	[[nodiscard]] bool hasRuntimeBindings() const {
+		return hasRuntimeBindings_;
+	}
+
+	/// The symbol namer and resolver of the engine these options belong to (`NautilusEngine::setSymbolNamer`); set by
+	/// the engine for the modules it creates, null for options that belong to no engine.
+	void setSymbolEnvironment(std::shared_ptr<details::SymbolEnvironment> symbols) {
+		symbols_ = std::move(symbols);
+	}
+	[[nodiscard]] const std::shared_ptr<details::SymbolEnvironment>& symbolEnvironment() const {
+		return symbols_;
 	}
 
 	/**
@@ -107,6 +147,9 @@ private:
 	std::unordered_map<std::string, OptionValue, NameHash, std::equal_to<>> options;
 	bool hasDumpOptions_ = false;
 	bool hasIrOptions_ = false;
+	RuntimeBindings runtimeBindings_;
+	bool hasRuntimeBindings_ = false;
+	std::shared_ptr<details::SymbolEnvironment> symbols_;
 };
 
 /**

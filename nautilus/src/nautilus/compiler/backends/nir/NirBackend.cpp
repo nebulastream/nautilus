@@ -1,6 +1,7 @@
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
+#include "nautilus/Symbols.hpp"
+#include "nautilus/common/ProcessImage.hpp"
 #include "nautilus/config.hpp"
-#include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/link/ModuleRegistry.hpp"
 #ifdef ENABLE_TBC_BACKEND
@@ -50,10 +51,22 @@ const NirBackend* NirBackendRegistry::find(const std::string& name) const {
 	return it == backends_.end() ? nullptr : it->second.get();
 }
 
-HostEnvironment hostEnvironmentFor(const std::shared_ptr<const void>& importLink) {
+HostEnvironment hostEnvironmentFor(const std::shared_ptr<const void>& importLink, const engine::Options& options) {
 	HostEnvironment host;
 	if (importLink != nullptr) {
 		host.imports = &static_cast<const link::ImportLink*>(importLink.get())->slots;
+	}
+	if (const auto& symbols = options.symbolEnvironment(); symbols && symbols->resolver()) {
+		host.resolveSymbol = [symbols](std::string_view name) -> void* {
+			return symbols->resolver()(name);
+		};
+	}
+	if (const auto& bindings = options.getRuntimeBindings(); !bindings.entries().empty()) {
+		// a copy of the snapshot: the lowering may outlive the options
+		host.bindingAddress = [bindings](const nir::Module& module, uint32_t index) -> void* {
+			const auto it = bindings.entries().find(std::string(module.name(module.bindings.at(index).nameId)));
+			return it == bindings.entries().end() ? nullptr : it->second->address;
+		};
 	}
 	return host;
 }
@@ -67,13 +80,22 @@ void* resolvePointer(const nir::Module& module, uint32_t pointerIndex, const Hos
 		const auto name = module.name(record.nameId);
 		void* address = host.resolveSymbol ? host.resolveSymbol(name) : nullptr;
 		if (address == nullptr) {
-			throw RuntimeException("the symbol \"" + std::string(name) + "\" of pointer #p" +
-			                       std::to_string(pointerIndex) + " cannot be resolved");
+			throw RuntimeException(
+			    "the symbol \"" + std::string(name) + "\" of pointer #p" + std::to_string(pointerIndex) +
+			    (host.resolveSymbol ? " cannot be resolved" : " cannot be resolved: no SymbolResolver is installed"));
 		}
 		return address;
 	}
-	case nir::PointerMode::PortableBuildId:
-		throw NotImplementedException("pointers by build id are resolved from M5.1 on");
+	case nir::PointerMode::PortableBuildId: {
+		const auto buildId = module.name(record.nameId);
+		void* address = process::resolveInElf(buildId, record.address);
+		if (address == nullptr) {
+			throw RuntimeException("pointer #p" + std::to_string(pointerIndex) + " is offset " +
+			                       std::to_string(record.address) + " of the loaded object with the build id " +
+			                       std::string(buildId) + ", which this process does not have");
+		}
+		return address;
+	}
 	}
 	throw RuntimeException("a pointer of an unknown mode");
 }

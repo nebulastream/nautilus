@@ -65,7 +65,8 @@ struct ModuleExplanation {
 	std::vector<std::string> importedModules;
 	/// The statistics of the compile that produced the running executable; null when there is none.
 	std::shared_ptr<const compiler::CompilationStatistics> statistics;
-	/// Why the module cannot be saved (`artifact.ineligibleReason`, 07 §5): filled with M5.3.
+	/// Whether the module can be saved as a `Portable` image (07 §5): `status` is `eligible`, or `ineligible` with the
+	/// reasons in `details` (`artifact.ineligibleReason`, then one line per issue), or says that no NIR was kept.
 	Pending persistability {false, "not available yet", "M5.3", {}};
 	/// Which calls were inlined and why others were not (`irPasses.inline.*` of the statistics): `status` is `not run`
 	/// when the inlining pass did not run in the compile of the running code, else `ran`; `details` are its decisions

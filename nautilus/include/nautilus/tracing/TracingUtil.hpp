@@ -92,6 +92,8 @@ TypedValueRef traceConstant(T&& value) {
 TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs);
 TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align);
 TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
+/// The address of a runtime binding of the module being traced (`RuntimeBinding<T>::get`).
+TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
 
 void traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType);
 TypedValueRef traceCopy(const TypedValueRef& ref);

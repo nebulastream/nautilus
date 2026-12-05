@@ -50,9 +50,9 @@ std::unique_ptr<Executable> MLIRCompilationBackend::compile(const std::shared_pt
 	// The graph of the NIR front end carries the module and no IR: it compiles natively (M4.5)
 	if (ir->getNirModule() != nullptr && ir->getFunctionOperations().empty()) {
 		auto module = std::static_pointer_cast<const nir::Module>(ir->getNirModule());
-		// the traced module is process-local: its pointers are addresses, so the host resolves nothing
+		// a pointer of the module is an address, a symbol or a build id; the options hold what resolves them
 		const nirbackend::CompileContext context {dumpHandler, options, statistics, cancellation,
-		                                          nirbackend::hostEnvironmentFor(ir->getImportLink())};
+		                                          nirbackend::hostEnvironmentFor(ir->getImportLink(), options)};
 		return MLIRNirBackend().compileNamed(std::move(module), context, ir->getId());
 	}
 	const auto backendStart = std::chrono::steady_clock::now();

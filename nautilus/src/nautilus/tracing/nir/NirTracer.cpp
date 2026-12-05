@@ -1,4 +1,6 @@
 #include "nautilus/tracing/nir/NirTracer.hpp"
+#include "nautilus/Symbols.hpp"
+#include "nautilus/common/ProcessImage.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
@@ -109,6 +111,20 @@ struct NirTracer::SessionState {
 	static constexpr size_t CALLEE_CACHE_MAX_ARGUMENTS = 16;
 	std::array<CalleeCacheEntry, CALLEE_CACHE_SIZE> calleeCache {};
 	bool processLocal = false;
+	/// The namer of the engine (07 §3), null when there is none and `buildId` is off: every pointer entry stays mode 0.
+	const SymbolNamer* namer = nullptr;
+	/// Whether an address that the namer does not name is looked up in the loaded ELF objects (mode 2).
+	bool buildId = false;
+	/// What a named or located address resolved to, by address: the tracer meets the same callee and the same traced
+	/// address on every pass over a function.
+	struct NamedAddress {
+		uint8_t mode = 0;
+		uint32_t nameId = nir::NONE;
+		uint64_t address = 0;
+	};
+	std::unordered_map<const void*, NamedAddress> namedAddresses;
+	/// The runtime bindings the traced module may use (07 §4); the options outlive the session.
+	const RuntimeBindings* runtimeBindings = nullptr;
 	std::string currentFunctionName;
 	SourceLocation currentFunctionLocation;
 	uint32_t entryIndex = nir::NONE;
@@ -681,6 +697,14 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	}
 	session.debugInfo = options.getOptionOrDefault("debug", false) || options.getOptionOrDefault("perf", false) ||
 	                    options.getOptionOrDefault("perf.sample", false);
+	// the names of the native addresses (07 §3): an engine without a namer and without `engine.pointers.buildId` leaves
+	// every pointer entry process-local and pays nothing here
+	const auto& symbols = options.symbolEnvironment();
+	if (symbols && symbols->namer()) {
+		session.namer = &symbols->namer();
+	}
+	session.buildId = session.namer != nullptr || options.getOptionOrDefault("engine.pointers.buildId", false);
+	session.runtimeBindings = &options.getRuntimeBindings();
 	setActiveTracer(this);
 	syncAlive();
 	ActiveTracerGuard activeTracerGuard;
@@ -1057,8 +1081,38 @@ nir::Ref NirTracer::emitBinary(NOp op, Type resultType, const TypedValueRef& a, 
 }
 
 uint32_t NirTracer::pointerEntry(nir::PointerKind kind, const void* address, uint8_t provenance) {
-	session_->sessionState_->processLocal = true;
-	return state->trace.module().internPointer(
+	auto& session = *session_->sessionState_;
+	auto& module = state->trace.module();
+	if (session.namer != nullptr || session.buildId) {
+		// The entry is named here, as it is created, so that its mode and provenance are final before the eligibility
+		// scan and every cache key (07 §3): the namer first, then the ELF build id and offset, else mode 0.
+		auto it = session.namedAddresses.find(address);
+		if (it == session.namedAddresses.end()) {
+			SessionState::NamedAddress named;
+			std::optional<std::string> name;
+			if (session.namer != nullptr && *session.namer) {
+				name = (*session.namer)(address);
+			}
+			if (name && !name->empty()) {
+				named.mode = static_cast<uint8_t>(nir::PointerMode::PortableByName);
+				named.nameId = module.internName(*name);
+			} else if (const auto location = session.buildId ? process::locateInElf(address) : std::nullopt) {
+				named.mode = static_cast<uint8_t>(nir::PointerMode::PortableBuildId);
+				named.nameId = module.internName(location->buildId);
+				named.address = location->offset;
+			}
+			it = session.namedAddresses.emplace(address, named).first;
+		}
+		if (it->second.mode != 0) {
+			// a portable traced address is `Literal`; the other kinds carry no provenance (13 §4.7)
+			const uint8_t portableProvenance = static_cast<uint8_t>(nir::Provenance::Literal);
+			return module.internPointer(nir::PointerRecord {static_cast<uint8_t>(kind), it->second.mode,
+			                                                portableProvenance, 0, it->second.nameId,
+			                                                it->second.address, 0});
+		}
+	}
+	session.processLocal = true;
+	return module.internPointer(
 	    nir::PointerRecord {static_cast<uint8_t>(kind), 0, provenance, 0, 0, reinterpret_cast<uintptr_t>(address), 0});
 }
 
@@ -1842,6 +1896,24 @@ TypedValueRef& NirTracer::traceBinding(std::string_view name, size_t size, size_
 		const auto id = emit(NOp::BindAddr, TypeId::Ptr, 0, it->second);
 		return finish(first, tag, id, Type::ptr);
 	});
+}
+
+TypedValueRef& NirTracer::traceRuntimeBinding(const runtime_binding::Entry& entry) {
+	// The handle must be the registration of this module's snapshot, not a registry that happens to use the same
+	// name, type and address: the check runs even while the trace is paused, so a foreign handle fails on the first
+	// pass.
+	const auto* bindings = session_->sessionState_->runtimeBindings;
+	const runtime_binding::Entry* found = nullptr;
+	if (bindings != nullptr) {
+		const auto it = bindings->entries().find(entry.identity);
+		found = it == bindings->entries().end() ? nullptr : it->second.get();
+	}
+	if (found != &entry) {
+		throw std::invalid_argument("The runtime binding '" + entry.identity +
+		                            "' does not belong to the runtime bindings of the module being traced "
+		                            "(ModuleOptions::setRuntimeBindings)");
+	}
+	return traceBinding(entry.identity, entry.size, entry.align);
 }
 
 // ---- destructors, static and alive variables --------------------------------------------------------------------

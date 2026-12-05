@@ -5,6 +5,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <stdexcept>
 
 namespace nautilus::engine::details {
 struct ModuleState;
@@ -69,6 +70,19 @@ public:
 	 */
 	virtual void compileModule(std::list<CompilableFunction>& functions, const engine::ModuleOptions& moduleOptions,
 	                           std::shared_ptr<engine::details::ModuleState> state) const = 0;
+
+	/**
+	 * @brief Compile the NIR module of a loaded image and publish the result into @p state (`loadModule`, M5.5).
+	 *
+	 * @p module is the SSA-level `nir::Module` and @p persistence the `persist::Persistence` that describes it, both
+	 * type-erased: the public headers do not depend on the NIR library. The result is the same as that of
+	 * `compileModule`, without tracing. A compiler that cannot do it throws.
+	 */
+	virtual void compileLoaded(std::shared_ptr<const void> /*module*/, std::shared_ptr<const void> /*persistence*/,
+	                           const engine::ModuleOptions& /*moduleOptions*/,
+	                           std::shared_ptr<engine::details::ModuleState> /*state*/) const {
+		throw std::runtime_error("this compiler cannot load NIR images");
+	}
 
 	/**
 	 * @brief Blocks until no background promotion of this compiler is queued or running.

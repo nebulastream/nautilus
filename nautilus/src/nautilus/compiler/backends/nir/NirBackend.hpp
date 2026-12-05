@@ -49,9 +49,10 @@ struct HostEnvironment {
 	const link::ImportSlots* imports = nullptr;
 };
 
-/// The host environment for a compile of a graph whose `IRGraph::getImportLink()` is @p importLink: the import slots
-/// of its link, if it has one.
-HostEnvironment hostEnvironmentFor(const std::shared_ptr<const void>& importLink);
+/// The host environment for a compile of a graph whose `IRGraph::getImportLink()` is @p importLink with @p options: the
+/// import slots of its link, if it has one; the resolver of the engine for the named pointers (07 §3); and the
+/// addresses of the runtime bindings of the options (07 §4).
+HostEnvironment hostEnvironmentFor(const std::shared_ptr<const void>& importLink, const engine::Options& options);
 
 /// Everything a compile receives besides the module.
 struct CompileContext {
@@ -85,7 +86,8 @@ private:
 };
 
 /// The address a `pointers` entry denotes in this process (13 §4.7): the recorded address (mode 0) or the host's
-/// resolution of the symbol (mode 1). Throws for an entry the host cannot resolve; build ids (mode 2) are M5's.
+/// resolution of the symbol (mode 1), or the load bias of the ELF object with the build id plus the offset (mode 2).
+/// Throws for an entry that does not resolve.
 void* resolvePointer(const nir::Module& module, uint32_t pointerIndex, const HostEnvironment& host);
 
 } // namespace nautilus::compiler::nirbackend
