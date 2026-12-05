@@ -119,6 +119,17 @@ Per `val_ptr.hpp:264` the API is `ptr->get(&Struct::field)` / `ptr->set(&Struct:
 
 Rewrite: always go through `get()` / `set()` for fields; use `p[i]` for array indexing.
 
+#### A4. `val<T>` parameters taken by value
+
+A by-value `val<T>` parameter copies its argument when the caller passes an lvalue, and a copy is a recorded operation (a `var` in NIR) with a snapshot in record mode and a cursor step on every re-run. Helpers and library code that only read their parameters should take `const val<T>&`; keep by-value only where the function assigns to the parameter, and pass `std::move` or a temporary there. `tracing.copies.construct` in `engine.logStatistics=true` shows how many there are; `dump.copySites` on the 0.3 tracer lists where they come from.
+
+Bad: `val<int64_t> scale(val<int64_t> x) { return x * 3; }`
+Rewrite: `val<int64_t> scale(const val<int64_t>& x) { return x * 3; }`
+
+#### A5. Lookup tables and strings reached through host pointers
+
+`val<const int*>(table)` traces the host address, so the module depends on that memory, loads from it stay opaque, and the module is not persistable. Use `constData(table)` (`nautilus/data.hpp`, `docs/constant-data.md`): the bytes become part of the module, and a load at a constant index folds.
+
 ### B. Loop strategy
 
 #### B1. Using `val<T>` for a loop bound that is known at trace-construction time
@@ -161,6 +172,10 @@ Rewrite: `for (val<int32_t> i = 0; i < n; i = i + 1) { … }`. Place the compari
 Each cast is a separate IR op. The IR cannot recognize `i` as an induction variable, so strength reduction (e.g., turning `&array[i]` into a running pointer) doesn't fire. Use `val<int32_t> i` from the start.
 
 ### C. Branching
+
+#### C0. Many independent branches in one function
+
+Every native `if` over a `val<bool>` makes the tracer run the function body once more, and a chain of N independent branches replays its prefix N times. Check `tracing.replayedOperations` and `tracing.rerun.share`. Wrap each independent branch in `region()` (`docs/region.md`), or write it with `If`, `While` and `For` from `nautilus/control_flow.hpp`, which trace in one pass and mix freely with native control flow. A diagnostic `NAUT-T002` or `NAUT-T003` says the same (`docs/diagnostics.md`).
 
 #### C1. `if/else` that only chooses between two values
 
@@ -455,13 +470,13 @@ The functions `conditionalReturn`, `multipleReturns`, and `withBranchProbability
 
 #### I1. When a finding is non-obvious, ask the user to dump the IR
 
-`Engine` accepts options (`include/nautilus/options.hpp`) — `dump.ir`, `dump.after_ir_creation`, `dump.after_constant_folding`, `dump.after_empty_block_elim`. The same directory layout is mirrored under `nautilus/test/data/<category>/` so you can diff a problematic kernel against a known-good test for the same shape.
+`Engine` accepts options (`include/nautilus/options.hpp`) — `dump.all`, `dump.after_tracing`, `dump.after_ir_creation`. The same directory layout is mirrored under `nautilus/test/data/<category>/` so you can diff a problematic kernel against a known-good test for the same shape.
 
 For return-merge findings specifically, the smoking gun is in `dump.after_ir_creation`:
 - A merge block whose only operation is `RETURN` and whose argument list has multiple incoming values → the source has multiple `return` statements that conversion merged. Under the single-return rule (H1), this is a violation; rewrite per H2–H8.
 - The same merge block containing extra ops (Stores, Calls) duplicated across predecessors → H5 candidate (per-branch side effects), and the multi-return shape that produced it is itself an H1 violation.
 
-For probability-hint findings, dump the LLVM IR (`dump.llvm_ir`) and look for `!prof !{!"branch_weights", …}` metadata on the relevant `br` instruction (see `withBranchProbability.ll:9`).
+For probability-hint findings, dump the LLVM IR (`dump.after_llvm_generation`) and look for `!prof !{!"branch_weights", …}` metadata on the relevant `br` instruction (see `withBranchProbability.ll:9`).
 
 #### I2. Cross-check against `nautilus/test/data/regressions/`
 
@@ -498,7 +513,7 @@ If the reviewed code has **no findings**, say so explicitly and call out two or 
 - Not a build/CMake/formatting reviewer — defer to `./format.sh` and `cmake --build . --target format`.
 - Not a generic C++ style reviewer — naming, comments, file layout are out of scope unless they obscure traced semantics.
 - Not a tool for changing IR phases or backend code — that's compiler-internal work and gets a normal C++ review, not this skill.
-- Not authoritative about whether a transformation will *actually* fire on a given kernel without checking the dumped IR. Always frame findings as "this *should* enable X — confirm with `dump.after_ir_passes`" when uncertain.
+- Not authoritative about whether a transformation will *actually* fire on a given kernel without checking the dumped IR. Always frame findings as "this *should* enable X — confirm with `dump.all`" when uncertain.
 
 ## Quick reference: signal words to grep for during review
 

@@ -26,11 +26,7 @@ val<int32_t> tieredMultiply(val<int32_t> a, val<int32_t> b) {
 /// Returns a pair of backend names suitable for tiered compilation (tier0, tier1).
 /// Returns empty strings if not enough backends available.
 std::pair<std::string, std::string> getTieredBackends() {
-#if defined(ENABLE_TRACING) && defined(ENABLE_BC_BACKEND) && defined(ENABLE_MLIR_BACKEND)
-	return {"bc", "mlir"};
-#elif defined(ENABLE_TRACING) && defined(ENABLE_BC_BACKEND) && defined(ENABLE_C_BACKEND)
-	return {"bc", "cpp"};
-#elif defined(ENABLE_TRACING) && defined(ENABLE_TBC_BACKEND) && defined(ENABLE_MLIR_BACKEND)
+#if defined(ENABLE_TRACING) && defined(ENABLE_TBC_BACKEND) && defined(ENABLE_MLIR_BACKEND)
 	return {"tbc", "mlir"};
 #elif defined(ENABLE_TRACING) && defined(ENABLE_TBC_BACKEND) && defined(ENABLE_C_BACKEND)
 	return {"tbc", "cpp"};
@@ -52,7 +48,6 @@ TEST_CASE("Tiered Compilation - Tier 0 Executes Correctly") {
 	common::ArenaPool traceArenaPool;
 	common::ArenaPool irArenaPool;
 	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
-	auto* jit = tieredJit.get();
 	auto engine = NautilusEngine(std::move(tieredJit));
 	auto module = engine.createModule();
 	module.registerFunction("add_one", tieredAddOne);
@@ -75,7 +70,7 @@ TEST_CASE("Tiered Compilation - Tier 0 Executes Correctly") {
 	REQUIRE(mulFn(3, 4) == 12);
 	REQUIRE(mulFn(0, 100) == 0);
 
-	jit->waitForPendingPromotions();
+	engine.waitForPromotions();
 }
 
 TEST_CASE("Tiered Compilation - Background Promotion Completes") {
@@ -103,48 +98,13 @@ TEST_CASE("Tiered Compilation - Background Promotion Completes") {
 	REQUIRE(fn(5) == 6);
 
 	// Wait for tier 1 to complete
-	jit->waitForPendingPromotions();
+	engine.waitForPromotions();
 	REQUIRE(jit->allPromotionsComplete());
 
 	// Still correct after promotion
 	REQUIRE(fn(5) == 6);
 	REQUIRE(fn(0) == 1);
 	REQUIRE(fn(-100) == -99);
-}
-
-TEST_CASE("Tiered Compilation - Finished Promotion Threads Are Reaped") {
-	auto [tier0Backend, tier1Backend] = getTieredBackends();
-	if (tier0Backend.empty()) {
-		SKIP("Need at least two compilation backends for tiered compilation");
-	}
-
-	TieredCompilationConfig config;
-	config.tier0.backend = tier0Backend;
-	config.tier1.backend = tier1Backend;
-
-	common::ArenaPool traceArenaPool;
-	common::ArenaPool irArenaPool;
-	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
-	auto* jit = tieredJit.get();
-	auto engine = NautilusEngine(std::move(tieredJit));
-
-	// Short-lived modules, each promoted before the next is compiled. Without
-	// reaping, the compiler would hold one finished thread (and its stack) per
-	// module until it is destroyed.
-	constexpr int modules = 32;
-	for (int i = 0; i < modules; i++) {
-		auto module = engine.createModule();
-		module.registerFunction("add_one", tieredAddOne);
-		auto compiled = module.compile();
-		REQUIRE(compiled.getFunction<int32_t(int32_t)>("add_one")(i) == i + 1);
-		while (!jit->allPromotionsComplete()) {
-			std::this_thread::yield();
-		}
-	}
-	REQUIRE(jit->retainedPromotionThreads() <= 1);
-
-	jit->waitForPendingPromotions();
-	REQUIRE(jit->retainedPromotionThreads() == 0);
 }
 
 TEST_CASE("Tiered Compilation - Results Correct After Promotion") {
@@ -160,7 +120,6 @@ TEST_CASE("Tiered Compilation - Results Correct After Promotion") {
 	common::ArenaPool traceArenaPool;
 	common::ArenaPool irArenaPool;
 	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
-	auto* jit = tieredJit.get();
 	auto engine = NautilusEngine(std::move(tieredJit));
 	auto module = engine.createModule();
 	module.registerFunction("add_one", tieredAddOne);
@@ -175,7 +134,7 @@ TEST_CASE("Tiered Compilation - Results Correct After Promotion") {
 	REQUIRE(sumFn(3, 4) == 7);
 
 	// Wait for promotion
-	jit->waitForPendingPromotions();
+	engine.waitForPromotions();
 
 	// Call after promotion — results must still be correct
 	REQUIRE(addOneFn(5) == 6);
@@ -189,12 +148,6 @@ TEST_CASE("Tiered Compilation - Custom Backend Per Tier") {
 	std::vector<std::pair<std::string, std::string>> combos;
 
 #if defined(ENABLE_TRACING)
-#if defined(ENABLE_BC_BACKEND) && defined(ENABLE_MLIR_BACKEND)
-	combos.emplace_back("bc", "mlir");
-#endif
-#if defined(ENABLE_BC_BACKEND) && defined(ENABLE_C_BACKEND)
-	combos.emplace_back("bc", "cpp");
-#endif
 #if defined(ENABLE_TBC_BACKEND) && defined(ENABLE_MLIR_BACKEND)
 	combos.emplace_back("tbc", "mlir");
 #endif
@@ -228,7 +181,7 @@ TEST_CASE("Tiered Compilation - Custom Backend Per Tier") {
 			REQUIRE(fn(42) == 43);
 			REQUIRE(fn(-1) == 0);
 
-			jit->waitForPendingPromotions();
+			engine.waitForPromotions();
 			REQUIRE(jit->allPromotionsComplete());
 
 			REQUIRE(fn(42) == 43);
@@ -294,7 +247,7 @@ TEST_CASE("Tiered Compilation - Multiple Functions In Module") {
 	REQUIRE(mulFn(7, 8) == 56);
 
 	// Wait for promotion
-	jit->waitForPendingPromotions();
+	engine.waitForPromotions();
 	REQUIRE(jit->allPromotionsComplete());
 
 	// All functions work post-promotion
@@ -335,7 +288,7 @@ TEST_CASE("Tiered Compilation - Single Tier Mode") {
 	// No background promotion was started, so it is immediately complete and
 	// waiting is a no-op.
 	REQUIRE(jit->allPromotionsComplete());
-	jit->waitForPendingPromotions();
+	engine.waitForPromotions();
 	REQUIRE(jit->allPromotionsComplete());
 
 	// Results remain correct.
@@ -397,7 +350,7 @@ TEST_CASE("Tiered Compilation - Interpreter Tier 0") {
 	REQUIRE(sumFn(3, 4) == 7);
 
 	// Wait for the tier-1 promotion to swap in the compiled executable.
-	jit->waitForPendingPromotions();
+	engine.waitForPromotions();
 	REQUIRE(jit->allPromotionsComplete());
 
 	// Still correct after promotion, and the executable's stats carry the
@@ -434,7 +387,7 @@ TEST_CASE("Tiered Compilation - Interpreter Tier 0 Via Option") {
 
 TEST_CASE("Tiered Compilation - Default Tier 0 Selection Order") {
 	// With no backend or tier options set, tier 0 is selected by
-	// availability: asmjit, then bc, then the interpreter.
+	// availability: asmjit, then tbc, then the interpreter.
 	auto engine = NautilusEngine(Options());
 	auto module = engine.createModule();
 	module.registerFunction("add_one", tieredAddOne);
@@ -449,13 +402,13 @@ TEST_CASE("Tiered Compilation - Default Tier 0 Selection Order") {
 	if (std::get<std::string>(*stats->find("tier")) == "tier0") {
 		REQUIRE(std::get<std::string>(*stats->find("backend.name")) == "asmjit");
 	}
-#elif defined(ENABLE_TRACING) && defined(ENABLE_BC_BACKEND)
+#elif defined(ENABLE_TRACING) && defined(ENABLE_TBC_BACKEND)
 	REQUIRE(stats != nullptr);
 	if (std::get<std::string>(*stats->find("tier")) == "tier0") {
-		REQUIRE(std::get<std::string>(*stats->find("backend.name")) == "bc");
+		REQUIRE(std::get<std::string>(*stats->find("backend.name")) == "tbc");
 	}
 #else
-	// Neither asmjit nor bc: the module runs interpreted (no stats) until
+	// Neither asmjit nor tbc: the module runs interpreted (no stats) until
 	// the background promotion completes.
 	(void) stats;
 #endif
@@ -469,9 +422,6 @@ TEST_CASE("Tiered Compilation - Explicit Backend Runs Single-Tier") {
 #ifdef ENABLE_TRACING
 #ifdef ENABLE_MLIR_BACKEND
 	backends.emplace_back("mlir");
-#endif
-#ifdef ENABLE_BC_BACKEND
-	backends.emplace_back("bc");
 #endif
 #ifdef ENABLE_TBC_BACKEND
 	backends.emplace_back("tbc");

@@ -1,12 +1,18 @@
 
 #include "nautilus/compiler/backends/tbc/TBCExecutable.hpp"
 #include "nautilus/compiler/backends/NativeClosure.hpp"
+#include "nautilus/compiler/backends/tbc/TBCClosure.hpp"
 #include "nautilus/compiler/backends/tbc/TBCInterpreter.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include <any>
 #include <cstring>
 
 namespace nautilus::compiler::tbc {
+
+TBCExecutable::~TBCExecutable() {
+	// the stitched code goes with the program: a later compile reusing its addresses must not resolve to its names
+	JitSymbolRegistry::instance().remove(symbols_);
+}
 
 namespace {
 
@@ -165,7 +171,7 @@ void* TBCExecutable::getInvocableFunctionPtr(const std::string& member) {
 	if (it == program->functionIndex.end()) {
 		throw RuntimeException("tbc: unknown function \"" + member + "\"");
 	}
-	return program->closures[it->second]->code();
+	return closureEntry(*program, it->second);
 }
 
 bool TBCExecutable::hasInvocableFunctionPtr() {

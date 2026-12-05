@@ -124,14 +124,14 @@ unchanged from the cut-over on, on every enabled backend.
    | `nir-components` | PR 1 | `nautilus-nir-tests`: unit tests, `.nir` text tests, golden images | always |
    | `nir-chain` | PR 4 | execution-test functions through `NirChain`, plus the fuzzer replay and corpus op-count `NirChain` modes (M3.1) | until the cut-over, then replaced by the normal matrix |
    | `api-compat` | PR 6 | `test/api-compat/` on every enabled backend (GPU tests from PR 18) | from the cut-over |
-   | `latency-corpus` | PR 2 | corpus under callgrind in the pinned container (single-tier, ASLR off, CPU dispatch pinned, [10 §2](10-observability.md)), as instruction-count ratios against the recorded 0.3 baselines (gated); wall clock (reported) | from the cut-over (before: reports the 0.3 pipeline) |
+   | `latency-corpus` | PR 2 | corpus under callgrind in the pinned container (single-tier, ASLR off, CPU dispatch pinned, [10 §2](10-observability.md)), as instruction-count ratios against the recorded 0.3 baselines (gated); wall clock (reported). Built as two jobs: `callgrind-gate` (the counts, gated, [10 §2.1](10-observability.md)) and `latency-corpus` (wall clock, reports) | from the cut-over (before: reports the 0.3 pipeline) |
    | `baselines-0.3` | PR 2 | on `nautilus-0.4`: checks out `main`, builds it in the same container with the corpus driver and refreshes `test/baselines/0.3/` | — |
    | `nebulastream-0.4` | PR 2 | NebulaStream against `nautilus-0.4` (D16) | from the M4 exit (before: reports) |
    | `tpch-duck` | PR 9 | nautilus-duck TPC-H tracing and execution | from the M4 exit (before: reports) |
    | `stencil-check` | PR 5 | `tools/stencils/build_stencils.py` output matches the checked-in `tbc` stencil tables for all three targets | always |
    | `asm-diff` | PR 7 | `asmjit` assembly of the corpus against the 0.3 baseline | from PR 7 or PR 6, whichever is later (before the cut-over it would diff 0.3 against itself) |
    | `nebulastream-cache` | PR 13 | the NebulaStream suite cold, then warm, with `ENABLE_CACHE_PLUGIN=ON` (M5.7, [08 §5.1](08-caching.md)), manual or nightly | reports; the M5 exit is checked on the reference machine |
-   | `llvm-ir-test` and the inlining-plugin step (existing) | — | MLIR reference IR and the `inlining` plugin suite | off from PR 6 to PR 8 (M4.5), while MLIR is switched off |
+   | `llvm-ir-test` and the inlining-plugin step (existing) | — | MLIR reference IR and the `inlining` plugin suite | never switched off: MLIR stayed on through the bridge (PR 6), the LLVM IR tests pinned `tracing.nirTracer=false`; on the NIR pipeline with regenerated reference IR from PR 8 (M4.5) |
    | `doc-check` | PR 2 | paths, targets, options and skills named in `AGENTS.md` and skills exist | always |
    | GPU legs (existing) | — | the three `-DENABLE_GPU_PLUGIN=ON` legs | build without the plugin from PR 6 to PR 17 ([17 §3](17-gpu.md)) |
    | `gpu-metal` (existing macOS leg) | PR 17 | the Metal suite on the hosted macOS runner, with Metal API and shader validation | from PR 17 |
@@ -192,8 +192,215 @@ opened as drafts early and kept up to date with the branch.
 | 18 | GPU production features and validation: shared memory, atomics, warp ops, math; device-code caching, artifacts carrying the NIR image; Metal benchmarks and validation tooling, `docs/gpu.md` | M7.5–M7.7 | 13, 17 | 5–12 |
 | 19 | Documentation, migration guide, release validation, merge and tag | M8.1–M8.3 | 13–18 | 2.5–7 |
 
+**State and next steps (end of the autoresearch session; PR 6 is opened since, see its status below).** PRs 1–4 are open as
+a stack (#570 ← #571 ← #572 ← #573, all drafts). Open in them: M2.1's
+direct-recording tracer (#572 maps the 0.3 trace instead), the `NirChain`
+fixture and `useCount` (#573), and the reference machine and the published CI
+image (#571, need an owner; the callgrind gate and identity check are built, 10 §2.1). Continue in
+this order:
+
+1. **PR 5 (M4.0, M4.1): backend interface, `nautilus-nir-run`, `tbc` on
+   NIR.** It needs only PR 2, and it is the missing piece for everything
+   open in the stack: `NirChain` (new tracer → conversion → `tbc`) can then
+   check #572 and #573 on every execution test and in the fuzzer.
+2. **`NirChain` and the rest of PR 4** (fixture, fuzz-replay and corpus
+   modes, the `nir-chain` CI leg, `useCount` if M3.8 is near).
+3. **M2.1 proper** (`FlatTrace`, tag map, index-based replay cursor,
+   allocation-counter test), validated through `NirChain`; then M2.0's
+   remaining measurements.
+4. **PR 6 (cut-over)** only when 1–3 are green; then PRs 7–8 in parallel.
+
+Housekeeping first: check that CI is green on the four heads (the
+`baselines-0.3` workflow was fixed on PR 2), and retarget stacked PRs to
+`nautilus-0.4` as their parents merge.
+
+**PR 1 status.** M1.1–M1.6 are implemented on `claude/nir-format-pr1` (code in `nautilus/src/nautilus/nir/`,
+tests in `nautilus/test/nir-tests/`, conformance material in `nautilus/test/data/nir-conformance/`). Where the code
+differs from the work packages above:
+
+- **Load is not zero-copy yet** (M1.5): `loadImage` copies the sections into the `Module` vectors. Zero-copy needs a
+  `Module` that can hold spans over a buffer; it is deferred to the PR that first needs the saving (PR 12, M5.5).
+- **`OptionRegistry` is compiled into `nautilus-nir`** (M1.4a), not into `nautilus`, until the cut-over links the two;
+  `options.hpp` is untouched.
+- **Debug sections** are read and written but dropped by `canonicalize` (M1.4): remapping them needs the debug
+  producers of M4.9.
+- **Not in this PR** (they depend on the registry of PR 2): extension checks `NIR-V070`–`V072`, `NIR-L010`–`L012` and
+  `NIR-L015`. PR 2 adds all of them but `NIR-L015` (portable pointers; no producer yet): images hold image-local
+  extension ids (`ExtensionIds.cpp`; the writer translates, the loader resolves by name and version, the canonical form
+  and the hash go through the writer, so they do not depend on process ids). The extension productions of the text form (M1.3a: `extension` lines, `!` types and bytes constants,
+  extension operations printed and read from their operand shape, intrinsic callees) landed in PR 2 with the registry.
+- **Bundling** (§8.5) is M5.4: `writeImage` serializes imports as they are, which the loader then rejects
+  (`NIR-V038`); the hash input of such a module (§7.3) is written the same way.
+- **Fuzzing:** `nautilus-nir-fuzz` (libFuzzer) and `nautilus-nir-fuzz-replay` (any compiler, deterministic mutation).
+  Five crashes were found and fixed while writing them, and a sixth by the exit run (a canonical form that dropped its
+  only process-local pointer kept the `processToken`, V040); see the commit messages. The one-CPU-hour exit of M1.6 is
+  met: 69.1M executions in 3601 s on the final code without a crash.
+
+**PR 3 status.** Part 1 is on `claude/nir-tracer-pr3`: the mapping from a finished 0.3 trace to pre-SSA NIR
+(`tracing/nir/NirTrace.cpp`, checked by `tracing.verifyNir` over the whole test suite and by golden dumps in
+`test/data/*/nir`), M2.0's statistics, hashed trie children (`distinctSites1024` tracing -67% instructions) and the
+new `TracingInterface` hooks. Not yet: the second recorder that writes `FlatTrace` directly (16-byte records, open
+addressing tag map, index-based replay cursor, no `malloc` per recorded op) and the allocation-counter test. The
+conversion of PR 4 reads pre-SSA NIR from either producer, so it starts from `toPreSSA`; the direct recorder then
+replaces the producer in its own PR. Spec change found on the way: `NIR-V051` counts an `assign` as a write of the
+variable (13 §6.2), because the tracer's reconciling `assign` of #95 writes a variable that the other arm defined.
+
+**The direct recorder (#576, M2.1).** `NirTracer` records pre-SSA NIR into `FlatTrace` and is selected by
+`tracing.nirTracer`; the execution tests and the fuzzer ran it as `nir-direct` until PR 6 made it the default. Evidence, from the tests in
+`nautilus/test/tracing-tests/NirTracerTest.cpp` and `NirTracerAllocationTest.cpp`: golden pre-SSA dumps of ten functions
+(`test/data/nir-trace/`, `NAUTILUS_UPDATE_GOLDEN=1` rewrites them) including a `val` initialised from a constant and
+assigned in a loop, a copy assigned in a loop and #95; the converted SSA of the direct tracer equals that of the 0.3
+tracer plus `toPreSSA` on all of them; and the allocation counter: 0.013 heap allocations per recorded operation in
+steady state (62 for a 6-operation function, 128 for `distinctSites1024`'s 5122). Callgrind instructions per trace
+(`nautilus-tracing-corpus`, Clang 21, Release; `main` at `71ce5f76`, the 0.3 tracer of this branch, and the direct
+tracer including its write-out to a `nir::Module`): `distinctSites1024` 23.2 M / 8.1 M / 8.8 M, `chainedIf100`
+15.6 M / 15.5 M / 12.4 M. So the ≥ 30 % target on `distinctSites1024` is met against `main` (−62 %), and almost all of
+it comes from PR 3's hashed trie: the direct tracer itself costs 9 % more than the 0.3 tracer there, because it also
+builds the module that the 0.3 path builds later (`toPreSSA` or the IR conversion), and 20 % less on `chainedIf100`.
+The shared tag recording (`createReferenceTagBuildin`, trie `append`) is 40 % of what is left. `traceExtOp` records
+extension operations whose operands are values (the conversion does not handle extension instructions yet, so the
+chain stops at the pre-SSA module for them). Not supported by this tracer: `dump.copySites`.
+
+**PR 6 status.** The engine runs the NIR pipeline by default (`claude/nir-cutover-pr6`, stacked on the direct
+tracer of #576): the direct NIR tracer, the conversion, then the backend. `tbc` compiles the SSA module as it is. The
+owner decided to keep a temporary bridge for the backends without a NIR port so that the PR stays reviewable, and that
+changes M4.2 and §2 step 2 as follows:
+
+- **Bridge instead of switch-off.** `asmjit`, `mlir` and `cpp` stay on and get the 0.3 IR built from the SSA module
+  (`compiler/NirToIR.*`, run by `CompilationPipeline::prepareFor`, on the promotion thread for a background tier). It
+  infers the sign of integers (NIR is signless) from the operations and signatures that state it, turns landing pads
+  into the destructor lists of their calls, and runs only the exception-region preparation. The 0.3 backends keep
+  their lowerings; PRs 7 and 8 replace backend and bridge together. A backend that has a NIR port says so with
+  `CompilationBackend::compilesNir()`. Intrinsics need nothing: the 0.3 backends find them by address in the
+  `IntrinsicRegistry`, and `tbc` calls their fallbacks as before.
+- **Nothing is deleted.** The 0.3 pipeline (`TraceContext`, `ExecutionTrace`, the trace-to-IR conversion, `compiler/ir/`
+  with its passes) stays as the fallback `tracing.nirTracer=false` for one release, and so do `NirChain` (`nir-tbc`
+  test backends, which check the mapping from the 0.3 trace) and `test/ir-pass-tests/`. They go with the last 0.3
+  backend (PRs 7 and 8). The sources of no backend are excluded from the build.
+- **D10/D11 on the bridged backends.** The bridge does not apply checked division, masked shifts and saturating
+  float-to-int casts: `asmjit` and `mlir` behave as in 0.3 until their ports. `tbc` applies them, and `cpp` since M4.3.
+- **M4.3 (`cpp` on NIR) is done in PR 7.** `CPPNirLowering` prints C++ from the SSA module and `cpp` returns true from
+  `compilesNir()`, so it leaves the bridge and applies D10/D11 (checked `div`/`rem` through the captured-call `try`,
+  masked shifts, saturating casts as helpers in the source, `memcpy` memory access, no signed overflow). Every
+  execution test passes on it (1035 tests of `ctest --preset dev`). The loop that got there (autoresearch, metric = failing
+  assertions and crashed tests): 1504 for the scaffold that throws, 20 with the lowering, 4 once every function is a
+  symbol under its exact name, 0 with quoted symbols and the statistics tests told that `cpp` compiles NIR. `nautilus-nir-run` calls native executables through dyncall, so the `.nir` corpus (division, shifts, casts, exceptions) also runs on `cpp`; breaking the minimum-divided-by-minus-one check, the shift mask or the saturating NaN case in the lowering fails exactly `division`, `shifts` and `casts`.
+- **M4.4 (`asmjit` on NIR) is done in PR 7b (#579), stacked on #578.** `X64NirLowering` and `A64NirLowering` lower the SSA
+  module to AsmJit's `Compiler` without the 0.3 IR; `asmjit` returns true from `compilesNir()` and registers
+  `AsmJitNirBackend`, so `mlir` is the last backend on the bridge. Allocator, peepholes, options and `asmjit.lowering.*`
+  counters are the 0.3 ones; D10/D11 are explicit (cold block for checked `div`/`rem`, masked narrow shifts, saturating
+  casts); the plugins' intrinsic handlers take an `IntrinsicCallContext` and serve both lowerings. See the notes of
+  `backends/AGENTS.md`. Deferred: the 0.3 providers stay for `legacy-asmjit` until M4.2; the line table of 05 §4.4
+  step 3 and `perf`/`debug` came with M4.8; the callgrind ratio gate is the `callgrind-gate` leg (it has the backend ratios on `tbc` and `asmjit`; the `asm-diff` leg
+  compares code size against the recorded 0.3 corpus).
+- **M4.5 (`mlir` on NIR) is done in PR 8**, stacked on PR 7, by the same method (the loop: autoresearch, metric = failing assertions
+  and crashed tests of `ctest --preset full`): 1582 for the scaffold that throws (1579 failed assertions, 3 crashed), 9 with the
+  lowering, 0 with the intrinsic handlers on the NIR call and the ABI attributes of arguments (only below 32 bits). `mlir`
+  returns true from `compilesNir()`; `MLIRNirLowering` lowers SSA NIR to `func`/`cf`/`arith`/`llvm` with the checks of D10 (a cold
+  block that calls `nautilus_rt_throw_arith`, masked shifts) and `llvm.fptosi.sat`/`fptoui.sat` (D11); a landing pad is an
+  `llvm.landingpad` block in front of the pad body, which receives the exception as a block argument. The plugins' intrinsic
+  handlers (`std`, `simd`, `builtin`, `specialization`, and the memory ones of the core) take a `NirIntrinsicCall` and are
+  registered once; the 0.3 lowering reaches them through an adapter, so there is one body, not two. They are keyed by the
+  address of the native function, for external callees as for intrinsic ones. `MLIRThreadState` keeps the `MLIRContext`
+  (without a thread pool, `mlir.enableMultithreading` now defaults to false) and the `TargetMachine`s of a thread, the host is
+  detected once; the MLIR pass pipeline verifies once, after the lowering (`NAUTILUS_IR_VERIFY=1` verifies after every pass).
+  `NirExtensionHooks` is the hook for extension types and operations (M6.5). The corpus runs on `mlir` (`nir-run-mlir-*`; nir-run
+  calls a natively unwinding executable through a typed function pointer, because dyncall's kernel has no unwind info);
+  the mutation check fails exactly `division`, `shifts` and `casts`. The LLVM IR tests no longer pin the 0.3 pipeline and their
+  reference IR is regenerated, in a commit of its own (saturating casts, masked shifts, cold division checks, the value order
+  of the conversion; `engine.normalizeFunctionNames` gives `runtimeFunc<N>` names in the lowering since the NIR tracer does not
+  normalize); the `inlining` suite passes on NIR.
+  **Not done, and why:** (1) DWARF and the instruction -> line map of the NIR printer (the replacement of `IRLocationPass`), and
+  `DebugInfoExecutionTest` on the NIR text form: done in M4.8 (below). (2) The
+  engine-owned worker pool sized by `engine.tiered.promotionThreads` (M4.7): contexts are per thread and have no pool. LLJIT
+  still builds a `TargetMachine` per module for code generation, as ORC may generate code on any thread at the first call.
+  (3) `MLIRLoweringProvider`, the `IRLocationMap` source and `MLIRCompilationBackend`'s IR path stay for the 0.3 pipeline, like
+  `CPPLoweringProvider`; they go with it. (4) Imported callees (done in M4.6). (5) Not measured against the 0.3 path on the reference
+  machine: the fixed cost per compile is covered by a test that a second compile on a thread builds no context and no target
+  machine, not by a microsecond figure.
+- **Tests.** Every execution test, plugin test and the fuzzer run each backend on the default pipeline; `legacy-tbc` and
+  `legacy-asmjit` run the fallback. Tests of the 0.3 pass statistics, dumps and tbc lowering options pin
+  `tracing.nirTracer=false`; `CompilationStatisticsTest` has the NIR counterparts. Not ported from M4.2's list:
+  `TracingTest`, `RegionTest`, `NoThrowInferenceIntegrationTest`, `InvokeExceptionExecutionTest`'s trace-level cases,
+  `AliveVariableHashTest`, `tracing/CopyAttribution.*`, `TracingBenchmark`, the playground runner (pinned to the 0.3
+  pipeline) and `tools/vscode-nautilus-ir`: they call the 0.3 API directly, which is still there. `test/data` is not
+  regenerated for the same reason. Not started: the `api-compat` leg change, the corpus gates against the 0.3 baselines
+  (the corpus statistics now count the bridged IR), and the fuzzer's generation of D10/D11 edge cases.
+- **Debug information and perf** ran on the 0.3 trace until M4.8, which gave NIR its debug producers; only `dump.copySites`
+  still selects the 0.3 pipeline, and it is the one place the default depends on options.
+- **Found on the way.** Both NIR tracers wrote cleanup lists in registration order, although 13 §3.4 says destruction
+  order, so pads destroyed in construction order; fixed in its own commit. The 0.3 backends' `ir.*` options configure
+  the fallback only.
+**Compile-time cost of the direct recorder (#576).** `nautilus-compile-bench` (`-DENABLE_BENCHMARKS=ON`) compiles
+`add`, `fib`, `sum`, `internalCallLoop`, `straight`, `calls`, `loopBody` and chained ifs with `tracing.nirTracer` off and
+on in one binary and reports tracing, conversion (0.3: IR generation plus passes) and backend time per traced operation;
+`nautilus-tracing-corpus function[:N] [reps [mode]]` runs the same kernels under callgrind. First measurement: the NIR
+tracer spent a third of a small trace writing the module out and most of the rest in `malloc` (tables rebuilt for every
+function, a multimap node per constant, use counts nobody reads). After keeping the per-trace tables with the thread,
+the zero-filled tag map, the open-addressing constant pool and the cheaper write-out (callgrind instructions per
+`NirTracer::Trace`): `add` 36.7 K -> 20.3 K, `fib` 62.5 K -> 38.8 K, `sum` 67.8 K -> 43.0 K, `internalCallLoop`
+89.9 K -> 56.7 K, `straight(500)` 7.34 M -> 5.35 M, `calls(500)` 3.13 M -> 2.68 M. Median `tracing.ms` of the NIR tracer is
+now at or below the 0.3 tracer's on every kernel (the earlier 1.2-1.4x on the small ones is gone), 0.12-0.17 us per
+traced operation on linear code. What is left is shared with 0.3: the tag of each operation (a frame walk plus a trie
+descent, about 20 % of a linear trace) and the `val<T>` bookkeeping. Chained `if`s trace in time quadratic in their
+number (every explored path replays the prefix before it, 0.07 / 1.6 / 11.8 ms for 10 / 100 / 300 ifs), on both
+tracers; each `if` in its own `region()` is linear (0.04 / 0.30 / 1.0 ms).
+
+**Where the tag cost goes, and what is left (#576).** Upper bounds, measured by stubbing the cost away on `straight(500)`
+(5.35 M Ir per trace at the time; the stubs are only valid on straight-line code): a free tag (stack walk plus trie
+descent) saves 1.56 M (29 %), of which the walk is about 0.5 M and the descent 0.85 M (six appends of 31 instructions per
+operation); the tag map's inserts and growth 0.83 M (18 % of the time); the `val<T>` reference counts 0.25 M (4.6 %). Done:
+a stack-keyed cache in front of the trie descent (shared with 0.3, same nodes), a tag map that clears in constant time and
+keeps its table across traces, inline `inTracer` / reference counts / static-variable hash, block-wise write-out, a leaner
+replay step. `straight(500)` 5.35 M -> 3.93 M, `calls(500)` 2.67 M -> 2.22 M, `chainedIf(100)` 14.3 M -> 12.3 M; the 0.3
+tracer gains 8-9 % on the same kernels, and is 4 % slower on `distinctSites1024` (every tag misses the new cache).
+Not done, and why: recording tags only at control-flow points does not work, because a merge or loop re-entry can be
+detected at any operation (the first one after the join), so every operation needs its program-point identity when it is
+recorded; the replay already needs no tag (it follows the cursor). What remains in a linear trace is about 870
+instructions per operation: the tag (about 160), the `val<T>` machinery and reference counts (about 150), the tag map
+(about 100) and the write-out (about 250). Chained `if`s stay quadratic.
+
 M2.7 (lazy copies) is an investigation; if it is adopted, it lands as its
 own PR after PR 9.
+
+**PR 9 status (M2.2–M2.6, M2.8; M2.7 not done).** Built on the direct tracer of #576 and the cut-over:
+
+- **M2.2.** R3: a paused scope publishes a thread-local flag (`detail::pausedFast`) and the `val` holders return on it
+  (checked on the slow path, so the common case pays nothing). R2: a region in a replay is found by the entry block that
+  the recorded path enters (`FlatTrace::seekBlock`, memo keyed by block id), without a snapshot. R4: `tracing.unwindPausedPasses`
+  (a private `PausedPass` exception caught in `runScope`, the swallowed case detected after the body returns and counted as
+  `tracing.unwindFallbacks`). **The R4 default stays off**, for three reasons. The data the plan asks for (NebulaStream, TPC-H)
+  is not available to this PR. A `noexcept` frame or a destructor between the traced code and its scope would terminate the
+  process. And the fuzzer, given a peer with R4 on, found at once that the skipped C++ tail includes host-side bookkeeping:
+  the loop-frame stacks of its evaluator were left behind, so a value outlived its construct (`NAUT-T004`); R4 is only for traced
+  code without such state, so it has no fuzzer peer. Measured on `chainedIf/100` (`tbc`, dev build, 3 repetitions): without
+  R4 101 passes, 30100 replayed and 14751 paused operations, re-run share 0.91, tracing 0.72 ms; with R4
+  `tracing.pausedOperations` is 0 (99 unwound passes) but tracing takes 1.01 ms, because a throw (about 3.5 µs) costs more
+  than the paused tail it saves (0.10 ms of the re-run time in all). On this corpus R4 does not pay; whether it does on
+  TPC-H or NebulaStream is the open question the `tracing.rerun.share` key and `tools/tpch/summarize.py` can answer.
+- **M2.3.** The std plugin takes `const val<T>&` (1115 parameters). On the std plugin's own tests the recorded copies fall
+  from 4840 to 2504 (-48%), the recorded operations by 9%. `tools/tpch` (`run-tpch.sh`, `summarize.py`), the
+  `tpch-duck` workflow and the TPC-H step of `baselines-0.3` implement the job and the 0.3 baseline; **none of it has run**,
+  because nautilus-duck is an external repository that the session that wrote this had no access to. The jobs are skipped
+  until the repository variable `TPCH_DUCK_ENABLED` is `true`; the commands that build and run nautilus-duck are variables of
+  `run-tpch.sh` to confirm with its owner. The "a quarter below the 0.3 baseline on TPC-H" criterion is therefore open.
+- **M2.4.** `NAUT-T001`…`T005` (constant loop, path explosion, replay share, value escaping a region or construct, invalid
+  exit), `engine.diagnostics`, `docs/diagnostics.md`, the `debug-trace` skill. The plan's "state differs at the end" check of a
+  region is folded into `T004`: with `val`s alive at the end already rejected, only a `static_val` that outlives its
+  scope could trigger a separate code, and a region's scope sees none of the outer ones.
+- **M2.5.** As in 01 §5: construct scopes are memoized by entry block, optimistic, restarted after `FlatTrace::rollback`;
+  one difference: the table-by-table truncation of the plan lists the callee queue, data objects and `extra`; those stay
+  (nothing refers to them after the restart, and the canonical form drops what is unused). Tests:
+  `ExplicitControlFlowTest.cpp`, `NirTracerFrontendTest.cpp`; the corpus twins `chainedIfExplicit` and `loopBodyExplicit`; the fuzzer
+  writes If/Loop/While nodes explicitly for none, all or the odd nodes of a program, with a `force-construct-restarts` peer.
+  Callgrind, pinned image: tracing the explicit `chainedIf/300` takes 3.48 M instructions against 153 M for 0.3's implicit one
+  (2.3%), and the whole compile on `tbc` 4.1%; `loopBodyExplicit/10000` compiles in 11% of 0.3's instructions. The other
+  cases stay inside their ratchets: the per-record cost of the frontend work was brought back to the level of the M4.8
+  branch (the undo log of the tag map is gone; a rollback erases the entries of the dropped records by walking the table).
+  On the explicit `chainedIf` every size traces in `1 + 2·N` passes (the function, two arms per `if`), zero replayed and
+  zero paused operations.
+- **M2.6.** `nautilus/data.hpp`; the conversion folds loads at constant offsets from `data.addr`. Persistability is M5.3.
+- **M2.7.** Not started.
 
 **Before the cut-over,** PRs 1–5 and 7 can land: they add code the engine
 does not call yet (PR 7's backends are switched on by PR 6). After PR 2,
@@ -631,6 +838,23 @@ README §6 and [02 §8](02-nir.md).
   conventions for this branch).
 - **Done when:** `doc-check` passes and fails on a planted stale path.
 
+**M1.8–M1.11 status (PR 2):** the chunk pool is in (`common/ChunkPool.*`); the corpus check against the baseline holds: the
+IR operation and allocation counts of the corpus are those of `main`, and `calls` and the other cases compile in the same
+time (13.0 ms against 13.1 ms for `calls` 5000 on `tbc`, seven repetitions each). `bc` is removed. The corpus driver is
+`nautilus/test/benchmark/latency-corpus/` with a reporting `latency-corpus` CI job; `tools/baselines/record-0.3.sh` builds
+`main` with it and records the corpus and, from the IR dumps of the execution tests, the inferred `FunctionAttributes` and
+the operation count after 0.3's passes of 305 functions: committed in `nautilus/test/baselines/0.3/`, refreshed by the
+`baselines-0.3` workflow. `test/api-compat/` holds 16 of 0.3's test files, `ExecutionTest.cpp` with three cuts, and the
+examples (each pinned backend recorded in its CMake file). `nebulastream.yml` runs for `nautilus-0.4`, and
+`.github/docker/ci-0.4` with the `ci-image` workflow builds the pinned image. **The callgrind gate is in** (the
+`callgrind-gate` job, `tools/latency`, [10 §2.1](10-observability.md)): the corpus's compile cost in instructions on
+`tbc` and `asmjit`, as ratios against the `main`-built driver in the same image, with ratchet thresholds and the plan's
+targets in `nautilus/test/baselines/callgrind-gates.json`, and the identity check (two runs of this branch must give
+equal counts; they do, after `NAUTILUS_DETERMINISTIC=1` removed the clock and entropy reads of the unit id). The job
+builds the image itself and starts non-blocking. Still open and not code: the reference machine (needs an owner, §16),
+publishing the image and naming its digest in the measurement jobs (the repository owners; `.github/docker/README.md`),
+and making `callgrind-gate` a required check once its first runs on the branch have been stable.
+
 **M1 exit:** M1.1–M1.12 (with M1.3a, M1.4a and M1.7a) done; the spec is
 marked final ([13 §11](13-nir-spec.md)).
 
@@ -814,6 +1038,23 @@ criteria: [03 §6](03-conversion-and-passes.md).
   returns the right result on `tbc` through `NirChain` (exceptions excepted
   until M3.5); the `conversion.*` keys are reported and unit-tested.
 
+- **Status (PR 4):** built: Braun construction with the loop-aware
+  layout, loop-assigned variable sets (a header reads a variable the loop
+  never assigns from its single entry block, `invariantHeaderReads`), the
+  refold sweep (at most three sweeps over the emitted blocks,
+  `refoldSweeps`/`refoldedInsts`), the dead-value sweep and the
+  `conversion.*` keys (`.ms`, `.instructions`, `.phis`, `.removedPhis`,
+  `.folded`, `.cse`, `.refoldSweeps`, `.refoldedInsts`, `.deadBlocks`,
+  `.deadValues`, `.foldedBranches`, `.loops`; reported when the pipeline
+  builds the NIR, checked in `CompilationStatisticsTest`). Not built:
+  `useCount` during emission (nothing consumes it before M3.8), and the
+  corpus op-count mode of `NirChain`. The fuzzer replay runs the chain as the
+  peers `nir-tbc` and `nir-tbc-jit` (smoke corpus and seeds pass; it found a
+  tracer mapping and a conversion layout bug, both fixed). The execution-test mode exists:
+  the pseudo-backends `nir-tbc` and `nir-tbc-jit` (`tracing.nirChain`: 0.3
+  tracer, `toPreSSA`, conversion, `tbc` on NIR) run every execution test, and
+  all pass.
+
 #### M3.2 Folding and simplification rules · M · deps: M3.1
 - **Builds:** the rules of `ConstantFoldingAndCopyPropagationPass` and
   `AlgebraicSimplificationPass` as builder rules, IEEE-strict (D11: no
@@ -857,6 +1098,13 @@ criteria: [03 §6](03-conversion-and-passes.md).
   store in one arm; a load in a loop header with a store in the body.
 - **Done when:** `.nir` tests for each CSE case pass; the fuzzer is clean
   through the `NirChain` mode (M3.1) with block-local CSE on.
+
+- **Status (PR 4):** extended-basic-block CSE for pure values, loads and
+  calls of readonly-or-pure, `willReturn`, `noUnwind` callees, keyed on a
+  memory epoch that stores and possibly-writing calls renew and that every
+  block with several predecessors starts anew (`.nir` tests for the
+  if/else join and the loop header included). Dominator-scoped CSE is not
+  built; it waits for fuzzing through `NirChain`.
 
 #### M3.5 Landing pads · M · deps: M3.1, M3.6
 - **Builds:** cleanup lists → shared landing pads keyed by ordered
@@ -907,6 +1155,42 @@ criteria: [03 §6](03-conversion-and-passes.md).
 - **Done when:** `.nir` tests per pass; fuzzer clean with every optional
   pass enabled.
 
+- **Status (PR 10).** Built, in `passes/` (part of `nautilus-nir`, see its `AGENTS.md`): the copy-pass interface and
+  `PassManager` (groups run as fixed points up to `ir.maxPipelineIterations`, a `PipelineReport` per run), a mutable
+  per-function form (`MutableFunction`: stable uids, `encode` writes dense ids, pads last in order of first reference,
+  unreachable blocks dropped), a CFG with dominators and natural loops, and the three passes. **LICM** hoists
+  instructions without effect that cannot throw and read no memory (pure core and extension operations, unchecked
+  `div`/`rem`, calls with all six guarantee bits and `NO_UNWIND`) into the preheader, innermost loop first, making a
+  preheader block where the loop is entered through a branch or from several places; loads and stores stay (no alias
+  analysis). **Strength reduction** turns `base + iv * stride` into a loop-carried pointer for a 64-bit `iv` that the
+  one back edge steps by a constant (narrower than 0.3's: a 32-bit index would need a proof that it does not wrap).
+  **Inlining** replaces calls of non-recursive internal callees without function string attributes and at most
+  `ir.inline.maxInsts` instructions, callees first (Tarjan order), merging a single-block callee into the caller's block,
+  joining several returns in a block argument, copying alloca slots, continuing `resume` of a callee pad in the caller's
+  pad, and removing the internal functions nothing refers to afterwards (not when the module has debug regions). The
+  options: `ir.inline`, `ir.inline.maxInsts`, `ir.inline.crossModule`, `ir.enableLICM`, `ir.enableStrengthReduction`,
+  `ir.maxPipelineIterations`; `ir.runPasses` and `ir.runOptimizationPasses` pin them (03 §5, `docs/options.md`). The
+  options of the 0.3 passes the conversion replaced (`ir.disableConstantFolding` ... `ir.enableLocalCSE`) are accepted
+  and warn once. The passes run per compile in `CompilationPipeline::compileIR`, on a copy of the graph's module: the
+  tier-0 compile of a promoted module is latency-critical and skips them unless `ir.runOptimizationPasses` is true, tier
+  1 runs them. Statistics: `irPasses.<pass>.ms/.runs/.changes` (`inline`, `licm`, `strengthReduction`, plugin passes by
+  name), `irPasses.pipelineIterations`, `irPasses.totalMs`, `irPasses.inline.decisions` and `.importedModules`;
+  `explain()` shows them as `inlining`. The default compile does no work for any of it: one `hasIrOptions()` test and
+  two atomic loads. Tests: `PassTest.cpp` (every pass, the pass manager, the options), `data/nir-run/passes.nir` and
+  the nested pad case in `exceptions.nir`, and every `nir-run` file again with all passes on (`nir-run-tbc-optional-*`,
+  `nir-run-asmjit-optional-*`), `OptionalPassesTest.cpp` (statistics, engine, `explain()`).
+  **Cross-module inlining (from M4.6)** is built: an imported callee whose exporter is known (the registry's NIR, the
+  hash recorded at the link) has its body, with the internal functions of its module that it reaches, copied into the
+  importer as internal functions (`Transplant`), the call is retargeted and the ordinary inlining decides. A closure that
+  uses `bind.addr`, an extension operation, a function string attribute or an import of its own is not copied, nor one
+  above `4 * ir.inline.maxInsts` instructions; the reason is in `irPasses.inline.decisions`. The exporter hash of every
+  copied import is in `irPasses.inline.importedModules` (the key of 13 §7.3 is `nir::keyWithInlinedImports`; the caches
+  of M5 use it). **Not done, and why:** (1) the fuzzer harness has no mode that turns the optional passes on; the
+  `nir-run` corpus and the engine tests stand in until M2's fuzzer work (the replay driver reads `NAUTILUS_OPTIONS`, so
+  `ir.inline=true;ir.enableLICM=true;ir.enableStrengthReduction=true` runs it with every pass on); (2) loads are not
+  hoisted; (3) a copied exporter body keeps no debug locations; (4) a promoted exporter is not seen by an importer that
+  inlined it (13 §4.4.3: the name refers to one module while the importer is linked).
+
 #### M3.9 Plugin pass hooks · S · deps: M3.7
 - **Builds:** `afterConversion` and `beforeLowering` with required/optional
   marking ([03 §5](03-conversion-and-passes.md)).
@@ -914,6 +1198,19 @@ criteria: [03 §6](03-conversion-and-passes.md).
   any engine is constructed (the registry freezes then, M1.7).
 - **Done when:** a test plugin's required pass runs on latency-critical
   compiles and its optional pass does not.
+
+- **Status (PR 10).** Built: `ExtensionRegistry::registerPass(PassInfo)` (`extensions/PassInfo.hpp`: a name
+  `<plugin>.<name>`, `PassPoint::AfterConversion` or `BeforeLowering`, `PassRequirement::Required` or `Optional`, a
+  function `optional<Module>(const Module&, const PassEnvironment&)` that gets the options and, before lowering, the
+  backend), `passesAt`, `hasPassesAt` (an atomic counter: a build without plugin passes pays one load), and the freeze at
+  `NautilusEngine` construction, which M1.7 specified and the engine had not done. Required `afterConversion` passes run
+  once per module in `traceToNir`, before the link; all others per compile in `compileIR` with the core optional passes
+  (optional `afterConversion`, core, then `beforeLowering` in registration order), so tier 1 runs what the
+  latency-critical tier 0 skipped; legalization does not exist as a pass yet, so `beforeLowering` is the point right
+  before the backend. Tests: `nautilus/test/pass-tests/PluginPassTest.cpp`, a binary of its own with a plugin that
+  registers four passes from a static initializer and rewrites constants so that the test sees which module the
+  backend got: required passes run on the tier-0 compile of a two-tier module, optional ones only on tier 1 (or with
+  `ir.runOptimizationPasses=true`), neither optional kind with it `false`, required ones always.
 
 #### M3.10 M3 gate · S · deps: M3.2–M3.6
 - **Builds:** the op-count report against the 0.3 baseline in the corpus
@@ -924,6 +1221,16 @@ criteria: [03 §6](03-conversion-and-passes.md).
   and, once the `tpch-duck` job exists, on TPC-H kernels; no IR pass runs
   on a default compile (`irPasses.pipelineIterations` = 0, checked
   exactly).
+
+- **Status (PR 10).** Built: the corpus output has `nir_ops` (NIR instructions after the conversion), `refold_sweeps`,
+  `refolded_insts` and `pipeline_iterations` per case, and a case `loopInvariantReassign` (a variable assigned the value
+  it holds, inside the loop, N times); `tools/latency/opcount-report.py` compares `nir_ops` with the recorded 0.3
+  `ir_ops` and fails on more operations or on a pass on a default compile; the `latency-corpus` job runs it. The
+  compile-fail suite (`nautilus/test/compile-fail/`: each file names the message it must produce; the primary
+  `val<T>` now says what is wrong) and `OptionalPassesTest.cpp` (`irPasses.pipelineIterations` is exactly 0 on every
+  built backend). The callgrind gate's thresholds are unchanged. **Not done:** the TPC-H kernels (no `tpch-duck` job
+  yet) and the µs/op numbers on the reference machine; the PR description states what the instruction-count gate
+  allows, not measured reference-machine times.
 
 ## 10. M4 Backends, the cut-over, tiering
 
@@ -1073,6 +1380,39 @@ checked at M4.2.
 - **Done when:** cycles, signature and guarantee mismatches are rejected;
   an exporter's promotion is seen by importers; release order holds; every
   backend runs cross-module calls.
+- **As built.** `link::ModuleRegistry` (one per engine; `NautilusEngine::moduleRegistry()`) holds a `ModuleHandle` per
+  named module with the stages built → linked → compiled → released; `ModuleHandle::link` resolves, checks (exact
+  signature with extension kinds, `attrsImply`, cycle through the recorded import edges, exporter compiled) and binds
+  atomically; `link::ImportSlots` are the cells (release store, acquire load) and `link::ImportLink` owns them with the
+  pins on the exporters and the executables a slot has named (a running call may still be in the old code). The handle
+  is owned by `ModuleState::link`, so release order is ownership order: an importer pins its exporters, an exporter's
+  name stays registered while any importer lives. Promotion is seen through `ModuleState::version`: its `fetch_add` (the
+  one point every install of an executable passes, `CompiledModule::setExecutable` and the tier-1 promotion alike) calls
+  the observers the registry adds, which republish the slots of the importers. Host API: `createModule(name)`,
+  `NautilusModule::importFunction<Signature>(module, function[, assumed])` (early signature check, assumed attributes
+  copied from the export), `setFunctionAttributes` (declared guarantees of an export), `link::LinkError`. A named module
+  or one with imports compiles inside a `LinkSession`, which the pipeline reaches through the thread
+  (`LinkSession::current()`) after conversion: the module gets its name, its imports are linked, and the graph carries
+  the `ImportLink` to the backends (`HostEnvironment::imports`, tier 0 and promotion alike).
+  **Backends.** An imported call loads the slot (acquire on AArch64, a plain load where the target orders it) and calls
+  the entry point with the C convention of the signature: `tbc` (`LOAD` + `CALL_IND`), `asmjit` (x86-64 and AArch64),
+  `cpp` (`__atomic_load_n`) and `mlir` (an `llvm.load atomic acquire` and an indirect call). The exporter's exception
+  mode is that of its current tier and changes with a promotion, so a call that may throw goes through a typed thunk the
+  C++ front end registers per import (`ImportSlots::captureThunk`: `captureThrowingCall` for the backends that capture;
+  `frameThunk`: `callInExceptionFrame` for MLIR, which pushes an exception frame for a capturing exporter and rethrows
+  from it). An import without thunks (a hand-written module) is called directly, which is right when exporter and
+  importer have the same mode.
+  **Not done, and why:** (1) Cross-module inlining was not built here; it is done in M3.8 (PR 10). It is a mode of the
+  inlining pass of M3.8, which did not exist on this branch; the registry keeps what it needs (the exporter's SSA module, `ModuleHandle::module()`, and its structural
+  hash, recorded in `ImportLink::bindings` at the link, for the key of compiled code that inlines, 13 §7.3), but there is
+  no pass to inline with, and so no use for the rule that functions with `bind.addr` stay out. (2) `funcaddr` of an
+  imported function (the stub that calls through the slot): no front end takes such an address, and every backend
+  throws `NotImplementedException` for it. (3) The C API and loaded images link with the same registry, but have no
+  entry point yet (M5). (4) The exporter's structural hash is taken with the default options. (5) Imports need the NIR
+  pipeline: `tracing.nirTracer=false`, `debug` and `perf` throw at the call, and the bridge to the 0.3 IR (`NirToIR`)
+  rejects imported callees. (6) The exporter's attributes are the declared ones: the conversion infers the guarantees of
+  internal functions only, so an exported function guarantees nothing unless `setFunctionAttributes` says so. (7) The
+  `mlir` lowering could not be built in the session that wrote it (no MLIR in the `dev` preset); CI is its test.
 
 #### M4.7 Promotion service · L · deps: M4.5
 - **Builds:** [11 §4](11-tiered-compilation.md): engine-wide worker pool,
@@ -1091,6 +1431,19 @@ checked at M4.2.
 - **Done when:** the tests of [11 §6](11-tiered-compilation.md), except
   its Caches bullet (checked by M5.7), pass, including fault injection,
   the fuzzer with forced promotion and the thread bound with MLIR workers.
+- **Status.** Built: `PromotionService` (fixed worker pool, lazy start, `nice`/QoS background priority, admission
+  cap, `PromotionJob` states, cancellation through the token the backends already poll, shutdown that holds no mutex
+  while it joins or waits), the status API on `CompiledModule`/`CompiledFunction` and `NautilusEngine::waitForPromotions`
+  (`JITCompiler::waitForPromotions` underneath), policies `eager` and `manual`, early start with the late tier 0
+  dropped, the tier options settable alone and checked at engine construction, the promotion through
+  `CompilationPipeline::compileIR` with the unit ID `<tier 0>_tier1`. `TieredJITCompiler::waitForPendingPromotions`
+  and `retainedPromotionThreads` are gone. Workers disable `mlir.enableMultithreading` in their copy of the
+  options instead of sharing an `llvm::ThreadPool`: contexts are per thread and have no pool (M4.5).
+  **Not done, and why:** (1) the Caches bullet of 11 §6 and the L0 "one job per entry" rule (M5.7); (2) early start
+  is limited to a tier pair that both compile NIR (`canStartEarly`), because a backend that needs the 0.3 IR builds
+  it into the shared graph; the 0.3 pipeline and the GPU backends start after tier 0, as before; (3) `promotion.status`
+  and `promotion.error` of a failed promotion go to the tier-1 report that is logged and appended to
+  `NAUTILUS_STATISTICS_FILE`, not to the statistics of the module (the tier-0 report is immutable and shared).
 
 #### M4.8 Debug info and profiling (D14) · M · deps: M4.4, M4.5
 - **Builds:** `asmjit` symbols per function (and per region with source
@@ -1101,6 +1454,43 @@ checked at M4.2.
   pass; a `perf.sample` test passes on `asmjit`, including per-operation
   attribution through `JitSymbolRegistry::resolveLine`; the `profiling`
   plugin suite passes.
+- **Status (stacked on #594).** Built:
+  - *Producers.* With `debug`, `perf` or `perf.sample` the NIR tracer writes the debug sections of 13 §4.9
+    (`SessionState::emitDebugData`): the region table (name, call-site location, parent) from the regions the flat trace
+    already kept, the location of each function, and `debugInstRegions` from a per-record region (`FlatTrace::recRegion`,
+    kept only on request); the conversion carries the region of every instruction it emits (`bodySrc_`, the pre-SSA
+    instruction each temporary came from). `debugInstLocations` is `NONE`: the C++ location of each operation is not
+    recorded (0.3 never put it in DWARF; the lines are those of the NIR text). The pipeline no longer selects the 0.3 trace
+    for these options. Off, a trace pays a branch per function and the conversion one flag.
+  - *The printer's side output.* `nir::print(module, PrintLines&)` returns the text and the line of every instruction, block
+    and function: the replacement of `IRLocationPass` (03 §2.1). `Module::internDebugName/internDebugLocation/regionOf`.
+  - *`mlir`.* `MLIRNirBackend` writes the text where 0.3 wrote its IR dump (`backends/DebugSource.hpp`, shared with
+    `asmjit`), `MLIRNirLowering` gives every operation a `FileLineColLoc` in it (named `$<instruction>`, fused with the
+    region chain of `RegionScopeInfo`), the function header line, the shadow slot of every value under `debug`; the passes
+    of `mlir/debug/` and the jitdump and registry plugins are the 0.3 ones. It no longer throws for these options, and the
+    JIT is given the same flags as in 0.3 (codegen level under `debug`, jitdump, registry).
+  - *`asmjit` and `tbc.mode=jit`.* `asmjit` marks the code of each NIR instruction with a comment node (a `[Nautilus]` patch
+    of `BaseBuilder::serializeTo` reports its buffer offset; the node survives allocation and the peephole pass);
+    `tbc` records the NIR instruction of each bytecode word and the stitcher the offset of each stitched instruction.
+    `publishNirCode` (`backends/NirCodeProfile.cpp`) turns that into a symbol per function and per `region()` run in
+    `JitSymbolRegistry` (`execute::outer::hot`, as `mlir` names them), the line table `resolveLine` serves (the lines of the
+    printed module, written to the working directory), and, for `perf`, jitdump records written by `PerfJitDump` (the
+    format of the LLVM writer, its own file). The executables withdraw their symbols when they are destroyed.
+  - *Tests.* `DebugInfoExecutionTest` and `PerfJitDumpExecutionTest` run on the NIR pipeline (the expectations that named the
+    0.3 text, `nautilus {` and `Block_`, name the NIR text now); `ProfilingSymbolsTest` (symbols per function and region
+    on `asmjit` and the stitched `tbc`, per-operation attribution through `resolveLine` by what the lines of the two regions
+    do, withdrawal, nothing published unasked, tier 0 of the default engine, the jitdump pairing of debug-info and load
+    records); `SamplerTest` of the `profiling` plugin runs on `mlir` and `asmjit` (it is built without MLIR now); two
+    tracer tests on the debug sections (`NirTracerTest.cpp`). The `profiling` plugin suite was already a step of `pr.yml`.
+  **Not done, and why:** (1) the C++ source location of each operation (`debugInstLocations`, the "source tag" of 02 §3.2):
+  it needs the tag of every record resolved through DWARF, which no consumer reads yet; (2) `tbc` in interpreter mode
+  publishes nothing: its handlers are host code that the ELF symbols name, and a handler is shared by every instruction,
+  so an address says nothing about the NIR instruction (a per-handler range would be the host's own symbol size); (3)
+  the text form of NIR has no `loc`/`region` suffixes (the grammar of 13 §9 has them, the printer and parser do not), so
+  a module with debug sections prints without them and an image round trip is the way to keep them; (4) `debug` on
+  `asmjit` or `tbc` still records the sections and does nothing with them (no debugger interface for generated code
+  other than LLVM's); (5) `perf` jitdump files of `asmjit` and `mlir` are two files with the same pid in one process, which
+  `perf inject --jit` reads one after the other; not tried against a real `perf` here (no PMU in the session).
 
 #### M4.9 Agent items for M4 · M · deps: M4.7, M3.8
 - **Builds:** `CompiledModule::explain()` (also as JSON; fields for
@@ -1109,6 +1499,24 @@ checked at M4.2.
   ([15 §5](15-agent-experience.md)).
 - **Done when:** `explain()` is covered by a test; `affected-tests` maps a
   sample of changed files to the expected targets.
+- **Status.** Built: `CompiledModule::explain()` returning a `ModuleExplanation` (`include/nautilus/ModuleExplanation.hpp`,
+  `link/ModuleExplain.cpp`) with `toString()` and `toJson()`: the module's name and registry stage, the tier that runs
+  it and its backend, the two tiers with their backends and status (`active`, `replaced`, or the promotion state; the
+  backends come from `PromotionControl::tierBackends()`, which the compiler fills from the configuration it already
+  holds), the promotion status and error, the imported modules, per function its tier, backend, block and instruction
+  counts, guarantees and whether it is exported (from the module's NIR as the registry keeps it), and the statistics of
+  the running executable. `persistability` (M5.3) and `inlining` (M3.8) are present as `{"available": false,
+  "status": "not available yet", "milestone": ...}` and become data when those land. `explain()` only reads recorded
+  state: nothing was added to the compile path except two backend-name strings copied into the promotion's control.
+  `tools/agent/affected-tests` (files or `--base REF` to targets; `--json`, `--preset`), with its own `--self-test`
+  (every target of a rule is defined by CMake, a sample of files maps to the expected targets, the git path) that the
+  `doc-check` job runs; the `memory-check` skill (arena counters, the 40,000-module probe, ASan/LSan). Tests:
+  `ModuleExplainTest.cpp` (single tier, JSON, manual promotion before and after, interpreted).
+  **Not done, and why:** (1) the IR at each stage "on request" of [15 §4.3](15-agent-experience.md): it needs the
+  dump hooks to hand out their text, which M4.10 or a later item can add on top of this report; (2) per-function
+  tier and backend are those of the module, because one executable holds every function; (3) `functions` is empty
+  for a module without NIR (the 0.3 pipeline), and says so (`functionsAvailable`); (4) why a call was not inlined and
+  `artifact.ineligibleReason` wait for M3.8 and M5.3 as the task says.
 
 #### M4.10 M4 exit · S · deps: M4.3–M4.9
 - **Builds:** every backend switched on except GPU (M7,
