@@ -12,6 +12,7 @@ model computed from those measurements and says so on the figure.
 """
 import json
 import math
+import statistics
 import sys
 from pathlib import Path
 
@@ -100,7 +101,7 @@ def fig_compile(v, out):
 	fig, ax = plt.subplots(figsize=(9.0, 3.9))
 	for i, b in enumerate(order):
 		xs = sorted(v[f"comp_{comp_key(b)}_{k}"] for k in KERNELS)
-		med = xs[len(xs) // 2]
+		med = statistics.median(xs)
 		ax.scatter(xs, [i] * len(xs), s=60, color=COLOR[b], alpha=0.55, edgecolors="#FAFAFA", linewidths=1.5,
 		           zorder=3)
 		ax.plot([med, med], [i - 0.28, i + 0.28], color=TEXT, lw=2.2, zorder=4)
@@ -123,7 +124,7 @@ def fig_compile(v, out):
 
 
 # ---------------------------------------------------------------- F2 execution heatmap
-EXEC_KERNELS = [("sum", "array sum\n(10 MB)"), ("fibonacci", "fibonacci\nloop"), ("perfComposite", "composite\nkernel"),
+EXEC_KERNELS = [("sum", "array sum\n(10 MiB)"), ("fibonacci", "fibonacci\nloop"), ("perfComposite", "composite\nkernel"),
                 ("internalCall", "internal\ncalls"), ("externalCall", "external\ncalls")]
 
 
@@ -256,11 +257,16 @@ def fig_breakeven(v, out):
 # ---------------------------------------------------------------- F5 tiering timeline (model)
 def fig_tiering(v, out):
 	import numpy as np
-	t = np.logspace(-5, math.log10(8e-3), 3000)
+	te = 30.0  # ms
+	t = np.logspace(-5, math.log10(te * 1e-3), 3000)
 	rate = lambda b: N_SUM / v[f"exec_{b}_sum"]
+	# single_compile_mlir_* and tiered_* run without mlir.eager_compilation, so ORC
+	# generates the machine code on the first call. Add that cost, measured on the
+	# same kernel as the end-to-end run with one call minus the compile alone.
+	codegen = v["e2e_single_mlir"] - v["single_compile_mlir_addOne"]
 	t_bc = v["single_compile_bc_sumLoop"]
-	t_mlir = v["single_compile_mlir_sumLoop"]
-	t_promo = v["tiered_twotier_sumLoop"]  # tier-0 + background tier-1, end to end
+	t_mlir = v["single_compile_mlir_sumLoop"] + codegen
+	t_promo = v["tiered_twotier_sumLoop"] + codegen  # tier-0 + background tier-1 + first-call codegen
 	t_asm = frontend(v) + v["comp_asmjit_pointerLoop"]
 	lin = lambda t0, b: np.where(t > t0, (t - t0) * rate(b), np.nan)
 	tiered = np.where(t > t_bc, (np.minimum(t, t_promo) - t_bc) * rate("bc"), np.nan) + \
@@ -271,31 +277,34 @@ def fig_tiering(v, out):
 	ax.plot(t * 1e3, lin(t_asm, "asmjit"), color=COLOR["asmjit"], lw=2.4)
 	ax.plot(t * 1e3, tiered, color=TEXT, lw=2.6, ls=(0, (4, 2)))
 	ax.axvline(t_promo * 1e3, color=MUTED, lw=1, ls=":")
-	ax.text(t_promo * 1e3 * 0.93, 2.5e2, f"MLIR tier ready\nafter {t_promo * 1e3:.1f} ms", fontsize=11.5, color=MUTED,
+	ax.text(t_promo * 1e3 * 0.93, 2.5e2, f"MLIR code ready\nafter {t_promo * 1e3:.1f} ms", fontsize=11.5, color=MUTED,
 	        ha="right", va="bottom")
-	te = 8.0
 	ends = {"bc": lin(t_bc, "bc")[-1], "mlir": lin(t_mlir, "mlir")[-1], "asmjit": lin(t_asm, "asmjit")[-1],
 	        "tiered": tiered[-1]}
 	names = {"bc": "bc only", "mlir": "MLIR only", "asmjit": "AsmJit only", "tiered": "tiered bc → MLIR"}
-	for k, y in spread(ends, 0.34).items():
+	for k, y in spread(ends, 0.5).items():
 		ax.text(te * 1.06, y, names[k], va="center", fontsize=12.5, color=TEXT)
 	ax.set_xscale("log")
 	ax.set_yscale("log")
 	ax.set_xlim(0.01, te)
-	ax.set_ylim(1e2, 3e7)
-	ax.set_xticks([0.01, 0.1, 1, 8])
-	ax.set_xticklabels(["10 µs", "100 µs", "1 ms", "8 ms"])
-	ax.set_yticks([1e2, 1e3, 1e4, 1e5, 1e6, 1e7])
-	ax.set_yticklabels(["100", "1 k", "10 k", "100 k", "1 M", "10 M"])
+	ax.set_ylim(1e2, 2e8)
+	ax.set_xticks([0.01, 0.1, 1, 10, 30])
+	ax.set_xticklabels(["10 µs", "100 µs", "1 ms", "10 ms", "30 ms"])
+	ax.set_yticks([1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8])
+	ax.set_yticklabels(["100", "1 k", "10 k", "100 k", "1 M", "10 M", "100 M"])
 	ax.grid(color=GRID, lw=1)
 	ax.set_axisbelow(True)
 	ax.set_xlabel("Time since the query was registered (log scale)", fontsize=12, color=MUTED)
 	ax.set_ylabel("Elements processed", fontsize=12, color=MUTED)
-	fig.text(0.01, 0.01, "Model built from measured CI compile times and array-sum throughput.", fontsize=10.5, color=MUTED)
-	fig.tight_layout(rect=(0, 0.04, 0.84, 1))
+	fig.text(0.01, 0.01, "Model built from measured CI compile times and array-sum throughput.\nMLIR times include "
+	         f"≈{codegen * 1e3:.1f} ms of machine-code generation on the first call.", fontsize=10.5, color=MUTED)
+	fig.tight_layout(rect=(0, 0.08, 0.84, 1))
 	fig.savefig(out / "fig_tiering.png", dpi=220)
 	plt.close(fig)
-	return {"t_bc": t_bc, "t_mlir": t_mlir, "t_promo": t_promo, "t_asmjit": t_asm}
+	ra, rb, rm = rate("asmjit"), rate("bc"), rate("mlir")
+	t_cross = ((t_promo - t_bc) * rb - t_promo * rm + t_asm * ra) / (ra - rm)
+	return {"t_bc": t_bc, "t_mlir": t_mlir, "t_promo": t_promo, "t_asmjit": t_asm, "mlir_codegen": codegen,
+	        "tiered_overtakes_asmjit_s": t_cross, "tiered_overtakes_asmjit_elements": (t_cross - t_asm) * ra}
 
 
 def main():
@@ -310,7 +319,7 @@ def main():
 	summary = {
 	    "commit": run["commit"]["id"], "timestamp": run["commit"]["timestamp"],
 	    "crossovers_elements": cross, "tiering": tier,
-	    "median_compile": {b: sorted(v[f"comp_{comp_key(b)}_{k}"] for k in KERNELS)[8] for b, _, _ in BACKENDS},
+	    "median_compile": {b: statistics.median(v[f"comp_{comp_key(b)}_{k}"] for k in KERNELS) for b, _, _ in BACKENDS},
 	    "sum_ns_per_elem": {b: v[f"exec_{b}_sum"] / N_SUM * 1e9 for b, _, _ in BACKENDS},
 	}
 	(out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
