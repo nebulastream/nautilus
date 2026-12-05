@@ -50,6 +50,10 @@ Since the cut-over (plan PR 6) the engine's default pipeline traces to NIR and c
   bit); canonicalization decides that from what survives. A new kind of address in a module is a new case of
   `scanEligibility` and of `bundleImports` (`../passes/Bundle.cpp`), which copies every table an instruction can index:
   add the table there too, or an image of an importer loses it.
+- **One mapping of attributes.** `AttributeBits.hpp` turns `FunctionAttributes` into guarantee bits and back (a declared
+  `pure`/`readonly` implies `willReturn`; `AttrDeclared` marks a user declaration, which inference never overrides).
+- **The sign is asked of the operation.** `ext::isUnsignedOp(inst)` (or `nir::isUnsignedCoreOp`); plugins never switch
+  on a signed type (`cmake/CheckPluginSources.cmake` enforces it).
 
 ## Testing
 

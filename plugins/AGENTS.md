@@ -26,3 +26,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 - An extension operation or type that keeps a process address in its payload sets `portable = false` in its
   `ExtOpInfo`/`TypeInfo`: `scanEligibility` then reports `extension.nonPortable` and the module is not saved as a portable
   image. Constants and payloads must otherwise hold no addresses (use a runtime binding or a named pointer).
+- D10/D11 apply to plugins: an integer division in a handler or fallback throws `ArithmeticException` (register it
+  without `AttrNoUnwind`, so it gets a capture thunk), and shift amounts are masked to the width. Ask the operation for
+  the sign with `ext::isUnsignedOp`; the `plugins-no-signed-types` ctest rejects `Type::ui*`.
+- State what a callee does with `invoke<no_throw, ...>` (`nautilus/effects.hpp`); see `docs/functions.md`.

@@ -1,5 +1,6 @@
 #include "nautilus/tracing/nir/NirTrace.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
+#include "nautilus/nir/AttributeBits.hpp"
 #include "nautilus/nir/Builder.hpp"
 #include <algorithm>
 #include <bit>
@@ -65,20 +66,7 @@ uint32_t probabilityWord(double p) {
 }
 
 uint32_t attrBits(const FunctionAttributes& a) {
-	uint32_t bits = 0;
-	if (a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Ref) {
-		bits |= nir::AttrNoArgWrite | nir::AttrNoOtherWrite;
-	}
-	if (a.modRefInfo == ModRefInfo::NoModRef || a.modRefInfo == ModRefInfo::Mod) {
-		bits |= nir::AttrNoArgRead | nir::AttrNoOtherRead;
-	}
-	if (a.willReturn) {
-		bits |= nir::AttrWillReturn;
-	}
-	if (a.noUnwind) {
-		bits |= nir::AttrNoUnwind;
-	}
-	return bits;
+	return nir::attributeBits(a);
 }
 
 /// Everything that is shared by the functions of a module while it is converted.

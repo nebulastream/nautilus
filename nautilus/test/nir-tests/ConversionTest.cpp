@@ -279,6 +279,152 @@ func export pressa @f : (i64) -> i64 {
 	CHECK(text.find("div.s.checked") != std::string::npos);
 }
 
+// ---- the edge cases of D10 (06 §4, M6.1): one test per rule ------------------------------------------------------
+
+TEST_CASE("a division by 1 is the dividend and a remainder by 1 is 0", "[nir][conversion][fold][d10]") {
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64, i32) -> i64 {
+^b0(%0: i64, %1: i32):
+  %2 = div.s.checked %0, 1:i64 cleanup []
+  %3 = rem.u.checked %1, 1:i32 cleanup []
+  %4 = cast.zext %3 : i64
+  %5 = add %2, %4
+  [6] ret %5
+}
+)",
+	                      &stats);
+	CHECK(text.find("div") == std::string::npos);
+	CHECK(text.find("rem") == std::string::npos);
+	CHECK(stats.instructions <= 1);
+}
+
+TEST_CASE("a division by zero throws whatever the dividend is, and no longer keeps the dividend",
+          "[nir][conversion][fold][d10]") {
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = mul %0, %1
+  %3 = div.u.checked %2, 0:i64 cleanup []
+  [4] ret %3
+}
+)",
+	                      &stats);
+	CHECK(stats.throwingDivisions == 1);
+	CHECK(text.find("div.u.checked 0:i64, 0:i64") != std::string::npos);
+	CHECK(text.find("mul") == std::string::npos); // the dividend was only there to be divided
+}
+
+TEST_CASE("the minimum divided by -1 is a division by zero in the same form", "[nir][conversion][fold][d10]") {
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : () -> i32 {
+^b0:
+  %0 = rem.s.checked -2147483648:i32, -1:i32 cleanup []
+  [1] ret %0
+}
+)",
+	                      &stats);
+	CHECK(stats.throwingDivisions == 1);
+	CHECK(text.find("rem.s.checked 0:i32, 0:i32") != std::string::npos);
+}
+
+TEST_CASE("a divisor that a range proof keeps from 0 needs no check", "[nir][conversion][fold][d10]") {
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64, i8 zext) -> i64 {
+^b0(%0: i64, %1: i8):
+  %2 = cast.zext %1 : i64
+  %3 = bor %2, 1:i64
+  %4 = div.s.checked %0, %3 cleanup []
+  %5 = add %2, 100:i64
+  %6 = rem.u.checked %0, %5 cleanup []
+  %7 = add %4, %6
+  [8] ret %7
+}
+)",
+	                      &stats);
+	// `x | 1` is at least 1 and at most 255, and `x + 100` is at least 100
+	CHECK(stats.provenDivisions == 2);
+	CHECK(stats.uncheckedDivisions == 2);
+	CHECK(text.find("checked") == std::string::npos);
+}
+
+TEST_CASE("a signed division by a divisor that may be -1 is safe when the dividend cannot be the minimum",
+          "[nir][conversion][fold][d10]") {
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i32, i32) -> i32 {
+^b0(%0: i32, %1: i32):
+  %2 = shr.u %0, 1:i32
+  %3 = bor %1, 1:i32
+  %4 = div.s.checked %2, %3 cleanup []
+  [5] ret %4
+}
+)",
+	                      &stats);
+	// the divisor is odd, so not 0, and may be -1; the dividend is below 2^31, so it is not the minimum
+	CHECK(stats.provenDivisions == 1);
+	CHECK(text.find("checked") == std::string::npos);
+
+	// the same divisor and a dividend that can be the minimum: the division by -1 throws, so the check stays
+	ConversionStatistics unbounded;
+	auto kept = converted(R"(nir 1.0
+
+func export pressa @f : (i32, i32) -> i32 {
+^b0(%0: i32, %1: i32):
+  %2 = bor %1, 1:i32
+  %3 = div.s.checked %0, %2 cleanup []
+  [4] ret %3
+}
+)",
+	                      &unbounded);
+	CHECK(unbounded.provenDivisions == 0);
+	CHECK(kept.find("div.s.checked") != std::string::npos);
+
+	ConversionStatistics second;
+	auto text2 = converted(R"(nir 1.0
+
+func export pressa @f : (i32, i8 sext) -> i32 {
+^b0(%0: i32, %1: i8):
+  %2 = shr.u %0, 1:i32
+  %3 = cast.zext %1 : i32
+  %4 = add %3, 1:i32
+  %5 = rem.s.checked %2, %4 cleanup []
+  [6] ret %5
+}
+)",
+	                       &second);
+	// the divisor is in 1..256 (it cannot be -1), and the dividend is below 2^31 anyway
+	CHECK(second.provenDivisions == 1);
+	CHECK(text2.find("checked") == std::string::npos);
+}
+
+TEST_CASE("a divisor the analysis cannot bound keeps its check", "[nir][conversion][fold][d10]") {
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = div.s.checked %0, %1 cleanup []
+  %3 = add %1, 1:i64
+  %4 = div.u.checked %0, %3 cleanup []
+  %5 = add %2, %4
+  [6] ret %5
+}
+)",
+	                      &stats);
+	// `x + 1` wraps to 0 for x = -1
+	CHECK(stats.provenDivisions == 0);
+	CHECK(stats.uncheckedDivisions == 0);
+}
+
 TEST_CASE("a constant branch keeps only the taken edge and the dead block disappears", "[nir][conversion][fold]") {
 	ConversionStatistics stats;
 	auto text = converted(R"(nir 1.0
@@ -837,4 +983,137 @@ func export pressa @f : (i64) -> i64 {
 }
 )");
 	CHECK(print(ssa).find("func export @f") != std::string::npos);
+}
+
+// ---- declared effects (06 §3.3, M6.2) -----------------------------------------------------------------------------
+
+namespace {
+
+/// Two calls of one external callee with the same argument, the callee carrying `attrs` (`cleanup []` after a callee
+/// that may throw, which the pre-SSA module requires of such a call).
+std::string twoCallsOf(const std::string& attrs, bool mayThrow) {
+	const std::string cleanup = mayThrow ? " cleanup [] thunk #p1" : "";
+	return "nir 1.0\npointer #p0 = callee symbol \"lookup\"\npointer #p1 = thunk symbol \"lookup$thunk\"\ncallee #c0 = "
+	       "external #p0 : (i64) -> i64 attrs(" +
+	       attrs + ")\n\nfunc export pressa @f : (i64) -> i64 {\n^b0(%0: i64):\n  %1 = call #c0(%0)" + cleanup +
+	       "\n  %2 = call #c0(%0)" + cleanup + "\n  %3 = add %1, %2\n  [4] ret %3\n}\n";
+}
+
+constexpr const char* kPureBits = "noArgRead, noArgWrite, noOtherRead, noOtherWrite, willReturn, declared";
+
+} // namespace
+
+TEST_CASE("an external callee declared pure and nothrow is merged, a pure one without nothrow is not",
+          "[nir][conversion][attrs][declared]") {
+	auto both = convertedModule(twoCallsOf(std::string(kPureBits) + ", noUnwind", false));
+	CHECK(countOps(both, Op::Call) == 1);
+	// pure implies willReturn, but not noUnwind: the call may throw, so merging it would drop a throw
+	auto pureOnly = convertedModule(twoCallsOf(kPureBits, true));
+	CHECK(countOps(pureOnly, Op::Call) == 2);
+	// nothrow alone says nothing about memory
+	auto nothrowOnly = convertedModule(twoCallsOf("noUnwind, declared", false));
+	CHECK(countOps(nothrowOnly, Op::Call) == 2);
+}
+
+TEST_CASE("an external callee declared readonly and nothrow is merged until memory may change",
+          "[nir][conversion][attrs][declared]") {
+	auto ssa = convertedModule(R"(nir 1.0
+pointer #p0 = callee symbol "size"
+pointer #p1 = callee symbol "poke"
+callee #c0 = external #p0 : (ptr) -> i64 attrs(noArgWrite, noOtherWrite, willReturn, noUnwind, declared)
+callee #c1 = external #p1 : (ptr) -> void attrs(noUnwind)
+
+func export pressa @f : (ptr) -> i64 {
+^b0(%0: ptr):
+  %1 = call #c0(%0)
+  %2 = call #c0(%0)
+  [3] call #c1(%0)
+  %4 = call #c0(%0)
+  %5 = add %1, %2
+  %6 = add %5, %4
+  [7] ret %6
+}
+)");
+	CHECK(countOps(ssa, Op::Call) == 3); // one size() before the write, one after, and the write
+}
+
+TEST_CASE("the exception census counts call sites, calls that may unwind, cleanup and thunks",
+          "[nir][conversion][census]") {
+	auto pre = parseOk(R"(nir 1.0
+pointer #p0 = destructor symbol "~T"
+pointer #p1 = callee symbol "may"
+pointer #p2 = callee symbol "never"
+pointer #p3 = thunk symbol "may$thunk"
+callee #c0 = external #p0 : (ptr) -> void attrs(noUnwind)
+callee #c1 = external #p1 : (i64) -> i64
+callee #c2 = external #p2 : (i64) -> i64 attrs(noUnwind)
+callee #c3 = internal @quiet : (i64) -> i64
+
+func pressa @quiet : (i64) -> i64 {
+^b0(%0: i64):
+  [1] ret %0
+}
+
+func export pressa @f : (i64, ptr) -> i64 {
+^b0(%0: i64, %1: ptr):
+  %2 = call #c1(%0) cleanup [(#c0, %1)] thunk #p3
+  %3 = call #c1(%2) cleanup [] thunk #p3
+  %4 = call #c2(%3)
+  %5 = call #c3(%4) cleanup [(#c0, %1)]
+  %6 = div.s.checked %5, %0 cleanup [(#c0, %1)]
+  [7] ret %6
+}
+)");
+	ConversionStatistics stats;
+	auto ssa = convert(pre, {.countExceptionHandling = true}, &stats);
+	// what the trace recorded, which is what 0.3 emitted: three calls may unwind, two through a capture thunk
+	CHECK(stats.mayUnwindCallSites + stats.droppedUnwinds == 3);
+	CHECK(stats.captureThunks + stats.droppedCaptureThunks == 2);
+	// after the conversion the call of `quiet` cannot throw; the destructor in the landing pad is no call site
+	CHECK(stats.callSites == 4);
+	CHECK(stats.mayUnwindCallSites == 2);
+	CHECK(stats.cleanupCallSites == 1); // the first call keeps its pad
+	CHECK(stats.captureThunks == 2);
+	CHECK(stats.mlirThunks == 0);
+	CHECK(stats.checkedDivisions == 1);
+}
+
+TEST_CASE("the declaration of an internal function takes precedence over what its body shows",
+          "[nir][conversion][attrs][declared]") {
+	// `peek` stores through its argument, which inference would turn into "writes memory"; the declaration says it
+	// is pure, so its two calls are merged. Without the declaration they are not.
+	const std::string body = R"(nir 1.0
+callee #c0 = internal @peek : (ptr) -> i64 ATTRS
+
+func pressa @peek : (ptr) -> i64 ATTRS {
+^b0(%0: ptr):
+  [1] store %0, 1:i64
+  [2] ret 7:i64
+}
+
+func export pressa @f : (ptr) -> i64 {
+^b0(%0: ptr):
+  %1 = call #c0(%0)
+  %2 = call #c0(%0)
+  %3 = add %1, %2
+  [4] ret %3
+}
+)";
+	auto with = [&](const std::string& attrs) {
+		auto text = body;
+		text.replace(text.find("ATTRS"), 5, attrs);
+		text.replace(text.find("ATTRS"), 5, attrs);
+		return text;
+	};
+	ConversionStatistics declaredStats, inferredStats;
+	auto declared =
+	    convertedModule(with("attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn, declared)"),
+	                    &declaredStats);
+	CHECK(countOps(declared, Op::Call) == 1);
+	CHECK(declaredStats.declaredFunctions == 1);
+	CHECK(inferred(declared, "peek") == kPure);
+	auto undeclared = convertedModule(with(""), &inferredStats);
+	CHECK(countOps(undeclared, Op::Call) == 2);
+	CHECK(inferredStats.declaredFunctions == 0);
+	CHECK(inferred(undeclared, "peek") == (kNoRead | AttrNoUnwind | AttrWillReturn));
 }

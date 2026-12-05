@@ -1,7 +1,9 @@
 #pragma once
 
+#include "nautilus/common/DeclarationChecks.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/common/FunctionAttributes.hpp"
+#include "nautilus/effects.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_ptr.hpp"
 #include <functional>
@@ -65,6 +67,13 @@ public:
 #ifdef ENABLE_TRACING
 		if (tracing::inTracer()) {
 			auto functionArgumentReferences = getArgumentReferences(std::forward<FunctionArgumentsRaw>(args)...);
+			if (void* checkThunk = declarationCheckThunk()) {
+				// engine.checkDeclarations: the declaration is verified on every call instead of relied on
+				auto& resultRef = tracing::traceCallWithExceptionHandling(
+				    reinterpret_cast<void*>(fnptr), tracing::TypeResolver<R>::to_type(), functionArgumentReferences,
+				    checkedAttributes(), checkThunk);
+				return val<R>(resultRef);
+			}
 			if constexpr (NoUnwind) {
 				auto& resultRef =
 				    tracing::traceCall(reinterpret_cast<void*>(fnptr), tracing::TypeResolver<R>::to_type(),
@@ -96,6 +105,11 @@ public:
 #ifdef ENABLE_TRACING
 		if (tracing::inTracer()) {
 			auto functionArgumentReferences = getArgumentReferences(std::forward<FunctionArgumentsRaw>(args)...);
+			if (void* checkThunk = declarationCheckThunk()) {
+				tracing::traceCallWithExceptionHandling(reinterpret_cast<void*>(fnptr), Type::v,
+				                                        functionArgumentReferences, checkedAttributes(), checkThunk);
+				return;
+			}
 			if constexpr (NoUnwind) {
 				tracing::traceCall(reinterpret_cast<void*>(fnptr), Type::v, functionArgumentReferences, fnAttrs);
 			} else {
@@ -119,9 +133,54 @@ public:
 	}
 
 private:
+	/// The checking thunk of a declared call while `engine.checkDeclarations` is on
+	/// (nautilus/common/DeclarationChecks), null for a call that is not declared, has nothing to verify, or when the
+	/// checks are off.
+	void* declarationCheckThunk() const {
+		if (!fnAttrs.declared || !compiler::declarationChecksActive()) {
+			return nullptr;
+		}
+		unsigned checks = 0;
+		if (fnAttrs.noUnwind) {
+			checks |= compiler::CheckNoThrow;
+		}
+		const bool writesNothing = fnAttrs.modRefInfo == ModRefInfo::NoModRef || fnAttrs.modRefInfo == ModRefInfo::Ref;
+		if (writesNothing && !std::is_void_v<R>) {
+			checks |= compiler::CheckResultStable;
+		}
+		return compiler::declarationCheckThunk<R, FunctionArguments...>(checks);
+	}
+	/// What a checked call states: it may throw (the thunk captures what the callee throws), so the call keeps its
+	/// exception handling and is not merged or moved on the strength of the declaration.
+	FunctionAttributes checkedAttributes() const {
+		auto attributes = fnAttrs;
+		attributes.noUnwind = false;
+		return attributes;
+	}
+
 	FunctionAttributes fnAttrs;
 	R (*fnptr)(FunctionArguments...);
 };
+
+/// `invoke<no_throw>(fn, args...)`, `invoke<pure, no_throw>(fn, args...)`: a call with declared effects
+/// (nautilus/effects.hpp). The declarations take precedence over what is inferred, and a callee that is not
+/// `noexcept` but declared `no_throw` is called without exception handling.
+template <typename... Declarations, typename R, typename... FunctionArguments, typename... ValueArguments>
+    requires(sizeof...(Declarations) > 0 && (detail::is_declaration_v<Declarations> && ...))
+auto invoke(R (*fnptr)(FunctionArguments...), ValueArguments&&... args) {
+	constexpr bool noThrow = (std::is_same_v<Declarations, no_throw> || ...);
+	return CallableRuntimeFunction<R, noThrow, FunctionArguments...>(fnptr, declare<Declarations...>())(
+	    std::forward<ValueArguments>(args)...);
+}
+
+template <typename... Declarations, typename R, typename... FunctionArguments, typename... ValueArguments>
+    requires(sizeof...(Declarations) > 0 && (detail::is_declaration_v<Declarations> && ...))
+auto invoke(R (*fnptr)(FunctionArguments...) noexcept, ValueArguments&&... args) {
+	auto attributes = declare<Declarations...>();
+	attributes.noUnwind = true;
+	return CallableRuntimeFunction<R, true, FunctionArguments...>(fnptr,
+	                                                              attributes)(std::forward<ValueArguments>(args)...);
+}
 
 /// Invoke calls without attributes
 template <typename R, typename... FunctionArguments, typename... ValueArguments>
@@ -185,6 +244,22 @@ auto function(R (*fnptr)(FunctionArguments...) noexcept) {
 template <typename R, typename... FunctionArguments>
 auto function(R (*fnptr)(FunctionArguments...)) {
 	return CallableRuntimeFunction<R, false, FunctionArguments...>(fnptr);
+}
+
+/// `function<pure, no_throw>(fn)`: the callable of `fn` with declared effects (see `invoke<...>`).
+template <typename... Declarations, typename R, typename... FunctionArguments>
+    requires(sizeof...(Declarations) > 0 && (detail::is_declaration_v<Declarations> && ...))
+auto function(R (*fnptr)(FunctionArguments...)) {
+	constexpr bool noThrow = (std::is_same_v<Declarations, no_throw> || ...);
+	return CallableRuntimeFunction<R, noThrow, FunctionArguments...>(fnptr, declare<Declarations...>());
+}
+
+template <typename... Declarations, typename R, typename... FunctionArguments>
+    requires(sizeof...(Declarations) > 0 && (detail::is_declaration_v<Declarations> && ...))
+auto function(R (*fnptr)(FunctionArguments...) noexcept) {
+	auto attributes = declare<Declarations...>();
+	attributes.noUnwind = true;
+	return CallableRuntimeFunction<R, true, FunctionArguments...>(fnptr, attributes);
 }
 
 class MemberFuncWrapper {};
