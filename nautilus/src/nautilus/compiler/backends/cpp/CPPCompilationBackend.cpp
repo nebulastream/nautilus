@@ -5,13 +5,24 @@
 #include "nautilus/compiler/backends/cpp/CPPCompiler.hpp"
 #include "nautilus/compiler/backends/cpp/CPPExecutable.hpp"
 #include "nautilus/compiler/backends/cpp/CPPLoweringProvider.hpp"
+#include "nautilus/compiler/backends/cpp/CPPNirBackend.hpp"
 #include <chrono>
 #include <iostream>
 namespace nautilus::compiler::cpp {
 
 std::unique_ptr<Executable> CPPCompilationBackend::compile(const std::shared_ptr<ir::IRGraph>& ir,
-                                                           const DumpHandler& dumpHandler, const engine::Options&,
-                                                           CompilationStatistics* statistics) const {
+                                                           const DumpHandler& dumpHandler,
+                                                           const engine::Options& options,
+                                                           CompilationStatistics* statistics,
+                                                           const nirbackend::CancellationToken* cancellation) const {
+	// The graph of the NIR front end carries the module and no IR: it compiles natively (M4.3)
+	if (ir->getNirModule() != nullptr && ir->getFunctionOperations().empty()) {
+		auto module = std::static_pointer_cast<const nir::Module>(ir->getNirModule());
+		// a pointer of the module is an address, a symbol or a build id; the options hold what resolves them
+		const nirbackend::CompileContext context {dumpHandler, options, statistics, cancellation,
+		                                          nirbackend::hostEnvironmentFor(ir->getImportLink(), options)};
+		return CPPNirBackend().compileNamed(std::move(module), context, ir->getId());
+	}
 	const auto backendStart = std::chrono::steady_clock::now();
 
 	const auto loweringStart = std::chrono::steady_clock::now();

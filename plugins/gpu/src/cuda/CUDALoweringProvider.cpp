@@ -48,33 +48,23 @@ std::string CUDALoweringProvider::lower(std::shared_ptr<ir::IRGraph> ir, const e
 }
 
 std::string CUDALoweringProvider::LoweringContext::getType(const Type& stamp) {
+	if (isIntegerType(stamp)) {
+		// by width and sign, as the C++ types of <cstdint>
+		return (isUnsignedType(stamp) ? "uint" : "int") + std::to_string(integerBits(stamp)) + "_t";
+	}
 	switch (stamp) {
 	case Type::v:
 		return "void";
 	case Type::b:
 		return "bool";
-	case Type::i8:
-		return "int8_t";
-	case Type::i16:
-		return "int16_t";
-	case Type::i32:
-		return "int32_t";
-	case Type::i64:
-		return "int64_t";
-	case Type::ui8:
-		return "uint8_t";
-	case Type::ui16:
-		return "uint16_t";
-	case Type::ui32:
-		return "uint32_t";
-	case Type::ui64:
-		return "uint64_t";
 	case Type::f32:
 		return "float";
 	case Type::f64:
 		return "double";
 	case Type::ptr:
 		return "uint8_t*";
+	default:
+		break;
 	}
 	assert(false);
 	return "unknown";

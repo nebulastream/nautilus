@@ -26,5 +26,13 @@ struct FunctionAttributes {
 	bool willReturn = false;
 	/// Indicates that the function never raises an exception
 	bool noUnwind = false;
+	/// The function reads and writes only memory reachable through its pointer arguments (`argmemonly`): it touches
+	/// no globals and no memory behind other pointers. With `modRefInfo` it states the NIR guarantee bits of
+	/// 13-nir-spec.md §4.6.2.
+	bool argMemOnly = false;
+	/// The attributes are a declaration of the user (`invoke<pure, no_throw>`, `NautilusFunction::declare`), not a
+	/// default. A declared `pure` or `readonly` implies `willReturn` (§4.6.2), a declaration of a Nautilus function
+	/// takes precedence over what the conversion infers from its body, and `engine.checkDeclarations` verifies it.
+	bool declared = false;
 };
 } // namespace nautilus

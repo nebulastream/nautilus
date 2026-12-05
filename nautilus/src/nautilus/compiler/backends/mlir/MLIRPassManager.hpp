@@ -28,6 +28,7 @@ public:
 	// RuntimeException carrying the parser's message.
 	static int lowerAndOptimizeMLIRModule(::mlir::OwningOpRef<::mlir::ModuleOp>& module,
 	                                      const std::vector<OptimizationPass>& optimizationPasses,
-	                                      const DebugInfoOptions& debugInfo = {}, const std::string& passPipeline = {});
+	                                      const DebugInfoOptions& debugInfo = {}, const std::string& passPipeline = {},
+	                                      bool verifyPasses = true);
 };
 } // namespace nautilus::compiler::mlir

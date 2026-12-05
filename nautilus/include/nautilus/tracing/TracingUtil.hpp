@@ -19,15 +19,33 @@ class NautilusFunctionDefinition;
 }
 namespace nautilus::tracing {
 
-bool inTracer();
+inline bool inTracer() {
+	return detail::activeTracer != nullptr;
+}
 
 /// Get the active TracingInterface for the current thread, or nullptr if not tracing.
 /// The returned pointer is valid for the lifetime of the current trace invocation.
-TracingInterface* getActiveTracer();
+inline TracingInterface* getActiveTracer() {
+	return detail::activeTracer;
+}
 
 /// Set the active TracingInterface for the current thread.
 /// Pass nullptr to indicate that tracing is no longer active.
-void setActiveTracer(TracingInterface* tracer);
+inline void setActiveTracer(TracingInterface* tracer) {
+	detail::activeTracer = tracer;
+	// the new tracer publishes the reference counts of its scope itself (publishAliveVariables)
+	detail::aliveFast = nullptr;
+	detail::pausedFast = false;
+}
+
+/// Lets the reference counts of values be updated inline: @p alive is the hash of the active tracer's current scope, or
+/// null if that scope must see every update. @p paused tells the holders that the scope runs a finished pass, whose
+/// reference counts nobody reads: they skip the update altogether (a tracer that does this must also ignore
+/// `allocateValRef`/`freeValRef` while paused).
+inline void publishAliveVariables(AliveVariableHash* alive, bool paused = false) {
+	detail::aliveFast = alive;
+	detail::pausedFast = paused;
+}
 
 /// Whether the val<T> layer folds operations over values C++ already knows while tracing, e.g. the byte offset of
 /// `ptr + 2` or the `* sizeof(T)` of a byte pointer (`engine.foldStaticConstants`, see docs/options.md).
@@ -69,8 +87,18 @@ TypedValueRef traceConstant(T&& value) {
 	return {0, TypeResolver<T>::to_type()};
 }
 
+/// Extension operations, data objects and runtime bindings; see TracingInterface. They throw when no tracer is active
+/// or the active one cannot record them.
+TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs);
+TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align);
+TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
+/// The address of a runtime binding of the module being traced (`RuntimeBinding<T>::get`).
+TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
+
 void traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType);
 TypedValueRef traceCopy(const TypedValueRef& ref);
+/// The next traceCopy is a copy the library makes on purpose (`ptr + 0`); see TracingInterface::noteExplicitCopy.
+void noteExplicitCopy();
 
 TypedValueRef& traceCall(void* fptn, Type resultType, const std::vector<tracing::TypedValueRef>& arguments,
                          FunctionAttributes fnAttrs);
@@ -78,6 +106,11 @@ TypedValueRef& traceCall(void* fptn, Type resultType, const std::vector<tracing:
 TypedValueRef& traceCallWithExceptionHandling(void* fptn, Type resultType,
                                               const std::vector<tracing::TypedValueRef>& arguments,
                                               FunctionAttributes fnAttrs, void* captureFunc = nullptr);
+
+/// A call to an exported function of another module through its import slot (13-nir-spec.md §4.4); see
+/// TracingInterface::traceImportedCall.
+TypedValueRef& traceImportedCall(std::string_view moduleName, std::string_view functionName, Type resultType,
+                                 const std::vector<tracing::TypedValueRef>& arguments, FunctionAttributes fnAttrs);
 
 void registerDestructor(const TypedValueRef& address, void* destructor);
 void unregisterDestructor(const TypedValueRef& address);
@@ -130,7 +163,15 @@ void traceReturnOperation(Type type, const TypedValueRef& ref);
 
 void pushStaticVal(void* ptr, size_t size);
 void popStaticVal();
-void allocateValRef(ValueRef ref);
-void freeValRef(ValueRef ref);
+inline void allocateValRef(ValueRef ref) {
+	if (auto* tracer = detail::activeTracer) {
+		tracer->allocateValRef(ref);
+	}
+}
+inline void freeValRef(ValueRef ref) {
+	if (auto* tracer = detail::activeTracer) {
+		tracer->freeValRef(ref);
+	}
+}
 
 } // namespace nautilus::tracing

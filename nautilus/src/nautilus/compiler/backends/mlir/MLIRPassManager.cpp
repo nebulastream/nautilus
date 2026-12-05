@@ -52,8 +52,10 @@ void registerTransformPassesOnce() {
 
 int MLIRPassManager::lowerAndOptimizeMLIRModule(mlir::OwningOpRef<mlir::ModuleOp>& module,
                                                 const std::vector<OptimizationPass>& optimizationPasses,
-                                                const DebugInfoOptions& debugInfo, const std::string& passPipeline) {
+                                                const DebugInfoOptions& debugInfo, const std::string& passPipeline,
+                                                bool verifyPasses) {
 	mlir::PassManager passManager(module->getContext());
+	passManager.enableVerifier(verifyPasses);
 
 	const bool debugEnabled = debugInfo.enableDebug;
 	// Debugging wants predictable, un-inlined frames to step through, so it
