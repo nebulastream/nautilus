@@ -271,6 +271,14 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::compileToIR(std::list<Compilab
 			optimization = moduleOptions.getOptionOrDefault("ir.runOptimizationPasses", true)
 			                   ? IROptimizationLevel::Full
 			                   : IROptimizationLevel::None;
+		} else if (moduleOptions.getOptionOrDefault("ir.enableLocalCSE", false) ||
+		           moduleOptions.getOptionOrDefault("ir.enableStrengthReduction", false) ||
+		           moduleOptions.getOptionOrDefault("ir.enableLICM", false)) {
+			// An opt-in pass is an explicit request, so it is honored even for
+			// a backend that would otherwise take less than the full pipeline.
+			// It needs that pipeline: CSE works on the blocks block merging
+			// produces, and LICM on the preheaders the cleanup group creates.
+			optimization = IROptimizationLevel::Full;
 		}
 		addOptimizationPasses(passManager, moduleOptions, optimization);
 		// Proves Nautilus-to-Nautilus calls noUnwind via whole-module

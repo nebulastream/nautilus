@@ -227,6 +227,34 @@ TEST_CASE("CompilationStatistics: a module compiled by mlir alone gets only bloc
 		REQUIRE(stats != nullptr);
 		REQUIRE(ranIROptimizationPasses(*stats));
 	}
+	// An opt-in pass is an explicit request: it runs, together with the
+	// cleanup pipeline it depends on, even for mlir.
+	for (const auto* option : {"ir.enableLocalCSE", "ir.enableStrengthReduction", "ir.enableLICM"}) {
+		CAPTURE(option);
+		Options options;
+		options.setOption("engine.backend", std::string("mlir"));
+		options.setOption(option, true);
+		NautilusEngine engine(options);
+		auto fn = engine.registerFunction(statsAddOne);
+		REQUIRE(fn(41) == 42);
+		auto stats = fn.getStatistics();
+		REQUIRE(stats != nullptr);
+		REQUIRE(ranIROptimizationPasses(*stats));
+	}
+	// ... unless the option pins the passes off.
+	{
+		Options options;
+		options.setOption("engine.backend", std::string("mlir"));
+		options.setOption("ir.enableLICM", true);
+		options.setOption("ir.runOptimizationPasses", false);
+		NautilusEngine engine(options);
+		auto fn = engine.registerFunction(statsAddOne);
+		REQUIRE(fn(41) == 42);
+		auto stats = fn.getStatistics();
+		REQUIRE(stats != nullptr);
+		REQUIRE_FALSE(ranIROptimizationPasses(*stats));
+		REQUIRE_FALSE(stats->contains("irPasses.LoopInvariantCodeMotion.ms"));
+	}
 }
 #endif
 
