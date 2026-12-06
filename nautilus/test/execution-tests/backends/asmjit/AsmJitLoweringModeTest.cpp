@@ -340,6 +340,16 @@ val<uint64_t> chainedScaledIndexAddSub(val<uint64_t> base, val<uint64_t> x, val<
 	return (base + (x << val<uint64_t>(2))) - (y << val<uint64_t>(3));
 }
 
+// One scaled index, (i * 12) * 4, folded into two materialised address adds whose bases stay alive: the index's
+// input has a single use (the deferred index), yet both adds read it, so the first may not take its register.
+val<uint64_t> sharedScaledIndex(val<uint64_t> a, val<uint64_t> b, val<uint64_t> i) {
+	val<uint64_t> x = i * val<uint64_t>(12);
+	val<uint64_t> index = x * val<uint64_t>(4);
+	val<uint64_t> first = a + index;
+	val<uint64_t> second = b + index;
+	return (first ^ (second << val<uint64_t>(1))) + a + b;
+}
+
 // A loop whose body is a diamond with a small merge block: the arm that does
 // not fall into the merge block gets a copy of it. The positive arm also
 // carries the (acc + 3x) - (x >> 1) accumulator that reassociation targets.
@@ -745,6 +755,21 @@ TEST_CASE("AsmJit address fusion: adds of a deferred scaled index") {
 						INFO("base=" << base << " x=" << x << " y=" << y);
 						REQUIRE(adds(base, x, y) == base + 4 * x + 8 * y);
 						REQUIRE(addSub(base, x, y) == base + 4 * x - 8 * y);
+					}
+				}
+			}
+		}
+	}
+	SECTION("shared by two materialised adds") {
+		auto withDefaults = makeAsmJitOptionEngine("asmjit.enableAddressFusion", true);
+		for (auto* engine : {&withDefaults, &withoutIrPasses}) {
+			auto fn = engine->registerFunction(sharedScaledIndex);
+			for (uint64_t a : inputs) {
+				for (uint64_t b : inputs) {
+					for (uint64_t i : inputs) {
+						INFO("a=" << a << " b=" << b << " i=" << i);
+						const uint64_t index = i * 12 * 4;
+						REQUIRE(fn(a, b, i) == ((a + index) ^ ((b + index) << 1)) + a + b);
 					}
 				}
 			}
