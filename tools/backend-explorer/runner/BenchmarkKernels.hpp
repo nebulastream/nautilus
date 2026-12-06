@@ -6,6 +6,7 @@
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/region.hpp"
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -22,6 +23,20 @@
 /// Kernels are sized so one run takes well under a millisecond on the MLIR backend at -O3 and tens of milliseconds on
 /// the interpreters, which keeps a full sweep tractable.
 namespace nautilus::engine::benchmark {
+
+// Tuples per run of the nes kernels, sized so one run takes tens of milliseconds on mlir -O3.
+#ifndef NES_BID_COUNT
+#define NES_BID_COUNT (1 << 23)
+#endif
+#ifndef NES_YSB_COUNT
+#define NES_YSB_COUNT (1 << 21)
+#endif
+#ifndef NES_LRB_COUNT
+#define NES_LRB_COUNT (1 << 20)
+#endif
+#ifndef NES_CLUSTER_COUNT
+#define NES_CLUSTER_COUNT (1 << 20)
+#endif
 
 /// A kernel compiled under one configuration: `run` executes it once over its inputs and returns the checksum.
 struct CompiledKernel {
@@ -389,6 +404,275 @@ inline val<int64_t> benchComposite(val<int64_t*> data, val<int32_t> len, val<int
 // ---------------------------------------------------------------------------------------------------------------
 
 /// The suite. Inputs are created here, once per process, and captured by the kernels' run closures.
+// ---------------------------------------------------------------------------------------------------------------
+// nes: the hot pipelines of NebulaStream's systest benchmark queries (nes-systests/benchmark_small), over row-layout
+// tuples with the same schemas. Window state lives in open-addressing tables the kernel resets on every run, as
+// NebulaStream's own slice stores are rebuilt per query. Checksums are uint64 so wrap-around is defined.
+
+/// Nexmark `bid(timestamp UINT64, auctionId INT32, bidder INT32, datetime INT64, price FLOAT64)`.
+struct NesBid {
+	uint64_t timestamp;
+	int32_t auctionId;
+	int32_t bidder;
+	int64_t datetime;
+	double price;
+};
+
+/// Nexmark `auction(timestamp UINT64, id INT32, initialbid INT32, reserve INT32, expires INT64, seller INT32,
+/// category INT32)`.
+struct NesAuction {
+	uint64_t timestamp;
+	int32_t id;
+	int32_t initialbid;
+	int32_t reserve;
+	int64_t expires;
+	int32_t seller;
+	int32_t category;
+};
+
+/// YSB `ysb1k(user_id, page_id, campaign_id, ad_type, event_type, current_ms, ip, d1, d2 UINT64, d3 UINT32,
+/// d4 UINT16)`.
+struct NesYsbEvent {
+	uint64_t userId;
+	uint64_t pageId;
+	uint64_t campaignId;
+	uint64_t adType;
+	uint64_t eventType;
+	uint64_t currentMs;
+	uint64_t ip;
+	uint64_t d1;
+	uint64_t d2;
+	uint32_t d3;
+	uint16_t d4;
+};
+
+/// Linear Road `lrb(creationTS UINT64, vehicle INT16, speed FLOAT32, highway INT16, lane INT16, direction INT16,
+/// position INT32)`.
+struct NesLrbReport {
+	uint64_t creationTS;
+	int16_t vehicle;
+	float speed;
+	int16_t highway;
+	int16_t lane;
+	int16_t direction;
+	int32_t position;
+};
+
+/// Cluster monitoring `monitoringClusterData(creationTS, jobId, taskId UINT64, machineId INT64, eventType, userId,
+/// category, priority INT16, cpu, ram, disk FLOAT64, constraints BOOLEAN)`.
+struct NesClusterEvent {
+	uint64_t creationTS;
+	uint64_t jobId;
+	uint64_t taskId;
+	int64_t machineId;
+	int16_t eventType;
+	int16_t userId;
+	int16_t category;
+	int16_t priority;
+	double cpu;
+	double ram;
+	double disk;
+	bool constraints;
+};
+
+inline val<uint64_t> nesHash(val<uint64_t> a, val<uint64_t> b) {
+	val<uint64_t> h = (a * (uint64_t) 0x9e3779b97f4a7c15ULL) ^ (b + (uint64_t) 0x632be59bd9b4e019ULL);
+	h = h * (uint64_t) 0xbf58476d1ce4e5b9ULL;
+	return h ^ (h >> (uint64_t) 31);
+}
+
+/// Nexmark Q1: `SELECT price * 89 / 100 AS price FROM bid` (scan, map, emit into an output buffer).
+inline val<uint64_t> benchNesNexmarkQ1Map(val<NesBid*> bids, val<double*> out, val<int32_t> count) {
+	val<uint64_t> checksum = 0;
+	for (val<int32_t> i = 0; i < count; i = i + 1) {
+		val<NesBid*> bid = bids + i;
+		val<double> price = bid.get(&NesBid::price);
+		val<double> mapped = price * 89.0 / 100.0;
+		out[i] = mapped;
+		checksum = checksum + static_cast<val<uint64_t>>(mapped);
+	}
+	return checksum;
+}
+
+/// Nexmark Q2: `SELECT * FROM bid WHERE auctionId % 123 = 0` (scan, filter, emit whole tuples).
+inline val<uint64_t> benchNesNexmarkQ2Filter(val<NesBid*> bids, val<NesBid*> out, val<int32_t> count) {
+	val<int32_t> emitted = 0;
+	val<uint64_t> checksum = 0;
+	for (val<int32_t> i = 0; i < count; i = i + 1) {
+		val<NesBid*> bid = bids + i;
+		val<int32_t> auctionId = bid.get(&NesBid::auctionId);
+		if (auctionId % 123 == 0) {
+			val<NesBid*> target = out + emitted;
+			val<uint64_t> timestamp = bid.get(&NesBid::timestamp);
+			val<int32_t> bidder = bid.get(&NesBid::bidder);
+			val<int64_t> datetime = bid.get(&NesBid::datetime);
+			val<double> price = bid.get(&NesBid::price);
+			target.set(&NesBid::timestamp, timestamp);
+			target.set(&NesBid::auctionId, auctionId);
+			target.set(&NesBid::bidder, bidder);
+			target.set(&NesBid::datetime, datetime);
+			target.set(&NesBid::price, price);
+			emitted = emitted + 1;
+			checksum = checksum + timestamp + static_cast<val<uint64_t>>(bidder);
+		}
+	}
+	return checksum + static_cast<val<uint64_t>>(emitted);
+}
+
+/// YSB: `SELECT start, end, campaign_id, SUM(user_id) FROM ysb1k WHERE event_type < 1 GROUP BY campaign_id
+/// WINDOW TUMBLING(current_ms, SIZE 30 SEC)`: filter, then hash aggregation keyed by (window, campaign).
+inline val<uint64_t> benchNesYsbFilterGroupSum(val<NesYsbEvent*> events, val<int32_t> count, val<uint64_t*> windows,
+                                               val<uint64_t*> campaigns, val<uint64_t*> sums, val<uint64_t> mask) {
+	for (val<uint64_t> s = 0; s <= mask; s = s + (uint64_t) 1) {
+		windows[s] = (uint64_t) 0;
+	}
+	for (val<int32_t> i = 0; i < count; i = i + 1) {
+		val<NesYsbEvent*> event = events + i;
+		val<uint64_t> eventType = event.get(&NesYsbEvent::eventType);
+		if (eventType < (uint64_t) 1) {
+			// Window ids start at 1 so 0 marks an empty slot.
+			val<uint64_t> window = event.get(&NesYsbEvent::currentMs) / (uint64_t) 30000 + (uint64_t) 1;
+			val<uint64_t> campaign = event.get(&NesYsbEvent::campaignId);
+			val<uint64_t> userId = event.get(&NesYsbEvent::userId);
+			val<uint64_t> slot = nesHash(window, campaign) & mask;
+			while (windows[slot] != (uint64_t) 0 && (windows[slot] != window || campaigns[slot] != campaign)) {
+				slot = (slot + (uint64_t) 1) & mask;
+			}
+			if (windows[slot] == (uint64_t) 0) {
+				windows[slot] = window;
+				campaigns[slot] = campaign;
+				sums[slot] = (uint64_t) 0;
+			}
+			sums[slot] = sums[slot] + userId;
+		}
+	}
+	val<uint64_t> checksum = 0;
+	for (val<uint64_t> s = 0; s <= mask; s = s + (uint64_t) 1) {
+		val<uint64_t> window = windows[s];
+		if (window != (uint64_t) 0) {
+			checksum = checksum + (window * (uint64_t) 1000003 + campaigns[s]) * sums[s];
+		}
+	}
+	return checksum;
+}
+
+/// Linear Road Q1: `AVG(speed) GROUP BY (highway, direction, position / 5280) WINDOW SLIDING(creationTS, SIZE 5 MIN,
+/// ADVANCE BY 1 SEC) HAVING avgSpeed < 40`, as NebulaStream runs it: per-slice (1 s) sum and count of speed keyed
+/// by (slice, highway, direction, segment), then each slice's groups pass the HAVING filter on emit.
+inline val<uint64_t> benchNesLrbSlidingAvg(val<NesLrbReport*> reports, val<int32_t> count, val<uint64_t*> slices,
+                                           val<uint64_t*> groupKeys, val<double*> speedSums, val<uint64_t*> counts,
+                                           val<uint64_t> mask) {
+	for (val<uint64_t> s = 0; s <= mask; s = s + (uint64_t) 1) {
+		slices[s] = (uint64_t) 0;
+	}
+	for (val<int32_t> i = 0; i < count; i = i + 1) {
+		val<NesLrbReport*> report = reports + i;
+		val<uint64_t> slice = report.get(&NesLrbReport::creationTS) / (uint64_t) 1000 + (uint64_t) 1;
+		val<int16_t> highway = report.get(&NesLrbReport::highway);
+		val<int16_t> direction = report.get(&NesLrbReport::direction);
+		val<int32_t> segment = report.get(&NesLrbReport::position) / 5280;
+		val<uint64_t> groupKey = (static_cast<val<uint64_t>>(highway) << (uint64_t) 40) |
+		                         (static_cast<val<uint64_t>>(direction) << (uint64_t) 32) |
+		                         static_cast<val<uint64_t>>(segment);
+		val<float> speed = report.get(&NesLrbReport::speed);
+		val<uint64_t> slot = nesHash(slice, groupKey) & mask;
+		while (slices[slot] != (uint64_t) 0 && (slices[slot] != slice || groupKeys[slot] != groupKey)) {
+			slot = (slot + (uint64_t) 1) & mask;
+		}
+		if (slices[slot] == (uint64_t) 0) {
+			slices[slot] = slice;
+			groupKeys[slot] = groupKey;
+			speedSums[slot] = 0.0;
+			counts[slot] = (uint64_t) 0;
+		}
+		speedSums[slot] = speedSums[slot] + static_cast<val<double>>(speed);
+		counts[slot] = counts[slot] + (uint64_t) 1;
+	}
+	val<uint64_t> checksum = 0;
+	for (val<uint64_t> s = 0; s <= mask; s = s + (uint64_t) 1) {
+		val<uint64_t> slice = slices[s];
+		if (slice != (uint64_t) 0) {
+			val<uint64_t> groupCount = counts[s];
+			val<double> avgSpeed = speedSums[s] / static_cast<val<double>>(groupCount);
+			if (avgSpeed < 40.0) {
+				checksum = checksum + (slice ^ groupKeys[s]) + static_cast<val<uint64_t>>(avgSpeed * 1000.0);
+			}
+		}
+	}
+	return checksum;
+}
+
+/// Cluster monitoring: `SUM(cpu) GROUP BY jobId WINDOW SLIDING(creationTS, SIZE 60 SEC, ADVANCE BY 1 SEC)`, as
+/// per-slice (1 s) double sums keyed by (slice, jobId).
+inline val<uint64_t> benchNesClusterSlidingSum(val<NesClusterEvent*> events, val<int32_t> count, val<uint64_t*> slices,
+                                               val<uint64_t*> jobs, val<double*> cpuSums, val<uint64_t> mask) {
+	for (val<uint64_t> s = 0; s <= mask; s = s + (uint64_t) 1) {
+		slices[s] = (uint64_t) 0;
+	}
+	for (val<int32_t> i = 0; i < count; i = i + 1) {
+		val<NesClusterEvent*> event = events + i;
+		val<uint64_t> slice = event.get(&NesClusterEvent::creationTS) / (uint64_t) 1000 + (uint64_t) 1;
+		val<uint64_t> job = event.get(&NesClusterEvent::jobId);
+		val<double> cpu = event.get(&NesClusterEvent::cpu);
+		val<uint64_t> slot = nesHash(slice, job) & mask;
+		while (slices[slot] != (uint64_t) 0 && (slices[slot] != slice || jobs[slot] != job)) {
+			slot = (slot + (uint64_t) 1) & mask;
+		}
+		if (slices[slot] == (uint64_t) 0) {
+			slices[slot] = slice;
+			jobs[slot] = job;
+			cpuSums[slot] = 0.0;
+		}
+		cpuSums[slot] = cpuSums[slot] + cpu;
+	}
+	val<uint64_t> checksum = 0;
+	for (val<uint64_t> s = 0; s <= mask; s = s + (uint64_t) 1) {
+		val<uint64_t> slice = slices[s];
+		if (slice != (uint64_t) 0) {
+			checksum = checksum + slice * jobs[s] + static_cast<val<uint64_t>>(cpuSums[s] * 1000.0);
+		}
+	}
+	return checksum;
+}
+
+/// Nexmark Q8: `bid INNER JOIN auction ON auctionId = id WINDOW TUMBLING(bid_timestamp, auction_timestamp, SIZE 10
+/// SEC)`: build a chained hash table over the auctions keyed by (window, id), then probe it with every bid.
+inline val<uint64_t> benchNesNexmarkQ8Join(val<NesAuction*> auctions, val<int32_t> auctionCount, val<NesBid*> bids,
+                                           val<int32_t> bidCount, val<int32_t*> heads, val<int32_t*> next,
+                                           val<uint64_t> mask) {
+	for (val<uint64_t> s = 0; s <= mask; s = s + (uint64_t) 1) {
+		heads[s] = -1;
+	}
+	for (val<int32_t> i = 0; i < auctionCount; i = i + 1) {
+		val<NesAuction*> auction = auctions + i;
+		val<uint64_t> window = auction.get(&NesAuction::timestamp) / (uint64_t) 10000;
+		val<int32_t> auctionId = auction.get(&NesAuction::id);
+		val<uint64_t> id = static_cast<val<uint64_t>>(auctionId);
+		val<uint64_t> slot = nesHash(window, id) & mask;
+		val<int32_t> head = heads[slot];
+		next[i] = head;
+		heads[slot] = i;
+	}
+	val<uint64_t> checksum = 0;
+	for (val<int32_t> i = 0; i < bidCount; i = i + 1) {
+		val<NesBid*> bid = bids + i;
+		val<uint64_t> window = bid.get(&NesBid::timestamp) / (uint64_t) 10000;
+		val<int32_t> auctionId = bid.get(&NesBid::auctionId);
+		val<uint64_t> slot = nesHash(window, static_cast<val<uint64_t>>(auctionId)) & mask;
+		for (val<int32_t> entry = heads[slot]; entry >= 0; entry = next[entry]) {
+			val<NesAuction*> auction = auctions + entry;
+			if (auction.get(&NesAuction::id) == auctionId &&
+			    auction.get(&NesAuction::timestamp) / (uint64_t) 10000 == window) {
+				val<int32_t> seller = auction.get(&NesAuction::seller);
+				val<int32_t> bidder = bid.get(&NesBid::bidder);
+				checksum =
+				    checksum + static_cast<val<uint64_t>>(seller) * (uint64_t) 31 + static_cast<val<uint64_t>>(bidder);
+			}
+		}
+	}
+	return checksum;
+}
+
 inline std::vector<BenchmarkKernel> benchmarkKernels() {
 	using detail::compileKernel;
 	using detail::randomInts;
@@ -593,6 +877,162 @@ inline std::vector<BenchmarkKernel> benchmarkKernels() {
 				                   return f(data->data(), static_cast<int32_t>(data->size()), 50);
 			                   });
 		                   }});
+	}
+
+	// nes: NebulaStream benchmark pipelines. Each table is sized to at most half full.
+	{
+		constexpr int32_t bidCount = NES_BID_COUNT;
+		// Q8 probes with the first joinBidCount bids; the auctions span the same time.
+		constexpr int32_t joinBidCount = 1 << 20;
+		constexpr int32_t auctionCount = joinBidCount / 8;
+		auto bids = std::make_shared<std::vector<NesBid>>(bidCount);
+		auto auctions = std::make_shared<std::vector<NesAuction>>(auctionCount);
+		std::mt19937_64 rng(42);
+		uint64_t time = 0;
+		for (auto& bid : *bids) {
+			time += rng() % 20;
+			bid = {time, 1000 + static_cast<int32_t>(rng() % 10000), static_cast<int32_t>(rng() % 100000),
+			       static_cast<int64_t>(time) + 1600000000000, 1.0 + static_cast<double>(rng() % 100000) / 100.0};
+		}
+		uint64_t auctionTime = 0;
+		for (auto& auction : *auctions) {
+			auctionTime += rng() % 160;
+			auction = {auctionTime,
+			           1000 + static_cast<int32_t>(rng() % 10000),
+			           static_cast<int32_t>(rng() % 1000),
+			           static_cast<int32_t>(rng() % 5000),
+			           static_cast<int64_t>(auctionTime) + 3600000,
+			           static_cast<int32_t>(rng() % 50000),
+			           static_cast<int32_t>(rng() % 30)};
+		}
+		auto mapOut = std::make_shared<std::vector<double>>(bidCount);
+		// About 1 in 123 bids pass the filter.
+		auto filterOut = std::make_shared<std::vector<NesBid>>(bidCount / 64);
+		kernels.push_back({"nesNexmarkQ1Map", "nes", "Nexmark Q1: scan 8M bids, map price * 89 / 100, emit.",
+		                   [bids, mapOut](NautilusEngine& e) {
+			                   return compileKernel(e, benchNesNexmarkQ1Map, [bids, mapOut](auto& f) {
+				                   return f(bids->data(), mapOut->data(), bidCount);
+			                   });
+		                   }});
+		kernels.push_back({"nesNexmarkQ2Filter", "nes", "Nexmark Q2: scan 8M bids, filter auctionId % 123 = 0, emit.",
+		                   [bids, filterOut](NautilusEngine& e) {
+			                   return compileKernel(e, benchNesNexmarkQ2Filter, [bids, filterOut](auto& f) {
+				                   return f(bids->data(), filterOut->data(), bidCount);
+			                   });
+		                   }});
+		constexpr uint64_t joinCapacity = std::bit_ceil(static_cast<uint64_t>(auctionCount) * 2);
+		auto heads = std::make_shared<std::vector<int32_t>>(joinCapacity);
+		auto next = std::make_shared<std::vector<int32_t>>(auctionCount);
+		kernels.push_back({"nesNexmarkQ8Join", "nes",
+		                   "Nexmark Q8: 10 s tumbling-window hash join, 128k auctions (build), 1M bids (probe).",
+		                   [auctions, bids, heads, next](NautilusEngine& e) {
+			                   return compileKernel(e, benchNesNexmarkQ8Join, [auctions, bids, heads, next](auto& f) {
+				                   return f(auctions->data(), auctionCount, bids->data(), joinBidCount, heads->data(),
+				                            next->data(), joinCapacity - 1);
+			                   });
+		                   }});
+	}
+
+	{
+		constexpr int32_t eventCount = NES_YSB_COUNT;
+		auto events = std::make_shared<std::vector<NesYsbEvent>>(eventCount);
+		std::mt19937_64 rng(43);
+		uint64_t time = 0;
+		for (auto& event : *events) {
+			time += rng() % 4;
+			event = {rng() % 1000000,
+			         rng() % 100000,
+			         1 + rng() % 1000,
+			         rng() % 5,
+			         rng() % 3,
+			         time,
+			         rng(),
+			         rng(),
+			         rng(),
+			         static_cast<uint32_t>(rng()),
+			         static_cast<uint16_t>(rng())};
+		}
+		// One group per (30 s window, campaign): at most 1000 campaigns per window.
+		constexpr uint64_t capacity = std::bit_ceil(static_cast<uint64_t>((eventCount * 2ULL) / 30000 + 1) * 1000 * 2);
+		auto windows = std::make_shared<std::vector<uint64_t>>(capacity);
+		auto campaigns = std::make_shared<std::vector<uint64_t>>(capacity);
+		auto sums = std::make_shared<std::vector<uint64_t>>(capacity);
+		kernels.push_back({"nesYsbFilterGroupSum", "nes",
+		                   "YSB: 2M events, filter event_type < 1, SUM(user_id) per (30 s tumbling window, campaign).",
+		                   [events, windows, campaigns, sums](NautilusEngine& e) {
+			                   return compileKernel(e, benchNesYsbFilterGroupSum,
+			                                        [events, windows, campaigns, sums](auto& f) {
+				                                        return f(events->data(), eventCount, windows->data(),
+				                                                 campaigns->data(), sums->data(), capacity - 1);
+			                                        });
+		                   }});
+	}
+
+	{
+		constexpr int32_t reportCount = NES_LRB_COUNT;
+		auto reports = std::make_shared<std::vector<NesLrbReport>>(reportCount);
+		std::mt19937_64 rng(44);
+		uint64_t time = 0;
+		for (auto& report : *reports) {
+			time += rng() % 2;
+			report = {time,
+			          static_cast<int16_t>(rng() % 30000),
+			          static_cast<float>(rng() % 1000) / 10.0F,
+			          static_cast<int16_t>(rng() % 10),
+			          static_cast<int16_t>(rng() % 4),
+			          static_cast<int16_t>(rng() % 2),
+			          static_cast<int32_t>(rng() % 528000)};
+		}
+		// At most one group per report.
+		constexpr uint64_t capacity = std::bit_ceil(static_cast<uint64_t>(reportCount) * 2);
+		auto slices = std::make_shared<std::vector<uint64_t>>(capacity);
+		auto groupKeys = std::make_shared<std::vector<uint64_t>>(capacity);
+		auto speedSums = std::make_shared<std::vector<double>>(capacity);
+		auto counts = std::make_shared<std::vector<uint64_t>>(capacity);
+		kernels.push_back(
+		    {"nesLrbSlidingAvg", "nes",
+		     "Linear Road: 1M reports, AVG(speed) per (1 s slice, highway, direction, segment), HAVING avg < 40.",
+		     [reports, slices, groupKeys, speedSums, counts](NautilusEngine& e) {
+			     return compileKernel(e, benchNesLrbSlidingAvg,
+			                          [reports, slices, groupKeys, speedSums, counts](auto& f) {
+				                          return f(reports->data(), reportCount, slices->data(), groupKeys->data(),
+				                                   speedSums->data(), counts->data(), capacity - 1);
+			                          });
+		     }});
+	}
+
+	{
+		constexpr int32_t eventCount = NES_CLUSTER_COUNT;
+		auto events = std::make_shared<std::vector<NesClusterEvent>>(eventCount);
+		std::mt19937_64 rng(45);
+		uint64_t time = 0;
+		for (auto& event : *events) {
+			time += rng() % 2;
+			event = {time,
+			         rng() % 2000,
+			         rng() % 100000,
+			         static_cast<int64_t>(rng() % 10000),
+			         static_cast<int16_t>(rng() % 8),
+			         static_cast<int16_t>(rng() % 500),
+			         static_cast<int16_t>(rng() % 4),
+			         static_cast<int16_t>(rng() % 12),
+			         static_cast<double>(rng() % 10000) / 10000.0,
+			         static_cast<double>(rng() % 10000) / 10000.0,
+			         static_cast<double>(rng() % 10000) / 10000.0,
+			         (rng() & 1) != 0};
+		}
+		constexpr uint64_t capacity = std::bit_ceil(static_cast<uint64_t>(eventCount) * 2);
+		auto slices = std::make_shared<std::vector<uint64_t>>(capacity);
+		auto jobs = std::make_shared<std::vector<uint64_t>>(capacity);
+		auto cpuSums = std::make_shared<std::vector<double>>(capacity);
+		kernels.push_back(
+		    {"nesClusterSlidingSum", "nes",
+		     "Cluster monitoring: 1M events, SUM(cpu) per (1 s slice, jobId), double aggregation.",
+		     [events, slices, jobs, cpuSums](NautilusEngine& e) {
+			     return compileKernel(e, benchNesClusterSlidingSum, [events, slices, jobs, cpuSums](auto& f) {
+				     return f(events->data(), eventCount, slices->data(), jobs->data(), cpuSums->data(), capacity - 1);
+			     });
+		     }});
 	}
 
 	return kernels;
