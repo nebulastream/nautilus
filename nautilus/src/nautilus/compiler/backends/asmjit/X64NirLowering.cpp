@@ -933,11 +933,14 @@ private:
 				// a scaled index or a doubled value: one three-operand lea computes it; the register of an operand
 				// that dies here takes the result. (A plain `a + b` or `a + c` takes the general path below: where an
 				// operand dies the register allocator coalesces the two-address form, which a lea would not.)
+				// (A folded scaled index is read again by every add that folds it, so its input dies here only when
+				// this add is the index's sole consumer.)
+				const bool foldsIndex = parts->scaledInput != nir::NONE && isScaledIndexDeferred(parts->offset);
 				Ref dying = nir::NONE;
-				for (const Ref candidate :
-				     {parts->base, parts->scaledInput != nir::NONE && isScaledIndexDeferred(parts->offset)
-				                       ? parts->scaledInput
-				                       : parts->offset}) {
+				for (const Ref candidate : {parts->base, foldsIndex ? parts->scaledInput : parts->offset}) {
+					if (foldsIndex && candidate == parts->scaledInput && F().useCount[parts->offset] != 1) {
+						continue;
+					}
 					if (dying == nir::NONE && canReuse(candidate)) {
 						dying = candidate;
 					}
