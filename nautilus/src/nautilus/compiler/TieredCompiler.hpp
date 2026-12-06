@@ -80,6 +80,10 @@ public:
 	TieredJITCompiler(engine::Options options, common::ArenaPool& traceArenaPool, common::ArenaPool& irArenaPool);
 	TieredJITCompiler(engine::Options options, engine::TieredCompilationConfig config,
 	                  common::ArenaPool& traceArenaPool, common::ArenaPool& irArenaPool);
+	/// Does not wait for promotions still compiling: their modules are going
+	/// away with the engine, and an embedding application tearing down a query
+	/// should not wait for tier-1 code nobody will run. They finish on a
+	/// process-wide owner that joins them, at the latest at process exit.
 	~TieredJITCompiler() override;
 
 	[[nodiscard]] std::unique_ptr<Executable> compile(wrapper_function function,
@@ -104,6 +108,17 @@ public:
 	 * @brief Block until all pending background promotions have completed.
 	 */
 	void waitForPendingPromotions() const;
+
+	/**
+	 * @brief Block until every promotion still running when its compiler was
+	 * destroyed has completed. See ~TieredJITCompiler.
+	 */
+	static void waitForOrphanedPromotions();
+
+	/**
+	 * @brief Number of promotions of destroyed compilers not yet joined.
+	 */
+	static size_t orphanedPromotionThreads();
 
 	/**
 	 * @brief Returns true if all background promotions have completed.
@@ -157,12 +172,16 @@ private:
 	/// Joins and drops the finished promotion threads. Caller holds threadsMutex_.
 	void reapFinishedPromotions() const;
 
+	/// Process-wide owner of the promotions destroyed compilers left running.
+	class OrphanedPromotions;
+
 	CompilationPipeline pipeline_;
 	engine::TieredCompilationConfig config_;
 
 	mutable std::vector<PromotionThread> promotionThreads_;
 	mutable std::mutex threadsMutex_;
-	mutable std::atomic<int> pendingPromotions_ {0};
+	/// Shared with the promotion threads, which may outlive the compiler.
+	std::shared_ptr<std::atomic<int>> pendingPromotions_ = std::make_shared<std::atomic<int>>(0);
 };
 
 } // namespace nautilus::compiler

@@ -3,9 +3,13 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/compiler/TieredCompiler.hpp"
+#include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/config.hpp"
 #include <catch2/catch_all.hpp>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -145,6 +149,93 @@ TEST_CASE("Tiered Compilation - Finished Promotion Threads Are Reaped") {
 
 	jit->waitForPendingPromotions();
 	REQUIRE(jit->retainedPromotionThreads() == 0);
+}
+
+/// A tier-1 backend that blocks in compile() until released, then compiles
+/// with the wrapped backend, so a test can hold a promotion in flight.
+class GatedBackend : public compiler::CompilationBackend {
+public:
+	explicit GatedBackend(const compiler::CompilationBackend* inner) : inner_(inner) {
+	}
+
+	std::unique_ptr<compiler::Executable> compile(const std::shared_ptr<compiler::ir::IRGraph>& ir,
+	                                              const compiler::DumpHandler& dumpHandler, const Options& options,
+	                                              compiler::CompilationStatistics* statistics) const override {
+		{
+			std::unique_lock<std::mutex> lock(mutex_);
+			entered_ = true;
+			changed_.notify_all();
+			changed_.wait(lock, [this] { return open_; });
+		}
+		return inner_->compile(ir, dumpHandler, options, statistics);
+	}
+
+	void waitUntilEntered() const {
+		std::unique_lock<std::mutex> lock(mutex_);
+		changed_.wait(lock, [this] { return entered_; });
+	}
+
+	void release() const {
+		std::lock_guard<std::mutex> lock(mutex_);
+		open_ = true;
+		changed_.notify_all();
+	}
+
+private:
+	const compiler::CompilationBackend* inner_;
+	mutable std::mutex mutex_;
+	mutable std::condition_variable changed_;
+	mutable bool entered_ = false;
+	mutable bool open_ = false;
+};
+
+TEST_CASE("Tiered Compilation - Destroying The Engine Does Not Wait For Promotions") {
+	auto [tier0Backend, tier1Backend] = getTieredBackends();
+	if (tier0Backend.empty()) {
+		SKIP("Need at least two compilation backends for tiered compilation");
+	}
+	auto* registry = compiler::CompilationBackendRegistry::getInstance();
+	static const GatedBackend* gate = [&] {
+		auto backend = std::make_unique<GatedBackend>(registry->getBackend(tier0Backend));
+		auto* raw = backend.get();
+		registry->registerBackend("gated-test-backend", std::move(backend));
+		return raw;
+	}();
+
+	TieredCompilationConfig config;
+	config.tier0.backend = tier0Backend;
+	config.tier1.backend = "gated-test-backend";
+
+	// An application destroying a query's engine, e.g. on query stop, while the
+	// background tier-1 compile is still running. The pools go first, as they
+	// would with the engine that owns them.
+	std::chrono::steady_clock::duration teardown {};
+	{
+		auto traceArenaPool = std::make_unique<common::ArenaPool>();
+		auto irArenaPool = std::make_unique<common::ArenaPool>();
+		auto engine = std::make_unique<NautilusEngine>(
+		    std::make_unique<compiler::TieredJITCompiler>(Options(), config, *traceArenaPool, *irArenaPool));
+		auto module = engine->createModule();
+		module.registerFunction("add_one", tieredAddOne);
+		auto compiled = std::make_unique<CompiledModule>(module.compile());
+		REQUIRE(compiled->getFunction<int32_t(int32_t)>("add_one")(1) == 2);
+		gate->waitUntilEntered();
+
+		const auto start = std::chrono::steady_clock::now();
+		compiled.reset();
+		engine.reset();
+		irArenaPool.reset();
+		traceArenaPool.reset();
+		teardown = std::chrono::steady_clock::now() - start;
+	}
+	// The promotion is still blocked, so teardown cannot have waited for it.
+	REQUIRE(compiler::TieredJITCompiler::orphanedPromotionThreads() == 1);
+	REQUIRE(teardown < std::chrono::seconds(5));
+
+	// Its result has no module to go to; it finishes and is joined on its own.
+	gate->release();
+	compiler::TieredJITCompiler::waitForOrphanedPromotions();
+	REQUIRE(compiler::TieredJITCompiler::orphanedPromotionThreads() == 0);
 }
 
 TEST_CASE("Tiered Compilation - Results Correct After Promotion") {

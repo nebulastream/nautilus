@@ -174,6 +174,13 @@ public:
 
 	[[nodiscard]] const CompilationUnitID& getId() const;
 
+	/// Makes the graph free its arena on destruction instead of returning it
+	/// to the pool it came from, so the graph may outlive that pool (e.g. a
+	/// background promotion still compiling it after its engine is gone).
+	void detachArenaFromPool() noexcept {
+		arena_.get_deleter().pool = nullptr;
+	}
+
 	/// Returns the arena that backs every IR node in this graph.  Phases
 	/// that mint new nodes (e.g. TraceToIRConversionPhase) allocate through
 	/// this arena.

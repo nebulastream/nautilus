@@ -48,6 +48,80 @@ static void appendStatisticsToFile(const CompilationStatistics& statistics) {
 	}
 }
 
+// --- OrphanedPromotions ---
+
+/// Owns the promotion threads of destroyed compilers until they finish. A
+/// promotion only references what it owns (its IR, options and counters) and
+/// process-wide state such as the backend registry, so it can outlive its
+/// compiler; it must not outlive that state, so this owner joins whatever is
+/// left when it is destroyed at process exit.
+class TieredJITCompiler::OrphanedPromotions {
+public:
+	static OrphanedPromotions& instance() {
+		static OrphanedPromotions orphans;
+		return orphans;
+	}
+
+	void adopt(std::vector<PromotionThread>& promotions) {
+		std::lock_guard<std::mutex> lock(mutex_);
+		reap();
+		for (auto& promotion : promotions) {
+			threads_.push_back(std::move(promotion));
+		}
+		promotions.clear();
+	}
+
+	void waitForAll() {
+		std::lock_guard<std::mutex> lock(mutex_);
+		for (auto& promotion : threads_) {
+			promotion.thread.join();
+		}
+		threads_.clear();
+	}
+
+	size_t size() {
+		std::lock_guard<std::mutex> lock(mutex_);
+		reap();
+		return threads_.size();
+	}
+
+	OrphanedPromotions(const OrphanedPromotions&) = delete;
+	OrphanedPromotions& operator=(const OrphanedPromotions&) = delete;
+
+private:
+	OrphanedPromotions() {
+		// Function-local statics are destroyed in reverse order of construction:
+		// constructing the registry first keeps it alive until every orphaned
+		// promotion, which compiles with one of its backends, is joined.
+		CompilationBackendRegistry::getInstance();
+	}
+
+	~OrphanedPromotions() {
+		waitForAll();
+	}
+
+	void reap() {
+		std::erase_if(threads_, [](PromotionThread& promotion) {
+			if (!promotion.finished->load(std::memory_order_acquire)) {
+				return false;
+			}
+			promotion.thread.join();
+			return true;
+		});
+	}
+
+	std::mutex mutex_;
+	std::vector<PromotionThread> threads_;
+};
+
+void TieredJITCompiler::waitForOrphanedPromotions() {
+	OrphanedPromotions::instance().waitForAll();
+}
+
+size_t TieredJITCompiler::orphanedPromotionThreads() {
+	return OrphanedPromotions::instance().size();
+}
+
 // --- TieredJITCompiler ---
 
 TieredJITCompiler::TieredJITCompiler(engine::Options options, common::ArenaPool& traceArenaPool,
@@ -104,7 +178,11 @@ TieredJITCompiler::TieredJITCompiler(engine::Options options, engine::TieredComp
 }
 
 TieredJITCompiler::~TieredJITCompiler() {
-	waitForPendingPromotions();
+	std::lock_guard<std::mutex> lock(threadsMutex_);
+	reapFinishedPromotions();
+	if (!promotionThreads_.empty()) {
+		OrphanedPromotions::instance().adopt(promotionThreads_);
+	}
 }
 
 std::unique_ptr<Executable> TieredJITCompiler::compile(wrapper_function function,
@@ -196,6 +274,9 @@ void TieredJITCompiler::promoteAsync(std::weak_ptr<engine::details::ModuleState>
 	if (!ir) {
 		return;
 	}
+	// The IR's arena would otherwise go back to the engine's pool when the
+	// promotion drops it, which may be after the engine is destroyed.
+	ir->detachArenaFromPool();
 
 	std::lock_guard<std::mutex> lock(threadsMutex_);
 	// Without reaping, every finished thread keeps its stack mapped until the
@@ -206,58 +287,62 @@ void TieredJITCompiler::promoteAsync(std::weak_ptr<engine::details::ModuleState>
 	promotionThreads_.reserve(promotionThreads_.size() + 1);
 
 	auto finished = std::make_shared<std::atomic<bool>>(false);
-	pendingPromotions_.fetch_add(1, std::memory_order_relaxed);
+	pendingPromotions_->fetch_add(1, std::memory_order_relaxed);
 	std::thread thread;
 	try {
 		// The IR and per-module options are owned per call and moved into the
 		// background thread, so concurrent promotions never share state.
 		thread = std::thread([weakState = std::move(state), ir = std::move(ir), config = config_,
-		                      options = std::move(options), &pendingCount = pendingPromotions_, finished]() {
-			try {
-				auto* registry = CompilationBackendRegistry::getInstance();
-				auto* backend = registry->getBackend(config.tier1.backend);
+		                      options = std::move(options), pendingCount = pendingPromotions_, finished]() {
+			// A module released before its promotion started (e.g. a query
+			// stopped right after it started) needs no tier-1 code.
+			if (!weakState.expired()) {
+				try {
+					auto* registry = CompilationBackendRegistry::getInstance();
+					auto* backend = registry->getBackend(config.tier1.backend);
 
-				auto compilationId = createPromotionUnitID();
-				auto dumpHandler = DumpHandler(options, compilationId);
+					auto compilationId = createPromotionUnitID();
+					auto dumpHandler = DumpHandler(options, compilationId);
 
-				auto statistics = std::make_shared<CompilationStatistics>();
-				statistics->set("compilation.unitId", compilationId);
-				statistics->set("tier", std::string {"tier1"});
-				statistics->set("backend.name", config.tier1.backend);
+					auto statistics = std::make_shared<CompilationStatistics>();
+					statistics->set("compilation.unitId", compilationId);
+					statistics->set("tier", std::string {"tier1"});
+					statistics->set("backend.name", config.tier1.backend);
 
-				const auto promotionStart = std::chrono::steady_clock::now();
-				auto tier1Executable = backend->compile(ir, dumpHandler, options, statistics.get());
-				statistics->recordTimingMs("compilation.totalMs", promotionStart);
-				tier1Executable->setGeneratedFiles(dumpHandler.getGeneratedFiles());
+					const auto promotionStart = std::chrono::steady_clock::now();
+					auto tier1Executable = backend->compile(ir, dumpHandler, options, statistics.get());
+					statistics->recordTimingMs("compilation.totalMs", promotionStart);
+					tier1Executable->setGeneratedFiles(dumpHandler.getGeneratedFiles());
 
-				if (options.getOptionOrDefault("engine.logStatistics", false)) {
-					log::info("\n{}", statistics->formatReport(compilationId, config.tier1.backend));
+					if (options.getOptionOrDefault("engine.logStatistics", false)) {
+						log::info("\n{}", statistics->formatReport(compilationId, config.tier1.backend));
+					}
+					appendStatisticsToFile(*statistics);
+
+					tier1Executable->setCompilationStatistics(
+					    std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
+
+					if (auto s = weakState.lock()) {
+						std::unique_lock<std::shared_mutex> lock(s->mutex);
+						s->executable = std::move(tier1Executable);
+						s->version.fetch_add(1, std::memory_order_release);
+					}
+				} catch (const std::exception& e) {
+					log::error("Tier 1 promotion failed: {}", e.what());
+				} catch (...) {
+					log::error("Tier 1 promotion failed with an exception not derived from std::exception");
 				}
-				appendStatisticsToFile(*statistics);
-
-				tier1Executable->setCompilationStatistics(
-				    std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
-
-				if (auto s = weakState.lock()) {
-					std::unique_lock<std::shared_mutex> lock(s->mutex);
-					s->executable = std::move(tier1Executable);
-					s->version.fetch_add(1, std::memory_order_release);
-				}
-			} catch (const std::exception& e) {
-				log::error("Tier 1 promotion failed: {}", e.what());
-			} catch (...) {
-				log::error("Tier 1 promotion failed with an exception not derived from std::exception");
 			}
 
 			// Set before the pending count drops, so once allPromotionsComplete()
 			// holds, the next promotion reaps every finished thread.
 			finished->store(true, std::memory_order_release);
-			pendingCount.fetch_sub(1, std::memory_order_release);
+			pendingCount->fetch_sub(1, std::memory_order_release);
 		});
 	} catch (const std::system_error& e) {
 		// The module keeps its tier-0 executable; failing the compile here
 		// would discard a working result.
-		pendingPromotions_.fetch_sub(1, std::memory_order_relaxed);
+		pendingPromotions_->fetch_sub(1, std::memory_order_relaxed);
 		log::warn("Could not start the tier 1 promotion, the module stays on tier 0: {}", e.what());
 		return;
 	}
@@ -289,7 +374,7 @@ void TieredJITCompiler::waitForPendingPromotions() const {
 }
 
 bool TieredJITCompiler::allPromotionsComplete() const {
-	return pendingPromotions_.load(std::memory_order_acquire) == 0;
+	return pendingPromotions_->load(std::memory_order_acquire) == 0;
 }
 
 std::string TieredJITCompiler::getName() const {
