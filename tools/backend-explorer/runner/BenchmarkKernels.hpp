@@ -1,12 +1,14 @@
 #pragma once
 
 #include "NestedIfBenchmarks.hpp"
+#include "TpchSf1Kernels.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/region.hpp"
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -389,7 +391,7 @@ inline val<int64_t> benchComposite(val<int64_t*> data, val<int32_t> len, val<int
 // ---------------------------------------------------------------------------------------------------------------
 
 /// The suite. Inputs are created here, once per process, and captured by the kernels' run closures.
-inline std::vector<BenchmarkKernel> benchmarkKernels() {
+inline std::vector<BenchmarkKernel> builtinBenchmarkKernels() {
 	using detail::compileKernel;
 	using detail::randomInts;
 	std::vector<BenchmarkKernel> kernels;
@@ -596,6 +598,157 @@ inline std::vector<BenchmarkKernel> benchmarkKernels() {
 	}
 
 	return kernels;
+}
+
+/// A TPC-H kernel's context array: the columns it reads, and the tables and scratch buffers it owns, live as long
+/// as the kernel's closure.
+struct TpchContext {
+	std::shared_ptr<const tpch::Sf1Data> data;
+	std::vector<std::shared_ptr<void>> owned;
+	std::vector<void*> ptrs;
+	void** get() {
+		return ptrs.data();
+	}
+	template <typename T>
+	void add(const std::vector<T>& v) {
+		ptrs.push_back(const_cast<T*>(v.data()));
+	}
+	template <typename T>
+	std::vector<T>& own(size_t size, T init = T {}) {
+		auto v = std::make_shared<std::vector<T>>(size, init);
+		owned.push_back(v);
+		ptrs.push_back(v->data());
+		return *v;
+	}
+};
+
+/// The TPC-H SF 1 suite (TpchSf1Kernels.hpp): the kernels the explorer runs. `builtinBenchmarkKernels()` is the
+/// original suite of 20. The tables are generated once per process, before any compile is timed.
+inline std::vector<BenchmarkKernel> tpchSf1Kernels() {
+	using detail::compileKernel;
+	using namespace tpch;
+	auto d = generateSf1();
+	const int64_t n = static_cast<int64_t>(d->lineitems());
+	std::vector<BenchmarkKernel> kernels;
+	auto makeContext = [d]() {
+		auto c = std::make_shared<TpchContext>();
+		c->data = d;
+		return c;
+	};
+	auto add = [&kernels](std::string name, std::string description, std::shared_ptr<TpchContext> ctx, auto fn,
+	                      auto invoke) {
+		kernels.push_back({std::move(name), "tpch-sf1", std::move(description), [ctx, fn, invoke](NautilusEngine& e) {
+			                   return compileKernel(e, fn, [ctx, invoke](auto& f) { return invoke(f, ctx->get()); });
+		                   }});
+	};
+	// orders hash tables (orderkey -> payload) shared by Q9 (year) and Q12 (priority)
+	auto ordersYear = std::make_shared<HashTable>(ORDERS);
+	auto ordersPriority = std::make_shared<HashTable>(ORDERS);
+	for (int32_t o = 0; o < ORDERS; ++o) {
+		const int32_t date = d->oOrderDate[o];
+		// year - 1992 of a day number in 1992..1998
+		int64_t year = 0;
+		for (int32_t start : {8401, 8766, 9131, 9496, 9862, 10227}) {
+			year += date >= start;
+		}
+		ordersYear->insert(d->oOrderKey[o], year);
+		ordersPriority->insert(d->oOrderKey[o], d->oOrderPriority[o]);
+	}
+
+	{
+		auto c = makeContext();
+		c->add(d->lShipDate), c->add(d->lReturnFlag), c->add(d->lLineStatus), c->add(d->lQuantity);
+		c->add(d->lExtendedPrice), c->add(d->lDiscount), c->add(d->lTax), c->own<int64_t>(30);
+		add("sf1Q1", "TPC-H Q1: lineitem scan, date filter, 4 sums + count in 6 dense groups.", c, sf1Q1,
+		    [n](auto& f, void** ctx) { return f(ctx, n); });
+	}
+	{
+		// build side: orders of BUILDING customers before 1995-03-15 -> dense group index
+		std::vector<int64_t> qualifying;
+		for (int32_t o = 0; o < ORDERS; ++o) {
+			if (d->cMktSegment[d->oCustKey[o]] == 1 && d->oOrderDate[o] < days::D1995_03_15) {
+				qualifying.push_back(d->oOrderKey[o]);
+			}
+		}
+		auto ht = std::make_shared<HashTable>(qualifying.size());
+		for (size_t g = 0; g < qualifying.size(); ++g) {
+			ht->insert(qualifying[g], static_cast<int64_t>(g));
+		}
+		const int64_t groups = static_cast<int64_t>(qualifying.size());
+		auto c = makeContext();
+		c->owned.push_back(ht);
+		c->add(d->lShipDate), c->add(d->lOrderKey), c->add(d->lExtendedPrice), c->add(d->lDiscount);
+		c->add(ht->keys), c->add(ht->payloads), c->own<int64_t>(groups), c->own<int64_t>(1, int64_t(ht->mask));
+		add("sf1Q3", "TPC-H Q3: lineitem filter, probe of the qualifying orders (hash), revenue per order.", c, sf1Q3,
+		    [n, groups](auto& f, void** ctx) { return f(ctx, n, groups); });
+	}
+	{
+		auto c = makeContext();
+		c->add(d->lShipDate), c->add(d->lDiscount), c->add(d->lQuantity), c->add(d->lExtendedPrice);
+		add("sf1Q6", "TPC-H Q6: lineitem scan, conjunctive range filter, one sum.", c, sf1Q6,
+		    [n](auto& f, void** ctx) { return f(ctx, n); });
+	}
+	{
+		auto ps = std::make_shared<HashTable>(size_t(PARTS) * 4);
+		for (int32_t p = 1; p <= PARTS; ++p) {
+			for (int32_t i = 0; i < 4; ++i) {
+				ps->insert(int64_t(p) * 16384 + partSuppKey(p, i), d->psSupplyCost[size_t(p) * 4 + i]);
+			}
+		}
+		auto c = makeContext();
+		c->owned.push_back(ps);
+		c->owned.push_back(ordersYear);
+		c->add(d->lOrderKey), c->add(d->lPartKey), c->add(d->lSuppKey), c->add(d->lQuantity);
+		c->add(d->lExtendedPrice), c->add(d->lDiscount), c->add(d->pGreen), c->add(ps->keys), c->add(ps->payloads);
+		c->own<int64_t>(1, int64_t(ps->mask)), c->add(d->sNation), c->add(ordersYear->keys);
+		c->add(ordersYear->payloads), c->own<int64_t>(1, int64_t(ordersYear->mask)), c->own<int64_t>(175);
+		add("sf1Q9", "TPC-H Q9: part filter, probes of partsupp + supplier + orders, profit by (nation, year).", c,
+		    sf1Q9, [n](auto& f, void** ctx) { return f(ctx, n); });
+	}
+	{
+		auto c = makeContext();
+		c->owned.push_back(ordersPriority);
+		c->add(d->lShipMode), c->add(d->lShipDate), c->add(d->lCommitDate), c->add(d->lReceiptDate);
+		c->add(d->lOrderKey), c->add(ordersPriority->keys), c->add(ordersPriority->payloads);
+		c->own<int64_t>(1, int64_t(ordersPriority->mask));
+		add("sf1Q12", "TPC-H Q12: lineitem date/mode filter, probe of orders (hash), 2 x 2 priority counts.", c, sf1Q12,
+		    [n](auto& f, void** ctx) { return f(ctx, n); });
+	}
+	{
+		auto c = makeContext();
+		c->add(d->lShipDate), c->add(d->lPartKey), c->add(d->lExtendedPrice), c->add(d->lDiscount);
+		c->add(d->pPromo);
+		add("sf1Q14", "TPC-H Q14: lineitem month filter, dense probe of part, promo / total revenue.", c, sf1Q14,
+		    [n](auto& f, void** ctx) { return f(ctx, n); });
+	}
+	{
+		size_t size = 1024;
+		while (size < 2 * size_t(ORDERS)) {
+			size *= 2;
+		}
+		auto c = makeContext();
+		c->add(d->lOrderKey), c->add(d->lQuantity), c->own<int64_t>(size), c->own<int64_t>(size);
+		c->own<int64_t>(1, int64_t(size - 1));
+		add("sf1Q18", "TPC-H Q18: hash aggregation sum(quantity) by orderkey (1.5 M groups), HAVING > 300.", c, sf1Q18,
+		    [n](auto& f, void** ctx) { return f(ctx, n); });
+	}
+	{
+		auto c = makeContext();
+		c->add(d->lShipInstruct), c->add(d->lShipMode), c->add(d->lPartKey), c->add(d->lQuantity);
+		c->add(d->lExtendedPrice), c->add(d->lDiscount), c->add(d->pBrand), c->add(d->pContainer), c->add(d->pSize);
+		add("sf1Q19", "TPC-H Q19: lineitem filter, dense probe of part, a disjunction of three conjunctions.", c,
+		    sf1Q19, [n](auto& f, void** ctx) { return f(ctx, n); });
+	}
+	return kernels;
+}
+
+/// The suite the runner measures. NAUTILUS_EXPLORER_SUITE=builtin selects the original 20 kernels.
+inline std::vector<BenchmarkKernel> benchmarkKernels() {
+	const char* suite = std::getenv("NAUTILUS_EXPLORER_SUITE");
+	if (suite != nullptr && std::string(suite) == "builtin") {
+		return builtinBenchmarkKernels();
+	}
+	return tpchSf1Kernels();
 }
 
 } // namespace nautilus::engine::benchmark
