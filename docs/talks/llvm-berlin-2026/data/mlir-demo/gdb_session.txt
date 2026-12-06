@@ -1,0 +1,21 @@
+Breakpoint 1 at 0x197bb6 (46 locations)
+
+Breakpoint 1.47, execute () at nautilus_debug_3165_0.ir:4
+4	Block_0($1:i32, $2:ptr, $3:ptr):
+Breakpoint 2 at 0x7ffff7fb909e: file nautilus_debug_3165_0.ir, line 25.
+
+Breakpoint 2, accumulate () at nautilus_debug_3165_0.ir:25
+25		$17 = $4 + $16 :i32
+
+Breakpoint 2, accumulate () at nautilus_debug_3165_0.ir:25
+25		$17 = $4 + $16 :i32
+#0  accumulate () at nautilus_debug_3165_0.ir:25
+#1  execute () at nautilus_debug_3165_0.ir:14
+#2  0x00005555557e90d3 in main ()
+$1 = 1
+$2 = true
+$3 = 2
+23		$15 = $3 + $14 :ptr
+24		$16 = load($15) :i32
+25		$17 = $4 + $16 :i32
+26		br Block_5($17) :void

@@ -31,6 +31,13 @@
   .be h3 { margin: 0; font-size: 25px; } .be p { margin: 4px 0 0; font-size: 20px; color: var(--muted); }
   .tag { position: absolute; right: 16px; top: 14px; font-size: 19px; font-weight: 600; color: var(--ink);
          background: #F1F1F1; border-radius: 8px; padding: 3px 10px; }
+  .dl { display:inline-block; padding:3px 11px; border-radius:8px; margin-right:4px; font-weight:600; }
+  .mono, pre, code { font-variant-ligatures: none; } .nw { white-space: nowrap; }
+  pre.ir { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 17.5px; line-height: 1.5; }
+  .d-ar { color:#1757ac; font-weight:600; } .d-cf { color:#b5501c; font-weight:600; } .d-ll { color:#333; font-weight:700; } .d-fn { color:#0a7a3b; font-weight:600; }
+  .term { position:absolute; background:#10302A; border-radius:14px; padding:18px 22px; }
+  .term pre { color:#E6EFEC; font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size:18.5px; line-height:1.42; }
+  .term b { color:#8FDCCB; } .term .pr { color:#8FDCCB; } .term .cm { color:#8AA79F; }
 </style>
 </head>
 <body>
@@ -195,6 +202,119 @@ JLT      r3, r4, L0
   <div class="card" style="left:450px;top:150px;width:440px;height:250px;border-color:var(--asmjit)"><h3><span class="chip" style="background:var(--asmjit)"></span>AsmJit</h3><p style="font-size:22px">Compile in ~20 µs, runs within 1.4× of MLIR in CI. The default tier-0, and a strong single backend for interactive queries.</p></div>
   <div class="card" style="left:920px;top:150px;width:400px;height:250px;border-color:var(--mlir)"><h3><span class="chip" style="background:var(--mlir)"></span>MLIR → LLVM</h3><p style="font-size:22px">Compile in ~6 ms. Long-running and streaming queries where vectorization and -O3 pay back. Usually as tier-1.</p></div>
   <div class="card" style="left:30px;top:430px;width:1290px;height:130px;background:#F3F3F3;border-color:#F3F3F3;box-shadow:none"><h3><span class="chip" style="background:var(--cpp)"></span>C++ backend and bc: tools, not targets</h3><p style="font-size:22px">C++ for reading and debugging generated code. bc as the most portable fallback. Size unknown up front: run tiered and let MLIR take over in the background.</p></div>
+</section>
+
+
+<!-- ============================================================ 7. MLIR backend pipeline -->
+<section id="diag_mlir_pipeline">
+  <svg class="arrows"><defs><marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
+    <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a7)">
+      <line x1="252" y1="150" x2="290" y2="150"/>
+      <line x1="760" y1="150" x2="798" y2="150"/>
+      <path d="M1060,272 L1060,296 L150,296 L150,326"/>
+      <line x1="412" y1="445" x2="450" y2="445"/>
+      <line x1="880" y1="445" x2="918" y2="445"/>
+    </g></svg>
+  <div class="label" style="left:30px;top:10px;font-weight:700;color:var(--mlir);font-size:21px">MLIR</div>
+  <div class="label" style="left:30px;top:304px;font-weight:700;color:#4A4A4A;font-size:21px">LLVM</div>
+  <div class="card" style="left:30px;top:44px;width:222px;height:228px"><h3>Nautilus IR</h3><p>SSA CFG from the trace, after the Nautilus passes</p></div>
+  <div class="card" style="left:290px;top:44px;width:470px;height:228px;border-color:var(--mlir)"><h3>MLIR generation</h3>
+    <p>One visitor per Nautilus op builds upstream ops directly; no custom dialect</p>
+    <div style="margin-top:14px;font-size:20px;white-space:nowrap" class="mono">
+      <span class="dl" style="background:#E8F7EF;color:#0a7a3b">func</span>
+      <span class="dl" style="background:#FFF1E6;color:#b5501c">cf</span>
+      <span class="dl" style="background:#E6F0FC;color:#1757ac">arith</span>
+      <span class="dl" style="background:#F4ECFB;color:#7a3db8">math</span>
+      <span class="dl" style="background:#EEEEEE;color:#333">llvm</span>
+    </div></div>
+  <div class="card" style="left:798px;top:44px;width:522px;height:228px;border-color:var(--mlir)"><h3>MLIR passes</h3>
+    <p>inline <span style="font-size:19px">(skipped with debug)</span><br>math / func / cf / arith → llvm dialect<br>debug: DI scopes, dbg.value per <span class="mono">$N</span><br><span class="mono" style="font-size:19px">mlir.passPipeline</span> replaces the default</p></div>
+  <div class="card" style="left:30px;top:340px;width:382px;height:220px"><h3>LLVM IR</h3><p>MLIR's LLVM IR export, then <span class="mono" style="font-size:19px">target-cpu</span> and features of the host, frame pointers for perf</p></div>
+  <div class="card" style="left:450px;top:340px;width:430px;height:220px"><h3>LLVM optimizer</h3><p>-O3 by default, -O0 with debug; <span class="mono" style="font-size:19px">llvm.passPipeline</span> takes <span class="mono nw" style="font-size:19px">opt -passes</span> text. Inlines <span class="mono" style="font-size:19px">NAUTILUS_INLINE</span> C++ helpers first.</p></div>
+  <div class="card hi" style="left:918px;top:340px;width:402px;height:220px"><h3>ORC LLJIT</h3><p>JITLink resolves calls to the host's functions by address. Machine code on first call, or eagerly. Plugins: GDB, perf, symbol registry.</p></div>
+</section>
+
+<!-- ============================================================ 8. Nautilus IR vs MLIR -->
+<section id="diag_mlir_ir">
+  <div class="label" style="left:30px;top:14px;font-weight:700;color:var(--accent);font-size:22px">NAUTILUS IR</div>
+  <div class="label" style="left:500px;top:14px;font-weight:700;color:var(--mlir);font-size:22px">MLIR, AS GENERATED</div>
+  <div class="card" style="left:30px;top:52px;width:440px;height:480px;padding:14px 16px">
+<pre class="ir">Block_5($5:i32, $4:i32):
+  $6 = $5 &lt; $1 :bool
+  if $6 ? Block_1() : Block_2()
+Block_1():
+  $8 = $5 cast_to ui64 :ui64
+  $9 = $2 + $8 :ptr
+  $10 = load($9) :bool
+  if $10 ? Block_3() : Block_4()
+Block_3():
+  $12 = 4 :ui64
+  $13 = $5 cast_to ui64 :ui64
+  $14 = $13 * $12 :ui64
+  $15 = $3 + $14 :ptr
+  $16 = load($15) :i32
+  $17 = $4 + $16 :i32
+  $19 = 1 :i32
+  br Block_6($19, $17)</pre></div>
+  <div class="card" style="left:500px;top:52px;width:820px;height:480px;padding:14px 16px">
+<pre class="ir">^bb1(%0: i32, %1: i32):
+  %2 = <span class="d-ar">arith.cmpi</span> slt, %0, %arg0 : i32
+  <span class="d-cf">cf.cond_br</span> %2, ^bb2, ^bb6
+^bb2:
+  %3 = <span class="d-ar">arith.extsi</span> %0 : i32 to i64
+  %4 = <span class="d-ll">llvm.getelementptr</span> %arg1[%3] : (!llvm.ptr, i64) -&gt; !llvm.ptr, i8
+  %5 = <span class="d-ll">llvm.load</span> %4 : !llvm.ptr -&gt; i1
+  <span class="d-cf">cf.cond_br</span> %5, ^bb3, ^bb5
+^bb3:
+  %c4_i64 = <span class="d-ar">arith.constant</span> 4 : i64
+  %6 = <span class="d-ar">arith.extsi</span> %0 : i32 to i64
+  %7 = <span class="d-ll">llvm.mul</span> %6, %c4_i64 : i64
+  %8 = <span class="d-ll">llvm.getelementptr</span> %arg2[%7] : (!llvm.ptr, i64) -&gt; !llvm.ptr, i8
+  %9 = <span class="d-ll">llvm.load</span> %8 : !llvm.ptr -&gt; i32
+  %10 = <span class="d-ll">llvm.add</span> %1, %9 : i32
+  %c1_i32 = <span class="d-ar">arith.constant</span> 1 : i32
+  <span class="d-cf">cf.br</span> ^bb4(%c1_i32, %10 : i32, i32)</pre></div>
+  <div class="label" style="left:30px;top:548px;font-size:20px;width:1290px">Block arguments stay block arguments. The <span class="mono">invoke()</span>d C++ call becomes <span class="mono"><span class="d-fn">func.call</span> @fn0</span>, bound to its address at link time.</div>
+</section>
+
+<!-- ============================================================ 9. Debugging with gdb -->
+<section id="diag_mlir_gdb">
+  <div class="term" style="left:30px;top:20px;width:770px;height:560px">
+<pre><span class="pr">$</span> NAUTILUS_OPTIONS=debug=true gdb ./demo
+<span class="pr">(gdb)</span> break execute    <span class="cm"># resolves once compiled</span>
+<span class="pr">(gdb)</span> run
+<span class="pr">(gdb)</span> break 25
+<span class="pr">(gdb)</span> continue
+<span class="pr">(gdb)</span> continue
+Breakpoint 2, <b>accumulate</b> () at nautilus_debug_3165_0.ir:25
+25    $17 = $4 + $16 :i32
+<span class="pr">(gdb)</span> bt
+#0  <b>accumulate</b> () at nautilus_debug_3165_0.ir:25
+#1  <b>execute</b> () at nautilus_debug_3165_0.ir:14
+#2  0x00005555557e90d3 in main ()
+<span class="pr">(gdb)</span> p v16           <span class="cm"># $16 = load(a + 4*i)</span>
+$3 = 2
+<span class="pr">(gdb)</span> list 23,26
+23    $15 = $3 + $14 :ptr
+24    $16 = load($15) :i32
+25    $17 = $4 + $16 :i32
+26    br Block_5($17) :void</pre></div>
+  <div class="card" style="left:830px;top:20px;width:490px;height:125px;padding:12px 18px"><h3 style="font-size:24px">Lines point into the IR</h3><p style="font-size:20px">Nautilus writes its IR dump to a file; DWARF line tables reference it</p></div>
+  <div class="card" style="left:830px;top:165px;width:490px;height:125px;padding:12px 18px"><h3 style="font-size:24px"><span class="mono">$N</span> becomes a variable</h3><p style="font-size:20px">Shadow alloca + <span class="mono">dbg.declare</span> per SSA value, printed as <span class="mono">vN</span></p></div>
+  <div class="card hi" style="left:830px;top:310px;width:490px;height:125px;padding:12px 18px"><h3 style="font-size:24px">region() is a frame</h3><p style="font-size:20px">Lowered to <span class="mono">DW_TAG_inlined_subroutine</span>, so <span class="mono">bt</span> shows it</p></div>
+  <div class="card" style="left:830px;top:455px;width:490px;height:125px;padding:12px 18px"><h3 style="font-size:24px">Registered with GDB</h3><p style="font-size:20px">GDB JIT interface via ORC; -O0, no inliner, DWARF 4</p></div>
+</section>
+
+<!-- ============================================================ 10. MLIR backend features -->
+<section id="diag_mlir_features">
+  <div class="card" style="left:30px;top:20px;width:635px;height:270px"><h3 style="font-size:31px;margin-bottom:12px">Intrinsics instead of calls</h3>
+    <p style="font-size:25px;line-height:1.38"><span class="mono" style="font-size:23px">invoke(std::memcpy, …)</span> lowers to <span class="mono" style="font-size:23px">llvm.memcpy</span>, not a call. Plugins add the <span class="mono" style="font-size:23px">math</span> dialect, bit ops, atomics, SIMD vectors, int128, overflow checks and <span class="mono" style="font-size:23px">llvm.assume</span>.</p></div>
+  <div class="card" style="left:685px;top:20px;width:635px;height:270px"><h3 style="font-size:31px;margin-bottom:12px">Native C++ exceptions</h3>
+    <p style="font-size:25px;line-height:1.38">A call that can throw past live destructors becomes <span class="mono" style="font-size:23px">llvm.invoke</span> + <span class="mono" style="font-size:23px">landingpad</span> with <span class="mono" style="font-size:23px">__gxx_personality_v0</span>. Other calls stay plain calls; the real unwinder does the rest.</p></div>
+  <div class="card" style="left:30px;top:310px;width:635px;height:270px"><h3 style="font-size:31px;margin-bottom:12px">Inline your C++ helpers</h3>
+    <p style="font-size:25px;line-height:1.38">Mark a helper <span class="mono" style="font-size:23px">NAUTILUS_INLINE</span>. A clang pass plugin embeds its bitcode at build time; at JIT time it is linked into the query and inlined before <span class="nw">-O3</span>. <span class="nw">Clang 19–21</span>, <span class="nw">x86-64</span>.</p></div>
+  <div class="card" style="left:685px;top:310px;width:635px;height:270px"><h3 style="font-size:31px;margin-bottom:12px">Profile optimized code</h3>
+    <p style="font-size:25px;line-height:1.38"><span class="mono" style="font-size:23px">perf=true</span> writes perf jitdump records with line tables, unwind info and region symbols (<span class="mono" style="font-size:23px">execute::accumulate</span>). Keeps <span class="nw">-O3</span> and adds frame pointers. <span class="mono" style="font-size:23px">perf.sample</span> serves an <span class="nw">in-process</span> sampler.</p></div>
 </section>
 
 </body>

@@ -1,0 +1,151 @@
+{
+ "description": "conditionalSum kernel (data/mlir-demo/MlirDemo.cpp), MLIR backend, main @ 6b2bb6d, one 4-core container, Clang 21, Release. Each run: one process compiles the kernel 30 times in fresh engines; the median of compiles 6-30 is kept (the first compiles pay one-time LLVM initialisation). 3 runs per config. Times in ms. jit = translation to LLVM IR + LLVM optimizer + JIT setup, plus machine code when eager.",
+ "configs": {
+  "o3e": [
+   {
+    "frontend": 0.16,
+    "mlir_generation": 0.36,
+    "mlir_passes": 1.16,
+    "jit": 12.71,
+    "backend_total": 15.47
+   },
+   {
+    "frontend": 0.16,
+    "mlir_generation": 0.37,
+    "mlir_passes": 1.2,
+    "jit": 13.65,
+    "backend_total": 16.72
+   },
+   {
+    "frontend": 0.15,
+    "mlir_generation": 0.34,
+    "mlir_passes": 1.14,
+    "jit": 12.69,
+    "backend_total": 15.32
+   }
+  ],
+  "o3l": [
+   {
+    "frontend": 0.18,
+    "mlir_generation": 0.35,
+    "mlir_passes": 1.3,
+    "jit": 7.89,
+    "backend_total": 11.04
+   },
+   {
+    "frontend": 0.14,
+    "mlir_generation": 0.34,
+    "mlir_passes": 1.16,
+    "jit": 6.73,
+    "backend_total": 9.45
+   },
+   {
+    "frontend": 0.15,
+    "mlir_generation": 0.31,
+    "mlir_passes": 1.13,
+    "jit": 6.43,
+    "backend_total": 8.99
+   }
+  ],
+  "o0e": [
+   {
+    "frontend": 0.14,
+    "mlir_generation": 0.31,
+    "mlir_passes": 1.11,
+    "jit": 5.13,
+    "backend_total": 7.76
+   },
+   {
+    "frontend": 0.18,
+    "mlir_generation": 0.38,
+    "mlir_passes": 1.32,
+    "jit": 7.14,
+    "backend_total": 10.28
+   },
+   {
+    "frontend": 0.15,
+    "mlir_generation": 0.36,
+    "mlir_passes": 1.09,
+    "jit": 5.04,
+    "backend_total": 7.38
+   }
+  ],
+  "o0l": [
+   {
+    "frontend": 0.14,
+    "mlir_generation": 0.31,
+    "mlir_passes": 1.02,
+    "jit": 2.0,
+    "backend_total": 4.34
+   },
+   {
+    "frontend": 0.16,
+    "mlir_generation": 0.34,
+    "mlir_passes": 1.28,
+    "jit": 2.75,
+    "backend_total": 5.77
+   },
+   {
+    "frontend": 0.12,
+    "mlir_generation": 0.33,
+    "mlir_passes": 1.09,
+    "jit": 2.02,
+    "backend_total": 4.46
+   }
+  ]
+ },
+ "legend": {
+  "o3e": "optimizationLevel=3, mlir.eager_compilation=true",
+  "o3l": "optimizationLevel=3, lazy (machine code on first call, not timed)",
+  "o0e": "optimizationLevel=0, eager",
+  "o0l": "optimizationLevel=0, lazy"
+ },
+ "median_of_runs": {
+  "o3e": {
+   "frontend": 0.16,
+   "mlir_generation": 0.36,
+   "mlir_passes": 1.16,
+   "jit": 12.71,
+   "backend_total": 15.47
+  },
+  "o3l": {
+   "frontend": 0.15,
+   "mlir_generation": 0.34,
+   "mlir_passes": 1.16,
+   "jit": 6.73,
+   "backend_total": 9.45
+  },
+  "o0e": {
+   "frontend": 0.15,
+   "mlir_generation": 0.36,
+   "mlir_passes": 1.11,
+   "jit": 5.13,
+   "backend_total": 7.76
+  },
+  "o0l": {
+   "frontend": 0.14,
+   "mlir_generation": 0.33,
+   "mlir_passes": 1.09,
+   "jit": 2.02,
+   "backend_total": 4.46
+  }
+ },
+ "breakdown_ms": {
+  "o3": {
+   "tracing_and_ir": 0.16,
+   "mlir_generation": 0.36,
+   "mlir_passes": 1.16,
+   "llvm_ir_and_optimizer": 6.73,
+   "machine_code": 5.98,
+   "setup_other": 1.24
+  },
+  "o0": {
+   "tracing_and_ir": 0.15,
+   "mlir_generation": 0.36,
+   "mlir_passes": 1.11,
+   "llvm_ir_and_optimizer": 2.02,
+   "machine_code": 3.11,
+   "setup_other": 1.16
+  }
+ }
+}
