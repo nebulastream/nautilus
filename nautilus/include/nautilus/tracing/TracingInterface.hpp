@@ -7,12 +7,18 @@
 #include "nautilus/tracing/TypedValueRef.hpp"
 #include "nautilus/tracing/Types.hpp"
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <span>
+#include <string_view>
 #include <vector>
 
 namespace nautilus {
 class NautilusFunctionDefinition;
+namespace runtime_binding {
+struct Entry;
 }
+} // namespace nautilus
 
 namespace nautilus::tracing {
 
@@ -45,6 +51,11 @@ public:
 	/// Trace a copy of an existing traced value.
 	virtual TypedValueRef& traceCopy(const TypedValueRef& ref) = 0;
 
+	/// The next traceCopy is a copy the library makes on purpose (`ptr + 0`), not a `val` copy construction. Only the
+	/// statistics tell the two apart.
+	virtual void noteExplicitCopy() {
+	}
+
 	/// Trace a binary operation (e.g. ADD, MUL, EQ, ...).
 	virtual TypedValueRef& traceBinaryOp(Op op, Type resultType, const TypedValueRef& left,
 	                                     const TypedValueRef& right) = 0;
@@ -74,6 +85,14 @@ public:
 	virtual TypedValueRef& traceCallWithExceptionHandling(void* fptn, Type resultType,
 	                                                      const std::vector<TypedValueRef>& arguments,
 	                                                      FunctionAttributes fnAttrs, void* captureFunc = nullptr) = 0;
+
+	/// Trace a call to an exported function of another module (13-nir-spec.md §4.4): a call of an imported callee,
+	/// made through the import slot the link step fills. @p fnAttrs are the guarantees the caller assumes of the
+	/// exporter; a call that may throw records the destructors live at this point. Only the NIR tracer records
+	/// imports; the default throws.
+	virtual TypedValueRef& traceImportedCall(std::string_view moduleName, std::string_view functionName,
+	                                         Type resultType, const std::vector<TypedValueRef>& arguments,
+	                                         FunctionAttributes fnAttrs);
 
 	/// Maintain the host-side cleanup stack used to annotate throwing calls.
 	virtual void registerDestructor(const TypedValueRef& address, void* destructor) = 0;
@@ -127,6 +146,53 @@ public:
 	/// tracing state per region simply invoke the body inline, which traces it into the
 	/// enclosing function.
 	virtual void traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) = 0;
+
+	/// Trace an extension operation (docs/plans/nautilus-0.4/04-extensions.md §4): @p opcode is the registry's opcode
+	/// (256 and up), @p resultType the TypeId of the result (a core type or an extension type, 0 for none) and
+	/// @p inputs the operands. Tracers that record NIR implement it; the others throw.
+	virtual TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs);
+
+	/// Trace a read-only data object (`constData`): a copy of @p bytes in the module's data section; the result is a
+	/// pointer to it. Tracers that record NIR implement it; the others throw.
+	virtual TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align);
+
+	/// Trace the address of the runtime binding @p name of @p size bytes and @p align alignment (`bind.addr`).
+	/// Tracers that record NIR implement it; the others throw.
+	virtual TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
+
+	/// Trace the address of the runtime binding @p entry of a `RuntimeBinding<T>` handle (07 §4). The registry snapshot
+	/// of the module being traced must hold exactly this registration, else `std::invalid_argument` is thrown, also
+	/// while the trace is paused. Tracers that record NIR implement it; the others throw.
+	virtual TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
+
+	/// Whether this tracer records the explicit control-flow constructs of `nautilus/control_flow.hpp` (`If`, `While`,
+	/// `For`, `Break`, `Continue`, `Return`) as blocks. A tracer that does not has the constructs run as the implicit
+	/// control flow they stand for (the lambdas of an `If` trace as a native `if`).
+	virtual bool tracesExplicitControlFlow() const {
+		return false;
+	}
+
+	/// Trace an `If` (docs/plans/nautilus-0.4/01-tracing-frontend.md §5): @p thenArm and @p elseArm are scopes of their
+	/// own, run once per explored path through them, and both end at the construct's exit. @p condition is the
+	/// condition. Only tracers that return true from `tracesExplicitControlFlow` implement the construct hooks; the
+	/// others throw.
+	virtual void traceIf(const TypedValueRef& condition, double probability, std::function<void()>& thenArm,
+	                     std::function<void()>& elseArm);
+
+	/// Trace a loop: @p header evaluates the condition and reports it with `traceLoopCondition`, @p body is the loop
+	/// body, and the optional @p step runs after the body and on `Continue`.
+	virtual void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step);
+
+	/// The condition of the loop whose header is being traced: branches to the body (true) or leaves the loop.
+	virtual void traceLoopCondition(const TypedValueRef& condition, double probability);
+
+	/// Leave the innermost explicit loop, or start its next iteration. The rest of the calling lambda is not recorded.
+	virtual void traceBreak();
+	virtual void traceContinue();
+
+	/// Return from the traced function with @p ref (void if @p type is `Type::v`) from inside an explicit construct.
+	/// The rest of the calling lambda is not recorded.
+	virtual void traceExplicitReturn(Type type, const TypedValueRef& ref);
 
 	/// Increment the reference count of a value.
 	virtual void allocateValRef(ValueRef ref) = 0;

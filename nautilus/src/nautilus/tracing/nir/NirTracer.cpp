@@ -1,0 +1,2498 @@
+#include "nautilus/tracing/nir/NirTracer.hpp"
+#include "nautilus/Symbols.hpp"
+#include "nautilus/common/DeclarationChecks.hpp"
+#include "nautilus/common/ProcessImage.hpp"
+#include "nautilus/exceptions/NotImplementedException.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
+#include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/logging.hpp"
+#include "nautilus/nautilus_function.hpp"
+#include "nautilus/nir/AttributeBits.hpp"
+#include "nautilus/nir/Builder.hpp"
+#include "nautilus/nir/Operands.hpp"
+#include "nautilus/tracing/TracingUtil.hpp"
+#include "nautilus/tracing/nir/NirTrace.hpp"
+#include "nautilus/tracing/tag/SourceLocationResolver.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cassert>
+#include <cstring>
+#include <exception>
+#include <fmt/format.h>
+
+namespace nautilus::tracing::nirtrace {
+
+namespace nir = ::nautilus::nir;
+using NOp = nir::Op;
+using nir::TypeId;
+
+// Thread-local tracer object, like TraceContext's.
+static thread_local NirTracer nirTracer;
+
+namespace {
+
+/// Thrown to leave the body of a scope when its pass is finished (`tracing.unwindPausedPasses`). It derives from
+/// nothing, so a `catch (const std::exception&)` of the traced code does not see it.
+struct PausedPass {};
+
+uint64_t literalBits(const ConstantLiteral& value) {
+	return std::visit(
+	    [](auto v) -> uint64_t {
+		    using T = decltype(v);
+		    if constexpr (std::is_same_v<T, void*>) {
+			    return reinterpret_cast<uintptr_t>(v);
+		    } else if constexpr (std::is_same_v<T, float>) {
+			    return std::bit_cast<uint32_t>(v);
+		    } else if constexpr (std::is_same_v<T, double>) {
+			    return std::bit_cast<uint64_t>(v);
+		    } else if constexpr (std::is_same_v<T, bool>) {
+			    return v ? 1 : 0;
+		    } else {
+			    return static_cast<uint64_t>(static_cast<std::make_unsigned_t<T>>(v));
+		    }
+	    },
+	    value);
+}
+
+uint32_t probabilityWord(double p) {
+	if (!(p >= 0.0 && p <= 1.0)) {
+		return 0xFFFFFFFFu; // unknown
+	}
+	return static_cast<uint32_t>(std::llround(p * 0xFFFFFFFEull));
+}
+
+uint32_t attrBits(const FunctionAttributes& a) {
+	return nir::attributeBits(a);
+}
+
+} // namespace
+
+// ---- the state of a whole tracing session ------------------------------------------------------------------------
+
+struct NirTracer::SessionState {
+	nir::Module module;
+	std::list<compiler::CompilableFunction> functionsToTrace;
+	/// Definition identity -> the name that definition is traced under (the names of the others are made unique).
+	std::unordered_map<const void*, std::string> registeredFunctions;
+	std::unordered_set<std::string> usedFunctionNames;
+	/// Function name -> index in the module; assigned when a name is first seen, in the order the functions are traced.
+	std::unordered_map<std::string, uint32_t> functionIndex;
+	std::unordered_set<std::string> traced;
+	std::vector<uint32_t> internalCalleeOf; // function index -> callee record, or NONE
+	std::vector<uint32_t> internalAttrs;    // function index -> the guarantees every call of it states
+	std::vector<uint8_t> internalAttrsSeen;
+	std::unordered_map<std::string, uint32_t> bindingIndex;
+	/// (module name id, function name id) -> index in the module's `imports`
+	std::unordered_map<uint64_t, uint32_t> importIndex;
+	/// The external callee of the last calls, by (target, result type, argument types, attributes): a runtime call
+	/// from a loop unrolled by static_val interns the same signature, pointer and callee thousands of times, and each
+	/// interning allocates and walks an ordered map. A hit returns the id the interning would have returned.
+	struct CalleeCacheEntry {
+		const void* target = nullptr;
+		uint64_t argumentTypes = 0;
+		uint32_t attrs = 0;
+		uint32_t callee = nir::NONE;
+		uint8_t resultType = 0;
+		uint8_t argumentCount = 0;
+	};
+	static constexpr size_t CALLEE_CACHE_SIZE = 64;
+	static constexpr size_t CALLEE_CACHE_MAX_ARGUMENTS = 16;
+	std::array<CalleeCacheEntry, CALLEE_CACHE_SIZE> calleeCache {};
+	bool processLocal = false;
+	/// The namer of the engine (07 §3), null when there is none and `buildId` is off: every pointer entry stays mode 0.
+	const SymbolNamer* namer = nullptr;
+	/// Whether an address that the namer does not name is looked up in the loaded ELF objects (mode 2).
+	bool buildId = false;
+	/// What a named or located address resolved to, by address: the tracer meets the same callee and the same traced
+	/// address on every pass over a function.
+	struct NamedAddress {
+		uint8_t mode = 0;
+		uint32_t nameId = nir::NONE;
+		uint64_t address = 0;
+	};
+	std::unordered_map<const void*, NamedAddress> namedAddresses;
+	/// The runtime bindings the traced module may use (07 §4); the options outlive the session.
+	const RuntimeBindings* runtimeBindings = nullptr;
+	std::string currentFunctionName;
+	SourceLocation currentFunctionLocation;
+	uint32_t entryIndex = nir::NONE;
+
+	uint32_t indexOf(const std::string& name) {
+		auto [it, inserted] = functionIndex.try_emplace(name, static_cast<uint32_t>(functionIndex.size()));
+		if (inserted) {
+			internalCalleeOf.push_back(nir::NONE);
+			internalAttrs.push_back(0);
+			internalAttrsSeen.push_back(0);
+		}
+		return it->second;
+	}
+
+	void noteCallAttributes(uint32_t function, uint32_t bits) {
+		if (!internalAttrsSeen[function]) {
+			internalAttrsSeen[function] = 1;
+			internalAttrs[function] = bits;
+		} else {
+			internalAttrs[function] &= bits;
+		}
+	}
+
+	/// Writes the finished trace of function `index` into the module as a pre-SSA function.
+	void emitFunction(uint32_t index, const std::string& name, FlatTrace& trace, bool exported);
+
+	/// Whether the debug sections are recorded (D14): `debug`, `perf` or `perf.sample`. Off, a trace pays nothing.
+	bool debugInfo = false;
+	/// Writes the debug data of the function just emitted: its location, its region table and the region of every
+	/// instruction (the region of the block it is in).
+	void emitDebugData(uint32_t index, const FlatTrace& trace, const std::vector<uint32_t>& order);
+
+	/// Gives the callees of internal functions the signatures and attributes their functions ended up with.
+	void finish();
+};
+
+namespace {
+
+/// The working vectors of `emitFunction`, kept by the thread across traces so that writing a small function out
+/// allocates nothing; a vector that a very large function grew is released again.
+struct WriteScratch {
+	std::vector<uint32_t> newBlockId, order, post, position, hoistedVars, newId, slotOf;
+	std::vector<uint8_t> state, hoisted;
+	/// (index, old word) of the operands of the lists in `extra` (call arguments, cleanup objects) that the pass in
+	/// layout order has renumbered in place, to undo them if it is abandoned.
+	std::vector<std::pair<uint32_t, uint32_t>> extraUndo;
+	std::vector<Type> paramTypes;
+	std::vector<nir::Inst> blockInsts;
+	std::vector<nir::TypeWord> params;
+	struct Frame {
+		uint32_t block;
+		uint32_t next;
+		uint32_t successors[2];
+		uint32_t count;
+	};
+	std::vector<Frame> stack;
+
+	void trim() {
+		constexpr size_t LIMIT = 1u << 18;
+		auto drop = [&](auto& v) {
+			if (v.capacity() > LIMIT) {
+				v = {};
+			}
+		};
+		drop(newBlockId);
+		drop(order);
+		drop(post);
+		drop(position);
+		drop(hoistedVars);
+		drop(newId);
+		drop(slotOf);
+		drop(state);
+		drop(hoisted);
+		drop(stack);
+		drop(blockInsts);
+	}
+};
+
+WriteScratch& writeScratch() {
+	static thread_local WriteScratch scratch;
+	return scratch;
+}
+
+/// The blocks of a trace in reverse postorder from the entry, so that a definition comes before the uses it dominates
+/// (13 §4.3); the false target of a branch is visited first, so that the true target is laid out first.
+void layoutBlocks(FlatTrace& trace, WriteScratch& scratch) {
+	const auto n = trace.blocks.size();
+	auto& state = scratch.state;
+	auto& post = scratch.post;
+	auto& stack = scratch.stack;
+	state.assign(n, 0);
+	post.clear();
+	stack.clear();
+	using Frame = WriteScratch::Frame;
+	auto frameFor = [&](uint32_t id) {
+		Frame frame {id, 0, {0, 0}, 0};
+		const auto& ops = trace.blocks[id].ops;
+		if (!ops.empty()) {
+			const auto& last = trace.recs[ops.back()];
+			if (last.op == static_cast<uint16_t>(NOp::Br)) {
+				frame.successors[frame.count++] = last.a;
+			} else if (last.op == static_cast<uint16_t>(NOp::CondBr)) {
+				frame.successors[frame.count++] = trace.conds[last.c].falseBlock;
+				frame.successors[frame.count++] = last.b;
+			}
+		}
+		return frame;
+	};
+	stack.push_back(frameFor(0));
+	state[0] = 1;
+	while (!stack.empty()) {
+		auto& top = stack.back();
+		if (top.next < top.count) {
+			const auto next = top.successors[top.next++];
+			if (next >= n) {
+				throw RuntimeException(fmt::format("NIR trace: block id {} is outside the {}-block trace", next, n));
+			}
+			if (state[next] == 0) {
+				state[next] = 1;
+				stack.push_back(frameFor(next));
+			}
+		} else {
+			post.push_back(top.block);
+			stack.pop_back();
+		}
+	}
+	scratch.order.assign(post.rbegin(), post.rend());
+	scratch.newBlockId.assign(n, nir::NONE);
+	for (uint32_t i = 0; i < scratch.order.size(); ++i) {
+		scratch.newBlockId[scratch.order[i]] = i;
+	}
+}
+
+} // namespace
+
+namespace {
+
+/// Writes the blocks of a trace in layout order in one pass: a record gets its id when it is reached and its operands
+/// are looked up. Returns false, with the blocks written so far left in the module, if an operand has not been reached
+/// yet: a declaration that the layout places after a use (the caller then hoists it).
+bool emitInLayoutOrder(nir::Module& module, FlatTrace& trace, WriteScratch& scratch, nir::Builder& b,
+                       const std::vector<Type>& paramTypes) {
+	const auto& order = scratch.order;
+	const auto& newBlockId = scratch.newBlockId;
+	auto& newId = scratch.newId;
+	newId.assign(trace.recs.size(), nir::NONE);
+	scratch.extraUndo.clear();
+	{
+		nir::Ref next = 0;
+		for (auto record : trace.parameters) {
+			newId[record] = next++;
+		}
+	}
+	bool complete = true;
+	auto remap = [&](nir::Ref& r) {
+		if (nir::isConstRef(r)) {
+			return;
+		}
+		if (r >= newId.size() || newId[r] == nir::NONE) {
+			complete = false;
+			return;
+		}
+		r = newId[r];
+	};
+	// the operands of the lists in `extra` are renumbered in place; remember the old word to undo it
+	auto remapListOperand = [&](nir::Ref& r) {
+		if (nir::isConstRef(r)) {
+			return;
+		}
+		const auto* extraBase = module.extra.data();
+		if (&r >= extraBase && &r < extraBase + module.extra.size() && r < newId.size() && newId[r] != nir::NONE) {
+			scratch.extraUndo.emplace_back(static_cast<uint32_t>(&r - extraBase), r);
+		}
+		remap(r);
+	};
+	for (uint32_t i = 0; i < order.size(); ++i) {
+		const auto& blockOps = trace.blocks[order[i]].ops;
+		const nir::Ref blockFirst = b.instCount();
+		// written in place at the end of the module: room for every record of the block and, in the entry block, the
+		// parameters
+		nir::Inst* out = b.beginPreSSABlock(blockOps.size() + (i == 0 ? trace.parameters.size() : 0));
+		size_t count = 0;
+		if (i == 0) {
+			for (uint32_t p = 0; p < trace.parameters.size(); ++p) {
+				if (blockFirst + count != newId[trace.parameters[p]]) {
+					throw RuntimeException("NIR trace: the instruction numbering of the parameters moved");
+				}
+				out[count++] = nir::Inst {
+				    static_cast<uint16_t>(NOp::BlockArg), static_cast<uint8_t>(typeInfo(paramTypes[p]).id), 0, p, 0, 0};
+			}
+		}
+		for (auto id : blockOps) {
+			nir::Inst inst = trace.recs[id];
+			if (inst.op == static_cast<uint16_t>(NOp::BlockArg)) {
+				continue; // emitted with the entry block
+			}
+			if (inst.op == static_cast<uint16_t>(NOp::Br)) {
+				const uint32_t args[] = {0};
+				inst.a = newBlockId[inst.a];
+				inst.c = module.addExtra(args);
+			} else if (inst.op == static_cast<uint16_t>(NOp::CondBr)) {
+				const auto& cond = trace.conds[inst.c];
+				remap(inst.a);
+				const uint32_t args[] = {cond.probability, 0, newBlockId[cond.falseBlock], 0};
+				inst.b = newBlockId[inst.b];
+				inst.c = module.addExtra(args);
+			} else if (nir::coreOpInfo(inst.op) == nullptr || inst.op == static_cast<uint16_t>(NOp::Call) ||
+			           inst.op == static_cast<uint16_t>(NOp::CallIndirect) ||
+			           ((inst.op == static_cast<uint16_t>(NOp::Div) || inst.op == static_cast<uint16_t>(NOp::Rem)) &&
+			            (inst.flags & 2) != 0)) {
+				// calls, checked divisions and operations of extensions hold operands in lists
+				nir::forEachRef(inst, module.extra.data(), nir::Level::PreSSA, remapListOperand);
+			} else {
+				nir::forEachRef(inst, module.extra.data(), nir::Level::PreSSA, remap);
+			}
+			if (!complete) {
+				return false;
+			}
+			newId[id] = blockFirst + static_cast<nir::Ref>(count);
+			out[count++] = inst;
+		}
+		b.endPreSSABlock(count);
+	}
+	return true;
+}
+
+} // namespace
+
+void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& name, FlatTrace& trace, bool exported) {
+	auto& scratch = writeScratch();
+	layoutBlocks(trace, scratch);
+	const auto& newBlockId = scratch.newBlockId;
+	const auto& order = scratch.order;
+
+	// the signature: the parameters in position order, and the type of what the function returns
+	auto& blockInsts = scratch.blockInsts;
+	auto& paramTypes = scratch.paramTypes;
+	paramTypes.clear();
+	for (auto record : trace.parameters) {
+		if (record == 0) {
+			throw RuntimeException(fmt::format("NIR trace of '{}': a parameter was never registered", name));
+		}
+		paramTypes.push_back(trace.meta[record].type);
+	}
+	// the type of what the function returns: that of its returns; the last one in layout order wins if they differ
+	Type resultType = Type::v;
+	bool returnTypesDiffer = false;
+	for (auto id : trace.returns) {
+		const auto type = trace.meta[id].type;
+		if (type != Type::v) {
+			returnTypesDiffer |= resultType != Type::v && resultType != type;
+			resultType = type;
+		}
+	}
+	if (returnTypesDiffer) {
+		for (auto blockId : order) {
+			for (auto id : trace.blocks[blockId].ops) {
+				if (trace.recs[id].op == static_cast<uint16_t>(NOp::Ret) && trace.meta[id].type != Type::v) {
+					resultType = trace.meta[id].type;
+				}
+			}
+		}
+	}
+	auto& params = scratch.params;
+	params.clear();
+	for (auto t : paramTypes) {
+		params.push_back(typeWord(t));
+	}
+	const auto signature = module.internSignature(typeWord(resultType), params);
+
+	nir::Builder b(module);
+	b.setTrackUses(false);
+	b.reserve(trace.recs.size() + 8, trace.recs.size() + 4 * order.size() + 16);
+	const auto functionId =
+	    b.beginFunction(module.internName(name), signature,
+	                    exported ? nir::Visibility::Exported : nir::Visibility::Internal, nir::Level::PreSSA, 0);
+	if (functionId != index) {
+		throw RuntimeException(fmt::format("NIR trace of '{}': the function was traced out of order", name));
+	}
+	for (const auto& spec : trace.allocas) {
+		b.addAlloca(spec.size, spec.align);
+	}
+
+	// A variable that one path declared and another assigns (a constant reached again on the second path) may be used
+	// in a block that the layout places before its declaration. Such a declaration moves to the entry block, and its
+	// place keeps an assign of the initial value; the function stays valid since every path that reads it has written
+	// it.
+	const auto isOp = [&](uint32_t id, NOp op) {
+		return trace.recs[id].op == static_cast<uint16_t>(op);
+	};
+	// The common case needs no hoisting: every operand is reached before its use in layout order, and a record's id is
+	// its place in that order. Anything else (a declaration placed after a use) starts over below.
+	{
+		const auto instsBefore = module.insts.size();
+		const auto blocksBefore = module.blocks.size();
+		const auto extraBefore = module.extra.size();
+		if (emitInLayoutOrder(module, trace, scratch, b, paramTypes)) {
+			b.endFunction();
+			if (debugInfo) {
+				emitDebugData(index, trace, scratch.order);
+			}
+			scratch.trim();
+			return;
+		}
+		module.insts.resize(instsBefore);
+		module.blocks.resize(blocksBefore);
+		module.extra.resize(extraBefore);
+		// the lists of calls were renumbered in place: put them back
+		for (auto it = scratch.extraUndo.rbegin(); it != scratch.extraUndo.rend(); ++it) {
+			if (it->first < module.extra.size()) {
+				module.extra[it->first] = it->second;
+			}
+		}
+		module.functions[functionId].blockCount = 0;
+	}
+	auto& position = scratch.position;
+	position.assign(trace.recs.size(), 0);
+	{
+		uint32_t next = 0;
+		for (auto blockId : order) {
+			for (auto id : trace.blocks[blockId].ops) {
+				position[id] = next++;
+			}
+		}
+	}
+	auto& hoisted = scratch.hoisted;
+	auto& hoistedVars = scratch.hoistedVars;
+	hoistedVars.clear();
+	hoisted.assign(trace.recs.size(), 0);
+	for (auto blockId : order) {
+		for (auto id : trace.blocks[blockId].ops) {
+			if (isOp(id, NOp::BlockArg)) {
+				continue;
+			}
+			nir::Inst scan = trace.recs[id];
+			auto visit = [&](nir::Ref& r) {
+				if (!nir::isConstRef(r) && r < trace.recs.size() && isOp(r, NOp::Var) && position[r] > position[id] &&
+				    !hoisted[r]) {
+					hoisted[r] = 1;
+					hoistedVars.push_back(r);
+				}
+			};
+			if (scan.op == static_cast<uint16_t>(NOp::CondBr)) {
+				visit(scan.a);
+			} else if (scan.op != static_cast<uint16_t>(NOp::Br)) {
+				nir::forEachRef(scan, module.extra.data(), nir::Level::PreSSA, visit);
+			}
+		}
+	}
+	std::sort(hoistedVars.begin(), hoistedVars.end());
+
+	// The ids the records get are known up front: the parameters, the hoisted declarations, then the records in layout
+	// order.
+	auto& newId = scratch.newId;
+	const bool anyHoisted = !hoistedVars.empty();
+	// without a hoisted declaration a record's slot is its new id
+	auto& slotOf = anyHoisted ? scratch.slotOf : newId;
+	newId.assign(trace.recs.size(), nir::NONE);
+	if (anyHoisted) {
+		slotOf.assign(trace.recs.size(), nir::NONE);
+	}
+	{
+		nir::Ref next = 0;
+		for (auto record : trace.parameters) {
+			newId[record] = next++;
+		}
+		for (auto v : hoistedVars) {
+			if (trace.recs[v].type == static_cast<uint8_t>(TypeId::Ptr)) {
+				++next; // the null pointer it starts with
+			}
+			newId[v] = next++;
+		}
+		for (auto blockId : order) {
+			for (auto id : trace.blocks[blockId].ops) {
+				if (!isOp(id, NOp::BlockArg)) {
+					slotOf[id] = next++;
+					if (anyHoisted && !hoisted[id]) {
+						newId[id] = slotOf[id];
+					}
+				}
+			}
+		}
+	}
+	for (uint32_t i = 0; i < order.size(); ++i) {
+		blockInsts.clear();
+		const nir::Ref blockFirst = b.instCount();
+		if (i == 0) {
+			for (uint32_t p = 0; p < trace.parameters.size(); ++p) {
+				const auto record = trace.parameters[p];
+				if (blockFirst + blockInsts.size() != newId[record]) {
+					throw RuntimeException("NIR trace: the instruction numbering of the parameters moved");
+				}
+				blockInsts.push_back(nir::Inst {static_cast<uint16_t>(NOp::BlockArg),
+				                                static_cast<uint8_t>(typeInfo(paramTypes[p]).id), 0, p, 0, 0});
+			}
+			for (auto v : hoistedVars) {
+				const auto type = static_cast<TypeId>(trace.recs[v].type);
+				nir::Ref init;
+				if (type == TypeId::Ptr) {
+					init = static_cast<nir::Ref>(blockFirst + blockInsts.size());
+					blockInsts.push_back(nir::Inst {static_cast<uint16_t>(NOp::PtrConst),
+					                                static_cast<uint8_t>(TypeId::Ptr), 0, nir::NONE, 0, 0});
+				} else {
+					init = module.consts.intern(type, nir::Provenance::Literal, 0);
+				}
+				if (blockFirst + blockInsts.size() != newId[v]) {
+					throw RuntimeException("NIR trace: the instruction numbering of a hoisted variable moved");
+				}
+				blockInsts.push_back(
+				    nir::Inst {static_cast<uint16_t>(NOp::Var), static_cast<uint8_t>(type), 0, init, 0, 0});
+			}
+		}
+		for (auto id : trace.blocks[order[i]].ops) {
+			nir::Inst out = trace.recs[id];
+			if (out.op == static_cast<uint16_t>(NOp::BlockArg)) {
+				continue; // emitted with the entry block
+			}
+			auto remap = [&](nir::Ref& r) {
+				if (nir::isConstRef(r)) {
+					return;
+				}
+				if (r >= newId.size() || newId[r] == nir::NONE) {
+					std::string dump;
+					for (uint32_t bi = 0; bi < trace.blocks.size(); ++bi) {
+						dump += fmt::format("\n  block {} preds:", bi);
+						for (auto p : trace.blocks[bi].preds) {
+							dump += fmt::format(" {}", p);
+						}
+						for (auto o : trace.blocks[bi].ops) {
+							const auto& rec = trace.recs[o];
+							dump += fmt::format("\n    ${} op {} a {} b {} c {}", o, rec.op, rec.a, rec.b, rec.c);
+						}
+					}
+					throw RuntimeException(
+					    fmt::format("NIR trace of '{}': ${} is used before its definition{}", name, r, dump));
+				}
+				r = newId[r];
+			};
+			if (out.op == static_cast<uint16_t>(NOp::Br)) {
+				const uint32_t args[] = {0};
+				out.a = newBlockId[out.a];
+				out.c = module.addExtra(args);
+			} else if (out.op == static_cast<uint16_t>(NOp::CondBr)) {
+				const auto& cond = trace.conds[out.c];
+				remap(out.a);
+				const uint32_t args[] = {cond.probability, 0, newBlockId[cond.falseBlock], 0};
+				out.b = newBlockId[out.b];
+				out.c = module.addExtra(args);
+			} else {
+				nir::forEachRef(out, module.extra.data(), nir::Level::PreSSA, remap);
+			}
+			if (anyHoisted && hoisted[id]) {
+				// the declaration moved up: here the variable is written with what it was declared to hold
+				nir::Inst assign {};
+				assign.op = static_cast<uint16_t>(NOp::Assign);
+				assign.type = static_cast<uint8_t>(TypeId::Void);
+				assign.a = newId[id];
+				assign.b = out.a;
+				out = assign;
+			}
+			if (blockFirst + blockInsts.size() != slotOf[id]) {
+				throw RuntimeException("NIR trace: the instruction numbering of a block moved");
+			}
+			blockInsts.push_back(out);
+		}
+		b.appendPreSSABlock(blockInsts);
+	}
+	b.endFunction();
+	if (debugInfo) {
+		emitDebugData(index, trace, scratch.order);
+	}
+	scratch.trim();
+}
+
+void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& trace,
+                                            const std::vector<uint32_t>& order) {
+	const auto location = [&](const SourceLocation& at) {
+		return at.isKnown() ? module.internDebugLocation(at.file, at.line, at.column) : nir::NONE;
+	};
+	// the region table of this function: the module index of a region is its position in the trace plus a base
+	const auto regionBase = static_cast<uint32_t>(module.debugRegions.size());
+	for (const auto& spec : trace.regions) {
+		nir::RegionRecord record {index, nir::NONE, location(spec.attributes.location),
+		                          spec.parent == NO_FLAT_REGION ? nir::NONE : regionBase + spec.parent};
+		if (spec.attributes.hasName()) {
+			record.nameId = module.internDebugName(spec.attributes.name);
+		}
+		module.debugRegions.push_back(record);
+	}
+	module.debugFunctions.push_back(nir::DebugFunctionRecord {index, location(currentFunctionLocation), 0, 0});
+
+	// the sections are parallel to `insts`
+	module.debugInstRegions.resize(module.insts.size(), nir::NONE);
+	module.debugInstLocations.resize(module.insts.size(), nir::NONE);
+	const auto& fn = module.functions[index];
+	const auto blocks = module.functionBlocks(index);
+	const auto moduleRegion = [&](FlatRegion region) {
+		return region == NO_FLAT_REGION ? nir::NONE : regionBase + region;
+	};
+	for (size_t i = 0; i < blocks.size() && i < order.size(); ++i) {
+		// The instructions of a block are, from the end, its records in order (the parameters of the entry block and
+		// the declarations a hoist adds come first and are in no region); each is in the region its record was made in.
+		const auto& ops = trace.blocks[order[i]].ops;
+		const auto count = blocks[i].count;
+		uint32_t skipped = 0;
+		for (auto id : ops) {
+			skipped += trace.recs[id].op == static_cast<uint16_t>(NOp::BlockArg) ? 1 : 0;
+		}
+		const auto records = static_cast<uint32_t>(ops.size()) - skipped;
+		if (records > count) {
+			continue; // the numbering does not match; leave the block without a region rather than guess
+		}
+		uint32_t at = count - records;
+		for (auto id : ops) {
+			if (trace.recs[id].op == static_cast<uint16_t>(NOp::BlockArg)) {
+				continue;
+			}
+			module.debugInstRegions[fn.firstInst + module.extra[blocks[i].first + at]] =
+			    moduleRegion(trace.regionOfRecord(id));
+			++at;
+		}
+	}
+}
+
+void NirTracer::SessionState::finish() {
+	for (uint32_t f = 0; f < internalCalleeOf.size(); ++f) {
+		if (f >= module.functions.size()) {
+			throw RuntimeException("NIR trace: a function was called but never traced");
+		}
+		module.functions[f].attrs = internalAttrs[f];
+		if (internalCalleeOf[f] != nir::NONE) {
+			auto& callee = module.callees[internalCalleeOf[f]];
+			callee.signature = module.functions[f].signature;
+			callee.attrs = internalAttrs[f];
+		}
+	}
+	// only the signatures of internal callees changed after they were interned, so a module without one keeps the
+	// interning tables the tracer built
+	if (std::any_of(internalCalleeOf.begin(), internalCalleeOf.end(), [](uint32_t c) { return c != nir::NONE; })) {
+		module.rebuildIndexes();
+	}
+	if (processLocal) {
+		module.module.processToken = nir::currentProcessToken();
+	}
+}
+
+// ---- construction and the session -------------------------------------------------------------------------------
+
+NirTracer::NirTracer() = default;
+NirTracer::~NirTracer() = default;
+
+NirTraceResult NirTracer::Trace(std::list<compiler::CompilableFunction>& functions, const engine::Options& options,
+                                common::Arena& arena) {
+	return nirTracer.traceSession(functions, options, arena);
+}
+
+NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& functions,
+                                       const engine::Options& options, common::Arena& arena) {
+	log::debug("Initialize NIR tracing");
+	sessionState_ = std::make_unique<SessionState>();
+	arena_ = &arena;
+	auto& session = *sessionState_;
+	session_ = this;
+	parent_ = nullptr;
+	stats_ = {};
+	session.functionsToTrace = functions;
+	// the functions of the list get their indices up front, the entry first; the others are numbered as they are met
+	for (const auto& f : functions) {
+		session.indexOf(f.getName());
+	}
+	session.debugInfo = options.getOptionOrDefault("debug", false) || options.getOptionOrDefault("perf", false) ||
+	                    options.getOptionOrDefault("perf.sample", false);
+	// the names of the native addresses (07 §3): an engine without a namer and without `engine.pointers.buildId` leaves
+	// every pointer entry process-local and pays nothing here
+	const auto& symbols = options.symbolEnvironment();
+	if (symbols && symbols->namer()) {
+		session.namer = &symbols->namer();
+	}
+	session.buildId = session.namer != nullptr || options.getOptionOrDefault("engine.pointers.buildId", false);
+	session.runtimeBindings = &options.getRuntimeBindings();
+	setActiveTracer(this);
+	syncAlive();
+	ActiveTracerGuard activeTracerGuard;
+	// engine.checkDeclarations: declared callees are traced through the checking thunks of DeclarationChecks.hpp
+	struct DeclarationChecksGuard {
+		explicit DeclarationChecksGuard(bool active) {
+			compiler::setDeclarationChecksActive(active);
+		}
+		~DeclarationChecksGuard() {
+			compiler::setDeclarationChecksActive(false);
+		}
+	} declarationChecksGuard(options.getOptionOrDefault("engine.checkDeclarations", false));
+	setFoldStaticConstants(options.getOptionOrDefault("engine.foldStaticConstants", true));
+	unwindPaused_ = options.getOptionOrDefault("tracing.unwindPausedPasses", false);
+	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
+	loops_.clear();
+	diagnosticsMode_ = diagnosticsMode(options);
+	hotTag_ = lastBranchTag_ = lastTag_ = nullptr;
+	hotFile_.clear();
+	hotLine_ = 0;
+	maxPasses_ = static_cast<uint64_t>(options.getOptionOrDefault("tracing.diagnostics.maxPasses", 256));
+	maxReplayed_ = static_cast<uint64_t>(options.getOptionOrDefault("tracing.diagnostics.replayedOperations", 100000));
+
+	// Every function the caller registered is an export of the module (13 §4.5), not only the first: a saved image
+	// keeps exactly its exports and what they reach. The functions traced on demand are internal.
+	std::unordered_set<std::string> rootNames;
+	for (const auto& f : functions) {
+		rootNames.insert(f.getName());
+	}
+	while (!session.functionsToTrace.empty()) {
+		auto currentFunction = session.functionsToTrace.front();
+		session.functionsToTrace.pop_front();
+		if (session.traced.contains(currentFunction.getName())) {
+			log::debug("Function '{}' already traced, skipping.", currentFunction.getName());
+			continue;
+		}
+		session.traced.insert(currentFunction.getName());
+		const auto index = session.indexOf(currentFunction.getName());
+		const bool exported = rootNames.contains(currentFunction.getName());
+		session.currentFunctionName = currentFunction.getName();
+		session.currentFunctionLocation = currentFunction.getLocation();
+		auto wrapperFunc = currentFunction.getFunction();
+
+		static thread_local FlatTrace flatTrace(session.module);
+		auto& trace = flatTrace;
+		trace.reset(session.module);
+		auto rootAddress = __builtin_return_address(0);
+		auto tr = TagRecorder((TagAddress) rootAddress, arena);
+		// kept by the thread: its tag map's buckets survive from one function to the next
+		static thread_local SymbolicExecutionContext symbolicExecutionContext;
+		symbolicExecutionContext.reset();
+		state.emplace(TraceScope {tr, trace, symbolicExecutionContext, options});
+
+		if (regionState_) {
+			regionState_->tagRecorders.clear();
+			regionState_->regionMemo.clear();
+		}
+		entryBlock_ = 0;
+		parent_ = nullptr;
+		kind_ = ScopeKind::Function;
+		optimistic_ = false;
+		loops_.clear();
+		try {
+			runScope(wrapperFunc);
+		} catch (const ConstantLoopError&) {
+			state.reset();
+			fail(makeDiagnostic("NAUT-T001", "constant loop",
+			                    "an operation was reached again with the same call stack and the same static values, "
+			                    "so the loop it is in has a condition that does not depend on a val",
+			                    "use a val loop variable, or static_val to unroll", nullptr,
+			                    trace.lastMerge().getTag()));
+		}
+
+		state.reset();
+		if (hotTag_ != nullptr &&
+		    (stats_.maxScopeIterations >= maxPasses_ || stats_.replayedOperations >= maxReplayed_)) {
+			// the tags are nodes of this function's recorder, which does not outlive the iteration
+			auto located = makeDiagnostic("", "", "", "", nullptr, hotTag_);
+			hotFile_ = located.file;
+			hotLine_ = located.line;
+			hotTag_ = nullptr;
+		}
+		trace.collapseRegionSeams();
+		stats_.operations += trace.recs.size() - 1;
+		session.emitFunction(index, currentFunction.getName(), trace, exported);
+	}
+	session.finish();
+	NirTraceResult result {std::move(session.module), stats_, {}};
+	{
+		const auto maxPasses = maxPasses_;
+		const auto maxReplayed = maxReplayed_;
+		if (stats_.maxScopeIterations >= maxPasses) {
+			result.diagnostics.push_back(makeDiagnostic(
+			    "NAUT-T002", "path explosion",
+			    "a scope of the traced code ran " + std::to_string(stats_.maxScopeIterations) +
+			        " passes, one per explored path",
+			    "wrap independent branches in region(), write them with If/While/For (nautilus/control_flow.hpp), or "
+			    "use select",
+			    nullptr, nullptr));
+			locateHot(result.diagnostics.back());
+		}
+		const double passTime = stats_.firstRunMs + stats_.rerunMs;
+		if (stats_.replayedOperations >= maxReplayed && passTime > 0 && stats_.rerunMs / passTime > 0.5) {
+			result.diagnostics.push_back(makeDiagnostic(
+			    "NAUT-T003", "replay share",
+			    "re-runs replayed " + std::to_string(stats_.replayedOperations) + " operations and took " +
+			        std::to_string(static_cast<int>(100 * stats_.rerunMs / passTime)) + "% of the tracing time",
+			    "bound the replay with region(), or write the control flow with If/While/For "
+			    "(nautilus/control_flow.hpp)",
+			    nullptr, nullptr));
+			locateHot(result.diagnostics.back());
+		}
+		for (const auto& diagnostic : result.diagnostics) {
+			reportDiagnostic(diagnostic, diagnosticsMode_);
+		}
+	}
+	sessionState_.reset();
+	return result;
+}
+
+// ---- passes, phases and statistics -------------------------------------------------------------------------------
+
+void NirTracer::resume() {
+	staticVars.clear();
+	aliveVars.reset();
+	if (parent_ != nullptr) {
+		activeDestructors = parent_->activeDestructors;
+	} else {
+		activeDestructors.clear();
+	}
+	paused_ = false;
+	syncAlive();
+}
+
+void NirTracer::beginPass(bool rerun) {
+	rerunPass_ = rerun;
+	phase_ = rerun ? Phase::Follow : Phase::Record;
+	phaseStart_ = passStart_ = std::chrono::steady_clock::now();
+}
+
+void NirTracer::accountPhase(std::chrono::steady_clock::time_point now) {
+	if (!rerunPass_) {
+		return;
+	}
+	const double ms = std::chrono::duration<double, std::milli>(now - phaseStart_).count();
+	auto& stats = session_->stats_;
+	switch (phase_) {
+	case Phase::Follow:
+		stats.rerunFollowMs += ms;
+		break;
+	case Phase::Record:
+		stats.rerunRecordMs += ms;
+		break;
+	case Phase::Paused:
+		stats.rerunPausedMs += ms;
+		break;
+	case Phase::None:
+		break;
+	}
+}
+
+void NirTracer::enterPhase(Phase phase) {
+	if (phase_ == Phase::None || phase_ == phase) {
+		return;
+	}
+	const auto now = std::chrono::steady_clock::now();
+	accountPhase(now);
+	phase_ = phase;
+	phaseStart_ = now;
+}
+
+void NirTracer::endPass() {
+	const auto now = std::chrono::steady_clock::now();
+	accountPhase(now);
+	const double ms = std::chrono::duration<double, std::milli>(now - passStart_).count();
+	(rerunPass_ ? session_->stats_.rerunMs : session_->stats_.firstRunMs) += ms;
+	phase_ = Phase::None;
+}
+
+// The tag of an operation is the chain of return addresses between the scope's root and the operation, so it includes
+// the address in this function the body is called from; peeling the loop below would give the first pass another
+// call site than the later ones (see TraceContext::runScope).
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize("no-peel-loops")
+#endif
+void NirTracer::runScope(std::function<void()>& body) {
+	auto& symbolicExecutionContext = state->symbolicExecutionContext;
+	auto traceIteration = 0;
+	unwindEnabled_ = session_->unwindPaused_;
+	unwindThrown_ = false;
+	restart_ = false;
+	if (optimistic_) {
+		checkpoint_ = state->trace.checkpoint(entryBlock_);
+	}
+#if defined(__clang__)
+#pragma clang loop unroll(disable)
+#endif
+	while (symbolicExecutionContext.shouldContinue()) {
+		traceIteration = traceIteration + 1;
+		symbolicExecutionContext.next();
+		state->trace.setCurrentBlock(entryBlock_);
+		resume();
+		++session_->stats_.iterations;
+		if (parent_ == nullptr) {
+			beginPass(traceIteration > 1);
+		}
+		try {
+			body();
+		} catch (const PausedPass&) {
+			// the pass was finished by a merge and unwound (R4); this scope's pass ends here
+			unwindThrown_ = false;
+		}
+		if (unwindThrown_) {
+			// the body returned although the pass was unwound: user code swallowed the signal (`catch (...)`). The pass
+			// is paused as before (R3) and this scope does not throw again.
+			unwindThrown_ = false;
+			unwindEnabled_ = false;
+			++session_->stats_.unwindFallbacks;
+		}
+		if (parent_ == nullptr) {
+			endPass();
+		}
+		if (optimistic_ && session_->forceRestarts_) {
+			restart_ = true; // the test mode: every optimistic scope starts over once, to exercise the rollback
+		}
+		if (restart_) {
+			restartScope();
+			traceIteration = 0;
+			continue;
+		}
+		if (parent_ != nullptr) {
+			traceScopeExit();
+		}
+		assert(staticVars.empty() && "static variable stack not empty after tracing iteration");
+	}
+	if (checkpoint_) {
+		state->trace.release(*checkpoint_);
+		checkpoint_.reset();
+	}
+	optimistic_ = false;
+	++session_->stats_.scopes;
+	if (static_cast<uint64_t>(traceIteration) > session_->stats_.maxScopeIterations) {
+		session_->hotTag_ = lastBranchTag_;
+	}
+	session_->stats_.maxScopeIterations = std::max<uint64_t>(session_->stats_.maxScopeIterations, traceIteration);
+}
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif
+
+void NirTracer::pauseAndUnwind() {
+	pause();
+	if (unwindEnabled_ && std::uncaught_exceptions() == 0) {
+		// R4: the rest of the pass records nothing, so leave the body instead of running it out
+		unwindThrown_ = true;
+		++session_->stats_.unwoundPasses;
+		throw PausedPass {};
+	}
+}
+
+Snapshot NirTracer::recordSnapshot(bool force) {
+	if (optimistic_ && !force) {
+		return {};
+	}
+	++session_->stats_.snapshots;
+	return {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
+}
+
+bool NirTracer::isFollowing() {
+	return state->symbolicExecutionContext.getCurrentMode() == SymbolicExecutionContext::MODE::FOLLOW;
+}
+
+TypedValueRef& NirTracer::follow() {
+	++session_->stats_.replayedOperations;
+	result_ = state->trace.consumeOperation();
+	return result_;
+}
+
+template <typename OnCreation>
+TypedValueRef& NirTracer::traceOperation(OnCreation&& onCreation) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	if (isFollowing()) {
+		return follow();
+	}
+	auto tag = recordSnapshot();
+	if (state->trace.checkTag(tag)) {
+		return onCreation(tag);
+	}
+	// already explored from here: enter passive mode
+	pauseAndUnwind();
+	return dummyRef_;
+}
+
+// ---- recording ---------------------------------------------------------------------------------------------------
+
+TypedValueRef& NirTracer::finish(uint32_t first, const Snapshot& tag, TypedValueRef result) {
+	state->trace.markOperation(first, &tag, result);
+	result_ = result;
+	return result_;
+}
+
+TypedValueRef& NirTracer::finish(uint32_t first, const Snapshot& tag, uint32_t resultRecord, Type resultType) {
+	return finish(first, tag, TypedValueRef(resultType == Type::v ? 0 : resultRecord, resultType));
+}
+
+nir::Ref NirTracer::emit(NOp op, TypeId type, uint8_t flags, uint32_t a, uint32_t b, uint32_t c) {
+	return state->trace.append(nir::Inst {static_cast<uint16_t>(op), static_cast<uint8_t>(type), flags, a, b, c});
+}
+
+nir::Ref NirTracer::emitCast(nir::Ref value, uint8_t kind, TypeId to) {
+	return emit(NOp::Cast, to, kind, value);
+}
+
+nir::Ref NirTracer::emitConversion(const TypedValueRef& source, Type target) {
+	auto from = typeInfo(source.type);
+	auto to = typeInfo(target);
+	const nir::Ref value = source.ref;
+	enum : uint8_t { Sext, Zext, Trunc, SiToFp, UiToFp, FpToSi, FpToUi, FpExt, FpTrunc, Bitcast, PtrToInt, IntToPtr };
+	auto isInt = [](TypeId t) {
+		return nir::isInteger(t);
+	};
+	auto width = [](TypeId t) {
+		return nir::sizeOf(t);
+	};
+	auto& module = state->trace.module();
+	if (from.id == to.id) {
+		// the same representation (int32 <-> uint32, ptr <-> ptr): a new variable with the same value
+		return emit(NOp::Var, to.id, 0, value);
+	}
+	if (from.id == TypeId::Bool && isInt(to.id)) {
+		return emitCast(value, Zext, to.id);
+	}
+	if ((isInt(from.id) || from.isFloat) && to.id == TypeId::Bool) {
+		// C++ converts to bool by comparing with zero (a NaN is true); truncation to bool is not a NIR cast
+		auto zero = module.consts.intern(from.id, nir::Provenance::Literal, 0);
+		return emit(NOp::Cmp, TypeId::Bool, 1 /* ne */, value, zero);
+	}
+	if (from.id == TypeId::Bool && to.isFloat) {
+		return emitCast(emitCast(value, Zext, TypeId::I32), UiToFp, to.id);
+	}
+	if (isInt(from.id) && isInt(to.id)) {
+		if (width(to.id) > width(from.id)) {
+			return emitCast(value, from.isSigned ? Sext : Zext, to.id);
+		}
+		return emitCast(value, Trunc, to.id);
+	}
+	if (isInt(from.id) && to.isFloat) {
+		return emitCast(value, from.isSigned ? SiToFp : UiToFp, to.id);
+	}
+	if (from.isFloat && isInt(to.id)) {
+		return emitCast(value, to.isSigned ? FpToSi : FpToUi, to.id);
+	}
+	if (from.id == TypeId::F32 && to.id == TypeId::F64) {
+		return emitCast(value, FpExt, to.id);
+	}
+	if (from.id == TypeId::F64 && to.id == TypeId::F32) {
+		return emitCast(value, FpTrunc, to.id);
+	}
+	if (from.id == TypeId::Ptr && isInt(to.id)) {
+		auto asInt = emitCast(value, PtrToInt, TypeId::I64);
+		return to.id == TypeId::I64 ? asInt : emitCast(asInt, Trunc, to.id);
+	}
+	if (from.id == TypeId::Ptr && to.isFloat) {
+		return emitCast(emitCast(value, PtrToInt, TypeId::I64), UiToFp, to.id);
+	}
+	if (isInt(from.id) && to.id == TypeId::Ptr) {
+		auto wide = from.id == TypeId::I64 ? value : emitCast(value, from.isSigned ? Sext : Zext, TypeId::I64);
+		return emitCast(wide, IntToPtr, TypeId::Ptr);
+	}
+	throw RuntimeException(
+	    fmt::format("NIR trace: no NIR cast from {} to {}", toString(source.type), toString(target)));
+}
+
+nir::Ref NirTracer::emitBinary(NOp op, Type resultType, const TypedValueRef& a, const TypedValueRef& b, uint8_t flags,
+                               uint32_t c) {
+	auto result = typeInfo(resultType);
+	nir::Ref right = b.ref;
+	// pointer arithmetic takes a 64-bit byte offset
+	if (result.id == TypeId::Ptr && (op == NOp::Add || op == NOp::Sub) && typeInfo(b.type).id != TypeId::I64) {
+		right = emitCast(right, typeInfo(b.type).isSigned ? 0 : 1, TypeId::I64);
+	}
+	return emit(op, result.id, flags, a.ref, right, c);
+}
+
+uint32_t NirTracer::pointerEntry(nir::PointerKind kind, const void* address, uint8_t provenance) {
+	auto& session = *session_->sessionState_;
+	auto& module = state->trace.module();
+	if (session.namer != nullptr || session.buildId) {
+		// The entry is named here, as it is created, so that its mode and provenance are final before the eligibility
+		// scan and every cache key (07 §3): the namer first, then the ELF build id and offset, else mode 0.
+		auto it = session.namedAddresses.find(address);
+		if (it == session.namedAddresses.end()) {
+			SessionState::NamedAddress named;
+			std::optional<std::string> name;
+			if (session.namer != nullptr && *session.namer) {
+				name = (*session.namer)(address);
+			}
+			if (name && !name->empty()) {
+				named.mode = static_cast<uint8_t>(nir::PointerMode::PortableByName);
+				named.nameId = module.internName(*name);
+			} else if (const auto location = session.buildId ? process::locateInElf(address) : std::nullopt) {
+				named.mode = static_cast<uint8_t>(nir::PointerMode::PortableBuildId);
+				named.nameId = module.internName(location->buildId);
+				named.address = location->offset;
+			}
+			it = session.namedAddresses.emplace(address, named).first;
+		}
+		if (it->second.mode != 0) {
+			// a portable traced address is `Literal`; the other kinds carry no provenance (13 §4.7)
+			const uint8_t portableProvenance = static_cast<uint8_t>(nir::Provenance::Literal);
+			return module.internPointer(nir::PointerRecord {static_cast<uint8_t>(kind), it->second.mode,
+			                                                portableProvenance, 0, it->second.nameId,
+			                                                it->second.address, 0});
+		}
+	}
+	session.processLocal = true;
+	return module.internPointer(
+	    nir::PointerRecord {static_cast<uint8_t>(kind), 0, provenance, 0, 0, reinterpret_cast<uintptr_t>(address), 0});
+}
+
+uint32_t NirTracer::signatureOf(Type result, const std::vector<TypedValueRef>& arguments) {
+	std::vector<nir::TypeWord> params;
+	params.reserve(arguments.size());
+	for (const auto& a : arguments) {
+		params.push_back(typeWord(a.type));
+	}
+	return state->trace.module().internSignature(typeWord(result), params);
+}
+
+uint32_t NirTracer::externalCallee(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
+                                   FunctionAttributes fnAttrs) {
+	SessionState::CalleeCacheEntry* entry = nullptr;
+	if (arguments.size() <= SessionState::CALLEE_CACHE_MAX_ARGUMENTS) {
+		// four bits per argument type (a Type has fewer than sixteen values)
+		uint64_t types = 0;
+		for (const auto& a : arguments) {
+			types = (types << 4) | static_cast<uint64_t>(a.type);
+		}
+		const auto attrs = attrBits(fnAttrs);
+		const uint64_t h = (reinterpret_cast<uintptr_t>(fptn) * 0x9E3779B97F4A7C15ull) ^
+		                   (types * 0xC2B2AE3D27D4EB4Full) ^ (static_cast<uint64_t>(attrs) << 7) ^
+		                   static_cast<uint64_t>(resultType);
+		auto& cache = session_->sessionState_->calleeCache;
+		entry = &cache[(h >> 24) % SessionState::CALLEE_CACHE_SIZE];
+		if (entry->callee != nir::NONE && entry->target == fptn && entry->argumentTypes == types &&
+		    entry->attrs == attrs && entry->resultType == static_cast<uint8_t>(resultType) &&
+		    entry->argumentCount == arguments.size()) {
+			return entry->callee;
+		}
+		entry->target = fptn;
+		entry->argumentTypes = types;
+		entry->attrs = attrs;
+		entry->resultType = static_cast<uint8_t>(resultType);
+		entry->argumentCount = static_cast<uint8_t>(arguments.size());
+		entry->callee = nir::NONE;
+	}
+	nir::CalleeRecord record {};
+	record.kind = static_cast<uint8_t>(nir::CalleeKind::External);
+	record.signature = signatureOf(resultType, arguments);
+	record.attrs = attrBits(fnAttrs);
+	record.target = pointerEntry(nir::PointerKind::Callee, fptn, 0);
+	const auto callee = state->trace.module().internCallee(record);
+	if (entry != nullptr) {
+		entry->callee = callee;
+	}
+	return callee;
+}
+
+uint32_t NirTracer::importedCallee(std::string_view moduleName, std::string_view functionName, Type resultType,
+                                   const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
+	auto& module = state->trace.module();
+	auto& index = session_->sessionState_->importIndex;
+	const auto moduleId = module.internName(moduleName);
+	const auto functionId = module.internName(functionName);
+	const auto signature = signatureOf(resultType, arguments);
+	const auto attrs = attrBits(fnAttrs);
+	// an import is one (module, function): the function of a module that is imported twice states one signature and
+	// one set of assumptions, or the module would not link against one export
+	const auto key = (static_cast<uint64_t>(moduleId) << 32) | functionId;
+	auto it = index.find(key);
+	if (it == index.end()) {
+		it = index.emplace(key, module.addImport(nir::ImportRecord {moduleId, functionId, signature, attrs})).first;
+	} else if (module.imports[it->second].signature != signature || module.imports[it->second].attrs != attrs) {
+		throw RuntimeException(fmt::format("NIR trace: '{}'.'{}' is imported twice with a different signature or "
+		                                   "different assumed attributes",
+		                                   moduleName, functionName));
+	}
+	nir::CalleeRecord record {};
+	record.kind = static_cast<uint8_t>(nir::CalleeKind::Imported);
+	record.target = it->second;
+	record.signature = signature;
+	record.attrs = attrs;
+	return module.internCallee(record);
+}
+
+TypedValueRef& NirTracer::traceImportedCall(std::string_view moduleName, std::string_view functionName, Type resultType,
+                                            const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		const auto first = state->trace.nextId();
+		const auto callee = importedCallee(moduleName, functionName, resultType, arguments, fnAttrs);
+		// no capture thunk: the engine bridges exceptions between Nautilus frames itself (13 §5.7)
+		return recordCallRecord(first, tag, callee, true, resultType, arguments, fnAttrs, false, nullptr);
+	});
+}
+
+uint32_t NirTracer::internalCallee(uint32_t functionIndex) {
+	auto& session = *session_->sessionState_;
+	if (session.internalCalleeOf[functionIndex] == nir::NONE) {
+		// the signature and the attributes are those of the function, which is only known when it is traced: they are
+		// written in when the session ends (SessionState::finish)
+		nir::CalleeRecord record {};
+		record.kind = static_cast<uint8_t>(nir::CalleeKind::Internal);
+		record.target = functionIndex;
+		session.module.callees.push_back(record);
+		session.internalCalleeOf[functionIndex] = static_cast<uint32_t>(session.module.callees.size() - 1);
+	}
+	return session.internalCalleeOf[functionIndex];
+}
+
+uint32_t NirTracer::cleanupList() {
+	auto& module = state->trace.module();
+	std::vector<uint32_t> list;
+	list.push_back(static_cast<uint32_t>(activeDestructors.size()));
+	// destruction order (13 §3.4): the reverse of the order the objects were registered in
+	for (auto it = activeDestructors.rbegin(); it != activeDestructors.rend(); ++it) {
+		const auto& d = *it;
+		nir::CalleeRecord record {};
+		record.kind = static_cast<uint8_t>(nir::CalleeKind::External);
+		record.target = pointerEntry(nir::PointerKind::Destructor, d.ptr, 0);
+		nir::TypeWord param[] = {nir::makeTypeWord(TypeId::Ptr)};
+		record.signature = module.internSignature(nir::makeTypeWord(TypeId::Void), param);
+		record.attrs = nir::AttrNoUnwind;
+		list.push_back(module.internCallee(record));
+		list.push_back(d.address.ref);
+	}
+	return module.addExtra(list);
+}
+
+// ---- the traced operations ---------------------------------------------------------------------------------------
+
+TypedValueRef& NirTracer::registerFunctionArgument(Type type, size_t index) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	if (parent_ != nullptr) {
+		throw RuntimeException("Invalid region()" + describeCurrentFunction() +
+		                       ": a region body has no arguments of its own.");
+	}
+	auto& trace = state->trace;
+	if (trace.parameters.size() <= index) {
+		trace.parameters.resize(index + 1, 0);
+	}
+	if (trace.parameters[index] == 0) {
+		nir::Inst inst {};
+		inst.op = static_cast<uint16_t>(NOp::BlockArg);
+		inst.type = static_cast<uint8_t>(typeInfo(type).id);
+		inst.a = static_cast<uint32_t>(index);
+		const auto id = trace.addParameter(inst, type);
+		trace.parameters[index] = id;
+	}
+	result_ = TypedValueRef(trace.parameters[index], type);
+	return result_;
+}
+
+TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	if (isFollowing()) {
+		return follow();
+	}
+	auto tag = recordSnapshot();
+	auto& trace = state->trace;
+	auto& module = trace.module();
+	const auto existing = trace.tags.find(tag);
+	const auto first = trace.nextId();
+	const auto info = typeInfo(type);
+
+	nir::Ref created;
+	if (info.id == TypeId::Ptr) {
+		// a traced pointer is never a constant: it is a ptr.const of a pointers entry (01 §6)
+		auto address = std::get<void*>(value);
+		if (address == nullptr) {
+			created = emit(NOp::PtrConst, TypeId::Ptr, 0, nir::NONE);
+		} else {
+			const auto entry = pointerEntry(nir::PointerKind::TracedAddress, address,
+			                                static_cast<uint8_t>(nir::Provenance::RawProcessValue));
+			created = emit(NOp::PtrConst, TypeId::Ptr, 0, entry);
+		}
+		if (existing != nir::NONE) {
+			// the same call site reached on another path: a write onto the variable the first visit made (#95)
+			const auto original = TypedValueRef(trace.meta[existing].result, type);
+			emit(NOp::Assign, TypeId::Void, 0, original.ref, created);
+			return finish(first, tag, original);
+		}
+		return finish(first, tag, created, type);
+	}
+	const auto constant = module.consts.intern(info.id, nir::Provenance::Literal, literalBits(value));
+	if (existing != nir::NONE) {
+		const auto original = TypedValueRef(trace.meta[existing].result, type);
+		emit(NOp::Assign, TypeId::Void, 0, original.ref, constant);
+		return finish(first, tag, original);
+	}
+	created = emit(NOp::Var, info.id, 0, constant);
+	return finish(first, tag, created, type);
+}
+
+TypedValueRef& NirTracer::traceAlloca(size_t size, size_t align) {
+	return traceOperation([&, size, align](Snapshot& tag) -> TypedValueRef& {
+		auto& trace = state->trace;
+		const auto first = trace.nextId();
+		const auto index = static_cast<uint32_t>(trace.allocas.size());
+		trace.allocas.push_back({static_cast<uint32_t>(size), static_cast<uint32_t>(align)});
+		const auto id = emit(NOp::Alloca, TypeId::Ptr, 0, index);
+		return finish(first, tag, id, Type::ptr);
+	});
+}
+
+TypedValueRef& NirTracer::traceCopy(const TypedValueRef& ref) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	const bool explicitCopy = std::exchange(nextCopyExplicit_, false);
+	if (isFollowing()) {
+		return follow();
+	}
+	++(explicitCopy ? session_->stats_.copiesExplicit : session_->stats_.copiesConstruct);
+	auto tag = recordSnapshot();
+	auto& trace = state->trace;
+	const auto first = trace.nextId();
+	if (const auto existing = trace.tags.find(tag); existing != nir::NONE) {
+		// This copy's call site was already reached by a different path (the other arm of a native `c ? a : b`): the
+		// source differs per path, so this is no control-flow merge. It writes the new source onto the variable of the
+		// first visit (#95), and the value of the copy stays that variable.
+		const auto original = TypedValueRef(trace.meta[existing].result, ref.type);
+		emit(NOp::Assign, TypeId::Void, 0, original.ref, ref.ref);
+		return finish(first, tag, original);
+	}
+	const auto id = emit(NOp::Var, typeInfo(ref.type).id, 0, ref.ref);
+	return finish(first, tag, id, ref.type);
+}
+
+TypedValueRef& NirTracer::traceBinaryOp(Op op, Type resultType, const TypedValueRef& left, const TypedValueRef& right) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		auto& trace = state->trace;
+		const auto first = trace.nextId();
+		auto info = typeInfo(resultType);
+		auto cmp = [&](Op comparison) {
+			uint8_t predicate = 0;
+			bool ordered = false;
+			switch (comparison) {
+			case EQ:
+				break;
+			case NEQ:
+				predicate = 1;
+				break;
+			case LT:
+				predicate = 2;
+				ordered = true;
+				break;
+			case LTE:
+				predicate = 3;
+				ordered = true;
+				break;
+			case GT:
+				predicate = 4;
+				ordered = true;
+				break;
+			default:
+				predicate = 5;
+				ordered = true;
+				break;
+			}
+			auto t = typeInfo(left.type);
+			uint8_t flags = predicate;
+			if (ordered && nir::isInteger(t.id) && !t.isSigned) {
+				flags |= 8;
+			}
+			return emit(NOp::Cmp, TypeId::Bool, flags, left.ref, right.ref);
+		};
+		nir::Ref id = 0;
+		switch (op) {
+		case ADD:
+			id = emitBinary(NOp::Add, resultType, left, right);
+			break;
+		case SUB:
+			id = emitBinary(NOp::Sub, resultType, left, right);
+			break;
+		case MUL:
+			id = emitBinary(NOp::Mul, resultType, left, right);
+			break;
+		case DIV:
+		case MOD: {
+			const auto nop = op == DIV ? NOp::Div : NOp::Rem;
+			if (info.isFloat) {
+				id = emitBinary(nop, resultType, left, right);
+			} else {
+				// an integer division is checked until the conversion proves its divisor safe: it carries the cleanup
+				// list of the destructors that are live here (13 §5.10)
+				id = emitBinary(nop, resultType, left, right, static_cast<uint8_t>((info.isSigned ? 0 : 1) | 2),
+				                cleanupList());
+			}
+			break;
+		}
+		case EQ:
+		case NEQ:
+		case LT:
+		case LTE:
+		case GT:
+		case GTE:
+			id = cmp(op);
+			break;
+		case AND:
+			id = emit(NOp::And, TypeId::Bool, 0, left.ref, right.ref);
+			break;
+		case OR:
+			id = emit(NOp::Or, TypeId::Bool, 0, left.ref, right.ref);
+			break;
+		// val<bool>'s `&`, `|` and `^` combine two values of a 0/1 domain: NIR has no bitwise operation on `bool`
+		case BAND:
+			id = resultType == Type::b ? emit(NOp::And, TypeId::Bool, 0, left.ref, right.ref)
+			                           : emitBinary(NOp::BAnd, resultType, left, right);
+			break;
+		case BOR:
+			id = resultType == Type::b ? emit(NOp::Or, TypeId::Bool, 0, left.ref, right.ref)
+			                           : emitBinary(NOp::BOr, resultType, left, right);
+			break;
+		case BXOR:
+			id = resultType == Type::b ? emit(NOp::Cmp, TypeId::Bool, 1 /* ne */, left.ref, right.ref)
+			                           : emitBinary(NOp::BXor, resultType, left, right);
+			break;
+		case LSH:
+			id = emitBinary(NOp::Shl, resultType, left, right);
+			break;
+		case RSH:
+			id = emitBinary(NOp::Shr, resultType, left, right, info.isSigned ? 0 : 1);
+			break;
+		case STORE:
+			emit(NOp::Store, TypeId::Void, 0, left.ref, right.ref);
+			return finish(first, tag, TypedValueRef(0, Type::v));
+		default:
+			throw RuntimeException(fmt::format("NIR trace: {} is not a binary operation", toString(op)));
+		}
+		return finish(first, tag, id, resultType);
+	});
+}
+
+TypedValueRef& NirTracer::traceUnaryOp(Op op, Type resultType, const TypedValueRef& input) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		const auto first = state->trace.nextId();
+		nir::Ref id = 0;
+		switch (op) {
+		case NOT:
+			id = emit(NOp::Not, TypeId::Bool, 0, input.ref);
+			break;
+		case NEGATE: {
+			auto t = typeInfo(resultType);
+			id = emit(t.isFloat ? NOp::FNeg : NOp::BNot, t.id, 0, input.ref);
+			break;
+		}
+		case CAST:
+			id = emitConversion(input, resultType);
+			break;
+		case LOAD:
+			id = emit(NOp::Load, typeInfo(resultType).id, 0, input.ref);
+			break;
+		default:
+			throw RuntimeException(fmt::format("NIR trace: {} is not a unary operation", toString(op)));
+		}
+		return finish(first, tag, id, resultType);
+	});
+}
+
+TypedValueRef& NirTracer::traceTernaryOp(Op op, Type resultType, const TypedValueRef& a, const TypedValueRef& b,
+                                         const TypedValueRef& c) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		if (op != SELECT) {
+			throw RuntimeException(fmt::format("NIR trace: {} is not a ternary operation", toString(op)));
+		}
+		const auto first = state->trace.nextId();
+		const auto id = emit(NOp::Select, typeInfo(resultType).id, 0, a.ref, b.ref, c.ref);
+		return finish(first, tag, id, resultType);
+	});
+}
+
+void NirTracer::traceReturnOperation(Type resultType, const TypedValueRef& ref) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return;
+	}
+	if (parent_ != nullptr) {
+		throw RuntimeException("Invalid region()" + describeCurrentFunction() +
+		                       ": a region body returns void and cannot return from the enclosing "
+		                       "function; assign to a val<T> captured by reference instead.");
+	}
+	if (isFollowing()) {
+		follow();
+		return;
+	}
+	auto tag = recordSnapshot();
+	auto& trace = state->trace;
+	const auto first = trace.nextId();
+	emit(NOp::Ret, TypeId::Void, 0, ref.type == Type::v ? nir::NONE : ref.ref);
+	// the type of what is returned is kept on the record, for the signature
+	trace.markOperation(first, &tag, TypedValueRef(0, ref.type == Type::v ? resultType : ref.type));
+	if (ref.type == Type::v) {
+		trace.meta[first].type = Type::v;
+	}
+	trace.returns.push_back(first);
+}
+
+void NirTracer::traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return;
+	}
+	if (isFollowing()) {
+		follow();
+		return;
+	}
+	++session_->stats_.copiesAssign;
+	auto tag = recordSnapshot();
+	auto& trace = state->trace;
+	// A tag match does not by itself prove this assignment re-enters a loop or an if/else merge: the same call-stack
+	// shape can be reached while assigning a different target (two sibling arguments of one call, two slots of an
+	// array assigned in one loop, #382). Only an assignment of the same target at the same tag is a re-entry.
+	if (const auto existing = trace.tags.find(tag); existing != nir::NONE) {
+		const auto& record = trace.recs[existing];
+		if (record.op != static_cast<uint16_t>(NOp::Assign) || record.a != target.ref) {
+			const auto first = trace.nextId();
+			emit(NOp::Assign, TypeId::Void, 0, target.ref, source.ref);
+			trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
+			return;
+		}
+	}
+	if (!trace.checkTag(tag)) {
+		pauseAndUnwind();
+		return;
+	}
+	const auto first = trace.nextId();
+	emit(NOp::Assign, TypeId::Void, 0, target.ref, source.ref);
+	trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
+}
+
+bool NirTracer::traceBool(const TypedValueRef& value, double probability) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		// in passive mode, return false to guarantee loop termination
+		return false;
+	}
+	if (optimistic_) {
+		// an implicit branch in a scope that records without snapshots: the scope starts over with them (01 §5.2)
+		requestRestart();
+		return false;
+	}
+	auto& trace = state->trace;
+	bool result;
+	bool shouldTerminate = false;
+	if (state->symbolicExecutionContext.getCurrentMode() == SymbolicExecutionContext::MODE::FOLLOW) {
+		++session_->stats_.replayedOperations;
+		auto recordResult = state->symbolicExecutionContext.follow();
+		result = recordResult.branchDirection;
+		shouldTerminate = recordResult.shouldTerminate;
+		// the last decision of the path is the one that flips: from here on the pass records
+		if (state->symbolicExecutionContext.getCurrentMode() != SymbolicExecutionContext::MODE::FOLLOW) {
+			enterPhase(Phase::Record);
+		}
+	} else {
+		auto tag = recordSnapshot();
+		if (trace.checkTag(tag)) {
+			// two new blocks, one per direction, and the branch that ends the current one
+			const auto trueBlock = trace.createBlock();
+			trace.blocks[trueBlock].preds.push_back(trace.currentBlock());
+			const auto falseBlock = trace.createBlock();
+			trace.blocks[falseBlock].preds.push_back(trace.currentBlock());
+			const auto condIndex = static_cast<uint32_t>(trace.conds.size());
+			trace.conds.push_back({probabilityWord(probability), falseBlock});
+			const auto first = trace.nextId();
+			emit(NOp::CondBr, TypeId::Void, 0, value.ref, trueBlock, condIndex);
+			trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
+			lastBranchTag_ = tag.getTag();
+			auto recordResult = state->symbolicExecutionContext.record(tag);
+			result = recordResult.branchDirection;
+			shouldTerminate = recordResult.shouldTerminate;
+		} else {
+			// a control-flow merge or loop: passive mode
+			pauseAndUnwind();
+			return false;
+		}
+	}
+	if (shouldTerminate) {
+		pauseAndUnwind();
+		return false;
+	}
+	const auto& branch = trace.currentRecord();
+	assert(branch.op == static_cast<uint16_t>(NOp::CondBr));
+	trace.setCurrentBlock(result ? branch.b : trace.conds[branch.c].falseBlock);
+	return result;
+}
+
+TypedValueRef& NirTracer::traceCall(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
+                                    FunctionAttributes fnAttrs) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		const auto first = state->trace.nextId();
+		const auto callee = externalCallee(fptn, resultType, arguments, fnAttrs);
+		return recordCallRecord(first, tag, callee, false, resultType, arguments, fnAttrs, true, nullptr);
+	});
+}
+
+TypedValueRef& NirTracer::traceCallWithExceptionHandling(void* fptn, Type resultType,
+                                                         const std::vector<TypedValueRef>& arguments,
+                                                         FunctionAttributes fnAttrs, void* captureFunc) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		const auto first = state->trace.nextId();
+		const auto callee = externalCallee(fptn, resultType, arguments, fnAttrs);
+		return recordCallRecord(first, tag, callee, true, resultType, arguments, fnAttrs, true, captureFunc);
+	});
+}
+
+TypedValueRef& NirTracer::traceIndirectCall(const TypedValueRef& fnPtrRef, Type resultType,
+                                            const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs,
+                                            void* captureFunc) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		return recordIndirectCall(tag, false, fnPtrRef, resultType, arguments, fnAttrs, captureFunc);
+	});
+}
+
+TypedValueRef& NirTracer::traceIndirectCallWithExceptionHandling(const TypedValueRef& fnPtrRef, Type resultType,
+                                                                 const std::vector<TypedValueRef>& arguments,
+                                                                 FunctionAttributes fnAttrs, void* captureFunc) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		return recordIndirectCall(tag, true, fnPtrRef, resultType, arguments, fnAttrs, captureFunc);
+	});
+}
+
+TypedValueRef& NirTracer::recordCallRecord(uint32_t first, const Snapshot& tag, uint32_t callee, bool exceptionHandling,
+                                           Type resultType, const std::vector<TypedValueRef>& arguments,
+                                           FunctionAttributes fnAttrs, bool external, void* captureFunc) {
+	const bool mayThrow = exceptionHandling && !fnAttrs.noUnwind;
+	// [argument count, arguments, cleanup list or NO_UNWIND, capture thunk]; a call with few arguments needs no heap
+	uint32_t inlineWords[24];
+	std::vector<uint32_t> heapWords;
+	uint32_t* words = inlineWords;
+	if (arguments.size() + 3 > std::size(inlineWords)) {
+		heapWords.resize(arguments.size() + 3);
+		words = heapWords.data();
+	}
+	size_t used = 0;
+	words[used++] = static_cast<uint32_t>(arguments.size());
+	for (const auto& a : arguments) {
+		words[used++] = a.ref;
+	}
+	uint32_t thunk = nir::NONE;
+	if (mayThrow) {
+		words[used++] = cleanupList();
+		if (external) {
+			if (captureFunc == nullptr) {
+				throw RuntimeException("NIR trace: a may-throw external call has no capture thunk");
+			}
+			thunk = pointerEntry(nir::PointerKind::CaptureThunk, captureFunc, 0);
+		}
+	} else {
+		words[used++] = nir::NO_UNWIND;
+	}
+	words[used++] = thunk;
+	const auto id = emit(NOp::Call, typeInfo(resultType).id, 0, callee, 0,
+	                     state->trace.module().addExtra(std::span<const uint32_t>(words, used)));
+	return finish(first, tag, id, resultType);
+}
+
+TypedValueRef& NirTracer::recordIndirectCall(const Snapshot& tag, bool exceptionHandling, const TypedValueRef& fnPtrRef,
+                                             Type resultType, const std::vector<TypedValueRef>& arguments,
+                                             FunctionAttributes fnAttrs, void* captureFunc) {
+	auto& trace = state->trace;
+	const auto first = trace.nextId();
+	const auto signature = signatureOf(resultType, arguments);
+	const bool mayThrow = exceptionHandling && !fnAttrs.noUnwind;
+	std::vector<uint32_t> words;
+	words.push_back(static_cast<uint32_t>(arguments.size()));
+	for (const auto& a : arguments) {
+		words.push_back(a.ref);
+	}
+	uint32_t thunk = nir::NONE;
+	if (mayThrow) {
+		words.push_back(cleanupList());
+		if (captureFunc == nullptr) {
+			throw RuntimeException("NIR trace: a may-throw indirect call has no capture thunk");
+		}
+		thunk = pointerEntry(nir::PointerKind::CaptureThunk, captureFunc, 0);
+	} else {
+		words.push_back(nir::NO_UNWIND);
+	}
+	words.push_back(thunk);
+	words.push_back(attrBits(fnAttrs));
+	const auto id =
+	    emit(NOp::CallIndirect, typeInfo(resultType).id, 0, fnPtrRef.ref, signature, trace.module().addExtra(words));
+	return finish(first, tag, id, resultType);
+}
+
+uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
+                                          FunctionAttributes fnAttrs, bool takesAddress) {
+	auto& session = *session_->sessionState_;
+	// the name of the definition, registered for tracing on first sight (two functions of one name get distinct ones)
+	std::string name;
+	if (const auto it = session.registeredFunctions.find(definition); it != session.registeredFunctions.end()) {
+		name = it->second;
+	} else {
+		name = definition->name();
+		if (session.usedFunctionNames.contains(name)) {
+			const std::string base = name;
+			uint32_t suffix = 1;
+			do {
+				++suffix;
+				name = base + "_" + std::to_string(suffix);
+			} while (session.usedFunctionNames.contains(name));
+			log::warn("Two distinct NautilusFunctions are named '{}'; tracing the second as '{}'. Give them distinct "
+			          "names to keep generated code readable.",
+			          base, name);
+		}
+		session.usedFunctionNames.insert(name);
+		session.registeredFunctions.emplace(definition, name);
+		session.functionsToTrace.push_back(compiler::CompilableFunction(
+		    name, std::move(fwrapper), definition->attributes(), definition, definition->location()));
+	}
+	const auto index = session.indexOf(name);
+	// what every call of the function states is what the function may be assumed to guarantee; taking the address
+	// makes no promise
+	session.noteCallAttributes(index, takesAddress ? 0u : attrBits(fnAttrs));
+	return index;
+}
+
+TypedValueRef& NirTracer::traceNautilusCall(const NautilusFunctionDefinition* definition,
+                                            std::function<void()> fwrapper, Type resultType,
+                                            const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), fnAttrs, false);
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		const auto first = state->trace.nextId();
+		return recordCallRecord(first, tag, internalCallee(function), false, resultType, arguments, fnAttrs, false,
+		                        nullptr);
+	});
+}
+
+TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
+                                                                 std::function<void()> fwrapper, Type resultType,
+                                                                 const std::vector<TypedValueRef>& arguments,
+                                                                 FunctionAttributes fnAttrs) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), fnAttrs, false);
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		const auto first = state->trace.nextId();
+		return recordCallRecord(first, tag, internalCallee(function), true, resultType, arguments, fnAttrs, false,
+		                        nullptr);
+	});
+}
+
+TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
+                                                   std::function<void()> fwrapper) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), {}, true);
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		const auto first = state->trace.nextId();
+		const auto id = emit(NOp::FuncAddr, TypeId::Ptr, 0, internalCallee(function));
+		return finish(first, tag, id, Type::ptr);
+	});
+}
+
+TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return dummyRef_;
+	}
+	const auto* info = ext::ExtensionRegistry::instance().op(opcode);
+	if (info == nullptr) {
+		throw RuntimeException(fmt::format("NIR trace: extension operation {} is not registered", opcode));
+	}
+	// the type of the `val` that receives the result: only core types have one
+	Type valType = Type::v;
+	bool known = resultType == static_cast<uint8_t>(TypeId::Void);
+	for (auto t : {Type::b, Type::i8, Type::i16, Type::i32, Type::i64, Type::ui8, Type::ui16, Type::ui32, Type::ui64,
+	               Type::f32, Type::f64, Type::ptr}) {
+		if (static_cast<uint8_t>(typeInfo(t).id) == resultType) {
+			valType = t;
+			known = true;
+			break; // signed before unsigned: the TypeId does not say, and the caller knows its C++ type
+		}
+	}
+	if (!known) {
+		throw NotImplementedException(
+		    fmt::format("NIR trace: the result type of '{}' is an extension type", info->name));
+	}
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		auto& trace = state->trace;
+		const auto first = trace.nextId();
+		// the inputs fill the value fields a, b, c in order; a list field takes the rest as the words of its payload
+		uint32_t fields[3] = {0, 0, 0};
+		const ext::FieldKind kinds[3] = {info->shape.a, info->shape.b, info->shape.c};
+		size_t next = 0;
+		for (int f = 0; f < 3; ++f) {
+			switch (kinds[f]) {
+			case ext::FieldKind::Unused:
+				break;
+			case ext::FieldKind::Value:
+			case ext::FieldKind::Const:
+				if (next >= inputs.size()) {
+					throw RuntimeException(fmt::format("NIR trace: '{}' is missing operands", info->name));
+				}
+				fields[f] = inputs[next++].ref;
+				break;
+			case ext::FieldKind::List: {
+				std::vector<uint32_t> words;
+				words.push_back(static_cast<uint32_t>(inputs.size() - next));
+				for (; next < inputs.size(); ++next) {
+					words.push_back(inputs[next].ref);
+				}
+				fields[f] = trace.module().addExtra(words);
+				break;
+			}
+			case ext::FieldKind::Imm:
+				throw NotImplementedException(
+				    fmt::format("NIR trace: '{}' takes an immediate, which a traced call cannot give", info->name));
+			}
+		}
+		if (next != inputs.size()) {
+			throw RuntimeException(fmt::format("NIR trace: '{}' got more operands than its shape has", info->name));
+		}
+		const auto id =
+		    emit(static_cast<NOp>(opcode), static_cast<TypeId>(resultType), 0, fields[0], fields[1], fields[2]);
+		return finish(first, tag, id, valType);
+	});
+}
+
+TypedValueRef& NirTracer::traceData(std::span<const std::byte> bytes, size_t align) {
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		auto& trace = state->trace;
+		const auto first = trace.nextId();
+		const auto index = trace.module().internData(bytes, static_cast<uint32_t>(align));
+		const auto id = emit(NOp::DataAddr, TypeId::Ptr, 0, index);
+		return finish(first, tag, id, Type::ptr);
+	});
+}
+
+TypedValueRef& NirTracer::traceBinding(std::string_view name, size_t size, size_t align) {
+	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
+		auto& trace = state->trace;
+		auto& session = *session_->sessionState_;
+		const auto first = trace.nextId();
+		auto it = session.bindingIndex.find(std::string(name));
+		if (it == session.bindingIndex.end()) {
+			const auto index = trace.module().addBinding(trace.module().internName(name), TypeId::Void,
+			                                             static_cast<uint32_t>(size), static_cast<uint32_t>(align));
+			it = session.bindingIndex.emplace(std::string(name), index).first;
+		}
+		const auto id = emit(NOp::BindAddr, TypeId::Ptr, 0, it->second);
+		return finish(first, tag, id, Type::ptr);
+	});
+}
+
+TypedValueRef& NirTracer::traceRuntimeBinding(const runtime_binding::Entry& entry) {
+	// The handle must be the registration of this module's snapshot, not a registry that happens to use the same
+	// name, type and address: the check runs even while the trace is paused, so a foreign handle fails on the first
+	// pass.
+	const auto* bindings = session_->sessionState_->runtimeBindings;
+	const runtime_binding::Entry* found = nullptr;
+	if (bindings != nullptr) {
+		const auto it = bindings->entries().find(entry.identity);
+		found = it == bindings->entries().end() ? nullptr : it->second.get();
+	}
+	if (found != &entry) {
+		throw std::invalid_argument("The runtime binding '" + entry.identity +
+		                            "' does not belong to the runtime bindings of the module being traced "
+		                            "(ModuleOptions::setRuntimeBindings)");
+	}
+	return traceBinding(entry.identity, entry.size, entry.align);
+}
+
+// ---- destructors, static and alive variables --------------------------------------------------------------------
+
+void NirTracer::registerDestructor(const TypedValueRef& address, void* destructor) {
+	activeDestructors.push_back(Destructor {address, destructor});
+}
+
+void NirTracer::unregisterDestructor(const TypedValueRef& address) {
+	auto it = std::find_if(activeDestructors.rbegin(), activeDestructors.rend(),
+	                       [&](const Destructor& destructor) { return destructor.address == address; });
+	if (it != activeDestructors.rend()) {
+		activeDestructors.erase(std::next(it).base());
+	}
+}
+
+void NirTracer::transferDestructor(const TypedValueRef& from, const TypedValueRef& to) {
+	auto it = std::find_if(activeDestructors.rbegin(), activeDestructors.rend(),
+	                       [&](const Destructor& destructor) { return destructor.address == from; });
+	if (it != activeDestructors.rend()) {
+		it->address = to;
+	}
+}
+
+void NirTracer::allocateValRef(ValueRef ref) {
+	if (paused_) {
+		return;
+	}
+	aliveVars.increment(ref);
+}
+
+void NirTracer::freeValRef(ValueRef ref) {
+	if (paused_) {
+		return;
+	}
+	if (parent_ != nullptr && !aliveVars.isAlive(ref)) {
+		// A value created outside this region and released inside it is counted by the scope that allocated it.
+		for (auto* scope = parent_; scope != nullptr; scope = scope->parent_) {
+			if (scope->aliveVars.isAlive(ref)) {
+				scope->aliveVars.decrement(ref);
+				return;
+			}
+		}
+	}
+	aliveVars.decrement(ref);
+}
+
+void NirTracer::pushStaticVal(void* valPtr, size_t size) {
+	// the stack is kept in passive mode too: the destructors of static values pushed before it pop after
+	staticVars.emplace_back(valPtr, size);
+}
+
+void NirTracer::popStaticVal() {
+	staticVars.pop_back();
+}
+
+// ---- regions -----------------------------------------------------------------------------------------------------
+
+std::string NirTracer::describeCurrentFunction() const {
+	const auto& session = *session_->sessionState_;
+	if (session.currentFunctionName.empty()) {
+		return {};
+	}
+	std::string description = " in function '" + session.currentFunctionName + "'";
+	if (session.currentFunctionLocation.isKnown()) {
+		description += " (registered at " + session.currentFunctionLocation.toString() + ")";
+	}
+	return description;
+}
+
+NirTracer::RegionScopeState& NirTracer::regionState() {
+	if (!regionState_) {
+		regionState_ = std::make_unique<RegionScopeState>();
+	}
+	return *regionState_;
+}
+
+NirTracer& NirTracer::acquireChildScope() {
+	auto& region = regionState();
+	if (!region.childScope) {
+		region.childScope = std::make_unique<NirTracer>();
+	}
+	return *region.childScope;
+}
+
+void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit, TagRecorder& recorder,
+                                const RegionAttributes& attributes) {
+	parent_ = &parent;
+	session_ = parent.session_;
+	entryBlock_ = entry;
+	kind_ = ScopeKind::Region;
+	optimistic_ = false;
+	paused_ = false;
+	staticVars.clear();
+	aliveVars.reset();
+	auto& region = regionState();
+	region.exitBlock = exit;
+	region.attributes = attributes;
+	region.exitSnapshot.reset();
+	region.regionMemo.clear();
+	region.symbolicExecutionContext.reset();
+	state.emplace(TraceScope {recorder, parent.state->trace, region.symbolicExecutionContext, parent.state->options});
+}
+
+void NirTracer::traceScopeExit() {
+	if (paused_ || isFollowing()) {
+		return;
+	}
+	if (kind_ == ScopeKind::LoopHeader) {
+		return; // the pass ended in the branch on the loop condition
+	}
+	auto& region = regionState();
+	// only an error needs the name: building it costs more than the exit of a small region
+	auto whatIsLeft = [&]() -> std::string {
+		return kind_ == ScopeKind::Region ? "region() " + region.attributes.toString() : "construct";
+	};
+	// Nothing created inside a region may outlive it (docs/region.md); the arms and bodies of explicit constructs obey
+	// the same rule.
+	if (aliveVars.size() > 0) {
+		std::string escaped;
+		aliveVars.forEachAlive([&escaped](uint32_t ref, uint32_t) {
+			escaped += (escaped.empty() ? "" : ", ") + std::string("$") + std::to_string(ref);
+		});
+		fail(makeDiagnostic("NAUT-T004", "value escapes " + whatIsLeft(),
+		                    "a value created inside the body outlives it (" + escaped + ")",
+		                    "carry the value out through a val<T> declared outside the body and assigned to inside it",
+		                    kind_ == ScopeKind::Region ? &region.attributes.location : nullptr, session_->lastTag_));
+	}
+	auto& trace = state->trace;
+	if (optimistic_) {
+		// no snapshot: nothing in this scope can merge with another pass
+		trace.addPred(region.exitBlock, trace.currentBlock());
+		trace.addJump(region.exitBlock, nullptr);
+		return;
+	}
+	auto snapshot = recordSnapshot();
+	if (!region.exitSnapshot.has_value()) {
+		region.exitSnapshot = snapshot;
+	} else if (*region.exitSnapshot != snapshot) {
+		fail(makeDiagnostic("NAUT-T004", "state differs at the end of " + whatIsLeft(),
+		                    "the state alive at the end of the body differs between the paths through it, so what "
+		                    "escapes the body would depend on which path was explored last",
+		                    "build the escaping value on every path (assigning to a val<T> declared outside the body "
+		                    "merges across branches)",
+		                    kind_ == ScopeKind::Region ? &region.attributes.location : nullptr, session_->lastTag_));
+	}
+	if (!trace.checkTag(snapshot)) {
+		// this pass's tail was merged with an earlier pass's exit: the pass is over
+		pause();
+		return;
+	}
+	trace.addPred(region.exitBlock, trace.currentBlock());
+	trace.addJump(region.exitBlock, &snapshot);
+}
+
+void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return;
+	}
+	auto& trace = state->trace;
+
+	if (isFollowing()) {
+		// memoized replay: the body was fully explored when it was first reached, so it is skipped. The region is found
+		// by the entry block the recorded path enters here, not by a snapshot of this call site: no frame walk (R2).
+		auto& memo = regionState().regionMemo;
+		const bool atEntry = trace.seekBlock([&](uint32_t block) { return memo.contains(block); });
+		if (!atEntry) {
+			throw RuntimeException("Invalid region() " + attributes.toString() + describeCurrentFunction() +
+			                       ": replaying a recorded path reached a region() call site that was not recorded "
+			                       "there.");
+		}
+		trace.setCurrentBlock(memo.find(trace.currentBlock())->second.exitBlock);
+		return;
+	}
+
+	// a region is an operation to its enclosing scope and a function to its own body: identified at its call site
+	auto key = recordSnapshot(true);
+
+	if (!trace.checkTag(key)) {
+		// the same region call site in the same state: a loop around the region; checkTag has merged
+		pauseAndUnwind();
+		return;
+	}
+
+	auto entry = trace.createBlock();
+	auto exit = trace.createBlock();
+	trace.addPred(entry, trace.currentBlock());
+	trace.addJump(entry, &key);
+	trace.setCurrentBlock(entry);
+
+	// the recorder is rooted at this frame's return address: tags in the body are the path from the region entry
+	auto& recorder = session_->regionState().tagRecorders.emplace_back(
+	    reinterpret_cast<TagAddress>(__builtin_return_address(0)), *session_->arena_);
+	auto& child = acquireChildScope();
+	child.initRegionScope(*this, entry, exit, recorder, attributes);
+
+	auto regionIndex = trace.addRegion(attributes, entry);
+	auto enclosingRegion = trace.setCurrentRegion(regionIndex);
+	setActiveTracer(&child);
+	child.syncAlive();
+	try {
+		child.runScope(regionFunction);
+	} catch (...) {
+		setActiveTracer(this);
+		syncAlive();
+		trace.setCurrentRegion(enclosingRegion);
+		throw;
+	}
+	setActiveTracer(this);
+	syncAlive();
+	trace.setCurrentRegion(enclosingRegion);
+
+	// the body may have released or re-keyed destructors this scope registered; take the updated list back
+	activeDestructors = std::move(child.activeDestructors);
+
+	if (trace.blocks[exit].preds.empty()) {
+		throw RuntimeException("Invalid region() " + attributes.toString() + describeCurrentFunction() +
+		                       ": no path through the region body reached its end, so the enclosing function cannot "
+		                       "continue after it.");
+	}
+
+	child.state.reset();
+	trace.setCurrentBlock(exit);
+	regionState().regionMemo[entry] = RegionRecord {entry, exit};
+}
+
+// ---- explicit control flow (01 §5) ---------------------------------------------------------------------------------
+//
+// An `If` or a loop is memoized like a region: the scope that meets it records its entry block, and a replay that
+// enters that block skips to the construct's exit. Its arms, header, body and step are scopes of their own that run
+// once per explored path through them; they record optimistically (no snapshots, no tag-map entries) until an implicit
+// branch restarts them.
+
+void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t exit, TagRecorder& recorder,
+                                   ScopeKind kind) {
+	parent_ = &parent;
+	session_ = parent.session_;
+	entryBlock_ = entry;
+	kind_ = kind;
+	optimistic_ = true;
+	restart_ = false;
+	checkpoint_.reset();
+	paused_ = false;
+	staticVars.clear();
+	aliveVars.reset();
+	auto& region = regionState();
+	region.exitBlock = exit;
+	region.attributes = {};
+	region.exitSnapshot.reset();
+	region.regionMemo.clear();
+	region.symbolicExecutionContext.reset();
+	state.emplace(TraceScope {recorder, parent.state->trace, region.symbolicExecutionContext, parent.state->options});
+}
+
+void NirTracer::runConstructScope(std::function<void()>& scopeBody, uint32_t entry, uint32_t exit, ScopeKind kind,
+                                  TagAddress root) {
+	// the recorder is rooted at the construct's call site: tags in the scope are the path from there
+	auto& recorder = session_->regionState().tagRecorders.emplace_back(root, *session_->arena_);
+	auto& child = acquireChildScope();
+	child.initConstructScope(*this, entry, exit, recorder, kind);
+	setActiveTracer(&child);
+	child.syncAlive();
+	try {
+		child.runScope(scopeBody);
+	} catch (...) {
+		setActiveTracer(this);
+		syncAlive();
+		throw;
+	}
+	setActiveTracer(this);
+	syncAlive();
+	// the scope may have released or re-keyed destructors this scope registered; take the updated list back
+	activeDestructors = std::move(child.activeDestructors);
+	child.state.reset();
+}
+
+void NirTracer::requestRestart() {
+	restart_ = true;
+	pauseAndUnwind();
+}
+
+void NirTracer::restartScope() {
+	state->trace.rollback(*checkpoint_);
+	checkpoint_.reset();
+	optimistic_ = false;
+	restart_ = false;
+	auto& region = regionState();
+	// the nested constructs and regions recorded after the checkpoint are gone, and so are their memo entries
+	region.regionMemo.clear();
+	region.exitSnapshot.reset();
+	region.symbolicExecutionContext.reset();
+	// the restarting pass is paused, and not an explored path
+	--session_->stats_.iterations;
+	++session_->stats_.constructRestarts;
+}
+
+void NirTracer::traceIf(const TypedValueRef& condition, double probability, std::function<void()>& thenArm,
+                        std::function<void()>& elseArm) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return;
+	}
+	auto& trace = state->trace;
+	if (isFollowing()) {
+		auto& memo = regionState().regionMemo;
+		if (!trace.seekBlock([&](uint32_t block) { return memo.contains(block); })) {
+			throw RuntimeException("Invalid If()" + describeCurrentFunction() +
+			                       ": replaying a recorded path reached an If() that was not recorded there.");
+		}
+		trace.setCurrentBlock(memo.find(trace.currentBlock())->second.exitBlock);
+		return;
+	}
+	const auto root = reinterpret_cast<TagAddress>(__builtin_return_address(0));
+	// the construct is an operation to its enclosing scope: the one snapshot it takes is the memo key
+	auto key = recordSnapshot(true);
+	if (!trace.checkTag(key)) {
+		pauseAndUnwind();
+		return;
+	}
+	++session_->stats_.constructs;
+	const auto entry = trace.createBlock();
+	const auto exit = trace.createBlock();
+	const auto thenBlock = trace.createBlock();
+	const auto elseBlock = trace.createBlock();
+	trace.addPred(entry, trace.currentBlock());
+	trace.addJump(entry, &key);
+	trace.setCurrentBlock(entry);
+	const auto condIndex = static_cast<uint32_t>(trace.conds.size());
+	trace.conds.push_back({probabilityWord(probability), elseBlock});
+	const auto first = trace.nextId();
+	emit(NOp::CondBr, TypeId::Void, 0, condition.ref, thenBlock, condIndex);
+	trace.markOperation(first, nullptr, TypedValueRef(0, Type::v));
+	trace.addPred(thenBlock, entry);
+	trace.addPred(elseBlock, entry);
+
+	runConstructScope(thenArm, thenBlock, exit, ScopeKind::Arm, root);
+	runConstructScope(elseArm, elseBlock, exit, ScopeKind::Arm, root);
+
+	trace.setCurrentBlock(exit);
+	if (trace.blocks[exit].preds.empty()) {
+		// every path through the arms left non-locally: the code after the construct is unreachable
+		pauseAndUnwind();
+		return;
+	}
+	regionState().regionMemo[entry] = RegionRecord {entry, exit};
+}
+
+void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return;
+	}
+	auto& trace = state->trace;
+	if (isFollowing()) {
+		auto& memo = regionState().regionMemo;
+		if (!trace.seekBlock([&](uint32_t block) { return memo.contains(block); })) {
+			throw RuntimeException("Invalid loop" + describeCurrentFunction() +
+			                       ": replaying a recorded path reached a loop that was not recorded there.");
+		}
+		trace.setCurrentBlock(memo.find(trace.currentBlock())->second.exitBlock);
+		return;
+	}
+	const auto root = reinterpret_cast<TagAddress>(__builtin_return_address(0));
+	auto key = recordSnapshot(true);
+	if (!trace.checkTag(key)) {
+		pauseAndUnwind();
+		return;
+	}
+	++session_->stats_.constructs;
+	const auto headerBlock = trace.createBlock();
+	const auto bodyBlock = trace.createBlock();
+	const auto exitBlock = trace.createBlock();
+	const auto stepBlock = step != nullptr ? trace.createBlock() : headerBlock;
+	trace.addPred(headerBlock, trace.currentBlock());
+	trace.addJump(headerBlock, &key);
+
+	auto& child = acquireChildScope();
+	auto& frames = session_->loops_;
+	frames.push_back(LoopFrame {exitBlock, stepBlock, bodyBlock, &child, activeDestructors.size(), true});
+	const auto depth = frames.size();
+	try {
+		runConstructScope(header, headerBlock, nir::NONE, ScopeKind::LoopHeader, root);
+		frames.back().inHeader = false;
+		runConstructScope(body, bodyBlock, stepBlock, ScopeKind::LoopBody, root);
+		if (step != nullptr && !trace.blocks[stepBlock].preds.empty()) {
+			runConstructScope(*step, stepBlock, headerBlock, ScopeKind::LoopStep, root);
+		}
+	} catch (...) {
+		frames.erase(frames.begin() + static_cast<std::ptrdiff_t>(depth - 1), frames.end());
+		throw;
+	}
+	frames.pop_back();
+
+	trace.setCurrentBlock(exitBlock);
+	if (trace.blocks[exitBlock].preds.empty()) {
+		pauseAndUnwind();
+		return;
+	}
+	regionState().regionMemo[headerBlock] = RegionRecord {headerBlock, exitBlock};
+}
+
+void NirTracer::traceLoopCondition(const TypedValueRef& condition, double probability) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return;
+	}
+	auto& frames = session_->loops_;
+	if (kind_ != ScopeKind::LoopHeader || frames.empty() || !frames.back().inHeader) {
+		throw RuntimeException("The condition of a loop was reported outside the loop's header" +
+		                       describeCurrentFunction());
+	}
+	if (isFollowing()) {
+		return; // the pass flips before it gets here
+	}
+	const auto frame = frames.back();
+	auto& trace = state->trace;
+	auto tag = recordSnapshot();
+	if (!trace.checkTag(tag)) {
+		pauseAndUnwind();
+		return;
+	}
+	const auto condIndex = static_cast<uint32_t>(trace.conds.size());
+	trace.conds.push_back({probabilityWord(probability), frame.exitBlock});
+	const auto first = trace.nextId();
+	emit(NOp::CondBr, TypeId::Void, 0, condition.ref, frame.bodyBlock, condIndex);
+	trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
+	trace.addPred(frame.bodyBlock, trace.currentBlock());
+	trace.addPred(frame.exitBlock, trace.currentBlock());
+}
+
+uint32_t NirTracer::destructorCallee(void* destructor) {
+	auto& module = state->trace.module();
+	nir::CalleeRecord record {};
+	record.kind = static_cast<uint8_t>(nir::CalleeKind::External);
+	record.target = pointerEntry(nir::PointerKind::Destructor, destructor, 0);
+	nir::TypeWord param[] = {nir::makeTypeWord(TypeId::Ptr)};
+	record.signature = module.internSignature(nir::makeTypeWord(TypeId::Void), param);
+	record.attrs = nir::AttrNoUnwind;
+	return module.internCallee(record);
+}
+
+void NirTracer::emitExitDestructors(size_t depth) {
+	// the owned values above the target's depth die on the exit path, last registered first, as native control flow
+	// destroys them; the list itself is not changed (01 §5.1)
+	auto& module = state->trace.module();
+	for (size_t i = activeDestructors.size(); i > depth; --i) {
+		const auto& d = activeDestructors[i - 1];
+		const uint32_t words[] = {1, d.address.ref, nir::NO_UNWIND, nir::NONE};
+		emit(NOp::Call, TypeId::Void, 0, destructorCallee(d.ptr), 0, module.addExtra(words));
+	}
+}
+
+void NirTracer::requireNoRegionBetween(const NirTracer* target, const char* what) const {
+	for (const NirTracer* scope = this; scope != target; scope = scope->parent_) {
+		if (scope == nullptr) {
+			fail(makeDiagnostic("NAUT-T005", "invalid exit", fmt::format("{} is not inside the loop it leaves", what),
+			                    "Break and Continue need an enclosing explicit loop"));
+		}
+		if (scope->kind_ == ScopeKind::Region) {
+			fail(makeDiagnostic("NAUT-T005", "invalid exit",
+			                    fmt::format("{} would leave a region() body, which keeps its single exit", what),
+			                    "do the exit outside the region, or use a val<bool> flag",
+			                    &scope->regionState_->attributes.location));
+		}
+	}
+}
+
+void NirTracer::exitLoop(bool isBreak) {
+	const char* what = isBreak ? "Break()" : "Continue()";
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return;
+	}
+	auto& frames = session_->loops_;
+	if (frames.empty()) {
+		fail(makeDiagnostic("NAUT-T005", "invalid exit", fmt::format("{} outside of an explicit loop", what),
+		                    "Break and Continue need an enclosing While or For"));
+	}
+	const auto frame = frames.back();
+	if (frame.inHeader) {
+		fail(makeDiagnostic("NAUT-T005", "invalid exit", fmt::format("{} in the condition of a loop", what),
+		                    "leave the loop from its body"));
+	}
+	if (isFollowing()) {
+		pauseAndUnwind(); // not reachable on a path that flips later; nothing to record in any case
+		return;
+	}
+	requireNoRegionBetween(frame.bodyScope, what);
+	auto& trace = state->trace;
+	emitExitDestructors(frame.destructorDepth);
+	const auto target = isBreak ? frame.exitBlock : frame.continueBlock;
+	trace.addPred(target, trace.currentBlock());
+	trace.addJump(target, nullptr);
+	pauseAndUnwind();
+}
+
+void NirTracer::traceBreak() {
+	exitLoop(true);
+}
+
+void NirTracer::traceContinue() {
+	exitLoop(false);
+}
+
+void NirTracer::traceExplicitReturn(Type resultType, const TypedValueRef& ref) {
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return;
+	}
+	for (const NirTracer* scope = this; scope != nullptr; scope = scope->parent_) {
+		if (scope->kind_ == ScopeKind::Region) {
+			fail(makeDiagnostic("NAUT-T005", "invalid exit",
+			                    "Return() would leave a region() body, which keeps its single exit",
+			                    "return after the region, or use a val<bool> flag"));
+		}
+	}
+	if (isFollowing()) {
+		pauseAndUnwind();
+		return;
+	}
+	auto& trace = state->trace;
+	emitExitDestructors(0);
+	const auto first = trace.nextId();
+	emit(NOp::Ret, TypeId::Void, 0, ref.type == Type::v ? nir::NONE : ref.ref);
+	trace.markOperation(first, nullptr, TypedValueRef(0, ref.type == Type::v ? resultType : ref.type));
+	if (ref.type == Type::v) {
+		trace.meta[first].type = Type::v;
+	}
+	trace.returns.push_back(first);
+	pauseAndUnwind();
+}
+
+} // namespace nautilus::tracing::nirtrace
+
+namespace nautilus::tracing::nirtrace {
+
+TracingDiagnostic NirTracer::makeDiagnostic(const char* code, std::string title, std::string message, std::string hint,
+                                            const SourceLocation* at, const Tag* tag) const {
+	TracingDiagnostic diagnostic {code, title, std::move(message), std::move(hint), {}, 0, {}};
+	const auto& session = *session_->sessionState_;
+	diagnostic.function = session.currentFunctionName;
+	bool located = false;
+	if (at != nullptr && at->isKnown()) {
+		diagnostic.file = at->file;
+		diagnostic.line = at->line;
+		located = true;
+	}
+	if (!located && tag != nullptr) {
+		SourceLocationResolver resolver;
+		const auto stack = resolver.resolveStack(tag);
+		for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+			if (!it->file.empty() && it->line != 0) {
+				diagnostic.file = it->file;
+				diagnostic.line = it->line;
+				located = true;
+				break;
+			}
+		}
+	}
+	if (!located && session.currentFunctionLocation.isKnown()) {
+		diagnostic.file = session.currentFunctionLocation.file;
+		diagnostic.line = session.currentFunctionLocation.line;
+	}
+	return diagnostic;
+}
+
+void NirTracer::locateHot(TracingDiagnostic& diagnostic) const {
+	if (!hotFile_.empty()) {
+		diagnostic.file = hotFile_;
+		diagnostic.line = hotLine_;
+	}
+}
+
+void NirTracer::fail(const TracingDiagnostic& diagnostic) const {
+	reportDiagnostic(diagnostic, session_->diagnosticsMode_);
+	throw RuntimeException(diagnostic.toText());
+}
+
+} // namespace nautilus::tracing::nirtrace

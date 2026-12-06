@@ -92,12 +92,12 @@ The C++ backend generates compilable C++ source code. It is useful for debugging
 options.setOption("engine.backend", "cpp");
 ```
 
-### Bytecode
+### Threaded bytecode (`tbc`)
 
-The bytecode backend interprets bytecode at runtime. It has the fastest compilation time and does not require native code generation, making it portable across platforms.
+The `tbc` backend interprets threaded bytecode at runtime (the former `bc` backend was removed in 0.4). It has the fastest compilation time and does not require native code generation, making it portable across platforms.
 
 ```cpp
-options.setOption("engine.backend", "bc");
+options.setOption("engine.backend", "tbc");
 ```
 
 ## Disabling Compilation
@@ -107,6 +107,64 @@ For debugging purposes, you can disable compilation entirely. When compilation i
 ```cpp
 options.setOption("engine.Compilation", false);
 ```
+
+## Tiered Compilation and Promotion
+
+Without `engine.backend`, the engine compiles in two tiers. `compile()` returns a module that runs on a fast **tier 0**
+executable (`asmjit`, else `tbc`, else the interpreter), and the **tier 1** executable (`mlir`) is compiled in the
+background and swapped in; the `ModuleFunction` handles you hold pick it up on their next call. A call that is running
+when the swap happens finishes in the tier it started in, and a superseded executable lives as long as the handles that
+resolved it. `engine.backend=<x>` pins one backend and compiles single-tier, synchronously.
+
+The tiers are set with `engine.tier0.backend` and `engine.tier1.backend`, each alone or both; a backend that is not built
+fails when the engine is created.
+
+### The promotion service
+
+Each engine owns a **promotion service**: a pool of `engine.tiered.promotionThreads` worker threads (default a quarter
+of the hardware threads, at least one) that compile the tier 1 of all of the engine's modules. The workers are created
+with the first promotion, run at a lower OS priority than your threads, and live as long as the engine, so the number
+of threads stays the same however many modules you compile, and the state a backend keeps per thread (the MLIR context
+and target machines) is reused by every promotion after a worker's first. `engine.tiered.maxQueuedPromotions` caps how
+many promotions may wait: a module beyond the cap stays on tier 0 with the status `skipped`.
+
+A promotion whose module is dropped is cancelled: it is dropped when a worker dequeues it, and a running one ends at the
+next stage boundary of the backend (after the MLIR generation, after the LLVM optimization), installing nothing.
+Destroying the engine cancels the queued promotions and waits only for the compiles that are running, at most one per
+worker. No lock is held while waiting, so `compile()` on other threads is never held up by a wait.
+
+With the default policy the promotion is queued right after the trace was converted, **before** the tier-0 code
+generation, so a tier 1 that finishes first is installed and the late tier-0 executable is dropped.
+
+### Policy
+
+`engine.tiered.promotion` selects when a module is promoted:
+
+- `eager` (default): every module, right after conversion.
+- `manual`: only when you call `CompiledModule::promote()`, for example once a query is known to be long-running.
+  `promote()` from several threads at once queues one job.
+
+### Status
+
+```cpp
+auto compiled = module.compile();
+
+compiled.tier();             // Tier::interpreted, Tier::tier0 or Tier::tier1
+compiled.promotionStatus();  // {PromotionState::queued, ...}: none, queued, running, done, failed, cancelled, skipped
+compiled.waitForPromotion(); // waits for this module only; with a timeout, returns false if it passed
+compiled.promote();          // policy manual: queue the promotion now
+
+engine.waitForPromotions();  // waits until no promotion of the engine is queued or running
+```
+
+A promotion that throws leaves the module on tier 0 with the status `failed` and the message in
+`promotionStatus().error`; it is logged once and not retried. `engine.logStatistics` and `NAUTILUS_STATISTICS_FILE`
+report a promotion as its own compile: the unit ID is the tier-0 one plus `_tier1`, `compilation.tier0UnitId` links the
+two, and `promotion.queueMs`, `promotion.compileMs`, `promotion.timeToTier1Ms` and `promotion.status` (with
+`promotion.error` on failure) describe it.
+
+`engine.tiered.backgroundPromotion=false` is a deprecated alias that compiles single-tier with the tier-1 backend; it
+wins over `engine.tiered.promotion` when both are set, with a warning. Prefer `engine.backend`.
 
 ## Modules
 
@@ -150,6 +208,53 @@ for (...) {
 } // each `compiled` (and its executable) is freed here; the engine lives on
 ```
 
+### Named Modules and Imports
+
+A module with a name is registered with its engine when it is compiled, and modules compiled after it can call its
+functions. Use this to compile a library of functions once and share it among many queries:
+
+```cpp
+auto math = engine.createModule("lib.math");
+math.registerFunction<val<uint64_t>(val<uint64_t>)>("hash", [](val<uint64_t> x) { return x * 31 + 7; });
+auto lib = math.compile();                       // registered as "lib.math"
+
+auto query = engine.createModule("nes.query42");
+auto hash = query.importFunction<uint64_t(uint64_t)>("lib.math", "hash");
+query.registerFunction<val<uint64_t>(val<uint64_t>)>("run", [hash](val<uint64_t> x) { return hash(hash(x)); });
+auto compiled = query.compile();                 // links "lib.math"."hash"
+```
+
+`importFunction` takes the *raw* signature of the function. The call is traced as a call through an import slot, a
+cell that holds the entry point of the exporter's current code, so the exporter can be promoted to another tier without
+recompiling the importer: the engine points the slot at the new code, and calls that are running finish in the old.
+
+`compile()` links the imports and fails with a `link::LinkError` that names the import if the module is not
+registered or not compiled, the function is not exported, its signature is not exactly the one imported (extension
+kinds of narrow integers included), the export does not give the guarantees the import assumes, or the import graph
+would have a cycle. Nothing is bound when a link fails, and the name of the module that failed stays free.
+`importFunction` checks the signature at once if the exporter is already compiled.
+
+* A name refers to one module of an engine; compiling a second module under a registered name fails.
+* An importer pins its exporters: letting go of the exporter's `CompiledModule` keeps it (and its name) alive until the
+  last module that imports from it is gone.
+* Imports take over the guarantees the export gives (`module.setFunctionAttributes("hash", attributes)` declares
+  them for a function, as `invoke(attributes, ...)` does for a native one). Pass `FunctionAttributes` to
+  `importFunction` to assume less, or more, which the link then checks. A call that may throw goes through a thunk that
+  carries the exception across the tiers, whichever the exporter's current tier is.
+* Imports are linked on the default (NIR) pipeline of the `tbc`, `cpp`, `asmjit` and `mlir` backends. With
+  `tracing.nirTracer=false` (or `debug` and `perf`, which select the 0.3 pipeline) a call of an imported function
+  throws. An engine that interprets (`engine.compilation=false`) calls the exporter by name.
+
+### Memory Use of a Long-Running Engine
+
+Tracing and IR construction take their memory from arenas, which draw fixed-size chunks (64 KiB up to 1 MiB) from one
+pool per engine. A request above half a chunk gets a dedicated allocation that is freed when its compilation ends.
+The pool keeps at most `engine.arena.retainedBytes` (8 MiB by default) idle: chunks beyond that go back to the OS at
+once, idle chunks give up their pages after 200 ms and are unmapped after 5 s. Call `NautilusEngine::trimMemory()` to
+give all idle chunks back immediately, for example under memory pressure, and read the pool's counters (bytes held and
+in use, peak, chunks trimmed) with `NautilusEngine::arenaStatistics()`. An embedder that wants to charge compiler
+memory to its own budget passes a `common::ChunkProvider` to the engine's constructor.
+
 ### Per-Module Options
 
 Options have two scopes (see [options.md](options.md)): engine-wide options configure the built-once compiler
@@ -182,6 +287,71 @@ auto moduleC = engine.createModule();
 moduleC.setOption("dump.after_ir_creation", true);
 ```
 
+## Saving, Loading and Reusing Modules
+
+A compiled module keeps its canonical NIR, so it can be saved, inspected and compiled again on another engine, with
+any backend and without tracing (design: [serialization](plans/nautilus-0.4/07-serialization.md)).
+
+```cpp
+#include <nautilus/ModuleImage.hpp>
+
+auto image = nautilus::saveModule(compiled);               // a self-contained NIR image (std::vector<uint8_t>)
+auto info = nautilus::inspectModule(image);                // names, signatures, bindings, pointers; nothing is compiled
+nautilus::engine::NautilusEngine other(options);
+auto loaded = nautilus::loadModule(other, image, bindings); // compiles the image: tier 0 now, tier 1 by promotion
+auto sum = loaded.getFunction<int64_t(int64_t*, int64_t)>("sum");
+```
+
+* **Self-contained.** `saveModule` bundles every module the saved one imports from, as internal functions, so the image
+  loads in an engine that has never seen the exporter. Saving again gives the same bytes.
+* **Signatures are checked** when you ask a loaded module for a function: the width of the result and of each parameter
+  and, for a narrow integer, its extension (none, zero- or sign-extended) must be those of the image. NIR records no
+  other signedness, so `int64_t` and `uint64_t` are not told apart; a type NIR has no word for (an enum) is not checked.
+* **`ImageError`** carries the stable `NIR-L` code of a rejected image (`code()`), or none for a missing binding.
+  `nautilus-nir-opt --inspect image.nir` prints the same facts for an image file.
+
+### Native addresses: portable or process-local
+
+The addresses a traced module calls or reads (callees, destructors, capture thunks, host objects whose address was
+traced) are `pointers` entries of the module. An entry nothing names is a raw address: the module, and its image, are
+**process-local** and load only in the process that wrote them (`NIR-L014` elsewhere). To make them portable:
+
+* `NautilusEngine::setSymbolNamer(namer)` and `setSymbolResolver(resolver)`, before the engine compiles anything (a later
+  call throws `std::logic_error`). The tracer asks the namer as it creates each entry; a named entry is saved by name and
+  looked up with the resolver at load. `SymbolTable` implements both for a list of functions and objects you register;
+  `dlSymbolNamer()` and `dlSymbolResolver()` use the dynamic symbol table of the process.
+* An address the namer does not name is looked up in the loaded ELF objects: the entry becomes the GNU build id of the
+  object plus an offset, which resolves in any process running the same binary. This lookup is off unless the engine has
+  a namer or `engine.pointers.buildId=true`, because it walks the loaded objects. Link with `-Wl,--build-id`.
+* `saveModule(compiled, namer)` names the entries that are still raw only in the copy it writes.
+* `loadModule(engine, image, bindings, resolver)` resolves the names with `resolver` instead of the engine's.
+
+`compiled.explain().persistability` says whether a module can be saved portably and why not
+(`artifact.eligible` and `artifact.ineligibleReason` in the statistics): a raw address (`pointer.processLocal`), a raw
+process value or an integer that is an address of this process (`constant.rawProcessValue`,
+`constant.encodedAddress`), or an extension payload that is not portable. A constant table made with `constData` is
+data of the image and never blocks it. The check is made when someone asks, not on every compile.
+
+### Runtime bindings
+
+State the application owns (a hash table, a buffer, operator state) is reached through typed handles, so the module
+does not contain its address:
+
+```cpp
+nautilus::RuntimeBindings bindings;
+auto total = bindings.bind<int64_t>("operator/17/total", &totalStorage);
+auto module = engine.createModule();
+module.setRuntimeBindings(bindings);            // a snapshot; later changes to `bindings` are not seen
+module.registerFunction<val<int64_t>(val<int64_t>)>("add", [total](val<int64_t> d) {
+	*total.get() += d;
+	return *total.get();
+});
+```
+
+Using a handle of another registry throws `std::invalid_argument` at compile time. The image records each binding's
+identity, size and alignment, never an address: `loadModule(engine, image, bindings)` binds the identities to the objects
+of that load (a missing or differently sized one is an `ImageError`), and another load can bind other objects.
+
 ## Runtime Options Reference
 
 The following table lists all available runtime options.
@@ -191,7 +361,7 @@ The following table lists all available runtime options.
 | Option | Default | Description |
 |--------|---------|-------------|
 | `engine.compilation` | `true` | Enables compilation of Nautilus functions. When `false`, all functions are executed directly through `val<T>` wrappers without tracing or code generation. Useful for debugging. |
-| `engine.backend` | `mlir` | Selects the compilation backend. Valid values: `mlir`, `bc`, `cpp`. |
+| `engine.backend` | `mlir` | Selects the compilation backend. Valid values: `mlir`, `tbc`, `cpp`, `asmjit`. |
 | `engine.normalizeFunctionNames` | `false` | Generates normalized function names (`runtimeFunc0`, `runtimeFunc1`, etc.) during tracing instead of using actual function names. Useful for deterministic output and testing. |
 | `engine.foldStaticConstants` | `true` | Folds operations over values C++ already knows while tracing: constant pointer offsets (`ptr + 2` traces one constant and an `ADD`), the `* 1` of byte-pointer offsets, and the `CAST` of a literal in `val OP literal`. Set to `false` to trace them unfolded. See [options.md](options.md). |
 | `engine.demangleFunctionNames` | `true` | Demangles C++ function names to human-readable format during tracing. When disabled, uses mangled names as-is. Ignored if `normalizeFunctionNames` is enabled. |
@@ -210,7 +380,6 @@ These options control the output of intermediate representations at various stag
 | `dump.after_mlir_generation` | `false` | Dumps the generated MLIR (MLIR backend only). |
 | `dump.after_llvm_generation` | `false` | Dumps the generated LLVM IR (MLIR backend only). |
 | `dump.after_cpp_generation` | `false` | Dumps the generated C++ code (C++ backend only). |
-| `dump.after_bc_generation` | `false` | Dumps the generated bytecode (bytecode backend only). |
 | `dump.console` | `false` | Outputs intermediate representations to the console. |
 | `dump.file` | `true` | Writes intermediate representations to a temporary folder. |
 
