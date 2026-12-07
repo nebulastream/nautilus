@@ -1,0 +1,106 @@
+results-m4-run2-nes.json: 132 configs, 34 reference measurements, commit 76ede1d2
+problems: 0
+drift run: smoothed geomean factor 0.992..1.003 (range 1.1%) over 35 min; raw per-kernel max/min-1: NexmarkQ1Map 1%, NexmarkQ2Filter 1%, NexmarkQ8Join 4%, YsbFilterGroupSum 5%, LrbSlidingAvg 4%, ClusterSlidingSum 6%
+drift compile: smoothed geomean factor 0.988..1.005 (range 1.7%) over 35 min; raw per-kernel max/min-1: NexmarkQ1Map 8%, NexmarkQ2Filter 6%, NexmarkQ8Join 5%, YsbFilterGroupSum 8%, LrbSlidingAvg 7%, ClusterSlidingSum 10%
+
+132 configs fully ok
+
+Geomean (compile ms / run ms) of notable configs:
+  cpp -O3                                                        381.8 /    7.96
+  cpp -O3 -march=native                                          382.4 /    7.97
+  cpp -O2                                                        381.2 /    8.01
+  mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True     6.6 /    8.08
+  mlir inliner + llvm O3 + codegen O3 + mlir.enableMultithreading=False     6.5 /    8.14
+  mlir inliner + llvm O2 + codegen O2                              6.4 /    8.16
+  mlir inliner + llvm O2 + codegen O3                              6.5 /    8.17
+  mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True     6.6 /    8.17
+  mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=False     6.6 /    8.18
+  mlir inliner + llvm O3 + codegen O3                              6.5 /    8.18
+  mlir no inliner + llvm O2 + codegen O3                           6.4 /    8.18
+  mlir inliner + llvm O1 + codegen O1                              6.3 /    8.18
+  mlir inliner + llvm O3 + codegen O3 + mlir.enableIntrinsics=False     6.5 /    8.19
+  mlir no inliner + llvm O1 + codegen O3                           6.2 /    8.19
+  mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableLICM=True     6.6 /    8.19
+
+Fastest-running config per backend:
+  cpp      cpp -O3                                                   381.8 /    7.96
+  mlir     mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True     6.6 /    8.08
+  asmjit   asmjit O3 without constant-branch-folding                   0.2 /    9.16
+  tbc      tbc jit + IR LICM + local CSE                               0.2 /   62.59
+  bc       bc bc.registerCoalescing=True                               0.1 /  134.63
+
+'backends' sweep configs:
+  cpp -O3                                                        381.8 /    7.96
+  cpp -O3 -march=native                                          382.4 /    7.97
+  cpp -O2                                                        381.2 /    8.01
+  mlir inliner + llvm O3 + codegen O3 (default)                    6.5 /    8.20
+  mlir inliner + llvm O2 + codegen O3                              6.6 /    8.26
+  mlir inliner + llvm O1 + codegen O3                              6.4 /    8.27
+  mlir inliner + llvm O0 + codegen O3                              2.7 /    8.52
+  cpp -O1                                                        377.4 /    8.53
+  asmjit O2 + licm + local-cse                                     0.2 /    9.42
+  asmjit O2 (default)                                              0.1 /    9.45
+  cpp -O0 (default)                                              371.5 /   54.64
+  tbc jit + IR LICM + local CSE                                    0.2 /   62.59
+  tbc jit                                                          0.1 /   65.64
+  tbc interp + IR LICM + local CSE                                 0.2 /   82.59
+  tbc interp (default)                                             0.1 /   85.71
+  bc (default)                                                     0.1 /  156.37
+  bc + IR LICM + local CSE, threaded dispatch, regfile reuse, superinstructions, immediates     0.1 /  169.33
+
+Cheapest by geomean over kernels of (compile + N*run):
+  N=1      asmjit O3 without constant-branch-folding 9.4 (+0.0%); asmjit O3 without dead-code-elimination 9.4 (+0.0%); asmjit O3 without empty-block-elimination 9.4 (+0.1%); asmjit O3 without block-merging 9.4 (+0.1%)
+          per backend: asmjit 9.4, mlir 11.2, tbc 62.8, bc 134.8, cpp 387.1
+  N=10     mlir inliner + llvm O0 + codegen O1 87.3 (+0.0%); mlir no inliner + llvm O0 + codegen O3 87.4 (+0.1%); mlir inliner + llvm O0 + codegen O2 87.6 (+0.3%); mlir inliner + llvm O0 + codegen O3 87.9 (+0.7%)
+          per backend: mlir 87.3, asmjit 91.8, cpp 470.9, tbc 626.1, bc 1346.5
+  N=100    mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True 816.0 (+0.0%); mlir inliner + llvm O3 + codegen O3 + mlir.enableMultithreading=False 821.3 (+0.7%); mlir inliner + llvm O2 + codegen O2 823.0 (+0.9%); mlir inliner + llvm O2 + codegen O3 824.0 (+1.0%)
+          per backend: mlir 816.0, asmjit 916.1, cpp 1212.7, tbc 6259.5, bc 13463.5
+  N=1000   mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True 8092.5 (+0.0%); mlir inliner + llvm O3 + codegen O3 + mlir.enableMultithreading=False 8147.1 (+0.7%); mlir inliner + llvm O2 + codegen O2 8164.3 (+0.9%); mlir inliner + llvm O2 + codegen O3 8173.6 (+1.0%)
+          per backend: mlir 8092.5, cpp 8394.0, asmjit 9159.3, tbc 62593.8, bc 134634.1
+  N=10000  cpp -O3 80069.6 (+0.0%); cpp -O3 -march=native 80137.6 (+0.1%); cpp -O2 80530.8 (+0.6%); mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True 80857.2 (+1.0%)
+          per backend: cpp 80069.6, mlir 80857.2, asmjit 91591.3, tbc 625936.7, bc 1346339.5
+
+Cheapest per kernel:
+  nesNexmarkQ1Map:
+    N=1: asmjit O2 + licm (5 ms; 2nd asmjit O2 + licm + local-cse +0.0%)
+    N=10: asmjit O2 + licm (45 ms; 2nd asmjit O3 without strength-reduction +0.1%)
+    N=100: mlir inliner + llvm O1 + codegen O3 (439 ms; 2nd mlir inliner + llvm O3 + codegen O1 +0.0%)
+    N=1000: mlir inliner + llvm O3 + codegen O1 (4342 ms; 2nd mlir inliner + llvm O1 + codegen O3 +0.0%)
+    N=10000: mlir inliner + llvm O3 + codegen O1 (43375 ms; 2nd mlir inliner + llvm O1 + codegen O3 +0.0%)
+  nesNexmarkQ2Filter:
+    N=1: asmjit O2 without dead-code-elimination (5 ms; 2nd asmjit O2 (default) +0.0%)
+    N=10: mlir no inliner + llvm O0 + codegen O3 (41 ms; 2nd mlir inliner + llvm O0 + codegen O1 +0.1%)
+    N=100: mlir no inliner + llvm O1 + codegen O3 (388 ms; 2nd mlir no inliner + llvm O2 + codegen O3 +0.0%)
+    N=1000: mlir no inliner + llvm O2 + codegen O3 (3824 ms; 2nd mlir no inliner + llvm O3 + codegen O3 +0.0%)
+    N=10000: mlir no inliner + llvm O2 + codegen O3 (38183 ms; 2nd mlir no inliner + llvm O3 + codegen O3 +0.0%)
+  nesNexmarkQ8Join:
+    N=1: asmjit O3 without empty-block-elimination (8 ms; 2nd asmjit O2 + strength-reduction +0.0%)
+    N=10: mlir inliner + llvm O0 + codegen O1 (74 ms; 2nd mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True +1.0%)
+    N=100: mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True (679 ms; 2nd mlir inliner + llvm O2 + codegen O2 +0.8%)
+    N=1000: mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True (6723 ms; 2nd mlir inliner + llvm O2 + codegen O2 +0.9%)
+    N=10000: cpp -O3 (65469 ms; 2nd cpp -O3 -march=native +0.5%)
+  nesYsbFilterGroupSum:
+    N=1: asmjit O2 (default) (10 ms; 2nd asmjit O2 without attribute-inference +0.1%)
+    N=10: mlir no inliner + llvm O0 + codegen O3 (92 ms; 2nd mlir inliner + llvm O0 + codegen O1 +0.0%)
+    N=100: mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableLICM=True (876 ms; 2nd mlir inliner + llvm O3 + codegen O3 + mlir.enableMultithreading=False +0.1%)
+    N=1000: cpp -O3 (8116 ms; 2nd cpp -O3 -march=native +0.0%)
+    N=10000: cpp -O3 (77727 ms; 2nd cpp -O3 -march=native +0.0%)
+  nesLrbSlidingAvg:
+    N=1: asmjit O3 without intrinsics (21 ms; 2nd asmjit O3 without select-cmov +0.7%)
+    N=10: mlir inliner + llvm O2 + codegen O3 (199 ms; 2nd mlir inliner + llvm O3 + codegen O3 + mlir.enableIntrinsics=False +0.8%)
+    N=100: mlir inliner + llvm O2 + codegen O3 (1927 ms; 2nd mlir inliner + llvm O3 + codegen O3 + mlir.enableIntrinsics=False +0.8%)
+    N=1000: cpp -O3 -march=native (18282 ms; 2nd cpp -O3 +0.7%)
+    N=10000: cpp -O3 -march=native (179397 ms; 2nd cpp -O3 +0.7%)
+  nesClusterSlidingSum:
+    N=1: asmjit O3 without algebraic-simplification (16 ms; 2nd asmjit O3 without empty-block-elimination +0.2%)
+    N=10: mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True (153 ms; 2nd mlir inliner + llvm O1 + codegen O2 +2.8%)
+    N=100: mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True (1470 ms; 2nd mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True +3.0%)
+    N=1000: cpp -O3 (13949 ms; 2nd cpp -O2 +0.8%)
+    N=10000: cpp -O3 (136022 ms; 2nd cpp -O2 +0.9%)
+
+Winner by N (geomean), crossovers:
+  from N~1.00: asmjit O3 without constant-branch-folding
+  from N~3.73: mlir no inliner + llvm O0 + codegen O3
+  from N~6.08: mlir inliner + llvm O0 + codegen O1
+  from N~13.27: mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True
+  from N~3629.13: cpp -O3

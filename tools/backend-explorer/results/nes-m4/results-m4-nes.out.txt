@@ -1,0 +1,167 @@
+132 configurations x 6 kernels using cmake-build-explorer/tools/backend-explorer/runner/nautilus-backend-explorer
+       (reference measurement for drift correction)                
+[   1/132] mlir inliner + llvm O3 + codegen O3 (default)                6/6 ok
+[   2/132] mlir inliner + llvm O0 + codegen O3                          6/6 ok
+[   3/132] mlir inliner + llvm O1 + codegen O3                          6/6 ok
+[   4/132] mlir inliner + llvm O2 + codegen O3                          6/6 ok
+       (reference measurement for drift correction)                
+[   5/132] cpp -O0 (default)                                            6/6 ok
+[   6/132] cpp -O1                                                      6/6 ok
+[   7/132] cpp -O2                                                      6/6 ok
+[   8/132] cpp -O3                                                      6/6 ok
+       (reference measurement for drift correction)                
+[   9/132] cpp -O3 -march=native                                        6/6 ok
+[  10/132] bc (default)                                                 6/6 ok
+[  11/132] bc + IR LICM + local CSE, threaded dispatch, regfile reuse, superinstructions, immediates 6/6 ok
+[  12/132] tbc interp (default)                                         6/6 ok
+       (reference measurement for drift correction)                
+[  13/132] tbc interp + IR LICM + local CSE                             6/6 ok
+[  14/132] tbc jit                                                      6/6 ok
+[  15/132] tbc jit + IR LICM + local CSE                                6/6 ok
+[  16/132] asmjit O2 (default)                                          6/6 ok
+       (reference measurement for drift correction)                
+[  17/132] asmjit O2 + licm + local-cse                                 6/6 ok
+[  18/132] asmjit O2 without post-ra-peephole                           6/6 ok
+[  19/132] asmjit O2 without branch-fusion                              6/6 ok
+[  20/132] asmjit O2 without backend-constant-folding                   6/6 ok
+       (reference measurement for drift correction)                
+[  21/132] asmjit O2 without select-cmov                                6/6 ok
+[  22/132] asmjit O2 without intrinsics                                 6/6 ok
+[  23/132] bc bc.registerAllocator=False                                6/6 ok
+[  24/132] bc bc.registerCoalescing=True                                6/6 ok
+       (reference measurement for drift correction)                
+[  25/132] bc bc.dispatch=threaded                                      6/6 ok
+[  26/132] bc bc.dispatch=switch                                        6/6 ok
+[  27/132] bc bc.regfileReuse=True                                      6/6 ok
+[  28/132] bc bc.superinstructions=True                                 6/6 ok
+       (reference measurement for drift correction)                
+[  29/132] bc bc.immediates=True                                        6/6 ok
+[  30/132] tbc tbc.registerAllocator=False                              6/6 ok
+[  31/132] tbc tbc.coalescing=False                                     6/6 ok
+[  32/132] tbc tbc.superinstructions=False                              6/6 ok
+       (reference measurement for drift correction)                
+[  33/132] tbc tbc.immediates=False                                     6/6 ok
+[  34/132] tbc tbc.dispatch=tailcall                                    6/6 ok
+[  35/132] tbc tbc.dispatch=goto                                        6/6 ok
+[  36/132] tbc tbc.dispatch=switch                                      6/6 ok
+       (reference measurement for drift correction)                
+[  37/132] mlir no inliner + llvm O3 + codegen O3                       6/6 ok
+[  38/132] mlir inliner + llvm O3 + codegen O3 + mlir.enableMultithreading=False 6/6 ok
+[  39/132] mlir inliner + llvm O3 + codegen O3 + mlir.enableIntrinsics=False 6/6 ok
+[  40/132] tbc jit tbc.registerAllocator=False                          6/6 ok
+       (reference measurement for drift correction)                
+[  41/132] tbc jit tbc.coalescing=False                                 6/6 ok
+[  42/132] tbc jit tbc.superinstructions=False                          6/6 ok
+[  43/132] tbc jit tbc.immediates=False                                 6/6 ok
+[  44/132] mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True 6/6 ok
+       (reference measurement for drift correction)                
+[  45/132] mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=False 6/6 ok
+[  46/132] asmjit O2 (default)                                          6/6 ok
+[  47/132] asmjit O2 without all IR passes                              6/6 ok
+[  48/132] bc ir.runOptimizationPasses=True                             6/6 ok
+       (reference measurement for drift correction)                
+[  49/132] bc ir.runOptimizationPasses=False                            6/6 ok
+[  50/132] tbc ir.runOptimizationPasses=True                            6/6 ok
+[  51/132] tbc ir.runOptimizationPasses=False                           6/6 ok
+[  52/132] asmjit O2 without constant-folding                           6/6 ok
+       (reference measurement for drift correction)                
+[  53/132] asmjit O2 without algebraic-simplification                   6/6 ok
+[  54/132] asmjit O2 without constant-branch-folding                    6/6 ok
+[  55/132] asmjit O2 without empty-block-elimination                    6/6 ok
+[  56/132] asmjit O2 without block-merging                              6/6 ok
+       (reference measurement for drift correction)                
+[  57/132] asmjit O2 without dead-code-elimination                      6/6 ok
+[  58/132] asmjit O2 without block-argument-pruning                     6/6 ok
+[  59/132] asmjit O2 without attribute-inference                        6/6 ok
+[  60/132] asmjit O2 + local-cse                                        6/6 ok
+       (reference measurement for drift correction)                
+[  61/132] asmjit O2 + strength-reduction                               6/6 ok
+[  62/132] asmjit O2 + licm                                             6/6 ok
+[  63/132] bc ir.disableConstantFolding=True                            6/6 ok
+[  64/132] bc ir.disableAlgebraicSimplification=True                    6/6 ok
+       (reference measurement for drift correction)                
+[  65/132] bc ir.disableConstantBranchFolding=True                      6/6 ok
+[  66/132] bc ir.disableEmptyBlockElimination=True                      6/6 ok
+[  67/132] bc ir.disableBlockMerging=True                               6/6 ok
+[  68/132] bc ir.disableDeadCodeElimination=True                        6/6 ok
+       (reference measurement for drift correction)                
+[  69/132] bc ir.disableBlockArgumentPruning=True                       6/6 ok
+[  70/132] bc ir.disableAttributeInference=True                         6/6 ok
+[  71/132] bc ir.enableLocalCSE=True                                    6/6 ok
+[  72/132] bc ir.enableStrengthReduction=True                           6/6 ok
+       (reference measurement for drift correction)                
+[  73/132] bc ir.enableLICM=True                                        6/6 ok
+[  74/132] mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableLocalCSE=True 6/6 ok
+[  75/132] mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableLICM=True 6/6 ok
+[  76/132] mlir inliner + llvm O3 + codegen O3 + ir.runOptimizationPasses=True + ir.enableStrengthReduction=True 6/6 ok
+       (reference measurement for drift correction)                
+[  77/132] asmjit O0 (no optimizations)                                 6/6 ok
+[  78/132] asmjit O1 (IR passes)                                        6/6 ok
+[  79/132] asmjit O2 (IR passes + backend passes)                       6/6 ok
+[  80/132] asmjit O3 (all optimizations)                                6/6 ok
+       (reference measurement for drift correction)                
+[  81/132] asmjit O3 without constant-folding                           6/6 ok
+[  82/132] asmjit O3 without algebraic-simplification                   6/6 ok
+[  83/132] asmjit O3 without constant-branch-folding                    6/6 ok
+[  84/132] asmjit O3 without empty-block-elimination                    6/6 ok
+       (reference measurement for drift correction)                
+[  85/132] asmjit O3 without block-merging                              6/6 ok
+[  86/132] asmjit O3 without dead-code-elimination                      6/6 ok
+[  87/132] asmjit O3 without block-argument-pruning                     6/6 ok
+[  88/132] asmjit O3 without attribute-inference                        6/6 ok
+       (reference measurement for drift correction)                
+[  89/132] asmjit O3 without local-cse                                  6/6 ok
+[  90/132] asmjit O3 without strength-reduction                         6/6 ok
+[  91/132] asmjit O3 without licm                                       6/6 ok
+[  92/132] asmjit O3 without post-ra-peephole                           6/6 ok
+       (reference measurement for drift correction)                
+[  93/132] asmjit O3 without branch-fusion                              6/6 ok
+[  94/132] asmjit O3 without backend-constant-folding                   6/6 ok
+[  95/132] asmjit O3 without select-cmov                                6/6 ok
+[  96/132] asmjit O3 without intrinsics                                 6/6 ok
+       (reference measurement for drift correction)                
+[  97/132] asmjit O0 + constant-folding                                 6/6 ok
+[  98/132] asmjit O0 + algebraic-simplification                         6/6 ok
+[  99/132] asmjit O0 + constant-branch-folding                          6/6 ok
+[ 100/132] asmjit O0 + empty-block-elimination                          6/6 ok
+       (reference measurement for drift correction)                
+[ 101/132] asmjit O0 + block-merging                                    6/6 ok
+[ 102/132] asmjit O0 + dead-code-elimination                            6/6 ok
+[ 103/132] asmjit O0 + block-argument-pruning                           6/6 ok
+[ 104/132] asmjit O0 + attribute-inference                              6/6 ok
+       (reference measurement for drift correction)                
+[ 105/132] asmjit O0 + local-cse                                        6/6 ok
+[ 106/132] asmjit O0 + strength-reduction                               6/6 ok
+[ 107/132] asmjit O0 + licm                                             6/6 ok
+[ 108/132] asmjit O0 + post-ra-peephole                                 6/6 ok
+       (reference measurement for drift correction)                
+[ 109/132] asmjit O0 + branch-fusion                                    6/6 ok
+[ 110/132] asmjit O0 + backend-constant-folding                         6/6 ok
+[ 111/132] asmjit O0 + select-cmov                                      6/6 ok
+[ 112/132] asmjit O0 + intrinsics                                       6/6 ok
+       (reference measurement for drift correction)                
+[ 113/132] mlir inliner + llvm O0 + codegen O0                          6/6 ok
+[ 114/132] mlir inliner + llvm O0 + codegen O1                          6/6 ok
+[ 115/132] mlir inliner + llvm O0 + codegen O2                          6/6 ok
+[ 116/132] mlir inliner + llvm O0 + codegen O3                          6/6 ok
+       (reference measurement for drift correction)                
+[ 117/132] mlir no inliner + llvm O0 + codegen O3                       6/6 ok
+[ 118/132] mlir inliner + llvm O1 + codegen O0                          6/6 ok
+[ 119/132] mlir inliner + llvm O1 + codegen O1                          6/6 ok
+[ 120/132] mlir inliner + llvm O1 + codegen O2                          6/6 ok
+       (reference measurement for drift correction)                
+[ 121/132] mlir inliner + llvm O1 + codegen O3                          6/6 ok
+[ 122/132] mlir no inliner + llvm O1 + codegen O3                       6/6 ok
+[ 123/132] mlir inliner + llvm O2 + codegen O0                          6/6 ok
+[ 124/132] mlir inliner + llvm O2 + codegen O1                          6/6 ok
+       (reference measurement for drift correction)                
+[ 125/132] mlir inliner + llvm O2 + codegen O2                          6/6 ok
+[ 126/132] mlir inliner + llvm O2 + codegen O3                          6/6 ok
+[ 127/132] mlir no inliner + llvm O2 + codegen O3                       6/6 ok
+[ 128/132] mlir inliner + llvm O3 + codegen O0                          6/6 ok
+       (reference measurement for drift correction)                
+[ 129/132] mlir inliner + llvm O3 + codegen O1                          6/6 ok
+[ 130/132] mlir inliner + llvm O3 + codegen O2                          6/6 ok
+[ 131/132] mlir inliner + llvm O3 + codegen O3                          6/6 ok
+[ 132/132] mlir no inliner + llvm O3 + codegen O3                       6/6 ok
+       (reference measurement for drift correction)                
