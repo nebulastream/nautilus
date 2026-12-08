@@ -90,6 +90,19 @@ CompareOperation::Comparator invertComparator(CompareOperation::Comparator cmp) 
 	return cmp;
 }
 
+/// Whether `!(a cmp b)` equals `a invertComparator(cmp) b` for every input.
+/// That holds for integers, pointers and bools, and for the float EQ/NE pair.
+/// It does not hold for an ordered float comparison: when either operand is
+/// NaN, `a < b` and `a >= b` are both false, so `!(a < b)` is true but
+/// `a >= b` is false. The IR has no unordered comparators to express the
+/// negation, so the Not has to stay.
+bool isInvertibleCompare(const CompareOperation& cmp) {
+	if (!isFloat(cmp.getLeftInput()->getStamp()) && !isFloat(cmp.getRightInput()->getStamp())) {
+		return true;
+	}
+	return cmp.getComparator() == CompareOperation::EQ || cmp.getComparator() == CompareOperation::NE;
+}
+
 /// Operand-order mirror (`a cmp b` == `b reverseComparator(cmp) a`) -- used
 /// by canonicalization, distinct from `invertComparator`'s logical negation.
 CompareOperation::Comparator reverseComparator(CompareOperation::Comparator cmp) {
@@ -255,6 +268,9 @@ Operation* simplifyNot(FunctionRewriter& rewriter, NotOperation* op) {
 		return innerNot->getInput();
 	}
 	if (auto* cmp = dyn_cast<CompareOperation>(input)) {
+		if (!isInvertibleCompare(*cmp)) {
+			return nullptr;
+		}
 		return rewriter.createBefore<CompareOperation>(op, op->getIdentifier(), cmp->getLeftInput(),
 		                                               cmp->getRightInput(), invertComparator(cmp->getComparator()));
 	}
