@@ -426,5 +426,67 @@ $3 = 2
 $3 = 2</pre></div>
 </section>
 
+<!-- ============================================================ Intro 1. The problem -->
+<section id="diag_intro_problem">
+  <style>
+    .ip h3 { font-size:29px; margin-bottom:4px; }
+    .ip .sub { font-size:22px; color:var(--muted); margin:0 0 22px; line-height:1.3; height:56px; }
+    .ip .pc { font-size:24px; line-height:1.35; margin:0 0 9px; padding-left:34px; position:relative; }
+    .ip .pc:before { position:absolute; left:0; top:0; font-weight:700; font-size:22px; }
+    .ip .y:before { content:"+"; color:var(--accent); }
+    .ip .n:before { content:"\2212"; color:#C0392B; }
+    .ip .meter { position:absolute; left:20px; right:20px; bottom:22px; font-size:18px; color:var(--muted); }
+    .ip .bar { height:10px; border-radius:5px; background:#ECECEC; margin:5px 0 10px; position:relative; }
+    .ip .bar i { position:absolute; left:0; top:0; bottom:0; border-radius:5px; background:#8A8A8A; }
+    .ip.hi .bar i { background:var(--accent); }
+  </style>
+  <div class="label" style="left:30px;top:22px;font-weight:700;color:#4A4A4A">THREE WAYS TO EXECUTE A QUERY PLAN</div>
+  <div class="card ip" style="left:30px;top:76px;width:415px;height:480px">
+    <h3>Interpreter</h3><p class="sub">Each operator is a C++ class; tuples flow through virtual calls</p>
+    <p class="pc y">Easy to write, extend and debug</p>
+    <p class="pc n">Dispatch and type checks on every tuple</p>
+    <p class="pc n">Leaves most of the hardware idle</p>
+    <div class="meter">Easy to build<div class="bar"><i style="width:90%"></i></div>Fast<div class="bar" style="margin-bottom:0"><i style="width:25%"></i></div></div>
+  </div>
+  <div class="card ip" style="left:467px;top:76px;width:415px;height:480px">
+    <h3>Code generator</h3><p class="sub">The engine emits C++ or LLVM IR for each query and compiles it</p>
+    <p class="pc y">Tight, data-centric machine code</p>
+    <p class="pc n">You write code that writes code</p>
+    <p class="pc n">Hard to debug and to keep in sync with the engine</p>
+    <div class="meter">Easy to build<div class="bar"><i style="width:25%"></i></div>Fast<div class="bar" style="margin-bottom:0"><i style="width:90%"></i></div></div>
+  </div>
+  <div class="card ip hi" style="left:904px;top:76px;width:415px;height:480px">
+    <h3>Nautilus</h3><p class="sub">Write the interpreter. Nautilus traces it and compiles the trace.</p>
+    <p class="pc y">Operators stay ordinary C++</p>
+    <p class="pc y">Compiled code, one of five backends</p>
+    <p class="pc y">Same code runs interpreted for debugging</p>
+    <div class="meter">Easy to build<div class="bar"><i style="width:85%"></i></div>Fast<div class="bar" style="margin-bottom:0"><i style="width:85%"></i></div></div>
+  </div>
+</section>
+
+<!-- ============================================================ Intro 2. Overview -->
+<section id="diag_intro_overview">
+  <svg class="arrows"><defs><marker id="a13" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
+    <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a13)">
+      <line x1="262" y1="175" x2="300" y2="175"/>
+      <line x1="640" y1="175" x2="678" y2="175"/>
+      <line x1="1018" y1="175" x2="1056" y2="175"/>
+    </g></svg>
+  <div class="label" style="left:300px;top:22px;font-weight:700;color:#4A4A4A">YOU WRITE</div>
+  <div class="label" style="left:678px;top:22px;font-weight:700;color:var(--accent)">NAUTILUS DOES</div>
+  <div class="label" style="left:1056px;top:22px;font-weight:700;color:#4A4A4A">YOU GET</div>
+  <div class="card" style="left:30px;top:66px;width:232px;height:218px"><h3>Query plan</h3><p>Scan, filter, aggregate, join</p></div>
+  <div class="card" style="left:300px;top:66px;width:340px;height:218px;padding:14px 18px"><h3>Operators in C++</h3>
+<pre style="font-size:17.5px;margin-top:8px"><span class="k">if</span> (rec[<span class="n">"x"</span>] &gt; <span class="n">0</span>)
+  sum = sum + rec[<span class="n">"y"</span>];</pre>
+<p style="margin-top:8px;font-size:20px">Values the query depends on are <span class="mono" style="font-size:18px">val&lt;T&gt;</span></p></div>
+  <div class="card hi" style="left:678px;top:66px;width:340px;height:218px"><h3>Trace and compile</h3><p>Run the operators once, record the <span class="mono" style="font-size:19px">val</span> operations, optimize the IR, hand it to a backend</p></div>
+  <div class="card" style="left:1056px;top:66px;width:264px;height:218px"><h3>A native function</h3><p>One fused loop per pipeline, called with raw buffers</p></div>
+  <div class="label" style="left:30px;top:318px;font-weight:700;color:#4A4A4A">WHILE TRACING, OPERATORS ARE PLAIN C++, SO NEBULASTREAM CAN</div>
+  <div class="card" style="left:30px;top:368px;width:415px;height:185px"><h3>Use std containers</h3><p>Records live in a <span class="mono" style="font-size:19px">std::unordered_map</span> of field name to <span class="mono" style="font-size:19px">val</span>. The map vanishes from the compiled code.</p></div>
+  <div class="card" style="left:467px;top:368px;width:415px;height:185px"><h3>Use inheritance</h3><p>Operators are classes with virtual methods. The calls are resolved while tracing, so the code is fused.</p></div>
+  <div class="card" style="left:904px;top:368px;width:416px;height:185px"><h3>Use a debugger</h3><p>Without tracing the same code runs as normal C++: set breakpoints in the operator itself.</p></div>
+</section>
+
 </body>
 </html>
