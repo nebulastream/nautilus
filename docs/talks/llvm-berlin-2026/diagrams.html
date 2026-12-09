@@ -395,5 +395,36 @@ $3 = 2
   <div class="card" style="left:876px;top:340px;width:444px;height:220px;border-color:var(--mlir)"><h3>LLVM -O3, then ORC</h3><p>The body is inlined into the kernel, so -O3 optimizes across the call. Callees that stay calls resolve by address.</p></div>
 </section>
 
+<!-- ============================================================ 12. DWARF implementation -->
+<section id="diag_mlir_dwarf_impl">
+  <svg class="arrows"><defs><marker id="a12" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
+    <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a12)">
+      <line x1="320" y1="170" x2="361" y2="170"/>
+      <line x1="653" y1="170" x2="694" y2="170"/>
+      <line x1="986" y1="170" x2="1027" y2="170"/>
+      <line x1="320" y1="490" x2="361" y2="490"/>
+      <line x1="653" y1="490" x2="694" y2="490"/>
+      <line x1="986" y1="490" x2="1027" y2="490"/>
+    </g></svg>
+  <div class="label" style="left:30px;top:6px;font-weight:700;color:var(--accent);font-size:20px">NAUTILUS IR</div>
+  <div class="label" style="left:363px;top:6px;font-weight:700;color:var(--mlir);font-size:20px">MLIR GENERATION</div>
+  <div class="label" style="left:696px;top:6px;font-weight:700;color:var(--mlir);font-size:20px">MLIR PASSES (LLVM DIALECT)</div>
+  <div class="label" style="left:1029px;top:6px;font-weight:700;color:#4A4A4A;font-size:20px">LLVM + ORC</div>
+  <div class="card" style="left:30px;top:40px;width:290px;height:320px;padding:14px 16px"><h3 style="font-size:24px">The IR dump is the source file</h3><p style="font-size:20px">Nautilus writes its IR to a <span class="mono" style="font-size:18px">.ir</span> file. A location map gives every op and block its line there.</p></div>
+  <div class="card" style="left:363px;top:40px;width:290px;height:320px;padding:14px 16px"><h3 style="font-size:24px">Ops carry their line</h3><p style="font-size:20px">Each op gets <span class="mono" style="font-size:18px">NameLoc("$N", file:line)</span>. region() adds a <span class="mono" style="font-size:18px">CallSiteLoc</span> chain. With debug=true, each <span class="mono" style="font-size:18px">$N</span> also gets a shadow alloca and a store.</p></div>
+  <div class="card hi" style="left:696px;top:40px;width:290px;height:320px;padding:14px 16px"><h3 style="font-size:24px">Three passes</h3><p style="font-size:19px;line-height:1.28"><b style="color:var(--ink)">Normalize inline locations</b> (ours): drops call frames without a position, which crash the next pass<br><b style="color:var(--ink)">DIScopeForLLVMFuncOp</b> (upstream): one DISubprogram per function<br><b style="color:var(--ink)">EmitDbgValue</b> (ours): <span class="mono" style="font-size:17px">dbg.declare</span> per <span class="mono" style="font-size:17px">$N</span></p></div>
+  <div class="card" style="left:1029px;top:40px;width:291px;height:320px;padding:14px 16px"><h3 style="font-size:24px">Debug build, registered</h3><p style="font-size:20px">debug=true means -O0, no MLIR inliner, DWARF 4. ORC's debugger support hands each linked object to GDB through <span class="mono" style="font-size:17px">__jit_debug_register_code</span>.</p></div>
+  <div class="label" style="left:30px;top:388px;font-weight:700;color:#4A4A4A;font-size:20px">ONE VALUE, END TO END</div>
+  <div class="card" style="left:30px;top:422px;width:290px;height:128px;padding:14px 16px"><pre style="font-size:17px"><span class="c">24</span>  $16 = load($15)
+        :i32</pre></div>
+  <div class="card" style="left:363px;top:422px;width:290px;height:128px;padding:14px 16px"><pre style="font-size:17px">loc(<span class="n">"$16"</span>(
+  <span class="t">"…_3165_0.ir"</span>:24:1))</pre></div>
+  <div class="card" style="left:696px;top:422px;width:290px;height:128px;padding:14px 16px"><pre style="font-size:17px"><span class="d-ll">llvm.intr.dbg.declare</span>
+  #di_local_variable&lt;
+    name = <span class="n">"v16"</span>, …&gt;</pre></div>
+  <div class="term" style="left:1029px;top:422px;width:291px;height:128px;padding:14px 16px"><pre style="font-size:17px"><span class="pr">(gdb)</span> p v16
+$3 = 2</pre></div>
+</section>
+
 </body>
 </html>
