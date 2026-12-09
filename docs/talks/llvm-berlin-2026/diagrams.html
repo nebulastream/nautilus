@@ -365,5 +365,35 @@ $3 = 2
     <p style="font-size:25px;line-height:1.38"><span class="mono" style="font-size:23px">perf=true</span> writes perf jitdump records with line tables, unwind info and region symbols (<span class="mono" style="font-size:23px">execute::accumulate</span>). Keeps <span class="nw">-O3</span> and adds frame pointers. <span class="mono" style="font-size:23px">perf.sample</span> serves an <span class="nw">in-process</span> sampler.</p></div>
 </section>
 
+<!-- ============================================================ 11. NAUTILUS_INLINE in the MLIR pipeline -->
+<section id="diag_mlir_inline">
+  <svg class="arrows"><defs><marker id="a11" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
+    <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a11)">
+      <line x1="352" y1="150" x2="390" y2="150"/>
+      <line x1="838" y1="150" x2="876" y2="150"/>
+      <line x1="352" y1="445" x2="390" y2="445"/>
+      <line x1="838" y1="445" x2="876" y2="445"/>
+    </g>
+    <g stroke="var(--accent)" stroke-width="3" fill="none" stroke-dasharray="8 6" marker-end="url(#a11)">
+      <path d="M1098,252 L1098,290 L614,290 L614,334"/>
+    </g></svg>
+  <div class="label" style="left:30px;top:8px;font-weight:700;color:#4A4A4A;font-size:21px">BUILD TIME · <span class="mono" style="font-size:19px">clang -fpass-plugin</span></div>
+  <div class="label" style="left:30px;top:300px;font-weight:700;color:var(--mlir);font-size:21px">QUERY COMPILE · <span class="mono" style="font-size:19px">mlir.inline_invoke_calls=true</span></div>
+  <div class="label" style="left:632px;top:296px;font-size:19px;color:var(--accent)">registry lookup by address</div>
+  <div class="card" style="left:30px;top:44px;width:322px;height:208px;padding:14px 18px">
+<pre style="font-size:19px"><span class="k">NAUTILUS_INLINE</span>
+<span class="t">int32_t</span> add(<span class="t">int32_t</span> a,
+            <span class="t">int32_t</span> b) {
+  <span class="k">return</span> a + b;
+}</pre></div>
+  <div class="card" style="left:390px;top:44px;width:448px;height:208px"><h3>LLVM pass plugin</h3><p>Finds the annotated functions after clang's own -O pipeline, extracts each with declarations of its callees, and serializes it as bitcode</p></div>
+  <div class="card" style="left:876px;top:44px;width:444px;height:208px"><h3>Global constructor</h3><p>At program start, fills <span class="mono" style="font-size:19px">InlineFunctionRegistry</span>: function address → bitcode, callee name → address</p></div>
+  <div class="card" style="left:30px;top:340px;width:322px;height:220px;padding:14px 18px"><h3>invoke(add, x, y)</h3>
+<pre style="font-size:18px;margin-top:10px"><span class="d-fn">func.call</span> @<span class="n">0x5F3A2C40</span></pre>
+<p style="margin-top:10px">MLIR names the call after the function's address</p></div>
+  <div class="card hi" style="left:390px;top:340px;width:448px;height:220px"><h3>Before LLVM -O3</h3><p>A backend hook parses the bitcode, links it into the module and marks it <span class="mono" style="font-size:19px">alwaysinline</span>. Repeats until nested <span class="mono" style="font-size:19px">NAUTILUS_INLINE</span> calls are done.</p></div>
+  <div class="card" style="left:876px;top:340px;width:444px;height:220px;border-color:var(--mlir)"><h3>LLVM -O3, then ORC</h3><p>The body is inlined into the kernel, so -O3 optimizes across the call. Callees that stay calls resolve by address.</p></div>
+</section>
+
 </body>
 </html>
