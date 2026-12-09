@@ -79,6 +79,54 @@
   </div>
 </section>
 
+<!-- ============================================================ API 1. val<T> -->
+<section id="diag_api_val">
+  <div class="card" style="left:30px;top:30px;width:740px;height:540px">
+    <pre style="font-size:21.5px;line-height:1.62"><span class="c">// traced: runtime values</span>
+<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt;  x = <span class="n">5</span>;          <span class="c">// ints, floats, enums</span>
+<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt;  y = x * <span class="n">2</span> + <span class="n">1</span>;  <span class="c">// + - * / % &amp; | &lt;&lt; ...</span>
+<span class="t">val</span>&lt;<span class="k">bool</span>&gt;     b = y &gt; <span class="n">3</span>;      <span class="c">// comparisons</span>
+<span class="t">val</span>&lt;<span class="k">int32_t</span>*&gt; p = array;      <span class="c">// pointers</span>
+<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt;  v = p[i];       <span class="c">// load</span>
+p[i] = v + <span class="n">1</span>;                 <span class="c">// store</span>
+<span class="k">auto</span> r = <b>invoke</b>(lookup, v);   <span class="c">// call any C++ fn</span>
+
+<span class="c">// not traced: trace-time values</span>
+<span class="k">int32_t</span> k = cfg.width;        <span class="c">// plain C++</span>
+<span class="t">static_val</span>&lt;<span class="k">int</span>&gt; j = <span class="n">0</span>;        <span class="c">// trace-time int</span></pre>
+  </div>
+  <div class="card" style="left:800px;top:30px;width:520px;height:165px"><h3>One source, two modes</h3><p>Without tracing, <span class="mono">val&lt;T&gt;</span> is a thin wrapper: the function runs as plain C++ and steps in any debugger.</p></div>
+  <div class="card" style="left:800px;top:217px;width:520px;height:165px"><h3>Tracing records operations</h3><p>While tracing, each operator on a <span class="mono">val</span> appends an op to the trace: <span class="mono nw">x * 2</span> → <span class="mono">MUL</span>.</p></div>
+  <div class="card hi" style="left:800px;top:404px;width:520px;height:166px"><h3>C++ values become constants</h3><p>Plain C++ and <span class="mono">static_val</span> are computed during tracing and baked into the code.</p></div>
+</section>
+
+<!-- ============================================================ API 2. Control flow and loops -->
+<section id="diag_api_cf">
+  <div class="card" style="left:30px;top:20px;width:420px;height:445px"><h3>if / else on <span class="mono">val&lt;bool&gt;</span></h3>
+    <pre style="font-size:21px;line-height:1.45;margin:16px 0 22px"><span class="k">if</span> (v &gt; <span class="n">10</span>) {
+  sum += v;
+} <span class="k">else</span> {
+  sum -= <span class="n">1</span>;
+}</pre>
+    <p style="font-size:23px">Both sides are traced and merge again: a conditional branch in the IR. <span class="mono">&amp;&amp;</span>, <span class="mono">||</span>, <span class="mono">!</span>, early <span class="mono">return</span> work too.</p></div>
+  <div class="card" style="left:465px;top:20px;width:420px;height:445px"><h3>for / while over <span class="mono">val&lt;T&gt;</span></h3>
+    <pre style="font-size:21px;line-height:1.45;margin:16px 0 22px"><span class="k">for</span> (<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; i = <span class="n">0</span>;
+     i &lt; n; i++) {
+  <span class="k">if</span> (!mask[i]) <span class="k">continue</span>;
+  sum += a[i];
+}</pre>
+    <p style="font-size:23px">A real loop in the IR: a loop header whose block arguments carry <span class="mono">i</span> and <span class="mono">sum</span>. <span class="mono">break</span> and <span class="mono">continue</span> work.</p></div>
+  <div class="card hi" style="left:900px;top:20px;width:420px;height:445px"><h3>Trace-time values</h3>
+    <pre style="font-size:21px;line-height:1.45;margin:16px 0 22px"><span class="k">for</span> (<span class="k">auto</span> w :
+     <b>static_iterable</b>(weights))
+  sum += x * w;   <span class="c">// unrolled</span>
+<span class="k">if</span> (cfg.useMask) <span class="c">// C++ bool</span>
+  sum += m;       <span class="c">// folded</span></pre>
+    <p style="font-size:23px">Evaluated while tracing: loops unroll, branches pick one side. No control flow is left in the code.</p></div>
+  <div class="card" style="left:30px;top:488px;width:1290px;height:84px;background:#F3F3F3;border-color:#F3F3F3;box-shadow:none;display:flex;align-items:center">
+    <p style="font-size:23px;color:var(--ink)"><b>Rule of thumb:</b> <span class="mono">val&lt;T&gt;</span> conditions become control flow; C++ values specialize the code while tracing.</p></div>
+</section>
+
 <!-- ============================================================ 2. Tracing -->
 <section id="diag_tracing">
   <svg class="arrows"><defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
