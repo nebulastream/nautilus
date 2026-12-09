@@ -441,26 +441,23 @@ $3 = 2</pre></div>
     .ip.hi .bar i { background:var(--accent); }
   </style>
   <div class="label" style="left:30px;top:22px;font-weight:700;color:#4A4A4A">THREE WAYS TO EXECUTE A QUERY PLAN</div>
-  <div class="card ip" style="left:30px;top:76px;width:415px;height:480px">
+  <div class="card ip" style="left:30px;top:110px;width:415px;height:385px">
     <h3>Interpreter</h3><p class="sub">Each operator is a C++ class; tuples flow through virtual calls</p>
     <p class="pc y">Easy to write, extend and debug</p>
     <p class="pc n">Dispatch and type checks on every tuple</p>
     <p class="pc n">Leaves most of the hardware idle</p>
-    <div class="meter">Easy to build<div class="bar"><i style="width:90%"></i></div>Fast<div class="bar" style="margin-bottom:0"><i style="width:25%"></i></div></div>
   </div>
-  <div class="card ip" style="left:467px;top:76px;width:415px;height:480px">
+  <div class="card ip" style="left:467px;top:110px;width:415px;height:385px">
     <h3>Code generator</h3><p class="sub">The engine emits C++ or LLVM IR for each query and compiles it</p>
     <p class="pc y">Tight, data-centric machine code</p>
     <p class="pc n">You write code that writes code</p>
     <p class="pc n">Hard to debug and to keep in sync with the engine</p>
-    <div class="meter">Easy to build<div class="bar"><i style="width:25%"></i></div>Fast<div class="bar" style="margin-bottom:0"><i style="width:90%"></i></div></div>
   </div>
-  <div class="card ip hi" style="left:904px;top:76px;width:415px;height:480px">
+  <div class="card ip hi" style="left:904px;top:110px;width:415px;height:385px">
     <h3>Nautilus</h3><p class="sub">Write the interpreter. Nautilus traces it and compiles the trace.</p>
     <p class="pc y">Operators stay ordinary C++</p>
     <p class="pc y">Compiled code, one of five backends</p>
     <p class="pc y">Same code runs interpreted for debugging</p>
-    <div class="meter">Easy to build<div class="bar"><i style="width:85%"></i></div>Fast<div class="bar" style="margin-bottom:0"><i style="width:85%"></i></div></div>
   </div>
 </section>
 
