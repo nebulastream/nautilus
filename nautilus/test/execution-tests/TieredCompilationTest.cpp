@@ -185,6 +185,45 @@ TEST_CASE("Tiered Compilation - Results Correct After Promotion") {
 	REQUIRE(sumFn(-5, 5) == 0);
 }
 
+#if defined(ENABLE_TRACING) && defined(ENABLE_BC_BACKEND) && defined(ENABLE_MLIR_BACKEND)
+TEST_CASE("Tiered Compilation - MLIR Tier 1 Generates Machine Code On The Promotion Thread") {
+	// Lazy MLIR would leave LLVM code generation to the first call after the
+	// swap, i.e. to the caller's thread. The promotion must generate it itself
+	// (recorded as `jit.codegen.ms`), unless the option is set explicitly.
+	for (const int setting : {-1, 0, 1}) {
+		DYNAMIC_SECTION("mlir.eager_compilation " << (setting < 0 ? "unset" : setting == 1 ? "true" : "false")) {
+			TieredCompilationConfig config;
+			config.tier0.backend = "bc";
+			config.tier1.backend = "mlir";
+			Options options;
+			if (setting >= 0) {
+				options.setOption("mlir.eager_compilation", setting == 1);
+			}
+
+			common::ArenaPool traceArenaPool;
+			common::ArenaPool irArenaPool;
+			auto tieredJit =
+			    std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool, irArenaPool);
+			auto* jit = tieredJit.get();
+			auto engine = NautilusEngine(std::move(tieredJit), options);
+			auto module = engine.createModule();
+			module.registerFunction("add_one", tieredAddOne);
+			auto compiled = module.compile();
+			auto fn = compiled.getFunction<int32_t(int32_t)>("add_one");
+			REQUIRE(fn(1) == 2);
+
+			jit->waitForPendingPromotions();
+			auto statistics = compiled.getStatistics();
+			REQUIRE(statistics != nullptr);
+			REQUIRE(statistics->contains("tier"));
+			REQUIRE(std::get<std::string>(*statistics->find("tier")) == "tier1");
+			REQUIRE(statistics->contains("jit.codegen.ms") == (setting != 0));
+			REQUIRE(fn(5) == 6);
+		}
+	}
+}
+#endif
+
 TEST_CASE("Tiered Compilation - Custom Backend Per Tier") {
 	std::vector<std::pair<std::string, std::string>> combos;
 

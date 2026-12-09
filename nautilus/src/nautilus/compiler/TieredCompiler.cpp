@@ -197,6 +197,16 @@ void TieredJITCompiler::promoteAsync(std::weak_ptr<engine::details::ModuleState>
 		return;
 	}
 
+	// The promotion already runs off the calling thread, so its machine code
+	// has to be generated here as well. MLIR otherwise defers LLVM code
+	// generation to the first lookup, which happens on the caller's thread
+	// when its ModuleFunction handle re-resolves after the swap -- moving the
+	// most expensive part of the tier-1 compile back onto the hot path. An
+	// explicit setting is kept.
+	if (!options.hasOption("mlir.eager_compilation")) {
+		options.setOption("mlir.eager_compilation", true);
+	}
+
 	std::lock_guard<std::mutex> lock(threadsMutex_);
 	// Without reaping, every finished thread keeps its stack mapped until the
 	// compiler is destroyed, and a long-running engine eventually fails to
