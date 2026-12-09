@@ -254,6 +254,25 @@ JLT      r3, r4, L0
 
 
 <!-- ============================================================ 7. MLIR backend pipeline -->
+<section id="diag_asmjit_pipeline">
+  <svg class="arrows"><defs><marker id="a9" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
+    <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a9)">
+      <line x1="252" y1="150" x2="290" y2="150"/>
+      <path d="M1060,272 L1060,296 L150,296 L150,326"/>
+      <line x1="412" y1="445" x2="450" y2="445"/>
+      <line x1="880" y1="445" x2="918" y2="445"/>
+    </g></svg>
+  <div class="label" style="left:30px;top:10px;font-weight:700;color:#4A4A4A;font-size:21px">NAUTILUS</div>
+  <div class="label" style="left:30px;top:304px;font-weight:700;color:var(--asmjit);font-size:21px">ASMJIT</div>
+  <div class="card" style="left:30px;top:44px;width:222px;height:228px"><h3>Nautilus IR</h3><p>SSA CFG from the trace</p></div>
+  <div class="card" style="left:290px;top:44px;width:1030px;height:228px"><h3>Nautilus IR passes</h3>
+    <p>AsmJit does not optimize, so Nautilus does the cleanup that LLVM would do for MLIR:</p>
+    <p style="margin-top:8px">constant folding and copy propagation · algebraic simplification · constant branch folding · empty-block elimination · block merging · dead code elimination · block-argument pruning</p>
+    <p style="margin-top:8px;font-size:19px;color:var(--muted)">Opt-in: local CSE, strength reduction, loop-invariant code motion</p></div>
+  <div class="card" style="left:30px;top:340px;width:382px;height:220px;border-color:var(--asmjit)"><h3>Lowering</h3><p>One visitor per Nautilus op emits instructions on virtual registers into AsmJit's Compiler. Separate x86-64 and A64 lowerings.</p></div>
+  <div class="card" style="left:450px;top:340px;width:430px;height:220px;border-color:var(--asmjit)"><h3>Register allocation</h3><p>AsmJit's own allocator maps virtual to physical registers, then a post-RA peephole drops self-moves and, on x86-64, turns <span class="mono nw" style="font-size:19px">mov r, 0</span> into <span class="mono nw" style="font-size:19px">xor r, r</span>.</p></div>
+  <div class="card hi" style="left:918px;top:340px;width:402px;height:220px"><h3>JitRuntime</h3><p>Encodes straight into executable memory. Calls to C++ go by address. No LLVM at runtime: tens of µs per kernel.</p></div>
+</section>
 <section id="diag_mlir_pipeline">
   <svg class="arrows"><defs><marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
     <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a7)">
