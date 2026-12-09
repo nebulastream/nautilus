@@ -445,7 +445,7 @@ def fig_asmjit_history(path, out):
 
 
 # ---------------------------------------------------------------- 0.4 variants (local same-machine runs)
-LOCAL_NOTE = "Model built from compile times and array-sum throughput measured on one 4-core machine."
+LOCAL_NOTE = "Model built from measured compile times and array-sum throughput."
 
 
 def geomean(xs):
