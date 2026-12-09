@@ -81,23 +81,59 @@
 
 <!-- ============================================================ API 1. val<T> -->
 <section id="diag_api_val">
-  <div class="card" style="left:30px;top:30px;width:740px;height:540px">
-    <pre style="font-size:21.5px;line-height:1.62"><span class="c">// traced: runtime values</span>
-<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt;  x = <span class="n">5</span>;          <span class="c">// ints, floats, enums</span>
-<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt;  y = x * <span class="n">2</span> + <span class="n">1</span>;  <span class="c">// + - * / % &amp; | &lt;&lt; ...</span>
-<span class="t">val</span>&lt;<span class="k">bool</span>&gt;     b = y &gt; <span class="n">3</span>;      <span class="c">// comparisons</span>
-<span class="t">val</span>&lt;<span class="k">int32_t</span>*&gt; p = array;      <span class="c">// pointers</span>
-<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt;  v = p[i];       <span class="c">// load</span>
-p[i] = v + <span class="n">1</span>;                 <span class="c">// store</span>
-<span class="k">auto</span> r = <b>invoke</b>(lookup, v);   <span class="c">// call any C++ fn</span>
-
-<span class="c">// not traced: trace-time values</span>
-<span class="k">int32_t</span> k = cfg.width;        <span class="c">// plain C++</span>
-<span class="t">static_val</span>&lt;<span class="k">int</span>&gt; j = <span class="n">0</span>;        <span class="c">// trace-time int</span></pre>
+  <style>
+    #diag_api_val .g { display:inline-block; width:21px; height:21px; border-radius:50%; background:var(--accent); color:#fff;
+      font:700 13px/21px Inter, sans-serif; text-align:center; vertical-align:1px; margin-right:8px; }
+    #diag_api_val .g0 { background:#BDBDBD; }
+    #diag_api_val .term .g { background:#8FDCCB; color:#10302A; }
+    #diag_api_val .sp { display:inline-block; width:29px; }
+    #diag_api_val .hl { background:rgba(143,220,203,0.22); border-radius:4px; }
+    #diag_api_val .op { color:#8FDCCB; font-weight:600; }
+  </style>
+  <div class="card" style="left:30px;top:20px;width:610px;height:380px">
+    <pre style="font-size:19px;line-height:1.5"><span class="sp"></span><span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; <b>f</b>(<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt;  x,
+<span class="sp"></span>               <span class="t">val</span>&lt;<span class="k">int32_t</span>*&gt; p,
+<span class="sp"></span>               <span class="t">val</span>&lt;<span class="k">int32_t</span>&gt;  i) {
+<span class="g">1</span>  <span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; y = x * <span class="n">2</span> + <span class="n">1</span>;
+<span class="g">2</span>  <span class="t">val</span>&lt;<span class="k">bool</span>&gt;    b = y &gt; <span class="n">3</span>;
+<span class="g">3</span>  <span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; v = p[i];      <span class="c">// load</span>
+<span class="g">4</span>  p[i] = v + <span class="n">1</span>;               <span class="c">// store</span>
+<span class="g">5</span>  <span class="k">auto</span> r = <b>invoke</b>(lookup, v); <span class="c">// C++ call</span>
+<span class="g g0">6</span>  <span class="k">int32_t</span> k = cfg.width;      <span class="c">// plain C++</span>
+<span class="g">7</span>  <span class="k">return</span> r + y * k;
+<span class="sp"></span>}</pre>
   </div>
-  <div class="card" style="left:800px;top:30px;width:520px;height:165px"><h3>One source, two modes</h3><p>Without tracing, <span class="mono">val&lt;T&gt;</span> is a thin wrapper: the function runs as plain C++ and steps in any debugger.</p></div>
-  <div class="card" style="left:800px;top:217px;width:520px;height:165px"><h3>Tracing records operations</h3><p>While tracing, each operator on a <span class="mono">val</span> appends an op to the trace: <span class="mono nw">x * 2</span> → <span class="mono">MUL</span>.</p></div>
-  <div class="card hi" style="left:800px;top:404px;width:520px;height:166px"><h3>C++ values become constants</h3><p>Plain C++ and <span class="mono">static_val</span> are computed during tracing and baked into the code.</p></div>
+  <div class="card hi" style="left:30px;top:420px;width:610px;height:160px;padding:18px 22px">
+    <h3 style="font-size:24px">Trace = what the val ops did</h3>
+    <p style="font-size:21px;line-height:1.4">Every <span class="mono">val</span> op is recorded, even unused <span class="mono">b</span><br>
+    Plain C++ <span class="g g0">6</span>runs at trace time: <span class="mono">CONST 4</span> in <span class="g">7</span></p>
+  </div>
+  <div class="term" style="left:670px;top:20px;width:650px;height:560px;padding:16px 20px">
+    <pre style="font-size:16px;line-height:1.33"><span class="sp"></span><b>B0</b>($1:i32, $2:ptr, $3:i32)        <span class="cm">// x, p, i</span>
+<span class="g">1</span><span class="op">CONST</span>  $4  2               :i32
+<span class="sp"></span><span class="op">MUL</span>    $5  $1  $4          :i32
+<span class="sp"></span><span class="op">CONST</span>  $6  1               :i32
+<span class="sp"></span><span class="op">ADD</span>    $7  $5  $6          :i32
+<span class="g">2</span><span class="op">CONST</span>  $8  3               :i32
+<span class="sp"></span><span class="op">GT</span>     $9  $7  $8          :bool
+<span class="g">3</span><span class="op">CONST</span>  $10 4               :ui64
+<span class="sp"></span><span class="op">CAST</span>   $11 $3              :ui64
+<span class="sp"></span><span class="op">MUL</span>    $12 $11 $10         :ui64
+<span class="sp"></span><span class="op">ADD</span>    $13 $2  $12         :ptr
+<span class="sp"></span><span class="op">LOAD</span>   $14 $13             :i32
+<span class="g">4</span><span class="op">CONST</span>  $15 1               :i32
+<span class="sp"></span><span class="op">ADD</span>    $16 $14 $15         :i32
+<span class="sp"></span><span class="op">CONST</span>  $17 4               :ui64
+<span class="sp"></span><span class="op">CAST</span>   $18 $3              :ui64
+<span class="sp"></span><span class="op">MUL</span>    $19 $18 $17         :ui64
+<span class="sp"></span><span class="op">ADD</span>    $20 $2  $19         :ptr
+<span class="sp"></span><span class="op">STORE</span>  $21 $20 $16         :void
+<span class="g">5</span><span class="op">CALL_WITH_EXCEPTION_HANDLING</span> $22 lookup(int)($14) :i32
+<span class="g">7</span><span class="hl"><span class="op">CONST</span>  $23 4               :i32</span>  <span class="cm">// k</span>
+<span class="sp"></span><span class="op">MUL</span>    $24 $7  $23         :i32
+<span class="sp"></span><span class="op">ADD</span>    $25 $22 $24         :i32
+<span class="sp"></span><span class="op">RETURN</span> $0  $25             :i32</pre>
+  </div>
 </section>
 
 <!-- ============================================================ API 2. Control flow and loops -->
