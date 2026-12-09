@@ -142,12 +142,16 @@ export interface ParsedIr {
 	references: Map<string, SsaReference[]>;
 }
 
-// Matches "name(arg-list?) :returnType? [attrs]? {". The arg list, the return
-// type and the attribute suffix are all optional: the first two to support
-// legacy dumps, the third because FunctionAttributeInferencePass only prints
-// what it could prove beyond the pessimistic default.
+// Matches "name(arg-list?) :returnType? [attrs]? ; at location? {". The arg
+// list, the return type and the attribute suffix are all optional: the first
+// two to support legacy dumps, the third because
+// FunctionAttributeInferencePass only prints what it could prove beyond the
+// pessimistic default. The `; at file:line:col` comment (where the function
+// was registered) sits *before* the opening brace and is absent when source
+// locations are turned off, so this is matched against the raw line, not the
+// comment-stripped one -- stripping at `;` would cut the brace off too.
 const FUNCTION_HEADER_RE =
-	/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?::\s*([a-z0-9]+))?\s*(?:\[([^\]]*)\])?\s*\{\s*$/;
+	/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?::\s*([a-z0-9]+))?\s*(?:\[([^\]]*)\])?\s*(?:;\s*at\s[^{]*)?\{\s*$/;
 // The module's declaration region: one line per callee defined outside it.
 const DECLARE_RE =
 	/^\s*declare\s+(external|intrinsic)\s+#(\d+)\s+(\S+?)\s*\([^)]*\)\s*:\s*[a-z0-9]+\s*(?:\[([^\]]*)\])?\s*$/;
@@ -222,7 +226,7 @@ export function parse(document: vscode.TextDocument): ParsedIr {
 
 		// Function header. Distinguish from block headers (Block_N) and
 		// from the literal `nautilus {` module-open line.
-		const fnMatch = code.match(FUNCTION_HEADER_RE);
+		const fnMatch = text.match(FUNCTION_HEADER_RE);
 		if (fnMatch && fnMatch[1] !== MODULE_KEYWORD) {
 			finalizeBlock(currentBlock, i - 1, document);
 			finalizePad(currentPad, i - 1, document);
