@@ -495,7 +495,7 @@ $3 = 2</pre></div>
     .dp-row b { font-weight:700; width:70px; text-align:right; }
   </style>
   <div class="card hi" style="left:30px;top:30px;width:350px;height:540px;padding:22px 24px">
-    <div style="font-size:84px;font-weight:800;color:var(--accent);line-height:1">3.2×</div>
+    <div style="margin-top:70px;font-size:84px;font-weight:800;color:var(--accent);line-height:1">3.2×</div>
     <p style="font-size:22px;color:var(--ink);margin:8px 0 16px;line-height:1.3">faster than DuckDB itself on TPC-H, geomean over 22 queries, MLIR backend</p>
     <div style="font-size:18px;font-weight:700;color:#4A4A4A;margin-bottom:12px">GEOMEAN SPEED-UP</div>
     <div class="dp-row"><span class="nm"><span class="chip" style="background:var(--mlir)"></span>mlir</span><span class="tr"><i style="width:91%;background:var(--mlir)"></i></span><b>3.19×</b></div>
@@ -503,8 +503,6 @@ $3 = 2</pre></div>
     <div class="dp-row"><span class="nm"><span class="chip" style="background:var(--asmjit)"></span>asmjit</span><span class="tr"><i style="width:57%;background:var(--asmjit)"></i></span><b>2.00×</b></div>
     <div class="dp-row"><span class="nm">tbc</span><span class="tr"><i style="width:5%;background:#8A8A8A"></i></span><b>0.18×</b></div>
     <div class="dp-row"><span class="nm">bc</span><span class="tr"><i style="width:3%;background:#8A8A8A"></i></span><b>0.10×</b></div>
-    <div style="font-size:18px;font-weight:700;color:#4A4A4A;margin:14px 0 6px">COMPILE TIME PER QUERY</div>
-    <p style="font-size:20px;color:var(--muted);margin:0;line-height:1.35">mlir 185 ms · asmjit 14 ms<br>(geomean, all kernels)</p>
   </div>
   <div class="label" style="left:470px;top:24px;font-weight:700;color:#4A4A4A">PER QUERY: EVERY QUERY IS FASTER WITH <span style="color:var(--mlir)">mlir</span> AND <span style="color:var(--asmjit)">asmjit</span></div>
   <svg style="position:absolute;left:0;top:0" width="1350" height="600" font-family="Inter, sans-serif">
@@ -592,7 +590,118 @@ $3 = 2</pre></div>
 <text x="895.0" y="552" text-anchor="middle" font-size="17" fill="#666">TPC-H query</text>
 <text x="418" y="285.0" text-anchor="middle" font-size="17" fill="#666" transform="rotate(-90 418 285.0)">speed-up over DuckDB</text>
   </svg>
-  <div class="label" style="left:420px;top:566px;font-size:16px">TPC-H SF1 · DuckDB 1.3.2, 1 thread · Apple M4 · best of 5 warm runs, compile time excluded · results md5-identical</div>
+  <div class="label" style="left:420px;top:566px;font-size:16px">TPC-H SF1 · DuckDB 1.3.2, 1 thread · Apple M4 · Nautilus v0.2-163 · best of 5 warm runs, compile excluded</div>
+</section>
+
+<!-- ============================================================ TPC-H compile vs run -->
+<section id="diag_tpch_compile">
+  <div class="card hi" style="left:30px;top:30px;width:350px;height:540px;padding:22px 24px">
+    <div style="margin-top:30px;font-size:84px;font-weight:800;color:var(--accent);line-height:1">16×</div>
+    <p style="font-size:22px;color:var(--ink);margin:8px 0 20px;line-height:1.3">longer to compile a TPC-H query with MLIR than to run it</p>
+    <div style="font-size:18px;font-weight:700;color:#4A4A4A;margin-bottom:10px">GEOMEAN PER QUERY</div>
+    <p style="font-size:21px;margin:0 0 6px"><span class="chip" style="background:var(--mlir)"></span>MLIR compile <b style="float:right">185 ms</b></p>
+    <p style="font-size:21px;margin:0 0 6px"><span class="chip" style="background:#9CC3F0"></span>MLIR run <b style="float:right">11.7 ms</b></p>
+    <p style="font-size:21px;margin:0 0 18px"><span class="chip" style="background:var(--asmjit)"></span>AsmJit compile <b style="float:right">14 ms</b></p>
+    <p style="font-size:20px;color:var(--muted);margin:0;line-height:1.35">Start with a fast tier, switch to MLIR once it is ready.</p>
+  </div>
+  <div class="label" style="left:470px;top:24px;font-weight:700;color:#4A4A4A">PER QUERY: <span style="color:var(--mlir)">MLIR COMPILE</span> · <span style="color:#6FA6E6">MLIR RUN</span> · <span style="color:var(--asmjit)">ASMJIT COMPILE</span></div>
+  <svg style="position:absolute;left:0;top:0" width="1350" height="600" font-family="Inter, sans-serif">
+    <line x1="470" x2="1320" y1="460.8" y2="460.8" stroke="#E6E6E6"/><text x="460" y="466.8" text-anchor="end" font-size="17" fill="#666">1 ms</text>
+<line x1="470" x2="1320" y1="330.5" y2="330.5" stroke="#E6E6E6"/><text x="460" y="336.5" text-anchor="end" font-size="17" fill="#666">10 ms</text>
+<line x1="470" x2="1320" y1="200.3" y2="200.3" stroke="#E6E6E6"/><text x="460" y="206.3" text-anchor="end" font-size="17" fill="#666">100 ms</text>
+<line x1="470" x2="1320" y1="70.0" y2="70.0" stroke="#E6E6E6"/><text x="460" y="76.0" text-anchor="end" font-size="17" fill="#666">1 s</text>
+<rect x="473.3" y="207.2" width="10" height="292.8" rx="2" fill="var(--mlir)"/>
+<rect x="484.3" y="270.5" width="10" height="229.5" rx="2" fill="#9CC3F0"/>
+<rect x="495.3" y="362.7" width="10" height="137.3" rx="2" fill="var(--asmjit)"/>
+<text x="489.3" y="524" text-anchor="middle" font-size="16" fill="#666">1</text>
+<rect x="512.0" y="106.7" width="10" height="393.3" rx="2" fill="var(--mlir)"/>
+<rect x="523.0" y="392.1" width="10" height="107.9" rx="2" fill="#9CC3F0"/>
+<rect x="534.0" y="245.8" width="10" height="254.2" rx="2" fill="var(--asmjit)"/>
+<text x="528.0" y="524" text-anchor="middle" font-size="16" fill="#666">2</text>
+<rect x="550.6" y="179.2" width="10" height="320.8" rx="2" fill="var(--mlir)"/>
+<rect x="561.6" y="328.3" width="10" height="171.7" rx="2" fill="#9CC3F0"/>
+<rect x="572.6" y="321.2" width="10" height="178.8" rx="2" fill="var(--asmjit)"/>
+<text x="566.6" y="524" text-anchor="middle" font-size="16" fill="#666">3</text>
+<rect x="589.2" y="161.9" width="10" height="338.1" rx="2" fill="var(--mlir)"/>
+<rect x="600.2" y="314.4" width="10" height="185.6" rx="2" fill="#9CC3F0"/>
+<rect x="611.2" y="325.6" width="10" height="174.4" rx="2" fill="var(--asmjit)"/>
+<text x="605.2" y="524" text-anchor="middle" font-size="16" fill="#666">4</text>
+<rect x="627.9" y="138.7" width="10" height="361.3" rx="2" fill="var(--mlir)"/>
+<rect x="638.9" y="329.4" width="10" height="170.6" rx="2" fill="#9CC3F0"/>
+<rect x="649.9" y="281.0" width="10" height="219.0" rx="2" fill="var(--asmjit)"/>
+<text x="643.9" y="524" text-anchor="middle" font-size="16" fill="#666">5</text>
+<rect x="666.5" y="251.0" width="10" height="249.0" rx="2" fill="var(--mlir)"/>
+<rect x="677.5" y="391.6" width="10" height="108.4" rx="2" fill="#9CC3F0"/>
+<rect x="688.5" y="490.6" width="10" height="9.4" rx="2" fill="var(--asmjit)"/>
+<text x="682.5" y="524" text-anchor="middle" font-size="16" fill="#666">6</text>
+<rect x="705.1" y="129.1" width="10" height="370.9" rx="2" fill="var(--mlir)"/>
+<rect x="716.1" y="306.8" width="10" height="193.2" rx="2" fill="#9CC3F0"/>
+<rect x="727.1" y="263.5" width="10" height="236.5" rx="2" fill="var(--asmjit)"/>
+<text x="721.1" y="524" text-anchor="middle" font-size="16" fill="#666">7</text>
+<rect x="743.8" y="118.8" width="10" height="381.2" rx="2" fill="var(--mlir)"/>
+<rect x="754.8" y="324.1" width="10" height="175.9" rx="2" fill="#9CC3F0"/>
+<rect x="765.8" y="256.1" width="10" height="243.9" rx="2" fill="var(--asmjit)"/>
+<text x="759.8" y="524" text-anchor="middle" font-size="16" fill="#666">8</text>
+<rect x="782.4" y="127.3" width="10" height="372.7" rx="2" fill="var(--mlir)"/>
+<rect x="793.4" y="261.1" width="10" height="238.9" rx="2" fill="#9CC3F0"/>
+<rect x="804.4" y="271.3" width="10" height="228.7" rx="2" fill="var(--asmjit)"/>
+<text x="798.4" y="524" text-anchor="middle" font-size="16" fill="#666">9</text>
+<rect x="821.0" y="153.4" width="10" height="346.6" rx="2" fill="var(--mlir)"/>
+<rect x="832.0" y="308.7" width="10" height="191.3" rx="2" fill="#9CC3F0"/>
+<rect x="843.0" y="295.1" width="10" height="204.9" rx="2" fill="var(--asmjit)"/>
+<text x="837.0" y="524" text-anchor="middle" font-size="16" fill="#666">10</text>
+<rect x="859.7" y="135.0" width="10" height="365.0" rx="2" fill="var(--mlir)"/>
+<rect x="870.7" y="404.4" width="10" height="95.6" rx="2" fill="#9CC3F0"/>
+<rect x="881.7" y="284.9" width="10" height="215.1" rx="2" fill="var(--asmjit)"/>
+<text x="875.7" y="524" text-anchor="middle" font-size="16" fill="#666">11</text>
+<rect x="898.3" y="192.4" width="10" height="307.6" rx="2" fill="var(--mlir)"/>
+<rect x="909.3" y="312.3" width="10" height="187.7" rx="2" fill="#9CC3F0"/>
+<rect x="920.3" y="345.0" width="10" height="155.0" rx="2" fill="var(--asmjit)"/>
+<text x="914.3" y="524" text-anchor="middle" font-size="16" fill="#666">12</text>
+<rect x="937.0" y="237.5" width="10" height="262.5" rx="2" fill="var(--mlir)"/>
+<rect x="948.0" y="278.2" width="10" height="221.8" rx="2" fill="#9CC3F0"/>
+<rect x="959.0" y="342.1" width="10" height="157.9" rx="2" fill="var(--asmjit)"/>
+<text x="953.0" y="524" text-anchor="middle" font-size="16" fill="#666">13</text>
+<rect x="975.6" y="180.8" width="10" height="319.2" rx="2" fill="var(--mlir)"/>
+<rect x="986.6" y="356.0" width="10" height="144.0" rx="2" fill="#9CC3F0"/>
+<rect x="997.6" y="357.2" width="10" height="142.8" rx="2" fill="var(--asmjit)"/>
+<text x="991.6" y="524" text-anchor="middle" font-size="16" fill="#666">14</text>
+<rect x="1014.2" y="188.6" width="10" height="311.4" rx="2" fill="var(--mlir)"/>
+<rect x="1025.2" y="356.1" width="10" height="143.9" rx="2" fill="#9CC3F0"/>
+<rect x="1036.2" y="315.2" width="10" height="184.8" rx="2" fill="var(--asmjit)"/>
+<text x="1030.2" y="524" text-anchor="middle" font-size="16" fill="#666">15</text>
+<rect x="1052.9" y="152.4" width="10" height="347.6" rx="2" fill="var(--mlir)"/>
+<rect x="1063.9" y="322.6" width="10" height="177.4" rx="2" fill="#9CC3F0"/>
+<rect x="1074.9" y="287.2" width="10" height="212.8" rx="2" fill="var(--asmjit)"/>
+<text x="1068.9" y="524" text-anchor="middle" font-size="16" fill="#666">16</text>
+<rect x="1091.5" y="183.7" width="10" height="316.3" rx="2" fill="var(--mlir)"/>
+<rect x="1102.5" y="329.4" width="10" height="170.6" rx="2" fill="#9CC3F0"/>
+<rect x="1113.5" y="308.3" width="10" height="191.7" rx="2" fill="var(--asmjit)"/>
+<text x="1107.5" y="524" text-anchor="middle" font-size="16" fill="#666">17</text>
+<rect x="1130.1" y="148.9" width="10" height="351.1" rx="2" fill="var(--mlir)"/>
+<rect x="1141.1" y="263.7" width="10" height="236.3" rx="2" fill="#9CC3F0"/>
+<rect x="1152.1" y="292.7" width="10" height="207.3" rx="2" fill="var(--asmjit)"/>
+<text x="1146.1" y="524" text-anchor="middle" font-size="16" fill="#666">18</text>
+<rect x="1168.8" y="184.6" width="10" height="315.4" rx="2" fill="var(--mlir)"/>
+<rect x="1179.8" y="326.2" width="10" height="173.8" rx="2" fill="#9CC3F0"/>
+<rect x="1190.8" y="329.4" width="10" height="170.6" rx="2" fill="var(--asmjit)"/>
+<text x="1184.8" y="524" text-anchor="middle" font-size="16" fill="#666">19</text>
+<rect x="1207.4" y="154.6" width="10" height="345.4" rx="2" fill="var(--mlir)"/>
+<rect x="1218.4" y="308.7" width="10" height="191.3" rx="2" fill="#9CC3F0"/>
+<rect x="1229.4" y="285.7" width="10" height="214.3" rx="2" fill="var(--asmjit)"/>
+<text x="1223.4" y="524" text-anchor="middle" font-size="16" fill="#666">20</text>
+<rect x="1246.0" y="130.2" width="10" height="369.8" rx="2" fill="var(--mlir)"/>
+<rect x="1257.0" y="243.2" width="10" height="256.8" rx="2" fill="#9CC3F0"/>
+<rect x="1268.0" y="264.2" width="10" height="235.8" rx="2" fill="var(--asmjit)"/>
+<text x="1262.0" y="524" text-anchor="middle" font-size="16" fill="#666">21</text>
+<rect x="1284.7" y="182.0" width="10" height="318.0" rx="2" fill="var(--mlir)"/>
+<rect x="1295.7" y="352.4" width="10" height="147.6" rx="2" fill="#9CC3F0"/>
+<rect x="1306.7" y="317.5" width="10" height="182.5" rx="2" fill="var(--asmjit)"/>
+<text x="1300.7" y="524" text-anchor="middle" font-size="16" fill="#666">22</text>
+<text x="895.0" y="552" text-anchor="middle" font-size="17" fill="#666">TPC-H query</text>
+<text x="400" y="285.0" text-anchor="middle" font-size="17" fill="#666" transform="rotate(-90 400 285.0)">time per query (log scale)</text>
+  </svg>
+  <div class="label" style="left:420px;top:566px;font-size:16px">nautilus-duck · TPC-H SF1 · Apple M4, 1 thread · compile: all kernels, cache off, median of 3 · run: best of 5 warm</div>
 </section>
 
 </body>
