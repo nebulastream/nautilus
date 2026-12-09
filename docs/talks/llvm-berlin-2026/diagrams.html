@@ -429,31 +429,34 @@ $3 = 2</pre></div>
 <!-- ============================================================ Intro 1. The problem -->
 <section id="diag_intro_problem">
   <style>
-    .ip h3 { font-size:29px; margin-bottom:4px; }
-    .ip .sub { font-size:22px; color:var(--muted); margin:0 0 22px; line-height:1.3; height:56px; }
-    .ip .pc { font-size:24px; line-height:1.35; margin:0 0 9px; padding-left:34px; position:relative; }
-    .ip .pc:before { position:absolute; left:0; top:0; font-weight:700; font-size:22px; }
+    .ip h3 { font-size:26px; margin-bottom:4px; }
+    .ip .sub { font-size:19px; color:var(--muted); margin:0 0 18px; line-height:1.3; height:76px; }
+    .ip .pc { font-size:20px; line-height:1.32; margin:0 0 9px; padding-left:26px; position:relative; }
+    .ip .pc:before { position:absolute; left:0; top:0; font-weight:700; font-size:20px; }
     .ip .y:before { content:"+"; color:var(--accent); }
     .ip .n:before { content:"\2212"; color:#C0392B; }
-    .ip .meter { position:absolute; left:20px; right:20px; bottom:22px; font-size:18px; color:var(--muted); }
-    .ip .bar { height:10px; border-radius:5px; background:#ECECEC; margin:5px 0 10px; position:relative; }
-    .ip .bar i { position:absolute; left:0; top:0; bottom:0; border-radius:5px; background:#8A8A8A; }
-    .ip.hi .bar i { background:var(--accent); }
   </style>
-  <div class="label" style="left:30px;top:22px;font-weight:700;color:#4A4A4A">THREE WAYS TO EXECUTE A QUERY PLAN</div>
-  <div class="card ip" style="left:30px;top:84px;width:415px;height:450px">
+  <div class="label" style="left:30px;top:22px;font-weight:700;color:#4A4A4A">FOUR WAYS TO EXECUTE A QUERY PLAN</div>
+  <div class="card ip" style="left:30px;top:84px;width:308px;height:450px">
     <h3>Interpreter</h3><p class="sub">Each operator is a C++ class; tuples flow through virtual calls</p>
     <p class="pc y">Easy to write, extend and debug</p>
     <p class="pc n">Dispatch and type checks on every tuple</p>
     <p class="pc n">Leaves most of the hardware idle</p>
   </div>
-  <div class="card ip" style="left:467px;top:84px;width:415px;height:450px">
+  <div class="card ip" style="left:356px;top:84px;width:308px;height:450px">
+    <h3>Vectorized</h3><p class="sub">Operators work on batches of values in tight primitive loops</p>
+    <p class="pc y">Dispatch cost paid once per vector</p>
+    <p class="pc y">Simple loops the C++ compiler can SIMD-ize</p>
+    <p class="pc n">Intermediates materialized between primitives</p>
+    <p class="pc n">One primitive per type and operation</p>
+  </div>
+  <div class="card ip" style="left:682px;top:84px;width:308px;height:450px">
     <h3>Code generator</h3><p class="sub">The engine emits C++ or LLVM IR for each query and compiles it</p>
     <p class="pc y">Tight, data-centric machine code</p>
     <p class="pc n">You write code that writes code</p>
     <p class="pc n">Hard to debug and to keep in sync with the engine</p>
   </div>
-  <div class="card ip hi" style="left:904px;top:84px;width:415px;height:450px">
+  <div class="card ip hi" style="left:1008px;top:84px;width:312px;height:450px">
     <h3>Nautilus</h3><p class="sub">Write the interpreter. Nautilus traces it and compiles the trace.</p>
     <p class="pc y">Operators stay ordinary C++</p>
     <p class="pc y">Compiled code, one of five backends</p>
@@ -495,213 +498,202 @@ $3 = 2</pre></div>
     .dp-row b { font-weight:700; width:70px; text-align:right; }
   </style>
   <div class="card hi" style="left:30px;top:30px;width:350px;height:540px;padding:22px 24px">
-    <div style="margin-top:70px;font-size:84px;font-weight:800;color:var(--accent);line-height:1">3.2×</div>
+    <div style="margin-top:56px;font-size:84px;font-weight:800;color:var(--accent);line-height:1">1.8×</div>
     <p style="font-size:22px;color:var(--ink);margin:8px 0 16px;line-height:1.3">faster than DuckDB itself on TPC-H, geomean over 22 queries, MLIR backend</p>
     <div style="font-size:18px;font-weight:700;color:#4A4A4A;margin-bottom:12px">GEOMEAN SPEED-UP</div>
-    <div class="dp-row"><span class="nm"><span class="chip" style="background:var(--mlir)"></span>mlir</span><span class="tr"><i style="width:91%;background:var(--mlir)"></i></span><b>3.19×</b></div>
-    <div class="dp-row"><span class="nm">tiered</span><span class="tr"><i style="width:70%;background:#8A8A8A"></i></span><b>2.45×</b></div>
-    <div class="dp-row"><span class="nm"><span class="chip" style="background:var(--asmjit)"></span>asmjit</span><span class="tr"><i style="width:57%;background:var(--asmjit)"></i></span><b>2.00×</b></div>
-    <div class="dp-row"><span class="nm">tbc</span><span class="tr"><i style="width:5%;background:#8A8A8A"></i></span><b>0.18×</b></div>
-    <div class="dp-row"><span class="nm">bc</span><span class="tr"><i style="width:3%;background:#8A8A8A"></i></span><b>0.10×</b></div>
+    <div class="dp-row"><span class="nm"><span class="chip" style="background:var(--mlir)"></span>mlir</span><span class="tr"><i style="width:90%;background:var(--mlir)"></i></span><b>1.79×</b></div>
+    <div class="dp-row"><span class="nm">tiered</span><span class="tr"><i style="width:88%;background:#8A8A8A"></i></span><b>1.75×</b></div>
+    <div class="dp-row"><span class="nm"><span class="chip" style="background:var(--asmjit)"></span>asmjit</span><span class="tr"><i style="width:37%;background:var(--asmjit)"></i></span><b>0.74×</b></div>
+    <div class="dp-row"><span class="nm">tbc</span><span class="tr"><i style="width:7%;background:#8A8A8A"></i></span><b>0.14×</b></div>
   </div>
-  <div class="label" style="left:470px;top:24px;font-weight:700;color:#4A4A4A">PER QUERY: EVERY QUERY IS FASTER WITH <span style="color:var(--mlir)">mlir</span> AND <span style="color:var(--asmjit)">asmjit</span></div>
+  <div class="label" style="left:470px;top:24px;font-weight:700;color:#4A4A4A">PER QUERY: <span style="color:var(--mlir)">mlir</span> BEATS DUCKDB ON 21 OF 22, <span style="color:var(--asmjit)">asmjit</span> ON 8</div>
   <svg style="position:absolute;left:0;top:0" width="1350" height="600" font-family="Inter, sans-serif">
-    <line x1="470" x2="1320" y1="500.0" y2="500.0" stroke="#E6E6E6" stroke-width="1" />
-<text x="460" y="506.0" text-anchor="end" font-size="17" fill="#666">0×</text>
-<line x1="470" x2="1320" y1="428.3" y2="428.3" stroke="#555" stroke-width="2" stroke-dasharray="6 5"/>
-<text x="460" y="434.3" text-anchor="end" font-size="17" font-weight="700" fill="#333">1×</text>
-<line x1="470" x2="1320" y1="356.7" y2="356.7" stroke="#E6E6E6" stroke-width="1" />
-<text x="460" y="362.7" text-anchor="end" font-size="17" fill="#666">2×</text>
-<line x1="470" x2="1320" y1="285.0" y2="285.0" stroke="#E6E6E6" stroke-width="1" />
-<text x="460" y="291.0" text-anchor="end" font-size="17" fill="#666">3×</text>
-<line x1="470" x2="1320" y1="213.3" y2="213.3" stroke="#E6E6E6" stroke-width="1" />
-<text x="460" y="219.3" text-anchor="end" font-size="17" fill="#666">4×</text>
-<line x1="470" x2="1320" y1="141.7" y2="141.7" stroke="#E6E6E6" stroke-width="1" />
-<text x="460" y="147.7" text-anchor="end" font-size="17" fill="#666">5×</text>
-<line x1="470" x2="1320" y1="70.0" y2="70.0" stroke="#E6E6E6" stroke-width="1" />
-<text x="460" y="76.0" text-anchor="end" font-size="17" fill="#666">6×</text>
-
-<rect x="475.3" y="190.0" width="13" height="310.0" rx="3" fill="var(--mlir)"/>
-<rect x="490.3" y="209.1" width="13" height="290.9" rx="3" fill="var(--asmjit)"/>
+    <line x1="470" x2="1320" y1="500.0" y2="500.0" stroke="#E6E6E6" stroke-width="1" /><text x="460" y="506.0" text-anchor="end" font-size="17" fill="#666">0.1×</text>
+<line x1="470" x2="1320" y1="399.3" y2="399.3" stroke="#E6E6E6" stroke-width="1" /><text x="460" y="405.3" text-anchor="end" font-size="17" fill="#666">0.25×</text>
+<line x1="470" x2="1320" y1="323.1" y2="323.1" stroke="#E6E6E6" stroke-width="1" /><text x="460" y="329.1" text-anchor="end" font-size="17" fill="#666">0.5×</text>
+<line x1="470" x2="1320" y1="246.9" y2="246.9" stroke="#555" stroke-width="2" stroke-dasharray="6 5"/><text x="460" y="252.9" text-anchor="end" font-size="17" font-weight="700" fill="#333">1×</text>
+<line x1="470" x2="1320" y1="170.7" y2="170.7" stroke="#E6E6E6" stroke-width="1" /><text x="460" y="176.7" text-anchor="end" font-size="17" fill="#666">2×</text>
+<line x1="470" x2="1320" y1="94.5" y2="94.5" stroke="#E6E6E6" stroke-width="1" /><text x="460" y="100.5" text-anchor="end" font-size="17" fill="#666">4×</text>
+<rect x="475.3" y="140.8" width="13" height="106.1" rx="3" fill="var(--mlir)"/>
+<rect x="490.3" y="246.9" width="13" height="108.5" rx="3" fill="var(--asmjit)"/>
 <text x="489.3" y="524" text-anchor="middle" font-size="16" fill="#666">1</text>
-<rect x="514.0" y="355.6" width="13" height="144.4" rx="3" fill="var(--mlir)"/>
-<rect x="529.0" y="371.9" width="13" height="128.1" rx="3" fill="var(--asmjit)"/>
+<rect x="514.0" y="246.9" width="13" height="6.5" rx="3" fill="var(--mlir)"/>
+<rect x="529.0" y="246.9" width="13" height="28.5" rx="3" fill="var(--asmjit)"/>
 <text x="528.0" y="524" text-anchor="middle" font-size="16" fill="#666">2</text>
-<rect x="552.6" y="264.3" width="13" height="235.7" rx="3" fill="var(--mlir)"/>
-<rect x="567.6" y="419.4" width="13" height="80.6" rx="3" fill="var(--asmjit)"/>
+<rect x="552.6" y="197.0" width="13" height="49.9" rx="3" fill="var(--mlir)"/>
+<rect x="567.6" y="223.6" width="13" height="23.3" rx="3" fill="var(--asmjit)"/>
 <text x="566.6" y="524" text-anchor="middle" font-size="16" fill="#666">3</text>
-<rect x="591.2" y="278.5" width="13" height="221.5" rx="3" fill="var(--mlir)"/>
-<rect x="606.2" y="408.8" width="13" height="91.2" rx="3" fill="var(--asmjit)"/>
+<rect x="591.2" y="185.0" width="13" height="61.9" rx="3" fill="var(--mlir)"/>
+<rect x="606.2" y="246.9" width="13" height="15.7" rx="3" fill="var(--asmjit)"/>
 <text x="605.2" y="524" text-anchor="middle" font-size="16" fill="#666">4</text>
-<rect x="629.9" y="202.1" width="13" height="297.9" rx="3" fill="var(--mlir)"/>
-<rect x="644.9" y="327.3" width="13" height="172.7" rx="3" fill="var(--asmjit)"/>
+<rect x="629.9" y="179.5" width="13" height="67.4" rx="3" fill="var(--mlir)"/>
+<rect x="644.9" y="246.9" width="13" height="3.1" rx="3" fill="var(--asmjit)"/>
 <text x="643.9" y="524" text-anchor="middle" font-size="16" fill="#666">5</text>
-<rect x="668.5" y="198.6" width="13" height="301.4" rx="3" fill="var(--mlir)"/>
-<rect x="683.5" y="234.5" width="13" height="265.5" rx="3" fill="var(--asmjit)"/>
+<rect x="668.5" y="97.6" width="13" height="149.3" rx="3" fill="var(--mlir)"/>
+<rect x="683.5" y="246.9" width="13" height="217.6" rx="3" fill="var(--asmjit)"/>
 <text x="682.5" y="524" text-anchor="middle" font-size="16" fill="#666">6</text>
-<rect x="707.1" y="310.5" width="13" height="189.5" rx="3" fill="var(--mlir)"/>
-<rect x="722.1" y="372.5" width="13" height="127.5" rx="3" fill="var(--asmjit)"/>
+<rect x="707.1" y="217.9" width="13" height="29.0" rx="3" fill="var(--mlir)"/>
+<rect x="722.1" y="246.9" width="13" height="89.4" rx="3" fill="var(--asmjit)"/>
 <text x="721.1" y="524" text-anchor="middle" font-size="16" fill="#666">7</text>
-<rect x="745.8" y="269.6" width="13" height="230.4" rx="3" fill="var(--mlir)"/>
-<rect x="760.8" y="330.3" width="13" height="169.7" rx="3" fill="var(--asmjit)"/>
+<rect x="745.8" y="202.7" width="13" height="44.2" rx="3" fill="var(--mlir)"/>
+<rect x="760.8" y="246.9" width="13" height="13.0" rx="3" fill="var(--asmjit)"/>
 <text x="759.8" y="524" text-anchor="middle" font-size="16" fill="#666">8</text>
-<rect x="784.4" y="270.9" width="13" height="229.1" rx="3" fill="var(--mlir)"/>
-<rect x="799.4" y="366.7" width="13" height="133.3" rx="3" fill="var(--asmjit)"/>
+<rect x="784.4" y="130.0" width="13" height="116.9" rx="3" fill="var(--mlir)"/>
+<rect x="799.4" y="214.5" width="13" height="32.4" rx="3" fill="var(--asmjit)"/>
 <text x="798.4" y="524" text-anchor="middle" font-size="16" fill="#666">9</text>
-<rect x="823.0" y="166.0" width="13" height="334.0" rx="3" fill="var(--mlir)"/>
-<rect x="838.0" y="360.1" width="13" height="139.9" rx="3" fill="var(--asmjit)"/>
+<rect x="823.0" y="186.9" width="13" height="60.0" rx="3" fill="var(--mlir)"/>
+<rect x="838.0" y="246.9" width="13" height="15.5" rx="3" fill="var(--asmjit)"/>
 <text x="837.0" y="524" text-anchor="middle" font-size="16" fill="#666">10</text>
-<rect x="861.7" y="287.1" width="13" height="212.9" rx="3" fill="var(--mlir)"/>
-<rect x="876.7" y="398.3" width="13" height="101.7" rx="3" fill="var(--asmjit)"/>
+<rect x="861.7" y="214.9" width="13" height="32.0" rx="3" fill="var(--mlir)"/>
+<rect x="876.7" y="246.9" width="13" height="14.9" rx="3" fill="var(--asmjit)"/>
 <text x="875.7" y="524" text-anchor="middle" font-size="16" fill="#666">11</text>
-<rect x="900.3" y="270.5" width="13" height="229.5" rx="3" fill="var(--mlir)"/>
-<rect x="915.3" y="300.8" width="13" height="199.2" rx="3" fill="var(--asmjit)"/>
+<rect x="900.3" y="186.9" width="13" height="60.0" rx="3" fill="var(--mlir)"/>
+<rect x="915.3" y="246.9" width="13" height="165.4" rx="3" fill="var(--asmjit)"/>
 <text x="914.3" y="524" text-anchor="middle" font-size="16" fill="#666">12</text>
-<rect x="939.0" y="93.3" width="13" height="406.7" rx="3" fill="var(--mlir)"/>
-<rect x="954.0" y="194.1" width="13" height="305.9" rx="3" fill="var(--asmjit)"/>
+<rect x="939.0" y="167.1" width="13" height="79.8" rx="3" fill="var(--mlir)"/>
+<rect x="954.0" y="204.8" width="13" height="42.1" rx="3" fill="var(--asmjit)"/>
 <text x="953.0" y="524" text-anchor="middle" font-size="16" fill="#666">13</text>
-<rect x="977.6" y="244.6" width="13" height="255.4" rx="3" fill="var(--mlir)"/>
-<rect x="992.6" y="301.6" width="13" height="198.4" rx="3" fill="var(--asmjit)"/>
+<rect x="977.6" y="181.9" width="13" height="65.0" rx="3" fill="var(--mlir)"/>
+<rect x="992.6" y="246.9" width="13" height="100.4" rx="3" fill="var(--asmjit)"/>
 <text x="991.6" y="524" text-anchor="middle" font-size="16" fill="#666">14</text>
-<rect x="1016.2" y="316.3" width="13" height="183.7" rx="3" fill="var(--mlir)"/>
-<rect x="1031.2" y="334.1" width="13" height="165.9" rx="3" fill="var(--asmjit)"/>
+<rect x="1016.2" y="191.7" width="13" height="55.2" rx="3" fill="var(--mlir)"/>
+<rect x="1031.2" y="246.9" width="13" height="119.6" rx="3" fill="var(--asmjit)"/>
 <text x="1030.2" y="524" text-anchor="middle" font-size="16" fill="#666">15</text>
-<rect x="1054.9" y="384.7" width="13" height="115.3" rx="3" fill="var(--mlir)"/>
-<rect x="1069.9" y="415.6" width="13" height="84.4" rx="3" fill="var(--asmjit)"/>
+<rect x="1054.9" y="224.7" width="13" height="22.2" rx="3" fill="var(--mlir)"/>
+<rect x="1069.9" y="246.9" width="13" height="5.7" rx="3" fill="var(--asmjit)"/>
 <text x="1068.9" y="524" text-anchor="middle" font-size="16" fill="#666">16</text>
-<rect x="1093.5" y="260.4" width="13" height="239.6" rx="3" fill="var(--mlir)"/>
-<rect x="1108.5" y="332.6" width="13" height="167.4" rx="3" fill="var(--asmjit)"/>
+<rect x="1093.5" y="204.9" width="13" height="42.0" rx="3" fill="var(--mlir)"/>
+<rect x="1108.5" y="220.3" width="13" height="26.6" rx="3" fill="var(--asmjit)"/>
 <text x="1107.5" y="524" text-anchor="middle" font-size="16" fill="#666">17</text>
-<rect x="1132.1" y="256.0" width="13" height="244.0" rx="3" fill="var(--mlir)"/>
-<rect x="1147.1" y="318.4" width="13" height="181.6" rx="3" fill="var(--asmjit)"/>
+<rect x="1132.1" y="138.0" width="13" height="108.9" rx="3" fill="var(--mlir)"/>
+<rect x="1147.1" y="204.9" width="13" height="42.0" rx="3" fill="var(--asmjit)"/>
 <text x="1146.1" y="524" text-anchor="middle" font-size="16" fill="#666">18</text>
-<rect x="1170.8" y="127.1" width="13" height="372.9" rx="3" fill="var(--mlir)"/>
-<rect x="1185.8" y="406.6" width="13" height="93.4" rx="3" fill="var(--asmjit)"/>
+<rect x="1170.8" y="188.5" width="13" height="58.4" rx="3" fill="var(--mlir)"/>
+<rect x="1185.8" y="243.5" width="13" height="3.5" rx="3" fill="var(--asmjit)"/>
 <text x="1184.8" y="524" text-anchor="middle" font-size="16" fill="#666">19</text>
-<rect x="1209.4" y="341.6" width="13" height="158.4" rx="3" fill="var(--mlir)"/>
-<rect x="1224.4" y="379.3" width="13" height="120.7" rx="3" fill="var(--asmjit)"/>
+<rect x="1209.4" y="169.3" width="13" height="77.7" rx="3" fill="var(--mlir)"/>
+<rect x="1224.4" y="246.9" width="13" height="68.6" rx="3" fill="var(--asmjit)"/>
 <text x="1223.4" y="524" text-anchor="middle" font-size="16" fill="#666">20</text>
-<rect x="1248.0" y="297.9" width="13" height="202.1" rx="3" fill="var(--mlir)"/>
-<rect x="1263.0" y="407.3" width="13" height="92.7" rx="3" fill="var(--asmjit)"/>
+<rect x="1248.0" y="181.8" width="13" height="65.1" rx="3" fill="var(--mlir)"/>
+<rect x="1263.0" y="219.3" width="13" height="27.6" rx="3" fill="var(--asmjit)"/>
 <text x="1262.0" y="524" text-anchor="middle" font-size="16" fill="#666">21</text>
-<rect x="1286.7" y="352.2" width="13" height="147.8" rx="3" fill="var(--mlir)"/>
-<rect x="1301.7" y="402.6" width="13" height="97.4" rx="3" fill="var(--asmjit)"/>
+<rect x="1286.7" y="186.6" width="13" height="60.3" rx="3" fill="var(--mlir)"/>
+<rect x="1301.7" y="218.7" width="13" height="28.2" rx="3" fill="var(--asmjit)"/>
 <text x="1300.7" y="524" text-anchor="middle" font-size="16" fill="#666">22</text>
 <text x="895.0" y="552" text-anchor="middle" font-size="17" fill="#666">TPC-H query</text>
-<text x="418" y="285.0" text-anchor="middle" font-size="17" fill="#666" transform="rotate(-90 418 285.0)">speed-up over DuckDB</text>
+<text x="408" y="285.0" text-anchor="middle" font-size="17" fill="#666" transform="rotate(-90 408 285.0)">speed-up over DuckDB (log)</text>
   </svg>
-  <div class="label" style="left:420px;top:566px;font-size:16px">TPC-H SF1 · DuckDB 1.3.2, 1 thread · Apple M4 · Nautilus v0.2-163 · best of 5 warm runs, compile excluded</div>
+  <div class="label" style="left:420px;top:566px;font-size:16px">TPC-H SF1 · DuckDB 2.0, 1 thread · Xeon 2.1 GHz VM · Nautilus 0.4 · fused pipelines · warm median, compile excluded</div>
 </section>
 
 <!-- ============================================================ TPC-H compile vs run -->
 <section id="diag_tpch_compile">
   <div class="card hi" style="left:30px;top:30px;width:350px;height:540px;padding:22px 24px">
-    <div style="margin-top:30px;font-size:84px;font-weight:800;color:var(--accent);line-height:1">16×</div>
+    <div style="margin-top:30px;font-size:84px;font-weight:800;color:var(--accent);line-height:1">2.4×</div>
     <p style="font-size:22px;color:var(--ink);margin:8px 0 20px;line-height:1.3">longer to compile a TPC-H query with MLIR than to run it</p>
     <div style="font-size:18px;font-weight:700;color:#4A4A4A;margin-bottom:10px">GEOMEAN PER QUERY</div>
-    <p style="font-size:21px;margin:0 0 6px"><span class="chip" style="background:var(--mlir)"></span>MLIR compile <b style="float:right">185 ms</b></p>
-    <p style="font-size:21px;margin:0 0 6px"><span class="chip" style="background:#9CC3F0"></span>MLIR run <b style="float:right">11.7 ms</b></p>
-    <p style="font-size:21px;margin:0 0 18px"><span class="chip" style="background:var(--asmjit)"></span>AsmJit compile <b style="float:right">14 ms</b></p>
+    <p style="font-size:21px;margin:0 0 6px"><span class="chip" style="background:var(--mlir)"></span>MLIR compile <b style="float:right">65 ms</b></p>
+    <p style="font-size:21px;margin:0 0 6px"><span class="chip" style="background:#9CC3F0"></span>MLIR run <b style="float:right">27 ms</b></p>
+    <p style="font-size:21px;margin:0 0 18px"><span class="chip" style="background:var(--asmjit)"></span>AsmJit compile <b style="float:right">3.7 ms</b></p>
     <p style="font-size:20px;color:var(--muted);margin:0;line-height:1.35">Start with a fast tier, switch to MLIR once it is ready.</p>
   </div>
   <div class="label" style="left:470px;top:24px;font-weight:700;color:#4A4A4A">PER QUERY: <span style="color:var(--mlir)">MLIR COMPILE</span> · <span style="color:#6FA6E6">MLIR RUN</span> · <span style="color:var(--asmjit)">ASMJIT COMPILE</span></div>
   <svg style="position:absolute;left:0;top:0" width="1350" height="600" font-family="Inter, sans-serif">
-    <line x1="470" x2="1320" y1="460.8" y2="460.8" stroke="#E6E6E6"/><text x="460" y="466.8" text-anchor="end" font-size="17" fill="#666">1 ms</text>
-<line x1="470" x2="1320" y1="330.5" y2="330.5" stroke="#E6E6E6"/><text x="460" y="336.5" text-anchor="end" font-size="17" fill="#666">10 ms</text>
-<line x1="470" x2="1320" y1="200.3" y2="200.3" stroke="#E6E6E6"/><text x="460" y="206.3" text-anchor="end" font-size="17" fill="#666">100 ms</text>
-<line x1="470" x2="1320" y1="70.0" y2="70.0" stroke="#E6E6E6"/><text x="460" y="76.0" text-anchor="end" font-size="17" fill="#666">1 s</text>
-<rect x="473.3" y="207.2" width="10" height="292.8" rx="2" fill="var(--mlir)"/>
-<rect x="484.3" y="270.5" width="10" height="229.5" rx="2" fill="#9CC3F0"/>
-<rect x="495.3" y="362.7" width="10" height="137.3" rx="2" fill="var(--asmjit)"/>
+    <line x1="470" x2="1320" y1="453.4" y2="453.4" stroke="#E6E6E6"/><text x="460" y="459.4" text-anchor="end" font-size="17" fill="#666">1 ms</text>
+<line x1="470" x2="1320" y1="298.6" y2="298.6" stroke="#E6E6E6"/><text x="460" y="304.6" text-anchor="end" font-size="17" fill="#666">10 ms</text>
+<line x1="470" x2="1320" y1="143.8" y2="143.8" stroke="#E6E6E6"/><text x="460" y="149.8" text-anchor="end" font-size="17" fill="#666">100 ms</text>
+<rect x="473.3" y="206.6" width="10" height="293.4" rx="2" fill="var(--mlir)"/>
+<rect x="484.3" y="218.8" width="10" height="281.2" rx="2" fill="#9CC3F0"/>
+<rect x="495.3" y="375.2" width="10" height="124.8" rx="2" fill="var(--asmjit)"/>
 <text x="489.3" y="524" text-anchor="middle" font-size="16" fill="#666">1</text>
-<rect x="512.0" y="106.7" width="10" height="393.3" rx="2" fill="var(--mlir)"/>
-<rect x="523.0" y="392.1" width="10" height="107.9" rx="2" fill="#9CC3F0"/>
-<rect x="534.0" y="245.8" width="10" height="254.2" rx="2" fill="var(--asmjit)"/>
+<rect x="512.0" y="161.1" width="10" height="338.9" rx="2" fill="var(--mlir)"/>
+<rect x="523.0" y="296.0" width="10" height="204.0" rx="2" fill="#9CC3F0"/>
+<rect x="534.0" y="367.3" width="10" height="132.7" rx="2" fill="var(--asmjit)"/>
 <text x="528.0" y="524" text-anchor="middle" font-size="16" fill="#666">2</text>
-<rect x="550.6" y="179.2" width="10" height="320.8" rx="2" fill="var(--mlir)"/>
-<rect x="561.6" y="328.3" width="10" height="171.7" rx="2" fill="#9CC3F0"/>
-<rect x="572.6" y="321.2" width="10" height="178.8" rx="2" fill="var(--asmjit)"/>
+<rect x="550.6" y="222.1" width="10" height="277.9" rx="2" fill="var(--mlir)"/>
+<rect x="561.6" y="223.4" width="10" height="276.6" rx="2" fill="#9CC3F0"/>
+<rect x="572.6" y="400.4" width="10" height="99.6" rx="2" fill="var(--asmjit)"/>
 <text x="566.6" y="524" text-anchor="middle" font-size="16" fill="#666">3</text>
-<rect x="589.2" y="161.9" width="10" height="338.1" rx="2" fill="var(--mlir)"/>
-<rect x="600.2" y="314.4" width="10" height="185.6" rx="2" fill="#9CC3F0"/>
-<rect x="611.2" y="325.6" width="10" height="174.4" rx="2" fill="var(--asmjit)"/>
+<rect x="589.2" y="155.4" width="10" height="344.6" rx="2" fill="var(--mlir)"/>
+<rect x="600.2" y="246.2" width="10" height="253.8" rx="2" fill="#9CC3F0"/>
+<rect x="611.2" y="342.6" width="10" height="157.4" rx="2" fill="var(--asmjit)"/>
 <text x="605.2" y="524" text-anchor="middle" font-size="16" fill="#666">4</text>
-<rect x="627.9" y="138.7" width="10" height="361.3" rx="2" fill="var(--mlir)"/>
-<rect x="638.9" y="329.4" width="10" height="170.6" rx="2" fill="#9CC3F0"/>
-<rect x="649.9" y="281.0" width="10" height="219.0" rx="2" fill="var(--asmjit)"/>
+<rect x="627.9" y="174.6" width="10" height="325.4" rx="2" fill="var(--mlir)"/>
+<rect x="638.9" y="227.8" width="10" height="272.2" rx="2" fill="#9CC3F0"/>
+<rect x="649.9" y="377.4" width="10" height="122.6" rx="2" fill="var(--asmjit)"/>
 <text x="643.9" y="524" text-anchor="middle" font-size="16" fill="#666">5</text>
-<rect x="666.5" y="251.0" width="10" height="249.0" rx="2" fill="var(--mlir)"/>
-<rect x="677.5" y="391.6" width="10" height="108.4" rx="2" fill="#9CC3F0"/>
-<rect x="688.5" y="490.6" width="10" height="9.4" rx="2" fill="var(--asmjit)"/>
+<rect x="666.5" y="271.4" width="10" height="228.6" rx="2" fill="var(--mlir)"/>
+<rect x="677.5" y="338.8" width="10" height="161.2" rx="2" fill="#9CC3F0"/>
+<rect x="688.5" y="460.5" width="10" height="39.5" rx="2" fill="var(--asmjit)"/>
 <text x="682.5" y="524" text-anchor="middle" font-size="16" fill="#666">6</text>
-<rect x="705.1" y="129.1" width="10" height="370.9" rx="2" fill="var(--mlir)"/>
-<rect x="716.1" y="306.8" width="10" height="193.2" rx="2" fill="#9CC3F0"/>
-<rect x="727.1" y="263.5" width="10" height="236.5" rx="2" fill="var(--asmjit)"/>
+<rect x="705.1" y="162.2" width="10" height="337.8" rx="2" fill="var(--mlir)"/>
+<rect x="716.1" y="213.7" width="10" height="286.3" rx="2" fill="#9CC3F0"/>
+<rect x="727.1" y="353.8" width="10" height="146.2" rx="2" fill="var(--asmjit)"/>
 <text x="721.1" y="524" text-anchor="middle" font-size="16" fill="#666">7</text>
-<rect x="743.8" y="118.8" width="10" height="381.2" rx="2" fill="var(--mlir)"/>
-<rect x="754.8" y="324.1" width="10" height="175.9" rx="2" fill="#9CC3F0"/>
-<rect x="765.8" y="256.1" width="10" height="243.9" rx="2" fill="var(--asmjit)"/>
+<rect x="743.8" y="162.3" width="10" height="337.7" rx="2" fill="var(--mlir)"/>
+<rect x="754.8" y="226.4" width="10" height="273.6" rx="2" fill="#9CC3F0"/>
+<rect x="765.8" y="375.2" width="10" height="124.8" rx="2" fill="var(--asmjit)"/>
 <text x="759.8" y="524" text-anchor="middle" font-size="16" fill="#666">8</text>
-<rect x="782.4" y="127.3" width="10" height="372.7" rx="2" fill="var(--mlir)"/>
-<rect x="793.4" y="261.1" width="10" height="238.9" rx="2" fill="#9CC3F0"/>
-<rect x="804.4" y="271.3" width="10" height="228.7" rx="2" fill="var(--asmjit)"/>
+<rect x="782.4" y="174.3" width="10" height="325.7" rx="2" fill="var(--mlir)"/>
+<rect x="793.4" y="171.5" width="10" height="328.5" rx="2" fill="#9CC3F0"/>
+<rect x="804.4" y="353.8" width="10" height="146.2" rx="2" fill="var(--asmjit)"/>
 <text x="798.4" y="524" text-anchor="middle" font-size="16" fill="#666">9</text>
-<rect x="821.0" y="153.4" width="10" height="346.6" rx="2" fill="var(--mlir)"/>
-<rect x="832.0" y="308.7" width="10" height="191.3" rx="2" fill="#9CC3F0"/>
-<rect x="843.0" y="295.1" width="10" height="204.9" rx="2" fill="var(--asmjit)"/>
+<rect x="821.0" y="163.9" width="10" height="336.1" rx="2" fill="var(--mlir)"/>
+<rect x="832.0" y="213.1" width="10" height="286.9" rx="2" fill="#9CC3F0"/>
+<rect x="843.0" y="338.8" width="10" height="161.2" rx="2" fill="var(--asmjit)"/>
 <text x="837.0" y="524" text-anchor="middle" font-size="16" fill="#666">10</text>
-<rect x="859.7" y="135.0" width="10" height="365.0" rx="2" fill="var(--mlir)"/>
-<rect x="870.7" y="404.4" width="10" height="95.6" rx="2" fill="#9CC3F0"/>
-<rect x="881.7" y="284.9" width="10" height="215.1" rx="2" fill="var(--asmjit)"/>
+<rect x="859.7" y="142.5" width="10" height="357.5" rx="2" fill="var(--mlir)"/>
+<rect x="870.7" y="316.2" width="10" height="183.8" rx="2" fill="#9CC3F0"/>
+<rect x="881.7" y="355.4" width="10" height="144.6" rx="2" fill="var(--asmjit)"/>
 <text x="875.7" y="524" text-anchor="middle" font-size="16" fill="#666">11</text>
-<rect x="898.3" y="192.4" width="10" height="307.6" rx="2" fill="var(--mlir)"/>
-<rect x="909.3" y="312.3" width="10" height="187.7" rx="2" fill="#9CC3F0"/>
-<rect x="920.3" y="345.0" width="10" height="155.0" rx="2" fill="var(--asmjit)"/>
+<rect x="898.3" y="180.6" width="10" height="319.4" rx="2" fill="var(--mlir)"/>
+<rect x="909.3" y="235.4" width="10" height="264.6" rx="2" fill="#9CC3F0"/>
+<rect x="920.3" y="394.6" width="10" height="105.4" rx="2" fill="var(--asmjit)"/>
 <text x="914.3" y="524" text-anchor="middle" font-size="16" fill="#666">12</text>
-<rect x="937.0" y="237.5" width="10" height="262.5" rx="2" fill="var(--mlir)"/>
-<rect x="948.0" y="278.2" width="10" height="221.8" rx="2" fill="#9CC3F0"/>
-<rect x="959.0" y="342.1" width="10" height="157.9" rx="2" fill="var(--asmjit)"/>
+<rect x="937.0" y="194.2" width="10" height="305.8" rx="2" fill="var(--mlir)"/>
+<rect x="948.0" y="163.6" width="10" height="336.4" rx="2" fill="#9CC3F0"/>
+<rect x="959.0" y="384.2" width="10" height="115.8" rx="2" fill="var(--asmjit)"/>
 <text x="953.0" y="524" text-anchor="middle" font-size="16" fill="#666">13</text>
-<rect x="975.6" y="180.8" width="10" height="319.2" rx="2" fill="var(--mlir)"/>
-<rect x="986.6" y="356.0" width="10" height="144.0" rx="2" fill="#9CC3F0"/>
-<rect x="997.6" y="357.2" width="10" height="142.8" rx="2" fill="var(--asmjit)"/>
+<rect x="975.6" y="236.5" width="10" height="263.5" rx="2" fill="var(--mlir)"/>
+<rect x="986.6" y="260.6" width="10" height="239.4" rx="2" fill="#9CC3F0"/>
+<rect x="997.6" y="417.7" width="10" height="82.3" rx="2" fill="var(--asmjit)"/>
 <text x="991.6" y="524" text-anchor="middle" font-size="16" fill="#666">14</text>
-<rect x="1014.2" y="188.6" width="10" height="311.4" rx="2" fill="var(--mlir)"/>
-<rect x="1025.2" y="356.1" width="10" height="143.9" rx="2" fill="#9CC3F0"/>
-<rect x="1036.2" y="315.2" width="10" height="184.8" rx="2" fill="var(--asmjit)"/>
+<rect x="1014.2" y="191.5" width="10" height="308.5" rx="2" fill="var(--mlir)"/>
+<rect x="1025.2" y="263.0" width="10" height="237.0" rx="2" fill="#9CC3F0"/>
+<rect x="1036.2" y="391.8" width="10" height="108.2" rx="2" fill="var(--asmjit)"/>
 <text x="1030.2" y="524" text-anchor="middle" font-size="16" fill="#666">15</text>
-<rect x="1052.9" y="152.4" width="10" height="347.6" rx="2" fill="var(--mlir)"/>
-<rect x="1063.9" y="322.6" width="10" height="177.4" rx="2" fill="#9CC3F0"/>
-<rect x="1074.9" y="287.2" width="10" height="212.8" rx="2" fill="var(--asmjit)"/>
+<rect x="1052.9" y="127.3" width="10" height="372.7" rx="2" fill="var(--mlir)"/>
+<rect x="1063.9" y="217.4" width="10" height="282.6" rx="2" fill="#9CC3F0"/>
+<rect x="1074.9" y="322.6" width="10" height="177.4" rx="2" fill="var(--asmjit)"/>
 <text x="1068.9" y="524" text-anchor="middle" font-size="16" fill="#666">16</text>
-<rect x="1091.5" y="183.7" width="10" height="316.3" rx="2" fill="var(--mlir)"/>
-<rect x="1102.5" y="329.4" width="10" height="170.6" rx="2" fill="#9CC3F0"/>
-<rect x="1113.5" y="308.3" width="10" height="191.7" rx="2" fill="var(--asmjit)"/>
+<rect x="1091.5" y="138.1" width="10" height="361.9" rx="2" fill="var(--mlir)"/>
+<rect x="1102.5" y="229.7" width="10" height="270.3" rx="2" fill="#9CC3F0"/>
+<rect x="1113.5" y="346.6" width="10" height="153.4" rx="2" fill="var(--asmjit)"/>
 <text x="1107.5" y="524" text-anchor="middle" font-size="16" fill="#666">17</text>
-<rect x="1130.1" y="148.9" width="10" height="351.1" rx="2" fill="var(--mlir)"/>
-<rect x="1141.1" y="263.7" width="10" height="236.3" rx="2" fill="#9CC3F0"/>
-<rect x="1152.1" y="292.7" width="10" height="207.3" rx="2" fill="var(--asmjit)"/>
+<rect x="1130.1" y="118.4" width="10" height="381.6" rx="2" fill="var(--mlir)"/>
+<rect x="1141.1" y="152.7" width="10" height="347.3" rx="2" fill="#9CC3F0"/>
+<rect x="1152.1" y="324.6" width="10" height="175.4" rx="2" fill="var(--asmjit)"/>
 <text x="1146.1" y="524" text-anchor="middle" font-size="16" fill="#666">18</text>
-<rect x="1168.8" y="184.6" width="10" height="315.4" rx="2" fill="var(--mlir)"/>
-<rect x="1179.8" y="326.2" width="10" height="173.8" rx="2" fill="#9CC3F0"/>
-<rect x="1190.8" y="329.4" width="10" height="170.6" rx="2" fill="var(--asmjit)"/>
+<rect x="1168.8" y="221.5" width="10" height="278.5" rx="2" fill="var(--mlir)"/>
+<rect x="1179.8" y="243.2" width="10" height="256.8" rx="2" fill="#9CC3F0"/>
+<rect x="1190.8" y="358.6" width="10" height="141.4" rx="2" fill="var(--asmjit)"/>
 <text x="1184.8" y="524" text-anchor="middle" font-size="16" fill="#666">19</text>
-<rect x="1207.4" y="154.6" width="10" height="345.4" rx="2" fill="var(--mlir)"/>
-<rect x="1218.4" y="308.7" width="10" height="191.3" rx="2" fill="#9CC3F0"/>
-<rect x="1229.4" y="285.7" width="10" height="214.3" rx="2" fill="var(--asmjit)"/>
+<rect x="1207.4" y="119.8" width="10" height="380.2" rx="2" fill="var(--mlir)"/>
+<rect x="1218.4" y="234.1" width="10" height="265.9" rx="2" fill="#9CC3F0"/>
+<rect x="1229.4" y="319.8" width="10" height="180.2" rx="2" fill="var(--asmjit)"/>
 <text x="1223.4" y="524" text-anchor="middle" font-size="16" fill="#666">20</text>
-<rect x="1246.0" y="130.2" width="10" height="369.8" rx="2" fill="var(--mlir)"/>
-<rect x="1257.0" y="243.2" width="10" height="256.8" rx="2" fill="#9CC3F0"/>
-<rect x="1268.0" y="264.2" width="10" height="235.8" rx="2" fill="var(--asmjit)"/>
+<rect x="1246.0" y="148.4" width="10" height="351.6" rx="2" fill="var(--mlir)"/>
+<rect x="1257.0" y="169.2" width="10" height="330.8" rx="2" fill="#9CC3F0"/>
+<rect x="1268.0" y="353.8" width="10" height="146.2" rx="2" fill="var(--asmjit)"/>
 <text x="1262.0" y="524" text-anchor="middle" font-size="16" fill="#666">21</text>
-<rect x="1284.7" y="182.0" width="10" height="318.0" rx="2" fill="var(--mlir)"/>
-<rect x="1295.7" y="352.4" width="10" height="147.6" rx="2" fill="#9CC3F0"/>
-<rect x="1306.7" y="317.5" width="10" height="182.5" rx="2" fill="var(--asmjit)"/>
+<rect x="1284.7" y="136.8" width="10" height="363.2" rx="2" fill="var(--mlir)"/>
+<rect x="1295.7" y="243.5" width="10" height="256.5" rx="2" fill="#9CC3F0"/>
+<rect x="1306.7" y="335.2" width="10" height="164.8" rx="2" fill="var(--asmjit)"/>
 <text x="1300.7" y="524" text-anchor="middle" font-size="16" fill="#666">22</text>
 <text x="895.0" y="552" text-anchor="middle" font-size="17" fill="#666">TPC-H query</text>
 <text x="400" y="285.0" text-anchor="middle" font-size="17" fill="#666" transform="rotate(-90 400 285.0)">time per query (log scale)</text>
   </svg>
-  <div class="label" style="left:420px;top:566px;font-size:16px">nautilus-duck · TPC-H SF1 · Apple M4, 1 thread · compile: all kernels, cache off, median of 3 · run: best of 5 warm</div>
+  <div class="label" style="left:420px;top:566px;font-size:16px">nautilus-duck · TPC-H SF1 · Xeon VM, 1 thread · fused pipelines · compile: cold median of 3 · run: warm median of 5</div>
 </section>
 
 </body>
