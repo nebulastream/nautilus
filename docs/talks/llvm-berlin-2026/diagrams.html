@@ -673,14 +673,14 @@ WHERE l_shipdate &gt;= DATE '1994-01-01' AND l_shipdate &lt; DATE '1995-01-01'
 <section id="diag_tpch_compile">
   <div class="card hi" style="left:30px;top:30px;width:350px;height:540px;padding:22px 24px">
     <div style="margin-top:30px;font-size:84px;font-weight:800;color:var(--accent);line-height:1">2.4×</div>
-    <p style="font-size:22px;color:var(--ink);margin:8px 0 20px;line-height:1.3">longer to compile a TPC-H query with MLIR than to run it</p>
+    <p style="font-size:22px;color:var(--ink);margin:8px 0 20px;line-height:1.3">longer to compile a TPC-H query with MLIR -O3 than to run it</p>
     <div style="font-size:18px;font-weight:700;color:#4A4A4A;margin-bottom:10px">GEOMEAN PER QUERY</div>
-    <p style="font-size:21px;margin:0 0 6px"><span class="chip" style="background:var(--mlir)"></span>MLIR compile <b style="float:right">65 ms</b></p>
-    <p style="font-size:21px;margin:0 0 6px"><span class="chip" style="background:none;border:2px solid #9A9A9A"></span>MLIR run <b style="float:right">27 ms</b></p>
+    <p style="font-size:21px;margin:0 0 6px"><span class="chip" style="background:var(--mlir)"></span>MLIR -O3 compile <b style="float:right">65 ms</b></p>
+    <p style="font-size:21px;margin:0 0 6px"><span class="chip" style="background:none;border:2px solid #9A9A9A"></span>MLIR -O3 run <b style="float:right">27 ms</b></p>
     <p style="font-size:21px;margin:0 0 18px"><span class="chip" style="background:var(--asmjit)"></span>AsmJit compile <b style="float:right">3.7 ms</b></p>
     <p style="font-size:20px;color:var(--muted);margin:0;line-height:1.35">Start with a fast tier, switch to MLIR once it is ready.</p>
   </div>
-  <div class="label" style="left:470px;top:24px;font-weight:700;color:#4A4A4A">PER QUERY: <span style="color:var(--mlir)">MLIR COMPILE</span> · <span style="color:var(--asmjit)">ASMJIT COMPILE</span></div>
+  <div class="label" style="left:470px;top:24px;font-weight:700;color:#4A4A4A">PER QUERY: <span style="color:var(--mlir)">MLIR -O3 COMPILE</span> · <span style="color:var(--asmjit)">ASMJIT COMPILE</span></div>
   <svg style="position:absolute;left:0;top:0" width="1350" height="600" font-family="Inter, sans-serif">
     <line x1="470" x2="1320" y1="453.4" y2="453.4" stroke="#E6E6E6"/><text x="460" y="459.4" text-anchor="end" font-size="17" fill="#666">1 ms</text>
 <line x1="470" x2="1320" y1="298.6" y2="298.6" stroke="#E6E6E6"/><text x="460" y="304.6" text-anchor="end" font-size="17" fill="#666">10 ms</text>
