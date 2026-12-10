@@ -270,6 +270,15 @@ mov [rbp + <b style="color:var(--asmjit)">▢a</b>], eax</pre><p style="margin-t
   <div class="card hi" style="left:1015px;top:250px;width:305px;height:120px;padding:12px 16px"><h3 style="font-size:22px">Atomic swap</h3><p style="font-size:20px">Executable replaced, version counter bumped</p></div>
   <div class="label" style="left:200px;top:460px;width:1100px;font-size:20px"><span class="mono">engine.tier0.backend</span>, <span class="mono">engine.tier1.backend</span>, <span class="mono">engine.tiered.backgroundPromotion</span>; <span class="mono">engine.backend=x</span> pins one backend</div>
 </section>
+<section id="diag_tier_open">
+  <div class="step" style="left:30px;top:30px">1</div>
+  <div class="card" style="left:30px;top:84px;width:414px;height:310px"><h3>Promotion ignores hotness</h3><p style="font-size:21px;line-height:1.36">No call counters, no thresholds. Every two-tier module gets an MLIR compile, even one that is called once.</p><p style="font-size:21px;line-height:1.36;margin-top:12px;color:var(--ink)">Many short-lived queries: a lot of wasted background work.</p></div>
+  <div class="step" style="left:468px;top:30px">2</div>
+  <div class="card" style="left:468px;top:84px;width:414px;height:310px"><h3>No on-stack replacement</h3><p style="font-size:21px;line-height:1.36">The swap only applies to the next call. A call that is already inside <span class="nw">tier-0</span> code finishes on tier 0.</p><p style="font-size:21px;line-height:1.36;margin-top:12px;color:var(--ink)">A scan loop over a whole table never sees the MLIR code.</p></div>
+  <div class="step" style="left:906px;top:30px">3</div>
+  <div class="card" style="left:906px;top:84px;width:414px;height:310px"><h3>Whole-module swap</h3><p style="font-size:21px;line-height:1.36">All functions of a module are promoted and swapped together, not one by one.</p><p style="font-size:21px;line-height:1.36;margin-top:12px;color:var(--ink)">One hot function pays for compiling all the cold ones.</p></div>
+  <div class="card hi" style="left:30px;top:420px;width:1290px;height:130px;padding:18px 24px"><h3 style="font-size:24px">Where this could go</h3><p style="font-size:21px;color:var(--ink)">Promote on call counts or loop trip counts · switch tiers at loop back-edges · promote single functions instead of modules</p></div>
+</section>
 
 <!-- ============================================================ 6. Decision guide -->
 <section id="diag_decision">
