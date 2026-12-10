@@ -228,25 +228,27 @@ B3: RETURN $6</pre>
 <section id="diag_cnp">
   <svg class="arrows"><defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
     <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a4)">
-      <line x1="390" y1="200" x2="460" y2="200"/>
-      <line x1="390" y1="478" x2="460" y2="478"/>
-      <path d="M860,200 C910,200 910,300 950,300"/>
-      <path d="M860,478 C910,478 910,300 950,300"/>
+      <path d="M330,300 C370,300 360,165 400,165"/>
+      <path d="M330,300 C370,300 360,455 400,455"/>
+      <line x1="840" y1="165" x2="880" y2="165"/>
+      <line x1="840" y1="455" x2="880" y2="455"/>
     </g></svg>
-  <div class="label" style="left:30px;top:30px;font-weight:700;color:var(--accent);font-size:23px">AT BUILD TIME (clang, once)</div>
-  <div class="card" style="left:30px;top:80px;width:360px;height:240px"><h3>Opcode handlers</h3><pre style="font-size:17px;margin-top:8px">ADD_I32  r[a] = r[b] + r[c]
-JLT      if r[a] &lt; r[b] goto L
-LOAD_I32 r[a] = *(int*)r[b]</pre><p style="margin-top:10px;font-size:20px">Same X-macro list as the interpreter</p></div>
-  <div class="card" style="left:460px;top:80px;width:400px;height:240px"><h3>Stencils with holes</h3><pre style="font-size:18px;margin-top:8px">mov eax, [rbp + <b style="color:var(--asmjit)">▢a</b>]
-add eax, [rbp + <b style="color:var(--asmjit)">▢b</b>]
-mov [rbp + <b style="color:var(--asmjit)">▢c</b>], eax
-jmp <b style="color:var(--asmjit)">▢next</b></pre><p style="margin-top:10px;font-size:20px">Holes are relocations on <span class="mono">_JIT_*</span> symbols</p></div>
-  <div class="label" style="left:30px;top:342px;font-weight:700;color:var(--accent);font-size:23px">AT QUERY COMPILE TIME (µs)</div>
-  <div class="card" style="left:30px;top:388px;width:360px;height:180px"><h3>tbc bytecode</h3><pre style="font-size:18px;margin-top:8px">ADD_I32  r3, r1, r2
+  <div class="label" style="left:30px;top:150px;font-weight:700;color:#4A4A4A;font-size:20px">QUERY COMPILE TIME</div>
+  <div class="card" style="left:30px;top:190px;width:300px;height:220px"><h3>tbc bytecode</h3><pre style="font-size:17px;margin-top:8px">ADD_I32  r3, r1, r2
 JLT      r3, r4, L0
-...</pre></div>
-  <div class="card" style="left:460px;top:388px;width:400px;height:180px"><h3>Copy, then patch</h3><p style="font-size:21px;margin-top:6px">memcpy one stencil per instruction, write frame offsets, immediates and jump targets into the holes</p></div>
-  <div class="card hi" style="left:950px;top:200px;width:370px;height:200px"><h3>Native code</h3><p style="font-size:21px">No dispatch loop, no operand decode. About 2× faster than the tbc interpreter on loop kernels in CI.</p></div>
+...</pre><p style="margin-top:10px;font-size:19px">Lowered from the Nautilus IR for a register VM, in ~10 µs</p></div>
+  <div class="label" style="left:30px;top:424px;width:310px;font-size:18px;line-height:1.3"><span class="mono">tbc.mode=auto</span> picks the JIT when the build has stencils</div>
+
+  <div class="label" style="left:400px;top:24px;font-weight:700;font-size:21px;color:#4A4A4A"><span class="chip" style="background:var(--tbc)"></span>MODE 1 · INTERPRETER, NO JIT · <span class="mono" style="font-weight:400">tbc.mode=interp</span></div>
+  <div class="card" style="left:400px;top:66px;width:440px;height:198px"><h3>Threaded handlers</h3><pre style="font-size:17px;margin-top:8px">ADD_I32: r[a] = r[b] + r[c];
+         <span class="k">musttail return</span> next(pc);</pre><p style="margin-top:10px;font-size:19px">Each handler tail-calls the next one: no central dispatch loop</p></div>
+  <div class="card" style="left:880px;top:66px;width:440px;height:198px"><h3>Runs everywhere</h3><p style="font-size:20px">No machine code is generated at runtime, so it works where JITs are forbidden (iOS) and on any target the C++ compiler supports.</p></div>
+
+  <div class="label" style="left:400px;top:314px;font-weight:700;font-size:21px;color:#4A4A4A"><span class="chip" style="background:var(--tbcjit)"></span>MODE 2 · COPY-AND-PATCH JIT · <span class="mono" style="font-weight:400">tbc.mode=jit</span></div>
+  <div class="card" style="left:400px;top:356px;width:440px;height:214px"><h3>Stencils with holes</h3><pre style="font-size:17px;margin-top:8px">mov eax, [rbp + <b style="color:var(--asmjit)">▢b</b>]
+add eax, [rbp + <b style="color:var(--asmjit)">▢c</b>]
+mov [rbp + <b style="color:var(--asmjit)">▢a</b>], eax</pre><p style="margin-top:10px;font-size:19px">clang compiles the same handlers into stencils, once, at build time</p></div>
+  <div class="card hi" style="left:880px;top:356px;width:440px;height:214px"><h3>Copy, patch, run native</h3><p style="font-size:20px">memcpy one stencil per instruction, then patch frame offsets, immediates and jump targets. No dispatch, no operand decode: about 2× faster on loops.</p></div>
 </section>
 
 <!-- ============================================================ 5. Tiering -->
