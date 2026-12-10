@@ -49,11 +49,10 @@
       <line x1="262" y1="245" x2="300" y2="245"/>
       <line x1="532" y1="245" x2="570" y2="245"/>
       <line x1="802" y1="245" x2="840" y2="245"/>
-      <path d="M1075,245 C1110,245 1110,107 1140,107"/>
-      <path d="M1075,245 C1110,245 1110,176 1140,176"/>
-      <line x1="1075" y1="245" x2="1140" y2="245"/>
-      <path d="M1075,245 C1110,245 1110,314 1140,314"/>
-      <path d="M1075,245 C1110,245 1110,383 1140,383"/>
+      <path d="M1075,245 C1110,245 1110,141 1140,141"/>
+      <path d="M1075,245 C1110,245 1110,210 1140,210"/>
+      <path d="M1075,245 C1110,245 1110,279 1140,279"/>
+      <path d="M1075,245 C1110,245 1110,348 1140,348"/>
     </g></svg>
   <div class="step" style="left:30px;top:70px">1</div>
   <div class="card" style="left:30px;top:120px;width:232px;height:250px"><h3>C++ with val&lt;T&gt;</h3><p>Ordinary loops and branches over <span class="mono">val&lt;int&gt;</span>, <span class="mono">val&lt;T*&gt;</span></p></div>
@@ -62,12 +61,11 @@
   <div class="step" style="left:570px;top:70px">3</div>
   <div class="card" style="left:570px;top:120px;width:232px;height:250px"><h3>SSA IR</h3><p>Trace becomes a CFG in SSA form, then runs through the Nautilus passes</p></div>
   <div class="step" style="left:840px;top:70px">4</div>
-  <div class="card hi" style="left:840px;top:120px;width:235px;height:250px"><h3>Backend</h3><p>Same IR, five code generators: pick one per query</p></div>
-  <div style="position:absolute;left:1148px;top:72px;font-size:24px;line-height:69px">
+  <div class="card hi" style="left:840px;top:120px;width:235px;height:250px"><h3>Backend</h3><p>Same IR, four code generators: pick one per query</p></div>
+  <div style="position:absolute;left:1148px;top:106px;font-size:24px;line-height:69px">
     <div><span class="chip" style="background:var(--mlir)"></span>MLIR → LLVM</div>
     <div><span class="chip" style="background:var(--asmjit)"></span>AsmJit</div>
     <div><span class="chip" style="background:var(--tbcjit)"></span>tbc</div>
-    <div><span class="chip" style="background:var(--bc)"></span>bc</div>
     <div><span class="chip" style="background:var(--cpp)"></span>C++</div>
   </div>
   <div class="card" style="left:30px;top:410px;width:1045px;height:150px;background:#F3F3F3;border-color:#F3F3F3;box-shadow:none">
@@ -213,19 +211,17 @@ B3: RETURN $6</pre>
 <section id="diag_backends">
   <svg class="arrows"><defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
     <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a3)">
-      <path d="M300,300 C500,300 520,66 692,66"/>
-      <path d="M300,300 C500,300 520,178 692,178"/>
-      <line x1="300" y1="300" x2="692" y2="290"/>
-      <path d="M300,300 C500,300 520,402 692,402"/>
-      <path d="M300,300 C500,300 520,514 692,514"/>
+      <path d="M300,300 C500,300 520,94 692,94"/>
+      <path d="M300,300 C500,300 520,226 692,226"/>
+      <path d="M300,300 C500,300 520,358 692,358"/>
+      <path d="M300,300 C500,300 520,490 692,490"/>
     </g></svg>
   <div class="card hi" style="left:30px;top:200px;width:270px;height:200px"><h3>Nautilus IR</h3><p>SSA CFG, after the Nautilus passes each backend asks for</p></div>
-  <div class="label" style="left:30px;top:430px;width:290px;line-height:1.3">One IR in, five very different compile-time / code-quality trade-offs out</div>
-  <div class="be" style="top:20px"><span class="tag">ms</span><h3><span class="chip" style="background:var(--mlir)"></span>MLIR → LLVM</h3><p>arith / cf / func → LLVM dialect → LLVM IR, -O3 → ORC JIT</p></div>
-  <div class="be" style="top:132px"><span class="tag">10s of µs</span><h3><span class="chip" style="background:var(--asmjit)"></span>AsmJit</h3><p>Own lowering, register allocation, peepholes; x86-64, A64</p></div>
-  <div class="be" style="top:244px"><span class="tag">~10 µs</span><h3><span class="chip" style="background:var(--tbcjit)"></span>tbc: threaded bytecode</h3><p>Tail-call interpreter, or copy-and-patch stencils (jit mode)</p></div>
-  <div class="be" style="top:356px"><span class="tag">~10 µs</span><h3><span class="chip" style="background:var(--bc)"></span>bc: bytecode interpreter</h3><p>Portable, dyncall for calls, no machine code needed</p></div>
-  <div class="be" style="top:468px"><span class="tag">10s of ms</span><h3><span class="chip" style="background:var(--cpp)"></span>C++ source</h3><p>Emit C++, clang -shared, dlopen; for reading and debugging</p></div>
+  <div class="label" style="left:30px;top:430px;width:290px;line-height:1.3">One IR in, four very different compile-time / code-quality trade-offs out</div>
+  <div class="be" style="top:48px"><span class="tag">ms</span><h3><span class="chip" style="background:var(--mlir)"></span>MLIR → LLVM</h3><p>arith / cf / func → LLVM dialect → LLVM IR, -O3 → ORC JIT</p></div>
+  <div class="be" style="top:180px"><span class="tag">10s of µs</span><h3><span class="chip" style="background:var(--asmjit)"></span>AsmJit</h3><p>Own lowering, register allocation, peepholes; x86-64, A64</p></div>
+  <div class="be" style="top:312px"><span class="tag">~10 µs</span><h3><span class="chip" style="background:var(--tbcjit)"></span>tbc: threaded bytecode</h3><p>Portable interpreter, or copy-and-patch stencils (jit mode)</p></div>
+  <div class="be" style="top:444px"><span class="tag">10s of ms</span><h3><span class="chip" style="background:var(--cpp)"></span>C++ source</h3><p>Emit C++, clang -shared, dlopen; for reading and debugging</p></div>
 </section>
 
 <!-- ============================================================ 4. Copy-and-patch -->
@@ -265,7 +261,7 @@ JLT      r3, r4, L0
   <div class="label" style="left:1180px;top:556px">time</div>
   <div class="label" style="left:30px;top:95px;width:170px;font-weight:600;color:var(--ink)">Caller thread</div>
   <div class="label" style="left:30px;top:350px;width:170px;font-weight:600;color:var(--ink)">Background thread</div>
-  <div class="card" style="left:200px;top:70px;width:240px;height:110px;border-color:var(--asmjit)"><h3 style="font-size:23px">tier-0 compile</h3><p>AsmJit → bc → interp</p></div>
+  <div class="card" style="left:200px;top:70px;width:240px;height:110px;border-color:var(--asmjit)"><h3 style="font-size:23px">tier-0 compile</h3><p>AsmJit → tbc → interp</p></div>
   <div class="card" style="left:455px;top:70px;width:530px;height:110px;background:#FEF0E8;border-color:var(--asmjit)"><h3 style="font-size:23px">Running tier-0 code</h3><p>No waiting for MLIR, but the first call after the swap pays ~1.6 ms code generation</p></div>
   <div class="card" style="left:1000px;top:70px;width:320px;height:110px;background:#E6F0FC;border-color:var(--mlir)"><h3 style="font-size:23px">Running tier-1 code</h3><p>Peak throughput</p></div>
   <div class="card" style="left:200px;top:330px;width:785px;height:110px;border-color:var(--mlir)"><h3 style="font-size:23px">tier-1 compile: MLIR → LLVM -O3, reusing the IR built for tier-0</h3><p>Started right after tier-0 returns</p></div>
@@ -285,7 +281,7 @@ JLT      r3, r4, L0
   <div class="card" style="left:30px;top:150px;width:390px;height:250px;border-color:var(--tbcjit)"><h3><span class="chip" style="background:var(--tbcjit)"></span>tbc</h3><p style="font-size:22px">Compile in ~10 µs. For one-shot and tiny queries, and on platforms that forbid runtime code generation (tbc interpreter, iOS).</p></div>
   <div class="card" style="left:450px;top:150px;width:440px;height:250px;border-color:var(--asmjit)"><h3><span class="chip" style="background:var(--asmjit)"></span>AsmJit</h3><p style="font-size:22px">Compile in ~20 µs, runs within 1.4× of MLIR in CI. The default tier-0, and a strong single backend for interactive queries.</p></div>
   <div class="card" style="left:920px;top:150px;width:400px;height:250px;border-color:var(--mlir)"><h3><span class="chip" style="background:var(--mlir)"></span>MLIR → LLVM</h3><p style="font-size:22px">Compile in ~6 ms. Long-running and streaming queries where vectorization and -O3 pay back. Usually as tier-1.</p></div>
-  <div class="card" style="left:30px;top:430px;width:1290px;height:130px;background:#F3F3F3;border-color:#F3F3F3;box-shadow:none"><h3><span class="chip" style="background:var(--cpp)"></span>C++ backend and bc: tools, not targets</h3><p style="font-size:22px">C++ for reading and debugging generated code. bc as the most portable fallback. Size unknown up front: run tiered and let MLIR take over in the background.</p></div>
+  <div class="card" style="left:30px;top:430px;width:1290px;height:130px;background:#F3F3F3;border-color:#F3F3F3;box-shadow:none"><h3><span class="chip" style="background:var(--cpp)"></span>C++ backend: a tool, not a target</h3><p style="font-size:22px">For reading and debugging generated code. Size unknown up front: run tiered and let MLIR take over in the background.</p></div>
 </section>
 
 
@@ -514,7 +510,7 @@ $3 = 2</pre></div>
   <div class="card ip hi" style="left:1008px;top:84px;width:312px;height:450px">
     <h3>Nautilus</h3><p class="sub">Write the interpreter. Nautilus traces it and compiles the trace.</p>
     <p class="pc y">Operators stay ordinary C++</p>
-    <p class="pc y">Compiled code, one of five backends</p>
+    <p class="pc y">Compiled code, one of four backends</p>
     <p class="pc y">Same code runs interpreted for debugging</p>
     <p class="pc y">Runs the query engine of NebulaStream</p>
   </div>
@@ -539,9 +535,9 @@ $3 = 2</pre></div>
   <div class="card hi" style="left:678px;top:66px;width:340px;height:218px"><h3>Trace and compile</h3><p>Run the operators once, record the <span class="mono" style="font-size:19px">val</span> operations, optimize the IR, hand it to a backend</p></div>
   <div class="card" style="left:1056px;top:66px;width:264px;height:218px"><h3>A native function</h3><p>One fused loop per pipeline, called with raw buffers</p></div>
   <div class="label" style="left:30px;top:318px;font-weight:700;color:#4A4A4A">WHILE TRACING, OPERATORS ARE PLAIN C++, SO NEBULASTREAM CAN</div>
-  <div class="card" style="left:30px;top:368px;width:415px;height:185px"><h3>Use std containers</h3><p>Records live in a <span class="mono" style="font-size:19px">std::unordered_map</span> of field name to <span class="mono" style="font-size:19px">val</span>. The map vanishes from the compiled code.</p></div>
+  <div class="card" style="left:904px;top:368px;width:416px;height:185px"><h3>Use std containers</h3><p>Records live in a <span class="mono" style="font-size:19px">std::unordered_map</span> of field name to <span class="mono" style="font-size:19px">val</span>. The map vanishes from the compiled code.</p></div>
   <div class="card" style="left:467px;top:368px;width:415px;height:185px"><h3>Use inheritance</h3><p>Operators are classes with virtual methods. The calls are resolved while tracing, so the code is fused.</p></div>
-  <div class="card" style="left:904px;top:368px;width:416px;height:185px"><h3>Use a debugger</h3><p>Without tracing the same code runs as normal C++: set breakpoints in the operator itself.</p></div>
+  <div class="card" style="left:30px;top:368px;width:415px;height:185px"><h3>Use a debugger</h3><p>Without tracing the same code runs as normal C++: set breakpoints in the operator itself.</p></div>
 </section>
 
 <!-- ============================================================ DuckDB performance -->
