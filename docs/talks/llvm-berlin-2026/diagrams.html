@@ -46,29 +46,29 @@
 <section id="diag_pipeline">
   <svg class="arrows"><defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8A8A8A"/></marker></defs>
     <g stroke="#8A8A8A" stroke-width="3" fill="none" marker-end="url(#a1)">
-      <line x1="262" y1="245" x2="300" y2="245"/>
-      <line x1="532" y1="245" x2="570" y2="245"/>
-      <line x1="802" y1="245" x2="840" y2="245"/>
-      <path d="M1075,245 C1110,245 1110,141 1140,141"/>
-      <path d="M1075,245 C1110,245 1110,210 1140,210"/>
-      <path d="M1075,245 C1110,245 1110,279 1140,279"/>
-      <path d="M1075,245 C1110,245 1110,348 1140,348"/>
+      <line x1="262" y1="415" x2="300" y2="415"/>
+      <line x1="532" y1="415" x2="570" y2="415"/>
+      <line x1="802" y1="415" x2="840" y2="415"/>
+      <path d="M1075,415 C1110,415 1110,311 1140,311"/>
+      <path d="M1075,415 C1110,415 1110,380 1140,380"/>
+      <path d="M1075,415 C1110,415 1110,449 1140,449"/>
+      <path d="M1075,415 C1110,415 1110,518 1140,518"/>
     </g></svg>
-  <div class="step" style="left:30px;top:70px">1</div>
-  <div class="card" style="left:30px;top:120px;width:232px;height:250px"><h3>C++ with val&lt;T&gt;</h3><p>Ordinary loops and branches over <span class="mono">val&lt;int&gt;</span>, <span class="mono">val&lt;T*&gt;</span></p></div>
-  <div class="step" style="left:300px;top:70px">2</div>
-  <div class="card" style="left:300px;top:120px;width:232px;height:250px"><h3>Trace</h3><p>Run it once. Every operation on a <span class="mono">val</span> is recorded.</p></div>
-  <div class="step" style="left:570px;top:70px">3</div>
-  <div class="card" style="left:570px;top:120px;width:232px;height:250px"><h3>SSA IR</h3><p>Trace becomes a CFG in SSA form, then runs through the Nautilus passes</p></div>
-  <div class="step" style="left:840px;top:70px">4</div>
-  <div class="card hi" style="left:840px;top:120px;width:235px;height:250px"><h3>Backend</h3><p>Same IR, four code generators: pick one per query</p></div>
-  <div style="position:absolute;left:1148px;top:106px;font-size:24px;line-height:69px">
+  <div class="step" style="left:30px;top:240px">1</div>
+  <div class="card" style="left:30px;top:290px;width:232px;height:250px"><h3>C++ with val&lt;T&gt;</h3><p>Ordinary loops and branches over <span class="mono">val&lt;int&gt;</span>, <span class="mono">val&lt;T*&gt;</span></p></div>
+  <div class="step" style="left:300px;top:240px">2</div>
+  <div class="card" style="left:300px;top:290px;width:232px;height:250px"><h3>Trace</h3><p>Run it once. Every operation on a <span class="mono">val</span> is recorded.</p></div>
+  <div class="step" style="left:570px;top:240px">3</div>
+  <div class="card" style="left:570px;top:290px;width:232px;height:250px"><h3>SSA IR</h3><p>Trace becomes a CFG in SSA form, then runs through the Nautilus passes</p></div>
+  <div class="step" style="left:840px;top:240px">4</div>
+  <div class="card hi" style="left:840px;top:290px;width:235px;height:250px"><h3>Backend</h3><p>Same IR, four code generators: pick one per query</p></div>
+  <div style="position:absolute;left:1148px;top:276px;font-size:24px;line-height:69px">
     <div><span class="chip" style="background:var(--mlir)"></span>MLIR → LLVM</div>
     <div><span class="chip" style="background:var(--asmjit)"></span>AsmJit</div>
     <div><span class="chip" style="background:var(--tbcjit)"></span>tbc</div>
     <div><span class="chip" style="background:var(--cpp)"></span>C++</div>
   </div>
-  <div class="card" style="left:30px;top:410px;width:1045px;height:150px;background:#F3F3F3;border-color:#F3F3F3;box-shadow:none">
+  <div class="card" style="left:30px;top:30px;width:1045px;height:150px;background:#F3F3F3;border-color:#F3F3F3;box-shadow:none">
     <pre><span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; <b>conditionalSum</b>(<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; n, <span class="t">val</span>&lt;<span class="k">bool</span>*&gt; mask, <span class="t">val</span>&lt;<span class="k">int32_t</span>*&gt; a) {
   <span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; sum = <span class="n">0</span>;
   <span class="k">for</span> (<span class="t">val</span>&lt;<span class="k">int32_t</span>&gt; i = <span class="n">0</span>; i &lt; n; i++)  <span class="k">if</span> (mask[i]) sum += a[i];
