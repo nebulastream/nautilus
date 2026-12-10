@@ -279,7 +279,7 @@ mov [rbp + <b style="color:var(--asmjit)">▢a</b>], eax</pre><p style="margin-t
   <div class="card" style="left:687px;top:84px;width:305px;height:316px;padding:16px 18px"><h3 style="font-size:25px">Whole-module swap</h3><p style="font-size:20px;line-height:1.36">All functions of a module are promoted and swapped together, not one by one.</p><p style="font-size:20px;line-height:1.36;margin-top:12px;color:var(--ink)">One hot function pays for compiling the cold ones.</p></div>
   <div class="step" style="left:1015px;top:30px">4</div>
   <div class="card" style="left:1015px;top:84px;width:305px;height:316px;padding:16px 18px"><h3 style="font-size:25px">No cost model</h3><p style="font-size:20px;line-height:1.36">Nothing estimates whether the remaining work of a function pays for its MLIR compile.</p><p style="font-size:20px;line-height:1.36;margin-top:12px;color:var(--ink)">HyPer extrapolates pipeline progress to decide: Kohn, Leis, Neumann, ICDE 2018.</p></div>
-  <div class="card hi" style="left:30px;top:424px;width:1290px;height:130px;padding:18px 24px"><h3 style="font-size:24px">Where this could go</h3><p style="font-size:21px;color:var(--ink)">Count calls and loop trips · switch tiers at loop back-edges · promote single functions · a cost model picks what to compile</p></div>
+  <div class="card hi" style="left:30px;top:424px;width:1290px;height:130px;padding:18px 24px"><h3 style="font-size:24px">First: understand the backends</h3><p style="font-size:21px;color:var(--ink)">Before we can decide what to promote, we have to understand the characteristics of the different backends: compile cost, code quality and where each one breaks even.</p></div>
 </section>
 
 <!-- ============================================================ 6. Decision guide -->
