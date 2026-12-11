@@ -562,6 +562,14 @@ public:
 };
 
 namespace details {
+/// Advances `ptr` by `offsetBytes` bytes with the wrap-around semantics of the traced ADD on the pointer's integer
+/// value. The addition is done on uintptr_t, not on a uint8_t*: a negative offset reaches here as a wrapped size_t,
+/// and adding that to a pointer is undefined behavior (UBSan: "addition of unsigned offset ... overflowed").
+template <is_ptr ValueType>
+ValueType inline wrappingByteAdd(ValueType ptr, uintptr_t offsetBytes) {
+	return (ValueType) (reinterpret_cast<uintptr_t>(ptr) + offsetBytes);
+}
+
 /// Core of all pointer arithmetic with a traced offset: advances `left` by `offset` elements.
 /// Both operands are read in place, so neither is copied.
 template <is_ptr ValueType, is_integral_val IndexType>
@@ -587,11 +595,10 @@ val<ValueType> inline ptrAdd(const val<ValueType>& left, const IndexType& offset
 		return val<ValueType>(tc);
 	}
 #endif
-	auto newPtr =
-	    (ValueType) (((uint8_t*) left.value) +
-	                 details::RawValueResolver<
-	                     typename std::remove_cvref_t<decltype((offsetBytes))>::raw_type>::getRawValue(offsetBytes));
-	return val<ValueType>(newPtr);
+	auto rawOffsetBytes =
+	    details::RawValueResolver<typename std::remove_cvref_t<decltype((offsetBytes))>::raw_type>::getRawValue(
+	        offsetBytes);
+	return val<ValueType>(wrappingByteAdd(left.value, static_cast<uintptr_t>(rawOffsetBytes)));
 }
 
 /// Pointer arithmetic with an offset C++ already knows (a raw integral, bool or static_val), given as an element
@@ -615,7 +622,7 @@ val<ValueType> inline ptrAddStatic(const val<ValueType>& left, size_t count) {
 		return val<ValueType>(tc);
 	}
 #endif
-	return val<ValueType>((ValueType) (((uint8_t*) left.value) + offsetBytes));
+	return val<ValueType>(wrappingByteAdd(left.value, offsetBytes));
 }
 
 /// Element count of an offset C++ already knows, converted to size_t like the built-in pointer operators convert it

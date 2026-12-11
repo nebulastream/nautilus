@@ -453,6 +453,31 @@ void expressionTests(engine::NautilusEngine& engine) {
 		REQUIRE(f(0u, 15252585u) == 0u);
 		REQUIRE(f(0u, 15252586u) == 1u);
 	}
+	// Regression (differential fuzzer, issue #560): signed overflow wraps on every backend, the interpreter included;
+	// see i32WrapAdd in ExpressionFunctions.hpp.
+	SECTION("signedOverflowWraps") {
+		constexpr auto i32Max = std::numeric_limits<int32_t>::max();
+		constexpr auto i32Min = std::numeric_limits<int32_t>::min();
+		constexpr auto i64Max = std::numeric_limits<int64_t>::max();
+		constexpr auto i64Min = std::numeric_limits<int64_t>::min();
+		auto add32 = engine.registerFunction(i32WrapAdd);
+		REQUIRE(add32(i32Max, 1) == i32Min);
+		REQUIRE(add32(i32Min, -1) == i32Max);
+		auto sub32 = engine.registerFunction(i32WrapSub);
+		REQUIRE(sub32(0, i32Min) == i32Min);
+		REQUIRE(sub32(i32Min, 1) == i32Max);
+		auto mul32 = engine.registerFunction(i32WrapMul);
+		REQUIRE(mul32(65536, 65536) == 0);
+		REQUIRE(mul32(i32Min, -1) == i32Min);
+		REQUIRE(mul32(123456789, 1000) == -1097262584);
+		auto add64 = engine.registerFunction(i64WrapAdd);
+		REQUIRE(add64(i64Max, 1) == i64Min);
+		auto mul64 = engine.registerFunction(i64WrapMul);
+		REQUIRE(mul64(int64_t {1} << 32, int64_t {1} << 32) == 0);
+		REQUIRE(mul64(i64Min, -1) == i64Min);
+		auto mul16 = engine.registerFunction(i16WrapMul);
+		REQUIRE(mul16(int16_t {300}, int16_t {300}) == int16_t {24464});
+	}
 	// Regression (differential fuzzer, issue #542): f32 constant folding must
 	// round to float; see f32ConstProductUnderflowIsNonZero in ExpressionFunctions.hpp.
 	SECTION("f32ConstProductUnderflowIsNonZero") {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/common/WrappingArithmetic.hpp"
 #include "nautilus/compiler/backends/tbc/TBCCode.hpp"
 #include <cstring>
 #include <type_traits>
@@ -48,17 +49,17 @@ inline void opMovImm(const Instr& i, uint64_t* fp) {
 
 template <class T>
 inline void opAdd(const Instr& i, uint64_t* fp) {
-	writeReg<T>(fp, i.a, static_cast<T>(readReg<T>(fp, i.b) + readReg<T>(fp, i.c)));
+	writeReg<T>(fp, i.a, static_cast<T>(common::wrappingAdd(readReg<T>(fp, i.b), readReg<T>(fp, i.c))));
 }
 
 template <class T>
 inline void opSub(const Instr& i, uint64_t* fp) {
-	writeReg<T>(fp, i.a, static_cast<T>(readReg<T>(fp, i.b) - readReg<T>(fp, i.c)));
+	writeReg<T>(fp, i.a, static_cast<T>(common::wrappingSub(readReg<T>(fp, i.b), readReg<T>(fp, i.c))));
 }
 
 template <class T>
 inline void opMul(const Instr& i, uint64_t* fp) {
-	writeReg<T>(fp, i.a, static_cast<T>(readReg<T>(fp, i.b) * readReg<T>(fp, i.c)));
+	writeReg<T>(fp, i.a, static_cast<T>(common::wrappingMul(readReg<T>(fp, i.b), readReg<T>(fp, i.c))));
 }
 
 template <class T>
@@ -73,17 +74,20 @@ inline void opMod(const Instr& i, uint64_t* fp) {
 
 template <class T>
 inline void opAddImm(const Instr& i, uint64_t* fp) {
-	writeReg<T>(fp, i.a, static_cast<T>(readReg<T>(fp, i.b) + static_cast<T>(static_cast<int16_t>(i.c))));
+	writeReg<T>(fp, i.a,
+	            static_cast<T>(common::wrappingAdd(readReg<T>(fp, i.b), static_cast<T>(static_cast<int16_t>(i.c)))));
 }
 
 template <class T>
 inline void opSubImm(const Instr& i, uint64_t* fp) {
-	writeReg<T>(fp, i.a, static_cast<T>(readReg<T>(fp, i.b) - static_cast<T>(static_cast<int16_t>(i.c))));
+	writeReg<T>(fp, i.a,
+	            static_cast<T>(common::wrappingSub(readReg<T>(fp, i.b), static_cast<T>(static_cast<int16_t>(i.c)))));
 }
 
 template <class T>
 inline void opMulImm(const Instr& i, uint64_t* fp) {
-	writeReg<T>(fp, i.a, static_cast<T>(readReg<T>(fp, i.b) * static_cast<T>(static_cast<int16_t>(i.c))));
+	writeReg<T>(fp, i.a,
+	            static_cast<T>(common::wrappingMul(readReg<T>(fp, i.b), static_cast<T>(static_cast<int16_t>(i.c)))));
 }
 
 template <class T>

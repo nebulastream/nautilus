@@ -297,6 +297,33 @@ val<uint32_t> u32WrapSubThenCompare(val<uint32_t> x, val<uint32_t> y) {
 	return result;
 }
 
+// Issue #560: signed +, - and * wrap around in two's complement on every backend. Uncompiled (interpreted) execution
+// used to compute them with plain signed C++ arithmetic, which is undefined behavior on overflow.
+val<int32_t> i32WrapAdd(val<int32_t> x, val<int32_t> y) {
+	return x + y;
+}
+
+val<int32_t> i32WrapSub(val<int32_t> x, val<int32_t> y) {
+	return x - y;
+}
+
+val<int32_t> i32WrapMul(val<int32_t> x, val<int32_t> y) {
+	return x * y;
+}
+
+val<int64_t> i64WrapAdd(val<int64_t> x, val<int64_t> y) {
+	return x + y;
+}
+
+val<int64_t> i64WrapMul(val<int64_t> x, val<int64_t> y) {
+	return x * y;
+}
+
+// Narrow operands promote to int32, so the product only wraps once it is narrowed back.
+val<int16_t> i16WrapMul(val<int16_t> x, val<int16_t> y) {
+	return static_cast<val<int16_t>>(x * y);
+}
+
 // Issue #542: constant folding computed f32 arithmetic in double without rounding back to float, so an f32 product
 // that underflows to 0 stayed nonzero and one that overflows to inf stayed finite. Operands are all constants, so the
 // whole expression is folded before any backend sees it.
