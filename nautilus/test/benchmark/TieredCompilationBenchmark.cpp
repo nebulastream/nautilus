@@ -119,6 +119,12 @@ TEST_CASE("Tiered Execution Throughput Benchmark") {
 			    module.registerFunction<val<int32_t>(val<int32_t>)>("f", benchAddOne);
 			    auto compiled = module.compile();
 			    auto fn = compiled.getFunction<int32_t(int32_t)>("f");
+			    // Catch2 runs this whole lambda, compile included, once per
+			    // sample and times only meter.measure(). Call once first so
+			    // first-call work stays out of the measured region: lazy MLIR
+			    // generates its machine code there, which spread over one
+			    // sample's iterations showed up as ~100+ ns of call overhead.
+			    (void) fn(42);
 			    meter.measure([&fn] { return fn(42); });
 		    });
 	}
@@ -131,6 +137,7 @@ TEST_CASE("Tiered Execution Throughput Benchmark") {
 		module.registerFunction<val<int32_t>(val<int32_t>)>("f", benchAddOne);
 		auto compiled = module.compile();
 		auto fn = compiled.getFunction<int32_t(int32_t)>("f");
+		(void) fn(42);
 		meter.measure([&fn] { return fn(42); });
 	});
 }

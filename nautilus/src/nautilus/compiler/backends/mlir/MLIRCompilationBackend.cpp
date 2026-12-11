@@ -198,8 +198,12 @@ std::unique_ptr<Executable> MLIRCompilationBackend::compile(const std::shared_pt
 	// first call of a compiled function. With eager compilation it is
 	// generated here instead, inside the compile and its statistics.
 	if (options.getOptionOrDefault("mlir.eager_compilation", false)) {
+		const auto codegenStart = std::chrono::steady_clock::now();
 		if (auto err = engine->materialize()) {
 			throw RuntimeException(fmt::format("Could not generate machine code: {}", llvm::toString(std::move(err))));
+		}
+		if (statistics != nullptr) {
+			statistics->recordTimingMs("jit.codegen.ms", codegenStart);
 		}
 	}
 	if (statistics != nullptr) {
