@@ -174,7 +174,10 @@ def run(args):
                 if (configuration["name"], query["label"]) in failures:
                     continue
                 process, measured, compilations = systest.run(configuration["options"], work_dir, statistics_file, [location])
-                if measured is None or [m["query name"] for m in measured] != [name] or not check_backend(configuration, compilations):
+                # NebulaStream reports execution in whole milliseconds and leaves a query that finished
+                # in less than one out of its measurements: that run passed, but has no execution time.
+                passed = measured == [] or (measured is not None and [m["query name"] for m in measured] == [name])
+                if not passed or not check_backend(configuration, compilations):
                     print(process.stdout[-3000:], process.stderr[-3000:], sep="\n")
                     level = "warning" if configuration.get("optional") else "error"
                     print(f"::{level}::query '{query['label']}' ({name}) failed under '{configuration['name']}' in round {round_number}")
@@ -183,7 +186,8 @@ def run(args):
                 phases = phase_sums(compilations)
                 result["queries"].append({
                     "configuration": configuration["name"], "label": query["label"], "query": name, "round": round_number,
-                    "execution_ms": measured[0]["time"] * 1000, "compilation_ms": phases.get("compilation.totalMs", 0.0),
+                    "execution_ms": measured[0]["time"] * 1000 if measured else None,
+                    "compilation_ms": phases.get("compilation.totalMs", 0.0),
                     "pipelines": len(compilations), "phases_ms": phases,
                     "ir_operations": sum(c.get("ir.operations", 0) for c in compilations if isinstance(c.get("ir.operations"), int)),
                 })
@@ -226,12 +230,15 @@ def geometric_mean(values):
 
 
 def per_query(result):
-    """{(configuration, label): (query, compilation median, execution best, pipelines, rounds, passes)}"""
+    """{(configuration, label): (query, compilation median, execution best, pipelines, rounds, passes)}
+
+    The execution best is None for a query no round could time (under a millisecond)."""
     grouped = {}
     for run in result["queries"]:
         grouped.setdefault((run["configuration"], run["label"]), []).append(run)
     return {key: (runs[0]["query"], statistics.median(r["compilation_ms"] for r in runs),
-                  min(r["execution_ms"] for r in runs), runs[0]["pipelines"], len(runs), pass_medians(runs))
+                  min((r["execution_ms"] for r in runs if r["execution_ms"] is not None), default=None),
+                  runs[0]["pipelines"], len(runs), pass_medians(runs))
             for key, runs in grouped.items()}
 
 
@@ -285,7 +292,8 @@ def report(args):
                 query, compilation, execution, pipelines, rounds, medians = queries[(configuration, label)]
                 extra = f"{query}, {pipelines} pipelines, {rounds} rounds"
                 add(f"{configuration} query {label}: compilation", "ms", compilation, f"{extra}\n{passes_extra(medians)}")
-                add(f"{configuration} query {label}: execution", "ms", execution, extra)
+                if execution is not None:
+                    add(f"{configuration} query {label}: execution", "ms", execution, extra)
     for suite in result["suites"]:
         name, extra = suite["configuration"], f"{suite['pipelines']} pipelines"
         add(f"{name} suite compilation: total", "ms", suite["phases_ms"].get("compilation.totalMs", 0.0), extra)
@@ -311,7 +319,8 @@ def report(args):
         for title, column in (("Compilation (ms)", 1), ("Execution (ms)", 2)):
             f.write(f"| {title} | " + " | ".join(configurations) + " |\n|---|" + "---|" * len(configurations) + "\n")
             for label in labels:
-                cells = [f"{queries[(c, label)][column]:,.1f}" if (c, label) in queries else "–" for c in configurations]
+                cells = [("< 1" if queries[(c, label)][column] is None else f"{queries[(c, label)][column]:,.1f}")
+                         if (c, label) in queries else "–" for c in configurations]
                 f.write(f"| {label} | " + " | ".join(cells) + " |\n")
             f.write("\n")
         if result["suites"]:
@@ -329,7 +338,8 @@ def compare(args):
     base, head = per_query(json.load(open(args.base))), per_query(json.load(open(args.head)))
     print(f"{'configuration':20} {'query':40} {'compile base':>12} {'head':>9} {'ratio':>6}   {'exec base':>9} {'head':>9} {'ratio':>6}")
     for key in sorted(base.keys() & head.keys()):
-        b, h = base[key], head[key]
+        # An untimed execution ran in under a millisecond.
+        b, h = [(*q[:2], 0.0 if q[2] is None else q[2], *q[3:]) for q in (base[key], head[key])]
         print(f"{key[0]:20} {key[1][:40]:40} {b[1]:12.1f} {h[1]:9.1f} {h[1] / max(b[1], 1e-3):6.2f}   "
               f"{b[2]:9.2f} {h[2]:9.2f} {h[2] / max(b[2], 1e-3):6.2f}")
 
