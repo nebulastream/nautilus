@@ -6,8 +6,30 @@
 #include "nautilus/val_ptr.hpp"
 #include <catch2/catch_all.hpp>
 #include <limits>
+#include <utility>
+#include <vector>
 
 namespace nautilus::engine {
+
+template <typename T>
+void checkNegatedFloatCompares(engine::NautilusEngine& engine) {
+	const T nan = std::numeric_limits<T>::quiet_NaN();
+	const std::vector<std::pair<T, T>> inputs = {{nan, T(1)},  {T(1), nan},  {nan, nan},
+	                                             {T(1), T(2)}, {T(2), T(1)}, {T(1), T(1)}};
+	auto lt = engine.registerFunction(notLessThan<T>);
+	auto le = engine.registerFunction(notLessEquals<T>);
+	auto gt = engine.registerFunction(notGreaterThan<T>);
+	auto ge = engine.registerFunction(notGreaterEquals<T>);
+	auto branch = engine.registerFunction(branchOnNotLessThan<T>);
+	for (const auto& [a, b] : inputs) {
+		CAPTURE(a, b);
+		REQUIRE(lt(a, b) == !(a < b));
+		REQUIRE(le(a, b) == !(a <= b));
+		REQUIRE(gt(a, b) == !(a > b));
+		REQUIRE(ge(a, b) == !(a >= b));
+		REQUIRE(branch(a, b) == (!(a < b) ? 1 : 0));
+	}
+}
 
 void boolTest(engine::NautilusEngine& engine) {
 
@@ -258,6 +280,13 @@ void boolTest(engine::NautilusEngine& engine) {
 		auto f = engine.registerFunction(invokeU32ThenCastToU64);
 		REQUIRE(f(uint32_t {0}) == 0u);
 		REQUIRE(f(uint32_t {0xFFFFFFFFu}) == 0xFFFFFFFFu);
+	}
+
+	// `!(a < b)` is not `a >= b` for floats: with a NaN operand both
+	// comparisons are false, so the negation is true.
+	SECTION("negatedFloatCompareWithNaN") {
+		checkNegatedFloatCompares<float>(engine);
+		checkNegatedFloatCompares<double>(engine);
 	}
 
 #ifdef ENABLE_SHORT_CIRCUIT_BOOL

@@ -505,6 +505,51 @@ TEST_CASE("AlgebraicSimplification: not(compare) inverts the comparator") {
 	REQUIRE(newCmp->getRightInput() == y);
 }
 
+TEST_CASE("AlgebraicSimplification: not(ordered float compare) is kept") {
+	// `!(x < y)` is true for a NaN operand, `x >= y` is false: no inversion.
+	for (const auto stamp : {Type::f32, Type::f64}) {
+		for (const auto cmpKind : {compiler::ir::CompareOperation::LT, compiler::ir::CompareOperation::LE,
+		                           compiler::ir::CompareOperation::GT, compiler::ir::CompareOperation::GE}) {
+			auto ir = std::make_shared<IRGraph>("as-not-float-compare");
+			auto& arena = ir->getArena();
+			auto* x = arena.create<BasicBlockArgument>(OperationIdentifier {1}, stamp);
+			auto* y = arena.create<BasicBlockArgument>(OperationIdentifier {2}, stamp);
+			auto* entry = arena.create<BasicBlock>(arena, BlockIdentifier {0}, std::vector<BasicBlockArgument*> {x, y});
+			auto* cmp = entry->addOperation<compiler::ir::CompareOperation>(OperationIdentifier {3}, x, y, cmpKind);
+			auto* notCmp = entry->addOperation<compiler::ir::NotOperation>(OperationIdentifier {4}, cmp);
+			entry->addOperation<compiler::ir::ReturnOperation>(notCmp);
+			wrapInGraph(ir, entry, Type::b, {stamp, stamp});
+
+			runPass(*ir);
+
+			REQUIRE(returnValueOf(*ir) == notCmp);
+			REQUIRE(notCmp->getInput() == cmp);
+			REQUIRE(cmp->getComparator() == cmpKind);
+		}
+	}
+}
+
+TEST_CASE("AlgebraicSimplification: not(float eq/ne) still inverts") {
+	// EQ/NE negate exactly for NaN too: `!(x == y)` is `x != y`.
+	auto ir = std::make_shared<IRGraph>("as-not-float-eq");
+	auto& arena = ir->getArena();
+	auto* x = arena.create<BasicBlockArgument>(OperationIdentifier {1}, Type::f64);
+	auto* y = arena.create<BasicBlockArgument>(OperationIdentifier {2}, Type::f64);
+	auto* entry = arena.create<BasicBlock>(arena, BlockIdentifier {0}, std::vector<BasicBlockArgument*> {x, y});
+	auto* cmp = entry->addOperation<compiler::ir::CompareOperation>(OperationIdentifier {3}, x, y,
+	                                                                compiler::ir::CompareOperation::EQ);
+	auto* notCmp = entry->addOperation<compiler::ir::NotOperation>(OperationIdentifier {4}, cmp);
+	entry->addOperation<compiler::ir::ReturnOperation>(notCmp);
+	wrapInGraph(ir, entry, Type::b, {Type::f64, Type::f64});
+
+	runPass(*ir);
+
+	REQUIRE(countOpsOfType(*ir, Operation::OperationType::NotOp) == 0);
+	auto* newCmp = compiler::ir::dyn_cast<compiler::ir::CompareOperation>(returnValueOf(*ir));
+	REQUIRE(newCmp != nullptr);
+	REQUIRE(newCmp->getComparator() == compiler::ir::CompareOperation::NE);
+}
+
 // ---- Casts -------------------------------------------------------------
 
 TEST_CASE("AlgebraicSimplification: cast to the identical stamp is elided") {

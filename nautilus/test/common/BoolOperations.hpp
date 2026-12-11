@@ -400,4 +400,35 @@ val<int32_t> shortCircuitGuardNullDeref(val<int32_t*> p) {
 }
 #endif
 
+// Negated ordered float comparisons. With a NaN operand every ordered
+// comparison is false, so each of these returns true; `!(a < b)` must not be
+// rewritten to `a >= b`.
+template <typename T>
+val<bool> notLessThan(val<T> a, val<T> b) {
+	return !(a < b);
+}
+
+template <typename T>
+val<bool> notLessEquals(val<T> a, val<T> b) {
+	return !(a <= b);
+}
+
+template <typename T>
+val<bool> notGreaterThan(val<T> a, val<T> b) {
+	return !(a > b);
+}
+
+template <typename T>
+val<bool> notGreaterEquals(val<T> a, val<T> b) {
+	return !(a >= b);
+}
+
+template <typename T>
+val<int32_t> branchOnNotLessThan(val<T> a, val<T> b) {
+	if (!(a < b)) {
+		return 1;
+	}
+	return 0;
+}
+
 } // namespace nautilus::engine
