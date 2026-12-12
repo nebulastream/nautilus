@@ -106,6 +106,13 @@ void forEachOperand(Operation* user, Fn&& fn) {
 	}
 }
 
+Operation* getOperand(Operation* user, uint32_t operandIndex) {
+	if (operandIndex >= FunctionRewriter::destructorOperandBase) {
+		return getDestructorOperand(*user, operandIndex - FunctionRewriter::destructorOperandBase);
+	}
+	return user->getInputs()[operandIndex];
+}
+
 void setOperand(Operation* user, uint32_t operandIndex, Operation* value) {
 	if (operandIndex >= FunctionRewriter::destructorOperandBase) {
 		setDestructorOperand(*user, operandIndex - FunctionRewriter::destructorOperandBase, value);
@@ -178,6 +185,24 @@ void FunctionRewriter::replaceAllUses(Operation* from, Operation* to) {
 	if (to != nullptr) {
 		auto& toUses = uses_[to];
 		toUses.insert(toUses.end(), moved.begin(), moved.end());
+	}
+}
+
+void FunctionRewriter::replaceOperand(Operation* user, uint32_t operandIndex, Operation* value) {
+	if (auto* old = getOperand(user, operandIndex); old != nullptr) {
+		if (auto it = uses_.find(old); it != uses_.end()) {
+			auto& vec = it->second;
+			vec.erase(std::remove_if(vec.begin(), vec.end(),
+			                         [&](const Use& u) { return u.user == user && u.operandIndex == operandIndex; }),
+			          vec.end());
+			if (vec.empty()) {
+				uses_.erase(it);
+			}
+		}
+	}
+	setOperand(user, operandIndex, value);
+	if (value != nullptr) {
+		uses_[value].push_back(Use {user, operandIndex});
 	}
 }
 

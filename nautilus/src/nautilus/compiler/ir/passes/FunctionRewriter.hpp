@@ -127,6 +127,13 @@ public:
 	/// gains exactly the moved uses and no other operand's use count changes.
 	void replaceAllUses(Operation* from, Operation* to);
 
+	/// Points operand @p operandIndex of @p user (an `Operation::inputs`
+	/// index, or `destructorOperandBase + i` for a destructor address; see
+	/// `Use`) at @p value, keeping the use table in step: the old operand
+	/// loses this one use and @p value gains it. @p user keeps its identity,
+	/// so its other uses and its type are untouched. O(uses(old operand)).
+	void replaceOperand(Operation* user, uint32_t operandIndex, Operation* value);
+
 	// ── Identifiers ──
 
 	/// Strictly greater than every identifier that existed in the function

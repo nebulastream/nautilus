@@ -954,6 +954,36 @@ TEST_CASE("FunctionRewriter session: without a session a ScopedRewriter owns its
 	CHECK(RewriterSession::current() == nullptr);
 }
 
+TEST_CASE("FunctionRewriter replaceOperand: rewires one operand and keeps the use table in step") {
+	auto ir = makeFoldableGraph();
+	auto* fn = const_cast<FunctionOperation*>(ir->getFunctionOperations().front());
+	auto* c1 = findOp(*fn, 1);
+	auto* c2 = findOp(*fn, 2);
+	auto* sum = findOp(*fn, 3);
+	auto* cast = findOp(*fn, 4);
+
+	RewriterSession session;
+	{
+		ScopedRewriter rewriter(*fn, ir->getArena());
+		rewriter->replaceOperand(sum, 1, c1);
+		CHECK(findOp(*fn, 3) == sum); // rewired in place, not replaced
+		CHECK(sum->getInputs()[0] == c1);
+		CHECK(sum->getInputs()[1] == c1);
+		CHECK(rewriter->useCount(c1) == 2);
+		CHECK(rewriter->useCount(c2) == 0);
+		CHECK(rewriter->useCount(sum) == 1);
+		CHECK(rewriter->usesOf(sum)[0].user == cast);
+	}
+	{
+		// A later pass on the shared rewriter sees c2 as dead and can sweep it.
+		ScopedRewriter rewriter(*fn, ir->getArena());
+		CHECK(rewriter->eraseIfDead(c2) == 1);
+		CHECK(rewriter->eraseIfDead(c1) == 0);
+	}
+	CHECK(findOp(*fn, 2) == nullptr);
+	requireVerifierClean(*ir);
+}
+
 TEST_CASE("OperationTable: finds, erases and re-inserts keys through collisions and growth") {
 	std::pmr::monotonic_buffer_resource memory;
 	OperationTable<std::pmr::vector<int>> table(&memory);
