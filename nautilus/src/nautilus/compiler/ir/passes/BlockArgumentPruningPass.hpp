@@ -53,6 +53,9 @@ public:
 	std::string getName() const override {
 		return "BlockArgumentPruning";
 	}
+	bool editsOnlyThroughRewriter() const override {
+		return true;
+	}
 };
 
 } // namespace nautilus::compiler::ir

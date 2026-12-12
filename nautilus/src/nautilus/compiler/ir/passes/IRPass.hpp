@@ -35,6 +35,16 @@ public:
 	/// A short identifier used for logging and for the per-pass IR-dump
 	/// stage name (`after_<name>`). Lower-camel-case preferred.
 	virtual std::string getName() const = 0;
+
+	/// Whether every change this pass makes to a function goes through the
+	/// `FunctionRewriter` a `ScopedRewriter` hands it. Only such a pass may
+	/// share the rewriters of its `IRPassManager` group (see
+	/// `RewriterSession`), whose tables the passes after it rely on. Any
+	/// other pass -- the default -- runs with rewriters of its own, and the
+	/// group's shared rewriters are rebuilt after it changes the graph.
+	virtual bool editsOnlyThroughRewriter() const {
+		return false;
+	}
 };
 
 } // namespace nautilus::compiler::ir

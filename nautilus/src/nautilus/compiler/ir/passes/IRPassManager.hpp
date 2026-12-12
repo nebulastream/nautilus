@@ -15,6 +15,8 @@ class CompilationStatistics;
 
 namespace nautilus::compiler::ir {
 
+class RewriterSession;
+
 /**
  * @brief Orchestrates a sequence of `IRPass` groups over an `IRGraph`.
  *
@@ -23,7 +25,9 @@ namespace nautilus::compiler::ir {
  *  - `ir.verifyBeforePipeline` (bool, default false): verify once before
  *    any pass runs.
  *  - `ir.verifyAfterEachPass`  (bool, default false): verify after every
- *    pass. Useful with `ir.failOnVerifyError` to pinpoint a broken pass.
+ *    pass, and check that the rewriters the group's passes share still
+ *    match the IR (see `RewriterSession`). Useful with
+ *    `ir.failOnVerifyError` to pinpoint a broken pass.
  *  - `ir.failOnVerifyError`    (bool, default false): throw a
  *    `RuntimeException` instead of logging verifier errors.
  *  - `ir.dumpAfterEachPass`    (bool, default false): hand the IR string
@@ -110,6 +114,9 @@ private:
 	const IRPrintOptions* printOptions;
 
 	void verifyAndReport(const IRGraph& ir, const char* stage);
+	/// With `ir.verifyAfterEachPass`: reports (or, with `ir.failOnVerifyError`,
+	/// throws on) every shared rewriter whose tables no longer match the IR.
+	void verifySharedRewriters(const RewriterSession& rewriters, const char* stage);
 };
 
 } // namespace nautilus::compiler::ir

@@ -14,6 +14,7 @@
 #include <memory_resource>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -217,6 +218,13 @@ public:
 	/// destructor, so a session never leaves erased ops behind.
 	void compactErasedOperations();
 
+	/// Compares the use and definition tables with what a rewriter built
+	/// from the function now would hold, and describes every difference, one
+	/// string each; empty when they agree. A difference means the function
+	/// was changed without going through this rewriter. O(function); meant
+	/// for verification, not for passes.
+	[[nodiscard]] std::vector<std::string> findTableMismatches() const;
+
 	~FunctionRewriter();
 	FunctionRewriter(const FunctionRewriter&) = delete;
 	FunctionRewriter& operator=(const FunctionRewriter&) = delete;
@@ -353,10 +361,14 @@ private:
  *
  * Building a rewriter is O(function), and every pass of a fixed-point group
  * builds one per function in every round -- on TPC-H kernels that was most
- * of the IR passes' time. Since every mutation goes through the rewriter
- * (its session discipline), its tables stay valid from one pass to the next,
- * so the passes `IRPassManager` runs as a group share one per function
- * instead, through `ScopedRewriter`.
+ * of the IR passes' time. A rewriter's tables stay valid from one pass to
+ * the next only while every change to the function goes through it, so the
+ * sharing is opt-in: `IRPassManager` lets a pass use the session only when
+ * the pass declares that contract (`IRPass::editsOnlyThroughRewriter`).
+ * Any other pass runs with the session paused (`Pause`), and if it changed
+ * the graph the session drops its rewriters (`clear`), so the next pass
+ * builds fresh ones. `findTableMismatches` checks the contract; the pass
+ * manager runs it after every pass when `ir.verifyAfterEachPass` is set.
  *
  * Sessions nest: opening one hides the enclosing session until it closes.
  */
@@ -372,6 +384,27 @@ public:
 
 	/// The session's rewriter for @p fn, built on first use.
 	FunctionRewriter& rewriterFor(FunctionOperation& fn, common::Arena& arena);
+
+	/// Drops every rewriter, for after the graph changed without them.
+	void clear();
+
+	/// `FunctionRewriter::findTableMismatches` of every rewriter in the
+	/// session, each prefixed with its function's name.
+	[[nodiscard]] std::vector<std::string> findTableMismatches() const;
+
+	/// Hides the open session (and any enclosing one) from `ScopedRewriter`
+	/// while it lives, so a pass that does not keep a rewriter in step gets
+	/// rewriters of its own.
+	class Pause {
+	public:
+		Pause();
+		~Pause();
+		Pause(const Pause&) = delete;
+		Pause& operator=(const Pause&) = delete;
+
+	private:
+		RewriterSession* paused_;
+	};
 
 private:
 	std::unordered_map<const FunctionOperation*, std::unique_ptr<FunctionRewriter>> rewriters_;

@@ -57,6 +57,9 @@ public:
 	std::string getName() const override {
 		return "ConstantFoldingAndCopyPropagation";
 	}
+	bool editsOnlyThroughRewriter() const override {
+		return true;
+	}
 };
 
 } // namespace nautilus::compiler::ir

@@ -56,6 +56,9 @@ public:
 	std::string getName() const override {
 		return "StrengthReduction";
 	}
+	bool editsOnlyThroughRewriter() const override {
+		return true;
+	}
 };
 
 } // namespace nautilus::compiler::ir

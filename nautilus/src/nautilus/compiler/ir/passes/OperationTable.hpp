@@ -135,6 +135,16 @@ public:
 		return size_;
 	}
 
+	/// Calls @p fn with every entry in the table, in no particular order.
+	template <typename Fn>
+	void forEach(Fn&& fn) const {
+		for (const auto& slot : slots_) {
+			if (slot.key != nullptr) {
+				fn(entries_[slot.entry]);
+			}
+		}
+	}
+
 private:
 	struct Slot {
 		const Operation* key = nullptr;

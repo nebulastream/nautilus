@@ -7,7 +7,10 @@
 #include "nautilus/compiler/ir/util/ControlFlowUtil.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include <algorithm>
+#include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace nautilus::compiler::ir {
 
@@ -286,6 +289,86 @@ void FunctionRewriter::compactErasedOperations() {
 	}
 	pendingErase_.clear();
 	dirtyBlocks_.clear();
+}
+
+std::vector<std::string> FunctionRewriter::findTableMismatches() const {
+	const auto opName = [](const Operation* op) {
+		return op->getIdentifier().toString();
+	};
+	const auto blockName = [](const BasicBlock* block) {
+		return "block " + std::to_string(block->getIdentifier().getId());
+	};
+	using UseList = std::vector<std::pair<const Operation*, uint32_t>>;
+
+	// What a rewriter built from the function now would hold. Operations
+	// awaiting `compactErasedOperations` are already out of the tables.
+	std::unordered_map<const Operation*, BasicBlock*> definitions;
+	std::unordered_map<const Operation*, UseList> uses;
+	const auto recordUses = [&](Operation* user) {
+		forEachOperand(user, [&](uint32_t i, Operation* operand) {
+			if (operand != nullptr) {
+				uses[operand].emplace_back(user, i);
+			}
+		});
+	};
+	for (auto* block : fn_.getBasicBlocks()) {
+		for (auto* arg : block->getArguments()) {
+			definitions[arg] = block;
+		}
+		for (auto* op : block->getOperations()) {
+			if (pendingErase_.contains(op)) {
+				continue;
+			}
+			definitions[op] = block;
+			recordUses(op);
+			for (auto* inv : getSuccessorInvocations(*op)) {
+				recordUses(inv);
+			}
+		}
+	}
+
+	std::vector<std::string> mismatches;
+	for (const auto& [op, block] : definitions) {
+		const auto it = defBlock_.find(op);
+		if (it == defBlock_.end()) {
+			mismatches.push_back(opName(op) + " is defined in " + blockName(block) +
+			                     " but missing from the definition table");
+		} else if (it->second != block) {
+			mismatches.push_back(opName(op) + " is defined in " + blockName(block) +
+			                     " but the definition table names " + blockName(it->second));
+		}
+	}
+	defBlock_.forEach([&](const auto& entry) {
+		if (!definitions.contains(entry.first)) {
+			mismatches.push_back(opName(entry.first) + " is in the definition table but not in the function");
+		}
+	});
+
+	const auto tableUses = [&](const Operation* op) {
+		UseList list;
+		if (const auto it = uses_.find(op); it != uses_.end()) {
+			for (const auto& use : it->second) {
+				list.emplace_back(use.user, use.operandIndex);
+			}
+		}
+		std::sort(list.begin(), list.end());
+		return list;
+	};
+	for (auto& [op, list] : uses) {
+		std::sort(list.begin(), list.end());
+		const auto recorded = tableUses(op);
+		if (recorded != list) {
+			mismatches.push_back(opName(op) + " has " + std::to_string(list.size()) + " use(s) in the function but " +
+			                     std::to_string(recorded.size()) + " in the use table");
+		}
+	}
+	uses_.forEach([&](const auto& entry) {
+		if (!uses.contains(entry.first) && !entry.second.empty()) {
+			mismatches.push_back(opName(entry.first) + " has no use in the function but " +
+			                     std::to_string(entry.second.size()) + " in the use table");
+		}
+	});
+	return mismatches;
 }
 
 FunctionRewriter::~FunctionRewriter() {
@@ -666,6 +749,28 @@ RewriterSession::~RewriterSession() {
 
 RewriterSession* RewriterSession::current() {
 	return openSession;
+}
+
+void RewriterSession::clear() {
+	rewriters_.clear();
+}
+
+std::vector<std::string> RewriterSession::findTableMismatches() const {
+	std::vector<std::string> mismatches;
+	for (const auto& [fn, rewriter] : rewriters_) {
+		for (auto& mismatch : rewriter->findTableMismatches()) {
+			mismatches.push_back(fn->getName() + ": " + std::move(mismatch));
+		}
+	}
+	return mismatches;
+}
+
+RewriterSession::Pause::Pause() : paused_(openSession) {
+	openSession = nullptr;
+}
+
+RewriterSession::Pause::~Pause() {
+	openSession = paused_;
 }
 
 FunctionRewriter& RewriterSession::rewriterFor(FunctionOperation& fn, common::Arena& arena) {
