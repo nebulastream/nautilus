@@ -1,7 +1,9 @@
 nautilus {
 execute($1:ui32, $2:ui32) :ui32 {
 Block_0($1:ui32, $2:ui32):
-	$3 = $1 >> $2 :ui32
-	return ($3) :ui32
+	$3 = 31 :ui32
+	$4 = $2 & $3 :ui32
+	$5 = $1 >> $4 :ui32
+	return ($5) :ui32
 }
 } //nautilus

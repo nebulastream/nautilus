@@ -83,6 +83,19 @@ void gpuExecutionTest(engine::NautilusEngine& engine) {
 		// CPU fallback: kernel runs once at threadIdx=0
 		REQUIRE(c[0] == 11);
 	}
+
+	SECTION("kernel launch with division") {
+		uint32_t a[] = {100, 200, 300};
+		uint32_t b[] = {7, 2, 3};
+		uint32_t c[] = {0, 0, 0};
+		auto f = engine.registerFunction(gpuLaunchVecDiv);
+		f(a, b, c);
+		// CPU fallback: kernel runs once at threadIdx=0
+		REQUIRE(c[0] == 14);
+		// On the CPU, the division by zero throws like everywhere else (see docs/semantics.md).
+		b[0] = 0;
+		REQUIRE_THROWS_AS(f(a, b, c), IntegerDivisionByZero);
+	}
 }
 
 TEST_CASE("GPU Interpreter Test") {

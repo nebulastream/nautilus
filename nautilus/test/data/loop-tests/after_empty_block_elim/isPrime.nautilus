@@ -1,33 +1,51 @@
 nautilus {
+declare external #0 func_*() :void
 execute($1:i32) :bool {
 Block_0($1:i32):
 	$2 = false :bool
 	$3 = true :bool
 	$4 = 1 :i32
 	$5 = $1 <= $4 :bool
-	if $5 ? Block_8($2) : Block_2() :void
+	if $5 ? Block_11($2) : Block_2() :void
 
-Block_8($2:bool):
+Block_11($2:bool):
 	return ($2) :bool
 
 Block_2():
 	$8 = 2 :i32
-	br Block_7($8) :void
+	br Block_10($8) :void
 
-Block_7($8:i32):
+Block_10($8:i32):
 	$9 = $8 * $8 :i32
 	$10 = $9 <= $1 :bool
-	if $10 ? Block_3() : Block_8($3) :void
+	if $10 ? Block_3() : Block_11($3) :void
 
 Block_3():
-	$12 = $1 % $8 :i32
-	$13 = 0 :i32
-	$14 = $12 == $13 :bool
-	if $14 ? Block_8($2) : Block_6() :void
+	$12 = -1 :i32
+	$13 = $8 == $12 :bool
+	$14 = 0 :i32
+	$15 = $8 == $14 :bool
+	if $15 ? Block_5() : Block_6() :void
+
+Block_5():
+	call func_*#0() :void
+	$18 = 1 :i32
+	br Block_9($18) :void
+
+Block_9($18:i32):
+	$19 :i32
+	$20 = $1 % $19 :i32
+	$21 = 0 :i32
+	$22 = $20 == $21 :bool
+	if $22 ? Block_11($2) : Block_8() :void
+
+Block_8():
+	$28 = 1 :i32
+	$29 = $8 + $28 :i32
+	br Block_10($29) :void
 
 Block_6():
-	$18 = 1 :i32
-	$19 = $8 + $18 :i32
-	br Block_7($19) :void
+	$26 = 1 :i32
+	br Block_9($26) :void
 }
 } //nautilus

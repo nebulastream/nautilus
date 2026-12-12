@@ -9,21 +9,41 @@ uint32_t var_$5;
 uint32_t var_$6;
 uint32_t var_$7;
 uint32_t var_$8;
-uint32_t var_$11;
+bool var_$9;
 uint32_t var_$12;
-uint32_t var_$13;
 uint32_t var_$15;
 uint32_t var_$16;
+uint32_t var_$17;
+uint32_t var_$19;
+uint32_t var_$20;
 Block_0:
 var_$5 = (uint32_t)255;
 var_$6 = var_$4+var_$5;
 var_$7 = (uint32_t)256;
-var_$8 = var_$6/var_$7;
-var_$11 = (uint32_t)1;
-var_$12 = (uint32_t)1;
-var_$13 = (uint32_t)256;
+var_$8 = (uint32_t)0;
+var_$9 = var_$7 == var_$8;
+if (var_$9){
+{
+}
+goto Block_1;
+}else{
+{
+}
+goto Block_3;}
+
+Block_1:
+__builtin_trap();
+{
+}
+goto Block_3;
+
+Block_3:
+var_$12 = var_$6/var_$7;
 var_$15 = (uint32_t)1;
 var_$16 = (uint32_t)1;
+var_$17 = (uint32_t)256;
+var_$19 = (uint32_t)1;
+var_$20 = (uint32_t)1;
 // Metal kernel dispatch: vecAdd
 {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
@@ -42,8 +62,8 @@ var_$16 = (uint32_t)1;
     [encoder setBuffer:buf_1 offset:0 atIndex:1];
     id<MTLBuffer> buf_2 = [device newBufferWithBytes:(void*)var_$3 length:NAUTILUS_BUFFER_SIZE options:MTLResourceStorageModeShared];
     [encoder setBuffer:buf_2 offset:0 atIndex:2];
-    MTLSize grid = MTLSizeMake(var_$8,var_$11,var_$12);
-    MTLSize block = MTLSizeMake(var_$13,var_$15,var_$16);
+    MTLSize grid = MTLSizeMake(var_$12,var_$15,var_$16);
+    MTLSize block = MTLSizeMake(var_$17,var_$19,var_$20);
     [encoder dispatchThreadgroups:grid threadsPerThreadgroup:block];
     [encoder endEncoding];
     [cmdBuf commit];
