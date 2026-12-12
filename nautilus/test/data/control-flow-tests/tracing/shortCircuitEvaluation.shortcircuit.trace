@@ -6,16 +6,34 @@ B0($1:i32)
 	CMP	$5	$4	B1()	B2()	:void
 B1()
 	CONST	$6	10	:i32
-	DIV	$7	$6	$1	:i32
-	CONST	$8	1	:i32
-	GT	$9	$7	$8	:bool
-	CMP	$10	$9	B3()	B4()	:void
+	CONST	$7	-1	:i32
+	EQ	$8	$1	$7	:bool
+	CONST	$9	0	:i32
+	EQ	$10	$1	$9	:bool
+	CMP	$11	$10	B3()	B4()	:void
 B2()
 	RETURN	$0	$2	:i32
 B3()
-	CONST	$11	1	:i32
-	ASSIGN	$2	$11	:i32
-	RETURN	$0	$2	:i32
+	CALL_WITH_EXCEPTION_HANDLING	$12	func_*()	:void
+	CONST	$13	1	:i32
+	JMP	$0	B7()	:void
 B4()
+	CONST	$25	1	:i32
+	ASSIGN	$13	$25	:i32
+	JMP	$0	B7()	:void
+B5()
+	CONST	$22	1	:i32
+	ASSIGN	$2	$22	:i32
 	RETURN	$0	$2	:i32
+B6()
+	RETURN	$0	$2	:i32
+B7() ControlFlowMerge
+	SELECT	$14	$8	$13	$1	:i32
+	DIV	$15	$6	$14	:i32
+	CONST	$16	0	:i32
+	SUB	$17	$16	$6	:i32
+	SELECT	$18	$8	$17	$15	:i32
+	CONST	$19	1	:i32
+	GT	$20	$18	$19	:bool
+	CMP	$21	$20	B5()	B6()	:void
 

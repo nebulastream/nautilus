@@ -1,5 +1,7 @@
 EXECUTE:
 B0($1:ui32,$2:ui32)
-	RSH	$3	$1	$2	:ui32
-	RETURN	$0	$3	:ui32
+	CONST	$3	31	:ui32
+	BAND	$4	$2	$3	:ui32
+	RSH	$5	$1	$4	:ui32
+	RETURN	$0	$5	:ui32
 

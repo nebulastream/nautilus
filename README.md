@@ -153,6 +153,7 @@ The [`docs/`](docs) directory has in-depth guides:
 |-------|-------------|
 | [Getting Started](docs/getting-started.md) | Full walkthrough of the tracing-to-execution pipeline |
 | [Value Types (`val<T>`)](docs/val-type.md) | How the tracing value wrapper works for different types |
+| [Arithmetic Semantics](docs/semantics.md) | Defined results for overflow, division by zero, shifts and float-to-integer casts |
 | [Control Flow](docs/control-flow.md) | Using if/else and branching with `val<bool>` |
 | [Loops](docs/loops.md) | Writing traced for and while loops |
 | [Pointers](docs/pointers.md) | Working with `val<T*>` pointer types |

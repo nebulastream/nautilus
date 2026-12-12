@@ -683,6 +683,13 @@ void controlFlowTest(engine::NautilusEngine& engine) {
 		REQUIRE(f(5) == 1);
 		REQUIRE(f(4) == 1);
 	}
+#else
+	// Without short-circuit semantics both operands of && are evaluated, so f(0) divides by zero, which throws.
+	SECTION("shortCircuitEvaluationDividesByZero") {
+		auto f = engine.registerFunction(shortCircuitEvaluation);
+		REQUIRE_THROWS_AS(f(0), IntegerDivisionByZero);
+		REQUIRE(f(5) == 1);
+	}
 #endif
 	SECTION("ifWithFunctionCall") {
 		auto f = engine.registerFunction(ifWithFunctionCall);

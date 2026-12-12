@@ -58,6 +58,32 @@ namespace details {
 /// `operator-()`'s inline float branch can call it by qualified name.
 template <is_arithmetic LHS>
 val<LHS> neg(const val<LHS>& value);
+
+// Integer division, modulo and shifts, and float -> integer casts, have one defined result on every backend (see
+// docs/semantics.md). They are defined in val.hpp, after val<bool> and the comparisons they are built from.
+//  - `x / 0` and `x % 0` throw `IntegerDivisionByZero`; `MIN / -1` wraps to MIN, `MIN % -1` is 0.
+//  - a shift amount is masked to the shifted type's width: `x << n` is `x << (n & (bits - 1))`.
+//  - a float -> integer cast saturates to the integer's range, and NaN becomes 0.
+// The `*Literal` overloads take a right operand C++ already knows, and check it in C++ instead of in the trace.
+template <typename LHS, typename RHS>
+auto div(LHS&& left, RHS&& right);
+template <typename LHS, typename RHS>
+auto mod(LHS&& left, RHS&& right);
+template <typename LHS, typename RHS>
+auto shl(LHS&& left, RHS&& right);
+template <typename LHS, typename RHS>
+auto shr(LHS&& left, RHS&& right);
+template <typename LHS, typename Operand>
+auto divLiteral(LHS&& left, Operand right);
+template <typename LHS, typename Operand>
+auto modLiteral(LHS&& left, Operand right);
+template <typename LHS, typename Operand>
+auto shlLiteral(LHS&& left, Operand right);
+template <typename LHS, typename Operand>
+auto shrLiteral(LHS&& left, Operand right);
+template <typename To, typename From>
+    requires(std::is_floating_point_v<From> && std::is_integral_v<To> && !std::is_same_v<To, bool>)
+val<To> saturatingFloatToInt(const val<From>& value);
 } // namespace details
 
 // Partial specialization for arithmetic types only
@@ -131,13 +157,25 @@ public:
 	template <typename OtherType>
 	    requires std::is_convertible_v<ValueType, OtherType>
 	operator val<OtherType>() const {
+		if constexpr (std::is_floating_point_v<ValueType> && std::is_integral_v<OtherType> &&
+		              !std::is_same_v<OtherType, bool>) {
+			return details::saturatingFloatToInt<OtherType>(*this);
+		} else {
+			return castUnchecked<OtherType>();
+		}
+	}
+
+	/// The plain CAST: for a float -> integer cast only correct when the value is in the integer's range (see
+	/// details::saturatingFloatToInt, which guards it).
+	template <typename OtherType>
+	val<OtherType> castUnchecked() const {
 		if SHOULD_TRACE () {
 #ifdef ENABLE_TRACING
 			auto resultRef = tracing::traceUnaryOp(tracing::CAST, tracing::TypeResolver<OtherType>::to_type(), state);
 			return val<OtherType>(resultRef);
 #endif
 		}
-		return val<OtherType>(value);
+		return val<OtherType>(static_cast<OtherType>(value));
 	}
 
 	/// Conversion from integral type to pointer type (int→ptr).
@@ -307,13 +345,21 @@ DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(-, sub, SUB, true)
 
 DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(*, mul, MUL, true)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(/, div, DIV, false)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(/, divUnchecked, DIV, false)
+template <typename LBase, typename RBase>
+using div_operand_t = divUnchecked_operand_t<LBase, RBase>;
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(%, mod, MOD, false)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(%, modUnchecked, MOD, false)
+template <typename LBase, typename RBase>
+using mod_operand_t = modUnchecked_operand_t<LBase, RBase>;
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(>>, shr, RSH, false)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(>>, shrUnchecked, RSH, false)
+template <typename LBase, typename RBase>
+using shr_operand_t = shrUnchecked_operand_t<LBase, RBase>;
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH, false)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shlUnchecked, LSH, false)
+template <typename LBase, typename RBase>
+using shl_operand_t = shlUnchecked_operand_t<LBase, RBase>;
 
 /// Binary operator helper for comparison operations (no promotion)
 #define DEFINE_BINARY_OPERATOR_HELPER(OP, OP_NAME, OP_TRACE, RES_TYPE)                                                 \
@@ -385,12 +431,15 @@ DEFINE_BINARY_OPERATOR_HELPER(^, bXOr, BXOR, COMMON_RETURN_TYPE)
 template <template <typename, typename> typename Operand, typename ValBase, typename Raw>
 struct literal_operand {
 	static constexpr bool converts_in_cpp = false;
+	/// Whether `type` exists: the literal and the val are both arithmetic.
+	static constexpr bool is_arithmetic = false;
 };
 
 template <template <typename, typename> typename Operand, typename ValBase, typename Raw>
     requires(is_arithmetic<ValBase> && is_arithmetic<Raw>)
 struct literal_operand<Operand, ValBase, Raw> {
 	using type = Operand<ValBase, Raw>;
+	static constexpr bool is_arithmetic = true;
 	static constexpr bool converts_in_cpp = !tracing::same_nautilus_type<Raw, type>::value &&
 	                                        ((std::is_integral_v<Raw> && std::is_integral_v<type>) ||
 	                                         (std::is_floating_point_v<Raw> && std::is_floating_point_v<type>) ||
@@ -410,8 +459,21 @@ bool inline convertsLiteralsInCpp() {
 
 } // namespace details
 
+// How `val OP literal` applies FUNC once the literal is converted to the operand type in C++: through a traced CONST
+// (the default), or, for the operators whose result depends on the right operand's value (division, modulo, shifts),
+// with the value itself, so that it is checked in C++ rather than in the trace.
+// The literal-as-raw operators take this path for every arithmetic literal, also one that already has the operand
+// type, so that its value is always checked in C++.
+#define NAUTILUS_LITERAL_AS_VAL(FUNC, LEFT, OPERAND, VALUE) details::FUNC(LEFT, val<OPERAND>(VALUE))
+#define NAUTILUS_LITERAL_AS_VAL_ALWAYS false
+#define NAUTILUS_LITERAL_AS_RAW(FUNC, LEFT, OPERAND, VALUE) details::FUNC##Literal(LEFT, VALUE)
+#define NAUTILUS_LITERAL_AS_RAW_ALWAYS true
+
 // Operator overloads for arithmetic types
 #define DEFINE_ARITHMETIC_OPERATOR(OP, FUNC, CATEGORY)                                                                 \
+	DEFINE_ARITHMETIC_OPERATOR_WITH(OP, FUNC, CATEGORY, NAUTILUS_LITERAL_AS_VAL)
+
+#define DEFINE_ARITHMETIC_OPERATOR_WITH(OP, FUNC, CATEGORY, APPLY_LITERAL)                                             \
 	template <typename LHS, typename RHS>                                                                              \
 	    requires(is_##CATEGORY##_val<LHS> && is_##CATEGORY##_val<RHS>)                                                 \
 	auto inline operator OP(LHS&& left, RHS&& right) {                                                                 \
@@ -424,10 +486,10 @@ bool inline convertsLiteralsInCpp() {
 		using Literal =                                                                                                \
 		    details::literal_operand<details::FUNC##_operand_t, typename std::remove_cvref_t<LHS>::basic_type,         \
 		                             std::remove_cvref_t<RHS>>;                                                        \
-		if constexpr (Literal::converts_in_cpp) {                                                                      \
+		if constexpr (Literal::converts_in_cpp || (APPLY_LITERAL##_ALWAYS && Literal::is_arithmetic)) {                \
 			if (details::convertsLiteralsInCpp()) {                                                                    \
 				using Operand = typename Literal::type;                                                                \
-				return details::FUNC(std::forward<LHS>(left), val<Operand>(static_cast<Operand>(right)));              \
+				return APPLY_LITERAL(FUNC, std::forward<LHS>(left), Operand, static_cast<Operand>(right));             \
 			}                                                                                                          \
 		}                                                                                                              \
 		auto&& rhsV = make_value(std::forward<RHS>(right));                                                            \
@@ -461,16 +523,16 @@ bool inline convertsLiteralsInCpp() {
 DEFINE_ARITHMETIC_OPERATOR(+, add, fundamental)
 DEFINE_ARITHMETIC_OPERATOR(-, sub, fundamental)
 DEFINE_ARITHMETIC_OPERATOR(*, mul, fundamental)
-DEFINE_ARITHMETIC_OPERATOR(/, div, fundamental)
-DEFINE_ARITHMETIC_OPERATOR(%, mod, integral)
+DEFINE_ARITHMETIC_OPERATOR_WITH(/, div, fundamental, NAUTILUS_LITERAL_AS_RAW)
+DEFINE_ARITHMETIC_OPERATOR_WITH(%, mod, integral, NAUTILUS_LITERAL_AS_RAW)
 DEFINE_ARITHMETIC_OPERATOR(==, eq, fundamental)
 DEFINE_ARITHMETIC_OPERATOR(!=, neq, fundamental)
 DEFINE_ARITHMETIC_OPERATOR(>, gt, fundamental)
 DEFINE_ARITHMETIC_OPERATOR(>=, gte, fundamental)
 DEFINE_ARITHMETIC_OPERATOR(<, lt, fundamental)
 DEFINE_ARITHMETIC_OPERATOR(<=, lte, fundamental)
-DEFINE_ARITHMETIC_OPERATOR(>>, shr, integral)
-DEFINE_ARITHMETIC_OPERATOR(<<, shl, integral)
+DEFINE_ARITHMETIC_OPERATOR_WITH(>>, shr, integral, NAUTILUS_LITERAL_AS_RAW)
+DEFINE_ARITHMETIC_OPERATOR_WITH(<<, shl, integral, NAUTILUS_LITERAL_AS_RAW)
 DEFINE_ARITHMETIC_OPERATOR(|, bOr, integral)
 DEFINE_ARITHMETIC_OPERATOR(&, bAnd, integral)
 DEFINE_ARITHMETIC_OPERATOR(^, bXOr, integral)
