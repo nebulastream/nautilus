@@ -477,6 +477,9 @@ void expressionTests(engine::NautilusEngine& engine) {
 		REQUIRE(mul64(i64Min, -1) == i64Min);
 		auto mul16 = engine.registerFunction(i16WrapMul);
 		REQUIRE(mul16(int16_t {300}, int16_t {300}) == int16_t {24464});
+		auto addOneGreater = engine.registerFunction(i32AddOneGreater);
+		REQUIRE(addOneGreater(0) == true);
+		REQUIRE(addOneGreater(i32Max) == false);
 	}
 	// Regression (differential fuzzer, issue #542): f32 constant folding must
 	// round to float; see f32ConstProductUnderflowIsNonZero in ExpressionFunctions.hpp.

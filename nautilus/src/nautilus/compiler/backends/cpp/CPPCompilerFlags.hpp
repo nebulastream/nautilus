@@ -16,6 +16,9 @@ public:
 #else
 	inline static const std::string CXX_VERSION = "-std=c++17";
 #endif
+	// Signed integer overflow wraps in two's complement, as in every other backend. Without it, signed +, - and * in
+	// the generated source are undefined on overflow, and an optimizing compile may fold e.g. `x + 1 > x` to true.
+	inline static const std::string WRAPV = "-fwrapv";
 	// disables trigraphs
 	inline static const std::string NO_TRIGRAPHS = "-fno-trigraphs";
 	// Position Independent Code means that the generated machine code is not dependent on being located at a specific

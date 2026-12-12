@@ -319,6 +319,12 @@ val<int64_t> i64WrapMul(val<int64_t> x, val<int64_t> y) {
 	return x * y;
 }
 
+// With undefined signed overflow, an optimizing compiler may fold this to `true`; a wrapping x + 1 makes it false for
+// INT32_MAX. Guards the cpp backend's -fwrapv.
+val<bool> i32AddOneGreater(val<int32_t> x) {
+	return x + 1 > x;
+}
+
 // Narrow operands promote to int32, so the product only wraps once it is narrowed back.
 val<int16_t> i16WrapMul(val<int16_t> x, val<int16_t> y) {
 	return static_cast<val<int16_t>>(x * y);
