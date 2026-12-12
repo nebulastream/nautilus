@@ -36,6 +36,7 @@
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/gpu/intrinsic_targets.hpp"
 #include "nautilus/options.hpp"
+#include "nautilus/val.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -76,6 +77,20 @@ inline void registerVoidIntrinsic(std::unordered_map<void*, IntrinsicHandler>& m
 	                    std::vector<std::stringstream>& blocks,
 	                    std::string (*)(const ir::OperationIdentifier&)) -> bool {
 		blocks[blockIndex] << stmt << ";\n";
+		return true;
+	};
+}
+
+/// Helper: lower the call through which `x / 0` and `x % 0` raise nautilus::IntegerDivisionByZero (see
+/// docs/semantics.md). GPU code cannot throw, so the call becomes @p stmt instead, e.g. a trap; an empty @p stmt
+/// emits nothing, which leaves the division by zero to the target.
+inline void registerDivisionByZeroIntrinsic(std::unordered_map<void*, IntrinsicHandler>& map, const std::string& stmt) {
+	map[reinterpret_cast<void*>(&nautilus::details::throwIntegerDivisionByZero)] =
+	    [stmt](ir::CallOperation*, short blockIndex, RegisterFrame&, std::stringstream&,
+	           std::vector<std::stringstream>& blocks, std::string (*)(const ir::OperationIdentifier&)) -> bool {
+		if (!stmt.empty()) {
+			blocks[blockIndex] << stmt << ";\n";
+		}
 		return true;
 	};
 }

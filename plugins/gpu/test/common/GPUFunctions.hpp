@@ -109,6 +109,19 @@ void gpuLaunchVecScale(val<uint32_t*> in, val<uint32_t*> out, val<uint32_t> scal
 	gpu::launch(vecScaleKernel, gpu::GridDim {(uint32_t) 1}, gpu::BlockDim {(uint32_t) 256}, in, out, scalar);
 }
 
+// Vector divide kernel: out[i] = a[i] / b[i]. The division by a value carries the zero check of
+// docs/semantics.md, which the GPU backends lower to a trap (CUDA) or drop (Metal) in device code.
+static auto vecDivKernel =
+    gpu::NautilusKernelFunction {"vecDiv", [](val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> out) {
+	                                 auto tid = gpu::threadIdx_x();
+	                                 out[tid] = a[tid] / b[tid];
+                                 }};
+
+// Host function that launches vector divide
+void gpuLaunchVecDiv(val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> out) {
+	gpu::launch(vecDivKernel, gpu::GridDim {(uint32_t) 1}, gpu::BlockDim {(uint32_t) 256}, a, b, out);
+}
+
 // Bounded vector add kernel: c[i] = a[i] + b[i] with bounds check (control flow on GPU)
 static auto vecAddBoundedKernel = gpu::NautilusKernelFunction {
     "vecAddBounded", [](val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> c, val<uint32_t> n) {
