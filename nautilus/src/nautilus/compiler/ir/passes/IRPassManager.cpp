@@ -2,6 +2,7 @@
 #include "nautilus/compiler/ir/passes/IRPassManager.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
+#include "nautilus/compiler/ir/passes/FunctionRewriter.hpp"
 #include "nautilus/compiler/ir/passes/IRStatistics.hpp"
 #include "nautilus/compiler/ir/passes/IRVerifier.hpp"
 #include "nautilus/compiler/ir/util/ControlFlowUtil.hpp"
@@ -83,6 +84,10 @@ void IRPassManager::run(IRGraph& ir) {
 	size_t totalIterations = 0;
 
 	for (const auto& group : groups) {
+		// The group's passes that keep a rewriter in step share one per
+		// function instead of each building its own in every round; see
+		// RewriterSession.
+		RewriterSession rewriters;
 		for (size_t iteration = 0; iteration < group.maxIterations; ++iteration) {
 			++totalIterations;
 			bool anyChangeThisRound = false;
@@ -96,7 +101,18 @@ void IRPassManager::run(IRGraph& ir) {
 				}
 				const auto passStart = std::chrono::steady_clock::now();
 
-				const bool changed = pass->apply(ir);
+				const bool sharesRewriters = pass->editsOnlyThroughRewriter();
+				bool changed = false;
+				if (sharesRewriters) {
+					changed = pass->apply(ir);
+				} else {
+					const RewriterSession::Pause ownRewriters;
+					changed = pass->apply(ir);
+				}
+				if (changed && !sharesRewriters) {
+					// The shared rewriters' tables no longer describe the graph.
+					rewriters.clear();
+				}
 				anyChangeThisRound = anyChangeThisRound || changed;
 
 				if (statistics != nullptr) {
@@ -113,6 +129,8 @@ void IRPassManager::run(IRGraph& ir) {
 					// readers can interpret values consistently. Accumulated
 					// (not overwritten) so a pass that runs several times inside
 					// a fixed-point group reports its total effect.
+					statistics->add("irPasses." + name + ".runs", 1);
+					statistics->add("irPasses." + name + ".changes", changed ? 1 : 0);
 					auto delta = before - after;
 					statistics->add("irPasses." + name + ".blocksDelta", static_cast<int64_t>(delta.numBlocks));
 					statistics->add("irPasses." + name + ".blockArgumentsDelta",
@@ -122,6 +140,7 @@ void IRPassManager::run(IRGraph& ir) {
 
 				if (verifyAfterEachPass) {
 					verifyAndReport(ir, name.c_str());
+					verifySharedRewriters(rewriters, name.c_str());
 				}
 
 				if (changed && dumpAfterEachPass && dumpHandler != nullptr) {
@@ -143,6 +162,24 @@ void IRPassManager::run(IRGraph& ir) {
 		statistics->set("irPasses.pipelineIterations", static_cast<int64_t>(totalIterations));
 		statistics->recordTimingMs("irPasses.totalMs", pipelineStart);
 	}
+}
+
+void IRPassManager::verifySharedRewriters(const RewriterSession& rewriters, const char* stage) {
+	const auto mismatches = rewriters.findTableMismatches();
+	if (mismatches.empty()) {
+		return;
+	}
+	std::string summary;
+	for (const auto& mismatch : mismatches) {
+		summary += "  " + mismatch + "\n";
+	}
+	const auto message = std::string("shared rewriter out of step with the IR after ") + stage +
+	                     " (a pass changed the IR without its rewriter; see IRPass::editsOnlyThroughRewriter):\n" +
+	                     summary;
+	if (failOnVerifyError) {
+		throw RuntimeException(message);
+	}
+	log::error("[ir-passes] {}", message);
 }
 
 void IRPassManager::verifyAndReport(const IRGraph& ir, const char* stage) {

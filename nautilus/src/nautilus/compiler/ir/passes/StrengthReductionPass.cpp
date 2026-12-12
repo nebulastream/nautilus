@@ -12,6 +12,7 @@
 #include "nautilus/compiler/ir/passes/FunctionRewriter.hpp"
 #include "nautilus/compiler/ir/passes/LoopInfo.hpp"
 #include "nautilus/compiler/ir/util/ControlFlowUtil.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <unordered_map>
@@ -202,23 +203,14 @@ void findCandidatesInFunction(FunctionOperation& fn, const std::unordered_map<Op
 	}
 }
 
-size_t findOperationIndex(BasicBlock* block, Operation* op) {
-	const auto& ops = block->getOperations();
-	auto it = std::find(ops.begin(), ops.end(), op);
-	return static_cast<size_t>(std::distance(ops.begin(), it));
-}
-
 int64_t wrappingMul(int64_t a, int64_t b) {
 	return static_cast<int64_t>(static_cast<uint64_t>(a) * static_cast<uint64_t>(b));
 }
 
-void applyCandidate(FunctionRewriter& rewriter, common::Arena& arena, const Candidate& c) {
-	// New loop-carried pointer argument on the header. Built directly
-	// (rather than through `FunctionRewriter::addBlockArgument`) because
-	// `latchAdd` below must reference `ptrArg` itself, so `ptrArg` has to
-	// exist before the per-edge invocation values are computed.
-	auto* ptrArg = arena.create<BasicBlockArgument>(rewriter.freshId(), Type::ptr);
-	c.header->addArgument(ptrArg);
+void applyCandidate(FunctionRewriter& rewriter, const Candidate& c) {
+	// Every change goes through the rewriter: in a pass group it is shared
+	// with the passes after this one (see RewriterSession), which read its
+	// use and definition tables instead of rescanning the function.
 
 	// Preheader: initPtr = basePtr + maybeCast(preheaderIVValue) * elemSize.
 	// A constant is an *operation* that must be computed by whichever block
@@ -238,29 +230,41 @@ void applyCandidate(FunctionRewriter& rewriter, common::Arena& arena, const Cand
 	                                                                   preheaderIndexOperand, preheaderElemSizeConst);
 	auto* preheaderAdd =
 	    rewriter.createBeforeTerminator<AddOperation>(c.preheader, rewriter.freshId(), c.basePtr, preheaderMul);
-	c.preheaderInv->addArgument(arena, preheaderAdd);
+
+	// New loop-carried pointer argument on the header, passed initPtr from
+	// the preheader. The latch's value, `ptrArg + stride`, reads `ptrArg`
+	// itself, so that edge gets a placeholder until `latchAdd` exists.
+	auto* ptrArg = rewriter.addBlockArgument(c.header, Type::ptr, [&](BasicBlockInvocation& inv) -> Operation* {
+		if (&inv == c.preheaderInv) {
+			return preheaderAdd;
+		}
+		if (&inv == c.latchInv) {
+			return nullptr;
+		}
+		throw RuntimeException("StrengthReductionPass: loop header has an edge from neither preheader nor latch");
+	});
 
 	// Latch: nextPtr = ptrArg + (step * elemSize).
 	const int64_t stride = wrappingMul(c.step, c.elemSizeConst->getValue());
 	auto* strideConst = rewriter.createBeforeTerminator<ConstIntOperation>(c.latch, rewriter.freshId(), stride,
 	                                                                       c.elemSizeConst->getStamp());
 	auto* latchAdd = rewriter.createBeforeTerminator<AddOperation>(c.latch, rewriter.freshId(), ptrArg, strideConst);
-	c.latchInv->addArgument(arena, latchAdd);
+	std::vector<Operation*> latchArgs(c.latchInv->getArguments().begin(), c.latchInv->getArguments().end());
+	latchArgs.back() = latchAdd;
+	rewriter.setInvocationArguments(*c.latchInv, latchArgs);
 
-	// Mutate the original base+index*stride add in place so every existing
-	// consumer (whatever operation kind it is) sees the new value through
-	// the same pointer it already holds -- no need to find/rewrite them.
-	// Its new right operand doubles as the multiply's neutralized
-	// replacement below: that is the *same* object as what add2 now reads,
-	// so it only needs to be inserted into one block's operation list (the
-	// multiply's -- which dominates add2, since add2 originally consumed the
-	// multiply's result) to be computed before add2 reads it. Reusing the
-	// multiply's own identifier means any (unexpected) stray reference to it
-	// still resolves to a valid, harmless value instead of a dangling one.
-	auto* zeroConst = arena.create<ConstIntOperation>(arena, c.mul->getIdentifier(), 0, c.mul->getStamp());
-	c.add2->setLeftInput(ptrArg);
-	c.add2->setRightInput(zeroConst);
-	c.mulBlock->replaceOperation(findOperationIndex(c.mulBlock, c.mul), zeroConst);
+	// Neutralize the multiply: a zero constant takes over its slot in its
+	// block (which dominates add2, since add2 consumed the multiply), and
+	// its one use -- add2 -- reads the zero instead. Reusing the multiply's
+	// own identifier means any (unexpected) stray reference to it still
+	// resolves to a valid, harmless value instead of a dangling one.
+	auto* zeroConst = rewriter.createReplacing<ConstIntOperation>(c.mul, c.mul->getIdentifier(), 0, c.mul->getStamp());
+
+	// Turn the original base+index*stride add into `ptrArg + 0` in place, so
+	// every existing consumer (whatever operation kind it is) sees the new
+	// value through the same pointer it already holds.
+	rewriter.replaceOperand(c.add2, 0, ptrArg);
+	rewriter.replaceOperand(c.add2, 1, zeroConst);
 }
 
 } // namespace
@@ -285,9 +289,10 @@ bool StrengthReductionPass::apply(IRGraph& ir) {
 		// collide with anything already in that function; a fresh session
 		// per function (rather than one global counter reused across
 		// functions) gives that guarantee via `freshId()`.
-		FunctionRewriter rewriter(*fn, arena);
+		ScopedRewriter scopedRewriter(*fn, arena);
+		FunctionRewriter& rewriter = *scopedRewriter;
 		for (const auto& c : candidates) {
-			applyCandidate(rewriter, arena, c);
+			applyCandidate(rewriter, c);
 		}
 	}
 	return changed;
