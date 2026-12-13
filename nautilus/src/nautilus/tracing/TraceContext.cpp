@@ -547,7 +547,23 @@ bool TraceContext::traceBool(const TypedValueRef& value, const double probabilit
 	return result;
 }
 
-void TraceContext::runScope(std::function<void()>& body) {
+// A tag is the chain of return addresses from a traced operation up to the
+// recorder's root, so it includes the address runScope calls the body from:
+// every run of a scope must call it from the one call site. An optimizer is
+// free to break that -- peeling the first run off the loop, unswitching it on
+// a flag, tail-duplicating the call -- and the first run's operations then
+// carry other tags than the re-runs'. runScope is therefore not optimized at
+// all, which holds whatever its loop contains; it is a thin loop around the
+// body, which keeps its own optimization.
+#if defined(__clang__)
+#define NAUTILUS_TRACE_SCOPE_LOOP [[clang::optnone]] __attribute__((noinline))
+#elif defined(__GNUC__)
+#define NAUTILUS_TRACE_SCOPE_LOOP __attribute__((noinline, optimize("O0")))
+#else
+#define NAUTILUS_TRACE_SCOPE_LOOP
+#endif
+
+NAUTILUS_TRACE_SCOPE_LOOP void TraceContext::runScope(std::function<void()>& body) {
 	auto& symbolicExecutionContext = state->symbolicExecutionContext;
 	auto traceIteration = 0;
 	++session_->tracedScopes_;
@@ -581,8 +597,8 @@ void TraceContext::runScope(std::function<void()>& body) {
 		// After each iteration, the static variable stack must be empty.
 		// Since the body completes normally, all destructors fire in order.
 		assert(staticVars.empty() && "static variable stack not empty after tracing iteration");
-		session_->recordRun(traceIteration,
-		                    (std::chrono::steady_clock::now() - runStart) - (session_->scopeTime_ - nestedBefore));
+		const auto runTime = (std::chrono::steady_clock::now() - runStart) - (session_->scopeTime_ - nestedBefore);
+		(traceIteration == 1 ? session_->firstRunTime_ : session_->rerunTime_) += runTime;
 	}
 	// Adds this scope's time net of its nested scopes, which added theirs: an
 	// enclosing scope's run then sees exactly this scope's total.
@@ -590,15 +606,7 @@ void TraceContext::runScope(std::function<void()>& body) {
 	log::debug("Scope traced with {} iterations", traceIteration);
 }
 
-// Out of line on purpose: a tag is the chain of return addresses up to the
-// traced function, so runScope must call the body from one call site in every
-// run. Comparing the run number inside runScope's loop invites the optimizer
-// to peel the first run into a copy of the loop body (clang does, with logging
-// compiled out), and the first run's operations then carry other tags than
-// the re-runs'.
-[[gnu::noinline]] void TraceContext::recordRun(uint64_t run, std::chrono::steady_clock::duration time) {
-	(run == 1 ? firstRunTime_ : rerunTime_) += time;
-}
+#undef NAUTILUS_TRACE_SCOPE_LOOP
 
 TraceContext::RegionScopeState& TraceContext::regionState() {
 	if (!regionState_) {
