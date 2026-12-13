@@ -18,6 +18,7 @@
 #include <fstream>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/TargetSelect.h>
+#include <llvm/Support/ThreadPool.h>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/Dialect/ControlFlow/IR/ControlFlow.h>
 #include <mlir/Dialect/Func/Extensions/AllExtensions.h>
@@ -31,6 +32,59 @@
 #include <mlir/Target/LLVMIR/Dialect/LLVMIR/LLVMToLLVMIRTranslation.h>
 #include <mlir/Transforms/Inliner.h>
 namespace nautilus::compiler::mlir {
+
+namespace {
+
+/// How many compiles share one MLIRContext before it is replaced. A context
+/// keeps every type and attribute it has uniqued -- constants, symbol names,
+/// locations -- for its lifetime, so a context kept forever would grow with
+/// every distinct kernel; replacing it now and then bounds that.
+constexpr size_t CONTEXT_REUSE_LIMIT = 256;
+
+/// The worker threads MLIR's multithreaded passes run on, shared by every
+/// thread's context: one pool for the process, sized to the machine, rather
+/// than one per compiling thread, each kept alive with its context.
+/// Deliberately never destroyed: a thread's context can outlive any static
+/// destruction order, and the pool must outlive every context using it.
+llvm::ThreadPoolInterface& sharedThreadPool() {
+	static auto* pool = new llvm::DefaultThreadPool();
+	return *pool;
+}
+
+/// The compiling thread's MLIRContext, with the backend's dialects loaded.
+///
+/// A fresh context per compile loads and later destroys every dialect (the
+/// LLVM dialect alone registers hundreds of operations and attributes), which
+/// for a small kernel costs about as much as lowering it. The module a compile
+/// builds is destroyed by the end of that compile, so the next compile on the
+/// thread can reuse the context. Per thread because a context is not safe to
+/// share between concurrent compiles.
+::mlir::MLIRContext& threadLocalContext(bool multithreading) {
+	struct CachedContext {
+		std::unique_ptr<::mlir::MLIRContext> context;
+		size_t uses = 0;
+	};
+	thread_local CachedContext cached[2];
+	auto& entry = cached[multithreading ? 1 : 0];
+	if (entry.context == nullptr || entry.uses == CONTEXT_REUSE_LIMIT) {
+		::mlir::DialectRegistry registry;
+		registry.insert<::mlir::arith::ArithDialect, ::mlir::cf::ControlFlowDialect, ::mlir::math::MathDialect,
+		                ::mlir::LLVM::LLVMDialect, ::mlir::func::FuncDialect>();
+		::mlir::func::registerAllExtensions(registry);
+		registerBuiltinDialectTranslation(registry);
+		registerLLVMDialectTranslation(registry);
+		::mlir::LLVM::registerInlinerInterface(registry);
+		entry.context = std::make_unique<::mlir::MLIRContext>(registry, ::mlir::MLIRContext::Threading::DISABLED);
+		if (multithreading) {
+			entry.context->setThreadPool(sharedThreadPool());
+		}
+		entry.uses = 0;
+	}
+	++entry.uses;
+	return *entry.context;
+}
+
+} // namespace
 
 MLIRCompilationBackend::MLIRCompilationBackend() {
 	// Initialize information about the local machine in LLVM.
@@ -49,19 +103,7 @@ std::unique_ptr<Executable> MLIRCompilationBackend::compile(const std::shared_pt
 
 	// 1. Create the MLIRLoweringProvider and lower the given Nautilus IR. Return
 	// an MLIR module.
-	::mlir::DialectRegistry registry;
-	registry.insert<::mlir::arith::ArithDialect, ::mlir::cf::ControlFlowDialect, ::mlir::math::MathDialect,
-	                ::mlir::LLVM::LLVMDialect, ::mlir::func::FuncDialect>();
-	::mlir::func::registerAllExtensions(registry);
-	registerBuiltinDialectTranslation(registry);
-	registerLLVMDialectTranslation(registry);
-
-	::mlir::LLVM::registerInlinerInterface(registry);
-
-	::mlir::MLIRContext context(registry);
-	if (not options.getOptionOrDefault("mlir.enableMultithreading", true)) {
-		context.disableMultithreading();
-	}
+	auto& context = threadLocalContext(options.getOptionOrDefault("mlir.enableMultithreading", true));
 
 	// Register all intrinsics in the intrinsic manager
 	MLIRIntrinsicManager intrinsicManager;
@@ -151,7 +193,17 @@ std::unique_ptr<Executable> MLIRCompilationBackend::compile(const std::shared_pt
 	// `mlir.passPipeline` picks the optimization passes in MLIR's textual
 	// pipeline syntax; unset keeps the default (the inliner).
 	const auto mlirPassPipeline = options.getOptionOrDefault<std::string>("mlir.passPipeline", "");
-	if (mlir::MLIRPassManager::lowerAndOptimizeMLIRModule(mlirModule, {}, debugInfo, mlirPassPipeline)) {
+	// The module is verified once as the lowering built it. A chosen pipeline
+	// runs arbitrary upstream passes on it, though, and verifying after each
+	// of those is what turns one that breaks the module into an error naming
+	// it; the default pipeline is fixed and skips that cost. An explicit
+	// `mlir.verifyEachPass` wins either way.
+	const bool customPipeline = !mlirPassPipeline.empty() && mlirPassPipeline != "none";
+	const bool verifyEachPass = options.hasOption("mlir.verifyEachPass")
+	                                ? options.getOptionOrDefault("mlir.verifyEachPass", false)
+	                                : customPipeline;
+	if (mlir::MLIRPassManager::lowerAndOptimizeMLIRModule(mlirModule, {}, debugInfo, mlirPassPipeline,
+	                                                      verifyEachPass)) {
 		throw RuntimeException("Could not lower and optimize MLIR module.");
 	}
 	if (statistics != nullptr) {

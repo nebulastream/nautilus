@@ -25,6 +25,9 @@ public:
 	std::string getName() const override {
 		return "DeadCodeElimination";
 	}
+	bool editsOnlyThroughRewriter() const override {
+		return true;
+	}
 };
 
 } // namespace nautilus::compiler::ir

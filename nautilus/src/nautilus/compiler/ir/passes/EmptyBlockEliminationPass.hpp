@@ -30,6 +30,9 @@ public:
 	std::string getName() const override {
 		return "EmptyBlockElimination";
 	}
+	bool editsOnlyThroughRewriter() const override {
+		return true;
+	}
 };
 
 } // namespace nautilus::compiler::ir

@@ -47,6 +47,9 @@ public:
 	std::string getName() const override {
 		return "AlgebraicSimplification";
 	}
+	bool editsOnlyThroughRewriter() const override {
+		return true;
+	}
 };
 
 } // namespace nautilus::compiler::ir

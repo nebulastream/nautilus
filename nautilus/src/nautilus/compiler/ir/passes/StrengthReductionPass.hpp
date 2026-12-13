@@ -24,8 +24,9 @@ namespace nautilus::compiler::ir {
  *
  * The rewrite never touches the original `base + index * stride` operation's
  * *consumers* (e.g. a LoadOperation reading `array[i]`): instead it mutates
- * that AddOperation in place (via its existing `setLeftInput`/`setRightInput`)
- * to become `newPointerPhi + 0`, so every existing consumer — whatever its
+ * that AddOperation in place (through `FunctionRewriter::replaceOperand`, so
+ * the rewriter the pass group shares stays in step) to become
+ * `newPointerPhi + 0`, so every existing consumer — whatever its
  * operation kind — sees the new value automatically through the pointer it
  * already holds, without needing a generic "rewrite every consumer type"
  * mechanism.
@@ -54,6 +55,9 @@ public:
 	bool apply(IRGraph& ir) override;
 	std::string getName() const override {
 		return "StrengthReduction";
+	}
+	bool editsOnlyThroughRewriter() const override {
+		return true;
 	}
 };
 

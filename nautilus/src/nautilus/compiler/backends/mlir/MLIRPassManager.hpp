@@ -26,8 +26,11 @@ public:
 	// `none` runs no optimization pass at all. The lowering passes
 	// that follow are fixed. A malformed or unknown pipeline throws a
 	// RuntimeException carrying the parser's message.
+	//
+	// `verifyEachPass` verifies the module after every pass.
 	static int lowerAndOptimizeMLIRModule(::mlir::OwningOpRef<::mlir::ModuleOp>& module,
 	                                      const std::vector<OptimizationPass>& optimizationPasses,
-	                                      const DebugInfoOptions& debugInfo = {}, const std::string& passPipeline = {});
+	                                      const DebugInfoOptions& debugInfo = {}, const std::string& passPipeline = {},
+	                                      bool verifyEachPass = false);
 };
 } // namespace nautilus::compiler::mlir
