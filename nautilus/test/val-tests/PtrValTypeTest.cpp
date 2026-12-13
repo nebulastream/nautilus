@@ -117,6 +117,14 @@ TEST_CASE("Ptr Val Test") {
 		REQUIRE(val<int*>(&values[6]) - cp == 2);
 		REQUIRE(cp - val<int*>(&values[6]) == -2);
 		REQUIRE(val<const int*>(&values[6]) - cp == 2);
+		// A traced unsigned offset steps back like the built-in `p - 2u`, for every width.
+		REQUIRE(cp - val<uint8_t>(2) == val<int*>(&values[2]));
+		REQUIRE(cp - val<uint16_t>(2) == val<int*>(&values[2]));
+		REQUIRE(cp - val<uint32_t>(2) == val<int*>(&values[2]));
+		REQUIRE(cp - val<uint64_t>(2) == val<int*>(&values[2]));
+		uint32_t rawTwo = 2;
+		val<uint32_t*> twoPtr = &rawTwo;
+		REQUIRE(cp - twoPtr[0] == val<int*>(&values[2]));
 		val<int> atTwo = cp[two];
 		val<int> atZero = *cp;
 		val<int> atMinusOne = cp[int8_t {-1}];
@@ -128,6 +136,10 @@ TEST_CASE("Ptr Val Test") {
 		q += two;
 		REQUIRE(q == val<int*>(&values[6]));
 		q -= two;
+		REQUIRE(q == p);
+		q -= val<uint32_t>(1);
+		REQUIRE(q == val<int*>(&values[3]));
+		q += val<uint32_t>(1);
 		REQUIRE(q == p);
 		REQUIRE(q++ == p);
 		REQUIRE(q == val<int*>(&values[5]));
