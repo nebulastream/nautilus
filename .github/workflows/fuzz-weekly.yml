@@ -37,6 +37,13 @@ jobs:
             cmake-flags: '-DENABLE_ADDRESS_SANITIZER=ON'
           - variant: ubsan
             cmake-flags: '-DENABLE_UB_SANITIZER=ON'
+          # The plain build in the edge-arithmetic mode (README.md "Environment
+          # variables"): unguarded divisors, shift amounts and float to integer
+          # casts against an oracle that computes D10/D11. A finding of this
+          # variant reproduces only with NAUTILUS_FUZZ_EDGE_ARITH=1.
+          - variant: edge-arith
+            cmake-flags: ''
+            edge-arith: '1'
     env:
       CC: clang-21
       CXX: clang++-21
@@ -84,8 +91,13 @@ jobs:
         shell: bash
         env:
           MAX_TOTAL_TIME: ${{ github.event.inputs.max_total_time || '7200' }}
+          EDGE_ARITH: ${{ matrix.edge-arith }}
         run: |
           set +e
+          # the mode is on whenever the variable exists, whatever its value
+          if [[ -n "${EDGE_ARITH}" ]]; then
+            export NAUTILUS_FUZZ_EDGE_ARITH=1
+          fi
           ./nautilus/test/fuzz/run-fuzz.sh \
             --fuzzer build/nautilus/test/fuzz/nautilus-fuzz \
             --work fuzz-work \

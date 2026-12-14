@@ -683,8 +683,9 @@ never inserted, so buffer lengths are unaffected).
     the seed corpus through libFuzzer with the dictionary (`-runs=0`: seeds
     only, no mutation, so the gate stays deterministic).
 - **Weekly sweep** (`.github/workflows/fuzz-weekly.yml`): every Monday (plus
-  on-demand via `workflow_dispatch`, with a configurable time budget), three
-  build variants — plain, AddressSanitizer, UndefinedBehaviorSanitizer — each
+  on-demand via `workflow_dispatch`, with a configurable time budget), four
+  variants — plain, AddressSanitizer, UndefinedBehaviorSanitizer, and the plain
+  build in the edge-arithmetic mode (`NAUTILUS_FUZZ_EDGE_ARITH=1`) — each
   run `run-fuzz.sh` for 2h (default) on all runner cores. The minimized corpus
   is cached between runs (shared by all variants), so coverage accumulates
   week over week instead of restarting from the seeds. Each variant's

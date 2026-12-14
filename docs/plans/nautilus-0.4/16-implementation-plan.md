@@ -1709,8 +1709,10 @@ checked at M4.2.
     integers without the guards; the oracle computes D10/D11 and throws where D10 does, and every peer of the default
     pipeline has to throw `ArithmeticException` for the same input. ctest (`fuzz-replay-smoke-edge-arith`) and the
     `fuzz-replay-smoke` job run the smoke corpus with it: of its 2,000 programs 134 throw. The interpreter and the
-    peers on the 0.3 tracer are left out of the mode, because they do not implement D10/D11. **Not done:** the weekly
-    coverage-guided sweep (`fuzz-weekly.yml`) runs the default mode only;
+    peers on the 0.3 tracer are left out of the mode, because they do not implement D10/D11. The weekly
+    coverage-guided sweep (`fuzz-weekly.yml`) runs the mode as a fourth variant (`edge-arith`). A 10,000-program
+    sweep found a compile that did not terminate in MLIR's canonicalizer, in both modes; the inliner's canonicalizer
+    now has a rewrite bound and the input is replayed from `nautilus/test/fuzz/regressions/`;
   - `callgrind-gate` is blocking: its first 13 runs on the branch passed and `continue-on-error` is gone. Adding
     the job to the required checks of `nautilus-0.4` is a repository setting and is still open;
   - the callgrind gate measures x86-64 only (the pinned image); AArch64 is covered by the execution tests of the
