@@ -26,6 +26,7 @@ bug because every generated program is fully defined by construction.
 | `run-fuzz.sh`      | Runs a bounded, parallel libFuzzer session and triages its crashes into deduplicated, minimized findings (see "Running a fuzzing session"). |
 | `dictionary`       | libFuzzer `-dict` file of boundary-constant byte patterns (see below). |
 | `corpus/`          | Committed seed inputs exercising boundary constants and known bug shapes (see below). |
+| `regressions/`     | Inputs of earlier findings, replayed by ctest (`fuzz-replay-regressions`) and the PR job (see "Regression inputs"). |
 
 ## Two drivers
 
@@ -718,6 +719,18 @@ program + args into a fixed `forEachBackend` case under
 same tweak to `makeEngine(backend, tweak)` (e.g.
 `[](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); }`)
 in the regression test, or it will not reproduce.
+
+### Regression inputs
+
+A finding that only shows in a whole program (a hang of a backend's optimizer,
+say) is pinned as its input in `regressions/`, which ctest
+(`fuzz-replay-regressions`) and the PR job replay on every backend. The bytes
+decode against the generator's layout, so a change of the generator can turn an
+input into a different program; `SeedGen.cpp` does not regenerate these.
+
+| Input | Finding |
+|---|---|
+| `mlir-canonicalizer-dead-loop.bin` | MLIR's canonicalizer did not terminate on a loop it had made unreachable; the inliner's canonicalizer now has a rewrite bound (`MLIRPassManager.cpp`). |
 
 ## Known findings
 

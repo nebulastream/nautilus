@@ -586,6 +586,10 @@ jobs:
         shell: bash
         run: |
           ./build/nautilus/test/fuzz/nautilus-fuzz-replay nautilus/test/fuzz/corpus
+      - name: replay the inputs of earlier findings
+        shell: bash
+        run: |
+          ./build/nautilus/test/fuzz/nautilus-fuzz-replay nautilus/test/fuzz/regressions
       - name: run deterministic smoke corpus
         shell: bash
         run: |
