@@ -676,6 +676,7 @@ private:
 		prepare(fn, function);
 		f_ = &fn;
 		analyzeAddresses();
+		markFusedCompares();
 		const auto& record = m_.functions[function];
 		cc.addFunc(nodes_[function]);
 
@@ -1358,22 +1359,51 @@ private:
 		return integerCondition(predicate, isUnsigned);
 	}
 
-	/// Whether the compare `id` can hand its flags to the `condbr` that follows it.
-	bool isFusibleCompare(uint32_t id) const {
+	/// The `condbr` that the compare `id` hands its flags to, or NONE when the compare is materialised. That is the
+	/// `condbr` right after the compare, or the one that is alone in the block which the jump after the compare enters:
+	/// an explicit `If` records its condition in the block before the one that branches. The compare is then emitted
+	/// in that block, where its operands are still defined, because the compare dominates it.
+	uint32_t fusedCondBrOf(uint32_t id) const {
 		const auto& f = *f_;
 		const auto& cmp = f.insts[id];
-		if (!branchFusion_ || id + 1 >= f.insts.size() || f.blockOf[id + 1] != f.blockOf[id]) {
-			return false;
+		if (!branchFusion_ || id + 1 >= f.insts.size() || f.blockOf[id + 1] != f.blockOf[id] || f.useCount[id] != 1) {
+			return nir::NONE;
+		}
+		// float compares need more than one flag and stay on the materialising path
+		if (isFp(typeOfRef(cmp.a))) {
+			return nir::NONE;
 		}
 		const auto& next = f.insts[id + 1];
-		// float compares need the parity flag on top of the condition and stay on the materialising path
-		return static_cast<N>(next.op) == N::CondBr && next.a == id && f.useCount[id] == 1 && !isFp(typeOfRef(cmp.a));
+		if (static_cast<N>(next.op) == N::CondBr) {
+			return next.a == id ? id + 1 : nir::NONE;
+		}
+		if (static_cast<N>(next.op) != N::Br || m_.extra[next.c] != 0) {
+			return nir::NONE;
+		}
+		const auto& target = f.blocks[next.a];
+		if (target.argCount != 0 || target.count != 1 || (target.flags & nir::BLOCK_LANDING_PAD) != 0) {
+			return nir::NONE;
+		}
+		const auto& only = f.insts[target.first];
+		return static_cast<N>(only.op) == N::CondBr && only.a == id ? target.first : nir::NONE;
+	}
+
+	/// Marks the branches that emit their compare themselves; needs `f_` to be the function.
+	void markFusedCompares() {
+		auto& f = F();
+		for (uint32_t id = 0; id < f.insts.size(); ++id) {
+			if (static_cast<N>(f.insts[id].op) != N::Cmp) {
+				continue;
+			}
+			if (const auto branch = fusedCondBrOf(id); branch != nir::NONE) {
+				f.fusedCompare[branch] = 1;
+			}
+		}
 	}
 
 	void lowerCompare(uint32_t id, const nir::Inst& inst) {
-		if (isFusibleCompare(id)) {
-			F().fusedCompare[id + 1] = 1;
-			return;
+		if (fusedCondBrOf(id) != nir::NONE) {
+			return; // marked in `fusedCompare` by the analysis: the branch may be lowered before the compare
 		}
 		const auto type = typeOfRef(inst.a);
 		if (!isFp(type)) {
@@ -2450,6 +2480,7 @@ private:
 		}
 		f_ = &callee;
 		analyzeAddresses();
+		markFusedCompares();
 		for (uint32_t k = block.argCount; k + 1 < block.count; ++k) {
 			lowerInstruction(block.first + k);
 		}

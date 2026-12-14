@@ -2,10 +2,13 @@
 #include "ExecutionTest.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
+#include "nautilus/control_flow.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/select.hpp"
+#include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <vector>
 
@@ -431,6 +434,30 @@ TEST_CASE("AsmJit branch fusion: publishes counters via CompilationStatistics") 
 	// The loop-header compare feeds only the loop branch, so at least one
 	// compare must have been fused.
 	REQUIRE(getCounter(stats, "asmjit.lowering.fusedBranches") >= 1);
+}
+
+// Four explicit `If`s in a row: each records its condition in the block before the one that branches.
+val<int64_t> explicitIfChain(val<int64_t> x) {
+	val<int64_t> r = 0;
+	for (static_val<int> i = 0; i < 4; i++) {
+		If(x > i, [&] { r = r + 1; });
+	}
+	return r;
+}
+
+TEST_CASE("AsmJit branch fusion: the compare of an explicit If is fused across the jump to its branch") {
+	auto engine = makeAsmJitEngine(true);
+	auto fn = engine.registerFunction(explicitIfChain);
+	for (int64_t x = -1; x <= 5; ++x) {
+		REQUIRE(fn(x) == std::clamp<int64_t>(x, 0, 4));
+	}
+	REQUIRE(getCounter(fn.getStatistics(), "asmjit.lowering.fusedBranches") == 4);
+
+	auto unfused = makeAsmJitEngine(false);
+	auto plain = unfused.registerFunction(explicitIfChain);
+	for (int64_t x = -1; x <= 5; ++x) {
+		REQUIRE(plain(x) == std::clamp<int64_t>(x, 0, 4));
+	}
 }
 
 TEST_CASE("AsmJit branch fusion: disabling suppresses counter emission") {
