@@ -192,27 +192,32 @@ opened as drafts early and kept up to date with the branch.
 | 18 | GPU production features and validation: shared memory, atomics, warp ops, math; device-code caching, artifacts carrying the NIR image; Metal benchmarks and validation tooling, `docs/gpu.md` | M7.5–M7.7 | 13, 17 | 5–12 |
 | 19 | Documentation, migration guide, release validation, merge and tag | M8.1–M8.3 | 13–18 | 2.5–7 |
 
-**State and next steps (end of the autoresearch session; PR 6 is opened since, see its status below).** PRs 1–4 are open as
-a stack (#570 ← #571 ← #572 ← #573, all drafts). Open in them: M2.1's
-direct-recording tracer (#572 maps the 0.3 trace instead), the `NirChain`
-fixture and `useCount` (#573), and the reference machine and the published CI
-image (#571, need an owner; the callgrind gate and identity check are built, 10 §2.1). Continue in
-this order:
+**State and next steps (after the rebase onto `main` of December 2026).** The branch holds M1–M4 (but for
+M2.7), M5.1–M5.5 and M6.1–M6.4. It is rebased onto `main` instead of merged with it, so `main`'s fixes arrive as
+ordinary commits below the 0.4 work and what they need on the NIR pipeline is in a commit of its own on top.
 
-1. **PR 5 (M4.0, M4.1): backend interface, `nautilus-nir-run`, `tbc` on
-   NIR.** It needs only PR 2, and it is the missing piece for everything
-   open in the stack: `NirChain` (new tracer → conversion → `tbc`) can then
-   check #572 and #573 on every execution test and in the fuzzer.
-2. **`NirChain` and the rest of PR 4** (fixture, fuzz-replay and corpus
-   modes, the `nir-chain` CI leg, `useCount` if M3.8 is near).
-3. **M2.1 proper** (`FlatTrace`, tag map, index-based replay cursor,
-   allocation-counter test), validated through `NirChain`; then M2.0's
-   remaining measurements.
-4. **PR 6 (cut-over)** only when 1–3 are green; then PRs 7–8 in parallel.
+The pull requests did not land one per row of the table above, and the titles of the later ones do not use its
+numbers. This is how they map:
 
-Housekeeping first: check that CI is green on the four heads (the
-`baselines-0.3` workflow was fixed on PR 2), and retarget stacked PRs to
-`nautilus-0.4` as their parents merge.
+| Merged | Title | Rows of the table | Work packages |
+|---|---|---|---|
+| #569 | the design plan | — | — |
+| #596 | `[PR 1-11]` | 1–11, without the M4 exit | M1, M2.0–M2.6, M2.8, M3, M4.0–M4.9 |
+| #604 | `[PR 12]` | the M4 exit of row 11 | M4.10 |
+| #607, #611 | `[PR 13]`, `[PR 13b]` | 12 | M5.1–M5.5 |
+| #608 | `[PR 14]` | 15 | M6.1–M6.4 |
+
+#570 and #580 (the first stacks) were closed without a merge; #596 replaced them. The sections below use the
+numbers of the table. Open rows, in the order their dependencies allow:
+
+1. **Row 13 (M5.6, M5.7, M5.9):** native payloads, the caches L0/L1/L2, compatibility fixtures. Needs row 12, which is in.
+2. **Row 16 (M6.5–M6.7):** extension types, the plugin migration, the diagnostics catalog. Needs row 11, which is in.
+3. **Row 14 (M5.8, M5.10):** the C API and the playground MCP server; beside rows 13 and 16.
+4. **Rows 17 and 18 (M7):** the GPU plugin, after rows 13, 15 and 16.
+5. **Row 19 (M8):** documentation, release validation, merge and tag.
+
+M2.7 is not started. The external validation of §10 (M4.10, "Open: needs …") has not run: the NebulaStream job, the
+TPC-H job and the reference machine each need their owner.
 
 **PR 1 status.** M1.1–M1.6 are implemented on `claude/nir-format-pr1` (code in `nautilus/src/nautilus/nir/`,
 tests in `nautilus/test/nir-tests/`, conformance material in `nautilus/test/data/nir-conformance/`). Where the code
@@ -1691,15 +1696,23 @@ checked at M4.2.
     job gates once it runs.
 
   **Open, not external:**
-  - `chainedIfExplicit/300/asmjit` backend (above): fuse the compare-branch of a diamond with a phi and avoid the
-    code growth, then re-ratchet with `callgrind-gate.py update`;
-  - the fuzzer's own generation of D10/D11 edge cases (unconstrained divisors and shift amounts, saturating casts, an
-    oracle that expects the exception): `EvalNative.hpp` still forces non-zero, non-`-1` divisors and masked shifts, so
-    the random programs do not reach them; the exit criterion of M6 (06 §6) repeats this; `ArithmeticSemanticsTest.cpp`
-    and the `.nir` corpus cover the cases on every backend until then;
-  - `callgrind-gate` keeps `continue-on-error: true` and is not a required check, as its own comment prescribes until
-    the job has been stable over several runs on the branch (two completed runs so far); flipping it is a one-line
-    change after that;
+  - `chainedIfExplicit/300/asmjit` backend (above): **the cause is fixed, the ratchet is not yet lowered.** The
+    explicit `If` records its condition in the block before the one that branches (`cmp; br ^b` and `^b: condbr`),
+    so the compare was never next to its `condbr` and was materialised; the phi per diamond is the same as in the
+    implicit twin and was not the cause. `X64NirLowering` and `A64NirLowering` now hand the flags to a `condbr`
+    that is alone in the block the jump after the compare enters (`fusedCondBrOf`). On the corpus the twin has the
+    code of the implicit function: 300 fused branches and 4,726 bytes at N = 300 (before: 0 and 22,319), and the
+    backend's wall clock falls by about 45% on a shared machine. The threshold of the gate still holds the old
+    ratio; lower it with `callgrind-gate.py update` from the artifact of the first run in the pinned image;
+  - the fuzzer's own generation of D10/D11 edge cases: **built**, as a mode beside the default sweep
+    (`NAUTILUS_FUZZ_EDGE_ARITH=1`, `nautilus/test/fuzz/README.md`). The programs divide, shift and cast floats to
+    integers without the guards; the oracle computes D10/D11 and throws where D10 does, and every peer of the default
+    pipeline has to throw `ArithmeticException` for the same input. ctest (`fuzz-replay-smoke-edge-arith`) and the
+    `fuzz-replay-smoke` job run the smoke corpus with it: of its 2,000 programs 134 throw. The interpreter and the
+    peers on the 0.3 tracer are left out of the mode, because they do not implement D10/D11. **Not done:** the weekly
+    coverage-guided sweep (`fuzz-weekly.yml`) runs the default mode only;
+  - `callgrind-gate` is blocking: its first 13 runs on the branch passed and `continue-on-error` is gone. Adding
+    the job to the required checks of `nautilus-0.4` is a repository setting and is still open;
   - the callgrind gate measures x86-64 only (the pinned image); AArch64 is covered by the execution tests of the
     `ubuntu-24.04-arm` leg and by no instruction-count gate;
   - the 0.3 pipeline (`tracing.nirTracer=false`, `IRGraph`, the IR passes, `MLIRLoweringProvider`, `CPPLoweringProvider`,
