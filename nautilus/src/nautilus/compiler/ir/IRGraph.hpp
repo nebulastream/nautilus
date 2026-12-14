@@ -128,6 +128,32 @@ public:
 	void setLocationMap(std::shared_ptr<const IRLocationMap> map) {
 		locationMap = std::move(map);
 	}
+	/// The SSA-level NIR module of the same trace, set by the pipeline under `tracing.nirChain` for the `nirtbc`
+	/// pseudo-backend (type-erased: the IR does not depend on the NIR library). Removed at the cut-over.
+	[[nodiscard]] const std::shared_ptr<const void>& getNirModule() const {
+		return nirModule;
+	}
+	void setNirModule(std::shared_ptr<const void> module) {
+		nirModule = std::move(module);
+	}
+	/// The `link::ImportLink` of the NIR module (its import slots; 13-nir-spec.md §4.4.2), or null for a module without
+	/// imports. Type-erased like the module: the IR does not depend on the link library. The graph keeps it alive for
+	/// the compiles that read the slot addresses from it, tier 0 and the promotion alike.
+	[[nodiscard]] const std::shared_ptr<const void>& getImportLink() const {
+		return importLink;
+	}
+	void setImportLink(std::shared_ptr<const void> link) {
+		importLink = std::move(link);
+	}
+	/// What `saveModule` and `explain()` need of the compile that made this graph (a `persist::Persistence`,
+	/// type-erased like the module): the SSA module and the result of the eligibility scan (07 §5). Set by the NIR
+	/// front end.
+	[[nodiscard]] const std::shared_ptr<const void>& getPersistence() const {
+		return persistence;
+	}
+	void setPersistence(std::shared_ptr<const void> info) {
+		persistence = std::move(info);
+	}
 	[[nodiscard]] FunctionTable& getFunctionTableMut() {
 		return functionTable;
 	}
@@ -193,6 +219,9 @@ private:
 	/// Next region id to hand out; see nextRegionId().
 	uint32_t regionIdCounter = 0;
 	std::shared_ptr<const IRLocationMap> locationMap;
+	std::shared_ptr<const void> nirModule;
+	std::shared_ptr<const void> importLink;
+	std::shared_ptr<const void> persistence;
 };
 
 } // namespace nautilus::compiler::ir

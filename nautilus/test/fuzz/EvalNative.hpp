@@ -24,6 +24,8 @@ namespace nautilus::fuzz {
  *     though two's-complement representation is mandated by C++20 -- this
  *     produces the exact bit pattern every backend's two's-complement
  *     codegen actually computes, without inviting UB in the oracle,
+ *   (the next three as stated hold in the default mode; the edge-arithmetic
+ *   mode of Types.hpp replaces them by the definitions of D10/D11)
  *   - division/modulo divisors are forced non-zero (`| T(1)`), and for
  *     signed types additionally forced away from -1 (the one divisor value
  *     for which TYPE_MIN / divisor overflows and traps via `idiv` on x86),
@@ -78,6 +80,36 @@ T safeDivisor(T r) {
 		}
 	}
 	return d;
+}
+
+/// D10 division and remainder, for the edge-arithmetic mode: computed in the promoted type, as `val<T>` does; a zero
+/// divisor and the minimum divided by -1 throw.
+template <typename T>
+T checkedDivRem(T l, T r, bool remainder) {
+	using P = decltype(l / r);
+	const P pl = static_cast<P>(l);
+	const P pr = static_cast<P>(r);
+	if (pr == P(0)) {
+		throw OracleArithmeticException {};
+	}
+	if constexpr (std::is_signed_v<P>) {
+		if (pl == std::numeric_limits<P>::min() && pr == P(-1)) {
+			throw OracleArithmeticException {};
+		}
+	}
+	return static_cast<T>(remainder ? pl % pr : pl / pr);
+}
+
+/// D10 shifts, for the edge-arithmetic mode: done in the promoted type, with the amount masked to its width. The left
+/// shift goes through the unsigned type, so that it has no undefined case; the right shift of a signed value is
+/// arithmetic (defined since C++20).
+template <typename T>
+T maskedShift(T l, T r, bool left) {
+	using P = decltype(+l);
+	using U = std::make_unsigned_t<P>;
+	const unsigned amount = static_cast<unsigned>(static_cast<U>(static_cast<P>(r)) & U(sizeof(P) * 8 - 1));
+	const P pl = static_cast<P>(l);
+	return static_cast<T>(left ? static_cast<P>(static_cast<U>(pl) << amount) : static_cast<P>(pl >> amount));
 }
 
 /// The only UB-prone leg of any cast crossing the int/float domain: clamp a
@@ -495,10 +527,16 @@ T evalNativeGeneric(const Ast& ast, int idx, std::span<const T> args, EvalContex
 		if constexpr (std::is_floating_point_v<T>) {
 			return static_cast<T>(l / r); // well-defined IEEE 754: produces +-inf / NaN for r == 0
 		} else {
+			if (edgeArithmeticMode()) {
+				return checkedDivRem<T>(l, r, false);
+			}
 			return static_cast<T>(l / safeDivisor<T>(r));
 		}
 	case Kind::Mod:
 		if constexpr (!std::is_floating_point_v<T>) {
+			if (edgeArithmeticMode()) {
+				return checkedDivRem<T>(l, r, true);
+			}
 			return static_cast<T>(l % safeDivisor<T>(r));
 		} else {
 			__builtin_unreachable();
@@ -523,12 +561,18 @@ T evalNativeGeneric(const Ast& ast, int idx, std::span<const T> args, EvalContex
 		}
 	case Kind::Shl:
 		if constexpr (!std::is_floating_point_v<T>) {
+			if (edgeArithmeticMode()) {
+				return maskedShift<T>(l, r, true);
+			}
 			return static_cast<T>(l << (r & T(sizeof(T) * 8 - 1)));
 		} else {
 			__builtin_unreachable();
 		}
 	case Kind::Shr:
 		if constexpr (!std::is_floating_point_v<T>) {
+			if (edgeArithmeticMode()) {
+				return maskedShift<T>(l, r, false);
+			}
 			return static_cast<T>(l >> (r & T(sizeof(T) * 8 - 1)));
 		} else {
 			__builtin_unreachable();

@@ -64,33 +64,26 @@ void MetalLoweringProvider::DeviceContext::registerGPUIntrinsics() {
 }
 
 std::string MetalLoweringProvider::DeviceContext::getType(const Type& stamp) {
+	if (isIntegerType(stamp)) {
+		// Metal's names by width (the unsigned ones with a leading u)
+		static constexpr const char* names[] = {"char", "short", "int", "long"};
+		const unsigned width = integerBits(stamp);
+		const unsigned index = width == 8 ? 0 : width == 16 ? 1 : width == 32 ? 2 : 3;
+		return std::string(isUnsignedType(stamp) ? "u" : "") + names[index];
+	}
 	switch (stamp) {
 	case Type::v:
 		return "void";
 	case Type::b:
 		return "bool";
-	case Type::i8:
-		return "char";
-	case Type::i16:
-		return "short";
-	case Type::i32:
-		return "int";
-	case Type::i64:
-		return "long";
-	case Type::ui8:
-		return "uchar";
-	case Type::ui16:
-		return "ushort";
-	case Type::ui32:
-		return "uint";
-	case Type::ui64:
-		return "ulong";
 	case Type::f32:
 		return "float";
 	case Type::f64:
 		return "float"; // Metal lacks native double
 	case Type::ptr:
 		return "device uchar*";
+	default:
+		break;
 	}
 	assert(false);
 	return "unknown";
@@ -293,33 +286,22 @@ void MetalLoweringProvider::HostContext::registerHostIntrinsics() {
 
 std::string MetalLoweringProvider::HostContext::getType(const Type& stamp) {
 	// Host code uses standard C++ types
+	if (isIntegerType(stamp)) {
+		return (isUnsignedType(stamp) ? "uint" : "int") + std::to_string(integerBits(stamp)) + "_t";
+	}
 	switch (stamp) {
 	case Type::v:
 		return "void";
 	case Type::b:
 		return "bool";
-	case Type::i8:
-		return "int8_t";
-	case Type::i16:
-		return "int16_t";
-	case Type::i32:
-		return "int32_t";
-	case Type::i64:
-		return "int64_t";
-	case Type::ui8:
-		return "uint8_t";
-	case Type::ui16:
-		return "uint16_t";
-	case Type::ui32:
-		return "uint32_t";
-	case Type::ui64:
-		return "uint64_t";
 	case Type::f32:
 		return "float";
 	case Type::f64:
 		return "double";
 	case Type::ptr:
 		return "uint8_t*";
+	default:
+		break;
 	}
 	assert(false);
 	return "unknown";

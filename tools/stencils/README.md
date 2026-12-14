@@ -27,6 +27,10 @@ python3 tools/stencils/build_stencils.py --only x86_64_elf
 cmake --build build --target tbc-regen-stencils   # same, via CMake
 ```
 
+The `stencil-check` job of `pr.yml` runs `build_stencils.py --check`: it regenerates all three tables into a
+scratch directory and fails if a checked-in table differs (the `// compiler:` line is ignored). A stale table is
+regenerated in a commit of its own.
+
 Requirements: **clang++ ≥ 19** (`preserve_none`) and a matching
 `llvm-readobj` on PATH (auto-detected, override with `--clang`/`--readobj`).
 Cross-compilation needs no sysroots — the stencil TU is freestanding.

@@ -27,7 +27,6 @@ interface ToolbarProps {
 const BACKEND_LABELS: Record<Backend, string> = {
 	mlir: 'MLIR (LLVM JIT)',
 	cpp: 'C++ source',
-	bc: 'Bytecode',
 	tbc: 'Tiered bytecode',
 	asmjit: 'AsmJit',
 	cuda: 'CUDA (codegen)',
@@ -38,7 +37,6 @@ const BACKEND_LABELS: Record<Backend, string> = {
 const BACKEND_SHORT_LABELS: Record<Backend, string> = {
 	mlir: 'MLIR',
 	cpp: 'C++',
-	bc: 'Bytecode',
 	tbc: 'Tiered BC',
 	asmjit: 'AsmJit',
 	cuda: 'CUDA',

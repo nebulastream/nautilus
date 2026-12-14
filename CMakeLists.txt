@@ -16,16 +16,24 @@ cmake_dependent_option(ENABLE_TRACING "Enable the tracing" ON "ENABLE_COMPILER" 
 cmake_dependent_option(ENABLE_MLIR_BACKEND "Enable the MLIR compiler backend" ON "ENABLE_TRACING" OFF)
 cmake_dependent_option(NAUTILUS_DOWNLOAD_MLIR "Download pre-built MLIR binaries" ON "ENABLE_MLIR_BACKEND;NOT USE_EXTERNAL_MLIR" OFF)
 cmake_dependent_option(ENABLE_C_BACKEND "Enable the C compiler backend" ON "ENABLE_TRACING" OFF)
-cmake_dependent_option(ENABLE_BC_BACKEND "Enable the bytecode interpreter backend" ON "ENABLE_TRACING" OFF)
+if (DEFINED ENABLE_BC_BACKEND)
+    message(DEPRECATION "ENABLE_BC_BACKEND is ignored: the bc backend was removed in 0.4; use the tbc backend (ENABLE_TBC_BACKEND).")
+endif ()
 cmake_dependent_option(ENABLE_TBC_BACKEND "Enable the threaded bytecode interpreter backend" ON "ENABLE_TRACING" OFF)
 # Deprecated alias, kept so existing configures and CI scripts keep working.
 if (DEFINED ENABLE_BC_LIBFFI AND NOT DEFINED ENABLE_FFI_CLOSURES)
-    message(DEPRECATION "ENABLE_BC_LIBFFI is deprecated; use ENABLE_FFI_CLOSURES (it now governs every interpreting backend, not just bc).")
+    message(DEPRECATION "ENABLE_BC_LIBFFI is deprecated; use ENABLE_FFI_CLOSURES (it now governs the tbc backend).")
     set(ENABLE_FFI_CLOSURES ${ENABLE_BC_LIBFFI} CACHE BOOL "" FORCE)
 endif ()
-cmake_dependent_option(ENABLE_FFI_CLOSURES "Use libffi static-trampoline closures for the interpreting backends (bc, tbc) instead of dyncall callbacks (iOS-safe: no runtime-generated executable memory)" OFF "ENABLE_BC_BACKEND OR ENABLE_TBC_BACKEND" OFF)
+cmake_dependent_option(ENABLE_FFI_CLOSURES "Use libffi static-trampoline closures for the interpreting backend (tbc) instead of dyncall callbacks (iOS-safe: no runtime-generated executable memory)" OFF "ENABLE_TBC_BACKEND" OFF)
 cmake_dependent_option(ENABLE_TBC_JIT "Enable the copy-and-patch JIT execution mode of the tbc backend (tbc.mode=jit)" ON "ENABLE_TBC_BACKEND" OFF)
-cmake_dependent_option(ENABLE_ASMJIT_BACKEND "Enable the asmjit interpreter backend" ON "ENABLE_TRACING" OFF)
+# asmjit lowers x86-64 and AArch64 only, and is the tier-0 default where it exists (D3); everywhere else tbc is the default
+if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64|ARM64)$")
+    set(NAUTILUS_ASMJIT_ARCH ON)
+else ()
+    set(NAUTILUS_ASMJIT_ARCH OFF)
+endif ()
+cmake_dependent_option(ENABLE_ASMJIT_BACKEND "Enable the asmjit backend (x86-64 and AArch64 hosts)" ON "ENABLE_TRACING;NAUTILUS_ASMJIT_ARCH" OFF)
 cmake_dependent_option(ENABLE_SHORT_CIRCUIT_BOOL "Trace val<bool> && / || with C++ short-circuit semantics (drops the operator overloads so the built-in operators route through val<bool>::operator bool())" OFF "ENABLE_TRACING" OFF)
 
 
@@ -112,6 +120,11 @@ elseif (ENABLE_THREAD_SANITIZER)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=thread")
 elseif (ENABLE_UB_SANITIZER)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=undefined -fno-sanitize-recover=all")
+    if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        # Nautilus hands out pointers to JIT-compiled code and to closure thunks, which carry no type information in
+        # front of them; -fsanitize=function reads it when such a pointer is called through a typed function pointer.
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-sanitize=function")
+    endif ()
 elseif (ENABLE_LEAK_SANITIZER)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=leak")
 endif ()
@@ -185,12 +198,12 @@ if (ENABLE_STACKTRACE)
 endif ()
 
 
-if (ENABLE_BC_BACKEND OR ENABLE_TBC_BACKEND)
+if (ENABLE_TBC_BACKEND)
     add_subdirectory(${THIRD_PARTY_DIR}/dyncall)
     list(APPEND EXPORT_TARGETS dyncall_s)
 
     if (ENABLE_FFI_CLOSURES)
-        # The interpreting backends (bc, tbc) expose each compiled function as
+        # The interpreting backend (tbc) exposes each compiled function as
         # a real C function pointer. By default this uses a dyncall callback, which
         # writes a trampoline into RWX memory at runtime — forbidden on iOS.
         # libffi (>= 3.4) builds closures via static trampolines (a read-only
@@ -259,6 +272,11 @@ endif ()
 # disabled, the function degrades to a warning-only no-op.
 include(${CMAKE_CURRENT_SOURCE_DIR}/plugins/inlining/cmake/NautilusInline.cmake)
 
+# Enabled at the top level as well, so `ctest --test-dir build/<preset>` (and
+# `ctest --preset <preset>`) runs the core and every plugin's tests in one call.
+if (ENABLE_TESTS)
+    enable_testing()
+endif ()
 add_subdirectory(nautilus)
 if (ENABLE_SIMD_PLUGIN)
     add_subdirectory(plugins/simd)
@@ -280,6 +298,12 @@ if (ENABLE_BUILTIN_PLUGIN)
 endif ()
 if (ENABLE_PROFILING_PLUGIN)
     add_subdirectory(plugins/profiling)
+endif ()
+if (ENABLE_TESTS)
+    # M6.4: no plugin source switches on a signed type (docs/plans/nautilus-0.4/06-semantics.md §5)
+    add_test(NAME plugins-no-signed-types
+            COMMAND ${CMAKE_COMMAND} -DPLUGINS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/plugins
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckPluginSources.cmake)
 endif ()
 add_make_format()
 

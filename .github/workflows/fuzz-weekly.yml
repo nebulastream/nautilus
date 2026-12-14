@@ -37,6 +37,13 @@ jobs:
             cmake-flags: '-DENABLE_ADDRESS_SANITIZER=ON'
           - variant: ubsan
             cmake-flags: '-DENABLE_UB_SANITIZER=ON'
+          # The plain build in the edge-arithmetic mode (README.md "Environment
+          # variables"): unguarded divisors, shift amounts and float to integer
+          # casts against an oracle that computes D10/D11. A finding of this
+          # variant reproduces only with NAUTILUS_FUZZ_EDGE_ARITH=1.
+          - variant: edge-arith
+            cmake-flags: ''
+            edge-arith: '1'
     env:
       CC: clang-21
       CXX: clang++-21
@@ -78,14 +85,19 @@ jobs:
       - name: build
         shell: bash
         run: |
-          cmake --build build --target nautilus-fuzz
+          cmake --build build --target nautilus-fuzz nautilus-nir-fuzz
       - name: Fuzz, then triage findings
         id: fuzz
         shell: bash
         env:
           MAX_TOTAL_TIME: ${{ github.event.inputs.max_total_time || '7200' }}
+          EDGE_ARITH: ${{ matrix.edge-arith }}
         run: |
           set +e
+          # the mode is on whenever the variable exists, whatever its value
+          if [[ -n "${EDGE_ARITH}" ]]; then
+            export NAUTILUS_FUZZ_EDGE_ARITH=1
+          fi
           ./nautilus/test/fuzz/run-fuzz.sh \
             --fuzzer build/nautilus/test/fuzz/nautilus-fuzz \
             --work fuzz-work \
@@ -100,6 +112,24 @@ jobs:
           # 2 = the session itself could not run (setup error or a failed
           # crash-pipeline canary): fail here, nothing downstream is valid.
           [[ "${status}" -ne 2 ]]
+      - name: Fuzz the NIR image loader, verifier and parser
+        shell: bash
+        run: |
+          # A bounded libFuzzer session on the format readers (docs/plans/nautilus-0.4, M1.6), seeded with the
+          # golden images and the .nir corpus. It does not use the differential fuzzer's triage pipeline: a crash
+          # fails the job and leaves its input in fuzz-work/nir-findings.
+          mkdir -p fuzz-work/nir-corpus fuzz-work/nir-findings
+          cp nautilus/test/fuzz/corpus-nir/* fuzz-work/nir-corpus/
+          ./build/nautilus/test/fuzz/nautilus-nir-fuzz -max_total_time=900 -print_final_stats=1 \
+            -artifact_prefix=fuzz-work/nir-findings/ fuzz-work/nir-corpus
+      - name: Upload NIR fuzz findings
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-weekly-nir-findings-${{ matrix.variant }}-${{ github.run_id }}
+          path: fuzz-work/nir-findings
+          if-no-files-found: ignore
+          retention-days: 90
       - name: Prepare corpus for caching
         if: steps.fuzz.outputs.status == '0' || steps.fuzz.outputs.status == '1'
         shell: bash
