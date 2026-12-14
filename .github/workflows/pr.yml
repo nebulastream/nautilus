@@ -433,9 +433,8 @@ jobs:
     name: Callgrind gate (pinned image, NIR against 0.3 instruction counts)
     # D9 (docs/plans/nautilus-0.4/10-observability.md §2): the compile cost of every latency-corpus case as callgrind
     # instruction counts, as a ratio against the same driver built from `main`, both in the pinned image
-    # (.github/docker/ci-0.4, built here). Non-blocking until the first runs on the branch show it stable; then drop
-    # `continue-on-error` and add the job to the required checks.
-    continue-on-error: true
+    # (.github/docker/ci-0.4, built here). It started non-blocking; its first 13 runs on the branch all passed, so a
+    # miss now fails the workflow. Adding the job to the required checks of `nautilus-0.4` is a repository setting.
     timeout-minutes: 60
     steps:
       - name: Check out repository code (nautilus-0.4)
