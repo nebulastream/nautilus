@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -315,6 +316,22 @@ To convertClamped(From v) {
 		return static_cast<To>(v);
 	}
 }
+
+/// The edge-arithmetic mode (NAUTILUS_FUZZ_EDGE_ARITH=1, plan M6 exit, 06-semantics.md §4): the generated programs use
+/// the integer operators as `val<T>` defines them (D10/D11) instead of steering around their edge cases. Divisors are
+/// not forced away from 0 and -1, shift amounts are not masked by the program, and a Cast node casts a float to an
+/// integer directly. The oracle computes the defined result: a division or remainder by zero, or of the minimum by
+/// -1, throws (OracleArithmeticException), and every peer has to throw `nautilus::ArithmeticException` for the same
+/// input; a shift amount is masked to the width of the promoted type; a float to integer cast saturates (NaN gives 0),
+/// which is what convertClamped computes already. Off by default: the mode drops the peers that keep the 0.3
+/// semantics (see configs() in Harness.hpp), so it is a second sweep and not a replacement of the first.
+inline bool edgeArithmeticMode() {
+	static const bool on = std::getenv("NAUTILUS_FUZZ_EDGE_ARITH") != nullptr;
+	return on;
+}
+
+/// Thrown by the native oracle, in the edge-arithmetic mode, where D10 makes the kernel throw.
+struct OracleArithmeticException {};
 
 /// Diagnostic-only formatting of a fixed-size array (the shared pointer
 /// buffer) for failure reports -- shared by the scalar-return and

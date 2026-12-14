@@ -92,6 +92,12 @@ TracedValue<T> safeDivisorTraced(TracedValue<T> r) {
 /// never be re-derived independently.
 template <typename From, typename To>
 TracedValue<To> clampFloatToIntTraced(TracedValue<From> v) {
+	if constexpr (!std::is_same_v<To, bool>) {
+		if (edgeArithmeticMode()) {
+			// D11 defines the cast for every input, with the result convertClamped computes: the cast is the test.
+			return static_cast<TracedValue<To>>(v);
+		}
+	}
 	TracedValue<To> r(To(0));
 	if (v != v) { // NaN test; val<T> has no isnan(), but NaN != NaN is well-defined IEEE754
 		r = TracedValue<To>(To(0));
@@ -632,12 +638,18 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 		} else if constexpr (std::is_floating_point_v<T>) {
 			return l / r; // well-defined IEEE 754: produces +-inf / NaN for r == 0
 		} else {
+			if (edgeArithmeticMode()) {
+				return l / r;
+			}
 			return l / safeDivisorTraced<T>(r);
 		}
 	case Kind::Mod:
 		if constexpr (std::is_same_v<T, bool>) {
 			__builtin_unreachable();
 		} else if constexpr (!std::is_floating_point_v<T>) {
+			if (edgeArithmeticMode()) {
+				return l % r;
+			}
 			return l % safeDivisorTraced<T>(r);
 		} else {
 			__builtin_unreachable();
@@ -664,6 +676,9 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 		if constexpr (std::is_same_v<T, bool>) {
 			__builtin_unreachable();
 		} else if constexpr (!std::is_floating_point_v<T>) {
+			if (edgeArithmeticMode()) {
+				return l << r;
+			}
 			return l << (r & TracedValue<T>(T(sizeof(T) * 8 - 1)));
 		} else {
 			__builtin_unreachable();
@@ -672,6 +687,9 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 		if constexpr (std::is_same_v<T, bool>) {
 			__builtin_unreachable();
 		} else if constexpr (!std::is_floating_point_v<T>) {
+			if (edgeArithmeticMode()) {
+				return l >> r;
+			}
 			return l >> (r & TracedValue<T>(T(sizeof(T) * 8 - 1)));
 		} else {
 			__builtin_unreachable();

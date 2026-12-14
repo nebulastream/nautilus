@@ -69,7 +69,12 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 	# the same smoke corpus with the save/load mode: every kernel is also saved, loaded on a fresh engine and run (M5.5)
 	add_test(NAME fuzz-replay-smoke-save-load COMMAND nautilus-fuzz-replay)
 	set_tests_properties(fuzz-replay-smoke-save-load PROPERTIES ENVIRONMENT NAUTILUS_FUZZ_SAVE_LOAD=1)
-	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds fuzz-replay-smoke-save-load PROPERTIES LABELS fuzz TIMEOUT 1200)
+	# the same smoke corpus with the edge-arithmetic mode: unguarded divisors, shift amounts and float to integer casts
+	# against an oracle that computes D10/D11 and expects the exception (06-semantics.md §4)
+	add_test(NAME fuzz-replay-smoke-edge-arith COMMAND nautilus-fuzz-replay)
+	set_tests_properties(fuzz-replay-smoke-edge-arith PROPERTIES ENVIRONMENT NAUTILUS_FUZZ_EDGE_ARITH=1)
+	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds fuzz-replay-smoke-save-load fuzz-replay-smoke-edge-arith
+			PROPERTIES LABELS fuzz TIMEOUT 1200)
 endif ()
 
 # NIR format fuzzers (M1.6): the binary image loader, the verifier and the text parser. They link only nautilus-nir.

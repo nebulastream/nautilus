@@ -13,6 +13,8 @@
 #include <functional>
 #include <nautilus/Engine.hpp>
 #include <nautilus/ModuleImage.hpp>
+#include <nautilus/exceptions/ArithmeticException.hpp>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -229,16 +231,56 @@ inline engine::NautilusEngine makeEngine(const std::string& backend, const Optio
 	return engine::NautilusEngine(options);
 }
 
+/// Whether the native oracle threw for the input being checked (edge-arithmetic mode only, see Types.hpp): every peer
+/// then has to throw `ArithmeticException`. Set by oracleResult, read by runAcrossSwap.
+inline bool& oracleThrew() {
+	static thread_local bool threw = false;
+	return threw;
+}
+
+/// The number of inputs for which the oracle threw, so that a driver can report that the mode reaches them.
+inline uint64_t& oracleThrowCount() {
+	static uint64_t count = 0;
+	return count;
+}
+
+/// Runs the native oracle. In the edge-arithmetic mode a division that D10 makes throw ends it: the value returned
+/// is then unused, and oracleThrew() says so.
+template <typename Eval>
+auto oracleResult(Eval&& eval) -> decltype(eval()) {
+	oracleThrew() = false;
+	try {
+		return eval();
+	} catch (const OracleArithmeticException&) {
+		oracleThrew() = true;
+		++oracleThrowCount();
+		return {};
+	}
+}
+
 /// Runs the kernel with @p run and checks the result with @p check; for a config that promotes, waits for the
 /// promotion and does both again, so a miscompile of tier 1 or a result that changes across the swap is a finding.
+/// Where the oracle threw, the kernel has to throw `ArithmeticException` instead of returning: a kernel that returns
+/// is reported through the exception path of the caller, like one that throws where the oracle has a value.
 template <typename Run, typename Check>
 void runAcrossSwap(const Config& config, engine::NautilusEngine& engine, Run&& run, Check&& check) {
-	run();
-	check();
+	const auto once = [&] {
+		if (!oracleThrew()) {
+			run();
+			check();
+			return;
+		}
+		try {
+			run();
+		} catch (const ArithmeticException&) {
+			return;
+		}
+		throw std::runtime_error("the oracle expects an ArithmeticException (D10), the kernel returned a value");
+	};
+	once();
 	if (config.promotes) {
 		engine.waitForPromotions();
-		run();
-		check();
+		once();
 	}
 }
 
@@ -259,7 +301,15 @@ inline bool usesLegacyTracer(const Config& config) {
 }
 
 inline const std::vector<Config>& activeConfigs() {
-	static const std::vector<Config> cached = configs();
+	static const std::vector<Config> cached = [] {
+		auto all = configs();
+		if (edgeArithmeticMode()) {
+			// D10/D11 hold on the backends of the default pipeline. The interpreter runs the C++ operators on the
+			// host, and the 0.3 tracer and the chain over it keep the 0.3 semantics (ArithmeticSemanticsTest.cpp).
+			std::erase_if(all, [](const Config& c) { return c.backend == "interpreter" || usesLegacyTracer(c); });
+		}
+		return all;
+	}();
 	return cached;
 }
 
@@ -507,7 +557,7 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 	}
 	std::array<T, BUFFER_ELEMS> memory = initialMemory;
 
-	const T expected = evalNative<T>(ast, args, memory);
+	const T expected = oracleResult([&] { return evalNative<T>(ast, args, memory); });
 	const std::string program = toString<T>(ast);
 	std::vector<std::string> argStrs;
 	argStrs.reserve(N);
@@ -547,7 +597,8 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 					                        hasParam});
 				    }
 			    });
-			if (saveLoadMode() && cfg.backend != "interpreter" && !usesLegacyTracer(cfg) && !cfg.promotes) {
+			if (saveLoadMode() && !oracleThrew() && cfg.backend != "interpreter" && !usesLegacyTracer(cfg) &&
+			    !cfg.promotes) {
 				auto module = engine.createModule();
 				module.registerFunction("execute", kernel);
 				const auto image = saveModule(module.compile());
@@ -594,7 +645,7 @@ std::vector<Finding> checkOneMixed(ByteReader& reader) {
 	}
 	std::array<T, BUFFER_ELEMS> memory = initialMemory;
 
-	const T expected = evalNative<T>(ast, args, memory);
+	const T expected = oracleResult([&] { return evalNative<T>(ast, args, memory); });
 	const std::string program = toString<T>(ast);
 	const std::vector<std::string> argStrs {formatValue<S>(secondaryRaw), formatValue<T>(arg1), formatValue<T>(arg2)};
 	std::vector<std::string> memoryStrs;
@@ -655,7 +706,7 @@ std::vector<Finding> checkOneNarrowReturn(ByteReader& reader) {
 	}
 	std::array<T, BUFFER_ELEMS> memory = initialMemory;
 
-	const T rawExpected = evalNative<T>(ast, args, memory);
+	const T rawExpected = oracleResult([&] { return evalNative<T>(ast, args, memory); });
 	const NarrowReturnType expected = convertClamped<T, NarrowReturnType>(rawExpected);
 	const std::string program = toString<T>(ast);
 	std::vector<std::string> argStrs;
@@ -725,7 +776,7 @@ std::vector<Finding> checkOneVoidReturn(ByteReader& reader) {
 	}
 	std::array<T, BUFFER_ELEMS> memory = initialMemory;
 
-	const T rootValue = evalNative<T>(ast, args, memory);
+	const T rootValue = oracleResult([&] { return evalNative<T>(ast, args, memory); });
 	memory[0] = rootValue;
 	const std::array<T, BUFFER_ELEMS> expectedMemory = memory;
 
@@ -849,7 +900,7 @@ inline std::vector<Finding> checkOneEnum(ByteReader& reader) {
 	}
 	std::array<Underlying, BUFFER_ELEMS> memory = initialMemory;
 
-	const FuzzEnum expected = evalNativeFuzzEnum(ast, args, memory);
+	const FuzzEnum expected = oracleResult([&] { return evalNativeFuzzEnum(ast, args, memory); });
 	const std::string program = toString<FuzzEnum>(ast);
 	std::vector<std::string> argStrs;
 	argStrs.reserve(ENUM_NUM_PARAMS);

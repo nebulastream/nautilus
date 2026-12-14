@@ -595,6 +595,13 @@ jobs:
           # nautilus/test/fuzz/README.md "Known findings" / "Build & run").
           # A larger, coverage-guided sweep runs weekly (fuzz-weekly.yml).
           ./build/nautilus/test/fuzz/nautilus-fuzz-replay
+      - name: run the smoke corpus with D10/D11 edge arithmetic
+        shell: bash
+        run: |
+          # The same programs with unguarded divisors, shift amounts and float to integer casts, against an oracle
+          # that computes the defined result and expects ArithmeticException where D10 throws
+          # (nautilus/test/fuzz/README.md "Environment variables").
+          NAUTILUS_FUZZ_EDGE_ARITH=1 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
   fuzz-libfuzzer-smoke:
     runs-on: ubuntu-24.04
     if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}
