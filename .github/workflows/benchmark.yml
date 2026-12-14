@@ -79,7 +79,11 @@ jobs:
           # the default path with its existing history).
           benchmark-data-dir-path: ${{ (github.base_ref == 'nautilus-0.4' || github.ref == 'refs/heads/nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4')) && 'dev/bench-0.4' || 'dev/bench' }}
           auto-push: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nautilus-0.4') }}
-          comment-always: true
+          # Fork PRs get a read-only GITHUB_TOKEN, so commenting fails with
+          # "Resource not accessible by integration". They still get the
+          # comparison in the job summary.
+          comment-always: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+          summary-always: true
           save-data-file: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/nautilus-0.4') }}
           gh-pages-branch: 'pages'
           max-items-in-chart: 200

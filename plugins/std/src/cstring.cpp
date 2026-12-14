@@ -22,10 +22,6 @@ val<char*> strcat(const val<char*>& s1, const val<char*> s2) noexcept {
 val<char*> strncat(const val<char*>& s1, const val<char*> s2, const val<size_t>& n) noexcept {
 	return invoke<no_throw, arg_mem_only>(static_cast<char* (*) (char*, const char*, size_t)>(std::strncat), s1, s2, n);
 }
-val<int> memcmp(const val<void*>& s1, const val<void*>& s2, const val<size_t>& n) noexcept {
-	return invoke<no_throw, readonly, arg_mem_only>(static_cast<int (*)(const void*, const void*, size_t)>(std::memcmp),
-	                                                s1, s2, n);
-}
 val<int> strcmp(const val<const char*>& s1, const val<const char*>& s2) noexcept {
 	return invoke<no_throw, readonly, arg_mem_only>(static_cast<int (*)(const char*, const char*)>(std::strcmp), s1,
 	                                                s2);

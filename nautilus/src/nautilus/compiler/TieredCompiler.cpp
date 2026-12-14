@@ -278,6 +278,13 @@ TieredJITCompiler::createPromotion(const std::shared_ptr<engine::details::Module
 	// Workers own no thread pool: a promotion lowers one module, and a context with a pool of its own would cost
 	// `promotionThreads x hardware_concurrency` threads (11 §4.1).
 	options.setOption("mlir.enableMultithreading", false);
+	// The promotion runs on a worker, so its machine code has to be generated there as well. MLIR otherwise defers
+	// LLVM code generation to the first lookup, which happens on the caller's thread when its ModuleFunction handle
+	// re-resolves after the swap: the most expensive part of the tier-1 compile would be back on the hot path. An
+	// explicit setting is kept.
+	if (!options.hasOption("mlir.eager_compilation")) {
+		options.setOption("mlir.eager_compilation", true);
+	}
 	PromotionJob::CompileFunction compile =
 	    [pipeline = &pipeline_, backend = config_.tier1.backend, tier0UnitId = std::move(tier0UnitId),
 	     ir = std::move(ir), options = std::move(options)](const PromotionRun& run) -> std::unique_ptr<Executable> {

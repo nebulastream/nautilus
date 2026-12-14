@@ -52,7 +52,8 @@ void registerTransformPassesOnce() {
 
 int MLIRPassManager::lowerAndOptimizeMLIRModule(mlir::OwningOpRef<mlir::ModuleOp>& module,
                                                 const std::vector<OptimizationPass>& optimizationPasses,
-                                                const DebugInfoOptions& debugInfo, bool verifyPasses) {
+                                                const DebugInfoOptions& debugInfo, const std::string& passPipeline,
+                                                bool verifyPasses) {
 	mlir::PassManager passManager(module->getContext());
 	passManager.enableVerifier(verifyPasses);
 

@@ -1,6 +1,7 @@
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
+#include "nautilus/compiler/backends/asmjit/A64MemOffsetLegalizationPass.hpp"
 #include "nautilus/compiler/backends/asmjit/A64PostRAPeepholePass.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitCodeMarks.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
@@ -163,6 +164,9 @@ public:
 		if (CodeMarks::wanted(options)) {
 			marks_.attach(cc);
 		}
+		// Runs after the register allocator whatever the options: without it a large frame puts stack slots out of
+		// reach of a load's or store's offset (#602)
+		cc.addPassT<A64MemOffsetLegalizationPass>(statistics);
 		if (options.getOptionOrDefault<bool>("asmjit.enablePostRAPeephole", true)) {
 			cc.addPassT<A64PostRAPeepholePass>(statistics);
 		}

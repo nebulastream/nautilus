@@ -144,7 +144,7 @@ TEST_CASE("Tiered Compilation - Results Correct After Promotion") {
 	REQUIRE(sumFn(-5, 5) == 0);
 }
 
-#if defined(ENABLE_TRACING) && defined(ENABLE_BC_BACKEND) && defined(ENABLE_MLIR_BACKEND)
+#if defined(ENABLE_TRACING) && defined(ENABLE_TBC_BACKEND) && defined(ENABLE_MLIR_BACKEND)
 TEST_CASE("Tiered Compilation - MLIR Tier 1 Generates Machine Code On The Promotion Thread") {
 	// Lazy MLIR would leave LLVM code generation to the first call after the
 	// swap, i.e. to the caller's thread. The promotion must generate it itself
@@ -152,7 +152,7 @@ TEST_CASE("Tiered Compilation - MLIR Tier 1 Generates Machine Code On The Promot
 	for (const int setting : {-1, 0, 1}) {
 		DYNAMIC_SECTION("mlir.eager_compilation " << (setting < 0 ? "unset" : setting == 1 ? "true" : "false")) {
 			TieredCompilationConfig config;
-			config.tier0.backend = "bc";
+			config.tier0.backend = "tbc";
 			config.tier1.backend = "mlir";
 			Options options;
 			if (setting >= 0) {
@@ -171,7 +171,8 @@ TEST_CASE("Tiered Compilation - MLIR Tier 1 Generates Machine Code On The Promot
 			auto fn = compiled.getFunction<int32_t(int32_t)>("add_one");
 			REQUIRE(fn(1) == 2);
 
-			jit->waitForPendingPromotions();
+			engine.waitForPromotions();
+			REQUIRE(jit->allPromotionsComplete());
 			auto statistics = compiled.getStatistics();
 			REQUIRE(statistics != nullptr);
 			REQUIRE(statistics->contains("tier"));

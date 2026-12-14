@@ -387,6 +387,7 @@ TEST_CASE("CompilationStatistics: a module compiled by mlir alone gets only bloc
 		CAPTURE(option);
 		Options options;
 		options.setOption("engine.backend", std::string("mlir"));
+		options.setOption("tracing.nirTracer", false);
 		options.setOption(option, true);
 		NautilusEngine engine(options);
 		auto fn = engine.registerFunction(statsAddOne);
@@ -399,6 +400,7 @@ TEST_CASE("CompilationStatistics: a module compiled by mlir alone gets only bloc
 	{
 		Options options;
 		options.setOption("engine.backend", std::string("mlir"));
+		options.setOption("tracing.nirTracer", false);
 		options.setOption("ir.enableLICM", true);
 		options.setOption("ir.runOptimizationPasses", false);
 		NautilusEngine engine(options);

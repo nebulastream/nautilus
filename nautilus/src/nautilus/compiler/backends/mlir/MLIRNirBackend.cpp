@@ -96,12 +96,23 @@ std::unique_ptr<Executable> MLIRNirBackend::compileNamed(std::shared_ptr<const n
 	// the module was verified once after the lowering; the pass pipeline does not verify after every pass
 	const char* verifyEnv = std::getenv("NAUTILUS_IR_VERIFY");
 	const bool verifyPasses = verifyEnv != nullptr && std::string(verifyEnv) == "1";
-	if (MLIRPassManager::lowerAndOptimizeMLIRModule(lowered.module, {}, debugInfo, verifyPasses)) {
+	// `mlir.passPipeline` picks the optimization passes in MLIR's textual pipeline syntax; unset keeps the default
+	const auto mlirPassPipeline = options.getOptionOrDefault<std::string>("mlir.passPipeline", "");
+	if (MLIRPassManager::lowerAndOptimizeMLIRModule(lowered.module, {}, debugInfo, mlirPassPipeline, verifyPasses)) {
 		throw RuntimeException("Could not lower and optimize MLIR module.");
 	}
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("mlir.pipeline.ms", pipelineStart);
 	}
+
+	// what is handed to the LLVM IR translation: after the optimization passes and the lowering to the LLVM dialect
+	dumpHandler.dump("after_mlir_lowering", "mlir", [&]() {
+		::mlir::OpPrintingFlags flags;
+		std::string result;
+		auto output = llvm::raw_string_ostream(result);
+		lowered.module->print(output, flags);
+		return result;
+	});
 	if (compileContext.cancellation != nullptr && compileContext.cancellation->cancelled()) {
 		return nullptr;
 	}
@@ -125,8 +136,12 @@ std::unique_ptr<Executable> MLIRNirBackend::compileNamed(std::shared_ptr<const n
 	// ORC generates machine code on the first lookup of a symbol; with eager compilation it is generated here instead,
 	// inside the compile and its statistics.
 	if (options.getOptionOrDefault("mlir.eager_compilation", false)) {
+		const auto codegenStart = std::chrono::steady_clock::now();
 		if (auto err = jit->materialize()) {
 			throw RuntimeException(fmt::format("Could not generate machine code: {}", llvm::toString(std::move(err))));
+		}
+		if (statistics != nullptr) {
+			statistics->recordTimingMs("jit.codegen.ms", codegenStart);
 		}
 	}
 	if (statistics != nullptr) {
