@@ -37,7 +37,6 @@ const BACKEND_LABELS: Record<Backend, string> = {
 const BACKEND_SHORT_LABELS: Record<Backend, string> = {
 	mlir: 'MLIR',
 	cpp: 'C++',
-	bc: 'Bytecode',
 	tbc: 'Tiered BC',
 	asmjit: 'AsmJit',
 	cuda: 'CUDA',
