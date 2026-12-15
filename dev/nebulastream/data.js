@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797049983141,
+  "lastUpdate": 1797306664432,
   "repoUrl": "https://github.com/nebulastream/nautilus",
   "entries": {
     "NebulaStream Systests": [
@@ -6356,6 +6356,3208 @@ window.BENCHMARK_DATA = {
             "value": 38.481,
             "unit": "ms",
             "extra": "16 queries"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Philipp Grulich",
+            "username": "PhilippGrulich",
+            "email": "philippgrulich@hotmail.de"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "fbab708e92efc884974f2231e80dea41dc38084b",
+          "message": "Fix the NebulaStream job: fmt include, ambiguous memcmp, untimed benchmark queries (#563)",
+          "timestamp": "2026-12-11T16:29:00Z",
+          "url": "https://github.com/nebulastream/nautilus/commit/fbab708e92efc884974f2231e80dea41dc38084b"
+        },
+        "date": 1797306662584,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "mlir query nexmark scan: compilation",
+            "value": 83.055,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds\npasses tracing=3.72 irGeneration=1.39 irPasses.noThrowInference=0.00595 irPasses.exceptionRegionPreparation=0.0305 mlir.loweringFromIR=3.03 mlir.pipeline=10.2 jit.codegen=42.7 jit.compile=62.8 other=0.808"
+          },
+          {
+            "name": "mlir query nexmark scan: execution",
+            "value": 3,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query nexmark q1 map: compilation",
+            "value": 47.527,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds\npasses tracing=2.01 irGeneration=0.556 irPasses.exceptionRegionPreparation=0.0225 mlir.loweringFromIR=1.88 mlir.pipeline=6.18 jit.codegen=22.7 jit.compile=35.2 other=0.607"
+          },
+          {
+            "name": "mlir query nexmark q1 map: execution",
+            "value": 2,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query nexmark q2 filter: compilation",
+            "value": 86.368,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 1 pipelines, 5 rounds\npasses tracing=4.52 irGeneration=1.58 irPasses.noThrowInference=0.0066 irPasses.exceptionRegionPreparation=0.032 mlir.loweringFromIR=3.19 mlir.pipeline=10.9 jit.codegen=43.8 jit.compile=64.7 other=0.802"
+          },
+          {
+            "name": "mlir query nexmark q2 filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query nexmark q5 sliding aggregation join: compilation",
+            "value": 771.241,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds\npasses tracing=30.8 irGeneration=14.6 irPasses.noThrowInference=0.0785 irPasses.exceptionRegionPreparation=0.581 mlir.loweringFromIR=27.4 mlir.pipeline=123 llvm.optimizerBuild=0.0291 jit.codegen=324 jit.compile=558 other=7.23"
+          },
+          {
+            "name": "mlir query nexmark q5 sliding aggregation join: execution",
+            "value": 11,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query nexmark q8 tumbling join: compilation",
+            "value": 1376.387,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds\npasses tracing=90.1 irGeneration=49.3 irPasses.noThrowInference=0.209 irPasses.exceptionRegionPreparation=1.31 mlir.loweringFromIR=59.9 mlir.pipeline=281 llvm.optimizerBuild=0.0204 jit.codegen=524 jit.compile=881 other=12.4"
+          },
+          {
+            "name": "mlir query nexmark q8 tumbling join: execution",
+            "value": 10,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query nexmark q8 tumbling join varsized: compilation",
+            "value": 1269.177,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds\npasses tracing=78.2 irGeneration=44.6 irPasses.noThrowInference=0.199 irPasses.exceptionRegionPreparation=1.43 mlir.loweringFromIR=56.3 mlir.pipeline=262 llvm.optimizerBuild=0.0221 jit.codegen=484 jit.compile=817 other=11.6"
+          },
+          {
+            "name": "mlir query nexmark q8 tumbling join varsized: execution",
+            "value": 4,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query ysb filter group sum: compilation",
+            "value": 150.589,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 2 pipelines, 5 rounds\npasses tracing=9.12 irGeneration=2.06 irPasses.noThrowInference=0.0124 irPasses.exceptionRegionPreparation=0.0361 mlir.loweringFromIR=4.28 mlir.pipeline=14.7 llvm.optimizerBuild=0.00883 jit.codegen=68.2 jit.compile=117 other=1.45"
+          },
+          {
+            "name": "mlir query ysb filter group sum: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query ysb varsized filter group count: compilation",
+            "value": 150.965,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 2 pipelines, 5 rounds\npasses tracing=9.3 irGeneration=2.76 irPasses.noThrowInference=0.0134 irPasses.exceptionRegionPreparation=0.0368 mlir.loweringFromIR=4.16 mlir.pipeline=14.7 llvm.optimizerBuild=0.00865 jit.codegen=67.7 jit.compile=117 other=1.41"
+          },
+          {
+            "name": "mlir query ysb varsized filter group count: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query lrb sliding group avg: compilation",
+            "value": 193.533,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 2 pipelines, 5 rounds\npasses tracing=12.8 irGeneration=3.41 irPasses.noThrowInference=0.021 irPasses.exceptionRegionPreparation=0.0488 mlir.loweringFromIR=6.13 mlir.pipeline=20.7 llvm.optimizerBuild=0.00931 jit.codegen=82.5 jit.compile=147 other=1.67"
+          },
+          {
+            "name": "mlir query lrb sliding group avg: execution",
+            "value": 58,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query lrb sliding group count: compilation",
+            "value": 193.64,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds\npasses tracing=12.7 irGeneration=2.85 irPasses.noThrowInference=0.0165 irPasses.exceptionRegionPreparation=0.0427 mlir.loweringFromIR=5.29 mlir.pipeline=17.5 llvm.optimizerBuild=0.00841 jit.codegen=84.8 jit.compile=152 other=1.56"
+          },
+          {
+            "name": "mlir query lrb sliding group count: execution",
+            "value": 35,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query cluster monitoring sliding group sum: compilation",
+            "value": 156.528,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 2 pipelines, 5 rounds\npasses tracing=9.46 irGeneration=2.05 irPasses.noThrowInference=0.0127 irPasses.exceptionRegionPreparation=0.0367 mlir.loweringFromIR=4.44 mlir.pipeline=15.1 llvm.optimizerBuild=0.00828 jit.codegen=70.5 jit.compile=120 other=1.44"
+          },
+          {
+            "name": "mlir query cluster monitoring sliding group sum: execution",
+            "value": 4,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query manufacturing sliding multi aggregate: compilation",
+            "value": 217.458,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds\npasses tracing=13.2 irGeneration=3.51 irPasses.noThrowInference=0.0222 irPasses.exceptionRegionPreparation=0.0558 mlir.loweringFromIR=7.25 mlir.pipeline=24.2 llvm.optimizerBuild=0.00864 jit.codegen=101 jit.compile=165 other=1.82"
+          },
+          {
+            "name": "mlir query manufacturing sliding multi aggregate: execution",
+            "value": 3,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query debs range filter: compilation",
+            "value": 86.803,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 1 pipelines, 5 rounds\npasses tracing=4.8 irGeneration=1.62 irPasses.noThrowInference=0.00654 irPasses.exceptionRegionPreparation=0.033 mlir.loweringFromIR=3.11 mlir.pipeline=10.5 jit.codegen=44.1 jit.compile=64.8 other=0.782"
+          },
+          {
+            "name": "mlir query debs range filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query debs union: compilation",
+            "value": 108.906,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds\npasses tracing=3.39 irGeneration=1.07 irPasses.noThrowInference=0.0108 irPasses.exceptionRegionPreparation=0.0564 mlir.loweringFromIR=3.6 mlir.pipeline=13.2 llvm.optimizerBuild=0.0121 jit.codegen=51.9 jit.compile=83.5 other=1.67"
+          },
+          {
+            "name": "mlir query debs union: execution",
+            "value": 5,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query wide arithmetic expression: compilation",
+            "value": 53.177,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 1 pipelines, 5 rounds\npasses tracing=2.17 irGeneration=0.711 irPasses.exceptionRegionPreparation=0.0252 mlir.loweringFromIR=1.94 mlir.pipeline=6.02 jit.codegen=27.1 jit.compile=40.8 other=0.594"
+          },
+          {
+            "name": "mlir query wide arithmetic expression: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query nested maps: compilation",
+            "value": 60.415,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds\npasses tracing=3.17 irGeneration=0.794 irPasses.exceptionRegionPreparation=0.0242 mlir.loweringFromIR=2.19 mlir.pipeline=6.9 jit.codegen=30.5 jit.compile=45.9 other=0.647"
+          },
+          {
+            "name": "mlir query nested maps: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query round all integer widths: compilation",
+            "value": 100.055,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds\npasses tracing=6.72 irGeneration=1.55 irPasses.noThrowInference=0.00757 irPasses.exceptionRegionPreparation=0.0372 mlir.loweringFromIR=3.82 mlir.pipeline=12.3 jit.codegen=49.1 jit.compile=73.7 other=0.855"
+          },
+          {
+            "name": "mlir query round all integer widths: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query string concat: compilation",
+            "value": 74.855,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds\npasses tracing=3.72 irGeneration=1.27 irPasses.noThrowInference=0.00633 irPasses.exceptionRegionPreparation=0.0354 mlir.loweringFromIR=2.81 mlir.pipeline=9.73 jit.codegen=37.9 jit.compile=55.6 other=0.746"
+          },
+          {
+            "name": "mlir query string concat: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query filter on string concat: compilation",
+            "value": 64.819,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 1 pipelines, 5 rounds\npasses tracing=3.23 irGeneration=1.21 irPasses.noThrowInference=0.00617 irPasses.exceptionRegionPreparation=0.0254 mlir.loweringFromIR=2.49 mlir.pipeline=7.93 jit.codegen=32 jit.compile=48.3 other=0.706"
+          },
+          {
+            "name": "mlir query filter on string concat: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query varsized in list filter: compilation",
+            "value": 59.484,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 1 pipelines, 5 rounds\npasses tracing=2.49 irGeneration=0.891 irPasses.noThrowInference=0.00518 irPasses.exceptionRegionPreparation=0.0256 mlir.loweringFromIR=2.2 mlir.pipeline=6.84 jit.codegen=29.9 jit.compile=45.5 other=0.649"
+          },
+          {
+            "name": "mlir query varsized in list filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query nested json scan: compilation",
+            "value": 58.454,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds\npasses tracing=1.89 irGeneration=0.767 irPasses.exceptionRegionPreparation=0.0255 mlir.loweringFromIR=2.04 mlir.pipeline=6.5 jit.codegen=31.3 jit.compile=45.7 other=0.625"
+          },
+          {
+            "name": "mlir query nested json scan: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query widest schema scan: compilation",
+            "value": 29830.258,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 1 pipelines, 2 rounds\npasses tracing=1.74e+04 irGeneration=8.44e+03 irPasses.noThrowInference=0.559 irPasses.exceptionRegionPreparation=1.41 mlir.loweringFromIR=111 mlir.pipeline=446 llvm.optimizerBuild=0.00916 jit.codegen=2.71e+03 jit.compile=3.45e+03 other=20.6"
+          },
+          {
+            "name": "mlir query widest schema scan: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 1 pipelines, 2 rounds"
+          },
+          {
+            "name": "mlir query tumbling all aggregates: compilation",
+            "value": 219.255,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 2 pipelines, 5 rounds\npasses tracing=8.84 irGeneration=3.6 irPasses.noThrowInference=0.0182 irPasses.exceptionRegionPreparation=0.103 mlir.loweringFromIR=6.48 mlir.pipeline=22.3 llvm.optimizerBuild=0.00903 jit.codegen=107 jit.compile=174 other=1.72"
+          },
+          {
+            "name": "mlir query tumbling all aggregates: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query tumbling median of expression: compilation",
+            "value": 198.962,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 2 pipelines, 5 rounds\npasses tracing=6.79 irGeneration=2.84 irPasses.noThrowInference=0.0151 irPasses.exceptionRegionPreparation=0.0954 mlir.loweringFromIR=5.29 mlir.pipeline=18.3 llvm.optimizerBuild=0.00839 jit.codegen=102 jit.compile=162 other=1.53"
+          },
+          {
+            "name": "mlir query tumbling median of expression: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query sliding group count: compilation",
+            "value": 131.264,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds\npasses tracing=5.62 irGeneration=1.87 irPasses.noThrowInference=0.0105 irPasses.exceptionRegionPreparation=0.0318 mlir.loweringFromIR=3.64 mlir.pipeline=11.8 llvm.optimizerBuild=0.00828 jit.codegen=61.5 jit.compile=105 other=1.31"
+          },
+          {
+            "name": "mlir query sliding group count: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query aggregation of union: compilation",
+            "value": 145.308,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds\npasses tracing=3.09 irGeneration=1.32 irPasses.noThrowInference=0.0137 irPasses.exceptionRegionPreparation=0.063 mlir.loweringFromIR=3.79 mlir.pipeline=13.6 llvm.optimizerBuild=0.0164 jit.codegen=69.7 jit.compile=118 other=2.09"
+          },
+          {
+            "name": "mlir query aggregation of union: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query tumbling left outer join: compilation",
+            "value": 1050.054,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=42 irGeneration=22.8 irPasses.noThrowInference=0.124 irPasses.exceptionRegionPreparation=0.89 mlir.loweringFromIR=38.6 mlir.pipeline=174 llvm.optimizerBuild=0.0196 jit.codegen=457 jit.compile=756 other=7.99"
+          },
+          {
+            "name": "mlir query tumbling left outer join: execution",
+            "value": 18,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query tumbling full outer join: compilation",
+            "value": 1036.022,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=41.6 irGeneration=22.1 irPasses.noThrowInference=0.117 irPasses.exceptionRegionPreparation=0.878 mlir.loweringFromIR=38.1 mlir.pipeline=171 llvm.optimizerBuild=0.0184 jit.codegen=453 jit.compile=751 other=7.59"
+          },
+          {
+            "name": "mlir query tumbling full outer join: execution",
+            "value": 19,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query sliding right outer join: compilation",
+            "value": 1037.195,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=41.3 irGeneration=22.8 irPasses.noThrowInference=0.12 irPasses.exceptionRegionPreparation=0.846 mlir.loweringFromIR=38.6 mlir.pipeline=172 llvm.optimizerBuild=0.0198 jit.codegen=450 jit.compile=746 other=7.99"
+          },
+          {
+            "name": "mlir query sliding right outer join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query sliding inner join: compilation",
+            "value": 631.037,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds\npasses tracing=27.4 irGeneration=10.5 irPasses.noThrowInference=0.0654 irPasses.exceptionRegionPreparation=0.537 mlir.loweringFromIR=24.6 mlir.pipeline=106 llvm.optimizerBuild=0.0157 jit.codegen=256 jit.compile=454 other=5.25"
+          },
+          {
+            "name": "mlir query sliding inner join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query nested join quoted identifiers: compilation",
+            "value": 605.247,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds\npasses tracing=25.9 irGeneration=9.96 irPasses.noThrowInference=0.063 irPasses.exceptionRegionPreparation=0.52 mlir.loweringFromIR=23.1 mlir.pipeline=96.8 llvm.optimizerBuild=0.016 jit.codegen=247 jit.compile=441 other=4.91"
+          },
+          {
+            "name": "mlir query nested join quoted identifiers: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir query medical cast filter: compilation",
+            "value": 248.834,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 1 pipelines, 5 rounds\npasses tracing=41.7 irGeneration=10.7 irPasses.noThrowInference=0.0389 irPasses.exceptionRegionPreparation=0.102 mlir.loweringFromIR=10.3 mlir.pipeline=42.8 llvm.optimizerBuild=0.00684 jit.codegen=92.5 jit.compile=140 other=2.12"
+          },
+          {
+            "name": "mlir query medical cast filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query nexmark scan: compilation",
+            "value": 8.877,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds\npasses tracing=3.67 irGeneration=1.42 irPasses.noThrowInference=0.0063 irPasses.exceptionRegionPreparation=0.0304 asmjit.compile=3.53 backend=0.0553 other=0.154"
+          },
+          {
+            "name": "asmjit query nexmark scan: execution",
+            "value": 3,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query nexmark q1 map: compilation",
+            "value": 4.573,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds\npasses tracing=2.02 irGeneration=0.528 irPasses.exceptionRegionPreparation=0.023 asmjit.compile=1.8 backend=0.0555 other=0.126"
+          },
+          {
+            "name": "asmjit query nexmark q1 map: execution",
+            "value": 2,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query nexmark q2 filter: compilation",
+            "value": 10.417,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 1 pipelines, 5 rounds\npasses tracing=4.83 irGeneration=1.59 irPasses.noThrowInference=0.00676 irPasses.exceptionRegionPreparation=0.0317 asmjit.compile=3.78 backend=0.0541 other=0.175"
+          },
+          {
+            "name": "asmjit query nexmark q2 filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query nexmark q5 sliding aggregation join: compilation",
+            "value": 79.608,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds\npasses tracing=30 irGeneration=14.2 irPasses.noThrowInference=0.0707 irPasses.exceptionRegionPreparation=0.568 asmjit.compile=33.5 backend=0.0731 other=0.964"
+          },
+          {
+            "name": "asmjit query nexmark q5 sliding aggregation join: execution",
+            "value": 9,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query nexmark q8 tumbling join: compilation",
+            "value": 288.002,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds\npasses tracing=90.1 irGeneration=50.8 irPasses.noThrowInference=0.204 irPasses.exceptionRegionPreparation=1.41 asmjit.compile=143 backend=0.0803 other=2.31"
+          },
+          {
+            "name": "asmjit query nexmark q8 tumbling join: execution",
+            "value": 10,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query nexmark q8 tumbling join varsized: compilation",
+            "value": 245.47,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds\npasses tracing=78 irGeneration=44.4 irPasses.noThrowInference=0.183 irPasses.exceptionRegionPreparation=1.36 asmjit.compile=119 backend=0.0803 other=2.04"
+          },
+          {
+            "name": "asmjit query nexmark q8 tumbling join varsized: execution",
+            "value": 4,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query ysb filter group sum: compilation",
+            "value": 16.205,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 2 pipelines, 5 rounds\npasses tracing=8.89 irGeneration=2.26 irPasses.noThrowInference=0.0123 irPasses.exceptionRegionPreparation=0.0353 asmjit.compile=4.81 backend=0.0515 other=0.223"
+          },
+          {
+            "name": "asmjit query ysb filter group sum: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query ysb varsized filter group count: compilation",
+            "value": 17.183,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 2 pipelines, 5 rounds\npasses tracing=9.18 irGeneration=2.95 irPasses.noThrowInference=0.014 irPasses.exceptionRegionPreparation=0.0364 asmjit.compile=4.76 backend=0.053 other=0.254"
+          },
+          {
+            "name": "asmjit query ysb varsized filter group count: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query lrb sliding group avg: compilation",
+            "value": 23.855,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 2 pipelines, 5 rounds\npasses tracing=12.5 irGeneration=3.74 irPasses.noThrowInference=0.019 irPasses.exceptionRegionPreparation=0.0518 asmjit.compile=7.37 backend=0.0558 other=0.261"
+          },
+          {
+            "name": "asmjit query lrb sliding group avg: execution",
+            "value": 64,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query lrb sliding group count: compilation",
+            "value": 21.43,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds\npasses tracing=12.4 irGeneration=2.98 irPasses.noThrowInference=0.0154 irPasses.exceptionRegionPreparation=0.0423 asmjit.compile=5.75 backend=0.052 other=0.239"
+          },
+          {
+            "name": "asmjit query lrb sliding group count: execution",
+            "value": 41,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query cluster monitoring sliding group sum: compilation",
+            "value": 17.044,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 2 pipelines, 5 rounds\npasses tracing=9.24 irGeneration=2.31 irPasses.noThrowInference=0.013 irPasses.exceptionRegionPreparation=0.0359 asmjit.compile=5.29 backend=0.0523 other=0.237"
+          },
+          {
+            "name": "asmjit query cluster monitoring sliding group sum: execution",
+            "value": 4,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query manufacturing sliding multi aggregate: compilation",
+            "value": 25.785,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds\npasses tracing=12.6 irGeneration=3.69 irPasses.noThrowInference=0.0223 irPasses.exceptionRegionPreparation=0.0559 asmjit.compile=9.11 backend=0.0575 other=0.258"
+          },
+          {
+            "name": "asmjit query manufacturing sliding multi aggregate: execution",
+            "value": 2,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query debs range filter: compilation",
+            "value": 9.986,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 1 pipelines, 5 rounds\npasses tracing=4.35 irGeneration=1.6 irPasses.noThrowInference=0.00657 irPasses.exceptionRegionPreparation=0.0327 asmjit.compile=3.75 backend=0.053 other=0.164"
+          },
+          {
+            "name": "asmjit query debs range filter: execution",
+            "value": 2,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query debs union: compilation",
+            "value": 8.171,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds\npasses tracing=3.3 irGeneration=1.11 irPasses.noThrowInference=0.0104 irPasses.exceptionRegionPreparation=0.055 asmjit.compile=3.36 backend=0.0635 other=0.242"
+          },
+          {
+            "name": "asmjit query debs union: execution",
+            "value": 5,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query wide arithmetic expression: compilation",
+            "value": 5.227,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 1 pipelines, 5 rounds\npasses tracing=2.45 irGeneration=0.715 irPasses.exceptionRegionPreparation=0.0267 asmjit.compile=1.86 backend=0.047 other=0.125"
+          },
+          {
+            "name": "asmjit query nested maps: compilation",
+            "value": 6.269,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds\npasses tracing=2.9 irGeneration=0.797 irPasses.exceptionRegionPreparation=0.0237 asmjit.compile=2.35 backend=0.0485 other=0.139"
+          },
+          {
+            "name": "asmjit query nested maps: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query round all integer widths: compilation",
+            "value": 13.018,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds\npasses tracing=6.78 irGeneration=1.54 irPasses.noThrowInference=0.00762 irPasses.exceptionRegionPreparation=0.0375 asmjit.compile=4.46 backend=0.0562 other=0.173"
+          },
+          {
+            "name": "asmjit query round all integer widths: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query string concat: compilation",
+            "value": 8.347,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds\npasses tracing=3.77 irGeneration=1.26 irPasses.noThrowInference=0.00634 irPasses.exceptionRegionPreparation=0.0349 asmjit.compile=3.15 backend=0.0484 other=0.165"
+          },
+          {
+            "name": "asmjit query string concat: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query filter on string concat: compilation",
+            "value": 7.293,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 1 pipelines, 5 rounds\npasses tracing=3.16 irGeneration=1.22 irPasses.noThrowInference=0.0059 irPasses.exceptionRegionPreparation=0.0251 asmjit.compile=2.7 backend=0.0486 other=0.146"
+          },
+          {
+            "name": "asmjit query filter on string concat: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query varsized in list filter: compilation",
+            "value": 6.041,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 1 pipelines, 5 rounds\npasses tracing=2.56 irGeneration=0.883 irPasses.noThrowInference=0.00509 irPasses.exceptionRegionPreparation=0.0253 asmjit.compile=2.31 backend=0.0509 other=0.135"
+          },
+          {
+            "name": "asmjit query varsized in list filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query nested json scan: compilation",
+            "value": 5.364,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds\npasses tracing=1.95 irGeneration=0.8 irPasses.exceptionRegionPreparation=0.0256 asmjit.compile=2.3 backend=0.0487 other=0.141"
+          },
+          {
+            "name": "asmjit query nested json scan: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query widest schema scan: compilation",
+            "value": 26866.82,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 1 pipelines, 2 rounds\npasses tracing=1.75e+04 irGeneration=8.84e+03 irPasses.noThrowInference=0.561 irPasses.exceptionRegionPreparation=1.33 asmjit.compile=525 backend=0.0797 other=4.34"
+          },
+          {
+            "name": "asmjit query widest schema scan: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 1 pipelines, 2 rounds"
+          },
+          {
+            "name": "asmjit query tumbling all aggregates: compilation",
+            "value": 20.786,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 2 pipelines, 5 rounds\npasses tracing=8.58 irGeneration=3.71 irPasses.noThrowInference=0.0188 irPasses.exceptionRegionPreparation=0.103 asmjit.compile=8 backend=0.0561 other=0.299"
+          },
+          {
+            "name": "asmjit query tumbling all aggregates: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query tumbling median of expression: compilation",
+            "value": 16.34,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 2 pipelines, 5 rounds\npasses tracing=6.64 irGeneration=2.98 irPasses.noThrowInference=0.0145 irPasses.exceptionRegionPreparation=0.0956 asmjit.compile=6.26 backend=0.0551 other=0.269"
+          },
+          {
+            "name": "asmjit query tumbling median of expression: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query sliding group count: compilation",
+            "value": 11.58,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds\npasses tracing=5.2 irGeneration=2.1 irPasses.noThrowInference=0.0104 irPasses.exceptionRegionPreparation=0.0318 asmjit.compile=3.91 backend=0.0505 other=0.212"
+          },
+          {
+            "name": "asmjit query sliding group count: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query aggregation of union: compilation",
+            "value": 8.139,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds\npasses tracing=2.93 irGeneration=1.32 irPasses.noThrowInference=0.012 irPasses.exceptionRegionPreparation=0.0542 asmjit.compile=3.55 backend=0.0639 other=0.259"
+          },
+          {
+            "name": "asmjit query aggregation of union: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query tumbling left outer join: compilation",
+            "value": 131.915,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=41.1 irGeneration=22 irPasses.noThrowInference=0.121 irPasses.exceptionRegionPreparation=0.837 asmjit.compile=66.3 backend=0.0788 other=1.37"
+          },
+          {
+            "name": "asmjit query tumbling left outer join: execution",
+            "value": 21,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query tumbling full outer join: compilation",
+            "value": 130.873,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=40.9 irGeneration=22 irPasses.noThrowInference=0.11 irPasses.exceptionRegionPreparation=0.84 asmjit.compile=65.5 backend=0.074 other=1.31"
+          },
+          {
+            "name": "asmjit query tumbling full outer join: execution",
+            "value": 23,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query sliding right outer join: compilation",
+            "value": 132.593,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=41.5 irGeneration=22 irPasses.noThrowInference=0.118 irPasses.exceptionRegionPreparation=0.874 asmjit.compile=66.3 backend=0.0772 other=1.36"
+          },
+          {
+            "name": "asmjit query sliding right outer join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query sliding inner join: compilation",
+            "value": 67.213,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds\npasses tracing=26.7 irGeneration=9.93 irPasses.noThrowInference=0.0641 irPasses.exceptionRegionPreparation=0.544 asmjit.compile=29 backend=0.0752 other=0.801"
+          },
+          {
+            "name": "asmjit query sliding inner join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query nested join quoted identifiers: compilation",
+            "value": 64.824,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds\npasses tracing=25.3 irGeneration=9.79 irPasses.noThrowInference=0.0616 irPasses.exceptionRegionPreparation=0.518 asmjit.compile=28.6 backend=0.0684 other=0.749"
+          },
+          {
+            "name": "asmjit query nested join quoted identifiers: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "asmjit query medical cast filter: compilation",
+            "value": 73.856,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 1 pipelines, 5 rounds\npasses tracing=41.7 irGeneration=10.6 irPasses.noThrowInference=0.0374 irPasses.exceptionRegionPreparation=0.0991 asmjit.compile=20.8 backend=0.0649 other=0.488"
+          },
+          {
+            "name": "asmjit query medical cast filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query nexmark scan: compilation",
+            "value": 6.491,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds\npasses tracing=3.69 irGeneration=1.41 irPasses.noThrowInference=0.00617 irPasses.exceptionRegionPreparation=0.0303 backend=1.12 other=0.154"
+          },
+          {
+            "name": "bc query nexmark scan: execution",
+            "value": 10,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query nexmark q1 map: compilation",
+            "value": 3.407,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds\npasses tracing=2.09 irGeneration=0.527 irPasses.exceptionRegionPreparation=0.0224 backend=0.601 other=0.13"
+          },
+          {
+            "name": "bc query nexmark q1 map: execution",
+            "value": 6,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query nexmark q5 sliding aggregation join: compilation",
+            "value": 58.491,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds\npasses tracing=31.7 irGeneration=15.6 irPasses.noThrowInference=0.0761 irPasses.exceptionRegionPreparation=0.572 backend=9.58 other=0.921"
+          },
+          {
+            "name": "bc query nexmark q5 sliding aggregation join: execution",
+            "value": 36,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query nexmark q8 tumbling join: compilation",
+            "value": 167.649,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds\npasses tracing=90.5 irGeneration=52 irPasses.noThrowInference=0.213 irPasses.exceptionRegionPreparation=1.43 backend=21.4 other=2.13"
+          },
+          {
+            "name": "bc query nexmark q8 tumbling join: execution",
+            "value": 34,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query nexmark q8 tumbling join varsized: compilation",
+            "value": 147.601,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds\npasses tracing=80.1 irGeneration=44.3 irPasses.noThrowInference=0.181 irPasses.exceptionRegionPreparation=1.34 backend=19.9 other=1.82"
+          },
+          {
+            "name": "bc query nexmark q8 tumbling join varsized: execution",
+            "value": 10,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query lrb sliding group count: compilation",
+            "value": 18.92,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds\npasses tracing=13.2 irGeneration=3.04 irPasses.noThrowInference=0.0166 irPasses.exceptionRegionPreparation=0.0433 backend=2.52 other=0.237"
+          },
+          {
+            "name": "bc query lrb sliding group count: execution",
+            "value": 217,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query manufacturing sliding multi aggregate: compilation",
+            "value": 20.584,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds\npasses tracing=13.1 irGeneration=3.79 irPasses.noThrowInference=0.0221 irPasses.exceptionRegionPreparation=0.0553 backend=3.28 other=0.257"
+          },
+          {
+            "name": "bc query manufacturing sliding multi aggregate: execution",
+            "value": 7,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query debs union: compilation",
+            "value": 6.699,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds\npasses tracing=3.83 irGeneration=1.28 irPasses.noThrowInference=0.01 irPasses.exceptionRegionPreparation=0.0551 backend=1.32 other=0.223"
+          },
+          {
+            "name": "bc query debs union: execution",
+            "value": 17,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query wide arithmetic expression: compilation",
+            "value": 3.742,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 1 pipelines, 5 rounds\npasses tracing=2.19 irGeneration=0.737 irPasses.exceptionRegionPreparation=0.0301 backend=0.639 other=0.142"
+          },
+          {
+            "name": "bc query wide arithmetic expression: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query nested maps: compilation",
+            "value": 4.937,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds\npasses tracing=3.2 irGeneration=0.815 irPasses.exceptionRegionPreparation=0.0242 backend=0.774 other=0.144"
+          },
+          {
+            "name": "bc query nested maps: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query round all integer widths: compilation",
+            "value": 10.264,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds\npasses tracing=6.95 irGeneration=1.55 irPasses.noThrowInference=0.00723 irPasses.exceptionRegionPreparation=0.0381 backend=1.35 other=0.175"
+          },
+          {
+            "name": "bc query round all integer widths: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query string concat: compilation",
+            "value": 6.48,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds\npasses tracing=4 irGeneration=1.27 irPasses.noThrowInference=0.00612 irPasses.exceptionRegionPreparation=0.0348 backend=1.02 other=0.156"
+          },
+          {
+            "name": "bc query string concat: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query nested json scan: compilation",
+            "value": 3.725,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds\npasses tracing=1.97 irGeneration=0.759 irPasses.exceptionRegionPreparation=0.0255 backend=0.699 other=0.144"
+          },
+          {
+            "name": "bc query nested json scan: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query sliding group count: compilation",
+            "value": 9.558,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds\npasses tracing=5.59 irGeneration=2.08 irPasses.noThrowInference=0.0112 irPasses.exceptionRegionPreparation=0.0321 backend=1.63 other=0.221"
+          },
+          {
+            "name": "bc query sliding group count: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query aggregation of union: compilation",
+            "value": 6.479,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds\npasses tracing=3.28 irGeneration=1.51 irPasses.noThrowInference=0.0126 irPasses.exceptionRegionPreparation=0.0582 backend=1.39 other=0.285"
+          },
+          {
+            "name": "bc query aggregation of union: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query tumbling left outer join: compilation",
+            "value": 81.891,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=42.8 irGeneration=23.1 irPasses.noThrowInference=0.127 irPasses.exceptionRegionPreparation=0.869 backend=13.2 other=1.27"
+          },
+          {
+            "name": "bc query tumbling left outer join: execution",
+            "value": 91,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query tumbling full outer join: compilation",
+            "value": 80.241,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=42.3 irGeneration=22.8 irPasses.noThrowInference=0.123 irPasses.exceptionRegionPreparation=0.87 backend=13 other=1.24"
+          },
+          {
+            "name": "bc query tumbling full outer join: execution",
+            "value": 103,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query sliding right outer join: compilation",
+            "value": 80.341,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=41.9 irGeneration=23.3 irPasses.noThrowInference=0.123 irPasses.exceptionRegionPreparation=0.896 backend=13.1 other=1.28"
+          },
+          {
+            "name": "bc query sliding right outer join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query sliding inner join: compilation",
+            "value": 49.426,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds\npasses tracing=28.2 irGeneration=11.1 irPasses.noThrowInference=0.0703 irPasses.exceptionRegionPreparation=0.565 backend=8.73 other=0.774"
+          },
+          {
+            "name": "bc query sliding inner join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "bc query nested join quoted identifiers: compilation",
+            "value": 46.498,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds\npasses tracing=26.4 irGeneration=10.5 irPasses.noThrowInference=0.0638 irPasses.exceptionRegionPreparation=0.53 backend=8.19 other=0.715"
+          },
+          {
+            "name": "bc query nested join quoted identifiers: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query nexmark scan: compilation",
+            "value": 6.566,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds\npasses tracing=3.66 irGeneration=1.43 irPasses.noThrowInference=0.00621 irPasses.exceptionRegionPreparation=0.0309 backend=1.35 other=0.161"
+          },
+          {
+            "name": "tbc query nexmark scan: execution",
+            "value": 7,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query nexmark q1 map: compilation",
+            "value": 3.384,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds\npasses tracing=1.95 irGeneration=0.542 irPasses.exceptionRegionPreparation=0.0222 backend=0.737 other=0.122"
+          },
+          {
+            "name": "tbc query nexmark q1 map: execution",
+            "value": 5,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query nexmark q2 filter: compilation",
+            "value": 7.613,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 1 pipelines, 5 rounds\npasses tracing=4.46 irGeneration=1.6 irPasses.noThrowInference=0.0066 irPasses.exceptionRegionPreparation=0.0319 backend=1.39 other=0.166"
+          },
+          {
+            "name": "tbc query nexmark q2 filter: execution",
+            "value": 3,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query nexmark q5 sliding aggregation join: compilation",
+            "value": 60.507,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds\npasses tracing=31.6 irGeneration=15.6 irPasses.noThrowInference=0.0783 irPasses.exceptionRegionPreparation=0.596 backend=11.6 other=0.925"
+          },
+          {
+            "name": "tbc query nexmark q5 sliding aggregation join: execution",
+            "value": 24,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query nexmark q8 tumbling join: compilation",
+            "value": 172.65,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds\npasses tracing=92.2 irGeneration=51.2 irPasses.noThrowInference=0.203 irPasses.exceptionRegionPreparation=1.35 backend=25.5 other=1.96"
+          },
+          {
+            "name": "tbc query nexmark q8 tumbling join: execution",
+            "value": 25,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query nexmark q8 tumbling join varsized: compilation",
+            "value": 151.472,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds\npasses tracing=79.6 irGeneration=44.6 irPasses.noThrowInference=0.186 irPasses.exceptionRegionPreparation=1.34 backend=23.9 other=1.81"
+          },
+          {
+            "name": "tbc query nexmark q8 tumbling join varsized: execution",
+            "value": 8,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query ysb filter group sum: compilation",
+            "value": 14.121,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 2 pipelines, 5 rounds\npasses tracing=9.08 irGeneration=2.28 irPasses.noThrowInference=0.0123 irPasses.exceptionRegionPreparation=0.0362 backend=2.41 other=0.226"
+          },
+          {
+            "name": "tbc query ysb filter group sum: execution",
+            "value": 3,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query ysb varsized filter group count: compilation",
+            "value": 14.86,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 2 pipelines, 5 rounds\npasses tracing=9.26 irGeneration=2.97 irPasses.noThrowInference=0.0128 irPasses.exceptionRegionPreparation=0.0365 backend=2.28 other=0.239"
+          },
+          {
+            "name": "tbc query ysb varsized filter group count: execution",
+            "value": 2,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query lrb sliding group avg: compilation",
+            "value": 20.203,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 2 pipelines, 5 rounds\npasses tracing=12.8 irGeneration=3.61 irPasses.noThrowInference=0.019 irPasses.exceptionRegionPreparation=0.0487 backend=3.41 other=0.257"
+          },
+          {
+            "name": "tbc query lrb sliding group avg: execution",
+            "value": 210,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query lrb sliding group count: compilation",
+            "value": 18.991,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds\npasses tracing=12.6 irGeneration=2.96 irPasses.noThrowInference=0.0158 irPasses.exceptionRegionPreparation=0.0426 backend=3.09 other=0.246"
+          },
+          {
+            "name": "tbc query lrb sliding group count: execution",
+            "value": 120,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query cluster monitoring sliding group sum: compilation",
+            "value": 14.762,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 2 pipelines, 5 rounds\npasses tracing=9.59 irGeneration=2.3 irPasses.noThrowInference=0.0128 irPasses.exceptionRegionPreparation=0.0363 backend=2.46 other=0.211"
+          },
+          {
+            "name": "tbc query cluster monitoring sliding group sum: execution",
+            "value": 7,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query manufacturing sliding multi aggregate: compilation",
+            "value": 21.718,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds\npasses tracing=13.3 irGeneration=3.9 irPasses.noThrowInference=0.0225 irPasses.exceptionRegionPreparation=0.055 backend=4.12 other=0.262"
+          },
+          {
+            "name": "tbc query manufacturing sliding multi aggregate: execution",
+            "value": 5,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query debs range filter: compilation",
+            "value": 7.577,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 1 pipelines, 5 rounds\npasses tracing=4.35 irGeneration=1.67 irPasses.noThrowInference=0.0069 irPasses.exceptionRegionPreparation=0.0341 backend=1.41 other=0.164"
+          },
+          {
+            "name": "tbc query debs range filter: execution",
+            "value": 3,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query debs union: compilation",
+            "value": 6.666,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds\npasses tracing=3.54 irGeneration=1.23 irPasses.noThrowInference=0.011 irPasses.exceptionRegionPreparation=0.0563 backend=1.59 other=0.222"
+          },
+          {
+            "name": "tbc query debs union: execution",
+            "value": 12,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query wide arithmetic expression: compilation",
+            "value": 4.104,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 1 pipelines, 5 rounds\npasses tracing=2.46 irGeneration=0.702 irPasses.exceptionRegionPreparation=0.0258 backend=0.762 other=0.13"
+          },
+          {
+            "name": "tbc query wide arithmetic expression: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query nested maps: compilation",
+            "value": 4.737,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds\npasses tracing=2.86 irGeneration=0.794 irPasses.exceptionRegionPreparation=0.0236 backend=0.906 other=0.139"
+          },
+          {
+            "name": "tbc query nested maps: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query round all integer widths: compilation",
+            "value": 10.292,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds\npasses tracing=6.84 irGeneration=1.56 irPasses.noThrowInference=0.00713 irPasses.exceptionRegionPreparation=0.0372 backend=1.6 other=0.169"
+          },
+          {
+            "name": "tbc query round all integer widths: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query string concat: compilation",
+            "value": 6.45,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds\npasses tracing=3.76 irGeneration=1.26 irPasses.noThrowInference=0.00632 irPasses.exceptionRegionPreparation=0.0368 backend=1.21 other=0.159"
+          },
+          {
+            "name": "tbc query string concat: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query filter on string concat: compilation",
+            "value": 5.65,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 1 pipelines, 5 rounds\npasses tracing=3.15 irGeneration=1.2 irPasses.noThrowInference=0.0058 irPasses.exceptionRegionPreparation=0.0246 backend=1.08 other=0.149"
+          },
+          {
+            "name": "tbc query filter on string concat: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query varsized in list filter: compilation",
+            "value": 4.501,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 1 pipelines, 5 rounds\npasses tracing=2.57 irGeneration=0.892 irPasses.noThrowInference=0.00527 irPasses.exceptionRegionPreparation=0.0248 backend=0.89 other=0.142"
+          },
+          {
+            "name": "tbc query varsized in list filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query nested json scan: compilation",
+            "value": 3.635,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds\npasses tracing=1.87 irGeneration=0.774 irPasses.exceptionRegionPreparation=0.0254 backend=0.805 other=0.137"
+          },
+          {
+            "name": "tbc query nested json scan: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query widest schema scan: compilation",
+            "value": 24386.751,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 1 pipelines, 2 rounds\npasses tracing=1.73e+04 irGeneration=6.98e+03 irPasses.noThrowInference=0.549 irPasses.exceptionRegionPreparation=1.32 backend=64.9 other=3.98"
+          },
+          {
+            "name": "tbc query widest schema scan: execution",
+            "value": 2,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 1 pipelines, 2 rounds"
+          },
+          {
+            "name": "tbc query tumbling all aggregates: compilation",
+            "value": 16.449,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 2 pipelines, 5 rounds\npasses tracing=8.93 irGeneration=3.81 irPasses.noThrowInference=0.0183 irPasses.exceptionRegionPreparation=0.104 backend=3.28 other=0.277"
+          },
+          {
+            "name": "tbc query tumbling all aggregates: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query tumbling median of expression: compilation",
+            "value": 12.536,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 2 pipelines, 5 rounds\npasses tracing=6.73 irGeneration=2.95 irPasses.noThrowInference=0.0147 irPasses.exceptionRegionPreparation=0.096 backend=2.45 other=0.265"
+          },
+          {
+            "name": "tbc query tumbling median of expression: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query sliding group count: compilation",
+            "value": 9.798,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds\npasses tracing=5.47 irGeneration=2.08 irPasses.noThrowInference=0.0102 irPasses.exceptionRegionPreparation=0.032 backend=2 other=0.199"
+          },
+          {
+            "name": "tbc query sliding group count: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query aggregation of union: compilation",
+            "value": 6.714,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds\npasses tracing=3.28 irGeneration=1.5 irPasses.noThrowInference=0.012 irPasses.exceptionRegionPreparation=0.0529 backend=1.62 other=0.259"
+          },
+          {
+            "name": "tbc query aggregation of union: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query tumbling left outer join: compilation",
+            "value": 83.442,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=41.9 irGeneration=23.1 irPasses.noThrowInference=0.117 irPasses.exceptionRegionPreparation=0.863 backend=15.9 other=1.2"
+          },
+          {
+            "name": "tbc query tumbling left outer join: execution",
+            "value": 62,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query tumbling full outer join: compilation",
+            "value": 83.564,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=42.6 irGeneration=23.1 irPasses.noThrowInference=0.117 irPasses.exceptionRegionPreparation=0.875 backend=15.7 other=1.22"
+          },
+          {
+            "name": "tbc query tumbling full outer join: execution",
+            "value": 70,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query sliding right outer join: compilation",
+            "value": 84.239,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=42.4 irGeneration=23.3 irPasses.noThrowInference=0.13 irPasses.exceptionRegionPreparation=0.867 backend=15.9 other=1.26"
+          },
+          {
+            "name": "tbc query sliding right outer join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query sliding inner join: compilation",
+            "value": 51.445,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds\npasses tracing=28.4 irGeneration=11.3 irPasses.noThrowInference=0.067 irPasses.exceptionRegionPreparation=0.544 backend=10.4 other=0.751"
+          },
+          {
+            "name": "tbc query sliding inner join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query nested join quoted identifiers: compilation",
+            "value": 48.406,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds\npasses tracing=26.6 irGeneration=10.5 irPasses.noThrowInference=0.0617 irPasses.exceptionRegionPreparation=0.511 backend=9.78 other=0.697"
+          },
+          {
+            "name": "tbc query nested join quoted identifiers: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc query medical cast filter: compilation",
+            "value": 58.7,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 1 pipelines, 5 rounds\npasses tracing=41.6 irGeneration=10.6 irPasses.noThrowInference=0.0401 irPasses.exceptionRegionPreparation=0.102 backend=5.57 other=0.47"
+          },
+          {
+            "name": "tbc query medical cast filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query nexmark scan: compilation",
+            "value": 7.132,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds\npasses tracing=3.67 irGeneration=1.42 irPasses.noThrowInference=0.00615 irPasses.exceptionRegionPreparation=0.0305 backend=1.79 other=0.16"
+          },
+          {
+            "name": "tbc-jit query nexmark scan: execution",
+            "value": 7,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query nexmark q1 map: compilation",
+            "value": 3.76,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds\npasses tracing=1.97 irGeneration=0.545 irPasses.exceptionRegionPreparation=0.0228 backend=1.1 other=0.123"
+          },
+          {
+            "name": "tbc-jit query nexmark q1 map: execution",
+            "value": 4,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query nexmark q2 filter: compilation",
+            "value": 8.037,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 1 pipelines, 5 rounds\npasses tracing=4.41 irGeneration=1.59 irPasses.noThrowInference=0.00702 irPasses.exceptionRegionPreparation=0.0324 backend=1.78 other=0.166"
+          },
+          {
+            "name": "tbc-jit query nexmark q2 filter: execution",
+            "value": 3,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query nexmark q5 sliding aggregation join: compilation",
+            "value": 61.823,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds\npasses tracing=32.2 irGeneration=15.5 irPasses.noThrowInference=0.0753 irPasses.exceptionRegionPreparation=0.592 backend=13.2 other=0.887"
+          },
+          {
+            "name": "tbc-jit query nexmark q5 sliding aggregation join: execution",
+            "value": 19,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query nexmark q8 tumbling join: compilation",
+            "value": 175.575,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds\npasses tracing=91.4 irGeneration=52.1 irPasses.noThrowInference=0.217 irPasses.exceptionRegionPreparation=1.47 backend=28.2 other=2.11"
+          },
+          {
+            "name": "tbc-jit query nexmark q8 tumbling join: execution",
+            "value": 23,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query nexmark q8 tumbling join varsized: compilation",
+            "value": 150.961,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds\npasses tracing=78.1 irGeneration=43.7 irPasses.noThrowInference=0.179 irPasses.exceptionRegionPreparation=1.31 backend=25.8 other=1.77"
+          },
+          {
+            "name": "tbc-jit query nexmark q8 tumbling join varsized: execution",
+            "value": 8,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query ysb filter group sum: compilation",
+            "value": 14.709,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 2 pipelines, 5 rounds\npasses tracing=9.18 irGeneration=2.34 irPasses.noThrowInference=0.0127 irPasses.exceptionRegionPreparation=0.0363 backend=2.93 other=0.226"
+          },
+          {
+            "name": "tbc-jit query ysb filter group sum: execution",
+            "value": 3,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query ysb varsized filter group count: compilation",
+            "value": 15.556,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 2 pipelines, 5 rounds\npasses tracing=9.35 irGeneration=3.06 irPasses.noThrowInference=0.0128 irPasses.exceptionRegionPreparation=0.0365 backend=2.75 other=0.244"
+          },
+          {
+            "name": "tbc-jit query ysb varsized filter group count: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query lrb sliding group avg: compilation",
+            "value": 20.684,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 2 pipelines, 5 rounds\npasses tracing=12.8 irGeneration=3.6 irPasses.noThrowInference=0.0192 irPasses.exceptionRegionPreparation=0.0491 backend=3.99 other=0.26"
+          },
+          {
+            "name": "tbc-jit query lrb sliding group avg: execution",
+            "value": 147,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query lrb sliding group count: compilation",
+            "value": 19.814,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds\npasses tracing=12.8 irGeneration=2.97 irPasses.noThrowInference=0.0155 irPasses.exceptionRegionPreparation=0.0429 backend=3.66 other=0.253"
+          },
+          {
+            "name": "tbc-jit query lrb sliding group count: execution",
+            "value": 104,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query cluster monitoring sliding group sum: compilation",
+            "value": 15.089,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 2 pipelines, 5 rounds\npasses tracing=9.53 irGeneration=2.3 irPasses.noThrowInference=0.0126 irPasses.exceptionRegionPreparation=0.0358 backend=2.98 other=0.22"
+          },
+          {
+            "name": "tbc-jit query cluster monitoring sliding group sum: execution",
+            "value": 6,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query manufacturing sliding multi aggregate: compilation",
+            "value": 21.905,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds\npasses tracing=13 irGeneration=3.77 irPasses.noThrowInference=0.023 irPasses.exceptionRegionPreparation=0.0561 backend=4.77 other=0.256"
+          },
+          {
+            "name": "tbc-jit query manufacturing sliding multi aggregate: execution",
+            "value": 5,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query debs range filter: compilation",
+            "value": 7.988,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 1 pipelines, 5 rounds\npasses tracing=4.36 irGeneration=1.61 irPasses.noThrowInference=0.00682 irPasses.exceptionRegionPreparation=0.0335 backend=1.81 other=0.16"
+          },
+          {
+            "name": "tbc-jit query debs range filter: execution",
+            "value": 3,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query debs union: compilation",
+            "value": 7.201,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds\npasses tracing=3.58 irGeneration=1.26 irPasses.noThrowInference=0.00978 irPasses.exceptionRegionPreparation=0.0525 backend=2.03 other=0.218"
+          },
+          {
+            "name": "tbc-jit query debs union: execution",
+            "value": 10,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query wide arithmetic expression: compilation",
+            "value": 4.222,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 1 pipelines, 5 rounds\npasses tracing=2.21 irGeneration=0.71 irPasses.exceptionRegionPreparation=0.0249 backend=1.12 other=0.139"
+          },
+          {
+            "name": "tbc-jit query wide arithmetic expression: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query nested maps: compilation",
+            "value": 5.142,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds\npasses tracing=2.88 irGeneration=0.798 irPasses.exceptionRegionPreparation=0.0246 backend=1.28 other=0.142"
+          },
+          {
+            "name": "tbc-jit query nested maps: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query round all integer widths: compilation",
+            "value": 10.806,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds\npasses tracing=6.98 irGeneration=1.56 irPasses.noThrowInference=0.00733 irPasses.exceptionRegionPreparation=0.0384 backend=2.01 other=0.169"
+          },
+          {
+            "name": "tbc-jit query round all integer widths: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query string concat: compilation",
+            "value": 6.946,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds\npasses tracing=3.82 irGeneration=1.26 irPasses.noThrowInference=0.00645 irPasses.exceptionRegionPreparation=0.0355 backend=1.65 other=0.16"
+          },
+          {
+            "name": "tbc-jit query string concat: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query filter on string concat: compilation",
+            "value": 6.072,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 1 pipelines, 5 rounds\npasses tracing=3.24 irGeneration=1.24 irPasses.noThrowInference=0.00579 irPasses.exceptionRegionPreparation=0.0246 backend=1.45 other=0.155"
+          },
+          {
+            "name": "tbc-jit query filter on string concat: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query varsized in list filter: compilation",
+            "value": 4.781,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 1 pipelines, 5 rounds\npasses tracing=2.48 irGeneration=0.868 irPasses.noThrowInference=0.00501 irPasses.exceptionRegionPreparation=0.0251 backend=1.26 other=0.141"
+          },
+          {
+            "name": "tbc-jit query varsized in list filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query nested json scan: compilation",
+            "value": 3.986,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds\npasses tracing=1.89 irGeneration=0.742 irPasses.exceptionRegionPreparation=0.0254 backend=1.19 other=0.129"
+          },
+          {
+            "name": "tbc-jit query nested json scan: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query widest schema scan: compilation",
+            "value": 23460.709,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 1 pipelines, 2 rounds\npasses tracing=1.74e+04 irGeneration=6.03e+03 irPasses.noThrowInference=0.534 irPasses.exceptionRegionPreparation=1.29 backend=60.5 other=3.6"
+          },
+          {
+            "name": "tbc-jit query widest schema scan: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 1 pipelines, 2 rounds"
+          },
+          {
+            "name": "tbc-jit query tumbling all aggregates: compilation",
+            "value": 17.202,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 2 pipelines, 5 rounds\npasses tracing=8.92 irGeneration=3.88 irPasses.noThrowInference=0.0175 irPasses.exceptionRegionPreparation=0.103 backend=3.87 other=0.296"
+          },
+          {
+            "name": "tbc-jit query tumbling all aggregates: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query tumbling median of expression: compilation",
+            "value": 13.392,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 2 pipelines, 5 rounds\npasses tracing=6.94 irGeneration=3.06 irPasses.noThrowInference=0.0147 irPasses.exceptionRegionPreparation=0.0935 backend=2.99 other=0.26"
+          },
+          {
+            "name": "tbc-jit query tumbling median of expression: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query sliding group count: compilation",
+            "value": 10.293,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds\npasses tracing=5.64 irGeneration=2.08 irPasses.noThrowInference=0.0105 irPasses.exceptionRegionPreparation=0.0313 backend=2.46 other=0.205"
+          },
+          {
+            "name": "tbc-jit query sliding group count: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query aggregation of union: compilation",
+            "value": 7.167,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds\npasses tracing=3.15 irGeneration=1.57 irPasses.noThrowInference=0.0125 irPasses.exceptionRegionPreparation=0.0568 backend=2.14 other=0.247"
+          },
+          {
+            "name": "tbc-jit query aggregation of union: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query tumbling left outer join: compilation",
+            "value": 84.866,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=41.7 irGeneration=23.2 irPasses.noThrowInference=0.136 irPasses.exceptionRegionPreparation=0.893 backend=17.7 other=1.25"
+          },
+          {
+            "name": "tbc-jit query tumbling left outer join: execution",
+            "value": 56,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query tumbling full outer join: compilation",
+            "value": 85.449,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=41.8 irGeneration=23.5 irPasses.noThrowInference=0.124 irPasses.exceptionRegionPreparation=0.888 backend=17.8 other=1.24"
+          },
+          {
+            "name": "tbc-jit query tumbling full outer join: execution",
+            "value": 64,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query sliding right outer join: compilation",
+            "value": 84.976,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=41.8 irGeneration=23.4 irPasses.noThrowInference=0.119 irPasses.exceptionRegionPreparation=0.837 backend=17.6 other=1.22"
+          },
+          {
+            "name": "tbc-jit query sliding right outer join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query sliding inner join: compilation",
+            "value": 52.841,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds\npasses tracing=28.6 irGeneration=11.2 irPasses.noThrowInference=0.0718 irPasses.exceptionRegionPreparation=0.541 backend=12 other=0.743"
+          },
+          {
+            "name": "tbc-jit query sliding inner join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query nested join quoted identifiers: compilation",
+            "value": 49.189,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds\npasses tracing=26.5 irGeneration=10.4 irPasses.noThrowInference=0.0617 irPasses.exceptionRegionPreparation=0.51 backend=11 other=0.688"
+          },
+          {
+            "name": "tbc-jit query nested join quoted identifiers: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "tbc-jit query medical cast filter: compilation",
+            "value": 60.555,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 1 pipelines, 5 rounds\npasses tracing=42.2 irGeneration=10.7 irPasses.noThrowInference=0.0367 irPasses.exceptionRegionPreparation=0.0993 backend=6.36 other=0.481"
+          },
+          {
+            "name": "tbc-jit query medical cast filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query nexmark scan: compilation",
+            "value": 203.082,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds\npasses tracing=3.65 irGeneration=1.42 irPasses.noThrowInference=0.00613 irPasses.exceptionRegionPreparation=0.0305 cpp.loweringFromIR=1.47 cpp.compile=196 other=0.178"
+          },
+          {
+            "name": "cpp query nexmark scan: execution",
+            "value": 4,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query nexmark q1 map: compilation",
+            "value": 146.048,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds\npasses tracing=1.99 irGeneration=0.547 irPasses.exceptionRegionPreparation=0.0224 cpp.loweringFromIR=0.802 cpp.compile=143 other=0.166"
+          },
+          {
+            "name": "cpp query nexmark q1 map: execution",
+            "value": 2,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query nexmark q2 filter: compilation",
+            "value": 208.503,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 1 pipelines, 5 rounds\npasses tracing=4.51 irGeneration=1.59 irPasses.noThrowInference=0.0067 irPasses.exceptionRegionPreparation=0.032 cpp.loweringFromIR=1.55 cpp.compile=200 other=0.233"
+          },
+          {
+            "name": "cpp query nexmark q2 filter: execution",
+            "value": 2,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query nexmark q5 sliding aggregation join: compilation",
+            "value": 1427.946,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds\npasses tracing=31.8 irGeneration=15.5 irPasses.noThrowInference=0.0747 irPasses.exceptionRegionPreparation=0.57 cpp.loweringFromIR=11.3 cpp.compile=1.37e+03 backend=0.0215 other=1.11"
+          },
+          {
+            "name": "cpp query nexmark q5 sliding aggregation join: execution",
+            "value": 13,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query nexmark q8 tumbling join: compilation",
+            "value": 2584.148,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds\npasses tracing=91 irGeneration=50.3 irPasses.noThrowInference=0.206 irPasses.exceptionRegionPreparation=1.41 cpp.loweringFromIR=26.6 cpp.compile=2.41e+03 backend=0.0123 other=2.25"
+          },
+          {
+            "name": "cpp query nexmark q8 tumbling join: execution",
+            "value": 13,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query nexmark q8 tumbling join varsized: compilation",
+            "value": 2328.38,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds\npasses tracing=78.4 irGeneration=43.9 irPasses.noThrowInference=0.178 irPasses.exceptionRegionPreparation=1.31 cpp.loweringFromIR=23.4 cpp.compile=2.18e+03 backend=0.0115 other=1.95"
+          },
+          {
+            "name": "cpp query nexmark q8 tumbling join varsized: execution",
+            "value": 4,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query ysb filter group sum: compilation",
+            "value": 328.902,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 2 pipelines, 5 rounds\npasses tracing=9.1 irGeneration=2.27 irPasses.noThrowInference=0.012 irPasses.exceptionRegionPreparation=0.0359 cpp.loweringFromIR=2.45 cpp.compile=315 backend=0.00683 other=0.246"
+          },
+          {
+            "name": "cpp query ysb filter group sum: execution",
+            "value": 2,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query ysb varsized filter group count: compilation",
+            "value": 323.245,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 2 pipelines, 5 rounds\npasses tracing=9.36 irGeneration=3.01 irPasses.noThrowInference=0.013 irPasses.exceptionRegionPreparation=0.0366 cpp.loweringFromIR=2.31 cpp.compile=308 backend=0.00656 other=0.29"
+          },
+          {
+            "name": "cpp query ysb varsized filter group count: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query lrb sliding group avg: compilation",
+            "value": 407.502,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 2 pipelines, 5 rounds\npasses tracing=13.1 irGeneration=3.61 irPasses.noThrowInference=0.0193 irPasses.exceptionRegionPreparation=0.0491 cpp.loweringFromIR=3.52 cpp.compile=387 backend=0.00712 other=0.299"
+          },
+          {
+            "name": "cpp query lrb sliding group avg: execution",
+            "value": 97,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query lrb sliding group count: compilation",
+            "value": 371.173,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds\npasses tracing=13 irGeneration=3.02 irPasses.noThrowInference=0.0157 irPasses.exceptionRegionPreparation=0.0422 cpp.loweringFromIR=3.26 cpp.compile=352 backend=0.00677 other=0.276"
+          },
+          {
+            "name": "cpp query lrb sliding group count: execution",
+            "value": 53,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query cluster monitoring sliding group sum: compilation",
+            "value": 334.318,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 2 pipelines, 5 rounds\npasses tracing=9.74 irGeneration=2.32 irPasses.noThrowInference=0.0126 irPasses.exceptionRegionPreparation=0.0364 cpp.loweringFromIR=2.57 cpp.compile=319 backend=0.00665 other=0.294"
+          },
+          {
+            "name": "cpp query cluster monitoring sliding group sum: execution",
+            "value": 5,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query manufacturing sliding multi aggregate: compilation",
+            "value": 462.502,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds\npasses tracing=13.2 irGeneration=3.77 irPasses.noThrowInference=0.021 irPasses.exceptionRegionPreparation=0.0565 cpp.loweringFromIR=4.1 cpp.compile=441 backend=0.00719 other=0.302"
+          },
+          {
+            "name": "cpp query manufacturing sliding multi aggregate: execution",
+            "value": 3,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query debs range filter: compilation",
+            "value": 204.793,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 1 pipelines, 5 rounds\npasses tracing=4.46 irGeneration=1.6 irPasses.noThrowInference=0.00645 irPasses.exceptionRegionPreparation=0.0329 cpp.loweringFromIR=1.52 cpp.compile=197 other=0.229"
+          },
+          {
+            "name": "cpp query debs range filter: execution",
+            "value": 2,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query debs union: compilation",
+            "value": 365.107,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds\npasses tracing=3.54 irGeneration=1.24 irPasses.noThrowInference=0.00977 irPasses.exceptionRegionPreparation=0.0515 cpp.loweringFromIR=1.69 cpp.compile=358 backend=0.00999 other=0.334"
+          },
+          {
+            "name": "cpp query debs union: execution",
+            "value": 6,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query wide arithmetic expression: compilation",
+            "value": 147.455,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 1 pipelines, 5 rounds\npasses tracing=2.15 irGeneration=0.696 irPasses.exceptionRegionPreparation=0.0241 cpp.loweringFromIR=0.813 cpp.compile=144 other=0.149"
+          },
+          {
+            "name": "cpp query wide arithmetic expression: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query nested maps: compilation",
+            "value": 165.437,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds\npasses tracing=2.92 irGeneration=0.802 irPasses.exceptionRegionPreparation=0.0237 cpp.loweringFromIR=1.07 cpp.compile=160 other=0.179"
+          },
+          {
+            "name": "cpp query nested maps: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query round all integer widths: compilation",
+            "value": 247.614,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds\npasses tracing=6.95 irGeneration=1.53 irPasses.noThrowInference=0.00712 irPasses.exceptionRegionPreparation=0.037 cpp.loweringFromIR=1.72 cpp.compile=237 other=0.242"
+          },
+          {
+            "name": "cpp query round all integer widths: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query string concat: compilation",
+            "value": 196.655,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds\npasses tracing=3.74 irGeneration=1.29 irPasses.noThrowInference=0.00633 irPasses.exceptionRegionPreparation=0.0352 cpp.loweringFromIR=1.34 cpp.compile=190 other=0.184"
+          },
+          {
+            "name": "cpp query string concat: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query filter on string concat: compilation",
+            "value": 166.14,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 1 pipelines, 5 rounds\npasses tracing=3.17 irGeneration=1.21 irPasses.noThrowInference=0.00586 irPasses.exceptionRegionPreparation=0.0269 cpp.loweringFromIR=1.17 cpp.compile=160 other=0.166"
+          },
+          {
+            "name": "cpp query filter on string concat: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query varsized in list filter: compilation",
+            "value": 158.758,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 1 pipelines, 5 rounds\npasses tracing=2.54 irGeneration=0.877 irPasses.noThrowInference=0.00518 irPasses.exceptionRegionPreparation=0.0258 cpp.loweringFromIR=0.952 cpp.compile=154 other=0.183"
+          },
+          {
+            "name": "cpp query varsized in list filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query nested json scan: compilation",
+            "value": 160.964,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds\npasses tracing=1.97 irGeneration=0.755 irPasses.exceptionRegionPreparation=0.0262 cpp.loweringFromIR=0.862 cpp.compile=157 other=0.154"
+          },
+          {
+            "name": "cpp query nested json scan: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query widest schema scan: compilation",
+            "value": 29216.162,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 1 pipelines, 2 rounds\npasses tracing=1.73e+04 irGeneration=7.02e+03 irPasses.noThrowInference=0.533 irPasses.exceptionRegionPreparation=1.34 cpp.loweringFromIR=53.8 cpp.compile=4.81e+03 backend=0.0148 other=4.72"
+          },
+          {
+            "name": "cpp query widest schema scan: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 1 pipelines, 2 rounds"
+          },
+          {
+            "name": "cpp query tumbling all aggregates: compilation",
+            "value": 432.191,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 2 pipelines, 5 rounds\npasses tracing=9 irGeneration=3.9 irPasses.noThrowInference=0.018 irPasses.exceptionRegionPreparation=0.104 cpp.loweringFromIR=3.5 cpp.compile=415 backend=0.00731 other=0.343"
+          },
+          {
+            "name": "cpp query tumbling all aggregates: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query tumbling median of expression: compilation",
+            "value": 368.748,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 2 pipelines, 5 rounds\npasses tracing=7.18 irGeneration=3.09 irPasses.noThrowInference=0.0145 irPasses.exceptionRegionPreparation=0.0938 cpp.loweringFromIR=2.56 cpp.compile=356 backend=0.00657 other=0.314"
+          },
+          {
+            "name": "cpp query tumbling median of expression: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query sliding group count: compilation",
+            "value": 288.108,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds\npasses tracing=5.68 irGeneration=2.14 irPasses.noThrowInference=0.0104 irPasses.exceptionRegionPreparation=0.033 cpp.loweringFromIR=2.02 cpp.compile=278 backend=0.00707 other=0.245"
+          },
+          {
+            "name": "cpp query sliding group count: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query aggregation of union: compilation",
+            "value": 439.131,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds\npasses tracing=3.26 irGeneration=1.48 irPasses.noThrowInference=0.0133 irPasses.exceptionRegionPreparation=0.0611 cpp.loweringFromIR=1.73 cpp.compile=432 backend=0.0138 other=0.346"
+          },
+          {
+            "name": "cpp query aggregation of union: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query tumbling left outer join: compilation",
+            "value": 1724.059,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=41.7 irGeneration=22.7 irPasses.noThrowInference=0.117 irPasses.exceptionRegionPreparation=0.851 cpp.loweringFromIR=16.4 cpp.compile=1.64e+03 backend=0.0119 other=1.38"
+          },
+          {
+            "name": "cpp query tumbling left outer join: execution",
+            "value": 27,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query tumbling full outer join: compilation",
+            "value": 1745.81,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=41.5 irGeneration=23.2 irPasses.noThrowInference=0.118 irPasses.exceptionRegionPreparation=0.875 cpp.loweringFromIR=16.6 cpp.compile=1.66e+03 backend=0.012 other=1.47"
+          },
+          {
+            "name": "cpp query tumbling full outer join: execution",
+            "value": 30,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query sliding right outer join: compilation",
+            "value": 1736.062,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds\npasses tracing=42.8 irGeneration=23.9 irPasses.noThrowInference=0.121 irPasses.exceptionRegionPreparation=0.864 cpp.loweringFromIR=16.5 cpp.compile=1.65e+03 backend=0.0116 other=1.44"
+          },
+          {
+            "name": "cpp query sliding right outer join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query sliding inner join: compilation",
+            "value": 1217.927,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds\npasses tracing=27.8 irGeneration=11.4 irPasses.noThrowInference=0.0661 irPasses.exceptionRegionPreparation=0.544 cpp.loweringFromIR=10.9 cpp.compile=1.16e+03 backend=0.0117 other=0.87"
+          },
+          {
+            "name": "cpp query sliding inner join: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query nested join quoted identifiers: compilation",
+            "value": 1162.98,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds\npasses tracing=26.4 irGeneration=10.5 irPasses.noThrowInference=0.0671 irPasses.exceptionRegionPreparation=0.509 cpp.loweringFromIR=10.1 cpp.compile=1.11e+03 backend=0.0109 other=0.85"
+          },
+          {
+            "name": "cpp query nested join quoted identifiers: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 3 pipelines, 5 rounds"
+          },
+          {
+            "name": "cpp query medical cast filter: compilation",
+            "value": 632.077,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 1 pipelines, 5 rounds\npasses tracing=41.6 irGeneration=10.6 irPasses.noThrowInference=0.0392 irPasses.exceptionRegionPreparation=0.0996 cpp.loweringFromIR=6.04 cpp.compile=573 other=0.531"
+          },
+          {
+            "name": "cpp query medical cast filter: execution",
+            "value": 1,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 1 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark scan: compilation",
+            "value": 87.047,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 2 pipelines, 5 rounds\npasses tracing=3.68 irGeneration=1.4 irPasses.noThrowInference=0.00619 irPasses.exceptionRegionPreparation=0.0303 asmjit.compile=3.52 mlir.loweringFromIR=3.09 mlir.pipeline=10.2 llvm.optimizerBuild=0.00502 jit.codegen=43.2 jit.compile=63.1 other=0.769"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark scan: execution",
+            "value": 78,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark q1 map: compilation",
+            "value": 49.985,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 2 pipelines, 5 rounds\npasses tracing=2.06 irGeneration=0.534 irPasses.exceptionRegionPreparation=0.0228 asmjit.compile=1.88 mlir.loweringFromIR=1.98 mlir.pipeline=6.31 jit.codegen=22.7 jit.compile=35.5 other=0.596"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark q1 map: execution",
+            "value": 45,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:2, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark q2 filter: compilation",
+            "value": 91.458,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 2 pipelines, 5 rounds\npasses tracing=4.73 irGeneration=1.57 irPasses.noThrowInference=0.00687 irPasses.exceptionRegionPreparation=0.032 asmjit.compile=3.73 mlir.loweringFromIR=3.27 mlir.pipeline=10.8 llvm.optimizerBuild=0.0053 jit.codegen=44.6 jit.compile=65.3 other=0.775"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark q2 filter: execution",
+            "value": 81,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:3, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark q5 sliding aggregation join: compilation",
+            "value": 1379.789,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 12 pipelines, 5 rounds\npasses tracing=37.2 irGeneration=15.6 irPasses.noThrowInference=0.0894 irPasses.exceptionRegionPreparation=0.592 asmjit.compile=37 mlir.loweringFromIR=54.9 mlir.pipeline=285 llvm.optimizerBuild=0.044 jit.codegen=499 jit.compile=928 other=7.08"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark q5 sliding aggregation join: execution",
+            "value": 362,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:4, 12 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark q8 tumbling join: compilation",
+            "value": 1742.074,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 6 pipelines, 5 rounds\npasses tracing=99.6 irGeneration=53.7 irPasses.noThrowInference=0.238 irPasses.exceptionRegionPreparation=1.51 asmjit.compile=153 mlir.loweringFromIR=81.8 mlir.pipeline=380 llvm.optimizerBuild=0.0277 jit.codegen=543 jit.compile=940 other=12.1"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark q8 tumbling join: execution",
+            "value": 844,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark:5, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark q8 tumbling join varsized: compilation",
+            "value": 1584.594,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 6 pipelines, 5 rounds\npasses tracing=87.4 irGeneration=46.5 irPasses.noThrowInference=0.207 irPasses.exceptionRegionPreparation=1.44 asmjit.compile=130 mlir.loweringFromIR=74.5 mlir.pipeline=349 llvm.optimizerBuild=0.0278 jit.codegen=505 jit.compile=884 other=11.1"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nexmark q8 tumbling join varsized: execution",
+            "value": 709,
+            "unit": "ms",
+            "extra": "benchmark_small/Nexmark_with_varsized:6, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query ysb filter group sum: compilation",
+            "value": 159.988,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 4 pipelines, 5 rounds\npasses tracing=8.82 irGeneration=2.2 irPasses.noThrowInference=0.0126 irPasses.exceptionRegionPreparation=0.0356 asmjit.compile=4.98 mlir.loweringFromIR=5.12 mlir.pipeline=14.9 llvm.optimizerBuild=0.0102 jit.codegen=69.2 jit.compile=120 other=1.5"
+          },
+          {
+            "name": "tiered-asmjit-mlir query ysb filter group sum: execution",
+            "value": 94,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query ysb varsized filter group count: compilation",
+            "value": 159.977,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 4 pipelines, 5 rounds\npasses tracing=9.27 irGeneration=3 irPasses.noThrowInference=0.0134 irPasses.exceptionRegionPreparation=0.0364 asmjit.compile=4.78 mlir.loweringFromIR=4.6 mlir.pipeline=14.7 llvm.optimizerBuild=0.0097 jit.codegen=69.4 jit.compile=120 other=1.3"
+          },
+          {
+            "name": "tiered-asmjit-mlir query ysb varsized filter group count: execution",
+            "value": 91,
+            "unit": "ms",
+            "extra": "benchmark_small/YahooStreamingBenchmark_with_varsized:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query lrb sliding group avg: compilation",
+            "value": 227.458,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 4 pipelines, 5 rounds\npasses tracing=12.6 irGeneration=3.58 irPasses.noThrowInference=0.0182 irPasses.exceptionRegionPreparation=0.0496 asmjit.compile=7.43 mlir.loweringFromIR=9.24 mlir.pipeline=28.2 llvm.optimizerBuild=0.0121 jit.codegen=84.3 jit.compile=163 other=1.52"
+          },
+          {
+            "name": "tiered-asmjit-mlir query lrb sliding group avg: execution",
+            "value": 136,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query lrb sliding group count: compilation",
+            "value": 222.704,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 4 pipelines, 5 rounds\npasses tracing=12.8 irGeneration=3.07 irPasses.noThrowInference=0.0163 irPasses.exceptionRegionPreparation=0.0431 asmjit.compile=5.79 mlir.loweringFromIR=8.07 mlir.pipeline=24.6 llvm.optimizerBuild=0.0116 jit.codegen=86.2 jit.compile=164 other=1.44"
+          },
+          {
+            "name": "tiered-asmjit-mlir query lrb sliding group count: execution",
+            "value": 136,
+            "unit": "ms",
+            "extra": "benchmark_small/LinearRoadBenchmark:2, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query cluster monitoring sliding group sum: compilation",
+            "value": 166.231,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 4 pipelines, 5 rounds\npasses tracing=9.39 irGeneration=2.3 irPasses.noThrowInference=0.014 irPasses.exceptionRegionPreparation=0.0367 asmjit.compile=5.39 mlir.loweringFromIR=6.82 mlir.pipeline=15.3 llvm.optimizerBuild=0.00959 jit.codegen=72.3 jit.compile=123 other=1.38"
+          },
+          {
+            "name": "tiered-asmjit-mlir query cluster monitoring sliding group sum: execution",
+            "value": 97,
+            "unit": "ms",
+            "extra": "benchmark_small/ClusterMonitoring:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query manufacturing sliding multi aggregate: compilation",
+            "value": 233.87,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 4 pipelines, 5 rounds\npasses tracing=13 irGeneration=3.74 irPasses.noThrowInference=0.0226 irPasses.exceptionRegionPreparation=0.0552 asmjit.compile=9.32 mlir.loweringFromIR=9.36 mlir.pipeline=24.5 llvm.optimizerBuild=0.0103 jit.codegen=103 jit.compile=169 other=1.75"
+          },
+          {
+            "name": "tiered-asmjit-mlir query manufacturing sliding multi aggregate: execution",
+            "value": 113,
+            "unit": "ms",
+            "extra": "benchmark_small/Manufacturing:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query debs range filter: compilation",
+            "value": 91.657,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 2 pipelines, 5 rounds\npasses tracing=4.67 irGeneration=1.72 irPasses.noThrowInference=0.00673 irPasses.exceptionRegionPreparation=0.0327 asmjit.compile=3.85 mlir.loweringFromIR=3.23 mlir.pipeline=10.6 llvm.optimizerBuild=0.00566 jit.codegen=44.6 jit.compile=66 other=0.8"
+          },
+          {
+            "name": "tiered-asmjit-mlir query debs range filter: execution",
+            "value": 81,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:3, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query debs union: compilation",
+            "value": 147.867,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 6 pipelines, 5 rounds\npasses tracing=3.92 irGeneration=1.3 irPasses.noThrowInference=0.0112 irPasses.exceptionRegionPreparation=0.0591 asmjit.compile=3.91 mlir.loweringFromIR=5.61 mlir.pipeline=18.8 llvm.optimizerBuild=0.0154 jit.codegen=67.4 jit.compile=109 other=1.6"
+          },
+          {
+            "name": "tiered-asmjit-mlir query debs union: execution",
+            "value": 51,
+            "unit": "ms",
+            "extra": "benchmark_small/DEBS:8, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query wide arithmetic expression: compilation",
+            "value": 56.337,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 2 pipelines, 5 rounds\npasses tracing=2.25 irGeneration=0.715 irPasses.exceptionRegionPreparation=0.029 asmjit.compile=1.94 mlir.loweringFromIR=1.99 mlir.pipeline=6.05 jit.codegen=27.8 jit.compile=41.7 other=0.622"
+          },
+          {
+            "name": "tiered-asmjit-mlir query wide arithmetic expression: execution",
+            "value": 51,
+            "unit": "ms",
+            "extra": "operator/projection/Filter_Map_Queries:4, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nested maps: compilation",
+            "value": 63.96,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 2 pipelines, 5 rounds\npasses tracing=3.13 irGeneration=0.793 irPasses.exceptionRegionPreparation=0.0237 asmjit.compile=2.38 mlir.loweringFromIR=2.24 mlir.pipeline=6.98 llvm.optimizerBuild=0.00543 jit.codegen=31.2 jit.compile=46.8 other=0.658"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nested maps: execution",
+            "value": 57,
+            "unit": "ms",
+            "extra": "operator/map/Map_Add:5, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query round all integer widths: compilation",
+            "value": 105.946,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 2 pipelines, 5 rounds\npasses tracing=6.66 irGeneration=1.54 irPasses.noThrowInference=0.00704 irPasses.exceptionRegionPreparation=0.0371 asmjit.compile=4.45 mlir.loweringFromIR=3.93 mlir.pipeline=12.7 llvm.optimizerBuild=0.0051 jit.codegen=49.1 jit.compile=74.5 other=0.825"
+          },
+          {
+            "name": "tiered-asmjit-mlir query round all integer widths: execution",
+            "value": 93,
+            "unit": "ms",
+            "extra": "function/arithmetical/FunctionRound:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query string concat: compilation",
+            "value": 79.258,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 2 pipelines, 5 rounds\npasses tracing=3.76 irGeneration=1.26 irPasses.noThrowInference=0.00624 irPasses.exceptionRegionPreparation=0.035 asmjit.compile=3.15 mlir.loweringFromIR=2.9 mlir.pipeline=9.79 llvm.optimizerBuild=0.00505 jit.codegen=38.6 jit.compile=56.4 other=0.727"
+          },
+          {
+            "name": "tiered-asmjit-mlir query string concat: execution",
+            "value": 70,
+            "unit": "ms",
+            "extra": "operator/selection/SelectionNull:7, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query filter on string concat: compilation",
+            "value": 68.062,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 2 pipelines, 5 rounds\npasses tracing=3.13 irGeneration=1.2 irPasses.noThrowInference=0.00583 irPasses.exceptionRegionPreparation=0.0249 asmjit.compile=2.67 mlir.loweringFromIR=2.59 mlir.pipeline=7.88 jit.codegen=32.3 jit.compile=48.5 other=0.704"
+          },
+          {
+            "name": "tiered-asmjit-mlir query filter on string concat: execution",
+            "value": 61,
+            "unit": "ms",
+            "extra": "operator/selection/Selection_NotEquals:7, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query varsized in list filter: compilation",
+            "value": 62.478,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 2 pipelines, 5 rounds\npasses tracing=2.47 irGeneration=0.878 irPasses.noThrowInference=0.0051 irPasses.exceptionRegionPreparation=0.026 asmjit.compile=2.29 mlir.loweringFromIR=2.23 mlir.pipeline=6.9 llvm.optimizerBuild=0.00501 jit.codegen=30.2 jit.compile=45.8 other=0.646"
+          },
+          {
+            "name": "tiered-asmjit-mlir query varsized in list filter: execution",
+            "value": 57,
+            "unit": "ms",
+            "extra": "parser/VarSizedSupport:3, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nested json scan: compilation",
+            "value": 61.213,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 2 pipelines, 5 rounds\npasses tracing=2.13 irGeneration=0.775 irPasses.exceptionRegionPreparation=0.0254 asmjit.compile=2.25 mlir.loweringFromIR=2.05 mlir.pipeline=6.52 jit.codegen=31.7 jit.compile=45.8 other=0.615"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nested json scan: execution",
+            "value": 56,
+            "unit": "ms",
+            "extra": "formatter/JSON/NestedJSON:4, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query widest schema scan: compilation",
+            "value": 31257.181,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 2 pipelines, 2 rounds\npasses tracing=1.74e+04 irGeneration=9.44e+03 irPasses.noThrowInference=0.573 irPasses.exceptionRegionPreparation=1.43 asmjit.compile=503 mlir.loweringFromIR=134 mlir.pipeline=387 llvm.optimizerBuild=0.00839 jit.codegen=2.65e+03 jit.compile=3.37e+03 other=20.6"
+          },
+          {
+            "name": "tiered-asmjit-mlir query widest schema scan: execution",
+            "value": 3715,
+            "unit": "ms",
+            "extra": "formatter/MaxNumberOfSupportedFields:1, 2 pipelines, 2 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query tumbling all aggregates: compilation",
+            "value": 232.564,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 4 pipelines, 5 rounds\npasses tracing=8.73 irGeneration=3.87 irPasses.noThrowInference=0.0198 irPasses.exceptionRegionPreparation=0.102 asmjit.compile=8.19 mlir.loweringFromIR=7.22 mlir.pipeline=22.5 llvm.optimizerBuild=0.00909 jit.codegen=109 jit.compile=178 other=1.56"
+          },
+          {
+            "name": "tiered-asmjit-mlir query tumbling all aggregates: execution",
+            "value": 104,
+            "unit": "ms",
+            "extra": "operator/aggregation/ColumnNames:1, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query tumbling median of expression: compilation",
+            "value": 209.481,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 4 pipelines, 5 rounds\npasses tracing=6.59 irGeneration=2.93 irPasses.noThrowInference=0.0145 irPasses.exceptionRegionPreparation=0.0939 asmjit.compile=6.13 mlir.loweringFromIR=5.72 mlir.pipeline=18.7 llvm.optimizerBuild=0.00955 jit.codegen=104 jit.compile=165 other=1.45"
+          },
+          {
+            "name": "tiered-asmjit-mlir query tumbling median of expression: execution",
+            "value": 98,
+            "unit": "ms",
+            "extra": "operator/aggregation/ExpressionInsideAggregation:3, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query sliding group count: compilation",
+            "value": 139.51,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 4 pipelines, 5 rounds\npasses tracing=5.3 irGeneration=2.04 irPasses.noThrowInference=0.0106 irPasses.exceptionRegionPreparation=0.0321 asmjit.compile=3.95 mlir.loweringFromIR=4.11 mlir.pipeline=11.9 llvm.optimizerBuild=0.00985 jit.codegen=61.7 jit.compile=108 other=1.25"
+          },
+          {
+            "name": "tiered-asmjit-mlir query sliding group count: execution",
+            "value": 81,
+            "unit": "ms",
+            "extra": "operator/aggregation/WindowAggregationCount:6, 4 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query aggregation of union: compilation",
+            "value": 218.405,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 8 pipelines, 5 rounds\npasses tracing=3.96 irGeneration=1.54 irPasses.noThrowInference=0.0143 irPasses.exceptionRegionPreparation=0.0703 asmjit.compile=4.66 mlir.loweringFromIR=6.2 mlir.pipeline=20.8 llvm.optimizerBuild=0.0242 jit.codegen=102 jit.compile=174 other=2.19"
+          },
+          {
+            "name": "tiered-asmjit-mlir query aggregation of union: execution",
+            "value": 54,
+            "unit": "ms",
+            "extra": "operator/aggregation/AggregationOfUnion:1, 8 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query tumbling left outer join: compilation",
+            "value": 1268.499,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 6 pipelines, 5 rounds\npasses tracing=46.6 irGeneration=22.8 irPasses.noThrowInference=0.12 irPasses.exceptionRegionPreparation=0.901 asmjit.compile=67.7 mlir.loweringFromIR=52.9 mlir.pipeline=267 llvm.optimizerBuild=0.0243 jit.codegen=462 jit.compile=795 other=7.28"
+          },
+          {
+            "name": "tiered-asmjit-mlir query tumbling left outer join: execution",
+            "value": 640,
+            "unit": "ms",
+            "extra": "operator/join/LeftOuterJoin:1, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query tumbling full outer join: compilation",
+            "value": 1293.361,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 6 pipelines, 5 rounds\npasses tracing=46.9 irGeneration=23.1 irPasses.noThrowInference=0.123 irPasses.exceptionRegionPreparation=0.892 asmjit.compile=69.3 mlir.loweringFromIR=53.1 mlir.pipeline=267 llvm.optimizerBuild=0.0261 jit.codegen=466 jit.compile=820 other=7.15"
+          },
+          {
+            "name": "tiered-asmjit-mlir query tumbling full outer join: execution",
+            "value": 626,
+            "unit": "ms",
+            "extra": "operator/join/FullOuterJoin:1, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query sliding right outer join: compilation",
+            "value": 1274.413,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 6 pipelines, 5 rounds\npasses tracing=47.8 irGeneration=24.1 irPasses.noThrowInference=0.133 irPasses.exceptionRegionPreparation=0.922 asmjit.compile=72.3 mlir.loweringFromIR=53.4 mlir.pipeline=262 llvm.optimizerBuild=0.0252 jit.codegen=464 jit.compile=800 other=7.41"
+          },
+          {
+            "name": "tiered-asmjit-mlir query sliding right outer join: execution",
+            "value": 635,
+            "unit": "ms",
+            "extra": "operator/join/SlidingWindowRightOuterJoin:1, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query sliding inner join: compilation",
+            "value": 829.678,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 6 pipelines, 5 rounds\npasses tracing=32.2 irGeneration=11 irPasses.noThrowInference=0.0687 irPasses.exceptionRegionPreparation=0.57 asmjit.compile=34.3 mlir.loweringFromIR=37.5 mlir.pipeline=150 llvm.optimizerBuild=0.025 jit.codegen=273 jit.compile=556 other=4.75"
+          },
+          {
+            "name": "tiered-asmjit-mlir query sliding inner join: execution",
+            "value": 281,
+            "unit": "ms",
+            "extra": "guide/guide12:1, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nested join quoted identifiers: compilation",
+            "value": 793.504,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 6 pipelines, 5 rounds\npasses tracing=30.6 irGeneration=10.6 irPasses.noThrowInference=0.0711 irPasses.exceptionRegionPreparation=0.562 asmjit.compile=33.2 mlir.loweringFromIR=35.7 mlir.pipeline=134 llvm.optimizerBuild=0.0238 jit.codegen=274 jit.compile=541 other=4.46"
+          },
+          {
+            "name": "tiered-asmjit-mlir query nested join quoted identifiers: execution",
+            "value": 246,
+            "unit": "ms",
+            "extra": "datatype/QuotedIdentifiers:5, 6 pipelines, 5 rounds"
+          },
+          {
+            "name": "tiered-asmjit-mlir query medical cast filter: compilation",
+            "value": 272.858,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 2 pipelines, 5 rounds\npasses tracing=41.8 irGeneration=10.6 irPasses.noThrowInference=0.0387 irPasses.exceptionRegionPreparation=0.101 asmjit.compile=20.8 mlir.loweringFromIR=11.6 mlir.pipeline=42.6 llvm.optimizerBuild=0.00784 jit.codegen=93 jit.compile=141 other=2"
+          },
+          {
+            "name": "tiered-asmjit-mlir query medical cast filter: execution",
+            "value": 198,
+            "unit": "ms",
+            "extra": "medical/MedicalUseCase:1, 2 pipelines, 5 rounds"
+          },
+          {
+            "name": "mlir suite compilation: total",
+            "value": 166326.784,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation: median per pipeline",
+            "value": 60.857,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: backend.totalMs",
+            "value": 124966.598,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: frontend.totalMs",
+            "value": 40309.097,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: irGeneration.ms",
+            "value": 14240.303,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: irPasses.exceptionRegionPreparation.ms",
+            "value": 75.658,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: irPasses.noThrowInference.ms",
+            "value": 13.92,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: irPasses.totalMs",
+            "value": 92.605,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: jit.codegen.ms",
+            "value": 70216.573,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: jit.compile.ms",
+            "value": 102474.967,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: llvm.optimizerBuild.ms",
+            "value": 4.212,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: mlir.loweringFromIR.ms",
+            "value": 4205.887,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: mlir.pipeline.ms",
+            "value": 17602.133,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite compilation phase: tracing.ms",
+            "value": 25935.332,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite generated code: ir.operations",
+            "value": 2585647,
+            "unit": "ops",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "mlir suite execution: geometric mean per query",
+            "value": 1.415,
+            "unit": "ms",
+            "extra": "383 queries"
+          },
+          {
+            "name": "mlir suite execution: benchmark_small/ geometric mean",
+            "value": 3.601,
+            "unit": "ms",
+            "extra": "29 queries"
+          },
+          {
+            "name": "mlir suite execution: bug/ geometric mean",
+            "value": 1.817,
+            "unit": "ms",
+            "extra": "3 queries"
+          },
+          {
+            "name": "mlir suite execution: datatype/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "10 queries"
+          },
+          {
+            "name": "mlir suite execution: formatter/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "33 queries"
+          },
+          {
+            "name": "mlir suite execution: function/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "100 queries"
+          },
+          {
+            "name": "mlir suite execution: guide/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "11 queries"
+          },
+          {
+            "name": "mlir suite execution: inference/ geometric mean",
+            "value": 3.224,
+            "unit": "ms",
+            "extra": "4 queries"
+          },
+          {
+            "name": "mlir suite execution: medical/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "20 queries"
+          },
+          {
+            "name": "mlir suite execution: operator/ geometric mean",
+            "value": 1.266,
+            "unit": "ms",
+            "extra": "117 queries"
+          },
+          {
+            "name": "mlir suite execution: parser/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "14 queries"
+          },
+          {
+            "name": "mlir suite execution: regression/ geometric mean",
+            "value": 1.294,
+            "unit": "ms",
+            "extra": "12 queries"
+          },
+          {
+            "name": "mlir suite execution: sinks/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "4 queries"
+          },
+          {
+            "name": "mlir suite execution: sources/ geometric mean",
+            "value": 11.472,
+            "unit": "ms",
+            "extra": "24 queries"
+          },
+          {
+            "name": "mlir suite execution: tuples/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "2 queries"
+          },
+          {
+            "name": "asmjit suite compilation: total",
+            "value": 45207.772,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "asmjit suite compilation: median per pipeline",
+            "value": 5.599,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "asmjit suite compilation phase: asmjit.compile.ms",
+            "value": 9038.594,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "asmjit suite compilation phase: backend.totalMs",
+            "value": 9040.925,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "asmjit suite compilation phase: frontend.totalMs",
+            "value": 36027.259,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "asmjit suite compilation phase: irGeneration.ms",
+            "value": 10202.266,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "asmjit suite compilation phase: irPasses.exceptionRegionPreparation.ms",
+            "value": 74.124,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "asmjit suite compilation phase: irPasses.noThrowInference.ms",
+            "value": 13.891,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "asmjit suite compilation phase: irPasses.totalMs",
+            "value": 90.937,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "asmjit suite compilation phase: tracing.ms",
+            "value": 25692.342,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "asmjit suite generated code: ir.operations",
+            "value": 2585647,
+            "unit": "ops",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "asmjit suite execution: geometric mean per query",
+            "value": 1.621,
+            "unit": "ms",
+            "extra": "257 queries"
+          },
+          {
+            "name": "asmjit suite execution: benchmark_small/ geometric mean",
+            "value": 3.187,
+            "unit": "ms",
+            "extra": "29 queries"
+          },
+          {
+            "name": "asmjit suite execution: datatype/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "6 queries"
+          },
+          {
+            "name": "asmjit suite execution: formatter/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "20 queries"
+          },
+          {
+            "name": "asmjit suite execution: function/ geometric mean",
+            "value": 1.059,
+            "unit": "ms",
+            "extra": "75 queries"
+          },
+          {
+            "name": "asmjit suite execution: guide/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "6 queries"
+          },
+          {
+            "name": "asmjit suite execution: inference/ geometric mean",
+            "value": 2.991,
+            "unit": "ms",
+            "extra": "4 queries"
+          },
+          {
+            "name": "asmjit suite execution: medical/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "18 queries"
+          },
+          {
+            "name": "asmjit suite execution: operator/ geometric mean",
+            "value": 1.37,
+            "unit": "ms",
+            "extra": "67 queries"
+          },
+          {
+            "name": "asmjit suite execution: parser/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "7 queries"
+          },
+          {
+            "name": "asmjit suite execution: regression/ geometric mean",
+            "value": 1.468,
+            "unit": "ms",
+            "extra": "6 queries"
+          },
+          {
+            "name": "asmjit suite execution: sinks/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "1 queries"
+          },
+          {
+            "name": "asmjit suite execution: sources/ geometric mean",
+            "value": 49.4,
+            "unit": "ms",
+            "extra": "15 queries"
+          },
+          {
+            "name": "asmjit suite execution: tuples/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "3 queries"
+          },
+          {
+            "name": "tbc suite compilation: total",
+            "value": 42781.463,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "tbc suite compilation: median per pipeline",
+            "value": 4.86,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "tbc suite compilation phase: backend.totalMs",
+            "value": 2116.843,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "tbc suite compilation phase: frontend.totalMs",
+            "value": 40536.753,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "tbc suite compilation phase: irGeneration.ms",
+            "value": 14571.853,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "tbc suite compilation phase: irPasses.exceptionRegionPreparation.ms",
+            "value": 76.23,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "tbc suite compilation phase: irPasses.noThrowInference.ms",
+            "value": 17.441,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "tbc suite compilation phase: irPasses.totalMs",
+            "value": 96.475,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "tbc suite compilation phase: tracing.ms",
+            "value": 25820.948,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "tbc suite generated code: ir.operations",
+            "value": 2585647,
+            "unit": "ops",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "tbc suite execution: geometric mean per query",
+            "value": 1.695,
+            "unit": "ms",
+            "extra": "289 queries"
+          },
+          {
+            "name": "tbc suite execution: benchmark_small/ geometric mean",
+            "value": 6.471,
+            "unit": "ms",
+            "extra": "29 queries"
+          },
+          {
+            "name": "tbc suite execution: bug/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "2 queries"
+          },
+          {
+            "name": "tbc suite execution: datatype/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "6 queries"
+          },
+          {
+            "name": "tbc suite execution: formatter/ geometric mean",
+            "value": 1.193,
+            "unit": "ms",
+            "extra": "18 queries"
+          },
+          {
+            "name": "tbc suite execution: function/ geometric mean",
+            "value": 1.009,
+            "unit": "ms",
+            "extra": "81 queries"
+          },
+          {
+            "name": "tbc suite execution: guide/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "7 queries"
+          },
+          {
+            "name": "tbc suite execution: inference/ geometric mean",
+            "value": 3.751,
+            "unit": "ms",
+            "extra": "4 queries"
+          },
+          {
+            "name": "tbc suite execution: medical/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "22 queries"
+          },
+          {
+            "name": "tbc suite execution: operator/ geometric mean",
+            "value": 1.368,
+            "unit": "ms",
+            "extra": "86 queries"
+          },
+          {
+            "name": "tbc suite execution: parser/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "6 queries"
+          },
+          {
+            "name": "tbc suite execution: regression/ geometric mean",
+            "value": 1.717,
+            "unit": "ms",
+            "extra": "7 queries"
+          },
+          {
+            "name": "tbc suite execution: sinks/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "1 queries"
+          },
+          {
+            "name": "tbc suite execution: sources/ geometric mean",
+            "value": 21.639,
+            "unit": "ms",
+            "extra": "19 queries"
+          },
+          {
+            "name": "tbc suite execution: tuples/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "1 queries"
+          },
+          {
+            "name": "cpp suite compilation: total",
+            "value": 276345.295,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite compilation: median per pipeline",
+            "value": 156.83,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite compilation phase: backend.totalMs",
+            "value": 234842.776,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite compilation phase: cpp.compile.ms",
+            "value": 232954.76,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite compilation phase: cpp.loweringFromIR.ms",
+            "value": 1884.825,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite compilation phase: frontend.totalMs",
+            "value": 41343.045,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite compilation phase: irGeneration.ms",
+            "value": 15370.428,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite compilation phase: irPasses.exceptionRegionPreparation.ms",
+            "value": 72.735,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite compilation phase: irPasses.noThrowInference.ms",
+            "value": 13.806,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite compilation phase: irPasses.totalMs",
+            "value": 89.603,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite compilation phase: tracing.ms",
+            "value": 25841.321,
+            "unit": "ms",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite generated code: ir.operations",
+            "value": 2585647,
+            "unit": "ops",
+            "extra": "838 pipelines"
+          },
+          {
+            "name": "cpp suite execution: geometric mean per query",
+            "value": 1.542,
+            "unit": "ms",
+            "extra": "302 queries"
+          },
+          {
+            "name": "cpp suite execution: benchmark_small/ geometric mean",
+            "value": 4.126,
+            "unit": "ms",
+            "extra": "29 queries"
+          },
+          {
+            "name": "cpp suite execution: bug/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "2 queries"
+          },
+          {
+            "name": "cpp suite execution: datatype/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "8 queries"
+          },
+          {
+            "name": "cpp suite execution: formatter/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "27 queries"
+          },
+          {
+            "name": "cpp suite execution: function/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "74 queries"
+          },
+          {
+            "name": "cpp suite execution: guide/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "8 queries"
+          },
+          {
+            "name": "cpp suite execution: inference/ geometric mean",
+            "value": 3.642,
+            "unit": "ms",
+            "extra": "4 queries"
+          },
+          {
+            "name": "cpp suite execution: medical/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "22 queries"
+          },
+          {
+            "name": "cpp suite execution: operator/ geometric mean",
+            "value": 1.313,
+            "unit": "ms",
+            "extra": "84 queries"
+          },
+          {
+            "name": "cpp suite execution: parser/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "9 queries"
+          },
+          {
+            "name": "cpp suite execution: regression/ geometric mean",
+            "value": 1.472,
+            "unit": "ms",
+            "extra": "8 queries"
+          },
+          {
+            "name": "cpp suite execution: sinks/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "4 queries"
+          },
+          {
+            "name": "cpp suite execution: sources/ geometric mean",
+            "value": 14.27,
+            "unit": "ms",
+            "extra": "22 queries"
+          },
+          {
+            "name": "cpp suite execution: tuples/ geometric mean",
+            "value": 1,
+            "unit": "ms",
+            "extra": "1 queries"
           }
         ]
       }
