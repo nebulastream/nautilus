@@ -43,6 +43,7 @@ option(ENABLE_SPECIALIZATION_PLUGIN "Enable the code specialization hint plugin 
 option(ENABLE_INLINING_PLUGIN "Enable the LLVM function inlining plugin" ON)
 option(ENABLE_GPU_PLUGIN "Enable the GPU plugin (CUDA + Metal backends)" OFF)
 option(ENABLE_BUILTIN_PLUGIN "Enable the compiler builtins plugin (memory prefetch, 128-bit integers)" ON)
+option(ENABLE_LINT_PLUGIN "Enable the clang-tidy checks for code that Nautilus traces wrongly (needs libclang-<version>-dev)" OFF)
 option(ENABLE_PROFILING_PLUGIN "Enable the in-process hardware performance monitoring plugin (perf counters + sampling)" ON)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -258,6 +259,8 @@ endif ()
 # whether the inlining plugin is actually being built. When the plugin is
 # disabled, the function degrades to a warning-only no-op.
 include(${CMAKE_CURRENT_SOURCE_DIR}/plugins/inlining/cmake/NautilusInline.cmake)
+# Likewise nautilus_lint(): it warns and does nothing when the lint plugin is not built.
+include(${CMAKE_CURRENT_SOURCE_DIR}/plugins/lint/cmake/NautilusLint.cmake)
 
 add_subdirectory(nautilus)
 if (ENABLE_SIMD_PLUGIN)
@@ -280,6 +283,9 @@ if (ENABLE_BUILTIN_PLUGIN)
 endif ()
 if (ENABLE_PROFILING_PLUGIN)
     add_subdirectory(plugins/profiling)
+endif ()
+if (ENABLE_LINT_PLUGIN)
+    add_subdirectory(plugins/lint)
 endif ()
 add_make_format()
 
