@@ -338,7 +338,7 @@ public:
 	///     do_something();
 	/// }
 	/// ```
-	operator bool() const {
+	explicit operator bool() const {
 #ifdef ENABLE_TRACING
 		if SHOULD_TRACE () {
 			auto ref = state;
