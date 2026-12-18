@@ -1,0 +1,425 @@
+rows per configuration and status
+  sc=off -O0       OK=615  DEVIATION=650  MISMATCH=47  TRACE-HANG=4  FAILS=0
+  sc=off -O2       OK=615  DEVIATION=650  MISMATCH=47  TRACE-HANG=4  FAILS=0
+  sc=on -O0        OK=1188  DEVIATION=0  MISMATCH=124  TRACE-HANG=4  FAILS=0
+  sc=on -O2        OK=1188  DEVIATION=0  MISMATCH=124  TRACE-HANG=4  FAILS=0
+
+cases that are not OK everywhere
+  andChainEffects
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  boolFlagLoopExit
+      TRACE-HANG                                16 rows  e.g. sc=off -O0 S1=0 S2=0
+  boolHelperFunction
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_0
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_1
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_10
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_100
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_101
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_102
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_103
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_104
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_106
+      DEVIATION                                  2 rows  e.g. sc=off -O0 S1=1 S2=1
+  gen_val_1_108
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_109
+      DEVIATION                                  6 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_11
+      DEVIATION                                  2 rows  e.g. sc=off -O0 S1=1 S2=0
+  gen_val_1_111
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_113
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_116
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=1 S2=0
+  gen_val_1_117
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_118
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_120
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_121
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_122
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_123
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_124
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_125
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_126
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_128
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=1 S2=0
+  gen_val_1_130
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_132
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_135
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_136
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_137
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_138
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_139
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_140
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_143
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_144
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_145
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_146
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_147
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_149
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_153
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_157
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_160
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_164
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_165
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_166
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_167
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_17
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_170
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_172
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_173
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_174
+      DEVIATION                                  6 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_175
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_177
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_178
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_179
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_18
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_182
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_183
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_184
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_186
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_189
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_194
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_195
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_196
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_197
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_198
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           4 rows  e.g. sc=on -O0 S1=1 S2=0
+  gen_val_1_199
+      DEVIATION                                  6 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_200
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_203
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_205
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_208
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_209
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_21
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_211
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_212
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           2 rows  e.g. sc=on -O0 S1=0 S2=1
+  gen_val_1_215
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_217
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_218
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_219
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_22
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_220
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=1 S2=0
+  gen_val_1_221
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           4 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_223
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_224
+      DEVIATION                                  6 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_226
+      DEVIATION                                  2 rows  e.g. sc=off -O0 S1=1 S2=1
+  gen_val_1_227
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_228
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_229
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_23
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_231
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_232
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_233
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_236
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_238
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_240
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_241
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_243
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_25
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_250
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_252
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_254
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_255
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_258
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=1 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           2 rows  e.g. sc=on -O0 S1=1 S2=1
+  gen_val_1_259
+      DEVIATION                                  2 rows  e.g. sc=off -O0 S1=1 S2=1
+  gen_val_1_26
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_260
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_261
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_263
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_264
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_266
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_270
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_271
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_272
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_273
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_276
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_278
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_279
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_28
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_281
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_285
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_287
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_288
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_289
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_29
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_293
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_295
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_297
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_298
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_299
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_30
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           4 rows  e.g. sc=on -O0 S1=1 S2=0
+  gen_val_1_31
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_32
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_33
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_34
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_39
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_41
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_42
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_43
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           4 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_44
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_45
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_49
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_50
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_51
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_52
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_53
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_54
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_55
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_56
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_57
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_6
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_60
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_61
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_62
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_64
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_65
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_66
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_69
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_7
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_70
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=1 S2=0
+  gen_val_1_73
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           2 rows  e.g. sc=on -O0 S1=1 S2=1
+  gen_val_1_74
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_76
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_77
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_8
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_80
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_81
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_83
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_84
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_86
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_87
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_89
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_9
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=1 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           4 rows  e.g. sc=on -O0 S1=1 S2=0
+  gen_val_1_90
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_91
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_92
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_93
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  gen_val_1_94
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=1
+  gen_val_1_95
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  gen_val_1_96
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           4 rows  e.g. sc=on -O0 S1=0 S2=0
+  notStoredAndVal
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  staticAndTracedEffect
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=0
+  staticOrTracedEffect
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=1 S2=0
+  storedAutoMixed
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           4 rows  e.g. sc=on -O0 S1=0 S2=0
+  storedAutoTwice
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  storedBoolAfterCall
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolAndStatic
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          12 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolEarlyReturn
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolFromCall
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolInLoop
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolNoUseBetween
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolSameTail
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolTwice
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolTwiceAcc
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  ternaryOfAnd
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  tracedAndTracedEffect
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  tracedOrCallEffect
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  twoStoredBools
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0

@@ -1,0 +1,4 @@
+commit e6e71eaab1e1bcfbc0d7d586e0ba69ee0ce3efbd
+generated 300 cases, seed 1, bool type val
+compiler Ubuntu clang version 22.1.2 (1ubuntu1)
+timeout 20 s per mode, inputs a,b in -2..2, out = {0,1,0,1,0,1,0,1}

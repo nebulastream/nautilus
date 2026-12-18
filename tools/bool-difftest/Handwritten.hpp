@@ -355,7 +355,113 @@ BDT_CASE(valFlagLoopExit) {
 	return i;
 }
 
+/// val<bool> assigned from && (a C++ bool with short-circuit bools), used in a ternary
+BDT_CASE(valFromAndTernary) {
+	using B = std::conditional_t<isTraced<I>, nautilus::val<bool>, bool>;
+	B v = (a > I(0)) && (b > I(0));
+	return (!v) ? a : b;
+}
+
+/// val<bool> assigned from &&, used after a common store
+BDT_CASE(valFromAndLater) {
+	using B = std::conditional_t<isTraced<I>, nautilus::val<bool>, bool>;
+	B v = (a > I(0)) && (b > I(0));
+	bump(out, 1);
+	if (v) {
+		bump(out, 2);
+	}
+	return I(0);
+}
+
+/// val<bool> assigned from ||, used right away
+BDT_CASE(valFromOrNow) {
+	using B = std::conditional_t<isTraced<I>, nautilus::val<bool>, bool>;
+	B v = (a > I(0)) || (b > I(0));
+	if (v) {
+		bump(out, 2);
+	}
+	return I(0);
+}
+
+/// val<bool> assigned from && with a side effect on the right
+BDT_CASE(valFromAndEffect) {
+	using B = std::conditional_t<isTraced<I>, nautilus::val<bool>, bool>;
+	B v = (a > I(0)) && effCmp(out, 3, b, 0);
+	if (v) {
+		bump(out, 2);
+	}
+	return I(0);
+}
+
+/// val<bool> assigned from a single comparison, used after a common store (control)
+BDT_CASE(valFromCmpLater) {
+	using B = std::conditional_t<isTraced<I>, nautilus::val<bool>, bool>;
+	B v = (a > I(0));
+	bump(out, 1);
+	if (v) {
+		bump(out, 2);
+	}
+	return I(0);
+}
+
+/// result of && returned as I through select-like arithmetic, no stored bool
+BDT_CASE(andInConditionOnly) {
+	I acc = I(0);
+	if ((a > I(0)) && (b > I(0))) {
+		acc = I(1);
+	}
+	bump(out, 1);
+	return acc;
+}
+
+/// reduced from gen_val_1_30: with short-circuit bools, (x || y) is a C++ bool that is still alive while b < 0 is traced
+BDT_CASE(orResultEqTraced) {
+	I acc = I(0);
+	if (((a < I(0)) || (a >= b)) == (b < I(0))) {
+		bump(out, 4);
+	}
+	return acc;
+}
+
+/// operands swapped: b < 0 is traced before the || paths split
+BDT_CASE(tracedEqOrResult) {
+	I acc = I(0);
+	if ((b < I(0)) == ((a < I(0)) || (a >= b))) {
+		bump(out, 4);
+	}
+	return acc;
+}
+
+/// || result passed to a function together with a traced argument computed after it
+template <class I>
+auto sameTruth(bool x, decltype(I(0) > I(0)) y) {
+	return y == x;
+}
+BDT_CASE(orResultAsArgument) {
+	I acc = I(0);
+	if constexpr (isTraced<I>) {
+		bool x = (a < I(0)) || (a >= b); // explicit C++ bool, as short-circuit bools produce implicitly
+		if (sameTruth<I>(x, b < I(0))) {
+			bump(out, 4);
+		}
+	} else {
+		if (sameTruth<I>((a < 0) || (a >= b), b < 0)) {
+			bump(out, 4);
+		}
+	}
+	return acc;
+}
+
 #define BDT_HANDWRITTEN_CASES(X)                                                                                               \
+	X(orResultEqTraced)                                                                                                        \
+	X(tracedEqOrResult)                                                                                                        \
+	X(orResultAsArgument)                                                                                                      \
+	X(valFromAndTernary)                                                                                                       \
+	X(valFromAndLater)                                                                                                         \
+	X(valFromOrNow)                                                                                                            \
+	X(valFromAndEffect)                                                                                                        \
+	X(valFromCmpLater)                                                                                                         \
+	X(andInConditionOnly)                                                                                                      \
 	X(storedValBoolTwice)                                                                                                      \
 	X(storedStaticValTwice)                                                                                                    \
 	X(valFlagLoopExit)                                                                                                         \
