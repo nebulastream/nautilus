@@ -1,0 +1,7 @@
+/data-ssd/lukas/hj-null-key-systest/nes-input-formatters/tests/Util/InputFormatterTestUtil.hpp:283: invalid operands to binary expression ('const std::optional<Record>' and 'const std::optional<Record>')
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/Interface/TimestampRef.hpp:80: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/Interface/TimestampRef.hpp:82: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/Interface/TimestampRef.hpp:84: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/Interface/TimestampRef.hpp:86: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/Interface/TimestampRef.hpp:88: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/src/DataTypes/VarVal.cpp:115: no viable conversion from returned value of type 'const val<bool>' to function return type 'bool'

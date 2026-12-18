@@ -1,0 +1,3 @@
+NES bc89dcd88b (origin/main), build /data-ssd/lukas/hj-null-key-systest/cmake-build-debug-libstdcxx-none, Nautilus headers bee5f272 from vcpkg, script commit ba2e37f8
+round 2 (explicit-cast): script commit bb6cbbe4
+round 3 (explicit-cast + round3-nes.diff applied to NES): script commit bb6cbbe4

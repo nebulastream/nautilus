@@ -1,0 +1,1 @@
+/data-ssd/lukas/hj-null-key-systest/nes-input-formatters/tests/Util/InputFormatterTestUtil.hpp:283: invalid operands to binary expression ('const std::optional<Record>' and 'const std::optional<Record>')

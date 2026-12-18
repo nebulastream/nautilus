@@ -1,0 +1,881 @@
+ninja: Entering directory `build-explicit-OFF'
+[0/2] Re-checking globbed directories...
+[1/107] Building CXX object plugins/std/CMakeFiles/nautilus-std.dir/src/iostream.cpp.o
+[2/107] Building CXX object plugins/specialization/CMakeFiles/nautilus-specialization.dir/src/Profile.cpp.o
+[3/107] Building CXX object nautilus/CMakeFiles/nautilus.dir/src/nautilus/api/val_memcpy.cpp.o
+[4/107] Building CXX object plugins/builtin/CMakeFiles/nautilus-builtin.dir/src/int128/int128.cpp.o
+[5/107] Building CXX object plugins/specialization/CMakeFiles/nautilus-specialization.dir/src/assume.cpp.o
+[6/107] Building CXX object plugins/std/CMakeFiles/nautilus-std.dir/src/cstring.cpp.o
+[7/107] Building CXX object plugins/std/CMakeFiles/nautilus-std.dir/src/bit.cpp.o
+[8/107] Building CXX object plugins/std/CMakeFiles/nautilus-std.dir/src/cstdlib.cpp.o
+[9/107] Building CXX object plugins/builtin/CMakeFiles/nautilus-builtin.dir/src/prefetch/prefetch.cpp.o
+[10/107] Building CXX object plugins/builtin/CMakeFiles/nautilus-builtin.dir/src/overflow/overflow.cpp.o
+[11/107] Building CXX object plugins/std/CMakeFiles/nautilus-std.dir/src/cmath.cpp.o
+[12/107] Building CXX object plugins/std/CMakeFiles/nautilus-std.dir/src/atomic.cpp.o
+[13/107] Building CXX object plugins/std/CMakeFiles/nautilus-std.dir/src/string_view.cpp.o
+[14/107] Building CXX object plugins/std/CMakeFiles/nautilus-std.dir/src/string.cpp.o
+[15/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/DumpHelperTest.cpp.o
+[16/107] Building CXX object plugins/simd/CMakeFiles/nautilus-simd.dir/src/AsmJitVectorIntrinsics.cpp.o
+[17/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/CompilationStatisticsTest.cpp.o
+FAILED: [code=1] nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/CompilationStatisticsTest.cpp.o 
+/usr/bin/ccache /usr/bin/clang++-22 -DCOMPILER_IS_SMART_WITH_CONSTEXPR -DSPDLOG_COMPILED_LIB -DSPDLOG_FMT_EXTERNAL -I/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../common -I/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../../src -I/data-ssd/lukas/nautilus-booltest/nautilus/include -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/nautilus/include -I/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/.. -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/third_party/Catch2/generated-includes -I/data-ssd/lukas/nautilus-booltest/third_party/spdlog/include -I/data-ssd/lukas/nautilus-booltest/third_party/fmt/include -Wall -Wextra -pedantic-errors -Werror=extra-semi -Werror=extra -Werror=all -Werror=delete-non-virtual-dtor -Werror=deprecated -Werror=array-bounds -Werror=ignored-qualifiers -Werror=sign-compare -Wpedantic-macros -Werror=integer-overflow -Werror=return-type -Werror=return-stack-address  -Werror=writable-strings -Wno-c2y-extensions -fpermissive -fno-omit-frame-pointer -O3 -DNDEBUG -O3 -std=gnu++20 -fno-omit-frame-pointer -MD -MT nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/CompilationStatisticsTest.cpp.o -MF nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/CompilationStatisticsTest.cpp.o.d -o nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/CompilationStatisticsTest.cpp.o -c /data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/CompilationStatisticsTest.cpp
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/CompilationStatisticsTest.cpp:1:
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../common/ExecutionTest.hpp:3:
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/Engine.hpp:6:
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/Module.hpp:8:
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/core.hpp:2:
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/function.hpp:6:
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_ptr.hpp:174:2: error: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
+  174 |         BINARY_COMPARISON_OPERATOR(<)
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_ptr.hpp:165:10: note: expanded from macro 'BINARY_COMPARISON_OPERATOR'
+  165 |                 return ourVal OP other;                                                                                        \
+      |                        ^~~~~~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/CompilationStatisticsTest.cpp:153:19: note: in instantiation of function template specialization 'nautilus::val<int &>::operator<<int>' requested here
+  153 |                 if (sorted[mid] < needle) {
+      |                                 ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+1 error generated.
+[18/107] Building CXX object plugins/simd/CMakeFiles/nautilus-simd.dir/src/vector.cpp.o
+[19/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/bc/BCExceptionDispatchTest.cpp.o
+[20/107] Building CXX object nautilus/CMakeFiles/nautilus.dir/src/nautilus/compiler/TieredCompiler.cpp.o
+[21/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/ModuleLifecycleTest.cpp.o
+[22/107] Building CXX object nautilus/test/benchmark/CMakeFiles/nautilus-benchmarks.dir/TracingBenchmark.cpp.o
+FAILED: [code=1] nautilus/test/benchmark/CMakeFiles/nautilus-benchmarks.dir/TracingBenchmark.cpp.o 
+/usr/bin/ccache /usr/bin/clang++-22 -DCOMPILER_IS_SMART_WITH_CONSTEXPR -I/data-ssd/lukas/nautilus-booltest/nautilus/test/benchmark/../common -I/data-ssd/lukas/nautilus-booltest/nautilus/test/benchmark/../../src -I/data-ssd/lukas/nautilus-booltest/nautilus/include -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/nautilus/include -I/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/.. -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/third_party/Catch2/generated-includes -Wall -Wextra -pedantic-errors -Werror=extra-semi -Werror=extra -Werror=all -Werror=delete-non-virtual-dtor -Werror=deprecated -Werror=array-bounds -Werror=ignored-qualifiers -Werror=sign-compare -Wpedantic-macros -Werror=integer-overflow -Werror=return-type -Werror=return-stack-address  -Werror=writable-strings -Wno-c2y-extensions -fpermissive -fno-omit-frame-pointer -O3 -DNDEBUG -O3 -std=gnu++20 -fno-omit-frame-pointer -MD -MT nautilus/test/benchmark/CMakeFiles/nautilus-benchmarks.dir/TracingBenchmark.cpp.o -MF nautilus/test/benchmark/CMakeFiles/nautilus-benchmarks.dir/TracingBenchmark.cpp.o.d -o nautilus/test/benchmark/CMakeFiles/nautilus-benchmarks.dir/TracingBenchmark.cpp.o -c /data-ssd/lukas/nautilus-booltest/nautilus/test/benchmark/TracingBenchmark.cpp
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/test/benchmark/TracingBenchmark.cpp:2:
+/data-ssd/lukas/nautilus-booltest/nautilus/test/benchmark/../common/BoolOperations.hpp:107:7: error: no viable conversion from 'val<bool>' to 'bool'
+  107 |         bool rawY = y;
+      |              ^      ~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/test/benchmark/TracingBenchmark.cpp:2:
+/data-ssd/lukas/nautilus-booltest/nautilus/test/benchmark/../common/BoolOperations.hpp:113:7: error: no viable conversion from 'val<bool>' to 'bool'
+  113 |         bool rawX = x;
+      |              ^      ~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+2 errors generated.
+[23/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/NoThrowInferenceIntegrationTest.cpp.o
+[24/107] Building CXX object nautilus/CMakeFiles/nautilus.dir/src/nautilus/compiler/Engine.cpp.o
+[25/107] Building CXX object nautilus/test/benchmark/CMakeFiles/nautilus-benchmarks.dir/TieredCompilationBenchmark.cpp.o
+[26/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/ConcurrentCompilationTest.cpp.o
+[27/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/tbc/CompilationStatisticsTest.cpp.o
+[28/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/ConcurrentExecutionTest.cpp.o
+[29/107] Building CXX object nautilus/CMakeFiles/nautilus.dir/src/nautilus/tracing/TraceContext.cpp.o
+[30/107] Linking CXX static library nautilus/libnautilus.a
+[31/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/PassPipelineTest.cpp.o
+[32/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/tbc/TBCDispatchModeTest.cpp.o
+[33/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/tbc/TBCMemoryOffsetTest.cpp.o
+[34/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/ManyLiveValuesExecutionTest.cpp.o
+[35/107] Linking CXX static library plugins/inlining/libnautilus-inlining.a
+[36/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/bc/CompilationStatisticsTest.cpp.o
+[37/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/tbc/TBCJitModeTest.cpp.o
+[38/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/bc/BCDispatchModeTest.cpp.o
+[39/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/MemoryIntrinsicExecutionTest.cpp.o
+[40/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/CalleeConformanceTest.cpp.o
+[41/107] Linking CXX static library plugins/profiling/libnautilus-profiling.a
+[42/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/BoolExecutionTest.cpp.o
+FAILED: [code=1] nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/BoolExecutionTest.cpp.o 
+/usr/bin/ccache /usr/bin/clang++-22 -DCOMPILER_IS_SMART_WITH_CONSTEXPR -DSPDLOG_COMPILED_LIB -DSPDLOG_FMT_EXTERNAL -I/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../common -I/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../../src -I/data-ssd/lukas/nautilus-booltest/nautilus/include -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/nautilus/include -I/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/.. -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/third_party/Catch2/generated-includes -I/data-ssd/lukas/nautilus-booltest/third_party/spdlog/include -I/data-ssd/lukas/nautilus-booltest/third_party/fmt/include -Wall -Wextra -pedantic-errors -Werror=extra-semi -Werror=extra -Werror=all -Werror=delete-non-virtual-dtor -Werror=deprecated -Werror=array-bounds -Werror=ignored-qualifiers -Werror=sign-compare -Wpedantic-macros -Werror=integer-overflow -Werror=return-type -Werror=return-stack-address  -Werror=writable-strings -Wno-c2y-extensions -fpermissive -fno-omit-frame-pointer -O3 -DNDEBUG -O3 -std=gnu++20 -fno-omit-frame-pointer -MD -MT nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/BoolExecutionTest.cpp.o -MF nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/BoolExecutionTest.cpp.o.d -o nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/BoolExecutionTest.cpp.o -c /data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/BoolExecutionTest.cpp
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/BoolExecutionTest.cpp:1:
+/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../common/BoolOperations.hpp:107:7: error: no viable conversion from 'val<bool>' to 'bool'
+  107 |         bool rawY = y;
+      |              ^      ~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/BoolExecutionTest.cpp:1:
+/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../common/BoolOperations.hpp:113:7: error: no viable conversion from 'val<bool>' to 'bool'
+  113 |         bool rawX = x;
+      |              ^      ~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+2 errors generated.
+[43/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/TieredCompilationTest.cpp.o
+[44/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/ModuleTest.cpp.o
+[45/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/bc/BCRegisterCoalescingTest.cpp.o
+[46/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/cpp/CPPTempFileTest.cpp.o
+[47/107] Linking CXX executable nautilus/test/common/nautilus-common-tests
+[48/107] Linking CXX executable nautilus/test/tracing-tests/nautilus-tracing-unit-tests
+[49/107] Building CXX object plugins/builtin/CMakeFiles/nautilus-builtin.dir/src/overflow/MLIROverflowIntrinsics.cpp.o
+[50/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/asmjit/ConcurrentExecutionTest.cpp.o
+[51/107] Building CXX object nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/FloatValTypeTest.cpp.o
+FAILED: [code=1] nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/FloatValTypeTest.cpp.o 
+/usr/bin/ccache /usr/bin/clang++-22 -DCOMPILER_IS_SMART_WITH_CONSTEXPR -I/data-ssd/lukas/nautilus-booltest/nautilus/include -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/nautilus/include -I/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/.. -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/third_party/Catch2/generated-includes -Wall -Wextra -pedantic-errors -Werror=extra-semi -Werror=extra -Werror=all -Werror=delete-non-virtual-dtor -Werror=deprecated -Werror=array-bounds -Werror=ignored-qualifiers -Werror=sign-compare -Wpedantic-macros -Werror=integer-overflow -Werror=return-type -Werror=return-stack-address  -Werror=writable-strings -Wno-c2y-extensions -fpermissive -fno-omit-frame-pointer -O3 -DNDEBUG -O3 -std=gnu++20 -fno-omit-frame-pointer -MD -MT nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/FloatValTypeTest.cpp.o -MF nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/FloatValTypeTest.cpp.o.d -o nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/FloatValTypeTest.cpp.o -c /data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:14:9: error: no viable conversion from 'val<bool>' to 'bool'
+   14 |                         bool x = f1 == static_cast<TestType>(42.1);
+      |                              ^   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:10:1: note: in instantiation of function template specialization 'nautilus::CATCH2_INTERNAL_TEMPLATE_TEST_0<float>' requested here
+   10 | TEMPLATE_TEST_CASE("Float Val Operation Test", "[value][template]", float, double) {
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:108: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                                                                                            ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 3 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:83:41: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   83 |             INTERNAL_CATCH_NTTP_REG_GEN(TestFunc,INTERNAL_CATCH_REMOVE_PARENS(Signature))\
+      |                                         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:231:82: note: expanded from macro 'INTERNAL_CATCH_NTTP_REG_GEN'
+  231 | #define INTERNAL_CATCH_NTTP_REG_GEN(TestFunc, ...) INTERNAL_CATCH_TYPES_REGISTER(TestFunc) INTERNAL_CATCH_VA_NARGS_IMPL( "dummy", __VA_ARGS__, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER0, INTERNAL_CATCH_NTTP_REGISTER0)(TestFunc, __VA_ARGS__)
+      |                                                                                  ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:179:49: note: expanded from macro 'INTERNAL_CATCH_TYPES_REGISTER'
+  179 |         Catch::AutoReg( Catch::makeTestInvoker(&TestFunc<Ts...>), CATCH_INTERNAL_LINEINFO, Catch::StringRef(), nameAndTags);\
+      |                                                 ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:10:1: note: in instantiation of function template specialization 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::reg_test<float>' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:9: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:90:37: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   90 |                     (void)expander{(reg_test(Types{}, Catch::NameAndTags{ Name " - " + std::string(tmpl_types[index]), Tags } ), index++)... };/* NOLINT */ \
+      |                                     ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:10:1: note: in instantiation of member function 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::CATCH2_INTERNAL_TEMPLATE_TEST_1<nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<float>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<double>>::CATCH2_INTERNAL_TEMPLATE_TEST_1' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:46: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                              ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 1 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:12:56: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME_LINE2'
+   12 | #define INTERNAL_CATCH_UNIQUE_NAME_LINE2( name, line ) name##line
+      |                                                        ^
+<scratch space>:316:1: note: expanded from here
+  316 | CATCH2_INTERNAL_TEMPLATE_TEST_1
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:94:13: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   94 |             TestName<INTERNAL_CATCH_MAKE_TYPE_LISTS_FROM_TYPES(__VA_ARGS__)>();\
+      |             ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:98:9: error: no viable conversion from 'val<bool>' to 'bool'
+   98 |                         bool eq = nan_val == nan_val;
+      |                              ^    ~~~~~~~~~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:103:9: error: no viable conversion from 'val<bool>' to 'bool'
+  103 |                         bool ne = nan_val != nan_val;
+      |                              ^    ~~~~~~~~~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:110:9: error: no viable conversion from 'val<bool>' to 'bool'
+  110 |                         bool eq = neg_zero == pos_zero;
+      |                              ^    ~~~~~~~~~~~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:14:9: error: no viable conversion from 'val<bool>' to 'bool'
+   14 |                         bool x = f1 == static_cast<TestType>(42.1);
+      |                              ^   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:10:1: note: in instantiation of function template specialization 'nautilus::CATCH2_INTERNAL_TEMPLATE_TEST_0<double>' requested here
+   10 | TEMPLATE_TEST_CASE("Float Val Operation Test", "[value][template]", float, double) {
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:108: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                                                                                            ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 3 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:83:41: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   83 |             INTERNAL_CATCH_NTTP_REG_GEN(TestFunc,INTERNAL_CATCH_REMOVE_PARENS(Signature))\
+      |                                         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:231:82: note: expanded from macro 'INTERNAL_CATCH_NTTP_REG_GEN'
+  231 | #define INTERNAL_CATCH_NTTP_REG_GEN(TestFunc, ...) INTERNAL_CATCH_TYPES_REGISTER(TestFunc) INTERNAL_CATCH_VA_NARGS_IMPL( "dummy", __VA_ARGS__, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER0, INTERNAL_CATCH_NTTP_REGISTER0)(TestFunc, __VA_ARGS__)
+      |                                                                                  ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:179:49: note: expanded from macro 'INTERNAL_CATCH_TYPES_REGISTER'
+  179 |         Catch::AutoReg( Catch::makeTestInvoker(&TestFunc<Ts...>), CATCH_INTERNAL_LINEINFO, Catch::StringRef(), nameAndTags);\
+      |                                                 ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:10:1: note: in instantiation of function template specialization 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::reg_test<double>' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:9: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:90:37: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   90 |                     (void)expander{(reg_test(Types{}, Catch::NameAndTags{ Name " - " + std::string(tmpl_types[index]), Tags } ), index++)... };/* NOLINT */ \
+      |                                     ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:10:1: note: in instantiation of member function 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::CATCH2_INTERNAL_TEMPLATE_TEST_1<nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<float>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<double>>::CATCH2_INTERNAL_TEMPLATE_TEST_1' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:46: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                              ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 1 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:12:56: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME_LINE2'
+   12 | #define INTERNAL_CATCH_UNIQUE_NAME_LINE2( name, line ) name##line
+      |                                                        ^
+<scratch space>:316:1: note: expanded from here
+  316 | CATCH2_INTERNAL_TEMPLATE_TEST_1
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:94:13: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   94 |             TestName<INTERNAL_CATCH_MAKE_TYPE_LISTS_FROM_TYPES(__VA_ARGS__)>();\
+      |             ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:98:9: error: no viable conversion from 'val<bool>' to 'bool'
+   98 |                         bool eq = nan_val == nan_val;
+      |                              ^    ~~~~~~~~~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:103:9: error: no viable conversion from 'val<bool>' to 'bool'
+  103 |                         bool ne = nan_val != nan_val;
+      |                              ^    ~~~~~~~~~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/FloatValTypeTest.cpp:110:9: error: no viable conversion from 'val<bool>' to 'bool'
+  110 |                         bool eq = neg_zero == pos_zero;
+      |                              ^    ~~~~~~~~~~~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+8 errors generated.
+[52/107] Building CXX object nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/IntegerValTypeTest.cpp.o
+FAILED: [code=1] nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/IntegerValTypeTest.cpp.o 
+/usr/bin/ccache /usr/bin/clang++-22 -DCOMPILER_IS_SMART_WITH_CONSTEXPR -I/data-ssd/lukas/nautilus-booltest/nautilus/include -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/nautilus/include -I/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/.. -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/third_party/Catch2/generated-includes -Wall -Wextra -pedantic-errors -Werror=extra-semi -Werror=extra -Werror=all -Werror=delete-non-virtual-dtor -Werror=deprecated -Werror=array-bounds -Werror=ignored-qualifiers -Werror=sign-compare -Wpedantic-macros -Werror=integer-overflow -Werror=return-type -Werror=return-stack-address  -Werror=writable-strings -Wno-c2y-extensions -fpermissive -fno-omit-frame-pointer -O3 -DNDEBUG -O3 -std=gnu++20 -fno-omit-frame-pointer -MD -MT nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/IntegerValTypeTest.cpp.o -MF nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/IntegerValTypeTest.cpp.o.d -o nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/IntegerValTypeTest.cpp.o -c /data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:69:9: error: no viable conversion from 'val<bool>' to 'bool'
+   69 |                         bool t = res == ref;
+      |                              ^   ~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::CATCH2_INTERNAL_TEMPLATE_TEST_0<signed char>' requested here
+    9 | TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, int16_t, int32_t, int64_t, uint8_t,
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:108: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                                                                                            ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 3 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:83:41: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   83 |             INTERNAL_CATCH_NTTP_REG_GEN(TestFunc,INTERNAL_CATCH_REMOVE_PARENS(Signature))\
+      |                                         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:231:82: note: expanded from macro 'INTERNAL_CATCH_NTTP_REG_GEN'
+  231 | #define INTERNAL_CATCH_NTTP_REG_GEN(TestFunc, ...) INTERNAL_CATCH_TYPES_REGISTER(TestFunc) INTERNAL_CATCH_VA_NARGS_IMPL( "dummy", __VA_ARGS__, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER0, INTERNAL_CATCH_NTTP_REGISTER0)(TestFunc, __VA_ARGS__)
+      |                                                                                  ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:179:49: note: expanded from macro 'INTERNAL_CATCH_TYPES_REGISTER'
+  179 |         Catch::AutoReg( Catch::makeTestInvoker(&TestFunc<Ts...>), CATCH_INTERNAL_LINEINFO, Catch::StringRef(), nameAndTags);\
+      |                                                 ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::reg_test<signed char>' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:9: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:90:37: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   90 |                     (void)expander{(reg_test(Types{}, Catch::NameAndTags{ Name " - " + std::string(tmpl_types[index]), Tags } ), index++)... };/* NOLINT */ \
+      |                                     ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of member function 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::CATCH2_INTERNAL_TEMPLATE_TEST_1<nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<signed char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<long>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned long>>::CATCH2_INTERNAL_TEMPLATE_TEST_1' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:46: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                              ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 1 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:12:56: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME_LINE2'
+   12 | #define INTERNAL_CATCH_UNIQUE_NAME_LINE2( name, line ) name##line
+      |                                                        ^
+<scratch space>:316:1: note: expanded from here
+  316 | CATCH2_INTERNAL_TEMPLATE_TEST_1
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:94:13: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   94 |             TestName<INTERNAL_CATCH_MAKE_TYPE_LISTS_FROM_TYPES(__VA_ARGS__)>();\
+      |             ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:69:9: error: no viable conversion from 'val<bool>' to 'bool'
+   69 |                         bool t = res == ref;
+      |                              ^   ~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::CATCH2_INTERNAL_TEMPLATE_TEST_0<short>' requested here
+    9 | TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, int16_t, int32_t, int64_t, uint8_t,
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:108: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                                                                                            ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 3 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:83:41: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   83 |             INTERNAL_CATCH_NTTP_REG_GEN(TestFunc,INTERNAL_CATCH_REMOVE_PARENS(Signature))\
+      |                                         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:231:82: note: expanded from macro 'INTERNAL_CATCH_NTTP_REG_GEN'
+  231 | #define INTERNAL_CATCH_NTTP_REG_GEN(TestFunc, ...) INTERNAL_CATCH_TYPES_REGISTER(TestFunc) INTERNAL_CATCH_VA_NARGS_IMPL( "dummy", __VA_ARGS__, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER0, INTERNAL_CATCH_NTTP_REGISTER0)(TestFunc, __VA_ARGS__)
+      |                                                                                  ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:179:49: note: expanded from macro 'INTERNAL_CATCH_TYPES_REGISTER'
+  179 |         Catch::AutoReg( Catch::makeTestInvoker(&TestFunc<Ts...>), CATCH_INTERNAL_LINEINFO, Catch::StringRef(), nameAndTags);\
+      |                                                 ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::reg_test<short>' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:9: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:90:37: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   90 |                     (void)expander{(reg_test(Types{}, Catch::NameAndTags{ Name " - " + std::string(tmpl_types[index]), Tags } ), index++)... };/* NOLINT */ \
+      |                                     ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of member function 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::CATCH2_INTERNAL_TEMPLATE_TEST_1<nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<signed char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<long>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned long>>::CATCH2_INTERNAL_TEMPLATE_TEST_1' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:46: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                              ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 1 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:12:56: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME_LINE2'
+   12 | #define INTERNAL_CATCH_UNIQUE_NAME_LINE2( name, line ) name##line
+      |                                                        ^
+<scratch space>:316:1: note: expanded from here
+  316 | CATCH2_INTERNAL_TEMPLATE_TEST_1
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:94:13: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   94 |             TestName<INTERNAL_CATCH_MAKE_TYPE_LISTS_FROM_TYPES(__VA_ARGS__)>();\
+      |             ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:69:9: error: no viable conversion from 'val<bool>' to 'bool'
+   69 |                         bool t = res == ref;
+      |                              ^   ~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::CATCH2_INTERNAL_TEMPLATE_TEST_0<int>' requested here
+    9 | TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, int16_t, int32_t, int64_t, uint8_t,
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:108: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                                                                                            ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 3 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:83:41: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   83 |             INTERNAL_CATCH_NTTP_REG_GEN(TestFunc,INTERNAL_CATCH_REMOVE_PARENS(Signature))\
+      |                                         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:231:82: note: expanded from macro 'INTERNAL_CATCH_NTTP_REG_GEN'
+  231 | #define INTERNAL_CATCH_NTTP_REG_GEN(TestFunc, ...) INTERNAL_CATCH_TYPES_REGISTER(TestFunc) INTERNAL_CATCH_VA_NARGS_IMPL( "dummy", __VA_ARGS__, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER0, INTERNAL_CATCH_NTTP_REGISTER0)(TestFunc, __VA_ARGS__)
+      |                                                                                  ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:179:49: note: expanded from macro 'INTERNAL_CATCH_TYPES_REGISTER'
+  179 |         Catch::AutoReg( Catch::makeTestInvoker(&TestFunc<Ts...>), CATCH_INTERNAL_LINEINFO, Catch::StringRef(), nameAndTags);\
+      |                                                 ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::reg_test<int>' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:9: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:90:37: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   90 |                     (void)expander{(reg_test(Types{}, Catch::NameAndTags{ Name " - " + std::string(tmpl_types[index]), Tags } ), index++)... };/* NOLINT */ \
+      |                                     ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of member function 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::CATCH2_INTERNAL_TEMPLATE_TEST_1<nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<signed char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<long>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned long>>::CATCH2_INTERNAL_TEMPLATE_TEST_1' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:46: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                              ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 1 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:12:56: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME_LINE2'
+   12 | #define INTERNAL_CATCH_UNIQUE_NAME_LINE2( name, line ) name##line
+      |                                                        ^
+<scratch space>:316:1: note: expanded from here
+  316 | CATCH2_INTERNAL_TEMPLATE_TEST_1
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:94:13: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   94 |             TestName<INTERNAL_CATCH_MAKE_TYPE_LISTS_FROM_TYPES(__VA_ARGS__)>();\
+      |             ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:69:9: error: no viable conversion from 'val<bool>' to 'bool'
+   69 |                         bool t = res == ref;
+      |                              ^   ~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::CATCH2_INTERNAL_TEMPLATE_TEST_0<long>' requested here
+    9 | TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, int16_t, int32_t, int64_t, uint8_t,
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:108: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                                                                                            ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 3 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:83:41: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   83 |             INTERNAL_CATCH_NTTP_REG_GEN(TestFunc,INTERNAL_CATCH_REMOVE_PARENS(Signature))\
+      |                                         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:231:82: note: expanded from macro 'INTERNAL_CATCH_NTTP_REG_GEN'
+  231 | #define INTERNAL_CATCH_NTTP_REG_GEN(TestFunc, ...) INTERNAL_CATCH_TYPES_REGISTER(TestFunc) INTERNAL_CATCH_VA_NARGS_IMPL( "dummy", __VA_ARGS__, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER0, INTERNAL_CATCH_NTTP_REGISTER0)(TestFunc, __VA_ARGS__)
+      |                                                                                  ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:179:49: note: expanded from macro 'INTERNAL_CATCH_TYPES_REGISTER'
+  179 |         Catch::AutoReg( Catch::makeTestInvoker(&TestFunc<Ts...>), CATCH_INTERNAL_LINEINFO, Catch::StringRef(), nameAndTags);\
+      |                                                 ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::reg_test<long>' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:9: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:90:37: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   90 |                     (void)expander{(reg_test(Types{}, Catch::NameAndTags{ Name " - " + std::string(tmpl_types[index]), Tags } ), index++)... };/* NOLINT */ \
+      |                                     ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of member function 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::CATCH2_INTERNAL_TEMPLATE_TEST_1<nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<signed char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<long>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned long>>::CATCH2_INTERNAL_TEMPLATE_TEST_1' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:46: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                              ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 1 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:12:56: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME_LINE2'
+   12 | #define INTERNAL_CATCH_UNIQUE_NAME_LINE2( name, line ) name##line
+      |                                                        ^
+<scratch space>:316:1: note: expanded from here
+  316 | CATCH2_INTERNAL_TEMPLATE_TEST_1
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:94:13: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   94 |             TestName<INTERNAL_CATCH_MAKE_TYPE_LISTS_FROM_TYPES(__VA_ARGS__)>();\
+      |             ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:69:9: error: no viable conversion from 'val<bool>' to 'bool'
+   69 |                         bool t = res == ref;
+      |                              ^   ~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::CATCH2_INTERNAL_TEMPLATE_TEST_0<unsigned char>' requested here
+    9 | TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, int16_t, int32_t, int64_t, uint8_t,
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:108: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                                                                                            ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 3 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:83:41: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   83 |             INTERNAL_CATCH_NTTP_REG_GEN(TestFunc,INTERNAL_CATCH_REMOVE_PARENS(Signature))\
+      |                                         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:231:82: note: expanded from macro 'INTERNAL_CATCH_NTTP_REG_GEN'
+  231 | #define INTERNAL_CATCH_NTTP_REG_GEN(TestFunc, ...) INTERNAL_CATCH_TYPES_REGISTER(TestFunc) INTERNAL_CATCH_VA_NARGS_IMPL( "dummy", __VA_ARGS__, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER0, INTERNAL_CATCH_NTTP_REGISTER0)(TestFunc, __VA_ARGS__)
+      |                                                                                  ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:179:49: note: expanded from macro 'INTERNAL_CATCH_TYPES_REGISTER'
+  179 |         Catch::AutoReg( Catch::makeTestInvoker(&TestFunc<Ts...>), CATCH_INTERNAL_LINEINFO, Catch::StringRef(), nameAndTags);\
+      |                                                 ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::reg_test<unsigned char>' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:9: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:90:37: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   90 |                     (void)expander{(reg_test(Types{}, Catch::NameAndTags{ Name " - " + std::string(tmpl_types[index]), Tags } ), index++)... };/* NOLINT */ \
+      |                                     ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of member function 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::CATCH2_INTERNAL_TEMPLATE_TEST_1<nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<signed char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<long>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned long>>::CATCH2_INTERNAL_TEMPLATE_TEST_1' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:46: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                              ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 1 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:12:56: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME_LINE2'
+   12 | #define INTERNAL_CATCH_UNIQUE_NAME_LINE2( name, line ) name##line
+      |                                                        ^
+<scratch space>:316:1: note: expanded from here
+  316 | CATCH2_INTERNAL_TEMPLATE_TEST_1
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:94:13: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   94 |             TestName<INTERNAL_CATCH_MAKE_TYPE_LISTS_FROM_TYPES(__VA_ARGS__)>();\
+      |             ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:69:9: error: no viable conversion from 'val<bool>' to 'bool'
+   69 |                         bool t = res == ref;
+      |                              ^   ~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::CATCH2_INTERNAL_TEMPLATE_TEST_0<unsigned short>' requested here
+    9 | TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, int16_t, int32_t, int64_t, uint8_t,
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:108: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                                                                                            ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 3 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:83:41: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   83 |             INTERNAL_CATCH_NTTP_REG_GEN(TestFunc,INTERNAL_CATCH_REMOVE_PARENS(Signature))\
+      |                                         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:231:82: note: expanded from macro 'INTERNAL_CATCH_NTTP_REG_GEN'
+  231 | #define INTERNAL_CATCH_NTTP_REG_GEN(TestFunc, ...) INTERNAL_CATCH_TYPES_REGISTER(TestFunc) INTERNAL_CATCH_VA_NARGS_IMPL( "dummy", __VA_ARGS__, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER0, INTERNAL_CATCH_NTTP_REGISTER0)(TestFunc, __VA_ARGS__)
+      |                                                                                  ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:179:49: note: expanded from macro 'INTERNAL_CATCH_TYPES_REGISTER'
+  179 |         Catch::AutoReg( Catch::makeTestInvoker(&TestFunc<Ts...>), CATCH_INTERNAL_LINEINFO, Catch::StringRef(), nameAndTags);\
+      |                                                 ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::reg_test<unsigned short>' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:9: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:90:37: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   90 |                     (void)expander{(reg_test(Types{}, Catch::NameAndTags{ Name " - " + std::string(tmpl_types[index]), Tags } ), index++)... };/* NOLINT */ \
+      |                                     ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of member function 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::CATCH2_INTERNAL_TEMPLATE_TEST_1<nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<signed char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<long>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned long>>::CATCH2_INTERNAL_TEMPLATE_TEST_1' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:46: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                              ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 1 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:12:56: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME_LINE2'
+   12 | #define INTERNAL_CATCH_UNIQUE_NAME_LINE2( name, line ) name##line
+      |                                                        ^
+<scratch space>:316:1: note: expanded from here
+  316 | CATCH2_INTERNAL_TEMPLATE_TEST_1
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:94:13: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   94 |             TestName<INTERNAL_CATCH_MAKE_TYPE_LISTS_FROM_TYPES(__VA_ARGS__)>();\
+      |             ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:69:9: error: no viable conversion from 'val<bool>' to 'bool'
+   69 |                         bool t = res == ref;
+      |                              ^   ~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::CATCH2_INTERNAL_TEMPLATE_TEST_0<unsigned int>' requested here
+    9 | TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, int16_t, int32_t, int64_t, uint8_t,
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:108: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                                                                                            ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 3 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:83:41: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   83 |             INTERNAL_CATCH_NTTP_REG_GEN(TestFunc,INTERNAL_CATCH_REMOVE_PARENS(Signature))\
+      |                                         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:231:82: note: expanded from macro 'INTERNAL_CATCH_NTTP_REG_GEN'
+  231 | #define INTERNAL_CATCH_NTTP_REG_GEN(TestFunc, ...) INTERNAL_CATCH_TYPES_REGISTER(TestFunc) INTERNAL_CATCH_VA_NARGS_IMPL( "dummy", __VA_ARGS__, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER0, INTERNAL_CATCH_NTTP_REGISTER0)(TestFunc, __VA_ARGS__)
+      |                                                                                  ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:179:49: note: expanded from macro 'INTERNAL_CATCH_TYPES_REGISTER'
+  179 |         Catch::AutoReg( Catch::makeTestInvoker(&TestFunc<Ts...>), CATCH_INTERNAL_LINEINFO, Catch::StringRef(), nameAndTags);\
+      |                                                 ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::reg_test<unsigned int>' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:9: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:90:37: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   90 |                     (void)expander{(reg_test(Types{}, Catch::NameAndTags{ Name " - " + std::string(tmpl_types[index]), Tags } ), index++)... };/* NOLINT */ \
+      |                                     ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of member function 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::CATCH2_INTERNAL_TEMPLATE_TEST_1<nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<signed char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<long>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned long>>::CATCH2_INTERNAL_TEMPLATE_TEST_1' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:46: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                              ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 1 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:12:56: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME_LINE2'
+   12 | #define INTERNAL_CATCH_UNIQUE_NAME_LINE2( name, line ) name##line
+      |                                                        ^
+<scratch space>:316:1: note: expanded from here
+  316 | CATCH2_INTERNAL_TEMPLATE_TEST_1
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:94:13: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   94 |             TestName<INTERNAL_CATCH_MAKE_TYPE_LISTS_FROM_TYPES(__VA_ARGS__)>();\
+      |             ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:69:9: error: no viable conversion from 'val<bool>' to 'bool'
+   69 |                         bool t = res == ref;
+      |                              ^   ~~~~~~~~~~
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::CATCH2_INTERNAL_TEMPLATE_TEST_0<unsigned long>' requested here
+    9 | TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, int16_t, int32_t, int64_t, uint8_t,
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:108: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                                                                                            ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 3 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:83:41: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   83 |             INTERNAL_CATCH_NTTP_REG_GEN(TestFunc,INTERNAL_CATCH_REMOVE_PARENS(Signature))\
+      |                                         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:231:82: note: expanded from macro 'INTERNAL_CATCH_NTTP_REG_GEN'
+  231 | #define INTERNAL_CATCH_NTTP_REG_GEN(TestFunc, ...) INTERNAL_CATCH_TYPES_REGISTER(TestFunc) INTERNAL_CATCH_VA_NARGS_IMPL( "dummy", __VA_ARGS__, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER, INTERNAL_CATCH_NTTP_REGISTER0, INTERNAL_CATCH_NTTP_REGISTER0)(TestFunc, __VA_ARGS__)
+      |                                                                                  ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_preprocessor.hpp:179:49: note: expanded from macro 'INTERNAL_CATCH_TYPES_REGISTER'
+  179 |         Catch::AutoReg( Catch::makeTestInvoker(&TestFunc<Ts...>), CATCH_INTERNAL_LINEINFO, Catch::StringRef(), nameAndTags);\
+      |                                                 ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of function template specialization 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::reg_test<unsigned long>' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:9: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |         ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:90:37: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   90 |                     (void)expander{(reg_test(Types{}, Catch::NameAndTags{ Name " - " + std::string(tmpl_types[index]), Tags } ), index++)... };/* NOLINT */ \
+      |                                     ^
+/data-ssd/lukas/nautilus-booltest/nautilus/test/val-tests/IntegerValTypeTest.cpp:9:1: note: in instantiation of member function 'nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::CATCH2_INTERNAL_TEMPLATE_TEST_1<nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<signed char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<long>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned char>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned short>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned int>, nautilus::(anonymous namespace)::ns_CATCH2_INTERNAL_TEMPLATE_TEST_1::TypeList<unsigned long>>::CATCH2_INTERNAL_TEMPLATE_TEST_1' requested here
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/catch_template_test_macros.hpp:76:39: note: expanded from macro 'TEMPLATE_TEST_CASE'
+   76 |     #define TEMPLATE_TEST_CASE( ... ) INTERNAL_CATCH_TEMPLATE_TEST_CASE( __VA_ARGS__ )
+      |                                       ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:104:46: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE'
+  104 |         INTERNAL_CATCH_TEMPLATE_TEST_CASE_2( INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEMPLATE_TEST_ ), Name, Tags, typename TestType, __VA_ARGS__ )
+      |                                              ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:15:46: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME'
+   15 | #  define INTERNAL_CATCH_UNIQUE_NAME( name ) INTERNAL_CATCH_UNIQUE_NAME_LINE( name, __COUNTER__ )
+      |                                              ^
+note: (skipping 1 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_unique_name.hpp:12:56: note: expanded from macro 'INTERNAL_CATCH_UNIQUE_NAME_LINE2'
+   12 | #define INTERNAL_CATCH_UNIQUE_NAME_LINE2( name, line ) name##line
+      |                                                        ^
+<scratch space>:316:1: note: expanded from here
+  316 | CATCH2_INTERNAL_TEMPLATE_TEST_1
+      | ^
+/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/../catch2/internal/catch_template_test_registry.hpp:94:13: note: expanded from macro 'INTERNAL_CATCH_TEMPLATE_TEST_CASE_2'
+   94 |             TestName<INTERNAL_CATCH_MAKE_TYPE_LISTS_FROM_TYPES(__VA_ARGS__)>();\
+      |             ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+8 errors generated.
+[53/107] Building CXX object nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/FunctionPtrValTypeTest.cpp.o
+[54/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/asmjit/PostRAPeepholeTest.cpp.o
+[55/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/NarrowCallArgumentTest.cpp.o
+[56/107] Linking CXX executable nautilus/test/ir-pass-tests/nautilus-ir-pass-tests
+[57/107] Building CXX object nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/FunctionTest.cpp.o
+[58/107] Building CXX object plugins/specialization/CMakeFiles/nautilus-specialization.dir/src/MLIRAssumeIntrinsics.cpp.o
+[59/107] Linking CXX static library plugins/specialization/libnautilus-specialization.a
+[60/107] Building CXX object plugins/std/CMakeFiles/nautilus-std.dir/src/vector.cpp.o
+[61/107] Linking CXX static library plugins/std/libnautilus-std.a
+[62/107] Building CXX object nautilus/test/benchmark/CMakeFiles/nautilus-benchmarks.dir/ExecutionBenchmark.cpp.o
+[63/107] Building CXX object nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/PtrValTypeTest.cpp.o
+[64/107] Building CXX object nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/InvokeNonDefaultConstructibleReturnTest.cpp.o
+[65/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-tracing-tests.dir/TracingTest.cpp.o
+FAILED: [code=1] nautilus/test/execution-tests/CMakeFiles/nautilus-tracing-tests.dir/TracingTest.cpp.o 
+/usr/bin/ccache /usr/bin/clang++-22 -DCOMPILER_IS_SMART_WITH_CONSTEXPR -I/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../common -I/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../../src -I/data-ssd/lukas/nautilus-booltest/nautilus/include -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/nautilus/include -I/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/.. -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/third_party/Catch2/generated-includes -Wall -Wextra -pedantic-errors -Werror=extra-semi -Werror=extra -Werror=all -Werror=delete-non-virtual-dtor -Werror=deprecated -Werror=array-bounds -Werror=ignored-qualifiers -Werror=sign-compare -Wpedantic-macros -Werror=integer-overflow -Werror=return-type -Werror=return-stack-address  -Werror=writable-strings -Wno-c2y-extensions -fpermissive -fno-omit-frame-pointer -O3 -DNDEBUG -O3 -std=gnu++20 -fno-omit-frame-pointer -MD -MT nautilus/test/execution-tests/CMakeFiles/nautilus-tracing-tests.dir/TracingTest.cpp.o -MF nautilus/test/execution-tests/CMakeFiles/nautilus-tracing-tests.dir/TracingTest.cpp.o.d -o nautilus/test/execution-tests/CMakeFiles/nautilus-tracing-tests.dir/TracingTest.cpp.o -c /data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/TracingTest.cpp
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/TracingTest.cpp:1:
+/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../common/BoolOperations.hpp:107:7: error: no viable conversion from 'val<bool>' to 'bool'
+  107 |         bool rawY = y;
+      |              ^      ~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+In file included from /data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/TracingTest.cpp:1:
+/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../common/BoolOperations.hpp:113:7: error: no viable conversion from 'val<bool>' to 'bool'
+  113 |         bool rawX = x;
+      |              ^      ~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+2 errors generated.
+[66/107] Building CXX object nautilus/test/val-tests/CMakeFiles/nautilus-value-tests.dir/ValConceptTest.cpp.o
+[67/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/FunctionPtrExecutionTest.cpp.o
+[68/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/ABIExtensionAttributeTest.cpp.o
+[69/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/PerfJitDumpExecutionTest.cpp.o
+[70/107] Building CXX object plugins/builtin/CMakeFiles/nautilus-builtin.dir/src/int128/MLIRInt128Intrinsics.cpp.o
+[71/107] Linking CXX static library plugins/builtin/libnautilus-builtin.a
+[72/107] Building CXX object plugins/std/test/CMakeFiles/nautilus-std-tests.dir/StringTest.cpp.o
+[73/107] Building CXX object plugins/std/test/CMakeFiles/nautilus-std-tests.dir/STDProxyTest.cpp.o
+[74/107] Building CXX object plugins/std/test/CMakeFiles/nautilus-std-tests.dir/OstreamTest.cpp.o
+[75/107] Building CXX object plugins/profiling/test/CMakeFiles/nautilus-profiling-tests.dir/SamplerTest.cpp.o
+[76/107] Building CXX object plugins/std/test/CMakeFiles/nautilus-std-tests.dir/MemoryIntrinsicExecutionTest.cpp.o
+[77/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/InvokeExceptionExecutionTest.cpp.o
+[78/107] Building CXX object plugins/builtin/test/CMakeFiles/nautilus-builtin-tests.dir/prefetch/PrefetchExecutionTest.cpp.o
+[79/107] Building CXX object plugins/std/test/CMakeFiles/nautilus-std-tests.dir/BitIntrinsicExecutionTest.cpp.o
+[80/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/SelectExecutionTest.cpp.o
+[81/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/RegionTest.cpp.o
+[82/107] Building CXX object plugins/simd/CMakeFiles/nautilus-simd.dir/src/MLIRVectorIntrinsics.cpp.o
+[83/107] Linking CXX static library plugins/simd/libnautilus-simd.a
+[84/107] Building CXX object plugins/builtin/test/CMakeFiles/nautilus-builtin-tests.dir/overflow/OverflowExecutionTest.cpp.o
+[85/107] Building CXX object plugins/specialization/test/CMakeFiles/nautilus-specialization-tests.dir/AssumeExecutionTest.cpp.o
+[86/107] Building CXX object plugins/inlining/test/CMakeFiles/nautilus-inlining-tests.dir/InliningExecutionTest.cpp.o
+[87/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/ExecutionTest.cpp.o
+FAILED: [code=1] nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/ExecutionTest.cpp.o 
+/usr/bin/ccache /usr/bin/clang++-22 -DCOMPILER_IS_SMART_WITH_CONSTEXPR -DSPDLOG_COMPILED_LIB -DSPDLOG_FMT_EXTERNAL -I/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../common -I/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/../../src -I/data-ssd/lukas/nautilus-booltest/nautilus/include -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/nautilus/include -I/data-ssd/lukas/nautilus-booltest/third_party/Catch2/src/catch2/.. -I/data-ssd/lukas/nautilus-booltest/build-explicit-OFF/third_party/Catch2/generated-includes -I/data-ssd/lukas/nautilus-booltest/third_party/spdlog/include -I/data-ssd/lukas/nautilus-booltest/third_party/fmt/include -Wall -Wextra -pedantic-errors -Werror=extra-semi -Werror=extra -Werror=all -Werror=delete-non-virtual-dtor -Werror=deprecated -Werror=array-bounds -Werror=ignored-qualifiers -Werror=sign-compare -Wpedantic-macros -Werror=integer-overflow -Werror=return-type -Werror=return-stack-address  -Werror=writable-strings -Wno-c2y-extensions -fpermissive -fno-omit-frame-pointer -O3 -DNDEBUG -O3 -std=gnu++20 -fno-omit-frame-pointer -MD -MT nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/ExecutionTest.cpp.o -MF nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/ExecutionTest.cpp.o.d -o nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/ExecutionTest.cpp.o -c /data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/ExecutionTest.cpp
+/data-ssd/lukas/nautilus-booltest/nautilus/test/execution-tests/ExecutionTest.cpp:22:7: error: no viable conversion from 'val<bool>' to 'bool'
+   22 |         bool concreteValue = r;
+      |              ^               ~
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:345:2: note: candidate template ignored: could not match 'val<OtherType>' against 'bool'
+  345 |         operator val<OtherType>() const {
+      |         ^
+/data-ssd/lukas/nautilus-booltest/nautilus/include/nautilus/val_bool.hpp:355:11: note: explicit conversion function is not a candidate
+  355 |         explicit operator bool() const {
+      |                  ^
+1 error generated.
+[88/107] Building CXX object plugins/builtin/test/CMakeFiles/nautilus-builtin-tests.dir/int128/Int128ExecutionTest.cpp.o
+[89/107] Building CXX object plugins/inlining/test/CMakeFiles/nautilus-inlining-tests.dir/FunctionPtrInliningTest.cpp.o
+[90/107] Linking CXX executable plugins/profiling/test/nautilus-profiling-tests
+[91/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/PointerExecutionTest.cpp.o
+[92/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/DebugInfoExecutionTest.cpp.o
+[93/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/backends/asmjit/AsmJitLoweringModeTest.cpp.o
+[94/107] Linking CXX executable plugins/specialization/test/nautilus-specialization-tests
+[95/107] Linking CXX executable plugins/builtin/test/nautilus-builtin-tests
+[96/107] Building CXX object plugins/std/test/CMakeFiles/nautilus-std-tests.dir/AtomicTest.cpp.o
+[97/107] Linking CXX executable plugins/inlining/test/nautilus-inlining-tests
+[98/107] Building CXX object plugins/std/test/CMakeFiles/nautilus-std-tests.dir/VectorTest.cpp.o
+[99/107] Building CXX object plugins/simd/test/CMakeFiles/nautilus-simd-tests.dir/VectorExecutionTest.cpp.o
+[100/107] Linking CXX executable plugins/std/test/nautilus-std-tests
+[101/107] Linking CXX executable plugins/simd/test/nautilus-simd-tests
+[102/107] Building CXX object nautilus/test/execution-tests/CMakeFiles/nautilus-execution-tests.dir/CastExecutionTest.cpp.o
+ninja: build stopped: cannot make progress due to previous errors.
+exit 1

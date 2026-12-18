@@ -1,0 +1,9 @@
+Test project /data-ssd/lukas/nautilus-booltest/build-explicit-OFF/plugins/specialization/test
+    Start 1: Specialization plugin: linkable
+    Start 2: MLIR Intrinsic Function Test
+1/2 Test #1: Specialization plugin: linkable ...   Passed    0.02 sec
+2/2 Test #2: MLIR Intrinsic Function Test ......   Passed    0.12 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   0.13 sec

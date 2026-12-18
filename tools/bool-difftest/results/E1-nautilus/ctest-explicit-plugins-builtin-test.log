@@ -1,0 +1,13 @@
+Test project /data-ssd/lukas/nautilus-booltest/build-explicit-OFF/plugins/builtin/test
+    Start 1: overflow: every backend
+    Start 2: Prefetch Interpreter Test
+    Start 3: int128: every backend
+    Start 4: Prefetch Compiler Test
+1/4 Test #2: Prefetch Interpreter Test ........   Passed    0.02 sec
+2/4 Test #1: overflow: every backend ..........   Passed    1.53 sec
+3/4 Test #3: int128: every backend ............   Passed    2.33 sec
+4/4 Test #4: Prefetch Compiler Test ...........   Passed    2.38 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   2.40 sec

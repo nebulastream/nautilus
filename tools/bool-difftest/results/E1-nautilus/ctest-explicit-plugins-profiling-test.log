@@ -1,0 +1,104 @@
+Test project /data-ssd/lukas/nautilus-booltest/build-explicit-OFF/plugins/profiling/test
+      Start  1: profiling:csv carries one row per event
+      Start  2: profiling:an interned module id round-trips
+      Start  3: profiling:a default-constructed measurement is empty
+      Start  4: profiling:one thread measures repeated windows without exhausting slots
+      Start  5: profiling:a report without stacks still renders region nesting
+      Start  6: profiling:host frames are never qualified
+      Start  7: profiling:a context window elides cold stretches
+      Start  8: profiling:an empty report renders as nothing
+      Start  9: profiling:two live modules publish under distinct module handles
+      Start 10: profiling:a region-qualified name folds into nested frames
+      Start 11: profiling:reset clears results and keeps the set usable
+      Start 12: profiling:the table lists every event
+      Start 13: profiling:a pool wider than the slot capacity says so
+      Start 14: profiling:perf.sample makes the backend publish JIT symbols
+      Start 15: profiling:region names survive into the profile
+      Start 16: profiling:the table can be truncated to the hottest sites
+      Start 17: profiling:an unqualified name folds to itself
+      Start 18: profiling:a name from two modules is qualified by its compile
+      Start 19: profiling:stopAll is idempotent
+      Start 20: profiling:a name only one module contributed is left bare
+      Start 21: profiling:a bigger window costs more than a smaller one
+      Start 22: profiling:csv carries one row per site
+      Start 23: profiling:an unavailable perf subsystem degrades instead of throwing
+      Start 24: profiling:a templated symbol is left as one frame
+      Start 25: profiling:samples land in JIT-compiled code and are named
+      Start 26: profiling:destroying a module withdraws its lines too
+      Start 27: profiling:events the host does not know are dropped, not thrown
+      Start 28: profiling:csv carries the full module id
+      Start 29: profiling:annotation puts a share against the lines samples landed on
+      Start 30: profiling:frames are coloured by origin
+      Start 31: profiling:entries are looked up by event name
+      Start 32: profiling:a demangled C++ symbol is left as one frame
+ 1/48 Test  #1: profiling:csv carries one row per event ...................................   Passed    0.13 sec
+ 2/48 Test  #2: profiling:an interned module id round-trips ...............................   Passed    0.12 sec
+ 3/48 Test  #3: profiling:a default-constructed measurement is empty ......................   Passed    0.12 sec
+ 4/48 Test  #4: profiling:one thread measures repeated windows without exhausting slots ...   Passed    0.12 sec
+ 5/48 Test  #5: profiling:a report without stacks still renders region nesting ............   Passed    0.11 sec
+ 6/48 Test  #6: profiling:host frames are never qualified .................................   Passed    0.11 sec
+ 7/48 Test  #7: profiling:a context window elides cold stretches ..........................   Passed    0.11 sec
+ 8/48 Test  #8: profiling:an empty report renders as nothing ..............................   Passed    0.10 sec
+ 9/48 Test  #9: profiling:two live modules publish under distinct module handles ..........   Passed    0.10 sec
+10/48 Test #10: profiling:a region-qualified name folds into nested frames ................   Passed    0.09 sec
+11/48 Test #11: profiling:reset clears results and keeps the set usable ...................   Passed    0.09 sec
+12/48 Test #12: profiling:the table lists every event .....................................   Passed    0.09 sec
+13/48 Test #13: profiling:a pool wider than the slot capacity says so .....................   Passed    0.08 sec
+14/48 Test #14: profiling:perf.sample makes the backend publish JIT symbols ...............   Passed    0.08 sec
+15/48 Test #16: profiling:the table can be truncated to the hottest sites .................   Passed    0.07 sec
+16/48 Test #17: profiling:an unqualified name folds to itself .............................   Passed    0.07 sec
+17/48 Test #18: profiling:a name from two modules is qualified by its compile .............   Passed    0.06 sec
+18/48 Test #20: profiling:a name only one module contributed is left bare .................   Passed    0.06 sec
+19/48 Test #21: profiling:a bigger window costs more than a smaller one ...................   Passed    0.05 sec
+20/48 Test #22: profiling:csv carries one row per site ....................................   Passed    0.05 sec
+21/48 Test #23: profiling:an unavailable perf subsystem degrades instead of throwing ......   Passed    0.05 sec
+22/48 Test #24: profiling:a templated symbol is left as one frame .........................   Passed    0.04 sec
+23/48 Test #27: profiling:events the host does not know are dropped, not thrown ...........   Passed    0.03 sec
+24/48 Test #28: profiling:csv carries the full module id ..................................   Passed    0.03 sec
+25/48 Test #29: profiling:annotation puts a share against the lines samples landed on .....   Passed    0.02 sec
+      Start 33: profiling:removing a module leaves other modules' ranges alone
+      Start 34: profiling:an unavailable sampler degrades instead of throwing
+      Start 35: profiling:an empty report has no flame graph
+      Start 36: profiling:recorded stacks drive the folded output
+      Start 37: profiling:the same calls sample a whole pool
+      Start 38: profiling:a templated symbol cannot break the svg
+      Start 39: profiling:perf.sample publishes an IR line table
+      Start 40: profiling:the table lists sites and the JIT share
+      Start 41: profiling:the flame graph is well-formed svg
+      Start 42: profiling:a window counts the work inside it
+      Start 43: profiling:destroying a module withdraws its ranges
+      Start 44: profiling:writeFlameGraph reports an unopenable path
+      Start 45: profiling:a missing dump is reported, not fatal
+      Start 46: profiling:the same calls measure a whole pool
+      Start 47: profiling:annotation without a line table explains itself
+      Start 48: profiling:jit samples are counted apart from host and unresolved ones
+26/48 Test #30: profiling:frames are coloured by origin ...................................   Passed    0.08 sec
+27/48 Test #26: profiling:destroying a module withdraws its lines too .....................   Passed    0.10 sec
+28/48 Test #31: profiling:entries are looked up by event name .............................   Passed    0.08 sec
+29/48 Test #32: profiling:a demangled C++ symbol is left as one frame .....................   Passed    0.08 sec
+30/48 Test #33: profiling:removing a module leaves other modules' ranges alone ............   Passed    0.07 sec
+31/48 Test #34: profiling:an unavailable sampler degrades instead of throwing .............   Passed    0.06 sec
+32/48 Test #35: profiling:an empty report has no flame graph ..............................   Passed    0.06 sec
+33/48 Test #36: profiling:recorded stacks drive the folded output .........................   Passed    0.05 sec
+34/48 Test #38: profiling:a templated symbol cannot break the svg .........................   Passed    0.05 sec
+35/48 Test #40: profiling:the table lists sites and the JIT share .........................   Passed    0.04 sec
+36/48 Test #41: profiling:the flame graph is well-formed svg ..............................   Passed    0.03 sec
+37/48 Test #42: profiling:a window counts the work inside it ..............................   Passed    0.03 sec
+38/48 Test #44: profiling:writeFlameGraph reports an unopenable path ......................   Passed    0.02 sec
+39/48 Test #45: profiling:a missing dump is reported, not fatal ...........................   Passed    0.02 sec
+40/48 Test #47: profiling:annotation without a line table explains itself .................   Passed    0.01 sec
+41/48 Test #39: profiling:perf.sample publishes an IR line table ..........................   Passed    0.05 sec
+42/48 Test #46: profiling:the same calls measure a whole pool .............................   Passed    0.02 sec
+43/48 Test #48: profiling:jit samples are counted apart from host and unresolved ones .....   Passed    0.01 sec
+44/48 Test #43: profiling:destroying a module withdraws its ranges ........................   Passed    0.05 sec
+45/48 Test #19: profiling:stopAll is idempotent ...........................................   Passed    0.55 sec
+46/48 Test #15: profiling:region names survive into the profile ...........................   Passed    0.67 sec
+47/48 Test #25: profiling:samples land in JIT-compiled code and are named .................   Passed    0.64 sec
+48/48 Test #37: profiling:the same calls sample a whole pool ..............................   Passed    0.67 sec
+
+100% tests passed, 0 tests failed out of 48
+
+Label Time Summary:
+profiling    =   5.42 sec*proc (48 tests)
+
+Total Test time (real) =   0.82 sec

@@ -1,0 +1,47 @@
+/data-ssd/lukas/hj-null-key-systest/nes-input-formatters/tests/Util/InputFormatterTestUtil.hpp:283: invalid operands to binary expression ('const std::optional<Record>' and 'const std::optional<Record>')
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/DataTypes/VarVal.hpp:139: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<char>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/DataTypes/VarVal.hpp:139: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<double>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/DataTypes/VarVal.hpp:139: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<float>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/DataTypes/VarVal.hpp:139: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<int>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/DataTypes/VarVal.hpp:139: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<long>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/DataTypes/VarVal.hpp:139: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<short>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/DataTypes/VarVal.hpp:139: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<signed char>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/DataTypes/VarVal.hpp:139: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<unsigned char>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/DataTypes/VarVal.hpp:139: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<unsigned int>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/DataTypes/VarVal.hpp:139: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<unsigned long>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/DataTypes/VarVal.hpp:139: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<unsigned short>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/Interface/TimestampRef.hpp:80: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/Interface/TimestampRef.hpp:82: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/Interface/TimestampRef.hpp:84: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/Interface/TimestampRef.hpp:86: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/include/Interface/TimestampRef.hpp:88: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/src/DataTypes/VarVal.cpp:105: no matching constructor for initialization of 'nautilus::val<int>'
+/data-ssd/lukas/hj-null-key-systest/nes-nautilus/src/Interface/Hash/MurMur3HashFunction.cpp:128: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'nautilus::val<uint64_t>' (aka 'nautilus::val<unsigned long>')
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:294: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:296: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:298: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:300: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:302: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:304: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:306: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:335: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:337: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:339: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:341: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:343: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:345: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:360: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:362: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:368: no matching function for call to 'cast_value'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:455: no matching function for call to 'mod'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:462: no matching function for call to 'shr'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_arith.hpp:463: no matching function for call to 'shl'
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_details.hpp:98: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'val<commonType>' (aka 'val<double>')
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_details.hpp:98: no matching conversion for static_cast from 'const nautilus::val<bool>' to 'val<commonType>' (aka 'val<float>')
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_details.hpp:98: no matching conversion for static_cast from 'nautilus::val<bool>' to 'val<commonType>' (aka 'val<double>')
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_details.hpp:98: no matching conversion for static_cast from 'nautilus::val<bool>' to 'val<commonType>' (aka 'val<float>')
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_details.hpp:98: no matching conversion for static_cast from 'nautilus::val<bool>' to 'val<commonType>' (aka 'val<int>')
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_details.hpp:98: no matching conversion for static_cast from 'nautilus::val<bool>' to 'val<commonType>' (aka 'val<long>')
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_details.hpp:98: no matching conversion for static_cast from 'nautilus::val<bool>' to 'val<commonType>' (aka 'val<unsigned int>')
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_details.hpp:98: no matching conversion for static_cast from 'nautilus::val<bool>' to 'val<commonType>' (aka 'val<unsigned long>')
+/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/results/E1-nes/explicit/overlay/nautilus/val_ptr.hpp:886: no viable conversion from returned value of type 'val<bool>' to function return type 'bool'
