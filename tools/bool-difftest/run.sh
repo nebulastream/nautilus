@@ -26,12 +26,12 @@ python3 "$here/gen.py" "$here/gen" "$count" "$seed"
 for sc in off on; do
 	for opt in O0 O2; do
 		b="$here/build-$sc-$opt"
-		cmake -S "$here" -B "$b" -G Ninja -DCMAKE_CXX_COMPILER="$cxx" -DCMAKE_BUILD_TYPE= -DHOST_OPT=-$opt \
+		(cmake -S "$here" -B "$b" -G Ninja -DCMAKE_CXX_COMPILER="$cxx" -DCMAKE_BUILD_TYPE= -DHOST_OPT=-$opt \
 			-DCMAKE_PREFIX_PATH="$repo/inst-sc-$sc" -DMLIR_DIR="$mlir/mlir" -DLLVM_DIR="$mlir/llvm" \
-			-DGENERATED_DIR="$here/gen" > "$out/build-$sc-$opt.log"
-		ninja -C "$b" >> "$out/build-$sc-$opt.log"
+			-DGENERATED_DIR="$here/gen" && ninja -C "$b" -j 24) > "$out/build-$sc-$opt.log" 2>&1 &
 	done
 done
+wait
 for sc in off on; do
 	for opt in O0 O2; do
 		for ((i = 0; i < jobs; i++)); do
