@@ -1,0 +1,172 @@
+rows per configuration and status
+  sc=off -O0       OK=73  DEVIATION=24  MISMATCH=51  TRACE-HANG=4  FAILS=0
+  sc=off -O2       OK=73  DEVIATION=24  MISMATCH=51  TRACE-HANG=4  FAILS=0
+  sc=on -O0        OK=87  DEVIATION=0  MISMATCH=61  TRACE-HANG=4  FAILS=0
+  sc=on -O2        OK=87  DEVIATION=0  MISMATCH=61  TRACE-HANG=4  FAILS=0
+
+cases that are not OK everywhere
+  andChainEffects
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  boolFlagLoopExit
+      TRACE-HANG                                16 rows  e.g. sc=off -O0 S1=0 S2=0
+  boolHelperFunction
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  notStoredAndVal
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  orResultAsArgument
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  orResultEqTraced
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  staticAndTracedEffect
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=0
+  staticOrTracedEffect
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=1 S2=0
+  storedAutoMixed
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           4 rows  e.g. sc=on -O0 S1=0 S2=0
+  storedAutoTwice
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  storedBoolAfterCall
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolAndStatic
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          12 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolEarlyReturn
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolFromCall
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolInLoop
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolNoUseBetween
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolSameTail
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolTwice
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolTwiceAcc
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  ternaryOfAnd
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  tracedAndTracedEffect
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  tracedOrCallEffect
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  twoStoredBools
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  valFromAndEffect
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+
+== andChainEffects DEVIATION sc=off -O0 S1=0 S2=0
+   input #0: reference 0|0,1,0,1,0,1,0,1  direct 0|1,1001,0,1,0,1,0,1
+== boolFlagLoopExit TRACE-HANG sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 1|0,2,0,1,0,1,0,1  mlir TIMEOUT
+   cpp: input #0: direct 1|0,2,0,1,0,1,0,1  cpp TIMEOUT
+   bc: input #0: direct 1|0,2,0,1,0,1,0,1  bc TIMEOUT
+   tbc: input #0: direct 1|0,2,0,1,0,1,0,1  tbc TIMEOUT
+   asmjit: input #0: direct 1|0,2,0,1,0,1,0,1  asmjit TIMEOUT
+== boolHelperFunction MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 0|0,2,1,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 0|0,2,1,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 0|0,2,1,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 0|0,2,1,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 0|0,2,1,1,0,1,0,1
+== notStoredAndVal MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #5: direct 0|0,2,0,2,0,1,0,1  mlir 0|0,2,1,2,0,1,0,1
+   cpp: input #5: direct 0|0,2,0,2,0,1,0,1  cpp 0|0,2,1,2,0,1,0,1
+   bc: input #5: direct 0|0,2,0,2,0,1,0,1  bc 0|0,2,1,2,0,1,0,1
+   tbc: input #5: direct 0|0,2,0,2,0,1,0,1  tbc 0|0,2,1,2,0,1,0,1
+   asmjit: input #5: direct 0|0,2,0,2,0,1,0,1  asmjit 0|0,2,1,2,0,1,0,1
+== orResultAsArgument MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #13: direct 0|0,1,0,1,1,1,0,1  mlir 0|0,1,0,1,0,1,0,1
+   cpp: input #13: direct 0|0,1,0,1,1,1,0,1  cpp 0|0,1,0,1,0,1,0,1
+   bc: input #13: direct 0|0,1,0,1,1,1,0,1  bc 0|0,1,0,1,0,1,0,1
+   tbc: input #13: direct 0|0,1,0,1,1,1,0,1  tbc 0|0,1,0,1,0,1,0,1
+   asmjit: input #13: direct 0|0,1,0,1,1,1,0,1  asmjit 0|0,1,0,1,0,1,0,1
+== orResultEqTraced MISMATCH sc=on -O0 S1=0 S2=0
+   mlir: input #13: direct 0|0,1,0,1,1,1,0,1  mlir 0|0,1,0,1,0,1,0,1
+   cpp: input #13: direct 0|0,1,0,1,1,1,0,1  cpp 0|0,1,0,1,0,1,0,1
+   bc: input #13: direct 0|0,1,0,1,1,1,0,1  bc 0|0,1,0,1,0,1,0,1
+   tbc: input #13: direct 0|0,1,0,1,1,1,0,1  tbc 0|0,1,0,1,0,1,0,1
+   asmjit: input #13: direct 0|0,1,0,1,1,1,0,1  asmjit 0|0,1,0,1,0,1,0,1
+== staticAndTracedEffect DEVIATION sc=off -O0 S1=0 S2=0
+   input #0: reference 0|0,1,0,1,0,1,0,1  direct 0|1,1,0,1,0,1,0,1
+== staticOrTracedEffect DEVIATION sc=off -O0 S1=1 S2=0
+   input #0: reference 1|0,1,0,1,0,1,0,1  direct 1|1,1,0,1,0,1,0,1
+== storedAutoMixed MISMATCH sc=on -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 0|0,2,1,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 0|0,2,1,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 0|0,2,1,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 0|0,2,1,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 0|0,2,1,1,0,1,0,1
+== storedAutoTwice MISMATCH sc=on -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 0|0,2,1,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 0|0,2,1,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 0|0,2,1,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 0|0,2,1,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 0|0,2,1,1,0,1,0,1
+== storedBoolAfterCall MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,101,0,1,0,1,0,1  mlir 0|0,101,1,1,0,1,0,1
+   cpp: input #0: direct 0|0,101,0,1,0,1,0,1  cpp 0|0,101,1,1,0,1,0,1
+   bc: input #0: direct 0|0,101,0,1,0,1,0,1  bc 0|0,101,1,1,0,1,0,1
+   tbc: input #0: direct 0|0,101,0,1,0,1,0,1  tbc 0|0,101,1,1,0,1,0,1
+   asmjit: input #0: direct 0|0,101,0,1,0,1,0,1  asmjit 0|0,101,1,1,0,1,0,1
+== storedBoolAndStatic MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 0|0,2,0,2,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 0|0,2,0,2,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 0|0,2,0,2,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 0|0,2,0,2,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 0|0,2,0,2,0,1,0,1
+== storedBoolEarlyReturn MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 8|0,2,1,1,0,1,0,1  mlir 7|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 8|0,2,1,1,0,1,0,1  cpp 7|0,2,0,1,0,1,0,1
+   bc: input #0: direct 8|0,2,1,1,0,1,0,1  bc 7|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 8|0,2,1,1,0,1,0,1  tbc 7|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 8|0,2,1,1,0,1,0,1  asmjit 7|0,2,0,1,0,1,0,1
+== storedBoolFromCall MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|1000,2,0,1,0,1,0,1  mlir 0|1000,2,1,1,0,1,0,1
+   cpp: input #0: direct 0|1000,2,0,1,0,1,0,1  cpp 0|1000,2,1,1,0,1,0,1
+   bc: input #0: direct 0|1000,2,0,1,0,1,0,1  bc 0|1000,2,1,1,0,1,0,1
+   tbc: input #0: direct 0|1000,2,0,1,0,1,0,1  tbc 0|1000,2,1,1,0,1,0,1
+   asmjit: input #0: direct 0|1000,2,0,1,0,1,0,1  asmjit 0|1000,2,1,1,0,1,0,1
+== storedBoolInLoop MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,4,0,1,0,1,0,1  mlir 3|0,4,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,4,0,1,0,1,0,1  cpp 3|0,4,0,1,0,1,0,1
+   bc: input #0: direct 0|0,4,0,1,0,1,0,1  bc 3|0,4,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,4,0,1,0,1,0,1  tbc 3|0,4,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,4,0,1,0,1,0,1  asmjit 3|0,4,0,1,0,1,0,1
+== storedBoolNoUseBetween MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 2|0,2,0,1,1,1,0,1  mlir 2|0,2,1,1,1,1,0,1
+   cpp: input #0: direct 2|0,2,0,1,1,1,0,1  cpp 2|0,2,1,1,1,1,0,1
+   bc: input #0: direct 2|0,2,0,1,1,1,0,1  bc 2|0,2,1,1,1,1,0,1
+   tbc: input #0: direct 2|0,2,0,1,1,1,0,1  tbc 2|0,2,1,1,1,1,0,1
+   asmjit: input #0: direct 2|0,2,0,1,1,1,0,1  asmjit 2|0,2,1,1,1,1,0,1
+== storedBoolSameTail MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,1,2,0,1,0,1  mlir 0|0,2,0,2,0,1,0,1
+   cpp: input #0: direct 0|0,2,1,2,0,1,0,1  cpp 0|0,2,0,2,0,1,0,1
+   bc: input #0: direct 0|0,2,1,2,0,1,0,1  bc 0|0,2,0,2,0,1,0,1
+   tbc: input #0: direct 0|0,2,1,2,0,1,0,1  tbc 0|0,2,0,2,0,1,0,1
+   asmjit: input #0: direct 0|0,2,1,2,0,1,0,1  asmjit 0|0,2,0,2,0,1,0,1
+== storedBoolTwice MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 0|0,2,1,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 0|0,2,1,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 0|0,2,1,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 0|0,2,1,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 0|0,2,1,1,0,1,0,1
+== storedBoolTwiceAcc MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #0: direct 0|0,2,0,1,0,1,0,1  mlir 10|0,2,0,1,0,1,0,1
+   cpp: input #0: direct 0|0,2,0,1,0,1,0,1  cpp 10|0,2,0,1,0,1,0,1
+   bc: input #0: direct 0|0,2,0,1,0,1,0,1  bc 10|0,2,0,1,0,1,0,1
+   tbc: input #0: direct 0|0,2,0,1,0,1,0,1  tbc 10|0,2,0,1,0,1,0,1
+   asmjit: input #0: direct 0|0,2,0,1,0,1,0,1  asmjit 10|0,2,0,1,0,1,0,1
+== ternaryOfAnd DEVIATION sc=off -O0 S1=0 S2=0
+   input #0: reference 2|0,2,0,1,0,1,0,1  direct 2|1,2,0,1,0,1,0,1
+== tracedAndTracedEffect DEVIATION sc=off -O0 S1=0 S2=0
+   input #0: reference 0|0,1,0,1,0,1,0,1  direct 0|1,1,0,1,0,1,0,1
+== tracedOrCallEffect DEVIATION sc=off -O0 S1=0 S2=0
+   input #15: reference 1|0,1,0,1,0,1,0,1  direct 1|1000,1,0,1,0,1,0,1
+== twoStoredBools MISMATCH sc=off -O0 S1=0 S2=0
+   mlir: input #3: direct 0|0,2,0,2,0,1,0,1  mlir 0|0,2,0,1,0,1,0,1
+   cpp: input #3: direct 0|0,2,0,2,0,1,0,1  cpp 0|0,2,0,1,0,1,0,1
+   bc: input #3: direct 0|0,2,0,2,0,1,0,1  bc 0|0,2,0,1,0,1,0,1
+   tbc: input #3: direct 0|0,2,0,2,0,1,0,1  tbc 0|0,2,0,1,0,1,0,1
+   asmjit: input #3: direct 0|0,2,0,2,0,1,0,1  asmjit 0|0,2,0,1,0,1,0,1
+== valFromAndEffect DEVIATION sc=off -O0 S1=0 S2=0
+   input #0: reference 0|0,1,0,1,0,1,0,1  direct 0|0,1,0,2,0,1,0,1

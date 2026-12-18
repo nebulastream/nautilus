@@ -1,0 +1,7 @@
+-- Configuring done (0.3s)
+-- Generating done (0.0s)
+-- Build files have been written to: /data-ssd/lukas/nautilus-booltest/tools/bool-difftest/build-off-O0
+ninja: Entering directory `/data-ssd/lukas/nautilus-booltest/tools/bool-difftest/build-off-O0'
+[1/3] Building CXX object CMakeFiles/bool-difftest.dir/gen/all.cpp.o
+[2/3] Building CXX object CMakeFiles/bool-difftest.dir/Main.cpp.o
+[3/3] Linking CXX executable bool-difftest

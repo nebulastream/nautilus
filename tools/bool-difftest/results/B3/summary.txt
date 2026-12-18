@@ -1,0 +1,55 @@
+rows per configuration and status
+  sc=off -O0       OK=73  DEVIATION=24  MISMATCH=51  TRACE-HANG=4  FAILS=0
+  sc=off -O2       OK=73  DEVIATION=24  MISMATCH=51  TRACE-HANG=4  FAILS=0
+  sc=on -O0        OK=87  DEVIATION=0  MISMATCH=61  TRACE-HANG=4  FAILS=0
+  sc=on -O2        OK=87  DEVIATION=0  MISMATCH=61  TRACE-HANG=4  FAILS=0
+
+cases that are not OK everywhere
+  andChainEffects
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  boolFlagLoopExit
+      TRACE-HANG                                16 rows  e.g. sc=off -O0 S1=0 S2=0
+  boolHelperFunction
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  notStoredAndVal
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  orResultAsArgument
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  orResultEqTraced
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  staticAndTracedEffect
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=0 S2=0
+  staticOrTracedEffect
+      DEVIATION                                  4 rows  e.g. sc=off -O0 S1=1 S2=0
+  storedAutoMixed
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           4 rows  e.g. sc=on -O0 S1=0 S2=0
+  storedAutoTwice
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]           8 rows  e.g. sc=on -O0 S1=0 S2=0
+  storedBoolAfterCall
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolAndStatic
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          12 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolEarlyReturn
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolFromCall
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolInLoop
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolNoUseBetween
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolSameTail
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolTwice
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  storedBoolTwiceAcc
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  ternaryOfAnd
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  tracedAndTracedEffect
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  tracedOrCallEffect
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
+  twoStoredBools
+      MISMATCH[asmjit,bc,cpp,mlir,tbc]          16 rows  e.g. sc=off -O0 S1=0 S2=0
+  valFromAndEffect
+      DEVIATION                                  8 rows  e.g. sc=off -O0 S1=0 S2=0
