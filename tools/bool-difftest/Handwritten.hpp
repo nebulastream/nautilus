@@ -1,6 +1,7 @@
 // Hand-written cases: one shape each. The comment says what the case tests.
 #pragma once
 #include "Common.hpp"
+#include <nautilus/static.hpp>
 
 namespace bdt::hand {
 using namespace bdt;
@@ -310,7 +311,54 @@ BDT_CASE(boolHelperEarlyReturn) {
 	return acc;
 }
 
+/// fix for storedBoolTwice: keep the condition as val<bool>; each use is a traced branch of its own
+BDT_CASE(storedValBoolTwice) {
+	auto c = a > b; // val<bool> in the traced instantiation
+	if (c) {
+		bump(out, 0);
+	}
+	bump(out, 1);
+	if (c) {
+		bump(out, 2);
+	}
+	return I(0);
+}
+
+/// fix for storedBoolTwice: keep the decided condition in a static_val (part of the snapshot)
+BDT_CASE(storedStaticValTwice) {
+	nautilus::static_val<int> c = (a > b) ? 1 : 0;
+	if (c == 1) {
+		bump(out, 0);
+	}
+	bump(out, 1);
+	if (c == 1) {
+		bump(out, 2);
+	}
+	return I(0);
+}
+
+/// fix for boolFlagLoopExit: the flag is a val<bool>
+BDT_CASE(valFlagLoopExit) {
+	using B = std::conditional_t<isTraced<I>, nautilus::val<bool>, bool>;
+	B done = false;
+	I i = I(0);
+	while (!done) {
+		bump(out, 1);
+		i = i + I(1);
+		if (i > a) {
+			done = true;
+		}
+		if (i > I(4)) {
+			done = true;
+		}
+	}
+	return i;
+}
+
 #define BDT_HANDWRITTEN_CASES(X)                                                                                               \
+	X(storedValBoolTwice)                                                                                                      \
+	X(storedStaticValTwice)                                                                                                    \
+	X(valFlagLoopExit)                                                                                                         \
 	X(staticAndTracedEffect)                                                                                                   \
 	X(staticOrTracedEffect)                                                                                                    \
 	X(tracedAndTracedEffect)                                                                                                   \
