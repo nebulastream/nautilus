@@ -49,7 +49,8 @@ def check(job):
         if a == "-c":
             continue
         out.append(a)
-    cmd = [out[0], "-I" + overlay, "-fsyntax-only", "-ferror-limit=0", "-fno-color-diagnostics"] + out[1:]
+    # both include roots of the installed Nautilus: <include> and <include>/nautilus
+    cmd = [out[0], "-I" + overlay, "-I" + os.path.join(overlay, "nautilus"), "-fsyntax-only", "-ferror-limit=0", "-fno-color-diagnostics"] + out[1:]
     r = subprocess.run(cmd, cwd=entry["directory"], capture_output=True, text=True)
     return entry["file"], r.returncode, r.stderr
 
