@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Generates random cases that mix plain C++ bools and val<bool> (see Common.hpp for the case shape).
 
-usage: gen.py <output dir> <number of cases> [seed] [cases per file]
+usage: gen.py <output dir> <number of cases> [seed] [cases per file] [bool type]
+
+bool type: "cxx" (default) stores conditions in C++ bools and auto variables; "val" stores them in B, which is
+val<bool> in the traced instantiation, so no traced condition ends up in a C++ bool (except S1, S2 and temporaries).
 
 Each case is a function template, so the same body runs as plain C++ (the reference) and as a traced function. The
 generator only emits code that is defined in plain C++: small values, bounded loops, no out-of-range indexes.
@@ -19,8 +22,9 @@ import sys
 
 
 class Gen:
-    def __init__(self, rng):
+    def __init__(self, rng, bool_type="cxx"):
         self.rng = rng
+        self.bool_type = bool_type
         self.lines = []
         self.scopes = [[]]  # names of stored bools per scope
         self.counter = 0
@@ -110,11 +114,11 @@ class Gen:
             self.emit(indent, "}")
         elif kind == "storebool":
             name = self.fresh("c")
-            self.emit(indent, f"bool {name} = {self.cond()};")
+            self.emit(indent, f"{self.stored_type()} {name} = {self.cond()};")
             self.scopes[-1].append(name)
         elif kind == "storeauto":
             name = self.fresh("v")
-            self.emit(indent, f"auto {name} = {self.cond()};")
+            self.emit(indent, f"{'auto' if self.bool_type == 'cxx' else 'B'} {name} = {self.cond()};")
             self.scopes[-1].append(name)
         elif kind == "ternary":
             self.emit(indent, f"acc = ({self.cond()}) ? I({self.expr()}) : I({self.expr()});")
@@ -135,7 +139,7 @@ class Gen:
             self.emit(indent, "}")
         elif kind == "lambda":
             name = self.fresh("c")
-            self.emit(indent, f"bool {name} = [&]() -> bool {{")
+            self.emit(indent, f"{self.stored_type()} {name} = [&]() -> {self.stored_type()} {{")
             self.emit(indent + 1, f"if ({self.cond()}) {{")
             self.emit(indent + 2, f"return {self.cond()};")
             self.emit(indent + 1, "}")
@@ -147,8 +151,12 @@ class Gen:
         elif kind == "continue":
             self.emit(indent, f"if ({self.cond()}) {{ continue; }}")
 
+    def stored_type(self):
+        return "bool" if self.bool_type == "cxx" else "B"
+
     def case(self, name):
-        self.lines = [f"BDT_CASE({name}) {{", "\tI acc = I(0);"]
+        self.lines = [f"BDT_CASE({name}) {{", "\tusing B = std::conditional_t<isTraced<I>, nautilus::val<bool>, bool>;",
+                      "\tI acc = I(0);"]
         self.block(1, self.rng.randint(3, 7), 0)
         self.lines.append("\treturn acc;")
         self.lines.append("}")
@@ -159,6 +167,7 @@ def main():
     out_dir, count = sys.argv[1], int(sys.argv[2])
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     per_file = int(sys.argv[4]) if len(sys.argv) > 4 else 25
+    bool_type = sys.argv[5] if len(sys.argv) > 5 else "cxx"
     os.makedirs(out_dir, exist_ok=True)
     for f in os.listdir(out_dir):
         if f.endswith(".cpp"):
@@ -167,8 +176,8 @@ def main():
     for start in range(0, count, per_file):
         names, bodies = [], []
         for index in range(start, min(start + per_file, count)):
-            name = f"gen_{seed}_{index}"
-            bodies.append(Gen(random.Random(f"{seed}/{index}")).case(name))
+            name = f"gen_{bool_type}_{seed}_{index}"
+            bodies.append(Gen(random.Random(f"{seed}/{index}"), bool_type).case(name))
             names.append(name)
         fn = f"addGenerated{start}"
         files.append(fn)
