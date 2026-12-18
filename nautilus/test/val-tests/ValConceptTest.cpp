@@ -15,6 +15,14 @@ bool defineOperator() {
 	}
 }
 
+// val<bool> converts to bool only explicitly (in conditions, static_cast): a C++ bool that holds a traced condition
+// is not part of the trace and gives wrong results when it is used after another traced operation.
+static_assert(!std::is_convertible_v<val<bool>, bool>);
+static_assert(std::is_constructible_v<bool, val<bool>>);
+// ... but it converts to arithmetic vals without a branch
+static_assert(std::is_convertible_v<val<bool>, val<int32_t>>);
+static_assert(std::is_convertible_v<val<bool>, val<double>>);
+
 TEMPLATE_TEST_CASE("Val Concept Test", "[value][template]", int8_t, int16_t, int32_t, int64_t, uint8_t, uint16_t,
                    uint32_t, uint64_t, size_t, float, double) {
 	SECTION("convertible_to_fundamental") {
