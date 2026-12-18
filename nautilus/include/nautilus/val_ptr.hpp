@@ -880,9 +880,9 @@ public:
 		return val<baseType>(*rawPtr);
 	}
 
-	operator bool() {
+	explicit operator bool() {
 		val<bool> boolValue = *this;
-		return boolValue;
+		return static_cast<bool>(boolValue);
 	}
 
 private:

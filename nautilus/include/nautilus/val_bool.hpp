@@ -338,6 +338,20 @@ public:
 	///     do_something();
 	/// }
 	/// ```
+
+	/// Traced cast to another arithmetic type (a CAST operation, not a branch)
+	template <typename OtherType>
+	    requires(std::is_arithmetic_v<OtherType> && !std::is_same_v<OtherType, bool>)
+	operator val<OtherType>() const {
+		if SHOULD_TRACE () {
+#ifdef ENABLE_TRACING
+			auto resultRef = tracing::traceUnaryOp(tracing::CAST, tracing::TypeResolver<OtherType>::to_type(), state);
+			return val<OtherType>(resultRef);
+#endif
+		}
+		return val<OtherType>(static_cast<OtherType>(value));
+	}
+
 	explicit operator bool() const {
 #ifdef ENABLE_TRACING
 		if SHOULD_TRACE () {
