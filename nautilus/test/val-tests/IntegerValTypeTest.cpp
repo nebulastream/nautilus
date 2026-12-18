@@ -66,7 +66,7 @@ TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, in
 			auto f2 = val<TestType>(static_cast<TestType>(2));
 			auto res = f1 << f2;
 			auto ref = static_cast<TestType>(42) << static_cast<TestType>(2);
-			bool t = res == ref;
+			bool t = static_cast<bool>(res == ref);
 			REQUIRE(t);
 		}
 		SECTION(">>") {

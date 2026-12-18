@@ -160,13 +160,13 @@ public:
                                                                                                                        \
 	template <class T>                                                                                                 \
 	    requires(std::is_convertible_v<T, baseType> && !std::is_reference_v<T>)                                        \
-	bool operator OP(const val<T>& other) {                                                                            \
+	val<bool> operator OP(const val<T>& other) {                                                                            \
 		val<baseType> ourVal {*this};                                                                                  \
 		return ourVal OP other;                                                                                        \
 	}                                                                                                                  \
 	template <class T>                                                                                                 \
 	    requires(std::is_convertible_v<T, baseType> && std::is_reference_v<T>)                                         \
-	bool operator OP(val<T> other) {                                                                                   \
+	val<bool> operator OP(val<T> other) {                                                                                   \
 		val<baseType> ourVal {*this};                                                                                  \
 		return ourVal OP other;                                                                                        \
 	}
