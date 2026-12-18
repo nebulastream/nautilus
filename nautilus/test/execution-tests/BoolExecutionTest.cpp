@@ -142,6 +142,20 @@ void boolTest(engine::NautilusEngine& engine) {
 		REQUIRE(f(&n0) == 60);
 	}
 
+	SECTION("boolStoredUsedTwice") {
+		auto f = engine.registerFunction(boolStoredUsedTwice);
+		REQUIRE(f(2, 1) == 111);
+		REQUIRE(f(1, 2) == 100);
+		REQUIRE(f(1, 1) == 100);
+	}
+
+	SECTION("boolToIntArithmetic") {
+		auto f = engine.registerFunction(boolToIntArithmetic);
+		REQUIRE(f(2, 1) == 11);
+		REQUIRE(f(1, 2) == 2);
+		REQUIRE(f(-5, -7) == 3);
+	}
+
 	SECTION("boolEqualsMixed") {
 		auto f = engine.registerFunction(boolEqualsMixed);
 		REQUIRE(f(true, true) == true);
