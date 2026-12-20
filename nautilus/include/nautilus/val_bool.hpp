@@ -64,7 +64,9 @@ using TrueProbability = double;
 ///
 /// # Member Functions
 ///
-/// - `operator bool()` - Converts to bool, recording the conversion if tracing
+/// - `explicit operator bool()` - Converts to bool in a condition (`if`, `while`, `!`, `&&`, `?:`), recording the
+///   conversion as a traced branch
+/// - `operator val<T>()` - Converts to an arithmetic val (1 or 0) without a branch
 /// - `operator=(const val<bool>&)` - Assignment with tracing support
 /// - `setIsTrueProbability(TrueProbability)` - Sets the probability hint
 ///
@@ -324,23 +326,46 @@ public:
 		return *this;
 	}
 
-	/// Converts this val<bool> to a native bool.
+	/// Converts this val<bool> to an arithmetic val: 1 if true, 0 if false.
 	///
-	/// Enables use of val<bool> in control flow statements and boolean contexts.
-	/// If tracing is enabled, this conversion is recorded with the probability hint,
-	/// allowing the compiler to track branch prediction paths.
-	///
-	/// # Returns
-	/// The underlying boolean value
+	/// Traced as a SELECT of two constants, not as a branch, so it is a data operation in the trace.
 	///
 	/// # Example
 	/// ```cpp
-	/// val<bool> condition = get_value();
-	/// if (condition) {  // Uses operator bool()
+	/// val<bool> isNull = x == 0;
+	/// val<int64_t> nullCount = count + isNull; // count + 1 or count + 0
+	/// ```
+	template <typename OtherType>
+	    requires(std::is_arithmetic_v<OtherType> && !std::is_same_v<OtherType, bool>)
+	operator val<OtherType>() const {
+#ifdef ENABLE_TRACING
+		if SHOULD_TRACE () {
+			val<OtherType> one(static_cast<OtherType>(1));
+			val<OtherType> zero(static_cast<OtherType>(0));
+			auto& resultRef =
+			    tracing::traceTernaryOp(tracing::SELECT, tracing::TypeResolver<OtherType>::to_type(), state,
+			                            details::StateResolver<const val<OtherType>&>::getState(one),
+			                            details::StateResolver<const val<OtherType>&>::getState(zero));
+			return val<OtherType>(resultRef);
+		}
+#endif
+		return val<OtherType>(static_cast<OtherType>(value));
+	}
+
+	/// Converts this val<bool> to a native bool: a traced branch.
+	///
+	/// Explicit: conditions (`if`, `while`, `for`, `!`, `&&`, `||`, `?:`) convert as before, every other conversion
+	/// needs a `static_cast<bool>`. An unintended conversion to bool is probably a bug.
+	///
+	/// # Example
+	/// ```cpp
+	/// val<bool> condition = x > y;
+	/// if (condition) { // a traced branch
 	///     do_something();
 	/// }
+	/// bool b = condition; // does not compile
 	/// ```
-	operator bool() const {
+	explicit operator bool() const {
 #ifdef ENABLE_TRACING
 		if SHOULD_TRACE () {
 			auto ref = state;

@@ -104,13 +104,13 @@ val<bool> ptrIsNonNull(val<int32_t*> p) {
 // Comparison operators with raw bool (testing NEW operators added to val_bool.hpp)
 val<bool> boolEqualsMixed(val<bool> x, val<bool> y) {
 	// Convert y to raw bool to test mixed operations
-	bool rawY = y;
+	bool rawY = static_cast<bool>(y);
 	return x == rawY;
 }
 
 val<bool> boolNotEqualsMixed(val<bool> x, val<bool> y) {
 	// Convert x to raw bool to test mixed operations
-	bool rawX = x;
+	bool rawX = static_cast<bool>(x);
 	return rawX != y;
 }
 
@@ -411,6 +411,30 @@ val<bool> notLessThan(val<T> a, val<T> b) {
 template <typename T>
 val<bool> notLessEquals(val<T> a, val<T> b) {
 	return !(a <= b);
+}
+
+// A condition kept in a val<bool> and used again after other traced operations. Each use is a traced branch of
+// its own. (A C++ bool would not be part of the trace: tracing merges both paths at the first store and the false
+// path would run the second branch too. val<bool> no longer converts to bool implicitly, so `bool c = x > y;` does
+// not compile.)
+val<int32_t> boolStoredUsedTwice(val<int32_t> x, val<int32_t> y) {
+	val<bool> c = x > y;
+	val<int32_t> result = 0;
+	if (c) {
+		result = result + 1;
+	}
+	result = result + 100;
+	if (c) {
+		result = result + 10;
+	}
+	return result;
+}
+
+// val<bool> to an arithmetic val: 1 or 0, traced as a select, not as a branch
+val<int32_t> boolToIntArithmetic(val<int32_t> x, val<int32_t> y) {
+	val<bool> c = x > y;
+	val<int32_t> asInt = c;
+	return asInt * 10 + y;
 }
 
 template <typename T>

@@ -40,54 +40,54 @@ TEST_CASE("Ptr Val Test") {
 	SECTION("==") {
 		auto f1 = val<int*>(values);
 		auto f2 = val<int*>(values);
-		REQUIRE(f2 == f1);
+		REQUIRE(static_cast<bool>(f2 == f1));
 	}
 	SECTION("!=") {
 		auto f1 = val<int*>(values);
 		auto f2 = val<int*>(&values[1]);
-		REQUIRE(f2 != f1);
+		REQUIRE(static_cast<bool>(f2 != f1));
 	}
 	SECTION(">") {
 		auto f1 = val<int*>(values);
 		auto f2 = val<int*>(&values[1]);
-		REQUIRE(f2 > f1);
+		REQUIRE(static_cast<bool>(f2 > f1));
 	}
 	SECTION(">=") {
 		auto f1 = val<int*>(values);
 		auto f2 = val<int*>(&values[1]);
-		REQUIRE(f2 >= f1);
+		REQUIRE(static_cast<bool>(f2 >= f1));
 	}
 	SECTION("<") {
 		auto f1 = val<int*>(values);
 		auto f2 = val<int*>(&values[1]);
-		REQUIRE(f1 < f2);
+		REQUIRE(static_cast<bool>(f1 < f2));
 	}
 	SECTION("<=") {
 		auto f1 = val<int*>(values);
 		auto f2 = val<int*>(&values[1]);
-		REQUIRE(f1 <= f2);
+		REQUIRE(static_cast<bool>(f1 <= f2));
 	}
 	SECTION("+") {
 		auto f1 = val<int*>(values);
 		auto f2 = val<int*>(values);
-		REQUIRE(f1 == f2);
+		REQUIRE(static_cast<bool>(f1 == f2));
 	}
 	SECTION("*") {
 		auto f1 = val<int*>(values);
 		val<int> value1 = *f1;
-		REQUIRE(value1 == 1);
+		REQUIRE(static_cast<bool>(value1 == 1));
 		(*f1) = 42;
 		value1 = *f1;
-		REQUIRE(value1 == 42);
+		REQUIRE(static_cast<bool>(value1 == 42));
 	}
 	SECTION("[]") {
 		auto f1 = val<int*>(values);
 		val<int> v = f1[0];
-		REQUIRE(v == 1);
+		REQUIRE(static_cast<bool>(v == 1));
 		val<int> v2 = f1[1];
-		REQUIRE(v2 == 2);
+		REQUIRE(static_cast<bool>(v2 == 2));
 		val<int> v3 = f1[2];
-		REQUIRE(v3 == 3);
+		REQUIRE(static_cast<bool>(v3 == 3));
 	}
 
 	SECTION("an element is copied to another place") {
@@ -119,10 +119,10 @@ TEST_CASE("Ptr Val Test") {
 		STATIC_REQUIRE(std::is_same_v<decltype(base + uint64_t {2}), val<int*>>);
 		STATIC_REQUIRE(std::is_same_v<decltype(base - uint64_t {2}), val<int*>>);
 		STATIC_REQUIRE(std::is_same_v<decltype((base + 1) + 1), val<int*>>);
-		REQUIRE(base + two == val<int*>(&values[2]));
-		REQUIRE(base + uint64_t {2} == val<int*>(&values[2]));
-		REQUIRE((base + 1) + 1 == val<int*>(&values[2]));
-		REQUIRE(val<int*>(&values[3]) - uint64_t {2} == val<int*>(&values[1]));
+		REQUIRE(static_cast<bool>(base + two == val<int*>(&values[2])));
+		REQUIRE(static_cast<bool>(base + uint64_t {2} == val<int*>(&values[2])));
+		REQUIRE(static_cast<bool>((base + 1) + 1 == val<int*>(&values[2])));
+		REQUIRE(static_cast<bool>(val<int*>(&values[3]) - uint64_t {2} == val<int*>(&values[1])));
 	}
 
 	SECTION("pointer arithmetic follows the built-in pointer rules") {
@@ -133,29 +133,29 @@ TEST_CASE("Ptr Val Test") {
 		STATIC_REQUIRE(std::is_same_v<decltype(p - cp), val<std::ptrdiff_t>>);
 		STATIC_REQUIRE(std::is_same_v<decltype(p++), val<int*>>);
 		STATIC_REQUIRE(std::is_same_v<decltype(+p), val<int*>>);
-		REQUIRE(2 + p == val<int*>(&values[6]));
-		REQUIRE(two + cp == val<int*>(&values[6]));
-		REQUIRE(cp - two == val<int*>(&values[2]));
-		REQUIRE(val<int*>(&values[6]) - cp == 2);
-		REQUIRE(cp - val<int*>(&values[6]) == -2);
-		REQUIRE(val<const int*>(&values[6]) - cp == 2);
+		REQUIRE(static_cast<bool>(2 + p == val<int*>(&values[6])));
+		REQUIRE(static_cast<bool>(two + cp == val<int*>(&values[6])));
+		REQUIRE(static_cast<bool>(cp - two == val<int*>(&values[2])));
+		REQUIRE(static_cast<bool>(val<int*>(&values[6]) - cp == 2));
+		REQUIRE(static_cast<bool>(cp - val<int*>(&values[6]) == -2));
+		REQUIRE(static_cast<bool>(val<const int*>(&values[6]) - cp == 2));
 		val<int> atTwo = cp[two];
 		val<int> atZero = *cp;
 		val<int> atMinusOne = cp[int8_t {-1}];
-		REQUIRE(atTwo == 7);
-		REQUIRE(atZero == 5);
-		REQUIRE(atMinusOne == 4);
+		REQUIRE(static_cast<bool>(atTwo == 7));
+		REQUIRE(static_cast<bool>(atZero == 5));
+		REQUIRE(static_cast<bool>(atMinusOne == 4));
 
 		auto q = p;
 		q += two;
-		REQUIRE(q == val<int*>(&values[6]));
+		REQUIRE(static_cast<bool>(q == val<int*>(&values[6])));
 		q -= two;
-		REQUIRE(q == p);
-		REQUIRE(q++ == p);
-		REQUIRE(q == val<int*>(&values[5]));
-		REQUIRE(q-- == val<int*>(&values[5]));
-		REQUIRE(q == p);
-		REQUIRE(--q == val<int*>(&values[3]));
+		REQUIRE(static_cast<bool>(q == p));
+		REQUIRE(static_cast<bool>(q++ == p));
+		REQUIRE(static_cast<bool>(q == val<int*>(&values[5])));
+		REQUIRE(static_cast<bool>(q-- == val<int*>(&values[5])));
+		REQUIRE(static_cast<bool>(q == p));
+		REQUIRE(static_cast<bool>(--q == val<int*>(&values[3])));
 	}
 
 	SECTION("operations built-in pointers reject are rejected (gh-502)") {
@@ -177,12 +177,12 @@ TEST_CASE("Ptr Val Test") {
 		auto p = val<int*>(&values[1]);
 		auto cp = val<const int*>(&values[1]);
 		auto vp = val<void*>(&values[2]);
-		REQUIRE(p == cp);
-		REQUIRE(cp == p);
-		REQUIRE(p != vp);
-		REQUIRE(cp < val<const int*>(&values[2]));
-		REQUIRE(p <= cp);
-		REQUIRE(val<const int*>(&values[3]) > p);
+		REQUIRE(static_cast<bool>(p == cp));
+		REQUIRE(static_cast<bool>(cp == p));
+		REQUIRE(static_cast<bool>(p != vp));
+		REQUIRE(static_cast<bool>(cp < val<const int*>(&values[2])));
+		REQUIRE(static_cast<bool>(p <= cp));
+		REQUIRE(static_cast<bool>(val<const int*>(&values[3]) > p));
 		STATIC_REQUIRE(!canCompare<val<int*>, val<double*>>);
 		STATIC_REQUIRE(!canCompare<val<int*>, val<int>>);
 	}
@@ -200,15 +200,15 @@ TEST_CASE("Ptr Val Test") {
 		STATIC_REQUIRE(std::is_constructible_v<val<double*>, val<int*>>);
 		STATIC_REQUIRE(std::is_constructible_v<val<uint64_t>, val<int*>>);
 		auto p = val<int*>(values);
-		REQUIRE(static_cast<val<int*>>(static_cast<val<void*>>(p)) == p);
-		REQUIRE(static_cast<val<uintptr_t>>(p) == reinterpret_cast<uintptr_t>(values));
+		REQUIRE(static_cast<bool>(static_cast<val<int*>>(static_cast<val<void*>>(p)) == p));
+		REQUIRE(static_cast<bool>(static_cast<val<uintptr_t>>(p) == reinterpret_cast<uintptr_t>(values)));
 	}
 
 	SECTION("Uninit") {
 		auto f1 = val<int*>(nullptr);
-		REQUIRE(f1 == nullptr);
+		REQUIRE(static_cast<bool>(f1 == nullptr));
 		val<int8_t*> f2;
-		REQUIRE(f2 == nullptr);
+		REQUIRE(static_cast<bool>(f2 == nullptr));
 	}
 }
 

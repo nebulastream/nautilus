@@ -169,19 +169,19 @@ public:
 #define BINARY_COMPARISON_OPERATOR(OP)                                                                                 \
 	template <class T>                                                                                                 \
 	    requires std::is_convertible_v<T, baseType>                                                                    \
-	bool operator OP(T other) {                                                                                        \
+	val<bool> operator OP(T other) {                                                                                   \
 		return *this OP val<baseType> {other};                                                                         \
 	}                                                                                                                  \
                                                                                                                        \
 	template <class T>                                                                                                 \
 	    requires(std::is_convertible_v<T, baseType> && !std::is_reference_v<T>)                                        \
-	bool operator OP(const val<T>& other) {                                                                            \
+	val<bool> operator OP(const val<T>& other) {                                                                       \
 		val<baseType> ourVal {*this};                                                                                  \
 		return ourVal OP other;                                                                                        \
 	}                                                                                                                  \
 	template <class T>                                                                                                 \
 	    requires(std::is_convertible_v<T, baseType> && std::is_reference_v<T>)                                         \
-	bool operator OP(val<T> other) {                                                                                   \
+	val<bool> operator OP(val<T> other) {                                                                              \
 		val<baseType> ourVal {*this};                                                                                  \
 		return ourVal OP other;                                                                                        \
 	}
@@ -909,9 +909,10 @@ public:
 		return val<baseType>(*rawPtr);
 	}
 
-	operator bool() {
+	/// Loads the referenced bool and converts it to a native bool: a traced branch (see val<bool>::operator bool)
+	explicit operator bool() {
 		val<bool> boolValue = *this;
-		return boolValue;
+		return static_cast<bool>(boolValue);
 	}
 
 private:
