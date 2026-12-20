@@ -239,6 +239,11 @@ val<PtrElem> pointerSubInt(val<PtrElem*> ptr, val<OffsetType> offset) {
 	return *result;
 }
 
+template <typename OffsetType>
+val<int32_t*> pointerSubOffset(val<int32_t*> ptr, val<OffsetType> offset) {
+	return ptr - offset;
+}
+
 template <typename PtrElem>
 val<PtrElem> pointerAddConstInt(val<PtrElem*> ptr) {
 	auto result = ptr + 2;

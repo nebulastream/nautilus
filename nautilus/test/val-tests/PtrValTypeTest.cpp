@@ -117,6 +117,14 @@ TEST_CASE("Ptr Val Test") {
 		REQUIRE(static_cast<bool>(val<int*>(&values[6]) - cp == 2));
 		REQUIRE(static_cast<bool>(cp - val<int*>(&values[6]) == -2));
 		REQUIRE(static_cast<bool>(val<const int*>(&values[6]) - cp == 2));
+		// A traced unsigned offset steps back like the built-in `p - 2u`, for every width.
+		REQUIRE(static_cast<bool>(cp - val<uint8_t>(2) == val<int*>(&values[2])));
+		REQUIRE(static_cast<bool>(cp - val<uint16_t>(2) == val<int*>(&values[2])));
+		REQUIRE(static_cast<bool>(cp - val<uint32_t>(2) == val<int*>(&values[2])));
+		REQUIRE(static_cast<bool>(cp - val<uint64_t>(2) == val<int*>(&values[2])));
+		uint32_t rawTwo = 2;
+		val<uint32_t*> twoPtr = &rawTwo;
+		REQUIRE(static_cast<bool>(cp - twoPtr[0] == val<int*>(&values[2])));
 		val<int> atTwo = cp[two];
 		val<int> atZero = *cp;
 		val<int> atMinusOne = cp[int8_t {-1}];
@@ -128,6 +136,10 @@ TEST_CASE("Ptr Val Test") {
 		q += two;
 		REQUIRE(static_cast<bool>(q == val<int*>(&values[6])));
 		q -= two;
+		REQUIRE(static_cast<bool>(q == p));
+		q -= val<uint32_t>(1);
+		REQUIRE(static_cast<bool>(q == val<int*>(&values[3])));
+		q += val<uint32_t>(1);
 		REQUIRE(static_cast<bool>(q == p));
 		REQUIRE(static_cast<bool>(q++ == p));
 		REQUIRE(static_cast<bool>(q == val<int*>(&values[5])));
