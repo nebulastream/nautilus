@@ -19,7 +19,7 @@ namespace nautilus::engine {
 
 val<bool> makeConstantOfTracingValue(val<int> ref) {
 	auto r = ref == 42;
-	bool concreteValue = r;
+	bool concreteValue = static_cast<bool>(r);
 	val<bool> res = concreteValue && r;
 	return res;
 }
