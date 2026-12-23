@@ -354,8 +354,8 @@ Block_4:
 
 ## GPU demo
 
-`demo-gpu` traces a `vecAdd` kernel and runs it over a million floats in
-device memory. Configure with `-DENABLE_GPU_PLUGIN=ON`; building it needs no
+`demo-gpu` adds two arrays of a million floats in device memory with
+`gpu::parallelFor` and finds the largest sum with `gpu::parallelReduce`. Configure with `-DENABLE_GPU_PLUGIN=ON`; building it needs no
 CUDA or Metal toolkit.
 
 ```bash

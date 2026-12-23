@@ -1,25 +1,20 @@
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <nautilus/Engine.hpp>
-#include <nautilus/gpu/gpu.hpp>
 #include <nautilus/gpu/memory.hpp>
+#include <nautilus/gpu/parallel.hpp>
 #include <string>
 #include <vector>
 
 using namespace nautilus;
 
-// vecAdd kernel: c[i] = a[i] + b[i], one thread per element.
-static auto vecAddKernel =
-    gpu::NautilusKernelFunction {"vecAdd", [](val<float*> a, val<float*> b, val<float*> c, val<uint32_t> n) {
-	                                 auto i = gpu::globalIdx_x();
-	                                 if (i < n) {
-		                                 c[i] = a[i] + b[i];
-	                                 }
-                                 }};
-
-// Host function: launches as many blocks of 256 threads as n elements need.
-void launchVecAdd(val<float*> a, val<float*> b, val<float*> c, val<uint32_t> n) {
-	gpu::launch(vecAddKernel, gpu::GridDim {(n + 255u) / 256u}, gpu::BlockDim {256u}, a, b, c, n);
+// Runs on the host; the bodies of the loops run on the device, once per element.
+val<float> addAll(val<const float*> a, val<const float*> b, val<float*> c, val<uint32_t> n) {
+	gpu::parallelFor(
+	    "add", n, [](val<uint32_t> i, val<const float*> a, val<const float*> b, val<float*> c) { c[i] = a[i] + b[i]; },
+	    a, b, c);
+	return gpu::parallelReduce("largest", n, gpu::Max {}, [](val<uint32_t> i, val<float*> c) { return c[i]; }, c);
 }
 
 // demo-gpu [auto|cuda|metal|cpu|emulator]
@@ -32,27 +27,33 @@ int main(int argc, char** argv) {
 		const auto device = gpu::deviceOf(options);
 		std::cout << "Device: " << gpu::deviceInfo(device).name << "\n";
 
-		std::vector<float> a(N), b(N), c(N);
+		std::vector<float> a(N), b(N);
 		for (uint32_t i = 0; i < N; ++i) {
 			a[i] = float(i);
 			b[i] = float(2 * i);
 		}
 		// Memory of the device; it stays there between launches.
-		gpu::DeviceBuffer<float> deviceA(a, device), deviceB(b, device), deviceC(N, device);
+		gpu::DeviceBuffer deviceA(a, device), deviceB(b, device);
+		gpu::DeviceBuffer<float> deviceC(N, device);
 
 		engine::NautilusEngine engine(options);
-		auto fn = engine.registerFunction(launchVecAdd);
-		fn(deviceA.get(), deviceB.get(), deviceC.get(), N);
-		deviceC.copyTo(c);
+		auto fn = engine.registerFunction(addAll);
+		const float largest = fn(deviceA.get(), deviceB.get(), deviceC.get(), N);
+		const auto c = deviceC.toVector();
 
-		std::cout << "vecAdd over " << N << " floats: a[i] + b[i] = i + 2*i = 3*i\n";
+		std::cout << "Adding " << N << " floats: a[i] + b[i] = i + 2*i = 3*i\n";
 		std::cout << "  c[1]  = " << c[1] << "  (expected 3)\n";
 		std::cout << "  c[42] = " << c[42] << "  (expected 126)\n";
+		std::cout << "  max   = " << largest << "  (expected " << *std::max_element(c.begin(), c.end()) << ")\n";
 		for (uint32_t i = 0; i < N; ++i) {
 			if (c[i] != float(i) + float(2 * i)) {
 				std::cout << "MISMATCH at " << i << "\n";
 				return 1;
 			}
+		}
+		if (largest != c[N - 1]) {
+			std::cout << "MISMATCH of the reduction\n";
+			return 1;
 		}
 		std::cout << "OK\n";
 		return 0;

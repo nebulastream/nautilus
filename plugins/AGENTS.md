@@ -39,7 +39,7 @@ the runtime. Kernels exist in the NIR pipeline only; with `tracing.nirTracer=fal
 
 | Path | Content |
 |---|---|
-| `plugins/gpu/include/nautilus/gpu/` | `nautilus/gpu/gpu.hpp` (kernels, device operations, launch), `memory.hpp` (buffers), `runtime.hpp` (devices, errors), `intrinsic_targets.hpp` (the C functions behind them) |
+| `plugins/gpu/include/nautilus/gpu/` | `nautilus/gpu/gpu.hpp` (kernels, device operations, launch), `parallel.hpp` (`parallelFor` and `parallelReduce`, built on it), `memory.hpp` (buffers), `runtime.hpp` (devices, errors), `intrinsic_targets.hpp` (the C functions behind them) |
 | `plugins/gpu/src/partition/` | the pass, the rules `NAUT-G001`…`G009` (`DeviceProgram.cpp`), the in-process cache of device modules |
 | `plugins/gpu/src/codegen/` | NIR → CUDA C++ / MSL: `Structurizer` (blocks → loops and ifs), `DeviceEmitter`, `DeviceBuiltins` (what each operation is in each dialect) |
 | `plugins/gpu/src/runtime/` | `Device` and its implementations: `CudaRuntime` (driver and NVRTC through `dlopen`), `MetalRuntime.mm`, `Emulator` (fibers) for `cpu` and `emulator` |

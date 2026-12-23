@@ -122,12 +122,13 @@ traced module (NIR) ── gpu.partition ──┬─► host functions ─► t
     different code per device. The "no device" error is still raised only
     when a module that contains a `gpu.launch` is compiled under `none`.
     `gpu.device` is code-affecting (M1.4a).
-  - `cpu`: runs the **full grid serially** on the host backend, block by
-    block and the threads of a block in order (§4.5). Kernels that use
+  - `cpu`: runs the **full grid** on the host backend, block by block and
+    the threads of a block in order (§4.5). Kernels that use
     `gpu.sync_threads`, `gpu.shared_alloca` or warp operations, directly or
-    in a device function they reach, are rejected on `cpu` with a
-    compile-time diagnostic, because serial execution cannot honor them;
-    they need `emulator` (§5.1).
+    in a device function they reach, run their threads as fibers, as on
+    `emulator` (§5.1). *(Changed: the first version rejected them, so that
+    no reduction could run on every device.)* `emulator` differs in filling
+    memory a GPU leaves undefined with garbage.
   - 0.3's single call with index 0 and dimension 1 remains only for direct
     calls of the device functions outside any launch.
 - **Runtime loading:** the plugin links neither `libcuda` nor `libnvrtc`.
@@ -268,13 +269,28 @@ func export @launchVecAdd : (ptr, ptr, ptr, i32 zext) -> void {
   kernel and argument.
 - **Compatibility with 0.3's Metal copy:** a host pointer passed to a Metal
   kernel is still accepted for 0.3 programs, but copied with the size the
-  application declares (`gpu::hostBuffer(ptr, bytes)`) or, for unchanged 0.3
+  application declares (`gpu::copyInOut(ptr, count)` and its one-way forms) or, for unchanged 0.3
   code, with the deprecated `gpu.metal.bufferSize` option, with a warning once.
   The copy is never larger than the declared size, which removes G1's
   overruns.
 - **Lifetimes:** buffers belong to the application; kernels, pipeline states
   and loaded modules belong to the compiled module and are released with it
   ([13 §4.4.1](13-nir-spec.md)).
+
+### 4.4.1 Parallel loops and reductions
+
+`nautilus/gpu/parallel.hpp` is a layer of templates over `gpu.launch`; the
+compiler does not know it.
+
+- `parallelFor` over one or two dimensions chooses the grid, checks the bounds
+  and emits the kernel one would write by hand.
+- `parallelReduce` launches at most 1,024 blocks of 256 threads. A thread
+  reduces every 256th element of its block's range; the block combines its
+  threads in shared memory with two barriers and writes one result, and the host
+  combines the blocks. There is no atomic, so any type and operation works on
+  every device, and the order of the operations depends on the size alone.
+- A body must not capture (a compile-time error): a captured `val` would name a
+  value of the host function. The kernel object is a static of the body's type.
 
 ### 4.5 Kernels, device functions and the partition pass
 
@@ -308,9 +324,7 @@ func export @launchVecAdd : (ptr, ptr, ptr, i32 zext) -> void {
      `<kernel>$argv(ptr argv)` that loads the arguments from the block and
      calls the kernel; the launch's `hostEntry` operand becomes its
      `funcaddr`, and the runtime calls it once per thread with the
-     thread's indices in its launch state. On `cpu` it rejects kernels
-     that use barriers, shared memory or warp operations, directly or in a
-     device function they reach (§4.1).
+     thread's indices in its launch state.
 
 ### 4.6 Errors
 
@@ -427,7 +441,7 @@ are unverified. That is why CUDA is experimental (§1).
 | `GPUTracingTest` | traces as pre-SSA NIR; golden dumps regenerated in their own commit |
 | `GPUCodegenTest` | generated device sources compared byte for byte (`plugins/gpu/test/data/` stays excluded from `format.sh`) |
 | `GPUExecutionTest` | the 0.3 cases plus every op of §4.2: on Metal and the emulator in CI (CUDA: compile only) |
-| CPU device | every GPU test kernel without barriers, shared memory or warp ops on `gpu.device=cpu` with `tbc`, `asmjit` and MLIR as host backends: the full grid runs and the results equal the emulator's (not 0.3's single-thread results, which `GPUExecutionTest` documents as "writes c[0] only"); kernels with barriers are rejected with the diagnostic; direct calls of the device functions outside a launch keep the 0.3 results |
+| CPU device | every GPU test kernel on `gpu.device=cpu` with `tbc`, `asmjit` and MLIR as host backends: the full grid runs and the results equal the emulator's (not 0.3's single-thread results, which `GPUExecutionTest` documents as "writes c[0] only"); kernels with barriers are rejected with the diagnostic; direct calls of the device functions outside a launch keep the 0.3 results |
 | Selection | compiling a module with a launch under `gpu.device=auto` without a device fails with the error naming `cpu` and `emulator`; the plugin loads without `libcuda`; changing `gpu.device` changes the cache key; `auto` is hashed as its resolved value (equal to setting that device explicitly), never as `auto` |
 | Memory | `DeviceBuffer`/`ManagedBuffer` round trips; host pointers rejected; the 0.3 Metal compatibility path never copies past the declared size |
 | Errors | invalid launch configuration, illegal address, out of memory, compile error: each raises its exception with the kernel name (illegal address and out of memory on Metal) |

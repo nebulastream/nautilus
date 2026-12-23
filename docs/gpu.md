@@ -10,8 +10,8 @@ backends, with tiering and exceptions as everywhere else.
 |---|---|---|
 | `metal` | an Apple GPU, macOS 13 or later | the CI runs the tests on Apple hardware |
 | `cuda` | an NVIDIA GPU | **experimental:** the generated code is compiled with NVIDIA's compiler and its results are checked on the host, but it has not run on NVIDIA hardware |
-| `cpu` | the host, one GPU thread after the other | for development; no barriers, shared memory or warp operations |
-| `emulator` | the host, with everything a GPU block has | for tests; slow |
+| `cpu` | the host: one GPU thread after the other, or fibers for a kernel whose threads wait for each other | for machines without a GPU; slower than host code |
+| `emulator` | as `cpu`, and fills memory that a GPU leaves undefined with garbage | for tests |
 
 ## Setup
 
@@ -24,41 +24,90 @@ first kernel is compiled:
   on the library path.
 - **Metal** needs nothing beyond macOS.
 
-## A first kernel
+## Parallel loops
+
+Most device code is a loop over an array or a reduction of one. Write the body;
+the grid, the block and the bounds check are chosen for you.
 
 ```cpp
 #include <nautilus/Engine.hpp>
-#include <nautilus/gpu/gpu.hpp>
 #include <nautilus/gpu/memory.hpp>
+#include <nautilus/gpu/parallel.hpp>
 using namespace nautilus;
 
-// runs once per GPU thread
-static auto vecAdd = gpu::NautilusKernelFunction {"vecAdd",
-    [](val<float*> a, val<float*> b, val<float*> c, val<uint32_t> n) {
-        auto i = gpu::globalIdx_x();
-        if (i < n) {
-            c[i] = a[i] + b[i];
-        }
-    }};
-
-// runs on the host
-void addAll(val<float*> a, val<float*> b, val<float*> c, val<uint32_t> n) {
-    gpu::launch(vecAdd, gpu::GridDim {(n + 255u) / 256u}, gpu::BlockDim {256u}, a, b, c, n);
+// runs on the host; the lambdas run on the device
+val<float> addAll(val<const float*> a, val<const float*> b, val<float*> c, val<uint32_t> n) {
+    gpu::parallelFor("add", n,
+        [](val<uint32_t> i, val<const float*> a, val<const float*> b, val<float*> c) { c[i] = a[i] + b[i]; },
+        a, b, c);
+    return gpu::parallelReduce("largest", n, gpu::Max {}, [](val<uint32_t> i, val<float*> c) { return c[i]; }, c);
 }
 
 int main() {
-    std::vector<float> x(1000000, 1.0f), y(1000000, 2.0f), z(1000000);
-    gpu::DeviceBuffer<float> a(x), b(y), c(z.size());
+    std::vector<float> x(1000000, 1.0f), y(1000000, 2.0f);
+    gpu::DeviceBuffer a(x), b(y);
+    gpu::DeviceBuffer<float> c(x.size());
 
     engine::Options options; // gpu.device=auto: the GPU of the machine
     engine::NautilusEngine engine(options);
     auto f = engine.registerFunction(addAll);
-    f(a.get(), b.get(), c.get(), 1000000);
-    c.copyTo(z);
+    float largest = f(a.get(), b.get(), c.get(), 1000000);
+    std::vector<float> z = c.toVector();
 }
 ```
 
 `example/src/DemoGPU.cpp` is this program with a choice of device.
+
+| | |
+|---|---|
+| `parallelFor(name, n, body, args...)` | `body(i, args...)` for every `i` below `n` |
+| `parallelFor(name, gpu::Extent {width, height}, body, args...)` | `body(x, y, args...)` in two dimensions |
+| `parallelForAsync(...)` | returns when the loop is enqueued; see [Launches](#launches) |
+| `parallelReduce(name, n, op, body, args...)` | combines what `body(i, args...)` returns with `op` and returns the result to the host |
+
+- **The body captures nothing.** It is compiled for the device, where the
+  variables of the host function do not exist. Pass what it needs after it; it
+  arrives as the parameters of the body, which may be `auto`. A lambda with
+  captures does not compile, and the error says so.
+- **The index has the type of `n`.** Use `val<uint64_t>` for more than 2³²
+  elements. A negative `n` is an empty loop.
+- **The iterations run in any order and at the same time.** Two that write the
+  same element are a race; use a reduction or an [atomic
+  operation](#what-a-kernel-can-use).
+- **The name** appears in errors, dumps and profilers. Loops may share one, but
+  not with a kernel or a `NautilusFunction`: those are told apart by their names.
+- **`op`** is `gpu::Sum`, `Product`, `Min` or `Max`, or a type of your own with
+  the same two members (`nautilus/gpu/parallel.hpp`). It must be associative and
+  commutative.
+- **The result has the type the body returns.** Widen what could overflow there:
+  `return static_cast<val<uint64_t>>(in[i]);`. To count, return
+  `select(condition, val<uint64_t>(1), val<uint64_t>(0))`.
+- A floating-point sum depends on the order of the additions, which depends on
+  `n` alone: it is the same in every run, but not that of a loop on the host.
+
+## Kernels
+
+A kernel gives control over the grid, and access to what the threads of a block
+do together: barriers, shared memory, warps.
+
+```cpp
+// runs once per GPU thread
+static auto blockSums = gpu::NautilusKernelFunction {"blockSums",
+    [](val<const float*> in, val<float*> sums) {
+        auto shared = gpu::sharedArray<float, 1>();
+        if (gpu::threadIdx_x() == 0u) { shared[0] = 0.0f; }
+        gpu::syncThreads();
+        gpu::atomicAdd(shared, val<float>(in[gpu::globalIdx_x()]));
+        gpu::syncThreads();
+        if (gpu::threadIdx_x() == 0u) { sums[gpu::blockIdx_x()] = shared[0]; }
+    }};
+
+void sumBlocks(val<const float*> in, val<float*> sums, val<uint32_t> blocks) {
+    gpu::launch(blockSums, gpu::GridDim {blocks}, gpu::BlockDim {256u}, in, sums);
+}
+```
+
+A kernel is a `static` or global object with a name of its own.
 
 ## Selecting the device
 
@@ -97,13 +146,16 @@ engine's options name a device, create the buffers there:
 
 | Memory | Use |
 |---|---|
-| `gpu::DeviceBuffer<T>` | memory of the device; `copyFrom` and `copyTo` move data. The default choice |
+| `gpu::DeviceBuffer<T>` | memory of the device; `copyFrom`, `copyTo` and `toVector` move data. The default choice |
 | `gpu::ManagedBuffer<T>` | memory both sides access through the same pointer. No copies on Apple hardware; on CUDA the driver moves pages |
-| `gpu::hostBuffer(pointer, bytes)` | wraps an ordinary host array as an argument of one launch, which copies it to the device and back |
+| `gpu::copyIn(pointer, count)` | an ordinary host array of `count` elements as an argument of one launch or loop: copied to the device before it |
+| `gpu::copyOut(pointer, count)` | copied back after it. The kernel must write **every** element: the old values do not reach the device |
+| `gpu::copyInOut(pointer, count)` | copied both ways, for a kernel that reads what it writes, or writes only some elements |
 
 A pointer into the middle of a buffer is a valid argument. Any other pointer is
 rejected with an exception that names the kernel and the argument.
 Buffers must outlive the launches that use them.
+`gpu::hostBuffer(pointer, bytes)` is `copyInOut` with a size in bytes.
 
 `gpu::sharedArray<T, Count>()` in a kernel is memory that the threads of a block
 share. It is much faster than device memory, and it is uninitialized. Every call
@@ -121,8 +173,9 @@ iteration.
 | `laneIdx`, `warpSize`, `warpShuffle`, `warpShuffleXor`, `warpAny`, `warpAll`, `warpBallot` | within groups of 32 threads |
 | the functions of `nautilus/std/cmath.h` | mapped to those of the device |
 
-`values[i]` is a reference into memory, not a value. To copy one element to
-another place, name the type: `out[i] = val<uint32_t>(in[i]);`.
+`values[i]` is a reference into memory, not a value: `out[i] = in[i]` copies an
+element, while `auto x = in[i]` reads memory each time `x` is used. Write
+`val<float> x = in[i]` to read it once.
 
 ### Rules
 
@@ -137,7 +190,7 @@ the source line.
 | `NAUT-G003` | no function pointers, runtime bindings or operations of other plugins |
 | `NAUT-G004` | no recursion |
 | `NAUT-G005` | no launches and no `synchronize` in a kernel |
-| `NAUT-G006` | shared memory has a constant size; on `cpu`, no barriers, shared memory or warp operations |
+| `NAUT-G006` | shared memory has a constant size, and the device has enough of it |
 | `NAUT-G007` | on Metal, no `double`, no 64-bit atomics, at most 30 pointer parameters, and only the mathematical functions Metal has |
 | `NAUT-G008` | on Metal, a pointer variable points to device memory or to shared memory, not to one or the other |
 | `NAUT-G009` | on Metal, no host addresses inside a kernel; pass them as arguments |
@@ -169,9 +222,12 @@ launches of the process fail.
 
 ## Performance
 
+- `parallelFor` generates the kernel one would write by hand, and
+  `parallelReduce` combines each block in shared memory: start with them.
 - Launch blocks of 128 to 256 threads, and enough of them: a launch has a fixed
   cost, so small arrays are faster on the host.
-- Keep data in `DeviceBuffer`s between launches. `hostBuffer` copies twice.
+- Keep data in `DeviceBuffer`s between launches. Where a host array must be
+  copied, `copyIn` and `copyOut` cost half of `copyInOut`.
 - Use `launchAsync` for a sequence of kernels and synchronize once.
 - Combine values in `sharedArray` or with warp operations and update device
   memory once per block rather than with one atomic per thread.
@@ -189,9 +245,10 @@ every module that calls host functions.
 
 ## Testing and debugging
 
-- Test kernels with `gpu.device=emulator` on any machine. It runs barriers,
-  shared memory and warps faithfully and reports a barrier that not all threads
-  of a block reach, which hangs or corrupts data on a GPU.
+- Test kernels with `gpu.device=emulator` on any machine. It reports a barrier
+  that not all threads of a block reach, which hangs or corrupts data on a GPU,
+  and fills shared memory and `copyOut` arrays with garbage, so that a kernel
+  that relies on their old values fails the test.
 - `dump.after_gpu_generation=true` writes the generated CUDA or Metal code, and
   `dump.after_gpu_partition=true` the module it was made from.
 - `gpu.codegenOnly=true` generates the code for a device that the machine does not
@@ -202,7 +259,7 @@ every module that calls host functions.
 
 - Kernels and launches need no changes. The host function is no longer compiled
   by `nvcc` or `xcrun`, and neither tool is needed.
-- 0.3 on Metal copied host arrays of a fixed size. Use a buffer or `hostBuffer`;
+- 0.3 on Metal copied host arrays of a fixed size. Use a buffer or `copyInOut`;
   the option `gpu.metal.bufferSize` still declares one size for all pointers of
   a launch and is deprecated.
 - `setGrid` and `setBlock` do nothing: a launch takes its dimensions.
