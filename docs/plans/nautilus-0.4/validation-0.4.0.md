@@ -17,12 +17,13 @@ The release criteria of [README §6](README.md#6-release-plan-everything-in-04),
 
 - **Criteria 1, 5 and 6, x86-64, December 2026.** One machine without a GPU, Clang 21, Release, all backends, the GPU and
   cache plugins on, `NAUTILUS_IR_VERIFY=1`:
-  - `ctest` without the fuzzers: 1,602 tests, all pass. They include `api-compat` on every backend, the GPU suite on the
-    `cpu` and `emulator` devices, and a project that uses the installed package.
-  - Fuzzers, on `mlir`, `asmjit`, `tbc` and `tbc-jit`: 2,000 programs plain and 2,000 through saved images, 1,000 through
-    the caches. On these and `cpp`: 2,000 with edge arithmetic, 500 on the types of the `simd` and `builtin` plugins. All
-    agree. The plain, saved and cached runs that include `cpp` hit their time limit here; CI runs them.
-  - The cache tests under ASan and under TSan, without MLIR: clean.
+  - `ctest` without the fuzzers, after the merge of #636 and #637: 1,922 tests, no failure, 6 skipped. They include
+    `api-compat` on every backend, the GPU suite on the `cpu` and `emulator` devices, the LLVM IR references and a
+    project that uses the installed package.
+  - The fuzzers, all 11 CTest suites: 2,000 programs each plain, with edge arithmetic, through saved images and with the
+    verifier after every pass, 500 through the caches, 500 on the types of the `simd` and `builtin` plugins, the seed and
+    regression corpora, and the two GPU suites. All agree. The saved, cached and verified runs leave out `cpp`.
+  - The cache tests under ASan and under TSan, without MLIR, before that merge: clean.
 - **AArch64, macOS, GCC 14 and the sanitizers for the other suites** are legs of `pr.yml`. The release needs a green run
   of all of them on the commit that is tagged.
 - **Compatibility fixtures** (D12): the files in `nautilus/test/nir-tests/compat/0.4.0` load and run on every backend.
