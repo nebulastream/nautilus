@@ -435,7 +435,7 @@ inline std::vector<Finding> checkOneGpu(const uint8_t* data, size_t size) {
 	deviceDivision() = true;
 	ByteReader reader(data, size);
 	const TypeId type = ROOT_TYPES[reader.byte() % std::size(ROOT_TYPES)];
-	return dispatchRootType(type == TypeId::Enum ? TypeId::U32 : type,
+	return dispatchRootType(type == TypeId::Enum ? TypeId::I32 : type,
 	                        [&]<typename T>() { return gpufuzz::check<T>(reader); });
 }
 
