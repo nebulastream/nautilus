@@ -74,6 +74,9 @@ and callgrind on `nautilus-tracing-corpus` (the `perf-investigation` skill).
   that is older than the scope must go through `FlatTrace::addPred` (or be reproduced in `rollback`), and any new table
   that grows while recording must be truncated there**, or a restart leaves stale state. `tracing.forceConstructRestarts`
   runs every construct scope through a restart: use it in the test of any change to this code.
+- **The C API records without tracing** (`nir/ModuleRecorder.*`): `FunctionRecorder` drives a `NirTracer` whose function scope is
+  optimistic, and opens and closes the constructs itself with the helpers of `traceIf`/`traceLoop` (`emitBranch`, `jumpTo`).
+  A change to the records those emit is a change to both; `nautilus-c-api-tests` covers the recorder.
 - **Non-local exits** record the destructor calls of the owned values above the loop frame's depth (`emitExitDestructors`),
   then a jump (`Break`, `Continue`) or `ret` (`Return`), and pause the pass. They never touch `activeDestructors`.
 - **Diagnostics.** `TracingDiagnostics.*` defines `NAUT-T…` codes (`docs/diagnostics.md`); the tracer raises errors through

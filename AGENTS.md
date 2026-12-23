@@ -54,6 +54,7 @@ Test binaries (Catch2) under `build/<preset>/`:
 | `nautilus/test/val-tests/nautilus-value-tests` | `val<T>` semantics |
 | `nautilus/test/common/nautilus-common-tests` | arenas, exception transport, utilities |
 | `nautilus/test/nir-tests/nautilus-nir-tests` | NIR (0.4): data structures, verifier, text form, canonical form and hash, images, option registry, conformance corpus |
+| `nautilus/test/c-api-tests/nautilus-c-api-tests` | the C API (`docs/c-api.md`): strict C11 programs on every backend, what the builder rejects |
 | `plugins/<name>/test/nautilus-<name>-tests` | each plugin (`std`, `simd`, `builtin`, `profiling`, `inlining`, …) |
 
 ```bash
@@ -65,7 +66,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 ```
 
 - Run the tests of what you changed before pushing; CI runs all of them on
-  14 configurations (`.github/workflows/pr.yml`). `tools/agent/affected-tests`
+  16 configurations (`.github/workflows/pr.yml`). `tools/agent/affected-tests`
   names them: it maps changed files (arguments, or `git diff --name-only <base>`
   with `--base`) to the targets of this table and the checks to run.
 - `NAUTILUS_IR_VERIFY=1` runs the IR verifier after every pass in the tests.
@@ -101,6 +102,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `nautilus/src/nautilus/compiler/backends/` | `asmjit` (x86-64, AArch64), `tbc` (threaded bytecode, optional copy-and-patch JIT), `mlir` (MLIR → LLVM), `cpp` (C++ source + system compiler) |
 | `nautilus/src/nautilus/link/` | named modules, linking by signature and guarantees, import slots, the lifecycle (13 §4.4; see `compiler/AGENTS.md`) |
 | `nautilus/src/nautilus/nir/` | NIR, the 0.4 IR: the engine's default pipeline traces to it and converts it (see its `AGENTS.md`); `compiler/NirToIR.cpp` is the temporary bridge to the 0.3 IR for `mlir` (`tbc`, `cpp` and `asmjit` compile the NIR) |
+| `nautilus/include/nautilus/c/`, `nautilus/src/nautilus/api/c/` | the C API on `tracing/nir/ModuleRecorder`; `-DENABLE_C_API_SHARED_LIBRARY=ON` builds `libnautilus-c` |
 | `third_party/asmjit/` | vendored AsmJit with Nautilus patches, marked `[Nautilus]` |
 | `third_party/xxhash/` | vendored xxHash (XXH3-128 for the NIR structural hash) |
 | `plugins/` | `std`, `simd`, `builtin`, `specialization`, `inlining`, `gpu`, `profiling`, each with its own tests |

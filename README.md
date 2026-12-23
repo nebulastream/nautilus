@@ -154,6 +154,7 @@ The [`docs/`](docs) directory has in-depth guides:
 | [Getting Started](docs/getting-started.md) | Full walkthrough of the tracing-to-execution pipeline |
 | [Value Types (`val<T>`)](docs/val-type.md) | How the tracing value wrapper works for different types |
 | [Control Flow](docs/control-flow.md) | Using if/else and branching with `val<bool>` |
+| [C API](docs/c-api.md) | Building, compiling and calling functions from C and other languages |
 | [Loops](docs/loops.md) | Writing traced for and while loops |
 | [Pointers](docs/pointers.md) | Working with `val<T*>` pointer types |
 | [Functions](docs/functions.md) | Calling and registering functions |

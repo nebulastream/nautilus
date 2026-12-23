@@ -212,7 +212,8 @@ numbers of the table. Open rows, in the order their dependencies allow:
 
 1. **Row 13 (M5.6, M5.7, M5.9):** native payloads, the caches L0/L1/L2, compatibility fixtures. Needs row 12, which is in.
 2. **Row 16 (M6.5–M6.7):** extension types, the plugin migration, the diagnostics catalog. Needs row 11, which is in.
-3. **Row 14 (M5.8, M5.10):** the C API and the playground MCP server; beside rows 13 and 16.
+3. **Row 14 (M5.8, M5.10):** the C API and the playground MCP server; beside rows 13 and 16. The structured builder and
+   the engine part of the C API are in ([M5.8, "As built"](#m58-c-api-on-nir--l--deps-m55)).
 4. **Rows 17 and 18 (M7):** the GPU plugin, after rows 13, 15 and 16.
 5. **Row 19 (M8):** documentation, release validation, merge and tag.
 
@@ -1976,6 +1977,16 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
 - **Done when:** [09 §4](09-c-api.md), including the round trip with namer
   and resolver set on the engine, and a namer given only to
   `nautilus_ir_save` that gives a `Portable` image without payloads.
+- **As built (first part).** The structured builder of [09 §1.1](09-c-api.md), which the plan did not have: the explicit
+  control flow of M2.5 as open/close calls (`ModuleRecorder`, `FunctionRecorder`), `nautilus/c/{common,builder,engine}.h`,
+  compilation through the tiered compiler (`JITCompiler::compileRecorded`), `nautilus_executable_call` with exceptions as a
+  status, raw function pointers for functions that cannot throw, stale handles rejected, `libnautilus-c`
+  (`ENABLE_C_API_SHARED_LIBRARY`) with the export test in a CI leg, `docs/c-api.md`. Tests: `nautilus/test/c-api-tests`, strict
+  C11 programs on every backend. Measured in a cloud session (`chainedIf`, 300 branches, `asmjit`): recorded through the C API
+  in 0.28 ms, against 0.6 ms of tracing for `chainedIfExplicit` and 10 ms for the implicit `chainedIf`; the verification of
+  the recorded module is about a quarter of the instructions of a build and compile. **Open:** `nautilus/c/ir.h` (SSA-level builder, inspection, passes), save/load/inspect, namer and
+  resolver, runtime bindings, imports and data objects, may-throw native callees with capture thunks, extension ops,
+  the Rust bindgen smoke test.
 
 #### M5.9 Compatibility fixtures · S · deps: M5.5, M5.6
 - **Builds:** images and artifacts (with a native payload) saved by this
