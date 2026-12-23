@@ -11,6 +11,7 @@
 #include <llvm/Support/Error.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Triple.h>
+#include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 #include <mlir/Target/LLVMIR/Export.h>
 #include <utility>
 
@@ -139,17 +140,22 @@ llvm::Expected<std::unique_ptr<MLIRJit>> MLIRJit::create(::mlir::ModuleOp module
 	                                    ? JitSymbolRegistry::instance().intern(options.compilationUnitId)
 	                                    : NO_MODULE;
 
-	auto ctx = std::make_unique<llvm::LLVMContext>();
-	auto llvmModule = ::mlir::translateModuleToLLVMIR(module, *ctx);
-	if (!llvmModule) {
-		return makeStringError("could not convert to LLVM IR");
-	}
-
 	// The host is detected once per process and the target machine that seeds the module's data layout and triple is
 	// kept by the thread (M4.5); LLJIT constructs its own TargetMachines via the builder below.
 	auto tmBuilder = MLIRThreadState::hostBuilder();
 	tmBuilder.setCodeGenOptLevel(options.codeGenOptLevel);
 	auto& seedMachine = MLIRThreadState::current().targetMachine("", options.codeGenOptLevel);
+	// The translation needs the data layout already: it gives a load or store that states no alignment the ABI
+	// alignment of its type, and with LLVM's default layout that is 4 bytes for an i64.
+	module->setAttr(
+	    ::mlir::LLVM::LLVMDialect::getDataLayoutAttrName(),
+	    ::mlir::StringAttr::get(module.getContext(), seedMachine.createDataLayout().getStringRepresentation()));
+
+	auto ctx = std::make_unique<llvm::LLVMContext>();
+	auto llvmModule = ::mlir::translateModuleToLLVMIR(module, *ctx);
+	if (!llvmModule) {
+		return makeStringError("could not convert to LLVM IR");
+	}
 	llvmModule->setDataLayout(seedMachine.createDataLayout());
 	llvmModule->setTargetTriple(seedMachine.getTargetTriple());
 
