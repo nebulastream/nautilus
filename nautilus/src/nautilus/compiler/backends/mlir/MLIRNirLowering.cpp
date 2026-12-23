@@ -32,7 +32,11 @@
 namespace nautilus::compiler::mlir {
 
 NirExtensionHooks& NirExtensionHooks::instance() {
-	static NirExtensionHooks hooks;
+	static NirExtensionHooks hooks = [] {
+		NirExtensionHooks withCore;
+		registerVectorLowerings(withCore);
+		return withCore;
+	}();
 	return hooks;
 }
 

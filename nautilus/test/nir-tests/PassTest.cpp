@@ -633,8 +633,14 @@ TEST_CASE("the optional passes of the options", "[nir][passes][options]") {
 	REQUIRE(which.licm);
 	REQUIRE_FALSE(which.strengthReduction);
 	REQUIRE(which.inlineConfig.maxInsts == 12);
-	auto group = passes::makeOptionalPasses(which);
-	REQUIRE(group.size() == 2);
-	REQUIRE(group[0]->name() == "inline");
-	REQUIRE(group[1]->name() == "licm");
+	REQUIRE_FALSE(which.vectorize);
+	passes::PassManager manager;
+	passes::addOptionalPasses(manager, which, "asmjit", options);
+	auto m = parseOk("nir 1.0\n\nfunc export @f : (i64) -> i64 {\n^b0(%0: i64):\n  ret %0\n}\n");
+	passes::PassContext context {options};
+	passes::PipelineReport report;
+	(void) manager.run(m, context, report);
+	REQUIRE(report.passes.size() == 2);
+	REQUIRE(report.passes[0].name == "inline");
+	REQUIRE(report.passes[1].name == "licm");
 }

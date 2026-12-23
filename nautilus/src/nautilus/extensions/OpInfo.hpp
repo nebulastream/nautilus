@@ -37,6 +37,8 @@ struct Signature {
 	/// The result type, or Void for none; `resultFromOperand` takes the type of that operand instead (255: unused).
 	nir::TypeId result = nir::TypeId::Void;
 	uint8_t resultFromOperand = 255;
+	/// As `result`: the instruction says which type it has, and the `verify` hook checks it (a load, a cast).
+	static constexpr auto ANY_RESULT = static_cast<nir::TypeId>(255);
 };
 
 /// An extension operation (named ExtOpInfo: nir::OpInfo is the core opcode table row). Extension operations never throw

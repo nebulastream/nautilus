@@ -15,7 +15,8 @@
 namespace nautilus::compiler::mlir {
 
 /// The hook for the types and operations of extensions (M6.5 maps `!simd.vec` and friends through it): the MLIR type
-/// of an extension `TypeId`, and the lowering of an extension instruction. Nothing is registered by the core.
+/// of an extension `TypeId`, and the lowering of an extension instruction. The core registers its vector types and
+/// operations (MLIRVectorLowering.cpp).
 class NirExtensionHooks {
 public:
 	using TypeMapper = std::function<::mlir::Type(::mlir::MLIRContext&)>;
@@ -35,6 +36,9 @@ private:
 	std::unordered_map<uint8_t, TypeMapper> types_;
 	std::unordered_map<uint16_t, OpLowering> ops_;
 };
+
+/// Registers the lowerings of the vector types and operations of the core.
+void registerVectorLowerings(NirExtensionHooks& hooks);
 
 /// The MLIR module of a NIR module and the native functions it calls: the JIT resolves `proxySymbols[i]` to
 /// `proxyAddresses[i]`.

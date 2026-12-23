@@ -1,0 +1,35 @@
+#pragma once
+
+#include "nautilus/extensions/VectorOps.hpp"
+#include "nautilus/options.hpp"
+#include <string_view>
+
+namespace nautilus::passes {
+
+/// What the backend of a compile does with the vector operations (`core.v*`) on this machine: the vectorizer takes the
+/// number of lanes from it, the legalizer the operations it has to expand.
+struct VectorTarget {
+	enum class Isa : uint8_t {
+		None,   ///< no vector registers: every vector value is split into scalars
+		Neon,   ///< AsmJit, 16-byte registers, masks are vectors
+		Avx2,   ///< AsmJit, 32-byte registers, masks are vectors
+		Avx512, ///< AsmJit, 64-byte registers with mask registers (F, BW, DQ and VL)
+		Llvm,   ///< LLVM lowers every operation itself, for the CPU it finds
+	};
+	Isa isa = Isa::None;
+	/// The bytes of the vectors the vectorizer uses; 0 if vectors do not pay on this target.
+	uint32_t bytes = 0;
+	/// The backend vectorizes plain column loops itself: only what it cannot do (filters, appends, gathers) pays.
+	bool vectorizesItself = false;
+
+	/// Whether the target lowers the operation. `elem` is the element type of the result (of the value for a store, of
+	/// the operands for a compare, a reduction or an extract), `from` the one of the operand of a cast.
+	[[nodiscard]] bool legal(ext::vec::VOp op, nir::TypeId elem, uint8_t flags,
+	                         nir::TypeId from = nir::TypeId::Void) const;
+};
+
+/// The target of `backend` ("mlir", "asmjit", "tbc", "cpp") on this machine. `ir.vectorize.isa` lowers it, for tests
+/// and measurements: it never names more than the CPU has.
+VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& options);
+
+} // namespace nautilus::passes

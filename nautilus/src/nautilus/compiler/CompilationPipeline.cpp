@@ -470,7 +470,12 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 	auto& registry = ext::ExtensionRegistry::instance();
 	const bool afterPlugins = registry.hasPassesAt(ext::PassPoint::AfterConversion);
 	const bool beforePlugins = registry.hasPassesAt(ext::PassPoint::BeforeLowering);
-	if (!options.hasIrOptions() && !afterPlugins && !beforePlugins) {
+	const auto module = std::static_pointer_cast<const nir::Module>(graph->getNirModule());
+	// a module that was written with vector operations (an image, text) needs the ones its backend lacks expanded
+	const bool vectors = std::any_of(module->extensions.begin(), module->extensions.end(), [](const auto& e) {
+		return e.kind == static_cast<uint8_t>(nir::ExtensionKind::Operation);
+	});
+	if (!options.hasIrOptions() && !afterPlugins && !beforePlugins && !vectors) {
 		return graph; // the default compile: nothing is configured, nothing is asked
 	}
 	const bool optional = optionalPassesRun(options, latencyCritical);
@@ -487,7 +492,7 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 		}
 		manager.addGroup(std::move(group), 1);
 	}
-	manager.addGroup(passes::makeOptionalPasses(which), which.maxIterations);
+	passes::addOptionalPasses(manager, which, backendName, options);
 	if (beforePlugins) {
 		std::vector<std::unique_ptr<passes::Pass>> group;
 		for (const auto* info : registry.passesAt(ext::PassPoint::BeforeLowering)) {
@@ -497,11 +502,13 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 		}
 		manager.addGroup(std::move(group), 1);
 	}
+	if (which.vectorize || vectors) {
+		manager.addPass(passes::makeLegalizeVectorsPass(passes::vectorTargetOf(backendName, options)));
+	}
 	if (manager.empty()) {
 		return graph;
 	}
 
-	const auto module = std::static_pointer_cast<const nir::Module>(graph->getNirModule());
 	std::vector<std::string> notes;
 	std::vector<passes::PassContext::InlinedImport> inlinedImports;
 	passes::PassContext context {options};
@@ -523,11 +530,16 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 	if (statistics != nullptr) {
 		recordPassStatistics(*statistics, report);
 		if (!notes.empty()) {
-			std::string text;
+			std::string inlining, loops;
 			for (const auto& n : notes) {
-				text += n + "\n";
+				(n.starts_with("vectorize: ") ? loops : inlining) += n + "\n";
 			}
-			statistics->set("irPasses.inline.decisions", text);
+			if (!inlining.empty()) {
+				statistics->set("irPasses.inline.decisions", inlining);
+			}
+			if (!loops.empty()) {
+				statistics->set("irPasses.vectorize.decisions", loops);
+			}
 		}
 		if (!inlinedImports.empty()) {
 			std::string text;

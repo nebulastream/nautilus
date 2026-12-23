@@ -1100,7 +1100,7 @@ private:
 				expected = info->sig.resultFromOperand < operandTypes.size() ? operandTypes[info->sig.resultFromOperand]
 				                                                             : TypeId::Void;
 			}
-			if (static_cast<TypeId>(inst.type) != expected) {
+			if (expected != ext::Signature::ANY_RESULT && static_cast<TypeId>(inst.type) != expected) {
 				report(DiagCode::V071, where + ": the result type differs from its signature", i);
 			}
 		}

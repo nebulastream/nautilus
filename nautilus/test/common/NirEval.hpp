@@ -5,8 +5,12 @@
 // runs external calls on the host. It is slow and simple on purpose; it is the oracle against which the conversion, and
 // later the backends, are compared.
 
+#include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/extensions/VectorOps.hpp"
+#include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/nir/Semantics.hpp"
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -67,11 +71,13 @@ private:
 		return semantics::isFloatType(t);
 	}
 
+	using Lanes = std::array<uint64_t, ext::vec::MAX_LANES>;
 	struct Frame {
 		const FunctionRecord* fn;
 		uint32_t index;
 		std::vector<uint64_t> value;
 		std::vector<TypeId> type;
+		std::vector<Lanes> lanes; ///< the vector values, one entry per lane; empty in a function without any
 		std::vector<std::vector<std::max_align_t>> slots;
 	};
 
@@ -95,6 +101,16 @@ private:
 	uint64_t callNative(const void* fn, const std::vector<uint64_t>& args, TypeId result) const;
 	uint64_t cast(uint8_t kind, uint64_t v, TypeId from, TypeId to) const;
 	uint64_t compare(const Inst& inst, uint64_t a, uint64_t b, TypeId t) const;
+
+	void vectorOp(Frame& fr, uint32_t id, const Inst& inst) const;
+	static uint64_t readMemory(uint64_t address, TypeId t) {
+		uint64_t v = 0;
+		std::memcpy(&v, reinterpret_cast<const void*>(address), t == TypeId::Bool ? 1 : widthOf(t) / 8);
+		return v;
+	}
+	static void writeMemory(uint64_t address, uint64_t v, TypeId t) {
+		std::memcpy(reinterpret_cast<void*>(address), &v, t == TypeId::Bool ? 1 : widthOf(t) / 8);
+	}
 
 	const Module& m_;
 	/// A function that does not finish within this many instructions is reported, not waited for.
@@ -125,6 +141,129 @@ inline uint64_t Evaluator::cast(uint8_t kind, uint64_t v, TypeId from, TypeId to
 
 inline uint64_t Evaluator::compare(const Inst& inst, uint64_t a, uint64_t b, TypeId t) const {
 	return semantics::evalCompare(inst.flags, a, b, t);
+}
+
+/// The vector operations of 13-nir-spec.md §5.12, lane by lane.
+inline void Evaluator::vectorOp(Frame& fr, uint32_t id, const Inst& inst) const {
+	using ext::vec::VOp;
+	if (fr.lanes.empty()) {
+		fr.lanes.resize(fr.value.size());
+	}
+	const auto shapeOf = [&](Ref r) {
+		return ext::vec::shapeOf(typeOf(fr, r)).value_or(ext::vec::Shape {});
+	};
+	const auto op = ext::vec::vopOf(inst.op);
+	const auto result = ext::vec::shapeOf(fr.type[id]).value_or(ext::vec::Shape {});
+	const uint32_t* list = m_.extra.data() + inst.c + 1; // scatter
+	const auto operand = [&](Ref r) {
+		return isValueRef(r) && r < fr.lanes.size() ? fr.lanes[r] : Lanes {};
+	};
+	const Lanes a = operand(inst.a), b = operand(inst.b), c = operand(inst.c);
+	Lanes& out = fr.lanes[id];
+	const auto each = [&](auto&& f) {
+		for (uint32_t k = 0; k < result.lanes; ++k) {
+			out[k] = canon(f(k), result.elem);
+		}
+	};
+	const auto binary = [&](Op core, uint8_t flags = 0) {
+		each([&](uint32_t k) { return *semantics::evalBinary(core, flags, result.elem, a[k], b[k]); });
+	};
+	const uint64_t size = result.lanes != 0 && !result.isMask() ? sizeOf(result.elem) : 0;
+	switch (op) {
+	case VOp::Splat:
+		return each([&](uint32_t) { return get(fr, inst.a); });
+	case VOp::Step:
+		return each([&](uint32_t k) { return get(fr, inst.a) + uint64_t(int64_t(int32_t(inst.b))) * k; });
+	case VOp::Add:
+		return binary(Op::Add);
+	case VOp::Sub:
+		return binary(Op::Sub);
+	case VOp::Mul:
+		return binary(Op::Mul);
+	case VOp::Div:
+		return binary(Op::Div);
+	case VOp::BAnd:
+		return binary(Op::BAnd);
+	case VOp::BOr:
+		return binary(Op::BOr);
+	case VOp::BXor:
+		return binary(Op::BXor);
+	case VOp::Shl:
+		return binary(Op::Shl);
+	case VOp::Shr:
+		return binary(Op::Shr, inst.flags);
+	case VOp::FNeg:
+		return each([&](uint32_t k) { return *semantics::evalUnary(Op::FNeg, result.elem, a[k]); });
+	case VOp::BNot:
+		return each([&](uint32_t k) { return ~a[k]; });
+	case VOp::Cmp:
+		return each([&](uint32_t k) { return compare(inst, a[k], b[k], shapeOf(inst.a).elem); });
+	case VOp::Select:
+		return each([&](uint32_t k) { return a[k] != 0 ? b[k] : c[k]; });
+	case VOp::Cast:
+		return each([&](uint32_t k) { return cast(inst.flags, a[k], shapeOf(inst.a).elem, result.elem); });
+	case VOp::Load:
+		return each([&](uint32_t k) { return readMemory(get(fr, inst.a) + k * size, result.elem); });
+	case VOp::LoadMasked:
+		return each([&](uint32_t k) { return b[k] ? readMemory(get(fr, inst.a) + k * size, result.elem) : 0; });
+	case VOp::Gather:
+		return each([&](uint32_t k) { return c[k] ? readMemory(get(fr, inst.a) + b[k], result.elem) : 0; });
+	case VOp::Store:
+	case VOp::StoreMasked:
+	case VOp::StorePacked: {
+		const auto v = shapeOf(inst.b);
+		uint64_t next = get(fr, inst.a);
+		for (uint32_t k = 0; k < v.lanes; ++k) {
+			const bool on = op == VOp::Store || c[k] != 0;
+			if (on) {
+				writeMemory(next, b[k], v.elem);
+			}
+			next += on || op != VOp::StorePacked ? sizeOf(v.elem) : 0;
+		}
+		return;
+	}
+	case VOp::Scatter: {
+		const Lanes offset = operand(list[1]), v = operand(list[2]), on = operand(list[3]);
+		const auto elem = shapeOf(list[2]).elem;
+		for (uint32_t k = 0; k < shapeOf(list[2]).lanes; ++k) {
+			if (on[k] != 0) {
+				const uint64_t at = get(fr, list[0]) + offset[k];
+				writeMemory(
+				    at, inst.flags == 0 ? v[k] : *semantics::evalBinary(Op::Add, 0, elem, readMemory(at, elem), v[k]),
+				    elem);
+			}
+		}
+		return;
+	}
+	case VOp::Count:
+	case VOp::Any: {
+		uint64_t n = 0;
+		for (uint32_t k = 0; k < shapeOf(inst.a).lanes; ++k) {
+			n += a[k];
+		}
+		fr.value[id] = op == VOp::Any ? n != 0 : n;
+		return;
+	}
+	case VOp::Reduce: {
+		const auto v = shapeOf(inst.a);
+		constexpr std::array<uint8_t, 5> KEEPS {0, 2, 4, 2 | 8, 4 | 8};
+		uint64_t r = a[0];
+		for (uint32_t k = 1; k < v.lanes; ++k) {
+			r = inst.flags == 0                                              ? canon(r + a[k], v.elem)
+			    : semantics::evalCompare(KEEPS[inst.flags], r, a[k], v.elem) ? r
+			                                                                 : a[k];
+		}
+		fr.value[id] = r;
+		return;
+	}
+	case VOp::Extract:
+		fr.value[id] = a[inst.b];
+		return;
+	case VOp::Insert:
+		return each([&](uint32_t k) { return k == inst.c ? get(fr, inst.b) : a[k]; });
+	default:
+		return; // End
+	}
 }
 
 inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
@@ -158,6 +297,15 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 		const auto& tb = blocks[target];
 		for (uint32_t i = 0; i < argc; ++i) {
 			fr.value[tb.first + i] = values[i];
+		}
+		if (!fr.lanes.empty()) {
+			std::vector<Lanes> vectors(argc);
+			for (uint32_t i = 0; i < argc; ++i) {
+				vectors[i] = isValueRef(argList[i]) ? fr.lanes[argList[i]] : Lanes {};
+			}
+			for (uint32_t i = 0; i < argc; ++i) {
+				fr.lanes[tb.first + i] = vectors[i];
+			}
 		}
 		block = target;
 	};
@@ -270,8 +418,11 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 								fr.value[id] = callNative(
 								    reinterpret_cast<const void*>(m_.pointers[callee.target].address), callArgs, type);
 								break;
+							case CalleeKind::Intrinsic:
+								fr.value[id] = callNative(intrinsicOf(m_, callee)->fallback, callArgs, type);
+								break;
 							default:
-								throw std::runtime_error("the evaluator does not run imported or intrinsic callees");
+								throw std::runtime_error("the evaluator does not run imported callees");
 							}
 						}
 					} catch (...) {
@@ -306,6 +457,10 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 				case Op::BlockArg:
 					break;
 				default:
+					if (ext::vec::isVectorOp(inst.op)) {
+						vectorOp(fr, id, inst);
+						break;
+					}
 					throw std::runtime_error("the evaluator does not run opcode " + std::to_string(inst.op));
 				}
 			} catch (const ArithmeticError&) {

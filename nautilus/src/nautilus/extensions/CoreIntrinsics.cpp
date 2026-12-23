@@ -6,7 +6,13 @@
 
 namespace nautilus::ext {
 
+void registerVectorExtensions(const std::function<uint8_t(TypeInfo)>& type,
+                              const std::function<uint16_t(ExtOpInfo)>& op);
+
 ExtensionRegistry::ExtensionRegistry() {
+	// first of all: the ids of the core's vector types and operations are constants (VectorOps.hpp)
+	registerVectorExtensions([this](TypeInfo info) { return registerType(std::move(info), Owner::Core); },
+	                         [this](ExtOpInfo info) { return registerOp(std::move(info), Owner::Core); });
 	constexpr uint32_t ARG_MEMORY_ONLY = AttrNoOtherRead | AttrNoOtherWrite | AttrWillReturn | AttrNoUnwind;
 	auto add = [this](const char* name, auto fn, uint32_t attrs) {
 		registerIntrinsic(detail::makeIntrinsic<true>(name, fn, attrs), Owner::Core);

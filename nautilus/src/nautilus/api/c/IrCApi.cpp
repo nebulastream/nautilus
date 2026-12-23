@@ -627,7 +627,8 @@ NautilusStatus nautilus_ir_optimize(NautilusIrModuleRef module, NautilusOptionsR
 			which.inlining = which.licm = which.strengthReduction = true;
 		}
 		passes::PassManager manager;
-		manager.addGroup(passes::makeOptionalPasses(which), which.maxIterations);
+		// (no backend: the module stays portable, so its loops are vectorized when it is compiled)
+		passes::addOptionalPasses(manager, which, {}, optionsOf(options));
 		passes::PassContext context {optionsOf(options)};
 		passes::PipelineReport report;
 		auto optimized = manager.run(nir, context, report);

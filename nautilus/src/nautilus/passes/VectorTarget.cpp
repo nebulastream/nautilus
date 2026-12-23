@@ -1,0 +1,130 @@
+#include "nautilus/passes/VectorTarget.hpp"
+#include <algorithm>
+#include <string>
+
+namespace nautilus::passes {
+
+using ext::vec::VOp;
+using nir::TypeId;
+
+namespace {
+
+using Isa = VectorTarget::Isa;
+
+/// The widest instruction set of this CPU that a lowering exists for.
+Isa hostIsa() {
+#if defined(__x86_64__) || defined(_M_X64)
+	static const Isa isa = [] {
+		__builtin_cpu_init();
+		if (__builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
+		    __builtin_cpu_supports("avx512dq") && __builtin_cpu_supports("avx512vl") &&
+		    __builtin_cpu_supports("bmi2") && __builtin_cpu_supports("popcnt")) {
+			return Isa::Avx512;
+		}
+		if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("popcnt")) {
+			return Isa::Avx2;
+		}
+		return Isa::None;
+	}();
+	return isa;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+	return Isa::Neon;
+#else
+	return Isa::None;
+#endif
+}
+
+uint32_t bytesOf(Isa isa) {
+	switch (isa) {
+	case Isa::Neon:
+		return 16;
+	case Isa::Avx2:
+		return 32;
+	case Isa::Avx512:
+		return 64;
+	default:
+		return 0;
+	}
+}
+
+} // namespace
+
+bool VectorTarget::legal(VOp op, TypeId elem, uint8_t flags, TypeId from) const {
+	if (isa == Isa::None) {
+		return false;
+	}
+	if (isa == Isa::Llvm) {
+		return op != VOp::Scatter || flags == 0;
+	}
+	const uint32_t size = nir::sizeOf(elem);
+	const bool wide = size >= 4, mask = elem == TypeId::Bool, avx512 = isa == Isa::Avx512;
+	switch (op) {
+	case VOp::Mul:
+		// NEON has no 64-bit multiplication, x86 no 8-bit one
+		return size != 1 && !(isa == Isa::Neon && elem == TypeId::I64);
+	case VOp::Shl:
+		return wide;
+	case VOp::Shr:
+		return wide && !(isa == Isa::Avx2 && elem == TypeId::I64 && (flags & 1) == 0);
+	case VOp::Cast: {
+		const uint32_t fromSize = nir::sizeOf(from);
+		switch (flags & 15) {
+		case 0:
+		case 1:
+		case 2:
+		case 7:
+		case 8:
+		case 9:
+			return true;
+		case 3: // sitofp
+			return avx512 ? fromSize >= 4 : from == TypeId::I32;
+		case 4: // uitofp
+			return avx512 && fromSize >= 4;
+		default: // saturating float to integer
+			return avx512 && size >= 4;
+		}
+	}
+	case VOp::LoadMasked:
+	case VOp::StoreMasked:
+		return avx512 || (isa == Isa::Avx2 && wide);
+	case VOp::StorePacked:
+		return avx512 || wide;
+	case VOp::Gather:
+		return isa != Isa::Neon && wide;
+	case VOp::Scatter:
+		// an add must see what the lanes before it wrote, which is what scalar code does
+		return avx512 && wide && flags == 0;
+	case VOp::Reduce:
+		return wide && ((flags & 7) == 0 || avx512);
+	case VOp::Insert:
+		return !mask;
+	default:
+		return true;
+	}
+}
+
+VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& options) {
+	Isa isa = hostIsa();
+	VectorTarget target;
+	const auto wanted = options.getOptionOrDefault<std::string>("ir.vectorize.isa", "auto");
+	if (wanted == "scalar") {
+		// every backend can compile the expansion
+		target.bytes = ext::vec::MAX_BYTES;
+		return target;
+	}
+	if (wanted == "avx2" && isa == Isa::Avx512) {
+		isa = Isa::Avx2;
+	}
+	target.bytes = bytesOf(isa);
+	if (backend == "mlir") {
+		target.isa = Isa::Llvm;
+		target.vectorizesItself = true;
+	} else if (backend == "asmjit") {
+		target.isa = isa;
+	} else {
+		target.bytes = 0;
+	}
+	return target;
+}
+
+} // namespace nautilus::passes

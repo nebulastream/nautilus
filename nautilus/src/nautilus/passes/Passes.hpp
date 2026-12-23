@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nautilus/passes/Pass.hpp"
+#include "nautilus/passes/VectorTarget.hpp"
 
 namespace nautilus::passes {
 
@@ -25,21 +26,43 @@ struct InlineConfig {
 /// first, and removes the internal functions nothing refers to afterwards.
 std::unique_ptr<Pass> makeInlinePass(InlineConfig config);
 
+struct VectorizeConfig {
+	VectorTarget target;
+	/// The promise of the caller that no two accesses of a loop that are written differently touch the same bytes
+	/// (`ir.vectorize.noOverlap`): no overlap checks.
+	bool noOverlap = false;
+	/// Vectorize loops that update memory at computed addresses, the groups of an aggregation
+	/// (`ir.vectorize.groupUpdates`). Needs `noOverlap`.
+	bool groupUpdates = false;
+};
+
+/// Puts a loop over vectors of rows in front of the counted loops over columns that profit from it
+/// (`ir.vectorize`): filters, appends, sums, lookups. The original loop stays and does the rows that are left, or all
+/// of them when the memory ranges overlap. Runs once, on the module of one backend and CPU.
+std::unique_ptr<Pass> makeVectorizePass(VectorizeConfig config);
+
+/// Expands the vector operations that `target` does not lower to scalar instructions. Changes nothing in a module
+/// without vectors.
+std::unique_ptr<Pass> makeLegalizeVectorsPass(VectorTarget target);
+
 /// The options of the optional passes of `options`: which core passes are enabled.
 struct OptionalPasses {
 	bool inlining = false;
 	bool licm = false;
 	bool strengthReduction = false;
+	bool vectorize = false;
 	InlineConfig inlineConfig;
 	size_t maxIterations = 2;
 
 	[[nodiscard]] bool any() const {
-		return inlining || licm || strengthReduction;
+		return inlining || licm || strengthReduction || vectorize;
 	}
 };
 OptionalPasses optionalPassesOf(const engine::Options& options);
 
-/// The group of enabled core optional passes: inlining, then LICM, then strength reduction.
-std::vector<std::unique_ptr<Pass>> makeOptionalPasses(const OptionalPasses& which);
+/// Adds the enabled core optional passes to `manager`: inlining, vectorization for `backend`, then LICM and strength
+/// reduction. The vectorizer runs once, before strength reduction turns its addresses into pointers that advance.
+void addOptionalPasses(PassManager& manager, const OptionalPasses& which, std::string_view backend,
+                       const engine::Options& options);
 
 } // namespace nautilus::passes
