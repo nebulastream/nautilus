@@ -87,25 +87,24 @@ TEST_CASE("a value that never changes becomes a constant", "[specialization][spe
 TEST_CASE("a function specializes itself when it is warm", "[specialization][speculation]") {
 	forEachBackend([](engine::NautilusEngine& engine) {
 		ValueProfile<int32_t> op;
-		auto f = makeSpecialized(
-		    engine,
-		    [&](val<int32_t> code, val<int64_t> a, val<int64_t> b) -> val<int64_t> {
-			    auto apply = [&](int32_t c) -> val<int64_t> {
-				    return c == 0 ? a + b : c == 1 ? a - b : c == 2 ? a * b : a;
-			    };
-			    return op.dispatch(code, apply, [&](val<int32_t>& c) -> val<int64_t> {
-				    val<int64_t> r = a;
-				    if (c == 0) {
-					    r = a + b;
-				    } else if (c == 1) {
-					    r = a - b;
-				    } else if (c == 2) {
-					    r = a * b;
-				    }
-				    return r;
-			    });
-		    },
-		    {.warmupCalls = 10, .deoptimizationThreshold = 3, .maxSpecializations = 8});
+		auto f = makeSpecialized(engine,
+		                         [&](val<int32_t> code, val<int64_t> a, val<int64_t> b) -> val<int64_t> {
+			                         auto apply = [&](int32_t c) -> val<int64_t> {
+				                         return c == 0 ? a + b : c == 1 ? a - b : c == 2 ? a * b : a;
+			                         };
+			                         return op.dispatch(code, apply, [&](val<int32_t>& c) -> val<int64_t> {
+				                         val<int64_t> r = a;
+				                         if (c == 0) {
+					                         r = a + b;
+				                         } else if (c == 1) {
+					                         r = a - b;
+				                         } else if (c == 2) {
+					                         r = a * b;
+				                         }
+				                         return r;
+			                         });
+		                         },
+		                         {.warmupCalls = 10, .deoptimizationThreshold = 3, .maxSpecializations = 8});
 		auto oracle = [](int32_t c, int64_t a, int64_t b) {
 			return c == 0 ? a + b : c == 1 ? a - b : c == 2 ? a * b : a;
 		};
@@ -335,9 +334,9 @@ TEST_CASE("profiles of enums and narrow integers", "[specialization][speculation
 			    val<int64_t> x = static_cast<val<int64_t>>(narrow.speculate(n));
 			    return kind.dispatch(
 			        k,
-			        [&](Kind c) -> val<int64_t> {
-				        return c == Kind::Add ? x + 10 : c == Kind::Sub ? x - 10 : x * 10;
-			        },
+			        [&](Kind c) -> val<int64_t> { return c == Kind::Add   ? x + 10
+				                                         : c == Kind::Sub ? x - 10
+				                                                          : x * 10; },
 			        [&](val<Kind>& c) -> val<int64_t> {
 				        val<int64_t> r = x * 10;
 				        if (c == Kind::Add) {
@@ -366,16 +365,15 @@ TEST_CASE("the number of specializations is bounded", "[specialization][speculat
 	forEachBackend(
 	    [](engine::NautilusEngine& engine) {
 		    ValueProfile<int64_t> profiles[6];
-		    auto f = makeSpecialized(
-		        engine,
-		        [&](val<int64_t> a) -> val<int64_t> {
-			        val<int64_t> sum = 0;
-			        for (static_val<int> i = 0; i < 6; ++i) {
-				        sum = sum + profiles[i].speculate(a + static_cast<int64_t>(i));
-			        }
-			        return sum;
-		        },
-		        {.warmupCalls = 1, .deoptimizationThreshold = 1, .maxSpecializations = 2});
+		    auto f = makeSpecialized(engine,
+		                             [&](val<int64_t> a) -> val<int64_t> {
+			                             val<int64_t> sum = 0;
+			                             for (static_val<int> i = 0; i < 6; ++i) {
+				                             sum = sum + profiles[i].speculate(a + static_cast<int64_t>(i));
+			                             }
+			                             return sum;
+		                             },
+		                             {.warmupCalls = 1, .deoptimizationThreshold = 1, .maxSpecializations = 2});
 		    for (int64_t i = 0; i < 40; ++i) {
 			    REQUIRE(f(i) == 6 * i + 15);
 		    }
@@ -410,16 +408,15 @@ TEST_CASE("a specialized function is called from many threads", "[specialization
 	forEachBackend([](engine::NautilusEngine& engine) {
 		ValueProfile<int64_t> factor;
 		ConditionProfile odd;
-		auto f = makeSpecialized(
-		    engine,
-		    [&](val<int64_t> a, val<int64_t> b) -> val<int64_t> {
-			    val<int64_t> r = a * factor.speculate(b);
-			    if (odd.branch(a % 2 == 1)) {
-				    r = r + 1;
-			    }
-			    return r;
-		    },
-		    {.warmupCalls = 50, .deoptimizationThreshold = 5, .maxSpecializations = 8});
+		auto f = makeSpecialized(engine,
+		                         [&](val<int64_t> a, val<int64_t> b) -> val<int64_t> {
+			                         val<int64_t> r = a * factor.speculate(b);
+			                         if (odd.branch(a % 2 == 1)) {
+				                         r = r + 1;
+			                         }
+			                         return r;
+		                         },
+		                         {.warmupCalls = 50, .deoptimizationThreshold = 5, .maxSpecializations = 8});
 		std::atomic<int> wrong {0};
 		std::vector<std::thread> threads;
 		for (int t = 0; t < 4; ++t) {
@@ -481,9 +478,9 @@ TEST_CASE("the code behind a guard is folded on every backend", "[specialization
 TEST_CASE("the default engine specializes and promotes", "[specialization][speculation]") {
 	const engine::NautilusEngine engine {engine::Options {}};
 	ValueProfile<int64_t> divisor;
-	auto f = makeSpecialized(
-	    engine, [&](val<int64_t> a, val<int64_t> b) -> val<int64_t> { return a / divisor.speculate(b); },
-	    {.warmupCalls = 10, .deoptimizationThreshold = 2});
+	auto f = makeSpecialized(engine,
+	                         [&](val<int64_t> a, val<int64_t> b) -> val<int64_t> { return a / divisor.speculate(b); },
+	                         {.warmupCalls = 10, .deoptimizationThreshold = 2});
 	for (int64_t i = 0; i < 200; ++i) {
 		const int64_t b = i < 100 ? 8 : 5;
 		REQUIRE(f(i * 13, b) == i * 13 / b);

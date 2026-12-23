@@ -345,8 +345,8 @@ func export @f : (i64) -> i64 {
 // The interval arithmetic against pairs of i8 values, the bounds and some in between: the result of each operation lies
 // in the fact that is derived for it.
 TEST_CASE("derived facts contain every result", "[specialization][assume][pass]") {
-	using specialization::Fact;
 	using nir::TypeId;
+	using specialization::Fact;
 	const auto t = TypeId::I8;
 	std::vector<Fact> facts;
 	const int bounds[] = {-128, -127, -16, -1, 0, 1, 7, 8, 64, 127};
@@ -388,9 +388,9 @@ TEST_CASE("derived facts contain every result", "[specialization][assume][pass]"
 		Op op;
 		uint8_t flags;
 	};
-	const Case cases[] = {{Op::Add, 0},  {Op::Sub, 0},  {Op::Mul, 0}, {Op::Div, 0}, {Op::Div, 1}, {Op::Rem, 0},
-	                      {Op::Rem, 1},  {Op::BAnd, 0}, {Op::BOr, 0}, {Op::BXor, 0}, {Op::Shl, 0}, {Op::Shr, 0},
-	                      {Op::Shr, 1}};
+	const Case cases[] = {{Op::Add, 0}, {Op::Sub, 0}, {Op::Mul, 0},  {Op::Div, 0}, {Op::Div, 1},
+	                      {Op::Rem, 0}, {Op::Rem, 1}, {Op::BAnd, 0}, {Op::BOr, 0}, {Op::BXor, 0},
+	                      {Op::Shl, 0}, {Op::Shr, 0}, {Op::Shr, 1}};
 	for (const auto& a : facts) {
 		for (const auto& b : facts) {
 			for (const auto& c : cases) {
@@ -516,8 +516,7 @@ std::optional<uint64_t> evaluate(const nir::Module& m, const std::vector<uint64_
 				}
 				break;
 			default: {
-				const auto bits =
-				    nir::semantics::evalBinary(static_cast<Op>(i.op), i.flags, type, get(i.a), get(i.b));
+				const auto bits = nir::semantics::evalBinary(static_cast<Op>(i.op), i.flags, type, get(i.a), get(i.b));
 				if (!bits) {
 					return std::nullopt;
 				}
@@ -561,7 +560,8 @@ private:
 		return name;
 	}
 	std::string condition() {
-		static const char* const compares[] = {"eq", "ne", "lt.s", "le.s", "gt.s", "ge.s", "lt.u", "le.u", "gt.u", "ge.u"};
+		static const char* const compares[] = {"eq",   "ne",   "lt.s", "le.s", "gt.s",
+		                                       "ge.s", "lt.u", "le.u", "gt.u", "ge.u"};
 		const auto left = byte(), right = byte();
 		auto c = emit(std::string("cmp.") + compares[below(std::size(compares))] + " " + left + ", " + right);
 		if (below(4) == 0) {
@@ -589,9 +589,8 @@ private:
 		++next_; // calls are numbered too
 	}
 	void body(int length, int depth) {
-		static const char* const operations[] = {"add",   "sub",   "mul",   "band",  "bor", "bxor",
-		                                         "div.s", "div.u", "rem.s", "rem.u", "shl", "shr.s",
-		                                         "shr.u", "div.s", "rem.s"};
+		static const char* const operations[] = {"add",   "sub",   "mul", "band",  "bor",   "bxor",  "div.s", "div.u",
+		                                         "rem.s", "rem.u", "shl", "shr.s", "shr.u", "div.s", "rem.s"};
 		for (int i = 0; i < length; ++i) {
 			const auto kind = below(20);
 			if (kind < 9) {

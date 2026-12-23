@@ -35,13 +35,14 @@ struct SpecializationOptions {
 ///
 ///     profiling --warm--> specialized --guards fail--> specialized for more --...--> generic
 ///
-/// A call never returns something else because of the version it runs, and a running call is never interrupted: a version
-/// is replaced for the calls that follow. The engine, the profiles and everything else the function captures by address
-/// must outlive it. Calls are safe from any thread. All versions stay alive until the function is destroyed (at most
-/// `maxSpecializations` + 2).
+/// A call never returns something else because of the version it runs, and a running call is never interrupted: a
+/// version is replaced for the calls that follow. The engine, the profiles and everything else the function captures by
+/// address must outlive it. Calls are safe from any thread. All versions stay alive until the function is destroyed (at
+/// most `maxSpecializations` + 2).
 ///
 /// The function is traced once per version, so its body must be repeatable, and it is wrapped in a `SpeculationScope`.
-/// Functions it calls through `NautilusFunction` are specialized with it but have no scope of their own: open one in them.
+/// Functions it calls through `NautilusFunction` are specialized with it but have no scope of their own: open one in
+/// them.
 template <typename Signature>
 class SpecializedFunction;
 

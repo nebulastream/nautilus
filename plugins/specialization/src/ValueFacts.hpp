@@ -190,8 +190,7 @@ inline Fact binaryFact(nir::Op op, uint8_t flags, TypeId t, const Fact& a, const
 		if (std::bit_width(a.umax) + std::bit_width(b.umax) <= 64) {
 			r = both(r, Fact::unsignedRange(Wide(a.umin) * b.umin, Wide(a.umax) * b.umax, t));
 		}
-		r.trailingZeros =
-		    static_cast<uint8_t>(std::min<uint32_t>(width, uint32_t(a.trailingZeros) + b.trailingZeros));
+		r.trailingZeros = static_cast<uint8_t>(std::min<uint32_t>(width, uint32_t(a.trailingZeros) + b.trailingZeros));
 		break;
 	}
 	case Op::Div:

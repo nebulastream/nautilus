@@ -32,16 +32,16 @@ using passes::MutableFunction;
 
 namespace {
 
-/// `Guard` is the call in the cold path of a guard of specialized code (`profile.hpp`): it stays, but the branch in front
-/// of it says something about the specialized path.
+/// `Guard` is the call in the cold path of a guard of specialized code (`profile.hpp`): it stays, but the branch in
+/// front of it says something about the specialized path.
 enum class AssumeKind : uint8_t { None, Condition, Aligned, Constant, Range, NonZero, SeparateStorage, Guard };
 
 constexpr bool isAssumption(AssumeKind kind) {
 	return kind != AssumeKind::None && kind != AssumeKind::Guard;
 }
 
-/// The function an external or intrinsic callee calls: the tracer records a call of a hint by its address. Null if it is
-/// neither, or if the address of a portable module does not resolve, which the backend reports.
+/// The function an external or intrinsic callee calls: the tracer records a call of a hint by its address. Null if it
+/// is neither, or if the address of a portable module does not resolve, which the backend reports.
 const void* functionOf(const nir::Module& m, const nir::CalleeRecord& callee, const engine::Options& options) {
 	if (callee.kind == static_cast<uint8_t>(nir::CalleeKind::Intrinsic)) {
 		const auto* info = nir::intrinsicOf(m, callee);
@@ -1085,8 +1085,7 @@ std::optional<nir::Module> consumeAssumptions(const nir::Module& in, const engin
 		auto fn = passes::decode(in, f);
 		bool assumes = false;
 		for (const auto& inst : in.functionInsts(f)) {
-			assumes = assumes ||
-			          (inst.op == static_cast<uint16_t>(Op::Call) && kinds[inst.a] != AssumeKind::None);
+			assumes = assumes || (inst.op == static_cast<uint16_t>(Op::Call) && kinds[inst.a] != AssumeKind::None);
 		}
 		if (assumes) {
 			if (fold && fn.instCount() <= maxInstructions) {
@@ -1098,9 +1097,9 @@ std::optional<nir::Module> consumeAssumptions(const nir::Module& in, const engin
 		}
 		passes::encode(fn, out);
 	}
-	const bool changed = report.assumptions + report.foldedValues + report.foldedBranches + report.uncheckedDivs +
-	                         report.reducedDivs !=
-	                     0;
+	const bool changed =
+	    report.assumptions + report.foldedValues + report.foldedBranches + report.uncheckedDivs + report.reducedDivs !=
+	    0;
 	return changed ? std::optional(std::move(out)) : std::nullopt;
 }
 

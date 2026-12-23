@@ -48,8 +48,8 @@ struct ProfileDecision {
 
 } // namespace details
 
-/// While it lives, the functions traced on this thread are compiled in `mode`. `SpecializedFunction` manages one; use it
-/// directly to specialize a module with several functions:
+/// While it lives, the functions traced on this thread are compiled in `mode`. `SpecializedFunction` manages one; use
+/// it directly to specialize a module with several functions:
 ///
 ///     Deoptimizations deopts;                      // outlives `compiled`
 ///     SpecializationContext context(SpecializationMode::Speculate, &deopts);
