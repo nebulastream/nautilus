@@ -213,7 +213,8 @@ numbers of the table. Open rows, in the order their dependencies allow:
 1. **Row 13 (M5.6, M5.7, M5.9):** native payloads, the caches L0/L1/L2, compatibility fixtures. Needs row 12, which is in.
 2. **Row 16 (M6.5–M6.7):** extension types, the plugin migration, the diagnostics catalog. Needs row 11, which is in.
 3. **Row 14 (M5.8, M5.10):** the C API and the playground MCP server; beside rows 13 and 16. The structured builder and
-   the engine part of the C API are in ([M5.8, "As built"](#m58-c-api-on-nir--l--deps-m55)).
+   the engine part of the C API are in ([M5.8, "As built"](#m58-c-api-on-nir--l--deps-m55)), and so is the MCP server
+   ([M5.10](#m510-playground-mcp-server--m--deps-m49-and-the-runner-port-of-m42), "As built").
 4. **Rows 17 and 18 (M7):** the GPU plugin, after rows 13, 15 and 16.
 5. **Row 19 (M8):** documentation, release validation, merge and tag.
 
@@ -2036,6 +2037,21 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   loads it.
 - **Done when:** each tool has an end-to-end test against the runner; a
   fuzzer finding's pre-SSA image reproduces it in the playground.
+- **As built.** `tools/playground/server/src/mcp`: JSON-RPC over stdin and stdout, started by its client, no listener and no
+  route in the hosted server; a hand-written protocol layer, so no new dependency. Every call runs in the container of
+  the web UI with the same limits (`runJob` in `sandbox/dockerRunner.ts`), and there is no mode without it. The runner has a
+  tool mode for this (`runner/tool.cpp`, chosen by a file `/in/request` that the hosted servers never write): it takes C++,
+  NIR text or a NIR image, SSA through `loadModule` and pre-SSA through `compileRecorded`, on the NIR pipeline, and serves
+  every backend in a process of its own, so a crash or a hang is the result of one backend. Text and images get the same
+  gate: loader or parser, verifier, no raw address or process value (`NIR-L014`), only symbols the runner knows, no imports.
+  `dump.after_each_nir_pass` writes the NIR after every pass that changed the module, which `stages` returns. The fuzzer
+  writes the pre-SSA image of a finding with its call and what the oracle expects (`NAUTILUS_FUZZ_REPRODUCER`,
+  `nautilus/test/fuzz/Reproducer.hpp`; `run-fuzz.sh` stores it with each finding); its callees have names that the runner
+  resolves (`Symbols.hpp`). **Tests:** `npm test` (protocol, arguments), `npm run test:e2e` (every tool against the real
+  runner, the failure cases, and a finding made with `NAUTILUS_FUZZ_INJECT_FAULT`, a fault in the fuzzer's traced kernel, that
+  reproduces from its image), `fuzz-replay-reproducer` in ctest; CI: `.github/workflows/playground-mcp.yml`, without MLIR.
+  **Not done:** the web UI still shows the 0.3 pipeline (the rest of the runner port of M4.2), and native functions of
+  the caller's own can be called from C++ input only.
 
 ## 12. M6 Semantics and extensions
 
