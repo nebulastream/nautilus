@@ -27,7 +27,7 @@ auto readingImage(F&& body) {
 	} catch (const nautilus::ImageError& e) {
 		// a missing binding has no code, and NIR-L015 is a name that does not resolve: the image itself is fine
 		const bool missing = e.code().empty() || e.code() == "NIR-L015";
-		throw ApiError(missing ? NAUTILUS_ERROR_LINK_FAILED : NAUTILUS_ERROR_INVALID_IMAGE, e.what());
+		throw ApiError(missing ? NAUTILUS_ERROR_LINK_FAILED : NAUTILUS_ERROR_INVALID_IMAGE, e.what(), e.code());
 	}
 }
 
@@ -50,14 +50,11 @@ std::vector<NautilusOpaqueImageInfo::Function> functionsOf(const nautilus::Modul
 			exported.emplace(f.name, &f);
 		}
 	}
-	const auto pointer = nautilus::nir::makeTypeWord(nautilus::nir::TypeId::Ptr);
-	const std::vector<uint32_t> adapterSignature {nautilus::nir::makeTypeWord(nautilus::nir::TypeId::Void), pointer,
-	                                              pointer};
 	std::unordered_set<std::string> adapters;
 	for (const auto& [name, f] : exported) {
 		auto adapter = name + ADAPTER_SUFFIX;
 		for (auto it = exported.find(adapter); it != exported.end(); it = exported.find(adapter)) {
-			if (it->second->signature == adapterSignature) {
+			if (it->second->signature == adapterSignature()) {
 				adapters.insert(adapter);
 				break;
 			}

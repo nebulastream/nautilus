@@ -6,6 +6,7 @@
 #include "nautilus/Executable.hpp"
 #include "nautilus/Module.hpp"
 #include "nautilus/api/c/CApiInternal.hpp"
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -53,6 +54,15 @@ namespace nautilus::capi {
 
 /// The options of a compile or load on @p engine with @p overrides, which may be NULL.
 engine::ModuleOptions compileOptions(NautilusEngineRef engine, NautilusOptionsRef overrides);
+
+/// @p nir with the names that the engine gives its addresses, after checking that @p options have all it refers to.
+std::shared_ptr<const nir::Module> prepareModule(std::shared_ptr<const nir::Module> nir,
+                                                 const engine::ModuleOptions& options);
+
+/// Runs @p compile, which compiles the code of @p module into the state it is given, and links the module with others.
+NautilusExecutableRef
+compileLinked(NautilusEngineRef engine, const SealedModule& module,
+              const std::function<void(const std::shared_ptr<engine::details::ModuleState>&)>& compile);
 
 /// An interpreter tier runs the original callable until tier 1 is there. A module of the C API has none, so its first
 /// call has to wait for it.

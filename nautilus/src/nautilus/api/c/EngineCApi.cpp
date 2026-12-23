@@ -85,6 +85,42 @@ void waitForCompiledTier(const std::shared_ptr<engine::details::ModuleState>& st
 	}
 }
 
+std::shared_ptr<const nir::Module> prepareModule(std::shared_ptr<const nir::Module> nir,
+                                                 const engine::ModuleOptions& options) {
+	const auto& namer = options.symbolEnvironment()->namer();
+	if (namer || options.getOptionOrDefault("engine.pointers.buildId", false)) {
+		auto named = std::make_shared<nir::Module>(*nir);
+		persist::namePointers(*named, namer, true);
+		nir = std::move(named);
+	}
+	reportAs(NAUTILUS_ERROR_LINK_FAILED, [&] { persist::checkEnvironment(*nir, options, /*pointers=*/true); });
+	return nir;
+}
+
+NautilusExecutableRef
+compileLinked(NautilusEngineRef engine, const SealedModule& module,
+              const std::function<void(const std::shared_ptr<engine::details::ModuleState>&)>& compile) {
+	auto state = std::make_shared<engine::details::ModuleState>();
+	reportAs(NAUTILUS_ERROR_COMPILATION_FAILED, [&] {
+		std::optional<LinkSession> session;
+		try {
+			if (!module.name.empty() || !module.imports.empty()) {
+				const auto& registry = engine->engine.moduleRegistry();
+				requireAdapters(*registry, module);
+				session.emplace(registry, module.name, exportsOf(module), module.imports);
+			}
+			compile(state);
+			waitForCompiledTier(state);
+			if (session) {
+				session->commit(state);
+			}
+		} catch (const link::LinkError& e) {
+			throw ApiError(NAUTILUS_ERROR_LINK_FAILED, e.what());
+		}
+	});
+	return new NautilusOpaqueExecutable(std::move(state), module.functions);
+}
+
 } // namespace nautilus::capi
 
 extern "C" {
@@ -141,37 +177,11 @@ NautilusExecutableRef nautilus_engine_compile(NautilusEngineRef engine, Nautilus
 		require(engine != nullptr, "engine is NULL");
 		require(module != nullptr, "module is NULL");
 		const auto sealed = seal(module);
-		auto options = compileOptions(engine, overrides);
-		// the addresses get the names of the engine that compiles the module
-		auto nir = sealed->nir;
-		const auto& namer = options.symbolEnvironment()->namer();
-		if (namer || options.getOptionOrDefault("engine.pointers.buildId", false)) {
-			auto named = std::make_shared<nautilus::nir::Module>(*nir);
-			nautilus::persist::namePointers(*named, namer, true);
-			nir = std::move(named);
-		}
-		reportAs(NAUTILUS_ERROR_LINK_FAILED,
-		         [&] { nautilus::persist::checkEnvironment(*nir, options, /*pointers=*/true); });
-
-		auto state = std::make_shared<nautilus::engine::details::ModuleState>();
-		reportAs(NAUTILUS_ERROR_COMPILATION_FAILED, [&] {
-			std::optional<LinkSession> session;
-			try {
-				if (!sealed->name.empty() || !sealed->imports.empty()) {
-					const auto& registry = engine->engine.moduleRegistry();
-					requireAdapters(*registry, *sealed);
-					session.emplace(registry, sealed->name, exportsOf(*sealed), sealed->imports);
-				}
-				engine->engine.getCompiler().compileRecorded(nir, options, state);
-				waitForCompiledTier(state);
-				if (session) {
-					session->commit(state);
-				}
-			} catch (const nautilus::link::LinkError& e) {
-				throw ApiError(NAUTILUS_ERROR_LINK_FAILED, e.what());
-			}
+		const auto options = compileOptions(engine, overrides);
+		const auto nir = prepareModule(sealed->nir, options);
+		return compileLinked(engine, *sealed, [&](const auto& state) {
+			engine->engine.getCompiler().compileRecorded(nir, options, state);
 		});
-		return new NautilusOpaqueExecutable(std::move(state), sealed->functions);
 	});
 }
 

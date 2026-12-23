@@ -1,8 +1,7 @@
 #include "nautilus/api/c/CApiInternal.hpp"
-#include "nautilus/common/ExceptionTransport.hpp"
+#include "nautilus/api/c/CallAdapters.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Printer.hpp"
-#include "nautilus/nir/Verifier.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -21,15 +20,6 @@ namespace {
 constexpr NautilusValue INVALID_VALUE {0, 0};
 
 /// The tracer's type of a type of the API, which must be a valid one.
-Type internalType(NautilusType type) {
-	static constexpr Type types[] = {Type::v,    Type::b,    Type::i8,   Type::i16, Type::i32, Type::i64, Type::ui8,
-	                                 Type::ui16, Type::ui32, Type::ui64, Type::f32, Type::f64, Type::ptr};
-	return types[type];
-}
-
-bool isType(NautilusType type) {
-	return type >= NAUTILUS_TYPE_VOID && type <= NAUTILUS_TYPE_PTR;
-}
 bool isInteger(NautilusType type) {
 	return type >= NAUTILUS_TYPE_I8 && type <= NAUTILUS_TYPE_U64;
 }
@@ -265,10 +255,7 @@ void declareImport(NautilusOpaqueModule& module, const std::string& moduleName, 
 	}
 	declaration.attributes.noUnwind = noThrow;
 	if (adapter) {
-		declaration.captureThunk =
-		    reinterpret_cast<void*>(&nautilus::compiler::captureThrowingCall<void, const void*, void*>);
-		declaration.frameThunk =
-		    reinterpret_cast<void*>(&nautilus::compiler::callInExceptionFrame<void, const void*, void*>);
+		setAdapterThunks(declaration);
 	}
 	const auto known = std::find_if(module.imports.begin(), module.imports.end(), [&](const auto& other) {
 		return other.module == moduleName && other.function == function;
@@ -332,13 +319,7 @@ std::shared_ptr<const SealedModule> nautilus::capi::seal(NautilusModuleRef modul
 	sealed->imports = module->imports;
 	auto recorded = std::make_shared<const nir::Module>(module->recorder->finish());
 	// the checks of the builder should leave the verifier nothing to find; a compile must not depend on that
-	if (const auto diagnostics = nir::verify(*recorded); !diagnostics.empty()) {
-		std::string message = "the module does not verify:";
-		for (const auto& d : diagnostics) {
-			message += "\n  " + d.str();
-		}
-		throw ApiError(NAUTILUS_ERROR_VERIFICATION_FAILED, message);
-	}
+	requireValid(*recorded);
 	sealed->nir = std::move(recorded);
 	module->sealed = std::move(sealed);
 	return module->sealed;
@@ -761,6 +742,7 @@ NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, Nautil
 			}
 		}
 		const auto result = typeOf(signature[0]);
+		require(isType(result), "the intrinsic returns a value of an extension type");
 		return define(f, result, f.module->recorder->callIntrinsic(*f.recorder, id, internalType(result), arguments));
 	});
 }

@@ -140,6 +140,9 @@ NAUTILUS_C_API NautilusStatus nautilus_last_error_code(void);
 /* Message of the last failed call on this thread; empty if none has failed. Valid until the next failing call on this
  * thread. */
 NAUTILUS_C_API NautilusStringRef nautilus_last_error_message(void);
+/* The code of that failure if it was found in the intermediate representation: "NIR-V..." by the verifier, "NIR-P..." by
+ * the parser, "NIR-L..." by the loader. Empty for others. Valid as long as the message. */
+NAUTILUS_C_API NautilusStringRef nautilus_last_error_diagnostic(void);
 
 /* -- Options ------------------------------------------------------------- */
 
@@ -202,6 +205,8 @@ enum {
 	NAUTILUS_TYPE_F32 = 10,
 	NAUTILUS_TYPE_F64 = 11,
 	NAUTILUS_TYPE_PTR = 12,
+	/* Any type of a plugin, such as a SIMD vector. Only functions that read modules return it; none takes it. */
+	NAUTILUS_TYPE_EXTENSION = 256,
 };
 
 /* -- Function pointers --------------------------------------------------- */

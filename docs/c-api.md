@@ -13,6 +13,7 @@ traced, so building a function costs one pass over its operations, whatever bran
 | `nautilus/c/builder.h` | modules, functions, operations, structured control flow |
 | `nautilus/c/engine.h` | engines, compilation, calls |
 | `nautilus/c/image.h` | saving, inspecting and loading compiled modules |
+| `nautilus/c/ir.h` | building, reading and changing the intermediate representation |
 
 The headers are strict C11 and also document every function. The version is 0.x: the API may still change.
 
@@ -168,6 +169,46 @@ another process if every address in it has a name; `nautilus_image_inspect` tell
 bindings to provide. The namer that `nautilus_executable_save` takes names what has no name yet.
 [Engine and modules](engine.md) describes images in more detail.
 
+## The intermediate representation
+
+`nautilus/c/ir.h` is for tools and for front ends that have basic blocks already. It works on NIR, the intermediate
+representation of Nautilus, in SSA form: a function is a list of blocks, a block has parameters (there are no phis), and a
+jump passes the arguments for them.
+
+```c
+/* int64_t larger(int64_t a, int64_t b) { return a > b ? a : b; } */
+NautilusIrModuleRef module = nautilus_ir_module_create();
+NautilusType params[] = {NAUTILUS_TYPE_I64, NAUTILUS_TYPE_I64};
+NautilusIrBuilderRef b = nautilus_ir_add_function(module, nautilus_string_ref("larger"), NAUTILUS_TYPE_I64, params, 2,
+                                                  NAUTILUS_LINKAGE_EXPORTED, NAUTILUS_IR_ATTR_NO_UNWIND);
+NautilusIrBlock entry = nautilus_ir_entry_block(b);
+NautilusIrBlock done = nautilus_ir_append_block(b, params, 1);
+NautilusIrValue x = nautilus_ir_block_param(b, entry, 0), y = nautilus_ir_block_param(b, entry, 1);
+nautilus_ir_build_cond_br(b, nautilus_ir_build_compare(b, NAUTILUS_IR_CMP_GT, x, y), done, &x, 1, done, &y, 1);
+nautilus_ir_position_at_end(b, done);
+nautilus_ir_build_ret(b, nautilus_ir_block_param(b, done, 0));
+if (nautilus_ir_module_finish(module) != NAUTILUS_OK) {
+	fprintf(stderr, "%s\n", nautilus_last_error_message().data);
+}
+NautilusExecutableRef executable = nautilus_ir_compile(engine, module, NULL);
+```
+
+- **Building** ends with `nautilus_ir_module_finish`, which puts the blocks in order, drops those that nothing jumps to,
+  and verifies the module. `nautilus_last_error_diagnostic` returns the code of what the verifier found, such as
+  `NIR-V006`.
+- **Exceptions.** A call that may throw and a checked division can name a landing pad, a block that cleans up and ends in
+  `nautilus_ir_build_resume`. Without one, the exception leaves the function.
+- **Other sources.** `nautilus_ir_from_module` gives the SSA form of a module of `nautilus/c/builder.h`, `nautilus_ir_load`
+  that of an image, and `nautilus_ir_parse` reads the text that `nautilus_ir_print` writes.
+- **Reading.** `nautilus_ir_functions`, `nautilus_ir_blocks`, `nautilus_ir_instructions` and `nautilus_ir_value_operands` walk
+  through a finished module. They copy a list to an array and return its full length.
+- **Changing.** `nautilus_ir_optimize` runs the optional passes (inlining, loop-invariant code motion, strength reduction),
+  `nautilus_ir_canonicalize` brings the module into its canonical form, and `nautilus_ir_hash` identifies it.
+
+Handles of functions, blocks, values and callees belong to one revision of a module. Finishing, optimizing and
+canonicalizing start a new one, after which the old handles are rejected with `NAUTILUS_ERROR_STALE_HANDLE`: look a
+function up again with `nautilus_ir_find_function`.
+
 ## Linking
 
 The API is part of the `nautilus` library, unless that is built with `-DENABLE_COMPILER=OFF` or `-DENABLE_TRACING=OFF`.
@@ -179,7 +220,6 @@ cmake -S . -B build/c-api -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_C_API_SHA
 cmake --build build/c-api --target nautilus-c
 ```
 
-## Not there yet
-
-Building SSA-level NIR directly. The plan is in
-[`plans/nautilus-0.4/09-c-api.md`](plans/nautilus-0.4/09-c-api.md).
+Generators of bindings can read the headers as they are. `nautilus/test/c-api-tests/rust` is an example for Rust with
+bindgen; `-DENABLE_C_API_RUST_TEST=ON` adds it to the tests. The few `static inline` functions, such as
+`nautilus_string_ref`, only fill in a struct, which a binding does itself.

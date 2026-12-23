@@ -1,5 +1,6 @@
 #include "nautilus/api/c/CApiInternal.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/Verifier.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
@@ -12,6 +13,7 @@ namespace {
 struct LastError {
 	NautilusStatus status = NAUTILUS_OK;
 	std::string message;
+	std::string diagnostic;
 };
 
 LastError& lastError() noexcept {
@@ -21,11 +23,12 @@ LastError& lastError() noexcept {
 
 } // namespace
 
-void setError(NautilusStatus status, std::string message) noexcept {
+void setError(NautilusStatus status, std::string message, std::string diagnostic) noexcept {
 	auto& error = lastError();
 	error.status = status;
 	// moving a string cannot throw, so recording an error never fails
 	error.message = std::move(message);
+	error.diagnostic = std::move(diagnostic);
 }
 
 NautilusStatus lastErrorStatus() noexcept {
@@ -34,6 +37,23 @@ NautilusStatus lastErrorStatus() noexcept {
 
 const std::string& lastErrorMessage() noexcept {
 	return lastError().message;
+}
+
+const std::string& lastErrorDiagnostic() noexcept {
+	return lastError().diagnostic;
+}
+
+void requireValid(const nir::Module& module) {
+	const auto diagnostics = nir::verify(module);
+	if (diagnostics.empty()) {
+		return;
+	}
+	std::string message = "the module does not verify:";
+	for (const auto& d : diagnostics) {
+		const bool named = d.function < module.functions.size();
+		message += "\n  " + d.str(named ? module.name(module.functions[d.function].nameId) : std::string_view {});
+	}
+	throw ApiError(NAUTILUS_ERROR_VERIFICATION_FAILED, message, std::string(nir::codeName(diagnostics.front().code)));
 }
 
 NautilusString own(const std::string& str) {
@@ -73,6 +93,16 @@ SymbolResolver resolverOf(NautilusSymbolResolver resolver, void* user) {
 	};
 }
 
+Type internalType(NautilusType type) noexcept {
+	static constexpr Type types[] = {Type::v,    Type::b,    Type::i8,   Type::i16, Type::i32, Type::i64, Type::ui8,
+	                                 Type::ui16, Type::ui32, Type::ui64, Type::f32, Type::f64, Type::ptr};
+	return types[type];
+}
+
+nir::TypeWord typeWordOf(NautilusType type) noexcept {
+	return engine::details::signatureWord(internalType(type));
+}
+
 NautilusType typeOf(nir::TypeWord word) noexcept {
 	const bool isUnsigned = nir::extKindOf(word) == nir::ExtKind::Zext;
 	switch (nir::typeOf(word)) {
@@ -92,8 +122,10 @@ NautilusType typeOf(nir::TypeWord word) noexcept {
 		return NAUTILUS_TYPE_F64;
 	case nir::TypeId::Ptr:
 		return NAUTILUS_TYPE_PTR;
-	default:
+	case nir::TypeId::Void:
 		return NAUTILUS_TYPE_VOID;
+	default:
+		return NAUTILUS_TYPE_EXTENSION;
 	}
 }
 
@@ -184,6 +216,10 @@ NautilusStatus nautilus_last_error_code(void) {
 
 NautilusStringRef nautilus_last_error_message(void) {
 	return borrow(lastErrorMessage());
+}
+
+NautilusStringRef nautilus_last_error_diagnostic(void) {
+	return borrow(lastErrorDiagnostic());
 }
 
 NautilusOptionsRef nautilus_options_create(void) {

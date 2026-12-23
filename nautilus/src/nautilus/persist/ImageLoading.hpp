@@ -4,6 +4,7 @@
 #include "nautilus/nir/Module.hpp"
 #include <memory>
 #include <span>
+#include <vector>
 
 /// The steps of `saveModule` and `loadModule` that the C API needs one by one.
 namespace nautilus::persist {
@@ -12,6 +13,10 @@ namespace nautilus::persist {
 /// address, else, with @p buildId, as an offset in the ELF object the address lies in. The process token is set as the
 /// entries that are left need it.
 void namePointers(nir::Module& module, const SymbolNamer& namer, bool buildId);
+
+/// The image of @p module, which has no imports: what `saveModule` writes. @p namer, if it is set, names the raw
+/// addresses in the image.
+std::vector<uint8_t> writeModule(nir::Module module, const SymbolNamer& namer);
 
 /// Checks that @p options provide what @p module refers to: every runtime binding with the size and alignment that the
 /// module records, and, with @p pointers, an address for every named pointer. Throws `ImageError` (without a code) for

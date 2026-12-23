@@ -4,17 +4,14 @@
 
 namespace nautilus::capi {
 
-/// An SSA-level module with an adapter for every exported function, and what `nautilus_executable_call` knows of them.
-struct CallableModule {
-	std::shared_ptr<const nir::Module> nir;
-	ByName<ExportedFunction> functions;
-};
+/// The signature of every adapter, the result first: `void(ptr, ptr)`.
+const std::vector<nir::TypeWord>& adapterSignature();
+/// Lets @p import, which has this signature, throw: its thunks are functions for one signature.
+void setAdapterThunks(engine::details::ImportDeclaration& import);
 
-/// Finds the adapters of @p module, which a module saved through the C API has, and adds those that are missing to a
-/// copy of it. Functions with an extension type in their signature are left out.
-CallableModule makeCallable(std::shared_ptr<const nir::Module> module);
-
-/// The exported functions of @p module by the names of their adapters, for those that have one.
-std::unordered_map<std::string, uint32_t> findAdapters(const nir::Module& module);
+/// @p module, which is at the SSA level, with an adapter for every exported function. The adapters that a module of the
+/// C API has already are used; if others are missing, they are added to a copy. Functions with an extension type in
+/// their signature are left out. The imports of the result are those of the module.
+SealedModule makeCallable(std::shared_ptr<const nir::Module> module);
 
 } // namespace nautilus::capi

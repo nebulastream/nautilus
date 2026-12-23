@@ -76,7 +76,7 @@ uint32_t constAlignOf(nir::TypeId type) {
 	return info != nullptr ? info->align : 1;
 }
 
-std::vector<uint8_t> saveImpl(const engine::CompiledModule& compiled, const SymbolNamer* namer) {
+std::vector<uint8_t> saveImpl(const engine::CompiledModule& compiled, const SymbolNamer& namer) {
 	const auto state = compiled.getState();
 	const auto& persistence = state->persistence;
 	if (persistence == nullptr || persistence->module == nullptr) {
@@ -98,16 +98,7 @@ std::vector<uint8_t> saveImpl(const engine::CompiledModule& compiled, const Symb
 	} catch (const passes::BundleError& e) {
 		throw ImageError("", e.what());
 	}
-	if (namer != nullptr) {
-		persist::namePointers(copy, *namer, false);
-	}
-	// Whether the copy is process-local is decided by what survives the canonical form: it keeps this process's token
-	// exactly when a raw address or a raw process value is left (13 §4.4).
-	copy.module.processToken = nir::currentProcessToken();
-	nir::CanonOptions canon;
-	canon.constAlign = constAlignOf;
-	const auto canonical = nir::canonicalize(copy, canon);
-	return nir::writeImage(canonical);
+	return persist::writeModule(std::move(copy), namer);
 }
 
 // ---- inspecting --------------------------------------------------------------------------------------------------
@@ -224,12 +215,24 @@ void persist::namePointers(nir::Module& module, const SymbolNamer& namer, bool b
 	module.module.processToken = raw ? nir::currentProcessToken() : 0;
 }
 
+std::vector<uint8_t> persist::writeModule(nir::Module module, const SymbolNamer& namer) {
+	if (namer) {
+		namePointers(module, namer, false);
+	}
+	// Whether the image is process-local is decided by what survives the canonical form: it keeps this process's token
+	// exactly when a raw address or a raw process value is left (13 §4.4).
+	module.module.processToken = nir::currentProcessToken();
+	nir::CanonOptions canon;
+	canon.constAlign = constAlignOf;
+	return nir::writeImage(nir::canonicalize(module, canon));
+}
+
 std::vector<uint8_t> saveModule(const engine::CompiledModule& module) {
-	return saveImpl(module, nullptr);
+	return saveImpl(module, {});
 }
 
 std::vector<uint8_t> saveModule(const engine::CompiledModule& module, const SymbolNamer& namer) {
-	return saveImpl(module, &namer);
+	return saveImpl(module, namer);
 }
 
 ModuleInfo inspectModule(std::span<const uint8_t> image) {

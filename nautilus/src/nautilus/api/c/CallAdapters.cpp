@@ -1,4 +1,5 @@
 #include "nautilus/api/c/CallAdapters.hpp"
+#include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/nir/Builder.hpp"
 #include <algorithm>
 #include <cstddef>
@@ -62,8 +63,23 @@ void addAdapter(nir::Module& m, nir::Builder& builder, uint32_t target, const st
 	builder.endFunction();
 }
 
-} // namespace
+engine::details::ImportDeclaration importOf(const nir::Module& m, const nir::ImportRecord& import) {
+	engine::details::ImportDeclaration declaration;
+	declaration.module = m.name(import.moduleNameId);
+	declaration.function = m.name(import.functionNameId);
+	const auto& s = m.signatures[import.signature];
+	declaration.signature.push_back(s.result);
+	for (uint32_t i = 0; i < s.paramCount; ++i) {
+		declaration.signature.push_back(m.paramType(s, i));
+	}
+	declaration.attributes = engine::details::attributesFromBits(import.attrs);
+	if (declaration.signature == adapterSignature()) {
+		setAdapterThunks(declaration);
+	}
+	return declaration;
+}
 
+/// The exported functions by the names of their adapters, for those that have one.
 std::unordered_map<std::string, uint32_t> findAdapters(const nir::Module& m) {
 	const auto byName = functionsByName(m);
 	std::unordered_map<std::string, uint32_t> result;
@@ -85,14 +101,33 @@ std::unordered_map<std::string, uint32_t> findAdapters(const nir::Module& m) {
 	return result;
 }
 
-CallableModule makeCallable(std::shared_ptr<const nir::Module> module) {
+} // namespace
+
+const std::vector<nir::TypeWord>& adapterSignature() {
+	static const auto pointer = nir::makeTypeWord(nir::TypeId::Ptr);
+	static const std::vector<nir::TypeWord> signature {nir::makeTypeWord(nir::TypeId::Void), pointer, pointer};
+	return signature;
+}
+
+void setAdapterThunks(engine::details::ImportDeclaration& import) {
+	import.captureThunk = reinterpret_cast<void*>(&compiler::captureThrowingCall<void, const void*, void*>);
+	import.frameThunk = reinterpret_cast<void*>(&compiler::callInExceptionFrame<void, const void*, void*>);
+}
+
+SealedModule makeCallable(std::shared_ptr<const nir::Module> module) {
 	const auto& m = *module;
 	const auto adapters = findAdapters(m);
 	std::vector<const std::string*> adapterOf(m.functions.size(), nullptr);
 	for (const auto& [name, function] : adapters) {
 		adapterOf[function] = &name;
 	}
-	CallableModule result;
+	SealedModule result;
+	if (m.module.nameId != nir::NONE) {
+		result.name = m.name(m.module.nameId);
+	}
+	for (const auto& import : m.imports) {
+		result.imports.push_back(importOf(m, import));
+	}
 	std::vector<uint32_t> missing;
 	for (uint32_t f = 0; f < m.functions.size(); ++f) {
 		const auto name = std::string(m.name(m.functions[f].nameId));

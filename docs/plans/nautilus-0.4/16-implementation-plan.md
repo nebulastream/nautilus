@@ -1986,9 +1986,15 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   recording and compilation together): 2.1 ms through the C API, 1.8 ms for the explicit C++ constructs (0.3 ms of it
   tracing) and 9.7 ms for native `if`s (8.0 ms of it tracing). The build calls of the C API take 0.13 ms, but the conversion
   of the recorded module, a part of tracing in C++, belongs to its compilation, as does the verification of the module
-  (about a quarter of the instructions of a build and compile). **Open:** `nautilus/c/ir.h` (SSA-level builder, inspection, passes), save/load/inspect, namer and
-  resolver, runtime bindings, imports and data objects, may-throw native callees with capture thunks, extension ops,
-  the Rust bindgen smoke test.
+  (about a quarter of the instructions of a build and compile).
+- **As built (second part).** Everything else of the list above, with the differences that [09 §1.1](09-c-api.md) lists:
+  `nautilus/c/image.h` (save, load, inspect), `nautilus/c/ir.h` (SSA-level builder, inspection, optional passes, canonical
+  form, hash, text), namer, resolver and bindings, imports and data objects, native callees that throw through a capture
+  thunk or report an error with `nautilus_raise`, intrinsics and extension ops by name, diagnostic codes. The C enum of the
+  operations is checked against `Opcodes.def` by static assertions instead of being generated, so that the header stays
+  readable. Bindings for Rust are generated and run by `nautilus/test/c-api-tests/rust` (`ENABLE_C_API_RUST_TEST`) in the CI
+  leg of the shared library. **Open:** making values of extension types in `ir.h`, which reads,
+  prints and compiles them but reports all of them as `NAUTILUS_TYPE_EXTENSION`.
 
 #### M5.9 Compatibility fixtures · S · deps: M5.5, M5.6
 - **Builds:** images and artifacts (with a native payload) saved by this

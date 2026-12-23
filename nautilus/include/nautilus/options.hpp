@@ -3,6 +3,7 @@
 #include "nautilus/RuntimeBindingInfo.hpp"
 #include <functional>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -62,6 +63,11 @@ public:
 			}
 		}
 		return defaultValue;
+	}
+
+	/// The options that have been set, by name.
+	[[nodiscard]] std::map<std::string, OptionValue> setOptions() const {
+		return {options.begin(), options.end()};
 	}
 
 	/// True iff an option whose name starts with `dump.` has been set. When none has, no dump can be enabled, which

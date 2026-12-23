@@ -40,6 +40,11 @@ struct Loop {
 /// that share a header are one loop.
 std::vector<Loop> findLoops(const Cfg& cfg);
 
+/// Puts the blocks of the function in the order of 13 §6.3: reverse post-order, with every natural loop placed
+/// contiguously where its header is. The first block stays the entry block; landing pads and unreachable blocks go
+/// last.
+void layoutBlocks(MutableFunction& fn);
+
 /// The preheader of `loop` for hoisting: the one outside predecessor of the header if it ends in an unconditional `br`,
 /// else a new block that every outside edge enters and that jumps to the header, inserted before the header in layout
 /// order. Returns the uid of the block; it ends in a `br` to the header whose arguments are `header arguments`

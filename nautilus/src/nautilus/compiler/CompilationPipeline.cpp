@@ -867,7 +867,7 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<c
 	if (statistics != nullptr) {
 		statistics->set("compilation.unitId", compilationId);
 		const auto info = std::static_pointer_cast<const persist::Persistence>(persistence);
-		statistics->set("artifact.loaded", static_cast<int64_t>(1));
+		statistics->set("artifact.loaded", static_cast<int64_t>(info->loaded ? 1 : 0));
 		const auto& eligibility = info->eligibility();
 		statistics->set("artifact.eligible", static_cast<int64_t>(eligibility.eligible() ? 1 : 0));
 		if (!eligibility.eligible()) {
@@ -875,6 +875,13 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<c
 		}
 	}
 	auto carrier = std::make_shared<ir::IRGraph>(irArenaPool_->acquire(), compilationId);
+	// an image has no imports, but a module that was built at the SSA level may (convertToGraph)
+	if (auto* linkSession = engine::details::LinkSession::current()) {
+		auto linked = std::make_shared<nir::Module>(*std::static_pointer_cast<const nir::Module>(module));
+		carrier->setImportLink(link::prepareModule(*linkSession, *linked));
+		link::noteCompiledModule(*linkSession, linked);
+		module = std::move(linked);
+	}
 	carrier->setNirModule(std::move(module));
 	carrier->setPersistence(std::move(persistence));
 	return carrier;

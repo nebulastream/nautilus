@@ -126,20 +126,27 @@ namespace nautilus::capi {
 
 /// A failure the API reports with a specific status.
 struct ApiError : std::exception {
-	ApiError(NautilusStatus status, std::string message) : status(status), message(std::move(message)) {
+	ApiError(NautilusStatus status, std::string message, std::string diagnostic = {})
+	    : status(status), message(std::move(message)), diagnostic(std::move(diagnostic)) {
 	}
 	const char* what() const noexcept override {
 		return message.c_str();
 	}
 	NautilusStatus status;
 	std::string message;
+	/// The code of the NIR diagnostic that it reports, "NIR-V005"; empty for other failures.
+	std::string diagnostic;
 };
 
-void setError(NautilusStatus status, std::string message) noexcept;
+void setError(NautilusStatus status, std::string message, std::string diagnostic = {}) noexcept;
 
 /// The status and the message the last failure on this thread recorded.
 NautilusStatus lastErrorStatus() noexcept;
 const std::string& lastErrorMessage() noexcept;
+const std::string& lastErrorDiagnostic() noexcept;
+
+/// Fails with what the verifier has to say about @p module, if anything.
+void requireValid(const nir::Module& module);
 
 inline void check(bool condition, NautilusStatus status, const char* message) {
 	if (!condition) {
@@ -158,7 +165,7 @@ R guarded(R failure, F&& body) noexcept {
 	try {
 		return body();
 	} catch (const ApiError& e) {
-		setError(e.status, e.message);
+		setError(e.status, e.message, e.diagnostic);
 	} catch (const std::bad_alloc&) {
 		setError(NAUTILUS_ERROR_OUT_OF_MEMORY, "out of memory");
 	} catch (const std::exception& e) {
@@ -210,7 +217,14 @@ NautilusBytes own(std::span<const uint8_t> bytes);
 SymbolNamer namerOf(NautilusSymbolNamer namer, void* user);
 SymbolResolver resolverOf(NautilusSymbolResolver resolver, void* user);
 
-/// The type of the API for a type word of a signature (13 §4.5.1), or VOID for an extension type. A 64-bit integer is
+inline bool isType(NautilusType type) noexcept {
+	return type >= NAUTILUS_TYPE_VOID && type <= NAUTILUS_TYPE_PTR;
+}
+/// The type of the C++ API that a type (`isType`) is.
+Type internalType(NautilusType type) noexcept;
+/// The type word that a type has in a signature.
+nir::TypeWord typeWordOf(NautilusType type) noexcept;
+/// The type of the API for a type word of a signature (13 §4.5.1). A 64-bit integer is
 /// an I64: the word does not say whether it is signed.
 NautilusType typeOf(nir::TypeWord word) noexcept;
 

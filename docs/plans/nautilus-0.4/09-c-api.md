@@ -19,7 +19,7 @@ There are two ways to write a function through the C API:
    (`tracing/nir/ModuleRecorder.*`) write the same pre-SSA records through a `NirTracer` that records
    optimistically, so there is one pass, no snapshot and no replay. The conversion builds SSA from it as it does
    for a traced function. This is the builder for users and bindings: a caller needs neither blocks nor phis.
-2. **The NIR builder and inspector** (`nautilus/c/ir.h`, §2 and §3, open). It writes and reads SSA-level NIR record by
+2. **The NIR builder and inspector** (`nautilus/c/ir.h`, §2 and §3). It writes and reads SSA-level NIR record by
    record, for tools that have SSA already.
 
 Rules of the structured builder:
@@ -48,6 +48,25 @@ Rules of the structured builder:
 - An image that has no `$call` functions, as one of the C++ API, gets them when the C API loads it. The executable keeps the
   module without them, so that saving it gives the same image. NIR does not record the sign of a 64-bit integer, so a
   loaded function takes an `I64` and a `U64` for each and returns an `I64`.
+
+Rules of `ir.h`, where they add to or differ from §3:
+
+- A module is built until `nautilus_ir_module_finish`, which encodes the functions, puts their blocks into the layout of
+  [13 §6.3](13-nir-spec.md) (`passes::layoutBlocks`) and verifies them. Every other source of a module gives a finished and
+  verified one, so there is no separate `nautilus_ir_verify`.
+- A function builder draws a revision of its own for its blocks and values, so a value of another function is rejected
+  while building too. Finishing renumbers them.
+- `nautilus_ir_save` refuses a module with imports: the bundled bodies are those of the exporters that an engine linked,
+  which only an executable has.
+- Bindings and the resolver come with the options of a compile, as for the structured builder. `nautilus_ir_load` takes
+  none, and what the image refers to is checked when it is compiled.
+- An image is inspected without loading it by `nautilus_image_inspect` (`nautilus/c/image.h`) instead of a
+  `nautilus_ir_inspect`.
+- Types are the `NautilusType` of the structured builder. NIR has no signed types, so the types of values are reported
+  as the signed ones and an operation has a flag; signatures tell the extension of narrow integers.
+- An import that may throw is called through its `$call` function here as well. `nautilus_ir_compile` rejects others.
+- The diagnostic code is a string of its own (`nautilus_last_error_diagnostic`); the function and the instruction are in
+  the message.
 
 ## 2. Carried over from #531
 

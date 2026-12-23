@@ -7,5 +7,14 @@ int main(void) {
 		printf("the library has another version than the headers\n");
 		return 1;
 	}
-	return c_api_check_programs(NULL) == 0 ? 0 : 1;
+	NautilusIrModuleRef module = nautilus_ir_module_create();
+	int failures = c_api_check_programs(NULL);
+	if (c_api_build_ir_programs(module) != NAUTILUS_OK) {
+		printf("%s\n", nautilus_last_error_message().data);
+		++failures;
+	} else {
+		failures += c_api_check_ir_programs(NULL, module);
+	}
+	nautilus_ir_module_dispose(module);
+	return failures == 0 ? 0 : 1;
 }
