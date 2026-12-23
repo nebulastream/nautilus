@@ -246,6 +246,25 @@ func export pressa @f : (i64) -> i64 {
 	CHECK(stats.instructions == 2);
 }
 
+TEST_CASE("a constant 64-bit integer converts to f32 with one rounding", "[nir][conversion][fold]") {
+	// 2^62 + 2^38 + 1 lies just above the middle of two floats. As a double it is the middle, which rounds down.
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (ptr) -> void {
+^b0(%0: ptr):
+  %1 = cast.sitofp 4611686293305294849:i64 : f32
+  [2] store %0, %1
+  %3 = cast.uitofp 4611686293305294849:i64 : f32
+  [4] store %0, %3
+  [5] ret
+}
+)");
+	const auto expected = std::string("store %0, 4.6116866e+18:f32");
+	const auto first = text.find(expected);
+	REQUIRE(first != std::string::npos);
+	CHECK(text.find(expected, first + 1) != std::string::npos);
+}
+
 TEST_CASE("a division by a safe constant needs no check and no landing pad", "[nir][conversion][fold]") {
 	ConversionStatistics stats;
 	auto text = converted(R"(nir 1.0

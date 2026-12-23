@@ -53,9 +53,6 @@ inline double asDouble(uint64_t bits, TypeId t) {
 	return t == TypeId::F32 ? static_cast<double>(std::bit_cast<float>(static_cast<uint32_t>(bits)))
 	                        : std::bit_cast<double>(bits);
 }
-inline uint64_t fromDouble(double v, TypeId t) {
-	return t == TypeId::F32 ? std::bit_cast<uint32_t>(static_cast<float>(v)) : std::bit_cast<uint64_t>(v);
-}
 
 /// Division and remainder by `b`: false if they would throw (zero, or the minimum divided by -1).
 inline bool divisionIsSafe(bool isUnsigned, TypeId t, uint64_t a, uint64_t b) {
@@ -213,10 +210,13 @@ inline std::optional<uint64_t> evalCast(uint8_t kind, uint64_t v, TypeId from, T
 	case IntToPtr:
 	case Bitcast:
 		return canon(v, to);
+	// straight to the result type: a 64-bit integer that goes to f32 through a double is rounded twice
 	case SiToFp:
-		return fromDouble(static_cast<double>(sext(v, from)), to);
+		return to == TypeId::F32 ? std::bit_cast<uint32_t>(static_cast<float>(sext(v, from)))
+		                         : std::bit_cast<uint64_t>(static_cast<double>(sext(v, from)));
 	case UiToFp:
-		return fromDouble(static_cast<double>(canon(v, from)), to);
+		return to == TypeId::F32 ? std::bit_cast<uint32_t>(static_cast<float>(canon(v, from)))
+		                         : std::bit_cast<uint64_t>(static_cast<double>(canon(v, from)));
 	case FpToSi:
 	case FpToUi: {
 		double d = asDouble(v, from);

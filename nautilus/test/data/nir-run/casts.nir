@@ -77,6 +77,27 @@ func export @uitofp32 : (i32) -> f32 {
 }
 ; run @uitofp32(-1) = 4294967296.0
 
+; 64 bits to f32 is one rounding: these lie just beside the middle of two floats, where a double would put them on it
+func export @sitofpOnce : (i64) -> f32 {
+^b0(%0: i64):
+  %1 = cast.sitofp %0 : f32
+  ret %1
+}
+; run @sitofpOnce(4611686293305294849) = 4611686568183201792.0
+; run @sitofpOnce(4611686293305294848) = 4611686018427387904.0
+; run @sitofpOnce(-4611686293305294849) = -4611686568183201792.0
+; run @sitofpOnce(4611686843061108735) = 4611686568183201792.0
+
+func export @uitofpOnce : (i64) -> f32 {
+^b0(%0: i64):
+  %1 = cast.uitofp %0 : f32
+  ret %1
+}
+; run @uitofpOnce(4611686293305294849) = 4611686568183201792.0
+; run @uitofpOnce(9223372586610589697) = 9223373136366403584.0
+; run @uitofpOnce(9223372586610589696) = 9223372036854775808.0
+; run @uitofpOnce(9223373686122217471) = 9223373136366403584.0
+
 func export @fptosi32 : (f64) -> i32 {
 ^b0(%0: f64):
   %1 = cast.fptosi %0 : i32
