@@ -263,8 +263,11 @@ val<LHS> neg(const val<LHS>& val) {
 template <typename LHS, typename RHS>
 using ArithmeticResultType = std::common_type_t<decltype(+std::declval<LHS>()), decltype(+std::declval<RHS>())>;
 
-/// Binary operator helper for arithmetic operations with integer promotion
-#define DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(OP, OP_NAME, OP_TRACE)                                            \
+/// Binary operator helper for arithmetic operations with integer promotion.
+/// `WRAPS` marks the operators (+, -, *) whose signed result wraps around in two's complement, as it does in every
+/// compiled backend. Uncompiled execution computes them in the result type's unsigned counterpart and converts back
+/// (well-defined modulo 2^n), because plain signed overflow is undefined behavior in C++.
+#define DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(OP, OP_NAME, OP_TRACE, WRAPS)                                     \
 	template <typename LHS, typename RHS>                                                                              \
 	auto inline OP_NAME(LHS&& left, RHS&& right) {                                                                     \
 		using LHSVal = std::remove_cvref_t<LHS>;                                                                       \
@@ -284,26 +287,33 @@ using ArithmeticResultType = std::common_type_t<decltype(+std::declval<LHS>()), 
 			return val<resultType>(tc);                                                                                \
 		}                                                                                                              \
                                                                                                                        \
-		return val<resultType>(RawValueResolver<resultType>::getRawValue(std::forward<decltype(lValue)>(               \
-		    lValue)) OP RawValueResolver<resultType>::getRawValue(std::forward<decltype(rValue)>(rValue)));            \
+		auto lRaw = RawValueResolver<resultType>::getRawValue(std::forward<decltype(lValue)>(lValue));                 \
+		auto rRaw = RawValueResolver<resultType>::getRawValue(std::forward<decltype(rValue)>(rValue));                 \
+		if constexpr (WRAPS && std::is_integral_v<resultType> && std::is_signed_v<resultType>) {                       \
+			using unsignedType = std::make_unsigned_t<resultType>;                                                     \
+			return val<resultType>(                                                                                    \
+			    static_cast<resultType>(static_cast<unsignedType>(lRaw) OP static_cast<unsignedType>(rRaw)));          \
+		} else {                                                                                                       \
+			return val<resultType>(lRaw OP rRaw);                                                                      \
+		}                                                                                                              \
 	}                                                                                                                  \
 	/* The type OP_NAME converts both operands to. */                                                                  \
 	template <typename LBase, typename RBase>                                                                          \
 	using OP_NAME##_operand_t = ArithmeticResultType<LBase, RBase>;
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(+, add, ADD)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(+, add, ADD, true)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(-, sub, SUB)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(-, sub, SUB, true)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(*, mul, MUL)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(*, mul, MUL, true)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(/, div, DIV)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(/, div, DIV, false)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(%, mod, MOD)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(%, mod, MOD, false)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(>>, shr, RSH)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(>>, shr, RSH, false)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH, false)
 
 /// Binary operator helper for comparison operations (no promotion)
 #define DEFINE_BINARY_OPERATOR_HELPER(OP, OP_NAME, OP_TRACE, RES_TYPE)                                                 \

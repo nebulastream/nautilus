@@ -9,6 +9,7 @@ CPPCompilerFlags CPPCompilerFlags::create() {
 CPPCompilerFlags CPPCompilerFlags::createDefaultCompilerFlags() {
 	auto flags = create();
 	flags.addFlag(CXX_VERSION);
+	flags.addFlag(WRAPV);
 	// flags.addFlag(NO_TRIGRAPHS);
 	flags.addFlag(FPIC);
 	// flags.addFlag(WPARENTHESES_EQUALITY);
