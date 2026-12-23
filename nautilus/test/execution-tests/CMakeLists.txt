@@ -45,6 +45,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         SelectExecutionTest.cpp
         ShiftExecutionTest.cpp
         VectorizeBackendTest.cpp
+        VectorOpsBackendTest.cpp
 )
 
 if (ENABLE_TBC_BACKEND)

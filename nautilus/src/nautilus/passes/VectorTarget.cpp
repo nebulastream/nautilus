@@ -49,6 +49,20 @@ uint32_t bytesOf(Isa isa) {
 
 } // namespace
 
+bool VectorTarget::fits(ext::vec::Shape shape) const {
+	const uint32_t size = shape.isMask() ? 1 : shape.bytes();
+	switch (isa) {
+	case Isa::Neon:
+		return shape.lanes <= 4 && size <= 16;
+	case Isa::Avx2:
+		return (shape.lanes == 4 || shape.lanes == 8) && size <= 32;
+	case Isa::Avx512:
+		return shape.lanes >= 8 && size <= 64;
+	default:
+		return isa == Isa::Llvm;
+	}
+}
+
 bool VectorTarget::legal(VOp op, TypeId elem, uint8_t flags, TypeId from) const {
 	if (isa == Isa::None) {
 		return false;

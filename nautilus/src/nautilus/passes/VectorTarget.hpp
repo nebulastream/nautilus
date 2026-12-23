@@ -22,6 +22,10 @@ struct VectorTarget {
 	/// The backend vectorizes plain column loops itself: only what it cannot do (filters, appends, gathers) pays.
 	bool vectorizesItself = false;
 
+	/// Whether the registers of the target hold a vector or mask of this shape. The vectorizer only makes such; a
+	/// function that uses another one gets scalars instead of vectors.
+	[[nodiscard]] bool fits(ext::vec::Shape shape) const;
+
 	/// Whether the target lowers the operation. `elem` is the element type of the result (of the value for a store, of
 	/// the operands for a compare, a reduction or an extract), `from` the one of the operand of a cast.
 	[[nodiscard]] bool legal(ext::vec::VOp op, nir::TypeId elem, uint8_t flags,

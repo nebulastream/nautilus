@@ -430,6 +430,13 @@ class LegalizeVectorsPass final : public Pass {
 public:
 	explicit LegalizeVectorsPass(VectorTarget target) : target_(target) {
 	}
+	/// Whether the target has registers for every vector value of the function.
+	static bool fits(std::span<const nir::Inst> insts, const VectorTarget& target) {
+		return std::all_of(insts.begin(), insts.end(), [&](const nir::Inst& inst) {
+			const auto shape = shapeOf(static_cast<TypeId>(inst.type));
+			return !shape || target.fits(*shape);
+		});
+	}
 	[[nodiscard]] std::string_view name() const override {
 		return "legalizeVectors";
 	}
@@ -437,7 +444,7 @@ public:
 		bool any = false;
 		for (uint32_t f = 0; f < in.functions.size() && !any; ++f) {
 			const auto insts = in.functionInsts(f);
-			any = std::any_of(insts.begin(), insts.end(), [&](const nir::Inst& inst) {
+			any = !fits(insts, target_) || std::any_of(insts.begin(), insts.end(), [&](const nir::Inst& inst) {
 				return ext::vec::isVectorOp(inst.op) &&
 				       !Legalizer::isLegal(
 				           inst, target_,
@@ -454,7 +461,8 @@ public:
 		auto out = copyForRewrite(in);
 		for (uint32_t f = 0; f < in.functions.size(); ++f) {
 			auto fn = decode(in, f);
-			context.changes += Legalizer(fn, out, target_).run();
+			const auto target = fits(in.functionInsts(f), target_) ? target_ : VectorTarget {};
+			context.changes += Legalizer(fn, out, target).run();
 			encode(fn, out);
 		}
 		return out;
