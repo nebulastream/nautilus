@@ -12,6 +12,7 @@
 		"dev": "tsx watch src/index.ts",
 		"start": "node dist/index.js",
 		"test": "tsx --test test/*.test.ts",
+		"test:e2e": "tsx --test test/e2e/*.test.ts",
 		"typecheck": "tsc --noEmit && tsc -p tsconfig.test.json"
 	},
 	"dependencies": {

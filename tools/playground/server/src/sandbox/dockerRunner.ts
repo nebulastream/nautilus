@@ -8,20 +8,60 @@ export interface SandboxOutcome {
 	/** Exit code of the container (null if it was hard-killed). */
 	exitCode: number | null;
 	timedOut: boolean;
+	aborted?: boolean;
+	/** What the container runtime reported, for a container that did not start (exit codes 125 to 127, or null). */
+	launchError?: string;
 	/** Directory containing the runner's /out artifacts. */
 	outDir: string;
 	/** Call after the result has been assembled to remove the job dir. */
 	cleanup: () => Promise<void>;
 }
 
+/** What a container is given: the files of /in and the variables of the entrypoint. */
+export interface SandboxJob {
+	files: Record<string, string | Uint8Array>;
+	env: Record<string, string>;
+	/** Ends the container early; the outcome is then `aborted`. */
+	signal?: AbortSignal;
+	/** Never look for the image in a registry (it is built locally). */
+	localImageOnly?: boolean;
+}
+
+/** Runs a compile of the web UI: the environment is the options of the driver. */
+export function runInSandbox(jobId: string, source: string, backend: Backend, options: CompileOptions): Promise<SandboxOutcome> {
+	const env: Record<string, string> = { PG_BACKEND: backend };
+	if (options.enableLICM) {
+		env.PG_ENABLE_LICM = '1';
+	}
+	if (options.enableLocalCSE) {
+		env.PG_ENABLE_LOCAL_CSE = '1';
+	}
+	if (options.enableStrengthReduction) {
+		env.PG_ENABLE_STRENGTH_REDUCTION = '1';
+	}
+	if (options.enableDwarf) {
+		env.PG_ENABLE_DWARF = '1';
+	}
+	if (options.mlirPassPipeline) {
+		env.PG_MLIR_PASSES = options.mlirPassPipeline;
+	}
+	if (options.llvmPassPipeline) {
+		env.PG_LLVM_PASSES = options.llvmPassPipeline;
+	}
+	if (options.maxPipelineIterations !== undefined) {
+		env.PG_MAX_ITERATIONS = String(options.maxPipelineIterations);
+	}
+	return runJob(jobId, { files: { 'user_module.cpp': source }, env });
+}
+
 /**
- * Runs one compile job in an ephemeral, fully isolated runner container.
+ * Runs one job in an ephemeral, fully isolated runner container.
  * Both the clang compile of the user source and the tracing execution are
  * adversarial, so everything happens behind: no network, read-only rootfs,
  * tmpfs workdir, memory/cpu/pids caps, no capabilities, non-root user, and a
  * hard wall-clock kill on top of the in-container timeouts.
  */
-export async function runInSandbox(jobId: string, source: string, backend: Backend, options: CompileOptions): Promise<SandboxOutcome> {
+export async function runJob(jobId: string, job: SandboxJob): Promise<SandboxOutcome> {
 	const jobDir = path.join(config.jobRoot, jobId);
 	const inDir = path.join(jobDir, 'in');
 	const outDir = path.join(jobDir, 'out');
@@ -34,7 +74,10 @@ export async function runInSandbox(jobId: string, source: string, backend: Backe
 	// runner container writes /out as its non-root user — open the dir up.
 	// (Docker Desktop's mount layer is permissive, so this only bites on Linux.)
 	await chmod(outDir, 0o777);
-	await writeFile(path.join(inDir, 'user_module.cpp'), source, 'utf8');
+	await chmod(inDir, 0o755);
+	for (const [name, content] of Object.entries(job.files)) {
+		await writeFile(path.join(inDir, name), content, { mode: 0o644 });
+	}
 
 	const containerName = `pg-${jobId}`;
 	const args = [
@@ -58,48 +101,52 @@ export async function runInSandbox(jobId: string, source: string, backend: Backe
 		'--ulimit', 'fsize=268435456',
 		'--ulimit', 'core=0',
 		'--ulimit', 'nofile=256',
-		'-e', `PG_BACKEND=${backend}`,
 	];
-	if (options.enableLICM) {
-		args.push('-e', 'PG_ENABLE_LICM=1');
+	if (job.localImageOnly) {
+		args.push('--pull=never');
 	}
-	if (options.enableLocalCSE) {
-		args.push('-e', 'PG_ENABLE_LOCAL_CSE=1');
-	}
-	if (options.enableStrengthReduction) {
-		args.push('-e', 'PG_ENABLE_STRENGTH_REDUCTION=1');
-	}
-	if (options.enableDwarf) {
-		args.push('-e', 'PG_ENABLE_DWARF=1');
-	}
-	if (options.mlirPassPipeline) {
-		args.push('-e', `PG_MLIR_PASSES=${options.mlirPassPipeline}`);
-	}
-	if (options.llvmPassPipeline) {
-		args.push('-e', `PG_LLVM_PASSES=${options.llvmPassPipeline}`);
-	}
-	if (options.maxPipelineIterations !== undefined) {
-		args.push('-e', `PG_MAX_ITERATIONS=${options.maxPipelineIterations}`);
+	for (const [name, value] of Object.entries(job.env)) {
+		args.push('-e', `${name}=${value}`);
 	}
 	args.push(config.runnerImage);
 
-	const outcome = await new Promise<{ exitCode: number | null; timedOut: boolean }>((resolve) => {
-		const child = spawn(config.sandboxCmd, args, { stdio: 'ignore' });
+	const outcome = await new Promise<Pick<SandboxOutcome, 'exitCode' | 'timedOut' | 'aborted' | 'launchError'>>((resolve) => {
+		// The program's own output goes to files; this is what the container runtime has to say.
+		const child = spawn(config.sandboxCmd, args, { stdio: ['ignore', 'ignore', 'pipe'] });
 		let timedOut = false;
+		let aborted = false;
+		let launchError = '';
+		const kill = () => {
+			// `--rm` removes the container once the kill lands.
+			spawn(config.sandboxCmd, ['kill', containerName], { stdio: 'ignore' }).on('error', () => {});
+			child.kill('SIGKILL');
+		};
+		const abort = () => {
+			aborted = true;
+			kill();
+		};
 		const killTimer = setTimeout(() => {
 			timedOut = true;
-			// `--rm` removes the container once the kill lands.
-			spawn(config.sandboxCmd, ['kill', containerName], { stdio: 'ignore' });
-			child.kill('SIGKILL');
+			kill();
 		}, config.containerTimeoutMs);
-		child.on('error', () => {
+		const finish = (exitCode: number | null) => {
 			clearTimeout(killTimer);
-			resolve({ exitCode: null, timedOut });
+			job.signal?.removeEventListener('abort', abort);
+			resolve({ exitCode, timedOut, aborted, launchError });
+		};
+		if (job.signal?.aborted) {
+			abort();
+		} else {
+			job.signal?.addEventListener('abort', abort, { once: true });
+		}
+		child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+			launchError = (launchError + chunk).slice(0, 4096);
 		});
-		child.on('close', (code) => {
-			clearTimeout(killTimer);
-			resolve({ exitCode: code, timedOut });
+		child.on('error', (error) => {
+			launchError = error.message;
+			finish(null);
 		});
+		child.on('close', finish);
 	});
 
 	return {
