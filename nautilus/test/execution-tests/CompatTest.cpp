@@ -20,6 +20,8 @@
 #include <limits>
 #include <stdexcept>
 
+#if defined(ENABLE_COMPILER) && defined(ENABLE_TRACING) // images are compiled, and written from traced functions
+
 namespace nautilus::engine {
 namespace {
 
@@ -252,8 +254,10 @@ TEST_CASE("Compatibility: the payload of another build is rejected, its image us
 		checkCalls(engine, bytes);
 	}
 }
+#endif
 
-// hidden: runs only when named, with the directory to write to (README.md of the fixtures)
+// hidden: runs only when named, with the directory to write to (README.md of the fixtures), and only where there are
+// payloads: x86-64 Linux with mlir
 TEST_CASE("Compatibility: write the files of this version", "[.][compat-write]") {
 	const char* out = std::getenv("NAUTILUS_COMPAT_OUT");
 	REQUIRE(out != nullptr);
@@ -269,6 +273,7 @@ TEST_CASE("Compatibility: write the files of this version", "[.][compat-write]")
 	REQUIRE(artifact.hasPayload());
 	writeFile(fs::path(out) / "calls.nart", artifact.bytes);
 }
-#endif
 
 } // namespace nautilus::engine
+
+#endif

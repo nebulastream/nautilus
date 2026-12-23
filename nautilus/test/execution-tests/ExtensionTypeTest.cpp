@@ -17,6 +17,11 @@
 #include <stdexcept>
 
 #ifdef ENABLE_COMPILER
+#ifdef ENABLE_TBC_JIT
+namespace nautilus::compiler::tbc::jit {
+bool jitRuntimeAvailable(); // needs the stencils of Clang 19 and no ASan
+} // namespace nautilus::compiler::tbc::jit
+#endif
 
 namespace nautilus::compiler {
 namespace {
@@ -170,6 +175,15 @@ void onEveryBackend(const std::string& text, Check&& check) {
 	const auto module = parseModule(text);
 	for (const char* name : {"tbc", "tbc-jit", "cpp", "asmjit", "mlir"}) {
 		const bool jit = std::string(name) == "tbc-jit";
+#ifdef ENABLE_TBC_JIT
+		if (jit && !compiler::tbc::jit::jitRuntimeAvailable()) {
+			continue;
+		}
+#else
+		if (jit) {
+			continue;
+		}
+#endif
 		const auto* backend = nirbackend::NirBackendRegistry::instance().find(jit ? "tbc" : name);
 		if (backend == nullptr) {
 			continue;

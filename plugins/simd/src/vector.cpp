@@ -463,7 +463,7 @@ template <class T>
 VecValue<T> vec_shuffle(const VecValue<T>& a, const VecValue<T>& b, const int32_t* lanes) {
 	using Data = typename VecValue<T>::data_type;
 	using Index = simd::LaneIndex<T>;
-	return withInstance<T>([&]<size_t N>(const simd::Operations<T, N>& ops) {
+	return withInstance<T>([&]<size_t N>([[maybe_unused]] const simd::Operations<T, N>& ops) {
 		vector_data<Index, N> table;
 		for (size_t i = 0; i < N; ++i) {
 			table.data[i] = static_cast<Index>(static_cast<uint32_t>(lanes[i]) & (2 * N - 1));
