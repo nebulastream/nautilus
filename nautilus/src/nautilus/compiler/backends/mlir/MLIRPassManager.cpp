@@ -37,6 +37,8 @@ std::unique_ptr<mlir::Pass> createBoundedInlinerPass(mlir::ModuleOp module) {
 	return mlir::createInlinerPass({}, [maxRewrites](mlir::OpPassManager& pipeline) {
 		mlir::GreedyRewriteConfig config;
 		config.setMaxNumRewrites(maxRewrites);
+		// the default of the canonicalizer pass; the default of this struct also merges blocks
+		config.setRegionSimplificationLevel(mlir::GreedySimplifyRegionLevel::Normal);
 		pipeline.addPass(mlir::createCanonicalizerPass(config));
 	});
 }
