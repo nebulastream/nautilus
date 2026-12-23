@@ -40,8 +40,9 @@ public:
 			std::ofstream file(base + ".cpp");
 			file << translate(source);
 		}
+		// -fsigned-char: the char of MSL has a sign, that of the host's compiler has none on ARM Linux
 		const std::string command = std::string("\"") + NAUTILUS_GPU_TEST_CXX +
-		                            "\" -std=c++17 -O1 -ffp-contract=off -fno-strict-aliasing -w -shared -fPIC "
+		                            "\" -std=c++17 -O1 -fsigned-char -ffp-contract=off -fno-strict-aliasing -w -shared -fPIC "
 #ifdef __APPLE__
 		                            "-undefined dynamic_lookup "
 #endif
