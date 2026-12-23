@@ -1,6 +1,7 @@
 #include "common/DeviceFunctions.hpp"
 #include "common/SourceDevice.hpp"
 #include "nautilus/Engine.hpp"
+#include "nautilus/ModuleImage.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "partition/GpuPartition.hpp"
 #include <atomic>
@@ -32,6 +33,44 @@ TEST_CASE("Generated CUDA source on the host") {
 TEST_CASE("Generated Metal source on the host") {
 	auto engine = engineFor(gpu::DeviceKind::Metal);
 	deviceBehaviorTest(engine, gpu::DeviceKind::Metal, {.doubles = false, .wideAtomics = false});
+}
+
+/// The engine compiles device code on its promotion threads too, while the thread that registers a function compiles
+/// the next one.
+TEST_CASE("The source device compiles on several threads") {
+	gpu::testing::SourceDevice device(gpu::DeviceKind::Cuda);
+	std::atomic<uint32_t> correct {0};
+	std::vector<std::thread> threads;
+	for (uint32_t t = 0; t < 4; ++t) {
+		threads.emplace_back([&, t] {
+			for (uint32_t i = 0; i < 4; ++i) {
+				const uint32_t expected = 10 * t + i;
+				gpu::runtime::DeviceSource source;
+				source.source = "static void constant(unsigned* out) { *out = " + std::to_string(expected) + "u; }\n";
+				gpu::runtime::Kernel kernel;
+				kernel.name = "constant";
+				kernel.params = {{true, 8}};
+				source.kernels.push_back({"constant", kernel});
+				try {
+					auto module = device.load(source);
+					auto* out = static_cast<uint32_t*>(device.allocate(sizeof(uint32_t), true));
+					uint64_t argv = reinterpret_cast<uintptr_t>(out);
+					gpu::runtime::Launch launch;
+					launch.kernel = module->kernels.front().get();
+					launch.argv = &argv;
+					device.launch(launch);
+					correct += *out == expected;
+					device.release(out, true);
+				} catch (const gpu::GPUException&) {
+					// counted as not correct
+				}
+			}
+		});
+	}
+	for (auto& thread : threads) {
+		thread.join();
+	}
+	REQUIRE(correct == 16);
 }
 
 /// No kernel written with val<T> has a loop with two entries, but NIR allows one.

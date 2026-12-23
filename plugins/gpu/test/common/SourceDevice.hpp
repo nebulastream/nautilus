@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <new>
 #include <sstream>
 #include <string>
@@ -20,7 +21,8 @@ namespace nautilus::gpu::testing {
 
 /// A CUDA or Metal device for tests: it compiles the source the plugin generated for the device with the host's
 /// compiler (with `test/shim` in place of the device's library) and runs it on the grid emulator. What it does not test
-/// is the driver, and how the vendor's compiler reads the source.
+/// is the driver, and how the vendor's compiler reads the source. The engine uses a device from several threads, so
+/// this one can be, too.
 class SourceDevice final : public runtime::Device {
 public:
 	explicit SourceDevice(DeviceKind kind) : kind_(kind) {
@@ -40,6 +42,12 @@ public:
 		                       ("nautilus-gpu-" + std::to_string(getpid()) + "-" + std::to_string(++loads));
 		std::filesystem::create_directories(directory);
 		const auto base = (directory / "module").string();
+		// a directory for this call alone: another thread may be compiling, and removing its files, at the same time
+		static std::atomic<unsigned> modules {0};
+		const auto directory = std::filesystem::temp_directory_path() /
+		                       ("nautilus-gpu-" + std::to_string(getpid()) + "-" + std::to_string(++modules));
+		std::filesystem::create_directories(directory);
+		const auto base = (directory / "kernels").string();
 		{
 			std::ofstream file(base + ".cpp");
 			file << translate(source);
@@ -111,11 +119,15 @@ public:
 
 	void* allocate(size_t bytes, bool) override {
 		auto* pointer = ::operator new(bytes, std::align_val_t {64});
+		std::scoped_lock lock(mutex_);
 		allocations_[reinterpret_cast<uintptr_t>(pointer)] = bytes;
 		return pointer;
 	}
 	void release(void* pointer, bool) noexcept override {
-		allocations_.erase(reinterpret_cast<uintptr_t>(pointer));
+		{
+			std::scoped_lock lock(mutex_);
+			allocations_.erase(reinterpret_cast<uintptr_t>(pointer));
+		}
 		::operator delete(pointer, std::align_val_t {64});
 	}
 	void copyToDevice(void* target, const void* source, size_t bytes) override {
@@ -137,6 +149,7 @@ private:
 
 	bool owns(const void* pointer) const {
 		const auto address = reinterpret_cast<uintptr_t>(pointer);
+		std::scoped_lock lock(mutex_);
 		auto it = allocations_.upper_bound(address);
 		return it != allocations_.begin() && address - std::prev(it)->first < std::prev(it)->second;
 	}
@@ -190,6 +203,7 @@ private:
 	}
 
 	DeviceKind kind_;
+	mutable std::mutex mutex_;
 	std::map<uintptr_t, size_t> allocations_;
 };
 
