@@ -225,6 +225,15 @@ int iterationCount() {
 	return parsed > 0 ? parsed : DEFAULT_ITERATIONS;
 }
 
+// How often the optimizations under test fired; a 0 means that the peer for it tested nothing.
+void printOptimizationCounts() {
+	std::printf("optimizations applied:");
+	for (const auto& [name, count] : nautilus::fuzz::optimizationCounts()) {
+		std::printf(" %s=%lld", name.c_str(), static_cast<long long>(count));
+	}
+	std::printf("\n");
+}
+
 int builtinCorpus() {
 	const int iterations = iterationCount();
 	int toleratedFindings = 0;
@@ -253,6 +262,7 @@ int builtinCorpus() {
 		            toleratedFindings);
 	}
 	std::printf("\n");
+	printOptimizationCounts();
 	return 0;
 }
 
@@ -310,6 +320,7 @@ int survey(int iterations) {
 			std::printf("  exception: %s\n", example.what.c_str());
 		}
 	}
+	printOptimizationCounts();
 	return 0;
 }
 
@@ -361,6 +372,7 @@ int main(int argc, char** argv) {
 			nautilus::fuzz::runOne(buf.data(), buf.size());
 		}
 		std::printf("OK: %zu input(s) agreed across all backends + interpreter\n", inputs.size());
+		printOptimizationCounts();
 		return 0;
 	}
 	return builtinCorpus();

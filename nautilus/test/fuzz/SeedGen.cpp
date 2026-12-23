@@ -147,6 +147,18 @@ const auto& kindTableFor() {
 	}
 }
 
+/// Append a LoopIndex or LoopAcc leaf; legal only inside a loop body (generateNode's bias-chosen leaf branch).
+void writeLoopLeaf(Writer& w, Kind kind) {
+	w.byte(kind == Kind::LoopAcc ? 0x38 : 0x18);
+}
+
+/// Append the pointer-domain node `mem + LoopIndex` (generatePtrNode: PtrAdd over a PtrBase leaf).
+void writeElementPtr(Writer& w) {
+	w.byte(0x03);
+	w.byte(0x00);
+	writeLoopLeaf(w, Kind::LoopIndex);
+}
+
 /// Append a Kind::Const leaf holding `v` (generateNode's leaf branch).
 template <typename T>
 void writeConst(Writer& w, T v) {
@@ -466,6 +478,52 @@ void addCastBoundarySeeds(std::vector<Seed>& seeds) {
 	}
 }
 
+/// Counted loops over the shared buffer: a sum, a sum weighted by the index, and a weighted prefix sum written back in
+/// place. Random programs rarely address memory by a loop counter, and the loop optimizations (counter widening,
+/// `ir.enableLICM`, `ir.enableStrengthReduction`) are about little else. The first one counts in 32 bits, the other two
+/// in 64 (TracedEvalContext::wideCounter in EvalNautilus.hpp, which goes by the index of the Loop node).
+template <typename T>
+void addArrayLoopSeeds(std::vector<Seed>& seeds) {
+	const auto element = [](Writer& w) {
+		w.internalSelector();
+		w.selectIndex(Writer::indexOf(Kind::Load, kindTableFor<T>()));
+		writeElementPtr(w);
+	};
+	const auto weighted = [&](Writer& w) {
+		writeNode<T>(w, Kind::Mul, 2, [&](int i) { i == 0 ? element(w) : writeLoopLeaf(w, Kind::LoopIndex); });
+	};
+	const auto addToAcc = [&](Writer& w, const auto& term) {
+		writeNode<T>(w, Kind::Add, 2, [&](int i) { i == 0 ? writeLoopLeaf(w, Kind::LoopAcc) : term(w); });
+	};
+	const auto add = [&](const std::string& name, const auto& body) {
+		auto bytes = buildInput<T>(typeIdOf<T>(), [&](Writer& w) {
+			writeNode<T>(w, Kind::Loop, 3, [&](int i) {
+				if (i == 2) {
+					body(w);
+				} else {
+					writeConst<T>(w, i == 0 ? T(LOOP_MAX_TRIPS) : T(0));
+				}
+			});
+			// the arguments, which the program does not use, and the buffer
+			for (int i = 0; i < 3; ++i) {
+				w.raw<T>(T(0));
+			}
+			for (int i = 0; i < BUFFER_ELEMS; ++i) {
+				w.raw<T>(static_cast<T>(3 * i + 1));
+			}
+		});
+		seeds.push_back({name + "-" + typeSuffix<T>(), std::move(bytes)});
+	};
+	add("array-sum", [&](Writer& w) { addToAcc(w, element); });
+	add("array-weighted-sum", [&](Writer& w) { addToAcc(w, weighted); });
+	add("array-prefix-sum", [&](Writer& w) {
+		w.internalSelector();
+		w.selectIndex(Writer::indexOf(Kind::Store, kindTableFor<T>()));
+		writeElementPtr(w);
+		addToAcc(w, weighted);
+	});
+}
+
 std::vector<Seed> buildAllSeeds() {
 	std::vector<Seed> seeds;
 
@@ -516,6 +574,12 @@ std::vector<Seed> buildAllSeeds() {
 	addCastBoundarySeeds<double, uint64_t>(seeds);
 
 	addF32FoldRoundingSeeds(seeds);
+
+	addArrayLoopSeeds<int8_t>(seeds);
+	addArrayLoopSeeds<uint16_t>(seeds);
+	addArrayLoopSeeds<int32_t>(seeds);
+	addArrayLoopSeeds<int64_t>(seeds);
+	addArrayLoopSeeds<double>(seeds);
 
 	return seeds;
 }

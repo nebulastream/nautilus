@@ -68,15 +68,21 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 	add_test(NAME fuzz-replay-seeds COMMAND nautilus-fuzz-replay ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
 	# inputs of earlier findings (README.md "Regression inputs")
 	add_test(NAME fuzz-replay-regressions COMMAND nautilus-fuzz-replay ${CMAKE_CURRENT_SOURCE_DIR}/regressions)
+	# The compiler calls of the cpp backend take three quarters of a run. The two modes below multiply the compiles or
+	# check only what happens before a backend, so they leave it out; the weekly sweep has the save/load mode with it.
+	set(_fuzz_mode_backends "NAUTILUS_FUZZ_BACKENDS=mlir,tbc,tbc-jit,asmjit,tiered,interpreter")
 	# the same smoke corpus with the save/load mode: every kernel is also saved, loaded on a fresh engine and run (M5.5)
 	add_test(NAME fuzz-replay-smoke-save-load COMMAND nautilus-fuzz-replay)
-	set_tests_properties(fuzz-replay-smoke-save-load PROPERTIES ENVIRONMENT NAUTILUS_FUZZ_SAVE_LOAD=1)
+	set_tests_properties(fuzz-replay-smoke-save-load PROPERTIES ENVIRONMENT "NAUTILUS_FUZZ_SAVE_LOAD=1;${_fuzz_mode_backends}")
 	# the same smoke corpus with the edge-arithmetic mode: unguarded divisors, shift amounts and float to integer casts
 	# against an oracle that computes D10/D11 and expects the exception (06-semantics.md §4)
 	add_test(NAME fuzz-replay-smoke-edge-arith COMMAND nautilus-fuzz-replay)
 	set_tests_properties(fuzz-replay-smoke-edge-arith PROPERTIES ENVIRONMENT NAUTILUS_FUZZ_EDGE_ARITH=1)
+	# the same smoke corpus with the verifier after every stage of both pipelines
+	add_test(NAME fuzz-replay-smoke-verify COMMAND nautilus-fuzz-replay)
+	set_tests_properties(fuzz-replay-smoke-verify PROPERTIES ENVIRONMENT "NAUTILUS_IR_VERIFY=1;${_fuzz_mode_backends}")
 	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds fuzz-replay-regressions fuzz-replay-smoke-save-load
-			fuzz-replay-smoke-edge-arith PROPERTIES LABELS fuzz TIMEOUT 1200)
+			fuzz-replay-smoke-edge-arith fuzz-replay-smoke-verify PROPERTIES LABELS fuzz TIMEOUT 2400)
 endif ()
 
 # NIR format fuzzers (M1.6): the binary image loader, the verifier and the text parser. They link only nautilus-nir.

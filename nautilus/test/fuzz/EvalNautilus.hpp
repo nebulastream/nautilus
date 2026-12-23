@@ -4,16 +4,22 @@
 #include "Callees.hpp"
 #include "Types.hpp"
 #include <array>
+#include <functional>
 #include <limits>
+#include <map>
+#include <memory>
 #include <nautilus/control_flow.hpp>
 #include <nautilus/function.hpp>
+#include <nautilus/nautilus_function.hpp>
 #include <nautilus/select.hpp>
 #include <nautilus/static.hpp>
 #include <nautilus/val.hpp>
 #include <nautilus/val_enum.hpp>
 #include <nautilus/val_ptr.hpp>
 #include <span>
+#include <string>
 #include <type_traits>
+#include <variant>
 #include <vector>
 
 namespace nautilus::fuzz {
@@ -149,10 +155,10 @@ TracedValue<From> castThroughTraced(TracedValue<From> v, TypeId target) {
 }
 
 /// Traced mirror of EvalNative.hpp's clampTripCount: same
-/// reinterpret-to-unsigned-then-modulo, narrowed to val<int32_t> only after
+/// reinterpret-to-unsigned-then-modulo, converted to the counter type only after
 /// the modulo so both sides agree on the exact trip count.
-template <typename T>
-val<int32_t> clampTripCountTraced(TracedValue<T> raw) {
+template <typename T, typename Counter>
+val<Counter> clampTripCountTraced(TracedValue<T> raw) {
 	TracedValue<uint64_t> u(uint64_t(0));
 	if constexpr (std::is_floating_point_v<T>) {
 		u = clampFloatToIntTraced<T, uint64_t>(raw);
@@ -160,7 +166,7 @@ val<int32_t> clampTripCountTraced(TracedValue<T> raw) {
 		u = static_cast<TracedValue<uint64_t>>(static_cast<TracedValue<std::make_unsigned_t<T>>>(raw));
 	}
 	TracedValue<uint64_t> trips = u % TracedValue<uint64_t>(uint64_t(LOOP_MAX_TRIPS + 1));
-	return static_cast<val<int32_t>>(trips);
+	return static_cast<val<Counter>>(trips);
 }
 
 /// Decodes the probability hint a bool-domain If/Select node may carry (see
@@ -215,6 +221,8 @@ template <typename T>
 struct TracedLoopFrame {
 	TracedValue<T> index;
 	TracedValue<T> acc;
+	/// The counter itself, of which `index` is the conversion to T; see TracedEvalContext::wideCounter.
+	std::variant<val<int32_t>, val<int64_t>> counter;
 };
 
 /// Traced mirror of EvalNative.hpp's LoopSignal: one frame per enclosing
@@ -230,6 +238,9 @@ struct TracedLoopSignal {
 };
 
 template <typename T>
+class OutlinedFunctions;
+
+template <typename T>
 struct TracedEvalContext {
 	std::vector<TracedLoopFrame<T>> loopStack;
 	std::vector<TracedLoopSignal<T>> signalStack;
@@ -243,6 +254,15 @@ struct TracedEvalContext {
 	[[nodiscard]] bool useExplicit(int idx) const {
 		return explicitMode == 1 || (explicitMode == 2 && (idx & 1) != 0);
 	}
+	/// Whether the Loop node counts in 64 bits instead of 32: the counter of a loop over memory is a `val<size_t>` as
+	/// often as an `int`, and strength reduction (`ir.enableStrengthReduction`) only looks at the 64-bit one.
+	[[nodiscard]] static bool wideCounter(int idx) {
+		return (idx & 2) != 0;
+	}
+	/// The subtrees that are functions of their own, or null; see OutlinedFunctions.
+	OutlinedFunctions<T>* outlined = nullptr;
+	/// The node whose function is being evaluated: its own body must not call it again. -1 in the kernel.
+	int outlinedRoot = -1;
 };
 
 template <typename T>
@@ -252,6 +272,142 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 template <typename T>
 TracedValue<T> evalNautilusCall(const Ast& ast, const Node& n, std::span<const TracedValue<T>> args,
                                 TracedEvalContext<T>& ctx);
+
+/**
+ * @brief The subtrees of a program that the traced kernel calls as internal functions (`NautilusFunction`) instead of
+ * evaluating them in place.
+ *
+ * Without them a program is a single function: `Kind::Call` only reaches native helpers, so neither the calls between
+ * functions of a module nor the passes that remove them (`ir.inline`, `asmjit.enableInlining`) would run. The oracle
+ * evaluates the same tree, so a call has to be invisible in the result.
+ *
+ * What is outlined follows from the program alone, not from extra input bytes, so the byte layout of the corpus and of
+ * the saved findings stays what it is, and every peer calls the same functions. About half of the programs have none.
+ *
+ * The object must outlive the engines that trace the kernel: the tracer identifies a callee by the address of its
+ * definition.
+ */
+template <typename T>
+class OutlinedFunctions {
+public:
+	/// At most this many functions per program: every one is a compile of its own on some backends.
+	static constexpr std::size_t MAX_FUNCTIONS = 4;
+
+	OutlinedFunctions(const Ast& ast, std::size_t numArgs) : ast_(ast), numArgs_(numArgs) {
+		std::size_t mix = ast.nodes.size();
+		for (const Node& n : ast.nodes) {
+			mix = mix * 31 + static_cast<std::size_t>(n.kind);
+		}
+		if (ast.root < 0 || mix % 2 != 0) {
+			return;
+		}
+		for (int idx = 0; idx < static_cast<int>(ast.nodes.size()) && functions_.size() < MAX_FUNCTIONS; ++idx) {
+			if ((static_cast<std::size_t>(idx) + mix / 2) % 3 == 0 && isOperation(ast.nodes[idx].kind) &&
+			    isClosed(idx, 0, 0)) {
+				functions_.emplace(idx, makeFunction(idx));
+			}
+		}
+	}
+	OutlinedFunctions(const OutlinedFunctions&) = delete;
+	OutlinedFunctions& operator=(const OutlinedFunctions&) = delete;
+
+	[[nodiscard]] bool contains(int idx) const {
+		return functions_.contains(idx);
+	}
+
+	/// Calls the function of node @p idx. Every function takes the pointer and MAX_ARGS values, whatever the arity of
+	/// the kernel; the missing ones are zero.
+	TracedValue<T> call(int idx, val<T*> basePtr, std::span<const TracedValue<T>> args) {
+		std::array<TracedValue<T>, MAX_ARGS> a {TracedValue<T>(T(0)), TracedValue<T>(T(0)), TracedValue<T>(T(0)),
+		                                        TracedValue<T>(T(0))};
+		for (static_val<int> i = 0; i < static_cast<int>(numArgs_); ++i) {
+			a[i] = args[i];
+		}
+		return (*functions_.at(idx))(basePtr, a[0], a[1], a[2], a[3]);
+	}
+
+private:
+	static constexpr std::size_t MAX_ARGS = 4;
+	using Body = std::function<val<T>(val<T*>, val<T>, val<T>, val<T>, val<T>)>;
+
+	/// Whether the node is a value-domain operation: a function for a leaf tests nothing, and the pointer domain has no
+	/// function of its own.
+	static bool isOperation(Kind kind) {
+		switch (kind) {
+		case Kind::Const:
+		case Kind::Param:
+		case Kind::LoopIndex:
+		case Kind::LoopAcc:
+		case Kind::PtrBase:
+		case Kind::PtrAdd:
+		case Kind::PtrSub:
+			return false;
+		default:
+			return true;
+		}
+	}
+
+	/// Whether the subtree uses no loop outside of it. @p loops and @p breakable count the enclosing loops, and those
+	/// that a LoopBreak or LoopContinue can leave, inside the subtree.
+	[[nodiscard]] bool isClosed(int idx, int loops, int breakable) const {
+		const Node& n = ast_.nodes[idx];
+		switch (n.kind) {
+		case Kind::LoopIndex:
+		case Kind::LoopAcc:
+			return loops > 0;
+		case Kind::LoopBreak:
+		case Kind::LoopContinue:
+			if (loops == 0 || breakable == 0) {
+				return false;
+			}
+			break;
+		default:
+			break;
+		}
+		for (int k = 0; k < 3; ++k) {
+			if (n.kid[k] < 0) {
+				continue;
+			}
+			const bool inLoop = (n.kind == Kind::Loop && k == 2) || (n.kind == Kind::While && k >= 1) ||
+			                    (n.kind == Kind::StaticLoop && k == 1);
+			const bool inBreakable = inLoop && n.kind != Kind::StaticLoop;
+			if (!isClosed(n.kid[k], loops + (inLoop ? 1 : 0), breakable + (inBreakable ? 1 : 0))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	std::unique_ptr<NautilusFunction<Body>> makeFunction(int idx);
+
+	const Ast& ast_;
+	std::size_t numArgs_;
+	std::map<int, std::unique_ptr<NautilusFunction<Body>>> functions_;
+};
+
+/// The state of a new evaluation, of the kernel or of an outlined function.
+template <typename T>
+TracedEvalContext<T> makeEvalContext(const Ast& ast, val<T*> basePtr, OutlinedFunctions<T>* outlined) {
+	TracedEvalContext<T> ctx;
+	ctx.basePtr = basePtr;
+	ctx.lastPtr = basePtr + static_cast<int32_t>(BUFFER_ELEMS - 1);
+	ctx.explicitMode = !explicitControlFlowAllowed()
+	                       ? 0
+	                       : static_cast<int>((static_cast<size_t>(ast.root + 1) * 7 + ast.nodes.size()) % 3);
+	ctx.outlined = outlined;
+	return ctx;
+}
+
+template <typename T>
+std::unique_ptr<NautilusFunction<typename OutlinedFunctions<T>::Body>> OutlinedFunctions<T>::makeFunction(int idx) {
+	Body body = [this, idx](val<T*> basePtr, val<T> a, val<T> b, val<T> c, val<T> d) -> val<T> {
+		const std::array<TracedValue<T>, MAX_ARGS> args {a, b, c, d};
+		auto ctx = makeEvalContext<T>(ast_, basePtr, this);
+		ctx.outlinedRoot = idx;
+		return evalNautilusGeneric<T>(ast_, idx, std::span<const TracedValue<T>>(args.data(), numArgs_), ctx);
+	};
+	return std::make_unique<NautilusFunction<Body>>("outlined_" + std::to_string(idx), std::move(body));
+}
 
 /// Result of evaluating a pointer-domain node: the real val<T*> (for
 /// Load/Store/PtrToInt/Ptr-comparisons to consume) plus its buffer index
@@ -285,6 +441,18 @@ template <typename T>
 PtrEvalResult<T> evalNautilusPtr(const Ast& ast, int idx, std::span<const TracedValue<T>> args,
                                  TracedEvalContext<T>& ctx) {
 	const Node& n = ast.nodes[idx];
+	// `mem + i` with the index of the enclosing loop. The clamp of the general case cannot change that index (no loop
+	// makes more trips than the buffer has elements), so leave it out and add the counter itself, as a kernel that
+	// walks an array does: behind a remainder no backend or pass would recognize the address of a counted loop.
+	static_assert(LOOP_MAX_TRIPS <= BUFFER_ELEMS);
+	if (n.kind == Kind::PtrAdd && ast.nodes[n.kid[0]].kind == Kind::PtrBase &&
+	    ast.nodes[n.kid[1]].kind == Kind::LoopIndex) {
+		return std::visit(
+		    [&](const auto& counter) {
+			    return PtrEvalResult<T> {ctx.basePtr + counter, static_cast<val<int32_t>>(counter)};
+		    },
+		    ctx.loopStack.back().counter);
+	}
 	switch (n.kind) {
 	case Kind::PtrAdd:
 		if constexpr (std::is_same_v<T, bool>) {
@@ -346,6 +514,50 @@ val<bool> comparePtrTraced(Kind kind, val<T*> a, val<T*> b) {
 	}
 }
 
+/// Kind::Loop with a counter of type @p Counter.
+template <typename T, typename Counter>
+TracedValue<T> evalNautilusLoop(const Ast& ast, int idx, std::span<const TracedValue<T>> args,
+                                TracedEvalContext<T>& ctx) {
+	const Node& n = ast.nodes[idx];
+	TracedValue<T> rawCount = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+	val<Counter> trips = clampTripCountTraced<T, Counter>(rawCount);
+	TracedValue<T> acc = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+	ctx.signalStack.push_back(TracedLoopSignal<T> {});
+	if (ctx.useExplicit(idx)) {
+		For(val<Counter>(0), trips, [&](val<Counter> i) {
+			ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(i), acc, i});
+			acc = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+			ctx.loopStack.pop_back();
+			TracedLoopSignal<T>& sig = ctx.signalStack.back();
+			val<bool> doBreak = sig.breakRequested;
+			sig.breakRequested = val<bool>(false);
+			sig.continueRequested = val<bool>(false);
+			// a pending continue is the end of the body anyway
+			If(doBreak, [&] { Break(); });
+		});
+		ctx.signalStack.pop_back();
+		return acc;
+	}
+	for (val<Counter> i = 0; i < trips; i = i + 1) {
+		ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(i), acc, i});
+		acc = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+		ctx.loopStack.pop_back();
+		TracedLoopSignal<T>& sig = ctx.signalStack.back();
+		val<bool> doBreak = sig.breakRequested;
+		val<bool> doContinue = sig.continueRequested;
+		sig.breakRequested = val<bool>(false);
+		sig.continueRequested = val<bool>(false);
+		if (doBreak) {
+			break;
+		}
+		if (doContinue) {
+			continue;
+		}
+	}
+	ctx.signalStack.pop_back();
+	return acc;
+}
+
 /// Single traced evaluator for both the integer and float domains -- the
 /// traced mirror of EvalNative.hpp's evalNativeGeneric, merged from the
 /// former evalNautilusInt/evalNautilusFloat pair for the same reason (see
@@ -357,6 +569,9 @@ val<bool> comparePtrTraced(Kind kind, val<T*> a, val<T*> b) {
 template <typename T>
 TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const TracedValue<T>> args,
                                    TracedEvalContext<T>& ctx) {
+	if (ctx.outlined != nullptr && ctx.outlinedRoot != idx && ctx.outlined->contains(idx)) {
+		return ctx.outlined->call(idx, ctx.basePtr, args);
+	}
 	const Node& n = ast.nodes[idx];
 	switch (n.kind) {
 	case Kind::Const:
@@ -401,43 +616,8 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 			// exist) is never instantiated.
 			__builtin_unreachable();
 		} else {
-			TracedValue<T> rawCount = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
-			val<int32_t> trips = clampTripCountTraced<T>(rawCount);
-			TracedValue<T> acc = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
-			ctx.signalStack.push_back(TracedLoopSignal<T> {});
-			if (ctx.useExplicit(idx)) {
-				For(val<int32_t>(0), trips, [&](val<int32_t> i) {
-					ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(i), acc});
-					acc = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
-					ctx.loopStack.pop_back();
-					TracedLoopSignal<T>& sig = ctx.signalStack.back();
-					val<bool> doBreak = sig.breakRequested;
-					sig.breakRequested = val<bool>(false);
-					sig.continueRequested = val<bool>(false);
-					// a pending continue is the end of the body anyway
-					If(doBreak, [&] { Break(); });
-				});
-				ctx.signalStack.pop_back();
-				return acc;
-			}
-			for (val<int32_t> i = 0; i < trips; i = i + 1) {
-				ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(i), acc});
-				acc = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
-				ctx.loopStack.pop_back();
-				TracedLoopSignal<T>& sig = ctx.signalStack.back();
-				val<bool> doBreak = sig.breakRequested;
-				val<bool> doContinue = sig.continueRequested;
-				sig.breakRequested = val<bool>(false);
-				sig.continueRequested = val<bool>(false);
-				if (doBreak) {
-					break;
-				}
-				if (doContinue) {
-					continue;
-				}
-			}
-			ctx.signalStack.pop_back();
-			return acc;
+			return ctx.wideCounter(idx) ? evalNautilusLoop<T, int64_t>(ast, idx, args, ctx)
+			                            : evalNautilusLoop<T, int32_t>(ast, idx, args, ctx);
 		}
 	// Traced mirror of EvalNative.hpp's Kind::While: a real traced `for`
 	// bounded by the same LOOP_MAX_TRIPS cap (never unrolled), with a real
@@ -454,7 +634,7 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 			val<int32_t> trips = 0;
 			While([&] { return trips < val<int32_t>(LOOP_MAX_TRIPS); },
 			      [&] {
-				      ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc});
+				      ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc, trips});
 				      TracedValue<T> condVal = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
 				      // the host state is balanced on every path: the body is run once in C++ whatever Break does
 				      If(condVal == TracedValue<T>(T(0)), [&] { Break(); });
@@ -471,7 +651,7 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 			return acc;
 		}
 		for (val<int32_t> trips = 0; trips < val<int32_t>(LOOP_MAX_TRIPS); trips = trips + 1) {
-			ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc});
+			ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc, trips});
 			TracedValue<T> condVal = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
 			if (condVal == TracedValue<T>(T(0))) {
 				ctx.loopStack.pop_back();
@@ -527,8 +707,8 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 			const int64_t trips = static_cast<int64_t>(n.imm);
 			TracedValue<T> acc = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
 			for (static_val<int64_t> i = 0; i < trips; ++i) {
-				ctx.loopStack.push_back(
-				    TracedLoopFrame<T> {TracedValue<T>(static_cast<T>(static_cast<int64_t>(i))), acc});
+				ctx.loopStack.push_back(TracedLoopFrame<T> {TracedValue<T>(static_cast<T>(static_cast<int64_t>(i))),
+				                                            acc, val<int64_t>(static_cast<int64_t>(i))});
 				acc = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
 				ctx.loopStack.pop_back();
 			}
@@ -781,14 +961,11 @@ TracedValue<T> evalNautilusCall(const Ast& ast, const Node& n, std::span<const T
 
 } // namespace detail
 
+/// @p outlined holds the subtrees that become internal functions, built outside of the traced kernel.
 template <typename T>
-TracedValue<T> evalNautilus(const Ast& ast, val<T*> basePtr, std::span<const TracedValue<T>> args) {
-	detail::TracedEvalContext<T> ctx;
-	ctx.basePtr = basePtr;
-	ctx.lastPtr = basePtr + static_cast<int32_t>(BUFFER_ELEMS - 1);
-	ctx.explicitMode = !explicitControlFlowAllowed()
-	                       ? 0
-	                       : static_cast<int>((static_cast<size_t>(ast.root + 1) * 7 + ast.nodes.size()) % 3);
+TracedValue<T> evalNautilus(const Ast& ast, val<T*> basePtr, std::span<const TracedValue<T>> args,
+                            detail::OutlinedFunctions<T>* outlined = nullptr) {
+	auto ctx = detail::makeEvalContext<T>(ast, basePtr, outlined);
 	return detail::evalNautilusGeneric<T>(ast, ast.root, args, ctx);
 }
 

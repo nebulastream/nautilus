@@ -326,12 +326,13 @@ changes M4.2 and §2 step 2 as follows:
   machine, not by a microsecond figure.
 - **Tests.** Every execution test, plugin test and the fuzzer run each backend on the default pipeline; `legacy-tbc` and
   `legacy-asmjit` run the fallback. Tests of the 0.3 pass statistics, dumps and tbc lowering options pin
-  `tracing.nirTracer=false`; `CompilationStatisticsTest` has the NIR counterparts. Not ported from M4.2's list:
-  `TracingTest`, `RegionTest`, `NoThrowInferenceIntegrationTest`, `InvokeExceptionExecutionTest`'s trace-level cases,
+  `tracing.nirTracer=false`; `CompilationStatisticsTest` has the NIR counterparts. `TracingTest`, `RegionTest`,
+  `NoThrowInferenceIntegrationTest` and the trace-level cases of `InvokeExceptionExecutionTest` run the direct tracer
+  beside the 0.3 one; the trace corpus compares the SSA NIR of the two. Not ported from M4.2's list:
   `AliveVariableHashTest`, `tracing/CopyAttribution.*`, `TracingBenchmark`, the playground runner (pinned to the 0.3
   pipeline) and `tools/vscode-nautilus-ir`: they call the 0.3 API directly, which is still there. `test/data` is not
   regenerated for the same reason. Not started: the `api-compat` leg change, the corpus gates against the 0.3 baselines
-  (the corpus statistics now count the bridged IR), and the fuzzer's generation of D10/D11 edge cases.
+  (the corpus statistics now count the bridged IR), and the fuzzer's generation of D10/D11 edge cases (done since: `NAUTILUS_FUZZ_EDGE_ARITH`).
 - **Debug information and perf** ran on the 0.3 trace until M4.8, which gave NIR its debug producers; only `dump.copySites`
   still selects the 0.3 pipeline, and it is the one place the default depends on options.
 - **Found on the way.** Both NIR tracers wrote cleanup lists in registration order, although 13 §3.4 says destruction
@@ -1232,10 +1233,10 @@ criteria: [03 §6](03-conversion-and-passes.md).
   uses `bind.addr`, an extension operation, a function string attribute or an import of its own is not copied, nor one
   above `4 * ir.inline.maxInsts` instructions; the reason is in `irPasses.inline.decisions`. The exporter hash of every
   copied import is in `irPasses.inline.importedModules` (the key of 13 §7.3 is `nir::keyWithInlinedImports`; the caches
-  of M5 use it). **Not done, and why:** (1) the fuzzer harness has no mode that turns the optional passes on; the
-  `nir-run` corpus and the engine tests stand in until M2's fuzzer work (the replay driver reads `NAUTILUS_OPTIONS`, so
-  `ir.inline=true;ir.enableLICM=true;ir.enableStrengthReduction=true` runs it with every pass on); (2) loads are not
-  hoisted; (3) a copied exporter body keeps no debug locations; (4) a promoted exporter is not seen by an importer that
+  of M5 use it). **Fuzzer:** every backend has a peer with all optional passes
+  on (`nir-passes`), `tbc` one per pass, and the programs contain internal functions for the inlining and counted loops
+  over memory for the loop passes (`nautilus/test/fuzz/README.md`). **Not done, and why:** (1) the fuzzer compiles one
+  module per program, so cross-module inlining is covered by the engine tests only; (2) loads are not hoisted; (3) a copied exporter body keeps no debug locations; (4) a promoted exporter is not seen by an importer that
   inlined it (13 §4.4.3: the name refers to one module while the importer is linked).
 
 #### M3.9 Plugin pass hooks · S · deps: M3.7
@@ -1863,9 +1864,8 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   `JITCompiler::compileLoaded` (the tiered compiler's `compileModuleFrom`: the same tier 0 and promotion as a traced
   module, no tracing). `getFunction<Signature>` on a loaded module checks width and extension kind per position
   (`ModuleState::signatureCheck`); types without a NIR word (enums) are skipped. Re-saving a loaded module gives the same
-  bytes. **Fuzzer:** `NAUTILUS_FUZZ_SAVE_LOAD=1` (ctest `fuzz-replay-smoke-save-load`) saves and loads every arity kernel
-  of every NIR config on a fresh engine and compares with the oracle; the mixed, narrow, enum and pointer shapes are not
-  covered. **Not done:** loading does not register the module under its name (13 §8.5 says it can; no work package
+  bytes. **Fuzzer:** `NAUTILUS_FUZZ_SAVE_LOAD=1` (ctest `fuzz-replay-smoke-save-load`) saves and loads the kernel of every
+  NIR config on a fresh engine, in every signature shape, and compares with the oracle; the promoting peers are left out. **Not done:** loading does not register the module under its name (13 §8.5 says it can; no work package
   needs it); native payloads are M5.6; loader-fuzzer seeds for the new facts were not added because the image format
   gained no section (the existing seeds cover the loader).
 
