@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <nautilus/nautilus_function.hpp>
+#include <nautilus/val_std.hpp>
 #include <optional>
 #include <set>
 #include <string>
@@ -131,6 +132,32 @@ TEST_CASE("dump.after_each_nir_pass writes the NIR of every pass that changed th
 		// a pass that changes nothing writes nothing
 		options.setOption("ir.inline", false);
 		REQUIRE(filesOf(options).empty());
+	}
+}
+
+namespace {
+struct OnStack {
+	int64_t value = 0;
+};
+val<int64_t> optionalStackSlot(val<int64_t> x) {
+	val<OnStack> slot;
+	slot.set(&OnStack::value, x);
+	return slot.get(&OnStack::value) + x;
+}
+} // namespace
+
+TEST_CASE("dump.graph draws a function with a stack slot", "[passes][dump]") {
+	const TemporaryDirectory temporary;
+	for (const auto& backend : backends()) {
+		INFO(backend);
+		Options options;
+		options.setOption("engine.backend", backend);
+		options.setOption("tracing.nirTracer", false); // the graphs are of the 0.3 IR
+		options.setOption("dump.all", true);
+		options.setOption("dump.graph", true);
+		NautilusEngine engine(options);
+		auto function = engine.registerFunction(optionalStackSlot);
+		REQUIRE(function(4) == 8);
 	}
 }
 
