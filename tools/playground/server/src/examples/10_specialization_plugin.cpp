@@ -13,7 +13,7 @@ using namespace nautilus;
 //
 // Both functions land in one module, so the backend tabs contain both —
 // scroll the "LLVM IR (optimized)" tab and compare how the hinted variant
-// is laid out (the hints only take effect with the MLIR backend).
+// is laid out. The other backends fold what the hints decide on the NIR.
 void playground_register(engine::NautilusModule& m) {
 	m.registerFunction<val<int32_t>(val<int32_t>, val<bool*>, val<int32_t*>)>(
 	    "sumPlain", [](val<int32_t> size, val<bool*> mask, val<int32_t*> array) {
