@@ -263,15 +263,22 @@ val<LHS> neg(const val<LHS>& val) {
 template <typename LHS, typename RHS>
 using ArithmeticResultType = std::common_type_t<decltype(+std::declval<LHS>()), decltype(+std::declval<RHS>())>;
 
-/// Binary operator helper for arithmetic operations with integer promotion
-#define DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(OP, OP_NAME, OP_TRACE)                                            \
+/// The operands of a shift are promoted separately, without the usual arithmetic conversions: the shifted value keeps
+/// the promoted type of the left operand whatever the type of the shift amount, so `int >> unsigned` is still an
+/// arithmetic shift of an `int`. The amount is converted to that type as well, which keeps every valid amount.
+template <typename LHS, typename RHS>
+using ShiftOperandType = decltype(+std::declval<LHS>());
+
+/// Binary operator helper for arithmetic operations with integer promotion. Both operands are converted to
+/// `OPERAND_TYPE<LBase, RBase>` before the operation is applied.
+#define DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(OP, OP_NAME, OP_TRACE, OPERAND_TYPE)                              \
 	template <typename LHS, typename RHS>                                                                              \
 	auto inline OP_NAME(LHS&& left, RHS&& right) {                                                                     \
 		using LHSVal = std::remove_cvref_t<LHS>;                                                                       \
 		using RHSVal = std::remove_cvref_t<RHS>;                                                                       \
 		using LBase = typename LHSVal::basic_type;                                                                     \
 		using RBase = typename RHSVal::basic_type;                                                                     \
-		using commonType = ArithmeticResultType<LBase, RBase>;                                                         \
+		using commonType = OPERAND_TYPE<LBase, RBase>;                                                                 \
 		using resultType = decltype(std::declval<LBase>() OP std::declval<RBase>());                                   \
                                                                                                                        \
 		auto&& lValue = cast_value<LHS, commonType>(std::forward<LHS>(left));                                          \
@@ -289,21 +296,21 @@ using ArithmeticResultType = std::common_type_t<decltype(+std::declval<LHS>()), 
 	}                                                                                                                  \
 	/* The type OP_NAME converts both operands to. */                                                                  \
 	template <typename LBase, typename RBase>                                                                          \
-	using OP_NAME##_operand_t = ArithmeticResultType<LBase, RBase>;
+	using OP_NAME##_operand_t = OPERAND_TYPE<LBase, RBase>;
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(+, add, ADD)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(+, add, ADD, ArithmeticResultType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(-, sub, SUB)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(-, sub, SUB, ArithmeticResultType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(*, mul, MUL)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(*, mul, MUL, ArithmeticResultType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(/, div, DIV)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(/, div, DIV, ArithmeticResultType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(%, mod, MOD)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(%, mod, MOD, ArithmeticResultType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(>>, shr, RSH)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(>>, shr, RSH, ShiftOperandType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH, ShiftOperandType)
 
 /// Binary operator helper for comparison operations (no promotion)
 #define DEFINE_BINARY_OPERATOR_HELPER(OP, OP_NAME, OP_TRACE, RES_TYPE)                                                 \
