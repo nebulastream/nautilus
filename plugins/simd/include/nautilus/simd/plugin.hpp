@@ -1,11 +1,11 @@
 #pragma once
-// Force-link / auto-registration header for the nautilus-simd MLIR intrinsic plugin.
+// Force-link / auto-registration header for the nautilus-simd backend intrinsics.
 //
 // Problem: *PluginInit.cpp TUs live in a static archive (nautilus-simd). The
 // linker only pulls object files from an archive to satisfy unresolved external
 // symbol references. Because the anonymous-namespace registrar in
 // SimdPluginInit.cpp has no external linkage, the linker strips that TU and
-// the static initializer that registers MLIR vector intrinsics never runs.
+// the static initializer that registers the vector intrinsics never runs.
 //
 // Solution: this header forward-declares the (externally-linked) registration
 // function and calls it from an anonymous-namespace static initializer.
@@ -15,7 +15,7 @@
 // the archive, registering the intrinsics before main().
 //
 // Usage: #include <nautilus/simd/plugin.hpp> in any TU that links against
-// nautilus-simd as a static archive and needs MLIR vector intrinsics.
+// nautilus-simd as a static archive and needs the native vector instructions.
 
 #include "nautilus/config.hpp"
 
