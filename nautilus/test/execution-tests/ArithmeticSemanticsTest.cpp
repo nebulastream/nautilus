@@ -8,10 +8,12 @@
 #include "ExecutionTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/exceptions/ArithmeticException.hpp"
+#include "nautilus/nautilus_function.hpp"
 #include "nautilus/val.hpp"
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <string>
 #include <type_traits>
@@ -171,6 +173,48 @@ void checkShifts(NautilusEngine& engine) {
 			REQUIRE(shr(x, amount) == static_cast<int64_t>(expectedShr));
 		}
 	}
+}
+
+// Functions that a caller inlines and that never return: with the check known to fail, nothing but the throw is left of
+// them. MLIR's inliner took the end of such a function for its return and crashed on the results of the call.
+val<int32_t> alwaysThrowsBody(val<int32_t> a) {
+	return a / val<int32_t>(0);
+}
+auto alwaysThrows = NautilusFunction {"alwaysThrows", alwaysThrowsBody};
+
+val<int32_t> usesAlwaysThrowsBody(val<int32_t> a) {
+	return alwaysThrows(a) + a;
+}
+auto usesAlwaysThrows = NautilusFunction {"usesAlwaysThrows", usesAlwaysThrowsBody};
+
+val<int32_t> throwsInCallee(val<int32_t> a) {
+	val<int32_t> result = a;
+	if (a > 10) {
+		result = usesAlwaysThrows(a) * a;
+	}
+	return result;
+}
+
+void throwsInVoidCallee(val<int32_t*> out) {
+	static auto store = NautilusFunction {"storeQuotient", std::function<void(val<int32_t*>)>([](val<int32_t*> p) {
+		                                      *p = val<int32_t>(1) % val<int32_t>(0);
+	                                      })};
+	store(out);
+	*out = 1;
+}
+
+TEST_CASE("A callee whose division always fails throws through its callers (D10)", "[arithmetic][d10]") {
+	forEachD10Backend([](NautilusEngine& engine) {
+		auto throws = engine.registerFunction(throwsInCallee);
+		REQUIRE(throws(3) == 3);
+		REQUIRE_THROWS_AS(throws(11), ArithmeticException);
+		auto always = engine.registerFunction(usesAlwaysThrowsBody);
+		REQUIRE_THROWS_AS(always(3), ArithmeticException);
+		auto stores = engine.registerFunction(throwsInVoidCallee);
+		int32_t out = 7;
+		REQUIRE_THROWS_AS(stores(&out), ArithmeticException);
+		REQUIRE(out == 7);
+	});
 }
 
 TEST_CASE("A shift amount is masked to the width of the promoted type (D10)", "[arithmetic][d10]") {
