@@ -50,7 +50,8 @@ struct Product {
 struct Min {
 	template <typename T>
 	static constexpr T identity() {
-		return std::numeric_limits<T>::has_infinity ? std::numeric_limits<T>::infinity() : std::numeric_limits<T>::max();
+		return std::numeric_limits<T>::has_infinity ? std::numeric_limits<T>::infinity()
+		                                            : std::numeric_limits<T>::max();
 	}
 	template <typename T>
 	val<T> operator()(val<T> a, val<T> b) const {
@@ -95,9 +96,10 @@ using IndexOf = decltype(+std::declval<typename KernelParameterOf<N>::raw_type>(
 
 template <typename Body>
 constexpr void checkBody() {
-	static_assert(std::is_empty_v<Body> && std::default_initializable<Body>,
-	              "the body of a parallel loop is a lambda without captures: it runs on the device, where the variables "
-	              "of the host function do not exist. Pass what it needs as arguments after the body");
+	static_assert(
+	    std::is_empty_v<Body> && std::default_initializable<Body>,
+	    "the body of a parallel loop is a lambda without captures: it runs on the device, where the variables "
+	    "of the host function do not exist. Pass what it needs as arguments after the body");
 }
 
 /// `name`, or a variation of it if another loop of the process has it: functions are told apart by their names.
