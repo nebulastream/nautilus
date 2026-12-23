@@ -54,17 +54,8 @@ void checkNarrowArgument(NautilusEngine& engine, const std::string& name, std::i
 }
 
 void narrowCallArgumentTest(NautilusEngine& engine) {
-	const auto backend = engine.getNameOfBackend();
-	// tbc (also on NIR) on Apple arm64 passes narrow unsigned arguments through dyncall's signed types, where dyncall
-	// packs stack arguments by size.
-	bool narrowUnsignedSupported = true;
-#if defined(__APPLE__) && defined(__aarch64__)
-	narrowUnsignedSupported = narrowUnsignedSupported && backend != "tbc" && backend != "nirtbc";
-#endif
-	if (narrowUnsignedSupported) {
-		checkNarrowArgument<uint8_t>(engine, "ui8", {0, 1, 127, 128, 255});
-		checkNarrowArgument<uint16_t>(engine, "ui16", {0, 1, 32767, 32768, 65535});
-	}
+	checkNarrowArgument<uint8_t>(engine, "ui8", {0, 1, 127, 128, 255});
+	checkNarrowArgument<uint16_t>(engine, "ui16", {0, 1, 32767, 32768, 65535});
 	checkNarrowArgument<uint32_t>(engine, "ui32", {0, 1, 2147483647u, 2147483648u, 4294967295u});
 	checkNarrowArgument<int8_t>(engine, "i8", {0, 1, -1, 127, -128});
 	checkNarrowArgument<int16_t>(engine, "i16", {0, 1, -1, 32767, -32768});
@@ -77,6 +68,44 @@ TEST_CASE("Narrow Call Argument Interpreter Test") {
 	auto engine = nautilus::testing::makeEngine("interpreter");
 	narrowCallArgumentTest(engine);
 }
+
+#ifdef ENABLE_TBC_BACKEND
+namespace {
+
+// The last arguments do not fit into the registers of any ABI; floats do not count towards the integer registers.
+int64_t mixedArguments(uint8_t a, float, uint16_t b, int8_t c, double, int16_t d, uint8_t e, uint16_t f, uint8_t g,
+                       uint16_t h, uint8_t i, uint16_t j, int8_t k, uint8_t l) {
+	const int64_t values[] = {a, b, c, d, e, f, g, h, i, j, k, l};
+	int64_t result = 0;
+	for (auto value : values) {
+		result = result * 31 + value;
+	}
+	return result;
+}
+
+val<int64_t> passMixed(val<uint8_t> a, val<uint16_t> b, val<int8_t> c, val<int16_t> d) {
+	return invoke(mixedArguments, a, val<float>(1.0f), b, c, val<double>(2.0), d, a, b, a, b, a, b, c, a);
+}
+
+} // namespace
+
+// tbc places the arguments itself, and on Apple arm64 a narrow one differently in a register and on the stack
+TEST_CASE("Narrow Call Argument in registers and on the stack") {
+	auto engine = nautilus::testing::makeEngine("tbc");
+	auto compiled = engine.registerFunction(passMixed);
+	for (int a : {0, 127, 128, 255}) {
+		for (int b : {1, 32768, 65535}) {
+			const auto u8 = static_cast<uint8_t>(a);
+			const auto u16 = static_cast<uint16_t>(b);
+			const auto i8 = static_cast<int8_t>(a);
+			const auto i16 = static_cast<int16_t>(b);
+			INFO(a << ", " << b);
+			REQUIRE(compiled(u8, u16, i8, i16) ==
+			        mixedArguments(u8, 1.0f, u16, i8, 2.0, i16, u8, u16, u8, u16, u8, u16, i8, u8));
+		}
+	}
+}
+#endif
 
 #ifdef ENABLE_TRACING
 TEST_CASE("Narrow Call Argument Compiler Test") {
