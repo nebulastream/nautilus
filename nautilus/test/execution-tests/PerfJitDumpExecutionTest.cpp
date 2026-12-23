@@ -299,7 +299,12 @@ TEST_CASE("Perf jitdump: magic and pid identify the file") {
 }
 
 TEST_CASE("Perf jitdump: JIT_CODE_LOAD records name every compiled function") {
-	auto dump = compilePerfJitDump();
+	// Without optimization the nested function stays a call. At -O3 it is inlined into its only caller, and an internal
+	// function nothing calls anymore has no code to name.
+	auto dump = compilePerfJitDump([](Options& o) {
+		perfOnlyOptions(o);
+		o.setOption("optimizationLevel", 0);
+	});
 	REQUIRE_FALSE(dump.codeLoads.empty());
 
 	auto hasNameContaining = [&](std::string_view needle) {

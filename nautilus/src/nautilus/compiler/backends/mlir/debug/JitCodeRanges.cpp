@@ -30,8 +30,8 @@ std::string qualifiedName(llvm::StringRef symbolName, const llvm::DIInliningInfo
 			continue;
 		}
 		// Regions are told apart from genuinely inlined function calls by
-		// elimination: every real function in this object has a symbol in the
-		// link graph, and a region never does. (DWARF offers nothing more
+		// elimination: every real function has a symbol in the link graph or
+		// was defined by the module, and a region never is. (DWARF offers nothing more
 		// direct here -- a region's synthetic subprogram is shaped exactly
 		// like any other, and a marker in DW_AT_linkage_name does not survive:
 		// LLVM does not emit linkage names for abstract subprograms, so a
@@ -101,14 +101,23 @@ std::vector<JitCodeRange> computeCodeRanges(const llvm::jitlink::Symbol& symbol,
 	return ranges;
 }
 
-llvm::StringSet<> collectFunctionNames(llvm::jitlink::LinkGraph& graph) {
-	llvm::StringSet<> functionNames;
+llvm::StringSet<> collectFunctionNames(llvm::jitlink::LinkGraph& graph, const llvm::StringSet<>& moduleFunctions) {
+	llvm::StringSet<> functionNames = moduleFunctions;
 	for (const auto* symbol : graph.defined_symbols()) {
 		if (symbol->hasName()) {
 			functionNames.insert(llvm::StringRef(*symbol->getName()));
 		}
 	}
 	return functionNames;
+}
+
+llvm::Error keepFunctionSymbols(llvm::jitlink::LinkGraph& graph) {
+	for (auto* symbol : graph.defined_symbols()) {
+		if (symbol->hasName() && symbol->isCallable()) {
+			symbol->setLive(true);
+		}
+	}
+	return llvm::Error::success();
 }
 
 } // namespace nautilus::compiler::mlir

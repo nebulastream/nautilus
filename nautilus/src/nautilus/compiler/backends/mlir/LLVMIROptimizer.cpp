@@ -5,10 +5,17 @@
 #include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRThreadState.hpp"
 #include "nautilus/compiler/backends/mlir/debug/DebugInfoOptions.hpp"
+#include <llvm/ADT/STLExtras.h>
+#include <llvm/ADT/SmallPtrSet.h>
+#include <llvm/ADT/SmallVector.h>
 #include <llvm/Analysis/AliasAnalysis.h>
+#include <llvm/Analysis/LoopInfo.h>
 #include <llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/DebugInfoMetadata.h>
+#include <llvm/IR/Dominators.h>
+#include <llvm/IR/InstIterator.h>
+#include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IRReader/IRReader.h>
 #include <llvm/Passes/PassBuilder.h>
@@ -65,6 +72,58 @@ llvm::Error runLLVMPassPipeline(llvm::Module& module, const std::string& pipelin
 	}
 	modulePasses.run(module, moduleAnalyses);
 	return llvm::Error::success();
+}
+
+/// Marks the calls that run in a loop, directly or through the function they are in, to be inlined if the callee is not
+/// too large. All other calls are left to the cost model of LLVM's inliner.
+///
+/// LLVM has no profile that tells it which calls are hot, and its threshold leaves a helper of about a hundred
+/// operations a call. In a loop that costs far more than the call: the loop is not vectorized and nothing is hoisted
+/// out of the helper. Elsewhere the threshold is right, and keeps a module that calls a large helper from many places
+/// from being compiled once per place. (The string attributes that adjust the threshold do not help: LLVM reads them
+/// after its analysis, which stops at the unadjusted threshold.)
+void inlineCallsInLoops(llvm::Module& module) {
+	constexpr unsigned MAX_INSTRUCTIONS = 1000;
+	llvm::SmallPtrSet<llvm::Function*, 8> calledInLoop;
+	llvm::SmallVector<llvm::Function*, 8> worklist;
+	const auto definedCallee = [](llvm::Instruction& instruction) -> llvm::Function* {
+		auto* call = llvm::dyn_cast<llvm::CallBase>(&instruction);
+		auto* callee = call != nullptr ? call->getCalledFunction() : nullptr;
+		return callee != nullptr && !callee->isDeclaration() ? callee : nullptr;
+	};
+	const auto visit = [&](llvm::Instruction& instruction) {
+		auto* callee = definedCallee(instruction);
+		if (callee == nullptr) {
+			return;
+		}
+		auto& call = llvm::cast<llvm::CallBase>(instruction);
+		if (callee->getInstructionCount() <= MAX_INSTRUCTIONS && !call.isNoInline()) {
+			call.addFnAttr(llvm::Attribute::AlwaysInline);
+		}
+		if (calledInLoop.insert(callee).second) {
+			worklist.push_back(callee);
+		}
+	};
+	for (auto& function : module) {
+		// most functions call nothing that could be inlined: no loop analysis for them
+		if (llvm::none_of(llvm::instructions(function), definedCallee)) {
+			continue;
+		}
+		const llvm::DominatorTree dominators(function);
+		const llvm::LoopInfo loops(dominators);
+		for (const auto* loop : loops) {
+			for (auto* block : loop->blocks()) {
+				for (auto& instruction : *block) {
+					visit(instruction);
+				}
+			}
+		}
+	}
+	while (!worklist.empty()) {
+		for (auto& instruction : llvm::instructions(*worklist.pop_back_val())) {
+			visit(instruction);
+		}
+	}
 }
 
 } // namespace
@@ -152,6 +211,10 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 				global.setVisibility(llvm::GlobalValue::DefaultVisibility);
 				global.setDSOLocal(false);
 			}
+		}
+
+		if (getOptimizationLevel(options) > 0) {
+			inlineCallsInLoops(*llvmIRModule);
 		}
 
 		// Dump LLVM IR BEFORE optimization so tests / developers can see

@@ -3,6 +3,7 @@
 #if defined(__linux__)
 
 #include "nautilus/compiler/JitSymbolRegistry.hpp"
+#include <llvm/ADT/StringSet.h>
 #include <llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h>
 
 namespace nautilus::compiler::mlir {
@@ -25,7 +26,7 @@ namespace nautilus::compiler::mlir {
 // does not care about record ordering -- it only ever appends to a table.
 class JitSymbolRegistrationPlugin : public llvm::orc::ObjectLinkingLayer::Plugin {
 public:
-	JitSymbolRegistrationPlugin(bool emitRegionSymbols, ModuleIndex moduleIndex);
+	JitSymbolRegistrationPlugin(bool emitRegionSymbols, ModuleIndex moduleIndex, llvm::StringSet<> moduleFunctions);
 
 	void modifyPassConfig(llvm::orc::MaterializationResponsibility& mr, llvm::jitlink::LinkGraph& graph,
 	                      llvm::jitlink::PassConfiguration& config) override;
@@ -47,6 +48,7 @@ public:
 private:
 	bool emitRegionSymbols_;
 	ModuleIndex moduleIndex_;
+	llvm::StringSet<> moduleFunctions_;
 };
 
 } // namespace nautilus::compiler::mlir

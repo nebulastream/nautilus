@@ -465,6 +465,12 @@ private:
 				function.setResultAttr(0, attribute, M::UnitAttr::get(&ctx_));
 			}
 		}
+		// only this module calls an internal function (13 §4.5): LLVM may change its convention and drops the body once
+		// every call is inlined, instead of generating code that nothing reaches
+		if (record.visibility == static_cast<uint8_t>(nir::Visibility::Internal)) {
+			function.setPrivate();
+			function->setAttr("llvm.linkage", M::LLVM::LinkageAttr::get(&ctx_, M::LLVM::Linkage::Internal));
+		}
 		functions_.push_back(function);
 	}
 
@@ -1223,6 +1229,7 @@ private:
 				auto helperType = builder_.getFunctionType({}, {functionType});
 				auto helperFunction = M::func::FuncOp::create(builder_, module_.getLoc(), helper, helperType);
 				helperFunction.setPrivate();
+				helperFunction->setAttr("llvm.linkage", M::LLVM::LinkageAttr::get(&ctx_, M::LLVM::Linkage::Internal));
 				auto* entry = helperFunction.addEntryBlock();
 				builder_.setInsertionPointToStart(entry);
 				auto constant = M::func::ConstantOp::create(builder_, module_.getLoc(), functionType, name);

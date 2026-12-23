@@ -23,20 +23,24 @@ namespace nautilus::compiler::mlir {
 
 using namespace ::mlir;
 
-/// The inliner, with a bound on the rewrites of the canonicalizer it runs on each function.
+/// The configuration of the canonicalizer, with a bound on its rewrites.
 ///
-/// MLIR's inliner canonicalizes every function, and the greedy driver behind that has no limit of its own. It does not
-/// terminate on a loop it has itself made unreachable by folding a branch: with the entry edge gone the loop counter
-/// becomes its own operand (`%i = arith.addi %i, %c0`), and the fold of `addi(x, 0)` then returns the operation's own
-/// result, which the driver takes for an in-place update and repeats forever. The bound is 64 rewrites per operation
-/// of the module (at least 65,536); a function that reaches it keeps valid IR, and LLVM removes the dead loop.
-std::unique_ptr<mlir::Pass> createBoundedInlinerPass(mlir::ModuleOp module) {
+/// The greedy driver behind the canonicalizer has no limit of its own. It does not terminate on a loop it has itself
+/// made unreachable by folding a branch: with the entry edge gone the loop counter becomes its own operand
+/// (`%i = arith.addi %i, %c0`), and the fold of `addi(x, 0)` then returns the operation's own result, which the driver
+/// takes for an in-place update and repeats forever. The bound is 64 rewrites per operation of the module (at least
+/// 65,536); a function that reaches it keeps valid IR, and LLVM removes the dead loop.
+mlir::GreedyRewriteConfig boundedRewrites(mlir::ModuleOp module) {
 	int64_t operations = 0;
 	module->walk([&](mlir::Operation*) { ++operations; });
-	const int64_t maxRewrites = std::max<int64_t>(int64_t {1} << 16, operations * 64);
-	return mlir::createInlinerPass({}, [maxRewrites](mlir::OpPassManager& pipeline) {
-		mlir::GreedyRewriteConfig config;
-		config.setMaxNumRewrites(maxRewrites);
+	mlir::GreedyRewriteConfig config;
+	config.setMaxNumRewrites(std::max<int64_t>(int64_t {1} << 16, operations * 64));
+	return config;
+}
+
+/// The inliner, which also canonicalizes every function.
+std::unique_ptr<mlir::Pass> createBoundedInlinerPass(mlir::ModuleOp module) {
+	return mlir::createInlinerPass({}, [config = boundedRewrites(module)](mlir::OpPassManager& pipeline) {
 		pipeline.addPass(mlir::createCanonicalizerPass(config));
 	});
 }
@@ -55,6 +59,8 @@ std::unique_ptr<mlir::Pass> getMLIROptimizationPass(MLIRPassManager::Optimizatio
 	switch (optimizationPass) {
 	case MLIRPassManager::OptimizationPass::Inline:
 		return createBoundedInlinerPass(module);
+	case MLIRPassManager::OptimizationPass::Canonicalize:
+		return mlir::createCanonicalizerPass(boundedRewrites(module));
 	}
 	throw NotImplementedException("pass is not supported");
 }
