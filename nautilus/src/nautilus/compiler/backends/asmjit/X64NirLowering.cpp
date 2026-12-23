@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -3327,6 +3328,8 @@ private:
 		lowerRet(callee.insts.back());
 		auto result = std::move(callee.inlineResult);
 		f_ = caller;
+		// what the body branches to out of line goes after the caller's own body
+		std::move(callee.cold.begin(), callee.cold.end(), std::back_inserter(caller->cold));
 		if (result.has_value() && static_cast<TypeId>(inst.type) != TypeId::Void) {
 			bindResult(id, *result);
 		}
