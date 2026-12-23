@@ -1982,9 +1982,11 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   compilation through the tiered compiler (`JITCompiler::compileRecorded`), `nautilus_executable_call` with exceptions as a
   status, raw function pointers for functions that cannot throw, stale handles rejected, `libnautilus-c`
   (`ENABLE_C_API_SHARED_LIBRARY`) with the export test in a CI leg, `docs/c-api.md`. Tests: `nautilus/test/c-api-tests`, strict
-  C11 programs on every backend. Measured in a cloud session (`chainedIf`, 300 branches, `asmjit`): recorded through the C API
-  in 0.28 ms, against 0.6 ms of tracing for `chainedIfExplicit` and 10 ms for the implicit `chainedIf`; the verification of
-  the recorded module is about a quarter of the instructions of a build and compile. **Open:** `nautilus/c/ir.h` (SSA-level builder, inspection, passes), save/load/inspect, namer and
+  C11 programs on every backend. Measured in a cloud session (300 branches, `asmjit`,
+  recording and compilation together): 2.1 ms through the C API, 1.8 ms for the explicit C++ constructs (0.3 ms of it
+  tracing) and 9.7 ms for native `if`s (8.0 ms of it tracing). The build calls of the C API take 0.13 ms, but the conversion
+  of the recorded module, a part of tracing in C++, belongs to its compilation, as does the verification of the module
+  (about a quarter of the instructions of a build and compile). **Open:** `nautilus/c/ir.h` (SSA-level builder, inspection, passes), save/load/inspect, namer and
   resolver, runtime bindings, imports and data objects, may-throw native callees with capture thunks, extension ops,
   the Rust bindgen smoke test.
 
