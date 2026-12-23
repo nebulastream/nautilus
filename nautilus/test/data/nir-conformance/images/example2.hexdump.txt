@@ -1,4 +1,4 @@
-# structural hash 5a450d4bb63cfa42a723a0d82bb3d1a9
+# structural hash 286e337ab37818d8652d588d5dbf7c3a
 NIR image, magic ok
 version 1.0
 compat features: none
