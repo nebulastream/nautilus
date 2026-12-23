@@ -83,24 +83,6 @@ void TagMap::erase(const Snapshot& key) {
 	table_[hole].epoch = 0;
 }
 
-void TagMap::eraseFrom(uint32_t firstOp) {
-	// the survivors are written back into a table of the next epoch
-	std::vector<Entry> survivors;
-	for (size_t i = 0; i < capacity_; ++i) {
-		if (table_[i].epoch == epoch_ && table_[i].op < firstOp) {
-			survivors.push_back(table_[i]);
-		}
-	}
-	size_ = 0;
-	if (++epoch_ == 0) {
-		std::memset(static_cast<void*>(table_), 0, capacity_ * sizeof(Entry));
-		epoch_ = 1;
-	}
-	for (const auto& entry : survivors) {
-		set(entry.key, entry.op);
-	}
-}
-
 void TagMap::grow() {
 	Entry* old = table_;
 	const size_t oldCapacity = capacity_;
@@ -197,6 +179,7 @@ void FlatTrace::reset(nir::Module& module) {
 	cursor_ = 0;
 	openCheckpoints_ = 0;
 	predLog_.clear();
+	tagLog_.clear();
 	tags.clear();
 	recs.push_back(nir::Inst {});
 	meta.push_back({});
@@ -232,6 +215,9 @@ void FlatTrace::markOperation(uint32_t first, const Snapshot* snapshot, TypedVal
 	// a snapshot without a tag is the one of an operation recorded optimistically: it has no entry
 	if (snapshot != nullptr && snapshot->getTag() != nullptr) {
 		tags.set(*snapshot, first);
+		if (openCheckpoints_ > 0) {
+			tagLog_.push_back(*snapshot);
+		}
 	}
 }
 
@@ -386,6 +372,7 @@ FlatTrace::Checkpoint FlatTrace::checkpoint(uint32_t entryBlock) {
 	cp.entryBlock = entryBlock;
 	cp.currentRegion = currentRegion;
 	cp.predLog = predLog_.size();
+	cp.tagLog = tagLog_.size();
 	cp.regionLogSize = regionLog.size();
 	++openCheckpoints_;
 	return cp;
@@ -402,11 +389,17 @@ void FlatTrace::release(const Checkpoint&) {
 	--openCheckpoints_;
 	if (openCheckpoints_ == 0) {
 		predLog_.clear();
+		tagLog_.clear();
 	}
 }
 
 void FlatTrace::rollback(const Checkpoint& cp) {
-	tags.eraseFrom(cp.records);
+	// only the tag-map entries the scope added: an arm that restarts at a native branch usually added none, and a walk
+	// of the table per restart would make a chain of such arms quadratic
+	while (tagLog_.size() > cp.tagLog) {
+		tags.erase(tagLog_.back());
+		tagLog_.pop_back();
+	}
 	// the predecessors added to blocks that existed before the checkpoint (the others are dropped below)
 	while (predLog_.size() > cp.predLog) {
 		const auto block = predLog_.back();

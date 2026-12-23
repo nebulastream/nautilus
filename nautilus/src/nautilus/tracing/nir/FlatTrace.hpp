@@ -52,10 +52,6 @@ public:
 	void set(const Snapshot& key, uint32_t op);
 	/// Removes @p key (backward-shift deletion, which keeps the probe sequences of linear probing intact).
 	void erase(const Snapshot& key);
-	/// Removes every entry bound to a record id of @p firstOp or later: the insertions of a rolled-back span of the
-	/// trace. Walks the whole table, which a restart of an optimistic scope can afford and `set` cannot afford to
-	/// avoid.
-	void eraseFrom(uint32_t firstOp);
 	/// Empties the map in constant time (the entries of an earlier epoch count as free); a table that grew beyond
 	/// @p keepCapacity slots is replaced by a small one, so the next trace of a thread starts with the table the last
 	/// one needed and does not grow it again.
@@ -200,7 +196,7 @@ public:
 	/// The sizes of the tables when a scope started recording without tags, and the marks of the undo logs.
 	struct Checkpoint {
 		uint32_t records = 0, blocks = 0, conds = 0, allocas = 0, returns = 0, regions = 0, entryBlock = 0;
-		size_t predLog = 0, regionLogSize = 0;
+		size_t predLog = 0, tagLog = 0, regionLogSize = 0;
 		FlatRegion currentRegion = NO_FLAT_REGION;
 	};
 	/// Opens a checkpoint. @p entryBlock is the block the scope records into, which exists before the checkpoint; every
@@ -271,6 +267,7 @@ private:
 	uint32_t openCheckpoints_ = 0;
 	Snapshot lastMerge_;
 	std::vector<uint32_t> predLog_; // blocks whose predecessor list got an entry while a checkpoint was open
+	std::vector<Snapshot> tagLog_;  // the keys that got into the tag map while a checkpoint was open
 	/// A new record of a block that is not the current one never happens, so the position of the cursor in the current
 	/// block is all a replay needs.
 	void passJumps();

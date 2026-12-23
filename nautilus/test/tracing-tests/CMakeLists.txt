@@ -5,6 +5,7 @@ add_executable(nautilus-tracing-unit-tests
         AliveVariableHashTest.cpp
         ArenaTest.cpp
         ChunkPoolTest.cpp
+        FlatTraceTest.cpp
         TrieTest.cpp
 )
 

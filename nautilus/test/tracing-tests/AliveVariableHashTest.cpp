@@ -95,4 +95,24 @@ TEST_CASE("AliveVariableHash reset clears live entries", "[AliveVariableHash]") 
 	REQUIRE(avh.hash() == 0);
 }
 
+TEST_CASE("AliveVariableHash reset clears every live entry wherever it is", "[AliveVariableHash]") {
+	AliveVariableHash avh;
+	// the table keeps the size of the largest trace, the later rounds use a part of it
+	for (const auto& ids : std::vector<std::vector<uint32_t>> {
+	         {100000}, {0, 100000}, {3}, {0, 1, 700, 799}, {99999, 5}, {64, 63, 128}, {}}) {
+		for (auto id : ids) {
+			avh.increment(id);
+			avh.increment(id);
+		}
+		REQUIRE(avh.size() == ids.size());
+		avh.reset();
+		REQUIRE(avh.size() == 0);
+		REQUIRE(avh.hash() == 0);
+		for (auto id : {0u, 1u, 3u, 5u, 63u, 64u, 128u, 700u, 799u, 99999u, 100000u}) {
+			REQUIRE_FALSE(avh.isAlive(id));
+			REQUIRE_FALSE(avh.tryDecrement(id));
+		}
+	}
+}
+
 } // namespace nautilus::tracing

@@ -305,6 +305,36 @@ int64_t cfRegionInArmRef(int64_t x) {
 	return x > 0 ? (x > 5 ? 1 : 2) + 10 : 0;
 }
 
+// a construct and a region recorded before the native branch that restarts the arm, in every arm of a chain
+val<int64_t> cfRestartedChain(val<int64_t> x) {
+	val<int64_t> r = 0;
+	for (static_val<int> i = 0; i < 20; i++) {
+		If(x > i, [&] {
+			If(r > 7, [&] { r = r + 1; }, [&] { r = r + 2; });
+			region([&] {
+				if (r > 11) {
+					r = r + 3;
+				}
+			});
+			if (r > 30) {
+				r = r - 20;
+			}
+		});
+	}
+	return r;
+}
+int64_t cfRestartedChainRef(int64_t x) {
+	int64_t r = 0;
+	for (int i = 0; i < 20; ++i) {
+		if (x > i) {
+			r += r > 7 ? 1 : 2;
+			r += r > 11 ? 3 : 0;
+			r -= r > 30 ? 20 : 0;
+		}
+	}
+	return r;
+}
+
 // the explicit twin of the corpus' chainedIf
 int chainLength = 30;
 [[maybe_unused]] val<int64_t> cfChainedIf(val<int64_t> x) {
@@ -499,6 +529,9 @@ TEST_CASE("Explicit control flow: an arm whose paths all leave makes the rest un
 TEST_CASE("Explicit control flow mixed with native control flow", "[explicit-control-flow]") {
 	SECTION("a native if inside an arm") {
 		checkAgainstOracle(nirEngines(), cfNativeIfInArm, cfNativeIfInArmRef, {-1, 0, 3, 5, 10, 11, 40});
+	}
+	SECTION("arms that restart after they recorded constructs and regions") {
+		checkAgainstOracle(nirEngines(), cfRestartedChain, cfRestartedChainRef, {-1, 0, 1, 4, 9, 13, 19, 20, 100});
 	}
 	SECTION("native ifs before and after a construct") {
 		checkAgainstOracle(nirEngines(), cfNativeBeforeAndAfter, cfNativeBeforeAndAfterRef,
