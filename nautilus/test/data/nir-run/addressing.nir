@@ -155,3 +155,111 @@ func export @sharedIndex : (ptr, i32) -> i64 {
 }
 ; run @sharedIndex(buf, 5) = 85
 ; run @sharedIndex(buf, -5) = -85
+
+; an index of 32 bits: the address may extend it (AArch64: `[base, w, sxtw #k]`), with garbage above its 32 bits
+func export @signedIndex : (i64, i32) -> i64 {
+  alloca 32 align 8
+^b0(%0: i64, %1: i32):
+  %2 = alloca 0
+  %3 = add %2, 16:i64
+  store %2, 111:i64
+  %5 = add %2, 8:i64
+  store %5, 222:i64
+  store %3, 333:i64
+  %8 = add %2, 24:i64
+  store %8, 444:i64
+  %10 = cast.trunc %0 : i32
+  %11 = add %10, %1
+  %12 = cast.sext %11 : i64
+  %13 = mul %12, 8:i64
+  %14 = add %3, %13
+  %15 = load %14 : i64
+  ret %15
+}
+; run @signedIndex(0, 0) = 333
+; run @signedIndex(-2, 0) = 111
+; run @signedIndex(2147483647, -2147483648) = 222
+; run @signedIndex(12884901888, 1) = 444
+; run @signedIndex(4294967295, 0) = 222
+
+func export @unsignedIndex : (i64, i32) -> i32 {
+  alloca 16 align 8
+^b0(%0: i64, %1: i32):
+  %2 = alloca 0
+  store %2, 85899345930:i64
+  %4 = add %2, 8:i64
+  store %4, 171798691870:i64
+  %6 = cast.trunc %0 : i32
+  %7 = add %6, %1
+  %8 = cast.zext %7 : i64
+  %9 = shl %8, 2:i64
+  %10 = add %2, %9
+  %11 = load %10 : i32
+  ret %11
+}
+; run @unsignedIndex(0, 0) = 10
+; run @unsignedIndex(4294967295, 2) = 20
+; run @unsignedIndex(-1, 3) = 30
+; run @unsignedIndex(4294967296, 3) = 40
+
+; not scaled, and the sum itself is the result
+func export @byteIndex : (i64, i32) -> i64 {
+  alloca 8 align 8
+^b0(%0: i64, %1: i32):
+  %2 = alloca 0
+  store %2, 578437695752307201:i64
+  %4 = add %2, 4:i64
+  %5 = cast.sext %1 : i64
+  %6 = add %4, %5
+  %7 = load %6 : i8
+  %8 = cast.zext %7 : i64
+  %9 = cast.sext %1 : i64
+  %10 = add %0, %9
+  %11 = mul %10, 1000:i64
+  %12 = add %11, %8
+  %13 = cast.zext %1 : i64
+  %14 = add %13, %12
+  ret %14
+}
+; run @byteIndex(5, 0) = 5005
+; run @byteIndex(5, 3) = 8011
+; run @byteIndex(5, -4) = 4294968293
+
+; scaled by more than any access or extended add takes
+func export @wideScale : (i64, i32) -> i64 {
+^b0(%0: i64, %1: i32):
+  %2 = cast.sext %1 : i64
+  %3 = mul %2, 16:i64
+  %4 = add %0, %3
+  %5 = cast.zext %1 : i64
+  %6 = mul %5, 64:i64
+  %7 = add %4, %6
+  ret %7
+}
+; run @wideScale(1, 2) = 161
+; run @wideScale(1, -1) = 274877906865
+
+; a loaded value that is sign-extended, and read at its own width
+func export @loadExtended : (i64) -> i64 {
+  alloca 8 align 8
+^b0(%0: i64):
+  %1 = alloca 0
+  store %1, %0
+  %3 = load %1 : i32
+  %4 = cast.sext %3 : i64
+  %5 = cmp.lt.u %3, 7:i32
+  %6 = select %5, 1000:i64, 0:i64
+  %7 = load %1 : i8
+  %8 = cast.sext %7 : i64
+  %9 = cast.zext %7 : i64
+  %10 = load %1 : i16
+  %11 = cast.sext %10 : i64
+  %12 = add %4, %6
+  %13 = add %12, %8
+  %14 = add %13, %9
+  %15 = add %14, %11
+  ret %15
+}
+; run @loadExtended(5) = 1020
+; run @loadExtended(-2) = 248
+; run @loadExtended(4294967301) = 1020

@@ -121,9 +121,10 @@ struct AddressParts {
 	int32_t disp = 0;
 };
 
-constexpr uint8_t kConstValue = 1;  ///< a constant that no code defines: consumers fold or rematerialise it
-constexpr uint8_t kAddressPart = 2; ///< an address computation that every consumer folds into its memory operand
-constexpr uint8_t kScaledIndex = 4; ///< a scaled index that every address add folds
+constexpr uint8_t kConstValue = 1;    ///< a constant that no code defines: consumers fold or rematerialise it
+constexpr uint8_t kAddressPart = 2;   ///< an address computation that every consumer folds into its memory operand
+constexpr uint8_t kScaledIndex = 4;   ///< a scaled index that every address add folds
+constexpr uint8_t kExtendedIndex = 8; ///< the extension of a 32-bit index that the address it belongs to folds
 
 constexpr uint8_t kEmitsCompare = 1; ///< a `condbr` or `select` that emits the compare of its condition itself
 constexpr uint8_t kNotEmitted = 2;   ///< a compare that its users emit
@@ -146,6 +147,7 @@ struct Fn {
 	std::vector<uint32_t> addressUses; ///< uses as the address of a load or store that the address fits
 	std::vector<uint32_t> scaledUses;  ///< uses as the scaled index of a foldable address add in the same block
 	std::vector<uint8_t> deferred;
+	std::vector<uint8_t> signExtended; ///< a narrow value whose load extended it to 64 bits
 	std::vector<uint64_t> constBits;
 	std::vector<uint32_t> soleUser;    ///< for a value with one use: the instruction that uses it
 	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare
@@ -349,6 +351,13 @@ private:
 		if (const auto c = constOf(r)) {
 			return gpConst(*c);
 		}
+		if (isExtendedIndexDeferred(r)) {
+			// its user does not fold it after all
+			const auto index = extendedIndex(r);
+			const Gp wide = cc.newInt64();
+			index.isSigned ? cc.sxtw(wide.x(), index.reg) : cc.mov(wide.w(), index.reg);
+			return wide;
+		}
 		return regOf(r).as<Gp>();
 	}
 
@@ -486,6 +495,7 @@ private:
 		f.fusedCompare.assign(n, 0);
 		f.shared.assign(f.blocks.size(), 0);
 		f.soleUser.assign(n, nir::NONE);
+		f.signExtended.assign(n, 0);
 		f.preds.assign(f.blocks.size(), 0);
 		f.converted.assign(f.blocks.size(), 0);
 		const auto& record = m_.functions[function];
@@ -650,12 +660,59 @@ private:
 		return nir::isValueRef(r) && (f_->deferred[r] & kAddressPart) != 0;
 	}
 
+	bool isExtendedIndexDeferred(Ref r) const {
+		return nir::isValueRef(r) && (f_->deferred[r] & kExtendedIndex) != 0;
+	}
+
+	struct ExtendedIndex {
+		Gp reg; ///< the W register that is extended
+		bool isSigned;
+
+		arm::Shift by(uint32_t shift) const {
+			return isSigned ? a64::sxtw(shift) : a64::uxtw(shift);
+		}
+	};
+	ExtendedIndex extendedIndex(Ref cast) {
+		const auto& inst = F().insts[cast];
+		return {gp(inst.a).w(), (inst.flags & 15) == 0};
+	}
+
+	/// True when the 32-bit operand of the extension `id` can be extended by the one address that reads it, scaled or
+	/// not: `[base, w, sxtw #k]`, or an `add` with an extended register.
+	bool foldsIntoAddress(uint32_t id, const nir::Inst& inst) {
+		const auto& f = F();
+		if (!addressFusion_ || static_cast<TypeId>(inst.type) != TypeId::I64 || constOf(inst.a).has_value()) {
+			return false;
+		}
+		uint32_t user = f.soleUser[id];
+		if (user == nir::NONE || f.blockOf[user] != f.blockOf[id]) {
+			return false;
+		}
+		if (const auto scaled = scaledOf(user)) {
+			// only as a scaled index that the address adds fold: they shift the register by up to 4
+			return scaled->first == id && scaled->second <= 4 && f.scaledUses[user] == f.useCount[user];
+		}
+		if (static_cast<N>(f.insts[user].op) != N::Add) {
+			return false;
+		}
+		const auto parts = matchAddress(user);
+		return parts.has_value() && parts->offset == id && parts->scaledInput == nir::NONE;
+	}
+
 	Mem memFromParts(const AddressParts& parts) {
 		auto base = gp(parts.base);
 		if (parts.offset == nir::NONE) {
 			return a64::ptr(base, parts.disp);
 		}
+		if (isExtendedIndexDeferred(parts.offset)) {
+			const auto index = extendedIndex(parts.offset);
+			return a64::ptr(base, index.reg, index.by(0));
+		}
 		if (parts.scaledInput != nir::NONE && isScaledIndexDeferred(parts.offset)) {
+			if (isExtendedIndexDeferred(parts.scaledInput)) {
+				const auto index = extendedIndex(parts.scaledInput);
+				return a64::ptr(base, index.reg, index.by(parts.shift));
+			}
 			auto index = gp(parts.scaledInput);
 			return parts.shift == 0 ? a64::ptr(base, index) : a64::ptr(base, index, arm::lsl(parts.shift));
 		}
@@ -961,7 +1018,13 @@ private:
 			emitAddConst(d.x(), base.x(), static_cast<uint64_t>(static_cast<int64_t>(parts.disp)), false, 64);
 			return;
 		}
-		if (parts.scaledInput != nir::NONE && isScaledIndexDeferred(parts.offset)) {
+		if (isExtendedIndexDeferred(parts.offset)) {
+			const auto index = extendedIndex(parts.offset);
+			cc.add(d.x(), base.x(), index.reg.x(), index.by(0));
+		} else if (foldsIndex && isExtendedIndexDeferred(parts.scaledInput)) {
+			const auto index = extendedIndex(parts.scaledInput);
+			cc.add(d.x(), base.x(), index.reg.x(), index.by(parts.shift));
+		} else if (foldsIndex) {
 			cc.add(d.x(), base.x(), gp(parts.scaledInput).x(), arm::lsl(parts.shift));
 		} else {
 			cc.add(d.x(), base.x(), gp(parts.offset).x());
@@ -1515,9 +1578,21 @@ private:
 		const auto kind = inst.flags & 15;
 		const auto from = typeOfRef(inst.a);
 		const auto to = static_cast<TypeId>(inst.type);
+		if (kind <= 1 && bitsOf(from) == 32 && foldsIntoAddress(id, inst)) {
+			F().deferred[id] |= kExtendedIndex;
+			return;
+		}
 		switch (kind) {
 		case 0: { // sext
 			Gp src = gp(inst.a);
+			if (nir::isValueRef(inst.a) && F().signExtended[inst.a] != 0) {
+				bool reused = false;
+				Gp d = destGp(id, inst.a, &reused);
+				if (!reused) {
+					cc.mov(d.x(), src.x());
+				}
+				return;
+			}
 			Gp d = destGp(id, inst.a);
 			switch (bitsOf(from)) {
 			case 8:
@@ -1672,6 +1747,20 @@ private:
 
 	// ---- memory -----------------------------------------------------------------------------------------------
 
+	/// True when one of the next instructions sign-extends the loaded value: the load can do that itself, and whoever
+	/// reads the value at its own width does not see it.
+	bool isSignExtendedLater(uint32_t id) const {
+		constexpr uint32_t MAX_DISTANCE = 8;
+		const auto end = std::min(static_cast<uint32_t>(f_->insts.size()), id + MAX_DISTANCE);
+		for (uint32_t i = id + 1; i < end; ++i) {
+			const auto& inst = f_->insts[i];
+			if (static_cast<N>(inst.op) == N::Cast && inst.a == id && (inst.flags & 15) == 0) {
+				return static_cast<TypeId>(inst.type) == TypeId::I64;
+			}
+		}
+		return false;
+	}
+
 	void lowerLoad(uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
 		const auto mem = memOperand(inst.a);
@@ -1681,6 +1770,11 @@ private:
 			return;
 		}
 		Gp d = defGp(id);
+		if (t != TypeId::Bool && bitsOf(t) < 64 && isSignExtendedLater(id)) {
+			F().signExtended[id] = 1;
+			bitsOf(t) == 32 ? cc.ldrsw(d.x(), mem) : bitsOf(t) == 16 ? cc.ldrsh(d.x(), mem) : cc.ldrsb(d.x(), mem);
+			return;
+		}
 		switch (bitsOf(t)) {
 		case 8:
 			cc.ldrb(d.w(), mem);
