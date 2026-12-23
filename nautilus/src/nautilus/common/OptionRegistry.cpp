@@ -38,6 +38,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"dump.after_nir_tracing", OptionType::Bool, "false", false, {}},
 	    {"dump.after_nir_conversion", OptionType::Bool, "false", false, {}},
 	    {"dump.after_nir_passes", OptionType::Bool, "false", false, {}},
+	    {"dump.after_each_nir_pass", OptionType::Bool, "false", false, {}},
 	    {"tracing.verifyNir", OptionType::Bool, "false", false, {}},
 	    {"tracing.nirAttributesFile", OptionType::String, "", false, {}},
 	    {"tracing.nirChain", OptionType::Bool, "false", false, {}},

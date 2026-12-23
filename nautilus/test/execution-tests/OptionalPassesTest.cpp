@@ -4,7 +4,13 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/config.hpp"
 #include <catch2/catch_all.hpp>
+#include <cstdlib>
+#include <filesystem>
 #include <nautilus/nautilus_function.hpp>
+#include <optional>
+#include <set>
+#include <string>
+#include <unistd.h>
 
 using namespace nautilus;
 using namespace nautilus::engine;
@@ -48,6 +54,32 @@ int64_t statistic(const compiler::CompilationStatistics& stats, const std::strin
 	return std::get<int64_t>(*value);
 }
 
+/// A fresh directory that is the process's temporary directory while this object lives.
+struct TemporaryDirectory {
+	TemporaryDirectory() {
+		if (const char* value = std::getenv("TMPDIR")) {
+			previous = value;
+		}
+		path = std::filesystem::temp_directory_path() / ("nautilus-optional-passes-" + std::to_string(::getpid()));
+		std::filesystem::create_directories(path);
+		::setenv("TMPDIR", path.c_str(), 1);
+	}
+	~TemporaryDirectory() {
+		if (previous) {
+			::setenv("TMPDIR", previous->c_str(), 1);
+		} else {
+			::unsetenv("TMPDIR");
+		}
+		std::error_code ignored;
+		std::filesystem::remove_all(path, ignored);
+	}
+	TemporaryDirectory(const TemporaryDirectory&) = delete;
+	TemporaryDirectory& operator=(const TemporaryDirectory&) = delete;
+
+	std::filesystem::path path;
+	std::optional<std::string> previous;
+};
+
 } // namespace
 
 TEST_CASE("no pass runs on a default compile: irPasses.pipelineIterations is 0", "[passes][statistics]") {
@@ -63,6 +95,42 @@ TEST_CASE("no pass runs on a default compile: irPasses.pipelineIterations is 0",
 		REQUIRE(statistic(*stats, "irPasses.pipelineIterations") == 0);
 		REQUIRE_FALSE(stats->contains("irPasses.licm.runs"));
 		REQUIRE_FALSE(stats->contains("irPasses.inline.runs"));
+	}
+}
+
+TEST_CASE("dump.after_each_nir_pass writes the NIR of every pass that changed the module", "[passes][dump]") {
+	// A temporary directory of its own: the backend part of a compile dumps under another unit id than the one in the
+	// statistics, so the test looks at everything that is written.
+	const TemporaryDirectory temporary;
+	const auto filesOf = [&](const engine::Options& options) {
+		NautilusEngine engine(options);
+		auto caller = engine.registerFunction(optionalCaller);
+		REQUIRE(caller(5) == 21);
+		const auto dumps = temporary.path / "dump";
+		std::set<std::string> files;
+		if (std::filesystem::exists(dumps)) {
+			for (const auto& entry : std::filesystem::recursive_directory_iterator(dumps)) {
+				if (entry.is_regular_file()) {
+					files.insert(entry.path().filename().string());
+				}
+			}
+			std::filesystem::remove_all(dumps);
+		}
+		return files;
+	};
+	for (const auto& backend : backends()) {
+		INFO(backend);
+		Options options;
+		options.setOption("engine.backend", backend);
+		options.setOption("ir.inline", true);
+		REQUIRE(filesOf(options).empty());
+		options.setOption("dump.after_each_nir_pass", true);
+		const auto files = filesOf(options);
+		REQUIRE(files.contains("after_nir_pass_01_inline.nir"));
+		REQUIRE_FALSE(files.contains("after_nir_conversion.nir"));
+		// a pass that changes nothing writes nothing
+		options.setOption("ir.inline", false);
+		REQUIRE(filesOf(options).empty());
 	}
 }
 

@@ -515,8 +515,15 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 	}
 	const bool verify = options.getOptionOrDefault("tracing.verifyNir", false) ||
 	                    options.getOptionOrDefault("ir.verifyAfterEachPass", false);
+	const bool dumpEachPass = dumpHandler.shouldDump("after_each_nir_pass");
+	uint32_t changedModules = 0;
 	passes::PipelineReport report;
 	auto result = manager.run(*module, context, report, [&](const nir::Module& changed, std::string_view pass) {
+		if (dumpEachPass) {
+			// numbered: a pass that runs in several rounds writes one file per round that changed the module
+			dumpHandler.forceDump(fmt::format("after_nir_pass_{:02}_{}", ++changedModules, pass), "nir",
+			                      nir::print(changed));
+		}
 		if (verify) {
 			verifyOrThrow(changed, "the module after the pass " + std::string(pass), module.get());
 		}
