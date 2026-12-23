@@ -1,7 +1,6 @@
 #include "nautilus/logging.hpp"
 #include "nautilus/specialization/specialized_module.hpp"
 #include <algorithm>
-#include <limits>
 #include <sstream>
 #include <type_traits>
 
@@ -53,10 +52,8 @@ SpecializationOptions effective(SpecializationOptions options, const engine::Nau
 	const auto module = engine.createModule();
 	const auto& set = module.getOptions();
 	const auto count = [&](std::string_view name, auto& value) {
-		if (set.hasOption(name)) {
-			const auto fallback = static_cast<int>(std::min<uint64_t>(value, std::numeric_limits<int>::max()));
-			value = static_cast<std::remove_reference_t<decltype(value)>>(
-			    std::max(0, set.getOptionOrDefault<int>(name, fallback)));
+		if (const int number = set.getOptionOrDefault<int>(name, -1); number >= 0) {
+			value = static_cast<std::remove_reference_t<decltype(value)>>(number);
 		}
 	};
 	count("specialization.warmupCalls", options.warmupCalls);
