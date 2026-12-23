@@ -4,6 +4,7 @@
 #include "nautilus/function.hpp"
 #include "nautilus/val_ptr.hpp"
 #include <algorithm>
+#include <bit>
 
 namespace nautilus {
 
@@ -17,9 +18,9 @@ void increment(uint64_t& counter) {
 	__atomic_store_n(&counter, __atomic_load_n(&counter, __ATOMIC_RELAXED) + 1, __ATOMIC_RELAXED);
 }
 
-void countFailure(Deoptimizations* deoptimizations) {
+void countFailure(const void* profile, Deoptimizations* deoptimizations) {
 	if (deoptimizations != nullptr) {
-		deoptimizations->count.fetch_add(1, std::memory_order_relaxed);
+		deoptimizations->record(profile);
 	}
 }
 
@@ -44,6 +45,7 @@ bool ConditionProfile::isValid() {
 ProfileDecision ConditionProfile::decide(SpecializationMode mode) const {
 	const auto yes = __atomic_load_n(&taken, __ATOMIC_RELAXED), no = __atomic_load_n(&notTaken, __ATOMIC_RELAXED);
 	ProfileDecision decision;
+	decision.kind = ProfileDecision::Condition;
 	if (yes != 0 || no != 0) {
 		decision.probability = static_cast<double>(yes) / (static_cast<double>(yes) + static_cast<double>(no));
 	}
@@ -62,9 +64,9 @@ ProfileDecision ConditionProfile::decide(SpecializationMode mode) const {
 	return decision;
 }
 
-ProfileDecision ConditionProfile::decision() const {
+ProfileDecision ConditionProfile::decision(const std::source_location& location) const {
 	if (auto* context = SpecializationContext::current()) {
-		return context->decisionFor(this, [this](SpecializationMode mode) { return decide(mode); });
+		return context->decisionFor(this, location, [this](SpecializationMode mode) { return decide(mode); });
 	}
 	// without a context: collect until there is data, then use it for the probability
 	auto decision = decide(SpecializationMode::Generic);
@@ -75,8 +77,8 @@ ProfileDecision ConditionProfile::decision() const {
 }
 
 // Evaluate the condition with profiling information
-val<bool> ConditionProfile::eval(val<bool> condition) {
-	const auto decision = this->decision();
+val<bool> ConditionProfile::eval(val<bool> condition, std::source_location location) {
+	const auto decision = this->decision(location);
 	// if we have valid profile data, set the probability and use it during compilation
 	// if no profing data was collected, we invoke the profiling function to collect data at runtime
 	if (decision.action == ProfileDecision::Collect) {
@@ -89,8 +91,8 @@ val<bool> ConditionProfile::eval(val<bool> condition) {
 	return condition;
 }
 
-bool ConditionProfile::branch(val<bool> condition) {
-	const auto decision = this->decision();
+bool ConditionProfile::branch(val<bool> condition, std::source_location location) {
+	const auto decision = this->decision(location);
 	if (decision.action == ProfileDecision::Speculate && SpeculationScope::speculating()) {
 		const bool expected = decision.values[0] != 0;
 		condition.setIsTrueProbability(expected ? 1.0 : 0.0);
@@ -118,13 +120,14 @@ bool ConditionProfile::branch(val<bool> condition) {
 
 // ---- branches and assumptions --------------------------------------------------------------------------------------
 
-void BranchProfile::enter() {
+void BranchProfile::enter(std::source_location location) {
 	auto* context = SpecializationContext::current();
 	if (context == nullptr) {
 		return;
 	}
-	const auto decision = context->decisionFor(this, [this](SpecializationMode mode) {
+	const auto decision = context->decisionFor(this, location, [this](SpecializationMode mode) {
 		ProfileDecision d;
+		d.kind = ProfileDecision::Branch;
 		if (mode != SpecializationMode::Generic && !wasEntered()) {
 			d.action = mode == SpecializationMode::Profile ? ProfileDecision::Collect : ProfileDecision::Speculate;
 		}
@@ -149,15 +152,16 @@ bool Assumption::isCurrentlyValid() const noexcept {
 	return __atomic_load_n(&valid_, __ATOMIC_ACQUIRE);
 }
 
-bool Assumption::isValid() {
+bool Assumption::isValid(std::source_location location) {
 	auto* context = SpecializationContext::current();
 	if (context != nullptr) {
-		const auto decision = context->decisionFor(this, [this](SpecializationMode) {
+		const auto decision = context->decisionFor(this, location, [this](SpecializationMode) {
 			ProfileDecision d;
-			d.count = isCurrentlyValid() ? 1 : 0;
+			d.kind = ProfileDecision::Fact;
+			d.action = isCurrentlyValid() ? ProfileDecision::Speculate : ProfileDecision::Generic;
 			return d;
 		});
-		if (decision.count == 0) {
+		if (decision.action != ProfileDecision::Speculate) {
 			return false; // for good: an invalidation is final
 		}
 	}
@@ -166,7 +170,7 @@ bool Assumption::isValid() {
 	valid.setIsTrueProbability(1.0);
 	const bool holds = valid;
 	if (!holds && SpeculationScope::speculating()) {
-		invoke<no_throw>(details::missedAssumption, details::currentDeoptimizations());
+		invoke<no_throw>(details::missedAssumption, val<Assumption*>(this), details::currentDeoptimizations());
 		SpeculationScope::deoptimize();
 	}
 	return holds;
@@ -205,7 +209,7 @@ void ValueProfileStorage::record(uint64_t bits) noexcept {
 	inserting_.clear(std::memory_order_release);
 }
 
-ProfileDecision ValueProfileStorage::decide(SpecializationMode mode) const {
+ProfileDecision ValueProfileStorage::decide(SpecializationMode mode, size_t maxCases) const {
 	ProfileDecision decision;
 	if (mode == SpecializationMode::Profile) {
 		decision.action = ProfileDecision::Collect;
@@ -214,6 +218,9 @@ ProfileDecision ValueProfileStorage::decide(SpecializationMode mode) const {
 		if (n == 0) {
 			decision.action = ProfileDecision::Collect;
 			decision.unreached = true;
+			return decision;
+		}
+		if (n > maxCases) {
 			return decision;
 		}
 		decision.action = ProfileDecision::Speculate;
@@ -231,29 +238,92 @@ ProfileDecision ValueProfileStorage::decide(SpecializationMode mode) const {
 	return decision;
 }
 
-ProfileDecision ValueProfileStorage::decision() const {
+ProfileDecision ValueProfileStorage::decision(size_t maxCases, bool isSigned,
+                                              const std::source_location& location) const {
 	auto* context = SpecializationContext::current();
-	return context == nullptr ? ProfileDecision {}
-	                          : context->decisionFor(this, [this](SpecializationMode mode) { return decide(mode); });
+	return context == nullptr ? ProfileDecision {} : context->decisionFor(this, location, [&](SpecializationMode mode) {
+		auto decision = decide(mode, maxCases);
+		decision.isSigned = isSigned;
+		return decision;
+	});
+}
+
+void RangeProfileStorage::record(uint64_t bits) noexcept {
+	const auto k = key(bits);
+	// a value inside of the interval, the common case, writes nothing
+	for (auto low = low_.load(std::memory_order_relaxed);
+	     k < low && !low_.compare_exchange_weak(low, k, std::memory_order_relaxed);) {
+	}
+	for (auto high = high_.load(std::memory_order_relaxed);
+	     k > high && !high_.compare_exchange_weak(high, k, std::memory_order_relaxed);) {
+	}
+}
+
+ProfileDecision RangeProfileStorage::decide(SpecializationMode mode) const {
+	ProfileDecision decision;
+	decision.kind = ProfileDecision::Range;
+	decision.isSigned = signed_;
+	if (mode == SpecializationMode::Generic) {
+		return decision;
+	}
+	if (mode == SpecializationMode::Profile || isEmpty()) {
+		decision.action = ProfileDecision::Collect;
+		decision.unreached = mode == SpecializationMode::Speculate;
+		return decision;
+	}
+	// `x >= 0` rounded up to 2^k - 1
+	const auto roundUp = [](uint64_t x) {
+		return x == 0 ? 0 : ~uint64_t {0} >> std::countl_zero(x);
+	};
+	const uint64_t low = this->low(), high = this->high();
+	const auto isNegative = [&](uint64_t x) {
+		return signed_ && static_cast<int64_t>(x) < 0;
+	};
+	// the complement of a negative x is -x - 1, which rounds up to 2^k - 1: the bound is -2^k
+	const uint64_t lowBound = isNegative(low) ? ~roundUp(~low) : std::min<uint64_t>(low, 1);
+	const uint64_t highBound = isNegative(high) ? ~uint64_t {0} : roundUp(high);
+	const uint64_t typeHigh = ~uint64_t {0} >> (64 - bits_ + (signed_ ? 1 : 0));
+	const uint64_t typeLow = signed_ ? ~typeHigh : 0;
+	decision.values = {lowBound, highBound};
+	decision.checkLow = lowBound != typeLow;
+	decision.checkHigh = highBound != typeHigh;
+	if (decision.checkLow || decision.checkHigh) {
+		decision.action = ProfileDecision::Speculate;
+	}
+	return decision;
+}
+
+ProfileDecision RangeProfileStorage::decision(const std::source_location& location) const {
+	auto* context = SpecializationContext::current();
+	return context == nullptr
+	           ? ProfileDecision {}
+	           : context->decisionFor(this, location, [this](SpecializationMode mode) { return decide(mode); });
 }
 
 void recordValue(ValueProfileStorage* profile, uint64_t bits) {
 	profile->record(bits);
 }
+void recordRange(RangeProfileStorage* profile, uint64_t bits) {
+	profile->record(bits);
+}
+void missedRange(RangeProfileStorage* profile, uint64_t bits, Deoptimizations* deoptimizations) {
+	profile->record(bits);
+	countFailure(profile, deoptimizations);
+}
 void missedValue(ValueProfileStorage* profile, uint64_t bits, Deoptimizations* deoptimizations) {
 	profile->record(bits);
-	countFailure(deoptimizations);
+	countFailure(profile, deoptimizations);
 }
 void missedCondition(ConditionProfile* profile, bool condition, Deoptimizations* deoptimizations) {
 	ConditionProfile::profile(profile, condition);
-	countFailure(deoptimizations);
+	countFailure(profile, deoptimizations);
 }
 void missedBranch(BranchProfile* profile, Deoptimizations* deoptimizations) {
 	profile->markEntered();
-	countFailure(deoptimizations);
+	countFailure(profile, deoptimizations);
 }
-void missedAssumption(Deoptimizations* deoptimizations) {
-	countFailure(deoptimizations);
+void missedAssumption(Assumption* assumption, Deoptimizations* deoptimizations) {
+	countFailure(assumption, deoptimizations);
 }
 
 val<Deoptimizations*> currentDeoptimizations() {
@@ -273,6 +343,7 @@ struct GuardIntrinsicRegistrar {
 		using namespace nautilus::ext;
 		constexpr uint32_t attrs = AttrNoUnwind | AttrWillReturn;
 		registerIntrinsicFor("specialization.missed_value", &nautilus::details::missedValue, attrs);
+		registerIntrinsicFor("specialization.missed_range", &nautilus::details::missedRange, attrs);
 		registerIntrinsicFor("specialization.missed_condition", &nautilus::details::missedCondition, attrs);
 		registerIntrinsicFor("specialization.missed_branch", &nautilus::details::missedBranch, attrs);
 		registerIntrinsicFor("specialization.missed_assumption", &nautilus::details::missedAssumption, attrs);

@@ -72,6 +72,7 @@ std::vector<AssumeKind> assumeCallees(const nir::Module& m, const engine::Option
 	    {reinterpret_cast<const void*>(&nautilus_assume_nonzero_stub), AssumeKind::NonZero},
 	    {reinterpret_cast<const void*>(&nautilus_assume_separate_storage_stub), AssumeKind::SeparateStorage},
 	    {reinterpret_cast<const void*>(&details::missedValue), AssumeKind::Guard},
+	    {reinterpret_cast<const void*>(&details::missedRange), AssumeKind::Guard},
 	    {reinterpret_cast<const void*>(&details::missedCondition), AssumeKind::Guard},
 	};
 	std::vector<AssumeKind> kinds;

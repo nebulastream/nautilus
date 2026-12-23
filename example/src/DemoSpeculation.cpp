@@ -99,19 +99,23 @@ int main(int argc, char* argv[]) {
 	}();
 	auto generic = compiled.getFunction<int64_t(Compare, int64_t, int64_t*, bool*, int64_t)>("count");
 
-	auto specialized = makeSpecialized(engine, kernelOf(filter), {.warmupCalls = 20, .deoptimizationThreshold = 5});
+	auto specialized =
+	    makeSpecialized(engine, kernelOf(filter), {.warmupCalls = 20, .deoptimizationThreshold = 5, .name = "filter"});
 
 	auto phase = [&](const char* name, Compare op, int64_t constant) {
-		for (int i = 0; i < 50; ++i) {
-			specialized(op, constant, values.data(), nulls.get(), rows); // profile and adapt
+		for (int round = 0; round < 3; ++round) { // profile and adapt; the compilation runs in the background
+			for (int i = 0; i < 25; ++i) {
+				specialized(op, constant, values.data(), nulls.get(), rows);
+			}
+			specialized.waitForSpecialization();
 		}
 		int64_t a = 0, b = 0;
 		const auto slow = nanosecondsPerRow(rows, [&] { a = generic(op, constant, values.data(), nulls.get(), rows); });
 		const auto fast =
 		    nanosecondsPerRow(rows, [&] { b = specialized(op, constant, values.data(), nulls.get(), rows); });
 		std::cout << name << ": " << (a == b ? "same result" : "DIFFERENT RESULT") << ", generic " << slow
-		          << " ns/row, specialized " << fast << " ns/row; " << specialized.specializations()
-		          << " specializations, " << specialized.deoptimizations() << " failed guards\n";
+		          << " ns/row, specialized " << fast << " ns/row\n"
+		          << specialized.status().toString(); // what the version that runs relies on, and which guard failed
 	};
 	phase("x % 8 == 0", Compare::Divisible, 8);
 	nulls[17] = true;

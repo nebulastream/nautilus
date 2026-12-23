@@ -17,7 +17,7 @@ using nautilus::testing::forEachBackend;
 namespace {
 
 /// Specializes only when told to, so that a test controls what each version has seen.
-constexpr SpecializationOptions manual {.warmupCalls = 0, .automatic = false};
+const SpecializationOptions manual {.warmupCalls = 0, .automatic = false};
 
 bool isInterpreted(const engine::NautilusEngine& engine) {
 #ifdef ENABLE_TRACING
@@ -104,7 +104,7 @@ TEST_CASE("a function specializes itself when it is warm", "[specialization][spe
 				                         return r;
 			                         });
 		                         },
-		                         {.warmupCalls = 10, .deoptimizationThreshold = 3, .maxSpecializations = 8});
+		                         {.warmupCalls = 10, .deoptimizationThreshold = 3, .background = false});
 		auto oracle = [](int32_t c, int64_t a, int64_t b) {
 			return c == 0 ? a + b : c == 1 ? a - b : c == 2 ? a * b : a;
 		};
@@ -365,15 +365,16 @@ TEST_CASE("the number of specializations is bounded", "[specialization][speculat
 	forEachBackend(
 	    [](engine::NautilusEngine& engine) {
 		    ValueProfile<int64_t> profiles[6];
-		    auto f = makeSpecialized(engine,
-		                             [&](val<int64_t> a) -> val<int64_t> {
-			                             val<int64_t> sum = 0;
-			                             for (static_val<int> i = 0; i < 6; ++i) {
-				                             sum = sum + profiles[i].speculate(a + static_cast<int64_t>(i));
-			                             }
-			                             return sum;
-		                             },
-		                             {.warmupCalls = 1, .deoptimizationThreshold = 1, .maxSpecializations = 2});
+		    auto f = makeSpecialized(
+		        engine,
+		        [&](val<int64_t> a) -> val<int64_t> {
+			        val<int64_t> sum = 0;
+			        for (static_val<int> i = 0; i < 6; ++i) {
+				        sum = sum + profiles[i].speculate(a + static_cast<int64_t>(i));
+			        }
+			        return sum;
+		        },
+		        {.warmupCalls = 1, .deoptimizationThreshold = 1, .maxSpecializations = 2, .background = false});
 		    for (int64_t i = 0; i < 40; ++i) {
 			    REQUIRE(f(i) == 6 * i + 15);
 		    }
@@ -432,6 +433,7 @@ TEST_CASE("a specialized function is called from many threads", "[specialization
 			thread.join();
 		}
 		REQUIRE(wrong == 0);
+		REQUIRE(f.waitForSpecialization());
 		REQUIRE(f.lastError() == nullptr);
 		if (!isInterpreted(engine)) {
 			REQUIRE(f.specializations() >= 1);
@@ -480,7 +482,7 @@ TEST_CASE("the default engine specializes and promotes", "[specialization][specu
 	ValueProfile<int64_t> divisor;
 	auto f = makeSpecialized(engine,
 	                         [&](val<int64_t> a, val<int64_t> b) -> val<int64_t> { return a / divisor.speculate(b); },
-	                         {.warmupCalls = 10, .deoptimizationThreshold = 2});
+	                         {.warmupCalls = 10, .deoptimizationThreshold = 2, .background = false});
 	for (int64_t i = 0; i < 200; ++i) {
 		const int64_t b = i < 100 ? 8 : 5;
 		REQUIRE(f(i * 13, b) == i * 13 / b);

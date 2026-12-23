@@ -21,7 +21,8 @@ backend, include `nautilus/specialization/plugin.hpp` in one file of the program
 - [Speculation](#speculation)
 - [Profiles](#profiles)
 - [What happens when a guard fails](#what-happens-when-a-guard-fails)
-- [Specializing by hand](#specializing-by-hand)
+- [Several functions](#several-functions)
+- [In production](#in-production)
 - [Rules and limits](#rules-and-limits)
 
 ## Assumptions
@@ -96,8 +97,8 @@ auto f = makeSpecialized(engine, [&](val<int32_t> code, val<int64_t> x) -> val<i
 f(1, 5); // a normal call, from any thread
 ```
 
-`makeSpecialized` compiles the function to record its profiles. After `warmupCalls` calls it is compiled again. If `code`
-was always 1 and `x` never negative, that version is, in effect:
+`makeSpecialized` compiles the function to record its profiles. After `warmupCalls` calls it is compiled again, on a
+background thread, while calls go on with the version there is. If `code` was always 1 and `x` never negative, that version is, in effect:
 
 ```cpp
 if (code != 1) goto generic1;
@@ -115,11 +116,14 @@ is compiled without speculation.
 | `warmupCalls` | 1000 | calls of the profiling version before the first specialization |
 | `deoptimizationThreshold` | 16 | failed guards before a specialized version is replaced |
 | `maxSpecializations` | 8 | specialized versions before the function becomes generic for good |
-| `automatic` | true | `false`: only `specialize()` compiles, for example on a thread of your own |
+| `maxFailures` | 3 | failed compilations in a row before the function is compiled without speculation instead |
+| `background` | true | `false`: the call that crosses a threshold compiles, and pays for it |
+| `automatic` | true | `false`: only `specialize()` compiles, on the thread that calls it |
+| `enabled` | true | `false`: one version, without profiles and guards |
+| `name` | place of creation | in logs, events and the status |
+| `listener`, `executor` | | see [In production](#in-production) |
 
-The call that crosses a threshold compiles, and pays for it; calls on other threads go on with the version there is. If the
-compilation fails, the function keeps the version it has, and `lastError()` says why. `mode()`, `specializations()`,
-`deoptimizations()` and `getStatistics()` tell what is going on.
+A test or a benchmark that needs a certain version calls `waitForSpecialization()`, or sets `background` to `false`.
 
 ## Profiles
 
@@ -127,12 +131,14 @@ compilation fails, the function keeps the version it has, and `lastError()` says
 |---|---|---|
 | `ValueProfile<T>` | `x = profile.speculate(x)` | if one value was seen: a guard, and `x` is that constant from here on |
 | | `profile.dispatch(x, onValue, generic)` | up to four values seen: one case per value, each with the value as a native constant |
+| `RangeProfile<T>` | `x = profile.speculate(x)` | a guard for the interval seen; behind it, `x` is as after `nautilus_assume_range` |
 | `ConditionProfile` | `if (profile.branch(condition))` | if only one direction was taken: only that one, behind a guard |
 | | `profile.eval(condition)` | the condition with its measured probability; no guard |
 | `BranchProfile` | `profile.enter()`, first in a rare branch | the branch deoptimizes instead of flowing back into the fast path |
 | `Assumption` | `if (assumption.isValid())` | a load and a guard; `invalidate()` from any thread switches to the other side |
 
-`T` is an integer or enum type; use `ConditionProfile` for a `bool`.
+The `T` of a `ValueProfile` is an integer, enum or pointer type, that of a `RangeProfile` an integer type; use
+`ConditionProfile` for a `bool`.
 
 **`dispatch`** is a polymorphic inline cache. `onValue` receives a native `T`, so ordinary C++ on it runs while tracing and
 leaves nothing behind:
@@ -143,7 +149,13 @@ val<int64_t> r = kinds.dispatch(
     [&](val<Kind>& k) { return invoke(interpretOperator, k, a, b); }); // any value
 ```
 
-Both must compute the same for the same value.
+Both must compute the same for the same value. With a pointer to a function, `onValue` can `invoke` it directly, which turns an
+indirect call into a direct one. With a pointer to an object, `onValue` can read the object while tracing; the object must then
+live as long as the function and not change.
+
+**`RangeProfile`** is for a value that varies but stays small, not negative or not zero: a divisor without its check for zero, an
+`x % 8` that becomes a mask, a comparison that is always the same. The interval is rounded outward to 1, 0 and powers of two, so
+that a growing counter does not fail a guard with every step.
 
 **`Assumption`** is for a fact that the function does not compute but relies on, such as "this table has no nulls":
 
@@ -181,10 +193,24 @@ for (val<int64_t> i = 0; i < n; i = i + 1) {
 Inside a [`region()`](region.md) or an arm of an explicit construct ([control-flow.md](control-flow.md)) a failed guard makes
 only its own branch generic, unless the body opens a scope itself.
 
-## Specializing by hand
+## Several functions
 
-`SpecializedFunction` manages one function. For a module with several, create the context yourself; it applies to what is
-compiled on this thread while it lives:
+The functions of a `SpecializedModule` are compiled together, share their profiles and are replaced together:
+
+```cpp
+#include <nautilus/specialization/specialized_module.hpp>
+
+SpecializedModule module(engine, {.name = "aggregate"});
+module.registerFunction<void(val<State*>, val<Row*>)>("lift", [&](val<State*> s, val<Row*> r) { ... });
+module.registerFunction<val<int64_t>(val<State*>)>("lower", [&](val<State*> s) { ... });
+module.compile();
+auto lift = module.getFunction<void(State*, Row*)>("lift"); // refers to the module; cheap to copy
+```
+
+The calls of all functions count towards `warmupCalls`. `SpecializedFunction` is a `SpecializedModule` with one function.
+
+To manage the versions yourself, for example for a module with a name or with imports, create the context of a compilation. It
+applies to what is compiled on this thread while it lives:
 
 ```cpp
 Deoptimizations failures; // outlives the module
@@ -198,6 +224,53 @@ Deoptimizations failures; // outlives the module
 The modes are `Profile` (record, assume nothing), `Speculate` and `Generic` (use the probabilities only). Without a context,
 only `ConditionProfile` records.
 
+## In production
+
+**Switching it off and tuning it.** The options `specialization.enabled`, `.background`, `.warmupCalls`,
+`.deoptimizationThreshold` and `.maxSpecializations` ([options.md](options.md)) win over the `SpecializationOptions` in the code
+when they are set on the engine, so no build is needed:
+
+```bash
+NAUTILUS_OPTIONS="specialization.enabled=false" ./server          # one version, no profiles, no guards
+NAUTILUS_OPTIONS="specialization.foldAssumptions=false" ./server  # keep them, but do not fold on what they say
+```
+
+**Threads.** By default all functions of the process share one background thread of a low priority. A process that specializes many
+functions, or uses a slow backend, gives them an executor: `SpecializationExecutor::create(threads)`, or a class of its own that
+hands the task to the thread pool of the application. In an engine with two tiers ([engine.md](engine.md)) only the tier-0 compilation
+happens there; the promotion runs on the engine's workers as usual.
+
+**The function is traced on the thread that compiles.** With `background`, native state that the body reads while tracing (the
+size of a table, a schema) is read while the application runs: it must not change, or be guarded as any data that two threads share.
+If it is not, use `background = false` or call `specialize()` where it is safe.
+
+**Failures.** A call never fails because a specialization did. A failed compilation is tried again after twice as many calls or
+failed guards; after `maxFailures` in a row the function is compiled without speculation, and if that fails too, it stays with the
+version it has. `lastError()` and the status have the message, and the log has a warning.
+
+**Reports.** `status()` is a snapshot of the mode, the counters, the compile time, and what the running version relies on. Its
+`toString()` answers most questions, above all which profile is not as stable as it was thought to be:
+
+```
+filter.cpp:40: specialized, 2 specializations, 17 failed guards, 3 versions in memory, 4.1 ms compiling
+  relies on: value is 8 at filter.cpp:21
+  relies on: condition is false at filter.cpp:24
+  last failed guard: value is 3 at filter.cpp:20
+```
+
+The same lines go to the log at the level `debug`. `listener` is called after every compilation, for the metrics of the application.
+
+**Memory.** A replaced version stays loaded, since a call may still run in it: at most `maxSpecializations` + 2 versions. When
+no call is running, at the end of a query or between two batches, `releaseReplacedVersions()` frees them. A version takes the
+memory of a compiled module; if there are many functions with many versions, call it.
+
+**Shutting down.** The destructor waits for a compilation that is running and drops one that is queued. Destroy the function before
+its profiles and before the engine.
+
+**Choosing the numbers.** `warmupCalls` should cover what is typical for the workload: a function called per batch needs 10 to
+100, one called per row thousands. Raise `deoptimizationThreshold` if a rare exception is not worth a new version: the generic part
+handles it at the cost of a slower call.
+
 ## Rules and limits
 
 - **Profiles are referred to by address.** They, the engine, and everything else the function captures by reference must outlive the
@@ -206,9 +279,9 @@ only `ConditionProfile` records.
   profiles.
 - **The function is traced once per version**, so its body must be repeatable, like that of any traced function. It may see other
   native state than the time before; that is a feature: read a table's size as a native value, and guard it with an `Assumption`.
+  It is traced on the background thread unless `background` is `false`.
 - **Native state must not leave a scope.** The `bool` that `branch()` returns may differ between the two versions, a `val` may not.
 - **No on-stack replacement.** A call that is running stays in its version. A function that is called once and loops for an hour
   profiles for an hour: call it per batch.
-- All versions stay loaded until the function is destroyed.
 - The interpreter (`engine.Compilation=false`) runs the plain function, without profiles.
 - Compiled modules that contain profiles hold addresses of this process, so they are not portable.

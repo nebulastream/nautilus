@@ -6,6 +6,7 @@ add_executable(nautilus-specialization-tests
         AssumeIntrinsicTest.cpp
         AssumptionPassTest.cpp
         SpeculationTest.cpp
+        SpecializedModuleTest.cpp
 )
 
 nautilus_inline(nautilus-specialization-tests)

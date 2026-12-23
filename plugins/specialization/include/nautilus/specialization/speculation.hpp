@@ -6,7 +6,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <source_location>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 /// Speculative optimization in the style of Truffle: code is compiled for what its profiles have seen, guards check
 /// that at run time, and a failing guard *deoptimizes*. docs/specialization.md has the guide.
@@ -28,6 +31,26 @@ enum class SpecializationMode : uint8_t {
 /// as the code.
 struct Deoptimizations {
 	std::atomic<uint64_t> count {0};
+	/// The profile (or `Assumption`) whose guard failed last; null if none did.
+	std::atomic<const void*> last {nullptr};
+
+	void record(const void* profile) noexcept {
+		last.store(profile, std::memory_order_relaxed);
+		count.fetch_add(1, std::memory_order_relaxed);
+	}
+};
+
+/// What a compiled version relies on at one profile, for logs and reports.
+struct Speculation {
+	const void* profile = nullptr;
+	/// "value is 3", "value in [0, 255]", "condition is true", "branch is not reached", "assumption holds", ...
+	std::string assumption;
+	/// Where the function uses the profile.
+	std::string file;
+	uint32_t line = 0;
+
+	/// `assumption` with the place: "value is 3 at filter.cpp:12".
+	[[nodiscard]] std::string toString() const;
 };
 
 namespace details {
@@ -37,13 +60,20 @@ namespace details {
 struct ProfileDecision {
 	static constexpr size_t MaxValues = 4;
 	enum Action : uint8_t { Generic, Collect, Speculate };
+	enum Kind : uint8_t { Value, Range, Condition, Branch, Fact };
 
 	Action action = Generic;
+	Kind kind = Value;
+	/// How to print `values`.
+	bool isSigned = false;
+	/// Of a `Range`: whether values below or above it exist at all.
+	bool checkLow = false, checkHigh = false;
 	/// `Collect` in a speculating compile: the profile has seen nothing, so reaching it counts as a failed guard.
 	bool unreached = false;
 	uint8_t count = 0;
-	std::array<uint64_t, MaxValues> values {}; ///< most frequent first
+	std::array<uint64_t, MaxValues> values {}; ///< most frequent first; the bounds of a `Range`
 	double probability = -1.0;                 ///< that a condition is true; negative if unknown
+	std::source_location location {};          ///< the first use of the profile that the compile traced
 };
 
 } // namespace details
@@ -73,10 +103,19 @@ public:
 
 	/// The decision for `profile`, made by `decide(mode)` at the first call.
 	template <typename Decide>
-	const details::ProfileDecision& decisionFor(const void* profile, Decide&& decide) {
+	const details::ProfileDecision& decisionFor(const void* profile, const std::source_location& location,
+	                                            Decide&& decide) {
 		const auto known = decisions_.find(profile);
-		return known != decisions_.end() ? known->second : decisions_.emplace(profile, decide(mode_)).first->second;
+		if (known != decisions_.end()) {
+			return known->second;
+		}
+		details::ProfileDecision decision = decide(mode_);
+		decision.location = location;
+		return decisions_.emplace(profile, decision).first->second;
 	}
+
+	/// What the code compiled in this context so far relies on, sorted by place.
+	[[nodiscard]] std::vector<Speculation> speculations() const;
 
 private:
 	SpecializationMode mode_;

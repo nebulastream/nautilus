@@ -6,6 +6,8 @@ set(SPECIALIZATION_SOURCES
         src/assume.cpp
         src/AssumptionPass.cpp
         src/Speculation.cpp
+        src/SpecializationExecutor.cpp
+        src/SpecializedModule.cpp
 )
 
 if (ENABLE_MLIR_BACKEND)
@@ -26,6 +28,9 @@ target_include_directories(nautilus-specialization PRIVATE
         $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>)
 
 target_link_libraries(nautilus-specialization PUBLIC nautilus)
+if (ENABLE_LOGGING)
+    target_link_libraries(nautilus-specialization PRIVATE spdlog::spdlog)
+endif ()
 
 if (ENABLE_MLIR_BACKEND)
     find_package(MLIR REQUIRED CONFIG)

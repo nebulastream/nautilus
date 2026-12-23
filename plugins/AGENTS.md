@@ -42,7 +42,13 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 - **Speculation** is a tracing technique: a failed guard sets a `static_val` (`SpeculationScope`), so what follows is
   recorded as operations of its own. Two rules keep replays consistent: a profile is read once per compile
   (`SpecializationContext::decisionFor`), and a guard in a nested tracer (region, arm) does not change the outer scope.
-- `missedValue` and `missedCondition` are known to the pass, so that specialized code is folded even without hints.
+- `missedValue`, `missedRange` and `missedCondition` are known to the pass, so that specialized code is folded even without
+  hints. A new kind of guard needs its function in the table of `assumeCallees`.
+- **The life of a function** is in `specialization/src/SpecializedModule.cpp`. Rules to keep: a call never waits for a compilation or
+  fails because of one (`specializeForCall` is `noexcept`), and costs one atomic load and two compares on top of the code; the
+  lock order is the ticket's mutex, `compileMutex_`, `stateMutex_`; `stateMutex_` is never held while compiling or calling the listener;
+  a queued task refers to the `Ticket`, not to the module, which may be gone. A version is published by `current_` and freed only
+  by the destructor and `releaseReplacedVersions`. Run the tests with `tsan` after a change.
 
 ## The GPU plugin
 
