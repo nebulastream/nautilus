@@ -41,6 +41,9 @@ Innermost loops that count rows in steps of one, with a body made of:
 It does not vectorize loops that call native functions which may do anything, leave early, contain another loop, or
 read something that an earlier row has stored. A call of a function that is declared pure is made lane by lane.
 
+Put the hints of the [specialization plugin](specialization.md) ahead of the loop: a `nautilus_assume` inside it is a
+call for every row, and the loop stays as it is.
+
 Some loops are recognised but left alone, because vectors do not make them faster: loops that only add floats, and with
 the `mlir` backend loops over columns without a filter, append or lookup, which LLVM vectorizes itself.
 
