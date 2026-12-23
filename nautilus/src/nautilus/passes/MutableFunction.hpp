@@ -130,4 +130,9 @@ std::vector<uint32_t> successors(const MBlock& block);
 /// that are `NONE` are not substituted.
 void substitute(MutableFunction& fn, const std::vector<nir::Ref>& subst);
 
+/// Drops the internal functions that no exported function reaches, with their callees and attributes. `functions` are
+/// the functions of `out`, whose tables they refer to and which has no body yet. Returns whether any went: debug
+/// sections refer to functions by index, so a module that has them keeps every function.
+bool removeUnreachableFunctions(std::vector<MutableFunction>& functions, nir::Module& out);
+
 } // namespace nautilus::passes

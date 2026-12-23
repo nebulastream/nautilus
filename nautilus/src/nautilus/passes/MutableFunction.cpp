@@ -250,4 +250,88 @@ void encode(const MutableFunction& fn, nir::Module& out) {
 	}
 }
 
+static bool namesCallee(const MInst& mi) {
+	const auto op = static_cast<nir::Op>(mi.inst.op);
+	return op == nir::Op::Call || op == nir::Op::FuncAddr;
+}
+
+bool removeUnreachableFunctions(std::vector<MutableFunction>& functions, nir::Module& out) {
+	if (!out.debugRegions.empty() || !out.debugFunctions.empty()) {
+		return false; // debug sections refer to functions by index; they keep every function
+	}
+	const auto n = static_cast<uint32_t>(functions.size());
+	std::vector<char> keep(n, 0);
+	std::vector<uint32_t> work;
+	for (uint32_t f = 0; f < n; ++f) {
+		if (functions[f].record.visibility == static_cast<uint8_t>(nir::Visibility::Exported)) {
+			keep[f] = 1;
+			work.push_back(f);
+		}
+	}
+	while (!work.empty()) {
+		const uint32_t f = work.back();
+		work.pop_back();
+		for (const auto& b : functions[f].blocks) {
+			for (const auto& mi : b.insts) {
+				if (namesCallee(mi)) {
+					const auto& c = out.callees[mi.inst.a];
+					if (c.kind == static_cast<uint8_t>(nir::CalleeKind::Internal) && !keep[c.target]) {
+						keep[c.target] = 1;
+						work.push_back(c.target);
+					}
+				}
+			}
+		}
+	}
+	if (std::count(keep.begin(), keep.end(), 1) == n) {
+		return false;
+	}
+	std::vector<uint32_t> newIndex(n, NONE);
+	uint32_t next = 0;
+	for (uint32_t f = 0; f < n; ++f) {
+		if (keep[f]) {
+			newIndex[f] = next++;
+		}
+	}
+	std::vector<nir::CalleeRecord> callees;
+	std::vector<uint32_t> calleeIndex(out.callees.size(), NONE);
+	for (uint32_t c = 0; c < out.callees.size(); ++c) {
+		auto rec = out.callees[c];
+		if (rec.kind == static_cast<uint8_t>(nir::CalleeKind::Internal)) {
+			if (!keep[rec.target]) {
+				continue;
+			}
+			rec.target = newIndex[rec.target];
+		}
+		calleeIndex[c] = static_cast<uint32_t>(callees.size());
+		callees.push_back(rec);
+	}
+	std::vector<MutableFunction> kept;
+	for (uint32_t f = 0; f < n; ++f) {
+		if (!keep[f]) {
+			continue;
+		}
+		for (auto& b : functions[f].blocks) {
+			for (auto& mi : b.insts) {
+				if (namesCallee(mi)) {
+					mi.inst.a = calleeIndex[mi.inst.a];
+				}
+			}
+		}
+		kept.push_back(std::move(functions[f]));
+	}
+	functions = std::move(kept);
+	out.callees = std::move(callees);
+	std::vector<nir::FunctionAttrRecord> attrs;
+	for (auto rec : out.functionAttrs) {
+		if (rec.function < n && keep[rec.function]) {
+			rec.function = newIndex[rec.function];
+			attrs.push_back(rec);
+		}
+	}
+	out.functionAttrs = std::move(attrs);
+	out.rebuildIndexes();
+	return true;
+}
+
 } // namespace nautilus::passes
