@@ -271,6 +271,11 @@ SINLINE void opStoreOff(uint64_t* fp, uint64_t a, uint64_t b, uint64_t imm) {
 	__builtin_memcpy(reinterpret_cast<void*>(addr), &value, sizeof(T));
 }
 
+template <class I, int Scale>
+SINLINE void opAddr(uint64_t* fp, uint64_t a, uint64_t b, uint64_t c) {
+	st64(fp, a, ld64(fp, b) + static_cast<uint64_t>(static_cast<int64_t>(rd<I>(fp, c))) * Scale);
+}
+
 template <class T>
 SINLINE void opBand(uint64_t* fp, uint64_t a, uint64_t b, uint64_t c) {
 	wr<T>(fp, a, static_cast<T>(rd<T>(fp, b) & rd<T>(fp, c)));

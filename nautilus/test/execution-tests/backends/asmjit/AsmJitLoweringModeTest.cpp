@@ -10,6 +10,10 @@
 #include "nautilus/val.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 // Tests for the optional instruction-selection optimizations in the AsmJit
@@ -393,6 +397,72 @@ int64_t reassociationMixReference(int64_t a, int64_t b, int32_t n) {
 		ua = ua * 3 + 1;
 	}
 	return static_cast<int64_t>(p ^ (q << 1) ^ (r << 2) ^ (s << 3));
+}
+
+// A select on an integer and on a float compare, and two selects on one compare.
+val<double> fusedSelectMix(val<int64_t> x, val<int64_t> y, val<double> f) {
+	val<bool> less = x < y;
+	val<int64_t> low = select(less, x, y);
+	val<int64_t> high = select(less, y, x);
+	val<double> clamped = select(f > 100.0, val<double>(100.0), f);
+	val<int64_t> sign = select(f < 0.0, val<int64_t>(-1), val<int64_t>(1));
+	return clamped + static_cast<val<double>>(high - low * sign);
+}
+
+// Loads whose only user is an operation or a compare; the last one is separated from its user by the store.
+val<int64_t> loadMix(val<int32_t*> w, val<int64_t*> q, val<double*> d, val<int32_t> n) {
+	val<int32_t> a = 0;
+	val<int64_t> b = 1;
+	val<double> c = 0.0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int32_t> wi = w[i];
+		a = a + wi;
+		val<int64_t> qi = q[i];
+		b = b ^ qi;
+		val<double> di = d[i];
+		c = c + di;
+		val<int64_t> old = q[i];
+		q[i] = b;
+		b = b - old;
+	}
+	return static_cast<val<int64_t>>(a) + b + static_cast<val<int64_t>>(c);
+}
+
+// `if`s whose sides are a cheap operation or nothing.
+val<int64_t> smallIfs(val<int64_t> x, val<int64_t> y) {
+	val<int64_t> r = y;
+	if (x > 0) {
+		r = r + 5;
+	}
+	if ((x & 1) == 0) {
+		r = r ^ x;
+	} else {
+		r = r - 1;
+	}
+	if (y > x) {
+		r = x;
+	}
+	return r + y;
+}
+
+val<int64_t> divisionMix(val<int64_t> x, val<uint32_t> u, val<int16_t> s) {
+	return x / 7 + x % 16 + static_cast<val<int64_t>>(u / val<uint32_t>(10u)) +
+	       static_cast<val<int64_t>>(s % val<int16_t>((int16_t) -100));
+}
+
+int64_t throwsOnSeven(int64_t x) {
+	if (x == 7) {
+		throw std::runtime_error("seven");
+	}
+	return x + 1;
+}
+
+// More than one call that may throw, in a loop and after it.
+val<int64_t> throwingCalls(val<int64_t> x, val<int32_t> n) {
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		x = invoke(throwsOnSeven, x);
+	}
+	return invoke(throwsOnSeven, x * 7);
 }
 
 engine::NautilusEngine makeAsmJitOptionEngine(const std::string& option, bool value) {
@@ -842,6 +912,109 @@ TEST_CASE("AsmJit reassociation: matches the wrapping native reference") {
 			}
 		}
 	}
+}
+
+TEST_CASE("AsmJit select fusion: counters and differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableBranchFusion", true).registerFunction(fusedSelectMix);
+	auto off = makeAsmJitOptionEngine("asmjit.enableBranchFusion", false).registerFunction(fusedSelectMix);
+	const auto nan = std::numeric_limits<double>::quiet_NaN();
+	for (int64_t x : {INT64_MIN / 4, int64_t(-3), int64_t(0), int64_t(9)}) {
+		for (int64_t y : {int64_t(-4), int64_t(0), int64_t(9), INT64_MAX / 4}) {
+			for (double f : {-1.5, 0.0, 99.0, 1e9}) {
+				INFO("fusedSelectMix differential x=" << x << " y=" << y << " f=" << f);
+				const double expected =
+				    std::min(f, 100.0) + static_cast<double>(std::max(x, y) - std::min(x, y) * (f < 0.0 ? -1 : 1));
+				REQUIRE(on(x, y, f) == expected);
+				REQUIRE(off(x, y, f) == expected);
+			}
+			REQUIRE(std::isnan(on(x, y, nan)));
+		}
+	}
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.fusedSelects") >= 2);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.fusedSelects") == nullptr);
+}
+
+TEST_CASE("AsmJit load folding: counters and differential correctness") {
+	for (const char* option : {"asmjit.enableLoadFolding", "asmjit.enableCounterWidening"}) {
+		auto on = makeAsmJitOptionEngine(option, true).registerFunction(loadMix);
+		auto off = makeAsmJitOptionEngine(option, false).registerFunction(loadMix);
+		for (int32_t n : {-1, 0, 1, 2, 9}) {
+			int32_t w[9];
+			int64_t qOn[9], qOff[9], q[9];
+			double d[9];
+			for (int i = 0; i < 9; i++) {
+				w[i] = i * 1000003 - 7;
+				q[i] = qOn[i] = qOff[i] = (int64_t(i) << 40) - i;
+				d[i] = i * 0.5;
+			}
+			int32_t a = 0;
+			int64_t b = 1;
+			double c = 0.0;
+			for (int32_t i = 0; i < n; i++) {
+				a += w[i];
+				b ^= q[i];
+				c += d[i];
+				const int64_t old = q[i];
+				q[i] = b;
+				b -= old;
+			}
+			INFO("loadMix differential " << option << " n=" << n);
+			REQUIRE(on(w, qOn, d, n) == a + b + static_cast<int64_t>(c));
+			REQUIRE(off(w, qOff, d, n) == a + b + static_cast<int64_t>(c));
+			REQUIRE(std::equal(q, q + 9, qOn));
+			REQUIRE(std::equal(q, q + 9, qOff));
+		}
+#if defined(__x86_64__) || defined(_M_X64)
+		// AArch64 has no arithmetic on memory operands, and folds the extension into the address instead.
+		REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.foldedLoads") >= 2);
+		REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.wideCounters") == 1);
+		const std::string counter = std::string(option) == "asmjit.enableLoadFolding" ? "foldedLoads" : "wideCounters";
+		REQUIRE(off.getStatistics()->find("asmjit.lowering." + counter) == nullptr);
+#endif
+	}
+}
+
+TEST_CASE("AsmJit if conversion: counters and differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableIfConversion", true).registerFunction(smallIfs);
+	auto off = makeAsmJitOptionEngine("asmjit.enableIfConversion", false).registerFunction(smallIfs);
+	for (int64_t x : {INT64_MIN, int64_t(-3), int64_t(0), int64_t(1), int64_t(4), INT64_MAX - 5}) {
+		for (int64_t y : {int64_t(-4), int64_t(0), int64_t(1), int64_t(1000)}) {
+			int64_t r = y;
+			r = x > 0 ? r + 5 : r;
+			r = (x & 1) == 0 ? r ^ x : r - 1;
+			r = (y > x ? x : r) + y;
+			INFO("smallIfs differential x=" << x << " y=" << y);
+			REQUIRE(on(x, y) == r);
+			REQUIRE(off(x, y) == r);
+		}
+	}
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.convertedIfs") == 3);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.convertedIfs") == nullptr);
+}
+
+TEST_CASE("AsmJit division by constants: counters and differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableConstantDivision", true).registerFunction(divisionMix);
+	auto off = makeAsmJitOptionEngine("asmjit.enableConstantDivision", false).registerFunction(divisionMix);
+	for (int64_t x : {INT64_MIN, int64_t(-15), int64_t(0), int64_t(48), INT64_MAX}) {
+		for (uint32_t u : {0u, 9u, 10u, ~0u}) {
+			for (int16_t s : {int16_t(-32768), int16_t(-1), int16_t(99), int16_t(32767)}) {
+				INFO("divisionMix differential x=" << x << " u=" << u << " s=" << s);
+				const int64_t expected = x / 7 + x % 16 + u / 10 + s % -100;
+				REQUIRE(on(x, u, s) == expected);
+				REQUIRE(off(x, u, s) == expected);
+			}
+		}
+	}
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.constantDivisions") == 4);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.constantDivisions") == nullptr);
+}
+
+TEST_CASE("AsmJit calls that may throw: the exception frame is read once") {
+	auto fn = makeAsmJitOptionEngine("asmjit.enableInlining", true).registerFunction(throwingCalls);
+	REQUIRE(fn(0, 3) == 22);
+	REQUIRE_THROWS_WITH(fn(5, 3), "seven"); // in the loop
+	REQUIRE_THROWS_WITH(fn(1, 0), "seven"); // after it
+	REQUIRE(fn(8, 2) == 71);                // and the next activation is clean
 }
 
 #endif // ENABLE_TRACING

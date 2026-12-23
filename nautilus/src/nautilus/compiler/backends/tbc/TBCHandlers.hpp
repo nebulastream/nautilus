@@ -182,6 +182,12 @@ inline void opStoreOff(const Instr& i, uint64_t* fp) {
 	std::memcpy(reinterpret_cast<void*>(addr), &value, sizeof(T));
 }
 
+/// The address of an array element: base plus the extended index times the element size (a=dst, b=base, c=index).
+template <class I, int Scale>
+inline void opAddr(const Instr& i, uint64_t* fp) {
+	fp[i.a] = fp[i.b] + static_cast<uint64_t>(static_cast<int64_t>(readReg<I>(fp, i.c))) * Scale;
+}
+
 // opBand<bool>/opBor<bool> (Type::b's &/| -- a well-defined bitwise-as-
 // logical combine over a 0/1 domain, see val_bool.hpp) apply & / | to two
 // raw bools, which Clang's -Wall flags as likely-meant-logical; silence at

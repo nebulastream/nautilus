@@ -56,7 +56,7 @@ constexpr uint16_t kOpCallExt = opIndex(Op::CALL_EXT);
 constexpr uint16_t kOpCallInd = opIndex(Op::CALL_IND);
 constexpr uint16_t kOpCheckPending = opIndex(Op::CHECK_PENDING);
 constexpr uint16_t kFusedFirst = opIndex(Op::CJMP_EQ_i32);
-constexpr uint16_t kFusedLast = opIndex(Op::CJMP_GE_i64);
+constexpr uint16_t kFusedLast = opIndex(Op::CJMP_GE_ui64);
 
 bool isFusedCjmp(uint16_t op) {
 	return op >= kFusedFirst && op <= kFusedLast;
