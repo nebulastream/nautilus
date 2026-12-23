@@ -172,6 +172,9 @@ struct Fn {
 	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare
 	std::vector<uint8_t> extended;     ///< kSignExtended or kZeroExtended: what the register of a narrow value holds
 	std::vector<uint32_t> counters;    ///< block arguments that a widening cast reads
+	uint32_t pendingChecks = 0;        ///< the calls after which a pending exception is looked for
+	bool hasLoop = false;
+	Gp exceptionFrame; ///< the exception frame of this activation, if it is read once at the entry
 	std::vector<Label> labels;
 	std::vector<uint32_t> resolved; ///< a branch to block b goes to resolved[b]: blocks that only jump are threaded
 	std::vector<uint8_t> threaded;  ///< blocks that are not emitted because every branch to them goes past them
@@ -562,8 +565,13 @@ private:
 		}
 	}
 
-	/// Counts the uses that fold into addresses; needs `f_` to be `f`, because matching an address reads constants.
-	void analyzeAddresses() {
+	void countEdge(uint32_t from, uint32_t to) {
+		F().hasLoop |= to <= F().blockOf[from];
+	}
+
+	/// Counts the uses that fold into addresses, the edges of the blocks and the calls that may throw; needs `f_` to be
+	/// `f`, because matching an address reads constants.
+	void analyzeUses() {
 		auto& f = F();
 		for (uint32_t id = 0; id < f.insts.size(); ++id) {
 			const auto& inst = f.insts[id];
@@ -581,7 +589,25 @@ private:
 					f.counters.push_back(inst.a);
 				}
 				break;
+			case N::Br:
+				countEdge(id, inst.a);
+				break;
+			case N::CondBr: {
+				const uint32_t* list = m_.extra.data() + inst.c;
+				countEdge(id, inst.b);
+				countEdge(id, list[2 + list[1]]);
+				break;
+			}
+			case N::Call:
+			case N::CallIndirect: {
+				const uint32_t* list = m_.extra.data() + inst.c;
+				f.pendingChecks += list[1 + list[0]] != nir::NO_UNWIND ? 1 : 0;
+				break;
+			}
 			case N::Add:
+				if (!mayScale(inst.a) && !mayScale(inst.b)) {
+					break;
+				}
 				if (const auto parts = matchAddress(id)) {
 					if (parts->scaledInput != nir::NONE && f.blockOf[parts->offset] == f.blockOf[id]) {
 						++f.scaledUses[parts->offset];
@@ -884,7 +910,7 @@ private:
 		Fn fn;
 		prepare(fn, function);
 		f_ = &fn;
-		analyzeAddresses();
+		analyzeUses();
 		analyzeCounters();
 		markFusedCompares();
 		const auto& record = m_.functions[function];
@@ -910,6 +936,12 @@ private:
 				Gp value = defGp(id);
 				cc.mov(value, abi);
 			}
+		}
+
+		// the calls look for a pending exception in the frame of the activation, which stays the same until the
+		// function returns: read once here unless there is a single such call, which the function may not even reach
+		if (fn.pendingChecks > 1 || (fn.pendingChecks == 1 && fn.hasLoop)) {
+			fn.exceptionFrame = emitCurrentExceptionFrame();
 		}
 
 		for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
@@ -2795,22 +2827,29 @@ private:
 		return {std::span<const uint32_t>(list + 1, argc), list[1 + argc], list[2 + argc]};
 	}
 
+	/// The exception frame of the activation. It is never null inside a function that the engine invoked: the wrapper
+	/// pushes one, and whatever a callee pushes it pops before it returns.
+	Gp emitCurrentExceptionFrame() {
+		FuncSignature sig;
+		sig.setRet(::asmjit::TypeId::kUIntPtr);
+		InvokeNode* node = nullptr;
+		cc.invoke(&node, reinterpret_cast<uint64_t>(&currentExceptionFrame), sig);
+		Gp result = cc.newIntPtr(), frame = cc.newIntPtr();
+		node->setRet(0, result);
+		// (a copy of its own: the allocator would otherwise keep the frame in the return register, and move it before
+		// every call)
+		cc.mov(frame, result);
+		return frame;
+	}
+
 	/// After a call that may throw: continue at the pad, or leave the function, if an exception is pending.
 	void emitCheckPending(uint32_t unwind) {
 		if (unwind == nir::NO_UNWIND) {
 			return;
 		}
 		const Label target = unwindLabel(unwind);
-		FuncSignature frameSig;
-		frameSig.setRet(::asmjit::TypeId::kUIntPtr);
-		InvokeNode* frameInvoke = nullptr;
-		cc.invoke(&frameInvoke, reinterpret_cast<uint64_t>(&currentExceptionFrame), frameSig);
-		Gp frame = cc.newIntPtr();
-		frameInvoke->setRet(0, frame);
-		// the frame is never null inside a function that the engine invoked: its wrapper pushes one
-		Gp pending = cc.newIntPtr();
-		cc.mov(pending, x86::qword_ptr(frame, offsetof(ExceptionFrame, pending)));
-		cc.test(pending, pending);
+		const Gp frame = F().exceptionFrame.isValid() ? F().exceptionFrame : emitCurrentExceptionFrame();
+		cc.cmp(x86::qword_ptr(frame, offsetof(ExceptionFrame, pending)), 0);
 		cc.jne(target);
 	}
 
@@ -3122,7 +3161,7 @@ private:
 			}
 		}
 		f_ = &callee;
-		analyzeAddresses();
+		analyzeUses();
 		markFusedCompares();
 		for (uint32_t k = block.argCount; k + 1 < block.count; ++k) {
 			lowerInstruction(block.first + k);
