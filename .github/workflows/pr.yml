@@ -244,7 +244,7 @@ jobs:
         shell: bash
         working-directory: example
         run: |
-          cmake --build build --target demo demo_modules demo_backends demo_runtime_calls demo_regions demo_std_plugin demo_simd_plugin demo_specialization_plugin demo_profiling
+          cmake --build build --target demo demo_modules demo_backends demo_runtime_calls demo_regions demo_std_plugin demo_simd_plugin demo_specialization_plugin demo_speculation demo_profiling
       - name: run demo (baseline conditionalSum)
         shell: bash
         working-directory: example/build
@@ -262,6 +262,15 @@ jobs:
           echo "$out" | grep -q "mul(3, 4)      = 12"
           echo "$out" | grep -q "factorial(5)   = 120"
           echo "$out" | grep -q "factorial(10)  = 3628800"
+      - name: run demo_speculation
+        shell: bash
+        working-directory: example/build
+        run: |
+          out=$(./demo_speculation asmjit)
+          echo "$out"
+          test "$(echo "$out" | grep -c "same result")" = 3
+          echo "$out" | grep -q "relies on: value is 8 at .*DemoSpeculation.cpp:"
+          echo "$out" | grep -q "last failed guard: condition is false at .*DemoSpeculation.cpp:"
       - name: run demo_regions
         shell: bash
         working-directory: example/build
