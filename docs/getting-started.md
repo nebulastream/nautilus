@@ -45,6 +45,18 @@ cmake -DCMAKE_BUILD_TYPE=Release -DENABLE_BENCHMARKS=ON ..
 cmake --build . --target nautilus
 ```
 
+### Using an installed Nautilus
+
+After `cmake --install build --prefix <prefix>`, another project uses it with:
+
+```cmake
+find_package(nautilus 0.4 REQUIRED)
+target_link_libraries(my-app PRIVATE nautilus::nautilus)
+```
+
+If Nautilus was built with the `mlir` backend, the project also needs the same MLIR: set `MLIR_DIR` or
+`CMAKE_PREFIX_PATH` to it.
+
 ## Quick Start Example
 
 The following example defines a function that computes a conditional sum over an array, compiles it with the Nautilus engine, and executes it.

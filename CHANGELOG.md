@@ -10,6 +10,7 @@
   floating point to integers saturate. All of this was undefined.
 - Promotions to tier 1 run on a few threads of the engine instead of one per module, and can be started by hand
   (`engine.tiered.promotion=manual`, `CompiledModule::promote()`).
+- An installed Nautilus with the `mlir` backend looks for MLIR and warns if it is missing.
 - `engine.compilation=false` works in the documented spelling, not only as `engine.Compilation`.
 
 ### Added
