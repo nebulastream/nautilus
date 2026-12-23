@@ -49,6 +49,9 @@ struct StageMeta {
 inline constexpr StageMeta STAGE_TABLE[] = {
     {"after_tracing", "frontend", "Execution trace", 0},
     {"after_ir_creation", "frontend", "IR (initial)", 2},
+    {"after_nir_tracing", "frontend", "NIR (traced)", 0},
+    {"after_nir_conversion", "frontend", "NIR (SSA)", 2},
+    {"after_nir_passes", "frontend", "NIR (optimized)", 30},
     {"mermaid", "graph", "CFG (Mermaid, initial IR)", 3},
     {"graphviz", "graph", "CFG (Graphviz, initial IR)", 4},
     {"after_ConstantFoldingAndCopyPropagation", "pass", "After constant folding & copy propagation", 10},
@@ -73,9 +76,8 @@ inline constexpr StageMeta STAGE_TABLE[] = {
     {"after_tbc_generation", "backend", "Tiered bytecode", 45},
     {"after_asmjit_generation", "backend", "AsmJit IR", 46},
     {"after_asmjit_assembly", "backend", "Assembly", 47},
-    {"after_cuda_generation", "backend", "Generated CUDA", 48},
-    {"after_metal_generation", "backend", "Metal shader", 49},
-    {"after_metal_host_generation", "backend", "Metal host (Obj-C++)", 50},
+    {"after_gpu_partition", "backend", "Device module (NIR)", 38},
+    {"after_gpu_generation", "backend", "Device code (CUDA / Metal)", 39},
 };
 
 struct StageEntry {

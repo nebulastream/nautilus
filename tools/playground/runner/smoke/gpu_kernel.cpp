@@ -1,5 +1,5 @@
-// Smoke fixture: GPU kernel launch — codegen-only CUDA/Metal backends must
-// dump the generated device (and host) sources.
+// Smoke fixture: GPU kernel launch — with gpu.codegenOnly, the CUDA and Metal
+// devices must dump the generated source.
 #include <nautilus/Engine.hpp>
 #include <nautilus/gpu/gpu.hpp>
 #include <nautilus/val.hpp>

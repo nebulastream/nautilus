@@ -46,7 +46,11 @@ run_fixture() {
 			FAILURES=$((FAILURES + 1))
 			return
 		fi
-		for key in after_tracing after_ir_creation after_ir_passes; do
+		case "$backend" in
+		cuda | metal) frontend_keys="after_nir_tracing after_nir_conversion after_gpu_partition" ;;
+		*) frontend_keys="after_tracing after_ir_creation after_ir_passes" ;;
+		esac
+		for key in $frontend_keys; do
 			if ! grep -q "\"key\":\"$key\"" "$manifest"; then
 				echo "FAIL $fixture [$backend]: manifest missing stage $key"
 				FAILURES=$((FAILURES + 1))
@@ -58,8 +62,7 @@ run_fixture() {
 		cpp) backend_key="after_c_generation" ;;
 		tbc) backend_key="after_tbc_generation" ;;
 		asmjit) backend_key="after_asmjit_generation" ;;
-		cuda) backend_key="after_cuda_generation" ;;
-		metal) backend_key="after_metal_generation" ;;
+		cuda | metal) backend_key="after_gpu_generation" ;;
 		esac
 		if ! grep -q "\"key\":\"$backend_key\"" "$manifest"; then
 			echo "FAIL $fixture [$backend]: manifest missing backend stage $backend_key"
@@ -76,7 +79,7 @@ for backend in mlir cpp tbc asmjit; do
 	done
 done
 
-# GPU backends run codegen-only (no nvcc/xcrun in the image); the kernel
+# GPU kernels are generated only (no GPU in the image); the kernel
 # fixture must still produce the generated device-code stage.
 for backend in cuda metal; do
 	run_fixture gpu_kernel.cpp "$backend" 0

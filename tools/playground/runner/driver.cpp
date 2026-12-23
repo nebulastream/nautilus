@@ -103,21 +103,27 @@ int main(int argc, char** argv) {
 	const auto args = parseArgs(argc, argv);
 
 	nautilus::engine::Options options;
-	options.setOption("engine.backend", args.backend);
+	const bool gpu = args.backend == "cuda" || args.backend == "metal";
+	if (gpu) {
+		// The kernels go to the device, and the function that launches them to a CPU backend.
+		options.setOption("gpu.device", args.backend);
+		options.setOption("engine.backend", std::string("cpp"));
+	} else {
+		options.setOption("engine.backend", args.backend);
+	}
 	// Single-tier, synchronous compile: no background promotion threads and
 	// no second dump directory from a tier-1 recompile.
 	options.setOption("engine.tiered.backgroundPromotion", false);
 	// The playground shows the 0.3 pipeline (trace, IR, one dump per IR pass); its port to the NIR stages is M4.2's
-	// remaining item (docs/plans/nautilus-0.4/16-implementation-plan.md).
-	options.setOption("tracing.nirTracer", false);
+	// remaining item (docs/plans/nautilus-0.4/16-implementation-plan.md). Kernels exist in the NIR pipeline only.
+	options.setOption("tracing.nirTracer", gpu);
 	options.setOption("dump.all", true);
 	options.setOption("ir.dumpAfterEachPass", true);
 	options.setOption("dump.graph", true);
 	options.setOption("dump.graph.type", std::string("mermaid"));
 	options.setOption("ir.maxPipelineIterations", args.maxPipelineIterations);
-	// The runner image ships no GPU toolchain (nvcc / xcrun): the CUDA and
-	// Metal backends stop after emitting device/host sources, which is all
-	// the playground needs to display.
+	// The runner has no GPU: the plugin stops after generating the device
+	// source, which is all the playground needs to display.
 	options.setOption("gpu.codegenOnly", true);
 	if (args.enableLICM) {
 		options.setOption("ir.enableLICM", true);

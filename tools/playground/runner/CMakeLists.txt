@@ -23,9 +23,8 @@ set(ENABLE_BENCHMARKS OFF CACHE BOOL "" FORCE)
 set(ENABLE_STD_PLUGIN ON CACHE BOOL "" FORCE)
 set(ENABLE_SIMD_PLUGIN ON CACHE BOOL "" FORCE)
 set(ENABLE_SPECIALIZATION_PLUGIN ON CACHE BOOL "" FORCE)
-# GPU plugin: the CUDA/Metal lowering is pure codegen (no SDK needed to
-# build). The driver sets gpu.codegenOnly so the toolchain step (nvcc /
-# xcrun) is skipped and users inspect the generated device/host sources.
+# GPU plugin: needs no SDK to build. The driver sets gpu.codegenOnly, so
+# users inspect the generated device source.
 set(ENABLE_GPU_PLUGIN ON CACHE BOOL "" FORCE)
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../.. ${CMAKE_CURRENT_BINARY_DIR}/nautilus)

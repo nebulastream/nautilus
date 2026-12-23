@@ -354,23 +354,16 @@ Block_4:
 
 ## GPU demo
 
-`demo-gpu` traces a `vecAdd` kernel and executes it on a real GPU through one
-of the GPU plugin's backends.  Configure with `-DENABLE_GPU_PLUGIN=ON`; the
-build picks the backend automatically:
-
-- **macOS**: Metal backend, requires the Metal toolchain (`metallib`). Install
-  via `xcodebuild -downloadComponent MetalToolchain`.
-- **Linux**: CUDA backend, requires `nvcc` plus the CUDA Toolkit (so we can
-  link `CUDA::cudart` and allocate `cudaMallocManaged` unified memory).
-
-If neither runtime is found the configure step prints a status line and the
-`demo-gpu` target is skipped — only `demo` is built.
+`demo-gpu` traces a `vecAdd` kernel and runs it over a million floats in
+device memory. Configure with `-DENABLE_GPU_PLUGIN=ON`; building it needs no
+CUDA or Metal toolkit.
 
 ```bash
 cmake -DENABLE_GPU_PLUGIN=ON -S . -B build
 cmake --build build --target demo-gpu
-./build/demo-gpu
+./build/demo-gpu            # the CUDA or Metal device of the machine
+./build/demo-gpu cpu        # no GPU: runs the kernel on the host
 ```
 
-The kernel computes `c[i] = a[i] + b[i]` over 256 floats and prints a few
-elements plus an `OK`/`MISMATCH` line.
+See [the GPU guide](../docs/gpu.md) for kernels, memory, asynchronous launches
+and what a CUDA machine needs installed.
