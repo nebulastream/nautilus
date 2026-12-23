@@ -1,4 +1,5 @@
 #include "nautilus/conversion/AttributeInference.hpp"
+#include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/nir/Semantics.hpp"
 #include <algorithm>
@@ -106,6 +107,13 @@ Local analyze(const Module& m, uint32_t f, Scratch& scratch) {
 			break;
 		}
 		default:
+			if (inst.op >= FIRST_EXTENSION_OP) {
+				// an extension operation never throws and always returns, but it may access memory
+				const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
+				const auto effects = info != nullptr ? info->effects : ext::EffectClass::ReadWrite;
+				local.reads |= effects == ext::EffectClass::Read || effects == ext::EffectClass::ReadWrite;
+				local.writes |= effects == ext::EffectClass::Write || effects == ext::EffectClass::ReadWrite;
+			}
 			break;
 		}
 	}

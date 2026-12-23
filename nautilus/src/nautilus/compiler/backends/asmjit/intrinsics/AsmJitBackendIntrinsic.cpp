@@ -41,6 +41,11 @@ void AsmJitIntrinsicPluginRegistry::addPlugin(std::shared_ptr<AsmJitIntrinsicPlu
 	plugins_.push_back(std::move(plugin));
 }
 
+bool AsmJitIntrinsicPluginRegistry::handles(IntrinsicTarget target) const {
+	std::lock_guard lock(mutex_);
+	return harvested_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target)).has_value();
+}
+
 void AsmJitIntrinsicPluginRegistry::registerAllIntrinsics(AsmJitIntrinsicManager& manager) const {
 	std::lock_guard lock(mutex_);
 	manager.merge(harvested_);

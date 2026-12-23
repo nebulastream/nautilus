@@ -51,6 +51,20 @@ bool isNameStartChar(char c) {
 
 } // namespace
 
+std::vector<nir::TypeWord> pointerConvention(std::span<const nir::TypeWord> signature) {
+	std::vector<nir::TypeWord> words;
+	const auto pointer = nir::makeTypeWord(nir::TypeId::Ptr);
+	const bool outPointer = nir::isExtension(nir::typeOf(signature[0]));
+	words.push_back(outPointer ? nir::makeTypeWord(nir::TypeId::Void) : signature[0]);
+	if (outPointer) {
+		words.push_back(pointer);
+	}
+	for (auto w : signature.subspan(1)) {
+		words.push_back(nir::isExtension(nir::typeOf(w)) ? pointer : w);
+	}
+	return words;
+}
+
 bool splitNameVersion(std::string_view text, std::string_view& name, uint32_t& version) {
 	auto at = text.rfind('@');
 	if (at == std::string_view::npos || at == 0 || at + 1 >= text.size()) {
@@ -155,14 +169,23 @@ uint16_t ExtensionRegistry::registerOp(ExtOpInfo info, Owner owner) {
 	locks_.fetch_add(1, std::memory_order_relaxed);
 	checkOpen("operation", info.name);
 	checkName(info.name, owner, "operation");
-	if (info.targets == 0 && info.nativeFallback == nullptr && !info.hasExpansion) {
+	if (info.targets == 0 && info.nativeFallback == nullptr && !info.expand) {
 		throw RegistrationError("operation '" + info.name +
 		                        "' has no fallback: a native function or an expansion is mandatory unless its targets "
 		                        "are restricted");
 	}
-	if (!byName_.emplace("op:" + info.name, static_cast<uint32_t>(ops_.size())).second) {
+	if ((info.nativeFallback != nullptr || !info.sig.operandTypes.empty()) &&
+	    info.sig.operandTypes.size() != info.sig.operands) {
+		throw RegistrationError("operation '" + info.name +
+		                        "' has to state the type of every operand: a native fallback has it in its C type");
+	}
+	if (byName_.contains("op:" + info.name)) {
 		throw RegistrationError("operation '" + info.name + "' is already registered");
 	}
+	if (info.nativeFallback != nullptr) {
+		info.fallbackIntrinsic = registerFallback(info);
+	}
+	byName_.emplace("op:" + info.name, static_cast<uint32_t>(ops_.size()));
 	ops_.push_back(std::move(info));
 	return static_cast<uint16_t>(nir::FIRST_EXTENSION_OP + ops_.size() - 1);
 }
@@ -184,6 +207,47 @@ uint32_t ExtensionRegistry::registerIntrinsic(IntrinsicInfo info, Owner owner) {
 		                        "' may throw, so it needs a capture thunk (the registration helper instantiates it)");
 	}
 	auto id = static_cast<uint32_t>(intrinsics_.size());
+	if (!byName_.emplace("intrinsic:" + info.name, id).second) {
+		throw RegistrationError("intrinsic '" + info.name + "' is already registered");
+	}
+	byFallback_.emplace(info.fallback, id);
+	intrinsics_.push_back(std::move(info));
+	return id;
+}
+
+uint32_t ExtensionRegistry::registerFallback(const ExtOpInfo& op) {
+	// the pointer convention of 04 §3.3: values of extension types through pointers, the result through a leading one
+	IntrinsicInfo info;
+	info.name = op.name;
+	info.version = op.version;
+	info.minCompatibleVersion = op.minCompatibleVersion;
+	info.fallback = op.nativeFallback;
+	const auto result =
+	    op.sig.resultFromOperand != 255 ? op.sig.operandTypes.at(op.sig.resultFromOperand) : op.sig.result;
+	std::vector<nir::TypeId> types {result};
+	types.insert(types.end(), op.sig.operandTypes.begin(), op.sig.operandTypes.end());
+	std::vector<nir::TypeWord> words;
+	for (auto t : types) {
+		// the operation has no sign for its narrow operands: a fallback takes `int32_t` and the like, and `bool`
+		const auto kind = t == nir::TypeId::Bool                       ? nir::ExtKind::Zext
+		                  : nir::isInteger(t) && t != nir::TypeId::I64 ? nir::ExtKind::Sext
+		                                                               : nir::ExtKind::None;
+		words.push_back(nir::makeTypeWord(t, kind));
+	}
+	info.signature = pointerConvention(words);
+	// what the operation reads and writes besides the slots of its operands and result: they are the arguments
+	info.attrs = (1u << 4) | (1u << 5); // noUnwind, willReturn
+	switch (op.effects) {
+	case EffectClass::None:
+		info.attrs |= (1u << 2) | (1u << 3); // noOtherRead, noOtherWrite
+		break;
+	case EffectClass::Read:
+		info.attrs |= 1u << 3;
+		break;
+	default:
+		break;
+	}
+	const auto id = static_cast<uint32_t>(intrinsics_.size());
 	if (!byName_.emplace("intrinsic:" + info.name, id).second) {
 		throw RegistrationError("intrinsic '" + info.name + "' is already registered");
 	}

@@ -52,6 +52,9 @@ inline TypeInfo typeInfo(Type type) {
 	case Type::ptr:
 		return {TypeId::Ptr, false, false};
 	}
+	if (isExtensionType(type)) {
+		return {static_cast<TypeId>(type), false, false};
+	}
 	return unknownType();
 }
 

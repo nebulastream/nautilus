@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace nautilus::ext {
 
@@ -86,6 +87,22 @@ uint32_t registerIntrinsicFor(std::string name, R (*fn)(Args...) noexcept, uint3
                               Owner owner = Owner::Plugin) {
 	return ExtensionRegistry::instance().registerIntrinsic(
 	    detail::makeIntrinsic<true>(std::move(name), static_cast<R (*)(Args...)>(fn), attrs), owner);
+}
+
+/// Registers `fn` as the fallback of an intrinsic with extension types in its signature (04 §3.3). `signature` is the
+/// NIR signature, the result first; `fn` has the pointer convention of it: a pointer to the slot of every value of an
+/// extension type, the result's as the leading parameter.
+template <class R, class... Args>
+uint32_t registerIntrinsicFor(std::string name, R (*fn)(Args...), std::vector<nir::TypeWord> signature,
+                              uint32_t attrs = 0) {
+	auto info = (attrs & AttrNoUnwind) != 0 ? detail::makeIntrinsic<true>(std::move(name), fn, attrs)
+	                                        : detail::makeIntrinsic<false>(std::move(name), fn, attrs);
+	if (signature.empty() || pointerConvention(signature) != info.signature) {
+		throw RegistrationError("intrinsic '" + info.name +
+		                        "': the type of the native fallback is not the pointer convention of the signature");
+	}
+	info.signature = std::move(signature);
+	return ExtensionRegistry::instance().registerIntrinsic(std::move(info));
 }
 
 } // namespace nautilus::ext

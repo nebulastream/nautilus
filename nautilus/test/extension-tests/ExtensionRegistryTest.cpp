@@ -58,7 +58,8 @@ TypeInfo typeNamed(std::string name) {
 ExtOpInfo opNamed(std::string name) {
 	ExtOpInfo o;
 	o.name = std::move(name);
-	o.hasExpansion = true;
+	o.expand = [](ExpandContext&) {
+	};
 	return o;
 }
 

@@ -1088,6 +1088,9 @@ private:
 				}
 			}
 		}
+		if (o_.target != 0 && info->targets != 0 && (info->targets & o_.target) == 0) {
+			report(DiagCode::V072, where + " is not available on the target of the compile", i);
+		}
 		// NIR-V071: the signature, then the plugin's hook
 		if (operandTypes.size() != info->sig.operands) {
 			report(DiagCode::V071,
@@ -1102,6 +1105,12 @@ private:
 			}
 			if (static_cast<TypeId>(inst.type) != expected) {
 				report(DiagCode::V071, where + ": the result type differs from its signature", i);
+			}
+			for (size_t n = 0; n < info->sig.operandTypes.size(); ++n) {
+				if (operandTypes[n] != info->sig.operandTypes[n]) {
+					report(DiagCode::V071,
+					       where + ": the type of operand " + std::to_string(n) + " differs from its signature", i);
+				}
 			}
 		}
 		if (info->verify) {

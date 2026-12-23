@@ -25,6 +25,9 @@ struct TypeInfo {
 	bool available = true;
 	/// The C type that stands for it in native signatures (`__m256`), empty if none (13 §4.5).
 	std::string cabi;
+	/// The intrinsic `void(void* to, const void* from)` that copies a value, or `NONE`. Legalization calls it for the
+	/// copies between slots where the backend has a handler for it, instead of copying word by word.
+	uint32_t copyIntrinsic = 0xFFFFFFFFu;
 };
 
 } // namespace nautilus::ext

@@ -22,6 +22,27 @@
 
 namespace nautilus::compiler::mlir {
 
+namespace {
+
+/// Extensions in this backend: a type with a mapping (`NirExtensionHooks`) is an MLIR value; an operation without a
+/// lowering of its own is a call of its native fallback, which the intrinsic handlers expand and SROA turns back into
+/// values.
+passes::ExtensionTarget extensionTarget() {
+	passes::ExtensionTarget target;
+	target.keepsType = [](nir::TypeId type) {
+		return NirExtensionHooks::instance().type(type) != nullptr;
+	};
+	target.lowersOp = [](uint16_t op) {
+		return NirExtensionHooks::instance().op(op) != nullptr;
+	};
+	target.expandsCall = [](const void* function) {
+		return MLIRIntrinsicPluginRegistry::instance().handles(const_cast<void*>(function));
+	};
+	return target;
+}
+
+} // namespace
+
 MLIRNirBackend::MLIRNirBackend() {
 	llvm::InitializeNativeTarget();
 	llvm::InitializeNativeTargetAsmPrinter();
@@ -46,6 +67,9 @@ std::unique_ptr<Executable> MLIRNirBackend::compileNamed(std::shared_ptr<const n
 	auto* statistics = compileContext.statistics;
 	const auto& dumpHandler = compileContext.dumpHandler;
 	const auto backendStart = std::chrono::steady_clock::now();
+
+	module =
+	    nirbackend::legalizeExtensions(std::move(module), compileContext, &extensionTarget, "mlir.enableIntrinsics");
 
 	// D14: with `debug`, `perf` or `perf.sample` the locations point into the text form of the module, which is written
 	// next to the code for a debugger or `perf annotate` to read; the printer's line table replaces 0.3's

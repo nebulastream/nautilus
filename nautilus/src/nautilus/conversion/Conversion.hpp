@@ -79,6 +79,9 @@ struct ConversionOptions {
 	/// Count the exception handling of the emitted call sites (`ConversionStatistics::callSites` and the others of its
 	/// group). Off by default: the default compile does not pay for what only a report reads.
 	bool countExceptionHandling = false;
+	/// Believe the traits of the extension operations. Off, every one of them is kept where it was recorded: a
+	/// difference between the two shows an operation that is registered with a trait it does not have (04 §6).
+	bool useExtensionTraits = true;
 };
 
 /// Converts every function of a pre-SSA module to SSA. The result shares the module-level tables (constants, callees,

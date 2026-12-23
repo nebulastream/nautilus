@@ -48,6 +48,10 @@ public:
 	/// — in which case the caller emits the ordinary call to its address.
 	std::optional<AsmJitIntrinsicFunction> getIntrinsic(ir::IntrinsicId id) const;
 
+	[[nodiscard]] bool empty() const {
+		return intrinsicMap.empty();
+	}
+
 	/// Copies every handler in @p other into this manager, overwriting on
 	/// collision — the last plugin to claim an intrinsic wins.
 	void merge(const AsmJitIntrinsicManager& other);
@@ -69,6 +73,9 @@ public:
 
 	/// Populate `manager` with the union of intrinsics from every registered plugin.
 	void registerAllIntrinsics(AsmJitIntrinsicManager& manager) const;
+
+	/// Whether a plugin registered a handler for the native function at @p target. Thread-safe.
+	bool handles(IntrinsicTarget target) const;
 
 	static AsmJitIntrinsicPluginRegistry& instance();
 

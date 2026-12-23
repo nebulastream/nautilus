@@ -20,6 +20,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ConcurrentExecutionTest.cpp
         DumpHelperTest.cpp
         ExplicitControlFlowTest.cpp
+        ExtensionTypeTest.cpp
         FunctionPtrExecutionTest.cpp
 		InvokeExceptionExecutionTest.cpp
         LiteralOperandExecutionTest.cpp

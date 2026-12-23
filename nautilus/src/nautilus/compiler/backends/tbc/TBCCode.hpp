@@ -32,7 +32,7 @@ struct CallSite {
 /// Frame layout (in 8-byte slots, pushed on the contiguous VM stack):
 ///   base[0..2]                     header: caller fp, return ip, caller dst reg
 ///   fp[0 .. regSlots)              value + constant registers (fp = base + 3)
-///   fp[regSlots .. frameSlots-3)   alloca area (16-aligned at runtime)
+///   fp[regSlots .. frameSlots-3)   alloca area (aligned to allocaAlign at runtime)
 struct TBCFunction {
 	std::string name;
 	std::vector<Instr> code;
@@ -42,6 +42,7 @@ struct TBCFunction {
 	uint32_t regSlots = 0;
 	uint32_t frameSlots = 0; // 3 header + regSlots + alloca slots (incl. alignment slack)
 	uint32_t allocaBytes = 0;
+	uint32_t allocaAlign = 16; // of the alloca area: the largest alignment of a slot, at least 16
 	std::vector<std::pair<uint16_t, uint32_t>> allocaRegs; // register -> byte offset in the alloca area
 	std::vector<uint16_t> argRegs;
 	std::vector<Type> argTypes;

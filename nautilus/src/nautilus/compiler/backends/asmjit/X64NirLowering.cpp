@@ -328,6 +328,7 @@ private:
 	const nir::Module& m_;
 	x86::Compiler cc;
 	const AsmJitIntrinsicManager& intrinsics_;
+	std::vector<int8_t> handled_; // per callee: -1 unknown, else whether a handler expands calls of it
 	const nirbackend::HostEnvironment& host_;
 	CompilationStatistics* statistics_;
 
@@ -3761,6 +3762,35 @@ private:
 		}
 	}
 
+	/// Whether a plugin registered a handler for the native function of callee `index`; the answer is kept, so that a
+	/// function called often is looked up once.
+	bool hasHandler(uint32_t index, void* target) {
+		if (intrinsics_.empty()) {
+			return false;
+		}
+		if (handled_.empty()) {
+			handled_.assign(m_.callees.size(), -1);
+		}
+		auto& known = handled_[index];
+		if (known < 0) {
+			known = intrinsics_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target)).has_value();
+		}
+		return known != 0;
+	}
+	/// Lets the handler of `target` expand the call; false if it declines, and the call is a native one.
+	bool tryHandler(void* target, const nir::SignatureRecord& sig, const CallRecord& record, uint32_t id) {
+		const auto handler = intrinsics_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target));
+		const auto regs = argumentRegisters(sig, record.args);
+		IntrinsicCallContext ctx {cc, regs, std::nullopt};
+		if (!(*handler)(ctx)) {
+			return false;
+		}
+		if (ctx.result.has_value()) {
+			bindResult(id, *ctx.result);
+		}
+		return true;
+	}
+
 	void lowerCall(uint32_t id, const nir::Inst& inst) {
 		const auto& callee = m_.callees.at(inst.a);
 		const auto& sig = m_.signatures[callee.signature];
@@ -3781,6 +3811,10 @@ private:
 		}
 		case CalleeKind::External: {
 			void* target = nirbackend::resolvePointer(m_, callee.target, host_);
+			// a traced call names its callee by address; the plugin that registered a handler for it does too
+			if (hasHandler(inst.a, target) && tryHandler(target, sig, record, id)) {
+				return;
+			}
 			void* thunk = nullptr;
 			if (record.unwind != nir::NO_UNWIND) {
 				if (record.thunk == nir::NONE) {
@@ -3795,16 +3829,8 @@ private:
 			if (info == nullptr) {
 				throw RuntimeException("asmjit: an intrinsic callee that is not registered");
 			}
-			if (const auto handler =
-			        intrinsics_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(info->fallback))) {
-				const auto regs = argumentRegisters(sig, record.args);
-				IntrinsicCallContext ctx {cc, regs, std::nullopt};
-				if ((*handler)(ctx)) {
-					if (ctx.result.has_value()) {
-						bindResult(id, *ctx.result);
-					}
-					return;
-				}
+			if (hasHandler(inst.a, info->fallback) && tryHandler(info->fallback, sig, record, id)) {
+				return;
 			}
 			// no lowering: call the fallback, through the intrinsic's capture thunk if it may throw
 			void* thunk = record.unwind != nir::NO_UNWIND ? info->captureThunk : nullptr;

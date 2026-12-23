@@ -291,7 +291,10 @@ nir::Module convertToSSA(const nir::Module& pre, const engine::ModuleOptions& mo
 	nir::Module ssa;
 	try {
 		ssa = conversion::convert(
-		    pre, {.countExceptionHandling = moduleOptions.getOptionOrDefault("ir.exceptionStatistics", false)},
+		    pre,
+		    {.countExceptionHandling = moduleOptions.getOptionOrDefault("ir.exceptionStatistics", false),
+		     .useExtensionTraits =
+		         !moduleOptions.hasIrOptions() || moduleOptions.getOptionOrDefault("ir.extensionTraits", true)},
 		    &conversionStats);
 	} catch (const std::exception& e) {
 		if (!verify) {

@@ -59,7 +59,8 @@ struct Fixture {
 			std::reverse(ops.begin(), ops.end());
 		}
 		for (auto& o : ops) {
-			o.hasExpansion = true;
+			o.expand = [](ext::ExpandContext&) {
+			};
 			r.registerOp(o);
 		}
 

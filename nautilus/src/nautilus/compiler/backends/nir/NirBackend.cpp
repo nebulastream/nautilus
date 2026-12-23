@@ -1,9 +1,14 @@
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
+#include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Symbols.hpp"
 #include "nautilus/common/ProcessImage.hpp"
 #include "nautilus/config.hpp"
+#include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/link/ModuleRegistry.hpp"
+#include "nautilus/nir/Printer.hpp"
+#include "nautilus/nir/Verifier.hpp"
+#include <chrono>
 #ifdef ENABLE_TBC_BACKEND
 #include "nautilus/compiler/backends/tbc/TBCNirBackend.hpp"
 #endif
@@ -63,6 +68,37 @@ const NirBackend* NirBackendRegistry::find(const std::string& name) const {
 	auto it = backends_.find(name);
 	return it == backends_.end() ? nullptr : it->second.get();
 }
+
+namespace detail {
+std::shared_ptr<const nir::Module> legalize(const nir::Module& module, const CompileContext& context,
+                                            passes::ExtensionTarget target, std::string_view enableIntrinsicsOption) {
+	const auto start = std::chrono::steady_clock::now();
+	target.useExpansions = context.options.getOptionOrDefault("ir.expandExtensions", true);
+	if (!enableIntrinsicsOption.empty() && !context.options.getOptionOrDefault(enableIntrinsicsOption, true)) {
+		target.keepsType = nullptr;
+		target.lowersOp = nullptr;
+		target.expandsCall = nullptr;
+	}
+	std::shared_ptr<const nir::Module> legal;
+	try {
+		legal = std::make_shared<const nir::Module>(passes::legalizeExtensions(module, target));
+	} catch (const passes::UnsupportedExtension& e) {
+		throw NotImplementedException(e.what());
+	}
+	if (context.options.getOptionOrDefault("tracing.verifyNir", false)) {
+		if (const auto diagnostics = nir::verify(*legal); !diagnostics.empty()) {
+			throw RuntimeException("the legalized module does not verify: " + diagnostics.front().str() + "\n" +
+			                       nir::print(*legal) + "\nfrom\n" + nir::print(module));
+		}
+	}
+	context.dumpHandler.dump("after_nir_legalization", "nir", [&]() { return nir::print(*legal); });
+	if (context.statistics != nullptr) {
+		context.statistics->recordTimingMs("extensions.legalization.ms", start);
+		context.statistics->set("extensions.legalizedInstructions", static_cast<int64_t>(legal->insts.size()));
+	}
+	return legal;
+}
+} // namespace detail
 
 HostEnvironment hostEnvironmentFor(const std::shared_ptr<const void>& importLink, const engine::Options& options) {
 	HostEnvironment host;
