@@ -3,6 +3,7 @@
 
 #include "runtime/Device.hpp"
 #include "runtime/HostArrays.hpp"
+#include "runtime/Statistics.hpp"
 #include <AvailabilityMacros.h>
 #include <cstring>
 #include <map>
@@ -30,7 +31,12 @@ public:
 
 /// The launches of a thread that it has not waited for, and its shared memory for host arrays.
 struct ThreadState {
-	std::vector<std::pair<std::string, id<MTLCommandBuffer>>> pending;
+	struct Pending {
+		std::string kernel;
+		id<MTLCommandBuffer> commands;
+		bool timed;
+	};
+	std::vector<Pending> pending;
 	std::vector<id<MTLBuffer>> staging;
 };
 
@@ -91,6 +97,7 @@ public:
 				kernel->kind = DeviceKind::Metal;
 				kernel->native = (__bridge void*) pipeline;
 				kernel->maxThreadsPerBlock = static_cast<uint32_t>(pipeline.maxTotalThreadsPerThreadgroup);
+				kernel->resources.emplace_back("warpSize", static_cast<int64_t>(pipeline.threadExecutionWidth));
 				result->pipelines.push_back(pipeline);
 				result->kernels.push_back(std::move(kernel));
 			}
@@ -143,7 +150,7 @@ public:
 			        threadsPerThreadgroup:MTLSizeMake(l.block.x, l.block.y, l.block.z)];
 			[encoder endEncoding];
 			[commands commit];
-			thread.pending.emplace_back(kernel.name, commands);
+			thread.pending.push_back({kernel.name, commands, kernel.timed});
 			if (l.async && pointers.arrays.empty()) {
 				dropFinished(thread);
 				return;
@@ -221,12 +228,14 @@ private:
 		if (thread.pending.empty()) {
 			return;
 		}
-		[thread.pending.back().second waitUntilCompleted]; // they run in the order of the queue
+		[thread.pending.back().commands waitUntilCompleted]; // they run in the order of the queue
 		std::string message;
-		for (auto& [name, commands] : thread.pending) {
-			[commands waitUntilCompleted];
-			if (commands.status == MTLCommandBufferStatusError && message.empty()) {
-				message = "kernel '" + name + "' failed: " + text(commands.error);
+		for (const auto& launch : thread.pending) {
+			[launch.commands waitUntilCompleted];
+			if (launch.commands.status != MTLCommandBufferStatusError) {
+				recordTime(launch);
+			} else if (message.empty()) {
+				message = "kernel '" + launch.kernel + "' failed: " + text(launch.commands.error);
 			}
 		}
 		thread.pending.clear();
@@ -236,8 +245,19 @@ private:
 	}
 	/// A thread that launches often and synchronizes rarely does not keep every command buffer.
 	static void dropFinished(ThreadState& thread) {
-		std::erase_if(thread.pending,
-		              [](const auto& p) { return p.second.status == MTLCommandBufferStatusCompleted; });
+		std::erase_if(thread.pending, [](const auto& launch) {
+			if (launch.commands.status != MTLCommandBufferStatusCompleted) {
+				return false;
+			}
+			recordTime(launch);
+			return true;
+		});
+	}
+	/// Metal measures every command buffer, and each holds one kernel.
+	static void recordTime(const ThreadState::Pending& launch) {
+		if (launch.timed) {
+			recordKernelTime(launch.commands.GPUEndTime - launch.commands.GPUStartTime);
+		}
 	}
 
 	id<MTLBuffer> staging(ThreadState& thread, size_t index, size_t bytes) const {

@@ -119,6 +119,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"gpu.device", OptionType::String, "auto", true, {"auto", "cuda", "metal", "cpu", "emulator"}},
 	    {"gpu.fastMath", OptionType::Bool, "false", true, {}},
 	    {"gpu.codegenOnly", OptionType::Bool, "false", true, {}},
+	    {"gpu.kernelTiming", OptionType::Bool, "false", true, {}},
 	    {"gpu.metal.bufferSize", OptionType::Int, "0", true, {}},
 	};
 	return registry;

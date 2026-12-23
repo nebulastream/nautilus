@@ -235,6 +235,13 @@ launches of the process fail.
   process keeps the compiled code while a module uses it, so the tiers of a
   function, and engines that compile the same kernel, share it.
 - `gpu::statistics()` counts launches, their time, device compiles and reuses.
+- `gpu.kernelTiming=true` also measures how long the device spends in the kernels:
+  `kernelMs` of the statistics, summed over `timedLaunches`. `launchMs` minus
+  `kernelMs` is what launching and copying cost. An asynchronous launch counts
+  once its thread has waited for it.
+- `module.explain()` lists the kernels of a compiled module with their device and
+  what they need of it: shared memory and the largest block, on CUDA also
+  registers and stack (`localBytes`), on Metal the size of a warp.
 
 ## Saved modules
 

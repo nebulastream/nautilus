@@ -72,6 +72,29 @@ std::string backendOf(const compiler::CompilationStatistics* statistics) {
 	return "unknown";
 }
 
+/// The kernels of a compile, which the partition pass of the GPU plugin records as `gpu.kernel.<n>.name` and, after it,
+/// one integer per resource.
+std::vector<ModuleExplanation::Kernel> kernelsOf(const compiler::CompilationStatistics& statistics) {
+	constexpr std::string_view prefix = "gpu.kernel.";
+	std::vector<ModuleExplanation::Kernel> kernels;
+	std::string device;
+	for (const auto& [key, value] : statistics) {
+		if (key == "gpu.device" && std::holds_alternative<std::string>(value)) {
+			device = std::get<std::string>(value);
+		}
+		if (!key.starts_with(prefix)) {
+			continue;
+		}
+		const auto property = key.substr(key.find('.', prefix.size()) + 1);
+		if (property == "name" && std::holds_alternative<std::string>(value)) {
+			kernels.push_back({std::get<std::string>(value), device, {}});
+		} else if (!kernels.empty() && std::holds_alternative<int64_t>(value)) {
+			kernels.back().resources.emplace_back(property, std::get<int64_t>(value));
+		}
+	}
+	return kernels;
+}
+
 void appendJsonString(std::string& out, std::string_view text) {
 	out += '"';
 	for (const unsigned char c : text) {
@@ -145,6 +168,7 @@ ModuleExplanation CompiledModule::explain() const {
 	report.promotionError = promotion.error;
 	report.statistics = statistics;
 	if (statistics != nullptr) {
+		report.kernels = kernelsOf(*statistics);
 		// what the inlining pass of the compile that produced the running code decided (13 §4.4.3)
 		if (const auto* runs = statistics->find("irPasses.inline.runs"); runs != nullptr) {
 			report.inlining.status = "ran";
@@ -263,6 +287,13 @@ std::string ModuleExplanation::toString() const {
 		out += fmt::format("function {}: {} blocks, {} instructions, {}{}, attributes [{}]\n", f.name, f.blocks,
 		                   f.instructions, f.tier, f.backend.empty() ? "" : " on " + f.backend, attributesText);
 	}
+	for (const auto& k : kernels) {
+		out += fmt::format("kernel {}: on {}", k.name, k.device);
+		for (const auto& [resource, value] : k.resources) {
+			out += fmt::format(", {} {}", resource, value);
+		}
+		out += '\n';
+	}
 	out += fmt::format("persistability = {} ({})\n", persistability.status, persistability.milestone);
 	for (const auto& d : persistability.details) {
 		out += "  " + d + "\n";
@@ -318,6 +349,20 @@ std::string ModuleExplanation::toJson() const {
 		                   f.instructions, f.exported ? "true" : "false");
 		appendJsonStrings(out, f.attributes);
 		out += '}';
+	}
+	out += "],\"kernels\":[";
+	for (size_t i = 0; i < kernels.size(); ++i) {
+		out += i == 0 ? "{\"name\":" : ",{\"name\":";
+		appendJsonString(out, kernels[i].name);
+		out += ",\"device\":";
+		appendJsonString(out, kernels[i].device);
+		out += ",\"resources\":{";
+		for (size_t r = 0; r < kernels[i].resources.size(); ++r) {
+			out += r == 0 ? "" : ",";
+			appendJsonString(out, kernels[i].resources[r].first);
+			out += fmt::format(":{}", kernels[i].resources[r].second);
+		}
+		out += "}}";
 	}
 	out += "],\"persistability\":";
 	appendJsonPending(out, persistability);

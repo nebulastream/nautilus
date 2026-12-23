@@ -126,6 +126,7 @@ See [engine.md](engine.md) for how to create modules and override options per mo
 | gpu.device=[auto,cuda,metal,cpu,emulator]   | auto     | Module  | enum | yes | GPU plugin: the device that runs kernels ([gpu.md](gpu.md)). `auto` takes a CUDA device, else a Metal device, and is an error without either; `cpu` runs kernels on the host; `emulator` too, and fills memory that a GPU leaves undefined with garbage, for tests. |
 | gpu.fastMath=[true,false]                   | false    | Module  | bool | yes | GPU plugin: lets the device compiler reorder and contract floating-point operations. Changes results. |
 | gpu.codegenOnly=[true,false]                | false    | Module  | bool | yes | GPU plugin: generates the device source without a device; a launch then throws. For inspecting the code with `dump.after_gpu_generation`. |
+| gpu.kernelTiming=[true,false]               | false    | Module  | bool | yes | GPU plugin: measures how long the device spends in the kernels of the module and adds it to `kernelMs` of `gpu::statistics()` ([gpu.md](gpu.md)). Costs two events per launch on CUDA; Metal measures anyway. |
 | gpu.metal.bufferSize=[int]                  | 0        | Module  | int | yes | **Deprecated.** GPU plugin: how many bytes a launch on Metal copies for a pointer to host memory whose size is not declared, as in 0.3; 0 rejects such pointers. Use `gpu::hostBuffer` or a buffer. |
 
 ## Environment Variables

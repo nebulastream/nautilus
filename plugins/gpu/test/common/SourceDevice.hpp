@@ -23,7 +23,7 @@ namespace nautilus::gpu::testing {
 /// compiler (with `test/shim` in place of the device's library) and runs it on the grid emulator. What it does not test
 /// is the driver, and how the vendor's compiler reads the source. The engine uses a device from several threads, so
 /// this one can be, too.
-class SourceDevice final : public runtime::Device {
+class SourceDevice : public runtime::Device {
 public:
 	explicit SourceDevice(DeviceKind kind) : kind_(kind) {
 	}
@@ -32,7 +32,10 @@ public:
 		return {kind_, "host compiler", 0, 1024, 32768};
 	}
 	std::string toolchain() const override {
-		return "host";
+		return toolchain_;
+	}
+	void setToolchain(std::string toolchain) {
+		toolchain_ = std::move(toolchain);
 	}
 
 	std::shared_ptr<runtime::DeviceModule> load(const runtime::DeviceSource& source) override {
@@ -203,6 +206,7 @@ private:
 	}
 
 	DeviceKind kind_;
+	std::string toolchain_ = "host";
 	mutable std::mutex mutex_;
 	std::map<uintptr_t, size_t> allocations_;
 };

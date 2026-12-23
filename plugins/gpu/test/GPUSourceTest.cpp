@@ -219,6 +219,46 @@ TEST_CASE("Modules that launch the same kernels in another order") {
 	CHECK(backward.second == 1);
 }
 
+static std::string deviceModuleOf(const CompiledModule& module) {
+	return std::get<std::string>(*module.getStatistics()->find("gpu.deviceModule"));
+}
+
+/// The process compiles device code once per module and toolchain, also for a module that was loaded instead of traced.
+TEST_CASE("Compiled device code is reused until the toolchain changes") {
+	const auto kind = GENERATE(gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal);
+	engineFor(kind); // installs the device
+	engine::Options options;
+	options.setOption("gpu.device", std::string(gpu::deviceName(kind)));
+	options.setOption("engine.backend", std::string("tbc")); // one tier, so one compile
+	options.setOption("engine.pointers.buildId", true);
+	engine::NautilusEngine engine(options);
+	auto compile = [&](engine::NautilusEngine& target) {
+		auto module = target.createModule();
+		module.registerFunction<void(val<uint32_t*>, val<bool>)>("launch", launchChosen<addOne, addTen>);
+		return module.compile();
+	};
+	const auto first = compile(engine);
+	CHECK(deviceModuleOf(first) == "compiled");
+	const auto compiles = gpu::statistics().deviceCompiles;
+	CHECK(deviceModuleOf(compile(engine)) == "reused");
+	const auto loaded = loadModule(engine, saveModule(first));
+	CHECK(deviceModuleOf(loaded) == "reused");
+	CHECK_FALSE(loaded.getStatistics()->contains("tracing.ms"));
+	CHECK(gpu::statistics().deviceCompiles == compiles);
+
+	// kernels that are timed are other kernels
+	options.setOption("gpu.kernelTiming", true);
+	engine::NautilusEngine timing(options);
+	CHECK(deviceModuleOf(compile(timing)) == "compiled");
+
+	auto& device = dynamic_cast<gpu::testing::SourceDevice&>(gpu::runtime::requireDevice(kind));
+	device.setToolchain("a newer driver");
+	const auto newer = compile(engine);
+	CHECK(deviceModuleOf(newer) == "compiled");
+	device.setToolchain("host");
+	CHECK(deviceModuleOf(compile(engine)) == "reused"); // of the first one, which is alive
+}
+
 static uint32_t hostValues[2] = {3, 4};
 template <int index>
 static void addHostValue(val<uint32_t*> data) {
