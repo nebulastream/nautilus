@@ -9,8 +9,12 @@
 #include "nautilus/compiler/ir/operations/FunctionOperation.hpp"
 #include "nautilus/compiler/ir/passes/IRPassManager.hpp"
 #include "nautilus/compiler/ir/passes/NoThrowInferencePass.hpp"
+#include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/nautilus_function.hpp"
+#include "nautilus/nir/Printer.hpp"
+#include "nautilus/nir/Verifier.hpp"
 #include "nautilus/tracing/TraceContext.hpp"
+#include "nautilus/tracing/nir/NirTracer.hpp"
 #include "nautilus/tracing/phases/TraceToIRConversionPhase.hpp"
 #include "nautilus/val.hpp"
 #include <catch2/catch_all.hpp>
@@ -95,7 +99,77 @@ CallCounts countCalls(const compiler::ir::IRGraph& ir) {
 	return counts;
 }
 
+struct NirCallCounts {
+	size_t internalCalls = 0;
+	size_t mayUnwind = 0;
+};
+
+/// The calls of internal functions in @p module, and how many of them have an unwind entry.
+NirCallCounts countInternalCalls(const nir::Module& module) {
+	NirCallCounts counts;
+	for (const auto& inst : module.insts) {
+		if (inst.op != static_cast<uint16_t>(nir::Op::Call) ||
+		    module.callees[inst.a].kind != static_cast<uint8_t>(nir::CalleeKind::Internal)) {
+			continue;
+		}
+		++counts.internalCalls;
+		const auto argumentCount = module.extra[inst.c];
+		if (module.extra[inst.c + 1 + argumentCount] != nir::NO_UNWIND) {
+			++counts.mayUnwind;
+		}
+	}
+	return counts;
+}
+
+/// The guarantees of the function @p name of @p module.
+uint32_t guaranteesOf(const nir::Module& module, std::string_view name) {
+	for (const auto& function : module.functions) {
+		if (module.name(function.nameId) == name) {
+			return function.attrs;
+		}
+	}
+	FAIL("no function " << name);
+	return 0;
+}
+
 } // namespace
+
+// The default pipeline has no pass for this: the conversion infers the guarantees of the internal functions of the
+// trace and drops the unwind entries of the calls that cannot throw (conversion/AttributeInference).
+TEST_CASE("NoThrowInference end-to-end: the conversion of the default pipeline proves the same") {
+	const auto convertTrace = [](const std::function<void()>& func, NirCallCounts& traced) {
+		common::Arena arena;
+		std::list<compiler::CompilableFunction> functions;
+		functions.emplace_back("execute", func);
+		const auto trace = tracing::nirtrace::NirTracer::Trace(functions, engine::Options(), arena);
+		REQUIRE(nir::verify(trace.module).empty());
+		traced = countInternalCalls(trace.module);
+		auto ssa = conversion::convert(trace.module);
+		REQUIRE(nir::verify(ssa).empty());
+		return ssa;
+	};
+	NirCallCounts traced;
+	SECTION("a pure callee cannot throw") {
+		const auto ssa = convertTrace(details::createFunctionWrapper(callsPureNautilusFunction), traced);
+		INFO(nir::print(ssa));
+		// the trace is pessimistic, without which this would prove nothing
+		REQUIRE(traced.internalCalls == 1);
+		REQUIRE(traced.mayUnwind == 1);
+		CHECK((guaranteesOf(ssa, "noThrowPureAdd") & nir::AttrNoUnwind) != 0);
+		const auto converted = countInternalCalls(ssa);
+		CHECK(converted.internalCalls == 1);
+		CHECK(converted.mayUnwind == 0);
+	}
+	SECTION("a callee that reaches a throwing call may") {
+		const auto ssa = convertTrace(details::createFunctionWrapper(callsThrowingNautilusFunction), traced);
+		INFO(nir::print(ssa));
+		REQUIRE(traced.mayUnwind == 1);
+		CHECK((guaranteesOf(ssa, "noThrowThrowingHelper") & nir::AttrNoUnwind) == 0);
+		const auto converted = countInternalCalls(ssa);
+		CHECK(converted.internalCalls == 1);
+		CHECK(converted.mayUnwind == 1);
+	}
+}
 
 TEST_CASE("NoThrowInference end-to-end: isNautilusCall survives tracing into the IR") {
 	common::Arena arena;

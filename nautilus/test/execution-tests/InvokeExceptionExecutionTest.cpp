@@ -16,11 +16,15 @@
 #include <nautilus/compiler/ir/operations/IndirectCallOperation.hpp>
 #include <nautilus/compiler/ir/passes/ExceptionRegionPreparationPass.hpp>
 #include <nautilus/compiler/ir/passes/IRPassManager.hpp>
+#include <nautilus/conversion/Conversion.hpp>
 #include <nautilus/function.hpp>
 #include <nautilus/nautilus_function.hpp>
+#include <nautilus/nir/Printer.hpp>
+#include <nautilus/nir/Verifier.hpp>
 #include <nautilus/region.hpp>
 #include <nautilus/tracing/TraceContext.hpp>
 #include <nautilus/tracing/TracingUtil.hpp>
+#include <nautilus/tracing/nir/NirTracer.hpp>
 #include <nautilus/tracing/phases/TraceToIRConversionPhase.hpp>
 #include <nautilus/val_std.hpp>
 #include <stdexcept>
@@ -749,21 +753,24 @@ TEST_CASE("void-returning throw propagates across backends") {
 // Indirect-call execution tests (deferred from Task 5)
 // ---------------------------------------------------------------------------
 
+/// A traced function that calls `throwWhileWriting` indirectly while a struct is live.
+void indirectThrow() {
+	{
+		val<ExceptionResult> result;
+		auto& fnPtrRef =
+		    tracing::traceConstant(Type::ptr, tracing::createConstLiteral(reinterpret_cast<void*>(&throwWhileWriting)));
+		std::vector<tracing::TypedValueRef> arguments;
+		tracing::traceIndirectCallWithExceptionHandling(
+		    fnPtrRef, Type::v, arguments, {},
+		    reinterpret_cast<void*>(&compiler::captureThrowingCall<void, ExceptionResult*, int32_t>));
+	}
+	tracing::traceReturnOperation(Type::v, tracing::TypedValueRef {});
+}
+
 std::shared_ptr<compiler::ir::IRGraph> traceIndirectThrowIR() {
 	common::Arena arena;
 	std::list<compiler::CompilableFunction> functions;
-	functions.emplace_back("execute", [] {
-		{
-			val<ExceptionResult> result;
-			auto& fnPtrRef = tracing::traceConstant(
-			    Type::ptr, tracing::createConstLiteral(reinterpret_cast<void*>(&throwWhileWriting)));
-			std::vector<tracing::TypedValueRef> arguments;
-			tracing::traceIndirectCallWithExceptionHandling(
-			    fnPtrRef, Type::v, arguments, {},
-			    reinterpret_cast<void*>(&compiler::captureThrowingCall<void, ExceptionResult*, int32_t>));
-		}
-		tracing::traceReturnOperation(Type::v, tracing::TypedValueRef {});
-	});
+	functions.emplace_back("execute", indirectThrow);
 	auto module = tracing::TraceContext::Trace(functions, engine::Options {}, arena);
 	auto ir = tracing::TraceToIRConversionPhase().apply(std::shared_ptr<tracing::TraceModule>(std::move(module)));
 	engine::Options passOpts;
@@ -771,6 +778,70 @@ std::shared_ptr<compiler::ir::IRGraph> traceIndirectThrowIR() {
 	passManager.addPass(std::make_unique<compiler::ir::ExceptionRegionPreparationPass>());
 	passManager.run(*ir);
 	return ir;
+}
+
+// The two trace-level tests above for the front end of the default pipeline. In pre-SSA NIR a call that may throw has
+// the list of the live objects to destroy, in SSA NIR it unwinds to a landing pad that destroys them.
+TEST_CASE("the NIR of a throwing call carries its cleanup") {
+	const auto trace = [](std::function<void()> body) {
+		common::Arena arena;
+		std::list<compiler::CompilableFunction> functions;
+		functions.emplace_back("execute", std::move(body));
+		auto module = std::move(tracing::nirtrace::NirTracer::Trace(functions, engine::Options {}, arena).module);
+		REQUIRE(nir::verify(module).empty());
+		return module;
+	};
+	// the unwind entry of the only call of `module` that may throw
+	const auto unwindOf = [](const nir::Module& module) {
+		std::vector<uint32_t> entries;
+		for (const auto& inst : module.insts) {
+			if (inst.op == static_cast<uint16_t>(nir::Op::Call) ||
+			    inst.op == static_cast<uint16_t>(nir::Op::CallIndirect)) {
+				const auto entry = module.extra[inst.c + 1 + module.extra[inst.c]];
+				if (entry != nir::NO_UNWIND) {
+					entries.push_back(entry);
+				}
+			}
+		}
+		REQUIRE(entries.size() == 1);
+		return entries.front();
+	};
+	const auto landingPads = [](const nir::Module& module) {
+		size_t pads = 0;
+		for (const auto& block : module.blocks) {
+			pads += (block.flags & nir::BLOCK_LANDING_PAD) != 0 ? 1 : 0;
+		}
+		return pads;
+	};
+
+	SECTION("nothing to destroy") {
+		const auto module = trace(engine::details::createFunctionWrapper(invokeThrowingWithoutStruct));
+		INFO(nir::print(module));
+		const auto cleanup = unwindOf(module);
+		CHECK((cleanup == nir::NO_CLEANUP || module.extra[cleanup] == 0));
+		const auto ssa = conversion::convert(module);
+		REQUIRE(nir::verify(ssa).empty());
+		CHECK(unwindOf(ssa) == nir::NO_CLEANUP);
+		CHECK(landingPads(ssa) == 0);
+	}
+	SECTION("a live struct") {
+		const auto module = trace(engine::details::createFunctionWrapper(invokeThrowingWithStruct));
+		INFO(nir::print(module));
+		CHECK(module.extra[unwindOf(module)] == 1);
+		const auto ssa = conversion::convert(module);
+		REQUIRE(nir::verify(ssa).empty());
+		CHECK((ssa.blocks[unwindOf(ssa)].flags & nir::BLOCK_LANDING_PAD) != 0);
+		CHECK(landingPads(ssa) == 1);
+	}
+	SECTION("an indirect call with a live struct") {
+		const auto module = trace(indirectThrow);
+		INFO(nir::print(module));
+		CHECK(module.extra[unwindOf(module)] == 1);
+		const auto ssa = conversion::convert(module);
+		REQUIRE(nir::verify(ssa).empty());
+		CHECK((ssa.blocks[unwindOf(ssa)].flags & nir::BLOCK_LANDING_PAD) != 0);
+		CHECK(landingPads(ssa) == 1);
+	}
 }
 
 TEST_CASE("indirect throwing invokes unwind destructors across backends") {
