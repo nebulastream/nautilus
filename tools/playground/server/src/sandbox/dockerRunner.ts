@@ -25,8 +25,11 @@ export async function runInSandbox(jobId: string, source: string, backend: Backe
 	const jobDir = path.join(config.jobRoot, jobId);
 	const inDir = path.join(jobDir, 'in');
 	const outDir = path.join(jobDir, 'out');
-	await mkdir(inDir, { recursive: true });
-	await mkdir(outDir, { recursive: true });
+	// Only the server gets in: /out is writable for everyone, for the reason below, and /in is the user's source. The
+	// daemon mounts both by path as root, so the containers do not pass through the job directory.
+	await mkdir(jobDir, { recursive: true, mode: 0o700 });
+	await mkdir(inDir);
+	await mkdir(outDir);
 	// On a stock Linux daemon the bind mount preserves host ownership, and the
 	// runner container writes /out as its non-root user — open the dir up.
 	// (Docker Desktop's mount layer is permissive, so this only bites on Linux.)

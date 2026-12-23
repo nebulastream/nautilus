@@ -1,7 +1,9 @@
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import type { Backend, CompileResult, Diagnostics, FailurePhase, RunnerManifest, Stage } from '../types.js';
 import type { SandboxOutcome } from '../sandbox/dockerRunner.js';
+import { readOutFile } from './readOut.js';
+
+/** A manifest holds at most 2 MB per stage (runner/manifest.hpp); a larger one was not written by the driver. */
+const MANIFEST_MAX_BYTES = 64 * 1024 * 1024;
 
 /** Maps a stage to the Monaco language id the frontend highlights it with. */
 function langFor(key: string, ext: string): string {
@@ -37,13 +39,12 @@ function langFor(key: string, ext: string): string {
 	return 'plaintext';
 }
 
-async function readIfExists(file: string, maxBytes = 128 * 1024): Promise<string> {
-	try {
-		const text = await readFile(file, 'utf8');
-		return text.length > maxBytes ? `${text.slice(0, maxBytes)}\n… (truncated)` : text;
-	} catch {
+async function readIfExists(outDir: string, name: string, maxBytes = 128 * 1024): Promise<string> {
+	const file = await readOutFile(outDir, name, maxBytes);
+	if (file === null) {
 		return '';
 	}
+	return file.truncated ? `${file.text}\n… (truncated)` : file.text;
 }
 
 function failurePhaseFor(outcome: SandboxOutcome): FailurePhase | null {
@@ -79,7 +80,8 @@ export async function assembleResult(outcome: SandboxOutcome, backend: Backend, 
 
 	let manifest: RunnerManifest | null = null;
 	try {
-		manifest = JSON.parse(await readFile(path.join(outcome.outDir, 'manifest.json'), 'utf8')) as RunnerManifest;
+		const file = await readOutFile(outcome.outDir, 'manifest.json', MANIFEST_MAX_BYTES);
+		manifest = file === null || file.truncated ? null : (JSON.parse(file.text) as RunnerManifest | null);
 	} catch {
 		manifest = null;
 	}
@@ -96,10 +98,10 @@ export async function assembleResult(outcome: SandboxOutcome, backend: Backend, 
 
 	const diagnostics: Diagnostics = {
 		phase,
-		compilerStderr: await readIfExists(path.join(outcome.outDir, 'compile_stderr.txt')),
-		linkStderr: await readIfExists(path.join(outcome.outDir, 'link_stderr.txt')),
-		runStderr: await readIfExists(path.join(outcome.outDir, 'run_stderr.txt')),
-		runStdout: await readIfExists(path.join(outcome.outDir, 'run_stdout.txt')),
+		compilerStderr: await readIfExists(outcome.outDir, 'compile_stderr.txt'),
+		linkStderr: await readIfExists(outcome.outDir, 'link_stderr.txt'),
+		runStderr: await readIfExists(outcome.outDir, 'run_stderr.txt'),
+		runStdout: await readIfExists(outcome.outDir, 'run_stdout.txt'),
 		pipelineError: manifest?.error ?? '',
 	};
 
