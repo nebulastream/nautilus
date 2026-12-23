@@ -5,15 +5,17 @@ target triple = "x86_64-unknown-linux-gnu"
 
 ; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
 define signext i32 @execute(double %0) local_unnamed_addr #0 {
-  %2 = tail call i32 @llvm.fptosi.sat.i32.f64(double %0)
-  ret i32 %2
+  %2 = fcmp ogt double %0, 0xC1E0000000000000
+  %3 = select i1 %2, double %0, double 0xC1E0000000000000
+  %4 = fcmp olt double %3, 0x41DFFFFFFFC00000
+  %5 = select i1 %4, double %3, double 0x41DFFFFFFFC00000
+  %6 = fptosi double %5 to i32
+  %7 = fcmp uno double %0, 0.000000e+00
+  %8 = select i1 %7, i32 0, i32 %6
+  ret i32 %8
 }
 
-; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
-declare i32 @llvm.fptosi.sat.i32.f64(double) #1
-
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(none) }
-attributes #1 = { mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none) }
 
 !llvm.module.flags = !{!0}
 
