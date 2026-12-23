@@ -11,7 +11,7 @@ namespace nautilus::compiler::mlir {
 // and applies configured lowering & optimization passes to it.
 class MLIRPassManager {
 public:
-	enum class OptimizationPass : uint8_t { Inline };
+	enum class OptimizationPass : uint8_t { Inline, Canonicalize };
 
 	// Run the lowering/optimization pipeline on `module`.  When
 	// `debugInfo.enable` is true, inserts the
@@ -22,7 +22,8 @@ public:
 	// `passPipeline` selects the optimization passes that run before the
 	// lowering to the LLVM dialect, in MLIR's textual pass-pipeline syntax
 	// (`mlir-opt --pass-pipeline`), e.g. `inline,canonicalize,cse` or
-	// `func.func(sroa),canonicalize`. Empty keeps the default (the inliner);
+	// `func.func(sroa),canonicalize`. Empty keeps the default, which is
+	// `optimizationPasses`, or the inliner if that is empty too;
 	// `none` runs no optimization pass at all. The lowering passes
 	// that follow are fixed. A malformed or unknown pipeline throws a
 	// RuntimeException carrying the parser's message.

@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <llvm/ADT/StringSet.h>
 #include <llvm/ExecutionEngine/Orc/Core.h>
 #include <llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h>
 
@@ -36,7 +37,7 @@ class PerfJitDumpPlugin : public llvm::orc::ObjectLinkingLayer::Plugin {
 public:
 	PerfJitDumpPlugin(llvm::orc::ExecutorProcessControl& epc, llvm::orc::ExecutorAddr registerStart,
 	                  llvm::orc::ExecutorAddr registerEnd, llvm::orc::ExecutorAddr registerImpl, bool emitDebugInfo,
-	                  bool emitUnwindInfo, bool emitRegionSymbols);
+	                  bool emitUnwindInfo, bool emitRegionSymbols, llvm::StringSet<> moduleFunctions);
 	~PerfJitDumpPlugin() override;
 
 	void modifyPassConfig(llvm::orc::MaterializationResponsibility& mr, llvm::jitlink::LinkGraph& graph,
@@ -59,6 +60,7 @@ private:
 	bool emitDebugInfo_;
 	bool emitUnwindInfo_;
 	bool emitRegionSymbols_;
+	llvm::StringSet<> moduleFunctions_;
 };
 
 } // namespace nautilus::compiler::mlir

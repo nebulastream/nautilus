@@ -11,6 +11,7 @@
 #include <memory>
 #include <mlir/IR/BuiltinOps.h>
 #include <string>
+#include <vector>
 
 namespace nautilus::compiler::mlir {
 
@@ -66,6 +67,10 @@ public:
 		// Requires `perfEmitDebugInfo`; without it there is no scope
 		// information to recover.
 		bool perfRegionSymbols = true;
+
+		// The runtime functions the module calls. The code is placed near
+		// them if possible (see NearCodeMemoryManager.hpp).
+		std::vector<void*> callees;
 	};
 
 	~MLIRJit();

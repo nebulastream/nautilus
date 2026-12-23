@@ -9,6 +9,7 @@
 #include "nautilus/nir/Inst.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/tracing/FunctionNameCache.hpp"
+#include <cmath>
 #include <cstdio>
 #include <llvm/ADT/APFloat.h>
 #include <llvm/ADT/APInt.h>
@@ -464,6 +465,12 @@ private:
 			if (const char* attribute = extensionAttribute(sig.result, false)) {
 				function.setResultAttr(0, attribute, M::UnitAttr::get(&ctx_));
 			}
+		}
+		// only this module calls an internal function (13 §4.5): LLVM may change its convention and drops the body once
+		// every call is inlined, instead of generating code that nothing reaches
+		if (record.visibility == static_cast<uint8_t>(nir::Visibility::Internal)) {
+			function.setPrivate();
+			function->setAttr("llvm.linkage", M::LLVM::LinkageAttr::get(&ctx_, M::LLVM::Linkage::Internal));
 		}
 		functions_.push_back(function);
 	}
@@ -1022,8 +1029,38 @@ private:
 		}
 	}
 
+	/// The saturating conversion spelled out for a type whose minimum and maximum the float type represents exactly:
+	/// clamp, convert, and 0 for NaN. x86 has no vector form of the intrinsics below, so a vectorized loop would
+	/// convert lane by lane; these are the operations the intrinsic becomes for one value, and each of them has a
+	/// vector form.
+	M::Value clampedConversion(bool isSigned, TypeId to, TypeId from, M::Value source) {
+		const auto bits = static_cast<int>(bitWidth(to));
+		const auto type = mlirType(from);
+		const auto constant = [&](double value) -> M::Value {
+			return M::arith::ConstantOp::create(builder_, loc_, type, builder_.getFloatAttr(type, value));
+		};
+		const auto minimum = constant(isSigned ? -std::ldexp(1.0, bits - 1) : 0.0);
+		const auto maximum = constant(std::ldexp(1.0, isSigned ? bits - 1 : bits) - 1.0);
+		// the comparison is false for NaN, which becomes the minimum: the conversion never sees a value out of range
+		auto above = M::arith::CmpFOp::create(builder_, loc_, M::arith::CmpFPredicate::OGT, source, minimum);
+		auto raised = M::arith::SelectOp::create(builder_, loc_, above, source, minimum);
+		auto below = M::arith::CmpFOp::create(builder_, loc_, M::arith::CmpFPredicate::OLT, raised, maximum);
+		auto clamped = M::arith::SelectOp::create(builder_, loc_, below, raised, maximum);
+		if (!isSigned) {
+			return M::arith::FPToUIOp::create(builder_, loc_, mlirType(to), clamped);
+		}
+		auto converted = M::arith::FPToSIOp::create(builder_, loc_, mlirType(to), clamped);
+		auto isNaN = M::arith::CmpFOp::create(builder_, loc_, M::arith::CmpFPredicate::UNO, source, source);
+		return M::arith::SelectOp::create(builder_, loc_, isNaN, intConstant(to, 0), converted);
+	}
+
 	/// `llvm.fptosi.sat` / `llvm.fptoui.sat`: NaN gives 0, a value out of range the minimum or the maximum (D11).
 	M::Value saturatingConversion(bool isSigned, TypeId to, TypeId from, M::Value source) {
+#if defined(__x86_64__)
+		if (bitWidth(to) <= (from == TypeId::F32 ? 24u : 53u)) {
+			return clampedConversion(isSigned, to, from, source);
+		}
+#endif
 		const std::string name = std::string("llvm.") + (isSigned ? "fptosi" : "fptoui") + ".sat.i" +
 		                         std::to_string(bitWidth(to)) + (from == TypeId::F32 ? ".f32" : ".f64");
 		auto call = M::LLVM::CallIntrinsicOp::create(builder_, loc_, llvm::ArrayRef<M::Type> {mlirType(to)},
@@ -1223,6 +1260,7 @@ private:
 				auto helperType = builder_.getFunctionType({}, {functionType});
 				auto helperFunction = M::func::FuncOp::create(builder_, module_.getLoc(), helper, helperType);
 				helperFunction.setPrivate();
+				helperFunction->setAttr("llvm.linkage", M::LLVM::LinkageAttr::get(&ctx_, M::LLVM::Linkage::Internal));
 				auto* entry = helperFunction.addEntryBlock();
 				builder_.setInsertionPointToStart(entry);
 				auto constant = M::func::ConstantOp::create(builder_, module_.getLoc(), functionType, name);

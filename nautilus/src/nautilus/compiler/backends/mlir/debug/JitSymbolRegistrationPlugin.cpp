@@ -12,12 +12,14 @@
 
 namespace nautilus::compiler::mlir {
 
-JitSymbolRegistrationPlugin::JitSymbolRegistrationPlugin(bool emitRegionSymbols, ModuleIndex moduleIndex)
-    : emitRegionSymbols_(emitRegionSymbols), moduleIndex_(moduleIndex) {
+JitSymbolRegistrationPlugin::JitSymbolRegistrationPlugin(bool emitRegionSymbols, ModuleIndex moduleIndex,
+                                                         llvm::StringSet<> moduleFunctions)
+    : emitRegionSymbols_(emitRegionSymbols), moduleIndex_(moduleIndex), moduleFunctions_(std::move(moduleFunctions)) {
 }
 
 void JitSymbolRegistrationPlugin::modifyPassConfig(llvm::orc::MaterializationResponsibility&, llvm::jitlink::LinkGraph&,
                                                    llvm::jitlink::PassConfiguration& config) {
+	config.PrePrunePasses.push_back(keepFunctionSymbols);
 	config.PostFixupPasses.push_back([this](llvm::jitlink::LinkGraph& graph) -> llvm::Error {
 		// PostFixup, like the jitdump writer: addresses are final by then, and
 		// the .debug_* sections are still around because
@@ -35,7 +37,7 @@ void JitSymbolRegistrationPlugin::modifyPassConfig(llvm::orc::MaterializationRes
 			std::tie(dwarf, debugSections) = std::move(*context);
 		}
 
-		const llvm::StringSet<> functionNames = collectFunctionNames(graph);
+		const llvm::StringSet<> functionNames = collectFunctionNames(graph, moduleFunctions_);
 
 		std::vector<JitSymbol> published;
 		// The line table the ranges already carry, kept so a profiler can

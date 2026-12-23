@@ -74,7 +74,7 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   also be entered by `br` from another pad; `resume` is `llvm.resume`), and a call with `NO_CLEANUP` is a plain call that
   unwinds natively through the frame. D10/D11: a checked `div`/`rem` compares the divisor (and the minimum against -1) and
   branches to a cold block that calls `nautilus_rt_throw_arith` (an `invoke` when the entry is a pad), shift amounts are
-  masked, `fptosi`/`fptoui` are `llvm.fptosi.sat`/`llvm.fptoui.sat`. A bool occupies a byte in memory. Native functions
+  masked, `fptosi`/`fptoui` are `llvm.fptosi.sat`/`llvm.fptoui.sat` (or their expansion, see below). A bool occupies a byte in memory. Native functions
   are declared as `func.func private` with the extension attributes of their signature and registered with the JIT by
   address; `engine.normalizeFunctionNames` names them `runtimeFunc<N>` (stable reference IR), the inlining plugin's
   `callNameOverride` hook still renames them by address.
@@ -84,6 +84,20 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   atomics and `assume` are in the `ExtensionRegistry`). A handler that reads the address of a traced pointer operand finds
   it in the `llvm.inttoptr` of an `arith.constant` (`simd` shuffle). `NirExtensionHooks` is the hook for the MLIR type and
   the lowering of an extension type and operation (M6.5); nothing is registered by the core.
+- **Code quality of `mlir`** (`MLIRCodeQualityTest.cpp` holds each point):
+  - The host target machine uses the small code model and PIC. LLVM's default for a JIT is the large one, and
+    `LLJIT` only corrects it when it creates the linking layer itself. Then nothing the module merely declares may be
+    `dso_local`: `LLVMIROptimizer` clears it on the bitcode the inlining plugin links.
+  - On x86-64 Linux `NearCodeMemoryManager` maps a module below the main executable, within 2 GB of the runtime functions
+    it calls, so JITLink replaces the PLT stubs by direct calls. Otherwise (callees in shared libraries, no room) calls
+    go through the stub, which is faster than an indirect call on some CPUs and slower on others.
+  - Internal functions have internal linkage, so an inlined one leaves no code. The profiling plugins therefore take the
+    function names from the module before it is optimized, and keep the symbols JITLink would prune.
+  - LLVM inlines, MLIR only canonicalizes (LLVM's results depend on the block structure that leaves). The calls in loops
+    are marked `alwaysinline` up to 1000 instructions (`inlineCallsInLoops`), all others follow LLVM's cost model.
+  - `fptosi`/`fptoui` to a type whose bounds the float type represents exactly are spelled out on x86 as clamp, convert
+    and select, since x86 has no vector form of the `.sat` intrinsics.
+  - Do not add `nsw`, `inbounds` or fast-math flags: integers and addresses wrap and floats are strict (13 §5.1).
 - **State reuse (#561):** `MLIRThreadState` keeps the `MLIRContext` (no thread pool unless `mlir.enableMultithreading`) and
   the `TargetMachine` of each (CPU, level) per thread, and the host is detected once per process; a worker that promotes many
   functions pays them once (`mlir.contextsCreated`, `mlir.targetMachinesCreated` in the statistics). The ORC JIT uses the

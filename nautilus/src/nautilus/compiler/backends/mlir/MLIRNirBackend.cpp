@@ -96,9 +96,12 @@ std::unique_ptr<Executable> MLIRNirBackend::compileNamed(std::shared_ptr<const n
 	// the module was verified once after the lowering; the pass pipeline does not verify after every pass
 	const char* verifyEnv = std::getenv("NAUTILUS_IR_VERIFY");
 	const bool verifyPasses = verifyEnv != nullptr && std::string(verifyEnv) == "1";
-	// `mlir.passPipeline` picks the optimization passes in MLIR's textual pipeline syntax; unset keeps the default
+	// `mlir.passPipeline` picks the optimization passes in MLIR's textual pipeline syntax. By default the functions are
+	// only canonicalized and LLVM inlines: MLIR's inliner inlines every call whatever the size of the callee, while
+	// LLVM weighs it (LLVMIROptimizer asks for the calls in loops) and also inlines a call with a cleanup.
 	const auto mlirPassPipeline = options.getOptionOrDefault<std::string>("mlir.passPipeline", "");
-	if (MLIRPassManager::lowerAndOptimizeMLIRModule(lowered.module, {}, debugInfo, mlirPassPipeline, verifyPasses)) {
+	if (MLIRPassManager::lowerAndOptimizeMLIRModule(lowered.module, {MLIRPassManager::OptimizationPass::Canonicalize},
+	                                                debugInfo, mlirPassPipeline, verifyPasses)) {
 		throw RuntimeException("Could not lower and optimize MLIR module.");
 	}
 	if (statistics != nullptr) {

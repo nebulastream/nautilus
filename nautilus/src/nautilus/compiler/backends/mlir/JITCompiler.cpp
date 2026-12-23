@@ -34,6 +34,7 @@ std::unique_ptr<MLIRJit> JITCompiler::jitCompileModule(
 	jitOptions.perfRegionSymbols = perfRegionSymbols;
 	jitOptions.enableJitSymbolRegistration = enableJitSymbolRegistration;
 	jitOptions.compilationUnitId = compilationUnitId;
+	jitOptions.callees = jitProxyFunctionTargetAddresses;
 
 	auto maybeJit = MLIRJit::create(*mlirModule, jitOptions);
 	// The LLVM pass pipeline runs inside create() (see `llvm.passPipeline`), so

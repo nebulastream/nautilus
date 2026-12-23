@@ -4,6 +4,7 @@
 #include "runtime/Device.hpp"
 #include "runtime/Emulator.hpp"
 #include "runtime/HostArrays.hpp"
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
@@ -33,9 +34,12 @@ public:
 	}
 
 	std::shared_ptr<runtime::DeviceModule> load(const runtime::DeviceSource& source) override {
-		const auto directory = std::filesystem::temp_directory_path() / ("nautilus-gpu-" + std::to_string(getpid()));
+		// The runtime locks per kernel, so loads of different kernels overlap: each one removes only its own directory.
+		static std::atomic<unsigned> loads = 0;
+		const auto directory = std::filesystem::temp_directory_path() /
+		                       ("nautilus-gpu-" + std::to_string(getpid()) + "-" + std::to_string(++loads));
 		std::filesystem::create_directories(directory);
-		const auto base = (directory / std::to_string(++modules_)).string();
+		const auto base = (directory / "module").string();
 		{
 			std::ofstream file(base + ".cpp");
 			file << translate(source);
@@ -186,7 +190,6 @@ private:
 	}
 
 	DeviceKind kind_;
-	unsigned modules_ = 0;
 	std::map<uintptr_t, size_t> allocations_;
 };
 

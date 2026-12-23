@@ -2,6 +2,8 @@
 #include "nautilus/compiler/JitSymbolRegistry.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRThreadState.hpp"
 #include "nautilus/compiler/backends/mlir/ThreadTargetMachineCompiler.hpp"
+#include "nautilus/compiler/backends/mlir/jit/NearCodeMemoryManager.hpp"
+#include <llvm/ADT/StringSet.h>
 #include <llvm/ExecutionEngine/Orc/Debugging/DebuggerSupport.h>
 #include <llvm/ExecutionEngine/Orc/ExecutionUtils.h>
 #include <llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h>
@@ -11,6 +13,7 @@
 #include <llvm/Support/Error.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/TargetParser/Triple.h>
+#include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 #include <mlir/Target/LLVMIR/Export.h>
 #include <utility>
 
@@ -55,7 +58,8 @@ llvm::Error makeStringError(const llvm::Twine& message) {
 void installPerfSupport([[maybe_unused]] llvm::orc::ObjectLinkingLayer& layer,
                         [[maybe_unused]] llvm::orc::ExecutionSession& session,
                         [[maybe_unused]] const llvm::Triple& targetTriple, [[maybe_unused]] bool emitDebugInfo,
-                        [[maybe_unused]] bool emitUnwindInfo, [[maybe_unused]] bool emitRegionSymbols) {
+                        [[maybe_unused]] bool emitUnwindInfo, [[maybe_unused]] bool emitRegionSymbols,
+                        [[maybe_unused]] const llvm::StringSet<>& moduleFunctions) {
 #if defined(__linux__)
 	if (!targetTriple.isOSBinFormatELF()) {
 		llvm::errs() << "nautilus: perf is set but the target is not ELF; perf jitdump support is "
@@ -73,7 +77,7 @@ void installPerfSupport([[maybe_unused]] llvm::orc::ObjectLinkingLayer& layer,
 	    session.getExecutorProcessControl(), llvm::orc::ExecutorAddr::fromPtr(&llvm_orc_registerJITLoaderPerfStart),
 	    llvm::orc::ExecutorAddr::fromPtr(&llvm_orc_registerJITLoaderPerfEnd),
 	    llvm::orc::ExecutorAddr::fromPtr(&llvm_orc_registerJITLoaderPerfImpl), emitDebugInfo, emitUnwindInfo,
-	    emitRegionSymbols));
+	    emitRegionSymbols, moduleFunctions));
 #else
 	llvm::errs() << "nautilus: perf is set but perf jitdump support is Linux-only; skipping.\n";
 #endif
@@ -87,14 +91,15 @@ void installPerfSupport([[maybe_unused]] llvm::orc::ObjectLinkingLayer& layer,
 // sibling because DebugInfoPreservationPlugin and the DWARF context are what
 // both depend on, and there is no in-process sampler to serve elsewhere.
 void installJitSymbolRegistration([[maybe_unused]] llvm::orc::ObjectLinkingLayer& layer,
-                                  [[maybe_unused]] bool emitRegionSymbols, [[maybe_unused]] ModuleIndex moduleIndex) {
+                                  [[maybe_unused]] bool emitRegionSymbols, [[maybe_unused]] ModuleIndex moduleIndex,
+                                  [[maybe_unused]] const llvm::StringSet<>& moduleFunctions) {
 #if defined(__linux__)
 	// JITLink prunes .debug_* sections before PostFixup, and the region names
 	// are recovered from exactly those sections. Installed unconditionally and
 	// idempotently, the same way the jitdump path does it -- adding it twice
 	// when both are enabled is harmless.
 	layer.addPlugin(std::make_shared<llvm::orc::DebugInfoPreservationPlugin>());
-	layer.addPlugin(std::make_shared<JitSymbolRegistrationPlugin>(emitRegionSymbols, moduleIndex));
+	layer.addPlugin(std::make_shared<JitSymbolRegistrationPlugin>(emitRegionSymbols, moduleIndex, moduleFunctions));
 #endif
 }
 
@@ -139,19 +144,35 @@ llvm::Expected<std::unique_ptr<MLIRJit>> MLIRJit::create(::mlir::ModuleOp module
 	                                    ? JitSymbolRegistry::instance().intern(options.compilationUnitId)
 	                                    : NO_MODULE;
 
-	auto ctx = std::make_unique<llvm::LLVMContext>();
-	auto llvmModule = ::mlir::translateModuleToLLVMIR(module, *ctx);
-	if (!llvmModule) {
-		return makeStringError("could not convert to LLVM IR");
-	}
-
 	// The host is detected once per process and the target machine that seeds the module's data layout and triple is
 	// kept by the thread (M4.5); LLJIT constructs its own TargetMachines via the builder below.
 	auto tmBuilder = MLIRThreadState::hostBuilder();
 	tmBuilder.setCodeGenOptLevel(options.codeGenOptLevel);
 	auto& seedMachine = MLIRThreadState::current().targetMachine("", options.codeGenOptLevel);
+	// The translation needs the data layout already: it gives a load or store that states no alignment the ABI
+	// alignment of its type, and with LLVM's default layout that is 4 bytes for an i64.
+	module->setAttr(
+	    ::mlir::LLVM::LLVMDialect::getDataLayoutAttrName(),
+	    ::mlir::StringAttr::get(module.getContext(), seedMachine.createDataLayout().getStringRepresentation()));
+
+	auto ctx = std::make_unique<llvm::LLVMContext>();
+	auto llvmModule = ::mlir::translateModuleToLLVMIR(module, *ctx);
+	if (!llvmModule) {
+		return makeStringError("could not convert to LLVM IR");
+	}
 	llvmModule->setDataLayout(seedMachine.createDataLayout());
 	llvmModule->setTargetTriple(seedMachine.getTargetTriple());
+
+	// The profiling plugins tell a region from an inlined function by name, and the optimizer drops an internal
+	// function once every call of it is inlined: the names are taken before it runs.
+	llvm::StringSet<> moduleFunctions;
+	if (options.enablePerfSupport || options.enableJitSymbolRegistration) {
+		for (const auto& function : *llvmModule) {
+			if (!function.isDeclaration()) {
+				moduleFunctions.insert(function.getName());
+			}
+		}
+	}
 
 	// Instantiate a JITLink-based object linking layer. Only machine code with
 	// reliable exception-handling unwind info (personality + LSDA) is linked;
@@ -161,9 +182,12 @@ llvm::Expected<std::unique_ptr<MLIRJit>> MLIRJit::create(::mlir::ModuleOp module
 	    [&targetTriple = llvmModule->getTargetTriple(), enablePerfSupport = options.enablePerfSupport,
 	     perfEmitDebugInfo = options.perfEmitDebugInfo, perfEmitUnwindInfo = options.perfEmitUnwindInfo,
 	     perfRegionSymbols = options.perfRegionSymbols,
-	     enableJitSymbolRegistration = options.enableJitSymbolRegistration,
-	     moduleIndex](llvm::orc::ExecutionSession& session) -> std::unique_ptr<llvm::orc::ObjectLayer> {
-		auto layer = std::make_unique<llvm::orc::ObjectLinkingLayer>(session);
+	     enableJitSymbolRegistration = options.enableJitSymbolRegistration, moduleIndex, &moduleFunctions,
+	     &callees = options.callees](llvm::orc::ExecutionSession& session) -> std::unique_ptr<llvm::orc::ObjectLayer> {
+		auto memoryManager = createNearCodeMemoryManager(callees);
+		auto layer = memoryManager != nullptr
+		                 ? std::make_unique<llvm::orc::ObjectLinkingLayer>(session, std::move(memoryManager))
+		                 : std::make_unique<llvm::orc::ObjectLinkingLayer>(session);
 
 		// COFF binaries (Windows) need special handling for exported symbol
 		// visibility. Mirrors upstream mlir::ExecutionEngine.
@@ -173,11 +197,12 @@ llvm::Expected<std::unique_ptr<MLIRJit>> MLIRJit::create(::mlir::ModuleOp module
 		}
 
 		if (enablePerfSupport) {
-			installPerfSupport(*layer, session, targetTriple, perfEmitDebugInfo, perfEmitUnwindInfo, perfRegionSymbols);
+			installPerfSupport(*layer, session, targetTriple, perfEmitDebugInfo, perfEmitUnwindInfo, perfRegionSymbols,
+			                   moduleFunctions);
 		}
 
 		if (enableJitSymbolRegistration) {
-			installJitSymbolRegistration(*layer, perfRegionSymbols, moduleIndex);
+			installJitSymbolRegistration(*layer, perfRegionSymbols, moduleIndex, moduleFunctions);
 		}
 
 		return layer;

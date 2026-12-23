@@ -141,9 +141,11 @@ llvm::Error callBatchWrapper(llvm::orc::ExecutorProcessControl& epc, llvm::orc::
 
 PerfJitDumpPlugin::PerfJitDumpPlugin(llvm::orc::ExecutorProcessControl& epc, llvm::orc::ExecutorAddr registerStart,
                                      llvm::orc::ExecutorAddr registerEnd, llvm::orc::ExecutorAddr registerImpl,
-                                     bool emitDebugInfo, bool emitUnwindInfo, bool emitRegionSymbols)
+                                     bool emitDebugInfo, bool emitUnwindInfo, bool emitRegionSymbols,
+                                     llvm::StringSet<> moduleFunctions)
     : epc_(epc), registerEnd_(registerEnd), registerImpl_(registerImpl), emitDebugInfo_(emitDebugInfo),
-      emitUnwindInfo_(emitUnwindInfo), emitRegionSymbols_(emitRegionSymbols) {
+      emitUnwindInfo_(emitUnwindInfo), emitRegionSymbols_(emitRegionSymbols),
+      moduleFunctions_(std::move(moduleFunctions)) {
 	// Opens the jitdump file and its marker mapping. perf discovers the file
 	// from the mmap event this produces, so it has to happen before any
 	// record is written.
@@ -163,6 +165,7 @@ PerfJitDumpPlugin::~PerfJitDumpPlugin() {
 
 void PerfJitDumpPlugin::modifyPassConfig(llvm::orc::MaterializationResponsibility&, llvm::jitlink::LinkGraph&,
                                          llvm::jitlink::PassConfiguration& config) {
+	config.PrePrunePasses.push_back(keepFunctionSymbols);
 	config.PostFixupPasses.push_back([this](llvm::jitlink::LinkGraph& graph) -> llvm::Error {
 		std::unique_ptr<llvm::DWARFContext> dwarf;
 		llvm::StringMap<std::unique_ptr<llvm::MemoryBuffer>> debugSections;
@@ -181,7 +184,7 @@ void PerfJitDumpPlugin::modifyPassConfig(llvm::orc::MaterializationResponsibilit
 		// records before its code records, so a batch holding exactly one of
 		// each is what puts them adjacent in the file -- which is the whole
 		// point (see the header).
-		const llvm::StringSet<> functionNames = collectFunctionNames(graph);
+		const llvm::StringSet<> functionNames = collectFunctionNames(graph, moduleFunctions_);
 
 		for (auto* symbol : graph.defined_symbols()) {
 			if (!symbol->hasName() || !symbol->isCallable() || symbol->getSize() == 0) {

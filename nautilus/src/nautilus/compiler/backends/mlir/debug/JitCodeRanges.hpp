@@ -41,7 +41,7 @@ struct JitCodeRange {
 // the two agree for `execute`, but the symbol name is what perf would have
 // shown anyway, so a range with no regions keeps exactly the name it always had.
 //
-// @param functionNames every defined symbol in the link graph, used to tell a
+// @param functionNames the functions (see collectFunctionNames), used to tell a
 //        region frame from a genuinely inlined function call; see the
 //        implementation for why DWARF offers nothing more direct.
 std::string qualifiedName(llvm::StringRef symbolName, const llvm::DIInliningInfo& inlineStack,
@@ -61,9 +61,17 @@ std::string qualifiedName(llvm::StringRef symbolName, const llvm::DIInliningInfo
 std::vector<JitCodeRange> computeCodeRanges(const llvm::jitlink::Symbol& symbol, llvm::DWARFContext* dwarf,
                                             bool emitRegionSymbols, const llvm::StringSet<>& functionNames);
 
-// The names of every defined symbol in @p graph, as `computeCodeRanges` wants
-// them.
-llvm::StringSet<> collectFunctionNames(llvm::jitlink::LinkGraph& graph);
+// The names of the functions of @p graph, as `computeCodeRanges` wants them:
+// every defined symbol, and @p moduleFunctions, the functions the module had
+// before it was optimized. An internal function whose calls were all inlined
+// has no symbol left, but still appears as a frame of the inline stacks.
+llvm::StringSet<> collectFunctionNames(llvm::jitlink::LinkGraph& graph, const llvm::StringSet<>& moduleFunctions);
+
+// A pre-prune pass that keeps the symbol of every function. The assembler
+// resolves a call of an internal function of the same section itself, so no
+// edge of the graph leads to its symbol, and JITLink prunes the symbol (not
+// the code): its samples would be attributed to no function.
+llvm::Error keepFunctionSymbols(llvm::jitlink::LinkGraph& graph);
 
 } // namespace nautilus::compiler::mlir
 

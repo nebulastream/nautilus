@@ -33,6 +33,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ModuleLinkingTest.cpp
         ModuleRegistryTest.cpp
         ModuleTest.cpp
+        MLIRCodeQualityTest.cpp
         PassPipelineTest.cpp
         TieredCompilationTest.cpp
         TracingDiagnosticsTest.cpp
