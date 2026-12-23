@@ -211,7 +211,7 @@ numbers. This is how they map:
 numbers of the table. Open rows, in the order their dependencies allow:
 
 1. **Row 13 (M5.6, M5.7, M5.9):** native payloads, the caches L0/L1/L2, compatibility fixtures. Needs row 12, which is in.
-2. **Row 16 (M6.5–M6.7):** extension types, the plugin migration, the diagnostics catalog. Needs row 11, which is in.
+2. **Row 16 (M6.5–M6.7):** extension types, the plugin migration, the diagnostics catalog: built, see "PR 16 status" below.
 3. **Row 14 (M5.8, M5.10):** the C API and the playground MCP server; beside rows 13 and 16. The structured builder and
    the engine part of the C API are in ([M5.8, "As built"](#m58-c-api-on-nir--l--deps-m55)), and so is the MCP server
    ([M5.10](#m510-playground-mcp-server--m--deps-m49-and-the-runner-port-of-m42), "As built").
@@ -450,6 +450,31 @@ own PR after PR 9.
   extension operation); `nir::CastKind`; `isIntegerType`/`isUnsignedType`/`integerBits` for the 0.3 stamps the GPU
   providers read, which no longer have a `case Type::ui*`. The extension headers were signless since M1. A ctest
   (`plugins-no-signed-types`, `cmake/CheckPluginSources.cmake`) fails on `Type::ui*` in any plugin source.
+
+**PR 16 status (M6.5–M6.7).**
+
+- **M6.5.** An extension type is a type of the tracer, the conversion, the verifier and the image. A backend is given a
+  legalized module (`passes/Legalization.cpp`): a value of a multi-part type is its 64-bit parts, any other a stack slot,
+  an operation its expansion or a call of its native fallback in the pointer convention of [04 §3.3](04-extensions.md).
+  Only `mlir` keeps values of the types it maps. `simd.vec<T,N>` is registered for every T and N on every host, with the
+  instances wider than the CPU's registers marked unavailable; `builtin.i128` is two parts. `val_ext.hpp` is what a plugin
+  writes its `val` with; under the 0.3 tracer the same value is the address of a stack slot. `tbc` aligns allocas up to
+  4096 bytes. The corpus case is `simdOps`. Deviations in [04 §3.5](04-extensions.md): no `EXT` opcode in `tbc`, handlers of
+  `asmjit` work on slots, no expression templates in `cpp`. New options: `ir.expandExtensions`, `ir.extensionTraits`,
+  `dump.after_nir_legalization`. Verifier: `NIR-V071` checks operand types, `NIR-V072` is raised for the first time.
+  **Not done:** the payload of an operation is merged by CSE but not stored once per module; no in-tree operation has a
+  payload long enough for it to matter. An exported function with an extension type in its signature runs only on `mlir`.
+  `simdOps` was recorded outside the pinned CI image (fingerprint `e7bf4e679bb96162`): re-record it if the first run of the
+  `callgrind-gate` job differs by more than its margin. The conversion of code without extensions costs up to 0.8% more
+  instructions than before this PR, the `tbc` backend about 1% (`chainedIf/100`: 2.9%), `asmjit` 0.3%; no threshold was raised.
+- **M6.6.** The table of [04 §4](04-extensions.md), with the deviations noted below it. Both rings are gone with their
+  lifetime rules, and `SetSimdWidth` still selects the lane count at trace time. `plugins/simd/test/VectorEquivalenceTest.cpp`
+  runs every operation on every backend with the handlers, with the fallbacks alone and with the traits ignored. The `std`
+  math, bit and atomic functions and the core `mem*` functions were registered in every build already; no `asmjit` lowerings
+  were added for them (optional in the plan).
+- **M6.7.** `docs/diagnostics.md` lists every code, and `tools/doc-check/diagnostics-check.py` fails for a code without an
+  entry or a test; `NAUT-G006` has no test yet and is the one listed gap. `tools/doc-check/doc-examples.py` and the target
+  `nautilus-doc-examples` compile every C++ and C block of `docs/*.md`. The skill is `.claude/skills/extension-plugin`.
 
 **Before the cut-over,** PRs 1–5 and 7 can land: they add code the engine
 does not call yet (PR 7's backends are switched on by PR 6). After PR 2,
