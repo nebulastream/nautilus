@@ -27,5 +27,18 @@ a body on the interpreter and on every enabled backend. The ctest names carry th
 check no longer names the backend that removes the duplicate calls (it accepts both counts), and the two compiled cases
 set neither a dump option nor a backend-specific option. The examples are in `examples/`, copied unchanged; the CMake file
 records which backend each one pins (`DemoJit` and `DemoRegions` pin `cpp`, the SIMD, specialization and profiling
-demos pin `mlir`) and builds it only when that backend is enabled. `DemoBackends` (compares every backend),
-`DemoInliningPlugin` (needs the Clang pass plugin) and `DemoGPU` (needs the GPU plugin, which the suite does not build) are not copied.
+demos pin `mlir`) and builds it only when that backend is enabled. `DemoBackends` (compares every backend)
+and `DemoInliningPlugin` (needs the Clang pass plugin) are not copied.
+
+## The GPU plugin
+
+`gpu/GPUExecutionTest.cpp`, `gpu/common/GPUFunctions.hpp` and `examples/DemoGPU.cpp` are 0.3's (commit `a18ea4e0`), built
+with `-DENABLE_GPU_PLUGIN=ON`. One cut: the two sections "kernel launch via gpu::launch" and "kernel launch with dynamic
+grid size" of `gpuExecutionTest` are left out. They launch 256 threads over arrays of three elements and passed only
+because 0.3 ran a launch without a device as one call; a launch now runs its whole grid
+(`docs/plans/nautilus-0.4/17-gpu.md` §5.2).
+
+The sources pin `engine.backend=metal`. On a Mac they run as they are. Elsewhere the CMake file sets `NAUTILUS_OPTIONS`
+to a host backend and to `gpu.device=cpu` and `gpu.device=emulator`: the options of the environment win over those of
+the program. The demo passes host arrays without their size, which 0.4 rejects on a GPU, so its run on Metal also sets
+the deprecated `gpu.metal.bufferSize`.

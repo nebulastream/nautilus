@@ -52,7 +52,7 @@ PLUGINS = {
 OPTIONAL = {
     LLVM_IR, API_COMPAT, "nautilus-benchmarks", "nautilus-fuzz-replay", "nautilus-gpu-execution-tests",
     "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests", "nautilus-gpu-codegen-tests",
-    "nautilus-gpu-fuzz-replay", "nautilus-gpu-benchmark",
+    "nautilus-gpu-fuzz-replay", "nautilus-gpu-benchmark", "nautilus-api-compat-gpu-tests",
 }
 ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXTENSION, C_API}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
@@ -103,6 +103,7 @@ RULES = [
     (r"^nautilus/test/extension-tests/", [EXTENSION], []),
     (r"^nautilus/test/c-api-tests/", [C_API], []),
     (r"^nautilus/test/api-compat/", [API_COMPAT], []),
+    (r"^nautilus/test/api-compat/gpu/", ["nautilus-api-compat-gpu-tests"], []),
     (r"^nautilus/test/llvm-ir-test/", [LLVM_IR], []),
     (r"^nautilus/test/fuzz/", ["nautilus-fuzz-replay", "nautilus-gpu-fuzz-replay"], []),
     (r"^nautilus/test/benchmark/", ["nautilus-benchmarks"], []),
