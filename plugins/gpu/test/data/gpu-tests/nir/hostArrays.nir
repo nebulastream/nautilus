@@ -6,7 +6,7 @@ pointer #p3 = thunk local 0x0
 pointer #p4 = callee local 0x0
 pointer #p5 = callee local 0x0
 pointer #p6 = callee local 0x0
-callee #c0 = external #p0 : (ptr, i64) -> void
+callee #c0 = external #p0 : (ptr, i64, i32 zext) -> void
 callee #c1 = internal @vecAddBounded : (ptr, ptr, ptr, i32 zext) -> void attrs(noUnwind, willReturn)
 callee #c2 = external #p2 : (ptr, ptr, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, ptr, i32 zext) -> void
 callee #c3 = external #p4 : () -> i32 zext attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)
@@ -20,9 +20,9 @@ func export @execute : (ptr, ptr, ptr, i32 zext) -> void {
   %5 = mul %4, 4:i64
   %6 = add %3, 255:i32
   %7 = div.u %6, 256:i32
-  call #c0(%0, %5) unwind caller thunk #p1
-  call #c0(%1, %5) unwind caller thunk #p1
-  call #c0(%2, %5) unwind caller thunk #p1
+  call #c0(%0, %5, 3:i32) unwind caller thunk #p1
+  call #c0(%1, %5, 3:i32) unwind caller thunk #p1
+  call #c0(%2, %5, 3:i32) unwind caller thunk #p1
   %11 = alloca 0
   %12 = add %11, 0:i64
   store %12, %0
