@@ -848,7 +848,7 @@ README §6 and [02 §8](02-nir.md).
     `PerfJitDumpExecutionTest.cpp`, the dump checks of
     `ABIExtensionAttributeTest.cpp`, and the test cases that branch on a
     backend name. The GPU tests and `example/src/DemoGPU.cpp` are copied
-    but disabled until M7.7, except the two "CPU fallback" sections of
+    in M7.7, except the two "CPU fallback" sections of
     `plugins/gpu/test/GPUExecutionTest.cpp`, which launch 256 threads over
     3-element arrays and would write out of bounds on the full-grid `cpu`
     device; they are rewritten in M7 and stay outside the suite
@@ -2140,8 +2140,9 @@ in [17-gpu.md](17-gpu.md). It is off from the cut-over until this
 milestone. Two PRs: the core (PR 17) and the production features and
 validation (PR 18).
 
-**Status.** M7.1–M7.5 and the L0 cache, images, statistics and dumps of M7.6 are built; the deviations and what is open are
-listed in [17 §1](17-gpu.md).
+**Status.** M7.1–M7.6 are built, except the test of L1/L2 hits. Of M7.7 the tooling, the fuzzer mode, the frozen tests and
+the documentation are built; no benchmark or validation run on hardware has happened, so its "done when" is not met. The
+deviations and what is open are listed in [17 §1](17-gpu.md).
 
 #### M7.1 Device operations, launch and partition · L · deps: M3.9, M4.10, M6.1
 - **Builds:** `gpu.thread_idx`/`block_idx`/`block_dim`/`grid_dim` and
@@ -2235,9 +2236,9 @@ listed in [17 §1](17-gpu.md).
   available) and `plugins/gpu/validation/` for the reports; the GPU
   fuzzer mode on the emulator and Metal in CI; the §4.8 benchmarks against
   hand-written kernels; the frozen 0.3 GPU tests and `DemoGPU.cpp` in
-  `test/api-compat/` enabled (they were copied, disabled, in M1.10; the
-  two rewritten "CPU fallback" sections of `GPUExecutionTest.cpp` stay
-  outside the suite), with the `api-compat` harness setting
+  `test/api-compat/` (the two rewritten "CPU fallback" sections of
+  `GPUExecutionTest.cpp` stay outside the suite), with the `api-compat`
+  harness setting `gpu.device=cpu` and, in a second run,
   `gpu.device=emulator` through options on hosts without a device, where
   `auto` errors ([17 §4.1](17-gpu.md)); the sources stay unchanged;
   `docs/gpu.md` ([17 §5](17-gpu.md)).
