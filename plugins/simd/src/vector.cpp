@@ -248,6 +248,19 @@ const Operations<T, N>& operations() {
 	static const auto ops = Registration<T, N>::all();
 	return ops;
 }
+// for the MLIR lowerings, a translation unit of their own
+template const Operations<float, 4>& operations();
+template const Operations<float, 8>& operations();
+template const Operations<float, 16>& operations();
+template const Operations<double, 2>& operations();
+template const Operations<double, 4>& operations();
+template const Operations<double, 8>& operations();
+template const Operations<int32_t, 4>& operations();
+template const Operations<int32_t, 8>& operations();
+template const Operations<int32_t, 16>& operations();
+template const Operations<int64_t, 2>& operations();
+template const Operations<int64_t, 4>& operations();
+template const Operations<int64_t, 8>& operations();
 
 namespace {
 
