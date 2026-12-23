@@ -164,6 +164,7 @@ The [`docs/`](docs) directory has in-depth guides:
 | [Tracing Internals](docs/tracing.md) | How the tracing system works under the hood |
 | [Graphs](docs/graphs.md) | The IR control-flow graph and SSA representation |
 | [Hardware Performance Monitoring](docs/perf.md) | The profiling plugin: in-process hardware counters and a JIT-aware sampling profiler |
+| [Loop vectorization](docs/vectorization.md) | Compiling scalar loops over columns to vector instructions |
 | [SIMD](docs/simd.md) | The SIMD vector plugin |
 | [Builtins](docs/builtin.md) | The compiler builtins plugin (memory prefetch) |
 | [GPU](docs/gpu.md) | The GPU plugin: kernels, launches, device memory, CUDA and Metal |

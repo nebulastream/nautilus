@@ -1239,6 +1239,22 @@ criteria: [03 §6](03-conversion-and-passes.md).
   module per program, so cross-module inlining is covered by the engine tests only; (2) loads are not hoisted; (3) a copied exporter body keeps no debug locations; (4) a promoted exporter is not seen by an importer that
   inlined it (13 §4.4.3: the name refers to one module while the importer is linked).
 
+#### M3.8a Loop vectorizer · L · deps: M3.8, M4.7
+- **Builds:** vector types and operations of the core ([13 §5.12](13-nir-spec.md)),
+  the pass that writes them ([03 §5](03-conversion-and-passes.md)), their
+  expansion, and lowerings in `mlir` and `asmjit`.
+- **Files:** `extensions/VectorOps.*`, `passes/Vectorize.cpp`,
+  `passes/LegalizeVectors.cpp`, `passes/VectorTarget.*`,
+  `backends/mlir/MLIRVectorLowering.cpp`,
+  `backends/asmjit/X64VectorLowering.*`, `backends/asmjit/A64VectorLowering.*`.
+- **Done when:** every kernel of `VectorKernels.hpp` computes on every
+  backend what the scalar loop does, `asmjit` is within 1.5x of `mlir` on
+  the vectorized loops, and a compile without the option does no work for it.
+- **Not done:** the profit on AArch64 has not been measured; group updates
+  are experimental (`ir.vectorize.groupUpdates`); loops with ordered float
+  sums and nothing else, early exits and nested loops stay scalar; the
+  `simd` plugin keeps its own types.
+
 #### M3.9 Plugin pass hooks · S · deps: M3.7
 - **Builds:** `afterConversion` and `beforeLowering` with required/optional
   marking ([03 §5](03-conversion-and-passes.md)).

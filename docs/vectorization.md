@@ -1,0 +1,82 @@
+# Loop Vectorization
+
+A loop that reads columns row by row can be compiled to vector instructions: 8 or 16 rows at a time with AVX-512, 4 or
+8 with AVX2, 2 or 4 with NEON. You write the scalar loop as before and turn on one option:
+
+```cpp
+engine::Options options;
+options.setOption("ir.vectorize", true);
+auto engine = engine::NautilusEngine(options);
+
+auto select = engine.registerFunction(+[](val<int32_t*> in, val<int32_t*> out, val<int64_t> n, val<int32_t> limit) {
+	val<int64_t> kept = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		val<int32_t> x = *(in + i);
+		if (x < limit) {
+			*(out + kept) = x;
+			kept = kept + 1;
+		}
+	}
+	return kept;
+});
+```
+
+The compiled function has two loops: one over vectors of rows, and after it your loop, which does the last rows. When a
+range of memory that the loop writes overlaps another one that it uses, your loop does all rows. The results are bit by
+bit those of the scalar loop. In particular floats are added in the order of the rows.
+
+This is a pass on the NIR of a function, unlike the [`simd` plugin](simd.md), with which you write vector code yourself.
+
+## What is vectorized
+
+Innermost loops that count rows in steps of one, with a body made of:
+
+- **columns**: loads and stores at `base + row * size`, also through pointers that advance with the rows;
+- **arithmetic, compares, casts and `select`** on them;
+- **branches**, which become masks: a load, store or update under an `if` happens for the rows that take it only;
+- **sums, counts, minimum and maximum** (the last two of integers) of the rows;
+- **appends**: a store at a cursor that advances by one when a row is kept, for one or several output columns;
+- **lookups**: loads from an address computed per row, such as `dictionary[code[i]]`.
+
+It does not vectorize loops that call native functions which may do anything, leave early, contain another loop, or
+read something that an earlier row has stored. A call of a function that is declared pure is made lane by lane.
+
+Some loops are recognised but left alone, because vectors do not make them faster: loops that only add floats, and with
+the `mlir` backend loops over columns without a filter, append or lookup, which LLVM vectorizes itself.
+
+## Which backends
+
+| Backend | Vectors |
+|---|---|
+| `mlir` | whatever the CPU has, through LLVM |
+| `asmjit` | AVX-512 (F, BW, DQ, VL) or AVX2 on x86-64, NEON on AArch64 |
+| `tbc`, `cpp` | none: loops stay as they are |
+
+The pass runs where the other optional passes do. The first, quick compile of a module that is
+[promoted later](engine.md) skips it, unless `ir.runOptimizationPasses` is set to `true`.
+
+## Finding out what happened
+
+The statistics of a compiled function say for every innermost loop what was done, or why not:
+
+```cpp
+const auto statistics = select.getStatistics();
+if (const auto* decisions = statistics->find("irPasses.vectorize.decisions")) {
+	std::cout << std::get<std::string>(*decisions);
+}
+// vectorize: @execute loop ^b1: vectorized, 16 rows per step, filter, append, 1 overlap checks
+```
+
+`NAUTILUS_OPTIONS="ir.vectorize=true"` turns the pass on for a program without a change to it.
+
+## Promises that make it faster
+
+- **`ir.vectorize.noOverlap`**: no memory that a loop writes overlaps other memory the same loop uses. The ranges of
+  columns are compared once ahead of a loop, which costs next to nothing. The addresses of a lookup are known only in the
+  loop, so without the promise each one is compared with what the loop writes, and a loop of lookups without a filter
+  or append is not vectorized at all. If you know that the output columns are memory of their own, set this option.
+  If it is not true, results are wrong.
+- **`ir.vectorize.groupUpdates`** (experimental, needs `noOverlap`): also vectorizes loops that update memory at
+  computed addresses, such as `groups[key[i]].sum += value[i]`.
+
+All options are in [options.md](options.md).

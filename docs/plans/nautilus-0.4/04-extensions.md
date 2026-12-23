@@ -151,6 +151,11 @@ struct OpInfo {
   some targets declare `targets` and may omit the
   fallback. The verifier rejects them in a module compiled for any other
   target.
+- **The core uses the registry itself** for its vector types and operations
+  ([13 §5.12](13-nir-spec.md)). It registers them first, so that their ids
+  are constants. Where one operation has a result of many types (a load, a
+  cast), `Signature::ANY_RESULT` leaves the result type to the instruction
+  and the `verify` hook.
 - **Traits make extension ops first-class** for the conversion's folding,
   simplification and CSE. A `Pure` op is merged with identical ops and
   hoisted. An op with effects joins the effect chain.

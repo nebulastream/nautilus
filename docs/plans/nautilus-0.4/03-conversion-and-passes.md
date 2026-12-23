@@ -355,6 +355,18 @@ internal form below this point ([05](05-backends.md)).
   partition pass of [17 §4.5](17-gpu.md)) or *optional*. Only required passes run on
   latency-critical compiles, so a plugin cannot silently put a fixed-point
   pass back on the critical path.
+- **Loop vectorizer** (`ir.vectorize`, off by default, `passes/Vectorize.cpp`).
+  A loop over the rows of columns gets a loop over vectors of rows in front
+  of it, written with the vector operations of [13 §5.12](13-nir-spec.md);
+  the original loop does the rows that are left, or all of them when ranges
+  that are written overlap others. It works on NIR so that every backend
+  gets the same loop: `mlir` hands the operations to LLVM, `asmjit` lowers
+  them for AVX-512, AVX2 and NEON, and `tbc` and `cpp` get none (nothing to
+  gain there). Vectors are values and branches of the body are masks, so NIR
+  needs no nested regions for it. Results are bit by bit those of the scalar
+  loop, float sums included. It runs per backend and CPU, on a copy, last of
+  the core passes; legalization then expands what the target lacks.
+  User documentation: [`docs/vectorization.md`](../../vectorization.md).
 - **Analyses** come from `BlockRecord`, the derived loop table and
   `useCount`; plugins do not recompute them.
 - The options `ir.runOptimizationPasses` and `ir.disable*` keep their meaning

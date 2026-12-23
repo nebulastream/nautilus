@@ -46,6 +46,11 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   argument why that needs no global liveness is at `coalesceBlockArguments`. `sum += a[i]` is 5 dispatches per iteration
   (10 before). The cases that must not be folded are in `nautilus/test/data/nir-run/` (`coalescing.nir`, `addressing.nir`), the shape
   of the bytecode in `TBCNirLoweringShapeTest.cpp`. Look at it with `dump.after_tbc_generation`.
+- Vector operations (13 §5.12): `mlir/MLIRVectorLowering.cpp` maps them to `vector` and LLVM intrinsics;
+  `asmjit/X64VectorLowering.cpp` (AVX-512 and AVX2) and `asmjit/A64VectorLowering.cpp` (NEON) lower what
+  `VectorTarget::legal` promises, so change both together. In a function with vectors, x86 code must not use the legacy
+  form of a scalar float instruction (`useVexForScalars`): it merges with the dirty upper half of its register and made
+  ordered sums 30 times slower. `tbc` and `cpp` see the expansion only.
 - A new opcode goes into the lists of `TBCOpcodes.hpp`, `TBCHandlers.hpp` and `jit/TBCStencilSource.cpp`; then run
   `tools/stencils/build_stencils.py` (all three targets, no cross toolchain needed) and commit the tables separately.
 - Run time of every backend against 0.3 on the loop kernels: `nautilus-asm-kernels run 5 "" tbc` (or `tbc-jit`,

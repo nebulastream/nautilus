@@ -792,7 +792,14 @@ struct DataRecord {      // 16 bytes
   returned value. A transformation may reorder, merge or remove other
   instructions as long as observable behavior is preserved.
 - Instructions with effects (`load`, `store`, calls, checked division)
-  keep their relative order, except as their guarantees (§4.6.2) allow.
+  keep their relative order, except as their guarantees (§4.6.2) allow and
+  as follows.
+- **Plain loads and stores may be reordered and combined** between two other
+  instructions with effects, if every load still yields the value it would
+  have yielded, the bytes stored are the same afterwards, and no byte is
+  read or written that would not have been: under the memory model below
+  nobody can tell. This is what lets a pass turn the accesses of several
+  iterations of a loop into one of a vector (§5.12).
 - **Memory model:** plain loads and stores only. Concurrent accesses by
   several threads to the same location, at least one of them a write,
   without synchronization through external or intrinsic calls, are
@@ -1068,6 +1075,68 @@ extension instruction:
   copies `imm` words unchanged.
 - An extension instruction never holds block ids, callee indices, unwind
   entries, or table indices other than through `pointer` and `type` words.
+
+### 5.12 Vector types and operations
+
+The core registers a set of vector types and operations through the same
+registry as plugins ([04 §3](04-extensions.md)), before any plugin, so their
+ids are constants of the process; in an image they are named like every
+extension (§8.4). The loop vectorizer writes them
+([03 §5](03-conversion-and-passes.md)). They are ordinary values in ordinary
+blocks: there is no region or loop construct for vectors.
+
+- **`core.vec<T,N>`** is *N* lanes of *T*, an integer or float type, with
+  *N* in {2, 4, 8, 16} and at most 64 bytes. In memory it is *N*
+  consecutive elements, aligned as one.
+- **`core.mask<N>`** is *N* `bool` lanes, "on" or "off". It has no form in
+  memory: `load` and `store` do not take it.
+
+Below, V is a vector, M the mask with as many lanes, S the element type.
+Unless stated otherwise an operation works lane by lane with the semantics
+of the core operation of the same name (§5.1–§5.5, §5.10), so integers
+wrap, shift amounts are taken modulo the width and conversions to integers
+saturate.
+
+| Operation | Operands → result | Meaning |
+|---|---|---|
+| `core.vsplat` | S → V; `bool` → M | every lane is the operand |
+| `core.vstep` | S, `imm` stride (as `i32`) → V | lane *k* is a + *k* · stride; integers |
+| `core.vadd`, `vsub`, `vmul` | V, V → V | |
+| `core.vdiv` | V, V → V | floats |
+| `core.vband`, `vbor`, `vbxor` | V, V → V; M, M → M | integers and masks |
+| `core.vshl`, `core.vshr` | V, V → V | integers; flags of `shr` |
+| `core.vfneg`, `core.vbnot` | V → V; `vbnot` also M → M | |
+| `core.vcmp` | V, V → M | flags of `cmp`; the unsigned bit only for an order of integers |
+| `core.vselect` | M, V, V → V | |
+| `core.vcast` | V → V with as many lanes | flags of `cast`, without the pointer kinds |
+| `core.vload` | `ptr` → V | *N* consecutive elements |
+| `core.vload_masked` | `ptr`, M → V | reads only the elements of lanes that are on; the others are 0 |
+| `core.vstore` | `ptr`, V | |
+| `core.vstore_masked` | `ptr`, V, M | writes only the elements of lanes that are on |
+| `core.vstore_packed` | `ptr`, V, M | writes the lanes that are on, in order, to consecutive elements from the address, and nothing else |
+| `core.vgather` | `ptr`, V of `i64` offsets in bytes, M → V | lane *k* from a + b[*k*] if it is on, else 0 |
+| `core.vscatter` | list: `ptr`, V of `i64` offsets, V, M | lane by lane in order; flags 0: stores the lane, 1: adds it to the element |
+| `core.vcount` | M → `i64` | number of lanes that are on |
+| `core.vany` | M → `bool` | whether one is on |
+| `core.vreduce` | V → S | integers; flags 0–4: sum, signed minimum and maximum, unsigned minimum and maximum |
+| `core.vextract` | V, `imm` lane → S; M, lane → `bool` | |
+| `core.vinsert` | V, S, `imm` lane → V | |
+| `core.vend` | — | states that no vector or mask defined before it is used after it |
+
+- An access of a lane is one of the element: it needs no more alignment, and
+  a lane that is off touches no memory.
+- **`core.vend`** belongs where scalar code follows a vector loop, so that a
+  backend may reset the upper halves of the vector registers there. A use
+  of an earlier vector value after it is undefined; the verifier does not
+  look for one.
+- There is no sum of float lanes: float addition is not associative, and
+  a sum in the order of the lanes is written with `core.vextract` or in
+  memory.
+- Every operation has an expansion to scalar operations
+  (`passes/LegalizeVectors.cpp`). A backend declares what it lowers
+  (`passes/VectorTarget.hpp`) and gets the rest expanded, or everything if
+  its registers do not hold a shape of the function.
+- Function signatures with vector types are not supported by any backend yet.
 
 ## 6. Levels and invariants
 
@@ -1978,3 +2047,4 @@ These questions were open in the draft and are settled here:
 | 1.0 RC | Review round 1: `var` (§5.9); `ptr.const` and traced-address pointers, no `ptr` constants, `ModuleRecord.processToken` (§4.2, §4.4, §4.7, §5.8); destructor callees (§4.6); `call.indirect` attributes and thunk (§5.7); checked division throws through `nautilus_rt_throw_arith`, pre-SSA cleanup lists on integer `div`/`rem` (§5.10); extension kinds (§4.5.1); function string attributes, section 25 (§4.5.2); debug function records, sections 26–27 (§4.9); extension operand shapes (§5.11.1); landing-pad and unwind-dominance rules, reducible-loop layout (§6.3); `pure`/`readonly` imply `willReturn` (§4.6.2); cast table and alignment codes (§5.5, §5.6); registry frozen at the first engine construction (§6.5) |
 | 1.0 RC | Review round 2: traced-address pointers in modes 1 and 2 may be `Literal` (§4.7); unavailable extension type instances load and use fallbacks, `NIR-L013` unused (§8.4, §6.6); plugin-name rule and reserved `core` prefix (§9.1); exact token spacing, `::` token, `fraction` vs `uint`, float literal conversion (§9.1, §9.3, §9.4); L0/L2 keys add backend and target (§7.2, §7.3); extension-id remapping covers every field (§8.4); C ABI rule for extension types extended to external callees and `call.indirect`, pointer convention for fallbacks (§4.5, §4.6.1, `NIR-V035`) |
 | 1.0 RC | Review round 3: an intrinsic's capture thunk is registered with it and intrinsic calls have `thunk = NONE` (§4.6.1, §5.7, §6.1.7, `NIR-V014`); `funcaddr` targets need C ABI types (§4.5, §5.7, §6.1.8, `NIR-V035`); an unavailable type instance in a C-ABI signature fails `NIR-V035` (§8.4); freeze points (§6.5); `resolve` hook in the options block (§7.2); L0 sharing of code, data objects and stubs (§4.4.1, §4.10, §5.7, §7.3); pointer entries are named at creation (§4.7) |
+| 1.0 RC | Vector types and operations of the core as extensions (§5.12), and when plain loads and stores may be reordered and combined (§5.0). No change to the format: images name them like other extensions |
