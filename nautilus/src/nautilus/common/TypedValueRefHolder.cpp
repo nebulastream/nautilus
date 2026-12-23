@@ -10,6 +10,7 @@ TypedValueRef::TypedValueRef() : ref(0), type(Type::v) {
 TypedValueRef::TypedValueRef(ValueRef ref, nautilus::Type type) : ref(ref), type(type) {
 }
 
+#ifdef ENABLE_TRACING
 namespace {
 inline void acquire(ValueRef ref) {
 	if (auto* alive = detail::aliveFast) {
@@ -29,6 +30,7 @@ inline void release(ValueRef ref) {
 	}
 }
 } // namespace
+#endif
 
 TypedValueRefHolder::operator const TypedValueRef&() const {
 	return valueRef;
