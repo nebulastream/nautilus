@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RecordList.hpp"
 #include "nautilus/common/RegionAttributes.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/nir/Module.hpp"
@@ -100,8 +101,8 @@ struct RecordMeta {
 
 struct FlatBlock {
 	/// Record ids in execution order; strictly increasing, which is what lets a split find a position by search.
-	std::vector<uint32_t> ops;
-	std::vector<uint32_t> preds;
+	RecordList ops;
+	RecordList preds;
 	FlatRegion region = NO_FLAT_REGION;
 	bool merge = false;
 };
@@ -260,8 +261,9 @@ public:
 private:
 	nir::Module* module_;
 	/// The record vectors of blocks that a previous trace used, to be handed out again by `createBlock`.
-	std::vector<std::vector<uint32_t>> spareVectors_;
+	std::vector<RecordList> spareLists_;
 	void recycleBlocks();
+	void recycle(RecordList& ops);
 	uint32_t currentBlock_ = 0;
 	uint32_t cursor_ = 0;
 	uint32_t openCheckpoints_ = 0;
