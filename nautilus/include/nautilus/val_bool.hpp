@@ -224,10 +224,11 @@ public:
 	/// assert(b == a);
 	/// ```
 #ifdef ENABLE_TRACING
-	val(const val<bool>& other) : state(tracing::traceCopy(other.state)), value(other.value) {
+	val(const val<bool>& other)
+	    : state(tracing::traceCopy(other.state)), value(other.value), probability(other.probability) {
 	}
 #else
-	val(const val<bool>& other) : value(other.value) {
+	val(const val<bool>& other) : value(other.value), probability(other.probability) {
 	}
 #endif
 
@@ -247,10 +248,11 @@ public:
 	/// }
 	/// ```
 #ifdef ENABLE_TRACING
-	val(val<bool>&& other) noexcept : state(std::move(other.state)), value(std::move(other.value)) {
+	val(val<bool>&& other) noexcept
+	    : state(std::move(other.state)), value(std::move(other.value)), probability(other.probability) {
 	}
 #else
-	val(val<bool>&& other) noexcept : value(std::move(other.value)) {
+	val(val<bool>&& other) noexcept : value(std::move(other.value)), probability(other.probability) {
 	}
 #endif
 
