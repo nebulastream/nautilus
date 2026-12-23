@@ -9,45 +9,42 @@
 #include "llvm/IR/Value.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Passes/PassBuilder.h"
+#include "llvm/Support/MD5.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/IPO/ExtractGV.h"
 #include "llvm/Transforms/IPO/GlobalDCE.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 #include <memory>
-#include <random>
-#include <sstream>
 #include <string>
 #include <tuple>
 #include <vector>
 
 namespace nautilus::passes {
 
-// Generates a 128-bit-ish hex string used to disambiguate extracted symbol
-// names. Thread-safety: the static RNG state is only touched from within a
-// single LLVM pass invocation, which the pass manager runs serially per
-// module, so no external synchronisation is required here.
-std::string getUUIDString() {
-	static std::random_device rd;
-	static std::mt19937 gen(rd());
-	static std::uniform_int_distribution<uint64_t> dis;
-
-	uint64_t part1 = dis(gen);
-	uint64_t part2 = dis(gen);
-
-	std::ostringstream oss;
-	oss << std::hex << part1 << part2;
-	return oss.str();
+std::string hashModule(const llvm::Module& module) {
+	llvm::SmallVector<char, 0> buffer;
+	llvm::raw_svector_ostream OS(buffer);
+	WriteBitcodeToFile(module, OS);
+	llvm::MD5 md5;
+	md5.update(llvm::StringRef(buffer.data(), buffer.size()));
+	llvm::MD5::MD5Result result;
+	md5.final(result);
+	return result.digest().str().str();
 }
 
+// The registry is one name-to-address map per process: the module hash separates the symbols of different translation
+// units, the position in the map those of one translation unit (also the unnamed ones).
 std::string getUniqueName(llvm::GlobalValue* gv, SymbolMap& symbolMap, const llvm::Module* originalModule) {
-	if (auto it = symbolMap.find(gv); it != symbolMap.end())
+	if (auto it = symbolMap.names.find(gv); it != symbolMap.names.end())
 		return it->second;
-#ifdef NDEBUG
-	auto name = getUUIDString();
-#else
-	auto name = (originalModule->getName() + gv->getName()).str() + getUUIDString();
+	if (symbolMap.moduleHash.empty()) {
+		symbolMap.moduleHash = hashModule(*originalModule);
+	}
+	auto name = "nautilus." + symbolMap.moduleHash + "." + std::to_string(symbolMap.names.size());
+#ifndef NDEBUG
+	name = gv->getName().str() + "." + name;
 #endif
-	symbolMap.insert({gv, name});
+	symbolMap.names.insert({gv, name});
 	return name;
 }
 
@@ -172,7 +169,7 @@ void insertSymbolRegistryCalls(std::shared_ptr<llvm::IRBuilder<>> builder, llvm:
 	// Create types
 	auto* ptrTy = llvm::PointerType::get(ctx, 0);
 
-	for (auto& symbol : symbols) {
+	for (auto& symbol : symbols.names) {
 		auto val = symbol.first;
 		auto& name = symbol.second;
 		llvm::ArrayRef<uint8_t> symbolName((const uint8_t*) name.data(), name.size());
