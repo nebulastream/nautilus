@@ -1022,7 +1022,8 @@ TEST_CASE("AsmJit if conversion: counters and differential correctness") {
 			int64_t r = y;
 			r = x > 0 ? r + 5 : r;
 			r = (x & 1) == 0 ? r ^ x : r - 1;
-			r = (y > x ? x : r) + y;
+			// (unsigned: the smallest x plus a negative y wraps around)
+			r = static_cast<int64_t>(static_cast<uint64_t>(y > x ? x : r) + static_cast<uint64_t>(y));
 			INFO("smallIfs differential x=" << x << " y=" << y);
 			REQUIRE(on(x, y) == r);
 			REQUIRE(off(x, y) == r);
