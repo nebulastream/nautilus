@@ -1061,6 +1061,62 @@
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
+  },
+  "simdOps/100/tbc": {
+   "total": {
+    "threshold_ir": 2533299
+   },
+   "tracing": {
+    "threshold_ir": 387679
+   },
+   "ir": {
+    "threshold_ir": 362008
+   },
+   "backend": {
+    "threshold_ir": 1775534
+   }
+  },
+  "simdOps/100/asmjit": {
+   "total": {
+    "threshold_ir": 6448502
+   },
+   "tracing": {
+    "threshold_ir": 387679
+   },
+   "ir": {
+    "threshold_ir": 362009
+   },
+   "backend": {
+    "threshold_ir": 5691406
+   }
+  },
+  "simdOps/1000/tbc": {
+   "total": {
+    "threshold_ir": 23402141
+   },
+   "tracing": {
+    "threshold_ir": 3454087
+   },
+   "ir": {
+    "threshold_ir": 3097048
+   },
+   "backend": {
+    "threshold_ir": 16842375
+   }
+  },
+  "simdOps/1000/asmjit": {
+   "total": {
+    "threshold_ir": 62146684
+   },
+   "tracing": {
+    "threshold_ir": 3454087
+   },
+   "ir": {
+    "threshold_ir": 3097047
+   },
+   "backend": {
+    "threshold_ir": 55588143
+   }
   }
  }
 }
