@@ -57,7 +57,8 @@ void invalidExit(const std::string& message, const std::string& hint, const Sour
 		tracing::detail::activeTracer->invalidExit(message, hint, at);
 	}
 #endif
-	const std::string location = at.isKnown() ? std::string(at.file) + ":" + std::to_string(at.line) : "<unknown location>";
+	const std::string location =
+	    at.isKnown() ? std::string(at.file) + ":" + std::to_string(at.line) : "<unknown location>";
 	throw RuntimeException("NAUT-T005 invalid exit at " + location + ": " + message + "; " + hint);
 }
 

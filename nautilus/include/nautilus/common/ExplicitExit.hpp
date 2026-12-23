@@ -111,10 +111,11 @@ struct ReturnedResult {
 };
 
 template <typename T>
-    requires(std::is_trivially_copyable_v<T> && sizeof(T) <= 8 && requires(T value) {
-	    typename val<T>::raw_type;
-	    val<T>(value);
-    })
+    requires(std::is_trivially_copyable_v<T> && sizeof(T) <= 8 &&
+             requires(T value) {
+	             typename val<T>::raw_type;
+	             val<T>(value);
+             })
 struct ReturnedResult<val<T>> {
 	using raw = T;
 	static constexpr bool supported = true;
