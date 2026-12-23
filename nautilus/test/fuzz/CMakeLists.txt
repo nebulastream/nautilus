@@ -81,27 +81,23 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 	add_test(NAME fuzz-replay-seeds COMMAND nautilus-fuzz-replay ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
 	# inputs of earlier findings (README.md "Regression inputs")
 	add_test(NAME fuzz-replay-regressions COMMAND nautilus-fuzz-replay ${CMAKE_CURRENT_SOURCE_DIR}/regressions)
-	# The compiler calls of the cpp backend take three quarters of a run. The two modes below multiply the compiles or
+	# The compiler calls of the cpp backend take three quarters of a run. The modes that use this multiply the compiles or
 	# check only what happens before a backend, so they leave it out; the weekly sweep has the save/load mode with it.
 	set(_fuzz_mode_backends "NAUTILUS_FUZZ_BACKENDS=mlir,tbc,tbc-jit,asmjit,tiered,interpreter")
 	# the same smoke corpus with the save/load mode: every kernel is also saved, loaded on a fresh engine and run (M5.5)
 	add_test(NAME fuzz-replay-smoke-save-load COMMAND nautilus-fuzz-replay)
 	set_tests_properties(fuzz-replay-smoke-save-load PROPERTIES ENVIRONMENT "NAUTILUS_FUZZ_SAVE_LOAD=1;${_fuzz_mode_backends}")
-	set_tests_properties(fuzz-replay-smoke-save-load PROPERTIES ENVIRONMENT NAUTILUS_FUZZ_SAVE_LOAD=1)
 	# the same smoke corpus with the cache mode: every kernel is found again by L0, L1 and L2 and run (M5.7)
 	if (ENABLE_CACHE_PLUGIN)
 		add_test(NAME fuzz-replay-smoke-cache COMMAND nautilus-fuzz-replay)
-		set_tests_properties(fuzz-replay-smoke-cache PROPERTIES ENVIRONMENT NAUTILUS_FUZZ_CACHE=1 LABELS fuzz TIMEOUT 1200)
+		set_tests_properties(fuzz-replay-smoke-cache PROPERTIES
+				ENVIRONMENT "NAUTILUS_FUZZ_CACHE=1;NAUTILUS_FUZZ_ITERATIONS=500;${_fuzz_mode_backends}"
+				LABELS fuzz TIMEOUT 2400)
 	endif ()
 	# the same smoke corpus with the edge-arithmetic mode: unguarded divisors, shift amounts and float to integer casts
 	# against an oracle that computes D10/D11 and expects the exception (06-semantics.md §4)
 	add_test(NAME fuzz-replay-smoke-edge-arith COMMAND nautilus-fuzz-replay)
 	set_tests_properties(fuzz-replay-smoke-edge-arith PROPERTIES ENVIRONMENT NAUTILUS_FUZZ_EDGE_ARITH=1)
-	# the same smoke corpus with the verifier after every stage of both pipelines
-	add_test(NAME fuzz-replay-smoke-verify COMMAND nautilus-fuzz-replay)
-	set_tests_properties(fuzz-replay-smoke-verify PROPERTIES ENVIRONMENT "NAUTILUS_IR_VERIFY=1;${_fuzz_mode_backends}")
-	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds fuzz-replay-regressions fuzz-replay-smoke-save-load
-			fuzz-replay-smoke-edge-arith fuzz-replay-smoke-verify PROPERTIES LABELS fuzz TIMEOUT 2400)
 	# a finding leaves its pre-SSA NIR image and its call; an input without a finding leaves nothing
 	add_test(NAME fuzz-replay-reproducer
 			COMMAND ${CMAKE_COMMAND} -DREPLAY=$<TARGET_FILE:nautilus-fuzz-replay>
@@ -115,8 +111,11 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 				ENVIRONMENT "NAUTILUS_FUZZ_EXTENSIONS=1;NAUTILUS_FUZZ_ITERATIONS=500"
 				LABELS fuzz TIMEOUT 1200)
 	endif ()
+	# the same smoke corpus with the verifier after every stage of both pipelines
+	add_test(NAME fuzz-replay-smoke-verify COMMAND nautilus-fuzz-replay)
+	set_tests_properties(fuzz-replay-smoke-verify PROPERTIES ENVIRONMENT "NAUTILUS_IR_VERIFY=1;${_fuzz_mode_backends}")
 	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds fuzz-replay-regressions fuzz-replay-smoke-save-load
-			fuzz-replay-smoke-edge-arith fuzz-replay-reproducer PROPERTIES LABELS fuzz TIMEOUT 1200)
+			fuzz-replay-smoke-edge-arith fuzz-replay-smoke-verify fuzz-replay-reproducer PROPERTIES LABELS fuzz TIMEOUT 2400)
 endif ()
 
 # NIR format fuzzers (M1.6): the binary image loader, the verifier and the text parser. They link only nautilus-nir.

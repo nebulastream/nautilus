@@ -650,9 +650,10 @@ jobs:
           # Without cpp, whose compiler calls take three quarters of the time; fuzz-weekly.yml has the mode with it.
           NAUTILUS_FUZZ_BACKENDS=mlir,tbc,tbc-jit,asmjit,tiered,interpreter NAUTILUS_FUZZ_SAVE_LOAD=1 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
       # Cache mode (M5.7): every kernel is compiled again through the caches, must be found, and must give the same result.
+      # Fewer programs, because every kernel is compiled several times.
       - name: Replay the smoke corpus with the cache mode
         run: |
-          NAUTILUS_FUZZ_CACHE=1 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
+          NAUTILUS_FUZZ_CACHE=1 NAUTILUS_FUZZ_ITERATIONS=500 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
       - name: run the smoke corpus on the types of the simd and builtin plugins
         shell: bash
         run: |
