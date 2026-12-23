@@ -1152,6 +1152,11 @@ inline std::vector<Finding> checkOneEnum(ByteReader& reader) {
 	return findings;
 }
 
+#ifdef NAUTILUS_FUZZ_GPU
+/// The check of the GPU mode, which replaces the one below (plugins/gpu/test/fuzz/GpuHarness.hpp).
+std::vector<Finding> checkOneGpu(const uint8_t* data, size_t size);
+#endif
+
 /// Pick one of the twelve root domains and (for every domain except enum,
 /// which keeps its own fixed shape -- see checkOneEnum) one of the signature
 /// shapes from the first two bytes of the buffer, then dispatch into the
@@ -1161,6 +1166,9 @@ inline std::vector<Finding> checkOneEnum(ByteReader& reader) {
 /// other domain, including bool, goes through dispatchRootType into
 /// checkOneTyped<T>.
 inline std::vector<Finding> checkOne(const uint8_t* data, size_t size) {
+#ifdef NAUTILUS_FUZZ_GPU
+	return checkOneGpu(data, size);
+#else
 	ByteReader reader(data, size);
 	const TypeId ty = ROOT_TYPES[reader.byte() % (sizeof(ROOT_TYPES) / sizeof(ROOT_TYPES[0]))];
 	if (ty == TypeId::Enum) {
@@ -1168,6 +1176,7 @@ inline std::vector<Finding> checkOne(const uint8_t* data, size_t size) {
 	}
 	const uint32_t shape = reader.byte();
 	return dispatchRootType(ty, [&]<typename T>() { return checkOneTyped<T>(reader, shape); });
+#endif
 }
 
 /// Pre-existing, already-diagnosed findings that every driver tolerates so a

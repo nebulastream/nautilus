@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nautilus/gpu/intrinsic_targets.hpp"
+#include "runtime/CudaApi.hpp"
 #include "runtime/Device.hpp"
 #include "runtime/Emulator.hpp"
 #include "runtime/HostArrays.hpp"
@@ -209,6 +210,24 @@ private:
 	std::string toolchain_ = "host";
 	mutable std::mutex mutex_;
 	std::map<uintptr_t, size_t> allocations_;
+};
+
+/// The source device for CUDA that also compiles every source with NVRTC, if there is one: the way the real compiler
+/// reads it.
+class CheckedCudaDevice final : public SourceDevice {
+public:
+	/// `nvrtc` may be null.
+	explicit CheckedCudaDevice(const cuda::CompilerApi* nvrtc) : SourceDevice(DeviceKind::Cuda), nvrtc_(nvrtc) {
+	}
+	std::shared_ptr<runtime::DeviceModule> load(const runtime::DeviceSource& source) override {
+		if (nvrtc_ != nullptr) {
+			(void) cuda::compileToPtx(*nvrtc_, source.source, 75, source.fastMath);
+		}
+		return SourceDevice::load(source);
+	}
+
+private:
+	const cuda::CompilerApi* nvrtc_;
 };
 
 } // namespace nautilus::gpu::testing

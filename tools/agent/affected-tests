@@ -46,12 +46,13 @@ PLUGINS = {
     "profiling": ["nautilus-profiling-tests"],
     "cache": ["nautilus-cache-tests"],
     "gpu": ["nautilus-gpu-execution-tests", "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests",
-            "nautilus-gpu-codegen-tests"],
+            "nautilus-gpu-codegen-tests", "nautilus-gpu-fuzz-replay"],
 }
 # targets that a default (`dev`) configure does not build
 OPTIONAL = {
     LLVM_IR, API_COMPAT, "nautilus-benchmarks", "nautilus-fuzz-replay", "nautilus-gpu-execution-tests",
     "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests", "nautilus-gpu-codegen-tests",
+    "nautilus-gpu-fuzz-replay",
 }
 ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXTENSION, C_API}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
@@ -103,7 +104,7 @@ RULES = [
     (r"^nautilus/test/c-api-tests/", [C_API], []),
     (r"^nautilus/test/api-compat/", [API_COMPAT], []),
     (r"^nautilus/test/llvm-ir-test/", [LLVM_IR], []),
-    (r"^nautilus/test/fuzz/", ["nautilus-fuzz-replay"], []),
+    (r"^nautilus/test/fuzz/", ["nautilus-fuzz-replay", "nautilus-gpu-fuzz-replay"], []),
     (r"^nautilus/test/benchmark/", ["nautilus-benchmarks"], []),
     (r"^nautilus/test/data/nir-conformance/", [NIR], []),
     (r"^nautilus/test/data/nir-trace/", [TRACING_UNIT, "nautilus-nir-tracer-allocation-tests"], []),

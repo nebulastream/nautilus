@@ -72,6 +72,8 @@ the runtime. Kernels exist in the NIR pipeline only; with `tracing.nirTracer=fal
   `nautilus-gpu-source-tests` compiles the generated CUDA and Metal sources with the host's Clang and runs them on the
   emulator; `nautilus-gpu-codegen-tests` compares reference files and compiles the CUDA source with NVRTC if it is found
   (`pip install nvidia-cuda-nvrtc-cu12`, its `lib` directory on `LD_LIBRARY_PATH`; `NAUTILUS_GPU_REQUIRE_NVRTC=1` in CI).
+- **Fuzzer:** `nautilus-gpu-fuzz-replay` (`plugins/gpu/test/fuzz/GpuHarness.hpp`) runs the programs of the differential
+  fuzzer as kernels on every device; ctest runs a small corpus. Options and replay as `nautilus/test/fuzz/README.md`.
 - **Reference files** in `plugins/gpu/test/data/gpu-tests/`: delete the changed ones, run the test twice, read the diff, and commit
   them on their own.
 - Nothing here can run CUDA. Do not claim more than "compiles with NVRTC, right results on the emulator".

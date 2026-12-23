@@ -47,6 +47,24 @@ bug because every generated program is fully defined by construction.
     `f64`-only one instead of merging into one bucket; an option-gated miscompile
     breaks out from a plain backend bug — see [Config sweep](#config-sweep)).
 
+## GPU mode
+
+`nautilus-gpu-fuzz-replay` (and `nautilus-gpu-fuzz` with `-DENABLE_FUZZING=ON`) are the same drivers with another check,
+`plugins/gpu/test/fuzz/GpuHarness.hpp`. They belong to a build with `-DENABLE_GPU_PLUGIN=ON`. Every thread of a launch
+evaluates the generated program on its own slice of the buffer; the threads of a block may then exchange their results
+through shared memory, shuffle and vote within the warp, and combine them with atomics. The oracle is the one of this
+directory, run once per thread. What device code does not have is replaced before the program is used: calls, the
+address of the buffer, and `f64` outside programs over `f64`.
+
+- **Peers:** the interpreter, `cpu` with every host backend, `emulator`, `cuda` and `metal`. The last two are the
+  hardware if there is any, otherwise the generated source compiled for the host (Clang only). The first line of the
+  output says which, and whether NVRTC also compiled every CUDA source.
+- `NAUTILUS_FUZZ_EDGE_ARITH=1` compares unguarded divisions with the values of D19 instead of expecting exceptions.
+- `NAUTILUS_FUZZ_BACKENDS` takes the names of the devices (`cpu,metal`).
+- A Metal device may flush denormal floats, so there an `f32` program whose result changes with that is not compared.
+- ctest runs `gpu-fuzz-smoke` and `gpu-fuzz-smoke-edge-arith` in every CI leg with the plugin. The corpus is small
+  because two compiler processes run per program.
+
 ## Explicit and implicit control flow
 
 The traced kernel writes the `If`, `Loop` and `While` nodes either with native control flow or with the explicit
