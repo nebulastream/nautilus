@@ -134,7 +134,11 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 	auto insts = m_.functionInsts(f);
 	auto blocks = m_.functionBlocks(f);
 	fr.value.assign(insts.size(), 0);
-	fr.type.assign(insts.size(), TypeId::Void);
+	// the types of the block arguments too: a compare or a cast asks for the type of its operand
+	fr.type.resize(insts.size());
+	for (size_t i = 0; i < insts.size(); ++i) {
+		fr.type[i] = static_cast<TypeId>(insts[i].type);
+	}
 	for (const auto& a : m_.functionAllocas(f)) {
 		fr.slots.emplace_back((a.size + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t) + 1);
 	}
@@ -142,9 +146,7 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 	uint32_t block = 0;
 	// the parameters are the entry block's arguments
 	for (uint32_t i = 0; i < blocks[0].argCount; ++i) {
-		fr.value[i] = args[i];
-		fr.type[i] = static_cast<TypeId>(insts[i].type);
-		fr.value[i] = canon(fr.value[i], fr.type[i]);
+		fr.value[i] = canon(args[i], fr.type[i]);
 	}
 	std::exception_ptr pending;
 
@@ -168,8 +170,7 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 			if (budget_-- == 0) {
 				throw std::runtime_error("the evaluator ran out of its instruction budget");
 			}
-			const auto type = static_cast<TypeId>(inst.type);
-			fr.type[id] = type;
+			const auto type = fr.type[id];
 			auto A = [&] {
 				return get(fr, inst.a);
 			};
