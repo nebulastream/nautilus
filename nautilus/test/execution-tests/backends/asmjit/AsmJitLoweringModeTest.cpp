@@ -10,11 +10,12 @@
 #include "nautilus/val.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <iterator>
 #include <limits>
-#include <regex>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -503,6 +504,34 @@ val<int64_t> resultsAcrossCalls(val<int32_t> x) {
 	invoke(clearCell, second);
 	invoke(clearCell, cell);
 	return result;
+}
+
+/// The callee-saved registers that @p code names, by their 64-bit names.
+std::set<std::string> calleeSavedRegisters(const std::string& code) {
+#if defined(__x86_64__) || defined(_M_X64)
+	const std::map<std::string, std::string> names {{"rbx", "rbx"}, {"ebx", "rbx"},  {"r12", "r12"}, {"r12d", "r12"},
+	                                                {"r13", "r13"}, {"r13d", "r13"}, {"r14", "r14"}, {"r14d", "r14"},
+	                                                {"r15", "r15"}, {"r15d", "r15"}};
+#else
+	std::map<std::string, std::string> names;
+	for (int i = 19; i <= 28; ++i) {
+		const auto number = std::to_string(i);
+		names["x" + number] = names["w" + number] = "x" + number;
+	}
+#endif
+	std::set<std::string> found;
+	std::string word;
+	for (const char c : code + " ") {
+		if (std::isalnum(static_cast<unsigned char>(c)) != 0) {
+			word += c;
+			continue;
+		}
+		if (const auto it = names.find(word); it != names.end()) {
+			found.insert(it->second);
+		}
+		word.clear();
+	}
+	return found;
 }
 
 engine::NautilusEngine makeAsmJitOptionEngine(const std::string& option, bool value) {
@@ -1070,22 +1099,11 @@ TEST_CASE("AsmJit calls: the epilog restores every callee-saved register that th
 	const std::string code((std::istreambuf_iterator<char>(file)), {});
 	const auto exit = code.rfind("\nL0:");
 	REQUIRE(exit != std::string::npos);
-#if defined(__x86_64__) || defined(_M_X64)
-	const std::regex calleeSaved("\\b(rbx|r12|r13|r14|r15)d?\\b");
-#else
-	const std::regex calleeSaved("\\b[xw](19|2[0-8])\\b");
-#endif
 	INFO(code);
-	std::set<std::string> used;
-	for (std::sregex_iterator it(code.begin(), code.end(), calleeSaved), end; it != end; ++it) {
-		used.insert((*it)[1]);
-	}
+	const auto used = calleeSavedRegisters(code);
+	const auto restored = calleeSavedRegisters(code.substr(exit));
 	CHECK(!used.empty());
-	const auto epilog = code.substr(exit);
-	for (const auto& name : used) {
-		INFO("register " << name);
-		CHECK(std::regex_search(epilog, std::regex("\\b[xw]?" + name + "\\b")));
-	}
+	CHECK(restored == used);
 }
 
 #endif // ENABLE_TRACING
