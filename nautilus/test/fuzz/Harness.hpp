@@ -86,11 +86,12 @@ inline std::vector<Config> configs() {
 		};
 	};
 	// The optional passes of the NIR pipeline, all off by default: inlining of the internal functions
-	// (OutlinedFunctions in EvalNautilus.hpp), loop-invariant code motion and strength reduction.
+	// (OutlinedFunctions in EvalNautilus.hpp), loop-invariant code motion, strength reduction and the loop vectorizer.
 	const OptionsTweak nirPasses = [](engine::Options& o) {
 		o.setOption("ir.inline", true);
 		o.setOption("ir.enableLICM", true);
 		o.setOption("ir.enableStrengthReduction", true);
+		o.setOption("ir.vectorize", true);
 	};
 	auto addCompiling = [&result, &legacy, &nirPasses](const std::string& backend, std::vector<Config> extra = {}) {
 		result.push_back({backend, "default", {}});
@@ -143,7 +144,12 @@ inline std::vector<Config> configs() {
 	addCompiling("tbc", {{"tbc", "nir-inline", [](engine::Options& o) { o.setOption("ir.inline", true); }},
 	                     {"tbc", "nir-licm", [](engine::Options& o) { o.setOption("ir.enableLICM", true); }},
 	                     {"tbc", "nir-strength-reduction",
-	                      [](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); }}});
+	                      [](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); }},
+	                     // (tbc has no vectors: the vector loop as scalar code)
+	                     {"tbc", "nir-vectorize", [](engine::Options& o) {
+		                      o.setOption("ir.vectorize", true);
+		                      o.setOption("ir.vectorize.isa", std::string("scalar"));
+	                      }}});
 	// The NIR chain from the 0.3 tracer (0.3 tracer -> NIR -> conversion -> tbc on NIR, tracing.nirChain). The default
 	// pipeline covers the direct NIR tracer; one peer per execution mode covers this mapping against the same native
 	// oracle as every backend.
@@ -180,6 +186,10 @@ inline std::vector<Config> configs() {
 	     }) {
 		asmjitPeers.push_back({"asmjit", label, [option](engine::Options& o) { o.setOption(option, false); }});
 	}
+	asmjitPeers.push_back({"asmjit", "nir-vectorize-avx2", [](engine::Options& o) {
+		                       o.setOption("ir.vectorize", true);
+		                       o.setOption("ir.vectorize.isa", std::string("avx2"));
+	                       }});
 	asmjitPeers.push_back({"asmjit", "licm-cse", legacy([](engine::Options& o) {
 		                       o.setOption("ir.enableLICM", true);
 		                       o.setOption("ir.enableLocalCSE", true);
