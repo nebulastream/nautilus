@@ -48,6 +48,11 @@ function(_nautilus_fuzz_common target)
 			target_link_options(${target} PRIVATE -Wl,--build-id)
 		endif ()
 	endif ()
+	# the extension mode (EvalExtensions.hpp) uses the types of these plugins
+	if (ENABLE_SIMD_PLUGIN AND ENABLE_BUILTIN_PLUGIN)
+		target_link_libraries(${target} PRIVATE nautilus-simd nautilus-builtin)
+		target_compile_definitions(${target} PRIVATE NAUTILUS_FUZZ_HAS_EXTENSIONS)
+	endif ()
 endfunction()
 
 if (ENABLE_FUZZING)
@@ -102,6 +107,14 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 			COMMAND ${CMAKE_COMMAND} -DREPLAY=$<TARGET_FILE:nautilus-fuzz-replay>
 			-DWORK=${CMAKE_CURRENT_BINARY_DIR}/reproducer-test
 			-P ${CMAKE_CURRENT_SOURCE_DIR}/check_reproducer.cmake)
+	# the same smoke corpus with the extension mode: the operators run on simd.vec and builtin.i128, on every backend with
+	# the handlers, with the fallbacks alone and with the traits ignored (04-extensions.md §5)
+	if (ENABLE_SIMD_PLUGIN AND ENABLE_BUILTIN_PLUGIN)
+		add_test(NAME fuzz-replay-smoke-extensions COMMAND nautilus-fuzz-replay)
+		set_tests_properties(fuzz-replay-smoke-extensions PROPERTIES
+				ENVIRONMENT "NAUTILUS_FUZZ_EXTENSIONS=1;NAUTILUS_FUZZ_ITERATIONS=500"
+				LABELS fuzz TIMEOUT 1200)
+	endif ()
 	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds fuzz-replay-regressions fuzz-replay-smoke-save-load
 			fuzz-replay-smoke-edge-arith fuzz-replay-reproducer PROPERTIES LABELS fuzz TIMEOUT 1200)
 endif ()

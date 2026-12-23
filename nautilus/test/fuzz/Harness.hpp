@@ -133,6 +133,19 @@ inline std::vector<Config> configs() {
 		// this fuzzer keep host-side stacks (loop frames) that the tail pops; the first run of this peer failed on
 		// exactly that (NAUT-T004 for a frame left behind). R4 is for traced code without such bookkeeping, see
 		// docs/tracing.md.
+		if (extensionMode()) {
+			// The operations of plugin types: by the calls of their native fallbacks alone, and with every instruction
+			// kept as recorded, which finds an operation that claims a trait it does not have.
+			const auto fallbacks = [](engine::Options& o) {
+				o.setOption("mlir.enableIntrinsics", false);
+				o.setOption("asmjit.enableIntrinsics", false);
+				o.setOption("ir.expandExtensions", false);
+			};
+			result.push_back({backend, "extension-fallbacks", fallbacks});
+			result.push_back({backend, "legacy-extension-fallbacks", legacy(fallbacks)});
+			result.push_back(
+			    {backend, "no-extension-traits", [](engine::Options& o) { o.setOption("ir.extensionTraits", false); }});
+		}
 		for (auto& c : extra) {
 			result.push_back(std::move(c));
 		}
@@ -577,27 +590,6 @@ inline bool saveLoadMode() {
 	return on;
 }
 
-/// The save/load mode's half of a check: compiles @p kernel as a module, saves it, loads the image on a fresh engine of
-/// the same config and runs the loaded code. @p Signature is the raw signature of the kernel, @p run receives the
-/// loaded function, and @p label, the label a finding of the caller carries, names the mode from here on. Does nothing
-/// outside of the mode, for peers without an image (the interpreter and the 0.3 pipeline) and for the promoting peers,
-/// whose tiers are peers of their own.
-template <typename Signature, typename Kernel, typename Run, typename Check>
-void runReloaded(const Config& config, engine::NautilusEngine& engine, const Kernel& kernel, std::string& label,
-                 Run&& run, Check&& check) {
-	if (!saveLoadMode() || config.backend == "interpreter" || usesLegacyTracer(config) || config.promotes) {
-		return;
-	}
-	label += "+save-load";
-	auto module = engine.createModule();
-	module.registerFunction("execute", kernel);
-	const auto image = saveModule(module.compile());
-	auto fresh = makeEngine(config.backend, config.tweak);
-	auto loaded = loadModule(fresh, image);
-	auto fn = loaded.template getFunction<Signature>("execute");
-	runAgainstOracle([&] { run(fn); }, check);
-}
-
 #ifdef NAUTILUS_FUZZ_WITH_CACHE
 /// The cache mode (NAUTILUS_FUZZ_CACHE=1, plan M5.7): every config also compiles the kernel through the cache plugin,
 /// again on the same engine (L0), on a fresh engine under the same key (L1) and under another key (L2 where the
@@ -684,6 +676,26 @@ void checkCaches(const Config& cfg, const Kernel& kernel, const Run& run) {
 	}
 }
 #endif
+/// The save/load mode's half of a check: compiles @p kernel as a module, saves it, loads the image on a fresh engine of
+/// the same config and runs the loaded code. @p Signature is the raw signature of the kernel, @p run receives the
+/// loaded function, and @p label, the label a finding of the caller carries, names the mode from here on. Does nothing
+/// outside of the mode, for peers without an image (the interpreter and the 0.3 pipeline) and for the promoting peers,
+/// whose tiers are peers of their own.
+template <typename Signature, typename Kernel, typename Run, typename Check>
+void runReloaded(const Config& config, engine::NautilusEngine& engine, const Kernel& kernel, std::string& label,
+                 Run&& run, Check&& check) {
+	if (!saveLoadMode() || config.backend == "interpreter" || usesLegacyTracer(config) || config.promotes) {
+		return;
+	}
+	label += "+save-load";
+	auto module = engine.createModule();
+	module.registerFunction("execute", kernel);
+	const auto image = saveModule(module.compile());
+	auto fresh = makeEngine(config.backend, config.tweak);
+	auto loaded = loadModule(fresh, image);
+	auto fn = loaded.template getFunction<Signature>("execute");
+	runAgainstOracle([&] { run(fn); }, check);
+}
 
 /// Cross-domain secondary type for the "mixed" shape: a float T pairs with a
 /// 32-bit int, an integer T pairs with a double -- always the *other*
@@ -773,7 +785,6 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
 			runReloaded<typename ArityRaw<T, N>::Signature>(cfg, engine, kernel, label, run, check);
-			}
 #ifdef NAUTILUS_FUZZ_WITH_CACHE
 			if (cacheMode() && !oracleThrew() && cfg.backend != "interpreter" && !usesLegacyTracer(cfg) &&
 			    !cfg.promotes) {

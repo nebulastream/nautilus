@@ -645,6 +645,13 @@ jobs:
       - name: Replay the smoke corpus with the cache mode
         run: |
           NAUTILUS_FUZZ_CACHE=1 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
+      - name: run the smoke corpus on the types of the simd and builtin plugins
+        shell: bash
+        run: |
+          # The same programs with their operators on val<vec<T>> and val<__int128>, with the backends' handlers,
+          # without them and with the operations' traits ignored (README.md "Environment variables"). Fewer programs,
+          # because every backend has three more configurations.
+          NAUTILUS_FUZZ_EXTENSIONS=1 NAUTILUS_FUZZ_ITERATIONS=500 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
   fuzz-libfuzzer-smoke:
     runs-on: ubuntu-24.04
     if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}
