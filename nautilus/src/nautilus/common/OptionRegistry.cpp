@@ -118,6 +118,10 @@ const std::vector<OptionSpec>& optionRegistry() {
 
 namespace {
 
+std::optional<OptionValue> mapUnchanged(const OptionValue& v) {
+	return v;
+}
+
 std::optional<OptionValue> mapBackgroundPromotion(const OptionValue& v) {
 	if (auto* b = std::get_if<bool>(&v)) {
 		if (!*b) {
@@ -187,6 +191,7 @@ void put64(std::vector<uint8_t>& out, uint64_t v) {
 
 const std::vector<DeprecatedAlias>& deprecatedAliases() {
 	static const std::vector<DeprecatedAlias> aliases = {
+	    {"engine.Compilation", "engine.compilation", mapUnchanged},
 	    {"engine.tiered.backgroundPromotion", "engine.tiered.promotion", mapBackgroundPromotion},
 	};
 	return aliases;

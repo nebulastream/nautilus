@@ -320,7 +320,8 @@ public:
 	}
 
 	bool isCompiled() const {
-		return options.getOptionOrDefault("engine.Compilation", true);
+		// the former spelling wins if both are set, like every deprecated alias
+		return options.getOptionOrDefault("engine.Compilation", options.getOptionOrDefault("engine.compilation", true));
 	}
 
 private:
