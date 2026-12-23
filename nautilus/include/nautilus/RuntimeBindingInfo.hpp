@@ -55,6 +55,9 @@ public:
 	template <typename T>
 	RuntimeBinding<T> bind(std::string identity, T* address);
 
+	/// `bind` for a caller that knows only the size and the alignment of the object, not its C++ type (the C API).
+	void bindBytes(std::string identity, void* address, size_t size, size_t align);
+
 	[[nodiscard]] const std::map<std::string, std::shared_ptr<const runtime_binding::Entry>>& entries() const {
 		return entries_;
 	}

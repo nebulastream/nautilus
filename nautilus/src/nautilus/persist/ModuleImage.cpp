@@ -12,6 +12,7 @@
 #include "nautilus/nir/ImageLoader.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/passes/Bundle.hpp"
+#include "nautilus/persist/ImageLoading.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include <algorithm>
 #include <deque>
@@ -75,27 +76,6 @@ uint32_t constAlignOf(nir::TypeId type) {
 	return info != nullptr ? info->align : 1;
 }
 
-/// Names the entries of `m` that are raw addresses with `namer` (07 §3). Returns how many it named.
-size_t nameRawEntries(nir::Module& m, const SymbolNamer& namer) {
-	size_t named = 0;
-	for (auto& p : m.pointers) {
-		if (p.mode != static_cast<uint8_t>(nir::PointerMode::ProcessLocal)) {
-			continue;
-		}
-		const auto name = namer(reinterpret_cast<const void*>(p.address));
-		if (!name || name->empty()) {
-			continue;
-		}
-		p.mode = static_cast<uint8_t>(nir::PointerMode::PortableByName);
-		p.nameId = m.internName(*name);
-		p.address = 0;
-		// a portable traced address is `Literal`; the other kinds carry no provenance (13 §4.7)
-		p.provenance = static_cast<uint8_t>(nir::Provenance::Literal);
-		++named;
-	}
-	return named;
-}
-
 std::vector<uint8_t> saveImpl(const engine::CompiledModule& compiled, const SymbolNamer* namer) {
 	const auto state = compiled.getState();
 	const auto& persistence = state->persistence;
@@ -118,8 +98,8 @@ std::vector<uint8_t> saveImpl(const engine::CompiledModule& compiled, const Symb
 	} catch (const passes::BundleError& e) {
 		throw ImageError("", e.what());
 	}
-	if (namer != nullptr && *namer) {
-		nameRawEntries(copy, *namer);
+	if (namer != nullptr) {
+		persist::namePointers(copy, *namer, false);
 	}
 	// Whether the copy is process-local is decided by what survives the canonical form: it keeps this process's token
 	// exactly when a raw address or a raw process value is left (13 §4.4).
@@ -211,6 +191,38 @@ std::string describeBinding(const nir::Module& m, const nir::BindingRecord& b) {
 #endif // ENABLE_COMPILER
 
 } // namespace
+
+void persist::namePointers(nir::Module& module, const SymbolNamer& namer, bool buildId) {
+	bool raw = false;
+	for (auto& p : module.pointers) {
+		if (p.mode != static_cast<uint8_t>(nir::PointerMode::ProcessLocal)) {
+			continue;
+		}
+		const auto* address = reinterpret_cast<const void*>(p.address);
+		std::optional<std::string> name;
+		if (namer) {
+			name = namer(address);
+		}
+		if (name && !name->empty()) {
+			p.mode = static_cast<uint8_t>(nir::PointerMode::PortableByName);
+			p.nameId = module.internName(*name);
+			p.address = 0;
+		} else if (const auto location = buildId ? process::locateInElf(address) : std::nullopt) {
+			p.mode = static_cast<uint8_t>(nir::PointerMode::PortableBuildId);
+			p.nameId = module.internName(location->buildId);
+			p.address = location->offset;
+		} else {
+			raw = true;
+			continue;
+		}
+		// a portable traced address is `Literal`; the other kinds carry no provenance (13 §4.7)
+		p.provenance = static_cast<uint8_t>(nir::Provenance::Literal);
+	}
+	for (const auto& c : module.consts.records()) {
+		raw = raw || c.provenance == static_cast<uint8_t>(nir::Provenance::RawProcessValue);
+	}
+	module.module.processToken = raw ? nir::currentProcessToken() : 0;
+}
 
 std::vector<uint8_t> saveModule(const engine::CompiledModule& module) {
 	return saveImpl(module, nullptr);
@@ -322,13 +334,40 @@ std::string ModuleInfo::toString() const {
 	return out;
 }
 
-namespace {
-
-engine::CompiledModule loadImpl(engine::NautilusEngine& engine, std::span<const uint8_t> image,
-                                const RuntimeBindings& bindings, const SymbolResolver* resolver) {
 #if defined(ENABLE_COMPILER)
-	auto module = engine.createModule();
-	auto options = module.getOptions();
+
+void persist::checkEnvironment(const nir::Module& module, const engine::ModuleOptions& options, bool pointers) {
+	const auto& entries = options.getRuntimeBindings().entries();
+	for (const auto& b : module.bindings) {
+		const auto name = std::string(module.name(b.nameId));
+		const auto it = entries.find(name);
+		if (it == entries.end()) {
+			throw ImageError("", "the module needs the runtime binding " + describeBinding(module, b) +
+			                         ", which is not provided");
+		}
+		if (it->second->size != b.size || it->second->align != b.align) {
+			throw ImageError("",
+			                 fmt::format("the runtime binding '{}' that is provided has {} bytes with alignment {}, "
+			                             "the module needs {} bytes with alignment {}",
+			                             name, it->second->size, it->second->align, b.size, b.align));
+		}
+	}
+	if (!pointers) {
+		return;
+	}
+	const auto host = compiler::nirbackend::hostEnvironmentFor(nullptr, options);
+	for (uint32_t i = 0; i < module.pointers.size(); ++i) {
+		try {
+			(void) compiler::nirbackend::resolvePointer(module, i, host);
+		} catch (...) {
+			throw ImageError("", compiler::describeCurrentException());
+		}
+	}
+}
+
+persist::OpenedImage persist::openImage(engine::NautilusEngine& engine, std::span<const uint8_t> image,
+                                        const engine::ModuleOptions& overrides, const SymbolResolver& resolver) {
+	auto options = engine.createModule(overrides).getOptions();
 	if (!engine.isCompiled()) {
 		throw ImageError("", "an engine with engine.Compilation=false cannot load an image: it has no compiler");
 	}
@@ -336,17 +375,9 @@ engine::CompiledModule loadImpl(engine::NautilusEngine& engine, std::span<const 
 	if (const auto& symbols = options.symbolEnvironment(); symbols) {
 		symbols->freeze();
 	}
-	if (resolver != nullptr) {
-		// the resolver of this load: the engine's namer stays, the resolver is replaced
-		auto symbols = std::make_shared<engine::details::SymbolEnvironment>();
-		if (const auto& engineSymbols = options.symbolEnvironment(); engineSymbols) {
-			symbols->setNamer(engineSymbols->namer());
-		}
-		symbols->setResolver(*resolver);
-		symbols->freeze();
-		options.setSymbolEnvironment(std::move(symbols));
+	if (resolver) {
+		options.setSymbolEnvironment(withResolver(options.symbolEnvironment(), resolver));
 	}
-	options.setRuntimeBindings(bindings);
 
 	const auto host = compiler::nirbackend::hostEnvironmentFor(nullptr, options);
 	nir::LoadOptions loadOptions;
@@ -362,30 +393,45 @@ engine::CompiledModule loadImpl(engine::NautilusEngine& engine, std::span<const 
 	if (!loaded.ok()) {
 		throw ImageError(codeOf(*loaded.error), loaded.error->message);
 	}
-	auto ssa = std::make_shared<const nir::Module>(std::move(*loaded.module));
-
 	// the runtime bindings of the image are bound to the objects of this load (07 §4)
-	for (const auto& b : ssa->bindings) {
-		const auto name = std::string(ssa->name(b.nameId));
-		const auto it = bindings.entries().find(name);
-		if (it == bindings.entries().end()) {
-			throw ImageError("", "the image needs the runtime binding " + describeBinding(*ssa, b) +
-			                         ", which this load does not provide");
-		}
-		if (it->second->size != b.size || it->second->align != b.align) {
-			throw ImageError("", fmt::format("the runtime binding '{}' of this load is {} bytes with alignment {}, "
-			                                 "the image needs {} bytes with alignment {}",
-			                                 name, it->second->size, it->second->align, b.size, b.align));
-		}
-	}
+	checkEnvironment(*loaded.module, options, false);
+	return {std::make_shared<const nir::Module>(std::move(*loaded.module)), std::move(options)};
+}
 
-	auto persistence = std::make_shared<persist::Persistence>();
-	persistence->module = ssa;
+engine::CompiledModule persist::compileImage(engine::NautilusEngine& engine, const OpenedImage& image,
+                                             std::shared_ptr<const nir::Module> code) {
+	auto persistence = std::make_shared<Persistence>();
+	persistence->module = image.module;
 	persistence->loaded = true;
 	auto state = std::make_shared<engine::details::ModuleState>();
-	state->signatureCheck = makeSignatureCheck(ssa);
-	engine.getCompiler().compileLoaded(ssa, persistence, options, state);
+	state->signatureCheck = makeSignatureCheck(code);
+	engine.getCompiler().compileLoaded(std::move(code), persistence, image.options, state);
 	return engine::CompiledModule(std::move(state));
+}
+
+std::shared_ptr<engine::details::SymbolEnvironment>
+persist::withResolver(const std::shared_ptr<engine::details::SymbolEnvironment>& engine,
+                      const SymbolResolver& resolver) {
+	auto symbols = std::make_shared<engine::details::SymbolEnvironment>();
+	if (engine != nullptr) {
+		symbols->setNamer(engine->namer());
+	}
+	symbols->setResolver(resolver);
+	symbols->freeze();
+	return symbols;
+}
+
+#endif // ENABLE_COMPILER
+
+namespace {
+
+engine::CompiledModule loadImpl(engine::NautilusEngine& engine, std::span<const uint8_t> image,
+                                const RuntimeBindings& bindings, const SymbolResolver& resolver) {
+#if defined(ENABLE_COMPILER)
+	engine::ModuleOptions options;
+	options.setRuntimeBindings(bindings);
+	const auto opened = persist::openImage(engine, image, options, resolver);
+	return persist::compileImage(engine, opened, opened.module);
 #else
 	(void) engine;
 	(void) image;
@@ -399,12 +445,12 @@ engine::CompiledModule loadImpl(engine::NautilusEngine& engine, std::span<const 
 
 engine::CompiledModule loadModule(engine::NautilusEngine& engine, std::span<const uint8_t> image,
                                   const RuntimeBindings& bindings) {
-	return loadImpl(engine, image, bindings, nullptr);
+	return loadImpl(engine, image, bindings, {});
 }
 
 engine::CompiledModule loadModule(engine::NautilusEngine& engine, std::span<const uint8_t> image,
                                   const RuntimeBindings& bindings, const SymbolResolver& resolver) {
-	return loadImpl(engine, image, bindings, &resolver);
+	return loadImpl(engine, image, bindings, resolver);
 }
 
 } // namespace nautilus

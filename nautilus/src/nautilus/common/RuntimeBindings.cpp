@@ -37,6 +37,11 @@ std::shared_ptr<const runtime_binding::Entry> RuntimeBindings::add(std::string i
 	return entry;
 }
 
+void RuntimeBindings::bindBytes(std::string identity, void* address, size_t size, size_t align) {
+	auto type = "bytes(" + std::to_string(size) + "," + std::to_string(align) + ")";
+	add(std::move(identity), std::move(type), size, align, address);
+}
+
 std::string RuntimeBindings::schema() const {
 	std::string schema = "nautilus.runtime-bindings:";
 	appendField(schema, std::to_string(entries_.size()));
