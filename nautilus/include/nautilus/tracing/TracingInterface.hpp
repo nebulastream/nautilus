@@ -186,13 +186,17 @@ public:
 	/// The condition of the loop whose header is being traced: branches to the body (true) or leaves the loop.
 	virtual void traceLoopCondition(const TypedValueRef& condition, double probability);
 
-	/// Leave the innermost explicit loop, or start its next iteration. The rest of the calling lambda is not recorded.
-	virtual void traceBreak();
-	virtual void traceContinue();
+	/// Leave the innermost explicit loop, or start its next iteration. Like every exit, they unwind to the scope of the
+	/// calling lambda with an exception of the tracer.
+	[[noreturn]] virtual void traceBreak();
+	[[noreturn]] virtual void traceContinue();
 
 	/// Return from the traced function with @p ref (void if @p type is `Type::v`) from inside an explicit construct.
-	/// The rest of the calling lambda is not recorded.
-	virtual void traceExplicitReturn(Type type, const TypedValueRef& ref);
+	[[noreturn]] virtual void traceExplicitReturn(Type type, const TypedValueRef& ref);
+
+	/// Fails the trace because of an exit at @p at that has no place to go (NAUT-T005).
+	[[noreturn]] virtual void invalidExit(const std::string& message, const std::string& hint,
+	                                      const SourceLocation& at);
 
 	/// Increment the reference count of a value.
 	virtual void allocateValRef(ValueRef ref) = 0;

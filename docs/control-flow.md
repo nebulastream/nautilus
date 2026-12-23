@@ -171,18 +171,33 @@ traces in one pass (`tracing.iterations` counts one pass for the function and on
 construct and one per operation outside the constructs (`tracing.snapshots`), and replays nothing
 (`tracing.replayedOperations` is 0).
 
-**Early exits are function calls.** C++ `break` cannot leave a lambda, so the code after `Break()`, `Continue()` or
-`Return()` in the same lambda still runs, but the tracer stops recording it. The owned values (`val<std::string>`, any
-class type with a destructor) between the exit and its target are destroyed on the exit path, as native `break` would
-do. An exit cannot leave a `region()` body, and `Break()` and `Continue()` need an enclosing explicit loop. If every path
-through an `If` leaves, the code after the `If` is unreachable and not recorded.
+**Early exits are function calls.** C++ `break` and `return` cannot leave the function or a loop from inside a lambda:
+
+| In a lambda | Effect |
+|---|---|
+| `Break()`, `Continue()`, `Return(v)` | leave the loop, the iteration or the function; the code after them does not run |
+| `return;` in an arm | ends the arm; the code after the `If` runs |
+| `return;` in a loop body, outside an arm | ends the iteration, as `Continue()` does |
+| `return v;` in a loop body, or in the arm of an `If` without `else` | does not compile; use `Return(v)` |
+| `return v;` in both arms of an `If` whose result is not used | a compiler warning; use `Return(v)` |
+
+- An exit unwinds the lambda with a private C++ exception, in every mode. So a lambda that calls one must not be
+  `noexcept`, and a `catch (...)` around it must rethrow. The exception costs about 2 µs when the exit is traced, nothing
+  in the compiled code.
+- `Return(v)` leaves the function that the engine runs or the enclosing `NautilusFunction`, also from a plain C++ helper
+  that they call. `v` must have the type the function returns: it is not converted, `Return(val<int32_t>(0))` in a
+  function that returns `val<int64_t>` is an error (`NAUT-T005`).
+- The owned values (`val<std::string>`, any class type with a destructor) between the exit and its target are destroyed on
+  the exit path, as native `break` would do.
+- An exit cannot leave a `region()` body, and `Break()` and `Continue()` need an enclosing explicit loop.
+- If every path through an `If` leaves, the code after the `If` is unreachable: it does not run either.
 
 **Values leave a construct through `val`s declared outside it**, as with `region()`: a `val` created inside an arm or a
 body must not outlive it.
 
-**Without the NIR tracer.** Without tracing the lambdas run natively (`Break()` and `Continue()` unwind out of the body
-lambda). With the 0.3 tracer (`tracing.nirTracer=false`) the constructs trace as the native control flow they stand for.
-`Return` needs the NIR tracer.
+**Without the NIR tracer.** Without tracing the lambdas run natively, and with the 0.3 tracer
+(`tracing.nirTracer=false`) the constructs trace as the native control flow they stand for. The exits work the same way
+in both.
 
 **Generating constructs in a host loop.** Make the loop variable a `static_val`, so the operations of different
 iterations get different snapshots (as for any unrolled code).

@@ -5,6 +5,7 @@
 #include "nautilus/Executable.hpp"
 #include "nautilus/JITCompiler.hpp"
 #include "nautilus/ModuleExplanation.hpp"
+#include "nautilus/common/ExplicitExit.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/core.hpp"
 #include "nautilus/options.hpp"
@@ -320,9 +321,10 @@ class ModuleFunction<R(Args...)> {
 				auto typedFunc = std::any_cast<ValFuncType>(state_->interpretedFunctions.at(name_));
 				impl = std::make_unique<const ImplType>([typedFunc = std::move(typedFunc)](Args... args) -> R {
 					if constexpr (std::is_void_v<R>) {
-						typedFunc(make_value(args)...);
+						nautilus::details::callAsFunction([&]() { typedFunc(make_value(args)...); });
 					} else {
-						auto result = typedFunc(make_value(args)...);
+						auto result =
+						    nautilus::details::callAsFunction([&]() { return typedFunc(make_value(args)...); });
 						return nautilus::details::RawValueResolver<R>::getRawValue(result);
 					}
 				});

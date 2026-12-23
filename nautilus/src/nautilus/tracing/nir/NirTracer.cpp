@@ -33,10 +33,6 @@ static thread_local NirTracer nirTracer;
 
 namespace {
 
-/// Thrown to leave the body of a scope when its pass is finished (`tracing.unwindPausedPasses`). It derives from
-/// nothing, so a `catch (const std::exception&)` of the traced code does not see it.
-struct PausedPass {};
-
 uint64_t literalBits(const ConstantLiteral& value) {
 	return std::visit(
 	    [](auto v) -> uint64_t {
@@ -872,6 +868,13 @@ void NirTracer::pauseAndUnwind() {
 		++session_->stats_.unwoundPasses;
 		throw PausedPass {};
 	}
+}
+
+PausedPass NirTracer::finishPass() {
+	pause();
+	// unlike the unwinding of a merged pass this does not depend on an option: the code after an exit must not run
+	unwindThrown_ = true;
+	return {};
 }
 
 Snapshot NirTracer::recordSnapshot(bool force) {
@@ -2190,8 +2193,7 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 	trace.setCurrentBlock(exit);
 	if (trace.blocks[exit].preds.empty()) {
 		// every path through the arms left non-locally: the code after the construct is unreachable
-		pauseAndUnwind();
-		return;
+		throw finishPass();
 	}
 	regionState().regionMemo[entry] = RegionRecord {entry, exit};
 }
@@ -2244,8 +2246,7 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 
 	trace.setCurrentBlock(exitBlock);
 	if (trace.blocks[exitBlock].preds.empty()) {
-		pauseAndUnwind();
-		return;
+		throw finishPass();
 	}
 	regionState().regionMemo[headerBlock] = RegionRecord {headerBlock, exitBlock};
 }
@@ -2310,7 +2311,7 @@ void NirTracer::requireNoRegionBetween(const NirTracer* target, const char* what
 	}
 }
 
-void NirTracer::exitLoop(bool isBreak) {
+void NirTracer::recordLoopExit(bool isBreak) {
 	const char* what = isBreak ? "Break()" : "Continue()";
 	if (paused_) {
 		++session_->stats_.pausedOperations;
@@ -2327,24 +2328,24 @@ void NirTracer::exitLoop(bool isBreak) {
 		                    "leave the loop from its body"));
 	}
 	if (isFollowing()) {
-		pauseAndUnwind(); // not reachable on a path that flips later; nothing to record in any case
-		return;
+		return; // not reachable on a path that flips later; nothing to record in any case
 	}
 	requireNoRegionBetween(frame.bodyScope, what);
 	emitExitDestructors(frame.destructorDepth);
 	jumpTo(isBreak ? frame.exitBlock : frame.continueBlock);
-	pauseAndUnwind();
 }
 
 void NirTracer::traceBreak() {
-	exitLoop(true);
+	recordLoopExit(true);
+	throw finishPass();
 }
 
 void NirTracer::traceContinue() {
-	exitLoop(false);
+	recordLoopExit(false);
+	throw finishPass();
 }
 
-void NirTracer::traceExplicitReturn(Type resultType, const TypedValueRef& ref) {
+void NirTracer::recordReturn(Type resultType, const TypedValueRef& ref) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return;
@@ -2357,7 +2358,6 @@ void NirTracer::traceExplicitReturn(Type resultType, const TypedValueRef& ref) {
 		}
 	}
 	if (isFollowing()) {
-		pauseAndUnwind();
 		return;
 	}
 	auto& trace = state->trace;
@@ -2369,7 +2369,15 @@ void NirTracer::traceExplicitReturn(Type resultType, const TypedValueRef& ref) {
 		trace.meta[first].type = Type::v;
 	}
 	trace.returns.push_back(first);
-	pauseAndUnwind();
+}
+
+void NirTracer::traceExplicitReturn(Type resultType, const TypedValueRef& ref) {
+	recordReturn(resultType, ref);
+	throw finishPass();
+}
+
+void NirTracer::invalidExit(const std::string& message, const std::string& hint, const SourceLocation& at) {
+	fail(makeDiagnostic("NAUT-T005", "invalid exit", message, hint, &at));
 }
 
 } // namespace nautilus::tracing::nirtrace

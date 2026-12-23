@@ -218,20 +218,22 @@ its mixing guard into mixing tests.
 
 ### 5.1 Non-local exits
 
-`Break()`, `Continue()` and `Return(v)` are plain function calls: C++
-`break` cannot leave a lambda, so the code after them in the same lambda
-keeps running. 0.3's region scopes forbid what they need (a region body
+`Break()`, `Continue()` and `Return(v)` are function calls, because C++
+`break` cannot leave a lambda. They do not come back to their caller. 0.3's region scopes forbid what they need (a region body
 cannot return, `traceReturnOperation`; a region whose exit has no
 predecessor is an error, `traceScopeExit`). Construct scopes therefore
-differ from `region()` scopes in four rules:
+differ from `region()` scopes in these rules:
 
-- **The rest of the pass runs paused.** `Break`/`Continue`/`Return` emit
+- **An exit ends the pass.** `Break`/`Continue`/`Return` emit
   their terminator (`br` to the loop's exit block; `br` to the loop's
   continue target, which is the header for `While` and the increment
-  block for `For`; `ret v`) and pause the scope that executes them for the
-  rest of its current pass. The rest of that lambda runs on the minimal
-  paused path (R3); nothing after the exit is recorded, and no dead block
-  is created for it. Enclosing scopes are *not* paused by the exit
+  block for `For`; `ret v`), pause the scope that executes them and unwind
+  to its `runScope` with the exception of R4, whether or not
+  `tracing.unwindPausedPasses` is set: running the rest of the lambda, as
+  first built, executed host code that the interpreter does not reach.
+  No dead block is created. User code that swallows the exception
+  (`catch (...)`) stays correct, as the pass is paused (R3). Measured:
+  1.9 µs for each traced exit. Enclosing scopes are *not* paused by the exit
   itself: other passes of the inner scope may still reach its end (an
   implicit `if` with `Break()` in one direction only, or an
   `If(c, [&] { Break(); })` whose implicit else falls through), so an
@@ -260,8 +262,15 @@ differ from `region()` scopes in four rules:
 - **A construct scope's exit may have no predecessor.** When every path
   through an arm or body leaves non-locally (an arm that always `Break`s),
   this is not an error for explicit constructs. If the whole construct has
-  no live exit, the code after it is unreachable, and the enclosing scope
-  is paused up to its own end. `region()` keeps its diagnostic.
+  no live exit, the code after it is unreachable, and the pass of the
+  enclosing scope ends there as at an exit. `region()` keeps its diagnostic.
+- **`Return(v)` does not convert.** The wrapper of every function notes the
+  type it returns (`ReturnTarget`), and a `Return` of another type is a
+  diagnostic (`NAUT-T005`): recorded as it is, an `i32` in an `i64`
+  function had undefined upper bits.
+- **The same exits without the NIR tracer.** In the interpreter and with
+  the 0.3 tracer an exit throws a signal (`common/ExplicitExit.hpp`) to the
+  loop, or to the function's wrapper, which returns the value it carries.
 - **Escape-check exemptions.** `Return(v)` is allowed in any construct
   scope, and its value is exempt from the "created inside the body" check
   (the pass is paused, so `traceScopeExit` does not run its check). The

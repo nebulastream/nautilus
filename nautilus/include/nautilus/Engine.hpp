@@ -6,6 +6,7 @@
 #include "nautilus/Module.hpp"
 #include "nautilus/RuntimeBindingInfo.hpp"
 #include "nautilus/Symbols.hpp"
+#include "nautilus/common/ExplicitExit.hpp"
 #include "nautilus/common/RegionAttributes.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/core.hpp"
@@ -45,17 +46,30 @@ auto createTraceableArgument() {
 
 #ifdef ENABLE_TRACING
 
+// The wrappers trace a function to its end. A `Return` (control_flow.hpp) that the NIR tracer records does not get
+// here; with the 0.3 tracer it arrives as a signal and is traced as the native `return` it stands for. The bodies are
+// not shared through a helper: its frame would be part of the tag of every operation.
 template <size_t... Indices, typename R, typename... FunctionArguments>
 std::function<void()> createFunctionWrapper(std::index_sequence<Indices...>,
                                             std::function<R(FunctionArguments...)> func) {
 	return std::function([func = std::move(func)]() {
 		if constexpr (std::is_void_v<R>) {
-			func(details::createTraceableArgument<FunctionArguments, Indices>()...);
-			tracing::traceReturnOperation(Type::v, tracing::TypedValueRef());
+			const nautilus::details::ReturnTarget target(Type::v);
+			try {
+				func(details::createTraceableArgument<FunctionArguments, Indices>()...);
+				tracing::traceReturnOperation(Type::v, tracing::TypedValueRef());
+			} catch (const nautilus::details::ExitSignal& signal) {
+				tracing::traceReturnOperation(Type::v, nautilus::details::returnedState(signal));
+			}
 		} else {
-			auto returnValue = func(details::createTraceableArgument<FunctionArguments, Indices>()...);
-			auto type = tracing::TypeResolver<typename decltype(returnValue)::raw_type>::to_type();
-			tracing::traceReturnOperation(type, returnValue.state);
+			constexpr auto type = tracing::TypeResolver<typename R::raw_type>::to_type();
+			const nautilus::details::ReturnTarget target(type);
+			try {
+				auto returnValue = func(details::createTraceableArgument<FunctionArguments, Indices>()...);
+				tracing::traceReturnOperation(type, returnValue.state);
+			} catch (const nautilus::details::ExitSignal& signal) {
+				tracing::traceReturnOperation(type, nautilus::details::returnedState(signal));
+			}
 		}
 	});
 }
@@ -71,12 +85,22 @@ std::function<void()> createFunctionWrapper(std::index_sequence<Indices...>, R (
 	[[maybe_unused]] std::size_t args = sizeof...(FunctionArguments);
 	auto traceFunc = [=]() {
 		if constexpr (std::is_void_v<R>) {
-			fnptr(details::createTraceableArgument<FunctionArguments, Indices>()...);
-			tracing::traceReturnOperation(Type::v, tracing::TypedValueRef());
+			const nautilus::details::ReturnTarget target(Type::v);
+			try {
+				fnptr(details::createTraceableArgument<FunctionArguments, Indices>()...);
+				tracing::traceReturnOperation(Type::v, tracing::TypedValueRef());
+			} catch (const nautilus::details::ExitSignal& signal) {
+				tracing::traceReturnOperation(Type::v, nautilus::details::returnedState(signal));
+			}
 		} else {
-			auto returnValue = fnptr(details::createTraceableArgument<FunctionArguments, Indices>()...);
-			auto type = tracing::TypeResolver<typename decltype(returnValue)::raw_type>::to_type();
-			tracing::traceReturnOperation(type, returnValue.state);
+			constexpr auto type = tracing::TypeResolver<typename R::raw_type>::to_type();
+			const nautilus::details::ReturnTarget target(type);
+			try {
+				auto returnValue = fnptr(details::createTraceableArgument<FunctionArguments, Indices>()...);
+				tracing::traceReturnOperation(type, returnValue.state);
+			} catch (const nautilus::details::ExitSignal& signal) {
+				tracing::traceReturnOperation(type, nautilus::details::returnedState(signal));
+			}
 		}
 	};
 	return traceFunc;
