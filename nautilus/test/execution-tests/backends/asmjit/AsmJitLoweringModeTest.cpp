@@ -11,7 +11,11 @@
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <limits>
+#include <regex>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -463,6 +467,42 @@ val<int64_t> throwingCalls(val<int64_t> x, val<int32_t> n) {
 		x = invoke(throwsOnSeven, x);
 	}
 	return invoke(throwsOnSeven, x * 7);
+}
+
+int64_t cells[4];
+int64_t* firstCell() {
+	return cells;
+}
+int64_t* nextCell(int64_t* cell) {
+	return cell + 1;
+}
+void addText(int64_t* cell, const char* text) {
+	*cell += text[0];
+}
+void addNumber(int64_t* cell, int32_t number) {
+	*cell += number;
+}
+int64_t readCell(int64_t* cell, int64_t index) {
+	return cell[index];
+}
+void clearCell(int64_t* cell) noexcept {
+	*cell = 0;
+}
+
+// The results of calls that may throw, needed by later calls in another argument position (as in the methods of
+// `val<std::stringstream>`): the register allocator moves them out of the way of the arguments, into registers that no
+// instruction names.
+val<int64_t> resultsAcrossCalls(val<int32_t> x) {
+	val<int64_t*> cell = invoke(firstCell);
+	invoke(addText, cell, val<const char*>("a"));
+	invoke(addNumber, cell, x);
+	val<int64_t*> second = invoke(nextCell, cell);
+	val<int64_t*> third = invoke(nextCell, cell);
+	val<int64_t> result = invoke(readCell, third, val<int64_t>(-1));
+	invoke(clearCell, third);
+	invoke(clearCell, second);
+	invoke(clearCell, cell);
+	return result;
 }
 
 engine::NautilusEngine makeAsmJitOptionEngine(const std::string& option, bool value) {
@@ -1015,6 +1055,36 @@ TEST_CASE("AsmJit calls that may throw: the exception frame is read once") {
 	REQUIRE_THROWS_WITH(fn(5, 3), "seven"); // in the loop
 	REQUIRE_THROWS_WITH(fn(1, 0), "seven"); // after it
 	REQUIRE(fn(8, 2) == 71);                // and the next activation is clean
+}
+
+TEST_CASE("AsmJit calls: the epilog restores every callee-saved register that the code uses") {
+	auto engine = nautilus::testing::makeEngine("asmjit", [](engine::Options& options) {
+		options.setOption("dump.after_asmjit_assembly", true);
+		options.setOption("dump.console", false);
+	});
+	auto fn = engine.registerFunction(resultsAcrossCalls);
+	CHECK(fn(3) == 'a' + 3);
+
+	std::ifstream file(std::string(fn.getExecutable()->getGeneratedFile("after_asmjit_assembly")));
+	const std::string code((std::istreambuf_iterator<char>(file)), {});
+	const auto exit = code.rfind("\nL0:");
+	REQUIRE(exit != std::string::npos);
+#if defined(__x86_64__) || defined(_M_X64)
+	const std::regex calleeSaved("\\b(rbx|r12|r13|r14|r15)d?\\b");
+#else
+	const std::regex calleeSaved("\\b[xw](19|2[0-8])\\b");
+#endif
+	INFO(code);
+	std::set<std::string> used;
+	for (std::sregex_iterator it(code.begin(), code.end(), calleeSaved), end; it != end; ++it) {
+		used.insert((*it)[1]);
+	}
+	CHECK(!used.empty());
+	const auto epilog = code.substr(exit);
+	for (const auto& name : used) {
+		INFO("register " << name);
+		CHECK(std::regex_search(epilog, std::regex("\\b[xw]?" + name + "\\b")));
+	}
 }
 
 #endif // ENABLE_TRACING
