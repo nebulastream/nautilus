@@ -181,6 +181,12 @@ Local analyze(const Module& m, uint32_t f, Scratch& scratch) {
 InferenceStatistics inferAttributes(const Module& m, std::vector<FunctionRecord>& functions,
                                     std::vector<CalleeRecord>& callees) {
 	InferenceStatistics stats;
+	// only internal functions get attributes, and most modules have none: a single exported function
+	if (std::none_of(functions.begin(), functions.end(), [](const FunctionRecord& record) {
+		    return record.visibility == static_cast<uint8_t>(Visibility::Internal);
+	    })) {
+		return stats;
+	}
 	const uint32_t count = static_cast<uint32_t>(m.functions.size());
 	std::vector<Local> locals(count);
 	static thread_local Scratch scratch;
