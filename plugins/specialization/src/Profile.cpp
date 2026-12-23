@@ -1,4 +1,5 @@
 #include "nautilus/specialization/profile.hpp"
+#include "AssumptionPass.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/val_ptr.hpp"
@@ -263,7 +264,8 @@ val<Deoptimizations*> currentDeoptimizations() {
 } // namespace details
 } // namespace nautilus
 
-// Named, so that a pass or a backend can recognize the guards of specialized code. The backends call the function.
+// The assumption pass recognizes specialized code by these callees: the guards they belong to are facts worth folding.
+// The backends call the function.
 namespace {
 
 struct GuardIntrinsicRegistrar {
@@ -274,6 +276,7 @@ struct GuardIntrinsicRegistrar {
 		registerIntrinsicFor("specialization.missed_condition", &nautilus::details::missedCondition, attrs);
 		registerIntrinsicFor("specialization.missed_branch", &nautilus::details::missedBranch, attrs);
 		registerIntrinsicFor("specialization.missed_assumption", &nautilus::details::missedAssumption, attrs);
+		nautilus::specialization::registerAssumptionPass();
 	}
 };
 const GuardIntrinsicRegistrar guardRegistrar_;

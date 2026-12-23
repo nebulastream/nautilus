@@ -1,4 +1,6 @@
 #include "nautilus/specialization/assume.hpp"
+#include "AssumptionPass.hpp"
+#include "assume_stubs.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include "nautilus/function.hpp"
 
@@ -72,6 +74,7 @@ struct AssumeIntrinsicRegistrar {
 		registerIntrinsicFor("specialization.assume_nonzero", &nautilus::nautilus_assume_nonzero_stub, attrs);
 		registerIntrinsicFor("specialization.assume_separate_storage", &nautilus::nautilus_assume_separate_storage_stub,
 		                     attrs);
+		nautilus::specialization::registerAssumptionPass();
 	}
 };
 const AssumeIntrinsicRegistrar assumeRegistrar_;

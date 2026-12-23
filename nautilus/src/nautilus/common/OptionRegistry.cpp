@@ -100,6 +100,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"asmjit.enableConstantDivision", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableIfConversion", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableTailDuplication", OptionType::Bool, "true", true, {}},
+	    {"specialization.foldAssumptions", OptionType::Bool, "true", true, {}},
 	    {"dump.after_gpu_partition", OptionType::Bool, "false", false, {}},
 	    {"dump.after_gpu_generation", OptionType::Bool, "false", false, {}},
 	    {"gpu.device", OptionType::String, "auto", true, {"auto", "cuda", "metal", "cpu", "emulator"}},

@@ -31,6 +31,7 @@ to `ON` so that the plugin targets (`nautilus-std`, `nautilus-simd`,
 | `./demo_std_plugin` | [src/DemoStdPlugin.cpp](src/DemoStdPlugin.cpp) | The `nautilus-std` plugin. `conditionalSum` reimplemented over `val<std::vector<int32_t>>` plus an `rmsError` function that combines vector iteration with `nautilus::sqrt` from `<nautilus/std/cmath.h>`. |
 | `./demo_simd_plugin` | [src/DemoSimdPlugin.cpp](src/DemoSimdPlugin.cpp) | The `nautilus-simd` plugin. SIMD-vectorised `conditionalSum` using `val<vec<int32_t>>::Load`, element-wise multiply by the mask, and `ReduceAdd`, with a scalar tail loop. |
 | `./demo_specialization_plugin` | [src/DemoSpecializationPlugin.cpp](src/DemoSpecializationPlugin.cpp) | The `nautilus-specialization` plugin. Scalar `conditionalSum` in two flavours — plain and annotated with `nautilus_assume` / `nautilus_assume_aligned`. Dumps the generated LLVM IR so the two can be diffed side-by-side. |
+| `./demo_speculation` | [src/DemoSpeculation.cpp](src/DemoSpeculation.cpp) | The speculative half of the `nautilus-specialization` plugin. A filter whose comparison, constant and null handling are run-time values, compiled once generically and once as a `SpecializedFunction`; prints the time per row of both and what the function did when the workload changed. |
 
 The three plugin demos all solve the **same `conditionalSum` aggregation**,
 so you can read them back-to-back and see how the same problem is expressed
@@ -44,8 +45,9 @@ through containers, through SIMD intrinsics, and through optimizer hints.
 - [`plugins/simd`](../plugins/simd) — runtime-width `val<vec<T>>` SIMD
   specialization that lowers to MLIR's vector dialect or a scalar fallback.
 - [`plugins/specialization`](../plugins/specialization) — `nautilus_assume`
-  and `nautilus_assume_aligned` optimizer hints (active on the MLIR backend
-  with `mlir.enableIntrinsics = true`).
+  and `nautilus_assume_aligned` optimizer hints, and functions that specialize
+  themselves for what their profiles see
+  ([docs/specialization.md](../docs/specialization.md)).
 
 ## Integrate as a sub project
 

@@ -3,9 +3,11 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/region.hpp"
 #include "nautilus/specialization/specialized_function.hpp"
+#include <algorithm>
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -441,6 +443,41 @@ TEST_CASE("a specialized function is called from many threads", "[specialization
 }
 
 #ifdef ENABLE_TRACING
+TEST_CASE("the code behind a guard is folded on every backend", "[specialization][speculation]") {
+	for (const std::string backend : {"tbc", "tbc-jit", "cpp", "asmjit"}) {
+		const auto available = nautilus::testing::availableBackends();
+		if (std::find(available.begin(), available.end(), backend) == available.end()) {
+			continue;
+		}
+		DYNAMIC_SECTION(backend) {
+			auto engine = nautilus::testing::makeEngine(backend);
+			ValueProfile<int64_t> mode;
+			auto f = makeSpecialized(
+			    engine,
+			    [&](val<int64_t> m, val<int64_t> x) -> val<int64_t> {
+				    m = mode.speculate(m);
+				    if (m == 1) {
+					    x = x + 1;
+				    } else if (m == 2) {
+					    x = x * 3;
+				    }
+				    return x;
+			    },
+			    manual);
+			REQUIRE(f(2, 5) == 15);
+			f.specialize();
+			REQUIRE(f(2, 5) == 15);
+			REQUIRE(f(1, 5) == 6);
+			REQUIRE(f(3, 5) == 5);
+			const auto statistics = f.getStatistics();
+			REQUIRE(statistics != nullptr);
+			const auto* folded = statistics->find("specialization.foldedBranches");
+			REQUIRE(folded != nullptr);
+			REQUIRE(std::get<int64_t>(*folded) >= 1);
+		}
+	}
+}
+
 TEST_CASE("the default engine specializes and promotes", "[specialization][speculation]") {
 	const engine::NautilusEngine engine {engine::Options {}};
 	ValueProfile<int64_t> divisor;

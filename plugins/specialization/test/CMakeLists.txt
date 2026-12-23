@@ -4,6 +4,7 @@ include(Catch)
 add_executable(nautilus-specialization-tests
         AssumeExecutionTest.cpp
         AssumeIntrinsicTest.cpp
+        AssumptionPassTest.cpp
         SpeculationTest.cpp
 )
 

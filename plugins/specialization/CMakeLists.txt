@@ -4,6 +4,7 @@ add_library(nautilus-specialization)
 set(SPECIALIZATION_SOURCES
         src/Profile.cpp
         src/assume.cpp
+        src/AssumptionPass.cpp
         src/Speculation.cpp
 )
 
