@@ -172,9 +172,11 @@ struct Fn {
 	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare
 	std::vector<uint8_t> extended;     ///< kSignExtended or kZeroExtended: what the register of a narrow value holds
 	std::vector<uint32_t> counters;    ///< block arguments that a widening cast reads
+	std::vector<uint32_t> preds;       ///< the number of edges into each block
 	uint32_t pendingChecks = 0;        ///< the calls after which a pending exception is looked for
 	bool hasLoop = false;
-	Gp exceptionFrame; ///< the exception frame of this activation, if it is read once at the entry
+	bool speculating = false; ///< lowering the arm of an `if` ahead of its condition
+	Gp exceptionFrame;        ///< the exception frame of this activation, if it is read once at the entry
 	std::vector<Label> labels;
 	std::vector<uint32_t> resolved; ///< a branch to block b goes to resolved[b]: blocks that only jump are threaded
 	std::vector<uint8_t> threaded;  ///< blocks that are not emitted because every branch to them goes past them
@@ -208,6 +210,7 @@ public:
 		loopRotation_ = options.getOptionOrDefault<bool>("asmjit.enableLoopRotation", true);
 		loadFolding_ = options.getOptionOrDefault<bool>("asmjit.enableLoadFolding", true);
 		constantDivision_ = options.getOptionOrDefault<bool>("asmjit.enableConstantDivision", true);
+		ifConversion_ = options.getOptionOrDefault<bool>("asmjit.enableIfConversion", true);
 		counterWidening_ = options.getOptionOrDefault<bool>("asmjit.enableCounterWidening", true);
 		inliningMaxOperations_ =
 		    static_cast<size_t>(options.getOptionOrDefault<int>("asmjit.inliningMaxOperations", 24));
@@ -258,6 +261,9 @@ public:
 		if (statistics_ != nullptr && constantDivision_) {
 			statistics_->add("asmjit.lowering.constantDivisions", constantDivisions_);
 		}
+		if (statistics_ != nullptr && ifConversion_) {
+			statistics_->add("asmjit.lowering.convertedIfs", convertedIfs_);
+		}
 		if (statistics_ != nullptr && counterWidening_) {
 			statistics_->add("asmjit.lowering.wideCounters", wideCounters_);
 		}
@@ -302,10 +308,11 @@ private:
 	Fn* f_ = nullptr;
 
 	bool branchFusion_ = true, constFolding_ = true, selectCmov_ = true, lazyNarrowing_ = true, addressFusion_ = true,
-	     inlining_ = true, loopRotation_ = true, loadFolding_ = true, counterWidening_ = true, constantDivision_ = true;
+	     inlining_ = true, loopRotation_ = true, loadFolding_ = true, counterWidening_ = true, constantDivision_ = true,
+	     ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
-	        fusedSelects_ = 0, foldedLoads_ = 0, wideCounters_ = 0, constantDivisions_ = 0;
+	        fusedSelects_ = 0, foldedLoads_ = 0, wideCounters_ = 0, constantDivisions_ = 0, convertedIfs_ = 0;
 
 	Fn& F() {
 		return *f_;
@@ -511,6 +518,7 @@ private:
 		f.fusedCompare.assign(n, 0);
 		f.fusedLoad.assign(n, 0);
 		f.extended.assign(n, 0);
+		f.preds.assign(f.blocks.size(), 0);
 		f.soleUser.assign(n, nir::NONE);
 		f.foldRoot.assign(n, nir::NONE);
 		const auto& record = m_.functions[function];
@@ -566,6 +574,7 @@ private:
 	}
 
 	void countEdge(uint32_t from, uint32_t to) {
+		++F().preds[to];
 		F().hasLoop |= to <= F().blockOf[from];
 	}
 
@@ -961,19 +970,21 @@ private:
 		f_ = nullptr;
 	}
 
+	/// The block that is emitted after block `b`, or NONE.
+	uint32_t blockAfter(uint32_t b) const {
+		do {
+			++b;
+		} while (b < f_->blocks.size() && f_->threaded[b] != 0);
+		return b < f_->blocks.size() ? b : nir::NONE;
+	}
+
 	void lowerBlock(uint32_t b) {
 		auto& f = F();
 		f.block = b;
 		if (f.threaded[b] != 0) {
 			return;
 		}
-		f.nextBlock = b + 1;
-		while (f.nextBlock < f.blocks.size() && f.threaded[f.nextBlock] != 0) {
-			++f.nextBlock;
-		}
-		if (f.nextBlock >= f.blocks.size()) {
-			f.nextBlock = nir::NONE;
-		}
+		f.nextBlock = blockAfter(b);
 		cc.bind(f.labels[b]);
 		const auto& block = f.blocks[b];
 		for (uint32_t k = block.argCount; k < block.count; ++k) {
@@ -1240,7 +1251,8 @@ private:
 		// (an operand that dies here stays two-address: the register allocator coalesces `mov d, a; add d, b` into one
 		// `add` when a is dead afterwards, as in `s = s + v` of a loop, which a `lea` would not)
 		if (op != N::Mul && !canReuse(a) && !constOf(a).has_value() &&
-		    (((F().lastUse[id] >> (a == inst.a ? 0 : 1)) & 1) == 0 || (F().deferred[a] & kAlias) != 0)) {
+		    (((F().lastUse[id] >> (a == inst.a ? 0 : 1)) & 1) == 0 || (F().deferred[a] & kAlias) != 0 ||
+		     F().speculating)) {
 			const auto imm = immFor(b, iw);
 			const int64_t disp = imm.has_value() ? (op == N::Sub ? -static_cast<int64_t>(*imm) : *imm) : 0;
 			if (disp >= INT32_MIN && disp <= INT32_MAX && (imm.has_value() || op == N::Add)) {
@@ -2544,27 +2556,31 @@ private:
 		std::optional<uint64_t> bits {}; ///< the value of a constant `src` when it differs from the constant's bits
 	};
 
+	/// The copy of `src` into argument `k` of block `target`.
+	Copy edgeCopy(uint32_t target, uint32_t k, Ref src) {
+		Copy copy {argRegOf(target, k), src};
+		const uint32_t arg = F().blocks[target].first + k;
+		if (const auto mode = F().extended[arg]; mode != 0 && src != arg) {
+			// the register of a loop counter is kept extended: the start value is extended here
+			const auto t = typeOfRef(arg);
+			if (const auto c = constOf(src)) {
+				copy.bits = extendBits(*c, bitsOf(t), mode == kSignExtended);
+			} else if (F().extended[src] != mode) {
+				Gp wide = cc.newInt64();
+				emitExtend(wide, regOf(src).as<Gp>(), t, mode == kSignExtended);
+				copy.reg = wide;
+			}
+		}
+		return copy;
+	}
+
 	/// Copies the arguments of an edge into the argument registers of `target`: a parallel copy, since an argument may
 	/// be an argument of the target itself.
 	void emitEdge(uint32_t target, std::span<const uint32_t> args) {
 		std::vector<Copy> copies;
 		copies.reserve(args.size());
 		for (size_t i = 0; i < args.size(); ++i) {
-			const auto dst = argRegOf(target, static_cast<uint32_t>(i));
-			const uint32_t arg = F().blocks[target].first + static_cast<uint32_t>(i);
-			Copy copy {dst, args[i]};
-			if (const auto mode = F().extended[arg]; mode != 0 && args[i] != arg) {
-				// the register of a loop counter is kept extended: the start value is extended here
-				const auto t = typeOfRef(arg);
-				if (const auto c = constOf(args[i])) {
-					copy.bits = extendBits(*c, bitsOf(t), mode == kSignExtended);
-				} else if (F().extended[args[i]] != mode) {
-					Gp wide = cc.newInt64();
-					emitExtend(wide, regOf(args[i]).as<Gp>(), t, mode == kSignExtended);
-					copy.reg = wide;
-				}
-			}
-			copies.push_back(copy);
+			copies.push_back(edgeCopy(target, static_cast<uint32_t>(i), args[i]));
 		}
 		emitParallelCopy(std::move(copies));
 	}
@@ -2704,6 +2720,152 @@ private:
 		return true;
 	}
 
+	CondCode emitBranchCondition(uint32_t id, const nir::Inst& inst) {
+		if (F().fusedCompare[id] != 0) {
+			++fusedBranches_;
+			return emitFlags(F().insts[inst.a]);
+		}
+		Gp c = gp(inst.a);
+		cc.test(c.r8(), c.r8());
+		return CondCode::kNotZero;
+	}
+
+	/// One side of an `if`: the block where it joins the other side, the arguments it passes there, and the block that
+	/// computes them, if there is one.
+	struct Arm {
+		uint32_t join = nir::NONE;
+		std::span<const uint32_t> args;
+		uint32_t block = nir::NONE;
+	};
+
+	/// The side of an `if` that enters `target`; an arm of its own is a block that only this branch enters and that
+	/// does nothing but a few cheap integer operations. `budget` is what is left for them.
+	Arm armOf(uint32_t target, std::span<const uint32_t> args, uint32_t& budget) {
+		auto& f = F();
+		const Arm direct {f.resolved[target], args, nir::NONE};
+		const auto& block = f.blocks[target];
+		if (f.preds[target] != 1 || block.argCount != 0 || block.count - 1u > budget || target <= f.block ||
+		    (block.flags & nir::BLOCK_LANDING_PAD) != 0) {
+			return direct;
+		}
+		const auto& last = f.insts[block.first + block.count - 1];
+		if (static_cast<N>(last.op) != N::Br) {
+			return direct;
+		}
+		for (uint32_t i = block.first; i + 1 < block.first + block.count; ++i) {
+			const auto& inst = f.insts[i];
+			if (isFp(static_cast<TypeId>(inst.type))) {
+				return direct;
+			}
+			switch (static_cast<N>(inst.op)) {
+			case N::Add:
+			case N::Sub:
+			case N::BAnd:
+			case N::BOr:
+			case N::BXor:
+			case N::BNot:
+				break;
+			case N::Cast:
+				if ((inst.flags & 15) <= 2) {
+					break;
+				}
+				return direct;
+			case N::Shl:
+			case N::Shr:
+				if (constOf(inst.b).has_value()) {
+					break;
+				}
+				return direct;
+			default:
+				return direct;
+			}
+		}
+		budget -= block.count - 1u;
+		const uint32_t* list = m_.extra.data() + last.c;
+		return {f.resolved[last.a], std::span<const uint32_t>(list + 1, list[0]), target};
+	}
+
+	/// `if (c) x = x + 1;` and the like without a branch: the arms are computed ahead of the condition, and conditional
+	/// moves choose the values that they pass to the block where they join. A few cycles at most, where a branch on
+	/// data that does not repeat costs a misprediction every other time.
+	bool tryConvertIf(uint32_t id, const nir::Inst& inst, std::pair<uint32_t, std::span<const uint32_t>> onTrue,
+	                  std::pair<uint32_t, std::span<const uint32_t>> onFalse) {
+		constexpr uint32_t MAX_OPERATIONS = 2, MAX_SELECTS = 2;
+		auto& f = F();
+		if (!ifConversion_) {
+			return false;
+		}
+		// a branch that is known to go one way almost always is predicted
+		const uint32_t probability = m_.extra[inst.c];
+		if (probability != nir::NONE && (probability < (1u << 28) || probability > ~(1u << 28))) {
+			return false;
+		}
+		uint32_t budget = MAX_OPERATIONS;
+		const Arm yes = armOf(onTrue.first, onTrue.second, budget);
+		const Arm no = armOf(onFalse.first, onFalse.second, budget);
+		if (yes.join != no.join) {
+			return false;
+		}
+		uint32_t selects = 0;
+		for (size_t i = 0; i < yes.args.size(); ++i) {
+			if (yes.args[i] != no.args[i]) {
+				const uint32_t arg = f.blocks[yes.join].first + static_cast<uint32_t>(i);
+				if (++selects > MAX_SELECTS || isFp(typeOfRef(yes.args[i])) || f.extended[arg] != 0) {
+					return false;
+				}
+			}
+		}
+		const uint32_t here = f.block;
+		for (const Arm& arm : {yes, no}) {
+			if (arm.block == nir::NONE) {
+				continue;
+			}
+			f.threaded[arm.block] = 1; // lowered here, and never entered
+			f.block = arm.block;
+			f.speculating = true;
+			const auto& block = f.blocks[arm.block];
+			for (uint32_t k = 0; k + 1 < block.count; ++k) {
+				lowerInstruction(block.first + k);
+			}
+			f.speculating = false;
+			f.block = here;
+		}
+		std::array<Gp, MAX_SELECTS> chosen, other;
+		std::array<unsigned, MAX_SELECTS> widths {};
+		std::vector<Copy> copies;
+		copies.reserve(yes.args.size());
+		selects = 0;
+		for (size_t i = 0; i < yes.args.size(); ++i) {
+			Copy copy = edgeCopy(yes.join, static_cast<uint32_t>(i), no.args[i]);
+			if (yes.args[i] != no.args[i]) {
+				other[selects] = gp(yes.args[i]);
+				chosen[selects] = cc.newInt64();
+				emitMove(AsmReg(chosen[selects]), no.args[i]);
+				widths[selects] = opBitsOf(typeOfRef(yes.args[i]));
+				copy.src = yes.args[i];
+				copy.reg = chosen[selects];
+				++selects;
+			}
+			copies.push_back(copy);
+		}
+		if (selects != 0) {
+			const auto cond = emitBranchCondition(id, inst);
+			for (uint32_t k = 0; k < selects; ++k) {
+				cc.cmov(cond, view(chosen[k], widths[k]), view(other[k], widths[k]));
+			}
+		}
+		emitParallelCopy(std::move(copies));
+		++convertedIfs_;
+		f.nextBlock = blockAfter(here);
+		if (tryRotateLoop(yes.join)) {
+			return true;
+		}
+		if (yes.join != f.nextBlock) {
+			cc.jmp(f.labels[yes.join]);
+		}
+		return true;
+	}
+
 	void lowerCondBr(uint32_t id, const nir::Inst& inst) {
 		auto& f = F();
 		const uint32_t* list = m_.extra.data() + inst.c;
@@ -2724,15 +2886,10 @@ private:
 			}
 			return;
 		}
-		CondCode cond;
-		if (f.fusedCompare[id] != 0) {
-			cond = emitFlags(f.insts[inst.a]);
-			++fusedBranches_;
-		} else {
-			Gp c = gp(inst.a);
-			cc.test(c.r8(), c.r8());
-			cond = CondCode::kNotZero;
+		if (tryConvertIf(id, inst, {inst.b, trueArgs}, {list[2 + trueArgc], falseArgs})) {
+			return;
 		}
+		const CondCode cond = emitBranchCondition(id, inst);
 
 		if (trueArgc == 0 && falseArgc == 0) {
 			if (trueBlock == f.nextBlock) {

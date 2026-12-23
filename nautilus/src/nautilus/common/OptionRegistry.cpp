@@ -98,6 +98,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"asmjit.enableLoadFolding", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableCounterWidening", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableConstantDivision", OptionType::Bool, "true", true, {}},
+	    {"asmjit.enableIfConversion", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableTailDuplication", OptionType::Bool, "true", true, {}},
 	};
 	return registry;
