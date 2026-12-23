@@ -18,7 +18,8 @@
 ///  - outside a trace the fallback is called on the values themselves;
 ///  - a tracer that records extension types (`tracing::tracesExtensionTypes`, the default one) records one instruction
 ///    of the operation's opcode, and its value is an SSA value of the extension type;
-///  - for the 0.3 tracer, whose IR has only core types, every value has a stack slot, and the fallback is a traced call.
+///  - for the 0.3 tracer, whose IR has only core types, every value has a stack slot, and the fallback is a traced
+///  call.
 
 namespace nautilus::ext {
 
@@ -258,8 +259,7 @@ auto extensionCall(const Operation<R, P...>& operation, const Operands&... opera
 			return val<R>(ref);
 		}
 		if (tracing::inTracer()) {
-			return val<R>(
-			    invoke(operation.attributes, operation.fallback, detail::slotArgument<P>(operands)...));
+			return val<R>(invoke(operation.attributes, operation.fallback, detail::slotArgument<P>(operands)...));
 		}
 #endif
 		return val<R>(operation.fallback(detail::rawArgument<P>(operands)...));

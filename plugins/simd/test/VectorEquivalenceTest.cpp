@@ -76,7 +76,9 @@ void everyOperation(val<const T*> in, val<const int32_t*> indices, val<T*> out, 
 	V a = V::Load(in), b = V::Load(in + val<int64_t>(lanes)), c = V::Load(in + val<int64_t>(2 * lanes));
 	V plain = V::Load(in + val<int64_t>(3 * lanes));
 	size_t next = 0;
-	auto put = [&](const V& value) { storeAt<T>(out, next++, value); };
+	auto put = [&](const V& value) {
+		storeAt<T>(out, next++, value);
+	};
 	put(a + b);
 	put(a - b);
 	put(a * b);
@@ -143,7 +145,8 @@ T randomLane(std::mt19937_64& random) {
 		                         T(3.3)};
 		return random() % 2 ? special[random() % std::size(special)] : T(int64_t(random() % 2000) - 1000) / T(7);
 	} else {
-		constexpr T special[] = {T(0), T(1), T(-1), std::numeric_limits<T>::min(), std::numeric_limits<T>::max(), T(77)};
+		constexpr T special[] = {T(0), T(1), T(-1), std::numeric_limits<T>::min(), std::numeric_limits<T>::max(),
+		                         T(77)};
 		return random() % 2 ? special[random() % std::size(special)] : static_cast<T>(random());
 	}
 }

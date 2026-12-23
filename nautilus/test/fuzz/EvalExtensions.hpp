@@ -35,8 +35,8 @@ inline bool extensionMode() {
 namespace detail {
 
 template <typename T>
-inline constexpr bool fitsVector = std::is_same_v<T, float> || std::is_same_v<T, double> ||
-                                   std::is_same_v<T, int32_t> || std::is_same_v<T, int64_t>;
+inline constexpr bool fitsVector =
+    std::is_same_v<T, float> || std::is_same_v<T, double> || std::is_same_v<T, int32_t> || std::is_same_v<T, int64_t>;
 template <typename T>
 inline constexpr bool fitsInt128 = std::is_integral_v<T> && !std::is_same_v<T, bool>;
 
@@ -221,8 +221,8 @@ private:
 	val<T> scalar_;
 #ifdef NAUTILUS_FUZZ_HAS_EXTENSIONS
 	struct None {};
-	std::conditional_t<carries, std::optional<typename std::conditional_t<carries, ExtensionForm<T>, VectorForm<float>>::Value>,
-	                   None>
+	std::conditional_t<
+	    carries, std::optional<typename std::conditional_t<carries, ExtensionForm<T>, VectorForm<float>>::Value>, None>
 	    wide_;
 #endif
 };

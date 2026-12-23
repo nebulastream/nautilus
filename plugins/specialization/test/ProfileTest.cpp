@@ -9,10 +9,10 @@
 #include <string>
 
 // A ConditionProfile is not an operation of its own: once it has counts, they are the probability of the branch that
-// tests the condition (docs/plans/nautilus-0.4/04-extensions.md §4), which NIR keeps in the `prob` word of the `condbr`.
+// tests the condition (docs/plans/nautilus-0.4/04-extensions.md §4), which NIR keeps in the `prob` word of the
+// `condbr`.
 
-namespace nautilus::engine {
-namespace {
+namespace nautilus::engine { namespace {
 
 #ifdef ENABLE_TRACING
 /// The probabilities of the conditional branches of a module, as numbers from 0 to 1.
@@ -60,5 +60,4 @@ TEST_CASE("a condition profile becomes the probability of the branch", "[special
 }
 #endif
 
-} // namespace
-} // namespace nautilus::engine
+}} // namespace nautilus::engine

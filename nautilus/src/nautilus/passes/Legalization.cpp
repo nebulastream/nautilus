@@ -3,8 +3,8 @@
 #include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/passes/MutableFunction.hpp"
 #include <algorithm>
-#include <iterator>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
@@ -77,7 +77,7 @@ private:
 		const auto* info = registry_.type(static_cast<uint8_t>(type));
 		if (info == nullptr) {
 			throw UnsupportedExtension("the extension type #" + std::to_string(static_cast<unsigned>(type)) +
-			                              " is not registered");
+			                           " is not registered");
 		}
 		return *info;
 	}
@@ -149,11 +149,10 @@ private:
 		}
 		if (function.visibility != static_cast<uint8_t>(nir::Visibility::Internal)) {
 			throw UnsupportedExtension("the exported function '" + std::string(in_.name(function.nameId)) +
-			                              "' has an extension type in its signature, which this backend cannot pass by "
-			                              "value");
+			                           "' has an extension type in its signature, which this backend cannot pass by "
+			                           "value");
 		}
-		convention.callee =
-		    convertSignature(function.signature, [&](TypeWord w) { return lowered(w); }, convention);
+		convention.callee = convertSignature(function.signature, [&](TypeWord w) { return lowered(w); }, convention);
 		return convention;
 	}
 
@@ -185,8 +184,8 @@ private:
 		const auto kind = static_cast<nir::CalleeKind>(record.kind);
 		if (kind == nir::CalleeKind::Intrinsic) {
 			// a C function in the pointer convention, whatever the backend keeps itself
-			record.signature = convertSignature(
-			    record.signature, [](TypeWord w) { return isExtension(nir::typeOf(w)); }, convention);
+			record.signature =
+			    convertSignature(record.signature, [](TypeWord w) { return isExtension(nir::typeOf(w)); }, convention);
 			record.attrs = convertAttributes(record.attrs, convention);
 			convention.callee = out_.internCallee(record);
 		} else if (!usesLoweredTypes(record.signature)) {
@@ -224,12 +223,12 @@ private:
 	/// Where a value of a lowered type is.
 	struct Place {
 		enum class Kind : uint8_t { None, Parts, Slot, Address } kind = Kind::None;
-		uint32_t slot = NONE;    // Slot: the alloca
-		Ref address = NONE;      // Address: a pointer parameter
-		std::vector<Ref> parts;  // Parts
-		uint32_t block = NONE;   // the block that defines it
-		uint32_t lastUse = 0;    // in that block: the position of the last instruction that reads it
-		bool blockLocal = true;  // no other block reads it
+		uint32_t slot = NONE;   // Slot: the alloca
+		Ref address = NONE;     // Address: a pointer parameter
+		std::vector<Ref> parts; // Parts
+		uint32_t block = NONE;  // the block that defines it
+		uint32_t lastUse = 0;   // in that block: the position of the last instruction that reads it
+		bool blockLocal = true; // no other block reads it
 	};
 
 	struct FreeSlot {
@@ -259,9 +258,9 @@ private:
 		return nir::isConstRef(value) ? static_cast<TypeId>(out_.consts.record(value).type) : types_[value];
 	}
 
-	/// A slot nothing else uses. The slots of values that only their block reads, and of temporaries, are used again for
-	/// other such values; a value that another block reads keeps its slot for itself, since a loop may run any block
-	/// while it is live.
+	/// A slot nothing else uses. The slots of values that only their block reads, and of temporaries, are used again
+	/// for other such values; a value that another block reads keeps its slot for itself, since a loop may run any
+	/// block while it is live.
 	uint32_t newSlot(TypeId type, bool shared) {
 		const auto& info = typeInfo(type);
 		for (auto it = freeSlots_.begin(); shared && it != freeSlots_.end(); ++it) {
@@ -358,8 +357,7 @@ private:
 		for (const auto piece : {TypeId::I64, TypeId::I32, TypeId::I16, TypeId::I8}) {
 			const auto size = nir::sizeOf(piece);
 			for (; offset + size <= info.size; offset += size) {
-				const auto value =
-				    emit(Op::Load, piece, alignmentCode(fromAlign, size), offsetBy(from, offset));
+				const auto value = emit(Op::Load, piece, alignmentCode(fromAlign, size), offsetBy(from, offset));
 				emit(Op::Store, TypeId::Void, alignmentCode(toAlign, size), offsetBy(to, offset), value);
 			}
 		}
@@ -404,7 +402,8 @@ private:
 		}
 	}
 
-	// ---- extension operations ----------------------------------------------------------------------------------------
+	// ---- extension operations
+	// ----------------------------------------------------------------------------------------
 
 	class Expander final : public ext::ExpandContext {
 	public:
@@ -451,7 +450,7 @@ private:
 		const bool hasFallback = info.nativeFallback != nullptr;
 		if (!hasFallback && !info.expand) {
 			throw UnsupportedExtension("NIR-V072: the extension operation '" + info.name +
-			                              "' is restricted to other targets and has no fallback");
+			                           "' is restricted to other targets and has no fallback");
 		}
 		const bool expandsCall = hasFallback && target_.expandsCall && target_.expandsCall(info.nativeFallback);
 		if (info.expand && (!hasFallback || (target_.useExpansions && !expandsCall && !anyKeptExtension))) {
@@ -467,8 +466,8 @@ private:
 		for (auto r : operands) {
 			args.push_back(isExtension(typeOf(r)) ? addressOf(r) : r);
 		}
-		const auto result = call(intrinsicCallee(info.fallbackIntrinsic), args,
-		                         address != NONE ? TypeId::Void : resultType);
+		const auto result =
+		    call(intrinsicCallee(info.fallbackIntrinsic), args, address != NONE ? TypeId::Void : resultType);
 		if (address != NONE) {
 			finishResult(mi.uid, resultType, address);
 		} else if (resultType != TypeId::Void) {
@@ -502,7 +501,8 @@ private:
 		}
 	}
 
-	// ---- core instructions -------------------------------------------------------------------------------------------
+	// ---- core instructions
+	// -------------------------------------------------------------------------------------------
 
 	/// Appends the instruction unchanged; its operands of core and kept types are replaced at the end.
 	void keep(MInst& mi) {
@@ -562,7 +562,7 @@ private:
 		case Op::FuncAddr:
 			if (calleeOf(mi.inst.a).callee != mi.inst.a) {
 				throw UnsupportedExtension("the address of a function with an extension type in its signature, "
-				                              "which this backend cannot pass by value");
+				                           "which this backend cannot pass by value");
 			}
 			break;
 		case Op::Ret:
@@ -627,7 +627,8 @@ private:
 		}
 	}
 
-	// ---- control flow --------------------------------------------------------------------------------------------------
+	// ---- control flow
+	// --------------------------------------------------------------------------------------------------
 
 	/// The arguments of the block with uid `block`, lowered: `args` keeps the ones in parts and of kept types, and the
 	/// ones in slots are copied.
@@ -736,7 +737,8 @@ private:
 		}
 	}
 
-	// ---- functions -----------------------------------------------------------------------------------------------------
+	// ---- functions
+	// -----------------------------------------------------------------------------------------------------
 
 	void lowerFunction(uint32_t f) {
 		fn_ = decode(in_, f);

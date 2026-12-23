@@ -144,12 +144,14 @@ struct Plugin {
 		op.name = "exttest.pair_high";
 		op.shape.b = ext::FieldKind::Unused;
 		op.sig = {1, TypeId::I64, 255, {pairType}};
-		op.expand = [](ext::ExpandContext& c) { c.setResult(0, c.operand(0, 1)); };
+		op.expand = [](ext::ExpandContext& c) {
+			c.setResult(0, c.operand(0, 1));
+		};
 		registry.registerOp(op);
 
-		ext::registerIntrinsicFor("exttest.quad_div", &quadCheckedDivide,
-		                          {nir::makeTypeWord(quadType), nir::makeTypeWord(quadType),
-		                           nir::makeTypeWord(TypeId::I64)});
+		ext::registerIntrinsicFor(
+		    "exttest.quad_div", &quadCheckedDivide,
+		    {nir::makeTypeWord(quadType), nir::makeTypeWord(quadType), nir::makeTypeWord(TypeId::I64)});
 	}
 };
 const Plugin plugin;
