@@ -144,6 +144,16 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			}
 		}
 
+		// Nothing the module only declares is within reach of a 32-bit offset from its code. The bitcode that the
+		// inlining plugin links was compiled for the host program, where `dso_local` and hidden visibility state the
+		// opposite.
+		for (auto& global : llvmIRModule->global_values()) {
+			if (global.isDeclaration()) {
+				global.setVisibility(llvm::GlobalValue::DefaultVisibility);
+				global.setDSOLocal(false);
+			}
+		}
+
 		// Dump LLVM IR BEFORE optimization so tests / developers can see
 		// which debug intrinsics survived MLIR -> LLVM translation but
 		// before LLVM's opt pipeline potentially strips them.

@@ -27,6 +27,15 @@ const llvm::orc::JITTargetMachineBuilder& MLIRThreadState::hostBuilder() {
 		if (!detected) {
 			throw RuntimeException("mlir: the host cannot be detected: " + llvm::toString(detected.takeError()));
 		}
+		// Without these, LLVM's default for a JIT is the large code model: every floating-point constant is reached
+		// through a `movabs` of its address and every runtime function through an indirect call of a register. JITLink
+		// places a module in one block and reaches everything else through the GOT and PLT entries it builds, which is
+		// what the small, position-independent model needs. (LLJIT chooses the same for JITLink, but only when it
+		// creates the linking layer itself, and MLIRJit creates its own.)
+		if (!detected->getTargetTriple().isOSBinFormatCOFF()) {
+			detected->setCodeModel(llvm::CodeModel::Small);
+			detected->setRelocationModel(llvm::Reloc::PIC_);
+		}
 		return std::move(*detected);
 	}();
 	return builder;
