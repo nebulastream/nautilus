@@ -1,0 +1,89 @@
+# Cache Plugin
+
+The cache plugin reuses compiled modules: within a process, and between processes through a directory. It is off by
+default; build it with `-DENABLE_CACHE_PLUGIN=ON` and link `nautilus::nautilus-cache`.
+
+```cpp
+#include <nautilus/cache/plugin.hpp>
+
+engine::Options options;
+options.setOption("engine.cache.directory", std::string("/var/lib/my-app/nautilus"));
+options.setOption("engine.pointers.buildId", true);   // makes modules that call native functions storable
+engine::NautilusEngine engine(cache::createCompiler(options), options);
+
+auto module = engine.createModule();
+module.setOption("engine.cache.key", planFingerprint); // optional: also skips tracing
+module.registerFunction("query", query);
+auto compiled = module.compile();
+```
+
+The engine tiers as without the plugin (see [engine.md](engine.md#tiered-compilation-and-promotion)).
+
+## The three levels
+
+| Level | Where | Finds a module by | Saves |
+|---|---|---|---|
+| L0 | memory of the engine | its structure, its native addresses and its bindings | everything after tracing |
+| L1 | `engine.cache.directory` | `engine.cache.key` and what surrounds it | tracing as well |
+| L2 | `engine.cache.directory` | its structure and the CPU it is compiled for | the tier-1 compile |
+
+**L0** needs no option. Modules that are equal share one piece of code, and one promotion. A module with a name or with
+imported functions does not take part, because its code belongs to its place in the module registry.
+
+**L1** is used when `engine.cache.key` is set. The key is a promise: *equal keys mean equal traced code*. It must change
+with function bodies, captured values and anything else that steers the trace. The cache cannot check this. It adds to
+the key by itself:
+
+- every option that affects the code, and every option that Nautilus does not know (options of the application);
+- the names and types of the registered functions, and the name of the module;
+- for each imported function its signature and the code of the module that exports it.
+
+**L2** needs no key. It holds the native code of the `mlir` backend. With tiered compilation the promotion fills it, and
+a later compile of an equal module starts at tier 1 without a tier-0 compile.
+
+Both persistent levels store an artifact: the module image, and the native code once there is any. The code is used only
+by the build that made it, on a CPU that has the features it was compiled for. Otherwise the image is compiled again,
+which still saves tracing. Native code is stored on Linux x86-64 only; elsewhere the levels hold images.
+
+## Which modules are stored
+
+A module is stored if it can be loaded in another process. An address without a name prevents that. Give native
+functions names with `NautilusEngine::setSymbolNamer`, or set `engine.pointers.buildId=true` and link with
+`-Wl,--build-id`; pass objects as arguments or as [runtime bindings](engine.md) instead of capturing their addresses. A
+module that cannot be stored compiles as usual, and the statistics say why (`cache.payloadIneligible`).
+
+## Options
+
+All of them are described in [options.md](options.md): `engine.cache.directory`, `engine.cache.key`,
+`engine.cache.maxBytes`, `engine.cache.memoryEntries`, `engine.cache.memoryBytes`, `engine.cache.waitMs`. The former names
+`engine.Blob.CacheDir` and `engine.Blob.CacheKey` still work. A contradiction between an option and its former name, or a
+value of the wrong type, throws `std::invalid_argument` before anything is traced.
+
+## Statistics
+
+`CompiledModule::getStatistics()` has these entries, and `cache::counters(engine.getCompiler())` has totals:
+
+| Name | Meaning |
+|---|---|
+| `cache.level` | `L0`, `L1`, `L2` or `miss` |
+| `cache.l0`, `cache.l1`, `cache.l2` | what each level answered, see below |
+| `cache.hashMs` | time spent on the keys and images |
+| `cache.payloadRejected` | why stored native code was not used (`buildId`, `cpu: …`, …) |
+| `cache.payloadIneligible` | why the module's native code was not stored |
+| `cache.storeFailed` | 1 if an entry could not be written |
+
+The answers are `hit`, `absent`, `evicted`, `corrupt`, `incompatible` (it needs something this process lacks, or belongs
+to another key), `stale` (native code of another build), `ineligible`, `keyless`, `linked`, `disabled`, `unneeded`,
+`storeFailed` and `fallback`.
+
+## The directory
+
+**The entries contain code that the process runs.** Use a directory that only the user can write. The plugin creates it
+with mode 0700, and does not use a directory that is open to others, that lies in one others can write, or whose path
+contains a symbolic link. Checksums find damage, not manipulation: do not share a directory between users or load one
+from an untrusted source.
+
+Several processes may use one directory. Entries are written to a temporary file, synced and renamed. If the directory
+grows beyond `engine.cache.maxBytes`, the entries that were not used for the longest time go first. It can be deleted at
+any time. A directory that is full, read-only or unusable never fails a compile; the module is compiled as without a
+cache. Use a local file system: the locks are `flock` locks.
