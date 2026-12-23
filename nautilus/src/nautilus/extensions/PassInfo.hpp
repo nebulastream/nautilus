@@ -4,9 +4,16 @@
 #include "nautilus/options.hpp"
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
+
+namespace nautilus::compiler {
+class CompilationStatistics;
+class DumpHandler;
+} // namespace nautilus::compiler
 
 namespace nautilus::ext {
 
@@ -29,6 +36,12 @@ struct PassEnvironment {
 	const engine::Options& options;
 	/// The backend that will lower the module; empty for `AfterConversion`.
 	std::string_view backend;
+	/// Where the pass records what it did, and where it writes its dumps; null where nobody asks.
+	compiler::CompilationStatistics* statistics = nullptr;
+	const compiler::DumpHandler* dumps = nullptr;
+	/// Objects that the code of the rewritten module refers to by address (the kernels of the GPU plugin): the
+	/// executable of the compile owns them. Null for `AfterConversion`, whose module no executable owns.
+	std::vector<std::shared_ptr<const void>>* resources = nullptr;
 };
 
 /// A copy pass: reads `in` and returns the rewritten module, or nothing if it changed nothing. It must return a valid

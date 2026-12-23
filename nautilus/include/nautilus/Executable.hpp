@@ -387,9 +387,14 @@ public:
 	/// the stats infrastructure).
 	[[nodiscard]] std::shared_ptr<const CompilationStatistics> getCompilationStatistics() const;
 
+	/// Objects the code refers to by address, handed over by the plugin passes of the compile: they live as long as
+	/// the executable.
+	void setResources(std::vector<std::shared_ptr<const void>> resources);
+
 private:
 	std::map<std::string, std::string> generatedFiles;
 	std::shared_ptr<const CompilationStatistics> compilationStatistics;
+	std::vector<std::shared_ptr<const void>> resources_;
 };
 
 } // namespace nautilus::compiler

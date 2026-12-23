@@ -429,11 +429,19 @@ private:
 	const link::ImportLink& link_;
 };
 
-std::unique_ptr<passes::Pass> pluginPass(const ext::PassInfo& info, std::string backend) {
+/// What a plugin pass of this compile is told besides the options (the views outlive the pass manager).
+struct PluginPassTargets {
+	std::string_view backend;
+	CompilationStatistics* statistics = nullptr;
+	const DumpHandler* dumps = nullptr;
+	std::vector<std::shared_ptr<const void>>* resources = nullptr;
+};
+
+std::unique_ptr<passes::Pass> pluginPass(const ext::PassInfo& info, const PluginPassTargets& targets) {
 	return std::make_unique<passes::FunctionPass>(
-	    info.name,
-	    [run = info.run, backend = std::move(backend)](const nir::Module& module, passes::PassContext& context) {
-		    return run(module, ext::PassEnvironment {context.options, backend});
+	    info.name, [run = info.run, targets](const nir::Module& module, passes::PassContext& context) {
+		    return run(module, ext::PassEnvironment {context.options, targets.backend, targets.statistics,
+		                                             targets.dumps, targets.resources});
 	    });
 }
 
@@ -457,7 +465,8 @@ bool optionalPassesRun(const engine::ModuleOptions& options, bool latencyCritica
 std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph>& graph,
                                                const std::string& backendName, const engine::ModuleOptions& options,
                                                CompilationStatistics* statistics, const DumpHandler& dumpHandler,
-                                               bool latencyCritical) {
+                                               bool latencyCritical,
+                                               std::vector<std::shared_ptr<const void>>& resources) {
 	auto& registry = ext::ExtensionRegistry::instance();
 	const bool afterPlugins = registry.hasPassesAt(ext::PassPoint::AfterConversion);
 	const bool beforePlugins = registry.hasPassesAt(ext::PassPoint::BeforeLowering);
@@ -468,11 +477,12 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 	const auto which = optional ? passes::optionalPassesOf(options) : passes::OptionalPasses {};
 
 	passes::PassManager manager;
+	const PluginPassTargets targets {backendName, statistics, &dumpHandler, &resources};
 	if (optional && afterPlugins) {
 		std::vector<std::unique_ptr<passes::Pass>> group;
 		for (const auto* info : registry.passesAt(ext::PassPoint::AfterConversion)) {
 			if (info->requirement == ext::PassRequirement::Optional) {
-				group.push_back(pluginPass(*info, backendName));
+				group.push_back(pluginPass(*info, targets));
 			}
 		}
 		manager.addGroup(std::move(group), 1);
@@ -482,7 +492,7 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 		std::vector<std::unique_ptr<passes::Pass>> group;
 		for (const auto* info : registry.passesAt(ext::PassPoint::BeforeLowering)) {
 			if (optional || info->requirement == ext::PassRequirement::Required) {
-				group.push_back(pluginPass(*info, backendName));
+				group.push_back(pluginPass(*info, targets));
 			}
 		}
 		manager.addGroup(std::move(group), 1);
@@ -547,7 +557,7 @@ nir::Module runRequiredPluginPasses(nir::Module module, const engine::ModuleOpti
 	std::vector<std::unique_ptr<passes::Pass>> group;
 	for (const auto* info : ext::ExtensionRegistry::instance().passesAt(ext::PassPoint::AfterConversion)) {
 		if (info->requirement == ext::PassRequirement::Required) {
-			group.push_back(pluginPass(*info, {}));
+			group.push_back(pluginPass(*info, PluginPassTargets {{}, statistics}));
 		}
 	}
 	manager.addGroup(std::move(group), 1);
@@ -926,8 +936,9 @@ CompilationPipeline::compileIR(const std::shared_ptr<ir::IRGraph>& ir, const std
 
 	// the passes of this compile (03 §5) work on a copy of the module: the graph's own is shared by the tiers
 	auto graph = ir;
+	std::vector<std::shared_ptr<const void>> resources;
 	if (carriesOnlyNir(*ir)) {
-		graph = runLoweringPasses(ir, backendName, moduleOptions, statistics, dumpHandler, latencyCritical);
+		graph = runLoweringPasses(ir, backendName, moduleOptions, statistics, dumpHandler, latencyCritical, resources);
 	}
 	prepareFor(graph, backendName, moduleOptions, statistics);
 	const auto backend = backends->getBackend(backendName);
@@ -936,6 +947,7 @@ CompilationPipeline::compileIR(const std::shared_ptr<ir::IRGraph>& ir, const std
 		return nullptr; // cancelled
 	}
 	executable->setGeneratedFiles(dumpHandler.getGeneratedFiles());
+	executable->setResources(std::move(resources));
 	return executable;
 }
 
