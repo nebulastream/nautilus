@@ -6,6 +6,8 @@
 
 ### Changed behavior
 
+- `val<bool>` converts to `bool` only in a condition or with a `static_cast` (#626). It converts to an arithmetic `val`
+  without a branch.
 - Integer division by zero and `MIN / -1` throw `nautilus::ArithmeticException`. Shift amounts are masked, and casts from
   floating point to integers saturate. All of this was undefined.
 - Promotions to tier 1 run on a few threads of the engine instead of one per module, and can be started by hand

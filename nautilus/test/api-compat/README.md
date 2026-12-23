@@ -5,6 +5,16 @@ Test cases of 0.3's execution and value tests that use the public API only (M1.1
 `nautilus/test/val-tests/` and **not edited afterwards**: if one fails, the public API changed. The suite builds and runs
 on the 0.3 pipeline and has to keep passing on 0.4 on every enabled backend.
 
+## The one exception
+
+#626 made `val<bool>::operator bool` explicit, on purpose: `bool c = x > y;` was traced as a branch whose result the trace
+does not know, which gave wrong code. Two kinds of lines have a `static_cast<bool>` since then, and nothing else changed:
+
+- eight that store a `val<bool>` in a `bool`: four in `FloatValTypeTest.cpp`, one each in `ExecutionTest.cpp` and
+  `IntegerValTypeTest.cpp`, two in `common/BoolOperations.hpp`;
+- 120 of the form `REQUIRE(a == b)` in the value and function tests. Only GCC rejects them: Catch2 casts the expression to
+  `const bool&`, for which GCC does not consider an explicit conversion. Clang compiles them as they were.
+
 ## Selection rule
 
 A file is copied if

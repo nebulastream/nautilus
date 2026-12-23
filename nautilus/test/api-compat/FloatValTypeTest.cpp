@@ -11,30 +11,30 @@ TEMPLATE_TEST_CASE("Float Val Operation Test", "[value][template]", float, doubl
 	SECTION("comparison operators") {
 		SECTION("==") {
 			auto f1 = val<TestType>(static_cast<TestType>(42.1));
-			bool x = f1 == static_cast<TestType>(42.1);
+			bool x = static_cast<bool>(f1 == static_cast<TestType>(42.1));
 			REQUIRE(x);
 		}
 		SECTION("!=") {
 			auto f1 = val<TestType>(static_cast<TestType>(42.1));
-			REQUIRE(f1 != static_cast<TestType>(1));
+			REQUIRE(static_cast<bool>(f1 != static_cast<TestType>(1)));
 		}
 		SECTION(">") {
 			auto f1 = val<TestType>(static_cast<TestType>(42.1));
-			REQUIRE(f1 > static_cast<TestType>(1));
+			REQUIRE(static_cast<bool>(f1 > static_cast<TestType>(1)));
 		}
 		SECTION("<") {
 			auto f1 = val<TestType>(static_cast<TestType>(42.1));
-			REQUIRE(f1 < static_cast<TestType>(100));
+			REQUIRE(static_cast<bool>(f1 < static_cast<TestType>(100)));
 		}
 		SECTION(">=") {
 			auto f1 = val<TestType>(static_cast<TestType>(42.1));
-			REQUIRE(f1 >= static_cast<TestType>(42.1));
-			REQUIRE(f1 >= static_cast<TestType>(1));
+			REQUIRE(static_cast<bool>(f1 >= static_cast<TestType>(42.1)));
+			REQUIRE(static_cast<bool>(f1 >= static_cast<TestType>(1)));
 		}
 		SECTION("<=") {
 			auto f1 = val<TestType>(static_cast<TestType>(42.1));
-			REQUIRE(f1 <= static_cast<TestType>(100));
-			REQUIRE(f1 <= static_cast<TestType>(42.2));
+			REQUIRE(static_cast<bool>(f1 <= static_cast<TestType>(100)));
+			REQUIRE(static_cast<bool>(f1 <= static_cast<TestType>(42.2)));
 		}
 	}
 	SECTION("arithmetic operators") {
@@ -42,7 +42,7 @@ TEMPLATE_TEST_CASE("Float Val Operation Test", "[value][template]", float, doubl
 			auto f1 = val<TestType>(static_cast<TestType>(42.1));
 			auto f2 = val<TestType>(static_cast<TestType>(42.1));
 			auto res = f1 + f2;
-			REQUIRE(res == static_cast<TestType>(84.2));
+			REQUIRE(static_cast<bool>(res == static_cast<TestType>(84.2)));
 		}
 		SECTION("-") {
 			auto f1 = val<TestType>(static_cast<TestType>(42.5));
@@ -95,19 +95,19 @@ TEMPLATE_TEST_CASE("Float Val Operation Test", "[value][template]", float, doubl
 		SECTION("NaN comparison is always false") {
 			// NaN != NaN by IEEE 754
 			auto nan_val = val<TestType>(std::numeric_limits<TestType>::quiet_NaN());
-			bool eq = nan_val == nan_val;
+			bool eq = static_cast<bool>(nan_val == nan_val);
 			REQUIRE(eq == false);
 		}
 		SECTION("NaN != comparison is always true") {
 			auto nan_val = val<TestType>(std::numeric_limits<TestType>::quiet_NaN());
-			bool ne = nan_val != nan_val;
+			bool ne = static_cast<bool>(nan_val != nan_val);
 			REQUIRE(ne == true);
 		}
 		SECTION("negative zero") {
 			auto neg_zero = val<TestType>(static_cast<TestType>(-0.0));
 			auto pos_zero = val<TestType>(static_cast<TestType>(0.0));
 			// IEEE 754: -0.0 == 0.0
-			bool eq = neg_zero == pos_zero;
+			bool eq = static_cast<bool>(neg_zero == pos_zero);
 			REQUIRE(eq == true);
 		}
 		SECTION("infinity arithmetic") {

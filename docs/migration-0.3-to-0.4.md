@@ -1,13 +1,14 @@
 # Migrating from 0.3 to 0.4
 
-Code that uses `val<T>`, `static_val`, `region()`, `invoke`, the engine and modules compiles unchanged. What needs a look
-is code that relied on undefined arithmetic, that names the `bc` backend, that uses the GPU plugin, or that implements a
+Code that uses `val<T>`, `static_val`, `region()`, `invoke`, the engine and modules compiles unchanged, except where it
+uses a `val<bool>` as a C++ `bool` outside a condition. What else needs a look is code that relied on undefined arithmetic, that names the `bc` backend, that uses the GPU plugin, or that implements a
 plugin.
 
 ## At a glance
 
 | If your code … | Do this |
 |---|---|
+| converts a `val<bool>` to `bool` outside a condition | keep the `val<bool>`, see [Conditions](#conditions) |
 | divides integers by a value that can be 0 | expect `nautilus::ArithmeticException`, see [Arithmetic](#arithmetic) |
 | shifts by the width of the type or more | expect the masked result |
 | converts out-of-range floats to integers | expect the nearest representable value; NaN gives 0 |
@@ -16,6 +17,23 @@ plugin.
 | parses trace or IR dumps | the text format is new, see [graphs.md](graphs.md) |
 | writes GPU kernels | on a host without a GPU, set `gpu.device=cpu`; the launch then runs the whole grid, not one thread; see [gpu.md, "Coming from 0.3"](gpu.md#coming-from-03) |
 | registers intrinsics or IR passes | see [Plugins](#plugins) |
+
+## Conditions
+
+`val<bool>` no longer converts to `bool` implicitly. Conditions (`if`, `while`, `for`, `!`, `&&`, `||`, `?:`) work as before.
+`bool larger = x > y;` does not compile any more. Keep the `val<bool>`, or ask for the branch:
+
+<!-- example: given val<int> x, val<int> y, val<int64_t> count -->
+```cpp
+val<bool> larger = x > y;                 // almost always what was meant
+bool branch = static_cast<bool>(x > y);   // a traced branch, as in 0.3
+val<int64_t> newCount = count + larger;   // new: 1 or 0, without a branch
+```
+
+With GCC, the same holds for assertions of Catch2: write `REQUIRE(static_cast<bool>(a == b))`.
+
+The conversion is a traced branch, and the trace does not see the C++ `bool` that it gives. After the paths of the branch
+meet, a second use of the `bool` followed only one of them. A `val<bool>` can be used any number of times.
 
 ## Arithmetic
 

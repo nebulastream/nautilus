@@ -23,7 +23,7 @@ TEST_CASE("Function Test") {
 	val<int> b = 20;
 
 	auto result = nautilusAdd(a, b);
-	REQUIRE(result == 30);
+	REQUIRE(static_cast<bool>(result == 30));
 }
 
 TEST_CASE("Function Void Test") {
@@ -51,7 +51,7 @@ TEST_CASE("Member Function Test") {
 	val<int> b = 7;
 
 	auto result = nautilusMul(a, b);
-	REQUIRE(result == 35);
+	REQUIRE(static_cast<bool>(result == 35));
 }
 
 TEST_CASE("getFuncPtr Test") {
@@ -59,7 +59,7 @@ TEST_CASE("getFuncPtr Test") {
 	auto funcPtr = nautilusAdd.getFuncPtr();
 	// The function pointer should be callable and produce correct results
 	auto result = funcPtr(val<int>(3), val<int>(4));
-	REQUIRE(result == 7);
+	REQUIRE(static_cast<bool>(result == 7));
 }
 
 } // namespace nautilus

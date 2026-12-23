@@ -109,7 +109,7 @@ TEST_CASE("Ptr Val Test") {
 		REQUIRE(wide[0] == 8);
 		*i = *c;
 		REQUIRE(ints[0] == 7);
-		REQUIRE(static_cast<val<float>>(i[1]) == val<float>(8.0f));
+		REQUIRE(static_cast<bool>(static_cast<val<float>>(i[1]) == val<float>(8.0f)));
 	}
 
 	SECTION("const and rvalue pointer arithmetic (gh-502)") {

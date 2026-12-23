@@ -9,7 +9,7 @@ The release criteria of [README §6](README.md#6-release-plan-everything-in-04),
 | 2 | Compile latency | Instruction counts: met. **µs/op on the reference machine: open** |
 | 3 | No slower code, `ExecutionBenchmark` and TPC-H | **Open** |
 | 4 | Warm NebulaStream suite in ≤ 40% of the cold time | **Open** |
-| 5 | `nautilus/test/api-compat` unchanged on every backend | Met, but see "`main`" below |
+| 5 | `nautilus/test/api-compat` unchanged on every backend | Met, with one exception: see "`main`" below |
 | 6 | GPU suite on Metal and the emulator, CUDA compiles, performance on Metal | Emulator and CUDA compile: met. **Metal hardware: open** |
 | 7 | Migration guide | Met: [migration-0.3-to-0.4.md](../../migration-0.3-to-0.4.md) |
 
@@ -51,10 +51,13 @@ The release criteria of [README §6](README.md#6-release-plan-everything-in-04),
 
 ## `main`
 
-`main` has four commits that `nautilus-0.4` does not: #625, #626, #627 and #629. #626 makes `val<bool>::operator bool`
-explicit. That changes the API which criterion 5 freezes: four files of `nautilus/test/api-compat` do not compile with it
-(`BoolExecutionTest`, `ExecutionTest`, `FloatValTypeTest`, `IntegerValTypeTest`). Before the merge somebody has to decide
-whether 0.4 takes the change; if it does, the four files and the migration guide change with it.
+0.4 takes #626, which makes `val<bool>::operator bool` explicit. That is the one change to the API which criterion 5
+freezes. In `nautilus/test/api-compat`, eight lines that store a `val<bool>` in a `bool` and 120 Catch2 assertions, which
+only GCC rejects, got a `static_cast<bool>`; its README and the migration guide explain it. NebulaStream needs the same
+changes.
+
+`main` has four more commits that `nautilus-0.4` does not: #625 (lint plugin), #627 (offsets of `ptr - n`), #629 (narrow
+stack arguments on Apple arm64) and #635 (deterministic inlining pass).
 
 ## Planned for 0.4 and not done
 
@@ -64,7 +67,7 @@ whether 0.4 takes the change; if it does, the four files and the migration guide
 
 ## Before the tag
 
-1. Decide about #626 and bring `nautilus-0.4` up to date with `main`.
+1. Bring `nautilus-0.4` up to date with `main`.
 2. Run what the table above lists and record the results here.
 3. Merge `nautilus-0.4` into `main`, remove "(unreleased)" from `CHANGELOG.md`, and tag `v0.4.0`.
 4. Start the scheduled workflows once by hand; they run from the default branch only.

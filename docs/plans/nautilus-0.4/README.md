@@ -258,7 +258,8 @@ releases and no temporary formats.
    of cold, cold being the cache plugin on an empty directory and warm a
    second fresh-process run on it, on the reference machine
    ([08 §5.1](08-caching.md)).
-5. `test/api-compat/` passes unchanged on every backend: 0.3's user-API
+5. `test/api-compat/` passes on every backend, unchanged except for the
+   conversions of `val<bool>` to `bool` that #626 rejects: 0.3's user-API
    tests that include public headers only and neither name a backend nor
    parse IR or dump text, and the examples, each on the backends it
    supports, frozen after `bc` was removed (its GPU tests enabled from M7;
