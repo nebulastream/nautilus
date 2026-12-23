@@ -4,6 +4,7 @@
 #include "Types.hpp"
 #include <cstdint>
 #include <cstdlib>
+#include <nautilus/val.hpp>
 #include <optional>
 #include <type_traits>
 
