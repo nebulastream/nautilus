@@ -1,0 +1,377 @@
+; Loop counters narrower than an address (13 §5.5): a widening cast of the counter in the loop. A backend may keep the
+; counter extended in its register, but only where `counter + step` cannot wrap.
+nir 1.0
+
+func export @sext32by1 : (i32 sext, i32 sext) -> i64 {
+^b0(%0: i32, %1: i32):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i32, %4: i64, %5: i32):
+  %6 = cmp.lt.s %3, %1
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.sext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 1:i32
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @sext32by1(0, 5) = 10
+; run @sext32by1(-4, 3) = -7
+; run @sext32by1(5, 5) = 0
+; run @sext32by1(2147483645, 2147483647) = 4294967291
+; run @sext32by1(-2147483648, 2147483647) = -19327352796
+; run @sext32by1(2147483647, -2147483648) = 0
+
+func export @sext32by1000000000 : (i32 sext, i32 sext) -> i64 {
+^b0(%0: i32, %1: i32):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i32, %4: i64, %5: i32):
+  %6 = cmp.lt.s %3, %1
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.sext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 1000000000:i32
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @sext32by1000000000(0, 5) = 0
+; run @sext32by1000000000(-4, 3) = -4
+; run @sext32by1000000000(5, 5) = 0
+; run @sext32by1000000000(2147483645, 2147483647) = 3787745253
+; run @sext32by1000000000(-2147483648, 2147483647) = -507222016
+; run @sext32by1000000000(2147483647, -2147483648) = 0
+
+func export @sext32le : (i32 sext, i32 sext) -> i64 {
+^b0(%0: i32, %1: i32):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i32, %4: i64, %5: i32):
+  %6 = cmp.le.s %3, %1
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.sext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 1:i32
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @sext32le(0, 5) = 15
+; run @sext32le(-4, 3) = -4
+; run @sext32le(5, 5) = 5
+; run @sext32le(2147483645, 2147483647) = -6442450935
+; run @sext32le(-2147483648, 2147483647) = -19327352796
+; run @sext32le(2147483647, -2147483648) = 0
+
+func export @zextOfSigned32 : (i32 sext, i32 sext) -> i64 {
+^b0(%0: i32, %1: i32):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i32, %4: i64, %5: i32):
+  %6 = cmp.lt.s %3, %1
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.zext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 1:i32
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @zextOfSigned32(0, 5) = 10
+; run @zextOfSigned32(-4, 3) = 17179869177
+; run @zextOfSigned32(5, 5) = 0
+; run @zextOfSigned32(2147483645, 2147483647) = 4294967291
+; run @zextOfSigned32(-2147483648, 2147483647) = 19327352868
+; run @zextOfSigned32(2147483647, -2147483648) = 0
+
+func export @sext32constBound : (i32 sext, i32 sext) -> i64 {
+^b0(%0: i32, %1: i32):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i32, %4: i64, %5: i32):
+  %6 = cmp.lt.s %3, 20:i32
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.sext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 3:i32
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @sext32constBound(0, 0) = 63
+; run @sext32constBound(-5, 0) = 63
+; run @sext32constBound(19, 0) = 19
+; run @sext32constBound(20, 0) = 0
+
+func export @sext32constBoundWraps : (i32 sext, i32 sext) -> i64 {
+^b0(%0: i32, %1: i32):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i32, %4: i64, %5: i32):
+  %6 = cmp.lt.s %3, 2147483646:i32
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.sext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 3:i32
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @sext32constBoundWraps(2147483638, 0) = 6442450923
+; run @sext32constBoundWraps(-5, 0) = 63
+; run @sext32constBoundWraps(2147483645, 0) = -15032385455
+
+func export @zext32by1 : (i32 zext, i32 zext) -> i64 {
+^b0(%0: i32, %1: i32):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i32, %4: i64, %5: i32):
+  %6 = cmp.lt.u %3, %1
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.zext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 1:i32
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @zext32by1(0, 5) = 10
+; run @zext32by1(4294967290, 4294967295) = 21474836460
+; run @zext32by1(5, 5) = 0
+; run @zext32by1(2147483646, 2147483650) = 8589934590
+; run @zext32by1(4294967295, 1) = 0
+
+func export @zext32by3000000000 : (i32 zext, i32 zext) -> i64 {
+^b0(%0: i32, %1: i32):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i32, %4: i64, %5: i32):
+  %6 = cmp.lt.u %3, %1
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.zext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 3000000000:i32
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @zext32by3000000000(0, 5) = 0
+; run @zext32by3000000000(4294967290, 4294967295) = 22100654026
+; run @zext32by3000000000(5, 5) = 0
+; run @zext32by3000000000(2147483646, 2147483650) = 2999999996
+; run @zext32by3000000000(4294967295, 1) = 0
+
+func export @sextOfUnsigned32 : (i32 zext, i32 zext) -> i64 {
+^b0(%0: i32, %1: i32):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i32, %4: i64, %5: i32):
+  %6 = cmp.lt.u %3, %1
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.sext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 1:i32
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @sextOfUnsigned32(0, 5) = 10
+; run @sextOfUnsigned32(4294967290, 4294967295) = -20
+; run @sextOfUnsigned32(5, 5) = 0
+; run @sextOfUnsigned32(2147483646, 2147483650) = -2
+; run @sextOfUnsigned32(4294967295, 1) = 0
+
+func export @sext8by1 : (i8 sext, i8 sext) -> i64 {
+^b0(%0: i8, %1: i8):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i8, %4: i64, %5: i32):
+  %6 = cmp.lt.s %3, %1
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.sext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 1:i8
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @sext8by1(-128, -120) = -996
+; run @sext8by1(120, 127) = 861
+; run @sext8by1(-3, 3) = -3
+
+func export @sext8by100 : (i8 sext, i8 sext) -> i64 {
+^b0(%0: i8, %1: i8):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i8, %4: i64, %5: i32):
+  %6 = cmp.lt.s %3, %1
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.sext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 100:i8
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @sext8by100(-128, -120) = -128
+; run @sext8by100(0, 127) = 16
+; run @sext8by100(-3, 3) = -3
+
+func export @zext8by1 : (i8 zext, i8 zext) -> i64 {
+^b0(%0: i8, %1: i8):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i8, %4: i64, %5: i32):
+  %6 = cmp.lt.u %3, %1
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.zext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 1:i8
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @zext8by1(250, 255) = 1260
+; run @zext8by1(0, 4) = 6
+
+func export @zext8by200const : (i8 zext, i8 zext) -> i64 {
+^b0(%0: i8, %1: i8):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i8, %4: i64, %5: i32):
+  %6 = cmp.lt.u %3, 40:i8
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.zext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 200:i8
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @zext8by200const(3, 0) = 3
+; run @zext8by200const(39, 0) = 39
+; run @zext8by200const(40, 0) = 0
+
+func export @zext16by1 : (i16 zext, i16 zext) -> i64 {
+^b0(%0: i16, %1: i16):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i16, %4: i64, %5: i32):
+  %6 = cmp.lt.u %3, %1
+  condbr %6, ^b2, ^b4
+^b2:
+  %8 = cast.zext %3 : i64
+  %9 = add %4, %8
+  %10 = add %3, 1:i16
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 9:i32
+  condbr %12, ^b1(%10, %9, %11), ^b3
+^b3:
+  ret %9
+^b4:
+  ret %4
+}
+; run @zext16by1(65530, 65535) = 327660
+; run @zext16by1(32766, 32770) = 131070
+
+; the increment is reached where the loop condition does not hold, too: there it wraps
+func export @incrementAfterFalse : (i8 sext, i8 sext) -> i64 {
+^b0(%0: i8, %1: i8):
+  br ^b1(%0, 0:i64, 0:i32)
+^b1(%3: i8, %4: i64, %5: i32):
+  %6 = cast.sext %3 : i64
+  %7 = add %4, %6
+  %8 = cmp.lt.s %3, %1
+  condbr %8, ^b2, ^b3
+^b2:
+  br ^b4(%5)
+^b3:
+  %11 = add %5, 1:i32
+  %12 = cmp.lt.s %11, 3:i32
+  condbr %12, ^b4(%11), ^b5
+^b4(%14: i32):
+  %15 = add %3, 1:i8
+  br ^b1(%15, %7, %14)
+^b5:
+  ret %7
+}
+; run @incrementAfterFalse(120, 127) = 732
+; run @incrementAfterFalse(0, 3) = 15
+; run @incrementAfterFalse(-128, -128) = -381
+
+; two widened uses, one of them after the next value was computed, and one after the loop
+func export @usesAroundIncrement : (i32, i32) -> i64 {
+^b0(%0: i32, %1: i32):
+  br ^b1(%0, 0:i64)
+^b1(%3: i32, %4: i64):
+  %5 = cast.sext %3 : i64
+  %6 = cmp.lt.s %3, %1
+  condbr %6, ^b2, ^b3
+^b2:
+  %8 = add %3, 1:i32
+  %9 = cast.sext %8 : i64
+  %10 = mul %9, 100:i64
+  %11 = add %10, %5
+  %12 = add %4, %11
+  br ^b1(%8, %12)
+^b3:
+  %14 = mul %5, 1000000:i64
+  %15 = add %4, %14
+  ret %15
+}
+; run @usesAroundIncrement(0, 4) = 4001006
+; run @usesAroundIncrement(-3, 2) = 1999995
+; run @usesAroundIncrement(7, 1) = 7000000

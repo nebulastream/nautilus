@@ -95,6 +95,8 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"asmjit.enableInlining", OptionType::Bool, "true", true, {}},
 	    {"asmjit.inliningMaxOperations", OptionType::Int, "24", true, {}},
 	    {"asmjit.enableLoopRotation", OptionType::Bool, "true", true, {}},
+	    {"asmjit.enableLoadFolding", OptionType::Bool, "true", true, {}},
+	    {"asmjit.enableCounterWidening", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableTailDuplication", OptionType::Bool, "true", true, {}},
 	};
 	return registry;

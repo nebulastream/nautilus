@@ -12,6 +12,7 @@
 #include "nautilus/nir/Inst.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include <algorithm>
+#include <array>
 #include <asmjit/x86.h>
 #include <bit>
 #include <chrono>
@@ -141,6 +142,14 @@ constexpr uint8_t kConstValue = 1;  ///< a constant that no code defines: consum
 constexpr uint8_t kAddressPart = 2; ///< an address computation that every consumer folds into its memory operand
 constexpr uint8_t kScaledIndex = 4; ///< a scaled index that every address add folds
 constexpr uint8_t kFoldedAdd = 8;   ///< an add of a constant that its only user (an add of a constant) absorbs
+constexpr uint8_t kFoldedLoad = 16; ///< a load that its only user reads as a memory operand
+constexpr uint8_t kAlias = 32;      ///< a widening cast that shares the register of its operand
+
+constexpr uint8_t kEmitsCompare = 1; ///< a `condbr` or `select` that emits the compare of its condition itself
+constexpr uint8_t kNotEmitted = 2;   ///< a compare that all of its users emit
+
+constexpr uint8_t kSignExtended = 1; ///< the 64-bit register of a narrow value holds it sign-extended
+constexpr uint8_t kZeroExtended = 2; ///< ... zero-extended
 
 /// The state of the function being lowered, in arrays indexed by value id (the position of the instruction within the
 /// function) or block id.
@@ -159,7 +168,9 @@ struct Fn {
 	std::vector<uint32_t> foldRoot;    ///< for a kFoldedAdd value: the value its chain of constant adds starts from
 	std::vector<uint32_t> soleUser;    ///< for a value with one use: the instruction that uses it
 	std::vector<uint8_t> fusedLoad;    ///< a cast whose load already widened the value
-	std::vector<uint8_t> fusedCompare; ///< a `condbr` whose compare was not materialised
+	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare
+	std::vector<uint8_t> extended;     ///< kSignExtended or kZeroExtended: what the register of a narrow value holds
+	std::vector<uint32_t> counters;    ///< block arguments that a widening cast reads
 	std::vector<Label> labels;
 	std::vector<uint32_t> resolved; ///< a branch to block b goes to resolved[b]: blocks that only jump are threaded
 	std::vector<uint8_t> threaded;  ///< blocks that are not emitted because every branch to them goes past them
@@ -191,6 +202,8 @@ public:
 		addressFusion_ = options.getOptionOrDefault<bool>("asmjit.enableAddressFusion", true);
 		inlining_ = options.getOptionOrDefault<bool>("asmjit.enableInlining", true);
 		loopRotation_ = options.getOptionOrDefault<bool>("asmjit.enableLoopRotation", true);
+		loadFolding_ = options.getOptionOrDefault<bool>("asmjit.enableLoadFolding", true);
+		counterWidening_ = options.getOptionOrDefault<bool>("asmjit.enableCounterWidening", true);
 		inliningMaxOperations_ =
 		    static_cast<size_t>(options.getOptionOrDefault<int>("asmjit.inliningMaxOperations", 24));
 	}
@@ -230,6 +243,15 @@ public:
 		}
 		if (statistics_ != nullptr && branchFusion_ && loopRotation_) {
 			statistics_->add("asmjit.lowering.rotatedLoops", rotatedLoops_);
+		}
+		if (statistics_ != nullptr && branchFusion_ && selectCmov_) {
+			statistics_->add("asmjit.lowering.fusedSelects", fusedSelects_);
+		}
+		if (statistics_ != nullptr && loadFolding_) {
+			statistics_->add("asmjit.lowering.foldedLoads", foldedLoads_);
+		}
+		if (statistics_ != nullptr && counterWidening_) {
+			statistics_->add("asmjit.lowering.wideCounters", wideCounters_);
 		}
 
 		// The builder node list, formatted while the virtual registers are still there.
@@ -272,9 +294,10 @@ private:
 	Fn* f_ = nullptr;
 
 	bool branchFusion_ = true, constFolding_ = true, selectCmov_ = true, lazyNarrowing_ = true, addressFusion_ = true,
-	     inlining_ = true, loopRotation_ = true;
+	     inlining_ = true, loopRotation_ = true, loadFolding_ = true, counterWidening_ = true;
 	size_t inliningMaxOperations_ = 24;
-	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0;
+	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
+	        fusedSelects_ = 0, foldedLoads_ = 0, wideCounters_ = 0;
 
 	Fn& F() {
 		return *f_;
@@ -385,10 +408,17 @@ private:
 	}
 
 	const BaseReg& regOf(Ref r) {
-		if (!nir::isValueRef(r) || r >= F().regs.size() || !F().regs[r].isValid()) {
+		auto& f = F();
+		if (nir::isValueRef(r) && r < f.regs.size() && f.regs[r].isValid()) {
+			return f.regs[r];
+		}
+		if (!isFoldedLoad(r)) {
 			throw RuntimeException("asmjit: value %" + std::to_string(r) + " is used before it is lowered");
 		}
-		return F().regs[r];
+		// the user of a deferred load cannot take a memory operand after all: load it here, right before the user
+		f.deferred[r] &= static_cast<uint8_t>(~kFoldedLoad);
+		emitLoad(r, f.insts[r]);
+		return f.regs[r];
 	}
 
 	Gp defGp(uint32_t id) {
@@ -472,6 +502,7 @@ private:
 		f.constBits.assign(n, 0);
 		f.fusedCompare.assign(n, 0);
 		f.fusedLoad.assign(n, 0);
+		f.extended.assign(n, 0);
 		f.soleUser.assign(n, nir::NONE);
 		f.foldRoot.assign(n, nir::NONE);
 		const auto& record = m_.functions[function];
@@ -528,17 +559,21 @@ private:
 
 	/// Counts the uses that fold into addresses; needs `f_` to be `f`, because matching an address reads constants.
 	void analyzeAddresses() {
-		if (!addressFusion_) {
-			return;
-		}
 		auto& f = F();
 		for (uint32_t id = 0; id < f.insts.size(); ++id) {
 			const auto& inst = f.insts[id];
 			switch (static_cast<N>(inst.op)) {
 			case N::Load:
 			case N::Store:
-				if (nir::isValueRef(inst.a) && f.blockOf[inst.a] == f.blockOf[id]) {
+				if (addressFusion_ && nir::isValueRef(inst.a) && f.blockOf[inst.a] == f.blockOf[id]) {
 					++f.addressUses[inst.a];
+				}
+				break;
+			case N::Cast:
+				if ((inst.flags & 15) <= 1 && nir::isValueRef(inst.a) && f.blockOf[inst.a] != 0 &&
+				    static_cast<N>(f.insts[inst.a].op) == N::BlockArg && bitsOf(typeOfRef(inst.a)) < 64 &&
+				    typeOfRef(inst.a) != TypeId::Bool) {
+					f.counters.push_back(inst.a);
 				}
 				break;
 			case N::Add:
@@ -552,6 +587,175 @@ private:
 				break;
 			}
 		}
+	}
+
+	// ---- loop counters ----------------------------------------------------------------------------------------
+	// `for (int32_t i = a; i < n; i = i + 1) x[i]` widens i in every iteration. The counter cannot wrap: `i + 1` is
+	// computed only where `i < n` holds. So the 64-bit register that counts it stays extended if it starts so, and the
+	// widening cast is the register itself.
+
+	struct Edge {
+		uint32_t from, to;
+		std::span<const uint32_t> args;
+	};
+
+	std::vector<Edge> collectEdges() {
+		std::vector<Edge> edges;
+		auto& f = F();
+		edges.reserve(f.blocks.size() + f.blocks.size() / 2);
+		for (uint32_t b = 0; b < f.blocks.size(); ++b) {
+			const auto& last = f.insts[f.blocks[b].first + f.blocks[b].count - 1];
+			const uint32_t* list = m_.extra.data() + last.c;
+			if (static_cast<N>(last.op) == N::Br) {
+				edges.push_back({b, last.a, {list + 1, list[0]}});
+			} else if (static_cast<N>(last.op) == N::CondBr) {
+				const uint32_t argc = list[1];
+				edges.push_back({b, last.b, {list + 2, argc}});
+				edges.push_back({b, list[2 + argc], {list + 4 + argc, list[3 + argc]}});
+			}
+		}
+		std::stable_sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) { return a.to < b.to; });
+		return edges;
+	}
+
+	/// Whether every path from block `header` to block `block` that does not pass the header again leaves it on the
+	/// edge to `trueBlock`; the header dominates the block. Gives up (false) on large loop bodies.
+	static bool onlyThrough(const std::vector<Edge>& edges, uint32_t header, uint32_t trueBlock, uint32_t block) {
+		constexpr size_t MAX_BLOCKS = 64;
+		std::vector<uint32_t> seen {block};
+		for (size_t i = 0; i < seen.size(); ++i) {
+			const uint32_t to = seen[i];
+			auto e =
+			    std::lower_bound(edges.begin(), edges.end(), to, [](const Edge& a, uint32_t b) { return a.to < b; });
+			for (; e != edges.end() && e->to == to; ++e) {
+				if (e->from == header) {
+					if (to != trueBlock) {
+						return false;
+					}
+				} else if (std::find(seen.begin(), seen.end(), e->from) == seen.end()) {
+					if (seen.size() == MAX_BLOCKS) {
+						return false;
+					}
+					seen.push_back(e->from);
+				}
+			}
+		}
+		return true;
+	}
+
+	/// Finds the counters among the block arguments that a widening cast reads and marks them, and their next values,
+	/// as extended; the edges that enter the loop extend the start value (emitEdge).
+	void analyzeCounters() {
+		auto& f = F();
+		// (an operation on a narrow value re-extends its register from 32 bits when lazy narrowing is off)
+		if (f.counters.empty() || !counterWidening_ || !lazyNarrowing_) {
+			return;
+		}
+		std::vector<Edge> edges;
+		for (const uint32_t x : f.counters) {
+			if (f.extended[x] != 0) {
+				continue;
+			}
+			const uint32_t header = f.blockOf[x];
+			const auto& block = f.blocks[header];
+			const auto& branch = f.insts[block.first + block.count - 1];
+			if (static_cast<N>(branch.op) != N::CondBr || !nir::isValueRef(branch.a)) {
+				continue;
+			}
+			const auto& cmp = f.insts[branch.a];
+			if (static_cast<N>(cmp.op) != N::Cmp || (cmp.a != x && cmp.b != x) || cmp.a == cmp.b) {
+				continue;
+			}
+			const unsigned predicate = cmp.a == x ? cmp.flags & 7u : swapPredicate(cmp.flags & 7u);
+			if (predicate != 2 && predicate != 3) {
+				continue; // only `x < bound` and `x <= bound` keep `x + step` from wrapping
+			}
+			const bool isUnsigned = (cmp.flags & 8) != 0;
+			const unsigned bits = bitsOf(typeOfRef(x));
+			// the largest x inside the loop is the bound (minus one): unless the bound is constant, only `x < bound`
+			// with a step of one stays in range
+			const int64_t typeMax = static_cast<int64_t>((uint64_t {1} << (isUnsigned ? bits : bits - 1)) - 1);
+			int64_t maxInLoop = predicate == 2 ? typeMax - 1 : typeMax;
+			if (const auto bound = constOf(cmp.a == x ? cmp.b : cmp.a)) {
+				maxInLoop = static_cast<int64_t>(extendBits(*bound, bits, !isUnsigned)) - (predicate == 2 ? 1 : 0);
+			}
+			const uint32_t trueBlock = branch.b;
+			const uint32_t* list = m_.extra.data() + branch.c;
+			if (list[2 + list[1]] == trueBlock) {
+				continue;
+			}
+			if (edges.empty()) {
+				edges = collectEdges();
+			}
+			const auto mode = isUnsigned ? kZeroExtended : kSignExtended;
+			const uint32_t k = x - block.first;
+			bool counts = false;
+			auto e = std::lower_bound(edges.begin(), edges.end(), header,
+			                          [](const Edge& a, uint32_t b) { return a.to < b; });
+			for (; e != edges.end() && e->to == header; ++e) {
+				const Ref arg = e->args[k];
+				if (!nir::isValueRef(arg) || arg == x) {
+					continue;
+				}
+				const auto& inst = f.insts[arg];
+				const auto step = static_cast<N>(inst.op) == N::Add && inst.a == x ? constOf(inst.b) : std::nullopt;
+				if (!step.has_value()) {
+					continue; // a start value: extended on its edge, whatever it is
+				}
+				const auto s = static_cast<int64_t>(extendBits(*step, bits, !isUnsigned));
+				// (the add takes the step as an immediate that is sign-extended from the width)
+				if (s <= 0 || s > static_cast<int64_t>((uint64_t {1} << (bits - 1)) - 1) || maxInLoop > typeMax - s ||
+				    !onlyThrough(edges, header, trueBlock, f.blockOf[arg])) {
+					continue; // extended on its edge as well
+				}
+				counts = true;
+				f.extended[arg] = mode;
+			}
+			if (counts) {
+				f.extended[x] = mode;
+				++wideCounters_;
+			}
+		}
+	}
+
+	/// The low `bits` bits of `value`, sign- or zero-extended.
+	static uint64_t extendBits(uint64_t value, unsigned bits, bool sign) {
+		if (bits >= 64) {
+			return value;
+		}
+		value <<= 64 - bits;
+		return sign ? static_cast<uint64_t>(static_cast<int64_t>(value) >> (64 - bits)) : value >> (64 - bits);
+	}
+
+	/// Extends the narrow value in `src` of type `t` to the 64-bit register `dst`.
+	void emitExtend(const Gp& dst, const Gp& src, TypeId t, bool sign) {
+		switch (bitsOf(t)) {
+		case 8:
+			sign ? cc.movsx(dst.r64(), src.r8()) : cc.movzx(dst.r32(), src.r8());
+			break;
+		case 16:
+			sign ? cc.movsx(dst.r64(), src.r16()) : cc.movzx(dst.r32(), src.r16());
+			break;
+		default:
+			sign ? cc.movsxd(dst.r64(), src.r32()) : cc.mov(dst.r32(), src.r32());
+			break;
+		}
+	}
+
+	/// Whether `scaledOf` can match, for a cheap way out.
+	bool mayScale(Ref r) const {
+		if (!nir::isValueRef(r)) {
+			return false;
+		}
+		const auto& inst = f_->insts[r];
+		if (static_cast<TypeId>(inst.type) != TypeId::I64) {
+			return false;
+		}
+		const auto isScale = [&](Ref k) {
+			return nir::isConstRef(k) && addressScaleShift(m_.consts.record(k).bits).has_value();
+		};
+		const auto op = static_cast<N>(inst.op);
+		return op == N::Shl || (op == N::Mul && (isScale(inst.b) || isScale(inst.a)));
 	}
 
 	std::optional<std::pair<Ref, uint32_t>> scaledOf(Ref candidate) {
@@ -676,6 +880,7 @@ private:
 		prepare(fn, function);
 		f_ = &fn;
 		analyzeAddresses();
+		analyzeCounters();
 		markFusedCompares();
 		const auto& record = m_.functions[function];
 		cc.addFunc(nodes_[function]);
@@ -872,33 +1077,35 @@ private:
 	void lowerFloatBinary(N op, uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
 		const bool single = t == TypeId::F32;
-		bool reused = false;
-		Xmm d = destXmm(id, inst.a, t, &reused);
-		if (!reused) {
-			cc.movaps(d, xmm(inst.a));
+		Ref a = inst.a, b = inst.b;
+		if ((op == N::Add || op == N::Mul) && isFoldedLoad(a)) {
+			std::swap(a, b);
 		}
-		const auto c = constOf(inst.b);
-		// a constant operand is read straight from the constant pool
-		const bool fromPool = c.has_value() && *c != 0;
-		if (fromPool) {
-			const Mem constMem = floatConst(*c, t);
+		bool reused = false;
+		Xmm d = destXmm(id, a, t, &reused);
+		if (!reused) {
+			cc.movaps(d, xmm(a));
+		}
+		// a constant operand is read straight from the constant pool, a loaded one from its address
+		if (const auto mem = fpMemOperand(b)) {
+			const Mem& operand = *mem;
 			switch (op) {
 			case N::Add:
-				single ? cc.addss(d, constMem) : cc.addsd(d, constMem);
+				single ? cc.addss(d, operand) : cc.addsd(d, operand);
 				break;
 			case N::Sub:
-				single ? cc.subss(d, constMem) : cc.subsd(d, constMem);
+				single ? cc.subss(d, operand) : cc.subsd(d, operand);
 				break;
 			case N::Mul:
-				single ? cc.mulss(d, constMem) : cc.mulsd(d, constMem);
+				single ? cc.mulss(d, operand) : cc.mulsd(d, operand);
 				break;
 			default:
-				single ? cc.divss(d, constMem) : cc.divsd(d, constMem);
+				single ? cc.divss(d, operand) : cc.divsd(d, operand);
 				break;
 			}
 			return;
 		}
-		const Xmm r = xmm(inst.b);
+		const Xmm r = xmm(b);
 		switch (op) {
 		case N::Add:
 			single ? cc.addss(d, r) : cc.addsd(d, r);
@@ -920,14 +1127,14 @@ private:
 		if (isFp(t)) {
 			return lowerFloatBinary(op, id, inst);
 		}
-		if (op == N::Add && (t == TypeId::Ptr || t == TypeId::I64)) {
+		const bool onlyAddress = F().addressUses[id] != 0 && F().addressUses[id] == F().useCount[id];
+		if (op == N::Add && (t == TypeId::Ptr || t == TypeId::I64) &&
+		    (onlyAddress || mayScale(inst.a) || mayScale(inst.b))) {
 			const auto parts = matchAddress(id);
-			if (parts.has_value()) {
+			if (parts.has_value() && onlyAddress) {
 				// every consumer folds it into its own memory operand: nothing to emit
-				if (addressFusion_ && F().useCount[id] > 0 && F().addressUses[id] == F().useCount[id]) {
-					F().deferred[id] |= kAddressPart;
-					return;
-				}
+				F().deferred[id] |= kAddressPart;
+				return;
 			}
 			if (parts.has_value() && ((parts->scaledInput != nir::NONE && isScaledIndexDeferred(parts->offset)) ||
 			                          parts->base == nir::NONE)) {
@@ -971,7 +1178,7 @@ private:
 		}
 		Ref a = inst.a, b = inst.b;
 		const bool commutative = op != N::Sub;
-		if (commutative && !constOf(b).has_value() && constOf(a).has_value()) {
+		if (commutative && !constOf(b).has_value() && (constOf(a).has_value() || isFoldedLoad(a))) {
 			std::swap(a, b);
 		}
 		if (op == N::Mul) {
@@ -979,12 +1186,24 @@ private:
 				return lowerMulImmediate(id, a, *imm, ow);
 			}
 		}
+		if (isFoldedLoad(b)) {
+			// `op d, [mem]`, at the width of the load
+			bool reused = false;
+			Gp d = destGp(id, a, &reused);
+			if (!reused) {
+				cc.mov(d, gp(a));
+			}
+			const auto dv = view(d, iw);
+			const auto mem = takeLoad(b);
+			op == N::Add ? cc.add(dv, mem) : op == N::Sub ? cc.sub(dv, mem) : cc.imul(dv, mem);
+			return;
+		}
 		// an operand that stays alive cannot take the result: `a + b` and `a + c` are one `lea`, which saves the copy
 		// that `mov d, a; add d, b` needs (for the sum of two 32-bit values the upper half is garbage anyway)
 		// (an operand that dies here stays two-address: the register allocator coalesces `mov d, a; add d, b` into one
 		// `add` when a is dead afterwards, as in `s = s + v` of a loop, which a `lea` would not)
 		if (op != N::Mul && !canReuse(a) && !constOf(a).has_value() &&
-		    ((F().lastUse[id] >> (a == inst.a ? 0 : 1)) & 1) == 0) {
+		    (((F().lastUse[id] >> (a == inst.a ? 0 : 1)) & 1) == 0 || (F().deferred[a] & kAlias) != 0)) {
 			const auto imm = immFor(b, iw);
 			const int64_t disp = imm.has_value() ? (op == N::Sub ? -static_cast<int64_t>(*imm) : *imm) : 0;
 			if (disp >= INT32_MIN && disp <= INT32_MAX && (imm.has_value() || op == N::Add)) {
@@ -1111,7 +1330,7 @@ private:
 		const auto t = static_cast<TypeId>(inst.type);
 		const unsigned ow = 64, iw = opBitsOf(t);
 		Ref a = inst.a, b = inst.b;
-		if (!constOf(b).has_value() && constOf(a).has_value()) {
+		if (!constOf(b).has_value() && (constOf(a).has_value() || isFoldedLoad(a))) {
 			std::swap(a, b);
 		}
 		bool reused = false;
@@ -1125,6 +1344,10 @@ private:
 		if (const auto imm = immFor(b, iw)) {
 			isAnd ? cc.and_(dv, *imm) : isOr ? cc.or_(dv, *imm) : cc.xor_(dv, *imm);
 			++foldedImmediates_;
+		} else if (isFoldedLoad(b)) {
+			const auto dl = view(d, iw);
+			const auto mem = takeLoad(b);
+			isAnd ? cc.and_(dl, mem) : isOr ? cc.or_(dl, mem) : cc.xor_(dl, mem);
 		} else {
 			const auto bv = view(gp(b), ow);
 			isAnd ? cc.and_(dv, bv) : isOr ? cc.or_(dv, bv) : cc.xor_(dv, bv);
@@ -1328,6 +1551,36 @@ private:
 		}
 	}
 
+	/// Whether a branch or a cmov can take the compare from the flags: one condition decides it. An equality of floats
+	/// needs the parity flag as well.
+	bool isOneCondition(const nir::Inst& cmp) const {
+		const unsigned predicate = cmp.flags & 7;
+		return !isFp(typeOfRef(cmp.a)) || (predicate >= 2 && predicate <= 5);
+	}
+
+	/// The flag-setting half of a compare that satisfies `isOneCondition`; returns the condition under which it holds.
+	CondCode emitFlags(const nir::Inst& cmp) {
+		const auto type = typeOfRef(cmp.a);
+		if (!isFp(type)) {
+			return emitIntegerCompare(cmp);
+		}
+		// ucomis sets ZF, PF and CF for an unordered result: `lt` and `le` compare with the operands swapped and read
+		// "above", which is false when unordered (and its negation, "below or equal", true)
+		const unsigned predicate = cmp.flags & 7;
+		const bool swapped = predicate <= 3;
+		emitUcomis(swapped ? cmp.b : cmp.a, swapped ? cmp.a : cmp.b, type == TypeId::F32);
+		return predicate == 2 || predicate == 4 ? CondCode::kUnsignedGT : CondCode::kUnsignedGE;
+	}
+
+	void emitUcomis(Ref left, Ref right, bool single) {
+		const Xmm l = xmm(left);
+		if (const auto mem = fpMemOperand(right)) {
+			single ? cc.ucomiss(l, *mem) : cc.ucomisd(l, *mem);
+		} else {
+			ucomis(single, l, xmm(right));
+		}
+	}
+
 	/// The flag-setting half of an integer compare at its own width; returns the condition under which it holds.
 	CondCode emitIntegerCompare(const nir::Inst& cmp) {
 		unsigned predicate = cmp.flags & 7;
@@ -1340,7 +1593,23 @@ private:
 			std::swap(l, r);
 			predicate = swapPredicate(predicate);
 		}
+		if (isFoldedLoad(l) && !isFoldedLoad(r)) {
+			const auto imm = immFor(r, bits);
+			const auto right = imm.has_value() ? Gp() : view(gp(r), bits);
+			const auto mem = takeLoad(l);
+			if (imm.has_value()) {
+				cc.cmp(mem, *imm);
+				++foldedImmediates_;
+			} else {
+				cc.cmp(mem, right);
+			}
+			return integerCondition(predicate, isUnsigned);
+		}
 		const auto left = view(gp(l), bits);
+		if (isFoldedLoad(r)) {
+			cc.cmp(left, takeLoad(r));
+			return integerCondition(predicate, isUnsigned);
+		}
 		if (const auto c = constOf(r); c.has_value() && constFolding_) {
 			const uint64_t mask = bits == 64 ? ~uint64_t {0} : (uint64_t {1} << bits) - 1;
 			if ((*c & mask) == 0) {
@@ -1369,8 +1638,7 @@ private:
 		if (!branchFusion_ || id + 1 >= f.insts.size() || f.blockOf[id + 1] != f.blockOf[id] || f.useCount[id] != 1) {
 			return nir::NONE;
 		}
-		// float compares need more than one flag and stay on the materialising path
-		if (isFp(typeOfRef(cmp.a))) {
+		if (!isOneCondition(cmp)) {
 			return nir::NONE;
 		}
 		const auto& next = f.insts[id + 1];
@@ -1396,97 +1664,179 @@ private:
 				continue;
 			}
 			if (const auto branch = fusedCondBrOf(id); branch != nir::NONE) {
-				f.fusedCompare[branch] = 1;
+				f.fusedCompare[branch] = kEmitsCompare;
+				f.fusedCompare[id] = kNotEmitted;
+			} else if (branchFusion_ && selectCmov_ && isOneCondition(f.insts[id])) {
+				fuseSelects(id);
 			}
 		}
 	}
 
-	void lowerCompare(uint32_t id, const nir::Inst& inst) {
-		if (fusedCondBrOf(id) != nir::NONE) {
-			return; // marked in `fusedCompare` by the analysis: the branch may be lowered before the compare
-		}
-		const auto type = typeOfRef(inst.a);
-		if (!isFp(type)) {
-			const auto cond = emitIntegerCompare(inst);
-			Gp d = destGp(id, inst.a);
-			cc.set(cond, d.r8());
-			cc.movzx(d.r32(), d.r8());
+	/// Marks compare `id` as emitted by its users if they all are selects of the same block on it. Each of them repeats
+	/// the compare: that costs one instruction, the materialised condition three (`setcc`, the zeroing, `test`).
+	void fuseSelects(uint32_t id) {
+		auto& f = F();
+		const auto isUser = [&](uint32_t user) {
+			const auto& u = f.insts[user];
+			return static_cast<N>(u.op) == N::Select && u.a == id && u.b != id && u.c != id;
+		};
+		if (f.useCount[id] == 1) {
+			const uint32_t user = f.soleUser[id];
+			if (f.blockOf[user] == f.blockOf[id] && isUser(user)) {
+				f.fusedCompare[user] = kEmitsCompare;
+				f.fusedCompare[id] = kNotEmitted;
+			}
 			return;
 		}
-		const unsigned predicate = inst.flags & 7;
-		const bool single = type == TypeId::F32;
-		Xmm left = xmm(inst.a), right = xmm(inst.b);
-		auto ucomi = [&](const Xmm& a, const Xmm& b) {
-			single ? cc.ucomiss(a, b) : cc.ucomisd(a, b);
-		};
-		Gp d = defGp(id);
-		const auto d8 = d.r8();
-		// ucomis sets ZF, PF and CF for an unordered result. `eq` and `ne` need the parity flag on top of ZF; `lt` and
-		// `le` compare with the operands swapped and read "above", which is false when unordered
-		switch (predicate) {
-		case 0: {
-			ucomi(left, right);
-			cc.sete(d8);
-			Gp parity = cc.newInt64();
-			cc.setnp(parity.r8());
-			cc.and_(d8, parity.r8());
-			break;
+		constexpr uint32_t MAX_USERS = 3, MAX_DISTANCE = 16;
+		if (f.useCount[id] == 0 || f.useCount[id] > MAX_USERS) {
+			return;
 		}
-		case 1: {
-			ucomi(left, right);
-			cc.setne(d8);
-			Gp parity = cc.newInt64();
-			cc.setp(parity.r8());
-			cc.or_(d8, parity.r8());
-			break;
+		std::array<uint32_t, MAX_USERS> users {};
+		uint32_t found = 0;
+		const auto& block = f.blocks[f.blockOf[id]];
+		const uint32_t end = std::min(block.first + block.count, id + MAX_DISTANCE);
+		for (uint32_t user = id + 1; user < end && found < f.useCount[id]; ++user) {
+			if (isUser(user)) {
+				users[found++] = user;
+			}
 		}
-		case 2:
-			ucomi(right, left);
-			cc.seta(d8);
+		if (found != f.useCount[id]) {
+			return;
+		}
+		for (uint32_t k = 0; k < found; ++k) {
+			f.fusedCompare[users[k]] = kEmitsCompare;
+		}
+		f.fusedCompare[id] = kNotEmitted;
+	}
+
+	void lowerCompare(uint32_t id, const nir::Inst& inst) {
+		if (F().fusedCompare[id] == kNotEmitted) {
+			return; // its users emit it (a branch may be lowered before the compare)
+		}
+		const auto type = typeOfRef(inst.a);
+		if (isOneCondition(inst)) {
+			if (canReuse(inst.a) && F().regs[inst.a].isGp()) {
+				const auto cond = emitFlags(inst);
+				Gp d = destGp(id, inst.a);
+				cc.set(cond, d.r8());
+				cc.movzx(d.r32(), d.r8());
+				return;
+			}
+			// `setcc` writes the low byte only: on a register that is not zeroed first it depends on the old value,
+			// which the register allocator then keeps alive (around a loop, with a spill and a reload)
+			Gp d = cc.newInt64();
+			cc.xor_(d.r32(), d.r32());
+			const auto cond = emitFlags(inst);
+			cc.set(cond, d.r8());
+			F().regs[id] = d;
+			return;
+		}
+		// `eq` and `ne` of floats read the parity flag, set for an unordered result, on top of ZF
+		Gp d = cc.newInt64(), ordered = cc.newInt64();
+		cc.xor_(d.r32(), d.r32());
+		cc.xor_(ordered.r32(), ordered.r32());
+		emitUcomis(inst.a, inst.b, type == TypeId::F32);
+		switch (inst.flags & 7) {
+		case 0:
+			cc.sete(d.r8());
+			cc.setnp(ordered.r8());
+			cc.and_(d.r32(), ordered.r32());
 			break;
-		case 3:
-			ucomi(right, left);
-			cc.setae(d8);
-			break;
-		case 4:
-			ucomi(left, right);
-			cc.seta(d8);
-			break;
-		case 5:
-			ucomi(left, right);
-			cc.setae(d8);
+		case 1:
+			cc.setne(d.r8());
+			cc.setp(ordered.r8());
+			cc.or_(d.r32(), ordered.r32());
 			break;
 		default:
 			throw RuntimeException("asmjit: an invalid compare predicate");
 		}
-		cc.movzx(d.r32(), d8);
+		F().regs[id] = d;
+	}
+
+	/// `a < b ? a : b` and its variants are one `minss`/`maxss`, which returns the second operand when the compare is
+	/// false: for equal values (zeros of either sign) and for NaN.
+	bool lowerMinMax(uint32_t id, const nir::Inst& inst, const nir::Inst& cmp, TypeId t) {
+		const unsigned predicate = cmp.flags & 7;
+		if (predicate != 2 && predicate != 4) {
+			return false;
+		}
+		bool isMin = predicate == 2;
+		if (cmp.a == inst.c && cmp.b == inst.b) {
+			isMin = !isMin; // a < b ? b : a  is  b > a ? b : a
+		} else if (cmp.a != inst.b || cmp.b != inst.c) {
+			return false;
+		}
+		const bool single = t == TypeId::F32;
+		Xmm d = newXmm(t);
+		cc.movaps(d, xmm(inst.b));
+		if (const auto mem = constOf(inst.c).has_value() ? fpMemOperand(inst.c) : std::nullopt) {
+			isMin ? (single ? cc.minss(d, *mem) : cc.minsd(d, *mem)) : (single ? cc.maxss(d, *mem) : cc.maxsd(d, *mem));
+		} else {
+			const Xmm r = xmm(inst.c);
+			isMin ? (single ? cc.minss(d, r) : cc.minsd(d, r)) : (single ? cc.maxss(d, r) : cc.maxsd(d, r));
+		}
+		F().regs[id] = d;
+		return true;
 	}
 
 	void lowerSelect(uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
-		Gp cond = gp(inst.a);
+		const bool fused = F().fusedCompare[id] == kEmitsCompare;
+		const nir::Inst* cmp = fused ? &F().insts[inst.a] : nullptr;
+		// the flags of the condition: of its compare, or of a test of the bool
+		const auto emitCondition = [&]() {
+			if (fused) {
+				++fusedSelects_;
+				return emitFlags(*cmp);
+			}
+			Gp cond = gp(inst.a);
+			cc.test(cond.r8(), cond.r8());
+			return CondCode::kNotZero;
+		};
 		if (selectCmov_ && !isFp(t)) {
 			// both values are computed already: a cmov replaces the two-way branch and its misprediction risk
 			const unsigned ow = opBitsOf(t);
 			Gp falseValue = gp(inst.c);
-			bool reused = false;
-			Gp d = destGp(id, inst.b, &reused);
-			if (!reused) {
-				cc.mov(d, gp(inst.b));
+			Gp d;
+			if (fused && diesInSelect(inst, *cmp)) {
+				d = F().regs[inst.b].as<Gp>();
+				F().regs[id] = d;
+			} else {
+				bool reused = false;
+				d = destGp(id, inst.b, &reused);
+				if (!reused) {
+					cc.mov(d, gp(inst.b));
+				}
 			}
-			cc.test(cond.r8(), cond.r8());
-			cc.cmovz(view(d, ow), view(falseValue, ow));
+			const auto cond = emitCondition();
+			cc.cmov(negateCond(cond), view(d, ow), view(falseValue, ow));
+			return;
+		}
+		if (fused && isFp(t) && isFp(typeOfRef(cmp->a)) && lowerMinMax(id, inst, *cmp, t)) {
+			++fusedSelects_;
 			return;
 		}
 		Label falsePath = cc.newLabel(), done = cc.newLabel();
 		AsmReg d = isFp(t) ? AsmReg(defXmm(id, t)) : AsmReg(defGp(id));
-		cc.test(cond.r8(), cond.r8());
-		cc.jz(falsePath);
+		cc.j(negateCond(emitCondition()), falsePath);
 		emitMove(d, inst.b);
 		cc.jmp(done);
 		cc.bind(falsePath);
 		emitMove(d, inst.c);
 		cc.bind(done);
+	}
+
+	/// Whether the true value of `select`, which emits its compare `cmp` itself, is used by nothing but the two of
+	/// them: its register then takes the result, after the compare has read it.
+	bool diesInSelect(const nir::Inst& select, const nir::Inst& cmp) const {
+		const Ref v = select.b;
+		if (!nir::isValueRef(v) || f_->deferred[v] != 0 || f_->blockOf[v] != f_->block || !f_->regs[v].isGp() ||
+		    f_->useCount[select.a] != 1 || select.c == v ||
+		    (f_->inlined && f_->insts[v].op == static_cast<uint16_t>(N::BlockArg))) {
+			return false;
+		}
+		return f_->useCount[v] == 1u + (cmp.a == v ? 1u : 0u) + (cmp.b == v ? 1u : 0u);
 	}
 
 	/// `dst = value of src`: a register move, or the constant loaded directly.
@@ -1525,6 +1875,14 @@ private:
 		const auto kind = inst.flags & 15;
 		const auto from = typeOfRef(inst.a);
 		const auto to = static_cast<TypeId>(inst.type);
+		if (kind <= 1 && nir::isValueRef(inst.a) &&
+		    F().extended[inst.a] == (kind == 0 ? kSignExtended : kZeroExtended)) {
+			// the register holds the widened value already (that of a loop counter changes only on an edge to the
+			// header, past every use of the cast)
+			F().deferred[id] |= kAlias;
+			F().regs[id] = regOf(inst.a);
+			return;
+		}
 		switch (kind) {
 		case 0: { // sext
 			Gp src = gp(inst.a);
@@ -1636,6 +1994,8 @@ private:
 		Gp src = gp(inst.a);
 		Gp wide = src;
 		Xmm d = defXmm(id, to);
+		// cvtsi2s* writes the low lane only: without this it waits for whatever the register held before
+		cc.xorps(d, d);
 		const unsigned bits = bitsOf(from);
 		// the conversion reads 32 or 64 bits: narrower values are extended, an unsigned 32-bit one to 64
 		if (bits < 32 || (bits == 32 && !isSigned)) {
@@ -1796,7 +2156,121 @@ private:
 
 	// ---- memory -----------------------------------------------------------------------------------------------
 
+	bool isFoldedLoad(Ref r) const {
+		return nir::isValueRef(r) && r < f_->deferred.size() && (f_->deferred[r] & kFoldedLoad) != 0;
+	}
+
+	/// The memory operand of the deferred load `r`, for the instruction that is its only user.
+	Mem takeLoad(Ref r) {
+		++foldedLoads_;
+		return memOperand(F().insts[r].a, std::max(bitsOf(typeOfRef(r)), 8u) / 8);
+	}
+
+	/// The memory operand of float value `r`: a constant of the pool or a deferred load.
+	std::optional<Mem> fpMemOperand(Ref r) {
+		if (const auto c = constOf(r)) {
+			return *c != 0 ? std::optional<Mem>(floatConst(*c, typeOfRef(r))) : std::nullopt;
+		}
+		return isFoldedLoad(r) ? std::optional<Mem>(takeLoad(r)) : std::nullopt;
+	}
+
+	/// Whether the only user of load `id` reads it as a memory operand: an arithmetic operation or a compare of the
+	/// same block, with nothing in between that may write memory. One instruction and one register less for the
+	/// allocator. The load then happens at the user; a user that needs it in a register after all loads it there
+	/// (regOf).
+	bool foldsIntoUser(uint32_t id, TypeId t) {
+		auto& f = F();
+		const uint32_t user = f.soleUser[id];
+		if (!loadFolding_ || user == nir::NONE || f.blockOf[user] != f.blockOf[id] || t == TypeId::Bool) {
+			return false;
+		}
+		const auto& u = f.insts[user];
+		const auto op = static_cast<N>(u.op);
+		const Ref other = u.a == id ? u.b : u.a;
+		uint32_t position = user;
+		switch (op) {
+		case N::Add:
+		case N::Mul:
+		case N::BAnd:
+		case N::BOr:
+		case N::BXor:
+		case N::Sub:
+		case N::Div:
+			if (!isFp(t)) {
+				// (an operation on 8 or 16 bits would write a part of its register)
+				if (op == N::Div || bitsOf(t) < 32 || constOf(other).has_value() ||
+				    (f.addressUses[user] != 0 && f.addressUses[user] == f.useCount[user]) ||
+				    (f.scaledUses[user] != 0 && f.scaledUses[user] == f.useCount[user])) {
+					return false;
+				}
+			}
+			if (op == N::Sub || op == N::Div ? u.b != id : constOf(other).has_value()) {
+				return false; // (the constant is the operand that is read from memory)
+			}
+			break;
+		case N::Cmp:
+			if (isFp(t)) {
+				// the operand that ucomis reads from memory is the left one of `lt` and `le`
+				if ((u.b == id) == ((u.flags & 7) == 2 || (u.flags & 7) == 3)) {
+					return false;
+				}
+			} else if (bitsOf(t) == 16 && constOf(other).has_value()) {
+				return false; // a 16-bit immediate stalls the decoder
+			}
+			if (f.fusedCompare[user] == kNotEmitted) {
+				position = f.soleUser[user];
+				if (position == nir::NONE || f.blockOf[position] != f.blockOf[id]) {
+					return false;
+				}
+			}
+			break;
+		default:
+			return false;
+		}
+		// of two loads the right one is folded
+		if (u.a == id && nir::isValueRef(other) && static_cast<N>(f.insts[other].op) == N::Load &&
+		    f.soleUser[other] == user && f.blockOf[other] == f.blockOf[id]) {
+			return false;
+		}
+		constexpr uint32_t MAX_DISTANCE = 16;
+		if (position - id > MAX_DISTANCE) {
+			return false;
+		}
+		for (uint32_t i = id + 1; i < position; ++i) {
+			const auto between = static_cast<N>(f.insts[i].op);
+			if (between == N::Store || between == N::Call || between == N::CallIndirect ||
+			    f.insts[i].op >= nir::FIRST_EXTENSION_OP) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// Whether one of the next few instructions sign-extends value `id`, which has other users as well.
+	bool isSignExtendedLater(uint32_t id) const {
+		constexpr uint32_t MAX_DISTANCE = 8;
+		if (f_->useCount[id] < 2) {
+			return false;
+		}
+		const auto end = std::min(static_cast<uint32_t>(f_->insts.size()), id + MAX_DISTANCE);
+		for (uint32_t i = id + 1; i < end; ++i) {
+			const auto& inst = f_->insts[i];
+			if (static_cast<N>(inst.op) == N::Cast && inst.a == id && (inst.flags & 15) == 0) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	void lowerLoad(uint32_t id, const nir::Inst& inst) {
+		if (foldsIntoUser(id, static_cast<TypeId>(inst.type))) {
+			F().deferred[id] |= kFoldedLoad;
+			return;
+		}
+		emitLoad(id, inst);
+	}
+
+	void emitLoad(uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
 		if (isFp(t)) {
 			const auto mem = memOperand(inst.a, t == TypeId::F32 ? 4 : 8);
@@ -1824,6 +2298,15 @@ private:
 				} else {
 					bits == 32 ? cc.mov(d.r32(), mem) : cc.movzx(d.r32(), mem);
 				}
+				return;
+			}
+		}
+		if (bits < 64 && t != TypeId::Bool) {
+			// the register is written as a whole anyway: extended as a later widening cast wants it
+			const bool sign = isSignExtendedLater(id);
+			F().extended[id] = sign ? kSignExtended : kZeroExtended;
+			if (sign) {
+				bits == 32 ? cc.movsxd(d.r64(), mem) : cc.movsx(d.r64(), mem);
 				return;
 			}
 		}
@@ -1878,6 +2361,8 @@ private:
 	struct Copy {
 		BaseReg dst;
 		Ref src;
+		BaseReg reg {};                  ///< read instead of the register of `src` when valid
+		std::optional<uint64_t> bits {}; ///< the value of a constant `src` when it differs from the constant's bits
 	};
 
 	/// Copies the arguments of an edge into the argument registers of `target`: a parallel copy, since an argument may
@@ -1886,7 +2371,21 @@ private:
 		std::vector<Copy> copies;
 		copies.reserve(args.size());
 		for (size_t i = 0; i < args.size(); ++i) {
-			copies.push_back({argRegOf(target, static_cast<uint32_t>(i)), args[i]});
+			const auto dst = argRegOf(target, static_cast<uint32_t>(i));
+			const uint32_t arg = F().blocks[target].first + static_cast<uint32_t>(i);
+			Copy copy {dst, args[i]};
+			if (const auto mode = F().extended[arg]; mode != 0 && args[i] != arg) {
+				// the register of a loop counter is kept extended: the start value is extended here
+				const auto t = typeOfRef(arg);
+				if (const auto c = constOf(args[i])) {
+					copy.bits = extendBits(*c, bitsOf(t), mode == kSignExtended);
+				} else if (F().extended[args[i]] != mode) {
+					Gp wide = cc.newInt64();
+					emitExtend(wide, regOf(args[i]).as<Gp>(), t, mode == kSignExtended);
+					copy.reg = wide;
+				}
+			}
+			copies.push_back(copy);
 		}
 		emitParallelCopy(std::move(copies));
 	}
@@ -1907,10 +2406,10 @@ private:
 		std::vector<Move> moves;
 		std::vector<Copy> constants;
 		for (auto& copy : copies) {
-			if (constOf(copy.src).has_value()) {
+			if (!copy.reg.isValid() && constOf(copy.src).has_value()) {
 				constants.push_back(copy);
 			} else {
-				const auto& src = regOf(copy.src);
+				const auto& src = copy.reg.isValid() ? copy.reg : regOf(copy.src);
 				if (src.id() != copy.dst.id()) {
 					moves.push_back({copy.dst, src});
 				}
@@ -1959,7 +2458,7 @@ private:
 		}
 		// constants last: nothing reads a destination any more
 		for (const auto& copy : constants) {
-			const auto bits = *constOf(copy.src);
+			const auto bits = copy.bits.has_value() ? *copy.bits : *constOf(copy.src);
 			if (copy.dst.isGp()) {
 				cc.mov(copy.dst.as<Gp>(), Imm(static_cast<int64_t>(bits)));
 				continue;
@@ -2007,7 +2506,7 @@ private:
 		const auto& cmp = f.insts[cmpId];
 		const auto& br = f.insts[brId];
 		if (static_cast<N>(cmp.op) != N::Cmp || static_cast<N>(br.op) != N::CondBr || br.a != cmpId ||
-		    f.useCount[cmpId] != 1 || isFp(typeOfRef(cmp.a))) {
+		    f.useCount[cmpId] != 1 || !isOneCondition(cmp)) {
 			return false;
 		}
 		const uint32_t* list = m_.extra.data() + br.c;
@@ -2019,7 +2518,7 @@ private:
 		if (falseArgc != 0) {
 			return false;
 		}
-		const auto cond = emitIntegerCompare(cmp);
+		const auto cond = emitFlags(cmp);
 		cc.j(cond, f.labels[trueBlock]);
 		cc.jmp(f.labels[falseBlock]);
 		++rotatedLoops_;
@@ -2048,7 +2547,7 @@ private:
 		}
 		CondCode cond;
 		if (f.fusedCompare[id] != 0) {
-			cond = emitIntegerCompare(f.insts[inst.a]);
+			cond = emitFlags(f.insts[inst.a]);
 			++fusedBranches_;
 		} else {
 			Gp c = gp(inst.a);
@@ -2132,18 +2631,7 @@ private:
 			return g;
 		}
 		Gp e = cc.newInt64();
-		const bool sign = kind == nir::ExtKind::Sext;
-		switch (bitsOf(t)) {
-		case 8:
-			sign ? cc.movsx(e.r64(), g.r8()) : cc.movzx(e.r32(), g.r8());
-			break;
-		case 16:
-			sign ? cc.movsx(e.r64(), g.r16()) : cc.movzx(e.r32(), g.r16());
-			break;
-		default:
-			sign ? cc.movsxd(e.r64(), g.r32()) : cc.mov(e.r32(), g.r32());
-			break;
-		}
+		emitExtend(e, g, t, kind == nir::ExtKind::Sext);
 		return e;
 	}
 
@@ -2196,7 +2684,15 @@ private:
 			if (nir::isFloat(nir::typeOf(word))) {
 				arg.reg = xmm(args[i]);
 			} else {
-				arg.reg = native ? extendedForAbi(args[i], word) : gp(args[i]);
+				Gp value = native ? extendedForAbi(args[i], word) : gp(args[i]);
+				if (nir::isValueRef(args[i]) && (F().deferred[args[i]] & kAlias) != 0) {
+					// the register of a loop counter lives across the call: handed over itself, the allocator would put
+					// it into the argument register and spill it around the call
+					const Gp copy = cc.newInt64();
+					cc.mov(copy, value);
+					value = copy;
+				}
+				arg.reg = value;
 			}
 			out.push_back(std::move(arg));
 		}
