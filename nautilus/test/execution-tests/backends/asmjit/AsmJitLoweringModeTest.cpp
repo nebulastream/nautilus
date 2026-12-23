@@ -1043,6 +1043,147 @@ TEST_CASE("AsmJit load folding: counters and differential correctness") {
 	}
 }
 
+// Conditions of two compares with constants: one range check each, and a rest that is not one.
+val<int64_t> rangeMix(val<int32_t*> values, val<int32_t> n) {
+	val<int64_t> r = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int32_t> x = values[i];
+		if (x >= 10 && x < 20) {
+			r = r + x;
+		}
+		if (x < -100 || x > 100) {
+			r = r * 3;
+		}
+		r = r + select(x > 0 && x <= 5, val<int64_t>(1), val<int64_t>(0));
+	}
+	return r;
+}
+
+TEST_CASE("AsmJit range checks: counters and differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableBranchFusion", true).registerFunction(rangeMix);
+	auto off = makeAsmJitOptionEngine("asmjit.enableBranchFusion", false).registerFunction(rangeMix);
+	int32_t values[] = {9, 10, 19, 20, -101, -100, 100, 101, 0, 1, 5, 6, INT32_MIN, INT32_MAX, 15};
+	const auto count = static_cast<int32_t>(std::size(values));
+	for (int32_t n = 0; n <= count; ++n) {
+		int64_t r = 0;
+		for (int32_t i = 0; i < n; ++i) {
+			const int32_t x = values[i];
+			r += x >= 10 && x < 20 ? x : 0;
+			r *= x < -100 || x > 100 ? 3 : 1;
+			r += x > 0 && x <= 5 ? 1 : 0;
+		}
+		INFO("rangeMix differential n=" << n);
+		REQUIRE(on(values, n) == r);
+		REQUIRE(off(values, n) == r);
+	}
+#if defined(__x86_64__) || defined(_M_X64)
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.rangeChecks") == 3);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.rangeChecks") == nullptr);
+#endif
+}
+
+// `*p = *p op x`, and a store that depends on a value that was loaded before another store.
+val<int64_t> updateMix(val<int64_t*> sums, val<int32_t*> counts, val<int32_t> n) {
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		sums[i] = sums[i] + i;
+		counts[i] = counts[i] - 1;
+		val<int64_t> old = sums[0];
+		sums[0] = val<int64_t>(7);
+		sums[0] = old ^ i;
+	}
+	return sums[0];
+}
+
+TEST_CASE("AsmJit updates in place: counters and differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableLoadFolding", true).registerFunction(updateMix);
+	auto off = makeAsmJitOptionEngine("asmjit.enableLoadFolding", false).registerFunction(updateMix);
+	for (int32_t n : {0, 1, 2, 8}) {
+		int64_t s[8], sOn[8], sOff[8];
+		int32_t c[8], cOn[8], cOff[8];
+		for (int i = 0; i < 8; ++i) {
+			s[i] = sOn[i] = sOff[i] = (int64_t(i) << 33) - 5;
+			c[i] = cOn[i] = cOff[i] = i;
+		}
+		for (int32_t i = 0; i < n; ++i) {
+			s[i] += i;
+			c[i] -= 1;
+			s[0] ^= i;
+		}
+		INFO("updateMix differential n=" << n);
+		REQUIRE(on(sOn, cOn, n) == s[0]);
+		REQUIRE(off(sOff, cOff, n) == s[0]);
+		REQUIRE(std::equal(s, s + 8, sOn));
+		REQUIRE(std::equal(s, s + 8, sOff));
+		REQUIRE(std::equal(c, c + 8, cOn));
+		REQUIRE(std::equal(c, c + 8, cOff));
+	}
+#if defined(__x86_64__) || defined(_M_X64)
+	// (AArch64 has no arithmetic on memory operands)
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.foldedUpdates") == 2);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.foldedUpdates") == nullptr);
+#endif
+}
+
+#if defined(__x86_64__) || defined(_M_X64)
+// More values than registers, some of them used in the outer loop only.
+val<int64_t> pressuredLoop(val<int64_t*> a, val<int64_t*> b, val<int64_t*> c, val<int64_t*> d, val<int32_t> n) {
+	val<int64_t> s0 = 0, s1 = 1, s2 = 2, s3 = 3, s4 = 4, s5 = 5;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int64_t> x = a[i], y = b[i], z = c[i], w = d[i];
+		val<int64_t> inner = 0;
+		for (val<int32_t> k = 0; k < n; k = k + 1) {
+			inner = inner + (a[k] ^ x);
+		}
+		s0 = s0 + inner;
+		s1 = s1 ^ (inner + y);
+		s2 = s2 + inner * z;
+		s3 = s3 - w;
+		s4 = s4 + (x ^ y);
+		s5 = s5 ^ (z + w);
+	}
+	return s0 + s1 * 3 + s2 * 5 + s3 * 7 + s4 * 11 + s5 * 13;
+}
+
+TEST_CASE("AsmJit register allocation: the innermost loop keeps its values in registers") {
+	auto engine = nautilus::testing::makeEngine("asmjit", [](engine::Options& options) {
+		options.setOption("dump.after_asmjit_assembly", true);
+		options.setOption("dump.console", false);
+	});
+	auto fn = engine.registerFunction(pressuredLoop);
+	int64_t a[] = {3, -1, 4}, b[] = {1, 5, -9}, c[] = {2, 6, 5}, d[] = {-3, 5, 8};
+	uint64_t s[] = {0, 1, 2, 3, 4, 5};
+	for (int i = 0; i < 3; ++i) {
+		uint64_t inner = 0;
+		for (int64_t value : a) {
+			inner += static_cast<uint64_t>(value ^ a[i]);
+		}
+		s[0] += inner;
+		s[1] ^= inner + static_cast<uint64_t>(b[i]);
+		s[2] += inner * static_cast<uint64_t>(c[i]);
+		s[3] -= static_cast<uint64_t>(d[i]);
+		s[4] += static_cast<uint64_t>(a[i] ^ b[i]);
+		s[5] ^= static_cast<uint64_t>(c[i] + d[i]);
+	}
+	CHECK(fn(a, b, c, d, 3) == static_cast<int64_t>(s[0] + s[1] * 3 + s[2] * 5 + s[3] * 7 + s[4] * 11 + s[5] * 13));
+
+	// the innermost loop is the shortest stretch from a label to a branch back to it
+	std::ifstream file(std::string(fn.getExecutable()->getGeneratedFile("after_asmjit_assembly")));
+	const std::string code((std::istreambuf_iterator<char>(file)), {});
+	std::string innermost = code;
+	for (size_t at = code.find("\nL"); at != std::string::npos; at = code.find("\nL", at + 1)) {
+		const auto label = code.substr(at + 1, code.find(':', at) - at - 1);
+		const auto back = code.find(" " + label + "\n", at);
+		if (back != std::string::npos && back - at < innermost.size()) {
+			innermost = code.substr(at, back - at);
+		}
+	}
+	INFO(code);
+	INFO(innermost);
+	CHECK(innermost.size() < code.size());
+	CHECK(innermost.find("[rsp") == std::string::npos);
+}
+#endif
+
 TEST_CASE("AsmJit if conversion: counters and differential correctness") {
 	auto on = makeAsmJitOptionEngine("asmjit.enableIfConversion", true).registerFunction(smallIfs);
 	auto off = makeAsmJitOptionEngine("asmjit.enableIfConversion", false).registerFunction(smallIfs);
