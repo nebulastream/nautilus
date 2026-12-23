@@ -27,6 +27,9 @@ void pointerTest(engine::NautilusEngine& engine) {
 		REQUIRE(f(values, (int32_t) 0) == 1);
 		REQUIRE(f(&values[1], (int32_t) 1) == 1);
 		REQUIRE(f(&values[2], (int32_t) 2) == 1);
+		// Issue #560: subtracting a negative offset steps forward. Uncompiled execution negates the offset first, so
+		// the pointer addition must not see it as a huge unsigned offset (undefined behavior, flagged by UBSan).
+		REQUIRE(f(values, (int32_t) -3) == 4);
 	}
 
 	SECTION("pointerSubConst") {

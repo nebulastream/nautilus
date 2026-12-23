@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/common/WrappingArithmetic.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/tracing/Types.hpp"
 #include <cstdint>
@@ -550,7 +551,7 @@ template <class RegisterType>
 void add(const OpCode& c, RegisterFile& regs) {
 	auto l = readReg<RegisterType>(regs, c.reg1);
 	auto r = readReg<RegisterType>(regs, c.reg2);
-	writeReg(regs, c.output, l + r);
+	writeReg(regs, c.output, common::wrappingAdd(l, r));
 }
 
 /**
@@ -563,7 +564,7 @@ template <class RegisterType>
 void sub(const OpCode& c, RegisterFile& regs) {
 	auto l = readReg<RegisterType>(regs, c.reg1);
 	auto r = readReg<RegisterType>(regs, c.reg2);
-	writeReg(regs, c.output, l - r);
+	writeReg(regs, c.output, common::wrappingSub(l, r));
 }
 
 /**
@@ -576,7 +577,7 @@ template <class RegisterType>
 void mul(const OpCode& c, RegisterFile& regs) {
 	auto l = readReg<RegisterType>(regs, c.reg1);
 	auto r = readReg<RegisterType>(regs, c.reg2);
-	writeReg(regs, c.output, l * r);
+	writeReg(regs, c.output, common::wrappingMul(l, r));
 }
 
 /**

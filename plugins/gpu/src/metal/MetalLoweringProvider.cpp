@@ -60,6 +60,9 @@ void MetalLoweringProvider::DeviceContext::registerGPUIntrinsics() {
 	gpu::registerVoidIntrinsic(gpuIntrinsics, syncPtr, "threadgroup_barrier(mem_flags::mem_threadgroup)");
 	deviceIntrinsics.insert(syncPtr);
 
+	// Integer division by zero: Metal shaders have no trap, so the division's own (unspecified) result stands.
+	gpu::registerDivisionByZeroIntrinsic(gpuIntrinsics, "");
+
 	// Launch config intrinsics are host-side only — not registered here.
 }
 
@@ -289,6 +292,8 @@ void MetalLoweringProvider::HostContext::registerHostIntrinsics() {
 	                                   pendingGridY, pendingGridZ, hasLaunchConfig);
 	gpu::registerLaunchConfigIntrinsic(gpuIntrinsics, reinterpret_cast<void*>(nautilus_gpu_set_block), pendingBlockX,
 	                                   pendingBlockY, pendingBlockZ, hasLaunchConfig);
+	// Integer division by zero in host code.
+	gpu::registerDivisionByZeroIntrinsic(gpuIntrinsics, "__builtin_trap()");
 }
 
 std::string MetalLoweringProvider::HostContext::getType(const Type& stamp) {

@@ -97,6 +97,11 @@ TEST_CASE("GPU CUDA Codegen Test") {
 		auto code = gpu::lowerToCUDA(ir, options);
 		REQUIRE(checkCodegenFile(code, "gpu-tests", "cuda", "gpuLaunchVecScale", ".cu"));
 	}
+	SECTION("gpuLaunchVecDiv") {
+		auto ir = traceToIR(details::createFunctionWrapper(gpuLaunchVecDiv));
+		auto code = gpu::lowerToCUDA(ir, options);
+		REQUIRE(checkCodegenFile(code, "gpu-tests", "cuda", "gpuLaunchVecDiv", ".cu"));
+	}
 	SECTION("gpuLaunchPrefixSum") {
 		auto ir = traceToIR(details::createFunctionWrapper(gpuLaunchPrefixSum));
 		auto code = gpu::lowerToCUDA(ir, options);
@@ -181,6 +186,11 @@ TEST_CASE("GPU Metal Codegen Test") {
 		auto ir = traceToIR(details::createFunctionWrapper(gpuLaunchVecScale));
 		auto out = gpu::lowerToMetal(ir, options);
 		REQUIRE(checkCodegenFile(out.hostCode, "gpu-tests", "metal", "gpuLaunchVecScale.host", ".cpp"));
+	}
+	SECTION("gpuLaunchVecDiv - device") {
+		auto ir = traceToIR(details::createFunctionWrapper(gpuLaunchVecDiv));
+		auto out = gpu::lowerToMetal(ir, options);
+		REQUIRE(checkCodegenFile(out.deviceCode, "gpu-tests", "metal", "gpuLaunchVecDiv.device", ".metal"));
 	}
 }
 #endif

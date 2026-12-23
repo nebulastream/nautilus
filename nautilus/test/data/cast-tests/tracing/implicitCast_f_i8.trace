@@ -1,5 +1,21 @@
 EXECUTE:
 B0($1:f32)
-	CAST	$2	$1	:i8
-	RETURN	$0	$2	:i8
+	CONST	$2	128	:f32
+	GTE	$3	$1	$2	:bool
+	CONST	$4	-128	:f32
+	LT	$5	$1	$4	:bool
+	CONST	$6	-128	:f32
+	GTE	$7	$1	$6	:bool
+	CONST	$8	128	:f32
+	LT	$9	$1	$8	:bool
+	CONST	$10	0	:f32
+	SELECT	$11	$7	$1	$10	:f32
+	CONST	$12	0	:f32
+	SELECT	$13	$9	$11	$12	:f32
+	CAST	$14	$13	:i8
+	CONST	$15	127	:i8
+	CONST	$16	-128	:i8
+	SELECT	$17	$5	$16	$14	:i8
+	SELECT	$18	$3	$15	$17	:i8
+	RETURN	$0	$18	:i8
 

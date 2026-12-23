@@ -5,8 +5,9 @@ target triple = "x86_64-unknown-linux-gnu"
 
 ; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
 define zeroext i64 @execute(i64 %0, i64 %1) local_unnamed_addr #0 {
-  %3 = lshr i64 %0, %1
-  ret i64 %3
+  %3 = and i64 %1, 63
+  %4 = lshr i64 %0, %3
+  ret i64 %4
 }
 
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(none) }

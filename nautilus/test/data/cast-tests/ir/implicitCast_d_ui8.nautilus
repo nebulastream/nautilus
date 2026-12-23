@@ -1,7 +1,23 @@
 nautilus {
 execute($1:f64) :ui8 {
 Block_0($1:f64):
-	$2 = $1 cast_to ui8 :ui8
-	return ($2) :ui8
+	$2 = 256 :f64
+	$3 = $1 >= $2 :bool
+	$4 = -1 :f64
+	$5 = $1 <= $4 :bool
+	$6 = -1 :f64
+	$7 = $1 > $6 :bool
+	$8 = 256 :f64
+	$9 = $1 < $8 :bool
+	$10 = 0 :f64
+	$11 :f64
+	$12 = 0 :f64
+	$13 :f64
+	$14 = $13 cast_to ui8 :ui8
+	$15 = 255 :ui8
+	$16 = 0 :ui8
+	$17 :ui8
+	$18 :ui8
+	return ($18) :ui8
 }
 } //nautilus

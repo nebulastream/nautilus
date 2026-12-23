@@ -49,6 +49,9 @@ auto quot = a / b;     // 3
 auto rem  = a % b;     // 1  (integral types only)
 ```
 
+Cases that C++ leaves undefined, such as signed overflow, integer division by zero and oversized shift amounts, have
+defined results that are the same on every backend; see [semantics.md](semantics.md).
+
 Unary operators are also available:
 
 ```cpp

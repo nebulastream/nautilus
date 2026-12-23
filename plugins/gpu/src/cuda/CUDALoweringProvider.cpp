@@ -40,6 +40,8 @@ void CUDALoweringProvider::LoweringContext::registerGPUIntrinsics() {
 	                                   pendingGridY, pendingGridZ, hasLaunchConfig);
 	gpu::registerLaunchConfigIntrinsic(gpuIntrinsics, reinterpret_cast<void*>(nautilus_gpu_set_block), pendingBlockX,
 	                                   pendingBlockY, pendingBlockZ, hasLaunchConfig);
+	// Integer division by zero: valid in host and device code alike.
+	gpu::registerDivisionByZeroIntrinsic(gpuIntrinsics, "__builtin_trap()");
 }
 
 std::string CUDALoweringProvider::lower(std::shared_ptr<ir::IRGraph> ir, const engine::Options& options) {

@@ -9,6 +9,7 @@
 #include <limits>
 #include <span>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace nautilus::fuzz {
@@ -43,27 +44,33 @@ namespace nautilus::fuzz {
  */
 namespace detail {
 
+/// Unsigned type the wrapping helpers compute in: T's unsigned counterpart *after* integer promotion. Plain
+/// std::make_unsigned_t<T> is not enough for 8/16-bit T: uint8_t/uint16_t operands promote back to (signed) int, so
+/// e.g. `uint16_t(0xFFFF) * uint16_t(0xFFFF)` would overflow int, which is undefined behavior.
+template <typename T>
+using WrappingUnsigned = std::make_unsigned_t<decltype(+std::declval<T>())>;
+
 template <typename T>
 T wrappingAdd(T a, T b) {
-	using U = std::make_unsigned_t<T>;
+	using U = WrappingUnsigned<T>;
 	return static_cast<T>(static_cast<U>(a) + static_cast<U>(b));
 }
 
 template <typename T>
 T wrappingSub(T a, T b) {
-	using U = std::make_unsigned_t<T>;
+	using U = WrappingUnsigned<T>;
 	return static_cast<T>(static_cast<U>(a) - static_cast<U>(b));
 }
 
 template <typename T>
 T wrappingMul(T a, T b) {
-	using U = std::make_unsigned_t<T>;
+	using U = WrappingUnsigned<T>;
 	return static_cast<T>(static_cast<U>(a) * static_cast<U>(b));
 }
 
 template <typename T>
 T wrappingNeg(T a) {
-	using U = std::make_unsigned_t<T>;
+	using U = WrappingUnsigned<T>;
 	return static_cast<T>(-static_cast<U>(a));
 }
 
@@ -486,10 +493,9 @@ T evalNativeGeneric(const Ast& ast, int idx, std::span<const T> args, EvalContex
 	case Kind::Mul:
 		if constexpr (std::is_floating_point_v<T>) {
 			return static_cast<T>(l * r);
-		} else if constexpr (std::is_signed_v<T>) {
-			return wrappingMul<T>(l, r);
 		} else {
-			return static_cast<T>(l * r);
+			// Unsigned too: 8/16-bit unsigned operands promote to int, where the product can overflow.
+			return wrappingMul<T>(l, r);
 		}
 	case Kind::Div:
 		if constexpr (std::is_floating_point_v<T>) {

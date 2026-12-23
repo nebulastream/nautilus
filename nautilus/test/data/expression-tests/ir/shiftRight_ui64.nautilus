@@ -1,7 +1,9 @@
 nautilus {
 execute($1:ui64, $2:ui64) :ui64 {
 Block_0($1:ui64, $2:ui64):
-	$3 = $1 >> $2 :ui64
-	return ($3) :ui64
+	$3 = 63 :ui64
+	$4 = $2 & $3 :ui64
+	$5 = $1 >> $4 :ui64
+	return ($5) :ui64
 }
 } //nautilus
