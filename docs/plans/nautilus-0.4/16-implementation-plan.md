@@ -1899,6 +1899,15 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   may-throw intrinsic call loads in a fresh process and the exception
   reaches the landing pad ([07 §6](07-serialization.md)).
 
+- **As built (M5.6).** The container is `nir/Artifact.*`, the descriptor and its check `persist/ArtifactIO.*`, the compile
+  and the loader `backends/mlir/MLIRPayload.cpp`, the check of the object `backends/mlir/PayloadObject.*`. Differences:
+  (1) `saveModule` still writes a plain image, so that its bytes do not depend on the machine; the payload is written by
+  a new function, `saveArtifact(module, {targetCpu})`, which compiles it on demand and says why there is none. (2) The
+  0.4 lowering embeds addresses for in-process compiles as before; it emits the symbols of 07 §2.1 when it compiles a
+  payload. (3) A payload that uses the `inlining` hooks is always ineligible (`inlining`); routing them through the
+  import table is not done. (4) A module compiled through the C API gets adapters added after loading, so its payloads
+  are rejected (`module`) and its images compiled.
+
 #### M5.7 Caches L0, L1, L2 and tiers · L · deps: M5.6, M4.7
 - **Builds:** `plugins/cache/` from #528 (storage model unchanged); L0 in
   memory with LRU, its key including the module's binding environment
@@ -1957,6 +1966,15 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   ([13 §8.4](13-nir-spec.md)); warm NebulaStream wall time ≤ 40% of
   cold on the reference machine ([08 §5.1](08-caching.md)).
 
+- **As built (M5.7).** The core has the hook (`compiler/ModuleCache.*`), the plugin the three levels, the keys and the
+  directory (`plugins/cache/`, user guide `docs/cache-plugin.md`). Differences: (1) a module with a name or with imports
+  does not take part in L0 (`cache.l0=linked`), so no L0 entry pins an exporter and the eviction of pinned names is not
+  needed; L1 and L2 cover these modules. (2) The locks of the entries are 256 files by hash, not one per entry, so they
+  need no cleaning up. (3) `cpuMismatch` is reported as `cache.payloadRejected=cpu: ...` or `cpuFeature: ...`.
+  **Not done:** the `nebulastream-cache` workflow and the NebulaStream patch that sets `engine.cache.key` (they need the
+  NebulaStream repository), and with them the measurement of warm against cold; the budget of 0.05 µs/op for
+  `cache.hashMs`, which is defined on the reference machine; the cache cases of the corpus; the debug mode that traces again on a hit and compares.
+
 #### M5.8 C API on NIR · L · deps: M5.5
 - **Builds:** port of #531 ([09](09-c-api.md)): handles as `u32` ids, C
   enums generated from `Opcodes.def`, extension ops by name, modules,
@@ -2003,6 +2021,11 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   (D12).
 - **Done when:** the fixtures load and run on every backend in CI; after a
   build change, an artifact's payload is rejected and its NIR image used.
+
+- **As built (M5.9).** `nautilus/test/nir-tests/compat/<version>/` holds two images and an artifact with a `generic` payload;
+  `CompatTest.cpp` loads and runs every file on every backend and tiered, and checks that the payload is rejected with
+  `buildId`. Every pointer of the fixtures is a name, because a build id would tie them to one build. The README there
+  says how a release adds its directory; the files of a released version never change.
 
 #### M5.10 Playground MCP server · M · deps: M4.9 (and the runner port of M4.2)
 - **Builds:** MCP tools `compile`, `stages`, `run`, `benchmark`, `explain`

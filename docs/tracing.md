@@ -57,7 +57,7 @@ Executable Function
 
 ## Dual-Mode Execution
 
-Every `val<T>` type supports two modes of operation, controlled by the `engine.Compilation` option:
+Every `val<T>` type supports two modes of operation, controlled by the `engine.compilation` option:
 
 **Tracing mode** (default, when compilation is enabled): The first time a registered function is called, Nautilus traces it, compiles the trace, and caches the resulting executable. All subsequent calls execute the compiled native code directly, with no tracing overhead.
 
@@ -74,7 +74,7 @@ f(99);  // Executes compiled code directly
 
 // Direct mode:
 engine::Options options;
-options.setOption("engine.Compilation", false);
+options.setOption("engine.compilation", false);
 engine::NautilusEngine directEngine(options);
 auto g = directEngine.registerFunction(myFunc);
 g(42);  // Executes myFunc directly as C++ -- no tracing, no compilation

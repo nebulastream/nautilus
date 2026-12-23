@@ -1,0 +1,98 @@
+# Migrating from 0.3 to 0.4
+
+Code that uses `val<T>`, `static_val`, `region()`, `invoke`, the engine and modules compiles unchanged. What needs a look
+is code that relied on undefined arithmetic, that names the `bc` backend, that uses the GPU plugin, or that implements a
+plugin.
+
+## At a glance
+
+| If your code … | Do this |
+|---|---|
+| divides integers by a value that can be 0 | expect `nautilus::ArithmeticException`, see [Arithmetic](#arithmetic) |
+| shifts by the width of the type or more | expect the masked result |
+| converts out-of-range floats to integers | expect the nearest representable value; NaN gives 0 |
+| sets `engine.backend=bc`, `ENABLE_BC_BACKEND` or a `bc.*` option | use `tbc` |
+| sets `engine.tiered.backgroundPromotion` | use `engine.tiered.promotion` |
+| parses trace or IR dumps | the text format is new, see [graphs.md](graphs.md) |
+| writes GPU kernels | see [gpu.md, "Coming from 0.3"](gpu.md#coming-from-03) |
+| registers intrinsics or IR passes | see [Plugins](#plugins) |
+
+## Arithmetic
+
+These cases were undefined in 0.3: the result depended on the backend, and a division by zero could kill the process. Now
+every backend gives the same result.
+
+| Operation | 0.4 |
+|---|---|
+| `a / b`, `a % b` with `b == 0` | throws `nautilus::ArithmeticException` |
+| `MIN / -1`, `MIN % -1` (signed) | throws `nautilus::ArithmeticException` |
+| `a << n`, `a >> n` | `n` is masked to the width of the promoted type: `x << 32` is `x` for a 32-bit `x` |
+| float to integer | saturates; NaN gives 0 |
+| floating-point arithmetic | IEEE, never reordered |
+
+```cpp
+#include <nautilus/exceptions/ArithmeticException.hpp>
+
+try {
+	result = average(sum, count);
+} catch (const nautilus::ArithmeticException&) {
+	result = 0;
+}
+```
+
+The exception passes through the compiled function and runs the destructors of its `val` objects, like one thrown by an
+`invoke`d function. A divisor that is a constant other than 0 and -1 needs no check. To avoid the exception, test the
+divisor in the traced code.
+
+**Interpreted mode is different.** With `engine.compilation=false` the operators are those of C++, so the cases above are
+still undefined there. A division by zero ends the process on x86-64.
+
+## Options
+
+| 0.3 | 0.4 |
+|---|---|
+| `engine.Compilation` | `engine.compilation`; the old name still works |
+| `engine.tiered.backgroundPromotion=true` / `false` | `engine.tiered.promotion=eager` / `engine.backend=<tier-1 backend>`; the old name still works |
+| `engine.Blob.CacheDir`, `engine.Blob.CacheKey` | `engine.cache.directory`, `engine.cache.key` ([cache plugin](cache-plugin.md)); the old names still work |
+| `engine.backend=bc`, `bc.*` | `engine.backend=tbc`; `bc` fails with an error that says so |
+| `engine.backend=cuda`, `metal` | `gpu.device=cuda`, `metal`; the old values still work |
+| `ir.*` | they configure the 0.3 pipeline, except `ir.runPasses`, `ir.runOptimizationPasses` and the `ir.inline*` options |
+
+The old names stay through 0.4.x. [options.md](options.md) lists every option.
+
+If a function behaves differently in 0.4, compile it with `tracing.nirTracer=false`. This selects the 0.3 pipeline, which
+0.4 still has as a fallback. Please report the difference: the fallback will be removed.
+
+## Build
+
+- `ENABLE_BC_BACKEND` is ignored with a deprecation message. `ENABLE_BC_LIBFFI` is now `ENABLE_FFI_CLOSURES`.
+- New options: `ENABLE_CACHE_PLUGIN` (off), `ENABLE_C_API_SHARED_LIBRARY` (off).
+- The minimum compilers are Clang 19 and GCC 14.
+
+## Plugins
+
+The plugin API was internal in 0.3 and has no compatibility layer.
+
+- **Integers have no sign in the IR.** Switch on the width, and take the signedness from the operation: `div`, `rem`, `shr`,
+  the comparisons and the widening casts have a signed and an unsigned form.
+- **`IntrinsicRegistry`, `MLIRIntrinsicPlugin` and `AsmJitIntrinsicPlugin` are replaced** by the extension registry. An
+  intrinsic has a name and a version (`std.sin@1`), the native function as its fallback, and optional handlers per backend.
+  A backend without a handler calls the fallback, so a plugin works on every backend from the start.
+- **`IRGraph`, `ir::Operation` and the IR passes are replaced** by NIR (`nautilus/src/nautilus/nir/AGENTS.md`) and pass
+  hooks.
+- `plugins/AGENTS.md` shows the steps, and `plugins/std` is a complete example.
+
+## Worth adopting
+
+None of this is needed to migrate.
+
+| Feature | Helps when |
+|---|---|
+| [Explicit control flow](control-flow.md#explicit-control-flow) `If`, `While`, `For` | tracing takes long: each body is traced once |
+| [Declared effects](functions.md#declaring-what-a-callee-does) `invoke<no_throw>(f, x)` | a callee never throws but is not `noexcept` |
+| [Constant data](constant-data.md) `constData(table)` | the code reads lookup tables |
+| [Runtime bindings](engine.md#runtime-bindings) | the code captures addresses of operator state |
+| [Saved modules](engine.md#saving-loading-and-reusing-modules), [cache plugin](cache-plugin.md) | the same queries are compiled again |
+| [Named modules](engine.md#named-modules-and-imports) | modules share functions |
+| [Diagnostics](diagnostics.md) `engine.diagnostics=text` | you want to know why a trace is large |
+| [C API](c-api.md) | another language drives Nautilus |

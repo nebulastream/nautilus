@@ -14,7 +14,7 @@ The compiled function can then be called with ordinary C++ values, executing the
 
 ## Prerequisites
 
-- A **C++20** compiler: GCC 10+ or Clang 15+
+- A **C++20** compiler: GCC 14+ or Clang 19+
 - **CMake** 3.16 or later
 
 MLIR dependencies are downloaded automatically on the first build.
