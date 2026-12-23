@@ -19,6 +19,11 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
   exactly like the native fallback function.
 - Each plugin's tests run as their own ctest directory:
   `ctest --test-dir build/<preset>/plugins/<name>/test --output-on-failure`.
+- `simd.vec<T,N>` and `builtin.i128` are extension types: a value is an SSA value of NIR, not an address in a buffer, and
+  their operations and the overflow checks are extension operations. The `extension-plugin` skill is the
+  checklist for another one. A backend without a handler runs the expansion or calls the native fallback.
+- The fallback defines what an operation computes, bit for bit (NaN operands and shift amounts included).
+  `plugins/simd/test/VectorEquivalenceTest.cpp` compares every operation with it in three modes.
 - A plugin change must pass its tests on every backend it has a lowering for.
 - A plugin can add passes on NIR with `ExtensionRegistry::registerPass(PassInfo)` from a static initializer
   (`nautilus/src/nautilus/extensions/PassInfo.hpp`): at `afterConversion` or `beforeLowering`, *required* (part of the program's meaning, runs in
