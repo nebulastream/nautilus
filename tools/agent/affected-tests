@@ -58,6 +58,7 @@ ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXT
 
 FORMAT_CHECK = "./format.sh"
 DOC_CHECK = "python3 tools/doc-check/doc-check.py"
+PLAYGROUND_TEST = "npm --prefix tools/playground/server test"
 AGENT_SELF_TEST = "python3 tools/agent/affected-tests --self-test"
 
 # (regex over the repository-relative path, targets, checks), most specific first; all matches count.
@@ -110,6 +111,7 @@ RULES = [
     # tools and vendored code
     (r"^tools/nir-opt/", ["nautilus-nir-opt", NIR], []),
     (r"^tools/nir-run/", ["nautilus-nir-run", NIR], []),
+    (r"^tools/playground/server/.*\.(ts|json)$", [], [PLAYGROUND_TEST]),
     (r"^tools/stencils/", [EXECUTION], []),
     (r"^third_party/xxhash/", [NIR], []),
     (r"^third_party/(?!xxhash/)", [EXECUTION], []),
