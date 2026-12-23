@@ -98,8 +98,7 @@ private:
 			auto prov = static_cast<Provenance>(c.provenance);
 			Ref r;
 			if (isExtension(t) && c.bits == 0 && !s_.consts.bytes().empty()) {
-				// a wide constant of an extension type: its size is not known without the registry, so the bytes
-				// up to the next wide constant (or the end) are taken
+				// a wide constant of an extension type
 				r = d_.consts.internBytes(t, prov, wideBytes(old), alignOf(t));
 			} else {
 				r = d_.consts.intern(t, prov, c.bits);
@@ -110,9 +109,13 @@ private:
 	}
 
 	std::span<const std::byte> wideBytes(uint32_t constIndex) const {
-		// the extent of a wide constant is the distance to the next wide constant's offset in constBytes
 		auto& c = s_.consts.at(constIndex);
 		uint32_t end = static_cast<uint32_t>(s_.consts.bytes().size());
+		if (const auto* info = ext::ExtensionRegistry::instance().type(c.type)) {
+			return s_.consts.bytes().subspan(c.byteOffset, std::min<uint32_t>(info->size, end - c.byteOffset));
+		}
+		// The size of a type that is not registered is unknown: everything up to the next wide constant, which may
+		// include padding.
 		for (auto& other : s_.consts.records()) {
 			if (other.byteOffset > c.byteOffset && other.byteOffset < end) {
 				end = other.byteOffset;

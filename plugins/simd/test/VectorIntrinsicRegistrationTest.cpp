@@ -1,5 +1,8 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
+#include "nautilus/nir/Canonicalize.hpp"
+#include "nautilus/nir/Parser.hpp"
+#include "nautilus/nir/Printer.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <nautilus/vector.hpp>
 #include <string>
@@ -53,4 +56,25 @@ TEST_CASE("the vector intrinsics are registered without a backend", "[simd][intr
 	CHECK(registry.findIntrinsic("simd.fma_f64x4").has_value());
 	CHECK(registry.findIntrinsic("simd.lshr_i64x2").has_value());
 	CHECK_FALSE(registry.findIntrinsic("simd.fma_i32x4").has_value());
+}
+
+TEST_CASE("the canonical form keeps no padding of vector constants", "[simd][nir]") {
+	// the parser aligns a constant to its type, so 48 bytes of padding follow the first one; they are not part of it,
+	// or the hash of a module would depend on what built it
+	const auto constant = [](const std::string& digits, size_t bytes) {
+		std::string text = "x\"";
+		for (size_t i = 0; i < bytes; ++i) {
+			text += digits;
+		}
+		return text + "\"";
+	};
+	const auto parsed =
+	    nir::parse("nir 1.0\n\nfunc export @f : (ptr) -> void {\n^b0(%0: ptr):\n  store %0, " + constant("01", 16) +
+	               ":!simd.vec<i32,4>\n  store %0, " + constant("02", 64) + ":!simd.vec<i32,16>\n  ret\n}\n");
+	INFO((parsed.error ? parsed.error->str() : ""));
+	REQUIRE(parsed.ok());
+	REQUIRE(parsed.module->consts.bytes().size() == 128);
+	const auto canonical = nir::canonicalize(*parsed.module);
+	CHECK(canonical.consts.bytes().size() == 80);
+	CHECK(nir::print(canonical).find(constant("02", 64)) != std::string::npos);
 }
