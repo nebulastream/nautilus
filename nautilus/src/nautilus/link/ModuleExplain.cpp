@@ -204,17 +204,19 @@ ModuleExplanation CompiledModule::explain() const {
 		report.tiers.push_back({report.tier, report.backend, "active"});
 	}
 
-	// The registry's view of the module: its name, imports, exports and NIR.
+	// The registry's view of the module: its name and imports. It does not know a loaded or recorded module, whose NIR
+	// is kept with the state all the same.
 	const auto handle = std::static_pointer_cast<link::ModuleHandle>(link);
+	auto module = state_->persistence != nullptr ? state_->persistence->module : nullptr;
 	if (handle == nullptr) {
 		report.stage = "unregistered";
-		return report;
+	} else {
+		report.name = handle->name();
+		report.stage = link::toString(handle->stage());
+		report.importedModules = handle->importedModules();
+		module = handle->module();
 	}
-	report.name = handle->name();
-	report.stage = link::toString(handle->stage());
-	report.importedModules = handle->importedModules();
-	if (const auto module = handle->module(); module != nullptr) {
-		const auto exports = handle->exports();
+	if (module != nullptr) {
 		report.functionsAvailable = true;
 		for (const auto& function : module->functions) {
 			ModuleExplanation::Function entry;
@@ -224,9 +226,7 @@ ModuleExplanation CompiledModule::explain() const {
 			entry.blocks = function.blockCount;
 			entry.instructions = function.instCount;
 			entry.attributes = attributeNames(function.attrs);
-			for (const auto& exported : exports) {
-				entry.exported = entry.exported || exported.name == entry.name;
-			}
+			entry.exported = function.visibility == static_cast<uint8_t>(nir::Visibility::Exported);
 			report.functions.push_back(std::move(entry));
 		}
 	}

@@ -1,5 +1,6 @@
 #include "ExecutionTest.hpp"
 #include "nautilus/Engine.hpp"
+#include "nautilus/ModuleImage.hpp"
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/compiler/TieredCompiler.hpp"
 #include "nautilus/config.hpp"
@@ -121,6 +122,23 @@ TEST_CASE("Explain - a single-tier module reports its tier, backend, functions a
 
 	// the report is the same through the module's own statistics
 	CHECK(report.statistics == compiled.getStatistics());
+}
+
+TEST_CASE("Explain - a module loaded from an image reports its functions", "[explain][image]") {
+	auto engine = testing::makeEngine("tbc");
+	auto module = engine.createModule("explain.saved");
+	module.registerFunction("add_one", explainAddOne);
+	const auto image = saveModule(module.compile());
+
+	auto other = testing::makeEngine("tbc");
+	const auto report = loadModule(other, image).explain();
+	CHECK(report.stage == "unregistered");
+	REQUIRE(report.functionsAvailable);
+	const auto* function = findFunction(report, "add_one");
+	REQUIRE(function != nullptr);
+	CHECK(function->exported);
+	CHECK(function->backend == "tbc");
+	CHECK(function->instructions > 0);
 }
 
 TEST_CASE("Explain - the JSON is one well-formed object with stable keys", "[explain]") {
