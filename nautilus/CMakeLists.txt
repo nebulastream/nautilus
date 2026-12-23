@@ -75,6 +75,42 @@ if (ENABLE_TBC_BACKEND AND NOT ENABLE_FFI_CLOSURES AND TARGET dyncallback_s)
     list(APPEND EXPORT_TARGETS dyncallback_s)
 endif ()
 
+if (ENABLE_C_API_SHARED_LIBRARY)
+    # libnautilus-c: the C API as one shared library with nautilus linked in statically. It exports the nautilus_*
+    # functions and nothing else, so that a binding links one artifact and no C++ or LLVM symbol leaks into its process.
+    # The sources are compiled into it, not taken from the archive, where nothing would refer to them.
+    set(NAUTILUS_C_API_SOURCES
+            src/nautilus/api/c/CommonCApi.cpp
+            src/nautilus/api/c/BuilderCApi.cpp
+            src/nautilus/api/c/CallAdapters.cpp
+            src/nautilus/api/c/EngineCApi.cpp
+            src/nautilus/api/c/ImageCApi.cpp
+            src/nautilus/api/c/IrCApi.cpp)
+    add_library(nautilus-c SHARED ${NAUTILUS_C_API_SOURCES})
+    target_include_directories(nautilus-c PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(nautilus-c PRIVATE nautilus fmt::fmt)
+    if (ENABLE_LOGGING)
+        target_link_libraries(nautilus-c PRIVATE spdlog::spdlog)
+    endif ()
+    target_compile_definitions(nautilus-c PRIVATE NAUTILUS_C_API_BUILD)
+    set_target_properties(nautilus-c PROPERTIES
+            CXX_VISIBILITY_PRESET hidden
+            VISIBILITY_INLINES_HIDDEN ON
+            VERSION ${PROJECT_VERSION}
+            SOVERSION 0)
+    if (APPLE)
+        target_link_options(nautilus-c PRIVATE
+                "LINKER:-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/src/nautilus/api/c/exports.txt")
+    elseif (UNIX)
+        target_link_options(nautilus-c PRIVATE
+                "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/nautilus/api/c/exports.map"
+                "LINKER:--exclude-libs,ALL")
+    endif ()
+    install(TARGETS nautilus-c
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif ()
+
 # No PUBLIC_HEADER DESTINATION: it would apply to every target in this call,
 # and fmt sets PUBLIC_HEADER with relative paths that CMake resolves against
 # this dir (not fmt's source dir), which breaks `cmake --install`. Nautilus's

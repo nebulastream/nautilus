@@ -5,7 +5,9 @@
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/nir/Inst.hpp"
+#include "nautilus/nir/Operands.hpp"
 #include "nautilus/tracing/FunctionNameCache.hpp"
 #include <cstdio>
 #include <llvm/ADT/APFloat.h>
@@ -148,6 +150,8 @@ private:
 	M::OpBuilder& builder_;
 	M::Location loc_;
 	M::ModuleOp module_;
+	/// Numbers the globals that hold the constants of extension types.
+	uint32_t extensionConstants_ = 0;
 	bool resolveNames_ = false;
 	bool demangle_ = true;
 	bool inlineInvokeCalls_ = false;
@@ -379,9 +383,33 @@ private:
 		}
 	}
 
+	/// A constant of an extension type: its bytes are a constant of the module, which LLVM folds the load of.
+	M::Value extensionConstant(const nir::ConstRecord& record) {
+		const auto type = mlirType(static_cast<TypeId>(record.type));
+		const auto& info = *ext::ExtensionRegistry::instance().type(record.type);
+		const auto bytes = m_.consts.wideBytes(record, info.size);
+		const auto name = "nautilus.constant." + std::to_string(extensionConstants_++);
+		const auto array = M::LLVM::LLVMArrayType::get(builder_.getI8Type(), info.size);
+		M::LLVM::GlobalOp global;
+		{
+			M::OpBuilder::InsertionGuard guard(builder_);
+			builder_.setInsertionPointToStart(module_.getBody());
+			global = M::LLVM::GlobalOp::create(
+			    builder_, loc_, array, /*isConstant=*/true, M::LLVM::Linkage::Internal, name,
+			    builder_.getStringAttr(llvm::StringRef(reinterpret_cast<const char*>(bytes.data()), bytes.size())),
+			    info.align);
+		}
+		auto load = M::LLVM::LoadOp::create(builder_, loc_, type, M::LLVM::AddressOfOp::create(builder_, loc_, global));
+		load.setAlignment(info.align);
+		return load;
+	}
+
 	M::Value val(nir::Ref r) {
 		if (nir::isConstRef(r)) {
 			const auto& record = m_.consts.record(r);
+			if (nir::isExtension(static_cast<TypeId>(record.type))) {
+				return extensionConstant(record);
+			}
 			return constantOf(static_cast<TypeId>(record.type), record.bits);
 		}
 		const auto value = values_[r];
@@ -832,11 +860,8 @@ private:
 			                              " has no lowering");
 		}
 		llvm::SmallVector<M::Value> operands;
-		for (const nir::Ref ref : {inst.a, inst.b, inst.c}) {
-			if (ref != nir::NONE && (nir::isConstRef(ref) || ref < insts_.size())) {
-				operands.push_back(val(ref));
-			}
-		}
+		nir::forEachRef(inst, m_.extra.data(), nir::Level::SSA,
+		                [&](const uint32_t& ref) { operands.push_back(val(ref)); });
 		const auto result = (*lowering)(builder_, loc_, m_, inst, operands);
 		if (result) {
 			bind(id, result);
@@ -1155,7 +1180,7 @@ private:
 			break;
 		}
 		case CalleeKind::Intrinsic: {
-			const auto* info = ext::ExtensionRegistry::instance().intrinsic(callee.target);
+			const auto* info = nir::intrinsicOf(m_, callee);
 			if (info == nullptr) {
 				throw RuntimeException("mlir: an intrinsic callee that is not registered");
 			}

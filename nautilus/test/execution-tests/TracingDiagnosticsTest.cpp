@@ -77,9 +77,10 @@ std::vector<val<int64_t>> escapedStorage;
 	return i;
 }
 
+template <int N>
 [[maybe_unused]] val<int64_t> manyBranches(val<int64_t> x) {
 	val<int64_t> r = 0;
-	for (static_val<int> i = 0; i < 40; i++) {
+	for (static_val<int> i = 0; i < N; i++) {
 		if (x > i) {
 			r = r + 1;
 		}
@@ -120,7 +121,7 @@ TEST_CASE("Diagnostics: NAUT-T002 path explosion and NAUT-T003 replay share", "[
 		options.setOption("tracing.diagnostics.maxPasses", 10);
 		options.setOption("tracing.diagnostics.replayedOperations", 50);
 	});
-	auto compiled = engine.registerFunction(manyBranches);
+	auto compiled = engine.registerFunction(manyBranches<200>);
 	REQUIRE(compiled(5) == 5);
 	auto stats = compiled.getStatistics();
 	REQUIRE(stats != nullptr);
@@ -133,7 +134,8 @@ TEST_CASE("Diagnostics: NAUT-T002 path explosion and NAUT-T003 replay share", "[
 	}
 	INFO(codes);
 	CHECK(codes.find("NAUT-T002") != std::string::npos);
-	// 40 chained branches are one first run and 80 re-runs, which take most of the tracing time
+	// 200 chained branches are one first run and 400 re-runs, which take over 90% of the tracing time. The share is of
+	// wall-clock time: with a few branches, one preemption or page fault in the first run brings it below the half.
 	CHECK(codes.find("NAUT-T003") != std::string::npos);
 	const auto* message = stats->find("diagnostics.0.message");
 	REQUIRE(message != nullptr);
@@ -145,7 +147,7 @@ TEST_CASE("Diagnostics: no warning below the thresholds", "[diagnostics]") {
 		SKIP("No compilation backend available");
 	}
 	auto engine = testing::makeEngine(nirBackend());
-	auto compiled = engine.registerFunction(manyBranches);
+	auto compiled = engine.registerFunction(manyBranches<40>);
 	REQUIRE(compiled(5) == 5);
 	auto stats = compiled.getStatistics();
 	REQUIRE(stats != nullptr);

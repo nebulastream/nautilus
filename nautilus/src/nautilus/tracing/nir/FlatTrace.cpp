@@ -83,24 +83,6 @@ void TagMap::erase(const Snapshot& key) {
 	table_[hole].epoch = 0;
 }
 
-void TagMap::eraseFrom(uint32_t firstOp) {
-	// the survivors are written back into a table of the next epoch
-	std::vector<Entry> survivors;
-	for (size_t i = 0; i < capacity_; ++i) {
-		if (table_[i].epoch == epoch_ && table_[i].op < firstOp) {
-			survivors.push_back(table_[i]);
-		}
-	}
-	size_ = 0;
-	if (++epoch_ == 0) {
-		std::memset(static_cast<void*>(table_), 0, capacity_ * sizeof(Entry));
-		epoch_ = 1;
-	}
-	for (const auto& entry : survivors) {
-		set(entry.key, entry.op);
-	}
-}
-
 void TagMap::grow() {
 	Entry* old = table_;
 	const size_t oldCapacity = capacity_;
@@ -158,17 +140,17 @@ FlatTrace::FlatTrace(nir::Module& module) : module_(&module) {
 	createBlock();
 }
 
+void FlatTrace::recycle(RecordList& ops) {
+	// only the memory of a list that outgrew its place in the block; one that grew very large is not worth keeping
+	if (!ops.isInline() && ops.capacity() <= 4096 && spareLists_.size() < 1024) {
+		ops.clear();
+		spareLists_.push_back(std::move(ops));
+	}
+}
+
 void FlatTrace::recycleBlocks() {
 	for (auto& block : blocks) {
-		// a vector that grew very large is not worth keeping
-		if (block.ops.capacity() <= 4096 && spareVectors_.size() < 1024) {
-			block.ops.clear();
-			spareVectors_.push_back(std::move(block.ops));
-		}
-		if (block.preds.capacity() <= 64 && spareVectors_.size() < 1024) {
-			block.preds.clear();
-			spareVectors_.push_back(std::move(block.preds));
-		}
+		recycle(block.ops);
 	}
 	blocks.clear();
 }
@@ -197,6 +179,7 @@ void FlatTrace::reset(nir::Module& module) {
 	cursor_ = 0;
 	openCheckpoints_ = 0;
 	predLog_.clear();
+	tagLog_.clear();
 	tags.clear();
 	recs.push_back(nir::Inst {});
 	meta.push_back({});
@@ -207,7 +190,14 @@ uint32_t FlatTrace::appendTo(uint32_t block, const nir::Inst& inst, uint8_t flag
 	const auto id = static_cast<uint32_t>(recs.size());
 	recs.push_back(inst);
 	meta.push_back(RecordMeta {0, Type::v, flags, block});
-	blocks[block].ops.push_back(id);
+	auto& ops = blocks[block].ops;
+	if (ops.size() == RecordList::INLINE_CAPACITY && ops.isInline() && !spareLists_.empty()) {
+		RecordList spare = std::move(spareLists_.back());
+		spareLists_.pop_back();
+		spare.append(ops.begin(), ops.end());
+		ops = std::move(spare);
+	}
+	ops.push_back(id);
 	return id;
 }
 
@@ -232,20 +222,15 @@ void FlatTrace::markOperation(uint32_t first, const Snapshot* snapshot, TypedVal
 	// a snapshot without a tag is the one of an operation recorded optimistically: it has no entry
 	if (snapshot != nullptr && snapshot->getTag() != nullptr) {
 		tags.set(*snapshot, first);
+		if (openCheckpoints_ > 0) {
+			tagLog_.push_back(*snapshot);
+		}
 	}
 }
 
 uint32_t FlatTrace::createBlock() {
 	const auto id = static_cast<uint32_t>(blocks.size());
 	blocks.emplace_back();
-	if (!spareVectors_.empty()) {
-		blocks.back().ops = std::move(spareVectors_.back());
-		spareVectors_.pop_back();
-	}
-	if (!spareVectors_.empty()) {
-		blocks.back().preds = std::move(spareVectors_.back());
-		spareVectors_.pop_back();
-	}
 	// a block belongs to the region that was open when it was made; a region's entry block is re-stamped by addRegion
 	blocks.back().region = currentRegion;
 	return id;
@@ -349,11 +334,11 @@ uint32_t FlatTrace::processControlFlowMerge(uint32_t op) {
 	const auto position =
 	    static_cast<size_t>(std::lower_bound(reference.ops.begin(), reference.ops.end(), op) - reference.ops.begin());
 	auto& mergeBlock = blocks[merged];
-	mergeBlock.ops.assign(reference.ops.begin() + static_cast<std::ptrdiff_t>(position), reference.ops.end());
+	mergeBlock.ops.append(reference.ops.begin() + position, reference.ops.end());
 	for (auto id : mergeBlock.ops) {
 		meta[id].block = merged;
 	}
-	reference.ops.resize(position);
+	reference.ops.truncate(position);
 
 	nir::Inst jump {};
 	jump.op = static_cast<uint16_t>(nir::Op::Br);
@@ -361,7 +346,8 @@ uint32_t FlatTrace::processControlFlowMerge(uint32_t op) {
 	appendTo(referenceIndex, jump, RecJump);
 	appendTo(currentBlock_, jump, RecJump);
 
-	mergeBlock.preds = {referenceIndex, currentBlock_};
+	mergeBlock.preds.push_back(referenceIndex);
+	mergeBlock.preds.push_back(currentBlock_);
 	const auto previousCurrent = currentBlock_;
 	setCurrentBlock(merged);
 
@@ -386,6 +372,7 @@ FlatTrace::Checkpoint FlatTrace::checkpoint(uint32_t entryBlock) {
 	cp.entryBlock = entryBlock;
 	cp.currentRegion = currentRegion;
 	cp.predLog = predLog_.size();
+	cp.tagLog = tagLog_.size();
 	cp.regionLogSize = regionLog.size();
 	++openCheckpoints_;
 	return cp;
@@ -402,11 +389,17 @@ void FlatTrace::release(const Checkpoint&) {
 	--openCheckpoints_;
 	if (openCheckpoints_ == 0) {
 		predLog_.clear();
+		tagLog_.clear();
 	}
 }
 
 void FlatTrace::rollback(const Checkpoint& cp) {
-	tags.eraseFrom(cp.records);
+	// only the tag-map entries the scope added: an arm that restarts at a native branch usually added none, and a walk
+	// of the table per restart would make a chain of such arms quadratic
+	while (tagLog_.size() > cp.tagLog) {
+		tags.erase(tagLog_.back());
+		tagLog_.pop_back();
+	}
 	// the predecessors added to blocks that existed before the checkpoint (the others are dropped below)
 	while (predLog_.size() > cp.predLog) {
 		const auto block = predLog_.back();
@@ -417,12 +410,9 @@ void FlatTrace::rollback(const Checkpoint& cp) {
 	}
 	// the entry block of the scope keeps the records it had; every other older block got none
 	auto& entry = blocks[cp.entryBlock].ops;
-	entry.erase(std::lower_bound(entry.begin(), entry.end(), cp.records), entry.end());
+	entry.truncate(static_cast<size_t>(std::lower_bound(entry.begin(), entry.end(), cp.records) - entry.begin()));
 	while (blocks.size() > cp.blocks) {
-		if (blocks.back().ops.capacity() <= 4096 && spareVectors_.size() < 1024) {
-			blocks.back().ops.clear();
-			spareVectors_.push_back(std::move(blocks.back().ops));
-		}
+		recycle(blocks.back().ops);
 		blocks.pop_back();
 	}
 	recs.resize(cp.records);
@@ -493,7 +483,7 @@ void FlatTrace::collapseRegionSeams() {
 		for (auto id : block.ops) {
 			meta[id].block = predecessorIndex;
 		}
-		predecessor.ops.insert(predecessor.ops.end(), block.ops.begin(), block.ops.end());
+		predecessor.ops.append(block.ops.begin(), block.ops.end());
 		if (!block.ops.empty()) {
 			forEachTarget(recs[block.ops.back()], [&](uint32_t& successor) {
 				auto& preds = blocks[successor].preds;

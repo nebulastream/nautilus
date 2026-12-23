@@ -1,5 +1,7 @@
 #include "nautilus/tracing/TracingInterface.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
+#include "nautilus/tracing/TracingDiagnostics.hpp"
 
 namespace nautilus::tracing {
 
@@ -53,6 +55,15 @@ void TracingInterface::traceContinue() {
 
 void TracingInterface::traceExplicitReturn(Type, const TypedValueRef&) {
 	throw NotImplementedException("this tracer cannot record explicit control flow");
+}
+
+void TracingInterface::invalidExit(const std::string& message, const std::string& hint, const SourceLocation& at) {
+	TracingDiagnostic diagnostic {"NAUT-T005", "invalid exit", message, hint, {}, 0, {}};
+	if (at.isKnown()) {
+		diagnostic.file = at.file;
+		diagnostic.line = at.line;
+	}
+	throw RuntimeException(diagnostic.toText());
 }
 
 } // namespace nautilus::tracing

@@ -3,6 +3,7 @@
          File.cpp
          ChunkPool.cpp
          ExceptionTransport.cpp
+         ExplicitExit.cpp
          DeclarationChecks.cpp
          Symbols.cpp
          RuntimeBindings.cpp)

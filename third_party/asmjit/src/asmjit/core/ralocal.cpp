@@ -683,6 +683,9 @@ Error RALocalAllocator::allocInst(InstNode* node) noexcept {
             if (reassignedId != RAAssignment::kPhysNone) {
               ASMJIT_PROPAGATE(onMoveReg(group, workId, reassignedId, assignedId));
               allocableRegs ^= Support::bitMask(reassignedId);
+              // [Nautilus] The instruction does not use this register, so nothing else records that the function writes
+              // it: a callee-saved one was not saved in the prolog, and the caller lost its value.
+              _clobberedRegs[group] |= Support::bitMask(reassignedId);
               continue;
             }
           }

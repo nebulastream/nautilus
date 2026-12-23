@@ -18,6 +18,7 @@ callee #c6 = external #p3 : (i64) -> i64 attrs(noUnwind)
 callee #c7 = external #p4 : (i8 zext) -> i8 zext attrs(noUnwind)
 callee #c8 = external #p5 : (i64) -> void attrs(noUnwind)
 callee #c9 = external #p0 : (i64, i64) -> i64
+callee #c10 = internal @tointeger : (f64) -> i64 attrs(noUnwind)
 
 func export @viaExt : (i64, i64) -> i64 {
 ^b0(%0: i64, %1: i64):
@@ -120,3 +121,23 @@ func export @ret3 : (i64) -> i64 {
   ret %3
 }
 ; run @ret3(2) = 120
+
+; A callee that is small enough to be lowered in place, with a conversion whose out-of-range cases are in cold code.
+func @tointeger : (f64) -> i64 attrs(noUnwind) {
+^b0(%0: f64):
+  %1 = cast.fptosi %0 : i64
+  ret %1
+}
+func export @inlined_conversion : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = cast.sitofp %0 : f64
+  %3 = cast.sitofp %1 : f64
+  %4 = mul %2, %2
+  %5 = mul %4, %4
+  %6 = call #c10(%5)
+  %7 = call #c10(%3)
+  %8 = add %6, %7
+  ret %8
+}
+; run @inlined_conversion(3, -4) = 77
+; run @inlined_conversion(1000000, -7) = 9223372036854775800

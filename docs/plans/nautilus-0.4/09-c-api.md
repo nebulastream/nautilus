@@ -8,6 +8,71 @@ A C interface for building, inspecting, verifying, serializing and compiling
 NIR without the C++ tracing frontend. It is designed to be used from C and
 bound mechanically from other languages (Rust via bindgen, Python, Zig).
 
+### 1.1 Two builders
+
+There are two ways to write a function through the C API:
+
+1. **The structured builder** (`nautilus/c/builder.h`, built first). Control flow opens and closes
+   (`nautilus_begin_if`/`_end_if`, `nautilus_begin_loop`/`_loop_while`/`_loop_step`/`_end_loop`,
+   `nautilus_begin_for`/`_end_for`, break, continue, return) and state lives in variables. It is the explicit
+   control flow of [01 §5](01-tracing-frontend.md) without the callables: `ModuleRecorder` and `FunctionRecorder`
+   (`tracing/nir/ModuleRecorder.*`) write the same pre-SSA records through a `NirTracer` that records
+   optimistically, so there is one pass, no snapshot and no replay. The conversion builds SSA from it as it does
+   for a traced function. This is the builder for users and bindings: a caller needs neither blocks nor phis.
+2. **The NIR builder and inspector** (`nautilus/c/ir.h`, §2 and §3). It writes and reads SSA-level NIR record by
+   record, for tools that have SSA already.
+
+Rules of the structured builder:
+
+- A value handle is `{u32 id, u32 function}`; function numbers come from one process-wide counter. A value belongs
+  to the construct it was made in; a use after that construct closed, or in another function, is
+  `NAUTILUS_ERROR_STALE_HANDLE`.
+- Errors are sticky per function: the first one is returned by `nautilus_function_finish`.
+- Signedness is part of the types of the C API, as in the pre-SSA level.
+- A module is written out and verified once, at the first compile or print, and is immutable from then on.
+- For every exported function the module gets a hidden one, `<name>$call(const NautilusScalar* args, void* result)`,
+  which `nautilus_executable_call` runs. It gives every signature one entry point without a foreign function
+  library, on every backend.
+- The recorder infers which functions cannot throw over the call graph, from the checked divisions and the calls out of
+  the module. It starts from "does not throw", so recursion alone does not make a function one that may throw.
+- A builder does not belong to an engine, because a module may be compiled by several. The compile names the pointer
+  entries of a copy with the namer (and the build ids) of its engine.
+- Bindings and the per-call resolver are part of the options that a compile or load already takes
+  (`nautilus_options_set_binding`, `nautilus_options_set_resolver`), instead of a `NautilusBindings` handle.
+- Signatures are only known at run time, and the thunks of an import that may throw are C++ functions for one signature.
+  Such an import is therefore called through the `$call` function of the exporter, whose signature is always the same;
+  the function itself is listed as an import too, so that linking checks its signature.
+- A native callee that cannot throw reports an error with `nautilus_raise`. The intrinsic `core.check_raised`, which may
+  throw, turns it into an exception where the builder asks for it. It is a registered intrinsic so that its thunk needs
+  no name and an image that uses it stays portable.
+- An image that has no `$call` functions, as one of the C++ API, gets them when the C API loads it. The executable keeps the
+  module without them, so that saving it gives the same image. NIR does not record the sign of a 64-bit integer, so a
+  loaded function takes an `I64` and a `U64` for each and returns an `I64`.
+
+Rules of `ir.h`, where they add to or differ from §3:
+
+- A module is built until `nautilus_ir_module_finish`, which encodes the functions, puts their blocks into the layout of
+  [13 §6.3](13-nir-spec.md) (`passes::layoutBlocks`) and verifies them. Every other source of a module gives a finished and
+  verified one, so there is no separate `nautilus_ir_verify`.
+- A function builder draws a revision of its own for its blocks and values, so a value of another function is rejected
+  while building too. Finishing renumbers them.
+- `nautilus_ir_save` refuses a module with imports: the bundled bodies are those of the exporters that an engine linked,
+  which only an executable has.
+- Bindings and the resolver come with the options of a compile, as for the structured builder. `nautilus_ir_load` takes
+  none, and what the image refers to is checked when it is compiled.
+- An image is inspected without loading it by `nautilus_image_inspect` (`nautilus/c/image.h`) instead of a
+  `nautilus_ir_inspect`.
+- Types are the `NautilusType` of the structured builder. NIR has no signed types, so the types of values are reported
+  as the signed ones and an operation has a flag; signatures tell the extension of narrow integers.
+- An extension type is `NAUTILUS_TYPE_EXTENSION` plus its `TypeId`, which `nautilus_ir_extension_type` finds by name. Only
+  `ir.h` takes one; the structured builder and `nautilus_executable_call` have the core types. `nautilus_image_inspect`
+  reports `NAUTILUS_TYPE_EXTENSION` itself, because the ids of an image are local to it. Extension operations with
+  immediates cannot be built yet. Backends other than `mlir` reject extension types until legalization (M3.7) gives them
+  stack slots.
+- An import that may throw is called through its `$call` function here as well. `nautilus_ir_compile` rejects others.
+- The diagnostic code is a string of its own (`nautilus_last_error_diagnostic`); the function and the instruction are in
+  the message.
+
 ## 2. Carried over from #531
 
 - **Headers:**
@@ -102,8 +167,9 @@ bound mechanically from other languages (Rust via bindgen, Python, Zig).
     resolver resolves (13 §5.7); may-throw intrinsic calls need none,
     because their thunk is registered with the intrinsic
     ([13 §4.6.1](13-nir-spec.md)).
-- **Levels:** C builders produce SSA-level NIR directly. The verifier
-  rejects pre-SSA constructs.
+- **Levels:** the builder of `ir.h` produces SSA-level NIR directly, and the
+  verifier rejects pre-SSA constructs there. The structured builder (§1.1)
+  records pre-SSA NIR and goes through the conversion.
 - **Diagnostics:** `nautilus_ir_verify`, `nautilus_ir_load` and the text
   parser report the stable code of [13 §6.6](13-nir-spec.md) (`NIR-V`,
   `NIR-L`, `NIR-P`) in the last error, as a string and as its numeric part,

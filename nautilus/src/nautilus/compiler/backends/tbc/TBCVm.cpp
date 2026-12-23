@@ -26,8 +26,17 @@ DCCallVM* tlsDyncallVM() {
 void doExtCall(const CallSite& site, void* target, uint64_t* fp, uint16_t dstReg) {
 	DCCallVM* vm = tlsDyncallVM();
 	dcReset(vm);
+#if defined(__APPLE__) && defined(__aarch64__)
+	size_t integerArgs = 0; // the integer and pointer arguments so far: the first 8 are in registers
+#endif
 	for (size_t i = 0; i < site.argRegs.size(); ++i) {
 		const uint16_t r = site.argRegs[i];
+#if defined(__APPLE__) && defined(__aarch64__)
+		const bool inRegister = integerArgs < 8;
+		integerArgs += site.argTypes[i] != Type::f32 && site.argTypes[i] != Type::f64;
+#else
+		constexpr bool inRegister = true;
+#endif
 		switch (site.argTypes[i]) {
 		case Type::b:
 			dcArgBool(vm, readReg<bool>(fp, r));
@@ -42,20 +51,21 @@ void doExtCall(const CallSite& site, void* target, uint64_t* fp, uint16_t dstReg
 		// uint8_t 255 would reach the callee as -1. Where every argument takes
 		// a full register or 8-byte stack slot, passing the zero-extended value
 		// as an int is the same call. Apple arm64 packs stack arguments by
-		// size, so it keeps the narrow form there.
+		// size, so those keep the narrow form; the callee reads only their own
+		// bytes. In a register it relies on the extension by the caller.
 		case Type::ui8:
-#if defined(__APPLE__) && defined(__aarch64__)
-			dcArgChar(vm, static_cast<DCchar>(readReg<uint8_t>(fp, r)));
-#else
-			dcArgInt(vm, static_cast<DCint>(readReg<uint8_t>(fp, r)));
-#endif
+			if (inRegister) {
+				dcArgInt(vm, static_cast<DCint>(readReg<uint8_t>(fp, r)));
+			} else {
+				dcArgChar(vm, static_cast<DCchar>(readReg<uint8_t>(fp, r)));
+			}
 			break;
 		case Type::ui16:
-#if defined(__APPLE__) && defined(__aarch64__)
-			dcArgShort(vm, static_cast<DCshort>(readReg<uint16_t>(fp, r)));
-#else
-			dcArgInt(vm, static_cast<DCint>(readReg<uint16_t>(fp, r)));
-#endif
+			if (inRegister) {
+				dcArgInt(vm, static_cast<DCint>(readReg<uint16_t>(fp, r)));
+			} else {
+				dcArgShort(vm, static_cast<DCshort>(readReg<uint16_t>(fp, r)));
+			}
 			break;
 		case Type::i32:
 		case Type::ui32:

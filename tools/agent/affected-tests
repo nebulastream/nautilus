@@ -34,6 +34,7 @@ VALUE = "nautilus-value-tests"
 COMMON = "nautilus-common-tests"
 NIR = "nautilus-nir-tests"
 EXTENSION = "nautilus-extension-tests"
+C_API = "nautilus-c-api-tests"
 API_COMPAT = "nautilus-api-compat-tests"
 LLVM_IR = "nautilus-llvm-ir-test"
 PLUGINS = {
@@ -50,7 +51,7 @@ OPTIONAL = {
     LLVM_IR, API_COMPAT, "nautilus-benchmarks", "nautilus-fuzz-replay", "nautilus-gpu-execution-tests",
     "nautilus-gpu-tracing-tests", "nautilus-gpu-codegen-tests",
 }
-ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXTENSION}
+ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXTENSION, C_API}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
 
 FORMAT_CHECK = "./format.sh"
@@ -73,6 +74,7 @@ RULES = [
     (r"^nautilus/include/", ALL, []),
     # the library, by subsystem
     (r"^nautilus/src/nautilus/nir/", [NIR, EXECUTION, TRACING], []),
+    (r"^nautilus/src/nautilus/(api/c/|tracing/nir/)", [C_API], []),
     (r"^nautilus/src/nautilus/tracing/", [TRACING_UNIT, TRACING, EXECUTION, VALUE], []),
     (r"^nautilus/src/nautilus/compiler/ir/", [IR_PASS, TRACING, EXECUTION], []),
     (r"^nautilus/src/nautilus/compiler/backends/mlir/", [EXECUTION, LLVM_IR], []),
@@ -93,6 +95,7 @@ RULES = [
     (r"^nautilus/test/common/", [COMMON], []),
     (r"^nautilus/test/nir-tests/", [NIR], []),
     (r"^nautilus/test/extension-tests/", [EXTENSION], []),
+    (r"^nautilus/test/c-api-tests/", [C_API], []),
     (r"^nautilus/test/api-compat/", [API_COMPAT], []),
     (r"^nautilus/test/llvm-ir-test/", [LLVM_IR], []),
     (r"^nautilus/test/fuzz/", ["nautilus-fuzz-replay"], []),

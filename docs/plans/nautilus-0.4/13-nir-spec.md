@@ -553,7 +553,7 @@ struct CalleeRecord {    // 16 bytes
 | 0 | **internal** | function index | a function defined in this module | yes |
 | 1 | **external** | `pointers` index, kind callee or destructor | a native C/C++ function of the host process, called with `invoke` in C++ | only if the pointer is `Portable` (§4.7) |
 | 2 | **imported** | `imports` index | an exported function of another module, through its import slot (§4.4.2) | yes, by name |
-| 3 | **intrinsic** | in memory: the process's intrinsic id in the `ExtensionRegistry`; in an image: `extensions` index of kind intrinsic | a plugin function registered by name, with a native fallback (§4.6.1) | yes, by name |
+| 3 | **intrinsic** | `extensions` index of kind intrinsic, in memory and in an image; a backend looks the name up in the `ExtensionRegistry` | a plugin function registered by name, with a native fallback (§4.6.1) | yes, by name |
 
 - `signature` must equal the target's: the function's signature (kind 0),
   the import's (kind 2), the registered intrinsic's (kind 3), or the

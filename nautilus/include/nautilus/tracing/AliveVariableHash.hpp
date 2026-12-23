@@ -89,12 +89,19 @@ class AliveVariableHash {
 	static constexpr uint64_t HASH_MULTIPLIER = 0x9e3779b97f4a7c15; // Golden ratio constant for good mixing
 
 	std::vector<uint32_t> counts;
+	// The entries from here on are zero: nothing incremented them since the last reset. The table itself keeps the size
+	// the largest trace of the thread needed, which says nothing about the current one.
+	size_t top = 0;
 	size_t aliveCount = 0;
 	uint64_t alive_hash = 0;
 
-	// out of line so that the inline increment stays small: a vector's growth is the rare case
-	__attribute__((noinline)) void grow(uint32_t id) {
-		counts.resize(id + 1, 0);
+	// Out of line so that the inline increment stays small. In steps, so that it is not called for every new ref.
+	__attribute__((noinline)) void raiseTop(uint32_t id) {
+		constexpr size_t STEP = 64;
+		top = static_cast<size_t>(id) + STEP;
+		if (top > counts.size()) {
+			counts.resize(top, 0);
+		}
 	}
 
 public:
@@ -112,8 +119,8 @@ public:
 	 * @param id Variable identifier (32-bit value)
 	 */
 	inline void increment(uint32_t id) noexcept {
-		if (__builtin_expect(id >= counts.size(), 0)) {
-			grow(id);
+		if (__builtin_expect(id >= top, 0)) {
+			raiseTop(id);
 		}
 		uint32_t& c = counts[id];
 		alive_hash ^= (id * HASH_MULTIPLIER) * c;
@@ -232,9 +239,20 @@ public:
 		// destructed -- and the fill is linear in the highest ref seen, paid once per
 		// pass of every scope.
 		if (aliveCount != 0) {
-			std::fill(counts.begin(), counts.end(), 0);
-			aliveCount = 0;
+			// What is left is mostly the value a scope wrote to a variable declared outside it, one of the last refs:
+			// look for the live entries from the end. The fill takes over after an eighth of the table, so that an
+			// old ref costs little more than the fill alone.
+			size_t i = top;
+			for (const size_t stop = i - i / 8; i > stop && aliveCount != 0; --i) {
+				aliveCount -= counts[i - 1] != 0 ? 1 : 0;
+				counts[i - 1] = 0;
+			}
+			if (aliveCount != 0) {
+				std::fill(counts.begin(), counts.begin() + static_cast<std::ptrdiff_t>(i), 0);
+				aliveCount = 0;
+			}
 		}
+		top = 0;
 		alive_hash = 0;
 	}
 };

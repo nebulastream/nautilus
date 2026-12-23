@@ -212,7 +212,8 @@ numbers of the table. Open rows, in the order their dependencies allow:
 
 1. **Row 13 (M5.6, M5.7, M5.9):** native payloads, the caches L0/L1/L2, compatibility fixtures. Needs row 12, which is in.
 2. **Row 16 (M6.5–M6.7):** extension types, the plugin migration, the diagnostics catalog. Needs row 11, which is in.
-3. **Row 14 (M5.8, M5.10):** the C API and the playground MCP server; beside rows 13 and 16.
+3. **Row 14 (M5.8, M5.10):** the C API and the playground MCP server; beside rows 13 and 16. The structured builder and
+   the engine part of the C API are in ([M5.8, "As built"](#m58-c-api-on-nir--l--deps-m55)).
 4. **Rows 17 and 18 (M7):** the GPU plugin, after rows 13, 15 and 16.
 5. **Row 19 (M8):** documentation, release validation, merge and tag.
 
@@ -1976,6 +1977,25 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
 - **Done when:** [09 §4](09-c-api.md), including the round trip with namer
   and resolver set on the engine, and a namer given only to
   `nautilus_ir_save` that gives a `Portable` image without payloads.
+- **As built (first part).** The structured builder of [09 §1.1](09-c-api.md), which the plan did not have: the explicit
+  control flow of M2.5 as open/close calls (`ModuleRecorder`, `FunctionRecorder`), `nautilus/c/{common,builder,engine}.h`,
+  compilation through the tiered compiler (`JITCompiler::compileRecorded`), `nautilus_executable_call` with exceptions as a
+  status, raw function pointers for functions that cannot throw, stale handles rejected, `libnautilus-c`
+  (`ENABLE_C_API_SHARED_LIBRARY`) with the export test in a CI leg, `docs/c-api.md`. Tests: `nautilus/test/c-api-tests`, strict
+  C11 programs on every backend. Measured in a cloud session (300 branches, `asmjit`,
+  recording and compilation together): 2.1 ms through the C API, 1.8 ms for the explicit C++ constructs (0.3 ms of it
+  tracing) and 9.7 ms for native `if`s (8.0 ms of it tracing). The build calls of the C API take 0.13 ms, but the conversion
+  of the recorded module, a part of tracing in C++, belongs to its compilation, as does the verification of the module
+  (about a quarter of the instructions of a build and compile).
+- **As built (second part).** Everything else of the list above, with the differences that [09 §1.1](09-c-api.md) lists:
+  `nautilus/c/image.h` (save, load, inspect), `nautilus/c/ir.h` (SSA-level builder, inspection, optional passes, canonical
+  form, hash, text), namer, resolver and bindings, imports and data objects, native callees that throw through a capture
+  thunk or report an error with `nautilus_raise`, intrinsics and extension ops by name, diagnostic codes. The C enum of the
+  operations is checked against `Opcodes.def` by static assertions instead of being generated, so that the header stays
+  readable. Bindings for Rust are generated and run by `nautilus/test/c-api-tests/rust` (`ENABLE_C_API_RUST_TEST`) in the CI
+  leg of the shared library. Values of extension types are made in `ir.h` and run on `mlir` through `NirExtensionHooks`,
+  which now also covers constants and the list operands of an operation. **Open:** extension operations with immediates
+  in `ir.h`, and extension types on the other backends (M3.7).
 
 #### M5.9 Compatibility fixtures · S · deps: M5.5, M5.6
 - **Builds:** images and artifacts (with a native payload) saved by this

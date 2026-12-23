@@ -162,6 +162,48 @@ std::vector<Loop> findLoops(const Cfg& cfg) {
 	return loops;
 }
 
+void layoutBlocks(MutableFunction& fn) {
+	const Cfg cfg(fn);
+	const auto n = cfg.size();
+	std::vector<std::vector<uint32_t>> loopOf(n); // of a header: the blocks of its loop in reverse post-order
+	for (auto& loop : findLoops(cfg)) {
+		auto& body = loopOf[loop.header];
+		body = std::move(loop.body);
+		std::sort(body.begin(), body.end(),
+		          [&](uint32_t a, uint32_t b) { return cfg.rpoNumber[a] < cfg.rpoNumber[b]; });
+	}
+	std::vector<uint32_t> order;
+	std::vector<char> placed(n, 0);
+	// the blocks still to place, one list per loop that is being placed
+	std::vector<std::pair<const std::vector<uint32_t>*, size_t>> stack {{&cfg.rpo, 0}};
+	while (!stack.empty()) {
+		auto& [blocks, next] = stack.back();
+		if (next == blocks->size()) {
+			stack.pop_back();
+			continue;
+		}
+		const uint32_t b = (*blocks)[next++];
+		if (!placed[b]) {
+			placed[b] = 1;
+			order.push_back(b);
+			if (!loopOf[b].empty()) {
+				stack.emplace_back(&loopOf[b], 0);
+			}
+		}
+	}
+	for (uint32_t b = 0; b < n; ++b) {
+		if (!placed[b]) {
+			order.push_back(b);
+		}
+	}
+	std::vector<MBlock> blocks;
+	blocks.reserve(n);
+	for (const uint32_t b : order) {
+		blocks.push_back(std::move(fn.blocks[b]));
+	}
+	fn.blocks = std::move(blocks);
+}
+
 uint32_t ensurePreheader(MutableFunction& fn, const Cfg& cfg, const Loop& loop) {
 	(void) cfg;
 	const uint32_t h = loop.header;

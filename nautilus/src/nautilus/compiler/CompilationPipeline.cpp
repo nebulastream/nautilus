@@ -585,20 +585,49 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::traceToNir(std::list<Compilabl
 		recordTracingStatistics(*statistics, traced.statistics);
 		recordTracingDiagnostics(*statistics, traced.diagnostics);
 	}
-	dumpHandler.dump("after_nir_tracing", "nir", [&]() { return nir::print(traced.module); });
+	auto carrier = convertToGraph(traced.module, moduleOptions, statistics, compilationId, dumpHandler);
+	if (statistics != nullptr) {
+		statistics->recordTimingMs("frontend.totalMs", frontendStart);
+	}
+	return carrier;
+}
+
+std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromRecording(const std::shared_ptr<const void>& module,
+                                                                     const engine::ModuleOptions& moduleOptions,
+                                                                     CompilationStatistics* statistics) const {
+	const CompilationUnitID compilationId = createCompilationUnitID();
+	const auto dumpHandler = DumpHandler(moduleOptions, compilationId);
+	const auto frontendStart = std::chrono::steady_clock::now();
+	if (statistics != nullptr) {
+		statistics->set("compilation.unitId", compilationId);
+	}
+	auto carrier = convertToGraph(*std::static_pointer_cast<const nir::Module>(module), moduleOptions, statistics,
+	                              compilationId, dumpHandler);
+	if (statistics != nullptr) {
+		statistics->recordTimingMs("frontend.totalMs", frontendStart);
+	}
+	return carrier;
+}
+
+std::shared_ptr<ir::IRGraph> CompilationPipeline::convertToGraph(const nir::Module& preSSA,
+                                                                 const engine::ModuleOptions& moduleOptions,
+                                                                 CompilationStatistics* statistics,
+                                                                 const CompilationUnitID& compilationId,
+                                                                 const DumpHandler& dumpHandler) const {
+	dumpHandler.dump("after_nir_tracing", "nir", [&]() { return nir::print(preSSA); });
 
 	// The verifier is a debugging tool here: `tracing.verifyNir`, or the `ir.verifyAfterEachPass` hook of the tests.
 	const bool verify = moduleOptions.getOptionOrDefault("tracing.verifyNir", false) ||
 	                    moduleOptions.getOptionOrDefault("ir.verifyAfterEachPass", false);
 	if (verify) {
-		verifyOrThrow(traced.module, "the pre-SSA NIR of the trace");
+		verifyOrThrow(preSSA, "the pre-SSA NIR of the trace");
 	}
 	if (moduleOptions.hasIrOptions()) {
 		warnRemovedPassOptions(moduleOptions);
 	}
 	// 07 §5: the module keeps what a save and `explain()` need; the eligibility scan runs when one of them asks
 	auto persistence = std::make_shared<persist::Persistence>();
-	auto ssa = convertToSSA(traced.module, moduleOptions, statistics, verify,
+	auto ssa = convertToSSA(preSSA, moduleOptions, statistics, verify,
 	                        moduleOptions.getOptionOrDefault<std::string>("tracing.nirAttributesFile", ""));
 	dumpHandler.dump("after_nir_conversion", "nir", [&]() { return nir::print(ssa); });
 	if (ext::ExtensionRegistry::instance().hasPassesAt(ext::PassPoint::AfterConversion)) {
@@ -633,9 +662,6 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::traceToNir(std::list<Compilabl
 	carrier->setPersistence(std::move(persistence));
 	carrier->setNirModule(std::move(finalModule));
 	carrier->setImportLink(std::move(importLink));
-	if (statistics != nullptr) {
-		statistics->recordTimingMs("frontend.totalMs", frontendStart);
-	}
 	return carrier;
 }
 
@@ -841,7 +867,7 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<c
 	if (statistics != nullptr) {
 		statistics->set("compilation.unitId", compilationId);
 		const auto info = std::static_pointer_cast<const persist::Persistence>(persistence);
-		statistics->set("artifact.loaded", static_cast<int64_t>(1));
+		statistics->set("artifact.loaded", static_cast<int64_t>(info->loaded ? 1 : 0));
 		const auto& eligibility = info->eligibility();
 		statistics->set("artifact.eligible", static_cast<int64_t>(eligibility.eligible() ? 1 : 0));
 		if (!eligibility.eligible()) {
@@ -849,6 +875,13 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<c
 		}
 	}
 	auto carrier = std::make_shared<ir::IRGraph>(irArenaPool_->acquire(), compilationId);
+	// an image has no imports, but a module that was built at the SSA level may (convertToGraph)
+	if (auto* linkSession = engine::details::LinkSession::current()) {
+		auto linked = std::make_shared<nir::Module>(*std::static_pointer_cast<const nir::Module>(module));
+		carrier->setImportLink(link::prepareModule(*linkSession, *linked));
+		link::noteCompiledModule(*linkSession, linked);
+		module = std::move(linked);
+	}
 	carrier->setNirModule(std::move(module));
 	carrier->setPersistence(std::move(persistence));
 	return carrier;
@@ -923,6 +956,12 @@ std::unique_ptr<Executable> CompilationPipeline::compileIR(const std::shared_ptr
 
 std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<const void>, std::shared_ptr<const void>,
                                                                CompilationStatistics*) const {
+	throw RuntimeException("Jit not initialised");
+}
+
+std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromRecording(const std::shared_ptr<const void>&,
+                                                                     const engine::ModuleOptions&,
+                                                                     CompilationStatistics*) const {
 	throw RuntimeException("Jit not initialised");
 }
 

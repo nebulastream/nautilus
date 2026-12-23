@@ -30,5 +30,5 @@ set_source_files_properties(
         ${CMAKE_CURRENT_SOURCE_DIR}/NormalizeInlineLocationsPass.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/PerfJitDumpPlugin.cpp
         DIRECTORY ${_nautilus_target_dir}
-        PROPERTIES COMPILE_OPTIONS -fno-rtti
+        PROPERTIES COMPILE_OPTIONS "-fno-rtti;-fno-exceptions"
 )

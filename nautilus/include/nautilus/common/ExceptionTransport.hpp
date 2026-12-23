@@ -2,6 +2,9 @@
 
 #include <cassert>
 #include <exception>
+#include <optional>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -29,6 +32,16 @@ bool hasPendingException();
 /// callers that cannot unwind (the capture thunk below, invoked from
 /// generated code without unwind tables) have no such option.
 [[nodiscard]] bool captureCurrentException() noexcept;
+
+/// The error of native code that cannot throw, such as C or Rust. It is recorded for the thread and thrown by the
+/// intrinsic `core.check_raised`, which compiled code calls after the native function. The first of several is kept.
+class RaisedError : public std::runtime_error {
+public:
+	using std::runtime_error::runtime_error;
+};
+void raiseError(std::string message);
+/// Takes the recorded error, if there is one.
+std::optional<std::string> takeRaisedError();
 
 /// RAII owner of an ExceptionFrame: pushes on construction and pops on
 /// destruction, so an exception escaping the guarded call cannot leave the

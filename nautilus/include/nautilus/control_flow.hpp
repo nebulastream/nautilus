@@ -1,9 +1,10 @@
 #pragma once
 
+#include "nautilus/common/ExplicitExit.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/val.hpp"
 #include <functional>
-#include <stdexcept>
+#include <source_location>
 #include <type_traits>
 
 /**
@@ -26,8 +27,10 @@
  * arm, and a native `if` outside a construct skips it when the enclosing function runs again. A function written
  * entirely with these constructs traces in one pass.
  *
- * `Break()` and `Continue()` leave the innermost explicit loop, and `Return(v)` leaves the function. They are plain
- * function calls, so the code after them in the same lambda still runs in C++, but it is not recorded. The owned values
+ * `Break()` and `Continue()` leave the innermost explicit loop, and `Return(v)` leaves the function. C++ `break` and
+ * `return` cannot do that from a lambda: a `return;` only ends the lambda, which is the end of the arm or, in a loop
+ * body, `Continue()`. An exit does not come back to its caller, whether the function is traced or interpreted: it
+ * unwinds the lambda with a private exception, so it must not be called in a `noexcept` lambda. The owned values
  * (`registerDestructor`) between the exit and its target are destroyed on the exit path. An exit does not cross a
  * `region()`.
  *
@@ -35,7 +38,7 @@
  * created inside an arm or body must not outlive it.
  *
  * Without tracing the lambdas run natively. With the 0.3 tracer (`tracing.nirTracer=false`) the constructs trace as
- * the native control flow they stand for, except `Return`, which needs the NIR tracer.
+ * the native control flow they stand for.
  *
  * @warning When generating constructs from a host (plain C++) loop, make the loop counter a `static_val<T>` (as
  * `static_iterable` loops do), so that the operations inside the bodies of different iterations get distinct snapshots.
@@ -44,11 +47,6 @@
 namespace nautilus {
 
 namespace cf_detail {
-/// Thrown by Break()/Continue() when no tracer records them (direct mode, 0.3 tracer) so the enclosing While/For can
-/// leave the body lambda, mirroring the jump the NIR tracer records.
-struct BreakSignal {};
-struct ContinueSignal {};
-
 /// Whether the active tracer records the constructs as blocks.
 inline bool explicitTracing() {
 #ifdef ENABLE_TRACING
@@ -64,6 +62,15 @@ inline void reportCondition(const val<bool>& condition) {
 	                                               condition.getIsTrueProbability());
 }
 #endif
+
+/// A value returned from a lambda that has no place for it was meant to leave the function.
+template <typename Result>
+constexpr void requireNoResult() {
+	static_assert(std::is_void_v<Result>,
+	              "this lambda returns a value that nothing receives: `return v;` in the body of a loop or in the arm "
+	              "of an If only ends the lambda. Use Return(v) to return from the function, Break() or Continue() to "
+	              "leave the loop or its iteration, or the value form `val<T> v = If(c, then, else)`");
+}
 
 /// A loop `for (; cond(); step()) body()` of the three callables.
 template <typename CondFn, typename StepFn, typename BodyFn>
@@ -91,9 +98,9 @@ void loop(CondFn& condFn, StepFn* stepFn, BodyFn& bodyFn) {
 	for (; condFn(); stepFn != nullptr ? (*stepFn)() : void()) {
 		try {
 			bodyFn();
-		} catch (const BreakSignal&) {
+		} catch (const details::BreakSignal&) {
 			break;
-		} catch (const ContinueSignal&) {
+		} catch (const details::ContinueSignal&) {
 			continue;
 		}
 	}
@@ -109,6 +116,7 @@ void loop(CondFn& condFn, StepFn* stepFn, BodyFn& bodyFn) {
 template <typename ThenFn, typename ElseFn>
     requires std::is_void_v<std::invoke_result_t<ThenFn>>
 void If(const val<bool>& condition, ThenFn&& thenBody, ElseFn&& elseBody) {
+	cf_detail::requireNoResult<std::invoke_result_t<ElseFn>>();
 #ifdef ENABLE_TRACING
 	if (cf_detail::explicitTracing()) {
 		std::function<void()> thenArm = [&]() {
@@ -132,7 +140,10 @@ void If(const val<bool>& condition, ThenFn&& thenBody, ElseFn&& elseBody) {
 /// Explicit if-then (no else): a degenerate if-then-else with an empty else arm.
 template <typename ThenFn>
 void If(const val<bool>& condition, ThenFn&& thenBody) {
-	If(condition, std::forward<ThenFn>(thenBody), []() {});
+	cf_detail::requireNoResult<std::invoke_result_t<ThenFn>>();
+	if constexpr (std::is_void_v<std::invoke_result_t<ThenFn>>) { // else the assertion above is the only error
+		If(condition, std::forward<ThenFn>(thenBody), []() {});
+	}
 }
 
 /**
@@ -144,7 +155,8 @@ void If(const val<bool>& condition, ThenFn&& thenBody) {
  */
 template <typename ThenFn, typename ElseFn>
     requires(!std::is_void_v<std::invoke_result_t<ThenFn>>)
-auto If(const val<bool>& condition, ThenFn&& thenBody, ElseFn&& elseBody) -> std::invoke_result_t<ThenFn> {
+[[nodiscard("the arms of this If return a value; use Return(v) to return from the function")]] auto
+If(const val<bool>& condition, ThenFn&& thenBody, ElseFn&& elseBody) -> std::invoke_result_t<ThenFn> {
 	using Result = std::invoke_result_t<ThenFn>;
 	Result result {};
 	If(condition, [&]() { result = thenBody(); }, [&]() { result = elseBody(); });
@@ -154,62 +166,66 @@ auto If(const val<bool>& condition, ThenFn&& thenBody, ElseFn&& elseBody) -> std
 /**
  * @brief Leave the innermost explicit For/While loop.
  *
- * The rest of the calling lambda still runs in C++ but is not recorded. Without a tracer that records the construct, it
- * unwinds out of the body lambda.
+ * Does not return to the caller: the rest of the lambda does not run.
  */
-inline void Break() {
+[[noreturn]] inline void Break() {
 #ifdef ENABLE_TRACING
 	if (cf_detail::explicitTracing()) {
 		tracing::getActiveTracer()->traceBreak();
-		return;
 	}
 #endif
-	throw cf_detail::BreakSignal {};
+	throw details::BreakSignal {};
 }
 
 /**
  * @brief Skip to the next iteration of the innermost explicit For/While loop.
  *
- * For `While` this re-evaluates the condition; for `For` it runs the step first (as C's `continue` does).
+ * For `While` this re-evaluates the condition; for `For` it runs the step first (as C's `continue` does). Does not
+ * return to the caller.
  */
-inline void Continue() {
+[[noreturn]] inline void Continue() {
 #ifdef ENABLE_TRACING
 	if (cf_detail::explicitTracing()) {
 		tracing::getActiveTracer()->traceContinue();
-		return;
 	}
 #endif
-	throw cf_detail::ContinueSignal {};
+	throw details::ContinueSignal {};
 }
 
 /**
- * @brief Return @p value from the traced function out of an explicit construct.
+ * @brief Return @p value from the function out of an explicit construct.
  *
- * The caller still needs its own `return` statement after the construct, for C++; it is not recorded after a
- * `Return`. Only the NIR tracer records it; without it the call throws.
+ * The function is the one the engine runs or a `NautilusFunction`, also if a plain C++ helper that it calls does the
+ * `Return`. It must return a `val` of the same type (NAUT-T005 otherwise): the value is not converted. Does not return
+ * to the caller; the function still needs its own `return` after the construct, for C++.
  */
 template <typename T>
-void Return(const val<T>& value) {
+[[noreturn]] void Return(const val<T>& value, std::source_location location = std::source_location::current()) {
+	if constexpr (std::is_reference_v<T>) {
+		// the element reference `ptr[i]`: return the element
+		Return(val<std::remove_cvref_t<T>>(value), location);
+	} else {
+		constexpr auto type = tracing::TypeResolver<typename val<T>::raw_type>::to_type();
+		details::ReturnTarget::check(type, SourceLocation::from(location));
 #ifdef ENABLE_TRACING
-	if (cf_detail::explicitTracing()) {
-		tracing::getActiveTracer()->traceExplicitReturn(tracing::TypeResolver<T>::to_type(),
-		                                                details::StateResolver<const val<T>&>::getState(value));
-		return;
-	}
+		if (cf_detail::explicitTracing()) {
+			tracing::getActiveTracer()->traceExplicitReturn(type,
+			                                                details::StateResolver<const val<T>&>::getState(value));
+		}
 #endif
-	(void) value;
-	throw std::logic_error("Return() is only supported while tracing with the NIR tracer");
+		throw details::ReturnSignal(value);
+	}
 }
 
-/// Return from a traced function without a value.
-inline void Return() {
+/// Return from a function without a value.
+[[noreturn]] inline void Return(std::source_location location = std::source_location::current()) {
+	details::ReturnTarget::check(Type::v, SourceLocation::from(location));
 #ifdef ENABLE_TRACING
 	if (cf_detail::explicitTracing()) {
 		tracing::getActiveTracer()->traceExplicitReturn(Type::v, tracing::TypedValueRef());
-		return;
 	}
 #endif
-	throw std::logic_error("Return() is only supported while tracing with the NIR tracer");
+	throw details::ReturnSignal {};
 }
 
 /**
@@ -223,6 +239,7 @@ inline void Return() {
  */
 template <typename CondFn, typename BodyFn>
 void While(CondFn&& condFn, BodyFn&& bodyFn) {
+	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&>>();
 	using NoStep = void (*)();
 	NoStep* none = nullptr;
 	cf_detail::loop(condFn, none, bodyFn);
@@ -234,6 +251,7 @@ void While(CondFn&& condFn, BodyFn&& bodyFn) {
  */
 template <typename T, typename BodyFn>
 void For(val<T> begin, val<T> end, val<T> step, BodyFn&& bodyFn) {
+	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&, val<T>&>>();
 	val<T> i = begin;
 	auto condFn = [&]() {
 		return i < end;
@@ -262,6 +280,7 @@ void For(val<T> begin, val<T> end, BodyFn&& bodyFn) {
  */
 template <typename InitFn, typename CondFn, typename StepFn, typename BodyFn>
 void For(InitFn&& init, CondFn&& cond, StepFn&& step, BodyFn&& body) {
+	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&>>();
 	init();
 	cf_detail::loop(cond, &step, body);
 }

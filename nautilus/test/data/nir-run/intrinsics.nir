@@ -1,0 +1,20 @@
+; Calls of intrinsics by name. The first one here is not the first that the registry knows, so that an index of the
+; module's extensions is not mistaken for an id of the registry.
+nir 1.0
+
+callee #c0 = intrinsic core.memmove : (ptr, ptr, i64) -> ptr attrs(noOtherRead, noOtherWrite, noUnwind, willReturn)
+callee #c1 = intrinsic core.memset : (ptr, i32 sext, i64) -> ptr attrs(noOtherRead, noOtherWrite, noUnwind, willReturn)
+
+func export @setAndMove : (i64, i32 sext) -> i64 {
+  alloca 16 align 8
+^b0(%0: i64, %1: i32):
+  %2 = alloca 0
+  store %2, %0
+  %4 = add %2, 8:i64
+  %5 = call #c0(%4, %2, 8:i64)
+  %6 = call #c1(%5, %1, 1:i64)
+  %7 = load %6 : i64
+  ret %7
+}
+; run @setAndMove(4660, 1) = 4609
+; run @setAndMove(256, 0) = 256

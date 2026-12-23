@@ -5,6 +5,7 @@
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/nir/Inst.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/nir/Uses.hpp"
@@ -1312,7 +1313,7 @@ private:
 		case CalleeKind::External:
 			return emitNativeCall(std::move(site), nirbackend::resolvePointer(m_, callee.target, host_), args, dst);
 		case CalleeKind::Intrinsic: {
-			const auto* info = ext::ExtensionRegistry::instance().intrinsic(callee.target);
+			const auto* info = nir::intrinsicOf(m_, callee);
 			if (info == nullptr) {
 				throw RuntimeException("tbc: an intrinsic callee that is not registered");
 			}

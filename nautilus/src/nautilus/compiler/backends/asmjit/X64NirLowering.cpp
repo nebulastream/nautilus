@@ -10,6 +10,7 @@
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/nir/Inst.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include <chrono>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -66,6 +68,9 @@ unsigned bitsOf(TypeId t) {
 	case TypeId::F32:
 		return 32;
 	default:
+		if (nir::isExtension(t)) [[unlikely]] {
+			throw NotImplementedException("asmjit: values of extension types are not supported (M4.4)");
+		}
 		return 64;
 	}
 }
@@ -3110,7 +3115,7 @@ private:
 			return emitNativeCall(sig, target, thunk, record, id, type);
 		}
 		case CalleeKind::Intrinsic: {
-			const auto* info = ext::ExtensionRegistry::instance().intrinsic(callee.target);
+			const auto* info = nir::intrinsicOf(m_, callee);
 			if (info == nullptr) {
 				throw RuntimeException("asmjit: an intrinsic callee that is not registered");
 			}
@@ -3324,10 +3329,11 @@ private:
 			lowerInstruction(block.first + k);
 		}
 		lowerRet(callee.insts.back());
-		auto result = std::move(callee.inlineResult);
 		f_ = caller;
-		if (result.has_value() && static_cast<TypeId>(inst.type) != TypeId::Void) {
-			bindResult(id, *result);
+		// what the body branches to out of line goes after the caller's own body
+		std::move(callee.cold.begin(), callee.cold.end(), std::back_inserter(caller->cold));
+		if (callee.inlineResult.has_value() && static_cast<TypeId>(inst.type) != TypeId::Void) {
+			bindResult(id, *callee.inlineResult);
 		}
 		++inlinedCalls_;
 		return true;

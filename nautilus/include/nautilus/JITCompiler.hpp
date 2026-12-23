@@ -85,6 +85,17 @@ public:
 	}
 
 	/**
+	 * @brief Compile a recorded module (the C API) and publish the result into @p state.
+	 *
+	 * @p module is a pre-SSA `nir::Module`, type-erased as in `compileLoaded`: what tracing produces. From there on the
+	 * result is made as by `compileModule`. The module is not changed. A compiler that cannot do it throws.
+	 */
+	virtual void compileRecorded(std::shared_ptr<const void> /*module*/, const engine::ModuleOptions& /*moduleOptions*/,
+	                             std::shared_ptr<engine::details::ModuleState> /*state*/) const {
+		throw std::runtime_error("this compiler cannot compile recorded modules");
+	}
+
+	/**
 	 * @brief Blocks until no background promotion of this compiler is queued or running.
 	 *
 	 * Compilers that do not promote in the background have nothing to wait for. Returns false if @p timeout passed

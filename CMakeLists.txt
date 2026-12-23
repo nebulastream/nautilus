@@ -35,6 +35,12 @@ else ()
 endif ()
 cmake_dependent_option(ENABLE_ASMJIT_BACKEND "Enable the asmjit backend (x86-64 and AArch64 hosts)" ON "ENABLE_TRACING;NAUTILUS_ASMJIT_ARCH" OFF)
 cmake_dependent_option(ENABLE_SHORT_CIRCUIT_BOOL "Trace val<bool> && / || with C++ short-circuit semantics (drops the operator overloads so the built-in operators route through val<bool>::operator bool())" OFF "ENABLE_TRACING" OFF)
+cmake_dependent_option(ENABLE_C_API_SHARED_LIBRARY "Build libnautilus-c, a shared library that exports only the C API (nautilus/c/*.h), for bindings such as Rust or Python" OFF "ENABLE_TRACING" OFF)
+cmake_dependent_option(ENABLE_C_API_RUST_TEST "Test libnautilus-c with bindings that bindgen makes for Rust; needs cargo, libclang and, the first time, crates.io" OFF "ENABLE_C_API_SHARED_LIBRARY" OFF)
+if (ENABLE_C_API_SHARED_LIBRARY)
+    # everything linked into the shared library must be position independent, the bundled third-party libraries included
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif ()
 
 
 option(ENABLE_TEST_COVERAGE "Enable the collection of test coverage." OFF)

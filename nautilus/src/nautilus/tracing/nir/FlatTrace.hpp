@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RecordList.hpp"
 #include "nautilus/common/RegionAttributes.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/nir/Module.hpp"
@@ -52,10 +53,6 @@ public:
 	void set(const Snapshot& key, uint32_t op);
 	/// Removes @p key (backward-shift deletion, which keeps the probe sequences of linear probing intact).
 	void erase(const Snapshot& key);
-	/// Removes every entry bound to a record id of @p firstOp or later: the insertions of a rolled-back span of the
-	/// trace. Walks the whole table, which a restart of an optimistic scope can afford and `set` cannot afford to
-	/// avoid.
-	void eraseFrom(uint32_t firstOp);
 	/// Empties the map in constant time (the entries of an earlier epoch count as free); a table that grew beyond
 	/// @p keepCapacity slots is replaced by a small one, so the next trace of a thread starts with the table the last
 	/// one needed and does not grow it again.
@@ -104,8 +101,8 @@ struct RecordMeta {
 
 struct FlatBlock {
 	/// Record ids in execution order; strictly increasing, which is what lets a split find a position by search.
-	std::vector<uint32_t> ops;
-	std::vector<uint32_t> preds;
+	RecordList ops;
+	RecordList preds;
 	FlatRegion region = NO_FLAT_REGION;
 	bool merge = false;
 };
@@ -200,7 +197,7 @@ public:
 	/// The sizes of the tables when a scope started recording without tags, and the marks of the undo logs.
 	struct Checkpoint {
 		uint32_t records = 0, blocks = 0, conds = 0, allocas = 0, returns = 0, regions = 0, entryBlock = 0;
-		size_t predLog = 0, regionLogSize = 0;
+		size_t predLog = 0, tagLog = 0, regionLogSize = 0;
 		FlatRegion currentRegion = NO_FLAT_REGION;
 	};
 	/// Opens a checkpoint. @p entryBlock is the block the scope records into, which exists before the checkpoint; every
@@ -264,13 +261,15 @@ public:
 private:
 	nir::Module* module_;
 	/// The record vectors of blocks that a previous trace used, to be handed out again by `createBlock`.
-	std::vector<std::vector<uint32_t>> spareVectors_;
+	std::vector<RecordList> spareLists_;
 	void recycleBlocks();
+	void recycle(RecordList& ops);
 	uint32_t currentBlock_ = 0;
 	uint32_t cursor_ = 0;
 	uint32_t openCheckpoints_ = 0;
 	Snapshot lastMerge_;
 	std::vector<uint32_t> predLog_; // blocks whose predecessor list got an entry while a checkpoint was open
+	std::vector<Snapshot> tagLog_;  // the keys that got into the tag map while a checkpoint was open
 	/// A new record of a block that is not the current one never happens, so the position of the cursor in the current
 	/// block is all a replay needs.
 	void passJumps();

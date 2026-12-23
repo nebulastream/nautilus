@@ -43,6 +43,11 @@ struct NirTraceResult {
  * tag map from snapshot to record id, and a replay cursor over the block's list of record ids. A `val<T>` holds the
  * id of the record that defined it.
  */
+/// Thrown to leave the body of a scope when its pass is finished: by an explicit exit (`Break`, `Continue`, `Return`),
+/// and by a merge with `tracing.unwindPausedPasses`. It derives from nothing, so a `catch (const std::exception&)` of
+/// the traced code does not see it.
+struct PausedPass {};
+
 class NirTracer final : public TracingInterface {
 public:
 	TypedValueRef& registerFunctionArgument(Type type, size_t index) override;
@@ -95,9 +100,11 @@ public:
 	             std::function<void()>& elseArm) override;
 	void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step) override;
 	void traceLoopCondition(const TypedValueRef& condition, double probability) override;
-	void traceBreak() override;
-	void traceContinue() override;
-	void traceExplicitReturn(Type type, const TypedValueRef& ref) override;
+	[[noreturn]] void traceBreak() override;
+	[[noreturn]] void traceContinue() override;
+	[[noreturn]] void traceExplicitReturn(Type type, const TypedValueRef& ref) override;
+	[[noreturn]] void invalidExit(const std::string& message, const std::string& hint,
+	                              const SourceLocation& at) override;
 	void allocateValRef(ValueRef ref) override;
 	void freeValRef(ValueRef ref) override;
 	void pushStaticVal(void* ptr, size_t size) override;
@@ -118,6 +125,9 @@ public:
 private:
 	struct SessionState;
 	struct ScopeState;
+	/// Drive the recording half of the tracer without a function to run: the foundation of the C API.
+	friend class FunctionRecorder;
+	friend class ModuleRecorder;
 
 	NirTraceResult traceSession(std::list<compiler::CompilableFunction>& functions, const engine::Options& options,
 	                            common::Arena& arena);
@@ -144,6 +154,11 @@ private:
 	                       TagAddress root);
 	/// Ends the pass of an arm, loop body or step: the jump to the construct's continuation.
 	void constructExit();
+	/// Ends the current block with a branch to one of two blocks; with @p tag null nothing merges with it.
+	void emitBranch(const TypedValueRef& condition, double probability, uint32_t trueBlock, uint32_t falseBlock,
+	                const Snapshot* tag);
+	/// Ends the current block with a jump to @p target.
+	void jumpTo(uint32_t target);
 	/// Records the destructor calls of the owned values above @p depth of the destructor list, last registered first.
 	void emitExitDestructors(size_t depth);
 	/// The scopes between this one and @p target (exclusive): an exit must not cross a `region()`.
@@ -164,7 +179,8 @@ private:
 	const Tag* lastTag_ = nullptr;
 	DiagnosticsMode diagnosticsMode_ = DiagnosticsMode::Off;
 	/// `Break` (@p isBreak) and `Continue`: the destructor calls, the jump, and the pause.
-	void exitLoop(bool isBreak);
+	void recordLoopExit(bool isBreak);
+	void recordReturn(Type resultType, const TypedValueRef& ref);
 	uint32_t destructorCallee(void* destructor);
 	/// Called when the scope that was recording optimistically meets an implicit branch.
 	void requestRestart();
@@ -194,6 +210,8 @@ private:
 	uint32_t importedCallee(std::string_view moduleName, std::string_view functionName, Type resultType,
 	                        const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs);
 	uint32_t pointerEntry(::nautilus::nir::PointerKind kind, const void* address, uint8_t provenance);
+	/// The entry of what the resolver of the engine finds under @p name.
+	uint32_t pointerEntry(::nautilus::nir::PointerKind kind, std::string_view name);
 	uint32_t signatureOf(Type result, const std::vector<TypedValueRef>& arguments);
 	uint32_t cleanupList();
 	uint32_t nautilusFunctionIndex(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
@@ -281,6 +299,10 @@ private:
 	}
 	/// Finishes the pass like `pause`, and, with `tracing.unwindPausedPasses`, leaves the body of the scope (R4).
 	void pauseAndUnwind();
+	/// Ends the pass at an explicit exit, or after a construct that every path leaves with one. The caller throws the
+	/// result, which unwinds to `runScope` of this scope; it throws it itself because the unwinder pays for every
+	/// frame.
+	[[nodiscard]] PausedPass finishPass();
 	void resume();
 	/// `tracing.unwindPausedPasses` of the session (on the session's tracer), whether this scope still unwinds, and
 	/// whether it threw for the pass it is in.

@@ -10,8 +10,13 @@
 #include "nautilus/val.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <cctype>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <limits>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -463,6 +468,70 @@ val<int64_t> throwingCalls(val<int64_t> x, val<int32_t> n) {
 		x = invoke(throwsOnSeven, x);
 	}
 	return invoke(throwsOnSeven, x * 7);
+}
+
+int64_t cells[4];
+int64_t* firstCell() {
+	return cells;
+}
+int64_t* nextCell(int64_t* cell) {
+	return cell + 1;
+}
+void addText(int64_t* cell, const char* text) {
+	*cell += text[0];
+}
+void addNumber(int64_t* cell, int32_t number) {
+	*cell += number;
+}
+int64_t readCell(int64_t* cell, int64_t index) {
+	return cell[index];
+}
+void clearCell(int64_t* cell) noexcept {
+	*cell = 0;
+}
+
+// The results of calls that may throw, needed by later calls in another argument position (as in the methods of
+// `val<std::stringstream>`): the register allocator moves them out of the way of the arguments, into registers that no
+// instruction names.
+val<int64_t> resultsAcrossCalls(val<int32_t> x) {
+	val<int64_t*> cell = invoke(firstCell);
+	invoke(addText, cell, val<const char*>("a"));
+	invoke(addNumber, cell, x);
+	val<int64_t*> second = invoke(nextCell, cell);
+	val<int64_t*> third = invoke(nextCell, cell);
+	val<int64_t> result = invoke(readCell, third, val<int64_t>(-1));
+	invoke(clearCell, third);
+	invoke(clearCell, second);
+	invoke(clearCell, cell);
+	return result;
+}
+
+/// The callee-saved registers that @p code names, by their 64-bit names.
+std::set<std::string> calleeSavedRegisters(const std::string& code) {
+#if defined(__x86_64__) || defined(_M_X64)
+	const std::map<std::string, std::string> names {{"rbx", "rbx"}, {"ebx", "rbx"},  {"r12", "r12"}, {"r12d", "r12"},
+	                                                {"r13", "r13"}, {"r13d", "r13"}, {"r14", "r14"}, {"r14d", "r14"},
+	                                                {"r15", "r15"}, {"r15d", "r15"}};
+#else
+	std::map<std::string, std::string> names;
+	for (int i = 19; i <= 28; ++i) {
+		const auto number = std::to_string(i);
+		names["x" + number] = names["w" + number] = "x" + number;
+	}
+#endif
+	std::set<std::string> found;
+	std::string word;
+	for (const char c : code + " ") {
+		if (std::isalnum(static_cast<unsigned char>(c)) != 0) {
+			word += c;
+			continue;
+		}
+		if (const auto it = names.find(word); it != names.end()) {
+			found.insert(it->second);
+		}
+		word.clear();
+	}
+	return found;
 }
 
 engine::NautilusEngine makeAsmJitOptionEngine(const std::string& option, bool value) {
@@ -982,7 +1051,8 @@ TEST_CASE("AsmJit if conversion: counters and differential correctness") {
 			int64_t r = y;
 			r = x > 0 ? r + 5 : r;
 			r = (x & 1) == 0 ? r ^ x : r - 1;
-			r = (y > x ? x : r) + y;
+			// (unsigned: the smallest x plus a negative y wraps around)
+			r = static_cast<int64_t>(static_cast<uint64_t>(y > x ? x : r) + static_cast<uint64_t>(y));
 			INFO("smallIfs differential x=" << x << " y=" << y);
 			REQUIRE(on(x, y) == r);
 			REQUIRE(off(x, y) == r);
@@ -1015,6 +1085,25 @@ TEST_CASE("AsmJit calls that may throw: the exception frame is read once") {
 	REQUIRE_THROWS_WITH(fn(5, 3), "seven"); // in the loop
 	REQUIRE_THROWS_WITH(fn(1, 0), "seven"); // after it
 	REQUIRE(fn(8, 2) == 71);                // and the next activation is clean
+}
+
+TEST_CASE("AsmJit calls: the epilog restores every callee-saved register that the code uses") {
+	auto engine = nautilus::testing::makeEngine("asmjit", [](engine::Options& options) {
+		options.setOption("dump.after_asmjit_assembly", true);
+		options.setOption("dump.console", false);
+	});
+	auto fn = engine.registerFunction(resultsAcrossCalls);
+	CHECK(fn(3) == 'a' + 3);
+
+	std::ifstream file(std::string(fn.getExecutable()->getGeneratedFile("after_asmjit_assembly")));
+	const std::string code((std::istreambuf_iterator<char>(file)), {});
+	const auto exit = code.rfind("\nL0:");
+	REQUIRE(exit != std::string::npos);
+	INFO(code);
+	const auto used = calleeSavedRegisters(code);
+	const auto restored = calleeSavedRegisters(code.substr(exit));
+	CHECK(!used.empty());
+	CHECK(restored == used);
 }
 
 #endif // ENABLE_TRACING

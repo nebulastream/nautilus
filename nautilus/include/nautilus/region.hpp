@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/common/ExplicitExit.hpp"
 #include "nautilus/common/RegionAttributes.hpp"
 #include "nautilus/config.hpp"
 #include <source_location>
@@ -47,21 +48,30 @@ template <typename F>
 NAUTILUS_REGION_NOINLINE void region(F&& fn, std::source_location location = std::source_location::current());
 
 template <typename F>
-NAUTILUS_REGION_NOINLINE void region([[maybe_unused]] const RegionAttributes& attributes, F&& fn) {
+NAUTILUS_REGION_NOINLINE void region(const RegionAttributes& attributes, F&& fn) {
+	// The NIR tracer refuses an exit that would leave the body where it is called; the signals reach this point.
 #ifdef ENABLE_TRACING
 	if (tracing::inTracer()) {
 		// A region body is already void(); it needs none of the val<T>-argument
 		// machinery of engine::details::createFunctionWrapper. Wrapping a reference to
 		// fn keeps the callable's identity (the tracer re-invokes it once per explored
 		// path) and fits in std::function's small buffer, so this does not allocate.
-		std::function<void()> wrapper = [&fn]() {
-			fn();
+		std::function<void()> wrapper = [&fn, &attributes]() {
+			try {
+				fn();
+			} catch (const details::ExitSignal& signal) {
+				details::exitThroughRegion(signal, attributes.location);
+			}
 		};
 		tracing::traceRegion(wrapper, attributes);
 		return;
 	}
 #endif
-	fn();
+	try {
+		fn();
+	} catch (const details::ExitSignal& signal) {
+		details::exitThroughRegion(signal, attributes.location);
+	}
 }
 
 template <typename F>

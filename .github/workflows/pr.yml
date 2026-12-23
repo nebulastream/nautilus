@@ -68,6 +68,11 @@ jobs:
             cc: 'clang-21'
             cxx: 'clang++-21'
             flags: '-DENABLE_GPU_PLUGIN=ON'
+          # libnautilus-c: everything position independent, and the test that it exports the C API and nothing else.
+          - os: 'ubuntu-24.04'
+            cc: 'clang-21'
+            cxx: 'clang++-21'
+            flags: '-DENABLE_C_API_SHARED_LIBRARY=ON -DENABLE_C_API_RUST_TEST=ON'
           # The iOS-safe closure path: tbc hands out native function
           # pointers via libffi static trampolines instead of dyncall callbacks,
           # so no runtime-executable memory is allocated. Built nowhere else, so
@@ -140,6 +145,10 @@ jobs:
         uses: ./.github/actions/install-llvm
         with:
           llvm-version: ${{ env.CC_VERSION }}
+      # bindgen reads the headers of the C API with libclang
+      - name: Install libclang
+        if: contains(matrix.flags, 'ENABLE_C_API_RUST_TEST=ON')
+        run: sudo apt-get install -y --no-install-recommends "libclang1-${CC_VERSION}"
       - name: cmake
         shell: bash
         run: |

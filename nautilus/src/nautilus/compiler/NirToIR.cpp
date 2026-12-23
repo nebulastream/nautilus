@@ -34,6 +34,7 @@
 #include "nautilus/compiler/ir/operations/StoreOperation.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/tracing/FunctionNameCache.hpp"
 #include <array>
 #include <bit>
@@ -197,7 +198,7 @@ struct ModuleBridge {
 		case nir::CalleeKind::External:
 			return nirbackend::resolvePointer(m, callee.target, host);
 		case nir::CalleeKind::Intrinsic: {
-			const auto* info = ext::ExtensionRegistry::instance().intrinsic(callee.target);
+			const auto* info = nir::intrinsicOf(m, callee);
 			if (info == nullptr) {
 				throw RuntimeException("NIR to IR bridge: an intrinsic callee that is not registered");
 			}

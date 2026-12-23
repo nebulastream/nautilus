@@ -7,6 +7,7 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/control_flow.hpp"
+#include "nautilus/nautilus_function.hpp"
 #include "nautilus/region.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
@@ -96,7 +97,8 @@ int64_t cfForContinueRef(int64_t n) {
 	return sum;
 }
 
-// ops after a Break in the same lambda run in C++ but are not recorded
+// the code after a Break in the same lambda is not reached
+int hostEffects = 0;
 val<int64_t> cfOpsAfterBreak(val<int64_t> n) {
 	val<int64_t> i = 0;
 	val<int64_t> sum = 0;
@@ -104,7 +106,8 @@ val<int64_t> cfOpsAfterBreak(val<int64_t> n) {
 	      [&] {
 		      If(i == 3, [&] {
 			      Break();
-			      sum = sum + 1000; // not recorded
+			      hostEffects++;
+			      sum = sum + 1000;
 		      });
 		      sum = sum + i;
 		      i = i + 1;
@@ -147,6 +150,99 @@ int64_t cfReturnNestedRef(int64_t n) {
 		sum += i;
 	}
 	return sum + 7;
+}
+
+// `return Break();` spells the exit as a native one; a native `return;` ends the lambda, a Continue in a body
+val<int64_t> cfReturnExits(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	For(val<int64_t>(0), n, [&](val<int64_t> i) {
+		If(i == 2, [&] { return Continue(); });
+		If(i == 6, [&] { return Break(); });
+		If(sum > 100, [&] { return Return(val<int64_t>(-5)); });
+		if (i == 4) {
+			return;
+		}
+		sum = sum + n * i;
+	});
+	return sum;
+}
+int64_t cfReturnExitsRef(int64_t n) {
+	int64_t sum = 0;
+	for (int64_t i = 0; i < n; ++i) {
+		if (i == 2) {
+			continue;
+		}
+		if (i == 6) {
+			break;
+		}
+		if (sum > 100) {
+			return -5;
+		}
+		if (i == 4) {
+			continue;
+		}
+		sum += n * i;
+	}
+	return sum;
+}
+
+// both arms return, out of two loops; the values are of different paths
+val<int64_t> cfReturnAll(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	While([&] { return sum < 1000; },
+	      [&] {
+		      sum = sum + 1;
+		      For(val<int64_t>(0), n, [&](val<int64_t> i) {
+			      sum = sum + i;
+			      If(sum > 50, [&] { If(i > 5, [&] { Return(i); }, [&] { Return(-sum); }); });
+		      });
+	      });
+	return sum;
+}
+int64_t cfReturnAllRef(int64_t n) {
+	int64_t sum = 0;
+	while (sum < 1000) {
+		sum += 1;
+		for (int64_t i = 0; i < n; ++i) {
+			sum += i;
+			if (sum > 50) {
+				return i > 5 ? i : -sum;
+			}
+		}
+	}
+	return sum;
+}
+
+// every path returns: the code after the outer construct is not reached
+val<int64_t> cfReturnEverywhere(val<int64_t> n) {
+	If(
+	    n > 5, [&] { Return(n + 1); },
+	    [&] {
+		    If(n > 2, [&] { Return(n + 2); }, [&] { Return(n + 3); });
+		    hostEffects++;
+	    });
+	hostEffects++;
+	return val<int64_t>(0);
+}
+int64_t cfReturnEverywhereRef(int64_t n) {
+	return n > 5 ? n + 1 : (n > 2 ? n + 2 : n + 3);
+}
+
+// Return leaves the innermost function that is called as one, a plain helper is part of its caller
+void returnFromHelper(val<int64_t> x) {
+	If(x > 10, [&] { Return(x + 1000); });
+}
+val<int64_t> cfReturnInCallee(val<int64_t> x) {
+	static auto callee = NautilusFunction {"cfCallee", +[](val<int64_t> v) {
+		                                       If(v > 5, [&] { Return(v * 2); });
+		                                       return val<int64_t>(1);
+	                                       }};
+	val<int64_t> r = callee(x);
+	returnFromHelper(x);
+	return r + 7;
+}
+int64_t cfReturnInCalleeRef(int64_t x) {
+	return x > 10 ? x + 1000 : (x > 5 ? x * 2 : 1) + 7;
 }
 
 // an arm in which every path leaves: the code after the construct is unreachable
@@ -305,6 +401,36 @@ int64_t cfRegionInArmRef(int64_t x) {
 	return x > 0 ? (x > 5 ? 1 : 2) + 10 : 0;
 }
 
+// a construct and a region recorded before the native branch that restarts the arm, in every arm of a chain
+val<int64_t> cfRestartedChain(val<int64_t> x) {
+	val<int64_t> r = 0;
+	for (static_val<int> i = 0; i < 20; i++) {
+		If(x > i, [&] {
+			If(r > 7, [&] { r = r + 1; }, [&] { r = r + 2; });
+			region([&] {
+				if (r > 11) {
+					r = r + 3;
+				}
+			});
+			if (r > 30) {
+				r = r - 20;
+			}
+		});
+	}
+	return r;
+}
+int64_t cfRestartedChainRef(int64_t x) {
+	int64_t r = 0;
+	for (int i = 0; i < 20; ++i) {
+		if (x > i) {
+			r += r > 7 ? 1 : 2;
+			r += r > 11 ? 3 : 0;
+			r -= r > 30 ? 20 : 0;
+		}
+	}
+	return r;
+}
+
 // the explicit twin of the corpus' chainedIf
 int chainLength = 30;
 [[maybe_unused]] val<int64_t> cfChainedIf(val<int64_t> x) {
@@ -385,6 +511,11 @@ int64_t cfOwnedReturnRef(int64_t n) {
 	return i;
 }
 
+[[maybe_unused]] val<int64_t> cfReturnThroughRegion(val<int64_t> n) {
+	region([&] { If(n > 0, [&] { Return(n); }); });
+	return n;
+}
+
 [[maybe_unused]] val<int64_t> cfBreakOutsideLoop(val<int64_t> n) {
 	If(n > 0, [&] { Break(); });
 	return n;
@@ -423,6 +554,14 @@ std::vector<std::string> legacyEngines() {
 		}
 	}
 #endif
+	return names;
+}
+
+/// Every way to run a function: interpreted, traced by either tracer, on every backend.
+std::vector<std::string> allEngines() {
+	auto names = nirEngines();
+	const auto legacy = legacyEngines();
+	names.insert(names.end(), legacy.begin(), legacy.end());
 	return names;
 }
 
@@ -467,7 +606,9 @@ TEST_CASE("Explicit control flow: If, value If, For, While with Break and Contin
 		checkAgainstOracle(nirEngines(), cfForContinue, cfForContinueRef, {0, 1, 2, 10});
 	}
 	SECTION("operations after Break in the same lambda") {
-		checkAgainstOracle(nirEngines(), cfOpsAfterBreak, cfOpsAfterBreakRef, {0, 2, 3, 4, 10});
+		hostEffects = 0;
+		checkAgainstOracle(allEngines(), cfOpsAfterBreak, cfOpsAfterBreakRef, {0, 2, 3, 4, 10});
+		CHECK(hostEffects == 0);
 	}
 	SECTION("nested loops and arms") {
 		checkAgainstOracle(nirEngines(), cfNested, cfNestedRef, {0, 1, 2, 5, 8});
@@ -476,10 +617,24 @@ TEST_CASE("Explicit control flow: If, value If, For, While with Break and Contin
 
 TEST_CASE("Explicit control flow: Return from nested arms", "[explicit-control-flow]") {
 	SECTION("Return in an arm") {
-		checkAgainstOracle(tracedEngines(), cfReturnInArm, cfReturnInArmRef, {-4, 0, 4});
+		checkAgainstOracle(allEngines(), cfReturnInArm, cfReturnInArmRef, {-4, 0, 4});
 	}
 	SECTION("Return in a nested arm of a loop") {
-		checkAgainstOracle(tracedEngines(), cfReturnNested, cfReturnNestedRef, {0, 3, 4, 5, 9});
+		checkAgainstOracle(allEngines(), cfReturnNested, cfReturnNestedRef, {0, 3, 4, 5, 9});
+	}
+	SECTION("Return in both arms, out of nested loops") {
+		checkAgainstOracle(allEngines(), cfReturnAll, cfReturnAllRef, {0, 1, 5, 7, 30});
+	}
+	SECTION("Return on every path") {
+		hostEffects = 0;
+		checkAgainstOracle(allEngines(), cfReturnEverywhere, cfReturnEverywhereRef, {0, 2, 3, 5, 6});
+		CHECK(hostEffects == 0);
+	}
+	SECTION("the exits as the operand of a native return") {
+		checkAgainstOracle(allEngines(), cfReturnExits, cfReturnExitsRef, {0, 1, 3, 5, 7, 12, 30, 60});
+	}
+	SECTION("Return in a NautilusFunction and in a plain helper") {
+		checkAgainstOracle(allEngines(), cfReturnInCallee, cfReturnInCalleeRef, {0, 5, 6, 10, 11, 50});
 	}
 }
 
@@ -499,6 +654,9 @@ TEST_CASE("Explicit control flow: an arm whose paths all leave makes the rest un
 TEST_CASE("Explicit control flow mixed with native control flow", "[explicit-control-flow]") {
 	SECTION("a native if inside an arm") {
 		checkAgainstOracle(nirEngines(), cfNativeIfInArm, cfNativeIfInArmRef, {-1, 0, 3, 5, 10, 11, 40});
+	}
+	SECTION("arms that restart after they recorded constructs and regions") {
+		checkAgainstOracle(nirEngines(), cfRestartedChain, cfRestartedChainRef, {-1, 0, 1, 4, 9, 13, 19, 20, 100});
 	}
 	SECTION("native ifs before and after a construct") {
 		checkAgainstOracle(nirEngines(), cfNativeBeforeAndAfter, cfNativeBeforeAndAfterRef,
@@ -522,7 +680,7 @@ TEST_CASE("Explicit control flow mixed with native control flow", "[explicit-con
 }
 
 TEST_CASE("Explicit control flow: owned values die on the exit path", "[explicit-control-flow]") {
-	for (const auto& name : nirEngines()) {
+	for (const auto& name : allEngines()) {
 		DYNAMIC_SECTION(name) {
 			auto engine = testing::makeEngine(name);
 			{
@@ -537,7 +695,7 @@ TEST_CASE("Explicit control flow: owned values die on the exit path", "[explicit
 				CHECK(Tracked::constructed == Tracked::destroyed);
 				CHECK(Tracked::constructed == 1 + 2);
 			}
-			if (name != "interpreter") {
+			{
 				auto compiled = engine.registerFunction(cfOwnedReturn);
 				Tracked::constructed = Tracked::destroyed = 0;
 				CHECK(compiled(10) == cfOwnedReturnRef(10));
@@ -551,20 +709,149 @@ TEST_CASE("Explicit control flow: owned values die on the exit path", "[explicit
 	}
 }
 
-#ifdef ENABLE_TRACING
-TEST_CASE("Explicit control flow: exits do not cross a region, and need a loop", "[explicit-control-flow]") {
-	for (const auto& name : nirEngines()) {
-		if (name == "interpreter") {
-			continue;
-		}
+namespace {
+
+/// The error of running @p function: a tracer reports it when it compiles, the interpreter when the exit is reached.
+template <typename Result>
+std::string exitError(const std::string& name, val<Result> (*function)(val<int64_t>)) {
+	try {
+		auto engine = testing::makeEngine(name);
+		auto compiled = engine.registerFunction(function);
+		compiled(3);
+	} catch (const std::exception& e) {
+		return e.what();
+	}
+	return "";
+}
+
+template <typename T>
+val<T> cfReturnValue(val<T*> values) {
+	If(values[0] == values[1], [&] { Return(values[2]); }); // an element reference: the element is returned
+	val<T> last = values[3];
+	If(values[0] == values[2], [&] { Return(last); });
+	return values[1];
+}
+
+template <typename T>
+void checkReturnType(const std::string& name, T a, T b) {
+	INFO(name << " " << typeid(T).name());
+	auto engine = testing::makeEngine(name);
+	auto compiled = engine.registerFunction(cfReturnValue<T>);
+	T first[] = {a, a, b, a};
+	CHECK(compiled(first) == b);
+	T second[] = {a, b, a, b};
+	CHECK(compiled(second) == b);
+	T third[] = {b, a, a, b};
+	CHECK(compiled(third) == a);
+}
+
+enum class Color : uint8_t { Red = 1, Blue = 200 };
+val<Color> cfReturnEnum(val<int64_t> x) {
+	If(x > 3, [&] { Return(val<Color>(Color::Blue)); });
+	return val<Color>(Color::Red);
+}
+// the interpreter cannot register a function that returns an enum, so it is called from one that does not
+val<int64_t> cfCallsReturnEnum(val<int64_t> x) {
+	static auto callee = NautilusFunction {"cfReturnEnum", cfReturnEnum};
+	val<int64_t> r = 1;
+	if (callee(x) == Color::Blue) {
+		r = 200;
+	}
+	return r;
+}
+
+val<int32_t*> cfReturnPointer(val<int32_t*> values) {
+	If(values[0] > 0, [&] { Return(values + 1); });
+	return values;
+}
+
+void cfReturnNothing(val<int64_t*> out, val<int64_t> x) {
+	If(x > 3, [&] { Return(); });
+	*out = x;
+}
+
+val<int64_t> cfReturnNarrow(val<int64_t> x) {
+	If(x > 0, [&] { Return(val<int32_t>(-7)); });
+	return x;
+}
+val<int64_t> cfReturnNothingForValue(val<int64_t> x) {
+	If(x > 0, [&] { Return(); });
+	return x;
+}
+val<uint8_t> cfReturnOtherSign(val<int64_t> x) {
+	If(x > 0, [&] { Return(val<int8_t>(static_cast<int8_t>(-1))); });
+	return val<uint8_t>(static_cast<uint8_t>(1));
+}
+
+} // namespace
+
+TEST_CASE("Explicit control flow: Return carries every type", "[explicit-control-flow]") {
+	for (const auto& name : allEngines()) {
 		DYNAMIC_SECTION(name) {
+			checkReturnType<int8_t>(name, -5, 100);
+			checkReturnType<uint8_t>(name, 5, 200);
+			checkReturnType<int16_t>(name, -5, 30000);
+			checkReturnType<uint16_t>(name, 5, 60000);
+			checkReturnType<int32_t>(name, -5, 1 << 30);
+			checkReturnType<uint32_t>(name, 5, 4000000000u);
+			checkReturnType<int64_t>(name, -5, int64_t {1} << 60);
+			checkReturnType<uint64_t>(name, 5, uint64_t {1} << 63);
+			checkReturnType<float>(name, -1.5f, 2.25f);
+			checkReturnType<double>(name, -1.5, 1e300);
+
 			auto engine = testing::makeEngine(name);
-			CHECK_THROWS(engine.registerFunction(cfBreakThroughRegion));
-			CHECK_THROWS(engine.registerFunction(cfBreakOutsideLoop));
+			auto ofEnum = engine.registerFunction(cfCallsReturnEnum);
+			CHECK(ofEnum(4) == 200);
+			CHECK(ofEnum(3) == 1);
+			auto ofPointer = engine.registerFunction(cfReturnPointer);
+			int32_t values[] = {1, 2};
+			CHECK(ofPointer(values) == values + 1);
+			values[0] = 0;
+			CHECK(ofPointer(values) == values);
+			auto ofNothing = engine.registerFunction(cfReturnNothing);
+			int64_t out = 0;
+			ofNothing(&out, 2);
+			CHECK(out == 2);
+			ofNothing(&out, 9);
+			CHECK(out == 2);
 		}
 	}
 }
 
+TEST_CASE("Explicit control flow: an exit without a place to go is an error", "[explicit-control-flow]") {
+	for (const auto& name : allEngines()) {
+		DYNAMIC_SECTION(name) {
+			using Catch::Matchers::ContainsSubstring;
+			using Catch::Matchers::StartsWith;
+			const auto file = ContainsSubstring("ExplicitControlFlowTest.cpp:");
+			CHECK_THAT(exitError(name, cfBreakThroughRegion), StartsWith("NAUT-T005") && ContainsSubstring("region()"));
+			CHECK_THAT(exitError(name, cfReturnThroughRegion),
+			           StartsWith("NAUT-T005") && ContainsSubstring("region()"));
+			CHECK_THAT(exitError(name, cfBreakOutsideLoop), StartsWith("NAUT-T005") && ContainsSubstring("loop"));
+			// a value of another type is not converted silently
+			CHECK_THAT(exitError(name, cfReturnNarrow),
+			           StartsWith("NAUT-T005") && file &&
+			               ContainsSubstring("Return() of an i32 in a function that returns an i64"));
+			CHECK_THAT(exitError(name, cfReturnNothingForValue),
+			           StartsWith("NAUT-T005") && file &&
+			               ContainsSubstring("Return() of nothing in a function that returns an i64"));
+			CHECK_THAT(exitError(name, cfReturnOtherSign), StartsWith("NAUT-T005") && file);
+		}
+	}
+}
+
+TEST_CASE("Explicit control flow: an engine works on after an exit failed", "[explicit-control-flow]") {
+	for (const auto& name : allEngines()) {
+		DYNAMIC_SECTION(name) {
+			auto engine = testing::makeEngine(name);
+			CHECK_THROWS(engine.registerFunction(cfReturnNarrow)(3));
+			auto compiled = engine.registerFunction(cfReturnNested);
+			CHECK(compiled(9) == cfReturnNestedRef(9));
+		}
+	}
+}
+
+#ifdef ENABLE_TRACING
 TEST_CASE("Explicit control flow traces in one pass", "[explicit-control-flow][statistics]") {
 	for (const auto& name : tracedEngines()) {
 		DYNAMIC_SECTION(name) {
@@ -666,6 +953,9 @@ TEST_CASE("Explicit control flow: every arm restarted once gives the same result
 	}
 	SECTION("Return and mixed") {
 		checkAgainstOracle(engines, cfReturnNested, cfReturnNestedRef, {0, 3, 9}, force);
+		checkAgainstOracle(engines, cfReturnAll, cfReturnAllRef, {0, 1, 7, 30}, force);
+		checkAgainstOracle(engines, cfReturnExits, cfReturnExitsRef, {0, 5, 12, 30}, force);
+		checkAgainstOracle(engines, cfReturnEverywhere, cfReturnEverywhereRef, {0, 3, 6}, force);
 		checkAgainstOracle(engines, cfNativeIfInArm, cfNativeIfInArmRef, {-1, 5, 11}, force);
 		checkAgainstOracle(engines, cfRegionInArm, cfRegionInArmRef, {-2, 5, 6}, force);
 		checkAgainstOracle(engines, cfBreakInNativeIf, cfBreakInNativeIfRef, {0, 5, 2000}, force);

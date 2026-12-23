@@ -1,6 +1,7 @@
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/common/FloatText.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include <algorithm>
@@ -1420,20 +1421,7 @@ private:
 	/// The `extensions` index of the intrinsic `name`, adding its record with the registered version if the text had no
 	/// `extension` line for it.
 	uint32_t intrinsicExtension(const std::string& name) {
-		for (uint32_t i = 0; i < m_.extensions.size(); ++i) {
-			std::string_view full = m_.name(m_.extensions[i].nameId), bare;
-			uint32_t version;
-			if (m_.extensions[i].kind == static_cast<uint8_t>(ExtensionKind::Intrinsic) &&
-			    ext::splitNameVersion(full, bare, version) && bare == name) {
-				return i;
-			}
-		}
-		auto& registry = ext::ExtensionRegistry::instance();
-		auto* info = registry.intrinsic(*registry.findIntrinsic(name));
-		m_.extensions.push_back(ExtensionRecord {m_.internName(name + "@" + std::to_string(info->version)),
-		                                         static_cast<uint8_t>(ExtensionKind::Intrinsic),
-		                                         {}});
-		return static_cast<uint32_t>(m_.extensions.size() - 1);
+		return internIntrinsic(m_, *ext::ExtensionRegistry::instance().findIntrinsic(name));
 	}
 
 	/// `extension "name@version"`: the registry must know the name and accept the version (13 §8.4, §9.4).

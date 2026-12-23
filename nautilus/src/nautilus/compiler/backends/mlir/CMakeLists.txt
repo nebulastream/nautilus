@@ -62,6 +62,10 @@ if (ENABLE_MLIR_BACKEND)
             PropagatePersonalityPass.cpp
             ThreadTargetMachineCompiler.cpp
     )
+    # Every file built with -fno-rtti (here, in jit/ and in debug/) is also built with -fno-exceptions, like LLVM.
+    # Otherwise the inline functions of libc++ that throw (std::vector growing) make Clang emit the typeinfo of
+    # std::exception into the object. On Apple targets that copy is hidden, the linker binds every
+    # `catch (const std::exception&)` of the binary to it, and none catches a std::runtime_error anymore.
     # PropagatePersonalityPass subclasses mlir::PassWrapper; MLIR is built with
     # -fno-rtti and does not export typeinfo for mlir::Pass (see debug/).
     get_filename_component(_nautilus_target_dir
@@ -70,14 +74,14 @@ if (ENABLE_MLIR_BACKEND)
     set_source_files_properties(
             ${CMAKE_CURRENT_SOURCE_DIR}/PropagatePersonalityPass.cpp
             DIRECTORY ${_nautilus_target_dir}
-            PROPERTIES COMPILE_OPTIONS -fno-rtti
+            PROPERTIES COMPILE_OPTIONS "-fno-rtti;-fno-exceptions"
     )
     # ThreadTargetMachineCompiler subclasses llvm::orc::IRCompileLayer::IRCompiler, which LLVM (built with -fno-rtti)
     # does not export typeinfo for either.
     set_source_files_properties(
             ${CMAKE_CURRENT_SOURCE_DIR}/ThreadTargetMachineCompiler.cpp
             DIRECTORY ${_nautilus_target_dir}
-            PROPERTIES COMPILE_OPTIONS -fno-rtti
+            PROPERTIES COMPILE_OPTIONS "-fno-rtti;-fno-exceptions"
     )
 endif ()
 

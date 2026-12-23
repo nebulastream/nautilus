@@ -2,6 +2,7 @@
 #pragma once
 
 #include "nautilus/Engine.hpp"                  // engine::details::createFunctionWrapper
+#include "nautilus/common/ExplicitExit.hpp"     // details::callAsFunction
 #include "nautilus/common/RegionAttributes.hpp" // SourceLocation
 #include "nautilus/effects.hpp"                 // declare<...>
 #include "nautilus/function.hpp"                // getArgumentReferences
@@ -180,12 +181,9 @@ public:
 		}
 #endif
 		// Execute the actual function
-		if constexpr (std::is_void_v<std::invoke_result_t<F&, Args...>>) {
-			std::invoke(f_, std::forward<Args>(args)...);
-		} else {
-			decltype(auto) r = std::invoke(f_, std::forward<Args>(args)...);
-			return r;
-		}
+		using Result = std::invoke_result_t<F&, Args...>;
+		return details::callAsFunction(
+		    [&]() -> Result { return static_cast<Result>(std::invoke(f_, std::forward<Args>(args)...)); });
 	}
 
 	const std::string& name() const noexcept {
@@ -224,9 +222,10 @@ private:
 		static inline F* fn = nullptr;
 		static Ret call(RawArgs... args) {
 			if constexpr (std::is_void_v<Ret>) {
-				std::invoke(*fn, make_value(args)...);
+				details::callAsFunction([&]() { std::invoke(*fn, make_value(args)...); });
 			} else {
-				return details::RawValueResolver<Ret>::getRawValue(std::invoke(*fn, make_value(args)...));
+				return details::RawValueResolver<Ret>::getRawValue(
+				    details::callAsFunction([&]() { return std::invoke(*fn, make_value(args)...); }));
 			}
 		}
 	};
