@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nautilus/gpu/runtime.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -111,8 +112,29 @@ std::unique_ptr<Device> makeMetalDevice(std::string& why);
 /// Waits for the asynchronous launches of the calling thread on every device; raises the first error.
 void synchronizeDevices();
 
-/// The bytes the calling thread declared for a host pointer (`hostBuffer`) since its last launch, or 0.
-uint64_t declaredHostBytes(const void* pointer);
+/// Host memory that a launch copies to the device, back, or both.
+struct HostArray {
+	uintptr_t begin = 0, end = 0;
+	bool copyIn = true, copyOut = true;
+	[[nodiscard]] uint64_t bytes() const {
+		return end - begin;
+	}
+	/// One array for two that overlap.
+	[[nodiscard]] HostArray unite(const HostArray& other) const {
+		const bool same = begin == other.begin && end == other.end;
+		const bool out = copyOut || other.copyOut;
+		// what is copied back must have been copied there, or been declared as written by the kernel
+		return {std::min(begin, other.begin), std::max(end, other.end), copyIn || other.copyIn || (out && !same), out};
+	}
+};
+
+/// What the calling thread declared about a host pointer (`copyIn` and the like) since its last launch; no bytes if
+/// nothing.
+HostArray declaredHostArray(const void* pointer);
+/// Ends the declarations of the calling thread: they are for one launch, whether it succeeds or not.
+struct ClearDeclarations {
+	~ClearDeclarations();
+};
 
 /// "kernel 'name', argument 3".
 std::string describeArgument(const Kernel& kernel, size_t index);

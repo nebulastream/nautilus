@@ -44,8 +44,15 @@ void nautilus_gpu_launch(void* kernel, void* hostEntry, uint32_t gridX, uint32_t
 void nautilus_gpu_launch_async(void* kernel, void* hostEntry, uint32_t gridX, uint32_t gridY, uint32_t gridZ,
                                uint32_t blockX, uint32_t blockY, uint32_t blockZ, void* argv, uint32_t argc);
 
-/// Declares that the next launch of this thread may copy `bytes` bytes at `pointer` to the device and back.
-void nautilus_gpu_host_buffer(void* pointer, uint64_t bytes);
+/// Declares that the next launch of this thread may copy `bytes` bytes at `pointer`, to the device, back, or both.
+#define NAUTILUS_GPU_COPY_IN 1u
+#define NAUTILUS_GPU_COPY_OUT 2u
+void nautilus_gpu_host_buffer(void* pointer, uint64_t bytes, uint32_t copy);
+
+/// Host memory of the calling thread for the results of the blocks of a reduction: 8 bytes for each of
+/// NAUTILUS_GPU_REDUCTION_SLOTS blocks, valid until its next reduction.
+#define NAUTILUS_GPU_REDUCTION_SLOTS 1024
+void* nautilus_gpu_reduction_slots() noexcept;
 
 /// Waits for the asynchronous launches of this thread. Throws GPUException if one failed.
 void nautilus_gpu_synchronize();

@@ -4,10 +4,13 @@
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/gpu/config.hpp"
+#include "nautilus/gpu/parallel.hpp"
 #include "nautilus/gpu/runtime.hpp"
 #include "partition/GpuPartition.hpp"
 #include "runtime/Emulator.hpp"
 #include <cstring>
+#include <map>
+#include <mutex>
 
 // ---- the device operations on the host -----------------------------------------------------------------------------
 // Each one is the native fallback of an intrinsic: the partition pass recognizes a device operation by the address of
@@ -315,6 +318,20 @@ void synchronize() {
 	runtime::synchronizeDevices();
 }
 
+std::string details::uniqueKernelName(std::string_view name, const void* identity) {
+	static std::mutex mutex;
+	static std::map<std::string, const void*, std::less<>> names;
+	std::lock_guard lock(mutex);
+	std::string candidate(name);
+	for (unsigned i = 2;; ++i) {
+		const auto [entry, added] = names.try_emplace(candidate, identity);
+		if (added || entry->second == identity) {
+			return candidate;
+		}
+		candidate = std::string(name) + "_" + std::to_string(i);
+	}
+}
+
 void details::launchInterpreted(const char* kernel, const uint32_t (&dims)[6], const std::function<void()>& body) {
 	const runtime::Dim3 grid {dims[0], dims[1], dims[2]}, block {dims[3], dims[4], dims[5]};
 	constexpr uint64_t limit = 1024;
@@ -322,6 +339,7 @@ void details::launchInterpreted(const char* kernel, const uint32_t (&dims)[6], c
 		throw GPUException("launch of kernel '" + std::string(kernel) + "': a block of " +
 		                   std::to_string(block.count()) + " threads is not between 1 and " + std::to_string(limit));
 	}
+	const runtime::ClearDeclarations clear;
 	// what the kernel does is not known before it runs, so its threads are always able to wait for each other
 	runtime::runGrid(kernel, grid, block, 0, true, body);
 }
@@ -369,6 +387,7 @@ void registerDeviceOperations() {
 	registerIntrinsicFor("gpu.launch", nautilus_gpu_launch);
 	registerIntrinsicFor("gpu.launch_async", nautilus_gpu_launch_async);
 	registerIntrinsicFor("gpu.host_buffer", nautilus_gpu_host_buffer);
+	registerIntrinsicFor("gpu.reduction_slots", nautilus_gpu_reduction_slots);
 	registerIntrinsicFor("gpu.synchronize", nautilus_gpu_synchronize);
 	registerIntrinsicFor("gpu.set_grid", nautilus_gpu_set_grid, PURE);
 	registerIntrinsicFor("gpu.set_block", nautilus_gpu_set_block, PURE);

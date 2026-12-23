@@ -109,8 +109,10 @@ public:
 			}
 			for (size_t i = 0; i < pointers.arrays.size(); ++i) {
 				const auto& array = pointers.arrays[i];
-				std::memcpy(staging(thread, i, array.bytes()).contents, reinterpret_cast<const void*>(array.begin),
-				            array.bytes());
+				id<MTLBuffer> target = staging(thread, i, array.bytes());
+				if (array.copyIn) {
+					std::memcpy(target.contents, reinterpret_cast<const void*>(array.begin), array.bytes());
+				}
 			}
 
 			id<MTLCommandBuffer> commands = [queue_ commandBuffer];
@@ -149,7 +151,9 @@ public:
 			waitForPending(thread);
 			for (size_t i = 0; i < pointers.arrays.size(); ++i) {
 				const auto& array = pointers.arrays[i];
-				std::memcpy(reinterpret_cast<void*>(array.begin), thread.staging[i].contents, array.bytes());
+				if (array.copyOut) {
+					std::memcpy(reinterpret_cast<void*>(array.begin), thread.staging[i].contents, array.bytes());
+				}
 			}
 		}
 	}

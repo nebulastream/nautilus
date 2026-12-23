@@ -185,16 +185,44 @@ struct BlockDim {
 	}
 };
 
-/// A host array handed to a kernel: the launch copies `bytes` bytes to the device before the kernel runs and back after
-/// it. For data a program launches on repeatedly, a `DeviceBuffer` (nautilus/gpu/memory.hpp) avoids the copies.
+/// Which way a launch copies a host array.
+enum class Copy : uint32_t {
+	In = NAUTILUS_GPU_COPY_IN,   ///< to the device, before the kernel runs
+	Out = NAUTILUS_GPU_COPY_OUT, ///< back to the host, after it
+	InOut = In | Out             ///< both
+};
+
+/// An ordinary host array as an argument of one launch, which copies it. For data a program launches on repeatedly, a
+/// `DeviceBuffer` (nautilus/gpu/memory.hpp) avoids the copies.
 template <typename T>
 struct HostBuffer {
 	val<T*> pointer;
 	val<uint64_t> bytes;
+	Copy copy = Copy::InOut;
 };
+
+/// `count` elements that the kernel only reads.
+template <typename T>
+HostBuffer<T> copyIn(val<T*> pointer, val<uint64_t> count) {
+	return {pointer, count * uint64_t(sizeof(T)), Copy::In};
+}
+/// `count` elements that the kernel writes, every one of them: they are not copied to the device, so what the kernel
+/// does not write is undefined afterwards.
+template <typename T>
+    requires(!std::is_const_v<T>)
+HostBuffer<T> copyOut(val<T*> pointer, val<uint64_t> count) {
+	return {pointer, count * uint64_t(sizeof(T)), Copy::Out};
+}
+/// `count` elements that the kernel reads and writes, or writes in part.
+template <typename T>
+    requires(!std::is_const_v<T>)
+HostBuffer<T> copyInOut(val<T*> pointer, val<uint64_t> count) {
+	return {pointer, count * uint64_t(sizeof(T)), Copy::InOut};
+}
+/// `copyInOut` with a size in bytes.
 template <typename T>
 HostBuffer<T> hostBuffer(val<T*> pointer, val<uint64_t> bytes) {
-	return {pointer, bytes};
+	return {pointer, bytes, Copy::InOut};
 }
 
 /// No-ops since 0.4: a launch takes its dimensions as arguments. Kept so that code written for 0.3 compiles.
@@ -221,7 +249,8 @@ Param kernelArgument(Arg&& arg) {
 /// Declares the size of a host pointer to the launch that follows and passes the pointer.
 template <typename Param, typename T>
 Param kernelArgument(HostBuffer<T> buffer) {
-	invoke<void, void*, uint64_t>(nautilus_gpu_host_buffer, static_cast<val<void*>>(buffer.pointer), buffer.bytes);
+	invoke<void, void*, uint64_t, uint32_t>(nautilus_gpu_host_buffer, static_cast<val<void*>>(buffer.pointer),
+	                                        buffer.bytes, val<uint32_t>(static_cast<uint32_t>(buffer.copy)));
 	return Param(buffer.pointer);
 }
 
@@ -274,7 +303,7 @@ void launch(NautilusKernelFunction<F>& kernel, const GridDim& grid, const BlockD
 /// by the engine's normal backend.
 ///
 /// A pointer argument must point into memory the device can access (`DeviceBuffer`, `ManagedBuffer`), or be wrapped
-/// in `hostBuffer(pointer, bytes)`. Errors are raised from this call as `GPUException`.
+/// in `copyIn`, `copyOut` or `copyInOut(pointer, count)`. Errors are raised from this call as `GPUException`.
 ///
 /// @code
 /// static auto myKernel = gpu::NautilusKernelFunction {"vecAdd",
@@ -296,7 +325,7 @@ void launch(NautilusKernelFunction<F>& kernel, GridDim grid, BlockDim block, Arg
 
 /// As `launch`, but returns as soon as the kernel is enqueued. Launches of one thread run in order; `synchronize()`
 /// waits for them. An error of the kernel is raised by the next launch or `synchronize()` of the thread. The `cpu` and
-/// `emulator` devices run the kernel before they return, and so does a launch with a `hostBuffer` argument.
+/// `emulator` devices run the kernel before they return, and so does a launch with a host array.
 template <typename F, typename... Args>
 void launchAsync(NautilusKernelFunction<F>& kernel, GridDim grid, BlockDim block, Args&&... args) {
 	details::launch<true>(kernel, grid, block, std::forward<Args>(args)...);

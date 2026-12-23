@@ -315,8 +315,9 @@ NAUT_FN float naut_atomic_add_float(device u8* p, float value) {
 )"},
 };
 
-constexpr std::array<std::string_view, 6> HOST_OPERATIONS = {"gpu.launch",      "gpu.launch_async", "gpu.host_buffer",
-                                                             "gpu.synchronize", "gpu.set_grid",     "gpu.set_block"};
+constexpr std::array<std::string_view, 7> HOST_OPERATIONS = {
+    "gpu.launch",      "gpu.launch_async", "gpu.host_buffer", "gpu.reduction_slots",
+    "gpu.synchronize", "gpu.set_grid",     "gpu.set_block"};
 
 } // namespace
 

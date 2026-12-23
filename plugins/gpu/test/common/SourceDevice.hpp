@@ -41,13 +41,14 @@ public:
 			file << translate(source);
 		}
 		// -fsigned-char: the char of MSL has a sign, that of the host's compiler has none on ARM Linux
-		const std::string command = std::string("\"") + NAUTILUS_GPU_TEST_CXX +
-		                            "\" -std=c++17 -O1 -fsigned-char -ffp-contract=off -fno-strict-aliasing -w -shared -fPIC "
+		const std::string command =
+		    std::string("\"") + NAUTILUS_GPU_TEST_CXX +
+		    "\" -std=c++17 -O1 -fsigned-char -ffp-contract=off -fno-strict-aliasing -w -shared -fPIC "
 #ifdef __APPLE__
-		                            "-undefined dynamic_lookup "
+		    "-undefined dynamic_lookup "
 #endif
-		                            "-I\"" NAUTILUS_GPU_TEST_SHIM "\" \"" +
-		                            base + ".cpp\" -o \"" + base + ".so\" 2> \"" + base + ".log\"";
+		    "-I\"" NAUTILUS_GPU_TEST_SHIM "\" \"" +
+		    base + ".cpp\" -o \"" + base + ".so\" 2> \"" + base + ".log\"";
 		if (std::system(command.c_str()) != 0) {
 			std::ifstream file(base + ".log");
 			std::stringstream log;
@@ -80,7 +81,11 @@ public:
 		std::vector<std::vector<std::byte>> staging;
 		for (const auto& array : pointers.arrays) {
 			const auto* begin = reinterpret_cast<const std::byte*>(array.begin);
-			staging.emplace_back(begin, begin + array.bytes());
+			if (array.copyIn) {
+				staging.emplace_back(begin, begin + array.bytes());
+			} else {
+				staging.emplace_back(array.bytes(), std::byte {0xA5}); // what the kernel does not write shows
+			}
 		}
 		std::vector<uint64_t> argv(l.argv, l.argv + kernel.params.size());
 		for (size_t i = 0; i < argv.size(); ++i) {
@@ -92,7 +97,9 @@ public:
 		const auto entry = reinterpret_cast<void (*)(uint64_t*)>(kernel.native);
 		runtime::runGrid(kernel.name, l.grid, l.block, 0, kernel.interleaves, [&] { entry(argv.data()); });
 		for (size_t i = 0; i < staging.size(); ++i) {
-			std::memcpy(reinterpret_cast<void*>(pointers.arrays[i].begin), staging[i].data(), staging[i].size());
+			if (pointers.arrays[i].copyOut) {
+				std::memcpy(reinterpret_cast<void*>(pointers.arrays[i].begin), staging[i].data(), staging[i].size());
+			}
 		}
 	}
 	void synchronize() override {

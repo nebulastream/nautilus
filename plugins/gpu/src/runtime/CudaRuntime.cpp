@@ -146,9 +146,12 @@ public:
 		const auto pointers = resolvePointers(l, [&](const void* p) { return accessible(p); });
 		for (size_t i = 0; i < pointers.arrays.size(); ++i) {
 			const auto& array = pointers.arrays[i];
-			check(api.memcpyHtoDAsync(staging(thread, i, array.bytes()), reinterpret_cast<const void*>(array.begin),
-			                          array.bytes(), thread.stream),
-			      what + ": copy to the device");
+			const auto target = staging(thread, i, array.bytes());
+			if (array.copyIn) {
+				check(api.memcpyHtoDAsync(target, reinterpret_cast<const void*>(array.begin), array.bytes(),
+				                          thread.stream),
+				      what + ": copy to the device");
+			}
 		}
 		std::vector<void*> parameters(count);
 		for (size_t i = 0; i < count; ++i) {
@@ -163,9 +166,11 @@ public:
 		      what);
 		for (size_t i = 0; i < pointers.arrays.size(); ++i) {
 			const auto& array = pointers.arrays[i];
-			check(api.memcpyDtoHAsync(reinterpret_cast<void*>(array.begin), thread.staging[i].pointer, array.bytes(),
-			                          thread.stream),
-			      what + ": copy from the device");
+			if (array.copyOut) {
+				check(api.memcpyDtoHAsync(reinterpret_cast<void*>(array.begin), thread.staging[i].pointer,
+				                          array.bytes(), thread.stream),
+				      what + ": copy from the device");
+			}
 		}
 		if (!l.async || !pointers.arrays.empty()) {
 			check(api.streamSynchronize(thread.stream), what);

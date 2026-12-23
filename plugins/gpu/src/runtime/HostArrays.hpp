@@ -7,14 +7,6 @@
 
 namespace nautilus::gpu::runtime {
 
-/// Host memory that a launch copies to the device and back.
-struct HostArray {
-	uintptr_t begin = 0, end = 0;
-	[[nodiscard]] uint64_t bytes() const {
-		return end - begin;
-	}
-};
-
 /// What the pointer arguments of a launch refer to.
 struct PointerArguments {
 	/// Disjoint, by address: two arguments that overlap share one copy, or the second copy back would undo the first.

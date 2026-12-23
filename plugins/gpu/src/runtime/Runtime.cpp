@@ -73,14 +73,8 @@ DeviceSlot& slotOf(DeviceKind kind) {
 	return slot;
 }
 
-/// The sizes a thread declared with `hostBuffer` for its next launch: a kernel has a handful of them.
-thread_local std::vector<std::pair<const void*, uint64_t>> declaredBuffers;
-
-struct ClearDeclarations {
-	~ClearDeclarations() {
-		declaredBuffers.clear();
-	}
-};
+/// The host arrays a thread declared for its next launch: a kernel has a handful of them.
+thread_local std::vector<HostArray> declaredArrays;
 
 /// Devices on which this thread has launched asynchronously and not yet synchronized.
 thread_local std::array<bool, 4> pendingAsync {};
@@ -153,14 +147,19 @@ Device& requireDevice(DeviceKind kind) {
 	return *slot.device;
 }
 
-uint64_t declaredHostBytes(const void* pointer) {
-	// the last declaration wins: the same array may be passed with two sizes
-	for (auto it = declaredBuffers.rbegin(); it != declaredBuffers.rend(); ++it) {
-		if (it->first == pointer) {
-			return it->second;
+ClearDeclarations::~ClearDeclarations() {
+	declaredArrays.clear();
+}
+
+HostArray declaredHostArray(const void* pointer) {
+	HostArray result;
+	for (const auto& array : declaredArrays) {
+		if (array.begin == reinterpret_cast<uintptr_t>(pointer) && array.bytes() != 0) {
+			// an array may be passed twice, for example to be read and to be written
+			result = result.bytes() == 0 ? array : result.unite(array);
 		}
 	}
-	return 0;
+	return result;
 }
 
 std::string describeArgument(const Kernel& kernel, size_t index) {
@@ -171,7 +170,7 @@ void rejectPointer(const Kernel& kernel, size_t index) {
 	throw GPUException(describeArgument(kernel, index) + ": the pointer is not in memory the device " +
 	                   std::string(deviceName(kernel.kind)) +
 	                   " can access. Allocate the data with gpu::DeviceBuffer or gpu::ManagedBuffer, or pass "
-	                   "gpu::hostBuffer(pointer, bytes) to have the launch copy it");
+	                   "gpu::copyIn, copyOut or copyInOut(pointer, count) to have the launch copy it");
 }
 
 } // namespace runtime
@@ -226,10 +225,8 @@ DeviceKind resolveDevice(const std::string& name) {
 			return kind;
 		}
 	}
-	throw GPUException("gpu.device=auto found no GPU (cuda: " + runtime::slotOf(DeviceKind::Cuda).why +
-	                   "; metal: " + runtime::slotOf(DeviceKind::Metal).why +
-	                   "). Set gpu.device=cpu to run kernels serially on the host, or gpu.device=emulator to run them "
-	                   "with barriers, shared memory and warp operations");
+	throw GPUException("gpu.device=auto found no GPU (cuda: " + runtime::slotOf(DeviceKind::Cuda).why + "; metal: " +
+	                   runtime::slotOf(DeviceKind::Metal).why + "). Set gpu.device=cpu to run kernels on the host");
 }
 
 } // namespace
@@ -318,8 +315,15 @@ void nautilus_gpu_launch_async(void* kernel, void* hostEntry, uint32_t gridX, ui
 	runtime::launchKernel(kernel, hostEntry, {gridX, gridY, gridZ}, {blockX, blockY, blockZ}, argv, argc, true);
 }
 
-void nautilus_gpu_host_buffer(void* pointer, uint64_t bytes) {
-	runtime::declaredBuffers.emplace_back(pointer, bytes);
+void nautilus_gpu_host_buffer(void* pointer, uint64_t bytes, uint32_t copy) {
+	const auto begin = reinterpret_cast<uintptr_t>(pointer);
+	runtime::declaredArrays.push_back(
+	    {begin, begin + bytes, (copy & NAUTILUS_GPU_COPY_IN) != 0, (copy & NAUTILUS_GPU_COPY_OUT) != 0});
+}
+
+void* nautilus_gpu_reduction_slots() noexcept {
+	thread_local std::array<uint64_t, NAUTILUS_GPU_REDUCTION_SLOTS> slots;
+	return slots.data();
 }
 
 void nautilus_gpu_synchronize() {

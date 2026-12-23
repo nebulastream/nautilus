@@ -2,9 +2,11 @@
 
 #include "nautilus/gpu/runtime.hpp"
 #include <cstddef>
+#include <ranges>
 #include <span>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 /// Memory that kernels can access (docs/gpu.md, "Memory").
 namespace nautilus::gpu {
@@ -78,6 +80,13 @@ public:
 		return allocation_.device();
 	}
 
+	/// A copy of all elements.
+	[[nodiscard]] std::vector<T> toVector() const {
+		std::vector<T> values(size_);
+		copyTo(values);
+		return values;
+	}
+
 	/// Copies `values` to the elements from `offset` on; `values` must fit.
 	void copyFrom(std::span<const T> values, size_t offset = 0) {
 		allocation_.write(offset * sizeof(T), values.data(), values.size_bytes());
@@ -91,6 +100,11 @@ private:
 	details::Allocation allocation_;
 	size_t size_ = 0;
 };
+
+template <std::ranges::contiguous_range Range>
+DeviceBuffer(const Range&) -> DeviceBuffer<std::ranges::range_value_t<Range>>;
+template <std::ranges::contiguous_range Range>
+DeviceBuffer(const Range&, DeviceKind) -> DeviceBuffer<std::ranges::range_value_t<Range>>;
 
 /// `size` elements that the host and the device read and write through the same pointer. The host must not touch them
 /// while a launch that uses them runs.

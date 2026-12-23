@@ -80,6 +80,11 @@ inline std::vector<LaunchingFunction> launchingFunctions() {
 	    {"sharedAtomics", createFunctionWrapper(launchSharedAtomics)},
 	    {"warps", createFunctionWrapper(launchWarps)},
 	    {"pipeline", createFunctionWrapper(launchPipeline)},
+	    {"loopSaxpy", createFunctionWrapper(loopSaxpy)},
+	    {"loopPlane", createFunctionWrapper(loopPlane)},
+	    {"reduceSum", createFunctionWrapper(reduceSum)},
+	    {"reduceMin", createFunctionWrapper(reduceMin)},
+	    {"loopHostArrays", createFunctionWrapper(loopHostArrays)},
 	};
 }
 

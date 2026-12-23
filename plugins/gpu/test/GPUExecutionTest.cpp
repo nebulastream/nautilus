@@ -141,7 +141,7 @@ TEST_CASE("Device behavior on the cpu") {
 	for (auto& backend : hostBackends()) {
 		DYNAMIC_SECTION(backend) {
 			auto engine = engine::NautilusEngine(optionsFor(backend, "cpu"));
-			deviceBehaviorTest(engine, gpu::DeviceKind::Cpu, {.interleaving = false});
+			deviceBehaviorTest(engine, gpu::DeviceKind::Cpu);
 		}
 	}
 }

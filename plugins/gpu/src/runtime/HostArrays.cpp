@@ -14,12 +14,14 @@ PointerArguments resolvePointers(const Launch& launch, const std::function<bool(
 		if (!kernel.params[i].pointer || pointer == nullptr || accessible(pointer)) {
 			continue;
 		}
-		auto bytes = declaredHostBytes(pointer);
-		bytes = bytes != 0 ? bytes : kernel.undeclaredHostBytes;
-		if (bytes == 0) {
+		auto array = declaredHostArray(pointer);
+		if (array.bytes() == 0) {
+			array = {address, address + kernel.undeclaredHostBytes};
+		}
+		if (array.bytes() == 0) {
 			rejectPointer(kernel, i);
 		}
-		copied.push_back({i, {address, address + bytes}});
+		copied.push_back({i, array});
 		result.arrays.push_back(copied.back().second);
 	}
 	auto& arrays = result.arrays;
@@ -27,7 +29,7 @@ PointerArguments resolvePointers(const Launch& launch, const std::function<bool(
 	size_t last = 0;
 	for (size_t i = 1; i < arrays.size(); ++i) {
 		if (arrays[i].begin < arrays[last].end) {
-			arrays[last].end = std::max(arrays[last].end, arrays[i].end);
+			arrays[last] = arrays[last].unite(arrays[i]);
 		} else {
 			arrays[++last] = arrays[i];
 		}

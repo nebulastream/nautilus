@@ -2,6 +2,7 @@
 
 #include "GPUFunctions.hpp"
 #include "nautilus/gpu/memory.hpp"
+#include "nautilus/gpu/parallel.hpp"
 #include "nautilus/gpu/runtime.hpp"
 #include "nautilus/select.hpp"
 #include "nautilus/std/bit.h"
@@ -429,9 +430,109 @@ inline void launchHostArrays(val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> 
 
 // ---- the behavior --------------------------------------------------------------------------------------------------
 
+// ---- parallel loops ------------------------------------------------------------------------------------------------
+
+inline void loopSaxpy(val<float> a, val<const float*> x, val<float*> y, val<uint32_t> n) {
+	gpu::parallelFor(
+	    "loopSaxpy", n,
+	    [](val<uint32_t> i, val<float> a, val<const float*> x, val<float*> y) { y[i] = a * x[i] + y[i]; }, a, x, y);
+}
+
+/// The index has the type of the count; a negative one is an empty loop.
+template <typename N>
+void loopCopy(val<const bool*> from, val<bool*> to, val<N> n) {
+	gpu::parallelFor("loopCopy", n, [](val<N> i, val<const bool*> from, val<bool*> to) { to[i] = from[i]; }, from, to);
+}
+
+/// Two loops of one name, a constant count, and arguments that are constants and elements.
+inline void loopTwice(val<int32_t*> data) {
+	gpu::parallelForAsync("loop", 100, [](val<int32_t> i, val<int32_t*> data) { data[i] = i; }, data);
+	gpu::parallelFor(
+	    "loop", 100, [](auto i, auto data, auto factor, auto offset) { data[i] = data[i] * factor + offset; }, data, 3,
+	    data[99]);
+}
+
+inline void loopPlane(val<uint32_t*> out, val<uint32_t> width, val<uint32_t> height) {
+	gpu::parallelFor(
+	    "loopPlane", gpu::Extent {width, height},
+	    [](val<uint32_t> x, val<uint32_t> y, val<uint32_t*> out, val<uint32_t> width) {
+		    out[y * width + x] = 1000u * y + x;
+	    },
+	    out, width);
+}
+
+inline val<uint64_t> reduceSum(val<const uint32_t*> in, val<uint32_t> n) {
+	return gpu::parallelReduce(
+	    "reduceSum", n, gpu::Sum {},
+	    [](val<uint32_t> i, val<const uint32_t*> in) { return static_cast<val<uint64_t>>(in[i]); }, in);
+}
+inline val<float> reduceSumFloat(val<const float*> in, val<uint64_t> n) {
+	return gpu::parallelReduce(
+	    "reduceSum", n, gpu::Sum {}, [](val<uint64_t> i, val<const float*> in) { return in[i]; }, in);
+}
+inline val<float> reduceMin(val<const float*> in, val<int32_t> n) {
+	return gpu::parallelReduce(
+	    "reduceMin", n, gpu::Min {}, [](val<int32_t> i, val<const float*> in) { return in[i]; }, in);
+}
+inline val<int32_t> reduceMax(val<const int32_t*> in, val<uint32_t> n) {
+	return gpu::parallelReduce(
+	    "reduceMax", n, gpu::Max {}, [](val<uint32_t> i, val<const int32_t*> in) { return in[i]; }, in);
+}
+inline val<int64_t> reduceProduct(val<const int32_t*> in, val<uint32_t> n) {
+	return gpu::parallelReduce(
+	    "reduceProduct", n, gpu::Product {},
+	    [](val<uint32_t> i, val<const int32_t*> in) { return static_cast<val<int64_t>>(in[i]); }, in);
+}
+
+/// An operation of the caller, and a body that branches.
+struct Xor {
+	template <typename T>
+	static constexpr T identity() {
+		return T(0);
+	}
+	template <typename T>
+	val<T> operator()(val<T> a, val<T> b) const {
+		return a ^ b;
+	}
+};
+inline val<uint32_t> reduceXor(val<const uint32_t*> in, val<uint32_t> n) {
+	return gpu::parallelReduce(
+	    "reduceXor", n, Xor {},
+	    [](val<uint32_t> i, val<const uint32_t*> in) {
+		    val<uint32_t> x = in[i];
+		    if (x % 3u == 0u) {
+			    return val<uint32_t>(0u);
+		    }
+		    return x;
+	    },
+	    in);
+}
+
+/// in: read; out: written; both: read and written in part.
+inline val<uint32_t> loopHostArrays(val<const uint32_t*> in, val<uint32_t*> out, val<uint32_t*> both, val<uint32_t> n) {
+	gpu::parallelFor(
+	    "loopHostArrays", n,
+	    [](val<uint32_t> i, val<const uint32_t*> in, val<uint32_t*> out, val<uint32_t*> both) {
+		    out[i] = in[i] + both[i];
+		    if (i % 2u == 0u) {
+			    both[i] = 0u;
+		    }
+	    },
+	    gpu::copyIn(in, n), gpu::copyOut(out, n), gpu::copyInOut(both, n));
+	return gpu::parallelReduce(
+	    "hostArraysMax", n, gpu::Max {}, [](val<uint32_t> i, val<uint32_t*> out) { return out[i]; },
+	    gpu::copyIn(out, n));
+}
+
+/// One array under two names: read through one, written through the other.
+inline void loopInPlace(val<uint32_t*> data, val<uint32_t> n) {
+	gpu::parallelFor(
+	    "loopInPlace", n, [](val<uint32_t> i, val<uint32_t*> in, val<uint32_t*> out) { out[i] = in[i] + 1u; },
+	    gpu::copyIn(data, n), gpu::copyOut(data, n));
+}
+
 /// What the device under test has.
 struct DeviceFeatures {
-	bool interleaving = true; ///< barriers, shared memory, warp operations
 	bool doubles = true;
 	bool wideAtomics = true;
 	bool totalDivision = true; ///< interpreted mode divides as C++ does, and traps
@@ -706,47 +807,45 @@ inline void deviceBehaviorTest(engine::NautilusEngine& engine, gpu::DeviceKind k
 			REQUIRE(signedOut[1] == 3 - 127);
 		}
 	}
-	if (features.interleaving) {
-		SECTION("barriers and shared memory") {
-			constexpr uint32_t blocks = 5;
-			Buffer<uint32_t> in(64 * blocks, kind), reversed(64 * blocks, kind), sums(blocks, kind);
-			std::iota(in.data(), in.data() + in.size(), 1000u);
-			auto f = engine.registerFunction(launchBlockSum);
-			f(in.data(), reversed.data(), sums.data(), blocks);
-			for (uint32_t b = 0; b < blocks; ++b) {
-				uint32_t sum = 0;
-				for (uint32_t t = 0; t < 64; ++t) {
-					REQUIRE(reversed[64 * b + t] == in[64 * b + 63 - t]);
-					sum += in[64 * b + t];
-				}
-				REQUIRE(sums[b] == 2 * sum + 7);
+	SECTION("barriers and shared memory") {
+		constexpr uint32_t blocks = 5;
+		Buffer<uint32_t> in(64 * blocks, kind), reversed(64 * blocks, kind), sums(blocks, kind);
+		std::iota(in.data(), in.data() + in.size(), 1000u);
+		auto f = engine.registerFunction(launchBlockSum);
+		f(in.data(), reversed.data(), sums.data(), blocks);
+		for (uint32_t b = 0; b < blocks; ++b) {
+			uint32_t sum = 0;
+			for (uint32_t t = 0; t < 64; ++t) {
+				REQUIRE(reversed[64 * b + t] == in[64 * b + 63 - t]);
+				sum += in[64 * b + t];
 			}
+			REQUIRE(sums[b] == 2 * sum + 7);
 		}
-		SECTION("atomic operations on shared memory") {
-			Buffer<uint32_t> counts(3, kind);
-			Buffer<float> totals(3, kind);
-			auto f = engine.registerFunction(launchSharedAtomics);
-			f(counts.data(), totals.data());
-			for (size_t b = 0; b < 3; ++b) {
-				REQUIRE(counts[b] == 63 * 64 / 2);
-				REQUIRE(totals[b] == 16.0f);
-			}
+	}
+	SECTION("atomic operations on shared memory") {
+		Buffer<uint32_t> counts(3, kind);
+		Buffer<float> totals(3, kind);
+		auto f = engine.registerFunction(launchSharedAtomics);
+		f(counts.data(), totals.data());
+		for (size_t b = 0; b < 3; ++b) {
+			REQUIRE(counts[b] == 63 * 64 / 2);
+			REQUIRE(totals[b] == 16.0f);
 		}
-		SECTION("warp operations") {
-			Buffer<uint32_t> out(64 * 6, kind);
-			auto f = engine.registerFunction(launchWarps);
-			f(out.data());
-			const uint32_t warp = out[5];
-			REQUIRE((warp >= 8 && warp <= 64));
-			for (uint32_t i = 0; i < 64; ++i) {
-				INFO(i);
-				REQUIRE(out[6 * i] == (i ^ 1));
-				REQUIRE(out[6 * i + 1] == i / warp * warp * 10);
-				REQUIRE(out[6 * i + 2] == 1);
-				REQUIRE(out[6 * i + 3] == 0);
-				REQUIRE(out[6 * i + 4] == 0x1F);
-				REQUIRE(out[6 * i + 5] == warp);
-			}
+	}
+	SECTION("warp operations") {
+		Buffer<uint32_t> out(64 * 6, kind);
+		auto f = engine.registerFunction(launchWarps);
+		f(out.data());
+		const uint32_t warp = out[5];
+		REQUIRE((warp >= 8 && warp <= 64));
+		for (uint32_t i = 0; i < 64; ++i) {
+			INFO(i);
+			REQUIRE(out[6 * i] == (i ^ 1));
+			REQUIRE(out[6 * i + 1] == i / warp * warp * 10);
+			REQUIRE(out[6 * i + 2] == 1);
+			REQUIRE(out[6 * i + 3] == 0);
+			REQUIRE(out[6 * i + 4] == 0x1F);
+			REQUIRE(out[6 * i + 5] == warp);
 		}
 	}
 	SECTION("asynchronous launches run in order") {
@@ -794,6 +893,116 @@ inline void deviceBehaviorTest(engine::NautilusEngine& engine, gpu::DeviceKind k
 		// the arguments may be one array
 		f(a.data(), a.data(), a.data(), n);
 		REQUIRE(a[n - 1] == 2 * (n - 1));
+	}
+	SECTION("parallel loops") {
+		constexpr uint32_t capacity = 1100;
+		for (const uint32_t n : {0u, 1u, 255u, 256u, 257u, 1000u}) {
+			INFO(n);
+			Buffer<float> x(capacity, kind), y(capacity, kind);
+			std::iota(x.data(), x.data() + capacity, 0.0f);
+			std::fill_n(y.data(), capacity, 0.5f);
+			auto f = engine.registerFunction(loopSaxpy);
+			f(2.0f, x.data(), y.data(), n);
+			for (uint32_t i = 0; i < capacity; ++i) {
+				REQUIRE(y[i] == (i < n ? 2.0f * static_cast<float>(i) + 0.5f : 0.5f));
+			}
+		}
+		Buffer<bool> from(300, kind), to(300, kind);
+		auto copied = [&] {
+			const auto count = std::count(to.data(), to.data() + 300, true);
+			std::fill_n(to.data(), 300, false);
+			return count;
+		};
+		std::fill_n(from.data(), 300, true);
+		copied();
+		engine.registerFunction(loopCopy<int32_t>)(from.data(), to.data(), -7);
+		REQUIRE(copied() == 0);
+		engine.registerFunction(loopCopy<int32_t>)(from.data(), to.data(), 299);
+		REQUIRE(copied() == 299);
+		engine.registerFunction(loopCopy<uint64_t>)(from.data(), to.data(), 257);
+		REQUIRE(copied() == 257);
+	}
+	SECTION("parallel loops of one name") {
+		Buffer<int32_t> data(100, kind);
+		data[99] = 7;
+		auto f = engine.registerFunction(loopTwice);
+		f(data.data());
+		REQUIRE(data[1] == 3 + (data[0]));
+		REQUIRE(data[99] == 3 * 99 + data[0]);
+	}
+	SECTION("a two-dimensional loop") {
+		constexpr uint32_t width = 37, height = 18;
+		Buffer<uint32_t> out(width * height + 1, kind);
+		std::fill_n(out.data(), out.size(), 5u);
+		auto f = engine.registerFunction(loopPlane);
+		f(out.data(), width, 0u);
+		REQUIRE(out[0] == 5);
+		f(out.data(), width, height);
+		for (uint32_t i = 0; i < width * height; ++i) {
+			REQUIRE(out[i] == i / width * 1000 + i % width);
+		}
+		REQUIRE(out[width * height] == 5);
+	}
+	SECTION("reductions") {
+		// the last size gives every thread of the largest grid more than one element
+		constexpr uint32_t capacity = 1024 * 256 + 5000;
+		Buffer<uint32_t> in(capacity, kind);
+		Buffer<int32_t> negative(capacity, kind);
+		Buffer<float> floats(capacity, kind);
+		for (uint32_t i = 0; i < capacity; ++i) {
+			in[i] = i * 2654435761u;
+			negative[i] = -static_cast<int32_t>(in[i] >> 2) - 1;
+			floats[i] = static_cast<float>(in[i] % 1000) - 200.0f;
+		}
+		auto sum = engine.registerFunction(reduceSum);
+		auto sumFloat = engine.registerFunction(reduceSumFloat);
+		auto min = engine.registerFunction(reduceMin);
+		auto max = engine.registerFunction(reduceMax);
+		auto xors = engine.registerFunction(reduceXor);
+		for (const uint32_t n : {0u, 1u, 17u, 256u, 700u, capacity}) {
+			INFO(n);
+			uint64_t expectedSum = 0;
+			double expectedFloat = 0;
+			uint32_t expectedXor = 0;
+			for (uint32_t i = 0; i < n; ++i) {
+				expectedSum += in[i];
+				expectedFloat += floats[i];
+				expectedXor ^= in[i] % 3 == 0 ? 0 : in[i];
+			}
+			REQUIRE(sum(in.data(), n) == expectedSum);
+			REQUIRE(xors(in.data(), n) == expectedXor);
+			// every partial sum of these numbers is exact or close to it
+			REQUIRE(sumFloat(floats.data(), n) == Catch::Approx(expectedFloat).epsilon(1e-5));
+			REQUIRE(min(floats.data(), static_cast<int32_t>(n)) ==
+			        (n == 0 ? std::numeric_limits<float>::infinity()
+			                : *std::min_element(floats.data(), floats.data() + n)));
+			REQUIRE(max(negative.data(), n) == (n == 0 ? std::numeric_limits<int32_t>::lowest()
+			                                           : *std::max_element(negative.data(), negative.data() + n)));
+		}
+		REQUIRE(sumFloat(floats.data(), capacity) == sumFloat(floats.data(), capacity));
+		std::fill_n(negative.data(), 300, 1);
+		negative[0] = -3;
+		negative[299] = 1 << 30;
+		negative[128] = 9;
+		REQUIRE(engine.registerFunction(reduceProduct)(negative.data(), 300u) == -27 * (int64_t(1) << 30));
+	}
+	SECTION("host arrays copied one way") {
+		constexpr uint32_t n = 1000;
+		std::vector<uint32_t> in(n), out(n + 1, 77), both(n);
+		std::iota(in.begin(), in.end(), 0u);
+		std::iota(both.begin(), both.end(), 10u);
+		auto f = engine.registerFunction(loopHostArrays);
+		REQUIRE(f(in.data(), out.data(), both.data(), n) == 2 * (n - 1) + 10);
+		for (uint32_t i = 0; i < n; ++i) {
+			REQUIRE(in[i] == i);
+			REQUIRE(out[i] == 2 * i + 10);
+			REQUIRE(both[i] == (i % 2 == 0 ? 0 : i + 10));
+		}
+		REQUIRE(out[n] == 77);
+		auto inPlace = engine.registerFunction(loopInPlace);
+		inPlace(in.data(), n);
+		REQUIRE(in[0] == 1);
+		REQUIRE(in[n - 1] == n);
 	}
 }
 

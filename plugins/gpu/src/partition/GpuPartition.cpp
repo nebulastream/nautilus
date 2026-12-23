@@ -398,7 +398,7 @@ void removeUnusedAddresses(MutableFunction& fn) {
 std::string deviceSourceOf(const nir::Module& in, DeviceKind kind, const engine::Options& options) {
 	const auto intrinsics = intrinsicsOfCallees(in, options);
 	const auto launches = findLaunches(in, intrinsics);
-	return codegen::emitDeviceSource(DeviceCode(in, launches.kernels, intrinsics, kind).program(),
+	return codegen::emitDeviceSource(DeviceCode(in, launches.kernels, intrinsics).program(),
 	                                 kind == DeviceKind::Metal ? codegen::Dialect::Metal : codegen::Dialect::Cuda,
 	                                 options.getOptionOrDefault("gpu.fastMath", false))
 	    .source;
@@ -419,7 +419,7 @@ std::optional<nir::Module> partition(const nir::Module& in, const ext::PassEnvir
 	                  : env.backend == "metal" ? DeviceKind::Metal
 	                                           : runtime::deviceOfEngine(env.options);
 	const auto start = std::chrono::steady_clock::now();
-	const DeviceCode code(in, kernels, intrinsics, kind);
+	const DeviceCode code(in, kernels, intrinsics);
 	const auto module = compileForDevice(code, kind, env);
 	if (env.statistics != nullptr) {
 		const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;

@@ -74,6 +74,10 @@ TEST_CASE("Buffers copy and check their bounds") {
 	auto moved = std::move(buffer);
 	REQUIRE(moved.size() == 4);
 	REQUIRE(gpu::ManagedBuffer<int>(0, gpu::DeviceKind::Cpu).get() != nullptr);
+	const std::vector<double> doubles {1.5, 2.5};
+	gpu::DeviceBuffer deduced(doubles, gpu::DeviceKind::Cpu);
+	static_assert(std::is_same_v<decltype(deduced), gpu::DeviceBuffer<double>>);
+	REQUIRE(deduced.toVector() == doubles);
 }
 
 #ifdef ENABLE_TRACING
@@ -175,10 +179,10 @@ TEST_CASE("Device code that a kernel may not contain") {
 	REQUIRE_THAT(launchError(metal, launchHostAddress),
 	             ContainsSubstring("NAUT-G009") && ContainsSubstring("readsHostAddress"));
 #endif
-	auto cpu = engineOn("cpu");
-	REQUIRE_THAT(launchError(cpu, launchBarrier),
-	             ContainsSubstring("NAUT-G006") && ContainsSubstring("gpu.device=emulator"));
-	REQUIRE(launchError(emulator, launchBarrier) == "no error");
+	for (const char* device : {"cpu", "emulator"}) {
+		auto engine = engineOn(device);
+		REQUIRE(launchError(engine, launchBarrier) == "no error");
+	}
 }
 
 // ---- errors of a launch --------------------------------------------------------------------------------------------
@@ -233,6 +237,20 @@ TEST_CASE("Errors of a launch reach the caller as GPUException") {
 			REQUIRE_THROWS_AS(divergent(data.data()), gpu::GPUException);
 		}
 	}
+}
+
+/// `copyOut` promises that the kernel writes every element; the emulator shows where it does not.
+TEST_CASE("The emulator does not hide elements a kernel leaves out of a copyOut array") {
+	auto engine = engineOn("emulator");
+	auto f = engine.registerFunction(+[](val<uint8_t*> out) {
+		gpu::parallelFor(
+		    "writesHalf", 8, [](val<int> i, val<uint8_t*> out) { out[i * 2] = val<uint8_t>(uint8_t(1)); },
+		    gpu::copyOut(out, uint64_t(16)));
+	});
+	std::vector<uint8_t> out(16, 7);
+	f(out.data());
+	REQUIRE(out[0] == 1);
+	REQUIRE(out[1] != 7);
 }
 
 TEST_CASE("Interpreted launches report the same errors") {

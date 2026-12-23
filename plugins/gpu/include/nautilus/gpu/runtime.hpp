@@ -13,7 +13,7 @@ namespace nautilus::gpu {
 enum class DeviceKind : uint8_t {
 	Cuda,     ///< an NVIDIA GPU, through the CUDA driver and NVRTC (experimental)
 	Metal,    ///< an Apple GPU
-	Cpu,      ///< the host, threads one after the other: no barriers, shared memory or warp operations
+	Cpu,      ///< the host
 	Emulator, ///< the host with full grid semantics, for tests
 };
 std::string_view deviceName(DeviceKind kind);

@@ -42,8 +42,7 @@ class DeviceCode {
 public:
 	/// `kernels` are function indices of `in`, which must outlive this object. Throws GPUCompileError if the code
 	/// breaks a rule that holds on every device, or one of the device `kind`.
-	DeviceCode(const nir::Module& in, std::vector<uint32_t> kernels, const std::vector<std::string>& intrinsics,
-	           DeviceKind kind);
+	DeviceCode(const nir::Module& in, std::vector<uint32_t> kernels, const std::vector<std::string>& intrinsics);
 
 	/// The kernels and the functions they call (indices in `in`), callees before their callers.
 	[[nodiscard]] const std::vector<uint32_t>& functions() const {
@@ -68,7 +67,6 @@ private:
 
 	const nir::Module& in_;
 	const std::vector<std::string>& intrinsics_;
-	DeviceKind kind_;
 	std::vector<uint32_t> functions_;
 	std::vector<DeviceProgram::Kernel> kernels_; ///< `function` is an index in `in`
 	/// Offset of a shared array in the shared memory of the block, by the function and the uid of its call.

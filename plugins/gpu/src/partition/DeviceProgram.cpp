@@ -112,9 +112,8 @@ void appendTotalDivision(MutableFunction& fn, const MInst& division, nir::Module
 
 } // namespace
 
-DeviceCode::DeviceCode(const nir::Module& in, std::vector<uint32_t> kernels, const std::vector<std::string>& intrinsics,
-                       DeviceKind kind)
-    : in_(in), intrinsics_(intrinsics), kind_(kind) {
+DeviceCode::DeviceCode(const nir::Module& in, std::vector<uint32_t> kernels, const std::vector<std::string>& intrinsics)
+    : in_(in), intrinsics_(intrinsics) {
 	std::vector<char> state(in.functions.size(), 0);
 	for (auto f : kernels) {
 		const auto& record = in.functions[f];
@@ -223,12 +222,6 @@ void DeviceCode::check(uint32_t f, const MInst& mi) const {
 		                       where(f, mi) +
 		                       ". Device code can call nautilus functions, the functions of nautilus/std/cmath.h and "
 		                       "the operations of nautilus/gpu/gpu.hpp");
-	}
-	if (codegen::interleavesThreads(intrinsic) && kind_ == DeviceKind::Cpu) {
-		deviceRuleViolated("NAUT-G006", name,
-		                   "uses " + intrinsic + where(f, mi) +
-		                       ", but gpu.device=cpu runs the threads of a block one after the other. Use "
-		                       "gpu.device=emulator for barriers, shared memory and warp operations on the host");
 	}
 	if (intrinsic == "gpu.shared_alloca" && !(nir::isConstRef(mi.list[1]) && nir::isConstRef(mi.list[2]))) {
 		deviceRuleViolated("NAUT-G006", name,

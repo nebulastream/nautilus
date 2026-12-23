@@ -3,6 +3,7 @@
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/common/FiberState.hpp"
 #include "runtime/Fiber.hpp"
+#include "runtime/HostArrays.hpp"
 #include <algorithm>
 #include <cstring>
 #include <exception>
@@ -355,9 +356,9 @@ public:
 	DeviceInfo info() const override {
 		DeviceInfo info;
 		info.kind = kind_;
-		info.name = kind_ == DeviceKind::Cpu ? "host, serial" : "host, grid emulator";
+		info.name = kind_ == DeviceKind::Cpu ? "host" : "host, emulating a GPU";
 		info.maxThreadsPerBlock = kind_ == DeviceKind::Cpu ? UINT32_MAX : MAX_THREADS_PER_BLOCK;
-		info.maxSharedBytes = kind_ == DeviceKind::Cpu ? 0 : 1u << 20;
+		info.maxSharedBytes = 1u << 20;
 		return info;
 	}
 	std::string toolchain() const override {
@@ -378,6 +379,15 @@ public:
 	void launch(const Launch& l) override {
 		if (l.hostEntry == nullptr) {
 			throw GPUException("kernel '" + l.kernel->name + "' has no host entry");
+		}
+		if (kind_ == DeviceKind::Emulator) {
+			// A device does not see what a `copyOut` array holds. Neither may a kernel in a test.
+			const auto declared = resolvePointers(l, [](const void* p) { return declaredHostArray(p).bytes() == 0; });
+			for (const auto& array : declared.arrays) {
+				if (!array.copyIn) {
+					std::memset(reinterpret_cast<void*>(array.begin), 0xA5, array.bytes());
+				}
+			}
 		}
 		runGrid(l.kernel->name, l.grid, l.block, l.kernel->sharedBytes, l.kernel->interleaves,
 		        [&]() NAUTILUS_NO_SANITIZE_FUNCTION { l.hostEntry(l.argv); });
