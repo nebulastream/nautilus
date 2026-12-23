@@ -161,8 +161,7 @@ attribute of a function); the engine then uses the 0.3 pipeline when `engine.bac
   countNonZero 9+6 -> 8 [0.65]; `a+b`/`a+c` is a `lea` only when `a` is used later in the block (otherwise the
   register allocator coalesces the two-address form, which a `lea` would not); chains of constant adds fold into one
   (`lowerAddChain`: manyArgsLoop 11 -> 9, 0.3 has 10). Open and not worth it so far: the `mov` of a loop-carried value on
-  the back edge (the allocator's choice), `setcc` partial writes and select by flags, demanded-bits removal of
-  extensions. Passing constant call arguments as invoke immediates only moved the move into the allocator.
+  the back edge (the allocator's choice). Passing constant call arguments as invoke immediates only moved the move into the allocator.
 - Callgrind of `loopBody` 1000 (backend, `lowerNirModule` inclusive) went 7.71M -> 6.16M instructions without changing a
   byte of generated code: no `snprintf` name per virtual register (584 instructions each; `[Nautilus]` in
   `core/compiler.cpp`), a memo of `queryRWInfo` per instruction shape in `x86::RACFGBuilder` (`[Nautilus]`), a peephole
@@ -170,8 +169,35 @@ attribute of a function); the engine then uses the 0.3 pipeline when `engine.bac
   Check such a change with the assembly dump of `nautilus-asm-kernels dump` before and after (it must be identical).
 - Floor: AsmJit's finalize is about 0.3 us per NIR instruction on linear code (backend total about 0.37 against the
   0.25 target); a `[Nautilus]` fast path in `queryRWInfo` would be worth at most 11-15% of it.
-- Not mirrored in `A64NirLowering.cpp` (no way to run AArch64 code in the sessions that wrote this): load plus
-  extension fusion, block threading, the `lea` rule, constant add chains, reassociation and constant block parameters.
+- What a value costs at run time, second round (kernel in `tools/asm-diff/kernels.cpp`, speed-up on x86-64):
+  - A compare is emitted by its users: the branch, or every select of the block on it (`fuseSelects`; selectLoop 2.5x).
+    Float compares fuse too; `eq`/`ne` need the parity flag on x86-64 and stay materialised there. `a < b ? a : b` of
+    floats is exactly one `minsd` (second operand for equal values and NaN); `<=` is not, because of the signed zeros.
+  - `setcc`, `cvtsi2sd` write a part of their register. On a register that is not zeroed first they wait for its old
+    value, and the allocator keeps that value alive, around a loop with a spill and a reload. Zero it (sumToF64 2.1x).
+  - Small `if`s are `cmov`/`csel` (`tryConvertIf`; countRandom 14x on random data, 2x on constant data, and a quarter
+    off the backend's compile time on code full of them, since the allocator works per block).
+  - A division by a constant is a multiplication (`ConstantDivision.hpp`, for both targets; divConstI32 3.3x).
+  - A load with one user is that user's memory operand (`foldsIntoUser`): deferred, and if the user takes another path
+    after all, `regOf` emits it right there. Whoever adds an instruction that writes memory adds it to the scan.
+  - `Fn::extended` says that the 64-bit register of a narrow value is extended; a widening cast of it is an alias
+    (`kAlias`) and emits nothing. Loop counters get there by `analyzeCounters`: the edges into the header extend, and
+    `counter + step` stays extended only where the loop condition bounds it. An alias shares a register that lives on:
+    never hand it out as a destination (`canReuse` refuses), and copy it into call arguments.
+  - The exception frame is read once per activation, not with a call after every call that may throw (throwingCallLoop
+    1.6x). It has a register of its own: kept in the return register it would move before every call.
+- `A64NirLowering.cpp` has the compare fusion, if conversion, constant division and the single read of the exception
+  frame. The extension of an `i32` index belongs to the address there (`kExtendedIndex`: `[x0, w1, sxtw #3]`), which is
+  why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains.
+- AArch64 code runs in an x86-64 session under QEMU: `apt-get install qemu-user-static g++-14-aarch64-linux-gnu`, a
+  toolchain file with `CMAKE_SYSTEM_NAME Linux`, `CMAKE_SYSTEM_PROCESSOR aarch64`, clang-21 with
+  `CMAKE_<LANG>_COMPILER_TARGET aarch64-linux-gnu` (C, CXX, ASM), `CMAKE_CXX_FLAGS_INIT
+  --gcc-install-dir=/usr/lib/gcc-cross/aarch64-linux-gnu/14` and `CMAKE_CROSSCOMPILING_EMULATOR
+  "/usr/bin/qemu-aarch64-static;-L;/usr/aarch64-linux-gnu"`, configured with `ENABLE_MLIR_BACKEND=OFF` and
+  `ENABLE_C_BACKEND=OFF` (it would call the x86-64 compiler). Then `nautilus-nir-run --backend=asmjit`, the execution
+  tests and the fuzz replay run as they do natively, only slower. Set `TMPDIR` to an empty directory (some tests list
+  the dumps in it), and `--rng-seed` to the same number for all shards. Timings mean nothing there: `NAUT-T003` of
+  `TracingDiagnosticsTest` fails in a process of its own. Instruction counts do.
 
 ## Imported calls (0.4, M4.6)
 
