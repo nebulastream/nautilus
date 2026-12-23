@@ -57,6 +57,7 @@ ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXT
 
 FORMAT_CHECK = "./format.sh"
 DOC_CHECK = "python3 tools/doc-check/doc-check.py"
+LEAN_CHECK = "(cd verification && lake build && lake test)"
 AGENT_SELF_TEST = "python3 tools/agent/affected-tests --self-test"
 
 # (regex over the repository-relative path, targets, checks), most specific first; all matches count.
@@ -111,6 +112,8 @@ RULES = [
     (r"^third_party/xxhash/", [NIR], []),
     (r"^third_party/(?!xxhash/)", [EXECUTION], []),
     (r"^tools/", [], []),
+    # the Lean proofs about the NIR conversion (needs Lean, see verification/README.md)
+    (r"^verification/(?!.*\.md$)", [], [LEAN_CHECK]),
 ]
 COMPILED = re.compile(r"\.(cpp|hpp|h|cc)$")
 PLUGIN_PATH = re.compile(r"^plugins/([^/]+)/")
@@ -208,6 +211,7 @@ def self_test():
         (["AGENTS.md"], [], [DOC_CHECK]),
         (["docs/getting-started.md"], [], []),
         (["tools/doc-check/doc-check.py"], [], [DOC_CHECK]),
+        (["verification/Nir/Range.lean"], [], [LEAN_CHECK]),
         (["tools/nir-opt/main.cpp"], ["nautilus-nir-opt", NIR], [FORMAT_CHECK]),
         (["third_party/xxhash/xxhash.h"], [NIR], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/brand_new_dir/x.cpp"], [EXECUTION], [FORMAT_CHECK]),

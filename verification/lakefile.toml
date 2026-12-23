@@ -1,0 +1,11 @@
+name = "nir-verification"
+version = "0.1.0"
+defaultTargets = ["Nir", "nircheck"]
+testDriver = "nircheck"
+
+[[lean_lib]]
+name = "Nir"
+
+[[lean_exe]]
+name = "nircheck"
+root = "Main"
