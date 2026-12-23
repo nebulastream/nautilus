@@ -57,6 +57,9 @@ public:
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 150000
 			if (@available(macOS 15.0, *)) {
 				options.mathMode = source.fastMath ? MTLMathModeFast : MTLMathModeSafe;
+				// a setting of its own, which fastMathEnabled covers: without it sqrt is not correctly rounded
+				options.mathFloatingPointFunctions = source.fastMath ? MTLMathFloatingPointFunctionsFast
+				                                                     : MTLMathFloatingPointFunctionsPrecise;
 			} else
 #endif
 			{
