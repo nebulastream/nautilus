@@ -5,6 +5,7 @@
 #include "Types.hpp"
 #include <array>
 #include <functional>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <memory>
@@ -18,6 +19,7 @@
 #include <nautilus/val_ptr.hpp>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -967,6 +969,34 @@ TracedValue<T> evalNautilus(const Ast& ast, val<T*> basePtr, std::span<const Tra
                             detail::OutlinedFunctions<T>* outlined = nullptr) {
 	auto ctx = detail::makeEvalContext<T>(ast, basePtr, outlined);
 	return detail::evalNautilusGeneric<T>(ast, ast.root, args, ctx);
+/// NAUTILUS_FUZZ_INJECT_FAULT=1 (tests only): the traced kernel computes its result plus one, as a tracer that records
+/// a wrong operation would make it, so every compiling peer disagrees with the oracle and the interpreter does not. The
+/// tests of what happens to a finding (its reproducer, the triage) get one this way without a bug in the library.
+inline bool injectFault() {
+	static const bool on = [] {
+		const char* env = std::getenv("NAUTILUS_FUZZ_INJECT_FAULT");
+		return env != nullptr && std::string_view(env) == "1";
+	}();
+	return on;
+}
+
+template <typename T>
+TracedValue<T> evalNautilus(const Ast& ast, val<T*> basePtr, std::span<const TracedValue<T>> args) {
+	detail::TracedEvalContext<T> ctx;
+	ctx.basePtr = basePtr;
+	ctx.lastPtr = basePtr + static_cast<int32_t>(BUFFER_ELEMS - 1);
+	ctx.explicitMode = !explicitControlFlowAllowed()
+	                       ? 0
+	                       : static_cast<int>((static_cast<size_t>(ast.root + 1) * 7 + ast.nodes.size()) % 3);
+	TracedValue<T> result = detail::evalNautilusGeneric<T>(ast, ast.root, args, ctx);
+	if (injectFault() && tracing::inTracer()) {
+		if constexpr (std::is_same_v<T, bool>) {
+			result = !result;
+		} else {
+			result = result + TracedValue<T>(T(1));
+		}
+	}
+	return result;
 }
 
 /// Traced counterpart of Types.hpp's convertClamped: converts a val<From>

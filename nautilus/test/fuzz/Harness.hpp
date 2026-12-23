@@ -4,6 +4,7 @@
 #include "ByteReader.hpp"
 #include "EvalNative.hpp"
 #include "EvalNautilus.hpp"
+#include "Reproducer.hpp"
 #include "Types.hpp"
 #include <array>
 #include <cstdint>
@@ -753,6 +754,8 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 				TracedArgs<T, static_cast<std::size_t>(N)> traced {a...};
 				return evalNautilus<T>(ast, mem, traced, &outlined);
 			};
+			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expected,
+			                  oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			T got {};
@@ -839,6 +842,8 @@ std::vector<Finding> checkOneMixed(ByteReader& reader) {
 				TracedArgs<T, N> traced {convertClampedTraced<S, T>(p0), p1, p2};
 				return evalNautilus<T>(ast, mem, traced, &outlined);
 			};
+			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple(secondaryRaw, arg1, arg2),
+			                  expected, oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			T got {};
@@ -909,6 +914,8 @@ std::vector<Finding> checkOneNarrowReturn(ByteReader& reader) {
 				TracedValue<T> result = evalNautilus<T>(ast, mem, traced, &outlined);
 				return convertClampedTraced<T, NarrowReturnType>(result);
 			};
+			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expected,
+			                  oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			NarrowReturnType got {};
@@ -985,6 +992,8 @@ std::vector<Finding> checkOneVoidReturn(ByteReader& reader) {
 				TracedValue<T> result = evalNautilus<T>(ast, mem, traced, &outlined);
 				*mem = result;
 			};
+			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expectedMemory,
+			                  oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			const auto run = [&](const auto& fn) {
@@ -1117,6 +1126,8 @@ inline std::vector<Finding> checkOneEnum(ByteReader& reader) {
 				    val<FuzzEnum> result = evalNautilusFuzzEnum(ast, mem, traced);
 				    return static_cast<val<Underlying>>(result);
 			    };
+			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expected,
+			                  oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			FuzzEnum got {};
@@ -1191,9 +1202,11 @@ inline void runOne(const uint8_t* data, size_t size) {
 	for (const Finding& finding : checkOne(data, size)) {
 		if (!isKnownFinding(finding)) {
 			printFinding(finding);
+			attachReproducer(finding.backend, finding.config, signature(finding), finding.program);
 			std::abort();
 		}
 	}
+	discardReproducer();
 }
 
 } // namespace nautilus::fuzz

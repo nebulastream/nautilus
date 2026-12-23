@@ -97,6 +97,13 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 	set_tests_properties(fuzz-replay-smoke-verify PROPERTIES ENVIRONMENT "NAUTILUS_IR_VERIFY=1;${_fuzz_mode_backends}")
 	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds fuzz-replay-regressions fuzz-replay-smoke-save-load
 			fuzz-replay-smoke-edge-arith fuzz-replay-smoke-verify PROPERTIES LABELS fuzz TIMEOUT 2400)
+	# a finding leaves its pre-SSA NIR image and its call; an input without a finding leaves nothing
+	add_test(NAME fuzz-replay-reproducer
+			COMMAND ${CMAKE_COMMAND} -DREPLAY=$<TARGET_FILE:nautilus-fuzz-replay>
+			-DWORK=${CMAKE_CURRENT_BINARY_DIR}/reproducer-test
+			-P ${CMAKE_CURRENT_SOURCE_DIR}/check_reproducer.cmake)
+	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds fuzz-replay-regressions fuzz-replay-smoke-save-load
+			fuzz-replay-smoke-edge-arith fuzz-replay-reproducer PROPERTIES LABELS fuzz TIMEOUT 1200)
 endif ()
 
 # NIR format fuzzers (M1.6): the binary image loader, the verifier and the text parser. They link only nautilus-nir.

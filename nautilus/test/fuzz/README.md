@@ -20,6 +20,7 @@ bug because every generated program is fully defined by construction.
 | `EvalNative.hpp`   | Independent C++ ground-truth interpreter (the oracle), templated on the value type, plus a bespoke enum-domain oracle. |
 | `EvalNautilus.hpp` | Walks the same AST emitting `val<T>` ops for tracing/compilation; plus a bespoke enum-domain evaluator. |
 | `Harness.hpp`      | Shared differential check (`checkOne`/`runOne`) used by both drivers; dispatches each input to the right `T` and kernel signature shape (see "Kernel signature space"). |
+| `Reproducer.hpp`, `Symbols.hpp` | The pre-SSA NIR image and the call of a finding, and the names of the callees in it (see "Reproducing in the playground"). |
 | `FuzzMain.cpp`     | `LLVMFuzzerTestOneInput`: coverage-guided libFuzzer entry point. |
 | `ReplayMain.cpp`   | Plain-`main` driver: replay saved inputs, smoke corpus, or `--survey`. |
 | `SeedGen.cpp`      | `nautilus-fuzz-seedgen`: regenerates `corpus/`, or `--check`s it is current (see "Seed corpus and dictionary"). |
@@ -619,6 +620,8 @@ titles, and `nautilus-fuzz-replay --survey` buckets all use it.
 | `NAUTILUS_FUZZ_STRICT=1` | Stop tolerating [known findings](#known-findings) (to reproduce or minimize one, or check it is fixed). |
 | `NAUTILUS_FUZZ_DUMP=1` | Dump every compilation stage to the console (triage a replayed finding). |
 | `NAUTILUS_FUZZ_LOG=1` | Keep the engine's info-level logging in `nautilus-fuzz` (silenced to warnings by default). |
+| `NAUTILUS_FUZZ_REPRODUCER=<prefix>` | A finding leaves `<prefix>.nirimg` and `<prefix>.json` ([Reproducing in the playground](#reproducing-in-the-playground)). Traces every kernel twice, so it is for replays; `run-fuzz.sh` sets it in its triage. |
+| `NAUTILUS_FUZZ_INJECT_FAULT=1` | Tests only: every traced kernel computes its result plus one (`bool`: the negation), so every compiling peer has a finding whose fault is in the trace. |
 | `NAUTILUS_FUZZ_SELFTEST=1` | `nautilus-fuzz` only: turn every input into a synthetic finding (the crash-pipeline canary). |
 | `NAUTILUS_FUZZ_ITERATIONS=N` | `nautilus-fuzz-replay` only: size of the built-in smoke corpus (default 2000). |
 | `NAUTILUS_IR_VERIFY=1` | Run the IR verifier after every pass, and the NIR verifier on the recorded and the converted module, and fail on errors. ctest runs the smoke corpus with it as `fuzz-replay-smoke-verify`, without `cpp`. |
@@ -755,6 +758,30 @@ program + args into a fixed `forEachBackend` case under
 same tweak to `makeEngine(backend, tweak)` (e.g.
 `[](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); }`)
 in the regression test, or it will not reproduce.
+
+### Reproducing in the playground
+
+With `NAUTILUS_FUZZ_REPRODUCER=<prefix>` a finding also leaves its kernel as a
+**pre-SSA NIR image**, what tracing recorded before any pass or backend saw it:
+
+- `<prefix>.nirimg`: the image, with the native callees named (`Symbols.hpp`),
+  so another process can load it;
+- `<prefix>.json`: the backend and the options of the peer that disagreed, the
+  arguments and buffer it was called with, and what the oracle expects.
+
+`run-fuzz.sh` stores the pair of every finding as
+`findings/<n>/reproducer.{json,nirimg}`. The playground's MCP server takes the
+JSON as the `reproducer` argument of its tools (`tools/playground/README.md`):
+`run` repeats the call and reports the mismatch, `run` with other `backends`
+tells a wrong trace (all of them disagree) from a wrong backend (one does), and
+`stages` shows where the value goes wrong.
+
+The files are written before a peer compiles the kernel, so a peer that kills
+the process leaves them as well. A finding of the interpreter or of a peer on
+the 0.3 pipeline has no NIR; the JSON says so in `unavailable`. For a
+program that computes with the address of its buffer (`Kind::PtrToInt`) the
+expected value holds in the fuzzer's process only; its JSON has a `note` that
+says so.
 
 ### Regression inputs
 
