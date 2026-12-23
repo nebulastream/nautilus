@@ -70,12 +70,15 @@ val<uint64_t> multiplyHigh(val<uint64_t> x, val<uint64_t> y) {
 
 ### Representation and lowering
 
-Nautilus's type system and IR carry at most 64-bit values, so `val<__int128>` travels through the IR as an opaque pointer to a boxed value. Every operation is a traced `invoke` of a runtime helper in `nautilus::builtin::detail`.
+A `val<__int128>` is a value of the extension type `builtin.i128`, and every operation on one is recorded as one instruction (`builtin.i128_add`, ...) that is folded, merged and moved out of loops like an operation on a 64-bit integer. Division and remainder throw `ArithmeticException` for a zero divisor and for the minimum divided by -1, so they are calls.
 
 | Backend | Lowering |
 |---------|----------|
-| MLIR | native LLVM `i128` operations; `make` of two constant halves folds to an `i128` constant; loads/stores use alignment 1 |
-| AsmJit, C++, bytecode, interpreter | call to the portable runtime helper |
+| MLIR | values are LLVM `i128`, operations LLVM's |
+| AsmJit, C++, bytecode | a value is its two 64-bit halves; addition, subtraction, comparisons and the bitwise operations are expanded into 64-bit instructions; multiplications, shifts, divisions and remainders call the portable runtime helper |
+| interpreter | the portable runtime helper |
+
+A value lives as long as the `val` does. (Up to version 0.3 it was the address of one of 64 slots per thread, which were reused after 64 further results.) `data()` gives the address of a *copy* of the value.
 
 Because a raw `__int128` does not fit the 64-bit invocation ABI, traced functions should take and return 64-bit values (for example via `low()` / `high()`) at their boundary rather than a bare `__int128`.
 
@@ -99,4 +102,7 @@ val<bool> checkedProduct(val<int64_t> a, val<int64_t> b, val<int64_t*> result) {
 | Backend | Lowering |
 |---------|----------|
 | MLIR | `llvm.s{add,sub,mul}.with.overflow` on `i32` / `i64` / `i128` (no division or widening to detect a multiply overflow) |
-| AsmJit, C++, bytecode, interpreter | call to the portable runtime helper |
+| AsmJit, C++, bytecode | the flag is computed with core instructions: from the signs for an addition or subtraction, from the 64-bit product for a 32-bit multiplication; the 64-bit and 128-bit multiplications call the portable runtime helper |
+| interpreter | the portable runtime helper |
+
+The flag is a pure operation and the wrapped result an ordinary one, so a flag that nobody reads costs nothing.

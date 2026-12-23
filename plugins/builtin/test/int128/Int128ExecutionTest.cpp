@@ -6,6 +6,9 @@
 #include <nautilus/Engine.hpp>
 #include <nautilus/builtin/int128/int128.hpp>
 #include <nautilus/builtin/plugin.hpp>
+#include <nautilus/static.hpp>
+#include <utility>
+#include <vector>
 
 namespace {
 using I128 = nautilus::val<nautilus::detail::int128_t>;
@@ -161,6 +164,143 @@ void exercise(const nautilus::engine::NautilusEngine& engine) {
 	REQUIRE(output.low == 0);
 	REQUIRE(output.high == 5);
 }
+
+__extension__ typedef __int128 native;
+__extension__ typedef unsigned __int128 unsignedNative;
+
+constexpr size_t operationCount = 15;
+
+/// Every operation, its result at `out`.
+val<int32_t> everyOperation(val<const char*> in, val<uint32_t> amount, val<char*> out) {
+	const auto a = I128::Load(static_cast<val<const void*>>(in));
+	const auto b = I128::Load(static_cast<val<const void*>>(in + val<int64_t>(16)));
+	int64_t next = 0;
+	auto put = [&](const I128& value) {
+		value.Store(static_cast<val<void*>>(out + val<int64_t>(16 * next++)));
+	};
+	put(a + b);
+	put(a - b);
+	put(a * b);
+	put(a & b);
+	put(a | b);
+	put(a ^ b);
+	put(~a);
+	put(-a);
+	put(a << amount);
+	put(a >> amount);
+	put(a / (b | I128(1)));
+	put(a % (b | I128(1)));
+	put(a);
+	// with a constant operand: the algebraic simplifications
+	put(((a + I128(0)) ^ I128(0)) - (b - b));
+	put(I128(3) * I128(5) + (I128(7) << val<uint32_t>(65)));
+	val<int32_t> flags = 0;
+	if (a < b) {
+		flags = flags + 1;
+	}
+	if (a == b) {
+		flags = flags + 2;
+	}
+	if (a <= I128(17)) {
+		flags = flags + 4;
+	}
+	return flags;
+}
+
+void exerciseEveryOperation(const nautilus::engine::NautilusEngine& engine) {
+	auto fn = engine.registerFunction(everyOperation);
+	const native maximum = static_cast<native>((static_cast<unsignedNative>(1) << 127) - 1);
+	const native values[] = {0,       1,           -1,          17, -1234567, static_cast<native>(UINT64_MAX),
+	                         maximum, maximum / 7, -maximum - 1};
+	for (const native a : values) {
+		for (const native b : values) {
+			for (const uint32_t amount : {0u, 1u, 63u, 64u, 65u, 127u, 128u, 200u}) {
+				const native divisor = b | 1;
+				if (a == -maximum - 1 && divisor == -1) {
+					continue; // throws
+				}
+				const auto x = static_cast<unsignedNative>(a), y = static_cast<unsignedNative>(b);
+				const unsignedNative expected[operationCount] = {x + y,
+				                                                 x - y,
+				                                                 x * y,
+				                                                 x & y,
+				                                                 x | y,
+				                                                 x ^ y,
+				                                                 ~x,
+				                                                 -x,
+				                                                 x << (amount & 127),
+				                                                 static_cast<unsignedNative>(a >> (amount & 127)),
+				                                                 static_cast<unsignedNative>(a / divisor),
+				                                                 static_cast<unsignedNative>(a % divisor),
+				                                                 x,
+				                                                 x,
+				                                                 15 + (static_cast<unsignedNative>(7) << 65)};
+				alignas(16) native in[2] = {a, b};
+				alignas(16) unsignedNative out[operationCount] = {};
+				const auto flags =
+				    fn(reinterpret_cast<const char*>(in), amount, reinterpret_cast<char*>(static_cast<void*>(out)));
+				CAPTURE(static_cast<int64_t>(a >> 64), static_cast<uint64_t>(a), static_cast<int64_t>(b >> 64),
+				        static_cast<uint64_t>(b), amount);
+				for (size_t i = 0; i < operationCount; ++i) {
+					CAPTURE(i);
+					REQUIRE(std::memcmp(&out[i], &expected[i], 16) == 0);
+				}
+				REQUIRE(flags == (a < b ? 1 : 0) + (a == b ? 2 : 0) + (a <= 17 ? 4 : 0));
+			}
+		}
+	}
+}
+
+/// More values alive at once than the buffer of the 0.3 helpers had (64), used in the opposite order.
+val<uint64_t> manyLiveValues(val<uint64_t> x, val<int64_t> rounds) {
+	std::vector<I128> live;
+	I128 value(x);
+	for (nautilus::static_val<int> i = 0; i < 200; ++i) {
+		live.push_back(value * I128(static_cast<int64_t>(i) + 1));
+	}
+	const I128 copy = value;
+	for (val<int64_t> i = 0; i < rounds; i = i + 1) {
+		I128 swap = live[0];
+		live[0] = live[199];
+		live[199] = swap;
+		value = value + live[0];
+	}
+	I128 result = copy;
+	for (nautilus::static_val<int> i = 199; i >= 0; --i) {
+		result = result * I128(31) + live[static_cast<size_t>(static_cast<int>(i))];
+	}
+	result = result ^ value;
+	return result.low() ^ static_cast<val<uint64_t>>(result.high());
+}
+
+void exerciseLifetime(const nautilus::engine::NautilusEngine& engine) {
+	auto fn = engine.registerFunction(manyLiveValues);
+	const uint64_t x = UINT64_C(0xfedcba9876543210);
+	for (const int64_t rounds : {0, 1, 2, 5}) {
+		std::vector<unsignedNative> live;
+		unsignedNative value = x;
+		for (unsigned i = 0; i < 200; ++i) {
+			live.push_back(value * (i + 1));
+		}
+		for (int64_t i = 0; i < rounds; ++i) {
+			std::swap(live[0], live[199]);
+			value += live[0];
+		}
+		unsignedNative result = x;
+		for (size_t i = live.size(); i-- > 0;) {
+			result = result * 31 + live[i];
+		}
+		result ^= value;
+		REQUIRE(fn(x, rounds) == (static_cast<uint64_t>(result) ^ static_cast<uint64_t>(result >> 64)));
+	}
+}
+
+/// By the calls of the fallbacks alone, with every operation kept as it was recorded.
+void fallbacksOnly(nautilus::engine::Options& options) {
+	options.setOption("mlir.enableIntrinsics", false);
+	options.setOption("ir.expandExtensions", false);
+	options.setOption("ir.extensionTraits", false);
+}
 } // namespace
 
 TEST_CASE("int128: every backend", "[int128]") {
@@ -169,4 +309,23 @@ TEST_CASE("int128: every backend", "[int128]") {
 
 TEST_CASE("int128: division by zero and the minimum divided by -1 throw", "[int128][d10]") {
 	nautilus::testing::forEachBackend([](auto& engine) { exerciseDivision(engine); });
+}
+
+TEST_CASE("int128: every operation agrees with the native type", "[int128][equivalence]") {
+	nautilus::testing::forEachBackend([](auto& engine) { exerciseEveryOperation(engine); });
+}
+TEST_CASE("int128: the fallbacks agree with the native type", "[int128][equivalence]") {
+	nautilus::testing::forEachBackend(
+	    [](auto& engine) {
+		    exerciseEveryOperation(engine);
+		    exercise(engine);
+		    exerciseDivision(engine);
+	    },
+	    false, fallbacksOnly);
+}
+TEST_CASE("int128: any number of values is alive at once", "[int128][lifetime]") {
+	nautilus::testing::forEachBackend([](auto& engine) { exerciseLifetime(engine); });
+}
+TEST_CASE("int128: any number of values is alive at once, through the fallbacks", "[int128][lifetime]") {
+	nautilus::testing::forEachBackend([](auto& engine) { exerciseLifetime(engine); }, false, fallbacksOnly);
 }
