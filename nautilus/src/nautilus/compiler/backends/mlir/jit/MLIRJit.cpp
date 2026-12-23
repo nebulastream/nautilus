@@ -2,6 +2,7 @@
 #include "nautilus/compiler/JitSymbolRegistry.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRThreadState.hpp"
 #include "nautilus/compiler/backends/mlir/ThreadTargetMachineCompiler.hpp"
+#include "nautilus/compiler/backends/mlir/jit/NearCodeMemoryManager.hpp"
 #include <llvm/ADT/StringSet.h>
 #include <llvm/ExecutionEngine/Orc/Debugging/DebuggerSupport.h>
 #include <llvm/ExecutionEngine/Orc/ExecutionUtils.h>
@@ -181,9 +182,12 @@ llvm::Expected<std::unique_ptr<MLIRJit>> MLIRJit::create(::mlir::ModuleOp module
 	    [&targetTriple = llvmModule->getTargetTriple(), enablePerfSupport = options.enablePerfSupport,
 	     perfEmitDebugInfo = options.perfEmitDebugInfo, perfEmitUnwindInfo = options.perfEmitUnwindInfo,
 	     perfRegionSymbols = options.perfRegionSymbols,
-	     enableJitSymbolRegistration = options.enableJitSymbolRegistration, moduleIndex,
-	     &moduleFunctions](llvm::orc::ExecutionSession& session) -> std::unique_ptr<llvm::orc::ObjectLayer> {
-		auto layer = std::make_unique<llvm::orc::ObjectLinkingLayer>(session);
+	     enableJitSymbolRegistration = options.enableJitSymbolRegistration, moduleIndex, &moduleFunctions,
+	     &callees = options.callees](llvm::orc::ExecutionSession& session) -> std::unique_ptr<llvm::orc::ObjectLayer> {
+		auto memoryManager = createNearCodeMemoryManager(callees);
+		auto layer = memoryManager != nullptr
+		                 ? std::make_unique<llvm::orc::ObjectLinkingLayer>(session, std::move(memoryManager))
+		                 : std::make_unique<llvm::orc::ObjectLinkingLayer>(session);
 
 		// COFF binaries (Windows) need special handling for exported symbol
 		// visibility. Mirrors upstream mlir::ExecutionEngine.

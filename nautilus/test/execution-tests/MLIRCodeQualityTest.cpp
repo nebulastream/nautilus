@@ -7,6 +7,7 @@
 #include "nautilus/nautilus_function.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <cstdint>
@@ -17,6 +18,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 // What the MLIR backend promises about the code LLVM is given and generates, beyond its results: how calls of internal
@@ -322,6 +324,68 @@ TEST_CASE("MLIR code: a constant is addressed relative to the code") {
 	const auto* code = static_cast<const uint8_t*>(executable.getInvocableFunctionPtr("execute"));
 	for (int i = 0; i + 1 < 16; ++i) {
 		REQUIRE_FALSE((code[i] == 0x48 && code[i + 1] == 0xB8));
+	}
+}
+#endif
+
+#if defined(__x86_64__) && defined(__linux__)
+namespace {
+
+int64_t qualityNative(int64_t a, int64_t b) noexcept {
+	return a * 2 + b;
+}
+
+val<int64_t> callNative(val<int64_t> a, val<int64_t> b) {
+	return invoke(qualityNative, a, b) + int64_t {1};
+}
+
+/// The mappings of the process that contain code and no file.
+size_t anonymousCodeMappings() {
+	std::ifstream maps("/proc/self/maps");
+	const std::string content {std::istreambuf_iterator<char>(maps), {}};
+	return linesWith(content, {" r-xp 00000000 00:00 0"}) - linesWith(content, {" r-xp 00000000 00:00 0", "["});
+}
+
+} // namespace
+
+TEST_CASE("MLIR code: a module is placed within reach of the functions of the executable it calls") {
+	const auto callee = reinterpret_cast<uint64_t>(&qualityNative);
+	if (callee < (uint64_t {1} << 32)) {
+		SKIP("a position-dependent executable has no room below it");
+	}
+	auto options = mlirOptions();
+	options.setOption("dump.before_llvm_optimization", false);
+	options.setOption("dump.after_llvm_generation", false);
+	auto engine = NautilusEngine(options);
+
+	SECTION("a direct call reaches the callee") {
+		auto function = engine.registerFunction(callNative);
+		REQUIRE(function(3, 4) == 11);
+		auto& executable = const_cast<compiler::Executable&>(*function.getExecutable());
+		const auto code = reinterpret_cast<uint64_t>(executable.getInvocableFunctionPtr("execute"));
+		REQUIRE((code < callee ? callee - code : code - callee) < (uint64_t {1} << 31));
+	}
+	SECTION("the memory of released modules is unmapped") {
+		const auto compileAndCall = [&engine](int64_t i) {
+			auto function = engine.registerFunction(callNative);
+			return function(i, 4) == i * 2 + 5;
+		};
+		REQUIRE(compileAndCall(1));
+		const auto before = anonymousCodeMappings();
+		std::atomic<int> correct = 0;
+		std::vector<std::thread> threads;
+		for (int t = 0; t < 4; ++t) {
+			threads.emplace_back([&] {
+				for (int64_t i = 0; i < 16; ++i) {
+					correct += compileAndCall(i) ? 1 : 0;
+				}
+			});
+		}
+		for (auto& thread : threads) {
+			thread.join();
+		}
+		REQUIRE(correct == 64);
+		REQUIRE(anonymousCodeMappings() <= before);
 	}
 }
 #endif
