@@ -1082,10 +1082,10 @@ public:
   //! Live statistics.
   RALiveStats _liveStats {};
 
-  //! All nodes that read/write this VirtReg/WorkReg.
-  ZoneVector<BaseNode*> _refs {};
-  //! All nodes that write to this VirtReg/WorkReg.
-  ZoneVector<BaseNode*> _writes {};
+  //! [Nautilus] The instructions that read or write this register, each counted with the weight of its block (see
+  //! `BaseRAPass::buildCFGLoops()`). Upstream kept the nodes themselves in two vectors per register, of which only the
+  //! size of one was ever read.
+  uint32_t _weightedRefs = 0;
 
   //! Contains work IDs of all immediate consecutive registers of this register.
   //!
