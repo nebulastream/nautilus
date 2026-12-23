@@ -5,15 +5,18 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/nautilus_function.hpp"
+#include <algorithm>
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
-#include <regex>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // What the MLIR backend promises about the code LLVM is given and generates, beyond its results: how calls of internal
@@ -40,14 +43,27 @@ std::string llvmIR(Function& function, const std::string& stage = "after_llvm_ge
 	return {std::istreambuf_iterator<char>(file), {}};
 }
 
+/// The lines of @p ir that contain all of @p parts.
+size_t linesWith(const std::string& ir, std::initializer_list<std::string_view> parts) {
+	std::istringstream stream(ir);
+	size_t count = 0;
+	for (std::string line; std::getline(stream, line);) {
+		count += std::all_of(parts.begin(), parts.end(),
+		                     [&line](std::string_view part) { return line.find(part) != std::string::npos; })
+		             ? 1
+		             : 0;
+	}
+	return count;
+}
+
 /// How often the module calls the internal function `name`.
 size_t callsOf(const std::string& ir, const std::string& name) {
-	const std::regex call("(call|invoke) [^\n]*@" + name + "\\(");
-	return static_cast<size_t>(std::distance(std::sregex_iterator(ir.begin(), ir.end(), call), std::sregex_iterator()));
+	const auto callee = "@" + name + "(";
+	return linesWith(ir, {"call ", callee}) + linesWith(ir, {"invoke ", callee});
 }
 
 bool defines(const std::string& ir, const std::string& name) {
-	return std::regex_search(ir, std::regex("\ndefine [^\n]*@" + name + "\\("));
+	return linesWith(ir, {"define ", "@" + name + "("}) != 0;
 }
 
 /// 4 * N operations from distinct call sites.
@@ -164,10 +180,6 @@ val<int64_t> sumI64(val<int64_t*> data, val<int64_t> n) {
 		sum = sum + v;
 	}
 	return sum;
-}
-
-val<double> fewConstants(val<double> x) {
-	return x * 3.25 + 7.5;
 }
 
 template <typename To, typename From>
@@ -287,11 +299,19 @@ TEST_CASE("MLIR code: a 64-bit access states its natural alignment") {
 	std::array<int64_t, 3> data {1, 2, 3};
 	REQUIRE(function(data.data(), 3) == 6);
 	const auto ir = llvmIR(function, "before_llvm_optimization");
-	REQUIRE(ir.find("load i64, ptr") != std::string::npos);
-	REQUIRE_FALSE(std::regex_search(ir, std::regex("load i64, ptr [^\n]*align 4")));
+	REQUIRE(linesWith(ir, {"load i64, ptr"}) != 0);
+	REQUIRE(linesWith(ir, {"load i64, ptr", "align 4"}) == 0);
 }
 
 #if defined(__x86_64__)
+namespace {
+
+val<double> fewConstants(val<double> x) {
+	return x * 3.25 + 7.5;
+}
+
+} // namespace
+
 TEST_CASE("MLIR code: a constant is addressed relative to the code") {
 	auto engine = NautilusEngine(mlirOptions());
 	auto function = engine.registerFunction(fewConstants);
