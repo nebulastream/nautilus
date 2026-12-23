@@ -11,7 +11,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	// Generated from the table of docs/options.md; the doc-check test keeps the two in step.
 	static const std::vector<OptionSpec> registry = {
 	    {"engine.compilation", OptionType::Bool, "true", false, {}},
-	    {"engine.backend", OptionType::String, "", false, {"mlir", "cpp", "tbc", "asmjit", "nirtbc"}},
+	    {"engine.backend", OptionType::String, "", false, {"mlir", "cpp", "tbc", "asmjit", "nirtbc", "cuda", "metal"}},
 	    {"engine.tier0.backend", OptionType::String, "", false, {}},
 	    {"engine.tier1.backend", OptionType::String, "", false, {}},
 	    {"engine.tiered.promotion", OptionType::String, "eager", false, {"eager", "manual", "none"}},
@@ -100,6 +100,12 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"asmjit.enableConstantDivision", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableIfConversion", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableTailDuplication", OptionType::Bool, "true", true, {}},
+	    {"dump.after_gpu_partition", OptionType::Bool, "false", false, {}},
+	    {"dump.after_gpu_generation", OptionType::Bool, "false", false, {}},
+	    {"gpu.device", OptionType::String, "auto", true, {"auto", "cuda", "metal", "cpu", "emulator"}},
+	    {"gpu.fastMath", OptionType::Bool, "false", true, {}},
+	    {"gpu.codegenOnly", OptionType::Bool, "false", true, {}},
+	    {"gpu.metal.bufferSize", OptionType::Int, "0", true, {}},
 	};
 	return registry;
 }
