@@ -36,7 +36,13 @@ VMContext& tlsContext();
 
 /// Sizes (or grows) the stack of `ctx` for `program`. Growth is only safe while no frame is live, because frames hold
 /// interior pointers into the storage.
-void prepareStack(VMContext& ctx, const TBCProgram& program);
+void growStack(VMContext& ctx, const TBCProgram& program);
+inline void prepareStack(VMContext& ctx, const TBCProgram& program) {
+	// every entry into interpreted code passes here, so only this check is inlined
+	if (ctx.storage.empty() || ctx.storage.size() < static_cast<size_t>(program.minStackSlots)) [[unlikely]] {
+		growStack(ctx, program);
+	}
+}
 
 /// Push a frame for `fn` onto the VM stack: header (caller fp, return ip,
 /// caller dst register), constant image, zeroed 16-aligned alloca area.

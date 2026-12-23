@@ -8,7 +8,6 @@ namespace nautilus::compiler {
 namespace {
 
 thread_local ExceptionFrame* tlsExceptionFrame = nullptr;
-thread_local FiberState* tlsFiber = nullptr;
 /// The innermost frame of the thread's own stack while a fiber runs.
 thread_local ExceptionFrame* tlsThreadFrame = nullptr;
 thread_local std::optional<std::string> tlsRaisedError;
@@ -26,13 +25,9 @@ void checkRaised() {
 
 } // namespace
 
-FiberState* FiberState::current() noexcept {
-	return tlsFiber;
-}
-
 void FiberState::switchTo(FiberState* next) noexcept {
-	(tlsFiber != nullptr ? tlsFiber->exceptionFrame_ : tlsThreadFrame) = tlsExceptionFrame;
-	tlsFiber = next;
+	(current_ != nullptr ? current_->exceptionFrame_ : tlsThreadFrame) = tlsExceptionFrame;
+	current_ = next;
 	tlsExceptionFrame = next != nullptr ? next->exceptionFrame_ : tlsThreadFrame;
 }
 

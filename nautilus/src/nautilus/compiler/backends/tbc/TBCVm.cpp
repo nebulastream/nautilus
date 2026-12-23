@@ -19,7 +19,7 @@ VMContext& tlsContext() {
 	return ctx;
 }
 
-void prepareStack(VMContext& ctx, const TBCProgram& program) {
+void growStack(VMContext& ctx, const TBCProgram& program) {
 	constexpr size_t kDefaultStackSlots = 128 * 1024; // 1 MiB
 	// a block of GPU threads is hundreds of fibers, each with a kernel's shallow call depth
 	const size_t defaultSlots = FiberState::current() != nullptr ? kDefaultStackSlots / 16 : kDefaultStackSlots;
