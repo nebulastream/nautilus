@@ -73,17 +73,17 @@ TEST_CASE("Narrow Call Argument Interpreter Test") {
 namespace {
 
 // The last arguments do not fit into the registers of any ABI; floats do not count towards the integer registers.
-int64_t mixedArguments(uint8_t a, float, uint16_t b, int8_t c, double, int16_t d, uint8_t e, uint16_t f, uint8_t g,
-                       uint16_t h, uint8_t i, uint16_t j, int8_t k, uint8_t l) {
+uint64_t mixedArguments(uint8_t a, float, uint16_t b, int8_t c, double, int16_t d, uint8_t e, uint16_t f, uint8_t g,
+                        uint16_t h, uint8_t i, uint16_t j, int8_t k, uint8_t l) {
 	const int64_t values[] = {a, b, c, d, e, f, g, h, i, j, k, l};
-	int64_t result = 0;
+	uint64_t result = 0; // wraps
 	for (auto value : values) {
-		result = result * 31 + value;
+		result = result * 31 + static_cast<uint64_t>(value);
 	}
 	return result;
 }
 
-val<int64_t> passMixed(val<uint8_t> a, val<uint16_t> b, val<int8_t> c, val<int16_t> d) {
+val<uint64_t> passMixed(val<uint8_t> a, val<uint16_t> b, val<int8_t> c, val<int16_t> d) {
 	return invoke(mixedArguments, a, val<float>(1.0f), b, c, val<double>(2.0), d, a, b, a, b, a, b, c, a);
 }
 
