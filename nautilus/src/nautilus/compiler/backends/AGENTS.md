@@ -200,8 +200,25 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
     never hand it out as a destination (`canReuse` refuses), and copy it into call arguments.
   - The exception frame is read once per activation, not with a call after every call that may throw (throwingCallLoop
     1.6x). It has a register of its own: kept in the return register it would move before every call.
+- Third round (kernels `scanFilter`, `commonPrefix`, `registerPressure`, `hashProbe`, `groupUpdate` of
+  `tools/asm-diff/kernels.cpp`; speed-up of the first three on x86-64: 1.2x, 1.25x, 1.25x):
+  - Two compares of a value with constants under an `and` / `or` are one unsigned compare (`Fn::ranges`, `kRangeCheck`),
+    also at the end of a longer condition; an `and` / `or` whose only user is a branch or a select sets its flags there
+    (`emitFlags` takes the id of any condition). A condition of several compares stays one branch on purpose: a branch
+    per compare is predicted worse on data that does not repeat.
+  - `*p = *p op x` is one instruction on memory (`markUpdate`, `kUpdate`: the store emits it). It is under the same scan
+    for writes to memory as a folded load.
+  - A `lea` with a scaled index takes two cycles: never put one on a sum that a loop carries (`accumulates`).
+  - Address constants are resolved in the analysis, so that a pointer argument which every edge passes the same address
+    (the `nullptr` of `while (p != nullptr)`) is a constant too and takes no register.
+  - `sext` of a bool is 0 or -1: what `Fn::extended` says about the register of a bool does not help it.
+- The register allocator (`core/rapass.cpp`, `[Nautilus]`): `buildCFGLoops` weighs a use by the loops around it, else a value
+  the innermost loop reads loses its register to one used twice outside. `binPack` asks a map from positions to occupied
+  registers which registers are free, for all of them at once. While there are enough registers, those that are copied
+  from or to each other are packed first; without enough, the priority decides, and the partner of a loop variable is
+  moved to a register with room for both. Its cost is most of a compile: check both `loop-diff.py` and callgrind.
 - `A64NirLowering.cpp` has the compare fusion, if conversion, constant division and the single read of the exception
-  frame. The extension of an `i32` index belongs to the address there (`kExtendedIndex`: `[x0, w1, sxtw #3]`), which is
+  frame. An `and` / `or` of compares is a chain of `ccmp` / `fccmp` (`kChain`), of any compares, not only of ranges. The extension of an `i32` index belongs to the address there (`kExtendedIndex`: `[x0, w1, sxtw #3]`), which is
   why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains.
 - AArch64 code runs in an x86-64 session under QEMU: `apt-get install qemu-user-static g++-14-aarch64-linux-gnu`, a
   toolchain file with `CMAKE_SYSTEM_NAME Linux`, `CMAKE_SYSTEM_PROCESSOR aarch64`, clang-21 with
