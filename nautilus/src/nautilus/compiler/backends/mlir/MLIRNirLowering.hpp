@@ -19,7 +19,8 @@ namespace nautilus::compiler::mlir {
 class NirExtensionHooks {
 public:
 	using TypeMapper = std::function<::mlir::Type(::mlir::MLIRContext&)>;
-	/// Lowers extension instruction `inst` of module `m` given the lowered operands; returns its result (null for
+	/// Lowers extension instruction `inst` of module `m` given its lowered operands, the values of its fields
+	/// and then of its list; returns its result (null for
 	/// `void`). The builder is positioned at the instruction.
 	using OpLowering = std::function<::mlir::Value(::mlir::OpBuilder&, ::mlir::Location, const nir::Module& m,
 	                                               const nir::Inst& inst, llvm::ArrayRef<::mlir::Value> operands)>;

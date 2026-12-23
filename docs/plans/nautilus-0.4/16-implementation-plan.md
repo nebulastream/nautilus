@@ -1993,8 +1993,9 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   thunk or report an error with `nautilus_raise`, intrinsics and extension ops by name, diagnostic codes. The C enum of the
   operations is checked against `Opcodes.def` by static assertions instead of being generated, so that the header stays
   readable. Bindings for Rust are generated and run by `nautilus/test/c-api-tests/rust` (`ENABLE_C_API_RUST_TEST`) in the CI
-  leg of the shared library. **Open:** making values of extension types in `ir.h`, which reads,
-  prints and compiles them but reports all of them as `NAUTILUS_TYPE_EXTENSION`.
+  leg of the shared library. Values of extension types are made in `ir.h` and run on `mlir` through `NirExtensionHooks`,
+  which now also covers constants and the list operands of an operation. **Open:** extension operations with immediates
+  in `ir.h`, and extension types on the other backends (M3.7).
 
 #### M5.9 Compatibility fixtures · S · deps: M5.5, M5.6
 - **Builds:** images and artifacts (with a native payload) saved by this

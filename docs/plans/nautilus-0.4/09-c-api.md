@@ -64,6 +64,11 @@ Rules of `ir.h`, where they add to or differ from §3:
   `nautilus_ir_inspect`.
 - Types are the `NautilusType` of the structured builder. NIR has no signed types, so the types of values are reported
   as the signed ones and an operation has a flag; signatures tell the extension of narrow integers.
+- An extension type is `NAUTILUS_TYPE_EXTENSION` plus its `TypeId`, which `nautilus_ir_extension_type` finds by name. Only
+  `ir.h` takes one; the structured builder and `nautilus_executable_call` have the core types. `nautilus_image_inspect`
+  reports `NAUTILUS_TYPE_EXTENSION` itself, because the ids of an image are local to it. Extension operations with
+  immediates cannot be built yet. Backends other than `mlir` reject extension types until legalization (M3.7) gives them
+  stack slots.
 - An import that may throw is called through its `$call` function here as well. `nautilus_ir_compile` rejects others.
 - The diagnostic code is a string of its own (`nautilus_last_error_diagnostic`); the function and the instruction are in
   the message.

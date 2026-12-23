@@ -1,5 +1,6 @@
 #include "CApiPrograms.h"
 #include "CApiTestUtil.hpp"
+#include "PairLowering.hpp"
 #include "nautilus/c/image.h"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
@@ -134,28 +135,40 @@ void* findAddOne(void*, NautilusStringRef name) {
 	return text(name) == "addOne" ? reinterpret_cast<void*>(&addOne) : nullptr;
 }
 
+const PairExtension pairExtension = [] {
+	auto& registry = ext::ExtensionRegistry::instance();
+	PairExtension pair {};
+	ext::TypeInfo type;
+	type.name = "captest.pair";
+	type.size = type.align = 16;
+	pair.type = static_cast<nir::TypeId>(registry.registerType(type));
+	const auto operation = [&](const char* name, uint8_t operands, nir::TypeId result) {
+		ext::ExtOpInfo op;
+		op.hasExpansion = true;
+		op.name = name;
+		op.sig.operands = operands;
+		op.sig.result = result;
+		if (operands <= 2) {
+			op.shape.a = ext::FieldKind::Value;
+			op.shape.b = operands == 2 ? ext::FieldKind::Value : ext::FieldKind::Unused;
+		} else {
+			op.shape.c = ext::FieldKind::List;
+			op.shape.group = {ext::WordKind::Value};
+		}
+		return registry.registerOp(op);
+	};
+	pair.make = operation("captest.make_pair", 2, pair.type);
+	pair.add = operation("captest.add_pair", 2, pair.type);
+	pair.sum = operation("captest.sum_pair", 1, nir::TypeId::I64);
+	pair.sumAll = operation("captest.sum_all", 3, nir::TypeId::I64);
+#ifdef ENABLE_MLIR_BACKEND
+	registerPairLowering(pair);
+#endif
+	return pair;
+}();
+
 int testRegistrations = [] {
 	ext::registerIntrinsicFor("captest.ir_add_one", &addOne, NAUTILUS_IR_ATTR_NO_UNWIND, ext::Owner::Plugin);
-	auto& registry = ext::ExtensionRegistry::instance();
-	ext::TypeInfo pair;
-	pair.name = "captest.pair";
-	pair.size = pair.align = 16;
-	const auto pairType = registry.registerType(pair);
-	ext::ExtOpInfo op;
-	op.hasExpansion = true;
-	op.name = "captest.make_pair";
-	op.shape.a = op.shape.b = ext::FieldKind::Value;
-	op.sig.operands = 2;
-	op.sig.result = static_cast<nir::TypeId>(pairType);
-	registry.registerOp(op);
-	op = {};
-	op.hasExpansion = true;
-	op.name = "captest.sum_all";
-	op.shape.c = ext::FieldKind::List;
-	op.shape.group = {ext::WordKind::Value};
-	op.sig.operands = 3;
-	op.sig.result = nir::TypeId::I64;
-	registry.registerOp(op);
 	return 0;
 }();
 
@@ -572,7 +585,171 @@ TEST_CASE("C API: extension operations at the SSA level", "[c-api][ir]") {
 	REQUIRE(parsed != nullptr);
 	const auto pair = find(parsed, "g", NAUTILUS_IR_OP_EXTENSION);
 	CHECK(text(nautilus_ir_symbol_name(parsed.get(), pair)) == "captest.make_pair");
-	CHECK(nautilus_ir_value_type(parsed.get(), pair) == NAUTILUS_TYPE_EXTENSION);
+	CHECK(nautilus_ir_value_type(parsed.get(), pair) == nautilus_ir_extension_type(str("captest.pair")));
+}
+
+TEST_CASE("C API: values of a type of a plugin", "[c-api][ir]") {
+	const auto pair = nautilus_ir_extension_type(str("captest.pair"));
+	REQUIRE(pair > NAUTILUS_TYPE_EXTENSION);
+	CHECK(nautilus_ir_extension_type(str("captest.pair@1")) == pair);
+	CHECK(text(nautilus_ir_type_name(pair)) == "captest.pair");
+	uint32_t align = 0;
+	CHECK(nautilus_ir_type_size(pair, &align) == 16);
+	CHECK(align == 16);
+	CHECK(text(nautilus_ir_type_name(NAUTILUS_TYPE_U16)) == "u16");
+	CHECK(nautilus_ir_type_size(NAUTILUS_TYPE_U16, nullptr) == 2);
+	CHECK(nautilus_ir_type_size(NAUTILUS_TYPE_VOID, nullptr) == 0);
+	CHECK(nautilus_ir_type_name(NAUTILUS_TYPE_EXTENSION).length == 0);
+	CHECK(nautilus_ir_type_size(NAUTILUS_TYPE_EXTENSION + 255, nullptr) == 0);
+	for (const auto* unknown : {"captest.triple", "captest.pair@2"}) {
+		CHECK(nautilus_ir_extension_type(str(unknown)) == NAUTILUS_TYPE_VOID);
+		CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_NOT_FOUND);
+	}
+
+	// pair shift(pair v) { return v + {10, -20}; }
+	// int64_t f(pair* p, int64_t x) { pair v = shift(x < 0 ? *p : pair {x, 1}); *p = v; return sum_all(sum(v), x, 0); }
+	const IrModule module(nautilus_ir_module_create());
+	const int64_t amount[] = {10, -20};
+	const auto shift = add(module, "shift", pair, {pair}, NAUTILUS_IR_ATTR_NO_UNWIND, NAUTILUS_LINKAGE_INTERNAL);
+	const NautilusIrValue sides[] = {param(shift, 0), nautilus_ir_const_bytes(shift, pair, amount, sizeof(amount))};
+	nautilus_ir_build_ret(shift, nautilus_ir_build_extension(shift, str("captest.add_pair"), pair, 0, sides, 2));
+	const auto f = add(module, "f", I64, {PTR, I64});
+	const auto made = nautilus_ir_append_block(f, nullptr, 0), done = nautilus_ir_append_block(f, &pair, 1);
+	const auto p = param(f, 0), x = param(f, 1), zero = nautilus_ir_const_int(f, I64, 0);
+	const auto loaded = nautilus_ir_build_load(f, pair, p);
+	nautilus_ir_build_cond_br(f, nautilus_ir_build_compare(f, NAUTILUS_IR_CMP_LT, x, zero), done, &loaded, 1, made,
+	                          nullptr, 0);
+	nautilus_ir_position_at_end(f, made);
+	const NautilusIrValue parts[] = {x, nautilus_ir_const_int(f, I64, 1)};
+	const auto value = nautilus_ir_build_extension(f, str("captest.make_pair"), pair, 0, parts, 2);
+	nautilus_ir_build_br(f, done, &value, 1);
+	nautilus_ir_position_at_end(f, done);
+	const auto argument = nautilus_ir_block_param(f, done, 0);
+	const auto shifted =
+	    nautilus_ir_build_call(f, nautilus_ir_callee_internal(module.get(), shift), &argument, 1, NOWHERE);
+	const NautilusIrValue store[] = {p, shifted};
+	nautilus_ir_build_op(f, NAUTILUS_IR_OP_STORE, 0, store, 2);
+	const NautilusIrValue all[] = {nautilus_ir_build_extension(f, str("captest.sum_pair"), I64, 0, &shifted, 1), x,
+	                               zero};
+	nautilus_ir_build_ret(f, nautilus_ir_build_extension(f, str("captest.sum_all"), I64, 0, all, 3));
+	const auto status = nautilus_ir_module_finish(module.get());
+	INFO(lastError());
+	REQUIRE(status == NAUTILUS_OK);
+
+	const auto original = print(module);
+	CHECK(original.find("!captest.pair") != std::string::npos);
+	const IrModule parsed(nautilus_ir_parse(str(original.c_str())));
+	REQUIRE(parsed != nullptr);
+	CHECK(print(parsed) == original);
+	const auto image = save(module);
+	const IrModule reread(nautilus_ir_load(image.data(), image.size()));
+	INFO(lastError());
+	REQUIRE(reread != nullptr);
+	CHECK(hashOf(reread) == hashOf(module));
+	for (const auto* m : {&module, &parsed, &reread}) {
+		const auto g = nautilus_ir_find_function(m->get(), str("shift"));
+		CHECK(nautilus_ir_function_result(m->get(), g) == pair);
+		CHECK(list<NautilusType>([&](auto* out, size_t n) {
+			      return nautilus_ir_function_params(m->get(), g, out, n);
+		      }) == std::vector<NautilusType> {pair});
+		const auto constant = operandsOf(*m, find(*m, "shift", NAUTILUS_IR_OP_EXTENSION)).at(1);
+		CHECK(nautilus_ir_value_type(m->get(), constant) == pair);
+		int64_t bytes[2] = {0, 0};
+		CHECK(nautilus_ir_constant_bytes(m->get(), constant, bytes, sizeof(bytes)) == 16);
+		CHECK(bytes[0] == 10);
+		CHECK(bytes[1] == -20);
+		CHECK(nautilus_ir_constant_bytes(m->get(), constant, nullptr, 0) == 16);
+		CHECK(nautilus_ir_constant_bits(m->get(), constant) == 0);
+		CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_TYPE_MISMATCH);
+		int64_t one = 0;
+		const auto scalar = operandsOf(*m, find(*m, "f", NAUTILUS_IR_OP_EXTENSION)).at(1);
+		CHECK(nautilus_ir_constant_bytes(m->get(), scalar, &one, sizeof(one)) == 8);
+		CHECK(one == 1);
+	}
+
+	for (const auto* backend : backends()) {
+		DYNAMIC_SECTION(backend) {
+			const Engine engine(nautilus_engine_create(withOption("engine.backend", backend).get()));
+			if (std::string_view(backend) != "mlir") {
+				// the backends that have no way to keep the value say so
+				CHECK(nautilus_ir_compile(engine.get(), module.get(), nullptr) == nullptr);
+				CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_COMPILATION_FAILED);
+				CHECK(lastError().find("extension") != std::string::npos);
+				continue;
+			}
+			for (const auto* m : {&module, &reread}) {
+				const Executable executable(nautilus_ir_compile(engine.get(), m->get(), nullptr));
+				INFO(lastError());
+				REQUIRE(executable != nullptr);
+				alignas(16) int64_t memory[2] = {100, 200};
+				NautilusScalar pointer {}, result;
+				pointer.type = PTR;
+				pointer.as.ptr = memory;
+				CHECK(call(executable, "f", {pointer, nautilus_scalar_i64(-1)}, result) == NAUTILUS_OK);
+				CHECK(result.as.i64 == 289);
+				CHECK(memory[0] == 110);
+				CHECK(memory[1] == 180);
+				CHECK(call(executable, "f", {pointer, nautilus_scalar_i64(5)}, result) == NAUTILUS_OK);
+				CHECK(result.as.i64 == 1);
+				CHECK(memory[0] == 15);
+				CHECK(memory[1] == -19);
+			}
+		}
+	}
+}
+
+TEST_CASE("C API: mistakes with a type of a plugin", "[c-api][ir]") {
+	const auto pair = nautilus_ir_extension_type(str("captest.pair"));
+	const int64_t bytes[] = {1, 2};
+	CHECK(finishWith([&](NautilusIrModuleRef, NautilusIrBuilderRef b) {
+		      nautilus_ir_const_bytes(b, pair, bytes, 8);
+	      }) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(finishWith([&](NautilusIrModuleRef, NautilusIrBuilderRef b) { nautilus_ir_const_bytes(b, I64, bytes, 8); }) ==
+	      NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(finishWith([&](NautilusIrModuleRef, NautilusIrBuilderRef b) {
+		      nautilus_ir_build_load(b, NAUTILUS_TYPE_EXTENSION, param(b, 0));
+	      }) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	// arithmetic is for the operations of the plugin
+	CHECK(finishWith([&](NautilusIrModuleRef, NautilusIrBuilderRef b) {
+		      const auto value = nautilus_ir_const_bytes(b, pair, bytes, sizeof(bytes));
+		      binary(b, NAUTILUS_IR_OP_ADD, value, value);
+		      nautilus_ir_build_ret(b, param(b, 0));
+	      }) == NAUTILUS_ERROR_VERIFICATION_FAILED);
+	// an exported function has the calling convention of C, which the pair names no type for
+	const IrModule module(nautilus_ir_module_create());
+	const auto f = add(module, "f", pair, {pair});
+	nautilus_ir_build_ret(f, param(f, 0));
+	CHECK(nautilus_ir_module_finish(module.get()) == NAUTILUS_ERROR_VERIFICATION_FAILED);
+	CHECK(diagnostic() == "NIR-V035");
+	// the structured builder has the types of the core only
+	const Module structured(nautilus_module_create());
+	CHECK(addFunction(structured, "f", I64, {pair}) == nullptr);
+	CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_INVALID_ARGUMENT);
+
+	// a module that only copies them has no operation of the plugin that a backend would reject
+	const IrModule copying(nautilus_ir_module_create());
+	const auto copy = add(copying, "copy", NAUTILUS_TYPE_VOID, {PTR, PTR});
+	const NautilusIrValue store[] = {param(copy, 1), nautilus_ir_build_load(copy, pair, param(copy, 0))};
+	nautilus_ir_build_op(copy, NAUTILUS_IR_OP_STORE, 0, store, 2);
+	nautilus_ir_build_ret(copy, NOTHING);
+	REQUIRE(nautilus_ir_module_finish(copying.get()) == NAUTILUS_OK);
+	for (const auto* backend : backends()) {
+		DYNAMIC_SECTION(backend) {
+			const Engine engine(nautilus_engine_create(withOption("engine.backend", backend).get()));
+			const Executable executable(nautilus_ir_compile(engine.get(), copying.get(), nullptr));
+			CHECK((executable != nullptr) == (std::string_view(backend) == "mlir"));
+			if (executable != nullptr) {
+				alignas(16) int64_t from[2] = {3, 4}, to[2] = {0, 0};
+				NautilusScalar source {}, target {}, result;
+				source.type = target.type = PTR;
+				source.as.ptr = from;
+				target.as.ptr = to;
+				CHECK(call(executable, "copy", {source, target}, result) == NAUTILUS_OK);
+				CHECK(to[0] == 3);
+				CHECK(to[1] == 4);
+			}
+		}
+	}
 }
 
 TEST_CASE("C API: names, bindings and other modules at the SSA level", "[c-api][ir]") {

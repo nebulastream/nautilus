@@ -125,7 +125,7 @@ NautilusType typeOf(nir::TypeWord word) noexcept {
 	case nir::TypeId::Void:
 		return NAUTILUS_TYPE_VOID;
 	default:
-		return NAUTILUS_TYPE_EXTENSION;
+		return NAUTILUS_TYPE_EXTENSION + static_cast<NautilusType>(nir::typeOf(word));
 	}
 }
 
@@ -157,6 +157,13 @@ uint32_t findIntrinsic(NautilusStringRef name) {
 	return findExtension(
 	    name, "intrinsic", [&](std::string_view n) { return registry.findIntrinsic(n); },
 	    [&](uint32_t id) { return registry.intrinsic(id); });
+}
+
+uint8_t findExtensionType(NautilusStringRef name) {
+	const auto& registry = ext::ExtensionRegistry::instance();
+	return findExtension(
+	    name, "type", [&](std::string_view n) { return registry.findType(n); },
+	    [&](uint8_t id) { return registry.type(id); });
 }
 
 uint16_t findOperation(NautilusStringRef name) {

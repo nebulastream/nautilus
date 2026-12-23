@@ -69,7 +69,8 @@ std::vector<NautilusOpaqueImageInfo::Function> functionsOf(const nautilus::Modul
 		auto& function = result.emplace_back();
 		function.name = f.name;
 		for (const auto word : f.signature) {
-			function.signature.push_back(typeOf(word));
+			// the types of plugins have the numbers of the image, which mean nothing outside of it
+			function.signature.push_back(std::min(typeOf(word), NautilusType {NAUTILUS_TYPE_EXTENSION}));
 		}
 	}
 	return result;

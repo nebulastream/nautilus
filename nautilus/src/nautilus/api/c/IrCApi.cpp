@@ -202,20 +202,38 @@ nir::Module& tablesOf(Builder& b) {
 	return *b.module->building;
 }
 
-uint32_t internSignature(nir::Module& m, NautilusType result, const NautilusType* params, size_t count) {
-	require(isType(result), "the result type is not a type");
-	require(params != nullptr || count == 0, "params is NULL");
-	std::vector<nir::TypeWord> words;
-	for (size_t i = 0; i < count; ++i) {
-		require(isType(params[i]) && params[i] != NAUTILUS_TYPE_VOID, "a parameter type is not the type of a value");
-		words.push_back(typeWordOf(params[i]));
+/// What the registry has about @p type if it is one of a plugin, else null.
+const ext::TypeInfo* extensionInfo(NautilusType type) {
+	const auto id = type - NAUTILUS_TYPE_EXTENSION;
+	const bool inRange = id >= static_cast<int>(TypeId::FirstExtension) && id <= UINT8_MAX;
+	return inRange ? ext::ExtensionRegistry::instance().type(static_cast<uint8_t>(id)) : nullptr;
+}
+
+/// The type word of a type of the core or of a plugin.
+nir::TypeWord wordOf(NautilusType type) {
+	if (isType(type)) {
+		return typeWordOf(type);
 	}
-	return m.internSignature(typeWordOf(result), words);
+	require(extensionInfo(type) != nullptr, "not a type");
+	return nir::makeTypeWord(static_cast<TypeId>(type - NAUTILUS_TYPE_EXTENSION));
+}
+
+nir::TypeWord valueWordOf(NautilusType type) {
+	require(type != NAUTILUS_TYPE_VOID, "not the type of a value");
+	return wordOf(type);
 }
 
 TypeId valueTypeOf(NautilusType type) {
-	require(isType(type) && type != NAUTILUS_TYPE_VOID, "not the type of a value");
-	return nir::typeOf(typeWordOf(type));
+	return nir::typeOf(valueWordOf(type));
+}
+
+uint32_t internSignature(nir::Module& m, NautilusType result, const NautilusType* params, size_t count) {
+	require(params != nullptr || count == 0, "params is NULL");
+	std::vector<nir::TypeWord> words;
+	for (size_t i = 0; i < count; ++i) {
+		words.push_back(valueWordOf(params[i]));
+	}
+	return m.internSignature(wordOf(result), words);
 }
 
 uint32_t internSymbol(nir::Module& m, nir::PointerKind kind, const NautilusIrSymbol& symbol) {
@@ -482,6 +500,37 @@ NautilusStringRef extensionName(std::string_view full) {
 } // namespace
 
 extern "C" {
+
+// ---- types -------------------------------------------------------------------------------------------------------
+
+NautilusType nautilus_ir_extension_type(NautilusStringRef name) {
+	return guarded(NautilusType {NAUTILUS_TYPE_VOID},
+	               [&] { return NautilusType {NAUTILUS_TYPE_EXTENSION + findExtensionType(name)}; });
+}
+
+NautilusStringRef nautilus_ir_type_name(NautilusType type) {
+	if (const auto* info = extensionInfo(type)) {
+		return borrow(info->name);
+	}
+	return isType(type) ? nautilus_string_ref(nameOf(type)) : EMPTY;
+}
+
+size_t nautilus_ir_type_size(NautilusType type, uint32_t* align) {
+	size_t size = 0;
+	uint32_t alignment = 1;
+	if (const auto* info = extensionInfo(type)) {
+		size = info->size;
+		alignment = info->align;
+	} else if (isType(type) && type != NAUTILUS_TYPE_VOID) {
+		const auto id = nir::typeOf(typeWordOf(type));
+		size = nir::sizeOf(id);
+		alignment = nir::alignOf(id);
+	}
+	if (align != nullptr) {
+		*align = alignment;
+	}
+	return size;
+}
 
 // ---- modules -----------------------------------------------------------------------------------------------------
 
@@ -809,6 +858,19 @@ NautilusIrValue nautilus_ir_const_bool(NautilusIrBuilderRef builder, bool value)
 	return buildValue(builder, [&](Builder& b) { return constant(b, TypeId::Bool, value ? 1 : 0); });
 }
 
+NautilusIrValue nautilus_ir_const_bytes(NautilusIrBuilderRef builder, NautilusType type, const void* bytes,
+                                        size_t size) {
+	return buildValue(builder, [&](Builder& b) {
+		const auto* info = extensionInfo(type);
+		require(info != nullptr, "not the type of a plugin");
+		require(bytes != nullptr && size == info->size, "the constant needs as many bytes as its type");
+		return NautilusIrValue {tablesOf(b).consts.internBytes(valueTypeOf(type), nir::Provenance::Literal,
+		                                                       {static_cast<const std::byte*>(bytes), size},
+		                                                       info->align),
+		                        b.revision};
+	});
+}
+
 NautilusIrValue nautilus_ir_build_op(NautilusIrBuilderRef builder, NautilusIrOp op, uint32_t flags,
                                      const NautilusIrValue* operands, size_t operand_count) {
 	return buildValue(builder, [&](Builder& b) {
@@ -940,7 +1002,7 @@ NautilusIrValue nautilus_ir_build_call_indirect(NautilusIrBuilderRef builder, Na
 NautilusIrValue nautilus_ir_build_extension(NautilusIrBuilderRef builder, NautilusStringRef name, NautilusType result,
                                             uint32_t flags, const NautilusIrValue* operands, size_t operand_count) {
 	return buildValue(builder, [&](Builder& b) {
-		require(isType(result), "the result type is not a type");
+		const auto type = nir::typeOf(wordOf(result));
 		const auto opcode = findOperation(name);
 		const auto& shape = ext::ExtensionRegistry::instance().op(opcode)->shape;
 		uint32_t fields[3] = {0, 0, 0};
@@ -971,8 +1033,7 @@ NautilusIrValue nautilus_ir_build_extension(NautilusIrBuilderRef builder, Nautil
 			}
 		}
 		require(next == operand_count, "the operation has fewer operands");
-		return emit(b, static_cast<Op>(opcode), nir::typeOf(typeWordOf(result)), flagsOf(flags), fields[0], fields[1],
-		            fields[2], std::move(list));
+		return emit(b, static_cast<Op>(opcode), type, flagsOf(flags), fields[0], fields[1], fields[2], std::move(list));
 	});
 }
 
@@ -1140,9 +1201,25 @@ size_t nautilus_ir_value_operands(NautilusIrModuleRef module, NautilusIrValue va
 uint64_t nautilus_ir_constant_bits(NautilusIrModuleRef module, NautilusIrValue value) {
 	return reading(module, uint64_t {0}, [&](const nir::Module& m) {
 		require(isConstant(module, value), "the value is no constant");
-		check(m.consts.record(value.id).type < static_cast<uint8_t>(TypeId::FirstExtension), NAUTILUS_ERROR_UNAVAILABLE,
-		      "a constant of an extension type can be wider than 64 bits");
+		check(!nir::isExtension(static_cast<TypeId>(m.consts.record(value.id).type)), NAUTILUS_ERROR_TYPE_MISMATCH,
+		      "nautilus_ir_constant_bytes() reads the constants of the types of plugins");
 		return m.consts.record(value.id).bits;
+	});
+}
+
+size_t nautilus_ir_constant_bytes(NautilusIrModuleRef module, NautilusIrValue value, void* out, size_t capacity) {
+	return reading(module, size_t {0}, [&](const nir::Module& m) {
+		require(isConstant(module, value), "the value is no constant");
+		require(out != nullptr || capacity == 0, "out is NULL");
+		const auto& record = m.consts.record(value.id);
+		const auto size = nautilus_ir_type_size(nautilus_ir_value_type(module, value), nullptr);
+		// the low bytes of a scalar come first on every target
+		static_assert(std::endian::native == std::endian::little);
+		const auto bytes = nir::isExtension(static_cast<TypeId>(record.type))
+		                       ? m.consts.wideBytes(record, size)
+		                       : std::as_bytes(std::span(&record.bits, 1)).first(size);
+		std::copy_n(bytes.begin(), std::min(size, capacity), static_cast<std::byte*>(out));
+		return size;
 	});
 }
 

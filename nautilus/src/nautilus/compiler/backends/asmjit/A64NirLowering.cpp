@@ -67,6 +67,9 @@ unsigned bitsOf(TypeId t) {
 	case TypeId::F32:
 		return 32;
 	default:
+		if (nir::isExtension(t)) [[unlikely]] {
+			throw NotImplementedException("asmjit: values of extension types are not supported (M4.4)");
+		}
 		return 64;
 	}
 }

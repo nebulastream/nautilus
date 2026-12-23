@@ -38,6 +38,13 @@
  * Types. A NIR value does not know whether it is signed; the operations that need to know have a flag. Where a function of
  * this header returns the type of a value, it is the signed one, and where it takes one, both are the same. Signatures do
  * tell I8, I16 and I32 from their unsigned counterparts, because the calling conventions do.
+ *
+ * Types of plugins (nautilus_ir_extension_type()) can be used for the parameters of blocks and functions, loads, stores,
+ * SELECT, constants and calls; everything else is done by the operations of the plugin. Only the MLIR backend compiles
+ * them, if the plugin has a lowering for it. The others fail with NAUTILUS_ERROR_COMPILATION_FAILED, and an engine starts
+ * with one of them by default: create it with the option "engine.backend" set to "mlir". An exported or a native function
+ * can have such a type in its signature only if the plugin names a C type for it, and nautilus_executable_call() cannot
+ * call such an exported function: pass the values in memory instead.
  */
 #ifndef NAUTILUS_C_IR_H
 #define NAUTILUS_C_IR_H
@@ -178,6 +185,16 @@ enum {
 	NAUTILUS_IR_CALLEE_INTRINSIC = 3,
 };
 
+/* -- Types ---------------------------------------------------------------- */
+
+/* The type of a plugin with the given name, "plugin.type" or "plugin.type@version", or VOID and the error
+ * NAUTILUS_ERROR_NOT_FOUND. */
+NAUTILUS_C_API NautilusType nautilus_ir_extension_type(NautilusStringRef name);
+/* The name of any type: "i64", or that of a plugin without the version. Empty for a number that is no type. */
+NAUTILUS_C_API NautilusStringRef nautilus_ir_type_name(NautilusType type);
+/* The size of a value in memory, and its alignment (may be NULL). 0 for VOID and for a number that is no type. */
+NAUTILUS_C_API size_t nautilus_ir_type_size(NautilusType type, uint32_t* align);
+
 /* -- Modules ------------------------------------------------------------- */
 
 NAUTILUS_C_API NautilusIrModuleRef nautilus_ir_module_create(void);
@@ -279,6 +296,9 @@ NAUTILUS_C_API NautilusStatus nautilus_ir_position_at_end(NautilusIrBuilderRef b
 NAUTILUS_C_API NautilusIrValue nautilus_ir_const_int(NautilusIrBuilderRef builder, NautilusType type, int64_t value);
 NAUTILUS_C_API NautilusIrValue nautilus_ir_const_float(NautilusIrBuilderRef builder, NautilusType type, double value);
 NAUTILUS_C_API NautilusIrValue nautilus_ir_const_bool(NautilusIrBuilderRef builder, bool value);
+/* A constant of the type of a plugin, from its bytes in memory. `size` must be the size of the type. */
+NAUTILUS_C_API NautilusIrValue nautilus_ir_const_bytes(NautilusIrBuilderRef builder, NautilusType type,
+                                                       const void* bytes, size_t size);
 
 /* An operation from ADD to SELECT (not a checked division), or a STORE (pointer, value). The result has the type of the
  * first operand that is not the condition of a SELECT; that of CMP is BOOL. */
@@ -367,8 +387,11 @@ NAUTILUS_C_API uint32_t nautilus_ir_value_flags(NautilusIrModuleRef module, Naut
  * condition of a branch, but not its arguments. */
 NAUTILUS_C_API size_t nautilus_ir_value_operands(NautilusIrModuleRef module, NautilusIrValue value, NautilusIrValue* out,
                                                  size_t capacity);
-/* The bits of a constant, zero-extended to 64. */
+/* The bits of a constant, zero-extended to 64. Not for the types of plugins. */
 NAUTILUS_C_API uint64_t nautilus_ir_constant_bits(NautilusIrModuleRef module, NautilusIrValue value);
+/* The bytes of a constant of any type as they are in memory. Copies at most `capacity` and returns the size of the type. */
+NAUTILUS_C_API size_t nautilus_ir_constant_bytes(NautilusIrModuleRef module, NautilusIrValue value, void* out,
+                                                 size_t capacity);
 
 /* The blocks that a BR (one) or CONDBR (true, false) jumps to, and what it passes to the parameters of each. */
 NAUTILUS_C_API size_t nautilus_ir_successors(NautilusIrModuleRef module, NautilusIrValue terminator,

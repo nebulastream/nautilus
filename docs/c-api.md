@@ -202,6 +202,11 @@ NautilusExecutableRef executable = nautilus_ir_compile(engine, module, NULL);
   that of an image, and `nautilus_ir_parse` reads the text that `nautilus_ir_print` writes.
 - **Reading.** `nautilus_ir_functions`, `nautilus_ir_blocks`, `nautilus_ir_instructions` and `nautilus_ir_value_operands` walk
   through a finished module. They copy a list to an array and return its full length.
+- **Types of plugins.** `nautilus_ir_extension_type` finds a type that a plugin registered, by its name. Blocks, functions,
+  loads, stores, `SELECT` and calls take such values, `nautilus_ir_const_bytes` makes constants, and
+  `nautilus_ir_build_extension` records the operations of the plugin. Only the `mlir` backend compiles them, with the
+  lowering that the plugin has for it: set `engine.backend` to `mlir`. The number of a type is only valid in the process
+  that asked for it; images and the text form use its name.
 - **Changing.** `nautilus_ir_optimize` runs the optional passes (inlining, loop-invariant code motion, strength reduction),
   `nautilus_ir_canonicalize` brings the module into its canonical form, and `nautilus_ir_hash` identifies it.
 

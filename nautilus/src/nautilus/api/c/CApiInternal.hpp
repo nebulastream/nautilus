@@ -217,6 +217,7 @@ NautilusBytes own(std::span<const uint8_t> bytes);
 SymbolNamer namerOf(NautilusSymbolNamer namer, void* user);
 SymbolResolver resolverOf(NautilusSymbolResolver resolver, void* user);
 
+/// Whether @p type is one of the core, which every function of the API takes.
 inline bool isType(NautilusType type) noexcept {
 	return type >= NAUTILUS_TYPE_VOID && type <= NAUTILUS_TYPE_PTR;
 }
@@ -232,6 +233,7 @@ NautilusType typeOf(nir::TypeWord word) noexcept;
 /// serves the stated one.
 uint32_t findIntrinsic(NautilusStringRef name);
 uint16_t findOperation(NautilusStringRef name);
+uint8_t findExtensionType(NautilusStringRef name);
 
 /// The options of @p options, or none for NULL.
 const engine::ModuleOptions& optionsOf(NautilusOptionsRef options) noexcept;

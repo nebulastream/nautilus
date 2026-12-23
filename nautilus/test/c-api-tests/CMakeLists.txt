@@ -12,6 +12,13 @@ add_executable(nautilus-c-api-tests CApiPrograms.c CIrPrograms.c BuilderCApiTest
 target_include_directories(nautilus-c-api-tests PRIVATE ${PROJECT_SOURCE_DIR}/nautilus/src)
 target_link_libraries(nautilus-c-api-tests PRIVATE nautilus Catch2::Catch2WithMain nautilus-sanitizer-suppressions)
 
+if (ENABLE_MLIR_BACKEND)
+    # a type of a plugin with its lowering
+    find_package(MLIR REQUIRED CONFIG)
+    target_sources(nautilus-c-api-tests PRIVATE PairLowering.cpp)
+    target_include_directories(nautilus-c-api-tests SYSTEM PRIVATE ${MLIR_INCLUDE_DIRS})
+endif ()
+
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
 catch_discover_tests(nautilus-c-api-tests EXTRA_ARGS --allow-running-no-tests)
 
