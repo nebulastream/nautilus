@@ -19,7 +19,7 @@ void nautilus_assume_aligned_stub(void*, int) {
 }
 
 void nautilus_assume_aligned(val<void*> ptr, int alignment) {
-	invoke(nautilus_assume_aligned_stub, ptr, val<int8_t>(alignment));
+	invoke(nautilus_assume_aligned_stub, ptr, val<int32_t>(alignment));
 }
 
 void nautilus_assume_constant_stub(int64_t, int64_t) {
