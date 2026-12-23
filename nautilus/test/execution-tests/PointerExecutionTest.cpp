@@ -17,6 +17,20 @@ void pointerTest(engine::NautilusEngine& engine) {
 		REQUIRE(f(values, (int32_t) 1) == 2);
 	}
 
+	SECTION("copyElement") {
+		bool flags[] = {false, true};
+		engine.registerFunction(copyWithin<bool>)(flags, 0, 1);
+		REQUIRE(flags[0]);
+		double doubles[] = {0.0, 2.5, 3.5};
+		engine.registerFunction(copyWithin<double>)(doubles, 0, 2);
+		REQUIRE(doubles[0] == 3.5);
+		const int32_t source[] = {-1, -2};
+		int64_t wide[] = {0, 0};
+		engine.registerFunction(copyElement<int64_t, int32_t>)(wide, source, 1);
+		REQUIRE(wide[0] == 0);
+		REQUIRE(wide[1] == -2);
+	}
+
 	SECTION("pointerAddConst") {
 		auto f = engine.registerFunction(pointerAddConst);
 		REQUIRE(f(values) == 3);

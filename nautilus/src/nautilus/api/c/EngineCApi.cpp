@@ -131,16 +131,14 @@ NautilusEngineRef nautilus_engine_create(NautilusOptionsRef options) {
 		                       [&] { return std::make_unique<NautilusOpaqueEngine>(optionsOf(options)); });
 		require(engine->engine.isCompiled(),
 		        "engine.Compilation is false: a module built through the C API has no uncompiled form to run");
-		// Fail now and not in every compile: an engine that is pinned to a backend this build lacks, or to one that
-		// needs the tracer of 0.3, cannot compile anything. The options of the engine include NAUTILUS_OPTIONS.
+		// Fail now and not in every compile: an engine that is pinned to a backend this build lacks cannot compile
+		// anything. The options of the engine include NAUTILUS_OPTIONS.
 		const auto pinned =
 		    engine->engine.createModule().getOptions().getOptionOrDefault<std::string>("engine.backend", "");
 		if (!pinned.empty()) {
 			const auto* registry = nautilus::compiler::CompilationBackendRegistry::getInstance();
 			check(registry->hasBackend(pinned), NAUTILUS_ERROR_UNAVAILABLE,
 			      "engine.backend names a backend that is not available in this build");
-			check(!registry->getBackend(pinned)->needs03Frontend(), NAUTILUS_ERROR_UNAVAILABLE,
-			      "the backend of engine.backend cannot compile modules built through the C API");
 		}
 		if (options != nullptr && options->resolver) {
 			engine->engine.setSymbolResolver(options->resolver);

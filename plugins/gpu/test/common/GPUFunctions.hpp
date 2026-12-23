@@ -11,39 +11,39 @@ namespace nautilus::engine {
 // ============================================================================
 
 // Simple thread index queries
-val<uint32_t> gpuThreadIdxX(val<uint32_t> x) {
+inline val<uint32_t> gpuThreadIdxX(val<uint32_t> x) {
 	return gpu::threadIdx_x() + x;
 }
 
-val<uint32_t> gpuBlockIdxX(val<uint32_t> x) {
+inline val<uint32_t> gpuBlockIdxX(val<uint32_t> x) {
 	return gpu::blockIdx_x() + x;
 }
 
-val<uint32_t> gpuBlockDimX(val<uint32_t> x) {
+inline val<uint32_t> gpuBlockDimX(val<uint32_t> x) {
 	return gpu::blockDim_x() + x;
 }
 
-val<uint32_t> gpuGridDimX(val<uint32_t> x) {
+inline val<uint32_t> gpuGridDimX(val<uint32_t> x) {
 	return gpu::gridDim_x() + x;
 }
 
 // Global thread index computation: blockIdx.x * blockDim.x + threadIdx.x
-val<uint32_t> gpuGlobalThreadIdx() {
+inline val<uint32_t> gpuGlobalThreadIdx() {
 	return gpu::blockIdx_x() * gpu::blockDim_x() + gpu::threadIdx_x();
 }
 
 // Multi-dimensional thread index
-val<uint32_t> gpuThreadIdx3D() {
+inline val<uint32_t> gpuThreadIdx3D() {
 	return gpu::threadIdx_x() + gpu::threadIdx_y() + gpu::threadIdx_z();
 }
 
 // Using syncThreads (void return)
-void gpuSyncThreadsOnly() {
+inline void gpuSyncThreadsOnly() {
 	gpu::syncThreads();
 }
 
 // Kernel-like pattern: global index computation + bounds check
-val<uint32_t> gpuBoundedIndex(val<uint32_t> n) {
+inline val<uint32_t> gpuBoundedIndex(val<uint32_t> n) {
 	auto tid = gpu::blockIdx_x() * gpu::blockDim_x() + gpu::threadIdx_x();
 	if (tid < n) {
 		return tid;
@@ -52,7 +52,7 @@ val<uint32_t> gpuBoundedIndex(val<uint32_t> n) {
 }
 
 // Pointer-based kernel pattern: write to output[threadIdx.x]
-void gpuVectorAdd(val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> c) {
+inline void gpuVectorAdd(val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> c) {
 	auto tid = gpu::threadIdx_x();
 	c[tid] = a[tid] + b[tid];
 	gpu::syncThreads();
@@ -70,12 +70,12 @@ static auto vecAddKernel =
                                  }};
 
 // Host function that launches the kernel via gpu::launch with explicit grid/block dims
-void gpuLaunchVecAdd(val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> c) {
+inline void gpuLaunchVecAdd(val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> c) {
 	gpu::launch(vecAddKernel, gpu::GridDim {(uint32_t) 1}, gpu::BlockDim {(uint32_t) 256}, a, b, c);
 }
 
 // Host function that computes launch dims dynamically from data
-void gpuLaunchVecAddDynamic(val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> c, val<uint32_t> n) {
+inline void gpuLaunchVecAddDynamic(val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> c, val<uint32_t> n) {
 	auto numBlocks = (n + val<uint32_t>((uint32_t) 255)) / val<uint32_t>((uint32_t) 256);
 	gpu::launch(vecAddKernel, gpu::GridDim {numBlocks}, gpu::BlockDim {(uint32_t) 256}, a, b, c);
 }
@@ -93,7 +93,7 @@ static auto saxpyKernel =
                                  }};
 
 // Host function that launches SAXPY
-void gpuLaunchSaxpy(val<float*> x, val<float*> y, val<float> a) {
+inline void gpuLaunchSaxpy(val<float*> x, val<float*> y, val<float> a) {
 	gpu::launch(saxpyKernel, gpu::GridDim {(uint32_t) 1}, gpu::BlockDim {(uint32_t) 256}, x, y, a);
 }
 
@@ -105,7 +105,7 @@ static auto vecScaleKernel =
                                  }};
 
 // Host function that launches vector scale
-void gpuLaunchVecScale(val<uint32_t*> in, val<uint32_t*> out, val<uint32_t> scalar) {
+inline void gpuLaunchVecScale(val<uint32_t*> in, val<uint32_t*> out, val<uint32_t> scalar) {
 	gpu::launch(vecScaleKernel, gpu::GridDim {(uint32_t) 1}, gpu::BlockDim {(uint32_t) 256}, in, out, scalar);
 }
 
@@ -119,7 +119,7 @@ static auto vecAddBoundedKernel = gpu::NautilusKernelFunction {
     }};
 
 // Host function that launches the bounded vector add
-void gpuLaunchVecAddBounded(val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> c, val<uint32_t> n) {
+inline void gpuLaunchVecAddBounded(val<uint32_t*> a, val<uint32_t*> b, val<uint32_t*> c, val<uint32_t> n) {
 	auto numBlocks = (n + val<uint32_t>((uint32_t) 255)) / val<uint32_t>((uint32_t) 256);
 	gpu::launch(vecAddBoundedKernel, gpu::GridDim {numBlocks}, gpu::BlockDim {(uint32_t) 256}, a, b, c, n);
 }
@@ -146,7 +146,7 @@ static auto classifyKernel =
 	                                 }
                                  }};
 
-void gpuLaunchClassify(val<uint32_t*> a, val<uint32_t*> out, val<uint32_t> n) {
+inline void gpuLaunchClassify(val<uint32_t*> a, val<uint32_t*> out, val<uint32_t> n) {
 	gpu::launch(classifyKernel, gpu::GridDim {(uint32_t) 1}, gpu::BlockDim {(uint32_t) 256}, a, out, n);
 }
 
@@ -164,7 +164,7 @@ static auto prefixSumKernel = gpu::NautilusKernelFunction {
 	    }
     }};
 
-void gpuLaunchPrefixSum(val<uint32_t*> a, val<uint32_t*> out, val<uint32_t> n) {
+inline void gpuLaunchPrefixSum(val<uint32_t*> a, val<uint32_t*> out, val<uint32_t> n) {
 	gpu::launch(prefixSumKernel, gpu::GridDim {(uint32_t) 1}, gpu::BlockDim {(uint32_t) 256}, a, out, n);
 }
 

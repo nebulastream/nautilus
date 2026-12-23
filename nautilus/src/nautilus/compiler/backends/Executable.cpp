@@ -24,6 +24,10 @@ void Executable::setCompilationStatistics(std::shared_ptr<const CompilationStati
 	compilationStatistics = std::move(statistics);
 }
 
+void Executable::setResources(std::vector<std::shared_ptr<const void>> resources) {
+	resources_ = std::move(resources);
+}
+
 std::shared_ptr<const CompilationStatistics> Executable::getCompilationStatistics() const {
 	return compilationStatistics;
 }

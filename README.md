@@ -140,7 +140,7 @@ Common build options (see `CMakeLists.txt` for the full list):
 | `ENABLE_TBC_BACKEND` | ON | Enable the threaded bytecode interpreter backend |
 | `ENABLE_ASMJIT_BACKEND` | ON on x86-64 and AArch64 hosts, OFF elsewhere | Enable the AsmJit backend (the tier-0 default where it exists; `tbc` is the default elsewhere) |
 | `ENABLE_BUILTIN_PLUGIN` | ON | Enable the compiler builtins plugin (memory prefetch) |
-| `ENABLE_GPU_PLUGIN` | OFF | Enable the GPU plugin (CUDA + Metal backends) |
+| `ENABLE_GPU_PLUGIN` | OFF | Enable the GPU plugin (kernels on CUDA and Metal devices, and on the host for tests) |
 
 More runnable examples, including backend selection, runtime calls, and
 plugins, are available in [`example/`](example).
@@ -166,6 +166,7 @@ The [`docs/`](docs) directory has in-depth guides:
 | [Hardware Performance Monitoring](docs/perf.md) | The profiling plugin: in-process hardware counters and a JIT-aware sampling profiler |
 | [SIMD](docs/simd.md) | The SIMD vector plugin |
 | [Builtins](docs/builtin.md) | The compiler builtins plugin (memory prefetch) |
+| [GPU](docs/gpu.md) | The GPU plugin: kernels, launches, device memory, CUDA and Metal |
 | [Standard Library Plugin](docs/std-plugin.md) | Wrapping C++ standard library functions |
 
 ## Project Layout

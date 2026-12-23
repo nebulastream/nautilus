@@ -1,0 +1,78 @@
+nir 1.0
+pointer #p0 = callee local 0x0
+pointer #p1 = thunk local 0x0
+pointer #p2 = callee local 0x0
+pointer #p3 = thunk local 0x0
+pointer #p4 = callee local 0x0
+pointer #p5 = callee local 0x0
+pointer #p6 = callee local 0x0
+callee #c0 = internal @increment : (ptr, i32 zext) -> void attrs(noUnwind, willReturn)
+callee #c1 = external #p0 : (ptr, ptr, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, ptr, i32 zext) -> void
+callee #c2 = internal @doubleValues : (ptr) -> void attrs(noUnwind, willReturn)
+callee #c3 = external #p2 : () -> void
+callee #c4 = external #p4 : () -> i32 zext attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)
+callee #c5 = external #p5 : () -> i32 zext attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)
+callee #c6 = external #p6 : () -> i32 zext attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)
+
+func export @execute : (ptr, i32 zext, i32 zext) -> i32 zext {
+  alloca 16 align 8
+  alloca 8 align 8
+^b0(%0: ptr, %1: i32, %2: i32):
+  br ^b1(0:i32)
+^b1(%4: i32):
+  %5 = cmp.lt.u %4, %2
+  condbr %5, ^b2, ^b3 prob 2147483647
+^b2:
+  %7 = alloca 0
+  %8 = add %7, 0:i64
+  store %8, %0
+  %10 = add %7, 8:i64
+  store %10, %4
+  %12 = funcaddr #c0
+  %13 = ptr.const null
+  call #c1(%12, %13, %1, 1:i32, 1:i32, 32:i32, 1:i32, 1:i32, %7, 2:i32) unwind caller thunk #p1
+  %15 = alloca 1
+  %16 = add %15, 0:i64
+  store %16, %0
+  %18 = funcaddr #c2
+  call #c1(%18, %13, %1, 1:i32, 1:i32, 32:i32, 1:i32, 1:i32, %15, 1:i32) unwind caller thunk #p1
+  %20 = add %4, 1:i32
+  br ^b1(%20)
+^b3:
+  call #c3() unwind caller thunk #p3
+  %23 = add %0, 0:i64
+  %24 = load %23 : i32
+  ret %24
+}
+
+func @increment : (ptr, i32 zext) -> void attrs(noUnwind, willReturn) {
+^b0(%0: ptr, %1: i32):
+  %2 = call #c4()
+  %3 = call #c5()
+  %4 = mul %2, %3
+  %5 = call #c6()
+  %6 = add %4, %5
+  %7 = cast.zext %6 : i64
+  %8 = mul %7, 4:i64
+  %9 = add %0, %8
+  %10 = load %9 : i32
+  %11 = add %10, %1
+  store %9, %11
+  ret
+}
+
+func @doubleValues : (ptr) -> void attrs(noUnwind, willReturn) {
+^b0(%0: ptr):
+  %1 = call #c4()
+  %2 = call #c5()
+  %3 = mul %1, %2
+  %4 = call #c6()
+  %5 = add %3, %4
+  %6 = cast.zext %5 : i64
+  %7 = mul %6, 4:i64
+  %8 = add %0, %7
+  %9 = load %8 : i32
+  %10 = mul %9, 2:i32
+  store %8, %10
+  ret
+}

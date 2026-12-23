@@ -13,6 +13,16 @@ inline val<int32_t> load(val<int32_t*> array, val<int32_t> index) {
 	return value;
 }
 
+/// Copies an element from one place to another, without naming its type.
+template <typename To, typename From>
+void copyElement(val<To*> to, val<const From*> from, val<int32_t> index) {
+	to[index] = from[index];
+}
+template <typename T>
+void copyWithin(val<T*> array, val<int32_t> to, val<int32_t> from) {
+	array[to] = array[from];
+}
+
 inline int32_t globalPtr;
 inline val<int32_t> loadConst() {
 	val<int32_t> value = *val<int32_t*>(&globalPtr);

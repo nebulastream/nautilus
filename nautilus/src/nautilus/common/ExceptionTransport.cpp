@@ -1,4 +1,5 @@
 #include "nautilus/common/ExceptionTransport.hpp"
+#include "nautilus/common/FiberState.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include <cassert>
 #include <utility>
@@ -7,6 +8,8 @@ namespace nautilus::compiler {
 namespace {
 
 thread_local ExceptionFrame* tlsExceptionFrame = nullptr;
+/// The innermost frame of the thread's own stack while a fiber runs.
+thread_local ExceptionFrame* tlsThreadFrame = nullptr;
 thread_local std::optional<std::string> tlsRaisedError;
 
 void checkRaised() {
@@ -21,6 +24,12 @@ void checkRaised() {
     ext::registerIntrinsicFor("core.check_raised", &checkRaised, 0, ext::Owner::Core);
 
 } // namespace
+
+void FiberState::switchTo(FiberState* next) noexcept {
+	(current_ != nullptr ? current_->exceptionFrame_ : tlsThreadFrame) = tlsExceptionFrame;
+	current_ = next;
+	tlsExceptionFrame = next != nullptr ? next->exceptionFrame_ : tlsThreadFrame;
+}
 
 ExceptionFrame* currentExceptionFrame() {
 	return tlsExceptionFrame;

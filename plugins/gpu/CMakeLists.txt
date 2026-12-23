@@ -10,17 +10,30 @@ add_library(nautilus-gpu)
 
 set(GPU_SOURCES
         src/gpu.cpp
-        src/gpu_backends.cpp
+        src/codegen/DeviceBuiltins.cpp
+        src/codegen/DeviceEmitter.cpp
+        src/codegen/Structurizer.cpp
+        src/partition/DeviceProgram.cpp
+        src/partition/GpuPartition.cpp
+        src/runtime/Emulator.cpp
+        src/runtime/Fiber.cpp
+        src/runtime/HostArrays.cpp
+        src/runtime/Runtime.cpp
 )
 
 target_sources(nautilus-gpu PRIVATE ${GPU_SOURCES})
 
+# The CUDA driver and NVRTC are loaded at run time, so the backend builds without a CUDA toolkit.
 if (ENABLE_CUDA_BACKEND)
-    add_subdirectory(src/cuda)
+    target_sources(nautilus-gpu PRIVATE src/runtime/CudaApi.cpp src/runtime/CudaRuntime.cpp)
+    target_link_libraries(nautilus-gpu PRIVATE ${CMAKE_DL_LIBS})
 endif ()
 
-if (ENABLE_METAL_BACKEND)
-    add_subdirectory(src/metal)
+# Elsewhere than on macOS, ENABLE_METAL_BACKEND generates Metal code (gpu.codegenOnly) but has no device.
+if (ENABLE_METAL_BACKEND AND APPLE)
+    target_sources(nautilus-gpu PRIVATE src/runtime/MetalRuntime.mm)
+    set_source_files_properties(src/runtime/MetalRuntime.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(nautilus-gpu PRIVATE "-framework Foundation" "-framework Metal")
 endif ()
 
 target_include_directories(nautilus-gpu PUBLIC
@@ -34,9 +47,16 @@ target_include_directories(nautilus-gpu PRIVATE
 
 target_link_libraries(nautilus-gpu PUBLIC nautilus)
 target_link_libraries(nautilus-gpu PRIVATE fmt::fmt)
+if (ENABLE_LOGGING)
+    target_link_libraries(nautilus-gpu PRIVATE spdlog::spdlog)
+endif ()
 
 if (ENABLE_TESTS)
-    add_subdirectory(test)
+    if (TARGET nautilus-std)
+        add_subdirectory(test)
+    else ()
+        message(STATUS "The tests of the GPU plugin call the mathematical functions of ENABLE_STD_PLUGIN; skipping them")
+    endif ()
 endif ()
 
 # Install rules: register nautilus-gpu in the same export set used by the

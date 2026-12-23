@@ -33,7 +33,7 @@ endif ()
 # The examples (docs/plans/nautilus-0.4/16-implementation-plan.md, M1.10), copied unchanged. An example that pins no
 # backend runs on the default configuration; one that pins a backend is recorded here with it and runs only when that
 # backend is enabled. DemoBackends (compares every backend), DemoInliningPlugin (needs the Clang pass plugin) and DemoGPU
-# (disabled until M7.7) are not copied.
+# (needs the GPU plugin, which the suite does not build) are not copied.
 if (ENABLE_TRACING)
     # api_compat_example(<name> <source> <pinned backend or NONE> [<plugin library>])
     function(api_compat_example name source pinned plugin)

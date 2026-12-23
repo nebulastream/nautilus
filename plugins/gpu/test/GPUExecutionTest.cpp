@@ -1,3 +1,4 @@
+#include "common/DeviceFunctions.hpp"
 #include "common/GPUFunctions.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/gpu/config.hpp"
@@ -65,23 +66,22 @@ void gpuExecutionTest(engine::NautilusEngine& engine) {
 	}
 
 	SECTION("kernel launch via gpu::launch") {
-		uint32_t a[] = {100, 200, 300};
-		uint32_t b[] = {1, 2, 3};
-		uint32_t c[] = {0, 0, 0};
+		// the launch runs one block of 256 threads, whatever runs it
+		std::vector<uint32_t> a(256, 100), b(256, 1), c(256, 0);
+		b[255] = 2;
 		auto f = engine.registerFunction(gpuLaunchVecAdd);
-		f(a, b, c);
-		// CPU fallback: kernel called once with threadIdx=0, writes c[0] only
+		f(a.data(), b.data(), c.data());
 		REQUIRE(c[0] == 101);
+		REQUIRE(c[254] == 101);
+		REQUIRE(c[255] == 102);
 	}
 
 	SECTION("kernel launch with dynamic grid size") {
-		uint32_t a[] = {10, 20, 30};
-		uint32_t b[] = {1, 2, 3};
-		uint32_t c[] = {0, 0, 0};
+		std::vector<uint32_t> a(256, 10), b(256, 1), c(256, 0);
 		auto f = engine.registerFunction(gpuLaunchVecAddDynamic);
-		f(a, b, c, (uint32_t) 3);
-		// CPU fallback: kernel runs once at threadIdx=0
+		f(a.data(), b.data(), c.data(), (uint32_t) 3);
 		REQUIRE(c[0] == 11);
+		REQUIRE(c[255] == 11);
 	}
 }
 
@@ -90,10 +90,11 @@ TEST_CASE("GPU Interpreter Test") {
 	options.setOption("engine.Compilation", false);
 	auto engine = engine::NautilusEngine(options);
 	gpuExecutionTest(engine);
+	deviceBehaviorTest(engine, gpu::DeviceKind::Emulator, {.totalDivision = false});
 }
 
 #ifdef ENABLE_TRACING
-TEST_CASE("GPU Compiler Test") {
+static std::vector<std::string> hostBackends() {
 	std::vector<std::string> backends = {};
 #ifdef ENABLE_MLIR_BACKEND
 	backends.emplace_back("mlir");
@@ -107,16 +108,67 @@ TEST_CASE("GPU Compiler Test") {
 #ifdef ENABLE_ASMJIT_BACKEND
 	backends.emplace_back("asmjit");
 #endif
-	for (auto& backend : backends) {
+	return backends;
+}
+
+static engine::Options optionsFor(const std::string& backend, const std::string& device) {
+	engine::Options options;
+	options.setOption("engine.backend", backend);
+	options.setOption("gpu.device", device);
+	options.setOption("ir.verifyAfterEachPass", true);
+	return options;
+}
+
+TEST_CASE("GPU Compiler Test") {
+	for (auto& backend : hostBackends()) {
 		DYNAMIC_SECTION(backend) {
-			engine::Options options;
-			options.setOption("engine.backend", backend);
-			auto engine = engine::NautilusEngine(options);
+			auto engine = engine::NautilusEngine(optionsFor(backend, "emulator"));
 			gpuExecutionTest(engine);
 		}
 	}
 }
+
+TEST_CASE("Device behavior on the emulator") {
+	for (auto& backend : hostBackends()) {
+		DYNAMIC_SECTION(backend) {
+			auto engine = engine::NautilusEngine(optionsFor(backend, "emulator"));
+			deviceBehaviorTest(engine, gpu::DeviceKind::Emulator);
+		}
+	}
+}
+
+TEST_CASE("Device behavior on the cpu") {
+	for (auto& backend : hostBackends()) {
+		DYNAMIC_SECTION(backend) {
+			auto engine = engine::NautilusEngine(optionsFor(backend, "cpu"));
+			deviceBehaviorTest(engine, gpu::DeviceKind::Cpu);
+		}
+	}
+}
 #endif
+
+/// The GPU of the machine, if there is one. NAUTILUS_GPU_REQUIRE_DEVICE=cuda|metal makes its absence a failure.
+TEST_CASE("Device behavior on the GPU") {
+	const char* required = std::getenv("NAUTILUS_GPU_REQUIRE_DEVICE");
+	for (const auto kind : {gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal}) {
+		if (required != nullptr && gpu::deviceName(kind) == required) {
+			REQUIRE_NOTHROW(gpu::deviceInfo(kind));
+		}
+	}
+	if (gpu::isAvailable(gpu::DeviceKind::Metal)) {
+		engine::Options options;
+		options.setOption("gpu.device", std::string("metal"));
+		auto engine = engine::NautilusEngine(options);
+		deviceBehaviorTest(engine, gpu::DeviceKind::Metal, {.doubles = false, .wideAtomics = false});
+	} else if (gpu::isAvailable(gpu::DeviceKind::Cuda)) {
+		engine::Options options;
+		options.setOption("gpu.device", std::string("cuda"));
+		auto engine = engine::NautilusEngine(options);
+		deviceBehaviorTest(engine, gpu::DeviceKind::Cuda);
+	} else {
+		SKIP("no GPU");
+	}
+}
 
 #ifdef ENABLE_METAL_EXECUTION
 TEST_CASE("GPU Metal Execution Test") {

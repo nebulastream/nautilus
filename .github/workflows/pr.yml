@@ -186,6 +186,15 @@ jobs:
         if: contains(matrix.flags, 'ENABLE_GPU_PLUGIN=ON')
         shell: bash
         run: |
+          # NVRTC compiles the generated CUDA code without a GPU or a driver
+          if [ "$RUNNER_OS" = Linux ]; then
+            python3 -m venv "$RUNNER_TEMP/cuda"
+            "$RUNNER_TEMP/cuda/bin/pip" install --quiet nvidia-cuda-nvrtc-cu12==12.9.86
+            export LD_LIBRARY_PATH="$(dirname "$(find "$RUNNER_TEMP/cuda" -name 'libnvrtc.so.12')")"
+            export NAUTILUS_GPU_REQUIRE_NVRTC=1
+          else
+            export NAUTILUS_GPU_REQUIRE_DEVICE=metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1
+          fi
           ctest --test-dir build/plugins/gpu/test --output-on-failure --timeout 300
   format-check:
     runs-on: ubuntu-24.04

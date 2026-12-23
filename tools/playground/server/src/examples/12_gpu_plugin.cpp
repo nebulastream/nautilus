@@ -1,5 +1,5 @@
 // title: GPU plugin: SAXPY kernel (CUDA / Metal)
-// description: A gpu::NautilusKernelFunction plus its launch wrapper — pick the CUDA or Metal backend to see the generated device and host code.
+// description: A gpu::NautilusKernelFunction plus its launch wrapper — pick CUDA or Metal to see the generated device code.
 #include <nautilus/Engine.hpp>
 #include <nautilus/gpu/gpu.hpp> // nautilus-gpu plugin
 #include <nautilus/val.hpp>
@@ -9,11 +9,11 @@ using namespace nautilus;
 // SAXPY (Single-precision A*X Plus Y): y[i] = a * x[i] + y[i].
 //
 // The kernel body is ordinary traced Nautilus code; gpu::threadIdx_x() and
-// friends become the backend's thread-index intrinsics. Select the **CUDA**
-// backend to get the generated `.cu` translation unit, or **Metal** for the
-// shader plus its Objective-C++ host wrapper. The playground runner has no
-// GPU toolchain, so it stops after code generation (gpu.codegenOnly) — on a
-// machine with nvcc or Xcode the same module compiles and runs.
+// friends become the thread positions of the device. Select **CUDA** to get
+// the generated `.cu` source, or **Metal** for the shader; the function that
+// launches the kernel is compiled for the CPU. The playground runner has no
+// GPU, so it stops after code generation (gpu.codegenOnly) — on a machine
+// with one the same module compiles and runs.
 static auto saxpyKernel =
     gpu::NautilusKernelFunction {"saxpy", [](val<float*> x, val<float*> y, val<float> a) {
 	                                 auto tid = gpu::blockIdx_x() * gpu::blockDim_x() + gpu::threadIdx_x();

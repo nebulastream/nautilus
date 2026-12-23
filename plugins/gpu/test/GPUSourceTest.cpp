@@ -1,0 +1,202 @@
+#include "common/DeviceFunctions.hpp"
+#include "common/SourceDevice.hpp"
+#include "nautilus/Engine.hpp"
+#include "nautilus/nir/Parser.hpp"
+#include "partition/GpuPartition.hpp"
+#include <catch2/catch_all.hpp>
+
+// Runs the generated CUDA and Metal sources without a GPU (see SourceDevice.hpp).
+namespace nautilus::engine {
+
+static engine::NautilusEngine engineFor(gpu::DeviceKind kind) {
+	static bool installed = [] {
+		for (auto k : {gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal}) {
+			gpu::runtime::replaceDevice(k, std::make_unique<gpu::testing::SourceDevice>(k));
+		}
+		return true;
+	}();
+	(void) installed;
+	engine::Options options;
+	options.setOption("gpu.device", std::string(gpu::deviceName(kind)));
+	return engine::NautilusEngine(options);
+}
+
+TEST_CASE("Generated CUDA source on the host") {
+	auto engine = engineFor(gpu::DeviceKind::Cuda);
+	deviceBehaviorTest(engine, gpu::DeviceKind::Cuda);
+}
+
+TEST_CASE("Generated Metal source on the host") {
+	auto engine = engineFor(gpu::DeviceKind::Metal);
+	deviceBehaviorTest(engine, gpu::DeviceKind::Metal, {.doubles = false, .wideAtomics = false});
+}
+
+/// No kernel written with val<T> has a loop with two entries, but NIR allows one.
+TEST_CASE("Irreducible control flow runs as a state machine") {
+	const std::string text = R"(nir 1.0
+callee #c0 = internal @irreducible : (ptr) -> void
+callee #c1 = intrinsic gpu.launch : (ptr, ptr, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, ptr, i32 zext) -> void
+callee #c2 = intrinsic gpu.thread_idx_x : () -> i32 zext attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)
+
+func export @execute : (ptr) -> void {
+^b0(%0: ptr):
+  %1 = funcaddr #c0
+  %2 = ptr.const null
+  call #c1(%1, %2, 1:i32, 1:i32, 1:i32, 8:i32, 1:i32, 1:i32, %0, 1:i32) unwind caller
+  ret
+}
+
+func @irreducible : (ptr) -> void {
+^b0(%0: ptr):
+  %1 = call #c2()
+  %2 = band %1, 1:i32
+  %3 = cmp.eq %2, 0:i32
+  condbr %3, ^b1(%1), ^b2(%1)
+^b1(%5: i32):
+  %6 = add %5, 3:i32
+  %7 = cmp.lt.u %6, 20:i32
+  condbr %7, ^b2(%6), ^b3(%6)
+^b2(%9: i32):
+  %10 = mul %9, 2:i32
+  %11 = cmp.lt.u %10, 20:i32
+  condbr %11, ^b1(%10), ^b3(%10)
+^b3(%13: i32):
+  %14 = cast.zext %1 : i64
+  %15 = mul %14, 4:i64
+  %16 = add %0, %15
+  store %16, %13
+  ret
+}
+)";
+	auto parsed = nir::parse(text);
+	INFO((parsed.error ? parsed.error->str() : std::string()));
+	for (const auto& d : parsed.verifierDiagnostics) {
+		UNSCOPED_INFO(d.str());
+	}
+	REQUIRE(parsed.ok());
+	std::vector<uint32_t> expected;
+	for (uint32_t t = 0; t < 8; ++t) {
+		uint32_t x = t;
+		for (bool add = t % 2 == 0;; add = !add) {
+			x = add ? x + 3 : x * 2;
+			if (x >= 20) {
+				break;
+			}
+		}
+		expected.push_back(x);
+	}
+	for (const auto kind : {gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal}) {
+		gpu::testing::SourceDevice device(kind);
+		gpu::runtime::DeviceSource source;
+		source.source = gpu::deviceSourceOf(*parsed.module, kind, engine::Options());
+		REQUIRE(source.source.find("switch") != std::string::npos);
+		gpu::runtime::Kernel kernel;
+		kernel.name = "irreducible";
+		kernel.params = {{true, 8}};
+		source.kernels.push_back({"irreducible", kernel});
+		auto module = device.load(source);
+		std::vector<uint32_t> out(8);
+		auto* pointer = device.allocate(32, false);
+		uint64_t argv = reinterpret_cast<uintptr_t>(pointer);
+		gpu::runtime::Launch launch;
+		launch.kernel = module->kernels.front().get();
+		launch.block = {8, 1, 1};
+		launch.argv = &argv;
+		device.launch(launch);
+		device.copyToHost(out.data(), pointer, 32);
+		device.release(pointer, false);
+		REQUIRE(out == expected);
+	}
+}
+
+/// Adds `amount` to every element.
+template <uint32_t amount>
+static void addAmount(val<uint32_t*> data) {
+	data[gpu::globalIdx_x()] = data[gpu::globalIdx_x()] + amount;
+}
+static auto addOne = gpu::NautilusKernelFunction {"addOne", addAmount<1>};
+static auto addTen = gpu::NautilusKernelFunction {"addTen", addAmount<10>};
+static auto sameNameOne = gpu::NautilusKernelFunction {"add", addAmount<1>};
+static auto sameNameTen = gpu::NautilusKernelFunction {"add", addAmount<10>};
+
+template <auto& first, auto& second>
+static void launchChosen(val<uint32_t*> data, val<bool> which) {
+	if (which) {
+		gpu::launch(first, gpu::GridDim {val<uint32_t>(1u)}, gpu::BlockDim {val<uint32_t>(8u)}, data);
+	} else {
+		gpu::launch(second, gpu::GridDim {val<uint32_t>(1u)}, gpu::BlockDim {val<uint32_t>(8u)}, data);
+	}
+}
+
+template <auto& first, auto& second>
+static std::pair<uint32_t, uint32_t> amounts(engine::NautilusEngine& engine, gpu::DeviceKind kind) {
+	auto f = engine.registerFunction(launchChosen<first, second>);
+	std::pair<uint32_t, uint32_t> result;
+	for (bool which : {true, false}) {
+		gpu::ManagedBuffer<uint32_t> data(8, kind);
+		std::fill_n(data.data(), 8, 0u);
+		f(data.data(), which);
+		(which ? result.first : result.second) = data.data()[7];
+	}
+	return result;
+}
+
+/// Compiled device modules are shared by their code; which kernel is which must not depend on who compiled them.
+TEST_CASE("Modules that launch the same kernels in another order") {
+	const auto kind = GENERATE(gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal);
+	auto engine = engineFor(kind);
+	// alive together, so that the second one finds the device module of the first one
+	auto keep = engine.registerFunction(launchChosen<addOne, addTen>);
+	const auto forward = amounts<addOne, addTen>(engine, kind), backward = amounts<addTen, addOne>(engine, kind);
+	CHECK(forward.first == 1);
+	CHECK(forward.second == 10);
+	CHECK(backward.first == 10);
+	CHECK(backward.second == 1);
+}
+
+static uint32_t hostValues[2] = {3, 4};
+template <int index>
+static void addHostValue(val<uint32_t*> data) {
+	val<uint32_t*> value = &hostValues[index];
+	data[gpu::globalIdx_x()] = data[gpu::globalIdx_x()] + *value;
+}
+static auto addFirstValue = gpu::NautilusKernelFunction {"addHostValue", addHostValue<0>};
+static auto addSecondValue = gpu::NautilusKernelFunction {"addHostValue", addHostValue<1>};
+
+TEST_CASE("Kernels that differ in the address of a host object are different kernels") {
+	auto engine = engineFor(gpu::DeviceKind::Cuda);
+	auto keep = engine.registerFunction(launchChosen<addFirstValue, addFirstValue>);
+	REQUIRE(amounts<addFirstValue, addFirstValue>(engine, gpu::DeviceKind::Cuda).first == 3u);
+	REQUIRE(amounts<addSecondValue, addSecondValue>(engine, gpu::DeviceKind::Cuda).first == 4u);
+}
+
+TEST_CASE("Two kernels of one module that have the same name") {
+	const auto kind = GENERATE(gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal, gpu::DeviceKind::Emulator);
+	auto engine = engineFor(kind);
+	const auto [one, ten] = amounts<sameNameOne, sameNameTen>(engine, kind);
+	CHECK(one == 1);
+	CHECK(ten == 10);
+}
+
+static auto negate = gpu::NautilusKernelFunction {"negate", [](val<float*> out, val<float> x) {
+	                                                  val<float> negative = -1.5f;
+	                                                  out[0] = -negative;
+	                                                  out[1] = -(x - negative);
+	                                                  out[2] = x * -negative;
+                                                  }};
+static void launchNegate(val<float*> out, val<float> x) {
+	gpu::launch(negate, gpu::GridDim {val<uint32_t>(1u)}, gpu::BlockDim {val<uint32_t>(1u)}, out, x);
+}
+
+TEST_CASE("The negation of a negative constant") {
+	const auto kind = GENERATE(gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal);
+	auto engine = engineFor(kind);
+	auto f = engine.registerFunction(launchNegate);
+	gpu::ManagedBuffer<float> out(3, kind);
+	f(out.data(), 2.0f);
+	CHECK(out.data()[0] == 1.5f);
+	CHECK(out.data()[1] == -3.5f);
+	CHECK(out.data()[2] == 3.0f);
+}
+
+} // namespace nautilus::engine

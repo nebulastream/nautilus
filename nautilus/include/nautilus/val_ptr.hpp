@@ -71,6 +71,21 @@ public:
 		return val<baseType>(*rawPtr);
 	}
 
+	/// The element converted to another arithmetic type, `val<float>(ints[i])`: a load and a cast.
+	template <class T>
+	    requires(std::is_arithmetic_v<T> && std::is_arithmetic_v<baseType> && !std::is_same_v<T, baseType>)
+	explicit operator val<T>() const {
+		return static_cast<val<T>>(static_cast<val<baseType>>(*this));
+	}
+
+	val(const val&) = default;
+	val(val&&) = default;
+
+	/// `a[i] = b[i]` copies the element, as for a C++ reference: it does not make this one refer to the other.
+	void operator=(const val& other) {
+		*this = static_cast<val<baseType>>(other);
+	}
+
 	/// Stores @p value. Taken by reference: storing reads the value, it never needs a copy of it.
 	void operator=(const val<baseType>& value) {
 #ifdef ENABLE_TRACING
@@ -859,6 +874,14 @@ public:
 	    requires std::is_convertible_v<T, baseType>
 	void operator=(val<T> other) {
 		*this = val<baseType> {other};
+	}
+
+	val(const val&) = default;
+	val(val&&) = default;
+
+	/// See val<T&>: copies the element.
+	void operator=(const val& other) {
+		*this = static_cast<val<bool>>(other);
 	}
 
 	/// Stores @p value. Taken by reference: storing reads the value, it never needs a copy of it.

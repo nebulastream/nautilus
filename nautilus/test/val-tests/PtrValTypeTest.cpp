@@ -90,6 +90,28 @@ TEST_CASE("Ptr Val Test") {
 		REQUIRE(v3 == 3);
 	}
 
+	SECTION("an element is copied to another place") {
+		int ints[] = {1, 2, 3};
+		const int constants[] = {7, 8, 9};
+		bool bools[] = {false, true};
+		int64_t wide[] = {0};
+		val<int*> i(ints);
+		val<const int*> c(constants);
+		val<bool*> b(bools);
+		val<int64_t*> w(wide);
+		i[0] = i[2];
+		REQUIRE(ints[0] == 3);
+		i[1] = c[1];
+		REQUIRE(ints[1] == 8);
+		b[0] = b[1]; // compiled before 0.4, and stored nothing
+		REQUIRE(bools[0]);
+		w[0] = i[1];
+		REQUIRE(wide[0] == 8);
+		*i = *c;
+		REQUIRE(ints[0] == 7);
+		REQUIRE(static_cast<val<float>>(i[1]) == val<float>(8.0f));
+	}
+
 	SECTION("const and rvalue pointer arithmetic (gh-502)") {
 		const val<int*> base = val<int*>(values);
 		static_val<uint64_t> two = 2;

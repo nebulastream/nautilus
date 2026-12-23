@@ -28,4 +28,4 @@ check no longer names the backend that removes the duplicate calls (it accepts b
 set neither a dump option nor a backend-specific option. The examples are in `examples/`, copied unchanged; the CMake file
 records which backend each one pins (`DemoJit` and `DemoRegions` pin `cpp`, the SIMD, specialization and profiling
 demos pin `mlir`) and builds it only when that backend is enabled. `DemoBackends` (compares every backend),
-`DemoInliningPlugin` (needs the Clang pass plugin) and `DemoGPU` (disabled until M7.7) are not copied.
+`DemoInliningPlugin` (needs the Clang pass plugin) and `DemoGPU` (needs the GPU plugin, which the suite does not build) are not copied.

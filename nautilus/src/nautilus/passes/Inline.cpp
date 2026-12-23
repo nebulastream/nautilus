@@ -376,8 +376,9 @@ public:
 		if (changes == 0) {
 			return std::nullopt;
 		}
-		const bool removed = inlined != 0 && removeUnreachable();
-		(void) removed;
+		if (inlined != 0) {
+			removeUnreachableFunctions(functions_, out);
+		}
 		for (const auto& fn : functions_) {
 			encode(fn, out);
 		}
@@ -731,86 +732,6 @@ private:
 				pending.emplace_back(call.uid, singleReturn);
 			}
 		}
-	}
-
-	/// Drops the internal functions that no exported function reaches. Returns whether any went.
-	bool removeUnreachable() {
-		if (!out_->debugRegions.empty() || !out_->debugFunctions.empty()) {
-			return false; // debug sections refer to functions by index; they keep every function
-		}
-		const auto n = static_cast<uint32_t>(functions_.size());
-		std::vector<char> keep(n, 0);
-		std::vector<uint32_t> work;
-		for (uint32_t f = 0; f < n; ++f) {
-			if (functions_[f].record.visibility == static_cast<uint8_t>(nir::Visibility::Exported)) {
-				keep[f] = 1;
-				work.push_back(f);
-			}
-		}
-		while (!work.empty()) {
-			const uint32_t f = work.back();
-			work.pop_back();
-			for (const auto& b : functions_[f].blocks) {
-				for (const auto& mi : b.insts) {
-					if (isOp(mi, Op::Call) || isOp(mi, Op::FuncAddr)) {
-						const auto& c = out_->callees[mi.inst.a];
-						if (c.kind == static_cast<uint8_t>(CalleeKind::Internal) && !keep[c.target]) {
-							keep[c.target] = 1;
-							work.push_back(c.target);
-						}
-					}
-				}
-			}
-		}
-		if (std::count(keep.begin(), keep.end(), 1) == n) {
-			return false;
-		}
-		std::vector<uint32_t> newIndex(n, NONE);
-		uint32_t next = 0;
-		for (uint32_t f = 0; f < n; ++f) {
-			if (keep[f]) {
-				newIndex[f] = next++;
-			}
-		}
-		std::vector<nir::CalleeRecord> callees;
-		std::vector<uint32_t> calleeIndex(out_->callees.size(), NONE);
-		for (uint32_t c = 0; c < out_->callees.size(); ++c) {
-			auto rec = out_->callees[c];
-			if (rec.kind == static_cast<uint8_t>(CalleeKind::Internal)) {
-				if (!keep[rec.target]) {
-					continue;
-				}
-				rec.target = newIndex[rec.target];
-			}
-			calleeIndex[c] = static_cast<uint32_t>(callees.size());
-			callees.push_back(rec);
-		}
-		std::vector<MutableFunction> kept;
-		for (uint32_t f = 0; f < n; ++f) {
-			if (!keep[f]) {
-				continue;
-			}
-			for (auto& b : functions_[f].blocks) {
-				for (auto& mi : b.insts) {
-					if (isOp(mi, Op::Call) || isOp(mi, Op::FuncAddr)) {
-						mi.inst.a = calleeIndex[mi.inst.a];
-					}
-				}
-			}
-			kept.push_back(std::move(functions_[f]));
-		}
-		functions_ = std::move(kept);
-		out_->callees = std::move(callees);
-		std::vector<nir::FunctionAttrRecord> attrs;
-		for (auto rec : out_->functionAttrs) {
-			if (rec.function < n && keep[rec.function]) {
-				rec.function = newIndex[rec.function];
-				attrs.push_back(rec);
-			}
-		}
-		out_->functionAttrs = std::move(attrs);
-		out_->rebuildIndexes();
-		return true;
 	}
 
 	InlineConfig config_;

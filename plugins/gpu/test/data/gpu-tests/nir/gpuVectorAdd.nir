@@ -1,0 +1,21 @@
+nir 1.0
+pointer #p0 = callee local 0x0
+pointer #p1 = callee local 0x0
+callee #c0 = external #p0 : () -> i32 zext attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)
+callee #c1 = external #p1 : () -> void attrs(noUnwind)
+
+func export @execute : (ptr, ptr, ptr) -> void {
+^b0(%0: ptr, %1: ptr, %2: ptr):
+  %3 = call #c0()
+  %4 = cast.zext %3 : i64
+  %5 = mul %4, 4:i64
+  %6 = add %0, %5
+  %7 = add %1, %5
+  %8 = load %6 : i32
+  %9 = load %7 : i32
+  %10 = add %8, %9
+  %11 = add %2, %5
+  store %11, %10
+  call #c1()
+  ret
+}
