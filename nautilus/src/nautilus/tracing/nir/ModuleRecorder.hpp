@@ -1,0 +1,150 @@
+#pragma once
+
+#include "nautilus/common/Arena.hpp"
+#include "nautilus/nir/Module.hpp"
+#include "nautilus/options.hpp"
+#include "nautilus/tracing/TracingInterface.hpp"
+#include "nautilus/tracing/nir/NirTracer.hpp"
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace nautilus::tracing::nirtrace {
+
+class ModuleRecorder;
+
+/**
+ * @brief Records one function operation by operation, with control flow that opens and closes
+ * (docs/plans/nautilus-0.4/09-c-api.md §1.1).
+ *
+ * This is the foundation of the C API: `If`, `While`, `For`, `Break`, `Continue` and `Return` of
+ * `nautilus/control_flow.hpp` without the callable that they run. The operations go through a `NirTracer` that records
+ * optimistically, as the scopes of the C++ constructs do: one pass, no snapshot, no frame walk, no replay. The
+ * constructs emit the same records as the C++ ones.
+ *
+ * The recorder does not check its caller: types, scopes and the nesting of the constructs are the C API's to verify.
+ * Operations made where control flow cannot get to are dropped (`reachable`).
+ */
+class FunctionRecorder {
+public:
+	FunctionRecorder(NirTracer& session, nir::Module& module, common::Arena& arena, const engine::Options& options,
+	                 std::span<const Type> parameters);
+
+	/// The straight-line operations. A reference that one of them returns is valid until the next call.
+	[[nodiscard]] TracingInterface& operations() {
+		return tracer_;
+	}
+	[[nodiscard]] TypedValueRef parameter(uint32_t index) const {
+		return parameters_[index];
+	}
+	/// Whether control flow gets to the next operation.
+	[[nodiscard]] bool reachable() const {
+		return !tracer_.paused_;
+	}
+
+	void beginIf(const TypedValueRef& condition, double probability = -1.0);
+	void beginElse();
+	void endIf();
+
+	/// Opens the condition part of a loop, which runs before every iteration.
+	void beginLoop();
+	/// Ends the condition part and opens the body.
+	void loopWhile(const TypedValueRef& condition, double probability = -1.0);
+	/// Ends the body and opens the step, which runs after the body and on `continueLoop`.
+	void loopStep();
+	void endLoop();
+	/// Leaves the innermost open loop, or starts its next iteration; it must be in its body.
+	void breakLoop();
+	void continueLoop();
+
+	/// Returns @p value, or nothing if its type is `v`.
+	void ret(const TypedValueRef& value);
+
+private:
+	friend class ModuleRecorder;
+
+	struct Construct {
+		enum class Part : uint8_t { Then, Else, LoopHeader, LoopBody, LoopStep };
+		Part part;
+		/// Whether control flow gets to the construct. One that it does not get to has no blocks.
+		bool live;
+		uint32_t exitBlock = 0;
+		/// The else arm of an `if`, the step of a loop.
+		uint32_t secondBlock = 0;
+		uint32_t headerBlock = 0;
+	};
+	FlatTrace& trace() {
+		return trace_;
+	}
+	/// Jumps to @p target if the current place is reachable.
+	void leaveTo(uint32_t target);
+	/// Continues in @p block, which is unreachable if nothing jumps to it.
+	void enter(uint32_t block);
+	Construct& innermostLoop();
+	/// Closes the innermost construct: what follows it runs in its exit block.
+	void close();
+
+	FlatTrace trace_;
+	TagRecorder tagRecorder_;
+	SymbolicExecutionContext symbolicExecutionContext_;
+	NirTracer tracer_;
+	std::vector<TypedValueRef> parameters_;
+	std::vector<Construct> open_;
+	/// A call of a function of the module, and where its extra words say what happens if the callee throws.
+	struct InternalCall {
+		uint32_t callee;
+		uint32_t unwindWord;
+	};
+	std::vector<InternalCall> calls_;
+};
+
+/**
+ * @brief Records the functions of a module with a `FunctionRecorder` each and writes them out as one pre-SSA module,
+ * which compiles like a traced one.
+ *
+ * The functions may be recorded interleaved and call each other before they are recorded. Not thread-safe, but not
+ * bound to a thread either.
+ */
+class ModuleRecorder {
+public:
+	ModuleRecorder();
+	~ModuleRecorder();
+	ModuleRecorder(const ModuleRecorder&) = delete;
+	ModuleRecorder& operator=(const ModuleRecorder&) = delete;
+
+	/// Declares function @p name, unique in the module, and starts recording it.
+	FunctionRecorder& addFunction(const std::string& name, std::span<const Type> parameters, bool exported);
+	/// Records a call of @p callee, a function of this module, into @p caller.
+	TypedValueRef call(FunctionRecorder& caller, const FunctionRecorder& callee, Type resultType,
+	                   const std::vector<TypedValueRef>& arguments);
+
+	/// Writes the module out. Every construct must be closed and every reachable path must have returned. The recorder
+	/// is spent afterwards.
+	[[nodiscard]] nir::Module finish();
+
+private:
+	struct Entry {
+		std::string name;
+		bool exported;
+		FunctionRecorder recorder;
+		Entry(std::string name, bool exported, NirTracer& session, nir::Module& module, common::Arena& arena,
+		      const engine::Options& options, std::span<const Type> parameters)
+		    : name(std::move(name)), exported(exported), recorder(session, module, arena, options, parameters) {
+		}
+	};
+	/// Finds the functions that no exception leaves and says so in the calls of them.
+	void inferNoUnwind();
+
+	common::Arena arena_;
+	engine::Options options_;
+	/// Holds what the functions share: the module, its callees and the counters.
+	NirTracer session_;
+	std::deque<Entry> functions_;
+	std::unordered_map<const FunctionRecorder*, uint32_t> indexOf_;
+};
+
+} // namespace nautilus::tracing::nirtrace

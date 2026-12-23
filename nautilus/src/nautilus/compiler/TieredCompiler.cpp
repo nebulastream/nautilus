@@ -358,6 +358,14 @@ void TieredJITCompiler::compileLoaded(std::shared_ptr<const void> module, std::s
 	compileModuleFrom(frontend, moduleOptions, std::move(state));
 }
 
+void TieredJITCompiler::compileRecorded(std::shared_ptr<const void> module, const engine::ModuleOptions& moduleOptions,
+                                        std::shared_ptr<engine::details::ModuleState> state) const {
+	const Frontend frontend = [&](CompilationStatistics* statistics, IROptimizationLevel) {
+		return pipeline_.graphFromRecording(module, moduleOptions, statistics);
+	};
+	compileModuleFrom(frontend, moduleOptions, std::move(state));
+}
+
 void TieredJITCompiler::compileModuleFrom(const Frontend& frontend, const engine::ModuleOptions& moduleOptions,
                                           std::shared_ptr<engine::details::ModuleState> state) const {
 	if (!config_.backgroundPromotion) {
@@ -470,6 +478,10 @@ void TieredJITCompiler::compileModule(std::list<CompilableFunction>&, const engi
 void TieredJITCompiler::compileLoaded(std::shared_ptr<const void>, std::shared_ptr<const void>,
                                       const engine::ModuleOptions&,
                                       std::shared_ptr<engine::details::ModuleState>) const {
+	throw RuntimeException("Jit not initialised");
+}
+void TieredJITCompiler::compileRecorded(std::shared_ptr<const void>, const engine::ModuleOptions&,
+                                        std::shared_ptr<engine::details::ModuleState>) const {
 	throw RuntimeException("Jit not initialised");
 }
 bool TieredJITCompiler::waitForPromotions(std::chrono::milliseconds) const {

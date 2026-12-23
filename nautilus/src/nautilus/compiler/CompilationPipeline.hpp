@@ -8,6 +8,10 @@
 #include <memory>
 #include <string>
 
+namespace nautilus::nir {
+class Module;
+}
+
 namespace nautilus::compiler {
 
 class CompilationStatistics;
@@ -107,6 +111,12 @@ public:
 	                                                        std::shared_ptr<const void> persistence,
 	                                                        CompilationStatistics* statistics) const;
 
+	/// The graph of a module that was recorded instead of traced (the C API): @p module, a pre-SSA `nir::Module`, goes
+	/// through the conversion and the plugin passes like the module of a trace.
+	[[nodiscard]] std::shared_ptr<ir::IRGraph> graphFromRecording(const std::shared_ptr<const void>& module,
+	                                                              const engine::ModuleOptions& moduleOptions,
+	                                                              CompilationStatistics* statistics) const;
+
 	/// The compilation unit ID of @p ir: the ID the front end gave the compile that produced the graph. Empty without
 	/// tracing, where no graph exists.
 	[[nodiscard]] static CompilationUnitID unitIdOf(const ir::IRGraph& ir);
@@ -133,6 +143,13 @@ private:
 	                                                      CompilationStatistics* statistics,
 	                                                      const CompilationUnitID& compilationId,
 	                                                      const DumpHandler& dumpHandler) const;
+	/// The NIR front end after tracing: converts the pre-SSA @p module, runs the passes that plugins
+	/// require, and returns the graph that carries the result.
+	[[nodiscard]] std::shared_ptr<ir::IRGraph> convertToGraph(const nir::Module& preSSA,
+	                                                          const engine::ModuleOptions& moduleOptions,
+	                                                          CompilationStatistics* statistics,
+	                                                          const CompilationUnitID& compilationId,
+	                                                          const DumpHandler& dumpHandler) const;
 	/// Builds the 0.3 IR of the graph's NIR module into the graph and runs the passes the backends need on it.
 	void lowerToIR(ir::IRGraph& graph, const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
 	               DumpHandler& dumpHandler) const;

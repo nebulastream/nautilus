@@ -123,6 +123,10 @@ public:
 	                   const engine::ModuleOptions& moduleOptions,
 	                   std::shared_ptr<engine::details::ModuleState> state) const override;
 
+	/// Compiles a recorded pre-SSA NIR module into @p state exactly as `compileModule` compiles a traced one.
+	void compileRecorded(std::shared_ptr<const void> module, const engine::ModuleOptions& moduleOptions,
+	                     std::shared_ptr<engine::details::ModuleState> state) const override;
+
 	std::string getName() const override;
 	const engine::Options& getOptions() const override;
 
