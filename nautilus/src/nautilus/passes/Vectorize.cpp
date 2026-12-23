@@ -172,6 +172,12 @@ private:
 	std::map<std::tuple<const void*, uint16_t, uint8_t, uint8_t, uint32_t, uint32_t, uint32_t>, Ref> known_;
 	std::map<uint32_t, Val> val_;
 	std::map<uint32_t, int64_t> induction_;
+	struct MaskParts {
+		VOp op;
+		Ref a, b;
+	};
+	std::map<Ref, MaskParts> maskParts_;         ///< the masks that maskAnd and maskOr have made
+	std::map<std::pair<Ref, Ref>, bool> within_; ///< the answers of within()
 	std::map<Ref, Ref> oneIf_;                   ///< an integer vector that is 1 where the mask is set, else 0
 	std::map<Ref, std::pair<Ref, Ref>> valueIf_; ///< a float vector that is a value where the mask is set, else +0
 	std::map<Ref, AddressKey> gathered_;         ///< a gathered vector and where it comes from
@@ -363,7 +369,49 @@ private:
 		return body([&] { return e_.vop(op, type, a, b, c, flags); });
 	}
 	Ref maskAnd(Ref a, Ref b) {
-		return a == NONE || a == b ? b : b == NONE ? a : vector(VOp::BAnd, maskType(), a, b);
+		if (a == NONE || (b != NONE && within(b, a))) {
+			return b;
+		}
+		if (b == NONE || within(a, b)) {
+			return a;
+		}
+		const Ref m = vector(VOp::BAnd, maskType(), a, b);
+		maskParts_[m] = {VOp::BAnd, a, b};
+		return m;
+	}
+	Ref maskOr(Ref a, Ref b) {
+		if (a == NONE || b == NONE) {
+			return NONE;
+		}
+		if (within(a, b)) {
+			return b;
+		}
+		if (within(b, a)) {
+			return a;
+		}
+		const Ref m = vector(VOp::BOr, maskType(), a, b);
+		maskParts_[m] = {VOp::BOr, a, b};
+		return m;
+	}
+	/// Whether the way the masks were made shows that every row of `a` is one of `b`. An update under a few filters
+	/// passes a join per filter, and most of what the joins would do to its mask is nothing.
+	bool within(Ref a, Ref b) {
+		if (a == b) {
+			return true;
+		}
+		const auto [known, fresh] = within_.try_emplace(std::pair(a, b), false);
+		if (!fresh) {
+			return known->second;
+		}
+		bool is = false;
+		if (const auto it = maskParts_.find(b); it != maskParts_.end() && it->second.op == VOp::BOr) {
+			is = within(a, it->second.a) || within(a, it->second.b);
+		}
+		if (const auto it = maskParts_.find(a); !is && it != maskParts_.end()) {
+			const auto& [op, x, y] = it->second;
+			is = op == VOp::BAnd ? within(x, b) || within(y, b) : within(x, b) && within(y, b);
+		}
+		return within_[std::pair(a, b)] = is;
 	}
 	Ref maskNot(Ref a) {
 		return vector(VOp::BNot, maskType(), a);
@@ -465,6 +513,8 @@ private:
 		known_.clear();
 		val_.clear();
 		induction_.clear();
+		maskParts_.clear();
+		within_.clear();
 		oneIf_.clear();
 		valueIf_.clear();
 		gathered_.clear();
@@ -555,7 +605,7 @@ private:
 				} else {
 					Ref m = in[0].mask;
 					for (size_t i = 1; i < in.size(); ++i) {
-						m = m == NONE || in[i].mask == NONE ? NONE : vector(VOp::BOr, maskType(), m, in[i].mask);
+						m = maskOr(m, in[i].mask);
 					}
 					mask[b] = m;
 				}
@@ -754,7 +804,7 @@ private:
 			return yes;
 		}
 		if (type == TypeId::Bool) {
-			return vector(VOp::BOr, maskType(), maskAnd(mask, yes), maskAnd(maskNot(mask), no));
+			return maskOr(maskAnd(mask, yes), maskAnd(maskNot(mask), no));
 		}
 		return vector(VOp::Select, vectorOf(type), mask, yes, no);
 	}
@@ -1302,7 +1352,7 @@ private:
 				const Ref shifted = vector(VOp::Add, wide, distance, splat(TypeId::I64, size - 1));
 				const Ref limit = splat(TypeId::I64, uint64_t(range.size) * lanesPerStep_ + size - 1);
 				const Ref hit = maskAnd(vector(VOp::Cmp, maskType(), shifted, limit, 0, 2 | 8), on);
-				conflict_ = conflict_ == NONE ? hit : vector(VOp::BOr, maskType(), conflict_, hit);
+				conflict_ = conflict_ == NONE ? hit : maskOr(conflict_, hit);
 			}
 		}
 		const Ref v = vector(VOp::Gather, vectorOf(elem), base, offset, on);
@@ -1630,6 +1680,10 @@ private:
 		}
 		if (config_.target.vectorizesItself && !found_.filter && !found_.append && !found_.gather && !found_.groups) {
 			bad("a plain column loop, which the backend vectorizes");
+			return;
+		}
+		if (windows_ != 0 && !found_.filter && !found_.append) {
+			bad("lookups that would have to be checked against what the loop writes, and nothing else to gain");
 			return;
 		}
 		if (config_.noOverlap) {

@@ -520,7 +520,7 @@ inline const std::vector<VectorKernel>& vectorKernels() {
 		all.push_back({"dictionary",
 		               {Index, F64, Out, Rows},
 		               "gather",
-		               false,
+		               true,
 		               true,
 		               loop("%a: ptr, %b: ptr, %out: ptr, %n: i64|ptr, ptr, ptr, i64", "i64", "", "",
 		                    R"(  %o = mul %i, 4:i64
@@ -581,11 +581,16 @@ inline const std::vector<VectorKernel>& vectorKernels() {
   %v = load %q8 : i64
   %w = load %q : i64
   %x = bxor %v, %w
+  %t = cmp.lt.s %x, %c
+  condbr %t, ^b3, ^b4(%s)
+^b3:
   %r = add %out, %o
   store %r, %x
   %s1 = add %s, %x
+  br ^b4(%s1)
+^b4(%s2: i64):
 )",
-		                    ", %s1", " %s")});
+		                    ", %s2", " %s")});
 		all.push_back({"reloadedColumn",
 		               {PtrCell, Out, Rows, Cell},
 		               "rows per step",
