@@ -45,10 +45,15 @@ endif ()
 # static-initializer registration TUs (StdPluginInit.cpp etc.), exactly as
 # example/CMakeLists.txt documents. Pre-linking once at image build time
 # makes the per-request link sub-second.
+#
+# nautilus-nir (the NIR data structures, a library of its own) is listed too, so
+# that the tool mode, which reads modules itself, uses the copy in the core. PRIVATE
+# for the same reason: a program that linked the archives next to the core would
+# have a second set of registries.
 add_library(playground_core SHARED core.cpp)
-target_link_libraries(playground_core PUBLIC
+target_link_libraries(playground_core PRIVATE
         ${WHOLE_ARCHIVE_PREFIX}
-        nautilus nautilus-std nautilus-simd nautilus-specialization nautilus-gpu
+        nautilus nautilus-nir nautilus-std nautilus-simd nautilus-specialization nautilus-gpu
         ${WHOLE_ARCHIVE_SUFFIX})
 
 # libplayground_driver.a: the prebuilt driver holding main(). The per-request
@@ -58,16 +63,32 @@ target_link_libraries(playground_core PUBLIC
 add_library(playground_driver STATIC driver.cpp)
 target_link_libraries(playground_driver PRIVATE nautilus)
 
+# The tool mode (tool.cpp), which serves the MCP server: an archive holding main(),
+# linked with the user's object like the driver, and playground_nir, the same
+# program without a user module, so NIR needs no compiler run at all. It uses
+# internal headers of nautilus, hence the include directories.
+add_library(playground_tool STATIC tool.cpp)
+target_link_libraries(playground_tool PRIVATE nautilus nautilus-nir)
+target_include_directories(playground_tool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../nautilus/src)
+add_executable(playground_nir no_module.cpp $<TARGET_OBJECTS:playground_tool>)
+target_link_libraries(playground_nir PRIVATE playground_core)
+target_include_directories(playground_nir PRIVATE $<TARGET_PROPERTY:nautilus,INTERFACE_INCLUDE_DIRECTORIES>)
+set_target_properties(playground_nir PROPERTIES INSTALL_RPATH "$ORIGIN/../lib" BUILD_WITH_INSTALL_RPATH ON)
+
 # Stage everything the slim runtime image needs under <build>/playground-dist:
-#   lib/      libplayground_core.so, libplayground_driver.a
+#   lib/      libplayground_core.so, libplayground_driver.a, libplayground_tool.a
+#   bin/      playground_nir
 #   include/  public nautilus headers + the build-generated config.hpp
 #   playground_pch.hpp (the .pch itself is generated inside the image, with
 #   the exact flags entrypoint.sh compiles user code with)
 set(PLAYGROUND_DIST ${CMAKE_CURRENT_BINARY_DIR}/playground-dist)
 add_custom_target(playground-dist ALL
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${PLAYGROUND_DIST}/lib ${PLAYGROUND_DIST}/include/nautilus
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${PLAYGROUND_DIST}/lib ${PLAYGROUND_DIST}/bin
+                ${PLAYGROUND_DIST}/include/nautilus
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:playground_core> ${PLAYGROUND_DIST}/lib/
         COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:playground_driver> ${PLAYGROUND_DIST}/lib/
+        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:playground_tool> ${PLAYGROUND_DIST}/lib/
+        COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:playground_nir> ${PLAYGROUND_DIST}/bin/
         COMMAND ${CMAKE_COMMAND} -E copy_directory
                 ${CMAKE_CURRENT_SOURCE_DIR}/../../../nautilus/include/nautilus
                 ${PLAYGROUND_DIST}/include/nautilus
@@ -92,5 +113,5 @@ add_custom_target(playground-dist ALL
         COMMAND ${CMAKE_COMMAND} -E copy
                 ${CMAKE_CURRENT_SOURCE_DIR}/playground_pch.hpp
                 ${PLAYGROUND_DIST}/playground_pch.hpp
-        DEPENDS playground_core playground_driver
+        DEPENDS playground_core playground_driver playground_tool playground_nir
         COMMENT "Staging playground runtime artifacts into ${PLAYGROUND_DIST}")
