@@ -14,6 +14,7 @@
 #include <map>
 #include <mutex>
 #include <new>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <unistd.h>
@@ -40,12 +41,6 @@ public:
 	}
 
 	std::shared_ptr<runtime::DeviceModule> load(const runtime::DeviceSource& source) override {
-		// The runtime locks per kernel, so loads of different kernels overlap: each one removes only its own directory.
-		static std::atomic<unsigned> loads = 0;
-		const auto directory = std::filesystem::temp_directory_path() /
-		                       ("nautilus-gpu-" + std::to_string(getpid()) + "-" + std::to_string(++loads));
-		std::filesystem::create_directories(directory);
-		const auto base = (directory / "module").string();
 		// a directory for this call alone: another thread may be compiling, and removing its files, at the same time
 		static std::atomic<unsigned> modules {0};
 		const auto directory = std::filesystem::temp_directory_path() /
@@ -176,8 +171,13 @@ private:
 			}
 			return text;
 		}
-		// the blocks run one after the other, so a static variable is the memory of a block
-		replaceAll(text, "\tthreadgroup ulong2 naut_shared", "\tstatic threadgroup ulong2 naut_shared");
+		// the blocks run one after the other, so a static array is the memory of a block
+		text = std::regex_replace(text, std::regex("\n\tthreadgroup (\\w+ \\w+\\[)"), "\n\tstatic threadgroup $1");
+		// the slots of a launch, as whatever type of pointer the kernel declares
+		text += "struct naut_buffer {\n\tunsigned long address;\n"
+		        "\ttemplate <typename T> operator device T*() const { return (device T*)address; }\n};\n"
+		        "struct naut_slots {\n\tconst uint64_t* argv;\n"
+		        "\ttemplate <typename T> operator constant T*() const { return (constant T*)argv; }\n};\n";
 		text += "extern \"C\" {\n";
 		for (const char* name : {"thread_idx", "block_idx", "block_dim", "grid_dim"}) {
 			for (const char* axis : {"_x", "_y", "_z"}) {
@@ -190,13 +190,12 @@ private:
 			bool values = false;
 			for (size_t i = 0; i < entry.kernel.params.size(); ++i) {
 				if (entry.kernel.params[i].pointer) {
-					text += "(device u8*)argv[" + std::to_string(i) + "], ";
+					text += "naut_buffer {argv[" + std::to_string(i) + "]}, ";
 				} else {
 					values = true;
 				}
 			}
-			text += values ? "(constant u8*)argv" : "";
-			text += values ? ", " : "";
+			text += values ? "naut_slots {argv}, " : "";
 			for (const char* name : {"thread_idx", "block_idx", "block_dim", "grid_dim"}) {
 				const auto prefix = std::string("nautilus_gpu_") + name;
 				text += "uint3 {" + prefix + "_x(), " + prefix + "_y(), " + prefix + "_z()}, ";

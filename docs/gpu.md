@@ -262,6 +262,18 @@ every module that calls host functions.
   have. A launch then throws.
 - On macOS, `MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1` turns on Metal's checks.
 
+### How the plugin itself is validated
+
+- One suite of kernels with every device operation runs on the emulator, on the
+  `cpu` device, on the generated CUDA and Metal code compiled for the host, and
+  on Apple hardware in the CI.
+- A fuzzer runs generated kernels on the same devices and compares the results
+  with those of C++; NVIDIA's compiler reads every CUDA source.
+- `tools/gpu-validate/gpu-validate.py` runs all of this and benchmarks against
+  hand-written kernels on a machine with a GPU. Its reports are in
+  `plugins/gpu/validation/`. **No report has been recorded yet**, so there are no
+  published performance numbers for either device.
+
 ## Coming from 0.3
 
 - Kernels and launches need no changes. The host function is no longer compiled

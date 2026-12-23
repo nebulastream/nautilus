@@ -71,6 +71,11 @@ if (ENABLE_TRACING)
     set_tests_properties(gpu-fuzz-smoke gpu-fuzz-smoke-edge-arith PROPERTIES LABELS fuzz TIMEOUT 1200)
 endif ()
 
+# The benchmarks of the hardware validation, with a dry run on the host as a test.
+if (ENABLE_TRACING)
+    add_subdirectory(${PROJECT_SOURCE_DIR}/tools/gpu-validate gpu-validate)
+endif ()
+
 # The dumps depend on the source locations and the evaluation order of Clang.
 if (ENABLE_TRACING AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_executable(nautilus-gpu-tracing-tests GPUTracingTest.cpp)

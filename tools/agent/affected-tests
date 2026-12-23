@@ -52,7 +52,7 @@ PLUGINS = {
 OPTIONAL = {
     LLVM_IR, API_COMPAT, "nautilus-benchmarks", "nautilus-fuzz-replay", "nautilus-gpu-execution-tests",
     "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests", "nautilus-gpu-codegen-tests",
-    "nautilus-gpu-fuzz-replay",
+    "nautilus-gpu-fuzz-replay", "nautilus-gpu-benchmark",
 }
 ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXTENSION, C_API}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
@@ -113,6 +113,7 @@ RULES = [
     (r"^tools/nir-opt/", ["nautilus-nir-opt", NIR], []),
     (r"^tools/nir-run/", ["nautilus-nir-run", NIR], []),
     (r"^tools/playground/server/.*\.(ts|json)$", [], [PLAYGROUND_TEST]),
+    (r"^tools/gpu-validate/", ["nautilus-gpu-benchmark"], []),
     (r"^tools/stencils/", [EXECUTION], []),
     (r"^third_party/xxhash/", [NIR], []),
     (r"^third_party/(?!xxhash/)", [EXECUTION], []),

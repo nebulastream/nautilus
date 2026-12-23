@@ -74,6 +74,9 @@ the runtime. Kernels exist in the NIR pipeline only; with `tracing.nirTracer=fal
   (`pip install nvidia-cuda-nvrtc-cu12`, its `lib` directory on `LD_LIBRARY_PATH`; `NAUTILUS_GPU_REQUIRE_NVRTC=1` in CI).
 - **Fuzzer:** `nautilus-gpu-fuzz-replay` (`plugins/gpu/test/fuzz/GpuHarness.hpp`) runs the programs of the differential
   fuzzer as kernels on every device; ctest runs a small corpus. Options and replay as `nautilus/test/fuzz/README.md`.
+- **Hardware validation:** `tools/gpu-validate/gpu-validate.py`, with its benchmark `nautilus-gpu-benchmark` and
+  hand-written kernels; reports go to `plugins/gpu/validation/`. Without a GPU only `--dry-run` works, which measures
+  nothing. Never write a report by hand.
 - **Reference files** in `plugins/gpu/test/data/gpu-tests/`: delete the changed ones, run the test twice, read the diff, and commit
   them on their own.
 - Nothing here can run CUDA. Do not claim more than "compiles with NVRTC, right results on the emulator".
