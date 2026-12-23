@@ -36,6 +36,20 @@ attribute of a function); the engine then uses the 0.3 pipeline when `engine.bac
 - D10/D11 are lowered in bytecode, not in handlers, so the stencils do not change: a checked `div`/`rem` compares and
   branches to a cold block that calls `nautilus_rt_throw_arith` through its capture thunk, shift amounts are masked,
   `fptosi`/`fptoui` call the saturating helpers of `nir/NirRuntime.cpp`.
+- The dispatches per iteration decide the speed of `tbc`, so `TBCNirLowering` folds what it can before it emits:
+  `foldsIntoUsers` (constant offsets, scaled and widened indexes), `coalesceBlockArguments` (a loop-carried value is
+  computed into the register of its block parameter) and `threadBlocks` (blocks that only branch on). A folded
+  instruction emits nothing and its users read its operands, so take the last read of a value from `Value::lastUse`, not
+  from the use table. `analyzeValues` computes that in one pass without walking operands; keep it that way, since
+  compile latency is why one picks `tbc` (`tools/latency/callgrind-corpus.sh -c tbc <driver> <out>` before and after a
+  change). Coalescing is only for values that are local to a block ending in an unconditional branch; the
+  argument why that needs no global liveness is at `coalesceBlockArguments`. `sum += a[i]` is 5 dispatches per iteration
+  (10 before). The cases that must not be folded are in `nautilus/test/data/nir-run/` (`coalescing.nir`, `addressing.nir`), the shape
+  of the bytecode in `TBCNirLoweringShapeTest.cpp`. Look at it with `dump.after_tbc_generation`.
+- A new opcode goes into the lists of `TBCOpcodes.hpp`, `TBCHandlers.hpp` and `jit/TBCStencilSource.cpp`; then run
+  `tools/stencils/build_stencils.py` (all three targets, no cross toolchain needed) and commit the tables separately.
+- Run time of every backend against 0.3 on the loop kernels: `nautilus-asm-kernels run 5 "" tbc` (or `tbc-jit`,
+  `asmjit`, `mlir`, `cpp`), pinned to one core.
 - `cpp/CPPNirLowering.cpp` prints C++ from SSA NIR (M4.3): values of integer and pointer types are unsigned integers of
   their width, so arithmetic wraps and the signed view is a cast; checked `div`/`rem` test the divisor (and the minimum
   divided by -1) and throw through the same captured-call `try` as calls that may throw; shift amounts are masked;

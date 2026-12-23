@@ -63,6 +63,47 @@ func export @loop : (i32) -> i64 {
 }
 )";
 
+// sum += a[i] over an array of i32 with an i32 counter, as `val<int32_t*>` indexing traces it
+constexpr const char* sumLoop = R"(nir 1.0
+func export @loop : (ptr, i32) -> i32 {
+^b0(%0: ptr, %1: i32):
+  br ^b1(0:i32, 0:i32)
+^b1(%3: i32, %4: i32):
+  %5 = cmp.lt.s %3, %1
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sext %3 : i64
+  %8 = mul %7, 4:i64
+  %9 = add %0, %8
+  %10 = load %9 : i32
+  %11 = add %4, %10
+  %12 = add %3, 1:i32
+  br ^b1(%12, %11)
+^b3:
+  ret %4
+}
+)";
+
+// reads and writes a field at a constant offset in a loop with an unsigned 64-bit counter
+constexpr const char* fieldLoop = R"(nir 1.0
+func export @loop : (ptr, i64) -> void {
+^b0(%0: ptr, %1: i64):
+  br ^b1(0:i64)
+^b1(%3: i64):
+  %4 = cmp.lt.u %3, %1
+  condbr %4, ^b2, ^b3
+^b2:
+  %6 = add %0, 16:i64
+  %7 = load %6 : i64
+  %8 = add %7, %3
+  store %6, %8
+  %10 = add %3, 1:i64
+  br ^b1(%10)
+^b3:
+  ret
+}
+)";
+
 int64_t dummyCallee(int64_t a, int64_t b) {
 	return a + b;
 }
@@ -138,6 +179,32 @@ TEST_CASE("tbc on NIR: the external call loop keeps the 0.3 bytecode quality") {
 	// 0.3: 12 words
 	REQUIRE(lowered.instructions <= 12);
 	REQUIRE(lowered.registers <= 7);
+}
+
+TEST_CASE("tbc on NIR: an array loop has no moves, no jump and one instruction for the address") {
+	const auto lowered = lowerToTbc(sumLoop);
+	INFO(lowered.listing);
+	REQUIRE(contains(lowered.listing, "ADDR_i32_x4"));
+	REQUIRE_FALSE(contains(lowered.listing, "CAST_i32_i64"));
+	REQUIRE_FALSE(contains(lowered.listing, "MUL_imm_i64"));
+	REQUIRE_FALSE(contains(lowered.listing, "JMP -> "));
+	// two moves in front of the loop, the entry test (2 words), four operations, the test at the end (2 words), the
+	// return
+	REQUIRE(lowered.instructions == 11);
+	// the pointer, the length, the two loop-carried values, the constant 0 and one temporary
+	REQUIRE(lowered.registers == 6);
+}
+
+TEST_CASE("tbc on NIR: a constant offset and an unsigned comparison are part of the instruction that uses them") {
+	const auto lowered = lowerToTbc(fieldLoop);
+	INFO(lowered.listing);
+	REQUIRE(contains(lowered.listing, "LOAD_off_i64"));
+	REQUIRE(contains(lowered.listing, "STORE_off_i64"));
+	REQUIRE(contains(lowered.listing, "CJMP_LT_ui64"));
+	REQUIRE_FALSE(contains(lowered.listing, "ADD_imm_i64 r4"));
+	REQUIRE_FALSE(contains(lowered.listing, "JMP -> "));
+	// a move in front of the loop, the entry test (2 words), four operations, the test at the end (2 words), the return
+	REQUIRE(lowered.instructions == 10);
 }
 
 } // namespace nautilus::compiler

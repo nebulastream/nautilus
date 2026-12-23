@@ -1,0 +1,157 @@
+; Address arithmetic that a backend folds into memory operands: constant offsets, and scaled and widened indexes. The
+; folded parts must keep their exact meaning (the extension of the index, wrapping, the 16-bit limit of an immediate)
+; and must not disappear while something else reads them.
+nir 1.0
+
+; an offset on both sides of the signed 16-bit range
+func export @offsets : (i64) -> i64 {
+  alloca 64 align 8
+^b0(%0: i64):
+  %1 = alloca 0
+  %2 = add %1, 32:i64
+  %3 = add %2, -8:i64
+  store %3, %0
+  %5 = add %1, 32768:i64
+  %6 = add %5, -32768:i64
+  store %6, 1:i64
+  %8 = add %1, 24:i64
+  %9 = load %8 : i64
+  %10 = load %1 : i64
+  %11 = add %9, %10
+  ret %11
+}
+; run @offsets(41) = 42
+
+; the address is stored at itself, so it is also a value
+func export @addressAsValue : () -> bool zext {
+  alloca 16 align 8
+^b0:
+  %0 = alloca 0
+  %1 = add %0, 8:i64
+  store %1, %1
+  %3 = load %1 : ptr
+  %4 = cmp.eq %3, %1
+  ret %4
+}
+; run @addressAsValue() = true
+
+; filled through a shifted i64 index, read through a multiplied i32 index that may be negative
+func export @indexed : (i32) -> i64 {
+  alloca 64 align 8
+^b0(%0: i32):
+  %1 = alloca 0
+  br ^b1(0:i64)
+^b1(%3: i64):
+  %4 = cmp.lt.u %3, 8:i64
+  condbr %4, ^b2, ^b3
+^b2:
+  %6 = shl %3, 3:i64
+  %7 = add %1, %6
+  %8 = mul %3, 100:i64
+  store %7, %8
+  %10 = add %3, 1:i64
+  br ^b1(%10)
+^b3:
+  %12 = add %1, 32:i64
+  %13 = cast.sext %0 : i64
+  %14 = mul %13, 8:i64
+  %15 = add %12, %14
+  %16 = load %15 : i64
+  ret %16
+}
+; run @indexed(-4) = 0
+; run @indexed(-1) = 300
+; run @indexed(3) = 700
+
+; the distance from the base for every scale, summed: 15 times the index
+func export @signedDistance : (ptr, i32) -> i64 {
+^b0(%0: ptr, %1: i32):
+  %2 = cast.sext %1 : i64
+  %3 = mul %2, 2:i64
+  %4 = mul %2, 4:i64
+  %5 = mul %2, 8:i64
+  %6 = add %0, %2
+  %7 = add %0, %3
+  %8 = add %0, %4
+  %9 = add %0, %5
+  %10 = cast.ptrtoint %0 : i64
+  %11 = cast.ptrtoint %6 : i64
+  %12 = cast.ptrtoint %7 : i64
+  %13 = cast.ptrtoint %8 : i64
+  %14 = cast.ptrtoint %9 : i64
+  %15 = sub %11, %10
+  %16 = sub %12, %10
+  %17 = sub %13, %10
+  %18 = sub %14, %10
+  %19 = add %15, %16
+  %20 = add %17, %18
+  %21 = add %19, %20
+  ret %21
+}
+; run @signedDistance(buf, 3) = 45
+; run @signedDistance(buf, -1) = -15
+
+func export @unsignedDistance : (ptr, i32) -> i64 {
+^b0(%0: ptr, %1: i32):
+  %2 = cast.zext %1 : i64
+  %3 = mul %2, 2:i64
+  %4 = mul %2, 4:i64
+  %5 = mul %2, 8:i64
+  %6 = add %0, %2
+  %7 = add %0, %3
+  %8 = add %0, %4
+  %9 = add %0, %5
+  %10 = cast.ptrtoint %0 : i64
+  %11 = cast.ptrtoint %6 : i64
+  %12 = cast.ptrtoint %7 : i64
+  %13 = cast.ptrtoint %8 : i64
+  %14 = cast.ptrtoint %9 : i64
+  %15 = sub %11, %10
+  %16 = sub %12, %10
+  %17 = sub %13, %10
+  %18 = sub %14, %10
+  %19 = add %15, %16
+  %20 = add %17, %18
+  %21 = add %19, %20
+  ret %21
+}
+; run @unsignedDistance(buf, 3) = 45
+; run @unsignedDistance(buf, -1) = 64424509425
+
+func export @wideDistance : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  %2 = shl %1, 1:i64
+  %3 = mul %1, 4:i64
+  %4 = shl %1, 3:i64
+  %5 = add %0, %2
+  %6 = add %0, %3
+  %7 = add %0, %4
+  %8 = cast.ptrtoint %0 : i64
+  %9 = cast.ptrtoint %5 : i64
+  %10 = cast.ptrtoint %6 : i64
+  %11 = cast.ptrtoint %7 : i64
+  %12 = sub %9, %8
+  %13 = sub %10, %8
+  %14 = sub %11, %8
+  %15 = add %12, %13
+  %16 = add %15, %14
+  ret %16
+}
+; run @wideDistance(buf, 5) = 70
+; run @wideDistance(buf, -5) = -70
+
+; the scaled index is an operand of something else too
+func export @sharedIndex : (ptr, i32) -> i64 {
+^b0(%0: ptr, %1: i32):
+  %2 = cast.sext %1 : i64
+  %3 = mul %2, 8:i64
+  %4 = add %0, %3
+  %5 = cast.ptrtoint %4 : i64
+  %6 = cast.ptrtoint %0 : i64
+  %7 = sub %5, %6
+  %8 = add %7, %3
+  %9 = add %8, %2
+  ret %9
+}
+; run @sharedIndex(buf, 5) = 85
+; run @sharedIndex(buf, -5) = -85
