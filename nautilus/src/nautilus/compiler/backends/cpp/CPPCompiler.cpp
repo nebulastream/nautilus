@@ -56,7 +56,8 @@ std::string uniqueFileName(const std::string& identifier) {
 
 } // namespace
 
-SharedLibraryPtr CPPCompiler::compile(const std::string& identifier, const std::string& code) const {
+SharedLibraryPtr CPPCompiler::compile(const std::string& identifier, const std::string& code,
+                                      const std::vector<std::string>& codegenFlags) const {
 	// Timer timer("CPPCompiler");
 	// timer.start();
 	std::string fileName = (std::filesystem::temp_directory_path() / uniqueFileName(identifier));
@@ -87,23 +88,10 @@ SharedLibraryPtr CPPCompiler::compile(const std::string& identifier, const std::
 
 	auto file = common::File::createFile(sourceFileName, code);
 	auto compilationFlags = CPPCompilerFlags::createDefaultCompilerFlags();
-	// if (request->enableOptimizations()) {
-	//  NES_DEBUG("Compile with optimizations.");
-	//     compilationFlags.enableOptimizationFlags();
-	// }
-	// if (request->enableDebugging()) {
-	//     NES_DEBUG("Compile with debugging.");
-	//     compilationFlags.enableDebugFlags();
-	//    format->formatFile(file);
-	//     file->print();
-	// }
-	// if (request->enableCompilationProfiling()) {
-	//     compilationFlags.addFlag(CPPCompilerFlags::TRACE_COMPILATION_TIME);
-	//     NES_DEBUG("Compilation Time tracing is activated open:
-	//     chrome://tracing/");
-	// }
+	for (const auto& flag : codegenFlags) {
+		compilationFlags.addFlag(flag);
+	}
 	compilationFlags.addFlag("-shared");
-	compilationFlags.addFlag("-g");
 	// compiler, assembler and linker run concurrently, connected by pipes, instead of one after the other through
 	// temporary files
 	compilationFlags.addFlag("-pipe");

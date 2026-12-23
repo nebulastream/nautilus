@@ -395,7 +395,7 @@ These options control the output of intermediate representations at various stag
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `optimizationLevel` | `3` | Sets the optimization level for MLIR code generation (0--3). |
+| `optimizationLevel` | `3` | Sets the optimization level for MLIR code generation (0--3). Also used by the `cpp` backend, where the default is `1`. |
 | `mlir.enableMultithreading` | `true` | Allows the MLIR backend to use multiple threads during compilation. |
 | `mlir.inline_invoke_calls` | `false` | Allows the MLIR backend to inline functions tagged with `NAUTILUS_INLINE`. |
 

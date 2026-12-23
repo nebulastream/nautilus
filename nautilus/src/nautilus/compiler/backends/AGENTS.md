@@ -55,7 +55,9 @@ attribute of a function); the engine then uses the 0.3 pipeline when `engine.bac
   divided by -1) and throw through the same captured-call `try` as calls that may throw; shift amounts are masked;
   `fptosi`/`fptoui` use saturating helpers emitted into the source; memory goes through `__builtin_memcpy`. Every function
   is an `extern "C"` symbol `nfn_<index>` with its exact name as an assembler label (quoted when it is not an identifier),
-  since the engine looks functions up by name. The generated code points into the module (data objects, bindings), which
+  since the engine looks functions up by name. The source is
+  compiled with `-O1` (`optimizationLevel` changes it), so it must not rely on anything C++ leaves undefined; the 0.3
+  lowering does and stays at `-O0`. The generated code points into the module (data objects, bindings), which
   the executable keeps alive.
 - `tools/nir-run` (`nautilus-nir-run`) compiles a `.nir` file and runs its `; run @f(args) = result` directives;
   ctest runs `test/data/nir-run/*.nir` on `tbc` in three modes, on `cpp` and `asmjit` (native executables are called through dyncall) and on `mlir` (called through a typed function pointer so that exceptions unwind). Add a file there for every NIR operation a backend

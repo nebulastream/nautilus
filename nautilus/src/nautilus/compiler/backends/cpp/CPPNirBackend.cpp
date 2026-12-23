@@ -4,11 +4,35 @@
 #include "nautilus/compiler/backends/cpp/CPPExecutable.hpp"
 #include "nautilus/compiler/backends/cpp/CPPNirLowering.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <string>
 #include <unistd.h>
+#include <vector>
 
 namespace nautilus::compiler::cpp {
+
+namespace {
+
+/// `-O1` unless `optimizationLevel` says otherwise: most of a compile is the start of the compiler and the linker, so
+/// `-O1` is no slower than `-O0 -g` was and the code runs several times faster. The levels above vectorize, for a
+/// longer compile.
+int optimizationLevel(const engine::Options& options) {
+	const int defaultLevel = options.getOptionOrDefault("debug", false) ? 0 : 1;
+	return std::clamp(options.getOptionOrDefault("optimizationLevel", defaultLevel), 0, 3);
+}
+
+std::vector<std::string> codegenFlags(int level) {
+	if (level == 0) {
+		return {"-O0", "-g"};
+	}
+	// The semantics of NIR, not of C++: a loop without side effects may run forever, and a multiplication and an
+	// addition round separately on targets with a fused instruction as well.
+	return {"-O" + std::to_string(level), "-fno-finite-loops", "-ffp-contract=off"};
+}
+
+} // namespace
 
 std::unique_ptr<Executable> CPPNirBackend::compile(std::shared_ptr<const nir::Module> module,
                                                    const nirbackend::CompileContext& context) const {
@@ -34,10 +58,12 @@ std::unique_ptr<Executable> CPPNirBackend::compileNamed(std::shared_ptr<const ni
 	}
 
 	const auto compileStart = std::chrono::steady_clock::now();
+	const int level = optimizationLevel(context.options);
 	auto compiler = CPPCompiler::create();
-	auto library = compiler->compile("nautilus_" + unit, code);
+	auto library = compiler->compile("nautilus_" + unit, code, codegenFlags(level));
 	if (context.statistics != nullptr) {
 		context.statistics->recordTimingMs("cpp.compile.ms", compileStart);
+		context.statistics->set("cpp.optimizationLevel", static_cast<int64_t>(level));
 		context.statistics->recordTimingMs("backend.totalMs", backendStart);
 	}
 	return std::make_unique<CPPExecutable>(library, nirbackend::functionsNeedingCapture(*module), module);

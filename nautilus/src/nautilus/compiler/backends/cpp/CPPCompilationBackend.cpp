@@ -35,7 +35,9 @@ std::unique_ptr<Executable> CPPCompilationBackend::compile(const std::shared_ptr
 
 	const auto compileStart = std::chrono::steady_clock::now();
 	auto compiler = CPPCompiler::create();
-	auto res = compiler->compile("nautilus_" + ir->getId(), code);
+	// Not optimized: the 0.3 lowering prints signed arithmetic and typed pointer accesses, which only mean what the IR
+	// says as long as the compiler does not exploit their undefined cases.
+	auto res = compiler->compile("nautilus_" + ir->getId(), code, {"-g"});
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("cpp.compile.ms", compileStart);
 		statistics->recordTimingMs("backend.totalMs", backendStart);

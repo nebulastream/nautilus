@@ -2,6 +2,8 @@
 
 #include "nautilus/compiler/backends/cpp/ExecutablePath.hpp"
 #include <filesystem>
+#include <memory>
+#include <string>
 #include <vector>
 
 namespace nautilus::common {
@@ -31,11 +33,12 @@ public:
 	static std::shared_ptr<CPPCompiler> create();
 
 	/**
-	 * @brief Handles a compilation request. Implementations have to be thread safe.
-	 * @param request CompilationRequest
-	 * @return CompilationResult
+	 * @brief Compiles `code` to a shared library and loads it. Thread safe.
+	 * @param identifier part of the name of the temporary files
+	 * @param codegenFlags the optimization and debug flags; what the code needs to be compiled at all is always passed
 	 */
-	[[nodiscard]] std::shared_ptr<SharedLibrary> compile(const std::string& identifier, const std::string& code) const;
+	[[nodiscard]] std::shared_ptr<SharedLibrary> compile(const std::string& identifier, const std::string& code,
+	                                                     const std::vector<std::string>& codegenFlags = {}) const;
 
 private:
 	/**
