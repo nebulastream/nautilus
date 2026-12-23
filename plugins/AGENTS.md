@@ -10,7 +10,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `builtin` | prefetch, overflow-checked arithmetic, 128-bit integers (`docs/builtin.md`) |
 | `specialization` | profiling and `assume` hints |
 | `inlining` | LLVM-level inlining for the MLIR backend (needs MLIR) |
-| `gpu` | CUDA and Metal backends (`ENABLE_GPU_PLUGIN`, off by default) |
+| `gpu` | kernels on CUDA and Metal devices, and on the host for tests (`docs/gpu.md`; `ENABLE_GPU_PLUGIN`, off by default) |
 | `profiling` | in-process perf counters and sampling (Linux) |
 
 - Plugins register intrinsics and backend lowerings at static-initialization
@@ -30,3 +30,28 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
   without `AttrNoUnwind`, so it gets a capture thunk), and shift amounts are masked to the width. Ask the operation for
   the sign with `ext::isUnsignedOp`; the `plugins-no-signed-types` ctest rejects `Type::ui*`.
 - State what a callee does with `invoke<no_throw, ...>` (`nautilus/effects.hpp`); see `docs/functions.md`.
+
+## The GPU plugin
+
+It is not a backend: the required pass `gpu.partition` (`plugins/gpu/src/partition/`) finds the launches in the SSA NIR and moves
+the kernels, with the functions they call, into a device module. The host module goes on to the normal backend and calls
+the runtime. Kernels exist in the NIR pipeline only; with `tracing.nirTracer=false` a launch throws.
+
+| Path | Content |
+|---|---|
+| `plugins/gpu/include/nautilus/gpu/` | `nautilus/gpu/gpu.hpp` (kernels, device operations, launch), `memory.hpp` (buffers), `runtime.hpp` (devices, errors), `intrinsic_targets.hpp` (the C functions behind them) |
+| `plugins/gpu/src/partition/` | the pass, the rules `NAUT-G001`…`G009` (`DeviceProgram.cpp`), the in-process cache of device modules |
+| `plugins/gpu/src/codegen/` | NIR → CUDA C++ / MSL: `Structurizer` (blocks → loops and ifs), `DeviceEmitter`, `DeviceBuiltins` (what each operation is in each dialect) |
+| `plugins/gpu/src/runtime/` | `Device` and its implementations: `CudaRuntime` (driver and NVRTC through `dlopen`), `MetalRuntime.mm`, `Emulator` (fibers) for `cpu` and `emulator` |
+
+- **A new device operation** needs: the C function and its fallback (`intrinsic_targets.hpp`, `plugins/gpu/src/gpu.cpp`), registration in
+  `registerDeviceOperations()`, a spelling per dialect in `DeviceBuiltins.cpp`, a kernel in `plugins/gpu/test/common/DeviceFunctions.hpp`
+  with its check in `deviceBehaviorTest`, and the shims in `plugins/gpu/test/shim/`.
+- **Tests:** `deviceBehaviorTest` runs the same kernels and checks everywhere. `nautilus-gpu-execution-tests` runs it
+  interpreted, on `cpu` and `emulator` with every host backend, and on the GPU of the machine;
+  `nautilus-gpu-source-tests` compiles the generated CUDA and Metal sources with the host's Clang and runs them on the
+  emulator; `nautilus-gpu-codegen-tests` compares reference files and compiles the CUDA source with NVRTC if it is found
+  (`pip install nvidia-cuda-nvrtc-cu12`, its `lib` directory on `LD_LIBRARY_PATH`; `NAUTILUS_GPU_REQUIRE_NVRTC=1` in CI).
+- **Reference files** in `plugins/gpu/test/data/gpu-tests/`: delete the changed ones, run the test twice, read the diff, and commit
+  them on their own.
+- Nothing here can run CUDA. Do not claim more than "compiles with NVRTC, right results on the emulator".

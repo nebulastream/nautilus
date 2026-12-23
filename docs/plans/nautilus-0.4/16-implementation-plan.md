@@ -1579,7 +1579,7 @@ checked at M4.2.
   - *Every backend on except GPU.* `tbc` (interpreter and `tbc.mode=jit`), `cpp`, `asmjit` (x86-64 and AArch64) and
     `mlir` compile NIR as it is, with `debug`, `perf` and `perf.sample` (M4.8) and imports (M4.6); every execution test
     runs on each of them in the default pipeline, and the fuzzer replay runs on each, also with forced promotion. Only the GPU
-    backends read the 0.3 trace (`needs03Frontend`), until M7. The `nir-tbc`, `legacy-tbc` and `legacy-asmjit` test
+    backends read the 0.3 trace until M7 (PR 17 removed that hook, `needs03Frontend`). The `nir-tbc`, `legacy-tbc` and `legacy-asmjit` test
     backends and the 0.3 pipeline stay as the fallback of one release (M4.2); deleting them is not part of this item.
     `docs/options.md` and `backends/AGENTS.md` still said that `mlir` gets the bridged 0.3 IR and that `debug` and
     `perf` stay on the 0.3 path; both are corrected. `ENABLE_ASMJIT_BACKEND` is now ON only on x86-64 and AArch64 hosts,
@@ -2100,6 +2100,9 @@ The GPU plugin is rebuilt last and made production ready, from the design
 in [17-gpu.md](17-gpu.md). It is off from the cut-over until this
 milestone. Two PRs: the core (PR 17) and the production features and
 validation (PR 18).
+
+**Status.** M7.1–M7.5 and the L0 cache, images, statistics and dumps of M7.6 are built; the deviations and what is open are
+listed in [17 §1](17-gpu.md).
 
 #### M7.1 Device operations, launch and partition · L · deps: M3.9, M4.10, M6.1
 - **Builds:** `gpu.thread_idx`/`block_idx`/`block_dim`/`grid_dim` and

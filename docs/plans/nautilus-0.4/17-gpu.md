@@ -22,6 +22,22 @@ GPU support is **switched off from the cut-over until M7**
 ([16 §2](16-implementation-plan.md)), so the rest of 0.4 never waits for it.
 At the release, the GPU user API is source-compatible with 0.3 and extended.
 
+**Status (M7.1–M7.5, most of M7.6).** Built. `docs/gpu.md` is the guide and `plugins/AGENTS.md` the map
+of the code. Where the implementation differs from the text below:
+- *The kernel operand* (§4.3, §4.5) is the address of the kernel's runtime record, which the executable keeps alive,
+  not a descriptor data object. Images are taken before the partition, so they hold the kernels as NIR and load for
+  any device; the descriptor is not needed for that.
+- *Device operations* (§4.2) are intrinsics (`gpu.*`) with native fallbacks, like the launch, not extension operations.
+  No tracer change was needed: the NIR tracer records them as calls.
+- *`gpu.device=auto`* (§4.1) is resolved by the partition pass; the option registry has no `resolve` hook yet.
+- *The `kernel` attribute* is not needed: a kernel is what a launch names.
+- *Validation* (§5) has one more layer: the generated CUDA and Metal sources are compiled by the host's Clang, with
+  shims for the device libraries, and run on the emulator with the checks of the other devices
+  (`nautilus-gpu-source-tests`).
+
+Open: a test of L1/L2 hits of GPU modules (M7.6), device timing (`gpu.kernelMs`) and `explain()` entries (§4.9), the GPU mode of the
+fuzzer, the Metal benchmarks of §4.8, `tools/gpu-validate/`, and any run on NVIDIA hardware.
+
 ## 2. Today, and why it is not production ready
 
 The plugin (`plugins/gpu`, about 3,500 lines including tests) generates
