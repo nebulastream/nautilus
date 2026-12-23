@@ -322,9 +322,9 @@ void fill(std::vector<uint8_t>& to, TypeId t, std::mt19937_64& random) {
 			                               : static_cast<double>(static_cast<int64_t>(bits) >> (bits % 48 + 8)) / 16;
 			bits = t == TypeId::F64 ? std::bit_cast<uint64_t>(v) : std::bit_cast<uint32_t>(static_cast<float>(v));
 		} else if (bits % 4 == 0) {
-			constexpr uint64_t SPECIAL[] = {0,         1,          ~0ull,       0x7F,        0x80,
-			                                0x7FFF,    0x8000,     0x7FFFFFFF,  0x80000000,  INT64_MAX,
-			                                1ull << 63, 0xFFFFFFFF, 33,          0x100000000, 5};
+			constexpr uint64_t SPECIAL[] = {0,          1,          ~0ull,      0x7F,        0x80,
+			                                0x7FFF,     0x8000,     0x7FFFFFFF, 0x80000000,  INT64_MAX,
+			                                1ull << 63, 0xFFFFFFFF, 33,         0x100000000, 5};
 			bits = SPECIAL[bits / 4 % std::size(SPECIAL)];
 		} else if (bits % 4 == 1) {
 			bits = (bits >> 8) % 16;
