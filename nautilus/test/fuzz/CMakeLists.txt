@@ -60,4 +60,33 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 	# against libnautilus (it only needs the header-only AST/ByteReader
 	# layout), that regenerates corpus/ from Ast.hpp's own Kind/TypeId tables.
 	add_executable(nautilus-fuzz-seedgen SeedGen.cpp)
+
+	# The smoke corpus and the committed seeds, for ctest runs of a build that has the replay driver. Not part of a
+	# default build: the targets exist only with ENABLE_FUZZER_REPLAY or ENABLE_FUZZING.
+	enable_testing()
+	add_test(NAME fuzz-replay-smoke COMMAND nautilus-fuzz-replay)
+	add_test(NAME fuzz-replay-seeds COMMAND nautilus-fuzz-replay ${CMAKE_CURRENT_SOURCE_DIR}/corpus)
+	# inputs of earlier findings (README.md "Regression inputs")
+	add_test(NAME fuzz-replay-regressions COMMAND nautilus-fuzz-replay ${CMAKE_CURRENT_SOURCE_DIR}/regressions)
+	# the same smoke corpus with the save/load mode: every kernel is also saved, loaded on a fresh engine and run (M5.5)
+	add_test(NAME fuzz-replay-smoke-save-load COMMAND nautilus-fuzz-replay)
+	set_tests_properties(fuzz-replay-smoke-save-load PROPERTIES ENVIRONMENT NAUTILUS_FUZZ_SAVE_LOAD=1)
+	# the same smoke corpus with the edge-arithmetic mode: unguarded divisors, shift amounts and float to integer casts
+	# against an oracle that computes D10/D11 and expects the exception (06-semantics.md §4)
+	add_test(NAME fuzz-replay-smoke-edge-arith COMMAND nautilus-fuzz-replay)
+	set_tests_properties(fuzz-replay-smoke-edge-arith PROPERTIES ENVIRONMENT NAUTILUS_FUZZ_EDGE_ARITH=1)
+	set_tests_properties(fuzz-replay-smoke fuzz-replay-seeds fuzz-replay-regressions fuzz-replay-smoke-save-load
+			fuzz-replay-smoke-edge-arith PROPERTIES LABELS fuzz TIMEOUT 1200)
+endif ()
+
+# NIR format fuzzers (M1.6): the binary image loader, the verifier and the text parser. They link only nautilus-nir.
+if (ENABLE_FUZZING)
+	add_executable(nautilus-nir-fuzz NirImageFuzz.cpp)
+	target_link_libraries(nautilus-nir-fuzz PRIVATE nautilus-nir)
+	target_compile_options(nautilus-nir-fuzz PRIVATE -fsanitize=fuzzer)
+	target_link_options(nautilus-nir-fuzz PRIVATE -fsanitize=fuzzer)
+endif ()
+if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
+	add_executable(nautilus-nir-fuzz-replay NirReplayMain.cpp)
+	target_link_libraries(nautilus-nir-fuzz-replay PRIVATE nautilus-nir)
 endif ()

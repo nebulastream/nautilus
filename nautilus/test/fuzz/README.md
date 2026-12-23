@@ -26,6 +26,7 @@ bug because every generated program is fully defined by construction.
 | `run-fuzz.sh`      | Runs a bounded, parallel libFuzzer session and triages its crashes into deduplicated, minimized findings (see "Running a fuzzing session"). |
 | `dictionary`       | libFuzzer `-dict` file of boundary-constant byte patterns (see below). |
 | `corpus/`          | Committed seed inputs exercising boundary constants and known bug shapes (see below). |
+| `regressions/`     | Inputs of earlier findings, replayed by ctest (`fuzz-replay-regressions`) and the PR job (see "Regression inputs"). |
 
 ## Two drivers
 
@@ -44,6 +45,15 @@ bug because every generated program is fully defined by construction.
     how many distinct bug classes exist (e.g. an `i8`-only bug breaks out from an
     `f64`-only one instead of merging into one bucket; an option-gated miscompile
     breaks out from a plain backend bug — see [Config sweep](#config-sweep)).
+
+## Explicit and implicit control flow
+
+The traced kernel writes the `If`, `Loop` and `While` nodes either with native control flow or with the explicit
+constructs of `nautilus/control_flow.hpp` (`If`, `For`, `While`, `Break`; docs/plans/nautilus-0.4/01-tracing-frontend.md §5).
+The choice is made per program from its shape (`TracedEvalContext::explicitMode`): none, all, or the nodes with an odd
+index, so explicit and native nodes nest in each other. The oracle is unchanged, the `legacy` peers trace the constructs
+as native control flow, and the `force-construct-restarts` peer starts every construct scope over once
+(`tracing.forceConstructRestarts`), which exercises the rollback of optimistic recording in every program.
 
 ## Scope: twelve value domains
 
@@ -569,7 +579,9 @@ titles, and `nautilus-fuzz-replay --survey` buckets all use it.
 
 | Variable | Effect |
 |----------|--------|
-| `NAUTILUS_FUZZ_BACKENDS=a,b` | Restrict the differential peers to these backends (e.g. `interpreter,bc`); an empty selection is a startup error. |
+| `NAUTILUS_FUZZ_SAVE_LOAD=1` | Save/load mode (M5.5): every arity kernel of every NIR config is also compiled as a module, saved with `saveModule`, loaded on a fresh engine of the same config with `loadModule` and run against the same oracle; a disagreement is a finding of the config `<label>+save-load`. Compiles each kernel twice, so it is off by default (ctest runs the smoke corpus with it as `fuzz-replay-smoke-save-load`). |
+| `NAUTILUS_FUZZ_EDGE_ARITH=1` | Edge-arithmetic mode (D10/D11, `docs/plans/nautilus-0.4/06-semantics.md` §4): the programs use the integer operators as `val<T>` defines them instead of steering around their edge cases. Divisors are not forced away from 0 and -1, shift amounts are not masked by the program, and a float is cast to an integer directly. The oracle computes the defined result (the shift amount masked to the promoted width, the cast saturating with NaN as 0) and throws where D10 does: a division or remainder by zero, or of the minimum by -1. Every peer then has to throw `nautilus::ArithmeticException`; one that returns a value, or throws where the oracle has one, is a finding. The interpreter (it runs the C++ operators on the host) and the peers on the 0.3 tracer (they keep the 0.3 semantics) are left out, which is why this is a mode beside the default sweep and not a replacement of it. `nautilus-fuzz-replay` reports how many programs threw. ctest runs the smoke corpus with it as `fuzz-replay-smoke-edge-arith`, and so does the `fuzz-replay-smoke` job. |
+| `NAUTILUS_FUZZ_BACKENDS=a,b` | Restrict the differential peers to these backends (e.g. `interpreter,tbc`); an empty selection is a startup error. |
 | `NAUTILUS_FUZZ_STRICT=1` | Stop tolerating [known findings](#known-findings) (to reproduce or minimize one, or check it is fixed). |
 | `NAUTILUS_FUZZ_DUMP=1` | Dump every compilation stage to the console (triage a replayed finding). |
 | `NAUTILUS_FUZZ_LOG=1` | Keep the engine's info-level logging in `nautilus-fuzz` (silenced to warnings by default). |
@@ -671,8 +683,9 @@ never inserted, so buffer lengths are unaffected).
     the seed corpus through libFuzzer with the dictionary (`-runs=0`: seeds
     only, no mutation, so the gate stays deterministic).
 - **Weekly sweep** (`.github/workflows/fuzz-weekly.yml`): every Monday (plus
-  on-demand via `workflow_dispatch`, with a configurable time budget), three
-  build variants — plain, AddressSanitizer, UndefinedBehaviorSanitizer — each
+  on-demand via `workflow_dispatch`, with a configurable time budget), four
+  variants — plain, AddressSanitizer, UndefinedBehaviorSanitizer, and the plain
+  build in the edge-arithmetic mode (`NAUTILUS_FUZZ_EDGE_ARITH=1`) — each
   run `run-fuzz.sh` for 2h (default) on all runner cores. The minimized corpus
   is cached between runs (shared by all variants), so coverage accumulates
   week over week instead of restarting from the seeds. Each variant's
@@ -707,6 +720,18 @@ program + args into a fixed `forEachBackend` case under
 same tweak to `makeEngine(backend, tweak)` (e.g.
 `[](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); }`)
 in the regression test, or it will not reproduce.
+
+### Regression inputs
+
+A finding that only shows in a whole program (a hang of a backend's optimizer,
+say) is pinned as its input in `regressions/`, which ctest
+(`fuzz-replay-regressions`) and the PR job replay on every backend. The bytes
+decode against the generator's layout, so a change of the generator can turn an
+input into a different program; `SeedGen.cpp` does not regenerate these.
+
+| Input | Finding |
+|---|---|
+| `mlir-canonicalizer-dead-loop.bin` | MLIR's canonicalizer did not terminate on a loop it had made unreachable; the inliner's canonicalizer now has a rewrite bound (`MLIRPassManager.cpp`). |
 
 ## Known findings
 

@@ -18,7 +18,6 @@
 
 #include "AsmJitVectorIntrinsics.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
-#include "nautilus/compiler/ir/operations/CallOperation.hpp"
 #include "vector_impl.hpp"
 #include <cstdint>
 #include <type_traits>
@@ -38,11 +37,11 @@ using namespace ::asmjit::x86;
 // --- argument / result helpers ----------------------------------------------
 
 static Gp argGp(IntrinsicCallContext& ctx, size_t idx) {
-	return std::get<Gp>(ctx.frame.getValue(ctx.call->getInputArguments()[idx]->getIdentifier()));
+	return std::get<Gp>(ctx.args[idx]);
 }
 
 static Xmm argXmm(IntrinsicCallContext& ctx, size_t idx) {
-	return std::get<Xmm>(ctx.frame.getValue(ctx.call->getInputArguments()[idx]->getIdentifier()));
+	return std::get<Xmm>(ctx.args[idx]);
 }
 
 // Load a 128-bit vector from a Gp address into a fresh Xmm.
@@ -64,7 +63,7 @@ static Gp storeVecToStack(Compiler& cc, const Xmm& v) {
 
 // Bind a pointer result into the frame.
 static void bindPtr(IntrinsicCallContext& ctx, const Gp& p) {
-	ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {p});
+	ctx.result = AsmReg {p};
 }
 
 // ── Load / Store ────────────────────────────────────────────────────────────
@@ -165,30 +164,6 @@ static bool handleIntBinary(IntrinsicCallContext& ctx) {
 		else if constexpr (Op == IOp::Xor)
 			cc.pxor(a, b);
 		// Mul/Min/Max for i64x2 intentionally not registered → scalar fallback.
-	}
-	bindPtr(ctx, storeVecToStack(cc, a));
-	return true;
-}
-
-// Variable shift: shift count comes as the lane-0 element of the second
-// operand vector. We use psll/psrl/psra with the count in an XMM register
-// (interpreted as a 64-bit shift amount in the low qword), matching the
-// "shift each lane by the same amount" semantics of the scalar fallback.
-template <typename ElemT, int N, IOp Op>
-static bool handleIntShift(IntrinsicCallContext& ctx) {
-	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto count = loadVec(cc, argGp(ctx, 1)); // psll uses low 64 bits as count
-	if constexpr (std::is_same_v<ElemT, int32_t>) {
-		if constexpr (Op == IOp::Shl)
-			cc.pslld(a, count);
-		else if constexpr (Op == IOp::Shr)
-			cc.psrad(a, count);
-	} else {
-		if constexpr (Op == IOp::Shl)
-			cc.psllq(a, count);
-		// Arithmetic shift right on 64-bit lanes (psraq) doesn't exist on
-		// SSE2/4 → not registered for i64; falls back to scalar.
 	}
 	bindPtr(ctx, storeVecToStack(cc, a));
 	return true;
@@ -308,7 +283,7 @@ static bool handleReduceAddFloat(IntrinsicCallContext& ctx) {
 		// scalar result lives in xmm[0]
 		auto out = cc.newXmmSs();
 		cc.movss(out, v);
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	} else {
 		// v = [a, b]
 		auto t = cc.newXmm();
@@ -317,7 +292,7 @@ static bool handleReduceAddFloat(IntrinsicCallContext& ctx) {
 		cc.addpd(v, t);                       // [a+b, a+b]
 		auto out = cc.newXmmSd();
 		cc.movsd(out, v);
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	}
 	return true;
 }
@@ -342,7 +317,7 @@ static bool handleReduceMinMaxFloat(IntrinsicCallContext& ctx) {
 			cc.maxps(v, t);
 		auto out = cc.newXmmSs();
 		cc.movss(out, v);
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	} else {
 		auto t = cc.newXmm();
 		cc.movapd(t, v);
@@ -353,7 +328,7 @@ static bool handleReduceMinMaxFloat(IntrinsicCallContext& ctx) {
 			cc.maxpd(v, t);
 		auto out = cc.newXmmSd();
 		cc.movsd(out, v);
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	}
 	return true;
 }
@@ -385,7 +360,7 @@ static bool handleReduceAddInt(IntrinsicCallContext& ctx) {
 		cc.mov(e, x86::qword_ptr(base, 8));
 		cc.add(acc, e);
 	}
-	ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {acc});
+	ctx.result = AsmReg {acc};
 	return true;
 }
 
@@ -413,7 +388,7 @@ static bool handleReduceMinMaxInt(IntrinsicCallContext& ctx) {
 		auto out32 = cc.newInt32();
 		cc.movd(out32, v);
 		cc.movsxd(out, out32);
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 		return true;
 	}
 	(void) v;
@@ -611,21 +586,21 @@ static bool handleExtract(IntrinsicCallContext& ctx) {
 	if constexpr (std::is_same_v<ElemT, float>) {
 		auto out = cc.newXmmSs();
 		cc.movss(out, x86::dword_ptr(vecPtr, idx64, 2)); // shift=2: *4 bytes
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	} else if constexpr (std::is_same_v<ElemT, double>) {
 		auto out = cc.newXmmSd();
 		cc.movsd(out, x86::qword_ptr(vecPtr, idx64, 3)); // shift=3: *8 bytes
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
 		auto out = cc.newInt64();
 		auto tmp32 = cc.newInt32();
 		cc.mov(tmp32, x86::dword_ptr(vecPtr, idx64, 2));
 		cc.movsxd(out, tmp32);
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	} else {
 		auto out = cc.newInt64();
 		cc.mov(out, x86::qword_ptr(vecPtr, idx64, 3));
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	}
 	return true;
 }
@@ -779,11 +754,11 @@ using namespace ::asmjit::a64;
 // --- argument / result helpers ----------------------------------------------
 
 static Gp argGp(IntrinsicCallContext& ctx, size_t idx) {
-	return std::get<Gp>(ctx.frame.getValue(ctx.call->getInputArguments()[idx]->getIdentifier()));
+	return std::get<Gp>(ctx.args[idx]);
 }
 
 static Vec argVec(IntrinsicCallContext& ctx, size_t idx) {
-	return std::get<Vec>(ctx.frame.getValue(ctx.call->getInputArguments()[idx]->getIdentifier()));
+	return std::get<Vec>(ctx.args[idx]);
 }
 
 // Returns a fresh full 128-bit Vec viewed as Q (vN.16b for raw access).
@@ -820,7 +795,7 @@ static Gp storeVecToStack(Compiler& cc, const Vec& v) {
 }
 
 static void bindPtr(IntrinsicCallContext& ctx, const Gp& p) {
-	ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {p});
+	ctx.result = AsmReg {p};
 }
 
 // NEON load/store
@@ -915,43 +890,6 @@ static bool handleIntBinary(IntrinsicCallContext& ctx) {
 	return true;
 }
 
-// Variable shift: count comes as the lane-0 element of the second vector.
-// NEON's by-vector shift treats the second operand element-wise; since the
-// scalar fallback shifts every lane by the same amount, we broadcast lane 0
-// of the count vector to all lanes first.
-template <typename ElemT, int N, IOp Op>
-static bool handleIntShift(IntrinsicCallContext& ctx) {
-	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto count = loadVec(cc, argGp(ctx, 1));
-	auto r = newQ(cc);
-	auto rv = asView<ElemT, N>(r);
-	auto av = asView<ElemT, N>(a);
-	if constexpr (std::is_same_v<ElemT, int32_t>) {
-		// Broadcast lane 0 of count.4s across all lanes via dup.
-		auto cnt = newQ(cc);
-		cc.dup(cnt.s4(), count.s(0));
-		if constexpr (Op == IOp::Shl)
-			cc.sshl(rv, av, cnt.s4());
-		else if constexpr (Op == IOp::Shr) {
-			// Arithmetic right shift = negate count, then sshl.
-			cc.neg(cnt.s4(), cnt.s4());
-			cc.sshl(rv, av, cnt.s4());
-		}
-	} else {
-		auto cnt = newQ(cc);
-		cc.dup(cnt.d2(), count.d(0));
-		if constexpr (Op == IOp::Shl)
-			cc.sshl(rv, av, cnt.d2());
-		else if constexpr (Op == IOp::Shr) {
-			cc.neg(cnt.d2(), cnt.d2());
-			cc.sshl(rv, av, cnt.d2());
-		}
-	}
-	bindPtr(ctx, storeVecToStack(cc, r));
-	return true;
-}
-
 template <typename ElemT, int N>
 static bool handleAbsFloat(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
@@ -1017,11 +955,11 @@ static bool handleReduceAddFloat(IntrinsicCallContext& ctx) {
 		cc.faddp(tmp.s4(), v.s4(), v.s4()); // [a+b, c+d, a+b, c+d]
 		auto out = cc.newVecS();
 		cc.faddp(out, tmp.s2()); // (a+b)+(c+d) — 2-operand scalar form
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	} else {
 		auto out = cc.newVecD();
 		cc.faddp(out, v.d2());
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	}
 	return true;
 }
@@ -1036,7 +974,7 @@ static bool handleReduceMinMaxFloat(IntrinsicCallContext& ctx) {
 			cc.fminv(out, v.s4());
 		else
 			cc.fmaxv(out, v.s4());
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 		return true;
 	}
 	// f64 has no fminv.2d → scalar fallback.
@@ -1062,7 +1000,7 @@ static bool handleReduceAddInt(IntrinsicCallContext& ctx) {
 		cc.umov(e1, v.d(1));
 		cc.add(out, e0, e1);
 	}
-	ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+	ctx.result = AsmReg {out};
 	return true;
 }
 
@@ -1080,7 +1018,7 @@ static bool handleReduceMinMaxInt(IntrinsicCallContext& ctx) {
 		auto w = cc.newInt32();
 		cc.fmov(w, acc);
 		cc.sxtw(out, w);
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 		return true;
 	}
 	// i64 has no sminv.2d → scalar fallback.
@@ -1209,21 +1147,21 @@ static bool handleExtract(IntrinsicCallContext& ctx) {
 	if constexpr (std::is_same_v<ElemT, float>) {
 		auto out = cc.newVecS();
 		cc.ldr(out, a64::ptr(vecPtr, idx64, ::asmjit::arm::lsl(Shift)));
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	} else if constexpr (std::is_same_v<ElemT, double>) {
 		auto out = cc.newVecD();
 		cc.ldr(out, a64::ptr(vecPtr, idx64, ::asmjit::arm::lsl(Shift)));
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
 		auto out = cc.newIntPtr();
 		auto w = cc.newInt32();
 		cc.ldr(w, a64::ptr(vecPtr, idx64, ::asmjit::arm::lsl(Shift)));
 		cc.sxtw(out, w);
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	} else {
 		auto out = cc.newIntPtr();
 		cc.ldr(out, a64::ptr(vecPtr, idx64, ::asmjit::arm::lsl(Shift)));
-		ctx.frame.setValue(ctx.call->getIdentifier(), AsmReg {out});
+		ctx.result = AsmReg {out};
 	}
 	return true;
 }
@@ -1454,15 +1392,6 @@ public:
 #define REG_BLEND(MGR, T, N, SUFFIX)                                                                                   \
 	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_blend_##SUFFIX##_impl), handleBlend<T, N>);
 
-#define REG_SHIFT_I32(MGR, T, N, SUFFIX)                                                                               \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_shl_##SUFFIX##_impl),                                  \
-	                 (handleIntShift<T, N, IOp::Shl>));                                                                 \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_shr_##SUFFIX##_impl),                                  \
-	                 (handleIntShift<T, N, IOp::Shr>));
-
-#define REG_SHIFT_I64_SHL(MGR, T, N, SUFFIX)                                                                           \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_shl_##SUFFIX##_impl),                                  \
-	                 (handleIntShift<T, N, IOp::Shl>));
 // clang-format on
 
 void AsmJitVectorIntrinsicPlugin::registerIntrinsics(AsmJitIntrinsicManager& m) {
@@ -1506,7 +1435,6 @@ void AsmJitVectorIntrinsicPlugin::registerIntrinsics(AsmJitIntrinsicManager& m) 
 	REG_EXTRACT_INSERT(m, int32_t, 4, i32x4);
 	REG_GATHER_SCATTER(m, int32_t, 4, i32x4);
 	REG_BLEND(m, int32_t, 4, i32x4);
-	REG_SHIFT_I32(m, int32_t, 4, i32x4);
 
 	// i64x2 — add/sub/bitwise/shl/cmp/broadcast/load/store/extract/insert.
 	// mul/div/min/max/abs/reduce_min_max intentionally not registered.
@@ -1520,7 +1448,6 @@ void AsmJitVectorIntrinsicPlugin::registerIntrinsics(AsmJitIntrinsicManager& m) 
 	REG_EXTRACT_INSERT(m, int64_t, 2, i64x2);
 	REG_GATHER_SCATTER(m, int64_t, 2, i64x2);
 	REG_BLEND(m, int64_t, 2, i64x2);
-	REG_SHIFT_I64_SHL(m, int64_t, 2, i64x2);
 }
 
 } // namespace

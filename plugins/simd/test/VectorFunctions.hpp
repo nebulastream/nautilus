@@ -27,6 +27,10 @@ void vectorDivFloat(val<const float*> a, val<const float*> b, val<float*> c) {
 	(val<vec<float>>::Load(a) / val<vec<float>>::Load(b)).Store(c);
 }
 
+void vectorDivInt(val<const int32_t*> a, val<const int32_t*> b, val<int32_t*> c) {
+	(val<vec<int32_t>>::Load(a) / val<vec<int32_t>>::Load(b)).Store(c);
+}
+
 void vectorNegFloat(val<const float*> a, val<float*> c) {
 	(-val<vec<float>>::Load(a)).Store(c);
 }
