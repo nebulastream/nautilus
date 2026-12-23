@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22.1)
 include(CMakeDependentOption)
 
-project(nautilus VERSION 0.3)
+project(nautilus VERSION 0.4.0)
 
 option(ENABLE_LOGGING "Enable logging support" ON)
 option(ENABLE_STACKTRACE "Enable stacktrace support" ON)
