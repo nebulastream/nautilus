@@ -20,6 +20,19 @@
 
 namespace nautilus::compiler::nirbackend {
 
+PayloadResult NirBackend::compilePayload(const std::shared_ptr<const nir::Module>&, const CompileContext&) const {
+	return {nullptr, "backend"};
+}
+
+std::string NirBackend::payloadTarget(const engine::Options&) const {
+	return {};
+}
+
+LoadedPayload NirBackend::loadPayload(const std::shared_ptr<const nir::Module>&, const nir::NativePayload&,
+                                      const CompileContext&) const {
+	return {nullptr, "backend"};
+}
+
 NirBackend::~NirBackend() = default;
 
 NirBackendRegistry& NirBackendRegistry::instance() {

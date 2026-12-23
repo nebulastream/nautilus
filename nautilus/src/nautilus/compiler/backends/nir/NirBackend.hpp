@@ -4,6 +4,7 @@
 #include "nautilus/common/ExceptionPropagation.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/link/ImportSlots.hpp"
+#include "nautilus/nir/Artifact.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/options.hpp"
 #include <atomic>
@@ -64,12 +65,43 @@ struct CompileContext {
 	HostEnvironment host {};
 };
 
+/// A native payload, or the reason why there is none: a short stable code for the statistics, then details for a person
+/// (`target`, `inlining: ...`).
+struct PayloadResult {
+	std::shared_ptr<const nir::NativePayload> payload;
+	std::string reason;
+};
+
+/// The executable of a native payload, or the reason why the payload cannot be used here.
+struct LoadedPayload {
+	std::unique_ptr<Executable> executable;
+	std::string reason;
+};
+
 class NirBackend {
 public:
 	/// Compiles `module`, which must be a valid SSA-level module; the executable keeps the shared module alive. Returns
 	/// null if `context.cancellation` was set.
 	virtual std::unique_ptr<Executable> compile(std::shared_ptr<const nir::Module> module,
 	                                            const CompileContext& context) const = 0;
+
+	/// Compiles `module` into a payload for `engine.mlir.targetCpu` (07-serialization.md §2.1): one relocatable object
+	/// that holds no address of this process. The module has no imports, and the indices of the payload's import table
+	/// are those of its tables. Gives a reason and no payload if the backend, this platform or this module does not
+	/// allow one, and `cancelled` if the compile was cancelled; a compile error throws, as in `compile`.
+	[[nodiscard]] virtual PayloadResult compilePayload(const std::shared_ptr<const nir::Module>& module,
+	                                                   const CompileContext& context) const;
+
+	/// What a payload for `options` is compiled for, as text: LLVM version, triple, data layout, CPU and features.
+	/// Equal texts mean that one payload serves both. Empty if the backend makes no payloads here.
+	[[nodiscard]] virtual std::string payloadTarget(const engine::Options& options) const;
+
+	/// Links `payload`, which was compiled from an equal module, into this process. Checks everything that 07 §2.2 asks
+	/// of the payload itself (versions, target, CPU features, sections, relocations, imports) before any of it can run.
+	/// Never throws for a payload that does not fit: it gives the reason, and the caller compiles the module.
+	[[nodiscard]] virtual LoadedPayload loadPayload(const std::shared_ptr<const nir::Module>& module,
+	                                                const nir::NativePayload& payload,
+	                                                const CompileContext& context) const;
 
 	virtual ~NirBackend();
 };

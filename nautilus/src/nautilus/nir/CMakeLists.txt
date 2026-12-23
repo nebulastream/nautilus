@@ -15,6 +15,7 @@ add_library(nautilus-nir STATIC
         Image.cpp
         ImageLoader.cpp
         Inspect.cpp
+        Artifact.cpp
         Hash.cpp
         Eligibility.cpp
         ../common/OptionRegistry.cpp

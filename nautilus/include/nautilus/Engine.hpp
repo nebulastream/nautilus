@@ -515,6 +515,7 @@ public:
 			auto wrapper = details::createFunctionWrapper(std::move(func));
 			functions_.emplace_back(name, std::move(wrapper), std::unordered_map<std::string, std::string> {}, nullptr,
 			                        SourceLocation::from(location));
+			functions_.back().setSignature(&details::exportSignature<R, FunctionArguments...>);
 		}
 #endif
 	}
@@ -536,6 +537,7 @@ public:
 			auto wrapper = details::createFunctionWrapper(fnptr);
 			functions_.emplace_back(name, std::move(wrapper), std::unordered_map<std::string, std::string> {}, nullptr,
 			                        SourceLocation::from(location));
+			functions_.back().setSignature(&details::exportSignature<R, FunctionArguments...>);
 		}
 #endif
 	}

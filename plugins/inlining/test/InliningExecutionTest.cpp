@@ -5,6 +5,7 @@
 
 #if defined(ENABLE_TRACING) && defined(ENABLE_MLIR_BACKEND)
 #include "InliningTestAnchors.hpp"
+#include "nautilus/ModuleImage.hpp"
 #include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
 #include "nautilus/inline.hpp"
 #endif
@@ -209,6 +210,27 @@ TEST_CASE("Inlining disabled path still executes correctly", "[inlining][unit]")
 	REQUIRE(f(10, 10) == 20);
 	REQUIRE(f(1, 2) == 3);
 }
+
+#if defined(__linux__) && defined(__x86_64__)
+// A native payload never holds bitcode of this process (07-serialization.md §2): a module that is compiled with
+// inlining is saved as an image, with the reason.
+TEST_CASE("A module with inlined calls has no native payload", "[inlining][payload]") {
+	for (const bool inlining : {true, false}) {
+		CAPTURE(inlining);
+		auto engine = nautilus::testing::makeEngine("mlir", [inlining](engine::Options& opts) {
+			opts.setOption("mlir.enableMultithreading", false);
+			opts.setOption("mlir.inline_invoke_calls", inlining);
+			opts.setOption("engine.pointers.buildId", true); // the image is portable, so only inlining is in the way
+		});
+		auto module = engine.createModule();
+		module.registerFunction("f", simpleDirectCall);
+		const auto saved = saveArtifact(module.compile());
+		CHECK(saved.ineligibleReason == (inlining ? "inlining" : ""));
+		auto loaded = loadModule(engine, saved.bytes);
+		CHECK(loaded.getFunction<int32_t(int32_t, int32_t)>("f")(10, 10) == 20);
+	}
+}
+#endif
 
 #endif
 

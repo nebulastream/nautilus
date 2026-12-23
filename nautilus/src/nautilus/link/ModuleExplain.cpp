@@ -193,8 +193,8 @@ ModuleExplanation CompiledModule::explain() const {
 
 	// The tiers: a module with a promotion has two, whose backends the promotion remembers; any other has the one it
 	// runs.
-	if (state_->promotionControl != nullptr) {
-		const auto backends = state_->promotionControl->tierBackends();
+	if (const auto& control = state_->promotionState().promotionControl; control != nullptr) {
+		const auto backends = control->tierBackends();
 		const bool tier0Interpreted = backends.tier0 == "interpreter";
 		report.tiers.push_back({tier0Interpreted ? "interpreted" : "tier0",
 		                        tier0Interpreted ? "interpreter" : backends.tier0,

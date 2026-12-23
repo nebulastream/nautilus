@@ -105,7 +105,7 @@ options.setOption("engine.backend", "tbc");
 For debugging purposes, you can disable compilation entirely. When compilation is disabled, registered functions execute directly through the `val<T>` wrappers without tracing or code generation. This is useful for verifying that a function produces correct results before investigating compilation issues.
 
 ```cpp
-options.setOption("engine.Compilation", false);
+options.setOption("engine.compilation", false);
 ```
 
 ## Tiered Compilation and Promotion
@@ -309,6 +309,26 @@ auto sum = loaded.getFunction<int64_t(int64_t*, int64_t)>("sum");
   other signedness, so `int64_t` and `uint64_t` are not told apart; a type NIR has no word for (an enum) is not checked.
 * **`ImageError`** carries the stable `NIR-L` code of a rejected image (`code()`), or none for a missing binding.
   `nautilus-nir-opt --inspect image.nir` prints the same facts for an image file.
+
+### Artifacts: native code in the file
+
+`saveArtifact(compiled)` writes the image together with machine code from the `mlir` backend. `loadModule` takes the
+result like an image:
+
+```cpp
+auto artifact = nautilus::saveArtifact(compiled, {"generic"}); // code for every x86-64 CPU; the default is this CPU
+auto loaded = nautilus::loadModule(engine, artifact.bytes, bindings);
+```
+
+* **When the code is used:** the same build of the application loads it, the CPU has the features, and the optimizing
+  backend of the engine is `mlir`. Then nothing is compiled, and the module starts at tier 1
+  (`artifact.payload=1` in the statistics). Otherwise the image is compiled and `cache.payloadRejected` says why.
+* **When there is none:** `artifact.ineligibleReason` says why. A payload needs a portable module (see below), Linux on
+  x86-64, and a module compiled without `mlir.inline_invoke_calls`.
+* **An artifact is executable input.** The checksum finds damage, not manipulation. Load only files that you would also
+  load as a shared library.
+
+The [cache plugin](cache-plugin.md) stores and finds artifacts by itself.
 
 ### Native addresses: portable or process-local
 

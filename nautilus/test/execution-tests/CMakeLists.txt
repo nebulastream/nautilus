@@ -67,6 +67,7 @@ endif ()
 if (ENABLE_MLIR_BACKEND)
     list(APPEND NAUTILUS_EXECUTION_TEST_SOURCES
             ABIExtensionAttributeTest.cpp
+            ArtifactTest.cpp
             DebugInfoExecutionTest.cpp
             PerfJitDumpExecutionTest.cpp)
 endif ()
@@ -92,6 +93,11 @@ target_include_directories(nautilus-execution-tests PRIVATE
 target_include_directories(nautilus-execution-tests PRIVATE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../src/>
 )
+
+# native payloads are used by the build that made them only, which is recognised by its build id (07 §2.2)
+if (NOT APPLE)
+    target_link_options(nautilus-execution-tests PRIVATE -Wl,--build-id)
+endif ()
 
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
 

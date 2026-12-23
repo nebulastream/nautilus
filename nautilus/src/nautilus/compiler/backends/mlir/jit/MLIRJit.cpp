@@ -291,6 +291,47 @@ llvm::Expected<std::unique_ptr<MLIRJit>> MLIRJit::create(::mlir::ModuleOp module
 	return mlirJit;
 }
 
+llvm::Expected<std::unique_ptr<MLIRJit>>
+MLIRJit::createFromObject(std::unique_ptr<llvm::MemoryBuffer> object, std::string definedFunction,
+                          llvm::function_ref<llvm::orc::SymbolMap(llvm::orc::MangleAndInterner)> symbolMapFn) {
+	constexpr auto level = llvm::CodeGenOptLevel::Aggressive;
+	auto& machine = MLIRThreadState::current().targetMachine("", level);
+	auto jitOrErr =
+	    llvm::orc::LLJITBuilder()
+	        .setJITTargetMachineBuilder(MLIRThreadState::hostBuilder())
+	        .setDataLayout(machine.createDataLayout())
+	        // Every symbol the object may refer to is given explicitly: nothing links to the process's symbols. The
+	        // generic platform, which registers the unwind information, still wants a dylib for them; it gets an empty
+	        // one.
+	        .setLinkProcessSymbolsByDefault(false)
+	        .setProcessSymbolsJITDylibSetup([](llvm::orc::LLJIT& lljit) -> llvm::Expected<llvm::orc::JITDylibSP> {
+		        return &lljit.getExecutionSession().createBareJITDylib("<no process symbols>");
+	        })
+	        // nothing is compiled, but LLJIT would build a target machine for its default compiler
+	        .setCompileFunctionCreator([](llvm::orc::JITTargetMachineBuilder builder)
+	                                       -> llvm::Expected<std::unique_ptr<llvm::orc::IRCompileLayer::IRCompiler>> {
+		        return makeThreadTargetMachineCompiler(builder, level);
+	        })
+	        .setObjectLinkingLayerCreator(
+	            [](llvm::orc::ExecutionSession& session) -> std::unique_ptr<llvm::orc::ObjectLayer> {
+		            return std::make_unique<llvm::orc::ObjectLinkingLayer>(session);
+	            })
+	        .create();
+	if (!jitOrErr) {
+		return jitOrErr.takeError();
+	}
+	auto jit = std::unique_ptr<MLIRJit>(new MLIRJit(std::move(*jitOrErr), NO_MODULE));
+	jit->registerSymbols(symbolMapFn);
+	if (auto err = jit->jit_->addObjectFile(std::move(object))) {
+		return err;
+	}
+	jit->definedFunction_ = std::move(definedFunction);
+	if (auto err = jit->materialize()) {
+		return err;
+	}
+	return jit;
+}
+
 void MLIRJit::registerSymbols(llvm::function_ref<llvm::orc::SymbolMap(llvm::orc::MangleAndInterner)> symbolMapFn) {
 	auto& mainJD = jit_->getMainJITDylib();
 	llvm::cantFail(mainJD.define(llvm::orc::absoluteSymbols(

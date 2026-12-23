@@ -2,6 +2,7 @@
 
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
+#include "nautilus/compiler/backends/nir/NirBackend.hpp"
 #include "nautilus/options.hpp"
 #include <initializer_list>
 #include <list>
@@ -99,6 +100,27 @@ public:
 	          const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics = nullptr,
 	          const CompilationUnitID& unitId = {}, const nirbackend::CancellationToken* cancellation = nullptr,
 	          bool latencyCritical = false) const;
+
+	/**
+	 * @brief Compiles a native payload (07-serialization.md §2.1) for @p module, the self-contained module of an image.
+	 *
+	 * The passes of a compile with @p backendName run first, on a copy. Gives a reason instead if the backend makes
+	 * none, the module or the options do not allow one, or a pass left something that lives in this process only.
+	 */
+	[[nodiscard]] static nirbackend::PayloadResult
+	compilePayload(const std::shared_ptr<const nir::Module>& module, const std::string& backendName,
+	               const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
+	               const nirbackend::CancellationToken* cancellation = nullptr);
+
+	/**
+	 * @brief Links the first payload of @p artifact that @p backendName can use into this process, or says why it can
+	 * use none. @p module is the module of the artifact's image.
+	 */
+	[[nodiscard]] static nirbackend::LoadedPayload loadPayload(const std::shared_ptr<const nir::Module>& module,
+	                                                           const nir::Artifact& artifact,
+	                                                           const std::string& backendName,
+	                                                           const engine::ModuleOptions& moduleOptions,
+	                                                           CompilationStatistics* statistics);
 
 	/**
 	 * @brief The graph of a module that was loaded from an image: it carries the SSA module and no IR, like the graph

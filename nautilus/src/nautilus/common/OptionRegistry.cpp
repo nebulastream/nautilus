@@ -17,6 +17,13 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"engine.tiered.promotion", OptionType::String, "eager", false, {"eager", "manual", "none"}},
 	    {"engine.tiered.promotionThreads", OptionType::Int, "", false, {}},
 	    {"engine.tiered.maxQueuedPromotions", OptionType::Int, "", false, {}},
+	    {"engine.cache.directory", OptionType::String, "", false, {}},
+	    {"engine.cache.key", OptionType::String, "", false, {}},
+	    {"engine.cache.maxBytes", OptionType::Int, "1073741824", false, {}},
+	    {"engine.cache.memoryEntries", OptionType::Int, "1024", false, {}},
+	    {"engine.cache.memoryBytes", OptionType::Int, "268435456", false, {}},
+	    {"engine.cache.waitMs", OptionType::Int, "10000", false, {}},
+	    {"engine.mlir.targetCpu", OptionType::String, "host", true, {}},
 	    {"engine.normalizeFunctionNames", OptionType::Bool, "false", false, {}},
 	    {"engine.foldStaticConstants", OptionType::Bool, "true", true, {}},
 	    {"engine.demangleFunctionNames", OptionType::Bool, "true", false, {}},
@@ -193,6 +200,8 @@ const std::vector<DeprecatedAlias>& deprecatedAliases() {
 	static const std::vector<DeprecatedAlias> aliases = {
 	    {"engine.Compilation", "engine.compilation", mapUnchanged},
 	    {"engine.tiered.backgroundPromotion", "engine.tiered.promotion", mapBackgroundPromotion},
+	    {"engine.Blob.CacheDir", "engine.cache.directory", mapUnchanged},
+	    {"engine.Blob.CacheKey", "engine.cache.key", mapUnchanged},
 	};
 	return aliases;
 }
