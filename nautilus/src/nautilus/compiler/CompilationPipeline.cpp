@@ -723,11 +723,7 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::compileToIR(std::list<Compilab
 	// pipeline below, kept as a fallback for one release, and so does `dump.copySites`, which needs its tags.
 	// `debug`, `perf` and `perf.sample` stay on this pipeline: the NIR tracer records the debug sections they need (the
 	// regions and function locations, 13 §4.9) when one of them is set, and the backends read them (M4.8).
-	// A backend pinned with `engine.backend` can ask for the 0.3 pipeline too (`CompilationBackend::needs03Frontend`).
-	const auto pinnedBackend = moduleOptions.getOptionOrDefault<std::string>("engine.backend", "");
-	const bool backendNeeds03 = !pinnedBackend.empty() && backends->hasBackend(pinnedBackend) &&
-	                            backends->getBackend(pinnedBackend)->needs03Frontend();
-	const bool needs03Trace = backendNeeds03 || moduleOptions.getOptionOrDefault("dump.copySites", false);
+	const bool needs03Trace = moduleOptions.getOptionOrDefault("dump.copySites", false);
 	if (moduleOptions.getOptionOrDefault("tracing.nirTracer", true) && !needs03Trace) {
 		return traceToNir(functions, moduleOptions, statistics, compilationId, dumpHandler);
 	}
