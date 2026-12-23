@@ -27,4 +27,15 @@ if (ENABLE_C_API_SHARED_LIBRARY)
                 COMMAND sh -c "! nm -D --defined-only \"$1\" | awk '{print $3}' | grep -v -e '^nautilus_' -e '^_init$' -e '^_fini$' | grep ."
                 _ $<TARGET_FILE:nautilus-c>)
     endif ()
+
+    if (ENABLE_C_API_RUST_TEST)
+        find_program(NAUTILUS_CARGO cargo REQUIRED)
+        add_test(NAME nautilus-c-api-rust-bindings
+                COMMAND ${CMAKE_COMMAND} -E env
+                NAUTILUS_INCLUDE_DIR=${PROJECT_SOURCE_DIR}/nautilus/include
+                NAUTILUS_C_LIBRARY_DIR=$<TARGET_FILE_DIR:nautilus-c>
+                ${NAUTILUS_CARGO} run --locked
+                --manifest-path ${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml
+                --target-dir ${CMAKE_CURRENT_BINARY_DIR}/rust)
+    endif ()
 endif ()

@@ -1,0 +1,10 @@
+[package]
+name = "nautilus-c-api-rust-test"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+bindgen = { version = "0.73.2", default-features = false, features = ["runtime"] }
+
+[workspace]
