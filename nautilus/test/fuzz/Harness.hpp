@@ -11,6 +11,8 @@
 #include <cstdlib>
 #include <exception>
 #include <functional>
+#include <map>
+#include <nautilus/CompilationStatistics.hpp>
 #include <nautilus/Engine.hpp>
 #include <nautilus/ModuleImage.hpp>
 #include <nautilus/exceptions/ArithmeticException.hpp>
@@ -18,6 +20,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #ifdef ENABLE_TBC_JIT
@@ -82,10 +85,21 @@ inline std::vector<Config> configs() {
 			}
 		};
 	};
-	auto addCompiling = [&result, &legacy](const std::string& backend, std::vector<Config> extra = {}) {
+	// The optional passes of the NIR pipeline, all off by default: inlining of the internal functions
+	// (OutlinedFunctions in EvalNautilus.hpp), loop-invariant code motion and strength reduction.
+	const OptionsTweak nirPasses = [](engine::Options& o) {
+		o.setOption("ir.inline", true);
+		o.setOption("ir.enableLICM", true);
+		o.setOption("ir.enableStrengthReduction", true);
+	};
+	auto addCompiling = [&result, &legacy, &nirPasses](const std::string& backend, std::vector<Config> extra = {}) {
 		result.push_back({backend, "default", {}});
 		// the 0.3 pipeline (fallback of the cut-over) and the IR-pass permutations that run on it
 		result.push_back({backend, "legacy", legacy({})});
+		// Every backend compiles what the optional NIR passes make of the program; tbc, the cheapest one, also runs
+		// them one by one (nir-inline, nir-licm, nir-strength-reduction), which names the pass at fault. This is the
+		// soak of a pass before its default flips: a new pass goes into nirPasses.
+		result.push_back({backend, "nir-passes", nirPasses});
 		// Individual default-ON optimization passes flipped OFF, each isolating a
 		// distinct lowering path. NOTE: we deliberately do NOT expose a blanket
 		// `ir.runPasses=false` -- that also disables constant folding, and the
@@ -97,12 +111,7 @@ inline std::vector<Config> configs() {
 		                  legacy([](engine::Options& o) { o.setOption("ir.disableDeadCodeElimination", true); })});
 		result.push_back({backend, "no-const-branch-fold",
 		                  legacy([](engine::Options& o) { o.setOption("ir.disableConstantBranchFolding", true); })});
-		// A currently default-OFF pass flipped ON. This is exactly the
-		// "extended differential-fuzzer soak before the default flips" gate the
-		// IR-pass milestone (#343 and siblings) requires: point the fuzzer here
-		// to soak a not-yet-default pass against the oracle. StrengthReduction
-		// is the one opt-in pass wired today (see CompilationPipeline.cpp); add
-		// a sibling entry for the next pass you promote.
+		// The strength reduction of the 0.3 IR, off by default (issue #343); the NIR pass is in nir-passes.
 		result.push_back({backend, "strength-reduction",
 		                  legacy([](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); })});
 		// A default-ON P0 pass flipped OFF: differentially tests the
@@ -131,7 +140,10 @@ inline std::vector<Config> configs() {
 	addCompiling("cpp");
 #endif
 #ifdef ENABLE_TBC_BACKEND
-	addCompiling("tbc");
+	addCompiling("tbc", {{"tbc", "nir-inline", [](engine::Options& o) { o.setOption("ir.inline", true); }},
+	                     {"tbc", "nir-licm", [](engine::Options& o) { o.setOption("ir.enableLICM", true); }},
+	                     {"tbc", "nir-strength-reduction",
+	                      [](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); }}});
 	// The NIR chain from the 0.3 tracer (0.3 tracer -> NIR -> conversion -> tbc on NIR, tracing.nirChain). The default
 	// pipeline covers the direct NIR tracer; one peer per execution mode covers this mapping against the same native
 	// oracle as every backend.
@@ -149,25 +161,37 @@ inline std::vector<Config> configs() {
 #ifdef ENABLE_ASMJIT_BACKEND
 	// AsmJit-specific: each default-ON instruction-selection optimization
 	// flipped OFF, so the optimized lowering is differentially tested against
-	// the plain one (and LICM/local CSE ON, as the benchmarks configure it).
-	addCompiling(
-	    "asmjit",
-	    {{"asmjit", "no-lazy-narrowing", [](engine::Options& o) { o.setOption("asmjit.enableLazyNarrowing", false); }},
-	     {"asmjit", "no-address-fusion", [](engine::Options& o) { o.setOption("asmjit.enableAddressFusion", false); }},
-	     {"asmjit", "no-inlining", [](engine::Options& o) { o.setOption("asmjit.enableInlining", false); }},
-	     {"asmjit", "no-loop-rotation", [](engine::Options& o) { o.setOption("asmjit.enableLoopRotation", false); }},
-	     {"asmjit", "no-tail-duplication",
-	      [](engine::Options& o) { o.setOption("asmjit.enableTailDuplication", false); }},
-	     {"asmjit", "licm-cse", legacy([](engine::Options& o) {
-		      o.setOption("ir.enableLICM", true);
-		      o.setOption("ir.enableLocalCSE", true);
-	      })}});
+	// the plain one (and the 0.3 LICM/local CSE ON, as the benchmarks configure it).
+	std::vector<Config> asmjitPeers;
+	for (const auto& [label, option] : {
+	         std::pair {"no-lazy-narrowing", "asmjit.enableLazyNarrowing"},
+	         std::pair {"no-address-fusion", "asmjit.enableAddressFusion"},
+	         std::pair {"no-inlining", "asmjit.enableInlining"},
+	         std::pair {"no-loop-rotation", "asmjit.enableLoopRotation"},
+	         std::pair {"no-tail-duplication", "asmjit.enableTailDuplication"},
+	         std::pair {"no-load-folding", "asmjit.enableLoadFolding"},
+	         std::pair {"no-counter-widening", "asmjit.enableCounterWidening"},
+	         std::pair {"no-constant-division", "asmjit.enableConstantDivision"},
+	         std::pair {"no-if-conversion", "asmjit.enableIfConversion"},
+	         std::pair {"no-branch-fusion", "asmjit.enableBranchFusion"},
+	         std::pair {"no-const-folding", "asmjit.enableConstFolding"},
+	         std::pair {"no-select-cmov", "asmjit.enableSelectCmov"},
+	         std::pair {"no-post-ra-peephole", "asmjit.enablePostRAPeephole"},
+	     }) {
+		asmjitPeers.push_back({"asmjit", label, [option](engine::Options& o) { o.setOption(option, false); }});
+	}
+	asmjitPeers.push_back({"asmjit", "licm-cse", legacy([](engine::Options& o) {
+		                       o.setOption("ir.enableLICM", true);
+		                       o.setOption("ir.enableLocalCSE", true);
+	                       })});
+	addCompiling("asmjit", std::move(asmjitPeers));
 #endif
 #if defined(ENABLE_TBC_BACKEND) &&                                                                                     \
     (defined(ENABLE_MLIR_BACKEND) || defined(ENABLE_ASMJIT_BACKEND) || defined(ENABLE_C_BACKEND))
 	// Promotion forced (11-tiered-compilation.md §6): tier 0 is tbc, tier 1 the best other backend, queued eagerly on
 	// one worker. The kernel runs on tier 0, then again once tier 1 is installed.
 	result.push_back({"tiered", "default", {}, true});
+	result.push_back({"tiered", "nir-passes", nirPasses, true});
 #endif
 	// Triage aid: NAUTILUS_FUZZ_BACKENDS=<comma-list> restricts the peers
 	// (e.g. "interpreter,tbc,tbc-jit" to bisect a finding to one backend).
@@ -258,29 +282,32 @@ auto oracleResult(Eval&& eval) -> decltype(eval()) {
 	}
 }
 
-/// Runs the kernel with @p run and checks the result with @p check; for a config that promotes, waits for the
-/// promotion and does both again, so a miscompile of tier 1 or a result that changes across the swap is a finding.
-/// Where the oracle threw, the kernel has to throw `ArithmeticException` instead of returning: a kernel that returns
-/// is reported through the exception path of the caller, like one that throws where the oracle has a value.
+/// Runs a kernel with @p run and checks the result with @p check. Where the oracle threw, the kernel has to throw
+/// `ArithmeticException` instead of returning: a kernel that returns is reported through the exception path of the
+/// caller, like one that throws where the oracle has a value.
+template <typename Run, typename Check>
+void runAgainstOracle(Run&& run, Check&& check) {
+	if (!oracleThrew()) {
+		run();
+		check();
+		return;
+	}
+	try {
+		run();
+	} catch (const ArithmeticException&) {
+		return;
+	}
+	throw std::runtime_error("the oracle expects an ArithmeticException (D10), the kernel returned a value");
+}
+
+/// runAgainstOracle, and for a config that promotes once more after the promotion, so a miscompile of tier 1 or a
+/// result that changes across the swap is a finding.
 template <typename Run, typename Check>
 void runAcrossSwap(const Config& config, engine::NautilusEngine& engine, Run&& run, Check&& check) {
-	const auto once = [&] {
-		if (!oracleThrew()) {
-			run();
-			check();
-			return;
-		}
-		try {
-			run();
-		} catch (const ArithmeticException&) {
-			return;
-		}
-		throw std::runtime_error("the oracle expects an ArithmeticException (D10), the kernel returned a value");
-	};
-	once();
+	runAgainstOracle(run, check);
 	if (config.promotes) {
 		engine.waitForPromotions();
-		once();
+		runAgainstOracle(run, check);
 	}
 }
 
@@ -298,6 +325,32 @@ inline bool usesLegacyTracer(const Config& config) {
 		config.tweak(options);
 	}
 	return !options.getOptionOrDefault("tracing.nirTracer", true);
+}
+
+/// How often each optimization that a peer can switch fired, by the name of its statistics counter, summed over the
+/// kernels compiled by the default pipeline (the 0.3 passes have counters of their own): the drivers report it, because
+/// a peer for a pass that never finds anything to change is no test.
+inline std::map<std::string, int64_t>& optimizationCounts() {
+	static std::map<std::string, int64_t> counts;
+	return counts;
+}
+
+template <typename Compiled>
+void countOptimizations(const Config& config, const Compiled& compiled) {
+	if (usesLegacyTracer(config) || config.promotes) {
+		return;
+	}
+	const auto statistics = compiled.getStatistics();
+	if (statistics == nullptr) {
+		return; // interpreted
+	}
+	for (const auto& [key, value] : *statistics) {
+		const bool counted =
+		    key.starts_with("asmjit.lowering.") || (key.starts_with("irPasses.") && key.ends_with(".changes"));
+		if (const auto* count = std::get_if<int64_t>(&value); counted && count != nullptr) {
+			optimizationCounts()[key] += *count;
+		}
+	}
 }
 
 inline const std::vector<Config>& activeConfigs() {
@@ -513,6 +566,27 @@ inline bool saveLoadMode() {
 	return on;
 }
 
+/// The save/load mode's half of a check: compiles @p kernel as a module, saves it, loads the image on a fresh engine of
+/// the same config and runs the loaded code. @p Signature is the raw signature of the kernel, @p run receives the
+/// loaded function, and @p label, the label a finding of the caller carries, names the mode from here on. Does nothing
+/// outside of the mode, for peers without an image (the interpreter and the 0.3 pipeline) and for the promoting peers,
+/// whose tiers are peers of their own.
+template <typename Signature, typename Kernel, typename Run, typename Check>
+void runReloaded(const Config& config, engine::NautilusEngine& engine, const Kernel& kernel, std::string& label,
+                 Run&& run, Check&& check) {
+	if (!saveLoadMode() || config.backend == "interpreter" || usesLegacyTracer(config) || config.promotes) {
+		return;
+	}
+	label += "+save-load";
+	auto module = engine.createModule();
+	module.registerFunction("execute", kernel);
+	const auto image = saveModule(module.compile());
+	auto fresh = makeEngine(config.backend, config.tweak);
+	auto loaded = loadModule(fresh, image);
+	auto fn = loaded.template getFunction<Signature>("execute");
+	runAgainstOracle([&] { run(fn); }, check);
+}
+
 /// Cross-domain secondary type for the "mixed" shape: a float T pairs with a
 /// 32-bit int, an integer T pairs with a double -- always the *other*
 /// register class from T, so the mixed parameter genuinely exercises
@@ -544,6 +618,7 @@ template <typename T, int N>
 std::vector<Finding> checkOneArity(ByteReader& reader) {
 	static_assert(N >= 1 && N <= 4, "arity shape menu only covers N in [1, 4]");
 	const Ast ast = generate<T>(reader, static_cast<uint32_t>(N));
+	detail::OutlinedFunctions<T> outlined(ast, N);
 	const bool hasParam = astHasParam(ast);
 
 	std::array<T, N> args {};
@@ -573,51 +648,34 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 
 	std::vector<Finding> findings;
 	for (const auto& cfg : activeConfigs()) {
+		std::string label = cfg.label;
 		try {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
 			ExplicitControlFlowGuard explicitGuard(!usesLegacyTracer(cfg));
-			std::function<ArityKernelSignature<T, N>> kernel = [&ast](val<T*> mem, auto... a) {
+			std::function<ArityKernelSignature<T, N>> kernel = [&ast, &outlined](val<T*> mem, auto... a) {
 				TracedArgs<T, static_cast<std::size_t>(N)> traced {a...};
-				return evalNautilus<T>(ast, mem, traced);
+				return evalNautilus<T>(ast, mem, traced, &outlined);
 			};
 			auto compiled = engine.registerFunction(kernel);
+			countOptimizations(cfg, compiled);
 			T got {};
-			runAcrossSwap(
-			    cfg, engine,
-			    [&] {
-				    memory = initialMemory;
-				    got = [&]<std::size_t... Is>(std::index_sequence<Is...>) {
-					    return compiled(memory.data(), args[Is]...);
-				    }(std::make_index_sequence<static_cast<std::size_t>(N)> {});
-			    },
-			    [&] {
-				    if (!valuesEqual<T>(got, expected)) {
-					    findings.push_back({cfg.backend, cfg.label, typeSuffix<T>(), shapeName, program, argStrs,
-					                        memoryStrs, formatValue<T>(expected), formatValue<T>(got), false, "",
-					                        hasParam});
-				    }
-			    });
-			if (saveLoadMode() && !oracleThrew() && cfg.backend != "interpreter" && !usesLegacyTracer(cfg) &&
-			    !cfg.promotes) {
-				auto module = engine.createModule();
-				module.registerFunction("execute", kernel);
-				const auto image = saveModule(module.compile());
-				auto fresh = makeEngine(cfg.backend, cfg.tweak);
-				auto loaded = loadModule(fresh, image);
-				auto fn = loaded.template getFunction<typename ArityRaw<T, N>::Signature>("execute");
+			const auto run = [&](const auto& fn) {
 				memory = initialMemory;
-				const T reloaded = [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+				got = [&]<std::size_t... Is>(std::index_sequence<Is...>) {
 					return fn(memory.data(), args[Is]...);
 				}(std::make_index_sequence<static_cast<std::size_t>(N)> {});
-				if (!valuesEqual<T>(reloaded, expected)) {
-					findings.push_back({cfg.backend, cfg.label + "+save-load", typeSuffix<T>(), shapeName, program,
-					                    argStrs, memoryStrs, formatValue<T>(expected), formatValue<T>(reloaded), false,
-					                    "", hasParam});
+			};
+			const auto check = [&] {
+				if (!valuesEqual<T>(got, expected)) {
+					findings.push_back({cfg.backend, label, typeSuffix<T>(), shapeName, program, argStrs, memoryStrs,
+					                    formatValue<T>(expected), formatValue<T>(got), false, "", hasParam});
 				}
-			}
+			};
+			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
+			runReloaded<typename ArityRaw<T, N>::Signature>(cfg, engine, kernel, label, run, check);
 		} catch (const std::exception& e) {
-			findings.push_back({cfg.backend, cfg.label, typeSuffix<T>(), shapeName, program, argStrs, memoryStrs, "",
-			                    "", true, e.what(), hasParam});
+			findings.push_back({cfg.backend, label, typeSuffix<T>(), shapeName, program, argStrs, memoryStrs, "", "",
+			                    true, e.what(), hasParam});
 		}
 	}
 	return findings;
@@ -632,6 +690,7 @@ std::vector<Finding> checkOneMixed(ByteReader& reader) {
 	using S = MixedSecondaryType<T>;
 	constexpr int N = 3;
 	const Ast ast = generate<T>(reader, N);
+	detail::OutlinedFunctions<T> outlined(ast, N);
 	const bool hasParam = astHasParam(ast);
 
 	const S secondaryRaw = reader.consume<S>();
@@ -656,30 +715,32 @@ std::vector<Finding> checkOneMixed(ByteReader& reader) {
 
 	std::vector<Finding> findings;
 	for (const auto& cfg : activeConfigs()) {
+		std::string label = cfg.label;
 		try {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
 			ExplicitControlFlowGuard explicitGuard(!usesLegacyTracer(cfg));
-			std::function<MixedKernelSignature<T>> kernel = [&ast](val<T*> mem, val<S> p0, val<T> p1, val<T> p2) {
+			std::function<MixedKernelSignature<T>> kernel = [&ast, &outlined](val<T*> mem, val<S> p0, val<T> p1,
+			                                                                  val<T> p2) {
 				TracedArgs<T, N> traced {convertClampedTraced<S, T>(p0), p1, p2};
-				return evalNautilus<T>(ast, mem, traced);
+				return evalNautilus<T>(ast, mem, traced, &outlined);
 			};
 			auto compiled = engine.registerFunction(kernel);
+			countOptimizations(cfg, compiled);
 			T got {};
-			runAcrossSwap(
-			    cfg, engine,
-			    [&] {
-				    memory = initialMemory;
-				    got = compiled(memory.data(), secondaryRaw, arg1, arg2);
-			    },
-			    [&] {
-				    if (!valuesEqual<T>(got, expected)) {
-					    findings.push_back({cfg.backend, cfg.label, typeSuffix<T>(), "mixed", program, argStrs,
-					                        memoryStrs, formatValue<T>(expected), formatValue<T>(got), false, "",
-					                        hasParam});
-				    }
-			    });
+			const auto run = [&](const auto& fn) {
+				memory = initialMemory;
+				got = fn(memory.data(), secondaryRaw, arg1, arg2);
+			};
+			const auto check = [&] {
+				if (!valuesEqual<T>(got, expected)) {
+					findings.push_back({cfg.backend, label, typeSuffix<T>(), "mixed", program, argStrs, memoryStrs,
+					                    formatValue<T>(expected), formatValue<T>(got), false, "", hasParam});
+				}
+			};
+			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
+			runReloaded<T(T*, S, T, T)>(cfg, engine, kernel, label, run, check);
 		} catch (const std::exception& e) {
-			findings.push_back({cfg.backend, cfg.label, typeSuffix<T>(), "mixed", program, argStrs, memoryStrs, "", "",
+			findings.push_back({cfg.backend, label, typeSuffix<T>(), "mixed", program, argStrs, memoryStrs, "", "",
 			                    true, e.what(), hasParam});
 		}
 	}
@@ -693,6 +754,7 @@ template <typename T>
 std::vector<Finding> checkOneNarrowReturn(ByteReader& reader) {
 	constexpr int N = 3;
 	const Ast ast = generate<T>(reader, N);
+	detail::OutlinedFunctions<T> outlined(ast, N);
 	const bool hasParam = astHasParam(ast);
 
 	std::array<T, N> args {};
@@ -722,32 +784,35 @@ std::vector<Finding> checkOneNarrowReturn(ByteReader& reader) {
 
 	std::vector<Finding> findings;
 	for (const auto& cfg : activeConfigs()) {
+		std::string label = cfg.label;
 		try {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
 			ExplicitControlFlowGuard explicitGuard(!usesLegacyTracer(cfg));
-			std::function<NarrowReturnKernelSignature<T>> kernel = [&ast](val<T*> mem, val<T> a, val<T> b, val<T> c) {
+			std::function<NarrowReturnKernelSignature<T>> kernel = [&ast, &outlined](val<T*> mem, val<T> a, val<T> b,
+			                                                                         val<T> c) {
 				TracedArgs<T, N> traced {a, b, c};
-				TracedValue<T> result = evalNautilus<T>(ast, mem, traced);
+				TracedValue<T> result = evalNautilus<T>(ast, mem, traced, &outlined);
 				return convertClampedTraced<T, NarrowReturnType>(result);
 			};
 			auto compiled = engine.registerFunction(kernel);
+			countOptimizations(cfg, compiled);
 			NarrowReturnType got {};
-			runAcrossSwap(
-			    cfg, engine,
-			    [&] {
-				    memory = initialMemory;
-				    got = compiled(memory.data(), args[0], args[1], args[2]);
-			    },
-			    [&] {
-				    if (!valuesEqual<NarrowReturnType>(got, expected)) {
-					    findings.push_back({cfg.backend, cfg.label, typeSuffix<T>(), "narrowReturn", program, argStrs,
-					                        memoryStrs, formatValue<NarrowReturnType>(expected),
-					                        formatValue<NarrowReturnType>(got), false, "", hasParam});
-				    }
-			    });
+			const auto run = [&](const auto& fn) {
+				memory = initialMemory;
+				got = fn(memory.data(), args[0], args[1], args[2]);
+			};
+			const auto check = [&] {
+				if (!valuesEqual<NarrowReturnType>(got, expected)) {
+					findings.push_back({cfg.backend, label, typeSuffix<T>(), "narrowReturn", program, argStrs,
+					                    memoryStrs, formatValue<NarrowReturnType>(expected),
+					                    formatValue<NarrowReturnType>(got), false, "", hasParam});
+				}
+			};
+			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
+			runReloaded<NarrowReturnType(T*, T, T, T)>(cfg, engine, kernel, label, run, check);
 		} catch (const std::exception& e) {
-			findings.push_back({cfg.backend, cfg.label, typeSuffix<T>(), "narrowReturn", program, argStrs, memoryStrs,
-			                    "", "", true, e.what(), hasParam});
+			findings.push_back({cfg.backend, label, typeSuffix<T>(), "narrowReturn", program, argStrs, memoryStrs, "",
+			                    "", true, e.what(), hasParam});
 		}
 	}
 	return findings;
@@ -763,6 +828,7 @@ template <typename T>
 std::vector<Finding> checkOneVoidReturn(ByteReader& reader) {
 	constexpr int N = 3;
 	const Ast ast = generate<T>(reader, N);
+	detail::OutlinedFunctions<T> outlined(ast, N);
 	const bool hasParam = astHasParam(ast);
 
 	std::array<T, N> args {};
@@ -794,31 +860,34 @@ std::vector<Finding> checkOneVoidReturn(ByteReader& reader) {
 
 	std::vector<Finding> findings;
 	for (const auto& cfg : activeConfigs()) {
+		std::string label = cfg.label;
 		try {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
 			ExplicitControlFlowGuard explicitGuard(!usesLegacyTracer(cfg));
-			std::function<VoidReturnKernelSignature<T>> kernel = [&ast](val<T*> mem, val<T> a, val<T> b, val<T> c) {
+			std::function<VoidReturnKernelSignature<T>> kernel = [&ast, &outlined](val<T*> mem, val<T> a, val<T> b,
+			                                                                       val<T> c) {
 				TracedArgs<T, N> traced {a, b, c};
-				TracedValue<T> result = evalNautilus<T>(ast, mem, traced);
+				TracedValue<T> result = evalNautilus<T>(ast, mem, traced, &outlined);
 				*mem = result;
 			};
 			auto compiled = engine.registerFunction(kernel);
-			runAcrossSwap(
-			    cfg, engine,
-			    [&] {
-				    memory = initialMemory;
-				    compiled(memory.data(), args[0], args[1], args[2]);
-			    },
-			    [&] {
-				    if (!arraysEqual<T, BUFFER_ELEMS>(memory, expectedMemory)) {
-					    findings.push_back({cfg.backend, cfg.label, typeSuffix<T>(), "voidReturn", program, argStrs,
-					                        memoryStrs, formatArray<T, BUFFER_ELEMS>(expectedMemory),
-					                        formatArray<T, BUFFER_ELEMS>(memory), false, "", hasParam});
-				    }
-			    });
+			countOptimizations(cfg, compiled);
+			const auto run = [&](const auto& fn) {
+				memory = initialMemory;
+				fn(memory.data(), args[0], args[1], args[2]);
+			};
+			const auto check = [&] {
+				if (!arraysEqual<T, BUFFER_ELEMS>(memory, expectedMemory)) {
+					findings.push_back({cfg.backend, label, typeSuffix<T>(), "voidReturn", program, argStrs, memoryStrs,
+					                    formatArray<T, BUFFER_ELEMS>(expectedMemory),
+					                    formatArray<T, BUFFER_ELEMS>(memory), false, "", hasParam});
+				}
+			};
+			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
+			runReloaded<void(T*, T, T, T)>(cfg, engine, kernel, label, run, check);
 		} catch (const std::exception& e) {
-			findings.push_back({cfg.backend, cfg.label, typeSuffix<T>(), "voidReturn", program, argStrs, memoryStrs, "",
-			                    "", true, e.what(), hasParam});
+			findings.push_back({cfg.backend, label, typeSuffix<T>(), "voidReturn", program, argStrs, memoryStrs, "", "",
+			                    true, e.what(), hasParam});
 		}
 	}
 	return findings;
@@ -915,6 +984,7 @@ inline std::vector<Finding> checkOneEnum(ByteReader& reader) {
 
 	std::vector<Finding> findings;
 	for (const auto& cfg : activeConfigs()) {
+		std::string label = cfg.label;
 		try {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
 			ExplicitControlFlowGuard explicitGuard(!usesLegacyTracer(cfg));
@@ -933,23 +1003,24 @@ inline std::vector<Finding> checkOneEnum(ByteReader& reader) {
 				    return static_cast<val<Underlying>>(result);
 			    };
 			auto compiled = engine.registerFunction(kernel);
+			countOptimizations(cfg, compiled);
 			FuzzEnum got {};
-			runAcrossSwap(
-			    cfg, engine,
-			    [&] {
-				    memory = initialMemory;
-				    got = static_cast<FuzzEnum>(compiled(memory.data(), args[0], args[1], args[2]));
-			    },
-			    [&] {
-				    if (!valuesEqual<FuzzEnum>(got, expected)) {
-					    findings.push_back({cfg.backend, cfg.label, typeSuffix<FuzzEnum>(), "arity3", program, argStrs,
-					                        memoryStrs, formatValue<FuzzEnum>(expected), formatValue<FuzzEnum>(got),
-					                        false, "", hasParam});
-				    }
-			    });
+			const auto run = [&](const auto& fn) {
+				memory = initialMemory;
+				got = static_cast<FuzzEnum>(fn(memory.data(), args[0], args[1], args[2]));
+			};
+			const auto check = [&] {
+				if (!valuesEqual<FuzzEnum>(got, expected)) {
+					findings.push_back({cfg.backend, label, typeSuffix<FuzzEnum>(), "arity3", program, argStrs,
+					                    memoryStrs, formatValue<FuzzEnum>(expected), formatValue<FuzzEnum>(got), false,
+					                    "", hasParam});
+				}
+			};
+			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
+			runReloaded<Underlying(Underlying*, FuzzEnum, FuzzEnum, FuzzEnum)>(cfg, engine, kernel, label, run, check);
 		} catch (const std::exception& e) {
-			findings.push_back({cfg.backend, cfg.label, typeSuffix<FuzzEnum>(), "arity3", program, argStrs, memoryStrs,
-			                    "", "", true, e.what(), hasParam});
+			findings.push_back({cfg.backend, label, typeSuffix<FuzzEnum>(), "arity3", program, argStrs, memoryStrs, "",
+			                    "", true, e.what(), hasParam});
 		}
 	}
 	return findings;

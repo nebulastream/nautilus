@@ -21,6 +21,8 @@
 #include <cstring>
 #include <exception>
 #include <fmt/format.h>
+#include <map>
+#include <vector>
 
 namespace nautilus::tracing::nirtrace {
 
@@ -508,15 +510,24 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 	const auto location = [&](const SourceLocation& at) {
 		return at.isKnown() ? module.internDebugLocation(at.file, at.line, at.column) : nir::NONE;
 	};
-	// the region table of this function: the module index of a region is its position in the trace plus a base
-	const auto regionBase = static_cast<uint32_t>(module.debugRegions.size());
+	// The region table of this function has one entry per region() call site and enclosing chain (docs/region.md), the
+	// trace one per entry of a region: a region in a statically unrolled loop is entered once per iteration. The names
+	// and locations are interned, so equal ids are equal attributes; a parent comes before its regions in the trace.
+	std::vector<uint32_t> moduleRegions;
+	moduleRegions.reserve(trace.regions.size());
+	std::map<std::array<uint32_t, 3>, uint32_t> callSites;
 	for (const auto& spec : trace.regions) {
 		nir::RegionRecord record {index, nir::NONE, location(spec.attributes.location),
-		                          spec.parent == NO_FLAT_REGION ? nir::NONE : regionBase + spec.parent};
+		                          spec.parent == NO_FLAT_REGION ? nir::NONE : moduleRegions[spec.parent]};
 		if (spec.attributes.hasName()) {
 			record.nameId = module.internDebugName(spec.attributes.name);
 		}
-		module.debugRegions.push_back(record);
+		const auto next = static_cast<uint32_t>(module.debugRegions.size());
+		const auto [callSite, isNew] = callSites.try_emplace({record.nameId, record.location, record.parent}, next);
+		if (isNew) {
+			module.debugRegions.push_back(record);
+		}
+		moduleRegions.push_back(callSite->second);
 	}
 	module.debugFunctions.push_back(nir::DebugFunctionRecord {index, location(currentFunctionLocation), 0, 0});
 
@@ -526,7 +537,7 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 	const auto& fn = module.functions[index];
 	const auto blocks = module.functionBlocks(index);
 	const auto moduleRegion = [&](FlatRegion region) {
-		return region == NO_FLAT_REGION ? nir::NONE : regionBase + region;
+		return region == NO_FLAT_REGION ? nir::NONE : moduleRegions[region];
 	};
 	for (size_t i = 0; i < blocks.size() && i < order.size(); ++i) {
 		// The instructions of a block are, from the end, its records in order (the parameters of the entry block and

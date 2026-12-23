@@ -624,6 +624,12 @@ jobs:
           # that computes the defined result and expects ArithmeticException where D10 throws
           # (nautilus/test/fuzz/README.md "Environment variables").
           NAUTILUS_FUZZ_EDGE_ARITH=1 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
+      - name: run the smoke corpus through saved and loaded modules
+        shell: bash
+        run: |
+          # Every kernel of the default pipeline is also saved, loaded on a fresh engine and run against the oracle.
+          # Without cpp, whose compiler calls take three quarters of the time; fuzz-weekly.yml has the mode with it.
+          NAUTILUS_FUZZ_BACKENDS=mlir,tbc,tbc-jit,asmjit,tiered,interpreter NAUTILUS_FUZZ_SAVE_LOAD=1 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
   fuzz-libfuzzer-smoke:
     runs-on: ubuntu-24.04
     if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}

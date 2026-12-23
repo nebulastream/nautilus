@@ -375,17 +375,17 @@ template <typename T>
 int generateNode(Ast& ast, ByteReader& reader, int depth, int& budget, int loopDepth, int breakDepth,
                  uint32_t numParams) {
 	const uint8_t sel = reader.byte();
-	bool leaf = depth <= 0 || budget <= 1 || reader.exhausted();
-	if (!leaf) {
-		// Bias toward smaller trees: ~1/4 of eligible nodes become leaves.
-		leaf = (sel & 0x3) == 0;
-	}
+	const bool forcedLeaf = depth <= 0 || budget <= 1 || reader.exhausted();
+	// Bias toward smaller trees: ~1/4 of eligible nodes become leaves.
+	const bool leaf = forcedLeaf || (sel & 0x3) == 0;
 
 	Node node;
 	if (leaf) {
-		if (loopDepth > 0 && (sel & 0x6) == 0x6) {
-			// ~1/4 of in-loop leaves reference the innermost loop's index/acc.
-			node.kind = (sel & 0x1) ? Kind::LoopAcc : Kind::LoopIndex;
+		// ~1/4 of in-loop leaves reference the innermost loop's index/acc. A leaf that the bias chose has the two low
+		// bits clear, so its choice is in the high ones: tested against the low bits it could never be true, and the
+		// bodies of random loops would hardly use their loop.
+		if (loopDepth > 0 && (forcedLeaf ? (sel & 0x6) == 0x6 : (sel & 0x18) == 0x18)) {
+			node.kind = (sel & (forcedLeaf ? 0x1 : 0x20)) ? Kind::LoopAcc : Kind::LoopIndex;
 		} else if (sel & 0x4) {
 			node.kind = Kind::Param;
 			node.imm = reader.byte() % numParams;

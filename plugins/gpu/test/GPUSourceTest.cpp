@@ -3,7 +3,10 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "partition/GpuPartition.hpp"
+#include <atomic>
 #include <catch2/catch_all.hpp>
+#include <thread>
+#include <vector>
 
 // Runs the generated CUDA and Metal sources without a GPU (see SourceDevice.hpp).
 namespace nautilus::engine {
@@ -107,6 +110,29 @@ func @irreducible : (ptr) -> void {
 		device.release(pointer, false);
 		REQUIRE(out == expected);
 	}
+}
+
+/// The engine compiles on the caller's thread and on that of the promotions, so a device loads modules concurrently.
+TEST_CASE("The host compiler of the source tests loads modules concurrently") {
+	gpu::testing::SourceDevice device(gpu::DeviceKind::Cuda);
+	REQUIRE(device.load(gpu::runtime::DeviceSource {}) != nullptr);
+	std::atomic<int> failures = 0;
+	std::vector<std::thread> threads;
+	for (int t = 0; t < 4; ++t) {
+		threads.emplace_back([&] {
+			for (int i = 0; i < 5; ++i) {
+				try {
+					device.load(gpu::runtime::DeviceSource {});
+				} catch (const std::exception&) {
+					++failures;
+				}
+			}
+		});
+	}
+	for (auto& thread : threads) {
+		thread.join();
+	}
+	REQUIRE(failures == 0);
 }
 
 /// Adds `amount` to every element.
