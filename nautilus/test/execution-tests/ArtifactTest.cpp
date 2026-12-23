@@ -153,6 +153,25 @@ TEST_CASE("Artifacts: the payload is linked instead of compiled", "[artifact][pa
 	}
 }
 
+TEST_CASE("Artifacts: a payload is placed like compiled code", "[artifact][payload]") {
+	const auto callee = reinterpret_cast<uint64_t>(&artifactTriple);
+	if (callee < (uint64_t {1} << 32)) {
+		SKIP("a position-dependent executable has no room below it");
+	}
+	NautilusEngine engine(optionsFor("mlir"));
+	auto module = engine.createModule();
+	module.registerFunction("loop", callsAndLoops);
+	const auto saved = saveArtifact(module.compile());
+	REQUIRE(saved.hasPayload());
+	auto loaded = loadModule(engine, saved.bytes);
+	REQUIRE(statistic(loaded, "artifact.payload") == "1");
+	REQUIRE(loaded.getFunction<int64_t(int64_t)>("loop")(5) == 30);
+	// in reach of a direct call, not behind a stub (NearCodeMemoryManager.hpp)
+	auto& executable = const_cast<compiler::Executable&>(*loaded.getExecutable());
+	const auto code = reinterpret_cast<uint64_t>(executable.getInvocableFunctionPtr("loop"));
+	CHECK((code < callee ? callee - code : code - callee) < (uint64_t {1} << 31));
+}
+
 TEST_CASE("Artifacts: other backends compile the image", "[artifact][payload]") {
 	const auto bytes = sampleArtifact();
 	for (const auto& backend : testing::availableBackends()) {

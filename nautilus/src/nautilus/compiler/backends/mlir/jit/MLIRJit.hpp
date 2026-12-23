@@ -84,9 +84,11 @@ public:
 
 	/// Links a relocatable object instead of compiling a module: a native payload. `symbolMapFn` names everything the
 	/// object refers to. The code is ready when this returns; `definedFunction` is a function the object defines.
+	/// `callees` as in Options.
 	static llvm::Expected<std::unique_ptr<MLIRJit>>
 	createFromObject(std::unique_ptr<llvm::MemoryBuffer> object, std::string definedFunction,
-	                 llvm::function_ref<llvm::orc::SymbolMap(llvm::orc::MangleAndInterner)> symbolMapFn);
+	                 llvm::function_ref<llvm::orc::SymbolMap(llvm::orc::MangleAndInterner)> symbolMapFn,
+	                 const std::vector<void*>& callees);
 
 	void registerSymbols(llvm::function_ref<llvm::orc::SymbolMap(llvm::orc::MangleAndInterner)> symbolMapFn);
 

@@ -391,13 +391,19 @@ nirbackend::LoadedPayload MLIRNirBackend::loadPayload(const std::shared_ptr<cons
 	auto buffer = llvm::MemoryBuffer::getMemBufferCopy(
 	    llvm::StringRef(reinterpret_cast<const char*>(payload.object.data()), payload.object.size()),
 	    "nautilus-payload.o");
-	auto jit = MLIRJit::createFromObject(std::move(buffer), defined, [&addresses](llvm::orc::MangleAndInterner intern) {
+	std::vector<void*> callees;
+	callees.reserve(addresses.size());
+	for (const auto& [name, address] : addresses) {
+		callees.push_back(address);
+	}
+	const auto symbolMap = [&addresses](llvm::orc::MangleAndInterner intern) {
 		llvm::orc::SymbolMap symbols;
 		for (const auto& [name, address] : addresses) {
 			symbols[intern(name)] = {llvm::orc::ExecutorAddr::fromPtr(address), llvm::JITSymbolFlags::Exported};
 		}
 		return symbols;
-	});
+	};
+	auto jit = MLIRJit::createFromObject(std::move(buffer), defined, symbolMap, callees);
 	if (!jit) {
 		return {nullptr, "link: " + llvm::toString(jit.takeError())};
 	}

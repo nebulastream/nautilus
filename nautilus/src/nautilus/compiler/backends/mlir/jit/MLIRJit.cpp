@@ -293,7 +293,8 @@ llvm::Expected<std::unique_ptr<MLIRJit>> MLIRJit::create(::mlir::ModuleOp module
 
 llvm::Expected<std::unique_ptr<MLIRJit>>
 MLIRJit::createFromObject(std::unique_ptr<llvm::MemoryBuffer> object, std::string definedFunction,
-                          llvm::function_ref<llvm::orc::SymbolMap(llvm::orc::MangleAndInterner)> symbolMapFn) {
+                          llvm::function_ref<llvm::orc::SymbolMap(llvm::orc::MangleAndInterner)> symbolMapFn,
+                          const std::vector<void*>& callees) {
 	constexpr auto level = llvm::CodeGenOptLevel::Aggressive;
 	auto& machine = MLIRThreadState::current().targetMachine("", level);
 	auto jitOrErr =
@@ -313,7 +314,11 @@ MLIRJit::createFromObject(std::unique_ptr<llvm::MemoryBuffer> object, std::strin
 		        return makeThreadTargetMachineCompiler(builder, level);
 	        })
 	        .setObjectLinkingLayerCreator(
-	            [](llvm::orc::ExecutionSession& session) -> std::unique_ptr<llvm::orc::ObjectLayer> {
+	            [&callees](llvm::orc::ExecutionSession& session) -> std::unique_ptr<llvm::orc::ObjectLayer> {
+		            // placed like compiled code, so that a loaded module calls the runtime as directly
+		            if (auto memoryManager = createNearCodeMemoryManager(callees)) {
+			            return std::make_unique<llvm::orc::ObjectLinkingLayer>(session, std::move(memoryManager));
+		            }
 		            return std::make_unique<llvm::orc::ObjectLinkingLayer>(session);
 	            })
 	        .create();
