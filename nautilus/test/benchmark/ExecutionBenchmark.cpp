@@ -5,6 +5,7 @@
 #include "nautilus/function.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include <catch2/catch_all.hpp>
+#include <random>
 #include <vector>
 #ifdef ENABLE_TBC_JIT
 namespace nautilus::compiler::tbc::jit {
@@ -68,6 +69,30 @@ val<int32_t> sum(val<int32_t*> array, val<int32_t> length) {
 	return sum;
 }
 
+// Loops over columns, which `ir.vectorize` is about: a selection that appends the row numbers it keeps, and a filtered
+// sum of products in row order.
+val<int64_t> selectRows(val<int32_t*> column, val<int64_t*> out, val<int64_t> rows, val<int32_t> bound) {
+	val<int64_t> kept = 0;
+	for (val<int64_t> i = 0; i < rows; i = i + 1) {
+		if (column[i] < bound) {
+			out[kept] = i;
+			kept = kept + 1;
+		}
+	}
+	return kept;
+}
+
+val<double> filteredSum(val<int32_t*> column, val<double*> price, val<double*> discount, val<int64_t> rows,
+                        val<int32_t> bound) {
+	val<double> sum = 0.0;
+	for (val<int64_t> i = 0; i < rows; i = i + 1) {
+		if (column[i] < bound) {
+			sum = sum + price[i] * discount[i];
+		}
+	}
+	return sum;
+}
+
 void runAddBenchmark(Catch::Benchmark::Chronometer& meter, Options& options) {
 	auto engine = engine::NautilusEngine(options);
 	auto func = engine.registerFunction(addExpression);
@@ -117,6 +142,34 @@ void runPerfCompositeBenchmark(Catch::Benchmark::Chronometer& meter, Options& op
 	meter.measure([&] { return func(data.data(), static_cast<int32_t>(data.size()), 50); });
 }
 
+constexpr int64_t COLUMN_ROWS = 32 * 1024;
+
+/// Numbers below 100 without an order that a branch predictor could learn.
+std::vector<int32_t> randomColumn() {
+	std::mt19937 random(1);
+	std::vector<int32_t> column(COLUMN_ROWS);
+	for (auto& value : column) {
+		value = static_cast<int32_t>(random() % 100);
+	}
+	return column;
+}
+
+void runSelectRowsBenchmark(Catch::Benchmark::Chronometer& meter, Options& options) {
+	auto engine = engine::NautilusEngine(options);
+	auto func = engine.registerFunction(selectRows);
+	auto column = randomColumn();
+	std::vector<int64_t> out(COLUMN_ROWS);
+	meter.measure([&] { return func(column.data(), out.data(), COLUMN_ROWS, 50); });
+}
+
+void runFilteredSumBenchmark(Catch::Benchmark::Chronometer& meter, Options& options) {
+	auto engine = engine::NautilusEngine(options);
+	auto func = engine.registerFunction(filteredSum);
+	auto column = randomColumn();
+	std::vector<double> price(COLUMN_ROWS, 12.5), discount(COLUMN_ROWS, 0.05);
+	meter.measure([&] { return func(column.data(), price.data(), discount.data(), COLUMN_ROWS, 50); });
+}
+
 static auto benchmarks =
     std::vector<std::tuple<std::string, std::function<void(Catch::Benchmark::Chronometer& meter, Options& options)>>> {
         {"add", runAddBenchmark},
@@ -125,6 +178,8 @@ static auto benchmarks =
         {"internalCall", runInternalCallBenchmark},
         {"externalCall", runExternalCallBenchmark},
         {"perfComposite", runPerfCompositeBenchmark},
+        {"selectRows", runSelectRowsBenchmark},
+        {"filteredSum", runFilteredSumBenchmark},
     };
 
 TEST_CASE("Execution Benchmark") {
@@ -186,6 +241,14 @@ TEST_CASE("Execution Benchmark") {
 	}
 #endif
 #endif
+
+	// the loop vectorizer, off by default, on the backends that have vectors
+	for (const auto& [name, op] : std::vector(configs)) {
+		if (name == "mlir" || name == "asmjit") {
+			configs.emplace_back(name + "_vectorize", op);
+			std::get<1>(configs.back()).setOption("ir.vectorize", true);
+		}
+	}
 
 	for (auto& [name, op] : configs) {
 		for (auto& test : benchmarks) {
