@@ -90,6 +90,18 @@ public:
 		return m_.internCallee(callee);
 	}
 
+	/// The entry of `m_` for the intrinsic that entry `i` of `e` names.
+	uint32_t extension(const nir::Module& e, uint32_t i) {
+		auto record = e.extensions[i];
+		record.nameId = m_.internName(e.name(record.nameId));
+		const auto known = std::find(m_.extensions.begin(), m_.extensions.end(), record);
+		if (known != m_.extensions.end()) {
+			return static_cast<uint32_t>(known - m_.extensions.begin());
+		}
+		m_.extensions.push_back(record);
+		return static_cast<uint32_t>(m_.extensions.size() - 1);
+	}
+
 	struct Attribute {
 		uint32_t function;
 		std::string key, value;
@@ -182,7 +194,8 @@ private:
 			return m_.internCallee(rec);
 		case CalleeKind::Intrinsic:
 			rec.signature = signature(e, rec.signature);
-			return m_.internCallee(rec); // identified by the registry of the process
+			rec.target = extension(e, rec.target);
+			return m_.internCallee(rec);
 		}
 		throw BundleError("a callee of an unknown kind");
 	}

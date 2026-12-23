@@ -187,6 +187,40 @@ TEST_CASE("bundling copies the closure of the imports as internal functions", "[
 	REQUIRE(loaded.ok());
 }
 
+TEST_CASE("bundling keeps the intrinsics that the modules call apart", "[nir][bundle]") {
+	const auto exporter = parseOk(R"(nir 1.0
+module "lib.memory"
+callee #c0 = intrinsic core.memmove : (ptr, ptr, i64) -> ptr
+func export @move : (ptr, ptr) -> ptr {
+^b0(%0: ptr, %1: ptr):
+  %2 = call #c0(%0, %1, 8:i64) unwind caller
+  ret %2
+}
+)");
+	const auto importer = parseOk(R"(nir 1.0
+module "app"
+import #i0 = "lib.memory" :: "move" : (ptr, ptr) -> ptr
+callee #c0 = intrinsic core.memcpy : (ptr, ptr, i64) -> ptr
+callee #c1 = imported #i0 : (ptr, ptr) -> ptr
+func export @run : (ptr, ptr) -> ptr {
+^b0(%0: ptr, %1: ptr):
+  %2 = call #c0(%0, %1, 8:i64) unwind caller
+  %3 = call #c1(%0, %1) unwind caller
+  ret %3
+}
+)");
+	passes::BundleExporter node;
+	node.module = &exporter;
+	const auto bundled = passes::bundleImports(importer, std::vector<const passes::BundleExporter*> {&node});
+	std::vector<std::string> intrinsics;
+	for (const auto& c : bundled.callees) {
+		if (c.kind == static_cast<uint8_t>(nir::CalleeKind::Intrinsic)) {
+			intrinsics.emplace_back(bundled.name(bundled.extensions.at(c.target).nameId));
+		}
+	}
+	REQUIRE(intrinsics == std::vector<std::string> {"core.memcpy@1", "core.memmove@1"});
+}
+
 TEST_CASE("bundling a name that two modules bind with different schemas fails", "[nir][bundle]") {
 	const auto exporter = parseOk(exporterText);
 	const auto importer = parseOk(importerText(16));

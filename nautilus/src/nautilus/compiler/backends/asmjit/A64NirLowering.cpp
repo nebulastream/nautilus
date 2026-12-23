@@ -11,6 +11,7 @@
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/nir/Inst.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include <algorithm>
@@ -2388,7 +2389,7 @@ private:
 			return emitNativeCall(sig, target, thunk, record, id, type);
 		}
 		case CalleeKind::Intrinsic: {
-			const auto* info = ext::ExtensionRegistry::instance().intrinsic(callee.target);
+			const auto* info = nir::intrinsicOf(m_, callee);
 			if (info == nullptr) {
 				throw RuntimeException("asmjit: an intrinsic callee that is not registered");
 			}

@@ -93,6 +93,25 @@ std::string bareName(std::string_view full) {
 
 } // namespace
 
+uint32_t internIntrinsic(Module& m, uint32_t id) {
+	const auto& info = *ext::ExtensionRegistry::instance().intrinsic(id);
+	for (uint32_t i = 0; i < m.extensions.size(); ++i) {
+		if (m.extensions[i].kind == static_cast<uint8_t>(ExtensionKind::Intrinsic) &&
+		    bareName(m.name(m.extensions[i].nameId)) == info.name) {
+			return i;
+		}
+	}
+	m.extensions.push_back(ExtensionRecord {
+	    m.internName(withVersion(info.name, info.version)), static_cast<uint8_t>(ExtensionKind::Intrinsic), {}});
+	return static_cast<uint32_t>(m.extensions.size() - 1);
+}
+
+const ext::IntrinsicInfo* intrinsicOf(const Module& m, const CalleeRecord& callee) {
+	const auto& registry = ext::ExtensionRegistry::instance();
+	const auto id = registry.findIntrinsic(bareName(m.name(m.extensions[callee.target].nameId)));
+	return id ? registry.intrinsic(*id) : nullptr;
+}
+
 std::vector<ExtensionEntry> extensionEntries(const Module& m) {
 	auto& registry = ext::ExtensionRegistry::instance();
 	std::vector<ExtensionEntry> entries;

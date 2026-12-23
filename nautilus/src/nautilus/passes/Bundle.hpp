@@ -31,7 +31,7 @@ public:
 ///  2. Every callee of kind `imported` becomes an `internal` callee of the copy, with the attributes of the copy.
 ///  3. The tables are merged: constants, signatures, callees, data objects and pointers are interned (a `ProcessLocal`
 ///     pointer stays one), runtime bindings are merged by name (two bindings of a name with different schemas throw
-///     `BundleError`), extensions are united (in memory they are process ids).
+///     `BundleError`), extensions are united.
 ///  4. `imports` is empty.
 ///
 /// @p exporters has one entry per import of @p root, in the order of `root.imports`. A module without imports comes

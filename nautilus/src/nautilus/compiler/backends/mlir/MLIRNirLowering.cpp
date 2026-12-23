@@ -5,6 +5,7 @@
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/nir/Inst.hpp"
 #include "nautilus/tracing/FunctionNameCache.hpp"
 #include <cstdio>
@@ -1155,7 +1156,7 @@ private:
 			break;
 		}
 		case CalleeKind::Intrinsic: {
-			const auto* info = ext::ExtensionRegistry::instance().intrinsic(callee.target);
+			const auto* info = nir::intrinsicOf(m_, callee);
 			if (info == nullptr) {
 				throw RuntimeException("mlir: an intrinsic callee that is not registered");
 			}
