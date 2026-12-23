@@ -213,7 +213,7 @@ TypedValueRef ModuleRecorder::callNative(FunctionRecorder& caller, const NativeS
 	nir::CalleeRecord record {};
 	record.kind = static_cast<uint8_t>(nir::CalleeKind::External);
 	record.signature = tracer.signatureOf(resultType, arguments);
-	record.attrs = captureThunk ? 0 : nir::AttrNoUnwind;
+	record.attrs = captureThunk ? 0u : static_cast<uint32_t>(nir::AttrNoUnwind);
 	record.target = entryOf(nir::PointerKind::Callee, target);
 	const auto callee = session_.sessionState_->module.internCallee(record);
 	const auto thunk = captureThunk ? entryOf(nir::PointerKind::CaptureThunk, *captureThunk) : nir::NONE;
