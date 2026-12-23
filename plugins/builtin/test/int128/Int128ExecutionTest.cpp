@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <nautilus/Engine.hpp>
 #include <nautilus/builtin/int128/int128.hpp>
 #include <nautilus/builtin/plugin.hpp>
@@ -314,6 +316,34 @@ TEST_CASE("int128: division by zero and the minimum divided by -1 throw", "[int1
 TEST_CASE("int128: every operation agrees with the native type", "[int128][equivalence]") {
 	nautilus::testing::forEachBackend([](auto& engine) { exerciseEveryOperation(engine); });
 }
+#ifdef ENABLE_MLIR_BACKEND
+// LLVM aligns an i128 to 16 bytes, but a slot of builtin.i128 is aligned to 8. An access that did not say so became an
+// aligned vector load, which faults or not depending on where the slot is in the frame.
+TEST_CASE("int128: accesses to a slot state its alignment", "[int128][mlir]") {
+	nautilus::engine::Options options;
+	options.setOption("engine.backend", std::string("mlir"));
+	options.setOption("mlir.eager_compilation", true);
+	options.setOption("dump.before_llvm_optimization", true);
+	const nautilus::engine::NautilusEngine engine(options);
+	auto function = engine.registerFunction(divide); // a division is a call, which gets the addresses of slots
+	REQUIRE(function(100, 7) == 14);
+	std::ifstream file {std::string(function.getExecutable()->getGeneratedFile("before_llvm_optimization"))};
+	const std::string ir {std::istreambuf_iterator<char>(file), {}};
+	REQUIRE(ir.find("store i128") != std::string::npos);
+	REQUIRE(ir.find("load i128") != std::string::npos);
+	size_t accesses = 0;
+	for (size_t at = ir.find("align "); at != std::string::npos; at = ir.find("align ", at + 1)) {
+		const auto begin = ir.rfind('\n', at) + 1;
+		const auto line = ir.substr(begin, ir.find('\n', at) - begin);
+		if (line.find("i128") != std::string::npos) {
+			INFO(line);
+			++accesses;
+			CHECK(line.find("align 16") == std::string::npos);
+		}
+	}
+	REQUIRE(accesses >= 3);
+}
+#endif
 TEST_CASE("int128: the fallbacks agree with the native type", "[int128][equivalence]") {
 	nautilus::testing::forEachBackend(
 	    [](auto& engine) {

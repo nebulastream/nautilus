@@ -1214,15 +1214,20 @@ private:
 		}
 	}
 
-	/// The alignment a load or store states: 0 is the natural alignment of the type, k in 1..13 is 2^(k-1) bytes.
-	static uint64_t alignmentOf(unsigned flags) {
+	/// The alignment a load or store states: 0 is the natural alignment of the type, k in 1..13 is 2^(k-1) bytes. For a
+	/// core type the natural alignment is LLVM's (the result 0). An extension type has its own, which may be smaller:
+	/// the slots of builtin.i128 are aligned to 8 bytes, but LLVM assumes 16 for an i128.
+	static uint64_t alignmentOf(unsigned flags, TypeId type) {
 		const auto code = flags & 15;
-		return code == 0 ? 0 : uint64_t {1} << (code - 1);
+		if (code != 0) {
+			return uint64_t {1} << (code - 1);
+		}
+		return nir::isExtension(type) ? ext::ExtensionRegistry::instance().type(static_cast<uint8_t>(type))->align : 0;
 	}
 
 	void lowerLoad(uint32_t id, const nir::Inst& inst) {
 		const auto type = static_cast<TypeId>(inst.type);
-		const auto alignment = alignmentOf(inst.flags);
+		const auto alignment = alignmentOf(inst.flags, type);
 		if (type == TypeId::Bool) {
 			// a bool occupies a byte in memory
 			auto raw = M::LLVM::LoadOp::create(builder_, loc_, builder_.getI8Type(), val(inst.a));
@@ -1241,7 +1246,7 @@ private:
 	}
 
 	void lowerStore(const nir::Inst& inst) {
-		const auto alignment = alignmentOf(inst.flags);
+		const auto alignment = alignmentOf(inst.flags, typeOfRef(inst.b));
 		auto value = val(inst.b);
 		if (typeOfRef(inst.b) == TypeId::Bool) {
 			value = M::arith::ExtUIOp::create(builder_, loc_, builder_.getI8Type(), value);
