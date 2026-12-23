@@ -184,7 +184,8 @@ NautilusExecutableRef loaded = nautilus_engine_load(engine, bytes, size, options
 An image contains the module with the functions it imports, and is independent of the backend. It can be loaded in
 another process if every address in it has a name; `nautilus_image_inspect` tells, and lists the functions and the
 bindings to provide. The namer that `nautilus_executable_save` takes names what has no name yet.
-[Engine and modules](engine.md) describes images in more detail.
+[Engine and modules](engine.md) describes images in more detail. `nautilus_engine_load` also takes artifacts (images
+with native code), which only the C++ API writes; it may compile the image instead of using the native code.
 
 ## The intermediate representation
 

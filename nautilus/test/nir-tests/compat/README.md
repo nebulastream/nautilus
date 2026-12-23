@@ -24,4 +24,4 @@ NAUTILUS_COMPAT_OUT=nautilus/test/nir-tests/compat/0.4.0 \
   build/full/nautilus/test/execution-tests/nautilus-execution-tests "[compat-write]"
 ```
 
-The build that wrote the artifact may use its payload, so the test of the rejection fails in it until the next link.
+The build that wrote the artifact may use its payload, so the test of the rejection fails in that build.

@@ -192,8 +192,8 @@ opened as drafts early and kept up to date with the branch.
 | 18 | GPU production features and validation: shared memory, atomics, warp ops, math; device-code caching, artifacts carrying the NIR image; Metal benchmarks and validation tooling, `docs/gpu.md` | M7.5–M7.7 | 13, 17 | 5–12 |
 | 19 | Documentation, migration guide, release validation, merge and tag | M8.1–M8.3 | 13–18 | 2.5–7 |
 
-**State and next steps (after the rebase onto `main` of December 2026).** The branch holds M1–M4 (but for
-M2.7), M5.1–M5.5 and M6.1–M6.4. It is rebased onto `main` instead of merged with it, so `main`'s fixes arrive as
+**State and next steps (after the rebase onto `main` of December 2026).** The branch holds M1–M6 (but for
+M2.7) and M7 without its hardware runs. It is rebased onto `main` instead of merged with it, so `main`'s fixes arrive as
 ordinary commits below the 0.4 work and what they need on the NIR pipeline is in a commit of its own on top.
 
 The pull requests did not land one per row of the table above, and the titles of the later ones do not use its
@@ -210,13 +210,14 @@ numbers. This is how they map:
 #570 and #580 (the first stacks) were closed without a merge; #596 replaced them. The sections below use the
 numbers of the table. Open rows, in the order their dependencies allow:
 
-1. **Row 13 (M5.6, M5.7, M5.9):** native payloads, the caches L0/L1/L2, compatibility fixtures. Needs row 12, which is in.
+1. **Row 13 (M5.6, M5.7, M5.9):** built. Open is the warm NebulaStream measurement, which needs NebulaStream.
 2. **Row 16 (M6.5–M6.7):** extension types, the plugin migration, the diagnostics catalog: built, see "PR 16 status" below.
 3. **Row 14 (M5.8, M5.10):** the C API and the playground MCP server; beside rows 13 and 16. The structured builder and
    the engine part of the C API are in ([M5.8, "As built"](#m58-c-api-on-nir--l--deps-m55)), and so is the MCP server
    ([M5.10](#m510-playground-mcp-server--m--deps-m49-and-the-runner-port-of-m42), "As built").
-4. **Rows 17 and 18 (M7):** the GPU plugin, after rows 13, 15 and 16.
-5. **Row 19 (M8):** documentation, release validation, merge and tag.
+4. **Rows 17 and 18 (M7):** built, and tested on the emulator. Open are the runs on Metal and NVIDIA hardware.
+5. **Row 19 (M8):** the documentation is written. [validation-0.4.0.md](validation-0.4.0.md) says which release criteria
+   hold and what the others need. Open: those, the decision about #626, the merge into `main` and the tag.
 
 M2.7 is not started. The external validation of §10 (M4.10, "Open: needs …") has not run: the NebulaStream job, the
 TPC-H job and the reference machine each need their owner.
