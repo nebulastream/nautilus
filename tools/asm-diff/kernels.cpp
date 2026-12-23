@@ -2,10 +2,12 @@
 // shapes that matter: counted loops, array walks at every element size, nested loops, selects, narrow and float
 // arithmetic, internal and external calls.
 //
-//   nautilus-asm-kernels run [reps [kernel]]   steady-state microseconds per call: the NIR and the 0.3 lowering are
+//   nautilus-asm-kernels run [reps [kernel [backend]]]
+//                                              steady-state microseconds per call: the NIR and the 0.3 lowering are
 //                                              compiled first and then timed in alternation (best of reps each), so
 //                                              that their ratio does not depend on code placement or on the machine's
-//                                              mood; pin the process to one core
+//                                              mood; pin the process to one core. The backend is asmjit unless named
+//                                              (tbc, tbc-jit, mlir, cpp); an empty kernel name runs all of them
 //   nautilus-asm-kernels dump [kernel]         the assembly of every kernel on both pipelines, between "== pipeline
 //                                              kernel" lines (tools/asm-diff/loop-diff.py counts the instructions of
 //                                              the loops)
@@ -50,6 +52,17 @@ val<int64_t> internalCallLoop(val<int32_t> n) {
 }
 int64_t nativeAdd(int64_t a, int64_t b) noexcept {
 	return a + b;
+}
+// the same callee, but one that may throw: the exception is captured and checked for after the call
+int64_t throwingAdd(int64_t a, int64_t b) {
+	return a + b;
+}
+val<int64_t> throwingCallLoop(val<int32_t> n) {
+	val<int64_t> acc = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		acc = invoke(throwingAdd, acc, val<int64_t>(1));
+	}
+	return acc;
 }
 val<int64_t> externalCallLoop(val<int32_t> n) {
 	val<int64_t> acc = 0;
@@ -136,6 +149,61 @@ val<int32_t> countNonZero(val<int32_t*> x, val<int32_t> n) {
 	}
 	return c;
 }
+// a running sum behind a filter; on random data the branch is mispredicted every other time
+val<int64_t> filterSum(val<int32_t*> x, val<int32_t> n, val<int32_t> t) {
+	val<int64_t> s = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int32_t> v = x[i];
+		if (v < t) {
+			s = s + static_cast<val<int64_t>>(v);
+		}
+	}
+	return s;
+}
+// the maximum of floats, as an aggregation writes it
+val<double> maxF64(val<double*> x, val<int32_t> n) {
+	val<double> m = x[0];
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<double> v = x[i];
+		m = select(v > m, v, m);
+	}
+	return m;
+}
+// a float compare that decides a branch
+val<int32_t> countAboveF64(val<double*> x, val<int32_t> n, val<double> t) {
+	val<int32_t> c = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		if (x[i] > t) {
+			c = c + 1;
+		}
+	}
+	return c;
+}
+// integers converted to float
+val<double> sumToF64(val<int32_t*> x, val<int32_t> n) {
+	val<double> s = 0.0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int32_t> v = x[i];
+		s = s + static_cast<val<double>>(v);
+	}
+	return s;
+}
+// division and remainder by constants: a digit sum, buckets of a hash
+val<int64_t> divConstI32(val<int32_t*> x, val<int32_t> n) {
+	val<int64_t> s = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int32_t> v = x[i] + i;
+		s = s + static_cast<val<int64_t>>(v / 10) + static_cast<val<int64_t>>(v % 8);
+	}
+	return s;
+}
+val<uint64_t> remConstU64(val<uint64_t*> x, val<int32_t> n) {
+	val<uint64_t> s = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		s = s + (x[i] + s) % val<uint64_t>(uint64_t {1009});
+	}
+	return s;
+}
 // narrow integers
 val<int8_t> narrow8(val<int8_t*> x, val<int32_t> n) {
 	val<int8_t> a = 0;
@@ -191,6 +259,24 @@ std::vector<float> f32X(N, 1.5f), f32Y(N, 0.75f);
 std::vector<int8_t> i8Data(N, 3);
 std::vector<int16_t> i16Data(N, 7);
 std::vector<int32_t> zeroish(N);
+std::vector<uint64_t> u64X(N, 123456789);
+std::vector<int32_t> randomI32 = [] {
+	std::vector<int32_t> v(N);
+	uint32_t state = 1;
+	for (auto& x : v) {
+		state = state * 1664525u + 1013904223u;
+		x = static_cast<int32_t>(state >> 16) % 1000;
+	}
+	return v;
+}();
+std::vector<int32_t> randomBits = [] {
+	auto v = randomI32;
+	for (auto& x : v) {
+		x = (x >> 3) & 1;
+	}
+	return v;
+}();
+std::vector<double> randomF64(randomI32.begin(), randomI32.end());
 } // namespace
 
 // A kernel: how to compile it on an engine and how to time one call of it.
@@ -219,6 +305,7 @@ static std::vector<Entry> entries() {
 	e.push_back(entry("fib", fib, [](auto& fn) { return fn(15000); }));
 	e.push_back(entry("internalCallLoop", internalCallLoop, [](auto& fn) { return fn(10000); }));
 	e.push_back(entry("externalCallLoop", externalCallLoop, [](auto& fn) { return fn(10000); }));
+	e.push_back(entry("throwingCallLoop", throwingCallLoop, [](auto& fn) { return fn(10000); }));
 	e.push_back(entry("sumArr", sumArr, [](auto& fn) { return fn(i32Data.data(), (int32_t) i32Data.size()); }));
 	e.push_back(entry("chain", chain, [](auto& fn) { return fn(57); }));
 	e.push_back(entry("nested", nested, [](auto& fn) { return fn(i32Data.data(), 1024, 1024); }));
@@ -228,6 +315,13 @@ static std::vector<Entry> entries() {
 	e.push_back(entry("dotF32", dotF32, [](auto& fn) { return fn(f32X.data(), f32Y.data(), N); }));
 	e.push_back(entry("selectLoop", selectLoop, [](auto& fn) { return fn(i64X.data(), N, int64_t {3}); }));
 	e.push_back(entry("countNonZero", countNonZero, [](auto& fn) { return fn(zeroish.data(), N); }));
+	e.push_back(entry("countRandom", countNonZero, [](auto& fn) { return fn(randomBits.data(), N); }));
+	e.push_back(entry("filterSum", filterSum, [](auto& fn) { return fn(randomI32.data(), N, 500); }));
+	e.push_back(entry("maxF64", maxF64, [](auto& fn) { return fn(randomF64.data(), N); }));
+	e.push_back(entry("countAboveF64", countAboveF64, [](auto& fn) { return fn(randomF64.data(), N, 500.0); }));
+	e.push_back(entry("sumToF64", sumToF64, [](auto& fn) { return fn(randomI32.data(), N); }));
+	e.push_back(entry("divConstI32", divConstI32, [](auto& fn) { return fn(randomI32.data(), N); }));
+	e.push_back(entry("remConstU64", remConstU64, [](auto& fn) { return fn(u64X.data(), N); }));
 	e.push_back(entry("narrow8", narrow8, [](auto& fn) { return fn(i8Data.data(), N); }));
 	e.push_back(entry("narrow16", narrow16, [](auto& fn) { return fn(i16Data.data(), N); }));
 	e.push_back(entry("manyArgsLoop", manyArgsLoop, [](auto& fn) { return fn(10000); }));
@@ -235,9 +329,17 @@ static std::vector<Entry> entries() {
 	return e;
 }
 
-static engine::Options options(bool nir, bool dump) {
+static engine::Options options(bool nir, bool dump, const std::string& backend = "asmjit") {
 	engine::Options op;
-	op.setOption("engine.backend", std::string("asmjit"));
+	const bool stitched = backend == "tbc-jit";
+	op.setOption("engine.backend", stitched ? std::string("tbc") : backend);
+	if (stitched) {
+		op.setOption("tbc.mode", std::string("jit"));
+	} else if (backend == "tbc") {
+		op.setOption("tbc.mode", std::string("interp"));
+	} else if (backend == "mlir") {
+		op.setOption("mlir.eager_compilation", true);
+	}
 	op.setOption("tracing.nirTracer", nir);
 	if (dump) {
 		op.setOption("dump.after_asmjit_assembly", true);
@@ -269,12 +371,13 @@ int main(int argc, char** argv) {
 	}
 	const int reps = argc > 2 ? atoi(argv[2]) : 11;
 	const std::string only = argc > 3 ? argv[3] : "";
+	const std::string backend = argc > 4 ? argv[4] : "asmjit";
 	std::printf("kernel\tnir_us\told_us\tnir/old\n");
 	for (const auto& e : entries()) {
 		if (!only.empty() && only != e.name) {
 			continue;
 		}
-		engine::NautilusEngine nirEngine(options(true, false)), oldEngine(options(false, false));
+		engine::NautilusEngine nirEngine(options(true, false, backend)), oldEngine(options(false, false, backend));
 		auto nirTimer = e.prepare(nirEngine);
 		auto oldTimer = e.prepare(oldEngine);
 		if (std::getenv("ONE_CALL") != nullptr) {

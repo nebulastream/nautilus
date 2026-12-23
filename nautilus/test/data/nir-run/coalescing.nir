@@ -1,0 +1,247 @@
+; Loop-carried values and the registers of block parameters. A backend may compute the next value of a parameter right
+; into the parameter's register, unless something still needs the old value: a later read in the block, the other
+; argument of the same edge, a landing pad.
+nir 1.0
+pointer #p0 = callee symbol "rt_throw"
+pointer #p1 = thunk symbol "rt_throw$thunk"
+pointer #p2 = destructor symbol "rt_destroy"
+callee #c0 = external #p0 : (i64) -> void
+callee #c1 = external #p2 : (ptr) -> void attrs(noUnwind)
+
+; the old counter is read after the new one is computed
+func export @oldAfterNew : (i64) -> i64 {
+^b0(%0: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%2: i64, %3: i64):
+  %4 = cmp.lt.s %2, %0
+  condbr %4, ^b2, ^b3
+^b2:
+  %6 = add %2, 1:i64
+  %7 = mul %2, 10:i64
+  %8 = add %3, %7
+  %9 = add %8, %6
+  br ^b1(%6, %9)
+^b3:
+  ret %3
+}
+; run @oldAfterNew(0) = 0
+; run @oldAfterNew(3) = 36
+
+; the old pointer is the base of an address whose load comes after the new pointer
+func export @pointerWalk : (i64) -> i64 {
+  alloca 32 align 8
+^b0(%0: i64):
+  %1 = alloca 0
+  store %1, 5:i64
+  %3 = add %1, 8:i64
+  store %3, 7:i64
+  %5 = add %1, 16:i64
+  store %5, 11:i64
+  br ^b1(%1, 0:i64, 0:i64)
+^b1(%8: ptr, %9: i64, %10: i64):
+  %11 = cmp.lt.s %9, %0
+  condbr %11, ^b2, ^b3
+^b2:
+  %13 = add %8, 8:i64
+  %14 = add %8, 8:i64
+  %15 = load %13 : i64
+  %16 = add %10, %15
+  %17 = add %9, 1:i64
+  br ^b1(%14, %17, %16)
+^b3:
+  ret %10
+}
+; run @pointerWalk(0) = 0
+; run @pointerWalk(2) = 18
+
+; a parameter of a merge block that is passed on to the loop header, with an arm that does nothing
+func export @countEven : (i64) -> i64 {
+^b0(%0: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%2: i64, %3: i64):
+  %4 = cmp.lt.s %2, %0
+  condbr %4, ^b2, ^b5
+^b2:
+  %6 = band %2, 1:i64
+  %7 = cmp.eq %6, 0:i64
+  condbr %7, ^b3, ^b4(%3)
+^b3:
+  %9 = add %3, 1:i64
+  br ^b4(%9)
+^b4(%11: i64):
+  %12 = add %2, 1:i64
+  br ^b1(%12, %11)
+^b5:
+  ret %3
+}
+; run @countEven(5) = 3
+; run @countEven(6) = 3
+
+; the same shape, but the merge block still reads the value of the header next to its own parameter
+func export @keepBoth : (i64) -> i64 {
+^b0(%0: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%2: i64, %3: i64):
+  %4 = cmp.lt.s %2, %0
+  condbr %4, ^b2, ^b5
+^b2:
+  %6 = band %2, 1:i64
+  %7 = cmp.eq %6, 0:i64
+  condbr %7, ^b3, ^b4(%3)
+^b3:
+  %9 = add %3, 1:i64
+  br ^b4(%9)
+^b4(%11: i64):
+  %12 = mul %11, 3:i64
+  %13 = sub %12, %3
+  %14 = add %2, 1:i64
+  br ^b1(%14, %13)
+^b5:
+  ret %3
+}
+; run @keepBoth(1) = 3
+; run @keepBoth(3) = 15
+
+; each new value is computed from the other old one
+func export @crossed : (i64) -> i64 {
+^b0(%0: i64):
+  br ^b1(0:i64, 10:i64, 20:i64)
+^b1(%2: i64, %3: i64, %4: i64):
+  %5 = cmp.lt.s %2, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = add %4, 1:i64
+  %8 = add %3, 1:i64
+  %9 = add %2, 1:i64
+  br ^b1(%9, %7, %8)
+^b3:
+  %11 = mul %3, 100:i64
+  %12 = add %11, %4
+  ret %12
+}
+; run @crossed(0) = 1020
+; run @crossed(1) = 2111
+; run @crossed(3) = 2313
+
+; one value for two parameters, and a parameter that nobody reads
+func export @sharedArgument : (i64) -> i64 {
+^b0(%0: i64):
+  br ^b1(0:i64, 0:i64, 0:i64, 0:i64)
+^b1(%2: i64, %3: i64, %4: i64, %5: i64):
+  %6 = cmp.lt.s %2, %0
+  condbr %6, ^b2, ^b3
+^b2:
+  %8 = add %3, %4
+  %9 = add %8, 1:i64
+  %10 = add %2, 1:i64
+  br ^b1(%10, %9, %9, %9)
+^b3:
+  %12 = add %3, %4
+  ret %12
+}
+; run @sharedArgument(0) = 0
+; run @sharedArgument(3) = 14
+
+; the landing pad reads the old value of the parameter, although the new one is already computed
+func export @padReadsOld : (i64) -> i64 {
+  alloca 8 align 8
+^b0(%0: i64):
+  %1 = alloca 0
+  br ^b1(0:i64, 100:i64)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, 3:i64
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = add %4, 1:i64
+  %8 = cmp.eq %3, %0
+  %9 = select %8, 9:i64, 0:i64
+  call #c0(%9) unwind ^b4 thunk #p1
+  %11 = add %3, 1:i64
+  br ^b1(%11, %7)
+^b3:
+  ret %4
+^b4 pad:
+  store %1, %4
+  call #c1(%1)
+  resume
+}
+; run @padReadsOld(7) = 103
+; log
+; run @padReadsOld(1) throws runtime_error
+; log -9, 101
+
+; a branch with moves on both edges, on the condition and on its opposite
+func export @bothEdges : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = cmp.lt.s %0, %1
+  condbr %2, ^b1(%0, %1), ^b1(%1, %0)
+^b1(%4: i64, %5: i64):
+  %6 = mul %4, 100:i64
+  %7 = add %6, %5
+  ret %7
+}
+; run @bothEdges(1, 2) = 102
+; run @bothEdges(2, 1) = 102
+
+; unsigned orderings that decide a branch, one bit for each of lt, le, gt, ge
+func export @unsigned64 : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = cmp.lt.u %0, %1
+  condbr %2, ^b1, ^b2(0:i64)
+^b1:
+  br ^b2(1:i64)
+^b2(%5: i64):
+  %6 = cmp.le.u %0, %1
+  condbr %6, ^b3, ^b4(%5)
+^b3:
+  %8 = add %5, 2:i64
+  br ^b4(%8)
+^b4(%10: i64):
+  %11 = cmp.gt.u %0, %1
+  condbr %11, ^b5, ^b6(%10)
+^b5:
+  %13 = add %10, 4:i64
+  br ^b6(%13)
+^b6(%15: i64):
+  %16 = cmp.ge.u %0, %1
+  condbr %16, ^b7, ^b8(%15)
+^b7:
+  %18 = add %15, 8:i64
+  br ^b8(%18)
+^b8(%20: i64):
+  ret %20
+}
+; run @unsigned64(1, -1) = 3
+; run @unsigned64(-1, 1) = 12
+; run @unsigned64(5, 5) = 10
+
+func export @unsigned32 : (i32, i32) -> i64 {
+^b0(%0: i32, %1: i32):
+  %2 = cmp.lt.u %0, %1
+  condbr %2, ^b1, ^b2(0:i64)
+^b1:
+  br ^b2(1:i64)
+^b2(%5: i64):
+  %6 = cmp.le.u %0, %1
+  condbr %6, ^b3, ^b4(%5)
+^b3:
+  %8 = add %5, 2:i64
+  br ^b4(%8)
+^b4(%10: i64):
+  %11 = cmp.gt.u %0, %1
+  condbr %11, ^b5, ^b6(%10)
+^b5:
+  %13 = add %10, 4:i64
+  br ^b6(%13)
+^b6(%15: i64):
+  %16 = cmp.ge.u %0, %1
+  condbr %16, ^b7, ^b8(%15)
+^b7:
+  %18 = add %15, 8:i64
+  br ^b8(%18)
+^b8(%20: i64):
+  ret %20
+}
+; run @unsigned32(1, -1) = 3
+; run @unsigned32(-1, 1) = 12
+; run @unsigned32(5, 5) = 10

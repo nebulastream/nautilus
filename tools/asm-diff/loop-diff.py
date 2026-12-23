@@ -5,7 +5,8 @@ usage: loop-diff.py ASM_KERNELS_BINARY [--tolerance N]
 
 Runs `nautilus-asm-kernels dump` (tools/asm-diff/kernels.cpp), which prints the assembly of every kernel on both
 pipelines, finds the loops (a backward jump to a label of the same function) and counts the instructions from the label
-to the jump. The lowering of NIR must not put more instructions into a loop than the 0.3 lowering did; this is what
+to the jump; an integer division counts as DIVISION_COST, since it is worth several cheap instructions to avoid one (a
+division by a constant becomes a multiplication and shifts). The lowering of NIR must not put more instructions into a loop than the 0.3 lowering did; this is what
 catches a redundant move in a loop-carried chain, which costs run time that the code size does not show.
 """
 import argparse
@@ -13,6 +14,8 @@ import re
 import subprocess
 import sys
 
+DIVISION_COST = 12  # about the latency of a 32-bit idiv; a 64-bit one takes longer still
+DIVISION = re.compile(r"^i?div\s")
 JUMP = re.compile(r"^(?:short\s+)?j[a-z]+\s+(L\d+)$")
 LABEL = re.compile(r"^(L\d+):$")
 SKIP = re.compile(r"^(\.|after_asmjit_assembly)")
@@ -31,7 +34,7 @@ def loops(text):
         if m:
             seen[m.group(1)] = n
             continue
-        n += 1
+        n += DIVISION_COST if DIVISION.match(line) else 1
         j = JUMP.match(line)
         if j and j.group(1) in seen:
             counts.append(n - seen[j.group(1)])

@@ -53,6 +53,7 @@ endif ()
 
 if (ENABLE_C_BACKEND)
     list(APPEND NAUTILUS_EXECUTION_TEST_SOURCES
+            backends/cpp/CPPOptimizationLevelTest.cpp
             backends/cpp/CPPTempFileTest.cpp)
 endif ()
 

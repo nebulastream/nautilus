@@ -95,6 +95,23 @@ namespace nautilus::compiler::tbc {
 	X(MUL_imm_i32, (opMulImm<int32_t>) )                                                                               \
 	X(MUL_imm_i64, (opMulImm<int64_t>) )
 
+// Indexed addresses: `a = b + index(c) * scale`, the address of an array element in one dispatch instead of a cast, a
+// multiplication and an addition. The index is an i32 (sign- or zero-extended) or an i64 register. The order is
+// index type * 4 + log2(scale); scale 1 of an i64 index is a plain ADD_i64 and only keeps the family regular.
+#define TBC_ADDR_LIST(X)                                                                                               \
+	X(ADDR_i32_x1, (opAddr<int32_t, 1>) )                                                                              \
+	X(ADDR_i32_x2, (opAddr<int32_t, 2>) )                                                                              \
+	X(ADDR_i32_x4, (opAddr<int32_t, 4>) )                                                                              \
+	X(ADDR_i32_x8, (opAddr<int32_t, 8>) )                                                                              \
+	X(ADDR_ui32_x1, (opAddr<uint32_t, 1>) )                                                                            \
+	X(ADDR_ui32_x2, (opAddr<uint32_t, 2>) )                                                                            \
+	X(ADDR_ui32_x4, (opAddr<uint32_t, 4>) )                                                                            \
+	X(ADDR_ui32_x8, (opAddr<uint32_t, 8>) )                                                                            \
+	X(ADDR_i64_x1, (opAddr<int64_t, 1>) )                                                                              \
+	X(ADDR_i64_x2, (opAddr<int64_t, 2>) )                                                                              \
+	X(ADDR_i64_x4, (opAddr<int64_t, 4>) )                                                                              \
+	X(ADDR_i64_x8, (opAddr<int64_t, 8>) )
+
 // Every 1-word value opcode: executes its body, then falls through to the next
 // instruction word. Comparison families are contiguous in EQ,NE,LT,LE,GT,GE
 // order (matching ir::CompareOperation::Comparator) so the lowering computes
@@ -138,7 +155,8 @@ namespace nautilus::compiler::tbc {
 	X(NEG_f32, (opNeg<float>) )                                                                                        \
 	X(NEG_f64, (opNeg<double>) )                                                                                       \
 	TBC_CAST_GRID(X)                                                                                                   \
-	TBC_IMM_ARITH_LIST(X)
+	TBC_IMM_ARITH_LIST(X)                                                                                              \
+	TBC_ADDR_LIST(X)
 
 // Control opcodes with hand-written handlers in every dispatch skin (they
 // modify ip / fp / the VM stack, or consume a second instruction word).
@@ -179,7 +197,15 @@ namespace nautilus::compiler::tbc {
 	X(CJMP_GT_i32, int32_t, >)                                                                                         \
 	X(CJMP_GT_i64, int64_t, >)                                                                                         \
 	X(CJMP_GE_i32, int32_t, >=)                                                                                        \
-	X(CJMP_GE_i64, int64_t, >=)
+	X(CJMP_GE_i64, int64_t, >=)                                                                                        \
+	X(CJMP_LT_ui32, uint32_t, <)                                                                                       \
+	X(CJMP_LT_ui64, uint64_t, <)                                                                                       \
+	X(CJMP_LE_ui32, uint32_t, <=)                                                                                      \
+	X(CJMP_LE_ui64, uint64_t, <=)                                                                                      \
+	X(CJMP_GT_ui32, uint32_t, >)                                                                                       \
+	X(CJMP_GT_ui64, uint64_t, >)                                                                                       \
+	X(CJMP_GE_ui32, uint32_t, >=)                                                                                      \
+	X(CJMP_GE_ui64, uint64_t, >=)
 
 enum class Op : uint16_t {
 #define TBC_ENUM_V(name, fn) name,
@@ -217,6 +243,8 @@ static_assert(opIndex(Op::BXOR_b) == opIndex(Op::BXOR_i8) + 8);
 static_assert(opIndex(Op::CAST_f64_f64) == opIndex(Op::CAST_i8_i8) + 99);
 static_assert(opIndex(Op::MOV_imm_ui64) == opIndex(Op::MOV_imm_i8) + 7);
 static_assert(opIndex(Op::CJMP_GE_i64) == opIndex(Op::CJMP_EQ_i32) + 11);
+static_assert(opIndex(Op::CJMP_GE_ui64) == opIndex(Op::CJMP_LT_ui32) + 7);
+static_assert(opIndex(Op::ADDR_i64_x8) == opIndex(Op::ADDR_i32_x1) + 11);
 static_assert(kOpCount < 65535);
 
 const char* opName(Op op);
