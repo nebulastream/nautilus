@@ -1,13 +1,35 @@
 
 #include "nautilus/compiler/backends/tbc/TBCVm.hpp"
+#include "nautilus/common/FiberState.hpp"
 #include "nautilus/compiler/backends/tbc/TBCHandlers.hpp"
+#include <algorithm>
 #include <dyncall.h>
+#include <memory>
 
 namespace nautilus::compiler::tbc {
 
 VMContext& tlsContext() {
+	if (auto* fiber = FiberState::current()) {
+		if (fiber->interpreterContext == nullptr) {
+			fiber->interpreterContext = std::make_shared<VMContext>();
+		}
+		return *static_cast<VMContext*>(fiber->interpreterContext.get());
+	}
 	static thread_local VMContext ctx;
 	return ctx;
+}
+
+void prepareStack(VMContext& ctx, const TBCProgram& program) {
+	constexpr size_t kDefaultStackSlots = 128 * 1024; // 1 MiB
+	// a block of GPU threads is hundreds of fibers, each with a kernel's shallow call depth
+	const size_t defaultSlots = FiberState::current() != nullptr ? kDefaultStackSlots / 16 : kDefaultStackSlots;
+	const size_t wantSlots = std::max<size_t>(static_cast<size_t>(program.minStackSlots), defaultSlots);
+	const bool idle = ctx.storage.empty() || ctx.sp == ctx.storage.data();
+	if (idle && ctx.storage.size() < wantSlots) {
+		ctx.storage.assign(wantSlots, 0);
+		ctx.sp = ctx.storage.data();
+		ctx.stackEnd = ctx.storage.data() + ctx.storage.size();
+	}
 }
 
 namespace {

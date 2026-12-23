@@ -369,17 +369,7 @@ uint64_t invoke(const TBCProgram& program, uint32_t functionIndex, const uint64_
 	}
 #endif
 	auto& ctx = tlsContext();
-
-	// Size (or grow) the per-thread stack. Growth is only safe while no frame
-	// is live, because frames hold interior pointers into the storage.
-	constexpr size_t kDefaultStackSlots = 128 * 1024; // 1 MiB
-	const size_t wantSlots = std::max<size_t>(static_cast<size_t>(program.minStackSlots), kDefaultStackSlots);
-	const bool idle = ctx.storage.empty() || ctx.sp == ctx.storage.data();
-	if (idle && ctx.storage.size() < wantSlots) {
-		ctx.storage.assign(wantSlots, 0);
-		ctx.sp = ctx.storage.data();
-		ctx.stackEnd = ctx.storage.data() + ctx.storage.size();
-	}
+	prepareStack(ctx, program);
 
 	const TBCFunction& fn = program.functions[functionIndex];
 
