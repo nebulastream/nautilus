@@ -131,7 +131,14 @@ constexpr uint8_t kScaledIndex = 4;   ///< a scaled index that every address add
 constexpr uint8_t kExtendedIndex = 8; ///< the extension of a 32-bit index that the address it belongs to folds
 
 constexpr uint8_t kEmitsCompare = 1; ///< a `condbr` or `select` that emits the compare of its condition itself
-constexpr uint8_t kNotEmitted = 2;   ///< a compare that its users emit
+constexpr uint8_t kNotEmitted = 2;   ///< a compare (or a chain of them) that its user emits
+constexpr uint8_t kChain = 4;        ///< an `and` / `or` of compares that is emitted as conditional compares
+
+/// What a conditional compare continues: the value of the compares before it, and how the next one joins them.
+struct Chained {
+	CC holdsIf;
+	bool isAnd;
+};
 
 /// What a compare leaves for a branch to read: the flags under a condition, or a register that is compared with zero.
 struct Test {
@@ -222,6 +229,7 @@ public:
 
 		if (statistics_ != nullptr && branchFusion_) {
 			statistics_->add("asmjit.lowering.fusedBranches", fusedBranches_);
+			statistics_->add("asmjit.lowering.chainedCompares", chainedCompares_);
 		}
 		if (statistics_ != nullptr && constFolding_) {
 			statistics_->add("asmjit.lowering.foldedImmediates", foldedImmediates_);
@@ -290,6 +298,7 @@ private:
 	     inlining_ = true, loopRotation_ = true, tailDuplication_ = true, constantDivision_ = true,
 	     ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
+	int64_t chainedCompares_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
 	        duplicatedTails_ = 0, fusedSelects_ = 0, constantDivisions_ = 0, convertedIfs_ = 0;
 
@@ -1040,6 +1049,13 @@ private:
 	}
 
 	void lowerBitwise(N op, uint32_t id, const nir::Inst& inst) {
+		if (const auto fused = F().fusedCompare[id]; fused != 0) {
+			if ((fused & kNotEmitted) == 0) {
+				const auto test = emitCondition(id, false);
+				cc.cset(defGp(id).w(), Imm(static_cast<uint32_t>(test.cond)));
+			}
+			return;
+		}
 		const auto t = static_cast<TypeId>(inst.type);
 		const unsigned ow = opBitsOf(t);
 		Ref a = inst.a, b = inst.b;
@@ -1369,8 +1385,41 @@ private:
 		}
 	}
 
+	/// Flags (NZCV) under which `cond` holds, or does not.
+	static uint32_t flagsFor(CC cond, bool holds) {
+		constexpr uint32_t N = 8, Z = 4, C = 2;
+		switch (cond) {
+		case CC::kEQ:
+		case CC::kLE:
+			return holds ? Z : 0;
+		case CC::kNE:
+		case CC::kGT:
+			return holds ? 0 : Z;
+		case CC::kHS:
+		case CC::kHI:
+			return holds ? C : 0;
+		case CC::kLO:
+		case CC::kLS:
+			return holds ? 0 : C;
+		case CC::kLT:
+		case CC::kMI:
+			return holds ? N : 0;
+		case CC::kGE:
+			return holds ? 0 : N;
+		default:
+			throw RuntimeException("asmjit: a condition that no compare has");
+		}
+	}
+
+	/// The last two operands of a conditional compare whose own condition is `cond`. It compares where the compares
+	/// before it leave the result open; where they decide it, it sets flags under which `cond` says so.
+	static std::pair<Imm, Imm> chainOperands(const Chained& chained, CC cond) {
+		const CC compareIf = chained.isAnd ? chained.holdsIf : arm::negateCond(chained.holdsIf);
+		return {Imm(flagsFor(cond, !chained.isAnd)), Imm(static_cast<uint32_t>(compareIf))};
+	}
+
 	/// The compare of `cmp`: flags under a condition, or a register tested against zero for an `eq`/`ne` with zero.
-	Test emitIntegerCompare(const nir::Inst& cmp, bool allowZeroTest) {
+	Test emitIntegerCompare(const nir::Inst& cmp, bool allowZeroTest, const Chained* chained = nullptr) {
 		unsigned predicate = cmp.flags & 7;
 		const auto type = typeOfRef(cmp.a);
 		const bool isUnsigned = (cmp.flags & 8) != 0 || type == TypeId::Ptr;
@@ -1410,12 +1459,24 @@ private:
 			}
 			k &= maskOf(ow);
 			const uint64_t negated = (uint64_t {0} - k) & maskOf(ow);
-			if (isAddSubImm(k)) {
+			constexpr uint64_t MAX_CHAINED = 31;
+			if (chained != nullptr) {
+				const auto [flags, compareIf] = chainOperands(*chained, t.cond);
+				if (k <= MAX_CHAINED) {
+					cc.ccmp(view(left, ow), Imm(k), flags, compareIf);
+					++foldedImmediates_;
+					return t;
+				}
+				if (negated <= MAX_CHAINED && (predicate == 0 || predicate == 1)) {
+					cc.ccmn(view(left, ow), Imm(negated), flags, compareIf);
+					++foldedImmediates_;
+					return t;
+				}
+			} else if (isAddSubImm(k)) {
 				cc.cmp(view(left, ow), Imm(k));
 				++foldedImmediates_;
 				return t;
-			}
-			if (k != 0 && isAddSubImm(negated) && (predicate == 0 || predicate == 1)) {
+			} else if (k != 0 && isAddSubImm(negated) && (predicate == 0 || predicate == 1)) {
 				// `cmn x, #-k` sets the flags that decide equality like `cmp x, #k`
 				cc.cmn(view(left, ow), Imm(negated));
 				++foldedImmediates_;
@@ -1428,7 +1489,12 @@ private:
 			extendNarrow(e, right, bits, signedOrder);
 			right = e;
 		}
-		cc.cmp(view(left, ow), view(right, ow));
+		if (chained != nullptr) {
+			const auto [flags, compareIf] = chainOperands(*chained, t.cond);
+			cc.ccmp(view(left, ow), view(right, ow), flags, compareIf);
+		} else {
+			cc.cmp(view(left, ow), view(right, ow));
+		}
 		return t;
 	}
 
@@ -1453,14 +1519,71 @@ private:
 	}
 
 	/// The compare of `cmp`, of integers or floats.
-	Test emitCompare(const nir::Inst& cmp, bool allowZeroTest) {
+	Test emitCompare(const nir::Inst& cmp, bool allowZeroTest, const Chained* chained = nullptr) {
 		if (!isFp(typeOfRef(cmp.a))) {
-			return emitIntegerCompare(cmp, allowZeroTest);
+			return emitIntegerCompare(cmp, allowZeroTest, chained);
 		}
-		cc.fcmp(vec(cmp.a), vec(cmp.b));
 		Test test;
 		test.cond = floatCondition(cmp.flags & 7);
+		const Vec left = vec(cmp.a), right = vec(cmp.b);
+		if (chained != nullptr) {
+			const auto [flags, compareIf] = chainOperands(*chained, test.cond);
+			cc.fccmp(left, right, flags, compareIf);
+		} else {
+			cc.fcmp(left, right);
+		}
 		return test;
+	}
+
+	/// Condition `id`: a compare, or a chain of them (kChain), `cmp` and a `ccmp` for each one after the first.
+	Test emitCondition(uint32_t id, bool allowZeroTest) {
+		const auto& f = F();
+		if (static_cast<N>(f.insts[id].op) == N::Cmp) {
+			return emitCompare(f.insts[id], allowZeroTest);
+		}
+		std::vector<uint32_t> links; // from the last one to the first
+		uint32_t first = id;
+		while (static_cast<N>(f.insts[first].op) != N::Cmp) {
+			links.push_back(first);
+			first = chainSides(f.insts[first]).first;
+		}
+		Test test = emitCompare(f.insts[first], false);
+		for (size_t k = links.size(); k-- > 0;) {
+			const auto& link = f.insts[links[k]];
+			const Chained chained {test.cond, static_cast<N>(link.op) == N::And};
+			test = emitCompare(f.insts[chainSides(link).second], false, &chained);
+			++chainedCompares_;
+		}
+		return test;
+	}
+
+	/// The operands of an `and` / `or` in a chain: what comes first, and the compare that is added to it.
+	std::pair<Ref, Ref> chainSides(const nir::Inst& link) const {
+		return static_cast<N>(f_->insts[link.b].op) == N::Cmp ? std::make_pair(link.a, link.b)
+		                                                      : std::make_pair(link.b, link.a);
+	}
+
+	/// Marks the `and` / `or` `id` as conditional compares if its operands are compares, one of them possibly such a
+	/// chain itself, that nothing else reads.
+	void findChain(uint32_t id) {
+		auto& f = F();
+		const auto& inst = f.insts[id];
+		uint32_t compares = 0;
+		for (const Ref r : {inst.a, inst.b}) {
+			if (!nir::isValueRef(r) || f.useCount[r] != 1 || f.blockOf[r] != f.blockOf[id]) {
+				return;
+			}
+			const bool isCompare = static_cast<N>(f.insts[r].op) == N::Cmp;
+			if (!isCompare && f.fusedCompare[r] != kChain) {
+				return;
+			}
+			compares += isCompare ? 1 : 0;
+		}
+		if (compares != 0) {
+			f.fusedCompare[inst.a] |= kNotEmitted;
+			f.fusedCompare[inst.b] |= kNotEmitted;
+			f.fusedCompare[id] = kChain;
+		}
 	}
 
 	void emitBranchOn(const Test& test, bool jumpIfTrue, const Label& target) {
@@ -1500,24 +1623,37 @@ private:
 	void markFusedCompares() {
 		auto& f = F();
 		for (uint32_t id = 0; id < f.insts.size(); ++id) {
-			if (static_cast<N>(f.insts[id].op) != N::Cmp) {
+			const auto op = static_cast<N>(f.insts[id].op);
+			if ((op == N::And || op == N::Or) && branchFusion_) {
+				findChain(id);
+			}
+			if (op != N::Cmp && f.fusedCompare[id] != kChain) {
 				continue;
 			}
 			if (const auto branch = fusedCondBrOf(id); branch != nir::NONE) {
 				f.fusedCompare[branch] = kEmitsCompare;
-				f.fusedCompare[id] = kNotEmitted;
+				f.fusedCompare[id] |= kNotEmitted;
 			} else if (const uint32_t user = f.soleUser[id]; branchFusion_ && selectCmov_ && user != nir::NONE &&
 			                                                 static_cast<N>(f.insts[user].op) == N::Select &&
 			                                                 f.insts[user].a == id &&
 			                                                 f.blockOf[user] == f.blockOf[id]) {
 				f.fusedCompare[user] = kEmitsCompare;
-				f.fusedCompare[id] = kNotEmitted;
+				f.fusedCompare[id] |= kNotEmitted;
 			}
 		}
 	}
 
+	/// Whether a choice between `yes` and `no` is the condition itself (true) or its negation (false) as a number.
+	std::optional<bool> zeroOrOne(Ref yes, Ref no) const {
+		const auto a = constOf(yes), b = constOf(no);
+		if (!a.has_value() || !b.has_value() || !constFolding_ || isFp(typeOfRef(yes)) || *a + *b != 1 || *a > 1) {
+			return std::nullopt;
+		}
+		return *a == 1;
+	}
+
 	void lowerCompare(uint32_t id, const nir::Inst& inst) {
-		if (F().fusedCompare[id] == kNotEmitted) {
+		if ((F().fusedCompare[id] & kNotEmitted) != 0) {
 			return; // its user emits it (a branch may be lowered before the compare)
 		}
 		const auto test = emitCompare(inst, false);
@@ -1530,10 +1666,14 @@ private:
 		if (selectCmov_) {
 			CC holdsIf = CC::kNE;
 			if (F().fusedCompare[id] == kEmitsCompare) {
-				holdsIf = emitCompare(F().insts[inst.a], false).cond;
+				holdsIf = emitCondition(inst.a, false).cond;
 				++fusedSelects_;
 			} else {
 				cc.cmp(gp(inst.a).w(), Imm(0));
+			}
+			if (const auto flag = zeroOrOne(inst.b, inst.c)) {
+				cc.cset(defGp(id).w(), Imm(static_cast<uint32_t>(*flag ? holdsIf : arm::negateCond(holdsIf))));
+				return;
 			}
 			// (loading a constant leaves the flags alone)
 			const Imm holds(static_cast<uint32_t>(holdsIf));
@@ -2024,7 +2164,7 @@ private:
 	Test emitBranchCondition(uint32_t id, const nir::Inst& inst, bool allowZeroTest) {
 		if (F().fusedCompare[id] != 0) {
 			++fusedBranches_;
-			return emitCompare(F().insts[inst.a], allowZeroTest);
+			return emitCondition(inst.a, allowZeroTest);
 		}
 		Test test;
 		if (allowZeroTest) {
