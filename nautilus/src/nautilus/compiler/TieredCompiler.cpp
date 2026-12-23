@@ -11,6 +11,7 @@
 #ifdef ENABLE_COMPILER
 
 #include "nautilus/CompilableFunction.hpp"
+#include "nautilus/common/CurrentException.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/ModuleCache.hpp"
 #include "nautilus/compiler/PromotionService.hpp"

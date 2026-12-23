@@ -1,7 +1,7 @@
 // Native payloads (docs/plans/nautilus-0.4/07-serialization.md §2.1, §2.2, plan M5.6): one relocatable object for a
 // self-contained module, and the linking of such an object into another process.
 #include "nautilus/CompilationStatistics.hpp"
-#include "nautilus/compiler/PromotionService.hpp"
+#include "nautilus/common/CurrentException.hpp"
 #include "nautilus/compiler/backends/mlir/ExceptionPersonality.hpp"
 #include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
 #include "nautilus/compiler/backends/mlir/LLVMIROptimizer.hpp"

@@ -1,7 +1,7 @@
 #include "nautilus/ModuleImage.hpp"
+#include "nautilus/common/CurrentException.hpp"
 #include "nautilus/common/ProcessImage.hpp"
 #include "nautilus/compiler/CompilationPipeline.hpp"
-#include "nautilus/compiler/PromotionService.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"

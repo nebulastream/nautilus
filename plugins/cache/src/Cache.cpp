@@ -3,6 +3,7 @@
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Executable.hpp"
 #include "nautilus/Module.hpp"
+#include "nautilus/common/CurrentException.hpp"
 #include "nautilus/common/ProcessImage.hpp"
 #include "nautilus/compiler/CompilationPipeline.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"

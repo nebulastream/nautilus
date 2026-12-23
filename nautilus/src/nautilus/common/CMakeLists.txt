@@ -2,6 +2,7 @@
          TypedValueRefHolder.cpp
          File.cpp
          ChunkPool.cpp
+         CurrentException.cpp
          ExceptionTransport.cpp
          ExplicitExit.cpp
          DeclarationChecks.cpp
