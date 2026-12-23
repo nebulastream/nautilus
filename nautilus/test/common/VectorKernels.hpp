@@ -251,6 +251,241 @@ inline uint64_t mixBits(uint64_t a, uint64_t b) noexcept {
 	return x ^ (x >> 29);
 }
 
+/// A random loop over three columns: calculations of every type, filters inside filters, stores to the row's place of
+/// one column, appends to another, and sums. The pass need not vectorize it.
+class RandomKernel {
+public:
+	explicit RandomKernel(uint64_t seed) : random_(seed) {
+	}
+
+	VectorKernel make() {
+		static constexpr std::array ARGS = {Arg::I8, Arg::I16, Arg::I32, Arg::I64, Arg::F32, Arg::F64};
+		VectorKernel kernel {"random", {}, "", false, true, ""};
+		floatSum_ = below(3) == 0;
+		std::string params;
+		for (int c = 0; c < 3; ++c) {
+			columns_[c] = below(ARGS.size());
+			kernel.args.push_back(ARGS[columns_[c]]);
+			params += "%c" + std::to_string(c) + ": ptr, ";
+		}
+		for (const auto a : {Arg::Out, Arg::Out, Arg::Rows, Arg::Bound}) {
+			kernel.args.push_back(a);
+		}
+		stored_ = below(TYPES.size());
+		appended_ = below(TYPES.size());
+		values_ = {{"%i", I64}, {"%c", I64}};
+		const auto row = statements(1, {"%k", "%s", "%d"}, final_);
+		kernel.body =
+		    "nir 1.0\n\nfunc export @kernel : (ptr, ptr, ptr, ptr, ptr, i64, i64) -> " +
+		    std::string(floatSum_ ? "f64" : "i64") + " {\n^b0(" + params +
+		    "%stores: ptr, %appends: ptr, %n: i64, %c: i64):\n  br ^head(0:i64, 0:i64, 0:i64, 0.0:f64)\n"
+		    "^head(%i: i64, %k: i64, %s: i64, %d: f64):\n  %more = cmp.lt.s %i, %n\n"
+		    "  condbr %more, ^row, ^end\n^row:\n" +
+		    row + "  %nexti = add %i, 1:i64\n  br ^head(%nexti, " + final_[0] + ", " + final_[1] + ", " + final_[2] +
+		    ")\n^end:\n" +
+		    (floatSum_ ? "  ret %d\n}\n" : "  %both = mul %k, 1000003:i64\n  %r = add %both, %s\n  ret %r\n}\n");
+		return kernel;
+	}
+
+private:
+	static constexpr std::array<const char*, 6> TYPES = {"i8", "i16", "i32", "i64", "f32", "f64"};
+	static constexpr std::array<int, 6> SIZES = {1, 2, 4, 8, 4, 8};
+	static constexpr size_t I64 = 3, F32 = 4, F64 = 5;
+	/// The names of the append position, the integer sum and the float sum at some point of the row.
+	using State = std::array<std::string, 3>;
+	struct Value {
+		std::string name;
+		size_t type;
+	};
+
+	std::mt19937_64 random_;
+	std::vector<Value> values_;
+	std::array<size_t, 3> columns_ {};
+	size_t stored_ = 0, appended_ = 0;
+	bool floatSum_ = false;
+	State final_;
+	int names_ = 0;
+
+	size_t below(size_t n) {
+		return static_cast<size_t>(random_() % n);
+	}
+	std::string fresh(const char* prefix) {
+		return prefix + std::to_string(names_++);
+	}
+	static bool isFloat(size_t type) {
+		return type >= F32;
+	}
+	std::string define(std::string& out, size_t type, const std::string& what) {
+		const auto name = fresh("%v");
+		out += "  " + name + " = " + what + "\n";
+		values_.push_back({name, type});
+		return name;
+	}
+	std::string literal(size_t type) {
+		const auto n = static_cast<int>(below(21)) - 10;
+		return std::to_string(n) + (isFloat(type) ? ".5:" : ":") + TYPES[type];
+	}
+
+	/// A value of the type: one that exists, a constant, or a conversion of another.
+	std::string any(std::string& out, size_t type) {
+		std::vector<std::string> fitting;
+		for (const auto& v : values_) {
+			if (v.type == type) {
+				fitting.push_back(v.name);
+			}
+		}
+		if (!fitting.empty() && below(4) != 0) {
+			return fitting[below(fitting.size())];
+		}
+		if (below(4) == 0) {
+			return literal(type);
+		}
+		const auto from = values_[below(values_.size())];
+		if (from.type == type) {
+			return from.name;
+		}
+		std::string cast;
+		if (isFloat(type)) {
+			cast = isFloat(from.type) ? (type == F64 ? "fpext" : "fptrunc") : below(3) != 0 ? "sitofp" : "uitofp";
+		} else if (isFloat(from.type)) {
+			cast = below(3) != 0 ? "fptosi" : "fptoui";
+		} else {
+			cast = SIZES[type] < SIZES[from.type] ? "trunc" : below(2) != 0 ? "sext" : "zext";
+		}
+		return define(out, type, "cast." + cast + " " + from.name + " : " + TYPES[type]);
+	}
+
+	std::string condition(std::string& out, int depth = 0) {
+		const auto name = fresh("%t");
+		if (depth < 2 && below(4) == 0) {
+			const auto a = condition(out, depth + 1), b = condition(out, depth + 1);
+			static constexpr std::array OPS = {"and", "or"};
+			out += "  " + name + " = " + OPS[below(2)] + " " + a + ", " + b + "\n";
+			return name;
+		}
+		const auto type = values_[below(values_.size())].type;
+		const auto a = any(out, type), b = any(out, type);
+		static constexpr std::array KINDS = {"eq", "ne", "lt", "le", "gt", "ge"};
+		const auto kind = below(KINDS.size());
+		const std::string sign = isFloat(type) || kind < 2 ? "" : below(2) != 0 ? ".s" : ".u";
+		out += "  " + name + " = cmp." + KINDS[kind] + sign + " " + a + ", " + b + "\n";
+		return name;
+	}
+
+	void calculate(std::string& out) {
+		const auto type = values_[below(values_.size())].type;
+		const auto a = any(out, type);
+		switch (below(8)) {
+		case 0: {
+			const auto t = condition(out);
+			const auto b = any(out, type);
+			define(out, type, "select " + t + ", " + a + ", " + b);
+			return;
+		}
+		case 1:
+			define(out, type, (isFloat(type) ? "fneg " : "bnot ") + a);
+			return;
+		case 2:
+			if (!isFloat(type)) {
+				static constexpr std::array OPS = {"shl", "shr.s", "shr.u"};
+				const auto by = std::to_string(below(8 * SIZES[type])) + ":" + TYPES[type];
+				define(out, type, std::string(OPS[below(3)]) + " " + a + ", " + by);
+				return;
+			}
+			[[fallthrough]];
+		default: {
+			static constexpr std::array FLOAT = {"add", "sub", "mul", "div"};
+			static constexpr std::array INT = {"add", "sub", "mul", "band", "bor", "bxor"};
+			const auto b = any(out, type);
+			define(out, type,
+			       std::string(isFloat(type) ? FLOAT[below(FLOAT.size())] : INT[below(INT.size())]) + " " + a + ", " +
+			           b);
+		}
+		}
+	}
+
+	std::string place(std::string& out, const std::string& base, const std::string& index, size_t type) {
+		const auto offset = fresh("%o"), address = fresh("%p");
+		out += "  " + offset + " = mul " + index + ", " + std::to_string(SIZES[type]) + ":i64\n";
+		out += "  " + address + " = add " + base + ", " + offset + "\n";
+		return address;
+	}
+
+	/// Some statements, and in `after` the state behind them.
+	std::string statements(int depth, State state, State& after) {
+		std::string out;
+		for (auto count = 2 + below(4); count > 0; --count) {
+			switch (below(9)) {
+			case 0:
+			case 1:
+			case 2: {
+				const auto c = below(3);
+				const auto address = place(out, "%c" + std::to_string(c), "%i", columns_[c]);
+				define(out, columns_[c], "load " + address + " : " + TYPES[columns_[c]]);
+				break;
+			}
+			case 3: {
+				const auto value = any(out, stored_);
+				out += "  store " + place(out, "%stores", "%i", stored_) + ", " + value + "\n";
+				break;
+			}
+			case 4: {
+				const auto value = any(out, appended_);
+				const auto next = fresh("%k");
+				const auto address = place(out, "%appends", state[0], appended_);
+				out += "  store " + address + ", " + value + "\n  " + next + " = add " + state[0] + ", 1:i64\n";
+				state[0] = next;
+				break;
+			}
+			case 5: {
+				const size_t which = floatSum_ ? 2 : 1;
+				const auto value = any(out, floatSum_ ? F64 : I64);
+				const auto next = fresh("%s");
+				out += "  " + next + " = add " + state[which] + ", " + value + "\n";
+				state[which] = next;
+				break;
+			}
+			case 6:
+				if (depth <= 3) {
+					out += filter(depth, state);
+					break;
+				}
+				[[fallthrough]];
+			default:
+				calculate(out);
+				break;
+			}
+		}
+		after = state;
+		return out;
+	}
+
+	/// `if (t) { ... } else { ... }`, the second part empty as often as not.
+	std::string filter(int depth, State& state) {
+		std::string out;
+		const auto t = condition(out);
+		const auto id = std::to_string(names_++);
+		const auto outer = values_.size();
+		State yes, no = state;
+		const auto taken = statements(depth + 1, state, yes);
+		values_.resize(outer);
+		const bool hasElse = below(2) == 0;
+		const auto other = hasElse ? statements(depth + 1, state, no) : std::string();
+		values_.resize(outer);
+		const auto arguments = [](const State& s) {
+			return "(" + s[0] + ", " + s[1] + ", " + s[2] + ")";
+		};
+		out += "  condbr " + t + ", ^yes" + id + ", " + (hasElse ? "^no" + id : "^join" + id + arguments(state)) + "\n";
+		out += "^yes" + id + ":\n" + taken + "  br ^join" + id + arguments(yes) + "\n";
+		if (hasElse) {
+			out += "^no" + id + ":\n" + other + "  br ^join" + id + arguments(no) + "\n";
+		}
+		state = {"%k_" + id, "%s_" + id, "%d_" + id};
+		out += "^join" + id + "(" + state[0] + ": i64, " + state[1] + ": i64, " + state[2] + ": f64):\n";
+		return out;
+	}
+};
+
 inline const std::vector<VectorKernel>& vectorKernels() {
 	static const std::vector<VectorKernel> kernels = [] {
 		using enum Arg;
@@ -417,6 +652,34 @@ inline const std::vector<VectorKernel>& vectorKernels() {
 ^b4:
 )",
 		                    "", " %n")});
+		// branches on constants: exits that are never taken, and one side of an `if`
+		all.push_back({"constantBranches",
+		               {I64, Out, Rows, Bound},
+		               "filter, append",
+		               false,
+		               true,
+		               loop("%a: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64", ", %k: i64", ", 0:i64",
+		                    R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  condbr false:bool, ^b9, ^b3
+^b3:
+  condbr true:bool, ^b5(%v), ^b4
+^b4:
+  %u = mul %v, 7:i64
+  condbr true:bool, ^b5(%u), ^b9
+^b5(%w: i64):
+  %t = cmp.lt.s %w, %c
+  condbr %t, ^b6, ^b7(%k)
+^b6:
+  %ko = mul %k, 8:i64
+  %kp = add %out, %ko
+  store %kp, %w
+  %k1 = add %k, 1:i64
+  br ^b7(%k1)
+^b7(%k2: i64):
+)",
+		                    ", %k2", " %k")});
 		all.push_back({"filteredDoubleSum",
 		               {F64, F64, Rows, F64Bound},
 		               "ordered float sum",

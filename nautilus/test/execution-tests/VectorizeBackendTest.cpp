@@ -11,7 +11,9 @@
 #include "nautilus/nir/Verifier.hpp"
 #include "nautilus/options.hpp"
 #include "nautilus/passes/Passes.hpp"
+#include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <cstdlib>
 #include <functional>
 #include <utility>
 
@@ -143,6 +145,26 @@ TEST_CASE("vectorized loops on every backend") {
 					if (isa == "scalar") {
 						CHECK((note.find("not vectorized") == std::string::npos) == kernel.vectorized);
 					}
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("random vectorized loops on every backend") {
+	const char* wanted = std::getenv("NAUTILUS_VECTORIZE_LOOPS"); // more of them for a long run
+	for (const auto& backend : backends()) {
+		for (const std::string isa : {"auto", "avx2", "scalar"}) {
+			DYNAMIC_SECTION(backend << " " << isa) {
+				engine::Options options;
+				options.setOption("ir.vectorize.isa", isa);
+				uint64_t loops = wanted != nullptr ? std::strtoull(wanted, nullptr, 10) : 40;
+				if (backend == "cpp") {
+					loops = std::min<uint64_t>(loops, 3);
+				}
+				for (uint64_t seed = 0; seed < loops; ++seed) {
+					INFO("seed " << seed);
+					check(testing::RandomKernel(seed).make(), backend, options, 10);
 				}
 			}
 		}

@@ -6,7 +6,9 @@
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include "nautilus/passes/Passes.hpp"
+#include <array>
 #include <catch2/catch_all.hpp>
+#include <cstdlib>
 
 using namespace nautilus;
 using namespace nautilus::nir;
@@ -128,4 +130,35 @@ TEST_CASE("vectorized loops compute what the original loops do", "[nir][vectoriz
 			compare(kernel, m, *scalar, 60);
 		}
 	}
+}
+
+TEST_CASE("random loops compute what they did before", "[nir][vectorize]") {
+	const char* wanted = std::getenv("NAUTILUS_VECTORIZE_LOOPS"); // more of them for a long run
+	const uint64_t loops = wanted != nullptr ? std::strtoull(wanted, nullptr, 10) : 400;
+	const std::array targets = {VectorTarget::Isa::Avx512, VectorTarget::Isa::Avx2, VectorTarget::Isa::Neon};
+	uint64_t vectorizedLoops = 0;
+	for (uint64_t seed = 0; seed < loops; ++seed) {
+		const auto kernel = testing::RandomKernel(seed).make();
+		INFO("seed " << seed << "\n" << kernel.body);
+		const auto m = parseOk(kernel.body);
+		passes::VectorizeConfig config;
+		config.target = target(targets[seed % targets.size()]);
+		const auto vectorized = apply(passes::makeVectorizePass(config), m, nullptr);
+		if (!vectorized) {
+			continue;
+		}
+		++vectorizedLoops;
+		INFO(print(*vectorized));
+		compare(kernel, m, *vectorized, 12);
+		if (const auto legal = apply(passes::makeLegalizeVectorsPass(config.target), *vectorized)) {
+			INFO(print(*legal));
+			compare(kernel, m, *legal, 6);
+		}
+		const auto scalar = apply(passes::makeLegalizeVectorsPass(VectorTarget {}), *vectorized);
+		REQUIRE(scalar.has_value());
+		compare(kernel, m, *scalar, 6);
+	}
+	INFO(vectorizedLoops << " of " << loops << " loops were vectorized");
+	REQUIRE(vectorizedLoops > loops / 3);
+	SUCCEED();
 }

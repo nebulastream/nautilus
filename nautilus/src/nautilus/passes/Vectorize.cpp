@@ -2098,8 +2098,41 @@ public:
 private:
 	VectorizeConfig config_;
 
+	/// Makes a branch on a constant a jump and drops the blocks that only the other edge reached. Traced code has such
+	/// branches (a flag for `break` that no row sets), and a loop would look as if it had an early exit.
+	static void foldConstantBranches(MutableFunction& fn, const nir::Module& in) {
+		bool changed = false;
+		for (auto& block : fn.blocks) {
+			auto& t = block.terminator();
+			if (static_cast<Op>(t.inst.op) != Op::CondBr || !nir::isConstRef(t.inst.a)) {
+				continue;
+			}
+			// [prob, n, n arguments, block, m, m arguments]
+			const uint32_t yesArgs = t.list[1];
+			const bool taken = in.consts.record(t.inst.a).bits != 0;
+			const uint32_t target = taken ? t.inst.b : t.list[2 + yesArgs];
+			const auto count = t.list.begin() + (taken ? 1 : 3 + yesArgs);
+			std::vector<uint32_t> list(count, count + 1 + *count);
+			t.inst = nir::Inst {static_cast<uint16_t>(Op::Br), t.inst.type, 0, target, 0, 0};
+			t.list = std::move(list);
+			changed = true;
+		}
+		if (!changed) {
+			return;
+		}
+		const Cfg cfg(fn);
+		std::vector<MBlock> kept;
+		for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
+			if (cfg.reachable(b) || fn.blocks[b].isPad()) {
+				kept.push_back(std::move(fn.blocks[b]));
+			}
+		}
+		fn.blocks = std::move(kept);
+	}
+
 	uint64_t vectorizeLoops(MutableFunction& fn, const nir::Module& in, nir::Module& out, PassContext& context) {
 		uint64_t total = 0;
+		foldConstantBranches(fn, in);
 		std::set<uint32_t> done; // the headers of loops that were looked at, and of the ones the pass made
 		const std::string function(in.name(fn.record.nameId));
 		while (true) {
