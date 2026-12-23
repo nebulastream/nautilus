@@ -36,7 +36,7 @@ public:
 		annotationsToAttributes(M);
 
 		SymbolMap symbolMap;
-		std::unordered_map<llvm::Function*, std::string> bitcodes;
+		std::vector<std::pair<llvm::Function*, std::string>> bitcodes;
 		llvm::Function* ctor = nullptr;
 		std::shared_ptr<llvm::IRBuilder<>> ctorBuilder;
 		for (auto& F : M) {
@@ -62,7 +62,7 @@ public:
 					const bool crashFree = CRC.RunSafely([&] {
 						auto result = serializeFunctionWithDependencySymbols(F, symbolMap);
 						if (result.has_value()) {
-							bitcodes.insert({&F, std::move(*result)});
+							bitcodes.emplace_back(&F, std::move(*result));
 							serialized = true;
 						}
 					});
@@ -84,7 +84,7 @@ public:
 			ctorBuilder = std::make_shared<llvm::IRBuilder<>>(BB);
 
 			// Insert registry calls into the initializer function to populate them at runtime
-			for (auto bitcode : bitcodes) {
+			for (auto& bitcode : bitcodes) {
 				insertBitcodeRegistryCall(ctorBuilder, bitcodeRegistrationFunction, *bitcode.first, bitcode.second);
 			}
 			insertSymbolRegistryCalls(ctorBuilder, symbolRegistrationFunction, symbolMap);
