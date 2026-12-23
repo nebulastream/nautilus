@@ -67,7 +67,7 @@ jobs:
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_GPU_PLUGIN=ON'
+            flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
           # libnautilus-c: everything position independent, and the test that it exports the C API and nothing else.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
@@ -84,7 +84,7 @@ jobs:
           - os: 'macos-26'
             cc: 'clang'
             cxx: 'clang++'
-            flags: '-DENABLE_GPU_PLUGIN=ON'
+            flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
           - os: 'ubuntu-24.04'
             cc: 'gcc-14'
             cxx: 'g++-14'
@@ -92,23 +92,23 @@ jobs:
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_ADDRESS_SANITIZER=ON'
+            flags: '-DENABLE_ADDRESS_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON'
           # UBSan is a leg of its own: it is mutually exclusive with ASan and TSan in CMakeLists.txt.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_UB_SANITIZER=ON'
+            flags: '-DENABLE_UB_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON'
           # Concurrent compilation/execution, tiered promotion threads and the
           # profiling sampler all share state across threads; only TSan catches
           # the data races there.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_THREAD_SANITIZER=ON'
+            flags: '-DENABLE_THREAD_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON'
           - os: 'ubuntu-24.04-arm'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_GPU_PLUGIN=ON'
+            flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -345,6 +345,8 @@ jobs:
         run: python3 tools/doc-check/doc-check.py --self-test
       - name: doc-check
         run: python3 tools/doc-check/doc-check.py
+      - name: The user plugin has the current project skills
+        run: tools/claude-plugin/sync.sh --check
       - name: affected-tests maps a sample of changed files to the expected targets
         run: python3 tools/agent/affected-tests --self-test
   stencil-check:
@@ -597,7 +599,7 @@ jobs:
       - name: cmake
         shell: bash
         run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_FUZZER_REPLAY=ON -G Ninja -S . -B build
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_FUZZER_REPLAY=ON -DENABLE_CACHE_PLUGIN=ON -G Ninja -S . -B build
       - name: build
         shell: bash
         run: |
@@ -639,6 +641,10 @@ jobs:
           # Every kernel of the default pipeline is also saved, loaded on a fresh engine and run against the oracle.
           # Without cpp, whose compiler calls take three quarters of the time; fuzz-weekly.yml has the mode with it.
           NAUTILUS_FUZZ_BACKENDS=mlir,tbc,tbc-jit,asmjit,tiered,interpreter NAUTILUS_FUZZ_SAVE_LOAD=1 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
+      # Cache mode (M5.7): every kernel is compiled again through the caches, must be found, and must give the same result.
+      - name: Replay the smoke corpus with the cache mode
+        run: |
+          NAUTILUS_FUZZ_CACHE=1 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
   fuzz-libfuzzer-smoke:
     runs-on: ubuntu-24.04
     if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}

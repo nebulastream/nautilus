@@ -23,6 +23,12 @@
 #include <variant>
 #include <vector>
 
+#ifdef NAUTILUS_FUZZ_WITH_CACHE
+#include <filesystem>
+#include <nautilus/CompilationStatistics.hpp>
+#include <nautilus/cache/plugin.hpp>
+#endif
+
 #ifdef ENABLE_TBC_JIT
 namespace nautilus::compiler::tbc::jit {
 // Defined in libnautilus; gates the "tbc-jit" differential peer on actual
@@ -203,7 +209,7 @@ inline std::vector<Config> configs() {
 	return result;
 }
 
-inline engine::NautilusEngine makeEngine(const std::string& backend, const OptionsTweak& tweak = {}) {
+inline engine::Options makeOptions(const std::string& backend, const OptionsTweak& tweak = {}) {
 	engine::Options options;
 	if (backend == "interpreter") {
 		options.setOption("engine.Compilation", false);
@@ -252,7 +258,11 @@ inline engine::NautilusEngine makeEngine(const std::string& backend, const Optio
 	if (tweak) {
 		tweak(options);
 	}
-	return engine::NautilusEngine(options);
+	return options;
+}
+
+inline engine::NautilusEngine makeEngine(const std::string& backend, const OptionsTweak& tweak = {}) {
+	return engine::NautilusEngine(makeOptions(backend, tweak));
 }
 
 /// Whether the native oracle threw for the input being checked (edge-arithmetic mode only, see Types.hpp): every peer
@@ -587,6 +597,93 @@ void runReloaded(const Config& config, engine::NautilusEngine& engine, const Ker
 	runAgainstOracle([&] { run(fn); }, check);
 }
 
+#ifdef NAUTILUS_FUZZ_WITH_CACHE
+/// The cache mode (NAUTILUS_FUZZ_CACHE=1, plan M5.7): every config also compiles the kernel through the cache plugin,
+/// again on the same engine (L0), on a fresh engine under the same key (L1) and under another key (L2 where the
+/// backend has native payloads), and runs each result against the oracle.
+inline bool cacheMode() {
+	static const bool on = std::getenv("NAUTILUS_FUZZ_CACHE") != nullptr;
+	return on;
+}
+
+/// A new directory for the entries of one kernel: a hit is one of this kernel.
+class CacheDirectory {
+public:
+	CacheDirectory() {
+		path_ = (std::filesystem::canonical(std::filesystem::temp_directory_path()) / "nautilus-fuzz-XXXXXX").string();
+		if (::mkdtemp(path_.data()) == nullptr) {
+			throw std::runtime_error("mkdtemp failed");
+		}
+	}
+	~CacheDirectory() {
+		std::error_code ignored;
+		std::filesystem::remove_all(path_, ignored);
+	}
+	CacheDirectory(const CacheDirectory&) = delete;
+	CacheDirectory& operator=(const CacheDirectory&) = delete;
+	[[nodiscard]] const std::string& path() const {
+		return path_;
+	}
+
+private:
+	std::string path_;
+};
+
+/// Compiles @p kernel four times as described at `cacheMode`. @p run runs a compiled module and reports a
+/// wrong result under the name of the level. Throws if a storable kernel was not found again.
+template <typename Kernel, typename Run>
+void checkCaches(const Config& cfg, const Kernel& kernel, const Run& run) {
+	const CacheDirectory directory;
+	auto options = makeOptions(cfg.backend, cfg.tweak);
+	options.setOption("engine.cache.directory", directory.path());
+	options.setOption("engine.pointers.buildId", true);
+	const auto text = [](const engine::CompiledModule& module, const char* name) -> std::string {
+		const auto statistics = module.getStatistics();
+		const auto* value = statistics == nullptr ? nullptr : statistics->find(name);
+		const auto* string = value == nullptr ? nullptr : std::get_if<std::string>(value);
+		return string == nullptr ? "" : *string;
+	};
+	const auto compile = [&](engine::NautilusEngine& engine, const char* key) {
+		auto module = engine.createModule();
+		module.setOption("engine.cache.key", std::string(key));
+		module.registerFunction("execute", kernel);
+		return module.compile();
+	};
+	const auto expect = [&](const engine::CompiledModule& module, const std::string& level) {
+		if (const auto got = text(module, "cache.level"); got != level) {
+			throw std::runtime_error("the cache gave '" + got + "' instead of '" + level + "' (l0 " +
+			                         text(module, "cache.l0") + ", l1 " + text(module, "cache.l1") + ", l2 " +
+			                         text(module, "cache.l2") + ")");
+		}
+	};
+	bool storable = false;
+	{
+		engine::NautilusEngine engine(cache::createCompiler(options), options);
+		auto first = compile(engine, "a");
+		run(first, "cache-cold");
+		storable = text(first, "cache.payloadIneligible").empty();
+		auto second = compile(engine, "");
+		expect(second, "L0");
+		run(second, "cache-l0");
+	}
+	if (!storable) {
+		return;
+	}
+	engine::NautilusEngine engine(cache::createCompiler(options), options);
+	auto warm = compile(engine, "a");
+	expect(warm, "L1");
+	run(warm, "cache-l1");
+	if (cfg.backend == "mlir") {
+		engine::NautilusEngine other(cache::createCompiler(options), options);
+		auto structural = compile(other, "b");
+#if defined(__linux__) && defined(__x86_64__)
+		expect(structural, "L2");
+#endif
+		run(structural, "cache-l2");
+	}
+}
+#endif
+
 /// Cross-domain secondary type for the "mixed" shape: a float T pairs with a
 /// 32-bit int, an integer T pairs with a double -- always the *other*
 /// register class from T, so the mixed parameter genuinely exercises
@@ -673,6 +770,24 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
 			runReloaded<typename ArityRaw<T, N>::Signature>(cfg, engine, kernel, label, run, check);
+			}
+#ifdef NAUTILUS_FUZZ_WITH_CACHE
+			if (cacheMode() && !oracleThrew() && cfg.backend != "interpreter" && !usesLegacyTracer(cfg) &&
+			    !cfg.promotes) {
+				checkCaches(cfg, kernel, [&](engine::CompiledModule& module, const std::string& level) {
+					auto fn = module.template getFunction<typename ArityRaw<T, N>::Signature>("execute");
+					memory = initialMemory;
+					const T cached = [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+						return fn(memory.data(), args[Is]...);
+					}(std::make_index_sequence<static_cast<std::size_t>(N)> {});
+					if (!valuesEqual<T>(cached, expected)) {
+						findings.push_back({cfg.backend, cfg.label + "+" + level, typeSuffix<T>(), shapeName, program,
+						                    argStrs, memoryStrs, formatValue<T>(expected), formatValue<T>(cached),
+						                    false, "", hasParam});
+					}
+				});
+			}
+#endif
 		} catch (const std::exception& e) {
 			findings.push_back({cfg.backend, label, typeSuffix<T>(), shapeName, program, argStrs, memoryStrs, "", "",
 			                    true, e.what(), hasParam});
