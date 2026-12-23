@@ -1,0 +1,448 @@
+#include "nautilus/compiler/backends/asmjit/A64VectorLowering.hpp"
+#include "nautilus/exceptions/NotImplementedException.hpp"
+#include <array>
+#include <cstring>
+
+namespace nautilus::compiler::asmjit {
+
+using namespace ::asmjit;
+using ext::vec::VOp;
+using nir::isFloat;
+using nir::sizeOf;
+using CC = arm::CondCode;
+
+namespace {
+
+/// The whole register as lanes of `size` bytes.
+a64::Vec full(const a64::Vec& r, uint32_t size) {
+	switch (size) {
+	case 1:
+		return r.b16();
+	case 2:
+		return r.h8();
+	case 4:
+		return r.s4();
+	default:
+		return r.d2();
+	}
+}
+
+/// The lower half of the register as lanes of `size` bytes.
+a64::Vec half(const a64::Vec& r, uint32_t size) {
+	switch (size) {
+	case 1:
+		return r.b8();
+	case 2:
+		return r.h4();
+	default:
+		return r.s2();
+	}
+}
+
+/// One lane of `size` bytes.
+a64::Vec lane(const a64::Vec& r, uint32_t size, uint32_t k) {
+	switch (size) {
+	case 1:
+		return r.b(k);
+	case 2:
+		return r.h(k);
+	case 4:
+		return r.s(k);
+	default:
+		return r.d(k);
+	}
+}
+
+/// An integer register for a value of `size` bytes.
+a64::Gp view(const a64::Gp& r, uint32_t size) {
+	if (size == 8) {
+		return r.x();
+	}
+	return r.w();
+}
+
+/// The register as it is loaded and stored.
+a64::Vec sized(const a64::Vec& r, uint32_t bytes) {
+	switch (bytes) {
+	case 2:
+		return r.h();
+	case 4:
+		return r.s();
+	case 8:
+		return r.d();
+	default:
+		return r.q();
+	}
+}
+
+} // namespace
+
+// ---- registers and constants ----
+
+BaseReg A64VectorLowering::newRegister(TypeId t) {
+	if (!ext::vec::shapeOf(t)) {
+		throw NotImplementedException("asmjit: values of this extension type are not supported");
+	}
+	return cc.newVecQ();
+}
+
+void A64VectorLowering::move(const BaseReg& dst, const BaseReg& src) {
+	cc.mov(dst.as<Vec>().b16(), src.as<Vec>().b16());
+}
+
+void A64VectorLowering::clobberVectorsInCalls(BaseNode* first) {
+	for (BaseNode* node = first; node != nullptr; node = node->next()) {
+		if (node->isInvoke()) {
+			node->as<InvokeNode>()->detail()._callConv.setPreservedRegs(RegGroup::kVec, 0);
+		}
+	}
+}
+
+void A64VectorLowering::broadcastConstant(const Vec& dst, uint64_t bits, uint32_t elemBytes) {
+	if (bits == 0) {
+		cc.movi(dst.d2(), Imm(0));
+		return;
+	}
+	const Gp g = cc.newInt64();
+	cc.mov(g, Imm(bits));
+	cc.dup(full(dst, elemBytes), view(g, elemBytes));
+}
+
+void A64VectorLowering::invert(const Vec& dst, const Vec& src) {
+	cc.not_(dst.b16(), src.b16());
+}
+
+void A64VectorLowering::extend(const Vec& dst, const Vec& src, uint32_t from, uint32_t to, bool sign) {
+	Vec v = src;
+	for (uint32_t size = from; size < to; size *= 2) {
+		sign ? cc.sxtl(full(dst, size * 2), half(v, size)) : cc.uxtl(full(dst, size * 2), half(v, size));
+		v = dst;
+	}
+}
+
+void A64VectorLowering::truncate(const Vec& dst, const Vec& src, uint32_t from, uint32_t to) {
+	Vec v = src;
+	for (uint32_t size = from; size > to; size /= 2) {
+		cc.xtn(half(dst, size / 2), full(v, size));
+		v = dst;
+	}
+}
+
+// ---- operations ----
+
+BaseReg A64VectorLowering::lower(const nir::Inst& inst) {
+	const auto op = ext::vec::vopOf(inst.op);
+	const auto s = ext::vec::shapeOf(static_cast<TypeId>(inst.type)).value_or(Shape {});
+	switch (op) {
+	case VOp::Splat:
+		return splat(inst, s);
+	case VOp::Step:
+		return step(inst, s);
+	case VOp::Add:
+	case VOp::Sub:
+	case VOp::Mul:
+	case VOp::Div:
+		return arithmetic(op, inst, s);
+	case VOp::BAnd:
+	case VOp::BOr:
+	case VOp::BXor: {
+		const Vec d = cc.newVecQ(), a = vec(inst.a).b16(), b = vec(inst.b).b16();
+		op == VOp::BAnd ? cc.and_(d.b16(), a, b) : op == VOp::BOr ? cc.orr(d.b16(), a, b) : cc.eor(d.b16(), a, b);
+		return d;
+	}
+	case VOp::BNot: {
+		const Vec d = cc.newVecQ();
+		invert(d, vec(inst.a));
+		return d;
+	}
+	case VOp::FNeg: {
+		const Vec d = cc.newVecQ();
+		cc.fneg(full(d, sizeOf(s.elem)), full(vec(inst.a), sizeOf(s.elem)));
+		return d;
+	}
+	case VOp::Shl:
+	case VOp::Shr:
+		return shift(op == VOp::Shl, inst, s);
+	case VOp::Cmp:
+		return compare(inst);
+	case VOp::Select:
+		return select(inst, s);
+	case VOp::Cast:
+		return cast(inst, s);
+	case VOp::Load: {
+		const Vec d = cc.newVecQ();
+		cc.ldr(sized(d, s.bytes()), a64::ptr(in_.gpOperand(inst.a).x()));
+		return d;
+	}
+	case VOp::Store:
+		cc.str(sized(vec(inst.b), shapeOf(inst.b).bytes()), a64::ptr(in_.gpOperand(inst.a).x()));
+		return {};
+	case VOp::StorePacked:
+		storePacked(inst);
+		return {};
+	case VOp::Count:
+	case VOp::Any: {
+		// a lane that is on is -1
+		const uint32_t lanes = shapeOf(inst.a).lanes;
+		const Gp d = sum(vec(inst.a), maskLane(lanes), lanes);
+		if (op == VOp::Count) {
+			cc.neg(d.x(), d.x());
+		} else {
+			cc.cmp(d.x(), Imm(0));
+			cc.cset(d.x(), Imm(static_cast<uint32_t>(CC::kNE)));
+		}
+		return d;
+	}
+	case VOp::Reduce:
+		return sum(vec(inst.a), sizeOf(shapeOf(inst.a).elem), shapeOf(inst.a).lanes);
+	case VOp::Extract:
+		return extract(inst);
+	case VOp::Insert:
+		return insert(inst, s);
+	case VOp::End:
+		return {};
+	default:
+		throw NotImplementedException("asmjit: a vector operation that NEON does not have");
+	}
+}
+
+BaseReg A64VectorLowering::splat(const nir::Inst& inst, Shape s) {
+	const Vec d = cc.newVecQ();
+	const auto bits = in_.constantOperand(inst.a);
+	if (s.isMask()) {
+		if (bits) {
+			broadcastConstant(d, *bits != 0 ? ~uint64_t {0} : 0, 8);
+		} else {
+			const Gp all = cc.newInt64();
+			cc.uxtb(all.w(), in_.gpOperand(inst.a).w());
+			cc.neg(all.x(), all.x());
+			cc.dup(d.d2(), all.x());
+		}
+		return d;
+	}
+	const uint32_t size = sizeOf(s.elem);
+	if (bits) {
+		broadcastConstant(d, *bits, size);
+	} else if (isFloat(s.elem)) {
+		cc.dup(full(d, size), lane(in_.floatOperand(inst.a), size, 0));
+	} else {
+		const Gp g = in_.gpOperand(inst.a);
+		cc.dup(full(d, size), view(g, size));
+	}
+	return d;
+}
+
+BaseReg A64VectorLowering::step(const nir::Inst& inst, Shape s) {
+	const uint32_t size = sizeOf(s.elem);
+	std::array<uint64_t, 2> steps {};
+	for (uint32_t k = 0; k < s.lanes; ++k) {
+		const uint64_t v = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(inst.b))) * k;
+		std::memcpy(reinterpret_cast<uint8_t*>(steps.data()) + size_t(k) * size, &v, size);
+	}
+	const Vec d = cc.newVecQ(), offsets = cc.newVecQ();
+	const Gp first = in_.gpOperand(inst.a), g = cc.newInt64();
+	cc.dup(full(d, size), view(first, size));
+	for (uint32_t k = 0; k < 2; ++k) {
+		cc.mov(g, Imm(steps[k]));
+		cc.ins(offsets.d(k), g.x());
+	}
+	cc.add(full(d, size), full(d, size), full(offsets, size));
+	return d;
+}
+
+BaseReg A64VectorLowering::arithmetic(VOp op, const nir::Inst& inst, Shape s) {
+	const uint32_t size = sizeOf(s.elem);
+	const Vec result = cc.newVecQ(), d = full(result, size), a = full(vec(inst.a), size), b = full(vec(inst.b), size);
+	if (isFloat(s.elem)) {
+		switch (op) {
+		case VOp::Add:
+			cc.fadd(d, a, b);
+			break;
+		case VOp::Sub:
+			cc.fsub(d, a, b);
+			break;
+		case VOp::Mul:
+			cc.fmul(d, a, b);
+			break;
+		default:
+			cc.fdiv(d, a, b);
+			break;
+		}
+	} else {
+		op == VOp::Add ? cc.add(d, a, b) : op == VOp::Sub ? cc.sub(d, a, b) : cc.mul(d, a, b);
+	}
+	return result;
+}
+
+BaseReg A64VectorLowering::shift(bool left, const nir::Inst& inst, Shape s) {
+	// the amount is taken modulo the bit width (D10); a negative one shifts to the right
+	const uint32_t size = sizeOf(s.elem);
+	const Vec result = cc.newVecQ(), amount = cc.newVecQ();
+	broadcastConstant(amount, size * 8 - 1, size);
+	cc.and_(amount.b16(), amount.b16(), vec(inst.b).b16());
+	if (!left) {
+		cc.neg(full(amount, size), full(amount, size));
+	}
+	const Vec d = full(result, size), a = full(vec(inst.a), size), by = full(amount, size);
+	left || (inst.flags & 1) != 0 ? cc.ushl(d, a, by) : cc.sshl(d, a, by);
+	return result;
+}
+
+BaseReg A64VectorLowering::compare(const nir::Inst& inst) {
+	const auto s = shapeOf(inst.a);
+	const uint32_t size = sizeOf(s.elem);
+	const unsigned predicate = inst.flags & 7;
+	const Vec result = cc.newVecQ(), d = full(result, size);
+	Vec a = full(vec(inst.a), size), b = full(vec(inst.b), size);
+	if (predicate == 2 || predicate == 3) { // a < b, a <= b
+		std::swap(a, b);
+	}
+	const bool isUnsigned = (inst.flags & 8) != 0, orEqual = predicate == 3 || predicate == 5;
+	if (isFloat(s.elem)) {
+		// false for NaN, except `!=`
+		predicate < 2 ? cc.fcmeq(d, a, b) : orEqual ? cc.fcmge(d, a, b) : cc.fcmgt(d, a, b);
+	} else if (predicate < 2) {
+		cc.cmeq(d, a, b);
+	} else if (orEqual) {
+		isUnsigned ? cc.cmhs(d, a, b) : cc.cmge(d, a, b);
+	} else {
+		isUnsigned ? cc.cmhi(d, a, b) : cc.cmgt(d, a, b);
+	}
+	if (predicate == 1) {
+		invert(result, result);
+	}
+	extend(result, result, size, maskLane(s.lanes), true);
+	return result;
+}
+
+BaseReg A64VectorLowering::select(const nir::Inst& inst, Shape s) {
+	const Vec d = cc.newVecQ();
+	const uint32_t size = sizeOf(s.elem), from = maskLane(s.lanes);
+	if (size == from) {
+		move(d, vec(inst.a));
+	} else {
+		truncate(d, vec(inst.a), from, size);
+	}
+	cc.bsl(d.b16(), vec(inst.b).b16(), vec(inst.c).b16());
+	return d;
+}
+
+BaseReg A64VectorLowering::cast(const nir::Inst& inst, Shape to) {
+	const auto from = shapeOf(inst.a);
+	const uint32_t fromSize = sizeOf(from.elem), toSize = sizeOf(to.elem);
+	const unsigned kind = inst.flags & 15;
+	const Vec d = cc.newVecQ();
+	Vec v = vec(inst.a);
+	switch (kind) {
+	case 0:
+	case 1:
+		extend(d, v, fromSize, toSize, kind == 0);
+		break;
+	case 2:
+		truncate(d, v, fromSize, toSize);
+		break;
+	case 3:
+	case 4:
+		if (fromSize < toSize) {
+			extend(d, v, fromSize, toSize, kind == 3);
+			v = d;
+		}
+		kind == 3 ? cc.scvtf(full(d, toSize), full(v, toSize)) : cc.ucvtf(full(d, toSize), full(v, toSize));
+		break;
+	case 5:
+	case 6:
+		// the instructions saturate and give 0 for NaN, as the operation does (D11)
+		if (fromSize < toSize) {
+			cc.fcvtl(d.d2(), v.s2());
+			v = d;
+		}
+		if (const uint32_t at = std::max(fromSize, toSize); kind == 5) {
+			cc.fcvtzs(full(d, at), full(v, at));
+		} else {
+			cc.fcvtzu(full(d, at), full(v, at));
+		}
+		if (fromSize > toSize) {
+			kind == 5 ? cc.sqxtn(d.s2(), d.d2()) : cc.uqxtn(d.s2(), d.d2());
+		}
+		break;
+	case 7:
+		cc.fcvtl(d.d2(), v.s2());
+		break;
+	case 8:
+		cc.fcvtn(d.s2(), v.d2());
+		break;
+	default:
+		move(d, v);
+		break;
+	}
+	return d;
+}
+
+// ---- memory and lanes ----
+
+/// Every lane is stored: one that is on to the next place, the others to a slot of the frame.
+void A64VectorLowering::storePacked(const nir::Inst& inst) {
+	const auto s = shapeOf(inst.b);
+	const uint32_t size = sizeOf(s.elem);
+	const Vec value = vec(inst.b), on = vec(inst.c);
+	if (!sink_) {
+		sink_ = cc.newStack(8, 8);
+	}
+	const Gp next = cc.newInt64(), nowhere = cc.newInt64(), to = cc.newInt64(), isOn = cc.newInt64();
+	cc.mov(next.x(), in_.gpOperand(inst.a).x());
+	cc.loadAddressOf(nowhere, *sink_);
+	for (uint32_t k = 0; k < s.lanes; ++k) {
+		s.lanes == 2 ? cc.umov(isOn.x(), on.d(k)) : cc.smov(isOn.x(), on.s(k));
+		cc.cmp(isOn.x(), Imm(0));
+		cc.csel(to.x(), next.x(), nowhere.x(), Imm(static_cast<uint32_t>(CC::kNE)));
+		cc.st1(lane(value, size, k), a64::ptr(to.x()));
+		if (k + 1 < s.lanes) {
+			cc.sub(next.x(), next.x(), isOn.x(), arm::lsl(size == 8 ? 3 : 2)); // (on is -1)
+		}
+	}
+}
+
+a64::Gp A64VectorLowering::sum(const Vec& v, uint32_t elemBytes, uint32_t lanes) {
+	const Vec total = cc.newVecQ();
+	const Gp d = cc.newInt64();
+	if (elemBytes == 8) {
+		cc.addp(total.d(), v.d2());
+		cc.umov(d.x(), total.d(0));
+		return d;
+	}
+	lanes == 4 ? cc.addv(total.s(), v.s4()) : cc.addp(total.s2(), v.s2(), v.s2());
+	cc.smov(d.x(), total.s(0));
+	return d;
+}
+
+BaseReg A64VectorLowering::extract(const nir::Inst& inst) {
+	const auto s = shapeOf(inst.a);
+	const Vec v = vec(inst.a);
+	const uint32_t size = s.isMask() ? maskLane(s.lanes) : sizeOf(s.elem);
+	if (!s.isMask() && isFloat(s.elem)) {
+		const Vec d = size == 8 ? cc.newVecD() : cc.newVecS();
+		cc.dup(d, lane(v, size, inst.b));
+		return d;
+	}
+	const Gp d = cc.newInt64();
+	cc.umov(view(d, size), lane(v, size, inst.b));
+	if (s.isMask()) {
+		cc.and_(d.w(), d.w(), Imm(1));
+	}
+	return d;
+}
+
+BaseReg A64VectorLowering::insert(const nir::Inst& inst, Shape s) {
+	const uint32_t size = sizeOf(s.elem);
+	const Vec d = cc.newVecQ();
+	move(d, vec(inst.a));
+	if (isFloat(s.elem)) {
+		cc.ins(lane(d, size, inst.c), lane(in_.floatOperand(inst.b), size, 0));
+	} else {
+		const Gp g = in_.gpOperand(inst.b);
+		cc.ins(lane(d, size, inst.c), view(g, size));
+	}
+	return d;
+}
+
+} // namespace nautilus::compiler::asmjit

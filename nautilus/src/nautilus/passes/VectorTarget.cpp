@@ -91,11 +91,14 @@ bool VectorTarget::legal(VOp op, TypeId elem, uint8_t flags, TypeId from) const 
 		case 9:
 			return true;
 		case 3: // sitofp
+			if (isa == Isa::Neon) {
+				return fromSize >= 4 && size >= fromSize;
+			}
 			return avx512 ? fromSize >= 4 : from == TypeId::I32;
 		case 4: // uitofp
-			return avx512 && fromSize >= 4;
+			return (avx512 || (isa == Isa::Neon && size >= fromSize)) && fromSize >= 4;
 		default: // saturating float to integer
-			return avx512 && size >= 4;
+			return (avx512 || isa == Isa::Neon) && wide;
 		}
 	}
 	case VOp::LoadMasked:

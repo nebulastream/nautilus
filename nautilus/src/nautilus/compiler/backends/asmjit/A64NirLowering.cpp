@@ -3,6 +3,7 @@
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/asmjit/A64MemOffsetLegalizationPass.hpp"
 #include "nautilus/compiler/backends/asmjit/A64PostRAPeepholePass.hpp"
+#include "nautilus/compiler/backends/asmjit/A64VectorLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitCodeMarks.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/ConstantDivision.hpp"
@@ -159,6 +160,7 @@ struct Fn {
 	std::vector<uint8_t> converted;    ///< a block that was lowered into the branch that enters it (tryConvertIf)
 	uint32_t pendingChecks = 0;        ///< the calls after which a pending exception is looked for
 	bool hasLoop = false;
+	bool hasVectors = false;     ///< uses the vector operations of the core
 	Gp exceptionFrame;           ///< the exception frame of this activation, if it is read once at the entry
 	std::vector<uint8_t> shared; ///< a block that is lowered twice (tail duplication): its values share registers
 	std::vector<Label> labels;
@@ -172,12 +174,12 @@ struct Fn {
 	std::optional<AsmReg> inlineResult;
 };
 
-class Lowerer {
+class Lowerer final : private A64VectorOperands {
 public:
 	Lowerer(const nir::Module& module, CodeHolder& code, const engine::Options& options,
 	        CompilationStatistics* statistics, const AsmJitIntrinsicManager& intrinsics,
 	        const nirbackend::HostEnvironment& host)
-	    : m_(module), cc(&code), intrinsics_(intrinsics), host_(host), statistics_(statistics) {
+	    : m_(module), cc(&code), intrinsics_(intrinsics), host_(host), statistics_(statistics), vectors_(cc, *this) {
 		if (CodeMarks::wanted(options)) {
 			marks_.attach(cc);
 		}
@@ -279,6 +281,7 @@ private:
 	const AsmJitIntrinsicManager& intrinsics_;
 	const nirbackend::HostEnvironment& host_;
 	CompilationStatistics* statistics_;
+	A64VectorLowering vectors_;
 
 	CodeMarks marks_;
 	std::vector<FuncNode*> nodes_;
@@ -326,6 +329,23 @@ private:
 			return f_->constBits[r];
 		}
 		return std::nullopt;
+	}
+
+	// what the vector lowering reads
+	Gp gpOperand(Ref r) override {
+		return gp(r);
+	}
+	Vec floatOperand(Ref r) override {
+		return vec(r);
+	}
+	const BaseReg& vectorOperand(Ref r) override {
+		return regOf(r);
+	}
+	std::optional<uint64_t> constantOperand(Ref r) const override {
+		return constOf(r);
+	}
+	TypeId operandType(Ref r) const override {
+		return typeOfRef(r);
 	}
 
 	Gp gpConst(uint64_t bits) {
@@ -453,7 +473,9 @@ private:
 		const auto id = F().blocks[b].first + k;
 		if (!F().regs[id].isValid()) {
 			const auto t = static_cast<TypeId>(F().insts[id].type);
-			F().regs[id] = isFp(t) ? BaseReg(newVec(t)) : BaseReg(cc.newInt64());
+			F().regs[id] = nir::isExtension(t) ? vectors_.newRegister(t)
+			               : isFp(t)           ? BaseReg(newVec(t))
+			                                   : BaseReg(cc.newInt64());
 		}
 		return F().regs[id];
 	}
@@ -741,6 +763,7 @@ private:
 		markFusedCompares();
 		const auto& record = m_.functions[function];
 		cc.addFunc(nodes_[function]);
+		vectors_.startFunction();
 
 		fn.labels.reserve(fn.blocks.size());
 		for (size_t b = 0; b < fn.blocks.size(); ++b) {
@@ -783,6 +806,9 @@ private:
 		if (fn.exitLabel.isValid()) {
 			cc.bind(fn.exitLabel);
 			emitDefaultReturn(nir::typeOf(m_.signatures[record.signature].result));
+		}
+		if (fn.hasVectors) {
+			A64VectorLowering::clobberVectorsInCalls(nodes_[function]);
 		}
 		cc.endFunc();
 		f_ = nullptr;
@@ -914,7 +940,19 @@ private:
 			cc.b(exitLabel());
 			return;
 		default:
-			throw NotImplementedException("asmjit: extension operations are lowered with the extension opcode (M4.4)");
+			if (!ext::vec::isVectorOp(inst.op)) {
+				throw NotImplementedException("asmjit: the extension operation " + std::to_string(inst.op) +
+				                              " has no lowering");
+			}
+			F().hasVectors = true;
+			if (const BaseReg result = vectors_.lower(inst); !result.isValid()) {
+				return;
+			} else if (F().regs[id].isValid()) {
+				emitMoveRegs(F().regs[id], result); // a block that is lowered twice
+			} else {
+				F().regs[id] = result;
+			}
+			return;
 		}
 	}
 
@@ -1850,6 +1888,8 @@ private:
 	void emitMoveRegs(const BaseReg& dst, const BaseReg& src) {
 		if (dst.isGp()) {
 			cc.mov(dst.as<Gp>().x(), src.as<Gp>().x());
+		} else if (A64VectorLowering::isWide(dst)) {
+			vectors_.move(dst, src);
 		} else {
 			cc.fmov(dst.as<Vec>(), src.as<Vec>());
 		}
@@ -1902,7 +1942,9 @@ private:
 					continue;
 				}
 				const BaseReg dst = moves[i].dst;
-				BaseReg temp = dst.isGp() ? BaseReg(cc.newInt64()) : BaseReg(cc.newVecD());
+				BaseReg temp = dst.isGp()                       ? BaseReg(cc.newInt64())
+				               : A64VectorLowering::isWide(dst) ? BaseReg(cc.newVecQ())
+				                                                : BaseReg(cc.newVecD());
 				emitMoveRegs(temp, dst);
 				for (size_t j = 0; j < moves.size(); ++j) {
 					if (!done[j] && moves[j].src.id() == dst.id()) {

@@ -63,7 +63,8 @@ x86::Vec sized(const x86::Vec& r, uint32_t bytes) {
 
 } // namespace
 
-// ---- registers -------------------------------------------------------------------------------------------------------
+// ---- registers
+// -------------------------------------------------------------------------------------------------------
 
 x86::Vec X64VectorLowering::newVec(uint32_t bytes) {
 	if (bytes > 32) {
@@ -105,19 +106,19 @@ void X64VectorLowering::useVexForScalars(BaseNode* first) {
 		bool threeOperands;
 	};
 	static constexpr Form FORMS[] = {
-	    {I::kIdAddss, I::kIdVaddss, true},         {I::kIdAddsd, I::kIdVaddsd, true},
-	    {I::kIdSubss, I::kIdVsubss, true},         {I::kIdSubsd, I::kIdVsubsd, true},
-	    {I::kIdMulss, I::kIdVmulss, true},         {I::kIdMulsd, I::kIdVmulsd, true},
-	    {I::kIdDivss, I::kIdVdivss, true},         {I::kIdDivsd, I::kIdVdivsd, true},
-	    {I::kIdMinss, I::kIdVminss, true},         {I::kIdMinsd, I::kIdVminsd, true},
-	    {I::kIdMaxss, I::kIdVmaxss, true},         {I::kIdMaxsd, I::kIdVmaxsd, true},
-	    {I::kIdXorps, I::kIdVxorps, true},         {I::kIdXorpd, I::kIdVxorpd, true},
-	    {I::kIdCvtss2sd, I::kIdVcvtss2sd, true},   {I::kIdCvtsd2ss, I::kIdVcvtsd2ss, true},
-	    {I::kIdCvtsi2ss, I::kIdVcvtsi2ss, true},   {I::kIdCvtsi2sd, I::kIdVcvtsi2sd, true},
+	    {I::kIdAddss, I::kIdVaddss, true},          {I::kIdAddsd, I::kIdVaddsd, true},
+	    {I::kIdSubss, I::kIdVsubss, true},          {I::kIdSubsd, I::kIdVsubsd, true},
+	    {I::kIdMulss, I::kIdVmulss, true},          {I::kIdMulsd, I::kIdVmulsd, true},
+	    {I::kIdDivss, I::kIdVdivss, true},          {I::kIdDivsd, I::kIdVdivsd, true},
+	    {I::kIdMinss, I::kIdVminss, true},          {I::kIdMinsd, I::kIdVminsd, true},
+	    {I::kIdMaxss, I::kIdVmaxss, true},          {I::kIdMaxsd, I::kIdVmaxsd, true},
+	    {I::kIdXorps, I::kIdVxorps, true},          {I::kIdXorpd, I::kIdVxorpd, true},
+	    {I::kIdCvtss2sd, I::kIdVcvtss2sd, true},    {I::kIdCvtsd2ss, I::kIdVcvtsd2ss, true},
+	    {I::kIdCvtsi2ss, I::kIdVcvtsi2ss, true},    {I::kIdCvtsi2sd, I::kIdVcvtsi2sd, true},
 	    {I::kIdCvttss2si, I::kIdVcvttss2si, false}, {I::kIdCvttsd2si, I::kIdVcvttsd2si, false},
-	    {I::kIdUcomiss, I::kIdVucomiss, false},    {I::kIdUcomisd, I::kIdVucomisd, false},
-	    {I::kIdMovaps, I::kIdVmovaps, false},      {I::kIdMovss, I::kIdVmovss, false},
-	    {I::kIdMovsd, I::kIdVmovsd, false},        {I::kIdMovd, I::kIdVmovd, false},
+	    {I::kIdUcomiss, I::kIdVucomiss, false},     {I::kIdUcomisd, I::kIdVucomisd, false},
+	    {I::kIdMovaps, I::kIdVmovaps, false},       {I::kIdMovss, I::kIdVmovss, false},
+	    {I::kIdMovsd, I::kIdVmovsd, false},         {I::kIdMovd, I::kIdVmovd, false},
 	    {I::kIdMovq, I::kIdVmovq, false},
 	};
 	for (BaseNode* node = first; node != nullptr; node = node->next()) {
@@ -148,7 +149,8 @@ void X64VectorLowering::useVexForScalars(BaseNode* first) {
 	}
 }
 
-// ---- constants and moves ---------------------------------------------------------------------------------------------
+// ---- constants and moves
+// ---------------------------------------------------------------------------------------------
 
 x86::Mem X64VectorLowering::constant(const void* data, uint32_t size) {
 	return cc.newConst(ConstPoolScope::kLocal, data, size);
@@ -220,7 +222,8 @@ void X64VectorLowering::storePlain(const Mem& mem, const Vec& src) {
 	}
 }
 
-// ---- operations ------------------------------------------------------------------------------------------------------
+// ---- operations
+// ------------------------------------------------------------------------------------------------------
 
 BaseReg X64VectorLowering::lower(const nir::Inst& inst) {
 	const auto op = ext::vec::vopOf(inst.op);
@@ -521,7 +524,8 @@ BaseReg X64VectorLowering::shift(bool left, const nir::Inst& inst, Shape s) {
 	return d;
 }
 
-// ---- masks -----------------------------------------------------------------------------------------------------------
+// ---- masks
+// -----------------------------------------------------------------------------------------------------------
 
 BaseReg X64VectorLowering::compare(const nir::Inst& inst) {
 	const auto s = shapeOf(inst.a);
@@ -682,7 +686,8 @@ x86::Gp X64VectorLowering::maskBits(Ref r) {
 	return bits;
 }
 
-// ---- casts -----------------------------------------------------------------------------------------------------------
+// ---- casts
+// -----------------------------------------------------------------------------------------------------------
 
 void X64VectorLowering::extend(const Vec& dst, const Vec& src, uint32_t from, uint32_t to, bool sign) {
 	const Vec narrow = sized(src, dst.size() / (to / from));
@@ -837,7 +842,8 @@ BaseReg X64VectorLowering::floatToInt(const Vec& src, Shape from, Shape to, bool
 	return d;
 }
 
-// ---- memory ----------------------------------------------------------------------------------------------------------
+// ---- memory
+// ----------------------------------------------------------------------------------------------------------
 
 BaseReg X64VectorLowering::loadMasked(const nir::Inst& inst, Shape s) {
 	const Vec d = newVec(s.bytes());
@@ -992,7 +998,8 @@ void X64VectorLowering::scatter(const nir::Inst& inst) {
 	sizeOf(shapeOf(list[2]).elem) == 8 ? cc.vpscatterqq(mem, value) : cc.vpscatterqd(mem, value);
 }
 
-// ---- lanes -----------------------------------------------------------------------------------------------------------
+// ---- lanes
+// -----------------------------------------------------------------------------------------------------------
 
 void X64VectorLowering::fold(uint8_t reduction, uint32_t elemBytes, const Vec& dst, const Vec& a, const Vec& b) {
 	const bool wide = elemBytes == 8;
