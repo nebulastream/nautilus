@@ -1,0 +1,7132 @@
+; Written by `lake exe nircheck --write` in verification/ (Nir/Vectors.lean); do not edit.
+; The result of the conversion model for each function of conversion.pressa.nir.
+nir 1.0
+
+func export @f0 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f1 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f2 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 1:i8
+  ret %1
+}
+
+func export @f3 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add 1:i8, %0
+  ret %1
+}
+
+func export @f4 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, -1:i8
+  ret %1
+}
+
+func export @f5 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add -1:i8, %0
+  ret %1
+}
+
+func export @f6 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, -128:i8
+  ret %1
+}
+
+func export @f7 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add -128:i8, %0
+  ret %1
+}
+
+func export @f8 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f9 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub 0:i8, %0
+  ret %1
+}
+
+func export @f10 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 1:i8
+  ret %1
+}
+
+func export @f11 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub 1:i8, %0
+  ret %1
+}
+
+func export @f12 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, -1:i8
+  ret %1
+}
+
+func export @f13 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub -1:i8, %0
+  ret %1
+}
+
+func export @f14 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, -128:i8
+  ret %1
+}
+
+func export @f15 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub -128:i8, %0
+  ret %1
+}
+
+func export @f16 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret 0:i8
+}
+
+func export @f17 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret 0:i8
+}
+
+func export @f18 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f19 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f20 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, -1:i8
+  ret %1
+}
+
+func export @f21 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul -1:i8, %0
+  ret %1
+}
+
+func export @f22 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, -128:i8
+  ret %1
+}
+
+func export @f23 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul -128:i8, %0
+  ret %1
+}
+
+func export @f24 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret 0:i8
+}
+
+func export @f25 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret 0:i8
+}
+
+func export @f26 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 1:i8
+  ret %1
+}
+
+func export @f27 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band 1:i8, %0
+  ret %1
+}
+
+func export @f28 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f29 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f30 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, -128:i8
+  ret %1
+}
+
+func export @f31 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band -128:i8, %0
+  ret %1
+}
+
+func export @f32 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f33 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f34 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 1:i8
+  ret %1
+}
+
+func export @f35 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor 1:i8, %0
+  ret %1
+}
+
+func export @f36 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret -1:i8
+}
+
+func export @f37 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret -1:i8
+}
+
+func export @f38 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, -128:i8
+  ret %1
+}
+
+func export @f39 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor -128:i8, %0
+  ret %1
+}
+
+func export @f40 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f41 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f42 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 1:i8
+  ret %1
+}
+
+func export @f43 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor 1:i8, %0
+  ret %1
+}
+
+func export @f44 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, -1:i8
+  ret %1
+}
+
+func export @f45 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor -1:i8, %0
+  ret %1
+}
+
+func export @f46 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, -128:i8
+  ret %1
+}
+
+func export @f47 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor -128:i8, %0
+  ret %1
+}
+
+func export @f48 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f49 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl 0:i8, %0
+  ret %1
+}
+
+func export @f50 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 1:i8
+  ret %1
+}
+
+func export @f51 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl 1:i8, %0
+  ret %1
+}
+
+func export @f52 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, -1:i8
+  ret %1
+}
+
+func export @f53 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl -1:i8, %0
+  ret %1
+}
+
+func export @f54 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, -128:i8
+  ret %1
+}
+
+func export @f55 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl -128:i8, %0
+  ret %1
+}
+
+func export @f56 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f57 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u 0:i8, %0
+  ret %1
+}
+
+func export @f58 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 1:i8
+  ret %1
+}
+
+func export @f59 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u 1:i8, %0
+  ret %1
+}
+
+func export @f60 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, -1:i8
+  ret %1
+}
+
+func export @f61 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u -1:i8, %0
+  ret %1
+}
+
+func export @f62 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, -128:i8
+  ret %1
+}
+
+func export @f63 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u -128:i8, %0
+  ret %1
+}
+
+func export @f64 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f65 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s 0:i8, %0
+  ret %1
+}
+
+func export @f66 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 1:i8
+  ret %1
+}
+
+func export @f67 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s 1:i8, %0
+  ret %1
+}
+
+func export @f68 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, -1:i8
+  ret %1
+}
+
+func export @f69 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s -1:i8, %0
+  ret %1
+}
+
+func export @f70 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, -128:i8
+  ret %1
+}
+
+func export @f71 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s -128:i8, %0
+  ret %1
+}
+
+func export @f72 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u.checked 0:i8, 0:i8 unwind caller
+  ret %1
+}
+
+func export @f73 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u.checked 0:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f74 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f75 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u.checked 1:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f76 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, -1:i8
+  ret %1
+}
+
+func export @f77 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u.checked -1:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f78 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, -128:i8
+  ret %1
+}
+
+func export @f79 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u.checked -128:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f80 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s.checked 0:i8, 0:i8 unwind caller
+  ret %1
+}
+
+func export @f81 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s.checked 0:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f82 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret %0
+}
+
+func export @f83 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s.checked 1:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f84 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s.checked %0, -1:i8 unwind caller
+  ret %1
+}
+
+func export @f85 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s.checked -1:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f86 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, -128:i8
+  ret %1
+}
+
+func export @f87 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s.checked -128:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f88 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u.checked 0:i8, 0:i8 unwind caller
+  ret %1
+}
+
+func export @f89 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u.checked 0:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f90 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret 0:i8
+}
+
+func export @f91 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u.checked 1:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f92 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, -1:i8
+  ret %1
+}
+
+func export @f93 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u.checked -1:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f94 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, -128:i8
+  ret %1
+}
+
+func export @f95 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u.checked -128:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f96 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s.checked 0:i8, 0:i8 unwind caller
+  ret %1
+}
+
+func export @f97 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s.checked 0:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f98 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  ret 0:i8
+}
+
+func export @f99 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s.checked 1:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f100 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s.checked %0, -1:i8 unwind caller
+  ret %1
+}
+
+func export @f101 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s.checked -1:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f102 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, -128:i8
+  ret %1
+}
+
+func export @f103 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s.checked -128:i8, %0 unwind caller
+  ret %1
+}
+
+func export @f104 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f105 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f106 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = add %0, 1:i64
+  ret %1
+}
+
+func export @f107 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = add 1:i64, %0
+  ret %1
+}
+
+func export @f108 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = add %0, -1:i64
+  ret %1
+}
+
+func export @f109 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = add -1:i64, %0
+  ret %1
+}
+
+func export @f110 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = add %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f111 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = add -9223372036854775808:i64, %0
+  ret %1
+}
+
+func export @f112 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f113 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = sub 0:i64, %0
+  ret %1
+}
+
+func export @f114 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = sub %0, 1:i64
+  ret %1
+}
+
+func export @f115 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = sub 1:i64, %0
+  ret %1
+}
+
+func export @f116 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = sub %0, -1:i64
+  ret %1
+}
+
+func export @f117 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = sub -1:i64, %0
+  ret %1
+}
+
+func export @f118 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = sub %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f119 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = sub -9223372036854775808:i64, %0
+  ret %1
+}
+
+func export @f120 : (i64) -> i64 {
+^b0(%0: i64):
+  ret 0:i64
+}
+
+func export @f121 : (i64) -> i64 {
+^b0(%0: i64):
+  ret 0:i64
+}
+
+func export @f122 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f123 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f124 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = mul %0, -1:i64
+  ret %1
+}
+
+func export @f125 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = mul -1:i64, %0
+  ret %1
+}
+
+func export @f126 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = mul %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f127 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = mul -9223372036854775808:i64, %0
+  ret %1
+}
+
+func export @f128 : (i64) -> i64 {
+^b0(%0: i64):
+  ret 0:i64
+}
+
+func export @f129 : (i64) -> i64 {
+^b0(%0: i64):
+  ret 0:i64
+}
+
+func export @f130 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = band %0, 1:i64
+  ret %1
+}
+
+func export @f131 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = band 1:i64, %0
+  ret %1
+}
+
+func export @f132 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f133 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f134 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = band %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f135 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = band -9223372036854775808:i64, %0
+  ret %1
+}
+
+func export @f136 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f137 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f138 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bor %0, 1:i64
+  ret %1
+}
+
+func export @f139 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bor 1:i64, %0
+  ret %1
+}
+
+func export @f140 : (i64) -> i64 {
+^b0(%0: i64):
+  ret -1:i64
+}
+
+func export @f141 : (i64) -> i64 {
+^b0(%0: i64):
+  ret -1:i64
+}
+
+func export @f142 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bor %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f143 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bor -9223372036854775808:i64, %0
+  ret %1
+}
+
+func export @f144 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f145 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f146 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bxor %0, 1:i64
+  ret %1
+}
+
+func export @f147 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bxor 1:i64, %0
+  ret %1
+}
+
+func export @f148 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bxor %0, -1:i64
+  ret %1
+}
+
+func export @f149 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bxor -1:i64, %0
+  ret %1
+}
+
+func export @f150 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bxor %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f151 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bxor -9223372036854775808:i64, %0
+  ret %1
+}
+
+func export @f152 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f153 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl 0:i64, %0
+  ret %1
+}
+
+func export @f154 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl %0, 1:i64
+  ret %1
+}
+
+func export @f155 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl 1:i64, %0
+  ret %1
+}
+
+func export @f156 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl %0, -1:i64
+  ret %1
+}
+
+func export @f157 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl -1:i64, %0
+  ret %1
+}
+
+func export @f158 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f159 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl -9223372036854775808:i64, %0
+  ret %1
+}
+
+func export @f160 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f161 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.u 0:i64, %0
+  ret %1
+}
+
+func export @f162 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.u %0, 1:i64
+  ret %1
+}
+
+func export @f163 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.u 1:i64, %0
+  ret %1
+}
+
+func export @f164 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.u %0, -1:i64
+  ret %1
+}
+
+func export @f165 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.u -1:i64, %0
+  ret %1
+}
+
+func export @f166 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.u %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f167 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.u -9223372036854775808:i64, %0
+  ret %1
+}
+
+func export @f168 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f169 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.s 0:i64, %0
+  ret %1
+}
+
+func export @f170 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.s %0, 1:i64
+  ret %1
+}
+
+func export @f171 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.s 1:i64, %0
+  ret %1
+}
+
+func export @f172 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.s %0, -1:i64
+  ret %1
+}
+
+func export @f173 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.s -1:i64, %0
+  ret %1
+}
+
+func export @f174 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.s %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f175 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.s -9223372036854775808:i64, %0
+  ret %1
+}
+
+func export @f176 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u.checked 0:i64, 0:i64 unwind caller
+  ret %1
+}
+
+func export @f177 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u.checked 0:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f178 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f179 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u.checked 1:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f180 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, -1:i64
+  ret %1
+}
+
+func export @f181 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u.checked -1:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f182 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f183 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u.checked -9223372036854775808:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f184 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s.checked 0:i64, 0:i64 unwind caller
+  ret %1
+}
+
+func export @f185 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s.checked 0:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f186 : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+
+func export @f187 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s.checked 1:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f188 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s.checked %0, -1:i64 unwind caller
+  ret %1
+}
+
+func export @f189 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s.checked -1:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f190 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f191 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s.checked -9223372036854775808:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f192 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u.checked 0:i64, 0:i64 unwind caller
+  ret %1
+}
+
+func export @f193 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u.checked 0:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f194 : (i64) -> i64 {
+^b0(%0: i64):
+  ret 0:i64
+}
+
+func export @f195 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u.checked 1:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f196 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, -1:i64
+  ret %1
+}
+
+func export @f197 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u.checked -1:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f198 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f199 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u.checked -9223372036854775808:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f200 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s.checked 0:i64, 0:i64 unwind caller
+  ret %1
+}
+
+func export @f201 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s.checked 0:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f202 : (i64) -> i64 {
+^b0(%0: i64):
+  ret 0:i64
+}
+
+func export @f203 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s.checked 1:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f204 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s.checked %0, -1:i64 unwind caller
+  ret %1
+}
+
+func export @f205 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s.checked -1:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f206 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, -9223372036854775808:i64
+  ret %1
+}
+
+func export @f207 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s.checked -9223372036854775808:i64, %0 unwind caller
+  ret %1
+}
+
+func export @f208 : (bool zext) -> bool zext {
+^b0(%0: bool):
+  ret false:bool
+}
+
+func export @f209 : (bool zext) -> bool zext {
+^b0(%0: bool):
+  ret false:bool
+}
+
+func export @f210 : (bool zext) -> bool zext {
+^b0(%0: bool):
+  ret %0
+}
+
+func export @f211 : (bool zext) -> bool zext {
+^b0(%0: bool):
+  ret %0
+}
+
+func export @f212 : (bool zext) -> bool zext {
+^b0(%0: bool):
+  ret %0
+}
+
+func export @f213 : (bool zext) -> bool zext {
+^b0(%0: bool):
+  ret %0
+}
+
+func export @f214 : (bool zext) -> bool zext {
+^b0(%0: bool):
+  ret true:bool
+}
+
+func export @f215 : (bool zext) -> bool zext {
+^b0(%0: bool):
+  ret true:bool
+}
+
+func export @f216 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f217 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f218 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f219 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f220 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f221 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f222 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f223 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f224 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f225 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f226 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f227 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f228 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f229 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f230 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f231 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f232 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f233 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f234 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f235 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f236 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f237 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f238 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret true:bool
+}
+
+func export @f239 : (i32) -> bool zext {
+^b0(%0: i32):
+  ret false:bool
+}
+
+func export @f240 : (bool zext, i32, i32) -> i32 {
+^b0(%0: bool, %1: i32, %2: i32):
+  ret %1
+}
+
+func export @f241 : (bool zext, i32, i32) -> i32 {
+^b0(%0: bool, %1: i32, %2: i32):
+  %3 = select %0, %1, %2
+  ret %3
+}
+
+func export @f242 : (bool zext, i32, i32) -> i32 {
+^b0(%0: bool, %1: i32, %2: i32):
+  ret %2
+}
+
+func export @f243 : (bool zext, i32, i32) -> i32 {
+^b0(%0: bool, %1: i32, %2: i32):
+  ret %1
+}
+
+func export @f244 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = add %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f245 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = add %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f246 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = sub %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f247 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = sub %0, %1
+  %3 = sub %1, %0
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f248 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = mul %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f249 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = mul %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f250 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = band %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f251 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = band %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f252 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = bor %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f253 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = bor %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f254 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = bxor %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f255 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = bxor %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f256 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = shl %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f257 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = shl %0, %1
+  %3 = shl %1, %0
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f258 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = shr.u %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f259 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = shr.u %0, %1
+  %3 = shr.u %1, %0
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f260 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = shr.s %0, %1
+  %3 = shl %2, %2
+  ret %3
+}
+
+func export @f261 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = shr.s %0, %1
+  %3 = shr.s %1, %0
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f262 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = div.u.checked %0, %1 unwind caller
+  %3 = div.u.checked %0, %1 unwind caller
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f263 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = div.u.checked %0, %1 unwind caller
+  %3 = div.u.checked %1, %0 unwind caller
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f264 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = div.s.checked %0, %1 unwind caller
+  %3 = div.s.checked %0, %1 unwind caller
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f265 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = div.s.checked %0, %1 unwind caller
+  %3 = div.s.checked %1, %0 unwind caller
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f266 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = rem.u.checked %0, %1 unwind caller
+  %3 = rem.u.checked %0, %1 unwind caller
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f267 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = rem.u.checked %0, %1 unwind caller
+  %3 = rem.u.checked %1, %0 unwind caller
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f268 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = rem.s.checked %0, %1 unwind caller
+  %3 = rem.s.checked %0, %1 unwind caller
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f269 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = rem.s.checked %0, %1 unwind caller
+  %3 = rem.s.checked %1, %0 unwind caller
+  %4 = shl %2, %3
+  ret %4
+}
+
+func export @f270 : (i8 sext, i8 sext) -> i8 sext {
+^b0(%0: i8, %1: i8):
+  %2 = bor %0, 1:i8
+  %3 = band %1, 127:i8
+  %4 = div.s %3, %2
+  ret %4
+}
+
+func export @f271 : (i8 sext, i8 sext) -> i8 sext {
+^b0(%0: i8, %1: i8):
+  %2 = bor %0, 1:i8
+  %3 = band %1, -128:i8
+  %4 = div.s.checked %3, %2 unwind caller
+  ret %4
+}
+
+func export @f272 : (i8 sext, i8 sext) -> i8 sext {
+^b0(%0: i8, %1: i8):
+  %2 = bor %0, 1:i8
+  %3 = bor %1, -128:i8
+  %4 = div.s.checked %3, %2 unwind caller
+  ret %4
+}
+
+func export @f273 : (i8 sext, i8 sext) -> i8 sext {
+^b0(%0: i8, %1: i8):
+  %2 = bor %0, 1:i8
+  %3 = bor %1, -127:i8
+  %4 = div.s %3, %2
+  ret %4
+}
+
+func export @f274 : (i8 sext, i8 sext) -> i8 sext {
+^b0(%0: i8, %1: i8):
+  %2 = bor %0, 1:i8
+  %3 = shr.u %1, 1:i8
+  %4 = div.s %3, %2
+  ret %4
+}
+
+func export @f275 : (i8 sext, i8 sext) -> i8 sext {
+^b0(%0: i8, %1: i8):
+  %2 = bor %0, 1:i8
+  %3 = bor %1, 127:i8
+  %4 = div.s.checked %3, %2 unwind caller
+  ret %4
+}
+
+func export @f276 : (i8 sext, i8 sext) -> i8 sext {
+^b0(%0: i8, %1: i8):
+  %2 = bor %0, 1:i8
+  %3 = rem.u %1, -128:i8
+  %4 = div.s %3, %2
+  ret %4
+}
+
+func export @f277 : (i8 sext, i8 sext) -> i8 sext {
+^b0(%0: i8, %1: i8):
+  %2 = bor %0, 1:i8
+  %3 = rem.u %1, -127:i8
+  %4 = div.s.checked %3, %2 unwind caller
+  ret %4
+}
+
+func export @f278 : (i8 sext, i8 sext) -> i8 sext {
+^b0(%0: i8, %1: i8):
+  %2 = bor %0, 1:i8
+  %3 = div.u %1, 2:i8
+  %4 = div.s.checked %3, %2 unwind caller
+  ret %4
+}
+
+func export @f279 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = band %0, 1000:i32
+  %2 = div.u %1, 3:i32
+  %3 = add %2, 1:i32
+  %4 = div.s %0, %3
+  ret %4
+}
+
+func export @f280 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = band %0, 1000:i32
+  %2 = div.s %1, 3:i32
+  %3 = add %2, 1:i32
+  %4 = div.s.checked %0, %3 unwind caller
+  ret %4
+}
+
+func export @f281 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = band %0, 1000:i32
+  %2 = rem.u %1, 3:i32
+  %3 = add %2, 1:i32
+  %4 = div.s %0, %3
+  ret %4
+}
+
+func export @f282 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = band %0, 1000:i32
+  %2 = rem.s %1, 3:i32
+  %3 = add %2, 1:i32
+  %4 = div.s.checked %0, %3 unwind caller
+  ret %4
+}
+
+func export @f283 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = add %1, %1
+  %3 = shr.s %2, %2
+  %4 = div.u.checked %2, %3 unwind caller
+  %5 = bnot %2
+  ret %5
+}
+
+func export @f284 : (i64, i64, i64) -> i64 {
+^b0(%0: i64, %1: i64, %2: i64):
+  %3 = shl 1:i64, %1
+  %4 = rem.s.checked 1:i64, %3 unwind caller
+  %5 = div.s.checked -8068833368986788421:i64, %3 unwind caller
+  ret 1:i64
+}
+
+func export @f285 : (i32) -> i32 {
+^b0(%0: i32):
+  ret 1:i32
+}
+
+func export @f286 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s.checked %0, %0 unwind caller
+  ret 1:i8
+}
+
+func export @f287 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  %2 = div.s.checked %1, %1 unwind caller
+  %3 = add %2, -32768:i16
+  %4 = div.s %3, 8253:i16
+  ret %4
+}
+
+func export @f288 : (i32, bool zext, i16 sext) -> i32 {
+^b0(%0: i32, %1: bool, %2: i16):
+  %3 = div.u.checked 0:i16, 0:i16 unwind caller
+  %4 = div.s.checked 2147483647:i32, 0:i32 unwind caller
+  ret %4
+}
+
+func export @f289 : (i8 sext, i64) -> i8 sext {
+^b0(%0: i8, %1: i64):
+  %2 = div.s.checked 2:i8, 0:i8 unwind caller
+  %3 = div.u.checked 0:i8, 0:i8 unwind caller
+  %4 = div.s.checked %2, %2 unwind caller
+  ret %4
+}
+
+func export @f290 : (i16 sext, i32, i8 sext) -> i16 sext {
+^b0(%0: i16, %1: i32, %2: i8):
+  %3 = bxor -1:i16, %0
+  ret %3
+}
+
+func export @f291 : (i32, i64, i32) -> i8 sext {
+^b0(%0: i32, %1: i64, %2: i32):
+  %3 = div.u.checked 0:i32, %0 unwind caller
+  ret 0:i8
+}
+
+func export @f292 : (bool zext) -> i16 sext {
+^b0(%0: bool):
+  %1 = cast.zext %0 : i8
+  %2 = shl %1, %1
+  %3 = rem.s.checked %2, %2 unwind caller
+  ret -1:i16
+}
+
+func export @f293 : (i8 sext, i8 sext) -> i8 sext {
+^b0(%0: i8, %1: i8):
+  %2 = add %1, %1
+  %3 = rem.s.checked 2:i8, %0 unwind caller
+  %4 = sub %2, 14:i8
+  ret %4
+}
+
+func export @f294 : (i8 sext, bool zext, i64) -> i64 {
+^b0(%0: i8, %1: bool, %2: i64):
+  %3 = rem.u %2, 9223372036854775807:i64
+  %4 = bnot %3
+  %5 = div.u.checked -23:i8, %0 unwind caller
+  %6 = rem.s.checked 1437495417962631534:i64, %4 unwind caller
+  ret %6
+}
+
+func export @f295 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = bor %0, %0
+  %2 = bor %0, %1
+  %3 = add %1, %2
+  %4 = div.s.checked %3, -1:i32 unwind caller
+  ret %4
+}
+
+func export @f296 : (i16 sext, i64) -> i16 sext {
+^b0(%0: i16, %1: i64):
+  %2 = add %0, %0
+  %3 = mul 32767:i16, %2
+  %4 = rem.u.checked 0:i16, 0:i16 unwind caller
+  %5 = bnot %3
+  ret %5
+}
+
+func export @f297 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u.checked 11:i32, %0 unwind caller
+  %2 = bnot %1
+  ret %2
+}
+
+func export @f298 : (i64, i32) -> i32 {
+^b0(%0: i64, %1: i32):
+  %2 = bxor %1, %1
+  ret %2
+}
+
+func export @f299 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s.checked %0, %0 unwind caller
+  ret 0:i64
+}
+
+func export @f300 : (i32, i8 sext) -> i8 sext {
+^b0(%0: i32, %1: i8):
+  %2 = band %1, 9:i8
+  %3 = mul %2, %2
+  %4 = band %3, %1
+  ret %4
+}
+
+func export @f301 : (i64) -> i16 sext {
+^b0(%0: i64):
+  ret 5291:i16
+}
+
+func export @f302 : (i64, i32, i8 sext) -> i32 {
+^b0(%0: i64, %1: i32, %2: i8):
+  %3 = rem.s.checked -1:i64, %0 unwind caller
+  %4 = rem.s.checked %3, %3 unwind caller
+  %5 = shr.u %1, 31:i32
+  ret %5
+}
+
+func export @f303 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bor %0, %0
+  %2 = div.s.checked %1, -1:i64 unwind caller
+  %3 = div.u.checked -1:i64, %1 unwind caller
+  %4 = band %3, %2
+  ret %4
+}
+
+func export @f304 : (i8 sext, i64, i32) -> i64 {
+^b0(%0: i8, %1: i64, %2: i32):
+  %3 = div.s.checked 1:i32, %2 unwind caller
+  %4 = add %1, %1
+  %5 = bxor %4, -2878127223643001356:i64
+  %6 = div.u.checked %5, %4 unwind caller
+  %7 = div.u.checked %5, %6 unwind caller
+  %8 = rem.s.checked %7, %7 unwind caller
+  ret %8
+}
+
+func export @f305 : (i8 sext) -> bool zext {
+^b0(%0: i8):
+  %1 = shr.s 0:i8, %0
+  %2 = bnot %1
+  %3 = cmp.ne %2, 15:i8
+  ret %3
+}
+
+func export @f306 : (i64, i64, i8 sext) -> i64 {
+^b0(%0: i64, %1: i64, %2: i8):
+  %3 = bor 1:i64, %1
+  %4 = div.u 0:i64, %3
+  %5 = rem.s.checked 127:i8, %2 unwind caller
+  %6 = shr.u %4, 9:i64
+  ret %6
+}
+
+func export @f307 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, -1:i16
+  %2 = div.u.checked %1, %1 unwind caller
+  ret 0:i16
+}
+
+func export @f308 : (bool zext, i8 sext) -> i8 sext {
+^b0(%0: bool, %1: i8):
+  %2 = div.s.checked 47:i8, %1 unwind caller
+  %3 = rem.s.checked 0:i8, 0:i8 unwind caller
+  %4 = div.s.checked 0:i8, 0:i8 unwind caller
+  %5 = div.s.checked -128:i8, %1 unwind caller
+  ret %5
+}
+
+func export @f309 : (i16 sext, i16 sext) -> bool zext {
+^b0(%0: i16, %1: i16):
+  %2 = rem.s.checked %1, %1 unwind caller
+  ret true:bool
+}
+
+func export @f310 : (i64, i64, i64) -> bool zext {
+^b0(%0: i64, %1: i64, %2: i64):
+  ret true:bool
+}
+
+func export @f311 : (i16 sext, i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16, %2: i16):
+  %3 = div.u.checked 0:i16, %0 unwind caller
+  %4 = bxor %2, %0
+  ret %4
+}
+
+func export @f312 : (i8 sext, i8 sext) -> i32 {
+^b0(%0: i8, %1: i8):
+  %2 = div.s.checked 3:i8, %1 unwind caller
+  %3 = rem.s.checked %2, %2 unwind caller
+  %4 = div.u.checked 0:i8, %3 unwind caller
+  ret 1:i32
+}
+
+func export @f313 : (i16 sext, i16 sext, i32) -> i32 {
+^b0(%0: i16, %1: i16, %2: i32):
+  %3 = bxor %2, 1:i32
+  ret %3
+}
+
+func export @f314 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = band %0, -30815:i16
+  %2 = rem.u.checked %0, %1 unwind caller
+  %3 = rem.u.checked 0:i16, 0:i16 unwind caller
+  ret 0:i16
+}
+
+func export @f315 : (bool zext, i8 sext) -> i8 sext {
+^b0(%0: bool, %1: i8):
+  %2 = shl %1, %1
+  %3 = rem.u.checked 127:i8, %2 unwind caller
+  %4 = rem.s.checked %3, %3 unwind caller
+  %5 = rem.s.checked 0:i8, 0:i8 unwind caller
+  ret %5
+}
+
+func export @f316 : (i16 sext, i8 sext) -> i16 sext {
+^b0(%0: i16, %1: i8):
+  %2 = cast.zext %1 : i16
+  %3 = bor %2, 12:i16
+  %4 = rem.s %2, %3
+  %5 = div.s.checked 14:i32, 0:i32 unwind caller
+  %6 = rem.u.checked %2, %4 unwind caller
+  ret %6
+}
+
+func export @f317 : (i32, bool zext) -> i32 {
+^b0(%0: i32, %1: bool):
+  %2 = shl %0, %0
+  %3 = cmp.lt.s %2, %0
+  %4 = cast.zext %3 : i32
+  %5 = mul %2, %4
+  ret %5
+}
+
+func export @f318 : (bool zext, i8 sext) -> i8 sext {
+^b0(%0: bool, %1: i8):
+  ret 0:i8
+}
+
+func export @f319 : (bool zext, bool zext, i8 sext) -> i8 sext {
+^b0(%0: bool, %1: bool, %2: i8):
+  %3 = cast.zext %0 : i8
+  ret %3
+}
+
+func export @f320 : (i16 sext) -> bool zext {
+^b0(%0: i16):
+  %1 = band %0, %0
+  %2 = rem.s.checked -1:i16, %1 unwind caller
+  %3 = cmp.eq %1, 0:i16
+  %4 = rem.s.checked -1:i16, 0:i16 unwind caller
+  %5 = rem.u.checked %2, %1 unwind caller
+  %6 = or %3, %3
+  ret %6
+}
+
+func export @f321 : (i64) -> bool zext {
+^b0(%0: i64):
+  ret true:bool
+}
+
+func export @f322 : (i32, i32, bool zext) -> i32 {
+^b0(%0: i32, %1: i32, %2: bool):
+  %3 = div.s.checked 1392504480:i32, %1 unwind caller
+  ret %3
+}
+
+func export @f323 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, 4:i8
+  %2 = rem.s.checked %1, %1 unwind caller
+  %3 = shr.s %2, 1:i8
+  %4 = div.s.checked %3, %2 unwind caller
+  ret %4
+}
+
+func export @f324 : (i8 sext, i32) -> i32 {
+^b0(%0: i8, %1: i32):
+  %2 = add %1, 2097151:i32
+  %3 = mul %2, %1
+  %4 = div.s.checked %0, %0 unwind caller
+  %5 = div.s.checked %3, %3 unwind caller
+  %6 = div.s.checked %5, %5 unwind caller
+  ret %6
+}
+
+func export @f325 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  ret 0:i16
+}
+
+func export @f326 : (bool zext) -> i32 {
+^b0(%0: bool):
+  ret -1:i32
+}
+
+func export @f327 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u.checked %0, %0 unwind caller
+  ret 0:i32
+}
+
+func export @f328 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = mul %0, 32767:i16
+  %2 = rem.s.checked -32768:i16, %1 unwind caller
+  %3 = div.s.checked 0:i8, 0:i8 unwind caller
+  ret 0:i16
+}
+
+func export @f329 : (i32, bool zext) -> i32 {
+^b0(%0: i32, %1: bool):
+  %2 = div.s.checked 0:i32, 0:i32 unwind caller
+  ret %2
+}
+
+func export @f330 : (i8 sext, bool zext) -> i8 sext {
+^b0(%0: i8, %1: bool):
+  %2 = div.s.checked 1:i8, 0:i8 unwind caller
+  ret 63:i8
+}
+
+func export @f331 : (i64, i16 sext) -> i8 sext {
+^b0(%0: i64, %1: i16):
+  ret 0:i8
+}
+
+func export @f332 : (i64) -> i64 {
+^b0(%0: i64):
+  ret 2199023255551:i64
+}
+
+func export @f333 : (i64, i16 sext) -> i64 {
+^b0(%0: i64, %1: i16):
+  %2 = cast.sext %1 : i64
+  %3 = rem.u.checked %1, %1 unwind caller
+  %4 = div.s.checked 9223372036854775807:i64, %2 unwind caller
+  %5 = rem.u.checked 0:i64, %4 unwind caller
+  %6 = rem.s.checked 0:i64, 0:i64 unwind caller
+  %7 = add %6, -9223372036854775808:i64
+  ret %7
+}
+
+func export @f334 : (i16 sext, i16 sext, bool zext) -> i16 sext {
+^b0(%0: i16, %1: i16, %2: bool):
+  %3 = div.u.checked 0:i16, 0:i16 unwind caller
+  ret %3
+}
+
+func export @f335 : (i32, i64, i16 sext) -> i16 sext {
+^b0(%0: i32, %1: i64, %2: i16):
+  %3 = rem.u.checked 0:i16, 0:i16 unwind caller
+  ret 15:i16
+}
+
+func export @f336 : (bool zext) -> i32 {
+^b0(%0: bool):
+  %1 = div.u.checked 0:i32, 0:i32 unwind caller
+  %2 = div.u.checked 2097151:i32, 0:i32 unwind caller
+  %3 = add %2, %2
+  ret %3
+}
+
+func export @f337 : (i8 sext, bool zext) -> i16 sext {
+^b0(%0: i8, %1: bool):
+  %2 = div.u.checked %0, %0 unwind caller
+  ret 6553:i16
+}
+
+func export @f338 : (i64) -> bool zext {
+^b0(%0: i64):
+  ret false:bool
+}
+
+func export @f339 : (i64) -> i64 {
+^b0(%0: i64):
+  ret 0:i64
+}
+
+func export @f340 : (i8 sext, i8 sext, i16 sext) -> i8 sext {
+^b0(%0: i8, %1: i8, %2: i16):
+  %3 = rem.s.checked %2, %2 unwind caller
+  ret 0:i8
+}
+
+func export @f341 : (bool zext, bool zext) -> i16 sext {
+^b0(%0: bool, %1: bool):
+  ret -10780:i16
+}
+
+func export @f342 : (bool zext, i32) -> i64 {
+^b0(%0: bool, %1: i32):
+  %2 = div.s.checked %1, %1 unwind caller
+  %3 = rem.s.checked 0:i64, 0:i64 unwind caller
+  ret 0:i64
+}
+
+func export @f343 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bnot %0
+  %2 = rem.u.checked %1, %0 unwind caller
+  %3 = bor %2, %2
+  %4 = div.s.checked %3, %3 unwind caller
+  ret %4
+}
+
+func export @f344 : (i64, i8 sext, i8 sext) -> i64 {
+^b0(%0: i64, %1: i8, %2: i8):
+  %3 = shl %0, %0
+  %4 = shl -5620541908421296621:i64, %3
+  ret %4
+}
+
+func export @f345 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl -4682192980837340255:i64, %0
+  %2 = shr.s %1, -1:i64
+  %3 = rem.u.checked %2, %1 unwind caller
+  %4 = shr.u %3, %2
+  ret %4
+}
+
+func export @f346 : (i64, i64, i64) -> i16 sext {
+^b0(%0: i64, %1: i64, %2: i64):
+  %3 = shl %2, 710745620198725591:i64
+  %4 = rem.u.checked %1, %3 unwind caller
+  ret 0:i16
+}
+
+func export @f347 : (i32, i64, i16 sext) -> i64 {
+^b0(%0: i32, %1: i64, %2: i16):
+  ret 0:i64
+}
+
+func export @f348 : (i8 sext, i64, i32) -> i32 {
+^b0(%0: i8, %1: i64, %2: i32):
+  %3 = cast.trunc %1 : i32
+  %4 = rem.s %1, 4129195009892962023:i64
+  %5 = rem.s.checked %4, %4 unwind caller
+  %6 = div.s.checked %3, %2 unwind caller
+  ret %6
+}
+
+func export @f349 : (i16 sext, i8 sext, bool zext) -> i8 sext {
+^b0(%0: i16, %1: i8, %2: bool):
+  %3 = bor %1, %1
+  %4 = shr.s %3, %3
+  ret %4
+}
+
+func export @f350 : (i32, i16 sext, i8 sext) -> i64 {
+^b0(%0: i32, %1: i16, %2: i8):
+  %3 = div.u.checked %2, %2 unwind caller
+  ret 7:i64
+}
+
+func export @f351 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shl %0, 1:i32
+  %2 = add %1, %1
+  ret %2
+}
+
+func export @f352 : (bool zext, i32) -> i32 {
+^b0(%0: bool, %1: i32):
+  %2 = div.u.checked 1287395642:i32, 0:i32 unwind caller
+  ret %2
+}
+
+func export @f353 : (i32, i8 sext) -> i32 {
+^b0(%0: i32, %1: i8):
+  %2 = shl %0, %0
+  %3 = band %2, 255:i32
+  ret %3
+}
+
+func export @f354 : (i32, i32, i64) -> i32 {
+^b0(%0: i32, %1: i32, %2: i64):
+  %3 = div.u.checked 15:i32, %1 unwind caller
+  %4 = div.u.checked %3, %0 unwind caller
+  %5 = sub %4, 2147483647:i32
+  %6 = div.u %5, 15:i32
+  ret %6
+}
+
+func export @f355 : (i32, i64, i32) -> i64 {
+^b0(%0: i32, %1: i64, %2: i32):
+  %3 = div.u.checked %1, %1 unwind caller
+  %4 = rem.s.checked %2, %2 unwind caller
+  ret 0:i64
+}
+
+func export @f356 : (i16 sext, i16 sext, i64) -> i64 {
+^b0(%0: i16, %1: i16, %2: i64):
+  %3 = add -32768:i16, %0
+  %4 = div.s.checked %3, %3 unwind caller
+  %5 = div.u.checked 0:i16, 0:i16 unwind caller
+  %6 = rem.s.checked 0:i64, 0:i64 unwind caller
+  ret %6
+}
+
+func export @f357 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = shl %0, 32767:i16
+  %2 = cmp.lt.u %0, %1
+  %3 = rem.s.checked 3:i8, 0:i8 unwind caller
+  %4 = rem.u.checked %0, %0 unwind caller
+  %5 = cast.zext %2 : i16
+  %6 = rem.s.checked %5, %1 unwind caller
+  ret %6
+}
+
+func export @f358 : (i16 sext) -> bool zext {
+^b0(%0: i16):
+  ret true:bool
+}
+
+func export @f359 : (i16 sext, i64, bool zext) -> i16 sext {
+^b0(%0: i16, %1: i64, %2: bool):
+  %3 = div.s.checked %1, %1 unwind caller
+  ret 1:i16
+}
+
+func export @f360 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, -2147483648:i32
+  %2 = div.u.checked 1:i32, %1 unwind caller
+  ret 0:i32
+}
+
+func export @f361 : (i8 sext, i32) -> i8 sext {
+^b0(%0: i8, %1: i32):
+  ret 7:i8
+}
+
+func export @f362 : (i8 sext, i16 sext, i16 sext) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i16):
+  %3 = shr.u %2, 32767:i16
+  %4 = shr.u %3, 7:i16
+  %5 = div.u.checked %2, %4 unwind caller
+  ret 0:i8
+}
+
+func export @f363 : (i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16):
+  ret 0:i16
+}
+
+func export @f364 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u.checked -2147483648:i32, 0:i32 unwind caller
+  ret 8:i32
+}
+
+func export @f365 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s.checked %0, %0 unwind caller
+  %2 = div.s.checked %1, -1:i32 unwind caller
+  ret %2
+}
+
+func export @f366 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl %0, %0
+  %2 = bor %1, %0
+  ret %2
+}
+
+func export @f367 : (i64, i64, bool zext) -> i64 {
+^b0(%0: i64, %1: i64, %2: bool):
+  %3 = bor %1, 391440777209144555:i64
+  %4 = rem.s 5066232920520157200:i64, %3
+  %5 = div.s %4, 9223372036854775807:i64
+  %6 = rem.u.checked %3, %5 unwind caller
+  ret %6
+}
+
+func export @f368 : (i64, bool zext) -> i64 {
+^b0(%0: i64, %1: bool):
+  ret 0:i64
+}
+
+func export @f369 : (bool zext) -> i32 {
+^b0(%0: bool):
+  %1 = cast.zext %0 : i32
+  ret %1
+}
+
+func export @f370 : (i8 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i32, %2: i64):
+  %3 = cast.zext %0 : i64
+  %4 = div.u.checked %3, %3 unwind caller
+  %5 = div.u.checked -2147483648:i32, %1 unwind caller
+  ret %5
+}
+
+func export @f371 : (i8 sext) -> bool zext {
+^b0(%0: i8):
+  ret true:bool
+}
+
+func export @f372 : (i16 sext) -> i32 {
+^b0(%0: i16):
+  %1 = rem.u.checked 0:i16, 0:i16 unwind caller
+  ret 0:i32
+}
+
+func export @f373 : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = band -9223372036854775808:i64, %1
+  %3 = rem.s.checked %1, %2 unwind caller
+  %4 = div.u.checked %2, %0 unwind caller
+  ret %4
+}
+
+func export @f374 : (i32, i16 sext) -> i64 {
+^b0(%0: i32, %1: i16):
+  %2 = div.u.checked %0, %0 unwind caller
+  ret 0:i64
+}
+
+func export @f375 : (bool zext, i8 sext) -> i8 sext {
+^b0(%0: bool, %1: i8):
+  %2 = rem.s.checked 0:i8, 0:i8 unwind caller
+  %3 = cast.zext %0 : i8
+  ret %3
+}
+
+func export @f376 : (i64, i8 sext, i64) -> i64 {
+^b0(%0: i64, %1: i8, %2: i64):
+  %3 = div.u.checked %2, %2 unwind caller
+  %4 = bnot %3
+  ret %4
+}
+
+func export @f377 : (i64, i32) -> i32 {
+^b0(%0: i64, %1: i32):
+  %2 = mul %1, -2147483648:i32
+  %3 = rem.s.checked 0:i32, 0:i32 unwind caller
+  %4 = div.u %3, 511:i32
+  %5 = div.s.checked %4, %2 unwind caller
+  ret %5
+}
+
+func export @f378 : (i16 sext, bool zext) -> i32 {
+^b0(%0: i16, %1: bool):
+  ret 0:i32
+}
+
+func export @f379 : (i16 sext, i64) -> bool zext {
+^b0(%0: i16, %1: i64):
+  ret true:bool
+}
+
+func export @f380 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s.checked 2147483647:i32, %0 unwind caller
+  %2 = div.u.checked %1, %0 unwind caller
+  %3 = div.s.checked %0, %1 unwind caller
+  %4 = sub %3, -2147483648:i32
+  ret %4
+}
+
+func export @f381 : (i64, i8 sext) -> i64 {
+^b0(%0: i64, %1: i8):
+  %2 = cast.sext %1 : i64
+  %3 = rem.s.checked 0:i8, 0:i8 unwind caller
+  %4 = bor %2, -9223372036854775808:i64
+  %5 = shl %4, %4
+  ret %5
+}
+
+func export @f382 : (i16 sext, i32, bool zext) -> i16 sext {
+^b0(%0: i16, %1: i32, %2: bool):
+  %3 = cast.zext %2 : i16
+  %4 = div.s.checked 1023:i16, %3 unwind caller
+  ret %0
+}
+
+func export @f383 : (i64, i64, i32) -> i64 {
+^b0(%0: i64, %1: i64, %2: i32):
+  %3 = shl %1, %1
+  %4 = add %1, %3
+  %5 = rem.s.checked 0:i64, %4 unwind caller
+  ret %5
+}
+
+func export @f384 : (i32, i32) -> i8 sext {
+^b0(%0: i32, %1: i32):
+  ret 5:i8
+}
+
+func export @f385 : (i64, i16 sext) -> i64 {
+^b0(%0: i64, %1: i16):
+  %2 = band %0, %0
+  %3 = div.u.checked %2, %2 unwind caller
+  ret %3
+}
+
+func export @f386 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u.checked 0:i8, 0:i8 unwind caller
+  ret 127:i8
+}
+
+func export @f387 : (i64, i8 sext) -> i8 sext {
+^b0(%0: i64, %1: i8):
+  %2 = cast.trunc %0 : i8
+  %3 = div.s.checked %2, %1 unwind caller
+  %4 = shr.u %3, %2
+  %5 = mul %4, %4
+  ret %5
+}
+
+func export @f388 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s.checked %0, %0 unwind caller
+  %2 = div.u.checked -127:i8, %1 unwind caller
+  %3 = shr.u %2, 1:i8
+  %4 = rem.u.checked %1, %3 unwind caller
+  %5 = div.u %2, 6:i8
+  ret %5
+}
+
+func export @f389 : (i16 sext, i16 sext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i16, %2: i16):
+  %3 = rem.u.checked %1, %2 unwind caller
+  %4 = rem.u.checked %1, %1 unwind caller
+  %5 = div.s.checked 3819:i16, %4 unwind caller
+  ret %1
+}
+
+func export @f390 : (i64, i8 sext, i32) -> i64 {
+^b0(%0: i64, %1: i8, %2: i32):
+  %3 = shl %1, 1:i8
+  %4 = add %3, 1:i8
+  %5 = div.s.checked %4, %3 unwind caller
+  %6 = rem.u.checked -1:i8, %3 unwind caller
+  ret -1:i64
+}
+
+func export @f391 : (bool zext) -> i16 sext {
+^b0(%0: bool):
+  ret 16384:i16
+}
+
+func export @f392 : (i16 sext, i64, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i64, %2: i16):
+  %3 = rem.u.checked 0:i16, 0:i16 unwind caller
+  ret %3
+}
+
+func export @f393 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s.checked %0, %0 unwind caller
+  %2 = add %0, %1
+  %3 = div.u.checked %2, %1 unwind caller
+  %4 = shl 32767:i16, %3
+  %5 = rem.s.checked %0, %4 unwind caller
+  ret 0:i16
+}
+
+func export @f394 : (i16 sext, i64, i8 sext) -> i64 {
+^b0(%0: i16, %1: i64, %2: i8):
+  %3 = shr.u %1, -9223372036854775808:i64
+  ret %3
+}
+
+func export @f395 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s.checked 0:i32, 0:i32 unwind caller
+  %2 = div.s.checked %1, %1 unwind caller
+  %3 = div.u.checked 1809547995:i32, %1 unwind caller
+  %4 = mul -2147483648:i32, %2
+  ret %4
+}
+
+func export @f396 : (i32) -> i16 sext {
+^b0(%0: i32):
+  %1 = div.u.checked -2147483648:i32, %0 unwind caller
+  %2 = rem.s.checked %1, %1 unwind caller
+  ret 510:i16
+}
+
+func export @f397 : (i64, i8 sext, i64) -> i64 {
+^b0(%0: i64, %1: i8, %2: i64):
+  %3 = div.s.checked 3:i8, 0:i8 unwind caller
+  ret 0:i64
+}
+
+func export @f398 : (i16 sext, i32, bool zext) -> i16 sext {
+^b0(%0: i16, %1: i32, %2: bool):
+  %3 = rem.s.checked %0, %0 unwind caller
+  %4 = mul %3, %3
+  %5 = div.s.checked %4, %4 unwind caller
+  %6 = div.u.checked %0, %3 unwind caller
+  ret 0:i16
+}
+
+func export @f399 : (i8 sext, i32, i32) -> i64 {
+^b0(%0: i8, %1: i32, %2: i32):
+  %3 = rem.u.checked 0:i32, %2 unwind caller
+  %4 = rem.u.checked 0:i32, %3 unwind caller
+  ret 0:i64
+}
+
+func export @f400 : (i8 sext, i16 sext) -> i8 sext {
+^b0(%0: i8, %1: i16):
+  %2 = rem.s.checked 8:i8, 0:i8 unwind caller
+  ret 0:i8
+}
+
+func export @f401 : (i64, bool zext, i32) -> bool zext {
+^b0(%0: i64, %1: bool, %2: i32):
+  %3 = not %1
+  ret %3
+}
+
+func export @f402 : (i64) -> i64 {
+^b0(%0: i64):
+  ret -2:i64
+}
+
+func export @f403 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 63:i8
+  %2 = band %1, 103:i8
+  %3 = rem.u %2, -1:i8
+  %4 = div.u.checked %2, %2 unwind caller
+  %5 = shr.s -127:i8, %3
+  ret %5
+}
+
+func export @f404 : (i16 sext, bool zext) -> i16 sext {
+^b0(%0: i16, %1: bool):
+  %2 = mul %0, 22090:i16
+  %3 = div.s.checked %2, %2 unwind caller
+  ret %2
+}
+
+func export @f405 : (i64, i16 sext) -> i64 {
+^b0(%0: i64, %1: i16):
+  ret -1:i64
+}
+
+func export @f406 : (i64) -> bool zext {
+^b0(%0: i64):
+  %1 = add %0, %0
+  %2 = rem.u.checked 1:i64, %1 unwind caller
+  %3 = div.s.checked %1, -1:i64 unwind caller
+  %4 = rem.u.checked %1, %3 unwind caller
+  %5 = div.u.checked %3, %2 unwind caller
+  ret false:bool
+}
+
+func export @f407 : (i32, i32, i8 sext) -> i8 sext {
+^b0(%0: i32, %1: i32, %2: i8):
+  %3 = div.u.checked %2, %2 unwind caller
+  %4 = div.u.checked 10:i8, %3 unwind caller
+  %5 = div.u.checked %2, %4 unwind caller
+  %6 = div.u %3, 127:i8
+  ret %6
+}
+
+func export @f408 : (i64, i64) -> bool zext {
+^b0(%0: i64, %1: i64):
+  %2 = bor %1, %1
+  %3 = bnot %1
+  %4 = div.s.checked %2, %3 unwind caller
+  ret true:bool
+}
+
+func export @f409 : (bool zext) -> i16 sext {
+^b0(%0: bool):
+  ret -8706:i16
+}
+
+func export @f410 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s.checked 2147483647:i32, %0 unwind caller
+  %2 = cmp.ge.u %1, 0:i32
+  %3 = cast.zext %2 : i32
+  ret %3
+}
+
+func export @f411 : (i16 sext, i32, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i32, %2: i16):
+  %3 = shl %0, -32768:i16
+  ret %3
+}
+
+func export @f412 : (i16 sext, i32) -> i32 {
+^b0(%0: i16, %1: i32):
+  %2 = div.u.checked -32768:i16, 0:i16 unwind caller
+  %3 = rem.s.checked 0:i16, %2 unwind caller
+  ret 1:i32
+}
+
+func export @f413 : (bool zext, i32, bool zext) -> i32 {
+^b0(%0: bool, %1: i32, %2: bool):
+  %3 = shr.s %1, 8:i32
+  %4 = add 1:i32, %3
+  %5 = rem.s.checked 0:i32, %4 unwind caller
+  %6 = div.s.checked %4, %5 unwind caller
+  ret %6
+}
+
+func export @f414 : (i32, i32, i32) -> i64 {
+^b0(%0: i32, %1: i32, %2: i32):
+  %3 = cast.zext %2 : i64
+  ret %3
+}
+
+func export @f415 : (bool zext) -> i16 sext {
+^b0(%0: bool):
+  %1 = rem.s.checked 0:i16, 0:i16 unwind caller
+  ret %1
+}
+
+func export @f416 : (i32) -> i64 {
+^b0(%0: i32):
+  %1 = div.s.checked 0:i64, 0:i64 unwind caller
+  %2 = rem.s.checked 0:i64, 0:i64 unwind caller
+  ret %2
+}
+
+func export @f417 : (i64, i32, i32) -> i32 {
+^b0(%0: i64, %1: i32, %2: i32):
+  %3 = rem.u.checked %2, %2 unwind caller
+  %4 = shr.u %2, 2147483647:i32
+  %5 = bor %4, -2147483648:i32
+  %6 = div.s.checked %1, %5 unwind caller
+  %7 = rem.s.checked 1:i32, %6 unwind caller
+  ret 2:i32
+}
+
+func export @f418 : (i8 sext) -> i64 {
+^b0(%0: i8):
+  %1 = rem.s.checked 0:i64, 0:i64 unwind caller
+  ret %1
+}
+
+func export @f419 : (bool zext, i64, i64) -> i64 {
+^b0(%0: bool, %1: i64, %2: i64):
+  %3 = div.s %2, -8379550162572156156:i64
+  %4 = band %3, %3
+  ret %4
+}
+
+func export @f420 : (i16 sext, i32) -> i16 sext {
+^b0(%0: i16, %1: i32):
+  ret 0:i16
+}
+
+func export @f421 : (i8 sext, i8 sext) -> i16 sext {
+^b0(%0: i8, %1: i8):
+  %2 = div.s.checked %0, %1 unwind caller
+  %3 = div.u %1, -113:i8
+  %4 = div.s.checked %3, %2 unwind caller
+  ret 0:i16
+}
+
+func export @f422 : (i64, i64, i8 sext) -> i64 {
+^b0(%0: i64, %1: i64, %2: i8):
+  ret %1
+}
+
+func export @f423 : (i64, i16 sext) -> bool zext {
+^b0(%0: i64, %1: i16):
+  %2 = band %0, -554821050469703419:i64
+  %3 = rem.u.checked 0:i64, %2 unwind caller
+  %4 = div.s.checked %2, %3 unwind caller
+  %5 = cmp.lt.s %4, 0:i64
+  ret %5
+}
+
+func export @f424 : (bool zext, i8 sext) -> i16 sext {
+^b0(%0: bool, %1: i8):
+  %2 = rem.u.checked 1:i8, %1 unwind caller
+  %3 = div.s.checked %2, %1 unwind caller
+  %4 = shr.s %3, 8:i8
+  %5 = div.s.checked 61:i8, %3 unwind caller
+  %6 = div.s.checked %3, %4 unwind caller
+  ret -2:i16
+}
+
+func export @f425 : (i32, i8 sext, i32) -> bool zext {
+^b0(%0: i32, %1: i8, %2: i32):
+  %3 = div.u.checked %1, %1 unwind caller
+  ret true:bool
+}
+
+func export @f426 : (i8 sext, i8 sext, i32) -> i32 {
+^b0(%0: i8, %1: i8, %2: i32):
+  %3 = cast.zext %1 : i32
+  %4 = div.u.checked 1429437685:i32, %3 unwind caller
+  %5 = bnot %4
+  ret %5
+}
+
+func export @f427 : (i8 sext, i8 sext, i64) -> i8 sext {
+^b0(%0: i8, %1: i8, %2: i64):
+  %3 = rem.s.checked 0:i8, %1 unwind caller
+  %4 = rem.s.checked 0:i8, 0:i8 unwind caller
+  %5 = rem.u.checked 1:i8, 0:i8 unwind caller
+  ret %5
+}
+
+func export @f428 : (i8 sext, i8 sext, i64) -> bool zext {
+^b0(%0: i8, %1: i8, %2: i64):
+  ret true:bool
+}
+
+func export @f429 : (bool zext, i32) -> i32 {
+^b0(%0: bool, %1: i32):
+  %2 = mul %1, %1
+  %3 = rem.s %2, 268435455:i32
+  %4 = bnot %3
+  ret %4
+}
+
+func export @f430 : (bool zext, i32) -> i32 {
+^b0(%0: bool, %1: i32):
+  %2 = shr.s %1, %1
+  %3 = div.s.checked %2, %2 unwind caller
+  %4 = bnot %3
+  %5 = div.u.checked %4, %3 unwind caller
+  %6 = cast.zext %0 : i32
+  ret %6
+}
+
+func export @f431 : (i8 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i32, %2: i64):
+  %3 = div.u %0, 127:i8
+  %4 = cast.trunc %2 : i32
+  %5 = shr.u %0, %3
+  %6 = div.s.checked %4, %4 unwind caller
+  %7 = bnot %5
+  %8 = shr.s %7, %7
+  ret %8
+}
+
+func export @f432 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s.checked 32767:i16, %0 unwind caller
+  %2 = band %1, %0
+  %3 = div.s.checked %2, %2 unwind caller
+  ret %3
+}
+
+func export @f433 : (i8 sext, bool zext, i64) -> i16 sext {
+^b0(%0: i8, %1: bool, %2: i64):
+  %3 = div.u.checked 0:i64, 0:i64 unwind caller
+  %4 = div.s.checked %3, %3 unwind caller
+  ret -1:i16
+}
+
+func export @f434 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, %0
+  %2 = shr.u 1:i8, %1
+  %3 = rem.s.checked %2, -1:i8 unwind caller
+  %4 = shl 0:i8, %2
+  %5 = add -69:i8, %4
+  ret %5
+}
+
+func export @f435 : (bool zext) -> i8 sext {
+^b0(%0: bool):
+  %1 = div.u.checked 67:i8, 0:i8 unwind caller
+  ret %1
+}
+
+func export @f436 : (i8 sext, i64) -> i8 sext {
+^b0(%0: i8, %1: i64):
+  %2 = shr.u %1, %1
+  %3 = rem.s.checked %2, %2 unwind caller
+  %4 = div.s.checked -128:i8, %0 unwind caller
+  %5 = rem.u.checked %4, %4 unwind caller
+  ret %5
+}
+
+func export @f437 : (i64, i16 sext) -> i8 sext {
+^b0(%0: i64, %1: i16):
+  %2 = div.s.checked -1:i8, 0:i8 unwind caller
+  %3 = mul -9:i8, %2
+  %4 = div.u %3, -128:i8
+  %5 = rem.s.checked %4, -1:i8 unwind caller
+  %6 = div.s.checked %2, %3 unwind caller
+  ret %6
+}
+
+func export @f438 : (bool zext) -> i64 {
+^b0(%0: bool):
+  ret -2:i64
+}
+
+func export @f439 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 32767:i16
+  ret %1
+}
+
+func export @f440 : (i64, i32) -> i32 {
+^b0(%0: i64, %1: i32):
+  %2 = rem.s.checked %1, %1 unwind caller
+  %3 = rem.s.checked %0, %0 unwind caller
+  %4 = cast.trunc %0 : i32
+  ret %4
+}
+
+func export @f441 : (i8 sext, i16 sext) -> i8 sext {
+^b0(%0: i8, %1: i16):
+  %2 = sub %0, %0
+  ret %2
+}
+
+func export @f442 : (i64, bool zext, i32) -> i16 sext {
+^b0(%0: i64, %1: bool, %2: i32):
+  %3 = div.s.checked -2147483648:i32, %2 unwind caller
+  %4 = rem.s.checked 0:i16, 0:i16 unwind caller
+  ret %4
+}
+
+func export @f443 : (i16 sext, i8 sext) -> i32 {
+^b0(%0: i16, %1: i8):
+  %2 = rem.u.checked 1:i8, %1 unwind caller
+  %3 = rem.s.checked -1:i32, 0:i32 unwind caller
+  ret %3
+}
+
+func export @f444 : (bool zext) -> i64 {
+^b0(%0: bool):
+  %1 = cast.zext %0 : i64
+  %2 = div.s.checked -1:i64, %1 unwind caller
+  %3 = band %1, 2726638762479353305:i64
+  ret %3
+}
+
+func export @f445 : (i32, i16 sext, bool zext) -> bool zext {
+^b0(%0: i32, %1: i16, %2: bool):
+  %3 = div.u.checked %1, %1 unwind caller
+  %4 = and %2, %2
+  ret %4
+}
+
+func export @f446 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = add -1:i32, %0
+  ret %1
+}
+
+func export @f447 : (i64) -> i32 {
+^b0(%0: i64):
+  %1 = bnot %0
+  %2 = add 549755813887:i64, %1
+  %3 = shr.s -9223372036854775808:i64, %1
+  %4 = rem.u.checked %3, %3 unwind caller
+  %5 = div.s.checked %1, %2 unwind caller
+  ret 0:i32
+}
+
+func export @f448 : (i64, i16 sext) -> i64 {
+^b0(%0: i64, %1: i16):
+  %2 = rem.s.checked %0, %0 unwind caller
+  %3 = div.s.checked -9223372036854775808:i64, %0 unwind caller
+  %4 = div.s.checked 0:i32, 0:i32 unwind caller
+  %5 = rem.u.checked 0:i64, 0:i64 unwind caller
+  %6 = cast.sext %1 : i64
+  %7 = rem.u.checked %6, %2 unwind caller
+  ret %7
+}
+
+func export @f449 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = mul %0, -5865349207231885981:i64
+  %2 = div.s.checked %1, %1 unwind caller
+  %3 = rem.u %2, -9223372036854775808:i64
+  %4 = rem.u.checked 1073741823:i64, %3 unwind caller
+  ret -9223372036854775808:i64
+}
+
+func export @f450 : (bool zext, i8 sext) -> i8 sext {
+^b0(%0: bool, %1: i8):
+  %2 = div.u.checked %1, %1 unwind caller
+  %3 = rem.u %1, -128:i8
+  %4 = rem.s %3, 7:i8
+  ret %4
+}
+
+func export @f451 : (i8 sext) -> i64 {
+^b0(%0: i8):
+  %1 = rem.s.checked 127:i8, 0:i8 unwind caller
+  ret 75:i64
+}
+
+func export @f452 : (i8 sext) -> bool zext {
+^b0(%0: i8):
+  %1 = shr.s %0, 17:i8
+  %2 = band %1, %1
+  %3 = bor %2, %2
+  %4 = rem.s.checked %2, %3 unwind caller
+  ret false:bool
+}
+
+func export @f453 : (i16 sext, bool zext, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: bool, %2: i16):
+  %3 = rem.s.checked 1:i16, 0:i16 unwind caller
+  ret -1:i16
+}
+
+func export @f454 : (bool zext, i64, i8 sext) -> i8 sext {
+^b0(%0: bool, %1: i64, %2: i8):
+  %3 = mul %2, %2
+  %4 = shr.u 2:i8, %3
+  %5 = rem.s.checked %4, %4 unwind caller
+  ret %5
+}
+
+func export @f455 : (i8 sext, i8 sext, bool zext) -> i8 sext {
+^b0(%0: i8, %1: i8, %2: bool):
+  %3 = select %2, %1, 4:i8
+  %4 = div.u.checked %3, %3 unwind caller
+  ret %4
+}
+
+func export @f456 : (bool zext) -> bool zext {
+^b0(%0: bool):
+  ret false:bool
+}
+
+func export @f457 : (i32) -> i64 {
+^b0(%0: i32):
+  %1 = add %0, %0
+  %2 = div.u.checked %1, %0 unwind caller
+  %3 = div.u.checked -9223372036854775808:i64, 0:i64 unwind caller
+  ret %3
+}
+
+func export @f458 : (bool zext, i64) -> i64 {
+^b0(%0: bool, %1: i64):
+  %2 = rem.u %1, 17:i64
+  ret %2
+}
+
+func export @f459 : (i64, i16 sext, bool zext) -> i16 sext {
+^b0(%0: i64, %1: i16, %2: bool):
+  %3 = sub -608748500694408006:i64, %0
+  %4 = shr.u %1, %1
+  %5 = band %4, -32768:i16
+  %6 = rem.u.checked %3, %0 unwind caller
+  %7 = mul -971:i16, %5
+  ret %7
+}
+
+func export @f460 : (bool zext, i64, i32) -> i64 {
+^b0(%0: bool, %1: i64, %2: i32):
+  %3 = shl %1, 2305843009213693951:i64
+  %4 = shl %3, 1:i64
+  ret %4
+}
+
+func export @f461 : (i64, i8 sext) -> i32 {
+^b0(%0: i64, %1: i8):
+  %2 = rem.s.checked %1, %1 unwind caller
+  %3 = band %2, %1
+  %4 = div.u.checked %3, %3 unwind caller
+  %5 = cast.sext %4 : i32
+  ret %5
+}
+
+func export @f462 : (i16 sext, i32) -> i32 {
+^b0(%0: i16, %1: i32):
+  ret 0:i32
+}
+
+func export @f463 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u.checked %0, %0 unwind caller
+  %2 = div.s.checked %1, %1 unwind caller
+  %3 = shl %1, 1:i16
+  %4 = add %3, -32768:i16
+  %5 = rem.s.checked %2, %4 unwind caller
+  ret %5
+}
+
+func export @f464 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s.checked 0:i64, 0:i64 unwind caller
+  %2 = mul %1, 475041115553457417:i64
+  %3 = shr.u %2, %1
+  ret %3
+}
+
+func export @f465 : (i64, i8 sext, i64) -> i8 sext {
+^b0(%0: i64, %1: i8, %2: i64):
+  %3 = bxor %1, %1
+  %4 = rem.u.checked %3, %3 unwind caller
+  %5 = bnot %3
+  ret %5
+}
+
+func export @f466 : (i64) -> i8 sext {
+^b0(%0: i64):
+  %1 = div.u.checked -128:i8, 0:i8 unwind caller
+  ret %1
+}
+
+func export @f467 : (i8 sext, bool zext) -> i16 sext {
+^b0(%0: i8, %1: bool):
+  %2 = div.s.checked 6:i16, 0:i16 unwind caller
+  ret -1:i16
+}
+
+func export @f468 : (bool zext) -> i16 sext {
+^b0(%0: bool):
+  ret 0:i16
+}
+
+func export @f469 : (i32) -> i8 sext {
+^b0(%0: i32):
+  %1 = div.s.checked 0:i8, 0:i8 unwind caller
+  %2 = div.s.checked 1:i32, %0 unwind caller
+  %3 = band 127:i8, %1
+  ret %3
+}
+
+func export @f470 : (i64, bool zext, bool zext) -> i64 {
+^b0(%0: i64, %1: bool, %2: bool):
+  %3 = div.u.checked 9223372036854775807:i64, 0:i64 unwind caller
+  ret -1:i64
+}
+
+func export @f471 : (i64, i16 sext) -> i64 {
+^b0(%0: i64, %1: i16):
+  %2 = cast.zext %1 : i64
+  %3 = div.s.checked 0:i64, 0:i64 unwind caller
+  %4 = shl %2, %2
+  ret %4
+}
+
+func export @f472 : (i64, bool zext, i8 sext) -> i64 {
+^b0(%0: i64, %1: bool, %2: i8):
+  %3 = div.s.checked 0:i8, %2 unwind caller
+  %4 = div.s.checked 1:i64, %0 unwind caller
+  %5 = div.s.checked 0:i64, 0:i64 unwind caller
+  ret 0:i64
+}
+
+func export @f473 : (i16 sext, i64, i16 sext) -> i16 sext {
+^b0(%0: i16, %1: i64, %2: i16):
+  ret %2
+}
+
+func export @f474 : (bool zext) -> i64 {
+^b0(%0: bool):
+  %1 = div.u.checked 0:i64, 0:i64 unwind caller
+  %2 = rem.s.checked -9223372036854775808:i64, 0:i64 unwind caller
+  ret %2
+}
+
+func export @f475 : (i32, i16 sext) -> i64 {
+^b0(%0: i32, %1: i16):
+  ret -23:i64
+}
+
+func export @f476 : (i64, i32) -> i64 {
+^b0(%0: i64, %1: i32):
+  %2 = add %0, %0
+  %3 = mul %0, %2
+  ret %3
+}
+
+func export @f477 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = bxor %0, %0
+  %2 = bor %1, %1
+  %3 = rem.u.checked %2, %0 unwind caller
+  %4 = div.u.checked 0:i16, %2 unwind caller
+  %5 = mul %1, %3
+  ret %5
+}
+
+func export @f478 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = shr.u %0, %0
+  %2 = rem.u.checked %1, %1 unwind caller
+  %3 = add %2, 32767:i16
+  %4 = div.s.checked %2, %3 unwind caller
+  %5 = band %3, %2
+  ret %5
+}
+
+func export @f479 : (i32, i8 sext) -> i8 sext {
+^b0(%0: i32, %1: i8):
+  ret 0:i8
+}
+
+func export @f480 : (i32) -> i32 {
+^b0(%0: i32):
+  ret 1588887552:i32
+}
+
+func export @f481 : (i64, i64) -> i8 sext {
+^b0(%0: i64, %1: i64):
+  %2 = div.s.checked %1, %1 unwind caller
+  %3 = div.u.checked %1, %2 unwind caller
+  ret 0:i8
+}
+
+func export @f482 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = cmp.le.s %0, -9223372036854775808:i64
+  %2 = cast.zext %1 : i64
+  %3 = shr.u %0, %2
+  ret %3
+}
+
+func export @f483 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %0, 93:i8
+  %5 = cast.zext %4 : i64
+  %6 = add %5, 1:i64
+  %7 = div.u 1864972812448307418:i64, %6
+  ret %7
+}
+
+func export @f484 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 2199023255551:i64
+  %5 = mul %4, 9223372036854775807:i64
+  %6 = add %5, 1:i64
+  %7 = div.s.checked %3, %6 unwind caller
+  ret %7
+}
+
+func export @f485 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %4, %1
+  %7 = cast.sext %6 : i32
+  %8 = cast.trunc %3 : i32
+  %9 = band %8, 2097151:i32
+  %10 = select %5, %7, %9
+  %11 = shl %2, 11:i32
+  %12 = div.s.checked %11, %10 unwind caller
+  ret %12
+}
+
+func export @f486 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = add %4, 63:i8
+  %6 = add %5, 1:i8
+  %7 = div.s %0, %6
+  ret %7
+}
+
+func export @f487 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %1, 1023:i16
+  %5 = band %4, 1:i16
+  %6 = band %5, 32767:i16
+  %7 = add %6, 1:i16
+  %8 = div.s %1, %7
+  ret %8
+}
+
+func export @f488 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %3 : i32
+  %5 = add %4, 1:i32
+  %6 = bor %5, 1:i32
+  %7 = cast.trunc %3 : i16
+  %8 = cast.zext %7 : i32
+  %9 = band %6, %8
+  %10 = add %9, 1:i32
+  %11 = div.u %2, %10
+  ret %11
+}
+
+func export @f489 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %2 : i8
+  %5 = shr.u %4, 2:i8
+  %6 = add %5, 1:i8
+  %7 = div.s %0, %6
+  ret %7
+}
+
+func export @f490 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, %0, 13:i8
+  %6 = bor %5, 30:i8
+  %7 = band %0, %0
+  %8 = select %4, %6, %7
+  %9 = div.s %8, 17:i8
+  ret %9
+}
+
+func export @f491 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.zext %0 : i32
+  %5 = add %4, 1:i32
+  %6 = rem.s %2, %5
+  ret %6
+}
+
+func export @f492 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %3 : i32
+  %5 = rem.u %4, 8:i32
+  %6 = shr.u %5, 16:i32
+  %7 = mul %6, 9:i32
+  %8 = bor %2, 2147483647:i32
+  %9 = shr.u %8, 26:i32
+  %10 = shr.u %9, 14:i32
+  %11 = div.s.checked %10, %7 unwind caller
+  ret %11
+}
+
+func export @f493 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 9223372036854775807:i64
+  %5 = band %4, 536870911:i64
+  %6 = add %5, 1:i64
+  %7 = rem.u %3, %6
+  ret %7
+}
+
+func export @f494 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.s.checked -9223372036854775808:i64, 0:i64 unwind caller
+  ret %4
+}
+
+func export @f495 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, 0:i32, %2
+  %6 = div.u %5, 29:i32
+  %7 = add %6, 1:i32
+  %8 = rem.s.checked 1076266976:i32, %7 unwind caller
+  ret %8
+}
+
+func export @f496 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 9223372036854775807:i64
+  %5 = add %4, 1:i64
+  %6 = rem.s %3, %5
+  ret %6
+}
+
+func export @f497 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 7:i32
+  %5 = add %4, 2147483647:i32
+  %6 = bor %5, 4095:i32
+  %7 = bor %6, 1:i32
+  %8 = div.s.checked %2, %7 unwind caller
+  ret %8
+}
+
+func export @f498 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.zext %1 : i32
+  %5 = cast.trunc %4 : i16
+  %6 = add %5, 4095:i16
+  %7 = shr.u %6, 13:i16
+  %8 = shr.u %1, 1:i16
+  %9 = shr.u %8, 13:i16
+  %10 = band %9, 32767:i16
+  %11 = cmp.eq %0, 3:i8
+  %12 = select %11, %7, %10
+  %13 = bor %12, 1:i16
+  %14 = div.s %1, %13
+  ret %14
+}
+
+func export @f499 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 9223372036854775807:i64
+  %5 = band %4, 4:i64
+  %6 = bor %5, 1:i64
+  %7 = div.s %3, %6
+  ret %7
+}
+
+func export @f500 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 9223372036854775807:i64
+  %5 = bor %4, %3
+  %6 = bor %5, 2199023255551:i64
+  %7 = cast.trunc %6 : i8
+  %8 = rem.u %0, 26:i8
+  %9 = band %8, 1:i8
+  %10 = rem.u %9, 43:i8
+  %11 = cmp.eq %0, 3:i8
+  %12 = select %11, %7, %10
+  %13 = shl %0, 3:i8
+  %14 = bor %13, 1:i8
+  %15 = shr.u %14, 7:i8
+  %16 = div.u.checked %15, %12 unwind caller
+  ret %16
+}
+
+func export @f501 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s.checked 0:i32, 0:i32 unwind caller
+  ret %4
+}
+
+func export @f502 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = bor %4, 1:i8
+  %6 = band %5, 31:i8
+  %7 = add %6, 1:i8
+  %8 = div.s %0, %7
+  ret %8
+}
+
+func export @f503 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %0, 1:i8
+  %5 = bor %4, 1:i8
+  %6 = cast.trunc %3 : i8
+  %7 = shr.u %6, 7:i8
+  %8 = div.u %7, %5
+  ret %8
+}
+
+func export @f504 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %1, 32767:i16
+  %5 = band %4, 1:i16
+  %6 = rem.u %1, 66:i16
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %5, %6
+  %9 = rem.u %8, 8:i16
+  %10 = bor %9, 1:i16
+  %11 = mul %1, 32767:i16
+  %12 = div.s %11, %10
+  ret %12
+}
+
+func export @f505 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 9223372036854775807:i64
+  %5 = band %4, 23:i64
+  %6 = add %5, 1:i64
+  %7 = div.s %3, %6
+  ret %7
+}
+
+func export @f506 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 127:i8
+  %5 = cast.sext %4 : i64
+  %6 = bor %5, 1:i64
+  %7 = add %3, 1:i64
+  %8 = add %7, %3
+  %9 = mul %6, %8
+  %10 = add %9, 1:i64
+  %11 = div.s.checked %3, %10 unwind caller
+  ret %11
+}
+
+func export @f507 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 31:i32
+  %5 = add %4, 1:i32
+  %6 = div.s %2, %5
+  ret %6
+}
+
+func export @f508 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %3, 26:i64
+  %5 = band %4, 1:i64
+  %6 = band %5, 2199023255551:i64
+  %7 = rem.u %6, 90:i64
+  %8 = add %7, 1:i64
+  %9 = cast.zext %0 : i64
+  %10 = rem.u %9, 52:i64
+  %11 = rem.u %10, %8
+  ret %11
+}
+
+func export @f509 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = shl %4, 2:i8
+  %6 = add %4, 1:i8
+  %7 = bor %5, %6
+  %8 = bor %7, 127:i8
+  %9 = add %8, 1:i8
+  %10 = div.s.checked 0:i8, %9 unwind caller
+  ret %10
+}
+
+func export @f510 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = add %1, 3:i16
+  %6 = band %5, 1:i16
+  %7 = cast.trunc %2 : i16
+  %8 = rem.u %7, 26:i16
+  %9 = select %4, %6, %8
+  %10 = bor %9, 1:i16
+  %11 = div.s %1, %10
+  ret %11
+}
+
+func export @f511 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul -81:i8, %0
+  %5 = bor %4, 9:i8
+  %6 = add %0, 1:i8
+  %7 = mul %5, %6
+  %8 = bor %7, 1:i8
+  %9 = div.s.checked %0, %8 unwind caller
+  ret %9
+}
+
+func export @f512 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %0, 127:i8
+  %5 = add %4, 1:i8
+  %6 = div.s.checked 0:i8, %5 unwind caller
+  ret %6
+}
+
+func export @f513 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %1 : i32
+  %5 = bor %4, 1:i32
+  %6 = div.s.checked %2, %5 unwind caller
+  ret %6
+}
+
+func export @f514 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, 0:i64, %3
+  %6 = shr.u %3, 35:i64
+  %7 = select %4, %6, %3
+  %8 = div.s.checked %7, %5 unwind caller
+  ret %8
+}
+
+func export @f515 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.u %1, 86:i16
+  %5 = mul %4, 14:i16
+  %6 = cast.zext %5 : i64
+  %7 = cast.trunc %6 : i32
+  %8 = add %7, 1:i32
+  %9 = band %2, 25:i32
+  %10 = mul %9, 2147483647:i32
+  %11 = div.s %10, %8
+  ret %11
+}
+
+func export @f516 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %0, 127:i8
+  %5 = cast.sext %4 : i16
+  %6 = add %5, 127:i16
+  %7 = cast.zext %6 : i64
+  %8 = add %7, 1:i64
+  %9 = rem.s %3, %8
+  ret %9
+}
+
+func export @f517 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.u %1, 8:i16
+  %5 = bor %4, %1
+  %6 = div.s.checked 0:i16, %5 unwind caller
+  ret %6
+}
+
+func export @f518 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 3:i8
+  %5 = shl %4, 2:i8
+  %6 = add %5, 1:i8
+  %7 = div.s %0, %6
+  ret %7
+}
+
+func export @f519 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %1, 20:i16
+  %5 = bor %4, 63:i16
+  %6 = rem.u %5, 21:i16
+  %7 = band %1, 32767:i16
+  %8 = cmp.eq %0, 3:i8
+  %9 = select %8, %6, %7
+  %10 = div.s.checked %1, %9 unwind caller
+  ret %10
+}
+
+func export @f520 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 524287:i32
+  %5 = mul %4, 28:i32
+  %6 = mul %5, 2147483647:i32
+  %7 = div.u.checked %2, %6 unwind caller
+  ret %7
+}
+
+func export @f521 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s %3, 35:i64
+  ret %4
+}
+
+func export @f522 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %3, 8:i64
+  %5 = bor %4, 1:i64
+  %6 = div.s.checked %3, %5 unwind caller
+  ret %6
+}
+
+func export @f523 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %0, %0
+  %5 = band %4, 22:i8
+  %6 = cast.sext %5 : i16
+  %7 = shl %6, 5:i16
+  %8 = bor %7, 1:i16
+  %9 = rem.s 0:i16, %8
+  ret %9
+}
+
+func export @f524 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = rem.s.checked %1, %4 unwind caller
+  ret %5
+}
+
+func export @f525 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %1, 32767:i16
+  %5 = mul %4, 8191:i16
+  %6 = bor %5, 1:i16
+  %7 = add %4, 2:i16
+  %8 = mul %1, 29:i16
+  %9 = cmp.eq %0, 3:i8
+  %10 = select %9, %7, %8
+  %11 = div.s.checked %10, %6 unwind caller
+  ret %11
+}
+
+func export @f526 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 1:i8
+  %5 = bor %4, 127:i8
+  %6 = band %5, 3:i8
+  %7 = cast.sext %6 : i64
+  %8 = div.u.checked %3, %7 unwind caller
+  ret %8
+}
+
+func export @f527 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = band %4, 1:i16
+  %6 = div.u.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f528 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.u %3, 16:i64
+  ret %4
+}
+
+func export @f529 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %2, 6:i32
+  %5 = band %4, 2:i32
+  %6 = add %5, 1:i32
+  %7 = cast.trunc %3 : i32
+  %8 = shl %7, 14:i32
+  %9 = div.u %8, %6
+  ret %9
+}
+
+func export @f530 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %3, 2:i64
+  %5 = band %4, 9223372036854775807:i64
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, %5, -6917529027641081857:i64
+  %8 = band %0, 24:i8
+  %9 = cast.sext %8 : i64
+  %10 = band %7, %9
+  %11 = add %10, 9223372036854775807:i64
+  %12 = mul %3, %3
+  %13 = shr.u %12, 56:i64
+  %14 = div.s %13, %11
+  ret %14
+}
+
+func export @f531 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %2, %2
+  %5 = shr.u %4, 26:i32
+  %6 = band %5, 6:i32
+  %7 = add %6, 1:i32
+  %8 = rem.s %2, %7
+  ret %8
+}
+
+func export @f532 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %2, 2147483647:i32
+  %5 = div.u %4, 12:i32
+  %6 = div.u %2, 68:i32
+  %7 = add %5, %6
+  %8 = mul %2, 2147483647:i32
+  %9 = cmp.eq %0, 3:i8
+  %10 = select %9, %7, %8
+  %11 = add %10, 1:i32
+  %12 = shr.u %2, 17:i32
+  %13 = band %12, 6:i32
+  %14 = div.s.checked %13, %11 unwind caller
+  ret %14
+}
+
+func export @f533 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 2147483647:i32
+  %5 = bor %4, 1:i32
+  %6 = mul %2, 2147483647:i32
+  %7 = band %6, 18:i32
+  %8 = rem.u %7, %5
+  ret %8
+}
+
+func export @f534 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %3, 19:i64
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %4, %3
+  %7 = add %6, 1:i64
+  %8 = add %7, 1:i64
+  %9 = rem.s.checked 32767:i64, %8 unwind caller
+  ret %9
+}
+
+func export @f535 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %0, 127:i8
+  %5 = bor %4, 1:i8
+  %6 = add %0, 7:i8
+  %7 = div.s.checked %6, %5 unwind caller
+  ret %7
+}
+
+func export @f536 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 1:i8
+  %5 = bor %0, 1:i8
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, %5, %0
+  %8 = div.s.checked %7, %4 unwind caller
+  ret %8
+}
+
+func export @f537 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %1 : i64
+  %5 = div.u %4, -1:i64
+  ret %5
+}
+
+func export @f538 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 1:i8
+  %5 = bor %4, 127:i8
+  %6 = add %5, 1:i8
+  %7 = div.s.checked %0, %6 unwind caller
+  ret %7
+}
+
+func export @f539 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %1, %1
+  %5 = add %4, 27:i16
+  %6 = mul %5, 23:i16
+  %7 = shr.u %6, 15:i16
+  %8 = add %2, 9:i32
+  %9 = cast.trunc %8 : i16
+  %10 = band %9, 32767:i16
+  %11 = add %7, %10
+  %12 = bor %11, 1:i16
+  %13 = div.s.checked %1, %12 unwind caller
+  ret %13
+}
+
+func export @f540 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %0, 3:i8
+  %5 = mul %4, 127:i8
+  %6 = bor %5, 1:i8
+  %7 = div.s.checked %0, %6 unwind caller
+  ret %7
+}
+
+func export @f541 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 1:i32
+  %5 = add %4, 1:i32
+  %6 = mul %5, 2147483647:i32
+  %7 = add %2, 2147483647:i32
+  %8 = band %7, 3:i32
+  %9 = bor %6, %8
+  %10 = bor %9, 1:i32
+  %11 = rem.s 0:i32, %10
+  ret %11
+}
+
+func export @f542 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 2147483647:i32
+  %5 = shl %4, 10:i32
+  %6 = div.s.checked %5, %2 unwind caller
+  ret %6
+}
+
+func export @f543 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %0, %0
+  %5 = mul %0, 127:i8
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, %4, %5
+  %8 = bor %7, 1:i8
+  %9 = add %0, 1:i8
+  %10 = band %9, 31:i8
+  %11 = div.u %10, %8
+  ret %11
+}
+
+func export @f544 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %1, 7:i16
+  %5 = band %4, 511:i16
+  %6 = rem.u %5, 28:i16
+  %7 = shl %6, 3:i16
+  %8 = shr.u %7, 15:i16
+  %9 = rem.u %1, 8:i16
+  %10 = mul %9, 32767:i16
+  %11 = add %10, 17:i16
+  %12 = div.s.checked %11, %8 unwind caller
+  ret %12
+}
+
+func export @f545 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %3, %3
+  %5 = bor %4, 1:i64
+  %6 = add %5, 1:i64
+  %7 = add %3, 1:i64
+  %8 = rem.u %7, 84:i64
+  %9 = div.s.checked %8, %6 unwind caller
+  ret %9
+}
+
+func export @f546 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 1:i64
+  %5 = cast.trunc %4 : i16
+  %6 = add %5, 1:i16
+  %7 = div.s %1, %6
+  ret %7
+}
+
+func export @f547 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %1, 32767:i16
+  %5 = add %4, -1:i16
+  %6 = cast.zext %5 : i32
+  %7 = add %6, 1:i32
+  %8 = div.s %2, %7
+  ret %8
+}
+
+func export @f548 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %3, 59:i64
+  %5 = band %4, 1:i64
+  %6 = add %5, 9223372036854775807:i64
+  %7 = cast.sext %2 : i64
+  %8 = rem.u %7, 56:i64
+  %9 = cmp.eq %0, 3:i8
+  %10 = select %9, %6, %8
+  %11 = div.s.checked %3, %10 unwind caller
+  ret %11
+}
+
+func export @f549 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 23:i32
+  %5 = rem.u %4, 11:i32
+  %6 = bor %5, 1:i32
+  %7 = rem.s 2147483647:i32, %6
+  ret %7
+}
+
+func export @f550 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %2, 85:i32
+  %5 = add %4, 1:i32
+  %6 = band %2, 1:i32
+  %7 = mul %6, 31:i32
+  %8 = rem.s %7, %5
+  ret %8
+}
+
+func export @f551 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %3, 2305843009213693951:i64
+  %5 = bor %4, 12:i64
+  %6 = cast.trunc %5 : i32
+  %7 = cast.trunc %6 : i16
+  %8 = bor %7, 1:i16
+  %9 = rem.u %1, %8
+  ret %9
+}
+
+func export @f552 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.u %2, 57:i32
+  %5 = rem.u %4, 51:i32
+  %6 = band %5, 1:i32
+  %7 = div.s.checked %2, %6 unwind caller
+  ret %7
+}
+
+func export @f553 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 9223372036854775807:i64
+  %5 = add %4, 2199023255551:i64
+  %6 = add %5, 1:i64
+  %7 = div.u.checked %3, %6 unwind caller
+  ret %7
+}
+
+func export @f554 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %0 : i64
+  %5 = rem.u %4, 20:i64
+  %6 = band %5, 9:i64
+  %7 = bor %6, 1:i64
+  %8 = div.s 0:i64, %7
+  ret %8
+}
+
+func export @f555 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s.checked 0:i64, 0:i64 unwind caller
+  ret %4
+}
+
+func export @f556 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %1, 2:i16
+  %5 = add %4, 20:i16
+  %6 = shl %5, 2:i16
+  %7 = bor %6, 1:i16
+  %8 = cast.sext %0 : i16
+  %9 = shl %8, 2:i16
+  %10 = div.u %9, %7
+  ret %10
+}
+
+func export @f557 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 1:i8
+  %5 = band %4, %0
+  %6 = mul %5, 15:i8
+  %7 = shl %6, 2:i8
+  %8 = shr.u %7, 7:i8
+  %9 = div.s.checked %0, %8 unwind caller
+  ret %9
+}
+
+func export @f558 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 9223372036854775807:i64
+  %5 = rem.u %4, 91:i64
+  %6 = shr.u %3, 50:i64
+  %7 = band %6, 1:i64
+  %8 = cmp.eq %0, 3:i8
+  %9 = select %8, %5, %7
+  %10 = band %9, 1125899906842623:i64
+  %11 = add %10, 1:i64
+  %12 = select %8, -9223372036854775808:i64, %3
+  %13 = band %12, 24:i64
+  %14 = div.u %13, %11
+  ret %14
+}
+
+func export @f559 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.u %3, 128:i64
+  ret %4
+}
+
+func export @f560 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %1 : i8
+  %5 = add %4, 127:i8
+  %6 = bor %5, 127:i8
+  %7 = add %6, 1:i8
+  %8 = div.s.checked %0, %7 unwind caller
+  ret %8
+}
+
+func export @f561 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret %0
+}
+
+func export @f562 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 15:i8
+  %5 = shr.u %0, 3:i8
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, %4, %5
+  %8 = add %7, 1:i8
+  %9 = band %0, 1:i8
+  %10 = div.s.checked %9, %8 unwind caller
+  ret %10
+}
+
+func export @f563 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.u %3, 19:i64
+  %5 = add %4, 13:i64
+  %6 = add %5, 1:i64
+  %7 = rem.s.checked %3, %6 unwind caller
+  ret %7
+}
+
+func export @f564 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %3, 9223372036854775807:i64
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %4, %3
+  %7 = add %6, 4398046511103:i64
+  %8 = cast.trunc %7 : i16
+  %9 = bor %8, 1:i16
+  %10 = div.s 0:i16, %9
+  ret %10
+}
+
+func export @f565 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 3:i64
+  %5 = bor %4, 1:i64
+  %6 = add %5, 1:i64
+  %7 = shr.u %6, 57:i64
+  %8 = add %7, 1:i64
+  %9 = rem.s 68719476735:i64, %8
+  ret %9
+}
+
+func export @f566 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 32767:i16
+  %5 = add %4, 1:i16
+  %6 = shl %5, 5:i16
+  %7 = bor %6, 1:i16
+  %8 = div.s.checked %1, %7 unwind caller
+  ret %8
+}
+
+func export @f567 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = add %4, 1:i16
+  %6 = mul %1, %1
+  %7 = div.s.checked %6, %5 unwind caller
+  ret %7
+}
+
+func export @f568 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %3, 10:i64
+  %5 = band %4, 3:i64
+  %6 = rem.u %5, 8:i64
+  %7 = bor %3, 27:i64
+  %8 = rem.s.checked %7, %6 unwind caller
+  ret %8
+}
+
+func export @f569 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s.checked 0:i16, 0:i16 unwind caller
+  ret %4
+}
+
+func export @f570 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %2, 1:i32
+  %5 = add %4, 2147483647:i32
+  %6 = cast.sext %1 : i32
+  %7 = add %6, 1:i32
+  %8 = add %5, %7
+  %9 = cast.trunc %8 : i16
+  %10 = add %9, 1:i16
+  %11 = band %1, 1:i16
+  %12 = div.u.checked %11, %10 unwind caller
+  ret %12
+}
+
+func export @f571 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %3, 19:i64
+  %5 = bor %4, 7:i64
+  %6 = cast.trunc %5 : i8
+  %7 = band %6, 127:i8
+  %8 = band %7, 1:i8
+  %9 = bor %8, 1:i8
+  %10 = band %3, 1:i64
+  %11 = cast.trunc %10 : i8
+  %12 = div.u %11, %9
+  ret %12
+}
+
+func export @f572 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 15:i16
+  %5 = cast.zext %4 : i32
+  %6 = cast.trunc %3 : i32
+  %7 = mul %5, %6
+  %8 = bor %7, 12:i32
+  %9 = add %8, 1:i32
+  %10 = mul %2, -2147483648:i32
+  %11 = div.s.checked %10, %9 unwind caller
+  ret %11
+}
+
+func export @f573 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %1, 6:i16
+  %5 = add %4, %1
+  %6 = band %5, 32767:i16
+  %7 = add %6, 32767:i16
+  %8 = add %7, 1:i16
+  %9 = div.s.checked %1, %8 unwind caller
+  ret %9
+}
+
+func export @f574 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = shr.u %1, 1:i16
+  %6 = select %4, %1, %5
+  %7 = shl %6, 3:i16
+  %8 = cast.zext %7 : i64
+  %9 = bor %3, 9223372036854775807:i64
+  %10 = div.s.checked %9, %8 unwind caller
+  ret %10
+}
+
+func export @f575 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %2 : i8
+  %5 = bor %4, %0
+  %6 = shr.u %5, 1:i8
+  %7 = add %6, 7:i8
+  %8 = add %7, 1:i8
+  %9 = bor %0, 127:i8
+  %10 = band %9, 1:i8
+  %11 = band %0, 63:i8
+  %12 = cmp.eq %0, 3:i8
+  %13 = select %12, %10, %11
+  %14 = div.s %13, %8
+  ret %14
+}
+
+func export @f576 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %0, 4:i8
+  %5 = bor %4, 1:i8
+  %6 = div.s %0, %5
+  ret %6
+}
+
+func export @f577 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %3, 52:i64
+  %5 = bor %4, 1:i64
+  %6 = add %5, 1:i64
+  %7 = div.u %3, %6
+  ret %7
+}
+
+func export @f578 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %0, 2:i8
+  %5 = shl %4, 1:i8
+  %6 = band %0, 127:i8
+  %7 = band %5, %6
+  %8 = add %7, 1:i8
+  %9 = div.s %0, %8
+  ret %9
+}
+
+func export @f579 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %1, 16383:i16
+  %5 = add %1, 21:i16
+  %6 = add %4, %5
+  %7 = bor %6, 14:i16
+  %8 = div.s.checked %1, %7 unwind caller
+  ret %8
+}
+
+func export @f580 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 26:i64
+  %5 = add %4, 1073741823:i64
+  %6 = add %5, 1:i64
+  %7 = add %3, 4:i64
+  %8 = div.s.checked %7, %6 unwind caller
+  ret %8
+}
+
+func export @f581 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s.checked %3, %3 unwind caller
+  ret %4
+}
+
+func export @f582 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %2, %2
+  %5 = shl %4, 7:i32
+  %6 = band %2, 1:i32
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %5, %6
+  %9 = select %7, %2, 0:i32
+  %10 = add %8, %9
+  %11 = add %10, 2147483647:i32
+  %12 = add %11, 1:i32
+  %13 = div.s.checked -1:i32, %12 unwind caller
+  ret %13
+}
+
+func export @f583 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s %2, 39:i32
+  ret %4
+}
+
+func export @f584 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret %0
+}
+
+func export @f585 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add -65:i8, %0
+  %5 = mul %4, 127:i8
+  %6 = shr.u %5, 7:i8
+  %7 = shr.u %6, 2:i8
+  %8 = bor %7, 1:i8
+  %9 = rem.s %0, %8
+  ret %9
+}
+
+func export @f586 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 15:i16
+  %5 = rem.u %4, 84:i16
+  %6 = add %5, 32767:i16
+  %7 = mul %6, 15:i16
+  %8 = add %7, 1:i16
+  %9 = div.u.checked %1, %8 unwind caller
+  ret %9
+}
+
+func export @f587 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %2 : i8
+  %5 = mul %4, 83:i8
+  %6 = mul %5, %0
+  %7 = rem.s.checked %0, %6 unwind caller
+  ret %7
+}
+
+func export @f588 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %2, 41:i32
+  %5 = bor %4, 1:i32
+  %6 = div.s 0:i32, %5
+  ret %6
+}
+
+func export @f589 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %2, 134217727:i32
+  %5 = shr.u %4, 29:i32
+  %6 = band %5, 1:i32
+  %7 = add %6, 268435455:i32
+  %8 = add %7, 30:i32
+  %9 = bor %8, 1:i32
+  %10 = cast.sext %0 : i16
+  %11 = shl %10, 3:i16
+  %12 = cast.sext %11 : i32
+  %13 = div.s %12, %9
+  ret %13
+}
+
+func export @f590 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %0 : i64
+  %5 = cast.sext %2 : i64
+  %6 = mul %5, 36028797018963967:i64
+  %7 = rem.s.checked %6, %4 unwind caller
+  ret %7
+}
+
+func export @f591 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %1, 14:i16
+  %5 = mul %4, %1
+  %6 = div.s.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f592 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %1, 46:i16
+  %5 = bor %4, 6:i16
+  %6 = add %5, 1:i16
+  %7 = rem.u %1, 10:i16
+  %8 = bor %7, 127:i16
+  %9 = div.s %8, %6
+  ret %9
+}
+
+func export @f593 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %1, %1
+  %5 = add %4, 24:i16
+  %6 = bor %5, 1:i16
+  %7 = mul %1, 13:i16
+  %8 = div.s.checked %7, %6 unwind caller
+  ret %8
+}
+
+func export @f594 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 10:i32
+  %5 = band %4, 1:i32
+  %6 = div.s %5, 2097183:i32
+  ret %6
+}
+
+func export @f595 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %0, 127:i8
+  %5 = bor %4, 1:i8
+  %6 = div.s 0:i8, %5
+  ret %6
+}
+
+func export @f596 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = add %4, 31:i8
+  %6 = shr.u %0, 2:i8
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %5, %6
+  %9 = shr.u %8, 6:i8
+  %10 = bor %9, 1:i8
+  %11 = div.s %0, %10
+  ret %11
+}
+
+func export @f597 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %3, %3
+  %5 = bor %4, %3
+  %6 = bor %5, 7:i64
+  %7 = add %6, 1:i64
+  %8 = cast.zext %1 : i64
+  %9 = add %8, 281474976710655:i64
+  %10 = div.s.checked %9, %7 unwind caller
+  ret %10
+}
+
+func export @f598 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %1, 1:i16
+  %5 = bor %4, 1:i16
+  %6 = band %1, 32767:i16
+  %7 = add %5, %6
+  %8 = add %7, 32767:i16
+  %9 = mul %8, 19:i16
+  %10 = rem.u.checked %1, %9 unwind caller
+  ret %10
+}
+
+func export @f599 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.u %2, 100:i32
+  %5 = shl %4, 10:i32
+  %6 = bor %5, 1:i32
+  %7 = div.u %2, 73:i32
+  %8 = cmp.eq %0, 3:i8
+  %9 = select %8, %7, %2
+  %10 = div.s.checked %9, %6 unwind caller
+  ret %10
+}
+
+func export @f600 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %3 : i16
+  %5 = bor %4, 1:i16
+  %6 = div.s.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f601 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret 0:i16
+}
+
+func export @f602 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %3 : i16
+  %5 = add %4, 1:i16
+  %6 = div.s.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f603 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 1:i8
+  %5 = band %4, 63:i8
+  %6 = rem.u %5, 84:i8
+  %7 = mul %6, 22:i8
+  %8 = div.s.checked %0, %7 unwind caller
+  ret %8
+}
+
+func export @f604 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 127:i8
+  %5 = cast.sext %4 : i32
+  %6 = shl %5, 13:i32
+  %7 = band %2, 1:i32
+  %8 = cmp.eq %0, 3:i8
+  %9 = select %8, %7, %2
+  %10 = band %6, %9
+  %11 = add %10, 1:i32
+  %12 = div.s.checked %2, %11 unwind caller
+  ret %12
+}
+
+func export @f605 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 18:i32
+  %5 = band %4, 2147483647:i32
+  %6 = bor %5, 2147483647:i32
+  %7 = add %6, 5:i32
+  %8 = add %7, 1:i32
+  %9 = div.s %2, %8
+  ret %9
+}
+
+func export @f606 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %3 : i32
+  %5 = mul %4, %2
+  %6 = mul %5, 2147483647:i32
+  %7 = rem.u %0, 40:i8
+  %8 = cast.zext %7 : i32
+  %9 = bor %6, %8
+  %10 = add %9, 17:i32
+  %11 = bor %10, 1:i32
+  %12 = div.s.checked %2, %11 unwind caller
+  ret %12
+}
+
+func export @f607 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 1:i8
+  %5 = shl %0, 2:i8
+  %6 = add %5, 1:i8
+  %7 = shr.u %6, 5:i8
+  %8 = div.s.checked %7, %4 unwind caller
+  ret %8
+}
+
+func export @f608 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %1, 32767:i16
+  %5 = cast.zext %4 : i32
+  %6 = add %5, 2147483647:i32
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %6, 1:i32
+  %9 = bor %8, 2147483647:i32
+  %10 = add %9, 1:i32
+  %11 = add %2, 1:i32
+  %12 = band %11, 1:i32
+  %13 = rem.s.checked %12, %10 unwind caller
+  ret %13
+}
+
+func export @f609 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 31:i64
+  ret %4
+}
+
+func export @f610 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %2, 2147483647:i32
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %4, %2
+  %7 = bor %6, 1:i32
+  %8 = cast.trunc %7 : i8
+  %9 = add %8, 1:i8
+  %10 = bor %0, %0
+  %11 = select %5, %10, %0
+  %12 = rem.s.checked %11, %9 unwind caller
+  ret %12
+}
+
+func export @f611 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %1, 3:i16
+  %5 = add %4, 1:i16
+  %6 = add %2, 2147483647:i32
+  %7 = cast.trunc %6 : i16
+  %8 = div.s.checked %7, %5 unwind caller
+  ret %8
+}
+
+func export @f612 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %1, 32767:i16
+  %5 = div.s.checked %1, %4 unwind caller
+  ret %5
+}
+
+func export @f613 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = add %4, 1:i16
+  %6 = rem.s.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f614 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 576460752303423487:i64
+  %5 = band %4, 14:i64
+  %6 = shl %5, 17:i64
+  %7 = bor %6, 1:i64
+  %8 = add %7, 1:i64
+  %9 = rem.s %3, %8
+  ret %9
+}
+
+func export @f615 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %1, 10:i16
+  %5 = cast.zext %4 : i64
+  %6 = add %3, 17179869183:i64
+  %7 = mul %5, %6
+  %8 = bor %7, 1:i64
+  %9 = div.s.checked %3, %8 unwind caller
+  ret %9
+}
+
+func export @f616 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %0, 8:i8
+  %5 = band %4, %0
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, %5, 0:i8
+  %8 = rem.s.checked 0:i8, %7 unwind caller
+  ret %8
+}
+
+func export @f617 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 27:i8
+  %5 = div.u.checked %0, %4 unwind caller
+  ret %5
+}
+
+func export @f618 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 2147483647:i32
+  %5 = add %4, 1:i32
+  %6 = rem.s %2, %5
+  ret %6
+}
+
+func export @f619 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %0, 127:i8
+  %5 = cast.zext %4 : i64
+  %6 = cast.sext %2 : i64
+  %7 = bor %5, %6
+  %8 = add %1, 1023:i16
+  %9 = cast.zext %8 : i64
+  %10 = div.s %9, %7
+  ret %10
+}
+
+func export @f620 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 10:i8
+  %5 = mul %4, %0
+  %6 = mul %5, 3:i8
+  %7 = div.u %0, 33:i8
+  %8 = shl %7, 3:i8
+  %9 = shl %8, 3:i8
+  %10 = rem.s.checked %9, %6 unwind caller
+  ret %10
+}
+
+func export @f621 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %2, 12:i32
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %4, %2
+  %7 = rem.s.checked %2, %6 unwind caller
+  ret %7
+}
+
+func export @f622 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %1, 7:i16
+  %5 = band %4, 1:i16
+  %6 = add %1, 13:i16
+  %7 = rem.u %6, 73:i16
+  %8 = div.s.checked %7, %5 unwind caller
+  ret %8
+}
+
+func export @f623 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 32767:i16
+  %5 = cast.sext %4 : i64
+  %6 = shl %5, 30:i64
+  %7 = shr.u %6, 24:i64
+  %8 = div.u.checked %3, %7 unwind caller
+  ret %8
+}
+
+func export @f624 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %3, 17:i64
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %4, %3
+  %7 = add %6, 1:i64
+  %8 = add %3, 1:i64
+  %9 = div.s.checked %8, %7 unwind caller
+  ret %9
+}
+
+func export @f625 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %3, 137438953471:i64
+  %5 = bor %4, 29:i64
+  %6 = add %5, 1:i64
+  %7 = bor %6, 1:i64
+  %8 = div.u %3, %7
+  ret %8
+}
+
+func export @f626 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %1, 87:i16
+  %5 = add %4, 1:i16
+  %6 = cast.trunc %2 : i16
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %5, %6
+  %9 = select %7, 2:i16, %8
+  %10 = add %1, 127:i16
+  %11 = band %1, 1:i16
+  %12 = mul %10, %11
+  %13 = div.s.checked %12, %9 unwind caller
+  ret %13
+}
+
+func export @f627 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 9223372036854775807:i64
+  %5 = div.s.checked 0:i64, %4 unwind caller
+  ret %5
+}
+
+func export @f628 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 134217727:i64
+  %5 = add %4, 1:i64
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, %5, 0:i64
+  %8 = cast.trunc %7 : i16
+  %9 = add %8, 1:i16
+  %10 = div.s.checked %1, %9 unwind caller
+  ret %10
+}
+
+func export @f629 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret %1
+}
+
+func export @f630 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s %0, -127:i8
+  ret %4
+}
+
+func export @f631 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, %1
+  %5 = add %4, 1:i16
+  %6 = add %5, 15:i16
+  %7 = bor %6, 1:i16
+  %8 = div.u %1, %7
+  ret %8
+}
+
+func export @f632 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %1 : i64
+  %5 = band %4, 9:i64
+  %6 = band %5, 3:i64
+  %7 = div.s.checked %3, %6 unwind caller
+  ret %7
+}
+
+func export @f633 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 127:i8
+  %5 = shl %4, 2:i8
+  %6 = add %5, 1:i8
+  %7 = div.u.checked -1:i8, %6 unwind caller
+  ret %7
+}
+
+func export @f634 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %0, 1:i8
+  %5 = bor %4, 1:i8
+  %6 = band %0, 127:i8
+  %7 = band %6, 127:i8
+  %8 = div.s %7, %5
+  ret %8
+}
+
+func export @f635 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %3, 21:i64
+  %5 = band %4, 1:i64
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, -4958370321735724465:i64, %3
+  %8 = select %6, %5, %7
+  %9 = mul %8, 137438953471:i64
+  %10 = bor %9, 16:i64
+  %11 = add %10, 1:i64
+  %12 = div.s.checked %3, %11 unwind caller
+  ret %12
+}
+
+func export @f636 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %0 : i16
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %4, %1
+  %7 = bor %6, 1:i16
+  %8 = rem.s.checked %1, %7 unwind caller
+  ret %8
+}
+
+func export @f637 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.zext %0 : i16
+  %5 = shr.u %4, 5:i16
+  %6 = div.s %5, -32760:i16
+  ret %6
+}
+
+func export @f638 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 10:i8
+  %5 = add -1:i8, %0
+  %6 = mul %4, %5
+  %7 = mul 127:i8, %6
+  %8 = add %7, 1:i8
+  %9 = rem.s.checked %0, %8 unwind caller
+  ret %9
+}
+
+func export @f639 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %2 : i8
+  %5 = bor %4, 1:i8
+  %6 = rem.u %1, 77:i16
+  %7 = cast.trunc %6 : i8
+  %8 = cast.trunc %3 : i8
+  %9 = band %7, %8
+  %10 = rem.u %9, %5
+  ret %10
+}
+
+func export @f640 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %2 : i64
+  %5 = mul %3, 28:i64
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, %4, %5
+  %8 = bor %7, 1:i64
+  %9 = add %8, 1:i64
+  %10 = band %3, 1:i64
+  %11 = add %10, 262143:i64
+  %12 = div.s.checked %11, %9 unwind caller
+  ret %12
+}
+
+func export @f641 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 2147483647:i32
+  %5 = add %4, 2147483647:i32
+  %6 = add %5, 1:i32
+  %7 = rem.s.checked %2, %6 unwind caller
+  ret %7
+}
+
+func export @f642 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %2, 32767:i32
+  %5 = band %4, 25:i32
+  %6 = add %5, 1:i32
+  %7 = rem.u %2, %6
+  ret %7
+}
+
+func export @f643 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 2147483647:i32
+  %5 = div.u %4, 55:i32
+  %6 = add %5, 1:i32
+  %7 = bor %2, 29:i32
+  %8 = div.s %7, %6
+  ret %8
+}
+
+func export @f644 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %3, 61:i64
+  %5 = shr.u %4, 43:i64
+  %6 = shl %5, 21:i64
+  %7 = band %6, 1:i64
+  %8 = bor %7, 1:i64
+  %9 = div.s 1:i64, %8
+  ret %9
+}
+
+func export @f645 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %1 : i64
+  %5 = band %4, 9223372036854775807:i64
+  %6 = add %5, 1:i64
+  %7 = div.u %3, %6
+  ret %7
+}
+
+func export @f646 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 1:i64
+  %5 = bor %4, 24:i64
+  %6 = rem.u %3, 61:i64
+  %7 = add %5, %6
+  %8 = shr.u %7, 24:i64
+  %9 = shl %8, 6:i64
+  %10 = add %9, 1:i64
+  %11 = div.s %3, %10
+  ret %11
+}
+
+func export @f647 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 9223372036854775807:i64
+  %5 = cast.trunc %4 : i8
+  %6 = bor %5, 1:i8
+  %7 = div.s.checked %0, %6 unwind caller
+  ret %7
+}
+
+func export @f648 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 1:i64
+  %5 = band %4, 1:i64
+  %6 = add %5, 9223372036854775807:i64
+  %7 = shl %6, 29:i64
+  %8 = div.s.checked %3, %7 unwind caller
+  ret %8
+}
+
+func export @f649 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 21:i64
+  %5 = add %4, 1:i64
+  %6 = cast.zext %0 : i64
+  %7 = rem.s %6, %5
+  ret %7
+}
+
+func export @f650 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 3:i32
+  %5 = rem.u %4, 86:i32
+  %6 = div.u %5, 24:i32
+  %7 = add %6, 2147483647:i32
+  %8 = add %7, 1:i32
+  %9 = rem.s %2, %8
+  ret %9
+}
+
+func export @f651 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = bor %4, 3:i8
+  %6 = shl %5, 3:i8
+  %7 = shr.u %6, 6:i8
+  %8 = add %7, 1:i8
+  %9 = div.s %0, %8
+  ret %9
+}
+
+func export @f652 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, %0, 0:i8
+  %6 = shl %5, 1:i8
+  %7 = bor %6, 1:i8
+  %8 = bor %0, %0
+  %9 = div.u %8, %7
+  ret %9
+}
+
+func export @f653 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1023:i16
+  %5 = add %4, 1:i16
+  %6 = div.s.checked 25765:i16, %5 unwind caller
+  ret %6
+}
+
+func export @f654 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 68719476735:i64
+  %5 = band %3, 9223372036854775807:i64
+  %6 = bor %5, 1:i64
+  %7 = shr.u %6, 26:i64
+  %8 = div.s.checked %7, %4 unwind caller
+  ret %8
+}
+
+func export @f655 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 127:i8
+  %5 = add %4, 1:i8
+  %6 = cast.sext %5 : i64
+  %7 = shr.u %6, 9:i64
+  %8 = div.u %7, 85:i64
+  %9 = bor %3, 9223372036854775807:i64
+  %10 = div.s.checked %9, %8 unwind caller
+  ret %10
+}
+
+func export @f656 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %0, %0
+  %5 = shr.u %4, 2:i8
+  %6 = add %0, 1:i8
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %5, %6
+  %9 = band %8, 127:i8
+  %10 = bor %9, 1:i8
+  %11 = div.s -128:i8, %10
+  ret %11
+}
+
+func export @f657 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %2, 14:i32
+  %5 = mul %4, 2147483647:i32
+  %6 = mul %5, %2
+  %7 = add %6, 1:i32
+  %8 = rem.s.checked %2, %7 unwind caller
+  ret %8
+}
+
+func export @f658 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = cast.sext %4 : i32
+  %6 = band %5, 4:i32
+  %7 = add %6, 2147483647:i32
+  %8 = add %7, 16:i32
+  %9 = add %0, 127:i8
+  %10 = cast.sext %9 : i32
+  %11 = rem.s %10, %8
+  ret %11
+}
+
+func export @f659 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %1 : i8
+  %5 = band %4, 127:i8
+  %6 = band %5, 1:i8
+  %7 = band %6, 2:i8
+  %8 = bor %7, 1:i8
+  %9 = rem.s %0, %8
+  ret %9
+}
+
+func export @f660 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 26:i32
+  %5 = bor %4, 1:i32
+  %6 = div.s %2, %5
+  ret %6
+}
+
+func export @f661 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %1, 1:i16
+  %5 = band %4, 20:i16
+  %6 = add %5, 511:i16
+  %7 = add %6, 1:i16
+  %8 = add %1, 8191:i16
+  %9 = shl %8, 3:i16
+  %10 = add %9, 32767:i16
+  %11 = rem.s %10, %7
+  ret %11
+}
+
+func export @f662 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 31:i8
+  %5 = bor %0, 15:i8
+  %6 = mul %4, %5
+  %7 = add %6, 1:i8
+  %8 = mul %7, 127:i8
+  %9 = bor %8, 1:i8
+  %10 = div.u %0, %9
+  ret %10
+}
+
+func export @f663 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 17592186044415:i64
+  %5 = add %4, 1:i64
+  %6 = rem.s.checked %3, %5 unwind caller
+  ret %6
+}
+
+func export @f664 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %2 : i16
+  %5 = bor %4, 32767:i16
+  %6 = cast.trunc %5 : i8
+  %7 = add %0, 127:i8
+  %8 = add %7, 127:i8
+  %9 = rem.u.checked %8, %6 unwind caller
+  ret %9
+}
+
+func export @f665 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, 0:i64, %3
+  %6 = band %5, 1:i64
+  %7 = add %6, 1:i64
+  %8 = div.s %3, %7
+  ret %8
+}
+
+func export @f666 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %2, 11:i32
+  %5 = add %4, 4095:i32
+  %6 = add %5, 1:i32
+  %7 = rem.u %2, 6:i32
+  %8 = bor %7, %2
+  %9 = shl %8, 8:i32
+  %10 = rem.s.checked %9, %6 unwind caller
+  ret %10
+}
+
+func export @f667 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %2, 6:i32
+  %5 = cast.trunc %4 : i16
+  %6 = mul %5, 19:i16
+  %7 = bor %6, 1:i16
+  %8 = shr.u %1, 15:i16
+  %9 = band %8, 25:i16
+  %10 = div.s %9, %7
+  ret %10
+}
+
+func export @f668 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %1 : i64
+  %5 = add %4, 68719476735:i64
+  %6 = bor %3, 1023:i64
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %5, %6
+  %9 = shl %8, 8:i64
+  %10 = rem.u %9, 26:i64
+  %11 = add %10, 1:i64
+  %12 = div.s %3, %11
+  ret %12
+}
+
+func export @f669 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %3, 18:i64
+  %5 = shr.u %4, 33:i64
+  %6 = band %5, 1:i64
+  %7 = bor %6, 1:i64
+  %8 = bor %3, %3
+  %9 = rem.s %8, %7
+  ret %9
+}
+
+func export @f670 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret 0:i32
+}
+
+func export @f671 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %0 : i32
+  %5 = add %2, 2147483647:i32
+  %6 = band %4, %5
+  %7 = cast.zext %6 : i64
+  %8 = add %7, 1:i64
+  %9 = div.s %3, %8
+  ret %9
+}
+
+func export @f672 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %1, 7:i16
+  %5 = mul 31:i16, %4
+  %6 = rem.u %5, 55:i16
+  %7 = cast.trunc %6 : i8
+  %8 = add %7, 1:i8
+  %9 = div.s 70:i8, %8
+  ret %9
+}
+
+func export @f673 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %1, 30:i16
+  %5 = div.s.checked %1, %4 unwind caller
+  ret %5
+}
+
+func export @f674 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 8:i16
+  %5 = add %4, 32767:i16
+  %6 = div.s.checked 1:i16, %5 unwind caller
+  ret %6
+}
+
+func export @f675 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %1, 15:i16
+  %5 = band %4, 3:i16
+  %6 = add %5, 30:i16
+  %7 = mul %6, 32767:i16
+  %8 = bor %7, 1:i16
+  %9 = div.s.checked %1, %8 unwind caller
+  ret %9
+}
+
+func export @f676 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %1, 75:i16
+  %5 = add %4, 1:i16
+  %6 = div.u %1, %5
+  ret %6
+}
+
+func export @f677 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, 0:i64, %3
+  %6 = band %5, 8:i64
+  %7 = mul %3, 67108863:i64
+  %8 = mul %6, %7
+  %9 = bor %8, 1:i64
+  %10 = rem.s -1:i64, %9
+  ret %10
+}
+
+func export @f678 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 31:i8
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %4, %0
+  %7 = shl %0, 2:i8
+  %8 = select %5, %6, %7
+  %9 = cast.trunc %2 : i8
+  %10 = bor %9, %0
+  %11 = rem.s.checked %10, %8 unwind caller
+  ret %11
+}
+
+func export @f679 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %3 : i8
+  %5 = bor %4, 1:i8
+  %6 = rem.s -1:i8, %5
+  ret %6
+}
+
+func export @f680 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, 1:i64, %3
+  %6 = div.s.checked %3, %5 unwind caller
+  ret %6
+}
+
+func export @f681 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 18:i32
+  %5 = add %4, 22:i32
+  %6 = div.u %2, %5
+  ret %6
+}
+
+func export @f682 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 12:i16
+  %5 = add %4, 1:i16
+  %6 = div.s.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f683 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %0, 23:i8
+  %5 = add %4, 16:i8
+  %6 = cast.zext %5 : i64
+  %7 = cast.trunc %6 : i8
+  %8 = bor %7, 1:i8
+  %9 = add %8, 1:i8
+  %10 = rem.s.checked %0, %9 unwind caller
+  ret %10
+}
+
+func export @f684 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %1, 1:i16
+  %5 = rem.u %4, 68:i16
+  %6 = bor %5, 1:i16
+  %7 = bor %1, 511:i16
+  %8 = div.s %7, %6
+  ret %8
+}
+
+func export @f685 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %3 : i8
+  %5 = add %4, 1:i8
+  %6 = div.s.checked %0, %5 unwind caller
+  ret %6
+}
+
+func export @f686 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 26:i8
+  %5 = add %4, 127:i8
+  %6 = cast.sext %5 : i64
+  %7 = bor %6, 1:i64
+  %8 = div.u %3, 45:i64
+  %9 = bor %8, %3
+  %10 = rem.u %9, 33:i64
+  %11 = div.s %10, %7
+  ret %11
+}
+
+func export @f687 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 9223372036854775807:i64
+  %5 = band %4, 9223372036854775807:i64
+  %6 = div.s.checked %3, %5 unwind caller
+  ret %6
+}
+
+func export @f688 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %3, 4611686018427387903:i64
+  %5 = div.s.checked %3, %4 unwind caller
+  ret %5
+}
+
+func export @f689 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %2 : i16
+  %5 = add %4, 1:i16
+  %6 = div.s.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f690 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %3, 26:i64
+  %5 = bor %4, 1:i64
+  %6 = band %3, 1:i64
+  %7 = bor %6, %3
+  %8 = bor %7, 4611686018427387903:i64
+  %9 = div.s.checked %8, %5 unwind caller
+  ret %9
+}
+
+func export @f691 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %1, 10:i16
+  %5 = add %4, 1023:i16
+  %6 = bor %5, 1:i16
+  %7 = div.s %1, %6
+  ret %7
+}
+
+func export @f692 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret 0:i8
+}
+
+func export @f693 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %2, 1:i32
+  %5 = rem.u %4, 13:i32
+  %6 = add %5, 2147483647:i32
+  %7 = bor %6, 1:i32
+  %8 = div.s.checked %2, %7 unwind caller
+  ret %8
+}
+
+func export @f694 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %1, 5:i16
+  %5 = bor %4, 1:i16
+  %6 = div.u %1, %5
+  ret %6
+}
+
+func export @f695 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = add %4, 1:i8
+  %6 = bor %0, %0
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %5, %6
+  %9 = div.u %8, 16:i8
+  %10 = add %9, 1:i8
+  %11 = rem.s.checked %0, %10 unwind caller
+  ret %11
+}
+
+func export @f696 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add -2147483648:i32, %2
+  %5 = bor %4, 15:i32
+  %6 = mul %5, %2
+  %7 = add %6, 1:i32
+  %8 = div.s.checked %2, %7 unwind caller
+  ret %8
+}
+
+func export @f697 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %2, 68:i32
+  %5 = cast.sext %4 : i64
+  %6 = shl %5, 7:i64
+  %7 = cast.trunc %6 : i16
+  %8 = add %7, 1:i16
+  %9 = div.s.checked %1, %8 unwind caller
+  ret %9
+}
+
+func export @f698 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 19:i64
+  %5 = bor %4, %3
+  %6 = rem.u %5, 30:i64
+  %7 = bor %6, 1:i64
+  %8 = div.s -1:i64, %7
+  ret %8
+}
+
+func export @f699 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 12:i64
+  %5 = band %4, 9223372036854775807:i64
+  %6 = rem.s.checked 549755813887:i64, %5 unwind caller
+  ret %6
+}
+
+func export @f700 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %1, 1:i16
+  %5 = bor %4, 1:i16
+  %6 = band %1, 3:i16
+  %7 = add %6, 32767:i16
+  %8 = div.s %7, %5
+  ret %8
+}
+
+func export @f701 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 1:i8
+  %5 = div.s.checked %0, %4 unwind caller
+  ret %5
+}
+
+func export @f702 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %3, 16:i64
+  %5 = cast.trunc %4 : i32
+  %6 = band %5, 262143:i32
+  %7 = bor %6, 1:i32
+  %8 = add %7, 6:i32
+  %9 = add %8, 1:i32
+  %10 = div.s %2, %9
+  ret %10
+}
+
+func export @f703 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %1, %1
+  ret %4
+}
+
+func export @f704 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %1, 5:i16
+  %5 = shr.u %4, 4:i16
+  %6 = shl %5, 4:i16
+  %7 = add %6, 32767:i16
+  %8 = add %7, 1:i16
+  %9 = band %1, %1
+  %10 = add %9, 1:i16
+  %11 = bor %10, 32767:i16
+  %12 = div.s.checked %11, %8 unwind caller
+  ret %12
+}
+
+func export @f705 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %3, 34:i64
+  %5 = bor %4, 1:i64
+  %6 = mul %5, 2199023255551:i64
+  %7 = band %6, 9223372036854775807:i64
+  %8 = add %7, 1:i64
+  %9 = div.u %3, %8
+  ret %9
+}
+
+func export @f706 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 28:i8
+  %5 = band %4, 1:i8
+  %6 = mul %5, 15:i8
+  %7 = cast.sext %6 : i64
+  %8 = bor %7, 1:i64
+  %9 = div.u %3, %8
+  ret %9
+}
+
+func export @f707 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %2, 6:i32
+  %5 = mul %4, %2
+  %6 = mul %2, 33554431:i32
+  %7 = bor %5, %6
+  %8 = shr.u %7, 8:i32
+  %9 = div.s.checked %2, %8 unwind caller
+  ret %9
+}
+
+func export @f708 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %0, 1:i8
+  %5 = bor %4, 1:i8
+  %6 = div.s.checked %0, %5 unwind caller
+  ret %6
+}
+
+func export @f709 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 12:i32
+  %5 = bor %4, 1:i32
+  %6 = rem.s %2, %5
+  ret %6
+}
+
+func export @f710 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %0, %0
+  %5 = band %4, 1:i8
+  %6 = band %5, 13:i8
+  %7 = add %6, 1:i8
+  %8 = div.s %0, %7
+  ret %8
+}
+
+func export @f711 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %2 : i16
+  %5 = shl %4, 6:i16
+  %6 = band %5, 255:i16
+  %7 = mul %0, %0
+  %8 = cast.zext %7 : i16
+  %9 = bor %6, %8
+  %10 = add %9, 1:i16
+  %11 = div.s %1, %10
+  ret %11
+}
+
+func export @f712 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 8:i32
+  %5 = div.u.checked %2, %4 unwind caller
+  ret %5
+}
+
+func export @f713 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 137438953471:i64
+  %5 = bor %4, %3
+  %6 = add %5, 24:i64
+  %7 = add %6, 1:i64
+  %8 = div.u %3, 64:i64
+  %9 = div.s.checked %8, %7 unwind caller
+  ret %9
+}
+
+func export @f714 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s %3, 257:i64
+  ret %4
+}
+
+func export @f715 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %1, 1:i16
+  %5 = div.s.checked %1, %4 unwind caller
+  ret %5
+}
+
+func export @f716 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.u %2, 3855:i32
+  ret %4
+}
+
+func export @f717 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 63:i8
+  %5 = add %4, 1:i8
+  %6 = shr.u %5, 2:i8
+  %7 = div.s.checked 15:i8, %6 unwind caller
+  ret %7
+}
+
+func export @f718 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %3, 30:i64
+  %5 = bor %4, 9223372036854775807:i64
+  %6 = bor %5, 1:i64
+  %7 = rem.s 8260533861242628693:i64, %6
+  ret %7
+}
+
+func export @f719 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %1, 12:i16
+  %5 = shr.u %4, 9:i16
+  %6 = mul %5, 4:i16
+  %7 = add %6, 1:i16
+  %8 = band %1, 14671:i16
+  %9 = div.u %8, 7:i16
+  %10 = div.u %9, %7
+  ret %10
+}
+
+func export @f720 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %0, 127:i8
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, -1:i8, %4
+  %7 = add %6, 1:i8
+  %8 = div.s.checked %0, %7 unwind caller
+  ret %8
+}
+
+func export @f721 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret %2
+}
+
+func export @f722 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 25:i8
+  %5 = cast.zext %4 : i32
+  %6 = add %5, %2
+  %7 = bor %6, 12:i32
+  %8 = div.s.checked %2, %7 unwind caller
+  ret %8
+}
+
+func export @f723 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %2, %2
+  %5 = mul %4, 4:i32
+  %6 = div.u %5, 62:i32
+  %7 = band %2, 10:i32
+  %8 = band %7, 1:i32
+  %9 = band %6, %8
+  %10 = bor %9, 1:i32
+  %11 = div.s %2, %10
+  ret %11
+}
+
+func export @f724 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %0, %0
+  %5 = add %4, 1:i8
+  %6 = rem.s.checked %0, %5 unwind caller
+  ret %6
+}
+
+func export @f725 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add 1:i32, %2
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %4, 0:i32
+  %7 = band %2, 1:i32
+  %8 = add %7, 2097151:i32
+  %9 = rem.s.checked %8, %6 unwind caller
+  ret %9
+}
+
+func export @f726 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %2, 23:i32
+  %5 = add %4, 1:i32
+  %6 = rem.s %5, 64:i32
+  ret %6
+}
+
+func export @f727 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %2, %2
+  %5 = add %4, 14:i32
+  %6 = band %5, 2147483647:i32
+  %7 = bor %6, 1:i32
+  %8 = div.s %2, %7
+  ret %8
+}
+
+func export @f728 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 127:i8
+  %5 = add %4, 127:i8
+  %6 = bor %5, 1:i8
+  %7 = add %6, 1:i8
+  %8 = rem.s.checked %0, %7 unwind caller
+  ret %8
+}
+
+func export @f729 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.zext %2 : i64
+  %5 = cast.trunc %4 : i16
+  %6 = add %5, 1:i16
+  %7 = div.s.checked %1, %6 unwind caller
+  ret %7
+}
+
+func export @f730 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %2, 1:i32
+  %5 = band %4, 255:i32
+  %6 = div.u %5, 17:i32
+  %7 = band %2, 8191:i32
+  %8 = mul %7, 31:i32
+  %9 = mul %6, %8
+  %10 = band %9, 511:i32
+  %11 = bor %10, 1:i32
+  %12 = div.s %2, %11
+  ret %12
+}
+
+func export @f731 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 127:i8
+  %5 = bor %4, 3:i8
+  %6 = add %5, 1:i8
+  %7 = div.s 10:i8, %6
+  ret %7
+}
+
+func export @f732 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = add %4, 1:i8
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, %0, 44:i8
+  %8 = add %7, 3:i8
+  %9 = div.s %8, %5
+  ret %9
+}
+
+func export @f733 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %3, 9223372036854775807:i64
+  %5 = bor %4, 1:i64
+  %6 = add %5, 16383:i64
+  %7 = cast.trunc %6 : i16
+  %8 = div.s.checked %1, %7 unwind caller
+  ret %8
+}
+
+func export @f734 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %2, 2147483647:i32
+  %5 = band %4, 1:i32
+  %6 = add %5, 1:i32
+  %7 = band %2, 15:i32
+  %8 = shl %7, 2:i32
+  %9 = div.s %8, %6
+  ret %9
+}
+
+func export @f735 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %3 : i16
+  %5 = bor %4, 1:i16
+  %6 = add %5, 1:i16
+  %7 = div.s.checked 32767:i16, %6 unwind caller
+  ret %7
+}
+
+func export @f736 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %1, %1
+  %5 = bor %4, 4:i16
+  %6 = bor %5, 1:i16
+  %7 = cast.trunc %2 : i16
+  %8 = add %7, 9:i16
+  %9 = rem.u %8, %6
+  ret %9
+}
+
+func export @f737 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %0, 2:i8
+  %5 = cast.zext %4 : i16
+  %6 = cast.zext %5 : i64
+  %7 = shl %6, 16:i64
+  %8 = add %7, 1:i64
+  %9 = cast.zext %1 : i64
+  %10 = rem.s %9, %8
+  ret %10
+}
+
+func export @f738 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %2, 2147483647:i32
+  %5 = band %4, 8:i32
+  %6 = div.s.checked %2, %5 unwind caller
+  ret %6
+}
+
+func export @f739 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %3, 46:i64
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %4, %3
+  %7 = add -1073741822:i64, %6
+  %8 = bor %7, 1:i64
+  %9 = rem.u %2, 9:i32
+  %10 = cast.sext %9 : i64
+  %11 = div.u %10, %8
+  ret %11
+}
+
+func export @f740 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %0, 1:i8
+  %5 = shr.u %4, 3:i8
+  %6 = shr.u %5, 4:i8
+  %7 = shr.u %6, 7:i8
+  %8 = bor %7, 1:i8
+  %9 = div.s %0, %8
+  ret %9
+}
+
+func export @f741 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %3, 25:i64
+  %5 = mul %4, 9223372036854775807:i64
+  %6 = add %5, 20:i64
+  %7 = rem.u %6, 74:i64
+  %8 = add %7, 1:i64
+  %9 = bor %3, %3
+  %10 = bor %9, 35184372088831:i64
+  %11 = bor %3, 1:i64
+  %12 = band %10, %11
+  %13 = div.s %12, %8
+  ret %13
+}
+
+func export @f742 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = add %4, 1:i16
+  %6 = div.s.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f743 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 19:i32
+  %5 = add %4, 1:i32
+  %6 = rem.u %2, %5
+  ret %6
+}
+
+func export @f744 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = div.s.checked %1, %4 unwind caller
+  ret %5
+}
+
+func export @f745 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band 101:i8, %0
+  %5 = add %4, 1:i8
+  %6 = add %0, %0
+  %7 = band %6, 3:i8
+  %8 = band %7, 29:i8
+  %9 = rem.u %8, %5
+  ret %9
+}
+
+func export @f746 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 15:i16
+  %5 = band %4, 8191:i16
+  %6 = cast.sext %5 : i32
+  %7 = add %6, 1:i32
+  %8 = shl %2, 6:i32
+  %9 = band %8, 11:i32
+  %10 = div.s %9, %7
+  ret %10
+}
+
+func export @f747 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 1073741823:i64
+  %5 = cast.trunc %4 : i8
+  %6 = rem.u %5, 35:i8
+  %7 = add %6, 1:i8
+  %8 = bor %0, 127:i8
+  %9 = div.s %8, %7
+  ret %9
+}
+
+func export @f748 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret 0:i16
+}
+
+func export @f749 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %1 : i8
+  %5 = bor %4, 11:i8
+  %6 = bor %5, 1:i8
+  %7 = add %0, 1:i8
+  %8 = bor %7, 15:i8
+  %9 = band %8, 1:i8
+  %10 = div.u %9, %6
+  ret %10
+}
+
+func export @f750 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = shr.u %1, 4:i16
+  %6 = add %5, 1:i16
+  %7 = mul %1, 16383:i16
+  %8 = shl %7, 7:i16
+  %9 = select %4, %6, %8
+  %10 = add %9, 10:i16
+  %11 = rem.s.checked %1, %10 unwind caller
+  ret %11
+}
+
+func export @f751 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret 107:i16
+}
+
+func export @f752 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 32767:i16
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %4, 2032:i16
+  %7 = band %6, 127:i16
+  %8 = add %7, 1:i16
+  %9 = cast.trunc %2 : i16
+  %10 = add %1, 21:i16
+  %11 = select %5, %9, %10
+  %12 = rem.s %11, %8
+  ret %12
+}
+
+func export @f753 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %2, 1:i32
+  %5 = add %2, 4:i32
+  %6 = mul %5, 2147483647:i32
+  %7 = rem.u %6, %4
+  ret %7
+}
+
+func export @f754 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 1:i8
+  %5 = rem.s.checked %0, %4 unwind caller
+  ret %5
+}
+
+func export @f755 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %2, 1:i32
+  %5 = rem.u %4, 68:i32
+  %6 = cast.trunc %5 : i8
+  %7 = rem.s %6, -106:i8
+  ret %7
+}
+
+func export @f756 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s %0, 25:i8
+  ret %4
+}
+
+func export @f757 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, %2, 0:i32
+  %6 = add %5, 2147483647:i32
+  %7 = band %6, -7:i32
+  %8 = div.s.checked %2, %7 unwind caller
+  ret %8
+}
+
+func export @f758 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 27:i8
+  %5 = add %0, 7:i8
+  %6 = band %0, %5
+  %7 = div.s.checked %6, %4 unwind caller
+  ret %7
+}
+
+func export @f759 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %2 : i16
+  %5 = mul %4, 32767:i16
+  %6 = add %5, 1:i16
+  %7 = cast.trunc %3 : i16
+  %8 = shl %7, 7:i16
+  %9 = add %8, 8191:i16
+  %10 = rem.s.checked %9, %6 unwind caller
+  ret %10
+}
+
+func export @f760 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 1:i64
+  %5 = bor %4, 1:i64
+  %6 = div.s %3, %5
+  ret %6
+}
+
+func export @f761 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 2147483647:i32
+  %5 = mul %4, 2147483647:i32
+  %6 = add %5, 1:i32
+  %7 = bor %2, 30:i32
+  %8 = rem.s.checked %7, %6 unwind caller
+  ret %8
+}
+
+func export @f762 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 1:i32
+  %5 = add %4, 5:i32
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, 24:i32, %5
+  %8 = bor %7, 1:i32
+  %9 = div.s 0:i32, %8
+  ret %9
+}
+
+func export @f763 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %0 : i32
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, %2, 1:i32
+  %7 = add %6, 2147483647:i32
+  %8 = div.s.checked %7, %4 unwind caller
+  ret %8
+}
+
+func export @f764 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %1, %1
+  %5 = bor %4, 1:i16
+  %6 = div.s.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f765 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %1 : i32
+  %5 = add %2, 4194303:i32
+  %6 = rem.s.checked %5, %4 unwind caller
+  ret %6
+}
+
+func export @f766 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %0, 50:i8
+  %5 = add %4, 127:i8
+  %6 = cast.sext %5 : i64
+  %7 = add %6, 1:i64
+  %8 = mul %3, 9223372036854775807:i64
+  %9 = band %8, 1:i64
+  %10 = rem.s.checked %9, %7 unwind caller
+  ret %10
+}
+
+func export @f767 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 31:i8
+  %5 = div.u.checked %0, %4 unwind caller
+  ret %5
+}
+
+func export @f768 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %1, 63:i16
+  %5 = add %4, 32767:i16
+  %6 = cast.sext %5 : i32
+  %7 = add %6, 2147483647:i32
+  %8 = add %7, 1:i32
+  %9 = div.s.checked %2, %8 unwind caller
+  ret %9
+}
+
+func export @f769 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.u %1, 65:i16
+  %5 = rem.u %4, 20:i16
+  %6 = add %5, 1:i16
+  %7 = div.s %1, %6
+  ret %7
+}
+
+func export @f770 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %2, 134217727:i32
+  %5 = band %4, 1:i32
+  %6 = bor %5, 1:i32
+  %7 = rem.s 2147483647:i32, %6
+  ret %7
+}
+
+func export @f771 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret 0:i8
+}
+
+func export @f772 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %0, 1:i8
+  %5 = bor %4, 1:i8
+  %6 = rem.u %0, %5
+  ret %6
+}
+
+func export @f773 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 1:i8
+  %5 = add %4, 1:i8
+  %6 = band %0, 1:i8
+  %7 = add %6, 1:i8
+  %8 = mul %7, 3:i8
+  %9 = div.s.checked %8, %5 unwind caller
+  ret %9
+}
+
+func export @f774 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %2, 2147483647:i32
+  %5 = shr.u %4, 27:i32
+  %6 = shr.u %5, 4:i32
+  %7 = bor %6, 1:i32
+  %8 = rem.s %2, %7
+  ret %8
+}
+
+func export @f775 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s.checked 0:i16, 0:i16 unwind caller
+  ret %4
+}
+
+func export @f776 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor -25519:i16, %1
+  %5 = shl %4, 7:i16
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, %5, -20736:i16
+  %8 = bor %7, 31:i16
+  %9 = add %8, 1:i16
+  %10 = rem.s.checked 0:i16, %9 unwind caller
+  ret %10
+}
+
+func export @f777 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %3, 18014398509481983:i64
+  %5 = bor %4, 1:i64
+  %6 = cast.zext %0 : i64
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %5, %6
+  %9 = bor %8, 1:i64
+  %10 = bor %9, 1:i64
+  %11 = rem.s.checked %3, %10 unwind caller
+  ret %11
+}
+
+func export @f778 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, 1:i64
+  %5 = add %4, 8:i64
+  %6 = div.s.checked %3, %5 unwind caller
+  ret %6
+}
+
+func export @f779 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %0, 7:i8
+  %5 = bor %4, 1:i8
+  %6 = div.s %0, %5
+  ret %6
+}
+
+func export @f780 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %0 : i64
+  %5 = add %4, 2097151:i64
+  %6 = band %5, 4:i64
+  %7 = mul %6, 9223372036854775807:i64
+  %8 = add %7, 1:i64
+  %9 = cast.zext %2 : i64
+  %10 = div.s.checked %9, %8 unwind caller
+  ret %10
+}
+
+func export @f781 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %0, 1:i8
+  %5 = bor %4, 1:i8
+  %6 = add %5, 127:i8
+  %7 = rem.u %6, 29:i8
+  %8 = add %7, 1:i8
+  %9 = div.s %0, %8
+  ret %9
+}
+
+func export @f782 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %3, %3
+  %5 = add %4, 15:i64
+  %6 = band %5, 8796093022207:i64
+  %7 = band %3, 9223372036854775807:i64
+  %8 = shl %7, 24:i64
+  %9 = cmp.eq %0, 3:i8
+  %10 = select %9, %6, %8
+  %11 = add %10, 1:i64
+  %12 = shl %3, 17:i64
+  %13 = add %12, 1073741823:i64
+  %14 = div.s.checked %13, %11 unwind caller
+  ret %14
+}
+
+func export @f783 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 2251799813685247:i64
+  %5 = band %4, 9223372036854775807:i64
+  %6 = add %5, 1:i64
+  %7 = shl %3, 10:i64
+  %8 = div.s %7, %6
+  ret %8
+}
+
+func export @f784 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 31:i8
+  %5 = add %4, 1:i8
+  %6 = cast.trunc %1 : i8
+  %7 = add %6, 15:i8
+  %8 = div.s.checked %7, %5 unwind caller
+  ret %8
+}
+
+func export @f785 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret %2
+}
+
+func export @f786 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, 1:i16, %1
+  %6 = add %5, 1:i16
+  %7 = band %1, 14:i16
+  %8 = rem.s.checked %7, %6 unwind caller
+  ret %8
+}
+
+func export @f787 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.u %1, 53:i16
+  %5 = add %4, 1:i16
+  %6 = rem.u.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f788 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %3 : i16
+  %5 = rem.u.checked 0:i16, %4 unwind caller
+  ret %5
+}
+
+func export @f789 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, %3
+  %5 = bor %4, 1:i64
+  %6 = div.s.checked %3, %5 unwind caller
+  ret %6
+}
+
+func export @f790 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %3 : i16
+  %5 = bor %4, 1:i16
+  %6 = div.s.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f791 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 11:i8
+  %5 = mul %4, 63:i8
+  %6 = rem.u %5, 62:i8
+  %7 = div.u.checked -57:i8, %6 unwind caller
+  ret %7
+}
+
+func export @f792 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %0, 5:i8
+  %5 = bor %4, 1:i8
+  %6 = div.s %0, %5
+  ret %6
+}
+
+func export @f793 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %3, 23:i64
+  %5 = shl %4, 3:i64
+  %6 = bor %5, 1:i64
+  %7 = rem.s.checked %3, %6 unwind caller
+  ret %7
+}
+
+func export @f794 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %2, 1:i32
+  %5 = bor %4, 1:i32
+  %6 = div.s 1403187396:i32, %5
+  ret %6
+}
+
+func export @f795 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %2 : i8
+  %5 = band %4, 127:i8
+  %6 = bor %5, 1:i8
+  %7 = div.u %0, %6
+  ret %7
+}
+
+func export @f796 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 127:i8
+  %5 = rem.u %4, 21:i8
+  %6 = band %5, 29:i8
+  %7 = mul %6, 8:i8
+  %8 = div.s.checked %0, %7 unwind caller
+  ret %8
+}
+
+func export @f797 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s.checked 0:i32, 0:i32 unwind caller
+  ret %4
+}
+
+func export @f798 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %2 : i64
+  %5 = rem.u %4, 58:i64
+  %6 = add %5, 1:i64
+  %7 = rem.s %3, %6
+  ret %7
+}
+
+func export @f799 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.zext %0 : i16
+  %5 = band %4, %1
+  %6 = add %5, 1:i16
+  %7 = rem.s %1, %6
+  ret %7
+}
+
+func export @f800 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %3, %3
+  %5 = bor %4, 1:i64
+  %6 = div.s.checked %3, %5 unwind caller
+  ret %6
+}
+
+func export @f801 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 29:i8
+  %5 = mul %4, 63:i8
+  %6 = cast.sext %5 : i32
+  %7 = shr.u %6, 27:i32
+  %8 = bor %7, 1:i32
+  %9 = div.s %2, %8
+  ret %9
+}
+
+func export @f802 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.s.checked 0:i64, 0:i64 unwind caller
+  ret %4
+}
+
+func export @f803 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %0, 31:i8
+  %5 = cast.sext %4 : i64
+  %6 = add %5, 1:i64
+  %7 = add %3, 26:i64
+  %8 = add %7, 1152921504606846975:i64
+  %9 = mul %8, 131071:i64
+  %10 = div.s.checked %9, %6 unwind caller
+  ret %10
+}
+
+func export @f804 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %1, 8:i16
+  %5 = cast.zext %4 : i32
+  %6 = band %5, 5:i32
+  %7 = mul %6, 2147483647:i32
+  %8 = cast.zext %7 : i64
+  %9 = div.s.checked -9223372036854775808:i64, %8 unwind caller
+  ret %9
+}
+
+func export @f805 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %3, 18:i64
+  %5 = shl %4, 15:i64
+  %6 = add %5, 1:i64
+  %7 = div.s %3, %6
+  ret %7
+}
+
+func export @f806 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %2, %2
+  %5 = div.s.checked %2, %4 unwind caller
+  ret %5
+}
+
+func export @f807 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.s %3, 34359738368:i64
+  ret %4
+}
+
+func export @f808 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.zext %1 : i64
+  %5 = rem.u %4, 64:i64
+  %6 = cast.trunc %5 : i16
+  %7 = bor %6, 1:i16
+  %8 = div.s %1, %7
+  ret %8
+}
+
+func export @f809 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %3, %3
+  %5 = band %4, 9223372036854775807:i64
+  %6 = rem.s %5, 6692973305873224864:i64
+  ret %6
+}
+
+func export @f810 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %1, 32767:i16
+  %5 = add %4, 1023:i16
+  %6 = rem.u %5, 63:i16
+  %7 = add %1, %1
+  %8 = add %7, 1:i16
+  %9 = div.u %8, 42:i16
+  %10 = rem.s.checked %9, %6 unwind caller
+  ret %10
+}
+
+func export @f811 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %2, 14:i32
+  %5 = shl %4, 13:i32
+  %6 = add %5, 1:i32
+  %7 = div.s %6, 14:i32
+  ret %7
+}
+
+func export @f812 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, %0
+  %5 = add %4, 16:i8
+  %6 = rem.u %5, 21:i8
+  %7 = add %6, 1:i8
+  %8 = div.s %0, %7
+  ret %8
+}
+
+func export @f813 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %1, 1:i16
+  %5 = cast.sext %4 : i64
+  %6 = add %5, 5:i64
+  %7 = cast.trunc %6 : i16
+  %8 = add %7, 1:i16
+  %9 = band %1, 1:i16
+  %10 = div.s.checked %9, %8 unwind caller
+  ret %10
+}
+
+func export @f814 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, 23:i32, %2
+  %6 = add %5, 1:i32
+  %7 = mul %2, %2
+  %8 = rem.s.checked %7, %6 unwind caller
+  ret %8
+}
+
+func export @f815 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %2 : i8
+  %5 = mul 45:i8, %4
+  %6 = add %5, 1:i8
+  %7 = rem.s.checked %0, %6 unwind caller
+  ret %7
+}
+
+func export @f816 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 127:i8
+  %5 = bor %4, 1:i8
+  %6 = shr.u %5, 3:i8
+  %7 = bor %6, 19:i8
+  %8 = add %7, 1:i8
+  %9 = div.s %0, %8
+  ret %9
+}
+
+func export @f817 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, 116:i8, %0
+  %6 = band %5, 13:i8
+  %7 = cast.zext %6 : i16
+  %8 = mul %7, 19:i16
+  %9 = shl %8, 4:i16
+  %10 = bor %9, 1:i16
+  %11 = div.s 15:i16, %10
+  ret %11
+}
+
+func export @f818 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %3, 7:i64
+  %5 = cast.trunc %4 : i8
+  %6 = band %0, 1:i8
+  %7 = mul %6, 127:i8
+  %8 = cmp.eq %0, 3:i8
+  %9 = select %8, %5, %7
+  %10 = shr.u %9, 5:i8
+  %11 = add %10, 1:i8
+  %12 = div.s %0, %11
+  ret %12
+}
+
+func export @f819 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %3 : i32
+  %5 = shl %4, 1:i32
+  %6 = add %5, 2147483647:i32
+  %7 = add %6, 1:i32
+  %8 = band %2, 1:i32
+  %9 = rem.s.checked %8, %7 unwind caller
+  ret %9
+}
+
+func export @f820 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %3, 10:i64
+  %5 = mul %3, %3
+  %6 = cmp.eq %0, 3:i8
+  %7 = select %6, %5, 1048575:i64
+  %8 = div.s.checked %7, %4 unwind caller
+  ret %8
+}
+
+func export @f821 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 3:i16
+  %5 = mul %4, 32767:i16
+  %6 = shl %5, 3:i16
+  %7 = cast.trunc %3 : i16
+  %8 = shl %7, 7:i16
+  %9 = cmp.eq %0, 3:i8
+  %10 = select %9, %6, %8
+  %11 = band %10, 63:i16
+  %12 = bor %11, 1:i16
+  %13 = rem.s %1, %12
+  ret %13
+}
+
+func export @f822 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %0, 59:i8
+  %5 = rem.s.checked %0, %4 unwind caller
+  ret %5
+}
+
+func export @f823 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %2, 14:i32
+  %5 = band %4, 127:i32
+  %6 = shr.u %5, 6:i32
+  %7 = bor %6, 1:i32
+  %8 = bor %2, 2147483647:i32
+  %9 = div.s %8, %7
+  ret %9
+}
+
+func export @f824 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %0, 1:i8
+  %5 = bor %4, 1:i8
+  %6 = rem.u %5, 94:i8
+  %7 = cast.sext %6 : i32
+  %8 = bor %7, 1:i32
+  %9 = rem.s 868878997:i32, %8
+  ret %9
+}
+
+func export @f825 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 2:i64
+  %5 = band %4, 5:i64
+  %6 = cast.trunc %5 : i16
+  %7 = add %6, 2047:i16
+  %8 = cast.trunc %7 : i8
+  %9 = bor %8, 1:i8
+  %10 = div.s 1:i8, %9
+  ret %10
+}
+
+func export @f826 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s.checked 0:i64, 0:i64 unwind caller
+  ret %4
+}
+
+func export @f827 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %0 : i32
+  %5 = rem.u %4, 14:i32
+  %6 = add %5, 1:i32
+  %7 = div.s %2, %6
+  ret %7
+}
+
+func export @f828 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 127:i8
+  %5 = band %4, 127:i8
+  %6 = div.u %5, 25:i8
+  %7 = div.s.checked %6, %4 unwind caller
+  ret %7
+}
+
+func export @f829 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shl %2, 13:i32
+  %5 = add %4, 2147483647:i32
+  %6 = cast.trunc %5 : i16
+  %7 = cast.trunc %6 : i8
+  %8 = add %7, 1:i8
+  %9 = rem.u.checked %0, %8 unwind caller
+  ret %9
+}
+
+func export @f830 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 9:i32
+  %5 = rem.s.checked %2, %4 unwind caller
+  ret %5
+}
+
+func export @f831 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret 9:i16
+}
+
+func export @f832 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %0, 46:i8
+  %5 = add %4, 1:i8
+  %6 = rem.s %0, %5
+  ret %6
+}
+
+func export @f833 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.trunc %2 : i8
+  %5 = band %4, 1:i8
+  %6 = mul %0, 127:i8
+  %7 = bor %5, %6
+  %8 = bor %0, 127:i8
+  %9 = rem.u.checked %8, %7 unwind caller
+  ret %9
+}
+
+func export @f834 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 6:i32
+  %5 = div.u %4, 57:i32
+  %6 = band %2, 2147483647:i32
+  %7 = mul %5, %6
+  %8 = add %7, 67108863:i32
+  %9 = bor %2, 18:i32
+  %10 = add %9, 2147483647:i32
+  %11 = mul %8, %10
+  %12 = rem.s.checked %2, %11 unwind caller
+  ret %12
+}
+
+func export @f835 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %3, -1:i64
+  %5 = add %4, 1:i64
+  %6 = shl %2, 1:i32
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %6, 2147483647:i32
+  %9 = cast.zext %8 : i64
+  %10 = rem.s.checked %9, %5 unwind caller
+  ret %10
+}
+
+func export @f836 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = bor %4, 127:i8
+  %6 = add %5, 1:i8
+  %7 = rem.s %0, %6
+  ret %7
+}
+
+func export @f837 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %1, 25:i16
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, 1:i16, %4
+  %7 = add %6, 1:i16
+  %8 = rem.s.checked %1, %7 unwind caller
+  ret %8
+}
+
+func export @f838 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = add %4, 1:i8
+  %6 = cast.trunc %1 : i8
+  %7 = shr.u %6, 3:i8
+  %8 = rem.u %7, %5
+  ret %8
+}
+
+func export @f839 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %3, %3
+  %5 = shr.u %4, 47:i64
+  %6 = add %5, 1:i64
+  %7 = div.u %3, %6
+  ret %7
+}
+
+func export @f840 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = add %4, 127:i8
+  %6 = cast.zext %5 : i64
+  %7 = bor %6, 1:i64
+  %8 = rem.s -3351666638681895946:i64, %7
+  ret %8
+}
+
+func export @f841 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul -4981:i16, %1
+  %5 = band %4, 1:i16
+  %6 = add %5, 1:i16
+  %7 = div.u 16743:i16, %6
+  ret %7
+}
+
+func export @f842 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 9223372036854775807:i64
+  ret %4
+}
+
+func export @f843 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 26:i32
+  %5 = add %4, 1:i32
+  %6 = add %2, 22:i32
+  %7 = rem.s %6, %5
+  ret %7
+}
+
+func export @f844 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %0, 127:i8
+  %5 = rem.s 22:i8, %4
+  ret %5
+}
+
+func export @f845 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 9223372036854775807:i64
+  %5 = bor %4, 1:i64
+  %6 = shl %3, 6:i64
+  %7 = rem.u %6, 9:i64
+  %8 = shr.u %3, 28:i64
+  %9 = bor %7, %8
+  %10 = div.s %9, %5
+  ret %10
+}
+
+func export @f846 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, 0:i8, %0
+  %6 = add %5, 12:i8
+  %7 = bor %6, 1:i8
+  %8 = rem.u %0, %7
+  ret %8
+}
+
+func export @f847 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %2, 1:i32
+  %5 = cast.trunc %4 : i16
+  %6 = div.u %1, 29:i16
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %5, %6
+  %9 = bor %8, 18:i16
+  %10 = div.s 0:i16, %9
+  ret %10
+}
+
+func export @f848 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %2, 21:i32
+  %5 = bor %4, 63:i32
+  %6 = bor %5, 1:i32
+  %7 = bor %6, 1:i32
+  %8 = cast.sext %1 : i32
+  %9 = div.s %8, %7
+  ret %9
+}
+
+func export @f849 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %1, 5:i16
+  %5 = add %4, 32767:i16
+  %6 = shl %5, 2:i16
+  %7 = div.u %6, 34:i16
+  %8 = band %7, 1:i16
+  %9 = bor %8, 1:i16
+  %10 = add %1, 1:i16
+  %11 = add %10, 32767:i16
+  %12 = rem.s %11, %9
+  ret %12
+}
+
+func export @f850 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add 3:i8, %0
+  %5 = cmp.eq %0, 3:i8
+  %6 = select %5, 0:i8, %4
+  %7 = add %6, 1:i8
+  %8 = div.s.checked %0, %7 unwind caller
+  ret %8
+}
+
+func export @f851 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %0 : i64
+  %5 = band %4, 2:i64
+  %6 = add %5, 1:i64
+  %7 = add %6, 1:i64
+  %8 = div.s %3, %7
+  ret %8
+}
+
+func export @f852 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = band %4, 30:i8
+  %6 = add %5, 1:i8
+  %7 = div.s 1:i8, %6
+  ret %7
+}
+
+func export @f853 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %3, 9223372036854775807:i64
+  %5 = band %4, %3
+  %6 = bor %5, 2305843009213693951:i64
+  %7 = cast.sext %0 : i64
+  %8 = cmp.eq %0, 3:i8
+  %9 = select %8, %7, %3
+  %10 = select %8, %6, %9
+  %11 = rem.u %10, 45:i64
+  %12 = mul %3, %3
+  %13 = rem.u.checked %12, %11 unwind caller
+  ret %13
+}
+
+func export @f854 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 32767:i16
+  %5 = add %4, %1
+  %6 = band %5, 17:i16
+  %7 = band %6, 7:i16
+  %8 = add %7, 1:i16
+  %9 = div.s %1, %8
+  ret %9
+}
+
+func export @f855 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %3, 26:i64
+  %5 = cast.trunc %4 : i16
+  %6 = rem.u %5, 87:i16
+  %7 = cast.zext %6 : i32
+  %8 = shr.u %7, 4:i32
+  %9 = add %8, 1:i32
+  %10 = rem.u %2, %9
+  ret %10
+}
+
+func export @f856 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %0, 84:i8
+  %5 = mul %4, 127:i8
+  %6 = band %5, 20:i8
+  %7 = add %6, 1:i8
+  %8 = rem.u %0, %7
+  ret %8
+}
+
+func export @f857 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.sext %1 : i32
+  %5 = band %4, 1:i32
+  %6 = band %2, %2
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %5, %6
+  %9 = shl %8, 12:i32
+  %10 = add %9, 1:i32
+  %11 = band %2, 16:i32
+  %12 = div.s.checked %11, %10 unwind caller
+  ret %12
+}
+
+func export @f858 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %0, %0
+  %5 = mul %4, 127:i8
+  %6 = rem.s.checked %0, %5 unwind caller
+  ret %6
+}
+
+func export @f859 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %1, 3:i16
+  %5 = band %4, 1:i16
+  %6 = add %5, 1:i16
+  %7 = add %6, 1:i16
+  %8 = div.s %1, %7
+  ret %8
+}
+
+func export @f860 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %3, 33:i64
+  %5 = band %4, 2199023255551:i64
+  %6 = shl %5, 7:i64
+  %7 = bor %6, 4:i64
+  %8 = add %7, 1:i64
+  %9 = add %3, 9223372036854775807:i64
+  %10 = bor %9, 1:i64
+  %11 = mul %10, 23:i64
+  %12 = div.s %11, %8
+  ret %12
+}
+
+func export @f861 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = bor %4, 1:i16
+  %6 = rem.s.checked %1, %5 unwind caller
+  ret %6
+}
+
+func export @f862 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 26:i32
+  %5 = add %4, 1:i32
+  %6 = band %0, 2:i8
+  %7 = cmp.eq %0, 3:i8
+  %8 = select %7, %6, %0
+  %9 = cast.zext %8 : i32
+  %10 = div.s %9, %5
+  ret %10
+}
+
+func export @f863 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = div.s.checked 0:i64, 0:i64 unwind caller
+  ret %4
+}
+
+func export @f864 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 1:i8
+  %5 = add %4, 127:i8
+  %6 = add %5, 1:i8
+  %7 = cast.trunc %2 : i8
+  %8 = add %7, 31:i8
+  %9 = cmp.eq %0, 3:i8
+  %10 = select %9, %6, %8
+  %11 = add %10, 1:i8
+  %12 = div.s.checked %0, %11 unwind caller
+  ret %12
+}
+
+func export @f865 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = shr.u %2, 1:i32
+  %5 = add %4, 1:i32
+  %6 = mul %2, 2147483647:i32
+  %7 = mul %5, %6
+  %8 = div.s.checked %2, %7 unwind caller
+  ret %8
+}
+
+func export @f866 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 5:i16
+  %5 = add %4, 1:i16
+  %6 = mul %1, -1:i16
+  %7 = rem.s.checked %6, %5 unwind caller
+  ret %7
+}
+
+func export @f867 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %0, 127:i8
+  %5 = shr.u %4, 3:i8
+  %6 = add %5, 1:i8
+  %7 = rem.s %0, %6
+  ret %7
+}
+
+func export @f868 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %3, 2:i64
+  %5 = shl %4, 7:i64
+  %6 = shr.u %5, 8:i64
+  %7 = add %6, 1:i64
+  %8 = add %3, 8:i64
+  %9 = rem.u %8, 72:i64
+  %10 = rem.u %9, %7
+  ret %10
+}
+
+func export @f869 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  ret 0:i32
+}
+
+func export @f870 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = bor %4, 1:i16
+  %6 = band %1, 32767:i16
+  %7 = shr.u %6, 9:i16
+  %8 = div.s %7, %5
+  ret %8
+}
+
+func export @f871 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, %0, 0:i8
+  %6 = band %5, 3:i8
+  %7 = div.u %6, 6:i8
+  ret %7
+}
+
+func export @f872 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %0, %0
+  %5 = cast.zext %4 : i32
+  %6 = band %5, 1:i32
+  %7 = shl %6, 15:i32
+  %8 = div.s.checked %2, %7 unwind caller
+  ret %8
+}
+
+func export @f873 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor %2, 16777215:i32
+  %5 = rem.u %4, 52:i32
+  %6 = rem.u %5, 28:i32
+  %7 = bor %6, 1:i32
+  %8 = shr.u %2, 27:i32
+  %9 = band %8, 29:i32
+  %10 = band %9, 22:i32
+  %11 = div.s %10, %7
+  ret %11
+}
+
+func export @f874 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cmp.eq %0, 3:i8
+  %5 = select %4, %3, -9223372036854775808:i64
+  %6 = band %5, 1:i64
+  %7 = shl %6, 16:i64
+  %8 = add %7, 1:i64
+  %9 = rem.s %3, %8
+  ret %9
+}
+
+func export @f875 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %1, 99:i16
+  %5 = band %4, 1:i16
+  %6 = add %5, 1:i16
+  %7 = div.s %1, %6
+  ret %7
+}
+
+func export @f876 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = rem.u %2, 69:i32
+  %5 = add %4, 1:i32
+  %6 = add %2, 1:i32
+  %7 = rem.s %6, %5
+  ret %7
+}
+
+func export @f877 : (i8 sext, i16 sext, i32, i64) -> i8 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = mul %0, 9:i8
+  %5 = add %4, 1:i8
+  %6 = add %0, 127:i8
+  %7 = div.s.checked %6, %5 unwind caller
+  ret %7
+}
+
+func export @f878 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = band %1, 32767:i16
+  %5 = bor %4, 25:i16
+  %6 = add %5, 255:i16
+  %7 = shr.u %1, 11:i16
+  %8 = rem.s %7, %6
+  ret %8
+}
+
+func export @f879 : (i8 sext, i16 sext, i32, i64) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = cast.zext %0 : i32
+  %5 = mul %4, 18:i32
+  %6 = band %5, 1:i32
+  %7 = band %6, 262143:i32
+  %8 = cast.sext %7 : i64
+  %9 = add %8, 1:i64
+  %10 = band %3, 27:i64
+  %11 = add %10, 4398046511103:i64
+  %12 = div.s %11, %9
+  ret %12
+}
+
+func export @f880 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = band %4, 1:i16
+  %6 = add %1, %1
+  %7 = bor %6, 32767:i16
+  %8 = div.u.checked %7, %5 unwind caller
+  ret %8
+}
+
+func export @f881 : (i8 sext, i16 sext, i32, i64) -> i16 sext {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = add %1, 1:i16
+  %5 = div.s.checked %1, %4 unwind caller
+  ret %5
+}
+
+func export @f882 : (i8 sext, i16 sext, i32, i64) -> i32 {
+^b0(%0: i8, %1: i16, %2: i32, %3: i64):
+  %4 = bor 134217727:i32, %2
+  %5 = band %4, -2147483648:i32
+  %6 = div.s.checked 1:i32, %5 unwind caller
+  ret %6
+}

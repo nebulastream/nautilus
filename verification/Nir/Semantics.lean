@@ -68,13 +68,16 @@ def Ref.eval (env : Env) : Ref w → BitVec w
   | .const v => v
   | .temp id => env w id
 
-/-- The defining instructions that the range analysis looks through. The width conditions are the verifier's. -/
+/-- The instructions that cannot throw, and the value part of `div` and `rem`. The width conditions are the
+verifier's. -/
 inductive Inst : Nat → Type where
   | sext (h : v < w) (a : Ref v) : Inst w
   | zext (h : v < w) (a : Ref v) : Inst w
   | trunc (h : w < v) (a : Ref v) : Inst w
   | bin (op : BinOp) (a b : Ref w) : Inst w
   | select (c : Ref 1) (a b : Ref w) : Inst w
+  | cmp (h : w = 1) (p : Pred) (unsigned : Bool) (a b : Ref v) : Inst w
+  | not (a : Ref w) : Inst w
 
 def Inst.eval (env : Env) : Inst w → Option (BitVec w)
   | .sext _ a => some ((a.eval env).signExtend w)
@@ -82,12 +85,14 @@ def Inst.eval (env : Env) : Inst w → Option (BitVec w)
   | .trunc _ a => some ((a.eval env).truncate w)
   | .bin op a b => op.eval (a.eval env) (b.eval env)
   | .select c a b => some (if c.eval env = 1#1 then a.eval env else b.eval env)
+  | .cmp _ p u a b => some ((BitVec.ofBool (p.eval u (a.eval env) (b.eval env))).setWidth w)
+  | .not a => some (~~~a.eval env)
 
 /-- The instruction that defines a result, if the analysis knows one (block arguments, loads and calls have none). -/
 abbrev Defs := (w : Nat) → Nat → Option (Inst w)
 
-/-- Every known result holds the value of its defining instruction. SSA gives this at a program point for the
-results whose definitions dominate it; that step is argued in the README, not proven here. -/
+/-- Every known result holds the value of its defining instruction. `Convert.lean` proves it for straight-line code; for
+a control-flow graph, SSA gives it for the results whose definitions dominate the program point (see the README). -/
 def Consistent (defs : Defs) (env : Env) : Prop :=
   ∀ w id i, defs w id = some i → i.eval env = some (env w id)
 

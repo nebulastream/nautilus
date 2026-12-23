@@ -107,7 +107,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `third_party/xxhash/` | vendored xxHash (XXH3-128 for the NIR structural hash) |
 | `plugins/` | `std`, `simd`, `builtin`, `specialization`, `inlining`, `gpu`, `profiling`, each with its own tests |
 | `nautilus/test/` | tests (§3), `data/` reference dumps, `benchmark/`, `fuzz/` |
-| `verification/` | Lean 4 proofs for the integer rewrites of the NIR conversion (`simplify`, `urangeOf`, `divisionProvenSafe`), offline and not in CI; a change to those functions changes the model too (its `README.md`) |
+| `verification/` | Lean 4 models and proofs of the integer rewrites of the NIR conversion, its constant evaluator and the division by constants; offline and not in CI. The C++ is held to the models by vectors in `nautilus/test/data/lean-vectors` (`LeanVectorTest.cpp`): if that test fails, fix the C++, or change the model, its proofs and the vectors (`verification/README.md`) |
 | `docs/` | user documentation; `docs/options.md` lists every option |
 | `tools/` | playground, `tools/agent/` (`affected-tests`: the test targets for changed files), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives) |
 

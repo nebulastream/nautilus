@@ -30,8 +30,10 @@ def Inst.range (rec : {v : Nat} → Ref v → Range) : Inst w → Range
   | .trunc _ a => if (rec a).hi ≤ full w then rec a else .any w
   | .bin op a b =>
     match op, b with
-    | .band, b => ⟨0, min (rec a).hi (rec b).hi⟩
-    | .bor, b => ⟨max (rec a).lo (rec b).lo, ones (max (rec a).hi (rec b).hi) &&& full w⟩
+    | .band, b => if w = 1 then .any w else ⟨0, min (rec a).hi (rec b).hi⟩ -- `and` on `bool` has no case
+    | .bor, b =>
+      if w = 1 then .any w
+      else ⟨max (rec a).lo (rec b).lo, ones (max (rec a).hi (rec b).hi) &&& full w⟩
     | .add, b =>
       if (rec a).hi + (rec b).hi > full w then .any w else ⟨(rec a).lo + (rec b).lo, (rec a).hi + (rec b).hi⟩
     | .mul, b =>
@@ -44,6 +46,7 @@ def Inst.range (rec : {v : Nat} → Ref v → Range) : Inst w → Range
     | .rem true, b => ⟨0, if (rec b).hi = 0 then (rec a).hi else min (rec a).hi ((rec b).hi - 1)⟩
     | _, _ => .any w
   | .select _ a b => ⟨min (rec a).lo (rec b).lo, max (rec a).hi (rec b).hi⟩
+  | .cmp .. | .not _ => .any w
 
 def urange (defs : Defs) : (depth : Nat) → {w : Nat} → Ref w → Range
   | _, _, .const c => ⟨c.toNat, c.toNat⟩
@@ -116,6 +119,8 @@ theorem Inst.range_sound (rec : {v : Nat} → Ref v → Range) (env : Env)
     simp only [Inst.range, Range.Contains] at ha hb ⊢
     subst hx
     split <;> omega
+  | cmp _ _ _ a b => exact contains_any _
+  | not a => exact contains_any _
   | bin op a b =>
     have ha := hrec a
     have hb := hrec b
@@ -125,6 +130,8 @@ theorem Inst.range_sound (rec : {v : Nat} → Ref v → Range) (env : Env)
     simp only [Inst.range]
     split
     · -- band
+      split
+      · exact contains_any _
       simp only [BinOp.eval, Option.some.injEq] at hx
       subst hx
       simp only [Range.Contains, BitVec.toNat_and] at ha hb ⊢
@@ -132,6 +139,8 @@ theorem Inst.range_sound (rec : {v : Nat} → Ref v → Range) (env : Env)
       have h2 : (a.eval env).toNat &&& (b.eval env).toNat ≤ (b.eval env).toNat := Nat.and_le_right
       omega
     · -- bor
+      split
+      · exact contains_any _
       simp only [BinOp.eval, Option.some.injEq] at hx
       subst hx
       simp only [Range.Contains, BitVec.toNat_or] at ha hb ⊢
