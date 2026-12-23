@@ -3,13 +3,14 @@
 The cache plugin reuses compiled modules: within a process, and between processes through a directory. It is off by
 default; build it with `-DENABLE_CACHE_PLUGIN=ON` and link `nautilus::nautilus-cache`.
 
+<!-- example: given std::string planFingerprint, val<int64_t> (*query)(val<int64_t>) -->
 ```cpp
 #include <nautilus/cache/plugin.hpp>
 
 engine::Options options;
 options.setOption("engine.cache.directory", std::string("/var/lib/my-app/nautilus"));
 options.setOption("engine.pointers.buildId", true);   // makes modules that call native functions storable
-engine::NautilusEngine engine(cache::createCompiler(options), options);
+engine::NautilusEngine engine {cache::createCompiler(options), options};
 
 auto module = engine.createModule();
 module.setOption("engine.cache.key", planFingerprint); // optional: also skips tracing

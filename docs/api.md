@@ -3,6 +3,7 @@
 The public headers of Nautilus on one page. Everything is in the namespace `nautilus`; the engine is in
 `nautilus::engine`.
 
+<!-- example: given int64_t* data, int64_t size -->
 ```cpp
 #include <nautilus/Engine.hpp>
 #include <nautilus/core.hpp>

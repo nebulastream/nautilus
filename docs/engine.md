@@ -329,6 +329,7 @@ auto sum = loaded.getFunction<int64_t(int64_t*, int64_t)>("sum");
 `saveArtifact(compiled)` writes the image together with machine code from the `mlir` backend. `loadModule` takes the
 result like an image:
 
+<!-- example: given engine::CompiledModule& compiled, engine::NautilusEngine& engine, RuntimeBindings& bindings -->
 ```cpp
 auto artifact = nautilus::saveArtifact(compiled, {"generic"}); // code for every x86-64 CPU; the default is this CPU
 auto loaded = nautilus::loadModule(engine, artifact.bytes, bindings);

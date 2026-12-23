@@ -30,6 +30,7 @@ every backend gives the same result.
 | float to integer | saturates; NaN gives 0 |
 | floating-point arithmetic | IEEE, never reordered |
 
+<!-- example: given engine::CompiledFunction<int64_t(int64_t, int64_t)>& average, int64_t sum, int64_t count, int64_t result -->
 ```cpp
 #include <nautilus/exceptions/ArithmeticException.hpp>
 
@@ -80,7 +81,10 @@ The plugin API was internal in 0.3 and has no compatibility layer.
   A backend without a handler calls the fallback, so a plugin works on every backend from the start.
 - **`IRGraph`, `ir::Operation` and the IR passes are replaced** by NIR (`nautilus/src/nautilus/nir/AGENTS.md`) and pass
   hooks.
-- `plugins/AGENTS.md` shows the steps, and `plugins/std` is a complete example.
+- **A value type of a plugin is an SSA value.** `val<vec<T>>` and `val<__int128>` were addresses in a buffer; they are now
+  extension types (`simd.vec`, `builtin.i128`), and their operations are folded and merged like those of the core.
+- `.claude/skills/extension-plugin/SKILL.md` is the checklist for a plugin. `plugins/std` is an example with intrinsics,
+  `plugins/simd` one with a type and operations.
 
 ## Worth adopting
 

@@ -35,7 +35,7 @@ Rules that matter most when writing traced code: use `val<T>` for run-time value
 
 - [Standard library](docs/std-plugin.md)
 - [SIMD](docs/simd.md)
-- [Builtins](docs/builtin.md): 128-bit integers, prefetch
+- [Builtins](docs/builtin.md): 128-bit integers, overflow checks, prefetch
 - [GPU](docs/gpu.md)
 
 ## Working on Nautilus itself
