@@ -101,6 +101,7 @@ See [engine.md](engine.md) for how to create modules and override options per mo
 | asmjit.enableLoopRotation=[true,false]      | true     | Module  | bool | yes | Repeats a loop header's fused compare at the end of the back edge, jumping straight into the body, instead of jumping back to the header (AsmJit backend; needs `asmjit.enableBranchFusion`). |
 | asmjit.enableLoadFolding=[true,false]       | true     | Module  | bool | yes | Reads a loaded value straight from memory in the arithmetic operation or compare that is its only user, when nothing in between may write memory (AsmJit x86-64 backend: `add eax, [rdi+rcx*4]`). |
 | asmjit.enableCounterWidening=[true,false]   | true     | Module  | bool | yes | Keeps the counter of a counted loop extended to 64 bits in its register, where the loop condition proves that it cannot wrap, so that indexing with an `i32` counter needs no extension per iteration (AsmJit x86-64 backend; needs `asmjit.enableLazyNarrowing`). |
+| asmjit.enableConstantDivision=[true,false]  | true     | Module  | bool | yes | Replaces the integer division and remainder by a constant by a multiplication and shifts, or by shifts alone for a power of two, in the AsmJit backend. |
 | asmjit.enableTailDuplication=[true,false]   | true     | Module  | bool | yes | Lowers a copy of an already emitted small merge block (at most six plain value operations, ending in an unconditional branch) in place of the jump to it, saving a taken branch on that path (AsmJit ARM64 backend). |
 
 ## Environment Variables

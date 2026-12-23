@@ -3,6 +3,7 @@
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitCodeMarks.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
+#include "nautilus/compiler/backends/asmjit/ConstantDivision.hpp"
 #include "nautilus/compiler/backends/asmjit/X64PostRAPeepholePass.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
@@ -203,6 +204,7 @@ public:
 		inlining_ = options.getOptionOrDefault<bool>("asmjit.enableInlining", true);
 		loopRotation_ = options.getOptionOrDefault<bool>("asmjit.enableLoopRotation", true);
 		loadFolding_ = options.getOptionOrDefault<bool>("asmjit.enableLoadFolding", true);
+		constantDivision_ = options.getOptionOrDefault<bool>("asmjit.enableConstantDivision", true);
 		counterWidening_ = options.getOptionOrDefault<bool>("asmjit.enableCounterWidening", true);
 		inliningMaxOperations_ =
 		    static_cast<size_t>(options.getOptionOrDefault<int>("asmjit.inliningMaxOperations", 24));
@@ -250,6 +252,9 @@ public:
 		if (statistics_ != nullptr && loadFolding_) {
 			statistics_->add("asmjit.lowering.foldedLoads", foldedLoads_);
 		}
+		if (statistics_ != nullptr && constantDivision_) {
+			statistics_->add("asmjit.lowering.constantDivisions", constantDivisions_);
+		}
 		if (statistics_ != nullptr && counterWidening_) {
 			statistics_->add("asmjit.lowering.wideCounters", wideCounters_);
 		}
@@ -294,10 +299,10 @@ private:
 	Fn* f_ = nullptr;
 
 	bool branchFusion_ = true, constFolding_ = true, selectCmov_ = true, lazyNarrowing_ = true, addressFusion_ = true,
-	     inlining_ = true, loopRotation_ = true, loadFolding_ = true, counterWidening_ = true;
+	     inlining_ = true, loopRotation_ = true, loadFolding_ = true, counterWidening_ = true, constantDivision_ = true;
 	size_t inliningMaxOperations_ = 24;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
-	        fusedSelects_ = 0, foldedLoads_ = 0, wideCounters_ = 0;
+	        fusedSelects_ = 0, foldedLoads_ = 0, wideCounters_ = 0, constantDivisions_ = 0;
 
 	Fn& F() {
 		return *f_;
@@ -1450,6 +1455,16 @@ private:
 		const unsigned bits = bitsOf(t);
 		const unsigned ow = opBitsOf(t);
 		const bool isDiv = op == N::Div;
+		if (constantDivision_) {
+			if (const auto c = constOf(inst.b); c.has_value() && !constOf(inst.a).has_value()) {
+				const uint64_t divisor = extendBits(*c, bits, !isUnsigned);
+				// 0 and -1 may throw, or are not reached
+				if (divisor != 0 && (isUnsigned || divisor != ~uint64_t {0})) {
+					++constantDivisions_;
+					return lowerConstantDivision(isDiv, id, inst, t, isUnsigned, divisor);
+				}
+			}
+		}
 		Gp left = gp(inst.a), right = gp(inst.b);
 		if (checked) {
 			// the divisor is zero, or the signed minimum is divided by -1: a compare and a branch to a cold block that
@@ -1501,6 +1516,138 @@ private:
 		}
 		F().regs[id] = isDiv ? quot : rem;
 		narrowResult(F().regs[id].as<Gp>(), t);
+	}
+
+	/// `d op= bits` for a 64-bit `add`, `and`, ... of any constant.
+	template <class F64>
+	void withImmediate(uint64_t bits, F64&& emit) {
+		const auto value = static_cast<int64_t>(bits);
+		if (value >= INT32_MIN && value <= INT32_MAX) {
+			emit(Imm(value));
+		} else {
+			emit(gpConst(bits));
+		}
+	}
+
+	/// Division by a constant that is neither 0 nor -1: shifts for a power of two, else the upper bits of a product
+	/// (ConstantDivision.hpp). All of it runs on 64-bit registers with the dividend extended.
+	void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeId t, bool isUnsigned,
+	                           uint64_t divisor) {
+		const unsigned bits = bitsOf(t);
+		const bool negative = !isUnsigned && static_cast<int64_t>(divisor) < 0;
+		const uint64_t magnitude = negative ? 0 - divisor : divisor;
+		const bool powerOfTwo = std::has_single_bit(magnitude);
+		const auto log = static_cast<unsigned>(std::countr_zero(magnitude));
+		if (bits < 64) {
+			F().extended[id] = isUnsigned ? kZeroExtended : kSignExtended;
+		}
+		const Gp left = gp(inst.a);
+		Gp result = cc.newInt64();
+		if (powerOfTwo && isUnsigned && !isDiv) {
+			// the bits above the width are garbage in the dividend, and gone after the mask
+			cc.mov(result, left);
+			withImmediate(magnitude - 1, [&](const auto& mask) { cc.and_(result, mask); });
+			F().regs[id] = result;
+			return;
+		}
+		Gp x = left;
+		if (bits < 64) {
+			x = cc.newInt64();
+			emitExtend(x, left, t, !isUnsigned);
+		}
+		if (powerOfTwo) {
+			if (isUnsigned) {
+				cc.mov(result, x);
+				if (log != 0) {
+					cc.shr(result, log);
+				}
+			} else if (log == 0) {
+				isDiv ? cc.mov(result, x) : cc.xor_(result.r32(), result.r32());
+			} else {
+				// round toward zero: a negative dividend is moved up by divisor - 1 first
+				cc.mov(result, x);
+				if (log > 1) {
+					cc.sar(result, 63);
+				}
+				cc.shr(result, 64 - log);
+				cc.add(result, x);
+				if (isDiv) {
+					cc.sar(result, log);
+				} else {
+					withImmediate(~(magnitude - 1), [&](const auto& mask) { cc.and_(result, mask); });
+				}
+			}
+			if (isDiv && negative) {
+				cc.neg(result);
+			}
+			if (!isDiv && !isUnsigned && log != 0) {
+				Gp remainder = cc.newInt64();
+				cc.mov(remainder, x);
+				cc.sub(remainder, result);
+				result = remainder;
+			}
+			F().regs[id] = result;
+			return;
+		}
+		// the quotient by the magnitude, still rounded down for a negative dividend
+		const auto narrow =
+		    bits < 64 ? narrowMagic(magnitude, isUnsigned ? bits : bits - 1, !isUnsigned) : NarrowMagic {};
+		if (narrow.fits) {
+			if (narrow.multiplier <= INT32_MAX) {
+				cc.imul(result, x, Imm(static_cast<int64_t>(narrow.multiplier)));
+			} else {
+				cc.mov(result, Imm(static_cast<int64_t>(narrow.multiplier)));
+				cc.imul(result, x);
+			}
+			isUnsigned ? cc.shr(result, narrow.shift) : cc.sar(result, narrow.shift);
+		} else {
+			// a 32-bit value is far below the precision of the 64-bit reciprocal: its product needs no correction
+			const auto wide = bits < 64    ? WideMagic {~uint64_t {0} / magnitude + 1, 0, false}
+			                  : isUnsigned ? unsignedMagic(magnitude)
+			                               : signedMagic(magnitude);
+			Gp low = cc.newInt64();
+			cc.mov(low, Imm(static_cast<int64_t>(wide.multiplier)));
+			isUnsigned ? cc.mul(result, low, x) : cc.imul(result, low, x);
+			unsigned shift = wide.shift;
+			if (wide.add && isUnsigned) {
+				Gp half = cc.newInt64();
+				cc.mov(half, x);
+				cc.sub(half, result);
+				cc.shr(half, 1);
+				cc.add(result, half);
+				--shift;
+			} else if (wide.add) {
+				cc.add(result, x);
+			}
+			if (shift != 0) {
+				isUnsigned ? cc.shr(result, shift) : cc.sar(result, shift);
+			}
+		}
+		if (!isUnsigned) {
+			Gp sign = cc.newInt64();
+			cc.mov(sign, x);
+			cc.shr(sign, 63);
+			cc.add(result, sign);
+		}
+		if (isDiv) {
+			if (negative) {
+				cc.neg(result);
+			}
+		} else {
+			// x - quotient * |d|, whatever the sign of the divisor
+			withImmediate(magnitude, [&](const auto& factor) {
+				if constexpr (std::is_same_v<std::decay_t<decltype(factor)>, Imm>) {
+					cc.imul(result, result, factor);
+				} else {
+					cc.imul(result, factor);
+				}
+			});
+			Gp remainder = cc.newInt64();
+			cc.mov(remainder, x);
+			cc.sub(remainder, result);
+			result = remainder;
+		}
+		F().regs[id] = result;
 	}
 
 	/// The call of `nautilus_rt_throw_arith` through its capture thunk, which stores the exception for the pad.
