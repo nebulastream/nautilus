@@ -13,6 +13,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         CalleeConformanceTest.cpp
         CastExecutionTest.cpp
         NarrowCallArgumentTest.cpp
+        CompatTest.cpp
         CompilationStatisticsTest.cpp
         DeclaredEffectsTest.cpp
         DivisionFoldingExecutionTest.cpp
@@ -80,6 +81,9 @@ endif ()
 # first, not a source-list entry.
 
 add_executable(nautilus-execution-tests ${NAUTILUS_EXECUTION_TEST_SOURCES})
+# images and artifacts of released versions, which every later build loads (D12, M5.9)
+set_source_files_properties(CompatTest.cpp PROPERTIES COMPILE_DEFINITIONS
+        NAUTILUS_COMPAT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../nir-tests/compat")
 
 target_link_libraries(nautilus-execution-tests PUBLIC nautilus Catch2::Catch2WithMain nautilus-sanitizer-suppressions)
 # the recorded 0.3 baselines (M1.10), which the attribute inference of the conversion is compared with
