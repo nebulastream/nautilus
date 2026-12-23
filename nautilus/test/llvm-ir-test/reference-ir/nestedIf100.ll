@@ -6,408 +6,408 @@ target triple = "x86_64-unknown-linux-gnu"
 ; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
 define signext i32 @execute(i32 %0) local_unnamed_addr #0 {
   %2 = icmp sgt i32 %0, 0
-  br i1 %2, label %3, label %common.ret
+  br i1 %2, label %5, label %3
 
-common.ret:                                       ; preds = %150, %148, %147, %145, %144, %142, %141, %139, %138, %136, %135, %133, %132, %130, %129, %127, %126, %124, %123, %121, %120, %118, %117, %115, %114, %112, %111, %109, %108, %106, %105, %103, %102, %100, %99, %97, %96, %94, %93, %91, %90, %88, %87, %85, %84, %82, %81, %79, %78, %76, %75, %73, %72, %70, %69, %67, %66, %64, %63, %61, %60, %58, %57, %55, %54, %52, %51, %49, %48, %46, %45, %43, %42, %40, %39, %37, %36, %34, %33, %31, %30, %28, %27, %25, %24, %22, %21, %19, %18, %16, %15, %13, %12, %10, %9, %7, %6, %4, %3, %1
-  %common.ret.op = phi i32 [ 98, %148 ], [ 0, %1 ], [ 1, %3 ], [ 2, %4 ], [ 3, %6 ], [ 4, %7 ], [ 5, %9 ], [ 6, %10 ], [ 7, %12 ], [ 8, %13 ], [ 9, %15 ], [ 10, %16 ], [ 11, %18 ], [ 12, %19 ], [ 13, %21 ], [ 14, %22 ], [ 15, %24 ], [ 16, %25 ], [ 17, %27 ], [ 18, %28 ], [ 19, %30 ], [ 20, %31 ], [ 21, %33 ], [ 22, %34 ], [ 23, %36 ], [ 24, %37 ], [ 25, %39 ], [ 26, %40 ], [ 27, %42 ], [ 28, %43 ], [ 29, %45 ], [ 30, %46 ], [ 31, %48 ], [ 32, %49 ], [ 33, %51 ], [ 34, %52 ], [ 35, %54 ], [ 36, %55 ], [ 37, %57 ], [ 38, %58 ], [ 39, %60 ], [ 40, %61 ], [ 41, %63 ], [ 42, %64 ], [ 43, %66 ], [ 44, %67 ], [ 45, %69 ], [ 46, %70 ], [ 47, %72 ], [ 48, %73 ], [ 49, %75 ], [ 50, %76 ], [ 51, %78 ], [ 52, %79 ], [ 53, %81 ], [ 54, %82 ], [ 55, %84 ], [ 56, %85 ], [ 57, %87 ], [ 58, %88 ], [ 59, %90 ], [ 60, %91 ], [ 61, %93 ], [ 62, %94 ], [ 63, %96 ], [ 64, %97 ], [ 65, %99 ], [ 66, %100 ], [ 67, %102 ], [ 68, %103 ], [ 69, %105 ], [ 70, %106 ], [ 71, %108 ], [ 72, %109 ], [ 73, %111 ], [ 74, %112 ], [ 75, %114 ], [ 76, %115 ], [ 77, %117 ], [ 78, %118 ], [ 79, %120 ], [ 80, %121 ], [ 81, %123 ], [ 82, %124 ], [ 83, %126 ], [ 84, %127 ], [ 85, %129 ], [ 86, %130 ], [ 87, %132 ], [ 88, %133 ], [ 89, %135 ], [ 90, %136 ], [ 91, %138 ], [ 92, %139 ], [ 93, %141 ], [ 94, %142 ], [ 95, %144 ], [ 96, %145 ], [ 97, %147 ], [ %., %150 ]
-  ret i32 %common.ret.op
+3:                                                ; preds = %152, %150, %149, %147, %146, %144, %143, %141, %140, %138, %137, %135, %134, %132, %131, %129, %128, %126, %125, %123, %122, %120, %119, %117, %116, %114, %113, %111, %110, %108, %107, %105, %104, %102, %101, %99, %98, %96, %95, %93, %92, %90, %89, %87, %86, %84, %83, %81, %80, %78, %77, %75, %74, %72, %71, %69, %68, %66, %65, %63, %62, %60, %59, %57, %56, %54, %53, %51, %50, %48, %47, %45, %44, %42, %41, %39, %38, %36, %35, %33, %32, %30, %29, %27, %26, %24, %23, %21, %20, %18, %17, %15, %14, %12, %11, %9, %8, %6, %5, %1
+  %4 = phi i32 [ 0, %1 ], [ %spec.select, %152 ], [ 98, %150 ], [ 97, %149 ], [ 96, %147 ], [ 95, %146 ], [ 94, %144 ], [ 93, %143 ], [ 92, %141 ], [ 91, %140 ], [ 90, %138 ], [ 89, %137 ], [ 88, %135 ], [ 87, %134 ], [ 86, %132 ], [ 85, %131 ], [ 84, %129 ], [ 83, %128 ], [ 82, %126 ], [ 81, %125 ], [ 80, %123 ], [ 79, %122 ], [ 78, %120 ], [ 77, %119 ], [ 76, %117 ], [ 75, %116 ], [ 74, %114 ], [ 73, %113 ], [ 72, %111 ], [ 71, %110 ], [ 70, %108 ], [ 69, %107 ], [ 68, %105 ], [ 67, %104 ], [ 66, %102 ], [ 65, %101 ], [ 64, %99 ], [ 63, %98 ], [ 62, %96 ], [ 61, %95 ], [ 60, %93 ], [ 59, %92 ], [ 58, %90 ], [ 57, %89 ], [ 56, %87 ], [ 55, %86 ], [ 54, %84 ], [ 53, %83 ], [ 52, %81 ], [ 51, %80 ], [ 50, %78 ], [ 49, %77 ], [ 48, %75 ], [ 47, %74 ], [ 46, %72 ], [ 45, %71 ], [ 44, %69 ], [ 43, %68 ], [ 42, %66 ], [ 41, %65 ], [ 40, %63 ], [ 39, %62 ], [ 38, %60 ], [ 37, %59 ], [ 36, %57 ], [ 35, %56 ], [ 34, %54 ], [ 33, %53 ], [ 32, %51 ], [ 31, %50 ], [ 30, %48 ], [ 29, %47 ], [ 28, %45 ], [ 27, %44 ], [ 26, %42 ], [ 25, %41 ], [ 24, %39 ], [ 23, %38 ], [ 22, %36 ], [ 21, %35 ], [ 20, %33 ], [ 19, %32 ], [ 18, %30 ], [ 17, %29 ], [ 16, %27 ], [ 15, %26 ], [ 14, %24 ], [ 13, %23 ], [ 12, %21 ], [ 11, %20 ], [ 10, %18 ], [ 9, %17 ], [ 8, %15 ], [ 7, %14 ], [ 6, %12 ], [ 5, %11 ], [ 4, %9 ], [ 3, %8 ], [ 2, %6 ], [ 1, %5 ]
+  ret i32 %4
 
-3:                                                ; preds = %1
+5:                                                ; preds = %1
   %.not = icmp eq i32 %0, 1
-  br i1 %.not, label %common.ret, label %4
+  br i1 %.not, label %3, label %6
 
-4:                                                ; preds = %3
-  %5 = icmp samesign ugt i32 %0, 2
-  br i1 %5, label %6, label %common.ret
+6:                                                ; preds = %5
+  %7 = icmp samesign ugt i32 %0, 2
+  br i1 %7, label %8, label %3
 
-6:                                                ; preds = %4
+8:                                                ; preds = %6
   %.not1 = icmp eq i32 %0, 3
-  br i1 %.not1, label %common.ret, label %7
+  br i1 %.not1, label %3, label %9
 
-7:                                                ; preds = %6
-  %8 = icmp samesign ugt i32 %0, 4
-  br i1 %8, label %9, label %common.ret
+9:                                                ; preds = %8
+  %10 = icmp samesign ugt i32 %0, 4
+  br i1 %10, label %11, label %3
 
-9:                                                ; preds = %7
+11:                                               ; preds = %9
   %.not2 = icmp eq i32 %0, 5
-  br i1 %.not2, label %common.ret, label %10
+  br i1 %.not2, label %3, label %12
 
-10:                                               ; preds = %9
-  %11 = icmp samesign ugt i32 %0, 6
-  br i1 %11, label %12, label %common.ret
+12:                                               ; preds = %11
+  %13 = icmp samesign ugt i32 %0, 6
+  br i1 %13, label %14, label %3
 
-12:                                               ; preds = %10
+14:                                               ; preds = %12
   %.not3 = icmp eq i32 %0, 7
-  br i1 %.not3, label %common.ret, label %13
+  br i1 %.not3, label %3, label %15
 
-13:                                               ; preds = %12
-  %14 = icmp samesign ugt i32 %0, 8
-  br i1 %14, label %15, label %common.ret
+15:                                               ; preds = %14
+  %16 = icmp samesign ugt i32 %0, 8
+  br i1 %16, label %17, label %3
 
-15:                                               ; preds = %13
+17:                                               ; preds = %15
   %.not4 = icmp eq i32 %0, 9
-  br i1 %.not4, label %common.ret, label %16
+  br i1 %.not4, label %3, label %18
 
-16:                                               ; preds = %15
-  %17 = icmp samesign ugt i32 %0, 10
-  br i1 %17, label %18, label %common.ret
+18:                                               ; preds = %17
+  %19 = icmp samesign ugt i32 %0, 10
+  br i1 %19, label %20, label %3
 
-18:                                               ; preds = %16
+20:                                               ; preds = %18
   %.not5 = icmp eq i32 %0, 11
-  br i1 %.not5, label %common.ret, label %19
+  br i1 %.not5, label %3, label %21
 
-19:                                               ; preds = %18
-  %20 = icmp samesign ugt i32 %0, 12
-  br i1 %20, label %21, label %common.ret
+21:                                               ; preds = %20
+  %22 = icmp samesign ugt i32 %0, 12
+  br i1 %22, label %23, label %3
 
-21:                                               ; preds = %19
+23:                                               ; preds = %21
   %.not6 = icmp eq i32 %0, 13
-  br i1 %.not6, label %common.ret, label %22
+  br i1 %.not6, label %3, label %24
 
-22:                                               ; preds = %21
-  %23 = icmp samesign ugt i32 %0, 14
-  br i1 %23, label %24, label %common.ret
+24:                                               ; preds = %23
+  %25 = icmp samesign ugt i32 %0, 14
+  br i1 %25, label %26, label %3
 
-24:                                               ; preds = %22
+26:                                               ; preds = %24
   %.not7 = icmp eq i32 %0, 15
-  br i1 %.not7, label %common.ret, label %25
+  br i1 %.not7, label %3, label %27
 
-25:                                               ; preds = %24
-  %26 = icmp samesign ugt i32 %0, 16
-  br i1 %26, label %27, label %common.ret
+27:                                               ; preds = %26
+  %28 = icmp samesign ugt i32 %0, 16
+  br i1 %28, label %29, label %3
 
-27:                                               ; preds = %25
+29:                                               ; preds = %27
   %.not8 = icmp eq i32 %0, 17
-  br i1 %.not8, label %common.ret, label %28
+  br i1 %.not8, label %3, label %30
 
-28:                                               ; preds = %27
-  %29 = icmp samesign ugt i32 %0, 18
-  br i1 %29, label %30, label %common.ret
+30:                                               ; preds = %29
+  %31 = icmp samesign ugt i32 %0, 18
+  br i1 %31, label %32, label %3
 
-30:                                               ; preds = %28
+32:                                               ; preds = %30
   %.not9 = icmp eq i32 %0, 19
-  br i1 %.not9, label %common.ret, label %31
+  br i1 %.not9, label %3, label %33
 
-31:                                               ; preds = %30
-  %32 = icmp samesign ugt i32 %0, 20
-  br i1 %32, label %33, label %common.ret
+33:                                               ; preds = %32
+  %34 = icmp samesign ugt i32 %0, 20
+  br i1 %34, label %35, label %3
 
-33:                                               ; preds = %31
+35:                                               ; preds = %33
   %.not10 = icmp eq i32 %0, 21
-  br i1 %.not10, label %common.ret, label %34
+  br i1 %.not10, label %3, label %36
 
-34:                                               ; preds = %33
-  %35 = icmp samesign ugt i32 %0, 22
-  br i1 %35, label %36, label %common.ret
+36:                                               ; preds = %35
+  %37 = icmp samesign ugt i32 %0, 22
+  br i1 %37, label %38, label %3
 
-36:                                               ; preds = %34
+38:                                               ; preds = %36
   %.not11 = icmp eq i32 %0, 23
-  br i1 %.not11, label %common.ret, label %37
+  br i1 %.not11, label %3, label %39
 
-37:                                               ; preds = %36
-  %38 = icmp samesign ugt i32 %0, 24
-  br i1 %38, label %39, label %common.ret
+39:                                               ; preds = %38
+  %40 = icmp samesign ugt i32 %0, 24
+  br i1 %40, label %41, label %3
 
-39:                                               ; preds = %37
+41:                                               ; preds = %39
   %.not12 = icmp eq i32 %0, 25
-  br i1 %.not12, label %common.ret, label %40
+  br i1 %.not12, label %3, label %42
 
-40:                                               ; preds = %39
-  %41 = icmp samesign ugt i32 %0, 26
-  br i1 %41, label %42, label %common.ret
+42:                                               ; preds = %41
+  %43 = icmp samesign ugt i32 %0, 26
+  br i1 %43, label %44, label %3
 
-42:                                               ; preds = %40
+44:                                               ; preds = %42
   %.not13 = icmp eq i32 %0, 27
-  br i1 %.not13, label %common.ret, label %43
+  br i1 %.not13, label %3, label %45
 
-43:                                               ; preds = %42
-  %44 = icmp samesign ugt i32 %0, 28
-  br i1 %44, label %45, label %common.ret
+45:                                               ; preds = %44
+  %46 = icmp samesign ugt i32 %0, 28
+  br i1 %46, label %47, label %3
 
-45:                                               ; preds = %43
+47:                                               ; preds = %45
   %.not14 = icmp eq i32 %0, 29
-  br i1 %.not14, label %common.ret, label %46
+  br i1 %.not14, label %3, label %48
 
-46:                                               ; preds = %45
-  %47 = icmp samesign ugt i32 %0, 30
-  br i1 %47, label %48, label %common.ret
+48:                                               ; preds = %47
+  %49 = icmp samesign ugt i32 %0, 30
+  br i1 %49, label %50, label %3
 
-48:                                               ; preds = %46
+50:                                               ; preds = %48
   %.not15 = icmp eq i32 %0, 31
-  br i1 %.not15, label %common.ret, label %49
+  br i1 %.not15, label %3, label %51
 
-49:                                               ; preds = %48
-  %50 = icmp samesign ugt i32 %0, 32
-  br i1 %50, label %51, label %common.ret
+51:                                               ; preds = %50
+  %52 = icmp samesign ugt i32 %0, 32
+  br i1 %52, label %53, label %3
 
-51:                                               ; preds = %49
+53:                                               ; preds = %51
   %.not16 = icmp eq i32 %0, 33
-  br i1 %.not16, label %common.ret, label %52
+  br i1 %.not16, label %3, label %54
 
-52:                                               ; preds = %51
-  %53 = icmp samesign ugt i32 %0, 34
-  br i1 %53, label %54, label %common.ret
+54:                                               ; preds = %53
+  %55 = icmp samesign ugt i32 %0, 34
+  br i1 %55, label %56, label %3
 
-54:                                               ; preds = %52
+56:                                               ; preds = %54
   %.not17 = icmp eq i32 %0, 35
-  br i1 %.not17, label %common.ret, label %55
+  br i1 %.not17, label %3, label %57
 
-55:                                               ; preds = %54
-  %56 = icmp samesign ugt i32 %0, 36
-  br i1 %56, label %57, label %common.ret
+57:                                               ; preds = %56
+  %58 = icmp samesign ugt i32 %0, 36
+  br i1 %58, label %59, label %3
 
-57:                                               ; preds = %55
+59:                                               ; preds = %57
   %.not18 = icmp eq i32 %0, 37
-  br i1 %.not18, label %common.ret, label %58
+  br i1 %.not18, label %3, label %60
 
-58:                                               ; preds = %57
-  %59 = icmp samesign ugt i32 %0, 38
-  br i1 %59, label %60, label %common.ret
+60:                                               ; preds = %59
+  %61 = icmp samesign ugt i32 %0, 38
+  br i1 %61, label %62, label %3
 
-60:                                               ; preds = %58
+62:                                               ; preds = %60
   %.not19 = icmp eq i32 %0, 39
-  br i1 %.not19, label %common.ret, label %61
+  br i1 %.not19, label %3, label %63
 
-61:                                               ; preds = %60
-  %62 = icmp samesign ugt i32 %0, 40
-  br i1 %62, label %63, label %common.ret
+63:                                               ; preds = %62
+  %64 = icmp samesign ugt i32 %0, 40
+  br i1 %64, label %65, label %3
 
-63:                                               ; preds = %61
+65:                                               ; preds = %63
   %.not20 = icmp eq i32 %0, 41
-  br i1 %.not20, label %common.ret, label %64
+  br i1 %.not20, label %3, label %66
 
-64:                                               ; preds = %63
-  %65 = icmp samesign ugt i32 %0, 42
-  br i1 %65, label %66, label %common.ret
+66:                                               ; preds = %65
+  %67 = icmp samesign ugt i32 %0, 42
+  br i1 %67, label %68, label %3
 
-66:                                               ; preds = %64
+68:                                               ; preds = %66
   %.not21 = icmp eq i32 %0, 43
-  br i1 %.not21, label %common.ret, label %67
+  br i1 %.not21, label %3, label %69
 
-67:                                               ; preds = %66
-  %68 = icmp samesign ugt i32 %0, 44
-  br i1 %68, label %69, label %common.ret
+69:                                               ; preds = %68
+  %70 = icmp samesign ugt i32 %0, 44
+  br i1 %70, label %71, label %3
 
-69:                                               ; preds = %67
+71:                                               ; preds = %69
   %.not22 = icmp eq i32 %0, 45
-  br i1 %.not22, label %common.ret, label %70
+  br i1 %.not22, label %3, label %72
 
-70:                                               ; preds = %69
-  %71 = icmp samesign ugt i32 %0, 46
-  br i1 %71, label %72, label %common.ret
+72:                                               ; preds = %71
+  %73 = icmp samesign ugt i32 %0, 46
+  br i1 %73, label %74, label %3
 
-72:                                               ; preds = %70
+74:                                               ; preds = %72
   %.not23 = icmp eq i32 %0, 47
-  br i1 %.not23, label %common.ret, label %73
+  br i1 %.not23, label %3, label %75
 
-73:                                               ; preds = %72
-  %74 = icmp samesign ugt i32 %0, 48
-  br i1 %74, label %75, label %common.ret
+75:                                               ; preds = %74
+  %76 = icmp samesign ugt i32 %0, 48
+  br i1 %76, label %77, label %3
 
-75:                                               ; preds = %73
+77:                                               ; preds = %75
   %.not24 = icmp eq i32 %0, 49
-  br i1 %.not24, label %common.ret, label %76
+  br i1 %.not24, label %3, label %78
 
-76:                                               ; preds = %75
-  %77 = icmp samesign ugt i32 %0, 50
-  br i1 %77, label %78, label %common.ret
+78:                                               ; preds = %77
+  %79 = icmp samesign ugt i32 %0, 50
+  br i1 %79, label %80, label %3
 
-78:                                               ; preds = %76
+80:                                               ; preds = %78
   %.not25 = icmp eq i32 %0, 51
-  br i1 %.not25, label %common.ret, label %79
+  br i1 %.not25, label %3, label %81
 
-79:                                               ; preds = %78
-  %80 = icmp samesign ugt i32 %0, 52
-  br i1 %80, label %81, label %common.ret
+81:                                               ; preds = %80
+  %82 = icmp samesign ugt i32 %0, 52
+  br i1 %82, label %83, label %3
 
-81:                                               ; preds = %79
+83:                                               ; preds = %81
   %.not26 = icmp eq i32 %0, 53
-  br i1 %.not26, label %common.ret, label %82
+  br i1 %.not26, label %3, label %84
 
-82:                                               ; preds = %81
-  %83 = icmp samesign ugt i32 %0, 54
-  br i1 %83, label %84, label %common.ret
+84:                                               ; preds = %83
+  %85 = icmp samesign ugt i32 %0, 54
+  br i1 %85, label %86, label %3
 
-84:                                               ; preds = %82
+86:                                               ; preds = %84
   %.not27 = icmp eq i32 %0, 55
-  br i1 %.not27, label %common.ret, label %85
+  br i1 %.not27, label %3, label %87
 
-85:                                               ; preds = %84
-  %86 = icmp samesign ugt i32 %0, 56
-  br i1 %86, label %87, label %common.ret
+87:                                               ; preds = %86
+  %88 = icmp samesign ugt i32 %0, 56
+  br i1 %88, label %89, label %3
 
-87:                                               ; preds = %85
+89:                                               ; preds = %87
   %.not28 = icmp eq i32 %0, 57
-  br i1 %.not28, label %common.ret, label %88
+  br i1 %.not28, label %3, label %90
 
-88:                                               ; preds = %87
-  %89 = icmp samesign ugt i32 %0, 58
-  br i1 %89, label %90, label %common.ret
+90:                                               ; preds = %89
+  %91 = icmp samesign ugt i32 %0, 58
+  br i1 %91, label %92, label %3
 
-90:                                               ; preds = %88
+92:                                               ; preds = %90
   %.not29 = icmp eq i32 %0, 59
-  br i1 %.not29, label %common.ret, label %91
+  br i1 %.not29, label %3, label %93
 
-91:                                               ; preds = %90
-  %92 = icmp samesign ugt i32 %0, 60
-  br i1 %92, label %93, label %common.ret
+93:                                               ; preds = %92
+  %94 = icmp samesign ugt i32 %0, 60
+  br i1 %94, label %95, label %3
 
-93:                                               ; preds = %91
+95:                                               ; preds = %93
   %.not30 = icmp eq i32 %0, 61
-  br i1 %.not30, label %common.ret, label %94
+  br i1 %.not30, label %3, label %96
 
-94:                                               ; preds = %93
-  %95 = icmp samesign ugt i32 %0, 62
-  br i1 %95, label %96, label %common.ret
+96:                                               ; preds = %95
+  %97 = icmp samesign ugt i32 %0, 62
+  br i1 %97, label %98, label %3
 
-96:                                               ; preds = %94
+98:                                               ; preds = %96
   %.not31 = icmp eq i32 %0, 63
-  br i1 %.not31, label %common.ret, label %97
+  br i1 %.not31, label %3, label %99
 
-97:                                               ; preds = %96
-  %98 = icmp samesign ugt i32 %0, 64
-  br i1 %98, label %99, label %common.ret
+99:                                               ; preds = %98
+  %100 = icmp samesign ugt i32 %0, 64
+  br i1 %100, label %101, label %3
 
-99:                                               ; preds = %97
+101:                                              ; preds = %99
   %.not32 = icmp eq i32 %0, 65
-  br i1 %.not32, label %common.ret, label %100
+  br i1 %.not32, label %3, label %102
 
-100:                                              ; preds = %99
-  %101 = icmp samesign ugt i32 %0, 66
-  br i1 %101, label %102, label %common.ret
+102:                                              ; preds = %101
+  %103 = icmp samesign ugt i32 %0, 66
+  br i1 %103, label %104, label %3
 
-102:                                              ; preds = %100
+104:                                              ; preds = %102
   %.not33 = icmp eq i32 %0, 67
-  br i1 %.not33, label %common.ret, label %103
+  br i1 %.not33, label %3, label %105
 
-103:                                              ; preds = %102
-  %104 = icmp samesign ugt i32 %0, 68
-  br i1 %104, label %105, label %common.ret
+105:                                              ; preds = %104
+  %106 = icmp samesign ugt i32 %0, 68
+  br i1 %106, label %107, label %3
 
-105:                                              ; preds = %103
+107:                                              ; preds = %105
   %.not34 = icmp eq i32 %0, 69
-  br i1 %.not34, label %common.ret, label %106
+  br i1 %.not34, label %3, label %108
 
-106:                                              ; preds = %105
-  %107 = icmp samesign ugt i32 %0, 70
-  br i1 %107, label %108, label %common.ret
+108:                                              ; preds = %107
+  %109 = icmp samesign ugt i32 %0, 70
+  br i1 %109, label %110, label %3
 
-108:                                              ; preds = %106
+110:                                              ; preds = %108
   %.not35 = icmp eq i32 %0, 71
-  br i1 %.not35, label %common.ret, label %109
+  br i1 %.not35, label %3, label %111
 
-109:                                              ; preds = %108
-  %110 = icmp samesign ugt i32 %0, 72
-  br i1 %110, label %111, label %common.ret
+111:                                              ; preds = %110
+  %112 = icmp samesign ugt i32 %0, 72
+  br i1 %112, label %113, label %3
 
-111:                                              ; preds = %109
+113:                                              ; preds = %111
   %.not36 = icmp eq i32 %0, 73
-  br i1 %.not36, label %common.ret, label %112
+  br i1 %.not36, label %3, label %114
 
-112:                                              ; preds = %111
-  %113 = icmp samesign ugt i32 %0, 74
-  br i1 %113, label %114, label %common.ret
+114:                                              ; preds = %113
+  %115 = icmp samesign ugt i32 %0, 74
+  br i1 %115, label %116, label %3
 
-114:                                              ; preds = %112
+116:                                              ; preds = %114
   %.not37 = icmp eq i32 %0, 75
-  br i1 %.not37, label %common.ret, label %115
+  br i1 %.not37, label %3, label %117
 
-115:                                              ; preds = %114
-  %116 = icmp samesign ugt i32 %0, 76
-  br i1 %116, label %117, label %common.ret
+117:                                              ; preds = %116
+  %118 = icmp samesign ugt i32 %0, 76
+  br i1 %118, label %119, label %3
 
-117:                                              ; preds = %115
+119:                                              ; preds = %117
   %.not38 = icmp eq i32 %0, 77
-  br i1 %.not38, label %common.ret, label %118
+  br i1 %.not38, label %3, label %120
 
-118:                                              ; preds = %117
-  %119 = icmp samesign ugt i32 %0, 78
-  br i1 %119, label %120, label %common.ret
+120:                                              ; preds = %119
+  %121 = icmp samesign ugt i32 %0, 78
+  br i1 %121, label %122, label %3
 
-120:                                              ; preds = %118
+122:                                              ; preds = %120
   %.not39 = icmp eq i32 %0, 79
-  br i1 %.not39, label %common.ret, label %121
+  br i1 %.not39, label %3, label %123
 
-121:                                              ; preds = %120
-  %122 = icmp samesign ugt i32 %0, 80
-  br i1 %122, label %123, label %common.ret
+123:                                              ; preds = %122
+  %124 = icmp samesign ugt i32 %0, 80
+  br i1 %124, label %125, label %3
 
-123:                                              ; preds = %121
+125:                                              ; preds = %123
   %.not40 = icmp eq i32 %0, 81
-  br i1 %.not40, label %common.ret, label %124
+  br i1 %.not40, label %3, label %126
 
-124:                                              ; preds = %123
-  %125 = icmp samesign ugt i32 %0, 82
-  br i1 %125, label %126, label %common.ret
+126:                                              ; preds = %125
+  %127 = icmp samesign ugt i32 %0, 82
+  br i1 %127, label %128, label %3
 
-126:                                              ; preds = %124
+128:                                              ; preds = %126
   %.not41 = icmp eq i32 %0, 83
-  br i1 %.not41, label %common.ret, label %127
+  br i1 %.not41, label %3, label %129
 
-127:                                              ; preds = %126
-  %128 = icmp samesign ugt i32 %0, 84
-  br i1 %128, label %129, label %common.ret
+129:                                              ; preds = %128
+  %130 = icmp samesign ugt i32 %0, 84
+  br i1 %130, label %131, label %3
 
-129:                                              ; preds = %127
+131:                                              ; preds = %129
   %.not42 = icmp eq i32 %0, 85
-  br i1 %.not42, label %common.ret, label %130
+  br i1 %.not42, label %3, label %132
 
-130:                                              ; preds = %129
-  %131 = icmp samesign ugt i32 %0, 86
-  br i1 %131, label %132, label %common.ret
+132:                                              ; preds = %131
+  %133 = icmp samesign ugt i32 %0, 86
+  br i1 %133, label %134, label %3
 
-132:                                              ; preds = %130
+134:                                              ; preds = %132
   %.not43 = icmp eq i32 %0, 87
-  br i1 %.not43, label %common.ret, label %133
+  br i1 %.not43, label %3, label %135
 
-133:                                              ; preds = %132
-  %134 = icmp samesign ugt i32 %0, 88
-  br i1 %134, label %135, label %common.ret
+135:                                              ; preds = %134
+  %136 = icmp samesign ugt i32 %0, 88
+  br i1 %136, label %137, label %3
 
-135:                                              ; preds = %133
+137:                                              ; preds = %135
   %.not44 = icmp eq i32 %0, 89
-  br i1 %.not44, label %common.ret, label %136
+  br i1 %.not44, label %3, label %138
 
-136:                                              ; preds = %135
-  %137 = icmp samesign ugt i32 %0, 90
-  br i1 %137, label %138, label %common.ret
+138:                                              ; preds = %137
+  %139 = icmp samesign ugt i32 %0, 90
+  br i1 %139, label %140, label %3
 
-138:                                              ; preds = %136
+140:                                              ; preds = %138
   %.not45 = icmp eq i32 %0, 91
-  br i1 %.not45, label %common.ret, label %139
+  br i1 %.not45, label %3, label %141
 
-139:                                              ; preds = %138
-  %140 = icmp samesign ugt i32 %0, 92
-  br i1 %140, label %141, label %common.ret
+141:                                              ; preds = %140
+  %142 = icmp samesign ugt i32 %0, 92
+  br i1 %142, label %143, label %3
 
-141:                                              ; preds = %139
+143:                                              ; preds = %141
   %.not46 = icmp eq i32 %0, 93
-  br i1 %.not46, label %common.ret, label %142
+  br i1 %.not46, label %3, label %144
 
-142:                                              ; preds = %141
-  %143 = icmp samesign ugt i32 %0, 94
-  br i1 %143, label %144, label %common.ret
+144:                                              ; preds = %143
+  %145 = icmp samesign ugt i32 %0, 94
+  br i1 %145, label %146, label %3
 
-144:                                              ; preds = %142
+146:                                              ; preds = %144
   %.not47 = icmp eq i32 %0, 95
-  br i1 %.not47, label %common.ret, label %145
+  br i1 %.not47, label %3, label %147
 
-145:                                              ; preds = %144
-  %146 = icmp samesign ugt i32 %0, 96
-  br i1 %146, label %147, label %common.ret
+147:                                              ; preds = %146
+  %148 = icmp samesign ugt i32 %0, 96
+  br i1 %148, label %149, label %3
 
-147:                                              ; preds = %145
+149:                                              ; preds = %147
   %.not48 = icmp eq i32 %0, 97
-  br i1 %.not48, label %common.ret, label %148
+  br i1 %.not48, label %3, label %150
 
-148:                                              ; preds = %147
-  %149 = icmp samesign ugt i32 %0, 98
-  br i1 %149, label %150, label %common.ret
+150:                                              ; preds = %149
+  %151 = icmp samesign ugt i32 %0, 98
+  br i1 %151, label %152, label %3
 
-150:                                              ; preds = %148
+152:                                              ; preds = %150
   %.not49 = icmp eq i32 %0, 99
-  %. = select i1 %.not49, i32 99, i32 100
-  br label %common.ret
+  %spec.select = select i1 %.not49, i32 99, i32 100
+  br label %3
 }
 
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(none) }
