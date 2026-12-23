@@ -144,6 +144,17 @@ public:
 		// caller.
 		std::vector<uint64_t> values(l.argv, l.argv + count);
 		const auto pointers = resolvePointers(l, [&](const void* p) { return accessible(p); });
+		// a launch that fails halfway leaves no copy behind that uses the arrays of the caller
+		struct Settle {
+			const DriverApi& api;
+			Stream stream;
+			bool needed;
+			~Settle() {
+				if (needed) {
+					api.streamSynchronize(stream);
+				}
+			}
+		} settle {api, thread.stream, !pointers.arrays.empty()};
 		for (size_t i = 0; i < pointers.arrays.size(); ++i) {
 			const auto& array = pointers.arrays[i];
 			const auto target = staging(thread, i, array.bytes());
@@ -173,6 +184,7 @@ public:
 			}
 		}
 		if (!l.async || !pointers.arrays.empty()) {
+			settle.needed = false;
 			check(api.streamSynchronize(thread.stream), what);
 		}
 	}
@@ -276,6 +288,7 @@ ContextScope::~ContextScope() {
 CudaModule::~CudaModule() {
 	if (module != nullptr) {
 		device_.api.ctxPushCurrent(device_.context);
+		device_.api.ctxSynchronize(); // an asynchronous launch may still run its code
 		device_.api.moduleUnload(module);
 		Context popped = nullptr;
 		device_.api.ctxPopCurrent(&popped);

@@ -43,6 +43,7 @@ constexpr unsigned MEM_ATTACH_GLOBAL = 1;
 	X(driverGetVersion, "cuDriverGetVersion", (int*) )                                                                 \
 	X(primaryCtxRetain, "cuDevicePrimaryCtxRetain", (Context*, DeviceId))                                              \
 	X(ctxPushCurrent, "cuCtxPushCurrent_v2", (Context))                                                                \
+	X(ctxSynchronize, "cuCtxSynchronize", ())                                                                          \
 	X(ctxPopCurrent, "cuCtxPopCurrent_v2", (Context*) )                                                                \
 	X(moduleLoadDataEx, "cuModuleLoadDataEx", (DriverModule*, const void*, unsigned, int*, void**) )                   \
 	X(moduleUnload, "cuModuleUnload", (DriverModule))                                                                  \
