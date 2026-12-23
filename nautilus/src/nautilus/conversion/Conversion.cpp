@@ -9,6 +9,7 @@
 #include <cassert>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -312,6 +313,7 @@ public:
 		stats_ = &stats;
 		optimize_ = optimize;
 		countExceptions_ = countExceptions;
+		takesFunctionAddress_.reset();
 	}
 	void run(uint32_t function);
 	/// The memory the tables hold between runs.
@@ -502,6 +504,10 @@ private:
 	/// Whether a checked `div`/`rem` cannot throw for the operands it has: the divisor is not 0, and, signed, it is
 	/// not -1 or the dividend not the minimum.
 	[[gnu::noinline]] bool divisionProvenSafe(const Inst& ni, bool isUnsigned, TypeId type) const;
+	/// Whether a division that always throws keeps its operands. A function whose address is taken may be the kernel of
+	/// a launch, and device code cannot throw: there `x % 0` is `x` (17-gpu.md, D19), also in the functions a kernel
+	/// calls, hence the whole module.
+	[[gnu::noinline]] bool keepsThrowingOperands();
 	/// A load from a data object at a constant offset, as the constant it reads (13 §5.8); NONE if it is not one.
 	[[gnu::noinline]] Ref foldDataLoad(const Inst& inst);
 
@@ -589,7 +595,8 @@ private:
 	uint32_t irreducibleHere_ = 0;
 	std::vector<uint32_t> emitOrder_;
 
-	uint32_t n_ = 0; // blocks
+	uint32_t n_ = 0;                           // blocks
+	std::optional<bool> takesFunctionAddress_; // whether the module does, once a division asked for it
 	std::vector<uint8_t> isVariable_;
 	Csr succ_; // per block: the successors, in terminator order
 	Csr preds_;
@@ -1477,7 +1484,7 @@ Ref FunctionConverter::simplifyDivision(Inst& ni) {
 		}
 		// a division that throws stays, as the unconditional throw: the minimum divided by -1 becomes a division by 0,
 		// which every backend and the folding below recognize
-		if ((ni.flags & 2) && canon(bitsOf(ni.b), type) != 0) {
+		if ((ni.flags & 2) && canon(bitsOf(ni.b), type) != 0 && !keepsThrowingOperands()) {
 			ni.a = make(0, type, {});
 			ni.b = make(0, type, {});
 			++stats().throwingDivisions;
@@ -1491,7 +1498,7 @@ Ref FunctionConverter::simplifyDivision(Inst& ni) {
 	if (isC(ni.b) && canon(bitsOf(ni.b), type) == 0) {
 		// a divisor of 0 throws whatever the dividend is: the instruction is the unconditional throw, and
 		// does not keep its dividend alive (13 §5.10; NIR 1.0 has no terminator that does not return)
-		if ((ni.flags & 2) && (!isC(ni.a) || canon(bitsOf(ni.a), type) != 0)) {
+		if ((ni.flags & 2) && (!isC(ni.a) || canon(bitsOf(ni.a), type) != 0) && !keepsThrowingOperands()) {
 			ni.a = make(0, type, {});
 			++stats().throwingDivisions;
 		}
@@ -1512,6 +1519,14 @@ Ref FunctionConverter::simplifyDivision(Inst& ni) {
 		++stats().provenDivisions;
 	}
 	return NONE;
+}
+
+bool FunctionConverter::keepsThrowingOperands() {
+	if (!takesFunctionAddress_) {
+		takesFunctionAddress_ = std::any_of(pre().insts.begin(), pre().insts.end(),
+		                                    [](const Inst& inst) { return static_cast<Op>(inst.op) == Op::FuncAddr; });
+	}
+	return *takesFunctionAddress_;
 }
 
 Ref FunctionConverter::foldDataLoad(const Inst& ni) {

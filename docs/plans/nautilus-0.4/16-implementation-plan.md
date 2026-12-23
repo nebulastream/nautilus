@@ -415,7 +415,7 @@ own PR after PR 9.
 - **M6.1.** Folding in `conversion/Conversion.cpp` (`simplify`): `x / 1` is `x` and `x % 1` is 0; a constant zero divisor
   or a constant minimum divided by -1 stays as the checked instruction, which is the unconditional throw (NIR 1.0 has no
   terminator that does not return), but no longer depends on its dividend (`div 0, 0`), so the dividend dies and
-  equal throws merge (`conversion.throwingDivisions`); an unsigned range analysis (`urangeOf`: constants, `zext`, `and`,
+  equal throws merge (`conversion.throwingDivisions`; not in a module with a `funcaddr`, which may hold a kernel, 17 §1); an unsigned range analysis (`urangeOf`: constants, `zext`, `and`,
   `or`, `add`, `mul`, constant `shl`/`shr`, unsigned `div`/`rem`, `select`, depth 4) clears the check when the divisor
   cannot be 0 and, signed, cannot be -1 or the dividend cannot be the minimum (`conversion.provenDivisions`,
   `conversion.uncheckedDivisions`). The range walk runs only for a checked division with a non-constant divisor. A

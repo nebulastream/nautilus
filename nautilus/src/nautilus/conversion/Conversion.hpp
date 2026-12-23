@@ -25,7 +25,7 @@ struct ConversionStatistics {
 	uint32_t uncheckedDivisions = 0;
 	/// Of those, the ones a range proof cleared (the divisor is not 0, and not -1 or the dividend not the minimum),
 	/// and the divisions that always throw (a constant 0 divisor, or the minimum divided by -1), which no longer
-	/// depend on their dividend.
+	/// depend on their dividend, except in a module that takes the address of a function (it may be device code).
 	uint32_t provenDivisions = 0;
 	uint32_t throwingDivisions = 0;
 	/// Blocks never emitted because no live edge entered them, and conditional branches that became jumps.
