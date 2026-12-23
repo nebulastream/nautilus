@@ -823,8 +823,8 @@ struct ProgramProfiles {
 
 val<int64_t> trace(const std::vector<Step>& program, ProgramProfiles& p, val<int64_t> a, val<int64_t> b) {
 	val<int64_t> acc = 1;
-	for (static_val<uint64_t> s = 0; s < program.size(); ++s) {
-		const uint64_t i = s;
+	for (static_val<size_t> s = 0; s < program.size(); ++s) {
+		const size_t i = s;
 		const int64_t k = program[i].constant;
 		switch (program[i].kind) {
 		case 0:
