@@ -51,6 +51,8 @@ A module is stored if it can be loaded in another process. An address without a 
 functions names with `NautilusEngine::setSymbolNamer`, or set `engine.pointers.buildId=true` and link with
 `-Wl,--build-id`; pass objects as arguments or as [runtime bindings](engine.md) instead of capturing their addresses. A
 module that cannot be stored compiles as usual, and the statistics say why (`cache.payloadIneligible`).
+A module with GPU launches is found by its key without tracing it, but its host code and its kernels are compiled in every
+process.
 
 ## Options
 

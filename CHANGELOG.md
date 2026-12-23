@@ -25,6 +25,8 @@
 - Tracing diagnostics with stable codes (`engine.diagnostics`), and `CompiledModule::explain()`.
 - A C API (`nautilus/c/`), and `libnautilus-c`.
 - The GPU plugin on NIR: parallel loops, launches, device memory and an emulator. CUDA is experimental.
+- A Claude Code plugin for users of Nautilus (`tools/claude-plugin/`), and an MCP server that compiles, runs and explains
+  kernels in the sandbox of the playground (`tools/playground/`).
 
 ### Removed
 

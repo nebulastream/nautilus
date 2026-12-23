@@ -14,7 +14,7 @@ plugin.
 | sets `engine.backend=bc`, `ENABLE_BC_BACKEND` or a `bc.*` option | use `tbc` |
 | sets `engine.tiered.backgroundPromotion` | use `engine.tiered.promotion` |
 | parses trace or IR dumps | the text format is new, see [graphs.md](graphs.md) |
-| writes GPU kernels | see [gpu.md, "Coming from 0.3"](gpu.md#coming-from-03) |
+| writes GPU kernels | on a host without a GPU, set `gpu.device=cpu`; the launch then runs the whole grid, not one thread; see [gpu.md, "Coming from 0.3"](gpu.md#coming-from-03) |
 | registers intrinsics or IR passes | see [Plugins](#plugins) |
 
 ## Arithmetic

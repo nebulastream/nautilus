@@ -307,6 +307,7 @@ if (ENABLE_PROFILING_PLUGIN)
     add_subdirectory(plugins/profiling)
 endif ()
 if (ENABLE_CACHE_PLUGIN)
+    # after the GPU plugin, whose modules its tests cache too
     add_subdirectory(plugins/cache)
 endif ()
 if (ENABLE_TESTS)

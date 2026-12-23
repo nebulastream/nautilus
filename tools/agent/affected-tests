@@ -44,7 +44,7 @@ PLUGINS = {
     "specialization": ["nautilus-specialization-tests"],
     "inlining": ["nautilus-inlining-tests"],
     "profiling": ["nautilus-profiling-tests"],
-    "cache": ["nautilus-cache-tests"],
+    "cache": ["nautilus-cache-tests", "nautilus-cache-gpu-tests"],
     "gpu": ["nautilus-gpu-execution-tests", "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests",
             "nautilus-gpu-codegen-tests", "nautilus-gpu-fuzz-replay"],
 }
@@ -53,6 +53,7 @@ OPTIONAL = {
     LLVM_IR, API_COMPAT, "nautilus-benchmarks", "nautilus-fuzz-replay", "nautilus-gpu-execution-tests",
     "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests", "nautilus-gpu-codegen-tests",
     "nautilus-gpu-fuzz-replay", "nautilus-gpu-benchmark", "nautilus-api-compat-gpu-tests",
+    "nautilus-cache-gpu-tests",
 }
 ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXTENSION, C_API}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
@@ -210,7 +211,7 @@ def self_test():
         (["nautilus/include/nautilus/val.hpp"], ALL, [FORMAT_CHECK]),
         (["plugins/std/src/string.cpp"], ["nautilus-std-tests"], [FORMAT_CHECK]),
         (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-tests"], [FORMAT_CHECK]),
-        (["plugins/cache/src/Cache.cpp"], ["nautilus-cache-tests"], [FORMAT_CHECK]),
+        (["plugins/cache/src/Cache.cpp"], ["nautilus-cache-tests", "nautilus-cache-gpu-tests"], [FORMAT_CHECK]),
         (["nautilus/test/nir-tests/compat/0.4.0/calls.nart"], [EXECUTION], []),
         (["nautilus/test/val-tests/ValueTest.cpp"], [VALUE], [FORMAT_CHECK]),
         (["nautilus/test/data/after_constant_folding/x.ir"], [TRACING], []),

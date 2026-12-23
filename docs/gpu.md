@@ -281,6 +281,9 @@ every module that calls host functions.
 - 0.3 on Metal copied host arrays of a fixed size. Use a buffer or `copyInOut`;
   the option `gpu.metal.bufferSize` still declares one size for all pointers of
   a launch and is deprecated.
+- **A launch without a GPU runs the whole grid.** 0.3 fell back to a single call of the kernel on the CPU, with all
+  indices 0. Now `gpu.device=cpu` and `emulator` run every thread of every block, so a kernel needs memory for all of
+  them, and `gpu.device=auto` throws if there is no device instead of falling back.
 - `setGrid` and `setBlock` do nothing: a launch takes its dimensions.
 - The header `nautilus/gpu/backends.hpp` (`lowerToCUDA`, `lowerToMetal`) is gone;
   use `gpu.codegenOnly` with `dump.after_gpu_generation`.
