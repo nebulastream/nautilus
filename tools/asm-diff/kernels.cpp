@@ -2,10 +2,12 @@
 // shapes that matter: counted loops, array walks at every element size, nested loops, selects, narrow and float
 // arithmetic, internal and external calls.
 //
-//   nautilus-asm-kernels run [reps [kernel]]   steady-state microseconds per call: the NIR and the 0.3 lowering are
+//   nautilus-asm-kernels run [reps [kernel [backend]]]
+//                                              steady-state microseconds per call: the NIR and the 0.3 lowering are
 //                                              compiled first and then timed in alternation (best of reps each), so
 //                                              that their ratio does not depend on code placement or on the machine's
-//                                              mood; pin the process to one core
+//                                              mood; pin the process to one core. The backend is asmjit unless named
+//                                              (tbc, tbc-jit, mlir, cpp); an empty kernel name runs all of them
 //   nautilus-asm-kernels dump [kernel]         the assembly of every kernel on both pipelines, between "== pipeline
 //                                              kernel" lines (tools/asm-diff/loop-diff.py counts the instructions of
 //                                              the loops)
@@ -235,9 +237,17 @@ static std::vector<Entry> entries() {
 	return e;
 }
 
-static engine::Options options(bool nir, bool dump) {
+static engine::Options options(bool nir, bool dump, const std::string& backend = "asmjit") {
 	engine::Options op;
-	op.setOption("engine.backend", std::string("asmjit"));
+	const bool stitched = backend == "tbc-jit";
+	op.setOption("engine.backend", stitched ? std::string("tbc") : backend);
+	if (stitched) {
+		op.setOption("tbc.mode", std::string("jit"));
+	} else if (backend == "tbc") {
+		op.setOption("tbc.mode", std::string("interp"));
+	} else if (backend == "mlir") {
+		op.setOption("mlir.eager_compilation", true);
+	}
 	op.setOption("tracing.nirTracer", nir);
 	if (dump) {
 		op.setOption("dump.after_asmjit_assembly", true);
@@ -269,12 +279,13 @@ int main(int argc, char** argv) {
 	}
 	const int reps = argc > 2 ? atoi(argv[2]) : 11;
 	const std::string only = argc > 3 ? argv[3] : "";
+	const std::string backend = argc > 4 ? argv[4] : "asmjit";
 	std::printf("kernel\tnir_us\told_us\tnir/old\n");
 	for (const auto& e : entries()) {
 		if (!only.empty() && only != e.name) {
 			continue;
 		}
-		engine::NautilusEngine nirEngine(options(true, false)), oldEngine(options(false, false));
+		engine::NautilusEngine nirEngine(options(true, false, backend)), oldEngine(options(false, false, backend));
 		auto nirTimer = e.prepare(nirEngine);
 		auto oldTimer = e.prepare(oldEngine);
 		if (std::getenv("ONE_CALL") != nullptr) {
