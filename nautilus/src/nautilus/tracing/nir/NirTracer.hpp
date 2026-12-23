@@ -118,6 +118,9 @@ public:
 private:
 	struct SessionState;
 	struct ScopeState;
+	/// Drive the recording half of the tracer without a function to run: the foundation of the C API.
+	friend class FunctionRecorder;
+	friend class ModuleRecorder;
 
 	NirTraceResult traceSession(std::list<compiler::CompilableFunction>& functions, const engine::Options& options,
 	                            common::Arena& arena);
@@ -144,6 +147,11 @@ private:
 	                       TagAddress root);
 	/// Ends the pass of an arm, loop body or step: the jump to the construct's continuation.
 	void constructExit();
+	/// Ends the current block with a branch to one of two blocks; with @p tag null nothing merges with it.
+	void emitBranch(const TypedValueRef& condition, double probability, uint32_t trueBlock, uint32_t falseBlock,
+	                const Snapshot* tag);
+	/// Ends the current block with a jump to @p target.
+	void jumpTo(uint32_t target);
 	/// Records the destructor calls of the owned values above @p depth of the destructor list, last registered first.
 	void emitExitDestructors(size_t depth);
 	/// The scopes between this one and @p target (exclusive): an exit must not cross a `region()`.

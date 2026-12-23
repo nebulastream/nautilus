@@ -12,6 +12,7 @@
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/tracing/nir/NirTrace.hpp"
+#include "nautilus/tracing/nir/SessionState.hpp"
 #include "nautilus/tracing/tag/SourceLocationResolver.hpp"
 #include <algorithm>
 #include <array>
@@ -67,88 +68,6 @@ uint32_t attrBits(const FunctionAttributes& a) {
 }
 
 } // namespace
-
-// ---- the state of a whole tracing session ------------------------------------------------------------------------
-
-struct NirTracer::SessionState {
-	nir::Module module;
-	std::list<compiler::CompilableFunction> functionsToTrace;
-	/// Definition identity -> the name that definition is traced under (the names of the others are made unique).
-	std::unordered_map<const void*, std::string> registeredFunctions;
-	std::unordered_set<std::string> usedFunctionNames;
-	/// Function name -> index in the module; assigned when a name is first seen, in the order the functions are traced.
-	std::unordered_map<std::string, uint32_t> functionIndex;
-	std::unordered_set<std::string> traced;
-	std::vector<uint32_t> internalCalleeOf; // function index -> callee record, or NONE
-	std::vector<uint32_t> internalAttrs;    // function index -> the guarantees every call of it states
-	std::vector<uint8_t> internalAttrsSeen;
-	std::unordered_map<std::string, uint32_t> bindingIndex;
-	/// (module name id, function name id) -> index in the module's `imports`
-	std::unordered_map<uint64_t, uint32_t> importIndex;
-	/// The external callee of the last calls, by (target, result type, argument types, attributes): a runtime call
-	/// from a loop unrolled by static_val interns the same signature, pointer and callee thousands of times, and each
-	/// interning allocates and walks an ordered map. A hit returns the id the interning would have returned.
-	struct CalleeCacheEntry {
-		const void* target = nullptr;
-		uint64_t argumentTypes = 0;
-		uint32_t attrs = 0;
-		uint32_t callee = nir::NONE;
-		uint8_t resultType = 0;
-		uint8_t argumentCount = 0;
-	};
-	static constexpr size_t CALLEE_CACHE_SIZE = 64;
-	static constexpr size_t CALLEE_CACHE_MAX_ARGUMENTS = 16;
-	std::array<CalleeCacheEntry, CALLEE_CACHE_SIZE> calleeCache {};
-	bool processLocal = false;
-	/// The namer of the engine (07 §3), null when there is none and `buildId` is off: every pointer entry stays mode 0.
-	const SymbolNamer* namer = nullptr;
-	/// Whether an address that the namer does not name is looked up in the loaded ELF objects (mode 2).
-	bool buildId = false;
-	/// What a named or located address resolved to, by address: the tracer meets the same callee and the same traced
-	/// address on every pass over a function.
-	struct NamedAddress {
-		uint8_t mode = 0;
-		uint32_t nameId = nir::NONE;
-		uint64_t address = 0;
-	};
-	std::unordered_map<const void*, NamedAddress> namedAddresses;
-	/// The runtime bindings the traced module may use (07 §4); the options outlive the session.
-	const RuntimeBindings* runtimeBindings = nullptr;
-	std::string currentFunctionName;
-	SourceLocation currentFunctionLocation;
-	uint32_t entryIndex = nir::NONE;
-
-	uint32_t indexOf(const std::string& name) {
-		auto [it, inserted] = functionIndex.try_emplace(name, static_cast<uint32_t>(functionIndex.size()));
-		if (inserted) {
-			internalCalleeOf.push_back(nir::NONE);
-			internalAttrs.push_back(0);
-			internalAttrsSeen.push_back(0);
-		}
-		return it->second;
-	}
-
-	void noteCallAttributes(uint32_t function, uint32_t bits) {
-		if (!internalAttrsSeen[function]) {
-			internalAttrsSeen[function] = 1;
-			internalAttrs[function] = bits;
-		} else {
-			internalAttrs[function] &= bits;
-		}
-	}
-
-	/// Writes the finished trace of function `index` into the module as a pre-SSA function.
-	void emitFunction(uint32_t index, const std::string& name, FlatTrace& trace, bool exported);
-
-	/// Whether the debug sections are recorded (D14): `debug`, `perf` or `perf.sample`. Off, a trace pays nothing.
-	bool debugInfo = false;
-	/// Writes the debug data of the function just emitted: its location, its region table and the region of every
-	/// instruction (the region of the block it is in).
-	void emitDebugData(uint32_t index, const FlatTrace& trace, const std::vector<uint32_t>& order);
-
-	/// Gives the callees of internal functions the signatures and attributes their functions ended up with.
-	void finish();
-};
 
 namespace {
 
@@ -2047,8 +1966,7 @@ void NirTracer::traceScopeExit() {
 	auto& trace = state->trace;
 	if (optimistic_) {
 		// no snapshot: nothing in this scope can merge with another pass
-		trace.addPred(region.exitBlock, trace.currentBlock());
-		trace.addJump(region.exitBlock, nullptr);
+		jumpTo(region.exitBlock);
 		return;
 	}
 	auto snapshot = recordSnapshot();
@@ -2141,6 +2059,26 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 	child.state.reset();
 	trace.setCurrentBlock(exit);
 	regionState().regionMemo[entry] = RegionRecord {entry, exit};
+}
+
+// ---- the control flow of the explicit constructs, recorded by the tracer and by `FunctionRecorder` ------------------
+
+void NirTracer::emitBranch(const TypedValueRef& condition, double probability, uint32_t trueBlock, uint32_t falseBlock,
+                           const Snapshot* tag) {
+	auto& trace = state->trace;
+	const auto condIndex = static_cast<uint32_t>(trace.conds.size());
+	trace.conds.push_back({probabilityWord(probability), falseBlock});
+	const auto first = trace.nextId();
+	emit(NOp::CondBr, TypeId::Void, 0, condition.ref, trueBlock, condIndex);
+	trace.markOperation(first, tag, TypedValueRef(0, Type::v));
+	trace.addPred(trueBlock, trace.currentBlock());
+	trace.addPred(falseBlock, trace.currentBlock());
+}
+
+void NirTracer::jumpTo(uint32_t target) {
+	auto& trace = state->trace;
+	trace.addPred(target, trace.currentBlock());
+	trace.addJump(target, nullptr);
 }
 
 // ---- explicit control flow (01 §5) ---------------------------------------------------------------------------------
@@ -2244,13 +2182,7 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 	trace.addPred(entry, trace.currentBlock());
 	trace.addJump(entry, &key);
 	trace.setCurrentBlock(entry);
-	const auto condIndex = static_cast<uint32_t>(trace.conds.size());
-	trace.conds.push_back({probabilityWord(probability), elseBlock});
-	const auto first = trace.nextId();
-	emit(NOp::CondBr, TypeId::Void, 0, condition.ref, thenBlock, condIndex);
-	trace.markOperation(first, nullptr, TypedValueRef(0, Type::v));
-	trace.addPred(thenBlock, entry);
-	trace.addPred(elseBlock, entry);
+	emitBranch(condition, probability, thenBlock, elseBlock, nullptr);
 
 	runConstructScope(thenArm, thenBlock, exit, ScopeKind::Arm, root);
 	runConstructScope(elseArm, elseBlock, exit, ScopeKind::Arm, root);
@@ -2338,13 +2270,7 @@ void NirTracer::traceLoopCondition(const TypedValueRef& condition, double probab
 		pauseAndUnwind();
 		return;
 	}
-	const auto condIndex = static_cast<uint32_t>(trace.conds.size());
-	trace.conds.push_back({probabilityWord(probability), frame.exitBlock});
-	const auto first = trace.nextId();
-	emit(NOp::CondBr, TypeId::Void, 0, condition.ref, frame.bodyBlock, condIndex);
-	trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
-	trace.addPred(frame.bodyBlock, trace.currentBlock());
-	trace.addPred(frame.exitBlock, trace.currentBlock());
+	emitBranch(condition, probability, frame.bodyBlock, frame.exitBlock, &tag);
 }
 
 uint32_t NirTracer::destructorCallee(void* destructor) {
@@ -2405,11 +2331,8 @@ void NirTracer::exitLoop(bool isBreak) {
 		return;
 	}
 	requireNoRegionBetween(frame.bodyScope, what);
-	auto& trace = state->trace;
 	emitExitDestructors(frame.destructorDepth);
-	const auto target = isBreak ? frame.exitBlock : frame.continueBlock;
-	trace.addPred(target, trace.currentBlock());
-	trace.addJump(target, nullptr);
+	jumpTo(isBreak ? frame.exitBlock : frame.continueBlock);
 	pauseAndUnwind();
 }
 
