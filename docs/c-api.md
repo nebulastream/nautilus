@@ -12,6 +12,7 @@ traced, so building a function costs one pass over its operations, whatever bran
 | `nautilus/c/common.h` | versioning, errors, strings, options, types |
 | `nautilus/c/builder.h` | modules, functions, operations, structured control flow |
 | `nautilus/c/engine.h` | engines, compilation, calls |
+| `nautilus/c/image.h` | saving, inspecting and loading compiled modules |
 
 The headers are strict C11 and also document every function. The version is 0.x: the API may still change.
 
@@ -100,8 +101,72 @@ first compile. An executable stays valid after its module and its engine are dis
   unwind through C frames.
 
 A raw pointer keeps the tier the function had when it was asked for; calls by name move to the optimized tier once it is
-ready. Native functions called with `nautilus_build_call_native` must return normally: an exception, a panic or a
-`longjmp` out of them is undefined behavior.
+ready.
+
+## Native functions
+
+`nautilus_build_call_native` calls a function by its address, `nautilus_build_call_symbol` by a name that is looked up
+when the module is compiled (see [below](#names-and-runtime-bindings)), and `nautilus_build_call_indirect` through a
+pointer value. The function must return normally: an exception, a panic or a `longjmp` out of it is undefined behavior.
+There are two ways for it to fail:
+
+- **From any language:** it calls `nautilus_raise(message)` and returns. `nautilus_build_check_raised(f)` after the call
+  leaves the compiled function if there was an error. Without a check, the function runs to its end and
+  `nautilus_executable_call` reports the error then.
+- **With a C++ exception:** `nautilus_build_call_native_throwing` takes a second function next to the target,
+  `nautilus::compiler::captureThrowingCall<Result, Args...>`, which calls the target and carries its exception over the
+  compiled code.
+
+Either way `nautilus_executable_call` returns `NAUTILUS_ERROR_EXCEPTION` with the message.
+
+`nautilus_build_call_intrinsic(f, "core.memcpy", …)` calls a function that Nautilus or a plugin registered by name, and
+`nautilus_build_extension` records an operation of a plugin.
+
+## Names and runtime bindings
+
+A module can refer to things outside of it in ways that survive a restart of the process:
+
+| | Builder | Provided by |
+|---|---|---|
+| read-only data | `nautilus_build_data` | the module itself |
+| native functions and objects | `nautilus_build_call_symbol`, `nautilus_build_symbol` | a resolver, from name to address |
+| the same, built by address | `nautilus_build_call_native`, `nautilus_build_pointer` | a namer, from address to name, and the resolver |
+| memory that changes with every compile or load | `nautilus_build_binding` | `nautilus_options_set_binding` |
+
+`nautilus_engine_set_namer` and `nautilus_engine_set_resolver` install the callbacks before the engine compiles for the
+first time. `nautilus_options_set_resolver` replaces the resolver for one compile or load.
+
+```c
+NautilusValue counter = nautilus_build_binding(f, nautilus_string_ref("counter"), 8, 8);
+...
+int64_t memory = 0;
+NautilusOptionsRef options = nautilus_options_create();
+nautilus_options_set_binding(options, nautilus_string_ref("counter"), &memory, 8, 8);
+NautilusExecutableRef executable = nautilus_engine_compile(engine, module, options);
+```
+
+A binding, a name or a function of another module that is missing or does not match is `NAUTILUS_ERROR_LINK_FAILED`.
+
+## Several modules
+
+A module that has a name (`nautilus_module_set_name`) exports its functions to the modules that the same engine compiles
+later. They call them with `nautilus_build_call_imported`, which takes the names of the module and the function and states
+the signature. The compile checks it. With `NAUTILUS_IMPORT_NO_THROW` the call is direct and the compile checks that the
+function cannot throw. The importing executable keeps the other one alive.
+
+## Saving and loading
+
+```c
+NautilusBytes image;
+nautilus_executable_save(executable, NULL, NULL, &image);
+/* write image.data, then in another process: */
+NautilusExecutableRef loaded = nautilus_engine_load(engine, bytes, size, options);
+```
+
+An image contains the module with the functions it imports, and is independent of the backend. It can be loaded in
+another process if every address in it has a name; `nautilus_image_inspect` tells, and lists the functions and the
+bindings to provide. The namer that `nautilus_executable_save` takes names what has no name yet.
+[Engine and modules](engine.md) describes images in more detail.
 
 ## Linking
 
@@ -116,6 +181,5 @@ cmake --build build/c-api --target nautilus-c
 
 ## Not there yet
 
-Building SSA-level NIR directly, saving and loading modules, naming of native functions for portable images, runtime
-bindings, and native callees that throw. The plan is in
+Building SSA-level NIR directly. The plan is in
 [`plans/nautilus-0.4/09-c-api.md`](plans/nautilus-0.4/09-c-api.md).

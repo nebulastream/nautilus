@@ -7,7 +7,8 @@ set_source_files_properties(CApiPrograms.c SharedLibraryTest.c PROPERTIES
         LANGUAGE C
         COMPILE_OPTIONS "${NAUTILUS_C_API_STRICT_C_OPTIONS}")
 
-add_executable(nautilus-c-api-tests CApiPrograms.c BuilderCApiTest.cpp EngineCApiTest.cpp)
+add_executable(nautilus-c-api-tests CApiPrograms.c BuilderCApiTest.cpp EngineCApiTest.cpp ImageCApiTest.cpp
+        NativeCApiTest.cpp)
 target_include_directories(nautilus-c-api-tests PRIVATE ${PROJECT_SOURCE_DIR}/nautilus/src)
 target_link_libraries(nautilus-c-api-tests PRIVATE nautilus Catch2::Catch2WithMain nautilus-sanitizer-suppressions)
 

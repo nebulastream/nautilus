@@ -76,6 +76,10 @@ NAUTILUS_C_API NautilusFunctionRef nautilus_module_add_function(NautilusModuleRe
                                                                 NautilusType result, const NautilusType* params,
                                                                 size_t param_count, NautilusLinkage linkage);
 
+/* Gives the module a name. The functions a named module exports can be called from modules that are compiled later by the
+ * same engine (nautilus_build_call_imported()). An engine has at most one executable of a named module at a time. */
+NAUTILUS_C_API NautilusStatus nautilus_module_set_name(NautilusModuleRef module, NautilusStringRef name);
+
 /* Closes the function and returns the first error of its builder calls. Every construct must be closed, and every path
  * of a function with a result must return one; a void function returns implicitly at its end. A module with a failed
  * function cannot be compiled. */
@@ -105,6 +109,16 @@ NAUTILUS_C_API NautilusValue nautilus_build_float(NautilusFunctionRef function, 
 NAUTILUS_C_API NautilusValue nautilus_build_bool(NautilusFunctionRef function, bool value);
 /* The address of host memory, which must stay valid for as long as the compiled code runs. */
 NAUTILUS_C_API NautilusValue nautilus_build_pointer(NautilusFunctionRef function, const void* address);
+/* The address that the resolver of the engine finds for `name` when the module is compiled or loaded. */
+NAUTILUS_C_API NautilusValue nautilus_build_symbol(NautilusFunctionRef function, NautilusStringRef name);
+/* The address of a read-only copy of `size` bytes that belongs to the module, and is saved with it. `align` is a power of
+ * two of at most 4096. */
+NAUTILUS_C_API NautilusValue nautilus_build_data(NautilusFunctionRef function, const void* bytes, size_t size,
+                                                 uint32_t align);
+/* The address of the runtime binding `name`: memory that every compile and load of the module is given anew
+ * (nautilus_options_set_binding()). All uses of a name in a module state the same size and alignment. */
+NAUTILUS_C_API NautilusValue nautilus_build_binding(NautilusFunctionRef function, NautilusStringRef name, uint32_t size,
+                                                    uint32_t align);
 
 /* A variable that starts as a copy of `initial`. An operation that uses it reads the value it holds at that point. */
 NAUTILUS_C_API NautilusValue nautilus_build_variable(NautilusFunctionRef function, NautilusValue initial);
@@ -181,10 +195,63 @@ NAUTILUS_C_API NautilusValue nautilus_build_call(NautilusFunctionRef function, N
                                                  const NautilusValue* args, size_t arg_count);
 
 /* Calls a native function with the C calling convention. Its signature is `result` and the types of the arguments. It
- * must return normally: unwinding out of it (a C++ exception, a Rust panic, longjmp) is undefined behavior. */
+ * must return normally: unwinding out of it (a C++ exception, a Rust panic, longjmp) is undefined behavior. It can report
+ * an error with nautilus_raise(), see nautilus_build_check_raised(). */
 NAUTILUS_C_API NautilusValue nautilus_build_call_native(NautilusFunctionRef function, NautilusFunctionPointer target,
                                                         NautilusType result, const NautilusValue* args,
                                                         size_t arg_count);
+/* The same for the function that the resolver of the engine finds for `name`. */
+NAUTILUS_C_API NautilusValue nautilus_build_call_symbol(NautilusFunctionRef function, NautilusStringRef name,
+                                                        NautilusType result, const NautilusValue* args,
+                                                        size_t arg_count);
+
+/* The same for the function at the address `target`, a PTR. */
+NAUTILUS_C_API NautilusValue nautilus_build_call_indirect(NautilusFunctionRef function, NautilusValue target,
+                                                          NautilusType result, const NautilusValue* args,
+                                                          size_t arg_count);
+
+/* Throws if a native function called nautilus_raise() on this thread since the last check: the function is left as by a
+ * division by zero, and nautilus_executable_call() returns NAUTILUS_ERROR_EXCEPTION with the message. */
+NAUTILUS_C_API NautilusStatus nautilus_build_check_raised(NautilusFunctionRef function);
+
+/* Calls a native function that may throw C++ exceptions. Not every backend can unwind through the code it generates, so
+ * the call goes through `capture_thunk`: the function `nautilus::compiler::captureThrowingCall<Result, Args...>` of
+ * nautilus/common/ExceptionTransport.hpp for the signature of `target`, which the C++ side provides. */
+NAUTILUS_C_API NautilusValue nautilus_build_call_native_throwing(NautilusFunctionRef function,
+                                                                 NautilusFunctionPointer target,
+                                                                 NautilusFunctionPointer capture_thunk,
+                                                                 NautilusType result, const NautilusValue* args,
+                                                                 size_t arg_count);
+/* The same for a function and a thunk that the resolver of the engine finds by name. */
+NAUTILUS_C_API NautilusValue nautilus_build_call_symbol_throwing(NautilusFunctionRef function, NautilusStringRef name,
+                                                                 NautilusStringRef capture_thunk, NautilusType result,
+                                                                 const NautilusValue* args, size_t arg_count);
+
+/* Calls an exported function of another module, which must be compiled by the same engine before this one and is kept
+ * alive by it. Its signature is `result` and the types of the arguments; a mismatch is NAUTILUS_ERROR_LINK_FAILED when
+ * this module is compiled. */
+typedef int32_t NautilusImportKind;
+enum {
+	/* The function may throw. The module it is in must be built through the C API. */
+	NAUTILUS_IMPORT_MAY_THROW = 0,
+	/* The function cannot throw, which the compile checks; the call is direct. */
+	NAUTILUS_IMPORT_NO_THROW = 1,
+};
+NAUTILUS_C_API NautilusValue nautilus_build_call_imported(NautilusFunctionRef function, NautilusStringRef module,
+                                                          NautilusStringRef name, NautilusImportKind kind,
+                                                          NautilusType result, const NautilusValue* args,
+                                                          size_t arg_count);
+
+/* Calls an intrinsic that Nautilus or a plugin of the process registered, such as "core.memcpy" or "std.sqrt_f64": a
+ * function that a backend may replace by better code. A name may state the version it was written for ("core.memcpy@1").
+ * The arguments must have the types of the intrinsic. */
+NAUTILUS_C_API NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, NautilusStringRef name,
+                                                           const NautilusValue* args, size_t arg_count);
+
+/* An operation that a plugin of the process registered. `result` is the type of its result, or VOID. */
+NAUTILUS_C_API NautilusValue nautilus_build_extension(NautilusFunctionRef function, NautilusStringRef name,
+                                                      NautilusType result, const NautilusValue* operands,
+                                                      size_t operand_count);
 
 /* -- Control flow -------------------------------------------------------- */
 

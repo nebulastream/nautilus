@@ -1,5 +1,7 @@
 #include "nautilus/tracing/nir/ModuleRecorder.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
+#include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/tracing/nir/SessionState.hpp"
 #include <cassert>
 #include <utility>
@@ -183,17 +185,110 @@ TypedValueRef ModuleRecorder::call(FunctionRecorder& caller, const FunctionRecor
 	return result;
 }
 
+TypedValueRef ModuleRecorder::recordCall(FunctionRecorder& caller, uint32_t callee, bool mayThrow,
+                                         uint32_t captureThunk, Type resultType,
+                                         const std::vector<TypedValueRef>& arguments) {
+	const auto first = caller.trace().nextId();
+	const TypedValueRef result =
+	    caller.tracer_.recordCallRecord(first, {}, callee, mayThrow, resultType, arguments, {}, false, nullptr);
+	if (mayThrow) {
+		caller.mayThrow_ = true;
+		// [argument count, arguments, cleanup list, capture thunk]
+		session_.sessionState_->module.extra[caller.trace().recs[first].c + 2 + arguments.size()] = captureThunk;
+	}
+	return result;
+}
+
+TypedValueRef ModuleRecorder::callNative(FunctionRecorder& caller, const NativeSymbol& target,
+                                         const std::optional<NativeSymbol>& captureThunk, Type resultType,
+                                         const std::vector<TypedValueRef>& arguments) {
+	if (!caller.reachable()) {
+		return {0, resultType};
+	}
+	auto& tracer = caller.tracer_;
+	const auto entryOf = [&](nir::PointerKind kind, const NativeSymbol& symbol) {
+		return symbol.address != nullptr ? tracer.pointerEntry(kind, symbol.address, 0)
+		                                 : tracer.pointerEntry(kind, symbol.name);
+	};
+	nir::CalleeRecord record {};
+	record.kind = static_cast<uint8_t>(nir::CalleeKind::External);
+	record.signature = tracer.signatureOf(resultType, arguments);
+	record.attrs = captureThunk ? 0 : nir::AttrNoUnwind;
+	record.target = entryOf(nir::PointerKind::Callee, target);
+	const auto callee = session_.sessionState_->module.internCallee(record);
+	const auto thunk = captureThunk ? entryOf(nir::PointerKind::CaptureThunk, *captureThunk) : nir::NONE;
+	return recordCall(caller, callee, captureThunk.has_value(), thunk, resultType, arguments);
+}
+
+TypedValueRef ModuleRecorder::callImported(FunctionRecorder& caller, std::string_view moduleName,
+                                           std::string_view functionName, Type resultType,
+                                           const std::vector<TypedValueRef>& arguments, bool noThrow) {
+	if (!caller.reachable()) {
+		return {0, resultType};
+	}
+	FunctionAttributes attributes;
+	attributes.noUnwind = noThrow;
+	const auto callee = caller.tracer_.importedCallee(moduleName, functionName, resultType, arguments, attributes);
+	return recordCall(caller, callee, !noThrow, nir::NONE, resultType, arguments);
+}
+
+void ModuleRecorder::requireImport(FunctionRecorder& caller, std::string_view moduleName, std::string_view functionName,
+                                   Type resultType, const std::vector<TypedValueRef>& arguments) {
+	if (caller.reachable()) {
+		(void) caller.tracer_.importedCallee(moduleName, functionName, resultType, arguments, {});
+	}
+}
+
+TypedValueRef ModuleRecorder::callIntrinsic(FunctionRecorder& caller, uint32_t id, Type resultType,
+                                            const std::vector<TypedValueRef>& arguments) {
+	if (!caller.reachable()) {
+		return {0, resultType};
+	}
+	const auto* info = ext::ExtensionRegistry::instance().intrinsic(id);
+	auto& module = session_.sessionState_->module;
+	nir::CalleeRecord record {};
+	record.kind = static_cast<uint8_t>(nir::CalleeKind::Intrinsic);
+	record.target = nir::internIntrinsic(module, id);
+	record.signature =
+	    module.internSignature(info->signature[0], std::span<const nir::TypeWord>(info->signature).subspan(1));
+	record.attrs = info->attrs;
+	const bool mayThrow = (info->attrs & nir::AttrNoUnwind) == 0;
+	return recordCall(caller, module.internCallee(record), mayThrow, nir::NONE, resultType, arguments);
+}
+
+TypedValueRef ModuleRecorder::symbol(FunctionRecorder& function, std::string_view name) {
+	if (!function.reachable()) {
+		return {0, Type::ptr};
+	}
+	auto& tracer = function.tracer_;
+	const auto first = function.trace().nextId();
+	const auto entry = tracer.pointerEntry(nir::PointerKind::TracedAddress, name);
+	return tracer.finish(first, {}, tracer.emit(nir::Op::PtrConst, nir::TypeId::Ptr, 0, entry), Type::ptr);
+}
+
+void ModuleRecorder::setModuleName(std::string_view name) {
+	auto& module = session_.sessionState_->module;
+	module.module.nameId = module.internName(name);
+}
+
 void ModuleRecorder::inferNoUnwind() {
 	auto& session = *session_.sessionState_;
-	// The only operations of a recorded function that throw are its checked divisions. Unlike the inference of the
-	// conversion, which sees the calls of a cycle as throwing, this one starts from there: a recursive function without
-	// a division does not throw, and neither does a call of it.
+	// What throws in a recorded function by itself is a checked division or a call out of the module. Unlike the
+	// inference of the conversion, which sees the calls of a cycle as throwing, this one starts from there: a recursive
+	// function without one of them does not throw, and neither does a call of it.
 	std::vector<uint8_t> throws(functions_.size(), 0);
 	std::vector<std::vector<uint32_t>> callers(functions_.size());
 	std::vector<uint32_t> work;
 	for (uint32_t index = 0; index < functions_.size(); ++index) {
 		auto& recorder = functions_[index].recorder;
+		if (recorder.mayThrow_) {
+			throws[index] = 1;
+			work.push_back(index);
+		}
 		for (const auto& inst : recorder.trace_.recs) {
+			if (throws[index]) {
+				break;
+			}
 			if ((inst.op == static_cast<uint16_t>(nir::Op::Div) || inst.op == static_cast<uint16_t>(nir::Op::Rem)) &&
 			    (inst.flags & 2) != 0) {
 				throws[index] = 1;

@@ -1,8 +1,8 @@
 /*
  * Nautilus C API: shared definitions.
  *
- * Everything the builder (nautilus/c/builder.h) and engine (nautilus/c/engine.h) APIs have in common: versioning, error
- * reporting, strings, options and types. The guide is docs/c-api.md.
+ * Everything the other headers of the API have in common: versioning, error reporting, strings, options and types. The
+ * guide is docs/c-api.md.
  *
  * Conventions
  * -----------
@@ -60,7 +60,7 @@ extern "C" {
 /* The major version changes on any incompatible change to the API or ABI; the minor version when functions or
  * enumeration values are added. While the major version is 0 the API is not frozen yet. */
 #define NAUTILUS_C_API_VERSION_MAJOR 0
-#define NAUTILUS_C_API_VERSION_MINOR 1
+#define NAUTILUS_C_API_VERSION_MINOR 2
 #define NAUTILUS_C_API_VERSION ((NAUTILUS_C_API_VERSION_MAJOR << 16) | NAUTILUS_C_API_VERSION_MINOR)
 
 /* Version of the library actually loaded, encoded as NAUTILUS_C_API_VERSION. Bindings should check that its major
@@ -91,10 +91,15 @@ enum {
 	NAUTILUS_ERROR_INTERNAL = 9,
 	/* A value was used that is not usable here: of another function, or of a construct that is closed. */
 	NAUTILUS_ERROR_STALE_HANDLE = 10,
-	/* The compiled function threw (a checked division by zero, for example). */
+	/* The compiled function threw: a checked division by zero, a native function that threw, or nautilus_raise(). */
 	NAUTILUS_ERROR_EXCEPTION = 11,
 	/* A raw function pointer was asked for a function that may throw; use nautilus_executable_call(). */
 	NAUTILUS_ERROR_MAY_THROW = 12,
+	/* The bytes are not an image that this library can load, or it is one of another process that only loads there. */
+	NAUTILUS_ERROR_INVALID_IMAGE = 13,
+	/* Something the module refers to is missing or does not match: a runtime binding, a function of another module, or a
+	 * name that the resolver does not know. */
+	NAUTILUS_ERROR_LINK_FAILED = 14,
 };
 
 /* -- Strings ------------------------------------------------------------- */
@@ -121,6 +126,14 @@ static inline NautilusStringRef nautilus_string_ref(const char* cstr) {
 	return ref;
 }
 
+/* Bytes owned by the caller; release them with nautilus_bytes_dispose(). */
+typedef struct {
+	uint8_t* data;
+	size_t length;
+} NautilusBytes;
+
+NAUTILUS_C_API void nautilus_bytes_dispose(NautilusBytes bytes);
+
 /* Status of the last failed call on this thread, or NAUTILUS_OK if none has failed yet. */
 NAUTILUS_C_API NautilusStatus nautilus_last_error_code(void);
 
@@ -142,6 +155,33 @@ NAUTILUS_C_API NautilusStatus nautilus_options_set_double(NautilusOptionsRef opt
                                                           double value);
 NAUTILUS_C_API NautilusStatus nautilus_options_set_string(NautilusOptionsRef options, NautilusStringRef name,
                                                           NautilusStringRef value);
+
+/* -- Names and addresses -------------------------------------------------- */
+
+/* The native functions and the memory that a module refers to have other addresses in every process. What a module refers
+ * to by name, or by an address that a namer gives a name to, is looked up again where the module is compiled or loaded,
+ * so that a saved module (nautilus/c/image.h) can be loaded in another process. */
+
+/* The name of the function or object at `address`, the same in every process, or an empty string for one that has none.
+ * The string is copied before the next call. Must not unwind. */
+typedef NautilusStringRef (*NautilusSymbolNamer)(void* user, const void* address);
+
+/* The address of what a NautilusSymbolNamer, or the caller of a builder function, named `name`; NULL if there is none.
+ * nautilus_function_address() makes one from a function. May be called from several threads at once, and must not
+ * unwind. */
+typedef void* (*NautilusSymbolResolver)(void* user, NautilusStringRef name);
+
+/* Uses `resolver` instead of the engine's for the compile or load these options are passed to, or for every one of the
+ * engine that is created with them. `user` is passed on to it, and must stay valid for as long as the engine or
+ * executable. NULL takes it back. */
+NAUTILUS_C_API NautilusStatus nautilus_options_set_resolver(NautilusOptionsRef options, NautilusSymbolResolver resolver,
+                                                            void* user);
+
+/* Gives the runtime binding `name` (nautilus_build_binding()) its memory: `size` bytes at `address` with the alignment
+ * `align`, both as the module states them. The memory must stay valid for as long as the compiled code runs. Options with
+ * at least one binding replace all bindings of the engine they are used with. */
+NAUTILUS_C_API NautilusStatus nautilus_options_set_binding(NautilusOptionsRef options, NautilusStringRef name,
+                                                           void* address, uint32_t size, uint32_t align);
 
 /* -- Types --------------------------------------------------------------- */
 
@@ -170,6 +210,11 @@ enum {
  * void*, but does allow converting between function pointer types, so cast to and from the real signature:
  *     int64_t (*add)(int64_t, int64_t) = (int64_t (*)(int64_t, int64_t)) fn; */
 typedef void (*NautilusFunctionPointer)(void);
+
+/* The address of a native function, as a NautilusSymbolResolver returns it and a NautilusSymbolNamer gets it. */
+static inline void* nautilus_function_address(NautilusFunctionPointer function) {
+	return (void*) (uintptr_t) function;
+}
 
 #ifdef __cplusplus
 }

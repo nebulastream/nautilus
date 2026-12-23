@@ -1,57 +1,91 @@
-#include "nautilus/Engine.hpp"
-#include "nautilus/Executable.hpp"
 #include "nautilus/JITCompiler.hpp"
-#include "nautilus/Module.hpp"
-#include "nautilus/api/c/CApiInternal.hpp"
+#include "nautilus/api/c/EngineInternal.hpp"
+#include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
+#include "nautilus/link/ModuleRegistry.hpp"
+#include "nautilus/persist/ImageLoading.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include <algorithm>
 #include <cstddef>
-#include <mutex>
+#include <optional>
 #include <shared_mutex>
 
 using namespace nautilus::capi;
-using nautilus::engine::ModuleFunction;
+using nautilus::engine::details::LinkSession;
 
-struct NautilusOpaqueEngine {
-	explicit NautilusOpaqueEngine(const nautilus::engine::Options& options)
-	    : engine(options), backendName(engine.getNameOfBackend()) {
-	}
-	nautilus::engine::NautilusEngine engine;
-	std::string backendName;
-};
+namespace {
 
-struct NautilusOpaqueExecutable {
-	struct Entry {
-		const ExportedFunction& function;
-		ModuleFunction<void(const void*, void*)> call;
-	};
-
-	NautilusOpaqueExecutable(std::shared_ptr<nautilus::engine::details::ModuleState> state,
-	                         std::shared_ptr<const SealedModule> sealed)
-	    : state(std::move(state)), sealed(std::move(sealed)) {
-		for (const auto& [name, function] : this->sealed->functions) {
-			entries.emplace(name, Entry {function, {this->state, function.adapter}});
+/// Keeps the errors that native functions raise during a call to the call. It may be made by a native function that has
+/// raised an error itself.
+struct RaisedErrors {
+	std::optional<std::string> outer = nautilus::compiler::takeRaisedError();
+	RaisedErrors() = default;
+	RaisedErrors(const RaisedErrors&) = delete;
+	RaisedErrors& operator=(const RaisedErrors&) = delete;
+	~RaisedErrors() {
+		(void) nautilus::compiler::takeRaisedError();
+		if (outer) {
+			nautilus::compiler::raiseError(std::move(*outer));
 		}
 	}
-
-	/// The exported function @p name; it does not change after construction, so calls need no lock.
-	const Entry& entry(NautilusStringRef name) const {
-		const auto it = entries.find(view(name));
-		if (it == entries.end()) {
-			throw ApiError(NAUTILUS_ERROR_NOT_FOUND, "no exported function '" + std::string(view(name)) + "'");
-		}
-		return it->second;
-	}
-
-	std::shared_ptr<nautilus::engine::details::ModuleState> state;
-	std::shared_ptr<const SealedModule> sealed;
-	ByName<Entry> entries;
-	/// The tiers whose code a raw function pointer was handed out for: a promotion must not free it.
-	std::mutex pinnedMutex;
-	std::vector<std::shared_ptr<nautilus::compiler::Executable>> pinned;
 };
+
+/// What another module of @p registry can import from @p module: its exported functions and their adapters.
+std::vector<nautilus::engine::details::ExportDeclaration> exportsOf(const SealedModule& module) {
+	std::vector<nautilus::engine::details::ExportDeclaration> exports;
+	for (const auto& [name, function] : module.functions) {
+		// the signature and the guarantees are taken from the compiled module
+		exports.push_back({name, {}, {}});
+		exports.push_back({function.adapter, {}, {}});
+	}
+	return exports;
+}
+
+/// A function that may throw is called through its adapter, which a module of the C++ API does not have.
+void requireAdapters(const nautilus::link::ModuleRegistry& registry, const SealedModule& module) {
+	for (const auto& import : module.imports) {
+		if (import.captureThunk != nullptr &&
+		    registry.stageOf(import.module) == nautilus::link::ModuleStage::Compiled &&
+		    !registry.findExport(import.module, import.function)) {
+			const auto function =
+			    import.function.substr(0, import.function.size() - std::string_view(ADAPTER_SUFFIX).size());
+			if (registry.findExport(import.module, function)) {
+				throw ApiError(NAUTILUS_ERROR_LINK_FAILED,
+				               "the function '" + function + "' of the module '" + import.module +
+				                   "' can be imported with NAUTILUS_IMPORT_NO_THROW only: the module was not built "
+				                   "through the C API");
+			}
+		}
+	}
+}
+
+} // namespace
+
+namespace nautilus::capi {
+
+engine::ModuleOptions compileOptions(NautilusEngineRef engine, NautilusOptionsRef overrides) {
+	auto options = engine->engine.createModule(optionsOf(overrides)).getOptions();
+	// from the first compile on, the namer and the resolver of the engine are fixed
+	options.symbolEnvironment()->freeze();
+	if (overrides != nullptr && overrides->resolver) {
+		options.setSymbolEnvironment(persist::withResolver(options.symbolEnvironment(), overrides->resolver));
+	}
+	return options;
+}
+
+void waitForCompiledTier(const std::shared_ptr<engine::details::ModuleState>& state) {
+	engine::CompiledModule compiled(state);
+	if (compiled.tier() == engine::Tier::interpreted) {
+		compiled.promote();
+		compiled.waitForPromotion();
+		if (compiled.tier() == engine::Tier::interpreted) {
+			throw ApiError(NAUTILUS_ERROR_COMPILATION_FAILED, compiled.promotionStatus().error);
+		}
+	}
+}
+
+} // namespace nautilus::capi
 
 extern "C" {
 
@@ -72,6 +106,9 @@ NautilusEngineRef nautilus_engine_create(NautilusOptionsRef options) {
 			check(!registry->getBackend(pinned)->needs03Frontend(), NAUTILUS_ERROR_UNAVAILABLE,
 			      "the backend of engine.backend cannot compile modules built through the C API");
 		}
+		if (options != nullptr && options->resolver) {
+			engine->engine.setSymbolResolver(options->resolver);
+		}
 		return engine.release();
 	});
 }
@@ -84,27 +121,57 @@ NautilusStringRef nautilus_engine_backend_name(NautilusEngineRef engine) {
 	return engine != nullptr ? borrow(engine->backendName) : NautilusStringRef {"", 0};
 }
 
+NautilusStatus nautilus_engine_set_namer(NautilusEngineRef engine, NautilusSymbolNamer namer, void* user) {
+	return status([&] {
+		require(engine != nullptr, "engine is NULL");
+		reportAs(NAUTILUS_ERROR_INVALID_STATE, [&] { engine->engine.setSymbolNamer(namerOf(namer, user)); });
+	});
+}
+
+NautilusStatus nautilus_engine_set_resolver(NautilusEngineRef engine, NautilusSymbolResolver resolver, void* user) {
+	return status([&] {
+		require(engine != nullptr, "engine is NULL");
+		reportAs(NAUTILUS_ERROR_INVALID_STATE, [&] { engine->engine.setSymbolResolver(resolverOf(resolver, user)); });
+	});
+}
+
 NautilusExecutableRef nautilus_engine_compile(NautilusEngineRef engine, NautilusModuleRef module,
                                               NautilusOptionsRef overrides) {
 	return guarded<NautilusExecutableRef>(nullptr, [&] {
 		require(engine != nullptr, "engine is NULL");
 		require(module != nullptr, "module is NULL");
-		auto sealed = seal(module);
+		const auto sealed = seal(module);
+		auto options = compileOptions(engine, overrides);
+		// the addresses get the names of the engine that compiles the module
+		auto nir = sealed->nir;
+		const auto& namer = options.symbolEnvironment()->namer();
+		if (namer || options.getOptionOrDefault("engine.pointers.buildId", false)) {
+			auto named = std::make_shared<nautilus::nir::Module>(*nir);
+			nautilus::persist::namePointers(*named, namer, true);
+			nir = std::move(named);
+		}
+		reportAs(NAUTILUS_ERROR_LINK_FAILED,
+		         [&] { nautilus::persist::checkEnvironment(*nir, options, /*pointers=*/true); });
+
 		auto state = std::make_shared<nautilus::engine::details::ModuleState>();
 		reportAs(NAUTILUS_ERROR_COMPILATION_FAILED, [&] {
-			const auto options = engine->engine.createModule(optionsOf(overrides)).getOptions();
-			engine->engine.getCompiler().compileRecorded(sealed->nir, options, state);
-			// An interpreter tier runs the original callable until tier 1 is there. A recorded module has none.
-			nautilus::engine::CompiledModule compiled(state);
-			if (compiled.tier() == nautilus::engine::Tier::interpreted) {
-				compiled.promote();
-				compiled.waitForPromotion();
-				if (compiled.tier() == nautilus::engine::Tier::interpreted) {
-					throw ApiError(NAUTILUS_ERROR_COMPILATION_FAILED, compiled.promotionStatus().error);
+			std::optional<LinkSession> session;
+			try {
+				if (!sealed->name.empty() || !sealed->imports.empty()) {
+					const auto& registry = engine->engine.moduleRegistry();
+					requireAdapters(*registry, *sealed);
+					session.emplace(registry, sealed->name, exportsOf(*sealed), sealed->imports);
 				}
+				engine->engine.getCompiler().compileRecorded(nir, options, state);
+				waitForCompiledTier(state);
+				if (session) {
+					session->commit(state);
+				}
+			} catch (const nautilus::link::LinkError& e) {
+				throw ApiError(NAUTILUS_ERROR_LINK_FAILED, e.what());
 			}
 		});
-		return new NautilusOpaqueExecutable(std::move(state), std::move(sealed));
+		return new NautilusOpaqueExecutable(std::move(state), sealed->functions);
 	});
 }
 
@@ -121,7 +188,9 @@ NautilusStatus nautilus_executable_call(NautilusExecutableRef executable, Nautil
 		const auto& parameters = entry.function.parameters;
 		require(arg_count == parameters.size(), "the call has the wrong number of arguments");
 		for (size_t i = 0; i < arg_count; ++i) {
-			if (args[i].type != parameters[i]) {
+			const auto type =
+			    entry.function.anySign && args[i].type == NAUTILUS_TYPE_U64 ? NAUTILUS_TYPE_I64 : args[i].type;
+			if (type != parameters[i]) {
 				throw ApiError(NAUTILUS_ERROR_TYPE_MISMATCH, "argument " + std::to_string(i) + " is a " +
 				                                                 nameOf(args[i].type) + ", the parameter a " +
 				                                                 nameOf(parameters[i]));
@@ -129,12 +198,17 @@ NautilusStatus nautilus_executable_call(NautilusExecutableRef executable, Nautil
 		}
 		NautilusScalar value {};
 		value.type = entry.function.result;
+		RaisedErrors raised;
 		try {
 			entry.call(args, &value.as);
 		} catch (const std::exception& e) {
 			throw ApiError(NAUTILUS_ERROR_EXCEPTION, e.what());
 		} catch (...) {
 			throw ApiError(NAUTILUS_ERROR_EXCEPTION, "the compiled function threw");
+		}
+		// nothing in the compiled code looked at the error of a native function
+		if (auto message = nautilus::compiler::takeRaisedError()) {
+			throw ApiError(NAUTILUS_ERROR_EXCEPTION, std::move(*message));
 		}
 		if (result != nullptr) {
 			*result = value;
@@ -168,6 +242,10 @@ NautilusStatus nautilus_executable_function_pointer(NautilusExecutableRef execut
 		}
 		*out = reinterpret_cast<NautilusFunctionPointer>(pointer);
 	});
+}
+
+void nautilus_raise(NautilusStringRef message) {
+	(void) status([&] { nautilus::compiler::raiseError(std::string(view(message))); });
 }
 
 } // extern "C"

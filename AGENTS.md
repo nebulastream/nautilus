@@ -54,7 +54,7 @@ Test binaries (Catch2) under `build/<preset>/`:
 | `nautilus/test/val-tests/nautilus-value-tests` | `val<T>` semantics |
 | `nautilus/test/common/nautilus-common-tests` | arenas, exception transport, utilities |
 | `nautilus/test/nir-tests/nautilus-nir-tests` | NIR (0.4): data structures, verifier, text form, canonical form and hash, images, option registry, conformance corpus |
-| `nautilus/test/c-api-tests/nautilus-c-api-tests` | the C API (`docs/c-api.md`): strict C11 programs on every backend, what the builder rejects |
+| `nautilus/test/c-api-tests/nautilus-c-api-tests` | the C API (`docs/c-api.md`): strict C11 programs on every backend, what the builder rejects, native callees that fail, imports, images |
 | `plugins/<name>/test/nautilus-<name>-tests` | each plugin (`std`, `simd`, `builtin`, `profiling`, `inlining`, …) |
 
 ```bash

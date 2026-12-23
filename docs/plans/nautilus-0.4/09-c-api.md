@@ -33,8 +33,21 @@ Rules of the structured builder:
 - For every exported function the module gets a hidden one, `<name>$call(const NautilusScalar* args, void* result)`,
   which `nautilus_executable_call` runs. It gives every signature one entry point without a foreign function
   library, on every backend.
-- The recorder infers which functions cannot throw over the call graph, from the checked divisions. It starts from
-  "does not throw", so recursion alone does not make a function one that may throw.
+- The recorder infers which functions cannot throw over the call graph, from the checked divisions and the calls out of
+  the module. It starts from "does not throw", so recursion alone does not make a function one that may throw.
+- A builder does not belong to an engine, because a module may be compiled by several. The compile names the pointer
+  entries of a copy with the namer (and the build ids) of its engine.
+- Bindings and the per-call resolver are part of the options that a compile or load already takes
+  (`nautilus_options_set_binding`, `nautilus_options_set_resolver`), instead of a `NautilusBindings` handle.
+- Signatures are only known at run time, and the thunks of an import that may throw are C++ functions for one signature.
+  Such an import is therefore called through the `$call` function of the exporter, whose signature is always the same;
+  the function itself is listed as an import too, so that linking checks its signature.
+- A native callee that cannot throw reports an error with `nautilus_raise`. The intrinsic `core.check_raised`, which may
+  throw, turns it into an exception where the builder asks for it. It is a registered intrinsic so that its thunk needs
+  no name and an image that uses it stays portable.
+- An image that has no `$call` functions, as one of the C++ API, gets them when the C API loads it. The executable keeps the
+  module without them, so that saving it gives the same image. NIR does not record the sign of a 64-bit integer, so a
+  loaded function takes an `I64` and a `U64` for each and returns an `I64`.
 
 ## 2. Carried over from #531
 

@@ -37,8 +37,18 @@ NAUTILUS_C_API void nautilus_engine_dispose(NautilusEngineRef engine);
 /* The backend ("asmjit", "mlir", ..., or "tiered(<tier0>,<tier1>)"). Borrowed from the engine. */
 NAUTILUS_C_API NautilusStringRef nautilus_engine_backend_name(NautilusEngineRef engine);
 
+/* Installs the function that gives native addresses their names (nautilus/c/common.h), and the one that finds them again.
+ * Both must be set before the engine compiles or loads its first module, else NAUTILUS_ERROR_INVALID_STATE. `user` is
+ * passed on to the function, and must stay valid for as long as the engine and its executables. */
+NAUTILUS_C_API NautilusStatus nautilus_engine_set_namer(NautilusEngineRef engine, NautilusSymbolNamer namer,
+                                                        void* user);
+NAUTILUS_C_API NautilusStatus nautilus_engine_set_resolver(NautilusEngineRef engine, NautilusSymbolResolver resolver,
+                                                           void* user);
+
 /* Compiles a module whose functions are all finished. The module can be compiled again, by this or another engine, but
- * no longer extended. `overrides` (may be NULL) are layered on the options of the engine for this compile. */
+ * no longer extended. `overrides` (may be NULL) are layered on the options of the engine for this compile. Runtime
+ * bindings, names and functions of other modules that the module refers to must be there, else
+ * NAUTILUS_ERROR_LINK_FAILED. */
 NAUTILUS_C_API NautilusExecutableRef nautilus_engine_compile(NautilusEngineRef engine, NautilusModuleRef module,
                                                              NautilusOptionsRef overrides);
 
@@ -101,6 +111,13 @@ NAUTILUS_C_API NautilusStatus nautilus_executable_call(NautilusExecutableRef exe
 NAUTILUS_C_API NautilusStatus nautilus_executable_function_pointer(NautilusExecutableRef executable,
                                                                    NautilusStringRef name,
                                                                    NautilusFunctionPointer* out);
+
+/* -- Errors of native functions ------------------------------------------ */
+
+/* Reports an error from a native function that compiled code called. The function then returns normally, with any result.
+ * The error takes effect at the next nautilus_build_check_raised() in the compiled code, or, without one, when
+ * nautilus_executable_call() returns. Until then further errors of the thread are dropped. */
+NAUTILUS_C_API void nautilus_raise(NautilusStringRef message);
 
 #ifdef __cplusplus
 }

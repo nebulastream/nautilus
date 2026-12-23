@@ -2,6 +2,8 @@
 
 // Internals shared by the translation units of the C API (docs/c-api.md). Not installed.
 
+#include "nautilus/Module.hpp"
+#include "nautilus/Symbols.hpp"
 #include "nautilus/c/builder.h"
 #include "nautilus/c/common.h"
 #include "nautilus/c/engine.h"
@@ -14,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <new>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -29,6 +32,8 @@ struct ExportedFunction {
 	std::vector<NautilusType> parameters;
 	/// The adapter that `nautilus_executable_call` goes through: `void(const NautilusScalar* arguments, void* result)`.
 	std::string adapter;
+	/// Whether an I64 stands for a U64 as well: the function comes from NIR, which does not tell them apart.
+	bool anySign = false;
 };
 
 struct NameHash {
@@ -44,7 +49,13 @@ using ByName = std::unordered_map<std::string, T, NameHash, std::equal_to<>>;
 struct SealedModule {
 	std::shared_ptr<const nir::Module> nir;
 	ByName<ExportedFunction> functions;
+	/// Empty for a module without one.
+	std::string name;
+	std::vector<engine::details::ImportDeclaration> imports;
 };
+
+/// What the name of the adapter of an exported function adds to the name of the function.
+inline constexpr const char* ADAPTER_SUFFIX = "$call";
 
 /// The recorded module, which is written out and verified the first time.
 std::shared_ptr<const SealedModule> seal(NautilusModuleRef module);
@@ -91,6 +102,12 @@ struct NautilusOpaqueFunction {
 };
 
 struct NautilusOpaqueModule {
+	struct Binding {
+		uint32_t size, align;
+	};
+	std::string name;
+	nautilus::capi::ByName<Binding> bindings;
+	std::vector<nautilus::engine::details::ImportDeclaration> imports;
 	std::unique_ptr<nautilus::tracing::nirtrace::ModuleRecorder> recorder =
 	    std::make_unique<nautilus::tracing::nirtrace::ModuleRecorder>();
 	std::deque<NautilusOpaqueFunction> functions;
@@ -102,6 +119,7 @@ struct NautilusOpaqueModule {
 
 struct NautilusOpaqueOptions {
 	nautilus::engine::ModuleOptions options;
+	nautilus::SymbolResolver resolver;
 };
 
 namespace nautilus::capi {
@@ -186,6 +204,20 @@ inline NautilusStringRef borrow(const std::string& str) noexcept {
 }
 
 NautilusString own(const std::string& str);
+NautilusBytes own(std::span<const uint8_t> bytes);
+
+/// The callbacks of the caller as the engine calls them; empty for NULL.
+SymbolNamer namerOf(NautilusSymbolNamer namer, void* user);
+SymbolResolver resolverOf(NautilusSymbolResolver resolver, void* user);
+
+/// The type of the API for a type word of a signature (13 §4.5.1), or VOID for an extension type. A 64-bit integer is
+/// an I64: the word does not say whether it is signed.
+NautilusType typeOf(nir::TypeWord word) noexcept;
+
+/// The intrinsic or operation @p name of the extension registry: "name", or "name@version" to require a version that
+/// serves the stated one.
+uint32_t findIntrinsic(NautilusStringRef name);
+uint16_t findOperation(NautilusStringRef name);
 
 /// The options of @p options, or none for NULL.
 const engine::ModuleOptions& optionsOf(NautilusOptionsRef options) noexcept;

@@ -38,6 +38,32 @@ inline Options withOption(const char* name, const char* value) {
 	return options;
 }
 
+/// The scalars that nautilus/c/engine.h has no function for.
+inline NautilusScalar u64(uint64_t value) {
+	NautilusScalar scalar {};
+	scalar.type = NAUTILUS_TYPE_U64;
+	scalar.as.u64 = value;
+	return scalar;
+}
+inline NautilusScalar u8(uint8_t value) {
+	NautilusScalar scalar {};
+	scalar.type = NAUTILUS_TYPE_U8;
+	scalar.as.u8 = value;
+	return scalar;
+}
+inline NautilusScalar f32(float value) {
+	NautilusScalar scalar {};
+	scalar.type = NAUTILUS_TYPE_F32;
+	scalar.as.f32 = value;
+	return scalar;
+}
+inline NautilusScalar boolean(bool value) {
+	NautilusScalar scalar {};
+	scalar.type = NAUTILUS_TYPE_BOOL;
+	scalar.as.b = value;
+	return scalar;
+}
+
 /// The backends of this build that compile modules of the C API.
 inline std::vector<const char*> backends() {
 	std::vector<const char*> result;

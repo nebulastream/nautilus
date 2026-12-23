@@ -210,6 +210,8 @@ private:
 	uint32_t importedCallee(std::string_view moduleName, std::string_view functionName, Type resultType,
 	                        const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs);
 	uint32_t pointerEntry(::nautilus::nir::PointerKind kind, const void* address, uint8_t provenance);
+	/// The entry of what the resolver of the engine finds under @p name.
+	uint32_t pointerEntry(::nautilus::nir::PointerKind kind, std::string_view name);
 	uint32_t signatureOf(Type result, const std::vector<TypedValueRef>& arguments);
 	uint32_t cleanupList();
 	uint32_t nautilusFunctionIndex(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,

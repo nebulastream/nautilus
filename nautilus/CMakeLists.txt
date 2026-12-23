@@ -82,7 +82,9 @@ if (ENABLE_C_API_SHARED_LIBRARY)
     set(NAUTILUS_C_API_SOURCES
             src/nautilus/api/c/CommonCApi.cpp
             src/nautilus/api/c/BuilderCApi.cpp
-            src/nautilus/api/c/EngineCApi.cpp)
+            src/nautilus/api/c/CallAdapters.cpp
+            src/nautilus/api/c/EngineCApi.cpp
+            src/nautilus/api/c/ImageCApi.cpp)
     add_library(nautilus-c SHARED ${NAUTILUS_C_API_SOURCES})
     target_include_directories(nautilus-c PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(nautilus-c PRIVATE nautilus fmt::fmt)

@@ -1,4 +1,6 @@
 #include "nautilus/api/c/CApiInternal.hpp"
+#include "nautilus/common/ExceptionTransport.hpp"
+#include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include <algorithm>
@@ -10,6 +12,7 @@ using namespace nautilus::capi;
 using nautilus::Type;
 using nautilus::tracing::Op;
 using nautilus::tracing::TypedValueRef;
+using nautilus::tracing::nirtrace::NativeSymbol;
 using Function = NautilusOpaqueFunction;
 using Scope = Function::Scope;
 
@@ -183,6 +186,21 @@ std::vector<TypedValueRef> argumentsOf(const Function& f, const NautilusValue* a
 	return result;
 }
 
+/// A name that is written into the module.
+std::string nonEmpty(NautilusStringRef name, const char* message) {
+	auto result = std::string(view(name));
+	require(!result.empty(), message);
+	return result;
+}
+
+NautilusValue callNative(Function& f, const NativeSymbol& target, const std::optional<NativeSymbol>& captureThunk,
+                         NautilusType result, const NautilusValue* args, size_t count) {
+	require(isType(result), "the result type is not a type");
+	const auto arguments = argumentsOf(f, args, count, nullptr);
+	return define(f, result,
+	              f.module->recorder->callNative(*f.recorder, target, captureThunk, internalType(result), arguments));
+}
+
 // ---- scopes ------------------------------------------------------------------------------------------------------
 
 void openScope(Function& f, Scope::Kind kind) {
@@ -204,10 +222,17 @@ void requireLoopBody(const Function& f) {
 
 // ---- the adapters of nautilus_executable_call --------------------------------------------------------------------
 
+/// The address of the value of argument @p index.
+TypedValueRef scalarAddress(nautilus::tracing::TracingInterface& ops, const TypedValueRef& scalars, size_t index) {
+	const auto offset = static_cast<int64_t>(index * sizeof(NautilusScalar) + offsetof(NautilusScalar, as));
+	const TypedValueRef bytes = ops.traceConstant(Type::i64, offset);
+	return ops.traceBinaryOp(Op::ADD, Type::ptr, scalars, bytes);
+}
+
 /// Records `void adapter(const NautilusScalar* arguments, void* result)`, which calls the exported function @p f: a
 /// call with a signature that is known when Nautilus is compiled, whatever the signature of @p f is.
 std::string recordAdapter(NautilusOpaqueModule& module, const Function& f) {
-	auto name = f.name + "$call";
+	auto name = f.name + ADAPTER_SUFFIX;
 	while (!module.names.insert(name).second) {
 		name += "$";
 	}
@@ -216,9 +241,7 @@ std::string recordAdapter(NautilusOpaqueModule& module, const Function& f) {
 	auto& ops = adapter.operations();
 	std::vector<TypedValueRef> arguments;
 	for (size_t i = 0; i < f.parameters.size(); ++i) {
-		const auto offset = static_cast<int64_t>(i * sizeof(NautilusScalar) + offsetof(NautilusScalar, as));
-		const TypedValueRef bytes = ops.traceConstant(Type::i64, offset);
-		const TypedValueRef address = ops.traceBinaryOp(Op::ADD, Type::ptr, adapter.parameter(0), bytes);
+		const auto address = scalarAddress(ops, adapter.parameter(0), i);
 		arguments.push_back(ops.traceUnaryOp(Op::LOAD, internalType(f.parameters[i]), address));
 	}
 	const auto result = module.recorder->call(adapter, *f.recorder, internalType(f.result), arguments);
@@ -227,6 +250,56 @@ std::string recordAdapter(NautilusOpaqueModule& module, const Function& f) {
 	}
 	adapter.ret({0, Type::v});
 	return name;
+}
+
+/// Lists @p function of module @p module as an import, once. A call that may throw goes through the thunks of the
+/// import, which need its signature when Nautilus is compiled.
+void declareImport(NautilusOpaqueModule& module, const std::string& moduleName, const std::string& function,
+                   Type result, const std::vector<TypedValueRef>& arguments, bool noThrow, bool adapter) {
+	nautilus::engine::details::ImportDeclaration declaration;
+	declaration.module = moduleName;
+	declaration.function = function;
+	declaration.signature.push_back(nautilus::engine::details::signatureWord(result));
+	for (const auto& argument : arguments) {
+		declaration.signature.push_back(nautilus::engine::details::signatureWord(argument.type));
+	}
+	declaration.attributes.noUnwind = noThrow;
+	if (adapter) {
+		declaration.captureThunk =
+		    reinterpret_cast<void*>(&nautilus::compiler::captureThrowingCall<void, const void*, void*>);
+		declaration.frameThunk =
+		    reinterpret_cast<void*>(&nautilus::compiler::callInExceptionFrame<void, const void*, void*>);
+	}
+	const auto known = std::find_if(module.imports.begin(), module.imports.end(), [&](const auto& other) {
+		return other.module == moduleName && other.function == function;
+	});
+	if (known == module.imports.end()) {
+		module.imports.push_back(std::move(declaration));
+		return;
+	}
+	requireType(known->signature == declaration.signature, "the function is imported with another signature before");
+	require(known->attributes.noUnwind == noThrow, "the function is imported with another kind before");
+}
+
+/// Calls a function of another module that may throw through its adapter, whose signature the thunks can have.
+TypedValueRef callThroughAdapter(Function& f, const std::string& moduleName, const std::string& function, Type result,
+                                 const std::vector<TypedValueRef>& arguments) {
+	auto& ops = f.recorder->operations();
+	auto& recorder = *f.module->recorder;
+	const auto size = std::max<size_t>(arguments.size(), 1) * sizeof(NautilusScalar);
+	const TypedValueRef scalars = ops.traceAlloca(size, alignof(NautilusScalar));
+	const TypedValueRef slot = ops.traceAlloca(sizeof(uint64_t), alignof(uint64_t));
+	for (size_t i = 0; i < arguments.size(); ++i) {
+		ops.traceBinaryOp(Op::STORE, Type::v, scalarAddress(ops, scalars, i), arguments[i]);
+	}
+	const std::vector<TypedValueRef> adapterArguments {scalars, slot};
+	const auto adapter = function + ADAPTER_SUFFIX;
+	declareImport(*f.module, moduleName, adapter, Type::v, adapterArguments, false, true);
+	// the adapter has the same signature for every function, so the function itself is imported for the check of its
+	// own
+	recorder.requireImport(*f.recorder, moduleName, function, result, arguments);
+	recorder.callImported(*f.recorder, moduleName, adapter, Type::v, adapterArguments, false);
+	return result == Type::v ? TypedValueRef {0, Type::v} : TypedValueRef {ops.traceUnaryOp(Op::LOAD, result, slot)};
 }
 
 } // namespace
@@ -252,6 +325,11 @@ std::shared_ptr<const SealedModule> nautilus::capi::seal(NautilusModuleRef modul
 			sealed->functions.emplace(f.name, ExportedFunction {f.result, f.parameters, recordAdapter(*module, f)});
 		}
 	}
+	if (!module->name.empty()) {
+		module->recorder->setModuleName(module->name);
+	}
+	sealed->name = module->name;
+	sealed->imports = module->imports;
 	auto recorded = std::make_shared<const nir::Module>(module->recorder->finish());
 	// the checks of the builder should leave the verifier nothing to find; a compile must not depend on that
 	if (const auto diagnostics = nir::verify(*recorded); !diagnostics.empty()) {
@@ -320,6 +398,15 @@ NautilusFunctionRef nautilus_module_add_function(NautilusModuleRef module, Nauti
 			define(f, f.parameters[i], f.recorder->parameter(i));
 		}
 		return &f;
+	});
+}
+
+NautilusStatus nautilus_module_set_name(NautilusModuleRef module, NautilusStringRef name) {
+	return status([&] {
+		require(module != nullptr, "module is NULL");
+		check(!module->closed, NAUTILUS_ERROR_INVALID_STATE,
+		      "the module was compiled or printed and can no longer be named");
+		module->name = nonEmpty(name, "the name of the module is empty");
 	});
 }
 
@@ -399,6 +486,36 @@ NautilusValue nautilus_build_pointer(NautilusFunctionRef function, const void* a
 	return buildValue(function, [&](Function& f) {
 		return define(f, NAUTILUS_TYPE_PTR,
 		              f.recorder->operations().traceConstant(Type::ptr, const_cast<void*>(address)));
+	});
+}
+
+NautilusValue nautilus_build_symbol(NautilusFunctionRef function, NautilusStringRef name) {
+	return buildValue(function, [&](Function& f) {
+		return define(f, NAUTILUS_TYPE_PTR,
+		              f.module->recorder->symbol(*f.recorder, nonEmpty(name, "the name of the symbol is empty")));
+	});
+}
+
+NautilusValue nautilus_build_data(NautilusFunctionRef function, const void* bytes, size_t size, uint32_t align) {
+	return buildValue(function, [&](Function& f) {
+		require(bytes != nullptr && size > 0, "a data object must not be empty");
+		require(size <= UINT32_MAX, "a data object must be smaller than 4 GiB");
+		require(std::has_single_bit(align) && align <= 4096, "the alignment must be a power of two of at most 4096");
+		const auto data = std::span(static_cast<const std::byte*>(bytes), size);
+		return define(f, NAUTILUS_TYPE_PTR, f.recorder->operations().traceData(data, align));
+	});
+}
+
+NautilusValue nautilus_build_binding(NautilusFunctionRef function, NautilusStringRef name, uint32_t size,
+                                     uint32_t align) {
+	return buildValue(function, [&](Function& f) {
+		const auto binding = nonEmpty(name, "the name of the binding is empty");
+		require(std::has_single_bit(align), "the alignment must be a power of two");
+		const auto [known, added] =
+		    f.module->bindings.try_emplace(binding, NautilusOpaqueModule::Binding {size, align});
+		require(known->second.size == size && known->second.align == align,
+		        "the module uses the binding with another size or alignment");
+		return define(f, NAUTILUS_TYPE_PTR, f.recorder->operations().traceBinding(binding, size, align));
 	});
 }
 
@@ -560,6 +677,104 @@ NautilusValue nautilus_build_call_native(NautilusFunctionRef function, NautilusF
 		return define(f, result,
 		              f.recorder->operations().traceCall(reinterpret_cast<void*>(target), internalType(result),
 		                                                 arguments, attributes));
+	});
+}
+
+NautilusValue nautilus_build_call_symbol(NautilusFunctionRef function, NautilusStringRef name, NautilusType result,
+                                         const NautilusValue* args, size_t arg_count) {
+	return buildValue(function, [&](Function& f) {
+		const auto target = nonEmpty(name, "the name of the function is empty");
+		return callNative(f, {nullptr, target}, std::nullopt, result, args, arg_count);
+	});
+}
+
+NautilusValue nautilus_build_call_indirect(NautilusFunctionRef function, NautilusValue target, NautilusType result,
+                                           const NautilusValue* args, size_t arg_count) {
+	return buildValue(function, [&](Function& f) {
+		require(isType(result), "the result type is not a type");
+		const auto address = refOf(lookupPointer(f, target));
+		const auto arguments = argumentsOf(f, args, arg_count, nullptr);
+		nautilus::FunctionAttributes attributes;
+		attributes.noUnwind = true;
+		return define(f, result,
+		              f.recorder->operations().traceIndirectCall(address, internalType(result), arguments, attributes));
+	});
+}
+
+NautilusStatus nautilus_build_check_raised(NautilusFunctionRef function) {
+	return buildStatus(function, [](Function& f) {
+		static const auto id = findIntrinsic(nautilus_string_ref("core.check_raised"));
+		f.module->recorder->callIntrinsic(*f.recorder, id, Type::v, {});
+	});
+}
+
+NautilusValue nautilus_build_call_native_throwing(NautilusFunctionRef function, NautilusFunctionPointer target,
+                                                  NautilusFunctionPointer capture_thunk, NautilusType result,
+                                                  const NautilusValue* args, size_t arg_count) {
+	return buildValue(function, [&](Function& f) {
+		require(target != nullptr, "target is NULL");
+		require(capture_thunk != nullptr, "capture_thunk is NULL");
+		return callNative(f, {reinterpret_cast<const void*>(target), {}},
+		                  NativeSymbol {reinterpret_cast<const void*>(capture_thunk), {}}, result, args, arg_count);
+	});
+}
+
+NautilusValue nautilus_build_call_symbol_throwing(NautilusFunctionRef function, NautilusStringRef name,
+                                                  NautilusStringRef capture_thunk, NautilusType result,
+                                                  const NautilusValue* args, size_t arg_count) {
+	return buildValue(function, [&](Function& f) {
+		const auto target = nonEmpty(name, "the name of the function is empty");
+		const auto thunk = nonEmpty(capture_thunk, "the name of the capture thunk is empty");
+		return callNative(f, {nullptr, target}, NativeSymbol {nullptr, thunk}, result, args, arg_count);
+	});
+}
+
+NautilusValue nautilus_build_call_imported(NautilusFunctionRef function, NautilusStringRef module,
+                                           NautilusStringRef name, NautilusImportKind kind, NautilusType result,
+                                           const NautilusValue* args, size_t arg_count) {
+	return buildValue(function, [&](Function& f) {
+		const auto moduleName = nonEmpty(module, "the name of the module is empty");
+		const auto functionName = nonEmpty(name, "the name of the function is empty");
+		require(kind == NAUTILUS_IMPORT_MAY_THROW || kind == NAUTILUS_IMPORT_NO_THROW, "invalid kind of import");
+		require(isType(result), "the result type is not a type");
+		const auto arguments = argumentsOf(f, args, arg_count, nullptr);
+		const auto type = internalType(result);
+		const bool noThrow = kind == NAUTILUS_IMPORT_NO_THROW;
+		declareImport(*f.module, moduleName, functionName, type, arguments, noThrow, false);
+		return define(
+		    f, result,
+		    noThrow ? f.module->recorder->callImported(*f.recorder, moduleName, functionName, type, arguments, true)
+		            : callThroughAdapter(f, moduleName, functionName, type, arguments));
+	});
+}
+
+NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, NautilusStringRef name,
+                                            const NautilusValue* args, size_t arg_count) {
+	return buildValue(function, [&](Function& f) {
+		const auto id = findIntrinsic(name);
+		const auto& signature = nautilus::ext::ExtensionRegistry::instance().intrinsic(id)->signature;
+		const auto arguments = argumentsOf(f, args, arg_count, nullptr);
+		require(arguments.size() + 1 == signature.size(), "the call has the wrong number of arguments");
+		for (size_t i = 0; i < arguments.size(); ++i) {
+			if (nautilus::engine::details::signatureWord(arguments[i].type) != signature[i + 1]) {
+				failTypes("argument " + std::to_string(i) + " must be a " + nameOf(typeOf(signature[i + 1])));
+			}
+		}
+		const auto result = typeOf(signature[0]);
+		return define(f, result, f.module->recorder->callIntrinsic(*f.recorder, id, internalType(result), arguments));
+	});
+}
+
+NautilusValue nautilus_build_extension(NautilusFunctionRef function, NautilusStringRef name, NautilusType result,
+                                       const NautilusValue* operands, size_t operand_count) {
+	return buildValue(function, [&](Function& f) {
+		require(isType(result), "the result type is not a type");
+		const auto opcode = findOperation(name);
+		const auto inputs = argumentsOf(f, operands, operand_count, nullptr);
+		const auto type = nautilus::nir::typeOf(nautilus::engine::details::signatureWord(internalType(result)));
+		return define(f, result, reportAs(NAUTILUS_ERROR_INVALID_ARGUMENT, [&]() -> TypedValueRef {
+			              return f.recorder->operations().traceExtOp(opcode, static_cast<uint8_t>(type), inputs);
+		              }));
 	});
 }
 

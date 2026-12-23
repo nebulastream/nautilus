@@ -100,6 +100,14 @@ private:
 		uint32_t unwindWord;
 	};
 	std::vector<InternalCall> calls_;
+	/// Whether something other than a checked division or a call of a function of the module may throw in it.
+	bool mayThrow_ = false;
+};
+
+/// Native code or data: an address in this process, or, if it is null, the name that the resolver of the engine finds.
+struct NativeSymbol {
+	const void* address = nullptr;
+	std::string_view name;
 };
 
 /**
@@ -122,6 +130,27 @@ public:
 	TypedValueRef call(FunctionRecorder& caller, const FunctionRecorder& callee, Type resultType,
 	                   const std::vector<TypedValueRef>& arguments);
 
+	/// Records a call of a native function. @p captureThunk calls it and captures what it throws
+	/// (`compiler::captureThrowingCall`); without one the function must not throw.
+	TypedValueRef callNative(FunctionRecorder& caller, const NativeSymbol& target,
+	                         const std::optional<NativeSymbol>& captureThunk, Type resultType,
+	                         const std::vector<TypedValueRef>& arguments);
+	/// Records a call of an exported function of the module @p moduleName. With @p noThrow, linking checks that the
+	/// function cannot throw.
+	TypedValueRef callImported(FunctionRecorder& caller, std::string_view moduleName, std::string_view functionName,
+	                           Type resultType, const std::vector<TypedValueRef>& arguments, bool noThrow);
+	/// Lists a function of another module as an import without calling it: linking checks its signature.
+	void requireImport(FunctionRecorder& caller, std::string_view moduleName, std::string_view functionName,
+	                   Type resultType, const std::vector<TypedValueRef>& arguments);
+	/// Records a call of intrinsic @p id of the extension registry, whose signature the arguments must have.
+	TypedValueRef callIntrinsic(FunctionRecorder& caller, uint32_t id, Type resultType,
+	                            const std::vector<TypedValueRef>& arguments);
+	/// The address that the resolver of the engine finds for @p name.
+	TypedValueRef symbol(FunctionRecorder& function, std::string_view name);
+
+	/// Gives the module a name, by which other modules import its functions.
+	void setModuleName(std::string_view name);
+
 	/// Writes the module out. Every construct must be closed and every reachable path must have returned. The recorder
 	/// is spent afterwards.
 	[[nodiscard]] nir::Module finish();
@@ -136,6 +165,9 @@ private:
 		    : name(std::move(name)), exported(exported), recorder(session, module, arena, options, parameters) {
 		}
 	};
+	/// Records a call of @p callee. One that @p mayThrow names @p captureThunk, or NONE if it needs none.
+	TypedValueRef recordCall(FunctionRecorder& caller, uint32_t callee, bool mayThrow, uint32_t captureThunk,
+	                         Type resultType, const std::vector<TypedValueRef>& arguments);
 	/// Finds the functions that no exception leaves and says so in the calls of them.
 	void inferNoUnwind();
 

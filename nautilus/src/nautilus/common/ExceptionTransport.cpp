@@ -1,10 +1,24 @@
 #include "nautilus/common/ExceptionTransport.hpp"
+#include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include <cassert>
+#include <utility>
 
 namespace nautilus::compiler {
 namespace {
 
 thread_local ExceptionFrame* tlsExceptionFrame = nullptr;
+thread_local std::optional<std::string> tlsRaisedError;
+
+void checkRaised() {
+	if (auto message = takeRaisedError()) {
+		throw RaisedError(std::move(*message));
+	}
+}
+
+/// An intrinsic, so that a module that calls it can be saved and loaded without a namer. It is registered here and not
+/// with the other intrinsics of the core, which live in a library without the exception transport.
+[[maybe_unused]] const auto checkRaisedIntrinsic =
+    ext::registerIntrinsicFor("core.check_raised", &checkRaised, 0, ext::Owner::Core);
 
 } // namespace
 
@@ -41,6 +55,16 @@ bool captureCurrentException() noexcept {
 		frame->pending = std::current_exception();
 	}
 	return true;
+}
+
+void raiseError(std::string message) {
+	if (!tlsRaisedError) {
+		tlsRaisedError = std::move(message);
+	}
+}
+
+std::optional<std::string> takeRaisedError() {
+	return std::exchange(tlsRaisedError, std::nullopt);
 }
 
 bool hasPendingException() {

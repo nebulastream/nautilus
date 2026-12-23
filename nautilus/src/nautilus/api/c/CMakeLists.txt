@@ -1,1 +1,1 @@
-add_source_files(nautilus CommonCApi.cpp BuilderCApi.cpp EngineCApi.cpp)
+add_source_files(nautilus CommonCApi.cpp BuilderCApi.cpp CallAdapters.cpp EngineCApi.cpp ImageCApi.cpp)

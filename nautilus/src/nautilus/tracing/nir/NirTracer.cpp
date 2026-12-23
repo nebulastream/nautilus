@@ -1040,6 +1040,13 @@ uint32_t NirTracer::pointerEntry(nir::PointerKind kind, const void* address, uin
 	    nir::PointerRecord {static_cast<uint8_t>(kind), 0, provenance, 0, 0, reinterpret_cast<uintptr_t>(address), 0});
 }
 
+uint32_t NirTracer::pointerEntry(nir::PointerKind kind, std::string_view name) {
+	auto& module = state->trace.module();
+	return module.internPointer(
+	    nir::PointerRecord {static_cast<uint8_t>(kind), static_cast<uint8_t>(nir::PointerMode::PortableByName),
+	                        static_cast<uint8_t>(nir::Provenance::Literal), 0, module.internName(name), 0, 0});
+}
+
 uint32_t NirTracer::signatureOf(Type result, const std::vector<TypedValueRef>& arguments) {
 	std::vector<nir::TypeWord> params;
 	params.reserve(arguments.size());
