@@ -1,6 +1,6 @@
 // The C++ against the Lean models of verification/. The vectors in nautilus/test/data/lean-vectors are computed by the
-// definitions that the proofs are about, so a difference here means that the C++ and its model have parted: fix the C++,
-// or change the model and its proofs and regenerate (verification/README.md). They need no Lean to run.
+// definitions that the proofs are about, so a difference here means that the C++ and its model have parted: fix the
+// C++, or change the model and its proofs and regenerate (verification/README.md). They need no Lean to run.
 #include "nautilus/compiler/backends/asmjit/ConstantDivision.hpp"
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/nir/Parser.hpp"
@@ -114,8 +114,8 @@ TypeId typeOfWidth(uint64_t width) {
 	}
 }
 
-/// One line of arithmetic.txt: the operation and its type, the width of the operands, and their bits. A name that ends in
-/// `.f32` or `.f64` is on floats, or for a cast from an integer, to them.
+/// One line of arithmetic.txt: the operation and its type, the width of the operands, and their bits. A name that ends
+/// in `.f32` or `.f64` is on floats, or for a cast from an integer, to them.
 struct Arithmetic {
 	std::string name;
 	bool fromFloat = false;
@@ -155,9 +155,9 @@ struct Arithmetic {
 		};
 		static const std::map<std::string, uint8_t> predicates {{"eq", 0}, {"ne", 1}, {"lt", 2},
 		                                                        {"le", 3}, {"gt", 4}, {"ge", 5}};
-		static const std::map<std::string, uint8_t> casts {
-		    {"cast.sext", 0},   {"cast.zext", 1},   {"cast.trunc", 2}, {"cast.sitofp", 3}, {"cast.uitofp", 4},
-		    {"cast.fptosi", 5}, {"cast.fptoui", 6}, {"cast.fpext", 7}, {"cast.fptrunc", 8}};
+		static const std::map<std::string, uint8_t> casts {{"cast.sext", 0},   {"cast.zext", 1},   {"cast.trunc", 2},
+		                                                   {"cast.sitofp", 3}, {"cast.uitofp", 4}, {"cast.fptosi", 5},
+		                                                   {"cast.fptoui", 6}, {"cast.fpext", 7},  {"cast.fptrunc", 8}};
 		const uint64_t a = row.operand(2);
 		if (auto op = binary.find(name); op != binary.end()) {
 			return evalBinary(op->second.first, op->second.second, type, a, row.operand(3));
