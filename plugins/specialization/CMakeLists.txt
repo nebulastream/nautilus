@@ -4,6 +4,10 @@ add_library(nautilus-specialization)
 set(SPECIALIZATION_SOURCES
         src/Profile.cpp
         src/assume.cpp
+        src/AssumptionPass.cpp
+        src/Speculation.cpp
+        src/SpecializationExecutor.cpp
+        src/SpecializedModule.cpp
 )
 
 if (ENABLE_MLIR_BACKEND)
@@ -18,16 +22,18 @@ target_include_directories(nautilus-specialization PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include/>)
 
+# the internal headers of nautilus: NIR and the pass infrastructure
 target_include_directories(nautilus-specialization PRIVATE
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>)
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
+        $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>)
 
 target_link_libraries(nautilus-specialization PUBLIC nautilus)
+if (ENABLE_LOGGING)
+    target_link_libraries(nautilus-specialization PRIVATE spdlog::spdlog)
+endif ()
 
 if (ENABLE_MLIR_BACKEND)
     find_package(MLIR REQUIRED CONFIG)
-    # MLIR intrinsics need access to nautilus internal headers and MLIR/LLVM
-    target_include_directories(nautilus-specialization PRIVATE
-            $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>)
     target_include_directories(nautilus-specialization SYSTEM PRIVATE
             $<BUILD_INTERFACE:${MLIR_INCLUDE_DIRS}>)
     target_link_libraries(nautilus-specialization PRIVATE

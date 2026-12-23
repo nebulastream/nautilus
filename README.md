@@ -167,6 +167,7 @@ The [`docs/`](docs) directory has in-depth guides:
 | [Loop vectorization](docs/vectorization.md) | Compiling scalar loops over columns to vector instructions |
 | [SIMD](docs/simd.md) | The SIMD vector plugin |
 | [Builtins](docs/builtin.md) | The compiler builtins plugin (memory prefetch) |
+| [Specialization](docs/specialization.md) | The specialization plugin: assumptions, profiles, and functions that specialize themselves speculatively |
 | [GPU](docs/gpu.md) | The GPU plugin: kernels, launches, device memory, CUDA and Metal |
 | [Standard Library Plugin](docs/std-plugin.md) | Wrapping C++ standard library functions |
 

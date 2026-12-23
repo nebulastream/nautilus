@@ -9,15 +9,15 @@
 //   nautilus_assume_aligned(val<void*> ptr, int alignment)
 //       Promise that `ptr` is aligned to `alignment` bytes.
 //
-// Both hints are plain no-ops unless the MLIR backend is used with the
-// intrinsic pass enabled (`mlir.enableIntrinsics = true`). Static init in
-// the linked `nautilus-specialization` library registers the intrinsic
-// plugin with the MLIR backend automatically.
+// The MLIR backend hands the hints to LLVM (`mlir.enableIntrinsics = true`).
+// On the other backends a pass of the plugin folds what they decide. Static
+// init in the linked `nautilus-specialization` library registers both.
 //
 // This demo re-implements conditionalSum (from DemoJit.cpp) twice — once
 // plain, once annotated with assume hints — and dumps the generated LLVM IR
 // for both. Users can diff the two dumps to see the optimizer exploiting
-// the invariants.
+// the invariants. The plugin's other half, code that specializes itself for
+// what it sees at run time, is shown in DemoSpeculation.cpp.
 
 #include <cstdint>
 #include <cstdlib>
@@ -57,9 +57,7 @@ val<int32_t> conditionalSumHinted(val<int32_t> size, val<bool*> mask, val<int32_
 
 int main(int, char*[]) {
 	engine::Options options;
-	// Use the MLIR backend so the intrinsic hints have an effect. If MLIR is
-	// not compiled in, fall through — the hints still compile and run as
-	// no-ops under the other backends.
+	// Use the MLIR backend to see the hints in the LLVM IR.
 	options.setOption("engine.backend", std::string("mlir"));
 	options.setOption("mlir.enableIntrinsics", true);
 	// Dump the generated LLVM IR for both variants so users can diff them.
