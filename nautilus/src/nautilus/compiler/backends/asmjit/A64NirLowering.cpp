@@ -5,6 +5,7 @@
 #include "nautilus/compiler/backends/asmjit/A64PostRAPeepholePass.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitCodeMarks.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
+#include "nautilus/compiler/backends/asmjit/ConstantDivision.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
@@ -13,6 +14,7 @@
 #include "nautilus/nir/Inst.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include <algorithm>
+#include <array>
 #include <asmjit/a64.h>
 #include <asmjit/arm/armutils.h>
 #include <bit>
@@ -123,6 +125,9 @@ constexpr uint8_t kConstValue = 1;  ///< a constant that no code defines: consum
 constexpr uint8_t kAddressPart = 2; ///< an address computation that every consumer folds into its memory operand
 constexpr uint8_t kScaledIndex = 4; ///< a scaled index that every address add folds
 
+constexpr uint8_t kEmitsCompare = 1; ///< a `condbr` or `select` that emits the compare of its condition itself
+constexpr uint8_t kNotEmitted = 2;   ///< a compare that its users emit
+
 /// What a compare leaves for a branch to read: the flags under a condition, or a register that is compared with zero.
 struct Test {
 	std::optional<Gp> zeroReg;
@@ -142,8 +147,14 @@ struct Fn {
 	std::vector<uint32_t> scaledUses;  ///< uses as the scaled index of a foldable address add in the same block
 	std::vector<uint8_t> deferred;
 	std::vector<uint64_t> constBits;
-	std::vector<uint8_t> fusedCompare; ///< a `condbr` whose compare was not materialised
-	std::vector<uint8_t> shared;       ///< a block that is lowered twice (tail duplication): its values share registers
+	std::vector<uint32_t> soleUser;    ///< for a value with one use: the instruction that uses it
+	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare
+	std::vector<uint32_t> preds;       ///< the number of edges into each block
+	std::vector<uint8_t> converted;    ///< a block that was lowered into the branch that enters it (tryConvertIf)
+	uint32_t pendingChecks = 0;        ///< the calls after which a pending exception is looked for
+	bool hasLoop = false;
+	Gp exceptionFrame;           ///< the exception frame of this activation, if it is read once at the entry
+	std::vector<uint8_t> shared; ///< a block that is lowered twice (tail duplication): its values share registers
 	std::vector<Label> labels;
 	std::vector<std::optional<Mem>> allocas;
 	std::vector<std::function<void()>> cold;
@@ -177,6 +188,8 @@ public:
 		addressFusion_ = options.getOptionOrDefault<bool>("asmjit.enableAddressFusion", true);
 		inlining_ = options.getOptionOrDefault<bool>("asmjit.enableInlining", true);
 		loopRotation_ = options.getOptionOrDefault<bool>("asmjit.enableLoopRotation", true);
+		constantDivision_ = options.getOptionOrDefault<bool>("asmjit.enableConstantDivision", true);
+		ifConversion_ = options.getOptionOrDefault<bool>("asmjit.enableIfConversion", true);
 		tailDuplication_ = options.getOptionOrDefault<bool>("asmjit.enableTailDuplication", true);
 		inliningMaxOperations_ =
 		    static_cast<size_t>(options.getOptionOrDefault<int>("asmjit.inliningMaxOperations", 24));
@@ -215,6 +228,15 @@ public:
 		}
 		if (statistics_ != nullptr && branchFusion_ && loopRotation_) {
 			statistics_->add("asmjit.lowering.rotatedLoops", rotatedLoops_);
+		}
+		if (statistics_ != nullptr && branchFusion_ && selectCmov_) {
+			statistics_->add("asmjit.lowering.fusedSelects", fusedSelects_);
+		}
+		if (statistics_ != nullptr && constantDivision_) {
+			statistics_->add("asmjit.lowering.constantDivisions", constantDivisions_);
+		}
+		if (statistics_ != nullptr && ifConversion_) {
+			statistics_->add("asmjit.lowering.convertedIfs", convertedIfs_);
 		}
 		if (statistics_ != nullptr && tailDuplication_) {
 			statistics_->add("asmjit.lowering.duplicatedTails", duplicatedTails_);
@@ -259,10 +281,11 @@ private:
 	Fn* f_ = nullptr;
 
 	bool branchFusion_ = true, constFolding_ = true, selectCmov_ = true, lazyNarrowing_ = true, addressFusion_ = true,
-	     inlining_ = true, loopRotation_ = true, tailDuplication_ = true;
+	     inlining_ = true, loopRotation_ = true, tailDuplication_ = true, constantDivision_ = true,
+	     ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
-	        duplicatedTails_ = 0;
+	        duplicatedTails_ = 0, fusedSelects_ = 0, constantDivisions_ = 0, convertedIfs_ = 0;
 
 	Fn& F() {
 		return *f_;
@@ -462,6 +485,9 @@ private:
 		f.constBits.assign(n, 0);
 		f.fusedCompare.assign(n, 0);
 		f.shared.assign(f.blocks.size(), 0);
+		f.soleUser.assign(n, nir::NONE);
+		f.preds.assign(f.blocks.size(), 0);
+		f.converted.assign(f.blocks.size(), 0);
 		const auto& record = m_.functions[function];
 		f.allocas.assign(record.allocaCount, std::nullopt);
 		for (uint32_t b = 0; b < f.blocks.size(); ++b) {
@@ -472,9 +498,38 @@ private:
 		for (uint32_t id = 0; id < n; ++id) {
 			nir::forEachRef(f.insts[id], m_.extra.data(), nir::Level::SSA, [&](const uint32_t& ref) {
 				if (nir::isValueRef(ref) && ref < n) {
-					++f.useCount[ref];
+					f.soleUser[ref] = ++f.useCount[ref] == 1 ? id : nir::NONE;
 				}
 			});
+			countFlow(f, id);
+		}
+	}
+
+	/// Counts the edges into the blocks and the calls that may throw.
+	void countFlow(Fn& f, uint32_t id) {
+		const auto& inst = f.insts[id];
+		const auto countEdge = [&](uint32_t to) {
+			++f.preds[to];
+			f.hasLoop |= to <= f.blockOf[id];
+		};
+		switch (static_cast<N>(inst.op)) {
+		case N::Br:
+			countEdge(inst.a);
+			break;
+		case N::CondBr: {
+			const uint32_t* list = m_.extra.data() + inst.c;
+			countEdge(inst.b);
+			countEdge(list[2 + list[1]]);
+			break;
+		}
+		case N::Call:
+		case N::CallIndirect: {
+			const uint32_t* list = m_.extra.data() + inst.c;
+			f.pendingChecks += list[1 + list[0]] != nir::NO_UNWIND ? 1 : 0;
+			break;
+		}
+		default:
+			break;
 		}
 	}
 
@@ -651,6 +706,11 @@ private:
 			}
 		}
 
+		// see X64NirLowering.cpp: the frame stays the same until the function returns
+		if (fn.pendingChecks > 1 || (fn.pendingChecks == 1 && fn.hasLoop)) {
+			fn.exceptionFrame = emitCurrentExceptionFrame();
+		}
+
 		for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
 			lowerBlock(b);
 		}
@@ -667,10 +727,21 @@ private:
 		f_ = nullptr;
 	}
 
+	/// The block that is emitted after block `b`, or NONE.
+	uint32_t blockAfter(uint32_t b) const {
+		do {
+			++b;
+		} while (b < f_->blocks.size() && f_->converted[b] != 0);
+		return b < f_->blocks.size() ? b : nir::NONE;
+	}
+
 	void lowerBlock(uint32_t b) {
 		auto& f = F();
 		f.block = b;
-		f.nextBlock = b + 1 < f.blocks.size() ? b + 1 : nir::NONE;
+		if (f.converted[b] != 0) {
+			return;
+		}
+		f.nextBlock = blockAfter(b);
 		cc.bind(f.labels[b]);
 		const auto& block = f.blocks[b];
 		for (uint32_t k = block.argCount; k < block.count; ++k) {
@@ -1017,6 +1088,16 @@ private:
 		const bool checked = (inst.flags & 2) != 0;
 		const unsigned bits = bitsOf(t);
 		const unsigned ow = opBitsOf(t);
+		if (constantDivision_) {
+			if (const auto c = constOf(inst.b); c.has_value() && !constOf(inst.a).has_value()) {
+				const uint64_t divisor = extendBits(*c, bits, !isUnsigned);
+				// 0 and -1 may throw, or are not reached
+				if (divisor != 0 && (isUnsigned || divisor != ~uint64_t {0})) {
+					++constantDivisions_;
+					return lowerConstantDivision(op == N::Div, id, inst, t, isUnsigned, divisor);
+				}
+			}
+		}
 		// the operands of the division, narrow ones extended
 		Gp left = gp(inst.a), right = gp(inst.b);
 		if (bits < 32) {
@@ -1064,6 +1145,112 @@ private:
 			cc.msub(view(d, ow), view(q, ow), view(right, ow), view(left, ow));
 		}
 		narrowResult(d, t);
+	}
+
+	/// The low `bits` bits of `value`, sign- or zero-extended.
+	static uint64_t extendBits(uint64_t value, unsigned bits, bool sign) {
+		if (bits >= 64) {
+			return value;
+		}
+		value <<= 64 - bits;
+		return sign ? static_cast<uint64_t>(static_cast<int64_t>(value) >> (64 - bits)) : value >> (64 - bits);
+	}
+
+	/// Extends the narrow value in `src` of type `t` to the 64-bit register `dst`.
+	void emitExtend(const Gp& dst, const Gp& src, TypeId t, bool sign) {
+		switch (bitsOf(t)) {
+		case 8:
+		case 16:
+			extendNarrow(dst, src, bitsOf(t), sign);
+			break;
+		default:
+			sign ? cc.sxtw(dst.x(), src.w()) : cc.mov(dst.w(), src.w());
+			break;
+		}
+	}
+
+	/// Division by a constant that is neither 0 nor -1: shifts for a power of two, else the upper bits of a product
+	/// (ConstantDivision.hpp). All of it runs on X registers with the dividend extended.
+	void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeId t, bool isUnsigned,
+	                           uint64_t divisor) {
+		const unsigned bits = bitsOf(t);
+		const bool negative = !isUnsigned && static_cast<int64_t>(divisor) < 0;
+		const uint64_t magnitude = negative ? 0 - divisor : divisor;
+		const auto log = static_cast<unsigned>(std::countr_zero(magnitude));
+		Gp x = gp(inst.a);
+		if (bits < 64) {
+			const Gp wide = cc.newInt64();
+			emitExtend(wide, x, t, !isUnsigned);
+			x = wide;
+		}
+		const Gp d = defGp(id);
+		if (magnitude == 1) {
+			isDiv ? cc.mov(d.x(), x.x()) : cc.mov(d.x(), Imm(0));
+			return;
+		}
+		if (std::has_single_bit(magnitude)) {
+			if (isUnsigned) {
+				isDiv ? cc.lsr(d.x(), x.x(), Imm(log)) : cc.and_(d.x(), x.x(), Imm(magnitude - 1));
+				return;
+			}
+			// round toward zero: a negative dividend is moved up by |divisor| - 1 first
+			Gp sum = cc.newInt64();
+			if (log == 1) {
+				cc.add(sum.x(), x.x(), x.x(), arm::lsr(63));
+			} else {
+				Gp sign = cc.newInt64();
+				cc.asr(sign.x(), x.x(), Imm(63));
+				cc.add(sum.x(), x.x(), sign.x(), arm::lsr(64 - log));
+			}
+			if (isDiv) {
+				cc.asr(d.x(), sum.x(), Imm(log));
+				if (negative) {
+					cc.neg(d.x(), d.x());
+				}
+			} else {
+				cc.and_(sum.x(), sum.x(), Imm(~(magnitude - 1)));
+				cc.sub(d.x(), x.x(), sum.x());
+			}
+			return;
+		}
+		Gp quotient = cc.newInt64();
+		const auto narrow =
+		    bits < 64 ? narrowMagic(magnitude, isUnsigned ? bits : bits - 1, !isUnsigned) : NarrowMagic {};
+		const auto wide = narrow.fits  ? WideMagic {narrow.multiplier, narrow.shift, false}
+		                  : bits < 64  ? WideMagic {~uint64_t {0} / magnitude + 1, 0, false}
+		                  : isUnsigned ? unsignedMagic(magnitude)
+		                               : signedMagic(magnitude);
+		const Gp multiplier = gpConst(wide.multiplier);
+		if (narrow.fits) {
+			cc.mul(quotient.x(), x.x(), multiplier.x());
+		} else if (isUnsigned) {
+			cc.umulh(quotient.x(), x.x(), multiplier.x());
+		} else {
+			cc.smulh(quotient.x(), x.x(), multiplier.x());
+		}
+		unsigned shift = wide.shift;
+		if (wide.add && isUnsigned) {
+			Gp rest = cc.newInt64();
+			cc.sub(rest.x(), x.x(), quotient.x());
+			cc.add(quotient.x(), quotient.x(), rest.x(), arm::lsr(1));
+			--shift;
+		} else if (wide.add) {
+			cc.add(quotient.x(), quotient.x(), x.x());
+		}
+		if (shift != 0) {
+			isUnsigned ? cc.lsr(quotient.x(), quotient.x(), Imm(shift))
+			           : cc.asr(quotient.x(), quotient.x(), Imm(shift));
+		}
+		if (!isUnsigned) {
+			cc.add(quotient.x(), quotient.x(), x.x(), arm::lsr(63));
+		}
+		if (!isDiv) {
+			cc.msub(d.x(), quotient.x(), gpConst(magnitude).x(), x.x());
+		} else if (negative) {
+			cc.neg(d.x(), quotient.x());
+		} else {
+			cc.mov(d.x(), quotient.x());
+		}
 	}
 
 	void emitThrowArith() {
@@ -1178,6 +1365,37 @@ private:
 		return t;
 	}
 
+	/// `fcmp` sets NZCV so that these conditions, and their negations, have C++'s semantics for unordered operands.
+	static CC floatCondition(unsigned predicate) {
+		switch (predicate) {
+		case 0:
+			return CC::kEQ;
+		case 1:
+			return CC::kNE;
+		case 2:
+			return CC::kMI;
+		case 3:
+			return CC::kLS;
+		case 4:
+			return CC::kGT;
+		case 5:
+			return CC::kGE;
+		default:
+			throw RuntimeException("asmjit: an invalid compare predicate");
+		}
+	}
+
+	/// The compare of `cmp`, of integers or floats.
+	Test emitCompare(const nir::Inst& cmp, bool allowZeroTest) {
+		if (!isFp(typeOfRef(cmp.a))) {
+			return emitIntegerCompare(cmp, allowZeroTest);
+		}
+		cc.fcmp(vec(cmp.a), vec(cmp.b));
+		Test test;
+		test.cond = floatCondition(cmp.flags & 7);
+		return test;
+	}
+
 	void emitBranchOn(const Test& test, bool jumpIfTrue, const Label& target) {
 		if (test.zeroReg.has_value()) {
 			const bool branchIfZero = test.equalZero == jumpIfTrue;
@@ -1193,12 +1411,7 @@ private:
 	/// in that block, where its operands are still defined, because the compare dominates it.
 	uint32_t fusedCondBrOf(uint32_t id) const {
 		const auto& f = *f_;
-		const auto& cmp = f.insts[id];
 		if (!branchFusion_ || id + 1 >= f.insts.size() || f.blockOf[id + 1] != f.blockOf[id] || f.useCount[id] != 1) {
-			return nir::NONE;
-		}
-		// float compares need more than one flag and stay on the materialising path
-		if (isFp(typeOfRef(cmp.a))) {
 			return nir::NONE;
 		}
 		const auto& next = f.insts[id + 1];
@@ -1224,68 +1437,50 @@ private:
 				continue;
 			}
 			if (const auto branch = fusedCondBrOf(id); branch != nir::NONE) {
-				f.fusedCompare[branch] = 1;
+				f.fusedCompare[branch] = kEmitsCompare;
+				f.fusedCompare[id] = kNotEmitted;
+			} else if (const uint32_t user = f.soleUser[id]; branchFusion_ && selectCmov_ && user != nir::NONE &&
+			                                                 static_cast<N>(f.insts[user].op) == N::Select &&
+			                                                 f.insts[user].a == id &&
+			                                                 f.blockOf[user] == f.blockOf[id]) {
+				f.fusedCompare[user] = kEmitsCompare;
+				f.fusedCompare[id] = kNotEmitted;
 			}
 		}
 	}
 
 	void lowerCompare(uint32_t id, const nir::Inst& inst) {
-		if (fusedCondBrOf(id) != nir::NONE) {
-			return; // marked in `fusedCompare` by the analysis: the branch may be lowered before the compare
+		if (F().fusedCompare[id] == kNotEmitted) {
+			return; // its user emits it (a branch may be lowered before the compare)
 		}
-		const auto type = typeOfRef(inst.a);
-		const unsigned predicate = inst.flags & 7;
-		if (isFp(type)) {
-			cc.fcmp(vec(inst.a), vec(inst.b));
-			// fcmp sets NZCV so that these conditions give C++'s semantics for unordered operands
-			CC cond;
-			switch (predicate) {
-			case 0:
-				cond = CC::kEQ;
-				break;
-			case 1:
-				cond = CC::kNE;
-				break;
-			case 2:
-				cond = CC::kMI;
-				break;
-			case 3:
-				cond = CC::kLS;
-				break;
-			case 4:
-				cond = CC::kGT;
-				break;
-			case 5:
-				cond = CC::kGE;
-				break;
-			default:
-				throw RuntimeException("asmjit: an invalid compare predicate");
-			}
-			Gp d = defGp(id);
-			cc.cset(d.w(), Imm(static_cast<uint32_t>(cond)));
-			return;
-		}
-		const auto test = emitIntegerCompare(inst, false);
-		Gp d = destGp(id, inst.a);
+		const auto test = emitCompare(inst, false);
+		Gp d = isFp(typeOfRef(inst.a)) ? defGp(id) : destGp(id, inst.a);
 		cc.cset(d.w(), Imm(static_cast<uint32_t>(test.cond)));
 	}
 
 	void lowerSelect(uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
-		Gp cond = gp(inst.a);
 		if (selectCmov_) {
-			cc.cmp(cond.w(), Imm(0));
-			const Imm ne(static_cast<uint32_t>(CC::kNE));
+			CC holdsIf = CC::kNE;
+			if (F().fusedCompare[id] == kEmitsCompare) {
+				holdsIf = emitCompare(F().insts[inst.a], false).cond;
+				++fusedSelects_;
+			} else {
+				cc.cmp(gp(inst.a).w(), Imm(0));
+			}
+			// (loading a constant leaves the flags alone)
+			const Imm holds(static_cast<uint32_t>(holdsIf));
 			if (isFp(t)) {
 				Vec d = defVec(id, t);
-				cc.fcsel(d, vec(inst.b), vec(inst.c), ne);
+				cc.fcsel(d, vec(inst.b), vec(inst.c), holds);
 			} else {
 				const unsigned ow = opBitsOf(t);
 				Gp d = defGp(id);
-				cc.csel(view(d, ow), view(gpOrZero(inst.b), ow), view(gpOrZero(inst.c), ow), ne);
+				cc.csel(view(d, ow), view(gpOrZero(inst.b), ow), view(gpOrZero(inst.c), ow), holds);
 			}
 			return;
 		}
+		Gp cond = gp(inst.a);
 		Label falsePath = cc.newLabel(), done = cc.newLabel();
 		AsmReg d = isFp(t) ? AsmReg(defVec(id, t)) : AsmReg(defGp(id));
 		cc.cbz(cond.w(), falsePath);
@@ -1542,6 +1737,7 @@ private:
 	struct Copy {
 		BaseReg dst;
 		Ref src;
+		BaseReg reg {}; ///< read instead of the register of `src` when valid
 	};
 
 	void emitEdge(uint32_t target, std::span<const uint32_t> args) {
@@ -1569,10 +1765,10 @@ private:
 		std::vector<Move> moves;
 		std::vector<Copy> constants;
 		for (auto& copy : copies) {
-			if (constOf(copy.src).has_value()) {
+			if (!copy.reg.isValid() && constOf(copy.src).has_value()) {
 				constants.push_back(copy);
 			} else {
-				const auto& src = regOf(copy.src);
+				const auto& src = copy.reg.isValid() ? copy.reg : regOf(copy.src);
 				if (src.id() != copy.dst.id()) {
 					moves.push_back({copy.dst, src});
 				}
@@ -1655,7 +1851,7 @@ private:
 		const auto& cmp = f.insts[cmpId];
 		const auto& br = f.insts[brId];
 		if (static_cast<N>(cmp.op) != N::Cmp || static_cast<N>(br.op) != N::CondBr || br.a != cmpId ||
-		    f.useCount[cmpId] != 1 || isFp(typeOfRef(cmp.a))) {
+		    f.useCount[cmpId] != 1) {
 			return false;
 		}
 		const uint32_t* list = m_.extra.data() + br.c;
@@ -1667,7 +1863,7 @@ private:
 		if (falseArgc != 0) {
 			return false;
 		}
-		const auto test = emitIntegerCompare(cmp, true);
+		const auto test = emitCompare(cmp, true);
 		emitBranchOn(test, true, f.labels[trueBlock]);
 		cc.b(f.labels[falseBlock]);
 		++rotatedLoops_;
@@ -1726,6 +1922,156 @@ private:
 		return true;
 	}
 
+	/// The condition of a branch; as flags only unless `allowZeroTest`.
+	Test emitBranchCondition(uint32_t id, const nir::Inst& inst, bool allowZeroTest) {
+		if (F().fusedCompare[id] != 0) {
+			++fusedBranches_;
+			return emitCompare(F().insts[inst.a], allowZeroTest);
+		}
+		Test test;
+		if (allowZeroTest) {
+			test.zeroReg = gp(inst.a).w();
+			test.equalZero = false;
+		} else {
+			cc.cmp(gp(inst.a).w(), Imm(0));
+			test.cond = CC::kNE;
+		}
+		return test;
+	}
+
+	/// One side of an `if`: the block where it joins the other side, the arguments it passes there, and the block that
+	/// computes them, if there is one.
+	struct Arm {
+		uint32_t join = nir::NONE;
+		std::span<const uint32_t> args;
+		uint32_t block = nir::NONE;
+	};
+
+	/// The side of an `if` that enters `target`; an arm of its own is a block that only this branch enters and that
+	/// does nothing but a few cheap integer operations. `budget` is what is left for them.
+	Arm armOf(uint32_t target, std::span<const uint32_t> args, uint32_t& budget) {
+		auto& f = F();
+		const Arm direct {target, args, nir::NONE};
+		const auto& block = f.blocks[target];
+		if (f.preds[target] != 1 || block.argCount != 0 || block.count - 1u > budget || target <= f.block ||
+		    (block.flags & nir::BLOCK_LANDING_PAD) != 0) {
+			return direct;
+		}
+		const auto& last = f.insts[block.first + block.count - 1];
+		if (static_cast<N>(last.op) != N::Br) {
+			return direct;
+		}
+		for (uint32_t i = block.first; i + 1 < block.first + block.count; ++i) {
+			const auto& inst = f.insts[i];
+			if (isFp(static_cast<TypeId>(inst.type))) {
+				return direct;
+			}
+			switch (static_cast<N>(inst.op)) {
+			case N::Add:
+			case N::Sub:
+			case N::BAnd:
+			case N::BOr:
+			case N::BXor:
+			case N::BNot:
+				break;
+			case N::Cast:
+				if ((inst.flags & 15) <= 2) {
+					break;
+				}
+				return direct;
+			case N::Shl:
+			case N::Shr:
+				if (constOf(inst.b).has_value()) {
+					break;
+				}
+				return direct;
+			default:
+				return direct;
+			}
+		}
+		budget -= block.count - 1u;
+		const uint32_t* list = m_.extra.data() + last.c;
+		return {last.a, std::span<const uint32_t>(list + 1, list[0]), target};
+	}
+
+	/// `if (c) x = x + 1;` and the like without a branch: the arms are computed ahead of the condition, and conditional
+	/// moves choose the values that they pass to the block where they join. A few cycles at most, where a branch on
+	/// data that does not repeat costs a misprediction every other time.
+	bool tryConvertIf(uint32_t id, const nir::Inst& inst, std::pair<uint32_t, std::span<const uint32_t>> onTrue,
+	                  std::pair<uint32_t, std::span<const uint32_t>> onFalse) {
+		constexpr uint32_t MAX_OPERATIONS = 2, MAX_SELECTS = 2;
+		auto& f = F();
+		if (!ifConversion_) {
+			return false;
+		}
+		// a branch that is known to go one way almost always is predicted
+		const uint32_t probability = m_.extra[inst.c];
+		if (probability != nir::NONE && (probability < (1u << 28) || probability > ~(1u << 28))) {
+			return false;
+		}
+		uint32_t budget = MAX_OPERATIONS;
+		const Arm yes = armOf(onTrue.first, onTrue.second, budget);
+		const Arm no = armOf(onFalse.first, onFalse.second, budget);
+		if (yes.join != no.join) {
+			return false;
+		}
+		uint32_t selects = 0;
+		for (size_t i = 0; i < yes.args.size(); ++i) {
+			if (yes.args[i] != no.args[i]) {
+				if (++selects > MAX_SELECTS || isFp(typeOfRef(yes.args[i]))) {
+					return false;
+				}
+			}
+		}
+		const uint32_t here = f.block;
+		for (const Arm& arm : {yes, no}) {
+			if (arm.block == nir::NONE) {
+				continue;
+			}
+			f.converted[arm.block] = 1; // lowered here, and never entered
+			f.block = arm.block;
+			const auto& block = f.blocks[arm.block];
+			for (uint32_t k = 0; k + 1 < block.count; ++k) {
+				lowerInstruction(block.first + k);
+			}
+			f.block = here;
+		}
+		std::vector<Copy> copies;
+		copies.reserve(yes.args.size());
+		std::array<Gp, MAX_SELECTS> onTrueReg, onFalseReg, chosen;
+		std::array<unsigned, MAX_SELECTS> widths {};
+		selects = 0;
+		for (size_t i = 0; i < yes.args.size(); ++i) {
+			Copy copy {argRegOf(yes.join, static_cast<uint32_t>(i)), yes.args[i]};
+			if (yes.args[i] != no.args[i]) {
+				onTrueReg[selects] = gpOrZero(yes.args[i]);
+				onFalseReg[selects] = gpOrZero(no.args[i]);
+				chosen[selects] = cc.newInt64();
+				widths[selects] = opBitsOf(typeOfRef(yes.args[i]));
+				copy.reg = chosen[selects];
+				++selects;
+			}
+			copies.push_back(copy);
+		}
+		if (selects != 0) {
+			const Imm holds(static_cast<uint32_t>(emitBranchCondition(id, inst, false).cond));
+			for (uint32_t k = 0; k < selects; ++k) {
+				cc.csel(view(chosen[k], widths[k]), view(onTrueReg[k], widths[k]), view(onFalseReg[k], widths[k]),
+				        holds);
+			}
+		}
+		emitParallelCopy(std::move(copies));
+		++convertedIfs_;
+		f.nextBlock = blockAfter(here);
+		if (tryRotateLoop(yes.join)) {
+			return true;
+		}
+		if (yes.join != f.nextBlock) {
+			cc.b(f.labels[yes.join]);
+		}
+		return true;
+	}
+
 	void lowerCondBr(uint32_t id, const nir::Inst& inst) {
 		auto& f = F();
 		const uint32_t* list = m_.extra.data() + inst.c;
@@ -1745,14 +2091,10 @@ private:
 			}
 			return;
 		}
-		Test test;
-		if (f.fusedCompare[id] != 0) {
-			test = emitIntegerCompare(f.insts[inst.a], true);
-			++fusedBranches_;
-		} else {
-			test.zeroReg = gp(inst.a).w();
-			test.equalZero = false;
+		if (tryConvertIf(id, inst, {inst.b, trueArgs}, {falseBlock, falseArgs})) {
+			return;
 		}
+		const Test test = emitBranchCondition(id, inst, true);
 
 		if (trueArgc == 0 && falseArgc == 0) {
 			if (trueBlock == f.nextBlock) {
@@ -1852,19 +2194,26 @@ private:
 		return {std::span<const uint32_t>(list + 1, argc), list[1 + argc], list[2 + argc]};
 	}
 
+	Gp emitCurrentExceptionFrame() {
+		FuncSignature sig;
+		sig.setRet(::asmjit::TypeId::kUIntPtr);
+		Gp function = cc.newIntPtr();
+		cc.mov(function, reinterpret_cast<uint64_t>(&currentExceptionFrame));
+		InvokeNode* node = nullptr;
+		cc.invoke(&node, function, sig);
+		// (a copy of its own, for a register that survives the calls)
+		Gp result = cc.newIntPtr(), frame = cc.newIntPtr();
+		node->setRet(0, result);
+		cc.mov(frame, result);
+		return frame;
+	}
+
 	void emitCheckPending(uint32_t unwind) {
 		if (unwind == nir::NO_UNWIND) {
 			return;
 		}
 		const Label target = unwindLabel(unwind);
-		FuncSignature frameSig;
-		frameSig.setRet(::asmjit::TypeId::kUIntPtr);
-		InvokeNode* frameInvoke = nullptr;
-		Gp frameFn = cc.newIntPtr();
-		cc.mov(frameFn, reinterpret_cast<uint64_t>(&currentExceptionFrame));
-		cc.invoke(&frameInvoke, frameFn, frameSig);
-		Gp frame = cc.newIntPtr();
-		frameInvoke->setRet(0, frame);
+		const Gp frame = F().exceptionFrame.isValid() ? F().exceptionFrame : emitCurrentExceptionFrame();
 		Gp pending = cc.newIntPtr();
 		cc.ldr(pending, a64::ptr(frame, static_cast<int32_t>(offsetof(ExceptionFrame, pending))));
 		cc.cbnz(pending, target);
