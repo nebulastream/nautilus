@@ -21,10 +21,7 @@ using nir::TypeId;
 using nir::TypeWord;
 
 bool usesExtensions(const nir::Module& module) {
-	uint32_t seen = 0;
-	for (const auto& inst : module.insts) {
-		seen |= (inst.op & 0xFF00u) | (inst.type & 0xF0u);
-	}
+	uint32_t seen = nir::extensionBits(module.insts);
 	for (const auto& constant : module.consts.records()) {
 		seen |= constant.type & 0xF0u;
 	}

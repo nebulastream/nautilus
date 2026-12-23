@@ -145,7 +145,8 @@ uint32_t copyIntrinsic() {
 }
 
 /// The type `simd.vec<T,N>`. Every instance is registered on every host; one that is wider than the registers of this
-/// CPU is marked unavailable and has no C type, and its operations run through the fallbacks (04 §3.2).
+/// CPU is marked unavailable and has no C type: a value of it lives in memory or, in MLIR, in several registers (04
+/// §3.2).
 template <class T, size_t N>
 NirType vectorType() {
 	static const NirType type = [] {

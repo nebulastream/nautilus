@@ -71,6 +71,10 @@ public:
 	/// Register a plugin instance. Thread-safe.
 	void addPlugin(std::shared_ptr<AsmJitIntrinsicPlugin> plugin);
 
+	/// The handlers of every plugin registered so far. A compile holds them without copying: a plugin that is added
+	/// later makes a new table.
+	std::shared_ptr<const AsmJitIntrinsicManager> handlers() const;
+
 	/// Populate `manager` with the union of intrinsics from every registered plugin.
 	void registerAllIntrinsics(AsmJitIntrinsicManager& manager) const;
 
@@ -86,7 +90,7 @@ private:
 	/// Handlers harvested as each plugin is added, so an intrinsic's identity
 	/// exists in the IntrinsicRegistry from the moment its plugin is
 	/// registered — which is before any graph that calls it is converted.
-	AsmJitIntrinsicManager harvested_;
+	std::shared_ptr<const AsmJitIntrinsicManager> harvested_ = std::make_shared<const AsmJitIntrinsicManager>();
 };
 
 } // namespace nautilus::compiler::asmjit

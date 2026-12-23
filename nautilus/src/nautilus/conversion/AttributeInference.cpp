@@ -49,6 +49,19 @@ struct Scratch {
 	std::vector<std::pair<uint32_t, uint32_t>> stack;
 };
 
+/// What the extension operations of a function do: they never throw and always return, but they may access memory.
+[[gnu::noinline, gnu::cold]] void addExtensionEffects(std::span<const Inst> insts, Local& local) {
+	for (const auto& inst : insts) {
+		if (inst.op < FIRST_EXTENSION_OP) {
+			continue;
+		}
+		const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
+		const auto effects = info != nullptr ? info->effects : ext::EffectClass::ReadWrite;
+		local.reads |= effects == ext::EffectClass::Read || effects == ext::EffectClass::ReadWrite;
+		local.writes |= effects == ext::EffectClass::Write || effects == ext::EffectClass::ReadWrite;
+	}
+}
+
 Local analyze(const Module& m, uint32_t f, Scratch& scratch) {
 	Local local;
 	const auto insts = m.functionInsts(f);
@@ -107,13 +120,6 @@ Local analyze(const Module& m, uint32_t f, Scratch& scratch) {
 			break;
 		}
 		default:
-			if (inst.op >= FIRST_EXTENSION_OP) {
-				// an extension operation never throws and always returns, but it may access memory
-				const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
-				const auto effects = info != nullptr ? info->effects : ext::EffectClass::ReadWrite;
-				local.reads |= effects == ext::EffectClass::Read || effects == ext::EffectClass::ReadWrite;
-				local.writes |= effects == ext::EffectClass::Write || effects == ext::EffectClass::ReadWrite;
-			}
 			break;
 		}
 	}
@@ -180,6 +186,11 @@ InferenceStatistics inferAttributes(const Module& m, std::vector<FunctionRecord>
 	static thread_local Scratch scratch;
 	for (uint32_t f = 0; f < count; ++f) {
 		locals[f] = analyze(m, f, scratch);
+	}
+	if (extensionBits(m.insts) != 0) [[unlikely]] {
+		for (uint32_t f = 0; f < count; ++f) {
+			addExtensionEffects(m.functionInsts(f), locals[f]);
+		}
 	}
 
 	// strongly connected components of the call graph (Tarjan, iterative); a component is complete when all of its

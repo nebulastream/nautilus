@@ -1,7 +1,11 @@
 #pragma once
 
 #include <array>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <span>
 
 namespace nautilus::nir {
 
@@ -83,6 +87,30 @@ struct Inst {
 	bool operator==(const Inst&) const = default;
 };
 static_assert(sizeof(Inst) == 16 && alignof(Inst) == 4, "Inst is 16 bytes, 4-byte aligned");
+
+/// Not zero if one of the instructions is an extension operation or defines a value of an extension type. Every compile
+/// asks this about every instruction, so the loop reads the word that holds both, eight instructions at a time.
+inline uint32_t extensionBits(std::span<const Inst> insts) {
+	static_assert(offsetof(Inst, flags) < sizeof(uint32_t));
+	using Words = std::array<uint32_t, sizeof(Inst) / sizeof(uint32_t)>;
+	constexpr uint32_t mask = std::bit_cast<Words>(Inst {0xFF00, 0xF0, 0, 0, 0, 0})[0];
+	auto head = [](const Inst& inst) {
+		uint32_t word;
+		std::memcpy(&word, &inst, sizeof(word));
+		return word;
+	};
+	uint32_t all = 0;
+	const Inst* inst = insts.data();
+	const Inst* const end = inst + insts.size();
+	for (const Inst* const last = end - insts.size() % 8; inst != last; inst += 8) {
+		all |= head(inst[0]) | head(inst[1]) | head(inst[2]) | head(inst[3]);
+		all |= head(inst[4]) | head(inst[5]) | head(inst[6]) | head(inst[7]);
+	}
+	for (; inst != end; ++inst) {
+		all |= head(*inst);
+	}
+	return all & mask;
+}
 
 struct OpInfo {
 	const char* name;

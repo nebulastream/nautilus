@@ -36,19 +36,25 @@ void AsmJitIntrinsicPluginRegistry::addPlugin(std::shared_ptr<AsmJitIntrinsicPlu
 		// what makes a call to it read as Intrinsic in the IR, and that
 		// happens during trace-to-IR conversion -- so the identities have to
 		// exist by then, not merely by the time a backend lowers.
-		plugin->registerIntrinsics(harvested_);
+		auto next = std::make_shared<AsmJitIntrinsicManager>(*harvested_);
+		plugin->registerIntrinsics(*next);
+		harvested_ = std::move(next);
 	}
 	plugins_.push_back(std::move(plugin));
 }
 
 bool AsmJitIntrinsicPluginRegistry::handles(IntrinsicTarget target) const {
 	std::lock_guard lock(mutex_);
-	return harvested_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target)).has_value();
+	return harvested_->getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target)).has_value();
 }
 
 void AsmJitIntrinsicPluginRegistry::registerAllIntrinsics(AsmJitIntrinsicManager& manager) const {
+	manager.merge(*handlers());
+}
+
+std::shared_ptr<const AsmJitIntrinsicManager> AsmJitIntrinsicPluginRegistry::handlers() const {
 	std::lock_guard lock(mutex_);
-	manager.merge(harvested_);
+	return harvested_;
 }
 
 AsmJitIntrinsicPluginRegistry& AsmJitIntrinsicPluginRegistry::instance() {

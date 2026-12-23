@@ -410,7 +410,7 @@ private:
 		std::vector<std::pair<uint32_t, Ref>> entries; // destructor callee, object address
 	};
 
-	uint32_t newTemp(Kind kind, TypeId type, uint32_t block) {
+	[[gnu::always_inline]] uint32_t newTemp(Kind kind, TypeId type, uint32_t block) {
 		Temp t;
 		t.kind = kind;
 		t.type = type;
@@ -496,7 +496,7 @@ private:
 	[[gnu::noinline]] void convertBoolDiamond(uint32_t b, const Inst& branch, Ref value);
 
 	// ---- extension operations (04 §3.3): the shape of the operation says what its fields and payload words are ------
-	[[gnu::noinline]] void convertExtension(uint32_t b, uint32_t id, const Inst& inst);
+	[[gnu::noinline, gnu::cold]] void convertExtension(uint32_t b, uint32_t id, const Inst& inst);
 	/// The payload list of an extension operation, its count word included; empty if it has none.
 	std::span<uint32_t> payloadOf(const Temp& temp) {
 		if (temp.aux == NONE) {
@@ -564,7 +564,8 @@ private:
 	void enterBlockForCse(uint32_t b);
 	static uint64_t hashOf(const AvailKey& k);
 	Ref findAvailable(const AvailKey& key, uint32_t b) const;
-	void addAvailable(const AvailKey& key, uint32_t b, Ref value);
+	// inlined into the conversion of every pure instruction, whatever else calls it
+	[[gnu::always_inline]] inline void addAvailable(const AvailKey& key, uint32_t b, Ref value);
 	/// Whether `ni` may be shared, and the key that says so; calls are keyed on their argument list.
 	bool availKey(const Inst& ni, uint32_t b, std::span<const uint32_t> args, AvailKey& key) const;
 	std::vector<AvailEntry> availEntries_;
@@ -577,9 +578,11 @@ private:
 
 	// ---- emission ----------------------------------------------------------------------------------------------
 
-	void emit();
 	/// Appends the block after a bool diamond, if nothing else enters it, to the block that headed the diamond.
 	[[gnu::noinline]] void joinDiamonds();
+	/// Without extension operations in the function, the loops over its instructions do not look for them.
+	template <bool Extensions>
+	[[gnu::noinline]] void emit();
 	/// The arguments a branch along `edge` passes: the live phis of its target, in order, appended to `list_`.
 	void appendBranchArgs(uint32_t edge);
 	/// Whether a backend without unwind tables makes the call through a capture thunk: an external callee, an
@@ -610,6 +613,7 @@ private:
 	bool optimize_ = true;
 	bool countExceptions_ = false;
 	bool useExtensionTraits_ = true;
+	bool hasExtensions_ = false; // the function has an extension operation
 	uint32_t f_ = 0;
 	const FunctionRecord* rec_ = nullptr;
 	std::span<const Inst> insts_;
@@ -1627,7 +1631,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 		break;
 	}
 	const auto* info = coreOpInfo(inst.op);
-	if (info == nullptr) {
+	if (info == nullptr) [[unlikely]] {
 		return convertExtension(b, id, inst);
 	}
 	Inst ni = inst;
@@ -1850,6 +1854,7 @@ void FunctionConverter::convertExtension(uint32_t b, uint32_t id, const Inst& in
 	if (info == nullptr) {
 		fail(f_, "the extension operation " + std::to_string(inst.op) + ", which is not registered");
 	}
+	hasExtensions_ = true;
 	auto define = [&](Ref value) {
 		if (isVariable_[id]) {
 			setDef(id, b, value);
@@ -2062,6 +2067,7 @@ void FunctionConverter::joinDiamonds() {
 	emitOrder_.resize(kept);
 }
 
+template <bool Extensions>
 void FunctionConverter::emit() {
 	Builder builder(out());
 	builder.setTrackUses(false); // nobody asks for the use counts here
@@ -2123,9 +2129,11 @@ void FunctionConverter::emit() {
 						continue;
 					}
 					const auto* info = coreOpInfo(temp.inst.op);
-					if (info == nullptr) {
-						changed += refoldExtension(t);
-						continue;
+					if constexpr (Extensions) {
+						if (info == nullptr) {
+							changed += refoldExtension(t);
+							continue;
+						}
 					}
 					if (!(info->flags & OpPure)) {
 						continue;
@@ -2179,11 +2187,13 @@ void FunctionConverter::emit() {
 			for (auto t : bodyOf(b)) {
 				const auto& inst = temps_[t].inst;
 				const auto* info = coreOpInfo(inst.op);
-				if (info == nullptr) {
-					if (!isPureExtension(extensionInfo(inst.op))) {
-						mark(t);
+				if constexpr (Extensions) {
+					if (info == nullptr) {
+						if (!isPureExtension(extensionInfo(inst.op))) {
+							mark(t);
+						}
+						continue;
 					}
-					continue;
 				}
 				const bool checkedDivision =
 				    (inst.op == static_cast<uint16_t>(Op::Div) || inst.op == static_cast<uint16_t>(Op::Rem)) &&
@@ -2244,10 +2254,12 @@ void FunctionConverter::emit() {
 				continue;
 			}
 			const auto* info = coreOpInfo(temp.inst.op);
-			if (info == nullptr) {
-				Inst copy = temp.inst;
-				forEachExtensionRef(copy, payloadOf(temp).data(), mark);
-				continue;
+			if constexpr (Extensions) {
+				if (info == nullptr) {
+					Inst copy = temp.inst;
+					forEachExtensionRef(copy, payloadOf(temp).data(), mark);
+					continue;
+				}
 			}
 			if (info->a == OperandKind::Value || info->a == OperandKind::ValueOpt) {
 				mark(temp.inst.a);
@@ -2357,7 +2369,7 @@ void FunctionConverter::emit() {
 			Inst inst = temp.inst;
 			const auto op = static_cast<Op>(inst.op);
 			const auto* info = coreOpInfo(inst.op);
-			if (info == nullptr) {
+			if (Extensions && info == nullptr) {
 				const auto payload = payloadOf(temp);
 				list_.assign(payload.begin(), payload.end());
 				forEachExtensionRef(inst, list_.data(), [&](uint32_t& r) { r = finalRef(r); });
@@ -2486,6 +2498,7 @@ void FunctionConverter::reset(uint32_t function) {
 
 void FunctionConverter::run(uint32_t function) {
 	reset(function);
+	hasExtensions_ = false;
 	analyze();
 	buildCfg();
 	orderBlocks();
@@ -2537,7 +2550,7 @@ void FunctionConverter::run(uint32_t function) {
 			fail(f_, "block ^b" + std::to_string(b) + " was never sealed");
 		}
 	}
-	emit();
+	hasExtensions_ ? emit<true>() : emit<false>();
 }
 
 } // namespace

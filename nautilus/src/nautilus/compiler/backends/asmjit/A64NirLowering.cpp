@@ -2547,9 +2547,12 @@ private:
 	/// Whether a plugin registered a handler for the native function of callee `index`; the answer is kept, so that a
 	/// function called often is looked up once.
 	bool hasHandler(uint32_t index, void* target) {
-		if (intrinsics_.empty()) {
-			return false;
+		if (index < handled_.size() && handled_[index] >= 0) {
+			return handled_[index] != 0;
 		}
+		return lookUpHandler(index, target);
+	}
+	[[gnu::noinline]] bool lookUpHandler(uint32_t index, void* target) {
 		if (handled_.empty()) {
 			handled_.assign(m_.callees.size(), -1);
 		}
@@ -2841,10 +2844,12 @@ NirLowerResult lowerNirModule(const nir::Module& module, ::asmjit::JitRuntime& r
 		code.setLogger(&asmLogger);
 	}
 
-	AsmJitIntrinsicManager intrinsicManager;
+	std::shared_ptr<const AsmJitIntrinsicManager> handlers;
 	if (options.getOptionOrDefault<bool>("asmjit.enableIntrinsics", true)) {
-		AsmJitIntrinsicPluginRegistry::instance().registerAllIntrinsics(intrinsicManager);
+		handlers = AsmJitIntrinsicPluginRegistry::instance().handlers();
 	}
+	static const AsmJitIntrinsicManager noHandlers;
+	const auto& intrinsicManager = handlers != nullptr ? *handlers : noHandlers;
 
 	Lowerer lowerer(module, code, options, statistics, intrinsicManager, host);
 	std::string asmjitIR;
