@@ -595,6 +595,20 @@ TEST_CASE("exceptional cleanups run in reverse construction order across backend
 	}
 }
 
+// No generated code is involved: this fails if an object of the library brings its own typeinfo of std::exception
+// (see the -fno-exceptions of the files built without RTTI in backends/mlir/CMakeLists.txt).
+TEST_CASE("the library does not replace the typeinfo of the standard exceptions") {
+	std::string caught;
+	try {
+		throw std::runtime_error("host");
+	} catch (const std::exception& e) {
+		caught = e.what();
+	} catch (...) {
+		caught = "not a std::exception";
+	}
+	REQUIRE(caught == "host");
+}
+
 TEST_CASE("interpreter invokes use native C++ exception unwinding") {
 	auto engine = makeInterpreterEngine();
 	auto function = engine.registerFunction(invokeThrowingWithStruct);

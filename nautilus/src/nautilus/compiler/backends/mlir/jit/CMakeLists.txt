@@ -19,5 +19,5 @@ get_filename_component(_nautilus_target_dir
 set_source_files_properties(
         ${CMAKE_CURRENT_SOURCE_DIR}/MLIRJit.cpp
         DIRECTORY ${_nautilus_target_dir}
-        PROPERTIES COMPILE_OPTIONS -fno-rtti
+        PROPERTIES COMPILE_OPTIONS "-fno-rtti;-fno-exceptions"
 )
