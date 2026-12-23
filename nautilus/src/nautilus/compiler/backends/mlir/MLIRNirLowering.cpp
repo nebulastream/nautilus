@@ -975,7 +975,8 @@ private:
 			// used. LLVM drops what follows a `noreturn` call.
 			M::func::CallOp::create(builder_, loc_, symbol, M::TypeRange {}, M::ValueRange {});
 			llvm::SmallVector<M::Value, 1> results;
-			for (const auto type : llvm::cast<M::func::FuncOp>(region->getParentOp()).getResultTypes()) {
+			auto function = llvm::cast<M::func::FuncOp>(region->getParentOp());
+			for (const M::Type type : function.getResultTypes()) {
 				results.push_back(M::LLVM::PoisonOp::create(builder_, loc_, type));
 			}
 			M::func::ReturnOp::create(builder_, loc_, results);
