@@ -1,0 +1,173 @@
+// -*- C++ -*-
+// The part of the Metal standard library that generated kernels use, on the host. The address spaces are those of
+// Clang, which checks them as strictly as the Metal compiler does: a pointer in the wrong space does not compile.
+#pragma once
+#include <cstdint>
+#include <cstring>
+
+#define kernel
+#define thread
+#define device __attribute__((address_space(1)))
+#define constant __attribute__((address_space(2)))
+#define threadgroup __attribute__((address_space(3)))
+
+typedef unsigned char uchar;
+typedef unsigned short ushort;
+typedef unsigned int uint;
+typedef unsigned long ulong;
+struct uint2 {
+	uint x, y;
+};
+struct uint3 {
+	uint x, y, z;
+};
+typedef ulong ulong2 __attribute__((ext_vector_type(2)));
+
+extern "C" void nautilus_gpu_sync_threads();
+namespace nautilus::gpu::runtime {
+enum class WarpOp : uint8_t { Shuffle, ShuffleXor, Any, All, Ballot };
+uint64_t warpExchange(WarpOp op, uint64_t value, uint32_t operand) noexcept;
+} // namespace nautilus::gpu::runtime
+
+template <typename To, typename From>
+To as_type(From value) {
+	static_assert(sizeof(To) == sizeof(From));
+	To result;
+	memcpy(&result, &value, sizeof(To));
+	return result;
+}
+
+namespace metal {
+
+#define NAUT_MATH1(name)                                                                                               \
+	inline float name(float x) {                                                                                       \
+		return __builtin_##name##f(x);                                                                                 \
+	}
+#define NAUT_MATH2(name)                                                                                               \
+	inline float name(float x, float y) {                                                                              \
+		return __builtin_##name##f(x, y);                                                                              \
+	}
+NAUT_MATH1(fabs) NAUT_MATH1(sin) NAUT_MATH1(cos) NAUT_MATH1(tan) NAUT_MATH1(asin) NAUT_MATH1(acos) NAUT_MATH1(atan)
+NAUT_MATH1(sinh) NAUT_MATH1(cosh) NAUT_MATH1(tanh) NAUT_MATH1(exp) NAUT_MATH1(exp2) NAUT_MATH1(log) NAUT_MATH1(log2)
+NAUT_MATH1(log10) NAUT_MATH1(sqrt) NAUT_MATH1(ceil) NAUT_MATH1(floor) NAUT_MATH1(trunc) NAUT_MATH1(round)
+NAUT_MATH1(rint) NAUT_MATH2(atan2) NAUT_MATH2(pow) NAUT_MATH2(copysign) NAUT_MATH2(fmod)
+inline float fma(float x, float y, float z) {
+	return __builtin_fmaf(x, y, z);
+}
+
+template <typename T>
+T popcount(T x) {
+	return static_cast<T>(__builtin_popcountll(x));
+}
+template <typename T>
+T clz(T x) {
+	return static_cast<T>(x == 0 ? sizeof(T) * 8 : __builtin_clzll(x) - (64 - sizeof(T) * 8));
+}
+template <typename T>
+T ctz(T x) {
+	return static_cast<T>(x == 0 ? sizeof(T) * 8 : __builtin_ctzll(x));
+}
+
+// ---- synchronization
+enum class mem_flags { mem_none = 0, mem_device = 1, mem_threadgroup = 2 };
+inline mem_flags operator|(mem_flags a, mem_flags b) {
+	return static_cast<mem_flags>(static_cast<int>(a) | static_cast<int>(b));
+}
+inline void threadgroup_barrier(mem_flags) {
+	nautilus_gpu_sync_threads();
+}
+
+using nautilus::gpu::runtime::warpExchange;
+using nautilus::gpu::runtime::WarpOp;
+template <typename T>
+T naut_exchange(WarpOp op, T value, ushort operand) {
+	uint64_t word = 0;
+	memcpy(&word, &value, sizeof(T));
+	word = warpExchange(op, word, operand);
+	memcpy(&value, &word, sizeof(T));
+	return value;
+}
+template <typename T>
+T simd_shuffle(T value, ushort lane) {
+	return naut_exchange(WarpOp::Shuffle, value, lane);
+}
+template <typename T>
+T simd_shuffle_xor(T value, ushort mask) {
+	return naut_exchange(WarpOp::ShuffleXor, value, mask);
+}
+inline bool simd_any(bool c) {
+	return warpExchange(WarpOp::Any, c, 0) != 0;
+}
+inline bool simd_all(bool c) {
+	return warpExchange(WarpOp::All, c, 0) != 0;
+}
+class simd_vote {
+public:
+	typedef ulong vote_t;
+	explicit simd_vote(vote_t v) : v_(v) {
+	}
+	explicit operator vote_t() const {
+		return v_;
+	}
+
+private:
+	vote_t v_;
+};
+inline simd_vote simd_ballot(bool c) {
+	return simd_vote(warpExchange(WarpOp::Ballot, c, 0));
+}
+
+// ---- atomics: one GPU thread runs at a time
+template <typename T>
+struct _atomic {
+	T value;
+};
+typedef _atomic<int> atomic_int;
+typedef _atomic<uint> atomic_uint;
+typedef _atomic<float> atomic_float; // in device memory only
+enum memory_order { memory_order_relaxed };
+
+#define NAUT_ATOMIC(name, expression)                                                                                  \
+	template <typename T>                                                                                              \
+	T name(volatile device _atomic<T>* p, decltype(T()) v, memory_order) {                                             \
+		T old = p->value;                                                                                              \
+		p->value = expression;                                                                                         \
+		return old;                                                                                                    \
+	}                                                                                                                  \
+	template <typename T>                                                                                              \
+	T name(volatile threadgroup _atomic<T>* p, decltype(T()) v, memory_order) {                                        \
+		static_assert(!__is_same(T, float), "no floating-point atomics in threadgroup memory");                         \
+		T old = p->value;                                                                                              \
+		p->value = expression;                                                                                         \
+		return old;                                                                                                    \
+	}
+NAUT_ATOMIC(atomic_fetch_add_explicit, old + v)
+NAUT_ATOMIC(atomic_fetch_sub_explicit, old - v)
+NAUT_ATOMIC(atomic_fetch_min_explicit, v < old ? v : old)
+NAUT_ATOMIC(atomic_fetch_max_explicit, v > old ? v : old)
+NAUT_ATOMIC(atomic_fetch_and_explicit, old& v)
+NAUT_ATOMIC(atomic_fetch_or_explicit, old | v)
+NAUT_ATOMIC(atomic_fetch_xor_explicit, old ^ v)
+NAUT_ATOMIC(atomic_exchange_explicit, v)
+template <typename P>
+auto atomic_load_explicit(P p, memory_order) {
+	auto value = p->value;
+	return value;
+}
+/// Fails now and then although the values are equal, as the weak form may.
+template <typename P, typename T>
+bool atomic_compare_exchange_weak_explicit(P p, T* expected, T desired, memory_order, memory_order) {
+	static unsigned calls = 0;
+	const T old = p->value;
+	if (old != *expected) {
+		*expected = old;
+		return false;
+	}
+	if (++calls % 3 == 0) {
+		return false;
+	}
+	p->value = desired;
+	return true;
+}
+
+} // namespace metal
