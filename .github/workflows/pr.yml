@@ -109,6 +109,13 @@ jobs:
             cc: 'clang-21'
             cxx: 'clang++-21'
             flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
+          # The lint plugin (clang-tidy checks) needs the clang-tidy development files of the compiler. It does not use the
+          # MLIR backend, so the leg skips it.
+          - os: 'ubuntu-24.04'
+            cc: 'clang-22'
+            cxx: 'clang++-22'
+            flags: '-DENABLE_LINT_PLUGIN=ON -DENABLE_MLIR_BACKEND=OFF'
+            llvm-packages: 'libclang-22-dev'
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -145,6 +152,7 @@ jobs:
         uses: ./.github/actions/install-llvm
         with:
           llvm-version: ${{ env.CC_VERSION }}
+          extra-packages: ${{ matrix.llvm-packages }}
       # bindgen reads the headers of the C API with libclang
       - name: Install libclang
         if: contains(matrix.flags, 'ENABLE_C_API_RUST_TEST=ON')
@@ -196,6 +204,11 @@ jobs:
             export NAUTILUS_GPU_REQUIRE_DEVICE=metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1
           fi
           ctest --test-dir build/plugins/gpu/test --output-on-failure --timeout 300
+      - name: test lint plugin
+        if: contains(matrix.flags, 'ENABLE_LINT_PLUGIN=ON')
+        shell: bash
+        run: |
+          ctest --test-dir build/plugins/lint/test --output-on-failure --timeout 300
   format-check:
     runs-on: ubuntu-24.04
     if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}
