@@ -109,4 +109,94 @@ func @irreducible : (ptr) -> void {
 	}
 }
 
+/// Adds `amount` to every element.
+template <uint32_t amount>
+static void addAmount(val<uint32_t*> data) {
+	data[gpu::globalIdx_x()] = data[gpu::globalIdx_x()] + amount;
+}
+static auto addOne = gpu::NautilusKernelFunction {"addOne", addAmount<1>};
+static auto addTen = gpu::NautilusKernelFunction {"addTen", addAmount<10>};
+static auto sameNameOne = gpu::NautilusKernelFunction {"add", addAmount<1>};
+static auto sameNameTen = gpu::NautilusKernelFunction {"add", addAmount<10>};
+
+template <auto& first, auto& second>
+static void launchChosen(val<uint32_t*> data, val<bool> which) {
+	if (which) {
+		gpu::launch(first, gpu::GridDim {val<uint32_t>(1u)}, gpu::BlockDim {val<uint32_t>(8u)}, data);
+	} else {
+		gpu::launch(second, gpu::GridDim {val<uint32_t>(1u)}, gpu::BlockDim {val<uint32_t>(8u)}, data);
+	}
+}
+
+template <auto& first, auto& second>
+static std::pair<uint32_t, uint32_t> amounts(engine::NautilusEngine& engine, gpu::DeviceKind kind) {
+	auto f = engine.registerFunction(launchChosen<first, second>);
+	std::pair<uint32_t, uint32_t> result;
+	for (bool which : {true, false}) {
+		gpu::ManagedBuffer<uint32_t> data(8, kind);
+		std::fill_n(data.data(), 8, 0u);
+		f(data.data(), which);
+		(which ? result.first : result.second) = data.data()[7];
+	}
+	return result;
+}
+
+/// Compiled device modules are shared by their code; which kernel is which must not depend on who compiled them.
+TEST_CASE("Modules that launch the same kernels in another order") {
+	const auto kind = GENERATE(gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal);
+	auto engine = engineFor(kind);
+	// alive together, so that the second one finds the device module of the first one
+	auto keep = engine.registerFunction(launchChosen<addOne, addTen>);
+	const auto forward = amounts<addOne, addTen>(engine, kind), backward = amounts<addTen, addOne>(engine, kind);
+	CHECK(forward.first == 1);
+	CHECK(forward.second == 10);
+	CHECK(backward.first == 10);
+	CHECK(backward.second == 1);
+}
+
+static uint32_t hostValues[2] = {3, 4};
+template <int index>
+static void addHostValue(val<uint32_t*> data) {
+	val<uint32_t*> value = &hostValues[index];
+	data[gpu::globalIdx_x()] = data[gpu::globalIdx_x()] + *value;
+}
+static auto addFirstValue = gpu::NautilusKernelFunction {"addHostValue", addHostValue<0>};
+static auto addSecondValue = gpu::NautilusKernelFunction {"addHostValue", addHostValue<1>};
+
+TEST_CASE("Kernels that differ in the address of a host object are different kernels") {
+	auto engine = engineFor(gpu::DeviceKind::Cuda);
+	auto keep = engine.registerFunction(launchChosen<addFirstValue, addFirstValue>);
+	REQUIRE(amounts<addFirstValue, addFirstValue>(engine, gpu::DeviceKind::Cuda).first == 3u);
+	REQUIRE(amounts<addSecondValue, addSecondValue>(engine, gpu::DeviceKind::Cuda).first == 4u);
+}
+
+TEST_CASE("Two kernels of one module that have the same name") {
+	const auto kind = GENERATE(gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal, gpu::DeviceKind::Emulator);
+	auto engine = engineFor(kind);
+	const auto [one, ten] = amounts<sameNameOne, sameNameTen>(engine, kind);
+	CHECK(one == 1);
+	CHECK(ten == 10);
+}
+
+static auto negate = gpu::NautilusKernelFunction {"negate", [](val<float*> out, val<float> x) {
+	                                                  val<float> negative = -1.5f;
+	                                                  out[0] = -negative;
+	                                                  out[1] = -(x - negative);
+	                                                  out[2] = x * -negative;
+                                                  }};
+static void launchNegate(val<float*> out, val<float> x) {
+	gpu::launch(negate, gpu::GridDim {val<uint32_t>(1u)}, gpu::BlockDim {val<uint32_t>(1u)}, out, x);
+}
+
+TEST_CASE("The negation of a negative constant") {
+	const auto kind = GENERATE(gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal);
+	auto engine = engineFor(kind);
+	auto f = engine.registerFunction(launchNegate);
+	gpu::ManagedBuffer<float> out(3, kind);
+	f(out.data(), 2.0f);
+	CHECK(out.data()[0] == 1.5f);
+	CHECK(out.data()[1] == -3.5f);
+	CHECK(out.data()[2] == 3.0f);
+}
+
 } // namespace nautilus::engine

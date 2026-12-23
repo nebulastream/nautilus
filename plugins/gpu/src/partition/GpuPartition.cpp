@@ -371,6 +371,17 @@ std::shared_ptr<runtime::DeviceModule> compileForDevice(const DeviceCode& code, 
 	});
 }
 
+/// The kernel of a compiled module by its name. Not by its position: a module that another one compiled, with the same
+/// kernels, has them in the order in which that one launches them.
+const runtime::Kernel* kernelNamed(const runtime::DeviceModule& module, std::string_view name) {
+	for (const auto& kernel : module.kernels) {
+		if (kernel->name == name) {
+			return kernel.get();
+		}
+	}
+	throw GPUException("the device module has no kernel '" + std::string(name) + "'");
+}
+
 /// Removes what computed the address of a kernel for a launch and has no other use.
 void removeUnusedAddresses(MutableFunction& fn) {
 	for (bool changed = true; changed;) {
@@ -461,12 +472,12 @@ std::optional<nir::Module> partition(const nir::Module& in, const ext::PassEnvir
 					insts.push_back(value);
 					return value.uid;
 				};
-				const auto position = std::find(kernels.begin(), kernels.end(), launch->second) - kernels.begin();
 				nir::PointerRecord pointer {};
 				pointer.kind = static_cast<uint8_t>(nir::PointerKind::TracedAddress);
 				pointer.mode = static_cast<uint8_t>(nir::PointerMode::ProcessLocal);
 				pointer.provenance = static_cast<uint8_t>(nir::Provenance::RawProcessValue);
-				pointer.address = reinterpret_cast<uintptr_t>(module->kernels[static_cast<size_t>(position)].get());
+				pointer.address =
+				    reinterpret_cast<uintptr_t>(kernelNamed(*module, in.name(in.functions[launch->second].nameId)));
 				mi.list[KERNEL_ARGUMENT] = address(Op::PtrConst, out.internPointer(pointer));
 				if (hostKernels) {
 					mi.list[HOST_ENTRY_ARGUMENT] = address(Op::FuncAddr, hostKernels->entryOf(launch->second));
