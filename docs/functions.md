@@ -1,5 +1,7 @@
 # Runtime Function Calls
 
+<!-- examples: given engine::Options& options, val<int32_t> x -->
+
 ## Overview
 
 Nautilus functions operate on `val<T>` values and are traced for compilation. Sometimes you need to call external C++ functions from within traced code. Nautilus provides `invoke()` and related utilities for this purpose.
@@ -115,6 +117,8 @@ Note: `NAUTILUS_INLINE` only works with Clang. On GCC, it is a no-op.
 
 Control optimization hints by passing `FunctionAttributes` to `invoke()`:
 
+<!-- example: given int (*myFunction)(int, int), val<int> arg1, val<int> arg2 -->
+
 ```cpp
 #include <nautilus/common/FunctionAttributes.hpp>
 
@@ -131,6 +135,15 @@ This helps the compiler optimize around function calls. A `Ref`-only function's 
 A callee that is not `noexcept` is assumed to throw, and every call is assumed to read and write any memory. State
 more with `invoke<...>` (from `nautilus/effects.hpp`, included by `function.hpp`); `function<...>(fn)` takes the same
 declarations:
+
+<!-- example-context
+int32_t hash(int32_t x);
+int32_t lookup(int32_t key);
+int32_t size(const int32_t* p);
+void fill(int32_t* p, int32_t n);
+extern val<int32_t*> p;
+extern val<int32_t> n;
+-->
 
 ```cpp
 invoke<no_throw>(&hash, x);            // never throws: no exception handling at the call site
@@ -157,6 +170,10 @@ what the trace recorded before the conversion dropped the unwind entries of call
 ## Functions in Loops
 
 `invoke()` works naturally inside loops:
+
+<!-- example-context
+int32_t add(int32_t x, int32_t y);
+-->
 
 ```cpp
 val<int32_t> loopWithCall(val<int32_t> count, val<int32_t> x) {
@@ -191,6 +208,8 @@ static auto nautilusAdd = NautilusFunction{"add", add};
 ```
 
 Call it like a regular function inside traced code:
+
+<!-- example: continues -->
 
 ```cpp
 val<int> myFunction(val<int> a, val<int> b) {
@@ -260,11 +279,12 @@ val<int> inner(val<int> x) {
     return x * val<int>(2);
 }
 
+static auto nautilusInner = NautilusFunction{"inner", inner};
+
 val<int> outer(val<int> x) {
     return nautilusInner(x) + val<int>(5);
 }
 
-static auto nautilusInner = NautilusFunction{"inner", inner};
 static auto nautilusOuter = NautilusFunction{"outer", outer};
 
 val<int> nested(val<int> a) {
@@ -275,6 +295,10 @@ val<int> nested(val<int> a) {
 ### Obtaining a Compiled Function Pointer with getFuncPtr()
 
 `getFuncPtr()` returns a `val<RawFuncPtr>` — a traced function pointer to the compiled version of the wrapped function. This is useful for passing compiled functions as callbacks to external code via `invoke()`:
+
+<!-- example-context
+static auto nautilusAdd = NautilusFunction{"add", [](val<int> a, val<int> b) { return a + b; }};
+-->
 
 ```cpp
 int32_t applyFn(int32_t (*fn)(int32_t, int32_t), int32_t a, int32_t b) {

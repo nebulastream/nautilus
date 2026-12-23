@@ -347,6 +347,10 @@ jobs:
         run: python3 tools/doc-check/doc-check.py
       - name: The user plugin has the current project skills
         run: tools/claude-plugin/sync.sh --check
+      - name: every diagnostic code has a catalog entry and a test
+        run: |
+          python3 tools/doc-check/diagnostics-check.py --self-test
+          python3 tools/doc-check/diagnostics-check.py
       - name: affected-tests maps a sample of changed files to the expected targets
         run: python3 tools/agent/affected-tests --self-test
   stencil-check:
@@ -406,6 +410,10 @@ jobs:
         shell: bash
         run: |
           ctest --test-dir build -R '^nir-' --output-on-failure
+      - name: every code example of docs/ compiles
+        shell: bash
+        run: |
+          cmake --build build --target nautilus-doc-examples
       - name: replay the NIR fuzz seeds
         shell: bash
         run: |

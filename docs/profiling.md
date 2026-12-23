@@ -1,5 +1,7 @@
 # Profiling JIT-compiled code
 
+<!-- examples: given const int64_t* input, int64_t (*pipeline)(const int64_t*), profiling::CounterSet& counters, profiling::Sampler& sampler -->
+
 A JIT compiler is invisible to a sampling profiler by default. The code Nautilus
 generates lives in anonymous memory that no ELF file on disk describes, so a
 profiler collects samples for it and then has nothing to resolve them against —
@@ -127,6 +129,11 @@ counters.unavailableReason();    // "event 'not-a-real-event' dropped: ..."
 
 In tests, skip rather than fail — most CI runners forbid counters, and a suite that failed there would be testing the runner:
 
+<!-- example-context
+#include <iostream>
+#define SKIP(message) std::cout << message
+-->
+
 ```cpp
 const auto& support = profiling::support();
 if (!support) {
@@ -137,6 +144,12 @@ if (!support) {
 ## Counting hardware events
 
 `profiling::CounterSet` is `perf stat` scoped to exactly the code you bracket. It is deliberately **not** tied to a compiled function — anything may sit between `start()` and `stop()`:
+
+<!-- example-context
+int64_t scanPipeline(const int64_t* input);
+void hostSideMerge(int64_t partial);
+int64_t aggregatePipeline(int64_t partial);
+-->
 
 ```cpp
 profiling::CounterSet counters {{"cycles", "instructions", "cache-misses"}};
@@ -173,6 +186,10 @@ Any event `perf list` knows can be named, as can derived metrics such as `cycles
 ## Sampling
 
 `profiling::Sampler` has the same shape — `start()`, arbitrary work, `stop()` — and produces what `perf report` produces:
+
+<!-- example-context
+val<int64_t> query(val<const int64_t*> input);
+-->
 
 ```cpp
 #include <nautilus/profiling/sampler.hpp>
@@ -315,6 +332,10 @@ lines.
 the perf subsystem can do: a counter is opened against the thread that opens it
 and does not follow threads spawned later. Measuring a pool is therefore the
 same two calls, made from each worker:
+
+<!-- example-context
+void runPipelineSlice();
+-->
 
 ```cpp
 profiling::CounterSet counters;

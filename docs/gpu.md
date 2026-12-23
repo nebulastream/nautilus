@@ -111,6 +111,8 @@ A kernel is a `static` or global object with a name of its own.
 
 ## Selecting the device
 
+<!-- example: given engine::Options& options -->
+
 ```cpp
 options.setOption("gpu.device", std::string("emulator"));
 ```

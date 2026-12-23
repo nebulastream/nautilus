@@ -1,5 +1,7 @@
 # Tracing in Nautilus
 
+<!-- examples: given engine::Options& options, val<int32_t> x, val<int32_t> threshold, val<int32_t> sum, val<int32_t> count, val<const int32_t*> data -->
+
 ## Overview
 
 Nautilus uses a tracing-based approach to JIT compilation. Instead of parsing source code or analyzing an abstract syntax tree, Nautilus executes user functions once with special `val<T>` wrapper types that record every operation performed during that execution. The resulting execution trace -- a complete record of all arithmetic, comparison, memory, and control-flow operations -- is then converted to an intermediate representation (IR), optimized through several passes, and compiled to native machine code.
@@ -63,6 +65,10 @@ Every `val<T>` type supports two modes of operation, controlled by the `engine.c
 
 **Direct mode** (when compilation is disabled): `val<T>` acts as a thin wrapper around the raw value. No tracing occurs, and the function executes as ordinary C++ code. This mode is useful for debugging, since you can set breakpoints, step through the function, and inspect values normally.
 
+<!-- example-context
+val<int32_t> myFunc(val<int32_t> x);
+-->
+
 ```cpp
 // Tracing mode (default):
 // 1. First call: function is traced, compiled, and cached
@@ -112,7 +118,7 @@ for (val<int32_t> i = 0; i < count; i = i + 1) {
 }
 
 // Loop with static_val<T> -- fully unrolled at trace time:
-val<int32_t> sum = 0;
+sum = 0;
 for (static_val<int32_t> i = 0; i < 4; i++) {
     sum = sum + data[i];  // Produces 4 separate add operations in the IR
 }

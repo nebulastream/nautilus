@@ -1,5 +1,7 @@
 # Engine Configuration and Backends
 
+<!-- examples: given engine::NautilusEngine& engine, engine::Options& options -->
+
 The `NautilusEngine` is the central entry point for compiling and executing Nautilus functions. It manages tracing, compilation, and backend selection.
 
 ## Creating the Engine
@@ -17,7 +19,7 @@ auto engine = engine::NautilusEngine();
 // Custom configuration
 engine::Options options;
 options.setOption("engine.backend", "mlir");
-auto engine = engine::NautilusEngine(options);
+auto tuned = engine::NautilusEngine(options);
 ```
 
 ## Registering Functions
@@ -146,6 +148,8 @@ generation, so a tier 1 that finishes first is installed and the late tier-0 exe
 
 ### Status
 
+<!-- example: given engine::NautilusModule& module -->
+
 ```cpp
 auto compiled = module.compile();
 
@@ -197,10 +201,14 @@ compiler infrastructure (and shared arenas); each `CompiledModule` owns its exec
 its JIT-allocated code memory — when the module is destroyed, while the engine stays alive and ready to compile more
 modules.
 
+<!-- example-context
+val<int32_t> myFunc(val<int32_t> x);
+-->
+
 ```cpp
 engine::NautilusEngine engine; // build once
 
-for (...) {
+for (int query = 0; query < 1000; query++) {
     auto module = engine.createModule();
     module.registerFunction("execute", myFunc);
     auto compiled = module.compile();
@@ -264,6 +272,10 @@ module. A module inherits all engine-wide values and overrides only what it sets
 
 Override options when creating the module, or with `setOption` before compiling:
 
+<!-- example-context
+val<int32_t> myFunc(val<int32_t> x);
+-->
+
 ```cpp
 // Engine-wide defaults
 engine::Options options;
@@ -291,6 +303,8 @@ moduleC.setOption("dump.after_ir_creation", true);
 
 A compiled module keeps its canonical NIR, so it can be saved, inspected and compiled again on another engine, with
 any backend and without tracing (design: [serialization](plans/nautilus-0.4/07-serialization.md)).
+
+<!-- example: given engine::CompiledModule& compiled, RuntimeBindings& bindings -->
 
 ```cpp
 #include <nautilus/ModuleImage.hpp>
@@ -357,7 +371,11 @@ data of the image and never blocks it. The check is made when someone asks, not 
 State the application owns (a hash table, a buffer, operator state) is reached through typed handles, so the module
 does not contain its address:
 
+<!-- example: given int64_t totalStorage -->
+
 ```cpp
+#include <nautilus/RuntimeBinding.hpp>
+
 nautilus::RuntimeBindings bindings;
 auto total = bindings.bind<int64_t>("operator/17/total", &totalStorage);
 auto module = engine.createModule();

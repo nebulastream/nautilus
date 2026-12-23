@@ -316,6 +316,9 @@ if (ENABLE_TESTS)
             COMMAND ${CMAKE_COMMAND} -DPLUGINS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/plugins
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckPluginSources.cmake)
 endif ()
+if (ENABLE_TESTS AND ENABLE_TRACING)
+    add_subdirectory(tools/doc-check)
+endif ()
 add_make_format()
 
 

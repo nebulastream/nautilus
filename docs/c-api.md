@@ -137,9 +137,16 @@ A module can refer to things outside of it in ways that survive a restart of the
 `nautilus_engine_set_namer` and `nautilus_engine_set_resolver` install the callbacks before the engine compiles for the
 first time. `nautilus_options_set_resolver` replaces the resolver for one compile or load.
 
+<!-- example-context
+#include <nautilus/c/engine.h>
+extern NautilusFunctionRef f;
+extern NautilusEngineRef engine;
+extern NautilusModuleRef module;
+-->
+
 ```c
 NautilusValue counter = nautilus_build_binding(f, nautilus_string_ref("counter"), 8, 8);
-...
+/* ... build the rest of the function, then: */
 int64_t memory = 0;
 NautilusOptionsRef options = nautilus_options_create();
 nautilus_options_set_binding(options, nautilus_string_ref("counter"), &memory, 8, 8);
@@ -156,6 +163,16 @@ the signature. The compile checks it. With `NAUTILUS_IMPORT_NO_THROW` the call i
 function cannot throw. The importing executable keeps the other one alive.
 
 ## Saving and loading
+
+<!-- example-context
+#include <nautilus/c/engine.h>
+#include <nautilus/c/image.h>
+extern NautilusExecutableRef executable;
+extern NautilusEngineRef engine;
+extern NautilusOptionsRef options;
+extern const uint8_t* bytes;
+extern size_t size;
+-->
 
 ```c
 NautilusBytes image;
@@ -174,6 +191,13 @@ bindings to provide. The namer that `nautilus_executable_save` takes names what 
 `nautilus/c/ir.h` is for tools and for front ends that have basic blocks already. It works on NIR, the intermediate
 representation of Nautilus, in SSA form: a function is a list of blocks, a block has parameters (there are no phis), and a
 jump passes the arguments for them.
+
+<!-- example-context
+#include <nautilus/c/engine.h>
+#include <nautilus/c/ir.h>
+#include <stdio.h>
+extern NautilusEngineRef engine;
+-->
 
 ```c
 /* int64_t larger(int64_t a, int64_t b) { return a > b ? a : b; } */
