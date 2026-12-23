@@ -1,0 +1,46 @@
+nir 1.0
+pointer #p0 = callee local 0x0
+pointer #p1 = thunk local 0x0
+pointer #p2 = callee local 0x0
+pointer #p3 = callee local 0x0
+pointer #p4 = callee local 0x0
+callee #c0 = internal @saxpy : (ptr, ptr, f32) -> void attrs(noUnwind, willReturn)
+callee #c1 = external #p0 : (ptr, ptr, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, ptr, i32 zext) -> void
+callee #c2 = external #p2 : () -> i32 zext attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)
+callee #c3 = external #p3 : () -> i32 zext attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)
+callee #c4 = external #p4 : () -> i32 zext attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)
+
+func export @execute : (ptr, ptr, f32) -> void {
+  alloca 24 align 8
+^b0(%0: ptr, %1: ptr, %2: f32):
+  %3 = alloca 0
+  %4 = add %3, 0:i64
+  store %4, %0
+  %6 = add %3, 8:i64
+  store %6, %1
+  %8 = add %3, 16:i64
+  store %8, %2
+  %10 = funcaddr #c0
+  %11 = ptr.const null
+  call #c1(%10, %11, 1:i32, 1:i32, 1:i32, 256:i32, 1:i32, 1:i32, %3, 3:i32) unwind caller thunk #p1
+  ret
+}
+
+func @saxpy : (ptr, ptr, f32) -> void attrs(noUnwind, willReturn) {
+^b0(%0: ptr, %1: ptr, %2: f32):
+  %3 = call #c2()
+  %4 = call #c3()
+  %5 = mul %3, %4
+  %6 = call #c4()
+  %7 = add %5, %6
+  %8 = cast.zext %7 : i64
+  %9 = mul %8, 4:i64
+  %10 = add %0, %9
+  %11 = load %10 : f32
+  %12 = mul %2, %11
+  %13 = add %1, %9
+  %14 = load %13 : f32
+  %15 = add %12, %14
+  store %13, %15
+  ret
+}

@@ -1,0 +1,38 @@
+nir 1.0
+pointer #p0 = callee local 0x0
+pointer #p1 = thunk local 0x0
+pointer #p2 = callee local 0x0
+callee #c0 = internal @vecAdd : (ptr, ptr, ptr) -> void attrs(noUnwind, willReturn)
+callee #c1 = external #p0 : (ptr, ptr, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, ptr, i32 zext) -> void
+callee #c2 = external #p2 : () -> i32 zext attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)
+
+func export @execute : (ptr, ptr, ptr) -> void {
+  alloca 24 align 8
+^b0(%0: ptr, %1: ptr, %2: ptr):
+  %3 = alloca 0
+  %4 = add %3, 0:i64
+  store %4, %0
+  %6 = add %3, 8:i64
+  store %6, %1
+  %8 = add %3, 16:i64
+  store %8, %2
+  %10 = funcaddr #c0
+  %11 = ptr.const null
+  call #c1(%10, %11, 1:i32, 1:i32, 1:i32, 256:i32, 1:i32, 1:i32, %3, 3:i32) unwind caller thunk #p1
+  ret
+}
+
+func @vecAdd : (ptr, ptr, ptr) -> void attrs(noUnwind, willReturn) {
+^b0(%0: ptr, %1: ptr, %2: ptr):
+  %3 = call #c2()
+  %4 = cast.zext %3 : i64
+  %5 = mul %4, 4:i64
+  %6 = add %0, %5
+  %7 = add %1, %5
+  %8 = load %6 : i32
+  %9 = load %7 : i32
+  %10 = add %8, %9
+  %11 = add %2, %5
+  store %11, %10
+  ret
+}
