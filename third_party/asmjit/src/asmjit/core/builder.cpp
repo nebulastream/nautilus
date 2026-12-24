@@ -629,7 +629,16 @@ Error BaseBuilder::_emit(InstId instId, const Operand_& o0, const Operand_& o1, 
   node->setOp(2, o2);
   for (uint32_t i = 3; i < opCount; i++)
     node->setOp(i, opExt[i - 3]);
-  node->resetOpRange(opCount, opCapacity);
+  // [Nautilus] The first three are always set, to none if the instruction has fewer operands. A loop up to `opCapacity`
+  // would become a call of `memset()` for every node, one with a constant bound is unrolled.
+  if (opCount <= InstNode::kBaseOpCapacity) {
+    for (uint32_t i = 3; i < InstNode::kBaseOpCapacity; i++)
+      if (i >= opCount)
+        node->resetOp(i);
+  }
+  else {
+    node->resetOpRange(opCount, opCapacity);
+  }
 
   if (comment)
     node->setInlineComment(static_cast<char*>(_dataZone.dup(comment, strlen(comment), true)));
