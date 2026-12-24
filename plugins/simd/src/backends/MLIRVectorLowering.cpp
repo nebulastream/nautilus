@@ -119,9 +119,13 @@ public:
 			load.setAlignment(nir::sizeOf(shape->elem));
 			return load;
 		}
-		case VOp::LoadMasked:
-			return M::LLVM::MaskedLoadOp::create(b_, loc_, type, v_[0], v_[1], constant(type, 0),
-			                                     alignment(nir::sizeOf(shape->elem)));
+		case VOp::LoadMasked: {
+			// LLVM 22 merges a `select` on the same mask with the load, and does the load where the `select` is, even
+			// behind a store to the same memory. The `freeze` keeps them apart.
+			auto load = M::LLVM::MaskedLoadOp::create(b_, loc_, type, v_[0], v_[1], constant(type, 0),
+			                                          alignment(nir::sizeOf(shape->elem)));
+			return M::LLVM::FreezeOp::create(b_, loc_, load);
+		}
 		case VOp::Store: {
 			auto store = M::LLVM::StoreOp::create(b_, loc_, v_[1], v_[0]);
 			store.setAlignment(elementBytes(v_[1]));
