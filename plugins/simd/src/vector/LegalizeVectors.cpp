@@ -270,8 +270,10 @@ public:
 	    : fn_(fn), target_(target), e_(out, fn), lanes_(fn.nextUid) {
 	}
 
-	/// Whether the target lowers this instruction as it is.
-	static bool isLegal(const nir::Inst& inst, const VectorTarget& target, const auto& typeOf, const uint32_t* list) {
+	/// Whether the target lowers this instruction as it is. `extra` is the array that has the list of the instruction,
+	/// if it has one, `first` where the list starts.
+	static bool isLegal(const nir::Inst& inst, const VectorTarget& target, const auto& typeOf,
+	                    const std::vector<uint32_t>& extra, uint32_t first) {
 		const auto op = simd::vopOf(inst.op);
 		Ref about = NONE; // the operand whose element type decides, if it is not the result
 		switch (op) {
@@ -288,7 +290,7 @@ public:
 			about = inst.a;
 			break;
 		case VOp::Scatter:
-			about = list[3];
+			about = extra[first + 3];
 			break;
 		default:
 			break;
@@ -333,7 +335,7 @@ public:
 					expandArguments(mi);
 					block.insts.push_back(std::move(mi));
 				} else if (!simd::isVectorOp(mi.inst.op) ||
-				           isLegal(mi.inst, target_, [&](Ref r) { return e_.typeOf(r); }, mi.list.data())) {
+				           isLegal(mi.inst, target_, [&](Ref r) { return e_.typeOf(r); }, mi.list, 0)) {
 					block.insts.push_back(std::move(mi));
 				} else {
 					if (split || !rewrite(mi)) {
@@ -904,7 +906,7 @@ public:
 					               return static_cast<TypeId>(nir::isConstRef(r) ? in.consts.record(r).type
 					                                                             : insts[r].type);
 				               },
-				               in.extra.data() + inst.c);
+				               in.extra, inst.c);
 			    });
 			return illegal || CoreOperations::applies(in, insts) || MaskFolder::applies(insts) ||
 			       (ends && livesAcrossEnd(decode(in, f)));
