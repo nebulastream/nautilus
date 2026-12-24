@@ -64,6 +64,22 @@ inline val<int32_t> guardedCalls(val<int32_t> x) {
 	return val<int32_t>(0);
 }
 
+inline int32_t nirTracerCorpusDefault = 7;
+
+/// The same with a pointer constant, which is declared by its ptr.const and not by a var.
+inline val<int32_t> guardedPointer(val<int32_t> x, val<int32_t*> values) {
+	auto pick = [&]() -> val<int32_t*> {
+		if (x != 0) {
+			if (invoke(nirTracerCorpusDivideTenBy, x) > 1) {
+				return values;
+			}
+		}
+		return val<int32_t*>(&nirTracerCorpusDefault);
+	};
+	val<int32_t> value = *pick();
+	return value + x;
+}
+
 inline val<int32_t> ifElse(val<int32_t> a, val<int32_t> b) {
 	val<int32_t> r = 0;
 	if (a < b) {

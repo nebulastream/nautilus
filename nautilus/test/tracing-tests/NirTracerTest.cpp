@@ -72,6 +72,15 @@ TEST_CASE("a function that needs a hoisted declaration keeps the arguments of it
 	        nir::print(conversion::convert(trace03(engine::details::createFunctionWrapper(guardedCalls), arena03))));
 }
 
+TEST_CASE("the declaration of a pointer constant is hoisted too", "[nir-tracer][calls]") {
+	common::Arena arena, arena03;
+	auto module = traceDirect(engine::details::createFunctionWrapper(guardedPointer), arena);
+	INFO(nir::print(module));
+	REQUIRE(diagnostics(module).empty());
+	REQUIRE(nir::print(conversion::convert(module)) ==
+	        nir::print(conversion::convert(trace03(engine::details::createFunctionWrapper(guardedPointer), arena03))));
+}
+
 // ---- debug sections (D14, 13 §4.9)
 // -----------------------------------------------------------------------------------
 
@@ -87,9 +96,16 @@ val<int32_t> nestedRegions(val<int32_t> n) {
 	return acc;
 }
 
-nir::Module traceWith(const engine::Options& options, common::Arena& arena) {
+val<int32_t> pointerInRegion(val<int32_t> x, val<int32_t*> values) {
+	val<int32_t> r = 0;
+	region("pick", [&]() { r = guardedPointer(x, values); });
+	return r;
+}
+
+nir::Module traceWith(const engine::Options& options, common::Arena& arena,
+                      std::function<void()> wrapper = engine::details::createFunctionWrapper(nestedRegions)) {
 	std::list<compiler::CompilableFunction> functions;
-	functions.emplace_back("execute", engine::details::createFunctionWrapper(nestedRegions));
+	functions.emplace_back("execute", std::move(wrapper));
 	return std::move(tracing::nirtrace::NirTracer::Trace(functions, options, arena).module);
 }
 
@@ -108,6 +124,28 @@ TEST_CASE("a trace records no debug data unless a debug option asks for it", "[n
 	CHECK(module.debugRegions.empty());
 	CHECK(module.debugInstRegions.empty());
 	CHECK(module.debugFunctions.empty());
+}
+
+TEST_CASE("the instructions of a hoisted pointer constant keep their region", "[nir-tracer][debug]") {
+	engine::Options options;
+	options.setOption("debug", true);
+	common::Arena arena;
+	const auto module = traceWith(options, arena, engine::details::createFunctionWrapper(pointerInRegion));
+	INFO(nir::print(module));
+	REQUIRE(diagnostics(module).empty());
+	const auto isOp = [&](size_t i, nir::Op op) {
+		return module.insts[i].op == static_cast<uint16_t>(op);
+	};
+	size_t constants = 0;
+	for (size_t i = 0; i + 1 < module.insts.size(); ++i) {
+		if (isOp(i, nir::Op::PtrConst) && module.insts[i].a != nir::NONE) {
+			++constants;
+			CHECK(isOp(i + 1, nir::Op::Assign));
+			CHECK(regionName(module, module.debugInstRegions[i]) == "pick");
+			CHECK(regionName(module, module.debugInstRegions[i + 1]) == "pick");
+		}
+	}
+	CHECK(constants == 2);
 }
 
 TEST_CASE("the regions of a trace reach the SSA module", "[nir-tracer][debug]") {
