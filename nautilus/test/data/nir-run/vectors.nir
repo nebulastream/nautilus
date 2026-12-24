@@ -15,6 +15,7 @@ extension "core.vcount@1"
 extension "core.vreduce@1"
 extension "core.vextract@1"
 extension "core.vend@1"
+callee #c0 = internal @eight : (i32) -> i32
 data #d0 align 4 = x"0100000005000000020000000900000fffffffff030000000800000004000000"
 
 ; the elements below a limit, next to each other: 1000 * their number + their sum
@@ -82,3 +83,152 @@ func export @carried : (i64, i64) -> i64 {
 ; run @carried(0, 100) = 0
 ; run @carried(3, 100) = 66
 ; run @carried(3, 5) = 15
+
+; 9 masks at a time, one more than the mask registers that an instruction can use
+func export @countMasks : (i32) -> i64 {
+^b0(%0: i32):
+  %1 = core.vstep %0, 1 : !core.vec<i32,16>
+  %2 = core.vsplat 1:i32 : !core.vec<i32,16>
+  %3 = core.vcmp flags(2) %1, %2 : !core.mask<16>
+  %4 = core.vsplat 2:i32 : !core.vec<i32,16>
+  %5 = core.vcmp flags(2) %1, %4 : !core.mask<16>
+  %6 = core.vsplat 3:i32 : !core.vec<i32,16>
+  %7 = core.vcmp flags(2) %1, %6 : !core.mask<16>
+  %8 = core.vsplat 4:i32 : !core.vec<i32,16>
+  %9 = core.vcmp flags(2) %1, %8 : !core.mask<16>
+  %10 = core.vsplat 5:i32 : !core.vec<i32,16>
+  %11 = core.vcmp flags(2) %1, %10 : !core.mask<16>
+  %12 = core.vsplat 6:i32 : !core.vec<i32,16>
+  %13 = core.vcmp flags(2) %1, %12 : !core.mask<16>
+  %14 = core.vsplat 7:i32 : !core.vec<i32,16>
+  %15 = core.vcmp flags(2) %1, %14 : !core.mask<16>
+  %16 = core.vsplat 8:i32 : !core.vec<i32,16>
+  %17 = core.vcmp flags(2) %1, %16 : !core.mask<16>
+  %18 = core.vsplat 9:i32 : !core.vec<i32,16>
+  %19 = core.vcmp flags(2) %1, %18 : !core.mask<16>
+  %20 = core.vcount %3 : i64
+  %21 = core.vcount %5 : i64
+  %22 = add %20, %21
+  %23 = core.vcount %7 : i64
+  %24 = add %22, %23
+  %25 = core.vcount %9 : i64
+  %26 = add %24, %25
+  %27 = core.vcount %11 : i64
+  %28 = add %26, %27
+  %29 = core.vcount %13 : i64
+  %30 = add %28, %29
+  %31 = core.vcount %15 : i64
+  %32 = add %30, %31
+  %33 = core.vcount %17 : i64
+  %34 = add %32, %33
+  %35 = core.vcount %19 : i64
+  %36 = add %34, %35
+  ret %36
+}
+; run @countMasks(0) = 45
+func export @extractMasks : (i32) -> i64 {
+^b0(%0: i32):
+  %1 = core.vstep %0, 1 : !core.vec<i32,16>
+  %2 = core.vsplat 1:i32 : !core.vec<i32,16>
+  %3 = core.vcmp flags(2) %1, %2 : !core.mask<16>
+  %4 = core.vsplat 2:i32 : !core.vec<i32,16>
+  %5 = core.vcmp flags(2) %1, %4 : !core.mask<16>
+  %6 = core.vsplat 3:i32 : !core.vec<i32,16>
+  %7 = core.vcmp flags(2) %1, %6 : !core.mask<16>
+  %8 = core.vsplat 4:i32 : !core.vec<i32,16>
+  %9 = core.vcmp flags(2) %1, %8 : !core.mask<16>
+  %10 = core.vsplat 5:i32 : !core.vec<i32,16>
+  %11 = core.vcmp flags(2) %1, %10 : !core.mask<16>
+  %12 = core.vsplat 6:i32 : !core.vec<i32,16>
+  %13 = core.vcmp flags(2) %1, %12 : !core.mask<16>
+  %14 = core.vsplat 7:i32 : !core.vec<i32,16>
+  %15 = core.vcmp flags(2) %1, %14 : !core.mask<16>
+  %16 = core.vsplat 8:i32 : !core.vec<i32,16>
+  %17 = core.vcmp flags(2) %1, %16 : !core.mask<16>
+  %18 = core.vsplat 9:i32 : !core.vec<i32,16>
+  %19 = core.vcmp flags(2) %1, %18 : !core.mask<16>
+  %20 = core.vextract %3, 0 : bool
+  %21 = cast.zext %20 : i64
+  %22 = core.vextract %5, 0 : bool
+  %23 = cast.zext %22 : i64
+  %24 = add %21, %23
+  %25 = core.vextract %7, 0 : bool
+  %26 = cast.zext %25 : i64
+  %27 = add %24, %26
+  %28 = core.vextract %9, 0 : bool
+  %29 = cast.zext %28 : i64
+  %30 = add %27, %29
+  %31 = core.vextract %11, 0 : bool
+  %32 = cast.zext %31 : i64
+  %33 = add %30, %32
+  %34 = core.vextract %13, 0 : bool
+  %35 = cast.zext %34 : i64
+  %36 = add %33, %35
+  %37 = core.vextract %15, 0 : bool
+  %38 = cast.zext %37 : i64
+  %39 = add %36, %38
+  %40 = core.vextract %17, 0 : bool
+  %41 = cast.zext %40 : i64
+  %42 = add %39, %41
+  %43 = core.vextract %19, 0 : bool
+  %44 = cast.zext %43 : i64
+  %45 = add %42, %44
+  ret %45
+}
+; run @extractMasks(0) = 9
+
+; a vector that is live across the end of the vectors in another function
+func @eight : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = core.vsplat %0 : !core.vec<i32,8>
+  %2 = core.vreduce %1 : i32
+  core.vend
+  ret %2
+}
+func export @callWithVector : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = core.vsplat %0 : !core.vec<i32,8>
+  %2 = call #c0(%0)
+  %3 = core.vreduce %1 : i32
+  %4 = add %2, %3
+  ret %4
+}
+; run @callWithVector(1) = 16
+
+; ... and one that could move out of a loop with such an end
+func export @endInLoop : (i64) -> i64 {
+^b0(%0: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%2: i64, %3: i64):
+  %4 = cmp.lt.s %2, %0
+  condbr %4, ^b2, ^b3
+^b2:
+  %6 = core.vsplat 3:i32 : !core.vec<i32,8>
+  %7 = cast.trunc %2 : i32
+  %8 = core.vsplat %7 : !core.vec<i32,8>
+  %9 = core.vadd %6, %8 : !core.vec<i32,8>
+  %10 = core.vreduce %9 : i32
+  core.vend
+  %12 = cast.sext %10 : i64
+  %13 = add %3, %12
+  %14 = add %2, 1:i64
+  br ^b1(%14, %13)
+^b3:
+  ret %3
+}
+; run @endInLoop(1) = 24
+; run @endInLoop(3) = 96
+
+; one of two vectors, by a branch
+func export @chosenVector : (i32, i32, i32) -> i32 {
+^b0(%0: i32, %1: i32, %2: i32):
+  %3 = core.vsplat %1 : !core.vec<i32,8>
+  %4 = core.vsplat %2 : !core.vec<i32,8>
+  %5 = cmp.lt.s %0, 0:i32
+  condbr %5, ^b1(%3), ^b1(%4)
+^b1(%7: !core.vec<i32,8>):
+  %8 = core.vreduce %7 : i32
+  ret %8
+}
+; run @chosenVector(1, 2, 3) = 24
+; run @chosenVector(-1, 2, 3) = 16

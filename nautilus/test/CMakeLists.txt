@@ -49,6 +49,9 @@ if (ENABLE_TBC_BACKEND)
         if (ENABLE_MLIR_BACKEND AND TARGET dyncall_s)
             add_test(NAME nir-run-mlir-${name}
                     COMMAND nautilus-nir-run --backend=mlir ${file})
+            add_test(NAME nir-run-mlir-optional-${name}
+                    COMMAND nautilus-nir-run --backend=mlir --option=ir.inline=true --option=ir.enableLICM=true
+                    --option=ir.enableStrengthReduction=true --option=ir.vectorize=true ${file})
         endif ()
         if (ENABLE_ASMJIT_BACKEND AND TARGET dyncall_s)
             add_test(NAME nir-run-asmjit-${name}
@@ -56,6 +59,10 @@ if (ENABLE_TBC_BACKEND)
             add_test(NAME nir-run-asmjit-optional-${name}
                     COMMAND nautilus-nir-run --backend=asmjit --option=ir.inline=true --option=ir.enableLICM=true
                     --option=ir.enableStrengthReduction=true --option=ir.vectorize=true ${file})
+            add_test(NAME nir-run-asmjit-optional-avx2-${name}
+                    COMMAND nautilus-nir-run --backend=asmjit --option=ir.inline=true --option=ir.enableLICM=true
+                    --option=ir.enableStrengthReduction=true --option=ir.vectorize=true
+                    --option=ir.vectorize.isa=avx2 ${file})
         endif ()
         if (ENABLE_TBC_JIT)
             add_test(NAME nir-run-tbc-jit-${name}
