@@ -8,165 +8,112 @@ using nir::Op;
 
 Cfg::Cfg(const MutableFunction& fn) {
 	const auto n = static_cast<uint32_t>(fn.blocks.size());
-	auto index = fn.blockIndex();
-	succs.assign(n, {});
-	preds.assign(n, {});
-	for (uint32_t b = 0; b < n; ++b) {
-		if (fn.blocks[b].isPad()) {
-			continue;
-		}
-		for (uint32_t uid : successors(fn.blocks[b])) {
-			const uint32_t t = index[uid];
-			if (t == NONE || fn.blocks[t].isPad()) {
-				continue;
-			}
-			succs[b].push_back(t);
-			preds[t].push_back(b);
-		}
-	}
-
-	// reverse post-order by an iterative depth-first search from the entry block
-	rpoNumber.assign(n, NONE);
-	std::vector<uint32_t> post;
-	post.reserve(n);
-	if (n != 0) {
-		std::vector<char> seen(n, 0);
-		std::vector<std::pair<uint32_t, uint32_t>> stack;
-		stack.emplace_back(0, 0);
-		seen[0] = 1;
-		while (!stack.empty()) {
-			auto& [b, next] = stack.back();
-			if (next < succs[b].size()) {
-				const uint32_t s = succs[b][next++];
-				if (!seen[s]) {
-					seen[s] = 1;
-					stack.emplace_back(s, 0);
+	const auto index = fn.blockIndex();
+	succs.clear();
+	for (const auto& block : fn.blocks) {
+		if (!block.isPad()) {
+			forEachSuccessor(block, [&](uint32_t uid) {
+				if (const uint32_t t = index[uid]; t != NONE && !fn.blocks[t].isPad()) {
+					succs.items.push_back(t);
 				}
-			} else {
-				post.push_back(b);
-				stack.pop_back();
-			}
+			});
 		}
+		succs.endList();
 	}
-	rpo.assign(post.rbegin(), post.rend());
-	for (uint32_t i = 0; i < rpo.size(); ++i) {
-		rpoNumber[rpo[i]] = i;
-	}
-
-	// immediate dominators (Cooper, Harvey, Kennedy)
-	idom.assign(n, NONE);
-	if (n != 0) {
-		idom[0] = 0;
-		bool changed = true;
-		while (changed) {
-			changed = false;
-			for (size_t i = 1; i < rpo.size(); ++i) {
-				const uint32_t b = rpo[i];
-				uint32_t candidate = NONE;
-				for (uint32_t p : preds[b]) {
-					if (idom[p] == NONE) {
-						continue;
-					}
-					if (candidate == NONE) {
-						candidate = p;
-						continue;
-					}
-					uint32_t x = p, y = candidate;
-					while (x != y) {
-						while (rpoNumber[x] > rpoNumber[y]) {
-							x = idom[x];
-						}
-						while (rpoNumber[y] > rpoNumber[x]) {
-							y = idom[y];
-						}
-					}
-					candidate = x;
-				}
-				if (candidate != idom[b]) {
-					idom[b] = candidate;
-					changed = true;
-				}
-			}
-		}
-	}
+	preds.invert(n, succs);
+	order_.compute(n, succs);
+	dominators_.compute(order_, preds);
 }
 
-bool Cfg::dominates(uint32_t a, uint32_t b) const {
-	if (!reachable(a) || !reachable(b)) {
-		return false;
-	}
-	while (true) {
-		if (a == b) {
-			return true;
-		}
-		if (b == 0) {
-			return false;
-		}
-		b = idom[b];
-	}
-}
-
-std::vector<Loop> findLoops(const Cfg& cfg) {
+LoopNest::LoopNest(const Cfg& cfg) {
 	const uint32_t n = cfg.size();
-	std::vector<Loop> loops;
-	std::vector<uint32_t> loopOfHeader(n, NONE);
-	for (uint32_t s = 0; s < n; ++s) {
-		if (!cfg.reachable(s)) {
+	loopOf.assign(n, NONE);
+	std::vector<uint32_t> outermost; // per loop a loop around it on the way to its outermost one so far
+	const auto outermostOf = [&](uint32_t l) {
+		while (outermost[l] != l) {
+			outermost[l] = outermost[outermost[l]];
+			l = outermost[l];
+		}
+		return l;
+	};
+	// the headers from the last in reverse post-order on, so that a loop is found after the loops in it, which are then
+	// passed as a whole
+	std::vector<uint32_t> work;
+	for (size_t i = cfg.rpo.size(); i-- > 0;) {
+		const uint32_t h = cfg.rpo[i];
+		work.clear();
+		for (const uint32_t p : cfg.preds[h]) {
+			if (cfg.dominates(h, p)) {
+				work.push_back(p);
+			}
+		}
+		if (work.empty()) {
 			continue;
 		}
-		for (uint32_t h : cfg.succs[s]) {
-			if (!cfg.dominates(h, s)) {
-				continue;
-			}
-			if (loopOfHeader[h] == NONE) {
-				loopOfHeader[h] = static_cast<uint32_t>(loops.size());
-				loops.emplace_back();
-				loops.back().header = h;
-			}
-			loops[loopOfHeader[h]].latches.push_back(s);
-		}
-	}
-	for (auto& loop : loops) {
-		loop.inBody.assign(n, 0);
-		loop.inBody[loop.header] = 1;
-		std::vector<uint32_t> work;
-		for (uint32_t l : loop.latches) {
-			if (!loop.inBody[l]) {
-				loop.inBody[l] = 1;
-				work.push_back(l);
-			}
-		}
+		const auto l = static_cast<uint32_t>(loops.size());
+		auto& loop = loops.emplace_back();
+		loop.header = h;
+		loop.latches = work;
+		outermost.push_back(l);
+		loopOf[h] = l;
 		while (!work.empty()) {
 			const uint32_t b = work.back();
 			work.pop_back();
-			for (uint32_t p : cfg.preds[b]) {
-				if (cfg.reachable(p) && !loop.inBody[p]) {
-					loop.inBody[p] = 1;
+			uint32_t from = b;
+			if (loopOf[b] == NONE) {
+				loopOf[b] = l;
+			} else {
+				const uint32_t inner = outermostOf(loopOf[b]);
+				if (inner == l) {
+					continue;
+				}
+				outermost[inner] = l;
+				loops[inner].parent = l;
+				from = loops[inner].header;
+			}
+			for (const uint32_t p : cfg.preds[from]) {
+				if (cfg.reachable(p)) {
 					work.push_back(p);
 				}
 			}
 		}
-		for (uint32_t b = 0; b < n; ++b) {
-			if (loop.inBody[b]) {
-				loop.body.push_back(b);
-			}
+	}
+	const auto count = static_cast<uint32_t>(loops.size());
+	first_.assign(count, 0);
+	size_.assign(count, 0);
+	for (uint32_t l = 0; l < count; ++l) {
+		++size_[l];
+		if (loops[l].parent != NONE) {
+			size_[loops[l].parent] += size_[l];
 		}
-		for (uint32_t p : cfg.preds[loop.header]) {
-			if (cfg.reachable(p) && !loop.inBody[p]) {
-				loop.outsidePreds.push_back(p);
+	}
+	std::vector<uint32_t> next(count, 0);
+	uint32_t roots = 0;
+	for (uint32_t l = count; l-- > 0;) {
+		auto& from = loops[l].parent == NONE ? roots : next[loops[l].parent];
+		first_[l] = from;
+		from += size_[l];
+		next[l] = first_[l] + 1;
+	}
+	for (uint32_t b = 0; b < n; ++b) {
+		for (uint32_t l = loopOf[b]; l != NONE; l = loops[l].parent) {
+			loops[l].body.push_back(b);
+		}
+	}
+	for (uint32_t l = 0; l < count; ++l) {
+		for (const uint32_t p : cfg.preds[loops[l].header]) {
+			if (cfg.reachable(p) && !contains(l, p)) {
+				loops[l].outsidePreds.push_back(p);
 			}
 		}
 	}
-	std::stable_sort(loops.begin(), loops.end(),
-	                 [](const Loop& a, const Loop& b) { return a.body.size() < b.body.size(); });
-	return loops;
 }
 
 void layoutBlocks(MutableFunction& fn) {
 	const Cfg cfg(fn);
 	const auto n = cfg.size();
 	std::vector<std::vector<uint32_t>> loopOf(n); // of a header: the blocks of its loop in reverse post-order
-	for (auto& loop : findLoops(cfg)) {
+	for (auto& loop : LoopNest(cfg).loops) {
 		auto& body = loopOf[loop.header];
 		body = std::move(loop.body);
 		std::sort(body.begin(), body.end(),
@@ -204,54 +151,77 @@ void layoutBlocks(MutableFunction& fn) {
 	fn.blocks = std::move(blocks);
 }
 
-uint32_t ensurePreheader(MutableFunction& fn, const Cfg& cfg, const Loop& loop) {
-	(void) cfg;
-	const uint32_t h = loop.header;
-	if (h == 0 || loop.outsidePreds.empty()) {
-		return NONE;
-	}
-	for (uint32_t p : loop.outsidePreds) {
-		if (p >= h) {
-			return NONE;
-		}
-	}
-	const uint32_t headerUid = fn.blocks[h].uid;
-	if (loop.outsidePreds.size() == 1) {
-		auto& pred = fn.blocks[loop.outsidePreds[0]];
-		if (pred.terminator().inst.op == static_cast<uint16_t>(Op::Br)) {
-			return pred.uid;
-		}
-	}
+Preheaders::Preheaders(MutableFunction& fn, const LoopNest& nest)
+    : fn_(fn), nest_(nest), block_(nest.loops.size(), NONE), firstNew_(static_cast<uint32_t>(fn.blocks.size())) {
+}
 
+bool Preheaders::possible(uint32_t loop) const {
+	const auto& l = nest_.loops[loop];
+	return l.header != 0 && !l.outsidePreds.empty() &&
+	       std::all_of(l.outsidePreds.begin(), l.outsidePreds.end(), [&](uint32_t p) { return p < l.header; });
+}
+
+uint32_t Preheaders::of(uint32_t loop) {
+	auto& result = block_[loop];
+	if (result != NONE) {
+		return result;
+	}
+	const auto& l = nest_.loops[loop];
+	if (l.outsidePreds.size() == 1 &&
+	    fn_.blocks[l.outsidePreds[0]].terminator().inst.op == static_cast<uint16_t>(Op::Br)) {
+		return result = l.outsidePreds[0];
+	}
+	const auto& header = fn_.blocks[l.header];
+	const uint32_t headerUid = header.uid;
 	MBlock q;
-	q.uid = fn.freshBlockUid();
-	const uint16_t argc = fn.blocks[h].argCount();
+	q.uid = fn_.freshBlockUid();
+	const uint16_t argc = header.argCount();
 	MInst br;
 	br.inst.op = static_cast<uint16_t>(Op::Br);
 	br.inst.a = headerUid;
-	br.uid = fn.freshUid();
+	br.uid = fn_.freshUid();
 	br.list.push_back(argc);
 	for (uint16_t j = 0; j < argc; ++j) {
 		MInst arg;
 		arg.inst.op = static_cast<uint16_t>(Op::BlockArg);
-		arg.inst.type = fn.blocks[h].insts[j].inst.type;
+		arg.inst.type = header.insts[j].inst.type;
 		arg.inst.a = j;
-		arg.uid = fn.freshUid();
+		arg.uid = fn_.freshUid();
 		q.insts.push_back(arg);
 		br.list.push_back(arg.uid);
 	}
 	q.insts.push_back(std::move(br));
-	for (uint32_t pi : loop.outsidePreds) {
-		auto& t = fn.blocks[pi].terminator();
-		forEachBlock(t, [&](uint32_t& target) {
+	for (const uint32_t p : l.outsidePreds) {
+		forEachBlock(fn_.blocks[p].terminator(), [&](uint32_t& target) {
 			if (target == headerUid) {
 				target = q.uid;
 			}
 		});
 	}
-	const uint32_t qUid = q.uid;
-	fn.blocks.insert(fn.blocks.begin() + h, std::move(q));
-	return qUid;
+	result = static_cast<uint32_t>(fn_.blocks.size());
+	fn_.blocks.push_back(std::move(q));
+	newLoop_.push_back(loop);
+	return result;
+}
+
+void Preheaders::place() {
+	if (newLoop_.empty()) {
+		return;
+	}
+	std::vector<uint32_t> before(firstNew_, NONE); // per block, the new block that goes before it
+	for (uint32_t i = 0; i < newLoop_.size(); ++i) {
+		before[nest_.loops[newLoop_[i]].header] = firstNew_ + i;
+	}
+	std::vector<MBlock> blocks;
+	blocks.reserve(fn_.blocks.size());
+	for (uint32_t b = 0; b < firstNew_; ++b) {
+		if (before[b] != NONE) {
+			blocks.push_back(std::move(fn_.blocks[before[b]]));
+		}
+		blocks.push_back(std::move(fn_.blocks[b]));
+	}
+	fn_.blocks = std::move(blocks);
+	newLoop_.clear();
 }
 
 } // namespace nautilus::passes

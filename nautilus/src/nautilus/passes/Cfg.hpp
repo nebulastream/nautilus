@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/nir/ControlFlow.hpp"
 #include "nautilus/passes/MutableFunction.hpp"
 #include <cstdint>
 #include <vector>
@@ -13,44 +14,93 @@ struct Cfg {
 	explicit Cfg(const MutableFunction& fn);
 
 	uint32_t size() const {
-		return static_cast<uint32_t>(succs.size());
+		return static_cast<uint32_t>(rpoNumber.size());
 	}
 	/// `a` dominates `b` (both reachable). A block dominates itself.
-	bool dominates(uint32_t a, uint32_t b) const;
+	bool dominates(uint32_t a, uint32_t b) const {
+		return dominators_.dominates(a, b);
+	}
+	/// The immediate dominator; the entry's is itself, an unreachable block's `NONE`.
+	uint32_t idom(uint32_t b) const {
+		return dominators_.idom(b);
+	}
 	bool reachable(uint32_t b) const {
 		return rpoNumber[b] != nir::NONE;
 	}
 
-	std::vector<std::vector<uint32_t>> succs, preds;
-	std::vector<uint32_t> rpo;       ///< reverse post-order of the reachable blocks
-	std::vector<uint32_t> rpoNumber; ///< position in `rpo`, or NONE
-	std::vector<uint32_t> idom;      ///< immediate dominator; the entry's is itself
+	nir::BlockLists succs, preds;
+
+private:
+	nir::ReversePostorder order_;
+	nir::DominatorTree dominators_;
+
+public:
+	const std::vector<uint32_t>& rpo = order_.blocks;      ///< reverse post-order of the reachable blocks
+	const std::vector<uint32_t>& rpoNumber = order_.index; ///< position in `rpo`, or NONE
+
+	Cfg(const Cfg&) = delete;
+	Cfg& operator=(const Cfg&) = delete;
 };
 
-/// A natural loop: the blocks that reach a latch without passing the header, plus the header.
+/// A natural loop: the blocks that reach a latch without passing the header, plus the header. The back edges to one
+/// header make one loop.
 struct Loop {
 	uint32_t header = nir::NONE;
+	uint32_t parent = nir::NONE; ///< the innermost loop around this one
 	std::vector<uint32_t> latches;
 	std::vector<uint32_t> body;         ///< block indices, ascending (layout order), header included
-	std::vector<char> inBody;           ///< per block index
 	std::vector<uint32_t> outsidePreds; ///< predecessors of the header outside the loop
 };
 
-/// The natural loops of the function, innermost first (a loop is listed before every loop that contains it). Loops
-/// that share a header are one loop.
-std::vector<Loop> findLoops(const Cfg& cfg);
+/// The natural loops of a function and how they nest (two of them are disjoint, or one contains the other).
+struct LoopNest {
+	explicit LoopNest(const Cfg& cfg);
+
+	/// The loops by index, a loop before every loop that contains it.
+	std::vector<Loop> loops;
+	/// Per block the innermost loop it is in, or `NONE`.
+	std::vector<uint32_t> loopOf;
+
+	/// Whether `loop` is `inner` or contains it; no loop (`NONE`) is in none.
+	bool containsLoop(uint32_t loop, uint32_t inner) const {
+		return inner != nir::NONE && first_[inner] - first_[loop] < size_[loop];
+	}
+	bool contains(uint32_t loop, uint32_t block) const {
+		return containsLoop(loop, loopOf[block]);
+	}
+
+private:
+	std::vector<uint32_t> first_, size_; // of a loop: the numbers of it and the loops in it, consecutive
+};
 
 /// Puts the blocks of the function in the order of 13 §6.3: reverse post-order, with every natural loop placed
 /// contiguously where its header is. The first block stays the entry block; landing pads and unreachable blocks go
 /// last.
 void layoutBlocks(MutableFunction& fn);
 
-/// The preheader of `loop` for hoisting: the one outside predecessor of the header if it ends in an unconditional `br`,
-/// else a new block that every outside edge enters and that jumps to the header, inserted before the header in layout
-/// order. Returns the uid of the block; it ends in a `br` to the header whose arguments are `header arguments`
-/// available in the preheader. Returns `NONE` (and changes nothing) if there is no outside edge, an outside
-/// predecessor lies after the header in layout order, or the header is the entry block.
-/// Invalidates every `Cfg` and `Loop` of the function.
-uint32_t ensurePreheader(MutableFunction& fn, const Cfg& cfg, const Loop& loop);
+/// Gives the loops of a function preheaders to put code in. A block index of the function keeps its meaning while
+/// they are made: the new blocks are appended to `fn.blocks` (which may move the blocks in memory), and `place` puts
+/// them where they belong in the layout at the end.
+class Preheaders {
+public:
+	Preheaders(MutableFunction& fn, const LoopNest& nest);
+
+	/// Whether the loop has a preheader or can get one: not if the header is the entry block or an outside predecessor
+	/// lies after it in layout order.
+	bool possible(uint32_t loop) const;
+	/// The index of the preheader of the loop: the one outside predecessor of the header if it ends in an unconditional
+	/// `br`, else a new block that every outside edge enters and that jumps to the header. It ends in a `br` to the
+	/// header with the header's arguments. The loop must be `possible`.
+	uint32_t of(uint32_t loop);
+	/// Moves the new blocks before their headers. Invalidates every block index, `Cfg` and `LoopNest`.
+	void place();
+
+private:
+	MutableFunction& fn_;
+	const LoopNest& nest_;
+	std::vector<uint32_t> block_;   // per loop, NONE while it was not asked for
+	std::vector<uint32_t> newLoop_; // per new block, the loop
+	uint32_t firstNew_;
+};
 
 } // namespace nautilus::passes

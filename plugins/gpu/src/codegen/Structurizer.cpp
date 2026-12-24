@@ -17,22 +17,12 @@ namespace {
 /// written after the loop.
 class Structurizer {
 public:
-	Structurizer(const MutableFunction& fn, const Cfg& cfg) : fn_(fn), cfg_(cfg), index_(fn.blockIndex()) {
+	Structurizer(const MutableFunction& fn, const Cfg& cfg) : fn_(fn), cfg_(cfg), index_(fn.blockIndex()), nest_(cfg) {
 	}
 
 	bool build(std::vector<Statement>& out) {
 		if (!reducible()) {
 			return false;
-		}
-		loops_ = passes::findLoops(cfg_);
-		loopOf_.assign(cfg_.size(), NONE);
-		// innermost loops come first
-		for (uint32_t l = 0; l < loops_.size(); ++l) {
-			for (auto b : loops_[l].body) {
-				if (loopOf_[b] == NONE) {
-					loopOf_[b] = l;
-				}
-			}
 		}
 		placeFollowers();
 		tree(cfg_.rpo.front(), out);
@@ -58,10 +48,8 @@ private:
 	/// The outermost loop that contains `a` but not `b`, or NONE.
 	uint32_t outermostLoopLeft(uint32_t a, uint32_t b) const {
 		uint32_t found = NONE;
-		for (uint32_t l = 0; l < loops_.size(); ++l) {
-			if (loops_[l].inBody[a] && !loops_[l].inBody[b]) {
-				found = l; // a loop that contains another one comes after it
-			}
+		for (uint32_t l = loopOf_[a]; l != NONE && !nest_.contains(l, b); l = loops_[l].parent) {
+			found = l;
 		}
 		return found;
 	}
@@ -97,7 +85,7 @@ private:
 				}
 			}
 			forward = std::min<uint32_t>(forward, 2);
-			const auto dominator = cfg_.idom[b];
+			const auto dominator = cfg_.idom(b);
 			const auto loop = outermostLoopLeft(dominator, b);
 			if (loop == NONE) {
 				if (forward > 1) {
@@ -204,8 +192,9 @@ private:
 	const MutableFunction& fn_;
 	const Cfg& cfg_;
 	std::vector<uint32_t> index_;
-	std::vector<passes::Loop> loops_;
-	std::vector<uint32_t> loopOf_;
+	const passes::LoopNest nest_;
+	const std::vector<passes::Loop>& loops_ = nest_.loops;
+	const std::vector<uint32_t>& loopOf_ = nest_.loopOf;
 	/// Per block: the followers of its scopes in reverse post-order, and for a loop header those behind the loop.
 	std::vector<std::vector<uint32_t>> inside_, behind_;
 	std::vector<char> follows_;
