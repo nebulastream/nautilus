@@ -162,3 +162,59 @@ TEST_CASE("random loops compute what they did before", "[nir][vectorize]") {
 	REQUIRE(vectorizedLoops > loops / 3);
 	SUCCEED();
 }
+
+namespace {
+
+/// A counted loop whose rows add 1 under `depth` filters in each other, with a branch at every join.
+std::string nestedFilters(uint32_t depth) {
+	const auto n = [](uint32_t k) {
+		return std::to_string(k);
+	};
+	std::string text = "  %o = mul %i, 8:i64\n  %p = add %a, %o\n  %v = load %p : i64\n  br ^f0\n";
+	for (uint32_t k = 0; k < depth; ++k) {
+		text += "^f" + n(k) + ":\n  %c" + n(k) + " = cmp.gt.s %v, " + n(k) + ":i64\n  condbr %c" + n(k) + ", ^f" +
+		        n(k + 1) + ", ^j" + n(k) + "(%s)\n";
+	}
+	text += "^f" + n(depth) + ":\n  %one = add %s, 1:i64\n  br ^j" + n(depth - 1) + "(%one)\n";
+	for (uint32_t k = depth; k-- > 0;) {
+		const std::string next = k == 0 ? "^latch(%s0)" : "^j" + n(k - 1) + "(%s" + n(k) + ")";
+		text += "^j" + n(k) + "(%s" + n(k) + ": i64):\n  %d" + n(k) + " = cmp.lt.s %v, " + n(2 * k) +
+		        ":i64\n  condbr %d" + n(k) + ", ^y" + n(k) + ", ^z" + n(k) + "\n^y" + n(k) +
+		        ":\n  store %p, 1:i64\n  br " + next + "\n^z" + n(k) + ":\n  store %p, 0:i64\n  br " + next + "\n";
+	}
+	return text;
+}
+
+std::string counted(const std::string& name, const std::string& body) {
+	return "func export @" + name + R"( : (ptr, i64) -> i64 {
+^b0(%a: ptr, %n: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%i: i64, %s: i64):
+  %more = cmp.lt.s %i, %n
+  condbr %more, ^b2, ^out
+^b2:
+)" + body + R"(^latch(%t: i64):
+  %next = add %i, 1:i64
+  br ^b1(%next, %t)
+^out:
+  ret %s
+}
+)";
+}
+
+} // namespace
+
+TEST_CASE("the code of a vectorized loop grows with the loop", "[nir][vectorize]") {
+	passes::VectorizeConfig config;
+	config.target = target(VectorTarget::Isa::Avx512);
+	std::array<size_t, 2> sizes {};
+	for (size_t i = 0; i < sizes.size(); ++i) {
+		const auto m = parseOk("nir 1.0\n" + counted("f", nestedFilters(i == 0 ? 10 : 20)));
+		std::string notes;
+		const auto changed = apply(passes::makeVectorizePass(config), m, &notes);
+		INFO(notes);
+		REQUIRE(changed.has_value());
+		sizes[i] = changed->insts.size();
+	}
+	REQUIRE(sizes[1] < 3 * sizes[0]);
+}

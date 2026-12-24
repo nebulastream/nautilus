@@ -6,6 +6,7 @@
 #include <bit>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <tuple>
@@ -781,21 +782,32 @@ private:
 			return first;
 		}
 		if (sameState) {
-			// an update that every edge has stays, the others happen where their edge is taken
+			// an update that every edge has stays, the others happen where an edge that has them is taken
 			Val r = first;
 			r.updates.clear();
-			for (const auto& u : first.updates) {
-				if (std::all_of(in.begin(), in.end(), [&](const Edge& e) { return has(e.args[k], u.id); })) {
-					r.updates.push_back(u);
-				}
-			}
-			const auto common = r.updates;
 			for (const auto& edge : in) {
-				for (auto u : edge.args[k].updates) {
-					if (std::none_of(common.begin(), common.end(), [&](const Update& c) { return c.id == u.id; })) {
-						u.mask = maskAnd(u.mask, edge.mask);
-						r.updates.push_back(u);
+				for (Update u : edge.args[k].updates) {
+					if (has(r, u.id)) {
+						continue;
 					}
+					bool everywhere = true;
+					for (const auto& e : in) {
+						const auto* same = find(e.args[k], u.id);
+						everywhere &= same != nullptr && same->mask == u.mask;
+					}
+					if (!everywhere) {
+						Ref on = NONE;
+						bool some = false;
+						for (const auto& e : in) {
+							if (const auto* same = find(e.args[k], u.id)) {
+								const Ref here = maskAnd(same->mask, e.mask);
+								on = some ? maskOr(on, here) : here;
+								some = true;
+							}
+						}
+						u.mask = on;
+					}
+					r.updates.push_back(u);
 				}
 			}
 			return r;
@@ -814,8 +826,12 @@ private:
 		return lane(v, first.type);
 	}
 
+	static const Update* find(const Val& v, uint32_t id) {
+		const auto it = std::find_if(v.updates.begin(), v.updates.end(), [&](const Update& u) { return u.id == id; });
+		return it == v.updates.end() ? nullptr : &*it;
+	}
 	static bool has(const Val& v, uint32_t id) {
-		return std::any_of(v.updates.begin(), v.updates.end(), [&](const Update& u) { return u.id == id; });
+		return find(v, id) != nullptr;
 	}
 
 	Ref selectVector(Ref mask, Ref yes, Ref no, TypeId type) {
@@ -1758,6 +1774,7 @@ private:
 		}
 	}
 
+	/// The pairs of ranges that must not overlap (or some of them, if they are too many).
 	std::vector<std::pair<Range, Range>> checksNeeded() {
 		std::vector<std::pair<Range, Range>> checks;
 		const auto same = [](const Range& a, const Range& b) {
@@ -1775,11 +1792,11 @@ private:
 				checks.emplace_back(a, b);
 			}
 		};
-		for (size_t i = 0; i < stores_.size(); ++i) {
-			for (const auto& l : loads_) {
-				add(stores_[i], l);
+		for (size_t i = 0; i < stores_.size() && checks.size() <= MAX_CHECKS; ++i) {
+			for (size_t l = 0; l < loads_.size() && checks.size() <= MAX_CHECKS; ++l) {
+				add(stores_[i], loads_[l]);
 			}
-			for (size_t j = i + 1; j < stores_.size(); ++j) {
+			for (size_t j = i + 1; j < stores_.size() && checks.size() <= MAX_CHECKS; ++j) {
 				add(stores_[i], stores_[j]);
 			}
 		}
@@ -2242,47 +2259,62 @@ private:
 		fn.blocks = std::move(kept);
 	}
 
+	/// The loops without a loop in them.
+	static std::vector<const Loop*> innermost(const std::vector<Loop>& loops, size_t blocks) {
+		std::vector<const Loop*> found;
+		std::vector<char> taken(blocks, 0); // the loops come innermost first
+		for (const auto& loop : loops) {
+			if (std::none_of(loop.body.begin(), loop.body.end(), [&](uint32_t b) { return taken[b] != 0; })) {
+				found.push_back(&loop);
+			}
+			for (const uint32_t b : loop.body) {
+				taken[b] = 1;
+			}
+		}
+		return found;
+	}
+
 	uint64_t vectorizeLoops(MutableFunction& fn, const nir::Module& in, nir::Module& out, PassContext& context) {
-		uint64_t total = 0;
 		foldConstantBranches(fn, in);
-		std::set<uint32_t> done; // the headers of loops that were looked at, and of the ones the pass made
+		auto cfg = std::make_unique<Cfg>(fn);
+		auto loops = findLoops(*cfg);
+		auto inner = innermost(loops, fn.blocks.size());
+		// A place ahead of every loop first, because a new block changes the graph. From the last loop to the first: a
+		// block that is put in shifts only the ones behind it.
+		std::map<uint32_t, uint32_t> preheaders; // by the uid of the header
+		std::sort(inner.begin(), inner.end(), [](const Loop* a, const Loop* b) { return a->header > b->header; });
+		const size_t before = fn.blocks.size();
+		for (const Loop* loop : inner) {
+			const uint32_t header = fn.blocks[loop->header].uid;
+			preheaders[header] = ensurePreheader(fn, *cfg, *loop);
+		}
+		if (fn.blocks.size() != before) {
+			cfg = std::make_unique<Cfg>(fn);
+			loops = findLoops(*cfg);
+			inner = innermost(loops, fn.blocks.size());
+		}
+		std::sort(inner.begin(), inner.end(), [](const Loop* a, const Loop* b) { return a->header < b->header; });
+		// a vector loop changes no other loop, so all of them go in at the end
 		const std::string function(in.name(fn.record.nameId));
-		while (true) {
-			Cfg cfg(fn);
-			auto loops = findLoops(cfg);
-			const auto next = std::find_if(loops.begin(), loops.end(),
-			                               [&](const Loop& l) { return done.count(fn.blocks[l.header].uid) == 0; });
-			if (next == loops.end()) {
-				break;
-			}
-			const uint32_t header = fn.blocks[next->header].uid;
-			done.insert(header);
-			const bool innermost = std::none_of(
-			    loops.begin(), loops.end(), [&](const Loop& l) { return &l != &*next && next->inBody[l.header] != 0; });
-			if (!innermost) {
-				continue;
-			}
-			const uint32_t position = next->header;
+		std::map<uint32_t, std::vector<MBlock>> blocks; // by the uid of the header they go ahead of
+		for (const Loop* loop : inner) {
+			const uint32_t header = fn.blocks[loop->header].uid;
+			const uint32_t preheader = preheaders[header];
 			std::set<std::string> reasons;
 			std::string summary;
 			std::vector<MBlock> made;
-			const uint32_t preheader = ensurePreheader(fn, cfg, *next);
 			if (preheader == NONE) {
 				reasons.insert("no place ahead of the loop");
 			} else {
-				const Cfg fresh(fn);
-				const auto again = findLoops(fresh);
-				const auto loop = std::find_if(again.begin(), again.end(),
-				                               [&](const Loop& l) { return fn.blocks[l.header].uid == header; });
 				InstEmitter emitter(out, fn);
-				LoopVectorizer vectorizer(fn, in, emitter, config_, fresh, *loop, preheader);
+				LoopVectorizer vectorizer(fn, in, emitter, config_, *cfg, *loop, preheader);
 				if (vectorizer.run(made)) {
 					summary = vectorizer.summary();
 				}
 				reasons = vectorizer.reasons();
 			}
 			if (context.notes != nullptr) {
-				std::string note = "vectorize: @" + function + " loop ^b" + std::to_string(position) + ": ";
+				std::string note = "vectorize: @" + function + " loop ^b" + std::to_string(loop->header) + ": ";
 				if (reasons.empty()) {
 					note += "vectorized, " + summary;
 				} else {
@@ -2294,19 +2326,23 @@ private:
 				}
 				context.notes->push_back(note);
 			}
-			if (made.empty()) {
-				continue;
+			if (!made.empty()) {
+				blocks[header] = std::move(made);
 			}
-			++total;
-			for (const auto& b : made) {
-				done.insert(b.uid);
-			}
-			const auto at = fn.blockIndex()[header];
-			fn.blocks.insert(fn.blocks.begin() + at, std::make_move_iterator(made.begin()),
-			                 std::make_move_iterator(made.end()));
-			layoutBlocks(fn);
 		}
-		return total;
+		if (blocks.empty()) {
+			return 0;
+		}
+		std::vector<MBlock> all;
+		for (auto& block : fn.blocks) {
+			if (const auto it = blocks.find(block.uid); it != blocks.end()) {
+				std::move(it->second.begin(), it->second.end(), std::back_inserter(all));
+			}
+			all.push_back(std::move(block));
+		}
+		fn.blocks = std::move(all);
+		layoutBlocks(fn);
+		return blocks.size();
 	}
 };
 
