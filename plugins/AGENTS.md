@@ -12,12 +12,19 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `inlining` | LLVM-level inlining for the MLIR backend (needs MLIR) |
 | `gpu` | kernels on CUDA and Metal devices, and on the host for tests (`docs/gpu.md`; `ENABLE_GPU_PLUGIN`, off by default) |
 | `profiling` | in-process perf counters and sampling (Linux) |
+| `cache` | finds the code of a module again, in memory and on disk (`docs/cache-plugin.md`; `ENABLE_CACHE_PLUGIN`, off by default, on in the presets) |
+| `lint` | clang-tidy checks of the C++ code of users, no runtime library (`plugins/lint/README.md`; `ENABLE_LINT_PLUGIN`, off by default, needs `libclang-<version>-dev`) |
 
 - Plugins register intrinsics and backend lowerings at static-initialization
   time (see `builtin/src/BuiltinPluginInit.cpp`). A lowering must behave
   exactly like the native fallback function.
 - Each plugin's tests run as their own ctest directory:
   `ctest --test-dir build/<preset>/plugins/<name>/test --output-on-failure`.
+- `simd.vec<T,N>` and `builtin.i128` are extension types: a value is an SSA value of NIR, not an address in a buffer, and
+  their operations and the overflow checks are extension operations. The `extension-plugin` skill is the
+  checklist for another one. A backend without a handler runs the expansion or calls the native fallback.
+- The fallback defines what an operation computes, bit for bit (NaN operands and shift amounts included).
+  `plugins/simd/test/VectorEquivalenceTest.cpp` compares every operation with it in three modes.
 - A plugin change must pass its tests on every backend it has a lowering for.
 - A plugin can add passes on NIR with `ExtensionRegistry::registerPass(PassInfo)` from a static initializer
   (`nautilus/src/nautilus/extensions/PassInfo.hpp`): at `afterConversion` or `beforeLowering`, *required* (part of the program's meaning, runs in
@@ -71,6 +78,11 @@ the runtime. Kernels exist in the NIR pipeline only; with `tracing.nirTracer=fal
   `nautilus-gpu-source-tests` compiles the generated CUDA and Metal sources with the host's Clang and runs them on the
   emulator; `nautilus-gpu-codegen-tests` compares reference files and compiles the CUDA source with NVRTC if it is found
   (`pip install nvidia-cuda-nvrtc-cu12`, its `lib` directory on `LD_LIBRARY_PATH`; `NAUTILUS_GPU_REQUIRE_NVRTC=1` in CI).
+- **Fuzzer:** `nautilus-gpu-fuzz-replay` (`plugins/gpu/test/fuzz/GpuHarness.hpp`) runs the programs of the differential
+  fuzzer as kernels on every device; ctest runs a small corpus. Options and replay as `nautilus/test/fuzz/README.md`.
+- **Hardware validation:** `tools/gpu-validate/gpu-validate.py`, with its benchmark `nautilus-gpu-benchmark` and
+  hand-written kernels; reports go to `plugins/gpu/validation/`. Without a GPU only `--dry-run` works, which measures
+  nothing. Never write a report by hand.
 - **Reference files** in `plugins/gpu/test/data/gpu-tests/`: delete the changed ones, run the test twice, read the diff, and commit
   them on their own.
 - Nothing here can run CUDA. Do not claim more than "compiles with NVRTC, right results on the emulator".

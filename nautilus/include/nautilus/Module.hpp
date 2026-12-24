@@ -142,6 +142,8 @@ struct ModuleState {
 	/// the eligibility scan. Null for a module without NIR (the 0.3 pipeline, an interpreted module). Set once, before
 	/// the module is returned.
 	std::shared_ptr<const persist::Persistence> persistence;
+	/// The options the module was compiled with, for `saveArtifact`. Set together with `persistence`.
+	std::shared_ptr<const ModuleOptions> compileOptions;
 	/// Set for a module loaded from an image: checks the signature a caller requests with `getFunction<Signature>`
 	/// against the image's (width and extension kind of the result and of every parameter, 07 §2). Throws on a
 	/// mismatch.
@@ -152,6 +154,20 @@ struct ModuleState {
 	mutable std::shared_mutex mutex;
 	/// Called by ModuleVersion::fetch_add; added and read with the mutex held exclusively.
 	std::vector<std::function<void(ModuleState&)>> installObservers;
+
+	/// Set for a module that a cache lets share the code of an equal module (08-caching.md, L0): the state that owns
+	/// the promotion. This state has the executable of that one, and follows it when the promotion installs another.
+	std::shared_ptr<ModuleState> sharedWith;
+	/// The states that share this one, for the promotion; written and read with the mutex held exclusively.
+	std::vector<std::weak_ptr<ModuleState>> sharers;
+	/// What `CompiledModule::getStatistics` returns instead of the executable's statistics, if set: those of a module
+	/// that was not compiled but found in a cache. Guarded by `mutex`.
+	std::shared_ptr<const compiler::CompilationStatistics> cacheStatistics;
+
+	/// The state whose promotion fields hold for this module.
+	[[nodiscard]] ModuleState& promotionState() {
+		return sharedWith ? *sharedWith : *this;
+	}
 
 	/// The tier of `executable`; written under `mutex` together with it. A module with an executable and no
 	/// promotion runs its only tier, hence the default.
@@ -463,7 +479,7 @@ public:
 		if (!state_->executable) {
 			return nullptr;
 		}
-		return state_->executable->getCompilationStatistics();
+		return state_->cacheStatistics ? state_->cacheStatistics : state_->executable->getCompilationStatistics();
 	}
 
 	/**
@@ -495,8 +511,9 @@ public:
 
 	/// Where the promotion to tier 1 stands, with the error message of a failed one.
 	[[nodiscard]] PromotionStatus promotionStatus() const {
-		const std::lock_guard<std::mutex> lock(state_->promotionMutex);
-		return state_->promotion;
+		const auto& state = state_->promotionState();
+		const std::lock_guard<std::mutex> lock(state.promotionMutex);
+		return state.promotion;
 	}
 
 	/**
@@ -515,16 +532,16 @@ public:
 	 * before `promote()`, or a promotion that ended). Returns false if @p timeout passed first.
 	 */
 	bool waitForPromotion(std::chrono::milliseconds timeout = std::chrono::milliseconds::max()) const {
-		std::unique_lock<std::mutex> lock(state_->promotionMutex);
-		const auto settled = [this] {
-			return state_->promotion.state != PromotionState::queued &&
-			       state_->promotion.state != PromotionState::running;
+		const auto& state = state_->promotionState();
+		std::unique_lock<std::mutex> lock(state.promotionMutex);
+		const auto settled = [&state] {
+			return state.promotion.state != PromotionState::queued && state.promotion.state != PromotionState::running;
 		};
 		if (timeout == std::chrono::milliseconds::max()) {
-			state_->promotionChanged.wait(lock, settled);
+			state.promotionChanged.wait(lock, settled);
 			return true;
 		}
-		return state_->promotionChanged.wait_for(lock, timeout, settled);
+		return state.promotionChanged.wait_for(lock, timeout, settled);
 	}
 
 	/**
@@ -535,7 +552,8 @@ public:
 	 * promote to, or the engine was destroyed. A no-op after that; the outcome shows in `promotionStatus()`.
 	 */
 	bool promote() {
-		return state_->promotionControl != nullptr && state_->promotionControl->promote();
+		const auto& control = state_->promotionState().promotionControl;
+		return control != nullptr && control->promote();
 	}
 
 	/// Get the shared module state (used by NautilusModule for tiered compilation).
@@ -624,11 +642,13 @@ struct ExportedResult<R, std::void_t<typename R::raw_type>> {
 };
 
 template <typename R, typename... Args>
+std::vector<uint32_t> exportSignature() {
+	return {signatureWordOf<typename ExportedResult<R>::type>(), signatureWordOf<typename val<Args>::raw_type>()...};
+}
+
+template <typename R, typename... Args>
 ExportDeclaration makeExportDeclaration(std::string name) {
-	return ExportDeclaration {
-	    std::move(name),
-	    {signatureWordOf<typename ExportedResult<R>::type>(), signatureWordOf<typename val<Args>::raw_type>()...},
-	    {}};
+	return ExportDeclaration {std::move(name), exportSignature<R, Args...>(), {}};
 }
 
 /// The declaration of an import of the raw signature @p Signature with its typed exception thunks.

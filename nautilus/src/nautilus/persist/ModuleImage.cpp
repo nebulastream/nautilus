@@ -1,10 +1,12 @@
 #include "nautilus/ModuleImage.hpp"
+#include "nautilus/common/CurrentException.hpp"
 #include "nautilus/common/ProcessImage.hpp"
-#include "nautilus/compiler/PromotionService.hpp"
+#include "nautilus/compiler/CompilationPipeline.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/link/ModuleRegistry.hpp"
+#include "nautilus/nir/Artifact.hpp"
 #include "nautilus/nir/Canonicalize.hpp"
 #include "nautilus/nir/Diagnostics.hpp"
 #include "nautilus/nir/Eligibility.hpp"
@@ -12,6 +14,7 @@
 #include "nautilus/nir/ImageLoader.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/passes/Bundle.hpp"
+#include "nautilus/persist/ArtifactIO.hpp"
 #include "nautilus/persist/ImageLoading.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include <algorithm>
@@ -76,6 +79,34 @@ uint32_t constAlignOf(nir::TypeId type) {
 	return info != nullptr ? info->align : 1;
 }
 
+/// The payload for the canonical @p image of @p module, compiled now, or the reason why there is none.
+compiler::nirbackend::PayloadResult compilePayload(std::span<const uint8_t> image, const persist::Persistence& source,
+                                                   const engine::ModuleOptions& options) {
+#if defined(ENABLE_COMPILER)
+	if (!source.eligibility().eligible()) {
+		return {nullptr, source.eligibility().reason()};
+	}
+	if (persist::coreBuildId().empty()) {
+		return {nullptr, "buildId"}; // nobody could use it (07 §2.2)
+	}
+	// The payload refers to the tables of the image, so it is compiled from what a reader of the image gets.
+	auto loaded = nir::loadImage(image, {});
+	if (!loaded.ok()) {
+		throw ImageError(std::string(nir::codeName(loaded.error->code)), loaded.error->message);
+	}
+	if (loaded.module->module.processToken != 0) {
+		return {nullptr, "pointer.processLocal"};
+	}
+	return compiler::CompilationPipeline::compilePayload(std::make_shared<const nir::Module>(std::move(*loaded.module)),
+	                                                     "mlir", options, nullptr);
+#else
+	(void) image;
+	(void) source;
+	(void) options;
+	return {nullptr, "compiler"};
+#endif
+}
+
 std::vector<uint8_t> saveImpl(const engine::CompiledModule& compiled, const SymbolNamer& namer) {
 	const auto state = compiled.getState();
 	const auto& persistence = state->persistence;
@@ -83,22 +114,8 @@ std::vector<uint8_t> saveImpl(const engine::CompiledModule& compiled, const Symb
 		throw ImageError("", "the module has no NIR to save: it was compiled with the 0.3 pipeline "
 		                     "(tracing.nirTracer=false) or runs interpreted");
 	}
-	nir::Module copy = *persistence->module;
-	try {
-		if (!copy.imports.empty()) {
-			// the exporters are pinned by the importer's link, so they are alive for as long as `state` is
-			const auto handle = std::static_pointer_cast<link::ModuleHandle>(state->link);
-			if (handle == nullptr) {
-				throw ImageError("", "the module has imports but no link to its exporters");
-			}
-			ExporterGraph graph;
-			const auto exporters = graph.exportersOf(*handle);
-			copy = passes::bundleImports(copy, exporters);
-		}
-	} catch (const passes::BundleError& e) {
-		throw ImageError("", e.what());
-	}
-	return persist::writeModule(std::move(copy), namer);
+	return persist::writeModule(
+	    persist::selfContained(*persistence->module, std::static_pointer_cast<link::ModuleHandle>(state->link)), namer);
 }
 
 // ---- inspecting --------------------------------------------------------------------------------------------------
@@ -183,6 +200,23 @@ std::string describeBinding(const nir::Module& m, const nir::BindingRecord& b) {
 
 } // namespace
 
+nir::Module persist::selfContained(const nir::Module& module, const std::shared_ptr<link::ModuleHandle>& link) {
+	if (module.imports.empty()) {
+		return module;
+	}
+	// the exporters are pinned by the importer's link
+	if (link == nullptr) {
+		throw ImageError("", "the module has imports but no link to its exporters");
+	}
+	try {
+		ExporterGraph graph;
+		const auto exporters = graph.exportersOf(*link);
+		return passes::bundleImports(module, exporters);
+	} catch (const passes::BundleError& e) {
+		throw ImageError("", e.what());
+	}
+}
+
 void persist::namePointers(nir::Module& module, const SymbolNamer& namer, bool buildId) {
 	bool raw = false;
 	for (auto& p : module.pointers) {
@@ -235,7 +269,53 @@ std::vector<uint8_t> saveModule(const engine::CompiledModule& module, const Symb
 	return saveImpl(module, namer);
 }
 
-ModuleInfo inspectModule(std::span<const uint8_t> image) {
+SavedArtifact saveArtifact(const engine::CompiledModule& module, const ArtifactOptions& artifactOptions) {
+	auto image = saveImpl(module, {});
+	const auto state = module.getState();
+	const auto& persistence = *state->persistence; // saveImpl has checked it
+	if (persistence.artifact != nullptr && artifactOptions.targetCpu.empty()) {
+		// nothing to compile: the module came with its payloads
+		auto artifact = *persistence.artifact;
+		artifact.image = std::move(image);
+		return {nir::writeArtifact(artifact), {}};
+	}
+	auto options = state->compileOptions != nullptr ? *state->compileOptions : engine::ModuleOptions {};
+	if (!artifactOptions.targetCpu.empty()) {
+		options.setOption("engine.mlir.targetCpu", artifactOptions.targetCpu);
+	}
+	try {
+		auto artifact = persist::makeArtifact(std::move(image), options);
+		auto result = compilePayload(artifact.image, persistence, options);
+		if (result.payload != nullptr) {
+			artifact.payloads.push_back(*result.payload);
+		}
+		return {nir::writeArtifact(artifact), result.payload != nullptr ? std::string {} : std::move(result.reason)};
+	} catch (const ImageError&) {
+		throw;
+	} catch (...) {
+		throw ImageError("", "the native payload could not be made: " + compiler::describeCurrentException());
+	}
+}
+
+namespace {
+
+/// The image of @p bytes, which are one or an artifact with one; `container` gets the artifact.
+std::span<const uint8_t> imageOf(std::span<const uint8_t> bytes, nir::ReadArtifact& container) {
+	if (!nir::isArtifact(bytes)) {
+		return bytes;
+	}
+	container = nir::readArtifact(bytes);
+	if (!container.artifact) {
+		throw ImageError("", "the artifact cannot be read: " + container.error);
+	}
+	return container.artifact->image;
+}
+
+} // namespace
+
+ModuleInfo inspectModule(std::span<const uint8_t> bytes) {
+	nir::ReadArtifact container;
+	const auto image = imageOf(bytes, container);
 	nir::LoadOptions options;
 	options.ignoreProcessToken = true;
 	options.allowPreSSA = true;
@@ -247,6 +327,16 @@ ModuleInfo inspectModule(std::span<const uint8_t> image) {
 	}
 	const auto& m = *result.module;
 	ModuleInfo info;
+	info.artifact = container.artifact.has_value();
+	info.artifactError = container.error;
+	if (container.artifact) {
+		if (const auto* version = container.artifact->get<std::string>(nir::DescriptorKey::CoreVersion)) {
+			info.producerVersion = *version;
+		}
+		for (const auto& p : container.artifact->payloads) {
+			info.payloads.push_back({p.backend, p.llvmVersion, p.triple, p.cpu, p.features, p.object.size()});
+		}
+	}
 	info.major = result.header->major;
 	info.minor = result.header->minor;
 	info.size = image.size();
@@ -334,6 +424,15 @@ std::string ModuleInfo::toString() const {
 	if (hasDebugData) {
 		out += "debug data: yes\n";
 	}
+	if (artifact) {
+		out += fmt::format("artifact: {}\n", !artifactError.empty()    ? "unusable, " + artifactError
+		                                     : producerVersion.empty() ? "unknown producer"
+		                                                               : "written by nautilus " + producerVersion);
+		for (const auto& p : payloads) {
+			out += fmt::format("payload {} (LLVM {}): {}, cpu {}, {} bytes, features {}\n", p.backend, p.llvmVersion,
+			                   p.triple, p.cpu, p.size, p.features.empty() ? "none" : p.features);
+		}
+	}
 	return out;
 }
 
@@ -368,11 +467,11 @@ void persist::checkEnvironment(const nir::Module& module, const engine::ModuleOp
 	}
 }
 
-persist::OpenedImage persist::openImage(engine::NautilusEngine& engine, std::span<const uint8_t> image,
+persist::OpenedImage persist::openImage(engine::NautilusEngine& engine, std::span<const uint8_t> bytes,
                                         const engine::ModuleOptions& overrides, const SymbolResolver& resolver) {
 	auto options = engine.createModule(overrides).getOptions();
 	if (!engine.isCompiled()) {
-		throw ImageError("", "an engine with engine.Compilation=false cannot load an image: it has no compiler");
+		throw ImageError("", "an engine with engine.compilation=false cannot load an image: it has no compiler");
 	}
 	// from the first load on, the engine's namer and resolver are fixed, as after its first compile (07 §3)
 	if (const auto& symbols = options.symbolEnvironment(); symbols) {
@@ -392,13 +491,25 @@ persist::OpenedImage persist::openImage(engine::NautilusEngine& engine, std::spa
 			return compiler::describeCurrentException();
 		}
 	};
-	auto loaded = nir::loadImage(image, loadOptions);
+	nir::ReadArtifact container;
+	auto loaded = nir::loadImage(imageOf(bytes, container), loadOptions);
 	if (!loaded.ok()) {
 		throw ImageError(codeOf(*loaded.error), loaded.error->message);
 	}
 	// the runtime bindings of the image are bound to the objects of this load (07 §4)
 	checkEnvironment(*loaded.module, options, false);
-	return {std::make_shared<const nir::Module>(std::move(*loaded.module)), std::move(options)};
+	OpenedImage opened {
+	    std::make_shared<const nir::Module>(std::move(*loaded.module)), std::move(options), nullptr, {}};
+	if (!container.ok()) {
+		opened.payloadRejected = "container: " + container.error;
+	} else if (container.artifact && !container.artifact->payloads.empty()) {
+		opened.payloadRejected = checkDescriptor(*container.artifact);
+		if (opened.payloadRejected.empty()) {
+			container.artifact->image.clear(); // the module is what is kept of it
+			opened.artifact = std::make_shared<const nir::Artifact>(std::move(*container.artifact));
+		}
+	}
+	return opened;
 }
 
 engine::CompiledModule persist::compileImage(engine::NautilusEngine& engine, const OpenedImage& image,
@@ -406,6 +517,8 @@ engine::CompiledModule persist::compileImage(engine::NautilusEngine& engine, con
 	auto persistence = std::make_shared<Persistence>();
 	persistence->module = image.module;
 	persistence->loaded = true;
+	persistence->artifact = image.artifact;
+	persistence->payloadRejected = image.payloadRejected;
 	auto state = std::make_shared<engine::details::ModuleState>();
 	state->signatureCheck = makeSignatureCheck(code);
 	engine.getCompiler().compileLoaded(std::move(code), persistence, image.options, state);

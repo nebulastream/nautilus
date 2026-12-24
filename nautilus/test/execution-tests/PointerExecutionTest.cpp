@@ -146,6 +146,37 @@ void pointerTest(engine::NautilusEngine& engine) {
 		REQUIRE(f(&values[1], (int64_t) 1) == 1);
 		REQUIRE(f(&values[3], (int64_t) 3) == 1);
 	}
+	// An unsigned offset steps back like a raw pointer: `p - 2u` is `p - 2`, not `p + (2^32 - 2)`.
+	SECTION("pointerSubOffset_ui32") {
+		auto f = engine.registerFunction(pointerSubOffset<uint32_t>);
+		REQUIRE(f(&values[3], (uint32_t) 3) == values);
+		REQUIRE(f(&values[3], (uint32_t) 1) == &values[2]);
+	}
+	SECTION("pointerSub_i32_ui16") {
+		auto f = engine.registerFunction(pointerSubInt<int32_t, uint16_t>);
+		REQUIRE(f(values, (uint16_t) 0) == 1);
+		REQUIRE(f(&values[1], (uint16_t) 1) == 1);
+		REQUIRE(f(&values[3], (uint16_t) 3) == 1);
+	}
+	SECTION("pointerSub_i32_ui32") {
+		auto f = engine.registerFunction(pointerSubInt<int32_t, uint32_t>);
+		REQUIRE(f(values, (uint32_t) 0) == 1);
+		REQUIRE(f(&values[1], (uint32_t) 1) == 1);
+		REQUIRE(f(&values[3], (uint32_t) 3) == 1);
+	}
+	SECTION("pointerSub_i64_ui32") {
+		int64_t data[] = {1000, 2000, 3000, 4000, 5000};
+		auto f = engine.registerFunction(pointerSubInt<int64_t, uint32_t>);
+		REQUIRE(f(data, (uint32_t) 0) == 1000);
+		REQUIRE(f(&data[1], (uint32_t) 1) == 1000);
+		REQUIRE(f(&data[4], (uint32_t) 4) == 1000);
+	}
+	SECTION("pointerSub_i32_ui64") {
+		auto f = engine.registerFunction(pointerSubInt<int32_t, uint64_t>);
+		REQUIRE(f(values, (uint64_t) 0) == 1);
+		REQUIRE(f(&values[1], (uint64_t) 1) == 1);
+		REQUIRE(f(&values[3], (uint64_t) 3) == 1);
+	}
 
 	// constant pointer arithmetic for different element types
 	SECTION("pointerAddConst_i8") {
@@ -255,6 +286,12 @@ void pointerTest(engine::NautilusEngine& engine) {
 		REQUIRE(f(values, (int64_t) 0) == 1);
 		REQUIRE(f(&values[2], (int64_t) 2) == 1);
 		REQUIRE(f(&values[4], (int64_t) 4) == 1);
+	}
+	SECTION("pointerMinusAssign_i32_ui32") {
+		auto f = engine.registerFunction(pointerMinusAssign<int32_t, uint32_t>);
+		REQUIRE(f(values, (uint32_t) 0) == 1);
+		REQUIRE(f(&values[2], (uint32_t) 2) == 1);
+		REQUIRE(f(&values[4], (uint32_t) 4) == 1);
 	}
 
 	// pre-increment operator ++ for different pointer element types

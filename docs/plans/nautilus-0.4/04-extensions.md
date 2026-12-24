@@ -189,6 +189,19 @@ This replaces `MLIRIntrinsicPlugin` and `AsmJitIntrinsicPlugin` with one
 registration API per backend. The same tables hold intrinsic lowerings,
 attached by intrinsic name (§3.7).
 
+**As built (M6.5).** Legalization is one step at the end of the conversion for every backend, and only MLIR sees
+extension instructions: it keeps those it has a lowering and a type mapping for. The other backends get core NIR, in
+which an operation is its expansion or a call of its native fallback in the convention of §3.3, and a value is its
+parts or a slot.
+
+- `tbc` has no `EXT` opcode, `ExtSite` or stencil: a handler could only have been the fallback called with other argument
+  passing. `CALL_EXT` does it, with slots in the frame's alloca area.
+- `asmjit` finds a handler by the address of the fallback, as for an intrinsic, and gets the addresses of the slots. A
+  handler therefore loads and stores its operands: a vector does not stay in a register from one operation to the next.
+- MLIR lowers an operation from values to a value (`registerExtensionLowerings`); the lowering also serves the calls of
+  the fallback that a module of the 0.3 tracer has.
+- `cpp` has no expression templates: the compiler sees the expansion or the call.
+
 ### 3.6 Plugin rules and passes
 
 - **Rules** (`fold`, `simplify`) run inside the conversion. This is the
@@ -283,6 +296,20 @@ attached by intrinsic name (§3.7).
 | `gpu` | backend plugin | migrated in M7 ([17](17-gpu.md)): thread-index and barrier ops as extension ops that keep 0.3's CPU fallbacks; `gpu.launch` as an **intrinsic** with call semantics, because a launch may throw ([17 §4.3](17-gpu.md)); a required partition pass |
 | `inlining` | `InlineFunctionRegistry` (its own mutex-guarded registry of function bitcode, filled by `NAUTILUS_INLINE` static initializers) and LLVM hooks: `callNameOverride` renames external calls to `ptrToHex(address)`, `preOptModuleTransform` splices registered bitcode, `jitSymbolContributor` maps the hex names back (`InliningPluginInit.cpp`) | unchanged for MLIR in process; `InlineFunctionRegistry` stays outside the `ExtensionRegistry` and is not frozen, because it changes no NIR (only the payload, whose key carries the inlined bitcode's hash); needs MLIR, so its suite runs from the MLIR port (M4.5) on. A module whose MLIR compile used the hooks has process addresses as symbol names, so its native payload is **non-persistable** (the artifact carries only the NIR image) unless every renamed symbol goes through the import table as a `Portable` pointer name; the hash of the inlined bitcode then joins the payload descriptor and the L2 key, and L1 checks it at a hit ([07 §2](07-serialization.md), [08](08-caching.md)) |
 | `profiling` | runtime plugin, no intrinsics; per-operation attribution through `JitSymbolRegistry::resolveLine` (`SampleAggregation.cpp`, MLIR only today) | unchanged; attribution on `asmjit` through its line table ([05 §7](05-backends.md)); its suite runs from M4.8 on |
+
+**As built (M6.6), where it differs from the table:**
+
+- An operation has one opcode per instance of its type, `simd.add_f32x4` instead of `simd.add` with the type in the
+  payload: every instance has its own native function anyway, and the signature is then a constant of the opcode.
+- An operation that may throw is an intrinsic (`builtin.i128_div`, `builtin.i128_rem`, the integer `simd.div_*`), because
+  extension operations never throw.
+- Prefetch is eight intrinsics, one per direction and locality, with no constant argument: the fallback of each is one
+  function and MLIR and AsmJit need the locality at compile time.
+- The multiplications and shifts of `builtin.i128`, and the 64-bit multiplication with overflow check, have no expansion:
+  core NIR has no operation for the high half of a product, and a variable shift across two parts is more code than the
+  call. They call the fallback where MLIR does not lower them.
+- The assumptions stay intrinsics, not operations: the pass `specialization.assume` finds their calls, folds what they
+  state and removes them, so they cost nothing on a backend without a handler either.
 
 ## 5. Exit criteria
 

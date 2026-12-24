@@ -192,8 +192,8 @@ opened as drafts early and kept up to date with the branch.
 | 18 | GPU production features and validation: shared memory, atomics, warp ops, math; device-code caching, artifacts carrying the NIR image; Metal benchmarks and validation tooling, `docs/gpu.md` | M7.5–M7.7 | 13, 17 | 5–12 |
 | 19 | Documentation, migration guide, release validation, merge and tag | M8.1–M8.3 | 13–18 | 2.5–7 |
 
-**State and next steps (after the rebase onto `main` of December 2026).** The branch holds M1–M4 (but for
-M2.7), M5.1–M5.5 and M6.1–M6.4. It is rebased onto `main` instead of merged with it, so `main`'s fixes arrive as
+**State and next steps (after the rebase onto `main` of December 2026).** The branch holds M1–M6 (but for
+M2.7) and M7 without its hardware runs. It is rebased onto `main` instead of merged with it, so `main`'s fixes arrive as
 ordinary commits below the 0.4 work and what they need on the NIR pipeline is in a commit of its own on top.
 
 The pull requests did not land one per row of the table above, and the titles of the later ones do not use its
@@ -210,12 +210,14 @@ numbers. This is how they map:
 #570 and #580 (the first stacks) were closed without a merge; #596 replaced them. The sections below use the
 numbers of the table. Open rows, in the order their dependencies allow:
 
-1. **Row 13 (M5.6, M5.7, M5.9):** native payloads, the caches L0/L1/L2, compatibility fixtures. Needs row 12, which is in.
-2. **Row 16 (M6.5–M6.7):** extension types, the plugin migration, the diagnostics catalog. Needs row 11, which is in.
+1. **Row 13 (M5.6, M5.7, M5.9):** built. Open is the warm NebulaStream measurement, which needs NebulaStream.
+2. **Row 16 (M6.5–M6.7):** extension types, the plugin migration, the diagnostics catalog: built, see "PR 16 status" below.
 3. **Row 14 (M5.8, M5.10):** the C API and the playground MCP server; beside rows 13 and 16. The structured builder and
-   the engine part of the C API are in ([M5.8, "As built"](#m58-c-api-on-nir--l--deps-m55)).
-4. **Rows 17 and 18 (M7):** the GPU plugin, after rows 13, 15 and 16.
-5. **Row 19 (M8):** documentation, release validation, merge and tag.
+   the engine part of the C API are in ([M5.8, "As built"](#m58-c-api-on-nir--l--deps-m55)), and so is the MCP server
+   ([M5.10](#m510-playground-mcp-server--m--deps-m49-and-the-runner-port-of-m42), "As built").
+4. **Rows 17 and 18 (M7):** built, and tested on the emulator. Open are the runs on Metal and NVIDIA hardware.
+5. **Row 19 (M8):** the documentation is written. [validation-0.4.0.md](validation-0.4.0.md) says which release criteria
+   hold and what the others need. Open: those, the merge into `main` and the tag.
 
 M2.7 is not started. The external validation of §10 (M4.10, "Open: needs …") has not run: the NebulaStream job, the
 TPC-H job and the reference machine each need their owner.
@@ -414,7 +416,7 @@ own PR after PR 9.
 - **M6.1.** Folding in `conversion/Conversion.cpp` (`simplify`): `x / 1` is `x` and `x % 1` is 0; a constant zero divisor
   or a constant minimum divided by -1 stays as the checked instruction, which is the unconditional throw (NIR 1.0 has no
   terminator that does not return), but no longer depends on its dividend (`div 0, 0`), so the dividend dies and
-  equal throws merge (`conversion.throwingDivisions`); an unsigned range analysis (`urangeOf`: constants, `zext`, `and`,
+  equal throws merge (`conversion.throwingDivisions`; not in a module with a `funcaddr`, which may hold a kernel, 17 §1); an unsigned range analysis (`urangeOf`: constants, `zext`, `and`,
   `or`, `add`, `mul`, constant `shl`/`shr`, unsigned `div`/`rem`, `select`, depth 4) clears the check when the divisor
   cannot be 0 and, signed, cannot be -1 or the dividend cannot be the minimum (`conversion.provenDivisions`,
   `conversion.uncheckedDivisions`). The range walk runs only for a checked division with a non-constant divisor. A
@@ -449,6 +451,31 @@ own PR after PR 9.
   extension operation); `nir::CastKind`; `isIntegerType`/`isUnsignedType`/`integerBits` for the 0.3 stamps the GPU
   providers read, which no longer have a `case Type::ui*`. The extension headers were signless since M1. A ctest
   (`plugins-no-signed-types`, `cmake/CheckPluginSources.cmake`) fails on `Type::ui*` in any plugin source.
+
+**PR 16 status (M6.5–M6.7).**
+
+- **M6.5.** An extension type is a type of the tracer, the conversion, the verifier and the image. A backend is given a
+  legalized module (`passes/Legalization.cpp`): a value of a multi-part type is its 64-bit parts, any other a stack slot,
+  an operation its expansion or a call of its native fallback in the pointer convention of [04 §3.3](04-extensions.md).
+  Only `mlir` keeps values of the types it maps. `simd.vec<T,N>` is registered for every T and N on every host, with the
+  instances wider than the CPU's registers marked unavailable; `builtin.i128` is two parts. `val_ext.hpp` is what a plugin
+  writes its `val` with; under the 0.3 tracer the same value is the address of a stack slot. `tbc` aligns allocas up to
+  4096 bytes. The corpus case is `simdOps`. Deviations in [04 §3.5](04-extensions.md): no `EXT` opcode in `tbc`, handlers of
+  `asmjit` work on slots, no expression templates in `cpp`. New options: `ir.expandExtensions`, `ir.extensionTraits`,
+  `dump.after_nir_legalization`. Verifier: `NIR-V071` checks operand types, `NIR-V072` is raised for the first time.
+  **Not done:** the payload of an operation is merged by CSE but not stored once per module; no in-tree operation has a
+  payload long enough for it to matter. An exported function with an extension type in its signature runs only on `mlir`.
+  `simdOps` was recorded outside the pinned CI image (fingerprint `e7bf4e679bb96162`): re-record it if the first run of the
+  `callgrind-gate` job differs by more than its margin. The conversion of code without extensions costs up to 0.8% more
+  instructions than before this PR, the `tbc` backend about 1% (`chainedIf/100`: 2.9%), `asmjit` 0.3%; no threshold was raised.
+- **M6.6.** The table of [04 §4](04-extensions.md), with the deviations noted below it. Both rings are gone with their
+  lifetime rules, and `SetSimdWidth` still selects the lane count at trace time. `plugins/simd/test/VectorEquivalenceTest.cpp`
+  runs every operation on every backend with the handlers, with the fallbacks alone and with the traits ignored. The `std`
+  math, bit and atomic functions and the core `mem*` functions were registered in every build already; no `asmjit` lowerings
+  were added for them (optional in the plan).
+- **M6.7.** `docs/diagnostics.md` lists every code, and `tools/doc-check/diagnostics-check.py` fails for a code without an
+  entry or a test; `NAUT-G006` has no test yet and is the one listed gap. `tools/doc-check/doc-examples.py` and the target
+  `nautilus-doc-examples` compile every C++ and C block of `docs/*.md`. The skill is `.claude/skills/extension-plugin`.
 
 **Before the cut-over,** PRs 1–5 and 7 can land: they add code the engine
 does not call yet (PR 7's backends are switched on by PR 6). After PR 2,
@@ -847,7 +874,7 @@ README §6 and [02 §8](02-nir.md).
     `PerfJitDumpExecutionTest.cpp`, the dump checks of
     `ABIExtensionAttributeTest.cpp`, and the test cases that branch on a
     backend name. The GPU tests and `example/src/DemoGPU.cpp` are copied
-    but disabled until M7.7, except the two "CPU fallback" sections of
+    in M7.7, except the two "CPU fallback" sections of
     `plugins/gpu/test/GPUExecutionTest.cpp`, which launch 256 threads over
     3-element arrays and would write out of bounds on the full-grid `cpu`
     device; they are rewritten in M7 and stay outside the suite
@@ -1899,6 +1926,15 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   may-throw intrinsic call loads in a fresh process and the exception
   reaches the landing pad ([07 §6](07-serialization.md)).
 
+- **As built (M5.6).** The container is `nir/Artifact.*`, the descriptor and its check `persist/ArtifactIO.*`, the compile
+  and the loader `backends/mlir/MLIRPayload.cpp`, the check of the object `backends/mlir/PayloadObject.*`. Differences:
+  (1) `saveModule` still writes a plain image, so that its bytes do not depend on the machine; the payload is written by
+  a new function, `saveArtifact(module, {targetCpu})`, which compiles it on demand and says why there is none. (2) The
+  0.4 lowering embeds addresses for in-process compiles as before; it emits the symbols of 07 §2.1 when it compiles a
+  payload. (3) A payload that uses the `inlining` hooks is always ineligible (`inlining`); routing them through the
+  import table is not done. (4) A module compiled through the C API gets adapters added after loading, so its payloads
+  are rejected (`module`) and its images compiled.
+
 #### M5.7 Caches L0, L1, L2 and tiers · L · deps: M5.6, M4.7
 - **Builds:** `plugins/cache/` from #528 (storage model unchanged); L0 in
   memory with LRU, its key including the module's binding environment
@@ -1957,6 +1993,15 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   ([13 §8.4](13-nir-spec.md)); warm NebulaStream wall time ≤ 40% of
   cold on the reference machine ([08 §5.1](08-caching.md)).
 
+- **As built (M5.7).** The core has the hook (`compiler/ModuleCache.*`), the plugin the three levels, the keys and the
+  directory (`plugins/cache/`, user guide `docs/cache-plugin.md`). Differences: (1) a module with a name or with imports
+  does not take part in L0 (`cache.l0=linked`), so no L0 entry pins an exporter and the eviction of pinned names is not
+  needed; L1 and L2 cover these modules. (2) The locks of the entries are 256 files by hash, not one per entry, so they
+  need no cleaning up. (3) `cpuMismatch` is reported as `cache.payloadRejected=cpu: ...` or `cpuFeature: ...`.
+  **Not done:** the `nebulastream-cache` workflow and the NebulaStream patch that sets `engine.cache.key` (they need the
+  NebulaStream repository), and with them the measurement of warm against cold; the budget of 0.05 µs/op for
+  `cache.hashMs`, which is defined on the reference machine; the cache cases of the corpus; the debug mode that traces again on a hit and compares.
+
 #### M5.8 C API on NIR · L · deps: M5.5
 - **Builds:** port of #531 ([09](09-c-api.md)): handles as `u32` ids, C
   enums generated from `Opcodes.def`, extension ops by name, modules,
@@ -2004,6 +2049,11 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
 - **Done when:** the fixtures load and run on every backend in CI; after a
   build change, an artifact's payload is rejected and its NIR image used.
 
+- **As built (M5.9).** `nautilus/test/nir-tests/compat/<version>/` holds two images and an artifact with a `generic` payload;
+  `CompatTest.cpp` loads and runs every file on every backend and tiered, and checks that the payload is rejected with
+  `buildId`. Every pointer of the fixtures is a name, because a build id would tie them to one build. The README there
+  says how a release adds its directory; the files of a released version never change.
+
 #### M5.10 Playground MCP server · M · deps: M4.9 (and the runner port of M4.2)
 - **Builds:** MCP tools `compile`, `stages`, `run`, `benchmark`, `explain`
   over the playground runner, local by default
@@ -2013,6 +2063,21 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   loads it.
 - **Done when:** each tool has an end-to-end test against the runner; a
   fuzzer finding's pre-SSA image reproduces it in the playground.
+- **As built.** `tools/playground/server/src/mcp`: JSON-RPC over stdin and stdout, started by its client, no listener and no
+  route in the hosted server; a hand-written protocol layer, so no new dependency. Every call runs in the container of
+  the web UI with the same limits (`runJob` in `sandbox/dockerRunner.ts`), and there is no mode without it. The runner has a
+  tool mode for this (`runner/tool.cpp`, chosen by a file `/in/request` that the hosted servers never write): it takes C++,
+  NIR text or a NIR image, SSA through `loadModule` and pre-SSA through `compileRecorded`, on the NIR pipeline, and serves
+  every backend in a process of its own, so a crash or a hang is the result of one backend. Text and images get the same
+  gate: loader or parser, verifier, no raw address or process value (`NIR-L014`), only symbols the runner knows, no imports.
+  `dump.after_each_nir_pass` writes the NIR after every pass that changed the module, which `stages` returns. The fuzzer
+  writes the pre-SSA image of a finding with its call and what the oracle expects (`NAUTILUS_FUZZ_REPRODUCER`,
+  `nautilus/test/fuzz/Reproducer.hpp`; `run-fuzz.sh` stores it with each finding); its callees have names that the runner
+  resolves (`Symbols.hpp`). **Tests:** `npm test` (protocol, arguments), `npm run test:e2e` (every tool against the real
+  runner, the failure cases, and a finding made with `NAUTILUS_FUZZ_INJECT_FAULT`, a fault in the fuzzer's traced kernel, that
+  reproduces from its image), `fuzz-replay-reproducer` in ctest; CI: `.github/workflows/playground-mcp.yml`, without MLIR.
+  **Not done:** the web UI still shows the 0.3 pipeline (the rest of the runner port of M4.2), and native functions of
+  the caller's own can be called from C++ input only.
 
 ## 12. M6 Semantics and extensions
 
@@ -2101,8 +2166,9 @@ in [17-gpu.md](17-gpu.md). It is off from the cut-over until this
 milestone. Two PRs: the core (PR 17) and the production features and
 validation (PR 18).
 
-**Status.** M7.1–M7.5 and the L0 cache, images, statistics and dumps of M7.6 are built; the deviations and what is open are
-listed in [17 §1](17-gpu.md).
+**Status.** M7.1–M7.6 are built, except the test of L1/L2 hits. Of M7.7 the tooling, the fuzzer mode, the frozen tests and
+the documentation are built; no benchmark or validation run on hardware has happened, so its "done when" is not met. The
+deviations and what is open are listed in [17 §1](17-gpu.md).
 
 #### M7.1 Device operations, launch and partition · L · deps: M3.9, M4.10, M6.1
 - **Builds:** `gpu.thread_idx`/`block_idx`/`block_dim`/`grid_dim` and
@@ -2196,9 +2262,9 @@ listed in [17 §1](17-gpu.md).
   available) and `plugins/gpu/validation/` for the reports; the GPU
   fuzzer mode on the emulator and Metal in CI; the §4.8 benchmarks against
   hand-written kernels; the frozen 0.3 GPU tests and `DemoGPU.cpp` in
-  `test/api-compat/` enabled (they were copied, disabled, in M1.10; the
-  two rewritten "CPU fallback" sections of `GPUExecutionTest.cpp` stay
-  outside the suite), with the `api-compat` harness setting
+  `test/api-compat/` (the two rewritten "CPU fallback" sections of
+  `GPUExecutionTest.cpp` stay outside the suite), with the `api-compat`
+  harness setting `gpu.device=cpu` and, in a second run,
   `gpu.device=emulator` through options on hosts without a device, where
   `auto` errors ([17 §4.1](17-gpu.md)); the sources stay unchanged;
   `docs/gpu.md` ([17 §5](17-gpu.md)).

@@ -21,7 +21,7 @@ struct TypeInfo {
 	bool isSigned;
 	bool isFloat;
 };
-TypeInfo unknownType(); // throws
+TypeInfo extensionTypeInfo(Type type); // throws for a value that is no type
 inline TypeInfo typeInfo(Type type) {
 	using ::nautilus::nir::TypeId;
 	switch (type) {
@@ -52,7 +52,7 @@ inline TypeInfo typeInfo(Type type) {
 	case Type::ptr:
 		return {TypeId::Ptr, false, false};
 	}
-	return unknownType();
+	return extensionTypeInfo(type);
 }
 
 /// The type word of `type` at a native boundary (13 §4.5.1): narrow integers carry the extension their signedness

@@ -32,7 +32,9 @@ single-tier per backend, so the same driver also builds against 0.3. Per (functi
 
 Additions in 0.4:
 - **explicit control-flow twins** of `chainedIf` and `loopBody` (M2.5);
-- **an extension-op case** (SIMD, M6.5);
+- **an extension-op case** (SIMD, M6.5): `simdOps`, N operations on
+  `simd.vec<i64,2>`. The 0.3 driver has no such case, so its counts are gated
+  against their first recording (§2.1);
 - **a cache case:** cold, warm L1, warm L2, and L0 canonicalize + hash
   cost ([08 §5](08-caching.md), M5.7);
 - **real kernels:** NebulaStream queries via the `nebulastream-0.4` job,
@@ -129,6 +131,9 @@ same measurements without the image.
   recorded 0.3 µs/op), at least 30% cheaper tracing on `distinctSites1024`, and 1.0 everywhere else ("no case slower
   than 0.3"). A ratio above its target is a `WARN` in every run until it is met; targets are never relaxed to what is
   measured. A target that is met is enforced through the threshold.
+- **Cases without a 0.3 side.** `simdOps` is in no build of `main`. Its entry in `callgrind-gates.json` holds the recorded
+  instruction counts plus the same 3% (`threshold_ir`) instead of a ratio, with the same ratchet. An environment change
+  that is within the margin of a ratio may exceed it here: the fingerprint check names that.
 - **The identity check.** The job runs this branch's corpus twice in the same container and requires every count of
   every metric to be equal; any difference names the cases and fails the job. A changed environment fingerprint
   (valgrind, libc, libstdc++, the compiler, the pinned tunables) fails it too, with the instruction to re-record the

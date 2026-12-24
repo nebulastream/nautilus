@@ -44,19 +44,26 @@ PLUGINS = {
     "specialization": ["nautilus-specialization-tests"],
     "inlining": ["nautilus-inlining-tests"],
     "profiling": ["nautilus-profiling-tests"],
+    "cache": ["nautilus-cache-tests", "nautilus-cache-gpu-tests"],
     "gpu": ["nautilus-gpu-execution-tests", "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests",
-            "nautilus-gpu-codegen-tests"],
+            "nautilus-gpu-codegen-tests", "nautilus-gpu-fuzz-replay"],
+    "lint": ["nautilus-lint-tests"],
 }
 # targets that a default (`dev`) configure does not build
 OPTIONAL = {
     LLVM_IR, API_COMPAT, "nautilus-benchmarks", "nautilus-fuzz-replay", "nautilus-gpu-execution-tests",
     "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests", "nautilus-gpu-codegen-tests",
+    "nautilus-gpu-fuzz-replay", "nautilus-gpu-benchmark", "nautilus-api-compat-gpu-tests",
+    "nautilus-cache-gpu-tests", "nautilus-lint-tests",
 }
 ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXTENSION, C_API}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
 
 FORMAT_CHECK = "./format.sh"
 DOC_CHECK = "python3 tools/doc-check/doc-check.py"
+PLAYGROUND_TEST = "npm --prefix tools/playground/server test"
+DOC_EXAMPLES = "cmake --build build/dev --target nautilus-doc-examples"
+DIAGNOSTICS_CHECK = "python3 tools/doc-check/diagnostics-check.py"
 AGENT_SELF_TEST = "python3 tools/agent/affected-tests --self-test"
 
 # (regex over the repository-relative path, targets, checks), most specific first; all matches count.
@@ -64,6 +71,8 @@ RULES = [
     # documents: only the document check applies
     (r"(^|/)(AGENTS|CLAUDE)\.md$|^\.claude/skills/", [], [DOC_CHECK]),
     (r"^docs/options\.md$", [], [DOC_CHECK]),
+    (r"^docs/[^/]+\.md$|^tools/doc-check/(doc-examples\.py|CMakeLists\.txt)$", [], [DOC_EXAMPLES]),
+    (r"^docs/diagnostics\.md$|/Diagnostics\.def$|^tools/doc-check/diagnostics-check\.py$", [], [DIAGNOSTICS_CHECK]),
     (r"^docs/|\.md$|^LICENSE", [], []),
     (r"^\.claude/|^\.github/|^\.gitignore$|^\.clang", [], []),
     (r"^tools/doc-check/", [], [DOC_CHECK]),
@@ -94,12 +103,15 @@ RULES = [
     (r"^nautilus/test/ir-pass-tests/", [IR_PASS], []),
     (r"^nautilus/test/val-tests/", [VALUE], []),
     (r"^nautilus/test/common/", [COMMON], []),
-    (r"^nautilus/test/nir-tests/", [NIR], []),
+    (r"^nautilus/test/nir-tests/compat/", [EXECUTION], []),
+    (r"^nautilus/test/nir-tests/(?!compat/)", [NIR], []),
+    (r"^nautilus/src/nautilus/(persist/|compiler/ModuleCache|compiler/TieredCompiler)", ["nautilus-cache-tests"], []),
     (r"^nautilus/test/extension-tests/", [EXTENSION], []),
     (r"^nautilus/test/c-api-tests/", [C_API], []),
     (r"^nautilus/test/api-compat/", [API_COMPAT], []),
+    (r"^nautilus/test/api-compat/gpu/", ["nautilus-api-compat-gpu-tests"], []),
     (r"^nautilus/test/llvm-ir-test/", [LLVM_IR], []),
-    (r"^nautilus/test/fuzz/", ["nautilus-fuzz-replay"], []),
+    (r"^nautilus/test/fuzz/", ["nautilus-fuzz-replay", "nautilus-gpu-fuzz-replay"], []),
     (r"^nautilus/test/benchmark/", ["nautilus-benchmarks"], []),
     (r"^nautilus/test/data/nir-conformance/", [NIR], []),
     (r"^nautilus/test/data/nir-trace/", [TRACING_UNIT, "nautilus-nir-tracer-allocation-tests"], []),
@@ -107,6 +119,8 @@ RULES = [
     # tools and vendored code
     (r"^tools/nir-opt/", ["nautilus-nir-opt", NIR], []),
     (r"^tools/nir-run/", ["nautilus-nir-run", NIR], []),
+    (r"^tools/playground/server/.*\.(ts|json)$", [], [PLAYGROUND_TEST]),
+    (r"^tools/gpu-validate/", ["nautilus-gpu-benchmark"], []),
     (r"^tools/stencils/", [EXECUTION], []),
     (r"^third_party/xxhash/", [NIR], []),
     (r"^third_party/(?!xxhash/)", [EXECUTION], []),
@@ -196,17 +210,21 @@ def self_test():
         (["nautilus/src/nautilus/tracing/TraceContext.cpp"], [EXECUTION, TRACING, TRACING_UNIT, VALUE], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/compiler/ir/passes/DeadCodeElimination.cpp"], [EXECUTION, IR_PASS, TRACING], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/compiler/backends/asmjit/AsmJitBackend.cpp"], [EXECUTION], [FORMAT_CHECK]),
-        (["nautilus/src/nautilus/compiler/TieredCompiler.cpp"], [EXECUTION, TRACING], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/compiler/TieredCompiler.cpp"], [EXECUTION, TRACING, "nautilus-cache-tests"], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/link/ModuleRegistry.cpp"], [EXECUTION], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/common/Arena.cpp"], [COMMON, EXECUTION], [FORMAT_CHECK]),
         (["nautilus/include/nautilus/val.hpp"], ALL, [FORMAT_CHECK]),
         (["plugins/std/src/string.cpp"], ["nautilus-std-tests"], [FORMAT_CHECK]),
         (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-tests"], [FORMAT_CHECK]),
+        (["plugins/cache/src/Cache.cpp"], ["nautilus-cache-tests", "nautilus-cache-gpu-tests"], [FORMAT_CHECK]),
+        (["plugins/lint/src/LintModule.cpp"], ["nautilus-lint-tests"], [FORMAT_CHECK]),
+        (["nautilus/test/nir-tests/compat/0.4.0/calls.nart"], [EXECUTION], []),
         (["nautilus/test/val-tests/ValueTest.cpp"], [VALUE], [FORMAT_CHECK]),
         (["nautilus/test/data/after_constant_folding/x.ir"], [TRACING], []),
         (["nautilus/test/data/nir-conformance/a.nir"], [NIR], []),
         (["AGENTS.md"], [], [DOC_CHECK]),
-        (["docs/getting-started.md"], [], []),
+        (["docs/getting-started.md"], [], [DOC_EXAMPLES]),
+        (["docs/plans/nautilus-0.4/00-overview.md"], [], []),
         (["tools/doc-check/doc-check.py"], [], [DOC_CHECK]),
         (["tools/nir-opt/main.cpp"], ["nautilus-nir-opt", NIR], [FORMAT_CHECK]),
         (["third_party/xxhash/xxhash.h"], [NIR], [FORMAT_CHECK]),

@@ -91,10 +91,15 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   `callNameOverride` hook still renames them by address.
 - **Intrinsics on NIR:** a handler is `bool(NirIntrinsicCall&)` (builder, lowered operands, result type, `result`), registered
   with `MLIRIntrinsicManager::addIntrinsic`, which also adapts it to the 0.3 lowering. The NIR lowering looks a handler up by
-  the address of the native function, for external callees as for intrinsic ones (the plugins register by address; only
-  atomics and `assume` are in the `ExtensionRegistry`). A handler that reads the address of a traced pointer operand finds
-  it in the `llvm.inttoptr` of an `arith.constant` (`simd` shuffle). `NirExtensionHooks` is the hook for the MLIR type and
-  the lowering of an extension type and operation (M6.5); nothing is registered by the core.
+  the address of the native function, for external callees as for intrinsic ones. A handler that reads the address of a
+  traced pointer operand finds it in the `llvm.inttoptr` of an `arith.constant`.
+- **Extension types and operations (M6.5):** `passes/Legalization.cpp` replaces them before a backend sees the module: a
+  value becomes its 64-bit parts (`RegClass::MultiPart`) or a stack slot, an operation its `expand` or a call of its native
+  fallback in the pointer convention (04 §3.3). It leaves an operation to a backend that says it has a handler for the
+  fallback (`asmjit`, which gets the addresses of the slots) or a lowering of the operation (`mlir`, on values:
+  `NirExtensionHooks::registerType`, `mlir/intrinsics/MLIRExtensionLowering.hpp`). `ir.expandExtensions=false` and
+  `*.enableIntrinsics=false` turn the ways off one by one, `dump.after_nir_legalization` shows the result; a module without
+  extensions pays one scan of its instructions' opcodes and types. A handler computes the same bits as the fallback.
 - **Code quality of `mlir`** (`MLIRCodeQualityTest.cpp` holds each point):
   - The host target machine uses the small code model and PIC. LLVM's default for a JIT is the large one, and
     `LLJIT` only corrects it when it creates the linking layer itself. Then nothing the module merely declares may be

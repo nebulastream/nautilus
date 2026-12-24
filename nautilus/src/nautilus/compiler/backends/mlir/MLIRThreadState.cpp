@@ -1,6 +1,7 @@
 #include "nautilus/compiler/backends/mlir/MLIRThreadState.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include <llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h>
+#include <llvm/MC/MCSubtargetInfo.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/raw_ostream.h>
@@ -81,6 +82,44 @@ llvm::TargetMachine& MLIRThreadState::targetMachine(const std::string& pinnedCpu
 		auto machine = builder.createTargetMachine();
 		if (!machine) {
 			throw RuntimeException("mlir: no target machine for the host: " + llvm::toString(machine.takeError()));
+		}
+		slot = std::move(*machine);
+		++targetMachinesCreated_;
+	}
+	return *slot;
+}
+
+llvm::TargetMachine& MLIRThreadState::targetMachineFor(const std::string& targetCpu, llvm::CodeGenOptLevel level,
+                                                       bool relocatable) {
+	const bool host = targetCpu.empty() || targetCpu == "host";
+	if (host && !relocatable) {
+		return targetMachine("", level);
+	}
+	auto& slot = namedMachines_[{host ? std::string("host") : targetCpu, static_cast<int>(level), relocatable}];
+	if (slot == nullptr) {
+		auto builder = MLIRThreadState::hostBuilder();
+		if (!host) {
+			builder.setCPU(targetCpu);
+			builder.setFeatures("");
+		}
+		if (relocatable) {
+			builder.setRelocationModel(llvm::Reloc::PIC_);
+			builder.setCodeModel(llvm::CodeModel::Small);
+		}
+		builder.setCodeGenOptLevel(level);
+		auto machine = builder.createTargetMachine();
+		if (!machine) {
+			throw RuntimeException("mlir: no target machine for the CPU '" + targetCpu +
+			                       "': " + llvm::toString(machine.takeError()));
+		}
+		const auto* subtarget = (*machine)->getMCSubtargetInfo();
+		// a 32-bit CPU is a valid name as well, and LLVM would end the process when it generates code for it
+		if (!host &&
+		    (!subtarget->isCPUStringValid(targetCpu) ||
+		     (builder.getTargetTriple().getArch() == llvm::Triple::x86_64 && !subtarget->checkFeatures("+64bit")))) {
+			throw RuntimeException("engine.mlir.targetCpu: '" + targetCpu +
+			                       "' is not a CPU that LLVM knows for this architecture; use host, generic or an LLVM "
+			                       "CPU name");
 		}
 		slot = std::move(*machine);
 		++targetMachinesCreated_;

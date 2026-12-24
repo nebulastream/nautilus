@@ -1,9 +1,11 @@
 #pragma once
 #include "nautilus/common/RegionAttributes.hpp"
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace nautilus::compiler {
 
@@ -16,6 +18,17 @@ public:
 	                   SourceLocation location = {})
 	    : name(name), function(function), attributes(std::move(attributes)), definition(definition),
 	      location(location) {
+	}
+
+	/// Gives the function its signature at the native boundary: a function that returns the type words of the result
+	/// and the parameters (13 §4.5.1). Known before tracing; a cache keys on it (08-caching.md, L1).
+	using SignatureWords = std::vector<uint32_t> (*)();
+	void setSignature(SignatureWords words) {
+		signature = words;
+	}
+	/// Null for a function that was queued without one.
+	[[nodiscard]] SignatureWords getSignature() const {
+		return signature;
 	}
 
 	const std::string& getName() const {
@@ -54,6 +67,7 @@ private:
 	std::unordered_map<std::string, std::string> attributes;
 	const void* definition = nullptr;
 	SourceLocation location;
+	SignatureWords signature = nullptr;
 };
 
 } // namespace nautilus::compiler

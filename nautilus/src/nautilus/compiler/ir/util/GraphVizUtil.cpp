@@ -493,7 +493,7 @@ protected:
 		case Operation::OperationType::StoreOp:
 			return "memory";
 		case Operation::OperationType::AllocaOp:
-			return "alloca";
+			return "alloc"; // the name in the colour tables
 		case Operation::OperationType::MLIR_YIELD:
 			return "other";
 		}

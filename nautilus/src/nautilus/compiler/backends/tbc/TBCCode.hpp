@@ -55,7 +55,7 @@ void classifyCallSite(CallSite& site);
 /// Frame layout (in 8-byte slots, pushed on the contiguous VM stack):
 ///   base[0..2]                     header: caller fp, return ip, caller dst reg
 ///   fp[0 .. regSlots)              value + constant registers (fp = base + 3)
-///   fp[regSlots .. frameSlots-3)   alloca area (16-aligned at runtime)
+///   fp[regSlots .. frameSlots-3)   alloca area (aligned to allocaAlign at runtime)
 struct TBCFunction {
 	// what a call of the function reads comes first
 	std::vector<Instr> code;
@@ -68,6 +68,7 @@ struct TBCFunction {
 	uint32_t regSlots = 0;
 	uint32_t frameSlots = 0; // 3 header + regSlots + alloca slots (incl. alignment slack)
 	uint32_t allocaBytes = 0;
+	uint32_t allocaAlign = 16; // of the alloca area: the largest alignment of a slot, at least 16
 	/// Initial register contents, memcpy'd into the frame on every call unless `sparseInit` is set.
 	/// Constant slots hold their values; everything else is zero.
 	std::vector<uint64_t> initImage;

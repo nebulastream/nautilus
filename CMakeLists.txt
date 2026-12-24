@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22.1)
 include(CMakeDependentOption)
 
-project(nautilus VERSION 0.3)
+project(nautilus VERSION 0.4.0)
 
 option(ENABLE_LOGGING "Enable logging support" ON)
 option(ENABLE_STACKTRACE "Enable stacktrace support" ON)
@@ -57,6 +57,8 @@ option(ENABLE_SPECIALIZATION_PLUGIN "Enable the code specialization hint plugin 
 option(ENABLE_INLINING_PLUGIN "Enable the LLVM function inlining plugin" ON)
 option(ENABLE_GPU_PLUGIN "Enable the GPU plugin (kernels on CUDA and Metal devices)" OFF)
 option(ENABLE_BUILTIN_PLUGIN "Enable the compiler builtins plugin (memory prefetch, 128-bit integers)" ON)
+cmake_dependent_option(ENABLE_CACHE_PLUGIN "Enable the cache plugin (reuse of compiled modules in memory and on disk)" OFF "ENABLE_COMPILER;ENABLE_TRACING" OFF)
+option(ENABLE_LINT_PLUGIN "Enable the clang-tidy checks for code that Nautilus traces wrongly (needs libclang-<version>-dev)" OFF)
 option(ENABLE_PROFILING_PLUGIN "Enable the in-process hardware performance monitoring plugin (perf counters + sampling)" ON)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -277,6 +279,8 @@ endif ()
 # whether the inlining plugin is actually being built. When the plugin is
 # disabled, the function degrades to a warning-only no-op.
 include(${CMAKE_CURRENT_SOURCE_DIR}/plugins/inlining/cmake/NautilusInline.cmake)
+# Likewise nautilus_lint(): it warns and does nothing when the lint plugin is not built.
+include(${CMAKE_CURRENT_SOURCE_DIR}/plugins/lint/cmake/NautilusLint.cmake)
 
 # Enabled at the top level as well, so `ctest --test-dir build/<preset>` (and
 # `ctest --preset <preset>`) runs the core and every plugin's tests in one call.
@@ -305,11 +309,21 @@ endif ()
 if (ENABLE_PROFILING_PLUGIN)
     add_subdirectory(plugins/profiling)
 endif ()
+if (ENABLE_LINT_PLUGIN)
+    add_subdirectory(plugins/lint)
+endif ()
+if (ENABLE_CACHE_PLUGIN)
+    # after the GPU plugin, whose modules its tests cache too
+    add_subdirectory(plugins/cache)
+endif ()
 if (ENABLE_TESTS)
     # M6.4: no plugin source switches on a signed type (docs/plans/nautilus-0.4/06-semantics.md §5)
     add_test(NAME plugins-no-signed-types
             COMMAND ${CMAKE_COMMAND} -DPLUGINS_DIR=${CMAKE_CURRENT_SOURCE_DIR}/plugins
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckPluginSources.cmake)
+endif ()
+if (ENABLE_TESTS AND ENABLE_TRACING)
+    add_subdirectory(tools/doc-check)
 endif ()
 add_make_format()
 

@@ -110,6 +110,11 @@ void MLIRIntrinsicPluginRegistry::addPlugin(std::shared_ptr<MLIRIntrinsicPlugin>
 	plugins_.push_back(std::move(plugin));
 }
 
+bool MLIRIntrinsicPluginRegistry::handles(IntrinsicTarget target) const {
+	std::lock_guard lock(mutex_);
+	return harvested_.getNirIntrinsic(target) != nullptr;
+}
+
 void MLIRIntrinsicPluginRegistry::registerAllIntrinsics(MLIRIntrinsicManager& manager) const {
 	std::lock_guard lock(mutex_);
 	manager.merge(harvested_);

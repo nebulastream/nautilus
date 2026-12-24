@@ -65,7 +65,11 @@ DeviceKind defaultDevice();
 /// What the plugin did in this process so far.
 struct Statistics {
 	uint64_t launches = 0;
-	double launchMs = 0;            ///< time the launching threads spent in launches
+	double launchMs = 0; ///< time the launching threads spent in launches
+	/// With `gpu.kernelTiming=true`: the time the device spent in kernels, and in how many launches. An asynchronous
+	/// launch counts once the thread has waited for it.
+	double kernelMs = 0;
+	uint64_t timedLaunches = 0;
 	uint64_t deviceCompiles = 0;    ///< device modules compiled
 	uint64_t deviceCompileHits = 0; ///< device modules found compiled (another tier, an equal module)
 };

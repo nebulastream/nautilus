@@ -65,6 +65,62 @@ void narrowCallArgumentTest(NautilusEngine& engine) {
 	checkNarrowArgument<int32_t>(engine, "i32", {0, 1, -1, INT32_MAX, INT32_MIN});
 }
 
+// The eight 64-bit arguments fill the argument registers, so the narrow ones that follow are passed on the
+// stack. AAPCS64 gives each of them an 8-byte slot; Apple arm64 packs them by their own size and alignment.
+int64_t sumStackArguments(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6,
+                          int64_t a7, int8_t s0, int8_t s1, int16_t s2, uint8_t s3, uint32_t s4, int32_t s5) {
+	return a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + s0 * int64_t {10} + s1 * int64_t {100} + s2 * int64_t {1000} +
+	       s3 * int64_t {100000} + s4 * int64_t {10000000} + s5 * int64_t {100000000};
+}
+
+int64_t sumStackArgumentsNoexcept(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6,
+                                  int64_t a7, int8_t s0, int8_t s1, int16_t s2, uint8_t s3, uint32_t s4,
+                                  int32_t s5) noexcept {
+	return sumStackArguments(a0, a1, a2, a3, a4, a5, a6, a7, s0, s1, s2, s3, s4, s5);
+}
+
+val<int64_t> passStackArguments(val<int64_t> a, val<int8_t> s0, val<int8_t> s1, val<int16_t> s2, val<uint8_t> s3,
+                                val<uint32_t> s4, val<int32_t> s5) {
+	return invoke(sumStackArguments, a, a, a, a, a, a, a, a, s0, s1, s2, s3, s4, s5);
+}
+
+val<int64_t> passStackArgumentsNoexcept(val<int64_t> a, val<int8_t> s0, val<int8_t> s1, val<int16_t> s2,
+                                        val<uint8_t> s3, val<uint32_t> s4, val<int32_t> s5) {
+	return invoke(sumStackArgumentsNoexcept, a, a, a, a, a, a, a, a, s0, s1, s2, s3, s4, s5);
+}
+
+// The same arguments received by a compiled function instead of passed by it.
+val<int64_t> receiveStackArguments(val<int64_t> a0, val<int64_t> a1, val<int64_t> a2, val<int64_t> a3, val<int64_t> a4,
+                                   val<int64_t> a5, val<int64_t> a6, val<int64_t> a7, val<int8_t> s0, val<int8_t> s1,
+                                   val<int16_t> s2, val<uint8_t> s3, val<uint32_t> s4, val<int32_t> s5) {
+	return a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + val<int64_t>(s0) * 10 + val<int64_t>(s1) * 100 +
+	       val<int64_t>(s2) * 1000 + val<int64_t>(s3) * 100000 + val<int64_t>(s4) * 10000000 +
+	       val<int64_t>(s5) * 100000000;
+}
+
+void narrowStackArgumentTest(NautilusEngine& engine) {
+	const int8_t s0 = -3;
+	const int8_t s1 = 7;
+	const int16_t s2 = -300;
+	const uint8_t s3 = 100;
+	const uint32_t s4 = 3;
+	const int32_t s5 = -9;
+	const int64_t expected = sumStackArguments(1, 1, 1, 1, 1, 1, 1, 1, s0, s1, s2, s3, s4, s5);
+
+	SECTION("invoke") {
+		auto f = engine.registerFunction(passStackArguments);
+		REQUIRE(f(1, s0, s1, s2, s3, s4, s5) == expected);
+	}
+	SECTION("invoke noexcept") {
+		auto f = engine.registerFunction(passStackArgumentsNoexcept);
+		REQUIRE(f(1, s0, s1, s2, s3, s4, s5) == expected);
+	}
+	SECTION("function arguments") {
+		auto f = engine.registerFunction(receiveStackArguments);
+		REQUIRE(f(1, 1, 1, 1, 1, 1, 1, 1, s0, s1, s2, s3, s4, s5) == expected);
+	}
+}
+
 } // namespace
 
 TEST_CASE("Narrow Call Argument Interpreter Test") {
@@ -181,9 +237,18 @@ TEST_CASE("Native calls with more arguments than registers") {
 }
 #endif
 
+TEST_CASE("Narrow Stack Argument Interpreter Test") {
+	auto engine = nautilus::testing::makeEngine("interpreter");
+	narrowStackArgumentTest(engine);
+}
+
 #ifdef ENABLE_TRACING
 TEST_CASE("Narrow Call Argument Compiler Test") {
 	nautilus::testing::forEachBackend([](NautilusEngine& engine) { narrowCallArgumentTest(engine); }, true);
+}
+
+TEST_CASE("Narrow Stack Argument Compiler Test") {
+	nautilus::testing::forEachBackend([](NautilusEngine& engine) { narrowStackArgumentTest(engine); }, true);
 }
 #endif
 

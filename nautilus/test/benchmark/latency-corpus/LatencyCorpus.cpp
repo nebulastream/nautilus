@@ -18,6 +18,11 @@
 #define NAUTILUS_CORPUS_EXPLICIT 1
 #endif
 #include "nautilus/static.hpp"
+#if __has_include("nautilus/vector.hpp")
+#include "nautilus/simd/plugin.hpp"
+#include "nautilus/vector.hpp"
+#define NAUTILUS_CORPUS_SIMD 1
+#endif
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -202,6 +207,18 @@ static val<int64_t> distinctSites1024(val<int64_t> x) {
 	NAUTILUS_SITE256 NAUTILUS_SITE256 NAUTILUS_SITE256 NAUTILUS_SITE256 return r;
 }
 
+#ifdef NAUTILUS_CORPUS_SIMD
+// N extension operations of one type (M6.5): what recording, converting and legalizing them costs. The driver of 0.3 is
+// built without the simd plugin, so the case has no 0.3 reference and is gated against its first recording.
+static val<int64_t> simdOps(val<int64_t> x) {
+	val<vec<int64_t>> v = val<vec<int64_t>>::Broadcast(x), w = val<vec<int64_t>>::Broadcast(x + 1);
+	for (static_val<int> i = 0; i < N; i++) {
+		v = (v + w) ^ v;
+	}
+	return v.ReduceAdd();
+}
+#endif
+
 struct CorpusEntry {
 	const char* name;
 	val<int64_t> (*fn)(val<int64_t>);
@@ -264,6 +281,10 @@ int main(int argc, char** argv) {
 	    {"calls", calls, {100, 1000, 5000}},
 	    {"distinctSites1024", distinctSites1024, {1}},
 	};
+#ifdef NAUTILUS_CORPUS_SIMD
+	corpus.push_back({"simdOps", simdOps, {100, 1000}});
+	SetSimdWidth(16); // the same type on every host
+#endif
 
 	if (listOnly) {
 		for (auto& entry : corpus) {

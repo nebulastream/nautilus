@@ -2,9 +2,11 @@
 //
 //  - a module with an external callee and a destructor, saved with a namer and the ELF build ids, loads and runs in a
 //    fresh process (new process token, new ASLR layout) on every backend, resolving its pointers there;
+//  - the same module as an artifact runs its native code in a fresh process of this build, without a compile (M5.6);
 //  - a module with raw addresses is rejected by another process (NIR-L014), and loads in the process that wrote it.
 //
 // `selftest <dir>` runs the steps as separate processes of this executable; the other modes are the steps.
+#include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/Symbols.hpp"
@@ -106,6 +108,33 @@ int fail(const std::string& message) {
 	return 1;
 }
 
+constexpr bool HAS_PAYLOADS =
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+    true;
+#else
+    false;
+#endif
+
+void addPortableFunctions(NautilusModule& module) {
+	module.registerFunction("callee", viaCallee);
+	if (haveBuildIds()) {
+		module.registerFunction("destructor", viaDestructor);
+	}
+}
+
+int checkPortable(CompiledModule& loaded, const std::string& backend) {
+	if (loaded.getFunction<int64_t(int64_t)>("callee")(5) != 16) {
+		return fail("callee returned the wrong value on " + backend);
+	}
+	if (haveBuildIds()) {
+		const int before = destroyed.load();
+		if (loaded.getFunction<int32_t(int32_t)>("destructor")(6) != 7 || destroyed.load() != before + 1) {
+			return fail("the destructor did not run once on " + backend);
+		}
+	}
+	return 0;
+}
+
 /// A portable image: the callee is named by the namer, the thunk and the destructor by the ELF build id.
 int savePortable(const std::string& path) {
 	auto table = symbols();
@@ -113,10 +142,7 @@ int savePortable(const std::string& path) {
 	engine.setSymbolNamer(table.namer());
 	engine.setSymbolResolver(table.resolver()); // the producing process resolves the names it wrote too
 	auto module = engine.createModule("roundtrip");
-	module.registerFunction("callee", viaCallee);
-	if (haveBuildIds()) {
-		module.registerFunction("destructor", viaDestructor);
-	}
+	addPortableFunctions(module);
 	const auto image = saveModule(module.compile());
 	const auto info = inspectModule(image);
 	if (!info.portable()) {
@@ -136,17 +162,39 @@ int loadPortable(const std::string& path) {
 		NautilusEngine engine(optionsFor(backend));
 		engine.setSymbolResolver(table.resolver());
 		auto loaded = loadModule(engine, image);
-		if (loaded.getFunction<int64_t(int64_t)>("callee")(5) != 16) {
-			return fail("callee returned the wrong value on " + backend);
-		}
-		if (haveBuildIds()) {
-			const int before = destroyed.load();
-			if (loaded.getFunction<int32_t(int32_t)>("destructor")(6) != 7 || destroyed.load() != before + 1) {
-				return fail("the destructor did not run once on " + backend);
-			}
+		if (const int code = checkPortable(loaded, backend); code != 0) {
+			return code;
 		}
 	}
 	return 0;
+}
+
+int saveNative(const std::string& path) {
+	auto table = symbols();
+	NautilusEngine engine(optionsFor(backends().front()));
+	engine.setSymbolNamer(table.namer());
+	engine.setSymbolResolver(table.resolver());
+	auto module = engine.createModule("roundtrip");
+	addPortableFunctions(module);
+	const auto saved = saveArtifact(module.compile());
+	if (saved.hasPayload() != HAS_PAYLOADS) {
+		return fail("the artifact has " + (saved.hasPayload() ? "a payload" : "no payload: " + saved.ineligibleReason));
+	}
+	write(path, saved.bytes);
+	return 0;
+}
+
+int loadNative(const std::string& path) {
+	auto table = symbols();
+	NautilusEngine engine(optionsFor(backends().back())); // mlir, the backend with payloads, is the last
+	engine.setSymbolResolver(table.resolver());
+	auto loaded = loadModule(engine, read(path));
+	const auto statistics = loaded.getStatistics();
+	if (HAS_PAYLOADS && (statistics == nullptr || statistics->find("artifact.payload") == nullptr)) {
+		return fail("a fresh process compiled instead of using the payload:\n" +
+		            (statistics == nullptr ? "" : statistics->formatReport("load", "mlir")));
+	}
+	return checkPortable(loaded, "the payload");
 }
 
 int saveLocal(const std::string& path) {
@@ -194,9 +242,12 @@ int run(const std::string& self, const std::vector<std::string>& arguments) {
 int selftest(const std::string& self, const std::string& directory) {
 	std::filesystem::create_directories(directory);
 	const auto portable = directory + "/portable.nir";
+	const auto native = directory + "/native.nart";
 	const auto local = directory + "/local.nir";
 	for (const auto& step : std::vector<std::vector<std::string>> {{"save-portable", portable},
 	                                                               {"load-portable", portable},
+	                                                               {"save-native", native},
+	                                                               {"load-native", native},
 	                                                               {"save-local", local},
 	                                                               {"reject-local", local}}) {
 		if (const int code = run(self, step); code != 0) {
@@ -210,8 +261,8 @@ int selftest(const std::string& self, const std::string& directory) {
 
 int main(int argc, char** argv) {
 	if (argc < 3) {
-		return fail(
-		    "usage: image-roundtrip selftest <dir> | save-portable|load-portable|save-local|reject-local <file>");
+		return fail("usage: image-roundtrip selftest <dir> | "
+		            "save-portable|load-portable|save-native|load-native|save-local|reject-local <file>");
 	}
 	const std::string mode = argv[1];
 	const std::string argument = argv[2];
@@ -224,6 +275,12 @@ int main(int argc, char** argv) {
 		}
 		if (mode == "load-portable") {
 			return loadPortable(argument);
+		}
+		if (mode == "save-native") {
+			return saveNative(argument);
+		}
+		if (mode == "load-native") {
+			return loadNative(argument);
 		}
 		if (mode == "save-local") {
 			return saveLocal(argument);

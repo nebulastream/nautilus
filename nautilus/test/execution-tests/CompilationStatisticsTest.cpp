@@ -561,7 +561,7 @@ TEST_CASE("CompilationStatistics: NAUTILUS_STATISTICS_FILE receives one JSON lin
 
 TEST_CASE("CompilationStatistics: interpreted module has no stats") {
 	Options options;
-	options.setOption("engine.Compilation", false);
+	options.setOption(std::string(GENERATE("engine.compilation", "engine.Compilation")), false);
 	NautilusEngine engine(options);
 	auto fn = engine.registerFunction(statsAddOne);
 

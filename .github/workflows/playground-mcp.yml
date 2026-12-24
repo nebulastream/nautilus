@@ -1,0 +1,73 @@
+name: Playground (MCP server)
+on:
+  pull_request:
+    branches:
+      - main
+      - nautilus-0.4
+    paths:
+      - 'tools/playground/runner/**'
+      - 'tools/playground/server/**'
+      - 'tools/nir-run/RawCall.hpp'
+      - 'nautilus/test/fuzz/**'
+      - 'nautilus/src/nautilus/nir/**'
+      - 'nautilus/src/nautilus/persist/**'
+      - '.github/workflows/playground-mcp.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playground-mcp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: MCP server against the real runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CC: clang-21
+      CXX: clang++-21
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/playground/server/package-lock.json
+      - name: Typecheck and test the server
+        working-directory: tools/playground/server
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - name: Force apt to use IPv4
+        run: echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
+      - name: get cmake
+        uses: lukka/get-cmake@latest
+      - name: get ccache
+        uses: hendrikmuhs/ccache-action@v1.2.20
+        with:
+          key: ${{ github.job }}-playground-mcp
+      - name: Install clang + LLVM 21
+        uses: ./.github/actions/install-llvm
+        with:
+          llvm-version: "21"
+      - name: Build the runner and the fuzzer's replay driver
+        # Without MLIR, which the tests do not need; one build tree, because the runner builds all of nautilus.
+        run: |
+          cmake -S tools/playground/runner -B build/runner/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DENABLE_MLIR_BACKEND=OFF -DENABLE_FUZZER_REPLAY=ON
+          cmake --build build/runner/build --target playground-dist nautilus-fuzz-replay
+      - name: Build the runner image from it
+        run: |
+          docker build -f tools/playground/runner/Dockerfile.runner \
+            --build-context build=build/runner -t nautilus-playground-runner .
+      - name: Every tool, end to end
+        working-directory: tools/playground/server
+        env:
+          FUZZ_REPLAY: ${{ github.workspace }}/build/runner/build/nautilus/nautilus/test/fuzz/nautilus-fuzz-replay
+        run: npm run test:e2e

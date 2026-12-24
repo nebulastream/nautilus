@@ -1,5 +1,7 @@
 # Engine Configuration and Backends
 
+<!-- examples: given engine::NautilusEngine& engine, engine::Options& options -->
+
 The `NautilusEngine` is the central entry point for compiling and executing Nautilus functions. It manages tracing, compilation, and backend selection.
 
 ## Creating the Engine
@@ -17,7 +19,7 @@ auto engine = engine::NautilusEngine();
 // Custom configuration
 engine::Options options;
 options.setOption("engine.backend", "mlir");
-auto engine = engine::NautilusEngine(options);
+auto tuned = engine::NautilusEngine(options);
 ```
 
 ## Registering Functions
@@ -105,7 +107,7 @@ options.setOption("engine.backend", "tbc");
 For debugging purposes, you can disable compilation entirely. When compilation is disabled, registered functions execute directly through the `val<T>` wrappers without tracing or code generation. This is useful for verifying that a function produces correct results before investigating compilation issues.
 
 ```cpp
-options.setOption("engine.Compilation", false);
+options.setOption("engine.compilation", false);
 ```
 
 ## Tiered Compilation and Promotion
@@ -145,6 +147,8 @@ generation, so a tier 1 that finishes first is installed and the late tier-0 exe
   `promote()` from several threads at once queues one job.
 
 ### Status
+
+<!-- example: given engine::NautilusModule& module -->
 
 ```cpp
 auto compiled = module.compile();
@@ -197,10 +201,14 @@ compiler infrastructure (and shared arenas); each `CompiledModule` owns its exec
 its JIT-allocated code memory — when the module is destroyed, while the engine stays alive and ready to compile more
 modules.
 
+<!-- example-context
+val<int32_t> myFunc(val<int32_t> x);
+-->
+
 ```cpp
 engine::NautilusEngine engine; // build once
 
-for (...) {
+for (int query = 0; query < 1000; query++) {
     auto module = engine.createModule();
     module.registerFunction("execute", myFunc);
     auto compiled = module.compile();
@@ -264,6 +272,10 @@ module. A module inherits all engine-wide values and overrides only what it sets
 
 Override options when creating the module, or with `setOption` before compiling:
 
+<!-- example-context
+val<int32_t> myFunc(val<int32_t> x);
+-->
+
 ```cpp
 // Engine-wide defaults
 engine::Options options;
@@ -292,6 +304,8 @@ moduleC.setOption("dump.after_ir_creation", true);
 A compiled module keeps its canonical NIR, so it can be saved, inspected and compiled again on another engine, with
 any backend and without tracing (design: [serialization](plans/nautilus-0.4/07-serialization.md)).
 
+<!-- example: given engine::CompiledModule& compiled, RuntimeBindings& bindings -->
+
 ```cpp
 #include <nautilus/ModuleImage.hpp>
 
@@ -309,6 +323,27 @@ auto sum = loaded.getFunction<int64_t(int64_t*, int64_t)>("sum");
   other signedness, so `int64_t` and `uint64_t` are not told apart; a type NIR has no word for (an enum) is not checked.
 * **`ImageError`** carries the stable `NIR-L` code of a rejected image (`code()`), or none for a missing binding.
   `nautilus-nir-opt --inspect image.nir` prints the same facts for an image file.
+
+### Artifacts: native code in the file
+
+`saveArtifact(compiled)` writes the image together with machine code from the `mlir` backend. `loadModule` takes the
+result like an image:
+
+<!-- example: given engine::CompiledModule& compiled, engine::NautilusEngine& engine, RuntimeBindings& bindings -->
+```cpp
+auto artifact = nautilus::saveArtifact(compiled, {"generic"}); // code for every x86-64 CPU; the default is this CPU
+auto loaded = nautilus::loadModule(engine, artifact.bytes, bindings);
+```
+
+* **When the code is used:** the same build of the application loads it, the CPU has the features, and the optimizing
+  backend of the engine is `mlir`. Then nothing is compiled, and the module starts at tier 1
+  (`artifact.payload=1` in the statistics). Otherwise the image is compiled and `cache.payloadRejected` says why.
+* **When there is none:** `artifact.ineligibleReason` says why. A payload needs a portable module (see below), Linux on
+  x86-64, and a module compiled without `mlir.inline_invoke_calls`.
+* **An artifact is executable input.** The checksum finds damage, not manipulation. Load only files that you would also
+  load as a shared library.
+
+The [cache plugin](cache-plugin.md) stores and finds artifacts by itself.
 
 ### Native addresses: portable or process-local
 
@@ -337,7 +372,11 @@ data of the image and never blocks it. The check is made when someone asks, not 
 State the application owns (a hash table, a buffer, operator state) is reached through typed handles, so the module
 does not contain its address:
 
+<!-- example: given int64_t totalStorage -->
+
 ```cpp
+#include <nautilus/RuntimeBinding.hpp>
+
 nautilus::RuntimeBindings bindings;
 auto total = bindings.bind<int64_t>("operator/17/total", &totalStorage);
 auto module = engine.createModule();

@@ -1,5 +1,7 @@
 # Pointers and Memory
 
+<!-- examples: given val<int32_t*> ptr, val<int32_t*> ptr1, val<int32_t*> ptr2, val<int32_t*> array, val<int32_t> i, val<int32_t> value -->
+
 ## Overview
 
 Nautilus supports pointer operations through `val<T*>`. Pointers can be used for array access, dereferencing, and memory operations. The tracer captures all pointer-based reads and writes so that the compiled code correctly handles memory access patterns.
@@ -15,7 +17,7 @@ val<int32_t*> ptr = raw_ptr;
 
 // From address-of
 int32_t globalVar;
-val<int32_t*> ptr = &globalVar;
+val<int32_t*> globalPtr = &globalVar;
 // Inside traced code:
 val<int32_t> value = *val<int32_t*>(&globalVar);
 ```

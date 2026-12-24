@@ -78,7 +78,7 @@ inline void prepareStack(VMContext& ctx, const TBCProgram& program) {
 [[gnu::always_inline]] inline void initializeAllocas(const TBCFunction& fn, uint64_t* fp) {
 	if (!fn.allocaRegs.empty()) {
 		auto area = reinterpret_cast<uintptr_t>(fp + fn.regSlots);
-		area = (area + 15u) & ~uintptr_t {15};
+		area = (area + fn.allocaAlign - 1u) & ~(uintptr_t {fn.allocaAlign} - 1u);
 		std::memset(reinterpret_cast<void*>(area), 0, fn.allocaBytes);
 		for (const auto& [reg, offset] : fn.allocaRegs) {
 			fp[reg] = static_cast<uint64_t>(area + offset);
@@ -87,7 +87,7 @@ inline void prepareStack(VMContext& ctx, const TBCProgram& program) {
 }
 
 /// Push a frame for `fn` onto the VM stack: header (caller fp, return ip,
-/// caller dst register), constant image, zeroed 16-aligned alloca area.
+/// caller dst register), constant image, zeroed alloca area.
 /// Returns the new frame pointer. Throws RuntimeException on stack overflow.
 [[noreturn]] void throwStackOverflow();
 [[gnu::always_inline]] inline uint64_t* pushFrame(VMContext* ctx, const TBCFunction& fn, uint64_t* callerFp,

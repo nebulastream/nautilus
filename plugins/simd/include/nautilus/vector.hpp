@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <nautilus/val.hpp>
+#include <nautilus/val_ext.hpp>
 #include <type_traits>
 
 namespace nautilus {
@@ -33,9 +34,7 @@ struct alignas(sizeof(T) * N) vector_data {
 /// The lane count is determined at runtime from CPU capabilities.
 /// Use as val<vec<float>>, val<vec<int32_t>>, etc.
 ///
-/// On backends without the vector intrinsics (interpreter, bytecode, C++, AsmJit for operations it
-/// does not lower), vector values live in a per-thread ring of 32 slots per type and lane count: a
-/// value stays valid for 32 further vector values of its type (docs/simd.md).
+/// A `val<vec<T>>` is a value like every other `val`: it lives as long as the object, on every backend (docs/simd.md).
 template <typename T>
 struct vec {
 	static_assert(std::is_arithmetic_v<T>, "T must be an arithmetic type");
@@ -51,136 +50,88 @@ struct vec {
 };
 
 // ============================================================================
-// detail — N-parameterized free functions specialized in vector.cpp.
-// These are the traced entry points that backends can intercept.
+// detail — the traced operations, defined in vector.cpp for every lane type.
+// Each records one instruction of the extension type `simd.vec<T,N>` with the
+// lane count of this CPU.
 // ============================================================================
 
 namespace detail {
 
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_load(val<const T*> ptr);
-template <typename T, size_t N>
-void vec_store(val<T*> ptr, val<vector_data<T, N>*> v);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_add(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_sub(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_mul(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_div(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_abs(val<vector_data<T, N>*> a);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_neg(val<vector_data<T, N>*> a);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_min(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_max(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_fma(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b, val<vector_data<T, N>*> c);
-template <typename T, size_t N>
-val<T> vec_reduce_add(val<vector_data<T, N>*> a);
-template <typename T, size_t N>
-val<T> vec_reduce_min(val<vector_data<T, N>*> a);
-template <typename T, size_t N>
-val<T> vec_reduce_max(val<vector_data<T, N>*> a);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_eq(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_ne(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_lt(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_le(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_gt(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_ge(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_blend(val<vector_data<T, N>*> mask, val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_and(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_or(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_xor(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_broadcast(val<T> scalar);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_gather(val<const T*> base, val<const int32_t*> indices);
-template <typename T, size_t N>
-void vec_scatter(val<T*> base, val<const int32_t*> indices, val<vector_data<T, N>*> data);
-template <typename T, size_t N>
-val<int32_t> vec_compress_store(val<T*> dst, val<vector_data<T, N>*> mask, val<vector_data<T, N>*> data);
-template <typename T, size_t N>
-val<T> vec_extract(val<vector_data<T, N>*> v, val<int32_t> idx);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_insert(val<vector_data<T, N>*> v, val<T> value, val<int32_t> idx);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_shl(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_shr(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_lshr(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b);
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_shuffle(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b, const int32_t* idx);
+/// A vector value; its in-memory representation has room for the widest instance.
+template <typename T>
+using VecValue = ext::ExtensionValue<vector_data<T, vec<T>::max_lanes>>;
 
-// ============================================================================
-// dispatch_by_lanes — runtime dispatch to the correct N-parameterized function.
-//
-// Calls fn(std::integral_constant<size_t, N>{}) with the N matching the
-// current CPU's SIMD width. The dispatch runs once during tracing; the
-// JIT-compiled code calls the correct width directly.
-// ============================================================================
-
-template <typename T, typename Fn>
-auto dispatch_by_lanes(Fn&& fn) {
-	constexpr size_t N16 = 16 / sizeof(T);
-	constexpr size_t N32 = 32 / sizeof(T);
-	constexpr size_t N64 = 64 / sizeof(T);
-	size_t n = vec<T>::Lanes();
-	if (n == N64) {
-		return fn(std::integral_constant<size_t, N64> {});
-	}
-	if (n == N32) {
-		return fn(std::integral_constant<size_t, N32> {});
-	}
-	return fn(std::integral_constant<size_t, N16> {});
-}
-
-// void-returning variant for store/scatter operations.
-template <typename T, typename Fn>
-void dispatch_by_lanes_void(Fn&& fn) {
-	constexpr size_t N16 = 16 / sizeof(T);
-	constexpr size_t N32 = 32 / sizeof(T);
-	constexpr size_t N64 = 64 / sizeof(T);
-	size_t n = vec<T>::Lanes();
-	if (n == N64) {
-		fn(std::integral_constant<size_t, N64> {});
-		return;
-	}
-	if (n == N32) {
-		fn(std::integral_constant<size_t, N32> {});
-		return;
-	}
-	fn(std::integral_constant<size_t, N16> {});
-}
-
-// Cast helpers: convert between N-specific val pointers and the max-width
-// pointer type used as uniform internal storage in val<vec<T>>.
-// Safe because: during tracing, IR only sees opaque value references;
-// during scalar fallback, the callee only accesses N elements.
-
-template <typename T, size_t N>
-val<vector_data<T, vec<T>::max_lanes>*> vec_to_max(val<vector_data<T, N>*> v) {
-	return reinterpret_cast<const val<vector_data<T, vec<T>::max_lanes>*>&>(v);
-}
-
-template <typename T, size_t N>
-val<vector_data<T, N>*> vec_from_max(val<vector_data<T, vec<T>::max_lanes>*> v) {
-	return reinterpret_cast<const val<vector_data<T, N>*>&>(v);
-}
+template <typename T>
+VecValue<T> vec_add(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_sub(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_mul(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_min(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_max(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_eq(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_ne(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_lt(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_le(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_gt(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_ge(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_and(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_or(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_xor(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_abs(const VecValue<T>& a);
+template <typename T>
+VecValue<T> vec_neg(const VecValue<T>& a);
+template <typename T>
+VecValue<T> vec_blend(const VecValue<T>& mask, const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_load(const val<const T*>& ptr);
+template <typename T>
+VecValue<T> vec_broadcast(const val<T>& scalar);
+template <typename T>
+VecValue<T> vec_gather(const val<const T*>& base, const val<const int32_t*>& indices);
+template <typename T>
+VecValue<T> vec_insert(const VecValue<T>& v, const val<T>& value, const val<int32_t>& lane);
+template <typename T>
+val<T> vec_reduce_add(const VecValue<T>& a);
+template <typename T>
+val<T> vec_reduce_min(const VecValue<T>& a);
+template <typename T>
+val<T> vec_reduce_max(const VecValue<T>& a);
+template <typename T>
+val<T> vec_extract(const VecValue<T>& v, const val<int32_t>& lane);
+template <typename T>
+void vec_store(const val<T*>& ptr, const VecValue<T>& v);
+template <typename T>
+void vec_scatter(const val<T*>& base, const val<const int32_t*>& indices, const VecValue<T>& data);
+template <typename T>
+val<int32_t> vec_compress_store(const val<T*>& dst, const VecValue<T>& mask, const VecValue<T>& data);
+template <typename T>
+VecValue<T> vec_div(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_shuffle(const VecValue<T>& a, const VecValue<T>& b, const int32_t* lanes);
+/// The value at an address aligned to the size of the vector.
+template <typename T>
+VecValue<T> vec_at(const val<typename VecValue<T>::data_type*>& ptr);
+template <typename T>
+VecValue<T> vec_fma(const VecValue<T>& a, const VecValue<T>& b, const VecValue<T>& c);
+template <typename T>
+VecValue<T> vec_shl(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_shr(const VecValue<T>& a, const VecValue<T>& b);
+template <typename T>
+VecValue<T> vec_lshr(const VecValue<T>& a, const VecValue<T>& b);
 
 } // namespace detail
 
@@ -200,12 +151,7 @@ val<vector_data<T, N>*> vec_from_max(val<vector_data<T, vec<T>::max_lanes>*> v) 
 
 template <typename T>
 class val<vec<T>> {
-	// Use max-width pointer type as uniform internal storage.
-	// At dispatch boundaries, we cast to the actual N-specific type.
-	// This is safe because: during tracing, the IR only sees opaque value
-	// references; during scalar fallback, the callee only accesses N elements.
-	static constexpr size_t MAX_N = vec<T>::max_lanes;
-	using max_data_type = vector_data<T, MAX_N>;
+	using max_data_type = vector_data<T, vec<T>::max_lanes>;
 	using ptr_type = val<max_data_type*>;
 
 public:
@@ -217,33 +163,38 @@ public:
 		return vec<T>::Lanes();
 	}
 
-	explicit val(ptr_type ptr) : ptr_(ptr) {
+	/// The vector at `ptr`, which has to be aligned to the size of the vector; `Load` takes any pointer to elements.
+	explicit val(ptr_type ptr) : value_(detail::vec_at<T>(ptr)) {
+	}
+	/// Wraps the result of an operation.
+	explicit val(detail::VecValue<T> value) : value_(std::move(value)) {
 	}
 
-	/// Access internal data pointer (for advanced use).
+	/// The address of a copy of the lanes in memory: a stack slot of the traced function, or the storage of this object
+	/// outside a trace (valid as long as the object is). For advanced use.
 	ptr_type Data() const {
-		return ptr_;
+		return value_.address();
+	}
+	/// The value as an operand of the operations in `detail`.
+	const detail::VecValue<T>& Value() const {
+		return value_;
 	}
 
 	// -- Load / Store --------------------------------------------------------
 
 	/// Load a vector from contiguous memory.
 	static val Load(val<const T*> ptr) {
-		return val(detail::dispatch_by_lanes<T>(
-		    [&](auto N_tag) { return detail::vec_to_max<T, N_tag.value>(detail::vec_load<T, N_tag.value>(ptr)); }));
+		return val(detail::vec_load<T>(ptr));
 	}
 
 	/// Store this vector to contiguous memory.
 	void Store(val<T*> ptr) const {
-		detail::dispatch_by_lanes_void<T>(
-		    [&](auto N_tag) { detail::vec_store<T, N_tag.value>(ptr, detail::vec_from_max<T, N_tag.value>(ptr_)); });
+		detail::vec_store<T>(ptr, value_);
 	}
 
 	/// Broadcast a scalar value to all lanes.
 	static val Broadcast(val<T> scalar) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_broadcast<T, N_tag.value>(scalar));
-		}));
+		return val(detail::vec_broadcast<T>(scalar));
 	}
 
 	/// Gather: load elements from non-contiguous memory locations.
@@ -251,9 +202,7 @@ public:
 	template <typename IdxT = int32_t>
 	static val Gather(val<const T*> base, val<const IdxT*> indices) {
 		static_assert(std::is_same_v<IdxT, int32_t>, "Index type must be int32_t");
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_gather<T, N_tag.value>(base, indices));
-		}));
+		return val(detail::vec_gather<T>(base, indices));
 	}
 
 	/// Scatter: store elements to non-contiguous memory locations.
@@ -261,9 +210,7 @@ public:
 	template <typename IdxT = int32_t>
 	void Scatter(val<T*> base, val<const IdxT*> indices) const {
 		static_assert(std::is_same_v<IdxT, int32_t>, "Index type must be int32_t");
-		detail::dispatch_by_lanes_void<T>([&](auto N_tag) {
-			detail::vec_scatter<T, N_tag.value>(base, indices, detail::vec_from_max<T, N_tag.value>(ptr_));
-		});
+		detail::vec_scatter<T>(base, indices, value_);
 	}
 
 	/// Compress-store: write only the lanes whose mask bit is set, packed
@@ -274,238 +221,153 @@ public:
 	/// to llvm.masked.compressstore (AVX-512 vcompressps/vpcompressd) on the
 	/// MLIR backend.
 	val<int32_t> CompressStore(val<T*> dst, val<vec<T>> mask) const {
-		return detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_compress_store<T, N_tag.value>(dst, detail::vec_from_max<T, N_tag.value>(mask.Data()),
-			                                                  detail::vec_from_max<T, N_tag.value>(ptr_));
-		});
+		return detail::vec_compress_store<T>(dst, mask.value_, value_);
 	}
 
 	/// Two-source shuffle: lane i of the result is lane idx[i] of the concatenation (a, b), i.e.
 	/// a[idx[i]] for idx[i] < Lanes(), else b[idx[i] - Lanes()]. `idx` is a host table of at least
-	/// Lanes() entries in [0, 2 * Lanes()); it is read when the function is compiled (it becomes the
-	/// constant mask of an LLVM shufflevector on the MLIR backend: vpermt2d / tbl), so it must stay
-	/// valid and unchanged until then.
+	/// Lanes() entries in [0, 2 * Lanes()); it is read while the function is traced and becomes a
+	/// constant of the operation (the mask of an LLVM shufflevector on the MLIR backend: vpermt2d /
+	/// tbl). With the 0.3 tracer the compiled code reads it, and it must stay valid.
 	static val Shuffle(val a, val b, const int32_t* idx) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_shuffle<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_), idx));
-		}));
+		return val(detail::vec_shuffle<T>(a.value_, b.value_, idx));
 	}
 
 	// -- Lane access ---------------------------------------------------------
 
-	/// Extract a single lane by index.
+	/// Extract a single lane by index, which is taken modulo the lane count.
 	val<T> Get(val<int32_t> idx) const {
-		return detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_extract<T, N_tag.value>(detail::vec_from_max<T, N_tag.value>(ptr_), idx);
-		});
+		return detail::vec_extract<T>(value_, idx);
 	}
 
-	/// Return a new vector with one lane replaced.
+	/// Return a new vector with one lane replaced; the index is taken modulo the lane count.
 	val Set(val<int32_t> idx, val<T> value) const {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(
-			    detail::vec_insert<T, N_tag.value>(detail::vec_from_max<T, N_tag.value>(ptr_), value, idx));
-		}));
+		return val(detail::vec_insert<T>(value_, value, idx));
 	}
 
 	// -- Unary operations ----------------------------------------------------
 
 	/// Element-wise absolute value.
 	val Abs() const {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(
-			    detail::vec_abs<T, N_tag.value>(detail::vec_from_max<T, N_tag.value>(ptr_)));
-		}));
+		return val(detail::vec_abs<T>(value_));
 	}
 
 	// -- Reductions (return scalar val<T>) -----------------------------------
 
 	/// Sum all lanes.
 	val<T> ReduceAdd() const {
-		return detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_reduce_add<T, N_tag.value>(detail::vec_from_max<T, N_tag.value>(ptr_));
-		});
+		return detail::vec_reduce_add<T>(value_);
 	}
 
 	/// Minimum across all lanes.
 	val<T> ReduceMin() const {
-		return detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_reduce_min<T, N_tag.value>(detail::vec_from_max<T, N_tag.value>(ptr_));
-		});
+		return detail::vec_reduce_min<T>(value_);
 	}
 
 	/// Maximum across all lanes.
 	val<T> ReduceMax() const {
-		return detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_reduce_max<T, N_tag.value>(detail::vec_from_max<T, N_tag.value>(ptr_));
-		});
+		return detail::vec_reduce_max<T>(value_);
 	}
 
 	// -- Arithmetic operators ------------------------------------------------
 
-	friend val operator+(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_add<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator+(const val& a, const val& b) {
+		return val(detail::vec_add<T>(a.value_, b.value_));
 	}
-
-	friend val operator-(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_sub<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator-(const val& a, const val& b) {
+		return val(detail::vec_sub<T>(a.value_, b.value_));
 	}
-
-	friend val operator*(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_mul<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator*(const val& a, const val& b) {
+		return val(detail::vec_mul<T>(a.value_, b.value_));
 	}
-
-	friend val operator/(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_div<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator/(const val& a, const val& b) {
+		return val(detail::vec_div<T>(a.value_, b.value_));
 	}
-
-	friend val operator-(val a) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(
-			    detail::vec_neg<T, N_tag.value>(detail::vec_from_max<T, N_tag.value>(a.ptr_)));
-		}));
+	friend val operator-(const val& a) {
+		return val(detail::vec_neg<T>(a.value_));
 	}
 
 	// -- Compound assignment -------------------------------------------------
 
-	val& operator+=(val other) {
+	val& operator+=(const val& other) {
 		*this = *this + other;
 		return *this;
 	}
-
-	val& operator-=(val other) {
+	val& operator-=(const val& other) {
 		*this = *this - other;
 		return *this;
 	}
-
-	val& operator*=(val other) {
+	val& operator*=(const val& other) {
 		*this = *this * other;
 		return *this;
 	}
-
-	val& operator/=(val other) {
+	val& operator/=(const val& other) {
 		*this = *this / other;
 		return *this;
 	}
 
 	// -- Comparison operators (return element-wise mask vectors) --------------
 
-	friend val operator==(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_eq<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator==(const val& a, const val& b) {
+		return val(detail::vec_eq<T>(a.value_, b.value_));
 	}
-
-	friend val operator!=(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_ne<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator!=(const val& a, const val& b) {
+		return val(detail::vec_ne<T>(a.value_, b.value_));
 	}
-
-	friend val operator<(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_lt<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator<(const val& a, const val& b) {
+		return val(detail::vec_lt<T>(a.value_, b.value_));
 	}
-
-	friend val operator<=(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_le<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator<=(const val& a, const val& b) {
+		return val(detail::vec_le<T>(a.value_, b.value_));
 	}
-
-	friend val operator>(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_gt<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator>(const val& a, const val& b) {
+		return val(detail::vec_gt<T>(a.value_, b.value_));
 	}
-
-	friend val operator>=(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_ge<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator>=(const val& a, const val& b) {
+		return val(detail::vec_ge<T>(a.value_, b.value_));
 	}
 
 	// -- Bitwise operators ---------------------------------------------------
 
-	friend val operator&(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_and<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator&(const val& a, const val& b) {
+		return val(detail::vec_and<T>(a.value_, b.value_));
 	}
-
-	friend val operator|(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_or<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator|(const val& a, const val& b) {
+		return val(detail::vec_or<T>(a.value_, b.value_));
 	}
-
-	friend val operator^(val a, val b) {
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_xor<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+	friend val operator^(const val& a, const val& b) {
+		return val(detail::vec_xor<T>(a.value_, b.value_));
 	}
 
 	// -- Shift operators (integer types only) --------------------------------
 
-	friend val operator<<(val a, val b)
+	friend val operator<<(const val& a, const val& b)
 	    requires std::is_integral_v<T>
 	{
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_shl<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+		return val(detail::vec_shl<T>(a.value_, b.value_));
 	}
 
 	/// Logical (zero-filling) right shift by per-lane amounts; `>>` is arithmetic for signed lanes.
-	val ShrLogical(val b) const
+	val ShrLogical(const val& b) const
 	    requires std::is_integral_v<T>
 	{
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_lshr<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+		return val(detail::vec_lshr<T>(value_, b.value_));
 	}
 
-	friend val operator>>(val a, val b)
+	friend val operator>>(const val& a, const val& b)
 	    requires std::is_integral_v<T>
 	{
-		return val(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-			return detail::vec_to_max<T, N_tag.value>(detail::vec_shr<T, N_tag.value>(
-			    detail::vec_from_max<T, N_tag.value>(a.ptr_), detail::vec_from_max<T, N_tag.value>(b.ptr_)));
-		}));
+		return val(detail::vec_shr<T>(a.value_, b.value_));
 	}
 
-	val& operator<<=(val other)
+	val& operator<<=(const val& other)
 	    requires std::is_integral_v<T>
 	{
 		*this = *this << other;
 		return *this;
 	}
 
-	val& operator>>=(val other)
+	val& operator>>=(const val& other)
 	    requires std::is_integral_v<T>
 	{
 		*this = *this >> other;
@@ -513,7 +375,7 @@ public:
 	}
 
 private:
-	ptr_type ptr_;
+	detail::VecValue<T> value_;
 };
 
 // ============================================================================
@@ -523,39 +385,25 @@ private:
 /// Element-wise minimum.
 template <typename T>
 val<vec<T>> Min(val<vec<T>> a, val<vec<T>> b) {
-	return val<vec<T>>(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-		return detail::vec_to_max<T, N_tag.value>(detail::vec_min<T, N_tag.value>(
-		    detail::vec_from_max<T, N_tag.value>(a.Data()), detail::vec_from_max<T, N_tag.value>(b.Data())));
-	}));
+	return val<vec<T>>(detail::vec_min<T>(a.Value(), b.Value()));
 }
 
 /// Element-wise maximum.
 template <typename T>
 val<vec<T>> Max(val<vec<T>> a, val<vec<T>> b) {
-	return val<vec<T>>(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-		return detail::vec_to_max<T, N_tag.value>(detail::vec_max<T, N_tag.value>(
-		    detail::vec_from_max<T, N_tag.value>(a.Data()), detail::vec_from_max<T, N_tag.value>(b.Data())));
-	}));
+	return val<vec<T>>(detail::vec_max<T>(a.Value(), b.Value()));
 }
 
 /// Fused multiply-add: a * b + c.
 template <typename T>
 val<vec<T>> Fma(val<vec<T>> a, val<vec<T>> b, val<vec<T>> c) {
-	return val<vec<T>>(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-		return detail::vec_to_max<T, N_tag.value>(detail::vec_fma<T, N_tag.value>(
-		    detail::vec_from_max<T, N_tag.value>(a.Data()), detail::vec_from_max<T, N_tag.value>(b.Data()),
-		    detail::vec_from_max<T, N_tag.value>(c.Data())));
-	}));
+	return val<vec<T>>(detail::vec_fma<T>(a.Value(), b.Value(), c.Value()));
 }
 
 /// Select elements: where mask bits are set take a, otherwise take b.
 template <typename T>
 val<vec<T>> Blend(val<vec<T>> mask, val<vec<T>> a, val<vec<T>> b) {
-	return val<vec<T>>(detail::dispatch_by_lanes<T>([&](auto N_tag) {
-		return detail::vec_to_max<T, N_tag.value>(detail::vec_blend<T, N_tag.value>(
-		    detail::vec_from_max<T, N_tag.value>(mask.Data()), detail::vec_from_max<T, N_tag.value>(a.Data()),
-		    detail::vec_from_max<T, N_tag.value>(b.Data())));
-	}));
+	return val<vec<T>>(detail::vec_blend<T>(mask.Value(), a.Value(), b.Value()));
 }
 
 // ============================================================================

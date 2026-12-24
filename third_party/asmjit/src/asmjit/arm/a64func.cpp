@@ -80,10 +80,10 @@ ASMJIT_FAVOR_SIZE Error initFuncDetail(FuncDetail& func, const FuncSignature& si
 
   // Minimum stack size of a single argument passed via stack. The standard AArch64 calling convention
   // specifies 8 bytes, so each function argument would occupy at least 8 bytes even if it needs less.
-  // However, Apple has decided to not follow this rule and function argument can occupy less, for
-  // example two consecutive 32-bit arguments would occupy 8 bytes total, instead of 16 as specified
-  // by ARM.
-  uint32_t minStackArgSize = cc.strategy() == CallConvStrategy::kAArch64Apple ? 4u : 8u;
+  // However, Apple has decided to not follow this rule: a function argument occupies only its own size
+  // and is aligned to it, for example two consecutive 32-bit arguments occupy 8 bytes total, instead of
+  // 16 as specified by ARM, and two consecutive 8-bit arguments occupy 2 bytes.
+  uint32_t minStackArgSize = cc.strategy() == CallConvStrategy::kAArch64Apple ? 1u : 8u;
 
   if (func.hasRet()) {
     for (uint32_t valueIndex = 0; valueIndex < Globals::kMaxValuePack; valueIndex++) {
@@ -150,8 +150,7 @@ ASMJIT_FAVOR_SIZE Error initFuncDetail(FuncDetail& func, const FuncSignature& si
           }
           else {
             uint32_t size = Support::max<uint32_t>(TypeUtils::sizeOf(typeId), minStackArgSize);
-            if (size >= 8)
-              stackOffset = Support::alignUp(stackOffset, 8);
+            stackOffset = Support::alignUp(stackOffset, Support::min<uint32_t>(size, 8));
             arg.assignStackOffset(int32_t(stackOffset));
             stackOffset += size;
           }
@@ -176,8 +175,7 @@ ASMJIT_FAVOR_SIZE Error initFuncDetail(FuncDetail& func, const FuncSignature& si
           }
           else {
             uint32_t size = Support::max<uint32_t>(TypeUtils::sizeOf(typeId), minStackArgSize);
-            if (size >= 8)
-              stackOffset = Support::alignUp(stackOffset, 8);
+            stackOffset = Support::alignUp(stackOffset, Support::min<uint32_t>(size, 8));
             arg.assignStackOffset(int32_t(stackOffset));
             stackOffset += size;
           }

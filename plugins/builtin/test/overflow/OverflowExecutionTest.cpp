@@ -114,3 +114,12 @@ void exercise(Engine& engine) {
 TEST_CASE("overflow: every backend", "[overflow]") {
 	nautilus::testing::forEachBackend([](auto& engine) { exercise(engine); });
 }
+
+TEST_CASE("overflow: through the fallbacks, and with every operation kept", "[overflow]") {
+	nautilus::testing::forEachBackend([](auto& engine) { exercise(engine); }, false,
+	                                  [](auto& options) {
+		                                  options.setOption("mlir.enableIntrinsics", false);
+		                                  options.setOption("ir.expandExtensions", false);
+		                                  options.setOption("ir.extensionTraits", false);
+	                                  });
+}

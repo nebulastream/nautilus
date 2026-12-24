@@ -24,7 +24,6 @@ NAUT_FN T naut_f2i(F x, F low, F high, T minimum, T maximum) {
 kernel void floats(device u8* v0 [[buffer(0)]], device u8* v1 [[buffer(1)]], device u8* v2 [[buffer(2)]], constant u8* naut_args [[buffer(3)]], uint3 naut_thread [[thread_position_in_threadgroup]], uint3 naut_block [[threadgroup_position_in_grid]], uint3 naut_block_dim [[threads_per_threadgroup]], uint3 naut_grid_dim [[threadgroups_per_grid]], uint naut_lane [[thread_index_in_simdgroup]], uint naut_warp_size [[threads_per_simdgroup]]) {
 	const u32 v3 = *(constant u32*)(naut_args + 24);
 	const NautThread naut = {naut_thread, naut_block, naut_block_dim, naut_grid_dim, naut_lane, naut_warp_size, nullptr};
-	u32 v55;
 	const u32 v4 = naut.block_.x;
 	const u32 v5 = naut.blockDim.x;
 	const u32 v6 = v4 * v5;
@@ -72,16 +71,11 @@ kernel void floats(device u8* v0 [[buffer(0)]], device u8* v1 [[buffer(1)]], dev
 		device u8* const v49 = v2 + i64(v48);
 		*(device u32*)(v49) = v45;
 		const bool v51 = v15 > 1.0f;
-		if (v51) {
-			v55 = 1u;
-		} else {
-			v55 = 0u;
-		}
-		const u32 v56 = v8 * 2u;
-		const u32 v57 = v56 + 1u;
-		const u64 v58 = u64(v57);
-		const u64 v59 = v58 * 4ul;
-		device u8* const v60 = v2 + i64(v59);
-		*(device u32*)(v60) = v55;
+		const u32 v52 = v51 ? 1u : 0u;
+		const u32 v53 = v46 + 1u;
+		const u64 v54 = u64(v53);
+		const u64 v55 = v54 * 4ul;
+		device u8* const v56 = v2 + i64(v55);
+		*(device u32*)(v56) = v52;
 	}
 }

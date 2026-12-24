@@ -130,7 +130,9 @@ void If(const val<bool>& condition, ThenFn&& thenBody, ElseFn&& elseBody) {
 		return;
 	}
 #endif
+	// Not traced by the default tracer, which records each arm as a scope of its own above.
 	if (condition) {
+		// NOLINTNEXTLINE(nautilus-traced-branch-tail-collision)
 		thenBody();
 	} else {
 		elseBody();

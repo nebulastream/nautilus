@@ -169,19 +169,19 @@ public:
 #define BINARY_COMPARISON_OPERATOR(OP)                                                                                 \
 	template <class T>                                                                                                 \
 	    requires std::is_convertible_v<T, baseType>                                                                    \
-	bool operator OP(T other) {                                                                                        \
+	val<bool> operator OP(T other) {                                                                                   \
 		return *this OP val<baseType> {other};                                                                         \
 	}                                                                                                                  \
                                                                                                                        \
 	template <class T>                                                                                                 \
 	    requires(std::is_convertible_v<T, baseType> && !std::is_reference_v<T>)                                        \
-	bool operator OP(const val<T>& other) {                                                                            \
+	val<bool> operator OP(const val<T>& other) {                                                                       \
 		val<baseType> ourVal {*this};                                                                                  \
 		return ourVal OP other;                                                                                        \
 	}                                                                                                                  \
 	template <class T>                                                                                                 \
 	    requires(std::is_convertible_v<T, baseType> && std::is_reference_v<T>)                                         \
-	bool operator OP(val<T> other) {                                                                                   \
+	val<bool> operator OP(val<T> other) {                                                                              \
 		val<baseType> ourVal {*this};                                                                                  \
 		return ourVal OP other;                                                                                        \
 	}
@@ -672,14 +672,31 @@ val<ValueType> inline operator+(IndexType&& offset, const val<ValueType>& right)
 	return right + std::forward<IndexType>(offset);
 }
 
+namespace details {
+/// Negated element count of a traced offset, for `ptr - offset`. For an `unsigned int` offset, `0 - offset` stays
+/// `unsigned int`, so it wraps at 32 bits: `0 - 2u` is `2^32 - 2`, which ptrAdd then zero-extends, moving the pointer
+/// forward by almost 2^32 elements. Such an offset is widened to size_t before the negation, as the built-in
+/// `ptr - 2u` and ptrAddStatic do. Every other offset is negated as is: a signed one stays signed and is sign-extended
+/// by ptrAdd, and an unsigned one at least as wide as size_t already wraps at the pointer's width.
+template <is_integral_val IndexType>
+auto inline negatedPtrOffset(const IndexType& offset) {
+	using Promoted = decltype(+std::declval<typename IndexType::basic_type>());
+	if constexpr (std::is_unsigned_v<Promoted> && sizeof(Promoted) < sizeof(size_t)) {
+		return size_t {0} - cast_value<const IndexType&, size_t>(offset);
+	} else {
+		return 0 - offset;
+	}
+}
+} // namespace details
+
 template <is_ptr ValueType, ptr_offset IndexType>
     requires(!is_void_ptr<ValueType>)
 val<ValueType> inline operator-(const val<ValueType>& left, IndexType&& offset) {
 	using Index = std::remove_cvref_t<IndexType>;
 	if constexpr (is_integral_val<Index>) {
-		return details::ptrAdd(left, 0 - offset);
+		return details::ptrAdd(left, details::negatedPtrOffset(offset));
 	} else if constexpr (is_integral_ref_val<Index>) {
-		return details::ptrAdd(left, 0 - val<typename Index::baseType>(offset));
+		return details::ptrAdd(left, details::negatedPtrOffset(val<typename Index::baseType>(offset)));
 	} else {
 		// Negated in C++ after widening to size_t, so `ptr - 2u` steps back by two elements.
 		return details::ptrAddStatic(left, size_t {0} - details::staticElementCount(offset));
@@ -909,9 +926,10 @@ public:
 		return val<baseType>(*rawPtr);
 	}
 
-	operator bool() {
+	/// Loads the referenced bool and converts it to a native bool: a traced branch (see val<bool>::operator bool)
+	explicit operator bool() {
 		val<bool> boolValue = *this;
-		return boolValue;
+		return static_cast<bool>(boolValue);
 	}
 
 private:

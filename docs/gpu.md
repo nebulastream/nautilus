@@ -111,6 +111,8 @@ A kernel is a `static` or global object with a name of its own.
 
 ## Selecting the device
 
+<!-- example: given engine::Options& options -->
+
 ```cpp
 options.setOption("gpu.device", std::string("emulator"));
 ```
@@ -235,6 +237,13 @@ launches of the process fail.
   process keeps the compiled code while a module uses it, so the tiers of a
   function, and engines that compile the same kernel, share it.
 - `gpu::statistics()` counts launches, their time, device compiles and reuses.
+- `gpu.kernelTiming=true` also measures how long the device spends in the kernels:
+  `kernelMs` of the statistics, summed over `timedLaunches`. `launchMs` minus
+  `kernelMs` is what launching and copying cost. An asynchronous launch counts
+  once its thread has waited for it.
+- `module.explain()` lists the kernels of a compiled module with their device and
+  what they need of it: shared memory and the largest block, on CUDA also
+  registers and stack (`localBytes`), on Metal the size of a warp.
 
 ## Saved modules
 
@@ -255,6 +264,18 @@ every module that calls host functions.
   have. A launch then throws.
 - On macOS, `MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1` turns on Metal's checks.
 
+### How the plugin itself is validated
+
+- One suite of kernels with every device operation runs on the emulator, on the
+  `cpu` device, on the generated CUDA and Metal code compiled for the host, and
+  on Apple hardware in the CI.
+- A fuzzer runs generated kernels on the same devices and compares the results
+  with those of C++; NVIDIA's compiler reads every CUDA source.
+- `tools/gpu-validate/gpu-validate.py` runs all of this and benchmarks against
+  hand-written kernels on a machine with a GPU. Its reports are in
+  `plugins/gpu/validation/`. **No report has been recorded yet**, so there are no
+  published performance numbers for either device.
+
 ## Coming from 0.3
 
 - Kernels and launches need no changes. The host function is no longer compiled
@@ -262,6 +283,9 @@ every module that calls host functions.
 - 0.3 on Metal copied host arrays of a fixed size. Use a buffer or `copyInOut`;
   the option `gpu.metal.bufferSize` still declares one size for all pointers of
   a launch and is deprecated.
+- **A launch without a GPU runs the whole grid.** 0.3 fell back to a single call of the kernel on the CPU, with all
+  indices 0. Now `gpu.device=cpu` and `emulator` run every thread of every block, so a kernel needs memory for all of
+  them, and `gpu.device=auto` throws if there is no device instead of falling back.
 - `setGrid` and `setBlock` do nothing: a launch takes its dimensions.
 - The header `nautilus/gpu/backends.hpp` (`lowerToCUDA`, `lowerToMetal`) is gone;
   use `gpu.codegenOnly` with `dump.after_gpu_generation`.

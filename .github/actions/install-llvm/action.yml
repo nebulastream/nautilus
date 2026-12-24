@@ -5,7 +5,7 @@ description: >-
   clang-<ver>, clang++-<ver>, llvm-<ver> (provides llvm-diff),
   llvm-<ver>-dev (provides LLVMConfig.cmake for the inlining plugin) and
   libclang-rt-<ver>-dev (the sanitizer runtimes needed by -fsanitize=address
-  builds). Every apt call is bounded by a hard timeout plus Acquire::Retries
+  builds), plus the packages in extra-packages. Every apt call is bounded by a hard timeout plus Acquire::Retries
   and the whole step is retried, so a hung apt-get update can never stall a
   job.
 
@@ -13,6 +13,10 @@ inputs:
   llvm-version:
     description: LLVM/clang version to install, e.g. 19, 21 or 22.
     required: true
+  extra-packages:
+    description: Additional apt packages to install from the same repository, e.g. libclang-22-dev for the lint plugin.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -34,7 +38,7 @@ runs:
             && timeout 300 sudo apt-get install -y --no-install-recommends \
                  clang-${LLVM_VERSION} clang++-${LLVM_VERSION} \
                  llvm-${LLVM_VERSION} llvm-${LLVM_VERSION}-dev \
-                 libclang-rt-${LLVM_VERSION}-dev ${APTOPTS}; then
+                 libclang-rt-${LLVM_VERSION}-dev ${{ inputs.extra-packages }} ${APTOPTS}; then
             clang++-${LLVM_VERSION} --version | head -1
             exit 0
           fi

@@ -137,9 +137,16 @@ A module can refer to things outside of it in ways that survive a restart of the
 `nautilus_engine_set_namer` and `nautilus_engine_set_resolver` install the callbacks before the engine compiles for the
 first time. `nautilus_options_set_resolver` replaces the resolver for one compile or load.
 
+<!-- example-context
+#include <nautilus/c/engine.h>
+extern NautilusFunctionRef f;
+extern NautilusEngineRef engine;
+extern NautilusModuleRef module;
+-->
+
 ```c
 NautilusValue counter = nautilus_build_binding(f, nautilus_string_ref("counter"), 8, 8);
-...
+/* ... build the rest of the function, then: */
 int64_t memory = 0;
 NautilusOptionsRef options = nautilus_options_create();
 nautilus_options_set_binding(options, nautilus_string_ref("counter"), &memory, 8, 8);
@@ -157,6 +164,16 @@ function cannot throw. The importing executable keeps the other one alive.
 
 ## Saving and loading
 
+<!-- example-context
+#include <nautilus/c/engine.h>
+#include <nautilus/c/image.h>
+extern NautilusExecutableRef executable;
+extern NautilusEngineRef engine;
+extern NautilusOptionsRef options;
+extern const uint8_t* bytes;
+extern size_t size;
+-->
+
 ```c
 NautilusBytes image;
 nautilus_executable_save(executable, NULL, NULL, &image);
@@ -167,13 +184,21 @@ NautilusExecutableRef loaded = nautilus_engine_load(engine, bytes, size, options
 An image contains the module with the functions it imports, and is independent of the backend. It can be loaded in
 another process if every address in it has a name; `nautilus_image_inspect` tells, and lists the functions and the
 bindings to provide. The namer that `nautilus_executable_save` takes names what has no name yet.
-[Engine and modules](engine.md) describes images in more detail.
+[Engine and modules](engine.md) describes images in more detail. `nautilus_engine_load` also takes artifacts (images
+with native code), which only the C++ API writes; it may compile the image instead of using the native code.
 
 ## The intermediate representation
 
 `nautilus/c/ir.h` is for tools and for front ends that have basic blocks already. It works on NIR, the intermediate
 representation of Nautilus, in SSA form: a function is a list of blocks, a block has parameters (there are no phis), and a
 jump passes the arguments for them.
+
+<!-- example-context
+#include <nautilus/c/engine.h>
+#include <nautilus/c/ir.h>
+#include <stdio.h>
+extern NautilusEngineRef engine;
+-->
 
 ```c
 /* int64_t larger(int64_t a, int64_t b) { return a > b ? a : b; } */

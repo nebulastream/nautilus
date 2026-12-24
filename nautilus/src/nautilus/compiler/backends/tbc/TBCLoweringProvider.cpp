@@ -8,6 +8,7 @@
 #include "nautilus/compiler/ir/blocks/BasicBlock.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <map>
@@ -249,9 +250,7 @@ public:
 		uint32_t allocaOffset = 0;
 		for (const auto& spec : func->getAllocaSpecs()) {
 			const auto align = static_cast<uint32_t>(spec.align == 0 ? 1 : spec.align);
-			if (align > 16) {
-				throw NotImplementedException("tbc: alloca alignment > 16 is not supported");
-			}
+			out.allocaAlign = std::max(out.allocaAlign, align);
 			allocaOffset = (allocaOffset + align - 1) & ~(align - 1);
 			const auto slotRegister = registerProvider.allocPinnedRegister();
 			out.allocaRegs.emplace_back(slotRegister, allocaOffset);
@@ -1161,8 +1160,8 @@ private:
 			out.initImage[reg] = value;
 			out.constants.emplace_back(reg, value);
 		}
-		// +2 slack slots so the alloca area can be 16-aligned at runtime.
-		const uint32_t allocaSlots = out.allocaBytes > 0 ? (out.allocaBytes + 7) / 8 + 2 : 0;
+		// Slack slots so the alloca area can be aligned at runtime: the frame itself is 8-byte aligned.
+		const uint32_t allocaSlots = out.allocaBytes > 0 ? (out.allocaBytes + out.allocaAlign + 7) / 8 : 0;
 		out.frameSlots = 3 + regCount + allocaSlots;
 
 		// Fold recorded immediates into the arithmetic ops. A folded constant

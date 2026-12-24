@@ -2,9 +2,11 @@
 #include "runtime/CudaApi.hpp"
 #include "runtime/Device.hpp"
 #include "runtime/HostArrays.hpp"
+#include "runtime/Statistics.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <deque>
 
 namespace nautilus::gpu::runtime {
 
@@ -37,6 +39,26 @@ private:
 	const CudaDevice& device_;
 };
 
+/// Two events of a stream, before and after a kernel. Used and destroyed with the context current.
+class KernelTiming {
+public:
+	explicit KernelTiming(const DriverApi& api) : api_(api) {
+	}
+	~KernelTiming() {
+		for (auto event : {start, end}) {
+			if (event != nullptr) {
+				api_.eventDestroy(event);
+			}
+		}
+	}
+	KernelTiming(const KernelTiming&) = delete;
+	KernelTiming& operator=(const KernelTiming&) = delete;
+	Event start = nullptr, end = nullptr;
+
+private:
+	const DriverApi& api_;
+};
+
 /// What a thread that launches keeps: its stream, which orders its launches, and device memory for host arrays.
 struct ThreadState {
 	const CudaDevice* device = nullptr;
@@ -46,6 +68,8 @@ struct ThreadState {
 		size_t bytes = 0;
 	};
 	std::vector<Staging> staging;
+	/// Of the timed launches whose time is not known yet, in their order.
+	std::deque<KernelTiming> timings;
 	~ThreadState();
 };
 
@@ -128,6 +152,13 @@ public:
 			kernel->kind = DeviceKind::Cuda;
 			kernel->native = function;
 			kernel->maxThreadsPerBlock = static_cast<uint32_t>(limit);
+			for (const auto& [name, which] :
+			     {std::pair {"registers", FUNCTION_NUM_REGS}, std::pair {"localBytes", FUNCTION_LOCAL_SIZE_BYTES}}) {
+				int value = 0;
+				if (api.funcGetAttribute(&value, which, function) == SUCCESS) {
+					kernel->resources.emplace_back(name, value);
+				}
+			}
 			result->kernels.push_back(std::move(kernel));
 		}
 		return result;
@@ -172,9 +203,19 @@ public:
 			}
 			parameters[i] = &values[i];
 		}
+		if (kernel.timed) {
+			auto& timing = thread.timings.emplace_back(api);
+			check(api.eventCreate(&timing.start, 0), "cuEventCreate");
+			check(api.eventCreate(&timing.end, 0), "cuEventCreate");
+			check(api.eventRecord(timing.start, thread.stream), "cuEventRecord");
+		}
 		check(api.launchKernel(static_cast<Function>(kernel.native), l.grid.x, l.grid.y, l.grid.z, l.block.x, l.block.y,
 		                       l.block.z, 0, thread.stream, parameters.data(), nullptr),
 		      what);
+		if (kernel.timed) {
+			check(api.eventRecord(thread.timings.back().end, thread.stream), "cuEventRecord");
+			readTimings(thread); // of the launches before this one that have finished
+		}
 		for (size_t i = 0; i < pointers.arrays.size(); ++i) {
 			const auto& array = pointers.arrays[i];
 			if (array.copyOut) {
@@ -185,13 +226,13 @@ public:
 		}
 		if (!l.async || !pointers.arrays.empty()) {
 			settle.needed = false;
-			check(api.streamSynchronize(thread.stream), what);
+			wait(thread, what);
 		}
 	}
 
 	void synchronize() override {
 		ContextScope scope(*this);
-		check(api.streamSynchronize(threadState().stream), "an asynchronous launch");
+		wait(threadState(), "an asynchronous launch");
 	}
 
 	void* allocate(size_t bytes, bool managed) override {
@@ -211,15 +252,15 @@ public:
 	// both copies go through the stream of the thread, behind the launches it enqueued
 	void copyToDevice(void* target, const void* source, size_t bytes) override {
 		ContextScope scope(*this);
-		auto stream = threadState().stream;
-		check(api.memcpyHtoDAsync(address(target), source, bytes, stream), "copy to the device");
-		check(api.streamSynchronize(stream), "copy to the device");
+		auto& thread = threadState();
+		check(api.memcpyHtoDAsync(address(target), source, bytes, thread.stream), "copy to the device");
+		wait(thread, "copy to the device");
 	}
 	void copyToHost(void* target, const void* source, size_t bytes) override {
 		ContextScope scope(*this);
-		auto stream = threadState().stream;
-		check(api.memcpyDtoHAsync(target, address(source), bytes, stream), "copy from the device");
-		check(api.streamSynchronize(stream), "copy from the device");
+		auto& thread = threadState();
+		check(api.memcpyDtoHAsync(target, address(source), bytes, thread.stream), "copy from the device");
+		wait(thread, "copy from the device");
 	}
 
 	const DriverApi& api;
@@ -243,6 +284,27 @@ private:
 		DevicePointer mapped = 0;
 		return api.pointerGetAttribute(&mapped, POINTER_DEVICE_POINTER, address(pointer)) == SUCCESS &&
 		       mapped == address(pointer);
+	}
+	/// Waits for the launches and copies of the thread.
+	void wait(ThreadState& thread, const std::string& what) const {
+		const auto result = api.streamSynchronize(thread.stream);
+		readTimings(thread);
+		check(result, what);
+	}
+	/// Records the times of the launches that have finished. One that failed has none.
+	void readTimings(ThreadState& thread) const {
+		while (!thread.timings.empty()) {
+			const auto& timing = thread.timings.front();
+			float milliseconds = 0;
+			const auto result = api.eventElapsedTime(&milliseconds, timing.start, timing.end);
+			if (result == ERROR_NOT_READY) {
+				return;
+			}
+			if (result == SUCCESS) {
+				recordKernelTime(static_cast<double>(milliseconds) / 1e3);
+			}
+			thread.timings.pop_front();
+		}
 	}
 	ThreadState& threadState() const {
 		thread_local ThreadState state;
@@ -299,6 +361,7 @@ ThreadState::~ThreadState() {
 	if (stream != nullptr) {
 		// at the end of the process the driver may be gone already; it then returns an error, which is fine
 		device->api.ctxPushCurrent(device->context);
+		timings.clear();
 		for (const auto& s : staging) {
 			if (s.pointer != 0) {
 				device->api.memFree(s.pointer);
