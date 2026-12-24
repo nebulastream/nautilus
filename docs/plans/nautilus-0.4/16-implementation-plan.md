@@ -217,7 +217,7 @@ numbers of the table. Open rows, in the order their dependencies allow:
    ([M5.10](#m510-playground-mcp-server--m--deps-m49-and-the-runner-port-of-m42), "As built").
 4. **Rows 17 and 18 (M7):** built, and tested on the emulator. Open are the runs on Metal and NVIDIA hardware.
 5. **Row 19 (M8):** the documentation is written. [validation-0.4.0.md](validation-0.4.0.md) says which release criteria
-   hold and what the others need. Open: those, the decision about #626, the merge into `main` and the tag.
+   hold and what the others need. Open: those, the merge into `main` and the tag.
 
 M2.7 is not started. The external validation of §10 (M4.10, "Open: needs …") has not run: the NebulaStream job, the
 TPC-H job and the reference machine each need their owner.

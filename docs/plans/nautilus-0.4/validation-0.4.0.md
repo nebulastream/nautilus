@@ -58,8 +58,8 @@ freezes. In `nautilus/test/api-compat`, eight lines that store a `val<bool>` in 
 only GCC rejects, got a `static_cast<bool>`; its README and the migration guide explain it. NebulaStream needs the same
 changes.
 
-`main` has four more commits that `nautilus-0.4` does not: #625 (lint plugin), #627 (offsets of `ptr - n`), #629 (narrow
-stack arguments on Apple arm64) and #635 (deterministic inlining pass).
+It also takes #625 (lint plugin), #627 (offsets of `ptr - n`), #629 (narrow stack arguments on Apple arm64) and #635
+(deterministic inlining pass). With them, 0.4 has everything that `main` has up to `a717fa95`.
 
 ## Planned for 0.4 and not done
 
@@ -69,7 +69,7 @@ stack arguments on Apple arm64) and #635 (deterministic inlining pass).
 
 ## Before the tag
 
-1. Bring `nautilus-0.4` up to date with `main`.
+1. Take what `main` got after `a717fa95`.
 2. Run what the table above lists and record the results here.
 3. Merge `nautilus-0.4` into `main`, remove "(unreleased)" from `CHANGELOG.md`, and tag `v0.4.0`.
 4. Start the scheduled workflows once by hand; they run from the default branch only.

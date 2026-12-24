@@ -49,7 +49,6 @@ Open:
   been measured (they need an Apple-silicon Mac), and nothing has run on NVIDIA hardware (§5.3).
 - The device timing on CUDA and Metal and the direct dispatch of `tools/gpu-validate/` have never executed on a device.
 - A test of L1/L2 hits of GPU modules (M7.6), which needs those caches (M5.7).
-- D19 and D20 are implemented as proposed and wait for their decision.
 
 ## 2. Today, and why it is not production ready
 
@@ -266,7 +265,7 @@ func export @launchVecAdd : (ptr, ptr, ptr, i32 zext) -> void {
 
 ### 4.4 Memory
 
-0.3 has no memory model (G1, G3). **Proposed (D20):**
+0.3 has no memory model (G1, G3). **Decided (D20):**
 
 - **`gpu::DeviceBuffer<T>`** (new in `gpu.hpp`): an RAII allocation on the
   selected device with `size()`, `copyFrom(span)`, `copyTo(span)` and
@@ -353,7 +352,7 @@ compiler does not know it.
 
 ### 4.7 Semantics on the device
 
-- **Division (D19, proposed, decided at the M7 exit).** D10 makes integer
+- **Division (D19, decided).** D10 makes integer
   division by zero and `MIN / -1` throw, which device code cannot do. Inside
   device functions they give defined results: `x / 0 = 0`, `x % 0 = x`,
   `MIN / -1 = MIN`, `MIN % -1 = 0`. The partition pass emits them as `select`
@@ -489,7 +488,7 @@ keeping it removed needs such a run before each release.
   grid (§4.1); `docs/gpu.md` documents
   the API, the memory model, errors and limits, marks CUDA as experimental
   and says how it is validated.
-- D19 and D20 decided.
+- D19 and D20 decided (both as proposed, December 2026).
 
 ## 7. Risks
 
