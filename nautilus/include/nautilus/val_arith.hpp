@@ -374,20 +374,22 @@ DEFINE_BINARY_OPERATOR_HELPER(|, bOr, BOR, COMMON_RETURN_TYPE)
 
 DEFINE_BINARY_OPERATOR_HELPER(^, bXOr, BXOR, COMMON_RETURN_TYPE)
 
-/// How a raw literal enters `val<ValBase> OP literal` (or `literal OP val<ValBase>`), where the operator converts both
-/// operands to `Operand<ValBase, Raw>`. When that conversion gives the same result as the traced CAST for every value
-/// of the literal's type (integral to integral, floating point to floating point, or an integer every value of which
-/// the floating-point type represents exactly), the literal is converted in C++ and traced as one CONST of the operand
-/// type; otherwise it stays a CONST of its own type, and the operator traces the CAST.
-template <template <typename, typename> typename Operand, typename ValBase, typename Raw>
+/// How a raw literal enters `val<Left> OP literal` or `literal OP val<Right>`, where the operator converts both
+/// operands to `Operand<Left, Right>`. Left and Right are the operand types in source order, because a shift takes its
+/// type from the left operand only; Raw is whichever of the two is the literal. When that conversion gives the same
+/// result as the traced CAST for every value of the literal's type (integral to integral, floating point to floating
+/// point, or an integer every value of which the floating-point type represents exactly), the literal is converted in
+/// C++ and traced as one CONST of the operand type; otherwise it stays a CONST of its own type, and the operator traces
+/// the CAST.
+template <template <typename, typename> typename Operand, typename Left, typename Right, typename Raw>
 struct literal_operand {
 	static constexpr bool converts_in_cpp = false;
 };
 
-template <template <typename, typename> typename Operand, typename ValBase, typename Raw>
-    requires(is_arithmetic<ValBase> && is_arithmetic<Raw>)
-struct literal_operand<Operand, ValBase, Raw> {
-	using type = Operand<ValBase, Raw>;
+template <template <typename, typename> typename Operand, typename Left, typename Right, typename Raw>
+    requires(is_arithmetic<Left> && is_arithmetic<Right>)
+struct literal_operand<Operand, Left, Right, Raw> {
+	using type = Operand<Left, Right>;
 	static constexpr bool converts_in_cpp = !tracing::same_nautilus_type<Raw, type>::value &&
 	                                        ((std::is_integral_v<Raw> && std::is_integral_v<type>) ||
 	                                         (std::is_floating_point_v<Raw> && std::is_floating_point_v<type>) ||
@@ -420,7 +422,7 @@ bool inline convertsLiteralsInCpp() {
 	auto inline operator OP(LHS&& left, RHS&& right) {                                                                 \
 		using Literal =                                                                                                \
 		    details::literal_operand<details::FUNC##_operand_t, typename std::remove_cvref_t<LHS>::basic_type,         \
-		                             std::remove_cvref_t<RHS>>;                                                        \
+		                             std::remove_cvref_t<RHS>, std::remove_cvref_t<RHS>>;                              \
 		if constexpr (Literal::converts_in_cpp) {                                                                      \
 			if (details::convertsLiteralsInCpp()) {                                                                    \
 				using Operand = typename Literal::type;                                                                \
@@ -435,8 +437,8 @@ bool inline convertsLiteralsInCpp() {
 	    requires(convertible_to_##CATEGORY<LHS> && is_##CATEGORY##_val<RHS>)                                           \
 	auto inline operator OP(LHS&& left, RHS&& right) {                                                                 \
 		using Literal =                                                                                                \
-		    details::literal_operand<details::FUNC##_operand_t, typename std::remove_cvref_t<RHS>::basic_type,         \
-		                             std::remove_cvref_t<LHS>>;                                                        \
+		    details::literal_operand<details::FUNC##_operand_t, std::remove_cvref_t<LHS>,                              \
+		                             typename std::remove_cvref_t<RHS>::basic_type, std::remove_cvref_t<LHS>>;         \
 		if constexpr (Literal::converts_in_cpp) {                                                                      \
 			if (details::convertsLiteralsInCpp()) {                                                                    \
 				using Operand = typename Literal::type;                                                                \
