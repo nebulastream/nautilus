@@ -23,16 +23,15 @@ extern "C" __global__ void sharedAtomics(u8* v0, u8* v1) {
 	atomicAdd((u32*)(v2), v4);
 	atomicAdd((float*)(v3), 0.25f);
 	__syncthreads();
-	const bool v15 = v4 == 0u;
-	if (v15) {
-		const u32 v18 = *(u32*)(v2);
-		const u32 v19 = blockIdx.x;
-		const u64 v20 = u64(v19);
-		const u64 v21 = v20 * 4ull;
-		u8* const v22 = v0 + i64(v21);
-		*(u32*)(v22) = v18;
-		const float v24 = *(float*)(v3);
-		u8* const v25 = v1 + i64(v21);
-		*(float*)(v25) = v24;
+	if (v5) {
+		const u32 v17 = *(u32*)(v2);
+		const u32 v18 = blockIdx.x;
+		const u64 v19 = u64(v18);
+		const u64 v20 = v19 * 4ull;
+		u8* const v21 = v0 + i64(v20);
+		*(u32*)(v21) = v17;
+		const float v23 = *(float*)(v3);
+		u8* const v24 = v1 + i64(v20);
+		*(float*)(v24) = v23;
 	}
 }

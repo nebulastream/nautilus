@@ -67,7 +67,8 @@ For the other backends (`tbc`, `cpp`, `asmjit`), which have no such optimizer, a
 
 If a result looks wrong, set `specialization.foldAssumptions=false` ([options.md](options.md)): if that fixes it, an assumption
 does not hold. The [statistics](engine.md) of a compile count what was done: `specialization.assumptions`, `.foldedValues`,
-`.foldedBranches`, `.uncheckedDivisions` and `.reducedDivisions`.
+`.foldedBranches`, `.uncheckedDivisions` and `.reducedDivisions`. A branch that only repeats the condition of a guard is
+already folded before, and counts as `conversion.foldedBranches`.
 
 ## Speculation
 

@@ -7,6 +7,7 @@
 #include "nautilus/passes/Passes.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <map>
 
 using namespace nautilus;
@@ -248,6 +249,42 @@ func export @f : (i64, i64, i64) -> i64 {
 	REQUIRE(count(r.module, "f", Op::Mul) == 1);
 }
 
+TEST_CASE("LICM leaves an instruction in the outermost loop it varies in", "[nir][passes][licm]") {
+	// both loops are entered through branches, so that both preheaders are new blocks
+	auto r = run(passes::makeLicmPass(), R"(nir 1.0
+
+func export @f : (i64, i64, i64) -> i64 {
+^b0(%0: i64, %1: i64, %2: i64):
+  %3 = cmp.lt.s %0, %1
+  condbr %3, ^b1(0:i64, 0:i64), ^b4(0:i64)
+^b1(%5: i64, %6: i64):
+  %7 = cmp.lt.s %5, %0
+  condbr %7, ^b2(0:i64, %6), ^b4(%6)
+^b2(%9: i64, %10: i64):
+  %11 = mul %1, %2
+  %12 = mul %11, %5
+  %13 = mul %12, %9
+  %14 = add %10, %13
+  %15 = add %9, 1:i64
+  %16 = cmp.lt.s %15, %1
+  condbr %16, ^b2(%15, %14), ^b3
+^b3:
+  %18 = add %5, 1:i64
+  br ^b1(%18, %14)
+^b4(%20: i64):
+  ret %20
+}
+)");
+	REQUIRE(r.changed);
+	REQUIRE(r.changes == 2);
+	const auto blocks = r.module.functionBlocks(0);
+	REQUIRE(blocks.size() == 7);
+	// entry, the outer preheader, the outer header, the inner preheader, the inner loop
+	REQUIRE(ops(r.module, "f", 1) == std::vector {Op::BlockArg, Op::BlockArg, Op::Mul, Op::Br});
+	REQUIRE(ops(r.module, "f", 3) == std::vector {Op::BlockArg, Op::BlockArg, Op::Mul, Op::Br});
+	REQUIRE(count(r.module, "f", Op::Mul) == 3);
+}
+
 TEST_CASE("strength reduction makes the element address a loop-carried pointer", "[nir][passes][strength]") {
 	auto r = run(passes::makeStrengthReductionPass(), R"(nir 1.0
 
@@ -274,6 +311,87 @@ func export @f : (ptr, i64) -> i64 {
 	REQUIRE_FALSE(contains(ops(r.module, "f", 2), Op::Mul));
 	REQUIRE(r.module.functionBlocks(0)[1].argCount == 3);
 	INFO(nir::print(r.module));
+}
+
+TEST_CASE("strength reduction reduces the start of an inner loop in the loop around it", "[nir][passes][strength]") {
+	// for (i) for (j = i; j < n; ++j) sum += p[j]: the inner pointer starts at p + i * 8, which the outer loop advances
+	auto r = run(passes::makeStrengthReductionPass(), R"(nir 1.0
+
+func export @f : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %1
+  condbr %5, ^b2(%3, %4), ^b4(%4)
+^b2(%7: i64, %8: i64):
+  %9 = mul %7, 8:i64
+  %10 = add %0, %9
+  %11 = load %10 : i64
+  %12 = add %8, %11
+  %13 = add %7, 1:i64
+  %14 = cmp.lt.s %13, %1
+  condbr %14, ^b2(%13, %12), ^b3
+^b3:
+  %16 = add %3, 1:i64
+  br ^b1(%16, %12)
+^b4(%18: i64):
+  ret %18
+}
+)");
+	REQUIRE(r.changed);
+	INFO(nir::print(r.module));
+	// the inner preheader is new, so its counter is an argument of that block, which the outer loop does not follow
+	REQUIRE(r.changes >= 1);
+	REQUIRE_FALSE(contains(ops(r.module, "f", 3), Op::Mul));
+}
+
+TEST_CASE("the loop passes analyze a function once, not once per loop", "[nir][passes][licm][strength]") {
+	// 3,000 loops in a row take a few milliseconds; an analysis per loop took more than a minute. The limit is far
+	// from both, so that neither a sanitizer nor a busy machine reaches it.
+	constexpr int loops = 3000;
+	std::string text = "nir 1.0\n\nfunc export @f : (ptr, i64) -> i64 {\n^b0(%0: ptr, %1: i64):\n";
+	int value = 2;
+	const auto fresh = [&] {
+		return "%" + std::to_string(value++);
+	};
+	const auto block = [](int b) {
+		return "^b" + std::to_string(b);
+	};
+	std::string sum = "0:i64";
+	for (int l = 0; l < loops; ++l) {
+		const int header = 1 + 2 * l;
+		++value; // the br
+		text += "  br " + block(header) + "(0:i64, " + sum + ")\n";
+		const auto iv = fresh(), total = fresh(), invariant = fresh(), offset = fresh(), address = fresh(),
+		           loaded = fresh(), scaled = fresh(), next = fresh(), index = fresh(), condition = fresh();
+		text += block(header) + "(" + iv + ": i64, " + total + ": i64):\n";
+		text += "  " + invariant + " = mul %1, " + std::to_string(l + 3) + ":i64\n";
+		text += "  " + offset + " = mul " + iv + ", 8:i64\n";
+		text += "  " + address + " = add %0, " + offset + "\n";
+		text += "  " + loaded + " = load " + address + " : i64\n";
+		text += "  " + scaled + " = mul " + loaded + ", " + invariant + "\n";
+		text += "  " + next + " = add " + total + ", " + scaled + "\n";
+		text += "  " + index + " = add " + iv + ", 1:i64\n";
+		text += "  " + condition + " = cmp.lt.s " + index + ", %1\n";
+		++value; // the condbr
+		text += "  condbr " + condition + ", " + block(header) + "(" + index + ", " + next + "), " + block(header + 1) +
+		        "\n" + block(header + 1) + ":\n";
+		sum = next;
+	}
+	text += "  ret " + sum + "\n}\n";
+	const auto in = parseOk(text);
+	engine::Options options;
+	for (const bool licm : {true, false}) {
+		passes::PassContext context {options};
+		const auto start = std::chrono::steady_clock::now();
+		const auto pass = licm ? passes::makeLicmPass() : passes::makeStrengthReductionPass();
+		const auto out = pass->run(in, context);
+		const auto diagnostics = nir::verify(*out);
+		const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+		CHECK(context.changes == loops);
+		CHECK(diagnostics.empty());
+		CHECK(elapsed.count() < 5);
+	}
 }
 
 TEST_CASE("strength reduction needs a counted 64-bit loop and a multiplication used once", "[nir][passes][strength]") {

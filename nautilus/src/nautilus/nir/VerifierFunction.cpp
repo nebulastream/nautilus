@@ -1,4 +1,5 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/ControlFlow.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include <algorithm>
@@ -276,10 +277,13 @@ private:
 				}
 			}
 		}
-		// pad br edges form no cycle: every pad has at most one out edge, so follow it
+		// pad br edges form no cycle: every pad has at most one out edge, so follow it, up to a pad that an earlier
+		// walk has followed
+		std::vector<uint32_t> walk(blocks_.size(), NONE);
 		for (uint32_t start = 0; start < blocks_.size(); ++start) {
 			uint32_t cur = start;
-			for (size_t steps = 0; isPad(cur) && steps <= blocks_.size(); ++steps) {
+			while (isPad(cur) && walk[cur] == NONE) {
+				walk[cur] = start;
 				auto& blk = blocks_[cur];
 				if (blk.count == 0) {
 					break;
@@ -289,9 +293,8 @@ private:
 					break;
 				}
 				cur = last.a;
-				if (cur == start) {
+				if (walk[cur] == start) {
 					report(DiagCode::V064, "the br edges between landing pads form a cycle", NONE, start);
-					break;
 				}
 			}
 		}
@@ -327,99 +330,37 @@ private:
 	// ---- control flow graph, dominance, layout (SSA) ---------------------------------------------------------
 
 	void buildCfg() {
-		succ_.assign(blocks_.size(), {});
-		pred_.assign(blocks_.size(), {});
-		for (uint32_t b = 0; b < blocks_.size(); ++b) {
-			successors(b, succ_[b]);
-			for (auto t : succ_[b]) {
-				pred_[t].push_back(b);
-			}
+		const auto n = static_cast<uint32_t>(blocks_.size());
+		succ_.clear();
+		for (uint32_t b = 0; b < n; ++b) {
+			successors(b, succ_.items);
+			succ_.endList();
 		}
+		pred_.invert(n, succ_);
 	}
 
-	/// Immediate dominators by the iterative algorithm of Cooper, Harvey and Kennedy over reverse post-order.
 	void computeDominators() {
 		buildCfg();
-		auto n = static_cast<uint32_t>(blocks_.size());
-		std::vector<uint32_t> order; // post-order
-		std::vector<uint8_t> state(n, 0);
-		std::vector<std::pair<uint32_t, size_t>> stack {{0, 0}};
-		state[0] = 1;
-		while (!stack.empty()) {
-			auto& [b, k] = stack.back();
-			if (k < succ_[b].size()) {
-				auto t = succ_[b][k++];
-				if (!state[t]) {
-					state[t] = 1;
-					stack.push_back({t, 0});
-				}
-			} else {
-				order.push_back(b);
-				stack.pop_back();
-			}
-		}
-		rpoNumber_.assign(n, NONE);
-		for (uint32_t i = 0; i < order.size(); ++i) {
-			rpoNumber_[order[i]] = static_cast<uint32_t>(order.size()) - 1 - i;
-		}
-		idom_.assign(n, NONE);
-		idom_[0] = 0;
-		auto intersect = [&](uint32_t a, uint32_t b) {
-			while (a != b) {
-				while (rpoNumber_[a] > rpoNumber_[b]) {
-					a = idom_[a];
-				}
-				while (rpoNumber_[b] > rpoNumber_[a]) {
-					b = idom_[b];
-				}
-			}
-			return a;
-		};
-		for (bool changed = true; changed;) {
-			changed = false;
-			for (auto it = order.rbegin(); it != order.rend(); ++it) {
-				auto b = *it;
-				if (b == 0) {
-					continue;
-				}
-				uint32_t d = NONE;
-				for (auto p : pred_[b]) {
-					if (idom_[p] == NONE) {
-						continue;
-					}
-					d = d == NONE ? p : intersect(p, d);
-				}
-				if (d != idom_[b]) {
-					idom_[b] = d;
-					changed = true;
-				}
-			}
-		}
+		order_.compute(static_cast<uint32_t>(blocks_.size()), succ_);
+		dominators_.compute(order_, pred_);
 	}
 
 	bool dominates(uint32_t a, uint32_t b) const {
-		while (true) {
-			if (a == b) {
-				return true;
-			}
-			if (b == 0 || idom_[b] == NONE) {
-				return false;
-			}
-			b = idom_[b];
-		}
+		return dominators_.dominates(a, b);
 	}
 
 	/// NIR-V061: every use is dominated by its definition, unwind edges included.
 	void dominance() {
 		computeDominators();
-		// unwind edges: instruction id -> pad block
+		// unwind edges: (pad block, instruction id), ascending
 		std::vector<std::pair<uint32_t, uint32_t>> unwinds;
 		for (uint32_t i = 0; i < insts_.size(); ++i) {
 			auto u = unwindBlock(insts_[i]);
 			if (u != NONE) {
-				unwinds.push_back({i, u});
+				unwinds.push_back({u, i});
 			}
 		}
+		std::sort(unwinds.begin(), unwinds.end());
 		for (uint32_t u = 0; u < insts_.size(); ++u) {
 			auto ub = blockOf_[u];
 			forEachRef(insts_[u], m_.extra.data(), level_, [&](const uint32_t& r) {
@@ -437,14 +378,15 @@ private:
 				} else if (isPad(ub)) {
 					// within the block of a throwing instruction, the definition must precede it, and the
 					// throwing instruction's own result is not available in the pad
-					for (auto [t, pad] : unwinds) {
-						if (pad == ub && blockOf_[t] == db && r >= t) {
-							report(DiagCode::V061,
-							       "the definition %" + std::to_string(r) +
-							           " does not precede the instruction that unwinds to this pad",
-							       u, ub);
-							break;
-						}
+					// (the first one of the block is the strictest)
+					const auto first =
+					    std::lower_bound(unwinds.begin(), unwinds.end(), std::pair {ub, blocks_[db].first});
+					if (first != unwinds.end() && first->first == ub && blockOf_[first->second] == db &&
+					    r >= first->second) {
+						report(DiagCode::V061,
+						       "the definition %" + std::to_string(r) +
+						           " does not precede the instruction that unwinds to this pad",
+						       u, ub);
 					}
 				}
 			});
@@ -454,9 +396,22 @@ private:
 	/// NIR-V062: forward edges go forward, reducible loops are contiguous, pads come last in order of first reference.
 	void layout() {
 		auto n = static_cast<uint32_t>(blocks_.size());
-		// strongly connected components of the non-pad subgraph, to find irreducible regions
+		// an edge to an earlier (or the same) block whose target does not dominate the source is only right in an
+		// irreducible region
+		const auto retreats = [&](uint32_t s, uint32_t t) {
+			return !isPad(t) && t <= s && !dominates(t, s);
+		};
+		bool anyRetreats = false;
+		for (uint32_t s = 0; s < n && !anyRetreats; ++s) {
+			anyRetreats =
+			    !isPad(s) && std::any_of(succ_[s].begin(), succ_[s].end(), [&](uint32_t t) { return retreats(s, t); });
+		}
+		// Irreducible regions: the cycles that are left without the back edges of the natural loops, as strongly
+		// connected components. (With those edges a region in a loop would be part of the component of the loop, which
+		// has one entry.)
 		std::vector<uint32_t> comp(n, NONE);
-		{
+		std::vector<uint32_t> compSize(n, 0);
+		if (anyRetreats) {
 			std::vector<uint32_t> index(n, NONE), low(n, 0), st;
 			std::vector<uint8_t> on(n, 0);
 			uint32_t counter = 0, comps = 0;
@@ -481,7 +436,7 @@ private:
 					const auto v = work.back().v;
 					if (work.back().next < succ_[v].size()) {
 						const auto w = succ_[v][work.back().next++];
-						if (isPad(w)) {
+						if (isPad(w) || dominates(w, v)) {
 							continue;
 						}
 						if (index[w] == NONE) {
@@ -511,74 +466,59 @@ private:
 				}
 			}
 		}
-		std::vector<uint32_t> entries(n, 0); // per component: number of entry blocks
-		std::vector<uint32_t> compSize(n, 0);
 		for (uint32_t b = 0; b < n; ++b) {
-			if (isPad(b)) {
-				continue;
+			if (comp[b] != NONE) {
+				++compSize[comp[b]];
 			}
-			compSize[comp[b]]++;
-			bool entry = b == 0;
-			for (auto p : pred_[b]) {
-				entry |= comp[p] != comp[b];
-			}
-			entries[comp[b]] += entry;
 		}
-		auto irreducible = [&](uint32_t b) {
-			return compSize[comp[b]] > 1 && entries[comp[b]] > 1;
+		const auto irreducible = [&](uint32_t b) {
+			return comp[b] != NONE && compSize[comp[b]] > 1;
 		};
-
-		for (uint32_t s = 0; s < n; ++s) {
+		for (uint32_t s = 0; anyRetreats && s < n; ++s) {
 			if (isPad(s)) {
 				continue;
 			}
 			for (auto t : succ_[s]) {
-				if (isPad(t) || t > s || dominates(t, s)) {
-					continue;
-				}
-				// an edge to an earlier (or the same) block whose target does not dominate the source
-				if (!(irreducible(s) && comp[s] == comp[t])) {
+				if (retreats(s, t) && !(irreducible(s) && comp[s] == comp[t])) {
 					report(DiagCode::V062, "a forward edge goes to an earlier block", NONE, s);
 				}
 			}
 		}
-		// reducible natural loops are contiguous
-		for (uint32_t s = 0; s < n; ++s) {
-			if (isPad(s)) {
+		// reducible natural loops are contiguous; the back edges to one header make one loop
+		std::vector<uint32_t> in(n, NONE); // the header of the last loop that was found to have the block
+		std::vector<uint32_t> work;
+		for (uint32_t h = 0; h < n; ++h) {
+			if (isPad(h) || irreducible(h)) {
 				continue;
 			}
-			for (auto h : succ_[s]) {
-				if (isPad(h) || !dominates(h, s) || irreducible(h)) {
-					continue;
+			work.clear();
+			uint32_t lo = h, hi = h, count = 1;
+			const auto add = [&](uint32_t b) {
+				if (in[b] != h) {
+					in[b] = h;
+					lo = std::min(lo, b);
+					hi = std::max(hi, b);
+					++count;
+					work.push_back(b);
 				}
-				std::vector<uint8_t> in(n, 0);
-				std::vector<uint32_t> work {s};
-				in[h] = 1;
-				in[s] = 1;
-				while (!work.empty()) {
-					auto x = work.back();
-					work.pop_back();
-					if (x == h) {
-						continue;
-					}
-					for (auto p : pred_[x]) {
-						if (!in[p] && !isPad(p)) {
-							in[p] = 1;
-							work.push_back(p);
-						}
-					}
+			};
+			in[h] = h;
+			for (auto p : pred_[h]) {
+				if (!isPad(p) && dominates(h, p)) {
+					add(p);
 				}
-				uint32_t lo = n, hi = 0, count = 0;
-				for (uint32_t x = 0; x < n; ++x) {
-					if (in[x]) {
-						lo = std::min(lo, x);
-						hi = std::max(hi, x);
-						count++;
+			}
+			while (!work.empty()) {
+				auto x = work.back();
+				work.pop_back();
+				for (auto p : pred_[x]) {
+					if (!isPad(p)) {
+						add(p);
 					}
 				}
-				if (hi - lo + 1 != count) {
-					report(DiagCode::V062, "the blocks of the loop headed by this block are not contiguous", NONE, h);
-				}
+			}
+			if (hi - lo + 1 != count) {
+				report(DiagCode::V062, "the blocks of the loop headed by this block are not contiguous", NONE, h);
 			}
 		}
 		// pads: after all other blocks, in order of first reference
@@ -617,64 +557,104 @@ private:
 	/// NIR-V051: a forward must-analysis of the variables that have been written on every path. A variable is written
 	/// by its defining instruction and by `assign`: the arms of a native `c ? a : b` that copy-construct at one call
 	/// site record the `var` in one arm and a reconciling `assign` onto it in the other (01 §6, #95).
+	///
+	/// A definition that dominates the use settles it, which is nearly every use. The analysis runs for the variables
+	/// that need their `assign`s for a use to be defined.
 	void definiteDefinitions() {
-		auto n = static_cast<uint32_t>(blocks_.size());
-		auto words = (insts_.size() + 63) / 64;
-		std::vector<std::vector<uint64_t>> in(n, std::vector<uint64_t>(words, ~0ull)), out = in;
-		in[0].assign(words, 0);
-		buildCfg();
-		auto transfer = [&](uint32_t b, std::vector<uint64_t>& set, bool check) {
-			auto& blk = blocks_[b];
-			for (uint32_t k = 0; k < blk.count; ++k) {
-				auto id = m_.extra[blk.first + k];
-				const Inst& inst = insts_[id];
-				if (check) {
-					const bool isAssign = inst.op == static_cast<uint16_t>(Op::Assign);
-					forEachRef(inst, m_.extra.data(), level_, [&](const uint32_t& r) {
-						// the target of an assign is written, not read
-						if (isAssign && &r == &inst.a) {
-							return;
-						}
-						if (isValueRef(r) && r < insts_.size() && !((set[r / 64] >> (r % 64)) & 1)) {
-							report(DiagCode::V051,
-							       "%" + std::to_string(r) + " is not defined on every path to this use", id, b);
-						}
-					});
+		const auto n = static_cast<uint32_t>(blocks_.size());
+		computeDominators();
+		std::vector<uint32_t> position(insts_.size());
+		std::vector<uint8_t> assigned(insts_.size(), 0);
+		for (uint32_t b = 0; b < n; ++b) {
+			for (uint32_t k = 0; k < blocks_[b].count; ++k) {
+				position[blockInst(b, k)] = k;
+			}
+		}
+		for (const auto& inst : insts_) {
+			if (inst.op == static_cast<uint16_t>(Op::Assign) && isValueRef(inst.a) && inst.a < insts_.size()) {
+				assigned[inst.a] = 1;
+			}
+		}
+		const auto forEachRead = [&](uint32_t id, auto&& f) {
+			const Inst& inst = insts_[id];
+			const bool isAssign = inst.op == static_cast<uint16_t>(Op::Assign);
+			forEachRef(inst, m_.extra.data(), level_, [&](const uint32_t& r) {
+				// the target of an assign is written, not read
+				if (!(isAssign && &r == &inst.a) && isValueRef(r) && r < insts_.size()) {
+					f(r);
 				}
-				if (inst.type != static_cast<uint8_t>(TypeId::Void)) {
-					set[id / 64] |= 1ull << (id % 64);
-				} else if (inst.op == static_cast<uint16_t>(Op::Assign) && isValueRef(inst.a) &&
-				           inst.a < insts_.size()) {
-					set[inst.a / 64] |= 1ull << (inst.a % 64);
+			});
+		};
+		const auto undefined = [&](uint32_t r, uint32_t id, uint32_t b) {
+			report(DiagCode::V051, "%" + std::to_string(r) + " is not defined on every path to this use", id, b);
+		};
+		std::vector<uint32_t> bitOf(insts_.size(), NONE); // of a variable that needs the analysis
+		uint32_t bits = 0;
+		for (const auto b : order_.blocks) {
+			for (uint32_t k = 0; k < blocks_[b].count; ++k) {
+				const auto id = blockInst(b, k);
+				forEachRead(id, [&](uint32_t r) {
+					const auto from = blockOf_[r];
+					if (insts_[r].type != static_cast<uint8_t>(TypeId::Void) &&
+					    (from == b ? position[r] < k : dominates(from, b))) {
+						return;
+					}
+					if (!assigned[r]) {
+						undefined(r, id, b);
+					} else if (bitOf[r] == NONE) {
+						bitOf[r] = bits++;
+					}
+				});
+			}
+		}
+		if (bits == 0) {
+			return;
+		}
+		const size_t words = (bits + 63) / 64;
+		std::vector<uint64_t> out(n * words, ~0ull); // per block, at its end
+		std::vector<uint64_t> set(words);
+		const auto enter = [&](uint32_t b) {
+			set.assign(words, b == 0 ? 0 : ~0ull);
+			for (auto p : pred_[b]) {
+				for (size_t w = 0; w < words; ++w) {
+					set[w] &= out[p * words + w];
 				}
+			}
+		};
+		const auto define = [&](uint32_t id) {
+			const Inst& inst = insts_[id];
+			const uint32_t written = inst.type != static_cast<uint8_t>(TypeId::Void) ? id
+			                         : inst.op == static_cast<uint16_t>(Op::Assign)  ? inst.a
+			                                                                         : NONE;
+			if (written < insts_.size() && bitOf[written] != NONE) {
+				set[bitOf[written] / 64] |= 1ull << (bitOf[written] % 64);
 			}
 		};
 		for (bool changed = true; changed;) {
 			changed = false;
-			for (uint32_t b = 0; b < n; ++b) {
-				if (b != 0) {
-					std::vector<uint64_t> meet(words, ~0ull);
-					for (auto p : pred_[b]) {
-						for (size_t w = 0; w < words; ++w) {
-							meet[w] &= out[p][w];
-						}
-					}
-					in[b] = meet;
+			for (const auto b : order_.blocks) {
+				enter(b);
+				for (uint32_t k = 0; k < blocks_[b].count; ++k) {
+					define(blockInst(b, k));
 				}
-				auto set = in[b];
-				transfer(b, set, false);
-				if (set != out[b]) {
-					out[b] = std::move(set);
+				const auto at = out.begin() + static_cast<ptrdiff_t>(b * words);
+				if (!std::equal(set.begin(), set.end(), at)) {
+					std::copy(set.begin(), set.end(), at);
 					changed = true;
 				}
 			}
 		}
-		for (uint32_t b = 0; b < n; ++b) {
-			if (pred_[b].empty() && b != 0) {
-				continue; // unreachable
+		for (const auto b : order_.blocks) {
+			enter(b);
+			for (uint32_t k = 0; k < blocks_[b].count; ++k) {
+				const auto id = blockInst(b, k);
+				forEachRead(id, [&](uint32_t r) {
+					if (bitOf[r] != NONE && !((set[bitOf[r] / 64] >> (bitOf[r] % 64)) & 1)) {
+						undefined(r, id, b);
+					}
+				});
+				define(id);
 			}
-			auto set = in[b];
-			transfer(b, set, true);
 		}
 	}
 
@@ -1515,8 +1495,9 @@ private:
 	const SignatureRecord& sig_;
 	size_t reported_ = 0;
 	std::vector<uint32_t> blockOf_;
-	std::vector<std::vector<uint32_t>> succ_, pred_;
-	std::vector<uint32_t> idom_, rpoNumber_;
+	BlockLists succ_, pred_;
+	ReversePostorder order_;
+	DominatorTree dominators_;
 };
 
 } // namespace

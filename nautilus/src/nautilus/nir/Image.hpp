@@ -101,7 +101,35 @@ struct WriteOptions {
 /// Serializes the module as it is: a canonical module (`canonicalize`) gives the canonical image of §7/§8.1, any
 /// other module (a pre-SSA one, for reproducers) a valid image of its tables. Padding, unused fields and reserved bits
 /// are written as 0.
-std::vector<uint8_t> writeImage(const Module& m, const WriteOptions& options = {});
+std::vector<uint8_t> writeImage(Module m, const WriteOptions& options = {});
+
+/// What an image consists of, before it is put together: the section table and a view of every section.
+struct ImageSections {
+	ImageSections(Module m, const WriteOptions& options);
+	ImageSections(const ImageSections&) = delete; // `data` points into `module`
+	ImageSections& operator=(const ImageSections&) = delete;
+
+	/// Calls `f(std::span<const uint8_t>)` for the pieces of the image behind its header, in order.
+	template <class F>
+	void forEachPart(F&& f) const {
+		const auto part = [&](std::span<const std::byte> bytes) {
+			f(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+		};
+		constexpr std::byte zeros[8] {};
+		part(std::as_bytes(std::span(entries)));
+		for (const auto& bytes : data) {
+			if (!bytes.empty()) {
+				part(bytes);
+				part(std::span(zeros).first((8 - bytes.size() % 8) % 8));
+			}
+		}
+	}
+
+	Module module; ///< with the ids of the image, and padding and reserved fields 0
+	std::vector<SectionEntry> entries;
+	std::vector<std::span<const std::byte>> data;
+	uint64_t size = 0; ///< of the image, its header included
+};
 
 /// The feature bits the module requires (§8.3).
 void imageFeatures(const Module& m, bool debug, uint32_t& compat, uint32_t& incompat);

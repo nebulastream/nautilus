@@ -39,6 +39,9 @@ int64_t loadFallback(const int64_t* p) {
 }
 void keepFallback(int64_t) {
 }
+void pokeFallback(int64_t* p) {
+	++*p;
+}
 
 template <class R, class... P>
 void add(const char* name, R (*fallback)(P...), TypeId result, std::vector<TypeId> operands, uint8_t traits,
@@ -198,6 +201,45 @@ TEST_CASE("a pure operation that reads memory is not merged across a store", "[c
 	                            "}\n");
 	INFO(text);
 	CHECK(count(text, "= test.peek") == 2);
+}
+
+TEST_CASE("pure operations are merged into dominated blocks, reads only if no operation between writes",
+          "[conversion][extension]") {
+	Fixture fixture;
+	add("test.poke", &pokeFallback, TypeId::Void, {TypeId::Ptr}, 0, nullptr, EffectClass::Write);
+	// the header is entered from the latch too, so what the body writes reaches the reads in it
+	auto loop = [](const std::string& body) {
+		return converted("func export pressa @f : (ptr, i64) -> i64 {\n"
+		                 "^b0(%0: ptr, %1: i64):\n"
+		                 "  %2 = var 0:i64\n"
+		                 "  %3 = test.peek %0 : i64\n"
+		                 "  %4 = load %0 : i64\n"
+		                 "  [5] br ^b1\n"
+		                 "^b1:\n"
+		                 "  %6 = test.peek %0 : i64\n"
+		                 "  %7 = load %0 : i64\n"
+		                 "  %8 = add %6, %7\n"
+		                 "  %9 = cmp.lt.s %2, %8\n"
+		                 "  [10] condbr %9, ^b2, ^b3\n"
+		                 "^b2:\n"
+		                 "  [11] " +
+		                 body +
+		                 "\n"
+		                 "  [12] assign %2, %1\n"
+		                 "  [13] br ^b1\n"
+		                 "^b3:\n"
+		                 "  %14 = add %3, %4\n"
+		                 "  [15] ret %14\n"
+		                 "}\n");
+	};
+	const auto writes = loop("test.poke %0");
+	INFO(writes);
+	CHECK(count(writes, "= test.peek") == 2);
+	CHECK(count(writes, "= load") == 2);
+	const auto keeps = loop("test.keep %1");
+	INFO(keeps);
+	CHECK(count(keeps, "= test.peek") == 1);
+	CHECK(count(keeps, "= load") == 1);
 }
 
 TEST_CASE("NIR-V071 the types of the operands", "[verifier][extension]") {

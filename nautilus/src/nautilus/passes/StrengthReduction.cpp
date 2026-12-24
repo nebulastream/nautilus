@@ -1,7 +1,8 @@
 #include "nautilus/passes/Cfg.hpp"
 #include "nautilus/passes/Passes.hpp"
 #include <algorithm>
-#include <set>
+#include <iterator>
+#include <optional>
 
 namespace nautilus::passes {
 
@@ -19,6 +20,7 @@ struct Candidate {
 	uint32_t ivSlot;
 	uint32_t mulUid;
 	uint32_t addUid;
+	uint32_t location;
 	Ref base;
 	Ref stride;
 	int64_t step;
@@ -65,179 +67,251 @@ void appendEdgeArg(MInst& term, uint32_t target, Ref value) {
 	}
 }
 
-/// Strength-reduces the loop; returns the number of pointers it made loop-carried. Invalidates the CFG.
-size_t reduceLoop(MutableFunction& fn, const Cfg& cfg, const Loop& loop, nir::Module& out) {
-	const nir::Module& m = out; // constants only: the tables are those of the input
-	if (loop.latches.size() != 1) {
-		return 0;
-	}
-	const uint32_t latch = loop.latches[0];
-	const uint32_t headerUid = fn.blocks[loop.header].uid;
-	// the one back edge: the arm of the latch's terminator that enters the header, and its argument list
-	auto& latchTerm = fn.blocks[latch].terminator();
-	uint32_t* argList = nullptr; // [argc, args...] of the back edge
-	size_t arms = 0;
-	if (latchTerm.inst.op == static_cast<uint16_t>(Op::Br)) {
-		arms = latchTerm.inst.a == headerUid ? 1 : 0;
-		argList = latchTerm.list.data();
-	} else if (latchTerm.inst.op == static_cast<uint16_t>(Op::CondBr)) {
-		const uint32_t tc = latchTerm.list[1];
-		if (latchTerm.inst.b == headerUid) {
-			++arms;
-			argList = latchTerm.list.data() + 1; // [tc, args...]
-		}
-		if (latchTerm.list[2 + tc] == headerUid) {
-			++arms;
-			argList = latchTerm.list.data() + 3 + tc; // [fc, args...]
-		}
-	}
-	if (arms != 1 || argList == nullptr) {
-		return 0;
+/// The reduction of the loops of one function. The graph and the definitions are analyzed once: a reduced loop adds
+/// instructions to its header, latch and preheader, which the loops around it see, and the instructions it replaces
+/// stay until the end, marked as dead.
+class Reducer {
+public:
+	Reducer(MutableFunction& fn, nir::Module& out)
+	    : fn_(fn), out_(out), cfg_(fn), nest_(cfg_), preheaders_(fn, nest_), values_(fn.nextUid),
+	      subst_(fn.nextUid, NONE) {
 	}
 
-	std::vector<uint32_t> defBlock(fn.nextUid, NONE), defIndex(fn.nextUid, NONE);
-	std::vector<uint32_t> useCount(fn.nextUid, 0);
-	for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
-		for (uint32_t i = 0; i < fn.blocks[b].insts.size(); ++i) {
-			const auto& mi = fn.blocks[b].insts[i];
-			defBlock[mi.uid] = b;
-			defIndex[mi.uid] = i;
-			forEachValue(mi, [&](const Ref& r) {
-				if (nir::isValueRef(r)) {
-					++useCount[r];
-				}
-			});
+	/// Returns the number of pointers it made loop-carried.
+	size_t run() {
+		if (nest_.loops.empty()) {
+			return 0;
 		}
+		for (uint32_t b = 0; b < cfg_.size(); ++b) {
+			for (const auto& mi : fn_.blocks[b].insts) {
+				define(mi, nest_.loopOf[b]);
+			}
+		}
+		extraBlocks_.resize(nest_.loops.size());
+		size_t total = 0;
+		for (uint32_t l = 0; l < nest_.loops.size(); ++l) {
+			total += reduceLoop(l);
+		}
+		if (total != 0) {
+			for (auto& block : fn_.blocks) {
+				std::erase_if(block.insts, [&](const MInst& mi) { return values_[mi.uid].dead; });
+			}
+			subst_.resize(fn_.nextUid, NONE);
+			substitute(fn_, subst_);
+			preheaders_.place();
+		}
+		return total;
 	}
-	auto outside = [&](Ref r) {
-		return defBlock[r] != NONE && !loop.inBody[defBlock[r]];
+
+private:
+	/// What the pass knows of a value: its instruction (without the list), the innermost loop it is in and how many
+	/// uses it has.
+	struct Value {
+		nir::Inst inst {};
+		uint32_t loop = NONE;
+		uint32_t uses = 0;
+		bool defined = false;
+		bool dead = false;
 	};
 
-	std::vector<Candidate> candidates;
-	const uint16_t argc = fn.blocks[loop.header].argCount();
-	for (uint32_t j = 0; j < argc && j < argList[0]; ++j) {
-		const auto& argInst = fn.blocks[loop.header].insts[j];
-		if (static_cast<TypeId>(argInst.inst.type) != TypeId::I64) {
-			continue;
+	void define(const MInst& mi, uint32_t loop) {
+		if (mi.uid >= values_.size()) {
+			values_.resize(fn_.nextUid);
 		}
-		const uint32_t iv = argInst.uid;
-		// the update: add iv, step
-		const Ref updated = argList[1 + j];
-		if (!nir::isValueRef(updated) || defBlock[updated] == NONE || !loop.inBody[defBlock[updated]]) {
-			continue;
+		auto& value = values_[mi.uid];
+		value.inst = mi.inst;
+		value.loop = loop;
+		value.defined = true;
+		forEachValue(mi, [&](const Ref& r) { use(r); });
+	}
+	void use(Ref r) {
+		if (nir::isValueRef(r)) {
+			if (r >= values_.size()) {
+				values_.resize(fn_.nextUid);
+			}
+			++values_[r].uses;
 		}
-		const auto& update = fn.blocks[defBlock[updated]].insts[defIndex[updated]];
-		if (update.inst.op != static_cast<uint16_t>(Op::Add) || static_cast<TypeId>(update.inst.type) != TypeId::I64) {
-			continue;
+	}
+	bool inLoop(uint32_t loop, Ref r) const {
+		return nest_.containsLoop(loop, values_[r].loop);
+	}
+
+	/// The argument list [argc, args...] of the one back edge of the loop, or null if it has several.
+	const uint32_t* backEdgeArgs(const Loop& loop) const {
+		if (loop.latches.size() != 1) {
+			return nullptr;
 		}
-		Ref stepRef = NONE;
-		if (update.inst.a == iv) {
-			stepRef = update.inst.b;
-		} else if (update.inst.b == iv) {
-			stepRef = update.inst.a;
+		const auto& term = fn_.blocks[loop.latches[0]].terminator();
+		const uint32_t headerUid = fn_.blocks[loop.header].uid;
+		if (term.inst.op == static_cast<uint16_t>(Op::Br)) {
+			return term.list.data();
 		}
-		auto step = i64Constant(m, stepRef);
-		if (!step) {
-			continue;
+		return term.inst.b == headerUid ? term.list.data() + 1 : term.list.data() + 3 + term.list[1];
+	}
+
+	/// A counter of the loop: an `i64` argument of the header that the back edge updates by a constant.
+	struct Counter {
+		uint32_t uid, slot;
+		int64_t step;
+		Ref stepConst;
+	};
+	std::vector<Counter> counters(uint32_t l, const uint32_t* args) const {
+		std::vector<Counter> result;
+		const auto& header = fn_.blocks[nest_.loops[l].header];
+		const uint16_t argc = header.argCount();
+		for (uint32_t j = 0; j < argc && j < args[0]; ++j) {
+			const uint32_t iv = header.insts[j].uid;
+			const Ref updated = args[1 + j];
+			if (static_cast<TypeId>(header.insts[j].inst.type) != TypeId::I64 || !nir::isValueRef(updated) ||
+			    !inLoop(l, updated)) {
+				continue;
+			}
+			const auto& update = values_[updated].inst;
+			if (update.op != static_cast<uint16_t>(Op::Add) || static_cast<TypeId>(update.type) != TypeId::I64) {
+				continue;
+			}
+			const Ref stepRef = update.a == iv ? update.b : update.b == iv ? update.a : NONE;
+			if (const auto step = i64Constant(out_, stepRef)) {
+				result.push_back({iv, j, *step, stepRef});
+			}
 		}
-		for (uint32_t b : loop.body) {
-			for (const auto& mul : fn.blocks[b].insts) {
+		return result;
+	}
+
+	void findCandidates(uint32_t l, const std::vector<Counter>& counters, std::vector<Candidate>& found) const {
+		const auto scan = [&](uint32_t b) {
+			for (const auto& add : fn_.blocks[b].insts) {
+				// add base, mul: a pointer from outside the loop and a multiplication in it without another use
+				if (add.inst.op != static_cast<uint16_t>(Op::Add) ||
+				    static_cast<TypeId>(add.inst.type) != TypeId::Ptr || values_[add.uid].dead ||
+				    !nir::isValueRef(add.inst.a) || !nir::isValueRef(add.inst.b) || inLoop(l, add.inst.a) ||
+				    !inLoop(l, add.inst.b)) {
+					continue;
+				}
+				const auto& mul = values_[add.inst.b];
 				if (mul.inst.op != static_cast<uint16_t>(Op::Mul) ||
-				    static_cast<TypeId>(mul.inst.type) != TypeId::I64 || useCount[mul.uid] != 1) {
+				    static_cast<TypeId>(mul.inst.type) != TypeId::I64 || mul.uses != 1) {
 					continue;
 				}
-				Ref strideRef = NONE;
-				if (mul.inst.a == iv) {
-					strideRef = mul.inst.b;
-				} else if (mul.inst.b == iv) {
-					strideRef = mul.inst.a;
-				}
-				auto stride = i64Constant(m, strideRef);
-				if (!stride || *stride <= 0) {
-					continue;
-				}
-				// its one user: add base, mul with a loop-invariant pointer base
-				for (uint32_t b2 : loop.body) {
-					for (const auto& add : fn.blocks[b2].insts) {
-						if (add.inst.op == static_cast<uint16_t>(Op::Add) &&
-						    static_cast<TypeId>(add.inst.type) == TypeId::Ptr && add.inst.b == mul.uid &&
-						    nir::isValueRef(add.inst.a) && outside(add.inst.a)) {
-							candidates.push_back(
-							    Candidate {j, mul.uid, add.uid, add.inst.a, strideRef, *step, stepRef});
-						}
+				for (const auto& counter : counters) {
+					const Ref stride = mul.inst.a == counter.uid   ? mul.inst.b
+					                   : mul.inst.b == counter.uid ? mul.inst.a
+					                                               : NONE;
+					if (const auto value = i64Constant(out_, stride); value && *value > 0) {
+						found.push_back({counter.slot, add.inst.b, add.uid, add.location, add.inst.a, stride,
+						                 counter.step, counter.stepConst});
+						break;
 					}
 				}
 			}
+		};
+		for (const uint32_t b : nest_.loops[l].body) {
+			scan(b);
+		}
+		for (const uint32_t b : extraBlocks_[l]) {
+			scan(b);
 		}
 	}
-	if (candidates.empty()) {
-		return 0;
+
+	nir::Provenance provenance(Ref a, Ref b) const {
+		return nir::leastTrusted(static_cast<nir::Provenance>(out_.consts.record(a).provenance),
+		                         static_cast<nir::Provenance>(out_.consts.record(b).provenance));
 	}
 
-	const uint32_t latchUid = fn.blocks[latch].uid;
-	const uint32_t preheaderUid = ensurePreheader(fn, cfg, loop);
-	if (preheaderUid == NONE) {
-		return 0;
-	}
-	const auto index = fn.blockIndex();
-	auto& header = fn.blocks[index[headerUid]];
-	auto& pre = fn.blocks[index[preheaderUid]];
-	auto& latchBlock = fn.blocks[index[latchUid]];
+	size_t reduceLoop(uint32_t l) {
+		const auto& loop = nest_.loops[l];
+		const uint32_t* args = backEdgeArgs(loop);
+		if (args == nullptr || !preheaders_.possible(l)) {
+			return 0;
+		}
+		const auto ivs = counters(l, args);
+		if (ivs.empty()) {
+			return 0;
+		}
+		std::vector<Candidate> candidates;
+		findCandidates(l, ivs, candidates);
+		if (candidates.empty()) {
+			return 0;
+		}
 
-	std::vector<Ref> subst(fn.nextUid, NONE);
-	std::set<uint32_t> dead;
-	for (const auto& c : candidates) {
-		const auto location = fn.blocks[defBlock[c.addUid]].insts[defIndex[c.addUid]].location;
-		// the loop-carried pointer: a new last argument of the header
-		const uint32_t position = header.argCount();
-		MInst arg;
-		arg.inst.op = static_cast<uint16_t>(Op::BlockArg);
-		arg.inst.type = static_cast<uint8_t>(TypeId::Ptr);
-		arg.inst.a = position;
-		arg.uid = fn.freshUid();
-		header.insts.insert(header.insts.begin() + position, arg);
-		// entering the loop: base + iv0 * stride, in the preheader
-		MInst& preBr = pre.terminator();
-		const Ref iv0 = preBr.list[1 + c.ivSlot];
-		const uint64_t strideBits = static_cast<uint64_t>(i64Constant(m, c.stride).value());
-		Ref initial = c.base;
-		if (nir::isConstRef(iv0)) {
-			// a constant first index: the offset is a constant (and none at all for index 0)
-			const uint64_t offset = static_cast<uint64_t>(i64Constant(m, iv0).value()) * strideBits;
-			if (offset != 0) {
-				const auto provenance =
-				    nir::leastTrusted(static_cast<nir::Provenance>(m.consts.record(iv0).provenance),
-				                      static_cast<nir::Provenance>(m.consts.record(c.stride).provenance));
-				auto addInit = makeBinary(Op::Add, TypeId::Ptr, c.base,
-				                          out.consts.intern(TypeId::I64, provenance, offset), fn.freshUid(), location);
-				initial = addInit.uid;
-				pre.insts.insert(pre.insts.end() - 1, addInit);
+		const auto blocksBefore = fn_.blocks.size();
+		const uint32_t preheader = preheaders_.of(l);
+		if (fn_.blocks.size() != blocksBefore) {
+			// the new block is part of the loops around this one
+			for (const auto& mi : fn_.blocks[preheader].insts) {
+				define(mi, loop.parent);
 			}
-		} else {
-			auto mulInit = makeBinary(Op::Mul, TypeId::I64, iv0, c.stride, fn.freshUid(), location);
-			auto addInit = makeBinary(Op::Add, TypeId::Ptr, c.base, mulInit.uid, fn.freshUid(), location);
-			initial = addInit.uid;
-			pre.insts.insert(pre.insts.end() - 1, {mulInit, addInit});
+			for (uint32_t outer = loop.parent; outer != NONE; outer = nest_.loops[outer].parent) {
+				extraBlocks_[outer].push_back(preheader);
+			}
 		}
-		appendEdgeArg(pre.terminator(), headerUid, initial);
-		// the back edge: the pointer advances by step * stride
-		const auto provenance = nir::leastTrusted(static_cast<nir::Provenance>(m.consts.record(c.stepConst).provenance),
-		                                          static_cast<nir::Provenance>(m.consts.record(c.stride).provenance));
-		const Ref advance = out.consts.intern(TypeId::I64, provenance, static_cast<uint64_t>(c.step) * strideBits);
-		auto addNext = makeBinary(Op::Add, TypeId::Ptr, arg.uid, advance, fn.freshUid(), location);
-		const uint32_t nextUid = addNext.uid;
-		latchBlock.insts.insert(latchBlock.insts.end() - 1, addNext);
-		appendEdgeArg(latchBlock.terminator(), headerUid, nextUid);
-		subst[c.addUid] = arg.uid;
-		dead.insert(c.addUid);
-		dead.insert(c.mulUid);
+		auto& header = fn_.blocks[loop.header];
+		auto& pre = fn_.blocks[preheader];
+		auto& latch = fn_.blocks[loop.latches[0]];
+		const auto argc = header.argCount();
+		std::vector<MInst> newArgs, atEntry, atLatch;
+		for (const auto& c : candidates) {
+			// the loop-carried pointer: a new last argument of the header
+			MInst arg;
+			arg.inst.op = static_cast<uint16_t>(Op::BlockArg);
+			arg.inst.type = static_cast<uint8_t>(TypeId::Ptr);
+			arg.inst.a = argc + static_cast<uint32_t>(newArgs.size());
+			arg.uid = fn_.freshUid();
+			// entering the loop: base + iv0 * stride, in the preheader
+			const Ref iv0 = pre.terminator().list[1 + c.ivSlot];
+			const auto stride = static_cast<uint64_t>(i64Constant(out_, c.stride).value());
+			Ref initial = c.base;
+			if (nir::isConstRef(iv0)) {
+				// a constant first index: the offset is a constant (and none at all for index 0)
+				const uint64_t offset = static_cast<uint64_t>(i64Constant(out_, iv0).value()) * stride;
+				if (offset != 0) {
+					atEntry.push_back(makeBinary(Op::Add, TypeId::Ptr, c.base,
+					                             out_.consts.intern(TypeId::I64, provenance(iv0, c.stride), offset),
+					                             fn_.freshUid(), c.location));
+					initial = atEntry.back().uid;
+				}
+			} else {
+				atEntry.push_back(makeBinary(Op::Mul, TypeId::I64, iv0, c.stride, fn_.freshUid(), c.location));
+				atEntry.push_back(
+				    makeBinary(Op::Add, TypeId::Ptr, c.base, atEntry.back().uid, fn_.freshUid(), c.location));
+				initial = atEntry.back().uid;
+			}
+			appendEdgeArg(pre.terminator(), header.uid, initial);
+			// the back edge: the pointer advances by step * stride
+			const Ref advance = out_.consts.intern(TypeId::I64, provenance(c.stepConst, c.stride),
+			                                       static_cast<uint64_t>(c.step) * stride);
+			atLatch.push_back(makeBinary(Op::Add, TypeId::Ptr, arg.uid, advance, fn_.freshUid(), c.location));
+			appendEdgeArg(latch.terminator(), header.uid, atLatch.back().uid);
+			newArgs.push_back(std::move(arg));
+			subst_[c.addUid] = newArgs.back().uid;
+			values_[c.addUid].dead = values_[c.mulUid].dead = true;
+			use(initial);
+			use(atLatch.back().uid);
+		}
+		insertAt(header, argc, newArgs, l);
+		insertAt(pre, pre.insts.size() - 1, atEntry,
+		         nest_.loopOf.size() > preheader ? nest_.loopOf[preheader] : loop.parent);
+		insertAt(latch, latch.insts.size() - 1, atLatch, nest_.loopOf[loop.latches[0]]);
+		return candidates.size();
 	}
-	for (auto& block : fn.blocks) {
-		std::erase_if(block.insts, [&](const MInst& mi) { return mi.uid < subst.size() && dead.count(mi.uid) != 0; });
+
+	void insertAt(MBlock& block, size_t position, std::vector<MInst>& insts, uint32_t loop) {
+		for (const auto& mi : insts) {
+			define(mi, loop);
+		}
+		block.insts.insert(block.insts.begin() + static_cast<ptrdiff_t>(position),
+		                   std::make_move_iterator(insts.begin()), std::make_move_iterator(insts.end()));
 	}
-	substitute(fn, subst);
-	return candidates.size();
-}
+
+	MutableFunction& fn_;
+	nir::Module& out_; // constants only: the tables are those of the input
+	const Cfg cfg_;
+	const LoopNest nest_;
+	Preheaders preheaders_;
+	std::vector<Value> values_;
+	std::vector<Ref> subst_;
+	std::vector<std::vector<uint32_t>> extraBlocks_; // per loop, the new preheaders of the loops in it
+};
 
 class StrengthReductionPass final : public Pass {
 public:
@@ -246,23 +320,27 @@ public:
 	}
 
 	std::optional<nir::Module> run(const nir::Module& in, PassContext& context) override {
-		std::vector<uint32_t> candidates;
+		std::vector<char> candidate(in.functions.size(), 0);
+		bool any = false;
 		for (uint32_t f = 0; f < in.functions.size(); ++f) {
-			if (hasLoopWithMul(in, f)) {
-				candidates.push_back(f);
-			}
+			candidate[f] = hasMul(in, f) && hasBackEdge(in, f);
+			any = any || candidate[f];
 		}
-		if (candidates.empty()) {
+		if (!any) {
 			return std::nullopt;
 		}
 		nir::Module out = copyForRewrite(in);
 		size_t total = 0;
 		for (uint32_t f = 0; f < in.functions.size(); ++f) {
-			auto fn = decode(in, f);
-			if (std::find(candidates.begin(), candidates.end(), f) != candidates.end()) {
-				total += reduceLoops(fn, out);
+			if (candidate[f]) {
+				auto fn = decode(in, f);
+				if (const size_t n = Reducer(fn, out).run(); n != 0) {
+					total += n;
+					encode(fn, out);
+					continue;
+				}
 			}
-			encode(fn, out);
+			copyFunction(in, f, out);
 		}
 		if (total == 0) {
 			return std::nullopt;
@@ -272,54 +350,10 @@ public:
 	}
 
 private:
-	/// A cheap test before the function is decoded: it has a `mul` and an edge to an earlier block.
-	static bool hasLoopWithMul(const nir::Module& m, uint32_t f) {
-		bool mul = false;
-		for (const auto& inst : m.functionInsts(f)) {
-			mul = mul || inst.op == static_cast<uint16_t>(Op::Mul);
-		}
-		if (!mul) {
-			return false;
-		}
-		auto blocks = m.functionBlocks(f);
-		auto insts = m.functionInsts(f);
-		for (uint32_t b = 0; b < blocks.size(); ++b) {
-			if (blocks[b].count == 0) {
-				continue;
-			}
-			const auto& t = insts[blocks[b].first + blocks[b].count - 1];
-			if (t.op == static_cast<uint16_t>(Op::Br) && t.a <= b) {
-				return true;
-			}
-			if (t.op == static_cast<uint16_t>(Op::CondBr)) {
-				const uint32_t* l = m.extra.data() + t.c;
-				if (t.b <= b || l[2 + l[1]] <= b) {
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
-	static size_t reduceLoops(MutableFunction& fn, nir::Module& out) {
-		size_t total = 0;
-		std::set<uint32_t> done;
-		while (true) {
-			Cfg cfg(fn);
-			auto loops = findLoops(cfg);
-			const Loop* next = nullptr;
-			for (const auto& loop : loops) {
-				if (!done.count(fn.blocks[loop.header].uid)) {
-					next = &loop;
-					break;
-				}
-			}
-			if (next == nullptr) {
-				return total;
-			}
-			done.insert(fn.blocks[next->header].uid);
-			total += reduceLoop(fn, cfg, *next, out);
-		}
+	static bool hasMul(const nir::Module& m, uint32_t f) {
+		const auto insts = m.functionInsts(f);
+		return std::any_of(insts.begin(), insts.end(),
+		                   [](const nir::Inst& inst) { return inst.op == static_cast<uint16_t>(Op::Mul); });
 	}
 };
 

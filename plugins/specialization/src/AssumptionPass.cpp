@@ -753,7 +753,7 @@ private:
 		}
 		std::vector<std::vector<uint32_t>> children(n);
 		for (size_t i = 1; i < cfg.rpo.size(); ++i) {
-			children[cfg.idom[cfg.rpo[i]]].push_back(cfg.rpo[i]);
+			children[cfg.idom(cfg.rpo[i])].push_back(cfg.rpo[i]);
 		}
 		bool branchFolded = false;
 		struct Visit {

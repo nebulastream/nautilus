@@ -78,14 +78,20 @@ const SectionInfo infos[] = {
 };
 #undef SECTION_FIELD
 
-constexpr std::array<uint32_t, 256> makeCrcTable() {
-	std::array<uint32_t, 256> t {};
+/// Table k gives what a byte contributes to the CRC k bytes later.
+constexpr std::array<std::array<uint32_t, 256>, 8> makeCrcTables() {
+	std::array<std::array<uint32_t, 256>, 8> t {};
 	for (uint32_t i = 0; i < 256; ++i) {
 		uint32_t c = i;
 		for (int k = 0; k < 8; ++k) {
 			c = (c & 1) ? (c >> 1) ^ 0x82F63B78u : c >> 1;
 		}
-		t[i] = c;
+		t[0][i] = c;
+	}
+	for (size_t k = 1; k < t.size(); ++k) {
+		for (uint32_t i = 0; i < 256; ++i) {
+			t[k][i] = (t[k - 1][i] >> 8) ^ t[0][t[k - 1][i] & 0xFF];
+		}
 	}
 	return t;
 }
@@ -105,10 +111,18 @@ const SectionInfo* sectionInfo(uint32_t kind) {
 }
 
 uint32_t crc32c(std::span<const uint8_t> data) {
-	static constexpr auto table = makeCrcTable();
+	static constexpr auto tables = makeCrcTables();
 	uint32_t c = 0xFFFFFFFFu;
-	for (auto b : data) {
-		c = table[(c ^ b) & 0xFF] ^ (c >> 8);
+	const uint8_t* p = data.data();
+	size_t n = data.size();
+	for (; n >= 8; n -= 8, p += 8) {
+		// (byte by byte, so that the byte order of the host does not matter; compilers make one load of it)
+		c ^= uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+		c = tables[7][c & 0xFF] ^ tables[6][(c >> 8) & 0xFF] ^ tables[5][(c >> 16) & 0xFF] ^ tables[4][c >> 24] ^
+		    tables[3][p[4]] ^ tables[2][p[5]] ^ tables[1][p[6]] ^ tables[0][p[7]];
+	}
+	for (; n != 0; --n, ++p) {
+		c = tables[0][(c ^ *p) & 0xFF] ^ (c >> 8);
 	}
 	return ~c;
 }
@@ -124,9 +138,9 @@ void imageFeatures(const Module& m, bool debug, uint32_t& compat, uint32_t& inco
 	}
 }
 
-std::vector<uint8_t> writeImage(const Module& source, const WriteOptions& options) {
+ImageSections::ImageSections(Module source, const WriteOptions& options) : module(toImageIds(std::move(source))) {
 	// padding and reserved fields are written as 0 whatever the in-memory records hold
-	Module m = toImageIds(source);
+	Module& m = module;
 	for (auto& f : m.functions) {
 		f.pad = 0;
 	}
@@ -156,41 +170,40 @@ std::vector<uint8_t> writeImage(const Module& source, const WriteOptions& option
 		m.consts.reset(std::move(cr), {m.consts.bytes().begin(), m.consts.bytes().end()});
 	}
 
-	std::vector<const SectionInfo*> sections;
+	size_t count = 0;
 	for (auto& info : infos) {
-		if (!info.debug || options.debug) {
-			sections.push_back(&info);
-		}
+		count += !info.debug || options.debug;
 	}
-	auto tableEnd = sizeof(ImageHeader) + sizeof(SectionEntry) * sections.size();
-	std::vector<SectionEntry> entries;
-	std::vector<std::span<const std::byte>> data;
-	uint64_t offset = tableEnd;
-	for (auto* info : sections) {
-		auto bytes = info->view(m);
+	size = sizeof(ImageHeader) + sizeof(SectionEntry) * count;
+	for (auto& info : infos) {
+		if (info.debug && !options.debug) {
+			continue;
+		}
+		auto bytes = info.view(m);
 		SectionEntry e {};
-		e.kind = info->kind;
-		e.stride = info->recordSize;
-		e.offset = offset;
-		e.count = bytes.size() / info->recordSize;
+		e.kind = info.kind;
+		e.stride = info.recordSize;
+		e.offset = size;
+		e.count = bytes.size() / info.recordSize;
 		entries.push_back(e);
 		data.push_back(bytes);
-		offset += (bytes.size() + 7) / 8 * 8;
+		size += (bytes.size() + 7) / 8 * 8;
 	}
-	std::vector<uint8_t> image(offset, 0);
-	std::memcpy(image.data() + sizeof(ImageHeader), entries.data(), entries.size() * sizeof(SectionEntry));
-	for (size_t i = 0; i < data.size(); ++i) {
-		if (!data[i].empty()) {
-			std::memcpy(image.data() + entries[i].offset, data[i].data(), data[i].size());
-		}
-	}
+}
+
+std::vector<uint8_t> writeImage(Module source, const WriteOptions& options) {
+	const ImageSections sections(std::move(source), options);
+	const Module& m = sections.module;
+	std::vector<uint8_t> image(sizeof(ImageHeader));
+	image.reserve(sections.size);
+	sections.forEachPart([&](std::span<const uint8_t> part) { image.insert(image.end(), part.begin(), part.end()); });
 	ImageHeader h {};
 	std::memcpy(h.magic, "NIR\0", 4);
 	h.major = IMAGE_MAJOR;
 	h.minor = IMAGE_MINOR;
 	imageFeatures(m, options.debug, h.compatFeatures, h.incompatFeatures);
 	h.totalSize = image.size();
-	h.sectionCount = static_cast<uint32_t>(sections.size());
+	h.sectionCount = static_cast<uint32_t>(sections.entries.size());
 	h.crc32c = crc32c(std::span<const uint8_t>(image).subspan(sizeof(ImageHeader)));
 	std::memcpy(image.data(), &h, sizeof h);
 	return image;

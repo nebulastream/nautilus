@@ -24,17 +24,16 @@ func export @execute : (ptr, ptr, ptr, i32 zext) -> void {
   call #c0(%1, %5, 3:i32) unwind caller thunk #p1
   call #c0(%2, %5, 3:i32) unwind caller thunk #p1
   %11 = alloca 0
-  %12 = add %11, 0:i64
-  store %12, %0
-  %14 = add %11, 8:i64
-  store %14, %1
-  %16 = add %11, 16:i64
-  store %16, %2
-  %18 = add %11, 24:i64
-  store %18, %3
-  %20 = funcaddr #c1
-  %21 = ptr.const null
-  call #c2(%20, %21, %7, 1:i32, 1:i32, 256:i32, 1:i32, 1:i32, %11, 4:i32) unwind caller thunk #p3
+  store %11, %0
+  %13 = add %11, 8:i64
+  store %13, %1
+  %15 = add %11, 16:i64
+  store %15, %2
+  %17 = add %11, 24:i64
+  store %17, %3
+  %19 = funcaddr #c1
+  %20 = ptr.const null
+  call #c2(%19, %20, %7, 1:i32, 1:i32, 256:i32, 1:i32, 1:i32, %11, 4:i32) unwind caller thunk #p3
   ret
 }
 

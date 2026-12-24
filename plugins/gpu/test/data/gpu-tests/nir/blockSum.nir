@@ -18,15 +18,14 @@ func export @execute : (ptr, ptr, ptr, i32 zext) -> void {
   alloca 24 align 8
 ^b0(%0: ptr, %1: ptr, %2: ptr, %3: i32):
   %4 = alloca 0
-  %5 = add %4, 0:i64
-  store %5, %0
-  %7 = add %4, 8:i64
-  store %7, %1
-  %9 = add %4, 16:i64
-  store %9, %2
-  %11 = funcaddr #c0
-  %12 = ptr.const null
-  call #c1(%11, %12, %3, 1:i32, 1:i32, 64:i32, 1:i32, 1:i32, %4, 3:i32) unwind caller thunk #p1
+  store %4, %0
+  %6 = add %4, 8:i64
+  store %6, %1
+  %8 = add %4, 16:i64
+  store %8, %2
+  %10 = funcaddr #c0
+  %11 = ptr.const null
+  call #c1(%10, %11, %3, 1:i32, 1:i32, 64:i32, 1:i32, 1:i32, %4, 3:i32) unwind caller thunk #p1
   ret
 }
 
@@ -60,60 +59,50 @@ func @blockSum : (ptr, ptr, ptr) -> void attrs(noUnwind) {
 ^b4:
   br ^b5(7:i8)
 ^b5(%26: i8):
-  %27 = cast.zext %6 : i64
-  %28 = add %4, %27
-  store %28, %26
+  %27 = add %4, %15
+  store %27, %26
   br ^b6
 ^b6:
   call #c6()
-  %32 = sub %7, 1:i32
-  %33 = sub %32, %6
-  %34 = cast.zext %33 : i64
-  %35 = mul %34, 4:i64
-  %36 = add %3, %35
-  %37 = load %36 : i32
-  %38 = call #c5()
-  %39 = call #c4()
-  %40 = mul %38, %39
-  %41 = call #c3()
-  %42 = add %40, %41
-  %43 = cast.zext %42 : i64
-  %44 = mul %43, 4:i64
-  %45 = add %1, %44
-  store %45, %37
-  %47 = cast.zext %37 : i64
-  %48 = mul %47, 2:i64
-  %49 = cast.zext %6 : i64
-  %50 = mul %49, 8:i64
-  %51 = add %5, %50
-  store %51, %48
+  %31 = sub %7, 1:i32
+  %32 = sub %31, %6
+  %33 = cast.zext %32 : i64
+  %34 = mul %33, 4:i64
+  %35 = add %3, %34
+  %36 = load %35 : i32
+  %37 = add %1, %12
+  store %37, %36
+  %39 = cast.zext %36 : i64
+  %40 = mul %39, 2:i64
+  %41 = mul %15, 8:i64
+  %42 = add %5, %41
+  store %42, %40
   call #c6()
-  %54 = cmp.eq %6, 0:i32
-  condbr %54, ^b8, ^b7 prob 2147483647
+  %45 = cmp.eq %6, 0:i32
+  condbr %45, ^b8, ^b7 prob 2147483647
 ^b7:
   ret
 ^b8:
   br ^b9(0:i32, 0:i64)
-^b9(%58: i32, %59: i64):
-  %60 = cmp.lt.u %58, %7
-  condbr %60, ^b10, ^b11 prob 2147483647
+^b9(%49: i32, %50: i64):
+  %51 = cmp.lt.u %49, %7
+  condbr %51, ^b10, ^b11 prob 2147483647
 ^b10:
-  %62 = cast.zext %58 : i64
-  %63 = mul %62, 8:i64
-  %64 = add %5, %63
-  %65 = load %64 : i64
-  %66 = add %59, %65
-  %67 = add %58, 1:i32
-  br ^b9(%67, %66)
+  %53 = cast.zext %49 : i64
+  %54 = mul %53, 8:i64
+  %55 = add %5, %54
+  %56 = load %55 : i64
+  %57 = add %50, %56
+  %58 = add %49, 1:i32
+  br ^b9(%58, %57)
 ^b11:
-  %69 = load %4 : i8
-  %70 = cast.trunc %59 : i32
-  %71 = cast.zext %69 : i32
-  %72 = add %70, %71
-  %73 = call #c5()
-  %74 = cast.zext %73 : i64
-  %75 = mul %74, 4:i64
-  %76 = add %2, %75
-  store %76, %72
+  %60 = load %4 : i8
+  %61 = cast.trunc %50 : i32
+  %62 = cast.zext %60 : i32
+  %63 = add %61, %62
+  %64 = cast.zext %8 : i64
+  %65 = mul %64, 4:i64
+  %66 = add %2, %65
+  store %66, %63
   ret
 }

@@ -9,7 +9,8 @@ use it without the engine.
 |---|---|
 | `Pass.hpp`, `PassManager.cpp` | the copy-pass interface (`run(in) -> optional<Module>`: nothing means unchanged), `PassContext`, `PassManager` (groups, rounds until a fixed point, `PipelineReport`) |
 | `MutableFunction.*` | `decode`/`encode`: a function as blocks of instructions with stable uids, written back with dense ids, landing pads last in the order of their first reference, unreachable blocks dropped |
-| `Cfg.*` | CFG over normal edges, dominators, natural loops (innermost first), `ensurePreheader` |
+| `WordList.hpp` | the `extra` list of an `MInst`: a vector of words that holds up to six without an allocation |
+| `Cfg.*` | CFG over normal edges and dominators (`nir/ControlFlow.hpp`, shared with the conversion and the verifier), `LoopNest` (natural loops, inner before outer), `Preheaders` |
 | `Licm.cpp`, `StrengthReduction.cpp`, `Inline.cpp` | the three core optional passes; `Passes.*` builds them from the options |
 | `Legalization.*` | not a pass of the manager: the lowering of extension types and operations to what a backend supports, called by every NIR backend (`compiler/backends/AGENTS.md`) |
 
@@ -19,7 +20,10 @@ use it without the engine.
   `copyForRewrite(in)` (`copyTables` alone leaves the signatures' parameter types pointing into a body section that is
   not copied), then `encode` every function in order.
 - **Edit by uid, not by index.** Inserting a block or an instruction shifts indices; `MInst::uid` and `MBlock::uid` do not
-  change. A pass that inserts a block (`ensurePreheader`, inlining) recomputes the `Cfg` afterwards.
+  change. A pass that inserts blocks appends them to `fn.blocks` and moves them into place at its end, as `Preheaders`
+  does, so that `Cfg` and `LoopNest` stay valid until then.
+- **Analyze a function once.** A pass that builds `Cfg` or `LoopNest` per loop, per call or per change is quadratic in a
+  kernel with hundreds of them; `PassTest.cpp` runs the loop passes on 3,000 loops.
 - **`encode` is the layout.** It orders non-pad blocks as given and pads by first reference, and throws if a reachable
   instruction uses a value with no definition. A pass that breaks dominance is found by the verifier
   (`ir.verifyAfterEachPass` verifies after every pass that changed the module), not by `encode`.

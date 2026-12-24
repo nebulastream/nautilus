@@ -546,6 +546,77 @@ func export pressa @f : (i64, bool zext) -> bool zext {
 	CHECK(text.find("^b1(%3: bool)") != std::string::npos);
 }
 
+TEST_CASE("a branch that a dominating branch decided keeps only the taken edge", "[nir][conversion][fold]") {
+	// `inner` ends ^b1, which only the true edge of the entry reaches, and ^b5 is behind the join
+	const auto source = [](std::string_view inner) {
+		return R"(nir 1.0
+
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  %2 = cmp.lt.s %0, 2:i64
+  [3] condbr %2, ^b1, ^b4
+^b1:
+  %4 = cmp.lt.s %0, 2:i64
+  %5 = not %4
+  [6] condbr )" +
+		       std::string(inner) +
+		       R"(, ^b2, ^b3
+^b2:
+  %7 = add %0, 10:i64
+  [8] assign %1, %7
+  [9] br ^b5
+^b3:
+  %10 = add %0, 20:i64
+  [11] assign %1, %10
+  [12] br ^b5
+^b4:
+  [13] assign %1, 7:i64
+  [14] br ^b5
+^b5:
+  [15] condbr %2, ^b6, ^b7
+^b6:
+  [16] ret %1
+^b7:
+  [17] ret 5:i64
+}
+)";
+	};
+	ConversionStatistics stats;
+	auto text = converted(source("%4"), &stats);
+	CHECK(stats.foldedBranches == 1); // not the one behind the join
+	CHECK(text.find("10:i64") != std::string::npos);
+	CHECK(text.find("20:i64") == std::string::npos);
+	stats = {};
+	text = converted(source("%5"), &stats);
+	CHECK(stats.foldedBranches == 1);
+	CHECK(text.find("10:i64") == std::string::npos);
+	CHECK(text.find("20:i64") != std::string::npos);
+}
+
+TEST_CASE("the condition of a loop is not known in its header", "[nir][conversion][fold]") {
+	ConversionStatistics stats;
+	converted(R"(nir 1.0
+
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var %0
+  [2] br ^b1
+^b1:
+  %3 = cmp.lt.s %1, 100:i64
+  [4] condbr %3, ^b2, ^b3
+^b2:
+  %5 = add %1, 3:i64
+  [6] assign %1, %5
+  [7] br ^b1
+^b3:
+  [8] ret %1
+}
+)",
+	          &stats);
+	CHECK(stats.foldedBranches == 0);
+}
+
 TEST_CASE("a constant branch keeps only the taken edge and the dead block disappears", "[nir][conversion][fold]") {
 	ConversionStatistics stats;
 	auto text = converted(R"(nir 1.0
@@ -928,29 +999,239 @@ func export pressa @f : (ptr, i64, i64) -> i64 {
 TEST_CASE("a store between two loads keeps both, and a join does not reuse a load across an arm that stored",
           "[nir][conversion][cse]") {
 	auto ssa = convertedModule(R"(nir 1.0
-func export pressa @f : (ptr, i64) -> i64 {
-^b0(%0: ptr, %1: i64):
-  %2 = load %0 : i64
+func export pressa @f : (ptr, i64, ptr) -> i64 {
+^b0(%0: ptr, %1: i64, %2: ptr):
   %3 = load %0 : i64
-  [4] store %0, 7:i64
-  %5 = load %0 : i64
+  %4 = load %0 : i64
+  [5] store %2, 7:i64
+  %6 = load %0 : i64
+  %7 = cmp.lt.s %1, 5:i64
+  [8] condbr %7, ^b1, ^b2
+^b1:
+  [9] store %2, 9:i64
+  [10] br ^b3
+^b2:
+  [11] br ^b3
+^b3:
+  %12 = load %0 : i64
+  %13 = add %3, %4
+  %14 = add %13, %6
+  %15 = add %14, %12
+  [16] ret %15
+}
+)");
+	// before the store (shared), after it (the pointers may be equal), and at the join
+	CHECK(countOps(ssa, Op::Load) == 3);
+}
+
+TEST_CASE("a load of what was stored is the stored value, until memory may change", "[nir][conversion][cse]") {
+	auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (ptr, i64, i32) -> i64 {
+^b0(%0: ptr, %1: i64, %2: i32):
+  [3] store %0, %1
+  %4 = load %0 : i64
+  %5 = load %0 : i32
+  [6] store %0, %2
+  %7 = load %0 : i64
+  %8 = load %0 : i32
+  %9 = cast.sext %5 : i64
+  %10 = cast.sext %8 : i64
+  %11 = add %4, %7
+  %12 = add %9, %10
+  %13 = add %11, %12
+  [14] ret %13
+}
+)");
+	// left are the load with another type than what was stored, and the one of the value that was partly overwritten
+	CHECK(countOps(ssa, Op::Load) == 2);
+	CHECK(countOps(ssa, Op::Store) == 2);
+}
+
+TEST_CASE("a join reuses what its dominator computed, and its loads if no arm writes", "[nir][conversion][cse]") {
+	const auto text = [](const std::string& inArm) { // `inArm` is instruction 9
+		return std::string(R"(nir 1.0
+pointer #p0 = callee symbol "touch"
+callee #c0 = external #p0 : (ptr) -> void
+
+func export pressa @f : (ptr, i64, ptr) -> i64 {
+^b0(%0: ptr, %1: i64, %2: ptr):
+  %3 = load %0 : i64
+  %4 = mul %1, %3
+  %5 = var 0:i64
   %6 = cmp.lt.s %1, 5:i64
   [7] condbr %6, ^b1, ^b2
 ^b1:
-  [8] store %0, 9:i64
-  [9] br ^b3
+  %8 = sub %1, %3
+)") + inArm +
+		       R"(
+  [10] assign %5, %8
+  [11] br ^b3
 ^b2:
-  [10] br ^b3
+  [12] br ^b3
 ^b3:
-  %11 = load %0 : i64
-  %12 = add %2, %3
-  %13 = add %12, %5
-  %14 = add %13, %11
-  [15] ret %14
+  %13 = load %0 : i64
+  %14 = mul %1, %3
+  %15 = sub %1, %3
+  %16 = add %13, %14
+  %17 = add %16, %15
+  %18 = add %17, %5
+  %19 = add %18, %4
+  [20] ret %19
 }
-)");
-	// before the store (shared), after it, and at the join
-	CHECK(countOps(ssa, Op::Load) == 3);
+)";
+	};
+	const auto pure = convertedModule(text("  %9 = add %1, 3:i64"));
+	CHECK(countOps(pure, Op::Load) == 1);
+	CHECK(countOps(pure, Op::Mul) == 1);
+	CHECK(countOps(pure, Op::Sub) == 2); // the arm does not dominate the join
+	for (const auto* write : {"  [9] store %2, 1:i64", "  [9] call #c0(%2)"}) {
+		const auto ssa = convertedModule(text(write));
+		CHECK(countOps(ssa, Op::Load) == 2);
+		CHECK(countOps(ssa, Op::Mul) == 1);
+	}
+}
+
+TEST_CASE("a loop that does not write reuses the loads from before it", "[nir][conversion][cse]") {
+	// two loops, one in the other; the inner one or the block behind it may write
+	const auto text = [](const std::string& inInner, const std::string& behindInner) {
+		return std::string(R"(nir 1.0
+func export pressa @f : (ptr, i64, ptr) -> i64 {
+^b0(%0: ptr, %1: i64, %2: ptr):
+  %3 = load %0 : i64
+  %4 = var 0:i64
+  %5 = var %3
+  %6 = var 0:i64
+  [7] br ^b1
+^b1:
+  %8 = load %0 : i64
+  %9 = cmp.lt.s %4, %8
+  [10] condbr %9, ^b2, ^b5
+^b2:
+  [11] assign %6, 0:i64
+  [12] br ^b3
+^b3:
+  %13 = load %0 : i64
+  %14 = add %5, %13
+  [15] assign %5, %14
+  %16 = add %6, 1:i64
+  [17] assign %6, %16
+)") + inInner + R"(
+  %19 = cmp.lt.s %16, %1
+  [20] condbr %19, ^b3, ^b4
+^b4:
+)" + behindInner +
+		       R"(
+  %22 = add %4, 1:i64
+  [23] assign %4, %22
+  [24] br ^b1
+^b5:
+  [25] ret %5
+}
+)";
+	};
+	const std::string nothing = "  %18 = add %1, 1:i64", nothingBehind = "  %21 = add %1, 2:i64";
+	CHECK(countOps(convertedModule(text(nothing, nothingBehind)), Op::Load) == 1);
+	// a write in the inner loop reaches both headers
+	CHECK(countOps(convertedModule(text("  [18] store %2, 1:i64", nothingBehind)), Op::Load) == 3);
+	// one behind the inner loop reaches the outer header only: the inner loop reuses the load of the outer one
+	CHECK(countOps(convertedModule(text(nothing, "  [21] store %2, 1:i64")), Op::Load) == 2);
+}
+
+TEST_CASE("constants of consecutive operations are combined", "[nir][conversion]") {
+	ConversionStatistics stats;
+	auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (ptr, i32) -> ptr {
+^b0(%0: ptr, %1: i32):
+  %2 = add %0, 8:i64
+  %3 = add %2, 16:i64
+  %4 = add %3, -24:i64
+  %5 = sub %1, 3:i32
+  %6 = add 5:i32, %5
+  %7 = mul %6, 3:i32
+  %8 = mul %7, 5:i32
+  %9 = band %8, 255:i32
+  %10 = band %9, 15:i32
+  %11 = sub 7:i32, %10
+  %12 = add %11, 1:i32
+  [13] store %4, %12
+  [14] ret %4
+}
+)",
+	                           &stats);
+	INFO(print(ssa));
+	// the pointer came back to where it was; `7 - x` has its constant on the wrong side
+	CHECK(countOps(ssa, Op::Add) == 2);
+	CHECK(countOps(ssa, Op::Sub) == 1);
+	CHECK(countOps(ssa, Op::Mul) == 1);
+	CHECK(countOps(ssa, Op::BAnd) == 1);
+	CHECK(ssa.functionInsts(0).back().a == 0);
+}
+
+TEST_CASE("a block that only a jump enters is appended to the block before", "[nir][conversion]") {
+	ConversionStatistics stats;
+	auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 1:i64
+  [2] br ^b1
+^b1:
+  %3 = add %0, %1
+  [4] br ^b2
+^b2:
+  %5 = mul %3, %0
+  [6] condbr true:bool, ^b3, ^b4
+^b3:
+  [7] assign %1, %5
+  [8] br ^b5
+^b4:
+  [9] assign %1, 2:i64
+  [10] br ^b5
+^b5:
+  [11] ret %1
+}
+)",
+	                           &stats);
+	INFO(print(ssa));
+	CHECK(ssa.blocks.size() == 1);
+	CHECK(stats.mergedBlocks == 4);
+	CHECK(ssa.insts.size() == 4);
+}
+
+TEST_CASE("merging blocks keeps the blocks that a folded branch moved apart", "[nir][conversion]") {
+	// The static order puts one of the arms between ^b1 and its other successor; without the folded edge the two
+	// that merge are neighbors, and the instructions of the arm still lie between theirs.
+	for (const bool swapped : {false, true}) {
+		CAPTURE(swapped);
+		const std::string branch = swapped ? "condbr false:bool, ^b3, ^b2" : "condbr true:bool, ^b2, ^b3";
+		ConversionStatistics stats;
+		auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = cmp.eq %0, 0:i64
+  [2] condbr %1, ^b1, ^b3
+^b1:
+  %3 = add %0, 1:i64
+  [4] )" + branch + R"(
+^b2:
+  %5 = mul %3, 3:i64
+  %6 = bxor %5, %0
+  %7 = mul %6, %3
+  %8 = add %7, %5
+  [9] ret %8
+^b3:
+  %10 = add %0, 7:i64
+  %11 = mul %10, %0
+  [12] ret %11
+}
+)",
+		                           &stats);
+		INFO(print(ssa));
+		CHECK(ssa.blocks.size() == 3);
+		CHECK(stats.mergedBlocks == 1);
+		CHECK(countOps(ssa, Op::Ret) == 2);
+		CHECK(countOps(ssa, Op::Mul) == 3);
+		CHECK(countOps(ssa, Op::BXor) == 1);
+	}
 }
 
 TEST_CASE("a load in a loop header is not replaced by one before the loop that the body overwrites",
@@ -1049,6 +1330,115 @@ func export pressa @f : (i64, i64) -> i64 {
 		blockArgs += inst.op == static_cast<uint16_t>(Op::BlockArg);
 	}
 	CHECK(blockArgs == 2 /* function parameters */ + 2 /* the two loop-carried variables */);
+}
+
+TEST_CASE("a join that no path below its dominator assigns the variable on makes no phi", "[nir][conversion][loops]") {
+	// %1 is assigned before the diamonds and in the loop only, and read behind all of them
+	ConversionStatistics stats;
+	auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  %2 = var 0:i64
+  %3 = var 0:i64
+  [4] assign %1, %0
+  %5 = cmp.lt.s %0, 5:i64
+  [6] condbr %5, ^b1, ^b2
+^b1:
+  [7] assign %2, 1:i64
+  [8] br ^b3
+^b2:
+  [9] br ^b3
+^b3:
+  %10 = cmp.lt.s %0, 6:i64
+  [11] condbr %10, ^b4, ^b5
+^b4:
+  [12] assign %2, 2:i64
+  [13] br ^b6
+^b5:
+  [14] br ^b6
+^b6:
+  %15 = add %1, %2
+  [16] br ^b7
+^b7:
+  %17 = cmp.lt.s %3, %0
+  [18] condbr %17, ^b8, ^b9
+^b8:
+  %19 = add %1, 3:i64
+  [20] assign %1, %19
+  %21 = add %3, 1:i64
+  [22] assign %3, %21
+  [23] br ^b7
+^b9:
+  %24 = add %1, %15
+  %25 = add %24, %2
+  [26] ret %25
+}
+)",
+	                           &stats);
+	CHECK(stats.removedPhis == 0);
+	CHECK(stats.phis == 4 /* %2 at both joins, %1 and %3 at the header */);
+}
+
+TEST_CASE("a loop with two latches is one loop, whose blocks are contiguous", "[nir][conversion][loops]") {
+	// the loop of each back edge alone would leave out the other latch, which lies between
+	auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  [2] br ^b1
+^b1:
+  %3 = add %1, 1:i64
+  [4] assign %1, %3
+  %5 = band %3, 1:i64
+  %6 = cmp.eq.s %5, 0:i64
+  [7] condbr %6, ^b2, ^b3
+^b2:
+  %8 = cmp.lt.s %3, %0
+  [9] condbr %8, ^b1, ^b4
+^b3:
+  %10 = cmp.lt.s %3, 100:i64
+  [11] condbr %10, ^b1, ^b4
+^b4:
+  [12] ret %1
+}
+)");
+	CHECK(verify(ssa).empty());
+}
+
+TEST_CASE("the phis the conversion makes and removes grow with the code, not with the variables", "[nir][conversion]") {
+	// many variables, each assigned behind some of many branches, all read at the end
+	constexpr int Variables = 40, Branches = 200;
+	std::string text = "nir 1.0\nfunc export pressa @f : (i64) -> i64 {\n^b0(%0: i64):\n";
+	int id = 1;
+	const auto next = [&id] {
+		return std::to_string(id++);
+	};
+	for (int v = 0; v < Variables; ++v) {
+		text += "  %" + next() + " = var " + std::to_string(v) + ":i64\n";
+	}
+	for (int n = 0; n < Branches; ++n) {
+		const auto variable = std::to_string(1 + n % Variables);
+		const auto condition = next();
+		text += "  %" + condition + " = cmp.lt.s %0, " + std::to_string(n) + ":i64\n";
+		text += "  [" + next() + "] condbr %" + condition + ", ^b" + std::to_string(2 * n + 1) + ", ^b" +
+		        std::to_string(2 * n + 2) + "\n^b" + std::to_string(2 * n + 1) + ":\n";
+		const auto sum = next();
+		text += "  %" + sum + " = add %" + variable + ", %0\n";
+		text += "  [" + next() + "] assign %" + variable + ", %" + sum + "\n";
+		text += "  [" + next() + "] br ^b" + std::to_string(2 * n + 2) + "\n^b" + std::to_string(2 * n + 2) + ":\n";
+	}
+	std::string sum = "1";
+	for (int v = 1; v < Variables; ++v) {
+		const auto s = next();
+		text += "  %" + s + " = add %" + sum + ", %" + std::to_string(1 + v) + "\n";
+		sum = s;
+	}
+	text += "  [" + next() + "] ret %" + sum + "\n}\n";
+	ConversionStatistics stats;
+	convertedModule(text, &stats);
+	CHECK(stats.phis == Branches);
+	CHECK(stats.removedPhis == 0);
 }
 
 TEST_CASE("an instruction that a phi removed at the loop's sealing made foldable is folded afterwards",

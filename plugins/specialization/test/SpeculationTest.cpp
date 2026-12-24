@@ -470,9 +470,15 @@ TEST_CASE("the code behind a guard is folded on every backend", "[specialization
 			REQUIRE(f(3, 5) == 5);
 			const auto statistics = f.getStatistics();
 			REQUIRE(statistics != nullptr);
-			const auto* folded = statistics->find("specialization.foldedBranches");
-			REQUIRE(folded != nullptr);
-			REQUIRE(std::get<int64_t>(*folded) >= 1);
+			// both comparisons with the constant that the guard passed, and the second `m == 2` where it failed: the
+			// conversion folds what repeats a branch, the pass of the plugin what follows from one
+			int64_t folded = 0;
+			for (const auto* name : {"conversion.foldedBranches", "specialization.foldedBranches"}) {
+				if (const auto* count = statistics->find(name)) {
+					folded += std::get<int64_t>(*count);
+				}
+			}
+			REQUIRE(folded == 3);
 		}
 	}
 }

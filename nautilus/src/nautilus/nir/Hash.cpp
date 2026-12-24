@@ -33,11 +33,16 @@ Hash128 hashBytes(std::span<const uint8_t> data) {
 Hash128 structuralHash(const Module& m, const EffectiveOptions& options, const CanonOptions& canon) {
 	CanonOptions co = canon;
 	co.anonymous = true;
-	auto image = writeImage(canonicalize(m, co));
-	auto block = encodeOptionsBlock(options);
-	std::vector<uint8_t> input(image.begin() + sizeof(ImageHeader), image.end());
-	input.insert(input.end(), block.begin(), block.end());
-	return hashBytes(input);
+	// the image of the canonical form without its header, then the options, hashed without putting them together
+	const ImageSections image(canonicalize(m, co), {});
+	const auto block = encodeOptionsBlock(options);
+	XXH3_state_t state;
+	XXH3_INITSTATE(&state);
+	XXH3_128bits_reset_withSeed(&state, 0);
+	image.forEachPart([&](std::span<const uint8_t> part) { XXH3_128bits_update(&state, part.data(), part.size()); });
+	XXH3_128bits_update(&state, block.data(), block.size());
+	const auto h = XXH3_128bits_digest(&state);
+	return {h.low64, h.high64};
 }
 
 Hash128 keyWithInlinedImports(const Hash128& moduleKey, std::vector<std::pair<std::string, Hash128>> exporters) {
