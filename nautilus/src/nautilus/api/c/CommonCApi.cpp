@@ -93,7 +93,16 @@ SymbolResolver resolverOf(NautilusSymbolResolver resolver, void* user) {
 	};
 }
 
+const ext::TypeInfo* extensionInfo(NautilusType type) noexcept {
+	const auto id = static_cast<int64_t>(type) - NAUTILUS_TYPE_EXTENSION;
+	const bool inRange = id >= static_cast<int64_t>(nir::TypeId::FirstExtension) && id <= UINT8_MAX;
+	return inRange ? ext::ExtensionRegistry::instance().type(static_cast<uint8_t>(id)) : nullptr;
+}
+
 Type internalType(NautilusType type) noexcept {
+	if (type > NAUTILUS_TYPE_EXTENSION) {
+		return extensionType(static_cast<uint8_t>(type - NAUTILUS_TYPE_EXTENSION));
+	}
 	static constexpr Type types[] = {Type::v,    Type::b,    Type::i8,   Type::i16, Type::i32, Type::i64, Type::ui8,
 	                                 Type::ui16, Type::ui32, Type::ui64, Type::f32, Type::f64, Type::ptr};
 	return types[type];
@@ -179,6 +188,9 @@ const engine::ModuleOptions& optionsOf(NautilusOptionsRef options) noexcept {
 }
 
 const char* nameOf(NautilusType type) noexcept {
+	if (const auto* info = extensionInfo(type)) {
+		return info->name.c_str();
+	}
 	static constexpr const char* names[] = {"void", "bool", "i8",  "i16", "i32", "i64", "u8",
 	                                        "u16",  "u32",  "u64", "f32", "f64", "ptr"};
 	return type >= 0 && static_cast<size_t>(type) < std::size(names) ? names[type] : "?";

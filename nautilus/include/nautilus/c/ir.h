@@ -40,11 +40,10 @@
  * tell I8, I16 and I32 from their unsigned counterparts, because the calling conventions do.
  *
  * Types of plugins (nautilus_ir_extension_type()) can be used for the parameters of blocks and functions, loads, stores,
- * SELECT, constants and calls; everything else is done by the operations of the plugin. Only the MLIR backend compiles
- * them, if the plugin has a lowering for it. The others fail with NAUTILUS_ERROR_COMPILATION_FAILED, and an engine starts
- * with one of them by default: create it with the option "engine.backend" set to "mlir". An exported or a native function
- * can have such a type in its signature only if the plugin names a C type for it, and nautilus_executable_call() cannot
- * call such an exported function: pass the values in memory instead.
+ * SELECT, constants and calls; everything else is done by the operations of the plugin. Every backend compiles them; one
+ * without a lowering for an operation calls the function that the plugin registered it with. An exported or a native
+ * function can have such a type in its signature only if the plugin names a C type for it, and
+ * nautilus_executable_call() cannot call such an exported function: pass the values in memory instead.
  */
 #ifndef NAUTILUS_C_IR_H
 #define NAUTILUS_C_IR_H

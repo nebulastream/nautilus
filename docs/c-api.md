@@ -135,7 +135,8 @@ address of a function of the module, for `nautilus_build_call_indirect` or for a
 
 ## Plugins
 
-`nautilus_build_call_intrinsic` reaches what the [plugins](std-plugin.md) register: `std.sqrt_f64`, `simd.add_f32x8`, … The
+`nautilus_build_call_intrinsic` reaches the functions that the [plugins](std-plugin.md) register, such as `std.sqrt_f64`, and
+`nautilus_build_extension` their operations, such as `simd.add_f32x8` on values of the type `simd.vec<f32,8>`. The
 plugins must be in the library, and `nautilus_has_intrinsic` tells whether a function is there. For `libnautilus-c` they
 are chosen when it is built:
 

@@ -33,6 +33,15 @@
  * A value belongs to the construct it was made in and to those nested in it: a value made in the arm of an `if` or in
  * the body of a loop cannot be used after it. Carry it out through a variable that was made outside. A value made in the
  * condition part of a loop can be used in the loop's body and step.
+ *
+ * Types of plugins
+ * ----------------
+ * A value can have a type that a plugin registered, such as a vector or a 128-bit integer: nautilus_ir_extension_type()
+ * of nautilus/c/ir.h finds the type by its name. Such values can be variables, the values of
+ * nautilus_build_select(), and what loads and stores access, at an address with the alignment of the type
+ * (nautilus_ir_type_size()). Everything else is done by the operations of the plugin (nautilus_build_extension()), and by
+ * its intrinsics (nautilus_build_call_intrinsic()) where they may throw. The parameters and results of functions have types
+ * of the core.
  */
 #ifndef NAUTILUS_C_BUILDER_H
 #define NAUTILUS_C_BUILDER_H
@@ -107,6 +116,9 @@ NAUTILUS_C_API NautilusValue nautilus_build_int(NautilusFunctionRef function, Na
 /* A constant of type F32 or F64. */
 NAUTILUS_C_API NautilusValue nautilus_build_float(NautilusFunctionRef function, NautilusType type, double value);
 NAUTILUS_C_API NautilusValue nautilus_build_bool(NautilusFunctionRef function, bool value);
+/* A constant of a type of a plugin: a copy of `size` bytes, which is the size of the type. */
+NAUTILUS_C_API NautilusValue nautilus_build_bytes(NautilusFunctionRef function, NautilusType type, const void* bytes,
+                                                  size_t size);
 /* The address of host memory, which must stay valid for as long as the compiled code runs. */
 NAUTILUS_C_API NautilusValue nautilus_build_pointer(NautilusFunctionRef function, const void* address);
 /* The address that the resolver of the engine finds for `name` when the module is compiled or loaded. */
@@ -268,17 +280,21 @@ NAUTILUS_C_API NautilusValue nautilus_build_call_imported(NautilusFunctionRef fu
 
 /* Calls an intrinsic that Nautilus or a plugin of the process registered, such as "core.memcpy" or "std.sqrt_f64": a
  * function that a backend may replace by better code. A name may state the version it was written for ("core.memcpy@1").
- * The arguments must have the types of the intrinsic. */
+ * The arguments must have the types of the intrinsic, which can be types of plugins. */
 NAUTILUS_C_API NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, NautilusStringRef name,
                                                            const NautilusValue* args, size_t arg_count);
 
 /* Whether nautilus_build_call_intrinsic() finds `name`: the plugin that registers it may not be part of this library. */
 NAUTILUS_C_API bool nautilus_has_intrinsic(NautilusStringRef name);
 
-/* An operation that a plugin of the process registered. `result` is the type of its result, or VOID. */
+/* An operation that a plugin of the process registered, such as "simd.add_f32x8". The operands must have the types of the
+ * operation. `result` is the type of its result, or VOID. */
 NAUTILUS_C_API NautilusValue nautilus_build_extension(NautilusFunctionRef function, NautilusStringRef name,
                                                       NautilusType result, const NautilusValue* operands,
                                                       size_t operand_count);
+
+/* Whether nautilus_build_extension() finds `name`. */
+NAUTILUS_C_API bool nautilus_has_extension(NautilusStringRef name);
 
 /* -- Control flow -------------------------------------------------------- */
 

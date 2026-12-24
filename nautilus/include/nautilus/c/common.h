@@ -206,8 +206,9 @@ enum {
 	NAUTILUS_TYPE_F64 = 11,
 	NAUTILUS_TYPE_PTR = 12,
 	/* The types of plugins, such as a vector or a 128-bit integer, have numbers above this one. A number is that of the
-	 * type in this process only: nautilus_ir_extension_type() in nautilus/c/ir.h finds it by the name of the type. Only the
-	 * functions of ir.h take such types. The type of a function in an image that is not loaded is this number itself. */
+	 * type in this process only: nautilus_ir_extension_type() in nautilus/c/ir.h finds it by the name of the type. Which
+	 * functions take such types is said in builder.h and ir.h. The type of a function in an image that is not loaded is
+	 * this number itself. */
 	NAUTILUS_TYPE_EXTENSION = 256,
 };
 

@@ -33,8 +33,17 @@ bool isFloat(NautilusType type) {
 void requireType(bool condition, const char* message) {
 	check(condition, NAUTILUS_ERROR_TYPE_MISMATCH, message);
 }
-void requireValueType(NautilusType type) {
+/// The type of a value that calls and casts take as well: one of the core.
+void requireCoreType(NautilusType type) {
 	require(isType(type) && type != NAUTILUS_TYPE_VOID, "not the type of a value");
+}
+/// The type of a value: one of the core or of a plugin.
+void requireValueType(NautilusType type) {
+	require((isType(type) && type != NAUTILUS_TYPE_VOID) || extensionInfo(type) != nullptr, "not the type of a value");
+}
+/// The type of the registry that @p type is; it does not tell signed integers from unsigned ones.
+nautilus::nir::TypeId typeIdOf(NautilusType type) {
+	return nautilus::nir::typeOf(nautilus::engine::details::signatureWord(internalType(type)));
 }
 
 /// Runs the builder call @p body on @p function. Its first failure marks the function; the calls after that return
@@ -159,7 +168,7 @@ TypedValueRef binary(Function& f, Op op, const Function::Value& a, const Functio
 }
 
 std::vector<TypedValueRef> argumentsOf(const Function& f, const NautilusValue* args, size_t count,
-                                       const std::vector<NautilusType>* parameters) {
+                                       const std::vector<NautilusType>* parameters, bool anyType = false) {
 	require(args != nullptr || count == 0, "args is NULL");
 	require(parameters == nullptr || parameters->size() == count, "the call has the wrong number of arguments");
 	std::vector<TypedValueRef> result;
@@ -171,6 +180,10 @@ std::vector<TypedValueRef> argumentsOf(const Function& f, const NautilusValue* a
 			          nameOf((*parameters)[i]));
 		}
 		requireType(argument.type != NAUTILUS_TYPE_VOID, "an argument has no value");
+		if (!anyType && !isType(argument.type)) {
+			failTypes(std::string("a value of the type ") + nameOf(argument.type) +
+			          " cannot be passed to a function; store it and pass its address");
+		}
 		result.push_back(refOf(argument));
 	}
 	return result;
@@ -378,7 +391,7 @@ NautilusFunctionRef nautilus_module_add_function(NautilusModuleRef module, Nauti
 		const auto types = std::span(params, param_count);
 		std::vector<Type> parameterTypes;
 		for (const auto type : types) {
-			requireValueType(type);
+			requireCoreType(type);
 			parameterTypes.push_back(internalType(type));
 		}
 		require(!module->names.contains(functionName), "the module has a function with this name");
@@ -502,6 +515,17 @@ NautilusValue nautilus_build_symbol(NautilusFunctionRef function, NautilusString
 	});
 }
 
+NautilusValue nautilus_build_bytes(NautilusFunctionRef function, NautilusType type, const void* bytes, size_t size) {
+	return buildValue(function, [&](Function& f) {
+		const auto* info = extensionInfo(type);
+		require(info != nullptr, "not a type of a plugin");
+		require(bytes != nullptr && size == info->size, "the constant does not have the size of its type");
+		const auto constant = std::span(static_cast<const std::byte*>(bytes), size);
+		return define(f, type,
+		              f.recorder->operations().extensionConstant(static_cast<uint8_t>(typeIdOf(type)), constant));
+	});
+}
+
 NautilusValue nautilus_build_data(NautilusFunctionRef function, const void* bytes, size_t size, uint32_t align) {
 	return buildValue(function, [&](Function& f) {
 		require(bytes != nullptr && size > 0, "a data object must not be empty");
@@ -566,6 +590,7 @@ NautilusValue nautilus_build_compare(NautilusFunctionRef function, NautilusCompa
 		require(op >= NAUTILUS_CMP_EQ && op <= NAUTILUS_CMP_GE, "not a comparison");
 		const auto [a, b] = lookupPair(f, left, right);
 		requireType(a.type != NAUTILUS_TYPE_BOOL || op <= NAUTILUS_CMP_NE, "bools compare with EQ and NE only");
+		requireType(isType(a.type), "the operations of the plugin compare values of its types");
 		return define(f, NAUTILUS_TYPE_BOOL,
 		              f.recorder->operations().traceBinaryOp(ops[op], Type::b, refOf(a), refOf(b)));
 	});
@@ -599,10 +624,11 @@ NautilusValue nautilus_build_not(NautilusFunctionRef function, NautilusValue val
 
 NautilusValue nautilus_build_cast(NautilusFunctionRef function, NautilusValue value, NautilusType type) {
 	return buildValue(function, [&](Function& f) {
-		requireValueType(type);
+		requireCoreType(type);
 		const auto& operand = lookup(f, value);
 		const bool toPointer = type == NAUTILUS_TYPE_PTR, fromPointer = operand.type == NAUTILUS_TYPE_PTR;
-		if (operand.type == NAUTILUS_TYPE_VOID || (toPointer && !fromPointer && !isInteger(operand.type)) ||
+		if (operand.type == NAUTILUS_TYPE_VOID || !isType(operand.type) ||
+		    (toPointer && !fromPointer && !isInteger(operand.type)) ||
 		    (fromPointer && !toPointer && !isInteger(type))) {
 			failTypes(std::string("no conversion from ") + nameOf(operand.type) + " to " + nameOf(type));
 		}
@@ -780,7 +806,7 @@ NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, Nautil
 	return buildValue(function, [&](Function& f) {
 		const auto id = findIntrinsic(name);
 		const auto& signature = nautilus::ext::ExtensionRegistry::instance().intrinsic(id)->signature;
-		const auto arguments = argumentsOf(f, args, arg_count, nullptr);
+		const auto arguments = argumentsOf(f, args, arg_count, nullptr, true);
 		require(arguments.size() + 1 == signature.size(), "the call has the wrong number of arguments");
 		for (size_t i = 0; i < arguments.size(); ++i) {
 			if (nautilus::engine::details::signatureWord(arguments[i].type) != signature[i + 1]) {
@@ -788,7 +814,6 @@ NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, Nautil
 			}
 		}
 		const auto result = typeOf(signature[0]);
-		require(isType(result), "the intrinsic returns a value of an extension type");
 		return define(f, result, f.module->recorder->callIntrinsic(*f.recorder, id, internalType(result), arguments));
 	});
 }
@@ -803,13 +828,37 @@ bool nautilus_has_intrinsic(NautilusStringRef name) {
 NautilusValue nautilus_build_extension(NautilusFunctionRef function, NautilusStringRef name, NautilusType result,
                                        const NautilusValue* operands, size_t operand_count) {
 	return buildValue(function, [&](Function& f) {
-		require(isType(result), "the result type is not a type");
+		require(isType(result) || extensionInfo(result) != nullptr, "the result type is not a type");
 		const auto opcode = findOperation(name);
-		const auto inputs = argumentsOf(f, operands, operand_count, nullptr);
-		const auto type = nautilus::nir::typeOf(nautilus::engine::details::signatureWord(internalType(result)));
+		const auto inputs = argumentsOf(f, operands, operand_count, nullptr, true);
+		const auto& signature = nautilus::ext::ExtensionRegistry::instance().op(opcode)->sig;
+		// what the verifier would find, but without the place
+		if (!signature.operandTypes.empty()) {
+			require(inputs.size() == signature.operandTypes.size(), "the operation has another number of operands");
+			for (size_t i = 0; i < inputs.size(); ++i) {
+				const auto expected = signature.operandTypes[i];
+				if (nautilus::nir::typeOf(nautilus::engine::details::signatureWord(inputs[i].type)) != expected) {
+					failTypes("operand " + std::to_string(i) + " must be a " +
+					          nameOf(typeOf(nautilus::nir::makeTypeWord(expected))));
+				}
+			}
+			const auto type = signature.resultFromOperand == 255 ? signature.result
+			                                                     : signature.operandTypes[signature.resultFromOperand];
+			if (typeIdOf(result) != type) {
+				failTypes(std::string("the result is a ") + nameOf(typeOf(nautilus::nir::makeTypeWord(type))));
+			}
+		}
 		return define(f, result, reportAs(NAUTILUS_ERROR_INVALID_ARGUMENT, [&]() -> TypedValueRef {
-			              return f.recorder->operations().traceExtOp(opcode, static_cast<uint8_t>(type), inputs);
+			              return f.recorder->operations().traceExtOp(opcode, static_cast<uint8_t>(typeIdOf(result)),
+			                                                         inputs);
 		              }));
+	});
+}
+
+bool nautilus_has_extension(NautilusStringRef name) {
+	return guarded(false, [&] {
+		(void) findOperation(name);
+		return true;
 	});
 }
 

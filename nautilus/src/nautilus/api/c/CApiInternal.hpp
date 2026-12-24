@@ -8,6 +8,7 @@
 #include "nautilus/c/common.h"
 #include "nautilus/c/engine.h"
 #include "nautilus/exceptions/RuntimeException.hpp"
+#include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/options.hpp"
 #include "nautilus/tracing/nir/ModuleRecorder.hpp"
@@ -228,7 +229,9 @@ SymbolResolver resolverOf(NautilusSymbolResolver resolver, void* user);
 inline bool isType(NautilusType type) noexcept {
 	return type >= NAUTILUS_TYPE_VOID && type <= NAUTILUS_TYPE_PTR;
 }
-/// The type of the C++ API that a type (`isType`) is.
+/// What the registry has about @p type if it is one of a plugin, else null.
+const ext::TypeInfo* extensionInfo(NautilusType type) noexcept;
+/// The type of the C++ API that a type of the core (`isType`) or of a plugin is.
 Type internalType(NautilusType type) noexcept;
 /// The type word that a type has in a signature.
 nir::TypeWord typeWordOf(NautilusType type) noexcept;
@@ -245,6 +248,7 @@ uint8_t findExtensionType(NautilusStringRef name);
 /// The options of @p options, or none for NULL.
 const engine::ModuleOptions& optionsOf(NautilusOptionsRef options) noexcept;
 
+/// The name of a type of the core or of a plugin; "?" for a number that is no type.
 const char* nameOf(NautilusType type) noexcept;
 
 } // namespace nautilus::capi
