@@ -21,9 +21,10 @@ public:
 	 *        CapturedExceptionTransport::functionsNeedingCapture). A function
 	 *        not in this set is reported as NativeUnwind: it never touches
 	 *        the ExceptionFrame machinery, so it is safe to call directly.
+	 * @param symbolPrefix what precedes the name of a function in its symbol.
 	 */
 	CPPExecutable(std::shared_ptr<SharedLibrary> obj, std::unordered_set<std::string> functionsNeedingCapture,
-	              std::shared_ptr<const void> owner = nullptr);
+	              std::shared_ptr<const void> owner = nullptr, std::string symbolPrefix = {});
 
 	~CPPExecutable() override = default;
 
@@ -46,5 +47,6 @@ private:
 	std::unordered_set<std::string> functionsNeedingCapture_;
 	/// What the generated code points into: the NIR module of a compile from NIR keeps its data objects and pointers.
 	std::shared_ptr<const void> owner_;
+	std::string symbolPrefix_;
 };
 } // namespace nautilus::compiler::cpp

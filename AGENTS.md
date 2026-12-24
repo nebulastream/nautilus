@@ -57,6 +57,8 @@ Test binaries (Catch2) under `build/<preset>/`:
 | `nautilus/test/c-api-tests/nautilus-c-api-tests` | the C API (`docs/c-api.md`): strict C11 programs on every backend, what the builder rejects, native callees that fail, imports, images, SSA-level NIR (`nautilus/c/ir.h`) |
 | `plugins/<name>/test/nautilus-<name>-tests` | each plugin (`std`, `simd`, `builtin`, `profiling`, `inlining`, …) |
 
+The Rust API is tested with cargo (`docs/rust-api.md`), or by `ctest -R nautilus-rust-tests` with `ENABLE_RUST_PLUGIN=ON`.
+
 ```bash
 ctest --preset dev -j8                                                         # everything: core and plugins
 ./build/dev/nautilus/test/execution-tests/nautilus-execution-tests "Tiered*"   # by test-case name
@@ -103,6 +105,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `nautilus/src/nautilus/link/` | named modules, linking by signature and guarantees, import slots, the lifecycle (13 §4.4; see `compiler/AGENTS.md`) |
 | `nautilus/src/nautilus/nir/` | NIR, the 0.4 IR: the engine's default pipeline traces to it and converts it (see its `AGENTS.md`); `compiler/NirToIR.cpp` is the temporary bridge to the 0.3 IR for `mlir` (`tbc`, `cpp` and `asmjit` compile the NIR) |
 | `nautilus/include/nautilus/c/`, `nautilus/src/nautilus/api/c/` | the C API on `tracing/nir/ModuleRecorder`; `-DENABLE_C_API_SHARED_LIBRARY=ON` builds `libnautilus-c`, `-DENABLE_C_API_RUST_TEST=ON` tests it from Rust |
+| `plugins/rust/` | the Rust API on the C API (`docs/rust-api.md`); `-DENABLE_RUST_PLUGIN=ON` with `-DENABLE_C_API_SHARED_LIBRARY=ON` tests it |
 | `third_party/asmjit/` | vendored AsmJit with Nautilus patches, marked `[Nautilus]` |
 | `third_party/xxhash/` | vendored xxHash (XXH3-128 for the NIR structural hash) |
 | `plugins/` | `std`, `simd`, `builtin`, `specialization`, `inlining`, `gpu`, `profiling`, `cache` (off by default, on in the presets), `lint` (clang-tidy checks, off by default), each with its own tests |

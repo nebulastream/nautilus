@@ -6,7 +6,10 @@
 
 #include <backward.hpp>
 
+#ifdef ENABLE_SIGNAL_HANDLERS
+// Opt-in: the handlers replace those of the process that loads nautilus, such as the ones of a language runtime.
 static backward::SignalHandling sh;
+#endif
 namespace nautilus {
 std::string printAndCollectCurrentStacktrace() {
 	using namespace backward;

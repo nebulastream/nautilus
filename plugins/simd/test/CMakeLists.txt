@@ -20,6 +20,15 @@ target_include_directories(nautilus-simd-tests PRIVATE
         $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/plugins/simd/src>)
 
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+if (ENABLE_TRACING)
+    # the C API of the plugin
+    target_sources(nautilus-simd-tests PRIVATE CApiHeader.c CApiTest.cpp)
+    set_source_files_properties(CApiHeader.c PROPERTIES
+            LANGUAGE C
+            COMPILE_OPTIONS "-std=c11;-Wall;-Wextra;-Wpedantic;-Werror")
+    target_include_directories(nautilus-simd-tests PRIVATE ${PROJECT_SOURCE_DIR}/nautilus/test/c-api-tests)
+endif ()
+
 catch_discover_tests(nautilus-simd-tests EXTRA_ARGS --allow-running-no-tests)
 
 # LLVM IR comparison tests for SIMD vector operations

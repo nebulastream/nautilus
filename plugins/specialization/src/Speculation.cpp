@@ -78,7 +78,13 @@ std::vector<Speculation> SpecializationContext::speculations() const {
 	}
 	for (const auto& [profile, decision] : decisions_) {
 		if (decision.action == details::ProfileDecision::Speculate || decision.unreached) {
-			result.push_back({profile, describe(decision), decision.location.file_name(), decision.location.line()});
+			const auto place = places_.find(profile);
+			if (place != places_.end()) {
+				result.push_back({profile, describe(decision), place->second.first, place->second.second});
+			} else {
+				result.push_back(
+				    {profile, describe(decision), decision.location.file_name(), decision.location.line()});
+			}
 		}
 	}
 	std::sort(result.begin(), result.end(), [](const Speculation& a, const Speculation& b) {

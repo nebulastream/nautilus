@@ -11,6 +11,14 @@ target_include_directories(nautilus-cache-tests PRIVATE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../src>
         $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>
         $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/test/common>)
+if (ENABLE_TRACING)
+    # the C API of the plugin
+    target_sources(nautilus-cache-tests PRIVATE CApiHeader.c CApiTest.cpp)
+    set_source_files_properties(CApiHeader.c PROPERTIES
+            LANGUAGE C
+            COMPILE_OPTIONS "-std=c11;-Wall;-Wextra;-Wpedantic;-Werror")
+    target_include_directories(nautilus-cache-tests PRIVATE ${PROJECT_SOURCE_DIR}/nautilus/test/c-api-tests)
+endif ()
 # native payloads are used by the build that made them only, which is recognised by its build id (07 §2.2)
 if (NOT APPLE)
     target_link_options(nautilus-cache-tests PRIVATE -Wl,--build-id)

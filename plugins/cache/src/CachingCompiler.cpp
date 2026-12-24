@@ -3,6 +3,7 @@
 #include "nautilus/Executable.hpp"
 #include "nautilus/cache/plugin.hpp"
 #include "nautilus/common/Arena.hpp"
+#include "nautilus/compiler/EnvironmentOptions.hpp"
 #include "nautilus/compiler/TieredCompiler.hpp"
 #include <stdexcept>
 
@@ -76,7 +77,8 @@ const CachingCompiler& cachingCompiler(const compiler::JITCompiler& compiler) {
 } // namespace
 
 std::unique_ptr<compiler::JITCompiler> createCompiler(const engine::Options& options) {
-	return std::make_unique<CachingCompiler>(detail::normalized(options));
+	// an engine does this for the compiler that it makes itself
+	return std::make_unique<CachingCompiler>(detail::normalized(engine::applyEnvironmentOptions(options)));
 }
 
 Counters counters(const compiler::JITCompiler& compiler) {

@@ -17,6 +17,15 @@ target_include_directories(nautilus-gpu-execution-tests PRIVATE
 if (ENABLE_METAL_BACKEND AND APPLE)
     target_compile_definitions(nautilus-gpu-execution-tests PRIVATE ENABLE_METAL_EXECUTION)
 endif ()
+if (ENABLE_TRACING)
+    # the C API of the plugin
+    target_sources(nautilus-gpu-execution-tests PRIVATE CApiHeader.c CApiTest.cpp)
+    set_source_files_properties(CApiHeader.c PROPERTIES
+            LANGUAGE C
+            COMPILE_OPTIONS "-std=c11;-Wall;-Wextra;-Wpedantic;-Werror")
+    target_include_directories(nautilus-gpu-execution-tests PRIVATE ${PROJECT_SOURCE_DIR}/nautilus/test/c-api-tests)
+endif ()
+
 catch_discover_tests(nautilus-gpu-execution-tests EXTRA_ARGS --allow-running-no-tests)
 
 # The generated CUDA and Metal sources, compiled by the host's Clang (its address spaces stand in for those of MSL) and

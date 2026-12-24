@@ -8,6 +8,10 @@ target_sources(nautilus-cache PRIVATE
         src/Keys.cpp
         src/Storage.cpp)
 
+if (ENABLE_TRACING)
+    target_sources(nautilus-cache PRIVATE src/CacheCApi.cpp)
+endif ()
+
 target_include_directories(nautilus-cache PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include/>)
