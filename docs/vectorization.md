@@ -70,7 +70,7 @@ The scalar loop is slow when the CPU cannot predict which rows a filter keeps, a
 | append the kept rows | 1.5 | 2.2 | 18 | 1.9 | 1.6 |
 | append a product of two columns | 3.4 | 3.1 | 11 | 2.2 | 1.9 |
 | sum of integers | 1.3 | 1.8 | 14 | 1.6 | 1.2 |
-| sum of doubles | 2.0 | 1.8 | 4.9 | 0.8 | 0.8 |
+| sum of doubles | 2.0 | 1.8 | 4.9 | 0.7 | 0.7 |
 | sum of doubles behind five compares on three columns | 1.3 | 1.3 | 3.7 | 1.5 | 1.3 |
 
 - When **no row of a step passes the filters**, the rest of the step is skipped if it is expensive: lookups, sums of
