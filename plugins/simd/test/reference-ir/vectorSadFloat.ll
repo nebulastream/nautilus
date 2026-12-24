@@ -9,19 +9,23 @@ define float @execute(ptr readonly %0, ptr readonly %1) local_unnamed_addr #0 {
   %4 = load <16 x float>, ptr %1, align 4
   %5 = fsub <16 x float> %3, %4
   %6 = tail call <16 x float> @llvm.fabs.v16f32(<16 x float> %5)
-  %7 = tail call reassoc float @llvm.vector.reduce.fadd.v16f32(float 0.000000e+00, <16 x float> %6)
-  ret float %7
+  %7 = shufflevector <16 x float> %6, <16 x float> poison, <16 x i32> <i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 14, i32 15, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 14, i32 15>
+  %8 = fadd <16 x float> %6, %7
+  %9 = shufflevector <16 x float> %8, <16 x float> poison, <16 x i32> <i32 4, i32 5, i32 6, i32 7, i32 4, i32 5, i32 6, i32 7, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 14, i32 15>
+  %10 = fadd <16 x float> %8, %9
+  %11 = shufflevector <16 x float> %10, <16 x float> poison, <16 x i32> <i32 2, i32 3, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 14, i32 15>
+  %12 = fadd <16 x float> %10, %11
+  %13 = shufflevector <16 x float> %12, <16 x float> poison, <16 x i32> <i32 1, i32 poison, i32 poison, i32 poison, i32 poison, i32 poison, i32 poison, i32 poison, i32 poison, i32 poison, i32 poison, i32 poison, i32 poison, i32 poison, i32 poison, i32 poison>
+  %14 = fadd <16 x float> %12, %13
+  %15 = extractelement <16 x float> %14, i64 0
+  ret float %15
 }
 
-; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
+; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
 declare <16 x float> @llvm.fabs.v16f32(<16 x float>) #1
 
-; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
-declare float @llvm.vector.reduce.fadd.v16f32(float, <16 x float>) #2
-
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: read) }
-attributes #1 = { mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none) }
-attributes #2 = { mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none) }
+attributes #1 = { nocallback nofree nosync nounwind speculatable willreturn memory(none) }
 
 !llvm.module.flags = !{!0}
 
