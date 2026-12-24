@@ -29,6 +29,8 @@ single-tier per backend, so the same driver also builds against 0.3. Per (functi
 | `loopBody` (`val` loop, N-op body) | loops; block arguments |
 | `calls` (N `invoke`s) | calls |
 | `distinctSites1024` | tag creation |
+| `manyVariables` (64 variables behind N `if`s) | block arguments: variables times joins |
+| `manyLoops` (N loops in a row) | the cost per loop |
 
 Additions in 0.4:
 - **explicit control-flow twins** of `chainedIf` and `loopBody` (M2.5);

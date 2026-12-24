@@ -155,6 +155,44 @@ static val<int64_t> loopInvariantReassign(val<int64_t> n) {
 	return r;
 }
 
+// 64 variables, one of them assigned behind each of N conditions: the state of an aggregation behind its filters. Every
+// variable is live at every join and nearly always unchanged there, so a construction that makes a block parameter for
+// each pair (and removes it again) is quadratic.
+static val<int64_t> manyVariables(val<int64_t> x) {
+	constexpr int variables = 64;
+	std::vector<val<int64_t>> state;
+	state.reserve(variables);
+	for (static_val<int> i = 0; i < variables; i++) {
+		state.emplace_back(x + i);
+	}
+	for (static_val<int> i = 0; i < N; i++) {
+		region([&]() {
+			auto& variable = state[i % variables];
+			if (x > i) {
+				variable = variable + i;
+			}
+		});
+	}
+	val<int64_t> r = 0;
+	for (static_val<int> i = 0; i < variables; i++) {
+		r = r + state[i];
+	}
+	return r;
+}
+
+// N loops in a row: what a compile spends per loop, whatever the number of the others.
+static val<int64_t> manyLoops(val<int64_t> n) {
+	val<int64_t> r = 1;
+	for (static_val<int> i = 0; i < N; i++) {
+		region([&]() {
+			for (val<int64_t> j = 0; j < n; j = j + 1) {
+				r = r + j * i;
+			}
+		});
+	}
+	return r;
+}
+
 // N runtime calls.
 static val<int64_t> calls(val<int64_t> x) {
 	val<int64_t> r = x;
@@ -279,6 +317,8 @@ int main(int argc, char** argv) {
 	    {"loopBodyExplicit", loopBodyExplicit, {100, 1000, 10000}},
 	    {"loopInvariantReassign", loopInvariantReassign, {100, 1000}},
 	    {"calls", calls, {100, 1000, 5000}},
+	    {"manyVariables", manyVariables, {30, 300}},
+	    {"manyLoops", manyLoops, {10, 100}},
 	    {"distinctSites1024", distinctSites1024, {1}},
 	};
 #ifdef NAUTILUS_CORPUS_SIMD
