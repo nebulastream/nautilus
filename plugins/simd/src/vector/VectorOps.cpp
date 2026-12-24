@@ -389,17 +389,39 @@ bool usesVectors(const Module& in) {
 	       std::any_of(constants.begin(), constants.end(), [&](const auto& c) { return isVector(c.type); });
 }
 
+/// Whether a branch of the module goes back, which every loop has, or a loop could come from another module with a
+/// function that is inlined.
+bool mayHaveLoops(const Module& in) {
+	for (uint32_t f = 0; f < in.functions.size(); ++f) {
+		const auto blocks = in.functionBlocks(f);
+		const auto insts = in.functionInsts(f);
+		for (uint32_t b = 0; b < blocks.size(); ++b) {
+			const auto& last = insts[blocks[b].first + blocks[b].count - 1];
+			if (static_cast<nir::Op>(last.op) == nir::Op::Br && last.a <= b) {
+				return true;
+			}
+			if (static_cast<nir::Op>(last.op) == nir::Op::CondBr) {
+				const uint32_t* list = in.extra.data() + last.c;
+				if (last.b <= b || list[2 + list[1]] <= b) {
+					return true;
+				}
+			}
+		}
+	}
+	return std::any_of(in.callees.begin(), in.callees.end(), [](const nir::CalleeRecord& callee) {
+		return callee.kind == static_cast<uint8_t>(nir::CalleeKind::Imported);
+	});
+}
+
 void registerPasses(ExtensionRegistry& registry) {
-	const auto vectorizes = [](const engine::Options& options) {
-		return options.getOptionOrDefault("simd.vectorize", false);
+	const auto vectorizes = [](const Module& in, const engine::Options& options) {
+		return options.getOptionOrDefault("simd.vectorize", false) && mayHaveLoops(in);
 	};
 	PassInfo vectorize;
 	vectorize.name = "simd.vectorize";
 	vectorize.point = PassPoint::AfterInlining;
 	vectorize.requirement = PassRequirement::Optional;
-	vectorize.applies = [vectorizes](const Module&, const engine::Options& options) {
-		return vectorizes(options);
-	};
+	vectorize.applies = vectorizes;
 	vectorize.run = [](const Module& in, const PassEnvironment& environment) {
 		const auto& options = environment.options;
 		VectorizeConfig config;
@@ -416,7 +438,7 @@ void registerPasses(ExtensionRegistry& registry) {
 	legalize.requirement = PassRequirement::Required;
 	legalize.applies = [vectorizes](const Module& in, const engine::Options& options) {
 		// (every compile asks: the first scan is the fast one, and finds nothing in a module without extensions)
-		return vectorizes(options) || (passes::usesExtensions(in) && usesVectors(in));
+		return vectorizes(in, options) || (passes::usesExtensions(in) && usesVectors(in));
 	};
 	legalize.run = [](const Module& in, const PassEnvironment& environment) {
 		const auto target = vectorTargetOf(environment.backend, environment.options);
