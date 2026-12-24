@@ -89,8 +89,8 @@ public:
 	                                        std::function<void()> fwrapper) override;
 	bool traceBool(const TypedValueRef& value, double probability) override;
 	void traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) override;
-	TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs,
-	                          const std::vector<uint32_t>& immediates, uint8_t flags) override;
+	TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
+	                          std::span<const uint32_t> immediates, uint8_t flags) override;
 	bool tracesExtensionTypes() const override {
 		return true;
 	}

@@ -152,8 +152,8 @@ public:
 	/// @p inputs the operands: values fill the value fields in order, then the value words of a list; a value of an
 	/// extension type has `extensionType(id)` as its `Type`. @p immediates fills the immediate fields and words the
 	/// same way, @p flags are those of the instruction. Tracers that record NIR implement it; the others throw.
-	virtual TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs,
-	                                  const std::vector<uint32_t>& immediates, uint8_t flags);
+	virtual TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
+	                                  std::span<const uint32_t> immediates, uint8_t flags);
 
 	/// Whether this tracer records extension operations and values of extension types. With one that does not, a plugin
 	/// keeps its values in stack slots and calls the native fallbacks (`nautilus/val_ext.hpp`).

@@ -1767,8 +1767,8 @@ TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinit
 	});
 }
 
-TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs,
-                                     const std::vector<uint32_t>& immediates, uint8_t flags) {
+TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
+                                     std::span<const uint32_t> immediates, uint8_t flags) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;

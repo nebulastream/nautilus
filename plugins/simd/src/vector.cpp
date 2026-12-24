@@ -152,10 +152,9 @@ struct val<vec<T>>::Access {
 		return simd::maskOf(static_cast<uint32_t>(Lanes()));
 	}
 
-	static Ref emit(VOp op, nir::TypeId type, std::initializer_list<Ref> inputs, std::vector<uint32_t> immediates = {},
-	                uint8_t flags = 0) {
-		return tracing::traceExtOp(simd::opcodeOf(op), static_cast<uint8_t>(type), std::vector<Ref>(inputs), immediates,
-		                           flags);
+	static Ref emit(VOp op, nir::TypeId type, std::initializer_list<Ref> inputs,
+	                std::initializer_list<uint32_t> immediates = {}, uint8_t flags = 0) {
+		return tracing::traceExtOp(simd::opcodeOf(op), static_cast<uint8_t>(type), inputs, immediates, flags);
 	}
 	template <typename V>
 	static Ref ref(const val<V>& value) {
@@ -336,8 +335,9 @@ val<vec<T>> val<vec<T>>::Shuffle(const val& a, const val& b, const int32_t* idx)
 		for (size_t k = 0; k < Lanes(); ++k) {
 			lanes.push_back(static_cast<uint32_t>(idx[k]) & static_cast<uint32_t>(2 * Lanes() - 1));
 		}
-		return Access::vectorOf(
-		    Access::emit(simd::VOp::Shuffle, Access::vectorType(), {a.value_.state, b.value_.state}, lanes));
+		const typename Access::Ref vectors[] = {a.value_.state, b.value_.state};
+		return Access::vectorOf(tracing::traceExtOp(simd::opcodeOf(simd::VOp::Shuffle),
+		                                            static_cast<uint8_t>(Access::vectorType()), vectors, lanes, 0));
 	}
 #endif
 	return Access::vector(NAUTILUS_FALLBACK(shuffle), a, b, val<const int32_t*>(idx));

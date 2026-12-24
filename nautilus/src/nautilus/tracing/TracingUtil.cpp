@@ -51,8 +51,8 @@ TypedValueRef traceCopy(const TypedValueRef& ref) {
 	return {};
 }
 
-TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs,
-                          const std::vector<uint32_t>& immediates, uint8_t flags) {
+TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
+                          std::span<const uint32_t> immediates, uint8_t flags) {
 	if (!detail::activeTracer) {
 		throw RuntimeException("traceExtOp outside of a trace");
 	}
