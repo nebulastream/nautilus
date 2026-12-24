@@ -208,9 +208,9 @@ private:
 		return types;
 	}
 
-	/// The declaration of a function. Every function is a symbol of the library under its exact name, which need not be
-	/// a C identifier and may clash with a name of the C library, so the C name is `nfn_<index>` and the symbol an
-	/// assembler label: the engine looks module functions up by name, not only the entry point.
+	/// The declaration of a function. Every function is a symbol of the library under its exact name behind a prefix.
+	/// The name need not be a C identifier, so the C name is `nfn_<index>` and the symbol an assembler label: the
+	/// engine looks module functions up by name, not only the entry point.
 	std::string prototype(uint32_t f, bool declaration) const {
 		const auto& record = m_.functions[f];
 		const auto& sig = m_.signatures[record.signature];
@@ -223,7 +223,7 @@ private:
 		}
 		text += ")";
 		if (declaration) {
-			text += " __asm__(" + symbolLabel(std::string(m_.name(record.nameId))) + ")";
+			text += " __asm__(" + symbolLabel(FUNCTION_SYMBOL_PREFIX + std::string(m_.name(record.nameId))) + ")";
 		}
 		return text;
 	}
