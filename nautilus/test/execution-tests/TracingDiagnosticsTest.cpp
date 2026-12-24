@@ -88,6 +88,17 @@ template <int N>
 	return r;
 }
 
+/// Every pass ends in the `return` of its branch, so the next one starts from the beginning.
+template <int N>
+[[maybe_unused]] val<int64_t> manyReturns(val<int64_t> x) {
+	for (static_val<int> i = 0; i < N; i++) {
+		if (x == i) {
+			return x;
+		}
+	}
+	return -x;
+}
+
 template <typename F>
 std::string compileError(F function, const std::function<void(Options&)>& tweak = {}) {
 	auto engine = testing::makeEngine(nirBackend(), tweak);
@@ -121,7 +132,7 @@ TEST_CASE("Diagnostics: NAUT-T002 path explosion and NAUT-T003 replay share", "[
 		options.setOption("tracing.diagnostics.maxPasses", 10);
 		options.setOption("tracing.diagnostics.replayedOperations", 50);
 	});
-	auto compiled = engine.registerFunction(manyBranches<200>);
+	auto compiled = engine.registerFunction(manyReturns<200>);
 	REQUIRE(compiled(5) == 5);
 	auto stats = compiled.getStatistics();
 	REQUIRE(stats != nullptr);
@@ -134,8 +145,8 @@ TEST_CASE("Diagnostics: NAUT-T002 path explosion and NAUT-T003 replay share", "[
 	}
 	INFO(codes);
 	CHECK(codes.find("NAUT-T002") != std::string::npos);
-	// 200 chained branches are one first run and 400 re-runs, which take over 90% of the tracing time. The share is of
-	// wall-clock time: with a few branches, one preemption or page fault in the first run brings it below the half.
+	// 200 branches that return are one first run and 200 re-runs, which take over 90% of the tracing time. The share is
+	// of wall-clock time: with a few branches, one preemption or page fault in the first run brings it below the half.
 	CHECK(codes.find("NAUT-T003") != std::string::npos);
 	const auto* message = stats->find("diagnostics.0.message");
 	REQUIRE(message != nullptr);

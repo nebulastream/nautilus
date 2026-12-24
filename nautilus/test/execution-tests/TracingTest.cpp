@@ -1054,9 +1054,10 @@ TEST_CASE("Tracing statistics: independent branches are replayed", "[tracing][st
 	const bool direct = GENERATE(true, false);
 	CAPTURE(direct);
 	auto stats = statisticsOf(details::createFunctionWrapper(chainedIf10), direct);
-	// ten independent ifs need eleven passes; every re-run steps over the path it follows
-	CHECK(stats.iterations == 11);
-	CHECK(stats.maxScopeIterations == 11);
+	// Ten independent ifs need eleven passes of the 0.3 tracer: one per path, which replays what leads to it. The NIR
+	// tracer goes on after a merge and takes the other side of all ten in its second pass.
+	CHECK(stats.iterations == (direct ? 2 : 11));
+	CHECK(stats.maxScopeIterations == (direct ? 2 : 11));
 	CHECK(stats.replayedOperations > 0);
 	CHECK(stats.rerunMs > 0);
 	// the split covers the re-run time and no more

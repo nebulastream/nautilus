@@ -8,8 +8,8 @@ description: Find out why a function written with `val<T>` traces slowly, fails 
 1. **Get the diagnostics.** Run with `NAUTILUS_OPTIONS="engine.diagnostics=text;engine.logStatistics=true"` (or
    `engine.diagnostics=json` for a tool). Every code is in `docs/diagnostics.md` with its fix.
 2. **Read the tracing statistics** (`engine.logStatistics=true`):
-   - `tracing.iterations`, `tracing.maxScopeIterations`: passes of the traced body. Many passes for one scope mean one
-     pass per explored path.
+   - `tracing.iterations`, `tracing.maxScopeIterations`: passes of the traced body. A chain of branches takes two;
+     many passes for one scope mean early `return`s or nested branches.
    - `tracing.replayedOperations`, `tracing.rerun.share`: the re-run cost. Above about a third of the tracing time, bound the
      replay: `region()` (`docs/region.md`) or the explicit constructs (`docs/control-flow.md`).
    - `tracing.pausedOperations`: the cost of the tail of finished passes; `tracing.unwindPausedPasses=true` removes it.

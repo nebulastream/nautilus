@@ -59,6 +59,20 @@ write-out scratch of `emitFunction`), so a trace allocates only what it outgrows
 there too, bounded so that one huge trace does not tax the small ones after it. Measure with `nautilus-compile-bench`
 and callgrind on `nautilus-tracing-corpus` (the `perf-investigation` skill).
 
+## Exploring branches (`nir/PathExplorer.hpp`)
+
+`PathExplorer` decides the direction of every branch of a scope (the 0.3 tracer keeps `SymbolicExecutionContext`). A pass
+replays the path to the first open branch, flips it and records; where it merges, it goes on through the recording
+(`Mode::Continue`) and flips every open branch it reaches, so a chain of N branches takes two passes and a loop one.
+What to keep in mind when changing the tracer:
+
+- `isFollowing()` is true in a replay *and* after a merge. A replay cannot miss the recording; a pass after a merge can
+  (host state that no `static_val` tracks), so everything that follows must end the pass instead of throwing then.
+- An open branch is flipped after a merge only if its snapshot is the recorded one. `traceBool` takes both at one call,
+  because the tag holds the address of the call.
+- A traced operation handles a merge with `continueAfterMerge()`, never with `pauseAndUnwind()` alone.
+- `tracing.continueAfterMerge=false` ends passes at their first merge; the fuzzer compares both.
+
 ## Frontend features of M2 (NIR tracer)
 
 - **Paused passes (R3, R4, R2).** A paused scope publishes `detail::pausedFast` (`syncAlive`), so the holders of `val<T>`
