@@ -103,7 +103,6 @@ public:
 	void run() {
 		const uint32_t blockCount = static_cast<uint32_t>(blocks_.size());
 		blockLabel_.resize(blockCount);
-		argRegs_.resize(blockCount);
 		for (uint32_t b = 0; b < blockCount; ++b) {
 			blockLabel_[b] = newLabel();
 		}
@@ -121,10 +120,12 @@ public:
 		// registers of the block arguments; those of the entry block are the function's parameters
 		for (uint32_t b = 0; b < blockCount; ++b) {
 			for (uint32_t k = 0; k < blocks_[b].argCount; ++k) {
-				argRegs_[b].push_back(classRegister(blocks_[b].first + k));
+				const auto parameter = classRegister(blocks_[b].first + k);
+				if (b == 0) {
+					out_.argRegs.push_back(parameter);
+				}
 			}
 		}
-		out_.argRegs = argRegs_[0];
 
 		// one pinned register per alloca, laid out with its alignment; the pointers are computed at frame-push time
 		uint32_t allocaOffset = 0;
@@ -211,7 +212,6 @@ private:
 	bool inlining_ = false;                      // the current instructions are those of a callee
 	std::span<const uint32_t> inlinedArguments_; // what the caller passes to it
 	std::vector<uint8_t> predecessors_;          // how many edges enter a block, up to 2
-	std::vector<std::vector<uint16_t>> argRegs_;
 	std::vector<uint16_t> allocaRegs_;
 	std::vector<std::pair<uint16_t, uint64_t>> constInits_;
 	std::vector<uint32_t> constTable_; // an open-addressed hash table of `constInits_`: 1 + the index, or 0
@@ -436,6 +436,10 @@ private:
 		}
 		values_[id].reg = values_[root].reg;
 		return static_cast<uint16_t>(values_[id].reg);
+	}
+
+	uint16_t parameterRegister(uint32_t block, size_t index) const {
+		return static_cast<uint16_t>(values_[blocks_[block].first + index].reg);
 	}
 
 	bool inBlock(const nir::BlockRecord& block, uint32_t id) const {
@@ -1686,7 +1690,7 @@ private:
 			if (uses_.useCount(parameter) == 0) {
 				continue;
 			}
-			const uint16_t dst = argRegs_[target][i];
+			const uint16_t dst = parameterRegister(target, i);
 			const uint16_t src = reg(args[i]);
 			const auto extension = extensionOnEdge(parameter, args[i]);
 			if (dst != src || extension != Extension::None) {
@@ -1955,7 +1959,8 @@ private:
 			if (uses_.useCount(blocks_[yes.join].first + i) == 0) {
 				continue;
 			}
-			const Assignment next {argRegs_[yes.join][i], reg(yes.args[i]), reg(no.args[i]), yes.args[i] != no.args[i]};
+			const Assignment next {parameterRegister(yes.join, i), reg(yes.args[i]), reg(no.args[i]),
+			                       yes.args[i] != no.args[i]};
 			if (next.selects || next.dst != next.ifTrue) {
 				pending.push_back(next);
 			}
@@ -2074,7 +2079,7 @@ private:
 	}
 
 	/// A call of a native helper that cannot throw.
-	void emitHelperCall(void* target, std::vector<Type> argTypes, std::vector<uint16_t> argRegs, Type returnType,
+	void emitHelperCall(void* target, ArgumentList<Type> argTypes, ArgumentList<uint16_t> argRegs, Type returnType,
 	                    uint16_t dst) {
 		CallSite site;
 		site.target = target;
@@ -2085,7 +2090,7 @@ private:
 	}
 
 	struct CallArgs {
-		std::vector<uint16_t> regs;
+		ArgumentList<uint16_t> regs;
 		uint32_t unwind;
 		uint32_t thunk;
 	};
@@ -2093,7 +2098,6 @@ private:
 	CallArgs callArguments(const uint32_t* list) {
 		CallArgs a;
 		const uint32_t argc = list[0];
-		a.regs.reserve(argc + 1); // the target of a capture thunk goes in front
 		for (uint32_t i = 0; i < argc; ++i) {
 			a.regs.push_back(reg(list[1 + i]));
 		}
@@ -2102,11 +2106,10 @@ private:
 		return a;
 	}
 
-	CallSite siteFor(uint32_t signature, std::vector<uint16_t> argRegs) {
+	CallSite siteFor(uint32_t signature, ArgumentList<uint16_t> argRegs) {
 		const auto& sig = m_.signatures[signature];
 		CallSite site;
 		site.returnType = tbcTypeOfWord(sig.result);
-		site.argTypes.reserve(sig.paramCount + 1);
 		for (uint32_t p = 0; p < sig.paramCount; ++p) {
 			site.argTypes.push_back(tbcTypeOfWord(m_.paramType(sig, p)));
 		}
@@ -2181,7 +2184,7 @@ private:
 
 	/// Lowers the body of a callee in place of its call. Its parameters are the registers of the arguments, which
 	/// nothing in one block writes.
-	void lowerInlined(uint32_t id, const nir::Inst& call, uint32_t callee, const std::vector<uint16_t>& args) {
+	void lowerInlined(uint32_t id, const nir::Inst& call, uint32_t callee, const ArgumentList<uint16_t>& args) {
 		const auto caller = std::tuple(insts_, blocks_);
 		auto uses = std::exchange(uses_, nir::UseTable(m_, callee));
 		auto values = std::exchange(values_, {});
@@ -2195,7 +2198,7 @@ private:
 
 		const auto& block = blocks_[0];
 		for (uint32_t k = 0; k < block.argCount; ++k) {
-			values_[block.first + k].reg = args.at(k);
+			values_[block.first + k].reg = args[k];
 		}
 		const uint32_t ret = block.first + block.count - 1;
 		const nir::Ref result = insts_[ret].a == nir::NONE ? nir::NONE : aliased(insts_[ret].a);
@@ -2284,8 +2287,8 @@ private:
 		} else {
 			// the exporter may be code that throws natively (a tier that unwinds): the thunk is a C++ frame that
 			// catches it, as for an external call, so that it does not cross the interpreter
-			site.argTypes.insert(site.argTypes.begin(), Type::ptr);
-			site.argRegs.insert(site.argRegs.begin(), target);
+			site.argTypes.push_front(Type::ptr);
+			site.argRegs.push_front(target);
 			site.target = thunk;
 			emitExternalCall(dst, std::move(site));
 		}
@@ -2308,8 +2311,8 @@ private:
 			}
 			thunk = nirbackend::resolvePointer(m_, args.thunk, host_);
 		}
-		site.argTypes.insert(site.argTypes.begin(), Type::ptr);
-		site.argRegs.insert(site.argRegs.begin(), constSlot(reinterpret_cast<uint64_t>(target)));
+		site.argTypes.push_front(Type::ptr);
+		site.argRegs.push_front(constSlot(reinterpret_cast<uint64_t>(target)));
 		site.target = thunk;
 		emitExternalCall(dst, std::move(site));
 		emitCheckPending(args.unwind);
@@ -2328,8 +2331,8 @@ private:
 		if (args.thunk == nir::NONE) {
 			throw RuntimeException("tbc: an indirect call that may throw names no capture thunk");
 		}
-		site.argTypes.insert(site.argTypes.begin(), Type::ptr);
-		site.argRegs.insert(site.argRegs.begin(), target);
+		site.argTypes.push_front(Type::ptr);
+		site.argRegs.push_front(target);
 		site.target = nirbackend::resolvePointer(m_, args.thunk, host_);
 		emitExternalCall(dst, std::move(site));
 		emitCheckPending(args.unwind);

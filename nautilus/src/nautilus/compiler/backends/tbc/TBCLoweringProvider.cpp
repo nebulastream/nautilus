@@ -984,8 +984,6 @@ private:
 	CallSite buildCallSite(std::span<ir::Operation* const> arguments, Type returnType, RegisterFrame& frame) {
 		CallSite site;
 		site.returnType = returnType;
-		site.argTypes.reserve(arguments.size());
-		site.argRegs.reserve(arguments.size());
 		for (auto* arg : arguments) {
 			site.argTypes.push_back(arg->getStamp());
 			site.argRegs.push_back(frame.getValue(arg->getIdentifier()));
@@ -1047,8 +1045,8 @@ private:
 		// (a pinned constant slot) and the thunk itself is the callee.
 		if (void* thunk = transport.callNeedsCaptureThunk(opt) ? resolveCaptureThunk(opt) : nullptr) {
 			const uint16_t targetReg = constSlot(reinterpret_cast<uint64_t>(opt->getFunctionPtr()));
-			site.argTypes.insert(site.argTypes.begin(), Type::ptr);
-			site.argRegs.insert(site.argRegs.begin(), targetReg);
+			site.argTypes.push_front(Type::ptr);
+			site.argRegs.push_front(targetReg);
 			site.target = thunk;
 			const auto siteIdx = addCallSite(std::move(site));
 			emit(block, Op::CALL_EXT, dst, siteIdx);
@@ -1079,8 +1077,8 @@ private:
 		// (which reads site.target), so the exception is caught in a real C++
 		// frame before crossing dyncall's trampoline.
 		if (void* thunk = transport.callNeedsCaptureThunk(opt) ? resolveCaptureThunk(opt) : nullptr) {
-			site.argTypes.insert(site.argTypes.begin(), Type::ptr);
-			site.argRegs.insert(site.argRegs.begin(), functionReg);
+			site.argTypes.push_front(Type::ptr);
+			site.argRegs.push_front(functionReg);
 			site.target = thunk;
 			const auto siteIdx = addCallSite(std::move(site));
 			emit(block, Op::CALL_EXT, dst, siteIdx);

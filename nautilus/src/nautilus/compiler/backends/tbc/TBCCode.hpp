@@ -3,12 +3,17 @@
 #include "nautilus/compiler/backends/tbc/TBCInstr.hpp"
 #include "nautilus/compiler/backends/tbc/TBCOpcodes.hpp"
 #include "nautilus/tracing/Types.hpp"
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace nautilus::compiler {
@@ -29,6 +34,67 @@ enum class NativeCall : uint8_t {
 	Registers,
 };
 
+/// The arguments of a call site, as a vector with room for eight of them in the object: a program can have thousands of
+/// call sites, and hardly any has more arguments.
+template <class T>
+class ArgumentList {
+	static_assert(std::is_trivially_copyable_v<T>);
+
+public:
+	ArgumentList() = default;
+	ArgumentList(std::initializer_list<T> values) {
+		for (const T value : values) {
+			push_back(value);
+		}
+	}
+	ArgumentList(ArgumentList&& other) noexcept
+	    : size_(std::exchange(other.size_, 0)), inline_(other.inline_), heap_(std::move(other.heap_)) {
+	}
+	ArgumentList& operator=(ArgumentList&& other) noexcept {
+		size_ = std::exchange(other.size_, 0);
+		inline_ = other.inline_;
+		heap_ = std::move(other.heap_);
+		return *this;
+	}
+
+	void push_back(T value) {
+		if (size_ >= inline_.size() && std::has_single_bit(size_)) { // full: the capacity is a power of two
+			auto grown = std::make_unique_for_overwrite<T[]>(size_t {size_} * 2);
+			std::copy(begin(), end(), grown.get());
+			heap_ = std::move(grown);
+		}
+		data()[size_++] = value;
+	}
+	void push_front(T value) {
+		push_back(value);
+		std::rotate(data(), data() + size_ - 1, data() + size_);
+	}
+
+	size_t size() const {
+		return size_;
+	}
+	T* data() {
+		return heap_ != nullptr ? heap_.get() : inline_.data();
+	}
+	const T* data() const {
+		return heap_ != nullptr ? heap_.get() : inline_.data();
+	}
+	const T* begin() const {
+		return data();
+	}
+	const T* end() const {
+		return data() + size_;
+	}
+	T operator[](size_t i) const {
+		return data()[i];
+	}
+
+private:
+	uint32_t size_ = 0;
+	std::array<T, 8> inline_ {};
+	std::unique_ptr<T[]> heap_;
+};
+
 /// Per-call-site record. The instruction stream only carries the record index;
 /// argument registers, types, and the target live here. Used by CALL (internal,
 /// interpreter-native), CALL_EXT (external via dyncall), and CALL_IND (register
@@ -37,8 +103,8 @@ struct CallSite {
 	void* target = nullptr;       // external function pointer (CALL_EXT)
 	uint32_t internalFnIdx = ~0u; // callee index (CALL)
 	Type returnType = Type::v;
-	std::vector<Type> argTypes;    // callee signature, for dyncall marshaling
-	std::vector<uint16_t> argRegs; // caller registers holding the arguments
+	ArgumentList<Type> argTypes;    // callee signature, for dyncall marshaling
+	ArgumentList<uint16_t> argRegs; // caller registers holding the arguments
 
 	NativeCall native = NativeCall::Dynamic;
 	/// The bits of an integer result; the rest of the register is undefined after a native call.
