@@ -874,6 +874,17 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
     return kErrorOk;
   }
 
+  // [Nautilus] Room for the first few live spans of every register, in one allocation. The allocator can reuse a piece
+  // for something else when the spans of its register outgrow it: the pieces have the size of one of its slots.
+  {
+    constexpr size_t kInitialSpansSize = 64;
+    uint8_t* storage = static_cast<uint8_t*>(allocator()->alloc(kInitialSpansSize * numWorkRegs));
+    if (ASMJIT_UNLIKELY(!storage))
+      return DebugUtils::errored(kErrorOutOfMemory);
+    for (i = 0; i < numWorkRegs; i++, storage += kInitialSpansSize)
+      _workRegs[i]->liveSpans().initStorage(storage, kInitialSpansSize);
+  }
+
   ZoneVector<uint32_t> nInstsPerBlock;  // Number of instructions of each RABlock.
 
   ASMJIT_PROPAGATE(nInstsPerBlock.resize(allocator(), numAllBlocks));
@@ -881,12 +892,25 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
   // Calculate GEN/KILL of Each Block
   // --------------------------------
 
+  // [Nautilus] The live bits of all blocks are one allocation.
+  const size_t liveWordsPerBlock = size_t(numBitWords) * RABlock::kLiveCount;
+  const size_t liveWordsSize = liveWordsPerBlock * numReachableBlocks * sizeof(ZoneBitVector::BitWord);
+  ZoneBitVector::BitWord* liveWords = static_cast<ZoneBitVector::BitWord*>(allocator()->alloc(liveWordsSize));
+  if (ASMJIT_UNLIKELY(!liveWords))
+    return DebugUtils::errored(kErrorOutOfMemory);
+  memset(liveWords, 0, liveWordsSize);
+
   for (i = 0; i < numReachableBlocks; i++) {
     RABlock* block = _pov[i];
-    ASMJIT_PROPAGATE(block->resizeLiveBits(numWorkRegs));
+    block->initLiveBits(numWorkRegs, liveWords + i * liveWordsPerBlock, numBitWords);
 
     BaseNode* node = block->last();
     BaseNode* stop = block->first();
+
+    // [Nautilus] The bits of a register in both sets are read and written as whole words.
+    using BitWord = ZoneBitVector::BitWord;
+    BitWord* killWords = block->kill().data();
+    BitWord* genWords = block->gen().data();
 
     uint32_t nInsts = 0;
     for (;;) {
@@ -905,19 +929,25 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
           // Mark as:
           //   KILL - if this VirtReg is killed afterwards.
           //   LAST - if this VirtReg is last in this basic block.
-          if (block->kill().bitAt(workId))
+          ASMJIT_ASSERT(workId < numWorkRegs);
+          const uint32_t wordId = workId / ZoneBitVector::kBitWordSizeInBits;
+          const BitWord bit = BitWord(1) << (workId % ZoneBitVector::kBitWordSizeInBits);
+          const BitWord killWord = killWords[wordId];
+          const BitWord genWord = genWords[wordId];
+
+          if (killWord & bit)
             tiedReg->addFlags(RATiedFlags::kKill);
-          else if (!block->gen().bitAt(workId))
+          else if (!(genWord & bit))
             tiedReg->addFlags(RATiedFlags::kLast);
 
           if (tiedReg->isWriteOnly()) {
             // KILL.
-            block->kill().setBit(workId, true);
+            killWords[wordId] = killWord | bit;
           }
           else {
             // GEN.
-            block->kill().setBit(workId, false);
-            block->gen().setBit(workId, true);
+            killWords[wordId] = killWord & ~bit;
+            genWords[wordId] = genWord | bit;
           }
 
           if (tiedReg->isLeadConsecutive()) {
@@ -1803,6 +1833,12 @@ Error BaseRAPass::runLocalAllocator() noexcept {
   if (!blockCount())
     return kErrorOk;
 
+  // [Nautilus] `spillAfterAllocation()` only acts on registers without a home, which the global allocator leaves behind
+  // when there are more live values than registers.
+  bool allHaveHomes = true;
+  for (const RAWorkReg* workReg : _workRegs)
+    allHaveHomes &= workReg->hasHomeRegId();
+
   // The allocation is done when this reaches zero.
   uint32_t blocksRemaining = reachableBlockCount();
 
@@ -1866,7 +1902,7 @@ Error BaseRAPass::runLocalAllocator() noexcept {
         ASMJIT_PROPAGATE(lra.allocInst(inst));
         if (inst->type() == NodeType::kInvoke)
           ASMJIT_PROPAGATE(emitPreCall(inst->as<InvokeNode>()));
-        else
+        else if (!allHaveHomes)
           ASMJIT_PROPAGATE(lra.spillAfterAllocation(inst));
       }
       node = next;

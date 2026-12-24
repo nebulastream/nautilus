@@ -511,6 +511,13 @@ public:
 
   ASMJIT_INLINE_NODEBUG void swap(RALiveSpans<T>& other) noexcept { _data.swap(other._data); }
 
+  //! [Nautilus] Uses `storage` until more than `size` bytes are needed; `size` is a size class of ZoneAllocator.
+  ASMJIT_INLINE_NODEBUG void initStorage(void* storage, size_t size) noexcept {
+    ASMJIT_ASSERT(empty());
+    _data._data = storage;
+    _data._capacity = uint32_t(size / sizeof(T));
+  }
+
   //! Open the current live span.
   ASMJIT_FORCE_INLINE Error openAt(ZoneAllocator* allocator, uint32_t start, uint32_t end) noexcept {
     bool wasOpen;

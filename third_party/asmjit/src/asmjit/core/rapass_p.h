@@ -239,12 +239,12 @@ public:
   ASMJIT_INLINE_NODEBUG ZoneBitVector& kill() noexcept { return _liveBits[kLiveKill]; }
   ASMJIT_INLINE_NODEBUG const ZoneBitVector& kill() const noexcept { return _liveBits[kLiveKill]; }
 
-  inline Error resizeLiveBits(uint32_t size) noexcept {
-    ASMJIT_PROPAGATE(_liveBits[kLiveIn  ].resize(allocator(), size));
-    ASMJIT_PROPAGATE(_liveBits[kLiveOut ].resize(allocator(), size));
-    ASMJIT_PROPAGATE(_liveBits[kLiveGen ].resize(allocator(), size));
-    ASMJIT_PROPAGATE(_liveBits[kLiveKill].resize(allocator(), size));
-    return kErrorOk;
+  //! [Nautilus] Sets the live bits up for `size` registers; `words` holds zeros, `wordCount` of them per set.
+  inline void initLiveBits(uint32_t size, ZoneBitVector::BitWord* words, uint32_t wordCount) noexcept {
+    for (ZoneBitVector& bits : _liveBits) {
+      bits.initStorage(words, wordCount, size);
+      words += wordCount;
+    }
   }
 
   ASMJIT_INLINE_NODEBUG bool hasEntryAssignment() const noexcept { return _entryPhysToWorkMap != nullptr; }
@@ -533,6 +533,34 @@ public:
       tiedReg->_outRewriteMask |= outRewriteMask;
       tiedReg->_rmSize = uint8_t(Support::max<uint32_t>(tiedReg->rmSize(), rmSize));
       return kErrorOk;
+    }
+  }
+
+  //! [Nautilus] `add()` for a register without a fixed id of an instruction that has no consecutive registers.
+  ASMJIT_FORCE_INLINE void addSimple(RAWorkReg* workReg, RATiedFlags flags, RegMask regMask, uint32_t useRewriteMask, uint32_t outRewriteMask, uint32_t rmSize) noexcept {
+    RegGroup group = workReg->group();
+    RATiedReg* tiedReg = workReg->tiedReg();
+
+    _aggregatedFlags |= flags;
+    _stats.makeUsed(group);
+
+    if (!tiedReg) {
+      ASMJIT_ASSERT(tiedRegCount() < ASMJIT_ARRAY_SIZE(_tiedRegs));
+
+      tiedReg = _cur++;
+      tiedReg->init(workReg->workId(), flags, regMask, BaseReg::kIdBad, useRewriteMask, regMask, BaseReg::kIdBad, outRewriteMask, rmSize);
+      workReg->setTiedReg(tiedReg);
+
+      _count.add(group);
+    }
+    else {
+      tiedReg->addRefCount();
+      tiedReg->addFlags(flags);
+      tiedReg->_useRegMask &= regMask;
+      tiedReg->_useRewriteMask |= useRewriteMask;
+      tiedReg->_outRegMask &= regMask;
+      tiedReg->_outRewriteMask |= outRewriteMask;
+      tiedReg->_rmSize = uint8_t(Support::max<uint32_t>(tiedReg->rmSize(), rmSize));
     }
   }
 
