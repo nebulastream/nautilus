@@ -184,6 +184,17 @@ std::vector<Case> casesFor(Shape s) {
 		f.keep(f.e.vop(VOp::Count, TypeId::I64, m));
 		f.e.vop(VOp::StorePacked, TypeId::Void, f.next(s.bytes()), f.vb(), f.mask(2));
 	});
+	add("storePackedSpare", [=](Body& f) {
+		// (the lanes behind the packed ones are undefined: only the others are looked at, and then all are overwritten)
+		const auto numbers = ext::vec::typeOf(TypeId::I32, s.lanes);
+		const Ref m = f.mask(), at = f.next(s.bytes());
+		f.e.vop(VOp::StorePacked, TypeId::Void, at, f.vb(), m, ext::vec::PACKED_SPARE);
+		const Ref count = f.e.cast(f.e.vop(VOp::Count, TypeId::I64, m), TypeId::I32, 2);
+		const Ref first = f.e.vop(VOp::Cmp, mask, f.e.vop(VOp::Step, numbers, f.e.constant(TypeId::I32, 0), 1),
+		                          f.e.vop(VOp::Splat, numbers, count), 0, 2);
+		f.keep(f.e.vop(VOp::LoadMasked, type, at, first));
+		f.e.vop(VOp::Store, TypeId::Void, at, f.va());
+	});
 	if (const auto offsets = ext::vec::typeOf(TypeId::I64, s.lanes); offsets != TypeId::Void) {
 		const auto stepBack = static_cast<uint32_t>(-static_cast<int32_t>(nir::sizeOf(s.elem)) * 2);
 		add("gather", [=](Body& f) {

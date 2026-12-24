@@ -54,6 +54,7 @@ std::string check(VOp op, const Module& m, const Inst& inst) {
 	switch (op) {
 	case VOp::Shr:
 	case VOp::Scatter:
+	case VOp::StorePacked:
 		allowedFlags = 1;
 		break;
 	case VOp::Cmp:

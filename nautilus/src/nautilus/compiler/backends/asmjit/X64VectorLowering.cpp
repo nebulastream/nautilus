@@ -152,6 +152,14 @@ void X64VectorLowering::useVexForScalars(BaseNode* first) {
 // ---- constants and moves
 // ---------------------------------------------------------------------------------------------
 
+x86::KReg X64VectorLowering::firstLanes(uint32_t lanes) {
+	const KReg k = cc.newKw();
+	const Gp bits = cc.newInt32();
+	cc.mov(bits, Imm((1u << lanes) - 1));
+	cc.kmovw(k, bits);
+	return k;
+}
+
 x86::Mem X64VectorLowering::constant(const void* data, uint32_t size) {
 	return cc.newConst(ConstPoolScope::kLocal, data, size);
 }
@@ -254,7 +262,11 @@ BaseReg X64VectorLowering::lower(const nir::Inst& inst) {
 	case VOp::BNot: {
 		if (s.isMask() && avx512_) {
 			const KReg d = cc.newKw();
-			s.lanes == 8 ? cc.knotb(d, mask(inst.a)) : cc.knotw(d, mask(inst.a));
+			if (s.lanes == 4) {
+				cc.kxorw(d, mask(inst.a), firstLanes(4)); // (nothing may be set behind the lanes)
+			} else {
+				s.lanes == 8 ? cc.knotb(d, mask(inst.a)) : cc.knotw(d, mask(inst.a));
+			}
 			return d;
 		}
 		const uint32_t bytes = s.isMask() ? 32 : s.bytes();
@@ -369,8 +381,11 @@ BaseReg X64VectorLowering::splat(const nir::Inst& inst, Shape s) {
 			} else {
 				cc.movzx(all, in_.gpOperand(inst.a).r8());
 				cc.neg(all);
+				if (s.lanes == 4) {
+					cc.and_(all, Imm(15));
+				}
 			}
-			s.lanes == 8 ? cc.kmovb(d, all) : cc.kmovw(d, all);
+			s.lanes == 16 ? cc.kmovw(d, all) : cc.kmovb(d, all);
 			return d;
 		}
 		const Vec d = cc.newYmm();
@@ -571,7 +586,8 @@ BaseReg X64VectorLowering::compare(const nir::Inst& inst) {
 			break;
 		}
 		if (s.bytes() < 16) {
-			cc.kmovb(d, d); // the compare also saw the unused half of the register
+			// the compare also saw the unused part of the register
+			s.lanes == 4 ? cc.kandw(d, d, firstLanes(4)) : cc.kmovb(d, d);
 		}
 		return d;
 	}
@@ -918,8 +934,10 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 	const uint32_t size = sizeOf(s.elem);
 	auto& pack = packOf(inst.c);
 	const Vec value = vec(inst.b);
+	// no mask into spare room: the CPU cannot hand what a masked store writes on to a load
+	const bool spare = inst.flags == ext::vec::PACKED_SPARE;
 	if (avx512_) {
-		if (!pack.first) {
+		if (!pack.first && !spare) {
 			const Gp bits = cc.newInt32();
 			pack.first = cc.newKw();
 			cc.mov(bits, Imm(-1));
@@ -930,7 +948,8 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 			const Vec packed = newVec(s.bytes());
 			cc.k(mask(inst.c)).z();
 			size == 4 ? cc.vpcompressd(packed, value) : cc.vpcompressq(packed, value);
-			maskedStore(in_.addressOperand(inst.a, s.bytes()), packed, *pack.first, size);
+			const auto to = in_.addressOperand(inst.a, s.bytes());
+			spare ? storePlain(to, packed) : maskedStore(to, packed, *pack.first, size);
 			return;
 		}
 		// 32-bit lanes for the way: packing narrow ones needs AVX-512 VBMI2
@@ -938,7 +957,8 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 		extend(wide, value, size, 4, false);
 		cc.k(mask(inst.c)).z().vpcompressd(wide, wide);
 		truncate(narrow, wide, 4, size, s.lanes);
-		maskedStore(in_.addressOperand(inst.a, std::max(s.bytes(), 16u)), narrow, *pack.first, size);
+		const auto to = in_.addressOperand(inst.a, std::max(s.bytes(), 16u));
+		spare ? storePlain(in_.addressOperand(inst.a, s.bytes()), narrow) : maskedStore(to, narrow, *pack.first, size);
 		return;
 	}
 	const auto& tables = packTables();
@@ -957,6 +977,10 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 		cc.mov(table, Imm(reinterpret_cast<uintptr_t>(tables.four.data())));
 		cc.shl(bits, Imm(4));
 		cc.vpermilps(packed, value, x86::xmmword_ptr(table, bits));
+	}
+	if (spare) {
+		storePlain(in_.addressOperand(inst.a, s.bytes()), packed);
+		return;
 	}
 	// the window starts so many lanes before the end of the set ones
 	const Gp from = cc.newInt64();

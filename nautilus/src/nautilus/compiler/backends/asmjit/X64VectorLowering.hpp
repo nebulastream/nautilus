@@ -93,6 +93,8 @@ private:
 		return 32 / lanes;
 	}
 
+	/// The mask of the first lanes.
+	KReg firstLanes(uint32_t lanes);
 	Mem constant(const void* data, uint32_t size);
 	void broadcastConstant(const Vec& dst, uint64_t bits, uint32_t elemBytes);
 	void zero(const Vec& dst);

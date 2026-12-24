@@ -3,6 +3,7 @@
 #include "nautilus/passes/Passes.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <functional>
 #include <map>
 #include <set>
@@ -41,7 +42,7 @@ namespace {
 /// Loops that are larger, or that need more range checks, are left alone.
 constexpr size_t MAX_LOOP_INSTS = 1024, MAX_CHECKS = 64;
 /// The values a buffer of an ordered float sum holds when it is emptied.
-constexpr uint32_t BUFFER_ROWS = 128;
+constexpr uint32_t BUFFER_ROWS = 64;
 
 /// One `state = state op value` of a row, for the rows of `mask` (NONE: all).
 struct Update {
@@ -109,7 +110,10 @@ public:
 		if (!recognize()) {
 			return false;
 		}
-		lanesPerStep_ = std::min(config_.target.bytes / std::max(widest_, 4u), ext::vec::MAX_LANES);
+		// a float sum is added up value by value beside the vectors, and that is up to 1.7 times slower while a CPU
+		// works on 64-byte vectors
+		const uint32_t bytes = found_.orderedSum ? std::min(config_.target.bytes, 32u) : config_.target.bytes;
+		lanesPerStep_ = std::min(bytes / std::max(widest_, 4u), ext::vec::MAX_LANES);
 		windows_ = config_.noOverlap || !found_.gather ? 0 : stores_.size();
 		if (!recognize()) {
 			return false;
@@ -1764,7 +1768,8 @@ private:
 			for (const size_t s : b.sums) {
 				auto& k = kept_[s];
 				const auto type = static_cast<TypeId>(header_.insts[k.k].inst.type);
-				fn_.allocas.push_back({(BUFFER_ROWS + lanesPerStep_) * nir::sizeOf(type), 16});
+				// (a step more than the limit, and the padding)
+				fn_.allocas.push_back({(BUFFER_ROWS + 2 * lanesPerStep_) * nir::sizeOf(type), 16});
 				e_.at = &splats_;
 				k.slot = e_.op(Op::Alloca, TypeId::Ptr, static_cast<uint32_t>(fn_.allocas.size() - 1));
 				const Ref offset = body([&] { return e_.mul(from, e_.i64(nir::sizeOf(type))); });
@@ -1773,7 +1778,7 @@ private:
 				if (b.mask == NONE) {
 					e_.vop(VOp::Store, TypeId::Void, p, k.value);
 				} else {
-					e_.vop(VOp::StorePacked, TypeId::Void, p, k.value, b.mask);
+					e_.vop(VOp::StorePacked, TypeId::Void, p, k.value, b.mask, ext::vec::PACKED_SPARE);
 				}
 			}
 		}
@@ -1856,7 +1861,7 @@ private:
 			again(sumArgs, countArgs);
 			std::vector<Ref> unchanged = sums;
 			unchanged.insert(unchanged.end(), counts.begin(), counts.end());
-			const uint32_t drain = emitDrain(tail, sums, counts, [&](std::vector<Ref> after) {
+			const uint32_t drain = emitDrain(tail, true, sums, counts, [&](std::vector<Ref> after) {
 				after.insert(after.end(), counts.size(), e_.i64(0));
 				e_.br(latch.uid, after);
 			});
@@ -1879,6 +1884,11 @@ private:
 			}
 			left.push_back(s);
 		}
+		std::vector<Ref> filled;
+		for (const auto& b : buffers_) {
+			filled.push_back(b.countArg);
+		}
+		padBuffers(filled); // while there are vectors
 		e_.vop(VOp::End, TypeId::Void, 0);
 		const auto toOriginal = [&](const std::vector<Ref>& states) {
 			std::vector<Ref> list(header_.argCount(), NONE);
@@ -1898,12 +1908,8 @@ private:
 		if (buffers_.empty()) {
 			toOriginal(left);
 		} else {
-			std::vector<Ref> filled;
-			for (const auto& b : buffers_) {
-				filled.push_back(b.countArg);
-			}
 			const uint32_t drain =
-			    emitDrain(last, left, filled, [&](const std::vector<Ref>& after) { toOriginal(after); });
+			    emitDrain(last, false, left, filled, [&](const std::vector<Ref>& after) { toOriginal(after); });
 			e_.at = &exit.insts;
 			e_.br(drain);
 		}
@@ -2011,10 +2017,55 @@ private:
 		return ok;
 	}
 
+	/// The first address of a range that `rows` rows use, and the one behind it.
+	std::pair<Ref, Ref> limitsAt(const Range& r, Ref rows) {
+		const Ref from = r.base == NONE ? e_.i64(0) : asInt(r.base), size = e_.i64(r.size);
+		if (r.perState != 0) {
+			const Ref cursor = asInt(initial(r.state));
+			const Ref first =
+			    once([&] { return e_.add(from, once([&] { return e_.mul(cursor, e_.i64(r.perState)); })); });
+			const Ref length = once([&] { return e_.mul(rows, size); });
+			return {first, once([&] { return e_.add(first, length); })};
+		}
+		if (r.perRow == 0) {
+			return {from, once([&] { return e_.add(from, size); })};
+		}
+		// the first element to the end of the last one, in the order of the addresses
+		const Ref span = once([&] { return e_.mul(rows, e_.i64(r.perRow)); });
+		const Ref other = once([&] { return e_.add(from, span); });
+		if (r.perRow > 0) {
+			// (a stride below the size reads past its last step)
+			const int64_t past = std::max<int64_t>(0, static_cast<int64_t>(r.size) - r.perRow);
+			return {from, once([&] { return e_.add(other, e_.i64(past)); })};
+		}
+		return {other, once([&] { return e_.add(from, size); })};
+	}
+
+	/// The values that one round of the loop in `emitDrain` adds.
+	[[nodiscard]] uint32_t drainRound() const {
+		return std::min<uint32_t>(lanesPerStep_, 8);
+	}
+
+	/// Fills the last round of every buffer with -0.0, which changes no sum.
+	void padBuffers(const std::vector<Ref>& counts) {
+		for (size_t i = 0; i < buffers_.size(); ++i) {
+			for (const size_t s : buffers_[i].sums) {
+				const auto type = static_cast<TypeId>(header_.insts[kept_[s].k].inst.type);
+				const Ref nothing = e_.constant(type, type == TypeId::F64 ? std::bit_cast<uint64_t>(-0.0)
+				                                                          : std::bit_cast<uint32_t>(-0.0f));
+				const Ref offset = e_.mul(counts[i], e_.i64(nir::sizeOf(type)));
+				e_.vop(VOp::Store, TypeId::Void, e_.add(kept_[s].slot, offset),
+				       e_.vop(VOp::Splat, vectorOf(type), nothing));
+			}
+		}
+	}
+
 	/// Loops that add the values of the buffers to `sums`, in order; `then` ends the last block with the new sums.
-	/// Returns the block to enter.
+	/// Returns the block to enter. The buffers are padded (`padBuffers`), so a round adds several values without a
+	/// branch, and the additions run while the CPU already does the next steps.
 	template <class F>
-	uint32_t emitDrain(std::vector<MBlock>& out, std::vector<Ref> sums, const std::vector<Ref>& counts, F&& then) {
+	uint32_t emitDrain(std::vector<MBlock>& out, bool pad, std::vector<Ref> sums, const std::vector<Ref>& counts,
+	                   F&& then) {
 		std::vector<uint32_t> heads;
 		for (size_t i = 0; i <= buffers_.size(); ++i) {
 			heads.push_back(fn_.freshBlockUid());
@@ -2033,6 +2084,9 @@ private:
 			return args;
 		};
 		e_.at = &entry.insts;
+		if (pad) {
+			padBuffers(counts);
+		}
 		e_.br(heads[0], enterArgs(0));
 		out.push_back(std::move(entry));
 		for (size_t i = 0; i < buffers_.size(); ++i) {
@@ -2049,12 +2103,17 @@ private:
 			const Ref more = e_.cmp(2, j, counts[i]);
 			e_.condbr(more, body.uid, {}, heads[i + 1], enterArgs(i + 1), 0.98);
 			e_.at = &body.insts;
-			std::vector<Ref> args {e_.add(j, e_.i64(1))};
+			std::vector<Ref> args {e_.add(j, e_.i64(drainRound()))};
 			for (size_t s = 0; s < running.size(); ++s) {
 				const auto type = e_.typeOf(running[s]);
 				const Ref offset = e_.mul(j, e_.i64(nir::sizeOf(type)));
-				const Ref x = e_.load(type, e_.add(kept_[buffers_[i].sums[s]].slot, offset));
-				args.push_back(e_.op(Op::Add, type, running[s], x));
+				const Ref first = e_.add(kept_[buffers_[i].sums[s]].slot, offset);
+				Ref sum = running[s];
+				for (uint32_t v = 0; v < drainRound(); ++v) {
+					const Ref at = v == 0 ? first : e_.add(first, e_.i64(v * nir::sizeOf(type)));
+					sum = e_.op(Op::Add, type, sum, e_.load(type, at));
+				}
+				args.push_back(sum);
 			}
 			e_.br(head.uid, args);
 			out.push_back(std::move(head));

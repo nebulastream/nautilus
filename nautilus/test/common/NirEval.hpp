@@ -220,6 +220,12 @@ inline void Evaluator::vectorOp(Frame& fr, uint32_t id, const Inst& inst) const 
 			}
 			next += on || op != VOp::StorePacked ? sizeOf(v.elem) : 0;
 		}
+		if (op == VOp::StorePacked && inst.flags == ext::vec::PACKED_SPARE) {
+			// what is behind is undefined: something that a sum or a compare notices
+			for (const uint64_t end = get(fr, inst.a) + v.bytes(); next < end; next += sizeOf(v.elem)) {
+				writeMemory(next, 0x4142434445464748, v.elem);
+			}
+		}
 		return;
 	}
 	case VOp::Scatter: {

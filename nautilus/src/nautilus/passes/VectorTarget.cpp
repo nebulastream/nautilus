@@ -57,7 +57,7 @@ bool VectorTarget::fits(ext::vec::Shape shape) const {
 	case Isa::Avx2:
 		return (shape.lanes == 4 || shape.lanes == 8) && size <= 32;
 	case Isa::Avx512:
-		return shape.lanes >= 8 && size <= 64;
+		return shape.lanes >= 4 && size <= 64;
 	default:
 		return isa == Isa::Llvm;
 	}

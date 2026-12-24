@@ -275,6 +275,11 @@ private:
 		if (narrow) {
 			value = M::arith::TruncIOp::create(b_, loc_, type, value);
 		}
+		if (inst_.flags == ext::vec::PACKED_SPARE) {
+			auto store = M::LLVM::StoreOp::create(b_, loc_, value, v_[0]);
+			store.setAlignment(elementBytes(value));
+			return;
+		}
 		// the first `count` lanes
 		const auto lanes = static_cast<unsigned>(type.getNumElements());
 		const auto i32 = b_.getI32Type();

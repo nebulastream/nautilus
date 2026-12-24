@@ -1113,7 +1113,7 @@ saturate.
 | `core.vload_masked` | `ptr`, M → V | reads only the elements of lanes that are on; the others are 0 |
 | `core.vstore` | `ptr`, V | |
 | `core.vstore_masked` | `ptr`, V, M | writes only the elements of lanes that are on |
-| `core.vstore_packed` | `ptr`, V, M | writes the lanes that are on, in order, to consecutive elements from the address, and nothing else |
+| `core.vstore_packed` | `ptr`, V, M | writes the lanes that are on, in order, to consecutive elements from the address, and nothing else; with flags 1 the rest of a whole vector from the address is writable too and undefined afterwards (a buffer), so the store needs no mask |
 | `core.vgather` | `ptr`, V of `i64` offsets in bytes, M → V | lane *k* from a + b[*k*] if it is on, else 0 |
 | `core.vscatter` | list: `ptr`, V of `i64` offsets, V, M | lane by lane in order; flags 0: stores the lane, 1: adds it to the element |
 | `core.vcount` | M → `i64` | number of lanes that are on |

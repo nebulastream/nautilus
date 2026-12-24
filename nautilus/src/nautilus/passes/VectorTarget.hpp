@@ -13,7 +13,7 @@ struct VectorTarget {
 		None,   ///< no vector registers: every vector value is split into scalars
 		Neon,   ///< AsmJit, 16-byte registers, masks are vectors
 		Avx2,   ///< AsmJit, 32-byte registers, masks are vectors
-		Avx512, ///< AsmJit, 64-byte registers with mask registers (F, BW, DQ and VL)
+		Avx512, ///< AsmJit, registers of up to 64 bytes and mask registers (F, BW, DQ and VL)
 		Llvm,   ///< LLVM lowers every operation itself, for the CPU it finds
 	};
 	Isa isa = Isa::None;
