@@ -83,7 +83,7 @@ void call(const NautilusOpaqueCallable& entry, const NautilusScalar* args, size_
 	try {
 		entry.call(args, &value.as);
 	} catch (const std::exception& e) {
-		throw ApiError(NAUTILUS_ERROR_EXCEPTION, e.what());
+		throw ApiError(NAUTILUS_ERROR_EXCEPTION, messageOf(e));
 	} catch (...) {
 		throw ApiError(NAUTILUS_ERROR_EXCEPTION, "the compiled function threw");
 	}
@@ -172,7 +172,7 @@ compileLinked(NautilusEngineRef engine, const SealedModule& module,
 				session->commit(state);
 			}
 		} catch (const link::LinkError& e) {
-			throw ApiError(NAUTILUS_ERROR_LINK_FAILED, e.what());
+			throw ApiError(NAUTILUS_ERROR_LINK_FAILED, messageOf(e));
 		}
 	});
 	return new NautilusOpaqueExecutable(std::move(state), module.functions);
@@ -194,8 +194,10 @@ NautilusEngineRef nautilus_engine_create(NautilusOptionsRef options) {
 		    engine->engine.createModule().getOptions().getOptionOrDefault<std::string>("engine.backend", "");
 		if (!pinned.empty()) {
 			const auto* registry = nautilus::compiler::CompilationBackendRegistry::getInstance();
-			check(registry->hasBackend(pinned), NAUTILUS_ERROR_UNAVAILABLE,
-			      "engine.backend names a backend that is not available in this build");
+			if (!registry->hasBackend(pinned)) {
+				throw ApiError(NAUTILUS_ERROR_UNAVAILABLE,
+				               "engine.backend is '" + pinned + "', which this build does not have");
+			}
 		}
 		if (options != nullptr && options->resolver) {
 			engine->engine.setSymbolResolver(options->resolver);

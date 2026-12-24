@@ -285,6 +285,23 @@ TEST_CASE("C API: a function can have the name of one of the C library", "[c-api
 	}
 }
 
+TEST_CASE("C API: a message is for people, without a stack trace", "[c-api]") {
+	const auto unknown = withOption("engine.backend", "abacus");
+	CHECK(nautilus_engine_create(unknown.get()) == nullptr);
+	CHECK(lastError().find("'abacus'") != std::string::npos);
+
+	const Engine engine(nautilus_engine_create(nullptr));
+	const Module module(nautilus_module_create());
+	const auto f = addFunction(module, "f", NAUTILUS_TYPE_VOID, {});
+	nautilus_build_call_imported(f, str("nowhere"), str("g"), NAUTILUS_IMPORT_MAY_THROW, NAUTILUS_TYPE_VOID, nullptr,
+	                             0);
+	REQUIRE(nautilus_function_finish(f) == NAUTILUS_OK);
+	CHECK(nautilus_engine_compile(engine.get(), module.get(), nullptr) == nullptr);
+	CHECK(lastError().find("nowhere") != std::string::npos);
+	CHECK(lastError().find('#') == std::string::npos);
+	CHECK(lastError().find('\n') == std::string::npos);
+}
+
 #ifndef ENABLE_SIGNAL_HANDLERS
 TEST_CASE("C API: the library leaves the signal handlers of the process alone", "[c-api]") {
 	// Catch2 handles SIGSEGV, SIGABRT and others itself while a test runs
