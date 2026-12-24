@@ -111,6 +111,7 @@ public:
 		out_.code.reserve(insts_.size() + 8);
 		findIfs();
 		analyzeValues();
+		nearOffsets_ = (insts_.size() + inlinedInsts_) * 8 + m_.extra.size() * 4 < 32000;
 		if (program_.forJit) {
 			findCounters(); // the interpreter extends an index as part of the instruction that uses it
 		}
@@ -238,9 +239,10 @@ private:
 	std::vector<std::function<void()>> cold_;
 	uint32_t exitLabel_ = kUnbound;
 	uint32_t lastBound_ = kUnbound; // the position of the last bound label
+	size_t inlinedInsts_ = 0;       // the size of the callees that may be inlined, for every call of one
 	/// Whether every offset in this function fits into 16 bits: an instruction becomes at most eight words, and an
 	/// argument of an edge (an entry of `extra`) a move.
-	const bool nearOffsets_ = insts_.size() * 8 + m_.extra.size() * 4 < 32000;
+	bool nearOffsets_ = false;
 	uint32_t currentBlock_ = 0;
 	uint32_t nextBlock_ = kUnbound; // the block emitted next, for fall-through
 
@@ -324,6 +326,9 @@ private:
 			}
 			const auto packed = static_cast<uint32_t>(target - static_cast<int32_t>(fixup.at));
 			if (fixup.field == Fixup::Field::Else) {
+				if (static_cast<int16_t>(packed) != static_cast<int32_t>(packed)) {
+					throw RuntimeException("tbc: a branch is too far for its 16-bit offset");
+				}
 				out_.code[fixup.at + 1].c = static_cast<uint16_t>(packed);
 			} else if (fixup.field == Fixup::Field::SecondWord) {
 				out_.code[fixup.at + 1].a = static_cast<uint16_t>(packed & 0xFFFF);
@@ -764,9 +769,15 @@ private:
 						              : foldsIntoUsers(block, id, inst, users));
 						folds |= folded;
 						break;
+					case N::Call: {
+						const auto& callee = m_.callees.at(inst.a);
+						if (static_cast<CalleeKind>(callee.kind) == CalleeKind::Internal && isSmall(callee.target)) {
+							inlinedInsts_ += m_.functionInsts(callee.target).size();
+						}
+						[[fallthrough]];
+					}
 					case N::Div:
 					case N::Rem:
-					case N::Call:
 					case N::CallIndirect:
 						if (lastPadEntry_[b] == 0 && entersPad(inst)) {
 							lastPadEntry_[b] = id;
@@ -1314,8 +1325,8 @@ private:
 		}
 		static constexpr int kIndices[] = {-1, -1, 0, 1, -1, -1, -1, -1, 2, 3}; // i32 i64 f32 f64
 		if (kIndices[type] < 0 || lastBound_ == out_.code.size() || !nir::isValueRef(value) ||
-		    uses_.useCount(value) != 1) {
-			return false;
+		    uses_.useCount(value) != 1 || values_[value].folded) {
+			return false; // (a folded cast names the register of its operand, which may have other users)
 		}
 		if (program_.forJit && (previous.b == sum || previous.c == sum)) {
 			return false; // the stencils keep the sum in a register of its own
@@ -2116,18 +2127,26 @@ private:
 		return static_cast<TypeId>(inst.type) == TypeId::Void ? kNoReg : defineResult(id);
 	}
 
+	/// Whether a function has the size of one that is inlined.
+	bool isSmall(uint32_t function) const {
+		constexpr size_t kMaxOperations = 24;
+		const auto& record = m_.functions[function];
+		if (record.blockCount != 1 || record.allocaCount != 0) {
+			return false;
+		}
+		const size_t size = m_.functionInsts(function).size(), argCount = m_.functionBlocks(function)[0].argCount;
+		return size > argCount && size - argCount <= kMaxOperations;
+	}
+
 	/// Whether a callee is one small block of plain value operations: less work than a call of it. It is still
 	/// compiled, for other callers and as an export.
 	bool isInlinable(uint32_t callee) const {
-		constexpr size_t kMaxOperations = 24;
-		const auto& record = m_.functions[callee];
-		if (inlining_ || callee == f_ || record.blockCount != 1 || record.allocaCount != 0) {
+		if (inlining_ || callee == f_ || !isSmall(callee)) {
 			return false;
 		}
 		const auto insts = m_.functionInsts(callee);
 		const uint32_t argCount = m_.functionBlocks(callee)[0].argCount;
-		if (insts.size() <= argCount || insts.size() - argCount > kMaxOperations ||
-		    static_cast<N>(insts.back().op) != N::Ret) {
+		if (static_cast<N>(insts.back().op) != N::Ret) {
 			return false;
 		}
 		return std::ranges::all_of(insts.subspan(argCount, insts.size() - argCount - 1), [](const nir::Inst& inst) {
@@ -2188,9 +2207,9 @@ private:
 				start = out_.code.size();
 				lowerInstruction(k);
 				// (`addsToPrevious` writes it with the instruction in front)
-				start = k != result                                             ? SIZE_MAX
-				        : start == out_.code.size() && addsImmediate(start - 1) ? start - 1
-				                                                                : start;
+				start = k != result                                                          ? SIZE_MAX
+				        : start == out_.code.size() && start > 0 && addsImmediate(start - 1) ? start - 1
+				                                                                             : start;
 				releaseAfter(k);
 			}
 		}

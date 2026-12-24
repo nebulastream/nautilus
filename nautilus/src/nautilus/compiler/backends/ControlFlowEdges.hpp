@@ -48,6 +48,9 @@ inline std::vector<ControlFlowEdge>::const_iterator firstEdgeTo(const std::vecto
 /// edge to `trueBlock`; the header dominates the block. Gives up (false) on large loop bodies.
 inline bool onlyThrough(const std::vector<ControlFlowEdge>& edges, uint32_t header, uint32_t trueBlock,
                         uint32_t block) {
+	if (block == header) {
+		return false; // it runs before the branch
+	}
 	constexpr size_t MAX_BLOCKS = 64;
 	std::vector<uint32_t> seen {block};
 	for (size_t i = 0; i < seen.size(); ++i) {

@@ -8,7 +8,10 @@
 #include <catch2/catch_all.hpp>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
+#include <string>
+#include <vector>
 
 // Guards the quality of the bytecode that `tbc` on NIR emits for small loops: the interpreter pays for every
 // instruction of the body, so each of these tests holds the exact code. A change that makes it shorter is welcome to
@@ -112,6 +115,7 @@ struct Lowered {
 	int64_t instructions;
 	int64_t registers;
 	std::string listing;
+	std::unique_ptr<Executable> executable;
 };
 
 Lowered lowerToTbc(const char* text, const char* mode = "interp") {
@@ -148,6 +152,7 @@ Lowered lowerToTbc(const char* text, const char* mode = "interp") {
 	result.listing = buffer.str();
 	std::error_code ignored;
 	std::filesystem::remove_all(path.parent_path(), ignored);
+	result.executable = std::move(executable);
 	return result;
 }
 
@@ -358,6 +363,45 @@ TEST_CASE("tbc on NIR: the copy-and-patch mode keeps loop counters extended and 
 	REQUIRE_FALSE(contains(divisions.listing, "MOD_ui64"));
 }
 #endif
+
+// A branch that is not taken may continue at an offset of 16 bits; the calls below become far more code than that.
+TEST_CASE("tbc on NIR: a loop full of inlined calls is longer than a short offset") {
+	std::stringstream text;
+	text << "nir 1.0\ncallee #c0 = internal @leaf : (i64) -> i64\n\nfunc @leaf : (i64) -> i64 {\n^b0(%0: i64):\n"
+	     << "  %1 = cmp.lt.s %0, 1000000:i64\n";
+	int next = 2;
+	for (; next < 24; ++next) {
+		text << "  %" << next << " = select %1, %" << (next == 2 ? 0 : next - 1) << ", 7:i64\n";
+	}
+	text << "  ret %" << next - 1 << "\n}\n\nfunc export @loop : (i64, ptr) -> i64 {\n^b0(%0: i64, %1: ptr):\n"
+	     << "  %2 = cmp.lt.s %0, 100:i64\n  condbr %2, ^b1, ^b2\n^b1:\n";
+	next = 4;
+	for (int calls = 0; calls < 900; ++calls) {
+		text << "  %" << next++ << " = call #c0(%0)\n";
+	}
+	// (*%1 counts, so that the edges have no moves; another block follows, so that both targets are far away)
+	const int old = next, count = next + 1, test = next + 3;
+	text << "  %" << old << " = load %1 : i64\n  %" << count << " = add %" << old << ", 1:i64\n  store %1, %" << count
+	     << "\n  %" << test << " = cmp.ge.s %" << count << ", 3:i64\n  condbr %" << test
+	     << ", ^b3, ^b1\n^b2:\n  store %1, 5:i64\n  br ^b3\n^b3:\n  %" << test + 4 << " = load %1 : i64\n  ret %"
+	     << test + 4 << "\n}\n";
+	const auto module = text.str();
+	std::vector<const char*> modes = {"interp"};
+#ifdef ENABLE_TBC_JIT
+	if (tbc::jit::jitRuntimeAvailable()) {
+		modes.push_back("jit");
+	}
+#endif
+	for (const char* mode : modes) {
+		const auto lowered = lowerToTbc(module.c_str(), mode);
+		INFO(mode << " " << lowered.instructions);
+		REQUIRE(lowered.instructions > 33000);
+		auto loop = lowered.executable->getInvocableMember<int64_t, int64_t, int64_t*>("loop");
+		int64_t counter = 0;
+		REQUIRE(loop(1, &counter) == 3);
+		REQUIRE(loop(100, &counter) == 5);
+	}
+}
 
 } // namespace nautilus::compiler
 

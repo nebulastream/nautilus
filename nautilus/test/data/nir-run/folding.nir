@@ -302,3 +302,37 @@ func export @joinNarrow : (i64, i8 zext) -> i8 zext {
 }
 ; run @joinNarrow(2748, 10) = 171
 ; run @joinNarrow(2748, 9) = 7
+
+; a sum adds the low half of a loaded or multiplied value, which is read again as a whole
+func export @addNarrowedLoad : (ptr, i64, i32 sext) -> i32 sext {
+  alloca 16 align 8
+^b0(%0: ptr, %1: i64, %2: i32):
+  %3 = alloca 0
+  store %3, 100000:i32
+  %5 = add %2, %2
+  %6 = mul %1, 4:i64
+  %7 = add %3, %6
+  %8 = load %7 : i32
+  %9 = cast.trunc %8 : i16
+  %10 = cast.sext %9 : i32
+  %11 = add %5, %10
+  %12 = cast.trunc %11 : i16
+  %13 = cast.sext %12 : i32
+  %14 = add %13, %8
+  ret %14
+}
+; run @addNarrowedLoad(buf, 0, 1) = 68930
+
+func export @addNarrowedProduct : (i32 sext, i32 sext, i32 sext) -> i32 sext {
+^b0(%0: i32, %1: i32, %2: i32):
+  %3 = add %2, %2
+  %4 = mul %0, %1
+  %5 = cast.trunc %4 : i16
+  %6 = cast.sext %5 : i32
+  %7 = add %3, %6
+  %8 = cast.trunc %7 : i16
+  %9 = cast.sext %8 : i32
+  %10 = add %9, %4
+  ret %10
+}
+; run @addNarrowedProduct(300, 300, 1) = 114466
