@@ -7,6 +7,7 @@
 #include "nautilus/compiler/backends/asmjit/AsmJitCodeMarks.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitStackSlot.hpp"
+#include "nautilus/compiler/backends/asmjit/LoopInvariants.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
@@ -155,7 +156,8 @@ struct Fn {
 	std::span<const nir::BlockRecord> blocks;
 	std::vector<BaseReg> regs;
 	std::vector<uint32_t> useCount;
-	std::vector<uint32_t> blockOf;
+	std::vector<uint32_t> blockOf;     ///< the block that computes the instruction: its own, or see `invariants`
+	LoopInvariants invariants;         ///< the instructions that are computed ahead of a loop
 	std::vector<uint32_t> addressUses; ///< uses as the address of a load or store that the address fits
 	std::vector<uint32_t> scaledUses;  ///< uses as the scaled index of a foldable address add in the same block
 	std::vector<uint8_t> deferred;
@@ -201,6 +203,7 @@ public:
 		lazyNarrowing_ = options.getOptionOrDefault<bool>("asmjit.enableLazyNarrowing", true);
 		addressFusion_ = options.getOptionOrDefault<bool>("asmjit.enableAddressFusion", true);
 		inlining_ = options.getOptionOrDefault<bool>("asmjit.enableInlining", true);
+		invariantHoisting_ = options.getOptionOrDefault<bool>("asmjit.enableInvariantHoisting", true);
 		loopRotation_ = options.getOptionOrDefault<bool>("asmjit.enableLoopRotation", true);
 		constantDivision_ = options.getOptionOrDefault<bool>("asmjit.enableConstantDivision", true);
 		ifConversion_ = options.getOptionOrDefault<bool>("asmjit.enableIfConversion", true);
@@ -243,6 +246,9 @@ public:
 		}
 		if (statistics_ != nullptr && branchFusion_ && loopRotation_) {
 			statistics_->add("asmjit.lowering.rotatedLoops", rotatedLoops_);
+		}
+		if (statistics_ != nullptr && invariantHoisting_) {
+			statistics_->add("asmjit.lowering.hoistedInvariants", hoistedInvariants_);
 		}
 		if (statistics_ != nullptr && branchFusion_ && selectCmov_) {
 			statistics_->add("asmjit.lowering.fusedSelects", fusedSelects_);
@@ -297,12 +303,12 @@ private:
 	Fn* f_ = nullptr;
 
 	bool branchFusion_ = true, constFolding_ = true, selectCmov_ = true, lazyNarrowing_ = true, addressFusion_ = true,
-	     inlining_ = true, loopRotation_ = true, tailDuplication_ = true, constantDivision_ = true,
-	     ifConversion_ = true;
+	     inlining_ = true, loopRotation_ = true, invariantHoisting_ = true, tailDuplication_ = true,
+	     constantDivision_ = true, ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
 	int64_t chainedCompares_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
-	        duplicatedTails_ = 0, fusedSelects_ = 0, constantDivisions_ = 0, convertedIfs_ = 0;
+	        hoistedInvariants_ = 0, duplicatedTails_ = 0, fusedSelects_ = 0, constantDivisions_ = 0, convertedIfs_ = 0;
 
 	Fn& F() {
 		return *f_;
@@ -519,6 +525,11 @@ private:
 			for (uint32_t i = 0; i < f.blocks[b].count; ++i) {
 				f.blockOf[f.blocks[b].first + i] = b;
 			}
+		}
+		f.invariants.clear();
+		if (invariantHoisting_) {
+			f.invariants.find(m_, f.insts, f.blocks, f.blockOf);
+			hoistedInvariants_ += static_cast<int64_t>(f.invariants.size());
 		}
 		for (uint32_t id = 0; id < n; ++id) {
 			nir::forEachRef(f.insts[id], m_.extra.data(), nir::Level::SSA, [&](const uint32_t& ref) {
@@ -816,9 +827,16 @@ private:
 		f.nextBlock = blockAfter(b);
 		cc.bind(f.labels[b]);
 		const auto& block = f.blocks[b];
-		for (uint32_t k = block.argCount; k < block.count; ++k) {
-			lowerInstruction(block.first + k);
+		const uint32_t last = block.first + block.count - 1;
+		for (uint32_t id = block.first + block.argCount; id < last; ++id) {
+			if (!isComputedAhead(id)) {
+				lowerInstruction(id);
+			}
 		}
+		for (const auto& [entry, id] : f.invariants.at(b)) {
+			lowerInstruction(id);
+		}
+		lowerInstruction(last);
 	}
 
 	void emitDefaultReturn(TypeId t) {
@@ -850,6 +868,11 @@ private:
 	}
 
 	// ---- instructions -----------------------------------------------------------------------------------------
+
+	/// Whether instruction `id` is computed ahead of the loop that it stands in.
+	bool isComputedAhead(uint32_t id) const {
+		return f_->invariants.contains(id, f_->blocks, f_->blockOf);
+	}
 
 	void lowerInstruction(uint32_t id) {
 		marks_.mark(cc, F().index, id);
@@ -2127,10 +2150,15 @@ private:
 			return false;
 		}
 		const auto& block = f.blocks[header];
-		if (block.count != block.argCount + 2u) {
+		if (block.count < block.argCount + 2u) {
 			return false;
 		}
-		const uint32_t cmpId = block.first + block.argCount, brId = cmpId + 1;
+		const uint32_t cmpId = block.first + block.count - 2, brId = cmpId + 1;
+		for (uint32_t i = block.first + block.argCount; i < cmpId; ++i) {
+			if (!isComputedAhead(i)) {
+				return false;
+			}
+		}
 		const auto& cmp = f.insts[cmpId];
 		const auto& br = f.insts[brId];
 		if (static_cast<N>(cmp.op) != N::Cmp || static_cast<N>(br.op) != N::CondBr || br.a != cmpId ||
@@ -2165,7 +2193,8 @@ private:
 		}
 		const auto& block = f.blocks[target];
 		constexpr uint32_t maxTailOperations = 6;
-		if (block.count <= block.argCount || block.count - block.argCount > maxTailOperations + 1) {
+		if (block.count <= block.argCount || block.count - block.argCount > maxTailOperations + 1 ||
+		    !f.invariants.at(target).empty()) {
 			return false;
 		}
 		const auto& last = f.insts[block.first + block.count - 1];
@@ -2198,7 +2227,9 @@ private:
 		f.shared[target] = 1;
 		f.duplicating = true;
 		for (uint32_t k = block.argCount; k < block.count; ++k) {
-			lowerInstruction(block.first + k);
+			if (!isComputedAhead(block.first + k)) {
+				lowerInstruction(block.first + k);
+			}
 		}
 		f.duplicating = false;
 		++duplicatedTails_;
@@ -2246,6 +2277,9 @@ private:
 		}
 		for (uint32_t i = block.first; i + 1 < block.first + block.count; ++i) {
 			const auto& inst = f.insts[i];
+			if (isComputedAhead(i)) {
+				continue;
+			}
 			if (isFp(static_cast<TypeId>(inst.type))) {
 				return direct;
 			}
@@ -2315,7 +2349,9 @@ private:
 			f.block = arm.block;
 			const auto& block = f.blocks[arm.block];
 			for (uint32_t k = 0; k + 1 < block.count; ++k) {
-				lowerInstruction(block.first + k);
+				if (!isComputedAhead(block.first + k)) {
+					lowerInstruction(block.first + k);
+				}
 			}
 			f.block = here;
 		}
