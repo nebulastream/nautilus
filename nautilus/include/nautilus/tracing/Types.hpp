@@ -10,6 +10,8 @@
 
 namespace nautilus {
 
+/// The types of the values of a trace. A value of an extension type (docs/plans/nautilus-0.4/04-extensions.md §3) has
+/// the type's NIR id, 16 and up, which no enumerator uses.
 enum class Type : uint8_t { v, b, i8, i16, i32, i64, ui8, ui16, ui32, ui64, f32, f64, ptr };
 
 /// The integer types of the 0.3 IR by width and sign, for code that must not enumerate them (06 §4: values are
@@ -141,9 +143,8 @@ constexpr const char* toString(Type type) {
 		return "f64";
 	case Type::ptr:
 		return "ptr";
-	default:
-		__builtin_unreachable();
 	}
+	return "extension type";
 }
 
 constexpr bool isSignedInteger(Type type) {

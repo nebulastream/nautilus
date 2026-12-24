@@ -755,7 +755,7 @@ NautilusValue nautilus_build_extension(NautilusFunctionRef function, NautilusStr
 		const auto inputs = argumentsOf(f, operands, operand_count, nullptr);
 		const auto type = nautilus::nir::typeOf(nautilus::engine::details::signatureWord(internalType(result)));
 		return define(f, result, reportAs(NAUTILUS_ERROR_INVALID_ARGUMENT, [&]() -> TypedValueRef {
-			              return f.recorder->operations().traceExtOp(opcode, static_cast<uint8_t>(type), inputs);
+			              return f.recorder->operations().traceExtOp(opcode, static_cast<uint8_t>(type), inputs, {}, 0);
 		              }));
 	});
 }

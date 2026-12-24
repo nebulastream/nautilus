@@ -8,8 +8,10 @@ namespace nautilus::tracing {
 // The hooks of the NIR tracer (docs/plans/nautilus-0.4/01-tracing-frontend.md §6). The 0.3 tracer records into an
 // ExecutionTrace that has no place for them.
 
-TypedValueRef& TracingInterface::traceExtOp(uint16_t, uint8_t, const std::vector<TypedValueRef>&) {
-	throw NotImplementedException("this tracer cannot record extension operations");
+TypedValueRef& TracingInterface::traceExtOp(uint16_t, uint8_t, const std::vector<TypedValueRef>&,
+                                            const std::vector<uint32_t>&, uint8_t) {
+	throw NotImplementedException("this tracer cannot record extension operations; they need the NIR pipeline "
+	                              "(tracing.nirTracer=true)");
 }
 
 TypedValueRef& TracingInterface::traceData(std::span<const std::byte>, size_t) {

@@ -19,10 +19,8 @@ TEST_CASE("the direct tracer's pre-SSA output verifies, converts and matches the
 			REQUIRE(diagnostics(module).empty());
 			const auto text = nir::print(module);
 			INFO(text);
-			if (!entry.directOnly) { // the conversion does not handle extension instructions yet
-				REQUIRE_NOTHROW(conversion::convert(module));
-				REQUIRE(diagnostics(conversion::convert(module)).empty());
-			}
+			REQUIRE_NOTHROW(conversion::convert(module));
+			REQUIRE(diagnostics(conversion::convert(module)).empty());
 			if (std::getenv("NAUTILUS_UPDATE_GOLDEN") != nullptr) {
 				std::ofstream(goldenPath(entry.name)) << text;
 			} else {
@@ -70,6 +68,103 @@ TEST_CASE("a function that needs a hoisted declaration keeps the arguments of it
 	REQUIRE(diagnostics(module).empty());
 	REQUIRE(nir::print(conversion::convert(module)) ==
 	        nir::print(conversion::convert(trace03(engine::details::createFunctionWrapper(guardedCalls), arena03))));
+}
+
+// ---- extension operations (04 §3.4)
+
+namespace {
+
+/// A type of an extension and three operations on it: one that makes a value of the type, one with an immediate, flags
+/// and a list of values and immediates, and one without a result.
+struct VectorLikeExtension {
+	nir::TypeId type;
+	uint16_t make, combine, write;
+
+	static const VectorLikeExtension& get() {
+		static const VectorLikeExtension extension = [] {
+			using namespace nautilus::ext;
+			auto& registry = ExtensionRegistry::instance();
+			VectorLikeExtension e {};
+			TypeInfo type;
+			type.name = "trace.pair";
+			type.size = 16;
+			type.align = 8;
+			type.regClass = RegClass::Vector;
+			e.type = static_cast<nir::TypeId>(registry.registerType(type, Owner::Plugin));
+			ExtOpInfo make;
+			make.name = "trace.make";
+			make.shape.a = FieldKind::Value;
+			make.shape.b = FieldKind::Imm;
+			make.sig.operands = 1;
+			make.sig.result = e.type;
+			make.traits = TraitPure;
+			make.targets = 1;
+			e.make = registry.registerOp(make, Owner::Plugin);
+			ExtOpInfo combine;
+			combine.name = "trace.combine";
+			combine.shape.c = FieldKind::List;
+			combine.shape.prefix = {WordKind::Value, WordKind::Imm, WordKind::Value};
+			combine.sig.operands = 2;
+			combine.sig.result = e.type;
+			combine.traits = TraitPure;
+			combine.targets = 1;
+			e.combine = registry.registerOp(combine, Owner::Plugin);
+			ExtOpInfo write;
+			write.name = "trace.write";
+			write.shape.a = FieldKind::Value;
+			write.shape.b = FieldKind::Value;
+			write.sig.operands = 2;
+			write.effects = EffectClass::Write;
+			write.targets = 1;
+			e.write = registry.registerOp(write, Owner::Plugin);
+			return e;
+		}();
+		return extension;
+	}
+};
+
+/// A value of the extension type is a variable like any other: assigned in a loop, it becomes a block argument.
+void pairs(val<int64_t*> out, val<int64_t> n) {
+	const auto& e = VectorLikeExtension::get();
+	const auto pair = static_cast<uint8_t>(e.type);
+	tracing::TypedValueRefHolder x = tracing::traceExtOp(e.make, pair, {n.state}, {7});
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		tracing::traceAssignment(x, tracing::traceExtOp(e.combine, pair, {x, x}, {5}, 2), static_cast<Type>(pair));
+	}
+	tracing::traceExtOp(e.write, static_cast<uint8_t>(nir::TypeId::Void), {out.state, x});
+}
+
+} // namespace
+
+TEST_CASE("extension operations take immediates, flags, lists and values of extension types", "[nir-tracer][ext]") {
+	VectorLikeExtension::get();
+	common::Arena arena;
+	const auto module = traceDirect(engine::details::createFunctionWrapper(pairs), arena);
+	INFO(nir::print(module));
+	REQUIRE(diagnostics(module) == "");
+	const auto ssa = conversion::convert(module);
+	const auto converted = nir::print(ssa);
+	INFO(converted);
+	REQUIRE(diagnostics(ssa).empty());
+	CHECK(converted.find("trace.make %1, 7 : !trace.pair") != std::string::npos);
+	CHECK(converted.find(": !trace.pair)") != std::string::npos); // the loop carries it
+	CHECK(converted.find("trace.combine") != std::string::npos);
+	CHECK(converted.find("trace.write %0, %") != std::string::npos);
+}
+
+TEST_CASE("an extension operation with too few or too many operands is an error", "[nir-tracer][ext]") {
+	const auto& e = VectorLikeExtension::get();
+	const auto pair = static_cast<uint8_t>(e.type);
+	const auto traced = [](auto&& body) {
+		common::Arena arena;
+		traceDirect(engine::details::createFunctionWrapper(std::function<void(val<int64_t>)>(body)), arena);
+	};
+	CHECK_THROWS_WITH(traced([&](val<int64_t> n) { tracing::traceExtOp(e.make, pair, {n.state}); }),
+	                  Catch::Matchers::ContainsSubstring("missing an immediate"));
+	CHECK_THROWS_WITH(traced([&](val<int64_t>) { tracing::traceExtOp(e.make, pair, {}, {1}); }),
+	                  Catch::Matchers::ContainsSubstring("missing operands"));
+	CHECK_THROWS_WITH(traced([&](val<int64_t> n) { tracing::traceExtOp(e.make, pair, {n.state, n.state}, {1}); }),
+	                  Catch::Matchers::ContainsSubstring("more operands than its shape has"));
 }
 
 // ---- debug sections (D14, 13 §4.9)

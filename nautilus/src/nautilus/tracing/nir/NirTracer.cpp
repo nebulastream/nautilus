@@ -1749,7 +1749,8 @@ TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinit
 	});
 }
 
-TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs) {
+TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs,
+                                     const std::vector<uint32_t>& immediates, uint8_t flags) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
@@ -1758,58 +1759,69 @@ TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, const 
 	if (info == nullptr) {
 		throw RuntimeException(fmt::format("NIR trace: extension operation {} is not registered", opcode));
 	}
-	// the type of the `val` that receives the result: only core types have one
-	Type valType = Type::v;
-	bool known = resultType == static_cast<uint8_t>(TypeId::Void);
+	// the type of the `val` that receives the result; an extension type stands for itself
+	Type valType =
+	    ::nautilus::nir::isExtension(static_cast<TypeId>(resultType)) ? static_cast<Type>(resultType) : Type::v;
 	for (auto t : {Type::b, Type::i8, Type::i16, Type::i32, Type::i64, Type::ui8, Type::ui16, Type::ui32, Type::ui64,
 	               Type::f32, Type::f64, Type::ptr}) {
 		if (static_cast<uint8_t>(typeInfo(t).id) == resultType) {
 			valType = t;
-			known = true;
 			break; // signed before unsigned: the TypeId does not say, and the caller knows its C++ type
 		}
-	}
-	if (!known) {
-		throw NotImplementedException(
-		    fmt::format("NIR trace: the result type of '{}' is an extension type", info->name));
 	}
 	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
 		auto& trace = state->trace;
 		const auto first = trace.nextId();
-		// the inputs fill the value fields a, b, c in order; a list field takes the rest as the words of its payload
+		// each field takes the next input or immediate, a list field all that are left as the words of its payload
+		size_t nextInput = 0, nextImmediate = 0;
+		const auto input = [&] {
+			if (nextInput >= inputs.size()) {
+				throw RuntimeException(fmt::format("NIR trace: '{}' is missing operands", info->name));
+			}
+			return inputs[nextInput++].ref;
+		};
+		const auto immediate = [&] {
+			if (nextImmediate >= immediates.size()) {
+				throw RuntimeException(fmt::format("NIR trace: '{}' is missing an immediate", info->name));
+			}
+			return immediates[nextImmediate++];
+		};
 		uint32_t fields[3] = {0, 0, 0};
 		const ext::FieldKind kinds[3] = {info->shape.a, info->shape.b, info->shape.c};
-		size_t next = 0;
 		for (int f = 0; f < 3; ++f) {
 			switch (kinds[f]) {
 			case ext::FieldKind::Unused:
 				break;
 			case ext::FieldKind::Value:
 			case ext::FieldKind::Const:
-				if (next >= inputs.size()) {
-					throw RuntimeException(fmt::format("NIR trace: '{}' is missing operands", info->name));
-				}
-				fields[f] = inputs[next++].ref;
+				fields[f] = input();
+				break;
+			case ext::FieldKind::Imm:
+				fields[f] = immediate();
 				break;
 			case ext::FieldKind::List: {
-				std::vector<uint32_t> words;
-				words.push_back(static_cast<uint32_t>(inputs.size() - next));
-				for (; next < inputs.size(); ++next) {
-					words.push_back(inputs[next].ref);
+				const auto& prefix = info->shape.prefix;
+				const auto& group = info->shape.group;
+				std::vector<uint32_t> words {0};
+				while (nextInput < inputs.size() || nextImmediate < immediates.size()) {
+					const size_t at = words.size() - 1;
+					const bool isImmediate =
+					    at < prefix.size()
+					        ? prefix[at] == ext::WordKind::Imm
+					        : !group.empty() && group[(at - prefix.size()) % group.size()] == ext::WordKind::Imm;
+					words.push_back(isImmediate ? immediate() : input());
 				}
+				words[0] = static_cast<uint32_t>(words.size() - 1);
 				fields[f] = trace.module().addExtra(words);
 				break;
 			}
-			case ext::FieldKind::Imm:
-				throw NotImplementedException(
-				    fmt::format("NIR trace: '{}' takes an immediate, which a traced call cannot give", info->name));
 			}
 		}
-		if (next != inputs.size()) {
+		if (nextInput != inputs.size() || nextImmediate != immediates.size()) {
 			throw RuntimeException(fmt::format("NIR trace: '{}' got more operands than its shape has", info->name));
 		}
 		const auto id =
-		    emit(static_cast<NOp>(opcode), static_cast<TypeId>(resultType), 0, fields[0], fields[1], fields[2]);
+		    emit(static_cast<NOp>(opcode), static_cast<TypeId>(resultType), flags, fields[0], fields[1], fields[2]);
 		return finish(first, tag, id, valType);
 	});
 }

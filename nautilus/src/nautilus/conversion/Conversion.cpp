@@ -472,6 +472,17 @@ private:
 
 	void convertBlock(uint32_t b);
 	void convertInstruction(uint32_t b, uint32_t id, const Inst& inst);
+	/// An extension operation, through its operand shape alone. The payload of a list field is copied to `words_`, and
+	/// the temporary's instruction has its offset there.
+	void convertExtension(uint32_t b, uint32_t id, const Inst& inst);
+	static bool isExtensionOp(const Inst& inst) {
+		return inst.op >= FIRST_EXTENSION_OP;
+	}
+	/// Whether the extension operation has to run although nothing reads its result.
+	static bool isExtensionEffect(const Inst& inst) {
+		const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
+		return !(info->traits & ext::TraitPure) && info->effects != ext::EffectClass::Read;
+	}
 	void convertTerminator(uint32_t b, const Inst& inst);
 	uint32_t makeEdge(uint32_t from, uint32_t to);
 	uint32_t padFor(const std::vector<std::pair<uint32_t, Ref>>& entries);
@@ -1488,7 +1499,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 	}
 	const auto* info = coreOpInfo(inst.op);
 	if (info == nullptr) {
-		fail(f_, "an extension instruction");
+		return convertExtension(b, id, inst);
 	}
 	Inst ni = inst;
 	if (info->a == OperandKind::Value || info->a == OperandKind::ValueOpt) {
@@ -1619,6 +1630,55 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 			valueOf_[id] = t;
 		}
 	}
+}
+
+void FunctionConverter::convertExtension(uint32_t b, uint32_t id, const Inst& inst) {
+	const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
+	if (info == nullptr) {
+		fail(f_, "an unknown instruction");
+	}
+	Inst ni = inst;
+	args_.clear();
+	if (info->shape.c == ext::FieldKind::List) {
+		const uint32_t* list = pre().extra.data() + inst.c;
+		args_.assign(list, list + 1 + list[0]);
+		ni.c = 0;
+	}
+	forEachExtensionRef(ni, args_.data(), [&](Ref& r) { r = operand(r, b); });
+	const auto define = [&](Ref value) {
+		if (inst.type == static_cast<uint8_t>(TypeId::Void)) {
+			return;
+		}
+		if (isVariable_[id]) {
+			setDef(id, b, value);
+		} else {
+			valueOf_[id] = value;
+		}
+	};
+	const bool reads = info->effects == ext::EffectClass::Read;
+	const bool shareable = optimize_ && inst.type != static_cast<uint8_t>(TypeId::Void) &&
+	                       (reads || ((info->traits & ext::TraitPure) && info->effects == ext::EffectClass::None));
+	AvailKey key {ni.op, ni.type, ni.flags, ni.a, ni.b, ni.c, reads ? states_[b].epochAtEnd : 0, args_, 0};
+	if (shareable) {
+		key.hash = hashOf(key);
+		if (Ref hit = findAvailable(key, b); hit != NONE) {
+			++stats().cse;
+			return define(hit);
+		}
+	} else if (optimize_ && info->effects != ext::EffectClass::None && !reads) {
+		states_[b].epochAtEnd = nextEpoch_++;
+	}
+	const auto t = newTemp(Kind::Inst, static_cast<TypeId>(inst.type), b);
+	if (shareable) {
+		addAvailable(key, b, t);
+	}
+	if (!args_.empty()) {
+		ni.c = static_cast<uint32_t>(words_.size());
+		appendWords(words_, args_.data(), args_.size());
+	}
+	temps_[t].inst = ni;
+	bodyAll_.push_back(t);
+	define(t);
 }
 
 void FunctionConverter::convertTerminator(uint32_t b, const Inst& inst) {
@@ -1778,7 +1838,7 @@ void FunctionConverter::emit() {
 						continue;
 					}
 					const auto* info = coreOpInfo(temp.inst.op);
-					if (!(info->flags & OpPure)) {
+					if (info == nullptr || !(info->flags & OpPure)) {
 						continue;
 					}
 					Inst ni = temp.inst;
@@ -1829,6 +1889,12 @@ void FunctionConverter::emit() {
 			}
 			for (auto t : bodyOf(b)) {
 				const auto& inst = temps_[t].inst;
+				if (isExtensionOp(inst)) {
+					if (isExtensionEffect(inst)) {
+						mark(t);
+					}
+					continue;
+				}
 				const auto* info = coreOpInfo(inst.op);
 				const bool checkedDivision =
 				    (inst.op == static_cast<uint16_t>(Op::Div) || inst.op == static_cast<uint16_t>(Op::Rem)) &&
@@ -1886,6 +1952,10 @@ void FunctionConverter::emit() {
 				continue;
 			}
 			if (temp.kind != Kind::Inst) {
+				continue;
+			}
+			if (isExtensionOp(temp.inst)) {
+				forEachExtensionRef(temp.inst, words_.data(), mark);
 				continue;
 			}
 			const auto* info = coreOpInfo(temp.inst.op);
@@ -1996,15 +2066,28 @@ void FunctionConverter::emit() {
 			auto& temp = temps_[t];
 			Inst inst = temp.inst;
 			const auto op = static_cast<Op>(inst.op);
-			const auto* info = coreOpInfo(inst.op);
-			if (info->a == OperandKind::Value || info->a == OperandKind::ValueOpt) {
-				inst.a = finalRef(inst.a);
-			}
-			if (info->b == OperandKind::Value) {
-				inst.b = finalRef(inst.b);
-			}
-			if (info->c == OperandKind::Value) {
-				inst.c = finalRef(inst.c);
+			if (const auto* info = coreOpInfo(inst.op); info != nullptr) {
+				if (info->a == OperandKind::Value || info->a == OperandKind::ValueOpt) {
+					inst.a = finalRef(inst.a);
+				}
+				if (info->b == OperandKind::Value) {
+					inst.b = finalRef(inst.b);
+				}
+				if (info->c == OperandKind::Value) {
+					inst.c = finalRef(inst.c);
+				}
+			} else {
+				const bool hasList = ext::ExtensionRegistry::instance().op(inst.op)->shape.c == ext::FieldKind::List;
+				list_.clear();
+				if (hasList) {
+					const auto from = words_.begin() + inst.c;
+					list_.assign(from, from + 1 + *from);
+					inst.c = 0;
+				}
+				forEachExtensionRef(inst, list_.data(), [&](Ref& r) { r = finalRef(r); });
+				if (hasList) {
+					inst.c = out().addExtra(list_);
+				}
 			}
 			auto unwindWord = [&](const Temp& tmp) {
 				const auto& call = calls_[tmp.aux];

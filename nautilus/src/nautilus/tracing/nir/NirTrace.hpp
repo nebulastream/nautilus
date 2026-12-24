@@ -24,6 +24,9 @@ struct TypeInfo {
 TypeInfo unknownType(); // throws
 inline TypeInfo typeInfo(Type type) {
 	using ::nautilus::nir::TypeId;
+	if (::nautilus::nir::isExtension(static_cast<TypeId>(type))) { // see TracingInterface::traceExtOp
+		return {static_cast<TypeId>(type), false, false};
+	}
 	switch (type) {
 	case Type::v:
 		return {TypeId::Void, false, false};

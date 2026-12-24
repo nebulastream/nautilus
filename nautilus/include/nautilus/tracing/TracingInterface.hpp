@@ -149,8 +149,11 @@ public:
 
 	/// Trace an extension operation (docs/plans/nautilus-0.4/04-extensions.md §4): @p opcode is the registry's opcode
 	/// (256 and up), @p resultType the TypeId of the result (a core type or an extension type, 0 for none) and
-	/// @p inputs the operands. Tracers that record NIR implement it; the others throw.
-	virtual TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs);
+	/// @p inputs the operands: values fill the value fields in order, then the value words of a list. @p immediates
+	/// fills the immediate fields and words the same way, @p flags are those of the instruction. A result of an
+	/// extension type has the TypeId as its `Type`. Tracers that record NIR implement it; the others throw.
+	virtual TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs,
+	                                  const std::vector<uint32_t>& immediates, uint8_t flags);
 
 	/// Trace a read-only data object (`constData`): a copy of @p bytes in the module's data section; the result is a
 	/// pointer to it. Tracers that record NIR implement it; the others throw.
