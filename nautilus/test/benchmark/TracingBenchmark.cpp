@@ -134,6 +134,9 @@ TEST_CASE("Backend Compilation Benchmark") {
 				    if (backend == "mlir") {
 					    // force compilation for the MLIR backend.
 					    op.setOption("mlir.eager_compilation", true);
+					    // The runners of the CI have different CPUs, and what LLVM does depends on the CPU it compiles
+					    // for: with AVX512BW, its SLP vectorizer takes several times as long for chainedIf100.
+					    op.setOption("engine.mlir.targetCpu", std::string("generic"));
 				    }
 				    op.setOption("engine.backend", backend);
 				    auto dh = compiler::DumpHandler(op, "");
