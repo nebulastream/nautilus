@@ -7,7 +7,9 @@
 #include <asmjit/core.h>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <numeric>
+#include <optional>
 #include <vector>
 
 // Copy-and-patch stitcher.
@@ -109,6 +111,10 @@ struct SlotInfo {
 	uint32_t first = ~0u;
 	uint32_t last = 0;
 	uint32_t firstRead = ~0u;
+	/// (cold code counts for nothing in `uses`)
+	bool isRead() const {
+		return firstRead != ~0u;
+	}
 	bool isInt = false;
 	bool isFloat = false;
 	bool written = false;
@@ -159,8 +165,7 @@ public:
 	}
 
 private:
-	// ---- the program
-	// -------------------------------------------------------------------------------------------------
+	// ---- the program ------------------------------------------------------------------------------------------------
 
 	/// Code that is shared by all functions: the way in, and the ways out other than a return.
 	void emitStubs() {
@@ -228,8 +233,7 @@ private:
 		return result;
 	}
 
-	// ---- one function
-	// ------------------------------------------------------------------------------------------------
+	// ---- one function -----------------------------------------------------------------------------------------------
 
 	void stitchFunction(const TBCFunction& fn, uint32_t index) {
 		fn_ = &fn;
@@ -277,8 +281,7 @@ private:
 		return static_cast<uint32_t>(target);
 	}
 
-	// ---- register assignment
-	// -----------------------------------------------------------------------------------------
+	// ---- register assignment ----------------------------------------------------------------------------------------
 
 	/// Finds the loops, and what the register assignment has to know about each word: its position in the order that
 	/// live ranges are measured in, and how often it runs, estimated as 8 to the power of its loop depth.
@@ -414,6 +417,61 @@ private:
 		return found == std::end(kShifts) ? nullptr : found;
 	}
 
+	/// How to compute with a constant that the instruction can hold, so that it needs no register and no slot.
+	enum class ImmediateKind : uint8_t { Add, Subtract, Multiply, And, Or, Xor, Compare };
+	std::optional<int32_t> immediateOf(ImmediateKind kind, bool wide, uint16_t reg) const {
+		const auto& slot = slots_.at(reg);
+		if (!slot.constant) {
+			return std::nullopt;
+		}
+		const auto value = wide ? static_cast<int64_t>(slot.bits) : int64_t {static_cast<int32_t>(slot.bits)};
+		const bool fits = kind == ImmediateKind::Compare    ? Emitter::fitsCompare(value)
+		                  : kind == ImmediateKind::Multiply ? Emitter::fitsMultiply(value)
+		                  : kind <= ImmediateKind::Subtract ? Emitter::fitsArithmetic(value)
+		                                                    : Emitter::fitsLogical(value);
+		// (the least value cannot be negated)
+		if (!fits || value <= std::numeric_limits<int32_t>::min() || value > std::numeric_limits<int32_t>::max()) {
+			return std::nullopt;
+		}
+		return static_cast<int32_t>(value);
+	}
+	struct ImmediateOperation {
+		ImmediateKind kind;
+		bool wide;
+		int32_t value;
+	};
+	/// `a = b op constant` of 32 or 64 bits.
+	std::optional<ImmediateOperation> immediateOperation(const Instr& inst) const {
+		struct Family {
+			Op first;
+			uint8_t types;
+			ImmediateKind kind;
+		};
+		static constexpr Family kFamilies[] = {
+		    {Op::ADD_i8, 10, ImmediateKind::Add},      {Op::SUB_i8, 10, ImmediateKind::Subtract},
+		    {Op::MUL_i8, 10, ImmediateKind::Multiply}, {Op::BAND_i8, 8, ImmediateKind::And},
+		    {Op::BOR_i8, 8, ImmediateKind::Or},        {Op::BXOR_i8, 8, ImmediateKind::Xor}};
+		for (const auto& family : kFamilies) {
+			const uint32_t type = uint32_t {inst.op} - opIndex(family.first); // i8 i16 i32 i64 ui8 ui16 ui32 ui64
+			if (type < family.types) {
+				if (type >= 8 || (type & 2) == 0) {
+					break;
+				}
+				const bool wide = (type & 1) != 0;
+				const auto value = immediateOf(family.kind, wide, inst.c);
+				return value ? std::optional(ImmediateOperation {family.kind, wide, *value}) : std::nullopt;
+			}
+		}
+		return std::nullopt;
+	}
+	static bool comparesIntegers(uint16_t op) {
+		return op >= opIndex(Op::CJMP_EQ_i32) && op <= opIndex(Op::CJMP_GE_ui64);
+	}
+	/// The constant that a compare-and-branch or compare-and-select of integers compares with.
+	std::optional<int32_t> comparedImmediate(uint16_t op, Op family, uint16_t reg) const {
+		return immediateOf(ImmediateKind::Compare, ((op - opIndex(family)) & 1) != 0, reg);
+	}
+
 	void use(uint16_t reg, RegClass cls, float weight) {
 		slots_.at(reg).firstRead = std::min(slots_[reg].firstRead, position_.min);
 		access(reg, cls, weight);
@@ -430,7 +488,9 @@ private:
 		if (reg != kNoReg) {
 			access(reg, cls, weight);
 			slots_[reg].written = true;
-			slots_[reg].constant = false;
+			if (slots_[reg].constant) {
+				overwritten_.push_back(reg);
+			}
 		}
 	}
 	void useOperand(uint16_t reg, OperandUse operand, float weight) {
@@ -442,9 +502,19 @@ private:
 		}
 	}
 
-	/// Collects how the function uses the slots of its frame, and when.
 	void analyze() {
 		findLoops();
+		size_t overwritten;
+		overwritten_.clear();
+		do {
+			// a slot with an initial value that is not a constant after all changes what was assumed about its
+			// users
+			overwritten = overwritten_.size();
+			analyzeSlots();
+		} while (overwritten != overwritten_.size());
+	}
+	/// Collects how the function uses the slots of its frame, and when.
+	void analyzeSlots() {
 		slots_.assign(fn_->regSlots, SlotInfo {});
 		const auto positions = fn_->code.size() + 2;
 		internalCalls_.assign(positions, 0);
@@ -453,7 +523,7 @@ private:
 		outgoingSlots_ = 0;
 		for (const auto& [reg, bits] : fn_->constants) {
 			auto& slot = slots_.at(reg);
-			slot.constant = true;
+			slot.constant = std::find(overwritten_.begin(), overwritten_.end(), reg) == overwritten_.end();
 			slot.bits = bits;
 			slot.first = 0;
 		}
@@ -503,11 +573,15 @@ private:
 				} else if (isSelect(inst.op)) {
 					const auto cls = inst.op >= opIndex(Op::SELECT_EQ_f32) ? RegClass::Float : RegClass::Int;
 					use(inst.b, cls, weight);
-					use(inst.c, cls, weight);
+					if (cls == RegClass::Float || !comparedImmediate(inst.op, Op::SELECT_EQ_i32, inst.c)) {
+						use(inst.c, cls, weight);
+					}
 					use(code.at(word + 1).a, RegClass::None, weight);
 					use(code.at(word + 1).b, RegClass::None, weight);
 					define(inst.a, RegClass::None, weight);
-				} else if (shiftOf(inst) != nullptr) {
+				} else if (comparesIntegers(inst.op) && comparedImmediate(inst.op, Op::CJMP_EQ_i32, inst.b)) {
+					use(inst.a, RegClass::Int, weight);
+				} else if (shiftOf(inst) != nullptr || immediateOperation(inst)) {
 					use(inst.b, RegClass::Int, weight);
 					define(inst.a, RegClass::Int, weight);
 				} else if (inst.op < kOpCount) {
@@ -576,8 +650,8 @@ private:
 	}
 
 	/// Pins the slots that are used most, as long as that is more often than they have to be saved and loaded again
-	/// around calls. Slots that are not live at the same time can share a pin. A slot that holds integers at one time
-	/// and floats at another stays in memory.
+	/// around calls. Slots that are not live at the same time can share a pin. A slot that holds integers at one
+	/// time and floats at another stays in memory.
 	void assignPins() {
 		for (auto& ranges : pinned_) {
 			ranges.clear();
@@ -628,8 +702,7 @@ private:
 		}
 	}
 
-	// ---- slots and pins
-	// ----------------------------------------------------------------------------------------------
+	// ---- slots and pins ---------------------------------------------------------------------------------------------
 
 	static int64_t offsetOf(uint32_t reg) {
 		return int64_t {reg} * kSlotBytes;
@@ -759,10 +832,12 @@ private:
 		});
 	}
 
-	// ---- code
-	// --------------------------------------------------------------------------------------------------------
+	// ---- code -------------------------------------------------------------------------------------------------------
 
 	void branchTo(uint32_t field, uint32_t targetWord) {
+		if (targetWord <= currentWord_ && emit_.jumpBackShort(field, words_[targetWord])) {
+			return;
+		}
 		wordFixups_.emplace_back(field, targetWord);
 	}
 
@@ -778,7 +853,11 @@ private:
 		emit_.loadAddress(Registers::kScratch, Registers::kFrame, limit);
 		emit_.patchJump(emit_.jumpIfScratchAbove(Registers::kContext, offsetof(VMContext, stackEnd)), overflow_);
 
-		const bool initWithHelper = fn.constants.size() > kInlineConstants || !fn.allocaRegs.empty();
+		size_t constants = 0;
+		for (const auto& [reg, bits] : fn.constants) {
+			constants += slots_[reg].isRead(); // the others are part of the instructions
+		}
+		const bool initWithHelper = constants > kInlineConstants || !fn.allocaRegs.empty();
 		callsAnything_ = hasInternalCalls_ || hasExternalCalls_ || initWithHelper;
 		if (callsAnything_) {
 			emit_.enterCaller();
@@ -796,6 +875,9 @@ private:
 		}
 		for (const auto& [reg, bits] : fn.constants) {
 			const auto& slot = slots_[reg];
+			if (!slot.isRead()) {
+				continue;
+			}
 			if (!initWithHelper && (slot.pin == kNoPin || slot.pinIsFloat || slot.written)) {
 				emit_.storeImmediate(bits, Registers::kFrame, offsetOf(reg));
 			}
@@ -817,6 +899,7 @@ private:
 
 	void emitInstruction(uint32_t word, uint32_t next) {
 		const Instr& inst = fn_->code[word];
+		currentWord_ = word;
 		position_ = positions_[word];
 		inColdCode_ = word >= fn_->coldStart;
 		switch (static_cast<Op>(inst.op)) {
@@ -866,7 +949,17 @@ private:
 				return emitShift(inst, *shift);
 			}
 			if (inst.op >= opIndex(Op::ADD_imm_i32) && inst.op <= opIndex(Op::MUL_imm_i64)) {
-				return emitArithmeticImmediate(inst);
+				const uint32_t index = inst.op - opIndex(Op::ADD_imm_i32); // add, sub, mul; i32, i64
+				return emitImmediateOperation(inst, {static_cast<ImmediateKind>(index / 2), (index & 1) != 0,
+				                                     int32_t {static_cast<int16_t>(inst.c)}});
+			}
+			if (const auto operation = immediateOperation(inst)) {
+				return emitImmediateOperation(inst, *operation);
+			}
+			if (comparesIntegers(inst.op)) {
+				if (const auto value = comparedImmediate(inst.op, Op::CJMP_EQ_i32, inst.b)) {
+					return emitCompareAndBranch(inst, *value, word, next);
+				}
 			}
 			if (!isMoveImmediate(inst.op)) {
 				return emitStencil(word, next);
@@ -922,18 +1015,41 @@ private:
 		write(inst.a, to);
 	}
 
-	void emitArithmeticImmediate(const Instr& inst) {
+	void emitImmediateOperation(const Instr& inst, const ImmediateOperation& operation) {
 		const MachineReg to = resultRegister(inst.a, Registers::kTemporaries[0]);
 		const MachineReg from = inRegister(inst.b, Registers::kTemporaries[0]);
-		const uint32_t index = inst.op - opIndex(Op::ADD_imm_i32); // add, sub, mul; i32, i64
-		const bool wide = (index & 1) != 0;
-		const auto value = int32_t {static_cast<int16_t>(inst.c)};
-		if (index / 2 == 2) {
-			emit_.multiply(wide, to, from, value);
-		} else {
-			emit_.add(wide, to, from, index / 2 == 0 ? value : -value);
+		switch (operation.kind) {
+		case ImmediateKind::Add:
+		case ImmediateKind::Subtract:
+			// Always all 64 bits, since nobody reads the upper half of an i32: recent x86-64 processors add a small
+			// constant while they rename the registers, but only to a whole register.
+			emit_.add(true, to, from, operation.kind == ImmediateKind::Add ? operation.value : -operation.value);
+			break;
+		case ImmediateKind::Multiply:
+			emit_.multiply(operation.wide, to, from, operation.value);
+			break;
+		default:
+			emit_.logicalImmediate(operation.kind == ImmediateKind::And  ? Logical::And
+			                       : operation.kind == ImmediateKind::Or ? Logical::Or
+			                                                             : Logical::Xor,
+			                       operation.wide, to, from, operation.value);
 		}
 		write(inst.a, to);
+	}
+
+	void emitCompareAndBranch(const Instr& inst, int32_t value, uint32_t word, uint32_t next) {
+		const uint32_t index = inst.op - opIndex(Op::CJMP_EQ_i32);
+		const uint32_t target = targetOf(word);
+		const uint32_t otherwise = word + static_cast<uint32_t>(elseOffset(fn_->code[word + 1]));
+		const MachineReg l = inRegister(inst.a, Registers::kTemporaries[0]);
+		if (target <= word) {
+			emit_.alignLoopEnd(value >= -128 && value < 128 ? 10 : 13, words_[target]);
+		}
+		emit_.compareImmediate((index & 1) != 0, l, value);
+		branchTo(emit_.jumpIf(static_cast<Condition>(index / 2)), target);
+		if (otherwise != next) {
+			branchTo(emit_.jump(), otherwise);
+		}
 	}
 
 	/// Compare and select without a branch. It has five operands, too many for a stencil per placement.
@@ -954,8 +1070,8 @@ private:
 				std::swap(greater, other);
 			}
 			if constexpr (Emitter::kHasMinMax) {
-				// `l > r ? l : r` and `l > r ? r : l`; the second operand of the instruction is the result if they are
-				// unordered or equal
+				// `l > r ? l : r` and `l > r ? r : l`; the second operand of the instruction is the result if they
+				// are unordered or equal
 				const bool isMax = values.a == greater && values.b == other;
 				if (condition == Condition::FloatGt && l != r &&
 				    (isMax || (values.a == other && values.b == greater))) {
@@ -973,8 +1089,11 @@ private:
 			const uint32_t index = inst.op - opIndex(Op::SELECT_EQ_i32);
 			condition = static_cast<Condition>(index / 2); // the signed predicates, then the unsigned orderings
 			const MachineReg l = inRegister(inst.b, temporaries[0]);
-			const MachineReg r = inRegister(inst.c, temporaries[1]);
-			emit_.compare((index & 1) != 0, l, r);
+			if (const auto value = comparedImmediate(inst.op, Op::SELECT_EQ_i32, inst.c)) {
+				emit_.compareImmediate((index & 1) != 0, l, *value);
+			} else {
+				emit_.compare((index & 1) != 0, l, inRegister(inst.c, temporaries[1]));
+			}
 		}
 		if constexpr (Emitter::kSelectsFloats) {
 			if (isFloatResult) {
@@ -990,7 +1109,8 @@ private:
 		write(inst.a, to);
 	}
 
-	/// A call of another function of the program. The callee keeps the frame and context registers and nothing else.
+	/// A call of another function of the program. The callee keeps the frame and context registers and nothing
+	/// else.
 	void emitCall(const Instr& inst) {
 		const auto& site = program_.callsites[inst.c];
 		const auto& callee = program_.functions[inst.b];
@@ -1031,8 +1151,8 @@ private:
 		}
 	}
 
-	/// A call that passes all arguments the way the C calling convention does (classifyCallSite), to the target of the
-	/// site or the one in `targetReg`.
+	/// A call that passes all arguments the way the C calling convention does (classifyCallSite), to the target of
+	/// the site or the one in `targetReg`.
 	void emitNativeCall(const CallSite& site, uint16_t dst, uint16_t targetReg) {
 		if (!stackSetOnEntry_) {
 			setContextStack();
@@ -1227,6 +1347,9 @@ private:
 		    inst.op >= opIndex(Op::CAST_i8_i8) && inst.op <= opIndex(Op::CAST_f64_f64)) {
 			emit_.breakDependency(slots_[regs[0]].pin);
 		}
+		if (isCompareAndBranch && targetOf(word) <= word) {
+			emit_.alignLoopEnd(row->size, words_[targetOf(word)]);
+		}
 		copyStencil(*row, regs, uses[2].role == OperandRole::Immediate, word, otherwise);
 		if (loadResult) {
 			loadPin(regs[0]);
@@ -1347,10 +1470,12 @@ private:
 	std::vector<Position> positions_; // by word
 	Position position_ {};            // of the current instruction
 	bool inColdCode_ = false;
-	bool ordered_ = true;              // whether the positions are known
-	std::vector<uint32_t> loopEnd_;    // by the word a loop starts at: the word behind it, or 0
-	std::vector<float> weight_;        // by word
-	std::vector<float> internalCalls_; // by position: the weights of the calls there, then of all up to there
+	bool ordered_ = true;               // whether the positions are known
+	std::vector<uint16_t> overwritten_; // slots with an initial value that the function changes
+	uint32_t currentWord_ = 0;          // the one that is emitted; the code of those in front of it is in place
+	std::vector<uint32_t> loopEnd_;     // by the word a loop starts at: the word behind it, or 0
+	std::vector<float> weight_;         // by word
+	std::vector<float> internalCalls_;  // by position: the weights of the calls there, then of all up to there
 	std::vector<float> externalCalls_;
 	bool hasInternalCalls_ = false;
 	bool hasExternalCalls_ = false;

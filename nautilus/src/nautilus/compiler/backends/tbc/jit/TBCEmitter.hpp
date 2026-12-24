@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nautilus/exceptions/RuntimeException.hpp"
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -32,6 +33,7 @@ enum class Condition : uint8_t {
 	FloatGe
 };
 
+enum class Logical : uint8_t { And, Or, Xor };
 enum class Shift : uint8_t { Left, Right, RightSigned };
 
 /// The code of a program while it is stitched. It is position-independent, so it can be copied to its final place.
@@ -51,6 +53,9 @@ public:
 		uint8_t* at = bytes_.get() + size_;
 		size_ += count;
 		return at;
+	}
+	void shrink(uint32_t count) {
+		size_ -= count;
 	}
 	void reserve(uint32_t capacity) {
 		if (capacity > capacity_) {
@@ -197,6 +202,18 @@ public:
 		}
 	}
 	void multiply(bool wide, MachineReg to, MachineReg from, int32_t value) {
+		if (value > 0 && std::has_single_bit(static_cast<uint32_t>(value))) {
+			return shiftImmediate(Shift::Left, wide, to, from,
+			                      static_cast<uint32_t>(std::countr_zero(static_cast<uint32_t>(value))));
+		}
+		if (value == 3 || value == 5 || value == 9) {
+			// lea to, [from + from * (value - 1)]; this form of the base cannot name rbp and r13, which hold no values
+			put8(static_cast<uint8_t>(0x40 | (wide ? 8 : 0) | (to >= 8 ? 4 : 0) | (from >= 8 ? 3 : 0)));
+			put8(0x8D);
+			put8(static_cast<uint8_t>(0x04 | (to & 7) << 3));
+			put8(static_cast<uint8_t>((value == 3 ? 0x40 : value == 5 ? 0x80 : 0xC0) | (from & 7) << 3 | (from & 7)));
+			return;
+		}
 		const bool isShort = value >= -128 && value < 128;
 		registers(0, wide, isShort ? 0x6B : 0x69, to, from);
 		if (isShort) {
@@ -224,6 +241,29 @@ public:
 
 	void compare(bool wide, MachineReg l, MachineReg r) {
 		registers(0, wide, 0x39, r, l);
+	}
+	/// The constants that an instruction can hold where it otherwise reads a register: all of 32 bits.
+	static bool fitsArithmetic(int64_t) {
+		return true;
+	}
+	static bool fitsLogical(int64_t) {
+		return true;
+	}
+	static bool fitsMultiply(int64_t) {
+		return true;
+	}
+	static bool fitsCompare(int64_t) {
+		return true;
+	}
+	void compareImmediate(bool wide, MachineReg l, int32_t value) {
+		arithmeticImmediate(7, wide, l, value);
+	}
+	void logicalImmediate(Logical op, bool wide, MachineReg to, MachineReg from, int32_t value) {
+		move(to, from);
+		arithmeticImmediate(op == Logical::And ? 4 : op == Logical::Or ? 1 : 6, wide, to, value);
+	}
+	uint32_t jumpIf(Condition condition) {
+		return conditionalJump(0x80 | kConditionCodes[static_cast<uint8_t>(condition)]);
 	}
 	void compareFloat(bool wide, MachineReg l, MachineReg r) {
 		registers(wide ? 0x66 : 0, false, 0x0F2E, l, r); // ucomiss, ucomisd
@@ -254,9 +294,7 @@ public:
 			registers(0, true, 0x0F4A, result, ifTrue);
 			return move(to, result);
 		}
-		// condition codes in the order of the enum; the lowest bit negates one
-		static constexpr uint8_t kCodes[] = {0x4, 0x5, 0xC, 0xE, 0xF, 0xD, 0x2, 0x6, 0x7, 0x3, 0, 0, 0x7, 0x3};
-		uint8_t code = kCodes[static_cast<uint8_t>(condition)];
+		uint8_t code = kConditionCodes[static_cast<uint8_t>(condition)];
 		if (to == ifTrue) {
 			std::swap(ifTrue, ifFalse);
 			code ^= 1;
@@ -310,6 +348,19 @@ public:
 		const auto relative = static_cast<int32_t>(target) - static_cast<int32_t>(field) - 4;
 		std::memcpy(code_.data() + field, &relative, 4);
 	}
+	/// Makes the jump that the code ends with a short one to `target`, if it is near enough.
+	bool jumpBackShort(uint32_t field, uint32_t target) {
+		const uint32_t size = code_.size();
+		if (field + 4 != size || size - target > 128) {
+			return false;
+		}
+		const bool conditional = code_.data()[field - 2] == 0x0F; // 0F 8x and four bytes become 7x and one
+		uint8_t* at = code_.data() + field - (conditional ? 2 : 1);
+		at[0] = conditional ? static_cast<uint8_t>(at[1] - 0x10) : uint8_t {0xEB};
+		code_.shrink(conditional ? 4 : 3);
+		at[1] = static_cast<uint8_t>(target - code_.size());
+		return true;
+	}
 
 	/// Clobbers the scratch register.
 	void callNative(const void* target) {
@@ -340,8 +391,23 @@ public:
 		load(Registers::kStack, Registers::kContext, contextStack);
 	}
 
-	/// Pads with instructions that do nothing, so that the next one starts at a multiple of 16.
+	/// Many x86-64 processors fetch decoded instructions by blocks of 32 bytes, and some do not keep the decoded form
+	/// of a block that ends in the middle of a jump (or of the comparison that is fused with it). So a loop starts a
+	/// block, and the jump that closes it does not cross into the next one.
 	void alignLoop() {
+		pad(-code_.size() & 31);
+	}
+	/// `size` is that of a comparison and a jump of 32 bits, `start` where it goes to.
+	void alignLoopEnd(uint32_t size, uint32_t start) {
+		size -= code_.size() - start < 100 ? 4 : 0; // jumpBackShort
+		if ((code_.size() & 31) + size > 31) {
+			pad(-code_.size() & 31);
+		}
+	}
+
+private:
+	/// Appends instructions that do nothing.
+	void pad(uint32_t padding) {
 		static constexpr uint8_t kNops[9][9] = {{0x90},
 		                                        {0x66, 0x90},
 		                                        {0x0F, 0x1F, 0x00},
@@ -351,15 +417,12 @@ public:
 		                                        {0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00},
 		                                        {0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00},
 		                                        {0x66, 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}};
-		uint32_t padding = -code_.size() & 15;
 		while (padding != 0) {
 			const uint32_t length = padding < 9 ? padding : 9;
 			std::memcpy(code_.append(length), kNops[length - 1], length);
 			padding -= length;
 		}
 	}
-
-private:
 	void put8(uint8_t byte) {
 		*code_.append(1) = byte;
 	}
@@ -404,6 +467,18 @@ private:
 			put8(static_cast<uint8_t>(displacement));
 		} else {
 			put32(displacement);
+		}
+	}
+	/// In the order of `Condition`; the lowest bit negates one.
+	static constexpr uint8_t kConditionCodes[] = {0x4, 0x5, 0xC, 0xE, 0xF, 0xD, 0x2, 0x6, 0x7, 0x3, 0, 0, 0x7, 0x3};
+
+	void arithmeticImmediate(MachineReg operation, bool wide, MachineReg to, int32_t value) {
+		const bool isShort = value >= -128 && value < 128;
+		registers(0, wide, isShort ? 0x83 : 0x81, operation, to);
+		if (isShort) {
+			put8(static_cast<uint8_t>(value));
+		} else {
+			put32(value);
 		}
 	}
 	uint32_t conditionalJump(uint8_t condition) {
@@ -527,8 +602,18 @@ public:
 		put((value < 0 ? 0x4B000000 : 0x0B000000) | width | reg(kAddressScratch, 16) | reg(from, 5) | to);
 	}
 	void multiply(bool wide, MachineReg to, MachineReg from, int32_t value) {
+		const uint32_t width = wide ? 0x80000000 : 0;
+		if (value > 0 && std::has_single_bit(static_cast<uint32_t>(value))) {
+			return shiftImmediate(Shift::Left, wide, to, from,
+			                      static_cast<uint32_t>(std::countr_zero(static_cast<uint32_t>(value))));
+		}
+		if (value > 2 && std::has_single_bit(static_cast<uint32_t>(value - 1))) {
+			const auto shift = static_cast<uint32_t>(std::countr_zero(static_cast<uint32_t>(value - 1)));
+			put(0x0B000000 | width | reg(from, 16) | shift << 10 | reg(from, 5) | to); // add to, from, from, lsl
+			return;
+		}
 		moveImmediate(kAddressScratch, static_cast<uint64_t>(int64_t {value}));
-		put(0x1B007C00 | (wide ? 0x80000000 : 0) | reg(kAddressScratch, 16) | reg(from, 5) | to); // madd, xzr
+		put(0x1B007C00 | width | reg(kAddressScratch, 16) | reg(from, 5) | to); // madd, xzr
 	}
 	void breakDependency(MachineReg) {
 	}
@@ -548,6 +633,28 @@ public:
 
 	void compare(bool wide, MachineReg l, MachineReg r) {
 		put((wide ? 0xEB00001F : 0x6B00001F) | reg(r, 16) | reg(l, 5));
+	}
+	// (a constant that takes an instruction to load is better kept in a register)
+	static bool fitsArithmetic(int64_t value) {
+		return value >= -0xFFF && value <= 0xFFF;
+	}
+	static bool fitsLogical(int64_t) {
+		return false;
+	}
+	static bool fitsMultiply(int64_t) {
+		return false;
+	}
+	static bool fitsCompare(int64_t value) {
+		return value >= 0 && value <= 0xFFF;
+	}
+	void compareImmediate(bool wide, MachineReg l, int32_t value) {
+		put((wide ? 0xF100001F : 0x7100001F) | static_cast<uint32_t>(value) << 10 | reg(l, 5)); // subs xzr
+	}
+	void logicalImmediate(Logical, bool, MachineReg, MachineReg, int32_t) {
+	}
+	uint32_t jumpIf(Condition condition) {
+		put(0x54000000 | 2 << 5 | (codeOf(condition) ^ 1)); // the opposite condition branches over the jump
+		return jump();
 	}
 	void compareFloat(bool wide, MachineReg l, MachineReg r) {
 		put((wide ? 0x1E602000 : 0x1E202000) | reg(r, 16) | reg(l, 5));
@@ -640,6 +747,11 @@ public:
 		load(30, Registers::kContext, contextReturn);
 	}
 	void alignLoop() {
+	}
+	void alignLoopEnd(uint32_t, uint32_t) {
+	}
+	bool jumpBackShort(uint32_t, uint32_t) {
+		return false; // all jumps have the same size
 	}
 
 private:
