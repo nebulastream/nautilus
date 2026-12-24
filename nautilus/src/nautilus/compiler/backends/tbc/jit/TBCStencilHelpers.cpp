@@ -29,7 +29,12 @@ extern "C" void tbcJitInitFrame(uint64_t* fp, const TBCFunction* fn) noexcept {
 }
 
 extern "C" void tbcJitStackOverflow(VMContext* ctx) noexcept {
-	capturing(ctx, [] { throwStackOverflow(); });
+	capturing(ctx, [ctx] {
+		if (ctx->stitchedEnd < ctx->stackEnd) {
+			throw RuntimeException("tbc: the calls of stitched code would overflow the stack of the thread");
+		}
+		throwStackOverflow();
+	});
 }
 
 extern "C" uint64_t tbcJitExtCall(VMContext* ctx, const CallSite* site, uint64_t* fp, uint64_t dstReg) noexcept {

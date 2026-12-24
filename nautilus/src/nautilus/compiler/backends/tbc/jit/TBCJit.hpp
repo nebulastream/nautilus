@@ -11,6 +11,11 @@
 
 namespace nautilus::compiler::tbc::jit {
 
+/// What a call of stitched code takes of the machine stack, and how much more of the VM stack it takes at least. The
+/// code only checks the VM stack; `invokeJit` limits it so that the machine stack does not overflow first.
+constexpr uint32_t kCallBytes = 16;
+constexpr uint32_t kVmBytesPerMachineByte = 4;
+
 /// True when this build can stitch AND execute copy-and-patch code:
 /// a generated stencil table exists for the target, the host compiler can
 /// call through a preserve_none function pointer (Clang 19+), and ASan is

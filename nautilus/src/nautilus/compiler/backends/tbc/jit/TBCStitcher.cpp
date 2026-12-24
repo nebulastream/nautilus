@@ -99,9 +99,9 @@ int64_t branchTarget(const std::vector<Instr>& code, uint32_t word) {
 }
 
 /// The distance between the frames of a caller and its callee, in slots. Not less than 8, so that the machine stack
-/// grows by at most a quarter of what the VM stack grows by, whose overflow is the one that is checked.
+/// grows by at most a quarter of what the VM stack grows by (kVmBytesPerMachineByte); only the VM stack is checked.
 uint32_t frameDistance(const TBCFunction& fn) {
-	return std::max<uint32_t>(fn.frameSlots, 8);
+	return std::max<uint32_t>(fn.frameSlots, kVmBytesPerMachineByte * kCallBytes / kSlotBytes);
 }
 
 /// What the register assignment knows about one slot of the frame. Its value is live from the position `first` to
@@ -1256,7 +1256,7 @@ private:
 			return;
 		}
 		emit_.loadAddress(Registers::kScratch, Registers::kFrame, limit);
-		emit_.patchJump(emit_.jumpIfScratchAbove(Registers::kContext, offsetof(VMContext, stackEnd)), overflow_);
+		emit_.patchJump(emit_.jumpIfScratchAbove(Registers::kContext, offsetof(VMContext, stitchedEnd)), overflow_);
 
 		size_t constants = 0;
 		for (const auto& [reg, bits] : fn.constants) {

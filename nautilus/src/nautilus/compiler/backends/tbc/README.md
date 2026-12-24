@@ -260,7 +260,9 @@ W^X, MAP_JIT, and icache flushing).
   (the entry shim calls through a `preserve_none` pointer), and no ASan.
 - **Calls**: an internal `CALL` is a machine call, so that returns are
   predicted; the frame of the callee is at a fixed distance on the VM stack,
-  and the callee checks that it fits. Native functions are called directly
+  and the callee checks that it fits. The machine stack grows by at most a
+  quarter of that, so `invokeJit` lowers the limit if less than that is left on
+  the thread: recursion that is too deep throws in both modes. Native functions are called directly
   with the C convention; only what `classifyCallSite` calls dynamic goes through
   a helper and dyncall. Pins that a callee may overwrite are saved around the
   call. Trampolines and reentrancy work as in the interpreter (both modes share
@@ -281,7 +283,8 @@ W^X, MAP_JIT, and icache flushing).
 - **Testing**: the whole execution/val/tracing suite runs on stitched code
   via the `"tbc-jit"` pseudo-backend (`ExecutionTest.hpp`), the differential
   fuzzer includes it as a peer, `TBCJitModeTest.cpp` pins jit against a
-  de-optimized interpreter reference across lowering-option combinations,
+  de-optimized interpreter reference (with the default lowering and, for the
+  0.3 IR, across its option combinations) and overflows the stack,
   and `TBCJitWhiteBoxTest.cpp` runs hand-authored programs: every opcode with
   its operands in every combination of places against the interpreter, the
   exception bridge and the stale-table bail-out. `test/data/nir-run/pressure.nir`

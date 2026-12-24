@@ -28,6 +28,8 @@ struct VMContext {
 	ExceptionFrame** exceptionFrame = nullptr;
 	void* nativeStack = nullptr;
 	void* nativeReturn = nullptr;
+	/// Where stitched code stops pushing frames: `stackEnd`, or less if the machine stack would overflow first.
+	uint64_t* stitchedEnd = nullptr;
 
 	std::vector<uint64_t> storage;
 	/// Set by JIT helpers when an exception must not unwind through stitched
