@@ -364,7 +364,8 @@ internal form below this point ([05](05-backends.md)).
   them for AVX-512, AVX2 and NEON, and `tbc` and `cpp` get none (nothing to
   gain there). Vectors are values and branches of the body are masks, so NIR
   needs no nested regions for it. Results are bit by bit those of the scalar
-  loop, float sums included. It runs per backend and CPU, on a copy, last of
+  loop, float sums included; loops with such a sum use vectors of at most 32
+  bytes, beside which the CPU adds scalars at full speed. It runs per backend and CPU, on a copy, last of
   the core passes; legalization then expands what the target lacks.
   User documentation: [`docs/vectorization.md`](../../vectorization.md).
 - **Analyses** come from `BlockRecord`, the derived loop table and

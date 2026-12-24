@@ -39,13 +39,36 @@ Innermost loops that count rows in steps of one, with a body made of:
 - **lookups**: loads from an address computed per row, such as `dictionary[code[i]]`.
 
 It does not vectorize loops that call native functions which may do anything, leave early, contain another loop, or
-read something that an earlier row has stored. A call of a function that is declared pure is made lane by lane.
+read something that an earlier row has stored. It also leaves a loop alone when a row follows a pointer that it loads
+after a store, and when a row writes to its group more than once (sums of integers may).
+
+A call of a function that promises to touch no memory, to return and to throw nothing is made lane by lane, also for
+rows that skip the call. Do not make this promise for a function that aborts or traps for some arguments, such as a
+division that only an `if` around the call keeps from dividing by zero.
 
 Put the hints of the [specialization plugin](specialization.md) ahead of the loop: a `nautilus_assume` inside it is a
 call for every row, and the loop stays as it is.
 
 Some loops are recognised but left alone, because vectors do not make them faster: loops that only add floats, and with
 the `mlir` backend loops over columns without a filter, append or lookup, which LLVM vectorizes itself.
+
+## When it pays off
+
+The scalar loop is slow when the CPU cannot predict which rows a filter keeps, and that is where vectors help most. With
+32768 rows and AVX-512, the `asmjit` backend runs these loops this many times as fast as without the pass:
+
+| Rows kept | 0% | 1% | 50% | 99% | 100% |
+|---|---|---|---|---|---|
+| append the kept rows | 1.6 | 2.0 | 17 | 1.9 | 1.4 |
+| sum of integers | 1.2 | 1.9 | 15 | 1.7 | 1.3 |
+| sum of doubles | 0.9 | 1.3 | 6.7 | 0.95 | 1.0 |
+| sum of doubles behind five compares on three columns | 0.5 | 0.75 | 5.4 | 1.6 | 1.8 |
+
+- A loop whose **first filter keeps almost nothing** can be slower with vectors. The scalar loop reads one column and
+  skips the rest, the vector loop evaluates all filters.
+- **Sums of floats** gain less than sums of integers, because the values are added one after the other. Loops with such
+  a sum use vectors of 32 bytes at most.
+- A call with **fewer rows than one step** runs the scalar loop, and costs about a nanosecond more than without the pass.
 
 ## Which backends
 
