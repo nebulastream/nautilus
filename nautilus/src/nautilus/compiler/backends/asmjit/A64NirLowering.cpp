@@ -2158,7 +2158,8 @@ private:
 		uint32_t selects = 0;
 		for (size_t i = 0; i < yes.args.size(); ++i) {
 			if (yes.args[i] != no.args[i]) {
-				if (++selects > MAX_SELECTS || isFp(typeOfRef(yes.args[i]))) {
+				const auto type = typeOfRef(yes.args[i]);
+				if (++selects > MAX_SELECTS || isFp(type) || nir::isExtension(type)) {
 					return false;
 				}
 			}

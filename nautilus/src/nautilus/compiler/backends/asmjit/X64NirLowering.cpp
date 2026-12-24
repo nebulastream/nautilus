@@ -2881,7 +2881,8 @@ private:
 		for (size_t i = 0; i < yes.args.size(); ++i) {
 			if (yes.args[i] != no.args[i]) {
 				const uint32_t arg = f.blocks[yes.join].first + static_cast<uint32_t>(i);
-				if (++selects > MAX_SELECTS || isFp(typeOfRef(yes.args[i])) || f.extended[arg] != 0) {
+				const auto type = typeOfRef(yes.args[i]);
+				if (++selects > MAX_SELECTS || isFp(type) || nir::isExtension(type) || f.extended[arg] != 0) {
 					return false;
 				}
 			}
