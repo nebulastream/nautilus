@@ -142,8 +142,8 @@ val<int32_t> floatThreshold(val<double> x) {
 // rematerialised instead of folded.
 val<int64_t> constArithMix(val<int64_t> x, val<uint32_t> u) {
 	val<int64_t> a = x + 7;
-	val<int64_t> b = a - 100;
-	val<int64_t> c = b * 3;
+	val<int64_t> b = a * 3; // between the add and the sub, which the conversion would make one instruction
+	val<int64_t> c = b - 100;
 	val<int64_t> d = c ^ 0x55;
 	val<int64_t> e = d & 0x0F0F;
 	val<int64_t> f = e | 0x11;
