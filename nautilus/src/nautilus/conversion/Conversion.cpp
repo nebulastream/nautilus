@@ -336,10 +336,9 @@ private:
 		uint32_t incomingCount = 0;                            // live edges that entered the block
 		uint32_t bodyBegin = 0, bodyEnd = 0;                   // the temporaries of the instructions in `bodyAll_`
 		uint32_t pending = 0;                                  // static predecessors not converted yet
-		uint32_t ebbParent = NONE, ebbDepth = 0, epochAtEnd = 0;
+		uint32_t epochAtEnd = 0, writesAtEnd = 0;              // the memory epoch and `writes_` where the block ends
 		uint32_t finalPhis = 0;
 		bool sealed = false, visited = false, emitted = false;
-		bool continues = false; // the only block before it headed a bool diamond (joinDiamonds)
 	};
 
 	struct Pad {
@@ -478,6 +477,15 @@ private:
 	uint32_t padFor(const std::vector<std::pair<uint32_t, Ref>>& entries);
 	uint32_t convertUnwind(uint32_t b, uint32_t cleanupOffset);
 	Ref simplify(Inst& inst);
+	/// `(x op c1) op c2` as `x op c`, for the integer operations where that is the same value; also a pointer advanced
+	/// twice.
+	[[gnu::noinline]] void combineConstants(Inst& inst);
+	/// Whether `(x inner c1) outer c2` is one operation with a constant.
+	static bool combines(Op outer, Op inner) {
+		const bool sum = outer == Op::Add || outer == Op::Sub;
+		return sum ? inner == Op::Add || inner == Op::Sub
+		           : outer == inner && (outer == Op::Mul || outer == Op::BAnd || outer == Op::BOr || outer == Op::BXor);
+	}
 	[[gnu::noinline]] Ref simplifyDivision(Inst& inst);
 	/// What the conversion can prove about the value of an integer (unsigned bounds); see `urangeOf`.
 	struct URange {
@@ -495,12 +503,12 @@ private:
 	[[gnu::noinline]] Ref foldDataLoad(const Inst& inst);
 
 	// ---- common subexpressions (M3.4) --------------------------------------------------------------------------
-	// Available values are recorded with the block that computed them, and the blocks are chained to their only static
-	// predecessor (an extended basic block): a value computed in an ancestor dominates the block. Loads and calls that
-	// read memory are keyed on the memory epoch, a number that every store and every call that may write takes anew; a
-	// block with several predecessors starts a new epoch, so a store in one arm of an if never lets the join reuse a
-	// load from before it. All entries of the function are in one hash table; of the entries with the key that were
-	// computed in an ancestor, the nearest one wins.
+	// Available values are recorded with the block that computed them; a value can be used in every block that one
+	// dominates. Loads and calls that read memory are keyed on the memory epoch, a number that every store and every
+	// call that may write takes anew. A block goes on in the epoch in which its immediate dominator ends, if no path
+	// between the two writes, and takes a new one else: a store in one arm of an if never lets the join reuse a load
+	// from before it. A store makes the value it wrote available to the loads of its address. All entries of the
+	// function are in one hash table.
 	struct AvailKey {
 		uint16_t op;
 		uint8_t type, flags;
@@ -516,18 +524,36 @@ private:
 		uint16_t op;
 		uint8_t type, flags;
 	};
-	static constexpr uint32_t MaxAvailDepth = 32;
+	/// The entries with an equal key that a lookup examines, the newest first: many blocks that do not dominate each
+	/// other may compute the same value.
+	static constexpr uint32_t MaxAvailCandidates = 16;
 	static constexpr uint32_t MaxRefoldSweeps = 3;
 	void enterBlockForCse(uint32_t b);
+	/// Whether an instruction of the loop that `header` heads may write memory.
+	bool loopWrites(uint32_t header);
+	/// Whether the pre-SSA core instruction may write memory that a load or a call reads.
+	bool mayWrite(const Inst& inst) const {
+		const auto op = static_cast<Op>(inst.op);
+		constexpr uint32_t ReadsOnly = AttrNoArgWrite | AttrNoOtherWrite;
+		return op == Op::Store || op == Op::CallIndirect ||
+		       (op == Op::Call && !(inst.a < callees().size() && (callees()[inst.a].attrs & ReadsOnly) == ReadsOnly));
+	}
+	static bool mayWrite(const ext::ExtOpInfo& info) {
+		return info.effects == ext::EffectClass::Write || info.effects == ext::EffectClass::ReadWrite;
+	}
 	static uint64_t hashOf(const AvailKey& k);
 	Ref findAvailable(const AvailKey& key, uint32_t b) const;
-	// inlined into the conversion of every pure instruction, whatever else calls it
-	[[gnu::always_inline]] inline void addAvailable(const AvailKey& key, uint32_t b, Ref value);
+	[[gnu::always_inline]] void addAvailable(const AvailKey& key, uint32_t b, Ref value);
+	/// Makes the value a store wrote available to the loads of its address.
+	[[gnu::noinline]] void addStored(const Inst& store, uint32_t b);
+	[[gnu::noinline]] void growAvailable();
 	/// Whether `ni` may be shared, and the key that says so; calls are keyed on their argument list.
 	bool availKey(const Inst& ni, uint32_t b, std::span<const uint32_t> args, AvailKey& key) const;
 	std::vector<AvailEntry> availEntries_;
 	std::vector<uint32_t> availHead_; // the buckets: the first entry, NONE for none
 	uint32_t nextEpoch_ = 1;
+	uint32_t writes_ = 0;    // the instructions converted so far that may write
+	uint32_t nextWrite_ = 0; // the first block (by layout position) from the last examined one on that may write
 
 	TypeId typeOfRef(Ref r) const {
 		return isConstRef(r) ? static_cast<TypeId>(out().consts.record(r).type) : temps_[r].type;
@@ -535,11 +561,11 @@ private:
 
 	// ---- emission ----------------------------------------------------------------------------------------------
 
-	/// Appends the block after a bool diamond, if nothing else enters it, to the block that headed the diamond.
-	[[gnu::noinline]] void joinDiamonds();
 	/// Without extension operations in the function, the loops over its instructions do not look for them.
 	template <bool Extensions>
 	[[gnu::noinline]] void emit();
+	/// Appends every block that only an unconditional branch enters to the block that ends in the branch.
+	void mergeBlocks();
 	/// The arguments a branch along `edge` passes: the live phis of its target, in order, appended to `list_`.
 	void appendBranchArgs(uint32_t edge);
 	/// Whether a backend without unwind tables makes the call through a capture thunk: an external callee, an
@@ -656,24 +682,45 @@ void FunctionConverter::release() {
 	*this = FunctionConverter();
 }
 
+bool FunctionConverter::loopWrites(uint32_t header) {
+	const uint32_t first = layoutIndex_[header];
+	const uint32_t end = first + cfg_.loopSize(header);
+	// the headers come in layout order, so no block is examined twice
+	for (nextWrite_ = std::max(nextWrite_, first); nextWrite_ < end; ++nextWrite_) {
+		const auto ids = blockIds(cfg_.layout[nextWrite_]);
+		if (std::any_of(ids.begin(), ids.end(), [&](uint32_t id) {
+			    const auto& inst = insts_[id];
+			    if (inst.op >= FIRST_EXTENSION_OP) {
+				    const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
+				    return info == nullptr || mayWrite(*info);
+			    }
+			    return mayWrite(inst);
+		    })) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void FunctionConverter::enterBlockForCse(uint32_t b) {
 	auto& state = states_[b];
-	state.ebbParent = NONE;
-	state.ebbDepth = 0;
-	const auto preds = preds_[b];
-	if (preds.size() == 1 && preds[0] != b && states_[preds[0]].visited && states_[preds[0]].ebbDepth < MaxAvailDepth) {
-		state.ebbParent = preds[0];
-		state.ebbDepth = states_[preds[0]].ebbDepth + 1;
-		state.epochAtEnd = states_[preds[0]].epochAtEnd;
-	} else {
-		state.epochAtEnd = nextEpoch_++;
+	if (b != 0) {
+		const uint32_t dominator = cfg_.dominators.idom(b);
+		const auto& before = states_[dominator];
+		const auto preds = preds_[b];
+		// The blocks between the two in layout order are all that a path from the dominator can take, and in a loop
+		// header those of its loop (see `climb`). Irreducible regions do not keep that order.
+		if ((preds.size() == 1 && preds[0] == dominator) ||
+		    (irreducibleHere_ == 0 && before.writesAtEnd == writes_ && !(cfg_.isHeader(b) && loopWrites(b)))) {
+			state.epochAtEnd = before.epochAtEnd;
+			return;
+		}
 	}
+	state.epochAtEnd = nextEpoch_++;
 }
 
 Ref FunctionConverter::findAvailable(const AvailKey& key, uint32_t b) const {
-	Ref best = NONE;
-	uint32_t bestDepth = 0;
-	const uint32_t depthOfB = states_[b].ebbDepth;
+	uint32_t candidates = 0;
 	for (uint32_t e = availHead_[key.hash & (availHead_.size() - 1)]; e != NONE; e = availEntries_[e].next) {
 		const auto& entry = availEntries_[e];
 		if (entry.hash != key.hash || entry.op != key.op || entry.type != key.type || entry.flags != key.flags ||
@@ -682,32 +729,29 @@ Ref FunctionConverter::findAvailable(const AvailKey& key, uint32_t b) const {
 		    !std::equal(key.list.begin(), key.list.end(), words_.begin() + entry.list)) {
 			continue;
 		}
-		// the entry counts if its block is b or an ancestor of b; the depth drops by one per step up
-		const uint32_t depth = states_[entry.block].ebbDepth;
-		if (depth > depthOfB || (best != NONE && depth <= bestDepth)) {
-			continue;
+		if (entry.block == b || cfg_.dominators.dominates(entry.block, b)) {
+			return resolve(entry.value);
 		}
-		uint32_t at = b;
-		for (uint32_t steps = depthOfB - depth; steps != 0; --steps) {
-			at = states_[at].ebbParent;
-		}
-		if (at == entry.block) {
-			best = entry.value;
-			bestDepth = depth;
+		if (++candidates == MaxAvailCandidates) {
+			break;
 		}
 	}
-	return best == NONE ? NONE : resolve(best);
+	return NONE;
 }
 
-void FunctionConverter::addAvailable(const AvailKey& key, uint32_t b, Ref value) {
+void FunctionConverter::growAvailable() {
+	// twice the buckets, and every entry chained again
+	availHead_.assign(availHead_.size() * 2, NONE);
+	for (uint32_t e = 0; e < availEntries_.size(); ++e) {
+		auto& bucket = availHead_[availEntries_[e].hash & (availHead_.size() - 1)];
+		availEntries_[e].next = bucket;
+		bucket = e;
+	}
+}
+
+inline void FunctionConverter::addAvailable(const AvailKey& key, uint32_t b, Ref value) {
 	if (availEntries_.size() >= availHead_.size()) {
-		// the table is at most full: twice the buckets, and every entry chained again
-		availHead_.assign(availHead_.size() * 2, NONE);
-		for (uint32_t e = 0; e < availEntries_.size(); ++e) {
-			auto& bucket = availHead_[availEntries_[e].hash & (availHead_.size() - 1)];
-			availEntries_[e].next = bucket;
-			bucket = e;
-		}
+		growAvailable(); // the table is at most full
 	}
 	auto& bucket = availHead_[key.hash & (availHead_.size() - 1)];
 	const auto listOffset = static_cast<uint32_t>(words_.size());
@@ -729,6 +773,13 @@ uint64_t FunctionConverter::hashOf(const AvailKey& k) {
 	return h ^ (h >> 32);
 }
 
+void FunctionConverter::addStored(const Inst& store, uint32_t b) {
+	const Inst load {static_cast<uint16_t>(Op::Load), static_cast<uint8_t>(typeOfRef(store.b)), 0, store.a, 0, 0};
+	AvailKey key {};
+	availKey(load, b, {}, key);
+	addAvailable(key, b, store.b);
+}
+
 bool FunctionConverter::availKey(const Inst& ni, uint32_t b, std::span<const uint32_t> args, AvailKey& key) const {
 	const auto op = static_cast<Op>(ni.op);
 	const auto* info = coreOpInfo(ni.op);
@@ -743,6 +794,7 @@ bool FunctionConverter::availKey(const Inst& ni, uint32_t b, std::span<const uin
 		return true;
 	}
 	if (op == Op::Load) {
+		key.flags = 0; // the alignment does not matter for the value
 		key.epoch = states_[b].epochAtEnd;
 		key.hash = hashOf(key);
 		return true;
@@ -1246,8 +1298,15 @@ Ref FunctionConverter::simplify(Inst& ni) {
 	case Op::BXor:
 	case Op::Shl:
 	case Op::Shr: {
+		if (integer || type == TypeId::Ptr) {
+			const Ref other = isC(ni.b) ? ni.a : isC(ni.a) ? ni.b : NONE;
+			if (isTemp(other) && temps_[other].kind == Kind::Inst &&
+			    combines(op, static_cast<Op>(temps_[other].inst.op))) {
+				combineConstants(ni);
+			}
+		}
 		if (type == TypeId::Ptr) {
-			return NONE;
+			return isC(ni.b) && bitsOf(ni.b) == 0 ? ni.a : NONE;
 		}
 		if (isC(ni.a) && isC(ni.b)) {
 			if (auto r = evalBinary(op, ni.flags, type, bitsOf(ni.a), bitsOf(ni.b))) {
@@ -1347,6 +1406,51 @@ Ref FunctionConverter::simplify(Inst& ni) {
 	default:
 		return NONE;
 	}
+}
+
+void FunctionConverter::combineConstants(Inst& ni) {
+	const auto op = static_cast<Op>(ni.op);
+	const bool sum = op == Op::Add || op == Op::Sub;
+	// the value and the constant of `value op constant`; the constant is on the left at most of a commutative integer
+	// operation (13 §5.1: a pointer is the left operand of an `add`)
+	const auto split = [&](const Inst& inst, Ref& value, Ref& constant) {
+		value = inst.a;
+		constant = inst.b;
+		if (isConstRef(value) && static_cast<Op>(inst.op) != Op::Sub && static_cast<TypeId>(inst.type) != TypeId::Ptr) {
+			std::swap(value, constant);
+		}
+		return isTemp(value) && isConstRef(constant);
+	};
+	Ref outer = NONE, outerConstant = NONE, inner = NONE, innerConstant = NONE;
+	if (!split(ni, outer, outerConstant)) {
+		return;
+	}
+	const auto& from = temps_[outer].inst;
+	const auto fromOp = static_cast<Op>(from.op);
+	if (from.type != ni.type || !split(from, inner, innerConstant)) {
+		return;
+	}
+	const auto first = out().consts.record(innerConstant);
+	const auto second = out().consts.record(outerConstant);
+	const auto type = static_cast<TypeId>(second.type);
+	if (static_cast<TypeId>(first.type) != type) {
+		return;
+	}
+	// a sum is an addition of both constants, each negated if it is subtracted
+	const auto term = [&](Op o, uint64_t bits) {
+		return o == Op::Sub ? uint64_t {0} - bits : bits;
+	};
+	const auto bits = sum ? semantics::evalBinary(Op::Add, 0, type, term(fromOp, first.bits), term(op, second.bits))
+	                      : semantics::evalBinary(op, 0, type, first.bits, second.bits);
+	if (!bits) {
+		return;
+	}
+	ni.op = static_cast<uint16_t>(sum ? Op::Add : op);
+	ni.a = resolve(inner);
+	ni.b = out().consts.intern(
+	    type, leastTrusted(static_cast<Provenance>(first.provenance), static_cast<Provenance>(second.provenance)),
+	    *bits);
+	++stats().combinedConstants;
 }
 
 FunctionConverter::URange FunctionConverter::urangeOf(Ref r, int depth) const {
@@ -1729,13 +1833,14 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 	default:
 		break;
 	}
-	// a store, and a call that may write, start a new memory epoch
+	// a store, and a call that may write, start a new memory epoch, in which a load of what was stored is known
 	if (optimize_ && !shareable) {
-		const bool readsOnly =
-		    op == Op::Call && inst.a < callees().size() &&
-		    (callees()[inst.a].attrs & (AttrNoArgWrite | AttrNoOtherWrite)) == (AttrNoArgWrite | AttrNoOtherWrite);
-		if (op == Op::Store || op == Op::CallIndirect || (op == Op::Call && !readsOnly)) {
+		if (mayWrite(inst)) {
 			states_[b].epochAtEnd = nextEpoch_++;
+			++writes_;
+		}
+		if (op == Op::Store) {
+			addStored(ni, b);
 		}
 	}
 	if (shareable && inst.type != static_cast<uint8_t>(TypeId::Void)) {
@@ -1763,7 +1868,6 @@ void FunctionConverter::convertBoolDiamond(uint32_t b, const Inst& branch, Ref v
 		}
 	}
 	setDef(diamond.variable, b, value);
-	states_[diamond.join].continues = preds_[diamond.join].size() == 1;
 	++stats().boolDiamonds;
 }
 
@@ -1841,7 +1945,7 @@ void FunctionConverter::convertExtension(uint32_t b, uint32_t id, const Inst& in
 		fail(f_, "the extension operation " + std::to_string(inst.op) + ", which is not registered");
 	}
 	hasExtensions_ = true;
-	auto define = [&](Ref value) {
+	const auto setResult = [&](Ref value) {
 		if (isVariable_[id]) {
 			setDef(id, b, value);
 		} else {
@@ -1862,7 +1966,7 @@ void FunctionConverter::convertExtension(uint32_t b, uint32_t id, const Inst& in
 	if (pure) {
 		if (Ref folded = simplifyExtension(*info, ni, args_); folded != NONE) {
 			++stats().folded;
-			return define(folded);
+			return setResult(folded);
 		}
 		key = AvailKey {ni.op, ni.type, ni.flags, ni.a, ni.b, ni.c, 0, args_, 0};
 		if ((info->traits & ext::TraitCommutative) != 0 && info->shape.a == ext::FieldKind::Value &&
@@ -1873,10 +1977,11 @@ void FunctionConverter::convertExtension(uint32_t b, uint32_t id, const Inst& in
 		key.hash = hashOf(key);
 		if (Ref hit = findAvailable(key, b); hit != NONE) {
 			++stats().cse;
-			return define(hit);
+			return setResult(hit);
 		}
-	} else if (info->effects == ext::EffectClass::Write || info->effects == ext::EffectClass::ReadWrite) {
+	} else if (mayWrite(*info)) {
 		states_[b].epochAtEnd = nextEpoch_++;
+		++writes_;
 	}
 	const auto t = newTemp(Kind::Inst, static_cast<TypeId>(inst.type), b);
 	temps_[t].inst = ni;
@@ -1893,7 +1998,7 @@ void FunctionConverter::convertExtension(uint32_t b, uint32_t id, const Inst& in
 	}
 	bodyAll_.push_back(t);
 	if (inst.type != static_cast<uint8_t>(TypeId::Void)) {
-		define(t);
+		setResult(t);
 	}
 }
 
@@ -2026,24 +2131,38 @@ void FunctionConverter::appendBranchArgs(uint32_t edge) {
 	list_[countAt] = static_cast<uint32_t>(list_.size() - countAt - 1);
 }
 
-void FunctionConverter::joinDiamonds() {
+void FunctionConverter::mergeBlocks() {
 	const bool debug = pre().hasDebugData();
 	size_t kept = 0;
 	uint32_t previous = NONE; // the block before in the order, and the one that holds its instructions
 	uint32_t holder = NONE;
+	const auto hasPhi = [&](uint32_t b) {
+		for (auto phi = states_[b].phiHead; phi != NONE; phi = phiOf(phi).nextInBlock) {
+			if (fwd_[phi] == NONE) {
+				return true;
+			}
+		}
+		return false;
+	};
 	for (const auto b : emitOrder_) {
 		auto& state = states_[b];
 		// (the layout keeps a block and its only successor together, if nothing else enters that)
-		if (state.continues && preds_[b][0] == previous && state.phiHead == NONE &&
+		if (state.incomingCount == 1 && previous != NONE && dynEdges_[incomingEdge(b, 0)].from == previous &&
+		    temps_[bodyAll_[states_[holder].bodyEnd - 1]].inst.op == static_cast<uint16_t>(Op::Br) && !hasPhi(b) &&
 		    states_[holder].bodyEnd <= state.bodyBegin) {
 			auto& end = states_[holder].bodyEnd;
 			--end; // the jump
-			for (uint32_t k = state.bodyBegin; k < state.bodyEnd; ++k, ++end) {
-				bodyAll_[end] = bodyAll_[k];
-				if (debug) {
-					bodySrc_[end] = bodySrc_[k];
+			if (end == state.bodyBegin) {
+				end = state.bodyEnd;
+			} else {
+				for (uint32_t k = state.bodyBegin; k < state.bodyEnd; ++k, ++end) {
+					bodyAll_[end] = bodyAll_[k];
+					if (debug) {
+						bodySrc_[end] = bodySrc_[k];
+					}
 				}
 			}
+			++stats().mergedBlocks;
 		} else {
 			emitOrder_[kept++] = b;
 			holder = b;
@@ -2089,8 +2208,8 @@ void FunctionConverter::emit() {
 			}
 		}
 	}
-	if (!orphaned_.empty()) {
-		joinDiamonds();
+	if (optimize_) {
+		mergeBlocks();
 	}
 	for (uint32_t i = 0; i < emitOrder_.size(); ++i) {
 		layoutIndex_[emitOrder_[i]] = i;
@@ -2463,6 +2582,8 @@ void FunctionConverter::reset(uint32_t function) {
 	irreducibleHere_ = 0;
 	phisForwarded_ = 0;
 	nextEpoch_ = 1;
+	writes_ = 0;
+	nextWrite_ = 0;
 	emitOrder_.clear();
 	temps_.clear();
 	fwd_.clear();
@@ -2531,6 +2652,7 @@ void FunctionConverter::run(uint32_t function) {
 		enterBlockForCse(b);
 		states_[b].visited = true;
 		convertBlock(b);
+		states_[b].writesAtEnd = writes_;
 	}
 	for (auto b : cfg_.layout) {
 		if (states_[b].visited && !states_[b].sealed) {

@@ -928,29 +928,202 @@ func export pressa @f : (ptr, i64, i64) -> i64 {
 TEST_CASE("a store between two loads keeps both, and a join does not reuse a load across an arm that stored",
           "[nir][conversion][cse]") {
 	auto ssa = convertedModule(R"(nir 1.0
-func export pressa @f : (ptr, i64) -> i64 {
-^b0(%0: ptr, %1: i64):
-  %2 = load %0 : i64
+func export pressa @f : (ptr, i64, ptr) -> i64 {
+^b0(%0: ptr, %1: i64, %2: ptr):
   %3 = load %0 : i64
-  [4] store %0, 7:i64
-  %5 = load %0 : i64
+  %4 = load %0 : i64
+  [5] store %2, 7:i64
+  %6 = load %0 : i64
+  %7 = cmp.lt.s %1, 5:i64
+  [8] condbr %7, ^b1, ^b2
+^b1:
+  [9] store %2, 9:i64
+  [10] br ^b3
+^b2:
+  [11] br ^b3
+^b3:
+  %12 = load %0 : i64
+  %13 = add %3, %4
+  %14 = add %13, %6
+  %15 = add %14, %12
+  [16] ret %15
+}
+)");
+	// before the store (shared), after it (the pointers may be equal), and at the join
+	CHECK(countOps(ssa, Op::Load) == 3);
+}
+
+TEST_CASE("a load of what was stored is the stored value, until memory may change", "[nir][conversion][cse]") {
+	auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (ptr, i64, i32) -> i64 {
+^b0(%0: ptr, %1: i64, %2: i32):
+  [3] store %0, %1
+  %4 = load %0 : i64
+  %5 = load %0 : i32
+  [6] store %0, %2
+  %7 = load %0 : i64
+  %8 = load %0 : i32
+  %9 = cast.sext %5 : i64
+  %10 = cast.sext %8 : i64
+  %11 = add %4, %7
+  %12 = add %9, %10
+  %13 = add %11, %12
+  [14] ret %13
+}
+)");
+	// left are the load with another type than what was stored, and the one of the value that was partly overwritten
+	CHECK(countOps(ssa, Op::Load) == 2);
+	CHECK(countOps(ssa, Op::Store) == 2);
+}
+
+TEST_CASE("a join reuses what its dominator computed, and its loads if no arm writes", "[nir][conversion][cse]") {
+	const auto text = [](const std::string& inArm) { // `inArm` is instruction 9
+		return std::string(R"(nir 1.0
+pointer #p0 = callee symbol "touch"
+callee #c0 = external #p0 : (ptr) -> void
+
+func export pressa @f : (ptr, i64, ptr) -> i64 {
+^b0(%0: ptr, %1: i64, %2: ptr):
+  %3 = load %0 : i64
+  %4 = mul %1, %3
+  %5 = var 0:i64
   %6 = cmp.lt.s %1, 5:i64
   [7] condbr %6, ^b1, ^b2
 ^b1:
-  [8] store %0, 9:i64
-  [9] br ^b3
+  %8 = sub %1, %3
+)") + inArm +
+		       R"(
+  [10] assign %5, %8
+  [11] br ^b3
 ^b2:
-  [10] br ^b3
+  [12] br ^b3
 ^b3:
-  %11 = load %0 : i64
-  %12 = add %2, %3
-  %13 = add %12, %5
-  %14 = add %13, %11
-  [15] ret %14
+  %13 = load %0 : i64
+  %14 = mul %1, %3
+  %15 = sub %1, %3
+  %16 = add %13, %14
+  %17 = add %16, %15
+  %18 = add %17, %5
+  %19 = add %18, %4
+  [20] ret %19
 }
-)");
-	// before the store (shared), after it, and at the join
-	CHECK(countOps(ssa, Op::Load) == 3);
+)";
+	};
+	const auto pure = convertedModule(text("  %9 = add %1, 3:i64"));
+	CHECK(countOps(pure, Op::Load) == 1);
+	CHECK(countOps(pure, Op::Mul) == 1);
+	CHECK(countOps(pure, Op::Sub) == 2); // the arm does not dominate the join
+	for (const auto* write : {"  [9] store %2, 1:i64", "  [9] call #c0(%2)"}) {
+		const auto ssa = convertedModule(text(write));
+		CHECK(countOps(ssa, Op::Load) == 2);
+		CHECK(countOps(ssa, Op::Mul) == 1);
+	}
+}
+
+TEST_CASE("a loop that does not write reuses the loads from before it", "[nir][conversion][cse]") {
+	// two loops, one in the other; the inner one or the block behind it may write
+	const auto text = [](const std::string& inInner, const std::string& behindInner) {
+		return std::string(R"(nir 1.0
+func export pressa @f : (ptr, i64, ptr) -> i64 {
+^b0(%0: ptr, %1: i64, %2: ptr):
+  %3 = load %0 : i64
+  %4 = var 0:i64
+  %5 = var %3
+  %6 = var 0:i64
+  [7] br ^b1
+^b1:
+  %8 = load %0 : i64
+  %9 = cmp.lt.s %4, %8
+  [10] condbr %9, ^b2, ^b5
+^b2:
+  [11] assign %6, 0:i64
+  [12] br ^b3
+^b3:
+  %13 = load %0 : i64
+  %14 = add %5, %13
+  [15] assign %5, %14
+  %16 = add %6, 1:i64
+  [17] assign %6, %16
+)") + inInner + R"(
+  %19 = cmp.lt.s %16, %1
+  [20] condbr %19, ^b3, ^b4
+^b4:
+)" + behindInner +
+		       R"(
+  %22 = add %4, 1:i64
+  [23] assign %4, %22
+  [24] br ^b1
+^b5:
+  [25] ret %5
+}
+)";
+	};
+	const std::string nothing = "  %18 = add %1, 1:i64", nothingBehind = "  %21 = add %1, 2:i64";
+	CHECK(countOps(convertedModule(text(nothing, nothingBehind)), Op::Load) == 1);
+	// a write in the inner loop reaches both headers
+	CHECK(countOps(convertedModule(text("  [18] store %2, 1:i64", nothingBehind)), Op::Load) == 3);
+	// one behind the inner loop reaches the outer header only: the inner loop reuses the load of the outer one
+	CHECK(countOps(convertedModule(text(nothing, "  [21] store %2, 1:i64")), Op::Load) == 2);
+}
+
+TEST_CASE("constants of consecutive operations are combined", "[nir][conversion]") {
+	ConversionStatistics stats;
+	auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (ptr, i32) -> ptr {
+^b0(%0: ptr, %1: i32):
+  %2 = add %0, 8:i64
+  %3 = add %2, 16:i64
+  %4 = add %3, -24:i64
+  %5 = sub %1, 3:i32
+  %6 = add 5:i32, %5
+  %7 = mul %6, 3:i32
+  %8 = mul %7, 5:i32
+  %9 = band %8, 255:i32
+  %10 = band %9, 15:i32
+  %11 = sub 7:i32, %10
+  %12 = add %11, 1:i32
+  [13] store %4, %12
+  [14] ret %4
+}
+)",
+	                           &stats);
+	INFO(print(ssa));
+	// the pointer came back to where it was; `7 - x` has its constant on the wrong side
+	CHECK(countOps(ssa, Op::Add) == 2);
+	CHECK(countOps(ssa, Op::Sub) == 1);
+	CHECK(countOps(ssa, Op::Mul) == 1);
+	CHECK(countOps(ssa, Op::BAnd) == 1);
+	CHECK(ssa.functionInsts(0).back().a == 0);
+}
+
+TEST_CASE("a block that only a jump enters is appended to the block before", "[nir][conversion]") {
+	ConversionStatistics stats;
+	auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 1:i64
+  [2] br ^b1
+^b1:
+  %3 = add %0, %1
+  [4] br ^b2
+^b2:
+  %5 = mul %3, %0
+  [6] condbr true:bool, ^b3, ^b4
+^b3:
+  [7] assign %1, %5
+  [8] br ^b5
+^b4:
+  [9] assign %1, 2:i64
+  [10] br ^b5
+^b5:
+  [11] ret %1
+}
+)",
+	                           &stats);
+	INFO(print(ssa));
+	CHECK(ssa.blocks.size() == 1);
+	CHECK(stats.mergedBlocks == 4);
+	CHECK(ssa.insts.size() == 4);
 }
 
 TEST_CASE("a load in a loop header is not replaced by one before the loop that the body overwrites",
