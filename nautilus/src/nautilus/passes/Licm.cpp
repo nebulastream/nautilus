@@ -1,4 +1,5 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/extensions/VectorOps.hpp"
 #include "nautilus/passes/Cfg.hpp"
 #include "nautilus/passes/Passes.hpp"
 #include <algorithm>
@@ -64,12 +65,20 @@ size_t hoistFromLoop(MutableFunction& fn, const Cfg& cfg, const Loop& loop, cons
 		return hoisted[r] || (defBlock[r] != NONE && !loop.inBody[defBlock[r]]);
 	};
 
+	// a vector that is moved out of a loop with a `core.vend` would be live across it: the end would have to go
+	bool endsVectors = false;
+	for (uint32_t b : loop.body) {
+		endsVectors |= std::any_of(fn.blocks[b].insts.begin(), fn.blocks[b].insts.end(), [](const MInst& mi) {
+			return mi.inst.op == ext::vec::opcodeOf(ext::vec::VOp::End);
+		});
+	}
+
 	// body blocks in layout order, instructions in order: a definition comes before its uses, so one scan finds every
 	// instruction whose operands are invariant
 	std::vector<std::pair<uint32_t, uint32_t>> found; // block uid, instruction uid
 	for (uint32_t b : loop.body) {
 		for (const auto& mi : fn.blocks[b].insts) {
-			if (!hoistable(mi, m)) {
+			if (!hoistable(mi, m) || (endsVectors && nir::isExtension(static_cast<nir::TypeId>(mi.inst.type)))) {
 				continue;
 			}
 			bool invariant = true;

@@ -1,8 +1,10 @@
+#include "nautilus/passes/Cfg.hpp"
 #include "nautilus/passes/InstEmitter.hpp"
 #include "nautilus/passes/Passes.hpp"
 #include "nautilus/passes/VectorTarget.hpp"
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -442,6 +444,84 @@ private:
 	}
 };
 
+/// Whether a vector or mask is used after a `core.vend` that its definition came before. Passes do not have to look out
+/// for it: a call that is inlined, for example, brings its end into the middle of the caller.
+bool livesAcrossEnd(const MutableFunction& fn) {
+	constexpr size_t NEVER = std::numeric_limits<size_t>::max();
+	struct Place {
+		uint32_t block = nir::NONE;
+		size_t at = 0;
+	};
+	std::vector<std::vector<size_t>> ends(fn.blocks.size());
+	std::vector<Place> definitions(fn.nextUid);
+	bool any = false;
+	for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
+		const auto& insts = fn.blocks[b].insts;
+		for (size_t i = 0; i < insts.size(); ++i) {
+			if (insts[i].inst.op == ext::vec::opcodeOf(VOp::End)) {
+				ends[b].push_back(i);
+				any = true;
+			} else if (nir::isExtension(static_cast<TypeId>(insts[i].inst.type))) {
+				definitions[insts[i].uid] = {b, i};
+			}
+		}
+	}
+	if (!any) {
+		return false;
+	}
+	const auto endBetween = [&](uint32_t block, size_t from, size_t to) {
+		return std::any_of(ends[block].begin(), ends[block].end(), [&](size_t i) { return i >= from && i < to; });
+	};
+	const Cfg cfg(fn);
+	std::vector<uint32_t> seen(fn.blocks.size(), 0); // the value that the block was last looked at for
+	std::vector<uint32_t> work;
+	std::map<uint32_t, std::vector<Place>> uses;
+	for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
+		for (size_t i = 0; i < fn.blocks[b].insts.size(); ++i) {
+			forEachValue(fn.blocks[b].insts[i], [&](const Ref& r) {
+				if (nir::isValueRef(r) && definitions[r].block != nir::NONE) {
+					uses[r].push_back({b, i});
+				}
+			});
+		}
+	}
+	uint32_t round = 0;
+	for (const auto& [value, places] : uses) {
+		const auto [home, defined] = definitions[value];
+		++round;
+		for (const auto& [block, at] : places) {
+			if (block == home && at > defined) {
+				if (endBetween(home, defined, at)) {
+					return true;
+				}
+				continue;
+			}
+			// (the edges into a landing pad are not in the graph)
+			if (!cfg.reachable(block) || endBetween(block, 0, at)) {
+				return true;
+			}
+			work.assign(1, block);
+			while (!work.empty()) {
+				const uint32_t b = work.back();
+				work.pop_back();
+				for (const uint32_t p : cfg.preds[b]) {
+					if (seen[p] == round) {
+						continue;
+					}
+					seen[p] = round;
+					if (endBetween(p, p == home ? defined : 0, NEVER)) {
+						return true;
+					}
+					if (p != home) {
+						work.push_back(p);
+					}
+				}
+			}
+		}
+	}
+	return false;
+}
+
 class LegalizeVectorsPass final : public Pass {
 public:
 	explicit LegalizeVectorsPass(VectorTarget target) : target_(target) {
@@ -457,19 +537,26 @@ public:
 		return "legalizeVectors";
 	}
 	std::optional<nir::Module> run(const nir::Module& in, PassContext& context) override {
+		const auto needsChange = [&](uint32_t f) {
+			const auto insts = in.functionInsts(f);
+			bool ends = false;
+			const bool illegal =
+			    !fits(insts, target_) || std::any_of(insts.begin(), insts.end(), [&](const auto& inst) {
+				    ends |= inst.op == ext::vec::opcodeOf(VOp::End);
+				    return ext::vec::isVectorOp(inst.op) &&
+				           !Legalizer::isLegal(
+				               inst, target_,
+				               [&](Ref r) {
+					               return static_cast<TypeId>(nir::isConstRef(r) ? in.consts.record(r).type
+					                                                             : insts[r].type);
+				               },
+				               in.extra.data() + inst.c);
+			    });
+			return illegal || (ends && livesAcrossEnd(decode(in, f)));
+		};
 		bool any = false;
 		for (uint32_t f = 0; f < in.functions.size() && !any; ++f) {
-			const auto insts = in.functionInsts(f);
-			any = !fits(insts, target_) || std::any_of(insts.begin(), insts.end(), [&](const nir::Inst& inst) {
-				return ext::vec::isVectorOp(inst.op) &&
-				       !Legalizer::isLegal(
-				           inst, target_,
-				           [&](Ref r) {
-					           return static_cast<TypeId>(nir::isConstRef(r) ? in.consts.record(r).type
-					                                                         : insts[r].type);
-				           },
-				           in.extra.data() + inst.c);
-			});
+			any = needsChange(f);
 		}
 		if (!any) {
 			return std::nullopt;
@@ -479,6 +566,12 @@ public:
 			auto fn = decode(in, f);
 			const auto target = fits(in.functionInsts(f), target_) ? target_ : VectorTarget {};
 			context.changes += Legalizer(fn, out, target).run();
+			if (livesAcrossEnd(fn)) {
+				for (auto& block : fn.blocks) {
+					context.changes += std::erase_if(
+					    block.insts, [](const MInst& mi) { return mi.inst.op == ext::vec::opcodeOf(VOp::End); });
+				}
+			}
 			encode(fn, out);
 		}
 		return out;

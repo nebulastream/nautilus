@@ -1121,14 +1121,14 @@ saturate.
 | `core.vreduce` | V → S | integers; flags 0–4: sum, signed minimum and maximum, unsigned minimum and maximum |
 | `core.vextract` | V, `imm` lane → S; M, lane → `bool` | |
 | `core.vinsert` | V, S, `imm` lane → V | |
-| `core.vend` | — | states that no vector or mask defined before it is used after it |
+| `core.vend` | — | a hint: scalar code follows |
 
 - An access of a lane is one of the element: it needs no more alignment, and
   a lane that is off touches no memory.
 - **`core.vend`** belongs where scalar code follows a vector loop, so that a
-  backend may reset the upper halves of the vector registers there. A use
-  of an earlier vector value after it is undefined; the verifier does not
-  look for one.
+  backend may reset the upper halves of the vector registers there. It
+  changes no value: if a vector or mask is live across one (after inlining,
+  for example), the legalizer drops the hints of the function.
 - There is no sum of float lanes: float addition is not associative, and
   a sum in the order of the lanes is written with `core.vextract` or in
   memory.

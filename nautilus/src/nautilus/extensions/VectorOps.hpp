@@ -90,7 +90,7 @@ enum class VOp : uint16_t {
 	Reduce,      ///< V -> S (integers); flags: Reduction
 	Extract,     ///< V, lane -> S or M, lane -> bool
 	Insert,      ///< V, S, lane -> V
-	End,         ///< no vector value is live: where scalar code follows a vector loop
+	End,         ///< a hint where scalar code follows a vector loop
 	Count_
 };
 constexpr uint16_t OP_COUNT = static_cast<uint16_t>(VOp::Count_);

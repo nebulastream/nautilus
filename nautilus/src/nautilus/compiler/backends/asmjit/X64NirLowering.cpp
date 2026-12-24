@@ -183,6 +183,7 @@ struct Fn {
 	uint32_t pendingChecks = 0;        ///< the calls after which a pending exception is looked for
 	bool hasLoop = false;
 	bool hasVectors = false;  ///< uses the vector operations of the core
+	bool endsVectors = false; ///< says itself where scalar code follows
 	bool speculating = false; ///< lowering the arm of an `if` ahead of its condition
 	Gp exceptionFrame;        ///< the exception frame of this activation, if it is read once at the entry
 	std::vector<Label> labels;
@@ -623,6 +624,7 @@ private:
 					break;
 				}
 				f.hasVectors = true;
+				f.endsVectors |= inst.op == ext::vec::opcodeOf(ext::vec::VOp::End);
 				if (!isVectorAccess(inst.op)) {
 					break;
 				}
@@ -977,6 +979,9 @@ private:
 			nodes_[function]->frame().setAvxEnabled();
 			if (vectors_.usesAvx512()) {
 				nodes_[function]->frame().setAvx512Enabled();
+			}
+			if (!fn.endsVectors) {
+				nodes_[function]->frame().setAvxCleanup(); // `vzeroupper` in the epilog
 			}
 		}
 
