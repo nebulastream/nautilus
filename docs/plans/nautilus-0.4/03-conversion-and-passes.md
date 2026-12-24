@@ -176,6 +176,15 @@ during emission.
   - if no latch is live, the header is no longer a header: its incomplete
     phis resolve to the preheader values, and the loop table does not
     count it (step 6).
+- **One header per loop.** The tracers split a block for each path that
+  merges in it, so the third path to one operation leaves an empty block
+  that only the earlier paths take. In front of a loop, that gave the loop a
+  second entry (an irreducible region) or a second loop around it, by the
+  order in which the paths were traced. Before the order is computed,
+  `mergeLoopHeaders` sends the entries to the header itself and all back
+  edges through one empty block. The `if` whose arms were two back edges
+  then has a join, which `asmjit` can convert to a conditional move: a
+  binary search over random keys runs three times as fast.
 - **Irreducible regions.** A cycle with a retreating edge whose target does
   not dominate its source (possible after merges at arbitrary operations
   and `region()` boundaries; 0.3's `LoopInfo` skips such loops) is an
