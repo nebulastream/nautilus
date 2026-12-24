@@ -205,12 +205,15 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   - Two compares of a value with constants under an `and` / `or` are one unsigned compare (`Fn::ranges`, `kRangeCheck`),
     also at the end of a longer condition; an `and` / `or` whose only user is a branch or a select sets its flags there
     (`emitFlags` takes the id of any condition). A condition of several compares stays one branch on purpose: a branch
-    per compare is predicted worse on data that does not repeat.
+    per compare is predicted worse on data that does not repeat. Only where one operand alone ends a loop
+    (`while (a && b)`, `leavesLoop`) each gets its jump, which goes the same way until the last iteration.
   - `*p = *p op x` is one instruction on memory (`markUpdate`, `kUpdate`: the store emits it). It is under the same scan
     for writes to memory as a folded load.
   - A `lea` with a scaled index takes two cycles: never put one on a sum that a loop carries (`accumulates`).
   - Address constants are resolved in the analysis, so that a pointer argument which every edge passes the same address
     (the `nullptr` of `while (p != nullptr)`) is a constant too and takes no register.
+  - A widening cast emits nothing if its users compute with it and then truncate to the narrow type (`onlyLowBitsUsed`):
+    every sum of `int8_t` or `int16_t` in C++ is one of `int`.
   - `sext` of a bool is 0 or -1: what `Fn::extended` says about the register of a bool does not help it.
 - The register allocator (`core/rapass.cpp`, `[Nautilus]`): `buildCFGLoops` weighs a use by the loops around it, else a value
   the innermost loop reads loses its register to one used twice outside. `binPack` asks a map from positions to occupied

@@ -152,9 +152,14 @@ constexpr uint8_t kFoldedLoad = 16; ///< a load that its only user reads as a me
 constexpr uint8_t kAlias = 32;      ///< a widening cast that shares the register of its operand
 constexpr uint8_t kUpdate = 64;     ///< the load, the operation and the store of `*p = *p op x`: the store emits all
 
+constexpr uint8_t kLowBits =
+    128; ///< a widening cast of which only the bits of its operand are read; until it is lowered
+
 constexpr uint8_t kEmitsCompare = 1; ///< a `condbr` or `select` that emits the compare of its condition itself
 constexpr uint8_t kNotEmitted = 2;   ///< a compare (or an `and` / `or` of bools) that all of its users emit
 constexpr uint8_t kRangeCheck = 4;   ///< an `and` / `or` whose compares are one check of a range (`Fn::ranges`)
+
+constexpr uint8_t kSplit = 8; ///< an `and` / `or` that leaves a loop: a jump for each of its operands
 
 constexpr uint8_t kEscapes = 4; ///< in `lastUse`: the value itself is used in another block
 
@@ -652,6 +657,40 @@ private:
 		       livesOn(r, ((f_->lastUse[id] >> side) & 1) != 0);
 	}
 
+	/// Whether nothing reads the bits of value `r` above the lowest `bits`: its users compute with it and then truncate
+	/// the result, as C++ does with every sum of narrow integers.
+	bool onlyLowBitsUsed(Ref r, unsigned bits) const {
+		constexpr int MAX_DEPTH = 8;
+		for (int depth = 0; depth < MAX_DEPTH; ++depth) {
+			const uint32_t user = f_->soleUser[r];
+			if (user == nir::NONE) {
+				return false;
+			}
+			const auto& u = f_->insts[user];
+			switch (static_cast<N>(u.op)) {
+			case N::Add:
+			case N::Sub:
+			case N::Mul:
+			case N::BAnd:
+			case N::BOr:
+			case N::BXor:
+			case N::BNot:
+				break;
+			case N::Shl:
+				if (u.b == r) {
+					return false;
+				}
+				break;
+			case N::Cast:
+				return (u.flags & 15) == 2 && bitsOf(static_cast<TypeId>(u.type)) <= bits;
+			default:
+				return false;
+			}
+			r = user;
+		}
+		return false;
+	}
+
 	bool isOnlyStored(uint32_t id) const {
 		const uint32_t user = f_->soleUser[id];
 		return user != nir::NONE && static_cast<N>(f_->insts[user].op) == N::Store;
@@ -824,6 +863,11 @@ private:
 				    typeOfRef(inst.a) != TypeId::Bool) {
 					f.counters.push_back(inst.a);
 				}
+				if ((inst.flags & 15) <= 1 && lazyNarrowing_ && nir::isValueRef(inst.a) &&
+				    ((inst.flags & 15) == 1 || typeOfRef(inst.a) != TypeId::Bool) &&
+				    onlyLowBitsUsed(id, bitsOf(typeOfRef(inst.a)))) {
+					f.deferred[id] |= kLowBits;
+				}
 				break;
 			case N::Cmp:
 			case N::And:
@@ -937,6 +981,35 @@ private:
 		return true;
 	}
 
+	/// The compare of `x` with something else that holds whenever `condition` does: the condition itself, or one of
+	/// those that an `and` joins.
+	uint32_t boundingCompare(Ref condition, uint32_t x) const {
+		constexpr int MAX_DEPTH = 8;
+		const auto& insts = f_->insts;
+		const auto bounds = [&](Ref r) {
+			if (!nir::isValueRef(r) || static_cast<N>(insts[r].op) != N::Cmp || insts[r].a == insts[r].b) {
+				return false;
+			}
+			const unsigned predicate = insts[r].a == x   ? insts[r].flags & 7u
+			                           : insts[r].b == x ? swapPredicate(insts[r].flags & 7u)
+			                                             : 0u;
+			return predicate == 2 || predicate == 3;
+		};
+		for (int depth = 0; nir::isValueRef(condition) && depth < MAX_DEPTH; ++depth) {
+			if (bounds(condition)) {
+				return condition;
+			}
+			if (static_cast<N>(insts[condition].op) != N::And) {
+				return nir::NONE;
+			}
+			if (bounds(insts[condition].b)) {
+				return insts[condition].b;
+			}
+			condition = insts[condition].a;
+		}
+		return nir::NONE;
+	}
+
 	/// Finds the counters among the block arguments that a widening cast reads and marks them, and their next values,
 	/// as extended; the edges that enter the loop extend the start value (emitEdge).
 	void analyzeCounters() {
@@ -956,10 +1029,11 @@ private:
 			if (static_cast<N>(branch.op) != N::CondBr || !nir::isValueRef(branch.a)) {
 				continue;
 			}
-			const auto& cmp = f.insts[branch.a];
-			if (static_cast<N>(cmp.op) != N::Cmp || (cmp.a != x && cmp.b != x) || cmp.a == cmp.b) {
+			const uint32_t bounding = boundingCompare(branch.a, x);
+			if (bounding == nir::NONE) {
 				continue;
 			}
+			const auto& cmp = f.insts[bounding];
 			const unsigned predicate = cmp.a == x ? cmp.flags & 7u : swapPredicate(cmp.flags & 7u);
 			if (predicate != 2 && predicate != 3) {
 				continue; // only `x < bound` and `x <= bound` keep `x + step` from wrapping
@@ -2039,13 +2113,47 @@ private:
 		return predicate == 2 || predicate == 4 ? CondCode::kUnsignedGT : CondCode::kUnsignedGE;
 	}
 
+	/// The flags of an operand of a split condition: of its compare, or of a test of the bool.
+	CondCode emitOperandFlags(Ref r) {
+		if (nir::isValueRef(r) && F().fusedCompare[r] == kNotEmitted) {
+			return emitFlags(r);
+		}
+		const Gp value = gp(r);
+		cc.test(value.r8(), value.r8());
+		return CondCode::kNotZero;
+	}
+
+	/// The first jump of the split condition `id`, to `decided` if its left operand decides it, and the flags of the
+	/// right one.
+	CondCode emitSplitCondition(uint32_t id, const Label& decided) {
+		const auto& inst = F().insts[id];
+		const bool isAnd = static_cast<N>(inst.op) == N::And;
+		const auto jump = [&](Ref left) {
+			const auto cond = emitOperandFlags(left);
+			cc.j(isAnd ? negateCond(cond) : cond, decided);
+		};
+		if ((F().fusedCompare[id] & kRangeCheck) == 0) {
+			jump(inst.a);
+			return emitOperandFlags(inst.b);
+		}
+		const auto& range = rangeCheckOf(id);
+		if (range.left != nir::NONE) {
+			jump(range.left);
+		}
+		return emitRangeCheck(range);
+	}
+
+	const RangeCheck& rangeCheckOf(uint32_t id) const {
+		return *std::lower_bound(f_->ranges.begin(), f_->ranges.end(), id,
+		                         [](const RangeCheck& r, uint32_t i) { return r.id < i; });
+	}
+
 	CondCode emitLogicalFlags(uint32_t id, const nir::Inst& inst) {
 		const bool isAnd = static_cast<N>(inst.op) == N::And;
 		Ref left = inst.a;
 		Gp right;
 		if ((F().fusedCompare[id] & kRangeCheck) != 0) {
-			const auto& range = *std::lower_bound(F().ranges.begin(), F().ranges.end(), id,
-			                                      [](const RangeCheck& r, uint32_t i) { return r.id < i; });
+			const auto& range = rangeCheckOf(id);
 			if (range.left == nir::NONE) {
 				return emitRangeCheck(range);
 			}
@@ -2288,8 +2396,46 @@ private:
 			if (const auto branch = fusedCondBrOf(id); branch != nir::NONE) {
 				f.fusedCompare[branch] = kEmitsCompare;
 				f.fusedCompare[id] |= kNotEmitted;
+				if (static_cast<N>(f.insts[id].op) != N::Cmp && leavesLoop(id, branch)) {
+					splitCondition(id);
+				}
 			} else if (branchFusion_ && selectCmov_ && isOneCondition(f.insts[id])) {
 				fuseSelects(id);
+			}
+		}
+	}
+
+	/// Whether the loop ends where one operand of the `and` (`or`) `id` alone decides the branch: `while (a && b)`.
+	/// Such a branch goes the same way until the last iteration, so a jump per operand is predicted, and cheaper than
+	/// bringing the operands together. (Elsewhere, on data that does not repeat, one branch is.)
+	bool leavesLoop(uint32_t id, uint32_t branch) const {
+		const auto& f = *f_;
+		const uint32_t block = f.blockOf[branch], header = f.loopOf[block];
+		if (header == 0 && f.loopEnd[0] == 0) {
+			return false;
+		}
+		const auto& inst = f.insts[branch];
+		const uint32_t* list = m_.extra.data() + inst.c;
+		const auto isInside = [&](uint32_t b) {
+			return b >= header && b <= f.loopEnd[header];
+		};
+		const bool isAnd = static_cast<N>(f.insts[id].op) == N::And;
+		const uint32_t decided = isAnd ? list[2 + list[1]] : inst.b, other = isAnd ? inst.b : list[2 + list[1]];
+		// (the copies of an edge with arguments follow the last jump, which only the one to the false block can share)
+		return isInside(other) && !isInside(decided) && (isAnd || list[1] == 0);
+	}
+
+	/// Leaves the compares that `id` joins to the jumps of its branch.
+	void splitCondition(uint32_t id) {
+		auto& f = F();
+		f.fusedCompare[id] |= kSplit;
+		if ((f.fusedCompare[id] & kRangeCheck) != 0) {
+			return;
+		}
+		for (const Ref r : {f.insts[id].a, f.insts[id].b}) {
+			if (nir::isValueRef(r) && f.useCount[r] == 1 && f.blockOf[r] == f.blockOf[id] &&
+			    static_cast<N>(f.insts[r].op) == N::Cmp && f.fusedCompare[r] == 0 && isOneCondition(f.insts[r])) {
+				f.fusedCompare[r] = kNotEmitted;
 			}
 		}
 	}
@@ -2503,13 +2649,29 @@ private:
 
 	// ---- casts ------------------------------------------------------------------------------------------------
 
+	/// Makes the register of `operand` the one of `id`, a cast of it that has nothing to do.
+	void shareRegister(uint32_t id, Ref operand) {
+		if (canReuse(operand)) {
+			F().regs[id] = F().regs[operand]; // the cast is the last to need it
+			return;
+		}
+		// (the register of a block argument changes only on an edge to its block, past every use of the cast)
+		F().deferred[id] |= kAlias;
+		F().regs[id] = regOf(operand);
+	}
+
 	void lowerCast(uint32_t id, const nir::Inst& inst) {
+		const bool onlyLowBits = (F().deferred[id] & kLowBits) != 0;
+		F().deferred[id] &= static_cast<uint8_t>(~kLowBits);
 		if (F().fusedLoad[id] != 0) {
 			return;
 		}
 		const auto kind = inst.flags & 15;
 		const auto from = typeOfRef(inst.a);
 		const auto to = static_cast<TypeId>(inst.type);
+		if (onlyLowBits) {
+			return shareRegister(id, inst.a);
+		}
 		if (kind <= 1 && bitsOf(to) < 64) {
 			// (a value that is zero-extended from fewer bits has a clear sign bit)
 			F().extended[id] = kind == 0 ? kSignExtended : kSignExtended | kZeroExtended;
@@ -2517,15 +2679,7 @@ private:
 		// (the sign extension of a bool is 0 or -1, whatever the register holds)
 		if (kind <= 1 && nir::isValueRef(inst.a) && (kind == 1 || from != TypeId::Bool) &&
 		    (F().extended[inst.a] & (kind == 0 ? kSignExtended : kZeroExtended)) != 0) {
-			if (canReuse(inst.a)) {
-				F().regs[id] = F().regs[inst.a]; // the cast is the last to need it
-				return;
-			}
-			// the register holds the widened value already (that of a loop counter changes only on an edge to the
-			// header, past every use of the cast)
-			F().deferred[id] |= kAlias;
-			F().regs[id] = regOf(inst.a);
-			return;
+			return shareRegister(id, inst.a); // it holds the widened value already
 		}
 		switch (kind) {
 		case 0: { // sext
@@ -3401,7 +3555,21 @@ private:
 		if (tryConvertIf(id, inst, {inst.b, trueArgs}, {list[2 + trueArgc], falseArgs})) {
 			return;
 		}
-		const CondCode cond = emitBranchCondition(id, inst);
+		// (made only where it is needed: a label costs the register allocator a block)
+		Label elsePath;
+		if (trueArgc != 0 || falseArgc != 0) {
+			elsePath = cc.newLabel();
+		}
+		CondCode cond;
+		if (F().fusedCompare[id] != 0 && (F().fusedCompare[inst.a] & kSplit) != 0) {
+			++fusedBranches_;
+			const bool isAnd = static_cast<N>(F().insts[inst.a].op) == N::And;
+			cond = emitSplitCondition(inst.a, !isAnd               ? f.labels[trueBlock]
+			                                  : elsePath.isValid() ? elsePath
+			                                                       : f.labels[falseBlock]);
+		} else {
+			cond = emitBranchCondition(id, inst);
+		}
 
 		if (trueArgc == 0 && falseArgc == 0) {
 			if (trueBlock == f.nextBlock) {
@@ -3415,7 +3583,6 @@ private:
 			return;
 		}
 		// edges with arguments: the copies sit after the conditional jump, so they cannot disturb the flags
-		Label elsePath = cc.newLabel();
 		cc.j(negateCond(cond), elsePath);
 		emitEdge(trueBlock, trueArgs);
 		cc.jmp(f.labels[trueBlock]);

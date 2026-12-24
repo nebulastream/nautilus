@@ -883,3 +883,191 @@ func export @pressure : (i64, i32) -> i64 {
 ; run @pressure(1, -7) = -9044772358062058654
 ; run @pressure(9, 2147483647) = 5430999715879669456
 ; run @pressure(1000, 3) = 3960003150111572347
+
+; sums of narrow integers, computed in a wider type of which only the low bits are kept
+
+func export @narrow8in32 : (i8 sext, i8 sext, i32) -> i8 sext {
+^b0(%0: i8, %1: i8, %2: i32):
+  br ^b1(0:i32, 0:i8, %0)
+^b1(%4: i32, %5: i8, %6: i8):
+  %7 = cmp.lt.s %4, %2
+  condbr %7, ^b2, ^b3
+^b2:
+  %9 = cast.sext %5 : i32
+  %10 = mul %9, 3:i32
+  %11 = cast.sext %6 : i32
+  %12 = add %10, %11
+  %13 = cast.zext %1 : i32
+  %14 = sub %12, %13
+  %15 = cast.trunc %14 : i8
+  %16 = add %6, 1:i8
+  %17 = add %4, 1:i32
+  br ^b1(%17, %15, %16)
+^b3:
+  ret %5
+}
+; run @narrow8in32(1, 2, 0) = 0
+; run @narrow8in32(1, 2, 3) = -8
+; run @narrow8in32(125, -1, 9) = -46
+; run @narrow8in32(-128, 127, 50) = -67
+
+func export @narrow16in32 : (i16 sext, i16 sext, i32) -> i16 sext {
+^b0(%0: i16, %1: i16, %2: i32):
+  br ^b1(0:i32, 0:i16, %0)
+^b1(%4: i32, %5: i16, %6: i16):
+  %7 = cmp.lt.s %4, %2
+  condbr %7, ^b2, ^b3
+^b2:
+  %9 = cast.sext %5 : i32
+  %10 = mul %9, 3:i32
+  %11 = cast.sext %6 : i32
+  %12 = add %10, %11
+  %13 = cast.zext %1 : i32
+  %14 = sub %12, %13
+  %15 = cast.trunc %14 : i16
+  %16 = add %6, 1:i16
+  %17 = add %4, 1:i32
+  br ^b1(%17, %15, %16)
+^b3:
+  ret %5
+}
+; run @narrow16in32(1, 2, 0) = 0
+; run @narrow16in32(1, 2, 3) = -8
+; run @narrow16in32(32765, -1, 9) = 18002
+; run @narrow16in32(-32768, 32767, 50) = 27325
+
+func export @narrow8in64 : (i8 sext, i8 sext, i32) -> i8 sext {
+^b0(%0: i8, %1: i8, %2: i32):
+  br ^b1(0:i32, 0:i8, %0)
+^b1(%4: i32, %5: i8, %6: i8):
+  %7 = cmp.lt.s %4, %2
+  condbr %7, ^b2, ^b3
+^b2:
+  %9 = cast.sext %5 : i64
+  %10 = mul %9, 3:i64
+  %11 = cast.sext %6 : i64
+  %12 = add %10, %11
+  %13 = cast.zext %1 : i64
+  %14 = sub %12, %13
+  %15 = cast.trunc %14 : i8
+  %16 = add %6, 1:i8
+  %17 = add %4, 1:i32
+  br ^b1(%17, %15, %16)
+^b3:
+  ret %5
+}
+; run @narrow8in64(1, 2, 0) = 0
+; run @narrow8in64(1, 2, 3) = -8
+; run @narrow8in64(125, -1, 9) = -46
+; run @narrow8in64(-128, 127, 50) = -67
+
+func export @narrow32in64 : (i32 sext, i32 sext, i32) -> i32 sext {
+^b0(%0: i32, %1: i32, %2: i32):
+  br ^b1(0:i32, 0:i32, %0)
+^b1(%4: i32, %5: i32, %6: i32):
+  %7 = cmp.lt.s %4, %2
+  condbr %7, ^b2, ^b3
+^b2:
+  %9 = cast.sext %5 : i64
+  %10 = mul %9, 3:i64
+  %11 = cast.sext %6 : i64
+  %12 = add %10, %11
+  %13 = cast.zext %1 : i64
+  %14 = sub %12, %13
+  %15 = cast.trunc %14 : i32
+  %16 = add %6, 1:i32
+  %17 = add %4, 1:i32
+  br ^b1(%17, %15, %16)
+^b3:
+  ret %5
+}
+; run @narrow32in64(1, 2, 0) = 0
+; run @narrow32in64(1, 2, 3) = -8
+; run @narrow32in64(2147483645, -1, 9) = 2147468882
+; run @narrow32in64(-2147483648, 2147483647, 50) = -596219203
+
+func export @wideKept : (i8 sext, i8 sext) -> i64 {
+^b0(%0: i8, %1: i8):
+  %2 = cast.zext %0 : i32
+  %3 = cast.sext %1 : i32
+  %4 = add %2, %3
+  %5 = shr.s %4, 1:i32
+  %6 = cast.trunc %5 : i8
+  %7 = cast.sext %6 : i64
+  ret %7
+}
+; run @wideKept(-1, 1) = -128
+; run @wideKept(-128, -128) = 0
+; run @wideKept(127, 127) = 127
+; run @wideKept(5, -6) = -1
+
+; loops that one of two conditions ends
+
+func export @whileBoth : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = mul %4, 100:i64
+  %6 = cmp.lt.s %3, %0
+  %7 = cmp.lt.s %4, %1
+  %8 = and %6, %7
+  condbr %8, ^b2, ^b3
+^b2:
+  %10 = add %4, %3
+  %11 = add %3, 1:i64
+  br ^b1(%11, %10)
+^b3:
+  %13 = add %5, %3
+  ret %13
+}
+; run @whileBoth(0, 5) = 0
+; run @whileBoth(5, 0) = 0
+; run @whileBoth(10, 1000) = 4510
+; run @whileBoth(1000, 10) = 1005
+; run @whileBoth(7, 21) = 2107
+
+func export @untilEither : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = mul %4, 100:i64
+  %6 = cmp.ge.s %3, %0
+  %7 = cmp.ge.s %4, %1
+  %8 = or %6, %7
+  condbr %8, ^b3, ^b2
+^b2:
+  %10 = add %4, %3
+  %11 = add %3, 1:i64
+  br ^b1(%11, %10)
+^b3:
+  %13 = add %5, %3
+  ret %13
+}
+; run @untilEither(0, 5) = 0
+; run @untilEither(5, 0) = 0
+; run @untilEither(10, 1000) = 4510
+; run @untilEither(1000, 10) = 1005
+; run @untilEither(7, 21) = 2107
+
+func export @whileBothSwapped : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = mul %4, 100:i64
+  %6 = cmp.lt.s %3, %0
+  %7 = cmp.lt.s %4, %1
+  %8 = and %7, %6
+  condbr %8, ^b2, ^b3
+^b2:
+  %10 = add %4, %3
+  %11 = add %3, 1:i64
+  br ^b1(%11, %10)
+^b3:
+  %13 = add %5, %3
+  ret %13
+}
+; run @whileBothSwapped(0, 5) = 0
+; run @whileBothSwapped(5, 0) = 0
+; run @whileBothSwapped(10, 1000) = 4510
+; run @whileBothSwapped(1000, 10) = 1005
+; run @whileBothSwapped(7, 21) = 2107

@@ -1718,10 +1718,54 @@ private:
 
 	// ---- casts ------------------------------------------------------------------------------------------------
 
+	/// Whether nothing reads the bits of value `r` above the lowest `bits`: its users compute with it and then truncate
+	/// the result, as C++ does with every sum of narrow integers.
+	bool onlyLowBitsUsed(Ref r, unsigned bits) const {
+		constexpr int MAX_DEPTH = 8;
+		for (int depth = 0; depth < MAX_DEPTH; ++depth) {
+			const uint32_t user = f_->soleUser[r];
+			if (user == nir::NONE) {
+				return false;
+			}
+			const auto& u = f_->insts[user];
+			switch (static_cast<N>(u.op)) {
+			case N::Add:
+			case N::Sub:
+			case N::Mul:
+			case N::BAnd:
+			case N::BOr:
+			case N::BXor:
+			case N::BNot:
+				break;
+			case N::Shl:
+				if (u.b == r) {
+					return false;
+				}
+				break;
+			case N::Cast:
+				return (u.flags & 15) == 2 && bitsOf(static_cast<TypeId>(u.type)) <= bits;
+			default:
+				return false;
+			}
+			r = user;
+		}
+		return false;
+	}
+
 	void lowerCast(uint32_t id, const nir::Inst& inst) {
 		const auto kind = inst.flags & 15;
 		const auto from = typeOfRef(inst.a);
 		const auto to = static_cast<TypeId>(inst.type);
+		if (kind <= 1 && (kind == 1 || from != TypeId::Bool) && nir::isValueRef(inst.a) &&
+		    onlyLowBitsUsed(id, bitsOf(from))) {
+			const Gp src = gp(inst.a);
+			bool reused = false;
+			const Gp d = destGp(id, inst.a, &reused);
+			if (!reused) {
+				cc.mov(d.x(), src.x());
+			}
+			return;
+		}
 		if (kind <= 1 && bitsOf(from) == 32 && foldsIntoAddress(id, inst)) {
 			F().deferred[id] |= kExtendedIndex;
 			return;
