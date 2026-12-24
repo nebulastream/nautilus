@@ -232,6 +232,21 @@ Type typeInFamily(Op op, Op first) {
 
 } // namespace
 
+// The other tests of the JIT skip where it is unavailable; this one fails if that happens where it should work.
+TEST_CASE("TBC JIT white-box: stitched code is available on the supported targets") {
+#if defined(__clang__) && ((defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))) ||                    \
+                           (defined(__APPLE__) && defined(__aarch64__)))
+#if __has_attribute(preserve_none) && !__has_feature(address_sanitizer)
+#define EXPECT_STITCHED_CODE 1
+#endif
+#endif
+#ifdef EXPECT_STITCHED_CODE
+	REQUIRE(jit::jitRuntimeAvailable());
+#else
+	SKIP("not a target of the JIT");
+#endif
+}
+
 TEST_CASE("TBC JIT white-box: every value opcode matches the interpreter wherever its operands are") {
 	if (!jit::jitRuntimeAvailable()) {
 		SKIP("tbc-jit runtime unavailable on this build");
