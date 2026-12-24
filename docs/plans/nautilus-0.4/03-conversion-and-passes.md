@@ -211,6 +211,16 @@ four pass rounds; 0.4 does it in the conversion:
   variables in that set. Every other variable is not loop-carried, and its
   read resolves through the forward predecessors (the preheaders), which
   are already sealed.
+- **As built: definition positions instead of sets.** The conversion keeps,
+  per variable, the layout positions of the blocks that define it (one scan,
+  made when the first read needs it). A read at a join or a loop header
+  climbs to the immediate dominator while no definition lies between the two
+  in layout order, nor in the loop that the header heads. In a function
+  without irreducible regions those are all the blocks a path from the
+  dominator can take, so the value is the dominator's and no phi is made. The
+  same test covers the unsealed header, and it keeps a read from making a phi
+  at every join above it: without it a kernel with many live variables and
+  many branches made (and removed) their product in phis.
 - **Refold sweep.** Phis that still become trivial at sealing are
   recorded. If there are any, a bounded refold sweep runs after the header
   is sealed. Only the loop's blocks can hold users that were emitted with

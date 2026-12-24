@@ -1051,6 +1051,89 @@ func export pressa @f : (i64, i64) -> i64 {
 	CHECK(blockArgs == 2 /* function parameters */ + 2 /* the two loop-carried variables */);
 }
 
+TEST_CASE("a join that no path below its dominator assigns the variable on makes no phi", "[nir][conversion][loops]") {
+	// %1 is assigned before the diamonds and in the loop only, and read behind all of them
+	ConversionStatistics stats;
+	auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  %2 = var 0:i64
+  %3 = var 0:i64
+  [4] assign %1, %0
+  %5 = cmp.lt.s %0, 5:i64
+  [6] condbr %5, ^b1, ^b2
+^b1:
+  [7] assign %2, 1:i64
+  [8] br ^b3
+^b2:
+  [9] br ^b3
+^b3:
+  %10 = cmp.lt.s %0, 6:i64
+  [11] condbr %10, ^b4, ^b5
+^b4:
+  [12] assign %2, 2:i64
+  [13] br ^b6
+^b5:
+  [14] br ^b6
+^b6:
+  %15 = add %1, %2
+  [16] br ^b7
+^b7:
+  %17 = cmp.lt.s %3, %0
+  [18] condbr %17, ^b8, ^b9
+^b8:
+  %19 = add %1, 3:i64
+  [20] assign %1, %19
+  %21 = add %3, 1:i64
+  [22] assign %3, %21
+  [23] br ^b7
+^b9:
+  %24 = add %1, %15
+  %25 = add %24, %2
+  [26] ret %25
+}
+)",
+	                           &stats);
+	CHECK(stats.removedPhis == 0);
+	CHECK(stats.phis == 4 /* %2 at both joins, %1 and %3 at the header */);
+}
+
+TEST_CASE("the phis the conversion makes and removes grow with the code, not with the variables", "[nir][conversion]") {
+	// many variables, each assigned behind some of many branches, all read at the end
+	constexpr int Variables = 40, Branches = 200;
+	std::string text = "nir 1.0\nfunc export pressa @f : (i64) -> i64 {\n^b0(%0: i64):\n";
+	int id = 1;
+	const auto next = [&id] {
+		return std::to_string(id++);
+	};
+	for (int v = 0; v < Variables; ++v) {
+		text += "  %" + next() + " = var " + std::to_string(v) + ":i64\n";
+	}
+	for (int n = 0; n < Branches; ++n) {
+		const auto variable = std::to_string(1 + n % Variables);
+		const auto condition = next();
+		text += "  %" + condition + " = cmp.lt.s %0, " + std::to_string(n) + ":i64\n";
+		text += "  [" + next() + "] condbr %" + condition + ", ^b" + std::to_string(2 * n + 1) + ", ^b" +
+		        std::to_string(2 * n + 2) + "\n^b" + std::to_string(2 * n + 1) + ":\n";
+		const auto sum = next();
+		text += "  %" + sum + " = add %" + variable + ", %0\n";
+		text += "  [" + next() + "] assign %" + variable + ", %" + sum + "\n";
+		text += "  [" + next() + "] br ^b" + std::to_string(2 * n + 2) + "\n^b" + std::to_string(2 * n + 2) + ":\n";
+	}
+	std::string sum = "1";
+	for (int v = 1; v < Variables; ++v) {
+		const auto s = next();
+		text += "  %" + s + " = add %" + sum + ", %" + std::to_string(1 + v) + "\n";
+		sum = s;
+	}
+	text += "  [" + next() + "] ret %" + sum + "\n}\n";
+	ConversionStatistics stats;
+	convertedModule(text, &stats);
+	CHECK(stats.phis == Branches);
+	CHECK(stats.removedPhis == 0);
+}
+
 TEST_CASE("an instruction that a phi removed at the loop's sealing made foldable is folded afterwards",
           "[nir][conversion][loops]") {
 	ConversionStatistics stats;
