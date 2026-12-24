@@ -83,6 +83,9 @@ on its own until the cut-over ([16 §2](16-implementation-plan.md)):
    - a `condbr` on a value that folded to a constant adds only the taken
      edge, so constant branch folding and unreachable-block removal happen
      during conversion;
+     A branch that does nothing but set a bool to true on one side and false on
+     the other (a compare that gave a plain `bool`) becomes the condition, and
+     the block after it part of the block before.
    - back edges come from latches converted after the header, which is when
      Braun sealing closes the header; the sealing rule is §3.1, and reads in
      an unsealed header are limited by §3.2;
