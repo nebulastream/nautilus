@@ -91,7 +91,9 @@ val<uint64_t> passMixed(val<uint8_t> a, val<uint16_t> b, val<int8_t> c, val<int1
 
 // tbc places the arguments itself, and on Apple arm64 a narrow one differently in a register and on the stack
 TEST_CASE("Narrow Call Argument in registers and on the stack") {
-	auto engine = nautilus::testing::makeEngine("tbc");
+	auto backend = GENERATE("tbc", "tbc-jit");
+	CAPTURE(backend);
+	auto engine = nautilus::testing::makeEngine(backend);
 	auto compiled = engine.registerFunction(passMixed);
 	for (int a : {0, 127, 128, 255}) {
 		for (int b : {1, 32768, 65535}) {
