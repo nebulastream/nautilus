@@ -349,7 +349,11 @@ private:
 		bool negated = false; ///< the bool is false where the condition is true
 		uint32_t onTrue = NONE, onFalse = NONE;
 	};
-	BoolDiamond boolDiamond(const Inst& branch) const;
+	[[gnu::noinline]] BoolDiamond boolDiamond(const Inst& branch) const;
+	/// Whether block `b` is as short as a side of a bool diamond: what most branches fail.
+	bool maySetBool(uint32_t b) const {
+		return b < n_ && blocks_[b].count - 2u <= 1;
+	}
 	void analyze();
 	void buildCfg();
 	void orderBlocks();
@@ -394,7 +398,7 @@ private:
 		uint32_t ebbParent = NONE, ebbDepth = 0, epochAtEnd = 0;
 		uint32_t finalPhis = 0;
 		bool sealed = false, visited = false, emitted = false;
-		bool continues = false; // the only block before it was a bool diamond: emitted as the rest of that block
+		bool continues = false; // the only block before it headed a bool diamond (joinDiamonds)
 	};
 
 	struct Pad {
@@ -482,8 +486,9 @@ private:
 	void convertBlock(uint32_t b);
 	void convertInstruction(uint32_t b, uint32_t id, const Inst& inst);
 	void convertTerminator(uint32_t b, const Inst& inst);
-	/// Sets the bool of the diamond that `branch` heads to its condition, and gives the jump that is left of it.
-	[[gnu::noinline]] const Inst& convertBoolDiamond(uint32_t b, const Inst& branch);
+	/// Sets the bool of the diamond that `branch` heads to `value`, its condition; a jump to the join is left of the
+	/// branch.
+	[[gnu::noinline]] void convertBoolDiamond(uint32_t b, const Inst& branch, Ref value);
 	uint32_t makeEdge(uint32_t from, uint32_t to);
 	uint32_t padFor(const std::vector<std::pair<uint32_t, Ref>>& entries);
 	uint32_t convertUnwind(uint32_t b, uint32_t cleanupOffset);
@@ -541,6 +546,8 @@ private:
 	// ---- emission ----------------------------------------------------------------------------------------------
 
 	void emit();
+	/// Appends the block after a bool diamond, if nothing else enters it, to the block that headed the diamond.
+	[[gnu::noinline]] void joinDiamonds();
 	/// The arguments a branch along `edge` passes: the live phis of its target, in order, appended to `list_`.
 	void appendBranchArgs(uint32_t edge);
 	/// Whether a backend without unwind tables makes the call through a capture thunk: an external callee, an
@@ -771,17 +778,26 @@ FunctionConverter::BoolDiamond FunctionConverter::boolDiamond(const Inst& branch
 	std::array<bool, 2> value {};
 	for (int k = 0; k < 2; ++k) {
 		const uint32_t b = k == 0 ? d.onTrue : d.onFalse;
-		if (b >= n_ || blocks_[b].count != 2) {
+		if (!maySetBool(b)) {
 			return {};
 		}
 		const auto ids = blockIds(b);
-		const auto &set = insts_[ids[0]], &jump = insts_[ids[1]];
+		const auto& set = insts_[ids[ids.size() - 2]];
+		const auto& jump = insts_[ids.back()];
 		const bool isAssign = set.op == static_cast<uint16_t>(Op::Assign);
 		if (jump.op != static_cast<uint16_t>(Op::Br) || (!isAssign && set.op != static_cast<uint16_t>(Op::Var))) {
 			return {};
 		}
-		variable[k] = isAssign ? set.a : ids[0];
-		const Ref constant = isAssign ? set.b : set.a;
+		variable[k] = isAssign ? set.a : ids[ids.size() - 2];
+		Ref constant = isAssign ? set.b : set.a;
+		if (ids.size() == 3) {
+			// the constant is a `var` of its own first
+			const auto& first = insts_[ids[0]];
+			if (first.op != static_cast<uint16_t>(Op::Var) || !isAssign || constant != ids[0] || isVariable_[ids[0]]) {
+				return {};
+			}
+			constant = first.a;
+		}
 		if (!isConstRef(constant) || static_cast<TypeId>(insts_[variable[k]].type) != TypeId::Bool) {
 			return {};
 		}
@@ -818,16 +834,19 @@ void FunctionConverter::buildCfg() {
 			addSucc(term.a);
 			break;
 		case Op::CondBr: {
-			if (const auto d = optimize_ ? boolDiamond(term) : BoolDiamond {}; d.join != NONE) {
-				// the block sets the bool itself (convertTerminator); one successor says so
-				addSucc(d.join);
-				orphaned_.resize(n_, 0);
-				orphaned_[d.onTrue] = orphaned_[d.onFalse] = 1;
-				break;
-			}
 			const uint32_t* list = pre().extra.data() + term.c;
+			const uint32_t onFalse = list[1 + list[1] + 1]; // [prob, trueArgc, trueArgs..., falseBlk, ...]
+			if (optimize_ && maySetBool(term.b) && maySetBool(onFalse)) [[unlikely]] {
+				if (const auto d = boolDiamond(term); d.join != NONE) {
+					// the block sets the bool itself (convertBoolDiamond); one successor says so
+					addSucc(d.join);
+					orphaned_.resize(n_, 0);
+					orphaned_[d.onTrue] = orphaned_[d.onFalse] = 1;
+					break;
+				}
+			}
 			addSucc(term.b);
-			addSucc(list[1 + list[1] + 1]); // [prob, trueArgc, trueArgs..., falseBlk, ...]
+			addSucc(onFalse);
 			break;
 		}
 		case Op::Ret:
@@ -856,12 +875,20 @@ void FunctionConverter::buildCfg() {
 	}
 	preds_.items.assign(preds_.start[n_], 0);
 	fillPosition_.assign(preds_.start.begin(), preds_.start.end() - 1);
-	for (uint32_t b = 0; b < n_; ++b) {
-		if (!orphaned_.empty() && orphaned_[b] != 0) {
-			continue;
-		}
+	const auto addPredecessor = [&](uint32_t b) {
 		for (auto to : succ_[b]) {
 			preds_.items[fillPosition_[to]++] = b;
+		}
+	};
+	if (orphaned_.empty()) {
+		for (uint32_t b = 0; b < n_; ++b) {
+			addPredecessor(b);
+		}
+		return;
+	}
+	for (uint32_t b = 0; b < n_; ++b) {
+		if (orphaned_[b] == 0) {
+			addPredecessor(b);
 		}
 	}
 }
@@ -892,9 +919,10 @@ void FunctionConverter::orderBlocks() {
 					loopAssigned_.set(defKey(inst.a, h), 1);
 				} else if (inst.op == static_cast<uint16_t>(Op::Var) && isVariable_[id]) {
 					loopAssigned_.set(defKey(id, h), 1);
-				} else if (inst.op == static_cast<uint16_t>(Op::CondBr) && succ_[b].size() == 1) {
-					loopAssigned_.set(defKey(boolDiamond(inst).variable, h), 1);
 				}
+			}
+			if (!orphaned_.empty() && succ_[b].size() == 1 && terminator(b).op == static_cast<uint16_t>(Op::CondBr)) {
+				loopAssigned_.set(defKey(boolDiamond(terminator(b)).variable, h), 1);
 			}
 		};
 		note(h);
@@ -1645,7 +1673,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 		temps_[t].aux = static_cast<uint32_t>(calls_.size());
 		calls_.push_back(call);
 		temps_[t].inst.c = 0;
-		if (optimize_ && op == Op::Call) {
+		if (cannotThrow) { // (else it cannot be shared, see availKey)
 			argsResolved_.clear();
 			for (auto v : args_) {
 				argsResolved_.push_back(resolve(v));
@@ -1691,9 +1719,8 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 	}
 }
 
-const Inst& FunctionConverter::convertBoolDiamond(uint32_t b, const Inst& branch) {
+void FunctionConverter::convertBoolDiamond(uint32_t b, const Inst& branch, Ref value) {
 	const auto diamond = boolDiamond(branch);
-	Ref value = operand(branch.a, b);
 	if (diamond.negated) {
 		Inst negation {static_cast<uint16_t>(Op::Not), static_cast<uint8_t>(TypeId::Bool), 0, value, 0, 0};
 		value = simplify(negation);
@@ -1706,7 +1733,6 @@ const Inst& FunctionConverter::convertBoolDiamond(uint32_t b, const Inst& branch
 	setDef(diamond.variable, b, value);
 	states_[diamond.join].continues = preds_[diamond.join].size() == 1;
 	++stats().boolDiamonds;
-	return insts_[blockIds(diamond.onTrue).back()]; // the jump to the join
 }
 
 void FunctionConverter::convertTerminator(uint32_t b, const Inst& inst) {
@@ -1728,6 +1754,12 @@ void FunctionConverter::convertTerminator(uint32_t b, const Inst& inst) {
 	case Op::CondBr: {
 		const uint32_t* list = pre().extra.data() + inst.c;
 		auto cond = operand(inst.a, b);
+		if (succ.size() == 1) [[unlikely]] {
+			convertBoolDiamond(b, inst, cond);
+			temps_[t].inst = Inst {static_cast<uint16_t>(Op::Br), static_cast<uint8_t>(TypeId::Void), 0, succ[0], 0, 0};
+			targets[targetCount++] = succ[0];
+			break;
+		}
 		temps_[t].inst.a = cond;
 		temps_[t].inst.b = inst.b;
 		temps_[t].inst.c = list[0]; // the probability
@@ -1780,9 +1812,7 @@ void FunctionConverter::convertBlock(uint32_t b) {
 			bodySrc_.resize(bodyAll_.size(), ids[k]);
 		}
 	}
-	const auto& last = insts_[ids.back()];
-	const bool isDiamond = !orphaned_.empty() && last.op == static_cast<uint16_t>(Op::CondBr) && succ_[b].size() == 1;
-	convertTerminator(b, isDiamond ? convertBoolDiamond(b, last) : last);
+	convertTerminator(b, insts_[ids.back()]);
 	if (debug) {
 		bodySrc_.resize(bodyAll_.size(), ids.back());
 	}
@@ -1808,6 +1838,33 @@ void FunctionConverter::appendBranchArgs(uint32_t edge) {
 		list_.push_back(slot < ops.size() ? finalRef(ops[slot]) : NONE);
 	}
 	list_[countAt] = static_cast<uint32_t>(list_.size() - countAt - 1);
+}
+
+void FunctionConverter::joinDiamonds() {
+	const bool debug = pre().hasDebugData();
+	size_t kept = 0;
+	uint32_t previous = NONE; // the block before in the order, and the one that holds its instructions
+	uint32_t holder = NONE;
+	for (const auto b : emitOrder_) {
+		auto& state = states_[b];
+		// (the layout keeps a block and its only successor together, if nothing else enters that)
+		if (state.continues && preds_[b][0] == previous && state.phiHead == NONE &&
+		    states_[holder].bodyEnd <= state.bodyBegin) {
+			auto& end = states_[holder].bodyEnd;
+			--end; // the jump
+			for (uint32_t k = state.bodyBegin; k < state.bodyEnd; ++k, ++end) {
+				bodyAll_[end] = bodyAll_[k];
+				if (debug) {
+					bodySrc_[end] = bodySrc_[k];
+				}
+			}
+		} else {
+			emitOrder_[kept++] = b;
+			holder = b;
+		}
+		previous = b;
+	}
+	emitOrder_.resize(kept);
 }
 
 void FunctionConverter::emit() {
@@ -1845,17 +1902,12 @@ void FunctionConverter::emit() {
 			}
 		}
 	}
-	uint32_t blockCount = 0;
+	if (!orphaned_.empty()) {
+		joinDiamonds();
+	}
 	for (uint32_t i = 0; i < emitOrder_.size(); ++i) {
-		auto& state = states_[emitOrder_[i]];
-		if (state.continues) {
-			// (the layout keeps a block and its only successor together, if nothing else enters that)
-			const auto before = i == 0 ? NONE : emitOrder_[i - 1];
-			state.continues = before == preds_[emitOrder_[i]][0] && state.phiHead == NONE;
-		}
-		blockCount += !state.continues;
-		layoutIndex_[emitOrder_[i]] = blockCount - 1;
-		state.emitted = true;
+		layoutIndex_[emitOrder_[i]] = i;
+		states_[emitOrder_[i]].emitted = true;
 	}
 	auto bodyOf = [&](uint32_t b) {
 		return std::span<const uint32_t>(bodyAll_.data() + states_[b].bodyBegin,
@@ -2029,13 +2081,6 @@ void FunctionConverter::emit() {
 			finalId_[phi] = next++;
 		}
 		states_[b].finalPhis = live;
-		if (states_[b].continues) {
-			// without the jump to it, the last instruction so far
-			const auto jump = bodyAll_[states_[preds_[b][0]].bodyEnd - 1];
-			marked_[jump] = 0;
-			finalId_[jump] = NONE;
-			--next;
-		}
 		for (auto t : bodyOf(b)) {
 			if (!marked_[t]) {
 				++stats().deadValues;
@@ -2044,6 +2089,8 @@ void FunctionConverter::emit() {
 			finalId_[t] = next++;
 		}
 	}
+	const uint32_t blockCount = static_cast<uint32_t>(emitOrder_.size());
+
 	// landing pads are numbered by their first use among the instructions that are emitted
 	padBlock_.assign(pads_.size(), NONE);
 	padOrder_.clear();
@@ -2073,10 +2120,8 @@ void FunctionConverter::emit() {
 	};
 	for (uint32_t li = 0; li < emitOrder_.size(); ++li) {
 		const auto b = emitOrder_[li];
-		if (!states_[b].continues) {
-			builder.beginBlock(static_cast<uint16_t>(states_[b].finalPhis), 0);
-			++stats().blocks;
-		}
+		builder.beginBlock(static_cast<uint16_t>(states_[b].finalPhis), 0);
+		++stats().blocks;
 		uint32_t position = 0;
 		for (auto phi = states_[b].phiHead; phi != NONE; phi = phiOf(phi).nextInBlock) {
 			if (fwd_[phi] != NONE || !marked_[phi]) {
@@ -2148,7 +2193,7 @@ void FunctionConverter::emit() {
 				list_.clear();
 				list_.push_back(probability);
 				appendBranchArgs(temp.aux); // [prob, trueArgc, trueArgs...]
-				list_.push_back(layoutIndex_[succ_[b][1]]);
+				list_.push_back(layoutIndex_[dynEdges_[temp.aux + 1].to]);
 				appendBranchArgs(temp.aux + 1);
 				inst.b = layoutIndex_[inst.b];
 				inst.c = out().addExtra(list_);

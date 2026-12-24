@@ -460,6 +460,28 @@ func export pressa @f : (i64, bool zext) -> bool zext {
 		CHECK(stats.blocks == 1);
 		CHECK(text.find("= not %") != std::string::npos);
 	}
+	SECTION("a side that makes a variable of the constant first") {
+		auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64) -> bool zext {
+^b0(%0: i64):
+  %1 = cmp.lt.s %0, 5:i64
+  [2] condbr %1, ^b1, ^b2
+^b1:
+  %3 = var true:bool
+  [4] br ^b3
+^b2:
+  %5 = var false:bool
+  [6] assign %3, %5
+  [7] br ^b3
+^b3:
+  [8] ret %3
+}
+)",
+		                      &stats);
+		CHECK(stats.boolDiamonds == 1);
+		CHECK(stats.blocks == 1);
+	}
 	SECTION("the same value on both sides is not a diamond") {
 		converted(source("true", "true"), &stats);
 		CHECK(stats.boolDiamonds == 0);
