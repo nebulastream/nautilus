@@ -240,6 +240,9 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			}
 			return runLLVMPassPipeline(*llvmIRModule, llvmPassPipeline, targetMachinePtr);
 		}();
+		if (const auto& hook = getLLVMBackendHooks().postOptModuleTransform; hook && !optimizedModule) {
+			hook(*llvmIRModule);
+		}
 
 		handler.dump("after_llvm_generation", "ll", [&]() {
 			std::string llvmIRString;
