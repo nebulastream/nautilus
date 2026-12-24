@@ -13,6 +13,8 @@ includes=("$root/nautilus/include")
 for plugin in simd specialization gpu profiling; do
 	includes+=("$root/plugins/$plugin/include")
 done
+# rustfmt looks for its settings in the working directory
+cd "$here"
 cargo run --quiet --manifest-path "$here/Cargo.toml" -- "$output" "${includes[@]}"
 if [ "$output" != "$bindings" ] && ! diff -u "$bindings" "$output"; then
 	echo "The bindings are not those of the headers: run plugins/rust/bindgen/generate.sh" >&2

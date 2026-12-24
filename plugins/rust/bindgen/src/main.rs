@@ -1,4 +1,4 @@
-//! Writes the bindings of the C API: `nautilus-jit-bindgen <output> <include directory>...`. See `../README.md`.
+//! Writes the bindings of the C API: `nautilus-jit-bindgen <output> <include directory>...`. See `docs/rust-api.md`.
 
 fn main() {
     let mut arguments = std::env::args().skip(1);

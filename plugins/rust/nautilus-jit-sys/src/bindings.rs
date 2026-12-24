@@ -37,10 +37,8 @@ pub struct NautilusStringRef {
 const _: () = {
     ["Size of NautilusStringRef"][::std::mem::size_of::<NautilusStringRef>() - 16usize];
     ["Alignment of NautilusStringRef"][::std::mem::align_of::<NautilusStringRef>() - 8usize];
-    ["Offset of field: NautilusStringRef::data"]
-        [::std::mem::offset_of!(NautilusStringRef, data) - 0usize];
-    ["Offset of field: NautilusStringRef::length"]
-        [::std::mem::offset_of!(NautilusStringRef, length) - 8usize];
+    ["Offset of field: NautilusStringRef::data"][::std::mem::offset_of!(NautilusStringRef, data) - 0usize];
+    ["Offset of field: NautilusStringRef::length"][::std::mem::offset_of!(NautilusStringRef, length) - 8usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -52,10 +50,8 @@ pub struct NautilusString {
 const _: () = {
     ["Size of NautilusString"][::std::mem::size_of::<NautilusString>() - 16usize];
     ["Alignment of NautilusString"][::std::mem::align_of::<NautilusString>() - 8usize];
-    ["Offset of field: NautilusString::data"]
-        [::std::mem::offset_of!(NautilusString, data) - 0usize];
-    ["Offset of field: NautilusString::length"]
-        [::std::mem::offset_of!(NautilusString, length) - 8usize];
+    ["Offset of field: NautilusString::data"][::std::mem::offset_of!(NautilusString, data) - 0usize];
+    ["Offset of field: NautilusString::length"][::std::mem::offset_of!(NautilusString, length) - 8usize];
 };
 unsafe extern "C" {
     pub fn nautilus_string_dispose(str_: NautilusString);
@@ -71,8 +67,7 @@ const _: () = {
     ["Size of NautilusBytes"][::std::mem::size_of::<NautilusBytes>() - 16usize];
     ["Alignment of NautilusBytes"][::std::mem::align_of::<NautilusBytes>() - 8usize];
     ["Offset of field: NautilusBytes::data"][::std::mem::offset_of!(NautilusBytes, data) - 0usize];
-    ["Offset of field: NautilusBytes::length"]
-        [::std::mem::offset_of!(NautilusBytes, length) - 8usize];
+    ["Offset of field: NautilusBytes::length"][::std::mem::offset_of!(NautilusBytes, length) - 8usize];
 };
 unsafe extern "C" {
     pub fn nautilus_bytes_dispose(bytes: NautilusBytes);
@@ -106,11 +101,8 @@ unsafe extern "C" {
     ) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_options_set_int(
-        options: NautilusOptionsRef,
-        name: NautilusStringRef,
-        value: i32,
-    ) -> NautilusStatus;
+    pub fn nautilus_options_set_int(options: NautilusOptionsRef, name: NautilusStringRef, value: i32)
+        -> NautilusStatus;
 }
 unsafe extern "C" {
     pub fn nautilus_options_set_double(
@@ -133,10 +125,7 @@ pub type NautilusSymbolNamer = ::std::option::Option<
     ) -> NautilusStringRef,
 >;
 pub type NautilusSymbolResolver = ::std::option::Option<
-    unsafe extern "C" fn(
-        user: *mut ::std::os::raw::c_void,
-        name: NautilusStringRef,
-    ) -> *mut ::std::os::raw::c_void,
+    unsafe extern "C" fn(user: *mut ::std::os::raw::c_void, name: NautilusStringRef) -> *mut ::std::os::raw::c_void,
 >;
 unsafe extern "C" {
     pub fn nautilus_options_set_resolver(
@@ -194,8 +183,7 @@ const _: () = {
     ["Size of NautilusValue"][::std::mem::size_of::<NautilusValue>() - 8usize];
     ["Alignment of NautilusValue"][::std::mem::align_of::<NautilusValue>() - 4usize];
     ["Offset of field: NautilusValue::id"][::std::mem::offset_of!(NautilusValue, id) - 0usize];
-    ["Offset of field: NautilusValue::function"]
-        [::std::mem::offset_of!(NautilusValue, function) - 4usize];
+    ["Offset of field: NautilusValue::function"][::std::mem::offset_of!(NautilusValue, function) - 4usize];
 };
 pub type NautilusLinkage = i32;
 pub const NAUTILUS_LINKAGE_INTERNAL: _bindgen_ty_3 = 0;
@@ -218,40 +206,25 @@ unsafe extern "C" {
     ) -> NautilusFunctionRef;
 }
 unsafe extern "C" {
-    pub fn nautilus_module_set_name(
-        module: NautilusModuleRef,
-        name: NautilusStringRef,
-    ) -> NautilusStatus;
+    pub fn nautilus_module_set_name(module: NautilusModuleRef, name: NautilusStringRef) -> NautilusStatus;
 }
 unsafe extern "C" {
     pub fn nautilus_function_finish(function: NautilusFunctionRef) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_module_print(
-        module: NautilusModuleRef,
-        out: *mut NautilusString,
-    ) -> NautilusStatus;
+    pub fn nautilus_module_print(module: NautilusModuleRef, out: *mut NautilusString) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_value_type(function: NautilusFunctionRef, value: NautilusValue)
-        -> NautilusType;
+    pub fn nautilus_value_type(function: NautilusFunctionRef, value: NautilusValue) -> NautilusType;
 }
 unsafe extern "C" {
     pub fn nautilus_build_param(function: NautilusFunctionRef, index: u32) -> NautilusValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_build_int(
-        function: NautilusFunctionRef,
-        type_: NautilusType,
-        value: i64,
-    ) -> NautilusValue;
+    pub fn nautilus_build_int(function: NautilusFunctionRef, type_: NautilusType, value: i64) -> NautilusValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_build_float(
-        function: NautilusFunctionRef,
-        type_: NautilusType,
-        value: f64,
-    ) -> NautilusValue;
+    pub fn nautilus_build_float(function: NautilusFunctionRef, type_: NautilusType, value: f64) -> NautilusValue;
 }
 unsafe extern "C" {
     pub fn nautilus_build_bool(function: NautilusFunctionRef, value: bool) -> NautilusValue;
@@ -263,10 +236,7 @@ unsafe extern "C" {
     ) -> NautilusValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_build_symbol(
-        function: NautilusFunctionRef,
-        name: NautilusStringRef,
-    ) -> NautilusValue;
+    pub fn nautilus_build_symbol(function: NautilusFunctionRef, name: NautilusStringRef) -> NautilusValue;
 }
 unsafe extern "C" {
     pub fn nautilus_build_data(
@@ -285,16 +255,11 @@ unsafe extern "C" {
     ) -> NautilusValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_build_function_address(
-        function: NautilusFunctionRef,
-        callee: NautilusFunctionRef,
-    ) -> NautilusValue;
+    pub fn nautilus_build_function_address(function: NautilusFunctionRef, callee: NautilusFunctionRef)
+        -> NautilusValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_build_variable(
-        function: NautilusFunctionRef,
-        initial: NautilusValue,
-    ) -> NautilusValue;
+    pub fn nautilus_build_variable(function: NautilusFunctionRef, initial: NautilusValue) -> NautilusValue;
 }
 unsafe extern "C" {
     pub fn nautilus_build_assign(
@@ -340,12 +305,10 @@ unsafe extern "C" {
     ) -> NautilusValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_build_neg(function: NautilusFunctionRef, value: NautilusValue)
-        -> NautilusValue;
+    pub fn nautilus_build_neg(function: NautilusFunctionRef, value: NautilusValue) -> NautilusValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_build_not(function: NautilusFunctionRef, value: NautilusValue)
-        -> NautilusValue;
+    pub fn nautilus_build_not(function: NautilusFunctionRef, value: NautilusValue) -> NautilusValue;
 }
 unsafe extern "C" {
     pub fn nautilus_build_cast(
@@ -384,11 +347,7 @@ unsafe extern "C" {
     ) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_build_alloca(
-        function: NautilusFunctionRef,
-        size: u32,
-        align: u32,
-    ) -> NautilusValue;
+    pub fn nautilus_build_alloca(function: NautilusFunctionRef, size: u32, align: u32) -> NautilusValue;
 }
 unsafe extern "C" {
     pub fn nautilus_build_call(
@@ -501,10 +460,7 @@ unsafe extern "C" {
     ) -> NautilusValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_begin_if(
-        function: NautilusFunctionRef,
-        condition: NautilusValue,
-    ) -> NautilusStatus;
+    pub fn nautilus_begin_if(function: NautilusFunctionRef, condition: NautilusValue) -> NautilusStatus;
 }
 unsafe extern "C" {
     pub fn nautilus_begin_if_probability(
@@ -523,10 +479,7 @@ unsafe extern "C" {
     pub fn nautilus_begin_loop(function: NautilusFunctionRef) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_loop_while(
-        function: NautilusFunctionRef,
-        condition: NautilusValue,
-    ) -> NautilusStatus;
+    pub fn nautilus_loop_while(function: NautilusFunctionRef, condition: NautilusValue) -> NautilusStatus;
 }
 unsafe extern "C" {
     pub fn nautilus_loop_while_probability(
@@ -559,10 +512,7 @@ unsafe extern "C" {
     pub fn nautilus_build_continue(function: NautilusFunctionRef) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_build_return(
-        function: NautilusFunctionRef,
-        value: NautilusValue,
-    ) -> NautilusStatus;
+    pub fn nautilus_build_return(function: NautilusFunctionRef, value: NautilusValue) -> NautilusStatus;
 }
 unsafe extern "C" {
     pub fn nautilus_build_return_void(function: NautilusFunctionRef) -> NautilusStatus;
@@ -637,10 +587,8 @@ pub union NautilusScalar__bindgen_ty_1 {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of NautilusScalar__bindgen_ty_1"]
-        [::std::mem::size_of::<NautilusScalar__bindgen_ty_1>() - 8usize];
-    ["Alignment of NautilusScalar__bindgen_ty_1"]
-        [::std::mem::align_of::<NautilusScalar__bindgen_ty_1>() - 8usize];
+    ["Size of NautilusScalar__bindgen_ty_1"][::std::mem::size_of::<NautilusScalar__bindgen_ty_1>() - 8usize];
+    ["Alignment of NautilusScalar__bindgen_ty_1"][::std::mem::align_of::<NautilusScalar__bindgen_ty_1>() - 8usize];
     ["Offset of field: NautilusScalar__bindgen_ty_1::b"]
         [::std::mem::offset_of!(NautilusScalar__bindgen_ty_1, b) - 0usize];
     ["Offset of field: NautilusScalar__bindgen_ty_1::i8_"]
@@ -670,10 +618,8 @@ const _: () = {
 const _: () = {
     ["Size of NautilusScalar"][::std::mem::size_of::<NautilusScalar>() - 16usize];
     ["Alignment of NautilusScalar"][::std::mem::align_of::<NautilusScalar>() - 8usize];
-    ["Offset of field: NautilusScalar::type_"]
-        [::std::mem::offset_of!(NautilusScalar, type_) - 0usize];
-    ["Offset of field: NautilusScalar::reserved"]
-        [::std::mem::offset_of!(NautilusScalar, reserved) - 4usize];
+    ["Offset of field: NautilusScalar::type_"][::std::mem::offset_of!(NautilusScalar, type_) - 0usize];
+    ["Offset of field: NautilusScalar::reserved"][::std::mem::offset_of!(NautilusScalar, reserved) - 4usize];
     ["Offset of field: NautilusScalar::as_"][::std::mem::offset_of!(NautilusScalar, as_) - 8usize];
 };
 unsafe extern "C" {
@@ -692,19 +638,13 @@ pub struct NautilusOpaqueCallable {
 }
 pub type NautilusCallableRef = *const NautilusOpaqueCallable;
 unsafe extern "C" {
-    pub fn nautilus_executable_find(
-        executable: NautilusExecutableRef,
-        name: NautilusStringRef,
-    ) -> NautilusCallableRef;
+    pub fn nautilus_executable_find(executable: NautilusExecutableRef, name: NautilusStringRef) -> NautilusCallableRef;
 }
 unsafe extern "C" {
     pub fn nautilus_executable_function_count(executable: NautilusExecutableRef) -> usize;
 }
 unsafe extern "C" {
-    pub fn nautilus_executable_function(
-        executable: NautilusExecutableRef,
-        index: usize,
-    ) -> NautilusCallableRef;
+    pub fn nautilus_executable_function(executable: NautilusExecutableRef, index: usize) -> NautilusCallableRef;
 }
 unsafe extern "C" {
     pub fn nautilus_callable_name(callable: NautilusCallableRef) -> NautilusStringRef;
@@ -759,16 +699,10 @@ unsafe extern "C" {
     pub fn nautilus_executable_promote(executable: NautilusExecutableRef) -> bool;
 }
 unsafe extern "C" {
-    pub fn nautilus_executable_wait_for_promotion(
-        executable: NautilusExecutableRef,
-        timeout_ms: i64,
-    ) -> bool;
+    pub fn nautilus_executable_wait_for_promotion(executable: NautilusExecutableRef, timeout_ms: i64) -> bool;
 }
 unsafe extern "C" {
-    pub fn nautilus_executable_explain(
-        executable: NautilusExecutableRef,
-        out: *mut NautilusString,
-    ) -> NautilusStatus;
+    pub fn nautilus_executable_explain(executable: NautilusExecutableRef, out: *mut NautilusString) -> NautilusStatus;
 }
 unsafe extern "C" {
     pub fn nautilus_raise(message: NautilusStringRef);
@@ -796,10 +730,7 @@ pub struct NautilusOpaqueImageInfo {
 }
 pub type NautilusImageInfoRef = *mut NautilusOpaqueImageInfo;
 unsafe extern "C" {
-    pub fn nautilus_image_inspect(
-        image: *const ::std::os::raw::c_void,
-        size: usize,
-    ) -> NautilusImageInfoRef;
+    pub fn nautilus_image_inspect(image: *const ::std::os::raw::c_void, size: usize) -> NautilusImageInfoRef;
 }
 unsafe extern "C" {
     pub fn nautilus_image_info_dispose(info: NautilusImageInfoRef);
@@ -811,31 +742,19 @@ unsafe extern "C" {
     pub fn nautilus_image_info_module_name(info: NautilusImageInfoRef) -> NautilusStringRef;
 }
 unsafe extern "C" {
-    pub fn nautilus_image_info_print(
-        info: NautilusImageInfoRef,
-        out: *mut NautilusString,
-    ) -> NautilusStatus;
+    pub fn nautilus_image_info_print(info: NautilusImageInfoRef, out: *mut NautilusString) -> NautilusStatus;
 }
 unsafe extern "C" {
     pub fn nautilus_image_info_function_count(info: NautilusImageInfoRef) -> usize;
 }
 unsafe extern "C" {
-    pub fn nautilus_image_info_function_name(
-        info: NautilusImageInfoRef,
-        function: usize,
-    ) -> NautilusStringRef;
+    pub fn nautilus_image_info_function_name(info: NautilusImageInfoRef, function: usize) -> NautilusStringRef;
 }
 unsafe extern "C" {
-    pub fn nautilus_image_info_function_result(
-        info: NautilusImageInfoRef,
-        function: usize,
-    ) -> NautilusType;
+    pub fn nautilus_image_info_function_result(info: NautilusImageInfoRef, function: usize) -> NautilusType;
 }
 unsafe extern "C" {
-    pub fn nautilus_image_info_function_param_count(
-        info: NautilusImageInfoRef,
-        function: usize,
-    ) -> usize;
+    pub fn nautilus_image_info_function_param_count(info: NautilusImageInfoRef, function: usize) -> usize;
 }
 unsafe extern "C" {
     pub fn nautilus_image_info_function_param(
@@ -877,10 +796,8 @@ pub struct NautilusIrFunction {
 const _: () = {
     ["Size of NautilusIrFunction"][::std::mem::size_of::<NautilusIrFunction>() - 8usize];
     ["Alignment of NautilusIrFunction"][::std::mem::align_of::<NautilusIrFunction>() - 4usize];
-    ["Offset of field: NautilusIrFunction::id"]
-        [::std::mem::offset_of!(NautilusIrFunction, id) - 0usize];
-    ["Offset of field: NautilusIrFunction::revision"]
-        [::std::mem::offset_of!(NautilusIrFunction, revision) - 4usize];
+    ["Offset of field: NautilusIrFunction::id"][::std::mem::offset_of!(NautilusIrFunction, id) - 0usize];
+    ["Offset of field: NautilusIrFunction::revision"][::std::mem::offset_of!(NautilusIrFunction, revision) - 4usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -893,8 +810,7 @@ const _: () = {
     ["Size of NautilusIrBlock"][::std::mem::size_of::<NautilusIrBlock>() - 8usize];
     ["Alignment of NautilusIrBlock"][::std::mem::align_of::<NautilusIrBlock>() - 4usize];
     ["Offset of field: NautilusIrBlock::id"][::std::mem::offset_of!(NautilusIrBlock, id) - 0usize];
-    ["Offset of field: NautilusIrBlock::revision"]
-        [::std::mem::offset_of!(NautilusIrBlock, revision) - 4usize];
+    ["Offset of field: NautilusIrBlock::revision"][::std::mem::offset_of!(NautilusIrBlock, revision) - 4usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -907,8 +823,7 @@ const _: () = {
     ["Size of NautilusIrValue"][::std::mem::size_of::<NautilusIrValue>() - 8usize];
     ["Alignment of NautilusIrValue"][::std::mem::align_of::<NautilusIrValue>() - 4usize];
     ["Offset of field: NautilusIrValue::id"][::std::mem::offset_of!(NautilusIrValue, id) - 0usize];
-    ["Offset of field: NautilusIrValue::revision"]
-        [::std::mem::offset_of!(NautilusIrValue, revision) - 4usize];
+    ["Offset of field: NautilusIrValue::revision"][::std::mem::offset_of!(NautilusIrValue, revision) - 4usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -920,10 +835,8 @@ pub struct NautilusIrCallee {
 const _: () = {
     ["Size of NautilusIrCallee"][::std::mem::size_of::<NautilusIrCallee>() - 8usize];
     ["Alignment of NautilusIrCallee"][::std::mem::align_of::<NautilusIrCallee>() - 4usize];
-    ["Offset of field: NautilusIrCallee::id"]
-        [::std::mem::offset_of!(NautilusIrCallee, id) - 0usize];
-    ["Offset of field: NautilusIrCallee::revision"]
-        [::std::mem::offset_of!(NautilusIrCallee, revision) - 4usize];
+    ["Offset of field: NautilusIrCallee::id"][::std::mem::offset_of!(NautilusIrCallee, id) - 0usize];
+    ["Offset of field: NautilusIrCallee::revision"][::std::mem::offset_of!(NautilusIrCallee, revision) - 4usize];
 };
 pub type NautilusIrOp = i32;
 pub const NAUTILUS_IR_OP_UNKNOWN: _bindgen_ty_9 = -1;
@@ -1018,19 +931,13 @@ unsafe extern "C" {
     pub fn nautilus_ir_module_dispose(module: NautilusIrModuleRef);
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_module_set_name(
-        module: NautilusIrModuleRef,
-        name: NautilusStringRef,
-    ) -> NautilusStatus;
+    pub fn nautilus_ir_module_set_name(module: NautilusIrModuleRef, name: NautilusStringRef) -> NautilusStatus;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_module_finish(module: NautilusIrModuleRef) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_print(
-        module: NautilusIrModuleRef,
-        out: *mut NautilusString,
-    ) -> NautilusStatus;
+    pub fn nautilus_ir_print(module: NautilusIrModuleRef, out: *mut NautilusString) -> NautilusStatus;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_parse(text: NautilusStringRef) -> NautilusIrModuleRef;
@@ -1039,10 +946,7 @@ unsafe extern "C" {
     pub fn nautilus_ir_from_module(module: NautilusModuleRef) -> NautilusIrModuleRef;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_optimize(
-        module: NautilusIrModuleRef,
-        options: NautilusOptionsRef,
-    ) -> NautilusStatus;
+    pub fn nautilus_ir_optimize(module: NautilusIrModuleRef, options: NautilusOptionsRef) -> NautilusStatus;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_canonicalize(module: NautilusIrModuleRef) -> NautilusStatus;
@@ -1063,10 +967,7 @@ unsafe extern "C" {
     ) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_load(
-        image: *const ::std::os::raw::c_void,
-        size: usize,
-    ) -> NautilusIrModuleRef;
+    pub fn nautilus_ir_load(image: *const ::std::os::raw::c_void, size: usize) -> NautilusIrModuleRef;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_compile(
@@ -1096,16 +997,12 @@ pub struct NautilusIrSymbol {
 const _: () = {
     ["Size of NautilusIrSymbol"][::std::mem::size_of::<NautilusIrSymbol>() - 24usize];
     ["Alignment of NautilusIrSymbol"][::std::mem::align_of::<NautilusIrSymbol>() - 8usize];
-    ["Offset of field: NautilusIrSymbol::address"]
-        [::std::mem::offset_of!(NautilusIrSymbol, address) - 0usize];
-    ["Offset of field: NautilusIrSymbol::name"]
-        [::std::mem::offset_of!(NautilusIrSymbol, name) - 8usize];
+    ["Offset of field: NautilusIrSymbol::address"][::std::mem::offset_of!(NautilusIrSymbol, address) - 0usize];
+    ["Offset of field: NautilusIrSymbol::name"][::std::mem::offset_of!(NautilusIrSymbol, name) - 8usize];
 };
 unsafe extern "C" {
-    pub fn nautilus_ir_callee_internal(
-        module: NautilusIrModuleRef,
-        function: NautilusIrBuilderRef,
-    ) -> NautilusIrCallee;
+    pub fn nautilus_ir_callee_internal(module: NautilusIrModuleRef, function: NautilusIrBuilderRef)
+        -> NautilusIrCallee;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_callee_native(
@@ -1130,10 +1027,7 @@ unsafe extern "C" {
     ) -> NautilusIrCallee;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_callee_intrinsic(
-        module: NautilusIrModuleRef,
-        name: NautilusStringRef,
-    ) -> NautilusIrCallee;
+    pub fn nautilus_ir_callee_intrinsic(module: NautilusIrModuleRef, name: NautilusStringRef) -> NautilusIrCallee;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_entry_block(builder: NautilusIrBuilderRef) -> NautilusIrBlock;
@@ -1156,24 +1050,13 @@ unsafe extern "C" {
     ) -> NautilusIrValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_position_at_end(
-        builder: NautilusIrBuilderRef,
-        block: NautilusIrBlock,
-    ) -> NautilusStatus;
+    pub fn nautilus_ir_position_at_end(builder: NautilusIrBuilderRef, block: NautilusIrBlock) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_const_int(
-        builder: NautilusIrBuilderRef,
-        type_: NautilusType,
-        value: i64,
-    ) -> NautilusIrValue;
+    pub fn nautilus_ir_const_int(builder: NautilusIrBuilderRef, type_: NautilusType, value: i64) -> NautilusIrValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_const_float(
-        builder: NautilusIrBuilderRef,
-        type_: NautilusType,
-        value: f64,
-    ) -> NautilusIrValue;
+    pub fn nautilus_ir_const_float(builder: NautilusIrBuilderRef, type_: NautilusType, value: f64) -> NautilusIrValue;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_const_bool(builder: NautilusIrBuilderRef, value: bool) -> NautilusIrValue;
@@ -1229,11 +1112,7 @@ unsafe extern "C" {
     ) -> NautilusIrValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_build_alloca(
-        builder: NautilusIrBuilderRef,
-        size: u32,
-        align: u32,
-    ) -> NautilusIrValue;
+    pub fn nautilus_ir_build_alloca(builder: NautilusIrBuilderRef, size: u32, align: u32) -> NautilusIrValue;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_build_data(
@@ -1252,10 +1131,7 @@ unsafe extern "C" {
     ) -> NautilusIrValue;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_build_pointer(
-        builder: NautilusIrBuilderRef,
-        symbol: NautilusIrSymbol,
-    ) -> NautilusIrValue;
+    pub fn nautilus_ir_build_pointer(builder: NautilusIrBuilderRef, symbol: NautilusIrSymbol) -> NautilusIrValue;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_build_function_address(
@@ -1313,10 +1189,7 @@ unsafe extern "C" {
     ) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_build_ret(
-        builder: NautilusIrBuilderRef,
-        value: NautilusIrValue,
-    ) -> NautilusStatus;
+    pub fn nautilus_ir_build_ret(builder: NautilusIrBuilderRef, value: NautilusIrValue) -> NautilusStatus;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_build_resume(builder: NautilusIrBuilderRef) -> NautilusStatus;
@@ -1325,29 +1198,16 @@ unsafe extern "C" {
     pub fn nautilus_ir_module_name(module: NautilusIrModuleRef) -> NautilusStringRef;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_functions(
-        module: NautilusIrModuleRef,
-        out: *mut NautilusIrFunction,
-        capacity: usize,
-    ) -> usize;
+    pub fn nautilus_ir_functions(module: NautilusIrModuleRef, out: *mut NautilusIrFunction, capacity: usize) -> usize;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_find_function(
-        module: NautilusIrModuleRef,
-        name: NautilusStringRef,
-    ) -> NautilusIrFunction;
+    pub fn nautilus_ir_find_function(module: NautilusIrModuleRef, name: NautilusStringRef) -> NautilusIrFunction;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_function_name(
-        module: NautilusIrModuleRef,
-        function: NautilusIrFunction,
-    ) -> NautilusStringRef;
+    pub fn nautilus_ir_function_name(module: NautilusIrModuleRef, function: NautilusIrFunction) -> NautilusStringRef;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_function_linkage(
-        module: NautilusIrModuleRef,
-        function: NautilusIrFunction,
-    ) -> NautilusLinkage;
+    pub fn nautilus_ir_function_linkage(module: NautilusIrModuleRef, function: NautilusIrFunction) -> NautilusLinkage;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_function_attributes(
@@ -1356,10 +1216,7 @@ unsafe extern "C" {
     ) -> NautilusIrAttributes;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_function_result(
-        module: NautilusIrModuleRef,
-        function: NautilusIrFunction,
-    ) -> NautilusType;
+    pub fn nautilus_ir_function_result(module: NautilusIrModuleRef, function: NautilusIrFunction) -> NautilusType;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_function_params(
@@ -1378,10 +1235,7 @@ unsafe extern "C" {
     ) -> usize;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_block_is_landing_pad(
-        module: NautilusIrModuleRef,
-        block: NautilusIrBlock,
-    ) -> bool;
+    pub fn nautilus_ir_block_is_landing_pad(module: NautilusIrModuleRef, block: NautilusIrBlock) -> bool;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_instructions(
@@ -1392,16 +1246,10 @@ unsafe extern "C" {
     ) -> usize;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_value_op(
-        module: NautilusIrModuleRef,
-        value: NautilusIrValue,
-    ) -> NautilusIrOp;
+    pub fn nautilus_ir_value_op(module: NautilusIrModuleRef, value: NautilusIrValue) -> NautilusIrOp;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_value_type(
-        module: NautilusIrModuleRef,
-        value: NautilusIrValue,
-    ) -> NautilusType;
+    pub fn nautilus_ir_value_type(module: NautilusIrModuleRef, value: NautilusIrValue) -> NautilusType;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_value_flags(module: NautilusIrModuleRef, value: NautilusIrValue) -> u32;
@@ -1443,52 +1291,29 @@ unsafe extern "C" {
     ) -> usize;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_unwind_block(
-        module: NautilusIrModuleRef,
-        value: NautilusIrValue,
-    ) -> NautilusIrBlock;
+    pub fn nautilus_ir_unwind_block(module: NautilusIrModuleRef, value: NautilusIrValue) -> NautilusIrBlock;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_value_callee(
-        module: NautilusIrModuleRef,
-        value: NautilusIrValue,
-    ) -> NautilusIrCallee;
+    pub fn nautilus_ir_value_callee(module: NautilusIrModuleRef, value: NautilusIrValue) -> NautilusIrCallee;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_callee_kind(
-        module: NautilusIrModuleRef,
-        callee: NautilusIrCallee,
-    ) -> NautilusIrCalleeKind;
+    pub fn nautilus_ir_callee_kind(module: NautilusIrModuleRef, callee: NautilusIrCallee) -> NautilusIrCalleeKind;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_callee_name(
-        module: NautilusIrModuleRef,
-        callee: NautilusIrCallee,
-    ) -> NautilusStringRef;
+    pub fn nautilus_ir_callee_name(module: NautilusIrModuleRef, callee: NautilusIrCallee) -> NautilusStringRef;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_callee_module(
-        module: NautilusIrModuleRef,
-        callee: NautilusIrCallee,
-    ) -> NautilusStringRef;
+    pub fn nautilus_ir_callee_module(module: NautilusIrModuleRef, callee: NautilusIrCallee) -> NautilusStringRef;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_callee_function(
-        module: NautilusIrModuleRef,
-        callee: NautilusIrCallee,
-    ) -> NautilusIrFunction;
+    pub fn nautilus_ir_callee_function(module: NautilusIrModuleRef, callee: NautilusIrCallee) -> NautilusIrFunction;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_callee_attributes(
-        module: NautilusIrModuleRef,
-        callee: NautilusIrCallee,
-    ) -> NautilusIrAttributes;
+    pub fn nautilus_ir_callee_attributes(module: NautilusIrModuleRef, callee: NautilusIrCallee)
+        -> NautilusIrAttributes;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_callee_result(
-        module: NautilusIrModuleRef,
-        callee: NautilusIrCallee,
-    ) -> NautilusType;
+    pub fn nautilus_ir_callee_result(module: NautilusIrModuleRef, callee: NautilusIrCallee) -> NautilusType;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_callee_params(
@@ -1499,10 +1324,7 @@ unsafe extern "C" {
     ) -> usize;
 }
 unsafe extern "C" {
-    pub fn nautilus_ir_symbol_name(
-        module: NautilusIrModuleRef,
-        value: NautilusIrValue,
-    ) -> NautilusStringRef;
+    pub fn nautilus_ir_symbol_name(module: NautilusIrModuleRef, value: NautilusIrValue) -> NautilusStringRef;
 }
 unsafe extern "C" {
     pub fn nautilus_ir_memory(
@@ -1529,10 +1351,7 @@ pub struct NautilusOpaqueProfile {
 }
 pub type NautilusProfileRef = *mut NautilusOpaqueProfile;
 unsafe extern "C" {
-    pub fn nautilus_profile_create(
-        kind: NautilusProfileKind,
-        type_: NautilusType,
-    ) -> NautilusProfileRef;
+    pub fn nautilus_profile_create(kind: NautilusProfileKind, type_: NautilusType) -> NautilusProfileRef;
 }
 unsafe extern "C" {
     pub fn nautilus_profile_dispose(profile: NautilusProfileRef);
@@ -1562,12 +1381,10 @@ pub struct NautilusSpeculation {
 const _: () = {
     ["Size of NautilusSpeculation"][::std::mem::size_of::<NautilusSpeculation>() - 56usize];
     ["Alignment of NautilusSpeculation"][::std::mem::align_of::<NautilusSpeculation>() - 8usize];
-    ["Offset of field: NautilusSpeculation::action"]
-        [::std::mem::offset_of!(NautilusSpeculation, action) - 0usize];
+    ["Offset of field: NautilusSpeculation::action"][::std::mem::offset_of!(NautilusSpeculation, action) - 0usize];
     ["Offset of field: NautilusSpeculation::value_count"]
         [::std::mem::offset_of!(NautilusSpeculation, value_count) - 4usize];
-    ["Offset of field: NautilusSpeculation::values"]
-        [::std::mem::offset_of!(NautilusSpeculation, values) - 8usize];
+    ["Offset of field: NautilusSpeculation::values"][::std::mem::offset_of!(NautilusSpeculation, values) - 8usize];
     ["Offset of field: NautilusSpeculation::check_low"]
         [::std::mem::offset_of!(NautilusSpeculation, check_low) - 40usize];
     ["Offset of field: NautilusSpeculation::check_high"]
@@ -1603,10 +1420,7 @@ pub const NAUTILUS_SPECIALIZATION_SPECULATE: _bindgen_ty_16 = 1;
 pub const NAUTILUS_SPECIALIZATION_GENERIC: _bindgen_ty_16 = 2;
 pub type _bindgen_ty_16 = ::std::os::raw::c_uint;
 pub type NautilusSpecializedBuilder = ::std::option::Option<
-    unsafe extern "C" fn(
-        user: *mut ::std::os::raw::c_void,
-        error: *mut NautilusStringRef,
-    ) -> NautilusModuleRef,
+    unsafe extern "C" fn(user: *mut ::std::os::raw::c_void, error: *mut NautilusStringRef) -> NautilusModuleRef,
 >;
 pub type NautilusSpecializationListener = ::std::option::Option<
     unsafe extern "C" fn(
@@ -1633,10 +1447,8 @@ pub struct NautilusSpecializationSettings {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of NautilusSpecializationSettings"]
-        [::std::mem::size_of::<NautilusSpecializationSettings>() - 64usize];
-    ["Alignment of NautilusSpecializationSettings"]
-        [::std::mem::align_of::<NautilusSpecializationSettings>() - 8usize];
+    ["Size of NautilusSpecializationSettings"][::std::mem::size_of::<NautilusSpecializationSettings>() - 64usize];
+    ["Alignment of NautilusSpecializationSettings"][::std::mem::align_of::<NautilusSpecializationSettings>() - 8usize];
     ["Offset of field: NautilusSpecializationSettings::warmup_calls"]
         [::std::mem::offset_of!(NautilusSpecializationSettings, warmup_calls) - 0usize];
     ["Offset of field: NautilusSpecializationSettings::deoptimization_threshold"]
@@ -1687,10 +1499,7 @@ unsafe extern "C" {
     ) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_specialized_enter(
-        specialized: NautilusSpecializedRef,
-        index: usize,
-    ) -> NautilusCallableRef;
+    pub fn nautilus_specialized_enter(specialized: NautilusSpecializedRef, index: usize) -> NautilusCallableRef;
 }
 unsafe extern "C" {
     pub fn nautilus_specialized_specialize(specialized: NautilusSpecializedRef) -> NautilusStatus;
@@ -1702,9 +1511,7 @@ unsafe extern "C" {
     pub fn nautilus_specialized_release_replaced(specialized: NautilusSpecializedRef) -> usize;
 }
 unsafe extern "C" {
-    pub fn nautilus_specialized_mode(
-        specialized: NautilusSpecializedRef,
-    ) -> NautilusSpecializationMode;
+    pub fn nautilus_specialized_mode(specialized: NautilusSpecializedRef) -> NautilusSpecializationMode;
 }
 unsafe extern "C" {
     pub fn nautilus_specialized_specializations(specialized: NautilusSpecializedRef) -> u32;
@@ -1738,10 +1545,8 @@ pub struct NautilusGpuDeviceInfo {
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of NautilusGpuDeviceInfo"][::std::mem::size_of::<NautilusGpuDeviceInfo>() - 32usize];
-    ["Alignment of NautilusGpuDeviceInfo"]
-        [::std::mem::align_of::<NautilusGpuDeviceInfo>() - 8usize];
-    ["Offset of field: NautilusGpuDeviceInfo::name"]
-        [::std::mem::offset_of!(NautilusGpuDeviceInfo, name) - 0usize];
+    ["Alignment of NautilusGpuDeviceInfo"][::std::mem::align_of::<NautilusGpuDeviceInfo>() - 8usize];
+    ["Offset of field: NautilusGpuDeviceInfo::name"][::std::mem::offset_of!(NautilusGpuDeviceInfo, name) - 0usize];
     ["Offset of field: NautilusGpuDeviceInfo::total_memory"]
         [::std::mem::offset_of!(NautilusGpuDeviceInfo, total_memory) - 16usize];
     ["Offset of field: NautilusGpuDeviceInfo::max_threads_per_block"]
@@ -1750,16 +1555,10 @@ const _: () = {
         [::std::mem::offset_of!(NautilusGpuDeviceInfo, max_shared_bytes) - 28usize];
 };
 unsafe extern "C" {
-    pub fn nautilus_gpu_device_info(
-        device: NautilusGpuDevice,
-        out: *mut NautilusGpuDeviceInfo,
-    ) -> NautilusStatus;
+    pub fn nautilus_gpu_device_info(device: NautilusGpuDevice, out: *mut NautilusGpuDeviceInfo) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_gpu_device_of(
-        options: NautilusOptionsRef,
-        out: *mut NautilusGpuDevice,
-    ) -> NautilusStatus;
+    pub fn nautilus_gpu_device_of(options: NautilusOptionsRef, out: *mut NautilusGpuDevice) -> NautilusStatus;
 }
 #[repr(C)]
 #[derive(Debug)]
@@ -1768,11 +1567,7 @@ pub struct NautilusOpaqueGpuBuffer {
 }
 pub type NautilusGpuBufferRef = *mut NautilusOpaqueGpuBuffer;
 unsafe extern "C" {
-    pub fn nautilus_gpu_buffer_create(
-        device: NautilusGpuDevice,
-        bytes: usize,
-        managed: bool,
-    ) -> NautilusGpuBufferRef;
+    pub fn nautilus_gpu_buffer_create(device: NautilusGpuDevice, bytes: usize, managed: bool) -> NautilusGpuBufferRef;
 }
 unsafe extern "C" {
     pub fn nautilus_gpu_buffer_dispose(buffer: NautilusGpuBufferRef);
@@ -1810,8 +1605,7 @@ pub struct NautilusGpuStatistics {
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of NautilusGpuStatistics"][::std::mem::size_of::<NautilusGpuStatistics>() - 32usize];
-    ["Alignment of NautilusGpuStatistics"]
-        [::std::mem::align_of::<NautilusGpuStatistics>() - 8usize];
+    ["Alignment of NautilusGpuStatistics"][::std::mem::align_of::<NautilusGpuStatistics>() - 8usize];
     ["Offset of field: NautilusGpuStatistics::launches"]
         [::std::mem::offset_of!(NautilusGpuStatistics, launches) - 0usize];
     ["Offset of field: NautilusGpuStatistics::launch_ms"]
@@ -1844,8 +1638,7 @@ unsafe extern "C" {
     pub fn nautilus_counters_available(counters: NautilusCountersRef) -> bool;
 }
 unsafe extern "C" {
-    pub fn nautilus_counters_unavailable_reason(counters: NautilusCountersRef)
-        -> NautilusStringRef;
+    pub fn nautilus_counters_unavailable_reason(counters: NautilusCountersRef) -> NautilusStringRef;
 }
 unsafe extern "C" {
     pub fn nautilus_counters_start(counters: NautilusCountersRef) -> NautilusStatus;
@@ -1871,10 +1664,7 @@ unsafe extern "C" {
     ) -> NautilusStatus;
 }
 unsafe extern "C" {
-    pub fn nautilus_counters_table(
-        counters: NautilusCountersRef,
-        out: *mut NautilusString,
-    ) -> NautilusStatus;
+    pub fn nautilus_counters_table(counters: NautilusCountersRef, out: *mut NautilusString) -> NautilusStatus;
 }
 #[repr(C)]
 #[derive(Debug)]
@@ -1894,8 +1684,7 @@ pub struct NautilusSamplerSettings {
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of NautilusSamplerSettings"][::std::mem::size_of::<NautilusSamplerSettings>() - 40usize];
-    ["Alignment of NautilusSamplerSettings"]
-        [::std::mem::align_of::<NautilusSamplerSettings>() - 8usize];
+    ["Alignment of NautilusSamplerSettings"][::std::mem::align_of::<NautilusSamplerSettings>() - 8usize];
     ["Offset of field: NautilusSamplerSettings::event"]
         [::std::mem::offset_of!(NautilusSamplerSettings, event) - 0usize];
     ["Offset of field: NautilusSamplerSettings::period"]
@@ -1954,14 +1743,10 @@ pub struct NautilusSampleSite {
 const _: () = {
     ["Size of NautilusSampleSite"][::std::mem::size_of::<NautilusSampleSite>() - 40usize];
     ["Alignment of NautilusSampleSite"][::std::mem::align_of::<NautilusSampleSite>() - 8usize];
-    ["Offset of field: NautilusSampleSite::symbol"]
-        [::std::mem::offset_of!(NautilusSampleSite, symbol) - 0usize];
-    ["Offset of field: NautilusSampleSite::samples"]
-        [::std::mem::offset_of!(NautilusSampleSite, samples) - 16usize];
-    ["Offset of field: NautilusSampleSite::share"]
-        [::std::mem::offset_of!(NautilusSampleSite, share) - 24usize];
-    ["Offset of field: NautilusSampleSite::origin"]
-        [::std::mem::offset_of!(NautilusSampleSite, origin) - 32usize];
+    ["Offset of field: NautilusSampleSite::symbol"][::std::mem::offset_of!(NautilusSampleSite, symbol) - 0usize];
+    ["Offset of field: NautilusSampleSite::samples"][::std::mem::offset_of!(NautilusSampleSite, samples) - 16usize];
+    ["Offset of field: NautilusSampleSite::share"][::std::mem::offset_of!(NautilusSampleSite, share) - 24usize];
+    ["Offset of field: NautilusSampleSite::origin"][::std::mem::offset_of!(NautilusSampleSite, origin) - 32usize];
 };
 unsafe extern "C" {
     pub fn nautilus_sampler_site_count(sampler: NautilusSamplerRef) -> usize;
