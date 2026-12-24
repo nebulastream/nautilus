@@ -28,6 +28,7 @@ struct Width {
 	Width& operator=(const Width&) = delete;
 };
 
+#ifdef ENABLE_TRACING
 /// Writes one vector after the other.
 template <typename T>
 struct Sink {
@@ -232,6 +233,7 @@ void forEveryBackend(auto&& body) {
 		}
 	}
 }
+#endif // ENABLE_TRACING
 
 } // namespace
 
