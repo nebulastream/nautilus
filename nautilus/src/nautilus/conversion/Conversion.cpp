@@ -30,8 +30,9 @@ namespace {
 /// the biggest table it has had, so that the next function of a thread starts without allocating.
 class FlatMap {
 public:
-	void reset() {
-		slots_.assign(MinSlots, Slot {EMPTY, 0});
+	/// Empties the table and makes room for about `expected` entries.
+	void reset(size_t expected) {
+		slots_.assign(std::max(MinSlots, std::bit_ceil(expected)), Slot {EMPTY, 0});
 		count_ = 0;
 	}
 	/// The value of `key`, or nullptr.
@@ -423,7 +424,16 @@ private:
 		if (last.block != block && last.block != NONE) {
 			currentDef_.set(defKey(variable, last.block), last.value);
 		}
-		last = Definition {block, value};
+		last.block = block;
+		last.value = value;
+	}
+	/// An instruction of the block, which is being converted, gives the variable the value.
+	void define(uint32_t variable, uint32_t block, Ref value) {
+		auto& last = lastDef_[valueOf_[variable]];
+		if (last.block != block && last.block != NONE) {
+			currentDef_.set(defKey(variable, last.block), last.value);
+		}
+		last = Definition {block, value, position_};
 	}
 	/// The edges that entered the block live, in registration order: a slice of the room its static in-degree gives.
 	uint32_t incomingEdge(uint32_t block, uint32_t i) const {
@@ -482,9 +492,14 @@ private:
 	[[gnu::noinline]] void combineConstants(Inst& inst);
 	/// Whether `(x inner c1) outer c2` is one operation with a constant.
 	static bool combines(Op outer, Op inner) {
-		const bool sum = outer == Op::Add || outer == Op::Sub;
-		return sum ? inner == Op::Add || inner == Op::Sub
-		           : outer == inner && (outer == Op::Mul || outer == Op::BAnd || outer == Op::BOr || outer == Op::BXor);
+		static_assert(static_cast<int>(Op::Add) == 1 && static_cast<int>(Op::Sub) == 2);
+		if (outer != inner) {
+			return static_cast<unsigned>(outer) - 1 < 2 && static_cast<unsigned>(inner) - 1 < 2;
+		}
+		constexpr uint32_t associative = 1u << static_cast<int>(Op::Add) | 1u << static_cast<int>(Op::Sub) |
+		                                 1u << static_cast<int>(Op::Mul) | 1u << static_cast<int>(Op::BAnd) |
+		                                 1u << static_cast<int>(Op::BOr) | 1u << static_cast<int>(Op::BXor);
+		return static_cast<unsigned>(outer) < 32 && (associative >> static_cast<unsigned>(outer) & 1) != 0;
 	}
 	[[gnu::noinline]] Ref simplifyDivision(Inst& inst);
 	/// What the conversion can prove about the value of an integer (unsigned bounds); see `urangeOf`.
@@ -636,9 +651,11 @@ private:
 	struct Definition {
 		uint32_t block = NONE;
 		Ref value = NONE;
+		uint32_t position = 0; // in the layout, of the last block converted so far that assigns the variable
 	};
 	std::vector<Definition> lastDef_;
-	FlatMap currentDef_; // (block, variable) -> value, of a variable that was written in another block since
+	uint32_t position_ = 0; // in the layout, of the block being converted
+	FlatMap currentDef_;    // (block, variable) -> value, of a variable that was written in another block since
 	std::vector<uint32_t> incomingEdges_; // per block a slice (at preds_.start) of its live incoming edge ids
 	std::vector<Ref> valueOf_;            // pre-SSA instruction id -> its value, or for a variable its number
 	std::vector<PhiInfo> phiInfo_;
@@ -1033,25 +1050,44 @@ void FunctionConverter::collectDefinitions() {
 /// blocks between the two in layout order, and, where the block heads a loop, through that loop: if none of them
 /// defines the variable, its value is that at the end of d.
 uint32_t FunctionConverter::climb(uint32_t variable, uint32_t block) {
-	if (!definitionsCollected_) {
-		collectDefinitions();
-	}
 	const auto v = valueOf_[variable];
-	const auto first = definitions_.begin() + definitionStart_[v],
-	           last = definitions_.begin() + definitionStart_[v + 1];
-	const auto next = std::lower_bound(first, last, layoutIndex_[block]);
-	if (next == first) {
-		return block; // no definition above: the read fails where it always did
+	const uint32_t position = layoutIndex_[block];
+	// The blocks before this one are converted, so if the last definition so far is before it, that is the one above.
+	// Else, and where the read reaches a loop header, the list of all definitions says.
+	uint32_t above = lastDef_[v].position;
+	uint32_t below = NONE; // the first definition at the block or after it
+	bool searched = false;
+	const auto search = [&] {
+		if (!definitionsCollected_) {
+			collectDefinitions();
+		}
+		const auto first = definitions_.begin() + definitionStart_[v],
+		           last = definitions_.begin() + definitionStart_[v + 1];
+		const auto next = std::lower_bound(first, last, position);
+		above = next == first ? NONE : next[-1];
+		below = next == last ? NONE : *next;
+		searched = true;
+	};
+	if (above >= position) {
+		search();
 	}
-	const uint32_t above = next[-1];
-	const uint32_t below = next == last ? NONE : *next; // at the block or after it
 	while (block != 0) {
 		const uint32_t d = cfg_.dominators.idom(block);
-		if (above > layoutIndex_[d] ||
-		    (cfg_.isHeader(block) && below != NONE && below - layoutIndex_[block] < cfg_.loopSize(block))) {
-			break;
+		if (above > layoutIndex_[d]) {
+			break; // (NONE: there is no definition above, and the read fails where it always did)
 		}
-		stats().invariantHeaderReads += cfg_.isHeader(block);
+		if (cfg_.isHeader(block)) {
+			if (!searched) {
+				search();
+				if (above > layoutIndex_[d]) {
+					break; // a definition in a block that turned out dead
+				}
+			}
+			if (below != NONE && below - layoutIndex_[block] < cfg_.loopSize(block)) {
+				break;
+			}
+			++stats().invariantHeaderReads;
+		}
 		block = d;
 		if (above == layoutIndex_[d]) {
 			break;
@@ -1708,14 +1744,14 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 	case Op::Var: {
 		Ref value = operand(inst.a, b);
 		if (isVariable_[id]) {
-			setDef(id, b, value);
+			define(id, b, value);
 		} else {
 			valueOf_[id] = value;
 		}
 		return;
 	}
 	case Op::Assign:
-		setDef(inst.a, b, operand(inst.b, b));
+		define(inst.a, b, operand(inst.b, b));
 		return;
 	default:
 		break;
@@ -1738,7 +1774,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 		if (Ref folded = op == Op::Load ? foldDataLoad(ni) : simplify(ni); folded != NONE) {
 			++stats().folded;
 			if (isVariable_[id]) {
-				setDef(id, b, folded);
+				define(id, b, folded);
 			} else {
 				valueOf_[id] = folded;
 			}
@@ -1753,7 +1789,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 			if (Ref hit = findAvailable(key, b); hit != NONE) {
 				++stats().cse;
 				if (isVariable_[id]) {
-					setDef(id, b, hit);
+					define(id, b, hit);
 				} else {
 					valueOf_[id] = hit;
 				}
@@ -1820,7 +1856,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 					// the temporary stays out of the block's body and is never emitted
 					++stats().cse;
 					if (isVariable_[id]) {
-						setDef(id, b, hit);
+						define(id, b, hit);
 					} else {
 						valueOf_[id] = hit;
 					}
@@ -1849,7 +1885,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 	bodyAll_.push_back(t);
 	if (inst.type != static_cast<uint8_t>(TypeId::Void)) {
 		if (isVariable_[id]) {
-			setDef(id, b, t);
+			define(id, b, t);
 		} else {
 			valueOf_[id] = t;
 		}
@@ -1867,7 +1903,7 @@ void FunctionConverter::convertBoolDiamond(uint32_t b, const Inst& branch, Ref v
 			bodyAll_.push_back(value);
 		}
 	}
-	setDef(diamond.variable, b, value);
+	define(diamond.variable, b, value);
 	++stats().boolDiamonds;
 }
 
@@ -1947,7 +1983,7 @@ void FunctionConverter::convertExtension(uint32_t b, uint32_t id, const Inst& in
 	hasExtensions_ = true;
 	const auto setResult = [&](Ref value) {
 		if (isVariable_[id]) {
-			setDef(id, b, value);
+			define(id, b, value);
 		} else {
 			valueOf_[id] = value;
 		}
@@ -2599,9 +2635,9 @@ void FunctionConverter::reset(uint32_t function) {
 	edgeSlot_.clear();
 	frames_.clear();
 	chainWords_.clear();
-	currentDef_.reset();
+	currentDef_.reset(rec_->blockCount);
 	availEntries_.clear();
-	availHead_.assign(16, NONE);
+	availHead_.assign(std::bit_ceil(std::max<size_t>(insts_.size() / 2, 16)), NONE);
 }
 
 void FunctionConverter::run(uint32_t function) {
@@ -2651,6 +2687,7 @@ void FunctionConverter::run(uint32_t function) {
 		}
 		enterBlockForCse(b);
 		states_[b].visited = true;
+		position_ = layoutIndex_[b];
 		convertBlock(b);
 		states_[b].writesAtEnd = writes_;
 	}
