@@ -1554,12 +1554,9 @@ bool NirTracer::traceBool(const TypedValueRef& value, double probability) {
 	auto& trace = state->trace;
 	const bool recording = !isFollowing();
 	// The snapshot of an open branch that a pass reaches after a merge is compared with the one it was recorded with,
-	// and a tag holds the address of this call: both have to come from this one place.
-	Snapshot tag;
-	if (recording || (state->explorer.mode() == PathExplorer::Mode::Continue && trace.atBranch() &&
-	                  !trace.conds[trace.currentRecord().c].falseExplored)) {
-		tag = recordSnapshot();
-	}
+	// and a tag holds the address of this call, so both have to come from one place in the machine code too. A
+	// condition around the call lets a compiler copy it per path (clang 22 does): it is unconditional.
+	const Snapshot tag = branchSnapshot(needsBranchSnapshot());
 	if (recording && trace.checkTag(tag)) {
 		// two new blocks, one per direction, and the branch that ends the current one
 		const auto trueBlock = trace.createBlock();
@@ -1588,6 +1585,17 @@ bool NirTracer::traceBool(const TypedValueRef& value, double probability) {
 	const auto& branch = trace.currentRecord();
 	trace.setCurrentBlock(*direction ? branch.b : trace.conds[branch.c].falseBlock);
 	return *direction;
+}
+
+__attribute__((noinline)) bool NirTracer::needsBranchSnapshot() {
+	auto& trace = state->trace;
+	const auto mode = state->explorer.mode();
+	return mode == PathExplorer::Mode::Record || (mode == PathExplorer::Mode::Continue && trace.atBranch() &&
+	                                              !trace.conds[trace.currentRecord().c].falseExplored);
+}
+
+__attribute__((noinline)) Snapshot NirTracer::branchSnapshot(bool needed) {
+	return needed ? recordSnapshot() : Snapshot();
 }
 
 std::optional<bool> NirTracer::followBranch(const Snapshot& tag) {

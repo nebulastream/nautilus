@@ -146,6 +146,10 @@ private:
 	bool continueAfterMerge();
 	/// Skips the region or construct that the recording enters next; false if there is none.
 	bool skipRecordedScope();
+	/// Whether `traceBool` takes a snapshot: to record a branch, or to flip an open one after a merge. The two are
+	/// functions of their own so that the snapshots of both have the same return addresses, see `traceBool`.
+	bool needsBranchSnapshot();
+	Snapshot branchSnapshot(bool needed);
 	/// The direction of the branch that a followed path reached; none if the pass ended there.
 	std::optional<bool> followBranch(const Snapshot& tag);
 	template <typename OnCreation>

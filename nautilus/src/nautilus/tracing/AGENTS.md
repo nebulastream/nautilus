@@ -68,8 +68,8 @@ What to keep in mind when changing the tracer:
 
 - `isFollowing()` is true in a replay *and* after a merge. A replay cannot miss the recording; a pass after a merge can
   (host state that no `static_val` tracks), so everything that follows must end the pass instead of throwing then.
-- An open branch is flipped after a merge only if its snapshot is the recorded one. `traceBool` takes both at one call,
-  because the tag holds the address of the call.
+- An open branch is flipped after a merge only if its snapshot is the recorded one. `traceBool` takes both at one
+  unconditional call (`branchSnapshot`): the tag holds the address of the call, and a compiler may copy a conditional one.
 - A traced operation handles a merge with `continueAfterMerge()`, never with `pauseAndUnwind()` alone.
 - `tracing.continueAfterMerge=false` ends passes at their first merge; the fuzzer compares both.
 
