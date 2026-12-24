@@ -119,6 +119,7 @@ struct SlotInfo {
 	bool isFloat = false;
 	bool written = false;
 	bool constant = false;
+	bool inFrame = false; // a constant that a loop reads from its slot, see `LoopPins`
 	MachineReg pin = kNoPin;
 	bool pinIsFloat = false;
 	uint64_t bits = 0; // of a constant
@@ -242,11 +243,17 @@ private:
 		analyze();
 		extendRanges();
 		assignPins();
+		assignLoopPins();
 
 		entries_[index] = code_.size();
 		emitPrologue();
 		const auto& code = fn.code;
+		uint32_t previous = 0;
 		for (uint32_t word = 0; word < code.size() && whyNot_.empty();) {
+			if (!loops_.empty()) {
+				changeLoop(word, previous);
+			}
+			previous = word;
 			if (loopEnd_[word] != 0) {
 				emit_.alignLoop();
 			}
@@ -261,6 +268,7 @@ private:
 		if (!whyNot_.empty()) {
 			return;
 		}
+		emitCrossings();
 #if !defined(__x86_64__)
 		for (const auto& [at, slot] : farAccesses_) {
 			emit_.accessFarSlot(at, slot);
@@ -286,6 +294,11 @@ private:
 		}
 		return static_cast<uint32_t>(target);
 	}
+
+	/// The least and the greatest position of the branches that lead to a word in the cold code; elsewhere its own.
+	struct Position {
+		uint32_t min, max;
+	};
 
 	// ---- register assignment ----------------------------------------------------------------------------------------
 
@@ -485,33 +498,46 @@ private:
 		return immediateOf(ImmediateKind::Compare, ((op - opIndex(family)) & 1) != 0, reg);
 	}
 
-	void use(uint16_t reg, RegClass cls, float weight) {
-		slots_.at(reg).firstRead = std::min(slots_[reg].firstRead, position_.min);
-		access(reg, cls, weight);
+	/// What the analysis fills in: the table of the function, or the one of a loop that may get pins of its own.
+	template <bool kInLoop>
+	std::vector<SlotInfo>& analyzed() {
+		return kInLoop ? loopSlots_ : slots_;
 	}
+	template <bool kInLoop>
+	void use(uint16_t reg, RegClass cls, float weight) {
+		auto& slot = analyzed<kInLoop>().at(reg);
+		slot.firstRead = std::min(slot.firstRead, position_.min);
+		access<kInLoop>(reg, cls, weight);
+	}
+	template <bool kInLoop>
 	void access(uint16_t reg, RegClass cls, float weight) {
-		auto& slot = slots_.at(reg);
+		auto& slot = analyzed<kInLoop>().at(reg);
+		if (kInLoop && slot.first == ~0u) {
+			touched_.push_back(reg);
+		}
 		slot.first = std::min(slot.first, position_.min);
 		slot.last = std::max(slot.last, position_.max);
 		slot.uses += weight;
 		slot.isInt = slot.isInt || cls == RegClass::Int;
 		slot.isFloat = slot.isFloat || cls == RegClass::Float;
 	}
+	template <bool kInLoop>
 	void define(uint16_t reg, RegClass cls, float weight) {
 		if (reg != kNoReg) {
-			access(reg, cls, weight);
-			slots_[reg].written = true;
+			access<kInLoop>(reg, cls, weight);
+			analyzed<kInLoop>()[reg].written = true;
 			if (slots_[reg].constant) {
 				overwritten_.push_back(reg);
 			}
 		}
 	}
+	template <bool kInLoop>
 	void useOperand(uint16_t reg, OperandUse operand, float weight) {
 		if (operand.role == OperandRole::Read || operand.role == OperandRole::ReadWrite) {
-			use(reg, operand.cls, weight);
+			use<kInLoop>(reg, operand.cls, weight);
 		}
 		if (operand.role == OperandRole::Write || operand.role == OperandRole::ReadWrite) {
-			define(reg, operand.cls, weight);
+			define<kInLoop>(reg, operand.cls, weight);
 		}
 	}
 
@@ -546,67 +572,71 @@ private:
 		for (const auto& [reg, offset] : fn_->allocaRegs) {
 			slots_.at(reg).first = 0;
 		}
+		analyzeCode<false>(0, static_cast<uint32_t>(fn_->code.size()));
+	}
+	template <bool kInLoop>
+	void analyzeCode(uint32_t begin, uint32_t end) {
 		const auto& code = fn_->code;
-		for (uint32_t word = 0; word < code.size(); word += opWords(code[word].op)) {
+		for (uint32_t word = begin; word < end; word += opWords(code[word].op)) {
 			const Instr& inst = code[word];
 			const float weight = weight_[word];
 			position_ = positions_[word];
 			switch (static_cast<Op>(inst.op)) {
 			case Op::MOV:
-				use(inst.b, RegClass::None, weight);
-				define(inst.a, RegClass::None, weight);
+				use<kInLoop>(inst.b, RegClass::None, weight);
+				define<kInLoop>(inst.a, RegClass::None, weight);
 				break;
 			case Op::RET:
 				if (inst.a != kNoReg) {
-					use(inst.a, RegClass::None, weight);
+					use<kInLoop>(inst.a, RegClass::None, weight);
 				}
 				break;
 			case Op::CALL: {
 				const auto& site = program_.callsites.at(inst.c);
 				const auto& callee = program_.functions.at(inst.b);
 				hasInternalCalls_ = true;
-				internalCalls_[position_.max] += weight;
+				internalCalls_[position_.max] += kInLoop ? 0 : weight;
 				for (size_t i = 0; i < site.argRegs.size(); ++i) {
-					use(site.argRegs[i], RegClass::None, weight);
+					use<kInLoop>(site.argRegs[i], RegClass::None, weight);
 					outgoingSlots_ = std::max<uint32_t>(outgoingSlots_, kHeaderSlots + callee.argRegs.at(i) + 1);
 				}
-				define(inst.a, RegClass::None, weight);
+				define<kInLoop>(inst.a, RegClass::None, weight);
 				break;
 			}
 			case Op::CALL_EXT:
-				analyzeNativeCall(program_.callsites.at(inst.b), inst.a, weight);
+				analyzeNativeCall<kInLoop>(program_.callsites.at(inst.b), inst.a, weight);
 				break;
 			case Op::CALL_IND:
-				use(inst.b, RegClass::Int, weight);
-				analyzeNativeCall(program_.callsites.at(inst.c), inst.a, weight);
+				use<kInLoop>(inst.b, RegClass::Int, weight);
+				analyzeNativeCall<kInLoop>(program_.callsites.at(inst.c), inst.a, weight);
 				break;
 			default:
 				if (isMoveImmediate(inst.op)) {
-					define(inst.a, RegClass::Int, weight);
+					define<kInLoop>(inst.a, RegClass::Int, weight);
 				} else if (isSelect(inst.op)) {
 					const auto cls = inst.op >= opIndex(Op::SELECT_EQ_f32) ? RegClass::Float : RegClass::Int;
-					use(inst.b, cls, weight);
+					use<kInLoop>(inst.b, cls, weight);
 					if (cls == RegClass::Float || !comparedImmediate(inst.op, Op::SELECT_EQ_i32, inst.c)) {
-						use(inst.c, cls, weight);
+						use<kInLoop>(inst.c, cls, weight);
 					}
-					use(code.at(word + 1).a, RegClass::None, weight);
-					use(code.at(word + 1).b, RegClass::None, weight);
-					define(inst.a, RegClass::None, weight);
+					use<kInLoop>(code.at(word + 1).a, RegClass::None, weight);
+					use<kInLoop>(code.at(word + 1).b, RegClass::None, weight);
+					define<kInLoop>(inst.a, RegClass::None, weight);
 				} else if (comparesIntegers(inst.op) && comparedImmediate(inst.op, Op::CJMP_EQ_i32, inst.b)) {
-					use(inst.a, RegClass::Int, weight);
+					use<kInLoop>(inst.a, RegClass::Int, weight);
 				} else if (scaledImmediate(inst)) {
-					use(inst.c, RegClass::Int, weight);
-					define(inst.a, RegClass::Int, weight);
+					use<kInLoop>(inst.c, RegClass::Int, weight);
+					define<kInLoop>(inst.a, RegClass::Int, weight);
 				} else if (shiftOf(inst) != nullptr || immediateOperation(inst)) {
-					use(inst.b, RegClass::Int, weight);
-					define(inst.a, RegClass::Int, weight);
+					use<kInLoop>(inst.b, RegClass::Int, weight);
+					define<kInLoop>(inst.a, RegClass::Int, weight);
 				} else if (inst.op < kOpCount) {
 					const auto& operands = operandsOf(inst.op);
-					useOperand(inst.a, operands.a, weight);
-					useOperand(inst.b, operands.b, weight);
-					useOperand(inst.c, operands.c, weight);
+					useOperand<kInLoop>(inst.a, operands.a, weight);
+					useOperand<kInLoop>(inst.b, operands.b, weight);
+					useOperand<kInLoop>(inst.c, operands.c, weight);
 					if (operands.d.role != OperandRole::None) {
-						useOperand(code.at(word + 1).a, operands.d, weight);
+						useOperand<kInLoop>(code.at(word + 1).a, operands.d, weight);
 					}
 				}
 				break;
@@ -614,14 +644,16 @@ private:
 		}
 	}
 
+	template <bool kInLoop>
 	void analyzeNativeCall(const CallSite& site, uint16_t dst, float weight) {
 		hasExternalCalls_ = true;
 		hasHotExternalCalls_ = hasHotExternalCalls_ || weight > 0;
-		externalCalls_[position_.max] += weight;
+		externalCalls_[position_.max] += kInLoop ? 0 : weight;
 		for (size_t i = 0; i < site.argRegs.size(); ++i) {
-			use(site.argRegs[i], i < site.argTypes.size() ? classOf(site.argTypes[i]) : RegClass::None, weight);
+			use<kInLoop>(site.argRegs[i], i < site.argTypes.size() ? classOf(site.argTypes[i]) : RegClass::None,
+			             weight);
 		}
-		define(dst, classOf(site.returnType), weight);
+		define<kInLoop>(dst, classOf(site.returnType), weight);
 	}
 
 	/// Completes the live ranges: what is live where a loop starts is live until it ends.
@@ -656,8 +688,7 @@ private:
 		uint16_t reg;
 	};
 	/// The first range of a pin that ends at `position` or later.
-	std::vector<PinnedRange>::iterator rangeFrom(uint32_t pin, uint32_t position) {
-		auto& ranges = pinned_[pin];
+	static std::vector<PinnedRange>::iterator rangeFrom(std::vector<PinnedRange>& ranges, uint32_t position) {
 		return std::lower_bound(ranges.begin(), ranges.end(), position,
 		                        [](const PinnedRange& range, uint32_t at) { return range.last < at; });
 	}
@@ -669,11 +700,14 @@ private:
 		for (auto& ranges : pinned_) {
 			ranges.clear();
 		}
+		underPressure_ = false;
 		candidates_.clear();
 		for (uint32_t reg = 0; reg < slots_.size(); ++reg) {
 			const auto& slot = slots_[reg];
 			if (slot.uses > 1 && !(slot.isInt && slot.isFloat)) {
 				candidates_.push_back(static_cast<uint16_t>(reg));
+			} else {
+				underPressure_ = underPressure_ || slot.uses >= kLoopWeight;
 			}
 		}
 		std::sort(candidates_.begin(), candidates_.end(), [&](uint16_t l, uint16_t r) {
@@ -703,15 +737,369 @@ private:
 				if (!isCalleeSaved(pin) && worth <= external) {
 					continue;
 				}
-				const auto next = rangeFrom(pin, slot.first);
-				if (next != pinned_[pin].end() && next->first <= slot.last) {
+				if (!pinOver(pinned_[pin], {slot.first, slot.last, reg})) {
 					continue;
 				}
-				pinned_[pin].insert(next, {slot.first, slot.last, reg});
 				slot.pinIsFloat = slot.isFloat;
-				slot.pin = slot.isFloat ? Registers::kFloatPins[pin - kIntPinCount] : Registers::kIntPins[pin];
+				slot.pin = registerOf(pin);
 				break;
 			}
+			underPressure_ = underPressure_ || (slot.pin == kNoPin && slot.uses >= kLoopWeight);
+		}
+	}
+	static MachineReg registerOf(uint32_t pin) {
+		return pin < kIntPinCount ? Registers::kIntPins[pin] : Registers::kFloatPins[pin - kIntPinCount];
+	}
+	/// Adds a range to those of a pin, unless it overlaps one of them.
+	static bool pinOver(std::vector<PinnedRange>& ranges, const PinnedRange& range) {
+		const auto next = rangeFrom(ranges, range.first);
+		if (next != ranges.end() && next->first <= range.last) {
+			return false;
+		}
+		ranges.insert(next, range);
+		return true;
+	}
+
+	// ---- loops with pins of their own -------------------------------------------------------------------------------
+	//
+	// A pin holds its slot for the whole function, so what several hot loops use may not fit although each of them
+	// needs only a few slots. Such a loop gets an assignment of its own. The slots whose place in the loop is another
+	// one go through the frame on the edges that enter and leave it: at the header, which has a second address for
+	// branches from outside, behind the last instruction, and in code out of line for the other exits. (Linear scan
+	// splits the live ranges at the boundaries of loops for the same reason, and resolves the edges in the same way.)
+	//
+	// These loops do not contain each other: of the loops of a nest, the one is chosen that saves most accesses of the
+	// frame, or several next to each other in it. A function whose hot slots all have a pin does not get here.
+
+	/// A slot that is somewhere else in a loop. The place that is not in effect is here, the other one in `slots_`.
+	struct MovedSlot {
+		uint16_t reg;
+		MachineReg pin;
+		bool pinIsFloat;
+		bool written; // in the loop
+	};
+	struct LoopPins {
+		uint32_t begin = 0, end = 0;  // words
+		uint32_t first = 0, last = 0; // positions
+		uint32_t entry = 0;           // offset of the code that enters the loop
+		float gain = 0;               // accesses of the frame that it saves
+		std::vector<MovedSlot> moved;
+		std::array<std::vector<PinnedRange>, kPinCount> pinned;
+	};
+	/// How much more often a loop runs than the code around it, as in `weight_`.
+	static constexpr float kLoopWeight = 8;
+
+	void assignLoopPins() {
+		loops_.clear();
+		crossings_.clear();
+		currentLoop_ = nullptr;
+		if (!underPressure_ || !ordered_ || backward_.empty()) {
+			return;
+		}
+		const auto& code = fn_->code;
+		const uint32_t cold = std::min(fn_->coldStart, static_cast<uint32_t>(code.size()));
+		loopSlots_.assign(slots_.size(), SlotInfo {});
+		touched_.clear();
+		std::sort(regions_.begin(), regions_.end(), [&](const ColdRegion& l, const ColdRegion& r) {
+			return positions_[l.begin].min < positions_[r.begin].min;
+		});
+		// in the order of their headers, so that a loop is in front of those in it
+		size_t budget = code.size() * 8; // of words to look at, for deep nests
+		for (uint32_t word = 0; word < cold; ++word) {
+			if (loopEnd_[word] == 0) {
+				continue;
+			}
+			LoopPins loop;
+			loop.begin = word;
+			loop.first = word + 1;
+			loop.last = loopEnd_[word];
+			loop.end = loop.last - 1 + opWords(code[loop.last - 1].op);
+			if (loop.end > cold || budget < loop.end - loop.begin) {
+				continue;
+			}
+			budget -= loop.end - loop.begin;
+			assignPinsIn(loop);
+			if (loop.gain > 0) {
+				loops_.push_back(std::move(loop));
+			}
+		}
+		chooseLoops();
+		dropEnteredLoops();
+		for (const auto& loop : loops_) {
+			for (const auto& moved : loop.moved) {
+				slots_[moved.reg].inFrame = slots_[moved.reg].inFrame || moved.pin == kNoPin;
+			}
+		}
+	}
+
+	/// The accesses of the frame that a pin saves in a range of positions.
+	float worthIn(const SlotInfo& used, const PinnedRange& range, bool native) const {
+		const auto callsOf = [&](const std::vector<float>& calls) {
+			return calls[range.last] - calls[range.first - 1];
+		};
+		const float perCall = slots_[range.reg].written ? 2.0f : 1.0f;
+		return used.uses - perCall * (callsOf(internalCalls_) + (native ? callsOf(externalCalls_) : 0.0f));
+	}
+
+	bool isLiveAt(uint16_t reg, uint32_t first, uint32_t last) const {
+		return slots_[reg].first <= first && slots_[reg].last >= last;
+	}
+
+	/// The same as `assignPins` for what the loop uses.
+	void assignPinsIn(LoopPins& loop) {
+		for (const auto reg : touched_) {
+			loopSlots_[reg] = SlotInfo {};
+		}
+		touched_.clear();
+		analyzeCode<true>(loop.begin, loop.end);
+		auto region = std::lower_bound(
+		    regions_.begin(), regions_.end(), loop.first,
+		    [&](const ColdRegion& region, uint32_t position) { return positions_[region.begin].min < position; });
+		for (; region != regions_.end() && positions_[region->begin].min <= loop.last; ++region) {
+			if (positions_[region->begin].max <= loop.last) {
+				analyzeCode<true>(region->begin, region->end);
+			}
+		}
+
+		const float outside = weight_[loop.begin] / kLoopWeight;
+		float unpinned = 0;
+		std::array<bool, kPinCount> busy {}; // whether the loop uses what the pin holds
+		for (const auto reg : touched_) {
+			if (slots_[reg].pin == kNoPin) {
+				unpinned += loopSlots_[reg].uses;
+			} else {
+				busy[pinOf(slots_[reg])] = true;
+			}
+		}
+		if (unpinned <= outside) {
+			return;
+		}
+		std::sort(touched_.begin(), touched_.end(), [&](uint16_t l, uint16_t r) {
+			return loopSlots_[l].uses != loopSlots_[r].uses ? loopSlots_[l].uses > loopSlots_[r].uses : l < r;
+		});
+		float gain = 0;
+		for (const auto reg : touched_) {
+			auto& used = loopSlots_[reg];
+			const auto& slot = slots_[reg];
+			const PinnedRange range {std::max(slot.first, loop.first), std::min(slot.last, loop.last), reg};
+			const uint32_t old = slot.pin == kNoPin ? kPinCount : pinOf(slot);
+			if (old != kPinCount) {
+				gain -= worthIn(used, range, !isCalleeSaved(old));
+			}
+			if (used.isInt && used.isFloat) {
+				continue;
+			}
+			const bool isFloat = used.isFloat || (!used.isInt && slot.isFloat && !slot.isInt);
+			const float moves = outside * ((slot.first < loop.first ? 1.0f : 0.0f) +
+			                               (used.written && slot.last > loop.last ? 1.0f : 0.0f));
+			const auto take = [&](uint32_t pin) {
+				const float worth = worthIn(used, range, !isCalleeSaved(pin));
+				if (worth <= (pin == old ? 0.0f : moves) || !pinOver(loop.pinned[pin], range)) {
+					return false;
+				}
+				used.pin = registerOf(pin);
+				used.pinIsFloat = isFloat;
+				gain += worth;
+				return true;
+			};
+			if (old != kPinCount && isFloat == slot.pinIsFloat && take(old)) {
+				continue;
+			}
+			const uint32_t begin = isFloat ? kIntPinCount : 0;
+			const uint32_t end = isFloat ? kPinCount : kIntPinCount;
+			const bool crossesCalls = externalCalls_[range.last] > externalCalls_[range.first - 1];
+			const uint32_t start = isFloat || crossesCalls ? begin : Registers::kCalleeSavedPins;
+			for (const bool isBusy : {false, true}) { // the slots that the loop does not use make room first
+				for (uint32_t i = 0; i < end - begin && used.pin == kNoPin; ++i) {
+					const uint32_t pin = begin + (start - begin + i) % (end - begin);
+					if (busy[pin] == isBusy) {
+						take(pin);
+					}
+				}
+			}
+		}
+		const auto move = [&](uint16_t reg, const SlotInfo& used) {
+			const auto& slot = slots_[reg];
+			loop.moved.push_back({reg, used.pin, used.pinIsFloat, used.written});
+			if (isLiveAt(reg, loop.first, loop.first)) {
+				gain -= outside * ((slot.pin != kNoPin && slot.written) + (used.pin != kNoPin));
+			}
+			if (slot.last > loop.last) {
+				gain -= outside * ((used.pin != kNoPin && used.written) + (slot.pin != kNoPin));
+			}
+		};
+		for (const auto reg : touched_) {
+			if (loopSlots_[reg].pin != slots_[reg].pin ||
+			    (slots_[reg].pin != kNoPin && loopSlots_[reg].pinIsFloat != slots_[reg].pinIsFloat)) {
+				move(reg, loopSlots_[reg]);
+			}
+		}
+		// what is live through the loop stays where it is if the pin is free
+		for (uint32_t pin = 0; pin < kPinCount; ++pin) {
+			for (auto range = rangeFrom(pinned_[pin], loop.first);
+			     range != pinned_[pin].end() && range->first <= loop.last; ++range) {
+				if (loopSlots_[range->reg].first == ~0u &&
+				    !pinOver(loop.pinned[pin],
+				             {std::max(range->first, loop.first), std::min(range->last, loop.last), range->reg})) {
+					move(range->reg, SlotInfo {});
+				}
+			}
+		}
+		loop.gain = gain;
+	}
+	static uint32_t pinOf(const SlotInfo& slot) {
+		if (slot.pinIsFloat) {
+			return kIntPinCount + static_cast<uint32_t>(std::find(std::begin(Registers::kFloatPins),
+			                                                      std::end(Registers::kFloatPins), slot.pin) -
+			                                            std::begin(Registers::kFloatPins));
+		}
+		return static_cast<uint32_t>(
+		    std::find(std::begin(Registers::kIntPins), std::end(Registers::kIntPins), slot.pin) -
+		    std::begin(Registers::kIntPins));
+	}
+
+	/// Of the loops of a nest, keeps the outer one or those in it, whatever saves more.
+	void chooseLoops() {
+		best_.assign(loops_.size(), 0.0f);
+		for (size_t i = loops_.size(); i-- > 0;) {
+			float inner = 0;
+			for (size_t j = i + 1; j < loops_.size() && loops_[j].begin < loops_[i].end;) {
+				inner += best_[j];
+				const uint32_t end = loops_[j].end;
+				do {
+					++j;
+				} while (j < loops_.size() && loops_[j].begin < end);
+			}
+			best_[i] = std::max(inner, loops_[i].gain);
+			if (inner >= loops_[i].gain) {
+				loops_[i].gain = 0;
+			}
+		}
+		uint32_t end = 0;
+		std::erase_if(loops_, [&](const LoopPins& loop) {
+			if (loop.gain <= 0 || loop.begin < end) {
+				return true;
+			}
+			end = loop.end;
+			return false;
+		});
+	}
+
+	/// A loop that is entered other than at its header cannot have pins of its own.
+	void dropEnteredLoops() {
+		if (loops_.empty()) {
+			return;
+		}
+		entered_.clear();
+		const auto& code = fn_->code;
+		for (uint32_t word = 0; word < code.size(); word += opWords(code[word].op)) {
+			forEachTarget(word, [&](uint32_t target) {
+				const auto* loop = loopOf(target);
+				if (loop != nullptr && target != loop->begin && loop != loopOf(word)) {
+					entered_.push_back(loop->begin);
+				}
+			});
+		}
+		std::erase_if(loops_, [&](const LoopPins& loop) {
+			return std::find(entered_.begin(), entered_.end(), loop.begin) != entered_.end();
+		});
+	}
+
+	/// The loop with pins of its own that a word is in. Cold code belongs to the one that all branches come from which
+	/// lead to it.
+	LoopPins* loopOf(uint32_t word) {
+		const auto [min, max] = positions_[word];
+		const auto next =
+		    std::upper_bound(loops_.begin(), loops_.end(), min,
+		                     [](uint32_t position, const LoopPins& loop) { return position < loop.first; });
+		if (next == loops_.begin()) {
+			return nullptr;
+		}
+		auto& loop = *std::prev(next);
+		// (the second word of the last instruction has a position behind the loop, but nothing asks for it)
+		return max <= loop.last ? &loop : nullptr;
+	}
+
+	/// Puts the places in a loop into effect, or those outside of it again.
+	void switchPlaces(LoopPins& loop) {
+		for (auto& moved : loop.moved) {
+			std::swap(slots_[moved.reg].pin, moved.pin);
+			std::swap(slots_[moved.reg].pinIsFloat, moved.pinIsFloat);
+		}
+		std::swap(pinned_, loop.pinned);
+	}
+	void enterLoop(LoopPins& loop) {
+		loop.entry = code_.size();
+		for (const auto& moved : loop.moved) {
+			if (slots_[moved.reg].written && isLiveAt(moved.reg, loop.first, loop.first)) {
+				writeBack(moved.reg);
+			}
+		}
+		switchPlaces(loop);
+		loadMoved(loop, positions_[loop.begin]);
+	}
+	/// From the places in the loop to those outside of it, on an edge to `target`.
+	void leaveLoop(LoopPins& loop, uint32_t target) {
+		const auto [first, last] = positions_[target];
+		for (const auto& moved : loop.moved) {
+			if (moved.written && isLiveAt(moved.reg, first, last)) {
+				writeBack(moved.reg);
+			}
+		}
+		switchPlaces(loop);
+		loadMoved(loop, positions_[target]);
+	}
+
+	void loadMoved(const LoopPins& loop, Position target) {
+		for (const auto& moved : loop.moved) {
+			if (isLiveAt(moved.reg, target.min, target.max)) {
+				loadPin(moved.reg);
+			}
+		}
+	}
+
+	/// Between two instructions: enters or leaves a loop.
+	void changeLoop(uint32_t word, uint32_t previous) {
+		auto* loop = loopOf(word);
+		if (loop == currentLoop_) {
+			return;
+		}
+		if (currentLoop_ != nullptr) {
+			const bool fallsThrough =
+			    !endsControlFlow(previous) ||
+			    (static_cast<Op>(fn_->code[previous].op) == Op::JMP && targetOf(previous) == word);
+			if (fallsThrough) {
+				leaveLoop(*currentLoop_, word);
+			} else {
+				switchPlaces(*currentLoop_);
+			}
+		}
+		if (loop != nullptr) {
+			if (word == loop->begin) {
+				enterLoop(*loop);
+			} else {
+				switchPlaces(*loop); // cold code, which only branches in the loop lead to
+			}
+		}
+		currentLoop_ = loop;
+	}
+
+	/// Completes the branches into and out of loops.
+	void emitCrossings() {
+		if (currentLoop_ != nullptr) {
+			switchPlaces(*currentLoop_);
+			currentLoop_ = nullptr;
+		}
+		for (const auto& [field, target, from] : crossings_) {
+			const auto* to = loopOf(target);
+			if (from == nullptr) {
+				emit_.patchJump(field, to->entry);
+				continue;
+			}
+			emit_.patchJump(field, code_.size());
+			switchPlaces(*from);
+			leaveLoop(*from, target);
+			emit_.patchJump(emit_.jump(), to != nullptr ? to->entry : words_[target]);
 		}
 	}
 
@@ -822,7 +1210,7 @@ private:
 	template <class F>
 	void forEachLostPin(bool native, F&& visit) {
 		for (uint32_t pin = native ? Registers::kCalleeSavedPins : 0; pin < kPinCount; ++pin) {
-			const auto range = rangeFrom(pin, position_.max);
+			const auto range = rangeFrom(pinned_[pin], position_.max);
 			if (range != pinned_[pin].end() && range->first <= position_.min) {
 				visit(*range);
 			}
@@ -848,6 +1236,10 @@ private:
 	// ---- code -------------------------------------------------------------------------------------------------------
 
 	void branchTo(uint32_t field, uint32_t targetWord) {
+		if (!loops_.empty() && loopOf(targetWord) != currentLoop_) {
+			crossings_.push_back({field, targetWord, currentLoop_});
+			return;
+		}
 		if (targetWord <= currentWord_ && emit_.jumpBackShort(field, words_[targetWord])) {
 			return;
 		}
@@ -891,7 +1283,7 @@ private:
 			if (!slot.isRead()) {
 				continue;
 			}
-			if (!initWithHelper && (slot.pin == kNoPin || slot.pinIsFloat || slot.written)) {
+			if (!initWithHelper && (slot.pin == kNoPin || slot.pinIsFloat || slot.written || slot.inFrame)) {
 				emit_.storeImmediate(bits, Registers::kFrame, offsetOf(reg));
 			}
 			loadPin(reg);
@@ -1486,13 +1878,17 @@ private:
 #endif
 	std::vector<SlotInfo> slots_;
 	std::array<std::vector<PinnedRange>, kPinCount> pinned_;
-	/// The least and the greatest position of the branches that lead to a word in the cold code; elsewhere its own.
-	struct Position {
-		uint32_t min, max;
-	};
 	std::vector<Position> positions_; // by word
 	Position position_ {};            // of the current instruction
 	bool inColdCode_ = false;
+	bool underPressure_ = false;  // whether a slot that is used in a loop has no pin
+	std::vector<LoopPins> loops_; // by position
+	LoopPins* currentLoop_ = nullptr;
+	struct Crossing {
+		uint32_t field, target; // jump field, word
+		LoopPins* from;
+	};
+	std::vector<Crossing> crossings_;   // branches into or out of one of `loops_`
 	bool ordered_ = true;               // whether the positions are known
 	std::vector<uint16_t> overwritten_; // slots with an initial value that the function changes
 	uint32_t currentWord_ = 0;          // the one that is emitted; the code of those in front of it is in place
@@ -1517,6 +1913,10 @@ private:
 	std::vector<ColdRegion> regions_;
 	std::vector<int32_t> depthChange_;
 	std::vector<uint16_t> candidates_;
+	std::vector<SlotInfo> loopSlots_; // the uses in one loop, and the pins there
+	std::vector<uint16_t> touched_;   // the slots that it uses
+	std::vector<float> best_;
+	std::vector<uint32_t> entered_;
 	std::vector<size_t> stackArguments_;
 };
 
