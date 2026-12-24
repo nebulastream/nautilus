@@ -16,6 +16,7 @@ core types), `plugins/specialization/src/assume.cpp` (operations without a resul
 |---|---|---|
 | a runtime function that a backend may inline | an intrinsic, `ext::registerIntrinsicFor` | may throw; NIR sees a call with attributes |
 | an operation that is merged, hoisted, folded or dropped | an operation, `ExtensionRegistry::registerOp` | never throws and is never a terminator |
+| a name for the C and Rust APIs, if a call needs flags, immediates or several operations | a composed operation, `ExtensionRegistry::registerComposedOp` | exists only while code is recorded (04 §3.3.1); `plugins/simd/src/NamedOperations.cpp` |
 | a value of a new layout | a type, `ExtensionRegistry::registerType` | at most 240 of them in a process |
 | a rewrite of whole functions | a pass, `ExtensionRegistry::registerPass` | see `plugins/AGENTS.md` |
 

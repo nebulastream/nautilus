@@ -108,7 +108,9 @@ if (ENABLE_C_API_SHARED_LIBRARY)
     elseif (UNIX)
         target_link_options(nautilus-c PRIVATE
                 "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/nautilus/api/c/exports.map"
-                "LINKER:--exclude-libs,ALL")
+                "LINKER:--exclude-libs,ALL"
+                # by which the cache plugin recognises the native code of this build
+                "LINKER:--build-id")
     endif ()
     install(TARGETS nautilus-c
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}

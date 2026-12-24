@@ -67,7 +67,8 @@ std::unique_ptr<Executable> CPPNirBackend::compileNamed(std::shared_ptr<const ni
 		context.statistics->set("cpp.optimizationLevel", static_cast<int64_t>(level));
 		context.statistics->recordTimingMs("backend.totalMs", backendStart);
 	}
-	return std::make_unique<CPPExecutable>(library, nirbackend::functionsNeedingCapture(*module), module);
+	return std::make_unique<CPPExecutable>(library, nirbackend::functionsNeedingCapture(*module), module,
+	                                       FUNCTION_SYMBOL_PREFIX);
 }
 
 } // namespace nautilus::compiler::cpp

@@ -1,0 +1,196 @@
+//! Tiers, options, bindings, imports and images.
+mod common;
+use common::on_every_backend;
+use nautilus_jit::prelude::*;
+use nautilus_jit::{import, symbol, Error, Image, Promotion};
+use std::sync::Arc;
+
+#[test]
+fn an_unknown_backend_is_an_error() {
+    let error = Engine::builder().backend("abacus").build();
+    assert!(
+        matches!(&error, Err(Error::Unavailable(message)) if message.contains("abacus")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn tiers() {
+    // two fast tiers, which every library has
+    let engine = Engine::builder()
+        .option("engine.tiered.tier0", "tbc")
+        .option("engine.tiered.tier1", "asmjit")
+        .option("engine.tiered.promotion", "manual")
+        .build()
+        .unwrap();
+    let mut module = Module::new();
+    let f = module.function("f", |x: Val<i64>| x + 1).unwrap();
+    let executable = engine.compile(&module).unwrap();
+    let f = executable.function(&f);
+    assert_eq!(f.call(1).unwrap(), 2);
+    if engine.backend_name().starts_with("tiered") {
+        executable.promote();
+        assert!(executable.wait_for_promotion(None));
+        assert_eq!(executable.promotion(), Promotion::Done);
+    }
+    assert_eq!(executable.tier(), 1);
+    assert_eq!(f.call(1).unwrap(), 2);
+    assert!(executable.explain().unwrap().contains('f'));
+}
+
+#[test]
+fn bindings_give_a_module_its_data() {
+    on_every_backend(|engine| {
+        let table = Binding::<[i64; 3]>::new("table");
+        let counter = Binding::<u32>::new("counter");
+        let mut module = Module::new();
+        let f = module
+            .function("f", |i: Val<isize>| unsafe {
+                counter.as_mut_ptr().store(counter.as_ptr().load() + 1);
+                table.as_ptr().cast_ptr::<i64>().at(i).load()
+            })
+            .unwrap();
+        assert!(matches!(engine.compile(&module), Err(Error::Link(_))));
+
+        let mut count = Box::new(0u32);
+        for scale in [1, 10] {
+            let data = Arc::new([scale, 2 * scale, 3 * scale]);
+            let mut options = Options::new();
+            options.bind(&table, data.clone());
+            // SAFETY: `count` lives longer than the executable
+            unsafe { options.bind_ptr(&counter, &mut *count) };
+            let executable = engine.compile_with(&module, &options).unwrap();
+            drop(options);
+            let f = executable.function(&f);
+            drop(executable);
+            assert_eq!(Arc::strong_count(&data), 2, "the code keeps the data alive");
+            assert_eq!(f.call(2).unwrap(), 3 * scale);
+            drop(f);
+            assert_eq!(Arc::strong_count(&data), 1);
+        }
+        assert_eq!(*count, 2);
+    });
+}
+
+#[test]
+fn modules_import_from_each_other() {
+    on_every_backend(|engine| {
+        let mut library = Module::named("library").unwrap();
+        library.function("half", |x: Val<i64>| x >> 1).unwrap();
+        library.function("ratio", |a: Val<i64>, b: Val<i64>| a / b).unwrap();
+        let library = engine.compile(&library).unwrap();
+
+        // SAFETY: the signatures above
+        let (half, ratio) = unsafe {
+            (
+                import::<fn(i64) -> i64>("library", "half").no_throw(),
+                import::<fn(i64, i64) -> i64>("library", "ratio"),
+            )
+        };
+        let f = engine
+            .compile_fn(|a: Val<i64>, b: Val<i64>| half.call(a) + ratio.call(a, b))
+            .unwrap();
+        drop(library);
+        assert_eq!(f.call(10, 5).unwrap(), 7);
+        assert!(matches!(f.call(10, 0), Err(Error::Exception(_))));
+
+        let missing = unsafe { import::<fn(i64) -> i64>("library", "third") };
+        assert!(matches!(
+            engine.compile_fn(|a: Val<i64>| missing.call(a)),
+            Err(Error::Link(_))
+        ));
+    });
+}
+
+fn lookup(key: i64) -> Result<i64, String> {
+    if key == 13 {
+        Err("no 13".to_owned())
+    } else {
+        Ok(key + 1000)
+    }
+}
+extern "C" fn negate(x: i64) -> i64 {
+    -x
+}
+
+#[test]
+fn an_image_is_loaded_by_name() {
+    on_every_backend(|engine| {
+        let backend = engine.backend_name();
+        // SAFETY: the function stays where it is
+        let symbols = unsafe {
+            Symbols::new()
+                .function("lookup", lookup)
+                .address("negate", negate as *const ())
+        };
+        let engine = Engine::builder()
+            .backend(&backend)
+            .symbols(symbols.clone())
+            .build()
+            .unwrap();
+        let offset = Binding::<i64>::new("offset");
+        let mut module = Module::named("prices").unwrap();
+        // SAFETY: the signature of `negate`, and `offset` is bound to a value that nobody changes
+        let negate = unsafe { symbol::<fn(i64) -> i64>("negate") };
+        module
+            .function("sum", |keys: Slice<i64>, first: Val<usize>| {
+                let sum = Var::new(negate.call(keys.get(first)));
+                keys.for_each(|key| sum.set(sum + invoke(lookup, (key,)) + unsafe { offset.as_ptr().load() }));
+                sum.get()
+            })
+            .unwrap();
+        let mut options = Options::new();
+        options.bind(&offset, Arc::new(1));
+        let executable = engine.compile_with(&module, &options).unwrap();
+        let image = executable.save(None).unwrap();
+
+        let info = image.info().unwrap();
+        assert!(info.portable, "{}", info.text);
+        assert_eq!(
+            (info.module.as_str(), info.functions.as_slice()),
+            ("prices", &["sum".to_owned()][..])
+        );
+        assert_eq!((info.bindings[0].name.as_str(), info.bindings[0].size), ("offset", 8));
+
+        // another engine, which takes the symbols for this load only
+        let other = Engine::builder().backend(&backend).build().unwrap();
+        let mut options = Options::new();
+        options.bind(&offset, Arc::new(2)).symbols(&symbols);
+        // SAFETY: the image was made above
+        let loaded = unsafe { other.load(&Image::from_bytes(image.as_bytes()), &options) }.unwrap();
+        drop((options, other, engine, executable));
+        let sum = loaded.find::<fn(Slice<i64>, usize) -> i64>("sum").unwrap();
+        assert_eq!(sum.call(&[1, 2], 0).unwrap(), 2006);
+        assert!(matches!(&sum.call(&[1, 13], 0), Err(Error::Exception(e)) if e.to_string() == "no 13"));
+        assert!(matches!(sum.call(&[1], 1), Err(Error::Exception(_))));
+        assert!(matches!(
+            loaded.find::<fn(f64) -> i64>("sum"),
+            Err(Error::Signature { .. })
+        ));
+    });
+}
+
+#[test]
+fn an_image_without_names_is_not_portable() {
+    let engine = Engine::new().unwrap();
+    let mut module = Module::new();
+    module.function("f", |x: Val<i64>| invoke(lookup, (x,))).unwrap();
+    let executable = engine.compile(&module).unwrap();
+    assert!(!executable.save(None).unwrap().info().unwrap().portable);
+    let symbols = Symbols::new().function("lookup", lookup);
+    assert!(executable.save(Some(&symbols)).unwrap().info().unwrap().portable);
+    assert!(matches!(
+        Image::from_bytes(*b"no image").info(),
+        Err(Error::InvalidImage(_))
+    ));
+    // SAFETY: it is rejected
+    let error = unsafe { engine.load(&Image::from_bytes(*b"no image"), &Options::new()) };
+    assert!(matches!(error, Err(Error::InvalidImage(_))));
+}
+
+#[test]
+fn a_module_is_text() {
+    let mut module = Module::new();
+    module.function("answer", |x: Val<i64>| x + 42).unwrap();
+    assert!(module.to_ir_text().unwrap().contains("answer"));
+}

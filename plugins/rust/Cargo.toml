@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["nautilus-jit-sys", "nautilus-jit", "nautilus-jit-macros"]
+# generates nautilus-jit-sys/src/bindings.rs; it needs libclang, which nobody else does
+exclude = ["bindgen"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/nebulastream/nautilus"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+missing_docs = "warn"
+
+[profile.dev]
+debug = "line-tables-only"

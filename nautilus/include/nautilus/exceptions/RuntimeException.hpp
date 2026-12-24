@@ -1,9 +1,11 @@
 
 #pragma once
 
+#include <cstddef>
 #include <exception>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace nautilus {
 
@@ -15,6 +17,9 @@ class RuntimeException : virtual public std::exception {
 
 protected:
 	std::string errorMessage; ///< Error message
+
+private:
+	std::size_t messageLength; ///< The part of `errorMessage` before the stacktrace
 
 public:
 	/** Constructor
@@ -34,6 +39,10 @@ public:
 	 *  not attempt to free the memory.
 	 */
 	[[nodiscard]] const char* what() const noexcept override;
+
+	/** Returns the error description without the stacktrace, for those who present it to a user.
+	 */
+	[[nodiscard]] std::string_view message() const noexcept;
 };
 
 } // namespace nautilus

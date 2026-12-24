@@ -45,6 +45,9 @@ public:
 	uint16_t registerOp(ExtOpInfo info, Owner owner = Owner::Plugin);
 	/// Registers an intrinsic and returns its dense id.
 	uint32_t registerIntrinsic(IntrinsicInfo info, Owner owner = Owner::Plugin);
+	/// Registers a name for operations that are recorded together and returns its dense id. An operation or an
+	/// intrinsic of the same name is an error.
+	uint32_t registerComposedOp(ComposedOpInfo info, Owner owner = Owner::Plugin);
 	/// Registers a pass by name only and returns its dense id: the name is reserved and nothing runs.
 	uint32_t registerPass(std::string name, Owner owner = Owner::Plugin);
 	/// Registers a pass that runs at `info.point` (03 §5, 04 §3.6) and returns its dense id.
@@ -64,6 +67,8 @@ public:
 	std::optional<uint8_t> findType(std::string_view name) const;
 	std::optional<uint16_t> findOp(std::string_view name) const;
 	std::optional<uint32_t> findIntrinsic(std::string_view name) const;
+	const ComposedOpInfo* composedOp(uint32_t id) const;
+	std::optional<uint32_t> findComposedOp(std::string_view name) const;
 	/// A traced `invoke` of a registered fallback address becomes an intrinsic callee at trace time (13 §4.6.1).
 	std::optional<uint32_t> findIntrinsicByFallback(const void* address) const;
 	size_t typeCount() const;
@@ -104,9 +109,11 @@ private:
 	std::vector<TypeInfo> types_;
 	std::vector<ExtOpInfo> ops_;
 	std::vector<IntrinsicInfo> intrinsics_;
+	std::vector<ComposedOpInfo> composedOps_;
 	std::vector<PassInfo> passes_;
 	std::atomic<uint32_t> runnablePasses_[PASS_POINTS] {};
-	std::unordered_map<std::string, uint32_t> byName_; // "type:...", "op:...", "intrinsic:...", "pass:..."
+	std::unordered_map<std::string, uint32_t>
+	    byName_; // "type:...", "op:...", "intrinsic:...", "composed:...", "pass:..."
 	std::unordered_map<const void*, uint32_t> byFallback_;
 };
 

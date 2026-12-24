@@ -1,6 +1,7 @@
 #include "ExecutionTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/std/atomic.h"
+#include "nautilus/std/plugin.hpp" // so that all tests of this executable use the lowerings of the MLIR backend
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <cstdint>

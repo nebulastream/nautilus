@@ -164,6 +164,10 @@ public:
 	/// The constant of the extension type @p type with the bytes @p bytes, as an operand of `traceExtOp`. It is not a
 	/// value of its own: no instruction is recorded for it. `traceCopy` of it makes one.
 	virtual TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes);
+	/// The bytes of such a constant, until the next one is made; empty for a value of the running code.
+	[[nodiscard]] virtual std::span<const std::byte> bytesOfConstant(const TypedValueRef&) const {
+		return {};
+	}
 
 	/// Trace a read-only data object (`constData`): a copy of @p bytes in the module's data section; the result is a
 	/// pointer to it. Tracers that record NIR implement it; the others throw.

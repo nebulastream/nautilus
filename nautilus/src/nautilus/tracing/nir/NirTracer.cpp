@@ -1869,6 +1869,16 @@ TypedValueRef NirTracer::extensionConstant(uint8_t type, std::span<const std::by
 	return {ref, extensionType(type)};
 }
 
+std::span<const std::byte> NirTracer::bytesOfConstant(const TypedValueRef& ref) const {
+	if (paused_ || !nir::isConstRef(ref.ref)) {
+		return {};
+	}
+	const auto& constants = state->trace.module().consts;
+	const auto& constant = constants.at(nir::constIndexOf(ref.ref));
+	const auto* info = ext::ExtensionRegistry::instance().type(constant.type);
+	return info == nullptr ? std::span<const std::byte> {} : constants.wideBytes(constant, info->size);
+}
+
 TypedValueRef& NirTracer::traceData(std::span<const std::byte> bytes, size_t align) {
 	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
 		auto& trace = state->trace;

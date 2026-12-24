@@ -1,0 +1,40 @@
+[package]
+name = "nautilus-jit"
+description = "Nautilus, a tracing JIT compiler, for Rust: write functions with Val<T> and compile them at run time"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "../../../docs/rust-api.md"
+
+[features]
+default = []
+# #[nautilus_jit::function]: staged functions in the syntax of ordinary ones
+macros = ["dep:nautilus-jit-macros"]
+# builds libnautilus-c instead of looking for it; with `mlir`, including the MLIR backend
+bundled = ["nautilus-jit-sys/bundled"]
+mlir = ["nautilus-jit-sys/mlir"]
+# The plugins of Nautilus. The first two need no more than a library that contains them.
+std = []
+builtin = []
+simd = ["nautilus-jit-sys/plugin-simd"]
+specialization = ["nautilus-jit-sys/plugin-specialization"]
+gpu = ["nautilus-jit-sys/plugin-gpu"]
+profiling = ["nautilus-jit-sys/plugin-profiling"]
+cache = ["nautilus-jit-sys/plugin-cache"]
+plugins = ["std", "builtin", "simd", "specialization", "gpu", "profiling", "cache"]
+
+[dependencies]
+nautilus-jit-sys = { path = "../nautilus-jit-sys", version = "0.4.0" }
+nautilus-jit-macros = { path = "../nautilus-jit-macros", version = "0.4.0", optional = true }
+
+[dev-dependencies]
+trybuild = "1"
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

@@ -179,7 +179,7 @@ uint16_t ExtensionRegistry::registerOp(ExtOpInfo info, Owner owner) {
 		throw RegistrationError("operation '" + info.name +
 		                        "' has to state the type of every operand: a native fallback has it in its C type");
 	}
-	if (byName_.contains("op:" + info.name)) {
+	if (byName_.contains("op:" + info.name) || byName_.contains("composed:" + info.name)) {
 		throw RegistrationError("operation '" + info.name + "' is already registered");
 	}
 	if (info.nativeFallback != nullptr) {
@@ -207,7 +207,7 @@ uint32_t ExtensionRegistry::registerIntrinsic(IntrinsicInfo info, Owner owner) {
 		                        "' may throw, so it needs a capture thunk (the registration helper instantiates it)");
 	}
 	auto id = static_cast<uint32_t>(intrinsics_.size());
-	if (!byName_.emplace("intrinsic:" + info.name, id).second) {
+	if (byName_.contains("composed:" + info.name) || !byName_.emplace("intrinsic:" + info.name, id).second) {
 		throw RegistrationError("intrinsic '" + info.name + "' is already registered");
 	}
 	byFallback_.emplace(info.fallback, id);
@@ -254,6 +254,22 @@ uint32_t ExtensionRegistry::registerFallback(const ExtOpInfo& op) {
 	byFallback_.emplace(info.fallback, id);
 	intrinsics_.push_back(std::move(info));
 	return id;
+}
+
+uint32_t ExtensionRegistry::registerComposedOp(ComposedOpInfo info, Owner owner) {
+	const std::lock_guard<std::mutex> lock(mutex_);
+	locks_.fetch_add(1, std::memory_order_relaxed);
+	checkOpen("composed operation", info.name);
+	checkName(info.name, owner, "composed operation");
+	if (!info.record) {
+		throw RegistrationError("composed operation '" + info.name + "' records nothing");
+	}
+	if (byName_.contains("op:" + info.name) || byName_.contains("intrinsic:" + info.name) ||
+	    !byName_.emplace("composed:" + info.name, static_cast<uint32_t>(composedOps_.size())).second) {
+		throw RegistrationError("composed operation '" + info.name + "' is already registered");
+	}
+	composedOps_.push_back(std::move(info));
+	return static_cast<uint32_t>(composedOps_.size() - 1);
 }
 
 uint32_t ExtensionRegistry::registerPass(std::string name, Owner owner) {
@@ -324,6 +340,17 @@ std::optional<uint16_t> ExtensionRegistry::findOp(std::string_view name) const {
 std::optional<uint32_t> ExtensionRegistry::findIntrinsic(std::string_view name) const {
 	return read([&]() -> std::optional<uint32_t> {
 		auto it = byName_.find("intrinsic:" + std::string(name));
+		return it == byName_.end() ? std::nullopt : std::optional<uint32_t>(it->second);
+	});
+}
+
+const ComposedOpInfo* ExtensionRegistry::composedOp(uint32_t id) const {
+	return read([&]() -> const ComposedOpInfo* { return id < composedOps_.size() ? &composedOps_[id] : nullptr; });
+}
+
+std::optional<uint32_t> ExtensionRegistry::findComposedOp(std::string_view name) const {
+	return read([&]() -> std::optional<uint32_t> {
+		auto it = byName_.find("composed:" + std::string(name));
 		return it == byName_.end() ? std::nullopt : std::optional<uint32_t>(it->second);
 	});
 }

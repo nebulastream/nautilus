@@ -20,6 +20,9 @@ auto compiled = module.compile();
 
 The engine tiers as without the plugin (see [engine.md](engine.md#tiered-compilation-and-promotion)).
 
+The [C API](c-api.md) has `nautilus_engine_create_cached` in `nautilus/c/cache.h`, and the [Rust API](rust-api.md)
+`Engine::builder().cached()`. Their modules are built before the engine sees them, so L1 below does not apply to them.
+
 ## The three levels
 
 | Level | Where | Finds a module by | Saves |

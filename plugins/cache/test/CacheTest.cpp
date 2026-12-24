@@ -705,6 +705,21 @@ TEST_CASE("L2: threads that miss with other bindings generate the code once", "[
 
 #endif
 
+TEST_CASE("NAUTILUS_OPTIONS applies to an engine with caches", "[cache]") {
+	struct Guard {
+		explicit Guard(const std::string& value) {
+			setenv("NAUTILUS_OPTIONS", value.c_str(), 1);
+		}
+		~Guard() {
+			unsetenv("NAUTILUS_OPTIONS");
+		}
+	};
+	const auto backend = backends().front();
+	const Guard guard("engine.backend=" + backend);
+	const CachedEngine cached(Options {});
+	CHECK(cached.engine.getNameOfBackend() == backend);
+}
+
 TEST_CASE("Cached modules are saved like others", "[cache][artifact]") {
 	const TemporaryDirectory directory;
 	std::atomic<int> traces {0};

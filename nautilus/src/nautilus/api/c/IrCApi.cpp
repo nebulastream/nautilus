@@ -202,13 +202,6 @@ nir::Module& tablesOf(Builder& b) {
 	return *b.module->building;
 }
 
-/// What the registry has about @p type if it is one of a plugin, else null.
-const ext::TypeInfo* extensionInfo(NautilusType type) {
-	const auto id = type - NAUTILUS_TYPE_EXTENSION;
-	const bool inRange = id >= static_cast<int>(TypeId::FirstExtension) && id <= UINT8_MAX;
-	return inRange ? ext::ExtensionRegistry::instance().type(static_cast<uint8_t>(id)) : nullptr;
-}
-
 /// The type word of a type of the core or of a plugin.
 nir::TypeWord wordOf(NautilusType type) {
 	if (isType(type)) {

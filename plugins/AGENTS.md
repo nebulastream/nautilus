@@ -12,6 +12,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `inlining` | LLVM-level inlining for the MLIR backend (needs MLIR) |
 | `gpu` | kernels on CUDA and Metal devices, and on the host for tests (`docs/gpu.md`; `ENABLE_GPU_PLUGIN`, off by default) |
 | `profiling` | in-process perf counters and sampling (Linux) |
+| `rust` | not a library but a cargo workspace: the Rust API on `libnautilus-c` (`docs/rust-api.md`; `ENABLE_RUST_PLUGIN`, off by default) |
 | `cache` | finds the code of a module again, in memory and on disk (`docs/cache-plugin.md`; `ENABLE_CACHE_PLUGIN`, off by default, on in the presets) |
 | `lint` | clang-tidy checks of the C++ code of users, no runtime library (`plugins/lint/README.md`; `ENABLE_LINT_PLUGIN`, off by default, needs `libclang-<version>-dev`) |
 
@@ -49,7 +50,8 @@ nothing about vectors: a program without the plugin has no types, no operations 
 | `plugins/simd/src/vector/Vectorize.cpp` | the loop vectorizer (`simd.vectorize`): recognizes a loop once, refuses it or writes the vector loop into the function. The comment at the top is the design |
 | `plugins/simd/src/vector/LegalizeVectors.cpp`, `plugins/simd/src/vector/VectorTarget.*` | expands what a target does not lower; which operations those are and how wide its vectors are |
 | `plugins/simd/src/backends/` | the lowerings for `mlir` (`vector` and LLVM intrinsics), x86-64 (AVX-512 and AVX2) and AArch64 (NEON) |
-| `plugins/simd/src/vector.cpp`, `plugins/simd/src/VectorFallbacks.hpp` | `val<vec<T>>`: the operations it records in a trace, and the fallbacks that it calls outside of one and in the 0.3 pipeline |
+| `plugins/simd/src/VectorRecorder.hpp` | which operations each method of `val<vec<T>>` records; `NamedOperations.cpp` has them by name for the C API (`simd.add_f32x8`), and Rust uses those |
+| `plugins/simd/src/vector.cpp`, `plugins/simd/src/VectorFallbacks.hpp` | `val<vec<T>>` on the recorder, and the fallbacks that it calls outside of a trace and in the 0.3 pipeline |
 
 - **A new operation** needs: the row in the spec, `VectorOps.cpp`, a case in the reference evaluator of the tests
   (`plugins/simd/test/common/VectorEval.hpp`), an expansion, the lowerings with `VectorTarget::legal` (a lowering must do what
@@ -123,3 +125,24 @@ the runtime. Kernels exist in the NIR pipeline only; with `tracing.nirTracer=fal
 - **Reference files** in `plugins/gpu/test/data/gpu-tests/`: delete the changed ones, run the test twice, read the diff, and commit
   them on their own.
 - Nothing here can run CUDA. Do not claim more than "compiles with NVRTC, right results on the emulator".
+
+## The Rust API
+
+`plugins/rust/` uses the C API only. What it lacks is added to the C API, not worked around.
+
+| Path | Content |
+|---|---|
+| `plugins/rust/nautilus-jit-sys/` | the bindings, written by `bindgen/generate.sh` and committed, and a build script that finds or builds `libnautilus-c` |
+| `plugins/rust/nautilus-jit/src/context.rs` | the function that is being built, in a thread-local stack; where a mistake was made; what the code has to keep alive |
+| `plugins/rust/nautilus-jit/src/{val,control_flow,slice,ptr,invoke}.rs` | what staged code uses |
+| `plugins/rust/nautilus-jit/src/{engine,module,executable,function}.rs` | what host code uses |
+| `plugins/rust/nautilus-jit/src/plugins/` | one file per plugin, each behind a feature of its name |
+| `plugins/rust/nautilus-jit-macros/` | `#[nautilus_jit::function]`: syntax only, it emits calls of the crate |
+
+- After a change of a header in `nautilus/c/`, run `plugins/rust/bindgen/generate.sh`. CI compares the result.
+- A safe function must not be able to cause undefined behavior, in the program or in the compiled code. If the caller has to
+  promise something, it is `unsafe`.
+- A type of a plugin (`simd.vec<T,N>`, `builtin.i128`) has a Rust type of its own that holds the value, a variable for it, and
+  methods that call the operations by name (`plugins/extension.rs`; a composed operation if one is not enough, 04 §3.3.1). What may throw is an intrinsic of the plugin instead.
+- Tests run each case on every backend that the library has (`tests/common/mod.rs`). A library with MLIR finds more:
+  the lowerings of the plugins are used there only.

@@ -1,4 +1,5 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/tracing/TypedValueRef.hpp"
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <thread>
@@ -19,6 +20,7 @@ void ExtensionRegistryTestAccess::reset() {
 	r.ops_.clear();
 	r.intrinsics_.clear();
 	r.passes_.clear();
+	r.composedOps_.clear();
 	r.byName_.clear();
 	r.byFallback_.clear();
 	r.locks_.store(0);
@@ -147,6 +149,39 @@ TEST_CASE("an invalid registration is rejected", "[registry]") {
 	auto noSig = intrinsicNamed("test.nosig");
 	noSig.signature.clear();
 	REQUIRE_THROWS_AS(r.registerIntrinsic(noSig), RegistrationError);
+}
+
+TEST_CASE("a composed operation has a name of its own", "[registry]") {
+	auto& r = fresh();
+	const auto composed = [](std::string name) {
+		ComposedOpInfo info;
+		info.name = std::move(name);
+		info.result = TypeId::I64;
+		info.operandTypes = {TypeId::I64};
+		info.record = [](nautilus::tracing::TracingInterface&, std::span<const nautilus::tracing::TypedValueRef> in) {
+			return in[0];
+		};
+		return info;
+	};
+	const auto id = r.registerComposedOp(composed("vec.twice"));
+	CHECK(r.findComposedOp("vec.twice") == id);
+	CHECK(r.composedOp(id)->operandTypes.size() == 1);
+	CHECK_FALSE(r.findOp("vec.twice").has_value());
+	CHECK_FALSE(r.findComposedOp("vec.thrice").has_value());
+	CHECK(r.composedOp(id + 1) == nullptr);
+
+	CHECK_THROWS_AS(r.registerComposedOp(composed("vec.twice")), RegistrationError);
+	CHECK_THROWS_AS(r.registerOp(opNamed("vec.twice")), RegistrationError);
+	CHECK_THROWS_AS(r.registerIntrinsic(intrinsicNamed("vec.twice")), RegistrationError);
+	r.registerOp(opNamed("vec.add"));
+	CHECK_THROWS_AS(r.registerComposedOp(composed("vec.add")), RegistrationError);
+	CHECK_THROWS_AS(r.registerComposedOp(composed("core.twice")), RegistrationError);
+	auto nothing = composed("vec.nothing");
+	nothing.record = nullptr;
+	CHECK_THROWS_AS(r.registerComposedOp(std::move(nothing)), RegistrationError);
+	r.freeze();
+	CHECK_THROWS_AS(r.registerComposedOp(composed("vec.late")), RegistrationError);
+	CHECK(r.findComposedOp("vec.twice") == id);
 }
 
 TEST_CASE("a may-throw intrinsic needs a capture thunk", "[registry]") {

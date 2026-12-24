@@ -7,6 +7,8 @@
 #include "nautilus/c/builder.h"
 #include "nautilus/c/common.h"
 #include "nautilus/c/engine.h"
+#include "nautilus/exceptions/RuntimeException.hpp"
+#include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/options.hpp"
 #include "nautilus/tracing/nir/ModuleRecorder.hpp"
@@ -148,6 +150,12 @@ const std::string& lastErrorDiagnostic() noexcept;
 /// Fails with what the verifier has to say about @p module, if anything.
 void requireValid(const nir::Module& module);
 
+/// What @p error says, without the stack trace that some of Nautilus' own exceptions add.
+inline std::string messageOf(const std::exception& error) {
+	const auto* own = dynamic_cast<const RuntimeException*>(&error);
+	return own != nullptr ? std::string(own->message()) : std::string(error.what());
+}
+
 inline void check(bool condition, NautilusStatus status, const char* message) {
 	if (!condition) {
 		throw ApiError(status, message);
@@ -169,7 +177,7 @@ R guarded(R failure, F&& body) noexcept {
 	} catch (const std::bad_alloc&) {
 		setError(NAUTILUS_ERROR_OUT_OF_MEMORY, "out of memory");
 	} catch (const std::exception& e) {
-		setError(NAUTILUS_ERROR_INTERNAL, e.what());
+		setError(NAUTILUS_ERROR_INTERNAL, messageOf(e));
 	} catch (...) {
 		setError(NAUTILUS_ERROR_INTERNAL, "unknown error");
 	}
@@ -196,7 +204,7 @@ auto reportAs(NautilusStatus code, F&& body) {
 	} catch (const std::bad_alloc&) {
 		throw;
 	} catch (const std::exception& e) {
-		throw ApiError(code, e.what());
+		throw ApiError(code, messageOf(e));
 	}
 }
 
@@ -221,7 +229,9 @@ SymbolResolver resolverOf(NautilusSymbolResolver resolver, void* user);
 inline bool isType(NautilusType type) noexcept {
 	return type >= NAUTILUS_TYPE_VOID && type <= NAUTILUS_TYPE_PTR;
 }
-/// The type of the C++ API that a type (`isType`) is.
+/// What the registry has about @p type if it is one of a plugin, else null.
+const ext::TypeInfo* extensionInfo(NautilusType type) noexcept;
+/// The type of the C++ API that a type of the core (`isType`) or of a plugin is.
 Type internalType(NautilusType type) noexcept;
 /// The type word that a type has in a signature.
 nir::TypeWord typeWordOf(NautilusType type) noexcept;
@@ -233,11 +243,14 @@ NautilusType typeOf(nir::TypeWord word) noexcept;
 /// serves the stated one.
 uint32_t findIntrinsic(NautilusStringRef name);
 uint16_t findOperation(NautilusStringRef name);
+/// The name of several operations of a plugin (`ext::ComposedOpInfo`) that may throw or not, or null if it is none.
+const ext::ComposedOpInfo* findComposed(NautilusStringRef name, bool mayThrow);
 uint8_t findExtensionType(NautilusStringRef name);
 
 /// The options of @p options, or none for NULL.
 const engine::ModuleOptions& optionsOf(NautilusOptionsRef options) noexcept;
 
+/// The name of a type of the core or of a plugin; "?" for a number that is no type.
 const char* nameOf(NautilusType type) noexcept;
 
 } // namespace nautilus::capi

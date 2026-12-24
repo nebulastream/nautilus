@@ -416,15 +416,12 @@ void TieredJITCompiler::compileModule(std::list<CompilableFunction>& functions,
 void TieredJITCompiler::compileCached(std::list<CompilableFunction>& functions,
                                       const engine::ModuleOptions& moduleOptions,
                                       const std::shared_ptr<engine::details::ModuleState>& state) const {
-	const bool twoBackends = config_.backgroundPromotion && !config_.promoteOnlyForPasses;
-	const auto request = cache_->begin(functions, moduleOptions, twoBackends ? config_.tier0.backend : std::string {},
-	                                   config_.tier1.backend);
+	const auto request = beginRequest(functions, moduleOptions);
 	// what the front end records goes into the report of the first tier
 	CompilationStatistics front;
 	std::shared_ptr<ir::IRGraph> graph;
 	auto module = request->findBeforeTracing();
-	const bool traced = module == nullptr;
-	if (traced) {
+	if (module == nullptr) {
 		const auto level = config_.backgroundPromotion && config_.tier0.backend != engine::INTERPRETER_BACKEND
 		                       ? pipeline_.irOptimizationLevel({config_.tier0.backend, config_.tier1.backend})
 		                       : pipeline_.irOptimizationLevel({config_.tier1.backend});
@@ -436,11 +433,26 @@ void TieredJITCompiler::compileCached(std::list<CompilableFunction>& functions,
 			return;
 		}
 	}
+	compileConverted(request, module, graph, front, moduleOptions, state);
+}
+
+std::shared_ptr<CacheRequest> TieredJITCompiler::beginRequest(const std::list<CompilableFunction>& functions,
+                                                              const engine::ModuleOptions& moduleOptions) const {
+	const bool twoBackends = config_.backgroundPromotion && !config_.promoteOnlyForPasses;
+	return cache_->begin(functions, moduleOptions, twoBackends ? config_.tier0.backend : std::string {},
+	                     config_.tier1.backend);
+}
+
+void TieredJITCompiler::compileConverted(const std::shared_ptr<CacheRequest>& request,
+                                         const std::shared_ptr<const persist::Persistence>& module,
+                                         const std::shared_ptr<ir::IRGraph>& graph, const CompilationStatistics& front,
+                                         const engine::ModuleOptions& moduleOptions,
+                                         const std::shared_ptr<engine::details::ModuleState>& state) const {
 	// The registry gets a module that was neither traced nor compiled as from a compile; its imports are bundled, so it
 	// links to nothing. The front end and `graphFromNir` do this for the modules that pass through them.
 	const auto linkStored = [&] {
 		auto* session = engine::details::LinkSession::current();
-		if (traced || session == nullptr) {
+		if (graph != nullptr || session == nullptr) {
 			return;
 		}
 		auto linked = std::make_shared<nir::Module>(*module->module);
@@ -537,6 +549,16 @@ void TieredJITCompiler::compileLoaded(std::shared_ptr<const void> module, std::s
 
 void TieredJITCompiler::compileRecorded(std::shared_ptr<const void> module, const engine::ModuleOptions& moduleOptions,
                                         std::shared_ptr<engine::details::ModuleState> state) const {
+	if (cache_ != nullptr) {
+		// it was recorded already, so a caller's key has nothing to save
+		static const std::list<CompilableFunction> untraced;
+		const auto request = beginRequest(untraced, moduleOptions);
+		CompilationStatistics front;
+		const auto graph = pipeline_.graphFromRecording(module, moduleOptions, &front);
+		compileConverted(request, std::static_pointer_cast<const persist::Persistence>(graph->getPersistence()), graph,
+		                 front, moduleOptions, state);
+		return;
+	}
 	const Frontend frontend = [&](CompilationStatistics* statistics, IROptimizationLevel) {
 		return pipeline_.graphFromRecording(module, moduleOptions, statistics);
 	};

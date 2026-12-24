@@ -13,6 +13,10 @@ namespace nautilus::engine::details {
 struct ModuleState;
 }
 
+namespace nautilus::persist {
+struct Persistence;
+} // namespace nautilus::persist
+
 namespace nautilus::compiler {
 class CacheRequest;
 class ModuleCache;
@@ -171,6 +175,15 @@ private:
 	/// found (08-caching.md §2).
 	void compileCached(std::list<CompilableFunction>& functions, const engine::ModuleOptions& moduleOptions,
 	                   const std::shared_ptr<engine::details::ModuleState>& state) const;
+	[[nodiscard]] std::shared_ptr<CacheRequest> beginRequest(const std::list<CompilableFunction>& functions,
+	                                                         const engine::ModuleOptions& moduleOptions) const;
+	/// The part of a compile with a cache after conversion. @p graph is what the front end made of @p module, with the
+	/// statistics @p front, or null if the module was found before tracing.
+	void compileConverted(const std::shared_ptr<CacheRequest>& request,
+	                      const std::shared_ptr<const persist::Persistence>& module,
+	                      const std::shared_ptr<ir::IRGraph>& graph, const CompilationStatistics& front,
+	                      const engine::ModuleOptions& moduleOptions,
+	                      const std::shared_ptr<engine::details::ModuleState>& state) const;
 
 	/// How the caller's thread compiles a module.
 	struct TierPlan {

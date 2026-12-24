@@ -68,11 +68,12 @@ jobs:
             cc: 'clang-21'
             cxx: 'clang++-21'
             flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
-          # libnautilus-c: everything position independent, and the test that it exports the C API and nothing else.
+          # libnautilus-c with every plugin: everything position independent, the test that it exports the C API and
+          # nothing else, and the Rust API on it.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_C_API_SHARED_LIBRARY=ON -DENABLE_C_API_RUST_TEST=ON'
+            flags: '-DENABLE_C_API_SHARED_LIBRARY=ON -DENABLE_C_API_RUST_TEST=ON -DNAUTILUS_C_API_PLUGINS=all -DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON -DENABLE_RUST_PLUGIN=ON'
           # The iOS-safe closure path: tbc hands out native function
           # pointers via libffi static trampolines instead of dyncall callbacks,
           # so no runtime-executable memory is allocated. Built nowhere else, so
@@ -157,6 +158,14 @@ jobs:
       - name: Install libclang
         if: contains(matrix.flags, 'ENABLE_C_API_RUST_TEST=ON')
         run: sudo apt-get install -y --no-install-recommends "libclang1-${CC_VERSION}"
+      # one version, because the messages of the compiler are compared (plugins/rust/nautilus-jit/tests/ui); 1.85 is the
+      # oldest that the crate supports
+      - name: Install Rust
+        if: contains(matrix.flags, 'ENABLE_RUST_PLUGIN=ON')
+        run: |
+          rustup toolchain install 1.85.0 --profile minimal
+          rustup toolchain install 1.97.0 --profile minimal --component clippy,rustfmt,rust-src
+          rustup default 1.97.0
       - name: cmake
         shell: bash
         run: |
@@ -209,6 +218,22 @@ jobs:
         shell: bash
         run: |
           ctest --test-dir build/plugins/lint/test --output-on-failure --timeout 300
+      - name: test Rust plugin
+        if: contains(matrix.flags, 'ENABLE_RUST_PLUGIN=ON')
+        shell: bash
+        env:
+          NAUTILUS_UI_TESTS: 1
+        run: |
+          ctest --test-dir build/plugins/rust --output-on-failure --timeout 600
+          export NAUTILUS_C_LIBRARY_DIR="$PWD/build/nautilus" CARGO_TARGET_DIR="$PWD/build/plugins/rust/target"
+          cd plugins/rust
+          cargo fmt --check
+          for features in "" macros std builtin simd specialization gpu profiling cache macros,plugins; do
+            cargo clippy --locked --workspace --all-targets --features "$features" -- -D warnings
+          done
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --features macros,plugins
+          cargo +1.85.0 check --locked --workspace --features macros,plugins --target-dir "$CARGO_TARGET_DIR/oldest"
+          CARGO_TARGET_DIR="$CARGO_TARGET_DIR/bindgen" bindgen/generate.sh --check
   format-check:
     runs-on: ubuntu-24.04
     if: ${{ github.event.action != 'labeled' || github.event.label.name == '0.4' }}

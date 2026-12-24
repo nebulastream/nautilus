@@ -332,6 +332,29 @@ The number of lanes is fixed when a function is traced, and it is that of the CP
 
 **Lifetime.** A `val<vec<T>>` is a value like every other `val`: it lives as long as the object, on every backend, however many vectors are alive at once. (Up to version 0.3 there could be only 32.) `Data()` gives the address of a *copy* of the vector: a stack slot of the function when tracing, the object's own storage outside a trace.
 
+## From C and Rust
+
+The [C API](c-api.md#plugins) has the methods as operations with a name, `simd.<operation>_<type>x<lanes>`, for the types
+`f32`, `f64`, `i32` and `i64` and vectors of 16, 32 and 64 bytes. `nautilus_build_extension(f, "simd.add_f32x8", …)` records
+what `a + b` records. A vector has the type `simd.vec<f32,8>`; a mask is a vector, as in C++. All lane counts work on every
+CPU, and `nautilus_simd_vector_bytes()` says which one is fast. The [Rust API](rust-api.md#vectors) has a type `Vector<T>`.
+
+| Operations | Operands → result |
+|---|---|
+| `load`, `store` | pointer → vector; pointer, vector |
+| `broadcast` | element → vector |
+| `gather`, `scatter` | base, pointer to `i32` indices → vector; base, pointer to indices, vector |
+| `compress_store` | pointer, mask, vector → `i32`, how many it stores |
+| `extract`, `insert` | vector, `i32` lane → element; vector, element, `i32` lane → vector. The lane is taken modulo the number of lanes |
+| `shuffle` | two vectors, and a vector of integers as wide as the elements, which is best a constant (`nautilus_build_bytes`) → vector |
+| `add`, `sub`, `mul`, `min`, `max`, `and`, `or`, `xor`; integers: `shl`, `shr`, `lshr`; floats: `div` | two vectors → vector |
+| `fma` (floats), `abs`, `neg` | three vectors or one → vector |
+| `eq`, `ne`, `lt`, `le`, `gt`, `ge` | two vectors → mask |
+| `blend` | mask, two vectors → vector |
+| `reduce_add`, `reduce_min`, `reduce_max` | vector → element |
+
+The division of integers may throw, so it is called with `nautilus_build_call_intrinsic`: `simd.div_i32x8`.
+
 ## API Reference
 
 ### Static Methods on val\<vec\<T\>\>

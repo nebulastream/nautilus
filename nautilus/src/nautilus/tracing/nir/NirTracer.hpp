@@ -95,6 +95,7 @@ public:
 		return true;
 	}
 	TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes) override;
+	[[nodiscard]] std::span<const std::byte> bytesOfConstant(const TypedValueRef& ref) const override;
 	TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align) override;
 	TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align) override;
 	TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry) override;

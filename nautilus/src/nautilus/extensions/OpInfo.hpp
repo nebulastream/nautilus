@@ -12,6 +12,10 @@
 namespace nautilus::nir {
 class Module;
 }
+namespace nautilus::tracing {
+class TracingInterface;
+struct TypedValueRef;
+} // namespace nautilus::tracing
 
 namespace nautilus::ext {
 
@@ -51,6 +55,22 @@ struct Signature {
 	/// The type of each operand; empty: not checked by the core (only allowed for an operation without a native
 	/// fallback, whose C signature they give).
 	std::vector<nir::TypeId> operandTypes = {};
+};
+
+/// A name for a few operations that are recorded together, for callers that name operations and know neither flags nor
+/// immediates: the C API and what is built on it (04 §3.3.1). It exists while code is recorded only, NIR has no
+/// instruction for it.
+struct ComposedOpInfo {
+	std::string name;
+	uint32_t version = 1;
+	uint32_t minCompatibleVersion = 1;
+	/// The result and the type of each operand, all of them stated.
+	nir::TypeId result = nir::TypeId::Void;
+	std::vector<nir::TypeId> operandTypes = {};
+	/// What it records may throw. The C API then has it as a function, `nautilus_build_call_intrinsic`.
+	bool mayThrow = false;
+	/// Records the operations for operands of these types and returns the result (anything for Void).
+	std::function<tracing::TypedValueRef(tracing::TracingInterface&, std::span<const tracing::TypedValueRef>)> record;
 };
 
 /// What the simplification hook of an operation sees of the function being converted (04 §3.3). The hook answers with a

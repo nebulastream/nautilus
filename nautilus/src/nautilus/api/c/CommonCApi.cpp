@@ -93,7 +93,16 @@ SymbolResolver resolverOf(NautilusSymbolResolver resolver, void* user) {
 	};
 }
 
+const ext::TypeInfo* extensionInfo(NautilusType type) noexcept {
+	const auto id = static_cast<int64_t>(type) - NAUTILUS_TYPE_EXTENSION;
+	const bool inRange = id >= static_cast<int64_t>(nir::TypeId::FirstExtension) && id <= UINT8_MAX;
+	return inRange ? ext::ExtensionRegistry::instance().type(static_cast<uint8_t>(id)) : nullptr;
+}
+
 Type internalType(NautilusType type) noexcept {
+	if (type > NAUTILUS_TYPE_EXTENSION) {
+		return extensionType(static_cast<uint8_t>(type - NAUTILUS_TYPE_EXTENSION));
+	}
 	static constexpr Type types[] = {Type::v,    Type::b,    Type::i8,   Type::i16, Type::i32, Type::i64, Type::ui8,
 	                                 Type::ui16, Type::ui32, Type::ui64, Type::f32, Type::f64, Type::ptr};
 	return types[type];
@@ -173,12 +182,29 @@ uint16_t findOperation(NautilusStringRef name) {
 	    [&](uint16_t opcode) { return registry.op(opcode); });
 }
 
+const ext::ComposedOpInfo* findComposed(NautilusStringRef name, bool mayThrow) {
+	const auto& registry = ext::ExtensionRegistry::instance();
+	std::string_view plain = view(name);
+	uint32_t version = 0;
+	ext::splitNameVersion(view(name), plain, version);
+	const auto id = registry.findComposedOp(plain);
+	if (!id || registry.composedOp(*id)->mayThrow != mayThrow) {
+		return nullptr;
+	}
+	return registry.composedOp(findExtension(
+	    name, "operation", [&](std::string_view n) { return registry.findComposedOp(n); },
+	    [&](uint32_t found) { return registry.composedOp(found); }));
+}
+
 const engine::ModuleOptions& optionsOf(NautilusOptionsRef options) noexcept {
 	static const engine::ModuleOptions defaults;
 	return options != nullptr ? options->options : defaults;
 }
 
 const char* nameOf(NautilusType type) noexcept {
+	if (const auto* info = extensionInfo(type)) {
+		return info->name.c_str();
+	}
 	static constexpr const char* names[] = {"void", "bool", "i8",  "i16", "i32", "i64", "u8",
 	                                        "u16",  "u32",  "u64", "f32", "f64", "ptr"};
 	return type >= 0 && static_cast<size_t>(type) < std::size(names) ? names[type] : "?";

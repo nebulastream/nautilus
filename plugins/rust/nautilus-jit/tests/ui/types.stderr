@@ -1,0 +1,38 @@
+error[E0277]: `nautilus_jit::Val<i32>` cannot be used as a staged `i64`
+ --> tests/ui/types.rs:6:60
+  |
+6 |     let _ = engine.compile_fn(|x: Val<i64>, y: Val<i32>| x + y);
+  |                                                            ^ the trait `IntoVal<i64>` is not implemented for `nautilus_jit::Val<i32>`
+  |
+  = note: convert a value with `.cast::<i64>()`, and write a constant with its type, as in `1u32`
+help: the trait `IntoVal<i64>` is not implemented for `nautilus_jit::Val<i32>`
+      but trait `IntoVal<i32>` is implemented for it
+ --> src/types.rs
+  |
+  | impl<T: Scalar> IntoVal<T> for Val<T> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: for that trait implementation, expected `i32`, found `i64`
+  = note: required for `nautilus_jit::Val<i64>` to implement `Add<nautilus_jit::Val<i32>>`
+
+error[E0308]: mismatched types
+ --> tests/ui/types.rs:8:48
+  |
+8 |     let _ = engine.compile_fn(|x: Val<i64>| if x.lt(3) { x } else { -x });
+  |                                                ^^^^^^^ expected `bool`, found `Val<bool>`
+  |
+  = note: expected type `bool`
+           found struct `nautilus_jit::Val<bool>`
+
+error[E0369]: binary operation `<` cannot be applied to type `nautilus_jit::Val<i64>`
+  --> tests/ui/types.rs:10:50
+   |
+10 |     let _ = engine.compile_fn(|x: Val<i64>| if x < Val::from(3) { x } else { -x });
+   |                                                - ^ ------------ nautilus_jit::Val<{integer}>
+   |                                                |
+   |                                                nautilus_jit::Val<i64>
+   |
+note: `nautilus_jit::Val<i64>` does not implement `PartialOrd<nautilus_jit::Val<{integer}>>`
+  --> src/val.rs
+   |
+   | pub struct Val<T>(sys::NautilusValue, PhantomData<*const T>);
+   | ^^^^^^^^^^^^^^^^^ `nautilus_jit::Val<i64>` is defined in another crate

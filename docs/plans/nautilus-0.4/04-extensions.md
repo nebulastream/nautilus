@@ -166,6 +166,21 @@ struct OpInfo {
 - **Payloads** (shuffle masks, GPU address spaces) live in `extra` or
   `ConstPool` and are interned per module, so CSE compares them by index.
 
+#### 3.3.1 Composed operations
+
+An operation often needs flags, immediates or a second operation: an unsigned
+minimum, a shuffle, an `and` of float lanes. The method of a `val` hides that.
+A caller that names operations, the C API and the Rust API on it, needs it
+hidden too, and with a name that does not change when the plugin changes its
+operations. `ExtensionRegistry::registerComposedOp` registers such a name
+(`simd.add_f32x8`) with the type of each operand and of the result, and a
+function that records the operations. `nautilus_build_extension` calls it as it
+would record an operation. One that may throw (`simd.div_i32x8`) is called with
+`nautilus_build_call_intrinsic`, like every other function that may.
+
+A composed operation exists only while code is recorded. NIR has no
+instruction for it, so nothing in an image or a pass refers to one.
+
 ### 3.4 Tracing extension ops
 
 ```cpp

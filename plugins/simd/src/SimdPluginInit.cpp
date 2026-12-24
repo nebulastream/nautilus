@@ -1,6 +1,9 @@
 #include "backends/VectorLowerings.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/simd/plugin.hpp"
+#ifdef ENABLE_TRACING
+#include "NamedOperations.hpp"
+#endif
 #include "vector/VectorOps.hpp"
 
 namespace nautilus::simd {
@@ -8,6 +11,9 @@ namespace nautilus::simd {
 void registerPlugin() {
 	static const bool once = [] {
 		registerVectorExtensions();
+#ifdef ENABLE_TRACING
+		registerNamedOperations();
+#endif
 #ifdef ENABLE_MLIR_BACKEND
 		compiler::mlir::registerVectorLowerings();
 #endif
