@@ -17,6 +17,8 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"engine.tiered.promotion", OptionType::String, "eager", false, {"eager", "manual", "none"}},
 	    {"engine.tiered.promotionThreads", OptionType::Int, "", false, {}},
 	    {"engine.tiered.maxQueuedPromotions", OptionType::Int, "", false, {}},
+	    {"engine.tiered.optimizeTier0", OptionType::Bool, "true", false, {}},
+	    {"engine.tiered.promotionDelayMs", OptionType::Int, "0", false, {}},
 	    {"engine.cache.directory", OptionType::String, "", false, {}},
 	    {"engine.cache.key", OptionType::String, "", false, {}},
 	    {"engine.cache.maxBytes", OptionType::Int, "1073741824", false, {}},

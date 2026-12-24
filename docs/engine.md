@@ -138,6 +138,19 @@ worker. No lock is held while waiting, so `compile()` on other threads is never 
 With the default policy the promotion is queued right after the trace was converted, **before** the tier-0 code
 generation, so a tier 1 that finishes first is installed and the late tier-0 executable is dropped.
 
+### Tier 0 with the optional passes
+
+The compile that `compile()` waits for runs no optional passes, such as the [loop vectorizer](vectorization.md). If one
+that you turned on has something to do in a module, the promotion first compiles the module again with the tier-0
+backend and the passes, and installs that as the new tier 0. This takes a fraction of a millisecond, where tier 1 takes
+10 or more, and it goes ahead of all tier-1 compiles that wait. Then tier 1 follows as usual. The status stays `queued`
+and the tier `tier0` meanwhile; the statistics say `tier0-optimized`. `engine.tiered.optimizeTier0=false` turns the
+step off.
+
+If both tiers have the same backend, for example in a build without MLIR, only the modules for which an optional pass
+has something to do are promoted: from that backend without the passes to the same one with them. All others are
+compiled once.
+
 ### Policy
 
 `engine.tiered.promotion` selects when a module is promoted:
@@ -145,6 +158,12 @@ generation, so a tier 1 that finishes first is installed and the late tier-0 exe
 - `eager` (default): every module, right after conversion.
 - `manual`: only when you call `CompiledModule::promote()`, for example once a query is known to be long-running.
   `promote()` from several threads at once queues one job.
+
+`engine.tiered.promotionDelayMs` holds the tier-1 compile of an `eager` promotion back. Set it if many modules live
+only for a few milliseconds: one that is dropped within the delay costs no tier-1 compile, whereas without the delay it
+may be cancelled halfway. `waitForPromotion()` and `waitForPromotions()` wait for the delay as well. With the policy
+`manual` there is no delay. The engine keeps the IR of a module that waits, so do not set more than you need: some
+100 ms are plenty.
 
 ### Status
 

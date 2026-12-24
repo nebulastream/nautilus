@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstring>
 #include <system_error>
+#include <utility>
 
 #if defined(__linux__)
 #include <sys/resource.h>
@@ -51,7 +52,7 @@ PromotionService::~PromotionService() {
 	shutdown();
 }
 
-bool PromotionService::submit(const std::shared_ptr<PromotionJob>& job) {
+bool PromotionService::submit(const std::shared_ptr<PromotionJob>& job, std::chrono::milliseconds delay) {
 	auto expected = PromotionJob::State::parked;
 	if (!job->state_.compare_exchange_strong(expected, PromotionJob::State::queued, std::memory_order_acq_rel)) {
 		return false; // requested before
@@ -61,6 +62,7 @@ bool PromotionService::submit(const std::shared_ptr<PromotionJob>& job) {
 		return false;
 	}
 	job->submitted_ = std::chrono::steady_clock::now();
+	job->notBefore_ = job->submitted_ + delay;
 	if (auto module = job->module_.lock()) {
 		module->setPromotion(engine::PromotionState::queued);
 	}
@@ -72,29 +74,32 @@ bool PromotionService::submit(const std::shared_ptr<PromotionJob>& job) {
 		std::unique_lock<std::mutex> lock(mutex_);
 		stopping = stopping_;
 		if (!stopping_) {
-			if (config_.bounded && queue_.size() >= config_.maxQueued) {
+			if (config_.bounded && waiting() >= config_.maxQueued) {
 				// jobs of dropped modules do not count against the cap: make room before refusing this one
-				for (auto it = queue_.begin(); it != queue_.end();) {
-					if ((*it)->token_.cancelled()) {
-						dropped.push_back(std::move(*it));
-						it = queue_.erase(it);
-					} else {
-						++it;
+				for (auto* queue : {&first_, &queue_}) {
+					for (auto it = queue->begin(); it != queue->end();) {
+						if ((*it)->token_.cancelled()) {
+							dropped.push_back(std::move(*it));
+							it = queue->erase(it);
+						} else {
+							++it;
+						}
 					}
 				}
 			}
-			if (!config_.bounded || queue_.size() < config_.maxQueued) {
-				queue_.push_back(job);
+			if (!config_.bounded || waiting() < config_.maxQueued) {
+				auto& queue = job->optimizeTier0_ ? first_ : queue_;
+				queue.push_back(job);
 				admitted = true;
 				// a worker is created when a job waits and none is idle, up to the configured number
-				if (workers_.size() < config_.threads && queue_.size() > idleWorkers_) {
+				if (workers_.size() < config_.threads && waiting() > idleWorkers_) {
 					try {
 						workers_.emplace_back([this] { workerMain(); });
 					} catch (const std::system_error& e) {
 						log::warn("Could not start a promotion worker: {}", e.what());
 						if (workers_.empty()) {
 							// nobody would ever run the job
-							queue_.pop_back();
+							queue.pop_back();
 							admitted = false;
 						}
 					}
@@ -139,13 +144,13 @@ void PromotionService::park(const std::shared_ptr<PromotionJob>& job) {
 
 bool PromotionService::idle() const {
 	const std::lock_guard<std::mutex> lock(mutex_);
-	return queue_.empty() && active_.empty();
+	return waiting() == 0 && active_.empty();
 }
 
 bool PromotionService::waitIdle(std::chrono::milliseconds timeout) {
 	std::unique_lock<std::mutex> lock(mutex_);
 	const auto settled = [this] {
-		return queue_.empty() && active_.empty();
+		return waiting() == 0 && active_.empty();
 	};
 	if (timeout == std::chrono::milliseconds::max()) {
 		idle_.wait(lock, settled);
@@ -161,7 +166,7 @@ std::size_t PromotionService::workerCount() const {
 
 std::size_t PromotionService::queuedCount() const {
 	const std::lock_guard<std::mutex> lock(mutex_);
-	return queue_.size();
+	return waiting();
 }
 
 void PromotionService::shutdown() {
@@ -175,8 +180,10 @@ void PromotionService::shutdown() {
 			return;
 		}
 		stopping_ = true;
-		queued.assign(std::make_move_iterator(queue_.begin()), std::make_move_iterator(queue_.end()));
-		queue_.clear();
+		for (auto* queue : {&first_, &queue_}) {
+			queued.insert(queued.end(), std::make_move_iterator(queue->begin()), std::make_move_iterator(queue->end()));
+			queue->clear();
+		}
 		running = active_;
 		parked = std::move(parked_);
 		parked_.clear();
@@ -215,21 +222,43 @@ void PromotionService::workerMain() {
 	std::unique_lock<std::mutex> lock(mutex_);
 	for (;;) {
 		++idleWorkers_;
-		wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
+		wake_.wait(lock, [this] { return stopping_ || waiting() != 0; });
+		// (the delay is the same for nearly all jobs, so the one at the front is due first)
+		while (!stopping_ && first_.empty() && !queue_.empty() &&
+		       queue_.front()->notBefore_ > std::chrono::steady_clock::now()) {
+			const auto due = queue_.front()->notBefore_;
+			wake_.wait_until(lock, due);
+		}
 		--idleWorkers_;
 		if (stopping_) {
 			return;
 		}
-		auto job = std::move(queue_.front());
-		queue_.pop_front();
+		if (waiting() == 0) {
+			continue; // another worker took it
+		}
+		const bool firstStep = !first_.empty();
+		auto& queue = firstStep ? first_ : queue_;
+		auto job = std::move(queue.front());
+		queue.pop_front();
 		active_.push_back(job);
 		lock.unlock();
 
-		runJob(job);
+		const bool goesOn = firstStep && runFirstStep(job);
+		if (!firstStep) {
+			runJob(job);
+		}
 
 		lock.lock();
 		std::erase(active_, job);
-		const bool nowIdle = queue_.empty() && active_.empty();
+		if (goesOn && stopping_) {
+			lock.unlock();
+			finish(job, PromotionJob::State::cancelled);
+			lock.lock();
+		} else if (goesOn) {
+			queue_.push_back(job); // (this worker or another one takes it)
+			wake_.notify_one();
+		}
+		const bool nowIdle = waiting() == 0 && active_.empty();
 		// the job (and with it the last reference to its module's control, if the module is gone) is released
 		// without the service mutex
 		lock.unlock();
@@ -239,6 +268,45 @@ void PromotionService::workerMain() {
 		}
 		lock.lock();
 	}
+}
+
+bool PromotionService::runFirstStep(const std::shared_ptr<PromotionJob>& job) {
+	const auto step = std::exchange(job->optimizeTier0_, {});
+	if (job->token_.cancelled() || job->module_.expired()) {
+		finish(job, PromotionJob::State::cancelled);
+		return false;
+	}
+	try {
+		auto executable = step({job->token_, job->submitted_, std::chrono::steady_clock::now()});
+		if (executable != nullptr && !job->token_.cancelled()) {
+			(void) install(*job, std::move(executable), engine::Tier::tier0);
+		}
+	} catch (const std::exception& e) {
+		log::warn("Tier 0 could not be optimized, the module goes on with the one it has: {}", e.what());
+	} catch (...) {
+		log::warn("Tier 0 could not be optimized, the module goes on with the one it has: {}",
+		          describeCurrentException());
+	}
+	return true;
+}
+
+bool PromotionService::install(PromotionJob& job, std::unique_ptr<Executable> executable, engine::Tier tier) {
+	std::shared_ptr<Executable> superseded;
+	auto module = job.module_.lock();
+	if (module == nullptr) {
+		return false;
+	}
+	// whether or not the caller's tier 0 is installed yet: the caller installs it only while the version is 0, under
+	// this same lock, so the two never overwrite each other in the wrong order (11 §4.5)
+	{
+		const std::unique_lock<std::shared_mutex> lock(module->mutex);
+		superseded = std::move(module->executable);
+		module->executable = std::move(executable);
+		module->tier.store(tier, std::memory_order_relaxed);
+		module->version.fetch_add(1, std::memory_order_release);
+	}
+	// `superseded` and `module` are released after the lock: freeing an executable can take a while
+	return true;
 }
 
 void PromotionService::runJob(const std::shared_ptr<PromotionJob>& job) {
@@ -281,25 +349,10 @@ void PromotionService::runJob(const std::shared_ptr<PromotionJob>& job) {
 		return;
 	}
 
-	std::shared_ptr<Executable> superseded;
-	{
-		auto module = job->module_.lock();
-		if (module == nullptr) {
-			finish(job, PromotionJob::State::cancelled);
-			return;
-		}
-		// whether or not tier 0 is installed yet: the caller installs tier 0 only while the version is 0, under this
-		// same lock, so the two never overwrite each other in the wrong order (11 §4.5)
-		{
-			const std::unique_lock<std::shared_mutex> lock(module->mutex);
-			superseded = std::move(module->executable);
-			module->executable = std::move(executable);
-			module->tier.store(engine::Tier::tier1, std::memory_order_relaxed);
-			module->version.fetch_add(1, std::memory_order_release);
-		}
-		// `module` and `superseded` are released after the lock: freeing tier 0 can take a while
+	if (!install(*job, std::move(executable), engine::Tier::tier1)) {
+		finish(job, PromotionJob::State::cancelled);
+		return;
 	}
-	superseded.reset();
 	finish(job, PromotionJob::State::done);
 }
 
@@ -307,6 +360,7 @@ void PromotionService::finish(const std::shared_ptr<PromotionJob>& job, Promotio
 	// first the IR and the options the compile function holds, then the status: whoever waits for the status sees the
 	// memory released
 	job->compile_ = nullptr;
+	job->optimizeTier0_ = nullptr;
 	job->state_.store(state, std::memory_order_release);
 	auto module = job->module_.lock();
 	if (module == nullptr) {

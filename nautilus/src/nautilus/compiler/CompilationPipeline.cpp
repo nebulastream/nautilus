@@ -889,6 +889,32 @@ CompilationPipeline::compileIR(const std::shared_ptr<ir::IRGraph>& ir, const std
                                const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
                                const CompilationUnitID& unitId, const nirbackend::CancellationToken* cancellation,
                                bool latencyCritical) const {
+	return compileWith(ir, backendName, moduleOptions, statistics, unitId, cancellation,
+	                   latencyCritical ? OptionalPassesAre::leftOut : OptionalPassesAre::run);
+}
+
+std::unique_ptr<Executable>
+CompilationPipeline::compileOptimized(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
+                                      const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
+                                      const CompilationUnitID& unitId,
+                                      const nirbackend::CancellationToken* cancellation) const {
+	return compileWith(ir, backendName, moduleOptions, statistics, unitId, cancellation, OptionalPassesAre::theReason);
+}
+
+bool CompilationPipeline::leavesOutPasses(const ir::IRGraph& ir, const engine::ModuleOptions& moduleOptions) {
+	if (!carriesOnlyNir(ir) || optionalPassesRun(moduleOptions, true) || !optionalPassesRun(moduleOptions, false)) {
+		return false;
+	}
+	const auto& module = *std::static_pointer_cast<const nir::Module>(ir.getNirModule());
+	return (moduleOptions.hasIrOptions() && passes::optionalPassesOf(moduleOptions).any()) ||
+	       ext::ExtensionRegistry::instance().hasOptionalPassesFor(module, moduleOptions);
+}
+
+std::unique_ptr<Executable>
+CompilationPipeline::compileWith(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
+                                 const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
+                                 const CompilationUnitID& unitId, const nirbackend::CancellationToken* cancellation,
+                                 OptionalPassesAre optionalPasses) const {
 	const CompilationUnitID compilationId = unitId.empty() ? createCompilationUnitID() : unitId;
 	auto dumpHandler = DumpHandler(moduleOptions, compilationId);
 
@@ -903,7 +929,11 @@ CompilationPipeline::compileIR(const std::shared_ptr<ir::IRGraph>& ir, const std
 	auto graph = ir;
 	std::vector<std::shared_ptr<const void>> resources;
 	if (carriesOnlyNir(*ir)) {
-		graph = runLoweringPasses(ir, backendName, moduleOptions, statistics, dumpHandler, latencyCritical, resources);
+		graph = runLoweringPasses(ir, backendName, moduleOptions, statistics, dumpHandler,
+		                          optionalPasses == OptionalPassesAre::leftOut, resources);
+	}
+	if (optionalPasses == OptionalPassesAre::theReason && graph == ir) {
+		return nullptr;
 	}
 	prepareFor(graph, backendName, moduleOptions, statistics);
 	const auto backend = backends->getBackend(backendName);
@@ -1006,6 +1036,17 @@ std::unique_ptr<Executable> CompilationPipeline::compileIR(const std::shared_ptr
                                                            const CompilationUnitID&,
                                                            const nirbackend::CancellationToken*, bool) const {
 	throw RuntimeException("Jit not initialised");
+}
+
+std::unique_ptr<Executable> CompilationPipeline::compileOptimized(const std::shared_ptr<ir::IRGraph>&,
+                                                                  const std::string&, const engine::ModuleOptions&,
+                                                                  CompilationStatistics*, const CompilationUnitID&,
+                                                                  const nirbackend::CancellationToken*) const {
+	throw RuntimeException("Jit not initialised");
+}
+
+bool CompilationPipeline::leavesOutPasses(const ir::IRGraph&, const engine::ModuleOptions&) {
+	return false;
 }
 
 std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<const void>, std::shared_ptr<const void>,

@@ -22,7 +22,9 @@
   `engine.tiered.maxQueuedPromotions`) and swap the module's executable. A job holds its module weakly; dropping
   the module cancels the job, and the backends check the token at stage boundaries. With the policy `eager` the job
   is queued right after conversion, before the tier-0 code generation, but only if both backends compile the
-  immutable NIR (`canStartEarly`); tier 0 is installed only while `ModuleState::version` is 0. The service mutex is
+  immutable NIR (`canStartEarly`); tier 0 is installed only while `ModuleState::version` is 0. If an optional pass that
+  the tier-0 compile left out applies to the module (`CompilationPipeline::leavesOutPasses`), the job has a first step:
+  tier 0 again, with the passes. First steps run ahead of all tier-1 compiles and must stay short. The service mutex is
   never held while compiling, publishing a status, joining or waiting. Promotions turn
   `mlir.enableMultithreading` off: workers own no thread pool (11 §4.1).
 - **Tiered compilation** (`TieredCompiler.cpp`): `engine.backend=<x>` pins one

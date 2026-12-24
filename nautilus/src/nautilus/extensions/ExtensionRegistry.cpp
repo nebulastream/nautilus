@@ -382,4 +382,13 @@ bool ExtensionRegistry::hasPassesFor(const nir::Module& module, const engine::Op
 	});
 }
 
+bool ExtensionRegistry::hasOptionalPassesFor(const nir::Module& module, const engine::Options& options) const {
+	return hasPassesFor(module, options) && read([&] {
+		       return std::any_of(passes_.begin(), passes_.end(), [&](const PassInfo& pass) {
+			       return pass.run && pass.requirement == PassRequirement::Optional &&
+			              (!pass.applies || pass.applies(module, options));
+		       });
+	       });
+}
+
 } // namespace nautilus::ext
