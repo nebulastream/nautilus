@@ -8492,3 +8492,1828 @@ func export pressa @f882 : (i8 sext, i16 sext, i32, i64) -> i32 {
   %8 = div.s.checked %7, %5 cleanup []
   [9] ret %8
 }
+
+func export pressa @f883 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f884 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add 109:i8, %0
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f885 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = add -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f886 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f887 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add 109:i8, %0
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f888 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = sub -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f889 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f890 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add 109:i8, %0
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f891 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = mul -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f892 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f893 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add 109:i8, %0
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f894 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = band -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f895 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f896 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add 109:i8, %0
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f897 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = bor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f898 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f899 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add 109:i8, %0
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f900 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = bxor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f901 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f902 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add 109:i8, %0
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f903 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = shl -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f904 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f905 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add 109:i8, %0
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f906 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = shr.u -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f907 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f908 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add 109:i8, %0
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f909 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = add %0, 109:i8
+  %2 = shr.s -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f910 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f911 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub 109:i8, %0
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f912 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = add -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f913 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f914 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub 109:i8, %0
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f915 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = sub -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f916 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f917 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub 109:i8, %0
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f918 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = mul -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f919 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f920 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub 109:i8, %0
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f921 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = band -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f922 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f923 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub 109:i8, %0
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f924 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = bor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f925 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f926 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub 109:i8, %0
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f927 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = bxor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f928 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f929 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub 109:i8, %0
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f930 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = shl -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f931 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f932 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub 109:i8, %0
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f933 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = shr.u -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f934 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f935 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub 109:i8, %0
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f936 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = sub %0, 109:i8
+  %2 = shr.s -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f937 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f938 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul 109:i8, %0
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f939 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = add -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f940 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f941 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul 109:i8, %0
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f942 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = sub -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f943 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f944 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul 109:i8, %0
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f945 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = mul -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f946 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f947 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul 109:i8, %0
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f948 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = band -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f949 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f950 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul 109:i8, %0
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f951 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = bor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f952 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f953 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul 109:i8, %0
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f954 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = bxor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f955 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f956 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul 109:i8, %0
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f957 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = shl -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f958 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f959 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul 109:i8, %0
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f960 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = shr.u -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f961 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f962 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul 109:i8, %0
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f963 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = mul %0, 109:i8
+  %2 = shr.s -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f964 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f965 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band 109:i8, %0
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f966 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = add -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f967 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f968 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band 109:i8, %0
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f969 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = sub -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f970 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f971 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band 109:i8, %0
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f972 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = mul -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f973 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f974 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band 109:i8, %0
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f975 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = band -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f976 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f977 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band 109:i8, %0
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f978 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = bor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f979 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f980 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band 109:i8, %0
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f981 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = bxor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f982 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f983 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band 109:i8, %0
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f984 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = shl -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f985 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f986 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band 109:i8, %0
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f987 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = shr.u -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f988 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f989 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band 109:i8, %0
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f990 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = band %0, 109:i8
+  %2 = shr.s -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f991 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f992 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor 109:i8, %0
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f993 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = add -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f994 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f995 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor 109:i8, %0
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f996 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = sub -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f997 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f998 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor 109:i8, %0
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f999 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = mul -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1000 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1001 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor 109:i8, %0
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1002 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = band -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1003 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1004 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor 109:i8, %0
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1005 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = bor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1006 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1007 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor 109:i8, %0
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1008 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = bxor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1009 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1010 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor 109:i8, %0
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1011 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = shl -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1012 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1013 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor 109:i8, %0
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1014 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = shr.u -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1015 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1016 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor 109:i8, %0
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1017 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bor %0, 109:i8
+  %2 = shr.s -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1018 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1019 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor 109:i8, %0
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1020 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = add -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1021 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1022 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor 109:i8, %0
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1023 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = sub -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1024 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1025 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor 109:i8, %0
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1026 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = mul -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1027 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1028 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor 109:i8, %0
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1029 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = band -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1030 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1031 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor 109:i8, %0
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1032 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = bor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1033 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1034 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor 109:i8, %0
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1035 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = bxor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1036 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1037 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor 109:i8, %0
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1038 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = shl -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1039 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1040 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor 109:i8, %0
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1041 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = shr.u -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1042 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1043 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor 109:i8, %0
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1044 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = bxor %0, 109:i8
+  %2 = shr.s -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1045 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1046 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl 109:i8, %0
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1047 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = add -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1048 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1049 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl 109:i8, %0
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1050 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = sub -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1051 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1052 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl 109:i8, %0
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1053 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = mul -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1054 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1055 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl 109:i8, %0
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1056 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = band -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1057 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1058 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl 109:i8, %0
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1059 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = bor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1060 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1061 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl 109:i8, %0
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1062 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = bxor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1063 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1064 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl 109:i8, %0
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1065 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = shl -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1066 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1067 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl 109:i8, %0
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1068 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = shr.u -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1069 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1070 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl 109:i8, %0
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1071 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shl %0, 109:i8
+  %2 = shr.s -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1072 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1073 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u 109:i8, %0
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1074 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = add -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1075 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1076 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u 109:i8, %0
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1077 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = sub -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1078 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1079 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u 109:i8, %0
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1080 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = mul -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1081 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1082 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u 109:i8, %0
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1083 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = band -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1084 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1085 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u 109:i8, %0
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1086 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = bor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1087 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1088 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u 109:i8, %0
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1089 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = bxor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1090 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1091 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u 109:i8, %0
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1092 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = shl -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1093 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1094 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u 109:i8, %0
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1095 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = shr.u -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1096 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1097 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u 109:i8, %0
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1098 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.u %0, 109:i8
+  %2 = shr.s -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1099 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1100 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s 109:i8, %0
+  %2 = add %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1101 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = add -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1102 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1103 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s 109:i8, %0
+  %2 = sub %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1104 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = sub -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1105 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1106 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s 109:i8, %0
+  %2 = mul %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1107 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = mul -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1108 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1109 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s 109:i8, %0
+  %2 = band %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1110 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = band -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1111 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1112 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s 109:i8, %0
+  %2 = bor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1113 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = bor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1114 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1115 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s 109:i8, %0
+  %2 = bxor %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1116 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = bxor -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1117 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1118 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s 109:i8, %0
+  %2 = shl %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1119 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = shl -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1120 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1121 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s 109:i8, %0
+  %2 = shr.u %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1122 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = shr.u -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1123 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1124 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s 109:i8, %0
+  %2 = shr.s %1, -45:i8
+  [3] ret %2
+}
+
+func export pressa @f1125 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = shr.s %0, 109:i8
+  %2 = shr.s -45:i8, %1
+  [3] ret %2
+}
+
+func export pressa @f1126 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = add %0, -81985529216486889:i64
+  %2 = add %1, -9141386507638288913:i64
+  [3] ret %2
+}
+
+func export pressa @f1127 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = sub %0, -81985529216486889:i64
+  %2 = sub %1, -9141386507638288913:i64
+  [3] ret %2
+}
+
+func export pressa @f1128 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = mul %0, -81985529216486889:i64
+  %2 = mul %1, -9141386507638288913:i64
+  [3] ret %2
+}
+
+func export pressa @f1129 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = band %0, -81985529216486889:i64
+  %2 = band %1, -9141386507638288913:i64
+  [3] ret %2
+}
+
+func export pressa @f1130 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bor %0, -81985529216486889:i64
+  %2 = bor %1, -9141386507638288913:i64
+  [3] ret %2
+}
+
+func export pressa @f1131 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = bxor %0, -81985529216486889:i64
+  %2 = bxor %1, -9141386507638288913:i64
+  [3] ret %2
+}
+
+func export pressa @f1132 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl %0, -81985529216486889:i64
+  %2 = shl %1, -9141386507638288913:i64
+  [3] ret %2
+}
+
+func export pressa @f1133 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.u %0, -81985529216486889:i64
+  %2 = shr.u %1, -9141386507638288913:i64
+  [3] ret %2
+}
+
+func export pressa @f1134 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.s %0, -81985529216486889:i64
+  %2 = shr.s %1, -9141386507638288913:i64
+  [3] ret %2
+}
+
+func export pressa @f1135 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = add %0, 77:i32
+  %2 = sub %1, 77:i32
+  [3] ret %2
+}
+
+func export pressa @f1136 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = sub %0, 77:i32
+  %2 = add %1, 77:i32
+  [3] ret %2
+}
+
+func export pressa @f1137 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = bxor %0, 77:i32
+  %2 = bxor %1, 77:i32
+  [3] ret %2
+}
+
+func export pressa @f1138 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = add %0, 5:i16
+  %2 = sub %1, 9:i16
+  %3 = add 1:i16, %2
+  %4 = sub %3, 32767:i16
+  [5] ret %4
+}
+
+func export pressa @f1139 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = add %0, 5:i32
+  %2 = add %1, 6:i32
+  %3 = mul %1, %2
+  [4] ret %3
+}
+
+func export pressa @f1140 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = add %0, 11:i32
+  %2 = add %0, 5:i32
+  %3 = add %2, 6:i32
+  %4 = mul %1, %3
+  [5] ret %4
+}
+
+func export pressa @f1141 : (bool zext) -> bool zext {
+^b0(%0: bool):
+  %1 = and %0, true:bool
+  %2 = and %1, false:bool
+  [3] ret %2
+}
+
+func export pressa @f1142 : (bool zext) -> bool zext {
+^b0(%0: bool):
+  %1 = or %0, true:bool
+  %2 = or %1, false:bool
+  [3] ret %2
+}

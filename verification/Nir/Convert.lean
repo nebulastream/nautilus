@@ -4,9 +4,9 @@ import Nir.Division
 
 `Simplify.lean` and `Division.lean` treat one instruction. This is the loop around them for a block of pure
 instructions and divisions, as `FunctionConverter::convertInstruction` runs it: each instruction gets the converted
-operands, is simplified, shared with an equal earlier one (`findAvailable`), or emitted. `convert_correct` says that
-the result behaves as the source. It needs no assumption about SSA: that a result still holds the value of its
-instruction is part of what the proof carries along.
+operands, takes in the constant of an operand (`combineConstants`), is simplified, shared with an equal earlier one
+(`findAvailable`), or emitted. `convert_correct` says that the result behaves as the source. It needs no assumption about
+SSA: that a result still holds the value of its instruction is part of what the proof carries along.
 
 Not modeled: block arguments and variables, branches, effects other than the throw of a division.
 -/
@@ -63,6 +63,119 @@ theorem sameInst_sound (env : Env) (i j : Inst w) (h : sameInst i j = true) : i.
     simp only at h1 h2; subst h1 h2; rfl
   · simp only [decide_eq_true_eq] at h; subst h; rfl
   · simp at h
+
+/-! ## Constants of consecutive operations -/
+
+/-- The value and the constant of `value op constant`. The constant is on the left at most of a commutative operation;
+`split` in the C++. -/
+def splitConst (op : BinOp) : Ref w → Ref w → Option (Nat × BitVec w)
+  | .temp id, .const c => some (id, c)
+  | .const c, .temp id => if op.commutative then some (id, c) else none
+  | _, _ => none
+
+/-- `(x inner c1) outer c2` as one operation with a constant. A sum is an addition of both constants, each negated if it
+is subtracted. -/
+def mergeConst (inner : BinOp) (c1 : BitVec w) (outer : BinOp) (c2 : BitVec w) : Option (BinOp × BitVec w) :=
+  match inner, outer with
+  | .add, .add => some (.add, c1 + c2)
+  | .add, .sub => some (.add, c1 + (0#w - c2))
+  | .sub, .add => some (.add, (0#w - c1) + c2)
+  | .sub, .sub => some (.add, (0#w - c1) + (0#w - c2))
+  | .mul, .mul => some (.mul, c1 * c2)
+  | .band, .band => some (.band, c1 &&& c2)
+  | .bor, .bor => some (.bor, c1 ||| c2)
+  | .bxor, .bxor => some (.bxor, c1 ^^^ c2)
+  | _, _ => none
+
+/-- `combineConstants`, on integers only: `bool` is left alone. Pointers, which the C++ treats too, are not modeled. -/
+def combine (defs : Defs) : Inst w → Inst w
+  | .bin op a b =>
+    let combined : Option (Inst w) := do
+      guard (w ≠ 1)
+      let (outer, c2) ← splitConst op a b
+      let .bin innerOp a' b' ← defs w outer | none
+      let (inner, c1) ← splitConst innerOp a' b'
+      let (op', c) ← mergeConst innerOp c1 op c2
+      return .bin op' (.temp inner) (.const c)
+    combined.getD (.bin op a b)
+  | i => i
+
+theorem splitConst_spec {op : BinOp} {a b : Ref w} {id : Nat} {c : BitVec w}
+    (h : splitConst op a b = some (id, c)) (env : Env) :
+    op.eval (a.eval env) (b.eval env) = op.eval (env w id) c ∧ (a = .temp id ∨ b = .temp id) := by
+  unfold splitConst at h
+  split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, .inl rfl⟩
+  · split at h
+    · rename_i hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨BinOp.eval_comm hc _ _, .inr rfl⟩
+    · simp at h
+  · simp at h
+
+theorem mergeConst_sound {inner outer op : BinOp} {c1 c2 c x y : BitVec w}
+    (h : mergeConst inner c1 outer c2 = some (op, c)) (hy : inner.eval x c1 = some y) :
+    outer.eval y c2 = op.eval x c := by
+  unfold mergeConst at h
+  split at h <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
+  all_goals
+    obtain ⟨rfl, rfl⟩ := h
+    simp only [BinOp.eval, Option.some.injEq] at hy ⊢
+    subst hy
+  · exact BitVec.add_assoc x c1 c2
+  · simp only [BitVec.sub_eq_add_neg, BitVec.zero_add, BitVec.add_assoc]
+  · simp only [BitVec.sub_eq_add_neg, BitVec.zero_add, BitVec.add_assoc]
+  · simp only [BitVec.sub_eq_add_neg, BitVec.zero_add, BitVec.add_assoc]
+  · exact BitVec.mul_assoc x c1 c2
+  · exact BitVec.and_assoc x c1 c2
+  · exact BitVec.or_assoc x c1 c2
+  · exact BitVec.xor_assoc x c1 c2
+
+/-- What a combined instruction comes from. -/
+theorem combine_cases (defs : Defs) (i : Inst w) : combine defs i = i ∨
+    ∃ op a b outer c2 innerOp a' b' inner c1 op' c, i = .bin op a b ∧ splitConst op a b = some (outer, c2) ∧
+      defs w outer = some (.bin innerOp a' b') ∧ splitConst innerOp a' b' = some (inner, c1) ∧
+      mergeConst innerOp c1 op c2 = some (op', c) ∧ combine defs i = .bin op' (.temp inner) (.const c) := by
+  cases i
+  case bin op a b =>
+    simp only [combine]
+    generalize hx : (do
+      guard (w ≠ 1)
+      let (outer, c2) ← splitConst op a b
+      let .bin innerOp a' b' ← defs w outer | none
+      let (inner, c1) ← splitConst innerOp a' b'
+      let (op', c) ← mergeConst innerOp c1 op c2
+      return Inst.bin op' (.temp inner) (.const c) : Option (Inst w)) = combined
+    cases combined with
+    | none => exact .inl rfl
+    | some j =>
+      right
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
+      obtain ⟨_, _, ⟨outer, c2⟩, h1, d, h2, hx⟩ := hx
+      split at hx
+      · rename_i innerOp a' b'
+        simp only [Option.bind_eq_some_iff] at hx
+        obtain ⟨⟨inner, c1⟩, h3, ⟨op', c⟩, h4, h5⟩ := hx
+        simp only [Option.pure_def, Option.some.injEq] at h5
+        exact ⟨op, a, b, outer, c2, innerOp, a', b', inner, c1, op', c, rfl, h1, h2, h3, h4, h5.symm⟩
+      · simp at hx
+  all_goals exact .inl rfl
+
+/-- **Combining constants keeps the value.** -/
+theorem combine_sound {defs : Defs} {env : Env} (hc : Consistent defs env) (i : Inst w) :
+    (combine defs i).eval env = i.eval env := by
+  rcases combine_cases defs i with
+    h | ⟨op, a, b, outer, c2, innerOp, a', b', inner, c1, op', c, rfl, h1, h2, h3, h4, h5⟩
+  · rw [h]
+  · rw [h5]
+    have hdef := hc w outer _ h2
+    simp only [Inst.eval, (splitConst_spec h3 env).1] at hdef
+    simp only [Inst.eval]
+    rw [(splitConst_spec h1 env).1]
+    exact (mergeConst_sound h4 hdef).symm
 
 /-! ## One instruction -/
 
@@ -132,7 +245,7 @@ def State.available (st : State) (n : Nat) (i : Inst w) : Option Nat :=
 nothing. -/
 def convertItem (st : State) (n : Nat) : Item → State × Option Item
   | .inst (w := w) i =>
-    let i := i.subst st.subst
+    let i := combine st.defs (i.subst st.subst)
     match simplifyInst i with
     | some r => (st.setRef w n r, none)
     | none =>
@@ -360,6 +473,19 @@ def Rewrite.Below (n : Nat) : Rewrite w → Prop
   | .value r => r.Below n
   | .division d => d.a.Below n ∧ d.b.Below n
 
+/-- A combined instruction uses an operand of the instruction it took the constant from. -/
+theorem combine_below {defs : Defs} {n : Nat} (hd : ∀ w id i, defs w id = some i → id < n ∧ i.Below n) {i : Inst w}
+    (h : i.Below n) : (combine defs i).Below n := by
+  rcases combine_cases defs i with h' | ⟨op, a, b, outer, c2, innerOp, a', b', inner, c1, op', c, rfl, _, h2, h3, _, h5⟩
+  · rw [h']; exact h
+  · rw [h5]
+    have hb := (hd w outer _ h2).2
+    simp only [Inst.Below] at hb
+    refine ⟨?_, trivial⟩
+    rcases (splitConst_spec h3 (fun _ _ => 0)).2 with rfl | rfl
+    · exact hb.1
+    · exact hb.2
+
 /-- `simplifyDivision` uses the operands of the division only. -/
 theorem simplifyDivision_below {defs : Defs} {d : Division w} (ha : d.a.Below n) (hb : d.b.Below n) :
     (simplifyDivision defs d).Below n := by
@@ -412,8 +538,9 @@ theorem convertItems_sound (ret : Ref v) (items : List Item) :
       rename_i w
       obtain ⟨hb, hsome⟩ := wf1
       obtain ⟨x, hx⟩ := Option.ne_none_iff_exists'.mp (hsome es)
-      have hb' := Inst.subst_below inv.below hb
-      have hx' : (i.subst st.subst).eval et = some x := by rw [Inst.subst_eval inv.value, hx]
+      have hb' := combine_below inv.defsBelow (Inst.subst_below inv.below hb)
+      have hx' : (combine st.defs (i.subst st.subst)).eval et = some x := by
+        rw [combine_sound inv.consistent, Inst.subst_eval inv.value, hx]
       simp only [convertItems, convertItem, List.map_cons]
       split
       · -- simplified

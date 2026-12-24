@@ -283,6 +283,32 @@ def quotients : List Function :=
     ⟨[32], [binItem .band (.temp 0 : Ref 32) (.const 1000#32), binItem op (.temp 1 : Ref 32) (.const 3#32),
       binItem .add (.temp 2 : Ref 32) (.const 1#32), binItem (.div false) (.temp 0 : Ref 32) (.temp 3)], 32, .temp 4⟩
 
+/-- `(x inner c1) outer c2` with the constants on either side, for every two operations: one instruction where the
+constants combine. Also where the sum of the constants is 0, along a chain, with the inner result used twice, and on
+`bool`. -/
+def combining : List Function :=
+  let ops : List BinOp := [.add, .sub, .mul, .band, .bor, .bxor, .shl, .shr true, .shr false]
+  let apply {w : Nat} (op : BinOp) (swapped : Bool) (x : Ref w) (c : BitVec w) : Item :=
+    if swapped then binItem op (.const c) x else binItem op x (.const c)
+  let pairs := ops.flatMap fun inner => ops.flatMap fun outer =>
+    [(false, false), (true, false), (false, true)].flatMap fun (s1, s2) =>
+      [⟨[8], [apply inner s1 (.temp 0) 0x6D#8, apply outer s2 (.temp 1) 0xD3#8], 8, .temp 2⟩]
+  let wide := ops.map fun op =>
+    ⟨[64], [apply op false (.temp 0) 0xFEDCBA9876543217#64, apply op false (.temp 1) 0x8123456789ABCDEF#64], 64,
+      .temp 2⟩
+  let cancels := [(BinOp.add, BinOp.sub), (.sub, .add), (.bxor, .bxor)].map fun (inner, outer) =>
+    ⟨[32], [apply inner false (.temp 0) 77#32, apply outer false (.temp 1) 77#32], 32, .temp 2⟩
+  let chain := ⟨[16], [apply .add false (.temp 0) 5#16, apply .sub false (.temp 1) 9#16, apply .add true (.temp 2) 1#16,
+    apply .sub false (.temp 3) 0x7FFF#16], 16, .temp 4⟩
+  let twice := ⟨[32], [apply .add false (.temp 0) 5#32, apply .add false (.temp 1) 6#32,
+    binItem .mul (.temp 1 : Ref 32) (.temp 2)], 32, .temp 3⟩
+  -- the combined instruction is the one that was there first
+  let shared := ⟨[32], [apply .add false (.temp 0) 11#32, apply .add false (.temp 0) 5#32,
+    apply .add false (.temp 2) 6#32, binItem .mul (.temp 1 : Ref 32) (.temp 3)], 32, .temp 4⟩
+  let bools := [BinOp.band, .bor].map fun op =>
+    ⟨[1], [apply op false (.temp 0) 1#1, apply op false (.temp 1) 0#1], 1, .temp 2⟩
+  pairs ++ wide ++ cancels ++ [chain, twice, shared] ++ bools
+
 /-! ## Functions as text -/
 
 def header (f : Function) (name level : String) : List String :=
@@ -333,7 +359,7 @@ def functions : List Function :=
     let divisions ← (List.range 400).mapM fun _ => genDivision
     return any ++ divisions
   let (random, _) := Id.run (random.run 1)
-  identities ++ sharing ++ dividends ++ quotients ++ random
+  identities ++ sharing ++ dividends ++ quotients ++ random ++ combining
 
 def note : String := "Written by `lake exe nircheck --write` in verification/ (Nir/Vectors.lean); do not edit."
 
