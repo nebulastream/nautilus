@@ -35,6 +35,13 @@ endif ()
 
 catch_discover_tests(nautilus-simd-tests EXTRA_ARGS --allow-running-no-tests)
 
+# prints how much faster the vectorized loops are; not a test
+if (ENABLE_TRACING)
+    add_executable(nautilus-simd-speed VectorSpeed.cpp)
+    target_link_libraries(nautilus-simd-speed PRIVATE nautilus-simd)
+    target_include_directories(nautilus-simd-speed PRIVATE $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>)
+endif ()
+
 # the operations and the vectorizer on NIR, against the reference evaluator: no engine and no backend
 add_executable(nautilus-simd-nir-tests
         VectorizeTest.cpp

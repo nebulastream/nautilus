@@ -63,24 +63,24 @@ the `mlir` backend loops over columns without a filter, append or lookup, which 
 ## When it pays off
 
 The scalar loop is slow when the CPU cannot predict which rows a filter keeps, and that is where vectors help most. With
-32768 rows and AVX-512, the `asmjit` backend runs these loops this many times as fast as without the pass:
+32768 rows and AVX-512, the `asmjit` backend runs these loops this many times as fast as without the pass (the program
+`nautilus-simd-speed`, built with the tests, prints the table for the CPU it runs on):
 
-| Rows kept | 0% | 1% | 50% | 99% | 100% |
-|---|---|---|---|---|---|
-| append the kept rows | 1.5 | 2.2 | 18 | 1.9 | 1.6 |
-| append a product of two columns | 3.4 | 3.1 | 11 | 2.2 | 1.9 |
-| sum of integers | 1.3 | 1.8 | 14 | 1.6 | 1.2 |
-| sum of doubles | 2.0 | 1.8 | 4.9 | 0.7 | 0.7 |
-| sum of doubles behind five compares on three columns | 1.3 | 1.3 | 3.7 | 1.5 | 1.3 |
+| Rows kept | 0% | 1% | 10% | 50% | 90% | 99% | 100% |
+|---|---|---|---|---|---|---|---|
+| append the kept rows | 1.6 | 2.2 | 6.7 | 18 | 4.9 | 2.0 | 1.5 |
+| append a product of two columns | 3.9 | 4.1 | 3.9 | 12 | 3.8 | 1.9 | 2.1 |
+| sum of integers | 1.8 | 3.0 | 7.5 | 22 | 6.2 | 2.7 | 2.7 |
+| sum of doubles | 2.0 | 1.5 | 1.7 | 6.1 | 1.8 | 1.0 | 1.0 |
+| sum of doubles behind five compares on three columns | 1.4 | 1.3 | 2.1 | 5.0 | 2.8 | 2.2 | 2.0 |
 
 - When **no row of a step passes the filters**, the rest of the step is skipped if it is expensive: lookups, sums of
   floats, a few columns. The note of the pass then says `skips steps without a row`. A cheap rest is not worth the
   branch, which the CPU mispredicts when about one row in ten passes. If you know how many rows a filter keeps, say it
   with `setIsTrueProbability` on its condition, and the pass decides with that number.
-- A **sum of floats of nearly all rows** can be slower with vectors: the CPU predicts the branch of the scalar loop, and
-  the additions themselves are no faster.
-- **Sums of floats** gain less than sums of integers, because the values are added one after the other. Loops with such
-  a sum use vectors of 32 bytes at most.
+- **Sums of floats** gain less than sums of integers, because the values are added one after the other, in the order of
+  the rows. Over nearly all rows such a sum is as fast as without vectors. With `mlir` it can be slower when about one
+  row in ten passes (0.65 times the speed of LLVM's scalar loop for the sum of doubles above).
 - A call with **fewer rows than one step** runs the scalar loop, and costs about a nanosecond more than without the pass.
 
 ## Which backends
@@ -92,8 +92,8 @@ The scalar loop is slow when the CPU cannot predict which rows a filter keeps, a
 | `tbc`, `cpp` | none: loops stay as they are (`simd.isa=calls` vectorizes them on `tbc`, see [options](options.md)) |
 
 The pass runs where the other optional passes do. With `engine.backend=<x>` that is the compile you wait for, which
-takes the `asmjit` backend two to three times as long for a small function with a loop, or about 0.1 ms more. Without
-it the engine [compiles in tiers](engine.md#tiered-compilation-and-promotion), and you do not wait for the pass:
+takes the `asmjit` backend about twice as long for a small function with a loop, or 0.05 to 0.1 ms more, and `mlir` 0.8
+to 1.7 times as long. Without it the engine [compiles in tiers](engine.md#tiered-compilation-and-promotion), and you do not wait for the pass:
 
 1. `compile()` returns the scalar code of `asmjit`, as fast as without the option;
 2. the vectorized code of `asmjit` replaces it a fraction of a millisecond later;

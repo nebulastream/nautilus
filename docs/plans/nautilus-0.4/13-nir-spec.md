@@ -1152,7 +1152,7 @@ saturate.
   with lane *k* + half, until one lane is left, with `add`, `min` or `max`
   (the lower half is a). Its result is the same on every backend, but a sum
   is not the one in the order of the lanes. That one is written with
-  `simd.extract` or in memory, as the vectorizer does.
+  `simd.extract` and scalar additions, as the vectorizer does.
 - **`simd.end`** belongs where scalar code follows a vector loop, so that a
   backend may reset the upper halves of the vector registers there. It
   changes no value: if a vector or mask is live across one (after inlining,

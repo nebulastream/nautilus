@@ -186,6 +186,14 @@ jobs:
         shell: bash
         run: |
           ctest --test-dir build/plugins/simd/test --output-on-failure --timeout 300
+      # reporting only: the numbers for NEON in docs/vectorization.md come from here
+      - name: speed of vectorized loops
+        if: endsWith(matrix.os, '-arm')
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          build/plugins/simd/test/nautilus-simd-speed
       - name: test builtin plugin
         shell: bash
         run: |
