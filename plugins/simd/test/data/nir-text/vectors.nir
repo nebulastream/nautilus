@@ -13,6 +13,9 @@ extension "simd.count@1"
 extension "simd.reduce@1"
 extension "simd.extract@1"
 extension "simd.end@1"
+extension "simd.shuffle@1"
+extension "simd.fma@1"
+extension "simd.max@1"
 extension "simd.vec<i32,8>@1"
 extension "simd.mask<8>@1"
 extension "simd.vec<i64,4>@1"
@@ -73,4 +76,16 @@ func export @carried : (i64, i64) -> i64 {
   %16 = simd.reduce %6 : i64
   simd.end
   ret %16
+}
+
+func export @join : (f64) -> f64 {
+^b0(%0: f64):
+  %1 = simd.splat %0 : !simd.vec<f64,4>
+  %2 = simd.step 1:i64, 2 : !simd.vec<i64,4>
+  %3 = simd.cast flags(3) %2 : !simd.vec<f64,4>
+  %4 = simd.fma %1, %3, %3 : !simd.vec<f64,4>
+  %5 = simd.shuffle %4, %1, [4, 2, 7, 0] : !simd.vec<f64,4>
+  %6 = simd.max %4, %5 : !simd.vec<f64,4>
+  %7 = simd.reduce %6 : f64
+  ret %7
 }

@@ -13,7 +13,8 @@ namespace nautilus::compiler::asmjit {
 
 class A64VectorLowering final : public ExtensionLowering {
 public:
-	A64VectorLowering(::asmjit::a64::Compiler& compiler, ExtensionOperands& operands) : cc(compiler), in_(operands) {
+	A64VectorLowering(const nir::Module& module, ::asmjit::a64::Compiler& compiler, ExtensionOperands& operands)
+	    : cc(compiler), m_(module), in_(operands) {
 	}
 
 	/// A register for a value of vector or mask type `t`.
@@ -49,6 +50,7 @@ private:
 	using Ref = nir::Ref;
 
 	::asmjit::a64::Compiler& cc;
+	const nir::Module& m_;
 	ExtensionOperands& in_;
 	std::optional<Mem> sink_; ///< a slot of the frame that takes the lanes a packed store leaves out
 
@@ -71,6 +73,9 @@ private:
 	::asmjit::BaseReg splat(const nir::Inst& inst, Shape s);
 	::asmjit::BaseReg step(const nir::Inst& inst, Shape s);
 	::asmjit::BaseReg arithmetic(simd::VOp op, const nir::Inst& inst, Shape s);
+	::asmjit::BaseReg shuffle(const nir::Inst& inst, Shape s);
+	/// Writes 16 bytes to a register.
+	void constant(const Vec& dst, const void* data);
 	::asmjit::BaseReg shift(bool left, const nir::Inst& inst, Shape s);
 	::asmjit::BaseReg compare(const nir::Inst& inst);
 	::asmjit::BaseReg select(const nir::Inst& inst, Shape s);

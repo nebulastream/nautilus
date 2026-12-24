@@ -4,6 +4,8 @@
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include "vector/VectorOps.hpp"
+#include "vector/VectorPasses.hpp"
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <string>
 
@@ -71,7 +73,15 @@ TEST_CASE("well-formed vector operations verify", "[verifier][vector]") {
 	         "  %9 = simd.band %7, %7 : !simd.mask<4>",
 	         "  %9 = simd.cast flags(5) %5 : !simd.vec<i64,4>",
 	         "  %9 = simd.gather %0, %6, %7 : !simd.vec<f32,4>",
+	         "  %9 = simd.gather %0, %4, %7 : !simd.vec<i64,4>",
 	         "  %9 = simd.extract %7, 3 : bool",
+	         "  %9 = simd.cast %7 : !simd.vec<i64,4>",
+	         "  %9 = simd.fma %5, %5, %5 : !simd.vec<f32,4>",
+	         "  %9 = simd.min %5, %5 : !simd.vec<f32,4>",
+	         "  %9 = simd.max flags(1) %4, %4 : !simd.vec<i32,4>",
+	         "  %9 = simd.shuffle %4, %4, [7, 0, 3, 3] : !simd.vec<i32,4>",
+	         "  %9 = simd.reduce flags(2) %5 : f32",
+	         "  simd.scatter [%0, %4, %5, %7]",
 	         "  simd.scatter flags(1) [%0, %6, %4, %7]",
 	     }) {
 		INFO(line);
@@ -106,11 +116,22 @@ TEST_CASE("malformed vector operations are rejected", "[verifier][vector]") {
 	    {"  %9 = simd.load_masked %0, %7 : !simd.vec<i32,8>", "the lanes of the result"},
 	    {"  simd.store %0, %7", "stores a vector"},
 	    {"  simd.store_packed %0, %8, %7", "the lanes of the vector"},
-	    {"  %9 = simd.gather %0, %4, %7 : !simd.vec<i32,4>", "i64 offsets"},
-	    {"  simd.scatter [%0, %4, %4, %7]", "i64 offsets"},
+	    {"  %9 = simd.gather %0, %5, %7 : !simd.vec<i32,4>", "i64 offsets"},
+	    {"  %9 = simd.gather %0, %8, %7 : !simd.vec<i32,4>", "i64 offsets"},
+	    {"  simd.scatter [%0, %5, %4, %7]", "i64 offsets"},
+	    {"  %9 = simd.cast %7 : !simd.vec<f32,4>", "vectors with the same number"},
+	    {"  %9 = simd.cast flags(1) %7 : !simd.vec<i32,4>", "cast kind for a mask"},
+	    {"  %9 = simd.cast %7 : !simd.vec<i32,8>", "the same number of lanes"},
+	    {"  %9 = simd.fma %4, %4, %4 : !simd.vec<i32,4>", "float vectors"},
+	    {"  %9 = simd.min flags(1) %5, %5 : !simd.vec<f32,4>", "no unsigned order"},
+	    {"  %9 = simd.max %4, %8 : !simd.vec<i32,4>", "the same shape"},
+	    {"  %9 = simd.shuffle %4, %4, [0, 1, 2] : !simd.vec<i32,4>", "for each lane of the result"},
+	    {"  %9 = simd.shuffle %4, %4, [0, 1, 2, 8] : !simd.vec<i32,4>", "for each lane of the result"},
+	    {"  %9 = simd.shuffle %4, %5, [0, 1, 2, 3] : !simd.vec<i32,4>", "the same shape"},
 	    {"  %9 = simd.count %4 : i64", "a mask"},
-	    {"  %9 = simd.reduce %5 : f32", "an integer vector"},
-	    {"  %9 = simd.reduce flags(5) %4 : i32", "an integer vector"},
+	    {"  %9 = simd.reduce flags(3) %5 : f32", "no unsigned order"},
+	    {"  %9 = simd.reduce flags(5) %4 : i32", "a vector to its element type"},
+	    {"  %9 = simd.reduce %7 : bool", "a vector to its element type"},
 	    {"  %9 = simd.extract %4, 4 : i32", "the lane"},
 	    {"  %9 = simd.extract %4, 0 : i64", "the lane or the result type"},
 	    {"  %9 = simd.insert %4, %1, 0 : !simd.vec<i32,4>", "an operand type"},
@@ -121,4 +142,53 @@ TEST_CASE("malformed vector operations are rejected", "[verifier][vector]") {
 		INFO(line << "\n" << problems);
 		CHECK(problems.find(message) != std::string::npos);
 	}
+}
+
+TEST_CASE("masks that are carried as integers become masks again", "[vector][legalize]") {
+	// what `val<vec<float>>` writes for (a < b & a != c) ? a : b, and a mask that is loaded, which stays an integer
+	std::string text = "nir 1.0\n";
+	for (const std::string name : {"load", "cmp", "cast", "band", "splat", "select", "store"}) {
+		text += "extension \"simd." + name + "@1\"\n";
+	}
+	text += R"(
+func export @f : (ptr, ptr, ptr) -> void {
+^b0(%0: ptr, %1: ptr, %2: ptr):
+  %3 = simd.load %0 : !simd.vec<f32,8>
+  %4 = simd.load %1 : !simd.vec<f32,8>
+  %5 = simd.cmp flags(2) %3, %4 : !simd.mask<8>
+  %6 = simd.cast %5 : !simd.vec<i32,8>
+  %7 = simd.cast flags(9) %6 : !simd.vec<f32,8>
+  %8 = simd.cmp flags(1) %3, %4 : !simd.mask<8>
+  %9 = simd.cast %8 : !simd.vec<i32,8>
+  %10 = simd.cast flags(9) %9 : !simd.vec<f32,8>
+  %11 = simd.cast flags(9) %7 : !simd.vec<i32,8>
+  %12 = simd.cast flags(9) %10 : !simd.vec<i32,8>
+  %13 = simd.band %11, %12 : !simd.vec<i32,8>
+  %14 = simd.splat 0:i32 : !simd.vec<i32,8>
+  %15 = simd.cmp flags(1) %13, %14 : !simd.mask<8>
+  %16 = simd.select %15, %3, %4 : !simd.vec<f32,8>
+  simd.store %2, %16
+  %18 = simd.load %2 : !simd.vec<i32,8>
+  %19 = simd.cmp flags(1) %18, %14 : !simd.mask<8>
+  %20 = simd.select %19, %3, %4 : !simd.vec<f32,8>
+  simd.store %2, %20
+  ret
+}
+)";
+	const auto parsed = nir::parse(text);
+	REQUIRE(parsed.ok());
+	engine::Options options;
+	passes::PassContext context {options};
+	const simd::VectorTarget target {simd::VectorTarget::Isa::Llvm, 32, true};
+	const auto out = simd::makeLegalizeVectorsPass(target)->run(*parsed.module, context);
+	REQUIRE(out);
+	REQUIRE(nir::verify(*out).empty());
+	const auto count = [&](simd::VOp op) {
+		return std::count_if(out->insts.begin(), out->insts.end(),
+		                     [&](const nir::Inst& inst) { return inst.op == simd::opcodeOf(op); });
+	};
+	CHECK(count(simd::VOp::Cast) == 0);
+	CHECK(count(simd::VOp::BAnd) == 1);
+	CHECK(count(simd::VOp::Cmp) == 3);
+	CHECK(context.changes == 1);
 }

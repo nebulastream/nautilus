@@ -82,9 +82,12 @@ private:
 	[[nodiscard]] Shape shapeOf(Ref r) const {
 		return *simd::shapeOf(in_.operandType(r));
 	}
-	/// The bytes of a mask lane of AVX2.
+	/// The bytes of a mask lane of AVX2, and of the mask: it fills a register of 32 bytes, or of 16 for 2 lanes.
 	static uint32_t maskLane(uint32_t lanes) {
-		return 32 / lanes;
+		return lanes == 2 ? 8 : 32 / lanes;
+	}
+	static uint32_t maskBytes(uint32_t lanes) {
+		return lanes == 2 ? 16 : 32;
 	}
 
 	/// The mask of the first lanes.
@@ -101,6 +104,10 @@ private:
 	void broadcast(const Vec& dst, const Gp& scalar, uint32_t elemBytes);
 	::asmjit::BaseReg step(const nir::Inst& inst, Shape s);
 	::asmjit::BaseReg arithmetic(simd::VOp op, const nir::Inst& inst, Shape s);
+	::asmjit::BaseReg fma(const nir::Inst& inst, Shape s);
+	/// The smaller (reduction `SMin`, `UMin`) or larger lane of a and b, a if they are equal or not ordered.
+	void extremum(uint8_t reduction, TypeId elem, const Vec& dst, const Vec& a, const Vec& b);
+	::asmjit::BaseReg shuffle(const nir::Inst& inst, Shape s);
 	void multiply64(const Vec& dst, const Vec& a, const Vec& b);
 	::asmjit::BaseReg bitwise(simd::VOp op, const nir::Inst& inst, Shape s);
 	::asmjit::BaseReg shift(bool left, const nir::Inst& inst, Shape s);

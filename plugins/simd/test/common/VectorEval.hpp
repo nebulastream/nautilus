@@ -6,6 +6,8 @@
 #include "../../../../nautilus/test/common/NirEval.hpp"
 #include "vector/VectorOps.hpp"
 #include <array>
+#include <bit>
+#include <cmath>
 
 namespace nautilus::nir::test {
 
@@ -27,7 +29,7 @@ inline void evaluateVectorOp(Evaluator::ExtensionCall& call) {
 	const auto writeMemory = &Evaluator::writeMemory;
 	const auto op = simd::vopOf(inst.op);
 	const auto result = simd::shapeOf(call.type).value_or(simd::Shape {});
-	const uint32_t* list = call.module.extra.data() + inst.c + 1; // scatter
+	const uint32_t* list = call.module.extra.data() + inst.c + 1; // scatter, shuffle
 	const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
 	const auto operand = [&](ext::FieldKind kind, Ref r) {
 		return kind == ext::FieldKind::Value && shapeOf(r).lanes != 0 ? call.parts(r) : Lanes {};
@@ -43,6 +45,15 @@ inline void evaluateVectorOp(Evaluator::ExtensionCall& call) {
 	const auto binary = [&](Op core, uint8_t flags = 0) {
 		each([&](uint32_t k) { return *semantics::evalBinary(core, flags, result.elem, a[k], b[k]); });
 	};
+	// b < a ? b : a, or a < b ? b : a
+	const auto joined = [&](bool smaller, bool isUnsigned, uint64_t x, uint64_t y, TypeId t) {
+		const auto less = static_cast<uint8_t>(isUnsigned ? 2 | 8 : 2);
+		return (smaller ? semantics::evalCompare(less, y, x, t) : semantics::evalCompare(less, x, y, t)) ? y : x;
+	};
+	// where the lane k of a gather or scatter is
+	const auto position = [&](const Lanes& at, Ref r, uint32_t k, TypeId elem) {
+		return shapeOf(r).elem == TypeId::I64 ? at[k] : uint64_t(int64_t(int32_t(at[k])) * sizeOf(elem));
+	};
 	const uint64_t size = result.lanes != 0 && !result.isMask() ? sizeOf(result.elem) : 0;
 	switch (op) {
 	case VOp::Splat:
@@ -57,6 +68,22 @@ inline void evaluateVectorOp(Evaluator::ExtensionCall& call) {
 		return binary(Op::Mul);
 	case VOp::Div:
 		return binary(Op::Div);
+	case VOp::Fma:
+		return each([&](uint32_t k) {
+			if (result.elem == TypeId::F64) {
+				return std::bit_cast<uint64_t>(
+				    std::fma(std::bit_cast<double>(a[k]), std::bit_cast<double>(b[k]), std::bit_cast<double>(c[k])));
+			}
+			const auto f = [](uint64_t v) {
+				return std::bit_cast<float>(static_cast<uint32_t>(v));
+			};
+			return uint64_t(std::bit_cast<uint32_t>(std::fma(f(a[k]), f(b[k]), f(c[k]))));
+		});
+	case VOp::Min:
+	case VOp::Max:
+		return each([&](uint32_t k) { return joined(op == VOp::Min, inst.flags != 0, a[k], b[k], result.elem); });
+	case VOp::Shuffle:
+		return each([&](uint32_t k) { return list[k] < result.lanes ? a[list[k]] : b[list[k] - result.lanes]; });
 	case VOp::BAnd:
 		return binary(Op::BAnd);
 	case VOp::BOr:
@@ -76,6 +103,9 @@ inline void evaluateVectorOp(Evaluator::ExtensionCall& call) {
 	case VOp::Select:
 		return each([&](uint32_t k) { return a[k] != 0 ? b[k] : c[k]; });
 	case VOp::Cast:
+		if (shapeOf(inst.a).isMask()) {
+			return each([&](uint32_t k) { return a[k] != 0 ? ~uint64_t {0} : 0; });
+		}
 		return each(
 		    [&](uint32_t k) { return *semantics::evalCast(inst.flags, a[k], shapeOf(inst.a).elem, result.elem); });
 	case VOp::Load:
@@ -83,7 +113,9 @@ inline void evaluateVectorOp(Evaluator::ExtensionCall& call) {
 	case VOp::LoadMasked:
 		return each([&](uint32_t k) { return b[k] ? readMemory(get(inst.a) + k * size, result.elem) : 0; });
 	case VOp::Gather:
-		return each([&](uint32_t k) { return c[k] ? readMemory(get(inst.a) + b[k], result.elem) : 0; });
+		return each([&](uint32_t k) {
+			return c[k] ? readMemory(get(inst.a) + position(b, inst.b, k, result.elem), result.elem) : 0;
+		});
 	case VOp::Store:
 	case VOp::StoreMasked:
 	case VOp::StorePacked: {
@@ -109,7 +141,7 @@ inline void evaluateVectorOp(Evaluator::ExtensionCall& call) {
 		const auto elem = shapeOf(list[2]).elem;
 		for (uint32_t k = 0; k < shapeOf(list[2]).lanes; ++k) {
 			if (on[k] != 0) {
-				const uint64_t at = get(list[0]) + offset[k];
+				const uint64_t at = get(list[0]) + position(offset, list[1], k, elem);
 				writeMemory(
 				    at, inst.flags == 0 ? v[k] : *semantics::evalBinary(Op::Add, 0, elem, readMemory(at, elem), v[k]),
 				    elem);
@@ -129,6 +161,17 @@ inline void evaluateVectorOp(Evaluator::ExtensionCall& call) {
 	case VOp::Reduce: {
 		const auto v = shapeOf(inst.a);
 		constexpr std::array<uint8_t, 5> KEEPS {0, 2, 4, 2 | 8, 4 | 8};
+		if (isFloat(v.elem)) {
+			Lanes x = a;
+			for (uint32_t half = v.lanes / 2; half != 0; half /= 2) {
+				for (uint32_t k = 0; k < half; ++k) {
+					x[k] = inst.flags == 0 ? *semantics::evalBinary(Op::Add, 0, v.elem, x[k], x[k + half])
+					                       : joined(inst.flags == 1, false, x[k], x[k + half], v.elem);
+				}
+			}
+			call.result = x[0];
+			return;
+		}
 		uint64_t r = a[0];
 		for (uint32_t k = 1; k < v.lanes; ++k) {
 			r = inst.flags == 0                                              ? canon(r + a[k], v.elem)

@@ -1,9 +1,11 @@
 #include "vector/VectorOps.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "vector/VectorPasses.hpp"
 #include <algorithm>
 #include <array>
+#include <math.h>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -54,9 +56,14 @@ std::string check(VOp op, const Module& m, const Inst& inst) {
 	const auto isMaskOf = [&](Ref r, uint32_t lanes) {
 		return type(r) == maskOf(lanes);
 	};
+	const auto isPositions = [](const Shape& s, uint32_t lanes) {
+		return s == Shape {TypeId::I64, lanes} || s == Shape {TypeId::I32, lanes};
+	};
 	uint8_t allowedFlags = 0;
 	switch (op) {
 	case VOp::Shr:
+	case VOp::Min:
+	case VOp::Max:
 	case VOp::Scatter:
 	case VOp::StorePacked:
 		allowedFlags = 1;
@@ -89,6 +96,17 @@ std::string check(VOp op, const Module& m, const Inst& inst) {
 		return result && nir::isFloat(result->elem) && shape(inst.a) == *result && shape(inst.b) == *result
 		           ? ""
 		           : "operands and result must be float vectors of the same shape";
+	case VOp::Fma:
+		return result && nir::isFloat(result->elem) && shape(inst.a) == *result && shape(inst.b) == *result &&
+		               shape(inst.c) == *result
+		           ? ""
+		           : "operands and result must be float vectors of the same shape";
+	case VOp::Min:
+	case VOp::Max:
+		if (inst.flags != 0 && result && nir::isFloat(result->elem)) {
+			return "floats have no unsigned order";
+		}
+		return result && isVector(*result) && shape(inst.a) == *result && shape(inst.b) == *result ? "" : PLAIN;
 	case VOp::BAnd:
 	case VOp::BOr:
 	case VOp::BXor:
@@ -120,8 +138,24 @@ std::string check(VOp op, const Module& m, const Inst& inst) {
 		               shape(inst.c) == *result
 		           ? ""
 		           : "takes a mask and two vectors of the result's shape";
+	case VOp::Shuffle: {
+		if (!result || !isVector(*result) || shape(inst.a) != *result || shape(inst.b) != *result) {
+			return PLAIN;
+		}
+		if (inst.c >= m.extra.size() || uint64_t(inst.c) + 1 + m.extra[inst.c] > m.extra.size()) {
+			return ""; // the core verifier has reported the payload
+		}
+		const auto lanes = std::span(m.extra).subspan(inst.c + 1, m.extra[inst.c]);
+		return lanes.size() == result->lanes &&
+		               std::all_of(lanes.begin(), lanes.end(), [&](uint32_t k) { return k < 2 * result->lanes; })
+		           ? ""
+		           : "names a lane of the two operands for each lane of the result";
+	}
 	case VOp::Cast: {
 		const auto a = shape(inst.a);
+		if (a.isMask() && result && nir::isInteger(result->elem) && result->lanes == a.lanes) {
+			return inst.flags == 0 ? "" : "invalid cast kind for a mask";
+		}
 		if (!isVector(a) || !result || !isVector(*result) || result->lanes != a.lanes) {
 			return "operand and result must be vectors with the same number of lanes";
 		}
@@ -176,28 +210,28 @@ std::string check(VOp op, const Module& m, const Inst& inst) {
 	}
 	case VOp::Gather:
 		return result && isVector(*result) && type(inst.a) == TypeId::Ptr &&
-		               shape(inst.b) == Shape {TypeId::I64, result->lanes} && isMaskOf(inst.c, result->lanes)
+		               isPositions(shape(inst.b), result->lanes) && isMaskOf(inst.c, result->lanes)
 		           ? ""
-		           : "takes a ptr, i64 offsets and a mask with the lanes of the result";
+		           : "takes a ptr, i64 offsets or i32 indices and a mask with the lanes of the result";
 	case VOp::Scatter: {
 		if (uint64_t(inst.c) + 5 > m.extra.size() || m.extra[inst.c] != 4) {
 			return ""; // the core verifier has reported the payload
 		}
 		const uint32_t* list = m.extra.data() + inst.c + 1;
 		const auto v = shape(list[2]);
-		return type(list[0]) == TypeId::Ptr && isVector(v) && shape(list[1]) == Shape {TypeId::I64, v.lanes} &&
+		return type(list[0]) == TypeId::Ptr && isVector(v) && isPositions(shape(list[1]), v.lanes) &&
 		               isMaskOf(list[3], v.lanes)
 		           ? ""
-		           : "takes a ptr, i64 offsets, a vector and a mask with the same number of lanes";
+		           : "takes a ptr, i64 offsets or i32 indices, a vector and a mask with the same number of lanes";
 	}
 	case VOp::Count:
 	case VOp::Any:
 		return shape(inst.a).isMask() ? "" : "the operand must be a mask";
 	case VOp::Reduce: {
 		const auto a = shape(inst.a);
-		return (inst.flags & 7) <= 4 && nir::isInteger(a.elem) && static_cast<TypeId>(inst.type) == a.elem
+		return isVector(a) && inst.flags <= (nir::isFloat(a.elem) ? 2 : 4) && static_cast<TypeId>(inst.type) == a.elem
 		           ? ""
-		           : "reduces an integer vector to its element type";
+		           : "reduces a vector to its element type; floats have no unsigned order";
 	}
 	case VOp::Extract: {
 		const auto a = shape(inst.a);
@@ -263,6 +297,9 @@ void registerOperations(ExtensionRegistry& registry) {
 	    {VOp::Sub, "simd.sub", V, V, U, ANY, P, NO},
 	    {VOp::Mul, "simd.mul", V, V, U, ANY, PC, NO},
 	    {VOp::Div, "simd.div", V, V, U, ANY, P, NO},
+	    {VOp::Fma, "simd.fma", V, V, V, ANY, P, NO},
+	    {VOp::Min, "simd.min", V, V, U, ANY, P, NO},
+	    {VOp::Max, "simd.max", V, V, U, ANY, P, NO},
 	    {VOp::BAnd, "simd.band", V, V, U, ANY, PC, NO},
 	    {VOp::BOr, "simd.bor", V, V, U, ANY, PC, NO},
 	    {VOp::BXor, "simd.bxor", V, V, U, ANY, PC, NO},
@@ -272,6 +309,7 @@ void registerOperations(ExtensionRegistry& registry) {
 	    {VOp::BNot, "simd.bnot", V, U, U, ANY, P, NO},
 	    {VOp::Cmp, "simd.cmp", V, V, U, ANY, P, NO},
 	    {VOp::Select, "simd.select", V, V, V, ANY, P, NO},
+	    {VOp::Shuffle, "simd.shuffle", V, V, FieldKind::List, ANY, P, NO},
 	    {VOp::Cast, "simd.cast", V, U, U, ANY, P, NO},
 	    {VOp::Load, "simd.load", V, U, U, ANY, 0, RD},
 	    {VOp::LoadMasked, "simd.load_masked", V, V, U, ANY, 0, RD},
@@ -298,6 +336,9 @@ void registerOperations(ExtensionRegistry& registry) {
 			info.sig.operands = 4;
 		} else {
 			info.sig.operands = static_cast<uint8_t>((row.a == V) + (row.b == V) + (row.c == V));
+			if (row.op == VOp::Shuffle) {
+				info.shape.group.assign(1, WordKind::Imm);
+			}
 		}
 		info.sig.result = row.result;
 		info.traits = row.traits;
@@ -314,6 +355,18 @@ void registerOperations(ExtensionRegistry& registry) {
 			throw std::logic_error("the operations of the SIMD plugin must be registered in one go");
 		}
 	}
+}
+
+/// What the expansion to scalars calls: the core has no operation that multiplies and adds with one rounding.
+void registerIntrinsics(ExtensionRegistry& registry) {
+	constexpr uint32_t PURE =
+	    nir::AttrNoArgRead | nir::AttrNoArgWrite | nir::AttrNoOtherRead | nir::AttrNoOtherWrite | nir::AttrWillReturn;
+	// (`registerIntrinsicFor` needs the library with the exception transport)
+	const auto add = [&](const char* name, auto function) {
+		registry.registerIntrinsic(ext::detail::makeIntrinsic<true>(name, function, PURE), Owner::Plugin);
+	};
+	add("simd.fma_f32", static_cast<float (*)(float, float, float)>(&fmaf));
+	add("simd.fma_f64", static_cast<double (*)(double, double, double)>(&fma));
 }
 
 void registerPasses(ExtensionRegistry& registry) {
@@ -359,6 +412,7 @@ void registerVectorExtensions() {
 		auto& registry = ExtensionRegistry::instance();
 		registerTypes(registry);
 		registerOperations(registry);
+		registerIntrinsics(registry);
 		registerPasses(registry);
 		return true;
 	}();

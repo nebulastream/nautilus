@@ -9,9 +9,9 @@
 #include <unordered_map>
 #include <unordered_set>
 
-// The expansion of the core's vector operations (04-extensions.md §3.3: every extension operation has one). A target
+// The expansion of the vector operations (04-extensions.md §3.3: every extension operation has one). A target
 // without vector registers gets scalars only: every vector value becomes one value per lane, block arguments included.
-// A target with vectors keeps them, and only the operations it lacks are carried out lane by lane.
+// A target with vectors keeps them, and only the operations it lacks are carried out by others or lane by lane.
 //
 // A masked access has no branch: a lane that is off reads a zero from a slot of the frame, or writes to another one.
 
@@ -29,6 +29,133 @@ using simd::shapeOf;
 using simd::VOp;
 
 namespace {
+
+/// Drops the vector operations without effect that nothing reads.
+void removeDead(MutableFunction& fn) {
+	std::vector<uint32_t> uses(fn.nextUid, 0);
+	for (const auto& block : fn.blocks) {
+		for (const auto& mi : block.insts) {
+			forEachValue(mi, [&](const Ref& r) { uses[nir::isValueRef(r) ? r : 0] += nir::isValueRef(r) ? 1 : 0; });
+		}
+	}
+	for (size_t b = fn.blocks.size(); b-- > 0;) {
+		auto& insts = fn.blocks[b].insts;
+		for (size_t i = insts.size(); i-- > 0;) {
+			const auto& inst = insts[i].inst;
+			if (uses[insts[i].uid] == 0 && simd::isVectorOp(inst.op) &&
+			    ext::ExtensionRegistry::instance().op(inst.op)->effects == ext::EffectClass::None) {
+				forEachValue(insts[i],
+				             [&](const Ref& r) { uses[nir::isValueRef(r) ? r : 0] -= nir::isValueRef(r) ? 1 : 0; });
+				insts.erase(insts.begin() + static_cast<std::ptrdiff_t>(i));
+			}
+		}
+	}
+}
+
+/// Finds masks that a front end carries as integers, all ones in a lane that is on: `simd.cmp` `!=` 0 of a cast of a
+/// mask, or of `band`, `bor` and `bxor` of such, with bitcasts in between, becomes the operation on masks.
+class MaskFolder {
+public:
+	explicit MaskFolder(MutableFunction& fn, nir::Module& out) : fn_(fn), e_(out, fn) {
+	}
+
+	/// Whether the function has a mask as integers at all.
+	static bool applies(std::span<const nir::Inst> insts) {
+		return std::any_of(insts.begin(), insts.end(), [&](const nir::Inst& inst) {
+			return inst.op == simd::opcodeOf(VOp::Cast) && inst.flags == 0 && nir::isValueRef(inst.a) &&
+			       shapeOf(static_cast<TypeId>(insts[inst.a].type))->isMask();
+		});
+	}
+
+	uint64_t run() {
+		uint64_t folded = 0;
+		std::unordered_map<Ref, Ref> replaced;
+		for (auto& block : fn_.blocks) {
+			std::vector<MInst> old = std::move(block.insts);
+			block.insts.clear();
+			e_.at = &block.insts;
+			known_.clear();
+			for (auto& mi : old) {
+				forEachValue(mi, [&](Ref& r) {
+					if (const auto it = replaced.find(r); nir::isValueRef(r) && it != replaced.end()) {
+						r = it->second;
+					}
+				});
+				e_.location = mi.location;
+				e_.region = mi.region;
+				if (mi.inst.op == simd::opcodeOf(VOp::Cmp) && (mi.inst.flags & 7) == 1 && isZero(mi.inst.b) &&
+				    isMask(mi.inst.a, 0)) {
+					replaced.emplace(mi.uid, maskOf(mi.inst.a));
+					++folded;
+					continue;
+				}
+				if (simd::isVectorOp(mi.inst.op) && nir::isExtension(static_cast<TypeId>(mi.inst.type))) {
+					definitions_[mi.uid] = {mi.inst.op, mi.inst.type, mi.inst.flags, mi.inst.a, mi.inst.b, 0};
+				}
+				block.insts.push_back(std::move(mi));
+			}
+		}
+		if (folded != 0) {
+			// (a use can come before the definition in the layout only through a block argument, which is an edge)
+			for (auto& block : fn_.blocks) {
+				for (auto& mi : block.insts) {
+					forEachValue(mi, [&](Ref& r) {
+						if (const auto it = replaced.find(r); nir::isValueRef(r) && it != replaced.end()) {
+							r = it->second;
+						}
+					});
+				}
+			}
+			removeDead(fn_);
+		}
+		return folded;
+	}
+
+private:
+	MutableFunction& fn_;
+	InstEmitter e_;
+	std::unordered_map<Ref, nir::Inst> definitions_; ///< of the vectors seen so far
+	std::unordered_map<Ref, Ref> known_;             ///< the masks written in the current block
+
+	const nir::Inst* definition(Ref r) const {
+		const auto it = nir::isValueRef(r) ? definitions_.find(r) : definitions_.end();
+		return it == definitions_.end() ? nullptr : &it->second;
+	}
+	bool isZero(Ref r) const {
+		const auto* inst = definition(r);
+		return inst != nullptr && inst->op == simd::opcodeOf(VOp::Splat) && e_.isConst(inst->a, 0) &&
+		       nir::isInteger(shapeOf(static_cast<TypeId>(inst->type))->elem);
+	}
+	bool isMask(Ref r, uint32_t depth) const {
+		const auto* inst = definition(r);
+		if (inst == nullptr || depth > 8) {
+			return false;
+		}
+		switch (simd::vopOf(inst->op)) {
+		case VOp::Cast:
+			return inst->flags == 9 ? isMask(inst->a, depth + 1)
+			                        : inst->flags == 0 && shapeOf(e_.typeOf(inst->a))->isMask();
+		case VOp::BAnd:
+		case VOp::BOr:
+		case VOp::BXor:
+			return isMask(inst->a, depth + 1) && isMask(inst->b, depth + 1);
+		default:
+			return false;
+		}
+	}
+	Ref maskOf(Ref r) {
+		if (const auto it = known_.find(r); it != known_.end()) {
+			return it->second;
+		}
+		const nir::Inst inst = *definition(r);
+		const Ref m = simd::vopOf(inst.op) == VOp::Cast
+		                  ? (inst.flags == 9 ? maskOf(inst.a) : inst.a)
+		                  : e_.vop(simd::vopOf(inst.op), simd::maskOf(shapeOf(static_cast<TypeId>(inst.type))->lanes),
+		                           maskOf(inst.a), maskOf(inst.b));
+		known_.emplace(r, m);
+		return m;
+	}
+};
 
 class Legalizer {
 public:
@@ -101,7 +228,9 @@ public:
 				           isLegal(mi.inst, target_, [&](Ref r) { return e_.typeOf(r); }, mi.list.data())) {
 					block.insts.push_back(std::move(mi));
 				} else {
-					expand(mi);
+					if (split || !rewrite(mi)) {
+						expand(mi);
+					}
 					++expanded_;
 				}
 			}
@@ -113,7 +242,7 @@ public:
 			placeSlots();
 		}
 		if (!split) {
-			removeDead();
+			removeDead(fn_);
 		}
 		return expanded_;
 	}
@@ -218,6 +347,60 @@ private:
 		mi.list = std::move(list);
 	}
 
+	/// Writes the instruction with other vector operations, which every target with vectors has. Returns whether it
+	/// can.
+	bool rewrite(const MInst& mi) {
+		const auto& inst = mi.inst;
+		const auto op = simd::vopOf(inst.op);
+		const auto type = static_cast<TypeId>(inst.type);
+		const auto smaller = [&](VOp which, TypeId t, Ref a, Ref b, bool isUnsigned) {
+			// min: b < a ? b : a, max: a < b ? b : a
+			const Ref m = e_.vop(VOp::Cmp, simd::maskOf(shapeOf(t)->lanes), which == VOp::Min ? b : a,
+			                     which == VOp::Min ? a : b, 0, static_cast<uint8_t>(2 | (isUnsigned ? 8 : 0)));
+			return e_.vop(VOp::Select, t, m, b, a);
+		};
+		if (op == VOp::Min || op == VOp::Max) {
+			smaller(op, type, inst.a, inst.b, inst.flags != 0);
+			e_.at->back().uid = mi.uid;
+			return true;
+		}
+		if (op != VOp::Reduce || !nir::isFloat(type)) {
+			return false;
+		}
+		// the upper half onto the lower one, until one lane is left
+		const auto t = e_.typeOf(inst.a);
+		const uint32_t lanes = shapeOf(t)->lanes;
+		Ref v = inst.a;
+		for (uint32_t half = lanes / 2; half != 0; half /= 2) {
+			std::vector<uint32_t> which {lanes};
+			for (uint32_t k = 0; k < lanes; ++k) {
+				which.push_back(k < half ? k + half : k);
+			}
+			const Ref upper = e_.raw(simd::opcodeOf(VOp::Shuffle), t, 0, v, v, 0, which);
+			switch (static_cast<Reduction>(inst.flags)) {
+			case Reduction::Add:
+				v = e_.vop(VOp::Add, t, v, upper);
+				break;
+			case Reduction::SMin:
+				v = smaller(VOp::Min, t, v, upper, false);
+				break;
+			default:
+				v = smaller(VOp::Max, t, v, upper, false);
+				break;
+			}
+		}
+		e_.vop(VOp::Extract, type, v, 0);
+		e_.at->back().uid = mi.uid;
+		return true;
+	}
+
+	/// The offset in bytes that the position of a lane is.
+	Ref offsetOf(Ref position, TypeId elem) {
+		return e_.typeOf(position) == TypeId::I64
+		           ? position
+		           : e_.mul(e_.cast(position, TypeId::I64, 0), e_.i64(nir::sizeOf(elem)));
+	}
+
 	void expand(const MInst& mi) {
 		const auto& inst = mi.inst;
 		const auto op = simd::vopOf(inst.op);
@@ -260,6 +443,31 @@ private:
 		case VOp::Div:
 			binary(Op::Div);
 			break;
+		case VOp::Fma: {
+			const auto a = lanesOf(inst.a), b = lanesOf(inst.b), c = lanesOf(inst.c);
+			for (size_t k = 0; k < a.size(); ++k) {
+				result.push_back(e_.callPure(shape.elem == TypeId::F64 ? "simd.fma_f64" : "simd.fma_f32", shape.elem,
+				                             {a[k], b[k], c[k]}));
+			}
+			break;
+		}
+		case VOp::Min:
+		case VOp::Max: {
+			const auto a = lanesOf(inst.a), b = lanesOf(inst.b);
+			for (size_t k = 0; k < a.size(); ++k) {
+				result.push_back(joined(op, a[k], b[k], inst.flags != 0));
+			}
+			break;
+		}
+		case VOp::Shuffle: {
+			auto from = lanesOf(inst.a);
+			const auto b = lanesOf(inst.b);
+			from.insert(from.end(), b.begin(), b.end());
+			for (uint32_t k = 0; k < shape.lanes; ++k) {
+				result.push_back(from[mi.list[1 + k]]);
+			}
+			break;
+		}
 		case VOp::BAnd:
 			binary(mask ? Op::And : Op::BAnd);
 			break;
@@ -293,7 +501,9 @@ private:
 		}
 		case VOp::Cast:
 			for (const Ref a : lanesOf(inst.a)) {
-				result.push_back(e_.cast(a, shape.elem, inst.flags));
+				result.push_back(e_.typeOf(a) == TypeId::Bool
+				                     ? e_.select(a, e_.constant(shape.elem, ~uint64_t {0}), e_.constant(shape.elem, 0))
+				                     : e_.cast(a, shape.elem, inst.flags));
 			}
 			break;
 		case VOp::Load:
@@ -311,7 +521,8 @@ private:
 		case VOp::Gather: {
 			const auto offset = lanesOf(inst.b), m = lanesOf(inst.c);
 			for (uint32_t k = 0; k < shape.lanes; ++k) {
-				result.push_back(e_.load(shape.elem, address(m[k], place(inst.a, offset[k]), zero_)));
+				result.push_back(
+				    e_.load(shape.elem, address(m[k], place(inst.a, offsetOf(offset[k], shape.elem)), zero_)));
 			}
 			break;
 		}
@@ -345,8 +556,8 @@ private:
 		case VOp::Scatter: {
 			const auto offset = lanesOf(mi.list[2]), v = lanesOf(mi.list[3]), m = lanesOf(mi.list[4]);
 			for (uint32_t k = 0; k < v.size(); ++k) {
-				const Ref to = address(m[k], place(mi.list[1], offset[k]), sink_);
 				const auto elem = e_.typeOf(v[k]);
+				const Ref to = address(m[k], place(mi.list[1], offsetOf(offset[k], elem)), sink_);
 				e_.store(to, inst.flags == 0 ? v[k] : e_.op(Op::Add, elem, e_.load(elem, to), v[k]));
 			}
 			break;
@@ -366,6 +577,17 @@ private:
 			return replace(mi.uid, any);
 		}
 		case VOp::Reduce: {
+			if (nir::isFloat(type)) {
+				auto v = lanesOf(inst.a);
+				for (size_t half = v.size() / 2; half != 0; half /= 2) {
+					for (size_t k = 0; k < half; ++k) {
+						v[k] = inst.flags == 0
+						           ? e_.op(Op::Add, type, v[k], v[k + half])
+						           : joined(inst.flags == 1 ? VOp::Min : VOp::Max, v[k], v[k + half], false);
+					}
+				}
+				return replace(mi.uid, v[0]);
+			}
 			Ref sum = NONE;
 			// the compare that keeps the value seen so far: lt.s, gt.s, lt.u, gt.u
 			constexpr std::array<uint8_t, 5> KEEPS {0, 2, 4, 2 | 8, 4 | 8};
@@ -399,6 +621,12 @@ private:
 		lanesAt(mi.uid) = std::move(result);
 	}
 
+	/// `min` or `max` of two scalars.
+	Ref joined(VOp op, Ref a, Ref b, bool isUnsigned) {
+		const auto less = static_cast<uint8_t>(2 | (isUnsigned ? 8 : 0));
+		return e_.select(op == VOp::Min ? e_.cmp(less, b, a) : e_.cmp(less, a, b), b, a);
+	}
+
 	void build(uint32_t uid, TypeId type, const std::vector<Ref>& lanes) {
 		const auto shape = *shapeOf(type);
 		if (shape.isMask()) {
@@ -422,28 +650,6 @@ private:
 
 	void replace(uint32_t uid, Ref by) {
 		replaced_.emplace(uid, by);
-	}
-
-	/// Drops the extracts and inserts that nothing reads.
-	void removeDead() {
-		std::vector<uint32_t> uses(fn_.nextUid, 0);
-		for (const auto& block : fn_.blocks) {
-			for (const auto& mi : block.insts) {
-				forEachValue(mi, [&](const Ref& r) { uses[nir::isValueRef(r) ? r : 0] += nir::isValueRef(r) ? 1 : 0; });
-			}
-		}
-		for (size_t b = fn_.blocks.size(); b-- > 0;) {
-			auto& insts = fn_.blocks[b].insts;
-			for (size_t i = insts.size(); i-- > 0;) {
-				const auto& inst = insts[i].inst;
-				if (uses[insts[i].uid] == 0 && simd::isVectorOp(inst.op) &&
-				    ext::ExtensionRegistry::instance().op(inst.op)->effects == ext::EffectClass::None) {
-					forEachValue(insts[i],
-					             [&](const Ref& r) { uses[nir::isValueRef(r) ? r : 0] -= nir::isValueRef(r) ? 1 : 0; });
-					insts.erase(insts.begin() + static_cast<std::ptrdiff_t>(i));
-				}
-			}
-		}
 	}
 };
 
@@ -555,7 +761,7 @@ public:
 				               },
 				               in.extra.data() + inst.c);
 			    });
-			return illegal || (ends && livesAcrossEnd(decode(in, f)));
+			return illegal || MaskFolder::applies(insts) || (ends && livesAcrossEnd(decode(in, f)));
 		};
 		bool any = false;
 		for (uint32_t f = 0; f < in.functions.size() && !any; ++f) {
@@ -568,7 +774,8 @@ public:
 		for (uint32_t f = 0; f < in.functions.size(); ++f) {
 			auto fn = decode(in, f);
 			const auto target = fits(in.functionInsts(f), target_) ? target_ : VectorTarget {};
-			context.changes += Legalizer(fn, out, target).run();
+			const uint64_t folded = MaskFolder::applies(in.functionInsts(f)) ? MaskFolder(fn, out).run() : 0;
+			context.changes += folded + Legalizer(fn, out, target).run();
 			if (livesAcrossEnd(fn)) {
 				for (auto& block : fn.blocks) {
 					context.changes += std::erase_if(

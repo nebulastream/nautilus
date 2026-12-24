@@ -1,4 +1,4 @@
-// Every vector operation of the core on every vector type, on every backend: what the vectorizer does not write as
+// Every vector operation on every vector type, on every backend: what the vectorizer does not write as
 // well, since a front end may. The reference is the evaluator of the tests.
 #include "common/VectorEval.hpp"
 #include "common/VectorKernels.hpp"
@@ -126,7 +126,51 @@ std::vector<Case> casesFor(Shape s) {
 	binary("add", VOp::Add);
 	binary("sub", VOp::Sub);
 	binary("mul", VOp::Mul);
+	binary("min", VOp::Min);
+	binary("max", VOp::Max);
+	add("shuffle", [=](Body& f) {
+		const Ref v = f.va(), w = f.vb();
+		const auto shuffled = [&](Ref l, Ref r, auto&& lane) {
+			std::vector<uint32_t> list {s.lanes};
+			for (uint32_t k = 0; k < s.lanes; ++k) {
+				list.push_back(lane(k));
+			}
+			f.keep(f.e.raw(simd::opcodeOf(VOp::Shuffle), type, 0, l, r, 0, std::move(list)));
+		};
+		shuffled(v, w, [&](uint32_t k) { return s.lanes - 1 - k; });                    // of a only
+		shuffled(v, w, [&](uint32_t k) { return s.lanes + k; });                        // b
+		shuffled(v, w, [&](uint32_t k) { return k / 2 + (k % 2 != 0 ? s.lanes : 0); }); // interleaved
+		shuffled(v, v, [&](uint32_t k) { return (k * 5 + 3) % (2 * s.lanes); });        // one vector twice
+		shuffled(v, w, [&](uint32_t k) { return k + s.lanes / 2; });                    // across the seam
+		shuffled(v, w, [&](uint32_t) { return 1u; });
+	});
+	if (!isFloat) {
+		binary("minUnsigned", VOp::Min, 1);
+		binary("maxUnsigned", VOp::Max, 1);
+		add("masksAsIntegers", [=](Body& f) {
+			// (the legalizer takes these back to masks, but for the ones that are stored)
+			const Ref m = f.e.vop(VOp::Cast, type, f.mask(1)), n = f.e.vop(VOp::Cast, type, f.mask(2));
+			const Ref zero = f.e.vop(VOp::Splat, type, f.e.constant(s.elem, 0));
+			f.keep(m);
+			const Ref both = f.e.vop(VOp::BAnd, type, m, n), either = f.e.vop(VOp::BOr, type, both, m);
+			f.keepMask(f.compare(1, m, zero));
+			f.keepMask(f.compare(1, f.e.vop(VOp::BXor, type, either, n), zero));
+			f.keep(both);
+			f.keepMask(f.compare(1, f.e.vop(VOp::BAnd, type, m, f.va()), zero)); // not a mask
+		});
+	}
 	if (isFloat) {
+		add("fma", [=](Body& f) {
+			f.keep(f.e.vop(VOp::Fma, type, f.va(), f.vb(), f.va(2)));
+			f.keep(f.e.vop(VOp::Fma, type, f.va(3), f.va(3), f.vb(2)));
+		});
+		for (uint8_t how = 0; how < 3; ++how) {
+			add("reduce" + std::to_string(how), [=](Body& f) {
+				const Ref r = f.e.vop(VOp::Reduce, s.elem, f.va(), 0, 0, how);
+				f.keep(r);
+				f.keep(f.e.op(Op::Add, s.elem, r, f.e.vop(VOp::Reduce, s.elem, f.vb(), 0, 0, how)));
+			});
+		}
 		binary("div", VOp::Div);
 		add("fneg", [=](Body& f) { f.keep(f.e.vop(VOp::FNeg, type, f.va())); });
 	} else {
@@ -214,6 +258,20 @@ std::vector<Case> casesFor(Shape s) {
 			});
 		}
 	}
+	add("gatherIndices", [=](Body& f) {
+		const auto indices = simd::typeOf(TypeId::I32, s.lanes);
+		const Ref up = f.e.vop(VOp::Step, indices, f.e.constant(TypeId::I32, 3), 2);
+		const Ref down = f.e.vop(VOp::Step, indices, f.e.constant(TypeId::I32, 2), static_cast<uint32_t>(-1));
+		const Ref middle = f.e.add(f.a, f.e.i64(256)); // (some indices are negative)
+		f.keep(f.e.vop(VOp::Gather, type, f.a, up, f.mask()));
+		f.keep(f.e.vop(VOp::Gather, type, middle, down, f.mask(2)));
+		for (uint8_t adds = 0; adds < 2; ++adds) {
+			const Ref to = f.e.add(f.next(256), f.e.i64(128));
+			f.e.raw(simd::opcodeOf(VOp::Scatter), TypeId::Void, adds, 0, 0, 0, {4, to, down, f.va(), f.mask()});
+			f.e.raw(simd::opcodeOf(VOp::Scatter), TypeId::Void, adds, 0, 0, 0,
+			        {4, to, f.e.vop(VOp::Splat, indices, f.e.constant(TypeId::I32, 1)), f.vb(), f.mask(2)});
+		}
+	});
 	add("lanes", [=](Body& f) {
 		const Ref v = f.va(), m = f.mask();
 		Ref w = f.vb();
@@ -431,9 +489,9 @@ void check(Shape s, const std::string& backendName, const std::string& isa) {
 		for (size_t run = 0; run < runs.size(); ++run) {
 			const auto& e = runs[run];
 			std::vector<uint8_t> got(BUFFER, 0x55);
+			INFO(cases[k].name << " run " << run);
 			const uint64_t result = f(std::bit_cast<uint64_t>(e.a.data()), std::bit_cast<uint64_t>(e.b.data()),
 			                          std::bit_cast<uint64_t>(got.data()), e.x);
-			INFO(cases[k].name << " run " << run);
 			REQUIRE(result == e.x);
 			REQUIRE(same(e.results[k], got));
 		}

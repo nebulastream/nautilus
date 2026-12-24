@@ -18,10 +18,10 @@ Isa hostIsa() {
 		__builtin_cpu_init();
 		if (__builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
 		    __builtin_cpu_supports("avx512dq") && __builtin_cpu_supports("avx512vl") &&
-		    __builtin_cpu_supports("bmi2") && __builtin_cpu_supports("popcnt")) {
+		    __builtin_cpu_supports("bmi2") && __builtin_cpu_supports("popcnt") && __builtin_cpu_supports("fma")) {
 			return Isa::Avx512;
 		}
-		if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("popcnt")) {
+		if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("popcnt") && __builtin_cpu_supports("fma")) {
 			return Isa::Avx2;
 		}
 		return Isa::None;
@@ -51,6 +51,9 @@ uint32_t bytesOf(Isa isa) {
 
 bool VectorTarget::fits(simd::Shape shape) const {
 	const uint32_t size = shape.isMask() ? 1 : shape.bytes();
+	if (shape.lanes == 2 && (isa == Isa::Avx2 || isa == Isa::Avx512)) {
+		return shape.isMask() || nir::sizeOf(shape.elem) >= 4;
+	}
 	switch (isa) {
 	case Isa::Neon:
 		return shape.lanes <= 4 && size <= 16;
@@ -68,14 +71,21 @@ bool VectorTarget::legal(VOp op, TypeId elem, uint8_t flags, TypeId from) const 
 		return false;
 	}
 	if (isa == Isa::Llvm) {
-		return op != VOp::Scatter || flags == 0;
+		return (op != VOp::Scatter || flags == 0) && op != VOp::Min && op != VOp::Max &&
+		       (op != VOp::Reduce || !nir::isFloat(elem));
 	}
 	const uint32_t size = nir::sizeOf(elem);
-	const bool wide = size >= 4, mask = elem == TypeId::Bool, avx512 = isa == Isa::Avx512;
+	const bool wide = size >= 4, mask = elem == TypeId::Bool, avx512 = isa == Isa::Avx512,
+	           x86 = isa == Isa::Avx2 || avx512;
 	switch (op) {
 	case VOp::Mul:
 		// NEON has no 64-bit multiplication, x86 no 8-bit one
 		return size != 1 && !(isa == Isa::Neon && elem == TypeId::I64);
+	case VOp::Min:
+	case VOp::Max:
+		return x86 && wide && (avx512 || elem != TypeId::I64);
+	case VOp::Shuffle:
+		return wide || isa == Isa::Neon;
 	case VOp::Shl:
 		return wide;
 	case VOp::Shr:
@@ -112,7 +122,7 @@ bool VectorTarget::legal(VOp op, TypeId elem, uint8_t flags, TypeId from) const 
 		// an add must see what the lanes before it wrote, which is what scalar code does
 		return avx512 && wide && flags == 0;
 	case VOp::Reduce:
-		return wide && ((flags & 7) == 0 || avx512);
+		return nir::isFloat(elem) ? x86 : wide && (flags == 0 || avx512);
 	case VOp::Insert:
 		return !mask;
 	default:

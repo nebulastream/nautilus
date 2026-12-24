@@ -42,8 +42,9 @@ M::VectorType vectorType(M::MLIRContext& context, Shape s) {
 /// Lowers one operation.
 class Lowering {
 public:
-	Lowering(M::OpBuilder& builder, M::Location loc, const nir::Inst& inst, llvm::ArrayRef<M::Value> operands)
-	    : b_(builder), loc_(loc), inst_(inst), v_(operands) {
+	Lowering(M::OpBuilder& builder, M::Location loc, const nir::Module& module, const nir::Inst& inst,
+	         llvm::ArrayRef<M::Value> operands)
+	    : b_(builder), loc_(loc), m_(module), inst_(inst), v_(operands) {
 	}
 
 	M::Value lower(VOp op) {
@@ -73,6 +74,13 @@ public:
 			return binary<M::arith::MulIOp, M::arith::MulFOp>(isFloat);
 		case VOp::Div:
 			return M::arith::DivFOp::create(b_, loc_, v_[0], v_[1]);
+		case VOp::Fma:
+			return M::LLVM::FMAOp::create(b_, loc_, v_[0], v_[1], v_[2]);
+		case VOp::Shuffle: {
+			const uint32_t* list = m_.extra.data() + inst_.c + 1;
+			const llvm::SmallVector<int32_t> which(list, list + shape->lanes);
+			return M::LLVM::ShuffleVectorOp::create(b_, loc_, v_[0], v_[1], which);
+		}
 		case VOp::BAnd:
 			return M::arith::AndIOp::create(b_, loc_, v_[0], v_[1]);
 		case VOp::BOr:
@@ -122,12 +130,12 @@ public:
 			storePacked();
 			return {};
 		case VOp::Gather:
-			return M::LLVM::masked_gather::create(b_, loc_, type, addresses(v_[0], v_[1]), v_[2],
+			return M::LLVM::masked_gather::create(b_, loc_, type, addresses(v_[0], v_[1], type.getElementType()), v_[2],
 			                                      M::ValueRange {constant(type, 0)},
 			                                      alignment(nir::sizeOf(shape->elem)));
 		case VOp::Scatter:
-			M::LLVM::masked_scatter::create(b_, loc_, v_[2], addresses(v_[0], v_[1]), v_[3],
-			                                alignment(elementBytes(v_[2])));
+			M::LLVM::masked_scatter::create(b_, loc_, v_[2], addresses(v_[0], v_[1], typeOf(v_[2]).getElementType()),
+			                                v_[3], alignment(elementBytes(v_[2])));
 			return {};
 		case VOp::Count:
 			return count(v_[0]);
@@ -149,6 +157,7 @@ public:
 private:
 	M::OpBuilder& b_;
 	M::Location loc_;
+	const nir::Module& m_;
 	const nir::Inst& inst_;
 	llvm::ArrayRef<M::Value> v_;
 
@@ -239,15 +248,22 @@ private:
 		}
 	}
 
-	/// The addresses base + offset of a gather or scatter.
-	M::Value addresses(M::Value base, M::Value offsets) {
+	/// The addresses of a gather or scatter: base plus i64 offsets in bytes, or plus i32 numbers of elements.
+	M::Value addresses(M::Value base, M::Value offsets, M::Type element) {
+		const bool indices = typeOf(offsets).getElementTypeBitWidth() == 32;
 		const auto pointer = M::LLVM::LLVMPointerType::get(b_.getContext());
 		const auto type = M::VectorType::get(typeOf(offsets).getShape(), pointer);
 		if (isNullPointer(base)) {
 			// the offsets are whole addresses: LLVM takes an access through `getelementptr null, x` for undefined
+			if (indices) {
+				const auto wide = M::VectorType::get(typeOf(offsets).getShape(), b_.getI64Type());
+				offsets = M::arith::MulIOp::create(b_, loc_, M::arith::ExtSIOp::create(b_, loc_, wide, offsets),
+				                                   constant(wide, element.getIntOrFloatBitWidth() / 8));
+			}
 			return M::LLVM::IntToPtrOp::create(b_, loc_, type, offsets);
 		}
-		return M::LLVM::GEPOp::create(b_, loc_, type, b_.getI8Type(), base, llvm::ArrayRef<M::LLVM::GEPArg> {offsets});
+		return M::LLVM::GEPOp::create(b_, loc_, type, indices ? element : b_.getI8Type(), base,
+		                              llvm::ArrayRef<M::LLVM::GEPArg> {offsets});
 	}
 
 	/// The lanes of a mask as the low bits of an integer.
@@ -352,9 +368,9 @@ void registerVectorLowerings() {
 	}
 	for (uint16_t k = 0; k < static_cast<uint16_t>(VOp::Count_); ++k) {
 		const auto op = static_cast<VOp>(k);
-		hooks.registerOp(simd::opcodeOf(op), [op](M::OpBuilder& builder, M::Location loc, const nir::Module&,
+		hooks.registerOp(simd::opcodeOf(op), [op](M::OpBuilder& builder, M::Location loc, const nir::Module& module,
 		                                          const nir::Inst& inst, llvm::ArrayRef<M::Value> operands) {
-			return Lowering(builder, loc, inst, operands).lower(op);
+			return Lowering(builder, loc, module, inst, operands).lower(op);
 		});
 	}
 }

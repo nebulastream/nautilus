@@ -83,7 +83,7 @@ BaseReg X64VectorLowering::newRegister(TypeId t) {
 		throw NotImplementedException("asmjit: values of this extension type are not supported");
 	}
 	if (shape->isMask()) {
-		return avx512_ ? BaseReg(cc.newKw()) : BaseReg(cc.newYmm());
+		return avx512_ ? BaseReg(cc.newKw()) : BaseReg(newVec(maskBytes(shape->lanes)));
 	}
 	return newVec(shape->bytes());
 }
@@ -270,6 +270,18 @@ BaseReg X64VectorLowering::lower(const nir::Inst& inst) {
 	case VOp::Mul:
 	case VOp::Div:
 		return arithmetic(op, inst, s);
+	case VOp::Fma:
+		return fma(inst, s);
+	case VOp::Min:
+	case VOp::Max: {
+		const auto how = op == VOp::Min ? (inst.flags != 0 ? Reduction::UMin : Reduction::SMin)
+		                                : (inst.flags != 0 ? Reduction::UMax : Reduction::SMax);
+		const Vec d = newVec(s.bytes());
+		extremum(static_cast<uint8_t>(how), s.elem, d, vec(inst.a), vec(inst.b));
+		return d;
+	}
+	case VOp::Shuffle:
+		return shuffle(inst, s);
 	case VOp::BAnd:
 	case VOp::BOr:
 	case VOp::BXor:
@@ -286,14 +298,14 @@ BaseReg X64VectorLowering::lower(const nir::Inst& inst) {
 	case VOp::BNot: {
 		if (s.isMask() && avx512_) {
 			const KReg d = cc.newKw();
-			if (s.lanes == 4) {
-				cc.kxorw(d, mask(inst.a), firstLanes(4)); // (nothing may be set behind the lanes)
+			if (s.lanes < 8) {
+				cc.kxorw(d, mask(inst.a), firstLanes(s.lanes)); // (nothing may be set behind the lanes)
 			} else {
 				s.lanes == 8 ? cc.knotb(d, mask(inst.a)) : cc.knotw(d, mask(inst.a));
 			}
 			return d;
 		}
-		const uint32_t bytes = s.isMask() ? 32 : s.bytes();
+		const uint32_t bytes = s.isMask() ? maskBytes(s.lanes) : s.bytes();
 		const Vec d = newVec(bytes), all = newVec(bytes);
 		ones(all);
 		bitXor(d, vec(inst.a), all);
@@ -405,14 +417,14 @@ BaseReg X64VectorLowering::splat(const nir::Inst& inst, Shape s) {
 			} else {
 				cc.movzx(all, in_.gpOperand(inst.a).r8());
 				cc.neg(all);
-				if (s.lanes == 4) {
-					cc.and_(all, Imm(15));
+				if (s.lanes < 8) {
+					cc.and_(all, Imm((1 << s.lanes) - 1));
 				}
 			}
 			s.lanes == 16 ? cc.kmovw(d, all) : cc.kmovb(d, all);
 			return d;
 		}
-		const Vec d = cc.newYmm();
+		const Vec d = newVec(maskBytes(s.lanes));
 		if (bits) {
 			*bits != 0 ? ones(d) : zero(d);
 		} else {
@@ -427,7 +439,8 @@ BaseReg X64VectorLowering::splat(const nir::Inst& inst, Shape s) {
 	if (bits) {
 		broadcastConstant(d, *bits, sizeOf(s.elem));
 	} else if (s.elem == TypeId::F64) {
-		cc.vbroadcastsd(d, in_.floatOperand(inst.a).xmm());
+		const auto x = in_.floatOperand(inst.a).xmm();
+		s.lanes == 2 ? cc.vmovddup(d, x) : cc.vbroadcastsd(d, x); // (which has no form for 16 bytes)
 	} else if (s.elem == TypeId::F32) {
 		cc.vbroadcastss(d, in_.floatOperand(inst.a).xmm());
 	} else {
@@ -510,6 +523,63 @@ BaseReg X64VectorLowering::arithmetic(VOp op, const nir::Inst& inst, Shape s) {
 	return d;
 }
 
+BaseReg X64VectorLowering::fma(const nir::Inst& inst, Shape s) {
+	const Vec d = newVec(s.bytes());
+	cc.vmovaps(d, vec(inst.a));
+	s.elem == TypeId::F64 ? cc.vfmadd213pd(d, vec(inst.b), vec(inst.c)) : cc.vfmadd213ps(d, vec(inst.b), vec(inst.c));
+	return d;
+}
+
+void X64VectorLowering::extremum(uint8_t reduction, TypeId elem, const Vec& dst, const Vec& a, const Vec& b) {
+	if (!isFloat(elem)) {
+		fold(reduction, sizeOf(elem), dst, a, b);
+		return;
+	}
+	// (the instructions give the second operand if the first one is not smaller or larger)
+	const bool wide = elem == TypeId::F64;
+	if (static_cast<Reduction>(reduction) == Reduction::SMin) {
+		wide ? cc.vminpd(dst, b, a) : cc.vminps(dst, b, a);
+	} else {
+		wide ? cc.vmaxpd(dst, b, a) : cc.vmaxps(dst, b, a);
+	}
+}
+
+BaseReg X64VectorLowering::shuffle(const nir::Inst& inst, Shape s) {
+	// in lanes of 32 bits for AVX2, which has no instruction for the wider ones
+	const uint32_t size = avx512_ ? sizeOf(s.elem) : 4, parts = sizeOf(s.elem) / size;
+	const uint32_t bytes = std::max(s.bytes(), 16u), lanes = s.bytes() / size;
+	std::array<uint8_t, 64> which {};
+	uint32_t fromB = 0;
+	const uint32_t* list = m_.extra.data() + inst.c + 1;
+	for (uint32_t k = 0; k < lanes; ++k) {
+		uint64_t lane = uint64_t(list[k / parts]) * parts + k % parts;
+		if (lane >= lanes) {
+			fromB |= 1u << k;
+			lane = lane - lanes + (avx512_ ? bytes / size : 0); // (b starts behind the whole register)
+		}
+		std::memcpy(which.data() + size_t(k) * size, &lane, size);
+	}
+	const Vec a = vec(inst.a), d = newVec(bytes);
+	const Mem order = constant(which.data(), bytes);
+	if (avx512_) {
+		cc.vmovups(d, order);
+		size == 8 ? cc.vpermi2q(d, a, vec(inst.b)) : cc.vpermi2d(d, a, vec(inst.b));
+		return d;
+	}
+	const Vec index = newVec(bytes);
+	const auto permute = [&](const Vec& to, const Vec& from) {
+		bytes == 32 ? cc.vpermd(to, index, from) : cc.vpermilps(to, from, index);
+	};
+	cc.vmovups(index, order);
+	permute(d, a);
+	if (fromB != 0) {
+		const Vec other = newVec(bytes);
+		permute(other, vec(inst.b));
+		cc.vpblendd(d, d, other, Imm(fromB));
+	}
+	return d;
+}
+
 /// The low 64 bits of the products, which AVX2 has no instruction for.
 void X64VectorLowering::multiply64(const Vec& dst, const Vec& a, const Vec& b) {
 	const Vec x = newVec(dst.size()), y = newVec(dst.size()), low = newVec(dst.size());
@@ -535,7 +605,7 @@ BaseReg X64VectorLowering::bitwise(VOp op, const nir::Inst& inst, Shape s) {
 		}
 		return d;
 	}
-	const Vec a = vec(inst.a), b = vec(inst.b), d = newVec(s.isMask() ? 32 : s.bytes());
+	const Vec a = vec(inst.a), b = vec(inst.b), d = newVec(s.isMask() ? maskBytes(s.lanes) : s.bytes());
 	if (op == VOp::BXor) {
 		bitXor(d, a, b);
 	} else if (op == VOp::BAnd) {
@@ -579,6 +649,9 @@ BaseReg X64VectorLowering::compare(const nir::Inst& inst) {
 		if (avx512_) {
 			const KReg d = cc.newKw();
 			wide ? cc.vcmppd(d, a, b, imm) : cc.vcmpps(d, a, b, imm);
+			if (s.bytes() < 16) {
+				cc.kandw(d, d, firstLanes(s.lanes));
+			}
 			return d;
 		}
 		const Vec d = newVec(s.bytes());
@@ -586,7 +659,7 @@ BaseReg X64VectorLowering::compare(const nir::Inst& inst) {
 		if (size == maskLane(s.lanes)) {
 			return d;
 		}
-		const Vec full = cc.newYmm();
+		const Vec full = newVec(maskBytes(s.lanes));
 		extend(full, d, size, maskLane(s.lanes), true);
 		return full;
 	}
@@ -611,7 +684,7 @@ BaseReg X64VectorLowering::compare(const nir::Inst& inst) {
 		}
 		if (s.bytes() < 16) {
 			// the compare also saw the unused part of the register
-			s.lanes == 4 ? cc.kandw(d, d, firstLanes(4)) : cc.kmovb(d, d);
+			s.lanes < 8 ? cc.kandw(d, d, firstLanes(s.lanes)) : cc.kmovb(d, d);
 		}
 		return d;
 	}
@@ -620,7 +693,7 @@ BaseReg X64VectorLowering::compare(const nir::Inst& inst) {
 	if (size == maskLane(s.lanes)) {
 		return d;
 	}
-	const Vec full = cc.newYmm();
+	const Vec full = newVec(maskBytes(s.lanes));
 	extend(full, d, size, maskLane(s.lanes), true);
 	return full;
 }
@@ -718,7 +791,7 @@ x86::Gp X64VectorLowering::maskBits(Ref r) {
 	const Gp bits = cc.newInt32();
 	if (avx512_) {
 		cc.kmovw(bits, mask(r));
-	} else if (shapeOf(r).lanes == 4) {
+	} else if (shapeOf(r).lanes <= 4) {
 		cc.vmovmskpd(bits, vec(r));
 	} else {
 		cc.vmovmskps(bits, vec(r));
@@ -762,7 +835,7 @@ void X64VectorLowering::truncate(const Vec& dst, const Vec& src, uint32_t from, 
 		return;
 	}
 	const bool halves = from * lanes == 32;
-	if (from == 8) {
+	if (from == 8 && halves) {
 		// the low words of both halves next to each other, then on from 32 bits
 		const auto high = cc.newXmm();
 		cc.vextracti128(high, src.ymm(), Imm(1));
@@ -798,6 +871,30 @@ void X64VectorLowering::truncate(const Vec& dst, const Vec& src, uint32_t from, 
 
 BaseReg X64VectorLowering::cast(const nir::Inst& inst, Shape to) {
 	const auto from = shapeOf(inst.a);
+	if (from.isMask()) {
+		const Vec d = newVec(to.bytes());
+		const uint32_t size = sizeOf(to.elem);
+		if (!avx512_) {
+			cc.vmovaps(d, maskFor(inst.a, size));
+			return d;
+		}
+		const KReg m = mask(inst.a);
+		switch (size) {
+		case 1:
+			cc.vpmovm2b(d, m);
+			break;
+		case 2:
+			cc.vpmovm2w(d, m);
+			break;
+		case 4:
+			cc.vpmovm2d(d, m);
+			break;
+		default:
+			cc.vpmovm2q(d, m);
+			break;
+		}
+		return d;
+	}
 	const Vec src = vec(inst.a);
 	const unsigned kind = inst.flags & 15;
 	const uint32_t fromSize = sizeOf(from.elem), toSize = sizeOf(to.elem);
@@ -972,8 +1069,8 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 			const Vec packed = newVec(s.bytes());
 			cc.k(mask(inst.c)).z();
 			size == 4 ? cc.vpcompressd(packed, value) : cc.vpcompressq(packed, value);
-			const auto to = in_.addressOperand(inst.a, s.bytes());
-			spare ? storePlain(to, packed) : maskedStore(to, packed, *pack.first, size);
+			spare ? storePlain(in_.addressOperand(inst.a, s.bytes()), packed)
+			      : maskedStore(in_.addressOperand(inst.a, std::max(s.bytes(), 16u)), packed, *pack.first, size);
 			return;
 		}
 		// 32-bit lanes for the way: packing narrow ones needs AVX-512 VBMI2
@@ -992,6 +1089,10 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 		cc.mov(table, Imm(reinterpret_cast<uintptr_t>(tables.eight.data())));
 		cc.vpmovzxbd(order, x86::qword_ptr(table, bits, 3));
 		cc.vpermd(packed, order, value);
+	} else if (size == 8 && s.lanes == 2) {
+		cc.mov(table, Imm(reinterpret_cast<uintptr_t>(tables.fourWide.data())));
+		cc.shl(bits, Imm(5));
+		cc.vpermilps(packed, value, x86::xmmword_ptr(table, bits));
 	} else if (size == 8) {
 		cc.mov(table, Imm(reinterpret_cast<uintptr_t>(tables.fourWide.data())));
 		cc.shl(bits, Imm(5));
@@ -1012,38 +1113,52 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 	cc.mov(from, pack.count);
 	cc.neg(from);
 	auto window = x86::ptr(table, from, size == 8 ? 3 : 2);
-	window.setSize(s.bytes());
+	window.setSize(std::max(s.bytes(), 16u));
 	cc.vmovdqu(first, window);
-	maskedStore(in_.addressOperand(inst.a, s.bytes()), packed, first, size);
+	maskedStore(in_.addressOperand(inst.a, std::max(s.bytes(), 16u)), packed, first, size);
 }
 
 BaseReg X64VectorLowering::gather(const nir::Inst& inst, Shape s) {
 	const Vec d = newVec(s.bytes()), offsets = vec(inst.b);
 	const uint32_t size = sizeOf(s.elem);
-	const auto mem = x86::ptr(in_.gpOperand(inst.a).r64(), offsets);
+	// i64 offsets in bytes, or i32 numbers of elements
+	const bool narrow = shapeOf(inst.b).elem == TypeId::I32;
+	const auto mem = x86::ptr(in_.gpOperand(inst.a).r64(), offsets, narrow ? (size == 8 ? 3 : 2) : 0);
+	const auto load = [&](const auto&... rest) {
+		if (narrow) {
+			size == 8 ? cc.vpgatherdq(d, mem, rest...) : cc.vpgatherdd(d, mem, rest...);
+		} else {
+			size == 8 ? cc.vpgatherqq(d, mem, rest...) : cc.vpgatherqd(d, mem, rest...);
+		}
+	};
 	zero(d);
 	// the instruction clears its mask
 	if (avx512_) {
 		const KReg on = cc.newKw();
 		cc.kmovw(on, mask(inst.c));
 		cc.k(on);
-		size == 8 ? cc.vpgatherqq(d, mem) : cc.vpgatherqd(d, mem);
+		load();
 		return d;
 	}
 	const Vec on = newVec(s.bytes());
 	cc.vmovaps(on, maskFor(inst.c, size));
-	size == 8 ? cc.vpgatherqq(d, mem, on) : cc.vpgatherqd(d, mem, on);
+	load(on);
 	return d;
 }
 
 void X64VectorLowering::scatter(const nir::Inst& inst) {
 	const uint32_t* list = m_.extra.data() + inst.c + 1;
 	const Vec offsets = vec(list[1]), value = vec(list[2]);
-	const auto mem = x86::ptr(in_.gpOperand(list[0]).r64(), offsets);
+	const bool narrow = shapeOf(list[1]).elem == TypeId::I32, wide = sizeOf(shapeOf(list[2]).elem) == 8;
+	const auto mem = x86::ptr(in_.gpOperand(list[0]).r64(), offsets, narrow ? (wide ? 3 : 2) : 0);
 	const KReg on = cc.newKw();
 	cc.kmovw(on, mask(list[3]));
 	cc.k(on);
-	sizeOf(shapeOf(list[2]).elem) == 8 ? cc.vpscatterqq(mem, value) : cc.vpscatterqd(mem, value);
+	if (narrow) {
+		wide ? cc.vpscatterdq(mem, value) : cc.vpscatterdd(mem, value);
+	} else {
+		wide ? cc.vpscatterqq(mem, value) : cc.vpscatterqd(mem, value);
+	}
 }
 
 // ---- lanes
@@ -1086,31 +1201,47 @@ void X64VectorLowering::fold(uint8_t reduction, uint32_t elemBytes, const Vec& d
 BaseReg X64VectorLowering::reduce(const nir::Inst& inst) {
 	const auto s = shapeOf(inst.a);
 	const uint32_t size = sizeOf(s.elem);
-	const uint8_t how = inst.flags & 7;
+	const uint8_t how = inst.flags;
+	const bool floats = isFloat(s.elem), wide = size == 8;
+	// joins the lower half of the lanes that are left, a, with the upper one
+	const auto join = [&](const Vec& dst, const Vec& a, const Vec& b) {
+		if (!floats) {
+			fold(how, size, dst, a, b);
+		} else if (static_cast<Reduction>(how) != Reduction::Add) {
+			extremum(how, s.elem, dst, a, b);
+		} else {
+			wide ? cc.vaddpd(dst, a, b) : cc.vaddps(dst, a, b);
+		}
+	};
 	Vec v = vec(inst.a);
 	if (s.bytes() == 64) {
 		const Vec high = cc.newYmm(), half = cc.newYmm();
 		cc.vextracti64x4(high, v, Imm(1));
-		fold(how, size, half, high, v.ymm());
+		join(half, v.ymm(), high);
 		v = half;
 	}
 	if (s.bytes() >= 32) {
 		const Vec high = cc.newXmm(), half = cc.newXmm();
 		avx512_ ? cc.vextracti32x4(high, v, Imm(1)) : cc.vextracti128(high, v, Imm(1));
-		fold(how, size, half, high, v.xmm());
+		join(half, v.xmm(), high);
 		v = half;
 	}
-	const Vec x = cc.newXmm(), sum = cc.newXmm();
-	cc.vpshufd(x, v.xmm(), Imm(0x4E));
-	fold(how, size, sum, x, v.xmm());
-	const Gp d = cc.newInt64();
-	if (size == 4) {
-		cc.vpshufd(x, sum, Imm(0xB1));
-		fold(how, size, sum, x, sum);
-		cc.vmovd(d.r32(), sum.xmm());
-	} else {
-		cc.vmovq(d, sum.xmm());
+	const Vec x = cc.newXmm(), sum = floats ? Vec(wide ? cc.newXmmSd() : cc.newXmmSs()) : Vec(cc.newXmm());
+	v = v.xmm();
+	if (s.bytes() >= 16) {
+		cc.vpshufd(x, v, Imm(0x4E));
+		join(sum.xmm(), v, x);
+		v = sum.xmm();
 	}
+	if (size == 4) {
+		cc.vpshufd(x, v, Imm(0xB1));
+		join(sum.xmm(), v, x);
+	}
+	if (floats) {
+		return sum;
+	}
+	const Gp d = cc.newInt64();
+	wide ? cc.vmovq(d, sum.xmm()) : cc.vmovd(d.r32(), sum.xmm());
 	return d;
 }
 
@@ -1173,7 +1304,7 @@ BaseReg X64VectorLowering::insert(const nir::Inst& inst, Shape s) {
 		if (isFloat(s.elem)) {
 			const auto x = in_.floatOperand(inst.b).xmm();
 			cc.k(on);
-			size == 8 ? cc.vbroadcastsd(d, x) : cc.vbroadcastss(d, x);
+			size == 4 ? cc.vbroadcastss(d, x) : s.lanes == 2 ? cc.vmovddup(d, x) : cc.vbroadcastsd(d, x);
 			return d;
 		}
 		const Gp x = in_.gpOperand(inst.b);

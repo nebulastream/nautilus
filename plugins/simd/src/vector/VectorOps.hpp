@@ -64,6 +64,7 @@ inline std::optional<Shape> shapeOf(nir::TypeId t) {
 }
 
 /// The operations, in the order of their opcodes. V is a vector, M a mask, S a scalar of the element type, P a `ptr`.
+/// The positions of a gather or scatter are i64 offsets in bytes or i32 numbers of elements.
 enum class VOp : uint16_t {
 	Splat,       ///< S -> V, bool -> M: every lane is a
 	Step,        ///< S, stride -> V: lane k is a + k * stride (wrapping, integers)
@@ -71,6 +72,9 @@ enum class VOp : uint16_t {
 	Sub,         ///< V, V -> V
 	Mul,         ///< V, V -> V
 	Div,         ///< V, V -> V (floats)
+	Fma,         ///< V, V, V -> V (floats): a * b + c, rounded once
+	Min,         ///< V, V -> V: b < a ? b : a; flags bit 0 unsigned
+	Max,         ///< V, V -> V: a < b ? b : a; flags bit 0 unsigned
 	BAnd,        ///< V, V -> V or M, M -> M
 	BOr,         ///< V, V -> V or M, M -> M
 	BXor,        ///< V, V -> V or M, M -> M
@@ -80,17 +84,18 @@ enum class VOp : uint16_t {
 	BNot,        ///< V -> V or M -> M
 	Cmp,         ///< V, V -> M; flags as `cmp`
 	Select,      ///< M, V, V -> V
-	Cast,        ///< V -> V with as many lanes; flags as `cast` (no pointer kinds)
+	Shuffle,     ///< V, V, [a lane of (a, b) for each lane] -> V
+	Cast,        ///< V -> V with as many lanes; flags as `cast` (no pointer kinds). M -> V of integers: only `sext`
 	Load,        ///< P -> V: the lanes from consecutive elements
 	LoadMasked,  ///< P, M -> V: only the elements of set lanes are read, the other lanes are 0
 	Store,       ///< P, V
 	StoreMasked, ///< P, V, M: only the elements of set lanes are written
 	StorePacked, ///< P, V, M: the set lanes, in order, to consecutive elements from a; flags: PACKED_SPARE
-	Gather,      ///< P, V of i64 byte offsets, M -> V: lane k from a + b[k] where set, else 0
-	Scatter,     ///< [P, V of i64 byte offsets, V, M], lane by lane; flags 0: store, 1: add to the element
+	Gather,      ///< P, V of positions, M -> V: lane k from a + b[k] where set, else 0
+	Scatter,     ///< [P, V of positions, V, M], lane by lane; flags 0: store, 1: add to the element
 	Count,       ///< M -> i64: the number of set lanes
 	Any,         ///< M -> bool: whether a lane is set
-	Reduce,      ///< V -> S (integers); flags: Reduction
+	Reduce,      ///< V -> S; flags: Reduction. Floats half by half: a[k] with a[k + half], until one is left
 	Extract,     ///< V, lane -> S or M, lane -> bool
 	Insert,      ///< V, S, lane -> V
 	End,         ///< a hint where scalar code follows a vector loop

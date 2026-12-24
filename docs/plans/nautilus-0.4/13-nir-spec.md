@@ -1078,17 +1078,18 @@ extension instruction:
 
 ### 5.12 Vector types and operations
 
-The core registers a set of vector types and operations through the same
-registry as plugins ([04 §3](04-extensions.md)), before any plugin, so their
-ids are constants of the process; in an image they are named like every
-extension (§8.4). The loop vectorizer writes them
-([03 §5](03-conversion-and-passes.md)). They are ordinary values in ordinary
-blocks: there is no region or loop construct for vectors.
+The vector types and operations belong to the SIMD plugin (`plugins/simd`),
+which registers them through the extension registry
+([04 §3](04-extensions.md)); the core knows nothing about them. A program
+that does not link the plugin cannot read a module that uses them. Two front
+ends write them: `val<vec<T>>` ([docs/simd.md](../../simd.md)) and the loop
+vectorizer ([03 §5](03-conversion-and-passes.md)). They are ordinary values
+in ordinary blocks: there is no region or loop construct for vectors.
 
-- **`core.vec<T,N>`** is *N* lanes of *T*, an integer or float type, with
+- **`simd.vec<T,N>`** is *N* lanes of *T*, an integer or float type, with
   *N* in {2, 4, 8, 16} and at most 64 bytes. In memory it is *N*
   consecutive elements, aligned as one.
-- **`core.mask<N>`** is *N* `bool` lanes, "on" or "off". It has no form in
+- **`simd.mask<N>`** is *N* `bool` lanes, "on" or "off". It has no form in
   memory: `load` and `store` do not take it.
 
 Below, V is a vector, M the mask with as many lanes, S the element type.
@@ -1099,43 +1100,55 @@ saturate.
 
 | Operation | Operands → result | Meaning |
 |---|---|---|
-| `core.vsplat` | S → V; `bool` → M | every lane is the operand |
-| `core.vstep` | S, `imm` stride (as `i32`) → V | lane *k* is a + *k* · stride; integers |
-| `core.vadd`, `vsub`, `vmul` | V, V → V | |
-| `core.vdiv` | V, V → V | floats |
-| `core.vband`, `vbor`, `vbxor` | V, V → V; M, M → M | integers and masks |
-| `core.vshl`, `core.vshr` | V, V → V | integers; flags of `shr` |
-| `core.vfneg`, `core.vbnot` | V → V; `vbnot` also M → M | |
-| `core.vcmp` | V, V → M | flags of `cmp`; the unsigned bit only for an order of integers |
-| `core.vselect` | M, V, V → V | |
-| `core.vcast` | V → V with as many lanes | flags of `cast`, without the pointer kinds |
-| `core.vload` | `ptr` → V | *N* consecutive elements |
-| `core.vload_masked` | `ptr`, M → V | reads only the elements of lanes that are on; the others are 0 |
-| `core.vstore` | `ptr`, V | |
-| `core.vstore_masked` | `ptr`, V, M | writes only the elements of lanes that are on |
-| `core.vstore_packed` | `ptr`, V, M | writes the lanes that are on, in order, to consecutive elements from the address, and nothing else; with flags 1 the rest of a whole vector from the address is writable too and undefined afterwards (a buffer), so the store needs no mask |
-| `core.vgather` | `ptr`, V of `i64` offsets in bytes, M → V | lane *k* from a + b[*k*] if it is on, else 0 |
-| `core.vscatter` | list: `ptr`, V of `i64` offsets, V, M | lane by lane in order; flags 0: stores the lane, 1: adds it to the element |
-| `core.vcount` | M → `i64` | number of lanes that are on |
-| `core.vany` | M → `bool` | whether one is on |
-| `core.vreduce` | V → S | integers; flags 0–4: sum, signed minimum and maximum, unsigned minimum and maximum |
-| `core.vextract` | V, `imm` lane → S; M, lane → `bool` | |
-| `core.vinsert` | V, S, `imm` lane → V | |
-| `core.vend` | — | a hint: scalar code follows |
+| `simd.splat` | S → V; `bool` → M | every lane is the operand |
+| `simd.step` | S, `imm` stride (as `i32`) → V | lane *k* is a + *k* · stride; integers |
+| `simd.add`, `sub`, `mul` | V, V → V | |
+| `simd.div` | V, V → V | floats |
+| `simd.fma` | V, V, V → V | a · b + c, rounded once; floats |
+| `simd.min`, `simd.max` | V, V → V | `min` is b < a ? b : a and `max` is a < b ? b : a, so for floats a stays if one is NaN or both are zero; flags 1: unsigned, integers only |
+| `simd.band`, `bor`, `bxor` | V, V → V; M, M → M | integers and masks |
+| `simd.shl`, `simd.shr` | V, V → V | integers; flags of `shr` |
+| `simd.fneg`, `simd.bnot` | V → V; `bnot` also M → M | |
+| `simd.cmp` | V, V → M | flags of `cmp`; the unsigned bit only for an order of integers |
+| `simd.select` | M, V, V → V | |
+| `simd.shuffle` | V, V, list of *N* `imm` → V | lane *k* is lane i of a, or lane i − *N* of b for i ≥ *N*, with i the *k*-th entry |
+| `simd.cast` | V → V with as many lanes; M → V of integers | flags of `cast`, without the pointer kinds; of a mask only kind 0: all bits are set in a lane that is on |
+| `simd.load` | `ptr` → V | *N* consecutive elements |
+| `simd.load_masked` | `ptr`, M → V | reads only the elements of lanes that are on; the others are 0 |
+| `simd.store` | `ptr`, V | |
+| `simd.store_masked` | `ptr`, V, M | writes only the elements of lanes that are on |
+| `simd.store_packed` | `ptr`, V, M | writes the lanes that are on, in order, to consecutive elements from the address, and nothing else; with flags 1 the rest of a whole vector from the address is writable too and undefined afterwards (a buffer), so the store needs no mask |
+| `simd.gather` | `ptr`, V of positions, M → V | lane *k* from a + b[*k*] if it is on, else 0 |
+| `simd.scatter` | list: `ptr`, V of positions, V, M | lane by lane in order; flags 0: stores the lane, 1: adds it to the element |
+| `simd.count` | M → `i64` | number of lanes that are on |
+| `simd.any` | M → `bool` | whether one is on |
+| `simd.reduce` | V → S | flags 0–4: sum, signed minimum and maximum, unsigned minimum and maximum; floats take 0–2 |
+| `simd.extract` | V, `imm` lane → S; M, lane → `bool` | |
+| `simd.insert` | V, S, `imm` lane → V | |
+| `simd.end` | — | a hint: scalar code follows |
 
 - An access of a lane is one of the element: it needs no more alignment, and
   a lane that is off touches no memory.
-- **`core.vend`** belongs where scalar code follows a vector loop, so that a
+- **The positions** of a gather or scatter are either `i64` offsets in bytes
+  or `i32` numbers of elements, signed. The second form reaches 16 lanes.
+- **A reduction of floats** joins the two halves of the vector, lane *k*
+  with lane *k* + half, until one lane is left, with `add`, `min` or `max`
+  (the lower half is a). Its result is the same on every backend, but a sum
+  is not the one in the order of the lanes. That one is written with
+  `simd.extract` or in memory, as the vectorizer does.
+- **`simd.end`** belongs where scalar code follows a vector loop, so that a
   backend may reset the upper halves of the vector registers there. It
   changes no value: if a vector or mask is live across one (after inlining,
   for example), the legalizer drops the hints of the function.
-- There is no sum of float lanes: float addition is not associative, and
-  a sum in the order of the lanes is written with `core.vextract` or in
-  memory.
-- Every operation has an expansion to scalar operations
-  (`passes/LegalizeVectors.cpp`). A backend declares what it lowers
-  (`passes/VectorTarget.hpp`) and gets the rest expanded, or everything if
-  its registers do not hold a shape of the function.
+- **Masks as integers.** A front end without mask values writes them as
+  `simd.cast` of the mask and tests them with `simd.cmp` `!=` 0. The
+  legalizer takes such pairs, also with `band`, `bor`, `bxor` and bitcasts in
+  between, back to operations on masks.
+- Every operation has an expansion
+  (`plugins/simd/src/vector/LegalizeVectors.cpp`), to other vector operations
+  or to scalar ones. A backend declares what it lowers (`VectorTarget.hpp`)
+  and gets the rest expanded, or everything if its registers do not hold a
+  shape of the function.
 - Function signatures with vector types are not supported by any backend yet.
 
 ## 6. Levels and invariants

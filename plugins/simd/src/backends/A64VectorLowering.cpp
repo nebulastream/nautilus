@@ -159,6 +159,15 @@ BaseReg A64VectorLowering::lower(const nir::Inst& inst) {
 	case VOp::Mul:
 	case VOp::Div:
 		return arithmetic(op, inst, s);
+	case VOp::Fma: {
+		const Vec d = cc.newVecQ();
+		const uint32_t size = sizeOf(s.elem);
+		move(d, vec(inst.c));
+		cc.fmla(full(d, size), full(vec(inst.a), size), full(vec(inst.b), size));
+		return d;
+	}
+	case VOp::Shuffle:
+		return shuffle(inst, s);
 	case VOp::BAnd:
 	case VOp::BOr:
 	case VOp::BXor: {
@@ -256,13 +265,47 @@ BaseReg A64VectorLowering::step(const nir::Inst& inst, Shape s) {
 		std::memcpy(reinterpret_cast<uint8_t*>(steps.data()) + size_t(k) * size, &v, size);
 	}
 	const Vec d = cc.newVecQ(), offsets = cc.newVecQ();
-	const Gp first = in_.gpOperand(inst.a), g = cc.newInt64();
+	const Gp first = in_.gpOperand(inst.a);
 	cc.dup(full(d, size), view(first, size));
-	for (uint32_t k = 0; k < 2; ++k) {
-		cc.mov(g, Imm(steps[k]));
-		cc.ins(offsets.d(k), g.x());
-	}
+	constant(offsets, steps.data());
 	cc.add(full(d, size), full(d, size), full(offsets, size));
+	return d;
+}
+
+void A64VectorLowering::constant(const Vec& dst, const void* data) {
+	std::array<uint64_t, 2> words {};
+	std::memcpy(words.data(), data, 16);
+	const Gp g = cc.newInt64();
+	for (uint32_t k = 0; k < 2; ++k) {
+		cc.mov(g, Imm(words[k]));
+		cc.ins(dst.d(k), g.x());
+	}
+}
+
+BaseReg A64VectorLowering::shuffle(const nir::Inst& inst, Shape s) {
+	const uint32_t size = sizeOf(s.elem);
+	const uint32_t* list = m_.extra.data() + inst.c + 1;
+	// the bytes of a and those of b; a byte that is not in a table gives 0
+	std::array<uint8_t, 16> fromA {}, fromB {};
+	fromA.fill(0xFF);
+	fromB.fill(0xFF);
+	bool usesB = false;
+	for (uint32_t k = 0; k < s.lanes; ++k) {
+		const bool second = list[k] >= s.lanes;
+		usesB |= second;
+		for (uint32_t i = 0; i < size; ++i) {
+			(second ? fromB : fromA)[k * size + i] = static_cast<uint8_t>(list[k] % s.lanes * size + i);
+		}
+	}
+	const Vec d = cc.newVecQ(), order = cc.newVecQ();
+	constant(order, fromA.data());
+	cc.tbl(d.b16(), vec(inst.a).b16(), order.b16());
+	if (usesB) {
+		const Vec orderB = cc.newVecQ(), other = cc.newVecQ();
+		constant(orderB, fromB.data());
+		cc.tbl(other.b16(), vec(inst.b).b16(), orderB.b16());
+		cc.orr(d.b16(), d.b16(), other.b16());
+	}
 	return d;
 }
 
@@ -345,6 +388,12 @@ BaseReg A64VectorLowering::select(const nir::Inst& inst, Shape s) {
 
 BaseReg A64VectorLowering::cast(const nir::Inst& inst, Shape to) {
 	const auto from = shapeOf(inst.a);
+	if (from.isMask()) {
+		const Vec m = cc.newVecQ();
+		const uint32_t size = sizeOf(to.elem), wide = maskLane(to.lanes);
+		size == wide ? move(m, vec(inst.a)) : truncate(m, vec(inst.a), wide, size);
+		return m;
+	}
 	const uint32_t fromSize = sizeOf(from.elem), toSize = sizeOf(to.elem);
 	const unsigned kind = inst.flags & 15;
 	const Vec d = cc.newVecQ();
