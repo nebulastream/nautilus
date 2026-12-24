@@ -135,6 +135,22 @@ void* findAddOne(void*, NautilusStringRef name) {
 	return text(name) == "addOne" ? reinterpret_cast<void*>(&addOne) : nullptr;
 }
 
+struct alignas(16) Pair {
+	int64_t first, second;
+};
+void makePair(Pair* out, int64_t first, int64_t second) {
+	*out = {first, second};
+}
+void addPair(Pair* out, const Pair* a, const Pair* b) {
+	*out = {a->first + b->first, a->second + b->second};
+}
+int64_t sumPair(const Pair* a) {
+	return a->first + a->second;
+}
+int64_t sumAll(int64_t a, int64_t b, int64_t c) {
+	return a + b + c;
+}
+
 const PairExtension pairExtension = [] {
 	auto& registry = ext::ExtensionRegistry::instance();
 	PairExtension pair {};
@@ -142,12 +158,14 @@ const PairExtension pairExtension = [] {
 	type.name = "captest.pair";
 	type.size = type.align = 16;
 	pair.type = static_cast<nir::TypeId>(registry.registerType(type));
-	const auto operation = [&](const char* name, uint8_t operands, nir::TypeId result) {
+	const auto operation = [&](const char* name, void* fallback, nir::TypeId result, std::vector<nir::TypeId> types) {
+		const auto operands = types.size();
 		ext::ExtOpInfo op;
-		op.hasExpansion = true;
+		op.nativeFallback = fallback;
 		op.name = name;
-		op.sig.operands = operands;
+		op.sig.operands = static_cast<uint8_t>(operands);
 		op.sig.result = result;
+		op.sig.operandTypes = std::move(types);
 		if (operands <= 2) {
 			op.shape.a = ext::FieldKind::Value;
 			op.shape.b = operands == 2 ? ext::FieldKind::Value : ext::FieldKind::Unused;
@@ -157,10 +175,11 @@ const PairExtension pairExtension = [] {
 		}
 		return registry.registerOp(op);
 	};
-	pair.make = operation("captest.make_pair", 2, pair.type);
-	pair.add = operation("captest.add_pair", 2, pair.type);
-	pair.sum = operation("captest.sum_pair", 1, nir::TypeId::I64);
-	pair.sumAll = operation("captest.sum_all", 3, nir::TypeId::I64);
+	const auto word = nir::TypeId::I64;
+	pair.make = operation("captest.make_pair", reinterpret_cast<void*>(&makePair), pair.type, {word, word});
+	pair.add = operation("captest.add_pair", reinterpret_cast<void*>(&addPair), pair.type, {pair.type, pair.type});
+	pair.sum = operation("captest.sum_pair", reinterpret_cast<void*>(&sumPair), word, {pair.type});
+	pair.sumAll = operation("captest.sum_all", reinterpret_cast<void*>(&sumAll), word, {word, word, word});
 #ifdef ENABLE_MLIR_BACKEND
 	registerPairLowering(pair);
 #endif
@@ -670,13 +689,6 @@ TEST_CASE("C API: values of a type of a plugin", "[c-api][ir]") {
 	for (const auto* backend : backends()) {
 		DYNAMIC_SECTION(backend) {
 			const Engine engine(nautilus_engine_create(withOption("engine.backend", backend).get()));
-			if (std::string_view(backend) != "mlir") {
-				// the backends that have no way to keep the value say so
-				CHECK(nautilus_ir_compile(engine.get(), module.get(), nullptr) == nullptr);
-				CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_COMPILATION_FAILED);
-				CHECK(lastError().find("extension") != std::string::npos);
-				continue;
-			}
 			for (const auto* m : {&module, &reread}) {
 				const Executable executable(nautilus_ir_compile(engine.get(), m->get(), nullptr));
 				INFO(lastError());
@@ -726,7 +738,7 @@ TEST_CASE("C API: mistakes with a type of a plugin", "[c-api][ir]") {
 	CHECK(addFunction(structured, "f", I64, {pair}) == nullptr);
 	CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_INVALID_ARGUMENT);
 
-	// a module that only copies them has no operation of the plugin that a backend would reject
+	// a module that only copies them has no operation of the plugin
 	const IrModule copying(nautilus_ir_module_create());
 	const auto copy = add(copying, "copy", NAUTILUS_TYPE_VOID, {PTR, PTR});
 	const NautilusIrValue store[] = {param(copy, 1), nautilus_ir_build_load(copy, pair, param(copy, 0))};
@@ -737,17 +749,16 @@ TEST_CASE("C API: mistakes with a type of a plugin", "[c-api][ir]") {
 		DYNAMIC_SECTION(backend) {
 			const Engine engine(nautilus_engine_create(withOption("engine.backend", backend).get()));
 			const Executable executable(nautilus_ir_compile(engine.get(), copying.get(), nullptr));
-			CHECK((executable != nullptr) == (std::string_view(backend) == "mlir"));
-			if (executable != nullptr) {
-				alignas(16) int64_t from[2] = {3, 4}, to[2] = {0, 0};
-				NautilusScalar source {}, target {}, result;
-				source.type = target.type = PTR;
-				source.as.ptr = from;
-				target.as.ptr = to;
-				CHECK(call(executable, "copy", {source, target}, result) == NAUTILUS_OK);
-				CHECK(to[0] == 3);
-				CHECK(to[1] == 4);
-			}
+			INFO(lastError());
+			REQUIRE(executable != nullptr);
+			alignas(16) int64_t from[2] = {3, 4}, to[2] = {0, 0};
+			NautilusScalar source {}, target {}, result;
+			source.type = target.type = PTR;
+			source.as.ptr = from;
+			target.as.ptr = to;
+			CHECK(call(executable, "copy", {source, target}, result) == NAUTILUS_OK);
+			CHECK(to[0] == 3);
+			CHECK(to[1] == 4);
 		}
 	}
 }

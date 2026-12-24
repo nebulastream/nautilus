@@ -20,6 +20,7 @@ bug because every generated program is fully defined by construction.
 | `EvalNative.hpp`   | Independent C++ ground-truth interpreter (the oracle), templated on the value type, plus a bespoke enum-domain oracle. |
 | `EvalNautilus.hpp` | Walks the same AST emitting `val<T>` ops for tracing/compilation; plus a bespoke enum-domain evaluator. |
 | `Harness.hpp`      | Shared differential check (`checkOne`/`runOne`) used by both drivers; dispatches each input to the right `T` and kernel signature shape (see "Kernel signature space"). |
+| `Reproducer.hpp`, `Symbols.hpp` | The pre-SSA NIR image and the call of a finding, and the names of the callees in it (see "Reproducing in the playground"). |
 | `FuzzMain.cpp`     | `LLVMFuzzerTestOneInput`: coverage-guided libFuzzer entry point. |
 | `ReplayMain.cpp`   | Plain-`main` driver: replay saved inputs, smoke corpus, or `--survey`. |
 | `SeedGen.cpp`      | `nautilus-fuzz-seedgen`: regenerates `corpus/`, or `--check`s it is current (see "Seed corpus and dictionary"). |
@@ -45,6 +46,24 @@ bug because every generated program is fully defined by construction.
     how many distinct bug classes exist (e.g. an `i8`-only bug breaks out from an
     `f64`-only one instead of merging into one bucket; an option-gated miscompile
     breaks out from a plain backend bug — see [Config sweep](#config-sweep)).
+
+## GPU mode
+
+`nautilus-gpu-fuzz-replay` (and `nautilus-gpu-fuzz` with `-DENABLE_FUZZING=ON`) are the same drivers with another check,
+`plugins/gpu/test/fuzz/GpuHarness.hpp`. They belong to a build with `-DENABLE_GPU_PLUGIN=ON`. Every thread of a launch
+evaluates the generated program on its own slice of the buffer; the threads of a block may then exchange their results
+through shared memory, shuffle and vote within the warp, and combine them with atomics. The oracle is the one of this
+directory, run once per thread. What device code does not have is replaced before the program is used: calls, the
+address of the buffer, and `f64` outside programs over `f64`.
+
+- **Peers:** the interpreter, `cpu` with every host backend, `emulator`, `cuda` and `metal`. The last two are the
+  hardware if there is any, otherwise the generated source compiled for the host (Clang only). The first line of the
+  output says which, and whether NVRTC also compiled every CUDA source.
+- `NAUTILUS_FUZZ_EDGE_ARITH=1` compares unguarded divisions with the values of D19 instead of expecting exceptions.
+- `NAUTILUS_FUZZ_BACKENDS` takes the names of the devices (`cpu,metal`).
+- A Metal device may flush denormal floats, so there an `f32` program whose result changes with that is not compared.
+- ctest runs `gpu-fuzz-smoke` and `gpu-fuzz-smoke-edge-arith` in every CI leg with the plugin. The corpus is small
+  because two compiler processes run per program.
 
 ## Explicit and implicit control flow
 
@@ -613,11 +632,15 @@ titles, and `nautilus-fuzz-replay --survey` buckets all use it.
 | Variable | Effect |
 |----------|--------|
 | `NAUTILUS_FUZZ_SAVE_LOAD=1` | Save/load mode (M5.5): the kernel of every config on the default pipeline, in every signature shape, is also compiled as a module, saved with `saveModule`, loaded on a fresh engine of the same config with `loadModule` and run against the same oracle; a disagreement is a finding of the config `<label>+save-load`. The promoting `tiered` peers are left out: their tiers are peers of their own. Compiles each kernel twice, so it is off by default (ctest and the `fuzz-replay-smoke` job run the smoke corpus with it on every backend but `cpp`, and the weekly sweep has a variant for it with all of them). |
+| `NAUTILUS_FUZZ_CACHE=1` | Cache mode (M5.7), in builds with `ENABLE_CACHE_PLUGIN=ON`: every arity kernel of every NIR config is also compiled through the cache plugin four times: cold, again on the same engine (must hit L0), on a fresh engine under the same key (must hit L1) and, for `mlir`, under another key (must hit L2). Each result runs against the same oracle; a disagreement is a finding of the config `<label>+cache-…`, a missing hit is an error. ctest and the `fuzz-replay-smoke` job run 500 programs of the smoke corpus with it (`fuzz-replay-smoke-cache`) on every backend but `cpp`. |
 | `NAUTILUS_FUZZ_EDGE_ARITH=1` | Edge-arithmetic mode (D10/D11, `docs/plans/nautilus-0.4/06-semantics.md` §4): the programs use the integer operators as `val<T>` defines them instead of steering around their edge cases. Divisors are not forced away from 0 and -1, shift amounts are not masked by the program, and a float is cast to an integer directly. The oracle computes the defined result (the shift amount masked to the promoted width, the cast saturating with NaN as 0) and throws where D10 does: a division or remainder by zero, or of the minimum by -1. Every peer then has to throw `nautilus::ArithmeticException`; one that returns a value, or throws where the oracle has one, is a finding. The interpreter (it runs the C++ operators on the host) and the peers on the 0.3 tracer (they keep the 0.3 semantics) are left out, which is why this is a mode beside the default sweep and not a replacement of it. `nautilus-fuzz-replay` reports how many programs threw. ctest runs the smoke corpus with it as `fuzz-replay-smoke-edge-arith`, and so does the `fuzz-replay-smoke` job. |
+| `NAUTILUS_FUZZ_EXTENSIONS=1` | Extension mode (`docs/plans/nautilus-0.4/04-extensions.md` §5): the operators, comparisons and selects of the programs run on `val<vec<T>>` (float, double, int32_t, int64_t) or `val<__int128>` (every integer type), and the merged value of an `if` and the accumulator of a loop are kept in that type. The oracle is unchanged. Every compiling backend gets three more configs: the native fallbacks alone, the same on the 0.3 tracer, and the traits of the operations ignored. Needs the `simd` and `builtin` plugins in the build. ctest runs 500 programs of the smoke corpus with it as `fuzz-replay-smoke-extensions`, and so does the `fuzz-replay-smoke` job. |
 | `NAUTILUS_FUZZ_BACKENDS=a,b` | Restrict the differential peers to these backends (e.g. `interpreter,tbc`); an empty selection is a startup error. |
 | `NAUTILUS_FUZZ_STRICT=1` | Stop tolerating [known findings](#known-findings) (to reproduce or minimize one, or check it is fixed). |
 | `NAUTILUS_FUZZ_DUMP=1` | Dump every compilation stage to the console (triage a replayed finding). |
 | `NAUTILUS_FUZZ_LOG=1` | Keep the engine's info-level logging in `nautilus-fuzz` (silenced to warnings by default). |
+| `NAUTILUS_FUZZ_REPRODUCER=<prefix>` | A finding leaves `<prefix>.nirimg` and `<prefix>.json` ([Reproducing in the playground](#reproducing-in-the-playground)). Traces every kernel twice, so it is for replays; `run-fuzz.sh` sets it in its triage. |
+| `NAUTILUS_FUZZ_INJECT_FAULT=1` | Tests only: every traced kernel computes its result plus one (`bool`: the negation), so every compiling peer has a finding whose fault is in the trace. |
 | `NAUTILUS_FUZZ_SELFTEST=1` | `nautilus-fuzz` only: turn every input into a synthetic finding (the crash-pipeline canary). |
 | `NAUTILUS_FUZZ_ITERATIONS=N` | `nautilus-fuzz-replay` only: size of the built-in smoke corpus (default 2000). |
 | `NAUTILUS_IR_VERIFY=1` | Run the IR verifier after every pass, and the NIR verifier on the recorded and the converted module, and fail on errors. ctest runs the smoke corpus with it as `fuzz-replay-smoke-verify`, without `cpp`. |
@@ -717,10 +740,12 @@ never inserted, so buffer lengths are unaffected).
     the seed corpus through libFuzzer with the dictionary (`-runs=0`: seeds
     only, no mutation, so the gate stays deterministic).
 - **Weekly sweep** (`.github/workflows/fuzz-weekly.yml`): every Monday (plus
-  on-demand via `workflow_dispatch`, with a configurable time budget), five
+  on-demand via `workflow_dispatch`, with a configurable time budget), six
   variants — plain, AddressSanitizer, UndefinedBehaviorSanitizer, and the plain
-  build in the edge-arithmetic mode (`NAUTILUS_FUZZ_EDGE_ARITH=1`) and in the
-  save/load mode (`NAUTILUS_FUZZ_SAVE_LOAD=1`) — each run `run-fuzz.sh` for 2h (default) on all runner cores. The minimized corpus
+  build in the edge-arithmetic mode (`NAUTILUS_FUZZ_EDGE_ARITH=1`), the
+  extension mode (`NAUTILUS_FUZZ_EXTENSIONS=1`) and the save/load mode
+  (`NAUTILUS_FUZZ_SAVE_LOAD=1`) — each run `run-fuzz.sh` for 2h (default) on
+  all runner cores. The minimized corpus
   is cached between runs (shared by all variants), so coverage accumulates
   week over week instead of restarting from the seeds. Each variant's
   `summary.md` goes to the run's job summary; findings (reproducers, reports)
@@ -754,6 +779,30 @@ program + args into a fixed `forEachBackend` case under
 same tweak to `makeEngine(backend, tweak)` (e.g.
 `[](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); }`)
 in the regression test, or it will not reproduce.
+
+### Reproducing in the playground
+
+With `NAUTILUS_FUZZ_REPRODUCER=<prefix>` a finding also leaves its kernel as a
+**pre-SSA NIR image**, what tracing recorded before any pass or backend saw it:
+
+- `<prefix>.nirimg`: the image, with the native callees named (`Symbols.hpp`),
+  so another process can load it;
+- `<prefix>.json`: the backend and the options of the peer that disagreed, the
+  arguments and buffer it was called with, and what the oracle expects.
+
+`run-fuzz.sh` stores the pair of every finding as
+`findings/<n>/reproducer.{json,nirimg}`. The playground's MCP server takes the
+JSON as the `reproducer` argument of its tools (`tools/playground/README.md`):
+`run` repeats the call and reports the mismatch, `run` with other `backends`
+tells a wrong trace (all of them disagree) from a wrong backend (one does), and
+`stages` shows where the value goes wrong.
+
+The files are written before a peer compiles the kernel, so a peer that kills
+the process leaves them as well. A finding of the interpreter or of a peer on
+the 0.3 pipeline has no NIR; the JSON says so in `unavailable`. For a
+program that computes with the address of its buffer (`Kind::PtrToInt`) the
+expected value holds in the fuzzer's process only; its JSON has a `note` that
+says so.
 
 ### Regression inputs
 

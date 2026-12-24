@@ -50,6 +50,13 @@ TEST_CASE("data objects are aligned and deduplicated", "[nir][module]") {
 	REQUIRE(m.data[d1].byteOffset % 8 == 0);
 	REQUIRE(m.data[d1].byteOffset == 8);
 	REQUIRE(m.data[d1].size == 8);
+	// the address that compiled code gets is aligned, not only the offset
+	for (const uint32_t align : {32u, 64u, 4096u}) {
+		const auto d = m.internData(b, align);
+		REQUIRE(reinterpret_cast<uintptr_t>(m.dataBytes.data() + m.data[d].byteOffset) % align == 0);
+		const Module copy(m);
+		REQUIRE(reinterpret_cast<uintptr_t>(copy.dataBytes.data() + copy.data[d].byteOffset) % align == 0);
+	}
 }
 
 TEST_CASE("builder: SSA function with blocks and use counts", "[nir][builder]") {

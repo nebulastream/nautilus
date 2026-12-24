@@ -1,0 +1,50 @@
+; What the core does with values of vector types: constants of them, plain loads and stores, `select` and block arguments.
+nir 1.0
+extension "simd.load@1"
+extension "simd.reduce@1"
+extension "simd.add@1"
+extension "simd.count@1"
+
+func export @constant : () -> i32 {
+  alloca 64 align 16
+^b0:
+  %0 = alloca 0
+  store %0, x"01000000020000000300000004000000":!simd.vec<i32,4>
+  %2 = load %0 : !simd.vec<i32,4>
+  %3 = simd.add %2, x"0a0000000a0000000a0000000a000000":!simd.vec<i32,4> : !simd.vec<i32,4>
+  %4 = simd.reduce flags(0) %3 : i32
+  ret %4
+}
+
+func export @chosen : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = cmp.ne %0, 0:i32
+  %2 = select %1, x"01000000020000000300000004000000":!simd.vec<i32,4>, x"05000000050000000500000005000000":!simd.vec<i32,4>
+  %3 = simd.reduce flags(0) %2 : i32
+  ret %3
+}
+
+func export @masks : (i32) -> i64 {
+^b0(%0: i32):
+  %1 = cmp.ne %0, 0:i32
+  %2 = select %1, x"01000101":!simd.mask<4>, x"00010000":!simd.mask<4>
+  %3 = simd.count %2 : i64
+  ret %3
+}
+
+func export @argument : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = cmp.ne %0, 0:i32
+  condbr %1, ^b1(x"01000000020000000300000004000000":!simd.vec<i32,4>), ^b1(x"05000000050000000500000005000000":!simd.vec<i32,4>)
+^b1(%3: !simd.vec<i32,4>):
+  %4 = simd.reduce flags(0) %3 : i32
+  ret %4
+}
+
+; run @constant() = 50
+; run @chosen(1) = 10
+; run @chosen(0) = 20
+; run @masks(1) = 3
+; run @masks(0) = 1
+; run @argument(1) = 10
+; run @argument(0) = 20

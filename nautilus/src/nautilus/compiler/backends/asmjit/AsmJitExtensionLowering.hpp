@@ -6,7 +6,6 @@
 
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/options.hpp"
-#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -49,8 +48,6 @@ class ExtensionLowering {
 public:
 	virtual ~ExtensionLowering() = default;
 
-	[[nodiscard]] virtual bool lowersOperation(uint16_t opcode) const = 0;
-	[[nodiscard]] virtual bool lowersType(nir::TypeId type) const = 0;
 	/// Whether the operation reads or writes memory at its field `a` and asks for it with `addressOperand`.
 	[[nodiscard]] virtual bool accessesMemoryAtFirstOperand(uint16_t opcode) const = 0;
 
@@ -74,23 +71,30 @@ public:
 	virtual ::asmjit::BaseReg lower(const nir::Inst& inst) = 0;
 };
 
+/// What a plugin registers: which operations and types it lowers, and how to make the lowering of a module. What
+/// nobody lowers, the backend legalizes before (passes/Legalization.hpp).
+struct ExtensionLoweringFactory {
+	bool (*lowersOperation)(uint16_t opcode) = nullptr;
+	bool (*lowersType)(nir::TypeId type) = nullptr;
+	std::unique_ptr<ExtensionLowering> (*create)(const nir::Module& module, arch::Compiler& compiler,
+	                                             ExtensionOperands& operands, const engine::Options& options) = nullptr;
+};
+
 /// The extension lowerings of the process. Plugins register theirs from static initializers, before the first engine.
 class ExtensionLowerings {
 public:
-	using Factory =
-	    std::function<std::unique_ptr<ExtensionLowering>(const nir::Module& module, arch::Compiler& compiler,
-	                                                     ExtensionOperands& operands, const engine::Options& options)>;
-
 	static ExtensionLowerings& instance();
-	void registerFactory(Factory factory) {
-		factories_.push_back(std::move(factory));
+	void registerFactory(const ExtensionLoweringFactory& factory) {
+		factories_.push_back(factory);
 	}
-	[[nodiscard]] const std::vector<Factory>& factories() const {
+	[[nodiscard]] const std::vector<ExtensionLoweringFactory>& factories() const {
 		return factories_;
 	}
+	[[nodiscard]] bool lowersOperation(uint16_t opcode) const;
+	[[nodiscard]] bool lowersType(nir::TypeId type) const;
 
 private:
-	std::vector<Factory> factories_;
+	std::vector<ExtensionLoweringFactory> factories_;
 };
 
 /// The extension lowerings of one module: none unless it uses extension operations.
@@ -99,7 +103,6 @@ public:
 	ModuleExtensions(const nir::Module& module, arch::Compiler& compiler, ExtensionOperands& operands,
 	                 const engine::Options& options);
 
-	[[nodiscard]] ExtensionLowering* findOperation(uint16_t opcode) const;
 	/// The lowering of the operation or type; throws if there is none.
 	[[nodiscard]] ExtensionLowering& operation(uint16_t opcode) const;
 	[[nodiscard]] ExtensionLowering& type(nir::TypeId type) const;
@@ -114,7 +117,7 @@ public:
 	}
 
 private:
-	std::vector<std::unique_ptr<ExtensionLowering>> lowerings_;
+	std::vector<std::unique_ptr<ExtensionLowering>> lowerings_; ///< in the order of the factories
 };
 
 } // namespace nautilus::compiler::asmjit

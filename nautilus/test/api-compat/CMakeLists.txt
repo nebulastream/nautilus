@@ -32,8 +32,8 @@ endif ()
 
 # The examples (docs/plans/nautilus-0.4/16-implementation-plan.md, M1.10), copied unchanged. An example that pins no
 # backend runs on the default configuration; one that pins a backend is recorded here with it and runs only when that
-# backend is enabled. DemoBackends (compares every backend), DemoInliningPlugin (needs the Clang pass plugin) and DemoGPU
-# (needs the GPU plugin, which the suite does not build) are not copied.
+# backend is enabled. DemoBackends (compares every backend) and DemoInliningPlugin (needs the Clang pass plugin) are not
+# copied.
 if (ENABLE_TRACING)
     # api_compat_example(<name> <source> <pinned backend or NONE> [<plugin library>])
     function(api_compat_example name source pinned plugin)
@@ -82,4 +82,48 @@ if (ENABLE_TRACING)
             target_link_options(api_compat_demo_profiling PRIVATE -rdynamic)
         endif ()
     endif ()
+endif ()
+
+# 0.3's tests and demo of the GPU plugin (M7.7), with -DENABLE_GPU_PLUGIN=ON. The sources pin `engine.backend=metal`, the
+# way 0.3 named the device. Without a GPU, NAUTILUS_OPTIONS, which an engine layers over the options of the program,
+# names the host backends and a device on the host instead: the frozen kernels run on every one of them.
+if (ENABLE_TRACING AND ENABLE_GPU_PLUGIN)
+    add_executable(nautilus-api-compat-gpu-tests gpu/GPUExecutionTest.cpp)
+    target_include_directories(nautilus-api-compat-gpu-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/gpu)
+    target_link_libraries(nautilus-api-compat-gpu-tests PRIVATE nautilus nautilus-gpu Catch2::Catch2WithMain
+            nautilus-sanitizer-suppressions)
+    # 0.3's CMake file set it where the Metal backend had a device to run on
+    target_compile_definitions(nautilus-api-compat-gpu-tests PRIVATE ENABLE_METAL_EXECUTION)
+    catch_discover_tests(nautilus-api-compat-gpu-tests TEST_SPEC "~GPU Metal Execution Test"
+            TEST_PREFIX "api-compat: ")
+
+    add_executable(api_compat_demo_gpu examples/DemoGPU.cpp)
+    target_link_libraries(api_compat_demo_gpu PRIVATE nautilus nautilus-gpu nautilus-sanitizer-suppressions)
+    target_compile_definitions(api_compat_demo_gpu PRIVATE GPU_DEMO_BACKEND="metal")
+
+    set(gpuMetalTest nautilus-api-compat-gpu-tests "GPU Metal Execution Test")
+    if (APPLE AND ENABLE_METAL_BACKEND)
+        add_test(NAME "api-compat: GPU Metal Execution Test" COMMAND ${gpuMetalTest})
+        # The demo passes host arrays of 1024 bytes and does not say so. 0.3 copied 4096 bytes, past their end; 0.4 has no
+        # default and rejects such an argument.
+        add_test(NAME "api-compat: example api_compat_demo_gpu" COMMAND api_compat_demo_gpu)
+        set_tests_properties("api-compat: example api_compat_demo_gpu" PROPERTIES
+                ENVIRONMENT "NAUTILUS_OPTIONS=gpu.metal.bufferSize=1024")
+    endif ()
+    foreach (device cpu emulator)
+        foreach (backend asmjit tbc cpp mlir)
+            string(TOUPPER "ENABLE_${backend}_BACKEND" flag)
+            string(REPLACE "_CPP_" "_C_" flag "${flag}")
+            if (${flag})
+                set(gpuTests "api-compat: GPU Metal Execution Test on ${device} with ${backend}"
+                        "api-compat: example api_compat_demo_gpu on ${device} with ${backend}")
+                list(GET gpuTests 0 gpuTest)
+                list(GET gpuTests 1 gpuDemo)
+                add_test(NAME "${gpuTest}" COMMAND ${gpuMetalTest})
+                add_test(NAME "${gpuDemo}" COMMAND api_compat_demo_gpu)
+                set_tests_properties(${gpuTests} PROPERTIES
+                        ENVIRONMENT "NAUTILUS_OPTIONS=engine.backend=${backend}\;gpu.device=${device}")
+            endif ()
+        endforeach ()
+    endforeach ()
 endif ()

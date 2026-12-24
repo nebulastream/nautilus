@@ -12,6 +12,41 @@ TEST_CASE("Specialization plugin: linkable", "[specialization][smoke]") {
 	SUCCEED("nautilus-specialization plugin is built and linkable");
 }
 
+namespace nautilus::engine {
+
+val<int64_t> everyAssumption(val<int64_t*> a, val<int64_t*> b, val<int64_t> n) {
+	nautilus_assume(n > 2);
+	nautilus_assume_aligned(a, 8);
+	nautilus_assume_noalias(a, b);
+	nautilus_assume_range(n, 1, 100);
+	val<int64_t> sum = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		nautilus_assume_nonzero(n - i);
+		*a = i;
+		sum = sum + *b;
+	}
+	nautilus_assume_constant(*a, 3);
+	return sum + *a;
+}
+
+TEST_CASE("assumptions change no result on any backend", "[specialization][assume]") {
+	for (const auto& backend : nautilus::testing::availableBackends()) {
+		for (const bool fold : {true, false}) {
+			DYNAMIC_SECTION(backend << (fold ? "" : ", without folding")) {
+				auto engine = nautilus::testing::makeEngine(backend, [&](engine::Options& options) {
+					options.setOption("specialization.foldAssumptions", fold);
+				});
+				auto f = engine.registerFunction(everyAssumption);
+				int64_t a = 0, b = 10;
+				CHECK(f(&a, &b, 4) == 43);
+				CHECK(a == 3);
+			}
+		}
+	}
+}
+
+} // namespace nautilus::engine
+
 #ifdef ENABLE_TRACING
 
 namespace nautilus::engine {

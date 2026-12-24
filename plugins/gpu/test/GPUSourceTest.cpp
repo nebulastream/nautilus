@@ -1,6 +1,7 @@
 #include "common/DeviceFunctions.hpp"
 #include "common/SourceDevice.hpp"
 #include "nautilus/Engine.hpp"
+#include "nautilus/ModuleImage.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "partition/GpuPartition.hpp"
 #include <atomic>
@@ -32,6 +33,44 @@ TEST_CASE("Generated CUDA source on the host") {
 TEST_CASE("Generated Metal source on the host") {
 	auto engine = engineFor(gpu::DeviceKind::Metal);
 	deviceBehaviorTest(engine, gpu::DeviceKind::Metal, {.doubles = false, .wideAtomics = false});
+}
+
+/// The engine compiles device code on its promotion threads too, while the thread that registers a function compiles
+/// the next one.
+TEST_CASE("The source device compiles on several threads") {
+	gpu::testing::SourceDevice device(gpu::DeviceKind::Cuda);
+	std::atomic<uint32_t> correct {0};
+	std::vector<std::thread> threads;
+	for (uint32_t t = 0; t < 4; ++t) {
+		threads.emplace_back([&, t] {
+			for (uint32_t i = 0; i < 4; ++i) {
+				const uint32_t expected = 10 * t + i;
+				gpu::runtime::DeviceSource source;
+				source.source = "static void constant(unsigned* out) { *out = " + std::to_string(expected) + "u; }\n";
+				gpu::runtime::Kernel kernel;
+				kernel.name = "constant";
+				kernel.params = {{true, 8}};
+				source.kernels.push_back({"constant", kernel});
+				try {
+					auto module = device.load(source);
+					auto* out = static_cast<uint32_t*>(device.allocate(sizeof(uint32_t), true));
+					uint64_t argv = reinterpret_cast<uintptr_t>(out);
+					gpu::runtime::Launch launch;
+					launch.kernel = module->kernels.front().get();
+					launch.argv = &argv;
+					device.launch(launch);
+					correct += *out == expected;
+					device.release(out, true);
+				} catch (const gpu::GPUException&) {
+					// counted as not correct
+				}
+			}
+		});
+	}
+	for (auto& thread : threads) {
+		thread.join();
+	}
+	REQUIRE(correct == 16);
 }
 
 /// No kernel written with val<T> has a loop with two entries, but NIR allows one.
@@ -178,6 +217,46 @@ TEST_CASE("Modules that launch the same kernels in another order") {
 	CHECK(forward.second == 10);
 	CHECK(backward.first == 10);
 	CHECK(backward.second == 1);
+}
+
+static std::string deviceModuleOf(const CompiledModule& module) {
+	return std::get<std::string>(*module.getStatistics()->find("gpu.deviceModule"));
+}
+
+/// The process compiles device code once per module and toolchain, also for a module that was loaded instead of traced.
+TEST_CASE("Compiled device code is reused until the toolchain changes") {
+	const auto kind = GENERATE(gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal);
+	engineFor(kind); // installs the device
+	engine::Options options;
+	options.setOption("gpu.device", std::string(gpu::deviceName(kind)));
+	options.setOption("engine.backend", std::string("tbc")); // one tier, so one compile
+	options.setOption("engine.pointers.buildId", true);
+	engine::NautilusEngine engine(options);
+	auto compile = [&](engine::NautilusEngine& target) {
+		auto module = target.createModule();
+		module.registerFunction<void(val<uint32_t*>, val<bool>)>("launch", launchChosen<addOne, addTen>);
+		return module.compile();
+	};
+	const auto first = compile(engine);
+	CHECK(deviceModuleOf(first) == "compiled");
+	const auto compiles = gpu::statistics().deviceCompiles;
+	CHECK(deviceModuleOf(compile(engine)) == "reused");
+	const auto loaded = loadModule(engine, saveModule(first));
+	CHECK(deviceModuleOf(loaded) == "reused");
+	CHECK_FALSE(loaded.getStatistics()->contains("tracing.ms"));
+	CHECK(gpu::statistics().deviceCompiles == compiles);
+
+	// kernels that are timed are other kernels
+	options.setOption("gpu.kernelTiming", true);
+	engine::NautilusEngine timing(options);
+	CHECK(deviceModuleOf(compile(timing)) == "compiled");
+
+	auto& device = dynamic_cast<gpu::testing::SourceDevice&>(gpu::runtime::requireDevice(kind));
+	device.setToolchain("a newer driver");
+	const auto newer = compile(engine);
+	CHECK(deviceModuleOf(newer) == "compiled");
+	device.setToolchain("host");
+	CHECK(deviceModuleOf(compile(engine)) == "reused"); // of the first one, which is alive
 }
 
 static uint32_t hostValues[2] = {3, 4};

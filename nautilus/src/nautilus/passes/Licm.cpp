@@ -15,14 +15,15 @@ namespace {
 /// Whether the instruction may move to the preheader: it has a result, no effect, cannot throw, and reads no memory.
 /// Loads, stores and calls with effects stay where they are (no alias analysis); a call with all the guarantee bits
 /// of 13 §4.6.2 (`pure` and `noUnwind`) may be hoisted, as the freedom to optimize states.
-bool hoistable(const MInst& mi, const nir::Module& m) {
+bool hoistable(const MInst& mi, const nir::Module& m, bool useExtensionTraits) {
 	const auto& inst = mi.inst;
 	if (static_cast<nir::TypeId>(inst.type) == nir::TypeId::Void) {
 		return false;
 	}
 	if (inst.op >= nir::FIRST_EXTENSION_OP) {
 		auto* info = ext::ExtensionRegistry::instance().op(inst.op);
-		return info != nullptr && info->effects == ext::EffectClass::None;
+		return useExtensionTraits && info != nullptr && info->effects == ext::EffectClass::None &&
+		       (info->traits & ext::TraitPure) != 0;
 	}
 	const auto* info = nir::coreOpInfo(inst.op);
 	if (info == nullptr || (info->flags & (nir::OpTerminator | nir::OpPreSSAOnly)) != 0) {
@@ -49,7 +50,8 @@ bool hoistable(const MInst& mi, const nir::Module& m) {
 }
 
 /// Hoists the invariant instructions of one loop. Returns how many moved. Invalidates the CFG.
-size_t hoistFromLoop(MutableFunction& fn, const Cfg& cfg, const Loop& loop, const nir::Module& m) {
+size_t hoistFromLoop(MutableFunction& fn, const Cfg& cfg, const Loop& loop, const nir::Module& m,
+                     bool useExtensionTraits) {
 	std::vector<uint32_t> defBlock(fn.nextUid, NONE);
 	for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
 		for (const auto& mi : fn.blocks[b].insts) {
@@ -78,7 +80,7 @@ size_t hoistFromLoop(MutableFunction& fn, const Cfg& cfg, const Loop& loop, cons
 	std::vector<std::pair<uint32_t, uint32_t>> found; // block uid, instruction uid
 	for (uint32_t b : loop.body) {
 		for (const auto& mi : fn.blocks[b].insts) {
-			if (!hoistable(mi, m) ||
+			if (!hoistable(mi, m, useExtensionTraits) ||
 			    (endsExtensionValues && nir::isExtension(static_cast<nir::TypeId>(mi.inst.type)))) {
 				continue;
 			}
@@ -149,7 +151,7 @@ public:
 			auto fn = decode(in, f);
 			size_t n = 0;
 			if (std::find(candidates.begin(), candidates.end(), f) != candidates.end()) {
-				n = hoistLoops(fn, in);
+				n = hoistLoops(fn, in, context.options.getOptionOrDefault("ir.extensionTraits", true));
 			}
 			total += n;
 			encode(fn, out);
@@ -183,7 +185,7 @@ private:
 		return false;
 	}
 
-	static size_t hoistLoops(MutableFunction& fn, const nir::Module& m) {
+	static size_t hoistLoops(MutableFunction& fn, const nir::Module& m, bool useExtensionTraits) {
 		size_t total = 0;
 		std::set<uint32_t> done; // header uids already processed
 		while (true) {
@@ -200,7 +202,7 @@ private:
 				return total;
 			}
 			done.insert(fn.blocks[next->header].uid);
-			total += hoistFromLoop(fn, cfg, *next, m);
+			total += hoistFromLoop(fn, cfg, *next, m, useExtensionTraits);
 		}
 	}
 };

@@ -49,6 +49,19 @@ struct Scratch {
 	std::vector<std::pair<uint32_t, uint32_t>> stack;
 };
 
+/// What the extension operations of a function do: they never throw and always return, but they may access memory.
+[[gnu::noinline, gnu::cold]] void addExtensionEffects(std::span<const Inst> insts, Local& local) {
+	for (const auto& inst : insts) {
+		if (inst.op < FIRST_EXTENSION_OP) {
+			continue;
+		}
+		const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
+		const auto effects = info != nullptr ? info->effects : ext::EffectClass::ReadWrite;
+		local.reads |= effects == ext::EffectClass::Read || effects == ext::EffectClass::ReadWrite;
+		local.writes |= effects == ext::EffectClass::Write || effects == ext::EffectClass::ReadWrite;
+	}
+}
+
 Local analyze(const Module& m, uint32_t f, Scratch& scratch) {
 	Local local;
 	const auto insts = m.functionInsts(f);
@@ -107,16 +120,6 @@ Local analyze(const Module& m, uint32_t f, Scratch& scratch) {
 			break;
 		}
 		default:
-			if (inst.op >= FIRST_EXTENSION_OP) {
-				const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
-				if (info == nullptr) {
-					local.opaque = true;
-				} else {
-					using enum ext::EffectClass;
-					local.reads |= info->effects == Read || info->effects == ReadWrite;
-					local.writes |= info->effects == Write || info->effects == ReadWrite;
-				}
-			}
 			break;
 		}
 	}
@@ -178,11 +181,22 @@ Local analyze(const Module& m, uint32_t f, Scratch& scratch) {
 InferenceStatistics inferAttributes(const Module& m, std::vector<FunctionRecord>& functions,
                                     std::vector<CalleeRecord>& callees) {
 	InferenceStatistics stats;
+	// only internal functions get attributes, and most modules have none: a single exported function
+	if (std::none_of(functions.begin(), functions.end(), [](const FunctionRecord& record) {
+		    return record.visibility == static_cast<uint8_t>(Visibility::Internal);
+	    })) {
+		return stats;
+	}
 	const uint32_t count = static_cast<uint32_t>(m.functions.size());
 	std::vector<Local> locals(count);
 	static thread_local Scratch scratch;
 	for (uint32_t f = 0; f < count; ++f) {
 		locals[f] = analyze(m, f, scratch);
+	}
+	if (extensionBits(m.insts) != 0) [[unlikely]] {
+		for (uint32_t f = 0; f < count; ++f) {
+			addExtensionEffects(m.functionInsts(f), locals[f]);
+		}
 	}
 
 	// strongly connected components of the call graph (Tarjan, iterative); a component is complete when all of its

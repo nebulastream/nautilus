@@ -42,7 +42,8 @@ puts an assigning block before the block that declared a variable (a constant re
 `TraceContext` + `toPreSSA`; the module then goes through verification and conversion into an empty IR graph for the
 `nirtbc` pseudo-backend. Tests run it as the `nir-direct` / `nir-direct-jit` backends, the fuzzer as peers. When the
 layout puts an assigning block before the block that declared a variable (a constant reached again on the second
-path), `emitFunction` hoists the declaration to the entry block and leaves an assign at the original site.
+path), `emitFunction` hoists the declaration to the entry block and leaves an assign at the original site (for a
+pointer constant, its `ptr.const` and the assign).
 
 **Debug sections (D14).** With `debug`, `perf` or `perf.sample` the tracer writes the optional debug sections of the
 module (13 §4.9) in `SessionState::emitDebugData`, once per function: the region table (`debugRegions`: name, call-site

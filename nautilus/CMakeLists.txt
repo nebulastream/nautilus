@@ -142,6 +142,10 @@ if (ENABLE_LOGGING AND USE_EXTERNAL_SPDLOG)
 else ()
     set(NAUTILUS_EXPORT_EXTERNAL_SPDLOG OFF)
 endif ()
+set(NAUTILUS_EXPORT_FFI OFF)
+if (TARGET nautilus::ffi)
+    set(NAUTILUS_EXPORT_FFI ON)
+endif ()
 configure_package_config_file(
         ${PROJECT_SOURCE_DIR}/cmake/nautilusConfig.cmake.in
         ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}-config.cmake
@@ -157,6 +161,10 @@ install(FILES
         ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}-config-version.cmake
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}"
 )
+if (NAUTILUS_EXPORT_FFI)
+    install(FILES ${PROJECT_SOURCE_DIR}/cmake/FindNautilusFFI.cmake
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}")
+endif ()
 
 install(DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/include/${PROJECT_NAME}/
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${PROJECT_NAME})

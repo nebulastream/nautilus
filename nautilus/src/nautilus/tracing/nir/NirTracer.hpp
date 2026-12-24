@@ -91,6 +91,10 @@ public:
 	void traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) override;
 	TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs,
 	                          const std::vector<uint32_t>& immediates, uint8_t flags) override;
+	bool tracesExtensionTypes() const override {
+		return true;
+	}
+	TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes) override;
 	TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align) override;
 	TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align) override;
 	TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry) override;

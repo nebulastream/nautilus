@@ -160,6 +160,128 @@ The result payload contains ordered `stages` (`{key, title, phase, lang,
 order, text, truncated}`), `diagnostics` (failure phase + captured
 stdout/stderr; clang errors map onto editor squiggles), and `timings`.
 
+## MCP server for agents
+
+`tools/playground/server/src/mcp` serves the playground to coding agents over
+the [Model Context Protocol](https://modelcontextprotocol.io). It is a process
+that its client starts and talks to over stdin and stdout; it opens no port,
+and the hosted API server has no route to it. Every call runs in a container
+of its own with the limits of the hosted service (see "Threat model &
+sandboxing"); there is no mode without the container.
+
+| Tool | Returns |
+|---|---|
+| `compile` | the functions with their signatures and the compile statistics, or the diagnostics of clang, the NIR parser, the verifier or the pipeline |
+| `stages` | the output of every stage: traced NIR, NIR after conversion and after each pass that changed it, backend output (`stages` selects some of them) |
+| `run` | the result, the buffers after the call and any exception of the functions that `calls` names; with `expect`, also whether that is what was expected |
+| `benchmark` | compile time and statistics, and the execution time of `calls`, per backend |
+| `explain` | the `explain()` report, as JSON and as text |
+
+### Setup
+
+Build the runner image once (see "Local development") and the server:
+
+```sh
+cd tools/playground/server && npm ci && npm run build
+```
+
+Then register it with the client, with the absolute path of the checkout. For
+Claude Code that is
+`claude mcp add nautilus-playground -- node /path/to/nautilus/tools/playground/server/dist/mcp/index.js`;
+most other clients read a file like this:
+
+```json
+{
+  "mcpServers": {
+    "nautilus-playground": {
+      "command": "node",
+      "args": ["/path/to/nautilus/tools/playground/server/dist/mcp/index.js"]
+    }
+  }
+}
+```
+
+`RUNNER_IMAGE`, `SANDBOX_CMD`, `CONTAINER_TIMEOUT_MS`, `JOB_ROOT`,
+`MAX_CONCURRENCY` and `SOURCE_MAX_BYTES` can be set in the `env` of that entry
+and mean what they mean for the API server. The image is never pulled.
+
+### Input
+
+A call names its module once:
+
+- `cpp`: a translation unit with `playground_register`, as in the web UI;
+- `nir`: NIR text;
+- `imagePath` or `imageBase64`: a NIR image, SSA (`saveModule`) or pre-SSA;
+- `reproducer`: the JSON file that the fuzzer writes for a finding.
+
+`backends` lists where to compile (`asmjit` if it is left out), `options` sets
+engine options by their names in `docs/options.md`, and `timeoutSeconds` lowers
+the time limit. For example, to compare two backends:
+
+```json
+{
+  "nir": "nir 1.0\n\nfunc export @f : (i32) -> i32 {\n^b0(%0: i32):\n  %1 = add %0, 1:i32\n  ret %1\n}\n",
+  "backends": ["asmjit", "tbc"],
+  "calls": [{"function": "f", "args": [41], "expect": {"result": 42}}]
+}
+```
+
+Arguments are JSON numbers and booleans, or strings for what JSON cannot say
+exactly (`"9223372036854775807"`, `"0x1.8p+1"`, `"nan"`, `"null"`); a pointer
+parameter takes `{"buffer": "i32", "values": [1, 2, 3]}`.
+
+Unlike the web UI, which still shows the 0.3 pipeline, the tools run the NIR
+pipeline, the default of the engine.
+
+Every backend is served by a process of its own inside the container: one that
+crashes or does not end is reported as such, and the others still answer. An
+answer is a tool error (`isError`) if anything failed that was not expected: a
+compile, a call that threw, a crash, a timeout, wrong arguments. A result that
+does not match `expect` is not an error but the answer (`"matches": false`).
+
+### What a module may refer to
+
+An image or NIR text comes from another process, so the runner applies the
+rules of `loadModule` to both, and rejects the module if any fails: the checks
+of the loader and the verifier, no raw address or value of the process that
+wrote it (`NIR-L014`), and only native functions the runner knows by name.
+Those are the callees of the fuzzer (`nautilus/test/fuzz/Symbols.hpp`); a
+module that calls others has to be given as C++.
+
+The container is the boundary, not these checks: C++ runs arbitrary code in
+it, including in the process that writes the answer.
+
+### Reproducing a fuzzer finding
+
+```sh
+NAUTILUS_FUZZ_REPRODUCER=/tmp/finding nautilus-fuzz-replay crash-1234
+```
+
+leaves `/tmp/finding.json` and the pre-SSA image `/tmp/finding.nirimg`
+(`nautilus/test/fuzz/README.md`). `run` with
+`{"reproducer": "/tmp/finding.json"}` repeats the call on the backend that
+disagreed; add `backends` to see whether the others agree, and use `stages` to
+find where.
+
+### Tests
+
+`npm test` covers the protocol and the arguments and needs nothing else.
+`npm run test:e2e` runs every tool against the real runner; it needs docker,
+the runner image and, in `FUZZ_REPLAY`, the path of `nautilus-fuzz-replay`
+(`-DENABLE_FUZZER_REPLAY=ON`). `E2E_BACKENDS` lists the backends of the image
+to use (`asmjit,tbc,cpp`). An image can be made from a runner that was built
+outside of docker, which is what CI does:
+
+```sh
+cmake -S tools/playground/runner -B build/runner/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21 -DENABLE_MLIR_BACKEND=OFF
+cmake --build build/runner/build --target playground-dist
+docker build -f tools/playground/runner/Dockerfile.runner \
+  --build-context build=build/runner -t nautilus-playground-runner .
+```
+
+(on Ubuntu 24.04, the system of the image).
+
 ## Plugins
 
 The runner image ships the `nautilus-std`, `nautilus-simd`, and
@@ -181,4 +303,5 @@ and compiles it automatically.
 ## Not in v1 (planned)
 
 - Dark mode
-- Execution panel (run compiled functions with user-provided arguments)
+- Execution panel (run compiled functions with user-provided arguments; the
+  MCP server's `run` does)

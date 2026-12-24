@@ -132,9 +132,10 @@ LLVMIROptimizer::LLVMIROptimizer() = default;
 LLVMIROptimizer::~LLVMIROptimizer() = default;
 
 std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipeline(const engine::Options& options,
-                                                                                    const DumpHandler& handler) {
+                                                                                    const DumpHandler& handler,
+                                                                                    llvm::TargetMachine* machine) {
 	// Return LLVM optimizer pipeline.
-	return [options, &handler](llvm::Module* llvmIRModule) {
+	return [options, &handler, machine](llvm::Module* llvmIRModule) {
 		// Currently, we do not increase the sizeLevel requirement of the
 		// optimizingTransformer beyond 0.
 		constexpr int SIZE_LEVEL = 0;
@@ -150,10 +151,19 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 		// The target machine of this thread is reused from compile to compile (M4.5); the pipeline runs
 		// synchronously on the compiling thread. The `mlir.targetCpu` option pins the CPU (and drops the host
 		// feature set) so IR-generation and optimization decisions -- most visibly the LLVM loop vectorizer's width --
-		// are deterministic across machines, which the LLVM IR reference tests rely on.
-		llvm::TargetMachine* targetMachinePtr = &MLIRThreadState::current().targetMachine(
-		    pinnedCpu,
-		    debugInfoForCodegen.enableDebug ? llvm::CodeGenOptLevel::Less : llvm::CodeGenOptLevel::Aggressive);
+		// are deterministic across machines, which the LLVM IR reference tests rely on. `engine.mlir.targetCpu` is the
+		// option for users: the CPU with all of its features (07-serialization.md §2).
+		const auto codegenLevel =
+		    debugInfoForCodegen.enableDebug ? llvm::CodeGenOptLevel::Less : llvm::CodeGenOptLevel::Aggressive;
+		llvm::TargetMachine* targetMachinePtr = machine;
+		if (targetMachinePtr == nullptr) {
+			auto& state = MLIRThreadState::current();
+			targetMachinePtr =
+			    pinnedCpu.empty()
+			        ? &state.targetMachineFor(options.getOptionOrDefault<std::string>("engine.mlir.targetCpu", "host"),
+			                                  codegenLevel)
+			        : &state.targetMachine(pinnedCpu, codegenLevel);
+		}
 
 		// Add target-specific attributes to all non-declaration functions in the module.
 		for (auto& func : *llvmIRModule) {

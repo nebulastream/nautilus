@@ -28,12 +28,6 @@ public:
 	/// Makes the calls after `first` clobber all vector registers: a callee preserves only the lower halves of v8-v15.
 	static void clobberVectorsInCalls(::asmjit::BaseNode* first);
 
-	[[nodiscard]] bool lowersOperation(uint16_t opcode) const override {
-		return simd::isVectorOp(opcode);
-	}
-	[[nodiscard]] bool lowersType(nir::TypeId type) const override {
-		return simd::shapeOf(type).has_value();
-	}
 	[[nodiscard]] bool accessesMemoryAtFirstOperand(uint16_t opcode) const override;
 	void beginFunction(::asmjit::FuncNode* function, std::span<const nir::Inst> insts) override;
 	void endFunction(::asmjit::FuncNode* function) override;

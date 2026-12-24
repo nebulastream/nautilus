@@ -29,7 +29,7 @@ typedef struct NautilusOpaqueEngine* NautilusEngineRef;
 typedef struct NautilusOpaqueExecutable* NautilusExecutableRef;
 
 /* Creates an engine. `options` (may be NULL) is copied. Fails with NAUTILUS_ERROR_UNAVAILABLE if "engine.backend" names
- * a backend this build does not have, and with NAUTILUS_ERROR_INVALID_ARGUMENT if "engine.Compilation" is false: a
+ * a backend this build does not have, and with NAUTILUS_ERROR_INVALID_ARGUMENT if "engine.compilation" is false: a
  * module built through the C API has no uncompiled form to run. */
 NAUTILUS_C_API NautilusEngineRef nautilus_engine_create(NautilusOptionsRef options);
 NAUTILUS_C_API void nautilus_engine_dispose(NautilusEngineRef engine);

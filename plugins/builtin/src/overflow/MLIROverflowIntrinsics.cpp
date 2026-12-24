@@ -33,6 +33,19 @@ bool scalar(NirIntrinsicCall& call) {
 	return emit<Op>(call, lhs, rhs, argument(call, 2), alignment);
 }
 
+// The flag alone, of the traced operation: (a, b). The wrapped result is a core instruction, and GVN merges it with the
+// one computed here.
+template <typename Op>
+bool test(NirIntrinsicCall& call) {
+	auto& b = call.builder;
+	auto loc = b->getUnknownLoc();
+	auto lhs = argument(call, 0);
+	auto structType = ::mlir::LLVM::LLVMStructType::getLiteral(b->getContext(), {lhs.getType(), b->getI1Type()});
+	auto pair = Op::create(*b, loc, structType, lhs, argument(call, 1));
+	call.result = ::mlir::LLVM::ExtractValueOp::create(*b, loc, pair, 1);
+	return true;
+}
+
 // 128-bit operands in memory: (a*, b*, out*), any alignment.
 template <typename Op>
 bool wide(NirIntrinsicCall& call) {
@@ -55,6 +68,12 @@ public:
 		ADD(add_overflow_i64_impl, scalar<SAddWithOverflowOp>);
 		ADD(sub_overflow_i64_impl, scalar<SSubWithOverflowOp>);
 		ADD(mul_overflow_i64_impl, scalar<SMulWithOverflowOp>);
+		ADD(add_overflows_i32_impl, test<SAddWithOverflowOp>);
+		ADD(sub_overflows_i32_impl, test<SSubWithOverflowOp>);
+		ADD(mul_overflows_i32_impl, test<SMulWithOverflowOp>);
+		ADD(add_overflows_i64_impl, test<SAddWithOverflowOp>);
+		ADD(sub_overflows_i64_impl, test<SSubWithOverflowOp>);
+		ADD(mul_overflows_i64_impl, test<SMulWithOverflowOp>);
 		ADD(add_overflow_i128_impl, wide<SAddWithOverflowOp>);
 		ADD(sub_overflow_i128_impl, wide<SSubWithOverflowOp>);
 		ADD(mul_overflow_i128_impl, wide<SMulWithOverflowOp>);

@@ -141,6 +141,7 @@ Common build options (see `CMakeLists.txt` for the full list):
 | `ENABLE_ASMJIT_BACKEND` | ON on x86-64 and AArch64 hosts, OFF elsewhere | Enable the AsmJit backend (the tier-0 default where it exists; `tbc` is the default elsewhere) |
 | `ENABLE_BUILTIN_PLUGIN` | ON | Enable the compiler builtins plugin (memory prefetch) |
 | `ENABLE_GPU_PLUGIN` | OFF | Enable the GPU plugin (kernels on CUDA and Metal devices, and on the host for tests) |
+| `ENABLE_LINT_PLUGIN` | OFF | Enable the clang-tidy checks for code that is traced wrongly ([`plugins/lint`](plugins/lint/README.md)) |
 
 More runnable examples, including backend selection, runtime calls, and
 plugins, are available in [`example/`](example).
@@ -154,21 +155,23 @@ The [`docs/`](docs) directory has in-depth guides:
 | [Getting Started](docs/getting-started.md) | Full walkthrough of the tracing-to-execution pipeline |
 | [Value Types (`val<T>`)](docs/val-type.md) | How the tracing value wrapper works for different types |
 | [Control Flow](docs/control-flow.md) | Using if/else and branching with `val<bool>` |
+| [Migrating from 0.3](docs/migration-0.3-to-0.4.md) | What changed in 0.4 and what to do about it |
+| [API Overview](docs/api.md) | The public headers on one page |
 | [C API](docs/c-api.md) | Building, compiling and calling functions from C and other languages |
 | [Loops](docs/loops.md) | Writing traced for and while loops |
 | [Pointers](docs/pointers.md) | Working with `val<T*>` pointer types |
 | [Functions](docs/functions.md) | Calling and registering functions |
 | [Static Values (`static_val<T>`)](docs/static-val.md) | Compile-time constant values |
 | [Engine Configuration](docs/engine.md) | Backend selection, options, and debugging output |
-| [Profiling](docs/profiling.md) | Collecting `perf` profiles of JIT-compiled code and building region flame graphs |
+| [Profiling](docs/profiling.md) | Profiling JIT-compiled code: hardware counters and a sampling profiler in process (the profiling plugin), and `perf` with region flame graphs |
 | [Tracing Internals](docs/tracing.md) | How the tracing system works under the hood |
 | [Graphs](docs/graphs.md) | The IR control-flow graph and SSA representation |
-| [Hardware Performance Monitoring](docs/perf.md) | The profiling plugin: in-process hardware counters and a JIT-aware sampling profiler |
-| [Loop vectorization](docs/vectorization.md) | Compiling scalar loops over columns to vector instructions |
-| [SIMD](docs/simd.md) | The SIMD vector plugin |
-| [Builtins](docs/builtin.md) | The compiler builtins plugin (memory prefetch) |
+| [SIMD](docs/simd.md) | The SIMD plugin: vectors as values |
+| [Loop vectorization](docs/vectorization.md) | The SIMD plugin: compiling scalar loops over columns to vector instructions |
+| [Builtins](docs/builtin.md) | The compiler builtins plugin: 128-bit integers, overflow checks, prefetch |
 | [Specialization](docs/specialization.md) | The specialization plugin: assumptions, profiles, and functions that specialize themselves speculatively |
 | [GPU](docs/gpu.md) | The GPU plugin: kernels, launches, device memory, CUDA and Metal |
+| [Cache Plugin](docs/cache-plugin.md) | Reusing compiled modules in memory and between processes |
 | [Standard Library Plugin](docs/std-plugin.md) | Wrapping C++ standard library functions |
 
 ## Project Layout
@@ -187,8 +190,8 @@ nautilus/
 | Component | Description |
 |-----------|-------------|
 | [include](nautilus/include) | Public API of Nautilus, e.g. `val` objects and the `Engine`. |
-| [tracing](nautilus/src/tracing) | Core functionality for tracing generic C++ code. |
-| [compiler](nautilus/src/compiler) | The Nautilus compiler: IR, optimization passes, and code-generation backends. |
+| [tracing](nautilus/src/nautilus/tracing) | Core functionality for tracing generic C++ code. |
+| [compiler](nautilus/src/nautilus/compiler) | The Nautilus compiler: IR, optimization passes, and code-generation backends. |
 
 ## Publication
 

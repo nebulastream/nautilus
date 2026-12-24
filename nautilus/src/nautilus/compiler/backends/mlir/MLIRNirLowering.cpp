@@ -97,10 +97,11 @@ struct ExternalKey {
 class Lowering {
 public:
 	Lowering(M::MLIRContext& context, const nir::Module& module, const nirbackend::HostEnvironment& host,
-	         const engine::Options& options, const MLIRIntrinsicManager* intrinsics, const NirDebugInfo* debug)
+	         const engine::Options& options, const MLIRIntrinsicManager* intrinsics, const NirDebugInfo* debug,
+	         NirLinkage linkage)
 	    : ctx_(context), m_(module), host_(host), intrinsics_(intrinsics), debug_(debug),
-	      builderOwner_(std::make_unique<M::OpBuilder>(&context)), builder_(*builderOwner_),
-	      loc_(M::UnknownLoc::get(&context)) {
+	      persistable_(linkage == NirLinkage::Persistable), builderOwner_(std::make_unique<M::OpBuilder>(&context)),
+	      builder_(*builderOwner_), loc_(M::UnknownLoc::get(&context)) {
 		if (debug_ != nullptr) {
 			prepareDebugInfo();
 		}
@@ -144,6 +145,7 @@ public:
 		result.module = M::OwningOpRef<M::ModuleOp>(module_);
 		result.proxySymbols = std::move(proxySymbols_);
 		result.proxyAddresses = std::move(proxyAddresses_);
+		result.imports = std::move(imports_);
 		return result;
 	}
 
@@ -153,6 +155,8 @@ private:
 	const nirbackend::HostEnvironment& host_;
 	const MLIRIntrinsicManager* intrinsics_;
 	const NirDebugInfo* debug_;
+	/// The code is a native payload: no address of this process may appear in it (07 §2.1).
+	const bool persistable_;
 	std::unique_ptr<M::OpBuilder> builderOwner_;
 	M::OpBuilder& builder_;
 	M::Location loc_;
@@ -170,6 +174,7 @@ private:
 	std::unordered_map<std::string, ExternalKey> usedExternalNames_;
 	std::vector<std::string> proxySymbols_;
 	std::vector<void*> proxyAddresses_;
+	std::vector<nir::PayloadImport> imports_;
 
 	// per function
 	uint32_t f_ = 0;
@@ -437,6 +442,57 @@ private:
 		return M::LLVM::IntToPtrOp::create(builder_, loc_, ptrType(), M::ValueRange(constInt));
 	}
 
+	static std::string importName(nir::ImportClass cls, uint32_t index) {
+		const char* prefix = "";
+		switch (cls) {
+		case nir::ImportClass::Pointer:
+			prefix = "__nautilus_ptr_";
+			break;
+		case nir::ImportClass::Binding:
+			prefix = "__nautilus_bind_";
+			break;
+		case nir::ImportClass::Data:
+			prefix = "__nautilus_data_";
+			break;
+		case nir::ImportClass::Intrinsic:
+			prefix = "__nautilus_intr_";
+			break;
+		default:
+			throw RuntimeException("mlir: an import class without an index");
+		}
+		return prefix + std::to_string(index);
+	}
+
+	/// The address of an entry of the tables of the module: `address` as a constant, or for a payload an external
+	/// symbol that the loader binds (07 §2.1).
+	M::Value importedAddress(nir::ImportClass cls, uint32_t index, const void* address) {
+		if (!persistable_) {
+			return pointerConstant(address);
+		}
+		const auto name = importName(cls, index) + ".addr";
+		auto global = module_.lookupSymbol<M::LLVM::GlobalOp>(name);
+		if (!global) {
+			M::OpBuilder::InsertionGuard guard(builder_);
+			builder_.setInsertionPointToStart(module_.getBody());
+			// of size 0: nothing is known about what lies there
+			global = M::LLVM::GlobalOp::create(builder_, loc_, M::LLVM::LLVMArrayType::get(builder_.getI8Type(), 0),
+			                                   /*isConstant=*/false, M::LLVM::Linkage::External, name, M::Attribute {});
+			imports_.push_back({name, cls, index});
+		}
+		M::Value symbol = M::LLVM::AddressOfOp::create(builder_, loc_, global);
+		if (cls == nir::ImportClass::Data) {
+			return symbol; // the data objects of a module are distinct objects
+		}
+		// LLVM takes two symbols for two objects that do not overlap and have different addresses. Neither holds here:
+		// a pointer or a binding may point into the object of another one. An empty `asm` that returns its operand
+		// hides where the address comes from and costs no instruction (MLIRPayload.cpp marks it free of effects).
+		return M::LLVM::InlineAsmOp::create(builder_, loc_, ptrType(), M::ValueRange {symbol}, "", "=r,0",
+		                                    /*has_side_effects=*/false, /*is_align_stack=*/false,
+		                                    M::LLVM::tailcallkind::TailCallKind::None, M::LLVM::AsmDialectAttr {},
+		                                    M::ArrayAttr {})
+		    .getRes();
+	}
+
 	void bind(uint32_t id, M::Value value) {
 		values_[id] = value;
 	}
@@ -530,16 +586,32 @@ private:
 		return name;
 	}
 
+	/// The symbol of entry `index` in a payload, called with one signature and set of guarantees. Another combination
+	/// of the same entry is a declaration of its own, so it needs a symbol of its own; the import table resolves both.
+	std::string payloadCalleeName(nir::ImportClass cls, uint32_t index) {
+		const auto base = importName(cls, index);
+		auto name = base;
+		for (uint32_t n = 1; module_.lookupSymbol(name) != nullptr; ++n) {
+			name = base + "." + std::to_string(n);
+		}
+		imports_.push_back({name, cls, index});
+		return name;
+	}
+
 	/// Declares (once) the native function at `address` with the signature of callee `calleeIndex`, registers it with
-	/// the JIT and returns its symbol.
+	/// the JIT and returns its symbol. A payload refers to it as entry `index` of the table that `cls` names.
 	std::string declareExternal(void* address, uint32_t signatureIndex, uint32_t attrs, uint32_t calleeIndex,
-	                            const std::string& forcedName = {}) {
-		const ExternalKey key {address, signatureIndex, attrs & nir::GUARANTEE_MASK};
+	                            nir::ImportClass cls, uint32_t index) {
+		ExternalKey key {address, signatureIndex, attrs & nir::GUARANTEE_MASK};
+		if (persistable_) {
+			// the identity is the table entry: two entries may have one address in this process and two in the next
+			key.address = reinterpret_cast<void*>((uintptr_t {static_cast<uint8_t>(cls)} << 32) + index);
+		}
 		if (auto it = externalNames_.find(key); it != externalNames_.end()) {
 			return it->second;
 		}
 		const auto& sig = m_.signatures[signatureIndex];
-		const auto name = forcedName.empty() ? externalName(address, key, calleeIndex) : forcedName;
+		const auto name = persistable_ ? payloadCalleeName(cls, index) : externalName(address, key, calleeIndex);
 		externalNames_.emplace(key, name);
 
 		M::OpBuilder::InsertionGuard guard(builder_);
@@ -570,8 +642,10 @@ private:
 		if (!passthrough.empty()) {
 			function->setDiscardableAttr("passthrough", M::ArrayAttr::get(&ctx_, passthrough));
 		}
-		proxySymbols_.push_back(name);
-		proxyAddresses_.push_back(address);
+		if (!persistable_) {
+			proxySymbols_.push_back(name);
+			proxyAddresses_.push_back(address);
+		}
 		return name;
 	}
 
@@ -582,15 +656,19 @@ private:
 	}
 
 	void declarePersonality() {
+		const char* name = persistable_ ? PAYLOAD_PERSONALITY : "__gxx_personality_v0";
 		if (!personalitySet_) {
-			functions_[f_]->setDiscardableAttr("personality", M::FlatSymbolRefAttr::get(&ctx_, "__gxx_personality_v0"));
+			functions_[f_]->setDiscardableAttr("personality", M::FlatSymbolRefAttr::get(&ctx_, name));
 			personalitySet_ = true;
 		}
-		if (!module_.lookupSymbol<M::LLVM::LLVMFuncOp>("__gxx_personality_v0")) {
+		if (!module_.lookupSymbol<M::LLVM::LLVMFuncOp>(name)) {
 			M::OpBuilder::InsertionGuard guard(builder_);
 			builder_.setInsertionPointToStart(module_.getBody());
 			auto personalityType = M::LLVM::LLVMFunctionType::get(builder_.getI32Type(), {}, true);
-			M::LLVM::LLVMFuncOp::create(builder_, module_.getLoc(), "__gxx_personality_v0", personalityType);
+			M::LLVM::LLVMFuncOp::create(builder_, module_.getLoc(), name, personalityType);
+			if (persistable_) {
+				imports_.push_back({name, nir::ImportClass::RuntimeHelper, 0});
+			}
 		}
 	}
 
@@ -706,6 +784,9 @@ private:
 	/// rethrows from it, so that this code only ever sees a native exception.
 	M::Value emitImportedCall(const nir::CalleeRecord& callee, const nir::SignatureRecord& sig,
 	                          llvm::ArrayRef<M::Value> args, uint32_t unwind) {
+		if (persistable_) {
+			throw RuntimeException("mlir: a payload is compiled from a self-contained module, this one has imports");
+		}
 		if (host_.imports == nullptr) {
 			throw RuntimeException("mlir: the module calls an imported function but was not linked");
 		}
@@ -827,20 +908,24 @@ private:
 			return lowerFuncAddr(id, inst);
 		case N::BindAddr: {
 			void* address = host_.bindingAddress ? host_.bindingAddress(m_, inst.a) : nullptr;
-			if (address == nullptr) {
+			if (address == nullptr && !persistable_) {
 				throw RuntimeException("mlir: the host supplies no address for binding #b" + std::to_string(inst.a));
 			}
-			bind(id, pointerConstant(address));
+			bind(id, importedAddress(nir::ImportClass::Binding, inst.a, address));
 			return;
 		}
 		case N::DataAddr: {
 			const auto& data = m_.data.at(inst.a);
-			bind(id, pointerConstant(m_.dataBytes.data() + data.byteOffset));
+			bind(id, importedAddress(nir::ImportClass::Data, inst.a, m_.dataBytes.data() + data.byteOffset));
 			return;
 		}
 		case N::PtrConst: {
-			void* address = inst.a == nir::NONE ? nullptr : nirbackend::resolvePointer(m_, inst.a, host_);
-			bind(id, pointerConstant(address));
+			if (inst.a == nir::NONE) {
+				bind(id, pointerConstant(nullptr));
+				return;
+			}
+			bind(id, importedAddress(nir::ImportClass::Pointer, inst.a,
+			                         persistable_ ? nullptr : nirbackend::resolvePointer(m_, inst.a, host_)));
 			return;
 		}
 		case N::Br: {
@@ -996,7 +1081,7 @@ private:
 	}
 
 	std::string declareThrowArith() {
-		const std::string name = "nautilus_rt_throw_arith";
+		const std::string name = PAYLOAD_THROW_ARITH;
 		if (!module_.lookupSymbol<M::func::FuncOp>(name)) {
 			M::OpBuilder::InsertionGuard guard(builder_);
 			builder_.setInsertionPointToStart(module_.getBody());
@@ -1004,8 +1089,12 @@ private:
 			function.setPrivate();
 			function->setDiscardableAttr("passthrough", M::ArrayAttr::get(&ctx_, {M::StringAttr::get(&ctx_, "noreturn"),
 			                                                                      M::StringAttr::get(&ctx_, "cold")}));
-			proxySymbols_.push_back(name);
-			proxyAddresses_.push_back(nirbackend::throwArithTarget());
+			if (persistable_) {
+				imports_.push_back({name, nir::ImportClass::RuntimeHelper, 0});
+			} else {
+				proxySymbols_.push_back(name);
+				proxyAddresses_.push_back(nirbackend::throwArithTarget());
+			}
 		}
 		return name;
 	}
@@ -1136,15 +1225,20 @@ private:
 		}
 	}
 
-	/// The alignment a load or store states: 0 is the natural alignment of the type, k in 1..13 is 2^(k-1) bytes.
-	static uint64_t alignmentOf(unsigned flags) {
+	/// The alignment a load or store states: 0 is the natural alignment of the type, k in 1..13 is 2^(k-1) bytes. For a
+	/// core type the natural alignment is LLVM's (the result 0). An extension type has its own, which may be smaller:
+	/// the slots of builtin.i128 are aligned to 8 bytes, but LLVM assumes 16 for an i128.
+	static uint64_t alignmentOf(unsigned flags, TypeId type) {
 		const auto code = flags & 15;
-		return code == 0 ? 0 : uint64_t {1} << (code - 1);
+		if (code != 0) {
+			return uint64_t {1} << (code - 1);
+		}
+		return nir::isExtension(type) ? ext::ExtensionRegistry::instance().type(static_cast<uint8_t>(type))->align : 0;
 	}
 
 	void lowerLoad(uint32_t id, const nir::Inst& inst) {
 		const auto type = static_cast<TypeId>(inst.type);
-		const auto alignment = alignmentOf(inst.flags);
+		const auto alignment = alignmentOf(inst.flags, type);
 		if (type == TypeId::Bool) {
 			// a bool occupies a byte in memory
 			auto raw = M::LLVM::LoadOp::create(builder_, loc_, builder_.getI8Type(), val(inst.a));
@@ -1163,7 +1257,7 @@ private:
 	}
 
 	void lowerStore(const nir::Inst& inst) {
-		const auto alignment = alignmentOf(inst.flags);
+		const auto alignment = alignmentOf(inst.flags, typeOfRef(inst.b));
 		auto value = val(inst.b);
 		if (typeOfRef(inst.b) == TypeId::Bool) {
 			value = M::arith::ExtUIOp::create(builder_, loc_, builder_.getI8Type(), value);
@@ -1234,7 +1328,8 @@ private:
 			if (tryHandler(id, address, args, results)) {
 				return;
 			}
-			symbol = declareExternal(address, callee.signature, callee.attrs, inst.a);
+			symbol = declareExternal(address, callee.signature, callee.attrs, inst.a, nir::ImportClass::Pointer,
+			                         callee.target);
 			break;
 		}
 		case CalleeKind::Intrinsic: {
@@ -1246,7 +1341,8 @@ private:
 				return;
 			}
 			// no lowering: call the fallback
-			symbol = declareExternal(info->fallback, callee.signature, callee.attrs, inst.a);
+			symbol = declareExternal(info->fallback, callee.signature, callee.attrs, inst.a,
+			                         nir::ImportClass::Intrinsic, callee.target);
 			break;
 		}
 		case CalleeKind::Imported: {
@@ -1267,7 +1363,8 @@ private:
 		const auto& callee = m_.callees.at(inst.a);
 		switch (static_cast<CalleeKind>(callee.kind)) {
 		case CalleeKind::External:
-			bind(id, pointerConstant(nirbackend::resolvePointer(m_, callee.target, host_)));
+			bind(id, importedAddress(nir::ImportClass::Pointer, callee.target,
+			                         persistable_ ? nullptr : nirbackend::resolvePointer(m_, callee.target, host_)));
 			return;
 		case CalleeKind::Internal: {
 			// the function is a func.func of this module: `func.constant` of it, behind a helper function so that
@@ -1379,8 +1476,8 @@ private:
 
 MLIRNirModule lowerNirToMLIR(M::MLIRContext& context, const nir::Module& module,
                              const nirbackend::HostEnvironment& host, const engine::Options& options,
-                             const MLIRIntrinsicManager* intrinsics, const NirDebugInfo* debug) {
-	return Lowering(context, module, host, options, intrinsics, debug).run();
+                             const MLIRIntrinsicManager* intrinsics, const NirDebugInfo* debug, NirLinkage linkage) {
+	return Lowering(context, module, host, options, intrinsics, debug, linkage).run();
 }
 
 } // namespace nautilus::compiler::mlir

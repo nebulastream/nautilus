@@ -5,6 +5,8 @@
 `nautilus::region()` marks a bounded section of a traced function as an isolated inline scope. Unlike `nautilus::function`, which creates a whole new compiled function (with its own tracing instance and an `invoke` call), a region records into the *same* execution trace as its enclosing function — it's a lighter-weight boundary for cases where you just want to scope tag identity, value liveness, and branch-tracing cost to a sub-block of code, without introducing a real function call.
 
 ```cpp
+#include <nautilus/region.hpp>
+
 val<int64_t> withRegion() {
     val<int64_t> sum = 0;
     nautilus::region([&]() {
@@ -35,6 +37,8 @@ Every region carries two attributes describing the call site it was written at:
 
 - a **source location** — file, line, column and enclosing function, captured automatically via `std::source_location::current()`;
 - an **optional name** — whatever string was passed as the first argument, or none.
+
+<!-- example: given val<int64_t> sum -->
 
 ```cpp
 nautilus::region("accumulate", [&]() { sum = sum + 42; });   // named

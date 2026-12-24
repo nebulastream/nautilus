@@ -4,6 +4,7 @@
 #include "ByteReader.hpp"
 #include "EvalNative.hpp"
 #include "EvalNautilus.hpp"
+#include "Reproducer.hpp"
 #include "Types.hpp"
 #include <array>
 #include <cstdint>
@@ -19,9 +20,16 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <unistd.h>
 #include <utility>
 #include <variant>
 #include <vector>
+
+#ifdef NAUTILUS_FUZZ_WITH_CACHE
+#include <filesystem>
+#include <nautilus/CompilationStatistics.hpp>
+#include <nautilus/cache/plugin.hpp>
+#endif
 
 #ifdef ENABLE_TBC_JIT
 namespace nautilus::compiler::tbc::jit {
@@ -127,6 +135,19 @@ inline std::vector<Config> configs() {
 		// this fuzzer keep host-side stacks (loop frames) that the tail pops; the first run of this peer failed on
 		// exactly that (NAUT-T004 for a frame left behind). R4 is for traced code without such bookkeeping, see
 		// docs/tracing.md.
+		if (extensionMode()) {
+			// The operations of plugin types: by the calls of their native fallbacks alone, and with every instruction
+			// kept as recorded, which finds an operation that claims a trait it does not have.
+			const auto fallbacks = [](engine::Options& o) {
+				o.setOption("mlir.enableIntrinsics", false);
+				o.setOption("asmjit.enableIntrinsics", false);
+				o.setOption("ir.expandExtensions", false);
+			};
+			result.push_back({backend, "extension-fallbacks", fallbacks});
+			result.push_back({backend, "legacy-extension-fallbacks", legacy(fallbacks)});
+			result.push_back(
+			    {backend, "no-extension-traits", [](engine::Options& o) { o.setOption("ir.extensionTraits", false); }});
+		}
 		for (auto& c : extra) {
 			result.push_back(std::move(c));
 		}
@@ -213,7 +234,7 @@ inline std::vector<Config> configs() {
 	return result;
 }
 
-inline engine::NautilusEngine makeEngine(const std::string& backend, const OptionsTweak& tweak = {}) {
+inline engine::Options makeOptions(const std::string& backend, const OptionsTweak& tweak = {}) {
 	engine::Options options;
 	if (backend == "interpreter") {
 		options.setOption("engine.Compilation", false);
@@ -262,7 +283,11 @@ inline engine::NautilusEngine makeEngine(const std::string& backend, const Optio
 	if (tweak) {
 		tweak(options);
 	}
-	return engine::NautilusEngine(options);
+	return options;
+}
+
+inline engine::NautilusEngine makeEngine(const std::string& backend, const OptionsTweak& tweak = {}) {
+	return engine::NautilusEngine(makeOptions(backend, tweak));
 }
 
 /// Whether the native oracle threw for the input being checked (edge-arithmetic mode only, see Types.hpp): every peer
@@ -576,6 +601,92 @@ inline bool saveLoadMode() {
 	return on;
 }
 
+#ifdef NAUTILUS_FUZZ_WITH_CACHE
+/// The cache mode (NAUTILUS_FUZZ_CACHE=1, plan M5.7): every config also compiles the kernel through the cache plugin,
+/// again on the same engine (L0), on a fresh engine under the same key (L1) and under another key (L2 where the
+/// backend has native payloads), and runs each result against the oracle.
+inline bool cacheMode() {
+	static const bool on = std::getenv("NAUTILUS_FUZZ_CACHE") != nullptr;
+	return on;
+}
+
+/// A new directory for the entries of one kernel: a hit is one of this kernel.
+class CacheDirectory {
+public:
+	CacheDirectory() {
+		path_ = (std::filesystem::canonical(std::filesystem::temp_directory_path()) / "nautilus-fuzz-XXXXXX").string();
+		if (::mkdtemp(path_.data()) == nullptr) {
+			throw std::runtime_error("mkdtemp failed");
+		}
+	}
+	~CacheDirectory() {
+		std::error_code ignored;
+		std::filesystem::remove_all(path_, ignored);
+	}
+	CacheDirectory(const CacheDirectory&) = delete;
+	CacheDirectory& operator=(const CacheDirectory&) = delete;
+	[[nodiscard]] const std::string& path() const {
+		return path_;
+	}
+
+private:
+	std::string path_;
+};
+
+/// Compiles @p kernel four times as described at `cacheMode`. @p run runs a compiled module and reports a
+/// wrong result under the name of the level. Throws if a storable kernel was not found again.
+template <typename Kernel, typename Run>
+void checkCaches(const Config& cfg, const Kernel& kernel, const Run& run) {
+	const CacheDirectory directory;
+	auto options = makeOptions(cfg.backend, cfg.tweak);
+	options.setOption("engine.cache.directory", directory.path());
+	options.setOption("engine.pointers.buildId", true);
+	const auto text = [](const engine::CompiledModule& module, const char* name) -> std::string {
+		const auto statistics = module.getStatistics();
+		const auto* value = statistics == nullptr ? nullptr : statistics->find(name);
+		const auto* string = value == nullptr ? nullptr : std::get_if<std::string>(value);
+		return string == nullptr ? "" : *string;
+	};
+	const auto compile = [&](engine::NautilusEngine& engine, const char* key) {
+		auto module = engine.createModule();
+		module.setOption("engine.cache.key", std::string(key));
+		module.registerFunction("execute", kernel);
+		return module.compile();
+	};
+	const auto expect = [&](const engine::CompiledModule& module, const std::string& level) {
+		if (const auto got = text(module, "cache.level"); got != level) {
+			throw std::runtime_error("the cache gave '" + got + "' instead of '" + level + "' (l0 " +
+			                         text(module, "cache.l0") + ", l1 " + text(module, "cache.l1") + ", l2 " +
+			                         text(module, "cache.l2") + ")");
+		}
+	};
+	bool storable = false;
+	{
+		engine::NautilusEngine engine(cache::createCompiler(options), options);
+		auto first = compile(engine, "a");
+		run(first, "cache-cold");
+		storable = text(first, "cache.payloadIneligible").empty();
+		auto second = compile(engine, "");
+		expect(second, "L0");
+		run(second, "cache-l0");
+	}
+	if (!storable) {
+		return;
+	}
+	engine::NautilusEngine engine(cache::createCompiler(options), options);
+	auto warm = compile(engine, "a");
+	expect(warm, "L1");
+	run(warm, "cache-l1");
+	if (cfg.backend == "mlir") {
+		engine::NautilusEngine other(cache::createCompiler(options), options);
+		auto structural = compile(other, "b");
+#if defined(__linux__) && defined(__x86_64__)
+		expect(structural, "L2");
+#endif
+		run(structural, "cache-l2");
+	}
+}
+#endif
 /// The save/load mode's half of a check: compiles @p kernel as a module, saves it, loads the image on a fresh engine of
 /// the same config and runs the loaded code. @p Signature is the raw signature of the kernel, @p run receives the
 /// loaded function, and @p label, the label a finding of the caller carries, names the mode from here on. Does nothing
@@ -666,6 +777,8 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 				TracedArgs<T, static_cast<std::size_t>(N)> traced {a...};
 				return evalNautilus<T>(ast, mem, traced, &outlined);
 			};
+			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expected,
+			                  oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			T got {};
@@ -683,6 +796,23 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
 			runReloaded<typename ArityRaw<T, N>::Signature>(cfg, engine, kernel, label, run, check);
+#ifdef NAUTILUS_FUZZ_WITH_CACHE
+			if (cacheMode() && !oracleThrew() && cfg.backend != "interpreter" && !usesLegacyTracer(cfg) &&
+			    !cfg.promotes) {
+				checkCaches(cfg, kernel, [&](engine::CompiledModule& module, const std::string& level) {
+					auto fn = module.template getFunction<typename ArityRaw<T, N>::Signature>("execute");
+					memory = initialMemory;
+					const T cached = [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+						return fn(memory.data(), args[Is]...);
+					}(std::make_index_sequence<static_cast<std::size_t>(N)> {});
+					if (!valuesEqual<T>(cached, expected)) {
+						findings.push_back({cfg.backend, cfg.label + "+" + level, typeSuffix<T>(), shapeName, program,
+						                    argStrs, memoryStrs, formatValue<T>(expected), formatValue<T>(cached),
+						                    false, "", hasParam});
+					}
+				});
+			}
+#endif
 		} catch (const std::exception& e) {
 			findings.push_back({cfg.backend, label, typeSuffix<T>(), shapeName, program, argStrs, memoryStrs, "", "",
 			                    true, e.what(), hasParam});
@@ -734,6 +864,8 @@ std::vector<Finding> checkOneMixed(ByteReader& reader) {
 				TracedArgs<T, N> traced {convertClampedTraced<S, T>(p0), p1, p2};
 				return evalNautilus<T>(ast, mem, traced, &outlined);
 			};
+			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple(secondaryRaw, arg1, arg2),
+			                  expected, oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			T got {};
@@ -804,6 +936,8 @@ std::vector<Finding> checkOneNarrowReturn(ByteReader& reader) {
 				TracedValue<T> result = evalNautilus<T>(ast, mem, traced, &outlined);
 				return convertClampedTraced<T, NarrowReturnType>(result);
 			};
+			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expected,
+			                  oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			NarrowReturnType got {};
@@ -880,6 +1014,8 @@ std::vector<Finding> checkOneVoidReturn(ByteReader& reader) {
 				TracedValue<T> result = evalNautilus<T>(ast, mem, traced, &outlined);
 				*mem = result;
 			};
+			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expectedMemory,
+			                  oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			const auto run = [&](const auto& fn) {
@@ -1012,6 +1148,8 @@ inline std::vector<Finding> checkOneEnum(ByteReader& reader) {
 				    val<FuzzEnum> result = evalNautilusFuzzEnum(ast, mem, traced);
 				    return static_cast<val<Underlying>>(result);
 			    };
+			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expected,
+			                  oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			FuzzEnum got {};
@@ -1036,6 +1174,11 @@ inline std::vector<Finding> checkOneEnum(ByteReader& reader) {
 	return findings;
 }
 
+#ifdef NAUTILUS_FUZZ_GPU
+/// The check of the GPU mode, which replaces the one below (plugins/gpu/test/fuzz/GpuHarness.hpp).
+std::vector<Finding> checkOneGpu(const uint8_t* data, size_t size);
+#endif
+
 /// Pick one of the twelve root domains and (for every domain except enum,
 /// which keeps its own fixed shape -- see checkOneEnum) one of the signature
 /// shapes from the first two bytes of the buffer, then dispatch into the
@@ -1045,6 +1188,9 @@ inline std::vector<Finding> checkOneEnum(ByteReader& reader) {
 /// other domain, including bool, goes through dispatchRootType into
 /// checkOneTyped<T>.
 inline std::vector<Finding> checkOne(const uint8_t* data, size_t size) {
+#ifdef NAUTILUS_FUZZ_GPU
+	return checkOneGpu(data, size);
+#else
 	ByteReader reader(data, size);
 	const TypeId ty = ROOT_TYPES[reader.byte() % (sizeof(ROOT_TYPES) / sizeof(ROOT_TYPES[0]))];
 	if (ty == TypeId::Enum) {
@@ -1052,6 +1198,7 @@ inline std::vector<Finding> checkOne(const uint8_t* data, size_t size) {
 	}
 	const uint32_t shape = reader.byte();
 	return dispatchRootType(ty, [&]<typename T>() { return checkOneTyped<T>(reader, shape); });
+#endif
 }
 
 /// Pre-existing, already-diagnosed findings that every driver tolerates so a
@@ -1086,9 +1233,11 @@ inline void runOne(const uint8_t* data, size_t size) {
 	for (const Finding& finding : checkOne(data, size)) {
 		if (!isKnownFinding(finding)) {
 			printFinding(finding);
+			attachReproducer(finding.backend, finding.config, signature(finding), finding.program);
 			std::abort();
 		}
 	}
+	discardReproducer();
 }
 
 } // namespace nautilus::fuzz

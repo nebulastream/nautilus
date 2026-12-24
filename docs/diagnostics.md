@@ -1,5 +1,19 @@
 # Diagnostics
 
+Every problem that Nautilus finds in a program or a module has a stable code. This page lists all of them:
+
+| Codes | From | How they appear |
+|---|---|---|
+| [`NAUT-T`](#tracing-naut-t) | tracing a function | an exception, or an entry of the compilation statistics |
+| [`NAUT-G`](#device-code-naut-g) | compiling a kernel (GPU plugin) | `gpu::GPUCompileError` |
+| [`NIR-V`](#verifier-nir-v) | the verifier of the intermediate representation | an exception when a compilation with `tracing.verifyNir=true` or a module of the C API is wrong; the output of `nautilus-nir-opt` |
+| [`NIR-L`](#images-nir-l) | loading a saved module | `ImageError`; with a cache, the module is compiled again |
+| [`NIR-P`](#text-nir-p) | reading the text form | the output of `nautilus-nir-opt` and `nautilus-nir-run` |
+
+`tools/doc-check/diagnostics-check.py` checks that every code has a row here and a test.
+
+## Tracing (`NAUT-T`)
+
 Tracing problems are reported with a stable code, the source location in the user's code, a message and a hint, for
 example:
 
@@ -25,3 +39,121 @@ Every code has a test that triggers it (`nautilus/test/execution-tests/TracingDi
 | `NAUT-T003` | warning | **Replay share.** Re-runs replayed more than `tracing.diagnostics.replayedOperations` operations (default 100000) and took more than half of the pass time. | The same as `NAUT-T002`: bound the replay with `region()` or the explicit constructs. |
 | `NAUT-T004` | error | **Value escapes a region.** A `val` created inside a `region()` body or an arm or body of an explicit construct is still alive at its end (or, rarer, the state alive at the end differs between the paths through it). | Declare the `val` outside, and assign to it inside. |
 | `NAUT-T005` | error | **Invalid exit.** `Break()`/`Continue()` outside an explicit loop or in a loop's condition, an exit that would leave a `region()` body, or a `Return(v)` whose type is not the one the function returns. Interpreted functions report it when they reach the exit. | Move the exit out of the region, or use a `val<bool>` flag. Convert the value to the type of the function. |
+
+## Device code (`NAUT-G`)
+
+A kernel that breaks a rule of the device is a `gpu::GPUCompileError` when the function that launches it is compiled.
+The message names the function and, if it was recorded, the source line. See [gpu.md](gpu.md#rules).
+
+| Code | Meaning: the function ... | Fix |
+|---|---|---|
+| `NAUT-G001` | calls host functions (`invoke`) in device code | Call nautilus functions, those of `nautilus/std/cmath.h` and the operations of `nautilus/gpu/gpu.hpp`. |
+| `NAUT-G002` | launches something that is not a kernel by name, or a kernel that returns a value | Launch a `NautilusKernelFunction` directly; write results to a buffer. |
+| `NAUT-G003` | uses function pointers, runtime bindings or operations of other plugins in device code | Pass what the kernel needs as arguments. |
+| `NAUT-G004` | device code is recursive | Use a loop. |
+| `NAUT-G005` | launches a kernel or synchronizes in device code | Do it in the host function. |
+| `NAUT-G006` | allocates shared memory of a size that is not a constant, or more than the device has | Use a constant size; put larger data into device memory. |
+| `NAUT-G007` | uses what Metal does not have: `double`, 64-bit atomics, more than 30 pointer parameters, some mathematical functions | Use `float` and 32-bit atomics; pass a pointer to a struct. |
+| `NAUT-G008` | on Metal, a pointer variable points to device memory on one path and to shared memory on another | Use two variables. |
+| `NAUT-G009` | on Metal, a kernel uses a host address | Pass it as an argument. |
+
+## Verifier (`NIR-V`)
+
+The verifier checks the rules of NIR, the intermediate representation. A function that was traced never breaks them: one
+of these codes for a traced function is a bug in Nautilus or in a plugin (its `expand` or `simplify` hook), worth a
+report with the output of `dump.after_nir_tracing=true;dump.after_nir_conversion=true`. For a module that was written by
+hand, with the C API or as text, the message names the function and the instruction. The paragraphs are those of the
+[specification](plans/nautilus-0.4/13-nir-spec.md).
+
+| Code | Rule | Checked |
+|---|---|---|
+| `NIR-V001` | §6.1.1 | a function has at least one block |
+| `NIR-V002` | §6.1.1 | a block ends in exactly one terminator; no terminator elsewhere |
+| `NIR-V003` | §3.1 | the opcode is a core opcode of this version or a registered extension |
+| `NIR-V004` | §3.1, §6.1.3 | reserved flag bits, unused operand fields and padding are 0 |
+| `NIR-V005` | §3.2, §6.1.2 | a value reference is in range, not reserved, and names a non-void instruction of the same function or a constant |
+| `NIR-V006` | §5, §6.1.3 | operand and result types match the opcode's table |
+| `NIR-V007` | §6.1.5, §4.7 | a table index is in range, and a pointers index names an entry of the kind its field requires (§4.7 "Kinds and their users") |
+| `NIR-V008` | §3.3, §6.1.5 | an extra list is in bounds and does not overlap another |
+| `NIR-V009` | §6.1.4 | branch argument count and types match the target's blockargs |
+| `NIR-V010` | §6.1.6 | ret matches the signature's result |
+| `NIR-V011` | §5.7 | call arguments match the signature |
+| `NIR-V012` | §3.4 | the unwind entry has a form allowed at the function's level |
+| `NIR-V013` | §5.7 | a call with noUnwind has NO_UNWIND |
+| `NIR-V014` | §5.7 | a thunk is present exactly where required (a may-throw external call or call.indirect; never on an internal, imported or intrinsic call), and is a capture-thunk entry |
+| `NIR-V015` | §5.7 | funcaddr does not name an intrinsic |
+| `NIR-V016` | §5.10 | div/rem flags: checked only on integers, with an unwind entry other than NO_UNWIND; c = 0 otherwise |
+| `NIR-V017` | §5.4 | cmp predicate in range; unsigned bit only on ordered integer predicates; bool only eq/ne |
+| `NIR-V018` | §5.5 | the cast kind allows the source and result types |
+| `NIR-V019` | §5.6 | the alignment code is valid and not an explicit natural alignment |
+| `NIR-V020` | §5.9 | blockarg position and placement |
+| `NIR-V030` | §6.1.8 | exactly one module record |
+| `NIR-V031` | §6.1.8, §4.5 | function records are valid (level and visibility in range); function names are unique and non-empty |
+| `NIR-V032` | §4.6 | a callee's signature equals its target's |
+| `NIR-V033` | §4.6 | an internal callee's attributes equal the function's under GUARANTEE_MASK |
+| `NIR-V034` | §4.6.2 | reserved attribute bits are 0 |
+| `NIR-V035` | §4.5 | the signature of an exported function, an external callee, a call.indirect or the target of a funcaddr uses only types with a C ABI (TypeInfo.cabi for extension types) |
+| `NIR-V036` | §4.5.1 | type words and extension kinds are valid |
+| `NIR-V037` | §6.1.9 | imports are unique and do not name the module itself |
+| `NIR-V038` | §8.5 | a deserialized image has no imports |
+| `NIR-V039` | §4.2 | constant records are valid |
+| `NIR-V040` | §4.7 | pointer records are valid; processToken is set exactly when needed |
+| `NIR-V041` | §4.8 | binding names are unique; binding records are valid |
+| `NIR-V042` | §4.10 | data objects are valid |
+| `NIR-V043` | §4.5 | allocas are valid |
+| `NIR-V044` | §4.5.2 | function string attributes are sorted, unique and prefixed |
+| `NIR-V045` | §4.6 | destructor callees have signature (ptr) -> void |
+| `NIR-V046` | §8.4 | extension records are valid and their names parse |
+| `NIR-V050` | §6.2 | assign targets a variable definition of the same type, never a constant |
+| `NIR-V051` | §6.2 | every use is reached by a definition on every path |
+| `NIR-V052` | §6.2 | no block arguments except parameters; branch argument lists are empty |
+| `NIR-V053` | §6.2 | no landing-pad flags |
+| `NIR-V054` | §4.3 | every instruction belongs to exactly one block |
+| `NIR-V055` | §5.10 | every integer div/rem is checked and has a cleanup list |
+| `NIR-V056` | §3.4 | cleanup-list entries name destructor callees and ptr values |
+| `NIR-V060` | §6.3 | no assign or var |
+| `NIR-V061` | §6.3 | dominance, including over unwind edges |
+| `NIR-V062` | §6.3 | layout: forward edges, reducible loops contiguous, pads last and in order |
+| `NIR-V063` | §6.3 | every block is reachable |
+| `NIR-V064` | §6.3 | landing-pad entry, arguments and exits |
+| `NIR-V065` | §5.7, §5.9 | calls in pads have NO_UNWIND or NO_CLEANUP; resume only in pads |
+| `NIR-V066` | §6.3 | the entry block is not a landing pad, and its arguments equal the signature's parameters |
+| `NIR-V067` | §4.1, §4.3 | blocks are contiguous and cover the function's instructions; the instruction, block and alloca ranges of the functions are contiguous and in functions order |
+| `NIR-V070` | §5.11.1 | an extension instruction matches its operand shape |
+| `NIR-V071` | §5.11 | an extension instruction passes its Signature (operand count, operand types, result type) and verify hook |
+| `NIR-V072` | 04 §3.3 | a target-restricted extension operation is valid for the compile target |
+
+## Images (`NIR-L`)
+
+The loader of saved modules treats an image as untrusted input: it checks everything before a module exists.
+
+| Code | Checked | What to do |
+|---|---|---|
+| `NIR-L001` | magic | The bytes are not a NIR image. Check what was passed: an artifact container, a truncated file. |
+| `NIR-L002` | major version higher than the reader's | The image was written by a newer version of Nautilus. Write it again with this one, or update. |
+| `NIR-L003` | unknown incompatFeatures bit | The image needs a feature this version does not know. Update Nautilus. |
+| `NIR-L004` | totalSize differs from the buffer length | The image is truncated or has bytes behind it. Pass exactly the bytes that were written. |
+| `NIR-L005` | checksum | The image was changed after it was written. Write it again. |
+| `NIR-L006` | section table: order, duplicates, alignment, bounds, overlap | The image is damaged, or not written by Nautilus. Write it again. |
+| `NIR-L007` | stride below the record size, or a byte or u32 section with another stride | As `NIR-L006`. |
+| `NIR-L008` | a configured limit is exceeded | The image is larger than `LoadLimits` allows. Raise the limits if the image is trusted. |
+| `NIR-L009` | the module section is missing | As `NIR-L006`. |
+| `NIR-L010` | an extension is missing in the registry | A plugin that the module uses is not linked into this process, or its registration was dropped by the linker. Link it and include its `plugin.hpp`. |
+| `NIR-L011` | an extension version is outside the accepted range | The plugin of this process is older or much newer than the one the image was written with. Compile the module again from its source. |
+| `NIR-L012` | an intrinsic callee's signature differs from the registered one | As `NIR-L011`: the plugin changed a signature without changing the version. |
+| `NIR-L013` | not used in 1.0 (unavailable type instances load, §8.4); reserved | - |
+| `NIR-L014` | the process token differs from this process's | The image holds addresses of the process that wrote it. Give the native functions names (`engine.pointers.buildId`, a `SymbolNamer`) so that it becomes portable. |
+| `NIR-L015` | a portable pointer does not resolve | The image names a function or a global that this process does not have. Link the library that defines it, or register the name. |
+| `NIR-L016` | a pre-SSA function in an image loaded for execution | Only converted (SSA) modules can be executed. Save the module after its compilation. |
+| `NIR-L017` | the verifier rejects the loaded module (the diagnostic also carries the NIR-V code) | See the entry of the `NIR-V` code in the message. With `NIR-V035` the module exports a function with a vector type this CPU does not have. |
+
+## Text (`NIR-P`)
+
+| Code | Problem | What to do |
+|---|---|---|
+| `NIR-P001` | lexical error | Correct the token at the line and column of the message. |
+| `NIR-P002` | syntax error | Correct the line; the grammar is in the specification, §9.2. |
+| `NIR-P003` | undefined or out-of-order reference (%N, ^bN, #…, @…) | Define the value, block, callee or function before its use, or correct the number. |
+| `NIR-P004` | a printed id differs from the position it denotes | Renumber: a printed id is the position of what it denotes. `nautilus-nir-opt` prints a module with the right ids. |
+| `NIR-P005` | unknown extension name, or a version the registry does not accept | As `NIR-L010` and `NIR-L011`. |
+| `NIR-P006` | a literal out of range for its type | Write a value that fits the type, or change the type. |

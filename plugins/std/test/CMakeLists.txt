@@ -11,6 +11,7 @@ add_executable(nautilus-std-tests
         MathAtomicIntrinsicRegistrationTest.cpp
         MemoryIntrinsicExecutionTest.cpp
         AtomicTest.cpp
+        PayloadTest.cpp
 )
 
 nautilus_inline(nautilus-std-tests)

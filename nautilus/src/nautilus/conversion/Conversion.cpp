@@ -1,5 +1,6 @@
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/conversion/AttributeInference.hpp"
+#include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Builder.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/nir/Semantics.hpp"
@@ -9,6 +10,7 @@
 #include <cassert>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -304,7 +306,7 @@ public:
 	/// Binds the converter to a module; `functions` and `callees` are its tables with the attributes the pre-pass
 	/// derived.
 	void bind(const Module& pre, const std::vector<FunctionRecord>& functions, const std::vector<CalleeRecord>& callees,
-	          Module& out, ConversionStatistics& stats, bool optimize, bool countExceptions) {
+	          Module& out, ConversionStatistics& stats, bool optimize, bool countExceptions, bool useExtensionTraits) {
 		pre_ = &pre;
 		functions_ = &functions;
 		callees_ = &callees;
@@ -312,6 +314,8 @@ public:
 		stats_ = &stats;
 		optimize_ = optimize;
 		countExceptions_ = countExceptions;
+		takesFunctionAddress_.reset();
+		useExtensionTraits_ = useExtensionTraits;
 	}
 	void run(uint32_t function);
 	/// The memory the tables hold between runs.
@@ -342,6 +346,18 @@ private:
 		return insts_[blockIds(b).back()];
 	}
 	void reset(uint32_t function);
+	/// A branch whose sides do nothing but set the same bool, one to true and the other to false, and go to the same
+	/// block: `val<bool> f = a[i] == b[i];` where the compare gives a plain `bool` that was traced both ways.
+	struct BoolDiamond {
+		uint32_t join = NONE, variable = NONE;
+		bool negated = false; ///< the bool is false where the condition is true
+		uint32_t onTrue = NONE, onFalse = NONE;
+	};
+	[[gnu::noinline]] BoolDiamond boolDiamond(const Inst& branch) const;
+	/// Whether block `b` is as short as a side of a bool diamond: what most branches fail.
+	bool maySetBool(uint32_t b) const {
+		return b < n_ && blocks_[b].count - 2u <= 1;
+	}
 	void analyze();
 	void buildCfg();
 	void orderBlocks();
@@ -355,7 +371,8 @@ private:
 		Inst inst {}; // Inst: the instruction, operands as Refs
 		uint32_t block = NONE;
 		/// Inst: the index in `calls_` for a call and a checked division, the first of the (consecutive) edges of a
-		/// terminator; Phi, Param: the index in `phiInfo_`.
+		/// terminator, the index in `calls_` of the payload list of an extension operation; Phi, Param: the index in
+		/// `phiInfo_`.
 		uint32_t aux = NONE;
 		Kind kind = Kind::Inst;
 		TypeId type = TypeId::Void;
@@ -386,13 +403,14 @@ private:
 		uint32_t ebbParent = NONE, ebbDepth = 0, epochAtEnd = 0;
 		uint32_t finalPhis = 0;
 		bool sealed = false, visited = false, emitted = false;
+		bool continues = false; // the only block before it headed a bool diamond (joinDiamonds)
 	};
 
 	struct Pad {
 		std::vector<std::pair<uint32_t, Ref>> entries; // destructor callee, object address
 	};
 
-	uint32_t newTemp(Kind kind, TypeId type, uint32_t block) {
+	[[gnu::always_inline]] uint32_t newTemp(Kind kind, TypeId type, uint32_t block) {
 		Temp t;
 		t.kind = kind;
 		t.type = type;
@@ -472,18 +490,33 @@ private:
 
 	void convertBlock(uint32_t b);
 	void convertInstruction(uint32_t b, uint32_t id, const Inst& inst);
-	/// An extension operation, through its operand shape alone. The payload of a list field is copied to `words_`, and
-	/// the temporary's instruction has its offset there.
-	void convertExtension(uint32_t b, uint32_t id, const Inst& inst);
-	static bool isExtensionOp(const Inst& inst) {
-		return inst.op >= FIRST_EXTENSION_OP;
-	}
-	/// Whether the extension operation has to run although nothing reads its result.
-	static bool isExtensionEffect(const Inst& inst) {
-		const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
-		return !(info->traits & ext::TraitPure) && info->effects != ext::EffectClass::Read;
-	}
 	void convertTerminator(uint32_t b, const Inst& inst);
+	/// Sets the bool of the diamond that `branch` heads to `value`, its condition; a jump to the join is left of the
+	/// branch.
+	[[gnu::noinline]] void convertBoolDiamond(uint32_t b, const Inst& branch, Ref value);
+
+	// ---- extension operations (04 §3.3): the shape of the operation says what its fields and payload words are ------
+	[[gnu::noinline, gnu::cold]] void convertExtension(uint32_t b, uint32_t id, const Inst& inst);
+	/// The payload list of an extension operation, its count word included; empty if it has none.
+	std::span<uint32_t> payloadOf(const Temp& temp) {
+		if (temp.aux == NONE) {
+			return {};
+		}
+		const auto& info = calls_[temp.aux];
+		return {words_.data() + info.list, info.listCount};
+	}
+	static const ext::ExtOpInfo& extensionInfo(uint16_t opcode) {
+		return *ext::ExtensionRegistry::instance().op(opcode); // convertExtension rejected an unknown one
+	}
+	/// Whether equal instructions compute equal values and a dead one can go: the trait `Pure`, and no write.
+	bool isPureExtension(const ext::ExtOpInfo& info) const {
+		return useExtensionTraits_ && (info.traits & ext::TraitPure) != 0 &&
+		       (info.effects == ext::EffectClass::None || info.effects == ext::EffectClass::Read);
+	}
+	/// What the simplification hook of the operation answers; NONE without a hook.
+	Ref simplifyExtension(const ext::ExtOpInfo& info, const Inst& inst, std::span<uint32_t> payload);
+	[[gnu::noinline]] uint32_t refoldExtension(uint32_t t);
+	class ExtensionSimplifier;
 	uint32_t makeEdge(uint32_t from, uint32_t to);
 	uint32_t padFor(const std::vector<std::pair<uint32_t, Ref>>& entries);
 	uint32_t convertUnwind(uint32_t b, uint32_t cleanupOffset);
@@ -497,6 +530,10 @@ private:
 	/// Whether a checked `div`/`rem` cannot throw for the operands it has: the divisor is not 0, and, signed, it is
 	/// not -1 or the dividend not the minimum.
 	[[gnu::noinline]] bool divisionProvenSafe(const Inst& ni, bool isUnsigned, TypeId type) const;
+	/// Whether a division that always throws keeps its operands. A function whose address is taken may be the kernel of
+	/// a launch, and device code cannot throw: there `x % 0` is `x` (17-gpu.md, D19), also in the functions a kernel
+	/// calls, hence the whole module.
+	[[gnu::noinline]] bool keepsThrowingOperands();
 	/// A load from a data object at a constant offset, as the constant it reads (13 §5.8); NONE if it is not one.
 	[[gnu::noinline]] Ref foldDataLoad(const Inst& inst);
 
@@ -527,7 +564,8 @@ private:
 	void enterBlockForCse(uint32_t b);
 	static uint64_t hashOf(const AvailKey& k);
 	Ref findAvailable(const AvailKey& key, uint32_t b) const;
-	void addAvailable(const AvailKey& key, uint32_t b, Ref value);
+	// inlined into the conversion of every pure instruction, whatever else calls it
+	[[gnu::always_inline]] inline void addAvailable(const AvailKey& key, uint32_t b, Ref value);
 	/// Whether `ni` may be shared, and the key that says so; calls are keyed on their argument list.
 	bool availKey(const Inst& ni, uint32_t b, std::span<const uint32_t> args, AvailKey& key) const;
 	std::vector<AvailEntry> availEntries_;
@@ -540,7 +578,11 @@ private:
 
 	// ---- emission ----------------------------------------------------------------------------------------------
 
-	void emit();
+	/// Appends the block after a bool diamond, if nothing else enters it, to the block that headed the diamond.
+	[[gnu::noinline]] void joinDiamonds();
+	/// Without extension operations in the function, the loops over its instructions do not look for them.
+	template <bool Extensions>
+	[[gnu::noinline]] void emit();
 	/// The arguments a branch along `edge` passes: the live phis of its target, in order, appended to `list_`.
 	void appendBranchArgs(uint32_t edge);
 	/// Whether a backend without unwind tables makes the call through a capture thunk: an external callee, an
@@ -570,6 +612,8 @@ private:
 	ConversionStatistics* stats_ = nullptr;
 	bool optimize_ = true;
 	bool countExceptions_ = false;
+	bool useExtensionTraits_ = true;
+	bool hasExtensions_ = false; // the function has an extension operation
 	uint32_t f_ = 0;
 	const FunctionRecord* rec_ = nullptr;
 	std::span<const Inst> insts_;
@@ -582,10 +626,13 @@ private:
 	uint32_t irreducibleHere_ = 0;
 	std::vector<uint32_t> emitOrder_;
 
-	uint32_t n_ = 0; // blocks
+	uint32_t n_ = 0;                           // blocks
+	std::optional<bool> takesFunctionAddress_; // whether the module does, once a division asked for it
 	std::vector<uint8_t> isVariable_;
 	Csr succ_; // per block: the successors, in terminator order
 	Csr preds_;
+	std::vector<uint8_t>
+	    orphaned_; // the blocks that only the branches of bool diamonds entered; empty if there are none
 	Layout cfg_, liveCfg_;
 	/// Of a loop header, the variables assigned in the loop (key: header and variable), and the only block outside it
 	/// that jumps to the header (NONE if there are several, or the function has an irreducible region).
@@ -760,8 +807,53 @@ void FunctionConverter::analyze() {
 	valueOf_.assign(insts_.size(), NONE);
 }
 
+FunctionConverter::BoolDiamond FunctionConverter::boolDiamond(const Inst& branch) const {
+	const uint32_t* list = pre().extra.data() + branch.c;
+	BoolDiamond d;
+	d.onTrue = branch.b;
+	d.onFalse = list[1 + list[1] + 1];
+	std::array<uint32_t, 2> join {}, variable {};
+	std::array<bool, 2> value {};
+	for (int k = 0; k < 2; ++k) {
+		const uint32_t b = k == 0 ? d.onTrue : d.onFalse;
+		if (!maySetBool(b)) {
+			return {};
+		}
+		const auto ids = blockIds(b);
+		const auto& set = insts_[ids[ids.size() - 2]];
+		const auto& jump = insts_[ids.back()];
+		const bool isAssign = set.op == static_cast<uint16_t>(Op::Assign);
+		if (jump.op != static_cast<uint16_t>(Op::Br) || (!isAssign && set.op != static_cast<uint16_t>(Op::Var))) {
+			return {};
+		}
+		variable[k] = isAssign ? set.a : ids[ids.size() - 2];
+		Ref constant = isAssign ? set.b : set.a;
+		if (ids.size() == 3) {
+			// the constant is a `var` of its own first
+			const auto& first = insts_[ids[0]];
+			if (first.op != static_cast<uint16_t>(Op::Var) || !isAssign || constant != ids[0] || isVariable_[ids[0]]) {
+				return {};
+			}
+			constant = first.a;
+		}
+		if (!isConstRef(constant) || static_cast<TypeId>(insts_[variable[k]].type) != TypeId::Bool) {
+			return {};
+		}
+		value[k] = (pre().consts.record(constant).bits & 1) != 0;
+		join[k] = jump.a;
+	}
+	if (join[0] != join[1] || variable[0] != variable[1] || value[0] == value[1]) {
+		return {};
+	}
+	d.join = join[0];
+	d.variable = variable[0];
+	d.negated = !value[0];
+	return d;
+}
+
 void FunctionConverter::buildCfg() {
 	n_ = rec_->blockCount;
+	orphaned_.clear();
 	succ_.start.assign(1, 0);
 	succ_.items.clear();
 	for (uint32_t b = 0; b < n_; ++b) {
@@ -781,8 +873,18 @@ void FunctionConverter::buildCfg() {
 			break;
 		case Op::CondBr: {
 			const uint32_t* list = pre().extra.data() + term.c;
+			const uint32_t onFalse = list[1 + list[1] + 1]; // [prob, trueArgc, trueArgs..., falseBlk, ...]
+			if (optimize_ && maySetBool(term.b) && maySetBool(onFalse)) [[unlikely]] {
+				if (const auto d = boolDiamond(term); d.join != NONE) {
+					// the block sets the bool itself (convertBoolDiamond); one successor says so
+					addSucc(d.join);
+					orphaned_.resize(n_, 0);
+					orphaned_[d.onTrue] = orphaned_[d.onFalse] = 1;
+					break;
+				}
+			}
 			addSucc(term.b);
-			addSucc(list[1 + list[1] + 1]); // [prob, trueArgc, trueArgs..., falseBlk, ...]
+			addSucc(onFalse);
 			break;
 		}
 		case Op::Ret:
@@ -797,14 +899,34 @@ void FunctionConverter::buildCfg() {
 	for (auto to : succ_.items) {
 		++preds_.start[to + 1];
 	}
+	for (uint32_t b = 1; b < orphaned_.size(); ++b) {
+		// (a side of the diamond that another branch enters stays)
+		orphaned_[b] = orphaned_[b] != 0 && preds_.start[b + 1] == 0;
+	}
+	for (uint32_t b = 1; b < orphaned_.size(); ++b) {
+		if (orphaned_[b] != 0) {
+			--preds_.start[succ_[b][0] + 1];
+		}
+	}
 	for (uint32_t b = 0; b < n_; ++b) {
 		preds_.start[b + 1] += preds_.start[b];
 	}
-	preds_.items.assign(succ_.items.size(), 0);
+	preds_.items.assign(preds_.start[n_], 0);
 	fillPosition_.assign(preds_.start.begin(), preds_.start.end() - 1);
-	for (uint32_t b = 0; b < n_; ++b) {
+	const auto addPredecessor = [&](uint32_t b) {
 		for (auto to : succ_[b]) {
 			preds_.items[fillPosition_[to]++] = b;
+		}
+	};
+	if (orphaned_.empty()) {
+		for (uint32_t b = 0; b < n_; ++b) {
+			addPredecessor(b);
+		}
+		return;
+	}
+	for (uint32_t b = 0; b < n_; ++b) {
+		if (orphaned_[b] == 0) {
+			addPredecessor(b);
 		}
 	}
 }
@@ -836,6 +958,9 @@ void FunctionConverter::orderBlocks() {
 				} else if (inst.op == static_cast<uint16_t>(Op::Var) && isVariable_[id]) {
 					loopAssigned_.set(defKey(id, h), 1);
 				}
+			}
+			if (!orphaned_.empty() && succ_[b].size() == 1 && terminator(b).op == static_cast<uint16_t>(Op::CondBr)) {
+				loopAssigned_.set(defKey(boolDiamond(terminator(b)).variable, h), 1);
 			}
 		};
 		note(h);
@@ -1390,7 +1515,7 @@ Ref FunctionConverter::simplifyDivision(Inst& ni) {
 		}
 		// a division that throws stays, as the unconditional throw: the minimum divided by -1 becomes a division by 0,
 		// which every backend and the folding below recognize
-		if ((ni.flags & 2) && canon(bitsOf(ni.b), type) != 0) {
+		if ((ni.flags & 2) && canon(bitsOf(ni.b), type) != 0 && !keepsThrowingOperands()) {
 			ni.a = make(0, type, {});
 			ni.b = make(0, type, {});
 			++stats().throwingDivisions;
@@ -1404,7 +1529,7 @@ Ref FunctionConverter::simplifyDivision(Inst& ni) {
 	if (isC(ni.b) && canon(bitsOf(ni.b), type) == 0) {
 		// a divisor of 0 throws whatever the dividend is: the instruction is the unconditional throw, and
 		// does not keep its dividend alive (13 §5.10; NIR 1.0 has no terminator that does not return)
-		if ((ni.flags & 2) && (!isC(ni.a) || canon(bitsOf(ni.a), type) != 0)) {
+		if ((ni.flags & 2) && (!isC(ni.a) || canon(bitsOf(ni.a), type) != 0) && !keepsThrowingOperands()) {
 			ni.a = make(0, type, {});
 			++stats().throwingDivisions;
 		}
@@ -1425,6 +1550,14 @@ Ref FunctionConverter::simplifyDivision(Inst& ni) {
 		++stats().provenDivisions;
 	}
 	return NONE;
+}
+
+bool FunctionConverter::keepsThrowingOperands() {
+	if (!takesFunctionAddress_) {
+		takesFunctionAddress_ = std::any_of(pre().insts.begin(), pre().insts.end(),
+		                                    [](const Inst& inst) { return static_cast<Op>(inst.op) == Op::FuncAddr; });
+	}
+	return *takesFunctionAddress_;
 }
 
 Ref FunctionConverter::foldDataLoad(const Inst& ni) {
@@ -1498,7 +1631,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 		break;
 	}
 	const auto* info = coreOpInfo(inst.op);
-	if (info == nullptr) {
+	if (info == nullptr) [[unlikely]] {
 		return convertExtension(b, id, inst);
 	}
 	Inst ni = inst;
@@ -1586,7 +1719,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 		temps_[t].aux = static_cast<uint32_t>(calls_.size());
 		calls_.push_back(call);
 		temps_[t].inst.c = 0;
-		if (optimize_ && op == Op::Call) {
+		if (cannotThrow) { // (else it cannot be shared, see availKey)
 			argsResolved_.clear();
 			for (auto v : args_) {
 				argsResolved_.push_back(resolve(v));
@@ -1632,11 +1765,103 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 	}
 }
 
+void FunctionConverter::convertBoolDiamond(uint32_t b, const Inst& branch, Ref value) {
+	const auto diamond = boolDiamond(branch);
+	if (diamond.negated) {
+		Inst negation {static_cast<uint16_t>(Op::Not), static_cast<uint8_t>(TypeId::Bool), 0, value, 0, 0};
+		value = simplify(negation);
+		if (value == NONE) {
+			value = newTemp(Kind::Inst, TypeId::Bool, b);
+			temps_[value].inst = negation;
+			bodyAll_.push_back(value);
+		}
+	}
+	setDef(diamond.variable, b, value);
+	states_[diamond.join].continues = preds_[diamond.join].size() == 1;
+	++stats().boolDiamonds;
+}
+
+/// The view a simplification hook has of the function.
+class FunctionConverter::ExtensionSimplifier final : public ext::SimplifyContext {
+public:
+	explicit ExtensionSimplifier(FunctionConverter& converter) : converter_(converter) {
+	}
+	const Inst* definition(Ref value) const override {
+		value = converter_.resolve(value);
+		if (!converter_.isTemp(value) || converter_.temps_[value].kind != Kind::Inst) {
+			return nullptr;
+		}
+		return &converter_.temps_[value].inst;
+	}
+	std::vector<Ref> extensionOperands(Ref value) const override {
+		std::vector<Ref> result;
+		value = converter_.resolve(value);
+		if (converter_.isTemp(value) && converter_.temps_[value].inst.op >= FIRST_EXTENSION_OP) {
+			const auto& temp = converter_.temps_[value];
+			Inst copy = temp.inst;
+			forEachExtensionRef(copy, converter_.payloadOf(temp).data(),
+			                    [&](Ref r) { result.push_back(converter_.resolve(r)); });
+		}
+		return result;
+	}
+	std::optional<uint64_t> constant(Ref value) const override {
+		if (!isConstRef(value) || isExtension(typeOf(value))) {
+			return std::nullopt;
+		}
+		return pool().record(value).bits;
+	}
+	std::span<const std::byte> constantBytes(Ref value) const override {
+		if (!isConstRef(value) || !isExtension(typeOf(value))) {
+			return {};
+		}
+		const auto& record = pool().record(value);
+		return pool().wideBytes(record, ext::ExtensionRegistry::instance().type(record.type)->size);
+	}
+	Ref makeConstant(TypeId type, uint64_t bits) override {
+		return pool().intern(type, Provenance::Literal, bits);
+	}
+	Ref makeConstant(TypeId type, std::span<const std::byte> bytes) override {
+		const auto* info = ext::ExtensionRegistry::instance().type(static_cast<uint8_t>(type));
+		const std::vector<std::byte> copy(bytes.begin(), bytes.end()); // `bytes` may be a slice of the pool
+		return pool().internBytes(type, Provenance::Literal, copy, std::min<uint32_t>(info->align, 16));
+	}
+
+private:
+	ConstPool& pool() const {
+		return converter_.out().consts;
+	}
+	TypeId typeOf(Ref value) const {
+		return static_cast<TypeId>(pool().record(value).type);
+	}
+	FunctionConverter& converter_;
+};
+
+Ref FunctionConverter::simplifyExtension(const ext::ExtOpInfo& info, const Inst& inst, std::span<uint32_t> payload) {
+	if (!info.simplify) {
+		return NONE;
+	}
+	std::vector<Ref> operands;
+	Inst copy = inst;
+	forEachExtensionRef(copy, payload.data(), [&](Ref r) { operands.push_back(resolve(r)); });
+	ExtensionSimplifier context(*this);
+	context.operands = operands;
+	context.flags = inst.flags;
+	return info.simplify(context);
+}
+
 void FunctionConverter::convertExtension(uint32_t b, uint32_t id, const Inst& inst) {
 	const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
 	if (info == nullptr) {
-		fail(f_, "an unknown instruction");
+		fail(f_, "the extension operation " + std::to_string(inst.op) + ", which is not registered");
 	}
+	hasExtensions_ = true;
+	auto define = [&](Ref value) {
+		if (isVariable_[id]) {
+			setDef(id, b, value);
+		} else {
+			valueOf_[id] = value;
+		}
+	};
 	Inst ni = inst;
 	args_.clear();
 	if (info->shape.c == ext::FieldKind::List) {
@@ -1644,41 +1869,70 @@ void FunctionConverter::convertExtension(uint32_t b, uint32_t id, const Inst& in
 		args_.assign(list, list + 1 + list[0]);
 		ni.c = 0;
 	}
-	forEachExtensionRef(ni, args_.data(), [&](Ref& r) { r = operand(r, b); });
-	const auto define = [&](Ref value) {
-		if (inst.type == static_cast<uint8_t>(TypeId::Void)) {
-			return;
+	forEachExtensionRef(ni, args_.data(), [&](uint32_t& r) { r = operand(r, b); });
+	forEachExtensionRef(ni, args_.data(), [&](uint32_t& r) { r = resolve(r); });
+	const bool pure = optimize_ && isPureExtension(*info);
+	AvailKey key {};
+	if (pure) {
+		if (Ref folded = simplifyExtension(*info, ni, args_); folded != NONE) {
+			++stats().folded;
+			return define(folded);
 		}
-		if (isVariable_[id]) {
-			setDef(id, b, value);
-		} else {
-			valueOf_[id] = value;
+		key = AvailKey {ni.op, ni.type, ni.flags, ni.a, ni.b, ni.c, 0, args_, 0};
+		if ((info->traits & ext::TraitCommutative) != 0 && info->shape.a == ext::FieldKind::Value &&
+		    info->shape.b == ext::FieldKind::Value && key.a > key.b) {
+			std::swap(key.a, key.b);
 		}
-	};
-	const bool reads = info->effects == ext::EffectClass::Read;
-	const bool shareable = optimize_ && inst.type != static_cast<uint8_t>(TypeId::Void) &&
-	                       (reads || ((info->traits & ext::TraitPure) && info->effects == ext::EffectClass::None));
-	AvailKey key {ni.op, ni.type, ni.flags, ni.a, ni.b, ni.c, reads ? states_[b].epochAtEnd : 0, args_, 0};
-	if (shareable) {
+		key.epoch = info->effects == ext::EffectClass::Read ? states_[b].epochAtEnd : 0;
 		key.hash = hashOf(key);
 		if (Ref hit = findAvailable(key, b); hit != NONE) {
 			++stats().cse;
 			return define(hit);
 		}
-	} else if (optimize_ && info->effects != ext::EffectClass::None && !reads) {
+	} else if (info->effects == ext::EffectClass::Write || info->effects == ext::EffectClass::ReadWrite) {
 		states_[b].epochAtEnd = nextEpoch_++;
 	}
 	const auto t = newTemp(Kind::Inst, static_cast<TypeId>(inst.type), b);
-	if (shareable) {
+	temps_[t].inst = ni;
+	if (!args_.empty()) {
+		CallInfo payload;
+		payload.list = static_cast<uint32_t>(words_.size());
+		payload.listCount = static_cast<uint32_t>(args_.size());
+		appendWords(words_, args_.data(), args_.size());
+		temps_[t].aux = static_cast<uint32_t>(calls_.size());
+		calls_.push_back(payload);
+	}
+	if (pure && inst.type != static_cast<uint8_t>(TypeId::Void)) {
 		addAvailable(key, b, t);
 	}
-	if (!args_.empty()) {
-		ni.c = static_cast<uint32_t>(words_.size());
-		appendWords(words_, args_.data(), args_.size());
-	}
-	temps_[t].inst = ni;
 	bodyAll_.push_back(t);
-	define(t);
+	if (inst.type != static_cast<uint8_t>(TypeId::Void)) {
+		define(t);
+	}
+}
+
+uint32_t FunctionConverter::refoldExtension(uint32_t t) {
+	auto& temp = temps_[t];
+	const auto& info = extensionInfo(temp.inst.op);
+	if (!isPureExtension(info)) {
+		return 0;
+	}
+	bool resolved = false;
+	forEachExtensionRef(temp.inst, payloadOf(temp).data(), [&](uint32_t& r) {
+		const auto now = resolve(r);
+		resolved |= now != r;
+		r = now;
+	});
+	if (!resolved) {
+		return 0;
+	}
+	const Ref folded = simplifyExtension(info, temp.inst, payloadOf(temp));
+	if (folded == NONE || folded == t) {
+		return 0;
+	}
+	fwd_[t] = folded;
+	++stats().refoldedInsts;
+	return 1;
 }
 
 void FunctionConverter::convertTerminator(uint32_t b, const Inst& inst) {
@@ -1700,6 +1954,12 @@ void FunctionConverter::convertTerminator(uint32_t b, const Inst& inst) {
 	case Op::CondBr: {
 		const uint32_t* list = pre().extra.data() + inst.c;
 		auto cond = operand(inst.a, b);
+		if (succ.size() == 1) [[unlikely]] {
+			convertBoolDiamond(b, inst, cond);
+			temps_[t].inst = Inst {static_cast<uint16_t>(Op::Br), static_cast<uint8_t>(TypeId::Void), 0, succ[0], 0, 0};
+			targets[targetCount++] = succ[0];
+			break;
+		}
 		temps_[t].inst.a = cond;
 		temps_[t].inst.b = inst.b;
 		temps_[t].inst.c = list[0]; // the probability
@@ -1780,6 +2040,34 @@ void FunctionConverter::appendBranchArgs(uint32_t edge) {
 	list_[countAt] = static_cast<uint32_t>(list_.size() - countAt - 1);
 }
 
+void FunctionConverter::joinDiamonds() {
+	const bool debug = pre().hasDebugData();
+	size_t kept = 0;
+	uint32_t previous = NONE; // the block before in the order, and the one that holds its instructions
+	uint32_t holder = NONE;
+	for (const auto b : emitOrder_) {
+		auto& state = states_[b];
+		// (the layout keeps a block and its only successor together, if nothing else enters that)
+		if (state.continues && preds_[b][0] == previous && state.phiHead == NONE &&
+		    states_[holder].bodyEnd <= state.bodyBegin) {
+			auto& end = states_[holder].bodyEnd;
+			--end; // the jump
+			for (uint32_t k = state.bodyBegin; k < state.bodyEnd; ++k, ++end) {
+				bodyAll_[end] = bodyAll_[k];
+				if (debug) {
+					bodySrc_[end] = bodySrc_[k];
+				}
+			}
+		} else {
+			emitOrder_[kept++] = b;
+			holder = b;
+		}
+		previous = b;
+	}
+	emitOrder_.resize(kept);
+}
+
+template <bool Extensions>
 void FunctionConverter::emit() {
 	Builder builder(out());
 	builder.setTrackUses(false); // nobody asks for the use counts here
@@ -1815,6 +2103,9 @@ void FunctionConverter::emit() {
 			}
 		}
 	}
+	if (!orphaned_.empty()) {
+		joinDiamonds();
+	}
 	for (uint32_t i = 0; i < emitOrder_.size(); ++i) {
 		layoutIndex_[emitOrder_[i]] = i;
 		states_[emitOrder_[i]].emitted = true;
@@ -1838,7 +2129,13 @@ void FunctionConverter::emit() {
 						continue;
 					}
 					const auto* info = coreOpInfo(temp.inst.op);
-					if (info == nullptr || !(info->flags & OpPure)) {
+					if constexpr (Extensions) {
+						if (info == nullptr) {
+							changed += refoldExtension(t);
+							continue;
+						}
+					}
+					if (!(info->flags & OpPure)) {
 						continue;
 					}
 					Inst ni = temp.inst;
@@ -1889,13 +2186,15 @@ void FunctionConverter::emit() {
 			}
 			for (auto t : bodyOf(b)) {
 				const auto& inst = temps_[t].inst;
-				if (isExtensionOp(inst)) {
-					if (isExtensionEffect(inst)) {
-						mark(t);
-					}
-					continue;
-				}
 				const auto* info = coreOpInfo(inst.op);
+				if constexpr (Extensions) {
+					if (info == nullptr) {
+						if (!isPureExtension(extensionInfo(inst.op))) {
+							mark(t);
+						}
+						continue;
+					}
+				}
 				const bool checkedDivision =
 				    (inst.op == static_cast<uint16_t>(Op::Div) || inst.op == static_cast<uint16_t>(Op::Rem)) &&
 				    (inst.flags & 2);
@@ -1954,11 +2253,14 @@ void FunctionConverter::emit() {
 			if (temp.kind != Kind::Inst) {
 				continue;
 			}
-			if (isExtensionOp(temp.inst)) {
-				forEachExtensionRef(temp.inst, words_.data(), mark);
-				continue;
-			}
 			const auto* info = coreOpInfo(temp.inst.op);
+			if constexpr (Extensions) {
+				if (info == nullptr) {
+					Inst copy = temp.inst;
+					forEachExtensionRef(copy, payloadOf(temp).data(), mark);
+					continue;
+				}
+			}
 			if (info->a == OperandKind::Value || info->a == OperandKind::ValueOpt) {
 				mark(temp.inst.a);
 			}
@@ -2066,7 +2368,15 @@ void FunctionConverter::emit() {
 			auto& temp = temps_[t];
 			Inst inst = temp.inst;
 			const auto op = static_cast<Op>(inst.op);
-			if (const auto* info = coreOpInfo(inst.op); info != nullptr) {
+			const auto* info = coreOpInfo(inst.op);
+			if (Extensions && info == nullptr) {
+				const auto payload = payloadOf(temp);
+				list_.assign(payload.begin(), payload.end());
+				forEachExtensionRef(inst, list_.data(), [&](uint32_t& r) { r = finalRef(r); });
+				if (!payload.empty()) {
+					inst.c = out().addExtra(list_);
+				}
+			} else {
 				if (info->a == OperandKind::Value || info->a == OperandKind::ValueOpt) {
 					inst.a = finalRef(inst.a);
 				}
@@ -2075,18 +2385,6 @@ void FunctionConverter::emit() {
 				}
 				if (info->c == OperandKind::Value) {
 					inst.c = finalRef(inst.c);
-				}
-			} else {
-				const bool hasList = ext::ExtensionRegistry::instance().op(inst.op)->shape.c == ext::FieldKind::List;
-				list_.clear();
-				if (hasList) {
-					const auto from = words_.begin() + inst.c;
-					list_.assign(from, from + 1 + *from);
-					inst.c = 0;
-				}
-				forEachExtensionRef(inst, list_.data(), [&](Ref& r) { r = finalRef(r); });
-				if (hasList) {
-					inst.c = out().addExtra(list_);
 				}
 			}
 			auto unwindWord = [&](const Temp& tmp) {
@@ -2126,7 +2424,7 @@ void FunctionConverter::emit() {
 				list_.clear();
 				list_.push_back(probability);
 				appendBranchArgs(temp.aux); // [prob, trueArgc, trueArgs...]
-				list_.push_back(layoutIndex_[succ_[b][1]]);
+				list_.push_back(layoutIndex_[dynEdges_[temp.aux + 1].to]);
 				appendBranchArgs(temp.aux + 1);
 				inst.b = layoutIndex_[inst.b];
 				inst.c = out().addExtra(list_);
@@ -2200,6 +2498,7 @@ void FunctionConverter::reset(uint32_t function) {
 
 void FunctionConverter::run(uint32_t function) {
 	reset(function);
+	hasExtensions_ = false;
 	analyze();
 	buildCfg();
 	orderBlocks();
@@ -2251,7 +2550,7 @@ void FunctionConverter::run(uint32_t function) {
 			fail(f_, "block ^b" + std::to_string(b) + " was never sealed");
 		}
 	}
-	emit();
+	hasExtensions_ ? emit<true>() : emit<false>();
 }
 
 } // namespace
@@ -2288,7 +2587,8 @@ Module convert(const Module& preSSA, const ConversionOptions& options, Conversio
 	// the tables of the converter are reused by the next conversion of this thread, unless a big function made them big
 	static thread_local FunctionConverter converter;
 	constexpr size_t RetainedBytesLimit = size_t(8) << 20;
-	converter.bind(preSSA, functions, callees, out, stats, options.optimize, options.countExceptionHandling);
+	converter.bind(preSSA, functions, callees, out, stats, options.optimize, options.countExceptionHandling,
+	               options.useExtensionTraits);
 	try {
 		for (uint32_t f = 0; f < preSSA.functions.size(); ++f) {
 			if (preSSA.functions[f].level != static_cast<uint8_t>(Level::PreSSA)) {

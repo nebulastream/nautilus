@@ -72,6 +72,29 @@ std::string backendOf(const compiler::CompilationStatistics* statistics) {
 	return "unknown";
 }
 
+/// The kernels of a compile, which the partition pass of the GPU plugin records as `gpu.kernel.<n>.name` and, after it,
+/// one integer per resource.
+std::vector<ModuleExplanation::Kernel> kernelsOf(const compiler::CompilationStatistics& statistics) {
+	constexpr std::string_view prefix = "gpu.kernel.";
+	std::vector<ModuleExplanation::Kernel> kernels;
+	std::string device;
+	for (const auto& [key, value] : statistics) {
+		if (key == "gpu.device" && std::holds_alternative<std::string>(value)) {
+			device = std::get<std::string>(value);
+		}
+		if (!key.starts_with(prefix)) {
+			continue;
+		}
+		const auto property = key.substr(key.find('.', prefix.size()) + 1);
+		if (property == "name" && std::holds_alternative<std::string>(value)) {
+			kernels.push_back({std::get<std::string>(value), device, {}});
+		} else if (!kernels.empty() && std::holds_alternative<int64_t>(value)) {
+			kernels.back().resources.emplace_back(property, std::get<int64_t>(value));
+		}
+	}
+	return kernels;
+}
+
 void appendJsonString(std::string& out, std::string_view text) {
 	out += '"';
 	for (const unsigned char c : text) {
@@ -145,6 +168,7 @@ ModuleExplanation CompiledModule::explain() const {
 	report.promotionError = promotion.error;
 	report.statistics = statistics;
 	if (statistics != nullptr) {
+		report.kernels = kernelsOf(*statistics);
 		// what the inlining pass of the compile that produced the running code decided (13 §4.4.3)
 		if (const auto* runs = statistics->find("irPasses.inline.runs"); runs != nullptr) {
 			report.inlining.status = "ran";
@@ -193,8 +217,8 @@ ModuleExplanation CompiledModule::explain() const {
 
 	// The tiers: a module with a promotion has two, whose backends the promotion remembers; any other has the one it
 	// runs.
-	if (state_->promotionControl != nullptr) {
-		const auto backends = state_->promotionControl->tierBackends();
+	if (const auto& control = state_->promotionState().promotionControl; control != nullptr) {
+		const auto backends = control->tierBackends();
 		const bool tier0Interpreted = backends.tier0 == "interpreter";
 		report.tiers.push_back({tier0Interpreted ? "interpreted" : "tier0",
 		                        tier0Interpreted ? "interpreter" : backends.tier0,
@@ -204,17 +228,19 @@ ModuleExplanation CompiledModule::explain() const {
 		report.tiers.push_back({report.tier, report.backend, "active"});
 	}
 
-	// The registry's view of the module: its name, imports, exports and NIR.
+	// The registry's view of the module: its name and imports. It does not know a loaded or recorded module, whose NIR
+	// is kept with the state all the same.
 	const auto handle = std::static_pointer_cast<link::ModuleHandle>(link);
+	auto module = state_->persistence != nullptr ? state_->persistence->module : nullptr;
 	if (handle == nullptr) {
 		report.stage = "unregistered";
-		return report;
+	} else {
+		report.name = handle->name();
+		report.stage = link::toString(handle->stage());
+		report.importedModules = handle->importedModules();
+		module = handle->module();
 	}
-	report.name = handle->name();
-	report.stage = link::toString(handle->stage());
-	report.importedModules = handle->importedModules();
-	if (const auto module = handle->module(); module != nullptr) {
-		const auto exports = handle->exports();
+	if (module != nullptr) {
 		report.functionsAvailable = true;
 		for (const auto& function : module->functions) {
 			ModuleExplanation::Function entry;
@@ -224,9 +250,7 @@ ModuleExplanation CompiledModule::explain() const {
 			entry.blocks = function.blockCount;
 			entry.instructions = function.instCount;
 			entry.attributes = attributeNames(function.attrs);
-			for (const auto& exported : exports) {
-				entry.exported = entry.exported || exported.name == entry.name;
-			}
+			entry.exported = function.visibility == static_cast<uint8_t>(nir::Visibility::Exported);
 			report.functions.push_back(std::move(entry));
 		}
 	}
@@ -262,6 +286,13 @@ std::string ModuleExplanation::toString() const {
 		}
 		out += fmt::format("function {}: {} blocks, {} instructions, {}{}, attributes [{}]\n", f.name, f.blocks,
 		                   f.instructions, f.tier, f.backend.empty() ? "" : " on " + f.backend, attributesText);
+	}
+	for (const auto& k : kernels) {
+		out += fmt::format("kernel {}: on {}", k.name, k.device);
+		for (const auto& [resource, value] : k.resources) {
+			out += fmt::format(", {} {}", resource, value);
+		}
+		out += '\n';
 	}
 	out += fmt::format("persistability = {} ({})\n", persistability.status, persistability.milestone);
 	for (const auto& d : persistability.details) {
@@ -318,6 +349,20 @@ std::string ModuleExplanation::toJson() const {
 		                   f.instructions, f.exported ? "true" : "false");
 		appendJsonStrings(out, f.attributes);
 		out += '}';
+	}
+	out += "],\"kernels\":[";
+	for (size_t i = 0; i < kernels.size(); ++i) {
+		out += i == 0 ? "{\"name\":" : ",{\"name\":";
+		appendJsonString(out, kernels[i].name);
+		out += ",\"device\":";
+		appendJsonString(out, kernels[i].device);
+		out += ",\"resources\":{";
+		for (size_t r = 0; r < kernels[i].resources.size(); ++r) {
+			out += r == 0 ? "" : ",";
+			appendJsonString(out, kernels[i].resources[r].first);
+			out += fmt::format(":{}", kernels[i].resources[r].second);
+		}
+		out += "}}";
 	}
 	out += "],\"persistability\":";
 	appendJsonPending(out, persistability);

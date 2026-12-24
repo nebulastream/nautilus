@@ -158,6 +158,112 @@ private:
 	}
 };
 
+/// Rewrites what the core does with values of vector types to vector operations, which are all that the lowerings and
+/// the expansion know: plain loads and stores, `select`, and constants, which become loads from the module's data.
+class CoreOperations {
+public:
+	/// Whether the module can have any: every other vector is the result of a vector operation.
+	static bool applies(const nir::Module& m, std::span<const nir::Inst> insts) {
+		const auto typeOf = [&](Ref r) {
+			return nir::isConstRef(r) ? m.consts.record(r).type : insts[r].type;
+		};
+		return hasConstants(m) || std::any_of(insts.begin(), insts.end(), [&](const nir::Inst& inst) {
+			       return isOne(inst, [&](Ref r) { return static_cast<TypeId>(typeOf(r)); });
+		       });
+	}
+	static bool hasConstants(const nir::Module& m) {
+		const auto constants = m.consts.records();
+		return std::any_of(constants.begin(), constants.end(), [](const auto& constant) {
+			return shapeOf(static_cast<TypeId>(constant.type)).has_value();
+		});
+	}
+
+	CoreOperations(MutableFunction& fn, nir::Module& out) : fn_(fn), e_(out, fn) {
+	}
+	uint64_t run() {
+		uint64_t changes = 0;
+		for (auto& block : fn_.blocks) {
+			std::vector<MInst> old = std::move(block.insts);
+			block.insts.clear();
+			e_.at = &block.insts;
+			for (auto& mi : old) {
+				e_.location = mi.location;
+				e_.region = mi.region;
+				forEachValue(mi, [&](Ref& r) {
+					if (nir::isConstRef(r) && shapeOf(e_.typeOf(r))) {
+						r = loaded(r);
+						++changes;
+					}
+				});
+				if (isOne(mi.inst, [&](Ref r) { return e_.typeOf(r); })) {
+					rewrite(mi.inst);
+					++changes;
+				}
+				block.insts.push_back(std::move(mi));
+			}
+		}
+		return changes;
+	}
+
+private:
+	MutableFunction& fn_;
+	InstEmitter e_;
+
+	static bool isOne(const nir::Inst& inst, const auto& typeOf) {
+		switch (static_cast<Op>(inst.op)) {
+		case Op::Load:
+		case Op::Select:
+			return shapeOf(static_cast<TypeId>(inst.type)).has_value();
+		case Op::Store:
+			return shapeOf(typeOf(inst.b)).has_value();
+		default:
+			return false;
+		}
+	}
+	Ref loaded(Ref constant) {
+		auto& out = e_.module();
+		const auto type = e_.typeOf(constant);
+		const auto shape = *shapeOf(type);
+		const auto view = out.consts.wideBytes(out.consts.record(constant), shape.bytes());
+		const std::vector<std::byte> bytes(view.begin(), view.end());
+		const Ref address = e_.op(Op::DataAddr, TypeId::Ptr, out.internData(bytes, 16));
+		if (!shape.isMask()) {
+			return e_.vop(VOp::Load, type, address);
+		}
+		// (a mask in memory is a byte for each lane)
+		const auto lanes = simd::typeOf(TypeId::I8, shape.lanes);
+		return e_.vop(VOp::Cmp, type, e_.vop(VOp::Load, lanes, address),
+		              e_.vop(VOp::Splat, lanes, e_.constant(TypeId::I8, 0)), 0, 1);
+	}
+	void rewrite(nir::Inst& inst) {
+		const auto to = [&](VOp op) {
+			inst.op = simd::opcodeOf(op);
+			inst.flags = 0;
+		};
+		switch (static_cast<Op>(inst.op)) {
+		case Op::Load:
+			return to(VOp::Load); // (no vector access needs more than the alignment of an element)
+		case Op::Store:
+			return to(VOp::Store);
+		default:
+			break;
+		}
+		const auto type = static_cast<TypeId>(inst.type);
+		const auto shape = *shapeOf(type);
+		const auto mask = simd::maskOf(shape.lanes);
+		inst.a = e_.vop(VOp::Splat, mask, inst.a);
+		if (!shape.isMask()) {
+			return to(VOp::Select);
+		}
+		const Ref yes = e_.vop(VOp::BAnd, mask, inst.a, inst.b);
+		const Ref no = e_.vop(VOp::BAnd, mask, e_.vop(VOp::BNot, mask, inst.a), inst.c);
+		to(VOp::BOr);
+		inst.a = yes;
+		inst.b = no;
+		inst.c = 0;
+	}
+};
+
 class Legalizer {
 public:
 	Legalizer(MutableFunction& fn, nir::Module& out, const VectorTarget& target)
@@ -775,6 +881,12 @@ public:
 			return !shape || target.fits(*shape);
 		});
 	}
+	static bool fits(const MutableFunction& fn, const VectorTarget& target) {
+		return std::all_of(fn.blocks.begin(), fn.blocks.end(), [&](const auto& block) {
+			return std::all_of(block.insts.begin(), block.insts.end(),
+			                   [&](const MInst& mi) { return fits(std::span(&mi.inst, 1), target); });
+		});
+	}
 	[[nodiscard]] std::string_view name() const override {
 		return "legalizeVectors";
 	}
@@ -794,7 +906,8 @@ public:
 				               },
 				               in.extra.data() + inst.c);
 			    });
-			return illegal || MaskFolder::applies(insts) || (ends && livesAcrossEnd(decode(in, f)));
+			return illegal || CoreOperations::applies(in, insts) || MaskFolder::applies(insts) ||
+			       (ends && livesAcrossEnd(decode(in, f)));
 		};
 		bool any = false;
 		for (uint32_t f = 0; f < in.functions.size() && !any; ++f) {
@@ -806,7 +919,8 @@ public:
 		auto out = copyForRewrite(in);
 		for (uint32_t f = 0; f < in.functions.size(); ++f) {
 			auto fn = decode(in, f);
-			const auto target = fits(in.functionInsts(f), target_) ? target_ : VectorTarget {};
+			context.changes += CoreOperations(fn, out).run();
+			const auto target = fits(fn, target_) ? target_ : VectorTarget {};
 			const uint64_t folded = MaskFolder::applies(in.functionInsts(f)) ? MaskFolder(fn, out).run() : 0;
 			context.changes += folded + Legalizer(fn, out, target).run();
 			if (livesAcrossEnd(fn)) {

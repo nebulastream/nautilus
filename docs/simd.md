@@ -1,5 +1,7 @@
 # SIMD Vectors
 
+<!-- examples: given val<const float*> ptr, val<const float*> base_ptr, val<const int32_t*> index_ptr, val<const float*> a, val<const float*> b, val<const float*> other, val<float*> out_ptr, val<float*> out, val<vec<float>> v, val<vec<float>> va, val<vec<float>> vb, val<vec<float>> vc -->
+
 ## Overview
 
 Nautilus provides SIMD (Single Instruction, Multiple Data) support through the `val<vec<T>>` type. This is a specialization of `val<T>` that operates on fixed-width vectors of arithmetic values, allowing multiple elements to be processed in parallel with a single operation.
@@ -23,12 +25,12 @@ void addArrays(val<const float*> a, val<const float*> b, val<float*> c) {
 The `vec<T>` tag represents a SIMD vector of element type `T`. Wrap it in `val<>` to get a traceable vector value.
 
 ```cpp
-val<vec<float>>    // vector of floats
-val<vec<double>>   // vector of doubles
-val<vec<int32_t>>  // vector of 32-bit integers
-val<vec<int64_t>>  // vector of 64-bit integers
-val<vec<uint32_t>> // vector of unsigned 32-bit integers
-val<vec<uint64_t>> // vector of unsigned 64-bit integers
+using Floats = val<vec<float>>;      // vector of floats
+using Doubles = val<vec<double>>;    // vector of doubles
+using Ints = val<vec<int32_t>>;      // vector of 32-bit integers
+using Longs = val<vec<int64_t>>;     // vector of 64-bit integers
+using UInts = val<vec<uint32_t>>;    // vector of unsigned 32-bit integers
+using ULongs = val<vec<uint64_t>>;   // vector of unsigned 64-bit integers
 ```
 
 The convenience alias `Vector<T>` is equivalent to `val<vec<T>>`:
@@ -97,7 +99,9 @@ The indices are signed. On AVX2 and AVX-512 this is one gather instruction (`vpg
 
 ### Shuffle
 
-Pick lanes from two vectors: lane `i` of the result is lane `idx[i]` of the concatenation `(a, b)` — `a[idx[i]]` for `idx[i] < Lanes()`, else `b[idx[i] - Lanes()]`. `idx` is a host table of at least `Lanes()` entries in `[0, 2 * Lanes())`; it is read during the call, so a local array will do, and becomes part of the instruction (x86 `vpermt2d`, AArch64 `tbl`). An index outside of that range throws `std::out_of_range` when the function is traced.
+Pick lanes from two vectors: lane `i` of the result is lane `idx[i]` of the concatenation `(a, b)` — `a[idx[i]]` for `idx[i] < Lanes()`, else `b[idx[i] - Lanes()]`. `idx` is a host table of at least `Lanes()` entries in `[0, 2 * Lanes())`; it is read while the function is traced and becomes part of the instruction (x86 `vpermt2d`, AArch64 `tbl`), so a local array will do. With the 0.3 pipeline (`tracing.nirTracer=false`) the compiled code reads it, and it must stay valid and unchanged.
+
+<!-- example: given val<vec<int32_t>> va, val<vec<int32_t>> vb -->
 
 ```cpp
 int32_t interleave[vec<int32_t>::max_lanes];
@@ -111,6 +115,8 @@ val<vec<int32_t>> v = val<vec<int32_t>>::Shuffle(va, vb, interleave);
 
 Store elements to non-contiguous memory locations. Stores lane `i` to `base[indices[i]]`, one lane after the other: of two lanes with the same index, the later one stays.
 
+<!-- example: given val<float*> base_ptr -->
+
 ```cpp
 v.Scatter(base_ptr, index_ptr);
 ```
@@ -118,6 +124,8 @@ v.Scatter(base_ptr, index_ptr);
 ### Compress-Store
 
 Write only the lanes whose mask bit is set, packed contiguously starting at `dst`, and return the number of elements written (the popcount of the mask). Nothing behind them is written. A lane is active when any bit of its mask element is set, so the mask is typically produced by a comparison. This is the core primitive for stream compaction / filtering. It uses the compress instructions of AVX-512 (`vcompressps`, `vpcompressd`), a permutation from a table on AVX2, and a store per lane elsewhere.
+
+<!-- example: given val<const int32_t*> data, val<int32_t> threshold, val<int32_t*> out_ptr -->
 
 ```cpp
 // Keep only the elements greater than the threshold, packed contiguously.
@@ -132,6 +140,8 @@ val<int32_t> written = v.CompressStore(out_ptr, mask);
 
 Extract a single scalar value from a specific lane.
 
+<!-- example: given val<int32_t> i -->
+
 ```cpp
 val<float> lane0 = v.Get(0);       // a lane known when the function is traced
 val<float> lanei = v.Get(i);       // a val<int32_t>
@@ -145,7 +155,7 @@ Return a new vector with one lane replaced by a scalar value.
 val<vec<float>> v2 = v.Set(0, val<float>(42.0f));
 ```
 
-Prefer the literal index: it is one or two instructions, and one that is not a lane throws `std::out_of_range` when the function is traced. A `val` index goes through memory and counts modulo the number of lanes.
+An index counts modulo the number of lanes. Prefer a literal: it is one or two instructions, while a `val` index goes through memory.
 
 ## Arithmetic Operations
 
@@ -240,6 +250,8 @@ auto result_xor = va ^ vb;   // bitwise XOR
 
 Left and right shift operators are available for integer vector types only.
 
+<!-- example: given val<const int32_t*> a, val<const int32_t*> b -->
+
 ```cpp
 // a shift amount counts modulo the width of an element
 val<vec<int32_t>> va = val<vec<int32_t>>::Load(a);
@@ -303,7 +315,7 @@ val<float> gatherSum(val<const float*> base, val<const int32_t*> indices) {
 
 ## How It Works
 
-The plugin adds vector types and operations to the intermediate representation of Nautilus ([NIR](plans/nautilus-0.4/13-nir-spec.md)). A `val<vec<T>>` in a traced function is a value like any other: it lives in a register, can be assigned in loops and branches, and there may be any number of them. The [loop vectorizer](vectorization.md) writes the same operations.
+The plugin adds vector types and operations to the intermediate representation of Nautilus ([NIR](plans/nautilus-0.4/13-nir-spec.md)). A vector is a value of the extension type `simd.vec<T,N>`, and every operation on one is recorded as one or a few instructions (`simd.add`, `simd.select`, ...) that the optimizer merges and moves out of loops like the operations on scalars. The [loop vectorizer](vectorization.md) writes the same operations.
 
 Each backend lowers them with what the CPU has:
 
@@ -312,12 +324,13 @@ Each backend lowers them with what the CPU has:
 | `asmjit` | AVX-512, AVX2 or NEON instructions |
 | `mlir` | LLVM vector operations, optimized with the rest of the function |
 | `cpp`, `tbc` | scalar code for each lane |
+| interpreter, and the 0.3 pipeline (`tracing.nirTracer=false`) | calls of portable C++ implementations |
 
-A single operation that the CPU lacks, or a function with vectors wider than its registers, is expanded: to other vector operations if possible, otherwise to scalar code. On x86-64 without AVX2, `asmjit` expands everything. Results are bit by bit the same on all backends and in the interpreter, apart from the bits of a NaN that an operation makes.
+A single operation that the CPU lacks, or a function with vectors wider than its registers, is expanded: to other vector operations if possible, otherwise to scalar code. On x86-64 without AVX2, `asmjit` expands everything. The portable C++ implementations define what an operation computes, and results are bit by bit the same everywhere, apart from the sign and the payload of a NaN.
 
-The number of lanes is fixed when a function is traced, and it is that of the CPU, not of the backend. `asmjit.enableIntrinsics=false` and `mlir.enableIntrinsics=false` turn off the vector instructions of a backend, and `simd.isa` limits them ([options](options.md)).
+The number of lanes is fixed when a function is traced, and it is that of the CPU, not of the backend. `asmjit.enableIntrinsics=false` and `mlir.enableIntrinsics=false` turn off the vector instructions of a backend, and `simd.isa` limits them ([options](options.md)). Functions cannot take or return vectors; pass a pointer.
 
-Vectors need the default pipeline. With `tracing.nirTracer=false`, tracing one throws an exception. Functions cannot take or return them; pass a pointer.
+**Lifetime.** A `val<vec<T>>` is a value like every other `val`: it lives as long as the object, on every backend, however many vectors are alive at once. (Up to version 0.3 there could be only 32.) `Data()` gives the address of a *copy* of the vector: a stack slot of the function when tracing, the object's own storage outside a trace.
 
 ## API Reference
 
@@ -337,8 +350,8 @@ Vectors need the default pipeline. With `tracing.nirTracer=false`, tracing one t
 | `Store(val<T*> ptr)` | `void` | Store to contiguous memory |
 | `Scatter(val<T*> base, val<const int32_t*> idx)` | `void` | Store to non-contiguous memory |
 | `CompressStore(val<T*> dst, val<vec<T>> mask)` | `val<int32_t>` | Store active lanes packed contiguously; returns count written |
-| `Get(idx)` | `val<T>` | Extract a single lane; a literal or a `val<int32_t>` |
-| `Set(idx, val<T> value)` | `val<vec<T>>` | Return vector with one lane replaced |
+| `Get(idx)` | `val<T>` | Extract a single lane; a literal or a `val<int32_t>`, modulo the lane count |
+| `Set(idx, val<T> value)` | `val<vec<T>>` | Return vector with one lane replaced; the index as for `Get` |
 | `Abs()` | `val<vec<T>>` | Element-wise absolute value |
 | `ShrLogical(val<vec<T>> b)` | `val<vec<T>>` | Zero-filling right shift (integer types) |
 | `ReduceAdd()` | `val<T>` | Sum all lanes |

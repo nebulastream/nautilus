@@ -10,9 +10,22 @@
 
 namespace nautilus {
 
-/// The types of the values of a trace. A value of an extension type (docs/plans/nautilus-0.4/04-extensions.md §3) has
-/// the type's NIR id, 16 and up, which no enumerator uses.
 enum class Type : uint8_t { v, b, i8, i16, i32, i64, ui8, ui16, ui32, ui64, f32, f64, ptr };
+
+/// A registered extension type (docs/plans/nautilus-0.4/04-extensions.md §3.2) as a `Type`: its `TypeId` (16 to 255),
+/// which no core type has. Only values of plugins that trace extension operations carry one.
+constexpr Type extensionType(uint8_t typeId) {
+	return static_cast<Type>(typeId);
+}
+constexpr bool isExtensionType(Type type) {
+	return static_cast<uint8_t>(type) >= 16;
+}
+/// The result type of an extension operation (its NIR `TypeId`) for a value of @p type: integers have no sign there.
+constexpr uint8_t extensionResultType(Type type) {
+	const auto id = static_cast<uint8_t>(type);
+	// v b i8 i16 i32 i64 | ui8 ui16 ui32 ui64 | f32 f64 ptr; the TypeIds have no second group
+	return id <= 5 || isExtensionType(type) ? id : static_cast<uint8_t>(id - 4);
+}
 
 /// The integer types of the 0.3 IR by width and sign, for code that must not enumerate them (06 §4: values are
 /// signless in 0.4, an operation carries the sign; the 0.3 IR that the remaining backends and the GPU plugin read still
@@ -143,8 +156,9 @@ constexpr const char* toString(Type type) {
 		return "f64";
 	case Type::ptr:
 		return "ptr";
+	default:
+		return "extension";
 	}
-	return "extension type";
 }
 
 constexpr bool isSignedInteger(Type type) {

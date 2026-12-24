@@ -1,12 +1,11 @@
 #pragma once
 
-#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <nautilus/simd/plugin.hpp>
 #include <nautilus/val.hpp>
-#include <nautilus/val_ptr.hpp>
+#include <nautilus/val_ext.hpp>
 #include <type_traits>
 #include <utility>
 
@@ -26,9 +25,20 @@ void SetSimdWidth(size_t widthInBytes);
 /// Clear any override set by SetSimdWidth(), reverting to hardware detection.
 void ResetSimdWidth();
 
+/// Fixed-size aligned SIMD storage: the lanes of a vector in memory.
+template <typename T, size_t N>
+struct alignas(sizeof(T) * N) vector_data {
+	static_assert(std::is_arithmetic_v<T>, "T must be an arithmetic type");
+	static_assert((N & (N - 1)) == 0, "N must be a power of 2");
+	static_assert(N >= 2, "N must be at least 2");
+	T data[N];
+};
+
 /// Type tag representing a SIMD vector of type T.
 /// The lane count is determined at runtime from CPU capabilities.
 /// Use as val<vec<float>>, val<vec<int32_t>>, etc.
+///
+/// A `val<vec<T>>` is a value like every other `val`: it lives as long as the object, on every backend (docs/simd.md).
 template <typename T>
 struct vec {
 	static_assert(std::is_arithmetic_v<T>, "T must be an arithmetic type");
@@ -50,6 +60,10 @@ template <typename T>
 concept VectorElement = std::same_as<T, float> || std::same_as<T, double> || std::same_as<T, int32_t> ||
                         std::same_as<T, int64_t> || std::same_as<T, uint32_t> || std::same_as<T, uint64_t>;
 
+/// The value of a vector; its form in memory has room for the widest instance.
+template <typename T>
+using VecValue = ext::ExtensionValue<vector_data<T, vec<T>::max_lanes>>;
+
 /// The operations on two vectors, lane by lane.
 enum class VectorBinary : uint8_t { Add, Sub, Mul, Div, Min, Max, And, Or, Xor, Shl, Shr, ShrLogical };
 enum class VectorCompare : uint8_t { Eq, Ne, Lt, Le, Gt, Ge };
@@ -61,8 +75,8 @@ enum class VectorReduce : uint8_t { Add, Min, Max };
 // val<vec<T>> — SIMD vector specialization of val<T>.
 //
 // The lane count is detected at runtime from CPU capabilities. In a trace each
-// method records the vector operations of the plugin (docs/simd.md), which every
-// backend compiles; without a tracer it computes the lanes in C++.
+// method records the vector operations of the plugin (docs/simd.md), the same
+// that the loop vectorizer writes; without a tracer it computes the lanes in C++.
 //
 // Usage:
 //   auto v = val<vec<float>>::Load(ptr);
@@ -77,6 +91,8 @@ class val<vec<T>> {
 	static_assert(detail::VectorElement<T>, "vectors have lanes of float, double or 32- and 64-bit integers");
 	using Binary = detail::VectorBinary;
 	using Compare = detail::VectorCompare;
+	using Value = detail::VecValue<T>;
+	using ptr_type = val<typename Value::data_type*>;
 
 public:
 	using raw_type = vec<T>;
@@ -87,23 +103,12 @@ public:
 		return vec<T>::Lanes();
 	}
 
-#ifdef ENABLE_TRACING
-	val(const val& other) : state(tracing::traceCopy(other.state)), lanes_(other.lanes_) {
-	}
-	val(val&& other) noexcept : state(std::move(other.state)), lanes_(other.lanes_) {
-	}
-	val& operator=(const val& other) {
-		tracing::traceAssignment(state, other.state, other.state.valueRef.type);
-		lanes_ = other.lanes_;
-		return *this;
-	}
+	/// The vector at `ptr`, as `Load` of its first lane.
+	explicit val(ptr_type ptr);
 
-	/// The value in the trace.
-	const tracing::TypedValueRefHolder state;
-#else
-	val(const val&) = default;
-	val& operator=(const val&) = default;
-#endif
+	/// The address of a copy of the lanes in memory: a stack slot of the traced function, or the storage of this object
+	/// outside a trace (valid as long as the object is). For advanced use.
+	ptr_type Data() const;
 
 	// -- Load / Store --------------------------------------------------------
 
@@ -142,23 +147,23 @@ public:
 	/// Two-source shuffle: lane i of the result is lane idx[i] of the concatenation (a, b), i.e.
 	/// a[idx[i]] for idx[i] < Lanes(), else b[idx[i] - Lanes()]. `idx` is a host table of at least
 	/// Lanes() entries in [0, 2 * Lanes()); it is read during the call, and the lanes are constants of the
-	/// compiled code. Throws std::out_of_range for another entry.
+	/// compiled code. With the 0.3 tracer the compiled code reads it, and it must stay valid.
 	static val Shuffle(const val& a, const val& b, const int32_t* idx);
 
 	// -- Lane access ---------------------------------------------------------
 
-	/// Extract the lane with an index known when the code is traced. Throws std::out_of_range if there is none.
+	/// Extract a single lane by index, which is taken modulo the lane count. An index that is known when the code is
+	/// traced costs less than one of the running code.
 	template <std::integral I>
 	val<T> Get(I idx) const {
-		return get(checked(idx));
+		return get(static_cast<uint32_t>(static_cast<size_t>(idx) % Lanes()));
 	}
-	/// Extract the lane with an index of the running code, which counts modulo the number of lanes.
 	val<T> Get(val<int32_t> idx) const;
 
 	/// Return a new vector with one lane replaced; the index as for Get.
 	template <std::integral I>
 	val Set(I idx, val<T> value) const {
-		return set(checked(idx), value);
+		return set(static_cast<uint32_t>(static_cast<size_t>(idx) % Lanes()), value);
 	}
 	val Set(val<int32_t> idx, val<T> value) const;
 
@@ -302,27 +307,12 @@ public:
 	static val Blend(const val& mask, const val& a, const val& b);
 
 private:
-	using Lane = std::array<T, vec<T>::max_lanes>;
 	struct Access; // the implementation (vector.cpp)
 
-	/// The lanes outside of a trace.
-	Lane lanes_;
+	explicit val(Value value) : value_(std::move(value)) {
+	}
 
-#ifdef ENABLE_TRACING
-	explicit val(const Lane& lanes) : state(tracing::TypedValueRef()), lanes_(lanes) {
-	}
-	explicit val(const tracing::TypedValueRef& ref) : state(ref), lanes_() {
-	}
-#else
-	explicit val(const Lane& lanes) : lanes_(lanes) {
-	}
-#endif
-
-	template <std::integral I>
-	static uint32_t checked(I idx) {
-		return checkedLane(std::in_range<int64_t>(idx) ? static_cast<int64_t>(idx) : -1);
-	}
-	static uint32_t checkedLane(int64_t idx);
+	Value value_;
 
 	static val gather(val<const T*> base, val<const int32_t*> indices);
 	void scatter(val<T*> base, val<const int32_t*> indices) const;

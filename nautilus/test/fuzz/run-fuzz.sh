@@ -28,7 +28,9 @@
 #   artifacts/           raw crash-*/timeout-*/oom-*/leak-* inputs
 #   findings/<n>/        one directory per distinct signature: input (smallest
 #                        raw reproducer), minimized (if minimization kept the
-#                        signature), signature, count, report.txt
+#                        signature), signature, count, report.txt, and
+#                        reproducer.json with reproducer.nirimg (the kernel as
+#                        a pre-SSA NIR image, for the playground's MCP server)
 #   summary.md           human-readable summary of the above
 #
 # Every session starts with a canary: with NAUTILUS_FUZZ_SELFTEST=1 the fuzzer
@@ -172,11 +174,15 @@ if ((merge)); then
 fi
 
 # Replays one input through the fuzzer binary and prints a stable signature for
-# whatever it hits, or nothing if it no longer reproduces.
+# whatever it hits, or nothing if it no longer reproduces. The finding's NIR
+# reproducer (README.md "Reproducing in the playground") is left in $triage.
+triage="$work/triage"
 signature_of() {
 	local input="$1" log="$2"
+	rm -rf "$triage"
+	mkdir -p "$triage"
 	set +e
-	"$fuzzer" "${common_flags[@]}" "$input" >"$log" 2>&1
+	NAUTILUS_FUZZ_REPRODUCER="$triage/reproducer" "$fuzzer" "${common_flags[@]}" "$input" >"$log" 2>&1
 	local status=$?
 	set -e
 	((status != 0)) || return 0
@@ -200,6 +206,13 @@ signature_of() {
 		fi
 	fi
 	echo "$sig"
+}
+
+# Moves the reproducer of the last signature_of into the finding directory $1.
+# A sanitizer report before the first kernel was traced has none.
+keep_reproducer() {
+	rm -f "$1"/reproducer.*
+	cp "$triage"/reproducer.* "$1"/ 2>/dev/null || true
 }
 
 echo "== triaging $(find "$artifacts" -type f | wc -l) artifact(s)"
@@ -231,6 +244,7 @@ while IFS= read -r -d '' input; do
 		best_input[$sig]="$input"
 		cp "$input" "${sig_dir[$sig]}/input"
 		cp "$work/triage.log" "${sig_dir[$sig]}/report.txt"
+		keep_reproducer "${sig_dir[$sig]}"
 	fi
 done < <(find "$artifacts" -type f -print0 | sort -z)
 rm -f "$work/triage.log"
@@ -249,11 +263,13 @@ for sig in "${!sig_count[@]}"; do
 			if [[ -s "$dir/minimized.tmp" ]] &&
 				[[ "$(signature_of "$dir/minimized.tmp" "$dir/minimized-report.txt")" == "$sig" ]]; then
 				mv "$dir/minimized.tmp" "$dir/minimized"
+				keep_reproducer "$dir"
 			fi
 		fi
 		rm -f "$dir/minimized.tmp"
 	fi
 done
+rm -rf "$triage"
 
 {
 	echo "# nautilus-fuzz session summary"
@@ -275,6 +291,9 @@ done
 		echo
 		echo "- occurrences: $(cat "$dir/count")"
 		echo "- reproducer: \`findings/$(basename "$dir")/$([[ -f "$dir/minimized" ]] && echo minimized || echo input)\`"
+		if [[ -f "$dir/reproducer.nirimg" ]]; then
+			echo "- for the playground (\`tools/playground/README.md\`): \`findings/$(basename "$dir")/reproducer.json\`"
+		fi
 		echo
 		echo '```'
 		# Just the harness report when there is one, the sanitizer/libFuzzer

@@ -208,6 +208,26 @@ std::shared_ptr<const ImportLink> prepareModule(engine::details::LinkSession& se
 	return impl.handle->link(requests);
 }
 
+std::shared_ptr<ModuleHandle> handleOf(engine::details::LinkSession& session) {
+	return SessionAccess::impl(session).handle;
+}
+
+const std::string& nameOf(engine::details::LinkSession& session) {
+	return SessionAccess::impl(session).moduleName;
+}
+
+const std::vector<engine::details::ExportDeclaration>& exportsOf(engine::details::LinkSession& session) {
+	return SessionAccess::impl(session).exports;
+}
+
+const std::vector<engine::details::ImportDeclaration>& importsOf(engine::details::LinkSession& session) {
+	return SessionAccess::impl(session).imports;
+}
+
+std::shared_ptr<ModuleHandle> exporterOf(engine::details::LinkSession& session, const std::string& name) {
+	return SessionAccess::impl(session).registry->find(name);
+}
+
 void noteCompiledModule(engine::details::LinkSession& session, std::shared_ptr<const nir::Module> module) {
 	SessionAccess::impl(session).module = std::move(module);
 }

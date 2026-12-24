@@ -266,7 +266,7 @@ void registerTypes(ExtensionRegistry& registry) {
 		                           : std::string("simd.vec<") + NAMES[static_cast<size_t>(shape.elem)] + "," +
 		                                 std::to_string(shape.lanes) + ">";
 		info.size = static_cast<uint16_t>(shape.bytes());
-		info.align = static_cast<uint16_t>(nir::sizeOf(shape.elem));
+		info.align = shape.isMask() ? uint16_t {1} : info.size;
 		info.regClass = RegClass::Vector;
 		const uint32_t id = registry.registerType(std::move(info));
 		if (i == 0) {
@@ -311,12 +311,12 @@ void registerOperations(ExtensionRegistry& registry) {
 	    {VOp::Select, "simd.select", V, V, V, ANY, P, NO},
 	    {VOp::Shuffle, "simd.shuffle", V, V, FieldKind::List, ANY, P, NO},
 	    {VOp::Cast, "simd.cast", V, U, U, ANY, P, NO},
-	    {VOp::Load, "simd.load", V, U, U, ANY, 0, RD},
-	    {VOp::LoadMasked, "simd.load_masked", V, V, U, ANY, 0, RD},
+	    {VOp::Load, "simd.load", V, U, U, ANY, P, RD},
+	    {VOp::LoadMasked, "simd.load_masked", V, V, U, ANY, P, RD},
 	    {VOp::Store, "simd.store", V, V, U, NOTHING, 0, WR},
 	    {VOp::StoreMasked, "simd.store_masked", V, V, V, NOTHING, 0, WR},
 	    {VOp::StorePacked, "simd.store_packed", V, V, V, NOTHING, 0, WR},
-	    {VOp::Gather, "simd.gather", V, V, V, ANY, 0, RD},
+	    {VOp::Gather, "simd.gather", V, V, V, ANY, P, RD},
 	    {VOp::Scatter, "simd.scatter", U, U, FieldKind::List, NOTHING, 0, EffectClass::ReadWrite},
 	    {VOp::Count, "simd.count", V, U, U, TypeId::I64, P, NO},
 	    {VOp::Any, "simd.any", V, U, U, TypeId::Bool, P, NO},
@@ -344,7 +344,7 @@ void registerOperations(ExtensionRegistry& registry) {
 		info.traits = row.traits;
 		info.effects = row.effects;
 		info.unsignedFlags = row.op == VOp::Shr ? 1 : row.op == VOp::Cmp ? 8 : 0;
-		info.hasExpansion = true; // LegalizeVectors.cpp
+		info.legalizedByPass = true; // LegalizeVectors.cpp
 		info.verify = [which = row.op](const Module& m, const Inst& inst) {
 			return check(which, m, inst);
 		};
@@ -404,8 +404,15 @@ void registerPasses(ExtensionRegistry& registry) {
 	legalize.point = PassPoint::Legalization;
 	legalize.requirement = PassRequirement::Required;
 	legalize.applies = [vectorizes](const Module& in, const engine::Options& options) {
+		const auto constants = in.consts.records();
 		return vectorizes(options) ||
-		       std::any_of(in.insts.begin(), in.insts.end(), [](const Inst& inst) { return isVectorOp(inst.op); });
+		       std::any_of(in.insts.begin(), in.insts.end(),
+		                   [](const Inst& inst) {
+			                   return isVectorOp(inst.op) || shapeOf(static_cast<TypeId>(inst.type)).has_value();
+		                   }) ||
+		       std::any_of(constants.begin(), constants.end(), [](const auto& constant) {
+			       return shapeOf(static_cast<TypeId>(constant.type)).has_value();
+		       });
 	};
 	legalize.run = [](const Module& in, const PassEnvironment& environment) {
 		const auto target = vectorTargetOf(environment.backend, environment.options);

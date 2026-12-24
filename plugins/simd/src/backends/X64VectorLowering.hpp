@@ -38,12 +38,6 @@ public:
 	/// for, the upper half that a vector instruction has written to its register, or switch the state of the unit.
 	static void useVexForScalars(::asmjit::BaseNode* first);
 
-	[[nodiscard]] bool lowersOperation(uint16_t opcode) const override {
-		return simd::isVectorOp(opcode);
-	}
-	[[nodiscard]] bool lowersType(nir::TypeId type) const override {
-		return simd::shapeOf(type).has_value();
-	}
 	[[nodiscard]] bool accessesMemoryAtFirstOperand(uint16_t opcode) const override;
 	void beginFunction(::asmjit::FuncNode* function, std::span<const nir::Inst> insts) override;
 	void endFunction(::asmjit::FuncNode* function) override;

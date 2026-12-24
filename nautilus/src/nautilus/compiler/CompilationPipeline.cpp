@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <fmt/chrono.h>
 #include <fmt/format.h>
 #include <fstream>
@@ -290,7 +291,10 @@ nir::Module convertToSSA(const nir::Module& pre, const engine::ModuleOptions& mo
 	nir::Module ssa;
 	try {
 		ssa = conversion::convert(
-		    pre, {.countExceptionHandling = moduleOptions.getOptionOrDefault("ir.exceptionStatistics", false)},
+		    pre,
+		    {.countExceptionHandling = moduleOptions.getOptionOrDefault("ir.exceptionStatistics", false),
+		     .useExtensionTraits =
+		         !moduleOptions.hasIrOptions() || moduleOptions.getOptionOrDefault("ir.extensionTraits", true)},
 		    &conversionStats);
 	} catch (const std::exception& e) {
 		if (!verify) {
@@ -485,8 +489,15 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 	}
 	const bool verify = options.getOptionOrDefault("tracing.verifyNir", false) ||
 	                    options.getOptionOrDefault("ir.verifyAfterEachPass", false);
+	const bool dumpEachPass = dumpHandler.shouldDump("after_each_nir_pass");
+	uint32_t changedModules = 0;
 	passes::PipelineReport report;
 	auto result = manager.run(*module, context, report, [&](const nir::Module& changed, std::string_view pass) {
+		if (dumpEachPass) {
+			// numbered: a pass that runs in several rounds writes one file per round that changed the module
+			dumpHandler.forceDump(fmt::format("after_nir_pass_{:02}_{}", ++changedModules, pass), "nir",
+			                      nir::print(changed));
+		}
 		if (verify) {
 			verifyOrThrow(changed, "the module after the pass " + std::string(pass), module.get());
 		}
@@ -834,6 +845,9 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<c
 		statistics->set("compilation.unitId", compilationId);
 		const auto info = std::static_pointer_cast<const persist::Persistence>(persistence);
 		statistics->set("artifact.loaded", static_cast<int64_t>(info->loaded ? 1 : 0));
+		if (!info->payloadRejected.empty()) {
+			statistics->set("cache.payloadRejected", info->payloadRejected);
+		}
 		const auto& eligibility = info->eligibility();
 		statistics->set("artifact.eligible", static_cast<int64_t>(eligibility.eligible() ? 1 : 0));
 		if (!eligibility.eligible()) {
@@ -907,7 +921,84 @@ CompilationPipeline::compileIR(const std::shared_ptr<ir::IRGraph>& ir, const std
 	return executable;
 }
 
+namespace {
+
+template <class T>
+bool startsWith(const std::vector<T>& table, const std::vector<T>& prefix) {
+	return table.size() >= prefix.size() &&
+	       (prefix.empty() || std::memcmp(table.data(), prefix.data(), prefix.size() * sizeof(T)) == 0);
+}
+
+} // namespace
+
+nirbackend::PayloadResult CompilationPipeline::compilePayload(const std::shared_ptr<const nir::Module>& module,
+                                                              const std::string& backendName,
+                                                              const engine::ModuleOptions& moduleOptions,
+                                                              CompilationStatistics* statistics,
+                                                              const nirbackend::CancellationToken* cancellation) {
+	const auto* backend = nirbackend::NirBackendRegistry::instance().find(backendName);
+	if (backend == nullptr) {
+		return {nullptr, "backend"};
+	}
+	const auto unit = createCompilationUnitID();
+	const DumpHandler dumpHandler(moduleOptions, unit);
+	auto graph = std::make_shared<ir::IRGraph>(unit);
+	graph->setNirModule(module);
+	std::vector<std::shared_ptr<const void>> resources;
+	const auto lowered =
+	    runLoweringPasses(graph, backendName, moduleOptions, statistics, dumpHandler, false, resources);
+	if (!resources.empty()) {
+		return {nullptr, "resources"}; // objects of this process that the code refers to (GPU kernels, 17 §4.8)
+	}
+	const auto code = std::static_pointer_cast<const nir::Module>(lowered->getNirModule());
+	// the import table of a payload has indices into the tables of the image, so a pass may only append to them
+	if (code != module &&
+	    (code->bindings.size() != module->bindings.size() || !startsWith(code->bindings, module->bindings) ||
+	     code->pointers.size() != module->pointers.size() || !startsWith(code->pointers, module->pointers) ||
+	     code->data.size() != module->data.size() || !startsWith(code->data, module->data) ||
+	     code->extensions.size() != module->extensions.size() || !startsWith(code->extensions, module->extensions))) {
+		return {nullptr, "passes"};
+	}
+	return backend->compilePayload(code, {dumpHandler, moduleOptions, statistics, cancellation,
+	                                      nirbackend::hostEnvironmentFor(nullptr, moduleOptions)});
+}
+
+nirbackend::LoadedPayload CompilationPipeline::loadPayload(const std::shared_ptr<const nir::Module>& module,
+                                                           const nir::Artifact& artifact,
+                                                           const std::string& backendName,
+                                                           const engine::ModuleOptions& moduleOptions,
+                                                           CompilationStatistics* statistics) {
+	nirbackend::LoadedPayload result {nullptr, "backend"};
+	const auto* backend = nirbackend::NirBackendRegistry::instance().find(backendName);
+	if (backend == nullptr) {
+		return result;
+	}
+	const DumpHandler dumpHandler(moduleOptions, "payload");
+	for (const auto& payload : artifact.payloads) {
+		result = backend->loadPayload(
+		    module, payload,
+		    {dumpHandler, moduleOptions, statistics, nullptr, nirbackend::hostEnvironmentFor(nullptr, moduleOptions)});
+		if (result.executable != nullptr) {
+			break;
+		}
+	}
+	return result;
+}
+
 #else
+
+nirbackend::PayloadResult CompilationPipeline::compilePayload(const std::shared_ptr<const nir::Module>&,
+                                                              const std::string&, const engine::ModuleOptions&,
+                                                              CompilationStatistics*,
+                                                              const nirbackend::CancellationToken*) {
+	return {nullptr, "compiler"};
+}
+
+nirbackend::LoadedPayload CompilationPipeline::loadPayload(const std::shared_ptr<const nir::Module>&,
+                                                           const nir::Artifact&, const std::string&,
+                                                           const engine::ModuleOptions&, CompilationStatistics*) {
+	return {nullptr, "compiler"};
+}
 
 std::shared_ptr<ir::IRGraph> CompilationPipeline::compileToIR(std::list<CompilableFunction>&,
                                                               const engine::ModuleOptions&, CompilationStatistics*,

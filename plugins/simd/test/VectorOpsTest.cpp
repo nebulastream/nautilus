@@ -1,7 +1,9 @@
 // The checks of the plugin's vector operations (13-nir-spec.md §5.12): one malformed instruction per rule.
 #include "common/VectorEval.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/Canonicalize.hpp"
 #include "nautilus/nir/Parser.hpp"
+#include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include "vector/VectorOps.hpp"
 #include "vector/VectorPasses.hpp"
@@ -142,6 +144,27 @@ TEST_CASE("malformed vector operations are rejected", "[verifier][vector]") {
 		INFO(line << "\n" << problems);
 		CHECK(problems.find(message) != std::string::npos);
 	}
+}
+
+TEST_CASE("the canonical form keeps no padding of vector constants", "[verifier][vector]") {
+	// the parser aligns a constant to its type, so 48 bytes of padding follow the first one; they are not part of it,
+	// or the hash of a module would depend on what built it
+	const auto constant = [](const std::string& digits, size_t bytes) {
+		std::string text = "x\"";
+		for (size_t i = 0; i < bytes; ++i) {
+			text += digits;
+		}
+		return text + "\"";
+	};
+	const auto parsed =
+	    nir::parse("nir 1.0\n\nfunc export @f : (ptr) -> void {\n^b0(%0: ptr):\n  store %0, " + constant("01", 16) +
+	               ":!simd.vec<i32,4>\n  store %0, " + constant("02", 64) + ":!simd.vec<i32,16>\n  ret\n}\n");
+	INFO((parsed.error ? parsed.error->str() : ""));
+	REQUIRE(parsed.ok());
+	REQUIRE(parsed.module->consts.bytes().size() == 128);
+	const auto canonical = nir::canonicalize(*parsed.module);
+	CHECK(canonical.consts.bytes().size() == 80);
+	CHECK(nir::print(canonical).find(constant("02", 64)) != std::string::npos);
 }
 
 TEST_CASE("masks that are carried as integers become masks again", "[vector][legalize]") {

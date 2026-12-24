@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -87,6 +88,8 @@ private:
 
 	template <class F>
 	auto read(F&& f) const;
+	/// Registers the native fallback of an operation as the intrinsic of its name; the mutex is held.
+	uint32_t registerFallback(const ExtOpInfo& op);
 	void checkOpen(std::string_view what, const std::string& name) const;
 	void checkName(const std::string& name, Owner owner, const char* what) const;
 
@@ -112,6 +115,10 @@ inline bool isUnsignedOp(const nir::Inst& inst) {
 	const auto* info = ExtensionRegistry::instance().op(inst.op);
 	return info != nullptr && (inst.flags & info->unsignedFlags) != 0;
 }
+
+/// The pointer convention of a native fallback (04 §3.3) as type words, result first: an operand of an extension type
+/// is a pointer to its slot, and a result of one is written through a leading out-pointer.
+std::vector<nir::TypeWord> pointerConvention(std::span<const nir::TypeWord> signature);
 
 /// Splits "name@version" at the last '@'. Returns false if there is no '@' or the version is not a decimal u32.
 bool splitNameVersion(std::string_view text, std::string_view& name, uint32_t& version);

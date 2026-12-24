@@ -317,7 +317,7 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 	// A variable that one path declared and another assigns (a constant reached again on the second path) may be used
 	// in a block that the layout places before its declaration. Such a declaration moves to the entry block, and its
 	// place keeps an assign of the initial value; the function stays valid since every path that reads it has written
-	// it.
+	// it. A pointer constant is declared by its ptr.const, without a var: its place keeps the ptr.const and the assign.
 	const auto isOp = [&](uint32_t id, NOp op) {
 		return trace.recs[id].op == static_cast<uint16_t>(op);
 	};
@@ -330,7 +330,7 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 		if (emitInLayoutOrder(module, trace, scratch, b, paramTypes)) {
 			b.endFunction();
 			if (debugInfo) {
-				emitDebugData(index, trace, scratch.order);
+				emitDebugData(index, trace, scratch.order, {});
 			}
 			scratch.trim();
 			return;
@@ -367,8 +367,8 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 			}
 			nir::Inst scan = trace.recs[id];
 			auto visit = [&](nir::Ref& r) {
-				if (!nir::isConstRef(r) && r < trace.recs.size() && isOp(r, NOp::Var) && position[r] > position[id] &&
-				    !hoisted[r]) {
+				if (!nir::isConstRef(r) && r < trace.recs.size() && (isOp(r, NOp::Var) || isOp(r, NOp::PtrConst)) &&
+				    position[r] > position[id] && !hoisted[r]) {
 					hoisted[r] = 1;
 					hoistedVars.push_back(r);
 				}
@@ -409,6 +409,8 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 					slotOf[id] = next++;
 					if (anyHoisted && !hoisted[id]) {
 						newId[id] = slotOf[id];
+					} else if (anyHoisted && isOp(id, NOp::PtrConst)) {
+						++next; // the assign that follows it
 					}
 				}
 			}
@@ -482,17 +484,22 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 			} else {
 				nir::forEachRef(out, module.extra.data(), nir::Level::PreSSA, remap);
 			}
+			if (blockFirst + blockInsts.size() != slotOf[id]) {
+				throw RuntimeException("NIR trace: the instruction numbering of a block moved");
+			}
 			if (anyHoisted && hoisted[id]) {
 				// the declaration moved up: here the variable is written with what it was declared to hold
 				nir::Inst assign {};
 				assign.op = static_cast<uint16_t>(NOp::Assign);
 				assign.type = static_cast<uint8_t>(TypeId::Void);
 				assign.a = newId[id];
-				assign.b = out.a;
+				if (out.op == static_cast<uint16_t>(NOp::PtrConst)) {
+					blockInsts.push_back(out);
+					assign.b = slotOf[id];
+				} else {
+					assign.b = out.a;
+				}
 				out = assign;
-			}
-			if (blockFirst + blockInsts.size() != slotOf[id]) {
-				throw RuntimeException("NIR trace: the instruction numbering of a block moved");
 			}
 			blockInsts.push_back(out);
 		}
@@ -500,13 +507,13 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 	}
 	b.endFunction();
 	if (debugInfo) {
-		emitDebugData(index, trace, scratch.order);
+		emitDebugData(index, trace, scratch.order, hoisted);
 	}
 	scratch.trim();
 }
 
-void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& trace,
-                                            const std::vector<uint32_t>& order) {
+void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& trace, const std::vector<uint32_t>& order,
+                                            std::span<const uint8_t> hoisted) {
 	const auto location = [&](const SourceLocation& at) {
 		return at.isKnown() ? module.internDebugLocation(at.file, at.line, at.column) : nir::NONE;
 	};
@@ -542,24 +549,30 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 	for (size_t i = 0; i < blocks.size() && i < order.size(); ++i) {
 		// The instructions of a block are, from the end, its records in order (the parameters of the entry block and
 		// the declarations a hoist adds come first and are in no region); each is in the region its record was made in.
+		// A pointer constant whose declaration was hoisted is two instructions.
 		const auto& ops = trace.blocks[order[i]].ops;
 		const auto count = blocks[i].count;
-		uint32_t skipped = 0;
+		const auto instsOf = [&](uint32_t id) -> uint32_t {
+			const auto op = trace.recs[id].op;
+			if (op == static_cast<uint16_t>(NOp::BlockArg)) {
+				return 0;
+			}
+			return op == static_cast<uint16_t>(NOp::PtrConst) && !hoisted.empty() && hoisted[id] ? 2 : 1;
+		};
+		uint32_t records = 0;
 		for (auto id : ops) {
-			skipped += trace.recs[id].op == static_cast<uint16_t>(NOp::BlockArg) ? 1 : 0;
+			records += instsOf(id);
 		}
-		const auto records = static_cast<uint32_t>(ops.size()) - skipped;
 		if (records > count) {
 			continue; // the numbering does not match; leave the block without a region rather than guess
 		}
 		uint32_t at = count - records;
 		for (auto id : ops) {
-			if (trace.recs[id].op == static_cast<uint16_t>(NOp::BlockArg)) {
-				continue;
+			for (auto n = instsOf(id); n > 0; --n) {
+				module.debugInstRegions[fn.firstInst + module.extra[blocks[i].first + at]] =
+				    moduleRegion(trace.regionOfRecord(id));
+				++at;
 			}
-			module.debugInstRegions[fn.firstInst + module.extra[blocks[i].first + at]] =
-			    moduleRegion(trace.regionOfRecord(id));
-			++at;
 		}
 	}
 }
@@ -1070,12 +1083,17 @@ uint32_t NirTracer::signatureOf(Type result, const std::vector<TypedValueRef>& a
 uint32_t NirTracer::externalCallee(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
                                    FunctionAttributes fnAttrs) {
 	SessionState::CalleeCacheEntry* entry = nullptr;
+	// four bits per argument type (a core Type has fewer than sixteen values; a call that passes a value of an
+	// extension type is not cached)
+	uint64_t types = 0;
+	uint8_t typeBits = 0;
 	if (arguments.size() <= SessionState::CALLEE_CACHE_MAX_ARGUMENTS) {
-		// four bits per argument type (a Type has fewer than sixteen values)
-		uint64_t types = 0;
 		for (const auto& a : arguments) {
 			types = (types << 4) | static_cast<uint64_t>(a.type);
+			typeBits |= static_cast<uint8_t>(a.type);
 		}
+	}
+	if (arguments.size() <= SessionState::CALLEE_CACHE_MAX_ARGUMENTS && typeBits < 16) {
 		const auto attrs = attrBits(fnAttrs);
 		const uint64_t h = (reinterpret_cast<uintptr_t>(fptn) * 0x9E3779B97F4A7C15ull) ^
 		                   (types * 0xC2B2AE3D27D4EB4Full) ^ (static_cast<uint64_t>(attrs) << 7) ^
@@ -1759,15 +1777,26 @@ TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, const 
 	if (info == nullptr) {
 		throw RuntimeException(fmt::format("NIR trace: extension operation {} is not registered", opcode));
 	}
-	// the type of the `val` that receives the result; an extension type stands for itself
-	Type valType =
-	    ::nautilus::nir::isExtension(static_cast<TypeId>(resultType)) ? static_cast<Type>(resultType) : Type::v;
+	// the type of the `val` that receives the result
+	const bool extensionResult = nir::isExtension(static_cast<TypeId>(resultType));
+	if (extensionResult && ext::ExtensionRegistry::instance().type(resultType) == nullptr) {
+		throw RuntimeException(fmt::format("NIR trace: the result type of '{}' is not registered", info->name));
+	}
+	Type valType = extensionResult ? extensionType(resultType) : Type::v;
+	bool known = extensionResult || resultType == static_cast<uint8_t>(TypeId::Void);
 	for (auto t : {Type::b, Type::i8, Type::i16, Type::i32, Type::i64, Type::ui8, Type::ui16, Type::ui32, Type::ui64,
 	               Type::f32, Type::f64, Type::ptr}) {
+		if (known) {
+			break;
+		}
 		if (static_cast<uint8_t>(typeInfo(t).id) == resultType) {
 			valType = t;
+			known = true;
 			break; // signed before unsigned: the TypeId does not say, and the caller knows its C++ type
 		}
+	}
+	if (!known) {
+		throw RuntimeException(fmt::format("NIR trace: '{}' has no result type {}", info->name, resultType));
 	}
 	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
 		auto& trace = state->trace;
@@ -1824,6 +1853,20 @@ TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, const 
 		    emit(static_cast<NOp>(opcode), static_cast<TypeId>(resultType), flags, fields[0], fields[1], fields[2]);
 		return finish(first, tag, id, valType);
 	});
+}
+
+TypedValueRef NirTracer::extensionConstant(uint8_t type, std::span<const std::byte> bytes) {
+	if (paused_) {
+		return dummyRef_;
+	}
+	const auto* info = ext::ExtensionRegistry::instance().type(type);
+	if (info == nullptr || bytes.size() != info->size) {
+		throw RuntimeException(
+		    fmt::format("NIR trace: {} bytes are not a constant of the type {}", bytes.size(), type));
+	}
+	const auto ref = state->trace.module().consts.internBytes(static_cast<TypeId>(type), nir::Provenance::Literal,
+	                                                          bytes, std::min<uint32_t>(info->align, 16));
+	return {ref, extensionType(type)};
 }
 
 TypedValueRef& NirTracer::traceData(std::span<const std::byte> bytes, size_t align) {

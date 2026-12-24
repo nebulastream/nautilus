@@ -9,6 +9,7 @@
 #include "nautilus/vector.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <random>
 #include <vector>
@@ -43,10 +44,12 @@ struct Sink {
 };
 constexpr size_t RESULTS = 64 * 16;
 
-/// The table of a shuffle for the number of lanes at hand.
+/// The table of a shuffle for the number of lanes at hand. It stays valid: code of the 0.3 pipeline reads it when it
+/// runs.
 template <typename T>
-std::vector<int32_t> lanesOf(auto&& lane) {
-	std::vector<int32_t> idx;
+const std::vector<int32_t>& lanesOf(auto&& lane) {
+	static std::deque<std::vector<int32_t>> tables;
+	auto& idx = tables.emplace_back();
 	for (size_t k = 0; k < vec<T>::Lanes(); ++k) {
 		idx.push_back(static_cast<int32_t>(lane(k)));
 	}
@@ -204,18 +207,28 @@ void divide(val<const int32_t*> a, val<const int32_t*> b, val<int32_t*> out) {
 	(val<vec<int32_t>>::Load(a) / val<vec<int32_t>>::Load(b)).Store(out);
 }
 
-val<int32_t> literalLane(val<const int32_t*> a) {
-	return val<vec<int32_t>>::Load(a).Get(16);
+/// Lane numbers count modulo the number of lanes: 17 and -15 are lane 1 for each of them.
+val<int32_t> wrappedLanes(val<const int32_t*> a) {
+	using V = val<vec<int32_t>>;
+	const V v = V::Load(a).Set(17, val<int32_t>(100));
+	const auto& last = lanesOf<int32_t>([](size_t) { return 2 * vec<int32_t>::Lanes() + 2; });
+	return v.Get(-15) + v.Get(val<int32_t>(-16)) + V::Shuffle(v, v, last.data()).Get(0);
+}
+
+/// The copies of `Data()` and vectors that are made from one.
+val<int32_t> throughMemory(val<const int32_t*> a) {
+	using V = val<vec<int32_t>>;
+	V v = V::Load(a);
+	const auto copy = v.Data();
+	v += v;
+	return (V(copy) * v).ReduceAdd();
 }
 
 void forEveryBackend(auto&& body) {
 	for (const auto& backend : nautilus::testing::availableBackends()) {
-		// (the 0.3 tracer has no vector operations, see below)
-		if (!backend.starts_with("nir-") && !backend.starts_with("legacy-")) {
-			DYNAMIC_SECTION(backend) {
-				auto engine = nautilus::testing::makeEngine(backend);
-				body(engine);
-			}
+		DYNAMIC_SECTION(backend) {
+			auto engine = nautilus::testing::makeEngine(backend);
+			body(engine);
 		}
 	}
 }
@@ -249,11 +262,6 @@ TEST_CASE("Vector methods outside of a trace", "[simd]") {
 	CHECK(raw(x.Abs().Get(7)) == std::numeric_limits<int32_t>::min());
 	CHECK(raw(x.ReduceMin()) == std::numeric_limits<int32_t>::min());
 	CHECK(raw((x + x).Get(7)) == 0);
-	CHECK_THROWS_AS(x.Get(8), std::out_of_range);
-	CHECK_THROWS_AS(x.Get(-1), std::out_of_range);
-	CHECK_THROWS_AS(x.Set(size_t {1} << 40, 1), std::out_of_range);
-	const int32_t lanes[] = {0, 1, 2, 3, 4, 5, 6, 16};
-	CHECK_THROWS_AS(val<vec<int32_t>>::Shuffle(x, x, lanes), std::out_of_range);
 	CHECK_THROWS_AS(x / (x - x), ArithmeticException);
 	// float sums go half by half: (1e8 + -1e8) + (1 + 1), where one after the other would lose a 1
 	const float f[] = {1e8f, 1, 0, 0, -1e8f, 1, 0, 0};
@@ -306,21 +314,26 @@ TEST_CASE("A division of integer lanes throws", "[simd]") {
 	});
 }
 
-TEST_CASE("A lane that does not exist fails when the code is traced", "[simd]") {
-	forEveryBackend(
-	    [](NautilusEngine& engine) { CHECK_THROWS_AS(engine.registerFunction(literalLane), std::out_of_range); });
+TEST_CASE("Lane numbers count modulo the number of lanes", "[simd]") {
+	forEveryBackend([](NautilusEngine& engine) {
+		for (const size_t bytes : {16, 32, 64}) {
+			const Width width(bytes);
+			std::vector<int32_t> a(16, 5);
+			a[0] = 7;
+			a[2] = 1000;
+			auto f = engine.registerFunction(wrappedLanes);
+			CAPTURE(bytes);
+			REQUIRE(f(a.data()) == 1107);
+		}
+	});
 }
 
-TEST_CASE("The 0.3 tracer rejects vectors", "[simd]") {
-	for (const auto& backend : nautilus::testing::availableBackends()) {
-		if (backend.starts_with("nir-") || backend.starts_with("legacy-")) {
-			CAPTURE(backend);
-			auto engine = nautilus::testing::makeEngine(backend);
-			CHECK_THROWS_WITH(engine.registerFunction(divide),
-			                  Catch::Matchers::ContainsSubstring("tracing.nirTracer=true"));
-		}
-	}
-	SUCCEED();
+TEST_CASE("Data gives the address of a copy", "[simd]") {
+	forEveryBackend([](NautilusEngine& engine) {
+		const std::vector<int32_t> a(16, 3);
+		auto f = engine.registerFunction(throughMemory);
+		REQUIRE(f(a.data()) == 18 * static_cast<int32_t>(vec<int32_t>::Lanes()));
+	});
 }
 #endif // ENABLE_TRACING
 

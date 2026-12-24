@@ -14,10 +14,12 @@ using Context = struct ContextOpaque*;
 using DriverModule = struct ModuleOpaque*;
 using Function = struct FunctionOpaque*;
 using Stream = struct StreamOpaque*;
+using Event = struct EventOpaque*;
 using DevicePointer = unsigned long long;
 using Program = struct ProgramOpaque*;
 
 constexpr Result SUCCESS = 0;
+constexpr Result ERROR_NOT_READY = 600;
 
 // CUdevice_attribute
 constexpr int DEVICE_MAX_THREADS_PER_BLOCK = 1;
@@ -27,6 +29,8 @@ constexpr int DEVICE_COMPUTE_CAPABILITY_MINOR = 76;
 constexpr int DEVICE_PAGEABLE_MEMORY_ACCESS = 88;
 // CUfunction_attribute, CUpointer_attribute, CUjit_option, CUmemAttach_flags
 constexpr int FUNCTION_MAX_THREADS_PER_BLOCK = 0;
+constexpr int FUNCTION_LOCAL_SIZE_BYTES = 3;
+constexpr int FUNCTION_NUM_REGS = 4;
 constexpr int POINTER_DEVICE_POINTER = 3;
 constexpr int JIT_ERROR_LOG_BUFFER = 5;
 constexpr int JIT_ERROR_LOG_BUFFER_SIZE_BYTES = 6;
@@ -54,6 +58,10 @@ constexpr unsigned MEM_ATTACH_GLOBAL = 1;
 	X(streamCreate, "cuStreamCreate", (Stream*, unsigned) )                                                            \
 	X(streamDestroy, "cuStreamDestroy_v2", (Stream))                                                                   \
 	X(streamSynchronize, "cuStreamSynchronize", (Stream))                                                              \
+	X(eventCreate, "cuEventCreate", (Event*, unsigned) )                                                               \
+	X(eventDestroy, "cuEventDestroy_v2", (Event))                                                                      \
+	X(eventRecord, "cuEventRecord", (Event, Stream))                                                                   \
+	X(eventElapsedTime, "cuEventElapsedTime", (float*, Event, Event))                                                  \
 	X(memAlloc, "cuMemAlloc_v2", (DevicePointer*, size_t) )                                                            \
 	X(memAllocManaged, "cuMemAllocManaged", (DevicePointer*, size_t, unsigned) )                                       \
 	X(memFree, "cuMemFree_v2", (DevicePointer))                                                                        \

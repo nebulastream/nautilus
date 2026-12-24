@@ -4,6 +4,8 @@
 #include "nautilus/nir/Types.hpp"
 #include <cstdint>
 #include <functional>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -46,6 +48,48 @@ struct Signature {
 	uint8_t resultFromOperand = 255;
 	/// As `result`: the instruction says which type it has, and the `verify` hook checks it (a load, a cast).
 	static constexpr auto ANY_RESULT = static_cast<nir::TypeId>(255);
+	/// The type of each operand; empty: not checked by the core (only allowed for an operation without a native
+	/// fallback, whose C signature they give).
+	std::vector<nir::TypeId> operandTypes = {};
+};
+
+/// What the simplification hook of an operation sees of the function being converted (04 §3.3). The hook answers with a
+/// value that replaces the instruction (one of its operands, an operand of a definition, or a constant), or `NONE`.
+class SimplifyContext {
+public:
+	virtual ~SimplifyContext() = default;
+	/// The value operands, constants included, in the order of the signature.
+	std::span<const nir::Ref> operands;
+	/// The `flags` of the instruction.
+	uint8_t flags = 0;
+
+	/// The instruction that defines a value, null for a parameter, a block argument and a constant. Valid until the
+	/// next call of the hook; `extensionOperands` gives the operands of an extension instruction.
+	[[nodiscard]] virtual const nir::Inst* definition(nir::Ref value) const = 0;
+	[[nodiscard]] virtual std::vector<nir::Ref> extensionOperands(nir::Ref value) const = 0;
+	/// The bits of a constant of a core type.
+	[[nodiscard]] virtual std::optional<uint64_t> constant(nir::Ref value) const = 0;
+	/// The bytes of a constant of an extension type, empty if `value` is not one.
+	[[nodiscard]] virtual std::span<const std::byte> constantBytes(nir::Ref value) const = 0;
+	virtual nir::Ref makeConstant(nir::TypeId type, uint64_t bits) = 0;
+	/// A constant of an extension type: `bytes` has the size of the type.
+	virtual nir::Ref makeConstant(nir::TypeId type, std::span<const std::byte> bytes) = 0;
+};
+
+/// The instructions an expansion emits in the place of an extension operation (04 §3.3). A value of a multi-part type
+/// is its 64-bit parts, lowest first; a value of any other extension type is the address of its slot.
+class ExpandContext {
+public:
+	virtual ~ExpandContext() = default;
+	uint8_t flags = 0;
+
+	/// Part `part` of the multi-part operand `operand`, or the operand itself for a core type (`part` 0).
+	[[nodiscard]] virtual nir::Ref operand(uint32_t operand, uint32_t part = 0) const = 0;
+	/// Appends a core instruction and returns its value. `c` may not be a list.
+	virtual nir::Ref emit(nir::Op op, nir::TypeId type, uint8_t flags, uint32_t a, uint32_t b = 0, uint32_t c = 0) = 0;
+	virtual nir::Ref constant(nir::TypeId type, uint64_t bits) = 0;
+	/// Sets part `part` of the result (the result itself for a core type). Every part must be set.
+	virtual void setResult(uint32_t part, nir::Ref value) = 0;
 };
 
 /// An extension operation (named ExtOpInfo: nir::OpInfo is the core opcode table row). Extension operations never throw
@@ -64,11 +108,23 @@ struct ExtOpInfo {
 	EffectClass effects = EffectClass::None;
 	/// Plugin check run after the core checks; returns an error message, empty if the instruction is valid.
 	std::function<std::string(const nir::Module&, const nir::Inst&)> verify;
+	/// Constant folding and algebraic simplification during the conversion (`Pure` operations only).
+	std::function<nir::Ref(SimplifyContext&)> simplify;
 	bool portable = true;
 	/// The fallback is mandatory: a native function in the pointer convention (04 §3.3), or an expansion applied by
 	/// legalization. Target-restricted operations (targets != 0) may omit both.
 	void* nativeFallback = nullptr;
-	bool hasExpansion = false;
+	/// Emits the operation as core instructions. Used where a backend has no handler of its own; an operation with a
+	/// native fallback as well can be run both ways (`ir.expandExtensions`), which is how the two are compared.
+	std::function<void(ExpandContext&)> expand;
+	/// Stands for a fallback: the plugin has a required pass at `PassPoint::Legalization` that expands the operation
+	/// where the backend does not lower it. For operations whose best expansion depends on the instructions around
+	/// them.
+	bool legalizedByPass = false;
+	/// The intrinsic that stands for the native fallback, `intrinsic(id)` with the name of the operation: the calls
+	/// that legalization makes name it, so they are as portable as the operation and the handlers of a backend find
+	/// them by address. Set by the registry.
+	uint32_t fallbackIntrinsic = nir::NONE;
 	/// Bit set of targets the operation is valid on; 0 means all.
 	uint32_t targets = 0;
 };

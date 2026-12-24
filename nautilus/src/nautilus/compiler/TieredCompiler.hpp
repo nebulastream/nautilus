@@ -14,6 +14,8 @@ struct ModuleState;
 }
 
 namespace nautilus::compiler {
+class CacheRequest;
+class ModuleCache;
 class PromotionJob;
 class PromotionService;
 } // namespace nautilus::compiler
@@ -98,6 +100,11 @@ public:
 	                  common::ArenaPool& traceArenaPool, common::ArenaPool& irArenaPool);
 	~TieredJITCompiler() override;
 
+	/// Makes every later compile go through @p cache. Called once, before the first compile.
+	void setCache(std::shared_ptr<ModuleCache> cache) {
+		cache_ = std::move(cache);
+	}
+
 	[[nodiscard]] std::unique_ptr<Executable> compile(wrapper_function function,
 	                                                  const engine::ModuleOptions& moduleOptions = {}) const override;
 	[[nodiscard]] std::unique_ptr<Executable> compile(std::list<CompilableFunction>& functions,
@@ -141,6 +148,18 @@ public:
 	size_t promotionWorkerCount() const;
 
 private:
+	/// Installs a native payload of `persistence` in @p state, at tier 1, if the tier-1 backend accepts one; nothing is
+	/// compiled then. Otherwise gives the reason, and leaves @p state as it is.
+	[[nodiscard]] bool installPayload(const std::shared_ptr<const void>& module,
+	                                  const std::shared_ptr<const void>& persistence,
+	                                  const engine::ModuleOptions& moduleOptions, engine::details::ModuleState& state,
+	                                  std::string& reason, const CacheRequest* request = nullptr) const;
+
+	/// `compileModule` with a cache: looks the module up before tracing and after conversion, and compiles what is not
+	/// found (08-caching.md §2).
+	void compileCached(std::list<CompilableFunction>& functions, const engine::ModuleOptions& moduleOptions,
+	                   const std::shared_ptr<engine::details::ModuleState>& state) const;
+
 	/// Called with the converted graph, before the tier backend compiles it.
 	using GraphReady = std::function<void(const std::shared_ptr<ir::IRGraph>&)>;
 	/// Makes the graph a tier compiles: traces and converts the functions of a module, or wraps the module of a loaded
@@ -168,17 +187,18 @@ private:
 	[[nodiscard]] std::unique_ptr<Executable>
 	compileTier(const Frontend& frontend, const engine::ModuleOptions& moduleOptions, const std::string& backend,
 	            const std::string& tierLabel, IROptimizationLevel optimization, const GraphReady& graphReady = {},
-	            bool latencyCritical = false) const;
+	            bool latencyCritical = false, CacheRequest* request = nullptr) const;
 
 	/// `compileModule` for any front end: the tiers, the promotion and the state are the same.
 	void compileModuleFrom(const Frontend& frontend, const engine::ModuleOptions& moduleOptions,
-	                       std::shared_ptr<engine::details::ModuleState> state) const;
+	                       std::shared_ptr<engine::details::ModuleState> state,
+	                       const std::shared_ptr<CacheRequest>& request = nullptr) const;
 
 	/// The promotion job of @p state: compiles @p ir with the tier-1 backend on a worker. Installs the job as the
 	/// state's promotion control and, under the policy `manual`, parks it.
 	[[nodiscard]] std::shared_ptr<PromotionJob>
 	createPromotion(const std::shared_ptr<engine::details::ModuleState>& state, std::shared_ptr<ir::IRGraph> ir,
-	                const engine::ModuleOptions& options) const;
+	                const engine::ModuleOptions& options, std::shared_ptr<CacheRequest> request = nullptr) const;
 
 	/// Hands what the front end recorded in @p ir (the NIR and the eligibility scan, 07 §5) to the module @p state.
 	static void keepPersistence(engine::details::ModuleState& state, const ir::IRGraph& ir);
@@ -192,6 +212,8 @@ private:
 	/// Created with the compiler, starts its first worker with the first job. Shared with the promotion controls of
 	/// the modules, weakly, so that `promote()` after the engine is gone is a no-op.
 	std::shared_ptr<PromotionService> service_;
+	/// Null without a cache. The promotions use it, so it is set once, before the first compile.
+	std::shared_ptr<ModuleCache> cache_;
 };
 
 } // namespace nautilus::compiler

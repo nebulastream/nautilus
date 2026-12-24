@@ -11,6 +11,16 @@ ExtensionLowerings& ExtensionLowerings::instance() {
 	return lowerings;
 }
 
+bool ExtensionLowerings::lowersOperation(uint16_t opcode) const {
+	return std::any_of(factories_.begin(), factories_.end(),
+	                   [&](const auto& factory) { return factory.lowersOperation(opcode); });
+}
+
+bool ExtensionLowerings::lowersType(nir::TypeId type) const {
+	return std::any_of(factories_.begin(), factories_.end(),
+	                   [&](const auto& factory) { return factory.lowersType(type); });
+}
+
 ModuleExtensions::ModuleExtensions(const nir::Module& module, arch::Compiler& compiler, ExtensionOperands& operands,
                                    const engine::Options& options) {
 	// (`module.extensions` does not tell: the names of operations and types are added when a module is written)
@@ -20,22 +30,16 @@ ModuleExtensions::ModuleExtensions(const nir::Module& module, arch::Compiler& co
 		return;
 	}
 	for (const auto& factory : factories) {
-		lowerings_.push_back(factory(module, compiler, operands, options));
+		lowerings_.push_back(factory.create(module, compiler, operands, options));
 	}
-}
-
-ExtensionLowering* ModuleExtensions::findOperation(uint16_t opcode) const {
-	for (const auto& lowering : lowerings_) {
-		if (lowering->lowersOperation(opcode)) {
-			return lowering.get();
-		}
-	}
-	return nullptr;
 }
 
 ExtensionLowering& ModuleExtensions::operation(uint16_t opcode) const {
-	if (auto* lowering = findOperation(opcode)) {
-		return *lowering;
+	const auto& factories = ExtensionLowerings::instance().factories();
+	for (size_t i = 0; i < lowerings_.size(); ++i) {
+		if (factories[i].lowersOperation(opcode)) {
+			return *lowerings_[i];
+		}
 	}
 	const auto* info = ext::ExtensionRegistry::instance().op(opcode);
 	throw NotImplementedException("asmjit: the extension operation " +
@@ -44,9 +48,10 @@ ExtensionLowering& ModuleExtensions::operation(uint16_t opcode) const {
 }
 
 ExtensionLowering& ModuleExtensions::type(nir::TypeId type) const {
-	for (const auto& lowering : lowerings_) {
-		if (lowering->lowersType(type)) {
-			return *lowering;
+	const auto& factories = ExtensionLowerings::instance().factories();
+	for (size_t i = 0; i < lowerings_.size(); ++i) {
+		if (factories[i].lowersType(type)) {
+			return *lowerings_[i];
 		}
 	}
 	const auto* info = ext::ExtensionRegistry::instance().type(static_cast<uint8_t>(type));

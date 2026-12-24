@@ -71,6 +71,10 @@ does not hold. The [statistics](engine.md) of a compile count what was done: `sp
 
 ## Speculation
 
+<!-- example: given nautilus::engine::NautilusEngine& engine -->
+<!-- example-context
+int64_t slowPath(int64_t x);
+-->
 ```cpp
 #include <nautilus/specialization/specialized_function.hpp>
 
@@ -100,7 +104,7 @@ f(1, 5); // a normal call, from any thread
 `makeSpecialized` compiles the function to record its profiles. After `warmupCalls` calls it is compiled again, on a
 background thread, while calls go on with the version there is. If `code` was always 1 and `x` never negative, that version is, in effect:
 
-```cpp
+```text
 if (code != 1) goto generic1;
 if (x < 0) goto generic2;
 return x * 2;
@@ -143,6 +147,14 @@ The `T` of a `ValueProfile` is an integer, enum or pointer type, that of a `Rang
 **`dispatch`** is a polymorphic inline cache. `onValue` receives a native `T`, so ordinary C++ on it runs while tracing and
 leaves nothing behind:
 
+<!-- example-context
+enum class Kind : int32_t { Add, Subtract };
+val<int64_t> compileOperator(Kind k, val<int64_t> a, val<int64_t> b);
+int64_t interpretOperator(Kind k, int64_t a, int64_t b);
+ValueProfile<Kind> kinds;
+extern val<Kind> kind;
+extern val<int64_t> a, b;
+-->
 ```cpp
 val<int64_t> r = kinds.dispatch(
     kind, [&](Kind k) { return compileOperator(k, a, b); },            // k is a native constant
@@ -159,6 +171,7 @@ that a growing counter does not fail a guard with every step.
 
 **`Assumption`** is for a fact that the function does not compute but relies on, such as "this table has no nulls":
 
+<!-- example: given Assumption& noNulls -->
 ```cpp
 if (noNulls.isValid()) {
 	// without null checks
@@ -183,6 +196,10 @@ The price is code size: every guard has a generic copy of what follows it, up to
 different guards meet where they would be the same, and they are cold code that is not inlined into the fast path. To keep the
 copy small, and to go back to specialized code behind it, open a scope around a part:
 
+<!-- example-context
+void process(val<int32_t> kind, val<int64_t> value);
+-->
+<!-- example: given ValueProfile<int32_t>& profile, val<int32_t*> kinds, val<int64_t*> values, val<int64_t> n -->
 ```cpp
 for (val<int64_t> i = 0; i < n; i = i + 1) {
 	SpeculationScope row; // a failed guard costs one row, not the rest of the loop
@@ -197,12 +214,19 @@ only its own branch generic, unless the body opens a scope itself.
 
 The functions of a `SpecializedModule` are compiled together, share their profiles and are replaced together:
 
+<!-- example: given nautilus::engine::NautilusEngine& engine -->
+<!-- example-context
+struct State;
+struct Row;
+void addRow(State* state, Row* row);
+int64_t resultOf(State* state);
+-->
 ```cpp
 #include <nautilus/specialization/specialized_module.hpp>
 
 SpecializedModule module(engine, {.name = "aggregate"});
-module.registerFunction<void(val<State*>, val<Row*>)>("lift", [&](val<State*> s, val<Row*> r) { ... });
-module.registerFunction<val<int64_t>(val<State*>)>("lower", [&](val<State*> s) { ... });
+module.registerFunction<void(val<State*>, val<Row*>)>("lift", [&](val<State*> s, val<Row*> r) { invoke(addRow, s, r); });
+module.registerFunction<val<int64_t>(val<State*>)>("lower", [&](val<State*> s) { return invoke(resultOf, s); });
 module.compile();
 auto lift = module.getFunction<void(State*, Row*)>("lift"); // refers to the module; cheap to copy
 ```
@@ -212,6 +236,7 @@ The calls of all functions count towards `warmupCalls`. `SpecializedFunction` is
 To manage the versions yourself, for example for a module with a name or with imports, create the context of a compilation. It
 applies to what is compiled on this thread while it lives:
 
+<!-- example: given nautilus::engine::NautilusModule& module, nautilus::engine::CompiledModule& compiled -->
 ```cpp
 Deoptimizations failures; // outlives the module
 {

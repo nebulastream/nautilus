@@ -2,6 +2,7 @@
 
 #include "nautilus/compiler/backends/mlir/intrinsics/MLIRBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
+#include "nautilus/nir/Artifact.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/options.hpp"
@@ -46,7 +47,21 @@ struct MLIRNirModule {
 	::mlir::OwningOpRef<::mlir::ModuleOp> module;
 	std::vector<std::string> proxySymbols;
 	std::vector<void*> proxyAddresses;
+	/// Of a persistable lowering: what the external symbols of the module refer to. `proxySymbols` is empty then.
+	std::vector<nir::PayloadImport> imports;
 };
+
+/// How the lowering refers to what lies outside the module.
+enum class NirLinkage {
+	/// Host addresses as constants, for code that this process compiles and runs.
+	InProcess,
+	/// Every reference is an external symbol that the import table describes (07 §2.1), for a native payload.
+	Persistable,
+};
+
+/// The personality routine of a persistable module.
+constexpr const char* PAYLOAD_PERSONALITY = "nautilus_rt_personality";
+constexpr const char* PAYLOAD_THROW_ARITH = "nautilus_rt_throw_arith";
 
 /// What the lowering needs to point DWARF at the text form of the module (D14). The text is written to `sourceFile` by
 /// the caller; `lines` says where each instruction, block and function of the module lies in it (the side output of the
@@ -64,9 +79,10 @@ struct NirDebugInfo {
 /// `arith`, memory and pointers to `llvm`), with the checks of D10 and the saturating casts of D11 spelled out.
 /// `intrinsics` may be null. With `debug`, every operation carries a location in the text form and, in a function
 /// traced inside `region()`s, the nesting of the region (the module's debug sections, 13 §4.9). Verifies the result
-/// once. Throws if the module cannot be lowered.
+/// once. Throws if the module cannot be lowered. A `Persistable` lowering needs a module without imports.
 MLIRNirModule lowerNirToMLIR(::mlir::MLIRContext& context, const nir::Module& module,
                              const nirbackend::HostEnvironment& host, const engine::Options& options,
-                             const MLIRIntrinsicManager* intrinsics, const NirDebugInfo* debug = nullptr);
+                             const MLIRIntrinsicManager* intrinsics, const NirDebugInfo* debug = nullptr,
+                             NirLinkage linkage = NirLinkage::InProcess);
 
 } // namespace nautilus::compiler::mlir

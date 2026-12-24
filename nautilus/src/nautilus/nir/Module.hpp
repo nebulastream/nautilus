@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <new>
 #include <span>
 #include <string>
 #include <string_view>
@@ -13,6 +14,29 @@
 #include <vector>
 
 namespace nautilus::nir {
+
+/// The allocator of the bytes of the data objects. Compiled code gets the address of an object in them, and an object
+/// may ask for any alignment up to 4096 (§4.10): its offset is a multiple of that, so the bytes start at a page.
+template <class T>
+struct PageAlignedAllocator {
+	using value_type = T;
+	static constexpr std::align_val_t alignment {4096};
+
+	PageAlignedAllocator() = default;
+	template <class U>
+	PageAlignedAllocator(const PageAlignedAllocator<U>&) noexcept {
+	}
+	T* allocate(size_t n) {
+		return static_cast<T*>(::operator new(n * sizeof(T), alignment));
+	}
+	void deallocate(T* p, size_t) noexcept {
+		::operator delete(p, alignment);
+	}
+	template <class U>
+	bool operator==(const PageAlignedAllocator<U>&) const noexcept {
+		return true;
+	}
+};
 
 /// A module: the unit of compilation, loading, caching and serialization (13-nir-spec.md §4).
 /// The sections are flat arrays that the image maps one to one; the interning tables are derived and not part of it.
@@ -33,7 +57,7 @@ public:
 	std::vector<char> nameBytes;
 	std::vector<ImportRecord> imports;
 	std::vector<DataRecord> data;
-	std::vector<std::byte> dataBytes;
+	std::vector<std::byte, PageAlignedAllocator<std::byte>> dataBytes;
 	std::vector<FunctionAttrRecord> functionAttrs;
 	std::vector<ExtensionRecord> extensions;
 	ModuleRecord module {NONE, 0, 0};

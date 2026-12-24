@@ -1,0 +1,3 @@
+# compared byte for byte or loaded as they are; never convert or diff as text
+*.nimg binary
+*.nart binary

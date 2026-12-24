@@ -17,6 +17,13 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"engine.tiered.promotion", OptionType::String, "eager", false, {"eager", "manual", "none"}},
 	    {"engine.tiered.promotionThreads", OptionType::Int, "", false, {}},
 	    {"engine.tiered.maxQueuedPromotions", OptionType::Int, "", false, {}},
+	    {"engine.cache.directory", OptionType::String, "", false, {}},
+	    {"engine.cache.key", OptionType::String, "", false, {}},
+	    {"engine.cache.maxBytes", OptionType::Int, "1073741824", false, {}},
+	    {"engine.cache.memoryEntries", OptionType::Int, "1024", false, {}},
+	    {"engine.cache.memoryBytes", OptionType::Int, "268435456", false, {}},
+	    {"engine.cache.waitMs", OptionType::Int, "10000", false, {}},
+	    {"engine.mlir.targetCpu", OptionType::String, "host", true, {}},
 	    {"engine.normalizeFunctionNames", OptionType::Bool, "false", false, {}},
 	    {"engine.foldStaticConstants", OptionType::Bool, "true", true, {}},
 	    {"engine.demangleFunctionNames", OptionType::Bool, "true", false, {}},
@@ -24,6 +31,8 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"engine.pointers.buildId", OptionType::Bool, "false", false, {}},
 	    {"engine.logStatistics", OptionType::Bool, "false", false, {}},
 	    {"ir.exceptionStatistics", OptionType::Bool, "false", false, {}},
+	    {"ir.expandExtensions", OptionType::Bool, "true", true, {}},
+	    {"ir.extensionTraits", OptionType::Bool, "true", true, {}},
 	    {"engine.checkDeclarations", OptionType::Bool, "false", false, {}},
 	    {"engine.arena.retainedBytes", OptionType::Int, "8388608", false, {}},
 	    {"dump.all", OptionType::Bool, "false", false, {}},
@@ -31,6 +40,8 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"dump.after_nir_tracing", OptionType::Bool, "false", false, {}},
 	    {"dump.after_nir_conversion", OptionType::Bool, "false", false, {}},
 	    {"dump.after_nir_passes", OptionType::Bool, "false", false, {}},
+	    {"dump.after_each_nir_pass", OptionType::Bool, "false", false, {}},
+	    {"dump.after_nir_legalization", OptionType::Bool, "false", false, {}},
 	    {"tracing.verifyNir", OptionType::Bool, "false", false, {}},
 	    {"tracing.nirAttributesFile", OptionType::String, "", false, {}},
 	    {"tracing.nirChain", OptionType::Bool, "false", false, {}},
@@ -115,12 +126,17 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"gpu.device", OptionType::String, "auto", true, {"auto", "cuda", "metal", "cpu", "emulator"}},
 	    {"gpu.fastMath", OptionType::Bool, "false", true, {}},
 	    {"gpu.codegenOnly", OptionType::Bool, "false", true, {}},
+	    {"gpu.kernelTiming", OptionType::Bool, "false", true, {}},
 	    {"gpu.metal.bufferSize", OptionType::Int, "0", true, {}},
 	};
 	return registry;
 }
 
 namespace {
+
+std::optional<OptionValue> mapUnchanged(const OptionValue& v) {
+	return v;
+}
 
 std::optional<OptionValue> mapBackgroundPromotion(const OptionValue& v) {
 	if (auto* b = std::get_if<bool>(&v)) {
@@ -191,7 +207,10 @@ void put64(std::vector<uint8_t>& out, uint64_t v) {
 
 const std::vector<DeprecatedAlias>& deprecatedAliases() {
 	static const std::vector<DeprecatedAlias> aliases = {
+	    {"engine.Compilation", "engine.compilation", mapUnchanged},
 	    {"engine.tiered.backgroundPromotion", "engine.tiered.promotion", mapBackgroundPromotion},
+	    {"engine.Blob.CacheDir", "engine.cache.directory", mapUnchanged},
+	    {"engine.Blob.CacheKey", "engine.cache.key", mapUnchanged},
 	};
 	return aliases;
 }

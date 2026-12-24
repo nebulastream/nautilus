@@ -182,8 +182,12 @@ runtime::Counters& runtime::counters() {
 
 Statistics statistics() {
 	const auto& c = runtime::counters();
-	return {c.launches.load(), static_cast<double>(c.launchNanoseconds.load()) / 1e6, c.deviceCompiles.load(),
-	        c.deviceCompileHits.load()};
+	return {.launches = c.launches.load(),
+	        .launchMs = static_cast<double>(c.launchNanoseconds.load()) / 1e6,
+	        .kernelMs = static_cast<double>(c.kernelNanoseconds.load()) / 1e6,
+	        .timedLaunches = c.timedLaunches.load(),
+	        .deviceCompiles = c.deviceCompiles.load(),
+	        .deviceCompileHits = c.deviceCompileHits.load()};
 }
 
 bool isAvailable(DeviceKind kind) {

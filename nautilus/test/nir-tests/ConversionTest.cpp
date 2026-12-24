@@ -334,6 +334,34 @@ func export pressa @f : () -> i32 {
 	CHECK(text.find("rem.s.checked 0:i32, 0:i32") != std::string::npos);
 }
 
+TEST_CASE("a division that throws keeps its operands where the module may hold device code",
+          "[nir][conversion][fold][d10]") {
+	// a kernel cannot throw: the GPU partition gives these divisions the values of D19, which depend on the operands
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+callee #c0 = internal @kernel : (i32) -> i32
+
+func export pressa @f : (ptr) -> void {
+^b0(%0: ptr):
+  %1 = funcaddr #c0
+  [2] store %1, %0
+  [3] ret
+}
+
+func pressa @kernel : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s.checked %0, 0:i32 cleanup []
+  %2 = div.s.checked -2147483648:i32, -1:i32 cleanup []
+  %3 = add %1, %2
+  [4] ret %3
+}
+)",
+	                      &stats);
+	CHECK(stats.throwingDivisions == 0);
+	CHECK(text.find("rem.s.checked %0, 0:i32") != std::string::npos);
+	CHECK(text.find("div.s.checked -2147483648:i32, -1:i32") != std::string::npos);
+}
+
 TEST_CASE("a divisor that a range proof keeps from 0 needs no check", "[nir][conversion][fold][d10]") {
 	ConversionStatistics stats;
 	auto text = converted(R"(nir 1.0
@@ -424,6 +452,99 @@ func export pressa @f : (i64, i64) -> i64 {
 	// `x + 1` wraps to 0 for x = -1
 	CHECK(stats.provenDivisions == 0);
 	CHECK(stats.uncheckedDivisions == 0);
+}
+
+TEST_CASE("a branch that only sets a bool is the condition", "[nir][conversion][fold]") {
+	const auto source = [](const std::string& onTrue, const std::string& onFalse) {
+		return R"(nir 1.0
+
+func export pressa @f : (i64, bool zext) -> bool zext {
+^b0(%0: i64, %1: bool):
+  %2 = cmp.lt.s %0, 5:i64
+  [3] condbr %2, ^b1, ^b2
+^b1:
+  %4 = var )" + onTrue +
+		       R"(:bool
+  [5] br ^b3
+^b2:
+  [6] assign %4, )" +
+		       onFalse + R"(:bool
+  [7] br ^b3
+^b3:
+  %8 = and %4, %1
+  [9] ret %8
+}
+)";
+	};
+	ConversionStatistics stats;
+	SECTION("the condition itself, and the block after it continues the one before") {
+		auto text = converted(source("true", "false"), &stats);
+		CHECK(stats.boolDiamonds == 1);
+		CHECK(stats.blocks == 1);
+		CHECK(text.find("not") == std::string::npos);
+	}
+	SECTION("its negation") {
+		auto text = converted(source("false", "true"), &stats);
+		CHECK(stats.boolDiamonds == 1);
+		CHECK(stats.blocks == 1);
+		CHECK(text.find("= not %") != std::string::npos);
+	}
+	SECTION("a side that makes a variable of the constant first") {
+		auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64) -> bool zext {
+^b0(%0: i64):
+  %1 = cmp.lt.s %0, 5:i64
+  [2] condbr %1, ^b1, ^b2
+^b1:
+  %3 = var true:bool
+  [4] br ^b3
+^b2:
+  %5 = var false:bool
+  [6] assign %3, %5
+  [7] br ^b3
+^b3:
+  [8] ret %3
+}
+)",
+		                      &stats);
+		CHECK(stats.boolDiamonds == 1);
+		CHECK(stats.blocks == 1);
+	}
+	SECTION("the same value on both sides is not a diamond") {
+		converted(source("true", "true"), &stats);
+		CHECK(stats.boolDiamonds == 0);
+	}
+}
+
+TEST_CASE("a bool that a branch sets in a loop is a parameter of the loop", "[nir][conversion][fold]") {
+	// (the header reads a bool that nothing in the loop but the diamond assigns)
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64, bool zext) -> bool zext {
+^b0(%0: i64, %1: bool):
+  %2 = var false:bool
+  [3] br ^b1
+^b1:
+  [4] condbr %2, ^b5, ^b2
+^b2:
+  %5 = cmp.lt.s %0, 5:i64
+  [6] condbr %5, ^b3, ^b4
+^b3:
+  [7] assign %2, true:bool
+  [8] br ^b1
+^b4:
+  [9] assign %2, false:bool
+  [10] br ^b1
+^b5:
+  [11] ret %2
+}
+)",
+	                      &stats);
+	CHECK(stats.boolDiamonds == 1);
+	CHECK(stats.phis == 1);
+	CHECK(text.find("^b1(%3: bool)") != std::string::npos);
 }
 
 TEST_CASE("a constant branch keeps only the taken edge and the dead block disappears", "[nir][conversion][fold]") {
@@ -1123,40 +1244,39 @@ namespace {
 
 /// Three operations of an extension: `convert.pack [a, immediate, b]` is pure, `convert.read a` reads memory and
 /// `convert.write a, b, immediate` writes it.
-void registerTestOperations() {
-	static const bool once = [] {
-		using namespace nautilus::ext;
-		auto& registry = ExtensionRegistry::instance();
-		ExtOpInfo pack;
-		pack.name = "convert.pack";
-		pack.shape.c = FieldKind::List;
-		pack.shape.prefix = {WordKind::Value, WordKind::Imm, WordKind::Value};
-		pack.sig.operands = 2;
-		pack.sig.result = TypeId::I64;
-		pack.traits = TraitPure;
-		pack.targets = 1;
-		registry.registerOp(pack, Owner::Plugin);
-		ExtOpInfo read;
-		read.name = "convert.read";
-		read.shape.a = FieldKind::Value;
-		read.sig.operands = 1;
-		read.sig.result = TypeId::I64;
-		read.effects = EffectClass::Read;
-		read.targets = 1;
-		registry.registerOp(read, Owner::Plugin);
-		ExtOpInfo write;
-		write.name = "convert.write";
-		write.shape.a = FieldKind::Value;
-		write.shape.b = FieldKind::Value;
-		write.shape.c = FieldKind::Imm;
-		write.sig.operands = 2;
-		write.effects = EffectClass::Write;
-		write.targets = 1;
-		registry.registerOp(write, Owner::Plugin);
-		return true;
-	}();
-	static_cast<void>(once);
-}
+/// They are registered before main, like those of a plugin: the first parse of a test freezes the registry.
+[[maybe_unused]] const bool testOperations = [] {
+	using namespace nautilus::ext;
+	auto& registry = ExtensionRegistry::instance();
+	ExtOpInfo pack;
+	pack.name = "convert.pack";
+	pack.shape.c = FieldKind::List;
+	pack.shape.prefix = {WordKind::Value, WordKind::Imm, WordKind::Value};
+	pack.sig.operands = 2;
+	pack.sig.result = TypeId::I64;
+	pack.traits = TraitPure;
+	pack.targets = 1;
+	registry.registerOp(pack, Owner::Plugin);
+	ExtOpInfo read;
+	read.name = "convert.read";
+	read.shape.a = FieldKind::Value;
+	read.sig.operands = 1;
+	read.sig.result = TypeId::I64;
+	read.effects = EffectClass::Read;
+	read.traits = TraitPure; // (it only reads: may be shared and dropped)
+	read.targets = 1;
+	registry.registerOp(read, Owner::Plugin);
+	ExtOpInfo write;
+	write.name = "convert.write";
+	write.shape.a = FieldKind::Value;
+	write.shape.b = FieldKind::Value;
+	write.shape.c = FieldKind::Imm;
+	write.sig.operands = 2;
+	write.effects = EffectClass::Write;
+	write.targets = 1;
+	registry.registerOp(write, Owner::Plugin);
+	return true;
+}();
 
 const std::string EXTENSIONS = R"(nir 1.0
 extension "convert.pack@1"
@@ -1175,7 +1295,6 @@ size_t occurrences(const std::string& text, const std::string& what) {
 } // namespace
 
 TEST_CASE("the operands of an extension operation are renamed through its shape", "[nir][conversion][extension]") {
-	registerTestOperations();
 	const auto text = converted(EXTENSIONS + R"(
 func export pressa @f : (ptr, i64) -> i64 {
 ^b0(%0: ptr, %1: i64):
@@ -1205,7 +1324,6 @@ func export pressa @f : (ptr, i64) -> i64 {
 
 TEST_CASE("the conversion shares and drops extension operations by their traits and effects",
           "[nir][conversion][extension]") {
-	registerTestOperations();
 	const auto text = converted(EXTENSIONS + R"(
 func export pressa @f : (ptr, i64) -> i64 {
 ^b0(%0: ptr, %1: i64):
@@ -1238,7 +1356,6 @@ func export pressa @f : (ptr, i64) -> i64 {
 
 TEST_CASE("extension operations take away the guarantees that their effects break",
           "[nir][conversion][attrs][extension]") {
-	registerTestOperations();
 	const auto ssa = convertedModule(EXTENSIONS + R"(callee #c0 = internal @pure : (ptr, i64) -> i64
 callee #c1 = internal @reader : (ptr, i64) -> i64
 callee #c2 = internal @writer : (ptr, i64) -> void

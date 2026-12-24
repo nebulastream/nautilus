@@ -20,6 +20,13 @@ bool mul_overflow_i64_impl(int64_t a, int64_t b, int64_t* out) noexcept;
 bool add_overflow_i128_impl(const void* a, const void* b, void* out) noexcept;
 bool sub_overflow_i128_impl(const void* a, const void* b, void* out) noexcept;
 bool mul_overflow_i128_impl(const void* a, const void* b, void* out) noexcept;
+// Only whether the result does not fit: the fallbacks of the traced operations.
+bool add_overflows_i32_impl(int32_t a, int32_t b) noexcept;
+bool sub_overflows_i32_impl(int32_t a, int32_t b) noexcept;
+bool mul_overflows_i32_impl(int32_t a, int32_t b) noexcept;
+bool add_overflows_i64_impl(int64_t a, int64_t b) noexcept;
+bool sub_overflows_i64_impl(int64_t a, int64_t b) noexcept;
+bool mul_overflows_i64_impl(int64_t a, int64_t b) noexcept;
 } // namespace detail
 
 /// Overflow-checked signed arithmetic (like `__builtin_{add,sub,mul}_overflow`): writes the
