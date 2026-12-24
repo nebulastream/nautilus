@@ -1,33 +1,37 @@
-
+#include "nautilus/compiler/backends/tbc/jit/TBCEmitter.hpp"
 #include "nautilus/compiler/backends/tbc/jit/TBCJit.hpp"
 #include "nautilus/compiler/backends/tbc/jit/TBCStencils.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
+#include <algorithm>
+#include <array>
 #include <asmjit/core.h>
+#include <cstddef>
 #include <cstring>
+#include <numeric>
 #include <vector>
 
-// Two-pass copy-and-patch stitcher.
+// Copy-and-patch stitcher.
 //
-// Pass 1 (layout): walk every function's instruction stream, pick each
-// instruction's stencil, decide fall-through elision (a stencil's trailing
-// "jump to _JIT_CONTINUE" is dropped when the next instruction is stitched
-// immediately after it — always true in the linear walk), and assign span
-// offsets. The @EPILOGUE/@UNWIND stencils, aarch64 helper-call thunks, and
-// the read-only data image are appended once per program.
+// Every function is emitted in one walk over its bytecode: an instruction that computes something copies the stencil
+// for its operands and patches the holes, and the few that move values or change the frame (moves, jumps, calls,
+// returns) are emitted by hand (TBCEmitter.hpp).
 //
-// Pass 2 (patch): copy stencil bytes into a scratch buffer and patch every
-// hole with its resolved value (operand fields pre-scaled as frame byte
-// offsets, branch targets as absolute stitched addresses, call-site/function
-// record addresses, helper addresses, data-image addresses). On x86-64 a
-// peephole rewrites patched `movabs $target, %reg; jmp *%reg` pairs into
-// direct `jmp rel32` when the target is in the span (it always is), restoring
-// direct-branch prediction on the hot paths.
+// Operands live in the slots of the frame, like in the interpreter. The slots that the function uses most, counted by
+// loop depth, are "pinned": they live in a machine register for the whole function, and their slot is out of date. A
+// slot is written back where something needs the values in memory:
+//  - around calls, for the pins that the callee may overwrite
+//  - for the rare combination of operand places that has no stencil
 //
-// The buffer is then published through asmjit's JitAllocator, which owns the
-// W^X policy (dual mapping where required, MAP_JIT + thread JIT-write toggles
-// on macOS) and the instruction-cache flush.
+// Calls between stitched functions are machine calls, so that returns are predicted. The frames of the values are still
+// on the stack of the VM, at a fixed distance from the caller's; the callee checks that its own fits.
+//
+// The code is position-independent, apart from the addresses of native functions and call sites. It is published
+// through asmjit's JitAllocator, which owns the W^X policy (dual mapping where required, MAP_JIT + thread JIT-write
+// toggles on macOS) and the instruction-cache flush.
 
 namespace nautilus::compiler::tbc::jit {
+
+#if defined(__x86_64__) || defined(__aarch64__)
 
 namespace {
 
@@ -36,8 +40,7 @@ asmjit::JitAllocator& jitAllocator() {
 	return allocator;
 }
 
-/// Concrete stitched-code handle: releases the executable span on program
-/// destruction.
+/// Concrete stitched-code handle: releases the executable span on program destruction.
 struct StitchedCode final : TBCJitCode {
 	void* rx = nullptr;
 	~StitchedCode() override {
@@ -47,530 +50,1343 @@ struct StitchedCode final : TBCJitCode {
 	}
 };
 
-constexpr uint16_t kOpSelect = opIndex(Op::SELECT);
-constexpr uint16_t kOpJmp = opIndex(Op::JMP);
-constexpr uint16_t kOpCjmp = opIndex(Op::CJMP);
-constexpr uint16_t kOpRet = opIndex(Op::RET);
-constexpr uint16_t kOpCall = opIndex(Op::CALL);
-constexpr uint16_t kOpCallExt = opIndex(Op::CALL_EXT);
-constexpr uint16_t kOpCallInd = opIndex(Op::CALL_IND);
-constexpr uint16_t kOpCheckPending = opIndex(Op::CHECK_PENDING);
-constexpr uint16_t kFusedFirst = opIndex(Op::CJMP_EQ_i32);
-constexpr uint16_t kFusedLast = opIndex(Op::CJMP_GE_ui64);
+constexpr int64_t kSlotBytes = 8;
+constexpr uint32_t kHeaderSlots = 3; // TBCFunction: the frame layout
+constexpr MachineReg kNoPin = 0xFF;
+/// With more constants than this a function calls a helper to initialize its frame.
+constexpr size_t kInlineConstants = 16;
 
-bool isFusedCjmp(uint16_t op) {
-	return op >= kFusedFirst && op <= kFusedLast;
+RegClass classOf(Type type) {
+	return isFloat(type) ? RegClass::Float : RegClass::Int;
 }
 
-uint32_t instrWords(uint16_t op) {
-	return (op == kOpSelect || isFusedCjmp(op)) ? 2 : 1;
+/// The value of a MOV_imm opcode as it is in the slot.
+uint64_t movedImmediate(const Instr& inst) {
+	const auto value = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(inst.c)));
+	switch (static_cast<Op>(inst.op)) {
+	case Op::MOV_imm_i8:
+	case Op::MOV_imm_ui8:
+		return value & 0xFF;
+	case Op::MOV_imm_i16:
+	case Op::MOV_imm_ui16:
+		return value & 0xFFFF;
+	case Op::MOV_imm_i32:
+	case Op::MOV_imm_ui32:
+		return value & 0xFFFFFFFF;
+	default:
+		return value;
+	}
 }
 
-/// Opcode families whose `c` field is a sign-extended 16-bit immediate
-/// rather than a register (the stencil bodies consume the value directly).
-bool cFieldIsImmediate(uint16_t op) {
-	return (op >= opIndex(Op::MOV_imm_i8) && op <= opIndex(Op::MOV_imm_ui64)) ||
-	       (op >= opIndex(Op::ADD_imm_i32) && op <= opIndex(Op::MUL_imm_i64)) ||
-	       (op >= opIndex(Op::LOAD_off_i8) && op <= opIndex(Op::LOAD_off_b)) ||
-	       (op >= opIndex(Op::STORE_off_i8) && op <= opIndex(Op::STORE_off_b));
+bool isMoveImmediate(uint16_t op) {
+	return op >= opIndex(Op::MOV_imm_i8) && op <= opIndex(Op::MOV_imm_ui64);
 }
 
-/// Per-instruction layout decision.
-struct InstrPlan {
-	const Stencil* stencil = nullptr;
-	uint32_t offset = 0;   // span offset of this instruction's code
-	uint32_t emitSize = 0; // stencil size minus an elided trailing jump
-	uint32_t gotOff = 0;   // span offset of this instruction's emulated-GOT slots (Mach-O)
+/// The word that a branch goes to, or -1 for an opcode that does not branch.
+int64_t branchTarget(const std::vector<Instr>& code, uint32_t word) {
+	const Instr& inst = code[word];
+	switch (static_cast<Op>(inst.op)) {
+	case Op::JMP:
+	case Op::CJMP:
+	case Op::CJMPN:
+	case Op::CHECK_PENDING:
+		return int64_t {word} + packedOffset(inst);
+	default:
+		return branchesFromSecondWord(inst.op) ? int64_t {word} + packedOffsetLoHi(code[word + 1]) : -1;
+	}
+}
+
+/// The distance between the frames of a caller and its callee, in slots. Not less than 8, so that the machine stack
+/// grows by at most a quarter of what the VM stack grows by, whose overflow is the one that is checked.
+uint32_t frameDistance(const TBCFunction& fn) {
+	return std::max<uint32_t>(fn.frameSlots, 8);
+}
+
+/// What the register assignment knows about one slot of the frame. Its value is live from the position `first` to
+/// `last`: position 0 is the entry, and word i of the code has the position i + 1 (see findLoops for the cold code).
+struct SlotInfo {
+	float uses = 0; // weighted by loop depth
+	uint32_t first = ~0u;
+	uint32_t last = 0;
+	uint32_t firstRead = ~0u;
+	bool isInt = false;
+	bool isFloat = false;
+	bool written = false;
+	bool constant = false;
+	MachineReg pin = kNoPin;
+	bool pinIsFloat = false;
+	uint64_t bits = 0; // of a constant
 };
-
-/// Number of emulated-GOT slots an instruction needs: one per distinct hole
-/// symbol referenced through a GOT-load pair (Mach-O arm64, where Apple
-/// codegen routes every external symbol reference through the GOT — the
-/// stitcher materializes per-instruction slots holding the patched values).
-uint32_t gotSlotCount(const Stencil& stencil, uint32_t emitSize) {
-	uint32_t seen = 0;
-	for (uint16_t h = 0; h < stencil.holeCount; ++h) {
-		const StencilHole& hole = stencil.holes[h];
-		if (hole.offset >= emitSize) {
-			continue;
-		}
-		if (hole.kind == HoleKind::A64GotLoadPage21 || hole.kind == HoleKind::A64GotLoadPageOff12) {
-			seen |= 1u << static_cast<uint8_t>(hole.sym);
-		}
-	}
-	return static_cast<uint32_t>(__builtin_popcount(seen));
-}
-
-struct Layout {
-	std::vector<std::vector<InstrPlan>> plans;   // [fn][wordIdx], instruction starts only
-	std::vector<std::vector<uint32_t>> wordOffs; // [fn][wordIdx] -> span offset (branch targets)
-	uint32_t epilogueOff = 0;
-	uint32_t unwindOff = 0;
-	uint32_t thunkOff[4] = {0, 0, 0, 0}; // aarch64 helper-call range thunks
-	uint32_t dataOff = 0;
-	uint32_t gotOff = 0; // emulated-GOT region base (Mach-O; 0 slots elsewhere)
-	uint32_t totalSize = 0;
-};
-
-#if defined(__aarch64__)
-constexpr bool kIsAArch64 = true;
-#else
-constexpr bool kIsAArch64 = false;
-#endif
-constexpr uint32_t kThunkSize = 20; // movz + 3*movk + br x16
-
-void writeU32(uint8_t* at, uint32_t value) {
-	std::memcpy(at, &value, sizeof(value));
-}
-
-uint32_t readU32(const uint8_t* at) {
-	uint32_t value;
-	std::memcpy(&value, at, sizeof(value));
-	return value;
-}
-
-/// aarch64 helper-call thunk: materialize the 64-bit helper address in x16
-/// (the linker scratch register, dead at any call boundary) and branch.
-void emitThunk(uint8_t* at, uint64_t target) {
-	writeU32(at + 0, 0xD2800010 | (static_cast<uint32_t>(target & 0xFFFF) << 5));          // movz x16, g0
-	writeU32(at + 4, 0xF2A00010 | (static_cast<uint32_t>((target >> 16) & 0xFFFF) << 5));  // movk x16, g1
-	writeU32(at + 8, 0xF2C00010 | (static_cast<uint32_t>((target >> 32) & 0xFFFF) << 5));  // movk x16, g2
-	writeU32(at + 12, 0xF2E00010 | (static_cast<uint32_t>((target >> 48) & 0xFFFF) << 5)); // movk x16, g3
-	writeU32(at + 16, 0xD61F0200);                                                         // br x16
-}
-
-void patchA64Movw(uint8_t* at, uint64_t value, unsigned group) {
-	uint32_t insn = readU32(at);
-	const auto imm16 = static_cast<uint32_t>((value >> (16 * group)) & 0xFFFF);
-	insn = (insn & ~(0xFFFFu << 5)) | (imm16 << 5);
-	writeU32(at, insn);
-}
-
-void patchA64Branch26(uint8_t* at, uint64_t patchSiteAddr, uint64_t value) {
-	const auto delta = static_cast<int64_t>(value) - static_cast<int64_t>(patchSiteAddr);
-	if (delta < -(int64_t {1} << 27) || delta >= (int64_t {1} << 27) || (delta & 3) != 0) {
-		throw RuntimeException("tbc-jit: aarch64 branch target out of imm26 range");
-	}
-	uint32_t insn = readU32(at);
-	insn = (insn & 0xFC000000u) | (static_cast<uint32_t>(delta >> 2) & 0x03FFFFFFu);
-	writeU32(at, insn);
-}
-
-void patchA64AdrpPage21(uint8_t* at, uint64_t patchSiteAddr, uint64_t value) {
-	const int64_t pageDelta =
-	    static_cast<int64_t>(value & ~uint64_t {0xFFF}) - static_cast<int64_t>(patchSiteAddr & ~uint64_t {0xFFF});
-	if (pageDelta < -(int64_t {1} << 32) || pageDelta >= (int64_t {1} << 32)) {
-		throw RuntimeException("tbc-jit: aarch64 adrp target out of range");
-	}
-	const auto page = static_cast<uint64_t>(pageDelta) >> 12;
-	uint32_t insn = readU32(at);
-	insn = (insn & ~((0x3u << 29) | (0x7FFFFu << 5))) | (static_cast<uint32_t>(page & 3) << 29) |
-	       (static_cast<uint32_t>((page >> 2) & 0x7FFFF) << 5);
-	writeU32(at, insn);
-}
-
-void patchA64Imm12(uint8_t* at, uint64_t value, unsigned scaleShift) {
-	const uint64_t lo12 = value & 0xFFF;
-	if ((lo12 & ((uint64_t {1} << scaleShift) - 1)) != 0) {
-		throw RuntimeException("tbc-jit: aarch64 unaligned lo12 load/store offset");
-	}
-	uint32_t insn = readU32(at);
-	insn = (insn & ~(0xFFFu << 10)) | (static_cast<uint32_t>(lo12 >> scaleShift) << 10);
-	writeU32(at, insn);
-}
-
-/// x86-64 peephole: a patched `movabs $imm64, %reg; jmp *%reg` whose target
-/// lies within ±2GB of the site becomes `jmp rel32` (+ never-executed NOP
-/// padding). Intra-span code targets always qualify.
-#if defined(__x86_64__)
-void relaxX64JumpAt(uint8_t* buffer, uint32_t holeOff, uint32_t emitEnd, uint64_t bufferBaseAddr, uint64_t target) {
-	if (holeOff < 2) {
-		return;
-	}
-	const uint8_t rex = buffer[holeOff - 2];
-	const uint8_t opc = buffer[holeOff - 1];
-	if ((rex != 0x48 && rex != 0x49) || (opc & 0xF8) != 0xB8) {
-		return;
-	}
-	const unsigned movReg = ((rex & 1u) << 3) | (opc & 7u);
-	const uint32_t jmpOff = holeOff + 8;
-	uint32_t jmpLen = 0;
-	if (jmpOff + 2 <= emitEnd && buffer[jmpOff] == 0xFF && (buffer[jmpOff + 1] & 0xF8) == 0xE0 &&
-	    (buffer[jmpOff + 1] & 7u) == (movReg & 7u) && movReg < 8) {
-		jmpLen = 2;
-	} else if (jmpOff + 3 <= emitEnd && buffer[jmpOff] == 0x41 && buffer[jmpOff + 1] == 0xFF &&
-	           (buffer[jmpOff + 2] & 0xF8) == 0xE0 && (8u | (buffer[jmpOff + 2] & 7u)) == movReg) {
-		jmpLen = 3;
-	} else {
-		return;
-	}
-	const uint32_t start = holeOff - 2;
-	const int64_t rel = static_cast<int64_t>(target) - static_cast<int64_t>(bufferBaseAddr + start + 5);
-	if (rel < INT32_MIN || rel > INT32_MAX) {
-		return;
-	}
-	buffer[start] = 0xE9;
-	const auto rel32 = static_cast<int32_t>(rel);
-	std::memcpy(buffer + start + 1, &rel32, sizeof(rel32));
-	std::memset(buffer + start + 5, 0x90, (holeOff + 8 + jmpLen) - (start + 5));
-}
-#endif // __x86_64__
 
 class Stitcher {
 public:
-	Stitcher(const TBCProgram& program, const ResolvedStencils& stencils) : program(program), stencils(stencils) {
+	Stitcher(const TBCProgram& program, const ResolvedStencils& stencils)
+	    : program_(program), stencils_(stencils), emit_(code_) {
 	}
 
 	std::unique_ptr<TBCJitCode> run(std::string* whyNot) {
-		if (!layout(whyNot)) {
+		if (!stencils_.valid()) {
+			whyNot_ = "no stencil table for this target";
+		} else {
+			size_t words = 0;
+			for (const auto& fn : program_.functions) {
+				words += fn.code.size();
+			}
+			code_.reserve(static_cast<uint32_t>(std::min<size_t>(1024 + words * 16, size_t {1} << 28)));
+			emitStubs();
+			entries_.resize(program_.functions.size(), 0);
+			for (uint32_t i = 0; i < program_.functions.size() && whyNot_.empty(); ++i) {
+				if (!program_.functions[i].code.empty()) {
+					stitchFunction(program_.functions[i], i);
+				}
+			}
+		}
+		if (!whyNot_.empty()) {
+			if (whyNot != nullptr) {
+				*whyNot = whyNot_;
+			}
 			return nullptr;
 		}
+		for (const auto& [field, callee] : calls_) {
+			if (program_.functions[callee].code.empty()) {
+				throw RuntimeException("tbc-jit: call to function without code");
+			}
+			emit_.patchJump(field, entries_[callee]);
+		}
+		const uint32_t functionsEnd = code_.size();
+		appendData();
+		return publish(functionsEnd);
+	}
 
-		auto code = std::make_unique<StitchedCode>();
+private:
+	// ---- the program
+	// -------------------------------------------------------------------------------------------------
+
+	/// Code that is shared by all functions: the way in, and the ways out other than a return.
+	void emitStubs() {
+		constexpr auto stack = static_cast<int64_t>(offsetof(VMContext, nativeStack));
+		constexpr auto returnAddress = static_cast<int64_t>(offsetof(VMContext, nativeReturn));
+		// uint64_t enter(fp, context, function), with the convention of the stencils
+		emit_.saveNative(stack, returnAddress);
+		emit_.jumpRegister(Registers::kIntPins[0]);
+
+		unwind_ = code_.size();
+		emit_.restoreNative(stack, returnAddress);
+		emit_.moveImmediate(Registers::kResult, 0);
+		emit_.ret();
+
+		overflow_ = code_.size();
+		emit_.enterCaller();
+		emit_.move(Registers::kIntArguments[0], Registers::kContext);
+		emit_.callNative(reinterpret_cast<const void*>(&tbcJitStackOverflow));
+		emit_.patchJump(emit_.jump(), unwind_);
+	}
+
+	/// The read-only data that the stencils refer to, if any of them does.
+	void appendData() {
+		if (dataFixups_.empty()) {
+			return;
+		}
+		const auto& table = stencils_.table();
+		const uint32_t padding = -code_.size() & 15;
+		std::memset(code_.append(padding), 0, padding);
+		const uint32_t base = code_.size();
+		std::memcpy(code_.append(table.dataSize), table.data, table.dataSize);
+		for (const auto& [field, offset] : dataFixups_) {
+			const auto relative = static_cast<int32_t>(base) + offset - static_cast<int32_t>(field);
+			std::memcpy(code_.data() + field, &relative, sizeof(relative));
+		}
+	}
+
+	std::unique_ptr<TBCJitCode> publish(uint32_t functionsEnd) {
+		auto result = std::make_unique<StitchedCode>();
 		asmjit::JitAllocator::Span span;
-		if (jitAllocator().alloc(span, lay.totalSize) != asmjit::kErrorOk) {
+		if (jitAllocator().alloc(span, code_.size()) != asmjit::kErrorOk) {
 			throw RuntimeException("tbc-jit: executable memory allocation failed");
 		}
-		code->rx = span.rx();
-		code->codeBytes = lay.totalSize;
-		const auto base = reinterpret_cast<uint64_t>(span.rx());
-
-		std::vector<uint8_t> buffer(lay.totalSize, 0);
-		patchAll(buffer.data(), base);
-
+		result->rx = span.rx();
+		result->codeBytes = code_.size();
 		if (jitAllocator().write(span, [&](asmjit::JitAllocator::Span& s) noexcept -> asmjit::Error {
-			    std::memcpy(s.rw(), buffer.data(), buffer.size());
+			    std::memcpy(s.rw(), code_.data(), code_.size());
 			    return asmjit::kErrorOk;
 		    }) != asmjit::kErrorOk) {
 			throw RuntimeException("tbc-jit: writing stitched code failed");
 		}
-
-		code->entries.resize(program.functions.size());
-		for (size_t fn = 0; fn < program.functions.size(); ++fn) {
-			code->entries[fn] =
-			    program.functions[fn].code.empty() ? nullptr : reinterpret_cast<void*>(base + lay.wordOffs[fn][0]);
-		}
-		code->epilogue = reinterpret_cast<void*>(base + lay.epilogueOff);
-		if (program.recordSources) {
-			code->base = static_cast<uintptr_t>(base);
-			code->functionsEnd = lay.epilogueOff;
-			code->wordOffsets = lay.wordOffs;
-		}
-		return code;
-	}
-
-private:
-	const TBCProgram& program;
-	const ResolvedStencils& stencils;
-	Layout lay;
-
-	const Stencil* stencilFor(const Instr& inst, std::string* whyNot) const {
-		const uint16_t op = inst.op;
-		const Stencil* stencil = nullptr;
-		if (op == kOpRet) {
-			stencil = inst.a == kNoReg ? &stencils.retVoid : &stencils.retValue;
-		} else if (op < kOpCount) {
-			stencil = &stencils.byOp[op];
-		}
-		if (stencil == nullptr || stencil->code == nullptr) {
-			if (whyNot != nullptr) {
-				*whyNot = std::string("no stencil for opcode ") + (op < kOpCount ? opName(static_cast<Op>(op)) : "?");
-			}
-			return nullptr;
-		}
-		return stencil;
-	}
-
-	bool layout(std::string* whyNot) {
-		if (!stencils.valid) {
-			if (whyNot != nullptr) {
-				*whyNot = "no stencil table for this target";
-			}
-			return false;
-		}
-		uint32_t cursor = 0;
-		uint32_t gotSlots = 0;
-		lay.plans.resize(program.functions.size());
-		lay.wordOffs.resize(program.functions.size());
-		for (size_t fn = 0; fn < program.functions.size(); ++fn) {
-			const auto& codeStream = program.functions[fn].code;
-			lay.plans[fn].resize(codeStream.size());
-			lay.wordOffs[fn].assign(codeStream.size(), 0);
-			for (uint32_t word = 0; word < codeStream.size();) {
-				const Instr& inst = codeStream[word];
-				const Stencil* stencil = stencilFor(inst, whyNot);
-				if (stencil == nullptr) {
-					return false;
-				}
-				const uint32_t words = instrWords(inst.op);
-				// Fall-through elision: the continuation is by construction
-				// the next stitched instruction. Keep the jump on the last
-				// instruction of a function as a hard safety net (streams
-				// always end in RET/JMP, which have no continuation).
-				const bool elide = stencil->continueJmpOffset != kNoContinueJmp && word + words < codeStream.size();
-				InstrPlan& plan = lay.plans[fn][word];
-				plan.stencil = stencil;
-				plan.offset = cursor;
-				plan.emitSize = elide ? stencil->continueJmpOffset : stencil->size;
-				plan.gotOff = gotSlots * 8;
-				gotSlots += gotSlotCount(*stencil, plan.emitSize);
-				lay.wordOffs[fn][word] = cursor;
-				cursor += plan.emitSize;
-				word += words;
+		auto* base = static_cast<uint8_t*>(span.rx());
+		result->enter = base;
+		result->entries.resize(entries_.size(), nullptr);
+		for (size_t i = 0; i < entries_.size(); ++i) {
+			if (!program_.functions[i].code.empty()) {
+				result->entries[i] = base + entries_[i];
 			}
 		}
-		lay.epilogueOff = cursor;
-		cursor += stencils.epilogue.size;
-		lay.unwindOff = cursor;
-		cursor += stencils.unwind.size;
-		if (kIsAArch64) {
-			for (auto& off : lay.thunkOff) {
-				off = cursor;
-				cursor += kThunkSize;
+		if (program_.recordSources) {
+			result->base = reinterpret_cast<uintptr_t>(base);
+			result->functionsEnd = functionsEnd;
+			result->wordOffsets = std::move(wordOffsets_);
+		}
+		return result;
+	}
+
+	// ---- one function
+	// ------------------------------------------------------------------------------------------------
+
+	void stitchFunction(const TBCFunction& fn, uint32_t index) {
+		fn_ = &fn;
+		words_.assign(fn.code.size(), 0);
+		wordFixups_.clear();
+		analyze();
+		extendRanges();
+		assignPins();
+
+		entries_[index] = code_.size();
+		emitPrologue();
+		const auto& code = fn.code;
+		for (uint32_t word = 0; word < code.size() && whyNot_.empty();) {
+			if (loopEnd_[word] != 0) {
+				emit_.alignLoop();
 			}
+			words_[word] = code_.size();
+			const uint32_t next = word + opWords(code[word].op);
+			if (next > code.size()) {
+				throw RuntimeException("tbc-jit: truncated instruction");
+			}
+			emitInstruction(word, next);
+			word = next;
 		}
-		cursor = (cursor + 15u) & ~15u;
-		lay.dataOff = cursor;
-		cursor += stencils.dataSize;
-		cursor = (cursor + 7u) & ~7u;
-		lay.gotOff = cursor;
-		cursor += gotSlots * 8;
-		lay.totalSize = cursor;
-		return true;
-	}
-
-	uint64_t helperAddress(HoleSym sym) const {
-		switch (sym) {
-		case HoleSym::HelperPushFrame:
-			return reinterpret_cast<uint64_t>(&tbcJitPushFrame);
-		case HoleSym::HelperExtCall:
-			return reinterpret_cast<uint64_t>(&tbcJitExtCall);
-		case HoleSym::HelperIndCall:
-			return reinterpret_cast<uint64_t>(&tbcJitIndCall);
-		case HoleSym::HelperCheckPending:
-			return reinterpret_cast<uint64_t>(&tbcJitCheckPendingException);
-		default:
-			throw RuntimeException("tbc-jit: not a helper hole");
+		if (!whyNot_.empty()) {
+			return;
+		}
+		for (const auto& [field, target] : wordFixups_) {
+			emit_.patchJump(field, words_[target]);
+		}
+		if (program_.recordSources) {
+			// the profile takes the first word for the start of the function
+			words_[0] = entries_[index];
+			wordOffsets_.resize(program_.functions.size());
+			wordOffsets_[index] = words_;
 		}
 	}
 
-	uint32_t helperThunkOff(HoleSym sym) const {
-		switch (sym) {
-		case HoleSym::HelperPushFrame:
-			return lay.thunkOff[0];
-		case HoleSym::HelperExtCall:
-			return lay.thunkOff[1];
-		case HoleSym::HelperIndCall:
-			return lay.thunkOff[2];
-		case HoleSym::HelperCheckPending:
-			return lay.thunkOff[3];
-		default:
-			throw RuntimeException("tbc-jit: not a helper hole");
-		}
-	}
-
-	/// Span offset of the instruction a branch in (fn, word) targets.
-	uint32_t branchTargetOff(size_t fn, uint32_t word) const {
-		const auto& codeStream = program.functions[fn].code;
-		const Instr& inst = codeStream[word];
-		int64_t target = word;
-		if (inst.op == kOpJmp || inst.op == kOpCjmp || inst.op == kOpCheckPending) {
-			target += packedOffset(inst);
-		} else if (isFusedCjmp(inst.op)) {
-			target += packedOffsetLoHi(codeStream[word + 1]);
-		} else {
-			throw RuntimeException("tbc-jit: TARGET hole in a non-branch stencil");
-		}
-		if (target < 0 || static_cast<size_t>(target) >= codeStream.size()) {
+	/// The word that a branch at `word` goes to.
+	uint32_t targetOf(uint32_t word) const {
+		const auto target = branchTarget(fn_->code, word);
+		if (target < 0 || static_cast<size_t>(target) >= fn_->code.size()) {
 			throw RuntimeException("tbc-jit: branch target outside function");
 		}
-		return lay.wordOffs[fn][static_cast<size_t>(target)];
+		return static_cast<uint32_t>(target);
 	}
 
-	/// The 64-bit value this hole is patched with.
-	uint64_t holeValue(const StencilHole& hole, size_t fn, uint32_t word, uint64_t base) const {
-		const auto& codeStream = program.functions[fn].code;
-		const Instr& inst = codeStream[word];
-		const uint16_t op = inst.op;
-		switch (hole.sym) {
-		case HoleSym::A:
-			// Raw destination-register field for the call family (consumed by
-			// the helpers); frame byte offset everywhere else.
-			if (op == kOpCall || op == kOpCallExt || op == kOpCallInd) {
-				return inst.a;
-			}
-			return uint64_t {inst.a} * 8;
-		case HoleSym::B:
-			return uint64_t {inst.b} * 8;
-		case HoleSym::C:
-			if (cFieldIsImmediate(op)) {
-				return static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(inst.c)));
-			}
-			return uint64_t {inst.c} * 8;
-		case HoleSym::D:
-			return uint64_t {codeStream[word + 1].a} * 8;
-		case HoleSym::Target:
-			return base + branchTargetOff(fn, word);
-		case HoleSym::Continue:
-			return base + continueOff(fn, word);
-		case HoleSym::CallTarget:
-			if (program.functions[inst.b].code.empty()) {
-				throw RuntimeException("tbc-jit: call to function without code");
-			}
-			return base + lay.wordOffs[inst.b][0];
-		case HoleSym::Site:
-			return reinterpret_cast<uint64_t>(&program.callsites[op == kOpCallExt ? inst.b : inst.c]);
-		case HoleSym::Func:
-			return reinterpret_cast<uint64_t>(&program.functions[inst.b]);
-		case HoleSym::Unwind:
-			return base + lay.unwindOff;
-		case HoleSym::HelperPushFrame:
-		case HoleSym::HelperExtCall:
-		case HoleSym::HelperIndCall:
-		case HoleSym::HelperCheckPending:
-			return helperAddress(hole.sym);
-		case HoleSym::Data:
-			return base + lay.dataOff + static_cast<uint64_t>(hole.addend);
-		}
-		throw RuntimeException("tbc-jit: unknown hole symbol");
-	}
+	// ---- register assignment
+	// -----------------------------------------------------------------------------------------
 
-	uint32_t continueOff(size_t fn, uint32_t word) const {
-		const uint32_t next = word + instrWords(program.functions[fn].code[word].op);
-		if (next >= program.functions[fn].code.size()) {
-			throw RuntimeException("tbc-jit: continuation past end of function");
+	/// Finds the loops, and what the register assignment has to know about each word: its position in the order that
+	/// live ranges are measured in, and how often it runs, estimated as 8 to the power of its loop depth.
+	///
+	/// A loop is a backward branch and everything between it and its target. The code behind `coldStart` is not in this
+	/// order. It consists of regions that only branches lead to, and it runs in place of such a branch: a region has
+	/// the positions of the branches that enter it, and closes a loop there if it jumps back. If it calls something it
+	/// is a slow path, which hardly ever runs.
+	void findLoops() {
+		const auto& code = fn_->code;
+		const auto count = static_cast<uint32_t>(code.size());
+		const uint32_t cold = std::min(fn_->coldStart, count);
+		loopEnd_.assign(count, 0);
+		weight_.assign(count, 1.0f);
+		positions_.resize(count);
+		for (uint32_t word = 0; word < count; ++word) {
+			positions_[word] = {word + 1, word + 1};
 		}
-		return lay.wordOffs[fn][next];
-	}
-
-	static bool isCodeAddressSym(HoleSym sym) {
-		return sym == HoleSym::Target || sym == HoleSym::Continue || sym == HoleSym::CallTarget ||
-		       sym == HoleSym::Unwind;
-	}
-
-	void applyHole(uint8_t* buffer, uint32_t instrOff, const StencilHole& hole, uint64_t value, uint64_t base) const {
-		uint8_t* at = buffer + instrOff + hole.offset;
-		const uint64_t patchSiteAddr = base + instrOff + hole.offset;
-		switch (hole.kind) {
-		case HoleKind::Abs64: {
-			const uint64_t patched = value + static_cast<uint64_t>(hole.sym == HoleSym::Data ? 0 : hole.addend);
-			std::memcpy(at, &patched, sizeof(patched));
-			break;
-		}
-		case HoleKind::A64MovwG0:
-			patchA64Movw(at, value, 0);
-			break;
-		case HoleKind::A64MovwG1:
-			patchA64Movw(at, value, 1);
-			break;
-		case HoleKind::A64MovwG2:
-			patchA64Movw(at, value, 2);
-			break;
-		case HoleKind::A64MovwG3:
-			patchA64Movw(at, value, 3);
-			break;
-		case HoleKind::A64Jump26:
-			patchA64Branch26(at, patchSiteAddr, value);
-			break;
-		case HoleKind::A64Call26: {
-			// Helper calls: the helper lives at an arbitrary library address,
-			// so route through the in-span thunk (always in imm26 range).
-			const uint64_t thunk = base + helperThunkOff(hole.sym);
-			patchA64Branch26(at, patchSiteAddr, thunk);
-			break;
-		}
-		case HoleKind::A64AdrpPage21:
-			patchA64AdrpPage21(at, patchSiteAddr, value);
-			break;
-		case HoleKind::A64AddLo12:
-			patchA64Imm12(at, value, 0);
-			break;
-		case HoleKind::A64Ldst32Lo12:
-			patchA64Imm12(at, value, 2);
-			break;
-		case HoleKind::A64Ldst64Lo12:
-			patchA64Imm12(at, value, 3);
-			break;
-		case HoleKind::A64Ldst128Lo12:
-			patchA64Imm12(at, value, 4);
-			break;
-		case HoleKind::A64GotLoadPage21:
-		case HoleKind::A64GotLoadPageOff12:
-			throw RuntimeException("tbc-jit: Mach-O GOT-load patching not implemented");
-		}
-	}
-
-	void stitchOne(uint8_t* buffer, const InstrPlan& plan, size_t fn, uint32_t word, uint64_t base) const {
-		const Stencil& stencil = *plan.stencil;
-		const uint32_t offset = plan.offset;
-		const uint32_t emitSize = plan.emitSize;
-		std::memcpy(buffer + offset, stencil.code, emitSize);
-		// Emulated-GOT slots (Mach-O): one per distinct symbol this
-		// instruction references through a GOT-load pair, filled with the
-		// patched value; the adrp/ldr pair is redirected to the slot.
-		int8_t gotSlot[16];
-		std::memset(gotSlot, -1, sizeof(gotSlot));
-		uint32_t gotUsed = 0;
-		for (uint16_t h = 0; h < stencil.holeCount; ++h) {
-			const StencilHole& hole = stencil.holes[h];
-			if (hole.offset >= emitSize) {
-				continue; // hole inside the elided trailing jump
-			}
-			const uint64_t value = holeValue(hole, fn, word, base);
-			if (hole.kind == HoleKind::A64GotLoadPage21 || hole.kind == HoleKind::A64GotLoadPageOff12) {
-				int8_t& slot = gotSlot[static_cast<uint8_t>(hole.sym)];
-				if (slot < 0) {
-					slot = static_cast<int8_t>(gotUsed++);
-					const uint32_t slotOff = lay.gotOff + plan.gotOff + static_cast<uint32_t>(slot) * 8;
-					std::memcpy(buffer + slotOff, &value, sizeof(value));
+		backward_.clear();
+		coldEntries_.clear();
+		ordered_ = true;
+		uint32_t lastWord = 0;
+		for (uint32_t word = 0; word < count; word += opWords(code[word].op)) {
+			lastWord = word;
+			forEachTarget(word, [&](uint32_t target) {
+				if (target >= cold) {
+					coldEntries_.emplace_back(target, word);
+				} else if (target <= word && word < cold) {
+					addLoop(target, word + 1);
 				}
-				const uint64_t slotAddr = base + lay.gotOff + plan.gotOff +
-				                          static_cast<uint32_t>(gotSlot[static_cast<uint8_t>(hole.sym)]) * 8;
-				uint8_t* at = buffer + offset + hole.offset;
-				if (hole.kind == HoleKind::A64GotLoadPage21) {
-					patchA64AdrpPage21(at, base + offset + hole.offset, slotAddr);
-				} else {
-					patchA64Imm12(at, slotAddr, 3);
+			});
+		}
+		// the code must not end in the middle of something, and neither must a region
+		ordered_ = ordered_ && endsControlFlow(lastWord);
+		placeColdRegions(cold);
+		if (!backward_.empty()) {
+			depthChange_.assign(count + 1, 0);
+			for (uint32_t word = 0; word < cold; ++word) {
+				if (loopEnd_[word] != 0) {
+					++depthChange_[word];
+					--depthChange_[std::min(loopEnd_[word], count)];
 				}
+			}
+			int32_t depth = 0;
+			for (uint32_t word = 0; word < cold; ++word) {
+				depth += depthChange_[word];
+				weight_[word] = static_cast<float>(uint32_t {1} << (3 * std::min(depth, 6)));
+			}
+		}
+		for (const auto& [begin, end, calls] : regions_) {
+			const float weight = calls ? 0.0f : weight_[positions_[begin].max - 1];
+			std::fill(weight_.begin() + begin, weight_.begin() + end, weight);
+		}
+	}
+
+	template <class F>
+	void forEachTarget(uint32_t word, F&& visit) const {
+		if (branchTarget(fn_->code, word) >= 0) {
+			visit(targetOf(word));
+			const Instr& inst = fn_->code[word];
+			if (inst.op >= opIndex(Op::CJMP_EQ_i32) && inst.op <= opIndex(Op::CJMP_NGE_f64)) {
+				if (const auto offset = elseOffset(fn_->code[word + 1]); offset != 2) {
+					visit(static_cast<uint32_t>(static_cast<int64_t>(word) + offset));
+				}
+			}
+		}
+	}
+	bool endsControlFlow(uint32_t word) const {
+		const auto op = static_cast<Op>(fn_->code[word].op);
+		return op == Op::JMP || op == Op::RET;
+	}
+
+	/// A loop from the word `header` to the position `end`.
+	void addLoop(uint32_t header, uint32_t end) {
+		backward_.emplace_back(header + 1, end);
+		loopEnd_[header] = std::max(loopEnd_[header], end);
+	}
+
+	void placeColdRegions(uint32_t cold) {
+		const auto& code = fn_->code;
+		const auto count = static_cast<uint32_t>(code.size());
+		regions_.clear();
+		std::sort(coldEntries_.begin(), coldEntries_.end());
+		for (size_t i = 0; i < coldEntries_.size();) {
+			const uint32_t begin = coldEntries_[i].first;
+			Position at {~0u, 0};
+			for (; i < coldEntries_.size() && coldEntries_[i].first == begin; ++i) {
+				const uint32_t from = coldEntries_[i].second;
+				ordered_ = ordered_ && from < begin; // else its position is not known yet
+				at.min = std::min(at.min, positions_[from].min);
+				at.max = std::max(at.max, positions_[from].max);
+			}
+			const uint32_t end = i < coldEntries_.size() ? coldEntries_[i].first : count;
+			std::fill(positions_.begin() + begin, positions_.begin() + end, at);
+			bool calls = false;
+			uint32_t last = begin;
+			for (uint32_t word = begin; word < end; word += opWords(code[word].op)) {
+				last = word;
+				const auto op = static_cast<Op>(code[word].op);
+				calls = calls || op == Op::CALL || op == Op::CALL_EXT || op == Op::CALL_IND;
+				forEachTarget(word, [&](uint32_t target) {
+					if (target < cold && target < at.max) {
+						addLoop(target, at.max);
+					}
+				});
+			}
+			ordered_ = ordered_ && endsControlFlow(last);
+			regions_.push_back({begin, end, calls});
+		}
+	}
+
+	static bool isSelect(uint16_t op) {
+		return op >= opIndex(Op::SELECT_EQ_i32) && op <= opIndex(Op::SELECT_GE_f64);
+	}
+
+	/// How to shift by a constant; nullptr if `inst` does not.
+	struct ConstantShift {
+		Op op;
+		Shift shift;
+		bool wide;
+	};
+	const ConstantShift* shiftOf(const Instr& inst) const {
+		static constexpr ConstantShift kShifts[] = {
+		    {Op::SHL_i32, Shift::Left, false},        {Op::SHL_i64, Shift::Left, true},
+		    {Op::SHL_ui32, Shift::Left, false},       {Op::SHL_ui64, Shift::Left, true},
+		    {Op::SHR_i32, Shift::RightSigned, false}, {Op::SHR_i64, Shift::RightSigned, true},
+		    {Op::SHR_ui32, Shift::Right, false},      {Op::SHR_ui64, Shift::Right, true}};
+		if (inst.op < opIndex(Op::SHL_i8) || inst.op > opIndex(Op::SHR_ui64) || !slots_.at(inst.c).constant) {
+			return nullptr;
+		}
+		const auto* found = std::find_if(std::begin(kShifts), std::end(kShifts),
+		                                 [&](const ConstantShift& shift) { return opIndex(shift.op) == inst.op; });
+		return found == std::end(kShifts) ? nullptr : found;
+	}
+
+	void use(uint16_t reg, RegClass cls, float weight) {
+		slots_.at(reg).firstRead = std::min(slots_[reg].firstRead, position_.min);
+		access(reg, cls, weight);
+	}
+	void access(uint16_t reg, RegClass cls, float weight) {
+		auto& slot = slots_.at(reg);
+		slot.first = std::min(slot.first, position_.min);
+		slot.last = std::max(slot.last, position_.max);
+		slot.uses += weight;
+		slot.isInt = slot.isInt || cls == RegClass::Int;
+		slot.isFloat = slot.isFloat || cls == RegClass::Float;
+	}
+	void define(uint16_t reg, RegClass cls, float weight) {
+		if (reg != kNoReg) {
+			access(reg, cls, weight);
+			slots_[reg].written = true;
+			slots_[reg].constant = false;
+		}
+	}
+	void useOperand(uint16_t reg, OperandUse operand, float weight) {
+		if (operand.role == OperandRole::Read || operand.role == OperandRole::ReadWrite) {
+			use(reg, operand.cls, weight);
+		}
+		if (operand.role == OperandRole::Write || operand.role == OperandRole::ReadWrite) {
+			define(reg, operand.cls, weight);
+		}
+	}
+
+	/// Collects how the function uses the slots of its frame, and when.
+	void analyze() {
+		findLoops();
+		slots_.assign(fn_->regSlots, SlotInfo {});
+		const auto positions = fn_->code.size() + 2;
+		internalCalls_.assign(positions, 0);
+		externalCalls_.assign(positions, 0);
+		hasInternalCalls_ = hasExternalCalls_ = hasHotExternalCalls_ = false;
+		outgoingSlots_ = 0;
+		for (const auto& [reg, bits] : fn_->constants) {
+			auto& slot = slots_.at(reg);
+			slot.constant = true;
+			slot.bits = bits;
+			slot.first = 0;
+		}
+		for (const auto reg : fn_->argRegs) {
+			slots_.at(reg).first = 0;
+		}
+		for (const auto& [reg, offset] : fn_->allocaRegs) {
+			slots_.at(reg).first = 0;
+		}
+		const auto& code = fn_->code;
+		for (uint32_t word = 0; word < code.size(); word += opWords(code[word].op)) {
+			const Instr& inst = code[word];
+			const float weight = weight_[word];
+			position_ = positions_[word];
+			switch (static_cast<Op>(inst.op)) {
+			case Op::MOV:
+				use(inst.b, RegClass::None, weight);
+				define(inst.a, RegClass::None, weight);
+				break;
+			case Op::RET:
+				if (inst.a != kNoReg) {
+					use(inst.a, RegClass::None, weight);
+				}
+				break;
+			case Op::CALL: {
+				const auto& site = program_.callsites.at(inst.c);
+				const auto& callee = program_.functions.at(inst.b);
+				hasInternalCalls_ = true;
+				internalCalls_[position_.max] += weight;
+				for (size_t i = 0; i < site.argRegs.size(); ++i) {
+					use(site.argRegs[i], RegClass::None, weight);
+					outgoingSlots_ = std::max<uint32_t>(outgoingSlots_, kHeaderSlots + callee.argRegs.at(i) + 1);
+				}
+				define(inst.a, RegClass::None, weight);
+				break;
+			}
+			case Op::CALL_EXT:
+				analyzeNativeCall(program_.callsites.at(inst.b), inst.a, weight);
+				break;
+			case Op::CALL_IND:
+				use(inst.b, RegClass::Int, weight);
+				analyzeNativeCall(program_.callsites.at(inst.c), inst.a, weight);
+				break;
+			default:
+				if (isMoveImmediate(inst.op)) {
+					define(inst.a, RegClass::Int, weight);
+				} else if (isSelect(inst.op)) {
+					const auto cls = inst.op >= opIndex(Op::SELECT_EQ_f32) ? RegClass::Float : RegClass::Int;
+					use(inst.b, cls, weight);
+					use(inst.c, cls, weight);
+					use(code.at(word + 1).a, RegClass::None, weight);
+					use(code.at(word + 1).b, RegClass::None, weight);
+					define(inst.a, RegClass::None, weight);
+				} else if (shiftOf(inst) != nullptr) {
+					use(inst.b, RegClass::Int, weight);
+					define(inst.a, RegClass::Int, weight);
+				} else if (inst.op < kOpCount) {
+					const auto& operands = operandsOf(inst.op);
+					useOperand(inst.a, operands.a, weight);
+					useOperand(inst.b, operands.b, weight);
+					useOperand(inst.c, operands.c, weight);
+					if (operands.d.role != OperandRole::None) {
+						useOperand(code.at(word + 1).a, operands.d, weight);
+					}
+				}
+				break;
+			}
+		}
+	}
+
+	void analyzeNativeCall(const CallSite& site, uint16_t dst, float weight) {
+		hasExternalCalls_ = true;
+		hasHotExternalCalls_ = hasHotExternalCalls_ || weight > 0;
+		externalCalls_[position_.max] += weight;
+		for (size_t i = 0; i < site.argRegs.size(); ++i) {
+			use(site.argRegs[i], i < site.argTypes.size() ? classOf(site.argTypes[i]) : RegClass::None, weight);
+		}
+		define(dst, classOf(site.returnType), weight);
+	}
+
+	/// Completes the live ranges: what is live where a loop starts is live until it ends.
+	void extendRanges() {
+		const auto end = static_cast<uint32_t>(fn_->code.size());
+		for (auto& slot : slots_) {
+			// a slot that is read before the code writes it, in the order of the positions, gets its value in a way
+			// that this does not follow
+			if (!ordered_ || (slot.first != 0 && slot.firstRead <= slot.first)) {
+				slot.first = 0;
+				slot.last = end;
 				continue;
 			}
-			applyHole(buffer, offset, hole, value, base);
-#if defined(__x86_64__)
-			if (hole.kind == HoleKind::Abs64 && isCodeAddressSym(hole.sym)) {
-				relaxX64JumpAt(buffer, offset + hole.offset, offset + emitSize, base, value);
+			for (bool changed = true; changed;) {
+				changed = false;
+				for (const auto& [header, last] : backward_) {
+					if (slot.first < header && slot.last >= header && slot.last < last) {
+						slot.last = last;
+						changed = true;
+					}
+				}
 			}
-#endif
 		}
 	}
 
-	void patchAll(uint8_t* buffer, uint64_t base) const {
-		for (size_t fn = 0; fn < program.functions.size(); ++fn) {
-			const auto& codeStream = program.functions[fn].code;
-			for (uint32_t word = 0; word < codeStream.size();) {
-				stitchOne(buffer, lay.plans[fn][word], fn, word, base);
-				word += instrWords(codeStream[word].op);
+	static constexpr uint32_t kIntPinCount = std::size(Registers::kIntPins);
+	static constexpr uint32_t kPinCount = kIntPinCount + std::size(Registers::kFloatPins);
+	static bool isCalleeSaved(uint32_t pin) {
+		return pin < Registers::kCalleeSavedPins;
+	}
+
+	/// The slot that is in a pin over a range of positions, both inclusive.
+	struct PinnedRange {
+		uint32_t first, last;
+		uint16_t reg;
+	};
+	/// The first range of a pin that ends at `position` or later.
+	std::vector<PinnedRange>::iterator rangeFrom(uint32_t pin, uint32_t position) {
+		auto& ranges = pinned_[pin];
+		return std::lower_bound(ranges.begin(), ranges.end(), position,
+		                        [](const PinnedRange& range, uint32_t at) { return range.last < at; });
+	}
+
+	/// Pins the slots that are used most, as long as that is more often than they have to be saved and loaded again
+	/// around calls. Slots that are not live at the same time can share a pin. A slot that holds integers at one time
+	/// and floats at another stays in memory.
+	void assignPins() {
+		for (auto& ranges : pinned_) {
+			ranges.clear();
+		}
+		candidates_.clear();
+		for (uint32_t reg = 0; reg < slots_.size(); ++reg) {
+			const auto& slot = slots_[reg];
+			if (slot.uses > 1 && !(slot.isInt && slot.isFloat)) {
+				candidates_.push_back(static_cast<uint16_t>(reg));
 			}
 		}
-		// Synthetic stencils have no instruction context; they carry no holes.
-		std::memcpy(buffer + lay.epilogueOff, stencils.epilogue.code, stencils.epilogue.size);
-		std::memcpy(buffer + lay.unwindOff, stencils.unwind.code, stencils.unwind.size);
-		if (kIsAArch64) {
-			emitThunk(buffer + lay.thunkOff[0], reinterpret_cast<uint64_t>(&tbcJitPushFrame));
-			emitThunk(buffer + lay.thunkOff[1], reinterpret_cast<uint64_t>(&tbcJitExtCall));
-			emitThunk(buffer + lay.thunkOff[2], reinterpret_cast<uint64_t>(&tbcJitIndCall));
-			emitThunk(buffer + lay.thunkOff[3], reinterpret_cast<uint64_t>(&tbcJitCheckPendingException));
+		std::sort(candidates_.begin(), candidates_.end(), [&](uint16_t l, uint16_t r) {
+			return slots_[l].uses != slots_[r].uses ? slots_[l].uses > slots_[r].uses : l < r;
+		});
+		for (auto* calls : {&internalCalls_, &externalCalls_}) {
+			std::partial_sum(calls->begin(), calls->end(), calls->begin());
 		}
-		if (stencils.dataSize != 0) {
-			std::memcpy(buffer + lay.dataOff, stencils.data, stencils.dataSize);
+		for (const auto reg : candidates_) {
+			auto& slot = slots_[reg];
+			// the calls while it is live, except for those that read it last or write it first
+			const auto callsOf = [&](const std::vector<float>& calls) {
+				return slot.last > slot.first + 1 ? calls[slot.last - 1] - calls[slot.first] : 0.0f;
+			};
+			const float perCall = slot.written ? 2.0f : 1.0f;
+			const float worth = slot.uses - 1 - perCall * callsOf(internalCalls_);
+			const float external = perCall * callsOf(externalCalls_);
+			if (worth <= 0) {
+				continue;
+			}
+			const uint32_t begin = slot.isFloat ? kIntPinCount : 0;
+			const uint32_t end = slot.isFloat ? kPinCount : kIntPinCount;
+			// the pins that survive calls go to the slots that need that
+			const uint32_t start = slot.isFloat || external > 0 ? begin : Registers::kCalleeSavedPins;
+			for (uint32_t i = 0; i < end - begin; ++i) {
+				const uint32_t pin = begin + (start - begin + i) % (end - begin);
+				if (!isCalleeSaved(pin) && worth <= external) {
+					continue;
+				}
+				const auto next = rangeFrom(pin, slot.first);
+				if (next != pinned_[pin].end() && next->first <= slot.last) {
+					continue;
+				}
+				pinned_[pin].insert(next, {slot.first, slot.last, reg});
+				slot.pinIsFloat = slot.isFloat;
+				slot.pin = slot.isFloat ? Registers::kFloatPins[pin - kIntPinCount] : Registers::kIntPins[pin];
+				break;
+			}
 		}
 	}
+
+	// ---- slots and pins
+	// ----------------------------------------------------------------------------------------------
+
+	static int64_t offsetOf(uint32_t reg) {
+		return int64_t {reg} * kSlotBytes;
+	}
+	bool isPinned(uint16_t reg) const {
+		return slots_[reg].pin != kNoPin;
+	}
+	static bool survivesNativeCalls(const SlotInfo& slot) {
+		return !slot.pinIsFloat && std::find(Registers::kIntPins, Registers::kIntPins + Registers::kCalleeSavedPins,
+		                                     slot.pin) != Registers::kIntPins + Registers::kCalleeSavedPins;
+	}
+	/// A constant in an integer pin has no copy in its slot; it is loaded as an immediate instead.
+	static bool isImmediate(const SlotInfo& slot) {
+		return slot.constant && !slot.pinIsFloat;
+	}
+
+	void writeBack(uint16_t reg) {
+		const auto& slot = slots_[reg];
+		if (slot.pinIsFloat) {
+			emit_.storeFloat(slot.pin, Registers::kFrame, offsetOf(reg));
+		} else if (slot.pin != kNoPin) {
+			emit_.store(slot.pin, Registers::kFrame, offsetOf(reg));
+		}
+	}
+	void loadPin(uint16_t reg) {
+		const auto& slot = slots_[reg];
+		if (slot.pin == kNoPin) {
+			return;
+		}
+		if (slot.pinIsFloat) {
+			emit_.loadFloat(slot.pin, Registers::kFrame, offsetOf(reg));
+		} else if (slot.constant) {
+			emit_.moveImmediate(slot.pin, slot.bits);
+		} else {
+			emit_.load(slot.pin, Registers::kFrame, offsetOf(reg));
+		}
+	}
+	/// Copies a slot into an integer register that is not a pin.
+	void read(MachineReg to, uint16_t reg) {
+		const auto& slot = slots_[reg];
+		if (isImmediate(slot)) {
+			emit_.moveImmediate(to, slot.bits);
+		} else if (slot.pinIsFloat) {
+			emit_.moveFloatToInt(to, slot.pin);
+		} else if (slot.pin != kNoPin) {
+			emit_.move(to, slot.pin);
+		} else {
+			emit_.load(to, Registers::kFrame, offsetOf(reg));
+		}
+	}
+	/// Writes an integer register that is not a pin to a slot.
+	void write(uint16_t reg, MachineReg from) {
+		const auto& slot = slots_[reg];
+		if (slot.pinIsFloat) {
+			emit_.moveIntToFloat(slot.pin, from);
+		} else if (slot.pin != kNoPin) {
+			emit_.move(slot.pin, from);
+		} else {
+			emit_.store(from, Registers::kFrame, offsetOf(reg));
+		}
+	}
+	void writeFloat(uint16_t reg, MachineReg from) {
+		const auto& slot = slots_[reg];
+		if (slot.pinIsFloat) {
+			emit_.moveFloat(slot.pin, from);
+		} else if (slot.pin != kNoPin) {
+			emit_.moveFloatToInt(slot.pin, from);
+		} else {
+			emit_.storeFloat(from, Registers::kFrame, offsetOf(reg));
+		}
+	}
+	/// Copies a slot to memory at an offset from the frame.
+	void copyTo(int64_t offset, uint16_t reg) {
+		const auto& slot = slots_[reg];
+		if (isImmediate(slot)) {
+			emit_.storeImmediate(slot.bits, Registers::kFrame, offset);
+		} else if (slot.pinIsFloat) {
+			emit_.storeFloat(slot.pin, Registers::kFrame, offset);
+		} else if (slot.pin != kNoPin) {
+			emit_.store(slot.pin, Registers::kFrame, offset);
+		} else {
+			emit_.load(Registers::kScratch, Registers::kFrame, offsetOf(reg));
+			emit_.store(Registers::kScratch, Registers::kFrame, offset);
+		}
+	}
+	void copy(uint16_t to, uint16_t from) {
+		const auto& target = slots_[to];
+		const auto& source = slots_[from];
+		if (target.pin == kNoPin) {
+			copyTo(offsetOf(to), from);
+		} else if (!target.pinIsFloat) {
+			read(target.pin, from);
+		} else if (source.pinIsFloat) {
+			emit_.moveFloat(target.pin, source.pin);
+		} else if (source.pin == kNoPin) {
+			emit_.loadFloat(target.pin, Registers::kFrame, offsetOf(from));
+		} else {
+			read(Registers::kScratch, from);
+			emit_.moveIntToFloat(target.pin, Registers::kScratch);
+		}
+	}
+
+	/// The slots whose pins a call at the current position overwrites.
+	template <class F>
+	void forEachLostPin(bool native, F&& visit) {
+		for (uint32_t pin = native ? Registers::kCalleeSavedPins : 0; pin < kPinCount; ++pin) {
+			const auto range = rangeFrom(pin, position_.max);
+			if (range != pinned_[pin].end() && range->first <= position_.min) {
+				visit(*range);
+			}
+		}
+	}
+	/// Before a call: writes back the pins that it may overwrite.
+	void savePins(bool native) {
+		forEachLostPin(native, [&](const PinnedRange& range) {
+			if (slots_[range.reg].written) {
+				writeBack(range.reg);
+			}
+		});
+	}
+	/// After a call: loads them again, except for its result.
+	void restorePins(bool native, uint16_t result) {
+		forEachLostPin(native, [&](const PinnedRange& range) {
+			if (range.reg != result && (range.last > position_.max || inColdCode_)) {
+				loadPin(range.reg);
+			}
+		});
+	}
+
+	// ---- code
+	// --------------------------------------------------------------------------------------------------------
+
+	void branchTo(uint32_t field, uint32_t targetWord) {
+		wordFixups_.emplace_back(field, targetWord);
+	}
+
+	void emitPrologue() {
+		const auto& fn = *fn_;
+		const int64_t frameEnd = (int64_t {frameDistance(fn)} - kHeaderSlots) * kSlotBytes;
+		// the arguments of a call are written before the callee makes this check
+		const int64_t limit = frameEnd + int64_t {outgoingSlots_} * kSlotBytes;
+		if (limit > (int64_t {1} << 30)) {
+			emit_.patchJump(emit_.jump(), overflow_);
+			return;
+		}
+		emit_.loadAddress(Registers::kScratch, Registers::kFrame, limit);
+		emit_.patchJump(emit_.jumpIfScratchAbove(Registers::kContext, offsetof(VMContext, stackEnd)), overflow_);
+
+		const bool initWithHelper = fn.constants.size() > kInlineConstants || !fn.allocaRegs.empty();
+		callsAnything_ = hasInternalCalls_ || hasExternalCalls_ || initWithHelper;
+		if (callsAnything_) {
+			emit_.enterCaller();
+		}
+		// what a native function that calls back into the VM pushes its frames on; the frames of this function's
+		// callees are gone by the time it returns, but they may have changed it
+		stackSetOnEntry_ = hasHotExternalCalls_ && !hasInternalCalls_;
+		if (stackSetOnEntry_) {
+			setContextStack();
+		}
+		if (initWithHelper) {
+			emit_.move(Registers::kIntArguments[0], Registers::kFrame);
+			emit_.moveImmediate(Registers::kIntArguments[1], reinterpret_cast<uint64_t>(&fn));
+			emit_.callNative(reinterpret_cast<const void*>(&tbcJitInitFrame));
+		}
+		for (const auto& [reg, bits] : fn.constants) {
+			const auto& slot = slots_[reg];
+			if (!initWithHelper && (slot.pin == kNoPin || slot.pinIsFloat || slot.written)) {
+				emit_.storeImmediate(bits, Registers::kFrame, offsetOf(reg));
+			}
+			loadPin(reg);
+		}
+		for (const auto& [reg, offset] : fn.allocaRegs) {
+			loadPin(reg);
+		}
+		for (const auto reg : fn.argRegs) {
+			loadPin(reg);
+		}
+	}
+
+	void setContextStack() {
+		emit_.loadAddress(Registers::kScratch, Registers::kFrame,
+		                  (int64_t {frameDistance(*fn_)} - kHeaderSlots) * kSlotBytes);
+		emit_.store(Registers::kScratch, Registers::kContext, offsetof(VMContext, sp));
+	}
+
+	void emitInstruction(uint32_t word, uint32_t next) {
+		const Instr& inst = fn_->code[word];
+		position_ = positions_[word];
+		inColdCode_ = word >= fn_->coldStart;
+		switch (static_cast<Op>(inst.op)) {
+		case Op::NOP:
+			return;
+		case Op::MOV:
+			return copy(inst.a, inst.b);
+		case Op::JMP:
+			if (const auto target = targetOf(word); target != next) {
+				branchTo(emit_.jump(), target);
+			}
+			return;
+		case Op::RET:
+			if (inst.a == kNoReg) {
+				emit_.moveImmediate(Registers::kResult, 0);
+			} else {
+				read(Registers::kResult, inst.a);
+				if (fn_->returnType == Type::f32) {
+					emit_.zeroExtend(Registers::kResult, 32); // the rest of a floating-point register is undefined
+				}
+			}
+			if (callsAnything_) {
+				emit_.leaveCaller();
+			}
+			return emit_.ret();
+		case Op::CALL:
+			return emitCall(inst);
+		case Op::CALL_EXT: {
+			const auto& site = program_.callsites[inst.b];
+			return site.native == NativeCall::Dynamic
+			           ? emitHelperCall(site, inst.a, reinterpret_cast<const void*>(&tbcJitExtCall), kNoReg)
+			           : emitNativeCall(site, inst.a, kNoReg);
+		}
+		case Op::CALL_IND: {
+			const auto& site = program_.callsites[inst.c];
+			return site.native == NativeCall::Dynamic
+			           ? emitHelperCall(site, inst.a, reinterpret_cast<const void*>(&tbcJitIndCall), inst.b)
+			           : emitNativeCall(site, inst.a, inst.b);
+		}
+		case Op::CHECK_PENDING:
+			return emitCheckPending(targetOf(word));
+		default:
+			if (isSelect(inst.op)) {
+				return emitSelect(inst, fn_->code[word + 1]);
+			}
+			if (const auto* shift = shiftOf(inst)) {
+				return emitShift(inst, *shift);
+			}
+			if (inst.op >= opIndex(Op::ADD_imm_i32) && inst.op <= opIndex(Op::MUL_imm_i64)) {
+				return emitArithmeticImmediate(inst);
+			}
+			if (!isMoveImmediate(inst.op)) {
+				return emitStencil(word, next);
+			}
+			if (const auto& slot = slots_[inst.a]; slot.pin != kNoPin) {
+				emit_.moveImmediate(slot.pin, movedImmediate(inst));
+			} else {
+				emit_.storeImmediate(movedImmediate(inst), Registers::kFrame, offsetOf(inst.a));
+			}
+		}
+	}
+
+	/// The register that holds a slot: its pin, or `temporary` after a load. Leaves the flags alone.
+	MachineReg inRegister(uint16_t reg, MachineReg temporary) {
+		const auto& slot = slots_[reg];
+		if (slot.pin == kNoPin) {
+			if (isImmediate(slot) && slot.bits != 0) {
+				emit_.moveImmediate(temporary, slot.bits);
+			} else {
+				emit_.load(temporary, Registers::kFrame, offsetOf(reg));
+			}
+			return temporary;
+		}
+		if (slot.pinIsFloat) {
+			emit_.moveFloatToInt(temporary, slot.pin);
+			return temporary;
+		}
+		return slot.pin;
+	}
+	MachineReg inFloatRegister(uint16_t reg, MachineReg temporary) {
+		const auto& slot = slots_[reg];
+		if (slot.pinIsFloat) {
+			return slot.pin;
+		}
+		if (slot.pin != kNoPin) {
+			emit_.moveIntToFloat(temporary, slot.pin);
+		} else {
+			emit_.loadFloat(temporary, Registers::kFrame, offsetOf(reg));
+		}
+		return temporary;
+	}
+	/// The integer register to compute the new value of a slot in; `write` puts it into its place.
+	MachineReg resultRegister(uint16_t reg, MachineReg temporary) const {
+		const auto& slot = slots_[reg];
+		return slot.pin == kNoPin || slot.pinIsFloat ? temporary : slot.pin;
+	}
+
+	void emitShift(const Instr& inst, const ConstantShift& shift) {
+		const MachineReg to = resultRegister(inst.a, Registers::kTemporaries[0]);
+		const MachineReg from = inRegister(inst.b, Registers::kTemporaries[0]);
+		const auto amount = static_cast<uint32_t>(slots_[inst.c].bits) & (shift.wide ? 63 : 31);
+		emit_.shiftImmediate(shift.shift, shift.wide, to, from, amount);
+		write(inst.a, to);
+	}
+
+	void emitArithmeticImmediate(const Instr& inst) {
+		const MachineReg to = resultRegister(inst.a, Registers::kTemporaries[0]);
+		const MachineReg from = inRegister(inst.b, Registers::kTemporaries[0]);
+		const uint32_t index = inst.op - opIndex(Op::ADD_imm_i32); // add, sub, mul; i32, i64
+		const bool wide = (index & 1) != 0;
+		const auto value = int32_t {static_cast<int16_t>(inst.c)};
+		if (index / 2 == 2) {
+			emit_.multiply(wide, to, from, value);
+		} else {
+			emit_.add(wide, to, from, index / 2 == 0 ? value : -value);
+		}
+		write(inst.a, to);
+	}
+
+	/// Compare and select without a branch. It has five operands, too many for a stencil per placement.
+	void emitSelect(const Instr& inst, const Instr& values) {
+		const auto& temporaries = Registers::kTemporaries;
+		Condition condition;
+		const bool isFloatResult = slots_[inst.a].pinIsFloat;
+		if (inst.op >= opIndex(Op::SELECT_EQ_f32)) {
+			const uint32_t index = inst.op - opIndex(Op::SELECT_EQ_f32);
+			static constexpr Condition kConditions[] = {Condition::FloatEq, Condition::FloatNe, Condition::FloatGt,
+			                                            Condition::FloatGe, Condition::FloatGt, Condition::FloatGe};
+			condition = kConditions[index / 2];
+			MachineReg l = inFloatRegister(inst.b, Registers::kFloatTemporaries[0]);
+			MachineReg r = inFloatRegister(inst.c, Registers::kFloatTemporaries[1]);
+			uint16_t greater = inst.b, other = inst.c;
+			if (index / 2 == 2 || index / 2 == 3) {
+				std::swap(l, r); // less than
+				std::swap(greater, other);
+			}
+			if constexpr (Emitter::kHasMinMax) {
+				// `l > r ? l : r` and `l > r ? r : l`; the second operand of the instruction is the result if they are
+				// unordered or equal
+				const bool isMax = values.a == greater && values.b == other;
+				if (condition == Condition::FloatGt && l != r &&
+				    (isMax || (values.a == other && values.b == greater))) {
+					const MachineReg first = isMax ? l : r, second = isMax ? r : l;
+					const MachineReg to = isFloatResult && slots_[inst.a].pin != second ? slots_[inst.a].pin
+					                      : second == Registers::kFloatTemporaries[0] ? Registers::kFloatTemporaries[1]
+					                                                                  : Registers::kFloatTemporaries[0];
+					emit_.moveFloat(to, first);
+					emit_.minMax((index & 1) != 0, isMax, to, second);
+					return writeFloat(inst.a, to);
+				}
+			}
+			emit_.compareFloat((index & 1) != 0, l, r);
+		} else {
+			const uint32_t index = inst.op - opIndex(Op::SELECT_EQ_i32);
+			condition = static_cast<Condition>(index / 2); // the signed predicates, then the unsigned orderings
+			const MachineReg l = inRegister(inst.b, temporaries[0]);
+			const MachineReg r = inRegister(inst.c, temporaries[1]);
+			emit_.compare((index & 1) != 0, l, r);
+		}
+		if constexpr (Emitter::kSelectsFloats) {
+			if (isFloatResult) {
+				const MachineReg ifTrue = inFloatRegister(values.a, Registers::kFloatTemporaries[0]);
+				const MachineReg ifFalse = inFloatRegister(values.b, Registers::kFloatTemporaries[1]);
+				return emit_.selectFloat(condition, slots_[inst.a].pin, ifTrue, ifFalse);
+			}
+		}
+		const MachineReg ifTrue = inRegister(values.a, temporaries[0]);
+		const MachineReg ifFalse = inRegister(values.b, temporaries[1]);
+		const MachineReg to = resultRegister(inst.a, temporaries[1]);
+		emit_.select(condition, to, ifTrue, ifFalse);
+		write(inst.a, to);
+	}
+
+	/// A call of another function of the program. The callee keeps the frame and context registers and nothing else.
+	void emitCall(const Instr& inst) {
+		const auto& site = program_.callsites[inst.c];
+		const auto& callee = program_.functions[inst.b];
+		const int64_t distance = int64_t {frameDistance(*fn_)} * kSlotBytes;
+		savePins(false);
+		if (distance + int64_t {outgoingSlots_} * kSlotBytes < (int64_t {1} << 30)) { // otherwise it is never reached
+			for (size_t i = 0; i < site.argRegs.size(); ++i) {
+				copyTo(distance + offsetOf(callee.argRegs[i]), site.argRegs[i]);
+			}
+			emit_.addImmediate(Registers::kFrame, distance);
+			calls_.emplace_back(emit_.call(), inst.b);
+			emit_.addImmediate(Registers::kFrame, -distance);
+		}
+		if (inst.a != kNoReg) {
+			write(inst.a, Registers::kResult);
+		}
+		restorePins(false, inst.a);
+	}
+
+	/// Loads an argument of a native call. Pins that are argument registers too may already be overwritten, but the
+	/// ones that do not survive the call are in their slots at this point.
+	void loadArgument(MachineReg to, uint16_t reg) {
+		const auto& slot = slots_[reg];
+		if (isImmediate(slot)) {
+			emit_.moveImmediate(to, slot.bits);
+		} else if (slot.pin != kNoPin && survivesNativeCalls(slot)) {
+			emit_.move(to, slot.pin);
+		} else if (slot.pin != to || slot.pinIsFloat) {
+			emit_.load(to, Registers::kFrame, offsetOf(reg));
+		}
+	}
+	void loadArgument(MachineReg to, uint16_t reg, Type type) {
+		loadArgument(to, reg);
+		if (type == Type::i8 || type == Type::i16) {
+			emit_.signExtend(to, type == Type::i8 ? 8 : 16);
+		} else if (type == Type::b || type == Type::ui8 || type == Type::ui16) {
+			emit_.zeroExtend(to, type == Type::ui16 ? 16 : 8); // the rest of the slot is undefined
+		}
+	}
+
+	/// A call that passes all arguments the way the C calling convention does (classifyCallSite), to the target of the
+	/// site or the one in `targetReg`.
+	void emitNativeCall(const CallSite& site, uint16_t dst, uint16_t targetReg) {
+		if (!stackSetOnEntry_) {
+			setContextStack();
+		}
+		savePins(true);
+
+		uint32_t ints = 0, floats = 0;
+		stackArguments_.clear();
+		for (size_t i = 0; i < site.argRegs.size(); ++i) {
+			const bool inFloat = isFloat(site.argTypes[i]);
+			if (inFloat ? floats++ >= Registers::kFloatArguments : ints++ >= std::size(Registers::kIntArguments)) {
+				stackArguments_.push_back(i);
+			}
+		}
+		const auto stackBytes = static_cast<int64_t>((stackArguments_.size() * kSlotBytes + 15) & ~size_t {15});
+		if (stackBytes != 0) {
+			emit_.addImmediate(Registers::kStack, -stackBytes);
+			for (size_t i = 0; i < stackArguments_.size(); ++i) {
+				const auto argument = stackArguments_[i];
+				loadArgument(Registers::kScratch, site.argRegs[argument], site.argTypes[argument]);
+				emit_.store(Registers::kScratch, Registers::kStack, static_cast<int64_t>(i) * kSlotBytes);
+			}
+		}
+		ints = floats = 0;
+		for (size_t i = 0; i < site.argRegs.size(); ++i) {
+			const auto reg = site.argRegs[i];
+			if (!isFloat(site.argTypes[i])) {
+				if (ints < std::size(Registers::kIntArguments)) {
+					loadArgument(Registers::kIntArguments[ints++], reg, site.argTypes[i]);
+				}
+			} else if (floats < Registers::kFloatArguments) {
+				const auto to = static_cast<MachineReg>(floats++);
+				if (!(slots_[reg].pinIsFloat && slots_[reg].pin == to)) {
+					emit_.loadFloat(to, Registers::kFrame, offsetOf(reg));
+				}
+			}
+		}
+		if (targetReg == kNoReg) {
+			emit_.callNative(site.target);
+		} else {
+			loadArgument(Registers::kScratch, targetReg);
+			emit_.callRegister(Registers::kScratch);
+		}
+		if (stackBytes != 0) {
+			emit_.addImmediate(Registers::kStack, stackBytes);
+		}
+
+		if (dst != kNoReg && site.returnType != Type::v) {
+			if (isFloat(site.returnType)) {
+				if (slots_[dst].pinIsFloat) {
+					emit_.moveFloat(slots_[dst].pin, Registers::kFloatResult);
+				} else {
+					emit_.storeFloat(Registers::kFloatResult, Registers::kFrame, offsetOf(dst));
+				}
+			} else {
+				normalizeResult(site.returnType);
+				write(dst, Registers::kResult);
+			}
+		}
+		restorePins(true, dst);
+	}
+
+	/// Only the bits of its type are defined in the register of a native result.
+	void normalizeResult(Type type) {
+		switch (type) {
+		case Type::b:
+			return emit_.normalizeBool(Registers::kResult);
+		case Type::i8:
+		case Type::ui8:
+			return emit_.zeroExtend(Registers::kResult, 8);
+		case Type::i16:
+		case Type::ui16:
+			return emit_.zeroExtend(Registers::kResult, 16);
+		case Type::i32:
+		case Type::ui32:
+			return emit_.zeroExtend(Registers::kResult, 32);
+		default:
+			return;
+		}
+	}
+
+	/// A call that a helper makes from the values in the slots:
+	/// uint64_t helper(context, site, frame, dst, target); it returns 0 if the call failed.
+	void emitHelperCall(const CallSite& site, uint16_t dst, const void* helper, uint16_t targetReg) {
+		if (!stackSetOnEntry_) {
+			setContextStack();
+		}
+		savePins(true);
+		for (const auto reg : site.argRegs) {
+			writeBack(reg);
+		}
+		const auto& arguments = Registers::kIntArguments;
+		if (targetReg != kNoReg) {
+			loadArgument(arguments[4], targetReg);
+		}
+		emit_.move(arguments[0], Registers::kContext);
+		emit_.moveImmediate(arguments[1], reinterpret_cast<uint64_t>(&site));
+		emit_.move(arguments[2], Registers::kFrame);
+		emit_.moveImmediate(arguments[3], dst);
+		emit_.callNative(helper);
+		emit_.move(Registers::kScratch, Registers::kResult);
+		emit_.patchJump(emit_.jumpIfScratchZero(), unwind_);
+		if (dst != kNoReg) {
+			loadPin(dst);
+		}
+		restorePins(true, dst);
+	}
+
+	/// Branches if the innermost exception frame has a pending exception (exceptionPending).
+	void emitCheckPending(uint32_t target) {
+		static_assert(sizeof(std::exception_ptr) == sizeof(void*));
+		emit_.load(Registers::kScratch, Registers::kContext, offsetof(VMContext, exceptionFrame));
+		emit_.load(Registers::kScratch, Registers::kScratch, 0);
+		const uint32_t noFrame = emit_.jumpIfScratchZero();
+		emit_.load(Registers::kScratch, Registers::kScratch, offsetof(ExceptionFrame, pending));
+		branchTo(emit_.jumpIfScratchNotZero(), target);
+		emit_.patchJump(noFrame, code_.size());
+	}
+
+	void emitStencil(uint32_t word, uint32_t next) {
+		const Instr& inst = fn_->code[word];
+		if (inst.op >= kOpCount) {
+			whyNot_ = "unknown opcode";
+			return;
+		}
+		const auto& operands = operandsOf(inst.op);
+		const OperandUse uses[] = {operands.a, operands.b, operands.c, operands.d};
+		const uint16_t regs[] = {inst.a, inst.b, inst.c,
+		                         operands.d.role != OperandRole::None ? fn_->code[word + 1].a : kNoReg};
+		const bool updates = uses[0].role == OperandRole::ReadWrite;
+		const bool writes = uses[0].role == OperandRole::Write || updates;
+
+		bool inPin[4];
+		bool anyInt = false, anyFloat = false;
+		for (int i = 0; i < 4; ++i) {
+			const bool isRegister = uses[i].role != OperandRole::None && uses[i].role != OperandRole::Immediate;
+			inPin[i] = isRegister && isPinned(regs[i]);
+			if (inPin[i] && uses[i].cls == RegClass::None) {
+				(slots_[regs[i]].pinIsFloat ? anyFloat : anyInt) = true;
+			}
+		}
+		const uint32_t op = anyFloat ? kSelectFloat : inst.op;
+
+		const StencilRow* row = nullptr;
+		bool loadResult = false;
+		if (!(anyInt && anyFloat)) {
+			auto place = inPin[0] ? Place::Register : Place::Memory;
+			if (writes && inPin[0]) {
+				int shared = 0;
+				for (int i = 1; i < 4; ++i) {
+					if (inPin[i] && regs[i] == regs[0]) {
+						place = static_cast<Place>(static_cast<int>(Place::SameAsB) + i - 1);
+						++shared;
+					}
+				}
+				if (shared > 1) {
+					// the stencils expect that the other operands are in other registers than the result
+					place = Place::Memory;
+					loadResult = true;
+				}
+			}
+			// (an opcode that also reads its result has no stencils for a shared register)
+			row = updates && loadResult ? nullptr
+			                            : stencils_.find(op, placementCode(place, inPin[1], inPin[2], inPin[3]));
+			if (row == nullptr && writes && !updates && place != Place::Memory) {
+				loadResult = true;
+				row = stencils_.find(op, placementCode(Place::Memory, inPin[1], inPin[2], inPin[3]));
+			}
+		}
+		if (row == nullptr) {
+			for (int i = 0; i < 4; ++i) {
+				if (inPin[i] && uses[i].role != OperandRole::Write) {
+					writeBack(regs[i]);
+				}
+			}
+			loadResult = writes && inPin[0];
+			row = stencils_.find(inst.op, placementCode(Place::Memory, false, false, false));
+			if (row == nullptr) {
+				whyNot_ = std::string("no stencil for opcode ") + opName(static_cast<Op>(inst.op));
+				return;
+			}
+		}
+
+		const bool isCompareAndBranch = inst.op >= opIndex(Op::CJMP_EQ_i32) && inst.op <= opIndex(Op::CJMP_NGE_f64);
+		const uint32_t otherwise =
+		    isCompareAndBranch ? word + static_cast<uint32_t>(elseOffset(fn_->code[word + 1])) : next;
+		if (otherwise >= fn_->code.size()) {
+			throw RuntimeException("tbc-jit: continuation outside function");
+		}
+		if (inPin[0] && !loadResult && slots_[regs[0]].pinIsFloat && writes &&
+		    !(inPin[1] && slots_[regs[1]].pin == slots_[regs[0]].pin && slots_[regs[1]].pinIsFloat) &&
+		    inst.op >= opIndex(Op::CAST_i8_i8) && inst.op <= opIndex(Op::CAST_f64_f64)) {
+			emit_.breakDependency(slots_[regs[0]].pin);
+		}
+		copyStencil(*row, regs, uses[2].role == OperandRole::Immediate, word, otherwise);
+		if (loadResult) {
+			loadPin(regs[0]);
+		}
+		if (otherwise != next) {
+			branchTo(emit_.jump(), otherwise);
+		}
+	}
+
+	void copyStencil(const StencilRow& row, const uint16_t (&regs)[4], [[maybe_unused]] bool cIsImmediate,
+	                 uint32_t word, uint32_t otherwise) {
+		const auto& table = stencils_.table();
+		const uint32_t start = code_.size();
+		uint8_t* to = code_.append(row.size);
+		std::memcpy(to, table.code + row.code, row.size);
+		for (uint32_t i = 0; i < row.holeCount; ++i) {
+			const auto hole = table.holes[row.holes + i];
+			uint8_t* at = to + hole.offset();
+			const auto field = static_cast<uint32_t>(hole.sym());
+			const auto machineRegister = [&] {
+				return slots_[regs[field]].pin;
+			};
+			const auto immediate = [&] {
+				return int32_t {static_cast<int16_t>(regs[2])};
+			};
+			switch (hole.kind()) {
+#if defined(__x86_64__)
+			case HoleKind::Abs32: {
+				const bool isImmediate = hole.sym() == HoleSym::C && cIsImmediate;
+				const int32_t value = (isImmediate ? immediate() : int32_t {regs[field]} * 8) + hole.addend();
+				std::memcpy(at, &value, sizeof(value));
+				break;
+			}
+			case HoleKind::Rel32:
+				if (hole.sym() == HoleSym::Data) {
+					dataFixups_.emplace_back(start + hole.offset(), hole.addend());
+				} else {
+					branchTo(start + hole.offset(), hole.sym() == HoleSym::Target ? targetOf(word) : otherwise);
+				}
+				break;
+			case HoleKind::X64RegLow:
+			case HoleKind::X64RegIndex:
+			case HoleKind::X64RegHigh: {
+				const auto pin = machineRegister();
+				const bool isLow = hole.kind() == HoleKind::X64RegLow;
+				*at |= static_cast<uint8_t>((pin & 7) << (isLow ? 0 : 3));
+				if (pin >= 8) {
+					const uint8_t rexBit = isLow ? 1 : hole.kind() == HoleKind::X64RegIndex ? 2 : 4;
+					at[-hole.addend()] |= rexBit;
+				}
+				break;
+			}
+#else
+			case HoleKind::A64Branch26:
+				branchTo(start + hole.offset(), hole.sym() == HoleSym::Target ? targetOf(word) : otherwise);
+				break;
+			case HoleKind::A64Slot:
+				if (regs[field] > Registers::kMaxStencilSlot) {
+					whyNot_ = "a function has more registers than the stencils can address";
+					return;
+				}
+				setBits(at, uint32_t {regs[field]} << 10);
+				break;
+			case HoleKind::A64Imm16: {
+				const int32_t value = immediate();
+				if (value >= 0) {
+					setBits(at, static_cast<uint32_t>(value) << 5);
+				} else {
+					uint32_t instruction;
+					std::memcpy(&instruction, at, sizeof(instruction));
+					instruction ^= 0x40000000; // movz -> movn
+					instruction |= static_cast<uint32_t>(~value) << 5;
+					std::memcpy(at, &instruction, sizeof(instruction));
+				}
+				break;
+			}
+			case HoleKind::A64Reg:
+				setBits(at, uint32_t {machineRegister()} << hole.addend());
+				break;
+#endif
+			default:
+				throw RuntimeException("tbc-jit: unknown hole");
+			}
+		}
+	}
+
+#if defined(__aarch64__)
+	static void setBits(uint8_t* at, uint32_t bits) {
+		uint32_t instruction;
+		std::memcpy(&instruction, at, sizeof(instruction));
+		instruction |= bits;
+		std::memcpy(at, &instruction, sizeof(instruction));
+	}
+#endif
+
+	const TBCProgram& program_;
+	const ResolvedStencils& stencils_;
+	CodeBuffer code_;
+	Emitter emit_;
+	std::string whyNot_;
+	uint32_t unwind_ = 0;
+	uint32_t overflow_ = 0;
+	std::vector<uint32_t> entries_;                    // by function
+	std::vector<std::vector<uint32_t>> wordOffsets_;   // by function, for a profile
+	std::vector<std::pair<uint32_t, uint32_t>> calls_; // jump field, function
+	std::vector<std::pair<uint32_t, int32_t>> dataFixups_;
+
+	// the function that is stitched
+	const TBCFunction* fn_ = nullptr;
+	std::vector<uint32_t> words_;                           // offset of the code of each word
+	std::vector<std::pair<uint32_t, uint32_t>> wordFixups_; // jump field, word
+	std::vector<SlotInfo> slots_;
+	std::array<std::vector<PinnedRange>, kPinCount> pinned_;
+	/// The least and the greatest position of the branches that lead to a word in the cold code; elsewhere its own.
+	struct Position {
+		uint32_t min, max;
+	};
+	std::vector<Position> positions_; // by word
+	Position position_ {};            // of the current instruction
+	bool inColdCode_ = false;
+	bool ordered_ = true;              // whether the positions are known
+	std::vector<uint32_t> loopEnd_;    // by the word a loop starts at: the word behind it, or 0
+	std::vector<float> weight_;        // by word
+	std::vector<float> internalCalls_; // by position: the weights of the calls there, then of all up to there
+	std::vector<float> externalCalls_;
+	bool hasInternalCalls_ = false;
+	bool hasExternalCalls_ = false;
+	bool hasHotExternalCalls_ = false;
+	bool callsAnything_ = false;
+	bool stackSetOnEntry_ = false;
+	uint32_t outgoingSlots_ = 0; // how much of its frame a callee may have written by its callers
+
+	// scratch space
+	std::vector<std::pair<uint32_t, uint32_t>> coldEntries_; // word, the branch that leads there
+	std::vector<std::pair<uint32_t, uint32_t>> backward_;    // loops: positions of the header and of the end
+	struct ColdRegion {
+		uint32_t begin, end;
+		bool calls;
+	};
+	std::vector<ColdRegion> regions_;
+	std::vector<int32_t> depthChange_;
+	std::vector<uint16_t> candidates_;
+	std::vector<size_t> stackArguments_;
 };
 
 } // namespace
 
 std::unique_ptr<TBCJitCode> stitchProgram(const TBCProgram& program, std::string* whyNot) {
-	Stitcher stitcher(program, resolvedStencils());
-	return stitcher.run(whyNot);
+	return Stitcher(program, resolvedStencils()).run(whyNot);
 }
+
+#else
+
+std::unique_ptr<TBCJitCode> stitchProgram(const TBCProgram&, std::string* whyNot) {
+	if (whyNot != nullptr) {
+		*whyNot = "no stencil table for this target";
+	}
+	return nullptr;
+}
+
+#endif
 
 } // namespace nautilus::compiler::tbc::jit

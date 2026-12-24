@@ -1,65 +1,44 @@
-
-#include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/compiler/backends/tbc/TBCVm.hpp"
-#include <cstddef>
+#include "nautilus/compiler/backends/tbc/jit/TBCJit.hpp"
 #include <exception>
 
-// Plain-ABI helpers called from stitched copy-and-patch code (declared in
-// jit/TBCStencilSource.cpp). Stitched frames carry no unwind information, so
-// a C++ exception must never propagate through them: every helper catches
-// into VMContext::pendingException and reports failure through its return
-// value; the calling stencil then exits via the @UNWIND stencil and the entry
-// shim (invokeJit) rethrows.
+// Stitched frames carry no unwind information, so a C++ exception must never propagate through them: every helper that
+// can fail catches into VMContext::pendingException, and the entry shim (invokeJit) rethrows.
 
 namespace nautilus::compiler::tbc {
 
-// The stencil source accesses VMContext through a prefix-compatible POD
-// (VMContextPrefix { uint64_t* sp; }); pin the layout it assumes.
-static_assert(offsetof(VMContext, sp) == 0, "stencil ABI: VMContext::sp must be the first member");
-static_assert(offsetof(VMContext, stackEnd) == sizeof(void*), "stencil ABI: VMContext layout changed");
-
-extern "C" uint64_t* tbcJitPushFrame(VMContext* ctx, const void* callee, const void* site, uint64_t* callerFp,
-                                     void* nativeReturnAddress, uint64_t dstRegRaw) noexcept {
+namespace {
+template <class F>
+uint64_t capturing(VMContext* ctx, F&& body) noexcept {
 	try {
-		const auto& fn = *static_cast<const TBCFunction*>(callee);
-		const auto& callSite = *static_cast<const CallSite*>(site);
-		uint64_t* fp = pushFrame(ctx, fn, callerFp, static_cast<const Instr*>(nativeReturnAddress),
-		                         static_cast<uint16_t>(dstRegRaw));
-		for (size_t i = 0; i < callSite.argRegs.size(); ++i) {
-			fp[fn.argRegs[i]] = callerFp[callSite.argRegs[i]];
-		}
-		return fp;
-	} catch (...) {
-		ctx->pendingException = std::current_exception();
-		return nullptr;
-	}
-}
-
-extern "C" uint64_t tbcJitExtCall(VMContext* ctx, const void* site, uint64_t* fp, uint64_t dstRegRaw) noexcept {
-	try {
-		const auto& callSite = *static_cast<const CallSite*>(site);
-		doExtCall(callSite, callSite.target, fp, static_cast<uint16_t>(dstRegRaw));
+		body();
 		return 1;
 	} catch (...) {
 		ctx->pendingException = std::current_exception();
 		return 0;
 	}
 }
+} // namespace
 
-extern "C" uint64_t tbcJitIndCall(VMContext* ctx, const void* site, uint64_t* fp, uint64_t dstRegRaw,
+extern "C" void tbcJitInitFrame(uint64_t* fp, const TBCFunction* fn) noexcept {
+	// not the image of all registers: the caller has already written the arguments
+	for (const auto& [reg, bits] : fn->constants) {
+		fp[reg] = bits;
+	}
+	initializeAllocas(*fn, fp);
+}
+
+extern "C" void tbcJitStackOverflow(VMContext* ctx) noexcept {
+	capturing(ctx, [] { throwStackOverflow(); });
+}
+
+extern "C" uint64_t tbcJitExtCall(VMContext* ctx, const CallSite* site, uint64_t* fp, uint64_t dstReg) noexcept {
+	return capturing(ctx, [&] { doExtCall(*site, site->target, fp, static_cast<uint16_t>(dstReg)); });
+}
+
+extern "C" uint64_t tbcJitIndCall(VMContext* ctx, const CallSite* site, uint64_t* fp, uint64_t dstReg,
                                   void* target) noexcept {
-	try {
-		const auto& callSite = *static_cast<const CallSite*>(site);
-		doExtCall(callSite, target, fp, static_cast<uint16_t>(dstRegRaw));
-		return 1;
-	} catch (...) {
-		ctx->pendingException = std::current_exception();
-		return 0;
-	}
-}
-
-extern "C" bool tbcJitCheckPendingException() noexcept {
-	return nautilus::compiler::hasPendingException();
+	return capturing(ctx, [&] { doExtCall(*site, target, fp, static_cast<uint16_t>(dstReg)); });
 }
 
 } // namespace nautilus::compiler::tbc
