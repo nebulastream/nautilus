@@ -192,6 +192,7 @@ private:
 		// are all in its own block.
 		bool folded;
 		bool isFloat;
+		uint8_t bits; // of an i32 value: how many of its low bits are read
 	};
 	std::unique_ptr<Value[]> values_;             // one per instruction, written by `analyzeValues`
 	static constexpr uint32_t kMaxClassSize = 16; // bounds the pairwise interference checks
@@ -380,9 +381,9 @@ private:
 		return nir::isConstRef(r) ? static_cast<TypeId>(m_.consts.record(r).type) : static_cast<TypeId>(insts_[r].type);
 	}
 
-	/// `r`, or the constant that the caller passes if it is a parameter of a function that is inlined.
+	/// `r`, or the constant that the caller passes if `r` is a parameter of the function that is being inlined.
 	nir::Ref argumentOf(nir::Ref r) const {
-		return inlining_ && nir::isValueRef(r) && r < inlinedArguments_.size() && nir::isConstRef(inlinedArguments_[r])
+		return nir::isValueRef(r) && r < inlinedArguments_.size() && nir::isConstRef(inlinedArguments_[r])
 		           ? inlinedArguments_[r]
 		           : r;
 	}
@@ -393,10 +394,17 @@ private:
 			return constSlot(m_.consts.record(r).bits);
 		}
 		const auto reg = values_[r].reg;
-		if (reg == kUnbound) {
-			throw RuntimeException("tbc: value %" + std::to_string(r) + " is used before it is lowered");
+		if (reg == kUnbound) [[unlikely]] {
+			return aliasedRegister(r);
 		}
 		return static_cast<uint16_t>(reg);
+	}
+	[[gnu::noinline]] uint16_t aliasedRegister(nir::Ref r) {
+		const auto original = aliased(r);
+		if (original == r) {
+			throw RuntimeException("tbc: value %" + std::to_string(r) + " is used before it is lowered");
+		}
+		return reg(original);
 	}
 
 	uint16_t defineResult(uint32_t id) {
@@ -523,6 +531,59 @@ private:
 		}
 	}
 
+	/// Whether `inst` only drops upper bits, or adds ones that nobody reads. Instructions read as many bits of a
+	/// register as their type has, so the users can read the register of the operand.
+	static bool isNarrowInteger(TypeId type) {
+		return type == TypeId::I8 || type == TypeId::I16 || type == TypeId::I32;
+	}
+	bool isAlias(const nir::Inst& inst, unsigned bitsRead) const {
+		const auto kind = inst.flags & 15; // 0 sext, 1 zext, 2 trunc
+		const auto from = typeOfRef(inst.a), to = static_cast<TypeId>(inst.type);
+		return isNarrowInteger(to) && nir::isValueRef(inst.a) &&
+		       (kind == 2 ? from != TypeId::Bool
+		                  : kind <= 1 && isNarrowInteger(from) && nir::sizeOf(from) * 8 >= bitsRead);
+	}
+	/// How many low bits the instructions of a block read of the i32 value `id`, as far as it is worth to know: what
+	/// is computed only to be truncated. (C++ computes with 8 and 16 bits by way of int.)
+	uint8_t bitsRead(std::span<const uint32_t> users, uint32_t id) const {
+		uint8_t bits = 0;
+		for (const auto user : users) {
+			const nir::Inst& inst = insts_[user];
+			switch (static_cast<N>(inst.op)) {
+			case N::Shl:
+				if (inst.a != id || !nir::isConstRef(inst.b)) {
+					return 32;
+				}
+				[[fallthrough]];
+			case N::Add:
+			case N::Sub:
+			case N::Mul:
+			case N::BAnd:
+			case N::BOr:
+			case N::BXor:
+				bits = std::max(bits, values_[user].bits);
+				break;
+			case N::Cast:
+				if ((inst.flags & 15) != 2 || !isNarrowInteger(static_cast<TypeId>(inst.type))) {
+					return 32;
+				}
+				bits = std::max(bits, static_cast<uint8_t>(nir::sizeOf(static_cast<TypeId>(inst.type)) * 8));
+				break;
+			default:
+				return 32;
+			}
+		}
+		return bits;
+	}
+	/// The value whose register holds `r`, which is another one for a cast that is an alias.
+	nir::Ref aliased(nir::Ref r) const {
+		while (nir::isValueRef(r) && values_[r].folded && static_cast<N>(insts_[r].op) == N::Cast &&
+		       isNarrowInteger(static_cast<TypeId>(insts_[r].type))) {
+			r = insts_[r].a;
+		}
+		return r;
+	}
+
 	/// The base register and the constant offset of a load or store address.
 	std::pair<uint16_t, uint16_t> foldedAddress(nir::Ref address) {
 		nir::Ref base = 0;
@@ -610,7 +671,30 @@ private:
 		const auto address = indexedAddress(inst);
 		releaseOperands(id);
 		const auto dst = defineResult(id);
+		if (address.kind == 0 && address.scale == 0 && dst == address.base && accumulateWidened(inst, address)) {
+			return true;
+		}
 		emit(family(Op::ADDR_i32_x1, address.kind * 4 + address.scale), dst, address.base, address.index);
+		return true;
+	}
+
+	/// `sum = sum + int64_t(x)`, which is a base and an index of bytes, in the register `sum`: the same as `accumulate`
+	/// if the instruction in front loads the i32 element `x` of an array.
+	bool accumulateWidened(const nir::Inst& add, const IndexedAddress& address) {
+		if (out_.code.empty() || lastBound_ == out_.code.size() || out_.code.back().a != address.index) {
+			return false;
+		}
+		Instr& previous = out_.code.back();
+		const int load = previous.op - opIndex(Op::LOADX_i8_i32); // by index type, then by element type
+		const nir::Ref cast = nir::isValueRef(add.b) && values_[add.b].folded ? add.b : add.a;
+		const nir::Ref element = insts_[cast].a;
+		if (load < 0 || load >= 18 || load % 6 != 2 || uses_.useCount(cast) != 1 || uses_.useCount(element) != 1 ||
+		    static_cast<N>(insts_[element].op) != N::Load ||
+		    (program_.forJit && (previous.b == address.base || previous.c == address.base))) {
+			return false;
+		}
+		previous.op = opIndex(family(Op::ADDX_i32to64_i32, load / 6 * 5));
+		previous.a = address.base;
 		return true;
 	}
 
@@ -632,6 +716,7 @@ private:
 			const auto& block = blocks_[b];
 			const uint32_t firstInst = block.first + block.argCount;
 			bool folds = false; // whether an instruction of the block is folded
+			bool truncates = false;
 			for (uint32_t id = block.first + block.count; id-- > block.first;) {
 				const nir::Inst& inst = insts_[id];
 				const auto users = uses_.users(id);
@@ -647,6 +732,10 @@ private:
 					}
 				}
 				bool folded = false;
+				uint8_t bits = 32;
+				if (truncates && local && static_cast<TypeId>(inst.type) == TypeId::I32) {
+					bits = bitsRead(users, id);
+				}
 				if (id >= firstInst) {
 					switch (static_cast<N>(inst.op)) {
 					case N::Add:
@@ -662,8 +751,10 @@ private:
 						folds |= folded;
 						break;
 					case N::Cast:
-						folded = local && !users.empty() && foldsIntoUsers(block, id, inst, users);
+						folded =
+						    local && !users.empty() && (isAlias(inst, bits) || foldsIntoUsers(block, id, inst, users));
 						folds |= folded;
+						truncates |= (inst.flags & 15) == 2;
 						break;
 					case N::Cmp:
 						// (the selects of a converted `if` compare by themselves)
@@ -699,7 +790,8 @@ private:
 				               .localTemp = local,
 				               .pooled = false,
 				               .folded = folded,
-				               .isFloat = nir::isFloat(static_cast<TypeId>(inst.type))};
+				               .isFloat = nir::isFloat(static_cast<TypeId>(inst.type)),
+				               .bits = bits};
 			}
 		}
 	}
@@ -878,7 +970,7 @@ private:
 			}
 			const uint32_t pad = lastPadEntry_[b];
 			for (uint32_t i = 0; i < list[0]; ++i) {
-				const nir::Ref value = list[1 + i];
+				const nir::Ref value = aliased(list[1 + i]);
 				const uint32_t parameter = blocks_[terminator.a].first + i;
 				if (!nir::isValueRef(value) || !inBlock(block, value) || !values_[value].localTemp ||
 				    uses_.useCount(parameter) == 0 || values_[value].classRoot == values_[parameter].classRoot ||
@@ -934,7 +1026,7 @@ private:
 
 	/// Gives the registers of the temporaries back whose last use is `id`. An instruction that reads all its operands
 	/// before it writes its result calls it before `defineResult`, so that the result can take an operand's register.
-	void releaseOperands(uint32_t id) {
+	[[gnu::always_inline]] void releaseOperands(uint32_t id) {
 		if (values_[id].released != kUnbound) { // else there is none, or they were released before
 			releaseList(std::exchange(values_[id].released, kUnbound));
 		}
@@ -1152,19 +1244,27 @@ private:
 		const int index = familyIndex(type, false);
 		// a small constant operand folds into the 16-bit immediate of the i32/i64 forms (`c` of the instruction)
 		if (index == 2 || index == 3) {
-			nir::Ref value = argumentOf(inst.a), constant = argumentOf(inst.b);
+			nir::Ref value = inst.a, constant = inst.b;
+			if (inlining_) [[unlikely]] {
+				value = argumentOf(value);
+				constant = argumentOf(constant);
+			}
 			if (!nir::isConstRef(constant) && nir::isConstRef(value) && op != N::Sub) {
 				std::swap(value, constant); // add and mul commute
 			}
 			int64_t imm;
 			if (nir::isConstRef(constant) && !nir::isConstRef(value) && smallImmediate(constant, type, imm)) {
-				const auto l = reg(value == argumentOf(inst.a) ? inst.a : inst.b);
+				if (op == N::Add && static_cast<N>(insts_[value].op) == N::Add && addsToPrevious(id, value, imm)) {
+					return;
+				}
+				const auto l = reg(value);
 				releaseOperands(id);
 				const auto dst = defineResult(id);
 				// (the next value of a counter: the whole register counts)
 				const bool wide = index == 3 || extensionOf(id) != Extension::None;
 				const Op immBase = op == N::Add ? Op::ADD_imm_i32 : op == N::Sub ? Op::SUB_imm_i32 : Op::MUL_imm_i32;
-				emit(static_cast<Op>(opIndex(immBase) + (wide ? 1 : 0)), dst, l, static_cast<uint16_t>(imm));
+				const Op opcode = static_cast<Op>(opIndex(immBase) + (wide ? 1 : 0));
+				emit(opcode, dst, l, static_cast<uint16_t>(imm));
 				return;
 			}
 		}
@@ -1175,6 +1275,28 @@ private:
 			return;
 		}
 		emit(family(base, index), dst, l, r);
+	}
+
+	bool addsImmediate(size_t position) const {
+		const auto op = out_.code[position].op;
+		return op == opIndex(Op::ADD_imm_i32) || op == opIndex(Op::ADD_imm_i64);
+	}
+	/// `x + 1 + 2`: adds the constant to the one of the instruction in front of `id`, if that computes `value` and
+	/// nothing else reads it. (An addition is neither an alias nor a parameter of an inlined function, whose registers
+	/// have more readers than their use counts tell.)
+	[[gnu::noinline]] bool addsToPrevious(uint32_t id, nir::Ref value, int64_t imm) {
+		if (value + 1 != id || uses_.useCount(value) != 1 || lastBound_ == out_.code.size()) {
+			return false;
+		}
+		const Instr previous = out_.code.back();
+		const int64_t sum = imm + static_cast<int16_t>(previous.c);
+		if (!addsImmediate(out_.code.size() - 1) || previous.a != values_[value].reg || sum < -32768 || sum > 32767) {
+			return false;
+		}
+		releaseOperands(id);
+		out_.code.back().a = defineResult(id);
+		out_.code.back().c = static_cast<uint16_t>(sum);
+		return true;
 	}
 
 	/// `sum = sum + x`, in the register `sum`: merges the addition into the instruction in front of it if that is the
@@ -1201,7 +1323,7 @@ private:
 		if (multiplies) {
 			previous.op = opIndex(family(Op::MULADD_i32, kIndices[type]));
 		} else if (load % 6 == kIndices[type] + 2) {
-			previous.op = opIndex(family(Op::ADDX_i32_i32, load / 6 * 4 + kIndices[type]));
+			previous.op = opIndex(family(Op::ADDX_i32_i32, load / 6 * 5 + kIndices[type]));
 		} else {
 			return false;
 		}
@@ -1382,77 +1504,79 @@ private:
 			return false;
 		}
 
-		// 64-bit operations on temporaries; the last one writes the result, which may share a register with the
-		// dividend
-		uint32_t temporaries = 0;
-		const auto apply = [&](Op op, uint16_t l, uint16_t r) {
-			const auto to = scratch(temporaries++);
+		// 64-bit operations on three temporaries, most of them in place; the last one writes the result, which may
+		// share a register with the dividend
+		const auto apply = [&](uint16_t to, Op op, uint16_t l, uint16_t r) {
 			emit(op, to, l, r);
-			return to;
 		};
+		const uint16_t quotient = scratch(0), other = scratch(1);
 		uint16_t x = value;
 		if (bits < 64) {
-			x = apply(
-			    static_cast<Op>(opIndex(Op::CAST_i8_i8) + familyIndex(type, isUnsigned) * 10 + (isUnsigned ? 7 : 3)),
-			    value, 0);
+			x = scratch(2);
+			apply(x,
+			      static_cast<Op>(opIndex(Op::CAST_i8_i8) + familyIndex(type, isUnsigned) * 10 + (isUnsigned ? 7 : 3)),
+			      value, 0);
 		}
 		const Op shiftRight = isUnsigned ? Op::SHR_ui64 : Op::SHR_i64;
-		uint16_t quotient;
 		if (powerOfTwo && log == 0) { // the smallest divisor of a signed type with a positive magnitude
 			const auto dst = defineResult(id);
 			emit(isDiv ? Op::MOV : Op::BXOR_i64, dst, value, isDiv ? uint16_t {0} : value);
 			return true;
 		} else if (powerOfTwo) {
 			// round toward zero: a negative dividend is moved up by divisor - 1 first
-			quotient = apply(Op::SHR_i64, x, constSlot(63));
-			quotient = apply(Op::SHR_ui64, quotient, constSlot(64 - log));
-			quotient = apply(Op::ADD_i64, quotient, x);
+			apply(quotient, Op::SHR_i64, x, constSlot(63));
+			apply(quotient, Op::SHR_ui64, quotient, constSlot(64 - log));
+			apply(quotient, Op::ADD_i64, quotient, x);
 			if (!isDiv) {
-				const auto product = apply(Op::BAND_i64, quotient, constSlot(~(magnitude - 1)));
-				apply(Op::SUB_i64, x, product);
+				apply(quotient, Op::BAND_i64, quotient, constSlot(~(magnitude - 1)));
+				apply(quotient, Op::SUB_i64, x, quotient);
 				out_.code.back().a = defineResult(id);
 				return true;
 			}
-			quotient = apply(Op::SHR_i64, quotient, constSlot(log));
+			apply(quotient, Op::SHR_i64, quotient, constSlot(log));
 		} else {
 			// the quotient by the magnitude, still rounded down for a negative dividend
 			const auto narrow =
 			    bits < 64 ? narrowMagic(magnitude, isUnsigned ? bits : bits - 1, !isUnsigned) : NarrowMagic {};
 			if (narrow.fits) {
-				quotient = apply(Op::MUL_i64, x, constSlot(narrow.multiplier));
-				quotient = apply(shiftRight, quotient, constSlot(narrow.shift));
+				apply(quotient, Op::MUL_i64, x, constSlot(narrow.multiplier));
+				apply(quotient, shiftRight, quotient, constSlot(narrow.shift));
 			} else {
 				// a 32-bit value is far below the precision of the 64-bit reciprocal: its product needs no correction
 				const auto wide = bits < 64    ? WideMagic {~uint64_t {0} / magnitude + 1, 0, false}
 				                  : isUnsigned ? unsignedMagic(magnitude)
 				                               : signedMagic(magnitude);
-				quotient = apply(isUnsigned ? Op::MULHI_ui64 : Op::MULHI_i64, x, constSlot(wide.multiplier));
+				apply(quotient, isUnsigned ? Op::MULHI_ui64 : Op::MULHI_i64, x, constSlot(wide.multiplier));
 				unsigned shift = wide.shift;
 				if (wide.add && isUnsigned) {
-					auto half = apply(Op::SUB_i64, x, quotient);
-					half = apply(Op::SHR_ui64, half, constSlot(1));
-					quotient = apply(Op::ADD_i64, quotient, half);
+					apply(other, Op::SUB_i64, x, quotient);
+					apply(other, Op::SHR_ui64, other, constSlot(1));
+					apply(quotient, Op::ADD_i64, quotient, other);
 					--shift;
 				} else if (wide.add) {
-					quotient = apply(Op::ADD_i64, quotient, x);
+					apply(quotient, Op::ADD_i64, quotient, x);
 				}
 				if (shift != 0) {
-					quotient = apply(shiftRight, quotient, constSlot(shift));
+					apply(quotient, shiftRight, quotient, constSlot(shift));
 				}
 			}
 			if (!isUnsigned) {
-				const auto sign = apply(Op::SHR_ui64, x, constSlot(63));
-				quotient = apply(Op::ADD_i64, quotient, sign);
+				apply(other, Op::SHR_ui64, x, constSlot(63));
+				apply(quotient, Op::ADD_i64, quotient, other);
 			}
 		}
 		if (!isDiv) {
 			// x - quotient * |d|, whatever the sign of the divisor
-			const auto product = magnitude <= 32767 ? apply(Op::MUL_imm_i64, quotient, static_cast<uint16_t>(magnitude))
-			                                        : apply(Op::MUL_i64, quotient, constSlot(magnitude));
-			apply(Op::SUB_i64, x, product);
+			if (magnitude <= 32767) {
+				apply(quotient, Op::MUL_imm_i64, quotient, static_cast<uint16_t>(magnitude));
+			} else {
+				apply(quotient, Op::MUL_i64, quotient, constSlot(magnitude));
+			}
+			apply(quotient, Op::SUB_i64, x, quotient);
 		} else if (negative) {
-			apply(Op::SUB_i64, constSlot(0), quotient);
+			apply(quotient, Op::SUB_i64, constSlot(0), quotient);
 		}
+		// (an unsigned 64-bit quotient may need no more than the product)
 		out_.code.back().a = defineResult(id);
 		return true;
 	}
@@ -1614,8 +1738,9 @@ private:
 			const uint32_t* list = m_.extra.data() + inst.c;
 			for (uint32_t i = 0; i < list[0]; ++i) {
 				const uint32_t parameter = blocks_[inst.a].first + i;
-				if (uses_.useCount(parameter) != 0 && (!nir::isValueRef(list[1 + i]) || values_[list[1 + i]].folded ||
-				                                       values_[list[1 + i]].classRoot != values_[parameter].classRoot ||
+				const nir::Ref value = aliased(list[1 + i]);
+				if (uses_.useCount(parameter) != 0 && (!nir::isValueRef(value) || values_[value].folded ||
+				                                       values_[value].classRoot != values_[parameter].classRoot ||
 				                                       extensionOnEdge(parameter, list[1 + i]) != Extension::None)) {
 					return b;
 				}
@@ -2056,12 +2181,16 @@ private:
 			values_[block.first + k].reg = args.at(k);
 		}
 		const uint32_t ret = block.first + block.count - 1;
-		const nir::Ref result = insts_[ret].a;
+		const nir::Ref result = insts_[ret].a == nir::NONE ? nir::NONE : aliased(insts_[ret].a);
 		size_t start = SIZE_MAX; // of the instruction that computes the result, if nothing follows it
 		for (uint32_t k = block.first + block.argCount; k < ret; ++k) {
 			if (!values_[k].folded) {
-				start = k == result ? out_.code.size() : SIZE_MAX;
+				start = out_.code.size();
 				lowerInstruction(k);
+				// (`addsToPrevious` writes it with the instruction in front)
+				start = k != result                                             ? SIZE_MAX
+				        : start == out_.code.size() && addsImmediate(start - 1) ? start - 1
+				                                                                : start;
 				releaseAfter(k);
 			}
 		}

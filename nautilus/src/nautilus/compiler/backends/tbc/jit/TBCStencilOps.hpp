@@ -240,10 +240,10 @@ struct opLoadIndexed : Operands<T, None, uint64_t, I> {
 	}
 };
 /// `a += b[c]`
-template <class T, class I>
+template <class T, class I, class Element = T>
 struct opAddIndexed : Operands<T, T, uint64_t, I> {
 	static T run(T sum, uint64_t base, I index, None) {
-		return opAdd<T>::run({}, sum, opLoadIndexed<T, I>::run({}, base, index, {}), {});
+		return opAdd<T>::run({}, sum, T {opLoadIndexed<Element, I>::run({}, base, index, {})}, {});
 	}
 };
 /// `a += b * c`, rounded after the multiplication (the stencils are compiled with -ffp-contract=off).

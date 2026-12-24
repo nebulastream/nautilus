@@ -132,12 +132,14 @@ namespace nautilus::compiler::tbc {
 	TBC_INDEXED_ROW(X, STOREX, opStoreIndexed, int64_t, i64)
 
 // Accumulation, two instructions of an aggregation in one: `a += [b + index(c) * sizeof(T)]`, in the order of the index
-// and value types of LOADX, and `a += b * c`. These are the only opcodes that also read the register they write.
+// and value types of LOADX (and an i64 sum of i32 elements), and `a += b * c`. These are the only opcodes that also
+// read the register they write.
 #define TBC_ACCUMULATE_ROW(X, I, IN)                                                                                   \
 	X(ADDX_i32_##IN, (opAddIndexed<int32_t, I>) )                                                                      \
 	X(ADDX_i64_##IN, (opAddIndexed<int64_t, I>) )                                                                      \
 	X(ADDX_f32_##IN, (opAddIndexed<float, I>) )                                                                        \
-	X(ADDX_f64_##IN, (opAddIndexed<double, I>) )
+	X(ADDX_f64_##IN, (opAddIndexed<double, I>) )                                                                       \
+	X(ADDX_i32to64_##IN, (opAddIndexed<int64_t, I, int32_t>) )
 
 #define TBC_ACCUMULATE_LIST(X)                                                                                         \
 	TBC_ACCUMULATE_ROW(X, int32_t, i32)                                                                                \
@@ -437,7 +439,7 @@ static_assert(opIndex(Op::SELECT_GE_f64) == opIndex(Op::SELECT_EQ_f32) + 11);
 static_assert(opIndex(Op::LOOP_GE_ui64) == opIndex(Op::LOOP_EQ_i32) + 19);
 static_assert(opIndex(Op::LOADX_f64_i64) == opIndex(Op::LOADX_i8_i32) + 17);
 static_assert(opIndex(Op::STOREX_f64_i64) == opIndex(Op::STOREX_i8_i32) + 17);
-static_assert(opIndex(Op::ADDX_f64_i64) == opIndex(Op::ADDX_i32_i32) + 11);
+static_assert(opIndex(Op::ADDX_i32to64_i64) == opIndex(Op::ADDX_i32_i32) + 14);
 static_assert(opIndex(Op::MULADD_f64) == opIndex(Op::MULADD_i32) + 3);
 static_assert(opIndex(Op::FTOI_f64_i8) == opIndex(Op::FTOI_f32_i8) + 8);
 static_assert(opIndex(Op::MULHI_ui64) == opIndex(Op::MULHI_i64) + 1);

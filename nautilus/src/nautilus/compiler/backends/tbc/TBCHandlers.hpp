@@ -202,12 +202,13 @@ inline void opLoadIndexed(const Instr& i, uint64_t* fp) {
 	std::memcpy(&value, reinterpret_cast<const void*>(addr), sizeof(T));
 	writeReg<T>(fp, i.a, value);
 }
-template <class T, class I>
+template <class T, class I, class Element = T>
 inline void opAddIndexed(const Instr& i, uint64_t* fp) {
 	const auto address =
-	    readReg<uint64_t>(fp, i.b) + static_cast<uint64_t>(static_cast<int64_t>(readReg<I>(fp, i.c))) * sizeof(T);
-	T value;
-	std::memcpy(&value, reinterpret_cast<const void*>(address), sizeof(T));
+	    readReg<uint64_t>(fp, i.b) + static_cast<uint64_t>(static_cast<int64_t>(readReg<I>(fp, i.c))) * sizeof(Element);
+	Element element;
+	std::memcpy(&element, reinterpret_cast<const void*>(address), sizeof(Element));
+	const T value = element;
 	writeReg<T>(fp, i.a, wrappingArithmetic(readReg<T>(fp, i.a), value, [](auto a, auto b) { return a + b; }));
 }
 /// Rounds after the multiplication, like the two instructions that it stands for (-ffp-contract=off).
