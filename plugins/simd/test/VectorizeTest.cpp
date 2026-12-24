@@ -9,6 +9,7 @@
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <cstdlib>
+#include <numeric>
 
 using namespace nautilus;
 using namespace nautilus::nir;
@@ -161,6 +162,85 @@ TEST_CASE("random loops compute what they did before", "[nir][vectorize]") {
 	INFO(vectorizedLoops << " of " << loops << " loops were vectorized");
 	REQUIRE(vectorizedLoops > loops / 3);
 	SUCCEED();
+}
+
+namespace {
+
+/// A row that reads (l) and writes (s, x) columns of 32-bit values, in this order. They start as many bytes behind
+/// `%a`, and the written ones, if `known` is false, another `%d` bytes that the pass does not know.
+std::string neighbours(const char* order, bool known, int64_t writeAt, int64_t alsoAt) {
+	const auto address = [](const std::string& name, const char* base, int64_t at) {
+		return "  %" + name + "0 = add " + base + ", " + std::to_string(at) + ":i64\n  %" + name + " = add %" + name +
+		       "0, %o\n";
+	};
+	std::string body = "  %o = mul %i, 4:i64\n" + address("r", "%a", 0) + address("w", known ? "%a" : "%b", writeAt) +
+	                   address("x", known ? "%a" : "%b", alsoAt);
+	for (const char* c = order; *c != 0; ++c) {
+		body += *c == 'l'   ? "  %v = load %r : i32\n  %t = add %s, %v\n"
+		        : *c == 's' ? "  store %w, %ii\n"
+		                    : "  %y = bxor %ii, 77:i32\n  store %x, %y\n";
+	}
+	return R"(nir 1.0
+func export @kernel : (ptr, i64, i64) -> i32 {
+^b0(%a: ptr, %n: i64, %d: i64):
+  %b = add %a, %d
+  br ^b1(0:i64, 0:i32)
+^b1(%i: i64, %s: i32):
+  %more = cmp.lt.s %i, %n
+  condbr %more, ^b2, ^out
+^b2:
+  %ii = cast.trunc %i : i32
+)" + body + R"(  %next = add %i, 1:i64
+  br ^b1(%next, %t)
+^out:
+  ret %s
+}
+)";
+}
+
+} // namespace
+
+TEST_CASE("a step keeps the order of accesses to the same bytes", "[nir][vectorize]") {
+	// every distance at which two rows of a step can meet, known to the pass or only when the loop runs
+	const auto isa = GENERATE(VectorTarget::Isa::Avx512, VectorTarget::Isa::Neon);
+	const char* order = GENERATE("ls", "sl", "lsx", "sxl", "slx");
+	simd::VectorizeConfig config;
+	config.target = target(isa);
+	const int64_t lanes = config.target.bytes / 4, reach = 4 * lanes + 6;
+	uint32_t vectorized = 0, refused = 0;
+	for (int64_t distance = -reach; distance <= reach; ++distance) {
+		for (const bool known : {true, false}) {
+			if (known && distance % 2 != 0) {
+				continue;
+			}
+			const auto m = parseOk(neighbours(order, known, known ? distance : 0, known ? 2 * distance : -12));
+			std::string notes;
+			const auto changed = apply(simd::makeVectorizePass(config), m, &notes);
+			(changed ? vectorized : refused) += known ? 1 : 0;
+			REQUIRE((changed.has_value() || known));
+			if (!changed) {
+				CHECK((notes.find("a row depends on one that the same step does") != std::string::npos ||
+				       notes.find("reads back what the row has stored") != std::string::npos));
+				continue;
+			}
+			std::vector<uint8_t> before(1024), first, second;
+			std::iota(before.begin(), before.end(), uint8_t(1));
+			const auto run = [&](const Module& module, std::vector<uint8_t>& memory) {
+				memory = before;
+				const std::vector<uint64_t> args {reinterpret_cast<uint64_t>(memory.data() + 300),
+				                                  static_cast<uint64_t>(3 * lanes + 2),
+				                                  static_cast<uint64_t>(known ? 0 : distance)};
+				return test::Evaluator(module).call("kernel", args);
+			};
+			const auto want = run(m, first), got = run(*changed, second);
+			INFO("distance " << distance << " known " << known << " order " << order << "\n" << notes << print(*changed));
+			REQUIRE(want == got);
+			REQUIRE(first == second);
+		}
+	}
+	// (a loop that reads ahead of what it writes, or far behind, is one)
+	REQUIRE(vectorized > 0);
+	REQUIRE(refused > 0);
 }
 
 namespace {

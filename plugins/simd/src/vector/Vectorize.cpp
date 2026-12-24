@@ -1,5 +1,6 @@
 #include "nautilus/passes/Cfg.hpp"
 #include "vector/InstEmitter.hpp"
+#include "vector/Table.hpp"
 #include "vector/VectorPasses.hpp"
 #include <algorithm>
 #include <array>
@@ -86,10 +87,57 @@ struct Range {
 	uint32_t size = 0;
 	int64_t perState = 0;
 	uint32_t state = 0;
+	bool behindStore = false; ///< a load that a row does behind a store
 };
 
 /// The address of an access that is not a column: equal keys are equal addresses in every row.
 using AddressKey = std::tuple<Ref, int64_t, std::vector<Ref>>;
+
+/// An instruction in one of the pieces of code that are put together.
+struct CodeKey {
+	const void* where = nullptr;
+	uint32_t a = 0, b = 0, c = 0;
+	uint16_t op = 0;
+	uint8_t type = 0, flags = 0;
+	friend bool operator==(const CodeKey&, const CodeKey&) = default;
+};
+uint64_t tableHash(const CodeKey& key) {
+	uint64_t h = reinterpret_cast<uintptr_t>(key.where) ^ (uint64_t(key.op) << 48 | uint64_t(key.type) << 40 | key.flags);
+	h = (h ^ (uint64_t(key.a) << 32 | key.b)) * uint64_t(0x9E3779B97F4A7C15);
+	h = (h ^ h >> 32 ^ key.c) * uint64_t(0x9E3779B97F4A7C15);
+	return h;
+}
+
+/// `op` of two masks.
+struct MaskParts {
+	VOp op = VOp::BAnd;
+	Ref a = NONE, b = NONE;
+};
+
+/// What the vectorizer remembers of a loop. One of them serves all loops of a function.
+struct Memory {
+	Table<CodeKey, Ref> known; ///< the instructions made so far
+	Table<Ref, Val> values;
+	Table<Ref, MaskParts> maskParts;               ///< the masks that maskAnd and maskOr have made
+	Table<std::pair<Ref, Ref>, bool> within;       ///< the answers of within()
+	Table<Ref, Ref> oneIf;                         ///< an integer vector that is 1 where the mask is set, else 0
+	Table<Ref, std::pair<Ref, Ref>> valueIf;       ///< a float vector that is a value where the mask is set, else +0
+	Table<Ref, AddressKey> gathered;               ///< a gathered vector and where it comes from
+	Table<Ref, std::pair<Ref, Ref>> sums;          ///< a vector and the two it is the sum of
+	std::vector<uint32_t> used;                    ///< by uid: the round in which it was found to be used
+	uint32_t round = 0;
+
+	void clear() {
+		known.clear();
+		values.clear();
+		maskParts.clear();
+		within.clear();
+		oneIf.clear();
+		valueIf.clear();
+		gathered.clear();
+		sums.clear();
+	}
+};
 
 struct Found {
 	bool filter = false, append = false, gather = false, column = false, orderedSum = false, filteredSum = false,
@@ -100,8 +148,9 @@ struct Found {
 class LoopVectorizer {
 public:
 	LoopVectorizer(MutableFunction& fn, const nir::Module& m, InstEmitter& e, const VectorizeConfig& config,
-	               const Cfg& cfg, const Loop& loop, uint32_t preheader)
-	    : fn_(fn), m_(m), e_(e), config_(config), cfg_(cfg), loop_(loop), index_(fn.blockIndex()),
+	               const Cfg& cfg, const Loop& loop, uint32_t preheader, const std::vector<uint32_t>& blockIndex,
+	               Memory& memory)
+	    : fn_(fn), m_(m), e_(e), config_(config), cfg_(cfg), loop_(loop), index_(blockIndex), memory_(memory),
 	      header_(fn.blocks[loop.header]), preheader_(index_[preheader]) {
 	}
 
@@ -110,17 +159,34 @@ public:
 		if (!findCounter() || !supported()) {
 			return false;
 		}
-		// the first round finds the widest value of a row and the ranges that are written
-		lanesPerStep_ = std::max(config_.target.bytes / 8, 2u);
-		if (!recognize()) {
-			return false;
+		// A round needs to know the widest value of a row, whether it adds floats in order and which ranges are written
+		// while a lookup reads. The types of the loop say it nearly always, so one round does; the round itself tells if
+		// they did not, and is done again.
+		uint32_t widest = 0;
+		bool ordered = false;
+		guess(widest, ordered);
+		for (uint32_t round = 0;; ++round) {
+			if (round == 8) {
+				bad("no number of rows per step fits"); // (not reached: every round knows more)
+				return false;
+			}
+			lanesPerStep_ = lanesFor(widest, ordered);
+			if (!recognize()) {
+				return false;
+			}
+			const size_t windows = config_.noOverlap || !found_.gather ? 0 : stores_.size();
+			if (tooWide_) {
+				widest = widest_; // (more than before: this ends)
+				continue;
+			}
+			if (lanesPerStep_ == lanesFor(widest_, found_.orderedSum) && windows_ == windows) {
+				break;
+			}
+			widest = widest_;
+			ordered = found_.orderedSum;
+			windows_ = windows;
 		}
-		// a float sum is added up value by value beside the vectors, and that is up to 1.7 times slower while a CPU
-		// works on 64-byte vectors
-		const uint32_t bytes = found_.orderedSum ? std::min(config_.target.bytes, 32u) : config_.target.bytes;
-		lanesPerStep_ = std::min(bytes / std::max(widest_, 4u), simd::MAX_LANES);
-		windows_ = config_.noOverlap || !found_.gather ? 0 : stores_.size();
-		if (!recognize()) {
+		if (!judge()) {
 			return false;
 		}
 		build(made);
@@ -157,7 +223,8 @@ private:
 	const VectorizeConfig& config_;
 	const Cfg& cfg_;
 	const Loop& loop_;
-	std::vector<uint32_t> index_;
+	const std::vector<uint32_t>& index_;
+	Memory& memory_;
 	const MBlock& header_;
 	uint32_t preheader_;
 
@@ -171,6 +238,7 @@ private:
 	uint32_t compare_ = NONE; ///< the compare of the header
 
 	uint32_t lanesPerStep_ = 0, widest_ = 0;
+	bool tooWide_ = false; ///< a value of the round is wider than a lane may be
 	size_t windows_ = 0;
 
 	// the code of one round
@@ -178,19 +246,7 @@ private:
 	MBlock head_;
 	Ref row_ = NONE;
 	std::vector<Ref> state_; ///< per header argument: the argument of the vector loop
-	std::map<std::tuple<const void*, uint16_t, uint8_t, uint8_t, uint32_t, uint32_t, uint32_t>, Ref> known_;
-	std::map<uint32_t, Val> val_;
 	std::map<uint32_t, int64_t> induction_;
-	struct MaskParts {
-		VOp op;
-		Ref a, b;
-	};
-	std::map<Ref, MaskParts> maskParts_;         ///< the masks that maskAnd and maskOr have made
-	std::map<std::pair<Ref, Ref>, bool> within_; ///< the answers of within()
-	std::map<Ref, Ref> oneIf_;                   ///< an integer vector that is 1 where the mask is set, else 0
-	std::map<Ref, std::pair<Ref, Ref>> valueIf_; ///< a float vector that is a value where the mask is set, else +0
-	std::map<Ref, AddressKey> gathered_;         ///< a gathered vector and where it comes from
-	std::map<Ref, std::pair<Ref, Ref>> sum_;     ///< a vector and the two it is the sum of
 	std::vector<Range> loads_, stores_;
 	std::vector<std::pair<size_t, Ref>> appendMask_; ///< per append: its store range, and its mask
 	std::vector<Ref> window_;                        ///< per store range: where the step writes, as an integer
@@ -318,6 +374,35 @@ private:
 		return reasons_.empty();
 	}
 
+	/// The rows of a step whose widest value has `widest` bytes.
+	[[nodiscard]] uint32_t lanesFor(uint32_t widest, bool orderedSum) const {
+		// a float sum is added up value by value beside the vectors, and that is up to 1.7 times slower while a CPU
+		// works on 64-byte vectors
+		const uint32_t bytes = orderedSum ? std::min(config_.target.bytes, 32u) : config_.target.bytes;
+		return std::min(bytes / std::max(widest, 4u), simd::MAX_LANES);
+	}
+
+	/// The widest value of a row and whether floats are summed, as the instructions show it.
+	void guess(uint32_t& widest, bool& orderedSum) const {
+		const Ref counter = header_.insts[counter_].uid;
+		const auto see = [&](TypeId t) {
+			widest = std::max(widest, t == TypeId::Bool ? 1 : nir::sizeOf(elemOf(t)));
+		};
+		for (const uint32_t b : loop_.body) {
+			for (const auto& mi : fn_.blocks[b].insts) {
+				const auto op = static_cast<Op>(mi.inst.op);
+				if (op == Op::Load || (op == Op::Cast && mi.inst.a != counter)) {
+					see(static_cast<TypeId>(mi.inst.type));
+				} else if (op == Op::Store) {
+					see(e_.typeOf(mi.inst.b));
+				}
+			}
+		}
+		for (uint32_t k = 0; k < header_.argCount(); ++k) {
+			orderedSum |= nir::isFloat(static_cast<TypeId>(header_.insts[k].inst.type));
+		}
+	}
+
 	// ---- emission ------------------------------------------------------------------------------------------------
 
 	/// Emits with `make` into `where`, reusing an equal instruction that is already there.
@@ -329,10 +414,10 @@ private:
 		Ref r = make();
 		if (where.size() == size + 1 && where.back().list.empty()) {
 			const auto& i = where.back().inst;
-			const auto [it, fresh] = known_.try_emplace({&where, i.op, i.type, i.flags, i.a, i.b, i.c}, r);
+			const auto [known, fresh] = memory_.known.add({&where, i.a, i.b, i.c, i.op, i.type, i.flags}, r);
 			if (!fresh) {
 				where.pop_back();
-				r = it->second;
+				r = *known;
 			}
 		}
 		e_.at = before;
@@ -355,6 +440,7 @@ private:
 		const auto elem = elemOf(t);
 		if (elem != TypeId::Bool) {
 			widest_ = std::max(widest_, nir::sizeOf(elem));
+			tooWide_ |= widest_ * lanesPerStep_ > config_.target.bytes;
 		}
 		return simd::typeOf(elem, lanesPerStep_);
 	}
@@ -391,7 +477,7 @@ private:
 			return a;
 		}
 		const Ref m = vector(VOp::BAnd, maskType(), a, b);
-		maskParts_[m] = {VOp::BAnd, a, b};
+		memory_.maskParts.set(m, {VOp::BAnd, a, b});
 		return m;
 	}
 	Ref maskOr(Ref a, Ref b) {
@@ -405,7 +491,7 @@ private:
 			return a;
 		}
 		const Ref m = vector(VOp::BOr, maskType(), a, b);
-		maskParts_[m] = {VOp::BOr, a, b};
+		memory_.maskParts.set(m, {VOp::BOr, a, b});
 		return m;
 	}
 	/// Whether the way the masks were made shows that every row of `a` is one of `b`. An update under a few filters
@@ -414,19 +500,19 @@ private:
 		if (a == b) {
 			return true;
 		}
-		const auto [known, fresh] = within_.try_emplace(std::pair(a, b), false);
-		if (!fresh) {
-			return known->second;
+		if (const auto [known, fresh] = memory_.within.add({a, b}, false); !fresh) {
+			return *known;
 		}
 		bool is = false;
-		if (const auto it = maskParts_.find(b); it != maskParts_.end() && it->second.op == VOp::BOr) {
-			is = within(a, it->second.a) || within(a, it->second.b);
+		if (const auto* parts = memory_.maskParts.find(b); parts != nullptr && parts->op == VOp::BOr) {
+			is = within(a, parts->a) || within(a, parts->b);
 		}
-		if (const auto it = maskParts_.find(a); !is && it != maskParts_.end()) {
-			const auto& [op, x, y] = it->second;
+		if (const auto* parts = memory_.maskParts.find(a); !is && parts != nullptr) {
+			const auto& [op, x, y] = *parts;
 			is = op == VOp::BAnd ? within(x, b) || within(y, b) : within(x, b) && within(y, b);
 		}
-		return within_[std::pair(a, b)] = is;
+		memory_.within.set({a, b}, is);
+		return is;
 	}
 	Ref maskNot(Ref a) {
 		return vector(VOp::BNot, maskType(), a);
@@ -525,15 +611,8 @@ private:
 		for (auto* code : {&once_, &splats_, &windowCode_, &body_, &writes_}) {
 			code->clear();
 		}
-		known_.clear();
-		val_.clear();
+		memory_.clear();
 		induction_.clear();
-		maskParts_.clear();
-		within_.clear();
-		oneIf_.clear();
-		valueIf_.clear();
-		gathered_.clear();
-		sum_.clear();
 		loads_.clear();
 		stores_.clear();
 		appendMask_.clear();
@@ -544,6 +623,7 @@ private:
 		found_ = {};
 		conflict_ = NONE;
 		widest_ = 0;
+		tooWide_ = false;
 		for (size_t i = 0; i < windows_; ++i) {
 			window_.push_back(e_.reserve(TypeId::I64));
 		}
@@ -576,22 +656,26 @@ private:
 				v.state = k;
 				state_[k] = e_.blockArg(type);
 			}
-			val_[uid] = v;
+			memory_.values.set(uid, std::move(v));
 		}
 		walk();
-		if (!reasons_.empty()) {
-			return false;
+		if (reasons_.empty() && !tooWide_) {
+			finishStates();
 		}
-		finishStates();
-		removeDead();
-		judge();
+		if (tooWide_) {
+			reasons_.clear(); // the round is done again
+			return true;
+		}
+		if (reasons_.empty()) {
+			removeDead();
+		}
 		return reasons_.empty();
 	}
 
 	Val valueOf(Ref r) const {
-		const auto it = nir::isValueRef(r) ? val_.find(r) : val_.end();
+		const auto* known = nir::isValueRef(r) ? memory_.values.find(r) : nullptr;
 		// what the loop does not define is the same for all rows
-		return it != val_.end() ? it->second : uniform(r, e_.typeOf(r));
+		return known != nullptr ? *known : uniform(r, e_.typeOf(r));
 	}
 
 	struct Edge {
@@ -599,36 +683,47 @@ private:
 		std::vector<Val> args;
 	};
 
+	using Edges = std::vector<std::vector<Edge>>; ///< into the blocks of the body, by their position in it
+	[[nodiscard]] size_t inLoop(uint32_t block) const {
+		return static_cast<size_t>(std::lower_bound(loop_.body.begin(), loop_.body.end(), block) - loop_.body.begin());
+	}
+
 	/// The blocks of the body in execution order, each under the mask of the rows that reach it.
 	void walk() {
-		std::map<uint32_t, Ref> mask;
-		std::map<uint32_t, std::vector<Edge>> edges;
+		struct Block {
+			bool reached = false;
+			Ref mask = NONE;
+		};
+		std::vector<Block> state(loop_.body.size());
+		Edges edges(loop_.body.size());
 		const uint32_t latch = loop_.latches[0];
-		mask[loop_.header] = NONE;
 		for (const uint32_t b : cfg_.rpo) {
 			if (!loop_.inBody[b]) {
 				continue;
 			}
 			const auto& block = fn_.blocks[b];
+			auto& here = state[inLoop(b)];
 			if (b != loop_.header) {
-				const auto& in = edges[b];
+				const auto& in = edges[inLoop(b)];
 				if (in.empty()) {
 					continue; // the arm of a minimum or maximum
 				}
 				const uint32_t above = cfg_.idom[b];
-				if (mask.count(above) != 0 && postdominates(b, above, latch)) {
-					mask[b] = mask[above];
+				const auto& dominator = state[inLoop(above)]; // (in the loop, as the header dominates)
+				if (dominator.reached && postdominates(b, above, latch)) {
+					here.mask = dominator.mask;
 				} else {
 					Ref m = in[0].mask;
 					for (size_t i = 1; i < in.size(); ++i) {
 						m = maskOr(m, in[i].mask);
 					}
-					mask[b] = m;
+					here.mask = m;
 				}
 				for (uint32_t k = 0; k < block.argCount(); ++k) {
-					val_[block.insts[k].uid] = merge(in, k);
+					memory_.values.set(block.insts[k].uid, merge(in, k));
 				}
 			}
+			here.reached = true;
 			for (const auto& mi : block.insts) {
 				if (static_cast<Op>(mi.inst.op) == Op::BlockArg || &mi == &block.terminator()) {
 					continue;
@@ -636,21 +731,21 @@ private:
 				if (mi.uid == compare_) {
 					boundRef_ = bound();
 					// (its value is known in every row that runs)
-					val_[mi.uid] = uniform(e_.constant(TypeId::Bool, bodyOnTrue_ ? 1 : 0), TypeId::Bool);
+					memory_.values.set(mi.uid, uniform(e_.constant(TypeId::Bool, bodyOnTrue_ ? 1 : 0), TypeId::Bool));
 					continue;
 				}
 				e_.location = mi.location;
 				e_.region = mi.region;
-				row(mi, mask[b]);
-				if (!reasons_.empty()) {
+				row(mi, here.mask);
+				if (!reasons_.empty() || tooWide_) {
 					return;
 				}
 			}
 			if (b == loop_.header) {
 				headerOnce_ = once_.size();
 			}
-			leave(b, mask[b], edges);
-			if (!reasons_.empty()) {
+			leave(b, here.mask, edges);
+			if (!reasons_.empty() || tooWide_) {
 				return;
 			}
 		}
@@ -666,7 +761,7 @@ private:
 	}
 
 	/// The edges that leave block `b`.
-	void leave(uint32_t b, Ref mask, std::map<uint32_t, std::vector<Edge>>& edges) {
+	void leave(uint32_t b, Ref mask, Edges& edges) {
 		for (const uint32_t to : cfg_.succs[b]) {
 			if (loop_.inBody[to] && to != loop_.header && cfg_.rpoNumber[to] <= cfg_.rpoNumber[b]) {
 				bad("a cycle with two entries");
@@ -686,7 +781,7 @@ private:
 			if (to == loop_.header) {
 				next_ = args(t.list, 1, t.list[0]);
 			} else {
-				edges[to].push_back({mask, args(t.list, 1, t.list[0])});
+				edges[inLoop(to)].push_back({mask, args(t.list, 1, t.list[0])});
 			}
 			return;
 		}
@@ -697,7 +792,7 @@ private:
 		const uint32_t count = t.list[1], yes = index_[t.inst.b], no = index_[t.list[2 + count]];
 		const auto yesArgs = args(t.list, 2, count), noArgs = args(t.list, 4 + count, t.list[3 + count]);
 		if (b == loop_.header) {
-			edges[bodyOnTrue_ ? yes : no].push_back({NONE, bodyOnTrue_ ? yesArgs : noArgs});
+			edges[inLoop(bodyOnTrue_ ? yes : no)].push_back({NONE, bodyOnTrue_ ? yesArgs : noArgs});
 			return;
 		}
 		const Val condition = valueOf(t.inst.a);
@@ -724,7 +819,7 @@ private:
 			if (yesTo == loop_.header) {
 				next_ = std::move(yesValues);
 			} else {
-				edges[yesTo].push_back({mask, std::move(yesValues)});
+				edges[inLoop(yesTo)].push_back({mask, std::move(yesValues)});
 			}
 			return;
 		}
@@ -738,20 +833,21 @@ private:
 		}
 		found_.filter = true;
 		const Ref yesMask = maskAnd(mask, c), noMask = maskAnd(mask, maskNot(c));
-		edges[yes].push_back({yesMask, yesArgs});
-		edges[no].push_back({noMask, noArgs});
+		edges[inLoop(yes)].push_back({yesMask, yesArgs});
+		edges[inLoop(no)].push_back({noMask, noArgs});
 	}
 
 	/// Whether every path of a row from block `d` passes block `b`.
 	bool postdominates(uint32_t b, uint32_t d, uint32_t latch) const {
 		std::vector<uint32_t> work {d};
-		std::set<uint32_t> seen;
+		std::vector<char> seen(loop_.body.size(), 0);
 		while (!work.empty()) {
 			const uint32_t x = work.back();
 			work.pop_back();
-			if (x == b || !seen.insert(x).second) {
+			if (x == b || seen[inLoop(x)] != 0) {
 				continue;
 			}
+			seen[inLoop(x)] = 1;
 			if (x == latch) {
 				return false;
 			}
@@ -887,7 +983,7 @@ private:
 		const auto type = static_cast<TypeId>(inst.type);
 		const auto set = [&](Val v) {
 			v.type = type;
-			val_[mi.uid] = std::move(v);
+			memory_.values.set(mi.uid, std::move(v));
 		};
 		if (inst.op >= nir::FIRST_EXTENSION_OP) {
 			bad("an extension operation");
@@ -1038,7 +1134,7 @@ private:
 		switch (op) {
 		case Op::Add: {
 			const auto r = same(VOp::Add);
-			sum_[r.ref] = {v[0], v[1]};
+			memory_.sums.set(r.ref, {v[0], v[1]});
 			return r;
 		}
 		case Op::Sub:
@@ -1090,9 +1186,9 @@ private:
 			const auto r = lane(vector(VOp::Select, vectorOf(type), v[0], v[1], v[2]), type);
 			if (ops[2].kind == Val::Uniform && e_.isConst(ops[2].ref, 0)) {
 				if (nir::isFloat(type)) {
-					valueIf_[r.ref] = {v[0], v[1]};
+					memory_.valueIf.set(r.ref, {v[0], v[1]});
 				} else if (ops[1].kind == Val::Uniform && e_.isConst(ops[1].ref, 1)) {
-					oneIf_[r.ref] = v[0];
+					memory_.oneIf.set(r.ref, v[0]);
 				}
 			}
 			return r;
@@ -1106,7 +1202,7 @@ private:
 				const Ref one = splat(type, kind == 1 ? 1 : ~uint64_t(0)), zero = splat(type, 0);
 				const auto r = lane(vector(VOp::Select, vectorOf(type), v[0], one, zero), type);
 				if (kind == 1) {
-					oneIf_[r.ref] = v[0];
+					memory_.oneIf.set(r.ref, v[0]);
 				}
 				return r;
 			}
@@ -1115,8 +1211,8 @@ private:
 				return lane(vector(VOp::Cmp, maskType(), low, splat(from, 0), 0, 1), type);
 			}
 			const auto r = lane(vector(VOp::Cast, vectorOf(type), v[0], 0, 0, kind), type);
-			if (kind <= 1 && oneIf_.count(v[0]) != 0) {
-				oneIf_[r.ref] = oneIf_[v[0]];
+			if (const auto* mask = memory_.oneIf.find(v[0]); kind <= 1 && mask != nullptr) {
+				memory_.oneIf.set(r.ref, Ref(*mask));
 			}
 			return r;
 		}
@@ -1246,19 +1342,19 @@ private:
 				if (u.value == NONE) {
 					return {};
 				}
-				if (const auto it = oneIf_.find(u.value); it != oneIf_.end()) {
+				if (const auto* one = memory_.oneIf.find(u.value); one != nullptr) {
 					// `+ (c ? 1 : 0)` counts the rows where c holds
-					u.mask = maskAnd(mask, it->second);
+					u.mask = maskAnd(mask, *one);
 					u.uniform = true;
 					u.value = e_.constant(by.type, minus ? ~uint64_t(0) : 1);
 				} else if (minus) {
 					u.value = isFloat ? vector(VOp::FNeg, vectorOf(type), u.value)
 					                  : vector(VOp::Sub, vectorOf(type), splat(type, 0), u.value);
-				} else if (const auto v = valueIf_.find(u.value);
-				           v != valueIf_.end() && e_.isConst(initial(s.state), 0)) {
+				} else if (const auto* v = memory_.valueIf.find(u.value);
+				           v != nullptr && e_.isConst(initial(s.state), 0)) {
 					// a sum that starts at +0 is never -0, so adding +0 for the other rows changes nothing
-					u.mask = maskAnd(mask, v->second.first);
-					u.value = v->second.second;
+					u.mask = maskAnd(mask, v->first);
+					u.value = v->second;
 				}
 			}
 			s.updates.push_back(u);
@@ -1316,7 +1412,7 @@ private:
 		const uint32_t size = nir::sizeOf(elem);
 		Ref v = NONE;
 		if (address.lanes.empty() && address.perRow == 0 && address.base != NONE) {
-			loads_.push_back({address.base, 0, size});
+			loads_.push_back({address.base, 0, size, 0, 0, !stores_.empty()});
 			if (mask == NONE) {
 				// the loop does not write it (or the checks send it to the original loop): read once
 				const Ref p = asPtr(address.base);
@@ -1337,11 +1433,12 @@ private:
 				return bad("reads back what the row has stored");
 			}
 			loads_.push_back(range);
+			loads_.back().behindStore = !stores_.empty();
 			const Ref p = column(address);
 			v = mask == NONE ? vector(VOp::Load, vectorOf(elem), p) : vector(VOp::LoadMasked, vectorOf(elem), p, mask);
 		} else {
 			if (address.lanes.empty()) {
-				loads_.push_back({address.base, address.perRow, size});
+				loads_.push_back({address.base, address.perRow, size, 0, 0, !stores_.empty()});
 			}
 			found_.gather |= !address.lanes.empty();
 			v = gather(address, elem, mask);
@@ -1421,7 +1518,7 @@ private:
 			}
 		}
 		const Ref v = vector(VOp::Gather, vectorOf(elem), base, offset, on);
-		gathered_[v] = {address.base, address.perRow, address.lanes};
+		memory_.gathered.set(v, {address.base, address.perRow, address.lanes});
 		return v;
 	}
 	std::vector<Range> lastStores_; ///< the stores of the round before
@@ -1491,14 +1588,14 @@ private:
 		}
 		const AddressKey key {address.base, address.perRow, address.lanes};
 		uint8_t add = 0;
-		if (const auto it = sum_.find(v); it != sum_.end()) {
+		if (const auto* parts = memory_.sums.find(v); parts != nullptr) {
 			const auto isOld = [&](Ref x) {
-				const auto g = gathered_.find(x);
-				return g != gathered_.end() && g->second == key;
+				const auto* from = memory_.gathered.find(x);
+				return from != nullptr && *from == key;
 			};
-			if (isOld(it->second.first) || isOld(it->second.second)) {
+			if (isOld(parts->first) || isOld(parts->second)) {
 				add = 1;
-				v = isOld(it->second.first) ? it->second.second : it->second.first;
+				v = isOld(parts->first) ? parts->second : parts->first;
 			}
 		}
 		// every update is done for all rows of the step before the next one
@@ -1705,105 +1802,247 @@ private:
 
 	/// Drops what nothing reads: the old value of a group update, an offset that became an address.
 	void removeDead() {
-		std::set<Ref> used;
+		auto& used = memory_.used;
+		const uint32_t round = ++memory_.round;
+		used.resize(std::max<size_t>(used.size(), fn_.nextUid), 0);
+		const auto useValue = [&](Ref r) {
+			if (nir::isValueRef(r)) {
+				used[r] = round;
+			}
+		};
 		const auto use = [&](const MInst& mi) {
-			forEachValue(mi, [&](const Ref& r) { used.insert(r); });
+			forEachValue(mi, useValue);
 		};
 		std::for_each(writes_.begin(), writes_.end(), use);
 		std::for_each(windowCode_.begin(), windowCode_.end(), use);
 		for (const auto& k : kept_) {
-			used.insert({k.next, k.sum, k.extremeMask, k.value});
-		}
-		for (const auto& b : buffers_) {
-			used.insert(b.mask);
-		}
-		used.insert(conflict_);
-		for (size_t i = body_.size(); i-- > 0;) {
-			const auto& mi = body_[i];
-			const bool effect = static_cast<Op>(mi.inst.op) == Op::Call;
-			if (!effect && used.count(mi.uid) == 0) {
-				body_.erase(body_.begin() + static_cast<std::ptrdiff_t>(i));
-			} else {
-				use(mi);
+			for (const Ref r : {k.next, k.sum, k.extremeMask, k.value}) {
+				useValue(r);
 			}
 		}
-		std::for_each(body_.begin(), body_.end(), use);
-		std::erase_if(splats_, [&](const MInst& mi) { return used.count(mi.uid) == 0; });
+		for (const auto& b : buffers_) {
+			useValue(b.mask);
+		}
+		useValue(conflict_);
+		bool dead = false;
+		for (size_t i = body_.size(); i-- > 0;) {
+			const auto& mi = body_[i];
+			if (used[mi.uid] == round || static_cast<Op>(mi.inst.op) == Op::Call) {
+				used[mi.uid] = round;
+				use(mi);
+			} else {
+				dead = true;
+			}
+		}
+		const auto drop = [&](std::vector<MInst>& code) {
+			std::erase_if(code, [&](const MInst& mi) { return used[mi.uid] != round; });
+		};
+		if (dead) {
+			drop(body_);
+		}
+		drop(splats_);
+		if (updated_.empty()) {
+			memory_.known.clear(); // (some of it is gone)
+			return;
+		}
 		for (const auto& mi : body_) {
-			const auto g = gathered_.find(mi.uid);
-			if (g != gathered_.end() && std::any_of(updated_.begin(), updated_.end(),
-			                                        [&](const GroupUpdate& u) { return u.key == g->second; })) {
+			const auto* from = memory_.gathered.find(mi.uid);
+			if (from != nullptr && std::any_of(updated_.begin(), updated_.end(),
+			                                   [&](const GroupUpdate& u) { return u.key == *from; })) {
 				bad("a row reads the group it updates");
 			}
 		}
-		known_.clear(); // (some of it is gone)
+		memory_.known.clear();
 	}
 
 	/// Whether the vector loop pays, and whether the checks ahead of it can work.
-	void judge() {
+	bool judge() {
 		if (!found_.column && !found_.gather && !found_.append && !found_.groups) {
 			bad("reads and writes no columns");
-			return;
+			return false;
 		}
 		if (!found_.groups && !found_.append && stores_.empty() &&
 		    std::none_of(kept_.begin(), kept_.end(),
 		                 [&](const Kept& k) { return k.next != state_[k.k] || k.sum != NONE; }) &&
 		    !buffers_.empty() && !found_.filteredSum) {
 			bad("only adds floats in row order, which vectors do not speed up");
-			return;
+			return false;
 		}
 		if (config_.target.vectorizesItself && !found_.filter && !found_.append && !found_.gather && !found_.groups) {
 			bad("a plain column loop, which the backend vectorizes");
-			return;
+			return false;
 		}
 		if (windows_ != 0 && !found_.filter && !found_.append) {
 			bad("lookups that would have to be checked against what the loop writes, and nothing else to gain");
-			return;
+			return false;
+		}
+		if (!findChecks()) {
+			bad("a row depends on one that the same step does");
+			return false;
 		}
 		if (config_.noOverlap) {
-			return;
+			checks_.clear();
+			return true;
 		}
 		const auto far = [](const Range& range) {
 			return range.perRow > MAX_STRIDE || range.perRow < -MAX_STRIDE;
 		};
 		if (std::any_of(loads_.begin(), loads_.end(), far) || std::any_of(stores_.begin(), stores_.end(), far)) {
 			bad("a row is too far from the next one to check for overlaps");
-			return;
+			return false;
 		}
-		found_.checks = checksNeeded().size();
+		found_.checks = checks_.size();
 		if (found_.checks > MAX_CHECKS) {
 			bad("needs too many overlap checks");
+			return false;
 		}
+		return true;
 	}
 
-	/// The pairs of ranges that must not overlap (or some of them, if they are too many).
-	std::vector<std::pair<Range, Range>> checksNeeded() {
-		std::vector<std::pair<Range, Range>> checks;
+	/// An address as a sum: equal sums are equal addresses. What it cannot take apart is a term.
+	struct Sum {
+		std::vector<std::pair<Ref, uint64_t>> terms; ///< values times factors, by value
+		uint64_t constant = 0;
+	};
+	/// Adds `r * factor`; at most `budget` instructions are looked through.
+	void addTo(Sum& sum, Ref r, uint64_t factor, uint32_t& budget) const {
+		if (const auto c = e_.constOf(r)) {
+			sum.constant += *c * factor;
+			return;
+		}
+		// (the uids in `once_` ascend)
+		const auto it = std::lower_bound(once_.begin(), once_.end(), r, [](const MInst& mi, Ref x) { return mi.uid < x; });
+		if (it != once_.end() && it->uid == r && elemOf(e_.typeOf(r)) == TypeId::I64 && budget != 0) {
+			--budget;
+			const auto& inst = it->inst;
+			const auto by = inst.b == NONE ? std::nullopt : e_.constOf(inst.b);
+			switch (static_cast<Op>(inst.op)) {
+			case Op::Add:
+				addTo(sum, inst.a, factor, budget);
+				return addTo(sum, inst.b, factor, budget);
+			case Op::Sub:
+				addTo(sum, inst.a, factor, budget);
+				return addTo(sum, inst.b, 0 - factor, budget);
+			case Op::Mul:
+				if (by) {
+					return addTo(sum, inst.a, factor * *by, budget);
+				}
+				break;
+			case Op::Shl:
+				if (by) {
+					return addTo(sum, inst.a, factor << (*by & 63), budget);
+				}
+				break;
+			case Op::Cast:
+				if ((inst.flags & 15) >= 10) { // between an integer and a pointer
+					return addTo(sum, inst.a, factor, budget);
+				}
+				break;
+			default:
+				break;
+			}
+		}
+		sum.terms.emplace_back(r, factor);
+	}
+	Sum sumOf(Ref r) const {
+		Sum sum;
+		uint32_t budget = 32;
+		if (r != NONE) {
+			addTo(sum, r, 1, budget);
+		}
+		std::sort(sum.terms.begin(), sum.terms.end());
+		size_t n = 0;
+		for (const auto& term : sum.terms) {
+			if (n != 0 && sum.terms[n - 1].first == term.first) {
+				sum.terms[n - 1].second += term.second;
+			} else {
+				sum.terms[n++] = term;
+			}
+		}
+		sum.terms.resize(n);
+		std::erase_if(sum.terms, [](const auto& term) { return term.second == 0; });
+		return sum;
+	}
+
+	/// Whether a step keeps the order of the accesses of columns `a`, which is written, and `b` to the same byte, when
+	/// b starts `distance` bytes behind a and both go on by `a.perRow` bytes per row.
+	[[nodiscard]] bool keepsOrder(const Range& a, const Range& b, bool bothWritten, int64_t distance) const {
+		const int64_t stride = a.perRow, size = a.size, other = b.size;
+		const int64_t step = stride * lanesPerStep_;
+		if (distance >= step + other || distance <= -step - size) {
+			return true; // no two rows of a step, whichever it is
+		}
+		// row q of a and row r of b share a byte if distance - size < (q - r) * stride < distance + other
+		for (int64_t ahead = 1 - static_cast<int64_t>(lanesPerStep_); ahead < lanesPerStep_; ++ahead) {
+			if (ahead * stride <= distance - size || ahead * stride >= distance + other) {
+				continue;
+			}
+			// a step makes all loads first, then its stores one after the other
+			if (bothWritten ? ahead > 0 : ahead < 0 || (ahead == 0 && distance != 0)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/// Two ranges, of which the first is written, and what must hold when the loop runs.
+	struct Check {
+		Range a, b;
+		bool bothWritten = false;
+		/// Columns that go on side by side: what matters is how far apart they start, not how long they are.
+		bool together = false;
+	};
+	/// Collects the pairs of ranges that must not overlap (or some of them, if they are too many). False if two of them
+	/// always do in a way that a vector loop does not keep: there is no point in checking that when the loop runs.
+	bool findChecks() {
+		checks_.clear();
+		std::map<Ref, Sum> sums;
+		const auto sum = [&](Ref base) -> const Sum& {
+			const auto [it, fresh] = sums.try_emplace(base);
+			if (fresh) {
+				it->second = sumOf(base);
+			}
+			return it->second;
+		};
 		const auto same = [](const Range& a, const Range& b) {
 			return a.base == b.base && a.perRow == b.perRow && a.size == b.size && a.perState == b.perState &&
 			       a.state == b.state;
 		};
-		const auto add = [&](const Range& a, const Range& b) {
+		const auto add = [&](const Range& a, const Range& b, bool bothWritten) {
 			// the same element in every row: the order within the row is kept
 			if (same(a, b) && a.perState == 0) {
-				return;
+				return true;
 			}
-			if (std::none_of(checks.begin(), checks.end(), [&](const auto& c) {
-				    return (same(c.first, a) && same(c.second, b)) || (same(c.first, b) && same(c.second, a));
+			const bool together = a.perState == 0 && b.perState == 0 && a.perRow == b.perRow && a.perRow == a.size;
+			if (together) {
+				const auto &from = sum(a.base), &to = sum(b.base);
+				if (from.terms == to.terms) {
+					return keepsOrder(a, b, bothWritten, static_cast<int64_t>(to.constant - from.constant));
+				}
+			}
+			if (std::none_of(checks_.begin(), checks_.end(), [&](const Check& c) {
+				    return (same(c.a, a) && same(c.b, b) && (c.bothWritten == bothWritten || !together)) ||
+				           (same(c.a, b) && same(c.b, a) && !together);
 			    })) {
-				checks.emplace_back(a, b);
+				checks_.push_back({a, b, bothWritten, together});
 			}
+			return true;
 		};
-		for (size_t i = 0; i < stores_.size() && checks.size() <= MAX_CHECKS; ++i) {
-			for (size_t l = 0; l < loads_.size() && checks.size() <= MAX_CHECKS; ++l) {
-				add(stores_[i], loads_[l]);
+		for (size_t i = 0; i < stores_.size() && checks_.size() <= MAX_CHECKS; ++i) {
+			for (size_t l = 0; l < loads_.size() && checks_.size() <= MAX_CHECKS; ++l) {
+				if (!add(stores_[i], loads_[l], false)) {
+					return false;
+				}
 			}
-			for (size_t j = i + 1; j < stores_.size() && checks.size() <= MAX_CHECKS; ++j) {
-				add(stores_[i], stores_[j]);
+			for (size_t j = i + 1; j < stores_.size() && checks_.size() <= MAX_CHECKS; ++j) {
+				if (!add(stores_[i], stores_[j], true)) {
+					return false;
+				}
 			}
 		}
-		return checks;
+		return true;
 	}
+	std::vector<Check> checks_;
 
 	// ---- the new blocks ------------------------------------------------------------------------------------------
 
@@ -2061,56 +2300,61 @@ private:
 		return more;
 	}
 
-	/// Whether no range that the loop writes overlaps another, as a bool.
+	Ref minus(Ref x, Ref y) {
+		return e_.isConst(y, 0) ? x : once([&] { return e_.op(Op::Sub, TypeId::I64, x, y); });
+	}
+	/// Whether no range that the loop writes overlaps another in a way that matters, as a bool.
 	Ref emitChecks(Ref rows) {
 		Ref ok = e_.constant(TypeId::Bool, 1);
-		std::map<std::tuple<Ref, int64_t, uint32_t, int64_t, uint32_t>, std::pair<Ref, Ref>> limits;
-		const auto limitsOf = [&](const Range& r) {
-			const auto [it, fresh] =
-			    limits.try_emplace({r.base, r.perRow, r.size, r.perState, r.state}, std::pair(NONE, NONE));
-			auto& known = it->second;
-			if (!fresh) {
-				return known;
-			}
-			known = limitsAt(r, rows);
-			// (the rows that do not access it may lie across address 0)
-			const auto [from, to] = known;
-			const Ref forward = once([&] { return e_.cmp(3 | 8, from, to); });
-			ok = once([&] { return e_.both(ok, forward); });
-			return known;
+		const auto require = [&](Ref x, Ref atLeast) {
+			const Ref holds = once([&] { return e_.cmp(5 | 8, x, atLeast); });
+			ok = once([&] { return e_.both(ok, holds); });
 		};
-		for (const auto& [a, b] : checksNeeded()) {
-			const auto x = limitsOf(a), y = limitsOf(b);
-			const Ref before = once([&] { return e_.cmp(3 | 8, x.second, y.first); });
-			const Ref after = once([&] { return e_.cmp(3 | 8, y.second, x.first); });
-			const Ref apart = once([&] { return e_.op(Op::Or, TypeId::Bool, before, after); });
-			ok = once([&] { return e_.both(ok, apart); });
+		const auto start = [&](const Range& r) {
+			return r.base == NONE ? e_.i64(0) : asInt(r.base);
+		};
+		for (const auto& c : checks_) {
+			if (c.together) {
+				// Row q of a, which is written, and row r of b share a byte if |a - b + (q - r) * stride| < size. That
+				// matters if q < r are rows of one step and b is read, as a step reads before it writes: a - b is then
+				// between 0 and a step. If b is written as well, it matters for q > r: b - a is. (As unsigned numbers;
+				// this holds as well for ranges that lie across address 0.)
+				const Ref distance = c.bothWritten ? minus(start(c.b), start(c.a)) : minus(start(c.a), start(c.b));
+				const int64_t step = int64_t(c.a.perRow) * (lanesPerStep_ - 1) + c.b.size;
+				// a row that reads a part of what it has written: a - b is above -size
+				const int64_t before = !c.bothWritten && c.b.behindStore ? int64_t(c.a.size) - 1 : 0;
+				const Ref from = once([&] { return e_.add(distance, e_.i64(before)); });
+				require(from, e_.i64(step + before));
+				continue;
+			}
+			// two pieces of the circle of the addresses: each starts behind the other one's end
+			const auto [x, lengthX] = pieceOf(c.a, rows);
+			const auto [y, lengthY] = pieceOf(c.b, rows);
+			require(minus(y, x), lengthX);
+			require(minus(x, y), lengthY);
 		}
 		return ok;
 	}
 
-	/// The first address of a range that `rows` rows use, and the one behind it.
-	std::pair<Ref, Ref> limitsAt(const Range& r, Ref rows) {
-		const Ref from = r.base == NONE ? e_.i64(0) : asInt(r.base), size = e_.i64(r.size);
+	/// The first address of a range that `rows` rows use, and its length.
+	std::pair<Ref, Ref> pieceOf(const Range& r, Ref rows) {
+		const Ref from = r.base == NONE ? e_.i64(0) : asInt(r.base);
 		if (r.perState != 0) {
 			const Ref cursor = asInt(initial(r.state));
-			const Ref first =
-			    once([&] { return e_.add(from, once([&] { return e_.mul(cursor, e_.i64(r.perState)); })); });
-			const Ref length = once([&] { return e_.mul(rows, size); });
-			return {first, once([&] { return e_.add(first, length); })};
+			const Ref offset = once([&] { return e_.mul(cursor, e_.i64(r.perState)); });
+			return {once([&] { return e_.add(from, offset); }), once([&] { return e_.mul(rows, e_.i64(r.size)); })};
 		}
 		if (r.perRow == 0) {
-			return {from, once([&] { return e_.add(from, size); })};
+			return {from, e_.i64(r.size)};
 		}
-		// the first element to the end of the last one, in the order of the addresses
-		const Ref span = once([&] { return e_.mul(rows, e_.i64(r.perRow)); });
-		const Ref other = once([&] { return e_.add(from, span); });
+		const int64_t stride = r.perRow < 0 ? -r.perRow : r.perRow;
+		const Ref span = once([&] { return e_.mul(rows, e_.i64(stride)); });
 		if (r.perRow > 0) {
 			// (a stride below the size reads past its last step)
-			const int64_t past = std::max<int64_t>(0, static_cast<int64_t>(r.size) - r.perRow);
-			return {from, once([&] { return e_.add(other, e_.i64(past)); })};
+			const int64_t past = std::max<int64_t>(0, static_cast<int64_t>(r.size) - stride);
+			return {from, once([&] { return e_.add(span, e_.i64(past)); })};
 		}
-		return {other, once([&] { return e_.add(from, size); })};
+		return {minus(from, span), once([&] { return e_.add(span, e_.i64(r.size)); })};
 	}
 
 	/// The values that one round of the loop in `emitDrain` adds.
@@ -2230,8 +2474,9 @@ private:
 	VectorizeConfig config_;
 
 	/// Makes a branch on a constant a jump and drops the blocks that only the other edge reached. Traced code has such
-	/// branches (a flag for `break` that no row sets), and a loop would look as if it had an early exit.
-	static void foldConstantBranches(MutableFunction& fn, const nir::Module& in) {
+	/// branches (a flag for `break` that no row sets), and a loop would look as if it had an early exit. Returns whether
+	/// there was one.
+	static bool foldConstantBranches(MutableFunction& fn, const nir::Module& in) {
 		bool changed = false;
 		for (auto& block : fn.blocks) {
 			auto& t = block.terminator();
@@ -2249,7 +2494,7 @@ private:
 			changed = true;
 		}
 		if (!changed) {
-			return;
+			return false;
 		}
 		const Cfg cfg(fn);
 		std::vector<MBlock> kept;
@@ -2259,6 +2504,7 @@ private:
 			}
 		}
 		fn.blocks = std::move(kept);
+		return true;
 	}
 
 	/// The loops without a loop in them.
@@ -2277,7 +2523,7 @@ private:
 	}
 
 	uint64_t vectorizeLoops(MutableFunction& fn, const nir::Module& in, nir::Module& out, PassContext& context) {
-		foldConstantBranches(fn, in);
+		const bool folded = foldConstantBranches(fn, in);
 		auto cfg = std::make_unique<Cfg>(fn);
 		auto loops = findLoops(*cfg);
 		auto inner = innermost(loops, fn.blocks.size());
@@ -2298,6 +2544,9 @@ private:
 		std::sort(inner.begin(), inner.end(), [](const Loop* a, const Loop* b) { return a->header < b->header; });
 		// a vector loop changes no other loop, so all of them go in at the end
 		const std::string function(in.name(fn.record.nameId));
+		const auto blockIndex = fn.blockIndex();
+		InstEmitter emitter(out, fn);
+		Memory memory;
 		std::map<uint32_t, std::vector<MBlock>> blocks; // by the uid of the header they go ahead of
 		for (const Loop* loop : inner) {
 			const uint32_t header = fn.blocks[loop->header].uid;
@@ -2308,8 +2557,7 @@ private:
 			if (preheader == NONE) {
 				reasons.insert("no place ahead of the loop");
 			} else {
-				InstEmitter emitter(out, fn);
-				LoopVectorizer vectorizer(fn, in, emitter, config_, *cfg, *loop, preheader);
+				LoopVectorizer vectorizer(fn, in, emitter, config_, *cfg, *loop, preheader, blockIndex, memory);
 				if (vectorizer.run(made)) {
 					summary = vectorizer.summary();
 				}
@@ -2343,7 +2591,9 @@ private:
 			all.push_back(std::move(block));
 		}
 		fn.blocks = std::move(all);
-		layoutBlocks(fn);
+		if (folded) {
+			layoutBlocks(fn); // (the new blocks are in order where they are)
+		}
 		return blocks.size();
 	}
 };
