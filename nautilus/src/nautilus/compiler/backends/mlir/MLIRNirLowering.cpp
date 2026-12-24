@@ -183,6 +183,9 @@ private:
 	std::span<const nir::BlockRecord> blocks_;
 	std::vector<M::Value> values_;
 	std::vector<M::Block*> mlirBlocks_;
+	std::vector<uint32_t> extensionBlocks_;   ///< how many blocks before each have a value of an extension type
+	std::vector<bool> remainderLoop_;         ///< whether a block is the header of a loop behind such values
+	M::LLVM::LoopAnnotationAttr settledLoop_; ///< for LLVM: neither vectorize nor unroll
 	std::vector<M::Block*> landingPads_;
 	std::vector<M::Value> allocaSlots_;
 	bool personalitySet_ = false;
@@ -931,7 +934,8 @@ private:
 		case N::Br: {
 			const uint32_t* list = m_.extra.data() + inst.c;
 			const auto args = edgeArguments(inst.a, list + 1, list[0]);
-			M::cf::BranchOp::create(builder_, loc_, mlirBlocks_[inst.a], args);
+			auto branch = M::cf::BranchOp::create(builder_, loc_, mlirBlocks_[inst.a], args);
+			annotateBackEdge(branch, inst.a);
 			return;
 		}
 		case N::CondBr:
@@ -1287,6 +1291,53 @@ private:
 				    llvm::ArrayRef<int32_t> {static_cast<int32_t>(p * 1000), static_cast<int32_t>((1.0 - p) * 1000)});
 			}
 		}
+		annotateBackEdge(branch, inst.b);
+		annotateBackEdge(branch, falseBlock);
+	}
+
+	/// Finds the loops of function `f_` that LLVM has nothing to gain from doing more rows per step of: those that work
+	/// on values of extension types (vectors) already, and those behind them, which are entered where such values end
+	/// and do the few rows that are left. Vectorizing and unrolling these took LLVM up to half of the compile time.
+	void findSettledLoops() {
+		extensionBlocks_.clear();
+		if (std::none_of(insts_.begin(), insts_.end(),
+		                 [](const nir::Inst& inst) { return inst.op >= nir::FIRST_EXTENSION_OP; })) {
+			return;
+		}
+		extensionBlocks_.assign(blocks_.size() + 1, 0);
+		remainderLoop_.assign(blocks_.size(), false);
+		for (uint32_t b = 0; b < blocks_.size(); ++b) {
+			bool has = false, ends = false;
+			for (const auto& inst : insts_.subspan(blocks_[b].first, blocks_[b].count)) {
+				has |= nir::isExtension(static_cast<TypeId>(inst.type));
+				if (inst.op >= nir::FIRST_EXTENSION_OP) {
+					const auto* info = ext::ExtensionRegistry::instance().op(inst.op);
+					ends |= info != nullptr && (info->traits & ext::TraitEndsExtensionValues) != 0;
+				}
+			}
+			extensionBlocks_[b + 1] = extensionBlocks_[b] + (has ? 1 : 0);
+			const auto& last = insts_[blocks_[b].first + blocks_[b].count - 1];
+			if (ends && static_cast<N>(last.op) == N::Br && last.a > b) {
+				remainderLoop_[last.a] = true;
+			}
+		}
+	}
+
+	/// Tells LLVM to leave a loop of `findSettledLoops()` as it is, if `branch` in the current block goes back to it.
+	/// (The blocks are in reverse post-order.)
+	void annotateBackEdge(M::Operation* branch, uint32_t target) {
+		if (extensionBlocks_.empty() || target > curBlock_ ||
+		    (!remainderLoop_[target] && extensionBlocks_[target] == extensionBlocks_[curBlock_ + 1])) {
+			return;
+		}
+		if (!settledLoop_) {
+			const auto yes = builder_.getBoolAttr(true);
+			settledLoop_ = M::LLVM::LoopAnnotationAttr::get(
+			    &ctx_, {}, M::LLVM::LoopVectorizeAttr::get(&ctx_, yes, {}, {}, {}, {}, {}, {}), {},
+			    M::LLVM::LoopUnrollAttr::get(&ctx_, yes, {}, {}, {}, {}, {}, {}), {}, {}, {}, {}, {}, {}, {}, {}, {},
+			    {}, {});
+		}
+		branch->setDiscardableAttr("loop_annotation", settledLoop_);
 	}
 
 	/// Expands the call with the handler registered for the native function at `address`, if there is one.
@@ -1407,6 +1458,7 @@ private:
 		values_.assign(insts_.size(), M::Value());
 		landingPads_.assign(blocks_.size(), nullptr);
 		allocaSlots_.clear();
+		findSettledLoops();
 		personalitySet_ = false;
 		auto function = functions_[f];
 		auto& region = function.getBody();

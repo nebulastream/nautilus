@@ -5,6 +5,7 @@
 #include "nautilus/config.hpp"
 #include "nautilus/simd/plugin.hpp"
 #include <catch2/catch_all.hpp>
+#include <fstream>
 #include <random>
 #include <string>
 #include <variant>
@@ -122,6 +123,30 @@ TEST_CASE("a loop is not vectorized unless the option is set", "[passes][vectori
 		REQUIRE(decisions(*select.getStatistics()).empty());
 	}
 }
+
+#ifdef ENABLE_MLIR_BACKEND
+// LLVM is told to leave the vector loop and the loop of the last rows as they are, and no other loop.
+TEST_CASE("LLVM does not unroll a vectorized loop and what is behind it", "[passes][vectorize]") {
+	for (const bool vectorize : {true, false}) {
+		auto options = optionsFor("mlir");
+		options.setOption("simd.vectorize", vectorize);
+		options.setOption("mlir.eager_compilation", true);
+		options.setOption("dump.before_llvm_optimization", true);
+		const NautilusEngine engine(options);
+		auto function = engine.registerFunction(selectBelow);
+		std::ifstream file {std::string(function.getExecutable()->getGeneratedFile("before_llvm_optimization"))};
+		REQUIRE(file.good());
+		size_t backEdges = 0;
+		bool disabled = false;
+		for (std::string line; std::getline(file, line);) {
+			backEdges += line.find("br ") != std::string::npos && line.find("!llvm.loop") != std::string::npos;
+			disabled |= line.find("llvm.loop.unroll.disable") != std::string::npos;
+		}
+		REQUIRE(backEdges == (vectorize ? 2 : 0));
+		REQUIRE(disabled == vectorize);
+	}
+}
+#endif
 
 TEST_CASE("the promoted tier has the vector loop", "[passes][vectorize][tiering]") {
 	if (backends().empty() || !compiler::CompilationBackendRegistry::getInstance()->hasBackend("mlir")) {
