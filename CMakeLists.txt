@@ -5,6 +5,7 @@ project(nautilus VERSION 0.3)
 
 option(ENABLE_LOGGING "Enable logging support" ON)
 option(ENABLE_STACKTRACE "Enable stacktrace support" ON)
+cmake_dependent_option(ENABLE_SIGNAL_HANDLERS "Install handlers that print a stack trace for SIGSEGV, SIGABRT and other fatal signals; they replace those of the application" OFF "ENABLE_STACKTRACE" OFF)
 option(ENABLE_TESTS "Enable tests" ON)
 option(ENABLE_BENCHMARKS "Enables tracing and backend benchmarks" OFF)
 option(ENABLE_COMPILER "Enables tracing and backend compilers" ON)
