@@ -606,18 +606,18 @@ def emit_inc(stencils, data_image, triple, clang_version, out_path):
     ]
 
     def table(declaration, items, per_line):
-        lines.append(f"static const {declaration} = {{")
+        lines.append(f"static constexpr {declaration} = {{")
         for i in range(0, len(items), per_line):
             lines.append("".join(items[i : i + per_line]))
         lines.append("};")
         lines.append("")
 
-    table("unsigned char kCode[]", [f"{b}," for b in code], 32)
+    table("unsigned char kCode[]", [f"{b}," for b in code + bytes(16)], 32)  # kStencilPadding
     table("StencilHole kHoles[]", [f"0x{packed_hole(h):x}," for h in holes], 12)
     table("StencilRow kStencils[]", rows, 8)
     variants = []
     names = []
-    for opcode, placements in sorted(opcodes.items()):  # the runtime searches them by name
+    for opcode, placements in sorted(opcodes.items()):  # TBCStencils.cpp searches them by name
         names.append(f'{{"{opcode}",{len(variants)},{len(placements)}}},')
         variants.extend(f"{{{placement},{index}}}," for placement, index in sorted(placements))
     table("StencilVariant kVariants[]", variants, 14)
@@ -625,7 +625,7 @@ def emit_inc(stencils, data_image, triple, clang_version, out_path):
     if data_image:
         table("unsigned char kData[]", [f"{b}," for b in data_image], 32)
     data_ref = "kData, sizeof(kData)" if data_image else "nullptr, 0"
-    lines.append(f"static const StencilTable kTable = {{kCode, kHoles, kStencils, {len(rows)}, kVariants, kOpcodes, "
+    lines.append(f"static constexpr StencilTable kTable = {{kCode, kHoles, kStencils, {len(rows)}, kVariants, kOpcodes, "
                  f"{len(names)}, {data_ref}}};")
     lines.append("")
 
