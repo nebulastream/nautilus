@@ -130,8 +130,8 @@ public:
 		return budget_ != 0 && budget_-- != 0;
 	}
 	/// A pass that goes on reached the branch @p cond, both sides of which are recorded: a direction that this pass did
-	/// not take yet. False if it took both. A loop runs its body once, then ends; any other branch goes to its false side
-	/// if a branch is open in there, as the pass does not come back.
+	/// not take yet. False if it took both. A loop runs its body once, then ends; any other branch goes to its false
+	/// side if a branch is open in there, as the pass does not come back.
 	bool pass(std::vector<CondInfo>& conds, uint32_t cond, bool& direction) {
 		auto& info = conds[cond];
 		const auto taken = info.pass == pass_ ? info.taken : 0;
