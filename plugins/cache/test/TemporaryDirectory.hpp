@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <unistd.h> // mkdtemp on macOS
 
 /// A new private directory, removed with everything in it at the end.
 class TemporaryDirectory {
