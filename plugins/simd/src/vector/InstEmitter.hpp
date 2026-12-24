@@ -125,8 +125,8 @@ public:
 	nir::Ref load(nir::TypeId t, nir::Ref address) {
 		return op(nir::Op::Load, t, address);
 	}
-	/// A call of the intrinsic `name`, which has no side effects and does not throw.
-	nir::Ref callPure(std::string_view name, nir::TypeId result, std::vector<nir::Ref> args) {
+	/// A call of the intrinsic `name`, which has no result and does not throw.
+	void call(std::string_view name, std::vector<nir::Ref> args) {
 		const auto& registry = ext::ExtensionRegistry::instance();
 		const uint32_t id = *registry.findIntrinsic(name);
 		const auto* info = registry.intrinsic(id);
@@ -139,7 +139,8 @@ public:
 		args.insert(args.begin(), static_cast<uint32_t>(args.size()));
 		args.push_back(nir::NO_UNWIND);
 		args.push_back(nir::NONE);
-		return raw(static_cast<uint16_t>(nir::Op::Call), result, 0, out_.internCallee(record), 0, 0, std::move(args));
+		raw(static_cast<uint16_t>(nir::Op::Call), nir::TypeId::Void, 0, out_.internCallee(record), 0, 0,
+		    std::move(args));
 	}
 	void store(nir::Ref address, nir::Ref value) {
 		op(nir::Op::Store, nir::TypeId::Void, address, value);

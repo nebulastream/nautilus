@@ -4,6 +4,7 @@
 #include "vector/VectorTarget.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <limits>
 #include <map>
 #include <unordered_map>
@@ -206,6 +207,7 @@ public:
 			block.insts.clear();
 			e_.at = &block.insts;
 			extracted_.clear();
+			packed_.clear();
 			for (auto& mi : old) {
 				const auto op = static_cast<Op>(mi.inst.op);
 				// (a definition comes before its uses in the layout, so what replaces it is known)
@@ -238,9 +240,7 @@ public:
 		if (expanded_ == 0) {
 			return 0;
 		}
-		if (zero_ != NONE || sink_ != NONE) {
-			placeSlots();
-		}
+		placeSlots();
 		if (!split) {
 			removeDead(fn_);
 		}
@@ -255,7 +255,13 @@ private:
 	std::map<Ref, std::vector<Ref>> extracted_;  ///< the lanes read from a vector register in the current block
 	std::unordered_map<uint32_t, Ref> replaced_; ///< a scalar result and what it is now
 	std::unordered_set<Ref> nulls_;              ///< the values that are `ptr.const null`
-	Ref zero_ = NONE, sink_ = NONE;
+	/// A packed store of the current block, by its mask: from where, where its last lane goes, whether that one is on.
+	struct Packed {
+		Ref base, last, on;
+		uint32_t size;
+	};
+	std::map<Ref, Packed> packed_;
+	Ref zero_ = NONE, sink_ = NONE, memory_ = NONE; ///< the frame slots (`placeSlots`), if they are used
 	uint64_t expanded_ = 0;
 
 	std::vector<Ref>& lanesAt(uint32_t uid) {
@@ -294,15 +300,16 @@ private:
 		return e_.isConst(on, 1) ? own : e_.op(Op::Select, TypeId::Ptr, on, own, slot);
 	}
 
-	/// The frame slots: one that stays 0 and one that nobody reads, defined at the start of the function.
+	/// The frame slots: one that stays 0, one that nobody reads and one for the operands of a call, defined at the
+	/// start of the function.
 	void placeSlots() {
 		auto& insts = fn_.blocks[0].insts;
 		std::vector<MInst> defs;
-		for (const Ref slot : {zero_, sink_}) {
+		for (const Ref slot : {zero_, sink_, memory_}) {
 			if (slot == NONE) {
 				continue;
 			}
-			fn_.allocas.push_back({8, 8});
+			fn_.allocas.push_back({slot == memory_ ? 3 * simd::MAX_BYTES : 8, 8});
 			MInst mi;
 			mi.uid = slot;
 			mi.inst = nir::Inst {static_cast<uint16_t>(Op::Alloca),
@@ -314,7 +321,9 @@ private:
 			defs.push_back(mi);
 			e_.at = &defs;
 			e_.location = e_.region = NONE;
-			e_.store(slot, e_.i64(0)); // (the sink too: an add to it reads it)
+			if (slot != memory_) {
+				e_.store(slot, e_.i64(0)); // (the sink too: an add to it reads it)
+			}
 		}
 		insts.insert(insts.begin() + fn_.blocks[0].argCount(), std::make_move_iterator(defs.begin()),
 		             std::make_move_iterator(defs.end()));
@@ -444,10 +453,20 @@ private:
 			binary(Op::Div);
 			break;
 		case VOp::Fma: {
-			const auto a = lanesOf(inst.a), b = lanesOf(inst.b), c = lanesOf(inst.c);
-			for (size_t k = 0; k < a.size(); ++k) {
-				result.push_back(e_.callPure(shape.elem == TypeId::F64 ? "simd.fma_f64" : "simd.fma_f32", shape.elem,
-				                             {a[k], b[k], c[k]}));
+			std::vector<Ref> args;
+			for (const Ref operand : {inst.a, inst.b, inst.c}) {
+				const auto v = lanesOf(operand);
+				args.insert(args.end(), v.begin(), v.end());
+			}
+			if (memory_ == NONE) {
+				memory_ = e_.reserve(TypeId::Ptr);
+			}
+			for (uint32_t k = 0; k < args.size(); ++k) {
+				e_.store(at(memory_, k, shape.elem), args[k]);
+			}
+			e_.call(shape.elem == TypeId::F64 ? "simd.fma_f64" : "simd.fma_f32", {memory_, e_.i64(shape.lanes)});
+			for (uint32_t k = 0; k < shape.lanes; ++k) {
+				result.push_back(e_.load(shape.elem, at(memory_, k, shape.elem)));
 			}
 			break;
 		}
@@ -551,6 +570,9 @@ private:
 					next = e_.add(next, e_.mul(one, e_.i64(nir::sizeOf(e_.typeOf(v[k])))));
 				}
 			}
+			if (nulls_.count(inst.a) == 0) {
+				packed_[inst.c] = {inst.a, next, m.back(), nir::sizeOf(e_.typeOf(v[0]))};
+			}
 			break;
 		}
 		case VOp::Scatter: {
@@ -563,6 +585,17 @@ private:
 			break;
 		}
 		case VOp::Count: {
+			if (const auto it = packed_.find(inst.a); it != packed_.end()) {
+				// a packed store has counted: how far it got, and its last lane
+				const auto [base, last, on, size] = it->second;
+				const auto address = [&](Ref r) {
+					return e_.cast(r, TypeId::I64, static_cast<uint8_t>(nir::CastKind::PtrToInt));
+				};
+				const Ref bytes = e_.op(Op::Sub, TypeId::I64, address(last), address(base));
+				const Ref before =
+				    e_.op(Op::Shr, TypeId::I64, bytes, e_.i64(static_cast<uint64_t>(std::countr_zero(size))), 0, 1);
+				return replace(mi.uid, e_.add(before, e_.cast(on, TypeId::I64, 1)));
+			}
 			Ref sum = e_.i64(0);
 			for (const Ref m : lanesOf(inst.a)) {
 				sum = e_.add(sum, e_.cast(m, TypeId::I64, 1));

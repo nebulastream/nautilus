@@ -17,11 +17,11 @@ set(SIMD_SOURCES
 )
 
 if (ENABLE_MLIR_BACKEND)
-    list(APPEND SIMD_SOURCES src/MLIRVectorIntrinsics.cpp src/backends/MLIRVectorLowering.cpp)
+    list(APPEND SIMD_SOURCES src/backends/MLIRVectorLowering.cpp)
 endif ()
 
 if (ENABLE_ASMJIT_BACKEND)
-    list(APPEND SIMD_SOURCES src/AsmJitVectorIntrinsics.cpp src/backends/AsmJitVectorLowering.cpp)
+    list(APPEND SIMD_SOURCES src/backends/AsmJitVectorLowering.cpp)
     if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i[3-6]86")
         list(APPEND SIMD_SOURCES src/backends/X64VectorLowering.cpp)
     else ()
@@ -41,14 +41,14 @@ target_include_directories(nautilus-simd PRIVATE
 target_link_libraries(nautilus-simd PUBLIC nautilus nautilus-simd-nir)
 
 if (ENABLE_MLIR_BACKEND OR ENABLE_ASMJIT_BACKEND)
-    # Both backend plugins need access to nautilus's internal headers.
+    # The lowerings of both backends need access to nautilus's internal headers.
     target_include_directories(nautilus-simd PRIVATE
             $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>)
 endif ()
 
 if (ENABLE_MLIR_BACKEND)
     find_package(MLIR REQUIRED CONFIG)
-    # MLIR intrinsics need access to MLIR/LLVM headers and libraries.
+    # The lowerings need access to MLIR/LLVM headers and libraries.
     target_include_directories(nautilus-simd SYSTEM PRIVATE
             $<BUILD_INTERFACE:${MLIR_INCLUDE_DIRS}>)
     target_link_libraries(nautilus-simd PRIVATE
@@ -59,7 +59,7 @@ if (ENABLE_MLIR_BACKEND)
 endif ()
 
 if (ENABLE_ASMJIT_BACKEND)
-    # AsmJit Compiler API is needed by the AsmJit intrinsic handlers.
+    # The lowerings write AsmJit Compiler code.
     target_link_libraries(nautilus-simd PRIVATE asmjit)
 endif ()
 

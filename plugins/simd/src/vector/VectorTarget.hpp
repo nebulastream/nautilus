@@ -35,4 +35,7 @@ struct VectorTarget {
 /// and measurements: it never names more than the CPU has.
 VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& options);
 
+/// The bytes of the widest vectors that the backends compile to instructions of this CPU: 16, 32 or 64.
+uint32_t hostVectorBytes();
+
 } // namespace nautilus::simd

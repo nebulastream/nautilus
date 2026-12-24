@@ -1,0 +1,89 @@
+; A packed store writes the lanes that are on and nothing behind them, also when value and mask are constants with one
+; lane on (LLVM 22 wrote four bytes for them).
+nir 1.0
+extension "simd.splat@1"
+extension "simd.insert@1"
+extension "simd.cmp@1"
+extension "simd.store@1"
+extension "simd.store_packed@1"
+
+func export @i8x16 : () -> i64 {
+  alloca 64 align 8
+^b0:
+  %0 = alloca 0
+  %1 = simd.splat 5:i8 : !simd.vec<i8,16>
+  simd.store %0, %1
+  %3 = simd.splat 0:i8 : !simd.vec<i8,16>
+  %4 = simd.insert %3, 1:i8, 3 : !simd.vec<i8,16>
+  %5 = simd.cmp flags(1) %4, %3 : !simd.mask<16>
+  %6 = simd.splat 1:i8 : !simd.vec<i8,16>
+  simd.store_packed %0, %6, %5
+  %8 = load %0 : i64
+  ret %8
+}
+
+func export @i8x8 : () -> i64 {
+  alloca 64 align 8
+^b0:
+  %0 = alloca 0
+  %1 = simd.splat 5:i8 : !simd.vec<i8,8>
+  simd.store %0, %1
+  %3 = simd.splat 0:i8 : !simd.vec<i8,8>
+  %4 = simd.insert %3, 1:i8, 3 : !simd.vec<i8,8>
+  %5 = simd.cmp flags(1) %4, %3 : !simd.mask<8>
+  %6 = simd.splat 1:i8 : !simd.vec<i8,8>
+  simd.store_packed %0, %6, %5
+  %8 = load %0 : i64
+  ret %8
+}
+
+func export @i16x8 : () -> i64 {
+  alloca 64 align 8
+^b0:
+  %0 = alloca 0
+  %1 = simd.splat 5:i16 : !simd.vec<i16,8>
+  simd.store %0, %1
+  %3 = simd.splat 0:i16 : !simd.vec<i16,8>
+  %4 = simd.insert %3, 1:i16, 3 : !simd.vec<i16,8>
+  %5 = simd.cmp flags(1) %4, %3 : !simd.mask<8>
+  %6 = simd.splat 1:i16 : !simd.vec<i16,8>
+  simd.store_packed %0, %6, %5
+  %8 = load %0 : i64
+  ret %8
+}
+
+func export @i16x16 : () -> i64 {
+  alloca 64 align 8
+^b0:
+  %0 = alloca 0
+  %1 = simd.splat 5:i16 : !simd.vec<i16,16>
+  simd.store %0, %1
+  %3 = simd.splat 0:i16 : !simd.vec<i16,16>
+  %4 = simd.insert %3, 1:i16, 3 : !simd.vec<i16,16>
+  %5 = simd.cmp flags(1) %4, %3 : !simd.mask<16>
+  %6 = simd.splat 1:i16 : !simd.vec<i16,16>
+  simd.store_packed %0, %6, %5
+  %8 = load %0 : i64
+  ret %8
+}
+
+func export @i32x4 : () -> i64 {
+  alloca 64 align 8
+^b0:
+  %0 = alloca 0
+  %1 = simd.splat 5:i32 : !simd.vec<i32,4>
+  simd.store %0, %1
+  %3 = simd.splat 0:i32 : !simd.vec<i32,4>
+  %4 = simd.insert %3, 1:i32, 3 : !simd.vec<i32,4>
+  %5 = simd.cmp flags(1) %4, %3 : !simd.mask<4>
+  %6 = simd.splat 1:i32 : !simd.vec<i32,4>
+  simd.store_packed %0, %6, %5
+  %8 = load %0 : i64
+  ret %8
+}
+
+; run @i8x16() = 361700864190383361
+; run @i8x8() = 361700864190383361
+; run @i16x8() = 1407396358717441
+; run @i16x16() = 1407396358717441
+; run @i32x4() = 21474836481

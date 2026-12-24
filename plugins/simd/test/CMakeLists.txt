@@ -3,7 +3,7 @@ include(Catch)
 
 add_executable(nautilus-simd-tests
         VectorExecutionTest.cpp
-        VectorIntrinsicRegistrationTest.cpp
+        VectorValueTest.cpp
         VectorizeBackendTest.cpp
         VectorOpsBackendTest.cpp
         VectorizeEngineTest.cpp

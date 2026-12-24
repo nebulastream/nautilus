@@ -143,7 +143,9 @@ VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& opt
 		isa = Isa::Avx2;
 	}
 	target.bytes = bytesOf(isa);
-	if (backend == "mlir") {
+	if (!options.getOptionOrDefault<bool>(std::string(backend) + ".enableIntrinsics", true)) {
+		target.bytes = 0;
+	} else if (backend == "mlir") {
 		target.isa = Isa::Llvm;
 		target.vectorizesItself = true;
 	} else if (backend == "asmjit") {
@@ -152,6 +154,16 @@ VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& opt
 		target.bytes = 0;
 	}
 	return target;
+}
+
+uint32_t hostVectorBytes() {
+#if defined(__x86_64__) || defined(_M_X64)
+	if (hostIsa() == Isa::None) {
+		// LLVM uses 32 bytes for floats without AVX2
+		return __builtin_cpu_supports("avx") ? 32 : 16;
+	}
+#endif
+	return std::max(bytesOf(hostIsa()), 16u);
 }
 
 } // namespace nautilus::simd

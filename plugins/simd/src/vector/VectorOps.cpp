@@ -5,7 +5,7 @@
 #include "vector/VectorPasses.hpp"
 #include <algorithm>
 #include <array>
-#include <math.h>
+#include <cmath>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -357,16 +357,25 @@ void registerOperations(ExtensionRegistry& registry) {
 	}
 }
 
-/// What the expansion to scalars calls: the core has no operation that multiplies and adds with one rounding.
+/// a[k] = a[k] * a[n + k] + a[2 * n + k], rounded once.
+void fmaLanes(auto* a, int64_t n) {
+	for (int64_t k = 0; k < n; ++k) {
+		a[k] = std::fma(a[k], a[n + k], a[2 * n + k]);
+	}
+}
+
+/// What the expansion to scalars calls: the core has no operation that multiplies and adds with one rounding. One call
+/// for all lanes, which are in memory: a call from the bytecode interpreter costs more than the stores and loads.
 void registerIntrinsics(ExtensionRegistry& registry) {
-	constexpr uint32_t PURE =
-	    nir::AttrNoArgRead | nir::AttrNoArgWrite | nir::AttrNoOtherRead | nir::AttrNoOtherWrite | nir::AttrWillReturn;
 	// (`registerIntrinsicFor` needs the library with the exception transport)
 	const auto add = [&](const char* name, auto function) {
-		registry.registerIntrinsic(ext::detail::makeIntrinsic<true>(name, function, PURE), Owner::Plugin);
+		registry.registerIntrinsic(
+		    ext::detail::makeIntrinsic<true>(name, function,
+		                                     nir::AttrNoOtherRead | nir::AttrNoOtherWrite | nir::AttrWillReturn),
+		    Owner::Plugin);
 	};
-	add("simd.fma_f32", static_cast<float (*)(float, float, float)>(&fmaf));
-	add("simd.fma_f64", static_cast<double (*)(double, double, double)>(&fma));
+	add("simd.fma_f32", +[](float* lanes, int64_t n) { fmaLanes(lanes, n); });
+	add("simd.fma_f64", +[](double* lanes, int64_t n) { fmaLanes(lanes, n); });
 }
 
 void registerPasses(ExtensionRegistry& registry) {

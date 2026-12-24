@@ -1,11 +1,15 @@
 // The vector types and operations of the plugin (vector/VectorOps.hpp) in MLIR: `arith` on vectors and the
 // vector intrinsics of LLVM, so that the pipeline needs no other dialect.
 #include "backends/VectorLowerings.hpp"
+#include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRNirLowering.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include "vector/VectorOps.hpp"
 #include <algorithm>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/IntrinsicInst.h>
+#include <llvm/IR/Module.h>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 #include <mlir/IR/Builders.h>
@@ -356,9 +360,43 @@ private:
 	}
 };
 
+/// LLVM 22 writes four bytes for a masked store of 8- or 16-bit elements on x86-64 if the mask is a constant with one
+/// lane on and the value one that it has narrowed from constants, as a packed store does. Such a store becomes the
+/// store of an element. (Masks turn constant in the optimizer, so this comes after it.)
+void rewriteStoresOfOneLane(llvm::Module& module) {
+	for (auto& declaration : module) {
+		if (declaration.getIntrinsicID() != llvm::Intrinsic::masked_store) {
+			continue;
+		}
+		for (auto* user : llvm::make_early_inc_range(declaration.users())) {
+			auto* store = llvm::cast<llvm::CallInst>(user);
+			auto* value = store->getArgOperand(0);
+			const auto* mask = llvm::dyn_cast<llvm::Constant>(store->getArgOperand(store->arg_size() - 1));
+			const auto* type = llvm::dyn_cast<llvm::FixedVectorType>(value->getType());
+			if (mask == nullptr || type == nullptr || type->getScalarSizeInBits() >= 32) {
+				continue;
+			}
+			unsigned on = 0, lane = 0;
+			for (unsigned k = 0; k < type->getNumElements(); ++k) {
+				if (const auto* bit = mask->getAggregateElement(k); bit == nullptr || !bit->isNullValue()) {
+					++on;
+					lane = k;
+				}
+			}
+			if (on == 1) {
+				llvm::IRBuilder<> b(store);
+				auto* to = b.CreateConstInBoundsGEP1_64(type->getElementType(), store->getArgOperand(1), lane);
+				b.CreateAlignedStore(b.CreateExtractElement(value, lane), to, llvm::Align(1));
+				store->eraseFromParent();
+			}
+		}
+	}
+}
+
 } // namespace
 
 void registerVectorLowerings() {
+	getLLVMBackendHooks().postOptModuleTransform = rewriteStoresOfOneLane;
 	auto& hooks = NirExtensionHooks::instance();
 	for (unsigned t = 16; t < 256; ++t) {
 		if (const auto shape = simd::shapeOf(static_cast<TypeId>(t))) {
