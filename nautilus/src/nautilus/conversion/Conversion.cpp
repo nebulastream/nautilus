@@ -2169,9 +2169,25 @@ void FunctionConverter::appendBranchArgs(uint32_t edge) {
 
 void FunctionConverter::mergeBlocks() {
 	const bool debug = pre().hasDebugData();
+	// copies [begin, end) of the bodies down to `at`, or to the end of the array
+	const auto moveBody = [&](uint32_t at, uint32_t begin, uint32_t end) {
+		if (at + (end - begin) > bodyAll_.size()) {
+			bodyAll_.resize(at + (end - begin));
+			if (debug) {
+				bodySrc_.resize(at + (end - begin));
+			}
+		}
+		for (uint32_t k = begin; k < end; ++k, ++at) {
+			bodyAll_[at] = bodyAll_[k];
+			if (debug) {
+				bodySrc_[at] = bodySrc_[k];
+			}
+		}
+	};
 	size_t kept = 0;
 	uint32_t previous = NONE; // the block before in the order, and the one that holds its instructions
 	uint32_t holder = NONE;
+	uint32_t sourceEnd = NONE; // where the body of the block before ended before it moved
 	const auto hasPhi = [&](uint32_t b) {
 		for (auto phi = states_[b].phiHead; phi != NONE; phi = phiOf(phi).nextInBlock) {
 			if (fwd_[phi] == NONE) {
@@ -2183,27 +2199,28 @@ void FunctionConverter::mergeBlocks() {
 	for (const auto b : emitOrder_) {
 		auto& state = states_[b];
 		// (the layout keeps a block and its only successor together, if nothing else enters that)
+		const uint32_t begin = state.bodyBegin, bodyEnd = state.bodyEnd;
 		if (state.incomingCount == 1 && previous != NONE && dynEdges_[incomingEdge(b, 0)].from == previous &&
-		    temps_[bodyAll_[states_[holder].bodyEnd - 1]].inst.op == static_cast<uint16_t>(Op::Br) && !hasPhi(b) &&
-		    states_[holder].bodyEnd <= state.bodyBegin) {
-			auto& end = states_[holder].bodyEnd;
-			--end; // the jump
-			if (end == state.bodyBegin) {
-				end = state.bodyEnd;
-			} else {
-				for (uint32_t k = state.bodyBegin; k < state.bodyEnd; ++k, ++end) {
-					bodyAll_[end] = bodyAll_[k];
-					if (debug) {
-						bodySrc_[end] = bodySrc_[k];
-					}
-				}
+		    temps_[bodyAll_[states_[holder].bodyEnd - 1]].inst.op == static_cast<uint16_t>(Op::Br) && !hasPhi(b)) {
+			auto& to = states_[holder];
+			if (begin != sourceEnd && to.bodyEnd != bodyAll_.size()) {
+				// Folded branches changed the order of the blocks, and the bodies between the two belong to others:
+				// the merged body moves to the end, where it can grow.
+				const uint32_t at = static_cast<uint32_t>(bodyAll_.size());
+				moveBody(at, to.bodyBegin, to.bodyEnd);
+				to.bodyEnd = at + (to.bodyEnd - to.bodyBegin);
+				to.bodyBegin = at;
 			}
+			--to.bodyEnd; // the jump
+			moveBody(to.bodyEnd, begin, bodyEnd);
+			to.bodyEnd += bodyEnd - begin;
 			++stats().mergedBlocks;
 		} else {
 			emitOrder_[kept++] = b;
 			holder = b;
 		}
 		previous = b;
+		sourceEnd = bodyEnd;
 	}
 	emitOrder_.resize(kept);
 }

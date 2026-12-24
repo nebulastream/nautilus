@@ -1126,6 +1126,43 @@ func export pressa @f : (i64) -> i64 {
 	CHECK(ssa.insts.size() == 4);
 }
 
+TEST_CASE("merging blocks keeps the blocks that a folded branch moved apart", "[nir][conversion]") {
+	// The static order puts one of the arms between ^b1 and its other successor; without the folded edge the two
+	// that merge are neighbors, and the instructions of the arm still lie between theirs.
+	for (const bool swapped : {false, true}) {
+		CAPTURE(swapped);
+		const std::string branch = swapped ? "condbr false:bool, ^b3, ^b2" : "condbr true:bool, ^b2, ^b3";
+		ConversionStatistics stats;
+		auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = cmp.eq %0, 0:i64
+  [2] condbr %1, ^b1, ^b3
+^b1:
+  %3 = add %0, 1:i64
+  [4] )" + branch + R"(
+^b2:
+  %5 = mul %3, 3:i64
+  %6 = bxor %5, %0
+  %7 = mul %6, %3
+  %8 = add %7, %5
+  [9] ret %8
+^b3:
+  %10 = add %0, 7:i64
+  %11 = mul %10, %0
+  [12] ret %11
+}
+)",
+		                           &stats);
+		INFO(print(ssa));
+		CHECK(ssa.blocks.size() == 3);
+		CHECK(stats.mergedBlocks == 1);
+		CHECK(countOps(ssa, Op::Ret) == 2);
+		CHECK(countOps(ssa, Op::Mul) == 3);
+		CHECK(countOps(ssa, Op::BXor) == 1);
+	}
+}
+
 TEST_CASE("a load in a loop header is not replaced by one before the loop that the body overwrites",
           "[nir][conversion][cse]") {
 	auto ssa = convertedModule(R"(nir 1.0
