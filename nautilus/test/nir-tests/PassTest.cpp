@@ -7,6 +7,7 @@
 #include "nautilus/passes/Passes.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <map>
 
 using namespace nautilus;
@@ -342,6 +343,55 @@ func export @f : (ptr, i64) -> i64 {
 	// the inner preheader is new, so its counter is an argument of that block, which the outer loop does not follow
 	REQUIRE(r.changes >= 1);
 	REQUIRE_FALSE(contains(ops(r.module, "f", 3), Op::Mul));
+}
+
+TEST_CASE("the loop passes analyze a function once, not once per loop", "[nir][passes][licm][strength]") {
+	// 3,000 loops in a row take a few milliseconds; an analysis per loop took more than a minute. The limit is far
+	// from both, so that neither a sanitizer nor a busy machine reaches it.
+	constexpr int loops = 3000;
+	std::string text = "nir 1.0\n\nfunc export @f : (ptr, i64) -> i64 {\n^b0(%0: ptr, %1: i64):\n";
+	int value = 2;
+	const auto fresh = [&] {
+		return "%" + std::to_string(value++);
+	};
+	const auto block = [](int b) {
+		return "^b" + std::to_string(b);
+	};
+	std::string sum = "0:i64";
+	for (int l = 0; l < loops; ++l) {
+		const int header = 1 + 2 * l;
+		++value; // the br
+		text += "  br " + block(header) + "(0:i64, " + sum + ")\n";
+		const auto iv = fresh(), total = fresh(), invariant = fresh(), offset = fresh(), address = fresh(),
+		           loaded = fresh(), scaled = fresh(), next = fresh(), index = fresh(), condition = fresh();
+		text += block(header) + "(" + iv + ": i64, " + total + ": i64):\n";
+		text += "  " + invariant + " = mul %1, " + std::to_string(l + 3) + ":i64\n";
+		text += "  " + offset + " = mul " + iv + ", 8:i64\n";
+		text += "  " + address + " = add %0, " + offset + "\n";
+		text += "  " + loaded + " = load " + address + " : i64\n";
+		text += "  " + scaled + " = mul " + loaded + ", " + invariant + "\n";
+		text += "  " + next + " = add " + total + ", " + scaled + "\n";
+		text += "  " + index + " = add " + iv + ", 1:i64\n";
+		text += "  " + condition + " = cmp.lt.s " + index + ", %1\n";
+		++value; // the condbr
+		text += "  condbr " + condition + ", " + block(header) + "(" + index + ", " + next + "), " + block(header + 1) +
+		        "\n" + block(header + 1) + ":\n";
+		sum = next;
+	}
+	text += "  ret " + sum + "\n}\n";
+	const auto in = parseOk(text);
+	engine::Options options;
+	for (const bool licm : {true, false}) {
+		passes::PassContext context {options};
+		const auto start = std::chrono::steady_clock::now();
+		const auto pass = licm ? passes::makeLicmPass() : passes::makeStrengthReductionPass();
+		const auto out = pass->run(in, context);
+		const auto diagnostics = nir::verify(*out);
+		const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+		CHECK(context.changes == loops);
+		CHECK(diagnostics.empty());
+		CHECK(elapsed.count() < 5);
+	}
 }
 
 TEST_CASE("strength reduction needs a counted 64-bit loop and a multiplication used once", "[nir][passes][strength]") {
