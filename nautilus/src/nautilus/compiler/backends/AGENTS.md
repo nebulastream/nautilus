@@ -40,7 +40,8 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   `foldsIntoUsers` (constant offsets, scaled and widened indexes), `coalesceBlockArguments` (a loop-carried value is
   computed into the register of its block parameter) and `threadBlocks` (blocks that only branch on). A folded
   instruction emits nothing and its users read its operands, so take the last read of a value from `Value::lastUse`, not
-  from the use table. `analyzeValues` computes that in one pass without walking operands; keep it that way, since
+  from the use table. A cast that is an alias (`isAlias`) shares the register of its operand: resolve a value with
+  `aliased` before you compare registers or congruence classes. `analyzeValues` computes that in one pass without walking operands; keep it that way, since
   compile latency is why one picks `tbc` (`tools/latency/callgrind-corpus.sh -c tbc <driver> <out>` before and after a
   change). Coalescing is only for values that are local to a block ending in an unconditional branch; the
   argument why that needs no global liveness is at `coalesceBlockArguments`. `sum += a[i]` is 2 dispatches per iteration
@@ -53,7 +54,8 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   over the edges is shared in `ControlFlowEdges.hpp`) are for stitched code only. Measure both modes after a change.
 - The stitcher (`jit/TBCStitcher.cpp`) keeps the most used slots in machine registers for the whole function. What costs
   it a register or a write-back matters more than the number of instructions; look at it with `perf` (docs/profiling.md) or a
-  debugger. An instruction whose operands have no stencil for their places goes through the frame.
+  debugger. An instruction whose operands have no stencil for their places goes through the frame. Integer operations
+  with a constant are emitted by hand (`immediateOperation`); such a constant is not a use of its slot.
 - A new opcode goes into the lists of `TBCOpcodes.hpp`, `TBCHandlers.hpp`, `jit/TBCStencilOps.hpp` and `jit/TBCStencilSource.cpp`; then run
   `tools/stencils/build_stencils.py` (all three targets, no cross toolchain needed) and commit the tables separately.
 - Run time of every backend against 0.3 on the loop kernels: `nautilus-asm-kernels run 5 "" tbc` (or `tbc-jit`,

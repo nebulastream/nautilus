@@ -161,6 +161,9 @@ than it needs per-call latency.
 The default pipeline lowers SSA NIR in one pass over the blocks. What it does
 beyond selecting opcodes, to keep the number of dispatches down:
 
+- a cast that only drops upper bits, or adds ones that nobody reads, is no
+  instruction: its users read the register of its operand (`isAlias`);
+- constants that are added one after the other are one addition (`addsToPrevious`);
 - constant offsets, scaled and widened indexes fold into the loads and stores
   (`foldsIntoUsers`), an addition into the load or multiplication in front of
   it (`accumulate`), comparisons into branches and selects;
@@ -237,6 +240,11 @@ bytecode of a function twice:
 2. It copies the stencil that matches the places of the operands of each
    instruction and patches the holes. Moves, jumps, selects, calls and returns
    are not stencils; `jit/TBCEmitter.hpp` encodes them for x86-64 and AArch64.
+   Nor are integer operations and comparisons with a constant that fits into the
+   instruction, which then needs neither a register nor a slot.
+
+On x86-64 a loop starts at a multiple of 32 bytes and ends in a short jump that
+does not cross one (the JCC erratum).
 
 The code goes into one executable span (asmjit's `JitAllocator`/`VirtMem` own
 W^X, MAP_JIT, and icache flushing).
