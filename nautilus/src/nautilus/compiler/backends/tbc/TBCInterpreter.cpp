@@ -1,6 +1,6 @@
 
 #include "nautilus/compiler/backends/tbc/TBCInterpreter.hpp"
-#include "nautilus/common/ExceptionTransport.hpp"
+#include "nautilus/common/PendingException.hpp"
 #include "nautilus/compiler/backends/tbc/TBCHandlers.hpp"
 #include "nautilus/compiler/backends/tbc/TBCVm.hpp"
 #include "nautilus/config.hpp"
@@ -53,8 +53,10 @@ inline Transfer doReturn(const Instr& inst, uint64_t* fp, VMContext* ctx) {
 inline Transfer enterFunction(const TBCFunction& fn, const CallSite& site, const Instr* ip, uint64_t* fp,
                               VMContext* ctx, uint16_t dstReg) {
 	uint64_t* newFp = pushFrame(ctx, fn, fp, ip + 1, dstReg);
-	for (size_t i = 0; i < site.argRegs.size(); ++i) {
-		newFp[fn.argRegs[i]] = fp[site.argRegs[i]];
+	const uint16_t* from = site.argRegs.data();
+	const uint16_t* to = fn.argRegs.data();
+	for (const uint16_t* end = from + site.argRegs.size(); from != end; ++from, ++to) {
+		newFp[*to] = fp[*from];
 	}
 	return {fn.code.data(), newFp};
 }
@@ -62,6 +64,31 @@ inline Transfer enterFunction(const TBCFunction& fn, const CallSite& site, const
 inline Transfer doCall(const Instr& inst, const Instr* ip, uint64_t* fp, VMContext* ctx) {
 	const TBCProgram& prog = *ctx->prog;
 	return enterFunction(prog.functions[inst.b], prog.callsites[inst.c], ip, fp, ctx, inst.a);
+}
+
+// The handler of an opcode list entry is parenthesized; this strips the parentheses where a type is needed.
+#define TBC_UNPAREN(...) __VA_ARGS__
+
+/// DIVC / MODC: divides and returns the next instruction, or the one of the cold path if the division has no result.
+template <class O>
+inline const Instr* divideChecked(const Instr* ip, uint64_t* fp) {
+	using T = typename O::type;
+	const T l = readReg<T>(fp, ip->b), r = readReg<T>(fp, ip->c);
+	if (divisionFails(l, r)) [[unlikely]] {
+		return ip + packedOffsetLoHi(ip[1]);
+	}
+	writeReg<T>(fp, ip->a, O::apply(l, r));
+	return ip + 2;
+}
+
+/// CALLN_<N>: a call of a native function whose arguments are N integers or pointers.
+template <int N>
+inline void doNativeCall(const Instr& inst, uint64_t* fp, VMContext* ctx) {
+	const CallSite& site = ctx->sites[inst.b];
+	const uint64_t result = callWithIntegers<N>(site, fp);
+	if (inst.a != kNoReg) {
+		fp[inst.a] = result & site.resultMask;
+	}
 }
 
 // ── Skin 1: portable for(;;) switch ─────────────────────────────────────────
@@ -78,7 +105,11 @@ uint64_t runSwitch(const Instr* ip, uint64_t* fp, VMContext* ctx) {
 			TBC_VALUE_OPCODE_LIST(TBC_CASE)
 #undef TBC_CASE
 		case Op::SELECT:
-			fp[inst.a] = readReg<bool>(fp, inst.b) ? fp[inst.c] : fp[ip[1].a];
+			opSelect(ip, fp);
+			ip += 2;
+			break;
+		case Op::MOV2:
+			opMov2(ip, fp);
 			ip += 2;
 			break;
 		case Op::JMP:
@@ -87,12 +118,43 @@ uint64_t runSwitch(const Instr* ip, uint64_t* fp, VMContext* ctx) {
 		case Op::CJMP:
 			ip = readReg<bool>(fp, inst.a) ? ip + packedOffset(inst) : ip + 1;
 			break;
+		case Op::CJMPN:
+			ip = !readReg<bool>(fp, inst.a) ? ip + packedOffset(inst) : ip + 1;
+			break;
 #define TBC_CASE_F(name, ctype, cmp)                                                                                   \
 	case Op::name:                                                                                                     \
-		ip += (readReg<ctype>(fp, inst.a) cmp readReg<ctype>(fp, inst.b)) ? packedOffsetLoHi(ip[1]) : 2;               \
+		ip +=                                                                                                          \
+		    cmp(readReg<ctype>(fp, inst.a), readReg<ctype>(fp, inst.b)) ? packedOffsetLoHi(ip[1]) : elseOffset(ip[1]); \
 		break;
 			TBC_CJMP_FUSED_LIST(TBC_CASE_F)
 #undef TBC_CASE_F
+#define TBC_CASE_S(name, ctype, cmp)                                                                                   \
+	case Op::name:                                                                                                     \
+		fp[inst.a] = cmp(readReg<ctype>(fp, inst.b), readReg<ctype>(fp, inst.c)) ? fp[ip[1].a] : fp[ip[1].b];          \
+		ip += 2;                                                                                                       \
+		break;
+			TBC_SELECT_FUSED_LIST(TBC_CASE_S)
+#undef TBC_CASE_S
+#define TBC_CASE_L(name, ctype, cmp)                                                                                   \
+	case Op::name:                                                                                                     \
+		ip +=                                                                                                          \
+		    cmp(stepCounter<ctype>(ip, fp), readReg<ctype>(fp, inst.b)) ? packedOffsetLoHi(ip[1]) : elseOffset(ip[1]); \
+		break;
+			TBC_LOOP_LIST(TBC_CASE_L)
+#undef TBC_CASE_L
+#define TBC_CASE_D(name, fn)                                                                                           \
+	case Op::name:                                                                                                     \
+		ip = divideChecked<TBC_UNPAREN fn>(ip, fp);                                                                    \
+		break;
+			TBC_DIV_CHECKED_LIST(TBC_CASE_D)
+#undef TBC_CASE_D
+#define TBC_CASE_N(name, argc)                                                                                         \
+	case Op::name:                                                                                                     \
+		doNativeCall<argc>(inst, fp, ctx);                                                                             \
+		++ip;                                                                                                          \
+		break;
+			TBC_CALL_NATIVE_LIST(TBC_CASE_N)
+#undef TBC_CASE_N
 		case Op::RET: {
 			const auto t = doReturn(inst, fp, ctx);
 			ip = t.ip;
@@ -116,7 +178,7 @@ uint64_t runSwitch(const Instr* ip, uint64_t* fp, VMContext* ctx) {
 			++ip;
 			break;
 		case Op::CHECK_PENDING:
-			ip = hasPendingException() ? ip + packedOffset(inst) : ip + 1;
+			ip = exceptionPending() ? ip + packedOffset(inst) : ip + 1;
 			break;
 		case Op::HALT:
 			return fp[0];
@@ -140,11 +202,19 @@ uint64_t runGoto(const Instr* ip, uint64_t* fp, VMContext* ctx) {
 	    TBC_VALUE_OPCODE_LIST(TBC_LADDR_V)
 #undef TBC_LADDR_V
 #define TBC_LADDR_C(name) &&L_##name,
-	        TBC_CONTROL_SIMPLE_LIST(TBC_LADDR_C)
+	            TBC_CONTROL_SIMPLE_LIST(TBC_LADDR_C)
 #undef TBC_LADDR_C
+#define TBC_LADDR_N(name, argc) &&L_##name,
+	                TBC_CALL_NATIVE_LIST(TBC_LADDR_N)
+#undef TBC_LADDR_N
+	        && L_SELECT,
+	    &&L_MOV2,
 #define TBC_LADDR_F(name, ctype, cmp) &&L_##name,
-	            TBC_CJMP_FUSED_LIST(TBC_LADDR_F)
+	    TBC_CJMP_FUSED_LIST(TBC_LADDR_F) TBC_SELECT_FUSED_LIST(TBC_LADDR_F) TBC_LOOP_LIST(TBC_LADDR_F)
 #undef TBC_LADDR_F
+#define TBC_LADDR_V(name, fn) &&L_##name,
+	        TBC_DIV_CHECKED_LIST(TBC_LADDR_V)
+#undef TBC_LADDR_V
 	};
 	static_assert(sizeof(labels) / sizeof(labels[0]) == kOpCount);
 
@@ -161,7 +231,12 @@ uint64_t runGoto(const Instr* ip, uint64_t* fp, VMContext* ctx) {
 #undef TBC_LBL
 
 L_SELECT: {
-	fp[ip->a] = readReg<bool>(fp, ip->b) ? fp[ip->c] : fp[ip[1].a];
+	opSelect(ip, fp);
+	ip += 2;
+	TBC_NEXT();
+}
+L_MOV2: {
+	opMov2(ip, fp);
 	ip += 2;
 	TBC_NEXT();
 }
@@ -173,13 +248,48 @@ L_CJMP: {
 	ip = readReg<bool>(fp, ip->a) ? ip + packedOffset(*ip) : ip + 1;
 	TBC_NEXT();
 }
+L_CJMPN: {
+	ip = !readReg<bool>(fp, ip->a) ? ip + packedOffset(*ip) : ip + 1;
+	TBC_NEXT();
+}
 #define TBC_LBL_F(name, ctype, cmp)                                                                                    \
 	L_##name : {                                                                                                       \
-		ip += (readReg<ctype>(fp, ip->a) cmp readReg<ctype>(fp, ip->b)) ? packedOffsetLoHi(ip[1]) : 2;                 \
+		ip += cmp(readReg<ctype>(fp, ip->a), readReg<ctype>(fp, ip->b)) ? packedOffsetLoHi(ip[1]) : elseOffset(ip[1]); \
 		TBC_NEXT();                                                                                                    \
 	}
 	TBC_CJMP_FUSED_LIST(TBC_LBL_F)
 #undef TBC_LBL_F
+#define TBC_LBL_S(name, ctype, cmp)                                                                                    \
+	L_##name : {                                                                                                       \
+		fp[ip->a] = cmp(readReg<ctype>(fp, ip->b), readReg<ctype>(fp, ip->c)) ? fp[ip[1].a] : fp[ip[1].b];             \
+		ip += 2;                                                                                                       \
+		TBC_NEXT();                                                                                                    \
+	}
+	TBC_SELECT_FUSED_LIST(TBC_LBL_S)
+#undef TBC_LBL_S
+#define TBC_LBL_L(name, ctype, cmp)                                                                                    \
+	L_##name : {                                                                                                       \
+		ip +=                                                                                                          \
+		    cmp(stepCounter<ctype>(ip, fp), readReg<ctype>(fp, ip->b)) ? packedOffsetLoHi(ip[1]) : elseOffset(ip[1]);  \
+		TBC_NEXT();                                                                                                    \
+	}
+	TBC_LOOP_LIST(TBC_LBL_L)
+#undef TBC_LBL_L
+#define TBC_LBL_D(name, fn)                                                                                            \
+	L_##name : {                                                                                                       \
+		ip = divideChecked<TBC_UNPAREN fn>(ip, fp);                                                                    \
+		TBC_NEXT();                                                                                                    \
+	}
+	TBC_DIV_CHECKED_LIST(TBC_LBL_D)
+#undef TBC_LBL_D
+#define TBC_LBL_N(name, argc)                                                                                          \
+	L_##name : {                                                                                                       \
+		doNativeCall<argc>(*ip, fp, ctx);                                                                              \
+		++ip;                                                                                                          \
+		TBC_NEXT();                                                                                                    \
+	}
+	TBC_CALL_NATIVE_LIST(TBC_LBL_N)
+#undef TBC_LBL_N
 L_RET: {
 	const auto t = doReturn(*ip, fp, ctx);
 	ip = t.ip;
@@ -204,7 +314,7 @@ L_CALL_IND: {
 	TBC_NEXT();
 }
 L_CHECK_PENDING: {
-	ip = hasPendingException() ? ip + packedOffset(*ip) : ip + 1;
+	ip = exceptionPending() ? ip + packedOffset(*ip) : ip + 1;
 	TBC_NEXT();
 }
 L_HALT:
@@ -252,13 +362,19 @@ L_TRAP:
 #define TBC_PRESERVE_NONE
 #endif
 
-using Handler = uint64_t(TBC_PRESERVE_NONE*)(const Instr*, uint64_t*, VMContext*);
-extern const Handler kDispatchTable[kOpCount];
+struct DispatchEntry;
+using Handler = uint64_t(TBC_PRESERVE_NONE*)(const Instr*, uint64_t*, VMContext*, const DispatchEntry*);
+// The address of the table is an argument like the others: position-independent code would compute it in every handler.
+struct DispatchEntry {
+	Handler handler;
+};
+extern const DispatchEntry kDispatchTable[kOpCount];
 
-#define TBC_TAIL_NEXT() [[clang::musttail]] return kDispatchTable[ip->op](ip, fp, ctx)
+#define TBC_TAIL_NEXT() [[clang::musttail]] return table[ip->op].handler(ip, fp, ctx, table)
 
 #define TBC_TH(name, fn)                                                                                               \
-	static uint64_t TBC_PRESERVE_NONE th_##name(const Instr* ip, uint64_t* fp, VMContext* ctx) {                       \
+	static uint64_t TBC_PRESERVE_NONE th_##name(const Instr* ip, uint64_t* fp, VMContext* ctx,                         \
+	                                            const DispatchEntry* table) {                                          \
 		(fn)(*ip, fp);                                                                                                 \
 		++ip;                                                                                                          \
 		TBC_TAIL_NEXT();                                                                                               \
@@ -266,75 +382,147 @@ extern const Handler kDispatchTable[kOpCount];
 TBC_VALUE_OPCODE_LIST(TBC_TH)
 #undef TBC_TH
 
-static uint64_t TBC_PRESERVE_NONE th_SELECT(const Instr* ip, uint64_t* fp, VMContext* ctx) {
-	fp[ip->a] = readReg<bool>(fp, ip->b) ? fp[ip->c] : fp[ip[1].a];
+static uint64_t TBC_PRESERVE_NONE th_SELECT(const Instr* ip, uint64_t* fp, VMContext* ctx, const DispatchEntry* table) {
+	opSelect(ip, fp);
 	ip += 2;
 	TBC_TAIL_NEXT();
 }
-static uint64_t TBC_PRESERVE_NONE th_JMP(const Instr* ip, uint64_t* fp, VMContext* ctx) {
+static uint64_t TBC_PRESERVE_NONE th_MOV2(const Instr* ip, uint64_t* fp, VMContext* ctx, const DispatchEntry* table) {
+	opMov2(ip, fp);
+	ip += 2;
+	TBC_TAIL_NEXT();
+}
+static uint64_t TBC_PRESERVE_NONE th_JMP(const Instr* ip, uint64_t* fp, VMContext* ctx, const DispatchEntry* table) {
 	ip += packedOffset(*ip);
 	TBC_TAIL_NEXT();
 }
-static uint64_t TBC_PRESERVE_NONE th_CJMP(const Instr* ip, uint64_t* fp, VMContext* ctx) {
-	ip = readReg<bool>(fp, ip->a) ? ip + packedOffset(*ip) : ip + 1;
+// The two sides of a branch dispatch on their own, so that each has its own indirect jump.
+static uint64_t TBC_PRESERVE_NONE th_CJMP(const Instr* ip, uint64_t* fp, VMContext* ctx, const DispatchEntry* table) {
+	if (readReg<bool>(fp, ip->a)) {
+		ip += packedOffset(*ip);
+		TBC_TAIL_NEXT();
+	}
+	++ip;
 	TBC_TAIL_NEXT();
 }
-static uint64_t TBC_PRESERVE_NONE th_RET(const Instr* ip, uint64_t* fp, VMContext* ctx) {
+static uint64_t TBC_PRESERVE_NONE th_CJMPN(const Instr* ip, uint64_t* fp, VMContext* ctx, const DispatchEntry* table) {
+	if (!readReg<bool>(fp, ip->a)) {
+		ip += packedOffset(*ip);
+		TBC_TAIL_NEXT();
+	}
+	++ip;
+	TBC_TAIL_NEXT();
+}
+static uint64_t TBC_PRESERVE_NONE th_RET(const Instr* ip, uint64_t* fp, VMContext* ctx, const DispatchEntry* table) {
 	const auto t = doReturn(*ip, fp, ctx);
 	ip = t.ip;
 	fp = t.fp;
 	TBC_TAIL_NEXT();
 }
-static uint64_t TBC_PRESERVE_NONE th_CALL(const Instr* ip, uint64_t* fp, VMContext* ctx) {
+static uint64_t TBC_PRESERVE_NONE th_CALL(const Instr* ip, uint64_t* fp, VMContext* ctx, const DispatchEntry* table) {
 	const auto t = doCall(*ip, ip, fp, ctx);
 	ip = t.ip;
 	fp = t.fp;
 	TBC_TAIL_NEXT();
 }
-static uint64_t TBC_PRESERVE_NONE th_CALL_EXT(const Instr* ip, uint64_t* fp, VMContext* ctx) {
+static uint64_t TBC_PRESERVE_NONE th_CALL_EXT(const Instr* ip, uint64_t* fp, VMContext* ctx,
+                                              const DispatchEntry* table) {
 	const CallSite& site = ctx->prog->callsites[ip->b];
 	doExtCall(site, site.target, fp, ip->a);
 	++ip;
 	TBC_TAIL_NEXT();
 }
-static uint64_t TBC_PRESERVE_NONE th_CALL_IND(const Instr* ip, uint64_t* fp, VMContext* ctx) {
+static uint64_t TBC_PRESERVE_NONE th_CALL_IND(const Instr* ip, uint64_t* fp, VMContext* ctx,
+                                              const DispatchEntry* table) {
 	doIndirectCall(*ip, fp, ctx);
 	++ip;
 	TBC_TAIL_NEXT();
 }
-static uint64_t TBC_PRESERVE_NONE th_CHECK_PENDING(const Instr* ip, uint64_t* fp, VMContext* ctx) {
-	ip = hasPendingException() ? ip + packedOffset(*ip) : ip + 1;
+static uint64_t TBC_PRESERVE_NONE th_CHECK_PENDING(const Instr* ip, uint64_t* fp, VMContext* ctx,
+                                                   const DispatchEntry* table) {
+	ip = exceptionPending() ? ip + packedOffset(*ip) : ip + 1;
 	TBC_TAIL_NEXT();
 }
-static uint64_t TBC_PRESERVE_NONE th_HALT(const Instr*, uint64_t* fp, VMContext*) {
+static uint64_t TBC_PRESERVE_NONE th_HALT(const Instr*, uint64_t* fp, VMContext*, const DispatchEntry*) {
 	return fp[0];
 }
-static uint64_t TBC_PRESERVE_NONE th_TRAP(const Instr*, uint64_t*, VMContext*) {
+static uint64_t TBC_PRESERVE_NONE th_TRAP(const Instr*, uint64_t*, VMContext*, const DispatchEntry*) {
 	throw RuntimeException("tbc: invalid opcode in instruction stream");
 }
 #define TBC_TH_F(name, ctype, cmp)                                                                                     \
-	static uint64_t TBC_PRESERVE_NONE th_##name(const Instr* ip, uint64_t* fp, VMContext* ctx) {                       \
-		ip += (readReg<ctype>(fp, ip->a) cmp readReg<ctype>(fp, ip->b)) ? packedOffsetLoHi(ip[1]) : 2;                 \
+	static uint64_t TBC_PRESERVE_NONE th_##name(const Instr* ip, uint64_t* fp, VMContext* ctx,                         \
+	                                            const DispatchEntry* table) {                                          \
+		if (cmp(readReg<ctype>(fp, ip->a), readReg<ctype>(fp, ip->b))) {                                               \
+			ip += packedOffsetLoHi(ip[1]);                                                                             \
+			TBC_TAIL_NEXT();                                                                                           \
+		}                                                                                                              \
+		ip += elseOffset(ip[1]);                                                                                       \
 		TBC_TAIL_NEXT();                                                                                               \
 	}
 TBC_CJMP_FUSED_LIST(TBC_TH_F)
 #undef TBC_TH_F
+#define TBC_TH_S(name, ctype, cmp)                                                                                     \
+	static uint64_t TBC_PRESERVE_NONE th_##name(const Instr* ip, uint64_t* fp, VMContext* ctx,                         \
+	                                            const DispatchEntry* table) {                                          \
+		fp[ip->a] = cmp(readReg<ctype>(fp, ip->b), readReg<ctype>(fp, ip->c)) ? fp[ip[1].a] : fp[ip[1].b];             \
+		ip += 2;                                                                                                       \
+		TBC_TAIL_NEXT();                                                                                               \
+	}
+TBC_SELECT_FUSED_LIST(TBC_TH_S)
+#undef TBC_TH_S
+#define TBC_TH_L(name, ctype, cmp)                                                                                     \
+	static uint64_t TBC_PRESERVE_NONE th_##name(const Instr* ip, uint64_t* fp, VMContext* ctx,                         \
+	                                            const DispatchEntry* table) {                                          \
+		if (cmp(stepCounter<ctype>(ip, fp), readReg<ctype>(fp, ip->b))) [[likely]] {                                   \
+			ip += packedOffsetLoHi(ip[1]);                                                                             \
+			TBC_TAIL_NEXT();                                                                                           \
+		}                                                                                                              \
+		ip += elseOffset(ip[1]);                                                                                       \
+		TBC_TAIL_NEXT();                                                                                               \
+	}
+TBC_LOOP_LIST(TBC_TH_L)
+#undef TBC_TH_L
+#define TBC_TH_D(name, fn)                                                                                             \
+	static uint64_t TBC_PRESERVE_NONE th_##name(const Instr* ip, uint64_t* fp, VMContext* ctx,                         \
+	                                            const DispatchEntry* table) {                                          \
+		ip = divideChecked<TBC_UNPAREN fn>(ip, fp);                                                                    \
+		TBC_TAIL_NEXT();                                                                                               \
+	}
+TBC_DIV_CHECKED_LIST(TBC_TH_D)
+#undef TBC_TH_D
+#define TBC_TH_N(name, argc)                                                                                           \
+	static uint64_t TBC_PRESERVE_NONE th_##name(const Instr* ip, uint64_t* fp, VMContext* ctx,                         \
+	                                            const DispatchEntry* table) {                                          \
+		doNativeCall<argc>(*ip, fp, ctx);                                                                              \
+		++ip;                                                                                                          \
+		TBC_TAIL_NEXT();                                                                                               \
+	}
+TBC_CALL_NATIVE_LIST(TBC_TH_N)
+#undef TBC_TH_N
 #undef TBC_TAIL_NEXT
 
-const Handler kDispatchTable[kOpCount] = {
-#define TBC_TADDR_V(name, fn) th_##name,
+const DispatchEntry kDispatchTable[kOpCount] = {
+#define TBC_TADDR_V(name, fn) {th_##name},
     TBC_VALUE_OPCODE_LIST(TBC_TADDR_V)
 #undef TBC_TADDR_V
-#define TBC_TADDR_C(name) th_##name,
+#define TBC_TADDR_C(name) {th_##name},
         TBC_CONTROL_SIMPLE_LIST(TBC_TADDR_C)
 #undef TBC_TADDR_C
-#define TBC_TADDR_F(name, ctype, cmp) th_##name,
-            TBC_CJMP_FUSED_LIST(TBC_TADDR_F)
+#define TBC_TADDR_N(name, argc) {th_##name},
+            TBC_CALL_NATIVE_LIST(TBC_TADDR_N)
+#undef TBC_TADDR_N
+                {th_SELECT},
+    {th_MOV2},
+#define TBC_TADDR_F(name, ctype, cmp) {th_##name},
+    TBC_CJMP_FUSED_LIST(TBC_TADDR_F) TBC_SELECT_FUSED_LIST(TBC_TADDR_F) TBC_LOOP_LIST(TBC_TADDR_F)
 #undef TBC_TADDR_F
+#define TBC_TADDR_V(name, fn) {th_##name},
+        TBC_DIV_CHECKED_LIST(TBC_TADDR_V)
+#undef TBC_TADDR_V
 };
 
 uint64_t runTailcall(const Instr* ip, uint64_t* fp, VMContext* ctx) {
-	return kDispatchTable[ip->op](ip, fp, ctx);
+	return kDispatchTable[ip->op].handler(ip, fp, ctx, kDispatchTable);
 }
 #undef TBC_PRESERVE_NONE
 #undef TBC_ASAN_ENABLED
@@ -376,16 +564,7 @@ uint64_t invoke(const TBCProgram& program, uint32_t functionIndex, const uint64_
 	// Save/restore around the run so reentrant invocations (an external call
 	// that calls back into another TBC executable) and exceptions leave the
 	// context exactly as they found it.
-	struct Restore {
-		VMContext& ctx;
-		const TBCProgram* prog;
-		uint64_t* sp;
-		~Restore() {
-			ctx.prog = prog;
-			ctx.sp = sp;
-		}
-	} restore {ctx, ctx.prog, ctx.sp};
-	ctx.prog = &program;
+	const ProgramScope scope(ctx, program);
 
 	uint64_t resultSlot = 0;
 	uint64_t* fp = pushFrame(&ctx, fn, &resultSlot, &kHalt, 0);

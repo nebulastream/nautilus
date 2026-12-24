@@ -20,6 +20,14 @@ if (ENABLE_TBC_BACKEND)
             TBCVm.cpp
     )
 
+    # The project keeps frame pointers for its unwinders. The handlers of the interpreter's opcodes are leaves that run
+    # a handful of instructions each, and setting up a frame in every one of them costs about a tenth of the dispatch;
+    # the handlers that call something keep theirs. A multiplication and an addition in one handler round separately.
+    if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64|ARM64)$")
+        set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/TBCInterpreter.cpp TARGET_DIRECTORY nautilus
+                APPEND PROPERTY COMPILE_OPTIONS -momit-leaf-frame-pointer -ffp-contract=off)
+    endif ()
+
     if (ENABLE_TBC_JIT)
         # Copy-and-patch JIT execution mode (tbc.mode=jit): stitches
         # pre-compiled stencils (jit/generated/*.inc, regenerated via
@@ -35,7 +43,7 @@ if (ENABLE_TBC_BACKEND)
         )
 
         # Regenerate the checked-in stencil tables (requires clang >= 19 and
-        # llvm-readobj; normal builds never need these).
+        # its llvm-readobj and llvm-objdump; normal builds never need these).
         add_custom_target(tbc-regen-stencils
                 COMMAND ${CMAKE_COMMAND} -E env python3
                 ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../tools/stencils/build_stencils.py

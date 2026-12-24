@@ -7,7 +7,7 @@
 // Integers using Multiplication"; Warren, "Hacker's Delight", chapter 10). Independent of the target: the lowerings
 // turn them into instructions.
 
-namespace nautilus::compiler::asmjit {
+namespace nautilus::compiler {
 
 /// Values of up to 32 bits, extended to 64: `x / d` is `(x * multiplier) >> shift`, computed exactly in 64 bits; for a
 /// negative x one is added to the arithmetic shift, which rounds it toward zero.
@@ -87,4 +87,4 @@ constexpr WideMagic signedMagic(uint64_t divisor) {
 	return {quotient * 2 + (up ? 1 : 0) + 1, log, true};
 }
 
-} // namespace nautilus::compiler::asmjit
+} // namespace nautilus::compiler
