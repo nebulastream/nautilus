@@ -2255,10 +2255,9 @@ private:
 			return std::nullopt;
 		}
 		const uint64_t span = static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo);
-		// immediates: the displacement of a `lea`, and the operand of a compare of the width (a 16-bit one stalls the
-		// decoder)
-		const auto displacement = -static_cast<__int128>(lo);
-		if (displacement < INT32_MIN || displacement > INT32_MAX ||
+		// immediates: the displacement of a `lea`, `-lo`, and the operand of a compare of the width (a 16-bit one
+		// stalls the decoder)
+		if (lo < -int64_t {INT32_MAX} || lo > -int64_t {INT32_MIN} ||
 		    span > (bits == 16   ? 127
 		            : bits == 64 ? INT32_MAX
 		                         : UINT32_MAX)) {
