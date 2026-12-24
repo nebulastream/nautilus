@@ -44,6 +44,12 @@ jobs:
           - variant: edge-arith
             cmake-flags: ''
             edge-arith: '1'
+          # The plain build in the save/load mode: every kernel is also saved,
+          # loaded on a fresh engine and run. A finding whose config ends in
+          # +save-load reproduces only with NAUTILUS_FUZZ_SAVE_LOAD=1.
+          - variant: save-load
+            cmake-flags: ''
+            save-load: '1'
     env:
       CC: clang-21
       CXX: clang++-21
@@ -92,11 +98,15 @@ jobs:
         env:
           MAX_TOTAL_TIME: ${{ github.event.inputs.max_total_time || '7200' }}
           EDGE_ARITH: ${{ matrix.edge-arith }}
+          SAVE_LOAD: ${{ matrix.save-load }}
         run: |
           set +e
-          # the mode is on whenever the variable exists, whatever its value
+          # a mode is on whenever its variable exists, whatever the value
           if [[ -n "${EDGE_ARITH}" ]]; then
             export NAUTILUS_FUZZ_EDGE_ARITH=1
+          fi
+          if [[ -n "${SAVE_LOAD}" ]]; then
+            export NAUTILUS_FUZZ_SAVE_LOAD=1
           fi
           ./nautilus/test/fuzz/run-fuzz.sh \
             --fuzzer build/nautilus/test/fuzz/nautilus-fuzz \
@@ -256,8 +266,14 @@ jobs:
                 });
                 continue;
               }
-              const sanitizerFlag = entry.variants.includes('plain') ? ''
-                : entry.variants.includes('asan') ? ' -DENABLE_ADDRESS_SANITIZER=ON' : ' -DENABLE_UB_SANITIZER=ON';
+              // The build flag and the environment of the simplest variant that found it.
+              const [sanitizerFlag, mode] = [
+                ['plain', '', ''],
+                ['save-load', '', 'NAUTILUS_FUZZ_SAVE_LOAD=1 '],
+                ['edge-arith', '', 'NAUTILUS_FUZZ_EDGE_ARITH=1 '],
+                ['asan', ' -DENABLE_ADDRESS_SANITIZER=ON', ''],
+                ['ubsan', ' -DENABLE_UB_SANITIZER=ON', ''],
+              ].find(([variant]) => entry.variants.includes(variant)).slice(1);
               const body = [
                 'The weekly coverage-guided fuzz sweep (`nautilus-fuzz`, see `nautilus/test/fuzz/README.md`) found a backend disagreement or crash.',
                 '',
@@ -276,7 +292,7 @@ jobs:
                 '```bash',
                 `cmake -DENABLE_FUZZING=ON${sanitizerFlag} -DCMAKE_CXX_COMPILER=clang++-21 -DCMAKE_BUILD_TYPE=RelWithDebInfo ..`,
                 'cmake --build . --target nautilus-fuzz',
-                './nautilus/test/fuzz/nautilus-fuzz <reproducer-file>',
+                `${mode}./nautilus/test/fuzz/nautilus-fuzz <reproducer-file>`,
                 '```',
                 'See "Reproducing and pinning a finding" in `nautilus/test/fuzz/README.md` for turning it into a permanent regression test.',
               ].join('\n');

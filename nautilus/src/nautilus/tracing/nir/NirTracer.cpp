@@ -21,6 +21,8 @@
 #include <cstring>
 #include <exception>
 #include <fmt/format.h>
+#include <map>
+#include <vector>
 
 namespace nautilus::tracing::nirtrace {
 
@@ -315,7 +317,7 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 	// A variable that one path declared and another assigns (a constant reached again on the second path) may be used
 	// in a block that the layout places before its declaration. Such a declaration moves to the entry block, and its
 	// place keeps an assign of the initial value; the function stays valid since every path that reads it has written
-	// it.
+	// it. A pointer constant is declared by its ptr.const, without a var: its place keeps the ptr.const and the assign.
 	const auto isOp = [&](uint32_t id, NOp op) {
 		return trace.recs[id].op == static_cast<uint16_t>(op);
 	};
@@ -328,7 +330,7 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 		if (emitInLayoutOrder(module, trace, scratch, b, paramTypes)) {
 			b.endFunction();
 			if (debugInfo) {
-				emitDebugData(index, trace, scratch.order);
+				emitDebugData(index, trace, scratch.order, {});
 			}
 			scratch.trim();
 			return;
@@ -365,8 +367,8 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 			}
 			nir::Inst scan = trace.recs[id];
 			auto visit = [&](nir::Ref& r) {
-				if (!nir::isConstRef(r) && r < trace.recs.size() && isOp(r, NOp::Var) && position[r] > position[id] &&
-				    !hoisted[r]) {
+				if (!nir::isConstRef(r) && r < trace.recs.size() && (isOp(r, NOp::Var) || isOp(r, NOp::PtrConst)) &&
+				    position[r] > position[id] && !hoisted[r]) {
 					hoisted[r] = 1;
 					hoistedVars.push_back(r);
 				}
@@ -407,6 +409,8 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 					slotOf[id] = next++;
 					if (anyHoisted && !hoisted[id]) {
 						newId[id] = slotOf[id];
+					} else if (anyHoisted && isOp(id, NOp::PtrConst)) {
+						++next; // the assign that follows it
 					}
 				}
 			}
@@ -480,17 +484,22 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 			} else {
 				nir::forEachRef(out, module.extra.data(), nir::Level::PreSSA, remap);
 			}
+			if (blockFirst + blockInsts.size() != slotOf[id]) {
+				throw RuntimeException("NIR trace: the instruction numbering of a block moved");
+			}
 			if (anyHoisted && hoisted[id]) {
 				// the declaration moved up: here the variable is written with what it was declared to hold
 				nir::Inst assign {};
 				assign.op = static_cast<uint16_t>(NOp::Assign);
 				assign.type = static_cast<uint8_t>(TypeId::Void);
 				assign.a = newId[id];
-				assign.b = out.a;
+				if (out.op == static_cast<uint16_t>(NOp::PtrConst)) {
+					blockInsts.push_back(out);
+					assign.b = slotOf[id];
+				} else {
+					assign.b = out.a;
+				}
 				out = assign;
-			}
-			if (blockFirst + blockInsts.size() != slotOf[id]) {
-				throw RuntimeException("NIR trace: the instruction numbering of a block moved");
 			}
 			blockInsts.push_back(out);
 		}
@@ -498,25 +507,34 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 	}
 	b.endFunction();
 	if (debugInfo) {
-		emitDebugData(index, trace, scratch.order);
+		emitDebugData(index, trace, scratch.order, hoisted);
 	}
 	scratch.trim();
 }
 
-void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& trace,
-                                            const std::vector<uint32_t>& order) {
+void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& trace, const std::vector<uint32_t>& order,
+                                            std::span<const uint8_t> hoisted) {
 	const auto location = [&](const SourceLocation& at) {
 		return at.isKnown() ? module.internDebugLocation(at.file, at.line, at.column) : nir::NONE;
 	};
-	// the region table of this function: the module index of a region is its position in the trace plus a base
-	const auto regionBase = static_cast<uint32_t>(module.debugRegions.size());
+	// The region table of this function has one entry per region() call site and enclosing chain (docs/region.md), the
+	// trace one per entry of a region: a region in a statically unrolled loop is entered once per iteration. The names
+	// and locations are interned, so equal ids are equal attributes; a parent comes before its regions in the trace.
+	std::vector<uint32_t> moduleRegions;
+	moduleRegions.reserve(trace.regions.size());
+	std::map<std::array<uint32_t, 3>, uint32_t> callSites;
 	for (const auto& spec : trace.regions) {
 		nir::RegionRecord record {index, nir::NONE, location(spec.attributes.location),
-		                          spec.parent == NO_FLAT_REGION ? nir::NONE : regionBase + spec.parent};
+		                          spec.parent == NO_FLAT_REGION ? nir::NONE : moduleRegions[spec.parent]};
 		if (spec.attributes.hasName()) {
 			record.nameId = module.internDebugName(spec.attributes.name);
 		}
-		module.debugRegions.push_back(record);
+		const auto next = static_cast<uint32_t>(module.debugRegions.size());
+		const auto [callSite, isNew] = callSites.try_emplace({record.nameId, record.location, record.parent}, next);
+		if (isNew) {
+			module.debugRegions.push_back(record);
+		}
+		moduleRegions.push_back(callSite->second);
 	}
 	module.debugFunctions.push_back(nir::DebugFunctionRecord {index, location(currentFunctionLocation), 0, 0});
 
@@ -526,29 +544,35 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 	const auto& fn = module.functions[index];
 	const auto blocks = module.functionBlocks(index);
 	const auto moduleRegion = [&](FlatRegion region) {
-		return region == NO_FLAT_REGION ? nir::NONE : regionBase + region;
+		return region == NO_FLAT_REGION ? nir::NONE : moduleRegions[region];
 	};
 	for (size_t i = 0; i < blocks.size() && i < order.size(); ++i) {
 		// The instructions of a block are, from the end, its records in order (the parameters of the entry block and
 		// the declarations a hoist adds come first and are in no region); each is in the region its record was made in.
+		// A pointer constant whose declaration was hoisted is two instructions.
 		const auto& ops = trace.blocks[order[i]].ops;
 		const auto count = blocks[i].count;
-		uint32_t skipped = 0;
+		const auto instsOf = [&](uint32_t id) -> uint32_t {
+			const auto op = trace.recs[id].op;
+			if (op == static_cast<uint16_t>(NOp::BlockArg)) {
+				return 0;
+			}
+			return op == static_cast<uint16_t>(NOp::PtrConst) && !hoisted.empty() && hoisted[id] ? 2 : 1;
+		};
+		uint32_t records = 0;
 		for (auto id : ops) {
-			skipped += trace.recs[id].op == static_cast<uint16_t>(NOp::BlockArg) ? 1 : 0;
+			records += instsOf(id);
 		}
-		const auto records = static_cast<uint32_t>(ops.size()) - skipped;
 		if (records > count) {
 			continue; // the numbering does not match; leave the block without a region rather than guess
 		}
 		uint32_t at = count - records;
 		for (auto id : ops) {
-			if (trace.recs[id].op == static_cast<uint16_t>(NOp::BlockArg)) {
-				continue;
+			for (auto n = instsOf(id); n > 0; --n) {
+				module.debugInstRegions[fn.firstInst + module.extra[blocks[i].first + at]] =
+				    moduleRegion(trace.regionOfRecord(id));
+				++at;
 			}
-			module.debugInstRegions[fn.firstInst + module.extra[blocks[i].first + at]] =
-			    moduleRegion(trace.regionOfRecord(id));
-			++at;
 		}
 	}
 }

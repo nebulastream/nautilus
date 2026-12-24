@@ -85,6 +85,10 @@ add_executable(demo_specialization_plugin src/DemoSpecializationPlugin.cpp)
 target_link_libraries(demo_specialization_plugin PRIVATE
         nautilus ${WHOLE_ARCHIVE_PREFIX} nautilus-specialization ${WHOLE_ARCHIVE_SUFFIX})
 
+add_executable(demo_speculation src/DemoSpeculation.cpp)
+target_link_libraries(demo_speculation PRIVATE
+        nautilus ${WHOLE_ARCHIVE_PREFIX} nautilus-specialization ${WHOLE_ARCHIVE_SUFFIX})
+
 # Inlining plugin demo — needs both the plugin library AND the Clang pass
 # plugin attached to this TU so NAUTILUS_INLINE-annotated helpers get their
 # bitcode extracted at compile time. `is_inlining_supported()` gates builds

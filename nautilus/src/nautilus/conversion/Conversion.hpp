@@ -31,6 +31,8 @@ struct ConversionStatistics {
 	/// Blocks never emitted because no live edge entered them, and conditional branches that became jumps.
 	uint32_t deadBlocks = 0;
 	uint32_t foldedBranches = 0;
+	/// Branches that only set a bool to their condition or its negation, replaced by that value.
+	uint32_t boolDiamonds = 0;
 	/// Instructions replaced by an equal value computed earlier in the same extended basic block.
 	uint32_t cse = 0;
 	/// Reads at a loop header of a variable the loop never assigns, answered from the entry block without a phi.

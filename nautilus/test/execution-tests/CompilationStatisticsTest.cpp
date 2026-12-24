@@ -6,7 +6,13 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+
+#if defined(ENABLE_TRACING) && defined(ENABLE_TBC_BACKEND)
+#include "nautilus/compiler/backends/CompilationBackend.hpp"
+#include "nautilus/compiler/backends/tbc/TBCBackend.hpp"
+#endif
 
 namespace nautilus::engine {
 
@@ -27,10 +33,29 @@ std::string getAnyBackend() {
 #endif
 }
 
-/// A backend that has no NIR port (`tbc`, `cpp`, `asmjit` and `mlir` all have one), so no backend goes through the
-/// bridge (the NIR-to-0.3-IR conversion) any more: "".
+#if defined(ENABLE_TRACING) && defined(ENABLE_TBC_BACKEND)
+/// tbc as a backend without a NIR port, which still compiles the 0.3 IR.
+class BridgedBackend final : public compiler::tbc::TBCBackend {
+public:
+	[[nodiscard]] bool compilesNir() const override {
+		return false;
+	}
+};
+#endif
+
+/// The name of a backend that gets its input through the bridge (the NIR-to-0.3-IR conversion, `compiler/NirToIR.hpp`),
+/// or "" if the build has none. Every built-in backend has a NIR port, so the tests of the bridge register one without.
 std::string getBridgedBackend() {
+#if defined(ENABLE_TRACING) && defined(ENABLE_TBC_BACKEND)
+	static const std::string name = [] {
+		compiler::CompilationBackendRegistry::getInstance()->registerBackend("bridged-tbc",
+		                                                                     std::make_unique<BridgedBackend>());
+		return "bridged-tbc";
+	}();
+	return name;
+#else
 	return "";
+#endif
 }
 
 val<int32_t> statsAddOne(val<int32_t> x) {

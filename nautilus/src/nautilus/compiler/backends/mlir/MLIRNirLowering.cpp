@@ -967,10 +967,20 @@ private:
 			                          M::FlatSymbolRefAttr::get(&ctx_, symbol), M::ValueRange {}, unreachable,
 			                          M::ValueRange {}, unwindBlock, M::ValueRange {});
 			builder_.setInsertionPointToStart(unreachable);
+			M::LLVM::UnreachableOp::create(builder_, loc_);
 		} else {
+			// The call does not return, but the block ends in a `return` of poison all the same: when the check is
+			// known to fail, folding leaves a function of this one block, and MLIR's inliner takes the terminator of a
+			// single-block callee for its return. With an `unreachable` there it erases a call whose results are still
+			// used. LLVM drops what follows a `noreturn` call.
 			M::func::CallOp::create(builder_, loc_, symbol, M::TypeRange {}, M::ValueRange {});
+			llvm::SmallVector<M::Value, 1> results;
+			auto function = llvm::cast<M::func::FuncOp>(region->getParentOp());
+			for (const M::Type type : function.getResultTypes()) {
+				results.push_back(M::LLVM::PoisonOp::create(builder_, loc_, type));
+			}
+			M::func::ReturnOp::create(builder_, loc_, results);
 		}
-		M::LLVM::UnreachableOp::create(builder_, loc_);
 		builder_.setInsertionPointToStart(continuation);
 	}
 

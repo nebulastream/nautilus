@@ -147,7 +147,8 @@ public:
   };
 
   ASMJIT_INLINE_NODEBUG uint32_t costByFrequency(float freq) const noexcept {
-    return uint32_t(int32_t(freq * float(kCostOfFrequency)));
+    // [Nautilus] (clamped, since a use in a loop counts more than once)
+    return uint32_t(int32_t(Support::min(freq, 1024.0f) * float(kCostOfFrequency)));
   }
 
   inline uint32_t calculateSpillCost(RegGroup group, uint32_t workId, uint32_t assignedId) const noexcept {

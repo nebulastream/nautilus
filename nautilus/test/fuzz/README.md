@@ -55,6 +55,22 @@ index, so explicit and native nodes nest in each other. The oracle is unchanged,
 as native control flow, and the `force-construct-restarts` peer starts every construct scope over once
 (`tracing.forceConstructRestarts`), which exercises the rollback of optimistic recording in every program.
 
+## Internal functions
+
+`Kind::Call` calls native helpers. Calls between the functions of a module come from `OutlinedFunctions`
+(`EvalNautilus.hpp`): in about half of the programs, up to four subtrees that use no loop outside of them become
+`NautilusFunction`s, which the kernel and each other call, and the kernel is evaluated in place otherwise. Which ones
+follows from the program, not from extra input bytes, so the same input gives every peer the same functions, and the
+oracle does not know about them. This is what `ir.inline` and `asmjit.enableInlining` work on.
+
+## Loops over memory
+
+A `Loop` node counts in 32 or in 64 bits, by the index of the node (`TracedEvalContext::wideCounter`). A pointer
+`mem + LoopIndex` adds the counter itself instead of the clamped offset of the other pointer nodes: no loop makes more
+trips than the buffer has elements, so the clamp would not change the value, only hide the counted access from the loop
+optimizations (LICM, strength reduction, counter widening). Random programs contain the shape rarely; the
+`array-*` seeds always do.
+
 ## Scope: twelve value domains
 
 Each generated program is monomorphic in one of twelve types, picked from the
@@ -438,14 +454,30 @@ fuzzer). Each compiling backend runs:
 
 | Config label | Tweak | Why |
 |--------------|-------|-----|
-| `default`              | *(none)* | the backend's shipping defaults — the baseline peer |
-| `no-dead-code-elim`    | `ir.disableDeadCodeElimination=true` | a default-**on** P0 pass flipped **off** |
-| `no-const-branch-fold` | `ir.disableConstantBranchFolding=true` | a default-**on** P0 pass flipped **off** |
-| `strength-reduction`   | `ir.enableStrengthReduction=true` | a currently default-**off** pass flipped **on** |
-| `no-algebraic-simpl`   | `ir.disableAlgebraicSimplification=true` | a default-**on** P0 pass flipped **off** |
+| `default`              | *(none)* | the backend's shipping defaults, on the NIR pipeline — the baseline peer |
+| `nir-passes`           | `ir.inline`, `ir.enableLICM` and `ir.enableStrengthReduction` `=true` | the optional passes of the NIR pipeline, all default-**off**, flipped **on** |
+| `force-construct-restarts` | `tracing.forceConstructRestarts=true` | the rollback of the NIR tracer (see "Explicit and implicit control flow") |
+| `legacy`               | `tracing.nirTracer=false` | the 0.3 pipeline, the fallback of the default one |
+| `no-dead-code-elim`    | 0.3 pipeline, `ir.disableDeadCodeElimination=true` | a default-**on** P0 pass flipped **off** |
+| `no-const-branch-fold` | 0.3 pipeline, `ir.disableConstantBranchFolding=true` | a default-**on** P0 pass flipped **off** |
+| `strength-reduction`   | 0.3 pipeline, `ir.enableStrengthReduction=true` | a default-**off** pass flipped **on** |
+| `no-algebraic-simpl`   | 0.3 pipeline, `ir.disableAlgebraicSimplification=true` | a default-**on** P0 pass flipped **off** |
 
-MLIR additionally runs `no-intrinsics` (`mlir.enableIntrinsics=false`). The
-interpreter runs uncompiled (`engine.Compilation=false`), so the IR pipeline
+Some backends run more:
+
+- `mlir`: `no-intrinsics` (`mlir.enableIntrinsics=false`).
+- `tbc`: the optional NIR passes one by one (`nir-inline`, `nir-licm`, `nir-strength-reduction`), which names the pass
+  at fault when a `nir-passes` peer disagrees.
+- `asmjit`: every default-on optimization of the lowering flipped off (`no-inlining`, `no-load-folding`,
+  `no-if-conversion`, …; one per `asmjit.enable*` option except the intrinsics), and `licm-cse` on the 0.3 pipeline.
+- `nir-tbc` and `nir-tbc-jit`: the 0.3 tracer mapped to NIR (`tracing.nirChain`).
+- `tiered` (`default`, `nir-passes`): promotion forced; the kernel runs on tier 0 and again on tier 1.
+
+`nautilus-fuzz-replay` ends with a line `optimizations applied:` that sums the statistics counters of these passes over
+the programs it compiled on the default pipeline. A 0 there means that the peer for the pass compared two equal
+compiles.
+
+The interpreter runs uncompiled (`engine.Compilation=false`), so the IR pipeline
 never runs for it and it contributes a single `default` peer.
 
 These are per-pass toggles that keep constant folding **on**, so the IR stays
@@ -465,10 +497,10 @@ option-gated bug is distinguished from a plain backend bug.
 The IR-pass milestone (`docs/design/ir-pass-improvements.md`, #343 and siblings)
 gates flipping a pass default-on on "an extended differential-fuzzer soak before
 the default flips … any finding → fix or revert the rule". This sweep is that
-gate. To soak a pass that is still default-off, add one line to the
-`addCompiling` menu in `configs()` (`Harness.hpp`) flipping its toggle on — the
-`strength-reduction` entry is the worked example (`ir.enableStrengthReduction`).
-Then run a long soak:
+gate. To soak a pass that is still default-off, set its option in `nirPasses` in
+`configs()` (`Harness.hpp`), which every backend runs as `nir-passes`, and add a
+peer of its own on `tbc` next to `nir-licm`. Check that its counter in the
+`optimizations applied:` line is not 0, then run a long soak:
 
 ```bash
 ./nautilus/test/fuzz/nautilus-fuzz -max_total_time=3600     # coverage-guided
@@ -579,7 +611,7 @@ titles, and `nautilus-fuzz-replay --survey` buckets all use it.
 
 | Variable | Effect |
 |----------|--------|
-| `NAUTILUS_FUZZ_SAVE_LOAD=1` | Save/load mode (M5.5): every arity kernel of every NIR config is also compiled as a module, saved with `saveModule`, loaded on a fresh engine of the same config with `loadModule` and run against the same oracle; a disagreement is a finding of the config `<label>+save-load`. Compiles each kernel twice, so it is off by default (ctest runs the smoke corpus with it as `fuzz-replay-smoke-save-load`). |
+| `NAUTILUS_FUZZ_SAVE_LOAD=1` | Save/load mode (M5.5): the kernel of every config on the default pipeline, in every signature shape, is also compiled as a module, saved with `saveModule`, loaded on a fresh engine of the same config with `loadModule` and run against the same oracle; a disagreement is a finding of the config `<label>+save-load`. The promoting `tiered` peers are left out: their tiers are peers of their own. Compiles each kernel twice, so it is off by default (ctest and the `fuzz-replay-smoke` job run the smoke corpus with it on every backend but `cpp`, and the weekly sweep has a variant for it with all of them). |
 | `NAUTILUS_FUZZ_EDGE_ARITH=1` | Edge-arithmetic mode (D10/D11, `docs/plans/nautilus-0.4/06-semantics.md` §4): the programs use the integer operators as `val<T>` defines them instead of steering around their edge cases. Divisors are not forced away from 0 and -1, shift amounts are not masked by the program, and a float is cast to an integer directly. The oracle computes the defined result (the shift amount masked to the promoted width, the cast saturating with NaN as 0) and throws where D10 does: a division or remainder by zero, or of the minimum by -1. Every peer then has to throw `nautilus::ArithmeticException`; one that returns a value, or throws where the oracle has one, is a finding. The interpreter (it runs the C++ operators on the host) and the peers on the 0.3 tracer (they keep the 0.3 semantics) are left out, which is why this is a mode beside the default sweep and not a replacement of it. `nautilus-fuzz-replay` reports how many programs threw. ctest runs the smoke corpus with it as `fuzz-replay-smoke-edge-arith`, and so does the `fuzz-replay-smoke` job. |
 | `NAUTILUS_FUZZ_BACKENDS=a,b` | Restrict the differential peers to these backends (e.g. `interpreter,tbc`); an empty selection is a startup error. |
 | `NAUTILUS_FUZZ_STRICT=1` | Stop tolerating [known findings](#known-findings) (to reproduce or minimize one, or check it is fixed). |
@@ -587,7 +619,7 @@ titles, and `nautilus-fuzz-replay --survey` buckets all use it.
 | `NAUTILUS_FUZZ_LOG=1` | Keep the engine's info-level logging in `nautilus-fuzz` (silenced to warnings by default). |
 | `NAUTILUS_FUZZ_SELFTEST=1` | `nautilus-fuzz` only: turn every input into a synthetic finding (the crash-pipeline canary). |
 | `NAUTILUS_FUZZ_ITERATIONS=N` | `nautilus-fuzz-replay` only: size of the built-in smoke corpus (default 2000). |
-| `NAUTILUS_IR_VERIFY=1` | Run the IR verifier after every pass and fail on errors. |
+| `NAUTILUS_IR_VERIFY=1` | Run the IR verifier after every pass, and the NIR verifier on the recorded and the converted module, and fail on errors. ctest runs the smoke corpus with it as `fuzz-replay-smoke-verify`, without `cpp`. |
 
 ## Seed corpus and dictionary
 
@@ -673,7 +705,8 @@ never inserted, so buffer lengths are unaffected).
   - job `fuzz-replay-smoke` builds `nautilus-fuzz-replay` and
     `nautilus-fuzz-seedgen` (no libFuzzer dependency), checks the committed
     seed corpus is current (`--check`), replays it, and runs the deterministic
-    2000-input built-in corpus. Any genuine backend disagreement fails the
+    2000-input built-in corpus, then again in the edge-arithmetic mode and,
+    without `cpp`, in the save/load mode. Any genuine backend disagreement fails the
     build with the `Finding` report in the log (see "Known findings" below for
     the exceptions every driver tolerates). The iteration count is
     configurable via `NAUTILUS_FUZZ_ITERATIONS`.
@@ -683,10 +716,10 @@ never inserted, so buffer lengths are unaffected).
     the seed corpus through libFuzzer with the dictionary (`-runs=0`: seeds
     only, no mutation, so the gate stays deterministic).
 - **Weekly sweep** (`.github/workflows/fuzz-weekly.yml`): every Monday (plus
-  on-demand via `workflow_dispatch`, with a configurable time budget), four
+  on-demand via `workflow_dispatch`, with a configurable time budget), five
   variants — plain, AddressSanitizer, UndefinedBehaviorSanitizer, and the plain
-  build in the edge-arithmetic mode (`NAUTILUS_FUZZ_EDGE_ARITH=1`) — each
-  run `run-fuzz.sh` for 2h (default) on all runner cores. The minimized corpus
+  build in the edge-arithmetic mode (`NAUTILUS_FUZZ_EDGE_ARITH=1`) and in the
+  save/load mode (`NAUTILUS_FUZZ_SAVE_LOAD=1`) — each run `run-fuzz.sh` for 2h (default) on all runner cores. The minimized corpus
   is cached between runs (shared by all variants), so coverage accumulates
   week over week instead of restarting from the seeds. Each variant's
   `summary.md` goes to the run's job summary; findings (reproducers, reports)
@@ -727,7 +760,8 @@ A finding that only shows in a whole program (a hang of a backend's optimizer,
 say) is pinned as its input in `regressions/`, which ctest
 (`fuzz-replay-regressions`) and the PR job replay on every backend. The bytes
 decode against the generator's layout, so a change of the generator can turn an
-input into a different program; `SeedGen.cpp` does not regenerate these.
+input into a different program; `SeedGen.cpp` does not regenerate these. Compare
+the program before and after such a change, and re-encode the input if it moved.
 
 | Input | Finding |
 |---|---|

@@ -20,6 +20,7 @@
 #include "nautilus/select.hpp"
 #include "nautilus/static.hpp"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -246,6 +247,120 @@ val<int64_t> manyArgsNative(val<int32_t> n) {
 	return acc;
 }
 
+// ---- query shapes ----
+// TPC-H Q6: a scan of columns behind a conjunction of range predicates
+val<int64_t> scanFilter(val<int32_t*> date, val<int64_t*> discount, val<int64_t*> price, val<int32_t> n) {
+	val<int64_t> revenue = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int32_t> d = date[i];
+		val<int64_t> c = discount[i];
+		if (d >= 100 && d < 900 && c >= val<int64_t>(int64_t {2}) && c <= val<int64_t>(int64_t {7})) {
+			revenue = revenue + price[i] * c;
+		}
+	}
+	return revenue;
+}
+// TPC-H Q1: aggregates that are updated in memory, in a group found by a key
+struct GroupRow {
+	int64_t count, sum;
+	double total;
+	int64_t disc;
+};
+val<int64_t> groupUpdate(val<int32_t*> key, val<int64_t*> value, val<double*> amount, val<int8_t*> groups,
+                         val<int32_t> n) {
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int64_t> g = static_cast<val<int64_t>>(key[i] & 7);
+		val<int8_t*> row = groups + g * val<int64_t>((int64_t) sizeof(GroupRow));
+		auto count = static_cast<val<int64_t*>>(row);
+		auto sum = static_cast<val<int64_t*>>(row + val<int64_t>(int64_t {8}));
+		auto total = static_cast<val<double*>>(row + val<int64_t>(int64_t {16}));
+		auto disc = static_cast<val<int64_t*>>(row + val<int64_t>(int64_t {24}));
+		*count = *count + 1;
+		*sum = *sum + value[i];
+		*total = *total + amount[i];
+		*disc = *disc - value[i];
+	}
+	return *static_cast<val<int64_t*>>(groups);
+}
+// a hash probe: hash the key, load the bucket, follow the chain
+struct ChainEntry {
+	ChainEntry* next;
+	uint64_t hash;
+	int64_t key, value;
+};
+val<int64_t> hashProbe(val<int8_t*> buckets, val<int64_t*> keys, val<int32_t> n, val<uint64_t> mask) {
+	val<int64_t> s = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int64_t> k = keys[i];
+		val<uint64_t> h = static_cast<val<uint64_t>>(k);
+		h = h ^ (h >> val<uint64_t>(uint64_t {33}));
+		h = h * val<uint64_t>(uint64_t {0xff51afd7ed558ccdULL});
+		h = h ^ (h >> val<uint64_t>(uint64_t {33}));
+		val<int8_t*> e = *static_cast<val<int8_t**>>(buckets + (h & mask) * val<uint64_t>(uint64_t {8}));
+		while (e != nullptr) {
+			if (*static_cast<val<uint64_t*>>(e + val<int64_t>(int64_t {8})) == h &&
+			    *static_cast<val<int64_t*>>(e + val<int64_t>(int64_t {16})) == k) {
+				s = s + *static_cast<val<int64_t*>>(e + val<int64_t>(int64_t {24}));
+			}
+			e = *static_cast<val<int8_t**>>(e);
+		}
+	}
+	return s;
+}
+// more values than registers: columns, aggregates and thresholds around a nested loop. The values of the inner loop
+// belong into registers, those of the outer one onto the stack
+val<int64_t> registerPressure(val<int64_t*> a, val<int64_t*> b, val<int64_t*> c, val<int64_t*> d, val<int32_t> rows,
+                              val<int32_t> cols) {
+	val<int64_t> s0 = 0, s1 = 1, s2 = 2, s3 = 3, s4 = 4, s5 = 5;
+	for (val<int32_t> i = 0; i < rows; i = i + 1) {
+		val<int64_t> x = a[i], y = b[i], z = c[i], w = d[i];
+		val<int64_t> inner = 0, last = x;
+		for (val<int32_t> j = 0; j < cols; j = j + 1) {
+			val<int64_t> v = a[j];
+			inner = inner + v * last;
+			last = v ^ inner;
+		}
+		s0 = s0 + x;
+		s1 = s1 ^ (y + inner);
+		s2 = s2 + z * inner;
+		s3 = s3 - w;
+		s4 = s4 + (x ^ y);
+		s5 = s5 + (z ^ last);
+	}
+	return s0 ^ s1 ^ s2 ^ s3 ^ s4 ^ s5;
+}
+// a column of bools that decides a branch, and one that is written
+val<int32_t> boolColumn(val<bool*> in, val<bool*> out, val<int32_t*> x, val<int32_t> n) {
+	val<int32_t> c = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<bool> valid = in[i];
+		if (valid) {
+			c = c + x[i] * 3;
+		}
+		out[i] = valid && x[i] > 500;
+	}
+	return c;
+}
+// a disjunction, and a value that several conditions decide
+val<int32_t> inList(val<int32_t*> x, val<int32_t> n) {
+	val<int32_t> c = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int32_t> v = x[i];
+		if (v == 3 || v == 77 || v == 500 || v == 901) {
+			c = c + v * 5;
+		}
+	}
+	return c;
+}
+// bytes compared until they differ: the loop condition loads
+val<int32_t> commonPrefix(val<int8_t*> a, val<int8_t*> b, val<int32_t> n) {
+	val<int32_t> i = 0;
+	while (i < n && a[i] == b[i]) {
+		i = i + 1;
+	}
+	return i;
+}
+
 static double us(Clock::duration d) {
 	return std::chrono::duration<double, std::micro>(d).count();
 }
@@ -277,6 +392,45 @@ std::vector<int32_t> randomBits = [] {
 	return v;
 }();
 std::vector<double> randomF64(randomI32.begin(), randomI32.end());
+std::vector<int64_t> smallI64 = [] {
+	std::vector<int64_t> v(N);
+	for (size_t i = 0; i < v.size(); ++i) {
+		v[i] = randomI32[v.size() - 1 - i] % 11;
+	}
+	return v;
+}();
+std::vector<GroupRow> groupRows(8);
+std::array<bool, N> boolIn = [] {
+	std::array<bool, N> v {};
+	for (size_t i = 0; i < v.size(); ++i) {
+		v[i] = randomI32[i] % 4 != 0;
+	}
+	return v;
+}();
+std::array<bool, N> boolOut {};
+// a chained hash table of 4096 keys in 2048 buckets, probed with keys of which every other one is found
+constexpr uint64_t HASH_MASK = 2047;
+std::vector<ChainEntry> chainEntries(4096);
+std::vector<ChainEntry*> chainBuckets = [] {
+	std::vector<ChainEntry*> buckets(HASH_MASK + 1, nullptr);
+	for (size_t i = 0; i < chainEntries.size(); ++i) {
+		const auto key = static_cast<int64_t>(i * 2);
+		auto h = static_cast<uint64_t>(key);
+		h ^= h >> 33;
+		h *= 0xff51afd7ed558ccdULL;
+		h ^= h >> 33;
+		chainEntries[i] = {buckets[h & HASH_MASK], h, key, key + 1};
+		buckets[h & HASH_MASK] = &chainEntries[i];
+	}
+	return buckets;
+}();
+std::vector<int64_t> probeKeys = [] {
+	std::vector<int64_t> v(N);
+	for (size_t i = 0; i < v.size(); ++i) {
+		v[i] = static_cast<int64_t>((i * 7919) % 8192);
+	}
+	return v;
+}();
 } // namespace
 
 // A kernel: how to compile it on an engine and how to time one call of it.
@@ -326,6 +480,20 @@ static std::vector<Entry> entries() {
 	e.push_back(entry("narrow16", narrow16, [](auto& fn) { return fn(i16Data.data(), N); }));
 	e.push_back(entry("manyArgsLoop", manyArgsLoop, [](auto& fn) { return fn(10000); }));
 	e.push_back(entry("manyArgsNative", manyArgsNative, [](auto& fn) { return fn(10000); }));
+	e.push_back(entry("scanFilter", scanFilter,
+	                  [](auto& fn) { return fn(randomI32.data(), smallI64.data(), i64X.data(), N); }));
+	e.push_back(entry("groupUpdate", groupUpdate, [](auto& fn) {
+		return fn(randomI32.data(), i64X.data(), f64X.data(), reinterpret_cast<int8_t*>(groupRows.data()), N);
+	}));
+	e.push_back(entry("hashProbe", hashProbe, [](auto& fn) {
+		return fn(reinterpret_cast<int8_t*>(chainBuckets.data()), probeKeys.data(), N, HASH_MASK);
+	}));
+	e.push_back(entry("registerPressure", registerPressure,
+	                  [](auto& fn) { return fn(i64X.data(), i64Y.data(), smallI64.data(), i64X.data(), 1024, 16); }));
+	e.push_back(entry("boolColumn", boolColumn,
+	                  [](auto& fn) { return fn(boolIn.data(), boolOut.data(), randomI32.data(), N); }));
+	e.push_back(entry("inList", inList, [](auto& fn) { return fn(randomI32.data(), N); }));
+	e.push_back(entry("commonPrefix", commonPrefix, [](auto& fn) { return fn(i8Data.data(), i8Data.data(), N); }));
 	return e;
 }
 
