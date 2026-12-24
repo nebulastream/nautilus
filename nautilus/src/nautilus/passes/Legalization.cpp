@@ -3,6 +3,7 @@
 #include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/passes/MutableFunction.hpp"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <iterator>
 #include <map>
@@ -949,6 +950,46 @@ private:
 };
 
 } // namespace
+
+bool supportsExtensions(const nir::Module& module, const ExtensionTarget& target) {
+	if (!target.keepsType || !target.lowersOp) {
+		return !usesExtensions(module);
+	}
+	// (the few types of a module are asked for once)
+	std::array<int8_t, 256> known {};
+	const auto kept = [&](uint8_t type) {
+		if (!isExtension(static_cast<TypeId>(type))) {
+			return true;
+		}
+		if (known[type] == 0) {
+			known[type] = target.keepsType(static_cast<TypeId>(type)) ? 1 : -1;
+		}
+		return known[type] > 0;
+	};
+	for (const auto& inst : module.insts) {
+		if (!kept(inst.type) || (inst.op >= nir::FIRST_EXTENSION_OP && !target.lowersOp(inst.op))) {
+			return false;
+		}
+	}
+	const auto constants = module.consts.records();
+	if (!std::all_of(constants.begin(), constants.end(), [&](const auto& c) { return kept(c.type); })) {
+		return false;
+	}
+	// what a call passes by value: an intrinsic takes any extension type through a pointer (04 §3.3)
+	return std::all_of(module.callees.begin(), module.callees.end(), [&](const nir::CalleeRecord& callee) {
+		const bool intrinsic = callee.kind == static_cast<uint8_t>(nir::CalleeKind::Intrinsic);
+		const auto passes = [&](TypeWord word) {
+			const auto type = nir::typeOf(word);
+			return !isExtension(type) || (!intrinsic && kept(static_cast<uint8_t>(type)));
+		};
+		const auto& signature = module.signatures[callee.signature];
+		bool all = passes(signature.result);
+		for (uint32_t p = 0; p < signature.paramCount; ++p) {
+			all = all && passes(module.paramType(signature, p));
+		}
+		return all;
+	});
+}
 
 nir::Module legalizeExtensions(const nir::Module& module, const ExtensionTarget& target) {
 	return Legalizer(module, target).run();

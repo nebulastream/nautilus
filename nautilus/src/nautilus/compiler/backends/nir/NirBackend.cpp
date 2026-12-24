@@ -70,7 +70,7 @@ const NirBackend* NirBackendRegistry::find(const std::string& name) const {
 }
 
 namespace detail {
-std::shared_ptr<const nir::Module> legalize(const nir::Module& module, const CompileContext& context,
+std::shared_ptr<const nir::Module> legalize(std::shared_ptr<const nir::Module> module, const CompileContext& context,
                                             passes::ExtensionTarget target, std::string_view enableIntrinsicsOption) {
 	const auto start = std::chrono::steady_clock::now();
 	target.useExpansions = context.options.getOptionOrDefault("ir.expandExtensions", true);
@@ -81,14 +81,14 @@ std::shared_ptr<const nir::Module> legalize(const nir::Module& module, const Com
 	}
 	std::shared_ptr<const nir::Module> legal;
 	try {
-		legal = std::make_shared<const nir::Module>(passes::legalizeExtensions(module, target));
+		legal = passes::legalizedFor(module, target);
 	} catch (const passes::UnsupportedExtension& e) {
 		throw NotImplementedException(e.what());
 	}
 	if (context.options.getOptionOrDefault("tracing.verifyNir", false)) {
 		if (const auto diagnostics = nir::verify(*legal); !diagnostics.empty()) {
 			throw RuntimeException("the legalized module does not verify: " + diagnostics.front().str() + "\n" +
-			                       nir::print(*legal) + "\nfrom\n" + nir::print(module));
+			                       nir::print(*legal) + "\nfrom\n" + nir::print(*module));
 		}
 	}
 	context.dumpHandler.dump("after_nir_legalization", "nir", [&]() { return nir::print(*legal); });
