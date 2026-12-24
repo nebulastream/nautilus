@@ -304,8 +304,8 @@ TEST_CASE("C API: a message is for people, without a stack trace", "[c-api]") {
 
 #ifndef ENABLE_SIGNAL_HANDLERS
 TEST_CASE("C API: the library leaves the signal handlers of the process alone", "[c-api]") {
-	// some that the object of Stacktrace.cpp takes over, but neither Catch2 nor a sanitizer: those handle SIGSEGV, SIGBUS,
-	// SIGABRT and others themselves
+	// some that the object of Stacktrace.cpp takes over, but neither Catch2 nor a sanitizer: those handle SIGSEGV,
+	// SIGBUS, SIGABRT and others themselves
 	for (const auto signal : {SIGQUIT, SIGSYS, SIGTRAP, SIGXCPU, SIGXFSZ}) {
 		struct sigaction action {};
 		REQUIRE(sigaction(signal, nullptr, &action) == 0);
