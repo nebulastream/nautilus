@@ -98,8 +98,8 @@ public:
   //! End position of this block (exclusive).
   uint32_t _endPosition = 0;
 
-  //! Weight of this block (default 0, each loop adds one).
-  uint32_t _weight = 0;
+  //! [Nautilus] How often a run of the function is assumed to execute this block, set by `buildCFGLoops()`.
+  uint32_t _weight = 1;
   //! Post-order view order, used during POV construction.
   uint32_t _povOrder = 0;
 
@@ -202,6 +202,9 @@ public:
   ASMJIT_INLINE_NODEBUG void setEndPosition(uint32_t position) noexcept { _endPosition = position; }
 
   ASMJIT_INLINE_NODEBUG uint32_t povOrder() const noexcept { return _povOrder; }
+
+  ASMJIT_INLINE_NODEBUG uint32_t weight() const noexcept { return _weight; }
+  ASMJIT_INLINE_NODEBUG void setWeight(uint32_t weight) noexcept { _weight = weight; }
 
   ASMJIT_INLINE_NODEBUG RegMask entryScratchGpRegs() const noexcept;
   ASMJIT_INLINE_NODEBUG RegMask exitScratchGpRegs() const noexcept { return _exitScratchGpRegs; }
@@ -971,6 +974,8 @@ public:
 
   //! Constructs a dominator-tree from CFG.
   Error buildCFGDominators() noexcept;
+  //! [Nautilus] Sets the weight of every block from the loops it is in, needs the dominators.
+  Error buildCFGLoops() noexcept;
 
   bool _strictlyDominates(const RABlock* a, const RABlock* b) const noexcept;
   const RABlock* _nearestCommonDominator(const RABlock* a, const RABlock* b) const noexcept;

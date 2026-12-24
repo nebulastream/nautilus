@@ -92,8 +92,10 @@ struct NirTracer::SessionState {
 	/// Whether the debug sections are recorded (D14): `debug`, `perf` or `perf.sample`. Off, a trace pays nothing.
 	bool debugInfo = false;
 	/// Writes the debug data of the function just emitted: its location, its region table and the region of every
-	/// instruction (the region of the block it is in).
-	void emitDebugData(uint32_t index, const FlatTrace& trace, const std::vector<uint32_t>& order);
+	/// instruction (the region of the block it is in). `hoisted` flags the records whose declaration moved to the entry
+	/// block; empty if none did.
+	void emitDebugData(uint32_t index, const FlatTrace& trace, const std::vector<uint32_t>& order,
+	                   std::span<const uint8_t> hoisted);
 
 	/// Gives the callees of internal functions the signatures and attributes their functions ended up with.
 	void finish();

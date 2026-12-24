@@ -342,6 +342,18 @@ private:
 		return insts_[blockIds(b).back()];
 	}
 	void reset(uint32_t function);
+	/// A branch whose sides do nothing but set the same bool, one to true and the other to false, and go to the same
+	/// block: `val<bool> f = a[i] == b[i];` where the compare gives a plain `bool` that was traced both ways.
+	struct BoolDiamond {
+		uint32_t join = NONE, variable = NONE;
+		bool negated = false; ///< the bool is false where the condition is true
+		uint32_t onTrue = NONE, onFalse = NONE;
+	};
+	[[gnu::noinline]] BoolDiamond boolDiamond(const Inst& branch) const;
+	/// Whether block `b` is as short as a side of a bool diamond: what most branches fail.
+	bool maySetBool(uint32_t b) const {
+		return b < n_ && blocks_[b].count - 2u <= 1;
+	}
 	void analyze();
 	void buildCfg();
 	void orderBlocks();
@@ -386,6 +398,7 @@ private:
 		uint32_t ebbParent = NONE, ebbDepth = 0, epochAtEnd = 0;
 		uint32_t finalPhis = 0;
 		bool sealed = false, visited = false, emitted = false;
+		bool continues = false; // the only block before it headed a bool diamond (joinDiamonds)
 	};
 
 	struct Pad {
@@ -473,6 +486,9 @@ private:
 	void convertBlock(uint32_t b);
 	void convertInstruction(uint32_t b, uint32_t id, const Inst& inst);
 	void convertTerminator(uint32_t b, const Inst& inst);
+	/// Sets the bool of the diamond that `branch` heads to `value`, its condition; a jump to the join is left of the
+	/// branch.
+	[[gnu::noinline]] void convertBoolDiamond(uint32_t b, const Inst& branch, Ref value);
 	uint32_t makeEdge(uint32_t from, uint32_t to);
 	uint32_t padFor(const std::vector<std::pair<uint32_t, Ref>>& entries);
 	uint32_t convertUnwind(uint32_t b, uint32_t cleanupOffset);
@@ -530,6 +546,8 @@ private:
 	// ---- emission ----------------------------------------------------------------------------------------------
 
 	void emit();
+	/// Appends the block after a bool diamond, if nothing else enters it, to the block that headed the diamond.
+	[[gnu::noinline]] void joinDiamonds();
 	/// The arguments a branch along `edge` passes: the live phis of its target, in order, appended to `list_`.
 	void appendBranchArgs(uint32_t edge);
 	/// Whether a backend without unwind tables makes the call through a capture thunk: an external callee, an
@@ -575,6 +593,8 @@ private:
 	std::vector<uint8_t> isVariable_;
 	Csr succ_; // per block: the successors, in terminator order
 	Csr preds_;
+	std::vector<uint8_t>
+	    orphaned_; // the blocks that only the branches of bool diamonds entered; empty if there are none
 	Layout cfg_, liveCfg_;
 	/// Of a loop header, the variables assigned in the loop (key: header and variable), and the only block outside it
 	/// that jumps to the header (NONE if there are several, or the function has an irreducible region).
@@ -749,8 +769,53 @@ void FunctionConverter::analyze() {
 	valueOf_.assign(insts_.size(), NONE);
 }
 
+FunctionConverter::BoolDiamond FunctionConverter::boolDiamond(const Inst& branch) const {
+	const uint32_t* list = pre().extra.data() + branch.c;
+	BoolDiamond d;
+	d.onTrue = branch.b;
+	d.onFalse = list[1 + list[1] + 1];
+	std::array<uint32_t, 2> join {}, variable {};
+	std::array<bool, 2> value {};
+	for (int k = 0; k < 2; ++k) {
+		const uint32_t b = k == 0 ? d.onTrue : d.onFalse;
+		if (!maySetBool(b)) {
+			return {};
+		}
+		const auto ids = blockIds(b);
+		const auto& set = insts_[ids[ids.size() - 2]];
+		const auto& jump = insts_[ids.back()];
+		const bool isAssign = set.op == static_cast<uint16_t>(Op::Assign);
+		if (jump.op != static_cast<uint16_t>(Op::Br) || (!isAssign && set.op != static_cast<uint16_t>(Op::Var))) {
+			return {};
+		}
+		variable[k] = isAssign ? set.a : ids[ids.size() - 2];
+		Ref constant = isAssign ? set.b : set.a;
+		if (ids.size() == 3) {
+			// the constant is a `var` of its own first
+			const auto& first = insts_[ids[0]];
+			if (first.op != static_cast<uint16_t>(Op::Var) || !isAssign || constant != ids[0] || isVariable_[ids[0]]) {
+				return {};
+			}
+			constant = first.a;
+		}
+		if (!isConstRef(constant) || static_cast<TypeId>(insts_[variable[k]].type) != TypeId::Bool) {
+			return {};
+		}
+		value[k] = (pre().consts.record(constant).bits & 1) != 0;
+		join[k] = jump.a;
+	}
+	if (join[0] != join[1] || variable[0] != variable[1] || value[0] == value[1]) {
+		return {};
+	}
+	d.join = join[0];
+	d.variable = variable[0];
+	d.negated = !value[0];
+	return d;
+}
+
 void FunctionConverter::buildCfg() {
 	n_ = rec_->blockCount;
+	orphaned_.clear();
 	succ_.start.assign(1, 0);
 	succ_.items.clear();
 	for (uint32_t b = 0; b < n_; ++b) {
@@ -770,8 +835,18 @@ void FunctionConverter::buildCfg() {
 			break;
 		case Op::CondBr: {
 			const uint32_t* list = pre().extra.data() + term.c;
+			const uint32_t onFalse = list[1 + list[1] + 1]; // [prob, trueArgc, trueArgs..., falseBlk, ...]
+			if (optimize_ && maySetBool(term.b) && maySetBool(onFalse)) [[unlikely]] {
+				if (const auto d = boolDiamond(term); d.join != NONE) {
+					// the block sets the bool itself (convertBoolDiamond); one successor says so
+					addSucc(d.join);
+					orphaned_.resize(n_, 0);
+					orphaned_[d.onTrue] = orphaned_[d.onFalse] = 1;
+					break;
+				}
+			}
 			addSucc(term.b);
-			addSucc(list[1 + list[1] + 1]); // [prob, trueArgc, trueArgs..., falseBlk, ...]
+			addSucc(onFalse);
 			break;
 		}
 		case Op::Ret:
@@ -786,14 +861,34 @@ void FunctionConverter::buildCfg() {
 	for (auto to : succ_.items) {
 		++preds_.start[to + 1];
 	}
+	for (uint32_t b = 1; b < orphaned_.size(); ++b) {
+		// (a side of the diamond that another branch enters stays)
+		orphaned_[b] = orphaned_[b] != 0 && preds_.start[b + 1] == 0;
+	}
+	for (uint32_t b = 1; b < orphaned_.size(); ++b) {
+		if (orphaned_[b] != 0) {
+			--preds_.start[succ_[b][0] + 1];
+		}
+	}
 	for (uint32_t b = 0; b < n_; ++b) {
 		preds_.start[b + 1] += preds_.start[b];
 	}
-	preds_.items.assign(succ_.items.size(), 0);
+	preds_.items.assign(preds_.start[n_], 0);
 	fillPosition_.assign(preds_.start.begin(), preds_.start.end() - 1);
-	for (uint32_t b = 0; b < n_; ++b) {
+	const auto addPredecessor = [&](uint32_t b) {
 		for (auto to : succ_[b]) {
 			preds_.items[fillPosition_[to]++] = b;
+		}
+	};
+	if (orphaned_.empty()) {
+		for (uint32_t b = 0; b < n_; ++b) {
+			addPredecessor(b);
+		}
+		return;
+	}
+	for (uint32_t b = 0; b < n_; ++b) {
+		if (orphaned_[b] == 0) {
+			addPredecessor(b);
 		}
 	}
 }
@@ -825,6 +920,9 @@ void FunctionConverter::orderBlocks() {
 				} else if (inst.op == static_cast<uint16_t>(Op::Var) && isVariable_[id]) {
 					loopAssigned_.set(defKey(id, h), 1);
 				}
+			}
+			if (!orphaned_.empty() && succ_[b].size() == 1 && terminator(b).op == static_cast<uint16_t>(Op::CondBr)) {
+				loopAssigned_.set(defKey(boolDiamond(terminator(b)).variable, h), 1);
 			}
 		};
 		note(h);
@@ -1575,7 +1673,7 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 		temps_[t].aux = static_cast<uint32_t>(calls_.size());
 		calls_.push_back(call);
 		temps_[t].inst.c = 0;
-		if (optimize_ && op == Op::Call) {
+		if (cannotThrow) { // (else it cannot be shared, see availKey)
 			argsResolved_.clear();
 			for (auto v : args_) {
 				argsResolved_.push_back(resolve(v));
@@ -1621,6 +1719,22 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 	}
 }
 
+void FunctionConverter::convertBoolDiamond(uint32_t b, const Inst& branch, Ref value) {
+	const auto diamond = boolDiamond(branch);
+	if (diamond.negated) {
+		Inst negation {static_cast<uint16_t>(Op::Not), static_cast<uint8_t>(TypeId::Bool), 0, value, 0, 0};
+		value = simplify(negation);
+		if (value == NONE) {
+			value = newTemp(Kind::Inst, TypeId::Bool, b);
+			temps_[value].inst = negation;
+			bodyAll_.push_back(value);
+		}
+	}
+	setDef(diamond.variable, b, value);
+	states_[diamond.join].continues = preds_[diamond.join].size() == 1;
+	++stats().boolDiamonds;
+}
+
 void FunctionConverter::convertTerminator(uint32_t b, const Inst& inst) {
 	auto t = newTemp(Kind::Inst, TypeId::Void, b);
 	temps_[t].inst = inst;
@@ -1640,6 +1754,12 @@ void FunctionConverter::convertTerminator(uint32_t b, const Inst& inst) {
 	case Op::CondBr: {
 		const uint32_t* list = pre().extra.data() + inst.c;
 		auto cond = operand(inst.a, b);
+		if (succ.size() == 1) [[unlikely]] {
+			convertBoolDiamond(b, inst, cond);
+			temps_[t].inst = Inst {static_cast<uint16_t>(Op::Br), static_cast<uint8_t>(TypeId::Void), 0, succ[0], 0, 0};
+			targets[targetCount++] = succ[0];
+			break;
+		}
 		temps_[t].inst.a = cond;
 		temps_[t].inst.b = inst.b;
 		temps_[t].inst.c = list[0]; // the probability
@@ -1720,6 +1840,33 @@ void FunctionConverter::appendBranchArgs(uint32_t edge) {
 	list_[countAt] = static_cast<uint32_t>(list_.size() - countAt - 1);
 }
 
+void FunctionConverter::joinDiamonds() {
+	const bool debug = pre().hasDebugData();
+	size_t kept = 0;
+	uint32_t previous = NONE; // the block before in the order, and the one that holds its instructions
+	uint32_t holder = NONE;
+	for (const auto b : emitOrder_) {
+		auto& state = states_[b];
+		// (the layout keeps a block and its only successor together, if nothing else enters that)
+		if (state.continues && preds_[b][0] == previous && state.phiHead == NONE &&
+		    states_[holder].bodyEnd <= state.bodyBegin) {
+			auto& end = states_[holder].bodyEnd;
+			--end; // the jump
+			for (uint32_t k = state.bodyBegin; k < state.bodyEnd; ++k, ++end) {
+				bodyAll_[end] = bodyAll_[k];
+				if (debug) {
+					bodySrc_[end] = bodySrc_[k];
+				}
+			}
+		} else {
+			emitOrder_[kept++] = b;
+			holder = b;
+		}
+		previous = b;
+	}
+	emitOrder_.resize(kept);
+}
+
 void FunctionConverter::emit() {
 	Builder builder(out());
 	builder.setTrackUses(false); // nobody asks for the use counts here
@@ -1754,6 +1901,9 @@ void FunctionConverter::emit() {
 				emitOrder_.push_back(b);
 			}
 		}
+	}
+	if (!orphaned_.empty()) {
+		joinDiamonds();
 	}
 	for (uint32_t i = 0; i < emitOrder_.size(); ++i) {
 		layoutIndex_[emitOrder_[i]] = i;
@@ -2043,7 +2193,7 @@ void FunctionConverter::emit() {
 				list_.clear();
 				list_.push_back(probability);
 				appendBranchArgs(temp.aux); // [prob, trueArgc, trueArgs...]
-				list_.push_back(layoutIndex_[succ_[b][1]]);
+				list_.push_back(layoutIndex_[dynEdges_[temp.aux + 1].to]);
 				appendBranchArgs(temp.aux + 1);
 				inst.b = layoutIndex_[inst.b];
 				inst.c = out().addExtra(list_);

@@ -178,6 +178,7 @@ Error BaseRAPass::onPerformAllSteps() noexcept {
   ASMJIT_PROPAGATE(removeUnreachableCode());
 
   ASMJIT_PROPAGATE(buildCFGDominators());
+  ASMJIT_PROPAGATE(buildCFGLoops());
   ASMJIT_PROPAGATE(buildLiveness());
   ASMJIT_PROPAGATE(assignArgIndexToWorkRegs());
 
@@ -519,6 +520,59 @@ Error BaseRAPass::buildCFGDominators() noexcept {
   return kErrorOk;
 }
 
+// [Nautilus] Gives every block the weight of the loops it is in, so that `buildLiveness()` counts a use in a loop for the
+// many times it runs. Without it a value that the innermost loop reads once lost its register to one that is used twice
+// outside of any loop, and was reloaded, or worse spilled around another value, in every iteration.
+//
+// A loop is a branch back to a block that dominates its source, and it spans the blocks between the two in code order.
+// The dominance test tells a loop from cold code after the function's body that jumps back into it.
+Error BaseRAPass::buildCFGLoops() noexcept {
+  // Eight iterations per level, three levels at most: `RALocalAllocator::costByFrequency()` must not overflow.
+  constexpr uint32_t kWeightShiftPerLoop = 3;
+  constexpr uint32_t kMaxLoopDepth = 3;
+
+  ZoneVector<int32_t> depthDelta;
+  uint32_t numBlocks = blockCount();
+
+  for (uint32_t i = 0; i < numBlocks; i++) {
+    RABlock* header = _blocks[i];
+    if (!header->isReachable())
+      continue;
+
+    uint32_t end = 0;
+    for (const RABlock* pred : header->predecessors()) {
+      if (!pred->isReachable() || pred->blockId() < i || pred->blockId() < end)
+        continue;
+
+      // Dominators have a higher post-order number, which ends the walk early.
+      const RABlock* dominator = pred;
+      while (dominator->povOrder() < header->povOrder())
+        dominator = dominator->iDom();
+
+      if (dominator == header)
+        end = pred->blockId() + 1;
+    }
+
+    if (end) {
+      if (depthDelta.empty())
+        ASMJIT_PROPAGATE(depthDelta.resize(allocator(), numBlocks + 1));
+      depthDelta[i]++;
+      depthDelta[end]--;
+    }
+  }
+
+  if (!depthDelta.empty()) {
+    int32_t depth = 0;
+    for (uint32_t i = 0; i < numBlocks; i++) {
+      depth += depthDelta[i];
+      _blocks[i]->setWeight(1u << (Support::min(uint32_t(depth), kMaxLoopDepth) * kWeightShiftPerLoop));
+    }
+  }
+
+  depthDelta.release(allocator());
+  return kErrorOk;
+}
+
 bool BaseRAPass::_strictlyDominates(const RABlock* a, const RABlock* b) const noexcept {
   ASMJIT_ASSERT(a != nullptr); // There must be at least one block if this function is
   ASMJIT_ASSERT(b != nullptr); // called, as both `a` and `b` must be valid blocks.
@@ -820,12 +874,8 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
     return kErrorOk;
   }
 
-  ZoneVector<uint32_t> nUsesPerWorkReg; // Number of USEs of each RAWorkReg.
-  ZoneVector<uint32_t> nOutsPerWorkReg; // Number of OUTs of each RAWorkReg.
   ZoneVector<uint32_t> nInstsPerBlock;  // Number of instructions of each RABlock.
 
-  ASMJIT_PROPAGATE(nUsesPerWorkReg.resize(allocator(), numWorkRegs));
-  ASMJIT_PROPAGATE(nOutsPerWorkReg.resize(allocator(), numWorkRegs));
   ASMJIT_PROPAGATE(nInstsPerBlock.resize(allocator(), numAllBlocks));
 
   // Calculate GEN/KILL of Each Block
@@ -851,10 +901,6 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
         for (uint32_t j = 0; j < count; j++) {
           RATiedReg* tiedReg = &tiedRegs[j];
           uint32_t workId = tiedReg->workId();
-
-          // Update `nUses` and `nOuts`.
-          nUsesPerWorkReg[workId] += 1u;
-          nOutsPerWorkReg[workId] += uint32_t(tiedReg->isWrite());
 
           // Mark as:
           //   KILL - if this VirtReg is killed afterwards.
@@ -956,15 +1002,6 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
     }
   });
 
-  // Reserve the space in each `RAWorkReg` for references
-  // ----------------------------------------------------
-
-  for (i = 0; i < numWorkRegs; i++) {
-    RAWorkReg* workReg = workRegById(i);
-    ASMJIT_PROPAGATE(workReg->_refs.reserve(allocator(), nUsesPerWorkReg[i]));
-    ASMJIT_PROPAGATE(workReg->_writes.reserve(allocator(), nOutsPerWorkReg[i]));
-  }
-
   // Assign block and instruction positions, build LiveCount and LiveSpans
   // ---------------------------------------------------------------------
 
@@ -988,6 +1025,7 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
     BaseNode* node = block->first();
     BaseNode* stop = block->last();
 
+    uint32_t blockWeight = block->weight();
     uint32_t endPosition = position + nInstsPerBlock[i] * 2;
     block->setFirstPosition(position);
     block->setEndPosition(endPosition);
@@ -1035,11 +1073,8 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
           RATiedReg* tiedReg = &tiedRegs[j];
           uint32_t workId = tiedReg->workId();
 
-          // Create refs and writes.
           RAWorkReg* workReg = workRegById(workId);
-          workReg->_refs.appendUnsafe(node);
-          if (tiedReg->isWrite())
-            workReg->_writes.appendUnsafe(node);
+          workReg->_weightedRefs += blockWeight;
 
           // We couldn't calculate this in previous steps, but since we know all LIVE-OUT at this point it becomes
           // trivial. If this is the last instruction that uses this `workReg` and it's not LIVE-OUT then it is
@@ -1138,7 +1173,7 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
     }
 
     uint32_t width = spans.width();
-    float freq = width ? float(double(workReg->_refs.size()) / double(width)) : float(0);
+    float freq = width ? float(double(workReg->_weightedRefs) / double(width)) : float(0);
 
     RALiveStats& stats = workReg->liveStats();
     stats._width = width;
@@ -1152,8 +1187,6 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
     logger->log(sb);
   });
 
-  nUsesPerWorkReg.release(allocator());
-  nOutsPerWorkReg.release(allocator());
   nInstsPerBlock.release(allocator());
   callPositions.release(allocator());
   callClobbers.release(allocator());
@@ -1264,7 +1297,7 @@ struct RAConsecutiveReg {
   RAWorkReg* parentReg;
 };
 
-// [nautilus] Occupancy bitmap of all physical registers of one group, used by `binPack()`.
+// [Nautilus] Which physical registers of one group are occupied at which position, used by `binPack()`.
 //
 // The original implementation kept a sorted `LiveRegSpans` list per physical register and, for every attempt to pack
 // a work register, merged the whole list with the work register's spans via `nonOverlappingUnionOf()` into a freshly
@@ -1273,28 +1306,38 @@ struct RAConsecutiveReg {
 // lists grow to O(#workRegs) and bin packing became ~O(#workRegs^2), dominating compile time of large functions
 // (see nebulastream/nautilus#508).
 //
-// Live spans are half-open `[a, b)` position ranges. Two span lists overlap iff some bit position is covered by both,
-// so one bit per position and physical register yields exactly the same accept/reject decisions, at a cost of
-// O(span width / 64) per attempt.
+// Live spans are half-open `[a, b)` position ranges. A mask of the occupied registers per position answers for all
+// registers at once which ones are free for a list of spans, so nothing has to be attempted. Most spans are a few
+// positions long; for the others positions are grouped into blocks, and a block that a span covers entirely takes one
+// step.
 class RABinPackOccupancy {
 public:
+  static constexpr uint32_t kBlockSize = 64;
+
+  struct Block {
+    //! Registers that are occupied at some position of the block.
+    RegMask any;
+    //! Registers that are occupied in the whole block by a single span (these are not in `_positions`).
+    RegMask whole;
+  };
+
   ZoneAllocator* _allocator = nullptr;
-  uint64_t* _bits = nullptr;
+  Block* _blocks = nullptr;
+  RegMask* _positions = nullptr;
   size_t _allocatedSize = 0;
-  uint32_t _wordsPerReg = 0;
   uint32_t _endPosition = 0;
 
   ASMJIT_INLINE_NODEBUG RABinPackOccupancy() noexcept = default;
   ASMJIT_NONCOPYABLE(RABinPackOccupancy)
 
   inline ~RABinPackOccupancy() noexcept {
-    if (_bits)
-      _allocator->release(_bits, _allocatedSize);
+    if (_blocks)
+      _allocator->release(_blocks, _allocatedSize);
   }
 
-  Error init(ZoneAllocator* allocator, uint32_t physCount, const RAWorkRegs& workRegs) noexcept {
+  Error init(ZoneAllocator* allocator, const RAWorkRegs& workRegs) noexcept {
     // Positions are assigned by `buildLiveness()`, every span ends at or before the end of the last block. Open spans
-    // (`kInf`) are not expected here, but clamp them to the end of the bitmap to be safe.
+    // (`kInf`) are not expected here, but clamp them to the end to be safe.
     uint32_t endPosition = 0;
     for (const RAWorkReg* workReg : workRegs) {
       const LiveRegSpans& spans = workReg->liveSpans();
@@ -1307,92 +1350,91 @@ public:
 
     _allocator = allocator;
     _endPosition = endPosition;
-    _wordsPerReg = (endPosition + 63u) / 64u;
 
-    size_t size = size_t(_wordsPerReg) * physCount * sizeof(uint64_t);
+    size_t blockCount = (size_t(endPosition) + kBlockSize - 1u) / kBlockSize;
+    size_t size = blockCount * (sizeof(Block) + kBlockSize * sizeof(RegMask));
     if (!size)
       return kErrorOk;
 
-    _bits = static_cast<uint64_t*>(allocator->alloc(size, _allocatedSize));
-    if (ASMJIT_UNLIKELY(!_bits))
+    _blocks = static_cast<Block*>(allocator->alloc(size, _allocatedSize));
+    if (ASMJIT_UNLIKELY(!_blocks))
       return DebugUtils::errored(kErrorOutOfMemory);
 
-    memset(_bits, 0, size);
+    _positions = reinterpret_cast<RegMask*>(_blocks + blockCount);
+    memset(_blocks, 0, size);
     return kErrorOk;
   }
 
-  //! [Nautilus] Tests whether `spans` could be packed into `physId` (none of its positions is occupied yet).
-  bool canPack(uint32_t physId, const LiveRegSpans& spans) const noexcept {
-    const uint64_t* bits = _bits + size_t(physId) * _wordsPerReg;
-    uint32_t count = spans.size();
-
-    for (uint32_t i = 0; i < count; i++)
-      if (anySet(bits, spans[i].a, spanEnd(spans[i])))
-        return false;
-    return true;
+  //! Returns the registers of `candidates` that are free at all positions of `spans`.
+  RegMask freeRegs(const LiveRegSpans& spans, RegMask candidates) const noexcept {
+    forEachBlock(spans, [&](Block& block, RegMask* positions, uint32_t count) noexcept {
+      if (count == kBlockSize) {
+        candidates &= ~block.any;
+      }
+      else {
+        RegMask occupied = block.whole;
+        for (uint32_t i = 0; i < count; i++)
+          occupied |= positions[i];
+        candidates &= ~occupied;
+      }
+      return candidates != 0;
+    });
+    return candidates;
   }
 
-  //! Packs `spans` into `physId` if none of its positions is occupied yet, returns whether it was packed.
-  bool tryPack(uint32_t physId, const LiveRegSpans& spans) noexcept {
-    uint64_t* bits = _bits + size_t(physId) * _wordsPerReg;
-    uint32_t count = spans.size();
+  //! Occupies `physId`, which has to be free, at all positions of `spans`.
+  void pack(uint32_t physId, const LiveRegSpans& spans) noexcept {
+    RegMask mask = Support::bitMask(physId);
+    forEachBlock(spans, [&](Block& block, RegMask* positions, uint32_t count) noexcept {
+      block.any |= mask;
+      if (count == kBlockSize) {
+        block.whole |= mask;
+      }
+      else {
+        for (uint32_t i = 0; i < count; i++)
+          positions[i] |= mask;
+      }
+      return true;
+    });
+  }
 
-    for (uint32_t i = 0; i < count; i++)
-      if (anySet(bits, spans[i].a, spanEnd(spans[i])))
-        return false;
+  //! Undoes `pack()`.
+  void unpack(uint32_t physId, const LiveRegSpans& spans) noexcept {
+    RegMask mask = Support::bitMask(physId);
+    forEachBlock(spans, [&](Block& block, RegMask* positions, uint32_t count) noexcept {
+      if (count == kBlockSize) {
+        block.whole &= ~mask;
+      }
+      else {
+        for (uint32_t i = 0; i < count; i++)
+          positions[i] &= ~mask;
+      }
 
-    for (uint32_t i = 0; i < count; i++)
-      setRange(bits, spans[i].a, spanEnd(spans[i]));
-
-    return true;
+      block.any = block.whole;
+      const RegMask* all = _positions + size_t(&block - _blocks) * kBlockSize;
+      for (uint32_t i = 0; i < kBlockSize; i++)
+        block.any |= all[i];
+      return true;
+    });
   }
 
 private:
-  ASMJIT_INLINE_NODEBUG uint32_t spanEnd(const LiveRegSpan& span) const noexcept {
-    return span.b != RALiveInterval::kInf ? span.b : _endPosition;
-  }
+  //! Calls `fn(block, positions, count)` for the part of every block that `spans` cover, until it returns false.
+  template<typename Fn>
+  ASMJIT_FORCE_INLINE void forEachBlock(const LiveRegSpans& spans, Fn&& fn) const noexcept {
+    for (uint32_t i = 0; i < spans.size(); i++) {
+      const LiveRegSpan& span = spans[i];
+      uint32_t position = span.a;
+      uint32_t end = span.b != RALiveInterval::kInf ? span.b : _endPosition;
 
-  static ASMJIT_FORCE_INLINE uint64_t firstWordMask(uint32_t a) noexcept { return ~uint64_t(0) << (a & 63u); }
-  static ASMJIT_FORCE_INLINE uint64_t lastWordMask(uint32_t e) noexcept { return ~uint64_t(0) >> (63u - ((e - 1u) & 63u)); }
-
-  // Tests bits `[a, e)`.
-  static ASMJIT_FORCE_INLINE bool anySet(const uint64_t* bits, uint32_t a, uint32_t e) noexcept {
-    if (a >= e)
-      return false;
-
-    uint32_t wa = a / 64u;
-    uint32_t we = (e - 1u) / 64u;
-
-    if (wa == we)
-      return (bits[wa] & firstWordMask(a) & lastWordMask(e)) != 0;
-
-    if (bits[wa] & firstWordMask(a))
-      return true;
-
-    for (uint32_t w = wa + 1u; w < we; w++)
-      if (bits[w])
-        return true;
-
-    return (bits[we] & lastWordMask(e)) != 0;
-  }
-
-  // Sets bits `[a, e)`.
-  static ASMJIT_FORCE_INLINE void setRange(uint64_t* bits, uint32_t a, uint32_t e) noexcept {
-    if (a >= e)
-      return;
-
-    uint32_t wa = a / 64u;
-    uint32_t we = (e - 1u) / 64u;
-
-    if (wa == we) {
-      bits[wa] |= firstWordMask(a) & lastWordMask(e);
-      return;
+      while (position < end) {
+        uint32_t blockId = position / kBlockSize;
+        uint32_t next = Support::min((blockId + 1u) * kBlockSize, end);
+        if (!fn(_blocks[blockId], _positions + position, next - position))
+          return;
+        position = next;
+      }
     }
-
-    bits[wa] |= firstWordMask(a);
-    for (uint32_t w = wa + 1u; w < we; w++)
-      bits[w] = ~uint64_t(0);
-    bits[we] |= lastWordMask(e);
   }
 };
 
@@ -1418,26 +1460,12 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::binPack(RegGroup group) noexcept {
   ZoneVector<RAConsecutiveReg> consecutiveRegs;
 
   RABinPackOccupancy occupancy;
-  ASMJIT_PROPAGATE(occupancy.init(allocator(), physCount, this->workRegs(group)));
+  ASMJIT_PROPAGATE(occupancy.init(allocator(), this->workRegs(group)));
 
-  // Packs `workReg` into `physId` if it doesn't overlap with anything already packed there. `_globalLiveSpans` is not
-  // read after bin packing except for the debug dump below, so it's only maintained when that dump is enabled.
-  auto tryPack = [&](uint32_t physId, RAWorkReg* workReg, bool& packed) noexcept -> Error {
-    packed = occupancy.tryPack(physId, workReg->liveSpans());
-
-#ifndef ASMJIT_NO_LOGGING
-    if (packed && logger) {
-      LiveRegSpans tmpSpans;
-      LiveRegSpans& live = _globalLiveSpans[group][physId];
-      Error err = tmpSpans.nonOverlappingUnionOf(allocator(), live, workReg->liveSpans(), LiveRegData(workReg->virtId()));
-      ASMJIT_ASSERT(err != 0xFFFFFFFFu);
-      ASMJIT_PROPAGATE(err);
-      live.swap(tmpSpans);
-      tmpSpans.release(allocator());
-    }
-#endif
-
-    return kErrorOk;
+  auto allocate = [&](uint32_t physId, RAWorkReg* workReg) noexcept {
+    occupancy.pack(physId, workReg->liveSpans());
+    workReg->setHomeRegId(physId);
+    workReg->markAllocated();
   };
 
   ASMJIT_PROPAGATE(workRegs.concat(allocator(), this->workRegs(group)));
@@ -1448,6 +1476,13 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::binPack(RegGroup group) noexcept {
   uint32_t numWorkRegs = workRegs.size();
   RegMask availableRegs = _availableRegs[group];
   RegMask preservedRegs = func()->frame().preservedRegs(group);
+
+  // [Nautilus] While there are enough registers for everything, registers that are copied from or to another one are
+  // packed before the others. Short-lived registers, which would come first because of their priority, can go anywhere,
+  // but could occupy the register that makes the copy, for a loop variable one in every iteration, disappear. Without
+  // enough registers the priority decides who gets one.
+  RAWorkRegs copyRelated;
+  bool underPressure = _globalMaxLiveCount[group] > Support::popcnt(availableRegs);
 
   // First try to pack everything that provides register-id hint as these are most likely function arguments and fixed
   // (precolored) virtual registers.
@@ -1464,23 +1499,20 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::binPack(RegGroup group) noexcept {
 
       if (workReg->hasHintRegId()) {
         uint32_t physId = workReg->hintRegId();
-        if (Support::bitTest(availableRegs, physId)) {
-          bool packed;
-          ASMJIT_PROPAGATE(tryPack(physId, workReg, packed));
-
-          if (packed) {
-            workReg->setHomeRegId(physId);
-            workReg->markAllocated();
-            continue;
-          }
+        if (Support::bitTest(availableRegs, physId) &&
+            occupancy.freeRegs(workReg->liveSpans(), Support::bitMask(physId))) {
+          allocate(physId, workReg);
+          continue;
         }
       }
 
-      workRegs[dstIndex++] = workReg;
+      if (!underPressure && workReg->copyPartner(0) != Globals::kInvalidId)
+        ASMJIT_PROPAGATE(copyRelated.append(allocator(), workReg));
+      else
+        workRegs[dstIndex++] = workReg;
     }
 
     workRegs._setSize(dstIndex);
-    numWorkRegs = dstIndex;
   }
 
   // Allocate consecutive registers - both leads and all consecutives. This is important and prioritized over the rest,
@@ -1544,154 +1576,184 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::binPack(RegGroup group) noexcept {
         physRegs = Support::bitMask(consecutiveId);
       }
 
-      while (physRegs) {
-        uint32_t physId = Support::bitSizeOf<RegMask>() - 1 - Support::clz(physRegs);
-
-        bool packed;
-        ASMJIT_PROPAGATE(tryPack(physId, workReg, packed));
-
-        if (packed) {
-          workReg->setHomeRegId(physId);
-          workReg->markAllocated();
-          break;
-        }
-
-        physRegs ^= Support::bitMask(physId);
-      }
+      physRegs = occupancy.freeRegs(workReg->liveSpans(), physRegs);
+      if (physRegs)
+        allocate(Support::bitSizeOf<RegMask>() - 1 - Support::clz(physRegs), workReg);
     }
   }
 
-  // Try to pack the rest.
-  if (!workRegs.empty()) {
-    uint32_t dstIndex = 0;
+  // [Nautilus] Calls `fn` for the copy partners of `workReg`.
+  auto forEachPartner = [&](RAWorkReg* workReg, auto&& fn) noexcept {
+    for (uint32_t p = 0; p < 2; p++) {
+      uint32_t partnerId = workReg->copyPartner(p);
+      if (partnerId == Globals::kInvalidId)
+        break;
+      fn(workRegById(partnerId));
+    }
+  };
 
-    for (i = 0; i < numWorkRegs; i++) {
-      RAWorkReg* workReg = workRegs[i];
+  auto allowedRegs = [&](RAWorkReg* workReg) noexcept {
+    RegMask preferred = availableRegs & workReg->preferredMask();
+    return preferred ? preferred : availableRegs;
+  };
 
-      if (workReg->isAllocated())
-        continue;
+  // [Nautilus] Whether `partner`, a copy partner of `workReg`, may be packed or moved into a register of our choice.
+  auto isFlexiblePartner = [&](RAWorkReg* workReg, RAWorkReg* partner) noexcept {
+    return !partner->hasHintRegId() && !partner->isLeadConsecutive() && !partner->isProcessedConsecutive() &&
+           !RAPass_spansOverlap(workReg->liveSpans(), partner->liveSpans());
+  };
 
-      RegMask remainingPhysRegs = availableRegs;
-      if (remainingPhysRegs & workReg->preferredMask())
-        remainingPhysRegs &= workReg->preferredMask();
+  // [Nautilus] Packs `workReg` into the free register it likes best, returns false if none is free. The preferences,
+  // strongest first:
+  //   1. the home register of an already allocated copy partner, so the copy between the two needs no instruction --
+  //      unless that register is clobbered by a call this register is live across;
+  //   2. a register that has room for a copy partner as well;
+  //   3. registers preserved by every call this register (or, softly, an unallocated copy partner, which would like to
+  //      share its register later) is live across -- upstream preferred the *clobbered* ones, which forced a
+  //      spill/reload pair around every such call;
+  //   4. registers preserved by the calls this register itself is live across.
+  // Within each class caller-saved registers come first (they need no save/restore in the prologue).
+  auto packAnywhere = [&](RAWorkReg* workReg) noexcept -> bool {
+    RegMask freeRegs = occupancy.freeRegs(workReg->liveSpans(), allowedRegs(workReg));
+    if (!freeRegs)
+      return false;
 
-      RegMask physRegs = remainingPhysRegs & ~preservedRegs;
-      remainingPhysRegs &= preservedRegs;
-      RAWorkReg* coalescePartner = nullptr;
+    auto prefer = [&](RegMask mask) noexcept {
+      mask &= freeRegs;
+      return mask & ~preservedRegs ? mask & ~preservedRegs : mask;
+    };
 
-      for (;;) {
-        if (!physRegs) {
-          if (!remainingPhysRegs)
-            break;
-          physRegs = remainingPhysRegs;
-          remainingPhysRegs = 0;
-        }
+    RegMask hardAvoid = workReg->clobberSurvivalMask();
+    RegMask softAvoid = hardAvoid;
+    RegMask choice = 0;
+    RAWorkReg* packedPartner = nullptr;
+    RAWorkReg* movedPartner = nullptr;
 
-        uint32_t physId = Support::ctz(physRegs);
+    if (workReg->copyPartner(0) != Globals::kInvalidId) {
+      RegMask partnerHomes = 0;
+      forEachPartner(workReg, [&](RAWorkReg* partner) noexcept {
+        if (partner->isAllocated())
+          partnerHomes |= Support::bitMask(partner->homeRegId());
+        else
+          softAvoid |= partner->clobberSurvivalMask();
+      });
+      choice = prefer(partnerHomes & ~hardAvoid);
 
-        // [Nautilus] Register preferences, strongest first:
-        //   1. the home register of an already allocated copy partner, so the copy between the two needs no
-        //      instruction -- unless that register is clobbered by a call this register is live across;
-        //   2. registers preserved by every call this register (or, softly, an unallocated copy partner, which
-        //      would like to share its register later) is live across -- upstream preferred the *clobbered* ones,
-        //      which forced a spill/reload pair around every such call;
-        //   3. registers preserved by the calls this register itself is live across.
-        // Within each class caller-saved registers come first (they need no save/restore in the prologue).
-        {
-          RegMask candidates = physRegs | remainingPhysRegs;
-          auto prefer = [&](RegMask mask) noexcept {
-            mask &= candidates;
-            if (mask & physRegs)
-              mask &= physRegs;
-            return mask;
-          };
+      // The home of an allocated partner is taken by now: move the partner, typically the short-lived next value of this
+      // loop variable, to a register that has room for both.
+      if (!choice && underPressure) {
+        forEachPartner(workReg, [&](RAWorkReg* partner) noexcept {
+          if (choice || !partner->isAllocated() || !isFlexiblePartner(workReg, partner))
+            return;
 
-          RegMask hardAvoid = workReg->clobberSurvivalMask();
-          RegMask softAvoid = hardAvoid;
-          RegMask partnerHomes = 0;
-          for (uint32_t p = 0; p < 2; p++) {
-            uint32_t partnerId = workReg->copyPartner(p);
-            if (partnerId == Globals::kInvalidId)
-              continue;
-            RAWorkReg* partner = workRegById(partnerId);
-            if (partner->isAllocated() && partner->hasHomeRegId())
-              partnerHomes |= Support::bitMask(partner->homeRegId());
-            else
-              softAvoid |= partner->clobberSurvivalMask();
-          }
+          // It stays if that is where another partner of its own is.
+          bool joined = false;
+          forEachPartner(partner, [&](RAWorkReg* other) noexcept {
+            joined |= other != workReg && other->isAllocated() && other->homeRegId() == partner->homeRegId();
+          });
+          if (joined)
+            return;
 
-          RegMask choice = prefer(partnerHomes & ~hardAvoid);
-
-          // No partner allocated yet: pick a register the (non-conflicting) partner fits into as well, and pack the
-          // partner there right away, before shorter-lived registers allocated in between could take it.
-          if (!choice) {
-            for (uint32_t p = 0; p < 2 && !coalescePartner; p++) {
-              uint32_t partnerId = workReg->copyPartner(p);
-              if (partnerId == Globals::kInvalidId)
-                continue;
-              RAWorkReg* partner = workRegById(partnerId);
-              if (partner->isAllocated() || partner->hasHintRegId() || partner->isLeadConsecutive() ||
-                  partner->isProcessedConsecutive() || RAPass_spansOverlap(workReg->liveSpans(), partner->liveSpans()))
-                continue;
-
-              RegMask joint = 0;
-              RegMask partnerAllowed = availableRegs & partner->preferredMask() ? partner->preferredMask() : availableRegs;
-              Support::BitWordIterator<RegMask> it(candidates & partnerAllowed);
-              while (it.hasNext()) {
-                uint32_t candidate = it.next();
-                if (occupancy.canPack(candidate, workReg->liveSpans()) && occupancy.canPack(candidate, partner->liveSpans()))
-                  joint |= Support::bitMask(candidate);
-              }
-              RegMask jointChoice = prefer(joint & ~softAvoid);
-              if (!jointChoice)
-                jointChoice = prefer(joint & ~hardAvoid);
-              if (jointChoice) {
-                choice = jointChoice;
-                coalescePartner = partner;
-              }
-            }
-          }
-
-          if (!choice && softAvoid)
-            choice = prefer(~softAvoid);
-          if (!choice && hardAvoid)
-            choice = prefer(~hardAvoid);
+          choice = prefer(occupancy.freeRegs(partner->liveSpans(), allowedRegs(partner)) & ~hardAvoid &
+                          ~partner->clobberSurvivalMask());
           if (choice)
-            physId = Support::ctz(choice);
-        }
-
-        bool packed;
-        ASMJIT_PROPAGATE(tryPack(physId, workReg, packed));
-
-        if (packed) {
-          workReg->setHomeRegId(physId);
-          workReg->markAllocated();
-          if (coalescePartner) {
-            bool partnerPacked;
-            ASMJIT_PROPAGATE(tryPack(physId, coalescePartner, partnerPacked));
-            if (partnerPacked) {
-              coalescePartner->setHomeRegId(physId);
-              coalescePartner->markAllocated();
-            }
-          }
-          break;
-        }
-        coalescePartner = nullptr;
-
-        physRegs &= ~Support::bitMask(physId);
-        remainingPhysRegs &= ~Support::bitMask(physId);
+            movedPartner = partner;
+        });
       }
 
-      // Keep it in `workRegs` if it was not allocated.
-      if (!physRegs)
+      // No partner allocated yet: pick a register the partner fits into as well, and pack the partner there right away,
+      // before shorter-lived registers allocated in between could take it.
+      if (!choice) {
+        forEachPartner(workReg, [&](RAWorkReg* partner) noexcept {
+          if (choice || partner->isAllocated() || !isFlexiblePartner(workReg, partner))
+            return;
+
+          RegMask joint = occupancy.freeRegs(partner->liveSpans(), allowedRegs(partner));
+          choice = prefer(joint & ~softAvoid);
+          if (!choice)
+            choice = prefer(joint & ~hardAvoid);
+
+          // Under pressure the partner has to wait for its turn: packed now, a value of the outer loop could take the
+          // register of one that the inner loop reads.
+          if (choice && !underPressure)
+            packedPartner = partner;
+        });
+      }
+    }
+
+    if (!choice)
+      choice = prefer(~softAvoid);
+    if (!choice)
+      choice = prefer(~hardAvoid);
+    if (!choice)
+      choice = prefer(freeRegs);
+
+    uint32_t physId = Support::ctz(choice);
+    if (movedPartner) {
+      occupancy.unpack(movedPartner->homeRegId(), movedPartner->liveSpans());
+      allocate(physId, movedPartner);
+    }
+    if (packedPartner)
+      allocate(physId, packedPartner);
+    allocate(physId, workReg);
+    return true;
+  };
+
+  // [Nautilus] Those that are copied from or to a register that just got its home by a hint - a parameter of the
+  // function, its result - come first, because their partner cannot move.
+  for (RAWorkReg* workReg : copyRelated) {
+    if (workReg->isAllocated() || workReg->isProcessedConsecutive())
+      continue;
+
+    RegMask partnerHomes = 0;
+    forEachPartner(workReg, [&](RAWorkReg* partner) noexcept {
+      if (partner->isAllocated())
+        partnerHomes |= Support::bitMask(partner->homeRegId());
+    });
+    partnerHomes &= workReg->preferredMask() & ~workReg->clobberSurvivalMask();
+
+    if (partnerHomes) {
+      partnerHomes = occupancy.freeRegs(workReg->liveSpans(), partnerHomes);
+      if (partnerHomes)
+        allocate(Support::ctz(partnerHomes), workReg);
+    }
+  }
+
+  // Try to pack the rest, keep what was not allocated in `workRegs`.
+  {
+    uint32_t dstIndex = 0;
+    uint32_t count = workRegs.size();
+    for (RAWorkReg* workReg : copyRelated)
+      if (!workReg->isAllocated())
+        packAnywhere(workReg);
+
+    for (i = 0; i < count; i++) {
+      RAWorkReg* workReg = workRegs[i];
+      if (!workReg->isAllocated() && !packAnywhere(workReg))
         workRegs[dstIndex++] = workReg;
     }
-
     workRegs._setSize(dstIndex);
-    numWorkRegs = dstIndex;
+
+    for (RAWorkReg* workReg : copyRelated)
+      if (!workReg->isAllocated())
+        ASMJIT_PROPAGATE(workRegs.append(allocator(), workReg));
+    numWorkRegs = workRegs.size();
   }
+  copyRelated.release(allocator());
 
   ASMJIT_RA_LOG_COMPLEX({
+    // `_globalLiveSpans` is only read here.
+    for (RAWorkReg* workReg : this->workRegs(group)) {
+      if (!workReg->isAllocated())
+        continue;
+
+      LiveRegSpans tmpSpans;
+      LiveRegSpans& live = _globalLiveSpans[group][workReg->homeRegId()];
+      ASMJIT_PROPAGATE(tmpSpans.nonOverlappingUnionOf(allocator(), live, workReg->liveSpans(), LiveRegData(workReg->virtId())));
+      live.swap(tmpSpans);
+      tmpSpans.release(allocator());
+    }
+
     for (uint32_t physId = 0; physId < physCount; physId++) {
       LiveRegSpans& live = _globalLiveSpans[group][physId];
       if (live.empty())
