@@ -46,7 +46,9 @@ static ::mlir::VectorType getVecType(::mlir::Type elemTy, int64_t lanes) {
 
 static ::mlir::Value loadVecFromPtr(std::unique_ptr<::mlir::OpBuilder>& builder, ::mlir::Value ptr,
                                     ::mlir::VectorType vecTy) {
-	return ::mlir::LLVM::LoadOp::create(*builder, builder->getUnknownLoc(), vecTy, ptr);
+	// An operand need not be a slot of storeVecToAlloca(): it is aligned as its elements are.
+	const auto align = vecTy.getElementType().getIntOrFloatBitWidth() / 8;
+	return ::mlir::LLVM::LoadOp::create(*builder, builder->getUnknownLoc(), vecTy, ptr, align);
 }
 
 // ============================================================================
@@ -72,8 +74,6 @@ static ::mlir::Value storeVecToAlloca(std::unique_ptr<::mlir::OpBuilder>& builde
 		builder->setInsertionPointToStart(&region->front());
 		auto sizeVal = ::mlir::LLVM::ConstantOp::create(*builder, builder->getUnknownLoc(), i64Ty,
 		                                                builder->getI64IntegerAttr(byteSize));
-		// aligned as `vector_data<T, N>` is: a call of a fallback (an operation with no handler, such as the integer
-		// division that throws) reads the slot as that struct, with aligned vector loads
 		alloca = ::mlir::LLVM::AllocaOp::create(*builder, builder->getUnknownLoc(), ptrTy, builder->getI8Type(),
 		                                        sizeVal, static_cast<uint64_t>(byteSize));
 	}
@@ -589,7 +589,7 @@ bool vectorGatherIntrinsic(NirIntrinsicCall& call) {
 	auto ptrTy = ::mlir::LLVM::LLVMPointerType::get(builder->getContext());
 
 	// Load all indices as a vector<Nxi32>
-	auto indices = ::mlir::LLVM::LoadOp::create(*builder, loc, idxVecTy, idxPtr);
+	auto indices = ::mlir::LLVM::LoadOp::create(*builder, loc, idxVecTy, idxPtr, sizeof(int32_t));
 
 	// One vector GEP (base + indices) and an unmasked llvm.masked.gather: LLVM selects the target's
 	// gather instruction (AVX2 / AVX-512 vpgatherdd, SVE ld1) or scalarizes it where there is none.
@@ -628,7 +628,7 @@ bool vectorScatterIntrinsic(NirIntrinsicCall& call) {
 	auto ptrTy = ::mlir::LLVM::LLVMPointerType::get(builder->getContext());
 
 	// Load indices and data
-	auto indices = ::mlir::LLVM::LoadOp::create(*builder, loc, idxVecTy, idxPtr);
+	auto indices = ::mlir::LLVM::LoadOp::create(*builder, loc, idxVecTy, idxPtr, sizeof(int32_t));
 	auto data = loadVecFromPtr(builder, dataPtr, vecTy);
 
 	// Store element by element: extract index + element, GEP, store

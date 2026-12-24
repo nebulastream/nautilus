@@ -99,7 +99,7 @@ static T mask_false() {
 template <typename T, size_t N>
 static vector_data<T, N>* nextSlot() {
 	static constexpr size_t RING_SIZE = 32;
-	static thread_local vector_data<T, N> ring[RING_SIZE];
+	alignas(sizeof(T) * N) static thread_local vector_data<T, N> ring[RING_SIZE];
 	static thread_local size_t idx = 0;
 	return &ring[idx++ & (RING_SIZE - 1)];
 }

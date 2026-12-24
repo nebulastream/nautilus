@@ -3,7 +3,8 @@
  *
  * Its operations are intrinsics (nautilus_build_call_intrinsic): "simd.<operation>_<type>x<lanes>", as in
  * "simd.add_f32x8". A vector is a pointer to a value that the operation returns, which stays valid for 32 further
- * vectors of its type; code that keeps one longer copies it into a stack slot. docs/simd.md has the operations.
+ * vectors of its type; code that keeps one longer copies it into a stack slot. An operand can be any memory with the
+ * elements, aligned like one of them. docs/simd.md has the operations.
  */
 #ifndef NAUTILUS_C_SIMD_H
 #define NAUTILUS_C_SIMD_H
