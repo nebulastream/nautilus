@@ -1099,6 +1099,32 @@ func export pressa @f : (i64) -> i64 {
 	CHECK(stats.phis == 4 /* %2 at both joins, %1 and %3 at the header */);
 }
 
+TEST_CASE("a loop with two latches is one loop, whose blocks are contiguous", "[nir][conversion][loops]") {
+	// the loop of each back edge alone would leave out the other latch, which lies between
+	auto ssa = convertedModule(R"(nir 1.0
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  [2] br ^b1
+^b1:
+  %3 = add %1, 1:i64
+  [4] assign %1, %3
+  %5 = band %3, 1:i64
+  %6 = cmp.eq.s %5, 0:i64
+  [7] condbr %6, ^b2, ^b3
+^b2:
+  %8 = cmp.lt.s %3, %0
+  [9] condbr %8, ^b1, ^b4
+^b3:
+  %10 = cmp.lt.s %3, 100:i64
+  [11] condbr %10, ^b1, ^b4
+^b4:
+  [12] ret %1
+}
+)");
+	CHECK(verify(ssa).empty());
+}
+
 TEST_CASE("the phis the conversion makes and removes grow with the code, not with the variables", "[nir][conversion]") {
 	// many variables, each assigned behind some of many branches, all read at the end
 	constexpr int Variables = 40, Branches = 200;

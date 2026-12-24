@@ -2,7 +2,7 @@
 #include "nautilus/conversion/AttributeInference.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Builder.hpp"
-#include "nautilus/nir/DominatorTree.hpp"
+#include "nautilus/nir/ControlFlow.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/nir/Semantics.hpp"
 #include <algorithm>
@@ -100,14 +100,6 @@ inline void appendWords(std::vector<uint32_t>& to, const uint32_t* words, size_t
 	}
 }
 
-/// Lists of block ids, one per block, in one array.
-struct Csr {
-	std::vector<uint32_t> start, items;
-	std::span<const uint32_t> operator[](uint32_t b) const {
-		return {items.data() + start[b], start[b + 1] - start[b]};
-	}
-};
-
 struct Edge {
 	uint32_t from, to;
 };
@@ -116,8 +108,7 @@ struct Edge {
 /// is, and the loops it found. Irreducible regions (a retreating edge whose target does not dominate its source) keep
 /// the plain reverse postorder. The object keeps its arrays between computations.
 struct Layout {
-	std::vector<uint32_t> rpo,
-	    rpoIndex; // reachable blocks in reverse postorder, and the index of each (NONE: unreachable)
+	ReversePostorder rpo;
 	std::vector<uint32_t> layout;
 	std::vector<uint32_t> headers; // the loop headers, by block id
 	/// Of a loop header: the other blocks of its loop in reverse postorder, as the slice [bodyBegin, bodyEnd) of
@@ -136,60 +127,33 @@ struct Layout {
 	uint32_t loopSize(uint32_t header) const {
 		return bodyEnd[header] - bodyBegin[header] + 1;
 	}
-	void compute(uint32_t n, const Csr& succ, const Csr& pred);
+	void compute(uint32_t n, const BlockLists& succ, const BlockLists& pred);
 	size_t capacityBytes() const {
-		return (rpo.capacity() + rpoIndex.capacity() + layout.capacity() + headers.capacity() + body.capacity() +
-		        bodyBegin.capacity() + bodyEnd.capacity() + mark.capacity() + state_.capacity() + post_.capacity() +
-		        latchHead_.capacity() + latchNext_.capacity() + latchSource_.capacity() + work_.capacity() +
-		        members_.capacity() + placed_.capacity()) *
+		return (layout.capacity() + headers.capacity() + body.capacity() + bodyBegin.capacity() + bodyEnd.capacity() +
+		        mark.capacity() + latchHead_.capacity() + latchNext_.capacity() + latchSource_.capacity() +
+		        work_.capacity() + members_.capacity() + placed_.capacity()) *
 		           sizeof(uint32_t) +
-		       dominators.capacityBytes();
+		       rpo.capacityBytes() + dominators.capacityBytes();
 	}
 
 private:
-	std::vector<uint8_t> state_, placed_;
-	std::vector<uint32_t> post_, latchHead_, latchNext_, latchSource_, work_, members_;
-	std::vector<std::pair<uint32_t, uint32_t>> dfs_;
+	std::vector<uint8_t> placed_;
+	std::vector<uint32_t> latchHead_, latchNext_, latchSource_, work_, members_;
 	std::vector<std::pair<const uint32_t*, const uint32_t*>> placeStack_;
 };
 
-void Layout::compute(uint32_t n, const Csr& succ, const Csr& pred) {
-	// reverse postorder from the entry block
-	state_.assign(n, 0);
-	post_.clear();
-	dfs_.clear();
-	dfs_.push_back({0, 0});
-	state_[0] = 1;
-	while (!dfs_.empty()) {
-		auto& top = dfs_.back();
-		const auto out = succ[top.first];
-		if (top.second < out.size()) {
-			auto next = out[top.second++];
-			if (state_[next] == 0) {
-				state_[next] = 1;
-				dfs_.push_back({next, 0});
-			}
-		} else {
-			post_.push_back(top.first);
-			dfs_.pop_back();
-		}
-	}
-	rpo.assign(post_.rbegin(), post_.rend());
-	rpoIndex.assign(n, NONE);
-	for (uint32_t i = 0; i < rpo.size(); ++i) {
-		rpoIndex[rpo[i]] = i;
-	}
-
-	dominators.compute(n, rpo, rpoIndex, [&](uint32_t b) { return pred[b]; });
+void Layout::compute(uint32_t n, const BlockLists& succ, const BlockLists& pred) {
+	rpo.compute(n, succ);
+	dominators.compute(rpo, pred);
 
 	// back edges (the target dominates the source) head the natural loops
 	latchHead_.assign(n, NONE);
 	latchNext_.clear();
 	latchSource_.clear();
 	irreducible = 0;
-	for (auto s : rpo) {
+	for (auto s : rpo.blocks) {
 		for (auto t : succ[s]) {
-			if (rpoIndex[t] > rpoIndex[s]) {
+			if (rpo.index[t] > rpo.index[s]) {
 				continue;
 			}
 			if (dominators.dominates(t, s)) {
@@ -228,13 +192,14 @@ void Layout::compute(uint32_t n, const Csr& succ, const Csr& pred) {
 			work_.pop_back();
 			members_.push_back(b);
 			for (auto p : pred[b]) {
-				if (rpoIndex[p] != NONE && mark[p] != s) {
+				if (rpo.index[p] != NONE && mark[p] != s) {
 					mark[p] = s;
 					work_.push_back(p);
 				}
 			}
 		}
-		std::sort(members_.begin(), members_.end(), [&](uint32_t a, uint32_t b) { return rpoIndex[a] < rpoIndex[b]; });
+		std::sort(members_.begin(), members_.end(),
+		          [&](uint32_t a, uint32_t b) { return rpo.index[a] < rpo.index[b]; });
 		bodyBegin[h] = static_cast<uint32_t>(body.size());
 		body.insert(body.end(), members_.begin(), members_.end());
 		bodyEnd[h] = static_cast<uint32_t>(body.size());
@@ -244,7 +209,7 @@ void Layout::compute(uint32_t n, const Csr& succ, const Csr& pred) {
 	placed_.assign(n, 0);
 	layout.clear();
 	placeStack_.clear();
-	placeStack_.push_back({rpo.data(), rpo.data() + rpo.size()});
+	placeStack_.push_back({rpo.blocks.data(), rpo.blocks.data() + rpo.blocks.size()});
 	while (!placeStack_.empty()) {
 		auto& top = placeStack_.back();
 		if (top.first == top.second) {
@@ -621,8 +586,8 @@ private:
 	uint32_t n_ = 0;                           // blocks
 	std::optional<bool> takesFunctionAddress_; // whether the module does, once a division asked for it
 	std::vector<uint8_t> isVariable_;
-	Csr succ_; // per block: the successors, in terminator order
-	Csr preds_;
+	BlockLists succ_; // per block: the successors, in terminator order
+	BlockLists preds_;
 	std::vector<uint8_t>
 	    orphaned_; // the blocks that only the branches of bool diamonds entered; empty if there are none
 	Layout cfg_, liveCfg_;
@@ -666,13 +631,13 @@ private:
 	std::vector<uint32_t> finalId_;
 	std::vector<uint8_t> marked_;
 	std::vector<uint32_t> markWork_, list_, padBlock_, padOrder_, fillPosition_;
-	Csr liveSucc_, livePred_;
+	BlockLists liveSucc_, livePred_;
 };
 
 size_t FunctionConverter::retainedBytes() const {
-	return emitOrder_.capacity() * 4 + isVariable_.capacity() + (succ_.start.capacity() + succ_.items.capacity()) * 4 +
-	       (preds_.start.capacity() + preds_.items.capacity()) * 4 + cfg_.capacityBytes() + liveCfg_.capacityBytes() +
-	       currentDef_.capacityBytes() + lastDef_.capacity() * sizeof(Definition) + layoutIndex_.capacity() * 4 +
+	return emitOrder_.capacity() * 4 + isVariable_.capacity() + succ_.capacityBytes() + preds_.capacityBytes() +
+	       cfg_.capacityBytes() + liveCfg_.capacityBytes() + currentDef_.capacityBytes() +
+	       lastDef_.capacity() * sizeof(Definition) + layoutIndex_.capacity() * 4 +
 	       (definitionStart_.capacity() + definitions_.capacity()) * 4 +
 	       definitionWork_.capacity() * sizeof(definitionWork_[0]) + temps_.capacity() * sizeof(Temp) +
 	       fwd_.capacity() * 4 + states_.capacity() * sizeof(BlockState) + bodyAll_.capacity() * 4 +
@@ -684,7 +649,7 @@ size_t FunctionConverter::retainedBytes() const {
 	       (markWork_.capacity() + list_.capacity() + padBlock_.capacity() + padOrder_.capacity() +
 	        fillPosition_.capacity()) *
 	           4 +
-	       (liveSucc_.items.capacity() + livePred_.items.capacity()) * 4;
+	       liveSucc_.capacityBytes() + livePred_.capacityBytes();
 }
 
 void FunctionConverter::release() {
@@ -862,8 +827,7 @@ FunctionConverter::BoolDiamond FunctionConverter::boolDiamond(const Inst& branch
 void FunctionConverter::buildCfg() {
 	n_ = rec_->blockCount;
 	orphaned_.clear();
-	succ_.start.assign(1, 0);
-	succ_.items.clear();
+	succ_.clear();
 	for (uint32_t b = 0; b < n_; ++b) {
 		if (blocks_[b].count == 0) {
 			fail(f_, "an empty block");
@@ -900,9 +864,13 @@ void FunctionConverter::buildCfg() {
 		default:
 			fail(f_, "a block does not end in a terminator");
 		}
-		succ_.start.push_back(static_cast<uint32_t>(succ_.items.size()));
+		succ_.endList();
 	}
-	// the predecessors, in the order of the blocks that name them
+	if (orphaned_.empty()) {
+		preds_.invert(n_, succ_);
+		return;
+	}
+	// the predecessors without the blocks that only the branches of bool diamonds entered
 	preds_.start.assign(n_ + 1, 0);
 	for (auto to : succ_.items) {
 		++preds_.start[to + 1];
@@ -921,20 +889,11 @@ void FunctionConverter::buildCfg() {
 	}
 	preds_.items.assign(preds_.start[n_], 0);
 	fillPosition_.assign(preds_.start.begin(), preds_.start.end() - 1);
-	const auto addPredecessor = [&](uint32_t b) {
-		for (auto to : succ_[b]) {
-			preds_.items[fillPosition_[to]++] = b;
-		}
-	};
-	if (orphaned_.empty()) {
-		for (uint32_t b = 0; b < n_; ++b) {
-			addPredecessor(b);
-		}
-		return;
-	}
 	for (uint32_t b = 0; b < n_; ++b) {
 		if (orphaned_[b] == 0) {
-			addPredecessor(b);
+			for (auto to : succ_[b]) {
+				preds_.items[fillPosition_[to]++] = b;
+			}
 		}
 	}
 }
@@ -943,7 +902,7 @@ void FunctionConverter::orderBlocks() {
 	cfg_.compute(n_, succ_, preds_);
 	if (!preds_[0].empty()) {
 		for (auto p : preds_[0]) {
-			if (cfg_.rpoIndex[p] != NONE) {
+			if (cfg_.rpo.index[p] != NONE) {
 				fail(f_, "the entry block has a predecessor");
 			}
 		}
@@ -2533,7 +2492,7 @@ void FunctionConverter::run(uint32_t function) {
 
 	states_.assign(n_, BlockState {});
 	incomingEdges_.assign(preds_.items.size(), 0);
-	for (auto b : cfg_.rpo) {
+	for (auto b : cfg_.rpo.blocks) {
 		for (auto to : succ_[b]) {
 			++states_[to].pending;
 		}
