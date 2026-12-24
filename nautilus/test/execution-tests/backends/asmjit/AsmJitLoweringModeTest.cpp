@@ -1043,18 +1043,19 @@ TEST_CASE("AsmJit load folding: counters and differential correctness") {
 	}
 }
 
-// Conditions of two compares with constants: one range check each, and a rest that is not one.
+// Conditions of two compares with constants, a range check each. (Not with `&&` and `||`: with
+// ENABLE_SHORT_CIRCUIT_BOOL those are branches.)
 val<int64_t> rangeMix(val<int32_t*> values, val<int32_t> n) {
 	val<int64_t> r = 0;
 	for (val<int32_t> i = 0; i < n; i = i + 1) {
 		val<int32_t> x = values[i];
-		if (x >= 10 && x < 20) {
+		if (nautilus::details::lAnd(x >= 10, x < 20)) {
 			r = r + x;
 		}
-		if (x < -100 || x > 100) {
+		if (nautilus::details::lOr(x < -100, x > 100)) {
 			r = r * 3;
 		}
-		r = r + select(x > 0 && x <= 5, val<int64_t>(1), val<int64_t>(0));
+		r = r + select(nautilus::details::lAnd(x > 0, x <= 5), val<int64_t>(1), val<int64_t>(0));
 	}
 	return r;
 }
