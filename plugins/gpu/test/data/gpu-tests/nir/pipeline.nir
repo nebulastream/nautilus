@@ -24,25 +24,22 @@ func export @execute : (ptr, i32 zext, i32 zext) -> i32 zext {
   condbr %5, ^b2, ^b3 prob 2147483647
 ^b2:
   %7 = alloca 0
-  %8 = add %7, 0:i64
-  store %8, %0
-  %10 = add %7, 8:i64
-  store %10, %4
-  %12 = funcaddr #c0
-  %13 = ptr.const null
-  call #c1(%12, %13, %1, 1:i32, 1:i32, 32:i32, 1:i32, 1:i32, %7, 2:i32) unwind caller thunk #p1
-  %15 = alloca 1
-  %16 = add %15, 0:i64
-  store %16, %0
-  %18 = funcaddr #c2
-  call #c1(%18, %13, %1, 1:i32, 1:i32, 32:i32, 1:i32, 1:i32, %15, 1:i32) unwind caller thunk #p1
-  %20 = add %4, 1:i32
-  br ^b1(%20)
+  store %7, %0
+  %9 = add %7, 8:i64
+  store %9, %4
+  %11 = funcaddr #c0
+  %12 = ptr.const null
+  call #c1(%11, %12, %1, 1:i32, 1:i32, 32:i32, 1:i32, 1:i32, %7, 2:i32) unwind caller thunk #p1
+  %14 = alloca 1
+  store %14, %0
+  %16 = funcaddr #c2
+  call #c1(%16, %12, %1, 1:i32, 1:i32, 32:i32, 1:i32, 1:i32, %14, 1:i32) unwind caller thunk #p1
+  %18 = add %4, 1:i32
+  br ^b1(%18)
 ^b3:
   call #c3() unwind caller thunk #p3
-  %23 = add %0, 0:i64
-  %24 = load %23 : i32
-  ret %24
+  %21 = load %0 : i32
+  ret %21
 }
 
 func @increment : (ptr, i32 zext) -> void attrs(noUnwind, willReturn) {

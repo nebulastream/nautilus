@@ -14,15 +14,14 @@ func export @execute : (ptr, ptr, i32 zext) -> void {
   alloca 24 align 8
 ^b0(%0: ptr, %1: ptr, %2: i32):
   %3 = alloca 0
-  %4 = add %3, 0:i64
-  store %4, %0
-  %6 = add %3, 8:i64
-  store %6, %1
-  %8 = add %3, 16:i64
-  store %8, %2
-  %10 = funcaddr #c0
-  %11 = ptr.const null
-  call #c1(%10, %11, 1:i32, 1:i32, 1:i32, 256:i32, 1:i32, 1:i32, %3, 3:i32) unwind caller thunk #p1
+  store %3, %0
+  %5 = add %3, 8:i64
+  store %5, %1
+  %7 = add %3, 16:i64
+  store %7, %2
+  %9 = funcaddr #c0
+  %10 = ptr.const null
+  call #c1(%9, %10, 1:i32, 1:i32, 1:i32, 256:i32, 1:i32, 1:i32, %3, 3:i32) unwind caller thunk #p1
   ret
 }
 

@@ -330,6 +330,8 @@ nir::Module convertToSSA(const nir::Module& pre, const engine::ModuleOptions& mo
 			s.set("conversion.removedPhis", static_cast<int64_t>(conversionStats.removedPhis));
 			s.set("conversion.folded", static_cast<int64_t>(conversionStats.folded));
 			s.set("conversion.cse", static_cast<int64_t>(conversionStats.cse));
+			s.set("conversion.combinedConstants", static_cast<int64_t>(conversionStats.combinedConstants));
+			s.set("conversion.mergedBlocks", static_cast<int64_t>(conversionStats.mergedBlocks));
 			s.set("conversion.refoldSweeps", static_cast<int64_t>(conversionStats.refoldSweeps));
 			s.set("conversion.refoldedInsts", static_cast<int64_t>(conversionStats.refoldedInsts));
 			s.set("conversion.deadBlocks", static_cast<int64_t>(conversionStats.deadBlocks));

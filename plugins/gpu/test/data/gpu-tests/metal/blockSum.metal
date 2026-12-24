@@ -21,8 +21,8 @@ kernel void blockSum(device u8* v0 [[buffer(0)]], device u8* v1 [[buffer(1)]], d
 	threadgroup ulong2 naut_shared[49];
 	const NautThread naut = {naut_thread, naut_block, naut_block_dim, naut_grid_dim, naut_lane, naut_warp_size, (threadgroup u8*)naut_shared};
 	u8 v26;
-	u32 v58;
-	u64 v59;
+	u32 v49;
+	u64 v50;
 	threadgroup u8* const v3 = (threadgroup u8*)naut.shared + 0u;
 	threadgroup u8* const v4 = (threadgroup u8*)naut.shared + 256u;
 	threadgroup u8* const v5 = (threadgroup u8*)naut.shared + 264u;
@@ -47,60 +47,50 @@ kernel void blockSum(device u8* v0 [[buffer(0)]], device u8* v1 [[buffer(1)]], d
 		} else {
 			v26 = u8(9u);
 		}
-		const u64 v27 = u64(v6);
-		threadgroup u8* const v28 = v4 + i64(v27);
-		*(threadgroup u8*)(v28) = v26;
+		threadgroup u8* const v27 = v4 + i64(v15);
+		*(threadgroup u8*)(v27) = v26;
 	}
 	threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
-	const u32 v32 = v7 - 1u;
-	const u32 v33 = v32 - v6;
-	const u64 v34 = u64(v33);
-	const u64 v35 = v34 * 4ul;
-	threadgroup u8* const v36 = v3 + i64(v35);
-	const u32 v37 = *(threadgroup u32*)(v36);
-	const u32 v38 = naut.block_.x;
-	const u32 v39 = naut.blockDim.x;
-	const u32 v40 = v38 * v39;
-	const u32 v41 = naut.thread_.x;
-	const u32 v42 = v40 + v41;
-	const u64 v43 = u64(v42);
-	const u64 v44 = v43 * 4ul;
-	device u8* const v45 = v1 + i64(v44);
-	*(device u32*)(v45) = v37;
-	const u64 v47 = u64(v37);
-	const u64 v48 = v47 * 2ul;
-	const u64 v49 = u64(v6);
-	const u64 v50 = v49 * 8ul;
-	threadgroup u8* const v51 = v5 + i64(v50);
-	*(threadgroup u64*)(v51) = v48;
+	const u32 v31 = v7 - 1u;
+	const u32 v32 = v31 - v6;
+	const u64 v33 = u64(v32);
+	const u64 v34 = v33 * 4ul;
+	threadgroup u8* const v35 = v3 + i64(v34);
+	const u32 v36 = *(threadgroup u32*)(v35);
+	device u8* const v37 = v1 + i64(v12);
+	*(device u32*)(v37) = v36;
+	const u64 v39 = u64(v36);
+	const u64 v40 = v39 * 2ul;
+	const u64 v41 = v15 * 8ul;
+	threadgroup u8* const v42 = v5 + i64(v41);
+	*(threadgroup u64*)(v42) = v40;
 	threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
-	const bool v54 = v6 == 0u;
-	if (v54) {
-		v58 = 0u;
-		v59 = 0ul;
+	const bool v45 = v6 == 0u;
+	if (v45) {
+		v49 = 0u;
+		v50 = 0ul;
 		while (true) {
-			const bool v60 = v58 < v7;
-			if (v60) {
-				const u64 v62 = u64(v58);
-				const u64 v63 = v62 * 8ul;
-				threadgroup u8* const v64 = v5 + i64(v63);
-				const u64 v65 = *(threadgroup u64*)(v64);
-				const u64 v66 = v59 + v65;
-				const u32 v67 = v58 + 1u;
-				v58 = v67;
-				v59 = v66;
+			const bool v51 = v49 < v7;
+			if (v51) {
+				const u64 v53 = u64(v49);
+				const u64 v54 = v53 * 8ul;
+				threadgroup u8* const v55 = v5 + i64(v54);
+				const u64 v56 = *(threadgroup u64*)(v55);
+				const u64 v57 = v50 + v56;
+				const u32 v58 = v49 + 1u;
+				v49 = v58;
+				v50 = v57;
 			} else {
 				break;
 			}
 		}
-		const u8 v69 = *(threadgroup u8*)(v4);
-		const u32 v70 = u32(v59);
-		const u32 v71 = u32(v69);
-		const u32 v72 = v70 + v71;
-		const u32 v73 = naut.block_.x;
-		const u64 v74 = u64(v73);
-		const u64 v75 = v74 * 4ul;
-		device u8* const v76 = v2 + i64(v75);
-		*(device u32*)(v76) = v72;
+		const u8 v60 = *(threadgroup u8*)(v4);
+		const u32 v61 = u32(v50);
+		const u32 v62 = u32(v60);
+		const u32 v63 = v61 + v62;
+		const u64 v64 = u64(v8);
+		const u64 v65 = v64 * 4ul;
+		device u8* const v66 = v2 + i64(v65);
+		*(device u32*)(v66) = v63;
 	}
 }

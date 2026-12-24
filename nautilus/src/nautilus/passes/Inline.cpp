@@ -1,7 +1,9 @@
 #include "nautilus/passes/MutableFunction.hpp"
 #include "nautilus/passes/Passes.hpp"
 #include <algorithm>
+#include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -363,6 +365,10 @@ public:
 		}
 		auto components = stronglyConnected(edges);
 		recursive_ = std::move(components.recursive);
+		sizes_.resize(functions_.size());
+		for (uint32_t f = 0; f < functions_.size(); ++f) {
+			sizes_[f] = functions_[f].instCount();
+		}
 		uint64_t inlined = 0;
 		for (const auto& component : components.order) {
 			for (uint32_t f : component) {
@@ -493,56 +499,117 @@ private:
 		}
 	}
 
+	/// Why the call of `g` in `f` stays, or an empty string.
+	std::string whyNot(uint32_t f, uint32_t g, size_t callerSize) const {
+		if (g == f || recursive_[g]) {
+			return "recursive";
+		}
+		if (withAttributes_.count(g) != 0) {
+			return "the callee has function attributes";
+		}
+		if (sizes_[g] > config_.maxInsts) {
+			return "too large (" + std::to_string(sizes_[g]) + " instructions, ir.inline.maxInsts " +
+			       std::to_string(config_.maxInsts) + ")";
+		}
+		if (callerSize + sizes_[g] > config_.maxCallerInsts) {
+			return "the caller would grow beyond " + std::to_string(config_.maxCallerInsts) + " instructions";
+		}
+		return {};
+	}
+
+	/// The code that is still to be copied into the caller: the blocks of the caller itself, or of a callee that
+	/// replaces a call, and the position in them.
+	struct Source {
+		std::vector<MBlock> blocks;
+		size_t block = 0, inst = 0;
+		/// The code of the first block continues the block that is being built (its arguments are gone), instead of
+		/// starting one.
+		bool merge = false;
+		/// The block for the code after the call, if that is not the block the callee ends in.
+		std::optional<MBlock> continuation;
+	};
+
 	/// Inlines the eligible calls of function `f`; returns how many.
+	///
+	/// The caller is built anew, instruction by instruction, from a stack of sources: a call that is inlined puts the
+	/// callee's body on top, and when that is copied, the block with the call goes on. No instruction is moved more
+	/// than once, however many calls the function has.
 	uint64_t inlineInto(uint32_t f) {
 		auto& caller = functions_[f];
-		size_t size = caller.instCount();
-		std::vector<std::pair<uint32_t, Ref>> pending; // call uid, replacement
+		const auto candidate = [&](const MInst& mi) {
+			return isOp(mi, Op::Call) && out_->callees[mi.inst.a].kind == static_cast<uint8_t>(CalleeKind::Internal);
+		};
+		const bool any = std::any_of(caller.blocks.begin(), caller.blocks.end(), [&](const MBlock& block) {
+			return !block.isPad() && std::any_of(block.insts.begin(), block.insts.end(), candidate);
+		});
+		if (!any) {
+			return 0;
+		}
+		size_t size = sizes_[f];
 		uint64_t count = 0;
-		for (size_t bi = 0; bi < caller.blocks.size(); ++bi) {
-			if (caller.blocks[bi].isPad()) {
+		std::vector<std::pair<uint32_t, Ref>> pending; // call uid, replacement
+		std::vector<MBlock> result, callerPads, pads;
+		std::vector<Source> sources;
+		sources.emplace_back().blocks = std::move(caller.blocks);
+		while (!sources.empty()) {
+			auto& source = sources.back();
+			if (source.block == source.blocks.size()) {
+				if (source.continuation) {
+					result.push_back(std::move(*source.continuation));
+				}
+				sources.pop_back();
 				continue;
 			}
-			for (size_t ii = 0; ii < caller.blocks[bi].insts.size();) {
-				const MInst& mi = caller.blocks[bi].insts[ii];
-				if (!isOp(mi, Op::Call)) {
-					++ii;
+			auto& block = source.blocks[source.block];
+			if (source.inst == 0) {
+				if (block.isPad()) {
+					callerPads.push_back(std::move(block)); // (those of a callee went to `pads`)
+					++source.block;
 					continue;
 				}
-				const auto& callee = out_->callees[mi.inst.a];
-				if (callee.kind != static_cast<uint8_t>(CalleeKind::Internal)) {
-					++ii;
-					continue;
+				if (!(source.merge && source.block == 0)) {
+					auto& started = result.emplace_back();
+					started.uid = block.uid;
+					started.flags = block.flags;
+					started.insts.reserve(block.insts.size());
 				}
-				const uint32_t g = callee.target;
-				std::string why;
-				if (g == f || recursive_[g]) {
-					why = "recursive";
-				} else if (withAttributes_.count(g) != 0) {
-					why = "the callee has function attributes";
-				} else if (functions_[g].instCount() > config_.maxInsts) {
-					why = "too large (" + std::to_string(functions_[g].instCount()) +
-					      " instructions, ir.inline.maxInsts " + std::to_string(config_.maxInsts) + ")";
-				} else if (size + functions_[g].instCount() > config_.maxCallerInsts) {
-					why = "the caller would grow beyond " + std::to_string(config_.maxCallerInsts) + " instructions";
-				}
-				if (!why.empty()) {
+			}
+			bool entered = false;
+			while (source.inst < block.insts.size()) {
+				auto& mi = block.insts[source.inst++];
+				if (candidate(mi)) {
+					const uint32_t g = out_->callees[mi.inst.a].target;
+					const auto why = whyNot(f, g, size);
+					if (why.empty()) {
+						size += sizes_[g];
+						++count;
+						if (wantNotes()) {
+							note("inlined: " + functionName(g) + " into " + functionName(f) + " (" +
+							     std::to_string(sizes_[g]) + " instructions)");
+						}
+						const MInst call = std::move(mi);
+						sources.push_back(expand(caller, call, functions_[g], result.back(), pads, pending));
+						entered = true;
+						break; // (`source` and `block` are gone)
+					}
 					if (wantNotes()) {
 						note("not inlined: " + functionName(f) + " calls " + functionName(g) + ": " + why);
 					}
-					++ii;
-					continue;
 				}
-				size += functions_[g].instCount();
-				if (wantNotes()) {
-					note("inlined: " + functionName(g) + " into " + functionName(f) + " (" +
-					     std::to_string(functions_[g].instCount()) + " instructions)");
-				}
-				inlineCall(caller, bi, ii, functions_[g], pending);
-				++count;
-				// the instruction at `ii` is now the first of the callee's body; scan it
+				result.back().insts.push_back(std::move(mi));
+			}
+			if (!entered) {
+				++source.block;
+				source.inst = 0;
 			}
 		}
+		const auto append = [&](std::vector<MBlock>& blocks) {
+			result.insert(result.end(), std::make_move_iterator(blocks.begin()), std::make_move_iterator(blocks.end()));
+		};
+		append(callerPads);
+		append(pads);
+		caller.blocks = std::move(result);
+		sizes_[f] = caller.instCount();
 		if (!pending.empty()) {
 			std::vector<Ref> subst(caller.nextUid, NONE);
 			for (auto [uid, replacement] : pending) {
@@ -553,11 +620,13 @@ private:
 		return count;
 	}
 
-	void inlineCall(MutableFunction& caller, size_t bi, size_t ii, const MutableFunction& callee,
-	                std::vector<std::pair<uint32_t, Ref>>& pending) {
-		const MInst call = caller.blocks[bi].insts[ii];
+	/// The body of `callee` for the call `call` of `caller`, whose code before the call is in `before`: with fresh
+	/// names, the arguments in place of the parameters, and the returns as jumps to the code after the call. The
+	/// landing pads go to `pads`.
+	Source expand(MutableFunction& caller, const MInst& call, const MutableFunction& callee, MBlock& before,
+	              std::vector<MBlock>& pads, std::vector<std::pair<uint32_t, Ref>>& pending) {
 		const uint32_t argc = call.list[0];
-		const std::vector<Ref> args(call.list.begin() + 1, call.list.begin() + 1 + argc);
+		const std::span<const Ref> args(call.list.data() + 1, argc);
 		const uint32_t callUnwind = call.list[1 + argc];
 		const bool hasResult = static_cast<nir::TypeId>(call.inst.type) != nir::TypeId::Void;
 
@@ -568,60 +637,58 @@ private:
 		const auto allocaBase = static_cast<uint32_t>(caller.allocas.size());
 		caller.allocas.insert(caller.allocas.end(), callee.allocas.begin(), callee.allocas.end());
 
-		std::vector<Ref> sub(callee.nextUid);
-		for (uint32_t uid = 0; uid < callee.nextUid; ++uid) {
-			sub[uid] = uidBase + uid;
-		}
 		const MBlock& entry = callee.blocks[0];
 		const uint16_t params = entry.argCount();
 		bool entryHasPredecessors = false;
 		size_t returns = 0, normalBlocks = 0;
 		for (const auto& b : callee.blocks) {
 			normalBlocks += b.isPad() ? 0 : 1;
-			for (const auto& mi : b.insts) {
-				returns += isOp(mi, Op::Ret) ? 1 : 0;
-				if (isOp(mi, Op::Br) && mi.inst.a == entry.uid) {
-					entryHasPredecessors = true;
-				}
-				if (isOp(mi, Op::CondBr) && (mi.inst.b == entry.uid || mi.list[2 + mi.list[1]] == entry.uid)) {
-					entryHasPredecessors = true;
-				}
-			}
+			returns += isOp(b.terminator(), Op::Ret) ? 1 : 0;
+			forEachSuccessor(b, [&](uint32_t uid) { entryHasPredecessors = entryHasPredecessors || uid == entry.uid; });
 		}
 		const bool merge = !entryHasPredecessors;
-		if (merge) {
-			for (uint16_t p = 0; p < params; ++p) {
-				sub[entry.insts[p].uid] = args[p];
-			}
-		}
+		// the parameters have the first uids; if the entry block is merged, the arguments replace them
+		const auto valueOf = [&](Ref r) {
+			return !nir::isValueRef(r) ? r : merge && r < params ? args[r] : uidBase + r;
+		};
 		const bool straight = merge && normalBlocks == 1 && returns == 1 && isOp(entry.terminator(), Op::Ret);
 
-		// the continuation: the rest of the caller's block after the call
+		Source source;
+		source.merge = merge;
 		MBlock cont;
 		cont.uid = caller.freshBlockUid();
-		std::vector<MInst> tail(std::make_move_iterator(caller.blocks[bi].insts.begin() + ii + 1),
-		                        std::make_move_iterator(caller.blocks[bi].insts.end()));
-		caller.blocks[bi].insts.resize(ii);
-
-		Ref resultValue = NONE;
-		if (hasResult && returns > 1 && !straight) {
+		if (hasResult && returns > 1) {
 			MInst arg;
 			arg.inst.op = static_cast<uint16_t>(Op::BlockArg);
 			arg.inst.type = call.inst.type;
 			arg.inst.a = 0;
 			arg.uid = caller.freshUid();
-			resultValue = arg.uid;
-			cont.insts.push_back(arg);
+			pending.emplace_back(call.uid, arg.uid);
+			cont.insts.push_back(std::move(arg));
 		}
 
-		auto copyInst = [&](const MInst& src, bool inPad) {
+		const auto copyInst = [&](const MInst& src, bool inPad) {
 			MInst d = src;
 			d.uid = uidBase + src.uid;
-			forEachValue(d, [&](Ref& r) {
-				if (nir::isValueRef(r)) {
-					r = sub[r];
+			if (isOp(src, Op::Ret)) {
+				const Ref value = src.inst.a == NONE ? NONE : valueOf(src.inst.a);
+				d.inst = {static_cast<uint16_t>(Op::Br), static_cast<uint8_t>(nir::TypeId::Void), 0, cont.uid, 0, 0};
+				d.list = {0};
+				if (hasResult && returns > 1) {
+					d.list = {1, value};
+				} else if (hasResult) {
+					pending.emplace_back(call.uid, value);
 				}
-			});
+				return d;
+			}
+			if (isOp(src, Op::Resume) && inPad && callUnwind != nir::NO_UNWIND && callUnwind != nir::NO_CLEANUP) {
+				// the caller's handler continues the unwinding
+				d.inst.op = static_cast<uint16_t>(Op::Br);
+				d.inst.a = callUnwind;
+				d.list = {0};
+				return d;
+			}
+			forEachValue(d, [&](Ref& r) { r = valueOf(r); });
 			forEachBlock(d, [&](uint32_t& b) { b += blockBase; });
 			if (uint32_t* slot = unwindSlot(d); slot != nullptr && *slot == nir::NO_CLEANUP && !inPad) {
 				*slot = callUnwind; // the exception propagates to the caller's handler
@@ -631,73 +698,21 @@ private:
 			}
 			return d;
 		};
-		auto translateTerminator = [&](MInst& d, const MInst& src, bool inPad) {
-			if (isOp(src, Op::Ret)) {
-				const Ref v = src.inst.a == NONE ? NONE : (nir::isValueRef(src.inst.a) ? sub[src.inst.a] : src.inst.a);
-				d = MInst {};
-				d.inst.op = static_cast<uint16_t>(Op::Br);
-				d.inst.a = cont.uid;
-				d.uid = uidBase + src.uid;
-				d.location = src.location;
-				d.region = src.region;
-				if (hasResult && returns > 1) {
-					d.list = {1, v};
-				} else {
-					d.list = {0};
-				}
-			} else if (isOp(src, Op::Resume) && inPad && callUnwind != nir::NO_UNWIND &&
-			           callUnwind != nir::NO_CLEANUP) {
-				// the caller's handler continues the unwinding
-				d.inst.op = static_cast<uint16_t>(Op::Br);
-				d.inst.a = callUnwind;
-				d.list = {0};
-			}
-		};
-
-		auto& blocks = caller.blocks;
-		std::vector<MBlock> region, pads;
-		// the retained value of the single return, used when no argument carries it
-		Ref singleReturn = NONE;
-		auto noteReturn = [&](const MInst& src) {
-			if (hasResult && returns == 1) {
-				singleReturn = nir::isValueRef(src.inst.a) ? sub[src.inst.a] : src.inst.a;
-			}
-		};
-
 		for (size_t k = 0; k < callee.blocks.size(); ++k) {
 			const MBlock& src = callee.blocks[k];
 			const bool inPad = src.isPad();
 			MBlock dst;
 			dst.uid = blockBase + src.uid;
 			dst.flags = src.flags;
-			const bool intoCaller = k == 0 && merge;
-			size_t first = (intoCaller ? params : 0);
-			for (size_t i = first; i < src.insts.size(); ++i) {
-				const MInst& s = src.insts[i];
-				if (i + 1 == src.insts.size() && (isOp(s, Op::Ret) || isOp(s, Op::Resume))) {
-					if (isOp(s, Op::Ret)) {
-						noteReturn(s);
-					}
-					if (straight && isOp(s, Op::Ret)) {
-						continue; // the caller's block goes on with its tail
-					}
-					MInst d = copyInst(s, inPad);
-					translateTerminator(d, s, inPad);
-					dst.insts.push_back(std::move(d));
-					continue;
-				}
-				dst.insts.push_back(copyInst(s, inPad));
+			dst.insts.reserve(src.insts.size());
+			for (size_t i = k == 0 && merge ? params : 0; i < src.insts.size(); ++i) {
+				dst.insts.push_back(copyInst(src.insts[i], inPad));
 			}
-			if (intoCaller) {
-				auto& b = blocks[bi].insts;
-				b.insert(b.end(), std::make_move_iterator(dst.insts.begin()), std::make_move_iterator(dst.insts.end()));
-			} else if (inPad) {
-				pads.push_back(std::move(dst));
-			} else {
-				region.push_back(std::move(dst));
+			if (straight && k == 0) {
+				dst.insts.pop_back(); // the return: the block with the call goes on
 			}
+			(inPad ? pads : source.blocks).push_back(std::move(dst));
 		}
-
 		if (!merge) {
 			// the callee's entry has predecessors: it keeps its block arguments and the call's arguments flow into them
 			MInst br;
@@ -706,29 +721,12 @@ private:
 			br.uid = caller.freshUid();
 			br.list.push_back(argc);
 			br.list.insert(br.list.end(), args.begin(), args.end());
-			blocks[bi].insts.push_back(std::move(br));
+			before.insts.push_back(std::move(br));
 		}
-
-		if (straight) {
-			auto& b = blocks[bi].insts;
-			b.insert(b.end(), std::make_move_iterator(tail.begin()), std::make_move_iterator(tail.end()));
-			// the pads are the only blocks to add
-		} else {
-			cont.insts.insert(cont.insts.end(), std::make_move_iterator(tail.begin()),
-			                  std::make_move_iterator(tail.end()));
-			region.push_back(std::move(cont));
+		if (!straight) {
+			source.continuation = std::move(cont);
 		}
-		blocks.insert(blocks.begin() + bi + 1, std::make_move_iterator(region.begin()),
-		              std::make_move_iterator(region.end()));
-		blocks.insert(blocks.end(), std::make_move_iterator(pads.begin()), std::make_move_iterator(pads.end()));
-
-		if (hasResult) {
-			if (returns > 1 && !straight) {
-				pending.emplace_back(call.uid, resultValue);
-			} else if (returns == 1) {
-				pending.emplace_back(call.uid, singleReturn);
-			}
-		}
+		return source;
 	}
 
 	InlineConfig config_;
@@ -736,6 +734,7 @@ private:
 	const nir::Module* in_ = nullptr;
 	nir::Module* out_ = nullptr;
 	std::vector<MutableFunction> functions_;
+	std::vector<size_t> sizes_; // instructions per function, with what was inlined into it
 	std::vector<char> recursive_;
 	std::set<uint32_t> withAttributes_;
 	size_t notes_ = 0;

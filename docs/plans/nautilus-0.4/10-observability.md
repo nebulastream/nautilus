@@ -29,6 +29,8 @@ single-tier per backend, so the same driver also builds against 0.3. Per (functi
 | `loopBody` (`val` loop, N-op body) | loops; block arguments |
 | `calls` (N `invoke`s) | calls |
 | `distinctSites1024` | tag creation |
+| `manyVariables` (64 variables behind N `if`s) | block arguments: variables times joins |
+| `manyLoops` (N loops in a row) | the cost per loop |
 
 Additions in 0.4:
 - **explicit control-flow twins** of `chainedIf` and `loopBody` (M2.5);
@@ -162,7 +164,7 @@ code is 22,319 bytes against 4,726 for the implicit twin. The per-case table is 
 | Area | Keys |
 |---|---|
 | Tracing | from #561: `tracing.ms`, `tracing.firstRun.ms`, `tracing.rerun.ms`, `tracing.iterations`, `tracing.replayedOperations`, `tracing.snapshots`, `tracing.copies`, `tracing.operations`; new ([01 §4](01-tracing-frontend.md)): `tracing.rerun.{follow,record,paused}.ms`, `tracing.pausedOperations`, per-scope re-run counts, `tracing.copies.{construct,assign,explicit}` |
-| Conversion | `conversion.ms`, `conversion.folded`, `conversion.cse`, `conversion.deadBlocks`, `conversion.refoldSweeps`, `conversion.refoldedInsts` ([03 §3.2](03-conversion-and-passes.md)) |
+| Conversion | `conversion.ms`, `conversion.folded`, `conversion.cse`, `conversion.combinedConstants`, `conversion.mergedBlocks`, `conversion.deadBlocks`, `conversion.refoldSweeps`, `conversion.refoldedInsts` ([03 §3.2](03-conversion-and-passes.md)) |
 | Passes | `irPasses.<pass>.ms`, `.runs`, `.changes` (#561); `irPasses.pipelineIterations` (0 when no optional pass runs, [03](03-conversion-and-passes.md)) |
 | Backend | `backend.totalMs`, per-backend sub-stages, code size |
 | Reuse | `cache.level` (L0/L1/L2/miss), `cache.reason` ([08 §4](08-caching.md)), `cache.hashMs` (canonicalize + hash), `cache.payloadRejected` (which descriptor check failed, [07 §2.2](07-serialization.md)), `artifact.eligible`, `artifact.ineligibleReason` |

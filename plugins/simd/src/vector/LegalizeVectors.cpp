@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <map>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -272,7 +273,7 @@ public:
 	/// Whether the target lowers this instruction as it is. `extra` is the array that has the list of the instruction,
 	/// if it has one, `first` where the list starts.
 	static bool isLegal(const nir::Inst& inst, const VectorTarget& target, const auto& typeOf,
-	                    const std::vector<uint32_t>& extra, uint32_t first) {
+	                    std::span<const uint32_t> extra, uint32_t first) {
 		const auto op = simd::vopOf(inst.op);
 		Ref about = NONE; // the operand whose element type decides, if it is not the result
 		switch (op) {

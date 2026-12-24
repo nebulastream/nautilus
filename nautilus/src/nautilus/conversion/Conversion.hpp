@@ -33,8 +33,13 @@ struct ConversionStatistics {
 	uint32_t foldedBranches = 0;
 	/// Branches that only set a bool to their condition or its negation, replaced by that value.
 	uint32_t boolDiamonds = 0;
-	/// Instructions replaced by an equal value computed earlier in the same extended basic block.
+	/// Instructions replaced by an equal value that a block that dominates them computed, and loads replaced by a value
+	/// loaded or stored before.
 	uint32_t cse = 0;
+	/// Operations with a constant that took over the constant of the operation before: `(x + 1) + 2` is `x + 3`.
+	uint32_t combinedConstants = 0;
+	/// Blocks appended to the only block that enters them.
+	uint32_t mergedBlocks = 0;
 	/// Reads at a loop header of a variable the loop never assigns, answered from the entry block without a phi.
 	uint32_t invariantHeaderReads = 0;
 	/// Sweeps over the emitted instructions that fold what trivial phis left foldable, and the instructions they

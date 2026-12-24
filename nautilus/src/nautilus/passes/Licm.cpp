@@ -2,7 +2,9 @@
 #include "nautilus/passes/Cfg.hpp"
 #include "nautilus/passes/Passes.hpp"
 #include <algorithm>
-#include <set>
+#include <iterator>
+#include <optional>
+#include <utility>
 
 namespace nautilus::passes {
 
@@ -49,83 +51,85 @@ bool hoistable(const MInst& mi, const nir::Module& m, bool useExtensionTraits) {
 	}
 }
 
-/// Hoists the invariant instructions of one loop. Returns how many moved. Invalidates the CFG.
-size_t hoistFromLoop(MutableFunction& fn, const Cfg& cfg, const Loop& loop, const nir::Module& m,
-                     bool useExtensionTraits) {
-	std::vector<uint32_t> defBlock(fn.nextUid, NONE);
-	for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
-		for (const auto& mi : fn.blocks[b].insts) {
-			defBlock[mi.uid] = b;
+bool endsExtensionValues(const MInst& mi) {
+	const auto* info = nir::isCoreOp(mi.inst.op) ? nullptr : ext::ExtensionRegistry::instance().op(mi.inst.op);
+	return info != nullptr && (info->traits & ext::TraitEndsExtensionValues) != 0;
+}
+
+/// Moves every invariant instruction of the function into the preheader of the outermost loop it is invariant in.
+/// Returns how many moved.
+///
+/// One scan in layout order does: a definition comes before its uses, so when the scan reaches an instruction it knows
+/// where the definitions of its operands went.
+size_t hoistInvariants(MutableFunction& fn, const nir::Module& m, bool useExtensionTraits) {
+	const Cfg cfg(fn);
+	const LoopNest nest(cfg);
+	if (nest.loops.empty()) {
+		return 0;
+	}
+	Preheaders preheaders(fn, nest);
+	std::vector<char> possible(nest.loops.size());
+	for (uint32_t l = 0; l < nest.loops.size(); ++l) {
+		possible[l] = preheaders.possible(l);
+	}
+	const auto n = static_cast<uint32_t>(cfg.size());
+	// the loops with an operation that ends the values of extension types: such a value would be live across it if it
+	// was moved out
+	std::vector<char> ends(nest.loops.size());
+	for (uint32_t b = 0; b < n; ++b) {
+		if (nest.loopOf[b] != NONE && std::ranges::any_of(fn.blocks[b].insts, endsExtensionValues)) {
+			for (uint32_t l = nest.loopOf[b]; l != NONE && !ends[l]; l = nest.loops[l].parent) {
+				ends[l] = 1;
+			}
 		}
 	}
-	std::vector<char> hoisted(fn.nextUid, 0);
-	auto available = [&](Ref r) {
-		if (!nir::isValueRef(r)) {
-			return true; // a constant
+	std::vector<uint32_t> definedIn(fn.nextUid, NONE); // the innermost loop that holds the definition of a value
+	std::vector<std::vector<MInst>> hoisted(nest.loops.size());
+	size_t total = 0;
+	for (uint32_t b = 0; b < n; ++b) {
+		const uint32_t innermost = nest.loopOf[b];
+		auto& insts = fn.blocks[b].insts;
+		if (innermost == NONE) {
+			continue; // (its values are in no loop, as `definedIn` says)
 		}
-		return hoisted[r] || (defBlock[r] != NONE && !loop.inBody[defBlock[r]]);
-	};
-
-	// a value of an extension type that is moved out of the loop would be live across an operation that ends them
-	bool endsExtensionValues = false;
-	for (uint32_t b : loop.body) {
-		endsExtensionValues |= std::any_of(fn.blocks[b].insts.begin(), fn.blocks[b].insts.end(), [](const MInst& mi) {
-			const auto* info = nir::isCoreOp(mi.inst.op) ? nullptr : ext::ExtensionRegistry::instance().op(mi.inst.op);
-			return info != nullptr && (info->traits & ext::TraitEndsExtensionValues) != 0;
-		});
-	}
-
-	// body blocks in layout order, instructions in order: a definition comes before its uses, so one scan finds every
-	// instruction whose operands are invariant
-	std::vector<std::pair<uint32_t, uint32_t>> found; // block uid, instruction uid
-	for (uint32_t b : loop.body) {
-		for (const auto& mi : fn.blocks[b].insts) {
-			if (!hoistable(mi, m, useExtensionTraits) ||
-			    (endsExtensionValues && nir::isExtension(static_cast<nir::TypeId>(mi.inst.type)))) {
+		size_t kept = 0;
+		for (size_t i = 0; i < insts.size(); ++i) {
+			uint32_t target = NONE;
+			if (hoistable(insts[i], m, useExtensionTraits)) {
+				for (uint32_t l = innermost; l != NONE; l = nest.loops[l].parent) {
+					bool invariant = !(ends[l] && nir::isExtension(static_cast<nir::TypeId>(insts[i].inst.type)));
+					forEachValue(std::as_const(insts[i]), [&](const Ref& r) {
+						invariant = invariant && !(nir::isValueRef(r) && nest.containsLoop(l, definedIn[r]));
+					});
+					if (!invariant) {
+						break;
+					}
+					target = possible[l] ? l : target;
+				}
+			}
+			if (target != NONE) {
+				definedIn[insts[i].uid] = nest.loops[target].parent;
+				hoisted[target].push_back(std::move(insts[i]));
+				++total;
 				continue;
 			}
-			bool invariant = true;
-			forEachValue(mi, [&](const Ref& r) { invariant = invariant && available(r); });
-			if (invariant) {
-				hoisted[mi.uid] = 1;
-				found.emplace_back(fn.blocks[b].uid, mi.uid);
+			definedIn[insts[i].uid] = innermost;
+			if (kept != i) {
+				insts[kept] = std::move(insts[i]);
 			}
+			++kept;
+		}
+		insts.resize(kept);
+	}
+	for (uint32_t l = 0; l < nest.loops.size(); ++l) {
+		if (!hoisted[l].empty()) {
+			auto& insts = fn.blocks[preheaders.of(l)].insts;
+			insts.insert(insts.end() - 1, std::make_move_iterator(hoisted[l].begin()),
+			             std::make_move_iterator(hoisted[l].end()));
 		}
 	}
-	if (found.empty()) {
-		return 0;
-	}
-	const uint32_t preheaderUid = ensurePreheader(fn, cfg, loop);
-	if (preheaderUid == NONE) {
-		return 0;
-	}
-	const auto index = fn.blockIndex();
-	std::set<uint32_t> blocks;
-	for (auto [blockUid, instUid] : found) {
-		(void) instUid;
-		blocks.insert(blockUid);
-	}
-	// copy the instructions out in the order of discovery (definitions before uses), then drop them from their blocks
-	std::vector<const MInst*> where(fn.nextUid, nullptr);
-	for (uint32_t blockUid : blocks) {
-		for (const auto& mi : fn.blocks[index[blockUid]].insts) {
-			if (mi.uid < hoisted.size() && hoisted[mi.uid]) {
-				where[mi.uid] = &mi;
-			}
-		}
-	}
-	std::vector<MInst> moved;
-	moved.reserve(found.size());
-	for (auto [blockUid, instUid] : found) {
-		(void) blockUid;
-		moved.push_back(*where[instUid]);
-	}
-	for (uint32_t blockUid : blocks) {
-		std::erase_if(fn.blocks[index[blockUid]].insts, [&](const MInst& mi) { return hoisted[mi.uid] != 0; });
-	}
-	auto& pre = fn.blocks[index[preheaderUid]].insts;
-	pre.insert(pre.end() - 1, std::make_move_iterator(moved.begin()), std::make_move_iterator(moved.end()));
-	return found.size();
+	preheaders.place();
+	return total;
 }
 
 class LicmPass final : public Pass {
@@ -135,75 +139,31 @@ public:
 	}
 
 	std::optional<nir::Module> run(const nir::Module& in, PassContext& context) override {
-		// a function without an edge to an earlier block has no loop
-		std::vector<uint32_t> candidates;
-		for (uint32_t f = 0; f < in.functions.size(); ++f) {
-			if (hasBackEdge(in, f)) {
-				candidates.push_back(f);
-			}
-		}
-		if (candidates.empty()) {
-			return std::nullopt;
-		}
-		nir::Module out = copyForRewrite(in);
+		std::vector<std::optional<MutableFunction>> changed(in.functions.size());
+		const bool useExtensionTraits = context.options.getOptionOrDefault("ir.extensionTraits", true);
 		size_t total = 0;
 		for (uint32_t f = 0; f < in.functions.size(); ++f) {
-			auto fn = decode(in, f);
-			size_t n = 0;
-			if (std::find(candidates.begin(), candidates.end(), f) != candidates.end()) {
-				n = hoistLoops(fn, in, context.options.getOptionOrDefault("ir.extensionTraits", true));
+			if (hasBackEdge(in, f)) {
+				auto fn = decode(in, f);
+				if (const size_t n = hoistInvariants(fn, in, useExtensionTraits); n != 0) {
+					total += n;
+					changed[f] = std::move(fn);
+				}
 			}
-			total += n;
-			encode(fn, out);
 		}
 		if (total == 0) {
 			return std::nullopt;
 		}
+		nir::Module out = copyForRewrite(in);
+		for (uint32_t f = 0; f < in.functions.size(); ++f) {
+			if (changed[f]) {
+				encode(*changed[f], out);
+			} else {
+				copyFunction(in, f, out);
+			}
+		}
 		context.changes = total;
 		return out;
-	}
-
-private:
-	static bool hasBackEdge(const nir::Module& m, uint32_t f) {
-		auto blocks = m.functionBlocks(f);
-		auto insts = m.functionInsts(f);
-		for (uint32_t b = 0; b < blocks.size(); ++b) {
-			if (blocks[b].count == 0) {
-				continue;
-			}
-			const auto& t = insts[blocks[b].first + blocks[b].count - 1];
-			if (t.op == static_cast<uint16_t>(Op::Br) && t.a <= b) {
-				return true;
-			}
-			if (t.op == static_cast<uint16_t>(Op::CondBr)) {
-				const uint32_t* l = m.extra.data() + t.c;
-				if (t.b <= b || l[2 + l[1]] <= b) {
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
-	static size_t hoistLoops(MutableFunction& fn, const nir::Module& m, bool useExtensionTraits) {
-		size_t total = 0;
-		std::set<uint32_t> done; // header uids already processed
-		while (true) {
-			Cfg cfg(fn);
-			auto loops = findLoops(cfg);
-			const Loop* next = nullptr;
-			for (const auto& loop : loops) {
-				if (!done.count(fn.blocks[loop.header].uid)) {
-					next = &loop;
-					break;
-				}
-			}
-			if (next == nullptr) {
-				return total;
-			}
-			done.insert(fn.blocks[next->header].uid);
-			total += hoistFromLoop(fn, cfg, *next, m, useExtensionTraits);
-		}
 	}
 };
 

@@ -815,7 +815,10 @@ struct DataRecord {      // 16 bytes
   without synchronization through external or intrinsic calls, are
   undefined (C++'s data-race rule). NIR 1.0 has no atomic operations in
   core; atomics are intrinsics (the `std` plugin's, [04 §4](04-extensions.md)),
-  which synchronize as the C++ atomic operations they implement.
+  which synchronize as the C++ atomic operations they implement. So a load
+  may be replaced by the value that an earlier load or store of the same
+  address and type gave, if nothing on any path between them may write: a
+  loop that waits for another thread needs an atomic load or a call.
 
 Notation: `a`, `b`, `c` are the record fields; *v* is a value reference,
 *blk* a block id, *x* an `extra` offset. "Text" gives the instruction's

@@ -83,6 +83,10 @@ on its own until the cut-over ([16 §2](16-implementation-plan.md)):
    - a `condbr` on a value that folded to a constant adds only the taken
      edge, so constant branch folding and unreachable-block removal happen
      during conversion;
+   - so does a `condbr` on a value that a branch above decided: if one of its
+     edges is the only way into a block that dominates this one, the block
+     knows the value. Only a value that was tested before is looked up, by
+     walking up the dominator tree (at most 64 steps);
    - a `condbr` that does nothing but set a bool to true on one side and false
      on the other (a compare that gave a plain `bool`) becomes the condition,
      and the block after it part of the block before;
@@ -100,16 +104,19 @@ on its own until the cut-over ([16 §2](16-implementation-plan.md)):
 2. **Fold and simplify on emission.** The rules of today's
    `ConstantFoldingAndCopyPropagation` and `AlgebraicSimplification` become
    builder rules, along with the rules of extension ops
-   ([04](04-extensions.md)). A block argument that every edge passes the same
+   ([04](04-extensions.md)). Constants of consecutive integer operations are
+   combined where that gives the same value modulo 2ⁿ: `(x + c1) - c2`,
+   `(x * c1) * c2`, `band`, `bor`, `bxor`, and a pointer advanced twice. A block argument that every edge passes the same
    value for (or only itself) is folded into `forward[]`, as Braun's
    algorithm already does.
 3. **CSE:**
-   - an open-addressing table over `(op, type, a, b, c)` with an undo log;
-   - **block-local first**, then scoped along the dominator tree (a dominator
-     tree over the trace CFG is cheap: Cooper–Harvey–Kennedy);
+   - a hash table over `(op, type, a, b, c)`; an entry counts where the block
+     that computed it dominates (the dominator tree over the trace CFG,
+     Cooper–Harvey–Kennedy, answers in constant time);
    - loads and calls key their entries on the current effect id, so memory
      order is kept without alias analysis; §3.4 defines when the effect id
      changes;
+   - a store makes its value available to loads of the same address and type;
    - a call is a CSE candidate only with `noArgWrite` and `noOtherWrite`
      (`readonly` or `pure`), `willReturn` and `noUnwind`
      ([13 §4.6.2](13-nir-spec.md), [06 §3.3](06-semantics.md)).
@@ -117,7 +124,7 @@ on its own until the cut-over ([16 §2](16-implementation-plan.md)):
    are emitted and forwarded. The dead-value sweep of §3.3 runs during the
    final compaction and removes dead values transitively, including dead
    loop-carried variables, so the fast path needs no DCE pass.
-5. **Threading.** A trace block with a single predecessor and an
+5. **Threading.** A trace block with a single live predecessor that ends in an
    unconditional jump is appended to its predecessor's NIR block (block
    merging and empty-block elimination). Jump-only trace blocks are already
    threaded today.
@@ -211,6 +218,16 @@ four pass rounds; 0.4 does it in the conversion:
   variables in that set. Every other variable is not loop-carried, and its
   read resolves through the forward predecessors (the preheaders), which
   are already sealed.
+- **As built: definition positions instead of sets.** The conversion keeps,
+  per variable, the layout positions of the blocks that define it (one scan,
+  made when the first read needs it). A read at a join or a loop header
+  climbs to the immediate dominator while no definition lies between the two
+  in layout order, nor in the loop that the header heads. In a function
+  without irreducible regions those are all the blocks a path from the
+  dominator can take, so the value is the dominator's and no phi is made. The
+  same test covers the unsealed header, and it keeps a read from making a phi
+  at every join above it: without it a kernel with many live variables and
+  many branches made (and removed) their product in phis.
 - **Refold sweep.** Phis that still become trivial at sealing are
   recorded. If there are any, a bounded refold sweep runs after the header
   is sealed. Only the loop's blocks can hold users that were emitted with
@@ -279,22 +296,27 @@ changes:
 - at every instruction that may write memory: a store, a call without both
   `noArgWrite` and `noOtherWrite`, an extension op whose
   `OpInfo.effects` include a write;
-- **at the entry of every block with more than one live predecessor, of
-  every loop header** (sealed or not), **and of every entry of an
-  irreducible region** (§3.1): its retreating predecessor is not visited
-  yet when the entry is, so its live-predecessor count cannot be trusted
-  at that point.
+- **at the entry of a block that a write may reach on the way from its
+  immediate dominator.** In a function without irreducible regions those
+  ways lead only through the blocks between the two in layout order, and for
+  a loop header through its loop (the argument of §3.2, "definition
+  positions"). So a merge or a header continues with the effect id at the end
+  of its immediate dominator if none of them holds an instruction that may
+  write. The blocks before a merge are converted when it is entered; the
+  blocks of a loop are not, and are scanned as they were traced, each block
+  once per function.
 
-A block with a single live predecessor starts with the effect id at the
-end of that predecessor.
+A block with a single predecessor starts with the effect id at the end of
+that predecessor. In a function with an irreducible region every other block
+starts with a new one.
 
-Memory-dependent entries match only within the same effect id, so they
-never cross a merge or a back edge: a load after an if/else whose one arm
-stores, or a load in a header whose body stores, is not merged with an
-earlier load. Values that read no memory are scoped along the dominator
-tree without this restriction. Dominators of the trace CFG are safe for the
-live CFG, because removing dead edges only adds dominance. M3.4 adds a
-`.nir` negative test for both cases.
+Memory-dependent entries match only within the same effect id: a load after
+an if/else whose one arm stores, or a load in a header whose body stores, is
+not merged with an earlier load, while a loop that writes nothing reuses the
+loads from before it. Values that read no memory are scoped along the
+dominator tree without this restriction. Dominators of the trace CFG are safe
+for the live CFG, because removing dead edges only adds dominance.
+`ConversionTest.cpp` has the negative tests.
 
 ### 3.5 Attribute pre-pass
 
@@ -403,8 +425,9 @@ internal form below this point ([05](05-backends.md)).
 
 ## 7. Risks
 
-- **CSE correctness.** Block-local CSE ships first. Dominator-scoped CSE
-  ships only after dedicated fuzzing. CSE is off in debug builds that need
+- **CSE correctness.** Block-local CSE shipped first, dominator-scoped CSE
+  after dedicated fuzzing (18,000 random programs of up to 1 KiB of input
+  agreed on `asmjit` and `tbc`, with the verifier after every pass). CSE is off in debug builds that need
   per-call-site provenance.
 - **Folding changes which blocks exist.** Braun sealing must not wait on
   predecessors that were folded away. The sealing rule of §3.1 counts

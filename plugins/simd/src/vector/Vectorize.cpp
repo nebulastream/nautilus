@@ -152,10 +152,10 @@ struct Found {
 class LoopVectorizer {
 public:
 	LoopVectorizer(MutableFunction& fn, const nir::Module& m, InstEmitter& e, const VectorizeConfig& config,
-	               const Cfg& cfg, const Loop& loop, uint32_t preheader, const std::vector<uint32_t>& blockIndex,
-	               Memory& memory)
-	    : fn_(fn), m_(m), e_(e), config_(config), cfg_(cfg), loop_(loop), index_(blockIndex), memory_(memory),
-	      header_(fn.blocks[loop.header]), preheader_(index_[preheader]) {
+	               const Cfg& cfg, const LoopNest& nest, uint32_t loop, uint32_t preheader,
+	               const std::vector<uint32_t>& blockIndex, Memory& memory)
+	    : fn_(fn), m_(m), e_(e), config_(config), cfg_(cfg), nest_(nest), loopIndex_(loop), loop_(nest.loops[loop]),
+	      index_(blockIndex), memory_(memory), header_(fn.blocks[loop_.header]), preheader_(index_[preheader]) {
 	}
 
 	/// Appends the blocks of the vector loop to `made`; false with the reasons if the loop is left alone.
@@ -227,6 +227,8 @@ private:
 	InstEmitter& e_;
 	const VectorizeConfig& config_;
 	const Cfg& cfg_;
+	const LoopNest& nest_;
+	const uint32_t loopIndex_;
 	const Loop& loop_;
 	const std::vector<uint32_t>& index_;
 	Memory& memory_;
@@ -304,19 +306,19 @@ private:
 			return false;
 		}
 		const uint32_t no = index_[t.list[2 + t.list[1]]], yes = index_[t.inst.b];
-		if (loop_.inBody[yes] == loop_.inBody[no]) {
+		if (inBody(yes) == inBody(no)) {
 			reasons_.insert(notCounted);
 			return false;
 		}
 		for (const uint32_t b : loop_.body) {
 			for (const uint32_t s : cfg_.succs[b]) {
-				if (!loop_.inBody[s] && b != loop_.header) {
+				if (!inBody(s) && b != loop_.header) {
 					reasons_.insert("leaves the loop early");
 					return false;
 				}
 			}
 		}
-		bodyOnTrue_ = loop_.inBody[yes] != 0;
+		bodyOnTrue_ = inBody(yes);
 		const MInst* cmp = definition(t.inst.a);
 		if (cmp == nullptr || static_cast<Op>(cmp->inst.op) != Op::Cmp || cmp->inst.a == NONE) {
 			reasons_.insert(notCounted);
@@ -689,6 +691,10 @@ private:
 	};
 
 	using Edges = std::vector<std::vector<Edge>>; ///< into the blocks of the body, by their position in it
+	/// Whether the block is in the loop. (There is no loop in it, so the innermost loop of its blocks is this one.)
+	[[nodiscard]] bool inBody(uint32_t block) const {
+		return nest_.loopOf[block] == loopIndex_;
+	}
 	[[nodiscard]] size_t inLoop(uint32_t block) const {
 		return static_cast<size_t>(std::lower_bound(loop_.body.begin(), loop_.body.end(), block) - loop_.body.begin());
 	}
@@ -703,7 +709,7 @@ private:
 		Edges edges(loop_.body.size());
 		const uint32_t latch = loop_.latches[0];
 		for (const uint32_t b : cfg_.rpo) {
-			if (!loop_.inBody[b]) {
+			if (!inBody(b)) {
 				continue;
 			}
 			const auto& block = fn_.blocks[b];
@@ -713,7 +719,7 @@ private:
 				if (in.empty()) {
 					continue; // the arm of a minimum or maximum
 				}
-				const uint32_t above = cfg_.idom[b];
+				const uint32_t above = cfg_.idom(b);
 				const auto& dominator = state[inLoop(above)]; // (in the loop, as the header dominates)
 				if (dominator.reached && postdominates(b, above, latch)) {
 					here.mask = dominator.mask;
@@ -768,13 +774,13 @@ private:
 	/// The edges that leave block `b`.
 	void leave(uint32_t b, Ref mask, Edges& edges) {
 		for (const uint32_t to : cfg_.succs[b]) {
-			if (loop_.inBody[to] && to != loop_.header && cfg_.rpoNumber[to] <= cfg_.rpoNumber[b]) {
+			if (inBody(to) && to != loop_.header && cfg_.rpoNumber[to] <= cfg_.rpoNumber[b]) {
 				bad("a cycle with two entries");
 				return;
 			}
 		}
 		const auto& t = fn_.blocks[b].terminator();
-		const auto args = [&](const std::vector<uint32_t>& list, size_t at, size_t count) {
+		const auto args = [&](const WordList& list, size_t at, size_t count) {
 			std::vector<Val> values;
 			for (size_t k = 0; k < count; ++k) {
 				values.push_back(valueOf(list[at + k]));
@@ -862,7 +868,7 @@ private:
 				return false;
 			}
 			for (const uint32_t s : cfg_.succs[x]) {
-				if (loop_.inBody[s] && s != loop_.header) {
+				if (inBody(s) && s != loop_.header) {
 					work.push_back(s);
 				}
 			}
@@ -2675,64 +2681,71 @@ private:
 		return true;
 	}
 
-	/// The loops without a loop in them.
-	static std::vector<const Loop*> innermost(const std::vector<Loop>& loops, size_t blocks) {
-		std::vector<const Loop*> found;
-		std::vector<char> taken(blocks, 0); // the loops come innermost first
-		for (const auto& loop : loops) {
-			if (std::none_of(loop.body.begin(), loop.body.end(), [&](uint32_t b) { return taken[b] != 0; })) {
-				found.push_back(&loop);
-			}
-			for (const uint32_t b : loop.body) {
-				taken[b] = 1;
+	/// The loops without a loop in them, in layout order.
+	static std::vector<uint32_t> innermost(const LoopNest& nest) {
+		std::vector<char> outer(nest.loops.size(), 0);
+		for (const auto& loop : nest.loops) {
+			if (loop.parent != NONE) {
+				outer[loop.parent] = 1;
 			}
 		}
+		std::vector<uint32_t> found;
+		for (uint32_t l = 0; l < nest.loops.size(); ++l) {
+			if (outer[l] == 0) {
+				found.push_back(l);
+			}
+		}
+		std::sort(found.begin(), found.end(),
+		          [&](uint32_t a, uint32_t b) { return nest.loops[a].header < nest.loops[b].header; });
 		return found;
 	}
 
 	uint64_t vectorizeLoops(MutableFunction& fn, const nir::Module& in, nir::Module& out, PassContext& context) {
 		const bool folded = foldConstantBranches(fn, in);
 		auto cfg = std::make_unique<Cfg>(fn);
-		auto loops = findLoops(*cfg);
-		auto inner = innermost(loops, fn.blocks.size());
-		// A place ahead of every loop first, because a new block changes the graph. From the last loop to the first: a
-		// block that is put in shifts only the ones behind it.
+		auto nest = std::make_unique<LoopNest>(*cfg);
+		auto inner = innermost(*nest);
+		// a place ahead of every loop first, because a new block changes the graph
 		std::map<uint32_t, uint32_t> preheaders; // by the uid of the header
-		std::sort(inner.begin(), inner.end(), [](const Loop* a, const Loop* b) { return a->header > b->header; });
 		const size_t before = fn.blocks.size();
-		for (const Loop* loop : inner) {
-			const uint32_t header = fn.blocks[loop->header].uid;
-			preheaders[header] = ensurePreheader(fn, *cfg, *loop);
+		Preheaders places(fn, *nest);
+		for (const uint32_t l : inner) {
+			if (places.possible(l)) {
+				const uint32_t place = places.of(l);
+				preheaders[fn.blocks[nest->loops[l].header].uid] = fn.blocks[place].uid;
+			}
 		}
 		if (fn.blocks.size() != before) {
+			places.place();
 			cfg = std::make_unique<Cfg>(fn);
-			loops = findLoops(*cfg);
-			inner = innermost(loops, fn.blocks.size());
+			nest = std::make_unique<LoopNest>(*cfg);
+			inner = innermost(*nest);
 		}
-		std::sort(inner.begin(), inner.end(), [](const Loop* a, const Loop* b) { return a->header < b->header; });
 		// a vector loop changes no other loop, so all of them go in at the end
 		const std::string function(in.name(fn.record.nameId));
 		const auto blockIndex = fn.blockIndex();
 		InstEmitter emitter(out, fn);
 		Memory memory;
 		std::map<uint32_t, std::vector<MBlock>> blocks; // by the uid of the header they go ahead of
-		for (const Loop* loop : inner) {
-			const uint32_t header = fn.blocks[loop->header].uid;
-			const uint32_t preheader = preheaders[header];
+		for (const uint32_t l : inner) {
+			const uint32_t header = fn.blocks[nest->loops[l].header].uid;
+			const auto preheader = preheaders.find(header);
 			std::set<std::string> reasons;
 			std::string summary;
 			std::vector<MBlock> made;
-			if (preheader == NONE) {
+			if (preheader == preheaders.end()) {
 				reasons.insert("no place ahead of the loop");
 			} else {
-				LoopVectorizer vectorizer(fn, in, emitter, config_, *cfg, *loop, preheader, blockIndex, memory);
+				LoopVectorizer vectorizer(fn, in, emitter, config_, *cfg, *nest, l, preheader->second, blockIndex,
+				                          memory);
 				if (vectorizer.run(made)) {
 					summary = vectorizer.summary();
 				}
 				reasons = vectorizer.reasons();
 			}
 			if (context.notes != nullptr) {
-				std::string note = "vectorize: @" + function + " loop ^b" + std::to_string(loop->header) + ": ";
+				std::string note =
+				    "vectorize: @" + function + " loop ^b" + std::to_string(nest->loops[l].header) + ": ";
 				if (reasons.empty()) {
 					note += "vectorized, " + summary;
 				} else {
