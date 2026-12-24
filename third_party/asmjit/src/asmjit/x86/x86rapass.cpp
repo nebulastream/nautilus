@@ -154,6 +154,28 @@ public:
 // x86::RACFGBuilder - OnInst
 // ==========================
 
+// [Nautilus] Used by onInst.
+static bool secondOperandInMemoryNeedsImm(InstId id) noexcept {
+  switch (id) {
+    case Inst::kIdVpermilpd:
+    case Inst::kIdVpermilps:
+    case Inst::kIdVpermpd:
+    case Inst::kIdVpermq:
+    case Inst::kIdVpslld:
+    case Inst::kIdVpsllq:
+    case Inst::kIdVpsllw:
+    case Inst::kIdVpsrad:
+    case Inst::kIdVpsraq:
+    case Inst::kIdVpsraw:
+    case Inst::kIdVpsrld:
+    case Inst::kIdVpsrlq:
+    case Inst::kIdVpsrlw:
+      return true;
+    default:
+      return false;
+  }
+}
+
 Error RACFGBuilder::onInst(InstNode* inst, InstControlFlow& cf, RAInstBuilder& ib) noexcept {
   InstRWInfo rwInfoStorage;
 
@@ -271,6 +293,13 @@ Error RACFGBuilder::onInst(InstNode* inst, InstControlFlow& cf, RAInstBuilder& i
               if (!cc()->code()->cpuFeatures().has(rwInfo.rmFeature())) {
                 flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
               }
+            }
+
+            // [Nautilus] These instructions have two forms, `x, y/mem, imm` and `x, y, z/mem`. Upstream takes the
+            // read/write information of the first for both, and a spilled `y` of the second made an instruction that
+            // does not exist.
+            if (i == 1 && opCount == 3 && !opArray[2].isImm() && secondOperandInMemoryNeedsImm(instId)) {
+              flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
             }
 
             RegGroup group = workReg->group();
