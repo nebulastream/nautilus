@@ -93,6 +93,27 @@ TEST_CASE("NIR-V062 forward edges go forward", "[nir][verifier][flow]") {
 TEST_CASE("NIR-V062 irreducible regions are exempt", "[nir][verifier][flow]") {
 	// {b1, b2} is entered from b0 twice and loops: irreducible
 	requireValid(cfgModule({{Blk::CondBr, 1, 2}, {Blk::CondBr, 2, 3}, {Blk::CondBr, 1, 3}, {Blk::Ret}}));
+	// the same region in a loop with one entry, b1 to b4
+	requireValid(cfgModule({{Blk::Br, 1},
+	                        {Blk::CondBr, 2, 3},
+	                        {Blk::CondBr, 3, 4},
+	                        {Blk::CondBr, 2, 4},
+	                        {Blk::CondBr, 1, 5},
+	                        {Blk::Ret}}));
+	// an edge back that is on no cycle but that of the loop is still wrong, next to a region or not
+	auto wrong =
+	    cfgModule({{Blk::Br, 1}, {Blk::CondBr, 3, 2}, {Blk::Br, 4}, {Blk::Br, 2}, {Blk::CondBr, 1, 5}, {Blk::Ret}});
+	REQUIRE(has(verify(wrong), DiagCode::V062));
+	auto both = cfgModule({{Blk::Br, 1},
+	                       {Blk::CondBr, 3, 2},
+	                       {Blk::Br, 4},
+	                       {Blk::Br, 2},
+	                       {Blk::CondBr, 5, 6},
+	                       {Blk::CondBr, 6, 7},
+	                       {Blk::CondBr, 5, 7},
+	                       {Blk::CondBr, 1, 8},
+	                       {Blk::Ret}});
+	REQUIRE(has(verify(both), DiagCode::V062));
 }
 
 TEST_CASE("NIR-V062 reducible loops are contiguous", "[nir][verifier][flow]") {

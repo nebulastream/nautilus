@@ -396,9 +396,22 @@ private:
 	/// NIR-V062: forward edges go forward, reducible loops are contiguous, pads come last in order of first reference.
 	void layout() {
 		auto n = static_cast<uint32_t>(blocks_.size());
-		// strongly connected components of the non-pad subgraph, to find irreducible regions
+		// an edge to an earlier (or the same) block whose target does not dominate the source is only right in an
+		// irreducible region
+		const auto retreats = [&](uint32_t s, uint32_t t) {
+			return !isPad(t) && t <= s && !dominates(t, s);
+		};
+		bool anyRetreats = false;
+		for (uint32_t s = 0; s < n && !anyRetreats; ++s) {
+			anyRetreats =
+			    !isPad(s) && std::any_of(succ_[s].begin(), succ_[s].end(), [&](uint32_t t) { return retreats(s, t); });
+		}
+		// Irreducible regions: the cycles that are left without the back edges of the natural loops, as strongly
+		// connected components. (With those edges a region in a loop would be part of the component of the loop, which
+		// has one entry.)
 		std::vector<uint32_t> comp(n, NONE);
-		{
+		std::vector<uint32_t> compSize(n, 0);
+		if (anyRetreats) {
 			std::vector<uint32_t> index(n, NONE), low(n, 0), st;
 			std::vector<uint8_t> on(n, 0);
 			uint32_t counter = 0, comps = 0;
@@ -423,7 +436,7 @@ private:
 					const auto v = work.back().v;
 					if (work.back().next < succ_[v].size()) {
 						const auto w = succ_[v][work.back().next++];
-						if (isPad(w)) {
+						if (isPad(w) || dominates(w, v)) {
 							continue;
 						}
 						if (index[w] == NONE) {
@@ -453,33 +466,20 @@ private:
 				}
 			}
 		}
-		std::vector<uint32_t> entries(n, 0); // per component: number of entry blocks
-		std::vector<uint32_t> compSize(n, 0);
 		for (uint32_t b = 0; b < n; ++b) {
-			if (isPad(b)) {
-				continue;
+			if (comp[b] != NONE) {
+				++compSize[comp[b]];
 			}
-			compSize[comp[b]]++;
-			bool entry = b == 0;
-			for (auto p : pred_[b]) {
-				entry |= comp[p] != comp[b];
-			}
-			entries[comp[b]] += entry;
 		}
-		auto irreducible = [&](uint32_t b) {
-			return compSize[comp[b]] > 1 && entries[comp[b]] > 1;
+		const auto irreducible = [&](uint32_t b) {
+			return comp[b] != NONE && compSize[comp[b]] > 1;
 		};
-
-		for (uint32_t s = 0; s < n; ++s) {
+		for (uint32_t s = 0; anyRetreats && s < n; ++s) {
 			if (isPad(s)) {
 				continue;
 			}
 			for (auto t : succ_[s]) {
-				if (isPad(t) || t > s || dominates(t, s)) {
-					continue;
-				}
-				// an edge to an earlier (or the same) block whose target does not dominate the source
-				if (!(irreducible(s) && comp[s] == comp[t])) {
+				if (retreats(s, t) && !(irreducible(s) && comp[s] == comp[t])) {
 					report(DiagCode::V062, "a forward edge goes to an earlier block", NONE, s);
 				}
 			}
