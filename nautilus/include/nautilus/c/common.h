@@ -60,7 +60,7 @@ extern "C" {
 /* The major version changes on any incompatible change to the API or ABI; the minor version when functions or
  * enumeration values are added. While the major version is 0 the API is not frozen yet. */
 #define NAUTILUS_C_API_VERSION_MAJOR 0
-#define NAUTILUS_C_API_VERSION_MINOR 2
+#define NAUTILUS_C_API_VERSION_MINOR 3
 #define NAUTILUS_C_API_VERSION ((NAUTILUS_C_API_VERSION_MAJOR << 16) | NAUTILUS_C_API_VERSION_MINOR)
 
 /* Version of the library actually loaded, encoded as NAUTILUS_C_API_VERSION. Bindings should check that its major

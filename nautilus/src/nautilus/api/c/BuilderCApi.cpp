@@ -191,6 +191,31 @@ NautilusValue callNative(Function& f, const NativeSymbol& target, const std::opt
 	              f.module->recorder->callNative(*f.recorder, target, captureThunk, internalType(result), arguments));
 }
 
+double requireProbability(double probability) {
+	// written so that NaN fails
+	require(probability >= 0.0 && probability <= 1.0, "a probability is a number from 0 to 1");
+	return probability;
+}
+
+nautilus::FunctionAttributes attributesOf(NautilusGuarantees guarantees) {
+	constexpr uint32_t MEMORY = NAUTILUS_GUARANTEE_PURE | NAUTILUS_GUARANTEE_READ_ONLY | NAUTILUS_GUARANTEE_WRITE_ONLY;
+	require((guarantees & ~(MEMORY | NAUTILUS_GUARANTEE_ARGUMENT_MEMORY_ONLY)) == 0, "unknown guarantee");
+	require(std::popcount(guarantees & MEMORY) <= 1, "at most one of PURE, READ_ONLY and WRITE_ONLY can be guaranteed");
+	nautilus::FunctionAttributes attributes;
+	attributes.noUnwind = true;
+	attributes.declared = guarantees != 0;
+	attributes.argMemOnly = (guarantees & NAUTILUS_GUARANTEE_ARGUMENT_MEMORY_ONLY) != 0;
+	attributes.willReturn = (guarantees & (NAUTILUS_GUARANTEE_PURE | NAUTILUS_GUARANTEE_READ_ONLY)) != 0;
+	if ((guarantees & NAUTILUS_GUARANTEE_PURE) != 0) {
+		attributes.modRefInfo = nautilus::ModRefInfo::NoModRef;
+	} else if ((guarantees & NAUTILUS_GUARANTEE_READ_ONLY) != 0) {
+		attributes.modRefInfo = nautilus::ModRefInfo::Ref;
+	} else if ((guarantees & NAUTILUS_GUARANTEE_WRITE_ONLY) != 0) {
+		attributes.modRefInfo = nautilus::ModRefInfo::Mod;
+	}
+	return attributes;
+}
+
 // ---- scopes ------------------------------------------------------------------------------------------------------
 
 void openScope(Function& f, Scope::Kind kind) {
@@ -647,6 +672,14 @@ NautilusValue nautilus_build_call(NautilusFunctionRef function, NautilusFunction
 	});
 }
 
+NautilusValue nautilus_build_function_address(NautilusFunctionRef function, NautilusFunctionRef callee) {
+	return buildValue(function, [&](Function& f) {
+		require(callee != nullptr, "callee is NULL");
+		require(callee->module == f.module, "the callee is a function of another module");
+		return define(f, NAUTILUS_TYPE_PTR, f.module->recorder->functionAddress(*f.recorder, *callee->recorder));
+	});
+}
+
 NautilusValue nautilus_build_call_native(NautilusFunctionRef function, NautilusFunctionPointer target,
                                          NautilusType result, const NautilusValue* args, size_t arg_count) {
 	return buildValue(function, [&](Function& f) {
@@ -658,6 +691,19 @@ NautilusValue nautilus_build_call_native(NautilusFunctionRef function, NautilusF
 		return define(f, result,
 		              f.recorder->operations().traceCall(reinterpret_cast<void*>(target), internalType(result),
 		                                                 arguments, attributes));
+	});
+}
+
+NautilusValue nautilus_build_call_native_guaranteed(NautilusFunctionRef function, NautilusFunctionPointer target,
+                                                    NautilusGuarantees guarantees, NautilusType result,
+                                                    const NautilusValue* args, size_t arg_count) {
+	return buildValue(function, [&](Function& f) {
+		require(target != nullptr, "target is NULL");
+		require(isType(result), "the result type is not a type");
+		const auto arguments = argumentsOf(f, args, arg_count, nullptr);
+		return define(f, result,
+		              f.recorder->operations().traceCall(reinterpret_cast<void*>(target), internalType(result),
+		                                                 arguments, attributesOf(guarantees)));
 	});
 }
 
@@ -747,6 +793,13 @@ NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, Nautil
 	});
 }
 
+bool nautilus_has_intrinsic(NautilusStringRef name) {
+	return guarded(false, [&] {
+		(void) findIntrinsic(name);
+		return true;
+	});
+}
+
 NautilusValue nautilus_build_extension(NautilusFunctionRef function, NautilusStringRef name, NautilusType result,
                                        const NautilusValue* operands, size_t operand_count) {
 	return buildValue(function, [&](Function& f) {
@@ -765,6 +818,15 @@ NautilusValue nautilus_build_extension(NautilusFunctionRef function, NautilusStr
 NautilusStatus nautilus_begin_if(NautilusFunctionRef function, NautilusValue condition) {
 	return buildStatus(function, [&](Function& f) {
 		f.recorder->beginIf(refOf(lookupBool(f, condition)));
+		openScope(f, Scope::Kind::Then);
+	});
+}
+
+NautilusStatus nautilus_begin_if_probability(NautilusFunctionRef function, NautilusValue condition,
+                                             double probability) {
+	return buildStatus(function, [&](Function& f) {
+		const auto taken = requireProbability(probability);
+		f.recorder->beginIf(refOf(lookupBool(f, condition)), taken);
 		openScope(f, Scope::Kind::Then);
 	});
 }
@@ -800,6 +862,16 @@ NautilusStatus nautilus_loop_while(NautilusFunctionRef function, NautilusValue c
 		requireScope(f, Scope::Kind::LoopCondition, "the innermost open construct is not a loop in its condition part");
 		f.recorder->loopWhile(refOf(lookupBool(f, condition)));
 		// the scope of the condition stays open: its values can be used in the body and the step
+		openScope(f, Scope::Kind::LoopBody);
+	});
+}
+
+NautilusStatus nautilus_loop_while_probability(NautilusFunctionRef function, NautilusValue condition,
+                                               double probability) {
+	return buildStatus(function, [&](Function& f) {
+		requireScope(f, Scope::Kind::LoopCondition, "the innermost open construct is not a loop in its condition part");
+		const auto taken = requireProbability(probability);
+		f.recorder->loopWhile(refOf(lookupBool(f, condition)), taken);
 		openScope(f, Scope::Kind::LoopBody);
 	});
 }

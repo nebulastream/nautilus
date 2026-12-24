@@ -185,6 +185,16 @@ TypedValueRef ModuleRecorder::call(FunctionRecorder& caller, const FunctionRecor
 	return result;
 }
 
+TypedValueRef ModuleRecorder::functionAddress(FunctionRecorder& function, const FunctionRecorder& callee) {
+	if (!function.reachable()) {
+		return {0, Type::ptr};
+	}
+	auto& tracer = function.tracer_;
+	const auto first = function.trace().nextId();
+	const auto target = tracer.internalCallee(indexOf_.at(&callee));
+	return tracer.finish(first, {}, tracer.emit(nir::Op::FuncAddr, nir::TypeId::Ptr, 0, target), Type::ptr);
+}
+
 TypedValueRef ModuleRecorder::recordCall(FunctionRecorder& caller, uint32_t callee, bool mayThrow,
                                          uint32_t captureThunk, Type resultType,
                                          const std::vector<TypedValueRef>& arguments) {

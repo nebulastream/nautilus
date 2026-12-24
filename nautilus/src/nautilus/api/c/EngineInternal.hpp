@@ -6,6 +6,7 @@
 #include "nautilus/Executable.hpp"
 #include "nautilus/Module.hpp"
 #include "nautilus/api/c/CApiInternal.hpp"
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -19,18 +20,24 @@ struct NautilusOpaqueEngine {
 	std::string backendName;
 };
 
+/// An exported function of an executable.
+struct NautilusOpaqueCallable {
+	std::string name;
+	nautilus::capi::ExportedFunction function;
+	nautilus::engine::ModuleFunction<void(const void*, void*)> call;
+};
+
 struct NautilusOpaqueExecutable {
-	struct Entry {
-		nautilus::capi::ExportedFunction function;
-		nautilus::engine::ModuleFunction<void(const void*, void*)> call;
-	};
+	using Entry = NautilusOpaqueCallable;
 
 	NautilusOpaqueExecutable(std::shared_ptr<nautilus::engine::details::ModuleState> state,
 	                         const nautilus::capi::ByName<nautilus::capi::ExportedFunction>& functions)
 	    : state(std::move(state)) {
 		for (const auto& [name, function] : functions) {
-			entries.emplace(name, Entry {function, {this->state, function.adapter}});
+			ordered.push_back(
+			    &entries.emplace(name, Entry {name, function, {this->state, function.adapter}}).first->second);
 		}
+		std::sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) { return a->name < b->name; });
 	}
 
 	/// The exported function @p name; it does not change after construction, so calls need no lock.
@@ -45,6 +52,8 @@ struct NautilusOpaqueExecutable {
 
 	std::shared_ptr<nautilus::engine::details::ModuleState> state;
 	nautilus::capi::ByName<Entry> entries;
+	/// The entries by their name.
+	std::vector<const Entry*> ordered;
 	/// The tiers whose code a raw function pointer was handed out for: a promotion must not free it.
 	std::mutex pinnedMutex;
 	std::vector<std::shared_ptr<nautilus::compiler::Executable>> pinned;

@@ -130,6 +130,9 @@ public:
 	TypedValueRef call(FunctionRecorder& caller, const FunctionRecorder& callee, Type resultType,
 	                   const std::vector<TypedValueRef>& arguments);
 
+	/// Records the address of @p callee, a function of this module.
+	TypedValueRef functionAddress(FunctionRecorder& function, const FunctionRecorder& callee);
+
 	/// Records a call of a native function. @p captureThunk calls it and captures what it throws
 	/// (`compiler::captureThrowingCall`); without one the function must not throw.
 	TypedValueRef callNative(FunctionRecorder& caller, const NativeSymbol& target,

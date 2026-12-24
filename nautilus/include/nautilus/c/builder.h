@@ -120,6 +120,10 @@ NAUTILUS_C_API NautilusValue nautilus_build_data(NautilusFunctionRef function, c
 NAUTILUS_C_API NautilusValue nautilus_build_binding(NautilusFunctionRef function, NautilusStringRef name, uint32_t size,
                                                     uint32_t align);
 
+/* The address of a function of the same module, as a PTR: what nautilus_build_call_indirect() calls, or what a plugin takes
+ * for a kernel. */
+NAUTILUS_C_API NautilusValue nautilus_build_function_address(NautilusFunctionRef function, NautilusFunctionRef callee);
+
 /* A variable that starts as a copy of `initial`. An operation that uses it reads the value it holds at that point. */
 NAUTILUS_C_API NautilusValue nautilus_build_variable(NautilusFunctionRef function, NautilusValue initial);
 /* Writes `value` to a variable. Only values of nautilus_build_variable() and the index of a `for` are variables. */
@@ -200,6 +204,26 @@ NAUTILUS_C_API NautilusValue nautilus_build_call(NautilusFunctionRef function, N
 NAUTILUS_C_API NautilusValue nautilus_build_call_native(NautilusFunctionRef function, NautilusFunctionPointer target,
                                                         NautilusType result, const NautilusValue* args,
                                                         size_t arg_count);
+/* What the caller of a native function guarantees about it, as a set of bits. A function that does not keep a guarantee
+ * is undefined behavior. */
+typedef uint32_t NautilusGuarantees;
+enum {
+	NAUTILUS_GUARANTEE_NONE = 0,
+	/* Neither reads nor writes memory, and always returns: equal calls may be merged, moved or dropped. */
+	NAUTILUS_GUARANTEE_PURE = 1u << 0,
+	/* Does not write memory, and always returns. */
+	NAUTILUS_GUARANTEE_READ_ONLY = 1u << 1,
+	/* Does not read memory. */
+	NAUTILUS_GUARANTEE_WRITE_ONLY = 1u << 2,
+	/* Accesses only memory reachable through its pointer arguments. */
+	NAUTILUS_GUARANTEE_ARGUMENT_MEMORY_ONLY = 1u << 3,
+};
+/* As nautilus_build_call_native(). At most one of PURE, READ_ONLY and WRITE_ONLY can be given. A pure or read-only
+ * function must not call nautilus_raise(). */
+NAUTILUS_C_API NautilusValue nautilus_build_call_native_guaranteed(NautilusFunctionRef function,
+                                                                   NautilusFunctionPointer target,
+                                                                   NautilusGuarantees guarantees, NautilusType result,
+                                                                   const NautilusValue* args, size_t arg_count);
 /* The same for the function that the resolver of the engine finds for `name`. */
 NAUTILUS_C_API NautilusValue nautilus_build_call_symbol(NautilusFunctionRef function, NautilusStringRef name,
                                                         NautilusType result, const NautilusValue* args,
@@ -248,6 +272,9 @@ NAUTILUS_C_API NautilusValue nautilus_build_call_imported(NautilusFunctionRef fu
 NAUTILUS_C_API NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, NautilusStringRef name,
                                                            const NautilusValue* args, size_t arg_count);
 
+/* Whether nautilus_build_call_intrinsic() finds `name`: the plugin that registers it may not be part of this library. */
+NAUTILUS_C_API bool nautilus_has_intrinsic(NautilusStringRef name);
+
 /* An operation that a plugin of the process registered. `result` is the type of its result, or VOID. */
 NAUTILUS_C_API NautilusValue nautilus_build_extension(NautilusFunctionRef function, NautilusStringRef name,
                                                       NautilusType result, const NautilusValue* operands,
@@ -257,6 +284,9 @@ NAUTILUS_C_API NautilusValue nautilus_build_extension(NautilusFunctionRef functi
 
 /* if (condition) { ... } else { ... }. The else part is optional. */
 NAUTILUS_C_API NautilusStatus nautilus_begin_if(NautilusFunctionRef function, NautilusValue condition);
+/* The same with the probability, from 0 to 1, that the condition holds. */
+NAUTILUS_C_API NautilusStatus nautilus_begin_if_probability(NautilusFunctionRef function, NautilusValue condition,
+                                                            double probability);
 NAUTILUS_C_API NautilusStatus nautilus_begin_else(NautilusFunctionRef function);
 NAUTILUS_C_API NautilusStatus nautilus_end_if(NautilusFunctionRef function);
 
@@ -273,6 +303,9 @@ NAUTILUS_C_API NautilusStatus nautilus_end_if(NautilusFunctionRef function);
  */
 NAUTILUS_C_API NautilusStatus nautilus_begin_loop(NautilusFunctionRef function);
 NAUTILUS_C_API NautilusStatus nautilus_loop_while(NautilusFunctionRef function, NautilusValue condition);
+/* The same with the probability, from 0 to 1, that the loop runs another iteration. */
+NAUTILUS_C_API NautilusStatus nautilus_loop_while_probability(NautilusFunctionRef function, NautilusValue condition,
+                                                              double probability);
 NAUTILUS_C_API NautilusStatus nautilus_loop_step(NautilusFunctionRef function);
 NAUTILUS_C_API NautilusStatus nautilus_end_loop(NautilusFunctionRef function);
 

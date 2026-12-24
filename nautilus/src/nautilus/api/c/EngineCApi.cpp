@@ -1,4 +1,5 @@
 #include "nautilus/JITCompiler.hpp"
+#include "nautilus/ModuleExplanation.hpp"
 #include "nautilus/api/c/EngineInternal.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
@@ -7,11 +8,13 @@
 #include "nautilus/persist/ImageLoading.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <shared_mutex>
 
 using namespace nautilus::capi;
+using nautilus::engine::CompiledModule;
 using nautilus::engine::details::LinkSession;
 
 namespace {
@@ -58,6 +61,60 @@ void requireAdapters(const nautilus::link::ModuleRegistry& registry, const Seale
 			}
 		}
 	}
+}
+
+/// Calls @p entry with arguments that are checked against its signature.
+void call(const NautilusOpaqueCallable& entry, const NautilusScalar* args, size_t arg_count, NautilusScalar* result) {
+	require(args != nullptr || arg_count == 0, "args is NULL");
+	const auto& parameters = entry.function.parameters;
+	require(arg_count == parameters.size(), "the call has the wrong number of arguments");
+	for (size_t i = 0; i < arg_count; ++i) {
+		const auto type =
+		    entry.function.anySign && args[i].type == NAUTILUS_TYPE_U64 ? NAUTILUS_TYPE_I64 : args[i].type;
+		if (type != parameters[i]) {
+			throw ApiError(NAUTILUS_ERROR_TYPE_MISMATCH, "argument " + std::to_string(i) + " is a " +
+			                                                 nameOf(args[i].type) + ", the parameter a " +
+			                                                 nameOf(parameters[i]));
+		}
+	}
+	NautilusScalar value {};
+	value.type = entry.function.result;
+	RaisedErrors raised;
+	try {
+		entry.call(args, &value.as);
+	} catch (const std::exception& e) {
+		throw ApiError(NAUTILUS_ERROR_EXCEPTION, e.what());
+	} catch (...) {
+		throw ApiError(NAUTILUS_ERROR_EXCEPTION, "the compiled function threw");
+	}
+	// nothing in the compiled code looked at the error of a native function
+	if (auto message = nautilus::compiler::takeRaisedError()) {
+		throw ApiError(NAUTILUS_ERROR_EXCEPTION, std::move(*message));
+	}
+	if (result != nullptr) {
+		*result = value;
+	}
+}
+
+NautilusPromotionState stateOf(nautilus::engine::PromotionState state) {
+	using nautilus::engine::PromotionState;
+	switch (state) {
+	case PromotionState::none:
+		return NAUTILUS_PROMOTION_NONE;
+	case PromotionState::queued:
+		return NAUTILUS_PROMOTION_QUEUED;
+	case PromotionState::running:
+		return NAUTILUS_PROMOTION_RUNNING;
+	case PromotionState::done:
+		return NAUTILUS_PROMOTION_DONE;
+	case PromotionState::failed:
+		return NAUTILUS_PROMOTION_FAILED;
+	case PromotionState::cancelled:
+		return NAUTILUS_PROMOTION_CANCELLED;
+	case PromotionState::skipped:
+		return NAUTILUS_PROMOTION_SKIPPED;
+	}
+	return NAUTILUS_PROMOTION_NONE;
 }
 
 } // namespace
@@ -191,36 +248,95 @@ NautilusStatus nautilus_executable_call(NautilusExecutableRef executable, Nautil
                                         const NautilusScalar* args, size_t arg_count, NautilusScalar* result) {
 	return status([&] {
 		require(executable != nullptr, "executable is NULL");
-		require(args != nullptr || arg_count == 0, "args is NULL");
-		const auto& entry = executable->entry(name);
-		const auto& parameters = entry.function.parameters;
-		require(arg_count == parameters.size(), "the call has the wrong number of arguments");
-		for (size_t i = 0; i < arg_count; ++i) {
-			const auto type =
-			    entry.function.anySign && args[i].type == NAUTILUS_TYPE_U64 ? NAUTILUS_TYPE_I64 : args[i].type;
-			if (type != parameters[i]) {
-				throw ApiError(NAUTILUS_ERROR_TYPE_MISMATCH, "argument " + std::to_string(i) + " is a " +
-				                                                 nameOf(args[i].type) + ", the parameter a " +
-				                                                 nameOf(parameters[i]));
-			}
+		call(executable->entry(name), args, arg_count, result);
+	});
+}
+
+NautilusCallableRef nautilus_executable_find(NautilusExecutableRef executable, NautilusStringRef name) {
+	return guarded<NautilusCallableRef>(nullptr, [&] {
+		require(executable != nullptr, "executable is NULL");
+		return &executable->entry(name);
+	});
+}
+
+size_t nautilus_executable_function_count(NautilusExecutableRef executable) {
+	return executable != nullptr ? executable->ordered.size() : 0;
+}
+
+NautilusCallableRef nautilus_executable_function(NautilusExecutableRef executable, size_t index) {
+	return executable != nullptr && index < executable->ordered.size() ? executable->ordered[index] : nullptr;
+}
+
+NautilusStringRef nautilus_callable_name(NautilusCallableRef callable) {
+	return callable != nullptr ? borrow(callable->name) : NautilusStringRef {"", 0};
+}
+
+NautilusType nautilus_callable_result(NautilusCallableRef callable) {
+	return callable != nullptr ? callable->function.result : NautilusType {NAUTILUS_TYPE_VOID};
+}
+
+size_t nautilus_callable_param_count(NautilusCallableRef callable) {
+	return callable != nullptr ? callable->function.parameters.size() : 0;
+}
+
+NautilusType nautilus_callable_param(NautilusCallableRef callable, size_t index) {
+	return index < nautilus_callable_param_count(callable) ? callable->function.parameters[index]
+	                                                       : NautilusType {NAUTILUS_TYPE_VOID};
+}
+
+bool nautilus_callable_any_sign(NautilusCallableRef callable) {
+	return callable != nullptr && callable->function.anySign;
+}
+
+NautilusStatus nautilus_callable_call(NautilusCallableRef callable, const NautilusScalar* args, size_t arg_count,
+                                      NautilusScalar* result) {
+	return status([&] {
+		require(callable != nullptr, "callable is NULL");
+		call(*callable, args, arg_count, result);
+	});
+}
+
+int32_t nautilus_executable_tier(NautilusExecutableRef executable) {
+	return executable != nullptr && CompiledModule(executable->state).tier() == nautilus::engine::Tier::tier0 ? 0 : 1;
+}
+
+NautilusStatus nautilus_executable_promotion(NautilusExecutableRef executable, NautilusPromotionState* state,
+                                             NautilusString* error) {
+	return status([&] {
+		require(executable != nullptr, "executable is NULL");
+		require(state != nullptr, "state is NULL");
+		const auto promotion = CompiledModule(executable->state).promotionStatus();
+		if (error != nullptr) {
+			*error = own(promotion.error);
 		}
-		NautilusScalar value {};
-		value.type = entry.function.result;
-		RaisedErrors raised;
-		try {
-			entry.call(args, &value.as);
-		} catch (const std::exception& e) {
-			throw ApiError(NAUTILUS_ERROR_EXCEPTION, e.what());
-		} catch (...) {
-			throw ApiError(NAUTILUS_ERROR_EXCEPTION, "the compiled function threw");
-		}
-		// nothing in the compiled code looked at the error of a native function
-		if (auto message = nautilus::compiler::takeRaisedError()) {
-			throw ApiError(NAUTILUS_ERROR_EXCEPTION, std::move(*message));
-		}
-		if (result != nullptr) {
-			*result = value;
-		}
+		*state = stateOf(promotion.state);
+	});
+}
+
+bool nautilus_executable_promote(NautilusExecutableRef executable) {
+	return guarded(false, [&] {
+		require(executable != nullptr, "executable is NULL");
+		return CompiledModule(executable->state).promote();
+	});
+}
+
+bool nautilus_executable_wait_for_promotion(NautilusExecutableRef executable, int64_t timeout_ms) {
+	return guarded(false, [&] {
+		require(executable != nullptr, "executable is NULL");
+		// a deadline that is too far away for the clock would lie in the past
+		constexpr int64_t LONGEST_MS = int64_t {1000} * 60 * 60 * 24 * 365;
+		const CompiledModule module(executable->state);
+		return timeout_ms < 0 || timeout_ms > LONGEST_MS
+		           ? module.waitForPromotion()
+		           : module.waitForPromotion(std::chrono::milliseconds(timeout_ms));
+	});
+}
+
+NautilusStatus nautilus_executable_explain(NautilusExecutableRef executable, NautilusString* out) {
+	return status([&] {
+		require(executable != nullptr, "executable is NULL");
+		require(out != nullptr, "out is NULL");
+		*out = own(CompiledModule(executable->state).explain().toString());
 	});
 }
 
