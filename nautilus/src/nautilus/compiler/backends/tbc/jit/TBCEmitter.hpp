@@ -255,6 +255,26 @@ public:
 	static bool fitsCompare(int64_t) {
 		return true;
 	}
+	static bool fitsScaled(int64_t) {
+		return true;
+	}
+	/// `to = (from << shift) + value` of 64 bits, for a shift of up to 3.
+	void addScaled(MachineReg to, MachineReg from, uint32_t shift, int32_t value) {
+		if (shift == 0) {
+			return add(true, to, from, value);
+		}
+		const bool doubles = shift == 1; // [from + from + value]: a scaled index takes a cycle longer
+		const bool isShort = doubles && value >= -128 && value < 128;
+		put8(static_cast<uint8_t>(0x48 | (to >= 8 ? 4 : 0) | (from >= 8 ? (doubles ? 3 : 2) : 0)));
+		put8(0x8D);
+		put8(static_cast<uint8_t>((isShort ? 0x44 : doubles ? 0x84 : 0x04) | (to & 7) << 3));
+		put8(static_cast<uint8_t>((doubles ? 0 : shift << 6) | (from & 7) << 3 | (doubles ? from & 7 : 5)));
+		if (isShort) {
+			put8(static_cast<uint8_t>(value));
+		} else {
+			put32(value);
+		}
+	}
 	void compareImmediate(bool wide, MachineReg l, int32_t value) {
 		arithmeticImmediate(7, wide, l, value);
 	}
@@ -646,6 +666,11 @@ public:
 	}
 	static bool fitsCompare(int64_t value) {
 		return value >= 0 && value <= 0xFFF;
+	}
+	static bool fitsScaled(int64_t) {
+		return false;
+	}
+	void addScaled(MachineReg, MachineReg, uint32_t, int32_t) {
 	}
 	void compareImmediate(bool wide, MachineReg l, int32_t value) {
 		put((wide ? 0xF100001F : 0x7100001F) | static_cast<uint32_t>(value) << 10 | reg(l, 5)); // subs xzr

@@ -418,7 +418,7 @@ private:
 	}
 
 	/// How to compute with a constant that the instruction can hold, so that it needs no register and no slot.
-	enum class ImmediateKind : uint8_t { Add, Subtract, Multiply, And, Or, Xor, Compare };
+	enum class ImmediateKind : uint8_t { Add, Subtract, Multiply, And, Or, Xor, Compare, Scaled };
 	std::optional<int32_t> immediateOf(ImmediateKind kind, bool wide, uint16_t reg) const {
 		const auto& slot = slots_.at(reg);
 		if (!slot.constant) {
@@ -427,6 +427,7 @@ private:
 		const auto value = wide ? static_cast<int64_t>(slot.bits) : int64_t {static_cast<int32_t>(slot.bits)};
 		const bool fits = kind == ImmediateKind::Compare    ? Emitter::fitsCompare(value)
 		                  : kind == ImmediateKind::Multiply ? Emitter::fitsMultiply(value)
+		                  : kind == ImmediateKind::Scaled   ? Emitter::fitsScaled(value)
 		                  : kind <= ImmediateKind::Subtract ? Emitter::fitsArithmetic(value)
 		                                                    : Emitter::fitsLogical(value);
 		// (the least value cannot be negated)
@@ -463,6 +464,12 @@ private:
 			}
 		}
 		return std::nullopt;
+	}
+	/// The constant in `a = constant + c * 2^n`, an address or what is left of `2 * x + 1`.
+	std::optional<int32_t> scaledImmediate(const Instr& inst) const {
+		return inst.op >= opIndex(Op::ADDR_i64_x1) && inst.op <= opIndex(Op::ADDR_i64_x8)
+		           ? immediateOf(ImmediateKind::Scaled, true, inst.b)
+		           : std::nullopt;
 	}
 	static bool comparesIntegers(uint16_t op) {
 		return op >= opIndex(Op::CJMP_EQ_i32) && op <= opIndex(Op::CJMP_GE_ui64);
@@ -581,6 +588,9 @@ private:
 					define(inst.a, RegClass::None, weight);
 				} else if (comparesIntegers(inst.op) && comparedImmediate(inst.op, Op::CJMP_EQ_i32, inst.b)) {
 					use(inst.a, RegClass::Int, weight);
+				} else if (scaledImmediate(inst)) {
+					use(inst.c, RegClass::Int, weight);
+					define(inst.a, RegClass::Int, weight);
 				} else if (shiftOf(inst) != nullptr || immediateOperation(inst)) {
 					use(inst.b, RegClass::Int, weight);
 					define(inst.a, RegClass::Int, weight);
@@ -955,6 +965,13 @@ private:
 			}
 			if (const auto operation = immediateOperation(inst)) {
 				return emitImmediateOperation(inst, *operation);
+			}
+			if (const auto value = scaledImmediate(inst)) {
+				const MachineReg to = resultRegister(inst.a, Registers::kTemporaries[0]);
+				emit_.addScaled(to, inRegister(inst.c, Registers::kTemporaries[0]), inst.op - opIndex(Op::ADDR_i64_x1),
+				                *value);
+				write(inst.a, to);
+				return;
 			}
 			if (comparesIntegers(inst.op)) {
 				if (const auto value = comparedImmediate(inst.op, Op::CJMP_EQ_i32, inst.b)) {

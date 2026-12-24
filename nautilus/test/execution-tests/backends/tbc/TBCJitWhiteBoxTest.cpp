@@ -393,6 +393,10 @@ TEST_CASE("TBC JIT white-box: an operation on a constant matches the interpreter
 			compare(type, {instr(op, 0, 0, kConstantRegister)}, 0);
 		}
 	}
+	for (uint16_t index = opIndex(Op::ADDR_i32_x1); index <= opIndex(Op::ADDR_i64_x8); ++index) {
+		compare(Type::i64, {instr(static_cast<Op>(index), 3, kConstantRegister, 0)}, 3);
+		compare(Type::i64, {instr(static_cast<Op>(index), 0, kConstantRegister, 0)}, 0);
+	}
 	for (uint16_t index = opIndex(Op::SELECT_EQ_i32); index <= opIndex(Op::SELECT_GE_f64); ++index) {
 		compare(Type::i64, {instr(static_cast<Op>(index), 3, 0, kConstantRegister), instr(Op::TRAP, 1, 2)}, 3);
 	}
