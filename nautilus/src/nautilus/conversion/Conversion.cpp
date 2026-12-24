@@ -294,6 +294,8 @@ private:
 	}
 	void analyze();
 	void buildCfg();
+	void invertSuccessors();
+	bool mergeLoopHeaders();
 	void orderBlocks();
 
 	// ---- SSA construction --------------------------------------------------------------------------------------
@@ -633,7 +635,25 @@ private:
 	BlockLists succ_; // per block: the successors, in terminator order
 	BlockLists preds_;
 	std::vector<uint8_t>
-	    orphaned_; // the blocks that only the branches of bool diamonds entered; empty if there are none
+	    orphaned_; // the blocks that nothing enters any more: of bool diamonds, empty merges; empty if there are none
+	/// `mergeLoopHeaders`: a jump of the graph, by its place in `succ_`, to the merge at `header`.
+	struct MergeEdge {
+		uint32_t place;
+		uint32_t header;
+		bool back;
+	};
+	struct MergeBlock {
+		uint32_t leadsTo = NONE; // of an empty block that several enter: the first block after it that is not one
+		uint32_t entries = 0;    // the edges to the block itself
+		uint32_t backEdges = 0;
+		uint32_t shared = NONE; // of a header: the empty block that takes the back edges, if there are several
+		bool malformed = false; // of a header
+	};
+	std::vector<MergeEdge> mergeEdges_;
+	std::vector<MergeBlock> mergeBlocks_;
+	std::vector<uint32_t> emptyMerges_;
+	std::vector<std::pair<uint32_t, uint32_t>> searchStack_;
+	std::vector<uint8_t> searchState_;
 	Layout cfg_, liveCfg_;
 	std::vector<uint32_t> layoutIndex_;
 	/// Per variable (by its number, see `analyze`) the slice [definitionStart_[v], definitionStart_[v + 1]) of
@@ -681,7 +701,9 @@ private:
 };
 
 size_t FunctionConverter::retainedBytes() const {
-	return emitOrder_.capacity() * 4 + isVariable_.capacity() + succ_.capacityBytes() + preds_.capacityBytes() +
+	return mergeEdges_.capacity() * sizeof(MergeEdge) + mergeBlocks_.capacity() * sizeof(MergeBlock) +
+	       emptyMerges_.capacity() * 4 + searchStack_.capacity() * sizeof(searchStack_[0]) + searchState_.capacity() +
+	       emitOrder_.capacity() * 4 + isVariable_.capacity() + succ_.capacityBytes() + preds_.capacityBytes() +
 	       cfg_.capacityBytes() + liveCfg_.capacityBytes() + currentDef_.capacityBytes() +
 	       lastDef_.capacity() * sizeof(Definition) + layoutIndex_.capacity() * 4 +
 	       (definitionStart_.capacity() + definitions_.capacity()) * 4 +
@@ -938,11 +960,126 @@ void FunctionConverter::buildCfg() {
 		}
 		succ_.endList();
 	}
+	invertSuccessors();
+	if (optimize_ && mergeLoopHeaders()) {
+		invertSuccessors();
+	}
+}
+
+/// Gives a loop one header and one back edge if empty blocks in front of its header are all that keeps it from that.
+///
+/// The tracers split a block for each path that merges in it. The third path to one operation splits the merge block at
+/// its start, and leaves an empty block that only the earlier paths take. In front of a loop, these can be an entry and
+/// the back edge: with a later entry around the empty block, the loop has two entries, which no loop pass takes and
+/// which turns off the folding of branches in the function. If the later path is a second back edge, there are two
+/// loops with one body. The order in which the paths were traced means nothing, so the entries go to the header itself,
+/// and back edges, if there are several, share an empty block. Returns whether an edge moved.
+bool FunctionConverter::mergeLoopHeaders() {
+	emptyMerges_.clear();
+	for (uint32_t b = 1; b < n_; ++b) {
+		if (blocks_[b].count == 1 && preds_[b].size() > 1 && terminator(b).op == static_cast<uint16_t>(Op::Br)) {
+			emptyMerges_.push_back(b);
+		}
+	}
+	if (emptyMerges_.empty()) {
+		return false;
+	}
+	mergeBlocks_.assign(n_, MergeBlock {});
+	for (auto b : emptyMerges_) {
+		mergeBlocks_[b].leadsTo = succ_[b][0];
+	}
+	for (auto b : emptyMerges_) {
+		auto to = mergeBlocks_[b].leadsTo;
+		for (size_t steps = 0; mergeBlocks_[to].leadsTo != NONE; to = mergeBlocks_[to].leadsTo) {
+			if (++steps > emptyMerges_.size()) {
+				return false; // an endless loop of empty blocks
+			}
+		}
+		mergeBlocks_[b].leadsTo = to;
+	}
+	// a depth-first search that sees the empty blocks and the block they lead to as one
+	constexpr uint8_t OPEN = 1, DONE = 2;
+	mergeEdges_.clear();
+	searchState_.assign(n_, 0);
+	searchStack_.clear();
+	searchStack_.emplace_back(0, succ_.start[0]);
+	searchState_[0] = OPEN;
+	while (!searchStack_.empty()) {
+		auto& [block, place] = searchStack_.back();
+		if (place == succ_.start[block + 1]) {
+			searchState_[block] = DONE;
+			searchStack_.pop_back();
+			continue;
+		}
+		const auto target = succ_.items[place];
+		const auto header = mergeBlocks_[target].leadsTo == NONE ? target : mergeBlocks_[target].leadsTo;
+		const bool back = searchState_[header] == OPEN;
+		mergeEdges_.push_back({place, header, back});
+		++(back ? mergeBlocks_[target].backEdges : mergeBlocks_[target].entries);
+		++place;
+		if (searchState_[header] == 0) {
+			searchState_[header] = OPEN;
+			searchStack_.emplace_back(header, succ_.start[header]);
+		}
+	}
+	bool any = false;
+	for (auto b : emptyMerges_) {
+		const auto& empty = mergeBlocks_[b];
+		auto& header = mergeBlocks_[empty.leadsTo];
+		if (empty.backEdges == 0) {
+			continue; // in front of the loop, or of no loop: it stays
+		}
+		if (empty.entries > 0 || header.backEdges > 0 || header.shared != NONE) {
+			any = header.malformed = true;
+		}
+		if (header.shared == NONE) {
+			header.shared = b;
+		}
+	}
+	for (auto b : emptyMerges_) {
+		auto& header = mergeBlocks_[mergeBlocks_[b].leadsTo];
+		if (succ_[b][0] != mergeBlocks_[b].leadsTo && header.shared != NONE) {
+			any = header.malformed = true; // an empty block in front of another
+		}
+	}
+	if (!any) {
+		return false;
+	}
+	for (auto b : emptyMerges_) {
+		auto& header = mergeBlocks_[mergeBlocks_[b].leadsTo];
+		if (header.malformed) {
+			succ_.items[succ_.start[b]] = mergeBlocks_[b].leadsTo;
+			header.backEdges += mergeBlocks_[b].backEdges; // now all of the loop
+		}
+	}
+	for (const auto& edge : mergeEdges_) {
+		const auto& header = mergeBlocks_[edge.header];
+		if (!header.malformed) {
+			continue;
+		}
+		auto& target = succ_.items[edge.place];
+		if (edge.back) {
+			target = header.backEdges > 1 ? header.shared : edge.header;
+		} else if (mergeBlocks_[target].backEdges > 0) {
+			target = edge.header;
+		}
+	}
+	// the empty blocks that nothing enters any more
+	orphaned_.resize(n_, 0);
+	for (auto b : emptyMerges_) {
+		const auto header = mergeBlocks_[b].leadsTo;
+		stats().mergedLoopHeaders += mergeBlocks_[header].malformed && mergeBlocks_[header].shared == b;
+		orphaned_[b] = mergeBlocks_[header].malformed;
+	}
+	return true;
+}
+
+void FunctionConverter::invertSuccessors() {
 	if (orphaned_.empty()) {
 		preds_.invert(n_, succ_);
 		return;
 	}
-	// the predecessors without the blocks that only the branches of bool diamonds entered
+	// the predecessors without the blocks that only the branches of bool diamonds, or no jump any more, entered
 	preds_.start.assign(n_ + 1, 0);
 	for (auto to : succ_.items) {
 		++preds_.start[to + 1];
@@ -2116,7 +2253,7 @@ void FunctionConverter::convertTerminator(uint32_t b, const Inst& inst) {
 		break;
 	case Op::Br:
 		targets[targetCount++] = succ[0];
-		temps_[t].inst.a = inst.a;
+		temps_[t].inst.a = succ[0];
 		break;
 	case Op::CondBr: {
 		const uint32_t* list = pre().extra.data() + inst.c;
@@ -2128,7 +2265,7 @@ void FunctionConverter::convertTerminator(uint32_t b, const Inst& inst) {
 			break;
 		}
 		temps_[t].inst.a = cond;
-		temps_[t].inst.b = inst.b;
+		temps_[t].inst.b = succ[0];
 		temps_[t].inst.c = list[0]; // the probability
 		std::optional<bool> known;
 		if (foldBranches_) {
