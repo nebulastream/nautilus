@@ -1739,6 +1739,7 @@ private:
 		const auto& jump = fn_.blocks[preheader_].terminator().list;
 		const std::vector<Ref> initials(jump.begin() + 1, jump.end());
 
+		const size_t countCode = once_.size();
 		e_.at = &once_;
 		const Ref start = wide(start_);
 		const Ref end = e_.reserve(TypeId::I64); // defined below, when all that is computed once is known
@@ -1796,7 +1797,7 @@ private:
 			}
 		}
 		args.insert(args.end(), buffers_.size(), e_.i64(0));
-		const bool reads = decide(checks, enter.uid, start, end);
+		const bool hasChecks = decide(checks, enter.uid, start, end, countCode);
 		enter.insts = std::move(splats_);
 		e_.at = &enter.insts;
 		e_.br(head_.uid, args);
@@ -1914,7 +1915,7 @@ private:
 			e_.br(drain);
 		}
 
-		if (reads) {
+		if (hasChecks) {
 			made.push_back(std::move(checks));
 		}
 		made.push_back(std::move(enter));
@@ -1940,11 +1941,11 @@ private:
 		           : once([&] { return e_.cast(r, TypeId::I64, unsignedCounter_ ? uint8_t(1) : uint8_t(0)); });
 	}
 
-	/// Ends the preheader: computes how many rows the vector loop does (as `end`) and the checks, and branches to
-	/// `enter` or to the original loop. What is computed once may read memory, as the first row does; then there must
-	/// be a first row, and all but what the header computes goes to the block `checks`. Returns whether that block is
-	/// used.
-	bool decide(MBlock& checks, uint32_t enter, Ref start, Ref end) {
+	/// Ends the preheader: computes how many rows the vector loop does (as `end`) and goes to the original loop if it
+	/// is not a step, before anything else: a call with a few rows should cost what it did. The block `checks` computes
+	/// the rest that is needed once, which may read memory as the first row does, and the overlap checks. The code
+	/// from `countCode` on in `once_` computes the number of rows. Returns whether the block `checks` is used.
+	bool decide(MBlock& checks, uint32_t enter, Ref start, Ref end, size_t countCode) {
 		auto& pre = fn_.blocks[preheader_].insts;
 		const std::vector<Ref> initials(pre.back().list.begin() + 1, pre.back().list.end());
 		const uint8_t less = unsignedCounter_ ? 2 | 8 : 2;
@@ -1957,22 +1958,29 @@ private:
 		once_.back().uid = end;
 		// (a difference of more than 2^63 is negative: the original loop)
 		const Ref enough = e_.cmp(4, end, e_.i64(0));
-		const Ref disjoint = config_.noOverlap ? e_.constant(TypeId::Bool, 1) : emitChecks(end);
-		const Ref go = e_.both(enough, disjoint);
 
-		const auto split = once_.begin() + static_cast<std::ptrdiff_t>(headerOnce_);
-		const bool reads =
-		    std::any_of(split, once_.end(), [](const MInst& mi) { return static_cast<Op>(mi.inst.op) == Op::Load; });
+		const auto at = [&](size_t i) {
+			return std::make_move_iterator(once_.begin() + static_cast<std::ptrdiff_t>(i));
+		};
+		const size_t checkCode = once_.size();
+		const Ref disjoint = config_.noOverlap ? NONE : emitChecks(end);
+		const bool more = headerOnce_ != countCode || once_.size() != checkCode;
 		pre.pop_back();
-		std::move(once_.begin(), reads ? split : once_.end(), std::back_inserter(pre));
+		pre.insert(pre.end(), at(0), at(headerOnce_));
+		pre.insert(pre.end(), at(countCode), at(checkCode));
 		e_.at = &pre;
-		if (reads) {
-			e_.condbr(e_.cmp(less, start_, boundRef_), checks.uid, {}, header_.uid, initials, 0.97);
-			std::move(split, once_.end(), std::back_inserter(checks.insts));
+		e_.condbr(enough, more ? checks.uid : enter, {}, header_.uid, initials, 0.97);
+		if (more) {
+			checks.insts.insert(checks.insts.end(), at(headerOnce_), at(countCode));
+			checks.insts.insert(checks.insts.end(), at(checkCode), at(once_.size()));
 			e_.at = &checks.insts;
+			if (disjoint == NONE) {
+				e_.br(enter);
+			} else {
+				e_.condbr(disjoint, enter, {}, header_.uid, initials, 0.97);
+			}
 		}
-		e_.condbr(go, enter, {}, header_.uid, initials, 0.97);
-		return reads;
+		return more;
 	}
 
 	/// Whether no range that the loop writes overlaps another, as a bool.
