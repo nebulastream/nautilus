@@ -31,6 +31,8 @@ public:
 			}
 		}
 		orderFunctions();
+		d_.insts.reserve(s_.insts.size());
+		lists_.reserve(s_.extra.size());
 		for (uint32_t nf = 0; nf < order_.size(); ++nf) {
 			scanFunction(nf, order_[nf]);
 		}
@@ -298,9 +300,8 @@ private:
 			// `extra` offsets are rewritten by writeLists
 			ni.c = info->c == OperandKind::Value ? field(info->c, oi.c) : oi.c;
 			if (info->c == OperandKind::Extra) {
-				lists_.push_back(list(oi));
-			} else {
-				lists_.emplace_back();
+				ni.c = static_cast<uint32_t>(lists_.size());
+				list(oi);
 			}
 			d_.insts.push_back(ni);
 		}
@@ -332,29 +333,27 @@ private:
 		ni.b = field(info->shape.b, oi.b);
 		if (info->shape.c == ext::FieldKind::List) {
 			const uint32_t* l = s_.extra.data() + oi.c;
-			std::vector<uint32_t> out {l[0]};
+			ni.c = static_cast<uint32_t>(lists_.size());
+			lists_.push_back(l[0]);
 			for (uint32_t k = 0; k < l[0]; ++k) {
 				auto& shape = info->shape;
 				auto kind = k < shape.prefix.size() ? shape.prefix[k]
 				            : shape.group.empty()   ? ext::WordKind::Imm
 				                                    : shape.group[(k - shape.prefix.size()) % shape.group.size()];
 				uint32_t w = l[1 + k];
-				out.push_back(kind == ext::WordKind::Value || kind == ext::WordKind::Const ? value(w)
-				              : kind == ext::WordKind::Pointer                             ? pointer(w)
-				                                                                           : w);
+				lists_.push_back(kind == ext::WordKind::Value || kind == ext::WordKind::Const ? value(w)
+				                 : kind == ext::WordKind::Pointer                             ? pointer(w)
+				                                                                              : w);
 			}
-			lists_.push_back(std::move(out));
-			ni.c = 0;
 		} else {
-			lists_.emplace_back();
 			ni.c = field(info->shape.c, oi.c);
 		}
 	}
 
-	/// The extra list of an instruction with its references renumbered (§7 step 7).
-	std::vector<uint32_t> list(const Inst& oi) {
+	/// Appends the extra list of an instruction with its references renumbered (§7 step 7) to `lists_`.
+	void list(const Inst& oi) {
 		const uint32_t* l = s_.extra.data() + oi.c;
-		std::vector<uint32_t> out;
+		auto& out = lists_;
 		auto args = [&](const uint32_t* a, uint32_t n) {
 			for (uint32_t i = 0; i < n; ++i) {
 				out.push_back(value(a[i]));
@@ -391,25 +390,19 @@ private:
 		default:
 			break;
 		}
-		return out;
 	}
 
-	/// Writes the lists after the signatures' parameter lists, per function and per instruction in id order.
+	/// Writes the lists after the signatures' parameter lists, per function and per instruction in id order, which is
+	/// the order they were made in.
 	void writeLists() {
-		size_t k = 0;
-		for (auto& f : d_.functions) {
-			for (uint32_t i = 0; i < f.instCount; ++i, ++k) {
-				auto& inst = d_.insts[f.firstInst + i];
-				if (inst.op >= FIRST_EXTENSION_OP) {
-					if (!lists_[k].empty()) {
-						inst.c = d_.addExtra(lists_[k]);
-					}
-					continue;
-				}
-				auto* info = coreOpInfo(inst.op);
-				if (info->c == OperandKind::Extra) {
-					inst.c = d_.addExtra(lists_[k]);
-				}
+		const uint32_t base = d_.addExtra(lists_);
+		for (auto& inst : d_.insts) {
+			const auto* info = coreOpInfo(inst.op);
+			const bool hasList = info != nullptr
+			                         ? info->c == OperandKind::Extra
+			                         : ext::ExtensionRegistry::instance().op(inst.op)->shape.c == ext::FieldKind::List;
+			if (hasList) {
+				inst.c += base;
 			}
 		}
 	}
@@ -421,7 +414,7 @@ private:
 	std::vector<uint32_t> nameMap_, constMap_, sigMap_, calleeMap_, ptrMap_, importMap_, bindingMap_, dataMap_, extMap_;
 	std::map<std::array<uint32_t, 4>, uint32_t> importIndex_;
 	std::map<std::array<uint32_t, 2>, uint32_t> extIndex_;
-	std::vector<std::vector<uint32_t>> lists_; // per instruction in canonical order
+	std::vector<uint32_t> lists_; // of all instructions in canonical order; `c` is the offset here until writeLists
 };
 
 } // namespace
