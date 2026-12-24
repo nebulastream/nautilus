@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -1700,27 +1701,34 @@ private:
 		return moves;
 	}
 
-	/// Emits the moves of an edge: a parallel copy, since an argument may be a parameter of the target itself.
+	void emitMove(const Move& move) {
+		if (move.extension == Extension::None) {
+			emitMove(move.to, move.from);
+		} else {
+			emit(move.extension == Extension::Sign ? Op::CAST_i32_i64 : Op::CAST_ui32_i64, move.to, move.from);
+		}
+	}
+
+	/// Emits the moves of an edge: a parallel copy, since an argument may be a parameter of the target itself. A move
+	/// is safe once no other pending move reads its destination.
 	void emitParallelCopy(Moves pairs) {
-		// a move is safe once no other pending move reads its destination; edges have few moves, so they are searched
+		if (pairs.size() > 16) {
+			return emitLargeParallelCopy(pairs);
+		}
+		// most edges have few moves, so they are searched
 		size_t remaining = pairs.size();
 		while (remaining > 0) {
 			bool progressed = false;
 			for (size_t i = 0; i < remaining;) {
-				const auto [dst, src, extension] = pairs[i];
 				bool read = false;
 				for (size_t j = 0; j < remaining && !read; ++j) {
-					read = j != i && pairs[j].from == dst;
+					read = j != i && pairs[j].from == pairs[i].to;
 				}
 				if (read) {
 					++i;
 					continue;
 				}
-				if (extension == Extension::None) {
-					emitMove(dst, src);
-				} else {
-					emit(extension == Extension::Sign ? Op::CAST_i32_i64 : Op::CAST_ui32_i64, dst, src);
-				}
+				emitMove(pairs[i]);
 				pairs[i] = pairs[--remaining];
 				progressed = true;
 			}
@@ -1735,6 +1743,56 @@ private:
 					}
 				}
 			}
+		}
+	}
+
+	/// The same in linear time: a move becomes safe when the last one that reads its destination is emitted.
+	void emitLargeParallelCopy(Moves& pairs) {
+		constexpr uint32_t kEmitted = kUnbound;
+		std::unordered_map<uint16_t, uint32_t> writer; // the move that writes a register
+		writer.reserve(pairs.size());
+		for (uint32_t i = 0; i < pairs.size(); ++i) {
+			writer.emplace(pairs[i].to, i);
+		}
+		std::vector<uint32_t> readers(pairs.size(), 0); // by move: how many pending ones read its destination
+		const auto written = [&](const Move& move) {    // the move that writes what this one reads
+			const auto found = writer.find(move.from);
+			return found == writer.end() || &pairs[found->second] == &move ? kUnbound : found->second;
+		};
+		for (const auto& move : pairs) {
+			if (const auto i = written(move); i != kUnbound) {
+				++readers[i];
+			}
+		}
+		// Emits a move and those that only waited for it.
+		const auto emitFrom = [&](uint32_t i) {
+			while (i != kUnbound && readers[i] == 0) {
+				readers[i] = kEmitted;
+				emitMove(pairs[i]);
+				i = written(pairs[i]);
+				if (i != kUnbound) {
+					--readers[i];
+				}
+			}
+		};
+		for (uint32_t i = 0; i < pairs.size(); ++i) {
+			emitFrom(i);
+		}
+		// Only cycles are left, in which one move reads each destination: stash one destination in a temporary.
+		for (uint32_t i = 0; i < pairs.size(); ++i) {
+			if (readers[i] == kEmitted) {
+				continue;
+			}
+			const uint16_t temp = newRegister();
+			emitMove(temp, pairs[i].to);
+			uint32_t last = i; // the move that reads it
+			for (uint32_t next = written(pairs[last]); next != i; next = written(pairs[last])) {
+				last = next;
+			}
+			readers[i] = 0;
+			// (looked up before the last move changes: it ends the chain that starts here)
+			pairs[last].from = temp;
+			emitFrom(i);
 		}
 	}
 
