@@ -233,7 +233,8 @@ TEST_CASE("a step keeps the order of accesses to the same bytes", "[nir][vectori
 				return test::Evaluator(module).call("kernel", args);
 			};
 			const auto want = run(m, first), got = run(*changed, second);
-			INFO("distance " << distance << " known " << known << " order " << order << "\n" << notes << print(*changed));
+			INFO("distance " << distance << " known " << known << " order " << order << "\n"
+			                 << notes << print(*changed));
 			REQUIRE(want == got);
 			REQUIRE(first == second);
 		}
@@ -241,6 +242,65 @@ TEST_CASE("a step keeps the order of accesses to the same bytes", "[nir][vectori
 	// (a loop that reads ahead of what it writes, or far behind, is one)
 	REQUIRE(vectorized > 0);
 	REQUIRE(refused > 0);
+}
+
+namespace {
+
+/// `sum += a[i] * b[i]` or `out[k++] = i` for the rows with `c[i] < bound`, and what the branch says about them.
+std::string filtered(bool sum, const std::string& probability) {
+	const std::string row = sum ? "  %pa = add %a, %o\n  %pb = add %b, %o\n  %x = load %pa : f64\n"
+	                              "  %y = load %pb : f64\n  %xy = mul %x, %y\n  %s2 = add %s, %xy\n"
+	                              "  br ^next(%k, %s2)\n"
+	                            : "  %ko = mul %k, 8:i64\n  %p = add %a, %ko\n  store %p, %i\n"
+	                              "  %k2 = add %k, 1:i64\n  br ^next(%k2, %s)\n";
+	return R"(nir 1.0
+func export @kernel : (ptr, ptr, ptr, i64, i64) -> )" +
+	       std::string(sum ? "f64" : "i64") + R"( {
+^b0(%c: ptr, %a: ptr, %b: ptr, %n: i64, %bound: i64):
+  br ^b1(0:i64, 0:i64, 0.0:f64)
+^b1(%i: i64, %k: i64, %s: f64):
+  %more = cmp.lt.s %i, %n
+  condbr %more, ^b2, ^out
+^b2:
+  %o = mul %i, 8:i64
+  %pc = add %c, %o
+  %v = load %pc : i64
+  %t = cmp.lt.s %v, %bound
+  condbr %t, ^keep, ^next(%k, %s))" +
+	       probability + "\n^keep:\n" + row + R"(^next(%k3: i64, %s3: f64):
+  %i2 = add %i, 1:i64
+  br ^b1(%i2, %k3, %s3)
+^out:
+  ret )" + (sum ? "%s\n}\n" : "%k\n}\n");
+}
+
+} // namespace
+
+TEST_CASE("a step without a row is left early where that pays", "[nir][vectorize]") {
+	struct Case {
+		bool sum;
+		const char* probability;
+		bool skips;
+	};
+	// what is behind the filter of an ordered sum costs more than the branches of the original loop; an append is cheap
+	const auto c = GENERATE(Case {true, "", true}, Case {true, " prob 0.5", true}, Case {true, " prob 0.001", true},
+	                        Case {true, " prob 0.2", false}, Case {true, " prob 0.9", false}, Case {false, "", false},
+	                        Case {false, " prob 0.001", true}, Case {false, " prob 0.9", false});
+	const auto isa = GENERATE(VectorTarget::Isa::Avx512, VectorTarget::Isa::Avx2);
+	const testing::VectorKernel kernel {
+	    "filtered", {testing::Arg::I64, testing::Arg::F64, testing::Arg::F64, testing::Arg::Rows, testing::Arg::Bound},
+	    "",         false,
+	    true,       filtered(c.sum, c.probability)};
+	const auto m = parseOk(kernel.body);
+	simd::VectorizeConfig config;
+	config.target = target(isa);
+	std::string notes;
+	const auto changed = apply(simd::makeVectorizePass(config), m, &notes);
+	INFO(notes << c.probability);
+	REQUIRE(changed.has_value());
+	CHECK((notes.find("skips steps without a row") != std::string::npos) == c.skips);
+	INFO(print(*changed));
+	compare(kernel, m, *changed, 150);
 }
 
 namespace {

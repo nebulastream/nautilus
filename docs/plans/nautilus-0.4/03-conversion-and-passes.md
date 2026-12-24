@@ -369,7 +369,14 @@ internal form below this point ([05](05-backends.md)).
   gain there). Vectors are values and branches of the body are masks, so NIR
   needs no nested regions for it. Results are bit by bit those of the scalar
   loop, float sums included; loops with such a sum use vectors of at most 32
-  bytes, beside which the CPU adds scalars at full speed. It runs per
+  bytes, beside which the CPU adds scalars at full speed.
+  Compile time comes first: a loop is recognized in one round, without a
+  copy of the function, and a module without a loop does not start the pass.
+  A loop is refused before any code is made for it if a row certainly
+  depends on another one of its step. The cost model is two rules: a step
+  tests in the middle whether a row passed its filters, and is left early if
+  not, when what follows is expensive enough or the probability of the
+  branch says so; everything else is vectorized or refused by kind. It runs per
   backend and CPU, on a copy, at the point `afterInlining`; the required
   pass `simd.legalize` at `legalization`, last of all, then expands what the
   target lacks.

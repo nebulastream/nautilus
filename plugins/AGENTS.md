@@ -46,7 +46,7 @@ nothing about vectors: a program without the plugin has no types, no operations 
 | Path | Content |
 |---|---|
 | `plugins/simd/src/vector/VectorOps.*` | the types, the operations, their verifier, and the intrinsics that expansions call |
-| `plugins/simd/src/vector/Vectorize.cpp` | the loop vectorizer (`simd.vectorize`): two rounds of recognition (the first finds the widest element), then the loop. The comment at the top is the design |
+| `plugins/simd/src/vector/Vectorize.cpp` | the loop vectorizer (`simd.vectorize`): recognizes a loop once, refuses it or writes the vector loop into the function. The comment at the top is the design |
 | `plugins/simd/src/vector/LegalizeVectors.cpp`, `plugins/simd/src/vector/VectorTarget.*` | expands what a target does not lower; which operations those are and how wide its vectors are |
 | `plugins/simd/src/backends/` | the lowerings for `mlir` (`vector` and LLVM intrinsics), x86-64 (AVX-512 and AVX2) and AArch64 (NEON) |
 | `plugins/simd/src/vector.cpp`, `plugins/simd/src/VectorFallbacks.hpp` | `val<vec<T>>`: the operations it records in a trace, and the fallbacks that it calls outside of one and in the 0.3 pipeline |
@@ -67,6 +67,10 @@ nothing about vectors: a program without the plugin has no types, no operations 
   last, drops it where a vector is live. Do not rely on its position in between.
 - **512-bit operations slow down scalar float adds beside them** (Intel, port 1 closed), so loops with an ordered float
   sum use at most 32 bytes. Measure with 0%, 1%, 50%, 99% and 100% of the rows kept: each has its own bottleneck.
+- **The pass runs where compile time counts.** Look at a loop once, keep per-value data in the flat tables of `Table.hpp`
+  and refuse a loop before writing any code for it. Measure a change with callgrind (skill `perf-investigation`).
+- **A new operation in a step needs a cost** (`costOf`): `findSkip` leaves a step early if no row passes a filter and what
+  follows is worth the branch. Measure at 0%, 3%, 10% and 25% of the rows kept: the branch is mispredicted most at 10%.
 - **Masks are cheap, not free:** build them with `maskAnd` and `maskOr`, which leave out what cannot change a mask.
 - **Reference IR** (`plugins/simd/test/reference-ir*`, `-DENABLE_LLVM_IR_TEST=ON`): delete the changed files, run
   `nautilus-simd-llvm-ir-test` twice, read the diff, and commit them on their own.

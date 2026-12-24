@@ -25,8 +25,8 @@ auto select = engine.registerFunction(+[](val<int32_t*> in, val<int32_t*> out, v
 ```
 
 The compiled function has two loops: one over vectors of rows, and after it your loop, which does the last rows. When a
-range of memory that the loop writes overlaps another one that it uses, your loop does all rows. The results are bit by
-bit those of the scalar loop. In particular floats are added in the order of the rows.
+range of memory that the loop writes overlaps another one that it uses in a way that matters, your loop does all rows.
+The results are bit by bit those of the scalar loop. In particular floats are added in the order of the rows.
 
 The other half of the plugin is [`val<vec<T>>`](simd.md), with which you write vector code yourself. The pass writes the
 same operations. In a program without the plugin the option does nothing.
@@ -46,6 +46,10 @@ It does not vectorize loops that call native functions which may do anything, le
 read something that an earlier row has stored. It also leaves a loop alone when a row follows a pointer that it loads
 after a store, and when a row writes to its group more than once (sums of integers may).
 
+A loop that writes `a[i + 1]` and reads `a[i]` is not vectorized either: each row needs what the one before it has
+written. This is found while compiling if the distance between two columns is a constant, and otherwise ahead of the
+loop when it runs. Reading ahead of what is written (`a[i] = a[i + 1]`) is fine, and so is a distance of a step or more.
+
 A call of a function that promises to touch no memory, to return and to throw nothing is made lane by lane, also for
 rows that skip the call. Do not make this promise for a function that aborts or traps for some arguments, such as a
 division that only an `if` around the call keeps from dividing by zero.
@@ -63,13 +67,18 @@ The scalar loop is slow when the CPU cannot predict which rows a filter keeps, a
 
 | Rows kept | 0% | 1% | 50% | 99% | 100% |
 |---|---|---|---|---|---|
-| append the kept rows | 1.6 | 2.0 | 17 | 1.9 | 1.4 |
-| sum of integers | 1.2 | 1.9 | 15 | 1.7 | 1.3 |
-| sum of doubles | 0.9 | 1.3 | 6.7 | 0.95 | 1.0 |
-| sum of doubles behind five compares on three columns | 0.5 | 0.75 | 5.4 | 1.6 | 1.8 |
+| append the kept rows | 1.5 | 2.2 | 18 | 1.9 | 1.6 |
+| append a product of two columns | 3.4 | 3.1 | 11 | 2.2 | 1.9 |
+| sum of integers | 1.3 | 1.8 | 14 | 1.6 | 1.2 |
+| sum of doubles | 2.0 | 1.8 | 4.9 | 0.8 | 0.8 |
+| sum of doubles behind five compares on three columns | 1.3 | 1.3 | 3.7 | 1.5 | 1.3 |
 
-- A loop whose **first filter keeps almost nothing** can be slower with vectors. The scalar loop reads one column and
-  skips the rest, the vector loop evaluates all filters.
+- When **no row of a step passes the filters**, the rest of the step is skipped if it is expensive: lookups, sums of
+  floats, a few columns. The note of the pass then says `skips steps without a row`. A cheap rest is not worth the
+  branch, which the CPU mispredicts when about one row in ten passes. If you know how many rows a filter keeps, say it
+  with `setIsTrueProbability` on its condition, and the pass decides with that number.
+- A **sum of floats of nearly all rows** can be slower with vectors: the CPU predicts the branch of the scalar loop, and
+  the additions themselves are no faster.
 - **Sums of floats** gain less than sums of integers, because the values are added one after the other. Loops with such
   a sum use vectors of 32 bytes at most.
 - A call with **fewer rows than one step** runs the scalar loop, and costs about a nanosecond more than without the pass.
@@ -82,8 +91,15 @@ The scalar loop is slow when the CPU cannot predict which rows a filter keeps, a
 | `asmjit` | AVX-512 (F, BW, DQ, VL) or AVX2 on x86-64, NEON on AArch64 |
 | `tbc`, `cpp` | none: loops stay as they are |
 
-The pass runs where the other optional passes do. The first, quick compile of a module that is
-[promoted later](engine.md) skips it, unless `ir.runOptimizationPasses` is set to `true`.
+The pass runs where the other optional passes do. With `engine.backend=<x>` that is the compile you wait for, which
+takes the `asmjit` backend two to three times as long for a small function with a loop, or about 0.1 ms more. Without
+it the engine [compiles in tiers](engine.md#tiered-compilation-and-promotion), and you do not wait for the pass:
+
+1. `compile()` returns the scalar code of `asmjit`, as fast as without the option;
+2. the vectorized code of `asmjit` replaces it a fraction of a millisecond later;
+3. the vectorized code of `mlir` replaces that when it is ready.
+
+A function without a loop costs nothing extra. `ir.runOptimizationPasses=true` puts the pass into the first compile.
 
 ## Finding out what happened
 

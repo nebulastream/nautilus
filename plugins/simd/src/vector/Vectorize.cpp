@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
@@ -102,7 +103,8 @@ struct CodeKey {
 	friend bool operator==(const CodeKey&, const CodeKey&) = default;
 };
 uint64_t tableHash(const CodeKey& key) {
-	uint64_t h = reinterpret_cast<uintptr_t>(key.where) ^ (uint64_t(key.op) << 48 | uint64_t(key.type) << 40 | key.flags);
+	uint64_t h =
+	    reinterpret_cast<uintptr_t>(key.where) ^ (uint64_t(key.op) << 48 | uint64_t(key.type) << 40 | key.flags);
 	h = (h ^ (uint64_t(key.a) << 32 | key.b)) * uint64_t(0x9E3779B97F4A7C15);
 	h = (h ^ h >> 32 ^ key.c) * uint64_t(0x9E3779B97F4A7C15);
 	return h;
@@ -118,13 +120,14 @@ struct MaskParts {
 struct Memory {
 	Table<CodeKey, Ref> known; ///< the instructions made so far
 	Table<Ref, Val> values;
-	Table<Ref, MaskParts> maskParts;               ///< the masks that maskAnd and maskOr have made
-	Table<std::pair<Ref, Ref>, bool> within;       ///< the answers of within()
-	Table<Ref, Ref> oneIf;                         ///< an integer vector that is 1 where the mask is set, else 0
-	Table<Ref, std::pair<Ref, Ref>> valueIf;       ///< a float vector that is a value where the mask is set, else +0
-	Table<Ref, AddressKey> gathered;               ///< a gathered vector and where it comes from
-	Table<Ref, std::pair<Ref, Ref>> sums;          ///< a vector and the two it is the sum of
-	std::vector<uint32_t> used;                    ///< by uid: the round in which it was found to be used
+	Table<Ref, MaskParts> maskParts;         ///< the masks that maskAnd and maskOr have made
+	Table<std::pair<Ref, Ref>, bool> within; ///< the answers of within()
+	Table<Ref, double> chance;               ///< how likely a row is in a mask, where the branch says it
+	Table<Ref, Ref> oneIf;                   ///< an integer vector that is 1 where the mask is set, else 0
+	Table<Ref, std::pair<Ref, Ref>> valueIf; ///< a float vector that is a value where the mask is set, else +0
+	Table<Ref, AddressKey> gathered;         ///< a gathered vector and where it comes from
+	Table<Ref, std::pair<Ref, Ref>> sums;    ///< a vector and the two it is the sum of
+	std::vector<uint32_t> used;              ///< by uid: the round in which it was found to be used
 	uint32_t round = 0;
 
 	void clear() {
@@ -132,6 +135,7 @@ struct Memory {
 		values.clear();
 		maskParts.clear();
 		within.clear();
+		chance.clear();
 		oneIf.clear();
 		valueIf.clear();
 		gathered.clear();
@@ -140,8 +144,8 @@ struct Memory {
 };
 
 struct Found {
-	bool filter = false, append = false, gather = false, column = false, orderedSum = false, filteredSum = false,
-	     groups = false, buffers = false, calls = false;
+	bool skip = false, filter = false, append = false, gather = false, column = false, orderedSum = false,
+	     filteredSum = false, groups = false, buffers = false, calls = false;
 	size_t checks = 0;
 };
 
@@ -160,8 +164,8 @@ public:
 			return false;
 		}
 		// A round needs to know the widest value of a row, whether it adds floats in order and which ranges are written
-		// while a lookup reads. The types of the loop say it nearly always, so one round does; the round itself tells if
-		// they did not, and is done again.
+		// while a lookup reads. The types of the loop say it nearly always, so one round does; the round itself tells
+		// if they did not, and is done again.
 		uint32_t widest = 0;
 		bool ordered = false;
 		guess(widest, ordered);
@@ -213,6 +217,7 @@ public:
 		if (windows_ != 0) {
 			s += ", conflict checks";
 		}
+		add(found_.skip, "skips steps without a row");
 		return s;
 	}
 
@@ -833,6 +838,11 @@ private:
 		}
 		found_.filter = true;
 		const Ref yesMask = maskAnd(mask, c), noMask = maskAnd(mask, maskNot(c));
+		if (const auto* above = memory_.chance.find(mask); t.list[0] != UINT32_MAX && t.list[0] != 0x7FFFFFFF) {
+			const double of = above == nullptr ? 1.0 : *above, chance = t.list[0] / 4294967294.0;
+			memory_.chance.add(yesMask, of * chance);
+			memory_.chance.add(noMask, of * (1.0 - chance));
+		}
 		edges[inLoop(yes)].push_back({yesMask, yesArgs});
 		edges[inLoop(no)].push_back({noMask, noArgs});
 	}
@@ -1653,9 +1663,11 @@ private:
 		std::vector<size_t> sums; ///< indices in kept_
 	};
 	std::vector<Kept> kept_;
+	std::vector<Ref> stateMasks_; ///< the rows that change a state, per update
 	std::vector<Buffers> buffers_;
 
 	void finishStates() {
+		stateMasks_.clear();
 		kept_.clear();
 		buffers_.clear();
 		for (uint32_t k = 0; k < header_.argCount(); ++k) {
@@ -1667,6 +1679,9 @@ private:
 			Kept keep;
 			keep.k = k;
 			keep.next = state_[k];
+			if (next.kind != Val::State) {
+				stateMasks_.push_back(NONE);
+			}
 			if (next.kind == Val::Uniform) {
 				keep.next = next.ref;
 			} else if (next.kind == Val::Lane) {
@@ -1688,6 +1703,7 @@ private:
 					}
 				}
 				found_.filter |= u.mask != NONE;
+				stateMasks_.push_back(u.mask);
 				if (u.extreme) {
 					keep.extreme = u.reduction;
 					keep.sum = u.value;
@@ -1847,8 +1863,8 @@ private:
 		}
 		for (const auto& mi : body_) {
 			const auto* from = memory_.gathered.find(mi.uid);
-			if (from != nullptr && std::any_of(updated_.begin(), updated_.end(),
-			                                   [&](const GroupUpdate& u) { return u.key == *from; })) {
+			if (from != nullptr &&
+			    std::any_of(updated_.begin(), updated_.end(), [&](const GroupUpdate& u) { return u.key == *from; })) {
 				bad("a row reads the group it updates");
 			}
 		}
@@ -1911,7 +1927,8 @@ private:
 			return;
 		}
 		// (the uids in `once_` ascend)
-		const auto it = std::lower_bound(once_.begin(), once_.end(), r, [](const MInst& mi, Ref x) { return mi.uid < x; });
+		const auto it =
+		    std::lower_bound(once_.begin(), once_.end(), r, [](const MInst& mi, Ref x) { return mi.uid < x; });
 		if (it != once_.end() && it->uid == r && elemOf(e_.typeOf(r)) == TypeId::I64 && budget != 0) {
 			--budget;
 			const auto& inst = it->inst;
@@ -2044,6 +2061,119 @@ private:
 	}
 	std::vector<Check> checks_;
 
+	// ---- steps without a row -------------------------------------------------------------------------------------
+
+	/// The cost of an instruction of a step, for `skipPays`: 1 for a simple one.
+	[[nodiscard]] uint32_t costOf(const MInst& mi) const {
+		if (static_cast<Op>(mi.inst.op) == Op::Call) {
+			return 5;
+		}
+		if (mi.inst.op == simd::opcodeOf(VOp::Gather)) {
+			return lanesPerStep_;
+		}
+		if (mi.inst.op == simd::opcodeOf(VOp::Scatter)) {
+			return 2 * lanesPerStep_;
+		}
+		return mi.inst.op == simd::opcodeOf(VOp::StorePacked) ? 4 : 1;
+	}
+
+	/// Whether a step should test if it has a row before it does the `cost` that is left of it. `chance` is how likely
+	/// a row passes, or null if nobody said.
+	[[nodiscard]] bool skipPays(uint32_t cost, const double* chance) const {
+		if (chance == nullptr) {
+			// The original loop hardly takes any time for rows that a predictable branch drops. A step that costs more
+			// than that has to be left early, or the vector loop loses when next to no row passes; at worst (about one
+			// row in ten passes) the branch costs what it would in the original loop, which has one per row. A cheaper
+			// step wins as it is, and always takes the same time.
+			return cost >= 10;
+		}
+		// (a unit of `cost` is about half a cycle, as a CPU does a few of these at once)
+		const double none = std::pow(1.0 - std::clamp(*chance, 0.0, 1.0), lanesPerStep_);
+		return none * cost / 2 > 1.0 + 17.0 * std::min(none, 1.0 - none);
+	}
+
+	/// The masks to test in the middle of a step: if they have no row, the step has no effect and what is left of it
+	/// can be skipped. The first is the one of a filter; of nested filters it is the innermost one that pays, which has
+	/// no row most often. The others are the conflicts found ahead of it: a lane with one did not read what its row
+	/// does, so the filter says nothing about the row. No masks if there is no such filter, or if skipping is not worth
+	/// a branch that may be mispredicted. Fills `ahead` with the uids of the instructions that the masks need.
+	std::vector<Ref> findSkip(Table<Ref, bool>& ahead) {
+		std::vector<Ref> effects = stateMasks_;
+		for (const auto& mi : writes_) {
+			const bool masked =
+			    mi.inst.op == simd::opcodeOf(VOp::StoreMasked) || mi.inst.op == simd::opcodeOf(VOp::StorePacked);
+			effects.push_back(masked ? mi.inst.c : mi.inst.op == simd::opcodeOf(VOp::Scatter) ? mi.list[4] : NONE);
+		}
+		if (effects.empty() || std::find(effects.begin(), effects.end(), NONE) != effects.end()) {
+			return {};
+		}
+		// the masks that `effects[0]` is the intersection of, itself included, the narrow ones first
+		std::vector<Ref> candidates {effects[0]};
+		for (size_t i = 0; i < candidates.size() && candidates.size() < 16; ++i) {
+			if (const auto* parts = memory_.maskParts.find(candidates[i]); parts != nullptr && parts->op == VOp::BAnd) {
+				for (const Ref part : {parts->a, parts->b}) {
+					if (std::find(candidates.begin(), candidates.end(), part) == candidates.end()) {
+						candidates.push_back(part);
+					}
+				}
+			}
+		}
+		std::sort(candidates.begin(), candidates.end(), std::greater<>());
+		for (const Ref mask : candidates) {
+			if (!std::all_of(effects.begin(), effects.end(), [&](Ref m) { return within(m, mask); })) {
+				continue;
+			}
+			std::vector<Ref> tested {mask}, conflicts;
+			if (conflict_ != NONE) {
+				conflicts.push_back(conflict_);
+			}
+			while (!conflicts.empty()) {
+				const Ref conflict = conflicts.back();
+				conflicts.pop_back();
+				if (within(conflict, mask)) {
+					continue; // of a lookup behind the filter
+				}
+				if (const auto* parts = memory_.maskParts.find(conflict); parts != nullptr && parts->op == VOp::BOr) {
+					conflicts.insert(conflicts.end(), {parts->a, parts->b});
+				} else {
+					tested.push_back(conflict);
+				}
+			}
+			ahead.clear();
+			for (const Ref r : tested) {
+				ahead.set(r, true);
+			}
+			bool found = false;
+			uint32_t behind = 0;
+			const auto walkBack = [&](const std::vector<MInst>& code) {
+				for (size_t i = code.size(); i-- > 0;) {
+					if (ahead.find(code[i].uid) == nullptr) {
+						behind += costOf(code[i]);
+						continue;
+					}
+					found |= code[i].uid == mask;
+					forEachValue(code[i], [&](Ref r) {
+						if (nir::isValueRef(r)) {
+							ahead.set(r, true);
+						}
+					});
+				}
+			};
+			walkBack(body_);
+			walkBack(windowCode_);
+			for (const auto& mi : writes_) {
+				behind += costOf(mi);
+			}
+			if (!found) {
+				continue; // computed ahead of the loop
+			}
+			if (skipPays(behind, memory_.chance.find(mask))) {
+				return tested;
+			}
+		}
+		return {};
+	}
+
 	// ---- the new blocks ------------------------------------------------------------------------------------------
 
 	void build(std::vector<MBlock>& made) {
@@ -2124,21 +2254,56 @@ private:
 		e_.condbr(more, step.uid, {}, exit.uid, {}, 0.98);
 
 		// a step
-		step.insts = std::move(windowCode_);
-		std::move(body_.begin(), body_.end(), std::back_inserter(step.insts));
 		std::vector<MBlock> tail;
 		MBlock* current = &step;
-		MBlock commit;
+		MBlock work, commit;
+		Table<Ref, bool> ahead;
+		const std::vector<Ref> passing = findSkip(ahead);
+		Ref nextRow = NONE;
+		if (!passing.empty()) {
+			work.uid = fn_.freshBlockUid();
+			for (auto* code : {&windowCode_, &body_}) {
+				for (auto& mi : *code) {
+					(ahead.find(mi.uid) != nullptr ? step : work).insts.push_back(std::move(mi));
+				}
+			}
+			e_.at = &step.insts;
+			nextRow = e_.add(row_, e_.i64(lanesPerStep_));
+			std::vector<Ref> same {nextRow};
+			for (const auto& k : kept_) {
+				same.push_back(state_[k.k]);
+			}
+			for (const auto& k : kept_) {
+				if (k.sum != NONE) {
+					same.push_back(k.vectorArg);
+				}
+			}
+			for (const auto& b : buffers_) {
+				same.push_back(b.countArg);
+			}
+			Ref rows = passing[0];
+			for (size_t i = 1; i < passing.size(); ++i) {
+				rows = e_.vop(VOp::BOr, maskType(), rows, passing[i]);
+			}
+			e_.condbr(e_.vop(VOp::Any, TypeId::Bool, rows), work.uid, {}, head_.uid, same, 0.5);
+			current = &work;
+			found_.skip = true;
+		} else {
+			step.insts = std::move(windowCode_);
+			std::move(body_.begin(), body_.end(), std::back_inserter(step.insts));
+		}
 		if (conflict_ != NONE) {
 			commit.uid = fn_.freshBlockUid();
-			e_.at = &step.insts;
+			e_.at = &current->insts;
 			const Ref any = e_.vop(VOp::Any, TypeId::Bool, conflict_);
 			e_.condbr(any, exit.uid, {}, commit.uid, {}, 0.001);
 			current = &commit;
 		}
 		std::move(writes_.begin(), writes_.end(), std::back_inserter(current->insts));
 		e_.at = &current->insts;
-		const Ref nextRow = e_.add(row_, e_.i64(lanesPerStep_));
+		if (nextRow == NONE) {
+			nextRow = e_.add(row_, e_.i64(lanesPerStep_));
+		}
 		std::vector<Ref> sums, counts;
 		for (const auto& k : kept_) {
 			sums.push_back(k.next);
@@ -2238,6 +2403,9 @@ private:
 		made.push_back(std::move(enter));
 		made.push_back(std::move(head_));
 		made.push_back(std::move(step));
+		if (!passing.empty()) {
+			made.push_back(std::move(work));
+		}
 		if (conflict_ != NONE) {
 			made.push_back(std::move(commit));
 		}
@@ -2474,8 +2642,8 @@ private:
 	VectorizeConfig config_;
 
 	/// Makes a branch on a constant a jump and drops the blocks that only the other edge reached. Traced code has such
-	/// branches (a flag for `break` that no row sets), and a loop would look as if it had an early exit. Returns whether
-	/// there was one.
+	/// branches (a flag for `break` that no row sets), and a loop would look as if it had an early exit. Returns
+	/// whether there was one.
 	static bool foldConstantBranches(MutableFunction& fn, const nir::Module& in) {
 		bool changed = false;
 		for (auto& block : fn.blocks) {

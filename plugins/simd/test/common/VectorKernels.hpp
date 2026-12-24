@@ -158,7 +158,8 @@ struct KernelInput {
 				continue;
 			}
 			if (arg == Arg::Bound) {
-				args.push_back(static_cast<uint64_t>(number()));
+				// (now and then no row or every row is on one side of it)
+				args.push_back(static_cast<uint64_t>(random() % 6 != 0 ? number() : random() % 2 != 0 ? 101 : -101));
 				continue;
 			}
 			if (arg == Arg::F64Bound) {
