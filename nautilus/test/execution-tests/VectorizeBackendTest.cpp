@@ -130,23 +130,43 @@ CompiledKernel compileKernel(const VectorKernel& kernel, const std::string& back
 	return result;
 }
 
-/// Runs `kernel`, compiled with `options`, against the evaluator. Returns what the pass says about the loop.
+/// The input of a run of a kernel, and what the evaluator says that the kernel returns and leaves in the memory.
+struct ExpectedRun {
+	KernelInput input;
+	std::vector<uint64_t> before, after;
+	uint64_t result;
+};
+
+std::vector<ExpectedRun> expectedRuns(const VectorKernel& kernel, int runs) {
+	const auto module = parseKernel(kernel.body);
+	std::vector<ExpectedRun> result;
+	result.reserve(static_cast<size_t>(runs));
+	std::mt19937_64 random(11);
+	for (int run = 0; run < runs; ++run) {
+		// (the memory has pointers into itself, which stay valid when the vector moves)
+		KernelInput input(kernel, random, !kernel.noOverlap && run % 3 == 0);
+		auto before = input.memory;
+		const uint64_t want = nir::test::Evaluator(module).call("kernel", input.args);
+		auto after = input.memory;
+		result.push_back({std::move(input), std::move(before), std::move(after), want});
+	}
+	return result;
+}
+
+/// Runs `kernel`, compiled with `options`, against `runs`. Returns what the pass says about the loop.
 std::string check(const VectorKernel& kernel, const std::string& backendName, const engine::Options& options,
-                  int runs) {
+                  std::vector<ExpectedRun>& runs) {
 	const auto [original, module, code, note] = compileKernel(kernel, backendName, options);
 	const bool returnsDouble =
 	    nir::typeOf(original.signatures[original.functions[0].signature].result) == nir::TypeId::F64;
-	std::mt19937_64 random(11);
-	for (int run = 0; run < runs; ++run) {
-		KernelInput input(kernel, random, !kernel.noOverlap && run % 3 == 0);
-		const auto before = input.memory;
-		const uint64_t want = nir::test::Evaluator(original).call("kernel", input.args);
-		const auto after = input.memory;
+	for (size_t run = 0; run < runs.size(); ++run) {
+		auto& [input, before, after, want] = runs[run];
 		std::copy(before.begin(), before.end(), input.memory.begin());
 		const uint64_t got = call(*code, kernel, returnsDouble, input.args);
-		INFO(kernel.name << " run " << run << "\n" << nir::print(*module));
-		REQUIRE((want == got || (returnsDouble && testing::sameWord(want, got))));
-		REQUIRE(std::equal(after.begin(), after.end(), input.memory.begin(), testing::sameWord));
+		const bool right = (want == got || (returnsDouble && testing::sameWord(want, got))) &&
+		                   std::equal(after.begin(), after.end(), input.memory.begin(), testing::sameWord);
+		INFO(kernel.name << " run " << run << "\n" << (right ? "" : nir::print(*module)));
+		REQUIRE(right);
 	}
 	return note;
 }
@@ -187,14 +207,21 @@ private:
 } // namespace
 
 TEST_CASE("vectorized loops on every backend") {
-	for (const auto& backend : backends()) {
-		for (const std::string isa : {"auto", "avx2", "scalar"}) {
-			for (const auto& kernel : testing::vectorKernels()) {
+	// The runs are the same for all backends, and the evaluator takes longer than the compiled code: those of the
+	// kernel that is tested at the moment are kept. (Catch enters the test case once for every section.)
+	static std::string kept;
+	static std::vector<ExpectedRun> runs;
+	for (const auto& kernel : testing::vectorKernels()) {
+		for (const auto& backend : backends()) {
+			for (const std::string isa : {"auto", "avx2", "scalar"}) {
 				DYNAMIC_SECTION(backend << " " << isa << " " << kernel.name) {
+					if (kept != kernel.name) {
+						kept = kernel.name;
+						runs = expectedRuns(kernel, 300);
+					}
 					engine::Options options;
 					options.setOption("ir.vectorize.isa", isa);
-					// (a system compiler per kernel is slow)
-					const auto note = check(kernel, backend, options, backend == "cpp" ? 60 : 300);
+					const auto note = check(kernel, backend, options, runs);
 					INFO(note);
 					if (isa == "scalar") {
 						CHECK((note.find("not vectorized") == std::string::npos) == kernel.vectorized);
@@ -218,7 +245,9 @@ TEST_CASE("random vectorized loops on every backend") {
 				}
 				for (uint64_t seed = 0; seed < loops; ++seed) {
 					INFO("seed " << seed);
-					check(testing::RandomKernel(seed).make(), backend, options, 10);
+					const auto kernel = testing::RandomKernel(seed).make();
+					auto runs = expectedRuns(kernel, 10);
+					check(kernel, backend, options, runs);
 				}
 			}
 		}

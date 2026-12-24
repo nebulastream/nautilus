@@ -17,6 +17,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <map>
 #include <random>
 
 namespace nautilus::compiler {
@@ -357,6 +358,43 @@ bool same(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
 	return true;
 }
 
+/// The inputs of a run and what the evaluator says that every case writes for them.
+struct Expected {
+	std::vector<uint8_t> a = std::vector<uint8_t>(BUFFER), b = std::vector<uint8_t>(BUFFER);
+	uint64_t x = 0;
+	std::vector<std::vector<uint8_t>> results;
+};
+
+/// The runs of a shape. They are the same for all backends, and the evaluator takes longer than the compiled code, so
+/// those of the element type that is tested at the moment are kept.
+const std::vector<Expected>& expectedFor(Shape s, const nir::Module& module, const std::vector<Case>& cases) {
+	static TypeId kept = TypeId::Void;
+	static std::map<uint32_t, std::vector<Expected>> byLanes;
+	if (kept != s.elem) {
+		byLanes.clear();
+		kept = s.elem;
+	}
+	auto& runs = byLanes[s.lanes];
+	if (runs.empty()) {
+		std::mt19937_64 random(5);
+		nir::test::Evaluator evaluator(module);
+		for (int run = 0; run < 40; ++run) {
+			auto& e = runs.emplace_back();
+			fill(e.a, s.elem, random);
+			fill(e.b, s.elem, random);
+			e.x = random();
+			for (const auto& c : cases) {
+				auto& want = e.results.emplace_back(BUFFER, uint8_t {0x55});
+				const std::vector<uint64_t> args {std::bit_cast<uint64_t>(e.a.data()),
+				                                  std::bit_cast<uint64_t>(e.b.data()),
+				                                  std::bit_cast<uint64_t>(want.data()), e.x};
+				evaluator.call(c.name, args);
+			}
+		}
+	}
+	return runs;
+}
+
 void check(Shape s, const std::string& backendName, const std::string& isa) {
 	const auto* backend = nirbackend::NirBackendRegistry::instance().find(backendName);
 	if (backend == nullptr) {
@@ -386,23 +424,17 @@ void check(Shape s, const std::string& backendName, const std::string& isa) {
 	const auto code = backend->compile(module, context);
 	REQUIRE(code != nullptr);
 
-	std::mt19937_64 random(5);
-	nir::test::Evaluator evaluator(original);
-	std::vector<uint8_t> a(BUFFER), b(BUFFER);
-	for (int run = 0; run < 40; ++run) {
-		fill(a, s.elem, random);
-		fill(b, s.elem, random);
-		const uint64_t x = random();
-		for (const auto& c : cases) {
-			std::vector<uint8_t> want(BUFFER, 0x55), got(BUFFER, 0x55);
-			const std::vector<uint64_t> args {std::bit_cast<uint64_t>(a.data()), std::bit_cast<uint64_t>(b.data()),
-			                                  std::bit_cast<uint64_t>(want.data()), x};
-			evaluator.call(c.name, args);
-			auto f = code->getInvocableMember<uint64_t, uint64_t, uint64_t, uint64_t, uint64_t>(c.name);
-			const uint64_t result = f(args[0], args[1], std::bit_cast<uint64_t>(got.data()), args[3]);
-			INFO(c.name << " run " << run);
-			REQUIRE(result == args[3]);
-			REQUIRE(same(want, got));
+	const auto& runs = expectedFor(s, original, cases);
+	for (size_t k = 0; k < cases.size(); ++k) {
+		auto f = code->getInvocableMember<uint64_t, uint64_t, uint64_t, uint64_t, uint64_t>(cases[k].name);
+		for (size_t run = 0; run < runs.size(); ++run) {
+			const auto& e = runs[run];
+			std::vector<uint8_t> got(BUFFER, 0x55);
+			const uint64_t result = f(std::bit_cast<uint64_t>(e.a.data()), std::bit_cast<uint64_t>(e.b.data()),
+			                          std::bit_cast<uint64_t>(got.data()), e.x);
+			INFO(cases[k].name << " run " << run);
+			REQUIRE(result == e.x);
+			REQUIRE(same(e.results[k], got));
 		}
 	}
 }
@@ -410,12 +442,12 @@ void check(Shape s, const std::string& backendName, const std::string& isa) {
 } // namespace
 
 TEST_CASE("every vector operation on every backend") {
-	for (const std::string backend : {"tbc", "asmjit", "mlir", "cpp"}) {
-		for (const std::string isa : {"auto", "avx2", "scalar"}) {
-			if (backend == "cpp" && isa != "auto") {
-				continue; // always the scalar expansion
-			}
-			for (const auto elem : ELEMS) {
+	for (const auto elem : ELEMS) {
+		for (const std::string backend : {"tbc", "asmjit", "mlir", "cpp"}) {
+			for (const std::string isa : {"auto", "avx2", "scalar"}) {
+				if (backend == "cpp" && isa != "auto") {
+					continue; // always the scalar expansion
+				}
 				DYNAMIC_SECTION(backend << " " << isa << " of type " << static_cast<int>(elem)) {
 					for (const uint32_t lanes : {2, 4, 8, 16}) {
 						if (ext::vec::typeOf(elem, lanes) != TypeId::Void) {
