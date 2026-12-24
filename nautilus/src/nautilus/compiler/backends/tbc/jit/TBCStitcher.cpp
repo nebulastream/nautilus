@@ -10,6 +10,7 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <vector>
 
 // Copy-and-patch stitcher.
@@ -19,9 +20,11 @@
 // returns) are emitted by hand (TBCEmitter.hpp).
 //
 // Operands live in the slots of the frame, like in the interpreter. The slots that the function uses most, counted by
-// loop depth, are "pinned": they live in a machine register for the whole function, and their slot is out of date. A
-// slot is written back where something needs the values in memory:
+// loop depth, are "pinned": they live in a machine register, and their slot is out of date. A pin holds for the whole
+// function, or for a loop that has an assignment of its own (LoopPins). A slot is written back where something needs
+// the values in memory:
 //  - around calls, for the pins that the callee may overwrite
+//  - at the edges into and out of a loop in which it has another place
 //  - for the rare combination of operand places that has no stencil
 //
 // Calls between stitched functions are machine calls, so that returns are predicted. The frames of the values are still
@@ -38,8 +41,9 @@ namespace nautilus::compiler::tbc::jit {
 namespace {
 
 asmjit::JitAllocator& jitAllocator() {
-	static asmjit::JitAllocator allocator;
-	return allocator;
+	// never destroyed: an engine with static storage duration may release its code later
+	static auto* const allocator = new asmjit::JitAllocator();
+	return *allocator;
 }
 
 /// Concrete stitched-code handle: releases the executable span on program destruction.
@@ -784,6 +788,7 @@ private:
 		uint32_t entry = 0;           // offset of the code that enters the loop
 		float gain = 0;               // accesses of the frame that it saves
 		std::vector<MovedSlot> moved;
+		size_t crossing = 0; // the first ones of `moved` that are live before or behind the loop, too
 		std::array<std::vector<PinnedRange>, kPinCount> pinned;
 	};
 	/// How much more often a loop runs than the code around it, as in `weight_`.
@@ -945,6 +950,14 @@ private:
 				}
 			}
 		}
+		// An edge into or out of the loop only looks at the slots that are live across its boundaries. There are at
+		// most twice as many of them as pins, whereas `moved` grows with the loop.
+		loop.crossing = static_cast<size_t>(std::partition(loop.moved.begin(), loop.moved.end(),
+		                                                   [&](const MovedSlot& moved) {
+			                                                   return slots_[moved.reg].first < loop.first ||
+			                                                          slots_[moved.reg].last > loop.last;
+		                                                   }) -
+		                                    loop.moved.begin());
 		loop.gain = gain;
 	}
 	static uint32_t pinOf(const SlotInfo& slot) {
@@ -1020,6 +1033,9 @@ private:
 		return max <= loop.last ? &loop : nullptr;
 	}
 
+	std::span<const MovedSlot> crossingSlots(const LoopPins& loop) const {
+		return {loop.moved.data(), loop.crossing};
+	}
 	/// Puts the places in a loop into effect, or those outside of it again.
 	void switchPlaces(LoopPins& loop) {
 		for (auto& moved : loop.moved) {
@@ -1030,7 +1046,7 @@ private:
 	}
 	void enterLoop(LoopPins& loop) {
 		loop.entry = code_.size();
-		for (const auto& moved : loop.moved) {
+		for (const auto& moved : crossingSlots(loop)) {
 			if (slots_[moved.reg].written && isLiveAt(moved.reg, loop.first, loop.first)) {
 				writeBack(moved.reg);
 			}
@@ -1038,20 +1054,19 @@ private:
 		switchPlaces(loop);
 		loadMoved(loop, positions_[loop.begin]);
 	}
-	/// From the places in the loop to those outside of it, on an edge to `target`.
-	void leaveLoop(LoopPins& loop, uint32_t target) {
+	/// From the places in the loop to those outside of it, which are in effect, on an edge to `target`.
+	void leaveLoop(const LoopPins& loop, uint32_t target) {
 		const auto [first, last] = positions_[target];
-		for (const auto& moved : loop.moved) {
+		for (const auto& moved : crossingSlots(loop)) {
 			if (moved.written && isLiveAt(moved.reg, first, last)) {
-				writeBack(moved.reg);
+				writeBack(moved.reg, moved.pin, moved.pinIsFloat);
 			}
 		}
-		switchPlaces(loop);
 		loadMoved(loop, positions_[target]);
 	}
 
 	void loadMoved(const LoopPins& loop, Position target) {
-		for (const auto& moved : loop.moved) {
+		for (const auto& moved : crossingSlots(loop)) {
 			if (isLiveAt(moved.reg, target.min, target.max)) {
 				loadPin(moved.reg);
 			}
@@ -1068,10 +1083,9 @@ private:
 			const bool fallsThrough =
 			    !endsControlFlow(previous) ||
 			    (static_cast<Op>(fn_->code[previous].op) == Op::JMP && targetOf(previous) == word);
+			switchPlaces(*currentLoop_);
 			if (fallsThrough) {
 				leaveLoop(*currentLoop_, word);
-			} else {
-				switchPlaces(*currentLoop_);
 			}
 		}
 		if (loop != nullptr) {
@@ -1097,7 +1111,6 @@ private:
 				continue;
 			}
 			emit_.patchJump(field, code_.size());
-			switchPlaces(*from);
 			leaveLoop(*from, target);
 			emit_.patchJump(emit_.jump(), to != nullptr ? to->entry : words_[target]);
 		}
@@ -1121,11 +1134,13 @@ private:
 	}
 
 	void writeBack(uint16_t reg) {
-		const auto& slot = slots_[reg];
-		if (slot.pinIsFloat) {
-			emit_.storeFloat(slot.pin, Registers::kFrame, offsetOf(reg));
-		} else if (slot.pin != kNoPin) {
-			emit_.store(slot.pin, Registers::kFrame, offsetOf(reg));
+		writeBack(reg, slots_[reg].pin, slots_[reg].pinIsFloat);
+	}
+	void writeBack(uint16_t reg, MachineReg pin, bool isFloat) {
+		if (isFloat) {
+			emit_.storeFloat(pin, Registers::kFrame, offsetOf(reg));
+		} else if (pin != kNoPin) {
+			emit_.store(pin, Registers::kFrame, offsetOf(reg));
 		}
 	}
 	void loadPin(uint16_t reg) {
