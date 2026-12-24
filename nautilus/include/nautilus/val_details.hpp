@@ -86,16 +86,15 @@ decltype(auto) inline make_value(const Type& value) {
 /// Casts val<LeftType> to a compatible val<RightType> if needed.
 ///
 /// Used internally by operators to ensure consistent types for binary operations.
-/// If types match, returns the value as-is. Otherwise, casts to common type.
+/// If types match, returns the value as-is. Otherwise, casts to RightType.
 template <typename LeftType, is_fundamental RightType>
 decltype(auto) inline cast_value(LeftType&& value) {
 	using basic_type = typename std::remove_reference_t<LeftType>::basic_type;
-	using commonType = std::common_type_t<basic_type, RightType>;
 
 	if constexpr (tracing::same_nautilus_type<basic_type, RightType>::value) {
 		return std::forward<LeftType>(value);
 	} else {
-		return static_cast<val<commonType>>(value);
+		return static_cast<val<RightType>>(value);
 	}
 }
 

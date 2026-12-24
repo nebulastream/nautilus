@@ -263,15 +263,22 @@ val<LHS> neg(const val<LHS>& val) {
 template <typename LHS, typename RHS>
 using ArithmeticResultType = std::common_type_t<decltype(+std::declval<LHS>()), decltype(+std::declval<RHS>())>;
 
-/// Binary operator helper for arithmetic operations with integer promotion
-#define DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(OP, OP_NAME, OP_TRACE)                                            \
+/// The operands of a shift are promoted separately, without the usual arithmetic conversions: the shifted value keeps
+/// the promoted type of the left operand whatever the type of the shift amount, so `int >> unsigned` is still an
+/// arithmetic shift of an `int`. The amount is converted to that type as well, which keeps every valid amount.
+template <typename LHS, typename RHS>
+using ShiftOperandType = decltype(+std::declval<LHS>());
+
+/// Binary operator helper for arithmetic operations with integer promotion. Both operands are converted to
+/// `OPERAND_TYPE<LBase, RBase>` before the operation is applied.
+#define DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(OP, OP_NAME, OP_TRACE, OPERAND_TYPE)                              \
 	template <typename LHS, typename RHS>                                                                              \
 	auto inline OP_NAME(LHS&& left, RHS&& right) {                                                                     \
 		using LHSVal = std::remove_cvref_t<LHS>;                                                                       \
 		using RHSVal = std::remove_cvref_t<RHS>;                                                                       \
 		using LBase = typename LHSVal::basic_type;                                                                     \
 		using RBase = typename RHSVal::basic_type;                                                                     \
-		using commonType = ArithmeticResultType<LBase, RBase>;                                                         \
+		using commonType = OPERAND_TYPE<LBase, RBase>;                                                                 \
 		using resultType = decltype(std::declval<LBase>() OP std::declval<RBase>());                                   \
                                                                                                                        \
 		auto&& lValue = cast_value<LHS, commonType>(std::forward<LHS>(left));                                          \
@@ -289,21 +296,21 @@ using ArithmeticResultType = std::common_type_t<decltype(+std::declval<LHS>()), 
 	}                                                                                                                  \
 	/* The type OP_NAME converts both operands to. */                                                                  \
 	template <typename LBase, typename RBase>                                                                          \
-	using OP_NAME##_operand_t = ArithmeticResultType<LBase, RBase>;
+	using OP_NAME##_operand_t = OPERAND_TYPE<LBase, RBase>;
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(+, add, ADD)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(+, add, ADD, ArithmeticResultType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(-, sub, SUB)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(-, sub, SUB, ArithmeticResultType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(*, mul, MUL)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(*, mul, MUL, ArithmeticResultType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(/, div, DIV)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(/, div, DIV, ArithmeticResultType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(%, mod, MOD)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(%, mod, MOD, ArithmeticResultType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(>>, shr, RSH)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(>>, shr, RSH, ShiftOperandType)
 
-DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH)
+DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH, ShiftOperandType)
 
 /// Binary operator helper for comparison operations (no promotion)
 #define DEFINE_BINARY_OPERATOR_HELPER(OP, OP_NAME, OP_TRACE, RES_TYPE)                                                 \
@@ -367,20 +374,22 @@ DEFINE_BINARY_OPERATOR_HELPER(|, bOr, BOR, COMMON_RETURN_TYPE)
 
 DEFINE_BINARY_OPERATOR_HELPER(^, bXOr, BXOR, COMMON_RETURN_TYPE)
 
-/// How a raw literal enters `val<ValBase> OP literal` (or `literal OP val<ValBase>`), where the operator converts both
-/// operands to `Operand<ValBase, Raw>`. When that conversion gives the same result as the traced CAST for every value
-/// of the literal's type (integral to integral, floating point to floating point, or an integer every value of which
-/// the floating-point type represents exactly), the literal is converted in C++ and traced as one CONST of the operand
-/// type; otherwise it stays a CONST of its own type, and the operator traces the CAST.
-template <template <typename, typename> typename Operand, typename ValBase, typename Raw>
+/// How a raw literal enters `val<Left> OP literal` or `literal OP val<Right>`, where the operator converts both
+/// operands to `Operand<Left, Right>`. Left and Right are the operand types in source order, because a shift takes its
+/// type from the left operand only; Raw is whichever of the two is the literal. When that conversion gives the same
+/// result as the traced CAST for every value of the literal's type (integral to integral, floating point to floating
+/// point, or an integer every value of which the floating-point type represents exactly), the literal is converted in
+/// C++ and traced as one CONST of the operand type; otherwise it stays a CONST of its own type, and the operator traces
+/// the CAST.
+template <template <typename, typename> typename Operand, typename Left, typename Right, typename Raw>
 struct literal_operand {
 	static constexpr bool converts_in_cpp = false;
 };
 
-template <template <typename, typename> typename Operand, typename ValBase, typename Raw>
-    requires(is_arithmetic<ValBase> && is_arithmetic<Raw>)
-struct literal_operand<Operand, ValBase, Raw> {
-	using type = Operand<ValBase, Raw>;
+template <template <typename, typename> typename Operand, typename Left, typename Right, typename Raw>
+    requires(is_arithmetic<Left> && is_arithmetic<Right>)
+struct literal_operand<Operand, Left, Right, Raw> {
+	using type = Operand<Left, Right>;
 	static constexpr bool converts_in_cpp = !tracing::same_nautilus_type<Raw, type>::value &&
 	                                        ((std::is_integral_v<Raw> && std::is_integral_v<type>) ||
 	                                         (std::is_floating_point_v<Raw> && std::is_floating_point_v<type>) ||
@@ -413,7 +422,7 @@ bool inline convertsLiteralsInCpp() {
 	auto inline operator OP(LHS&& left, RHS&& right) {                                                                 \
 		using Literal =                                                                                                \
 		    details::literal_operand<details::FUNC##_operand_t, typename std::remove_cvref_t<LHS>::basic_type,         \
-		                             std::remove_cvref_t<RHS>>;                                                        \
+		                             std::remove_cvref_t<RHS>, std::remove_cvref_t<RHS>>;                              \
 		if constexpr (Literal::converts_in_cpp) {                                                                      \
 			if (details::convertsLiteralsInCpp()) {                                                                    \
 				using Operand = typename Literal::type;                                                                \
@@ -428,8 +437,8 @@ bool inline convertsLiteralsInCpp() {
 	    requires(convertible_to_##CATEGORY<LHS> && is_##CATEGORY##_val<RHS>)                                           \
 	auto inline operator OP(LHS&& left, RHS&& right) {                                                                 \
 		using Literal =                                                                                                \
-		    details::literal_operand<details::FUNC##_operand_t, typename std::remove_cvref_t<RHS>::basic_type,         \
-		                             std::remove_cvref_t<LHS>>;                                                        \
+		    details::literal_operand<details::FUNC##_operand_t, std::remove_cvref_t<LHS>,                              \
+		                             typename std::remove_cvref_t<RHS>::basic_type, std::remove_cvref_t<LHS>>;         \
 		if constexpr (Literal::converts_in_cpp) {                                                                      \
 			if (details::convertsLiteralsInCpp()) {                                                                    \
 				using Operand = typename Literal::type;                                                                \
