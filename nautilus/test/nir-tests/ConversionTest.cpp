@@ -425,6 +425,99 @@ func export pressa @f : (i64, i64) -> i64 {
 	CHECK(stats.uncheckedDivisions == 0);
 }
 
+TEST_CASE("a branch that only sets a bool is the condition", "[nir][conversion][fold]") {
+	const auto source = [](const std::string& onTrue, const std::string& onFalse) {
+		return R"(nir 1.0
+
+func export pressa @f : (i64, bool zext) -> bool zext {
+^b0(%0: i64, %1: bool):
+  %2 = cmp.lt.s %0, 5:i64
+  [3] condbr %2, ^b1, ^b2
+^b1:
+  %4 = var )" + onTrue +
+		       R"(:bool
+  [5] br ^b3
+^b2:
+  [6] assign %4, )" +
+		       onFalse + R"(:bool
+  [7] br ^b3
+^b3:
+  %8 = and %4, %1
+  [9] ret %8
+}
+)";
+	};
+	ConversionStatistics stats;
+	SECTION("the condition itself, and the block after it continues the one before") {
+		auto text = converted(source("true", "false"), &stats);
+		CHECK(stats.boolDiamonds == 1);
+		CHECK(stats.blocks == 1);
+		CHECK(text.find("not") == std::string::npos);
+	}
+	SECTION("its negation") {
+		auto text = converted(source("false", "true"), &stats);
+		CHECK(stats.boolDiamonds == 1);
+		CHECK(stats.blocks == 1);
+		CHECK(text.find("= not %") != std::string::npos);
+	}
+	SECTION("a side that makes a variable of the constant first") {
+		auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64) -> bool zext {
+^b0(%0: i64):
+  %1 = cmp.lt.s %0, 5:i64
+  [2] condbr %1, ^b1, ^b2
+^b1:
+  %3 = var true:bool
+  [4] br ^b3
+^b2:
+  %5 = var false:bool
+  [6] assign %3, %5
+  [7] br ^b3
+^b3:
+  [8] ret %3
+}
+)",
+		                      &stats);
+		CHECK(stats.boolDiamonds == 1);
+		CHECK(stats.blocks == 1);
+	}
+	SECTION("the same value on both sides is not a diamond") {
+		converted(source("true", "true"), &stats);
+		CHECK(stats.boolDiamonds == 0);
+	}
+}
+
+TEST_CASE("a bool that a branch sets in a loop is a parameter of the loop", "[nir][conversion][fold]") {
+	// (the header reads a bool that nothing in the loop but the diamond assigns)
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64, bool zext) -> bool zext {
+^b0(%0: i64, %1: bool):
+  %2 = var false:bool
+  [3] br ^b1
+^b1:
+  [4] condbr %2, ^b5, ^b2
+^b2:
+  %5 = cmp.lt.s %0, 5:i64
+  [6] condbr %5, ^b3, ^b4
+^b3:
+  [7] assign %2, true:bool
+  [8] br ^b1
+^b4:
+  [9] assign %2, false:bool
+  [10] br ^b1
+^b5:
+  [11] ret %2
+}
+)",
+	                      &stats);
+	CHECK(stats.boolDiamonds == 1);
+	CHECK(stats.phis == 1);
+	CHECK(text.find("^b1(%3: bool)") != std::string::npos);
+}
+
 TEST_CASE("a constant branch keeps only the taken edge and the dead block disappears", "[nir][conversion][fold]") {
 	ConversionStatistics stats;
 	auto text = converted(R"(nir 1.0
