@@ -5,6 +5,7 @@
 #include "nautilus/compiler/backends/asmjit/A64PostRAPeepholePass.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitCodeMarks.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
+#include "nautilus/compiler/backends/asmjit/AsmJitStackSlot.hpp"
 #include "nautilus/compiler/backends/asmjit/ConstantDivision.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
@@ -2007,12 +2008,11 @@ private:
 
 	void lowerAlloca(uint32_t id, const nir::Inst& inst) {
 		auto& slot = F().allocas.at(inst.a);
+		const auto& record = m_.functionAllocas(F().index)[inst.a];
 		if (!slot.has_value()) {
-			const auto& record = m_.functionAllocas(F().index)[inst.a];
-			slot = cc.newStack(record.size, std::max<uint32_t>(record.align, 1));
+			slot = newAlignedStackSlot(cc, record.size, record.align);
 		}
-		Gp d = defGp(id);
-		cc.loadAddressOf(d, *slot);
+		loadStackSlotAddress(cc, defGp(id), *slot, record.align);
 	}
 
 	// ---- control flow -----------------------------------------------------------------------------------------
