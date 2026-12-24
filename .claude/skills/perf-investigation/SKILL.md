@@ -110,7 +110,7 @@ evidence that a compile-time change is safe.
   (tracing, IR passes, backends, tiered compilation, execution).
 - The PR benchmark bot reports ratios against `main`. Only the 200% alert is a
   signal. If many unrelated benchmarks move together, the runner changed, not
-  the code.
+  the code: compare the step "CPU of the runner" of both jobs.
 
 ## 7. Report
 
