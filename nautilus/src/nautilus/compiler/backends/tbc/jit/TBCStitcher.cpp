@@ -627,6 +627,7 @@ private:
 	/// Completes the live ranges: what is live where a loop starts is live until it ends.
 	void extendRanges() {
 		const auto end = static_cast<uint32_t>(fn_->code.size());
+		std::sort(backward_.begin(), backward_.end());
 		for (auto& slot : slots_) {
 			// a slot that is read before the code writes it, in the order of the positions, gets its value in a way
 			// that this does not follow
@@ -635,14 +636,10 @@ private:
 				slot.last = end;
 				continue;
 			}
-			for (bool changed = true; changed;) {
-				changed = false;
-				for (const auto& [header, last] : backward_) {
-					if (slot.first < header && slot.last >= header && slot.last < last) {
-						slot.last = last;
-						changed = true;
-					}
-				}
+			// one pass is enough: a loop that extends the range only adds loops with a greater header
+			auto loop = std::upper_bound(backward_.begin(), backward_.end(), std::pair {slot.first, ~0u});
+			for (; loop != backward_.end() && loop->first <= slot.last; ++loop) {
+				slot.last = std::max(slot.last, loop->second);
 			}
 		}
 	}
