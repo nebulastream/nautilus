@@ -229,7 +229,7 @@ def self_test():
         (["nautilus/test/data/after_constant_folding/x.ir"], [TRACING], []),
         (["nautilus/test/data/nir-conformance/a.nir"], [NIR], []),
         (["plugins/rust/nautilus-jit/src/val.rs"], [], [RUST_TEST]),
-        (["plugins/simd/include/nautilus/c/simd.h"], ["nautilus-simd-tests"], [FORMAT_CHECK, RUST_BINDINGS, RUST_TEST]),
+        (["plugins/simd/include/nautilus/c/simd.h"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK, RUST_BINDINGS, RUST_TEST]),
         (["AGENTS.md"], [], [DOC_CHECK]),
         (["docs/getting-started.md"], [], [DOC_EXAMPLES]),
         (["docs/plans/nautilus-0.4/00-overview.md"], [], []),
