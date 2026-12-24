@@ -16,6 +16,10 @@ struct NautilusOpaqueEngine {
 	explicit NautilusOpaqueEngine(const nautilus::engine::Options& options)
 	    : engine(options), backendName(engine.getNameOfBackend()) {
 	}
+	NautilusOpaqueEngine(std::unique_ptr<nautilus::compiler::JITCompiler> compiler,
+	                     const nautilus::engine::Options& options)
+	    : engine(std::move(compiler), options), backendName(engine.getNameOfBackend()) {
+	}
 	nautilus::engine::NautilusEngine engine;
 	std::string backendName;
 };
@@ -60,6 +64,12 @@ struct NautilusOpaqueExecutable {
 };
 
 namespace nautilus::capi {
+
+/// The engine that @p make creates from the options, after the checks that every engine of the C API passes. @p options
+/// may be NULL.
+NautilusEngineRef
+createEngine(NautilusOptionsRef options,
+             const std::function<std::unique_ptr<NautilusOpaqueEngine>(const engine::Options& options)>& make);
 
 /// The options of a compile or load on @p engine with @p overrides, which may be NULL.
 engine::ModuleOptions compileOptions(NautilusEngineRef engine, NautilusOptionsRef overrides);

@@ -154,6 +154,7 @@ What host code needs besides the intrinsics is in a header of the plugin, which 
 | `nautilus/c/specialization.h` | profiles, assumptions, and modules that are compiled again for what their [profiles](specialization.md) saw |
 | `nautilus/c/gpu.h` | the devices of the [GPU plugin](gpu.md) and their memory |
 | `nautilus/c/profiling.h` | [hardware counters and the sampler](profiling.md) |
+| `nautilus/c/cache.h` | engines with the [caches](cache-plugin.md) |
 
 ## Names and runtime bindings
 

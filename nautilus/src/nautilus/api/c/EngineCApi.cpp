@@ -121,6 +121,31 @@ NautilusPromotionState stateOf(nautilus::engine::PromotionState state) {
 
 namespace nautilus::capi {
 
+NautilusEngineRef
+createEngine(NautilusOptionsRef options,
+             const std::function<std::unique_ptr<NautilusOpaqueEngine>(const engine::Options& options)>& make) {
+	return guarded<NautilusEngineRef>(nullptr, [&] {
+		auto engine = reportAs(NAUTILUS_ERROR_INVALID_ARGUMENT, [&] { return make(optionsOf(options)); });
+		require(engine->engine.isCompiled(),
+		        "engine.compilation is false: a module built through the C API has no uncompiled form to run");
+		// Fail now and not in every compile: an engine that is pinned to a backend this build lacks cannot compile
+		// anything. The options of the engine include NAUTILUS_OPTIONS.
+		const auto pinned =
+		    engine->engine.createModule().getOptions().getOptionOrDefault<std::string>("engine.backend", "");
+		if (!pinned.empty()) {
+			const auto* registry = nautilus::compiler::CompilationBackendRegistry::getInstance();
+			if (!registry->hasBackend(pinned)) {
+				throw ApiError(NAUTILUS_ERROR_UNAVAILABLE,
+				               "engine.backend is '" + pinned + "', which this build does not have");
+			}
+		}
+		if (options != nullptr && options->resolver) {
+			engine->engine.setSymbolResolver(options->resolver);
+		}
+		return engine.release();
+	});
+}
+
 engine::ModuleOptions compileOptions(NautilusEngineRef engine, NautilusOptionsRef overrides) {
 	auto options = engine->engine.createModule(optionsOf(overrides)).getOptions();
 	// from the first compile on, the namer and the resolver of the engine are fixed
@@ -183,26 +208,8 @@ compileLinked(NautilusEngineRef engine, const SealedModule& module,
 extern "C" {
 
 NautilusEngineRef nautilus_engine_create(NautilusOptionsRef options) {
-	return guarded<NautilusEngineRef>(nullptr, [&] {
-		auto engine = reportAs(NAUTILUS_ERROR_INVALID_ARGUMENT,
-		                       [&] { return std::make_unique<NautilusOpaqueEngine>(optionsOf(options)); });
-		require(engine->engine.isCompiled(),
-		        "engine.compilation is false: a module built through the C API has no uncompiled form to run");
-		// Fail now and not in every compile: an engine that is pinned to a backend this build lacks cannot compile
-		// anything. The options of the engine include NAUTILUS_OPTIONS.
-		const auto pinned =
-		    engine->engine.createModule().getOptions().getOptionOrDefault<std::string>("engine.backend", "");
-		if (!pinned.empty()) {
-			const auto* registry = nautilus::compiler::CompilationBackendRegistry::getInstance();
-			if (!registry->hasBackend(pinned)) {
-				throw ApiError(NAUTILUS_ERROR_UNAVAILABLE,
-				               "engine.backend is '" + pinned + "', which this build does not have");
-			}
-		}
-		if (options != nullptr && options->resolver) {
-			engine->engine.setSymbolResolver(options->resolver);
-		}
-		return engine.release();
+	return createEngine(options, [](const nautilus::engine::Options& engineOptions) {
+		return std::make_unique<NautilusOpaqueEngine>(engineOptions);
 	});
 }
 
