@@ -69,7 +69,8 @@ that none of them exercises stays unnoticed.
   definitions in other blocks, which the lemmas express as `Consistent`: a result still holds the value of its defining
   instruction where it is used. This follows from SSA. Say `x` uses `p`, and `x` dominates the use. If `p` were computed
   again after `x` and before the use, a path through `p` would reach the use without `x`, since `x` does not dominate
-  `p`; that contradicts the dominance. The construction of SSA, branch folding and loops are not modeled.
+  `p`; that contradicts the dominance. The construction of SSA, branch folding, the replacement of a
+  branch that only sets a bool by its condition, and loops are not modeled.
 - **The sweep of dead values** and the renumbering after the conversion: written in `Vectors.lean` for the comparison, not
   proven.
 - **Machine code.** `lowering_correct` is about operations on registers. That the lowerings emit these instructions, and
