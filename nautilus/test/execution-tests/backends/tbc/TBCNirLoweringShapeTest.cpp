@@ -204,6 +204,41 @@ func export @loop : (ptr, ptr, i32) -> void {
 }
 )";
 
+constexpr const char* narrowArithmetic = R"(nir 1.0
+func export @narrow : (i16 sext, i16 sext) -> i64 {
+^b0(%0: i16, %1: i16):
+  %2 = cast.sext %0 : i32
+  %3 = cast.sext %1 : i32
+  %4 = mul %2, %3
+  %5 = add %4, 1:i32
+  %6 = add %5, 2:i32
+  %7 = cast.trunc %6 : i16
+  %8 = cast.sext %7 : i64
+  ret %8
+}
+)";
+
+constexpr const char* widenedSum = R"(nir 1.0
+func export @loop : (ptr, i32) -> i64 {
+^b0(%0: ptr, %1: i32):
+  br ^b1(0:i32, 0:i64)
+^b1(%3: i32, %4: i64):
+  %5 = cmp.lt.s %3, %1
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sext %3 : i64
+  %8 = mul %7, 4:i64
+  %9 = add %0, %8
+  %10 = load %9 : i32
+  %11 = cast.sext %10 : i64
+  %12 = add %4, %11
+  %13 = add %3, 1:i32
+  br ^b1(%13, %12)
+^b3:
+  ret %4
+}
+)";
+
 constexpr const char* constantDivisions = R"(nir 1.0
 func export @divide : (i64) -> i64 {
 ^b0(%0: i64):
@@ -285,6 +320,24 @@ TEST_CASE("tbc on NIR: a division by a power of two is a shift, by another const
 	REQUIRE_FALSE(contains(lowered.listing, "DIV_ui64"));
 	REQUIRE(contains(lowered.listing, "MOD_ui64"));
 	REQUIRE(lowered.instructions == 3);
+}
+
+TEST_CASE(
+    "tbc on NIR: arithmetic on 16 bits needs no casts, and constants that are added one after the other are one") {
+	const auto lowered = lowerToTbc(narrowArithmetic);
+	INFO(lowered.listing);
+	REQUIRE_FALSE(contains(lowered.listing, "CAST_i16_i32"));
+	REQUIRE_FALSE(contains(lowered.listing, "CAST_i32_i16"));
+	REQUIRE(contains(lowered.listing, "ADD_imm_i32"));
+	REQUIRE(contains(lowered.listing, ", 3\n"));
+	REQUIRE(lowered.instructions == 4); // the multiplication, the addition, the cast of the result, the return
+}
+
+TEST_CASE("tbc on NIR: an i64 sum of i32 elements is one instruction per element") {
+	const auto lowered = lowerToTbc(widenedSum);
+	INFO(lowered.listing);
+	REQUIRE(contains(lowered.listing, "ADDX_i32to64_i32"));
+	REQUIRE_FALSE(contains(lowered.listing, "LOADX_"));
 }
 
 #ifdef ENABLE_TBC_JIT

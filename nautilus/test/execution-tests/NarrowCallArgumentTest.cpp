@@ -2,9 +2,11 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_ptr.hpp"
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <limits>
+#include <string>
 
 /**
  * @file
@@ -91,8 +93,12 @@ val<uint64_t> passMixed(val<uint8_t> a, val<uint16_t> b, val<int8_t> c, val<int1
 
 // tbc places the arguments itself, and on Apple arm64 a narrow one differently in a register and on the stack
 TEST_CASE("Narrow Call Argument in registers and on the stack") {
-	auto backend = GENERATE("tbc", "tbc-jit");
+	const std::string backend = GENERATE("tbc", "tbc-jit");
 	CAPTURE(backend);
+	const auto available = nautilus::testing::availableBackends();
+	if (std::find(available.begin(), available.end(), backend) == available.end()) {
+		SKIP("not in this build"); // stitched code needs Clang
+	}
 	auto engine = nautilus::testing::makeEngine(backend);
 	auto compiled = engine.registerFunction(passMixed);
 	for (int a : {0, 127, 128, 255}) {

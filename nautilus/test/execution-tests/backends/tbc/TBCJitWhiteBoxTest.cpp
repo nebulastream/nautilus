@@ -20,6 +20,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace nautilus::compiler::tbc {
@@ -98,10 +99,12 @@ struct Placement {
 };
 
 constexpr uint16_t kRegisterCount = 4;
+constexpr uint16_t kConstantRegister = kRegisterCount + 2;
 
-/// `instruction` on the parameters r0, r1 and r2, which then returns register `returned`.
+/// `instruction` on the parameters r0, r1 and r2 (and a register that holds a constant), which then returns register
+/// `returned`.
 std::unique_ptr<TBCProgram> makeProbe(const std::vector<Instr>& instruction, Placement placement, uint16_t returned,
-                                      Type type) {
+                                      Type type, std::optional<uint64_t> constant = std::nullopt) {
 	auto program = std::make_unique<TBCProgram>();
 	auto& fn = program->functions.emplace_back();
 	fn.name = "probe";
@@ -109,6 +112,12 @@ std::unique_ptr<TBCProgram> makeProbe(const std::vector<Instr>& instruction, Pla
 	fn.regSlots = kRegisterCount + 2;
 	fn.frameSlots = 3 + fn.regSlots;
 	fn.initImage.assign(fn.regSlots, 0);
+	if (constant) {
+		fn.regSlots++;
+		fn.frameSlots++;
+		fn.initImage.push_back(*constant);
+		fn.constants.emplace_back(kConstantRegister, *constant);
+	}
 	fn.argRegs = {0, 1, 2, 3};
 	fn.argTypes = {Type::i64, Type::i64, Type::i64, Type::i64};
 	fn.code = instruction;
@@ -146,9 +155,12 @@ const std::vector<uint64_t>& interestingBits() {
 	return bits;
 }
 
-/// The bits are the same, apart from what is undefined: the rest of the slot of a f32, and which NaN an operation on
-/// two of them returns (compilers swap the operands).
+/// The bits are the same, apart from what is undefined: the rest of the slot of a f32 or i32, and which NaN an
+/// operation on two of them returns (compilers swap the operands).
 bool sameResult(Type type, uint64_t l, uint64_t r) {
+	if (type == Type::i32) {
+		return static_cast<uint32_t>(l) == static_cast<uint32_t>(r);
+	}
 	if (type == Type::f32) {
 		const auto lf = std::bit_cast<float>(static_cast<uint32_t>(l)),
 		           rf = std::bit_cast<float>(static_cast<uint32_t>(r));
@@ -261,7 +273,8 @@ TEST_CASE("TBC JIT white-box: every value opcode matches the interpreter whereve
 	for (const Op op :
 	     {Op::ADD_imm_i32, Op::ADD_imm_i64, Op::SUB_imm_i32, Op::SUB_imm_i64, Op::MUL_imm_i32, Op::MUL_imm_i64}) {
 		for (const int value : {0, 1, -1, 127, -128, 128, 4095, -4096, 32767, -32768}) {
-			compareWithInterpreter(op, true, Type::i64, pairs, [&](uint16_t dst) {
+			const bool narrow = op == Op::ADD_imm_i32 || op == Op::SUB_imm_i32 || op == Op::MUL_imm_i32;
+			compareWithInterpreter(op, true, narrow ? Type::i32 : Type::i64, pairs, [&](uint16_t dst) {
 				return std::vector {instr(op, dst, 0, static_cast<uint16_t>(value))};
 			});
 		}
@@ -333,6 +346,68 @@ TEST_CASE("TBC JIT white-box: every branch and checked division matches the inte
 	}
 }
 
+// the stitcher makes a constant a part of the instruction if it fits
+TEST_CASE("TBC JIT white-box: an operation on a constant matches the interpreter") {
+	if (!jit::jitRuntimeAvailable()) {
+		SKIP("tbc-jit runtime unavailable on this build");
+	}
+	std::vector<uint64_t> constants = interestingBits();
+	for (const int64_t value :
+	     {2, 5, 8, 9, 16, 17, 100, 127, 128, 4095, 4096, 65537, -1, -2, -3, -8, -128, -129, -4095, -4096}) {
+		constants.push_back(static_cast<uint64_t>(value));
+	}
+	const auto compare = [&](Type type, const std::vector<Instr>& code, uint16_t returned) {
+		for (const auto constant : constants) {
+			for (const uint32_t pinned : {0b0000u, 0b0001u, 0b1000u, 0b1001u, 0b1111u}) {
+				const auto program = makeProbe(code, {pinned, 3}, returned, type, constant);
+				const auto stitched = makeProbe(code, {pinned, 3}, returned, type, constant);
+				stitched->jit = jit::stitchProgram(*stitched, nullptr);
+				INFO(opName(static_cast<Op>(code[0].op)) << " with " << constant << " pinned " << pinned);
+				REQUIRE(stitched->jit != nullptr);
+				size_t mismatches = 0;
+				for (const auto input : constants) {
+					const std::array<uint64_t, 4> args = {input, ~input, 7, 42};
+					const uint64_t expected = invoke(*program, 0, args.data(), args.size());
+					const uint64_t actual = invoke(*stitched, 0, args.data(), args.size());
+					if (!sameResult(type, expected, actual) && ++mismatches == 1) {
+						UNSCOPED_INFO("input " << input << " expected " << expected << " actual " << actual);
+					}
+				}
+				REQUIRE(mismatches == 0);
+			}
+		}
+	};
+	const std::pair<Op, int> families[] = {{Op::ADD_i8, 10}, {Op::SUB_i8, 10}, {Op::MUL_i8, 10},
+	                                       {Op::BAND_i8, 8}, {Op::BOR_i8, 8},  {Op::BXOR_i8, 8},
+	                                       {Op::SHL_i8, 8},  {Op::SHR_i8, 8},  {Op::EQ_i8, 60}};
+	for (const auto& [first, count] : families) {
+		for (int i = 0; i < count; ++i) {
+			const auto op = static_cast<Op>(opIndex(first) + i);
+			const bool isFamilyOfTen = count >= 10;
+			const Type type = first == Op::EQ_i8             ? Type::i64
+			                  : isFamilyOfTen && i % 10 == 8 ? Type::f32
+			                  : isFamilyOfTen && i % 10 == 9 ? Type::f64
+			                  : i % 4 == 2                   ? Type::i32
+			                                                 : Type::i64;
+			compare(type, {instr(op, 3, 0, kConstantRegister)}, 3);
+			compare(type, {instr(op, 0, 0, kConstantRegister)}, 0);
+		}
+	}
+	for (uint16_t index = opIndex(Op::SELECT_EQ_i32); index <= opIndex(Op::SELECT_GE_f64); ++index) {
+		compare(Type::i64, {instr(static_cast<Op>(index), 3, 0, kConstantRegister), instr(Op::TRAP, 1, 2)}, 3);
+	}
+	for (uint16_t index = opIndex(Op::CJMP_EQ_i32); index <= opIndex(Op::CJMP_NGE_f64); ++index) {
+		for (const uint16_t otherwise : {uint16_t {2}, uint16_t {4}}) {
+			compare(Type::i64,
+			        {instr(static_cast<Op>(index), 0, kConstantRegister), instr(Op::TRAP, 5, 0, otherwise),
+			         instr(Op::MOV_imm_i64, 3, 0, 2), instr(Op::JMP, 0, 3),
+			         instr(Op::JMP, 0, static_cast<uint16_t>(-2), 0xFFFF), instr(Op::MOV_imm_i64, 3, 0, 1),
+			         instr(Op::NOP)},
+			        3);
+		}
+	}
+}
+
 TEST_CASE("TBC JIT white-box: every load, store and address matches the interpreter wherever its operands are") {
 	if (!jit::jitRuntimeAvailable()) {
 		SKIP("tbc-jit runtime unavailable on this build");
@@ -367,10 +442,10 @@ TEST_CASE("TBC JIT white-box: every load, store and address matches the interpre
 		compareWithInterpreter(static_cast<Op>(index), true, floatOr64(offset % 6), indicesOf(offset / 6),
 		                       [&](uint16_t dst) { return std::vector {instr(static_cast<Op>(index), dst, 0, 1)}; });
 	}
-	for (uint16_t index = opIndex(Op::ADDX_i32_i32); index <= opIndex(Op::ADDX_f64_i64); ++index) {
+	for (uint16_t index = opIndex(Op::ADDX_i32_i32); index <= opIndex(Op::ADDX_i32to64_i64); ++index) {
 		const int offset = index - opIndex(Op::ADDX_i32_i32);
-		const Type type = offset % 4 == 2 ? Type::f32 : offset % 4 == 3 ? Type::f64 : Type::i64;
-		compareWithInterpreter(static_cast<Op>(index), true, type, indicesOf(offset / 4),
+		const Type type = offset % 5 == 2 ? Type::f32 : offset % 5 == 3 ? Type::f64 : Type::i64;
+		compareWithInterpreter(static_cast<Op>(index), true, type, indicesOf(offset / 5),
 		                       [&](uint16_t dst) { return std::vector {instr(static_cast<Op>(index), dst, 0, 1)}; });
 	}
 	for (uint16_t index = opIndex(Op::LOAD_off_i8); index <= opIndex(Op::LOAD_off_b); ++index) {
