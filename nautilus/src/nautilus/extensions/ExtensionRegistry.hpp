@@ -75,6 +75,8 @@ public:
 	std::vector<const PassInfo*> passesAt(PassPoint point) const;
 	/// Whether any pass runs at `point` (cheap: the pipeline asks it on every compile).
 	bool hasPassesAt(PassPoint point) const;
+	/// Whether a pass after the conversion has something to do in a compile of `module` (`PassInfo::applies`).
+	bool hasPassesFor(const nir::Module& module, const engine::Options& options) const;
 
 	/// How often a lookup or a registration took the registry's mutex; after the freeze lookups take none.
 	uint64_t lockAcquisitions() const {

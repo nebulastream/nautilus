@@ -369,4 +369,17 @@ bool ExtensionRegistry::hasPassesAt(PassPoint point) const {
 	return runnablePasses_[static_cast<size_t>(point)].load(std::memory_order_acquire) != 0;
 }
 
+bool ExtensionRegistry::hasPassesFor(const nir::Module& module, const engine::Options& options) const {
+	if (!hasPassesAt(PassPoint::AfterConversion) && !hasPassesAt(PassPoint::AfterInlining) &&
+	    !hasPassesAt(PassPoint::BeforeLowering) && !hasPassesAt(PassPoint::Legalization)) {
+		return false;
+	}
+	return read([&] {
+		return std::any_of(passes_.begin(), passes_.end(), [&](const PassInfo& pass) {
+			const bool ran = pass.point == PassPoint::AfterConversion && pass.requirement == PassRequirement::Required;
+			return pass.run && !ran && (!pass.applies || pass.applies(module, options));
+		});
+	});
+}
+
 } // namespace nautilus::ext

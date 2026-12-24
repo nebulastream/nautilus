@@ -21,11 +21,14 @@ using nir::TypeId;
 using nir::TypeWord;
 
 bool usesExtensions(const nir::Module& module) {
-	uint32_t seen = nir::extensionBits(module.insts);
-	for (const auto& constant : module.consts.records()) {
-		seen |= constant.type & 0xF0u;
+	if (nir::extensionBits(module.insts) != 0) {
+		return true;
 	}
-	return seen != 0;
+	// (the constants of extension types are the ones with bytes in the pool, however small: most modules have none)
+	const auto constants = module.consts.records();
+	return !module.consts.bytes().empty() && std::any_of(constants.begin(), constants.end(), [](const auto& constant) {
+		return nir::isExtension(static_cast<TypeId>(constant.type));
+	});
 }
 
 namespace {

@@ -458,14 +458,9 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
                                                CompilationStatistics* statistics, const DumpHandler& dumpHandler,
                                                bool latencyCritical,
                                                std::vector<std::shared_ptr<const void>>& resources) {
-	const auto& registry = ext::ExtensionRegistry::instance();
-	bool plugins = false;
-	for (size_t point = 0; point < ext::PASS_POINTS; ++point) {
-		plugins |= registry.hasPassesAt(static_cast<ext::PassPoint>(point));
-	}
 	const auto module = std::static_pointer_cast<const nir::Module>(graph->getNirModule());
-	if (!options.hasIrOptions() && !plugins) {
-		return graph; // the default compile: nothing is configured, nothing is asked
+	if (!options.hasIrOptions() && !ext::ExtensionRegistry::instance().hasPassesFor(*module, options)) {
+		return graph; // the default compile: nothing is configured, and no plugin has something to do
 	}
 	const bool optional = optionalPassesRun(options, latencyCritical);
 	const auto which = optional ? passes::optionalPassesOf(options) : passes::OptionalPasses {};

@@ -1253,7 +1253,7 @@ criteria: [03 §6](03-conversion-and-passes.md).
   1 runs them. Statistics: `irPasses.<pass>.ms/.runs/.changes` (`inline`, `licm`, `strengthReduction`, plugin passes by
   name), `irPasses.pipelineIterations`, `irPasses.totalMs`, `irPasses.inline.decisions` and `.importedModules`;
   `explain()` shows them as `inlining`. The default compile does no work for any of it: one `hasIrOptions()` test and
-  two atomic loads. Tests: `PassTest.cpp` (every pass, the pass manager, the options), `data/nir-run/passes.nir` and
+  one question to each plugin pass (`hasPassesFor`). Tests: `PassTest.cpp` (every pass, the pass manager, the options), `data/nir-run/passes.nir` and
   the nested pad case in `exceptions.nir`, and every `nir-run` file again with all passes on (`nir-run-tbc-optional-*`,
   `nir-run-asmjit-optional-*`), `OptionalPassesTest.cpp` (statistics, engine, `explain()`).
   **Cross-module inlining (from M4.6)** is built: an imported callee whose exporter is known (the registry's NIR, the

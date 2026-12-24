@@ -59,7 +59,8 @@
 - **Optional passes and plugin pass hooks** (`../passes/AGENTS.md`): `runLoweringPasses` in `CompilationPipeline.cpp` runs
   them in `compileIR` on a copy of the graph's module (the module of the graph is shared by the tiers), required
   `afterConversion` plugin passes run once in `traceToNir`. The default compile must stay free: one `hasIrOptions()`
-  test and two atomic loads decide that nothing runs, and `irPasses.pipelineIterations` is 0 (the conversion's statistics
+  test, and `ExtensionRegistry::hasPassesFor`, which asks `PassInfo::applies` of every plugin pass (so `applies` has to
+  be cheap: `usesExtensions` first), decide that nothing runs, and `irPasses.pipelineIterations` is 0 (the conversion's statistics
   group sets it).
 - **Caches** (`ModuleCache.*`): `TieredJITCompiler` asks a `CacheRequest` at fixed points of a compile (before tracing,
   after conversion, before and after the tier-1 compile). The core has no cache; `plugins/cache` implements the

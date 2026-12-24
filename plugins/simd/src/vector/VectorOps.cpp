@@ -2,6 +2,7 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include "nautilus/nir/Module.hpp"
+#include "nautilus/passes/Legalization.hpp"
 #include "vector/VectorPasses.hpp"
 #include <algorithm>
 #include <array>
@@ -378,6 +379,16 @@ void registerIntrinsics(ExtensionRegistry& registry) {
 	add("simd.fma_f64", +[](double* lanes, int64_t n) { fmaLanes(lanes, n); });
 }
 
+bool usesVectors(const Module& in) {
+	const auto isVector = [](uint8_t type) {
+		return shapeOf(static_cast<TypeId>(type)).has_value();
+	};
+	const auto constants = in.consts.records();
+	return std::any_of(in.insts.begin(), in.insts.end(),
+	                   [&](const Inst& inst) { return isVectorOp(inst.op) || isVector(inst.type); }) ||
+	       std::any_of(constants.begin(), constants.end(), [&](const auto& c) { return isVector(c.type); });
+}
+
 void registerPasses(ExtensionRegistry& registry) {
 	const auto vectorizes = [](const engine::Options& options) {
 		return options.getOptionOrDefault("simd.vectorize", false);
@@ -404,15 +415,8 @@ void registerPasses(ExtensionRegistry& registry) {
 	legalize.point = PassPoint::Legalization;
 	legalize.requirement = PassRequirement::Required;
 	legalize.applies = [vectorizes](const Module& in, const engine::Options& options) {
-		const auto constants = in.consts.records();
-		return vectorizes(options) ||
-		       std::any_of(in.insts.begin(), in.insts.end(),
-		                   [](const Inst& inst) {
-			                   return isVectorOp(inst.op) || shapeOf(static_cast<TypeId>(inst.type)).has_value();
-		                   }) ||
-		       std::any_of(constants.begin(), constants.end(), [](const auto& constant) {
-			       return shapeOf(static_cast<TypeId>(constant.type)).has_value();
-		       });
+		// (every compile asks: the first scan is the fast one, and finds nothing in a module without extensions)
+		return vectorizes(options) || (passes::usesExtensions(in) && usesVectors(in));
 	};
 	legalize.run = [](const Module& in, const PassEnvironment& environment) {
 		const auto target = vectorTargetOf(environment.backend, environment.options);
