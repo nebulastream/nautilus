@@ -204,8 +204,8 @@ struct ConstRecord {     // 16 bytes
 	uint8_t  type;       // TypeId; not void, not ptr
 	uint8_t  provenance; // 0 Literal, 1 AuditedInvariant, 2 RawProcessValue (07 §5)
 	uint16_t pad;        // 0
-	uint32_t byteOffset; // into constBytes for types wider than 8 bytes, else 0
-	uint64_t bits;       // the bit pattern, zero-extended; 0 if byteOffset is used
+	uint32_t byteOffset; // into constBytes for extension types, else 0
+	uint64_t bits;       // the bit pattern, zero-extended; 0 for extension types
 };
 ```
 
@@ -228,7 +228,7 @@ struct ConstRecord {     // 16 bytes
   `ModuleRecord.processToken` is set and the image carries
   `PROCESS_LOCAL` (§8.3), exactly as for a `ProcessLocal` pointer.
 - An extension-type constant has `size` bytes (from its `TypeInfo`) at
-  `byteOffset` if wider than 8, else in `bits` (unused upper bytes 0).
+  `byteOffset`, also if they are 8 or fewer; `bits` is 0.
 - Constants are interned per module by `(type, provenance, value bytes)`.
 
 ### 4.3 Blocks
@@ -1196,7 +1196,7 @@ saturate.
    itself. A deserialized image has no imports (§8.5).
 10. Type words follow §4.5.1; other type fields have bits 8–31 equal to 0.
 11. Constants follow §4.2 (no `ptr` type, `bool` 0 or 1, unused bits 0,
-    provenance 0–2, `byteOffset` exactly for types wider than 8 bytes).
+    provenance 0–2, `byteOffset` 0 for core types).
     Pointer entries follow §4.7 (kind and mode in range, provenance as the
     kind and mode require: for kind 3, `RawProcessValue` exactly in mode 0;
     fields unused by the mode 0). `processToken` is non-zero exactly when the module is

@@ -334,4 +334,15 @@ bool removeUnreachableFunctions(std::vector<MutableFunction>& functions, nir::Mo
 	return true;
 }
 
+Ref copyConstant(nir::ConstPool& to, const nir::ConstPool& from, Ref ref) {
+	const auto& record = from.record(ref);
+	const auto type = static_cast<nir::TypeId>(record.type);
+	const auto provenance = static_cast<nir::Provenance>(record.provenance);
+	if (const auto* info = nir::isExtension(type) ? ext::ExtensionRegistry::instance().type(record.type) : nullptr) {
+		return to.internBytes(type, provenance, from.wideBytes(record, info->size),
+		                      std::min<uint32_t>(info->align, 16));
+	}
+	return to.intern(type, provenance, record.bits);
+}
+
 } // namespace nautilus::passes

@@ -1,4 +1,3 @@
-#include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/passes/MutableFunction.hpp"
 #include "nautilus/passes/Passes.hpp"
 #include <algorithm>
@@ -238,9 +237,7 @@ private:
 	}
 
 	Ref constant(Ref r) {
-		const auto& rec = e_.consts.record(r);
-		return m_.consts.intern(static_cast<nir::TypeId>(rec.type), static_cast<nir::Provenance>(rec.provenance),
-		                        rec.bits);
+		return copyConstant(m_.consts, e_.consts, r);
 	}
 
 	uint32_t callee(uint32_t c) {

@@ -1,5 +1,4 @@
 #include "nautilus/passes/Bundle.hpp"
-#include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/passes/MutableFunction.hpp"
 #include <algorithm>
 #include <map>
@@ -142,16 +141,7 @@ private:
 	}
 
 	Ref constant(const nir::Module& e, Ref r) {
-		const auto& rec = e.consts.record(r);
-		const auto type = static_cast<nir::TypeId>(rec.type);
-		const auto provenance = static_cast<nir::Provenance>(rec.provenance);
-		if (nir::isExtension(type)) {
-			if (const auto* info = ext::ExtensionRegistry::instance().type(rec.type);
-			    info != nullptr && info->size > 8) {
-				return m_.consts.internBytes(type, provenance, e.consts.wideBytes(rec, info->size), info->align);
-			}
-		}
-		return m_.consts.intern(type, provenance, rec.bits);
+		return copyConstant(m_.consts, e.consts, r);
 	}
 
 	uint32_t binding(const nir::Module& e, uint32_t b) {

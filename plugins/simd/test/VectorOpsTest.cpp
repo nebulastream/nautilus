@@ -5,6 +5,9 @@
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
+#include "nautilus/passes/Bundle.hpp"
+#include "nautilus/passes/Pass.hpp"
+#include "nautilus/passes/Passes.hpp"
 #include "vector/VectorOps.hpp"
 #include "vector/VectorPasses.hpp"
 #include <algorithm>
@@ -165,6 +168,63 @@ TEST_CASE("the canonical form keeps no padding of vector constants", "[verifier]
 	const auto canonical = nir::canonicalize(*parsed.module);
 	CHECK(canonical.consts.bytes().size() == 80);
 	CHECK(nir::print(canonical).find(constant("02", 64)) != std::string::npos);
+}
+
+TEST_CASE("constants of vectors and masks keep their value in another module", "[vector][inline]") {
+	// a mask and a vector of 8 bytes, which are not too big for the bits of a constant, but are not there either
+	const auto exporter = nir::parse(R"(nir 1.0 module "lib"
+func export @fill : (ptr, ptr) -> void {
+^b0(%0: ptr, %1: ptr):
+  store %0, x"00000001":!simd.mask<4>
+  store %1, x"0100000002000000":!simd.vec<i32,2>
+  store %1, x"01000000020000000300000004000000":!simd.vec<i32,4>
+  ret
+}
+)");
+	const auto importer = nir::parse(R"(nir 1.0
+import #i0 = "lib" :: "fill" : (ptr, ptr) -> void
+callee #c0 = imported #i0 : (ptr, ptr) -> void
+
+func export @f : (ptr, ptr) -> void {
+^b0(%0: ptr, %1: ptr):
+  store %0, x"01010000":!simd.mask<4>
+  call #c0(%0, %1)
+  ret
+}
+)");
+	INFO((exporter.error ? exporter.error->str() : "") << (importer.error ? importer.error->str() : ""));
+	REQUIRE(exporter.ok());
+	REQUIRE(importer.ok());
+	const auto check = [](const nir::Module& module) {
+		const auto text = nir::print(module);
+		INFO(text);
+		CHECK(nir::verify(module).empty());
+		CHECK(text.find("x\"01010000\"") != std::string::npos);
+		CHECK(text.find("x\"00000001\"") != std::string::npos);
+		CHECK(text.find("x\"0100000002000000\"") != std::string::npos);
+		CHECK(text.find("x\"01000000020000000300000004000000\"") != std::string::npos);
+	};
+	SECTION("the inliner") {
+		struct Imports final : passes::ImportView {
+			std::shared_ptr<const nir::Module> module;
+			Exporter exporter(const nir::Module&, uint32_t) const override {
+				return Exporter {module, "lib", std::nullopt};
+			}
+		} imports;
+		imports.module = std::make_shared<nir::Module>(*exporter.module);
+		const engine::Options options;
+		passes::PassContext context {options};
+		context.imports = &imports;
+		const auto inlined = passes::makeInlinePass({})->run(*importer.module, context);
+		REQUIRE(inlined.has_value());
+		check(*inlined);
+	}
+	SECTION("a bundle") {
+		passes::BundleExporter node;
+		node.module = &*exporter.module;
+		const std::vector<const passes::BundleExporter*> exporters {&node};
+		check(passes::bundleImports(*importer.module, exporters));
+	}
 }
 
 TEST_CASE("masks that are carried as integers become masks again", "[vector][legalize]") {
