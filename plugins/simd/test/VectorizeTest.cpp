@@ -369,6 +369,43 @@ TEST_CASE("loops that go lane by lane are left alone where that is slow", "[nir]
 	}
 }
 
+TEST_CASE("filtered sums that LLVM vectorizes better are left to it", "[nir][vectorize]") {
+	// (the values and the sum have one width, or two)
+	for (const bool wideSum : {false, true}) {
+		const std::string t = wideSum ? "i64" : "i32";
+		const auto m = parseOk("nir 1.0\nfunc export @f : (ptr, i64) -> " + t + R"( {
+^b0(%a: ptr, %n: i64):
+  br ^b1(0:i64, 0:)" + t + R"()
+^b1(%i: i64, %s: )" + t + R"():
+  %more = cmp.lt.s %i, %n
+  condbr %more, ^b2, ^out
+^b2:
+  %p = mul %i, 4:i64
+  %q = add %a, %p
+  %v = load %q : i32
+  %c = cmp.lt.s %v, 7:i32
+  condbr %c, ^yes, ^latch(%s)
+^yes:
+)" + (wideSum ? "  %w = cast.sext %v : i64\n  %u = add %s, %w\n" : "  %u = add %s, %v\n") +
+		                       R"(  br ^latch(%u)
+^latch(%x: )" + t + R"():
+  %next = add %i, 1:i64
+  br ^b1(%next, %x)
+^out:
+  ret %s
+}
+)");
+		simd::VectorizeConfig config;
+		config.target = target(VectorTarget::Isa::Llvm);
+		config.target.vectorizesItself = true;
+		std::string notes;
+		const auto changed = apply(simd::makeVectorizePass(config), m, &notes);
+		INFO(notes);
+		CHECK(changed.has_value() == wideSum);
+		CHECK((notes.find("one width") != std::string::npos) != wideSum);
+	}
+}
+
 TEST_CASE("the code of a vectorized loop grows with the loop", "[nir][vectorize]") {
 	simd::VectorizeConfig config;
 	config.target = target(VectorTarget::Isa::Avx512);

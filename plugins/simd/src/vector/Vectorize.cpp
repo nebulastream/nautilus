@@ -242,7 +242,7 @@ private:
 	bool unsignedCounter_ = false, bodyOnTrue_ = true;
 	uint32_t compare_ = NONE; ///< the compare of the header
 
-	uint32_t lanesPerStep_ = 0, widest_ = 0;
+	uint32_t lanesPerStep_ = 0, widest_ = 0, narrowest_ = 0;
 	bool tooWide_ = false; ///< a value of the round is wider than a lane may be
 	size_t windows_ = 0;
 
@@ -445,6 +445,7 @@ private:
 		const auto elem = elemOf(t);
 		if (elem != TypeId::Bool) {
 			widest_ = std::max(widest_, nir::sizeOf(elem));
+			narrowest_ = std::min(narrowest_, nir::sizeOf(elem));
 			tooWide_ |= widest_ * lanesPerStep_ > config_.target.bytes;
 		}
 		return simd::typeOf(elem, lanesPerStep_);
@@ -628,6 +629,7 @@ private:
 		found_ = {};
 		conflict_ = NONE;
 		widest_ = 0;
+		narrowest_ = 8;
 		tooWide_ = false;
 		for (size_t i = 0; i < windows_; ++i) {
 			window_.push_back(e_.reserve(TypeId::I64));
@@ -1888,6 +1890,16 @@ private:
 		if (config_.target.slowLanes && found_.laneByLane) {
 			bad("goes lane by lane through the rows it keeps, which is slower than the loop with the vectors of this "
 			    "CPU");
+			return false;
+		}
+		// (LLVM also repeats its vectors, which was 1.5 times as fast. With a 64-bit sum or count of 32-bit values it
+		// was half as fast.)
+		if (config_.target.vectorizesItself && !found_.laneByLane && widest_ == narrowest_ &&
+		    std::all_of(kept_.begin(), kept_.end(), [&](const Kept& k) {
+			    const auto elem = elemOf(static_cast<TypeId>(header_.insts[k.k].inst.type));
+			    return elem == TypeId::Bool || nir::sizeOf(elem) == widest_;
+		    })) {
+			bad("a loop over values of one width, which the backend vectorizes");
 			return false;
 		}
 		if (windows_ != 0 && !found_.filter && !found_.append) {
