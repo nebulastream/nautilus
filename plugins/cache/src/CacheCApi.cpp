@@ -15,8 +15,8 @@ NautilusStatus nautilus_engine_cache_counters(NautilusEngineRef engine, Nautilus
 	return status([&] {
 		require(engine != nullptr, "engine is NULL");
 		require(counters != nullptr, "counters is NULL");
-		const auto found = reportAs(NAUTILUS_ERROR_INVALID_ARGUMENT,
-		                            [&] { return cache::counters(engine->engine.getCompiler()); });
+		const auto found =
+		    reportAs(NAUTILUS_ERROR_INVALID_ARGUMENT, [&] { return cache::counters(engine->engine.getCompiler()); });
 		*counters = {.requests = found.requests,
 		             .memory_hits = found.memoryHits,
 		             .directory_hits = found.structuralHits,
