@@ -1364,6 +1364,9 @@ ASMJIT_FAVOR_SPEED Error X86RAPass::_rewrite(BaseNode* first, BaseNode* stop) no
               break;
             }
 
+            // [Nautilus] Upstream leaves `kmovw r32, m16` as it is, which does not exist and which the assembler does
+            // not reject.
+            case Inst::kIdKmovw:
             case Inst::kIdVmovw: {
               if (operands[0].isGp() && operands[1].isMem()) {
                 // Transform from [V]MOVD to MOV.
