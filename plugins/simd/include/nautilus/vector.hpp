@@ -21,10 +21,9 @@ void SetSimdWidth(size_t widthInBytes);
 /// Clear any override set by SetSimdWidth(), reverting to hardware detection.
 void ResetSimdWidth();
 
-/// Fixed-size SIMD storage (internal). It promises the alignment of an element only: the operand of an operation may be
-/// any memory of the program, such as a stack slot that a front end copied a vector to.
+/// Fixed-size aligned SIMD storage (internal).
 template <typename T, size_t N>
-struct vector_data {
+struct alignas(sizeof(T) * N) vector_data {
 	static_assert(std::is_arithmetic_v<T>, "T must be an arithmetic type");
 	static_assert((N & (N - 1)) == 0, "N must be a power of 2");
 	static_assert(N >= 2, "N must be at least 2");

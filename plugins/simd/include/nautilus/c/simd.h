@@ -1,10 +1,10 @@
 /*
  * Nautilus C API: the SIMD plugin.
  *
- * Its operations are intrinsics (nautilus_build_call_intrinsic): "simd.<operation>_<type>x<lanes>", as in
- * "simd.add_f32x8". A vector is a pointer to a value that the operation returns, which stays valid for 32 further
- * vectors of its type; code that keeps one longer copies it into a stack slot. An operand can be any memory with the
- * elements, aligned like one of them. docs/simd.md has the operations.
+ * A vector is a value of the type "simd.vec<T,N>", as in "simd.vec<f32,8>", which nautilus_ir_extension_type() finds, and
+ * its operations are "simd.<operation>_<type>x<lanes>", as in "simd.add_f32x8", for nautilus_build_extension(). Only the
+ * division of integers, which may throw, is an intrinsic. Pointers have to be aligned to an element, not to a vector.
+ * docs/simd.md has the operations.
  */
 #ifndef NAUTILUS_C_SIMD_H
 #define NAUTILUS_C_SIMD_H
