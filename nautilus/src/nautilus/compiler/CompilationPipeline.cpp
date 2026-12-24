@@ -388,14 +388,14 @@ void warnRemovedPassOptions(const engine::ModuleOptions& options) {
 /// What a pipeline of passes did, added to the statistics under `irPasses.*`.
 void recordPassStatistics(CompilationStatistics& statistics, const passes::PipelineReport& report) {
 	auto addMs = [&](const std::string& key, double ms) {
-		const auto* existing = statistics.find(key);
+		const auto* existing = statistics.findDirect(key);
 		statistics.set(key, ms + (existing != nullptr && std::holds_alternative<double>(*existing)
 		                              ? std::get<double>(*existing)
 		                              : 0.0));
 	};
-	// read first: the first read expands the deferred groups, one of which sets the key to 0
+	// (what the conversion deferred has the count of a compile without passes, 0, and is not read here)
 	auto addCount = [&](const std::string& key, uint64_t n) {
-		const auto* existing = statistics.find(key);
+		const auto* existing = statistics.findDirect(key);
 		statistics.set(key, static_cast<int64_t>(n) + (existing != nullptr && std::holds_alternative<int64_t>(*existing)
 		                                                   ? std::get<int64_t>(*existing)
 		                                                   : int64_t {0}));

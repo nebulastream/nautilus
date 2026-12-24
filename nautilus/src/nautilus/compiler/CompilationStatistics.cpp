@@ -198,23 +198,27 @@ void CompilationStatistics::expandDeferredSlow() const {
 	// groups before this one shift it. A key that was set directly as well keeps its direct value.
 	auto groups = std::move(deferred_);
 	deferred_.clear();
+	std::vector<CompilationStatistics> filled(groups.size());
+	for (std::size_t g = 0; g < groups.size(); ++g) {
+		groups[g].fill(filled[g]);
+		std::erase_if(filled[g].entries_, [&](const Entry& entry) { return containsDirect(entry.first); });
+	}
 	std::vector<Entry> merged;
 	merged.reserve(64);
 	std::size_t copied = 0;
-	for (auto& group : groups) {
+	for (std::size_t g = 0; g < groups.size(); ++g) {
+		auto& group = groups[g];
 		for (; copied < group.position && copied < entries_.size(); ++copied) {
 			merged.push_back(std::move(entries_[copied]));
 		}
-		CompilationStatistics scratch;
-		group.fill(scratch);
-		for (auto& entry : scratch.entries_) {
+		for (auto& entry : filled[g].entries_) {
 			merged.push_back(std::move(entry));
 		}
 	}
 	for (; copied < entries_.size(); ++copied) {
 		merged.push_back(std::move(entries_[copied]));
 	}
-	// rebuild the index over the merged order, dropping a duplicate key (the first one, a direct set, wins)
+	// rebuild the index over the merged order, dropping a key that two groups have (the first one wins)
 	entries_.clear();
 	hashes_.clear();
 	table_.clear();
