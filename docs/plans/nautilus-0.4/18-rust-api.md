@@ -10,7 +10,8 @@ engine.
 - **It is a plugin.** Everything is in `plugins/rust/`, behind `ENABLE_RUST_PLUGIN` (off by default). No source file
   of the core refers to it.
 - **It uses the C API only** (`nautilus/c/*.h`, linked as `libnautilus-c`). No C++ header, no `cxx`, and no symbol
-  besides `nautilus_*`. What the C API lacks is added to the C API, where other bindings profit as well (§8).
+  besides `nautilus_*`. What the C API lacks is added to the C API, where other bindings
+  profit as well (§9).
 - **It is safe Rust.** A program without `unsafe` cannot cause undefined behavior, neither when it builds a function
   nor when it calls it (§5).
 - **It reads like the C++ API,** except where Rust has a better idiom or cannot express the C++ one (§3, §4).
@@ -82,7 +83,7 @@ match total.call(&[1, 2, 3], 100) {
 | runtime bindings, named modules, images | `Binding<T>`, `module.set_name`, `Image` | `build_binding`, `call_imported`, `image.h` |
 
 `region()` and `val<bool>` probabilities have no counterpart yet: the first is not needed without replays, the second
-needs §8.
+needs §9.
 
 ## 4. Decisions
 
@@ -116,16 +117,34 @@ argument. `invoke_no_throw` leaves the check out, so its caller can still be a `
 
 **R8. Two ways to call.** `Function::call` returns `Result` and always runs the best tier. `Function::direct()` gives
 a `DirectFunction`, whose `call` returns the plain result through the raw pointer. It fails for a function that may
-throw, and stays on the tier it was made from. The difference matters: 27 ns against 1.9 ns per call (§9).
+throw, and stays on the tier it was made from. The difference matters: 27 ns against 1.9 ns per call (§10).
 
 **R9. Errors.** One `Error` enum (`Compile`, `Link`, `Exception`, `InvalidImage`, …) implements `std::error::Error`.
 Builder errors carry the place in the *user's* source, from `#[track_caller]` and the first call that the C API
 rejected.
 
-**R10. An attribute macro comes last and is optional.** `#[nautilus::function]` rewrites `if`, `while`,
-`for i in a..b`, `break`, `return`, `==`, `&&`, `let mut` and `+=` to the calls above, which makes the code look like C++ with
-native control flow. It is syntax only: everything it produces can be written by hand. It is a crate of its own
-(`syn`), behind a feature.
+**R10. Native-looking code is an option: an attribute macro.** Both notations give the same NIR, and functions of either
+kind can call each other:
+
+```rust
+#[nautilus::function]
+fn clamped_sum(n: i64, limit: i64) -> i64 {
+    let mut sum = 0;
+    for i in 0..n {
+        if i % 3 == 0 { continue; }
+        sum += i;
+        if sum > limit { break; }
+    }
+    sum
+}
+let f = module.function("clamped_sum", clamped_sum)?;
+```
+
+It rewrites `if`, `while`, `for i in a..b`, `break`, `continue`, `return`, comparisons, `&&`, `||`, `let mut` and
+assignments to the calls above, and types in the signature to `Val`. It only changes syntax. A `for` over any other
+iterator stays a host loop and unrolls. It is in a crate of its own (`nautilus-jit-macros`) behind the feature `macros`, so
+that who does not want it does not compile `syn`. A literal as an argument of another staged function needs `.into()`,
+because the macro cannot see what it calls.
 
 **R11. Names.** The crates are `nautilus-jit` and `nautilus-jit-sys`, imported as `nautilus_jit`: `nautilus` is taken
 on crates.io.
@@ -162,6 +181,7 @@ plugins/rust/
   nautilus-jit/           # the API of this document
     src/{engine,module,executable,image,error}.rs
     src/{val,var,ptr,slice,ops,control_flow,invoke}.rs
+    src/plugins/          # one file per plugin, each behind a feature (§7)
     tests/  tests/ui/  examples/
   nautilus-jit-macros/    # R10
 ```
@@ -172,12 +192,54 @@ plugins/rust/
   `bundled` feature, which builds `libnautilus-c` with the `cmake` crate. MLIR is off in `bundled` unless the feature
   `mlir` is on.
 - **`ENABLE_RUST_PLUGIN`** requires `ENABLE_C_API_SHARED_LIBRARY` and `cargo`, and says so at configure time.
-- **`ENABLE_STACKTRACE=OFF`** in `bundled`: otherwise loading the library installs signal handlers in the Rust
-  process, and messages of exceptions contain a C++ stack trace. Whether `libnautilus-c` should ever do that is
-  question 2 of §11.
+- **No signal handlers.** `bundled` builds with `ENABLE_STACKTRACE=OFF`. With it, as today by default, loading the library
+  replaces the handlers of 10 signals, among them `SIGSEGV` and `SIGABRT`: a stack overflow in Rust then prints a C++ trace
+  instead of "thread 'main' has overflowed its stack". Nothing in Nautilus needs the handlers (§9).
 - `nautilus/test/c-api-tests/rust` stays: it tests that the *headers* can be bound mechanically, without this crate.
 
-## 7. Milestones
+## 7. Plugins
+
+Every plugin gets a module and a feature of the crate. A feature that the loaded library does not have is an
+`Error::Unavailable` that names it, never a crash.
+
+**How they get in.** `libnautilus-c` takes a CMake list, `NAUTILUS_C_API_PLUGINS`, and links these plugins whole, so that
+their registrations run. Their functions are then available by name through `nautilus_build_call_intrinsic`, with the
+lowerings of each backend. This needs no change in the plugins. It was tried with `std`, `simd`, `builtin`,
+`specialization` and `gpu`: the library grows from 5.1 to 8.7 MB (without MLIR) and exports the same symbols.
+What a plugin offers to *host* code (buffers, counters) is C++ and gets a small C header in the plugin itself,
+such as `plugins/gpu/include/nautilus/c/gpu.h`, so the core stays free of plugins.
+
+| Plugin | In Rust | Needs besides linking |
+|---|---|---|
+| `std` | `x.sqrt()`, `x.mul_add(a, b)`, `x.count_ones()`, `Atomic<T>`, with the names of Rust's `f64` and `i64` | – |
+| `builtin` | `prefetch(p)`, `Val<i128>`, `a.overflowing_mul(b)` giving `(Val<T>, Val<bool>)` | a rule for values in rings, see below |
+| `specialization`, hints | `unsafe { assume(c) }`, `assume_range`, `assume_nonzero`, … | – |
+| `simd` | `Simd<T>` with operators, `load`, `store`, `blend`, `reduce_add`, …; `Simd::<T>::lanes()` | the same rule; a C function for the vector width |
+| `gpu` | `gpu::parallel_for("add", n, body, args)`, `parallel_reduce`, `Kernel`, `DeviceBuffer<T>` | the address of a function in `builder.h`; `c/gpu.h` for devices, buffers and errors |
+| `specialization`, speculation | `profile.speculate(x, body)`, `SpecializedFunction` | `c/specialization.h` for profiles and the life cycle |
+| `profiling` | `CounterSet` with a guard for the window, `Sampler`, reports | `c/profiling.h`; Linux only, as the plugin |
+| `inlining` | `invoke` of a marked Rust function is inlined on `mlir` | open, see below |
+
+- **Not bound:** the wrappers of C++ types in `std` (`std::string`, `std::vector`, streams). Rust code uses `Slice` and
+  `invoke` with its own types.
+- **Values in rings.** Without a lowering, a vector is a pointer to one of 32 thread-local slots (64 for 128-bit integers),
+  and is overwritten after that many further values. C++ documents this; safe Rust must not have it. The simplest rule is
+  that the crate copies such a value into a stack slot when it is made. What that costs on `asmjit` and `mlir` has to be
+  measured first; the alternative is to lift the limit in the plugins.
+- **Hints are `unsafe`,** because a wrong one is undefined behavior. A hint does not make a function eligible for `direct()`:
+  whether it may throw is decided while it is recorded, before the pass of the plugin removes the check.
+- **Speculation works differently.** In C++, a failed guard makes the tracer record the rest of the function a second time.
+  Rust has no tracer, but bodies are `Fn` (R2) and can run twice: `profile.speculate(x, |x| rest)` records `rest` once with
+  the constant behind the guard and once without. The recompilation in the background stays that of `SpecializedModule`,
+  which gets a callback that builds the module.
+- **GPU bodies are `unsafe`** as long as they write through pointers, because threads race. A safe `parallel_for` that
+  writes only element `i` of a `SliceMut` can come on top.
+- **Inlining may not be possible.** The C++ plugin is a pass of Clang that stores the bitcode of a function next to it. rustc
+  1.97 and the MLIR of Nautilus both use LLVM 22, so the bitcode would fit, but it has to match with every release, and
+  stable rustc has no way to store it per function. This starts with an experiment. Staged Rust helpers are not
+  affected: they are recorded into their caller anyway.
+
+## 8. Milestones
 
 Each is one pull request, and usable by itself.
 
@@ -185,15 +247,20 @@ Each is one pull request, and usable by itself.
 |---|---|---|---|
 | **R-1** | plugin skeleton, `-sys` crate, `Engine`, `Module`, `Function`, `Val`, `Var`, operators, control flow, errors with source places, `docs/rust-api.md`, a CI leg | the programs of `CApiPrograms.c` run in Rust on every backend | M |
 | **R-2** | `invoke`, `Ptr`, `Slice`, `field!`, stack slots, constant data, `DirectFunction`, `find` with signature check | the safety table of §5 is covered by tests; ASan is clean | M |
-| **R-3** | the additions to the C API of §8 and what they enable: call handles, tiers, probabilities, declared effects | a call through a handle does no name lookup; a `DirectFunction` can be renewed after a promotion | M |
-| **R-4** | images, bindings, resolver and namer, imports between modules | an image that Rust saves loads in another process, in Rust and in C++ | S |
-| **R-5** | plugins from Rust: `math` and `bits`; then the attribute macro | the examples of `docs/control-flow.md` in both notations give the same NIR | L |
+| **R-3** | the attribute macro as an option (R10) | the examples of `docs/control-flow.md` in both notations give the same NIR | M |
+| **R-4** | `NAUTILUS_C_API_PLUGINS`; `std`, `builtin`, the hints of `specialization` | each function of the three plugins has a test on every backend | M |
+| **R-5** | the additions to the C API of §9 and what they enable: call handles, tiers, probabilities, declared effects | a call through a handle does no name lookup; a `DirectFunction` can be renewed after a promotion | M |
+| **R-6** | images, bindings, resolver and namer, imports between modules | an image that Rust saves loads in another process, in Rust and in C++ | S |
+| **R-7** | `simd` | a vector that lives across more than 32 others is right on every backend | M |
+| **R-8** | `gpu` | the kernels of `deviceBehaviorTest` that Rust can express, on `cpu` and `emulator`, and on Metal in CI | L |
+| **R-9** | `profiling`, speculation | the examples of `docs/profiling.md` and `docs/specialization.md` | L |
+| **R-10** | experiment: inlining of Rust functions on `mlir` | a decision: build it, or document that it is C++ only | S |
 
-R-1 and R-2 need no change outside of `plugins/rust`, except for the option and the CI leg. The builder for SSA-level
-NIR (`ir.h`), SIMD, GPU and specialization are left out until someone needs them; `-sys` has the functions of `ir.h`
-already.
+R-1 to R-3 need no change outside of `plugins/rust`, except for the option and the CI leg. After R-2 the order is free,
+except that R-7 to R-9 need R-4. The builder for SSA-level NIR (`ir.h`) is left out until someone needs it; `-sys` has its
+functions already.
 
-## 8. What the C API lacks
+## 9. What the C API lacks
 
 All of it is additive (minor version), and useful to every binding. In the order of value:
 
@@ -201,16 +268,19 @@ All of it is additive (minor version), and useful to every binding. In the order
 |---|---|
 | a handle for a function of an executable, and a call through it | `nautilus_executable_call` looks the name up in every call |
 | tier, promotion status, wait for promotion | a raw pointer stays on tier 0; nobody can tell when to ask again |
-| plugins in `libnautilus-c` (a CMake list, linked whole) | it contains the core only, so no plugin intrinsic or operation can be used |
+| plugins in `libnautilus-c` and their C headers (§7) | it contains the core only, so nothing of a plugin can be used |
+| the address of a function of the module in `builder.h` | a kernel launch takes it; `ir.h` has it |
 | declared effects of native callees (`pure`, `readonly`, …) | C++ has them ([06](06-semantics.md)); needed to hoist or merge calls |
 | probability of a condition | `beginIf` and `loopWhile` of `ModuleRecorder` take one already |
 | the signature of a function of an executable | the crate tracks it itself for modules it built |
 
-Until plugins are linked in, `math` calls the functions of Rust's standard library with `invoke_no_throw`. This is
-right on every backend and only slower where `mlir` has an intrinsic: the `std` plugin registers its lowerings for
-`mlir` only.
+**Signal handlers become an option of their own, off by default.** `Stacktrace.cpp` installs them with a static object in every
+program that links Nautilus, C++ too, unless `ENABLE_STACKTRACE` is off, which also turns off the traces in messages and
+the source lines of dumps. The handlers only print a trace when the process crashes, which a debugger, a core dump
+or the handler of the application does as well. So: a CMake option `ENABLE_SIGNAL_HANDLERS`, off by default, and always
+off in `libnautilus-c`. This is a small change of the core, independent of the Rust work.
 
-## 9. What was tried
+## 10. What was tried
 
 A throwaway prototype (not in the repository) of the core of R1–R9 against `libnautilus-c` without MLIR, in a cloud
 session with rustc 1.97:
@@ -223,28 +293,32 @@ session with rustc 1.97:
   to a thread, `invoke` with a capturing closure, a safe call with a raw pointer.
 - A value that escapes its `if_` gives `STALE_HANDLE` with the file and line of the use in Rust.
 - `asmjit`, one trivial call: 27 ns by name, 1.9 ns through the raw pointer.
-- `Slice` in signatures and `field!` were checked with rustc only, without Nautilus. The attribute macro,
-  `invoke_no_throw`, `mlir` and tiered engines were not tried.
+- `Slice` in signatures and `field!` were checked with rustc only, without Nautilus. `invoke_no_throw`, `mlir` and tiered
+  engines were not tried.
+- The attribute macro (about 60 lines with `syn`): `clamped_sum` of R10 gives the same NIR text as by hand; `continue`,
+  `break`, early return, `while`, `else if`, `&&` and `||`, unrolling and calls between functions are right on all three.
+- Plugins through the C API, on all three backends: `std.sqrt_f64`, a sum of products with `simd.*_i64x4`, 128-bit
+  multiplication and overflow detection of `builtin`, a division behind `specialization.assume_range`, and a kernel
+  launch on `gpu.device=cpu`, built with `ir.h`. Not tried: `profiling`, `inlining`, speculation, real GPUs.
 - **Found on the way, a bug of the `cpp` backend:** an exported function with the name of a libc function calls that
   one. `div(a, b)` returns 4294967338 for 85 / 2 with status `NAUTILUS_OK`, from plain C too. It breaks the rule of
   §5, so it has to be fixed before R-1 is done.
 
-## 10. Tests
+## 11. Tests
 
 - **Behavior:** the programs of the C API tests on every backend of the build, through one test function with the list
   of backends, plus one case per row of §3.
-- **Compile errors:** `trybuild` for the list in §9, pinned to one toolchain because the messages change.
+- **Compile errors:** `trybuild` for the list in §10, pinned to one toolchain because the messages change.
 - **Unsafe code:** Miri cannot run foreign code, so ASan and LSan on the plugin with `libnautilus-c` built the same
   way.
 - **Documentation:** every example of the crate is a doctest.
 - **CI:** the plugin joins the existing leg for `ENABLE_C_API_SHARED_LIBRARY`, with `cargo fmt --check` and `clippy`.
   `tools/agent/affected-tests` gets a rule for `plugins/rust/`.
 
-## 11. Open questions
+## 12. Decisions of the owner
 
-1. **Publish on crates.io?** Not needed for R-1 to R-4: a git dependency with `bundled` works. Publishing needs the
-   C++ sources in the `-sys` package and an owner for the name.
-2. **Signal handlers.** Should `libnautilus-c` always leave them out, and stack traces out of messages? Proposed: yes,
-   for every binding; a library should not install them in a foreign process.
-3. **How important is the attribute macro?** It decides how much the code looks like C++. If it is the main reason for
-   the crate, it should come before R-3.
+1. **Native-looking code** should be possible as an option: R10, milestone R-3.
+2. **Signal handlers:** optional, if needed at all. They are not needed; §9 proposes to make them opt-in.
+3. **crates.io:** not for now. The crate is used as a git or path dependency.
+4. **All plugins** are to be supported: §7. Open there are the cost of the copy for `simd` and `builtin` (R-4, R-7) and
+   whether `inlining` is possible at all (R-10).
