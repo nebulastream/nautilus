@@ -219,6 +219,11 @@ bool isBetween(Op op, Op first, Op last) {
 	return opIndex(op) >= opIndex(first) && opIndex(op) <= opIndex(last);
 }
 
+/// Reads bools, whose slots hold 0 or 1 and nothing else.
+bool readsBools(Op op) {
+	return isBetween(op, Op::AND_b, Op::NOT_b) || op == Op::BAND_b || op == Op::BOR_b || op == Op::BXOR_b;
+}
+
 /// The type that an opcode of a family of ten leaves in its slot, as far as a comparison of slots cares.
 Type typeInFamily(Op op, Op first) {
 	const int index = (opIndex(op) - opIndex(first)) % 10;
@@ -232,6 +237,7 @@ TEST_CASE("TBC JIT white-box: every value opcode matches the interpreter whereve
 		SKIP("tbc-jit runtime unavailable on this build");
 	}
 	const auto pairs = allPairs();
+	const std::vector<std::array<uint64_t, 3>> bools = {{0, 0, 1}, {0, 1, 1}, {1, 0, 0}, {1, 1, 0}};
 	std::vector<std::array<uint64_t, 3>> dividends;
 	for (const auto l : interestingBits()) {
 		for (const uint64_t r : {uint64_t {1}, uint64_t {3}, uint64_t {0x0101010101010107}}) {
@@ -256,9 +262,10 @@ TEST_CASE("TBC JIT white-box: every value opcode matches the interpreter whereve
 		// a conversion of a float that is out of range is undefined (and never emitted: FTOI converts)
 		const bool converts = isBetween(op, Op::CAST_f32_i8, Op::CAST_f64_ui64);
 		compareWithInterpreter(op, true, type,
-		                       divides    ? dividends
-		                       : converts ? decltype(pairs) {{0, 0, 0}}
-		                                  : pairs,
+		                       divides          ? dividends
+		                       : readsBools(op) ? bools
+		                       : converts       ? decltype(pairs) {{0, 0, 0}}
+		                                        : pairs,
 		                       [&](uint16_t dst) { return std::vector {instr(op, dst, 0, 1)}; });
 	}
 	// `a += b * c`, whose destination is an operand too
