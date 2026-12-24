@@ -1178,8 +1178,13 @@ criteria: [03 §6](03-conversion-and-passes.md).
   calls of readonly-or-pure, `willReturn`, `noUnwind` callees, keyed on a
   memory epoch that stores and possibly-writing calls renew and that every
   block with several predecessors starts anew (`.nir` tests for the
-  if/else join and the loop header included). Dominator-scoped CSE is not
-  built; it waits for fuzzing through `NirChain`.
+  if/else join and the loop header included).
+- **Status (dominator scope):** values are shared along the dominator tree;
+  a join or a loop header keeps the memory epoch of its immediate dominator
+  if nothing between them (or in the loop) may write; a store makes its
+  value available to loads ([03 §3.4](03-conversion-and-passes.md)). No
+  flag: fuzzed on 18,000 random programs. On 33,000 compiled functions of
+  the fuzzer 10% fewer NIR instructions and 1.2% less machine code.
 
 #### M3.5 Landing pads · M · deps: M3.1, M3.6
 - **Builds:** cleanup lists → shared landing pads keyed by ordered

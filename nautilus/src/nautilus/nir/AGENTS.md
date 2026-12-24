@@ -15,6 +15,7 @@ Since the cut-over (plan PR 6) the engine's default pipeline traces to NIR and c
 | `Opcodes.def`, `Diagnostics.def` | the opcode table and the diagnostic codes, as X-macros; `Diagnostics.def` is generated from the table of §6.6 | §5, §6.6 |
 | `Types.hpp`, `Inst.hpp`, `Records.hpp` | types, the 16-byte `Inst`, value references, every section record with its `static_assert`ed size | §2-§4 |
 | `Module.*`, `ConstPool.*`, `Builder.*`, `Rewriter.*`, `Uses.*`, `Operands.hpp` | the module as flat arrays, the interning tables, building, copy-with-forward-map, the CSR use table, the walker over an instruction's value operands | §3, §4 |
+| `ControlFlow.hpp` | block lists, reverse post-order and dominator tree (`dominates` in constant time), for the conversion, the passes and the verifier | |
 | `Verifier.*`, `VerifierFunction.cpp` | `verify`: module tables, then each function (structure, types, levels, dominance, layout) | §6 |
 | `Printer.*`, `Parser.*` | the text form | §9 |
 | `Canonicalize.*`, `Hash.*` | canonical form, structural hash (XXH3-128, vendored in `third_party/xxhash`), key of inlined imports | §7 |

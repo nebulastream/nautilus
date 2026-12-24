@@ -110,19 +110,53 @@ MutableFunction decode(const nir::Module& m, uint32_t f) {
 	return fn;
 }
 
-std::vector<uint32_t> successors(const MBlock& block) {
-	if (block.insts.empty()) {
-		return {};
+void copyFunction(const nir::Module& in, uint32_t f, nir::Module& out) {
+	auto record = in.functions[f];
+	const auto insts = in.functionInsts(f);
+	const auto blocks = in.functionBlocks(f);
+	const auto allocas = in.functionAllocas(f);
+	record.firstInst = static_cast<uint32_t>(out.insts.size());
+	record.firstBlock = static_cast<uint32_t>(out.blocks.size());
+	record.firstAlloca = static_cast<uint32_t>(out.allocas.size());
+	out.functions.push_back(record);
+	out.blocks.insert(out.blocks.end(), blocks.begin(), blocks.end());
+	out.allocas.insert(out.allocas.end(), allocas.begin(), allocas.end());
+	out.insts.insert(out.insts.end(), insts.begin(), insts.end());
+	for (uint32_t i = 0; i < insts.size(); ++i) {
+		if (const auto n = listLength(insts[i], in.extra.data()); n != 0) {
+			out.insts[record.firstInst + i].c = out.addExtra(std::span(in.extra).subspan(insts[i].c, n));
+		}
 	}
-	const auto& t = block.terminator();
-	switch (static_cast<Op>(t.inst.op)) {
-	case Op::Br:
-		return {t.inst.a};
-	case Op::CondBr:
-		return {t.inst.b, t.list[2 + t.list[1]]};
-	default:
-		return {};
+	const auto first = in.functions[f].firstInst;
+	if (in.debugInstLocations.size() == in.insts.size()) {
+		const auto from = in.debugInstLocations.begin() + first;
+		out.debugInstLocations.insert(out.debugInstLocations.end(), from, from + record.instCount);
 	}
+	if (in.debugInstRegions.size() == in.insts.size()) {
+		const auto from = in.debugInstRegions.begin() + first;
+		out.debugInstRegions.insert(out.debugInstRegions.end(), from, from + record.instCount);
+	}
+}
+
+bool hasBackEdge(const nir::Module& m, uint32_t f) {
+	const auto blocks = m.functionBlocks(f);
+	const auto insts = m.functionInsts(f);
+	for (uint32_t b = 0; b < blocks.size(); ++b) {
+		if (blocks[b].count == 0) {
+			continue;
+		}
+		const auto& t = insts[blocks[b].first + blocks[b].count - 1];
+		if (t.op == static_cast<uint16_t>(Op::Br) && t.a <= b) {
+			return true;
+		}
+		if (t.op == static_cast<uint16_t>(Op::CondBr)) {
+			const uint32_t* l = m.extra.data() + t.c;
+			if (t.b <= b || l[2 + l[1]] <= b) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 void substitute(MutableFunction& fn, const std::vector<Ref>& subst) {
@@ -226,8 +260,14 @@ void encode(const MutableFunction& fn, nir::Module& out) {
 		    nir::BlockRecord {first, static_cast<uint32_t>(block.insts.size()), block.argCount(), block.flags, 0});
 		first += static_cast<uint32_t>(block.insts.size());
 		for (const auto& mi : block.insts) {
-			MInst copy = mi;
-			forEachValue(copy, [&](Ref& r) {
+			// the instruction and its list are written first and then renamed where they are
+			nir::Inst inst = mi.inst;
+			uint32_t* list = nullptr;
+			if (!mi.list.empty()) {
+				inst.c = out.addExtra(std::span(mi.list.data(), mi.list.size()));
+				list = out.extra.data() + inst.c;
+			}
+			nir::forEachRef(inst, out.extra.data(), nir::Level::SSA, [&](Ref& r) {
 				if (nir::isValueRef(r)) {
 					if (r >= idOf.size() || idOf[r] == NONE) {
 						throw std::logic_error("encode: value %" + std::to_string(r) + " has no definition");
@@ -235,16 +275,13 @@ void encode(const MutableFunction& fn, nir::Module& out) {
 					r = idOf[r];
 				}
 			});
-			forEachBlock(copy, [&](uint32_t& uid) { uid = newBlock[uid]; });
-			if (!copy.list.empty()) {
-				copy.inst.c = out.addExtra(copy.list);
-			}
-			out.insts.push_back(copy.inst);
+			forEachBlock(inst, list, [&](uint32_t& uid) { uid = newBlock[uid]; });
+			out.insts.push_back(inst);
 			if (fn.hasLocations) {
-				out.debugInstLocations.push_back(copy.location);
+				out.debugInstLocations.push_back(mi.location);
 			}
 			if (fn.hasRegions) {
-				out.debugInstRegions.push_back(copy.region);
+				out.debugInstRegions.push_back(mi.region);
 			}
 		}
 	}

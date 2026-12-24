@@ -2,6 +2,7 @@
 
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/nir/Operands.hpp"
+#include "nautilus/passes/WordList.hpp"
 #include <cstdint>
 #include <vector>
 
@@ -15,7 +16,7 @@ namespace nautilus::passes {
 /// instruction that has a list is 0; `encode` writes the list and the offset.
 struct MInst {
 	nir::Inst inst {};
-	std::vector<uint32_t> list;
+	WordList list;
 	uint32_t uid = nir::NONE;
 	/// The debug location and region of the instruction (indices in the module's debug sections), if it has any.
 	uint32_t location = nir::NONE;
@@ -79,10 +80,9 @@ void forEachValue(const MInst& mi, F&& f) {
 
 /// Calls `f(uint32_t&)` for every block uid of the instruction: the targets of `br` and `condbr` and the landing pad of
 /// an unwind entry (`NO_UNWIND` and `NO_CLEANUP` are not blocks and are skipped). With a const instruction `f` gets
-/// const references.
-template <class Mi, class F>
-void forEachBlock(Mi& mi, F&& f) {
-	auto& inst = mi.inst;
+/// const references. The second form takes the instruction and its list.
+template <class InstT, class WordT, class F>
+void forEachBlock(InstT& inst, WordT* list, F&& f) {
 	auto unwind = [&](auto& entry) {
 		if (entry != nir::NO_UNWIND && entry != nir::NO_CLEANUP) {
 			f(entry);
@@ -94,11 +94,11 @@ void forEachBlock(Mi& mi, F&& f) {
 		break;
 	case nir::Op::CondBr:
 		f(inst.b);
-		f(mi.list[2 + mi.list[1]]);
+		f(list[2 + list[1]]);
 		break;
 	case nir::Op::Call:
 	case nir::Op::CallIndirect:
-		unwind(mi.list[1 + mi.list[0]]);
+		unwind(list[1 + list[0]]);
 		break;
 	case nir::Op::Div:
 	case nir::Op::Rem:
@@ -109,6 +109,10 @@ void forEachBlock(Mi& mi, F&& f) {
 	default:
 		break;
 	}
+}
+template <class Mi, class F>
+void forEachBlock(Mi& mi, F&& f) {
+	forEachBlock(mi.inst, mi.list.data(), f);
 }
 
 /// A module with the tables of `in` and no function bodies, ready for `encode`: the signatures have their parameter
@@ -123,8 +127,26 @@ MutableFunction decode(const nir::Module& m, uint32_t f);
 /// `std::logic_error` if a reachable instruction uses a value that has no definition.
 void encode(const MutableFunction& fn, nir::Module& out);
 
-/// The block successors of the terminator of `block` (block uids): none for `ret` and `resume`.
-std::vector<uint32_t> successors(const MBlock& block);
+/// Appends function `f` of `in` to `out` as it is; `out` has the tables of `in` (`copyForRewrite`).
+void copyFunction(const nir::Module& in, uint32_t f, nir::Module& out);
+
+/// Whether a terminator of function `f` branches to its own block or an earlier one: without that it has no loop.
+bool hasBackEdge(const nir::Module& m, uint32_t f);
+
+/// Calls `f(uint32_t uid)` for the block successors of the terminator of `block`: none for `ret` and `resume`.
+template <class F>
+void forEachSuccessor(const MBlock& block, F&& f) {
+	if (block.insts.empty()) {
+		return;
+	}
+	const auto& t = block.terminator();
+	if (t.inst.op == static_cast<uint16_t>(nir::Op::Br)) {
+		f(t.inst.a);
+	} else if (t.inst.op == static_cast<uint16_t>(nir::Op::CondBr)) {
+		f(t.inst.b);
+		f(t.list[2 + t.list[1]]);
+	}
+}
 
 /// Replaces every use of the values in `subst` (uid to reference) by their replacement, following chains. Entries
 /// that are `NONE` are not substituted.

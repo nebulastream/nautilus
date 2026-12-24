@@ -32,7 +32,7 @@ struct ExtensionEntry {
 std::vector<ExtensionEntry> extensionEntries(const Module& m);
 
 /// A copy of `m` with image-local extension ids and the `extensions` section of `extensionEntries`.
-Module toImageIds(const Module& m);
+Module toImageIds(Module m);
 
 struct IdError {
 	DiagCode code;

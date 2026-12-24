@@ -43,16 +43,15 @@ kernel void sharedAtomics(device u8* v0 [[buffer(0)]], device u8* v1 [[buffer(1)
 	atomic_fetch_add_explicit((threadgroup atomic_uint*)(v2), v4, memory_order_relaxed);
 	naut_atomic_add_float(v3, 0.25f);
 	threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
-	const bool v15 = v4 == 0u;
-	if (v15) {
-		const u32 v18 = *(threadgroup u32*)(v2);
-		const u32 v19 = naut.block_.x;
-		const u64 v20 = u64(v19);
-		const u64 v21 = v20 * 4ul;
-		device u8* const v22 = v0 + i64(v21);
-		*(device u32*)(v22) = v18;
-		const float v24 = *(threadgroup float*)(v3);
-		device u8* const v25 = v1 + i64(v21);
-		*(device float*)(v25) = v24;
+	if (v5) {
+		const u32 v17 = *(threadgroup u32*)(v2);
+		const u32 v18 = naut.block_.x;
+		const u64 v19 = u64(v18);
+		const u64 v20 = v19 * 4ul;
+		device u8* const v21 = v0 + i64(v20);
+		*(device u32*)(v21) = v17;
+		const float v23 = *(threadgroup float*)(v3);
+		device u8* const v24 = v1 + i64(v20);
+		*(device float*)(v24) = v23;
 	}
 }

@@ -39,11 +39,12 @@ extern "C" __global__ void loopHostArrays(u32 v0, u8* v1, u8* v2, u8* v3) {
 extern "C" __global__ void hostArraysMax(u64 v0, u64 v1, u8* v2, u8* v3) {
 	u64 v15;
 	u32 v16;
+	u8* v29;
+	u32 v37;
 	u32 v38;
-	u32 v39;
-	u32 v55;
-	u32 v61;
-	u32 v62;
+	u32 v51;
+	u32 v57;
+	u32 v58;
 	u8* const v4 = (u8*)naut_shared + 0u;
 	const u32 v5 = threadIdx.x;
 	const u32 v6 = blockIdx.x;
@@ -73,65 +74,59 @@ extern "C" __global__ void hostArraysMax(u64 v0, u64 v1, u8* v2, u8* v3) {
 			break;
 		}
 	}
-	const u64 v28 = u64(v5);
-	const u64 v29 = v28 * 4ull;
-	u8* const v30 = v4 + i64(v29);
-	*(u32*)(v30) = v16;
+	const u64 v28 = v12 * 4ull;
+	v29 = v4 + i64(v28);
+	*(u32*)(v29) = v16;
 	__syncthreads();
-	const bool v33 = v5 < 16u;
-	if (v33) {
-		const u32 v36 = v5 + 16u;
-		v38 = v36;
-		v39 = v16;
+	const bool v32 = v5 < 16u;
+	if (v32) {
+		const u32 v35 = v5 + 16u;
+		v37 = v35;
+		v38 = v16;
 		while (true) {
-			const bool v40 = v38 < 256u;
-			if (v40) {
-				const u64 v42 = u64(v38);
-				const u64 v43 = v42 * 4ull;
-				u8* const v44 = v4 + i64(v43);
-				const u32 v45 = *(u32*)(v44);
-				const bool v46 = v39 < v45;
-				const u32 v47 = v46 ? v45 : v39;
-				const u32 v48 = v38 + 16u;
-				v38 = v48;
-				v39 = v47;
+			const bool v39 = v37 < 256u;
+			if (v39) {
+				const u64 v41 = u64(v37);
+				const u64 v42 = v41 * 4ull;
+				u8* const v43 = v4 + i64(v42);
+				const u32 v44 = *(u32*)(v43);
+				const bool v45 = v38 < v44;
+				const u32 v46 = v45 ? v44 : v38;
+				const u32 v47 = v37 + 16u;
+				v37 = v47;
+				v38 = v46;
 			} else {
 				break;
 			}
 		}
-		const u64 v50 = u64(v5);
-		const u64 v51 = v50 * 4ull;
-		u8* const v52 = v4 + i64(v51);
-		*(u32*)(v52) = v39;
-		v55 = v39;
+		*(u32*)(v29) = v38;
+		v51 = v38;
 	} else {
-		v55 = v16;
+		v51 = v16;
 	}
 	__syncthreads();
-	const bool v57 = v5 == 0u;
-	if (v57) {
-		v61 = 1u;
-		v62 = v55;
+	const bool v53 = v5 == 0u;
+	if (v53) {
+		v57 = 1u;
+		v58 = v51;
 		while (true) {
-			const bool v63 = v61 < 16u;
-			if (v63) {
-				const u64 v65 = u64(v61);
-				const u64 v66 = v65 * 4ull;
-				u8* const v67 = v4 + i64(v66);
-				const u32 v68 = *(u32*)(v67);
-				const bool v69 = v62 < v68;
-				const u32 v70 = v69 ? v68 : v62;
-				const u32 v71 = v61 + 1u;
-				v61 = v71;
-				v62 = v70;
+			const bool v59 = v57 < 16u;
+			if (v59) {
+				const u64 v61 = u64(v57);
+				const u64 v62 = v61 * 4ull;
+				u8* const v63 = v4 + i64(v62);
+				const u32 v64 = *(u32*)(v63);
+				const bool v65 = v58 < v64;
+				const u32 v66 = v65 ? v64 : v58;
+				const u32 v67 = v57 + 1u;
+				v57 = v67;
+				v58 = v66;
 			} else {
 				break;
 			}
 		}
-		const u32 v73 = blockIdx.x;
-		const u64 v74 = u64(v73);
-		const u64 v75 = v74 * 4ull;
-		u8* const v76 = v2 + i64(v75);
-		*(u32*)(v76) = v62;
+		const u64 v69 = v7 * 4ull;
+		u8* const v70 = v2 + i64(v69);
+		*(u32*)(v70) = v58;
 	}
 }

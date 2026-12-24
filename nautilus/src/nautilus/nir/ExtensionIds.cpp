@@ -149,10 +149,9 @@ std::vector<ExtensionEntry> extensionEntries(const Module& m) {
 	return entries;
 }
 
-Module toImageIds(const Module& source) {
+Module toImageIds(Module m) {
 	auto& registry = ext::ExtensionRegistry::instance();
-	auto entries = extensionEntries(source);
-	Module m = source;
+	auto entries = extensionEntries(m);
 	// position of each operation and type entry among the entries of its kind
 	std::map<std::string, uint32_t> opRank, typeRank;
 	uint32_t ops = 0, types = 0;
