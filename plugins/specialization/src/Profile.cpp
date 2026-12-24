@@ -120,12 +120,12 @@ bool ConditionProfile::branch(val<bool> condition, std::source_location location
 
 // ---- branches and assumptions --------------------------------------------------------------------------------------
 
-void BranchProfile::enter(std::source_location location) {
+ProfileDecision BranchProfile::decision(const std::source_location& location) const {
 	auto* context = SpecializationContext::current();
 	if (context == nullptr) {
-		return;
+		return {};
 	}
-	const auto decision = context->decisionFor(this, location, [this](SpecializationMode mode) {
+	return context->decisionFor(this, location, [this](SpecializationMode mode) {
 		ProfileDecision d;
 		d.kind = ProfileDecision::Branch;
 		if (mode != SpecializationMode::Generic && !wasEntered()) {
@@ -133,6 +133,10 @@ void BranchProfile::enter(std::source_location location) {
 		}
 		return d;
 	});
+}
+
+void BranchProfile::enter(std::source_location location) {
+	const auto decision = this->decision(location);
 	if (decision.action == ProfileDecision::Generic) {
 		return;
 	}
@@ -152,18 +156,20 @@ bool Assumption::isCurrentlyValid() const noexcept {
 	return __atomic_load_n(&valid_, __ATOMIC_ACQUIRE);
 }
 
-bool Assumption::isValid(std::source_location location) {
+ProfileDecision Assumption::decision(const std::source_location& location) const {
+	const auto decide = [this](SpecializationMode) {
+		ProfileDecision d;
+		d.kind = ProfileDecision::Fact;
+		d.action = isCurrentlyValid() ? ProfileDecision::Speculate : ProfileDecision::Generic;
+		return d;
+	};
 	auto* context = SpecializationContext::current();
-	if (context != nullptr) {
-		const auto decision = context->decisionFor(this, location, [this](SpecializationMode) {
-			ProfileDecision d;
-			d.kind = ProfileDecision::Fact;
-			d.action = isCurrentlyValid() ? ProfileDecision::Speculate : ProfileDecision::Generic;
-			return d;
-		});
-		if (decision.action != ProfileDecision::Speculate) {
-			return false; // for good: an invalidation is final
-		}
+	return context == nullptr ? decide(SpecializationMode::Generic) : context->decisionFor(this, location, decide);
+}
+
+bool Assumption::isValid(std::source_location location) {
+	if (SpecializationContext::current() != nullptr && decision(location).action != ProfileDecision::Speculate) {
+		return false; // for good: an invalidation is final
 	}
 	val<bool*> address(&valid_);
 	val<bool> valid = *address;

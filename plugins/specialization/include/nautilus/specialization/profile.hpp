@@ -21,6 +21,11 @@ namespace nautilus {
 // node), as a Truffle node holds its profiles. A profile only ever gets more general (nothing seen, one value, a few,
 // any), so the recompilations it causes are bounded. The `location` parameters are for reports (`Speculation`).
 
+namespace details {
+/// The decisions of the profiles, for front ends that build the guards themselves (nautilus/c/specialization.h).
+struct ProfileAccess;
+} // namespace details
+
 // Profiling context to manage profiling settings
 class ProfilingContext {
 public:
@@ -52,12 +57,15 @@ public:
 private:
 	details::ProfileDecision decide(SpecializationMode mode) const;
 	details::ProfileDecision decision(const std::source_location& location) const;
+	friend struct details::ProfileAccess;
 };
 
 // Profile of code that is expected not to run (an error path, a rare case): call `enter()` as its first statement.
 // While it was never entered, entering it deoptimizes, so that nothing of it flows into the specialized code behind it.
 class BranchProfile {
 	std::atomic<bool> entered_ {false};
+	details::ProfileDecision decision(const std::source_location& location) const;
+	friend struct details::ProfileAccess;
 
 public:
 	void enter(std::source_location location = std::source_location::current());
@@ -76,6 +84,8 @@ public:
 // no memory.
 class Assumption {
 	bool valid_ = true;
+	details::ProfileDecision decision(const std::source_location& location) const;
+	friend struct details::ProfileAccess;
 
 public:
 	Assumption() = default;
@@ -146,6 +156,21 @@ private:
 	const uint32_t bits_;
 	std::atomic<uint64_t> low_ {~uint64_t {0}};
 	std::atomic<uint64_t> high_ {0};
+};
+
+struct ProfileAccess {
+	static ProfileDecision decide(const ConditionProfile& profile, const std::source_location& location) {
+		return profile.decision(location);
+	}
+	static ProfileDecision decide(const BranchProfile& profile, const std::source_location& location) {
+		return profile.decision(location);
+	}
+	static ProfileDecision decide(const Assumption& assumption, const std::source_location& location) {
+		return assumption.decision(location);
+	}
+	static bool* flagOf(Assumption& assumption) noexcept {
+		return &assumption.valid_;
+	}
 };
 
 /// The runtime functions of the profiles. The `missed` ones also count a failed guard.

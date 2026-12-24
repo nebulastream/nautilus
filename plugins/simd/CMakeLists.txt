@@ -19,6 +19,11 @@ endif ()
 
 target_sources(nautilus-simd PRIVATE ${SIMD_SOURCES})
 
+# the C API of the plugin, nautilus/c/simd.h, for libnautilus-c (NAUTILUS_C_API_PLUGINS)
+if (ENABLE_TRACING)
+    target_sources(nautilus-simd PRIVATE src/SimdCApi.cpp)
+endif ()
+
 target_include_directories(nautilus-simd PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include/>)

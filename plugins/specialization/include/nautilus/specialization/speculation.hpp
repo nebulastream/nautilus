@@ -9,6 +9,7 @@
 #include <source_location>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 /// Speculative optimization in the style of Truffle: code is compiled for what its profiles have seen, guards check
@@ -114,6 +115,11 @@ public:
 		return decisions_.emplace(profile, decision).first->second;
 	}
 
+	/// The place of the first use of `profile`, where a `source_location` cannot say it: in another language.
+	void setPlace(const void* profile, std::string file, uint32_t line) {
+		places_.try_emplace(profile, std::move(file), line);
+	}
+
 	/// What the code compiled in this context so far relies on, sorted by place.
 	[[nodiscard]] std::vector<Speculation> speculations() const;
 
@@ -122,6 +128,7 @@ private:
 	Deoptimizations* deoptimizations_;
 	SpecializationContext* outer_;
 	std::unordered_map<const void*, details::ProfileDecision> decisions_;
+	std::unordered_map<const void*, std::pair<std::string, uint32_t>> places_;
 };
 
 /// The code that a failed guard gives up on: from the guard to the end of the innermost scope. Behind the scope the

@@ -133,6 +133,13 @@ class SpecializedModule {
 public:
 	explicit SpecializedModule(const engine::NautilusEngine& engine, SpecializationOptions options = {},
 	                           std::source_location location = std::source_location::current());
+	/// Makes a version by itself, for a module that is not made of `val` functions (nautilus/c/specialization.h):
+	/// called once per version, in its `SpecializationContext`. The result lives as long as the version. Nothing can be
+	/// registered then; calls go through `enter()`.
+	using CompileVersion = std::function<std::shared_ptr<void>()>;
+	SpecializedModule(const engine::NautilusEngine& engine, CompileVersion compileVersion,
+	                  SpecializationOptions options = {},
+	                  std::source_location location = std::source_location::current());
 	/// Waits for a compilation that is running; one that is queued does not start. No call may be running.
 	~SpecializedModule();
 	SpecializedModule(const SpecializedModule&) = delete;
@@ -163,6 +170,11 @@ public:
 	template <typename Signature>
 	[[nodiscard]] SpecializedModuleFunction<Signature> getFunction(std::string_view name) {
 		return SpecializedModuleFunction<Signature>(this, indexOf(name, typeid(Signature)));
+	}
+
+	/// Of a module with a `CompileVersion`: what it returned for the version that the call which starts now runs.
+	[[nodiscard]] void* enter() {
+		return versionOfCall().custom.get();
 	}
 
 	/// Compiles for what the profiles have seen so far, on this thread, and returns when that version is installed.
@@ -227,6 +239,7 @@ private:
 		std::vector<Speculation> speculations;
 		std::optional<engine::CompiledModule> module; // set before the version is installed
 		std::vector<std::unique_ptr<AnyFunction>> functions;
+		std::shared_ptr<void> custom; // instead of the two, with a `CompileVersion`
 
 		[[nodiscard]] uint64_t events() const noexcept {
 			return (mode == SpecializationMode::Profile ? calls : deoptimizations.count)
@@ -298,6 +311,7 @@ private:
 	const engine::NautilusEngine& engine_;
 	SpecializationOptions options_;
 	bool automatic_;
+	CompileVersion compileVersion_;
 	std::vector<Declaration> declarations_;
 	const std::shared_ptr<Ticket> ticket_;
 

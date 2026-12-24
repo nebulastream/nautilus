@@ -144,6 +144,16 @@ cmake -DENABLE_C_API_SHARED_LIBRARY=ON -DNAUTILUS_C_API_PLUGINS=all ...         
 cmake -DENABLE_C_API_SHARED_LIBRARY=ON "-DNAUTILUS_C_API_PLUGINS=std;simd" ...
 ```
 
+What host code needs besides the intrinsics is in a header of the plugin, which must be linked in or part of
+`libnautilus-c`:
+
+| Header | Content |
+|---|---|
+| `nautilus/c/simd.h` | the width of the vectors of the CPU |
+| `nautilus/c/specialization.h` | profiles, assumptions, and modules that are compiled again for what their [profiles](specialization.md) saw |
+| `nautilus/c/gpu.h` | the devices of the [GPU plugin](gpu.md) and their memory |
+| `nautilus/c/profiling.h` | [hardware counters and the sampler](profiling.md) |
+
 ## Names and runtime bindings
 
 A module can refer to things outside of it in ways that survive a restart of the process:
