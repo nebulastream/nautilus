@@ -46,11 +46,11 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   argument why that needs no global liveness is at `coalesceBlockArguments`. `sum += a[i]` is 5 dispatches per iteration
   (10 before). The cases that must not be folded are in `nautilus/test/data/nir-run/` (`coalescing.nir`, `addressing.nir`), the shape
   of the bytecode in `TBCNirLoweringShapeTest.cpp`. Look at it with `dump.after_tbc_generation`.
-- Vector operations (13 §5.12): `mlir/MLIRVectorLowering.cpp` maps them to `vector` and LLVM intrinsics;
-  `asmjit/X64VectorLowering.cpp` (AVX-512 and AVX2) and `asmjit/A64VectorLowering.cpp` (NEON) lower what
-  `VectorTarget::legal` promises, so change both together. In a function with vectors, x86 code must not use the legacy
-  form of a scalar float instruction (`useVexForScalars`): it merges with the dirty upper half of its register and made
-  ordered sums 30 times slower. `tbc` and `cpp` see the expansion only.
+- Extension operations: a plugin gives `asmjit` an `ExtensionLowering` (`asmjit/AsmJitExtensionLowering.hpp`) and `mlir`
+  a `NirExtensionHooks` entry; `tbc` and `cpp` have none, so a plugin expands its operations for them in a required
+  `legalization` pass. The SIMD plugin does both (`plugins/simd/src/backends/`, `plugins/AGENTS.md`). In a function with
+  vectors, x86 code must not use the legacy form of a scalar float instruction (`useVexForScalars`): it merges with the
+  dirty upper half of its register and made ordered sums 30 times slower.
 - A new opcode goes into the lists of `TBCOpcodes.hpp`, `TBCHandlers.hpp` and `jit/TBCStencilSource.cpp`; then run
   `tools/stencils/build_stencils.py` (all three targets, no cross toolchain needed) and commit the tables separately.
 - Run time of every backend against 0.3 on the loop kernels: `nautilus-asm-kernels run 5 "" tbc` (or `tbc-jit`,
@@ -87,8 +87,8 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   with `MLIRIntrinsicManager::addIntrinsic`, which also adapts it to the 0.3 lowering. The NIR lowering looks a handler up by
   the address of the native function, for external callees as for intrinsic ones (the plugins register by address; only
   atomics and `assume` are in the `ExtensionRegistry`). A handler that reads the address of a traced pointer operand finds
-  it in the `llvm.inttoptr` of an `arith.constant` (`simd` shuffle). `NirExtensionHooks` is the hook for the MLIR type and
-  the lowering of an extension type and operation (M6.5); nothing is registered by the core.
+  it in the `llvm.inttoptr` of an `arith.constant`. `NirExtensionHooks` is the hook for the MLIR type and
+  the lowering of an extension type and operation (M6.5); nothing is registered by the core, the SIMD plugin uses it.
 - **Code quality of `mlir`** (`MLIRCodeQualityTest.cpp` holds each point):
   - The host target machine uses the small code model and PIC. LLVM's default for a JIT is the large one, and
     `LLJIT` only corrects it when it creates the linking layer itself. Then nothing the module merely declares may be

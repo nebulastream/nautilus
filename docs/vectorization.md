@@ -1,9 +1,12 @@
 # Loop Vectorization
 
 A loop that reads columns row by row can be compiled to vector instructions: 8 or 16 rows at a time with AVX-512, 4 or
-8 with AVX2, 2 or 4 with NEON. You write the scalar loop as before and turn on one option:
+8 with AVX2, 2 or 4 with NEON. The pass is part of the [SIMD plugin](simd.md). Link `nautilus-simd`, include its header
+so that the plugin registers itself, write the scalar loop as before and turn on one option:
 
 ```cpp
+#include <nautilus/simd/plugin.hpp>
+
 engine::Options options;
 options.setOption("simd.vectorize", true);
 auto engine = engine::NautilusEngine(options);
@@ -25,7 +28,8 @@ The compiled function has two loops: one over vectors of rows, and after it your
 range of memory that the loop writes overlaps another one that it uses, your loop does all rows. The results are bit by
 bit those of the scalar loop. In particular floats are added in the order of the rows.
 
-This is a pass on the NIR of a function, unlike the [`simd` plugin](simd.md), with which you write vector code yourself.
+The other half of the plugin is [`val<vec<T>>`](simd.md), with which you write vector code yourself. The pass writes the
+same operations. In a program without the plugin the option does nothing.
 
 ## What is vectorized
 

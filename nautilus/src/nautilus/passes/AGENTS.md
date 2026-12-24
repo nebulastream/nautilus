@@ -11,8 +11,6 @@ use it without the engine.
 | `MutableFunction.*` | `decode`/`encode`: a function as blocks of instructions with stable uids, written back with dense ids, landing pads last in the order of their first reference, unreachable blocks dropped |
 | `Cfg.*` | CFG over normal edges, dominators, natural loops (innermost first), `ensurePreheader` |
 | `Licm.cpp`, `StrengthReduction.cpp`, `Inline.cpp` | the three core optional passes; `Passes.*` builds them from the options |
-| `Vectorize.cpp`, `InstEmitter.hpp` | the loop vectorizer (`ir.vectorize`): two rounds of recognition (the first finds the widest element), then the loop. The comment at the top is the design |
-| `LegalizeVectors.cpp`, `VectorTarget.*` | expands vector operations a target does not lower; which ones and how wide its vectors are |
 
 ## Rules that are easy to break
 
@@ -31,18 +29,8 @@ use it without the engine.
 - **Pipeline wiring is in `compiler/CompilationPipeline.cpp`** (`runLoweringPasses`, `runRequiredPluginPasses`). Required
   `afterConversion` plugin passes run once in `traceToNir`; everything else runs per compile in `compileIR`, on a copy,
   so tier 1 can run what tier 0 (latency-critical) skipped.
-- **The vectorizer changes no result.** Not the order of a float sum, not a byte outside of what the scalar loop
-  writes, not an access that a branch guards. A new pattern needs a kernel in `nautilus/test/common/VectorKernels.hpp`,
-  which runs against the evaluator with random, short and overlapping columns (`VectorizeTest.cpp`) and on every backend
-  (`VectorizeBackendTest.cpp`); every operation on every shape is in `VectorOpsBackendTest.cpp`. Check that a test
-  notices when you remove the check that you added.
-  An access that must not happen shows only when it traps: extend the test with unmapped pages in
-  `VectorizeBackendTest.cpp` with it.
-- **`core.vend` is a hint.** Passes after the vectorizer may move vectors across it; `LegalizeVectors.cpp`, which runs
-  last, drops it where a vector is live. Do not rely on its position in between.
-- **512-bit operations slow down scalar float adds beside them** (Intel, port 1 closed), so loops with an ordered float
-  sum use at most 32 bytes. Measure with 0%, 1%, 50%, 99% and 100% of the rows kept: each has its own bottleneck.
-- **Masks are cheap, not free:** build them with `maskAnd` and `maskOr`, which leave out what cannot change a mask.
+- **The loop vectorizer** and the legalizer of vector operations are passes of the SIMD plugin; their rules are in
+  `plugins/AGENTS.md`.
 - **Tests.** `nautilus/test/nir-tests/PassTest.cpp` (structure, `NIR_PASS_PRINT=1 ctest -V -R <name>` prints the result),
   `nautilus/test/data/nir-run/*.nir` (every file also runs with all three passes on, `nir-run-*-optional-*`),
   `nautilus/test/pass-tests/` (plugin hooks, a binary of its own because the registry is process-wide).

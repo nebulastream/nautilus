@@ -493,8 +493,8 @@ PRs 3 and 5 run in parallel; PR 4 needs both; PR 7 runs beside PR 4.
   and `IRLocationMap`), `compiler/Frame.hpp`, every backend's 0.3 lowering
   provider (including `plugins/gpu`'s `GPULoweringProviderBase` and its
   CUDA and Metal providers), the 0.3 versions of the plugin AsmJit and
-  MLIR intrinsic handlers (`plugins/simd/src/AsmJitVectorIntrinsics.*`,
-  `plugins/builtin/src/prefetch/AsmJitPrefetchIntrinsics.*`,
+  MLIR intrinsic handlers
+  (`plugins/builtin/src/prefetch/AsmJitPrefetchIntrinsics.*`,
   `plugins/*/src/MLIR*Intrinsics.*`; their NIR versions come with M4.4
   and M4.5),
   `IRPassBenchmark`, `test/ir-pass-tests/`, the `ir::IRGraph` forward
@@ -1240,20 +1240,22 @@ criteria: [03 §6](03-conversion-and-passes.md).
   inlined it (13 §4.4.3: the name refers to one module while the importer is linked).
 
 #### M3.8a Loop vectorizer · L · deps: M3.8, M4.7
-- **Builds:** vector types and operations of the core ([13 §5.12](13-nir-spec.md)),
-  the pass that writes them ([03 §5](03-conversion-and-passes.md)), their
-  expansion, and lowerings in `mlir` and `asmjit`.
-- **Files:** `extensions/VectorOps.*`, `passes/Vectorize.cpp`,
-  `passes/LegalizeVectors.cpp`, `passes/VectorTarget.*`,
-  `backends/mlir/MLIRVectorLowering.cpp`,
-  `backends/asmjit/X64VectorLowering.*`, `backends/asmjit/A64VectorLowering.*`.
+- **Builds:** vector types and operations of the SIMD plugin
+  ([13 §5.12](13-nir-spec.md)), the pass that writes them
+  ([03 §5](03-conversion-and-passes.md)), their expansion, lowerings in
+  `mlir` and `asmjit`, and `val<vec<T>>` on top of the same operations. This
+  is the SIMD part of M6.5 and M6.6: extension types and operations through
+  tracer and conversion, and the ring buffer removed.
+- **Files:** `plugins/simd/src/vector/` (`VectorOps`, `Vectorize`,
+  `LegalizeVectors`, `VectorTarget`), `plugins/simd/src/backends/`,
+  `plugins/simd/src/vector.cpp`; in the core
+  `backends/asmjit/AsmJitExtensionLowering.*` and `NirExtensionHooks`.
 - **Done when:** every kernel of `VectorKernels.hpp` computes on every
   backend what the scalar loop does, `asmjit` is within 1.5x of `mlir` on
   the vectorized loops, and a compile without the option does no work for it.
 - **Not done:** the profit on AArch64 has not been measured; group updates
-  are experimental (`ir.vectorize.groupUpdates`); loops with ordered float
-  sums and nothing else, early exits and nested loops stay scalar; the
-  `simd` plugin keeps its own types.
+  are experimental (`simd.vectorize.groupUpdates`); loops with ordered float
+  sums and nothing else, early exits and nested loops stay scalar.
 
 #### M3.9 Plugin pass hooks · S · deps: M3.7
 - **Builds:** `afterConversion` and `beforeLowering` with required/optional

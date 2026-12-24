@@ -351,11 +351,12 @@ internal form below this point ([05](05-backends.md)).
   A compile is *latency-critical* when it is the tier-0 compile of a module
   that is promoted; `ir.runOptimizationPasses` overrides.
 - **Plugin passes** register at named points (`afterConversion`,
-  `beforeLowering`), each marked *required* (correctness, for example the GPU
+  `afterInlining`, `beforeLowering`, `legalization`), each marked *required* (correctness, for example the GPU
   partition pass of [17 §4.5](17-gpu.md)) or *optional*. Only required passes run on
   latency-critical compiles, so a plugin cannot silently put a fixed-point
   pass back on the critical path.
-- **Loop vectorizer** (`ir.vectorize`, off by default, `passes/Vectorize.cpp`).
+- **Loop vectorizer** (`simd.vectorize`, off by default), an optional pass of
+  the SIMD plugin (`plugins/simd/src/vector/Vectorize.cpp`) and its largest.
   A loop over the rows of columns gets a loop over vectors of rows in front
   of it, written with the vector operations of [13 §5.12](13-nir-spec.md);
   the original loop does the rows that are left, or all of them when ranges
@@ -365,8 +366,10 @@ internal form below this point ([05](05-backends.md)).
   gain there). Vectors are values and branches of the body are masks, so NIR
   needs no nested regions for it. Results are bit by bit those of the scalar
   loop, float sums included; loops with such a sum use vectors of at most 32
-  bytes, beside which the CPU adds scalars at full speed. It runs per backend and CPU, on a copy, last of
-  the core passes; legalization then expands what the target lacks.
+  bytes, beside which the CPU adds scalars at full speed. It runs per
+  backend and CPU, on a copy, at the point `afterInlining`; the required
+  pass `simd.legalize` at `legalization`, last of all, then expands what the
+  target lacks.
   User documentation: [`docs/vectorization.md`](../../vectorization.md).
 - **Analyses** come from `BlockRecord`, the derived loop table and
   `useCount`; plugins do not recompute them.

@@ -4,7 +4,9 @@
 
 Nautilus provides SIMD (Single Instruction, Multiple Data) support through the `val<vec<T>>` type. This is a specialization of `val<T>` that operates on fixed-width vectors of arithmetic values, allowing multiple elements to be processed in parallel with a single operation.
 
-The SIMD plugin automatically selects the optimal vector width for the current hardware at **runtime** using CPU feature detection (SSE2, AVX, AVX-512, or ARM NEON). Since Nautilus is a JIT compiler, this means the generated code always uses the widest SIMD registers available on the actual CPU, even if the Nautilus library itself was compiled without specific ISA flags. All vector operations integrate with the Nautilus tracing and compilation pipeline, so functions using SIMD vectors are traced, optimized, and compiled just like scalar code.
+The SIMD plugin automatically selects the optimal vector width for the current hardware at **runtime** using CPU feature detection (SSE, AVX2, AVX-512, or ARM NEON). Since Nautilus is a JIT compiler, this means the generated code always uses the widest SIMD registers available on the actual CPU, even if the Nautilus library itself was compiled without specific ISA flags. All vector operations integrate with the Nautilus tracing and compilation pipeline, so functions using SIMD vectors are traced, optimized, and compiled just like scalar code.
+
+With this type you write vector code yourself. The plugin also has a pass that makes vector code out of scalar loops over columns: see [Loop Vectorization](vectorization.md). Both use the same vector operations.
 
 ```cpp
 #include <nautilus/vector.hpp>
@@ -25,6 +27,8 @@ val<vec<float>>    // vector of floats
 val<vec<double>>   // vector of doubles
 val<vec<int32_t>>  // vector of 32-bit integers
 val<vec<int64_t>>  // vector of 64-bit integers
+val<vec<uint32_t>> // vector of unsigned 32-bit integers
+val<vec<uint64_t>> // vector of unsigned 64-bit integers
 ```
 
 The convenience alias `Vector<T>` is equivalent to `val<vec<T>>`:
@@ -37,11 +41,11 @@ Vector<float> v = Vector<float>::Load(ptr);  // same as val<vec<float>>
 
 The number of lanes per vector is determined at **runtime** based on the widest SIMD instruction set supported by the current CPU:
 
-| Instruction Set | Register Width | `float` Lanes | `double` Lanes | `int32_t` Lanes | `int64_t` Lanes |
+| Instruction Set | Register Width | `float` Lanes | `double` Lanes | 32-bit Integer Lanes | 64-bit Integer Lanes |
 |-----------------|---------------|---------------|----------------|-----------------|-----------------|
-| AVX-512 | 512-bit | 16 | 8 | 16 | 8 |
+| AVX-512 (F, BW, DQ and VL) | 512-bit | 16 | 8 | 16 | 8 |
 | AVX / AVX2 | 256-bit | 8 | 4 | 8 | 4 |
-| SSE2 / NEON | 128-bit | 4 | 2 | 4 | 2 |
+| SSE / NEON | 128-bit | 4 | 2 | 4 | 2 |
 
 You can query the lane count at runtime:
 
@@ -59,7 +63,7 @@ constexpr size_t max_lanes = vec<float>::max_lanes;  // always 16
 
 ### Load
 
-Load a vector from contiguous memory. The pointer must point to at least `vec<T>::lanes` elements.
+Load a vector from contiguous memory. The pointer must point to at least `vec<T>::Lanes()` elements.
 
 ```cpp
 val<vec<float>> v = val<vec<float>>::Load(ptr);
@@ -89,20 +93,23 @@ Load elements from non-contiguous memory locations using an index array. Loads `
 val<vec<float>> v = val<vec<float>>::Gather(base_ptr, index_ptr);
 ```
 
-On the MLIR backend this is one `llvm.masked.gather` (AVX2 / AVX-512 `vpgatherdd`).
+The indices are signed. On AVX2 and AVX-512 this is one gather instruction (`vpgatherdd`, `vgatherdps`, …).
 
 ### Shuffle
 
-Pick lanes from two vectors: lane `i` of the result is lane `idx[i]` of the concatenation `(a, b)` — `a[idx[i]]` for `idx[i] < Lanes()`, else `b[idx[i] - Lanes()]`. `idx` is a host table of at least `Lanes()` entries in `[0, 2 * Lanes())`; it is read when the function is compiled and becomes the constant mask of an LLVM `shufflevector` (x86 `vpermt2d`, AArch64 `tbl`), so it must stay valid and unchanged until then.
+Pick lanes from two vectors: lane `i` of the result is lane `idx[i]` of the concatenation `(a, b)` — `a[idx[i]]` for `idx[i] < Lanes()`, else `b[idx[i] - Lanes()]`. `idx` is a host table of at least `Lanes()` entries in `[0, 2 * Lanes())`; it is read during the call, so a local array will do, and becomes part of the instruction (x86 `vpermt2d`, AArch64 `tbl`). An index outside of that range throws `std::out_of_range` when the function is traced.
 
 ```cpp
-static int32_t interleave[64]; // filled for the lane count before tracing
+int32_t interleave[vec<int32_t>::max_lanes];
+for (size_t i = 0; i < vec<int32_t>::Lanes(); ++i) {
+    interleave[i] = static_cast<int32_t>(i / 2 + (i % 2) * vec<int32_t>::Lanes());
+}
 val<vec<int32_t>> v = val<vec<int32_t>>::Shuffle(va, vb, interleave);
 ```
 
 ### Scatter
 
-Store elements to non-contiguous memory locations. Stores lane `i` to `base[indices[i]]`.
+Store elements to non-contiguous memory locations. Stores lane `i` to `base[indices[i]]`, one lane after the other: of two lanes with the same index, the later one stays.
 
 ```cpp
 v.Scatter(base_ptr, index_ptr);
@@ -110,7 +117,7 @@ v.Scatter(base_ptr, index_ptr);
 
 ### Compress-Store
 
-Write only the lanes whose mask bit is set, packed contiguously starting at `dst`, and return the number of elements written (the popcount of the mask). A lane is active when its mask element is non-zero, so the mask is typically produced by a comparison. This is the core primitive for stream compaction / filtering and lowers to `llvm.masked.compressstore` (AVX-512 `vcompressps`/`vpcompressd`) on the MLIR backend, falling back to a scalar packing loop elsewhere.
+Write only the lanes whose mask bit is set, packed contiguously starting at `dst`, and return the number of elements written (the popcount of the mask). Nothing behind them is written. A lane is active when any bit of its mask element is set, so the mask is typically produced by a comparison. This is the core primitive for stream compaction / filtering. It uses the compress instructions of AVX-512 (`vcompressps`, `vpcompressd`), a permutation from a table on AVX2, and a store per lane elsewhere.
 
 ```cpp
 // Keep only the elements greater than the threshold, packed contiguously.
@@ -126,7 +133,8 @@ val<int32_t> written = v.CompressStore(out_ptr, mask);
 Extract a single scalar value from a specific lane.
 
 ```cpp
-val<float> lane0 = v.Get(val<int32_t>(0));
+val<float> lane0 = v.Get(0);       // a lane known when the function is traced
+val<float> lanei = v.Get(i);       // a val<int32_t>
 ```
 
 ### Insert
@@ -134,8 +142,10 @@ val<float> lane0 = v.Get(val<int32_t>(0));
 Return a new vector with one lane replaced by a scalar value.
 
 ```cpp
-val<vec<float>> v2 = v.Set(val<int32_t>(0), val<float>(42.0f));
+val<vec<float>> v2 = v.Set(0, val<float>(42.0f));
 ```
+
+Prefer the literal index: it is one or two instructions, and one that is not a lane throws `std::out_of_range` when the function is traced. A `val` index goes through memory and counts modulo the number of lanes.
 
 ## Arithmetic Operations
 
@@ -152,6 +162,8 @@ auto quot = va / vb;   // element-wise division
 auto neg  = -va;       // element-wise negation
 auto abs  = va.Abs();  // element-wise absolute value
 ```
+
+Integers wrap around. A division of integers is made lane by lane, because no CPU has an instruction for it, and like the scalar one it throws `ArithmeticException` when a divisor is zero or the minimum is divided by -1.
 
 ### Compound Assignment
 
@@ -173,7 +185,7 @@ auto vmax = Max(va, vb);         // element-wise maximum
 auto vfma = Fma(va, vb, vc);    // element-wise a * b + c
 ```
 
-`Fma` is only available for floating-point types.
+`Fma` is only available for floating-point types and rounds once, on every backend. `Min(a, b)` is `b < a ? b : a` and `Max(a, b)` is `a < b ? b : a`: when a float lane is NaN or both are zero, the lane of `a` stays.
 
 ## Reductions
 
@@ -185,6 +197,8 @@ val<float> sum = v.ReduceAdd();   // sum of all lanes
 val<float> min = v.ReduceMin();   // minimum across all lanes
 val<float> max = v.ReduceMax();   // maximum across all lanes
 ```
+
+The lanes are joined half by half: lane `i` with lane `i + Lanes() / 2`, until one is left. For the sum of floats, where the order matters, the result is therefore the same on every backend, but it depends on the number of lanes and is not the sum in the order of the lanes.
 
 ## Comparison Operations
 
@@ -204,7 +218,7 @@ auto ge = (va >= vb);   // greater than or equal
 
 ### Blend
 
-Use a mask vector to select elements from two vectors. Where the mask bits are set, elements from the first vector are taken; otherwise elements from the second.
+Use a mask vector to select elements from two vectors. Where any bit of the mask element is set, the element of the first vector is taken; otherwise that of the second. For floats these are the bits and not the value: `-0.0` counts as set.
 
 ```cpp
 auto mask = va > val<vec<float>>::Broadcast(val<float>(0.0f));
@@ -227,6 +241,7 @@ auto result_xor = va ^ vb;   // bitwise XOR
 Left and right shift operators are available for integer vector types only.
 
 ```cpp
+// a shift amount counts modulo the width of an element
 val<vec<int32_t>> va = val<vec<int32_t>>::Load(a);
 val<vec<int32_t>> vb = val<vec<int32_t>>::Load(b);
 
@@ -288,13 +303,21 @@ val<float> gatherSum(val<const float*> base, val<const int32_t*> indices) {
 
 ## How It Works
 
-When the MLIR backend is enabled, vector operations are compiled to native SIMD instructions (SSE, AVX, AVX-512, or NEON) through the MLIR and LLVM compilation pipeline. The SIMD plugin registers an intrinsic handler that replaces traced vector operations with the corresponding LLVM vector dialect operations during code generation.
+The plugin adds vector types and operations to the intermediate representation of Nautilus ([NIR](plans/nautilus-0.4/13-nir-spec.md)). A `val<vec<T>>` in a traced function is a value like any other: it lives in a register, can be assigned in loops and branches, and there may be any number of them. The [loop vectorizer](vectorization.md) writes the same operations.
 
-The lane count is detected at runtime via CPU feature detection (cpuid on x86, feature registers on ARM). This means the JIT compiler always generates code for the widest available SIMD width, regardless of which ISA flags were used when compiling Nautilus itself.
+Each backend lowers them with what the CPU has:
 
-When the MLIR backend is not available, all vector operations fall back to portable scalar C++ implementations that produce correct results on any platform, without requiring hardware SIMD support.
+| Backend | Vector operations become |
+|---|---|
+| `asmjit` | AVX-512, AVX2 or NEON instructions |
+| `mlir` | LLVM vector operations, optimized with the rest of the function |
+| `cpp`, `tbc` | scalar code for each lane |
 
-**Lifetime of vector values in the scalar fallback.** The fallback implementations return their results in a per-thread ring of 32 slots per element type and lane count. A vector value therefore stays valid only until 32 further vector values of the same type are produced. Code that may run on a backend without the vector intrinsics (the interpreter, bytecode, C++, AsmJit for operations it does not lower) must keep that bound — for example, build loop-invariant vectors inside the loop body instead of before the loop (the MLIR backend, where vectors are SSA values, hoists them out again).
+A single operation that the CPU lacks, or a function with vectors wider than its registers, is expanded: to other vector operations if possible, otherwise to scalar code. On x86-64 without AVX2, `asmjit` expands everything. Results are bit by bit the same on all backends and in the interpreter, apart from the bits of a NaN that an operation makes.
+
+The number of lanes is fixed when a function is traced, and it is that of the CPU, not of the backend. `asmjit.enableIntrinsics=false` and `mlir.enableIntrinsics=false` turn off the vector instructions of a backend, and `simd.isa` limits them ([options](options.md)).
+
+Vectors need the default pipeline. With `tracing.nirTracer=false`, tracing one throws an exception. Functions cannot take or return them; pass a pointer.
 
 ## API Reference
 
@@ -314,8 +337,8 @@ When the MLIR backend is not available, all vector operations fall back to porta
 | `Store(val<T*> ptr)` | `void` | Store to contiguous memory |
 | `Scatter(val<T*> base, val<const int32_t*> idx)` | `void` | Store to non-contiguous memory |
 | `CompressStore(val<T*> dst, val<vec<T>> mask)` | `val<int32_t>` | Store active lanes packed contiguously; returns count written |
-| `Get(val<int32_t> idx)` | `val<T>` | Extract a single lane |
-| `Set(val<int32_t> idx, val<T> value)` | `val<vec<T>>` | Return vector with one lane replaced |
+| `Get(idx)` | `val<T>` | Extract a single lane; a literal or a `val<int32_t>` |
+| `Set(idx, val<T> value)` | `val<vec<T>>` | Return vector with one lane replaced |
 | `Abs()` | `val<vec<T>>` | Element-wise absolute value |
 | `ShrLogical(val<vec<T>> b)` | `val<vec<T>>` | Zero-filling right shift (integer types) |
 | `ReduceAdd()` | `val<T>` | Sum all lanes |

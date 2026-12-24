@@ -39,7 +39,7 @@ API_COMPAT = "nautilus-api-compat-tests"
 LLVM_IR = "nautilus-llvm-ir-test"
 PLUGINS = {
     "std": ["nautilus-std-tests"],
-    "simd": ["nautilus-simd-tests"],
+    "simd": ["nautilus-simd-tests", "nautilus-simd-nir-tests"],
     "builtin": ["nautilus-builtin-tests"],
     "specialization": ["nautilus-specialization-tests"],
     "inlining": ["nautilus-inlining-tests"],
@@ -201,7 +201,7 @@ def self_test():
         (["nautilus/src/nautilus/common/Arena.cpp"], [COMMON, EXECUTION], [FORMAT_CHECK]),
         (["nautilus/include/nautilus/val.hpp"], ALL, [FORMAT_CHECK]),
         (["plugins/std/src/string.cpp"], ["nautilus-std-tests"], [FORMAT_CHECK]),
-        (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-tests"], [FORMAT_CHECK]),
+        (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK]),
         (["nautilus/test/val-tests/ValueTest.cpp"], [VALUE], [FORMAT_CHECK]),
         (["nautilus/test/data/after_constant_folding/x.ir"], [TRACING], []),
         (["nautilus/test/data/nir-conformance/a.nir"], [NIR], []),
