@@ -10,7 +10,7 @@ if [ "${1:-}" = "--check" ]; then
 	trap 'rm -f "$output"' EXIT
 fi
 includes=("$root/nautilus/include")
-for plugin in simd specialization gpu profiling; do
+for plugin in simd specialization gpu profiling cache; do
 	includes+=("$root/plugins/$plugin/include")
 done
 # rustfmt looks for its settings in the working directory

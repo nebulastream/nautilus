@@ -336,35 +336,37 @@ All milestones are done. R-10 ended with the decision not to build it.
   a similar problem, since LLVM knows what `labs` computes, and marks calls of such functions `nobuiltin`.
 - Everything in the table of §9 is in the C API: `NautilusCallableRef` for calls by handle, tiers and promotion, plugins, the
   address of a function, guarantees of native callees, probabilities, and signatures. The plugins have `nautilus/c/simd.h`,
-  `specialization.h`, `gpu.h` and `profiling.h`.
-- Two bugs in lowerings for `mlir` that no test had reached. In `simd`, gather, scatter and vectors in memory assumed the
-  alignment of a whole vector, and crashed. In `std`, atomic loads and stores and relaxed fences did not compile. The tests
-  of `std` had never linked its lowerings.
+  `specialization.h`, `gpu.h`, `profiling.h` and `cache.h`.
+- `builder.h` takes values of the types of plugins, which only `ir.h` did.
+- The cache plugin reuses modules of the C API, which it passed by, and follows `NAUTILUS_OPTIONS`.
+- Atomic loads and stores and relaxed fences of `std` did not compile on `mlir`. The tests of the plugin had never linked its
+  lowerings.
 
 **In the crate.**
 
 | Design | Built |
 |---|---|
-| A plugin that the library lacks is `Error::Unavailable` | A build error with the place in the source for intrinsics. For the four plugins with C functions, the build script looks for the plugin in the library, because the linker would only name a symbol |
+| A plugin that the library lacks is `Error::Unavailable` | A build error with the place in the source for intrinsics. For the five plugins with C functions, the build script looks for the plugin in the library, because the linker would only name a symbol |
 | `Simd<T>`, `Atomic<T>`, `CounterSet`, `Kernel` | `Vector<T>` with `Mask<T>` and `VectorVar<T>`; atomics as methods of `Ptr`, because a type of its own would suggest that it is safe; `Counters`; a kernel is an ordinary function with `launch` |
-| `Val<i128>` | `Int128` and `Int128Var`: NIR has no such type, and a `Val` is one NIR value |
+| `Val<i128>` | `Int128` and `Int128Var`: the type belongs to the plugin `builtin`, and a `Val` has a type of the core |
 | GPU bodies are `unsafe` | A body is safe to pass and contains `unsafe` where it uses a pointer. It has no slices, whose checks call native code. `parallel_for` waits for the device; the versions that do not are `unsafe` |
 | `SpecializedFunction` | also `SpecializedModule`. A new version has to have the functions and signatures of the first. Modules and executables keep the profiles alive that their code points to |
 | `region()` has no counterpart | unchanged; probabilities have one now |
+| Caches and lints were not plugins yet | `cache` is supported with its two levels that do not need tracing; `lint` checks C++ code |
 | No MSRV | Rust 1.85 |
 
-**Copies of vectors.** Each result is copied from the ring to a stack slot. A sum of products over 4096 `f32` with 16 lanes, in a
-cloud session, against the same calls without copies, and a loop without vectors:
+**Vectors are values.** The plugins first returned pointers into rings of slots, and the crate copied every result to a stack
+slot, as §7 says. Since `simd.vec<T,N>` and `builtin.i128` are extension types, the crate uses their values directly. A sum of
+products over 4096 `f32` with 16 lanes, in a cloud session:
 
-| Backend | With copies | Without | Scalar loop |
+| Backend | With slots and copies | As values | Scalar loop |
 |---|---|---|---|
-| `mlir` | 267 ns | 267 ns | 2.1 µs |
-| `asmjit` | 11.7 µs | 9.9 µs | 2.1 µs |
-| `cpp` | 11.7 µs | 10.1 µs | 2.1 µs |
-| `tbc` | 45 µs | 27 µs | 31 µs |
+| `mlir` | 267 ns | 281 ns | 2.1 µs |
+| `asmjit` | 11.7 µs | 7.4 µs | 2.1 µs |
+| `cpp` | 11.7 µs | 7.5 µs | 8.5 µs |
+| `tbc` | 45 µs | 23 µs | 34 µs |
 
-LLVM removes the copies. On the other backends every operation is a call, so vectors do not pay off there with or without
-copies. The rule stays.
+LLVM had removed the copies already. `asmjit`, `cpp` and `tbc` call a function for each operation on vectors of this width.
 
 **Calls** through a handle take 20 ns (27 ns by name), direct ones 1 ns.
 

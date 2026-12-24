@@ -104,7 +104,7 @@ the runtime. Kernels exist in the NIR pipeline only; with `tracing.nirTracer=fal
 - After a change of a header in `nautilus/c/`, run `plugins/rust/bindgen/generate.sh`. CI compares the result.
 - A safe function must not be able to cause undefined behavior, in the program or in the compiled code. If the caller has to
   promise something, it is `unsafe`.
-- An intrinsic that returns a pointer into a ring of the library (`simd`, 128-bit integers) is copied to a stack slot at once:
-  safe code must not see the value change.
+- A type of a plugin (`simd.vec<T,N>`, `builtin.i128`) has a Rust type of its own that holds the value, a variable for it, and
+  methods that call the operations by name (`plugins/extension.rs`). What may throw is an intrinsic of the plugin instead.
 - Tests run each case on every backend that the library has (`tests/common/mod.rs`). A library with MLIR finds more:
   the lowerings of the plugins are used there only.

@@ -19,6 +19,7 @@ plugin-simd = []
 plugin-specialization = []
 plugin-gpu = []
 plugin-profiling = []
+plugin-cache = []
 
 [build-dependencies]
 cmake = { version = "0.1", optional = true }

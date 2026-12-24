@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 /// The plugins with C functions of their own, and one of these functions.
-const PLUGINS: [(&str, &str); 4] = [
+const PLUGINS: [(&str, &str); 5] = [
     ("simd", "nautilus_simd_vector_bytes"),
     ("specialization", "nautilus_specialized_create"),
     ("gpu", "nautilus_gpu_device_is_available"),
     ("profiling", "nautilus_counters_create"),
+    ("cache", "nautilus_engine_create_cached"),
 ];
 
 fn main() {
@@ -64,6 +65,7 @@ fn bundled() -> Option<PathBuf> {
         // inlines C++ functions only
         .define("ENABLE_INLINING_PLUGIN", "OFF")
         .define("ENABLE_GPU_PLUGIN", on("PLUGIN_GPU"))
+        .define("ENABLE_CACHE_PLUGIN", on("PLUGIN_CACHE"))
         .define("ENABLE_TESTS", "OFF")
         .build();
     Some(built.join("build/nautilus"))

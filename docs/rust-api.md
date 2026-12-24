@@ -40,7 +40,7 @@ nautilus-jit = { git = "https://github.com/nebulastream/nautilus", features = ["
 | `bundled` | builds `libnautilus-c`, with CMake, Ninja, and Clang or GCC as in the [README](../README.md). The first build takes minutes |
 | `mlir` | with `bundled`: includes the MLIR backend, which downloads MLIR |
 | `macros` | the [attribute macro](#native-looking-functions) |
-| `std`, `builtin`, `simd`, `specialization`, `gpu`, `profiling`, `plugins` | the [plugins](#plugins), one by one or all |
+| `std`, `builtin`, `simd`, `specialization`, `gpu`, `profiling`, `cache`, `plugins` | the [plugins](#plugins), one by one or all |
 
 Without `bundled`, set `NAUTILUS_C_LIBRARY_DIR` to a directory with a `libnautilus-c` of the same version, as built by
 
@@ -304,10 +304,11 @@ names it.
 | `specialization` ([docs](specialization.md)) | `unsafe assume`, `Val::assume_range`, …; profiles, and `Specialization` for functions that are compiled again |
 | `gpu` ([docs](gpu.md)) | `parallel_for`, `parallel_reduce`, `FunctionRef::launch`, `DeviceBuffer` |
 | `profiling` ([docs](profiling.md)) | `Counters`, `Sampler` |
+| `cache` ([docs](cache-plugin.md)) | `EngineBuilder::cached` and `cache_directory`: engines that compile equal modules once |
 
 `has_intrinsic` tells whether the library has a function of a plugin, and `unsafe intrinsic` calls one that has no wrapper.
-The types of the C++ standard library that `std` wraps have no counterpart, and the plugin `inlining` works for C++
-functions only.
+The types of the C++ standard library that `std` wraps have no counterpart, and the plugins
+`inlining` and `lint` are for C++ code only.
 
 ### Vectors
 
@@ -325,8 +326,8 @@ fn sum_of_squares(values: Slice<f32>) -> Val<f32> {
 }
 ```
 
-The number of lanes is that of the machine. Only the `mlir` backend keeps vectors in registers. The others call a function
-for each operation, so a loop with vectors is slower there than one without.
+The number of lanes is that of the machine. Only the `mlir` backend keeps vectors in registers. The others mostly call a
+function for each operation ([details](simd.md#how-it-works)), so a loop with vectors can be slower there than one without.
 
 ### Specialization
 

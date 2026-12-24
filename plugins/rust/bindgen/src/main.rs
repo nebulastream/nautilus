@@ -4,7 +4,7 @@ fn main() {
     let mut arguments = std::env::args().skip(1);
     let output = arguments.next().expect("usage: nautilus-jit-bindgen <output> <include directory>...");
     let includes = arguments.map(|directory| format!("-I{directory}"));
-    let headers = ["image", "ir", "simd", "specialization", "gpu", "profiling"];
+    let headers = ["image", "ir", "simd", "specialization", "gpu", "profiling", "cache"];
     let text: String = headers.iter().map(|header| format!("#include <nautilus/c/{header}.h>\n")).collect();
     bindgen::Builder::default()
         .header_contents("nautilus.h", &text)

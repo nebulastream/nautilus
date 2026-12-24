@@ -73,7 +73,7 @@ jobs:
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_C_API_SHARED_LIBRARY=ON -DENABLE_C_API_RUST_TEST=ON -DNAUTILUS_C_API_PLUGINS=all -DENABLE_GPU_PLUGIN=ON -DENABLE_RUST_PLUGIN=ON'
+            flags: '-DENABLE_C_API_SHARED_LIBRARY=ON -DENABLE_C_API_RUST_TEST=ON -DNAUTILUS_C_API_PLUGINS=all -DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON -DENABLE_RUST_PLUGIN=ON'
           # The iOS-safe closure path: tbc hands out native function
           # pointers via libffi static trampolines instead of dyncall callbacks,
           # so no runtime-executable memory is allocated. Built nowhere else, so
@@ -228,7 +228,7 @@ jobs:
           export NAUTILUS_C_LIBRARY_DIR="$PWD/build/nautilus" CARGO_TARGET_DIR="$PWD/build/plugins/rust/target"
           cd plugins/rust
           cargo fmt --check
-          for features in "" macros std builtin simd specialization gpu profiling macros,plugins; do
+          for features in "" macros std builtin simd specialization gpu profiling cache macros,plugins; do
             cargo clippy --locked --workspace --all-targets --features "$features" -- -D warnings
           done
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --features macros,plugins

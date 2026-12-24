@@ -5,6 +5,8 @@ use crate::sys;
 
 #[cfg(feature = "builtin")]
 pub mod builtin;
+#[cfg(feature = "cache")]
+pub mod cache;
 #[cfg(any(feature = "simd", feature = "builtin"))]
 mod extension;
 #[cfg(feature = "gpu")]
@@ -56,7 +58,7 @@ pub(crate) fn raw_intrinsic(name: &str, arguments: &[sys::NautilusValue]) -> sys
         sys::nautilus_build_call_intrinsic(current(), string_ref(name), arguments.as_ptr(), arguments.len())
     })
 }
-#[cfg(any(feature = "std", feature = "builtin", feature = "gpu"))]
+#[cfg(any(feature = "std", feature = "gpu"))]
 #[track_caller]
 pub(crate) fn scalar_intrinsic<T: crate::Scalar>(name: &str, arguments: &[sys::NautilusValue]) -> crate::Val<T> {
     crate::Val::from_raw(raw_intrinsic(name, arguments))

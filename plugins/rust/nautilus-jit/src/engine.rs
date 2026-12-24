@@ -128,11 +128,22 @@ impl Drop for Options {
 }
 
 /// Makes an [`Engine`] with options.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 #[must_use = "`build` makes the engine"]
 pub struct EngineBuilder {
     options: Options,
     symbols: Option<Symbols>,
+    /// What makes the engine: that of a plugin has a compiler of its own.
+    pub(crate) create: unsafe extern "C" fn(sys::NautilusOptionsRef) -> sys::NautilusEngineRef,
+}
+impl Default for EngineBuilder {
+    fn default() -> Self {
+        EngineBuilder {
+            options: Options::default(),
+            symbols: None,
+            create: sys::nautilus_engine_create,
+        }
+    }
 }
 impl EngineBuilder {
     /// Sets an option of `docs/options.md`.
@@ -154,7 +165,7 @@ impl EngineBuilder {
     /// not have.
     pub fn build(self) -> Result<Engine> {
         // SAFETY: the options are alive
-        let raw = unsafe { sys::nautilus_engine_create(self.options.raw()) };
+        let raw = unsafe { (self.create)(self.options.raw()) };
         if raw.is_null() {
             return Err(last_error());
         }

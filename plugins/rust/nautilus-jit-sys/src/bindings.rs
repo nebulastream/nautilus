@@ -1783,3 +1783,48 @@ unsafe extern "C" {
         out: *mut NautilusString,
     ) -> NautilusStatus;
 }
+unsafe extern "C" {
+    pub fn nautilus_engine_create_cached(options: NautilusOptionsRef) -> NautilusEngineRef;
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct NautilusCacheCounters {
+    pub requests: u64,
+    pub memory_hits: u64,
+    pub directory_hits: u64,
+    pub payloads_used: u64,
+    pub payloads_rejected: u64,
+    pub payloads_stored: u64,
+    pub store_failures: u64,
+    pub memory_evictions: u64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of NautilusCacheCounters"][::std::mem::size_of::<NautilusCacheCounters>() - 64usize];
+    ["Alignment of NautilusCacheCounters"][::std::mem::align_of::<NautilusCacheCounters>() - 8usize];
+    ["Offset of field: NautilusCacheCounters::requests"]
+        [::std::mem::offset_of!(NautilusCacheCounters, requests) - 0usize];
+    ["Offset of field: NautilusCacheCounters::memory_hits"]
+        [::std::mem::offset_of!(NautilusCacheCounters, memory_hits) - 8usize];
+    ["Offset of field: NautilusCacheCounters::directory_hits"]
+        [::std::mem::offset_of!(NautilusCacheCounters, directory_hits) - 16usize];
+    ["Offset of field: NautilusCacheCounters::payloads_used"]
+        [::std::mem::offset_of!(NautilusCacheCounters, payloads_used) - 24usize];
+    ["Offset of field: NautilusCacheCounters::payloads_rejected"]
+        [::std::mem::offset_of!(NautilusCacheCounters, payloads_rejected) - 32usize];
+    ["Offset of field: NautilusCacheCounters::payloads_stored"]
+        [::std::mem::offset_of!(NautilusCacheCounters, payloads_stored) - 40usize];
+    ["Offset of field: NautilusCacheCounters::store_failures"]
+        [::std::mem::offset_of!(NautilusCacheCounters, store_failures) - 48usize];
+    ["Offset of field: NautilusCacheCounters::memory_evictions"]
+        [::std::mem::offset_of!(NautilusCacheCounters, memory_evictions) - 56usize];
+};
+unsafe extern "C" {
+    pub fn nautilus_engine_cache_counters(
+        engine: NautilusEngineRef,
+        counters: *mut NautilusCacheCounters,
+    ) -> NautilusStatus;
+}
+unsafe extern "C" {
+    pub fn nautilus_engine_clear_cache(engine: NautilusEngineRef) -> NautilusStatus;
+}

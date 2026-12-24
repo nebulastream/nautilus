@@ -6,13 +6,13 @@ find_program(NAUTILUS_CARGO cargo REQUIRED)
 
 # The features that the library can serve.
 set(NAUTILUS_RUST_FEATURES macros)
-foreach (plugin std builtin simd specialization gpu profiling)
+foreach (plugin std builtin simd specialization gpu profiling cache)
     if (plugin IN_LIST NAUTILUS_C_API_PLUGIN_NAMES)
         list(APPEND NAUTILUS_RUST_FEATURES ${plugin})
     endif ()
 endforeach ()
 list(LENGTH NAUTILUS_RUST_FEATURES count)
-if (count EQUAL 7)
+if (count EQUAL 8)
     # with all of them, the examples of the guide are tests as well
     list(APPEND NAUTILUS_RUST_FEATURES plugins)
 endif ()
