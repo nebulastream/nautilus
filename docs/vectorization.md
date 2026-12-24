@@ -89,6 +89,8 @@ The pass runs where the other optional passes do. The first, quick compile of a 
 
 The statistics of a compiled function say for every innermost loop what was done, or why not:
 
+<!-- example: given engine::CompiledFunction<int64_t(int32_t*, int32_t*, int64_t, int32_t)>& select -->
+
 ```cpp
 const auto statistics = select.getStatistics();
 if (const auto* decisions = statistics->find("irPasses.simd.vectorize.decisions")) {
