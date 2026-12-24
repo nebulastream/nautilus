@@ -87,8 +87,11 @@ struct RerunRun {
 
 template <typename F>
 RerunRun runWith(bool unwind, F fn, int64_t argument) {
-	auto engine = testing::makeEngine(
-	    pinnedBackend(), [&](Options& options) { options.setOption("tracing.unwindPausedPasses", unwind); });
+	auto engine = testing::makeEngine(pinnedBackend(), [&](Options& options) {
+		options.setOption("tracing.unwindPausedPasses", unwind);
+		// a pass that goes on after a merge has no paused tail to speak of
+		options.setOption("tracing.continueAfterMerge", false);
+	});
 	auto function = engine.registerFunction(fn);
 	RerunRun run;
 	run.result = function(argument);
@@ -137,6 +140,177 @@ TEST_CASE("Paused passes: a body that catches everything falls back to the pause
 	CHECK(on.unwound > 0);
 	CHECK(on.fallbacks > 0);
 	CHECK(on.paused > 0);
+}
+
+namespace {
+
+val<int64_t> nestedBranches(val<int64_t> x) {
+	val<int64_t> r = 0;
+	for (static_val<int> i = 0; i < chainLength; i++) {
+		if (x > i) {
+			if (x % 2 == 0) {
+				r = r + 2;
+			} else {
+				r = r * 3;
+			}
+		} else {
+			r = r - static_cast<int>(i);
+			if (r < -20) {
+				r = 5;
+			}
+		}
+	}
+	return r;
+}
+
+val<int64_t> branchesInLoops(val<int64_t> n) {
+	val<int64_t> r = 1;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		val<int64_t> j = i;
+		while (j > 0) {
+			if (r > 1000) {
+				r = r - 999;
+			} else {
+				r = r * 2;
+			}
+			j = j - 2;
+		}
+		if (i % 3 == 0) {
+			r = r + i;
+		}
+	}
+	if (r > 100) {
+		r = r + 7;
+	}
+	return r;
+}
+
+val<int64_t> earlyReturns(val<int64_t> x) {
+	for (static_val<int> i = 0; i < 10; i++) {
+		if (x == i) {
+			return x * static_cast<int>(i);
+		}
+	}
+	return x;
+}
+
+val<int64_t> branchesAroundRegions(val<int64_t> x) {
+	val<int64_t> r = 0;
+	for (static_val<int> i = 0; i < 8; i++) {
+		if (x > i) {
+			region([&]() {
+				if (x > 2 * static_cast<int>(i)) {
+					r = r + 10;
+				}
+			});
+		}
+		If(x == i, [&] { r = r + 1; });
+		if (r > 30) {
+			r = r - 1;
+		}
+	}
+	return r;
+}
+
+/// The arms leave host state behind that no static_val tracks: the code after the first `if` depends on which arm was
+/// traced last. The tracer keeps what it recorded first, as it always did, whatever the later passes run into.
+val<int64_t> untrackedHostState(val<int64_t> x) {
+	bool doubled = false;
+	val<int64_t> r = x;
+	if (x > 10) {
+		doubled = true;
+		r = r + 1;
+	}
+	r = r + 5;
+	if (doubled) {
+		r = r * 2;
+	}
+	if (x > 20) {
+		r = r + 100;
+	}
+	return r;
+}
+
+struct ContinueRun {
+	int64_t iterations, replayed, operations;
+	std::vector<int64_t> results;
+};
+
+template <typename F>
+ContinueRun runContinuing(bool continueAfterMerge, F fn) {
+	auto engine = testing::makeEngine(pinnedBackend(), [&](Options& options) {
+		options.setOption("tracing.continueAfterMerge", continueAfterMerge);
+	});
+	auto function = engine.registerFunction(fn);
+	ContinueRun run {};
+	for (int64_t x = -3; x < 30; ++x) {
+		run.results.push_back(function(x));
+	}
+	auto stats = function.getStatistics();
+	REQUIRE(stats != nullptr);
+	run.iterations = counter(*stats, "tracing.iterations");
+	run.replayed = counter(*stats, "tracing.replayedOperations");
+	run.operations = counter(*stats, "tracing.operations");
+	return run;
+}
+
+} // namespace
+
+TEST_CASE("Passes that go on after a merge explore several branches (tracing.continueAfterMerge)") {
+	if (pinnedBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	struct Case {
+		const char* name;
+		val<int64_t> (*function)(val<int64_t>);
+		int64_t passes;
+	};
+	// a chain takes a pass per side, whatever its length, and a loop ends in the pass that ran its body
+	const auto [name, function, passes] =
+	    GENERATE(Case {"chain", rerunChain, 2}, Case {"nested", nestedBranches, 5}, Case {"loops", branchesInLoops, 2},
+	             Case {"returns", earlyReturns, 11}, Case {"regions", branchesAroundRegions, 0});
+	DYNAMIC_SECTION(name) {
+		const auto each = runContinuing(false, function);
+		const auto several = runContinuing(true, function);
+		CHECK(several.results == each.results);
+		// everything is recorded once, however many passes it takes
+		CHECK(several.operations == each.operations);
+		if (passes != 0) {
+			CHECK(several.iterations == passes);
+		}
+		CHECK(several.iterations <= each.iterations);
+	}
+}
+
+TEST_CASE("The passes over a chain of branches do not grow with its length") {
+	if (pinnedBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	const int before = chainLength;
+	chainLength = 50;
+	const auto shorter = runContinuing(true, rerunChain);
+	chainLength = 400;
+	const auto longer = runContinuing(true, rerunChain);
+	const auto longerNested = runContinuing(true, nestedBranches);
+	chainLength = before;
+	const auto shorterNested = runContinuing(true, nestedBranches);
+	CHECK(shorter.iterations == 2);
+	CHECK(longer.iterations == 2);
+	// a side with open branches inside is preferred, so the depth of the nesting counts and not the length
+	CHECK(shorterNested.iterations == 5);
+	CHECK(longerNested.iterations == 5);
+	// linear: 8 times the branches, 8 times the operations to step over
+	CHECK(longer.replayed < 9 * shorter.replayed);
+}
+
+TEST_CASE("A pass that goes on after a merge survives host state that differs between the arms") {
+	if (pinnedBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	const auto each = runContinuing(false, untrackedHostState);
+	const auto several = runContinuing(true, untrackedHostState);
+	CHECK(several.results == each.results);
+	CHECK(several.operations == each.operations);
 }
 
 TEST_CASE("Paused passes: a region in a re-run is found without a snapshot of its call site (R2)") {

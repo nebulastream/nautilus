@@ -175,6 +175,11 @@ public:
 			setCurrentBlock(recs[ops[cursor_]].a);
 		}
 	}
+	/// Whether the cursor is at an operation that `consumeOperation` can step over: not at the branch or return that
+	/// ends the block. Passes through jumps.
+	[[nodiscard]] bool atOperation();
+	/// Whether the cursor is at a `condbr`. Passes through jumps.
+	[[nodiscard]] bool atBranch();
 	/// The result of the operation under the cursor, then steps over it.
 	TypedValueRef consumeOperation();
 
@@ -244,6 +249,16 @@ public:
 	struct CondInfo {
 		uint32_t probability;
 		uint32_t falseBlock;
+		/// The exploration of a branch that native control flow made (`PathExplorer`): the decision before it, the arm
+		/// it was recorded in and the arm its false side started, and the directions the pass `pass` took.
+		uint32_t decidedBy = nir::NONE;
+		uint32_t arm = 0;
+		uint32_t falseArm = 0;
+		uint32_t pass = 0;
+		uint8_t taken = 0;
+		bool falseExplored = false;
+		/// Its true side led back to it.
+		bool loops = false;
 	};
 	std::vector<CondInfo> conds;
 
@@ -273,6 +288,8 @@ private:
 	/// A new record of a block that is not the current one never happens, so the position of the cursor in the current
 	/// block is all a replay needs.
 	void passJumps();
+	/// The same, but the end of an unfinished block is not an error: null.
+	[[nodiscard]] const nir::Inst* recordAhead();
 	uint32_t appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags);
 	[[nodiscard]] bool isJump(uint32_t id) const {
 		return (meta[id].flags & RecJump) != 0;

@@ -204,13 +204,24 @@ See [graphs.md](graphs.md) for visualization examples.
 
 ## Re-runs, Paused Passes and Diagnostics
 
-The tracer runs a scope (the function, a `region()` body, an arm of an explicit construct) once per explored path. A pass
-that reaches an operation it has already recorded is finished (a control-flow merge), but the C++ body still runs to its
-end on a *paused* path. `engine.logStatistics=true` shows what that costs: `tracing.iterations`,
+The tracer runs a scope (the function, a `region()` body, an arm of an explicit construct) until both sides of every
+branch are recorded. The first pass takes the true side of each branch. A later pass replays the path to a branch whose
+false side is missing, and records that side until it reaches an operation that is already recorded (a control-flow
+merge). There the call stack, the static values and the live `val`s are those of the recording, so the pass follows the
+recording from there to the next branch with a missing side, and records that as well. A chain of N branches takes two
+passes, and a loop ends in the pass that ran its body.
+
+A pass is finished at a merge with no missing side left, or when it leaves the function: a chain of
+`if (x == i) return ...` still takes a pass per branch, because each one ends in its `return`. After a last merge the C++
+body still runs to its end on a *paused* path. `engine.logStatistics=true` shows what that costs: `tracing.iterations`,
 `tracing.replayedOperations` (operations a re-run stepped over), `tracing.pausedOperations` (operations the paused tails
 ran), `tracing.rerun.{follow,record,paused}.ms`, `tracing.rerun.share` (the part of the pass time that went into re-runs)
 and `tracing.copies.{construct,assign,explicit}`.
 
+* What the arms of a branch do to host state has to be tracked (`static_val`) or not matter behind the branch. A pass
+  that goes on after a merge brings the state of another arm along. Before it records
+  a missing side, the tracer compares the state with the one the branch was recorded in, and if they differ it ends the
+  pass and replays the branch from the start; host state that shows in neither goes unnoticed. `tracing.continueAfterMerge=false` ends every pass at its first merge.
 * While a pass is paused, a `val<T>` operation does one flag check and no bookkeeping.
 * `tracing.unwindPausedPasses=true` ends a finished pass at once with a private exception that its scope catches, so
   `tracing.pausedOperations` is about 0. User code that swallows it with `catch (...)` is detected

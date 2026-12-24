@@ -12,8 +12,8 @@
  * @brief Explicit, closure-style control-flow constructs for Nautilus.
  *
  * Nautilus normally traces native C++ control flow (`if`, `for`, `while` over a `val<bool>`): the traced function is
- * re-run once per explored path, which costs more the more branches a function has. The constructs in this header state
- * control flow explicitly:
+ * re-run to explore the other sides of its branches, which costs most where branches return or nest. The constructs in
+ * this header state control flow explicitly:
  *
  * @code
  *   If(x == 42, [&] { r = r + 1; }, [&] { r = r + 2; });

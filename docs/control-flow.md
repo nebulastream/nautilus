@@ -136,8 +136,9 @@ The JIT compiler then generates efficient branch code from the traced paths. If 
 
 ## Explicit Control Flow
 
-Native `if`, `for` and `while` over a `val<bool>` make the tracer run the function again for every path it explores,
-and a function with many independent branches replays its prefix once per branch. `nautilus/control_flow.hpp` states the
+Native `if`, `for` and `while` over a `val<bool>` make the tracer run the function again to explore the other side of its
+branches. One further pass explores the other sides of all branches in a row, but a pass ends where the function returns,
+so branches with a `return` replay their prefix once per branch. `nautilus/control_flow.hpp` states the
 same control flow explicitly, and the tracer records it in one pass:
 
 ```cpp

@@ -15,7 +15,7 @@ FunctionRecorder::FunctionRecorder(NirTracer& session, nir::Module& module, comm
 	tracer_.session_ = &session;
 	// Without snapshots no operation is ever taken for another one, so the scope runs in one pass by construction.
 	tracer_.optimistic_ = true;
-	tracer_.state.emplace(NirTracer::TraceScope {tagRecorder_, trace_, symbolicExecutionContext_, options});
+	tracer_.state.emplace(NirTracer::TraceScope {tagRecorder_, trace_, explorer_, options});
 	parameters_.reserve(parameters.size());
 	for (uint32_t i = 0; i < parameters.size(); ++i) {
 		parameters_.push_back(tracer_.registerFunctionArgument(parameters[i], i));
