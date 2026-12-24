@@ -70,6 +70,7 @@ engine::NautilusEngine tbcEngine(const std::string& dispatch, bool superinstruct
                                  bool coalescing) {
 	engine::Options options;
 	options.setOption("engine.backend", std::string("tbc"));
+	options.setOption("tracing.nirTracer", false); // only the lowering of the 0.3 IR reads the three below
 	options.setOption("tbc.dispatch", dispatch);
 	options.setOption("tbc.superinstructions", superinstructions);
 	options.setOption("tbc.immediates", immediates);

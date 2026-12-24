@@ -984,8 +984,6 @@ private:
 	CallSite buildCallSite(std::span<ir::Operation* const> arguments, Type returnType, RegisterFrame& frame) {
 		CallSite site;
 		site.returnType = returnType;
-		site.argTypes.reserve(arguments.size());
-		site.argRegs.reserve(arguments.size());
 		for (auto* arg : arguments) {
 			site.argTypes.push_back(arg->getStamp());
 			site.argRegs.push_back(frame.getValue(arg->getIdentifier()));
@@ -1047,8 +1045,8 @@ private:
 		// (a pinned constant slot) and the thunk itself is the callee.
 		if (void* thunk = transport.callNeedsCaptureThunk(opt) ? resolveCaptureThunk(opt) : nullptr) {
 			const uint16_t targetReg = constSlot(reinterpret_cast<uint64_t>(opt->getFunctionPtr()));
-			site.argTypes.insert(site.argTypes.begin(), Type::ptr);
-			site.argRegs.insert(site.argRegs.begin(), targetReg);
+			site.argTypes.push_front(Type::ptr);
+			site.argRegs.push_front(targetReg);
 			site.target = thunk;
 			const auto siteIdx = addCallSite(std::move(site));
 			emit(block, Op::CALL_EXT, dst, siteIdx);
@@ -1079,8 +1077,8 @@ private:
 		// (which reads site.target), so the exception is caught in a real C++
 		// frame before crossing dyncall's trampoline.
 		if (void* thunk = transport.callNeedsCaptureThunk(opt) ? resolveCaptureThunk(opt) : nullptr) {
-			site.argTypes.insert(site.argTypes.begin(), Type::ptr);
-			site.argRegs.insert(site.argRegs.begin(), functionReg);
+			site.argTypes.push_front(Type::ptr);
+			site.argRegs.push_front(functionReg);
 			site.target = thunk;
 			const auto siteIdx = addCallSite(std::move(site));
 			emit(block, Op::CALL_EXT, dst, siteIdx);
@@ -1158,6 +1156,7 @@ private:
 		out.initImage.assign(regCount, 0);
 		for (const auto& [reg, value] : constInits) {
 			out.initImage[reg] = value;
+			out.constants.emplace_back(reg, value);
 		}
 		// Slack slots so the alloca area can be aligned at runtime: the frame itself is 8-byte aligned.
 		const uint32_t allocaSlots = out.allocaBytes > 0 ? (out.allocaBytes + out.allocaAlign + 7) / 8 : 0;
@@ -1270,7 +1269,7 @@ private:
 					const Op fusedOp = fusedFormOf(static_cast<Op>(cmp.op));
 					const auto at = static_cast<uint32_t>(codeOut.size());
 					codeOut.push_back(Instr {opIndex(fusedOp), cmp.b, cmp.c, 0});
-					codeOut.push_back(Instr {opIndex(Op::TRAP), 0, 0, 0});
+					codeOut.push_back(Instr {opIndex(Op::TRAP), 0, 0, 2}); // not taken: falls through
 					fixups.push_back({at, at + 1, true, blk.term.trueBlock});
 				} else {
 					const auto at = static_cast<uint32_t>(codeOut.size());

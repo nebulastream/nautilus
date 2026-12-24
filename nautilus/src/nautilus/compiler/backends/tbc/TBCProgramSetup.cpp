@@ -61,12 +61,22 @@ void configureProgram(TBCProgram& program, const engine::Options& options) {
 	const auto stackSizeKb = options.getOptionOrDefault("tbc.stackSizeKb", 1024);
 	program.minStackSlots = static_cast<uint64_t>(stackSizeKb) * 1024 / sizeof(uint64_t);
 	program.recordSources = profilesCode(options);
+#ifdef ENABLE_TBC_JIT
+	program.forJit =
+	    parseExecutionMode(options.getOptionOrDefault<std::string>("tbc.mode", "interp")) != ExecutionMode::Interp &&
+	    jit::jitRuntimeAvailable();
+#endif
 }
 
 void finishProgram(TBCProgram& programRef, const engine::Options& options, CompilationStatistics* statistics,
                    int64_t totalInstructions, int64_t maxRegisters,
                    std::chrono::steady_clock::time_point backendStart) {
 	auto* program = &programRef;
+	for (auto& site : program->callsites) {
+		if (site.native == NativeCall::Dynamic) {
+			classifyCallSite(site);
+		}
+	}
 	// Copy-and-patch JIT (tbc.mode): stitching is the LAST compile step — it
 	// patches &functions[i]/&callsites[i] into the code, so both vectors must
 	// be final. `jit` is strict (throws when this build cannot execute

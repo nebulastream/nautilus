@@ -1,16 +1,21 @@
 #include "ExecutionTest.hpp"
 #include "nautilus/Engine.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/val.hpp"
 #include <catch2/catch_all.hpp>
+#include <functional>
 #include <stdexcept>
+#if defined(__linux__) || defined(__APPLE__)
+#include <pthread.h>
+#endif
 
 // The tbc backend's copy-and-patch JIT (tbc.mode=jit) must produce results
 // identical to the interpreter on the same bytecode — the strongest oracle
 // available, since both modes execute the exact same TBCProgram. This test
 // pins the JIT against a de-optimized switch-dispatch interpreter reference
-// across every lowering-option combination (so superinstruction and
+// on the default pipeline and, with the 0.3 lowering, across its options (so superinstruction and
 // immediate-folded opcodes hit their stencils), and covers the paths the
 // generic suite exercises less directly: internal Nautilus-to-Nautilus
 // calls, external calls, and C++ exceptions traversing stitched frames.
@@ -142,9 +147,11 @@ val<int64_t> jitCallerInternalThrow(val<int64_t*> cell) {
 // CALL) are bridged through VMContext::pendingException and rethrown by the
 // entry shim; TBCJitWhiteBoxTest.cpp exercises that path.
 
+/// Without the NIR tracer, whose lowering does not read the three options: every combination emits other opcodes.
 NautilusEngine jitEngine(const std::string& mode, bool superinstructions, bool immediates, bool coalescing,
                          const std::string& dispatch = "auto") {
 	engine::Options options;
+	options.setOption("tracing.nirTracer", false);
 	options.setOption("engine.backend", std::string("tbc"));
 	options.setOption("tbc.mode", mode);
 	options.setOption("tbc.dispatch", dispatch);
@@ -152,6 +159,24 @@ NautilusEngine jitEngine(const std::string& mode, bool superinstructions, bool i
 	options.setOption("tbc.immediates", immediates);
 	options.setOption("tbc.coalescing", coalescing);
 	return NautilusEngine(options);
+}
+
+/// The default pipeline.
+NautilusEngine nirEngine(const std::string& mode, int stackSizeKb = 1024) {
+	engine::Options options;
+	options.setOption("engine.backend", std::string("tbc"));
+	options.setOption("tbc.mode", mode);
+	options.setOption("tbc.stackSizeKb", stackSizeKb);
+	return NautilusEngine(options);
+}
+
+val<int64_t> jitDescendBody(val<int64_t> depth);
+auto jitDescend = NautilusFunction {"jitDescend", jitDescendBody};
+val<int64_t> jitDescendBody(val<int64_t> depth) {
+	if (depth <= 0) {
+		return 0;
+	}
+	return jitDescend(depth - 1) + 1;
 }
 
 bool jitAvailable() {
@@ -185,43 +210,47 @@ TEST_CASE("TBC copy-and-patch JIT matches the interpreter") {
 	    {false, true, false},
 	    {true, true, true},
 	};
-	for (const auto& variant : variants) {
-		DYNAMIC_SECTION(variant.name()) {
-			auto jit = jitEngine("jit", variant.super, variant.imm, variant.coalesce);
+	const auto check = [&](NautilusEngine jit) {
+		auto cArith = reference.registerFunction(jitArith);
+		auto jArith = jit.registerFunction(jitArith);
+		auto cFib = reference.registerFunction(jitFib);
+		auto jFib = jit.registerFunction(jitFib);
+		auto cSum = reference.registerFunction(jitSumSquares);
+		auto jSum = jit.registerFunction(jitSumSquares);
+		auto cBranch = reference.registerFunction(jitBranchy);
+		auto jBranch = jit.registerFunction(jitBranchy);
+		auto cCast = reference.registerFunction(jitCasts);
+		auto jCast = jit.registerFunction(jitCasts);
+		auto cMod = reference.registerFunction(jitModBit);
+		auto jMod = jit.registerFunction(jitModBit);
+		auto cFloat = reference.registerFunction(jitFloats);
+		auto jFloat = jit.registerFunction(jitFloats);
+		auto cSel = reference.registerFunction(jitSelect);
+		auto jSel = jit.registerFunction(jitSelect);
 
-			auto cArith = reference.registerFunction(jitArith);
-			auto jArith = jit.registerFunction(jitArith);
-			auto cFib = reference.registerFunction(jitFib);
-			auto jFib = jit.registerFunction(jitFib);
-			auto cSum = reference.registerFunction(jitSumSquares);
-			auto jSum = jit.registerFunction(jitSumSquares);
-			auto cBranch = reference.registerFunction(jitBranchy);
-			auto jBranch = jit.registerFunction(jitBranchy);
-			auto cCast = reference.registerFunction(jitCasts);
-			auto jCast = jit.registerFunction(jitCasts);
-			auto cMod = reference.registerFunction(jitModBit);
-			auto jMod = jit.registerFunction(jitModBit);
-			auto cFloat = reference.registerFunction(jitFloats);
-			auto jFloat = jit.registerFunction(jitFloats);
-			auto cSel = reference.registerFunction(jitSelect);
-			auto jSel = jit.registerFunction(jitSelect);
-
-			for (int64_t a = -20; a <= 20; a += 3) {
-				REQUIRE(jFib(a) == cFib(a));
-				REQUIRE(jBranch(a) == cBranch(a));
-				REQUIRE(jCast(a * 1000003) == cCast(a * 1000003));
-				for (int64_t b = -20; b <= 20; b += 5) {
-					REQUIRE(jArith(a, b) == cArith(a, b));
-					REQUIRE(jMod(a, b) == cMod(a, b));
-					REQUIRE(jSel(a, b) == cSel(a, b));
-					REQUIRE(jFloat(static_cast<double>(a), static_cast<float>(b)) ==
-					        cFloat(static_cast<double>(a), static_cast<float>(b)));
-				}
-			}
-			for (int32_t n = 0; n <= 5000; n += 777) {
-				REQUIRE(jSum(n) == cSum(n));
+		for (int64_t a = -20; a <= 20; a += 3) {
+			REQUIRE(jFib(a) == cFib(a));
+			REQUIRE(jBranch(a) == cBranch(a));
+			REQUIRE(jCast(a * 1000003) == cCast(a * 1000003));
+			for (int64_t b = -20; b <= 20; b += 5) {
+				REQUIRE(jArith(a, b) == cArith(a, b));
+				REQUIRE(jMod(a, b) == cMod(a, b));
+				REQUIRE(jSel(a, b) == cSel(a, b));
+				REQUIRE(jFloat(static_cast<double>(a), static_cast<float>(b)) ==
+				        cFloat(static_cast<double>(a), static_cast<float>(b)));
 			}
 		}
+		for (int32_t n = 0; n <= 5000; n += 777) {
+			REQUIRE(jSum(n) == cSum(n));
+		}
+	};
+	for (const auto& variant : variants) {
+		DYNAMIC_SECTION(variant.name()) {
+			check(jitEngine("jit", variant.super, variant.imm, variant.coalesce));
+		}
+	}
+	SECTION("the default pipeline") {
+		check(nirEngine("jit"));
 	}
 }
 
@@ -249,12 +278,65 @@ TEST_CASE("TBC JIT internal and external calls") {
 		REQUIRE(cVoid(&cell) == 42);
 	}
 
-	SECTION("external calls marshal through dyncall") {
+	SECTION("external calls") {
 		auto cExt = reference.registerFunction(jitExternal);
 		auto jExt = jit.registerFunction(jitExternal);
 		REQUIRE(jExt(3, 100, 2.5) == cExt(3, 100, 2.5));
 		REQUIRE(jExt(-7, 0, -0.5) == cExt(-7, 0, -0.5));
 	}
+}
+
+// Calls of stitched code are machine calls: they must fail before the machine stack overflows, too.
+TEST_CASE("TBC recursion that is too deep throws") {
+	const std::string mode = GENERATE("interp", "jit");
+	CAPTURE(mode);
+	if (mode == "jit" && !jitAvailable()) {
+		SKIP("tbc-jit runtime unavailable on this build");
+	}
+	constexpr int64_t kEndless = int64_t {1} << 40;
+
+	SECTION("on the stack of the test") {
+		// 256 MiB is more than the machine stack can follow
+		const int stackSizeKb = GENERATE(64, 1024, 256 * 1024);
+		CAPTURE(stackSizeKb);
+		auto engine = nirEngine(mode, stackSizeKb);
+		auto descend = engine.registerFunction(jitDescendBody);
+		REQUIRE(descend(500) == 500);
+		REQUIRE_THROWS_AS(descend(kEndless), RuntimeException);
+		REQUIRE(descend(500) == 500); // the context is as before
+	}
+#if defined(__linux__) || defined(__APPLE__)
+	SECTION("on a thread with a small stack") {
+		auto engine = nirEngine(mode);
+		auto descend = engine.registerFunction(jitDescendBody);
+		struct Result {
+			std::function<int64_t(int64_t)> call;
+			int64_t shallow = 0;
+			bool threw = false;
+		} result {[&](int64_t depth) { return descend(depth); }};
+		pthread_attr_t attributes;
+		pthread_t thread;
+		REQUIRE(pthread_attr_init(&attributes) == 0);
+		REQUIRE(pthread_attr_setstacksize(&attributes, 256 * 1024) == 0);
+		REQUIRE(pthread_create(
+		            &thread, &attributes,
+		            [](void* argument) -> void* {
+			            auto& r = *static_cast<Result*>(argument);
+			            r.shallow = r.call(500);
+			            try {
+				            r.call(kEndless);
+			            } catch (const RuntimeException&) {
+				            r.threw = true;
+			            }
+			            return nullptr;
+		            },
+		            &result) == 0);
+		REQUIRE(pthread_join(thread, nullptr) == 0);
+		pthread_attr_destroy(&attributes);
+		REQUIRE(result.shallow == 500);
+		REQUIRE(result.threw);
+	}
+#endif
 }
 
 TEST_CASE("TBC JIT exception through an internal call") {

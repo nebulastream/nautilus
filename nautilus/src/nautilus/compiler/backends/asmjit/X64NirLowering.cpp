@@ -1,11 +1,12 @@
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
+#include "nautilus/compiler/backends/ConstantDivision.hpp"
+#include "nautilus/compiler/backends/ControlFlowEdges.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitCodeMarks.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitExtensionLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitStackSlot.hpp"
-#include "nautilus/compiler/backends/asmjit/ConstantDivision.hpp"
 #include "nautilus/compiler/backends/asmjit/X64PostRAPeepholePass.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
@@ -967,55 +968,6 @@ private:
 	// computed only where `i < n` holds. So the 64-bit register that counts it stays extended if it starts so, and the
 	// widening cast is the register itself.
 
-	struct Edge {
-		uint32_t from, to;
-		std::span<const uint32_t> args;
-	};
-
-	std::vector<Edge> collectEdges() {
-		std::vector<Edge> edges;
-		auto& f = F();
-		edges.reserve(f.blocks.size() + f.blocks.size() / 2);
-		for (uint32_t b = 0; b < f.blocks.size(); ++b) {
-			const auto& last = f.insts[f.blocks[b].first + f.blocks[b].count - 1];
-			const uint32_t* list = m_.extra.data() + last.c;
-			if (static_cast<N>(last.op) == N::Br) {
-				edges.push_back({b, last.a, {list + 1, list[0]}});
-			} else if (static_cast<N>(last.op) == N::CondBr) {
-				const uint32_t argc = list[1];
-				edges.push_back({b, last.b, {list + 2, argc}});
-				edges.push_back({b, list[2 + argc], {list + 4 + argc, list[3 + argc]}});
-			}
-		}
-		std::stable_sort(edges.begin(), edges.end(), [](const Edge& a, const Edge& b) { return a.to < b.to; });
-		return edges;
-	}
-
-	/// Whether every path from block `header` to block `block` that does not pass the header again leaves it on the
-	/// edge to `trueBlock`; the header dominates the block. Gives up (false) on large loop bodies.
-	static bool onlyThrough(const std::vector<Edge>& edges, uint32_t header, uint32_t trueBlock, uint32_t block) {
-		constexpr size_t MAX_BLOCKS = 64;
-		std::vector<uint32_t> seen {block};
-		for (size_t i = 0; i < seen.size(); ++i) {
-			const uint32_t to = seen[i];
-			auto e =
-			    std::lower_bound(edges.begin(), edges.end(), to, [](const Edge& a, uint32_t b) { return a.to < b; });
-			for (; e != edges.end() && e->to == to; ++e) {
-				if (e->from == header) {
-					if (to != trueBlock) {
-						return false;
-					}
-				} else if (std::find(seen.begin(), seen.end(), e->from) == seen.end()) {
-					if (seen.size() == MAX_BLOCKS) {
-						return false;
-					}
-					seen.push_back(e->from);
-				}
-			}
-		}
-		return true;
-	}
-
 	/// The compare of `x` with something else that holds whenever `condition` does: the condition itself, or one of
 	/// those that an `and` joins.
 	uint32_t boundingCompare(Ref condition, uint32_t x) const {
@@ -1053,7 +1005,7 @@ private:
 		if (f.counters.empty() || !counterWidening_ || !lazyNarrowing_) {
 			return;
 		}
-		std::vector<Edge> edges;
+		std::vector<ControlFlowEdge> edges;
 		for (const uint32_t x : f.counters) {
 			if (f.extended[x] != 0) {
 				continue;
@@ -1088,14 +1040,12 @@ private:
 				continue;
 			}
 			if (edges.empty()) {
-				edges = collectEdges();
+				edges = collectEdges(m_, f.insts, f.blocks);
 			}
 			const auto mode = isUnsigned ? kZeroExtended : kSignExtended;
 			const uint32_t k = x - block.first;
 			bool counts = false;
-			auto e = std::lower_bound(edges.begin(), edges.end(), header,
-			                          [](const Edge& a, uint32_t b) { return a.to < b; });
-			for (; e != edges.end() && e->to == header; ++e) {
+			for (auto e = firstEdgeTo(edges, header); e != edges.end() && e->to == header; ++e) {
 				const Ref arg = e->args[k];
 				if (!nir::isValueRef(arg) || arg == x) {
 					continue;

@@ -103,6 +103,44 @@ val<int64_t> nested(val<int32_t*> m, val<int32_t> rows, val<int32_t> cols) {
 	}
 	return s;
 }
+// more live values than registers: the innermost loop needs only some of them
+val<int64_t> matmul(val<int64_t*> a, val<int64_t*> b, val<int64_t*> c, val<int32_t> n) {
+	val<int64_t> trace = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		for (val<int32_t> j = 0; j < n; j = j + 1) {
+			val<int64_t> s = 0;
+			for (val<int32_t> k = 0; k < n; k = k + 1) {
+				s = s + a[i * n + k] * b[k * n + j];
+			}
+			c[i * n + j] = s;
+			trace = trace + s;
+		}
+	}
+	return trace;
+}
+// loops one after the other, each with values of its own, and results of all of them that stay live
+val<int64_t> phases(val<int64_t*> a, val<int64_t*> b, val<int32_t*> c, val<int32_t> n, val<int64_t> k, val<int64_t> l) {
+	val<int64_t> sumA = 0, xorA = 0, sumB = 0, maxB = 0, sumC = 0, countC = 0, mixed = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int64_t> v = a[i] * k;
+		sumA = sumA + v;
+		xorA = xorA ^ (v + l);
+	}
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int64_t> v = b[i] + l;
+		sumB = sumB + v * k;
+		maxB = select(v > maxB, v, maxB);
+	}
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int64_t> v = static_cast<val<int64_t>>(c[i]);
+		sumC = sumC + (v ^ l);
+		countC = countC + select(v > k, l, k);
+	}
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		mixed = mixed + (a[i] ^ b[i]) * l;
+	}
+	return sumA + xorA * 3 + sumB * 5 + maxB * 7 + sumC * 9 + countC * 11 + mixed;
+}
 // three loads at a stride of 3 elements
 val<int32_t> stride3(val<int32_t*> a, val<int32_t> n) {
 	val<int32_t> s = 0;
@@ -368,7 +406,7 @@ static double us(Clock::duration d) {
 namespace {
 constexpr int N = 1 << 16;
 std::vector<int32_t> i32Data(1 << 20, 3);
-std::vector<int64_t> i64X(N, 2), i64Y(N, 5);
+std::vector<int64_t> i64X(N, 2), i64Y(N, 5), i64Z(N);
 std::vector<double> f64X(N, 1.25), f64Y(N, 0.5);
 std::vector<float> f32X(N, 1.5f), f32Y(N, 0.75f);
 std::vector<int8_t> i8Data(N, 3);
@@ -463,6 +501,10 @@ static std::vector<Entry> entries() {
 	e.push_back(entry("sumArr", sumArr, [](auto& fn) { return fn(i32Data.data(), (int32_t) i32Data.size()); }));
 	e.push_back(entry("chain", chain, [](auto& fn) { return fn(57); }));
 	e.push_back(entry("nested", nested, [](auto& fn) { return fn(i32Data.data(), 1024, 1024); }));
+	e.push_back(entry("matmul", matmul, [](auto& fn) { return fn(i64X.data(), i64Y.data(), i64Z.data(), 64); }));
+	e.push_back(entry("phases", phases, [](auto& fn) {
+		return fn(i64X.data(), i64Y.data(), randomI32.data(), N, int64_t {3}, int64_t {5});
+	}));
 	e.push_back(entry("stride3", stride3, [](auto& fn) { return fn(i32Data.data(), 100000); }));
 	e.push_back(entry("axpyI64", axpyI64, [](auto& fn) { return fn(i64X.data(), i64Y.data(), N); }));
 	e.push_back(entry("axpyF64", axpyF64, [](auto& fn) { return fn(f64X.data(), f64Y.data(), N); }));

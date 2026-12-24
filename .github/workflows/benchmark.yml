@@ -64,6 +64,9 @@ jobs:
         shell: bash
         run: |
           cmake --build . --target all
+      # The CPU differs from run to run, and with it the results.
+      - name: CPU of the runner
+        run: lscpu
       - name: test
         shell: bash
         run: |

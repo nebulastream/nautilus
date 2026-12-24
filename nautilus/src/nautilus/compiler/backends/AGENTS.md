@@ -40,18 +40,29 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   `foldsIntoUsers` (constant offsets, scaled and widened indexes), `coalesceBlockArguments` (a loop-carried value is
   computed into the register of its block parameter) and `threadBlocks` (blocks that only branch on). A folded
   instruction emits nothing and its users read its operands, so take the last read of a value from `Value::lastUse`, not
-  from the use table. `analyzeValues` computes that in one pass without walking operands; keep it that way, since
+  from the use table. A cast that is an alias (`isAlias`) shares the register of its operand: resolve a value with
+  `aliased` before you compare registers or congruence classes. `analyzeValues` computes that in one pass without walking operands; keep it that way, since
   compile latency is why one picks `tbc` (`tools/latency/callgrind-corpus.sh -c tbc <driver> <out>` before and after a
   change). Coalescing is only for values that are local to a block ending in an unconditional branch; the
-  argument why that needs no global liveness is at `coalesceBlockArguments`. `sum += a[i]` is 5 dispatches per iteration
-  (10 before). The cases that must not be folded are in `nautilus/test/data/nir-run/` (`coalescing.nir`, `addressing.nir`), the shape
+  argument why that needs no global liveness is at `coalesceBlockArguments`. `sum += a[i]` is 2 dispatches per iteration
+  (`ADDX`, `LOOP`). Small `if`s become selects (`convertibleArms`) and small leaf callees are computed in place
+  (`lowerInlined`). The cases that must not be folded are in `nautilus/test/data/nir-run/` (`coalescing.nir`, `addressing.nir`), the shape
   of the bytecode in `TBCNirLoweringShapeTest.cpp`. Look at it with `dump.after_tbc_generation`.
 - Extension operations: a plugin gives `asmjit` an `ExtensionLowering` (`asmjit/AsmJitExtensionLowering.hpp`) and `mlir`
   a `NirExtensionHooks` entry; `tbc` and `cpp` have none, so a plugin expands its operations for them in a required
   `legalization` pass. The SIMD plugin does both (`plugins/simd/src/backends/`, `plugins/AGENTS.md`). In a function with
   vectors, x86 code must not use the legacy form of a scalar float instruction (`useVexForScalars`): it merges with the
   dirty upper half of its register and made ordered sums 30 times slower.
-- A new opcode goes into the lists of `TBCOpcodes.hpp`, `TBCHandlers.hpp` and `jit/TBCStencilSource.cpp`; then run
+- `TBCProgram::forJit` separates the two modes of `tbc`: the interpreter pays per dispatch, stitched code per machine
+  instruction. `MOV2`, `LOOP_*` and `CALLN_*` are for the interpreter only; the multiplications that replace a division
+  and the counters that are kept sign-extended (`findCounters`, the same idea as `analyzeCounters` of `asmjit`; the walk
+  over the edges is shared in `ControlFlowEdges.hpp`) are for stitched code only. Measure both modes after a change.
+- The stitcher (`jit/TBCStitcher.cpp`) keeps the most used slots in machine registers for the whole function, and gives
+  a loop an assignment of its own (`assignLoopPins`) if a slot that it uses got none. What costs
+  it a register or a write-back matters more than the number of instructions; look at it with `perf` (docs/profiling.md) or a
+  debugger. An instruction whose operands have no stencil for their places goes through the frame. Integer operations
+  with a constant are emitted by hand (`immediateOperation`); such a constant is not a use of its slot.
+- A new opcode goes into the lists of `TBCOpcodes.hpp`, `TBCHandlers.hpp`, `jit/TBCStencilOps.hpp` and `jit/TBCStencilSource.cpp`; then run
   `tools/stencils/build_stencils.py` (all three targets, no cross toolchain needed) and commit the tables separately.
 - Run time of every backend against 0.3 on the loop kernels: `nautilus-asm-kernels run 5 "" tbc` (or `tbc-jit`,
   `asmjit`, `mlir`, `cpp`), pinned to one core.
@@ -201,7 +212,8 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
     value, and the allocator keeps that value alive, around a loop with a spill and a reload. Zero it (sumToF64 2.1x).
   - Small `if`s are `cmov`/`csel` (`tryConvertIf`; countRandom 14x on random data, 2x on constant data, and a quarter
     off the backend's compile time on code full of them, since the allocator works per block).
-  - A division by a constant is a multiplication (`ConstantDivision.hpp`, for both targets; divConstI32 3.3x).
+  - A division by a constant is a multiplication (`backends/ConstantDivision.hpp`, for both targets and stitched `tbc`;
+    divConstI32 3.3x).
   - A load with one user is that user's memory operand (`foldsIntoUser`): deferred, and if the user takes another path
     after all, `regOf` emits it right there. Whoever adds an instruction that writes memory adds it to the scan.
   - `Fn::extended` says that the 64-bit register of a narrow value is extended; a widening cast of it is an alias

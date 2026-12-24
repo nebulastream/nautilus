@@ -33,4 +33,10 @@ constexpr int32_t packedOffsetLoHi(const Instr& i) {
 	return static_cast<int32_t>(static_cast<uint32_t>(i.a) | (static_cast<uint32_t>(i.b) << 16));
 }
 
+/// The offset that a two-word compare-and-branch continues at if it is not taken: the instruction behind it (2), or the
+/// target of the jump that would follow, if it is near enough.
+constexpr int32_t elseOffset(const Instr& word1) {
+	return static_cast<int16_t>(word1.c);
+}
+
 } // namespace nautilus::compiler::tbc
