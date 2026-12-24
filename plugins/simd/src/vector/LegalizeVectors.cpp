@@ -1,11 +1,10 @@
-#include "nautilus/passes/Cfg.hpp"
+#include "nautilus/nir/Operands.hpp"
 #include "vector/InstEmitter.hpp"
 #include "vector/VectorPasses.hpp"
 #include "vector/VectorTarget.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <limits>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -794,77 +793,138 @@ private:
 	}
 };
 
+/// The instructions of a function of a module or of one that is being edited, for `livesAcrossEnd`.
+struct ModuleBody {
+	const nir::Module& m;
+	uint32_t f;
+
+	[[nodiscard]] uint32_t blocks() const {
+		return m.functions[f].blockCount;
+	}
+	[[nodiscard]] uint32_t values() const {
+		return m.functions[f].instCount;
+	}
+	[[nodiscard]] uint32_t blockOf(uint32_t operand) const {
+		return operand;
+	}
+	/// Calls `visit(position, uid, instruction, its list)`.
+	template <class F>
+	void forEachInst(uint32_t b, F&& visit) const {
+		const auto& block = m.functionBlocks(f)[b];
+		const auto insts = m.functionInsts(f).subspan(block.first, block.count);
+		for (uint32_t i = 0; i < insts.size(); ++i) {
+			auto inst = insts[i];
+			const uint32_t* list = m.extra.data();
+			if (listLength(inst, list) != 0) {
+				list += inst.c;
+				inst.c = 0;
+			}
+			visit(i, block.first + i, std::as_const(inst), list);
+		}
+	}
+};
+struct EditedBody {
+	const MutableFunction& fn;
+	std::vector<uint32_t> index = fn.blockIndex();
+
+	[[nodiscard]] uint32_t blocks() const {
+		return static_cast<uint32_t>(fn.blocks.size());
+	}
+	[[nodiscard]] uint32_t values() const {
+		return fn.nextUid;
+	}
+	[[nodiscard]] uint32_t blockOf(uint32_t operand) const {
+		return index[operand];
+	}
+	template <class F>
+	void forEachInst(uint32_t b, F&& visit) const {
+		const auto& insts = fn.blocks[b].insts;
+		for (uint32_t i = 0; i < insts.size(); ++i) {
+			visit(i, insts[i].uid, insts[i].inst, insts[i].list.data());
+		}
+	}
+};
+
 /// Whether a vector or mask is used after a `simd.end` that its definition came before. Passes do not have to look out
 /// for it: a call that is inlined, for example, brings its end into the middle of the caller.
-bool livesAcrossEnd(const MutableFunction& fn) {
-	constexpr size_t NEVER = std::numeric_limits<size_t>::max();
+template <class Body>
+bool livesAcrossEnd(const Body& body) {
+	const uint32_t n = body.blocks();
+	std::vector<std::pair<uint32_t, uint32_t>> ends; // block and position, in this order
+	std::vector<uint32_t> endsOf(n + 1, 0);          // the first of a block in `ends`
 	struct Place {
-		uint32_t block = nir::NONE;
-		size_t at = 0;
+		uint32_t block = nir::NONE, at = 0;
 	};
-	std::vector<std::vector<size_t>> ends(fn.blocks.size());
-	std::vector<Place> definitions(fn.nextUid);
-	bool any = false;
-	for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
-		const auto& insts = fn.blocks[b].insts;
-		for (size_t i = 0; i < insts.size(); ++i) {
-			if (insts[i].inst.op == simd::opcodeOf(VOp::End)) {
-				ends[b].push_back(i);
-				any = true;
-			} else if (nir::isExtension(static_cast<TypeId>(insts[i].inst.type))) {
-				definitions[insts[i].uid] = {b, i};
+	std::vector<Place> definitions(body.values());
+	for (uint32_t b = 0; b < n; ++b) {
+		body.forEachInst(b, [&](uint32_t i, uint32_t uid, const nir::Inst& inst, const uint32_t*) {
+			if (inst.op == simd::opcodeOf(VOp::End)) {
+				ends.emplace_back(b, i);
+			} else if (nir::isExtension(static_cast<TypeId>(inst.type))) {
+				definitions[uid] = {b, i};
 			}
-		}
+		});
+		endsOf[b + 1] = static_cast<uint32_t>(ends.size());
 	}
-	if (!any) {
+	if (ends.empty()) {
 		return false;
 	}
-	const auto endBetween = [&](uint32_t block, size_t from, size_t to) {
-		return std::any_of(ends[block].begin(), ends[block].end(), [&](size_t i) { return i >= from && i < to; });
+	const auto endBetween = [&](uint32_t block, uint32_t from, uint32_t to) {
+		return std::any_of(ends.begin() + endsOf[block], ends.begin() + endsOf[block + 1],
+		                   [&](const auto& end) { return end.second >= from && end.second < to; });
 	};
-	const Cfg cfg(fn);
-	std::vector<uint32_t> seen(fn.blocks.size(), 0); // the value that the block was last looked at for
-	std::vector<uint32_t> work;
-	std::map<uint32_t, std::vector<Place>> uses;
-	for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
-		for (size_t i = 0; i < fn.blocks[b].insts.size(); ++i) {
-			forEachValue(fn.blocks[b].insts[i], [&](const Ref& r) {
-				if (nir::isValueRef(r) && definitions[r].block != nir::NONE) {
-					uses[r].push_back({b, i});
+	// the value and the block of the uses in another block than the definition, or ahead of it in a loop
+	std::vector<std::pair<uint32_t, uint32_t>> elsewhere;
+	std::vector<std::pair<uint32_t, uint32_t>> edges; // to and from
+	bool across = false;
+	for (uint32_t b = 0; b < n && !across; ++b) {
+		body.forEachInst(b, [&](uint32_t i, uint32_t, const nir::Inst& inst, const uint32_t* list) {
+			nir::forEachRef(inst, list, nir::Level::SSA, [&](const Ref& r) {
+				if (!nir::isValueRef(r) || definitions[r].block == nir::NONE) {
+					return;
+				}
+				const auto [home, defined] = definitions[r];
+				if (home == b && i > defined) {
+					across |= endBetween(b, defined, i);
+				} else {
+					across |= endBetween(b, 0, i);
+					elsewhere.emplace_back(r, b);
 				}
 			});
-		}
+			forEachBlock(inst, list, [&](const uint32_t& to) { edges.emplace_back(body.blockOf(to), b); });
+		});
 	}
-	uint32_t round = 0;
-	for (const auto& [value, places] : uses) {
+	if (across || elsewhere.empty()) {
+		return across;
+	}
+	std::sort(edges.begin(), edges.end());
+	std::vector<uint32_t> into(n + 1, 0); // the first edge into a block
+	for (const auto& [to, from] : edges) {
+		++into[to + 1];
+	}
+	for (uint32_t b = 0; b < n; ++b) {
+		into[b + 1] += into[b];
+	}
+	// backwards from the uses of a value to its definition
+	std::sort(elsewhere.begin(), elsewhere.end());
+	std::vector<uint32_t> seen(n, nir::NONE), work; // the value that the block was last looked at for
+	for (const auto& [value, block] : elsewhere) {
 		const auto [home, defined] = definitions[value];
-		++round;
-		for (const auto& [block, at] : places) {
-			if (block == home && at > defined) {
-				if (endBetween(home, defined, at)) {
+		work.assign(1, block);
+		while (!work.empty()) {
+			const uint32_t b = work.back();
+			work.pop_back();
+			for (uint32_t e = into[b]; e < into[b + 1]; ++e) {
+				const uint32_t p = edges[e].second;
+				if (seen[p] == value) {
+					continue;
+				}
+				seen[p] = value;
+				if (endBetween(p, p == home ? defined : 0, nir::NONE)) {
 					return true;
 				}
-				continue;
-			}
-			// (the edges into a landing pad are not in the graph)
-			if (!cfg.reachable(block) || endBetween(block, 0, at)) {
-				return true;
-			}
-			work.assign(1, block);
-			while (!work.empty()) {
-				const uint32_t b = work.back();
-				work.pop_back();
-				for (const uint32_t p : cfg.preds[b]) {
-					if (seen[p] == round) {
-						continue;
-					}
-					seen[p] = round;
-					if (endBetween(p, p == home ? defined : 0, NEVER)) {
-						return true;
-					}
-					if (p != home) {
-						work.push_back(p);
-					}
+				if (p != home) {
+					work.push_back(p);
 				}
 			}
 		}
@@ -909,7 +969,7 @@ public:
 				               in.extra, inst.c);
 			    });
 			return illegal || CoreOperations::applies(in, insts) || MaskFolder::applies(insts) ||
-			       (ends && livesAcrossEnd(decode(in, f)));
+			       (ends && livesAcrossEnd(ModuleBody {in, f}));
 		};
 		bool any = false;
 		for (uint32_t f = 0; f < in.functions.size() && !any; ++f) {
@@ -925,7 +985,7 @@ public:
 			const auto target = fits(fn, target_) ? target_ : VectorTarget {};
 			const uint64_t folded = MaskFolder::applies(in.functionInsts(f)) ? MaskFolder(fn, out).run() : 0;
 			context.changes += folded + Legalizer(fn, out, target).run();
-			if (livesAcrossEnd(fn)) {
+			if (livesAcrossEnd(EditedBody {fn})) {
 				for (auto& block : fn.blocks) {
 					context.changes += std::erase_if(
 					    block.insts, [](const MInst& mi) { return mi.inst.op == simd::opcodeOf(VOp::End); });
