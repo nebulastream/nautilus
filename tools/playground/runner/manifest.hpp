@@ -80,6 +80,9 @@ inline constexpr StageMeta STAGE_TABLE[] = {
     {"after_gpu_generation", "backend", "Device code (CUDA / Metal)", 39},
 };
 
+// The per-pass dumps of the NIR pipeline (`dump.after_each_nir_pass`).
+inline constexpr std::string_view NIR_PASS_PREFIX = "after_nir_pass_";
+
 struct StageEntry {
 	std::string key;
 	std::string phase;
@@ -194,6 +197,12 @@ inline StageEntry readStageFile(const std::filesystem::path& file) {
 		entry.phase = meta->phase;
 		entry.title = meta->title;
 		entry.order = meta->order;
+	} else if (entry.key.starts_with(NIR_PASS_PREFIX)) {
+		// `after_nir_pass_<n>_<pass>`: one file per change of the module, numbered in their order.
+		const auto rest = entry.key.substr(NIR_PASS_PREFIX.size());
+		entry.phase = "pass";
+		entry.title = "NIR after " + rest.substr(std::min(rest.find('_') + 1, rest.size()));
+		entry.order = 10;
 	} else {
 		// Unknown stage (e.g. a pass added after this table was written):
 		// keep it visible instead of dropping it.

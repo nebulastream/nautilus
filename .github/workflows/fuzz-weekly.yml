@@ -44,6 +44,12 @@ jobs:
           - variant: edge-arith
             cmake-flags: ''
             edge-arith: '1'
+          # The plain build in the extension mode: the operators run on the types
+          # of the simd and builtin plugins. A finding of this variant reproduces
+          # only with NAUTILUS_FUZZ_EXTENSIONS=1.
+          - variant: extensions
+            cmake-flags: ''
+            extensions: '1'
           # The plain build in the save/load mode: every kernel is also saved,
           # loaded on a fresh engine and run. A finding whose config ends in
           # +save-load reproduces only with NAUTILUS_FUZZ_SAVE_LOAD=1.
@@ -98,12 +104,16 @@ jobs:
         env:
           MAX_TOTAL_TIME: ${{ github.event.inputs.max_total_time || '7200' }}
           EDGE_ARITH: ${{ matrix.edge-arith }}
+          EXTENSIONS: ${{ matrix.extensions }}
           SAVE_LOAD: ${{ matrix.save-load }}
         run: |
           set +e
           # a mode is on whenever its variable exists, whatever the value
           if [[ -n "${EDGE_ARITH}" ]]; then
             export NAUTILUS_FUZZ_EDGE_ARITH=1
+          fi
+          if [[ -n "${EXTENSIONS}" ]]; then
+            export NAUTILUS_FUZZ_EXTENSIONS=1
           fi
           if [[ -n "${SAVE_LOAD}" ]]; then
             export NAUTILUS_FUZZ_SAVE_LOAD=1

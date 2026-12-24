@@ -245,8 +245,9 @@ private:
 /// The compiled device modules of the process: the tiers of a module, and equal modules, share one.
 class DeviceModuleCache {
 public:
+	/// The module of `key` and whether it was there.
 	template <class Load>
-	std::shared_ptr<runtime::DeviceModule> get(const std::string& key, Load&& load) {
+	std::pair<std::shared_ptr<runtime::DeviceModule>, bool> get(const std::string& key, Load&& load) {
 		std::shared_ptr<Entry> entry;
 		{
 			std::lock_guard lock(mutex_);
@@ -265,12 +266,12 @@ public:
 		std::lock_guard lock(entry->mutex);
 		if (auto module = entry->module.lock()) {
 			runtime::counters().deviceCompileHits.fetch_add(1, std::memory_order_relaxed);
-			return module;
+			return {module, true};
 		}
 		auto module = load();
 		runtime::counters().deviceCompiles.fetch_add(1, std::memory_order_relaxed);
 		entry->module = module;
-		return module;
+		return {module, false};
 	}
 
 	static DeviceModuleCache& instance() {
@@ -288,6 +289,14 @@ private:
 	std::map<std::string, std::shared_ptr<Entry>> entries_;
 	size_t sweepAt_ = 64;
 };
+
+/// What the options of the engine ask of every kernel, whatever device runs it.
+void applyOptions(runtime::DeviceSource& source, const engine::Options& options) {
+	const bool timed = options.getOptionOrDefault("gpu.kernelTiming", false);
+	for (auto& entry : source.kernels) {
+		entry.kernel.timed = timed;
+	}
+}
 
 runtime::DeviceSource describeHostKernels(const DeviceCode& code) {
 	runtime::DeviceSource source;
@@ -315,8 +324,15 @@ std::shared_ptr<runtime::DeviceModule> withoutDevice(const runtime::DeviceSource
 std::shared_ptr<runtime::DeviceModule> compileForDevice(const DeviceCode& code, DeviceKind kind,
                                                         const ext::PassEnvironment& env) {
 	const auto& options = env.options;
+	auto record = [&](const char* key, std::string value) {
+		if (env.statistics != nullptr) {
+			env.statistics->set(key, std::move(value));
+		}
+	};
 	if (runsOnHost(kind)) {
-		return runtime::requireDevice(kind).load(describeHostKernels(code));
+		auto source = describeHostKernels(code);
+		applyOptions(source, options);
+		return runtime::requireDevice(kind).load(source);
 	}
 	const auto program = code.program();
 	const bool fastMath = options.getOptionOrDefault("gpu.fastMath", false);
@@ -326,6 +342,7 @@ std::shared_ptr<runtime::DeviceModule> compileForDevice(const DeviceCode& code, 
 	}
 	auto generate = [&] {
 		auto source = codegen::emitDeviceSource(program, dialect, fastMath);
+		applyOptions(source, options);
 		if (const auto bytes = options.getOptionOrDefault("gpu.metal.bufferSize", 0);
 		    kind == DeviceKind::Metal && bytes > 0) {
 			static std::once_flag once;
@@ -349,16 +366,19 @@ std::shared_ptr<runtime::DeviceModule> compileForDevice(const DeviceCode& code, 
 	if (options.getOptionOrDefault("gpu.codegenOnly", false)) {
 		const auto source = generate();
 		dumpSource(source);
+		record("gpu.deviceModule", "generated");
 		return withoutDevice(source, kind);
 	}
 	auto& device = runtime::requireDevice(kind);
 	if (env.dumps != nullptr && env.dumps->shouldDump("after_gpu_generation")) {
 		dumpSource(generate()); // a dump shows the source even if the compiled module is reused
 	}
+	const auto toolchain = device.toolchain();
 	const auto key = nir::structuralHash(program.module, effectiveOptions({})).hex() + "/" +
-	                 std::string(deviceName(kind)) + "/" + device.toolchain() + (fastMath ? "/fast/" : "/") +
+	                 std::string(deviceName(kind)) + "/" + toolchain + (fastMath ? "/fast/" : "/") +
+	                 (options.getOptionOrDefault("gpu.kernelTiming", false) ? "timed/" : "") +
 	                 std::to_string(options.getOptionOrDefault("gpu.metal.bufferSize", 0));
-	return DeviceModuleCache::instance().get(key, [&] {
+	const auto [module, reused] = DeviceModuleCache::instance().get(key, [&] {
 		const auto limit = device.info().maxSharedBytes;
 		for (const auto& kernel : program.kernels) {
 			if (limit != 0 && kernel.sharedBytes > limit) {
@@ -369,6 +389,9 @@ std::shared_ptr<runtime::DeviceModule> compileForDevice(const DeviceCode& code, 
 		}
 		return device.load(generate());
 	});
+	record("gpu.toolchain", toolchain);
+	record("gpu.deviceModule", reused ? "reused" : "compiled");
+	return module;
 }
 
 /// The kernel of a compiled module by its name. Not by its position: a module that another one compiled, with the same
@@ -380,6 +403,24 @@ const runtime::Kernel* kernelNamed(const runtime::DeviceModule& module, std::str
 		}
 	}
 	throw GPUException("the device module has no kernel '" + std::string(name) + "'");
+}
+
+/// `gpu.kernel.<n>.*`: what `explain()` lists. The name comes first.
+void recordKernels(compiler::CompilationStatistics& statistics, const DeviceCode& code,
+                   const runtime::DeviceModule& module) {
+	size_t n = 0;
+	for (const auto& k : code.kernels()) {
+		const auto& kernel = *kernelNamed(module, k.name);
+		const auto prefix = "gpu.kernel." + std::to_string(n++) + ".";
+		statistics.set(prefix + "name", kernel.name);
+		statistics.set(prefix + "sharedBytes", static_cast<int64_t>(kernel.sharedBytes));
+		if (kernel.maxThreadsPerBlock != 0) {
+			statistics.set(prefix + "maxThreadsPerBlock", static_cast<int64_t>(kernel.maxThreadsPerBlock));
+		}
+		for (const auto& [name, value] : kernel.resources) {
+			statistics.set(prefix + name, value);
+		}
+	}
 }
 
 /// Removes what computed the address of a kernel for a launch and has no other use.
@@ -437,6 +478,7 @@ std::optional<nir::Module> partition(const nir::Module& in, const ext::PassEnvir
 		env.statistics->set("gpu.device", std::string(deviceName(kind)));
 		env.statistics->set("gpu.kernels", static_cast<int64_t>(kernels.size()));
 		env.statistics->set("gpu.compileMs", elapsed.count());
+		recordKernels(*env.statistics, code, *module);
 	}
 	if (env.resources == nullptr) {
 		throw GPUException("the pass 'gpu.partition' needs an executable that owns the kernels");

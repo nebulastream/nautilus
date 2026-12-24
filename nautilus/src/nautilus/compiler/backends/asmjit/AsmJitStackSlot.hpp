@@ -1,0 +1,45 @@
+#pragma once
+
+#include <algorithm>
+#include <asmjit/core.h>
+#include <cstdint>
+
+namespace nautilus::compiler::asmjit {
+
+/// The largest alignment that AsmJit gives a stack slot. On x86 it realigns the frame, up to 64 bytes. Its AArch64
+/// prologue ignores every alignment above that of SP. Neither reports an error.
+template <class Compiler>
+constexpr uint32_t maxStackSlotAlignment() {
+	return requires(Compiler& cc) { cc.lea(cc.newIntPtr(), cc.newStack(8, 8)); } ? 64 : 16;
+}
+
+/// A stack slot for an object of any alignment. One that AsmJit cannot align is larger, and its address is rounded up.
+template <class Compiler>
+auto newAlignedStackSlot(Compiler& cc, uint32_t size, uint32_t align) {
+	constexpr auto native = maxStackSlotAlignment<Compiler>();
+	return cc.newStack(size + (align > native ? align - native : 0), std::clamp<uint32_t>(align, 1, native));
+}
+
+/// Sets `address` to the address of the object in a slot from `newAlignedStackSlot` with the same alignment.
+template <class Compiler, class Gp, class Mem>
+void loadStackSlotAddress(Compiler& cc, const Gp& address, const Mem& slot, uint32_t align) {
+	constexpr auto native = maxStackSlotAlignment<Compiler>();
+	if constexpr (native == 64) {
+		cc.lea(address, slot);
+	} else {
+		cc.loadAddressOf(address, slot);
+	}
+	if (align > native) {
+		auto constant = cc.newUInt64(); // too large for an immediate of `add` on AArch64 if the alignment is
+		cc.mov(constant, uint64_t {align - native});
+		if constexpr (native == 64) {
+			cc.add(address, constant);
+			cc.and_(address, -static_cast<int64_t>(align));
+		} else {
+			cc.add(address, address, constant);
+			cc.and_(address, address, ~(uint64_t {align} - 1));
+		}
+	}
+}
+
+} // namespace nautilus::compiler::asmjit

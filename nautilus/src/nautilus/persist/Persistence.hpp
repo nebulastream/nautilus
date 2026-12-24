@@ -1,9 +1,11 @@
 #pragma once
 
+#include "nautilus/nir/Artifact.hpp"
 #include "nautilus/nir/Eligibility.hpp"
 #include "nautilus/nir/Module.hpp"
 #include <memory>
 #include <mutex>
+#include <string>
 
 /// Saving, inspecting and loading modules (docs/plans/nautilus-0.4/07-serialization.md, plan M5.1-M5.5).
 namespace nautilus::persist {
@@ -23,6 +25,11 @@ struct Persistence {
 	}
 	/// Loaded from an image rather than traced: its signatures are checked when a function is requested (07 §2).
 	bool loaded = false;
+	/// The artifact that `module` was loaded from, if it has native payloads that this build may use (07 §2.1), without
+	/// the bytes of the image. The compiler installs a payload if the backend accepts it; a save writes them again.
+	std::shared_ptr<const nir::Artifact> artifact;
+	/// Why there are payloads that are not tried, for `cache.payloadRejected`; empty otherwise.
+	std::string payloadRejected;
 
 private:
 	mutable std::once_flag scanned_;

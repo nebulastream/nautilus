@@ -13,6 +13,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         CalleeConformanceTest.cpp
         CastExecutionTest.cpp
         NarrowCallArgumentTest.cpp
+        CompatTest.cpp
         CompilationStatisticsTest.cpp
         DeclaredEffectsTest.cpp
         DivisionFoldingExecutionTest.cpp
@@ -20,6 +21,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ConcurrentExecutionTest.cpp
         DumpHelperTest.cpp
         ExplicitControlFlowTest.cpp
+        ExtensionTypeTest.cpp
         FunctionPtrExecutionTest.cpp
 		InvokeExceptionExecutionTest.cpp
         LiteralOperandExecutionTest.cpp
@@ -43,6 +45,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         PointerExecutionTest.cpp
         RegionTest.cpp
         SelectExecutionTest.cpp
+        StackAlignmentTest.cpp
         ShiftExecutionTest.cpp
 )
 
@@ -67,6 +70,7 @@ endif ()
 if (ENABLE_MLIR_BACKEND)
     list(APPEND NAUTILUS_EXECUTION_TEST_SOURCES
             ABIExtensionAttributeTest.cpp
+            ArtifactTest.cpp
             DebugInfoExecutionTest.cpp
             PerfJitDumpExecutionTest.cpp)
 endif ()
@@ -78,6 +82,9 @@ endif ()
 # first, not a source-list entry.
 
 add_executable(nautilus-execution-tests ${NAUTILUS_EXECUTION_TEST_SOURCES})
+# images and artifacts of released versions, which every later build loads (D12, M5.9)
+set_source_files_properties(CompatTest.cpp PROPERTIES COMPILE_DEFINITIONS
+        NAUTILUS_COMPAT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../nir-tests/compat")
 
 target_link_libraries(nautilus-execution-tests PUBLIC nautilus Catch2::Catch2WithMain nautilus-sanitizer-suppressions)
 # the recorded 0.3 baselines (M1.10), which the attribute inference of the conversion is compared with
@@ -92,6 +99,11 @@ target_include_directories(nautilus-execution-tests PRIVATE
 target_include_directories(nautilus-execution-tests PRIVATE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../src/>
 )
+
+# native payloads are used by the build that made them only, which is recognised by its build id (07 §2.2)
+if (NOT APPLE)
+    target_link_options(nautilus-execution-tests PRIVATE -Wl,--build-id)
+endif ()
 
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
 

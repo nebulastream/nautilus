@@ -58,7 +58,7 @@ NIR_DIAG(V065, "NIR-V065", "§5.7, §5.9", "calls in pads have NO_UNWIND or NO_C
 NIR_DIAG(V066, "NIR-V066", "§6.3", "the entry block is not a landing pad, and its arguments equal the signature's parameters")
 NIR_DIAG(V067, "NIR-V067", "§4.1, §4.3", "blocks are contiguous and cover the function's instructions; the instruction, block and alloca ranges of the functions are contiguous and in functions order")
 NIR_DIAG(V070, "NIR-V070", "§5.11.1", "an extension instruction matches its operand shape")
-NIR_DIAG(V071, "NIR-V071", "§5.11", "an extension instruction passes its Signature and verify hook")
+NIR_DIAG(V071, "NIR-V071", "§5.11", "an extension instruction passes its Signature (operand count, operand types, result type) and verify hook")
 NIR_DIAG(V072, "NIR-V072", "04 §3.3", "a target-restricted extension operation is valid for the compile target")
 NIR_DIAG(L001, "NIR-L001", "§8.1", "magic")
 NIR_DIAG(L002, "NIR-L002", "§8.2", "major version higher than the reader's")

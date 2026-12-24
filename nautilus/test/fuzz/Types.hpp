@@ -330,6 +330,13 @@ inline bool edgeArithmeticMode() {
 	return on;
 }
 
+/// Whether the program is device code, where a division never throws (D19, 17-gpu.md). Set by the GPU mode of the
+/// fuzzer; matters in the edge-arithmetic mode only.
+inline bool& deviceDivision() {
+	static bool on = false;
+	return on;
+}
+
 /// Thrown by the native oracle, in the edge-arithmetic mode, where D10 makes the kernel throw.
 struct OracleArithmeticException {};
 

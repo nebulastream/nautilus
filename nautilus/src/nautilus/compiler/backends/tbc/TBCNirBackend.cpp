@@ -14,6 +14,7 @@ namespace nautilus::compiler::tbc {
 std::unique_ptr<Executable> TBCNirBackend::compile(std::shared_ptr<const nir::Module> modulePtr,
                                                    const nirbackend::CompileContext& context) const {
 	const auto backendStart = std::chrono::steady_clock::now();
+	modulePtr = nirbackend::legalizeExtensions(std::move(modulePtr), context);
 	const nir::Module& module = *modulePtr;
 	if (context.cancellation != nullptr && context.cancellation->cancelled()) {
 		return nullptr;

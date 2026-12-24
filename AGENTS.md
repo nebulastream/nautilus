@@ -105,11 +105,11 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `nautilus/include/nautilus/c/`, `nautilus/src/nautilus/api/c/` | the C API on `tracing/nir/ModuleRecorder`; `-DENABLE_C_API_SHARED_LIBRARY=ON` builds `libnautilus-c`, `-DENABLE_C_API_RUST_TEST=ON` tests it from Rust |
 | `third_party/asmjit/` | vendored AsmJit with Nautilus patches, marked `[Nautilus]` |
 | `third_party/xxhash/` | vendored xxHash (XXH3-128 for the NIR structural hash) |
-| `plugins/` | `std`, `simd`, `builtin`, `specialization`, `inlining`, `gpu`, `profiling`, each with its own tests |
+| `plugins/` | `std`, `simd`, `builtin`, `specialization`, `inlining`, `gpu`, `profiling`, `cache` (off by default, on in the presets), `lint` (clang-tidy checks, off by default), each with its own tests |
 | `nautilus/test/` | tests (§3), `data/` reference dumps, `benchmark/`, `fuzz/` |
 | `verification/` | Lean 4 models and proofs of the integer rewrites of the NIR conversion, its constant evaluator and the division by constants; offline and not in CI. The C++ is held to the models by vectors in `nautilus/test/data/lean-vectors` (`LeanVectorTest.cpp`): if that test fails, fix the C++, or change the model, its proofs and the vectors (`verification/README.md`) |
-| `docs/` | user documentation; `docs/options.md` lists every option |
-| `tools/` | playground, `tools/agent/` (`affected-tests`: the test targets for changed files), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives) |
+| `docs/` | user documentation; `docs/options.md` lists every option, `docs/diagnostics.md` every diagnostic code. The target `nautilus-doc-examples` compiles every C++ and C example (`tools/doc-check/doc-examples.py` describes the annotations) |
+| `tools/` | playground (web UI, and an MCP server with the tools `compile`, `stages`, `run`, `benchmark`, `explain`: `tools/playground/README.md`), `tools/agent/` (`affected-tests`: the test targets for changed files), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives), `gpu-validate` (validation of the GPU plugin on hardware) |
 
 ## 6. Debugging and measuring
 
@@ -153,6 +153,7 @@ Project skills in `.claude/skills/`:
 |---|---|
 | `build-and-test` | pick a preset, build the right targets, run and interpret the tests |
 | `ir-change` | add or change an IR operation everywhere it must be handled |
+| `extension-plugin` | add an extension type, operation or intrinsic from a plugin, with its fallback, lowerings and tests |
 | `perf-investigation` | measure compile time or generated-code quality before and after a change |
 | `regenerate-dumps` | update `nautilus/test/data` reference dumps correctly |
 | `memory-check` | check retention and leaks of a long-running engine: arena-pool counters, the 40,000-module probe, ASan/LSan |

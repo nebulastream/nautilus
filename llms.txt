@@ -1,0 +1,44 @@
+# Nautilus
+
+> Nautilus is a tracing JIT compiler library for C++20. Functions written with `val<T>` are executed once per path to record a trace, which is compiled to machine code. It is used for query compilation in NebulaStream.
+
+Rules that matter most when writing traced code: use `val<T>` for run-time values and `static_val<T>` for loop counters that should unroll; call native code with `invoke(fn, args...)`; never read a `val` with native C++ except as a condition; integer division by zero throws `nautilus::ArithmeticException`.
+
+## Start here
+
+- [Getting started](docs/getting-started.md): build, first compiled function
+- [API overview](docs/api.md): the headers and what is in them, on one page
+- [Value types](docs/val-type.md): `val<T>` and its operations
+- [Options](docs/options.md): every runtime option with its default
+- [Migration from 0.3](docs/migration-0.3-to-0.4.md)
+
+## Writing traced code
+
+- [Control flow](docs/control-flow.md): native `if`, and explicit `If`, `While`, `For`
+- [Loops](docs/loops.md)
+- [Pointers](docs/pointers.md)
+- [Functions](docs/functions.md): `invoke`, `NautilusFunction`, declared effects
+- [Static values](docs/static-val.md)
+- [Regions](docs/region.md)
+- [Constant data](docs/constant-data.md)
+- [Exceptions](docs/exception_handling.md)
+- [Diagnostics](docs/diagnostics.md): the `NAUT-T` codes and what to do
+
+## Running it
+
+- [Engine](docs/engine.md): backends, tiers, modules, saving and loading, runtime bindings
+- [Cache plugin](docs/cache-plugin.md): reuse between compiles and processes
+- [C API](docs/c-api.md)
+- [Profiling](docs/profiling.md)
+
+## Plugins
+
+- [Standard library](docs/std-plugin.md)
+- [SIMD](docs/simd.md)
+- [Builtins](docs/builtin.md): 128-bit integers, overflow checks, prefetch
+- [GPU](docs/gpu.md)
+
+## Working on Nautilus itself
+
+- [AGENTS.md](AGENTS.md): build, test, layout, conventions
+- [Design of 0.4](docs/plans/nautilus-0.4/README.md)

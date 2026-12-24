@@ -71,6 +71,10 @@ that none of them exercises stays unnoticed.
   again after `x` and before the use, a path through `p` would reach the use without `x`, since `x` does not dominate
   `p`; that contradicts the dominance. The construction of SSA, branch folding, the replacement of a
   branch that only sets a bool by its condition, and loops are not modeled.
+- **Divisions that always throw, in a module that takes the address of a function.** There the conversion keeps their
+  operands, as the function may be device code, which cannot throw. The model replaces the operands, which is what the
+  conversion does in every other module. An instruction that stays as it is needs no proof, but no vector covers the
+  choice.
 - **The sweep of dead values** and the renumbering after the conversion: written in `Vectors.lean` for the comparison, not
   proven.
 - **Machine code.** `lowering_correct` is about operations on registers. That the lowerings emit these instructions, and

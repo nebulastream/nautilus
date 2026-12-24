@@ -23,6 +23,8 @@ gates.json holds, per case and metric, a `threshold` and optionally a `target`:
   target     the budget of the plan (README §6 and 05-backends.md §4.3 as a fraction of 0.3's cost, or "no slower
              than 0.3" = 1.0). A ratio above it WARNS, loudly and in every run, until it is met; it is never
              relaxed to what is measured. A target already met is enforced through the threshold.
+A case that 0.3 cannot run (NO_REFERENCE) has no ratio: its `recorded` counts are gated, with the same margin and the
+same ratchet (`threshold_ir`), so it is only comparable within the environment of the recording.
 `compare` also checks the instruction counts of a second run of this branch (`--repeat`) for exact equality (the
 identity criterion of M1.10) and that the environment fingerprint is the recorded one.
 
@@ -44,6 +46,7 @@ UNIVERSAL_TARGET = 1.0  # release criterion: no case slower than 0.3
 TARGET_US_PER_OP = {"total": 0.75, "tracing": 0.25, "ir": 0.25, "backend": 0.25}
 LINEAR = ("straight", "loopBody")
 LINEAR_MIN_N = 1000  # the budgets are per op on large functions; the fixed cost of a compile dominates below
+NO_REFERENCE = ("simdOps",)  # extension operations (M6.5): gated against their first recording
 TRACING_CHEAPER = 0.70  # M2.8: distinctSites1024 tracing at least 30% cheaper than 0.3 (01-tracing-frontend.md §7)
 
 # inclusive cost of these functions, by the start of their demangled name
@@ -224,10 +227,23 @@ def build_gates(ref, new, old, derived, meta, allow_raise):
     raised = []
     for key in new:
         entry = {}
+        old_entry = (old or {}).get("cases", {}).get(case_name(key), {})
+        if key[0] in NO_REFERENCE:
+            for metric in METRICS:
+                threshold = math.ceil(new[key][metric] * (1 + MARGIN))
+                previous = old_entry.get(metric, {}).get("threshold_ir")
+                if previous is not None and threshold > previous:
+                    if threshold > previous * (1 + RAISE_TOLERANCE):
+                        raised.append((case_name(key), metric, previous, threshold))
+                    if not allow_raise:
+                        threshold = previous
+                entry[metric] = {"threshold_ir": threshold}
+            cases[case_name(key)] = entry
+            continue
         for metric in METRICS:
             r = ratio(new[key][metric], ref[key][metric])
             threshold = round_up(r * (1 + MARGIN))
-            previous = (old or {}).get("cases", {}).get(case_name(key), {}).get(metric, {}).get("threshold")
+            previous = old_entry.get(metric, {}).get("threshold")
             if previous is not None and threshold > previous * (1 + RAISE_TOLERANCE):
                 raised.append((case_name(key), metric, previous, threshold))
                 if not allow_raise:
@@ -300,7 +316,7 @@ def compare(ref, new, repeat, gates, meta, require_image, out):
         failures += 1
         out.write(f"FAIL: gate {c} has no measurement (the case was removed or renamed)\n")
     for k in new:
-        if k not in ref:
+        if k not in ref and k[0] not in NO_REFERENCE:
             failures += 1
             out.write(f"FAIL: {case_name(k)} has no 0.3 reference measurement\n")
 
@@ -324,6 +340,15 @@ def compare(ref, new, repeat, gates, meta, require_image, out):
             out.write(f"{name:<32} {r0:>14} {r1:>14} {rt:>7.4f} {gate['threshold']:>9.4f} "
                       f"{gate.get('target', float('nan')):>7.4f}  {verdict}"
                       f"{' (target not met: ' + gate['target_source'] + ')' if verdict == 'WARN' else ''}\n")
+    absolute = [k for k in new if k[0] in NO_REFERENCE and case_name(k) in gates["cases"]]
+    if absolute:
+        out.write("\n[no 0.3 reference: against the recorded counts]\n")
+        out.write(f"{'case':<32} {'metric':<8} {'Ir NIR':>14} {'threshold':>14}  verdict\n")
+    for key in absolute:
+        for metric in METRICS:
+            count, limit = new[key][metric], gates["cases"][case_name(key)][metric]["threshold_ir"]
+            failures += count > limit
+            out.write(f"{case_name(key):<32} {metric:<8} {count:>14} {limit:>14}  {'FAIL' if count > limit else 'PASS'}\n")
     out.write(f"\n{failures} failure(s), {warnings} unmet target(s) (reported, not gated)\n")
     return failures
 
@@ -399,6 +424,17 @@ def self_test():
     changed = dict(meta, valgrind="valgrind-3.99")
     assert run(ref, new, meta=changed)[0] >= 1
     assert run(ref, new, meta=changed, require_image=False)[0] == 0
+
+    # a case without a 0.3 reference is gated by its recorded counts
+    key_s = ("simdOps", 100, "tbc")
+    with_simd = dict(new)
+    with_simd[key_s] = case(1000, 300, 700, 300)
+    simd_gates, raised = build_gates(ref, with_simd, gates, derived, meta, False)
+    assert not raised and simd_gates["cases"]["simdOps/100/tbc"]["total"] == {"threshold_ir": 1030}
+    assert run(ref, with_simd, gates=simd_gates)[0] == 0
+    with_simd[key_s] = case(1031, 300, 700, 300)
+    assert run(ref, with_simd, gates=simd_gates)[0] == 1
+    assert build_gates(ref, with_simd, simd_gates, derived, meta, False)[1]
 
     # reading a callgrind file
     with tempfile.TemporaryDirectory() as d:

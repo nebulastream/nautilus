@@ -1,5 +1,5 @@
 #include "nautilus/common/DeclarationChecks.hpp"
-#include "nautilus/compiler/PromotionService.hpp"
+#include "nautilus/common/CurrentException.hpp"
 #include <atomic>
 #include <cstdio>
 #include <exception>

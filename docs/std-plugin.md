@@ -180,7 +180,11 @@ val<bool> atomic_compare_exchange_strong(val<T*>, val<T*>, val<T>);
 These pick the appropriate underlying thunk based on `Order` so call sites
 read naturally:
 
+<!-- example: given val<int64_t*> ptr -->
+
 ```cpp
+#include <nautilus/std/atomic.h>
+
 auto v = nautilus::atomic_load<std::memory_order_acquire>(ptr);
 nautilus::atomic_store<std::memory_order_release>(ptr, v + 1);
 ```

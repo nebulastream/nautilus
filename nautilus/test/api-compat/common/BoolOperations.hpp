@@ -104,13 +104,13 @@ val<bool> ptrIsNonNull(val<int32_t*> p) {
 // Comparison operators with raw bool (testing NEW operators added to val_bool.hpp)
 val<bool> boolEqualsMixed(val<bool> x, val<bool> y) {
 	// Convert y to raw bool to test mixed operations
-	bool rawY = y;
+	bool rawY = static_cast<bool>(y);
 	return x == rawY;
 }
 
 val<bool> boolNotEqualsMixed(val<bool> x, val<bool> y) {
 	// Convert x to raw bool to test mixed operations
-	bool rawX = x;
+	bool rawX = static_cast<bool>(x);
 	return rawX != y;
 }
 

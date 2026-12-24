@@ -20,6 +20,8 @@ val<int32_t> sumLoop(val<int32_t> upperLimit) {
 
 You can also use the increment operators `i++` or `++i`:
 
+<!-- example: given val<int32_t> limit -->
+
 ```cpp
 for (val<int32_t> i = 0; i < limit; i++) {
     // ...

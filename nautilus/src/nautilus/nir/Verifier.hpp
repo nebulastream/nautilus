@@ -14,6 +14,8 @@ struct VerifyOptions {
 	std::function<bool(TypeId)> extensionHasCabi;
 	/// Whether an opcode of 256 or more is a registered extension operation (NIR-V003).
 	std::function<bool(uint16_t)> isExtensionOp;
+	/// The bit of `ExtOpInfo::targets` the module is compiled for (NIR-V072); 0: no target is chosen yet, not checked.
+	uint32_t target = 0;
 	/// Stop collecting after this many diagnostics.
 	size_t maxDiagnostics = 100;
 };

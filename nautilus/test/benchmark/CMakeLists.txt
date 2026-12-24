@@ -37,6 +37,9 @@ if (ENABLE_TRACING AND ENABLE_BENCHMARKS)
     # operator new to count allocations; it uses only the public engine API.
     add_executable(nautilus-latency-corpus latency-corpus/LatencyCorpus.cpp)
     target_link_libraries(nautilus-latency-corpus PRIVATE nautilus)
+    if (ENABLE_SIMD_PLUGIN)
+        target_link_libraries(nautilus-latency-corpus PRIVATE nautilus-simd) # the extension-operation case
+    endif ()
     # the op-count gate of M3 (03 §6): NIR instruction counts against the recorded 0.3 operation counts
     add_test(NAME latency-corpus-opcounts
             COMMAND ${CMAKE_COMMAND} -DCORPUS=$<TARGET_FILE:nautilus-latency-corpus> -DBACKEND=tbc

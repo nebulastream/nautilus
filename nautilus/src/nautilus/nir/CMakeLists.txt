@@ -15,6 +15,7 @@ add_library(nautilus-nir STATIC
         Image.cpp
         ImageLoader.cpp
         Inspect.cpp
+        Artifact.cpp
         Hash.cpp
         Eligibility.cpp
         ../common/OptionRegistry.cpp
@@ -26,6 +27,7 @@ add_library(nautilus-nir STATIC
         ../passes/Bundle.cpp
         ../passes/Cfg.cpp
         ../passes/Inline.cpp
+        ../passes/Legalization.cpp
         ../passes/Licm.cpp
         ../passes/MutableFunction.cpp
         ../passes/PassManager.cpp

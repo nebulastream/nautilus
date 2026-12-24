@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The runtime of the GPU plugin: one `Device` per device kind, which owns the context, the queues and the memory, and
@@ -46,6 +47,10 @@ struct Kernel {
 	/// The function (CUDA) or pipeline state (Metal), owned by the device module.
 	void* native = nullptr;
 	uint32_t maxThreadsPerBlock = 0;
+	/// `gpu.kernelTiming`: launches record the time the device spent in the kernel (`gpu::Statistics::kernelMs`).
+	bool timed = false;
+	/// What the device says about the compiled code, by name (`registers`), for the statistics and `explain()`.
+	std::vector<std::pair<std::string, int64_t>> resources;
 };
 
 /// What a device compiles.

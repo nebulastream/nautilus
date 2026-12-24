@@ -1,1051 +1,342 @@
-
 #include "MLIRVectorIntrinsics.hpp"
+#include "nautilus/compiler/backends/mlir/MLIRNirLowering.hpp"
 #include "nautilus/compiler/backends/mlir/intrinsics/MLIRBackendIntrinsic.hpp"
+#include "nautilus/compiler/backends/mlir/intrinsics/MLIRExtensionLowering.hpp"
+#include "nautilus/nir/Module.hpp"
 #include "vector_impl.hpp"
+#include <memory>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 #include <mlir/Dialect/LLVMIR/LLVMTypes.h>
 #include <mlir/Dialect/Math/IR/Math.h>
 #include <mlir/IR/Types.h>
+#include <vector>
+
+// `simd.vec<T,N>` is the vector type `vector<NxT>` in this backend, and its operations are LLVM's vector operations,
+// which LLVM selects native SIMD instructions for (SSE, AVX, NEON).
 
 namespace nautilus::compiler::mlir {
+namespace {
 
-// ============================================================================
-// MLIR Vector Intrinsic Plugin
-//
-// Intercepts vector_*_impl function pointers and replaces them with native
-// MLIR LLVM dialect vector operations during MLIR lowering. This enables
-// LLVM's backend to generate native SIMD instructions (SSE, AVX, NEON, etc.).
-//
-// Strategy: We use LLVM dialect fixed-width vector types (e.g. vector<4xf32>)
-// and LLVM dialect load/store for memory access. The data is passed through
-// the tracing system as opaque pointers (ptr). In the intrinsic handler, we:
-//   1. Load from ptr → LLVM vector type
-//   2. Perform vector operation
-//   3. Alloca + store result
-//   4. Return pointer to alloca
-// ============================================================================
+using ::mlir::Location;
+using ::mlir::OpBuilder;
+using ::mlir::Value;
+using ::mlir::VectorType;
+namespace L = ::mlir::LLVM;
+using Operands = llvm::ArrayRef<Value>;
 
-class MLIRVectorIntrinsicPlugin : public MLIRIntrinsicPlugin {
-public:
-	void registerIntrinsics(MLIRIntrinsicManager& manager) override;
-	~MLIRVectorIntrinsicPlugin() override = default;
-};
-
-// ============================================================================
-// Helper: get MLIR fixed-width vector type
-// ============================================================================
-
-static ::mlir::VectorType getVecType(::mlir::Type elemTy, int64_t lanes) {
-	return ::mlir::VectorType::get({lanes}, elemTy);
-}
-
-// ============================================================================
-// Helper: load a vector from a pointer argument
-// ============================================================================
-
-static ::mlir::Value loadVecFromPtr(std::unique_ptr<::mlir::OpBuilder>& builder, ::mlir::Value ptr,
-                                    ::mlir::VectorType vecTy) {
-	return ::mlir::LLVM::LoadOp::create(*builder, builder->getUnknownLoc(), vecTy, ptr);
-}
-
-// ============================================================================
-// Helper: alloca + store a vector result, return pointer
-//
-// The alloca goes into the function's entry block: a vector produced inside a loop body would
-// otherwise be a fresh dynamic stack allocation on every iteration, which mem2reg / SROA never
-// promote (they only promote static entry-block allocas) — every vector op then round-trips
-// through memory.
-// ============================================================================
-
-static ::mlir::Value storeVecToAlloca(std::unique_ptr<::mlir::OpBuilder>& builder, ::mlir::Value vec,
-                                      ::mlir::VectorType vecTy) {
-	auto ptrTy = ::mlir::LLVM::LLVMPointerType::get(builder->getContext());
-	auto i64Ty = builder->getI64Type();
-	auto elemTy = vecTy.getElementType();
-	auto numElements = vecTy.getNumElements();
-	auto byteSize = numElements * (elemTy.getIntOrFloatBitWidth() / 8);
-	::mlir::Value alloca;
-	{
-		::mlir::OpBuilder::InsertionGuard guard(*builder);
-		auto* region = builder->getInsertionBlock()->getParent();
-		builder->setInsertionPointToStart(&region->front());
-		auto sizeVal = ::mlir::LLVM::ConstantOp::create(*builder, builder->getUnknownLoc(), i64Ty,
-		                                                builder->getI64IntegerAttr(byteSize));
-		// aligned as `vector_data<T, N>` is: a call of a fallback (an operation with no handler, such as the integer
-		// division that throws) reads the slot as that struct, with aligned vector loads
-		alloca = ::mlir::LLVM::AllocaOp::create(*builder, builder->getUnknownLoc(), ptrTy, builder->getI8Type(),
-		                                        sizeVal, static_cast<uint64_t>(byteSize));
-	}
-	::mlir::LLVM::StoreOp::create(*builder, builder->getUnknownLoc(), vec, alloca);
-	return alloca;
-}
-
-// ============================================================================
-// Intrinsic handler templates
-// ============================================================================
-
-/// Binary vector operation: load two vectors, apply op, store result
-template <typename MLIROp, typename ElemT, int64_t N>
-bool vectorBinaryIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-	auto ptrB = call.args[1];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, float>) {
-		elemTy = builder->getF32Type();
-	} else if constexpr (std::is_same_v<ElemT, double>) {
-		elemTy = builder->getF64Type();
-	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
-		elemTy = builder->getI32Type();
+template <class T>
+::mlir::Type laneType(OpBuilder& b) {
+	if constexpr (std::is_same_v<T, float>) {
+		return b.getF32Type();
+	} else if constexpr (std::is_same_v<T, double>) {
+		return b.getF64Type();
 	} else {
-		elemTy = builder->getI64Type();
+		return b.getIntegerType(sizeof(T) * 8);
 	}
-	auto vecTy = getVecType(elemTy, N);
+}
+template <class T, size_t N>
+VectorType vectorType(OpBuilder& b) {
+	return VectorType::get({static_cast<int64_t>(N)}, laneType<T>(b));
+}
+/// The vector of the integers that hold the bits of the lanes.
+template <class T, size_t N>
+VectorType bitsType(OpBuilder& b) {
+	return VectorType::get({static_cast<int64_t>(N)}, b.getIntegerType(sizeof(T) * 8));
+}
+/// A vector as `bitsType`, and back.
+template <class T, size_t N>
+Value toBits(OpBuilder& b, Location loc, Value v) {
+	return std::is_integral_v<T> ? v : Value(L::BitcastOp::create(b, loc, bitsType<T, N>(b), v));
+}
+template <class T, size_t N>
+Value fromBits(OpBuilder& b, Location loc, Value v) {
+	return std::is_integral_v<T> ? v : Value(L::BitcastOp::create(b, loc, vectorType<T, N>(b), v));
+}
+Value zeros(OpBuilder& b, Location loc, ::mlir::Type type) {
+	return ::mlir::arith::ConstantOp::create(b, loc, type, b.getZeroAttr(type));
+}
 
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto b = loadVecFromPtr(builder, ptrB, vecTy);
-	auto result = MLIROp::create(*builder, builder->getUnknownLoc(), a, b);
-	auto resultPtr = storeVecToAlloca(builder, result, vecTy);
-	call.result = resultPtr;
-	return true;
+template <class Op>
+Value unary(OpBuilder& b, Location loc, Operands v) {
+	return Op::create(b, loc, v[0]);
+}
+template <class Op>
+Value binary(OpBuilder& b, Location loc, Operands v) {
+	return Op::create(b, loc, v[0], v[1]);
+}
+template <class Op>
+Value ternary(OpBuilder& b, Location loc, Operands v) {
+	return Op::create(b, loc, v[0], v[1], v[2]);
+}
+template <class Op, class T, size_t N>
+Value bitwise(OpBuilder& b, Location loc, Operands v) {
+	const Value x = toBits<T, N>(b, loc, v[0]);
+	const Value y = toBits<T, N>(b, loc, v[1]);
+	return fromBits<T, N>(b, loc, Op::create(b, loc, x, y));
 }
 
 /// Shift of every lane by its own amount, masked to the lane width (`amount & (width - 1)`, D10): an LLVM shift by the
 /// width or more is poison, and the fallback masks.
-template <typename MLIROp, typename ElemT, int64_t N>
-bool vectorShiftIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-	auto ptrB = call.args[1];
-
-	::mlir::Type elemTy = std::is_same_v<ElemT, int32_t> ? builder->getI32Type() : builder->getI64Type();
-	auto vecTy = getVecType(elemTy, N);
-
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto b = loadVecFromPtr(builder, ptrB, vecTy);
-	const unsigned width = elemTy.getIntOrFloatBitWidth();
-	auto maskAttr =
-	    ::mlir::DenseElementsAttr::get(vecTy, ::llvm::ArrayRef<::llvm::APInt>(::llvm::APInt(width, width - 1)));
-	auto mask = ::mlir::LLVM::ConstantOp::create(*builder, builder->getUnknownLoc(), vecTy, maskAttr);
-	auto amount = ::mlir::LLVM::AndOp::create(*builder, builder->getUnknownLoc(), b, mask);
-	auto result = MLIROp::create(*builder, builder->getUnknownLoc(), a, amount);
-	call.result = storeVecToAlloca(builder, result, vecTy);
-	return true;
+template <class Op, class T, size_t N>
+Value shift(OpBuilder& b, Location loc, Operands v) {
+	constexpr unsigned width = sizeof(T) * 8;
+	const auto type = vectorType<T, N>(b);
+	const auto mask = ::mlir::DenseElementsAttr::get(type, llvm::ArrayRef<llvm::APInt>(llvm::APInt(width, width - 1)));
+	const Value amount = L::AndOp::create(b, loc, v[1], L::ConstantOp::create(b, loc, type, mask));
+	return Op::create(b, loc, v[0], amount);
+}
+Value negateInteger(OpBuilder& b, Location loc, Operands v) {
+	return L::SubOp::create(b, loc, zeros(b, loc, v[0].getType()), v[0]);
 }
 
-/// Unary vector operation
-template <typename MLIROp, typename ElemT, int64_t N>
-bool vectorUnaryIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
+/// `std::min(a, b)` and `std::max(a, b)`, `b < a ? b : a` and `a < b ? b : a` also for a NaN: x86 has an instruction
+/// for exactly that.
+template <L::FCmpPredicate Predicate>
+Value minMaxFloat(OpBuilder& b, Location loc, Operands v) {
+	return L::SelectOp::create(b, loc, L::FCmpOp::create(b, loc, Predicate, v[1], v[0]), v[1], v[0]);
+}
 
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, float>) {
-		elemTy = builder->getF32Type();
-	} else if constexpr (std::is_same_v<ElemT, double>) {
-		elemTy = builder->getF64Type();
-	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
-		elemTy = builder->getI32Type();
+/// The memory operations take pointers that are aligned as the element is, not as the vector (user data from
+/// `std::vector::data()`), so LLVM selects unaligned vector accesses.
+template <class T, size_t N>
+Value load(OpBuilder& b, Location loc, Operands v) {
+	return L::LoadOp::create(b, loc, vectorType<T, N>(b), v[0], sizeof(T));
+}
+template <class T>
+Value store(OpBuilder& b, Location loc, Operands v) {
+	L::StoreOp::create(b, loc, v[1], v[0], sizeof(T));
+	return {};
+}
+
+/// llvm.vector.reduce.fadd starting at 0. `reassoc` lets LLVM add the lanes pairwise.
+template <class T>
+Value reduceAddFloat(OpBuilder& b, Location loc, Operands v) {
+	const auto type = laneType<T>(b);
+	const Value zero = ::mlir::arith::ConstantOp::create(b, loc, type, b.getFloatAttr(type, 0.0));
+	return L::vector_reduce_fadd::create(b, loc, type, zero, v[0], L::FastmathFlags::reassoc);
+}
+template <class Op, class T>
+Value reduceFloat(OpBuilder& b, Location loc, Operands v) {
+	return Op::create(b, loc, laneType<T>(b), v[0], L::FastmathFlags::nnan);
+}
+template <class Op, class T>
+Value reduceInteger(OpBuilder& b, Location loc, Operands v) {
+	return Op::create(b, loc, laneType<T>(b), v[0]);
+}
+
+/// A comparison gives `i1` lanes; the mask of the operation has all bits of a lane set or none.
+template <L::FCmpPredicate Predicate, class T, size_t N>
+Value compareFloat(OpBuilder& b, Location loc, Operands v) {
+	const Value set = L::FCmpOp::create(b, loc, Predicate, v[0], v[1]);
+	return fromBits<T, N>(b, loc, L::SExtOp::create(b, loc, bitsType<T, N>(b), set));
+}
+template <L::ICmpPredicate Predicate, class T, size_t N>
+Value compareInteger(OpBuilder& b, Location loc, Operands v) {
+	const Value set = L::ICmpOp::create(b, loc, Predicate, v[0], v[1]);
+	return L::SExtOp::create(b, loc, bitsType<T, N>(b), set);
+}
+/// The `i1` lanes of a mask: a lane is active when it is not zero.
+template <class T, size_t N>
+Value activeLanes(OpBuilder& b, Location loc, Value mask) {
+	const Value bits = toBits<T, N>(b, loc, mask);
+	return L::ICmpOp::create(b, loc, L::ICmpPredicate::ne, bits, zeros(b, loc, bits.getType()));
+}
+template <class T, size_t N>
+Value blend(OpBuilder& b, Location loc, Operands v) {
+	const Value active = activeLanes<T, N>(b, loc, v[0]);
+	return L::SelectOp::create(b, loc, active, v[1], v[2]);
+}
+
+/// The scalar in lane 0 of an undefined vector, shuffled to all lanes.
+template <class T, size_t N>
+Value broadcast(OpBuilder& b, Location loc, Operands v) {
+	const Value undef = L::UndefOp::create(b, loc, vectorType<T, N>(b));
+	const Value zero = L::ConstantOp::create(b, loc, b.getI32Type(), b.getI32IntegerAttr(0));
+	const Value inserted = L::InsertElementOp::create(b, loc, undef, v[0], zero);
+	return L::ShuffleVectorOp::create(b, loc, inserted, undef, llvm::SmallVector<int32_t>(N, 0));
+}
+/// The lane number modulo the lane count, as the fallback takes it: LLVM's result for another is poison.
+template <size_t N>
+Value laneNumber(OpBuilder& b, Location loc, Value lane) {
+	const Value mask = L::ConstantOp::create(b, loc, b.getI32Type(), b.getI32IntegerAttr(N - 1));
+	return L::AndOp::create(b, loc, lane, mask);
+}
+template <size_t N>
+Value extract(OpBuilder& b, Location loc, Operands v) {
+	return L::ExtractElementOp::create(b, loc, v[0], laneNumber<N>(b, loc, v[1]));
+}
+template <size_t N>
+Value insert(OpBuilder& b, Location loc, Operands v) {
+	return L::InsertElementOp::create(b, loc, v[0], v[1], laneNumber<N>(b, loc, v[2]));
+}
+
+template <size_t N>
+Value loadIndices(OpBuilder& b, Location loc, Value pointer) {
+	return L::LoadOp::create(b, loc, vectorType<int32_t, N>(b), pointer, sizeof(int32_t));
+}
+/// One vector GEP (base + indices) and an unmasked llvm.masked.gather: LLVM selects the target's gather instruction
+/// (AVX2 / AVX-512 vpgatherdd, SVE ld1) or scalarizes it where there is none.
+template <class T, size_t N>
+Value gather(OpBuilder& b, Location loc, Operands v) {
+	const Value indices = loadIndices<N>(b, loc, v[1]);
+	const auto pointers = VectorType::get({static_cast<int64_t>(N)}, L::LLVMPointerType::get(b.getContext()));
+	const Value addresses =
+	    L::GEPOp::create(b, loc, pointers, laneType<T>(b), v[0], llvm::ArrayRef<L::GEPArg> {indices});
+	const auto lanes = VectorType::get({static_cast<int64_t>(N)}, b.getI1Type());
+	const Value all = L::ConstantOp::create(b, loc, lanes, ::mlir::DenseElementsAttr::get(lanes, true));
+	return L::masked_gather::create(b, loc, vectorType<T, N>(b), addresses, all, ::mlir::ValueRange {},
+	                                b.getI32IntegerAttr(static_cast<int32_t>(sizeof(T))));
+}
+/// Element by element: the lanes are stored in order when two indices are equal.
+template <class T, size_t N>
+Value scatter(OpBuilder& b, Location loc, Operands v) {
+	const Value indices = loadIndices<N>(b, loc, v[1]);
+	const auto pointer = L::LLVMPointerType::get(b.getContext());
+	for (size_t i = 0; i < N; ++i) {
+		const Value lane = L::ConstantOp::create(b, loc, b.getI32Type(), b.getI32IntegerAttr(static_cast<int32_t>(i)));
+		const Value index = L::ExtractElementOp::create(b, loc, indices, lane);
+		const Value element = L::ExtractElementOp::create(b, loc, v[2], lane);
+		const Value address =
+		    L::GEPOp::create(b, loc, pointer, laneType<T>(b), v[0], llvm::ArrayRef<L::GEPArg> {index});
+		L::StoreOp::create(b, loc, element, address);
+	}
+	return {};
+}
+/// llvm.masked.compressstore, which LLVM turns into AVX-512 vcompressps / vpcompressd where available and scalarizes
+/// elsewhere; the result is the number of active lanes.
+template <class T, size_t N>
+Value compressStore(OpBuilder& b, Location loc, Operands v) {
+	const Value active = activeLanes<T, N>(b, loc, v[1]);
+	L::masked_compressstore::create(b, loc, v[2], v[0], active);
+	const Value ones = L::ZExtOp::create(b, loc, vectorType<int32_t, N>(b), active);
+	return L::vector_reduce_add::create(b, loc, b.getI32Type(), ones);
+}
+
+/// The lanes of a shuffle are a constant operand and become the constant mask of an LLVM shufflevector (x86: vpermt2d /
+/// vpermi2d, AArch64: tbl).
+template <class T, size_t N>
+void registerShuffle(const simd::Operations<T, N>& ops) {
+	NirExtensionHooks::instance().registerOp(
+	    ops.shuffle.opcode,
+	    [](OpBuilder& b, Location loc, const nir::Module& m, const nir::Inst& inst, Operands operands) -> Value {
+		    vector_data<simd::LaneIndex<T>, N> lanes;
+		    const auto bytes = m.consts.wideBytes(m.consts.record(inst.c), sizeof(lanes));
+		    std::memcpy(&lanes, bytes.data(), sizeof(lanes));
+		    llvm::SmallVector<int32_t, 16> mask;
+		    for (size_t i = 0; i < N; ++i) {
+			    mask.push_back(static_cast<int32_t>(static_cast<size_t>(lanes.data[i]) & (2 * N - 1)));
+		    }
+		    return L::ShuffleVectorOp::create(b, loc, operands[0], operands[1], mask);
+	    });
+}
+
+template <class T, size_t N>
+void registerInstance() {
+	const auto& ops = simd::operations<T, N>();
+	NirExtensionHooks::instance().registerType(static_cast<nir::TypeId>(ops.type), [](::mlir::MLIRContext& context) {
+		OpBuilder b(&context);
+		return ::mlir::Type(vectorType<T, N>(b));
+	});
+	registerShuffle<T, N>(ops);
+	std::vector<ExtensionLowering> lowerings {
+	    {ops.load.opcode, &load<T, N>},
+	    {ops.store.opcode, &store<T>},
+	    {ops.bitAnd.opcode, &bitwise<L::AndOp, T, N>},
+	    {ops.bitOr.opcode, &bitwise<L::OrOp, T, N>},
+	    {ops.bitXor.opcode, &bitwise<L::XOrOp, T, N>},
+	    {ops.blend.opcode, &blend<T, N>},
+	    {ops.broadcast.opcode, &broadcast<T, N>},
+	    {ops.extract.opcode, &extract<N>},
+	    {ops.insert.opcode, &insert<N>},
+	    {ops.gather.opcode, &gather<T, N>},
+	    {ops.scatter.opcode, &scatter<T, N>},
+	    {ops.compressStore.opcode, &compressStore<T, N>},
+	};
+	if constexpr (std::is_integral_v<T>) {
+		using P = L::ICmpPredicate;
+		// no lowering for the division: it throws ArithmeticException for a zero divisor and the minimum divided by -1
+		// (D10), so it is a call of the fallback
+		lowerings.insert(lowerings.end(), {
+		                                      {ops.add.opcode, &binary<L::AddOp>},
+		                                      {ops.sub.opcode, &binary<L::SubOp>},
+		                                      {ops.mul.opcode, &binary<L::MulOp>},
+		                                      {ops.min.opcode, &binary<::mlir::arith::MinSIOp>},
+		                                      {ops.max.opcode, &binary<::mlir::arith::MaxSIOp>},
+		                                      {ops.abs.opcode, &unary<::mlir::math::AbsIOp>},
+		                                      {ops.neg.opcode, &negateInteger},
+		                                      {ops.reduceAdd.opcode, &reduceInteger<L::vector_reduce_add, T>},
+		                                      {ops.reduceMin.opcode, &reduceInteger<L::vector_reduce_smin, T>},
+		                                      {ops.reduceMax.opcode, &reduceInteger<L::vector_reduce_smax, T>},
+		                                      {ops.eq.opcode, &compareInteger<P::eq, T, N>},
+		                                      {ops.ne.opcode, &compareInteger<P::ne, T, N>},
+		                                      {ops.lt.opcode, &compareInteger<P::slt, T, N>},
+		                                      {ops.le.opcode, &compareInteger<P::sle, T, N>},
+		                                      {ops.gt.opcode, &compareInteger<P::sgt, T, N>},
+		                                      {ops.ge.opcode, &compareInteger<P::sge, T, N>},
+		                                      {ops.shl.opcode, &shift<L::ShlOp, T, N>},
+		                                      {ops.shr.opcode, &shift<L::AShrOp, T, N>},
+		                                      {ops.lshr.opcode, &shift<L::LShrOp, T, N>},
+		                                  });
 	} else {
-		elemTy = builder->getI64Type();
+		using P = L::FCmpPredicate;
+		lowerings.insert(lowerings.end(), {
+		                                      {ops.add.opcode, &binary<L::FAddOp>},
+		                                      {ops.sub.opcode, &binary<L::FSubOp>},
+		                                      {ops.mul.opcode, &binary<L::FMulOp>},
+		                                      {ops.div.opcode, &binary<L::FDivOp>},
+		                                      {ops.min.opcode, &minMaxFloat<P::olt>},
+		                                      {ops.max.opcode, &minMaxFloat<P::ogt>},
+		                                      {ops.abs.opcode, &unary<::mlir::math::AbsFOp>},
+		                                      {ops.neg.opcode, &unary<L::FNegOp>},
+		                                      {ops.fma.opcode, &ternary<L::FMAOp>},
+		                                      {ops.reduceAdd.opcode, &reduceAddFloat<T>},
+		                                      {ops.reduceMin.opcode, &reduceFloat<L::vector_reduce_fmin, T>},
+		                                      {ops.reduceMax.opcode, &reduceFloat<L::vector_reduce_fmax, T>},
+		                                      {ops.eq.opcode, &compareFloat<P::oeq, T, N>},
+		                                      // unordered, like C++'s !=: a NaN is not equal to anything
+		                                      {ops.ne.opcode, &compareFloat<P::une, T, N>},
+		                                      {ops.lt.opcode, &compareFloat<P::olt, T, N>},
+		                                      {ops.le.opcode, &compareFloat<P::ole, T, N>},
+		                                      {ops.gt.opcode, &compareFloat<P::ogt, T, N>},
+		                                      {ops.ge.opcode, &compareFloat<P::oge, T, N>},
+		                                  });
 	}
-	auto vecTy = getVecType(elemTy, N);
+	registerExtensionLowerings(lowerings);
+}
 
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto result = MLIROp::create(*builder, builder->getUnknownLoc(), a);
-	auto resultPtr = storeVecToAlloca(builder, result, vecTy);
-	call.result = resultPtr;
+/// Copies between the slots of vector values, which legalization makes where a value stays in memory.
+template <size_t Bytes>
+bool copy(NirIntrinsicCall& call) {
+	auto& b = *call.builder;
+	const auto type = vectorType<int64_t, Bytes / 8>(b);
+	L::StoreOp::create(b, call.loc, L::LoadOp::create(b, call.loc, type, call.args[1], Bytes), call.args[0], Bytes);
 	return true;
 }
-
-/// Ternary vector operation (fma, blend)
-template <typename MLIROp, typename ElemT, int64_t N>
-bool vectorTernaryIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-	auto ptrB = call.args[1];
-	auto ptrC = call.args[2];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, float>) {
-		elemTy = builder->getF32Type();
-	} else if constexpr (std::is_same_v<ElemT, double>) {
-		elemTy = builder->getF64Type();
-	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
-		elemTy = builder->getI32Type();
-	} else {
-		elemTy = builder->getI64Type();
+class CopyPlugin final : public MLIRIntrinsicPlugin {
+public:
+	void registerIntrinsics(MLIRIntrinsicManager& manager) override {
+		manager.addIntrinsic(reinterpret_cast<void*>(&simd::copyVector<16>), NirIntrinsicFunction(copy<16>));
+		manager.addIntrinsic(reinterpret_cast<void*>(&simd::copyVector<32>), NirIntrinsicFunction(copy<32>));
+		manager.addIntrinsic(reinterpret_cast<void*>(&simd::copyVector<64>), NirIntrinsicFunction(copy<64>));
 	}
-	auto vecTy = getVecType(elemTy, N);
+};
 
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto b = loadVecFromPtr(builder, ptrB, vecTy);
-	auto c = loadVecFromPtr(builder, ptrC, vecTy);
-	auto result = MLIROp::create(*builder, builder->getUnknownLoc(), a, b, c);
-	auto resultPtr = storeVecToAlloca(builder, result, vecTy);
-	call.result = resultPtr;
-	return true;
+template <class T>
+void registerLaneType() {
+	registerInstance<T, 16 / sizeof(T)>();
+	registerInstance<T, 32 / sizeof(T)>();
+	registerInstance<T, 64 / sizeof(T)>();
 }
 
-/// Load: read from raw T* pointer into vector, return vector pointer
-template <typename ElemT, int64_t N>
-bool vectorLoadIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto srcPtr = call.args[0];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, float>) {
-		elemTy = builder->getF32Type();
-	} else if constexpr (std::is_same_v<ElemT, double>) {
-		elemTy = builder->getF64Type();
-	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
-		elemTy = builder->getI32Type();
-	} else {
-		elemTy = builder->getI64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-
-	// Load vector directly from the source pointer (treat as vector pointer).
-	// Use element alignment (not natural vector alignment) so LLVM emits an
-	// unaligned vector load (e.g. vmovdqu instead of vmovdqa on x86). User
-	// data from std::vector::data() or new[] is typically only aligned to
-	// alignof(T), not to the full SIMD register width.
-	auto vec = ::mlir::LLVM::LoadOp::create(*builder, builder->getUnknownLoc(), vecTy, srcPtr, sizeof(ElemT));
-	auto resultPtr = storeVecToAlloca(builder, vec, vecTy);
-	call.result = resultPtr;
-	return true;
-}
-
-/// Store: write vector data to raw T* pointer
-template <typename ElemT, int64_t N>
-bool vectorStoreIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto destPtr = call.args[0];
-	auto vecPtr = call.args[1];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, float>) {
-		elemTy = builder->getF32Type();
-	} else if constexpr (std::is_same_v<ElemT, double>) {
-		elemTy = builder->getF64Type();
-	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
-		elemTy = builder->getI32Type();
-	} else {
-		elemTy = builder->getI64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-
-	auto vec = loadVecFromPtr(builder, vecPtr, vecTy);
-	// Use element alignment for the store to user memory (same rationale as
-	// the load intrinsic above — user buffers are not guaranteed to be
-	// aligned to the full vector width).
-	::mlir::LLVM::StoreOp::create(*builder, builder->getUnknownLoc(), vec, destPtr, sizeof(ElemT));
-	// Store returns void, but we still need to set a value for the frame.
-	// The store_impl returns void, so the CallOp result may not be used.
-	// We pass destPtr as the output so the frame has something valid.
-	call.result = destPtr;
-	return true;
-}
-
-/// Negate for float: 0 - x
-template <typename ElemT, int64_t N>
-bool vectorNegFloatIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, float>) {
-		elemTy = builder->getF32Type();
-	} else {
-		elemTy = builder->getF64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto result = ::mlir::LLVM::FNegOp::create(*builder, builder->getUnknownLoc(), a);
-	auto resultPtr = storeVecToAlloca(builder, result, vecTy);
-	call.result = resultPtr;
-	return true;
-}
-
-/// Negate for int: 0 - x
-template <typename ElemT, int64_t N>
-bool vectorNegIntIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, int32_t>) {
-		elemTy = builder->getI32Type();
-	} else {
-		elemTy = builder->getI64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	// zero - a
-	auto zero =
-	    ::mlir::arith::ConstantOp::create(*builder, builder->getUnknownLoc(), vecTy, builder->getZeroAttr(vecTy));
-	auto result = ::mlir::LLVM::SubOp::create(*builder, builder->getUnknownLoc(), zero, a);
-	auto resultPtr = storeVecToAlloca(builder, result, vecTy);
-	call.result = resultPtr;
-	return true;
-}
-
-/// Reduce add for float types: llvm.vector.reduce.fadd
-template <typename ElemT, int64_t N>
-bool vectorReduceAddFloatIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, float>) {
-		elemTy = builder->getF32Type();
-	} else {
-		elemTy = builder->getF64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	// Start accumulator at 0.0
-	auto zero = ::mlir::arith::ConstantOp::create(*builder, builder->getUnknownLoc(), elemTy,
-	                                              builder->getFloatAttr(elemTy, 0.0));
-	auto result = ::mlir::LLVM::vector_reduce_fadd::create(*builder, builder->getUnknownLoc(), elemTy, zero, a,
-	                                                       ::mlir::LLVM::FastmathFlags::reassoc);
-	call.result = result;
-	return true;
-}
-
-/// Reduce add for int types: llvm.vector.reduce.add
-template <typename ElemT, int64_t N>
-bool vectorReduceAddIntIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, int32_t>) {
-		elemTy = builder->getI32Type();
-	} else {
-		elemTy = builder->getI64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto result = ::mlir::LLVM::vector_reduce_add::create(*builder, builder->getUnknownLoc(), elemTy, a);
-	call.result = result;
-	return true;
-}
-
-/// Reduce min/max for float types
-template <typename ReduceOp, typename ElemT, int64_t N>
-bool vectorReduceFloatIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, float>) {
-		elemTy = builder->getF32Type();
-	} else {
-		elemTy = builder->getF64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto result = ReduceOp::create(*builder, builder->getUnknownLoc(), elemTy, a, ::mlir::LLVM::FastmathFlags::nnan);
-	call.result = result;
-	return true;
-}
-
-/// Reduce min/max for int types
-template <typename ReduceOp, typename ElemT, int64_t N>
-bool vectorReduceIntIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, int32_t>) {
-		elemTy = builder->getI32Type();
-	} else {
-		elemTy = builder->getI64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto result = ReduceOp::create(*builder, builder->getUnknownLoc(), elemTy, a);
-	call.result = result;
-	return true;
-}
-
-/// Float comparison: FCmpOp → vector<NxI1> → sext to all-ones/zeros → bitcast to float
-template <::mlir::LLVM::FCmpPredicate Pred, typename ElemT, int64_t N>
-bool vectorFCmpIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-	auto ptrB = call.args[1];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, float>) {
-		elemTy = builder->getF32Type();
-	} else {
-		elemTy = builder->getF64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto b = loadVecFromPtr(builder, ptrB, vecTy);
-
-	// Compare → vector<NxI1>
-	auto cmp = ::mlir::LLVM::FCmpOp::create(*builder, builder->getUnknownLoc(), Pred, a, b);
-
-	// Sign-extend i1 → iK (produces all-ones for true, all-zeros for false)
-	auto intElemTy = builder->getIntegerType(elemTy.getIntOrFloatBitWidth());
-	auto intVecTy = getVecType(intElemTy, N);
-	auto extended = ::mlir::LLVM::SExtOp::create(*builder, builder->getUnknownLoc(), intVecTy, cmp);
-
-	// Bitcast int → float to match the expected return type
-	auto result = ::mlir::LLVM::BitcastOp::create(*builder, builder->getUnknownLoc(), vecTy, extended);
-
-	auto resultPtr = storeVecToAlloca(builder, result, vecTy);
-	call.result = resultPtr;
-	return true;
-}
-
-/// Integer comparison: ICmpOp → vector<NxI1> → sext to all-ones/zeros
-template <::mlir::LLVM::ICmpPredicate Pred, typename ElemT, int64_t N>
-bool vectorICmpIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-	auto ptrB = call.args[1];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, int32_t>) {
-		elemTy = builder->getI32Type();
-	} else {
-		elemTy = builder->getI64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto b = loadVecFromPtr(builder, ptrB, vecTy);
-
-	// Compare → vector<NxI1>
-	auto cmp = ::mlir::LLVM::ICmpOp::create(*builder, builder->getUnknownLoc(), Pred, a, b);
-
-	// Sign-extend i1 → iK (produces all-ones for true, all-zeros for false)
-	auto extended = ::mlir::LLVM::SExtOp::create(*builder, builder->getUnknownLoc(), vecTy, cmp);
-
-	auto resultPtr = storeVecToAlloca(builder, extended, vecTy);
-	call.result = resultPtr;
-	return true;
-}
-
-/// Float bitwise: bitcast to int, apply op, bitcast back
-template <typename MLIROp, typename ElemT, int64_t N>
-bool vectorBitwiseFloatIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrA = call.args[0];
-	auto ptrB = call.args[1];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, float>) {
-		elemTy = builder->getF32Type();
-	} else {
-		elemTy = builder->getF64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-	auto intElemTy = builder->getIntegerType(elemTy.getIntOrFloatBitWidth());
-	auto intVecTy = getVecType(intElemTy, N);
-
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto b = loadVecFromPtr(builder, ptrB, vecTy);
-
-	// Bitcast float → int
-	auto ai = ::mlir::LLVM::BitcastOp::create(*builder, builder->getUnknownLoc(), intVecTy, a);
-	auto bi = ::mlir::LLVM::BitcastOp::create(*builder, builder->getUnknownLoc(), intVecTy, b);
-
-	// Apply bitwise op on integers
-	auto ri = MLIROp::create(*builder, builder->getUnknownLoc(), ai, bi);
-
-	// Bitcast int → float
-	auto result = ::mlir::LLVM::BitcastOp::create(*builder, builder->getUnknownLoc(), vecTy, ri);
-
-	auto resultPtr = storeVecToAlloca(builder, result, vecTy);
-	call.result = resultPtr;
-	return true;
-}
-
-/// Blend: mask != 0 → i1 vector → select(mask, a, b)
-template <typename ElemT, int64_t N>
-bool vectorBlendIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto ptrMask = call.args[0];
-	auto ptrA = call.args[1];
-	auto ptrB = call.args[2];
-
-	::mlir::Type elemTy;
-	if constexpr (std::is_same_v<ElemT, float>) {
-		elemTy = builder->getF32Type();
-	} else if constexpr (std::is_same_v<ElemT, double>) {
-		elemTy = builder->getF64Type();
-	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
-		elemTy = builder->getI32Type();
-	} else {
-		elemTy = builder->getI64Type();
-	}
-	auto vecTy = getVecType(elemTy, N);
-
-	auto mask = loadVecFromPtr(builder, ptrMask, vecTy);
-	auto a = loadVecFromPtr(builder, ptrA, vecTy);
-	auto b = loadVecFromPtr(builder, ptrB, vecTy);
-
-	// Convert mask to i1 vector: mask != 0
-	::mlir::Value maskI1;
-	if constexpr (std::is_floating_point_v<ElemT>) {
-		// Float: bitcast to int first, then compare != 0
-		auto intElemTy = builder->getIntegerType(elemTy.getIntOrFloatBitWidth());
-		auto intVecTy = getVecType(intElemTy, N);
-		auto maskInt = ::mlir::LLVM::BitcastOp::create(*builder, builder->getUnknownLoc(), intVecTy, mask);
-		auto zero = ::mlir::arith::ConstantOp::create(*builder, builder->getUnknownLoc(), intVecTy,
-		                                              builder->getZeroAttr(intVecTy));
-		maskI1 = ::mlir::LLVM::ICmpOp::create(*builder, builder->getUnknownLoc(), ::mlir::LLVM::ICmpPredicate::ne,
-		                                      maskInt, zero);
-	} else {
-		// Int: compare directly != 0
-		auto zero =
-		    ::mlir::arith::ConstantOp::create(*builder, builder->getUnknownLoc(), vecTy, builder->getZeroAttr(vecTy));
-		maskI1 = ::mlir::LLVM::ICmpOp::create(*builder, builder->getUnknownLoc(), ::mlir::LLVM::ICmpPredicate::ne, mask,
-		                                      zero);
-	}
-
-	// select: where mask is set → a, else → b
-	auto result = ::mlir::LLVM::SelectOp::create(*builder, builder->getUnknownLoc(), maskI1, a, b);
-
-	auto resultPtr = storeVecToAlloca(builder, result, vecTy);
-	call.result = resultPtr;
-	return true;
-}
-
-// ============================================================================
-// Helper: get MLIR element type from C++ type
-// ============================================================================
-
-template <typename ElemT>
-static ::mlir::Type getElemType(::mlir::OpBuilder& builder) {
-	if constexpr (std::is_same_v<ElemT, float>) {
-		return builder.getF32Type();
-	} else if constexpr (std::is_same_v<ElemT, double>) {
-		return builder.getF64Type();
-	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
-		return builder.getI32Type();
-	} else {
-		return builder.getI64Type();
-	}
-}
-
-// ============================================================================
-// Broadcast: splat a scalar to all vector lanes
-// ============================================================================
-
-template <typename ElemT, int64_t N>
-bool vectorBroadcastIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto scalar = call.args[0];
-	auto loc = builder->getUnknownLoc();
-
-	auto elemTy = getElemType<ElemT>(*builder);
-	auto vecTy = getVecType(elemTy, N);
-
-	// Insert scalar at index 0 into undef vector, then shuffle-splat
-	auto undef = ::mlir::LLVM::UndefOp::create(*builder, loc, vecTy);
-	auto zero = ::mlir::LLVM::ConstantOp::create(*builder, loc, builder->getI32Type(), builder->getI32IntegerAttr(0));
-	auto inserted = ::mlir::LLVM::InsertElementOp::create(*builder, loc, undef, scalar, zero);
-
-	// Shuffle with all-zero mask to broadcast lane 0 to all lanes
-	llvm::SmallVector<int32_t> mask(N, 0);
-	auto result = ::mlir::LLVM::ShuffleVectorOp::create(*builder, loc, inserted, undef, mask);
-
-	auto resultPtr = storeVecToAlloca(builder, result, vecTy);
-	call.result = resultPtr;
-	return true;
-}
-
-// ============================================================================
-// Gather: indexed load from non-contiguous memory
-// ============================================================================
-
-template <typename ElemT, int64_t N>
-bool vectorGatherIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto basePtr = call.args[0];
-	auto idxPtr = call.args[1];
-	auto loc = builder->getUnknownLoc();
-
-	auto elemTy = getElemType<ElemT>(*builder);
-	auto vecTy = getVecType(elemTy, N);
-	auto i32Ty = builder->getI32Type();
-	auto idxVecTy = getVecType(i32Ty, N);
-	auto ptrTy = ::mlir::LLVM::LLVMPointerType::get(builder->getContext());
-
-	// Load all indices as a vector<Nxi32>
-	auto indices = ::mlir::LLVM::LoadOp::create(*builder, loc, idxVecTy, idxPtr);
-
-	// One vector GEP (base + indices) and an unmasked llvm.masked.gather: LLVM selects the target's
-	// gather instruction (AVX2 / AVX-512 vpgatherdd, SVE ld1) or scalarizes it where there is none.
-	auto ptrVecTy = getVecType(ptrTy, N);
-	::mlir::Value indexVec = indices;
-	auto elemPtrs = ::mlir::LLVM::GEPOp::create(*builder, loc, ptrVecTy, elemTy, basePtr,
-	                                            llvm::ArrayRef<::mlir::LLVM::GEPArg> {indexVec});
-	auto allTrue =
-	    ::mlir::LLVM::ConstantOp::create(*builder, loc, getVecType(builder->getI1Type(), N),
-	                                     ::mlir::DenseElementsAttr::get(getVecType(builder->getI1Type(), N), true));
-	::mlir::Value result =
-	    ::mlir::LLVM::masked_gather::create(*builder, loc, vecTy, elemPtrs, allTrue, ::mlir::ValueRange {},
-	                                        builder->getI32IntegerAttr(static_cast<int32_t>(sizeof(ElemT))));
-
-	auto resultPtr = storeVecToAlloca(builder, result, vecTy);
-	call.result = resultPtr;
-	return true;
-}
-
-// ============================================================================
-// Scatter: indexed store to non-contiguous memory
-// ============================================================================
-
-template <typename ElemT, int64_t N>
-bool vectorScatterIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto basePtr = call.args[0];
-	auto idxPtr = call.args[1];
-	auto dataPtr = call.args[2];
-	auto loc = builder->getUnknownLoc();
-
-	auto elemTy = getElemType<ElemT>(*builder);
-	auto vecTy = getVecType(elemTy, N);
-	auto i32Ty = builder->getI32Type();
-	auto idxVecTy = getVecType(i32Ty, N);
-	auto ptrTy = ::mlir::LLVM::LLVMPointerType::get(builder->getContext());
-
-	// Load indices and data
-	auto indices = ::mlir::LLVM::LoadOp::create(*builder, loc, idxVecTy, idxPtr);
-	auto data = loadVecFromPtr(builder, dataPtr, vecTy);
-
-	// Store element by element: extract index + element, GEP, store
-	for (int64_t i = 0; i < N; i++) {
-		::mlir::Value iConst = ::mlir::LLVM::ConstantOp::create(*builder, loc, i32Ty, builder->getI32IntegerAttr(i));
-		::mlir::Value idx = ::mlir::LLVM::ExtractElementOp::create(*builder, loc, indices, iConst);
-		::mlir::Value elem = ::mlir::LLVM::ExtractElementOp::create(*builder, loc, data, iConst);
-		auto elemPtr = ::mlir::LLVM::GEPOp::create(*builder, loc, ptrTy, elemTy, basePtr,
-		                                           llvm::ArrayRef<::mlir::LLVM::GEPArg> {idx});
-		::mlir::LLVM::StoreOp::create(*builder, loc, elem, elemPtr);
-	}
-
-	call.result = basePtr;
-	return true;
-}
-
-// ============================================================================
-// Shuffle: lane i of the result is lane idx[i] of the concatenation (a, b), idx[i] < 2N
-//
-// The index table is host memory the traced code passes as a constant pointer: its contents are
-// read here and become the constant mask of an LLVM shufflevector (x86: vpermt2d / vpermi2d,
-// AArch64: tbl). A table that is not a trace-time constant pointer is not lowered (the call to the
-// C++ implementation remains).
-// ============================================================================
-
-/// The address a pointer operand denotes if it is a constant of the trace: both pipelines lower a traced address to
-/// `llvm.inttoptr` of an `arith.constant`. Null otherwise.
-const int32_t* constantPointer(::mlir::Value value) {
-	auto cast = value.getDefiningOp<::mlir::LLVM::IntToPtrOp>();
-	if (!cast) {
-		return nullptr;
-	}
-	auto constant = cast.getArg().getDefiningOp<::mlir::arith::ConstantOp>();
-	if (!constant) {
-		return nullptr;
-	}
-	auto integer = ::mlir::dyn_cast<::mlir::IntegerAttr>(constant.getValue());
-	return integer ? reinterpret_cast<const int32_t*>(static_cast<uintptr_t>(integer.getInt())) : nullptr;
-}
-
-template <typename ElemT, int64_t N>
-bool vectorShuffleIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	const auto* idx = constantPointer(call.args[2]);
-	if (idx == nullptr) {
-		return false;
-	}
-	llvm::SmallVector<int32_t, 64> mask;
-	for (int64_t i = 0; i < N; i++) {
-		if (idx[i] < 0 || idx[i] >= 2 * N) {
-			return false;
-		}
-		mask.push_back(idx[i]);
-	}
-	auto aPtr = call.args[0];
-	auto bPtr = call.args[1];
-	auto loc = builder->getUnknownLoc();
-	auto vecTy = getVecType(getElemType<ElemT>(*builder), N);
-	auto a = loadVecFromPtr(builder, aPtr, vecTy);
-	auto b = loadVecFromPtr(builder, bPtr, vecTy);
-	auto result = ::mlir::LLVM::ShuffleVectorOp::create(*builder, loc, a, b, mask);
-	call.result = storeVecToAlloca(builder, result, vecTy);
-	return true;
-}
-
-// ============================================================================
-// Compress-store: store the active lanes packed contiguously, return popcount
-//
-// Lowers to llvm.masked.compressstore, which LLVM turns into AVX-512
-// vcompressps/vpcompressd where available and scalarizes elsewhere. The mask
-// follows the same convention as blend: a lane is active when its element is
-// non-zero. We additionally compute the number of stored elements (popcount of
-// the mask) so callers can advance the destination pointer for compaction.
-// ============================================================================
-
-template <typename ElemT, int64_t N>
-bool vectorCompressStoreIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto dstPtr = call.args[0];
-	auto maskPtr = call.args[1];
-	auto dataPtr = call.args[2];
-	auto loc = builder->getUnknownLoc();
-
-	auto elemTy = getElemType<ElemT>(*builder);
-	auto vecTy = getVecType(elemTy, N);
-
-	auto mask = loadVecFromPtr(builder, maskPtr, vecTy);
-	auto data = loadVecFromPtr(builder, dataPtr, vecTy);
-
-	// Convert the lane mask to a vector<NxI1> (active == element != 0), matching
-	// the blend convention.
-	::mlir::Value maskI1;
-	if constexpr (std::is_floating_point_v<ElemT>) {
-		auto intElemTy = builder->getIntegerType(elemTy.getIntOrFloatBitWidth());
-		auto intVecTy = getVecType(intElemTy, N);
-		auto maskInt = ::mlir::LLVM::BitcastOp::create(*builder, loc, intVecTy, mask);
-		auto zero = ::mlir::arith::ConstantOp::create(*builder, loc, intVecTy, builder->getZeroAttr(intVecTy));
-		maskI1 = ::mlir::LLVM::ICmpOp::create(*builder, loc, ::mlir::LLVM::ICmpPredicate::ne, maskInt, zero);
-	} else {
-		auto zero = ::mlir::arith::ConstantOp::create(*builder, loc, vecTy, builder->getZeroAttr(vecTy));
-		maskI1 = ::mlir::LLVM::ICmpOp::create(*builder, loc, ::mlir::LLVM::ICmpPredicate::ne, mask, zero);
-	}
-
-	// Store the active lanes packed contiguously at dst.
-	::mlir::LLVM::masked_compressstore::create(*builder, loc, data, dstPtr, maskI1);
-
-	// Popcount of the mask = number of stored elements: zext i1 -> i32, reduce.add.
-	auto i32Ty = builder->getI32Type();
-	auto i32VecTy = getVecType(i32Ty, N);
-	auto maskExt = ::mlir::LLVM::ZExtOp::create(*builder, loc, i32VecTy, maskI1);
-	auto count = ::mlir::LLVM::vector_reduce_add::create(*builder, loc, i32Ty, maskExt);
-
-	call.result = count;
-	return true;
-}
-
-// ============================================================================
-// Extract: get a single lane by runtime index
-// ============================================================================
-
-template <typename ElemT, int64_t N>
-bool vectorExtractIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto vecPtr = call.args[0];
-	auto idx = call.args[1];
-	auto loc = builder->getUnknownLoc();
-
-	auto elemTy = getElemType<ElemT>(*builder);
-	auto vecTy = getVecType(elemTy, N);
-
-	auto vec = loadVecFromPtr(builder, vecPtr, vecTy);
-	auto result = ::mlir::LLVM::ExtractElementOp::create(*builder, loc, vec, idx);
-
-	call.result = result;
-	return true;
-}
-
-// ============================================================================
-// Insert: replace a single lane by runtime index, return new vector
-// ============================================================================
-
-template <typename ElemT, int64_t N>
-bool vectorInsertIntrinsic(NirIntrinsicCall& call) {
-	[[maybe_unused]] auto& builder = call.builder;
-	auto vecPtr = call.args[0];
-	auto value = call.args[1];
-	auto idx = call.args[2];
-	auto loc = builder->getUnknownLoc();
-
-	auto elemTy = getElemType<ElemT>(*builder);
-	auto vecTy = getVecType(elemTy, N);
-
-	auto vec = loadVecFromPtr(builder, vecPtr, vecTy);
-	auto result = ::mlir::LLVM::InsertElementOp::create(*builder, loc, vec, value, idx);
-
-	auto resultPtr = storeVecToAlloca(builder, result, vecTy);
-	call.result = resultPtr;
-	return true;
-}
-
-// ============================================================================
-// Registration macros
-// ============================================================================
-
-// clang-format off
-
-// Register binary ops (add, sub, mul, div) for a given type/width
-#define REGISTER_VECTOR_BINARY_FLOAT(manager, T, N, SUFFIX)                                                          \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_add_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::FAddOp, T, N>);                                         \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_sub_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::FSubOp, T, N>);                                         \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_mul_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::FMulOp, T, N>);                                         \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_div_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::FDivOp, T, N>);
-
-#define REGISTER_VECTOR_BINARY_INT(manager, T, N, SUFFIX)                                                            \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_add_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::AddOp, T, N>);                                          \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_sub_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::SubOp, T, N>);                                          \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_mul_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::MulOp, T, N>);
-// no handler for the integer division: it throws ArithmeticException for a zero divisor and the minimum divided by -1
-// (D10), so it is a call of the fallback
-
-// Register load/store for a given type/width
-#define REGISTER_VECTOR_LOAD_STORE(manager, T, N, SUFFIX)                                                            \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_load_##SUFFIX##_impl),                                      \
-	                     (vectorLoadIntrinsic<T, N>));                                                                \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_store_##SUFFIX##_impl),                                     \
-	                     (vectorStoreIntrinsic<T, N>));
-
-// Register abs for float types (math.absf works on vectors)
-#define REGISTER_VECTOR_ABS_FLOAT(manager, T, N, SUFFIX)                                                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_abs_##SUFFIX##_impl),                                       \
-	                     vectorUnaryIntrinsic<::mlir::math::AbsFOp, T, N>);
-
-// Register abs for int types
-#define REGISTER_VECTOR_ABS_INT(manager, T, N, SUFFIX)                                                               \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_abs_##SUFFIX##_impl),                                       \
-	                     vectorUnaryIntrinsic<::mlir::math::AbsIOp, T, N>);
-
-// Register neg
-#define REGISTER_VECTOR_NEG_FLOAT(manager, T, N, SUFFIX)                                                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_neg_##SUFFIX##_impl),                                       \
-	                     (vectorNegFloatIntrinsic<T, N>));
-
-#define REGISTER_VECTOR_NEG_INT(manager, T, N, SUFFIX)                                                               \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_neg_##SUFFIX##_impl),                                       \
-	                     (vectorNegIntIntrinsic<T, N>));
-
-// Register min/max for float types
-#define REGISTER_VECTOR_MINMAX_FLOAT(manager, T, N, SUFFIX)                                                          \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_min_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::arith::MinNumFOp, T, N>);                                     \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_max_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::arith::MaxNumFOp, T, N>);
-
-// Register min/max for int types
-#define REGISTER_VECTOR_MINMAX_INT(manager, T, N, SUFFIX)                                                            \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_min_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::arith::MinSIOp, T, N>);                                       \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_max_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::arith::MaxSIOp, T, N>);
-
-// Register fma for float types
-#define REGISTER_VECTOR_FMA(manager, T, N, SUFFIX)                                                                   \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_fma_##SUFFIX##_impl),                                       \
-	                     vectorTernaryIntrinsic<::mlir::LLVM::FMAOp, T, N>);
-
-// Register reduce for float types
-#define REGISTER_VECTOR_REDUCE_FLOAT(manager, T, N, SUFFIX)                                                          \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_reduce_add_##SUFFIX##_impl),                                \
-	                     (vectorReduceAddFloatIntrinsic<T, N>));                                                      \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_reduce_min_##SUFFIX##_impl),                                \
-	                     (vectorReduceFloatIntrinsic<::mlir::LLVM::vector_reduce_fmin, T, N>));                       \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_reduce_max_##SUFFIX##_impl),                                \
-	                     (vectorReduceFloatIntrinsic<::mlir::LLVM::vector_reduce_fmax, T, N>));
-
-// Register reduce for int types
-#define REGISTER_VECTOR_REDUCE_INT(manager, T, N, SUFFIX)                                                            \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_reduce_add_##SUFFIX##_impl),                                \
-	                     (vectorReduceAddIntIntrinsic<T, N>));                                                        \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_reduce_min_##SUFFIX##_impl),                                \
-	                     (vectorReduceIntIntrinsic<::mlir::LLVM::vector_reduce_smin, T, N>));                         \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_reduce_max_##SUFFIX##_impl),                                \
-	                     (vectorReduceIntIntrinsic<::mlir::LLVM::vector_reduce_smax, T, N>));
-
-// Register float comparisons (eq, ne, lt, le, gt, ge)
-#define REGISTER_VECTOR_CMP_FLOAT(manager, T, N, SUFFIX)                                                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_eq_##SUFFIX##_impl),                                        \
-	                     (vectorFCmpIntrinsic<::mlir::LLVM::FCmpPredicate::oeq, T, N>));                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_ne_##SUFFIX##_impl),                                        \
-	                     (vectorFCmpIntrinsic<::mlir::LLVM::FCmpPredicate::one, T, N>));                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_lt_##SUFFIX##_impl),                                        \
-	                     (vectorFCmpIntrinsic<::mlir::LLVM::FCmpPredicate::olt, T, N>));                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_le_##SUFFIX##_impl),                                        \
-	                     (vectorFCmpIntrinsic<::mlir::LLVM::FCmpPredicate::ole, T, N>));                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_gt_##SUFFIX##_impl),                                        \
-	                     (vectorFCmpIntrinsic<::mlir::LLVM::FCmpPredicate::ogt, T, N>));                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_ge_##SUFFIX##_impl),                                        \
-	                     (vectorFCmpIntrinsic<::mlir::LLVM::FCmpPredicate::oge, T, N>));
-
-// Register int comparisons (eq, ne, lt, le, gt, ge)
-#define REGISTER_VECTOR_CMP_INT(manager, T, N, SUFFIX)                                                               \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_eq_##SUFFIX##_impl),                                        \
-	                     (vectorICmpIntrinsic<::mlir::LLVM::ICmpPredicate::eq, T, N>));                              \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_ne_##SUFFIX##_impl),                                        \
-	                     (vectorICmpIntrinsic<::mlir::LLVM::ICmpPredicate::ne, T, N>));                              \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_lt_##SUFFIX##_impl),                                        \
-	                     (vectorICmpIntrinsic<::mlir::LLVM::ICmpPredicate::slt, T, N>));                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_le_##SUFFIX##_impl),                                        \
-	                     (vectorICmpIntrinsic<::mlir::LLVM::ICmpPredicate::sle, T, N>));                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_gt_##SUFFIX##_impl),                                        \
-	                     (vectorICmpIntrinsic<::mlir::LLVM::ICmpPredicate::sgt, T, N>));                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_ge_##SUFFIX##_impl),                                        \
-	                     (vectorICmpIntrinsic<::mlir::LLVM::ICmpPredicate::sge, T, N>));
-
-// Register float bitwise (bitcast to int, apply op, bitcast back)
-#define REGISTER_VECTOR_BITWISE_FLOAT(manager, T, N, SUFFIX)                                                         \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_and_##SUFFIX##_impl),                                       \
-	                     (vectorBitwiseFloatIntrinsic<::mlir::LLVM::AndOp, T, N>));                                  \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_or_##SUFFIX##_impl),                                        \
-	                     (vectorBitwiseFloatIntrinsic<::mlir::LLVM::OrOp, T, N>));                                   \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_xor_##SUFFIX##_impl),                                       \
-	                     (vectorBitwiseFloatIntrinsic<::mlir::LLVM::XOrOp, T, N>));
-
-// Register int bitwise (direct LLVM ops)
-#define REGISTER_VECTOR_BITWISE_INT(manager, T, N, SUFFIX)                                                           \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_and_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::AndOp, T, N>);                                          \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_or_##SUFFIX##_impl),                                        \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::OrOp, T, N>);                                           \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_xor_##SUFFIX##_impl),                                       \
-	                     vectorBinaryIntrinsic<::mlir::LLVM::XOrOp, T, N>);
-
-// Register blend (mask → i1 → select)
-#define REGISTER_VECTOR_BLEND(manager, T, N, SUFFIX)                                                                 \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_blend_##SUFFIX##_impl),                                     \
-	                     (vectorBlendIntrinsic<T, N>));
-
-// Register broadcast (scalar → splat vector)
-#define REGISTER_VECTOR_BROADCAST(manager, T, N, SUFFIX)                                                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_broadcast_##SUFFIX##_impl),                                 \
-	                     (vectorBroadcastIntrinsic<T, N>));
-
-// Register gather (indexed load)
-#define REGISTER_VECTOR_GATHER(manager, T, N, SUFFIX)                                                                \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_gather_##SUFFIX##_impl),                                    \
-	                     (vectorGatherIntrinsic<T, N>));
-
-// Register scatter (indexed store)
-#define REGISTER_VECTOR_SCATTER(manager, T, N, SUFFIX)                                                               \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_scatter_##SUFFIX##_impl),                                   \
-	                     (vectorScatterIntrinsic<T, N>));
-
-// Register compress-store (packed masked store)
-#define REGISTER_VECTOR_COMPRESS_STORE(manager, T, N, SUFFIX)                                                        \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_compress_store_##SUFFIX##_impl),                            \
-	                     (vectorCompressStoreIntrinsic<T, N>));
-
-// Register extract (lane access)
-#define REGISTER_VECTOR_EXTRACT(manager, T, N, SUFFIX)                                                               \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_extract_##SUFFIX##_impl),                                   \
-	                     (vectorExtractIntrinsic<T, N>));
-
-// Register insert (lane replace)
-#define REGISTER_VECTOR_INSERT(manager, T, N, SUFFIX)                                                                \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_insert_##SUFFIX##_impl),                                    \
-	                     (vectorInsertIntrinsic<T, N>));
-
-// Register shift operations (integer only)
-#define REGISTER_VECTOR_SHIFT_INT(manager, T, N, SUFFIX)                                                             \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_shl_##SUFFIX##_impl),                                       \
-	                     vectorShiftIntrinsic<::mlir::LLVM::ShlOp, T, N>);                                          \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_shr_##SUFFIX##_impl),                                       \
-	                     vectorShiftIntrinsic<::mlir::LLVM::AShrOp, T, N>);                                         \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_lshr_##SUFFIX##_impl),                                      \
-	                     vectorShiftIntrinsic<::mlir::LLVM::LShrOp, T, N>);
-
-// Register two-source constant shuffle
-#define REGISTER_VECTOR_SHUFFLE(manager, T, N, SUFFIX)                                                               \
-	manager.addIntrinsic(reinterpret_cast<void*>(&vector_shuffle_##SUFFIX##_impl),                                   \
-	                     (vectorShuffleIntrinsic<T, N>));
-
-// Full registration for float type/width
-#define REGISTER_VECTOR_FLOAT_ALL(manager, T, N, SUFFIX)                                                             \
-	REGISTER_VECTOR_LOAD_STORE(manager, T, N, SUFFIX)                                                                \
-	REGISTER_VECTOR_BINARY_FLOAT(manager, T, N, SUFFIX)                                                              \
-	REGISTER_VECTOR_ABS_FLOAT(manager, T, N, SUFFIX)                                                                 \
-	REGISTER_VECTOR_NEG_FLOAT(manager, T, N, SUFFIX)                                                                 \
-	REGISTER_VECTOR_MINMAX_FLOAT(manager, T, N, SUFFIX)                                                              \
-	REGISTER_VECTOR_FMA(manager, T, N, SUFFIX)                                                                       \
-	REGISTER_VECTOR_REDUCE_FLOAT(manager, T, N, SUFFIX)                                                              \
-	REGISTER_VECTOR_CMP_FLOAT(manager, T, N, SUFFIX)                                                                 \
-	REGISTER_VECTOR_BITWISE_FLOAT(manager, T, N, SUFFIX)                                                             \
-	REGISTER_VECTOR_BLEND(manager, T, N, SUFFIX)                                                                     \
-	REGISTER_VECTOR_BROADCAST(manager, T, N, SUFFIX)                                                                 \
-	REGISTER_VECTOR_GATHER(manager, T, N, SUFFIX)                                                                    \
-	REGISTER_VECTOR_SCATTER(manager, T, N, SUFFIX)                                                                   \
-	REGISTER_VECTOR_COMPRESS_STORE(manager, T, N, SUFFIX)                                                            \
-	REGISTER_VECTOR_EXTRACT(manager, T, N, SUFFIX)                                                                   \
-	REGISTER_VECTOR_INSERT(manager, T, N, SUFFIX)                                                                    \
-	REGISTER_VECTOR_SHUFFLE(manager, T, N, SUFFIX)
-
-// Full registration for int type/width
-#define REGISTER_VECTOR_INT_ALL(manager, T, N, SUFFIX)                                                               \
-	REGISTER_VECTOR_LOAD_STORE(manager, T, N, SUFFIX)                                                                \
-	REGISTER_VECTOR_BINARY_INT(manager, T, N, SUFFIX)                                                                \
-	REGISTER_VECTOR_ABS_INT(manager, T, N, SUFFIX)                                                                   \
-	REGISTER_VECTOR_NEG_INT(manager, T, N, SUFFIX)                                                                   \
-	REGISTER_VECTOR_MINMAX_INT(manager, T, N, SUFFIX)                                                                \
-	REGISTER_VECTOR_REDUCE_INT(manager, T, N, SUFFIX)                                                                \
-	REGISTER_VECTOR_CMP_INT(manager, T, N, SUFFIX)                                                                   \
-	REGISTER_VECTOR_BITWISE_INT(manager, T, N, SUFFIX)                                                               \
-	REGISTER_VECTOR_BLEND(manager, T, N, SUFFIX)                                                                     \
-	REGISTER_VECTOR_BROADCAST(manager, T, N, SUFFIX)                                                                 \
-	REGISTER_VECTOR_GATHER(manager, T, N, SUFFIX)                                                                    \
-	REGISTER_VECTOR_SCATTER(manager, T, N, SUFFIX)                                                                   \
-	REGISTER_VECTOR_COMPRESS_STORE(manager, T, N, SUFFIX)                                                            \
-	REGISTER_VECTOR_EXTRACT(manager, T, N, SUFFIX)                                                                   \
-	REGISTER_VECTOR_INSERT(manager, T, N, SUFFIX)                                                                    \
-	REGISTER_VECTOR_SHUFFLE(manager, T, N, SUFFIX)                                                                   \
-	REGISTER_VECTOR_SHIFT_INT(manager, T, N, SUFFIX)
-
-// clang-format on
-
-// ============================================================================
-// Plugin Registration
-// ============================================================================
-
-void MLIRVectorIntrinsicPlugin::registerIntrinsics(MLIRIntrinsicManager& manager) {
-	// Float: 128-bit (4 lanes), 256-bit (8 lanes), 512-bit (16 lanes)
-	REGISTER_VECTOR_FLOAT_ALL(manager, float, 4, f32x4)
-	REGISTER_VECTOR_FLOAT_ALL(manager, float, 8, f32x8)
-	REGISTER_VECTOR_FLOAT_ALL(manager, float, 16, f32x16)
-
-	// Double: 128-bit (2 lanes), 256-bit (4 lanes), 512-bit (8 lanes)
-	REGISTER_VECTOR_FLOAT_ALL(manager, double, 2, f64x2)
-	REGISTER_VECTOR_FLOAT_ALL(manager, double, 4, f64x4)
-	REGISTER_VECTOR_FLOAT_ALL(manager, double, 8, f64x8)
-
-	// int32_t: 128-bit (4 lanes), 256-bit (8 lanes), 512-bit (16 lanes)
-	REGISTER_VECTOR_INT_ALL(manager, int32_t, 4, i32x4)
-	REGISTER_VECTOR_INT_ALL(manager, int32_t, 8, i32x8)
-	REGISTER_VECTOR_INT_ALL(manager, int32_t, 16, i32x16)
-
-	// int64_t: 128-bit (2 lanes), 256-bit (4 lanes), 512-bit (8 lanes)
-	REGISTER_VECTOR_INT_ALL(manager, int64_t, 2, i64x2)
-	REGISTER_VECTOR_INT_ALL(manager, int64_t, 4, i64x4)
-	REGISTER_VECTOR_INT_ALL(manager, int64_t, 8, i64x8)
-}
+} // namespace
 
 void RegisterMLIRVectorIntrinsicPlugin() {
-	MLIRIntrinsicPluginRegistry::instance().addPlugin(std::make_shared<MLIRVectorIntrinsicPlugin>());
+	registerLaneType<float>();
+	registerLaneType<double>();
+	registerLaneType<int32_t>();
+	registerLaneType<int64_t>();
+	MLIRIntrinsicPluginRegistry::instance().addPlugin(std::make_shared<CopyPlugin>());
 }
 
 } // namespace nautilus::compiler::mlir

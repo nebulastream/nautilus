@@ -29,6 +29,9 @@
  * ELF object with a build id) is `Portable`: the image loads in another process of the application, where the
  * `SymbolResolver` finds the name again. Any other entry is a raw address, and an image that has one is process-local:
  * it loads only in the process that wrote it (`ImageError` with code `NIR-L014` elsewhere).
+ *
+ * `saveArtifact` adds machine code: a container with the image and a native payload, which `loadModule` links instead
+ * of compiling the image when it was made by the same build of the application for a CPU like this one.
  */
 namespace nautilus {
 
@@ -67,8 +70,52 @@ private:
  */
 [[nodiscard]] std::vector<uint8_t> saveModule(const engine::CompiledModule& module, const SymbolNamer& namer);
 
+/// How `saveArtifact` compiles the payload.
+struct ArtifactOptions {
+	/// The CPU to compile for, instead of the module's option `engine.mlir.targetCpu`: `host` (only this kind of CPU
+	/// can use the payload), `generic` (every CPU of the architecture can) or an LLVM CPU name. Empty: the option.
+	std::string targetCpu;
+};
+
+/// What `saveArtifact` made.
+struct SavedArtifact {
+	std::vector<uint8_t> bytes;
+	/// Empty if `bytes` hold a native payload, else the reason why not: a short code (`pointer.processLocal`,
+	/// `inlining`, `target`, ...), some with details after a colon. The artifact has the image in any case.
+	std::string ineligibleReason;
+	[[nodiscard]] bool hasPayload() const {
+		return ineligibleReason.empty();
+	}
+};
+
+/**
+ * @brief The image of @p module together with native code for it (07 §2).
+ *
+ * The code is compiled by this call, with the `mlir` backend and the options the module was compiled with, unless the
+ * module was itself loaded from an artifact: then its payload is written again. It holds no address of this process, so
+ * another process can use it. A payload needs a module whose image is portable, the `mlir` backend and Linux on x86-64;
+ * otherwise the artifact has the image alone and says why.
+ *
+ * Only the same build of the application on a CPU with the same features uses the payload. Every other receiver
+ * compiles the image, without tracing, so an artifact is never worse than an image. Payloads are executable input:
+ * load artifacts only from where you would load a shared library.
+ *
+ * @throws ImageError as `saveModule`
+ */
+[[nodiscard]] SavedArtifact saveArtifact(const engine::CompiledModule& module, const ArtifactOptions& options = {});
+
 /// What `inspectModule` reads of an image.
 struct ModuleInfo {
+	/// A native payload of an artifact.
+	struct Payload {
+		std::string backend;
+		std::string llvmVersion;
+		std::string triple;
+		std::string cpu;
+		std::string features;
+		uint64_t size = 0;
+	};
+
 	struct Function {
 		std::string name;
 		bool exported = false;
@@ -102,6 +149,13 @@ struct ModuleInfo {
 	bool processLocal = false;
 	/// The image has debug sections.
 	bool hasDebugData = false;
+	/// The bytes are an artifact (`saveArtifact`) and these its payloads, whether or not this process can use them.
+	bool artifact = false;
+	std::vector<Payload> payloads;
+	/// The version of the library that wrote the artifact.
+	std::string producerVersion;
+	/// Why the container around the image cannot be used, if it cannot (a checksum that does not match, ...).
+	std::string artifactError;
 
 	/// True if the image can be loaded in another process (no raw address, no process token).
 	[[nodiscard]] bool portable() const {
@@ -111,7 +165,8 @@ struct ModuleInfo {
 	[[nodiscard]] std::string toString() const;
 };
 
-/// Describes @p image without compiling it. Reads the header and the tables; nothing is verified or resolved.
+/// Describes @p image, or the image and payloads of an artifact, without compiling it. Reads the header and the tables;
+/// nothing is verified or resolved.
 /// @throws ImageError if the framing is malformed (magic, version, size, checksum, section table).
 [[nodiscard]] ModuleInfo inspectModule(std::span<const uint8_t> image);
 
@@ -123,6 +178,11 @@ struct ModuleInfo {
  * resolve through the engine's resolver), extensions, then the verifier. Then every runtime binding of the image must
  * be in @p bindings with the size and alignment the image records (`ImageError`, no code). The addresses of @p bindings
  * are those of this load: another load of the same image can bind other objects, concurrently.
+ *
+ * @p image may be an artifact. Its payload is linked, and nothing is compiled, if the engine's optimizing backend is
+ * the one that made it, this is the build that made it, the CPU has every feature it uses and the object passes the
+ * checks of 07 §2.1. Otherwise the image is compiled and the statistics say which check failed
+ * (`cache.payloadRejected`).
  *
  * Request a function with `getFunction<Signature>(name)`: the width of the result and of every parameter, and for a
  * narrow integer its extension (none, zero- or sign-extended), must be those of the image's signature, else

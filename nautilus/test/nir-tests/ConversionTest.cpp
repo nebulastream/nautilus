@@ -352,6 +352,34 @@ func export pressa @f : () -> i32 {
 	CHECK(text.find("rem.s.checked 0:i32, 0:i32") != std::string::npos);
 }
 
+TEST_CASE("a division that throws keeps its operands where the module may hold device code",
+          "[nir][conversion][fold][d10]") {
+	// a kernel cannot throw: the GPU partition gives these divisions the values of D19, which depend on the operands
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+callee #c0 = internal @kernel : (i32) -> i32
+
+func export pressa @f : (ptr) -> void {
+^b0(%0: ptr):
+  %1 = funcaddr #c0
+  [2] store %1, %0
+  [3] ret
+}
+
+func pressa @kernel : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s.checked %0, 0:i32 cleanup []
+  %2 = div.s.checked -2147483648:i32, -1:i32 cleanup []
+  %3 = add %1, %2
+  [4] ret %3
+}
+)",
+	                      &stats);
+	CHECK(stats.throwingDivisions == 0);
+	CHECK(text.find("rem.s.checked %0, 0:i32") != std::string::npos);
+	CHECK(text.find("div.s.checked -2147483648:i32, -1:i32") != std::string::npos);
+}
+
 TEST_CASE("a divisor that a range proof keeps from 0 needs no check", "[nir][conversion][fold][d10]") {
 	ConversionStatistics stats;
 	auto text = converted(R"(nir 1.0
