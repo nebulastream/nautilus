@@ -1,67 +1,62 @@
 #pragma once
 
-// The vector types and operations of the core (nautilus/extensions/VectorOps.hpp) on AArch64: NEON, with every vector
+// The vector types and operations of the plugin (vector/VectorOps.hpp) on AArch64: NEON, with every vector
 // in a `q` register and masks as vectors whose lanes fill one. The counterpart of X64VectorLowering.hpp; what NEON has
 // no instruction for (masked loads and stores, gathers) is expanded before it gets here (`VectorTarget::legal`).
 
-#include "nautilus/extensions/VectorOps.hpp"
-#include "nautilus/nir/Module.hpp"
+#include "nautilus/compiler/backends/asmjit/AsmJitExtensionLowering.hpp"
+#include "vector/VectorOps.hpp"
 #include <asmjit/a64.h>
 #include <optional>
 
 namespace nautilus::compiler::asmjit {
 
-/// How the lowering reads the operands of an instruction, implemented by the function lowering. An integer of less
-/// than 64 bits has garbage above its width.
-class A64VectorOperands {
+class A64VectorLowering final : public ExtensionLowering {
 public:
-	virtual ~A64VectorOperands() = default;
-	virtual ::asmjit::a64::Gp gpOperand(nir::Ref r) = 0;
-	virtual ::asmjit::a64::Vec floatOperand(nir::Ref r) = 0;
-	virtual const ::asmjit::BaseReg& vectorOperand(nir::Ref r) = 0;
-	[[nodiscard]] virtual std::optional<uint64_t> constantOperand(nir::Ref r) const = 0;
-	[[nodiscard]] virtual nir::TypeId operandType(nir::Ref r) const = 0;
-};
-
-class A64VectorLowering {
-public:
-	A64VectorLowering(::asmjit::a64::Compiler& compiler, A64VectorOperands& operands) : cc(compiler), in_(operands) {
+	A64VectorLowering(::asmjit::a64::Compiler& compiler, ExtensionOperands& operands) : cc(compiler), in_(operands) {
 	}
 
-	/// Forgets what belongs to the last function.
-	void startFunction() {
-		sink_.reset();
-	}
 	/// A register for a value of vector or mask type `t`.
-	::asmjit::BaseReg newRegister(nir::TypeId t);
+	::asmjit::BaseReg newRegister(nir::TypeId t) override;
 	/// Whether `r` is a `q` register, which `move` copies and nothing else does.
-	static bool isWide(const ::asmjit::BaseReg& r) {
+	[[nodiscard]] bool ownsRegister(const ::asmjit::BaseReg& r) const override {
 		return r.isVec() && r.size() > 8;
 	}
-	void move(const ::asmjit::BaseReg& dst, const ::asmjit::BaseReg& src);
+	::asmjit::BaseReg newRegisterLike(const ::asmjit::BaseReg& r) override;
+	void move(const ::asmjit::BaseReg& dst, const ::asmjit::BaseReg& src) override;
 	/// Makes the calls after `first` clobber all vector registers: a callee preserves only the lower halves of v8-v15.
 	static void clobberVectorsInCalls(::asmjit::BaseNode* first);
 
+	[[nodiscard]] bool lowersOperation(uint16_t opcode) const override {
+		return simd::isVectorOp(opcode);
+	}
+	[[nodiscard]] bool lowersType(nir::TypeId type) const override {
+		return simd::shapeOf(type).has_value();
+	}
+	[[nodiscard]] bool accessesMemoryAtFirstOperand(uint16_t opcode) const override;
+	void beginFunction(::asmjit::FuncNode* function, std::span<const nir::Inst> insts) override;
+	void endFunction(::asmjit::FuncNode* function) override;
+
 	/// Emits the vector instruction; returns the register of its result, invalid if it has none.
-	::asmjit::BaseReg lower(const nir::Inst& inst);
+	::asmjit::BaseReg lower(const nir::Inst& inst) override;
 
 private:
 	using Gp = ::asmjit::a64::Gp;
 	using Vec = ::asmjit::a64::Vec;
 	using Mem = ::asmjit::a64::Mem;
-	using Shape = ext::vec::Shape;
+	using Shape = simd::Shape;
 	using TypeId = nir::TypeId;
 	using Ref = nir::Ref;
 
 	::asmjit::a64::Compiler& cc;
-	A64VectorOperands& in_;
+	ExtensionOperands& in_;
 	std::optional<Mem> sink_; ///< a slot of the frame that takes the lanes a packed store leaves out
 
 	Vec vec(Ref r) {
-		return in_.vectorOperand(r).as<Vec>();
+		return in_.extensionOperand(r).as<Vec>();
 	}
 	[[nodiscard]] Shape shapeOf(Ref r) const {
-		return *ext::vec::shapeOf(in_.operandType(r));
+		return *simd::shapeOf(in_.operandType(r));
 	}
 	/// The bytes of a mask lane.
 	static uint32_t maskLane(uint32_t lanes) {
@@ -75,7 +70,7 @@ private:
 
 	::asmjit::BaseReg splat(const nir::Inst& inst, Shape s);
 	::asmjit::BaseReg step(const nir::Inst& inst, Shape s);
-	::asmjit::BaseReg arithmetic(ext::vec::VOp op, const nir::Inst& inst, Shape s);
+	::asmjit::BaseReg arithmetic(simd::VOp op, const nir::Inst& inst, Shape s);
 	::asmjit::BaseReg shift(bool left, const nir::Inst& inst, Shape s);
 	::asmjit::BaseReg compare(const nir::Inst& inst);
 	::asmjit::BaseReg select(const nir::Inst& inst, Shape s);

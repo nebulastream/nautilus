@@ -455,7 +455,7 @@ fuzzer). Each compiling backend runs:
 | Config label | Tweak | Why |
 |--------------|-------|-----|
 | `default`              | *(none)* | the backend's shipping defaults, on the NIR pipeline — the baseline peer |
-| `nir-passes`           | `ir.inline`, `ir.enableLICM`, `ir.enableStrengthReduction` and `ir.vectorize` `=true` | the optional passes of the NIR pipeline, all default-**off**, flipped **on** |
+| `nir-passes`           | `ir.inline`, `ir.enableLICM`, `ir.enableStrengthReduction` and `simd.vectorize` `=true` | the optional passes of the NIR pipeline, all default-**off**, flipped **on** |
 | `force-construct-restarts` | `tracing.forceConstructRestarts=true` | the rollback of the NIR tracer (see "Explicit and implicit control flow") |
 | `legacy`               | `tracing.nirTracer=false` | the 0.3 pipeline, the fallback of the default one |
 | `no-dead-code-elim`    | 0.3 pipeline, `ir.disableDeadCodeElimination=true` | a default-**on** P0 pass flipped **off** |

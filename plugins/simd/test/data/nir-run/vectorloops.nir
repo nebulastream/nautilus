@@ -1,4 +1,4 @@
-; Loops that the vectorizer (ir.vectorize) got wrong once, or that it has to look at twice.
+; Loops that the vectorizer (simd.vectorize) got wrong once, or that it has to look at twice.
 nir 1.0
 
 ; more masks at a time than the CPU has mask registers, each of them counted

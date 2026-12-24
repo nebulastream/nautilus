@@ -1,30 +1,30 @@
-// Static initializers that register the SIMD plugin's backend intrinsics
-// (MLIR and/or AsmJit) when the simd plugin library is loaded.
-//
-// Each per-backend TU is compiled in conditionally by plugins/simd/CMakeLists.txt
-// based on which backends are enabled, so the matching #ifdef blocks below
-// match the build set exactly.
-
+#include "backends/VectorLowerings.hpp"
 #include "nautilus/config.hpp"
-
+#include "nautilus/simd/plugin.hpp"
+#include "vector/VectorOps.hpp"
 #ifdef ENABLE_MLIR_BACKEND
 #include "MLIRVectorIntrinsics.hpp"
 #endif
-
 #ifdef ENABLE_ASMJIT_BACKEND
 #include "AsmJitVectorIntrinsics.hpp"
 #endif
 
-namespace {
-struct SimdIntrinsicRegistrar {
-	SimdIntrinsicRegistrar() {
+namespace nautilus::simd {
+
+void registerPlugin() {
+	static const bool once = [] {
+		registerVectorExtensions();
 #ifdef ENABLE_MLIR_BACKEND
-		nautilus::compiler::mlir::RegisterMLIRVectorIntrinsicPlugin();
+		compiler::mlir::registerVectorLowerings();
+		compiler::mlir::RegisterMLIRVectorIntrinsicPlugin();
 #endif
 #ifdef ENABLE_ASMJIT_BACKEND
-		nautilus::compiler::asmjit::RegisterAsmJitVectorIntrinsicPlugin();
+		compiler::asmjit::registerVectorLowerings();
+		compiler::asmjit::RegisterAsmJitVectorIntrinsicPlugin();
 #endif
-	}
-};
-static SimdIntrinsicRegistrar registrar_;
-} // namespace
+		return true;
+	}();
+	static_cast<void>(once);
+}
+
+} // namespace nautilus::simd

@@ -27,7 +27,14 @@ struct OperandShape {
 	std::vector<WordKind> group;
 };
 
-enum OpTrait : uint8_t { TraitPure = 1, TraitCommutative = 2, TraitIdempotent = 4 };
+enum OpTrait : uint8_t {
+	TraitPure = 1,
+	TraitCommutative = 2,
+	TraitIdempotent = 4,
+	/// No value of an extension type that was defined before the operation is used after it (`vzeroupper` clears the
+	/// registers they are in). Passes do not move such values out of a loop that has the operation in it.
+	TraitEndsExtensionValues = 8,
+};
 enum class EffectClass : uint8_t { None, Read, Write, ReadWrite };
 
 /// Operand and result constraints, checked by the core verifier before the `verify` hook.

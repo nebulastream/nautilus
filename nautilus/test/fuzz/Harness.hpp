@@ -91,7 +91,7 @@ inline std::vector<Config> configs() {
 		o.setOption("ir.inline", true);
 		o.setOption("ir.enableLICM", true);
 		o.setOption("ir.enableStrengthReduction", true);
-		o.setOption("ir.vectorize", true);
+		o.setOption("simd.vectorize", true);
 	};
 	auto addCompiling = [&result, &legacy, &nirPasses](const std::string& backend, std::vector<Config> extra = {}) {
 		result.push_back({backend, "default", {}});
@@ -147,8 +147,8 @@ inline std::vector<Config> configs() {
 	                      [](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); }},
 	                     // (tbc has no vectors: the vector loop as scalar code)
 	                     {"tbc", "nir-vectorize", [](engine::Options& o) {
-		                      o.setOption("ir.vectorize", true);
-		                      o.setOption("ir.vectorize.isa", std::string("scalar"));
+		                      o.setOption("simd.vectorize", true);
+		                      o.setOption("simd.isa", std::string("scalar"));
 	                      }}});
 	// The NIR chain from the 0.3 tracer (0.3 tracer -> NIR -> conversion -> tbc on NIR, tracing.nirChain). The default
 	// pipeline covers the direct NIR tracer; one peer per execution mode covers this mapping against the same native
@@ -187,8 +187,8 @@ inline std::vector<Config> configs() {
 		asmjitPeers.push_back({"asmjit", label, [option](engine::Options& o) { o.setOption(option, false); }});
 	}
 	asmjitPeers.push_back({"asmjit", "nir-vectorize-avx2", [](engine::Options& o) {
-		                       o.setOption("ir.vectorize", true);
-		                       o.setOption("ir.vectorize.isa", std::string("avx2"));
+		                       o.setOption("simd.vectorize", true);
+		                       o.setOption("simd.isa", std::string("avx2"));
 	                       }});
 	asmjitPeers.push_back({"asmjit", "licm-cse", legacy([](engine::Options& o) {
 		                       o.setOption("ir.enableLICM", true);

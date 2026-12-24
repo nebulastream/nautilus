@@ -1,7 +1,7 @@
 #include "nautilus/passes/Cfg.hpp"
-#include "nautilus/passes/InstEmitter.hpp"
-#include "nautilus/passes/Passes.hpp"
-#include "nautilus/passes/VectorTarget.hpp"
+#include "vector/InstEmitter.hpp"
+#include "vector/VectorPasses.hpp"
+#include "vector/VectorTarget.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -15,16 +15,18 @@
 //
 // A masked access has no branch: a lane that is off reads a zero from a slot of the frame, or writes to another one.
 
-namespace nautilus::passes {
+namespace nautilus::simd {
 
-using ext::vec::Reduction;
-using ext::vec::Shape;
-using ext::vec::shapeOf;
-using ext::vec::VOp;
+using namespace nautilus::passes;
+
 using nir::NONE;
 using nir::Op;
 using nir::Ref;
 using nir::TypeId;
+using simd::Reduction;
+using simd::Shape;
+using simd::shapeOf;
+using simd::VOp;
 
 namespace {
 
@@ -36,7 +38,7 @@ public:
 
 	/// Whether the target lowers this instruction as it is.
 	static bool isLegal(const nir::Inst& inst, const VectorTarget& target, const auto& typeOf, const uint32_t* list) {
-		const auto op = ext::vec::vopOf(inst.op);
+		const auto op = simd::vopOf(inst.op);
 		Ref about = NONE; // the operand whose element type decides, if it is not the result
 		switch (op) {
 		case VOp::Store:
@@ -95,7 +97,7 @@ public:
 				} else if ((op == Op::Br || op == Op::CondBr) && split) {
 					expandArguments(mi);
 					block.insts.push_back(std::move(mi));
-				} else if (!ext::vec::isVectorOp(mi.inst.op) ||
+				} else if (!simd::isVectorOp(mi.inst.op) ||
 				           isLegal(mi.inst, target_, [&](Ref r) { return e_.typeOf(r); }, mi.list.data())) {
 					block.insts.push_back(std::move(mi));
 				} else {
@@ -218,7 +220,7 @@ private:
 
 	void expand(const MInst& mi) {
 		const auto& inst = mi.inst;
-		const auto op = ext::vec::vopOf(inst.op);
+		const auto op = simd::vopOf(inst.op);
 		const auto type = static_cast<TypeId>(inst.type);
 		const auto shape = shapeOf(type).value_or(Shape {});
 		const bool mask = shape.isMask();
@@ -332,7 +334,7 @@ private:
 			Ref next = inst.a;
 			for (uint32_t k = 0; k < v.size(); ++k) {
 				// (into spare room every lane goes to the next place, where the next one overwrites it if it is off)
-				e_.store(inst.flags == ext::vec::PACKED_SPARE ? next : address(m[k], next, sink_), v[k]);
+				e_.store(inst.flags == simd::PACKED_SPARE ? next : address(m[k], next, sink_), v[k]);
 				if (k + 1 < v.size()) {
 					const Ref one = e_.cast(m[k], TypeId::I64, 1);
 					next = e_.add(next, e_.mul(one, e_.i64(nir::sizeOf(e_.typeOf(v[k])))));
@@ -402,7 +404,7 @@ private:
 		if (shape.isMask()) {
 			// through integers of the width that the masks of the target have, which every target compares
 			const auto elem = shape.lanes * 8 <= target_.bytes ? TypeId::I64 : TypeId::I32;
-			const auto ints = ext::vec::typeOf(elem, shape.lanes);
+			const auto ints = simd::typeOf(elem, shape.lanes);
 			const Ref zero = e_.vop(VOp::Splat, ints, e_.constant(elem, 0));
 			Ref v = zero;
 			for (uint32_t k = 0; k < shape.lanes; ++k) {
@@ -434,7 +436,7 @@ private:
 			auto& insts = fn_.blocks[b].insts;
 			for (size_t i = insts.size(); i-- > 0;) {
 				const auto& inst = insts[i].inst;
-				if (uses[insts[i].uid] == 0 && ext::vec::isVectorOp(inst.op) &&
+				if (uses[insts[i].uid] == 0 && simd::isVectorOp(inst.op) &&
 				    ext::ExtensionRegistry::instance().op(inst.op)->effects == ext::EffectClass::None) {
 					forEachValue(insts[i],
 					             [&](const Ref& r) { uses[nir::isValueRef(r) ? r : 0] -= nir::isValueRef(r) ? 1 : 0; });
@@ -445,7 +447,7 @@ private:
 	}
 };
 
-/// Whether a vector or mask is used after a `core.vend` that its definition came before. Passes do not have to look out
+/// Whether a vector or mask is used after a `simd.end` that its definition came before. Passes do not have to look out
 /// for it: a call that is inlined, for example, brings its end into the middle of the caller.
 bool livesAcrossEnd(const MutableFunction& fn) {
 	constexpr size_t NEVER = std::numeric_limits<size_t>::max();
@@ -459,7 +461,7 @@ bool livesAcrossEnd(const MutableFunction& fn) {
 	for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
 		const auto& insts = fn.blocks[b].insts;
 		for (size_t i = 0; i < insts.size(); ++i) {
-			if (insts[i].inst.op == ext::vec::opcodeOf(VOp::End)) {
+			if (insts[i].inst.op == simd::opcodeOf(VOp::End)) {
 				ends[b].push_back(i);
 				any = true;
 			} else if (nir::isExtension(static_cast<TypeId>(insts[i].inst.type))) {
@@ -543,8 +545,8 @@ public:
 			bool ends = false;
 			const bool illegal =
 			    !fits(insts, target_) || std::any_of(insts.begin(), insts.end(), [&](const auto& inst) {
-				    ends |= inst.op == ext::vec::opcodeOf(VOp::End);
-				    return ext::vec::isVectorOp(inst.op) &&
+				    ends |= inst.op == simd::opcodeOf(VOp::End);
+				    return simd::isVectorOp(inst.op) &&
 				           !Legalizer::isLegal(
 				               inst, target_,
 				               [&](Ref r) {
@@ -570,7 +572,7 @@ public:
 			if (livesAcrossEnd(fn)) {
 				for (auto& block : fn.blocks) {
 					context.changes += std::erase_if(
-					    block.insts, [](const MInst& mi) { return mi.inst.op == ext::vec::opcodeOf(VOp::End); });
+					    block.insts, [](const MInst& mi) { return mi.inst.op == simd::opcodeOf(VOp::End); });
 				}
 			}
 			encode(fn, out);
@@ -588,4 +590,4 @@ std::unique_ptr<Pass> makeLegalizeVectorsPass(VectorTarget target) {
 	return std::make_unique<LegalizeVectorsPass>(target);
 }
 
-} // namespace nautilus::passes
+} // namespace nautilus::simd

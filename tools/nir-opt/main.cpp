@@ -15,6 +15,9 @@
 #include "nautilus/nir/Inspect.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
+#ifdef NAUTILUS_SIMD_PLUGIN
+#include "vector/VectorOps.hpp"
+#endif
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -22,6 +25,9 @@
 #include <string>
 
 int main(int argc, char** argv) {
+#ifdef NAUTILUS_SIMD_PLUGIN
+	nautilus::simd::registerVectorExtensions();
+#endif
 	using namespace nautilus::nir;
 	ParseOptions options;
 	bool verifyOnly = false, hash = false, inspect = false, hexDump = false;

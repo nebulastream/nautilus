@@ -1,7 +1,7 @@
 #pragma once
 
+#include "nautilus/extensions/PassInfo.hpp"
 #include "nautilus/passes/Pass.hpp"
-#include "nautilus/passes/VectorTarget.hpp"
 
 namespace nautilus::passes {
 
@@ -26,43 +26,42 @@ struct InlineConfig {
 /// first, and removes the internal functions nothing refers to afterwards.
 std::unique_ptr<Pass> makeInlinePass(InlineConfig config);
 
-struct VectorizeConfig {
-	VectorTarget target;
-	/// The promise of the caller that no two accesses of a loop that are written differently touch the same bytes
-	/// (`ir.vectorize.noOverlap`): no overlap checks.
-	bool noOverlap = false;
-	/// Vectorize loops that update memory at computed addresses, the groups of an aggregation
-	/// (`ir.vectorize.groupUpdates`). Needs `noOverlap`.
-	bool groupUpdates = false;
-};
-
-/// Puts a loop over vectors of rows in front of the counted loops over columns that profit from it
-/// (`ir.vectorize`): filters, appends, sums, lookups. The original loop stays and does the rows that are left, or all
-/// of them when the memory ranges overlap. Runs once, on the module of one backend and CPU.
-std::unique_ptr<Pass> makeVectorizePass(VectorizeConfig config);
-
-/// Expands the vector operations that `target` does not lower to scalar instructions. Changes nothing in a module
-/// without vectors.
-std::unique_ptr<Pass> makeLegalizeVectorsPass(VectorTarget target);
-
 /// The options of the optional passes of `options`: which core passes are enabled.
 struct OptionalPasses {
 	bool inlining = false;
 	bool licm = false;
 	bool strengthReduction = false;
-	bool vectorize = false;
 	InlineConfig inlineConfig;
 	size_t maxIterations = 2;
 
 	[[nodiscard]] bool any() const {
-		return inlining || licm || strengthReduction || vectorize;
+		return inlining || licm || strengthReduction;
 	}
 };
 OptionalPasses optionalPassesOf(const engine::Options& options);
 
-/// Adds the enabled core optional passes to `manager`: inlining, vectorization for `backend`, then LICM and strength
-/// reduction. The vectorizer runs once, before strength reduction turns its addresses into pointers that advance.
-void addOptionalPasses(PassManager& manager, const OptionalPasses& which, std::string_view backend,
-                       const engine::Options& options);
+/// Adds the enabled core optional passes to `manager`: inlining, then `loops` (the plugin passes that rewrite whole
+/// loops) once, then LICM and strength reduction.
+void addOptionalPasses(PassManager& manager, const OptionalPasses& which,
+                       std::vector<std::unique_ptr<Pass>> loops = {});
+
+/// What a plugin pass of a compile is told besides the options (the views outlive the pass manager).
+struct PluginPassTargets {
+	std::string_view backend;
+	compiler::CompilationStatistics* statistics = nullptr;
+	const compiler::DumpHandler* dumps = nullptr;
+	std::vector<std::shared_ptr<const void>>* resources = nullptr;
+};
+
+/// The plugin passes of `requirement` (of both kinds without it) that run at `point` in a compile of `module`. A pass
+/// that says it does not apply to the module is left out.
+std::vector<std::unique_ptr<Pass>> pluginPasses(ext::PassPoint point, std::optional<ext::PassRequirement> requirement,
+                                                const nir::Module& module, const engine::Options& options,
+                                                const PluginPassTargets& targets);
+
+/// All passes that run on a module before `targets.backend` lowers it, in their order (03 §5). `optional` says whether
+/// the optional passes of plugins run, `which` the optional ones of the core.
+void addLoweringPasses(PassManager& manager, const OptionalPasses& which, bool optional, const nir::Module& module,
+                       const engine::Options& options, const PluginPassTargets& targets);
 
 } // namespace nautilus::passes

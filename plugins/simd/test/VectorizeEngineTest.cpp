@@ -1,8 +1,9 @@
-// The loop vectorizer from the outside: functions written with val<T>, compiled by the engine with `ir.vectorize`.
+// The loop vectorizer from the outside: functions written with val<T>, compiled by the engine with `simd.vectorize`.
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/config.hpp"
+#include "nautilus/simd/plugin.hpp"
 #include <catch2/catch_all.hpp>
 #include <random>
 #include <string>
@@ -52,14 +53,14 @@ std::vector<std::string> backends() {
 }
 
 std::string decisions(const compiler::CompilationStatistics& statistics) {
-	const auto* value = statistics.find("irPasses.vectorize.decisions");
+	const auto* value = statistics.find("irPasses.simd.vectorize.decisions");
 	return value != nullptr ? std::get<std::string>(*value) : "";
 }
 
 Options optionsFor(const std::string& backend) {
 	Options options;
 	options.setOption("engine.backend", backend);
-	options.setOption("ir.vectorize", true);
+	options.setOption("simd.vectorize", true);
 	options.setOption("ir.verifyAfterEachPass", true);
 	return options;
 }
@@ -79,7 +80,7 @@ TEST_CASE("the engine vectorizes loops over columns", "[passes][vectorize]") {
 		for (const std::string isa : {"auto", "scalar"}) {
 			INFO(backend << " " << isa);
 			auto options = optionsFor(backend);
-			options.setOption("ir.vectorize.isa", isa);
+			options.setOption("simd.isa", isa);
 			NautilusEngine engine(options);
 			auto select = engine.registerFunction(selectBelow);
 			auto revenue = engine.registerFunction(filteredRevenue);
@@ -127,7 +128,7 @@ TEST_CASE("the promoted tier has the vector loop", "[passes][vectorize][tiering]
 		SKIP("needs two tiers");
 	}
 	Options options;
-	options.setOption("ir.vectorize", true);
+	options.setOption("simd.vectorize", true);
 	NautilusEngine engine(options);
 	auto select = engine.registerFunction(selectBelow);
 	std::vector<int32_t> in(100), out(100);

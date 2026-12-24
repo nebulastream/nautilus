@@ -1,6 +1,6 @@
 #include "nautilus/passes/Cfg.hpp"
-#include "nautilus/passes/InstEmitter.hpp"
-#include "nautilus/passes/Passes.hpp"
+#include "vector/InstEmitter.hpp"
+#include "vector/VectorPasses.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -29,14 +29,16 @@
 // that are written are checked against all others ahead of the loop, and a gather, whose addresses are known only in
 // the step, is checked against what the step writes; if it reads any of that, the original loop takes over at this row.
 
-namespace nautilus::passes {
+namespace nautilus::simd {
 
-using ext::vec::Reduction;
-using ext::vec::VOp;
+using namespace nautilus::passes;
+
 using nir::NONE;
 using nir::Op;
 using nir::Ref;
 using nir::TypeId;
+using simd::Reduction;
+using simd::VOp;
 
 namespace {
 
@@ -116,7 +118,7 @@ public:
 		// a float sum is added up value by value beside the vectors, and that is up to 1.7 times slower while a CPU
 		// works on 64-byte vectors
 		const uint32_t bytes = found_.orderedSum ? std::min(config_.target.bytes, 32u) : config_.target.bytes;
-		lanesPerStep_ = std::min(bytes / std::max(widest_, 4u), ext::vec::MAX_LANES);
+		lanesPerStep_ = std::min(bytes / std::max(widest_, 4u), simd::MAX_LANES);
 		windows_ = config_.noOverlap || !found_.gather ? 0 : stores_.size();
 		if (!recognize()) {
 			return false;
@@ -354,10 +356,10 @@ private:
 		if (elem != TypeId::Bool) {
 			widest_ = std::max(widest_, nir::sizeOf(elem));
 		}
-		return ext::vec::typeOf(elem, lanesPerStep_);
+		return simd::typeOf(elem, lanesPerStep_);
 	}
 	TypeId maskType() const {
-		return ext::vec::maskOf(lanesPerStep_);
+		return simd::maskOf(lanesPerStep_);
 	}
 	Ref asInt(Ref r) {
 		return e_.typeOf(r) != TypeId::Ptr ? r : once([&] { return e_.op(Op::Cast, TypeId::I64, r, 0, 0, 10); });
@@ -1510,7 +1512,7 @@ private:
 		updated_.push_back(update);
 		auto* const before = e_.at;
 		e_.at = &writes_;
-		e_.raw(ext::vec::opcodeOf(VOp::Scatter), TypeId::Void, add, 0, 0, 0,
+		e_.raw(simd::opcodeOf(VOp::Scatter), TypeId::Void, add, 0, 0, 0,
 		       {4, base, offset, v, mask == NONE ? everyRow() : mask});
 		e_.at = before;
 	}
@@ -1672,7 +1674,7 @@ private:
 			auto& packed = findPacked(index);
 			packed.inst.c = kept;
 			const Ref v = lastAppend_[index];
-			const auto elem = ext::vec::shapeOf(e_.typeOf(v))->elem;
+			const auto elem = simd::shapeOf(e_.typeOf(v))->elem;
 			const uint32_t last = lanesPerStep_ - 1;
 			const Ref value = body([&] { return e_.vop(VOp::Extract, elem, v, last); });
 			const Ref on = body([&] { return e_.vop(VOp::Extract, TypeId::Bool, kept, last); });
@@ -1694,7 +1696,7 @@ private:
 			skip += i < index ? 1 : 0;
 		}
 		for (auto& mi : writes_) {
-			if (mi.inst.op == ext::vec::opcodeOf(VOp::StorePacked) && skip-- == 0) {
+			if (mi.inst.op == simd::opcodeOf(VOp::StorePacked) && skip-- == 0) {
 				return mi;
 			}
 		}
@@ -1855,7 +1857,7 @@ private:
 				if (b.mask == NONE) {
 					e_.vop(VOp::Store, TypeId::Void, p, k.value);
 				} else {
-					e_.vop(VOp::StorePacked, TypeId::Void, p, k.value, b.mask, ext::vec::PACKED_SPARE);
+					e_.vop(VOp::StorePacked, TypeId::Void, p, k.value, b.mask, simd::PACKED_SPARE);
 				}
 			}
 		}
@@ -2352,4 +2354,4 @@ std::unique_ptr<Pass> makeVectorizePass(VectorizeConfig config) {
 	return std::make_unique<VectorizePass>(config);
 }
 
-} // namespace nautilus::passes
+} // namespace nautilus::simd

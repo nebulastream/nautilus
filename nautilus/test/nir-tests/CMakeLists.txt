@@ -18,8 +18,6 @@ add_executable(nautilus-nir-tests
         EvalTest.cpp
         PassTest.cpp
         PersistTest.cpp
-        VectorizeTest.cpp
-        VectorOpsTest.cpp
 )
 
 target_link_libraries(nautilus-nir-tests PRIVATE nautilus-nir Catch2::Catch2WithMain)

@@ -1,18 +1,22 @@
-#include "nautilus/extensions/VectorOps.hpp"
+#include "vector/VectorOps.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Module.hpp"
+#include "vector/VectorPasses.hpp"
 #include <algorithm>
 #include <array>
-#include <functional>
 #include <span>
 #include <stdexcept>
 #include <string>
 
-namespace nautilus::ext {
+namespace nautilus::simd {
+
+namespace detail {
+uint32_t firstType = UNREGISTERED, firstOp = UNREGISTERED;
+} // namespace detail
 
 namespace {
 
-using namespace vec;
+using namespace ext;
 using nir::Inst;
 using nir::Module;
 using nir::Ref;
@@ -209,26 +213,37 @@ std::string check(VOp op, const Module& m, const Inst& inst) {
 	}
 }
 
-} // namespace
+std::optional<Module> runInEnvironment(passes::Pass& pass, const Module& in, const PassEnvironment& environment) {
+	passes::PassContext context {environment.options};
+	context.notes = environment.notes;
+	auto result = pass.run(in, context);
+	if (environment.changes != nullptr) {
+		*environment.changes += context.changes;
+	}
+	return result;
+}
 
-/// Called by the registry's constructor before anything else is registered: vec::typeOf and vec::opcodeOf rely on it.
-void registerVectorExtensions(const std::function<uint8_t(TypeInfo)>& type,
-                              const std::function<uint16_t(ExtOpInfo)>& op) {
+void registerTypes(ExtensionRegistry& registry) {
 	for (uint32_t i = 0; i < TYPE_COUNT; ++i) {
-		const auto id = static_cast<TypeId>(static_cast<uint32_t>(TypeId::FirstExtension) + i);
-		const auto shape = *shapeOf(id);
+		const Shape shape {detail::ELEMS[i % detail::KINDS], 2u << (i / detail::KINDS)};
 		constexpr std::array<const char*, 9> NAMES {"void", "bool", "i8", "i16", "i32", "i64", "f32", "f64", "ptr"};
 		TypeInfo info;
-		info.name = shape.isMask() ? "core.mask<" + std::to_string(shape.lanes) + ">"
-		                           : std::string("core.vec<") + NAMES[static_cast<size_t>(shape.elem)] + "," +
+		info.name = shape.isMask() ? "simd.mask<" + std::to_string(shape.lanes) + ">"
+		                           : std::string("simd.vec<") + NAMES[static_cast<size_t>(shape.elem)] + "," +
 		                                 std::to_string(shape.lanes) + ">";
 		info.size = static_cast<uint16_t>(shape.bytes());
 		info.align = static_cast<uint16_t>(nir::sizeOf(shape.elem));
 		info.regClass = RegClass::Vector;
-		if (type(std::move(info)) != static_cast<uint8_t>(id)) {
-			throw std::logic_error("the core's vector types must be registered first");
+		const uint32_t id = registry.registerType(std::move(info));
+		if (i == 0) {
+			detail::firstType = id;
+		} else if (id != detail::firstType + i) {
+			throw std::logic_error("the types of the SIMD plugin must be registered in one go");
 		}
 	}
+}
+
+void registerOperations(ExtensionRegistry& registry) {
 	struct Row {
 		VOp op;
 		const char* name;
@@ -242,35 +257,35 @@ void registerVectorExtensions(const std::function<uint8_t(TypeInfo)>& type,
 	constexpr uint8_t P = TraitPure, PC = TraitPure | TraitCommutative;
 	constexpr auto NO = EffectClass::None, RD = EffectClass::Read, WR = EffectClass::Write;
 	const std::array<Row, OP_COUNT> rows {{
-	    {VOp::Splat, "core.vsplat", V, U, U, ANY, P, NO},
-	    {VOp::Step, "core.vstep", V, I, U, ANY, P, NO},
-	    {VOp::Add, "core.vadd", V, V, U, ANY, PC, NO},
-	    {VOp::Sub, "core.vsub", V, V, U, ANY, P, NO},
-	    {VOp::Mul, "core.vmul", V, V, U, ANY, PC, NO},
-	    {VOp::Div, "core.vdiv", V, V, U, ANY, P, NO},
-	    {VOp::BAnd, "core.vband", V, V, U, ANY, PC, NO},
-	    {VOp::BOr, "core.vbor", V, V, U, ANY, PC, NO},
-	    {VOp::BXor, "core.vbxor", V, V, U, ANY, PC, NO},
-	    {VOp::Shl, "core.vshl", V, V, U, ANY, P, NO},
-	    {VOp::Shr, "core.vshr", V, V, U, ANY, P, NO},
-	    {VOp::FNeg, "core.vfneg", V, U, U, ANY, P, NO},
-	    {VOp::BNot, "core.vbnot", V, U, U, ANY, P, NO},
-	    {VOp::Cmp, "core.vcmp", V, V, U, ANY, P, NO},
-	    {VOp::Select, "core.vselect", V, V, V, ANY, P, NO},
-	    {VOp::Cast, "core.vcast", V, U, U, ANY, P, NO},
-	    {VOp::Load, "core.vload", V, U, U, ANY, 0, RD},
-	    {VOp::LoadMasked, "core.vload_masked", V, V, U, ANY, 0, RD},
-	    {VOp::Store, "core.vstore", V, V, U, NOTHING, 0, WR},
-	    {VOp::StoreMasked, "core.vstore_masked", V, V, V, NOTHING, 0, WR},
-	    {VOp::StorePacked, "core.vstore_packed", V, V, V, NOTHING, 0, WR},
-	    {VOp::Gather, "core.vgather", V, V, V, ANY, 0, RD},
-	    {VOp::Scatter, "core.vscatter", U, U, FieldKind::List, NOTHING, 0, EffectClass::ReadWrite},
-	    {VOp::Count, "core.vcount", V, U, U, TypeId::I64, P, NO},
-	    {VOp::Any, "core.vany", V, U, U, TypeId::Bool, P, NO},
-	    {VOp::Reduce, "core.vreduce", V, U, U, ANY, P, NO},
-	    {VOp::Extract, "core.vextract", V, I, U, ANY, P, NO},
-	    {VOp::Insert, "core.vinsert", V, V, I, ANY, P, NO},
-	    {VOp::End, "core.vend", U, U, U, NOTHING, 0, EffectClass::ReadWrite},
+	    {VOp::Splat, "simd.splat", V, U, U, ANY, P, NO},
+	    {VOp::Step, "simd.step", V, I, U, ANY, P, NO},
+	    {VOp::Add, "simd.add", V, V, U, ANY, PC, NO},
+	    {VOp::Sub, "simd.sub", V, V, U, ANY, P, NO},
+	    {VOp::Mul, "simd.mul", V, V, U, ANY, PC, NO},
+	    {VOp::Div, "simd.div", V, V, U, ANY, P, NO},
+	    {VOp::BAnd, "simd.band", V, V, U, ANY, PC, NO},
+	    {VOp::BOr, "simd.bor", V, V, U, ANY, PC, NO},
+	    {VOp::BXor, "simd.bxor", V, V, U, ANY, PC, NO},
+	    {VOp::Shl, "simd.shl", V, V, U, ANY, P, NO},
+	    {VOp::Shr, "simd.shr", V, V, U, ANY, P, NO},
+	    {VOp::FNeg, "simd.fneg", V, U, U, ANY, P, NO},
+	    {VOp::BNot, "simd.bnot", V, U, U, ANY, P, NO},
+	    {VOp::Cmp, "simd.cmp", V, V, U, ANY, P, NO},
+	    {VOp::Select, "simd.select", V, V, V, ANY, P, NO},
+	    {VOp::Cast, "simd.cast", V, U, U, ANY, P, NO},
+	    {VOp::Load, "simd.load", V, U, U, ANY, 0, RD},
+	    {VOp::LoadMasked, "simd.load_masked", V, V, U, ANY, 0, RD},
+	    {VOp::Store, "simd.store", V, V, U, NOTHING, 0, WR},
+	    {VOp::StoreMasked, "simd.store_masked", V, V, V, NOTHING, 0, WR},
+	    {VOp::StorePacked, "simd.store_packed", V, V, V, NOTHING, 0, WR},
+	    {VOp::Gather, "simd.gather", V, V, V, ANY, 0, RD},
+	    {VOp::Scatter, "simd.scatter", U, U, FieldKind::List, NOTHING, 0, EffectClass::ReadWrite},
+	    {VOp::Count, "simd.count", V, U, U, TypeId::I64, P, NO},
+	    {VOp::Any, "simd.any", V, U, U, TypeId::Bool, P, NO},
+	    {VOp::Reduce, "simd.reduce", V, U, U, ANY, P, NO},
+	    {VOp::Extract, "simd.extract", V, I, U, ANY, P, NO},
+	    {VOp::Insert, "simd.insert", V, V, I, ANY, P, NO},
+	    {VOp::End, "simd.end", U, U, U, NOTHING, TraitEndsExtensionValues, EffectClass::ReadWrite},
 	}};
 	for (const auto& row : rows) {
 		ExtOpInfo info;
@@ -288,14 +303,66 @@ void registerVectorExtensions(const std::function<uint8_t(TypeInfo)>& type,
 		info.traits = row.traits;
 		info.effects = row.effects;
 		info.unsignedFlags = row.op == VOp::Shr ? 1 : row.op == VOp::Cmp ? 8 : 0;
-		info.hasExpansion = true; // passes/LegalizeVectors.cpp
+		info.hasExpansion = true; // LegalizeVectors.cpp
 		info.verify = [which = row.op](const Module& m, const Inst& inst) {
 			return check(which, m, inst);
 		};
-		if (op(std::move(info)) != opcodeOf(row.op)) {
-			throw std::logic_error("the core's vector operations must be registered first");
+		const uint32_t opcode = registry.registerOp(std::move(info));
+		if (row.op == VOp::Splat) {
+			detail::firstOp = opcode;
+		} else if (opcode != opcodeOf(row.op)) {
+			throw std::logic_error("the operations of the SIMD plugin must be registered in one go");
 		}
 	}
 }
 
-} // namespace nautilus::ext
+void registerPasses(ExtensionRegistry& registry) {
+	const auto vectorizes = [](const engine::Options& options) {
+		return options.getOptionOrDefault("simd.vectorize", false);
+	};
+	PassInfo vectorize;
+	vectorize.name = "simd.vectorize";
+	vectorize.point = PassPoint::AfterInlining;
+	vectorize.requirement = PassRequirement::Optional;
+	vectorize.applies = [vectorizes](const Module&, const engine::Options& options) {
+		return vectorizes(options);
+	};
+	vectorize.run = [](const Module& in, const PassEnvironment& environment) {
+		const auto& options = environment.options;
+		VectorizeConfig config;
+		config.target = vectorTargetOf(environment.backend, options);
+		config.noOverlap = options.getOptionOrDefault("simd.vectorize.noOverlap", false);
+		config.groupUpdates = options.getOptionOrDefault("simd.vectorize.groupUpdates", false);
+		return runInEnvironment(*makeVectorizePass(config), in, environment);
+	};
+	registry.registerPass(std::move(vectorize));
+
+	PassInfo legalize;
+	legalize.name = "simd.legalize";
+	legalize.point = PassPoint::Legalization;
+	legalize.requirement = PassRequirement::Required;
+	legalize.applies = [vectorizes](const Module& in, const engine::Options& options) {
+		return vectorizes(options) ||
+		       std::any_of(in.insts.begin(), in.insts.end(), [](const Inst& inst) { return isVectorOp(inst.op); });
+	};
+	legalize.run = [](const Module& in, const PassEnvironment& environment) {
+		const auto target = vectorTargetOf(environment.backend, environment.options);
+		return runInEnvironment(*makeLegalizeVectorsPass(target), in, environment);
+	};
+	registry.registerPass(std::move(legalize));
+}
+
+} // namespace
+
+void registerVectorExtensions() {
+	static const bool once = [] {
+		auto& registry = ExtensionRegistry::instance();
+		registerTypes(registry);
+		registerOperations(registry);
+		registerPasses(registry);
+		return true;
+	}();
+	static_cast<void>(once);
+}
+
+} // namespace nautilus::simd

@@ -1,12 +1,12 @@
 #pragma once
 
-#include "nautilus/extensions/VectorOps.hpp"
 #include "nautilus/options.hpp"
+#include "vector/VectorOps.hpp"
 #include <string_view>
 
-namespace nautilus::passes {
+namespace nautilus::simd {
 
-/// What the backend of a compile does with the vector operations (`core.v*`) on this machine: the vectorizer takes the
+/// What the backend of a compile does with the vector operations (`simd.*`) on this machine: the vectorizer takes the
 /// number of lanes from it, the legalizer the operations it has to expand.
 struct VectorTarget {
 	enum class Isa : uint8_t {
@@ -24,16 +24,15 @@ struct VectorTarget {
 
 	/// Whether the registers of the target hold a vector or mask of this shape. The vectorizer only makes such; a
 	/// function that uses another one gets scalars instead of vectors.
-	[[nodiscard]] bool fits(ext::vec::Shape shape) const;
+	[[nodiscard]] bool fits(simd::Shape shape) const;
 
 	/// Whether the target lowers the operation. `elem` is the element type of the result (of the value for a store, of
 	/// the operands for a compare, a reduction or an extract), `from` the one of the operand of a cast.
-	[[nodiscard]] bool legal(ext::vec::VOp op, nir::TypeId elem, uint8_t flags,
-	                         nir::TypeId from = nir::TypeId::Void) const;
+	[[nodiscard]] bool legal(simd::VOp op, nir::TypeId elem, uint8_t flags, nir::TypeId from = nir::TypeId::Void) const;
 };
 
-/// The target of `backend` ("mlir", "asmjit", "tbc", "cpp") on this machine. `ir.vectorize.isa` lowers it, for tests
+/// The target of `backend` ("mlir", "asmjit", "tbc", "cpp") on this machine. `simd.isa` lowers it, for tests
 /// and measurements: it never names more than the CPU has.
 VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& options);
 
-} // namespace nautilus::passes
+} // namespace nautilus::simd

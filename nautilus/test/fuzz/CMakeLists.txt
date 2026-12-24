@@ -37,6 +37,9 @@
 
 function(_nautilus_fuzz_common target)
 	target_link_libraries(${target} PRIVATE nautilus)
+	if (ENABLE_SIMD_PLUGIN)
+		target_link_libraries(${target} PRIVATE nautilus-simd-registered) # the configurations with `simd.vectorize`
+	endif ()
 	if (ENABLE_LOGGING)
 		target_link_libraries(${target} PRIVATE spdlog::spdlog)
 	endif ()

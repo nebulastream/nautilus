@@ -5,7 +5,7 @@ A loop that reads columns row by row can be compiled to vector instructions: 8 o
 
 ```cpp
 engine::Options options;
-options.setOption("ir.vectorize", true);
+options.setOption("simd.vectorize", true);
 auto engine = engine::NautilusEngine(options);
 
 auto select = engine.registerFunction(+[](val<int32_t*> in, val<int32_t*> out, val<int64_t> n, val<int32_t> limit) {
@@ -87,22 +87,22 @@ The statistics of a compiled function say for every innermost loop what was done
 
 ```cpp
 const auto statistics = select.getStatistics();
-if (const auto* decisions = statistics->find("irPasses.vectorize.decisions")) {
+if (const auto* decisions = statistics->find("irPasses.simd.vectorize.decisions")) {
 	std::cout << std::get<std::string>(*decisions);
 }
 // vectorize: @execute loop ^b1: vectorized, 16 rows per step, filter, append, 1 overlap checks
 ```
 
-`NAUTILUS_OPTIONS="ir.vectorize=true"` turns the pass on for a program without a change to it.
+`NAUTILUS_OPTIONS="simd.vectorize=true"` turns the pass on for a program without a change to it.
 
 ## Promises that make it faster
 
-- **`ir.vectorize.noOverlap`**: no memory that a loop writes overlaps other memory the same loop uses. The ranges of
+- **`simd.vectorize.noOverlap`**: no memory that a loop writes overlaps other memory the same loop uses. The ranges of
   columns are compared once ahead of a loop, which costs next to nothing. The addresses of a lookup are known only in the
   loop, so without the promise each one is compared with what the loop writes, and a loop of lookups without a filter
   or append is not vectorized at all. If you know that the output columns are memory of their own, set this option.
   If it is not true, results are wrong.
-- **`ir.vectorize.groupUpdates`** (experimental, needs `noOverlap`): also vectorizes loops that update memory at
+- **`simd.vectorize.groupUpdates`** (experimental, needs `noOverlap`): also vectorizes loops that update memory at
   computed addresses, such as `groups[key[i]].sum += value[i]`.
 
 All options are in [options.md](options.md).

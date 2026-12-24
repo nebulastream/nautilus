@@ -1,7 +1,7 @@
 // Every vector operation of the core on every vector type, on every backend: what the vectorizer does not write as
 // well, since a front end may. The reference is the evaluator of the tests.
-#include "../common/NirEval.hpp"
-#include "../common/VectorKernels.hpp"
+#include "common/VectorEval.hpp"
+#include "common/VectorKernels.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
@@ -9,8 +9,9 @@
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include "nautilus/options.hpp"
-#include "nautilus/passes/InstEmitter.hpp"
-#include "nautilus/passes/Passes.hpp"
+#include "nautilus/simd/plugin.hpp"
+#include "vector/InstEmitter.hpp"
+#include "vector/VectorPasses.hpp"
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <cmath>
@@ -24,12 +25,12 @@ namespace nautilus::compiler {
 
 namespace {
 
-using ext::vec::Shape;
-using ext::vec::VOp;
 using nir::Op;
 using nir::Ref;
 using nir::TypeId;
-using passes::InstEmitter;
+using simd::InstEmitter;
+using simd::Shape;
+using simd::VOp;
 
 constexpr TypeId ELEMS[] = {TypeId::I8, TypeId::I16, TypeId::I32, TypeId::I64, TypeId::F32, TypeId::F64};
 constexpr uint32_t BUFFER = 2048;
@@ -56,7 +57,7 @@ struct Body {
 		return vector(b, index);
 	}
 	Ref compare(uint8_t flags, Ref l, Ref r) {
-		return e.vop(VOp::Cmp, ext::vec::maskOf(s.lanes), l, r, 0, flags);
+		return e.vop(VOp::Cmp, simd::maskOf(s.lanes), l, r, 0, flags);
 	}
 	/// A mask that depends on the input.
 	Ref mask(uint32_t index = 1) {
@@ -69,7 +70,7 @@ struct Body {
 	}
 	void keep(Ref v) {
 		const auto t = e.typeOf(v);
-		const auto shape = ext::vec::shapeOf(t);
+		const auto shape = simd::shapeOf(t);
 		if (!shape) {
 			e.store(next(8), t == TypeId::Bool ? e.cast(v, TypeId::I64, 1) : v);
 		} else if (shape->isMask()) {
@@ -93,8 +94,8 @@ struct Case {
 
 std::vector<Case> casesFor(Shape s) {
 	const bool isFloat = nir::isFloat(s.elem);
-	const auto type = ext::vec::typeOf(s.elem, s.lanes);
-	const auto mask = ext::vec::maskOf(s.lanes);
+	const auto type = simd::typeOf(s.elem, s.lanes);
+	const auto mask = simd::maskOf(s.lanes);
 	std::vector<Case> cases;
 	const auto add = [&](std::string name, std::function<void(Body&)> write) {
 		cases.push_back({std::move(name), std::move(write)});
@@ -187,16 +188,16 @@ std::vector<Case> casesFor(Shape s) {
 	});
 	add("storePackedSpare", [=](Body& f) {
 		// (the lanes behind the packed ones are undefined: only the others are looked at, and then all are overwritten)
-		const auto numbers = ext::vec::typeOf(TypeId::I32, s.lanes);
+		const auto numbers = simd::typeOf(TypeId::I32, s.lanes);
 		const Ref m = f.mask(), at = f.next(s.bytes());
-		f.e.vop(VOp::StorePacked, TypeId::Void, at, f.vb(), m, ext::vec::PACKED_SPARE);
+		f.e.vop(VOp::StorePacked, TypeId::Void, at, f.vb(), m, simd::PACKED_SPARE);
 		const Ref count = f.e.cast(f.e.vop(VOp::Count, TypeId::I64, m), TypeId::I32, 2);
 		const Ref first = f.e.vop(VOp::Cmp, mask, f.e.vop(VOp::Step, numbers, f.e.constant(TypeId::I32, 0), 1),
 		                          f.e.vop(VOp::Splat, numbers, count), 0, 2);
 		f.keep(f.e.vop(VOp::LoadMasked, type, at, first));
 		f.e.vop(VOp::Store, TypeId::Void, at, f.va());
 	});
-	if (const auto offsets = ext::vec::typeOf(TypeId::I64, s.lanes); offsets != TypeId::Void) {
+	if (const auto offsets = simd::typeOf(TypeId::I64, s.lanes); offsets != TypeId::Void) {
 		const auto stepBack = static_cast<uint32_t>(-static_cast<int32_t>(nir::sizeOf(s.elem)) * 2);
 		add("gather", [=](Body& f) {
 			const Ref o = f.e.vop(VOp::Step, offsets, f.e.i64(300), stepBack);
@@ -208,7 +209,7 @@ std::vector<Case> casesFor(Shape s) {
 				// (all lanes to two places: the last one stays, or all of them are added)
 				const Ref o = f.e.vop(VOp::BAnd, offsets, f.e.vop(VOp::Step, offsets, f.e.i64(64), stepBack),
 				                      f.e.vop(VOp::Splat, offsets, f.e.i64(8)));
-				f.e.raw(ext::vec::opcodeOf(VOp::Scatter), TypeId::Void, adds, 0, 0, 0,
+				f.e.raw(simd::opcodeOf(VOp::Scatter), TypeId::Void, adds, 0, 0, 0,
 				        {4, f.next(16), o, f.va(), f.mask()});
 			});
 		}
@@ -224,7 +225,7 @@ std::vector<Case> casesFor(Shape s) {
 		}
 	});
 	for (const auto to : ELEMS) {
-		const auto wide = ext::vec::typeOf(to, s.lanes);
+		const auto wide = simd::typeOf(to, s.lanes);
 		if (wide == TypeId::Void || to == s.elem) {
 			continue;
 		}
@@ -307,7 +308,7 @@ nir::Module moduleOf(Shape s, const std::vector<Case>& cases) {
 		const auto ret = insts.back();
 		insts.pop_back();
 		e.at = &insts;
-		Body body {e, fn, s, ext::vec::typeOf(s.elem, s.lanes), insts[0].uid, insts[1].uid, insts[2].uid, insts[3].uid};
+		Body body {e, fn, s, simd::typeOf(s.elem, s.lanes), insts[0].uid, insts[1].uid, insts[2].uid, insts[3].uid};
 		cases[k].write(body);
 		if (fn.blocks.size() == 1) {
 			insts.push_back(ret);
@@ -408,10 +409,10 @@ void check(Shape s, const std::string& backendName, const std::string& isa) {
 		REQUIRE(problems.empty());
 	}
 	engine::Options options;
-	options.setOption("ir.vectorize.isa", isa);
+	options.setOption("simd.isa", isa);
 	passes::PassContext passContext {options};
 	auto module = std::make_shared<nir::Module>(original);
-	const auto legalize = passes::makeLegalizeVectorsPass(passes::vectorTargetOf(backendName, options));
+	const auto legalize = simd::makeLegalizeVectorsPass(simd::vectorTargetOf(backendName, options));
 	if (auto changed = legalize->run(original, passContext)) {
 		REQUIRE(nir::verify(*changed).empty());
 		module = std::make_shared<nir::Module>(std::move(*changed));
@@ -450,7 +451,7 @@ TEST_CASE("every vector operation on every backend") {
 				}
 				DYNAMIC_SECTION(backend << " " << isa << " of type " << static_cast<int>(elem)) {
 					for (const uint32_t lanes : {2, 4, 8, 16}) {
-						if (ext::vec::typeOf(elem, lanes) != TypeId::Void) {
+						if (simd::typeOf(elem, lanes) != TypeId::Void) {
 							INFO("lanes " << lanes);
 							check({elem, lanes}, backend, isa);
 						}

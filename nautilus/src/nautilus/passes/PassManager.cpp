@@ -22,7 +22,7 @@ std::optional<nir::Module> PassManager::run(const nir::Module& in, PassContext& 
 				return s;
 			}
 		}
-		report.passes.push_back(PassStatistics {std::string(name), 0, 0, 0.0});
+		report.passes.push_back(PassStatistics {std::string(name), 0, 0, 0.0, {}});
 		return report.passes.back();
 	};
 	for (const auto& group : groups_) {
@@ -32,12 +32,16 @@ std::optional<nir::Module> PassManager::run(const nir::Module& in, PassContext& 
 			for (const auto& pass : group.passes) {
 				const nir::Module& input = current ? *current : in;
 				context.changes = 0;
+				const size_t noted = context.notes != nullptr ? context.notes->size() : 0;
 				const auto passStart = Clock::now();
 				std::optional<nir::Module> result = pass->run(input, context);
 				const double ms = std::chrono::duration<double, std::milli>(Clock::now() - passStart).count();
 				auto& stat = statisticsOf(pass->name());
 				++stat.runs;
 				stat.ms += ms;
+				for (size_t n = noted; context.notes != nullptr && n < context.notes->size(); ++n) {
+					stat.decisions += (*context.notes)[n] + "\n";
+				}
 				if (result) {
 					stat.changes += std::max<uint64_t>(context.changes, 1);
 					current = std::move(result);

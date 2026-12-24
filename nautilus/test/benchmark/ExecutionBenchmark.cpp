@@ -69,8 +69,8 @@ val<int32_t> sum(val<int32_t*> array, val<int32_t> length) {
 	return sum;
 }
 
-// Loops over columns, which `ir.vectorize` is about: a selection that appends the row numbers it keeps, and a filtered
-// sum of products in row order.
+// Loops over columns, which `simd.vectorize` is about: a selection that appends the row numbers it keeps, and a
+// filtered sum of products in row order.
 val<int64_t> selectRows(val<int32_t*> column, val<int64_t*> out, val<int64_t> rows, val<int32_t> bound) {
 	val<int64_t> kept = 0;
 	for (val<int64_t> i = 0; i < rows; i = i + 1) {
@@ -242,13 +242,15 @@ TEST_CASE("Execution Benchmark") {
 #endif
 #endif
 
+#ifdef NAUTILUS_SIMD_PLUGIN
 	// the loop vectorizer, off by default, on the backends that have vectors
 	for (const auto& [name, op] : std::vector(configs)) {
 		if (name == "mlir" || name == "asmjit") {
 			configs.emplace_back(name + "_vectorize", op);
-			std::get<1>(configs.back()).setOption("ir.vectorize", true);
+			std::get<1>(configs.back()).setOption("simd.vectorize", true);
 		}
 	}
+#endif
 
 	for (auto& [name, op] : configs) {
 		for (auto& test : benchmarks) {

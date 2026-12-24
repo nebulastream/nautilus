@@ -1,5 +1,6 @@
-#include "nautilus/compiler/backends/asmjit/X64VectorLowering.hpp"
+#include "backends/X64VectorLowering.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstring>
@@ -7,10 +8,10 @@
 namespace nautilus::compiler::asmjit {
 
 using namespace ::asmjit;
-using ext::vec::Reduction;
-using ext::vec::VOp;
 using nir::isFloat;
 using nir::sizeOf;
+using simd::Reduction;
+using simd::VOp;
 
 namespace {
 
@@ -77,7 +78,7 @@ x86::Vec X64VectorLowering::newVec(uint32_t bytes) {
 }
 
 BaseReg X64VectorLowering::newRegister(TypeId t) {
-	const auto shape = ext::vec::shapeOf(t);
+	const auto shape = simd::shapeOf(t);
 	if (!shape) {
 		throw NotImplementedException("asmjit: values of this extension type are not supported");
 	}
@@ -87,7 +88,7 @@ BaseReg X64VectorLowering::newRegister(TypeId t) {
 	return newVec(shape->bytes());
 }
 
-BaseReg X64VectorLowering::newLike(const BaseReg& r) {
+BaseReg X64VectorLowering::newRegisterLike(const BaseReg& r) {
 	return isMask(r) ? BaseReg(cc.newKw()) : BaseReg(newVec(r.size()));
 }
 
@@ -97,6 +98,29 @@ void X64VectorLowering::move(const BaseReg& dst, const BaseReg& src) {
 	} else {
 		cc.vmovaps(dst.as<Vec>(), src.as<Vec>());
 	}
+}
+
+bool X64VectorLowering::accessesMemoryAtFirstOperand(uint16_t opcode) const {
+	const auto op = simd::vopOf(opcode);
+	return op == VOp::Load || op == VOp::LoadMasked || op == VOp::Store || op == VOp::StoreMasked ||
+	       op == VOp::StorePacked;
+}
+
+void X64VectorLowering::beginFunction(FuncNode* function, std::span<const nir::Inst> insts) {
+	// register moves in VEX or EVEX form, and all 32 registers
+	function->frame().setAvxEnabled();
+	if (avx512_) {
+		function->frame().setAvx512Enabled();
+	}
+	const bool ends =
+	    std::any_of(insts.begin(), insts.end(), [](const auto& inst) { return inst.op == simd::opcodeOf(VOp::End); });
+	if (!ends) {
+		function->frame().setAvxCleanup(); // `vzeroupper` in the epilog
+	}
+}
+
+void X64VectorLowering::endFunction(FuncNode* function) {
+	useVexForScalars(function);
 }
 
 void X64VectorLowering::useVexForScalars(BaseNode* first) {
@@ -234,8 +258,8 @@ void X64VectorLowering::storePlain(const Mem& mem, const Vec& src) {
 // ------------------------------------------------------------------------------------------------------
 
 BaseReg X64VectorLowering::lower(const nir::Inst& inst) {
-	const auto op = ext::vec::vopOf(inst.op);
-	const auto s = ext::vec::shapeOf(static_cast<TypeId>(inst.type)).value_or(Shape {});
+	const auto op = simd::vopOf(inst.op);
+	const auto s = simd::shapeOf(static_cast<TypeId>(inst.type)).value_or(Shape {});
 	switch (op) {
 	case VOp::Splat:
 		return splat(inst, s);
@@ -403,9 +427,9 @@ BaseReg X64VectorLowering::splat(const nir::Inst& inst, Shape s) {
 	if (bits) {
 		broadcastConstant(d, *bits, sizeOf(s.elem));
 	} else if (s.elem == TypeId::F64) {
-		cc.vbroadcastsd(d, in_.floatOperand(inst.a));
+		cc.vbroadcastsd(d, in_.floatOperand(inst.a).xmm());
 	} else if (s.elem == TypeId::F32) {
-		cc.vbroadcastss(d, in_.floatOperand(inst.a));
+		cc.vbroadcastss(d, in_.floatOperand(inst.a).xmm());
 	} else {
 		broadcast(d, in_.gpOperand(inst.a), sizeOf(s.elem));
 	}
@@ -935,7 +959,7 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 	auto& pack = packOf(inst.c);
 	const Vec value = vec(inst.b);
 	// no mask into spare room: the CPU cannot hand what a masked store writes on to a load
-	const bool spare = inst.flags == ext::vec::PACKED_SPARE;
+	const bool spare = inst.flags == simd::PACKED_SPARE;
 	if (avx512_) {
 		if (!pack.first && !spare) {
 			const Gp bits = cc.newInt32();
@@ -1147,7 +1171,7 @@ BaseReg X64VectorLowering::insert(const nir::Inst& inst, Shape s) {
 		cc.kmovw(on, bit);
 		cc.vmovaps(d, vec(inst.a));
 		if (isFloat(s.elem)) {
-			const auto x = in_.floatOperand(inst.b);
+			const auto x = in_.floatOperand(inst.b).xmm();
 			cc.k(on);
 			size == 8 ? cc.vbroadcastsd(d, x) : cc.vbroadcastss(d, x);
 			return d;

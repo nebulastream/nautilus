@@ -1,11 +1,11 @@
-#include "nautilus/passes/VectorTarget.hpp"
+#include "vector/VectorTarget.hpp"
 #include <algorithm>
 #include <string>
 
-namespace nautilus::passes {
+namespace nautilus::simd {
 
-using ext::vec::VOp;
 using nir::TypeId;
+using simd::VOp;
 
 namespace {
 
@@ -49,7 +49,7 @@ uint32_t bytesOf(Isa isa) {
 
 } // namespace
 
-bool VectorTarget::fits(ext::vec::Shape shape) const {
+bool VectorTarget::fits(simd::Shape shape) const {
 	const uint32_t size = shape.isMask() ? 1 : shape.bytes();
 	switch (isa) {
 	case Isa::Neon:
@@ -123,10 +123,10 @@ bool VectorTarget::legal(VOp op, TypeId elem, uint8_t flags, TypeId from) const 
 VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& options) {
 	Isa isa = hostIsa();
 	VectorTarget target;
-	const auto wanted = options.getOptionOrDefault<std::string>("ir.vectorize.isa", "auto");
+	const auto wanted = options.getOptionOrDefault<std::string>("simd.isa", "auto");
 	if (wanted == "scalar") {
 		// every backend can compile the expansion
-		target.bytes = ext::vec::MAX_BYTES;
+		target.bytes = simd::MAX_BYTES;
 		return target;
 	}
 	if (wanted == "avx2" && isa == Isa::Avx512) {
@@ -144,4 +144,4 @@ VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& opt
 	return target;
 }
 
-} // namespace nautilus::passes
+} // namespace nautilus::simd

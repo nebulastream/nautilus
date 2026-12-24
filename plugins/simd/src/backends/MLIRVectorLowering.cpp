@@ -1,15 +1,15 @@
-// The vector types and operations of the core (nautilus/extensions/VectorOps.hpp) in MLIR: `arith` on vectors and the
+// The vector types and operations of the plugin (vector/VectorOps.hpp) in MLIR: `arith` on vectors and the
 // vector intrinsics of LLVM, so that the pipeline needs no other dialect.
+#include "backends/VectorLowerings.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRNirLowering.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
-#include "nautilus/extensions/VectorOps.hpp"
 #include "nautilus/nir/Operands.hpp"
+#include "vector/VectorOps.hpp"
 #include <algorithm>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 #include <mlir/IR/Builders.h>
 #include <mlir/IR/BuiltinAttributes.h>
-#include <mlir/IR/Matchers.h>
 #include <string>
 
 namespace nautilus::compiler::mlir {
@@ -17,10 +17,10 @@ namespace nautilus::compiler::mlir {
 namespace {
 
 namespace M = ::mlir;
-using ext::vec::Reduction;
-using ext::vec::Shape;
-using ext::vec::VOp;
 using nir::TypeId;
+using simd::Reduction;
+using simd::Shape;
+using simd::VOp;
 
 M::Type elementType(M::MLIRContext& context, TypeId t) {
 	switch (t) {
@@ -47,7 +47,7 @@ public:
 	}
 
 	M::Value lower(VOp op) {
-		const auto shape = ext::vec::shapeOf(static_cast<TypeId>(inst_.type));
+		const auto shape = simd::shapeOf(static_cast<TypeId>(inst_.type));
 		const auto type = shape ? vectorType(*b_.getContext(), *shape) : M::VectorType();
 		const bool isFloat = shape && nir::isFloat(shape->elem);
 		switch (op) {
@@ -305,7 +305,7 @@ private:
 		if (narrow) {
 			value = M::arith::TruncIOp::create(b_, loc_, type, value);
 		}
-		if (inst_.flags == ext::vec::PACKED_SPARE) {
+		if (inst_.flags == simd::PACKED_SPARE) {
 			auto store = M::LLVM::StoreOp::create(b_, loc_, value, to);
 			store.setAlignment(elementBytes(value));
 			return;
@@ -342,22 +342,18 @@ private:
 
 } // namespace
 
-bool isNullPointer(M::Value pointer) {
-	auto cast = pointer.getDefiningOp<M::LLVM::IntToPtrOp>();
-	return cast && M::matchPattern(cast.getArg(), M::m_Zero());
-}
-
-void registerVectorLowerings(NirExtensionHooks& hooks) {
+void registerVectorLowerings() {
+	auto& hooks = NirExtensionHooks::instance();
 	for (unsigned t = 16; t < 256; ++t) {
-		if (const auto shape = ext::vec::shapeOf(static_cast<TypeId>(t))) {
+		if (const auto shape = simd::shapeOf(static_cast<TypeId>(t))) {
 			hooks.registerType(static_cast<TypeId>(t),
 			                   [shape = *shape](M::MLIRContext& context) { return vectorType(context, shape); });
 		}
 	}
 	for (uint16_t k = 0; k < static_cast<uint16_t>(VOp::Count_); ++k) {
 		const auto op = static_cast<VOp>(k);
-		hooks.registerOp(ext::vec::opcodeOf(op), [op](M::OpBuilder& builder, M::Location loc, const nir::Module&,
-		                                              const nir::Inst& inst, llvm::ArrayRef<M::Value> operands) {
+		hooks.registerOp(simd::opcodeOf(op), [op](M::OpBuilder& builder, M::Location loc, const nir::Module&,
+		                                          const nir::Inst& inst, llvm::ArrayRef<M::Value> operands) {
 			return Lowering(builder, loc, inst, operands).lower(op);
 		});
 	}

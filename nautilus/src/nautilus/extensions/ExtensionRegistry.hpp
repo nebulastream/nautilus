@@ -97,7 +97,7 @@ private:
 	std::vector<ExtOpInfo> ops_;
 	std::vector<IntrinsicInfo> intrinsics_;
 	std::vector<PassInfo> passes_;
-	std::atomic<uint32_t> runnablePasses_[2] {};
+	std::atomic<uint32_t> runnablePasses_[PASS_POINTS] {};
 	std::unordered_map<std::string, uint32_t> byName_; // "type:...", "op:...", "intrinsic:...", "pass:..."
 	std::unordered_map<const void*, uint32_t> byFallback_;
 };

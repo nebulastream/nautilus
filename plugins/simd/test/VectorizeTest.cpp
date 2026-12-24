@@ -1,18 +1,18 @@
 // The loop vectorizer and the legalizer of vector operations against the reference evaluator: the vectorized module
 // must leave the same bytes in memory and return the same value as the original, for inputs whose ranges overlap too.
-#include "../common/NirEval.hpp"
-#include "../common/VectorKernels.hpp"
+#include "common/VectorEval.hpp"
+#include "common/VectorKernels.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
-#include "nautilus/passes/Passes.hpp"
+#include "vector/VectorPasses.hpp"
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <cstdlib>
 
 using namespace nautilus;
 using namespace nautilus::nir;
-using passes::VectorTarget;
+using simd::VectorTarget;
 using testing::KernelInput;
 using testing::VectorKernel;
 
@@ -102,11 +102,11 @@ TEST_CASE("vectorized loops compute what the original loops do", "[nir][vectoriz
 	for (const auto& kernel : testing::vectorKernels()) {
 		DYNAMIC_SECTION(kernel.name << " isa " << int(isa)) {
 			const auto m = parseOk(kernel.body);
-			passes::VectorizeConfig config;
+			simd::VectorizeConfig config;
 			config.target = target(isa);
 			config.noOverlap = config.groupUpdates = kernel.noOverlap;
 			std::string notes;
-			const auto vectorized = apply(passes::makeVectorizePass(config), m, &notes);
+			const auto vectorized = apply(simd::makeVectorizePass(config), m, &notes);
 			INFO(notes);
 			CHECK(notes.find(kernel.note) != std::string::npos);
 			REQUIRE(vectorized.has_value() == kernel.vectorized);
@@ -116,15 +116,15 @@ TEST_CASE("vectorized loops compute what the original loops do", "[nir][vectoriz
 			INFO(print(*vectorized));
 			compare(kernel, m, *vectorized, 150);
 			// what the target lacks in scalar code, and all of it for a target without vectors
-			if (const auto legal = apply(passes::makeLegalizeVectorsPass(config.target), *vectorized)) {
+			if (const auto legal = apply(simd::makeLegalizeVectorsPass(config.target), *vectorized)) {
 				INFO(print(*legal));
 				compare(kernel, m, *legal, 60);
-				REQUIRE_FALSE(apply(passes::makeLegalizeVectorsPass(config.target), *legal).has_value());
+				REQUIRE_FALSE(apply(simd::makeLegalizeVectorsPass(config.target), *legal).has_value());
 			}
-			const auto scalar = apply(passes::makeLegalizeVectorsPass(VectorTarget {}), *vectorized);
+			const auto scalar = apply(simd::makeLegalizeVectorsPass(VectorTarget {}), *vectorized);
 			REQUIRE(scalar.has_value());
 			for (const auto& inst : scalar->insts) {
-				REQUIRE_FALSE(ext::vec::isVectorOp(inst.op));
+				REQUIRE_FALSE(simd::isVectorOp(inst.op));
 			}
 			INFO(print(*scalar));
 			compare(kernel, m, *scalar, 60);
@@ -141,20 +141,20 @@ TEST_CASE("random loops compute what they did before", "[nir][vectorize]") {
 		const auto kernel = testing::RandomKernel(seed).make();
 		INFO("seed " << seed << "\n" << kernel.body);
 		const auto m = parseOk(kernel.body);
-		passes::VectorizeConfig config;
+		simd::VectorizeConfig config;
 		config.target = target(targets[seed % targets.size()]);
-		const auto vectorized = apply(passes::makeVectorizePass(config), m, nullptr);
+		const auto vectorized = apply(simd::makeVectorizePass(config), m, nullptr);
 		if (!vectorized) {
 			continue;
 		}
 		++vectorizedLoops;
 		INFO(print(*vectorized));
 		compare(kernel, m, *vectorized, 12);
-		if (const auto legal = apply(passes::makeLegalizeVectorsPass(config.target), *vectorized)) {
+		if (const auto legal = apply(simd::makeLegalizeVectorsPass(config.target), *vectorized)) {
 			INFO(print(*legal));
 			compare(kernel, m, *legal, 6);
 		}
-		const auto scalar = apply(passes::makeLegalizeVectorsPass(VectorTarget {}), *vectorized);
+		const auto scalar = apply(simd::makeLegalizeVectorsPass(VectorTarget {}), *vectorized);
 		REQUIRE(scalar.has_value());
 		compare(kernel, m, *scalar, 6);
 	}
@@ -205,13 +205,13 @@ std::string counted(const std::string& name, const std::string& body) {
 } // namespace
 
 TEST_CASE("the code of a vectorized loop grows with the loop", "[nir][vectorize]") {
-	passes::VectorizeConfig config;
+	simd::VectorizeConfig config;
 	config.target = target(VectorTarget::Isa::Avx512);
 	std::array<size_t, 2> sizes {};
 	for (size_t i = 0; i < sizes.size(); ++i) {
 		const auto m = parseOk("nir 1.0\n" + counted("f", nestedFilters(i == 0 ? 10 : 20)));
 		std::string notes;
-		const auto changed = apply(passes::makeVectorizePass(config), m, &notes);
+		const auto changed = apply(simd::makeVectorizePass(config), m, &notes);
 		INFO(notes);
 		REQUIRE(changed.has_value());
 		sizes[i] = changed->insts.size();

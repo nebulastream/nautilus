@@ -403,6 +403,9 @@ void recordPassStatistics(CompilationStatistics& statistics, const passes::Pipel
 		addMs(prefix + ".ms", pass.ms);
 		addCount(prefix + ".runs", pass.runs);
 		addCount(prefix + ".changes", pass.changes);
+		if (!pass.decisions.empty()) {
+			statistics.set(prefix + ".decisions", pass.decisions);
+		}
 	}
 }
 
@@ -429,22 +432,6 @@ private:
 	const link::ImportLink& link_;
 };
 
-/// What a plugin pass of this compile is told besides the options (the views outlive the pass manager).
-struct PluginPassTargets {
-	std::string_view backend;
-	CompilationStatistics* statistics = nullptr;
-	const DumpHandler* dumps = nullptr;
-	std::vector<std::shared_ptr<const void>>* resources = nullptr;
-};
-
-std::unique_ptr<passes::Pass> pluginPass(const ext::PassInfo& info, const PluginPassTargets& targets) {
-	return std::make_unique<passes::FunctionPass>(
-	    info.name, [run = info.run, targets](const nir::Module& module, passes::PassContext& context) {
-		    return run(module, ext::PassEnvironment {context.options, targets.backend, targets.statistics,
-		                                             targets.dumps, targets.resources});
-	    });
-}
-
 /// Whether the optional passes run in a compile (03 §5): not at all with `ir.runPasses=false` or
 /// `ir.runOptimizationPasses=false`, always with `ir.runOptimizationPasses=true`, and otherwise unless the compile is
 /// latency-critical (the tier-0 compile of a module that is promoted).
@@ -467,44 +454,21 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
                                                CompilationStatistics* statistics, const DumpHandler& dumpHandler,
                                                bool latencyCritical,
                                                std::vector<std::shared_ptr<const void>>& resources) {
-	auto& registry = ext::ExtensionRegistry::instance();
-	const bool afterPlugins = registry.hasPassesAt(ext::PassPoint::AfterConversion);
-	const bool beforePlugins = registry.hasPassesAt(ext::PassPoint::BeforeLowering);
+	const auto& registry = ext::ExtensionRegistry::instance();
+	bool plugins = false;
+	for (size_t point = 0; point < ext::PASS_POINTS; ++point) {
+		plugins |= registry.hasPassesAt(static_cast<ext::PassPoint>(point));
+	}
 	const auto module = std::static_pointer_cast<const nir::Module>(graph->getNirModule());
-	// a module that was written with vector operations (an image, text) needs the ones its backend lacks expanded
-	const bool vectors = std::any_of(module->extensions.begin(), module->extensions.end(), [](const auto& e) {
-		return e.kind == static_cast<uint8_t>(nir::ExtensionKind::Operation);
-	});
-	if (!options.hasIrOptions() && !afterPlugins && !beforePlugins && !vectors) {
+	if (!options.hasIrOptions() && !plugins) {
 		return graph; // the default compile: nothing is configured, nothing is asked
 	}
 	const bool optional = optionalPassesRun(options, latencyCritical);
 	const auto which = optional ? passes::optionalPassesOf(options) : passes::OptionalPasses {};
 
 	passes::PassManager manager;
-	const PluginPassTargets targets {backendName, statistics, &dumpHandler, &resources};
-	if (optional && afterPlugins) {
-		std::vector<std::unique_ptr<passes::Pass>> group;
-		for (const auto* info : registry.passesAt(ext::PassPoint::AfterConversion)) {
-			if (info->requirement == ext::PassRequirement::Optional) {
-				group.push_back(pluginPass(*info, targets));
-			}
-		}
-		manager.addGroup(std::move(group), 1);
-	}
-	passes::addOptionalPasses(manager, which, backendName, options);
-	if (beforePlugins) {
-		std::vector<std::unique_ptr<passes::Pass>> group;
-		for (const auto* info : registry.passesAt(ext::PassPoint::BeforeLowering)) {
-			if (optional || info->requirement == ext::PassRequirement::Required) {
-				group.push_back(pluginPass(*info, targets));
-			}
-		}
-		manager.addGroup(std::move(group), 1);
-	}
-	if (which.vectorize || vectors) {
-		manager.addPass(passes::makeLegalizeVectorsPass(passes::vectorTargetOf(backendName, options)));
-	}
+	passes::addLoweringPasses(manager, which, optional, *module, options,
+	                          {backendName, statistics, &dumpHandler, &resources});
 	if (manager.empty()) {
 		return graph;
 	}
@@ -529,18 +493,6 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 	});
 	if (statistics != nullptr) {
 		recordPassStatistics(*statistics, report);
-		if (!notes.empty()) {
-			std::string inlining, loops;
-			for (const auto& n : notes) {
-				(n.starts_with("vectorize: ") ? loops : inlining) += n + "\n";
-			}
-			if (!inlining.empty()) {
-				statistics->set("irPasses.inline.decisions", inlining);
-			}
-			if (!loops.empty()) {
-				statistics->set("irPasses.vectorize.decisions", loops);
-			}
-		}
 		if (!inlinedImports.empty()) {
 			std::string text;
 			for (const auto& i : inlinedImports) {
@@ -566,13 +518,9 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 nir::Module runRequiredPluginPasses(nir::Module module, const engine::ModuleOptions& options,
                                     CompilationStatistics* statistics, bool verify) {
 	passes::PassManager manager;
-	std::vector<std::unique_ptr<passes::Pass>> group;
-	for (const auto* info : ext::ExtensionRegistry::instance().passesAt(ext::PassPoint::AfterConversion)) {
-		if (info->requirement == ext::PassRequirement::Required) {
-			group.push_back(pluginPass(*info, PluginPassTargets {{}, statistics}));
-		}
-	}
-	manager.addGroup(std::move(group), 1);
+	manager.addGroup(passes::pluginPasses(ext::PassPoint::AfterConversion, ext::PassRequirement::Required, module,
+	                                      options, {{}, statistics}),
+	                 1);
 	if (manager.empty()) {
 		return module;
 	}

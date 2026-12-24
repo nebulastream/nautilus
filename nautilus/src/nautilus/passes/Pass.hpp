@@ -87,6 +87,8 @@ struct PassStatistics {
 	uint32_t runs = 0;
 	uint64_t changes = 0;
 	double ms = 0;
+	/// What it added to `PassContext::notes`, a line each.
+	std::string decisions;
 };
 
 /// What a pipeline did: the rounds it ran (a round is one pass over a group's passes), and per pass how often it ran,

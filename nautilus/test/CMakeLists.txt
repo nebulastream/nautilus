@@ -28,9 +28,13 @@ add_subdirectory(compile-fail)
 # .nir run tests (docs/plans/nautilus-0.4/16-implementation-plan.md, M4.0, M4.1): modules with `; run` directives that
 # nautilus-nir-run compiles with a NIR backend and calls. The tbc backend runs each file as an interpreter in its default
 # dispatch mode and in the portable switch mode, and in copy-and-patch mode where the build has it (a skip, status 77,
-# where it does not).
-if (ENABLE_TBC_BACKEND)
-    file(GLOB NIR_RUN_TESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run/*.nir)
+# where it does not). The SIMD plugin runs its own files with this function too.
+function(nautilus_nir_run_tests directory)
+    set(NIR_RUN_VECTORIZE "")
+    if (ENABLE_SIMD_PLUGIN)
+        set(NIR_RUN_VECTORIZE --option=simd.vectorize=true)
+    endif ()
+    file(GLOB NIR_RUN_TESTS CONFIGURE_DEPENDS ${directory}/*.nir)
     foreach (file ${NIR_RUN_TESTS})
         get_filename_component(name ${file} NAME_WE)
         add_test(NAME nir-run-tbc-${name}
@@ -40,8 +44,7 @@ if (ENABLE_TBC_BACKEND)
         # the same files with every optional pass of the NIR pipeline on (M3.8): the directives must still hold
         add_test(NAME nir-run-tbc-optional-${name}
                 COMMAND nautilus-nir-run --backend=tbc --option=ir.inline=true --option=ir.enableLICM=true
-                --option=ir.enableStrengthReduction=true --option=ir.vectorize=true
-                --option=ir.vectorize.isa=scalar ${file})
+                --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} --option=simd.isa=scalar ${file})
         if (ENABLE_C_BACKEND AND TARGET dyncall_s)
             add_test(NAME nir-run-cpp-${name}
                     COMMAND nautilus-nir-run --backend=cpp ${file})
@@ -51,18 +54,18 @@ if (ENABLE_TBC_BACKEND)
                     COMMAND nautilus-nir-run --backend=mlir ${file})
             add_test(NAME nir-run-mlir-optional-${name}
                     COMMAND nautilus-nir-run --backend=mlir --option=ir.inline=true --option=ir.enableLICM=true
-                    --option=ir.enableStrengthReduction=true --option=ir.vectorize=true ${file})
+                    --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} ${file})
         endif ()
         if (ENABLE_ASMJIT_BACKEND AND TARGET dyncall_s)
             add_test(NAME nir-run-asmjit-${name}
                     COMMAND nautilus-nir-run --backend=asmjit ${file})
             add_test(NAME nir-run-asmjit-optional-${name}
                     COMMAND nautilus-nir-run --backend=asmjit --option=ir.inline=true --option=ir.enableLICM=true
-                    --option=ir.enableStrengthReduction=true --option=ir.vectorize=true ${file})
+                    --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} ${file})
             add_test(NAME nir-run-asmjit-optional-avx2-${name}
                     COMMAND nautilus-nir-run --backend=asmjit --option=ir.inline=true --option=ir.enableLICM=true
-                    --option=ir.enableStrengthReduction=true --option=ir.vectorize=true
-                    --option=ir.vectorize.isa=avx2 ${file})
+                    --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE}
+                    --option=simd.isa=avx2 ${file})
         endif ()
         if (ENABLE_TBC_JIT)
             add_test(NAME nir-run-tbc-jit-${name}
@@ -70,6 +73,9 @@ if (ENABLE_TBC_BACKEND)
             set_tests_properties(nir-run-tbc-jit-${name} PROPERTIES SKIP_RETURN_CODE 77)
         endif ()
     endforeach ()
+endfunction()
+if (ENABLE_TBC_BACKEND)
+    nautilus_nir_run_tests(${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run)
 endif ()
 
 if(ENABLE_LLVM_IR_TEST)

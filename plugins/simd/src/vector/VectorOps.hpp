@@ -5,10 +5,11 @@
 #include <cstdint>
 #include <optional>
 
-/// The vector types and operations of the core (13-nir-spec.md §5.12): `core.vec<T,N>`, `core.mask<N>` and `core.v*`.
-/// The loop vectorizer (passes/Vectorize.cpp) writes them. A backend lowers what its target has, and
-/// passes/LegalizeVectors.cpp expands the rest to scalar NIR, so that a module with vectors runs on every backend.
-namespace nautilus::ext::vec {
+/// The vector types and operations of the SIMD plugin (docs/plans/nautilus-0.4/13-nir-spec.md §5.12): `simd.vec<T,N>`,
+/// `simd.mask<N>` and `simd.*`. `val<vec<T>>` records them and the loop vectorizer (Vectorize.cpp) writes them. A
+/// backend lowers what its target has, and LegalizeVectors.cpp expands the rest to scalar NIR, so that a module with
+/// vectors runs on every backend.
+namespace nautilus::simd {
 
 /// A vector type: `lanes` values of `elem`, or a mask of `lanes` bools (`elem` is `Bool`).
 struct Shape {
@@ -29,32 +30,34 @@ constexpr uint32_t MAX_LANES = 16;
 constexpr uint32_t MAX_BYTES = 64;
 
 namespace detail {
-// The core registers its types first and in this order, which makes their ids constants: for 2, 4, 8 and 16 lanes the
-// mask and the vectors of these elements that fit in 64 bytes.
+// The types are registered in one go and in this order, so that an id says the shape: for 2, 4, 8 and 16 lanes the mask
+// and the vectors of these elements that fit in 64 bytes.
 constexpr nir::TypeId ELEMS[] = {nir::TypeId::Bool, nir::TypeId::I8,  nir::TypeId::I16, nir::TypeId::I32,
                                  nir::TypeId::F32,  nir::TypeId::I64, nir::TypeId::F64};
 constexpr uint32_t KINDS = 7;
+/// The id of the first type and the opcode of the first operation; no id has this value before the registration.
+constexpr uint32_t UNREGISTERED = 1u << 30;
+extern uint32_t firstType, firstOp;
 } // namespace detail
 
 constexpr uint32_t TYPE_COUNT = 3 * detail::KINDS + 5;
 
 /// The type with this shape, or `Void` if there is none.
-constexpr nir::TypeId typeOf(nir::TypeId elem, uint32_t lanes) {
+inline nir::TypeId typeOf(nir::TypeId elem, uint32_t lanes) {
 	const uint32_t row = lanes == 2 ? 0 : lanes == 4 ? 1 : lanes == 8 ? 2 : lanes == 16 ? 3 : 4;
 	for (uint32_t k = 0; row < 4 && k < detail::KINDS; ++k) {
 		if (detail::ELEMS[k] == elem && row * detail::KINDS + k < TYPE_COUNT) {
-			return static_cast<nir::TypeId>(static_cast<uint32_t>(nir::TypeId::FirstExtension) + row * detail::KINDS +
-			                                k);
+			return static_cast<nir::TypeId>(detail::firstType + row * detail::KINDS + k);
 		}
 	}
 	return nir::TypeId::Void;
 }
-constexpr nir::TypeId maskOf(uint32_t lanes) {
+inline nir::TypeId maskOf(uint32_t lanes) {
 	return typeOf(nir::TypeId::Bool, lanes);
 }
-constexpr std::optional<Shape> shapeOf(nir::TypeId t) {
-	const uint32_t index = static_cast<uint32_t>(t) - static_cast<uint32_t>(nir::TypeId::FirstExtension);
-	if (!nir::isExtension(t) || index >= TYPE_COUNT) {
+inline std::optional<Shape> shapeOf(nir::TypeId t) {
+	const uint32_t index = static_cast<uint32_t>(t) - detail::firstType;
+	if (index >= TYPE_COUNT) {
 		return std::nullopt;
 	}
 	return Shape {detail::ELEMS[index % detail::KINDS], 2u << (index / detail::KINDS)};
@@ -100,14 +103,17 @@ constexpr uint8_t PACKED_SPARE = 1;
 
 enum class Reduction : uint8_t { Add, SMin, SMax, UMin, UMax };
 
-constexpr uint16_t opcodeOf(VOp op) {
-	return static_cast<uint16_t>(nir::FIRST_EXTENSION_OP + static_cast<uint16_t>(op));
+inline uint16_t opcodeOf(VOp op) {
+	return static_cast<uint16_t>(detail::firstOp + static_cast<uint16_t>(op));
 }
-constexpr bool isVectorOp(uint16_t opcode) {
-	return opcode >= nir::FIRST_EXTENSION_OP && opcode < nir::FIRST_EXTENSION_OP + OP_COUNT;
+inline bool isVectorOp(uint16_t opcode) {
+	return uint32_t(opcode) - detail::firstOp < OP_COUNT;
 }
-constexpr VOp vopOf(uint16_t opcode) {
-	return static_cast<VOp>(opcode - nir::FIRST_EXTENSION_OP);
+inline VOp vopOf(uint16_t opcode) {
+	return static_cast<VOp>(opcode - detail::firstOp);
 }
 
-} // namespace nautilus::ext::vec
+/// Registers the types, the operations and the passes of the plugin, once. Has to run before the first engine.
+void registerVectorExtensions();
+
+} // namespace nautilus::simd

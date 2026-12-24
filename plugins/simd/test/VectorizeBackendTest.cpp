@@ -1,7 +1,7 @@
 // The kernels of VectorKernels.hpp on every backend, vectorized for the instruction sets of this CPU and expanded to
 // scalar code: memory and result must be those of the original loop in the reference evaluator.
-#include "../common/NirEval.hpp"
-#include "../common/VectorKernels.hpp"
+#include "common/VectorEval.hpp"
+#include "common/VectorKernels.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
@@ -11,6 +11,7 @@
 #include "nautilus/nir/Verifier.hpp"
 #include "nautilus/options.hpp"
 #include "nautilus/passes/Passes.hpp"
+#include "nautilus/simd/plugin.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cstdlib>
@@ -102,12 +103,13 @@ struct CompiledKernel {
 CompiledKernel compileKernel(const VectorKernel& kernel, const std::string& backendName, engine::Options options) {
 	CompiledKernel result {parseKernel(kernel.body), nullptr, nullptr, ""};
 	const auto& original = result.original;
-	options.setOption("ir.vectorize", true);
-	options.setOption("ir.vectorize.noOverlap", kernel.noOverlap);
-	options.setOption("ir.vectorize.groupUpdates", kernel.noOverlap);
+	options.setOption("simd.vectorize", true);
+	options.setOption("simd.vectorize.noOverlap", kernel.noOverlap);
+	options.setOption("simd.vectorize.groupUpdates", kernel.noOverlap);
 	passes::PassManager manager;
-	passes::addOptionalPasses(manager, passes::optionalPassesOf(options), backendName, options);
-	manager.addPass(passes::makeLegalizeVectorsPass(passes::vectorTargetOf(backendName, options)));
+	std::vector<std::shared_ptr<const void>> resources;
+	passes::addLoweringPasses(manager, passes::optionalPassesOf(options), true, original, options,
+	                          {backendName, nullptr, nullptr, &resources});
 	passes::PassContext passContext {options};
 	std::vector<std::string> notes;
 	passContext.notes = &notes;
@@ -220,7 +222,7 @@ TEST_CASE("vectorized loops on every backend") {
 						runs = expectedRuns(kernel, 300);
 					}
 					engine::Options options;
-					options.setOption("ir.vectorize.isa", isa);
+					options.setOption("simd.isa", isa);
 					const auto note = check(kernel, backend, options, runs);
 					INFO(note);
 					if (isa == "scalar") {
@@ -238,7 +240,7 @@ TEST_CASE("random vectorized loops on every backend") {
 		for (const std::string isa : {"auto", "avx2", "scalar"}) {
 			DYNAMIC_SECTION(backend << " " << isa) {
 				engine::Options options;
-				options.setOption("ir.vectorize.isa", isa);
+				options.setOption("simd.isa", isa);
 				uint64_t loops = wanted != nullptr ? std::strtoull(wanted, nullptr, 10) : 40;
 				if (backend == "cpp") {
 					loops = std::min<uint64_t>(loops, 3);
@@ -308,7 +310,7 @@ func export @kernel : (ptr, ptr, ptr, ptr, ptr, i64) -> i64 {
 }
 )";
 						engine::Options options;
-						options.setOption("ir.vectorize.isa", isa);
+						options.setOption("simd.isa", isa);
 						const auto compiled = compileKernel(kernel, backend, options);
 						INFO(compiled.note << "\n" << nir::print(*compiled.module));
 						if (isa == "scalar") {

@@ -283,8 +283,9 @@ TEST_CASE("MLIR Intrinsic Function Test") {
 
 #endif
 
+#ifdef NAUTILUS_SIMD_PLUGIN
 /// The assumption decides the branch in the loop and stands ahead of it, so the pass that consumes it sees the vector
-/// loop that `ir.vectorize` made.
+/// loop that `simd.vectorize` made.
 val<int64_t> selectWithAssumption(val<int32_t*> column, val<int64_t*> out, val<int64_t> rows, val<int64_t> mode) {
 	nautilus_assume_range(mode, 0, 3);
 	val<int64_t> kept = 0;
@@ -328,8 +329,8 @@ TEST_CASE("assumptions and the loop vectorizer", "[specialization][vectorize]") 
 	bool onNir = true; // (the 0.3 pipeline has no vectorizer)
 	const auto vectorize = [&](Options& options) {
 		onNir = options.getOptionOrDefault("tracing.nirTracer", true);
-		options.setOption("ir.vectorize", true);
-		options.setOption("ir.vectorize.isa", isa);
+		options.setOption("simd.vectorize", true);
+		options.setOption("simd.isa", isa);
 		options.setOption("ir.runOptimizationPasses", true);
 	};
 	const auto body = [&](NautilusEngine& engine) {
@@ -340,7 +341,7 @@ TEST_CASE("assumptions and the loop vectorizer", "[specialization][vectorize]") 
 		INFO(isa);
 		REQUIRE(out == expected);
 		const auto statistics = select.getStatistics();
-		const auto* decisions = statistics->find("irPasses.vectorize.decisions");
+		const auto* decisions = statistics->find("irPasses.simd.vectorize.decisions");
 		if (isa == "scalar" && onNir) {
 			REQUIRE(decisions != nullptr);
 			const auto text = std::get<std::string>(*decisions);
@@ -350,6 +351,7 @@ TEST_CASE("assumptions and the loop vectorizer", "[specialization][vectorize]") 
 	};
 	nautilus::testing::forEachBackend(body, false, vectorize);
 }
+#endif
 
 } // namespace nautilus::engine
 #endif

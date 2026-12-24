@@ -21,20 +21,16 @@ add_library(nautilus-nir STATIC
         ../common/ProcessImage.cpp
         ../extensions/ExtensionRegistry.cpp
         ../extensions/CoreIntrinsics.cpp
-        ../extensions/VectorOps.cpp
         ../conversion/AttributeInference.cpp
         ../conversion/Conversion.cpp
         ../passes/Bundle.cpp
         ../passes/Cfg.cpp
         ../passes/Inline.cpp
-        ../passes/LegalizeVectors.cpp
         ../passes/Licm.cpp
         ../passes/MutableFunction.cpp
         ../passes/PassManager.cpp
         ../passes/Passes.cpp
-        ../passes/StrengthReduction.cpp
-        ../passes/VectorTarget.cpp
-        ../passes/Vectorize.cpp)
+        ../passes/StrengthReduction.cpp)
 target_include_directories(nautilus-nir PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../..>)
 # the public headers: the capture thunk template of intrinsic registration (ExceptionTransport.hpp) is header-only
 target_include_directories(nautilus-nir PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../../include>)

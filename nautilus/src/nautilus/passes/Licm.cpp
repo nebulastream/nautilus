@@ -1,5 +1,4 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
-#include "nautilus/extensions/VectorOps.hpp"
 #include "nautilus/passes/Cfg.hpp"
 #include "nautilus/passes/Passes.hpp"
 #include <algorithm>
@@ -65,11 +64,12 @@ size_t hoistFromLoop(MutableFunction& fn, const Cfg& cfg, const Loop& loop, cons
 		return hoisted[r] || (defBlock[r] != NONE && !loop.inBody[defBlock[r]]);
 	};
 
-	// a vector that is moved out of a loop with a `core.vend` would be live across it: the end would have to go
-	bool endsVectors = false;
+	// a value of an extension type that is moved out of the loop would be live across an operation that ends them
+	bool endsExtensionValues = false;
 	for (uint32_t b : loop.body) {
-		endsVectors |= std::any_of(fn.blocks[b].insts.begin(), fn.blocks[b].insts.end(), [](const MInst& mi) {
-			return mi.inst.op == ext::vec::opcodeOf(ext::vec::VOp::End);
+		endsExtensionValues |= std::any_of(fn.blocks[b].insts.begin(), fn.blocks[b].insts.end(), [](const MInst& mi) {
+			const auto* info = nir::isCoreOp(mi.inst.op) ? nullptr : ext::ExtensionRegistry::instance().op(mi.inst.op);
+			return info != nullptr && (info->traits & ext::TraitEndsExtensionValues) != 0;
 		});
 	}
 
@@ -78,7 +78,8 @@ size_t hoistFromLoop(MutableFunction& fn, const Cfg& cfg, const Loop& loop, cons
 	std::vector<std::pair<uint32_t, uint32_t>> found; // block uid, instruction uid
 	for (uint32_t b : loop.body) {
 		for (const auto& mi : fn.blocks[b].insts) {
-			if (!hoistable(mi, m) || (endsVectors && nir::isExtension(static_cast<nir::TypeId>(mi.inst.type)))) {
+			if (!hoistable(mi, m) ||
+			    (endsExtensionValues && nir::isExtension(static_cast<nir::TypeId>(mi.inst.type)))) {
 				continue;
 			}
 			bool invariant = true;

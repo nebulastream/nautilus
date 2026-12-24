@@ -1,4 +1,4 @@
-#include "nautilus/compiler/backends/asmjit/A64VectorLowering.hpp"
+#include "backends/A64VectorLowering.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include <array>
 #include <cstring>
@@ -6,9 +6,9 @@
 namespace nautilus::compiler::asmjit {
 
 using namespace ::asmjit;
-using ext::vec::VOp;
 using nir::isFloat;
 using nir::sizeOf;
+using simd::VOp;
 using CC = arm::CondCode;
 
 namespace {
@@ -80,7 +80,7 @@ a64::Vec sized(const a64::Vec& r, uint32_t bytes) {
 // ---- registers and constants ----
 
 BaseReg A64VectorLowering::newRegister(TypeId t) {
-	if (!ext::vec::shapeOf(t)) {
+	if (!simd::shapeOf(t)) {
 		throw NotImplementedException("asmjit: values of this extension type are not supported");
 	}
 	return cc.newVecQ();
@@ -88,6 +88,22 @@ BaseReg A64VectorLowering::newRegister(TypeId t) {
 
 void A64VectorLowering::move(const BaseReg& dst, const BaseReg& src) {
 	cc.mov(dst.as<Vec>().b16(), src.as<Vec>().b16());
+}
+
+BaseReg A64VectorLowering::newRegisterLike(const BaseReg& /*r*/) {
+	return cc.newVecQ();
+}
+
+bool A64VectorLowering::accessesMemoryAtFirstOperand(uint16_t /*opcode*/) const {
+	return false; // (none of these instructions adds an index)
+}
+
+void A64VectorLowering::beginFunction(FuncNode* /*function*/, std::span<const nir::Inst> /*insts*/) {
+	sink_.reset(); // the slot belongs to the last function
+}
+
+void A64VectorLowering::endFunction(FuncNode* function) {
+	clobberVectorsInCalls(function);
 }
 
 void A64VectorLowering::clobberVectorsInCalls(BaseNode* first) {
@@ -131,8 +147,8 @@ void A64VectorLowering::truncate(const Vec& dst, const Vec& src, uint32_t from, 
 // ---- operations ----
 
 BaseReg A64VectorLowering::lower(const nir::Inst& inst) {
-	const auto op = ext::vec::vopOf(inst.op);
-	const auto s = ext::vec::shapeOf(static_cast<TypeId>(inst.type)).value_or(Shape {});
+	const auto op = simd::vopOf(inst.op);
+	const auto s = simd::shapeOf(static_cast<TypeId>(inst.type)).value_or(Shape {});
 	switch (op) {
 	case VOp::Splat:
 		return splat(inst, s);
@@ -385,7 +401,7 @@ void A64VectorLowering::storePacked(const nir::Inst& inst) {
 	const auto s = shapeOf(inst.b);
 	const uint32_t size = sizeOf(s.elem);
 	const Vec value = vec(inst.b), on = vec(inst.c);
-	const bool spare = inst.flags == ext::vec::PACKED_SPARE; // a lane that is off may go to the next place too
+	const bool spare = inst.flags == simd::PACKED_SPARE; // a lane that is off may go to the next place too
 	if (!sink_ && !spare) {
 		sink_ = cc.newStack(8, 8);
 	}

@@ -559,8 +559,9 @@ int main(int argc, char** argv) {
 		const auto which = passes::optionalPassesOf(options);
 		{
 			passes::PassManager manager;
-			passes::addOptionalPasses(manager, which, backendName, options);
-			manager.addPass(passes::makeLegalizeVectorsPass(passes::vectorTargetOf(backendName, options)));
+			std::vector<std::shared_ptr<const void>> resources;
+			passes::addLoweringPasses(manager, which, true, *module, options,
+			                          {backendName, nullptr, nullptr, &resources});
 			passes::PassContext passContext {options};
 			std::vector<std::string> notes;
 			passContext.notes = &notes;

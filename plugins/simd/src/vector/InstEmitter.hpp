@@ -1,18 +1,19 @@
 #pragma once
 
-#include "nautilus/extensions/VectorOps.hpp"
 #include "nautilus/nir/Semantics.hpp"
 #include "nautilus/passes/MutableFunction.hpp"
+#include "vector/VectorOps.hpp"
 #include <span>
 #include <vector>
 
-namespace nautilus::passes {
+namespace nautilus::simd {
 
 /// Writes instructions of a function that a pass edits, folding what is constant or a no-op on the way. `at` is where
 /// they go; new constants are interned in `out`, the module the function is encoded into.
 class InstEmitter {
 public:
-	InstEmitter(nir::Module& out, MutableFunction& fn) : out_(out), fn_(fn), type_(fn.nextUid, nir::TypeId::Void) {
+	InstEmitter(nir::Module& out, passes::MutableFunction& fn)
+	    : out_(out), fn_(fn), type_(fn.nextUid, nir::TypeId::Void) {
 		for (const auto& block : fn.blocks) {
 			for (const auto& mi : block.insts) {
 				type_[mi.uid] = static_cast<nir::TypeId>(mi.inst.type);
@@ -20,7 +21,7 @@ public:
 		}
 	}
 
-	std::vector<MInst>* at = nullptr;
+	std::vector<passes::MInst>* at = nullptr;
 	uint32_t location = nir::NONE, region = nir::NONE;
 
 	nir::TypeId typeOf(nir::Ref r) const {
@@ -42,7 +43,7 @@ public:
 	/// Appends an instruction as it is; returns its value.
 	nir::Ref raw(uint16_t op, nir::TypeId type, uint8_t flags, uint32_t a, uint32_t b = 0, uint32_t c = 0,
 	             std::vector<uint32_t> list = {}) {
-		MInst mi;
+		passes::MInst mi;
 		mi.inst = nir::Inst {op, static_cast<uint8_t>(type), flags, a, b, c};
 		mi.list = std::move(list);
 		mi.location = location;
@@ -57,7 +58,7 @@ public:
 		return uid;
 	}
 	/// Appends a copy of `mi` under a new name.
-	nir::Ref append(MInst mi) {
+	nir::Ref append(passes::MInst mi) {
 		mi.uid = reserve(static_cast<nir::TypeId>(mi.inst.type));
 		at->push_back(std::move(mi));
 		return at->back().uid;
@@ -66,8 +67,8 @@ public:
 	nir::Ref op(nir::Op o, nir::TypeId type, nir::Ref a, uint32_t b = 0, uint32_t c = 0, uint8_t flags = 0) {
 		return raw(static_cast<uint16_t>(o), type, flags, a, b, c);
 	}
-	nir::Ref vop(ext::vec::VOp o, nir::TypeId type, uint32_t a, uint32_t b = 0, uint32_t c = 0, uint8_t flags = 0) {
-		return raw(ext::vec::opcodeOf(o), type, flags, a, b, c);
+	nir::Ref vop(simd::VOp o, nir::TypeId type, uint32_t a, uint32_t b = 0, uint32_t c = 0, uint8_t flags = 0) {
+		return raw(simd::opcodeOf(o), type, flags, a, b, c);
 	}
 
 	/// a + b for integers, or an address a plus an offset b.
@@ -151,8 +152,8 @@ public:
 
 private:
 	nir::Module& out_;
-	MutableFunction& fn_;
+	passes::MutableFunction& fn_;
 	std::vector<nir::TypeId> type_;
 };
 
-} // namespace nautilus::passes
+} // namespace nautilus::simd

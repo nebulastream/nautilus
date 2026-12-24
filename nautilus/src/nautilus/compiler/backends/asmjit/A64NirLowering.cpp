@@ -3,8 +3,8 @@
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/asmjit/A64MemOffsetLegalizationPass.hpp"
 #include "nautilus/compiler/backends/asmjit/A64PostRAPeepholePass.hpp"
-#include "nautilus/compiler/backends/asmjit/A64VectorLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitCodeMarks.hpp"
+#include "nautilus/compiler/backends/asmjit/AsmJitExtensionLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/ConstantDivision.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
@@ -160,7 +160,7 @@ struct Fn {
 	std::vector<uint8_t> converted;    ///< a block that was lowered into the branch that enters it (tryConvertIf)
 	uint32_t pendingChecks = 0;        ///< the calls after which a pending exception is looked for
 	bool hasLoop = false;
-	bool hasVectors = false;     ///< uses the vector operations of the core
+	bool hasExtensions = false;  ///< uses extension operations
 	Gp exceptionFrame;           ///< the exception frame of this activation, if it is read once at the entry
 	std::vector<uint8_t> shared; ///< a block that is lowered twice (tail duplication): its values share registers
 	std::vector<Label> labels;
@@ -174,12 +174,13 @@ struct Fn {
 	std::optional<AsmReg> inlineResult;
 };
 
-class Lowerer final : private A64VectorOperands {
+class Lowerer final : private ExtensionOperands {
 public:
 	Lowerer(const nir::Module& module, CodeHolder& code, const engine::Options& options,
 	        CompilationStatistics* statistics, const AsmJitIntrinsicManager& intrinsics,
 	        const nirbackend::HostEnvironment& host)
-	    : m_(module), cc(&code), intrinsics_(intrinsics), host_(host), statistics_(statistics), vectors_(cc, *this) {
+	    : m_(module), cc(&code), intrinsics_(intrinsics), host_(host), statistics_(statistics),
+	      extensions_(module, cc, *this, options) {
 		if (CodeMarks::wanted(options)) {
 			marks_.attach(cc);
 		}
@@ -281,7 +282,7 @@ private:
 	const AsmJitIntrinsicManager& intrinsics_;
 	const nirbackend::HostEnvironment& host_;
 	CompilationStatistics* statistics_;
-	A64VectorLowering vectors_;
+	ModuleExtensions extensions_;
 
 	CodeMarks marks_;
 	std::vector<FuncNode*> nodes_;
@@ -331,15 +332,18 @@ private:
 		return std::nullopt;
 	}
 
-	// what the vector lowering reads
+	// what the extension lowerings read
 	Gp gpOperand(Ref r) override {
 		return gp(r);
 	}
 	Vec floatOperand(Ref r) override {
 		return vec(r);
 	}
-	const BaseReg& vectorOperand(Ref r) override {
+	const BaseReg& extensionOperand(Ref r) override {
 		return regOf(r);
+	}
+	Mem addressOperand(Ref r, uint32_t /*size*/) override {
+		return a64::ptr(gp(r));
 	}
 	std::optional<uint64_t> constantOperand(Ref r) const override {
 		return constOf(r);
@@ -473,7 +477,7 @@ private:
 		const auto id = F().blocks[b].first + k;
 		if (!F().regs[id].isValid()) {
 			const auto t = static_cast<TypeId>(F().insts[id].type);
-			F().regs[id] = nir::isExtension(t) ? vectors_.newRegister(t)
+			F().regs[id] = nir::isExtension(t) ? extensions_.type(t).newRegister(t)
 			               : isFp(t)           ? BaseReg(newVec(t))
 			                                   : BaseReg(cc.newInt64());
 		}
@@ -763,7 +767,13 @@ private:
 		markFusedCompares();
 		const auto& record = m_.functions[function];
 		cc.addFunc(nodes_[function]);
-		vectors_.startFunction();
+		fn.hasExtensions =
+		    std::any_of(fn.insts.begin(), fn.insts.end(), [](const auto& inst) { return !nir::isCoreOp(inst.op); });
+		if (fn.hasExtensions) {
+			for (const auto& extension : extensions_) {
+				extension->beginFunction(nodes_[function], fn.insts);
+			}
+		}
 
 		fn.labels.reserve(fn.blocks.size());
 		for (size_t b = 0; b < fn.blocks.size(); ++b) {
@@ -807,8 +817,10 @@ private:
 			cc.bind(fn.exitLabel);
 			emitDefaultReturn(nir::typeOf(m_.signatures[record.signature].result));
 		}
-		if (fn.hasVectors) {
-			A64VectorLowering::clobberVectorsInCalls(nodes_[function]);
+		if (fn.hasExtensions) {
+			for (const auto& extension : extensions_) {
+				extension->endFunction(nodes_[function]);
+			}
 		}
 		cc.endFunc();
 		f_ = nullptr;
@@ -829,6 +841,9 @@ private:
 			return;
 		}
 		f.nextBlock = blockAfter(b);
+		for (const auto& extension : extensions_) {
+			extension->beginBlock();
+		}
 		cc.bind(f.labels[b]);
 		const auto& block = f.blocks[b];
 		for (uint32_t k = block.argCount; k < block.count; ++k) {
@@ -940,12 +955,7 @@ private:
 			cc.b(exitLabel());
 			return;
 		default:
-			if (!ext::vec::isVectorOp(inst.op)) {
-				throw NotImplementedException("asmjit: the extension operation " + std::to_string(inst.op) +
-				                              " has no lowering");
-			}
-			F().hasVectors = true;
-			if (const BaseReg result = vectors_.lower(inst); !result.isValid()) {
+			if (const BaseReg result = extensions_.operation(inst.op).lower(inst); !result.isValid()) {
 				return;
 			} else if (F().regs[id].isValid()) {
 				emitMoveRegs(F().regs[id], result); // a block that is lowered twice
@@ -1888,8 +1898,8 @@ private:
 	void emitMoveRegs(const BaseReg& dst, const BaseReg& src) {
 		if (dst.isGp()) {
 			cc.mov(dst.as<Gp>().x(), src.as<Gp>().x());
-		} else if (A64VectorLowering::isWide(dst)) {
-			vectors_.move(dst, src);
+		} else if (auto* extension = extensions_.ownerOf(dst)) {
+			extension->move(dst, src);
 		} else {
 			cc.fmov(dst.as<Vec>(), src.as<Vec>());
 		}
@@ -1942,10 +1952,11 @@ private:
 					continue;
 				}
 				const BaseReg dst = moves[i].dst;
-				BaseReg temp = dst.isGp()                       ? BaseReg(cc.newInt64())
-				               : A64VectorLowering::isWide(dst) ? BaseReg(cc.newVecQ())
-				               : dst.size() == 4                ? BaseReg(cc.newVecS())
-				                                                : BaseReg(cc.newVecD());
+				auto* extension = extensions_.ownerOf(dst);
+				BaseReg temp = dst.isGp()             ? BaseReg(cc.newInt64())
+				               : extension != nullptr ? extension->newRegisterLike(dst)
+				               : dst.size() == 4      ? BaseReg(cc.newVecS())
+				                                      : BaseReg(cc.newVecD());
 				emitMoveRegs(temp, dst);
 				for (size_t j = 0; j < moves.size(); ++j) {
 					if (!done[j] && moves[j].src.id() == dst.id()) {

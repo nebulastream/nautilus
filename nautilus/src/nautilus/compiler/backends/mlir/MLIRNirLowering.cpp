@@ -23,6 +23,7 @@
 #include <mlir/Dialect/LLVMIR/LLVMTypes.h>
 #include <mlir/IR/Builders.h>
 #include <mlir/IR/BuiltinAttributes.h>
+#include <mlir/IR/Matchers.h>
 #include <mlir/IR/Verifier.h>
 #include <optional>
 #include <set>
@@ -32,12 +33,13 @@
 namespace nautilus::compiler::mlir {
 
 NirExtensionHooks& NirExtensionHooks::instance() {
-	static NirExtensionHooks hooks = [] {
-		NirExtensionHooks withCore;
-		registerVectorLowerings(withCore);
-		return withCore;
-	}();
+	static NirExtensionHooks hooks;
 	return hooks;
+}
+
+bool isNullPointer(::mlir::Value pointer) {
+	auto cast = pointer.getDefiningOp<::mlir::LLVM::IntToPtrOp>();
+	return cast && ::mlir::matchPattern(cast.getArg(), ::mlir::m_Zero());
 }
 
 void NirExtensionHooks::registerType(nir::TypeId type, TypeMapper mapper) {
