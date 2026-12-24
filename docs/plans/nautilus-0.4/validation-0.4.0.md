@@ -17,10 +17,12 @@ The release criteria of [README §6](README.md#6-release-plan-everything-in-04),
 
 - **Criteria 1, 5 and 6, x86-64, December 2026.** One machine without a GPU, Clang 21, Release, all backends, the GPU and
   cache plugins on, `NAUTILUS_IR_VERIFY=1`:
-  - `ctest` without the fuzzers, after the merge of #636 and #637: 1,922 tests, no failure, 6 skipped. They include
+  - `ctest` without the fuzzers, on top of #639 and with #626: 1,996 tests, 6 skipped, one failure that only the verifier
+    reports: "the status says what a version relies on and which guard failed" (#639) records an assignment to a variable
+    that is defined in a later block (`NIR-V050`). Its results are right, and it passes without the verifier. They include
     `api-compat` on every backend, the GPU suite on the `cpu` and `emulator` devices, the LLVM IR references and a
     project that uses the installed package.
-  - The fuzzers, all 11 CTest suites: 2,000 programs each plain, with edge arithmetic, through saved images and with the
+  - The fuzzers, all 11 CTest suites, before #639: 2,000 programs each plain, with edge arithmetic, through saved images and with the
     verifier after every pass, 500 through the caches, 500 on the types of the `simd` and `builtin` plugins, the seed and
     regression corpora, and the two GPU suites. All agree. The saved, cached and verified runs leave out `cpp`.
   - The cache tests under ASan and under TSan, without MLIR, before that merge: clean.
