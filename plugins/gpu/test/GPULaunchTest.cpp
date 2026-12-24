@@ -3,7 +3,9 @@
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/gpu/config.hpp"
+#include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <map>
 #include <thread>
 
 // What a launch checks and reports, what device code may not contain, and how the device is selected.
@@ -297,6 +299,51 @@ TEST_CASE("A module that launches has statistics") {
 	f(data.data(), true);
 	REQUIRE(gpu::statistics().launches == before.launches + 1);
 	REQUIRE(gpu::statistics().launchMs >= before.launchMs);
+}
+
+TEST_CASE("The time a device spends in kernels is measured on request") {
+	std::vector<uint32_t> data(32, 1);
+	const auto before = gpu::statistics();
+	auto untimed = engineOn("emulator").registerFunction(launchEither);
+	untimed(data.data(), true);
+	REQUIRE(gpu::statistics().timedLaunches == before.timedLaunches);
+	REQUIRE(gpu::statistics().kernelMs == before.kernelMs);
+
+	auto timed = engineOn("emulator", {}, {{"gpu.kernelTiming", true}}).registerFunction(launchEither);
+	timed(data.data(), true);
+	timed(data.data(), false);
+	const auto after = gpu::statistics();
+	REQUIRE(after.timedLaunches == before.timedLaunches + 2);
+	REQUIRE(after.kernelMs > before.kernelMs);
+	// the kernel is a part of its launch
+	REQUIRE(after.kernelMs - before.kernelMs <= after.launchMs - before.launchMs);
+}
+
+TEST_CASE("explain() lists the kernels of a module with what they need of the device") {
+	auto engine = engineOn("emulator");
+	auto module = engine.createModule("explain.gpu");
+	module.registerFunction<void(val<uint32_t*>, val<bool>)>("either", launchEither);
+	module.registerFunction<void(val<uint32_t*>, val<uint32_t*>, val<uint32_t*>, val<uint32_t>)>("sums",
+	                                                                                             launchBlockSum);
+	const auto report = module.compile().explain();
+	REQUIRE(report.kernels.size() == 3);
+	std::map<std::string, std::map<std::string, int64_t>> kernels;
+	for (const auto& kernel : report.kernels) {
+		CHECK(kernel.device == "emulator");
+		kernels[kernel.name] = {kernel.resources.begin(), kernel.resources.end()};
+	}
+	REQUIRE(kernels.contains("increment"));
+	REQUIRE(kernels.contains("doubleValues"));
+	CHECK(kernels["increment"]["sharedBytes"] == 0);
+	// the one with shared memory; the emulator interleaves at most this many threads
+	const auto shared = std::find_if(kernels.begin(), kernels.end(),
+	                                 [](const auto& kernel) { return kernel.second.at("sharedBytes") > 0; });
+	REQUIRE(shared != kernels.end());
+	CHECK(shared->second["maxThreadsPerBlock"] == 1024);
+
+	CHECK_THAT(report.toString(), ContainsSubstring("kernel increment: on emulator, sharedBytes 0"));
+	CHECK_THAT(report.toJson(), ContainsSubstring("\"kernels\":[{\"name\":\"") &&
+	                                ContainsSubstring("\"device\":\"emulator\",\"resources\":{\"sharedBytes\":"));
 }
 
 /// Kernels are recorded by the NIR tracer, whichever option selected the device.

@@ -109,6 +109,22 @@ void launchDivide(val<T*> in, val<T*> out, val<uint32_t> n) {
 	}
 }
 
+/// Divisions the compiler knows the divisor of, or both operands.
+static auto constantDivisionKernel =
+    gpu::NautilusKernelFunction {"constantDivision", [](val<int32_t*> out, val<int32_t> x) {
+	                                 if (gpu::globalIdx_x() == 0u) {
+		                                 const val<int32_t> zero(0), minusOne(-1), minimum(INT32_MIN);
+		                                 out[0] = x / zero;
+		                                 out[1] = x % zero;
+		                                 out[2] = val<int32_t>(7) % zero;
+		                                 out[3] = minimum / minusOne;
+		                                 out[4] = minimum % minusOne;
+	                                 }
+                                 }};
+inline void launchConstantDivision(val<int32_t*> out, val<int32_t> x) {
+	gpu::launch(constantDivisionKernel, gpu::GridDim {val<uint32_t>(1u)}, gpu::BlockDim {val<uint32_t>(4u)}, out, x);
+}
+
 /// Shifts, bit operations and wrap-around in narrow and wide types.
 static auto integerKernel = gpu::NautilusKernelFunction {
     "integers", [](val<int32_t*> a, val<uint8_t*> bytes, val<int64_t*> out, val<uint32_t> n) {
@@ -540,12 +556,12 @@ struct DeviceFeatures {
 
 template <typename T>
 T expectedQuotient(T a, T b) {
-	using Wide = __int128;
+	__extension__ using Wide = __int128;
 	return b == 0 ? T(0) : static_cast<T>(static_cast<Wide>(a) / static_cast<Wide>(b));
 }
 template <typename T>
 T expectedRemainder(T a, T b) {
-	using Wide = __int128;
+	__extension__ using Wide = __int128;
 	return b == 0 ? a : static_cast<T>(static_cast<Wide>(a) % static_cast<Wide>(b));
 }
 
@@ -608,6 +624,12 @@ inline void deviceBehaviorTest(engine::NautilusEngine& engine, gpu::DeviceKind k
 			checkDivision<int64_t>(engine, kind);
 			checkDivision<uint32_t>(engine, kind);
 			checkDivision<int16_t>(engine, kind);
+		}
+		SECTION("division by a constant has the same value") {
+			Buffer<int32_t> out(5, kind);
+			auto f = engine.registerFunction(launchConstantDivision);
+			f(out.data(), 42);
+			REQUIRE(std::vector<int32_t>(out.data(), out.data() + 5) == std::vector<int32_t> {0, 42, 7, INT32_MIN, 0});
 		}
 	}
 	SECTION("integer arithmetic") {

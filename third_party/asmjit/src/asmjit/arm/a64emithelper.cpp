@@ -192,6 +192,10 @@ Error EmitHelper::emitArgMove(
           default:
             return DebugUtils::errored(kErrorInvalidState);
         }
+        // LDRB and LDRH only take a W destination, and LDR into an X register would read 8 bytes. Loading an
+        // unsigned value into the W half zero-extends it into the whole X register.
+        if (srcTypeId == TypeId::kUInt8 || srcTypeId == TypeId::kUInt16 || srcTypeId == TypeId::kUInt32)
+          dst.setSignature(OperandSignature{GpW::kSignature});
         return _emitter->emit(instId, dst, src);
       }
     }

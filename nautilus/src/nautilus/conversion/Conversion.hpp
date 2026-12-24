@@ -25,7 +25,7 @@ struct ConversionStatistics {
 	uint32_t uncheckedDivisions = 0;
 	/// Of those, the ones a range proof cleared (the divisor is not 0, and not -1 or the dividend not the minimum),
 	/// and the divisions that always throw (a constant 0 divisor, or the minimum divided by -1), which no longer
-	/// depend on their dividend.
+	/// depend on their dividend, except in a module that takes the address of a function (it may be device code).
 	uint32_t provenDivisions = 0;
 	uint32_t throwingDivisions = 0;
 	/// Blocks never emitted because no live edge entered them, and conditional branches that became jumps.
@@ -79,6 +79,9 @@ struct ConversionOptions {
 	/// Count the exception handling of the emitted call sites (`ConversionStatistics::callSites` and the others of its
 	/// group). Off by default: the default compile does not pay for what only a report reads.
 	bool countExceptionHandling = false;
+	/// Believe the traits of the extension operations. Off, every one of them is kept where it was recorded: a
+	/// difference between the two shows an operation that is registered with a trait it does not have (04 §6).
+	bool useExtensionTraits = true;
 };
 
 /// Converts every function of a pre-SSA module to SSA. The result shares the module-level tables (constants, callees,

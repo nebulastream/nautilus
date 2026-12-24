@@ -24,10 +24,12 @@ import pwd
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Optional
 
 PORT = int(os.environ.get("PORT", "8080"))
 ENTRYPOINT = os.environ.get("PG_ENTRYPOINT", "/opt/playground/entrypoint.sh")
@@ -37,6 +39,7 @@ RUNNER_USER = "runner"
 DIRS = ("/in", "/work", "/out")
 BACKENDS = {"mlir", "cpp", "bc", "tbc", "asmjit", "cuda", "metal"}
 READ_LIMIT = 128 * 1024  # same cap assemble.ts applies to diagnostics
+MANIFEST_LIMIT = 64 * 1024 * 1024  # and to the manifest
 # Pass pipelines (MLIR `--pass-pipeline` / LLVM `-passes=` syntax). No `/`, quotes
 # or `$`, so a pass option cannot name a path outside the job's working directory.
 PIPELINE_RE = re.compile(r"[A-Za-z0-9_.,<>(){}=:; -]{0,2000}")
@@ -73,13 +76,33 @@ def _kill_runner_processes() -> None:
     subprocess.run(["pkill", "-KILL", "-u", str(_runner.pw_uid)], check=False)
 
 
-def _read(name: str) -> str:
+def _read_regular(name: str, limit: int) -> Optional[bytes]:
+    """At most `limit` bytes of a regular file in /out, None if there is none.
+
+    The user's code wrote the directory and this process is root: a symbolic link would show a file the code could not
+    read, a FIFO would block, and the size of a file is up to the code.
+    """
     try:
-        with open(os.path.join("/out", name), encoding="utf-8", errors="replace") as f:
-            text = f.read()
+        fd = os.open(os.path.join("/out", name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return f.read(limit)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _read(name: str) -> str:
+    data = _read_regular(name, READ_LIMIT + 1)
+    if data is None:
         return ""
-    return text if len(text) <= READ_LIMIT else text[:READ_LIMIT] + "\n… (truncated)"
+    text = data[:READ_LIMIT].decode("utf-8", errors="replace")
+    return text if len(data) <= READ_LIMIT else text + "\n… (truncated)"
 
 
 def run_job(source: str, backend: str, options: dict) -> dict:
@@ -142,10 +165,10 @@ def run_job(source: str, backend: str, options: dict) -> dict:
     elapsed_ms = round((time.monotonic() - started) * 1000)
 
     manifest = None
+    data = _read_regular("manifest.json", MANIFEST_LIMIT)
     try:
-        with open("/out/manifest.json", encoding="utf-8") as f:
-            manifest = json.load(f)
-    except (OSError, ValueError):
+        manifest = json.loads(data) if data is not None else None
+    except ValueError:
         pass
 
     result = {

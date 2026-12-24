@@ -88,6 +88,9 @@ public:
 	// register all plugins into a manager
 	void registerAllIntrinsics(MLIRIntrinsicManager& manager) const;
 
+	/// Whether a plugin registered a NIR handler for the native function at @p target. Thread-safe.
+	bool handles(IntrinsicTarget target) const;
+
 	// global accessor (thread-safe init)
 	static MLIRIntrinsicPluginRegistry& instance();
 

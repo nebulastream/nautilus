@@ -14,7 +14,7 @@ The compiled function can then be called with ordinary C++ values, executing the
 
 ## Prerequisites
 
-- A **C++20** compiler: GCC 10+ or Clang 15+
+- A **C++20** compiler: GCC 14+ or Clang 19+
 - **CMake** 3.16 or later
 
 MLIR dependencies are downloaded automatically on the first build.
@@ -44,6 +44,18 @@ For example, to build with benchmarks enabled:
 cmake -DCMAKE_BUILD_TYPE=Release -DENABLE_BENCHMARKS=ON ..
 cmake --build . --target nautilus
 ```
+
+### Using an installed Nautilus
+
+After `cmake --install build --prefix <prefix>`, another project uses it with:
+
+```cmake
+find_package(nautilus 0.4 REQUIRED)
+target_link_libraries(my-app PRIVATE nautilus::nautilus)
+```
+
+If Nautilus was built with the `mlir` backend, the project also needs the same MLIR: set `MLIR_DIR` or
+`CMAKE_PREFIX_PATH` to it.
 
 ## Quick Start Example
 

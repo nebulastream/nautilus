@@ -580,7 +580,11 @@ An intrinsic is a function that a plugin registers by name in the
 - a **native fallback**: a C function with exactly that signature, which
   defines the intrinsic's semantics; extension-type parameters and results
   use the pointer convention of §4.5 (slots and a leading out-pointer), and
-  narrow core-typed parameters are extended as their extension kinds state;
+  narrow core-typed parameters are extended as their extension kinds state.
+  A callee of such an intrinsic has the registered signature, or that
+  signature in the pointer convention: the form legalization gives a call
+  for a backend that keeps the values in slots, and the form a tracer
+  records that spills them itself;
 - for an intrinsic without `noUnwind`, a **capture thunk** that calls the
   fallback and captures an exception it throws (§5.7); the registration
   helper instantiates it from the fallback's C++ type (0.3's
@@ -606,6 +610,12 @@ Rules:
   it in the receiving process's registry. A missing intrinsic, an
   incompatible version, or a callee signature that differs from the
   registered signature rejects the image (§8.4).
+- **The fallback of an extension operation is an intrinsic too.** The
+  registry registers the native fallback of every extension operation as
+  the intrinsic with the operation's name and version, with the signature
+  in the pointer convention and the attributes of the operation's effects.
+  Legalization ([03 §4](03-conversion-and-passes.md)) replaces an operation
+  by a call of it, so a legalized module is as portable as the operation.
 - **Intrinsic or extension operation?** Both are plugin-defined. An
   intrinsic keeps call semantics: operands are a signature's arguments, it
   may throw (with an unwind entry and the capture thunk registered with it,
@@ -1037,6 +1047,10 @@ The shift amount is taken modulo the bit width (D10).
   fields and `extra` payload follow its **operand shape** (§5.11.1); its
   types and flags are defined by its `OpInfo` ([04 §3.3](04-extensions.md))
   and checked by its `Signature` and `verify` hook after the core checks.
+  The `Signature` gives the number and the types of the value operands
+  (`operandTypes`, in the order of the fields and payload words; required
+  for an operation with a native fallback, whose C type they determine) and
+  the result type.
 - It produces at most one value. An operation with several results returns
   an extension aggregate type, or is split into several operations.
 - Extension operations are never terminators and never throw; an operation
@@ -1262,7 +1276,7 @@ and the instruction or block id (as printed in the text form, §9).
 | `NIR-V066` | §6.3 | the entry block is not a landing pad, and its arguments equal the signature's parameters |
 | `NIR-V067` | §4.1, §4.3 | blocks are contiguous and cover the function's instructions; the instruction, block and alloca ranges of the functions are contiguous and in `functions` order |
 | `NIR-V070` | §5.11.1 | an extension instruction matches its operand shape |
-| `NIR-V071` | §5.11 | an extension instruction passes its `Signature` and `verify` hook |
+| `NIR-V071` | §5.11 | an extension instruction passes its `Signature` (operand count, operand types, result type) and `verify` hook |
 | `NIR-V072` | [04 §3.3](04-extensions.md) | a target-restricted extension operation is valid for the compile target |
 | `NIR-L001` | §8.1 | magic |
 | `NIR-L002` | §8.2 | major version higher than the reader's |
@@ -1978,3 +1992,4 @@ These questions were open in the draft and are settled here:
 | 1.0 RC | Review round 1: `var` (§5.9); `ptr.const` and traced-address pointers, no `ptr` constants, `ModuleRecord.processToken` (§4.2, §4.4, §4.7, §5.8); destructor callees (§4.6); `call.indirect` attributes and thunk (§5.7); checked division throws through `nautilus_rt_throw_arith`, pre-SSA cleanup lists on integer `div`/`rem` (§5.10); extension kinds (§4.5.1); function string attributes, section 25 (§4.5.2); debug function records, sections 26–27 (§4.9); extension operand shapes (§5.11.1); landing-pad and unwind-dominance rules, reducible-loop layout (§6.3); `pure`/`readonly` imply `willReturn` (§4.6.2); cast table and alignment codes (§5.5, §5.6); registry frozen at the first engine construction (§6.5) |
 | 1.0 RC | Review round 2: traced-address pointers in modes 1 and 2 may be `Literal` (§4.7); unavailable extension type instances load and use fallbacks, `NIR-L013` unused (§8.4, §6.6); plugin-name rule and reserved `core` prefix (§9.1); exact token spacing, `::` token, `fraction` vs `uint`, float literal conversion (§9.1, §9.3, §9.4); L0/L2 keys add backend and target (§7.2, §7.3); extension-id remapping covers every field (§8.4); C ABI rule for extension types extended to external callees and `call.indirect`, pointer convention for fallbacks (§4.5, §4.6.1, `NIR-V035`) |
 | 1.0 RC | Review round 3: an intrinsic's capture thunk is registered with it and intrinsic calls have `thunk = NONE` (§4.6.1, §5.7, §6.1.7, `NIR-V014`); `funcaddr` targets need C ABI types (§4.5, §5.7, §6.1.8, `NIR-V035`); an unavailable type instance in a C-ABI signature fails `NIR-V035` (§8.4); freeze points (§6.5); `resolve` hook in the options block (§7.2); L0 sharing of code, data objects and stubs (§4.4.1, §4.10, §5.7, §7.3); pointer entries are named at creation (§4.7) |
+| 1.0 | Extension types and operations as built (M6.5, M6.6): `Signature.operandTypes` (§5.11, `NIR-V071`); the pointer-convention form of an intrinsic signature with extension types, and the intrinsic of an operation's native fallback (§4.6.1). No image layout changes |

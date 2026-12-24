@@ -8,20 +8,15 @@ define void @execute(ptr readonly %0, ptr readonly %1, ptr readonly %2, ptr writ
   %5 = load <16 x float>, ptr %0, align 4
   %6 = load <16 x float>, ptr %1, align 4
   %7 = load <16 x float>, ptr %2, align 4
-  %8 = tail call <16 x float> @llvm.minnum.v16f32(<16 x float> %5, <16 x float> %7)
-  %9 = tail call <16 x float> @llvm.maxnum.v16f32(<16 x float> %8, <16 x float> %6)
-  store <16 x float> %9, ptr %3, align 4
+  %8 = fcmp olt <16 x float> %7, %5
+  %9 = select <16 x i1> %8, <16 x float> %7, <16 x float> %5
+  %10 = fcmp ogt <16 x float> %6, %9
+  %11 = select <16 x i1> %10, <16 x float> %6, <16 x float> %9
+  store <16 x float> %11, ptr %3, align 4
   ret void
 }
 
-; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
-declare <16 x float> @llvm.minnum.v16f32(<16 x float>, <16 x float>) #1
-
-; Function Attrs: mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none)
-declare <16 x float> @llvm.maxnum.v16f32(<16 x float>, <16 x float>) #1
-
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: readwrite) }
-attributes #1 = { mustprogress nocallback nofree nosync nounwind speculatable willreturn memory(none) }
 
 !llvm.module.flags = !{!0}
 

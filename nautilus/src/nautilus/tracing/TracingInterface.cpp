@@ -12,6 +12,10 @@ TypedValueRef& TracingInterface::traceExtOp(uint16_t, uint8_t, const std::vector
 	throw NotImplementedException("this tracer cannot record extension operations");
 }
 
+TypedValueRef TracingInterface::extensionConstant(uint8_t, std::span<const std::byte>) {
+	throw NotImplementedException("this tracer cannot record values of extension types");
+}
+
 TypedValueRef& TracingInterface::traceData(std::span<const std::byte>, size_t) {
 	throw NotImplementedException("this tracer cannot record data objects");
 }

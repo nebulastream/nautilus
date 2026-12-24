@@ -16,6 +16,22 @@ if (_nautilus_use_external_spdlog)
     find_dependency(spdlog CONFIG)
 endif ()
 
+# A build with ENABLE_FFI_CLOSURES links libffi through a target of its own.
+if (@NAUTILUS_EXPORT_FFI@)
+    include("${CMAKE_CURRENT_LIST_DIR}/FindNautilusFFI.cmake")
+endif ()
+
+# The mlir backend is linked against the static libraries of MLIR and LLVM, which are not installed with Nautilus.
+set(_nautilus_mlir_backend @ENABLE_MLIR_BACKEND@)
+if (_nautilus_mlir_backend AND NOT TARGET MLIRTransforms)
+    find_package(MLIR CONFIG QUIET)
+    if (NOT MLIR_FOUND)
+        message(WARNING "This nautilus was built with the mlir backend, and MLIR was not found. Set MLIR_DIR or "
+                "CMAKE_PREFIX_PATH to the MLIR it was built with; without it an executable does not link.")
+    endif ()
+endif ()
+unset(_nautilus_mlir_backend)
+
 unset(_nautilus_use_external_fmt)
 unset(_nautilus_use_external_spdlog)
 

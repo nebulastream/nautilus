@@ -11,6 +11,7 @@ use it without the engine.
 | `MutableFunction.*` | `decode`/`encode`: a function as blocks of instructions with stable uids, written back with dense ids, landing pads last in the order of their first reference, unreachable blocks dropped |
 | `Cfg.*` | CFG over normal edges, dominators, natural loops (innermost first), `ensurePreheader` |
 | `Licm.cpp`, `StrengthReduction.cpp`, `Inline.cpp` | the three core optional passes; `Passes.*` builds them from the options |
+| `Legalization.*` | not a pass of the manager: the lowering of extension types and operations to what a backend supports, called by every NIR backend (`compiler/backends/AGENTS.md`) |
 
 ## Rules that are easy to break
 

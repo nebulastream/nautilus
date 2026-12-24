@@ -5,6 +5,16 @@ Test cases of 0.3's execution and value tests that use the public API only (M1.1
 `nautilus/test/val-tests/` and **not edited afterwards**: if one fails, the public API changed. The suite builds and runs
 on the 0.3 pipeline and has to keep passing on 0.4 on every enabled backend.
 
+## The one exception
+
+#626 made `val<bool>::operator bool` explicit, on purpose: `bool c = x > y;` was traced as a branch whose result the trace
+does not know, which gave wrong code. Two kinds of lines have a `static_cast<bool>` since then, and nothing else changed:
+
+- eight that store a `val<bool>` in a `bool`: four in `FloatValTypeTest.cpp`, one each in `ExecutionTest.cpp` and
+  `IntegerValTypeTest.cpp`, two in `common/BoolOperations.hpp`;
+- 120 of the form `REQUIRE(a == b)` in the value and function tests. Only GCC rejects them: Catch2 casts the expression to
+  `const bool&`, for which GCC does not consider an explicit conversion. Clang compiles them as they were.
+
 ## Selection rule
 
 A file is copied if
@@ -27,5 +37,18 @@ a body on the interpreter and on every enabled backend. The ctest names carry th
 check no longer names the backend that removes the duplicate calls (it accepts both counts), and the two compiled cases
 set neither a dump option nor a backend-specific option. The examples are in `examples/`, copied unchanged; the CMake file
 records which backend each one pins (`DemoJit` and `DemoRegions` pin `cpp`, the SIMD, specialization and profiling
-demos pin `mlir`) and builds it only when that backend is enabled. `DemoBackends` (compares every backend),
-`DemoInliningPlugin` (needs the Clang pass plugin) and `DemoGPU` (needs the GPU plugin, which the suite does not build) are not copied.
+demos pin `mlir`) and builds it only when that backend is enabled. `DemoBackends` (compares every backend)
+and `DemoInliningPlugin` (needs the Clang pass plugin) are not copied.
+
+## The GPU plugin
+
+`gpu/GPUExecutionTest.cpp`, `gpu/common/GPUFunctions.hpp` and `examples/DemoGPU.cpp` are 0.3's (commit `a18ea4e0`), built
+with `-DENABLE_GPU_PLUGIN=ON`. One cut: the two sections "kernel launch via gpu::launch" and "kernel launch with dynamic
+grid size" of `gpuExecutionTest` are left out. They launch 256 threads over arrays of three elements and passed only
+because 0.3 ran a launch without a device as one call; a launch now runs its whole grid
+(`docs/plans/nautilus-0.4/17-gpu.md` §5.2).
+
+The sources pin `engine.backend=metal`. On a Mac they run as they are. Elsewhere the CMake file sets `NAUTILUS_OPTIONS`
+to a host backend and to `gpu.device=cpu` and `gpu.device=emulator`: the options of the environment win over those of
+the program. The demo passes host arrays without their size, which 0.4 rejects on a GPU, so its run on Metal also sets
+the deprecated `gpu.metal.bufferSize`.

@@ -28,6 +28,7 @@ bool DumpHandler::shallCreateFolder() const {
 	bool generallyDump = shouldDump("after_tracing");
 	generallyDump = generallyDump or shouldDump("after_nir_tracing");
 	generallyDump = generallyDump or shouldDump("after_nir_conversion");
+	generallyDump = generallyDump or shouldDump("after_each_nir_pass");
 	generallyDump = generallyDump or shouldDump("after_ir_creation");
 	generallyDump = generallyDump or shouldDump("after_mlir_generation");
 	generallyDump = generallyDump or shouldDump("after_mlir_lowering");

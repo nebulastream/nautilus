@@ -1,13 +1,13 @@
 
 // AsmJit vector intrinsic plugin. Mirrors plugins/simd/src/MLIRVectorIntrinsics.cpp:
-// intercepts vector_*_impl function-pointer Calls and replaces them with
+// intercepts the calls of the fallbacks of the `simd` operations (vector_impl.hpp) and replaces them with
 // native 128-bit SIMD instructions (XMM on x86-64, NEON on AArch64).
 //
-// Memory model is the same as the MLIR plugin: vectors flow through the IR as
-// opaque pointers (vector_data<T,N>*). Each handler loads the input vector(s)
-// from the pointer arguments into SIMD registers, computes, stores the result
-// into a fresh stack slot (`cc.newStack(16, 16)`), and binds the result
-// identifier to a Gp/Xn pointer to that slot. This keeps the existing
+// Memory model: this backend keeps the values of `simd.vec<T,N>` in stack slots, and
+// legalization (nautilus/passes/Legalization.hpp) turns every operation into a call of
+// its fallback with the addresses of the slots, the result's first. Each handler loads
+// the input vector(s) from the slots into SIMD registers, computes, and stores the
+// result into the slot of the result. This keeps the existing
 // RegisterFrame variant (Gp+scalar XMM/Vec) unchanged — SIMD registers never
 // escape a handler.
 //
@@ -21,6 +21,7 @@
 #include "vector_impl.hpp"
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 
 namespace nautilus::compiler::asmjit {
 
@@ -51,19 +52,18 @@ static Xmm loadVec(Compiler& cc, const Gp& ptr) {
 	return v;
 }
 
-// Store a 128-bit vector into a fresh 16-byte aligned stack slot; return a Gp
-// holding the slot's address. The slot is valid for the rest of the function.
-static Gp storeVecToStack(Compiler& cc, const Xmm& v) {
-	auto slot = cc.newStack(16, 16); // returns Mem (sp-relative)
-	cc.movdqu(slot, v);
-	auto p = cc.newIntPtr();
-	cc.lea(p, slot);
-	return p;
+// Store a 128-bit result into its slot, whose address is the first argument.
+static void storeResult(IntrinsicCallContext& ctx, const Xmm& v) {
+	ctx.cc.movdqa(x86::ptr(argGp(ctx, 0)), v);
 }
 
-// Bind a pointer result into the frame.
-static void bindPtr(IntrinsicCallContext& ctx, const Gp& p) {
-	ctx.result = AsmReg {p};
+// The lane number of extract and insert, modulo the lane count like the fallbacks'.
+template <int N>
+static Gp laneNumber(IntrinsicCallContext& ctx, size_t idx) {
+	auto lane = ctx.cc.newInt64();
+	ctx.cc.mov(lane.r32(), argGp(ctx, idx).r32());
+	ctx.cc.and_(lane.r32(), N - 1); // zero-extends
+	return lane;
 }
 
 // ── Load / Store ────────────────────────────────────────────────────────────
@@ -71,9 +71,9 @@ static void bindPtr(IntrinsicCallContext& ctx, const Gp& p) {
 template <typename ElemT, int N>
 static bool handleLoad(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto srcPtr = argGp(ctx, 0);
+	auto srcPtr = argGp(ctx, 1);
 	auto v = loadVec(cc, srcPtr);
-	bindPtr(ctx, storeVecToStack(cc, v));
+	storeResult(ctx, v);
 	return true;
 }
 
@@ -90,14 +90,14 @@ static bool handleStore(IntrinsicCallContext& ctx) {
 
 // ── Binary arithmetic (op selector via tag dispatch) ────────────────────────
 
-enum class FOp { Add, Sub, Mul, Div, Min, Max };
+enum class FOp { Add, Sub, Mul, Div };
 enum class IOp { Add, Sub, Mul, And, Or, Xor, Min, Max, Shl, Shr };
 
 template <typename ElemT, int N, FOp Op>
 static bool handleFloatBinary(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
 	if constexpr (std::is_same_v<ElemT, float>) {
 		if constexpr (Op == FOp::Add)
 			cc.addps(a, b);
@@ -107,10 +107,6 @@ static bool handleFloatBinary(IntrinsicCallContext& ctx) {
 			cc.mulps(a, b);
 		else if constexpr (Op == FOp::Div)
 			cc.divps(a, b);
-		else if constexpr (Op == FOp::Min)
-			cc.minps(a, b);
-		else if constexpr (Op == FOp::Max)
-			cc.maxps(a, b);
 	} else {
 		if constexpr (Op == FOp::Add)
 			cc.addpd(a, b);
@@ -120,20 +116,32 @@ static bool handleFloatBinary(IntrinsicCallContext& ctx) {
 			cc.mulpd(a, b);
 		else if constexpr (Op == FOp::Div)
 			cc.divpd(a, b);
-		else if constexpr (Op == FOp::Min)
-			cc.minpd(a, b);
-		else if constexpr (Op == FOp::Max)
-			cc.maxpd(a, b);
 	}
-	bindPtr(ctx, storeVecToStack(cc, a));
+	storeResult(ctx, a);
+	return true;
+}
+
+/// `std::min(a, b)` and `std::max(a, b)`: minps and maxps give the second operand if one is a NaN or both are zero, the
+/// fallbacks give `a`.
+template <typename ElemT, int N, bool IsMin>
+static bool handleFloatMinMax(IntrinsicCallContext& ctx) {
+	auto& cc = ctx.cc;
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
+	if constexpr (std::is_same_v<ElemT, float>) {
+		cc.emit(IsMin ? Inst::kIdMinps : Inst::kIdMaxps, b, a);
+	} else {
+		cc.emit(IsMin ? Inst::kIdMinpd : Inst::kIdMaxpd, b, a);
+	}
+	storeResult(ctx, b);
 	return true;
 }
 
 template <typename ElemT, int N, IOp Op>
 static bool handleIntBinary(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
 	if constexpr (std::is_same_v<ElemT, int32_t>) {
 		if constexpr (Op == IOp::Add)
 			cc.paddd(a, b);
@@ -165,7 +173,7 @@ static bool handleIntBinary(IntrinsicCallContext& ctx) {
 			cc.pxor(a, b);
 		// Mul/Min/Max for i64x2 intentionally not registered → scalar fallback.
 	}
-	bindPtr(ctx, storeVecToStack(cc, a));
+	storeResult(ctx, a);
 	return true;
 }
 
@@ -176,7 +184,7 @@ static bool handleIntBinary(IntrinsicCallContext& ctx) {
 template <typename ElemT, int N>
 static bool handleAbsFloat(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
+	auto a = loadVec(cc, argGp(ctx, 1));
 	// Build the mask vector in a fresh xmm via two-step: load 64-bit immediate
 	// to Gp → movq → pshufd to splat.
 	auto maskScratch = cc.newXmm();
@@ -192,14 +200,14 @@ static bool handleAbsFloat(IntrinsicCallContext& ctx) {
 		cc.punpcklqdq(maskScratch, maskScratch);
 		cc.andpd(a, maskScratch);
 	}
-	bindPtr(ctx, storeVecToStack(cc, a));
+	storeResult(ctx, a);
 	return true;
 }
 
 template <typename ElemT, int N>
 static bool handleNegFloat(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
+	auto a = loadVec(cc, argGp(ctx, 1));
 	auto signMask = cc.newXmm();
 	auto tmpGp = cc.newUInt64();
 	if constexpr (std::is_same_v<ElemT, float>) {
@@ -213,17 +221,17 @@ static bool handleNegFloat(IntrinsicCallContext& ctx) {
 		cc.punpcklqdq(signMask, signMask);
 		cc.xorpd(a, signMask);
 	}
-	bindPtr(ctx, storeVecToStack(cc, a));
+	storeResult(ctx, a);
 	return true;
 }
 
 template <typename ElemT, int N>
 static bool handleAbsInt(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
+	auto a = loadVec(cc, argGp(ctx, 1));
 	if constexpr (std::is_same_v<ElemT, int32_t>) {
 		cc.pabsd(a, a); // SSSE3
-		bindPtr(ctx, storeVecToStack(cc, a));
+		storeResult(ctx, a);
 		return true;
 	}
 	// i64x2 abs: scalar fallback (no SSE2/4 pabsq).
@@ -233,7 +241,7 @@ static bool handleAbsInt(IntrinsicCallContext& ctx) {
 template <typename ElemT, int N>
 static bool handleNegInt(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
+	auto a = loadVec(cc, argGp(ctx, 1));
 	auto zero = cc.newXmm();
 	cc.pxor(zero, zero);
 	if constexpr (std::is_same_v<ElemT, int32_t>) {
@@ -241,26 +249,28 @@ static bool handleNegInt(IntrinsicCallContext& ctx) {
 	} else {
 		cc.psubq(zero, a);
 	}
-	bindPtr(ctx, storeVecToStack(cc, zero));
+	storeResult(ctx, zero);
 	return true;
 }
 
-// ── FMA (3-operand) — emit mul+add for portability ──────────────────────────
+// ── FMA (3-operand) — one rounding, like the fallback's std::fma ────────────
 
 template <typename ElemT, int N>
 static bool handleFma(IntrinsicCallContext& ctx) {
-	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
-	auto c = loadVec(cc, argGp(ctx, 2));
-	if constexpr (std::is_same_v<ElemT, float>) {
-		cc.mulps(a, b);
-		cc.addps(a, c);
-	} else {
-		cc.mulpd(a, b);
-		cc.addpd(a, c);
+	static const bool has = CpuInfo::host().features().x86().hasFMA();
+	if (!has) {
+		return false;
 	}
-	bindPtr(ctx, storeVecToStack(cc, a));
+	auto& cc = ctx.cc;
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
+	auto c = loadVec(cc, argGp(ctx, 3));
+	if constexpr (std::is_same_v<ElemT, float>) {
+		cc.vfmadd213ps(a, b, c);
+	} else {
+		cc.vfmadd213pd(a, b, c);
+	}
+	storeResult(ctx, a);
 	return true;
 }
 
@@ -406,9 +416,10 @@ enum class FCmp { Eq, Ne, Lt, Le, Gt, Ge };
 template <typename ElemT, int N, FCmp Pred>
 static bool handleCmpFloat(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
-	// cmpps/cmppd predicate: 0=EQ, 1=LT, 2=LE, 3=UNORD, 4=NE, 5=NLT, 6=NLE
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
+	// cmpps/cmppd predicate: 0=EQ, 1=LT, 2=LE, 4=NE. The encoding without VEX has no GT and GE, and its NLE and NLT are
+	// true for a NaN, which `>` and `>=` are not: those two swap the operands.
 	int imm = 0;
 	switch (Pred) {
 	case FCmp::Eq:
@@ -424,10 +435,12 @@ static bool handleCmpFloat(IntrinsicCallContext& ctx) {
 		imm = 4;
 		break;
 	case FCmp::Ge:
-		imm = 5;
+		imm = 2;
+		std::swap(a, b);
 		break;
 	case FCmp::Gt:
-		imm = 6;
+		imm = 1;
+		std::swap(a, b);
 		break;
 	}
 	if constexpr (std::is_same_v<ElemT, float>) {
@@ -435,7 +448,7 @@ static bool handleCmpFloat(IntrinsicCallContext& ctx) {
 	} else {
 		cc.cmppd(a, b, ::asmjit::Imm(imm));
 	}
-	bindPtr(ctx, storeVecToStack(cc, a));
+	storeResult(ctx, a);
 	return true;
 }
 
@@ -443,8 +456,8 @@ static bool handleCmpFloat(IntrinsicCallContext& ctx) {
 template <int Width, FCmp Pred>
 static bool handleCmpIntImpl(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
 	auto ones = cc.newXmm();
 	cc.pcmpeqd(ones, ones); // all-1s for invert
 	auto result = cc.newXmm();
@@ -512,7 +525,7 @@ static bool handleCmpIntImpl(IntrinsicCallContext& ctx) {
 		}
 		}
 	}
-	bindPtr(ctx, storeVecToStack(cc, result));
+	storeResult(ctx, result);
 	return true;
 }
 
@@ -532,15 +545,15 @@ enum class BitwiseOp { And, Or, Xor };
 template <typename ElemT, int N, BitwiseOp Op>
 static bool handleBitwise(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
 	if constexpr (Op == BitwiseOp::And)
 		cc.pand(a, b);
 	else if constexpr (Op == BitwiseOp::Or)
 		cc.por(a, b);
 	else
 		cc.pxor(a, b);
-	bindPtr(ctx, storeVecToStack(cc, a));
+	storeResult(ctx, a);
 	return true;
 }
 
@@ -551,23 +564,23 @@ static bool handleBroadcast(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
 	auto v = cc.newXmm();
 	if constexpr (std::is_same_v<ElemT, float>) {
-		auto scalar = argXmm(ctx, 0);
+		auto scalar = argXmm(ctx, 1);
 		cc.movaps(v, scalar);
 		cc.shufps(v, v, ::asmjit::Imm(0));
 	} else if constexpr (std::is_same_v<ElemT, double>) {
-		auto scalar = argXmm(ctx, 0);
+		auto scalar = argXmm(ctx, 1);
 		cc.movapd(v, scalar);
 		cc.unpcklpd(v, v);
 	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
-		auto scalar = argGp(ctx, 0);
+		auto scalar = argGp(ctx, 1);
 		cc.movd(v, scalar.r32());
 		cc.pshufd(v, v, ::asmjit::Imm(0));
 	} else {
-		auto scalar = argGp(ctx, 0);
+		auto scalar = argGp(ctx, 1);
 		cc.movq(v, scalar.r64());
 		cc.punpcklqdq(v, v);
 	}
-	bindPtr(ctx, storeVecToStack(cc, v));
+	storeResult(ctx, v);
 	return true;
 }
 
@@ -580,9 +593,7 @@ template <typename ElemT, int N>
 static bool handleExtract(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
 	auto vecPtr = argGp(ctx, 0);
-	auto idxGp = argGp(ctx, 1);
-	auto idx64 = cc.newInt64();
-	cc.movsxd(idx64, idxGp.r32());
+	auto idx64 = laneNumber<N>(ctx, 1);
 	if constexpr (std::is_same_v<ElemT, float>) {
 		auto out = cc.newXmmSs();
 		cc.movss(out, x86::dword_ptr(vecPtr, idx64, 2)); // shift=2: *4 bytes
@@ -610,34 +621,26 @@ static bool handleExtract(IntrinsicCallContext& ctx) {
 template <typename ElemT, int N>
 static bool handleInsert(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto srcVecPtr = argGp(ctx, 0);
-	auto idxGp = argGp(ctx, 2);
-	auto idx64 = cc.newInt64();
-	cc.movsxd(idx64, idxGp.r32());
+	auto srcVecPtr = argGp(ctx, 1);
+	auto idx64 = laneNumber<N>(ctx, 3);
 
-	// Copy source vector to a fresh stack slot, mutate the slot, return its
-	// address. Same memory model as every other op (each call has its own
-	// result slot).
-	auto slot = cc.newStack(16, 16);
-	auto vec = loadVec(cc, srcVecPtr);
-	cc.movdqu(slot, vec);
-	auto base = cc.newIntPtr();
-	cc.lea(base, slot);
+	// copy the source to the slot of the result and overwrite the lane there
+	storeResult(ctx, loadVec(cc, srcVecPtr));
+	auto base = argGp(ctx, 0);
 
 	if constexpr (std::is_same_v<ElemT, float>) {
-		auto val = argXmm(ctx, 1);
+		auto val = argXmm(ctx, 2);
 		cc.movss(x86::dword_ptr(base, idx64, 2), val);
 	} else if constexpr (std::is_same_v<ElemT, double>) {
-		auto val = argXmm(ctx, 1);
+		auto val = argXmm(ctx, 2);
 		cc.movsd(x86::qword_ptr(base, idx64, 3), val);
 	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
-		auto val = argGp(ctx, 1);
+		auto val = argGp(ctx, 2);
 		cc.mov(x86::dword_ptr(base, idx64, 2), val.r32());
 	} else {
-		auto val = argGp(ctx, 1);
+		auto val = argGp(ctx, 2);
 		cc.mov(x86::qword_ptr(base, idx64, 3), val.r64());
 	}
-	bindPtr(ctx, base);
 	return true;
 }
 
@@ -649,12 +652,10 @@ static bool handleInsert(IntrinsicCallContext& ctx) {
 template <typename ElemT, int N>
 static bool handleGather(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto base = argGp(ctx, 0);
-	auto indicesPtr = argGp(ctx, 1);
+	auto base = argGp(ctx, 1);
+	auto indicesPtr = argGp(ctx, 2);
 
-	auto slot = cc.newStack(16, 16);
-	auto slotBase = cc.newIntPtr();
-	cc.lea(slotBase, slot);
+	auto slotBase = argGp(ctx, 0);
 
 	constexpr int Shift = (sizeof(ElemT) == 1) ? 0 : (sizeof(ElemT) == 2) ? 1 : (sizeof(ElemT) == 4) ? 2 : 3;
 	for (int i = 0; i < N; ++i) {
@@ -680,7 +681,6 @@ static bool handleGather(IntrinsicCallContext& ctx) {
 			cc.mov(x86::qword_ptr(slotBase, i * 8), tmp);
 		}
 	}
-	bindPtr(ctx, slotBase);
 	return true;
 }
 
@@ -720,25 +720,25 @@ static bool handleScatter(IntrinsicCallContext& ctx) {
 template <typename ElemT, int N>
 static bool handleBlend(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto mask = loadVec(cc, argGp(ctx, 0));
-	auto a = loadVec(cc, argGp(ctx, 1));
-	auto b = loadVec(cc, argGp(ctx, 2));
+	auto mask = loadVec(cc, argGp(ctx, 1));
+	auto a = loadVec(cc, argGp(ctx, 2));
+	auto b = loadVec(cc, argGp(ctx, 3));
 	auto zero = cc.newXmm();
 	cc.pxor(zero, zero);
 	auto cmp = cc.newXmm();
 	cc.movdqa(cmp, mask);
-	// pcmpeqd on 32-bit lanes works for any element width as long as zero
-	// detection per element is consistent: if any 32-bit half of a 64-bit
-	// lane is non-zero, the lane is non-zero. For our usage (masks come from
-	// vector comparisons), every lane is all-0 or all-1s, so this is exact.
-	cc.pcmpeqd(cmp, zero);
+	if constexpr (sizeof(ElemT) == 8) {
+		cc.pcmpeqq(cmp, zero);
+	} else {
+		cc.pcmpeqd(cmp, zero);
+	}
 	// cmp = 1s where mask==0 → pick b; 0s where mask!=0 → pick a.
 	auto tmp = cc.newXmm();
 	cc.movdqa(tmp, cmp);
 	cc.pandn(tmp, a); // tmp = (~cmp) & a
 	cc.pand(cmp, b);  // cmp  = cmp & b
 	cc.por(tmp, cmp); // tmp = result
-	bindPtr(ctx, storeVecToStack(cc, tmp));
+	storeResult(ctx, tmp);
 	return true;
 }
 
@@ -786,25 +786,26 @@ static Vec loadVec(Compiler& cc, const Gp& ptr) {
 	return v;
 }
 
-static Gp storeVecToStack(Compiler& cc, const Vec& v) {
-	auto slot = cc.newStack(16, 16);
-	cc.str(v, slot);
-	auto p = cc.newIntPtr();
-	cc.loadAddressOf(p, slot);
-	return p;
+// Store a 128-bit result into its slot, whose address is the first argument.
+static void storeResult(IntrinsicCallContext& ctx, const Vec& v) {
+	ctx.cc.str(v, a64::ptr(argGp(ctx, 0)));
 }
 
-static void bindPtr(IntrinsicCallContext& ctx, const Gp& p) {
-	ctx.result = AsmReg {p};
+// The lane number of extract and insert, modulo the lane count like the fallbacks'.
+template <int N>
+static Gp laneNumber(IntrinsicCallContext& ctx, size_t idx) {
+	auto lane = ctx.cc.newIntPtr();
+	ctx.cc.and_(lane.w(), argGp(ctx, idx).w(), N - 1); // zero-extends
+	return lane;
 }
 
 // NEON load/store
 template <typename ElemT, int N>
 static bool handleLoad(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto srcPtr = argGp(ctx, 0);
+	auto srcPtr = argGp(ctx, 1);
 	auto v = loadVec(cc, srcPtr);
-	bindPtr(ctx, storeVecToStack(cc, v));
+	storeResult(ctx, v);
 	return true;
 }
 
@@ -824,8 +825,8 @@ enum class IOp { Add, Sub, Mul, And, Or, Xor, Min, Max, Shl, Shr };
 template <typename ElemT, int N, FOp Op>
 static bool handleFloatBinary(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
 	auto r = newQ(cc);
 	auto av = asView<ElemT, N>(a);
 	auto bv = asView<ElemT, N>(b);
@@ -838,19 +839,30 @@ static bool handleFloatBinary(IntrinsicCallContext& ctx) {
 		cc.fmul(rv, av, bv);
 	else if constexpr (Op == FOp::Div)
 		cc.fdiv(rv, av, bv);
-	else if constexpr (Op == FOp::Min)
-		cc.fmin(rv, av, bv);
-	else if constexpr (Op == FOp::Max)
-		cc.fmax(rv, av, bv);
-	bindPtr(ctx, storeVecToStack(cc, r));
+	storeResult(ctx, r);
+	return true;
+}
+
+/// `std::min(a, b)` is `b < a ? b : a` and `std::max(a, b)` is `a < b ? b : a`, also for a NaN: fmin and fmax are not.
+template <typename ElemT, int N, bool IsMin>
+static bool handleFloatMinMax(IntrinsicCallContext& ctx) {
+	auto& cc = ctx.cc;
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
+	auto sel = newQ(cc);
+	const auto& greater = IsMin ? a : b;
+	const auto& less = IsMin ? b : a;
+	cc.fcmgt(asView<ElemT, N>(sel), asView<ElemT, N>(greater), asView<ElemT, N>(less));
+	cc.bsl(sel.b16(), b.b16(), a.b16());
+	storeResult(ctx, sel);
 	return true;
 }
 
 template <typename ElemT, int N, IOp Op>
 static bool handleIntBinary(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
 	auto r = newQ(cc);
 	auto av = asView<ElemT, N>(a);
 	auto bv = asView<ElemT, N>(b);
@@ -886,61 +898,61 @@ static bool handleIntBinary(IntrinsicCallContext& ctx) {
 		else if constexpr (Op == IOp::Xor)
 			cc.eor(r.b16(), a.b16(), b.b16());
 	}
-	bindPtr(ctx, storeVecToStack(cc, r));
+	storeResult(ctx, r);
 	return true;
 }
 
 template <typename ElemT, int N>
 static bool handleAbsFloat(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
+	auto a = loadVec(cc, argGp(ctx, 1));
 	auto r = newQ(cc);
 	cc.fabs(asView<ElemT, N>(r), asView<ElemT, N>(a));
-	bindPtr(ctx, storeVecToStack(cc, r));
+	storeResult(ctx, r);
 	return true;
 }
 
 template <typename ElemT, int N>
 static bool handleNegFloat(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
+	auto a = loadVec(cc, argGp(ctx, 1));
 	auto r = newQ(cc);
 	cc.fneg(asView<ElemT, N>(r), asView<ElemT, N>(a));
-	bindPtr(ctx, storeVecToStack(cc, r));
+	storeResult(ctx, r);
 	return true;
 }
 
 template <typename ElemT, int N>
 static bool handleAbsInt(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
+	auto a = loadVec(cc, argGp(ctx, 1));
 	auto r = newQ(cc);
 	cc.abs(asView<ElemT, N>(r), asView<ElemT, N>(a));
-	bindPtr(ctx, storeVecToStack(cc, r));
+	storeResult(ctx, r);
 	return true;
 }
 
 template <typename ElemT, int N>
 static bool handleNegInt(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
+	auto a = loadVec(cc, argGp(ctx, 1));
 	auto r = newQ(cc);
 	cc.neg(asView<ElemT, N>(r), asView<ElemT, N>(a));
-	bindPtr(ctx, storeVecToStack(cc, r));
+	storeResult(ctx, r);
 	return true;
 }
 
 template <typename ElemT, int N>
 static bool handleFma(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
-	auto c = loadVec(cc, argGp(ctx, 2));
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
+	auto c = loadVec(cc, argGp(ctx, 3));
 	// fmla: c += a * b. We want a*b + c, so copy c → r and fmla in-place.
 	auto r = newQ(cc);
 	cc.mov(r.b16(), c.b16());
 	cc.fmla(asView<ElemT, N>(r), asView<ElemT, N>(a), asView<ElemT, N>(b));
-	bindPtr(ctx, storeVecToStack(cc, r));
+	storeResult(ctx, r);
 	return true;
 }
 
@@ -1031,8 +1043,8 @@ enum class FCmp { Eq, Ne, Lt, Le, Gt, Ge };
 template <typename ElemT, int N, FCmp Pred>
 static bool handleCmpFloat(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
 	auto r = newQ(cc);
 	auto av = asView<ElemT, N>(a);
 	auto bv = asView<ElemT, N>(b);
@@ -1058,15 +1070,15 @@ static bool handleCmpFloat(IntrinsicCallContext& ctx) {
 		cc.fcmge(rv, bv, av);
 		break;
 	}
-	bindPtr(ctx, storeVecToStack(cc, r));
+	storeResult(ctx, r);
 	return true;
 }
 
 template <typename ElemT, int N, FCmp Pred>
 static bool handleCmpInt(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
 	auto r = newQ(cc);
 	auto av = asView<ElemT, N>(a);
 	auto bv = asView<ElemT, N>(b);
@@ -1092,7 +1104,7 @@ static bool handleCmpInt(IntrinsicCallContext& ctx) {
 		cc.cmge(rv, bv, av);
 		break;
 	}
-	bindPtr(ctx, storeVecToStack(cc, r));
+	storeResult(ctx, r);
 	return true;
 }
 
@@ -1101,8 +1113,8 @@ enum class BitwiseOp { And, Or, Xor };
 template <typename ElemT, int N, BitwiseOp Op>
 static bool handleBitwise(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto a = loadVec(cc, argGp(ctx, 0));
-	auto b = loadVec(cc, argGp(ctx, 1));
+	auto a = loadVec(cc, argGp(ctx, 1));
+	auto b = loadVec(cc, argGp(ctx, 2));
 	auto r = newQ(cc);
 	if constexpr (Op == BitwiseOp::And)
 		cc.and_(r.b16(), a.b16(), b.b16());
@@ -1110,7 +1122,7 @@ static bool handleBitwise(IntrinsicCallContext& ctx) {
 		cc.orr(r.b16(), a.b16(), b.b16());
 	else
 		cc.eor(r.b16(), a.b16(), b.b16());
-	bindPtr(ctx, storeVecToStack(cc, r));
+	storeResult(ctx, r);
 	return true;
 }
 
@@ -1119,19 +1131,19 @@ static bool handleBroadcast(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
 	auto r = newQ(cc);
 	if constexpr (std::is_same_v<ElemT, float>) {
-		auto s = argVec(ctx, 0);
+		auto s = argVec(ctx, 1);
 		cc.dup(r.s4(), s.s(0));
 	} else if constexpr (std::is_same_v<ElemT, double>) {
-		auto s = argVec(ctx, 0);
+		auto s = argVec(ctx, 1);
 		cc.dup(r.d2(), s.d(0));
 	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
-		auto s = argGp(ctx, 0);
+		auto s = argGp(ctx, 1);
 		cc.dup(r.s4(), s.w());
 	} else {
-		auto s = argGp(ctx, 0);
+		auto s = argGp(ctx, 1);
 		cc.dup(r.d2(), s.x());
 	}
-	bindPtr(ctx, storeVecToStack(cc, r));
+	storeResult(ctx, r);
 	return true;
 }
 
@@ -1139,9 +1151,7 @@ template <typename ElemT, int N>
 static bool handleExtract(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
 	auto vecPtr = argGp(ctx, 0);
-	auto idxGp = argGp(ctx, 1);
-	auto idx64 = cc.newIntPtr();
-	cc.sxtw(idx64, idxGp.w());
+	auto idx64 = laneNumber<N>(ctx, 1);
 	// Element-size shift for `[base, idx, LSL #shift]` mem operand.
 	constexpr uint32_t Shift = (sizeof(ElemT) == 4) ? 2u : 3u;
 	if constexpr (std::is_same_v<ElemT, float>) {
@@ -1169,45 +1179,38 @@ static bool handleExtract(IntrinsicCallContext& ctx) {
 template <typename ElemT, int N>
 static bool handleInsert(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto srcVecPtr = argGp(ctx, 0);
-	auto idxGp = argGp(ctx, 2);
-	auto idx64 = cc.newIntPtr();
-	cc.sxtw(idx64, idxGp.w());
+	auto srcVecPtr = argGp(ctx, 1);
+	auto idx64 = laneNumber<N>(ctx, 3);
 
-	auto slot = cc.newStack(16, 16);
-	auto vec = loadVec(cc, srcVecPtr);
-	cc.str(vec, slot);
-	auto base = cc.newIntPtr();
-	cc.loadAddressOf(base, slot);
+	// copy the source to the slot of the result and overwrite the lane there
+	storeResult(ctx, loadVec(cc, srcVecPtr));
+	auto base = argGp(ctx, 0);
 
 	constexpr uint32_t Shift = (sizeof(ElemT) == 4) ? 2u : 3u;
 	auto memAt = a64::ptr(base, idx64, ::asmjit::arm::lsl(Shift));
 	if constexpr (std::is_same_v<ElemT, float>) {
-		auto val = argVec(ctx, 1);
+		auto val = argVec(ctx, 2);
 		cc.str(val.s(), memAt);
 	} else if constexpr (std::is_same_v<ElemT, double>) {
-		auto val = argVec(ctx, 1);
+		auto val = argVec(ctx, 2);
 		cc.str(val.d(), memAt);
 	} else if constexpr (std::is_same_v<ElemT, int32_t>) {
-		auto val = argGp(ctx, 1);
+		auto val = argGp(ctx, 2);
 		cc.str(val.w(), memAt);
 	} else {
-		auto val = argGp(ctx, 1);
+		auto val = argGp(ctx, 2);
 		cc.str(val.x(), memAt);
 	}
-	bindPtr(ctx, base);
 	return true;
 }
 
 template <typename ElemT, int N>
 static bool handleGather(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto base = argGp(ctx, 0);
-	auto indicesPtr = argGp(ctx, 1);
+	auto base = argGp(ctx, 1);
+	auto indicesPtr = argGp(ctx, 2);
 
-	auto slot = cc.newStack(16, 16);
-	auto slotBase = cc.newIntPtr();
-	cc.loadAddressOf(slotBase, slot);
+	auto slotBase = argGp(ctx, 0);
 
 	constexpr uint32_t Shift = (sizeof(ElemT) == 4) ? 2u : 3u;
 	for (int i = 0; i < N; ++i) {
@@ -1226,7 +1229,6 @@ static bool handleGather(IntrinsicCallContext& ctx) {
 			cc.str(tmp, a64::ptr(slotBase, i * 8));
 		}
 	}
-	bindPtr(ctx, slotBase);
 	return true;
 }
 
@@ -1262,9 +1264,9 @@ static bool handleScatter(IntrinsicCallContext& ctx) {
 template <typename ElemT, int N>
 static bool handleBlend(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	auto mask = loadVec(cc, argGp(ctx, 0));
-	auto a = loadVec(cc, argGp(ctx, 1));
-	auto b = loadVec(cc, argGp(ctx, 2));
+	auto mask = loadVec(cc, argGp(ctx, 1));
+	auto a = loadVec(cc, argGp(ctx, 2));
+	auto b = loadVec(cc, argGp(ctx, 3));
 	auto sel = newQ(cc);
 	// sel = (mask != 0): cmeq mask vs 0 → 1s where ==0; mvn → 1s where !=0.
 	if constexpr (std::is_same_v<ElemT, int32_t> || std::is_same_v<ElemT, float>) {
@@ -1275,7 +1277,7 @@ static bool handleBlend(IntrinsicCallContext& ctx) {
 	cc.mvn(sel.b16(), sel.b16()); // 1s where mask != 0
 	// BSL semantics: dst = (dst & a) | (~dst & b). Pick a where sel == 1s.
 	cc.bsl(sel.b16(), a.b16(), b.b16());
-	bindPtr(ctx, storeVecToStack(cc, sel));
+	storeResult(ctx, sel);
 	return true;
 }
 
@@ -1294,103 +1296,103 @@ public:
 // Macros to keep registration compact. Mirrors plugins/simd/src/MLIRVectorIntrinsics.cpp.
 // clang-format off
 #define REG_LOAD_STORE(MGR, T, N, SUFFIX)                                                                              \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_load_##SUFFIX##_impl), handleLoad<T, N>);              \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_store_##SUFFIX##_impl), handleStore<T, N>);
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::load)), handleLoad<T, N>);              \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::store)), handleStore<T, N>);
 
 #define REG_FLOAT_BINARY(MGR, T, N, SUFFIX)                                                                            \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_add_##SUFFIX##_impl),                                  \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::add)),                                  \
 	                 (handleFloatBinary<T, N, FOp::Add>));                                                              \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_sub_##SUFFIX##_impl),                                  \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::sub)),                                  \
 	                 (handleFloatBinary<T, N, FOp::Sub>));                                                              \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_mul_##SUFFIX##_impl),                                  \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::mul)),                                  \
 	                 (handleFloatBinary<T, N, FOp::Mul>));                                                              \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_div_##SUFFIX##_impl),                                  \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::div)),                                  \
 	                 (handleFloatBinary<T, N, FOp::Div>));
 
 #define REG_INT_BINARY(MGR, T, N, SUFFIX, REG_MUL)                                                                     \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_add_##SUFFIX##_impl),                                  \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::add)),                                  \
 	                 (handleIntBinary<T, N, IOp::Add>));                                                                \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_sub_##SUFFIX##_impl),                                  \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::sub)),                                  \
 	                 (handleIntBinary<T, N, IOp::Sub>));                                                                \
 	REG_MUL  // i32 registers mul; i64 leaves it unregistered → scalar fallback.
 
 #define REG_MUL_I32(MGR, T, N, SUFFIX)                                                                                 \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_mul_##SUFFIX##_impl),                                  \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::mul)),                                  \
 	                 (handleIntBinary<T, N, IOp::Mul>));
 
 #define REG_MINMAX_FLOAT(MGR, T, N, SUFFIX)                                                                            \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_min_##SUFFIX##_impl),                                  \
-	                 (handleFloatBinary<T, N, FOp::Min>));                                                              \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_max_##SUFFIX##_impl),                                  \
-	                 (handleFloatBinary<T, N, FOp::Max>));
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::min)),                                  \
+	                 (handleFloatMinMax<T, N, true>));                                                             \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::max)),                                  \
+	                 (handleFloatMinMax<T, N, false>));
 
 #define REG_MINMAX_I32(MGR, T, N, SUFFIX)                                                                              \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_min_##SUFFIX##_impl),                                  \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::min)),                                  \
 	                 (handleIntBinary<T, N, IOp::Min>));                                                                \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_max_##SUFFIX##_impl),                                  \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::max)),                                  \
 	                 (handleIntBinary<T, N, IOp::Max>));
 
 #define REG_ABS_NEG_FLOAT(MGR, T, N, SUFFIX)                                                                           \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_abs_##SUFFIX##_impl), handleAbsFloat<T, N>);           \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_neg_##SUFFIX##_impl), handleNegFloat<T, N>);
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::abs)), handleAbsFloat<T, N>);           \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::neg)), handleNegFloat<T, N>);
 
 #define REG_ABS_NEG_INT(MGR, T, N, SUFFIX)                                                                             \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_abs_##SUFFIX##_impl), handleAbsInt<T, N>);             \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_neg_##SUFFIX##_impl), handleNegInt<T, N>);
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::abs)), handleAbsInt<T, N>);             \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::neg)), handleNegInt<T, N>);
 
 #define REG_FMA(MGR, T, N, SUFFIX)                                                                                     \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_fma_##SUFFIX##_impl), handleFma<T, N>);
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::fma)), handleFma<T, N>);
 
 #define REG_REDUCE_FLOAT(MGR, T, N, SUFFIX)                                                                            \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_reduce_add_##SUFFIX##_impl),                           \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::reduceAdd)),                           \
 	                 handleReduceAddFloat<T, N>);                                                                       \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_reduce_min_##SUFFIX##_impl),                           \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::reduceMin)),                           \
 	                 (handleReduceMinMaxFloat<T, N, true>));                                                            \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_reduce_max_##SUFFIX##_impl),                           \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::reduceMax)),                           \
 	                 (handleReduceMinMaxFloat<T, N, false>));
 
 #define REG_REDUCE_INT(MGR, T, N, SUFFIX)                                                                              \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_reduce_add_##SUFFIX##_impl), handleReduceAddInt<T, N>); \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_reduce_min_##SUFFIX##_impl),                           \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::reduceAdd)), handleReduceAddInt<T, N>); \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::reduceMin)),                           \
 	                 (handleReduceMinMaxInt<T, N, true>));                                                              \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_reduce_max_##SUFFIX##_impl),                           \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::reduceMax)),                           \
 	                 (handleReduceMinMaxInt<T, N, false>));
 
 #define REG_CMP(MGR, T, N, SUFFIX, IS_FLOAT)                                                                           \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_eq_##SUFFIX##_impl),                                   \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::eq)),                                   \
 	                 (handle##IS_FLOAT<T, N, FCmp::Eq>));                                                               \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_ne_##SUFFIX##_impl),                                   \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::ne)),                                   \
 	                 (handle##IS_FLOAT<T, N, FCmp::Ne>));                                                               \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_lt_##SUFFIX##_impl),                                   \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::lt)),                                   \
 	                 (handle##IS_FLOAT<T, N, FCmp::Lt>));                                                               \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_le_##SUFFIX##_impl),                                   \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::le)),                                   \
 	                 (handle##IS_FLOAT<T, N, FCmp::Le>));                                                               \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_gt_##SUFFIX##_impl),                                   \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::gt)),                                   \
 	                 (handle##IS_FLOAT<T, N, FCmp::Gt>));                                                               \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_ge_##SUFFIX##_impl),                                   \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::ge)),                                   \
 	                 (handle##IS_FLOAT<T, N, FCmp::Ge>));
 
 #define REG_BITWISE(MGR, T, N, SUFFIX)                                                                                 \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_and_##SUFFIX##_impl),                                  \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::bitAnd)),                                  \
 	                 (handleBitwise<T, N, BitwiseOp::And>));                                                            \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_or_##SUFFIX##_impl),                                   \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::bitOr)),                                   \
 	                 (handleBitwise<T, N, BitwiseOp::Or>));                                                             \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_xor_##SUFFIX##_impl),                                  \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::bitXor)),                                  \
 	                 (handleBitwise<T, N, BitwiseOp::Xor>));
 
 #define REG_BROADCAST(MGR, T, N, SUFFIX)                                                                               \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_broadcast_##SUFFIX##_impl), handleBroadcast<T, N>);
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::broadcast)), handleBroadcast<T, N>);
 
 #define REG_EXTRACT_INSERT(MGR, T, N, SUFFIX)                                                                          \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_extract_##SUFFIX##_impl), handleExtract<T, N>);        \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_insert_##SUFFIX##_impl), handleInsert<T, N>);
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::extract)), handleExtract<T, N>);        \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::insert)), handleInsert<T, N>);
 
 #define REG_GATHER_SCATTER(MGR, T, N, SUFFIX)                                                                          \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_gather_##SUFFIX##_impl), handleGather<T, N>);          \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_scatter_##SUFFIX##_impl), handleScatter<T, N>);
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::gather)), handleGather<T, N>);          \
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::scatter)), handleScatter<T, N>);
 
 #define REG_BLEND(MGR, T, N, SUFFIX)                                                                                   \
-	MGR.addIntrinsic(reinterpret_cast<void*>(&::nautilus::vector_blend_##SUFFIX##_impl), handleBlend<T, N>);
+	MGR.addIntrinsic(reinterpret_cast<void*>((&::nautilus::simd::Fallbacks<T, N>::blend)), handleBlend<T, N>);
 
 // clang-format on
 

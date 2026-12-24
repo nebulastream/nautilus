@@ -3,6 +3,7 @@
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitCodeMarks.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
+#include "nautilus/compiler/backends/asmjit/AsmJitStackSlot.hpp"
 #include "nautilus/compiler/backends/asmjit/ConstantDivision.hpp"
 #include "nautilus/compiler/backends/asmjit/X64PostRAPeepholePass.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
@@ -328,6 +329,7 @@ private:
 	const nir::Module& m_;
 	x86::Compiler cc;
 	const AsmJitIntrinsicManager& intrinsics_;
+	std::vector<int8_t> handled_; // per callee: -1 unknown, else whether a handler expands calls of it
 	const nirbackend::HostEnvironment& host_;
 	CompilationStatistics* statistics_;
 
@@ -3182,12 +3184,11 @@ private:
 
 	void lowerAlloca(uint32_t id, const nir::Inst& inst) {
 		auto& slot = F().allocas.at(inst.a);
+		const auto& record = m_.functionAllocas(F().index)[inst.a];
 		if (!slot.has_value()) {
-			const auto& record = m_.functionAllocas(F().index)[inst.a];
-			slot = cc.newStack(record.size, std::max<uint32_t>(record.align, 1));
+			slot = newAlignedStackSlot(cc, record.size, record.align);
 		}
-		Gp d = defGp(id);
-		cc.lea(d, *slot);
+		loadStackSlotAddress(cc, defGp(id), *slot, record.align);
 	}
 
 	// ---- control flow -----------------------------------------------------------------------------------------
@@ -3761,6 +3762,38 @@ private:
 		}
 	}
 
+	/// Whether a plugin registered a handler for the native function of callee `index`; the answer is kept, so that a
+	/// function called often is looked up once.
+	bool hasHandler(uint32_t index, void* target) {
+		if (index < handled_.size() && handled_[index] >= 0) {
+			return handled_[index] != 0;
+		}
+		return lookUpHandler(index, target);
+	}
+	[[gnu::noinline]] bool lookUpHandler(uint32_t index, void* target) {
+		if (handled_.empty()) {
+			handled_.assign(m_.callees.size(), -1);
+		}
+		auto& known = handled_[index];
+		if (known < 0) {
+			known = intrinsics_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target)).has_value();
+		}
+		return known != 0;
+	}
+	/// Lets the handler of `target` expand the call; false if it declines, and the call is a native one.
+	bool tryHandler(void* target, const nir::SignatureRecord& sig, const CallRecord& record, uint32_t id) {
+		const auto handler = intrinsics_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target));
+		const auto regs = argumentRegisters(sig, record.args);
+		IntrinsicCallContext ctx {cc, regs, std::nullopt};
+		if (!(*handler)(ctx)) {
+			return false;
+		}
+		if (ctx.result.has_value()) {
+			bindResult(id, *ctx.result);
+		}
+		return true;
+	}
+
 	void lowerCall(uint32_t id, const nir::Inst& inst) {
 		const auto& callee = m_.callees.at(inst.a);
 		const auto& sig = m_.signatures[callee.signature];
@@ -3781,6 +3814,10 @@ private:
 		}
 		case CalleeKind::External: {
 			void* target = nirbackend::resolvePointer(m_, callee.target, host_);
+			// a traced call names its callee by address; the plugin that registered a handler for it does too
+			if (hasHandler(inst.a, target) && tryHandler(target, sig, record, id)) {
+				return;
+			}
 			void* thunk = nullptr;
 			if (record.unwind != nir::NO_UNWIND) {
 				if (record.thunk == nir::NONE) {
@@ -3795,16 +3832,8 @@ private:
 			if (info == nullptr) {
 				throw RuntimeException("asmjit: an intrinsic callee that is not registered");
 			}
-			if (const auto handler =
-			        intrinsics_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(info->fallback))) {
-				const auto regs = argumentRegisters(sig, record.args);
-				IntrinsicCallContext ctx {cc, regs, std::nullopt};
-				if ((*handler)(ctx)) {
-					if (ctx.result.has_value()) {
-						bindResult(id, *ctx.result);
-					}
-					return;
-				}
+			if (hasHandler(inst.a, info->fallback) && tryHandler(info->fallback, sig, record, id)) {
+				return;
 			}
 			// no lowering: call the fallback, through the intrinsic's capture thunk if it may throw
 			void* thunk = record.unwind != nir::NO_UNWIND ? info->captureThunk : nullptr;
@@ -4034,12 +4063,14 @@ NirLowerResult lowerNirModule(const nir::Module& module, ::asmjit::JitRuntime& r
 		code.setLogger(&asmLogger);
 	}
 
-	// Gated by `asmjit.enableIntrinsics` (default true); when off the manager stays empty and every intrinsic call is
+	// Gated by `asmjit.enableIntrinsics` (default true); when off there are no handlers and every intrinsic call is
 	// the ordinary call of its fallback.
-	AsmJitIntrinsicManager intrinsicManager;
+	std::shared_ptr<const AsmJitIntrinsicManager> handlers;
 	if (options.getOptionOrDefault<bool>("asmjit.enableIntrinsics", true)) {
-		AsmJitIntrinsicPluginRegistry::instance().registerAllIntrinsics(intrinsicManager);
+		handlers = AsmJitIntrinsicPluginRegistry::instance().handlers();
 	}
+	static const AsmJitIntrinsicManager noHandlers;
+	const auto& intrinsicManager = handlers != nullptr ? *handlers : noHandlers;
 
 	Lowerer lowerer(module, code, options, statistics, intrinsicManager, host);
 	std::string asmjitIR;

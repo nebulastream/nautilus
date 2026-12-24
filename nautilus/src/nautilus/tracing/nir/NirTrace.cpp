@@ -14,7 +14,10 @@ namespace nautilus::tracing::nirtrace {
 
 namespace nir = ::nautilus::nir;
 
-TypeInfo unknownType() {
+TypeInfo extensionTypeInfo(Type type) {
+	if (isExtensionType(type)) {
+		return {static_cast<nir::TypeId>(type), false, false};
+	}
 	throw RuntimeException("NIR trace: unknown type");
 }
 

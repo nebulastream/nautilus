@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nautilus::engine {
@@ -35,6 +36,16 @@ struct ModuleExplanation {
 		bool exported = false;
 	};
 
+	/// A GPU kernel that the module launches (the GPU plugin, docs/gpu.md).
+	struct Kernel {
+		std::string name;
+		/// What runs it: a value of `gpu.device`.
+		std::string device;
+		/// What it needs of the device, by name: `sharedBytes`, `maxThreadsPerBlock` where there is a limit, and what
+		/// the toolchain of the device reports (`registers` and `localBytes` on CUDA, `warpSize` on Metal).
+		std::vector<std::pair<std::string, int64_t>> resources;
+	};
+
 	/// A part of the report whose producer is not built yet. It is reported as a value, never left out, so a reader
 	/// can tell "not available yet" from "nothing to report".
 	struct Pending {
@@ -49,7 +60,7 @@ struct ModuleExplanation {
 	/// The module's name; empty for an anonymous module.
 	std::string name;
 	/// The stage in the module registry (`built`, `linked`, `compiled`, `released`); `unregistered` for a module the
-	/// registry does not know (the 0.3 pipeline, interpreted modules).
+	/// registry does not know (a loaded image, the 0.3 pipeline, interpreted modules).
 	std::string stage;
 	/// The tier that runs the module now, and that tier's backend.
 	std::string tier;
@@ -63,6 +74,7 @@ struct ModuleExplanation {
 	bool functionsAvailable = false;
 	std::vector<Function> functions;
 	std::vector<std::string> importedModules;
+	std::vector<Kernel> kernels;
 	/// The statistics of the compile that produced the running executable; null when there is none.
 	std::shared_ptr<const compiler::CompilationStatistics> statistics;
 	/// Whether the module can be saved as a `Portable` image (07 §5): `status` is `eligible`, or `ineligible` with the

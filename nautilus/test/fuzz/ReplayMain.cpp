@@ -242,10 +242,13 @@ int builtinCorpus() {
 		for (const auto& finding : nautilus::fuzz::checkOne(buf.data(), buf.size())) {
 			if (!nautilus::fuzz::isKnownFinding(finding)) {
 				nautilus::fuzz::printFinding(finding);
+				nautilus::fuzz::attachReproducer(finding.backend, finding.config, nautilus::fuzz::signature(finding),
+				                                 finding.program);
 				std::abort();
 			}
 			++toleratedFindings;
 		}
+		nautilus::fuzz::discardReproducer();
 		if ((it + 1) % 200 == 0) {
 			std::printf("  ... %d/%d inputs agreed across all backends\n", it + 1, iterations);
 		}

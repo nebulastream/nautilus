@@ -65,7 +65,8 @@ int testRegistrations = [] {
 	op.shape.a = op.shape.b = ext::FieldKind::Value;
 	op.sig.operands = 2;
 	op.sig.resultFromOperand = 0;
-	op.hasExpansion = true;
+	op.expand = [](ext::ExpandContext&) {
+	};
 	ext::ExtensionRegistry::instance().registerOp(op, ext::Owner::Plugin);
 	return 0;
 }();

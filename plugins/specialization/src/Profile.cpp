@@ -96,7 +96,7 @@ bool ConditionProfile::branch(val<bool> condition, std::source_location location
 	if (decision.action == ProfileDecision::Speculate && SpeculationScope::speculating()) {
 		const bool expected = decision.values[0] != 0;
 		condition.setIsTrueProbability(expected ? 1.0 : 0.0);
-		const bool direction = condition;
+		const bool direction = static_cast<bool>(condition);
 		if (direction != expected) {
 			invoke<no_throw>(details::missedCondition, val<ConditionProfile*>(this), val<bool>(direction),
 			                 details::currentDeoptimizations());
@@ -115,7 +115,7 @@ bool ConditionProfile::branch(val<bool> condition, std::source_location location
 	if (decision.probability >= 0) {
 		condition.setIsTrueProbability(decision.probability);
 	}
-	return condition;
+	return static_cast<bool>(condition);
 }
 
 // ---- branches and assumptions --------------------------------------------------------------------------------------
@@ -168,7 +168,7 @@ bool Assumption::isValid(std::source_location location) {
 	val<bool*> address(&valid_);
 	val<bool> valid = *address;
 	valid.setIsTrueProbability(1.0);
-	const bool holds = valid;
+	const bool holds = static_cast<bool>(valid);
 	if (!holds && SpeculationScope::speculating()) {
 		invoke<no_throw>(details::missedAssumption, val<Assumption*>(this), details::currentDeoptimizations());
 		SpeculationScope::deoptimize();
