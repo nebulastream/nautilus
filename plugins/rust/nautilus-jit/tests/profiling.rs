@@ -40,6 +40,8 @@ fn counters() {
 
 #[test]
 fn sampler() {
+    // it writes the source of the compiled code to the working directory
+    std::env::set_current_dir(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let f = work(&Engine::builder().option("perf.sample", true).build().unwrap());
     let mut sampler = Sampler::builder().period(100_000).callchain(true).build().unwrap();
     let reason = sampler.unavailable_reason();

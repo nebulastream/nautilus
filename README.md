@@ -140,6 +140,8 @@ Common build options (see `CMakeLists.txt` for the full list):
 | `ENABLE_TBC_BACKEND` | ON | Enable the threaded bytecode interpreter backend |
 | `ENABLE_ASMJIT_BACKEND` | ON on x86-64 and AArch64 hosts, OFF elsewhere | Enable the AsmJit backend (the tier-0 default where it exists; `tbc` is the default elsewhere) |
 | `ENABLE_BUILTIN_PLUGIN` | ON | Enable the compiler builtins plugin (memory prefetch) |
+| `ENABLE_C_API_SHARED_LIBRARY` | OFF | Build `libnautilus-c` for other languages; `NAUTILUS_C_API_PLUGINS` lists the plugins in it, or `all` |
+| `ENABLE_RUST_PLUGIN` | OFF | Test the [Rust API](docs/rust-api.md) |
 | `ENABLE_GPU_PLUGIN` | OFF | Enable the GPU plugin (kernels on CUDA and Metal devices, and on the host for tests) |
 
 More runnable examples, including backend selection, runtime calls, and
@@ -155,6 +157,7 @@ The [`docs/`](docs) directory has in-depth guides:
 | [Value Types (`val<T>`)](docs/val-type.md) | How the tracing value wrapper works for different types |
 | [Control Flow](docs/control-flow.md) | Using if/else and branching with `val<bool>` |
 | [C API](docs/c-api.md) | Building, compiling and calling functions from C and other languages |
+| [Rust API](docs/rust-api.md) | Writing and compiling functions in Rust |
 | [Loops](docs/loops.md) | Writing traced for and while loops |
 | [Pointers](docs/pointers.md) | Working with `val<T*>` pointer types |
 | [Functions](docs/functions.md) | Calling and registering functions |

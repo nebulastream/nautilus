@@ -256,6 +256,6 @@ cmake -S . -B build/c-api -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_C_API_SHA
 cmake --build build/c-api --target nautilus-c
 ```
 
-Generators of bindings can read the headers as they are. `nautilus/test/c-api-tests/rust` is an example for Rust with
+The [Rust API](rust-api.md) is a complete binding. Generators of bindings can read the headers as they are. `nautilus/test/c-api-tests/rust` is an example for Rust with
 bindgen; `-DENABLE_C_API_RUST_TEST=ON` adds it to the tests. The few `static inline` functions, such as
 `nautilus_string_ref`, only fill in a struct, which a binding does itself.

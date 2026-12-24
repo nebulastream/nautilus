@@ -26,11 +26,12 @@
 //! | Calls | [`invoke`], [`FunctionRef::call`], [`import`], [`symbol`] |
 //! | Compiling | [`Engine`], [`Module`], [`Executable`], [`Function`], [`DirectFunction`], [`Options`] |
 //! | Saving | [`Image`], [`Symbols`], [`Binding`] |
+//! | Plugins of Nautilus | the modules `simd`, `specialization`, `gpu` and `profiling`, and methods of [`Val`] and [`Ptr`] with `std` and `builtin` |
 //!
 //! Host code that is not staged runs while the function is built. A Rust `for` over a fixed range unrolls the loop, and a
 //! Rust `if` on a host value decides what is compiled.
 //!
-//! The guide is `docs/rust-api.md`. The plugins of Nautilus are modules behind features of the same name.
+//! The guide is `docs/rust-api.md`. Each plugin of Nautilus is behind a feature of its name.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 /// Calls a macro with `P1 p1 A1, P2 p2 A2, …`, names for a type, a value and the type of an argument, for every
@@ -95,6 +96,11 @@ pub use val::{select, Val, Var};
 /// Staged functions in the syntax of ordinary ones; see `docs/rust-api.md`.
 #[cfg(feature = "macros")]
 pub use nautilus_jit_macros::function;
+
+// the examples of the guide are tests
+#[cfg(all(doctest, feature = "macros", feature = "plugins"))]
+#[doc = include_str!("../../../../docs/rust-api.md")]
+struct Guide;
 
 /// The C API that this crate is made on.
 pub use nautilus_jit_sys as sys;
