@@ -230,6 +230,14 @@ unsafe extern "C" {
     pub fn nautilus_build_bool(function: NautilusFunctionRef, value: bool) -> NautilusValue;
 }
 unsafe extern "C" {
+    pub fn nautilus_build_bytes(
+        function: NautilusFunctionRef,
+        type_: NautilusType,
+        bytes: *const ::std::os::raw::c_void,
+        size: usize,
+    ) -> NautilusValue;
+}
+unsafe extern "C" {
     pub fn nautilus_build_pointer(
         function: NautilusFunctionRef,
         address: *const ::std::os::raw::c_void,
@@ -458,6 +466,9 @@ unsafe extern "C" {
         operands: *const NautilusValue,
         operand_count: usize,
     ) -> NautilusValue;
+}
+unsafe extern "C" {
+    pub fn nautilus_has_extension(name: NautilusStringRef) -> bool;
 }
 unsafe extern "C" {
     pub fn nautilus_begin_if(function: NautilusFunctionRef, condition: NautilusValue) -> NautilusStatus;

@@ -1,37 +1,42 @@
 //! The plugin `builtin`: arithmetic that reports an overflow, 128-bit integers, and prefetching.
-use super::{raw_intrinsic, scalar_intrinsic};
-use crate::ptr::{stack_slot, Ptr};
+use super::extension::{assign, constant, extension_type, operation, variable};
+use super::raw_intrinsic;
+use crate::control_flow::Merge;
+use crate::ptr::Ptr;
 use crate::sys;
-use crate::types::{operand, IntoVal};
+use crate::types::{operand, IntoVal, Scalar};
 use crate::val::Val;
 use std::fmt;
+use std::marker::PhantomData;
 use std::ops;
+
+/// An operation of the plugin with a number as the result.
+#[track_caller]
+fn number<T: Scalar>(name: &str, operands: &[sys::NautilusValue]) -> Val<T> {
+    Val::from_raw(operation(name, T::TYPE, operands))
+}
 
 macro_rules! overflowing {
     ($($type:ident $width:literal;)*) => {$(
         /// With the plugin `builtin`.
         impl Val<$type> {
-            #[track_caller]
-            fn overflowing(self, name: &str, other: impl IntoVal<$type>) -> (Self, Val<bool>) {
-                let out = stack_slot::<$type>();
-                let overflow = scalar_intrinsic(name, &[self.raw(), operand(other), out.raw()]);
-                // SAFETY: the function has written the slot
-                (unsafe { out.load() }, overflow)
-            }
             /// The wrapped sum, and whether it overflowed.
             #[track_caller]
             pub fn overflowing_add(self, other: impl IntoVal<$type>) -> (Self, Val<bool>) {
-                self.overflowing(concat!("builtin.add_overflow_", $width), other)
+                let other = other.into_val();
+                (self + other, number(concat!("builtin.add_overflows_", $width), &[self.raw(), other.raw()]))
             }
             /// The wrapped difference, and whether it overflowed.
             #[track_caller]
             pub fn overflowing_sub(self, other: impl IntoVal<$type>) -> (Self, Val<bool>) {
-                self.overflowing(concat!("builtin.sub_overflow_", $width), other)
+                let other = other.into_val();
+                (self - other, number(concat!("builtin.sub_overflows_", $width), &[self.raw(), other.raw()]))
             }
             /// The wrapped product, and whether it overflowed.
             #[track_caller]
             pub fn overflowing_mul(self, other: impl IntoVal<$type>) -> (Self, Val<bool>) {
-                self.overflowing(concat!("builtin.mul_overflow_", $width), other)
+                let other = other.into_val();
+                (self * other, number(concat!("builtin.mul_overflows_", $width), &[self.raw(), other.raw()]))
             }
         }
     )*};
@@ -79,20 +84,22 @@ impl Locality {
     }
 }
 
-/// An `i128` of compiled code. It lives in the frame of the function; the parameters of a function are its two halves.
+/// An `i128` of compiled code. A function takes and returns one as its two halves, or through memory.
 #[derive(Clone, Copy)]
 #[must_use = "a value that nothing uses is computed for nothing"]
-pub struct Int128(Ptr<i128>);
+pub struct Int128(sys::NautilusValue, PhantomData<*const i128>);
 impl fmt::Debug for Int128 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Int128({:?})", self.0)
+        write!(f, "Int128(%{})", self.0.id)
     }
 }
 
 impl From<i128> for Int128 {
     #[track_caller]
-    fn from(constant: i128) -> Self {
-        Int128::from_halves(constant as u64, (constant >> 64) as i64)
+    fn from(value: i128) -> Self {
+        // the low half is the first one on every CPU
+        let halves = [value as u64, (value >> 64) as u64].map(u64::to_ne_bytes);
+        Int128::from_raw(constant(int128_type(), halves.as_flattened()))
     }
 }
 impl From<Val<i64>> for Int128 {
@@ -108,28 +115,34 @@ impl From<Val<u64>> for Int128 {
     }
 }
 
+#[track_caller]
+fn int128_type() -> sys::NautilusType {
+    extension_type("builtin.i128")
+}
+
 impl Int128 {
+    fn from_raw(raw: sys::NautilusValue) -> Self {
+        Int128(raw, PhantomData)
+    }
+    #[track_caller]
+    fn make(name: &str, operands: &[sys::NautilusValue]) -> Self {
+        Int128::from_raw(operation(name, int128_type(), operands))
+    }
+
     /// `low + (high << 64)`
     #[track_caller]
     pub fn from_halves(low: impl IntoVal<u64>, high: impl IntoVal<i64>) -> Self {
-        let slot = stack_slot::<i128>();
-        // SAFETY: the slot is ours, and both halves are inside of it
-        unsafe {
-            slot.cast_ptr::<u64>().store(low);
-            slot.cast_ptr::<i64>().at(1).store(high);
-        }
-        Int128(slot)
+        Int128::make("builtin.i128_make", &[operand(low), operand(high)])
     }
     /// The low 64 bits.
     #[track_caller]
     pub fn low(self) -> Val<u64> {
-        // SAFETY: the slot was written when the value was made, here and below
-        unsafe { self.0.cast_ptr::<u64>().load() }
+        number("builtin.i128_low", &[self.0])
     }
     /// The high 64 bits.
     #[track_caller]
     pub fn high(self) -> Val<i64> {
-        unsafe { self.0.cast_ptr::<i64>().at(1).load() }
+        number("builtin.i128_high", &[self.0])
     }
     /// Reads one from memory.
     ///
@@ -137,9 +150,7 @@ impl Int128 {
     /// As for [`Ptr::load`](Val::load).
     #[track_caller]
     pub unsafe fn load(pointer: impl Into<Val<*const i128>>) -> Self {
-        let halves = pointer.into().cast_ptr::<u64>();
-        // SAFETY: the caller promises it
-        unsafe { Int128::from_halves(halves.load(), halves.at(1).load().cast::<i64>()) }
+        Int128::make("builtin.i128_load", &[pointer.into().raw()])
     }
     /// Writes it to memory.
     ///
@@ -147,34 +158,26 @@ impl Int128 {
     /// As for [`Ptr::store`](Val::store).
     #[track_caller]
     pub unsafe fn store(self, pointer: Ptr<i128>) {
-        // SAFETY: the caller promises it
-        unsafe {
-            pointer.cast_ptr::<u64>().store(self.low());
-            pointer.cast_ptr::<i64>().at(1).store(self.high());
-        }
+        let nothing = sys::NAUTILUS_TYPE_VOID as sys::NautilusType;
+        operation("builtin.i128_store", nothing, &[pointer.raw(), self.0]);
     }
 
-    /// What a function returned: a pointer to memory that later calls use again, so the value is copied out of it.
-    #[track_caller]
-    fn copied(result: sys::NautilusValue) -> Self {
-        // SAFETY: it is valid until then
-        unsafe { Int128::load(Val::<*const i128>::from_raw(result)) }
-    }
-    #[track_caller]
-    fn binary(self, name: &str, other: Int128) -> Self {
-        Int128::copied(raw_intrinsic(name, &[self.0.raw(), other.0.raw()]))
-    }
     #[track_caller]
     fn shifted(self, name: &str, by: impl IntoVal<u32>) -> Self {
         // modulo the width, as the shifts of `Val`
         let by = by.into_val() & 127;
-        Int128::copied(raw_intrinsic(name, &[self.0.raw(), by.raw()]))
+        Int128::make(name, &[self.0, by.raw()])
+    }
+    #[track_caller]
+    fn quotient(self, name: &str, divisor: Int128) -> Self {
+        // it may throw, which an operation must not
+        Int128::from_raw(raw_intrinsic(name, &[self.0, divisor.0]))
     }
 
     /// `self == other`
     #[track_caller]
     pub fn eq(self, other: impl Into<Int128>) -> Val<bool> {
-        scalar_intrinsic("builtin.int128_eq", &[self.0.raw(), other.into().0.raw()])
+        number("builtin.i128_eq", &[self.0, other.into().0])
     }
     /// `self != other`
     #[track_caller]
@@ -184,7 +187,7 @@ impl Int128 {
     /// `self < other`
     #[track_caller]
     pub fn lt(self, other: impl Into<Int128>) -> Val<bool> {
-        scalar_intrinsic("builtin.int128_lt", &[self.0.raw(), other.into().0.raw()])
+        number("builtin.i128_lt", &[self.0, other.into().0])
     }
     /// `self <= other`
     #[track_caller]
@@ -202,101 +205,117 @@ impl Int128 {
         !self.lt(other)
     }
 
-    #[track_caller]
-    fn overflowing(self, name: &str, other: Int128) -> (Self, Val<bool>) {
-        let out = stack_slot::<i128>();
-        let overflow = scalar_intrinsic(name, &[self.0.raw(), other.0.raw(), out.raw()]);
-        (Int128(out), overflow)
-    }
     /// The wrapped sum, and whether it overflowed.
     #[track_caller]
     pub fn overflowing_add(self, other: impl Into<Int128>) -> (Self, Val<bool>) {
-        self.overflowing("builtin.add_overflow_i128", other.into())
+        let other = other.into();
+        (self + other, number("builtin.i128_add_overflows", &[self.0, other.0]))
     }
     /// The wrapped difference, and whether it overflowed.
     #[track_caller]
     pub fn overflowing_sub(self, other: impl Into<Int128>) -> (Self, Val<bool>) {
-        self.overflowing("builtin.sub_overflow_i128", other.into())
+        let other = other.into();
+        (self - other, number("builtin.i128_sub_overflows", &[self.0, other.0]))
     }
     /// The wrapped product, and whether it overflowed.
     #[track_caller]
     pub fn overflowing_mul(self, other: impl Into<Int128>) -> (Self, Val<bool>) {
-        self.overflowing("builtin.mul_overflow_i128", other.into())
+        let other = other.into();
+        (self * other, number("builtin.i128_mul_overflows", &[self.0, other.0]))
     }
 }
 
 macro_rules! int128_operators {
-    ($($operator:ident $method:ident $name:literal;)*) => {$(
+    ($($operator:ident $method:ident $kind:ident $name:literal;)*) => {$(
         impl<R: Into<Int128>> ops::$operator<R> for Int128 {
             type Output = Int128;
             #[track_caller]
             fn $method(self, other: R) -> Int128 {
-                self.binary($name, other.into())
+                int128_operators!(@$kind self, $name, other.into())
             }
         }
     )*};
+    (@operation $left:expr, $name:literal, $right:expr) => { Int128::make($name, &[$left.0, $right.0]) };
+    (@quotient $left:expr, $name:literal, $right:expr) => { $left.quotient($name, $right) };
 }
 int128_operators! {
-    Add add "builtin.int128_add";
-    Sub sub "builtin.int128_sub";
-    Mul mul "builtin.int128_mul";
-    Div div "builtin.int128_div";
-    Rem rem "builtin.int128_rem";
-    BitAnd bitand "builtin.int128_and";
-    BitOr bitor "builtin.int128_or";
-    BitXor bitxor "builtin.int128_xor";
+    Add add operation "builtin.i128_add";
+    Sub sub operation "builtin.i128_sub";
+    Mul mul operation "builtin.i128_mul";
+    Div div quotient "builtin.i128_div";
+    Rem rem quotient "builtin.i128_rem";
+    BitAnd bitand operation "builtin.i128_and";
+    BitOr bitor operation "builtin.i128_or";
+    BitXor bitxor operation "builtin.i128_xor";
 }
 impl<R: IntoVal<u32>> ops::Shl<R> for Int128 {
     type Output = Int128;
     #[track_caller]
     fn shl(self, by: R) -> Int128 {
-        self.shifted("builtin.int128_shl", by)
+        self.shifted("builtin.i128_shl", by)
     }
 }
 impl<R: IntoVal<u32>> ops::Shr<R> for Int128 {
     type Output = Int128;
     #[track_caller]
     fn shr(self, by: R) -> Int128 {
-        self.shifted("builtin.int128_shr", by)
+        self.shifted("builtin.i128_shr", by)
     }
 }
 impl ops::Neg for Int128 {
     type Output = Int128;
     #[track_caller]
     fn neg(self) -> Int128 {
-        Int128::copied(raw_intrinsic("builtin.int128_neg", &[self.0.raw()]))
+        Int128::make("builtin.i128_neg", &[self.0])
     }
 }
 impl ops::Not for Int128 {
     type Output = Int128;
     #[track_caller]
     fn not(self) -> Int128 {
-        Int128::copied(raw_intrinsic("builtin.int128_not", &[self.0.raw()]))
+        Int128::make("builtin.i128_not", &[self.0])
     }
 }
 
 /// An `i128` that is changed in a loop or a branch.
-#[derive(Clone, Copy, Debug)]
-pub struct Int128Var(Ptr<i128>);
+#[derive(Clone, Copy)]
+pub struct Int128Var(Int128);
+impl fmt::Debug for Int128Var {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Int128Var(%{})", self.0 .0.id)
+    }
+}
 impl Int128Var {
     /// A variable that starts with `initial`.
     #[track_caller]
     pub fn new(initial: impl Into<Int128>) -> Self {
-        let variable = Int128Var(stack_slot());
-        variable.set(initial);
-        variable
+        Int128Var(Int128::from_raw(variable(initial.into().0)))
     }
     /// The value that it has now.
     #[track_caller]
     pub fn get(self) -> Int128 {
-        // SAFETY: the slot is ours, and written since `new`
-        unsafe { Int128::load(self.0) }
+        Int128::from_raw(variable(self.0 .0))
     }
     /// Gives it another value.
     #[track_caller]
     pub fn set(self, new: impl Into<Int128>) {
-        // SAFETY: the slot is ours
-        unsafe { new.into().store(self.0) };
+        assign(self.0 .0, new.into().0);
+    }
+}
+/// The value of [`if_else`](crate::if_else) can be an `Int128`.
+impl Merge for Int128 {
+    type Slot = Int128Var;
+    #[track_caller]
+    fn slot() -> Int128Var {
+        Int128Var::new(0)
+    }
+    #[track_caller]
+    fn put(self, slot: Int128Var) {
+        slot.set(self);
+    }
+    #[track_caller]
+    fn take(slot: Int128Var) -> Self {
+        slot.get()
     }
 }
 impl From<Int128Var> for Int128 {

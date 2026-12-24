@@ -177,7 +177,7 @@ fn overflow_and_prefetch() {
 #[test]
 fn wide_integers() {
     on_every_backend(|engine| {
-        // the first value is used after more than 64 others were made, which is how many the library remembers
+        // the first value is used after many others were made
         let factorial = engine
             .compile_fn(|n: Val<i64>, out: Ptr<i128>| {
                 let first = Int128::from(n) * 1000;
@@ -213,6 +213,14 @@ fn wide_integers() {
                 assert_eq!(f.call(low, high, shift, true).unwrap(), (y >> 64) as u64 ^ sign);
             }
         }
+        let larger = engine
+            .compile_fn(|x: Val<i64>| {
+                let (x, bound) = (Int128::from(x), Int128::from(-(1 << 70)));
+                if_else((x * x).gt(1 << 80), || x * x, || bound).high()
+            })
+            .unwrap();
+        assert_eq!(larger.call(1 << 41).unwrap(), 1 << 18);
+        assert_eq!(larger.call(3).unwrap(), -(1 << 6));
         let divide = engine.compile_fn(|x: Val<i64>| (Int128::from(5) / x).low()).unwrap();
         assert_eq!(divide.call(2).unwrap(), 2);
         assert!(matches!(divide.call(0), Err(Error::Exception(_))));
@@ -341,7 +349,7 @@ fn vectors_keep_their_values() {
     on_every_backend(|engine| {
         let f = engine
             .compile_fn(|x: Val<i32>| {
-                // more than the 32 vectors that the library remembers are made before the first is used again
+                // many vectors are made before the first is used again
                 let first = Vector::splat(x);
                 let (last, before) = (VectorVar::new(0), VectorVar::new(0));
                 for_(0, 100, |i| {

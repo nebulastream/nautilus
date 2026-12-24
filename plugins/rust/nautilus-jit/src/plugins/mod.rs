@@ -5,6 +5,8 @@ use crate::sys;
 
 #[cfg(feature = "builtin")]
 pub mod builtin;
+#[cfg(any(feature = "simd", feature = "builtin"))]
+mod extension;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 #[cfg(feature = "profiling")]
@@ -34,14 +36,19 @@ pub unsafe fn intrinsic<R: crate::HostReturn, Args>(name: &str, arguments: impl 
     R::staged(raw_intrinsic(name, arguments.values().as_slice()))
 }
 
+#[track_caller]
+fn missing(name: &str) {
+    let plugin = name.split('.').next().unwrap_or_default();
+    reject(format!(
+        "libnautilus-c has no `{name}`: it needs the plugin `{plugin}` (-DNAUTILUS_C_API_PLUGINS=all)"
+    ));
+}
+
 /// The types of the arguments are checked by the library.
 #[track_caller]
 pub(crate) fn raw_intrinsic(name: &str, arguments: &[sys::NautilusValue]) -> sys::NautilusValue {
     if !has_intrinsic(name) {
-        let plugin = name.split('.').next().unwrap_or_default();
-        reject(format!(
-            "libnautilus-c has no `{name}`: it needs the plugin `{plugin}` (-DNAUTILUS_C_API_PLUGINS=all)"
-        ));
+        missing(name);
         return sys::NautilusValue { id: 0, function: 0 };
     }
     // SAFETY: the function is being built

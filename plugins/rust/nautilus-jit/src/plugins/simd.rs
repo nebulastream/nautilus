@@ -16,25 +16,34 @@
 //! # Ok(())
 //! # }
 //! ```
+use super::extension::{assign, constant, extension_type, operation, variable};
 use super::raw_intrinsic;
 use crate::control_flow::{for_, for_step, if_, Merge};
-use crate::ptr::{stack_array, ConstPtr, Ptr};
+use crate::ptr::{ConstPtr, Ptr};
 use crate::slice::{Slice, SliceMut};
 use crate::sys;
-use crate::types::{operand, Integer, IntoVal, Number, Signed};
+use crate::types::{operand, Integer, IntoVal, Number, Scalar, Signed};
 use crate::val::Val;
 use std::fmt;
+use std::marker::PhantomData;
 use std::ops;
 
 /// The element of a vector: `f32`, `f64`, `i32` or `i64`.
 pub trait Element: Number + Signed + crate::Castable {
     #[doc(hidden)]
     const NAME: &'static str;
+    #[doc(hidden)]
+    const IS_INTEGER: bool;
 }
 macro_rules! element {
-    ($($type:ident)*) => { $(impl Element for $type { const NAME: &'static str = stringify!($type); })* };
+    ($($type:ident $is_integer:literal)*) => {$(
+        impl Element for $type {
+            const NAME: &'static str = stringify!($type);
+            const IS_INTEGER: bool = $is_integer;
+        }
+    )*};
 }
-element!(f32 f64 i32 i64);
+element!(f32 false f64 false i32 true i64 true);
 /// `f32` or `f64`.
 pub trait FloatElement: Element + crate::Float {}
 impl FloatElement for f32 {}
@@ -47,19 +56,35 @@ pub fn lanes<T: Element>() -> usize {
     unsafe { sys::nautilus_simd_vector_bytes() / size_of::<T>() }
 }
 
+fn name_of<T: Element>(operation: &str) -> String {
+    format!("simd.{operation}_{}x{}", T::NAME, lanes::<T>())
+}
 #[track_caller]
-fn call<T: Element>(operation: &str, arguments: &[sys::NautilusValue]) -> sys::NautilusValue {
-    raw_intrinsic(&format!("simd.{operation}_{}x{}", T::NAME, lanes::<T>()), arguments)
+fn call<T: Element, R: Scalar>(name: &str, operands: &[sys::NautilusValue]) -> Val<R> {
+    Val::from_raw(operation(&name_of::<T>(name), R::TYPE, operands))
+}
+/// An operation without a result.
+#[track_caller]
+fn write<T: Element>(name: &str, operands: &[sys::NautilusValue]) {
+    operation(
+        &name_of::<T>(name),
+        sys::NAUTILUS_TYPE_VOID as sys::NautilusType,
+        operands,
+    );
+}
+#[track_caller]
+fn vector_type<T: Element>() -> sys::NautilusType {
+    extension_type(&format!("simd.vec<{},{}>", T::NAME, lanes::<T>()))
 }
 
-/// A vector of [`lanes`] elements. It lives in the frame of the function, and like [`Val`] never changes.
+/// A vector of [`lanes`] elements, which like a [`Val`] never changes.
 #[must_use = "a value that nothing uses is computed for nothing"]
-pub struct Vector<T>(Ptr<T>);
+pub struct Vector<T>(sys::NautilusValue, PhantomData<*const T>);
 /// What a comparison of vectors gives: a `bool` for each element.
 #[must_use = "a value that nothing uses is computed for nothing"]
 pub struct Mask<T>(Vector<T>);
 /// A vector that is changed in a loop or a branch.
-pub struct VectorVar<T>(Ptr<T>);
+pub struct VectorVar<T>(sys::NautilusValue, PhantomData<*const T>);
 
 macro_rules! handle {
     ($($name:ident)*) => {$(
@@ -71,32 +96,35 @@ macro_rules! handle {
         impl<T> Copy for $name<T> {}
         impl<T> fmt::Debug for $name<T> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(f, "{}({:?})", stringify!($name), self.0)
+                write!(f, concat!(stringify!($name), "<{}>(%{})"), std::any::type_name::<T>(), self.raw().id)
             }
         }
     )*};
 }
 handle!(Vector Mask VectorVar);
 
-impl<T: Element> Vector<T> {
+impl<T> Vector<T> {
     fn raw(self) -> sys::NautilusValue {
-        self.0.raw()
+        self.0
     }
-    /// What an operation returned: a pointer to memory that later operations use again, so the vector is copied out of
-    /// it. A backend with instructions for vectors makes a register of both.
-    #[track_caller]
-    fn copied(result: sys::NautilusValue) -> Self {
-        let slot = stack_array::<T>(lanes::<T>());
-        call::<T>("store", &[slot.raw(), result]);
-        Vector(slot)
+    fn from_raw(raw: sys::NautilusValue) -> Self {
+        Vector(raw, PhantomData)
     }
+}
+impl<T: Element> Vector<T> {
     #[track_caller]
-    fn make(operation: &str, arguments: &[sys::NautilusValue]) -> Self {
-        Vector::copied(call::<T>(operation, arguments))
+    fn make(name: &str, operands: &[sys::NautilusValue]) -> Self {
+        Vector::from_raw(operation(&name_of::<T>(name), vector_type::<T>(), operands))
     }
     #[track_caller]
-    fn scalar(self, operation: &str) -> Val<T> {
-        Val::from_raw(call::<T>(operation, &[self.raw()]))
+    fn quotient(self, divisor: Self) -> Self {
+        let operands = [self.raw(), divisor.raw()];
+        if T::IS_INTEGER {
+            // it may throw, which an operation must not
+            Vector::from_raw(raw_intrinsic(&name_of::<T>("div"), &operands))
+        } else {
+            Vector::make("div", &operands)
+        }
     }
 
     /// `value` in every element.
@@ -118,7 +146,7 @@ impl<T: Element> Vector<T> {
     /// As for [`Ptr::store`](Val::store), for [`lanes`] elements.
     #[track_caller]
     pub unsafe fn store(self, pointer: Ptr<T>) {
-        call::<T>("store", &[pointer.raw(), self.raw()]);
+        write::<T>("store", &[pointer.raw(), self.raw()]);
     }
     /// Reads `base[indices[i]]` for every element `i`.
     ///
@@ -134,7 +162,7 @@ impl<T: Element> Vector<T> {
     /// As for [`gather`](Self::gather), with a `base` that is valid for writing.
     #[track_caller]
     pub unsafe fn scatter(self, base: Ptr<T>, indices: impl Into<ConstPtr<i32>>) {
-        call::<T>("scatter", &[base.raw(), indices.into().raw(), self.raw()]);
+        write::<T>("scatter", &[base.raw(), indices.into().raw(), self.raw()]);
     }
     /// Writes the elements that `mask` selects one behind the other, and returns their number.
     ///
@@ -142,15 +170,14 @@ impl<T: Element> Vector<T> {
     /// `target` is valid for writing [`lanes`] elements, however many are selected.
     #[track_caller]
     pub unsafe fn compress_store(self, mask: Mask<T>, target: Ptr<T>) -> Val<usize> {
-        let count = call::<T>("compress_store", &[target.raw(), mask.0.raw(), self.raw()]);
-        Val::<i32>::from_raw(count).cast()
+        call::<T, i32>("compress_store", &[target.raw(), mask.raw(), self.raw()]).cast()
     }
 
     /// The element `index`, which the compiled code takes modulo the number of elements.
     #[track_caller]
     pub fn extract(self, index: impl IntoVal<i32>) -> Val<T> {
         let index = index.into_val() & (lanes::<T>() as i32 - 1);
-        Val::from_raw(call::<T>("extract", &[self.raw(), index.raw()]))
+        call::<T, T>("extract", &[self.raw(), index.raw()])
     }
     /// The vector with another element `index`, taken modulo the number of elements.
     #[track_caller]
@@ -170,24 +197,31 @@ impl<T: Element> Vector<T> {
             indices.iter().all(|&i| 0 <= i && (i as usize) < 2 * lanes),
             "an index outside of both vectors"
         );
-        let indices = crate::constant_slice(indices).as_ptr();
-        Vector::make("shuffle", &[self.raw(), other.raw(), indices.raw()])
+        // the operation takes them as a constant vector, of integers as wide as the elements
+        let indices = if size_of::<T>() == 4 {
+            let bytes: Vec<u8> = indices.iter().flat_map(|i| i.to_ne_bytes()).collect();
+            constant(vector_type::<i32>(), &bytes)
+        } else {
+            let bytes: Vec<u8> = indices.iter().flat_map(|&i| i64::from(i).to_ne_bytes()).collect();
+            constant(vector_type::<i64>(), &bytes)
+        };
+        Vector::make("shuffle", &[self.raw(), other.raw(), indices])
     }
 
     /// The sum of the elements.
     #[track_caller]
     pub fn reduce_sum(self) -> Val<T> {
-        self.scalar("reduce_add")
+        call::<T, T>("reduce_add", &[self.raw()])
     }
     /// The smallest element.
     #[track_caller]
     pub fn reduce_min(self) -> Val<T> {
-        self.scalar("reduce_min")
+        call::<T, T>("reduce_min", &[self.raw()])
     }
     /// The largest element.
     #[track_caller]
     pub fn reduce_max(self) -> Val<T> {
-        self.scalar("reduce_max")
+        call::<T, T>("reduce_max", &[self.raw()])
     }
     /// The absolute values.
     #[track_caller]
@@ -247,12 +281,18 @@ operators! {
     Add add "add" Number;
     Sub sub "sub" Number;
     Mul mul "mul" Number;
-    Div div "div" Number;
     BitAnd bitand "and" Integer;
     BitOr bitor "or" Integer;
     BitXor bitxor "xor" Integer;
     Shl shl "shl" Integer;
     Shr shr "shr" Integer;
+}
+impl<T: Element, R: IntoVector<T>> ops::Div<R> for Vector<T> {
+    type Output = Vector<T>;
+    #[track_caller]
+    fn div(self, other: R) -> Vector<T> {
+        self.quotient(other.into_vector())
+    }
 }
 impl<T: Element> ops::Neg for Vector<T> {
     type Output = Vector<T>;
@@ -300,7 +340,7 @@ impl<T: Element> Mask<T> {
     #[track_caller]
     pub fn select(self, a: impl IntoVector<T>, b: impl IntoVector<T>) -> Vector<T> {
         let (a, b) = (a.into_vector(), b.into_vector());
-        Vector::make("blend", &[self.0.raw(), a.raw(), b.raw()])
+        Vector::make("blend", &[self.raw(), a.raw(), b.raw()])
     }
     /// How many elements are true.
     #[track_caller]
@@ -326,7 +366,7 @@ macro_rules! mask_operators {
             type Output = Mask<T>;
             #[track_caller]
             fn $method(self, other: Mask<T>) -> Mask<T> {
-                Mask(Vector::make($name, &[self.0.raw(), other.0.raw()]))
+                Mask(Vector::make($name, &[self.raw(), other.raw()]))
             }
         }
     )*};
@@ -337,25 +377,31 @@ mask_operators! {
     BitXor bitxor "xor";
 }
 
+impl<T> Mask<T> {
+    fn raw(self) -> sys::NautilusValue {
+        self.0.raw()
+    }
+}
+impl<T> VectorVar<T> {
+    fn raw(self) -> sys::NautilusValue {
+        self.0
+    }
+}
 impl<T: Element> VectorVar<T> {
     /// A variable that starts with `initial`.
     #[track_caller]
     pub fn new(initial: impl IntoVector<T>) -> Self {
-        let variable = VectorVar(stack_array(lanes::<T>()));
-        variable.set(initial);
-        variable
+        VectorVar(variable(initial.into_vector().raw()), PhantomData)
     }
     /// The value that it has now.
     #[track_caller]
     pub fn get(self) -> Vector<T> {
-        // SAFETY: the slot is ours, and written since `new`
-        unsafe { Vector::load(self.0) }
+        Vector::from_raw(variable(self.0))
     }
     /// Gives it another value.
     #[track_caller]
     pub fn set(self, new: impl IntoVector<T>) {
-        // SAFETY: the slot is ours
-        unsafe { new.into_vector().store(self.0) };
+        assign(self.0, new.into_vector().raw());
     }
     /// Gives it the value that `f` makes from the one it has.
     #[track_caller]
@@ -368,7 +414,9 @@ impl<T: Element> Merge for Vector<T> {
     type Slot = VectorVar<T>;
     #[track_caller]
     fn slot() -> VectorVar<T> {
-        VectorVar(stack_array(lanes::<T>()))
+        // both arms assign to it, so nothing ever sees this
+        let zeros = vec![0; size_of::<T>() * lanes::<T>()];
+        VectorVar::new(Vector::from_raw(constant(vector_type::<T>(), &zeros)))
     }
     #[track_caller]
     fn put(self, slot: VectorVar<T>) {
