@@ -141,6 +141,7 @@ Common build options (see `CMakeLists.txt` for the full list):
 | `ENABLE_ASMJIT_BACKEND` | ON on x86-64 and AArch64 hosts, OFF elsewhere | Enable the AsmJit backend (the tier-0 default where it exists; `tbc` is the default elsewhere) |
 | `ENABLE_BUILTIN_PLUGIN` | ON | Enable the compiler builtins plugin (memory prefetch) |
 | `ENABLE_GPU_PLUGIN` | OFF | Enable the GPU plugin (kernels on CUDA and Metal devices, and on the host for tests) |
+| `ENABLE_LINT_PLUGIN` | OFF | Enable the clang-tidy checks for code that is traced wrongly ([`plugins/lint`](plugins/lint/README.md)) |
 
 More runnable examples, including backend selection, runtime calls, and
 plugins, are available in [`example/`](example).
