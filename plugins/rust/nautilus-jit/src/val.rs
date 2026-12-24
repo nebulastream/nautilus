@@ -61,6 +61,12 @@ impl<T: Scalar> From<Var<T>> for Val<T> {
     }
 }
 
+impl<T: 'static> From<Val<*mut T>> for Val<*const T> {
+    fn from(pointer: Val<*mut T>) -> Self {
+        pointer.cast_const()
+    }
+}
+
 impl<T: Scalar> Var<T> {
     /// A variable that starts with `initial`.
     #[track_caller]
@@ -185,6 +191,19 @@ macro_rules! prefix {
         }
     )*};
 }
+macro_rules! integer_abs {
+    ($($type:ident)*) => {$(
+        impl Val<$type> {
+            /// The absolute value, which wraps around for the smallest one.
+            #[track_caller]
+            pub fn abs(self) -> Self {
+                select(self.lt(0), -self, self)
+            }
+        }
+    )*};
+}
+integer_abs!(i8 i16 i32 i64 isize);
+
 prefix! {
     Neg neg nautilus_build_neg Signed;
     Not not nautilus_build_not Bits;

@@ -1,12 +1,27 @@
 //! The function that is being built on this thread. Values and control flow refer to it, so that staged code needs no
 //! builder argument.
 use crate::sys;
+use std::any::Any;
 use std::cell::RefCell;
 use std::panic::Location;
+use std::sync::Arc;
+
+/// Memory that compiled code refers to.
+pub(crate) type Shared = Arc<dyn Any + Send + Sync>;
+
+/// The module of a function that is being built.
+#[derive(Clone, Copy)]
+pub(crate) struct Within {
+    pub id: u64,
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    pub raw: sys::NautilusModuleRef,
+}
 
 struct Building {
     function: sys::NautilusFunctionRef,
-    module: u64,
+    module: Within,
+    /// What the code refers to by address.
+    keep: Vec<Shared>,
     failed_at: Option<&'static Location<'static>>,
     /// An error that this crate found, which the library does not know of.
     error: Option<String>,
@@ -33,10 +48,21 @@ pub(crate) fn current() -> sys::NautilusFunctionRef {
     with(|building| building.function)
 }
 
-/// The identity of the module that the function is in.
+/// The module that the function is in.
 #[track_caller]
-pub(crate) fn current_module() -> u64 {
+pub(crate) fn current_module() -> Within {
     with(|building| building.module)
+}
+
+/// Keeps something alive for as long as the code of the function.
+#[cfg(feature = "specialization")]
+#[track_caller]
+pub(crate) fn keep(memory: Shared) {
+    with(|building| {
+        if !building.keep.iter().any(|kept| Arc::ptr_eq(kept, &memory)) {
+            building.keep.push(memory);
+        }
+    });
 }
 
 /// Remembers the place of the first builder call that fails; the library keeps its error.
@@ -100,11 +126,18 @@ pub(crate) fn scope<R>(body: impl FnOnce() -> R) -> R {
     body()
 }
 
-/// What became of a function: the first place that failed, and the error if the library does not have it.
-pub(crate) type Outcome = (Option<&'static Location<'static>>, Option<String>);
+/// What became of a function.
+#[derive(Default)]
+pub(crate) struct Outcome {
+    /// The first place that failed.
+    pub failed_at: Option<&'static Location<'static>>,
+    /// The error, if the library does not have it.
+    pub error: Option<String>,
+    pub keep: Vec<Shared>,
+}
 
 /// Runs `body`, which builds `function`.
-pub(crate) fn build(function: sys::NautilusFunctionRef, module: u64, body: impl FnOnce()) -> Outcome {
+pub(crate) fn build(function: sys::NautilusFunctionRef, module: Within, body: impl FnOnce()) -> Outcome {
     struct Pop;
     impl Drop for Pop {
         fn drop(&mut self) {
@@ -115,6 +148,7 @@ pub(crate) fn build(function: sys::NautilusFunctionRef, module: u64, body: impl 
         building.borrow_mut().push(Building {
             function,
             module,
+            keep: Vec::new(),
             failed_at: None,
             error: None,
             generic: false,
@@ -122,5 +156,9 @@ pub(crate) fn build(function: sys::NautilusFunctionRef, module: u64, body: impl 
     });
     let _pop = Pop; // also if the body panics
     body();
-    with(|building| (building.failed_at, building.error.take()))
+    with(|building| Outcome {
+        failed_at: building.failed_at,
+        error: building.error.take(),
+        keep: std::mem::take(&mut building.keep),
+    })
 }

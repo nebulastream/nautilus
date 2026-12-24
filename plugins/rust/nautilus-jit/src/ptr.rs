@@ -80,6 +80,38 @@ impl<T: Scalar> Val<*mut T> {
     }
 }
 
+impl<T: 'static> Val<*mut T> {
+    #[track_caller]
+    fn core(self, name: &str, second: sys::NautilusValue, count: impl IntoVal<usize>) {
+        let bytes = count.into_val() * size_of::<T>();
+        crate::plugins::raw_intrinsic(name, &[self.raw(), second, bytes.raw()]);
+    }
+    /// Copies `count` elements from `source` to here, as `memmove` does.
+    ///
+    /// # Safety
+    /// As for [`std::ptr::copy`], without the need for alignment.
+    #[track_caller]
+    pub unsafe fn copy_from(self, source: impl Into<ConstPtr<T>>, count: impl IntoVal<usize>) {
+        self.core("core.memmove", source.into().raw(), count);
+    }
+    /// Copies `count` elements from `source` to here, as `memcpy` does.
+    ///
+    /// # Safety
+    /// As for [`std::ptr::copy_nonoverlapping`], without the need for alignment.
+    #[track_caller]
+    pub unsafe fn copy_from_nonoverlapping(self, source: impl Into<ConstPtr<T>>, count: impl IntoVal<usize>) {
+        self.core("core.memcpy", source.into().raw(), count);
+    }
+    /// Sets every byte of `count` elements to `byte`.
+    ///
+    /// # Safety
+    /// As for [`std::ptr::write_bytes`], without the need for alignment.
+    #[track_caller]
+    pub unsafe fn write_bytes(self, byte: impl IntoVal<u8>, count: impl IntoVal<usize>) {
+        self.core("core.memset", byte.into_val().cast::<i32>().raw(), count);
+    }
+}
+
 #[doc(hidden)]
 pub trait PointerTo<T> {
     type To<U: 'static>;

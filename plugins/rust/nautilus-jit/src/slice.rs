@@ -95,6 +95,10 @@ macro_rules! slice {
             pub fn len(self) -> Val<usize> {
                 self.length
             }
+            #[cfg(feature = "simd")]
+            pub(crate) fn pointer(self) -> Val<*$pointer T> {
+                self.pointer
+            }
             /// Whether there is no element.
             #[track_caller]
             pub fn is_empty(self) -> Val<bool> {

@@ -62,7 +62,7 @@ impl<S> fmt::Debug for FunctionRef<S> {
 impl<S> FunctionRef<S> {
     #[track_caller]
     pub(crate) fn raw_in_current_module(self) -> Option<sys::NautilusFunctionRef> {
-        if self.module == current_module() {
+        if self.module == current_module().id {
             return Some(self.raw);
         }
         reject("the function belongs to another module: `import` calls a function of a named module");

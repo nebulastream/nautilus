@@ -1,5 +1,6 @@
 //! Engines and their options.
 use crate::binding::Binding;
+use crate::context::Shared;
 use crate::error::{check, last_error, string_ref, text, Result};
 use crate::executable::{Executable, Loaded};
 use crate::function::{Function, StagedFunction};
@@ -7,11 +8,8 @@ use crate::image::Image;
 use crate::module::{check_version, Declared, Module};
 use crate::symbols::{namer, resolver, Symbols};
 use crate::sys;
-use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
-
-type Shared = Arc<dyn Any + Send + Sync>;
 
 /// The value of an option: a `bool`, an `i32`, an `f64` or a string, as the option has it.
 pub trait OptionValue {
@@ -251,7 +249,7 @@ impl Engine {
     fn compile_module(&self, module: &Module, options: Option<&Options>) -> Result<Executable> {
         let overrides = options.map_or(std::ptr::null_mut(), Options::raw);
         let raw = unsafe { sys::nautilus_engine_compile(self.raw(), module.raw(), overrides) };
-        self.executable(raw, options, module.id(), module.functions())
+        self.executable(raw, options, module.id(), module.functions(), module.keep())
     }
 
     /// Compiles a saved module. [`Executable::find`] finds its functions.
@@ -263,7 +261,7 @@ impl Engine {
     pub unsafe fn load(&self, image: &Image, options: &Options) -> Result<Executable> {
         let bytes = image.as_bytes();
         let raw = unsafe { sys::nautilus_engine_load(self.raw(), bytes.as_ptr().cast(), bytes.len(), options.raw()) };
-        self.executable(raw, Some(options), 0, &[])
+        self.executable(raw, Some(options), 0, &[], &[])
     }
 
     fn executable(
@@ -272,11 +270,13 @@ impl Engine {
         options: Option<&Options>,
         module: u64,
         functions: &[Declared],
+        memory: &[Shared],
     ) -> Result<Executable> {
         if raw.is_null() {
             return Err(last_error());
         }
         let mut keep = self.0.keep.clone();
+        keep.extend_from_slice(memory);
         keep.extend(options.iter().flat_map(|options| options.keep.iter().cloned()));
         // SAFETY: the executable is ours
         Ok(Executable(Arc::new(unsafe {

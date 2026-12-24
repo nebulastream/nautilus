@@ -1,5 +1,5 @@
 //! Modules: functions that are compiled together.
-use crate::context::build;
+use crate::context::{build, Shared, Within};
 use crate::error::{check, last_error, owned_text, string_ref, Error, Result};
 use crate::function::{FunctionRef, Signature, StagedFunction};
 use crate::sys;
@@ -35,6 +35,8 @@ pub struct Module {
     raw: sys::NautilusModuleRef,
     id: u64,
     functions: Vec<Declared>,
+    /// What the code refers to by address, for the executables.
+    keep: Vec<Shared>,
 }
 // SAFETY: a module is used by one thread at a time, not always the same one (nautilus/c/common.h)
 unsafe impl Send for Module {}
@@ -78,6 +80,7 @@ impl Module {
             raw,
             id: IDS.fetch_add(1, Ordering::Relaxed),
             functions: Vec::new(),
+            keep: Vec::new(),
         }
     }
 
@@ -98,13 +101,16 @@ impl Module {
     pub(crate) fn functions(&self) -> &[Declared] {
         &self.functions
     }
+    pub(crate) fn keep(&self) -> &[Shared] {
+        &self.keep
+    }
     /// Gives the module to C code, which disposes it.
     #[cfg(feature = "specialization")]
-    pub(crate) fn into_raw(self) -> sys::NautilusModuleRef {
-        let module = std::mem::ManuallyDrop::new(self);
-        // SAFETY: the fields are moved out of an object that is not dropped
-        unsafe { drop(std::ptr::read(&module.functions)) };
-        module.raw
+    pub(crate) fn into_parts(self) -> (sys::NautilusModuleRef, Vec<Declared>, Vec<Shared>) {
+        let mut module = std::mem::ManuallyDrop::new(self);
+        let functions = std::mem::take(&mut module.functions);
+        let keep = std::mem::take(&mut module.keep);
+        (module.raw, functions, keep)
     }
 
     /// Adds a function and builds it by running `body` once. The signature comes from the parameters of `body`.
@@ -189,15 +195,22 @@ impl Module {
             let function = self.functions[function.index].name.to_string();
             Error::Build { function, message, at }
         };
-        let (at, error) = build(function.raw, self.id, || body.build());
-        if let Some(message) = error {
+        let within = Within {
+            id: self.id,
+            raw: self.raw,
+        };
+        let built = build(function.raw, within, || body.build());
+        let at = built.failed_at;
+        if let Some(message) = built.error {
             // it stays unfinished: the module cannot be compiled
             return Err(failed(message, at));
         }
         check(unsafe { sys::nautilus_function_finish(function.raw) }).map_err(|error| match error {
             Error::Build { .. } | Error::Internal(_) => error,
             other => failed(other.to_string(), at),
-        })
+        })?;
+        self.keep.extend(built.keep);
+        Ok(())
     }
 
     /// The module as text, in the intermediate representation of Nautilus, for debugging. No function can be added

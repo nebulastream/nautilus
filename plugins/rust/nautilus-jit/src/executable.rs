@@ -1,4 +1,5 @@
 //! Compiled modules.
+use crate::context::Shared;
 use crate::error::{last_error, owned_text, string_ref, text, Error, Result};
 use crate::function::{Function, FunctionRef, Signature};
 use crate::image::Image;
@@ -6,7 +7,7 @@ use crate::module::Declared;
 use crate::symbols::{namer, Symbols};
 use crate::sys;
 use crate::types::HostReturn;
-use std::any::{Any, TypeId};
+use std::any::TypeId;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -19,7 +20,7 @@ pub(crate) struct Loaded {
     module: u64,
     functions: Vec<Declared>,
     // dropped after the code
-    _keep: Vec<Arc<dyn Any + Send + Sync>>,
+    _keep: Vec<Shared>,
 }
 // SAFETY: an executable may be used from several threads at once (nautilus/c/common.h)
 unsafe impl Send for Loaded {}
@@ -29,7 +30,7 @@ impl Loaded {
     /// The executable is one that nobody else disposes.
     pub(crate) unsafe fn new(
         raw: sys::NautilusExecutableRef,
-        keep: Vec<Arc<dyn Any + Send + Sync>>,
+        keep: Vec<Shared>,
         module: u64,
         functions: Vec<Declared>,
     ) -> Self {
