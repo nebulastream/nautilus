@@ -12,6 +12,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `inlining` | LLVM-level inlining for the MLIR backend (needs MLIR) |
 | `gpu` | kernels on CUDA and Metal devices, and on the host for tests (`docs/gpu.md`; `ENABLE_GPU_PLUGIN`, off by default) |
 | `profiling` | in-process perf counters and sampling (Linux) |
+| `rust` | not a library but a cargo workspace: the Rust API on `libnautilus-c` (`docs/rust-api.md`; `ENABLE_RUST_PLUGIN`, off by default) |
 
 - Plugins register intrinsics and backend lowerings at static-initialization
   time (see `builtin/src/BuiltinPluginInit.cpp`). A lowering must behave
@@ -74,3 +75,24 @@ the runtime. Kernels exist in the NIR pipeline only; with `tracing.nirTracer=fal
 - **Reference files** in `plugins/gpu/test/data/gpu-tests/`: delete the changed ones, run the test twice, read the diff, and commit
   them on their own.
 - Nothing here can run CUDA. Do not claim more than "compiles with NVRTC, right results on the emulator".
+
+## The Rust API
+
+`plugins/rust/` uses the C API only. What it lacks is added to the C API, not worked around.
+
+| Path | Content |
+|---|---|
+| `plugins/rust/nautilus-jit-sys/` | the bindings, written by `bindgen/generate.sh` and committed, and a build script that finds or builds `libnautilus-c` |
+| `plugins/rust/nautilus-jit/src/context.rs` | the function that is being built, in a thread-local stack; where a mistake was made; what the code has to keep alive |
+| `plugins/rust/nautilus-jit/src/{val,control_flow,slice,ptr,invoke}.rs` | what staged code uses |
+| `plugins/rust/nautilus-jit/src/{engine,module,executable,function}.rs` | what host code uses |
+| `plugins/rust/nautilus-jit/src/plugins/` | one file per plugin, each behind a feature of its name |
+| `plugins/rust/nautilus-jit-macros/` | `#[nautilus_jit::function]`: syntax only, it emits calls of the crate |
+
+- After a change of a header in `nautilus/c/`, run `plugins/rust/bindgen/generate.sh`. CI compares the result.
+- A safe function must not be able to cause undefined behavior, in the program or in the compiled code. If the caller has to
+  promise something, it is `unsafe`.
+- An intrinsic that returns a pointer into a ring of the library (`simd`, 128-bit integers) is copied to a stack slot at once:
+  safe code must not see the value change.
+- Tests run each case on every backend that the library has (`tests/common/mod.rs`). A library with MLIR finds more:
+  the lowerings of the plugins are used there only.

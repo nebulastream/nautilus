@@ -57,6 +57,8 @@ ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXT
 
 FORMAT_CHECK = "./format.sh"
 DOC_CHECK = "python3 tools/doc-check/doc-check.py"
+RUST_TEST = "ctest --test-dir build/<ENABLE_RUST_PLUGIN=ON> -R nautilus-rust-tests --output-on-failure  # docs/rust-api.md"
+RUST_BINDINGS = "plugins/rust/bindgen/generate.sh --check"
 AGENT_SELF_TEST = "python3 tools/agent/affected-tests --self-test"
 
 # (regex over the repository-relative path, targets, checks), most specific first; all matches count.
@@ -64,6 +66,7 @@ RULES = [
     # documents: only the document check applies
     (r"(^|/)(AGENTS|CLAUDE)\.md$|^\.claude/skills/", [], [DOC_CHECK]),
     (r"^docs/options\.md$", [], [DOC_CHECK]),
+    (r"^docs/rust-api\.md$", [], [RUST_TEST]),
     (r"^docs/|\.md$|^LICENSE", [], []),
     (r"^\.claude/|^\.github/|^\.gitignore$|^\.clang", [], []),
     (r"^tools/doc-check/", [], [DOC_CHECK]),
@@ -73,6 +76,9 @@ RULES = [
     (r"(^|/)CMakeLists\.txt$|^cmake/|\.cmake$|^CMakePresets\.json$", ALL, []),
     # the public API: a header change rebuilds almost everything (AGENTS.md §2)
     (r"^nautilus/include/", ALL, []),
+    # the Rust API: the crate, and the C headers that its bindings are made of
+    (r"^plugins/rust/", [], [RUST_TEST]),
+    (r"^(nautilus|plugins/[^/]+)/include/nautilus/c/|^plugins/rust/bindgen/", [], [RUST_BINDINGS, RUST_TEST]),
     # the library, by subsystem
     (r"^nautilus/src/nautilus/nir/", [NIR, EXECUTION, TRACING], []),
     (r"^nautilus/src/nautilus/(api/c/|tracing/nir/)", [C_API], []),
@@ -205,6 +211,8 @@ def self_test():
         (["nautilus/test/val-tests/ValueTest.cpp"], [VALUE], [FORMAT_CHECK]),
         (["nautilus/test/data/after_constant_folding/x.ir"], [TRACING], []),
         (["nautilus/test/data/nir-conformance/a.nir"], [NIR], []),
+        (["plugins/rust/nautilus-jit/src/val.rs"], [], [RUST_TEST]),
+        (["plugins/simd/include/nautilus/c/simd.h"], ["nautilus-simd-tests"], [FORMAT_CHECK, RUST_BINDINGS, RUST_TEST]),
         (["AGENTS.md"], [], [DOC_CHECK]),
         (["docs/getting-started.md"], [], []),
         (["tools/doc-check/doc-check.py"], [], [DOC_CHECK]),

@@ -11,6 +11,11 @@ foreach (plugin std builtin simd specialization gpu profiling)
         list(APPEND NAUTILUS_RUST_FEATURES ${plugin})
     endif ()
 endforeach ()
+list(LENGTH NAUTILUS_RUST_FEATURES count)
+if (count EQUAL 7)
+    # with all of them, the examples of the guide are tests as well
+    list(APPEND NAUTILUS_RUST_FEATURES plugins)
+endif ()
 list(JOIN NAUTILUS_RUST_FEATURES "," NAUTILUS_RUST_FEATURES)
 
 if (ENABLE_TESTS)
