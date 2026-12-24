@@ -8,6 +8,7 @@
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 #include <mlir/IR/Builders.h>
 #include <mlir/IR/BuiltinAttributes.h>
+#include <mlir/IR/Matchers.h>
 #include <string>
 
 namespace nautilus::compiler::mlir {
@@ -241,6 +242,10 @@ private:
 	M::Value addresses(M::Value base, M::Value offsets) {
 		const auto pointer = M::LLVM::LLVMPointerType::get(b_.getContext());
 		const auto type = M::VectorType::get(typeOf(offsets).getShape(), pointer);
+		if (isNullPointer(base)) {
+			// the offsets are whole addresses: LLVM takes an access through `getelementptr null, x` for undefined
+			return M::LLVM::IntToPtrOp::create(b_, loc_, type, offsets);
+		}
 		return M::LLVM::GEPOp::create(b_, loc_, type, b_.getI8Type(), base, llvm::ArrayRef<M::LLVM::GEPArg> {offsets});
 	}
 
@@ -301,6 +306,11 @@ private:
 };
 
 } // namespace
+
+bool isNullPointer(M::Value pointer) {
+	auto cast = pointer.getDefiningOp<M::LLVM::IntToPtrOp>();
+	return cast && M::matchPattern(cast.getArg(), M::m_Zero());
+}
 
 void registerVectorLowerings(NirExtensionHooks& hooks) {
 	for (unsigned t = 16; t < 256; ++t) {

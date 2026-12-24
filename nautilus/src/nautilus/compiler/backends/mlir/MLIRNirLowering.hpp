@@ -40,6 +40,9 @@ private:
 /// Registers the lowerings of the vector types and operations of the core.
 void registerVectorLowerings(NirExtensionHooks& hooks);
 
+/// Whether the value is the constant null pointer, as `ptr.const null` is lowered.
+bool isNullPointer(::mlir::Value pointer);
+
 /// The MLIR module of a NIR module and the native functions it calls: the JIT resolves `proxySymbols[i]` to
 /// `proxyAddresses[i]`.
 struct MLIRNirModule {

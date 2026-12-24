@@ -14,8 +14,14 @@
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
+#include <random>
 #include <utility>
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace nautilus::compiler {
 
@@ -86,9 +92,16 @@ std::vector<std::string> backends() {
 	return names;
 }
 
-/// Runs `kernel`, compiled with `options`, against the evaluator. Returns what the pass says about the loop.
-std::string check(const VectorKernel& kernel, const std::string& backendName, engine::Options options, int runs) {
-	const auto original = parseKernel(kernel.body);
+struct CompiledKernel {
+	nir::Module original;
+	std::shared_ptr<nir::Module> module; ///< what the backend compiled
+	std::unique_ptr<Executable> code;
+	std::string note; ///< what the pass says about the loop
+};
+
+CompiledKernel compileKernel(const VectorKernel& kernel, const std::string& backendName, engine::Options options) {
+	CompiledKernel result {parseKernel(kernel.body), nullptr, nullptr, ""};
+	const auto& original = result.original;
 	options.setOption("ir.vectorize", true);
 	options.setOption("ir.vectorize.noOverlap", kernel.noOverlap);
 	options.setOption("ir.vectorize.groupUpdates", kernel.noOverlap);
@@ -110,9 +123,17 @@ std::string check(const VectorKernel& kernel, const std::string& backendName, en
 	CompilationStatistics statistics;
 	const nirbackend::HostEnvironment host;
 	const nirbackend::CompileContext context {dumps, options, &statistics, nullptr, host};
-	const auto code = nirbackend::NirBackendRegistry::instance().find(backendName)->compile(module, context);
-	REQUIRE(code != nullptr);
+	result.code = nirbackend::NirBackendRegistry::instance().find(backendName)->compile(module, context);
+	REQUIRE(result.code != nullptr);
+	result.module = module;
+	result.note = notes.empty() ? "" : notes[0];
+	return result;
+}
 
+/// Runs `kernel`, compiled with `options`, against the evaluator. Returns what the pass says about the loop.
+std::string check(const VectorKernel& kernel, const std::string& backendName, const engine::Options& options,
+                  int runs) {
+	const auto [original, module, code, note] = compileKernel(kernel, backendName, options);
 	const bool returnsDouble =
 	    nir::typeOf(original.signatures[original.functions[0].signature].result) == nir::TypeId::F64;
 	std::mt19937_64 random(11);
@@ -127,8 +148,41 @@ std::string check(const VectorKernel& kernel, const std::string& backendName, en
 		REQUIRE((want == got || (returnsDouble && testing::sameWord(want, got))));
 		REQUIRE(std::equal(after.begin(), after.end(), input.memory.begin(), testing::sameWord));
 	}
-	return notes.empty() ? "" : notes[0];
+	return note;
 }
+
+#if defined(__unix__) || defined(__APPLE__)
+
+/// An array that ends where memory that cannot be touched begins, and with `size` a whole page starts there too.
+class GuardedArray {
+public:
+	GuardedArray() : page_(static_cast<size_t>(sysconf(_SC_PAGESIZE))) {
+		void* const p = mmap(nullptr, 3 * page_, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		REQUIRE(p != MAP_FAILED);
+		base_ = static_cast<std::byte*>(p);
+		REQUIRE(mprotect(base_ + page_, page_, PROT_READ | PROT_WRITE) == 0);
+	}
+	~GuardedArray() {
+		munmap(base_, 3 * page_);
+	}
+	GuardedArray(const GuardedArray&) = delete;
+	GuardedArray& operator=(const GuardedArray&) = delete;
+
+	/// The first of `bytes` bytes at the end of the page.
+	[[nodiscard]] std::byte* last(size_t bytes) const {
+		return base_ + 2 * page_ - bytes;
+	}
+	/// An address that faults.
+	[[nodiscard]] std::byte* forbidden() const {
+		return base_ + 2 * page_ + 64;
+	}
+
+private:
+	size_t page_;
+	std::byte* base_;
+};
+
+#endif
 
 } // namespace
 
@@ -170,5 +224,123 @@ TEST_CASE("random vectorized loops on every backend") {
 		}
 	}
 }
+
+#if defined(__unix__) || defined(__APPLE__)
+
+// Any access that the original loop does not make faults: every array ends at a page that is not mapped, the arrays
+// that only kept rows use end with the last kept row, and the pointers of the other rows lead nowhere.
+TEST_CASE("vectorized loops touch only the memory of the rows they keep") {
+	const std::pair<const char*, size_t> types[] = {{"i8", 1},  {"i16", 2}, {"i32", 4},
+	                                                {"i64", 8}, {"f32", 4}, {"f64", 8}};
+	for (const auto& backend : backends()) {
+		for (const std::string isa : {"auto", "avx2", "scalar"}) {
+			if (backend == "cpp" && isa == "avx2") {
+				continue; // no vectors, as with `auto`
+			}
+			for (const auto& [type, size] : types) {
+				for (const bool pointers : {false, true}) {
+					DYNAMIC_SECTION(backend << " " << isa << " " << type << (pointers ? " pointers" : "")) {
+						const std::string t = type, bytes = std::to_string(size);
+						VectorKernel kernel {"guarded", {}, "", true, true, ""};
+						kernel.body = R"(nir 1.0
+
+func export @kernel : (ptr, ptr, ptr, ptr, ptr, i64) -> i64 {
+^b0(%a: ptr, %b: ptr, %q: ptr, %stores: ptr, %out: ptr, %n: i64):
+  br ^head(0:i64, 0:i64)
+^head(%i: i64, %k: i64):
+  %more = cmp.lt.s %i, %n
+  condbr %more, ^row, ^end
+^row:
+  %o = mul %i, 4:i64
+  %pa = add %a, %o
+  %v = load %pa : i32
+  %t = cmp.lt.s %v, 50:i32
+  condbr %t, ^yes, ^join(%k)
+^yes:
+  %oi = mul %i, )" + bytes + R"(:i64
+  %pb = add %b, %oi
+  %w = load %pb : )" + t + "\n" +
+						              (pointers ? "  %o8 = mul %i, 8:i64\n  %pq = add %q, %o8\n  %p = load %pq : ptr\n"
+						                          "  %x = load %p : " +
+						                              t + "\n  %y = add %w, %x\n"
+						                        : "  %y = add %w, %w\n") +
+						              R"(  %ps = add %stores, %oi
+  store %ps, %y
+  %ko = mul %k, )" + bytes + R"(:i64
+  %pk = add %out, %ko
+  store %pk, %w
+  %k1 = add %k, 1:i64
+  br ^join(%k1)
+^join(%k2: i64):
+  %nexti = add %i, 1:i64
+  br ^head(%nexti, %k2)
+^end:
+  ret %k
+}
+)";
+						engine::Options options;
+						options.setOption("ir.vectorize.isa", isa);
+						const auto compiled = compileKernel(kernel, backend, options);
+						INFO(compiled.note << "\n" << nir::print(*compiled.module));
+						if (isa == "scalar") {
+							REQUIRE(compiled.note.find("not vectorized") == std::string::npos);
+						}
+						const GuardedArray column, values, addresses, targets, stores, out;
+						std::mt19937_64 random(5);
+						for (int run = 0; run < 150; ++run) {
+							const size_t rows = random() % 150, dense = random() % 101;
+							std::vector<int32_t> a(rows);
+							size_t kept = 0, end = 0; // the number of kept rows, and the row behind the last of them
+							for (size_t i = 0; i < rows; ++i) {
+								const bool keep = random() % 100 < dense && (run % 2 == 0 || i < rows / 2);
+								a[i] = keep ? 49 - static_cast<int32_t>(random() % 9) : 50;
+								kept += keep;
+								end = keep ? i + 1 : end;
+							}
+							std::vector<std::byte> words(end * size);
+							for (auto& w : words) {
+								w = static_cast<std::byte>(random() % 60);
+							}
+							auto* const pa = column.last(rows * 4);
+							auto* const pb = values.last(end * size);
+							auto* const pq = addresses.last(end * 8);
+							auto* const pt = targets.last(end * size);
+							auto* const ps = stores.last(end * size);
+							auto* const po = out.last(kept * size);
+							std::copy_n(reinterpret_cast<const std::byte*>(a.data()), rows * 4, pa);
+							std::copy_n(words.data(), words.size(), pb);
+							std::copy_n(words.data(), words.size(), pt);
+							for (size_t i = 0; i < end; ++i) {
+								const std::byte* const target =
+								    a[i] < 50 ? pt + (end - 1 - i) * size : targets.forbidden();
+								std::memcpy(pq + i * 8, &target, 8);
+							}
+							std::vector<uint64_t> args;
+							for (const auto* p : {pa, pb, pq, ps, po}) {
+								args.push_back(reinterpret_cast<uint64_t>(p));
+							}
+							args.push_back(rows);
+							std::fill_n(ps, end * size, std::byte {7});
+							std::fill_n(po, kept * size, std::byte {7});
+							const uint64_t want = nir::test::Evaluator(compiled.original).call("kernel", args);
+							const std::vector<std::byte> wantStores(ps, ps + end * size), wantOut(po, po + kept * size);
+							std::fill_n(ps, end * size, std::byte {7});
+							std::fill_n(po, kept * size, std::byte {7});
+							const uint64_t got =
+							    call(*compiled.code, {"", {Arg::Rows}, "", true, true, ""}, false, args);
+							INFO("run " << run << ", " << rows << " rows, " << kept << " kept");
+							REQUIRE(want == kept);
+							REQUIRE(got == kept);
+							REQUIRE(std::equal(wantStores.begin(), wantStores.end(), ps));
+							REQUIRE(std::equal(wantOut.begin(), wantOut.end(), po));
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+#endif
 
 } // namespace nautilus::compiler

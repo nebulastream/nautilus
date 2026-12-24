@@ -885,6 +885,11 @@ private:
 		if (static_cast<N>(inst.op) == N::Sub) {
 			offset = M::arith::SubIOp::create(builder_, loc_, intConstant(TypeId::I64, 0), offset);
 		}
+		if (isNullPointer(val(inst.a))) {
+			// an address made from a number: LLVM takes an access through `getelementptr null, x` for undefined
+			bind(id, M::LLVM::IntToPtrOp::create(builder_, loc_, ptrType(), offset));
+			return;
+		}
 		bind(id, M::LLVM::GEPOp::create(builder_, loc_, ptrType(), builder_.getI8Type(), val(inst.a),
 		                                llvm::ArrayRef<M::Value> {offset}));
 	}

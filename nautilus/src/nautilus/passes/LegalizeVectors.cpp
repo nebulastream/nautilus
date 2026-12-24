@@ -5,6 +5,7 @@
 #include <array>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 
 // The expansion of the core's vector operations (04-extensions.md §3.3: every extension operation has one). A target
 // without vector registers gets scalars only: every vector value becomes one value per lane, block arguments included.
@@ -62,6 +63,13 @@ public:
 	uint64_t run() {
 		const bool split = target_.isa == VectorTarget::Isa::None;
 		std::vector<MInst> entry; // the frame slots, if any are used
+		for (const auto& block : fn_.blocks) {
+			for (const auto& mi : block.insts) {
+				if (static_cast<Op>(mi.inst.op) == Op::PtrConst && mi.inst.a == NONE) {
+					nulls_.insert(mi.uid);
+				}
+			}
+		}
 		for (auto& block : fn_.blocks) {
 			std::vector<MInst> old = std::move(block.insts);
 			block.insts.clear();
@@ -113,6 +121,7 @@ private:
 	std::vector<std::vector<Ref>> lanes_;        ///< per uid: the lanes of an expanded vector value
 	std::map<Ref, std::vector<Ref>> extracted_;  ///< the lanes read from a vector register in the current block
 	std::unordered_map<uint32_t, Ref> replaced_; ///< a scalar result and what it is now
+	std::unordered_set<Ref> nulls_;              ///< the values that are `ptr.const null`
 	Ref zero_ = NONE, sink_ = NONE;
 	uint64_t expanded_ = 0;
 
@@ -135,6 +144,13 @@ private:
 			}
 		}
 		return known;
+	}
+
+	/// `base + offset`. From a null base the offset is the whole address, and it becomes a pointer by a cast: compilers
+	/// take an access through `null + x` for undefined.
+	Ref place(Ref base, Ref offset) {
+		return nulls_.count(base) != 0 ? e_.cast(offset, TypeId::Ptr, static_cast<uint8_t>(nir::CastKind::IntToPtr))
+		                               : e_.add(base, offset);
 	}
 
 	/// The address a lane reads or writes: its own when it is on, else a slot of the frame.
@@ -291,7 +307,7 @@ private:
 		case VOp::Gather: {
 			const auto offset = lanesOf(inst.b), m = lanesOf(inst.c);
 			for (uint32_t k = 0; k < shape.lanes; ++k) {
-				result.push_back(e_.load(shape.elem, address(m[k], e_.add(inst.a, offset[k]), zero_)));
+				result.push_back(e_.load(shape.elem, address(m[k], place(inst.a, offset[k]), zero_)));
 			}
 			break;
 		}
@@ -324,7 +340,7 @@ private:
 		case VOp::Scatter: {
 			const auto offset = lanesOf(mi.list[2]), v = lanesOf(mi.list[3]), m = lanesOf(mi.list[4]);
 			for (uint32_t k = 0; k < v.size(); ++k) {
-				const Ref to = address(m[k], e_.add(mi.list[1], offset[k]), sink_);
+				const Ref to = address(m[k], place(mi.list[1], offset[k]), sink_);
 				const auto elem = e_.typeOf(v[k]);
 				e_.store(to, inst.flags == 0 ? v[k] : e_.op(Op::Add, elem, e_.load(elem, to), v[k]));
 			}
