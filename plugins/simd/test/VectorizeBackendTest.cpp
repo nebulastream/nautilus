@@ -236,7 +236,10 @@ TEST_CASE("vectorized loops on every backend") {
 					const auto note = check(kernel, backend, options, runs);
 					INFO(note);
 					if (isa == "scalar" || isa == "calls" || (isa == "neon" && backend != "cpp")) {
-						CHECK((note.find("not vectorized") == std::string::npos) == kernel.vectorized);
+						// (LLVM vectorizes plain loops itself, and the pass leaves them to it)
+						const bool left = isa == "neon" && backend == "mlir" &&
+						                  note.find("which the backend vectorizes") != std::string::npos;
+						CHECK((note.find("not vectorized") == std::string::npos || left) == kernel.vectorized);
 					}
 				}
 			}
