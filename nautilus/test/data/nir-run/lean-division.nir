@@ -1,0 +1,3911 @@
+; Written by `lake exe nircheck --write` in verification/ (Nir/Vectors.lean); do not edit.
+; Division by constants: the results are those of the semantics in verification/Nir/Semantics.lean.
+nir 1.0
+
+func export @div_s_8_0 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, 1:i8
+  ret %1
+}
+; run @div_s_8_0(0) = 0
+; run @div_s_8_0(1) = 1
+; run @div_s_8_0(2) = 2
+; run @div_s_8_0(3) = 3
+; run @div_s_8_0(-1) = -1
+; run @div_s_8_0(-128) = -128
+; run @div_s_8_0(127) = 127
+; run @div_s_8_0(-17) = -17
+
+func export @div_s_8_1 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, 2:i8
+  ret %1
+}
+; run @div_s_8_1(0) = 0
+; run @div_s_8_1(2) = 1
+; run @div_s_8_1(1) = 0
+; run @div_s_8_1(5) = 2
+; run @div_s_8_1(6) = 3
+; run @div_s_8_1(-2) = -1
+; run @div_s_8_1(-1) = 0
+; run @div_s_8_1(-128) = -64
+; run @div_s_8_1(127) = 63
+; run @div_s_8_1(-34) = -17
+
+func export @div_s_8_2 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, 3:i8
+  ret %1
+}
+; run @div_s_8_2(0) = 0
+; run @div_s_8_2(3) = 1
+; run @div_s_8_2(2) = 0
+; run @div_s_8_2(8) = 2
+; run @div_s_8_2(9) = 3
+; run @div_s_8_2(-3) = -1
+; run @div_s_8_2(-1) = 0
+; run @div_s_8_2(-128) = -42
+; run @div_s_8_2(127) = 42
+; run @div_s_8_2(-51) = -17
+
+func export @div_s_8_3 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, 5:i8
+  ret %1
+}
+; run @div_s_8_3(0) = 0
+; run @div_s_8_3(5) = 1
+; run @div_s_8_3(4) = 0
+; run @div_s_8_3(14) = 2
+; run @div_s_8_3(15) = 3
+; run @div_s_8_3(-5) = -1
+; run @div_s_8_3(-1) = 0
+; run @div_s_8_3(-128) = -25
+; run @div_s_8_3(127) = 25
+; run @div_s_8_3(-68) = -13
+
+func export @div_s_8_4 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, 7:i8
+  ret %1
+}
+; run @div_s_8_4(0) = 0
+; run @div_s_8_4(7) = 1
+; run @div_s_8_4(6) = 0
+; run @div_s_8_4(20) = 2
+; run @div_s_8_4(21) = 3
+; run @div_s_8_4(-7) = -1
+; run @div_s_8_4(-1) = 0
+; run @div_s_8_4(-128) = -18
+; run @div_s_8_4(127) = 18
+; run @div_s_8_4(-85) = -12
+
+func export @div_s_8_5 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, 10:i8
+  ret %1
+}
+; run @div_s_8_5(0) = 0
+; run @div_s_8_5(10) = 1
+; run @div_s_8_5(9) = 0
+; run @div_s_8_5(29) = 2
+; run @div_s_8_5(30) = 3
+; run @div_s_8_5(-10) = -1
+; run @div_s_8_5(-1) = 0
+; run @div_s_8_5(-128) = -12
+; run @div_s_8_5(127) = 12
+; run @div_s_8_5(-102) = -10
+
+func export @div_s_8_6 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, 64:i8
+  ret %1
+}
+; run @div_s_8_6(0) = 0
+; run @div_s_8_6(64) = 1
+; run @div_s_8_6(63) = 0
+; run @div_s_8_6(-65) = -1
+; run @div_s_8_6(-64) = -1
+; run @div_s_8_6(-1) = 0
+; run @div_s_8_6(-128) = -2
+; run @div_s_8_6(127) = 1
+; run @div_s_8_6(-119) = -1
+
+func export @div_s_8_7 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, 100:i8
+  ret %1
+}
+; run @div_s_8_7(0) = 0
+; run @div_s_8_7(100) = 1
+; run @div_s_8_7(99) = 0
+; run @div_s_8_7(43) = 0
+; run @div_s_8_7(44) = 0
+; run @div_s_8_7(-100) = -1
+; run @div_s_8_7(-1) = 0
+; run @div_s_8_7(-128) = -1
+; run @div_s_8_7(127) = 1
+; run @div_s_8_7(120) = 1
+
+func export @div_s_8_8 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, 127:i8
+  ret %1
+}
+; run @div_s_8_8(0) = 0
+; run @div_s_8_8(127) = 1
+; run @div_s_8_8(126) = 0
+; run @div_s_8_8(124) = 0
+; run @div_s_8_8(125) = 0
+; run @div_s_8_8(-127) = -1
+; run @div_s_8_8(-1) = 0
+; run @div_s_8_8(-128) = -1
+; run @div_s_8_8(103) = 0
+
+func export @div_s_8_9 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, -128:i8
+  ret %1
+}
+; run @div_s_8_9(0) = 0
+; run @div_s_8_9(-128) = 1
+; run @div_s_8_9(127) = 0
+; run @div_s_8_9(-1) = 0
+; run @div_s_8_9(86) = 0
+
+func export @div_s_8_10 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, -2:i8
+  ret %1
+}
+; run @div_s_8_10(0) = 0
+; run @div_s_8_10(-2) = 1
+; run @div_s_8_10(-3) = 1
+; run @div_s_8_10(5) = -2
+; run @div_s_8_10(6) = -3
+; run @div_s_8_10(2) = -1
+; run @div_s_8_10(-1) = 0
+; run @div_s_8_10(-128) = 64
+; run @div_s_8_10(127) = -63
+; run @div_s_8_10(69) = -34
+
+func export @div_s_8_11 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, -3:i8
+  ret %1
+}
+; run @div_s_8_11(0) = 0
+; run @div_s_8_11(-3) = 1
+; run @div_s_8_11(-4) = 1
+; run @div_s_8_11(8) = -2
+; run @div_s_8_11(9) = -3
+; run @div_s_8_11(3) = -1
+; run @div_s_8_11(-1) = 0
+; run @div_s_8_11(-128) = 42
+; run @div_s_8_11(127) = -42
+; run @div_s_8_11(52) = -17
+
+func export @div_s_8_12 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, -7:i8
+  ret %1
+}
+; run @div_s_8_12(0) = 0
+; run @div_s_8_12(-7) = 1
+; run @div_s_8_12(-8) = 1
+; run @div_s_8_12(20) = -2
+; run @div_s_8_12(21) = -3
+; run @div_s_8_12(7) = -1
+; run @div_s_8_12(-1) = 0
+; run @div_s_8_12(-128) = 18
+; run @div_s_8_12(127) = -18
+; run @div_s_8_12(35) = -5
+
+func export @div_s_8_13 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, -10:i8
+  ret %1
+}
+; run @div_s_8_13(0) = 0
+; run @div_s_8_13(-10) = 1
+; run @div_s_8_13(-11) = 1
+; run @div_s_8_13(29) = -2
+; run @div_s_8_13(30) = -3
+; run @div_s_8_13(10) = -1
+; run @div_s_8_13(-1) = 0
+; run @div_s_8_13(-128) = 12
+; run @div_s_8_13(127) = -12
+; run @div_s_8_13(18) = -1
+
+func export @div_s_8_14 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, -64:i8
+  ret %1
+}
+; run @div_s_8_14(0) = 0
+; run @div_s_8_14(-64) = 1
+; run @div_s_8_14(-65) = 1
+; run @div_s_8_14(64) = -1
+; run @div_s_8_14(-1) = 0
+; run @div_s_8_14(-128) = 2
+; run @div_s_8_14(127) = -1
+; run @div_s_8_14(1) = 0
+
+func export @div_s_8_15 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.s %0, -127:i8
+  ret %1
+}
+; run @div_s_8_15(0) = 0
+; run @div_s_8_15(-127) = 1
+; run @div_s_8_15(-128) = 1
+; run @div_s_8_15(124) = 0
+; run @div_s_8_15(125) = 0
+; run @div_s_8_15(127) = -1
+; run @div_s_8_15(-1) = 0
+; run @div_s_8_15(-16) = 0
+
+func export @rem_s_8_0 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, 1:i8
+  ret %1
+}
+; run @rem_s_8_0(0) = 0
+; run @rem_s_8_0(1) = 0
+; run @rem_s_8_0(2) = 0
+; run @rem_s_8_0(3) = 0
+; run @rem_s_8_0(-1) = 0
+; run @rem_s_8_0(-128) = 0
+; run @rem_s_8_0(127) = 0
+; run @rem_s_8_0(-17) = 0
+
+func export @rem_s_8_1 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, 2:i8
+  ret %1
+}
+; run @rem_s_8_1(0) = 0
+; run @rem_s_8_1(2) = 0
+; run @rem_s_8_1(1) = 1
+; run @rem_s_8_1(5) = 1
+; run @rem_s_8_1(6) = 0
+; run @rem_s_8_1(-2) = 0
+; run @rem_s_8_1(-1) = -1
+; run @rem_s_8_1(-128) = 0
+; run @rem_s_8_1(127) = 1
+; run @rem_s_8_1(-34) = 0
+
+func export @rem_s_8_2 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, 3:i8
+  ret %1
+}
+; run @rem_s_8_2(0) = 0
+; run @rem_s_8_2(3) = 0
+; run @rem_s_8_2(2) = 2
+; run @rem_s_8_2(8) = 2
+; run @rem_s_8_2(9) = 0
+; run @rem_s_8_2(-3) = 0
+; run @rem_s_8_2(-1) = -1
+; run @rem_s_8_2(-128) = -2
+; run @rem_s_8_2(127) = 1
+; run @rem_s_8_2(-51) = 0
+
+func export @rem_s_8_3 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, 5:i8
+  ret %1
+}
+; run @rem_s_8_3(0) = 0
+; run @rem_s_8_3(5) = 0
+; run @rem_s_8_3(4) = 4
+; run @rem_s_8_3(14) = 4
+; run @rem_s_8_3(15) = 0
+; run @rem_s_8_3(-5) = 0
+; run @rem_s_8_3(-1) = -1
+; run @rem_s_8_3(-128) = -3
+; run @rem_s_8_3(127) = 2
+; run @rem_s_8_3(-68) = -3
+
+func export @rem_s_8_4 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, 7:i8
+  ret %1
+}
+; run @rem_s_8_4(0) = 0
+; run @rem_s_8_4(7) = 0
+; run @rem_s_8_4(6) = 6
+; run @rem_s_8_4(20) = 6
+; run @rem_s_8_4(21) = 0
+; run @rem_s_8_4(-7) = 0
+; run @rem_s_8_4(-1) = -1
+; run @rem_s_8_4(-128) = -2
+; run @rem_s_8_4(127) = 1
+; run @rem_s_8_4(-85) = -1
+
+func export @rem_s_8_5 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, 10:i8
+  ret %1
+}
+; run @rem_s_8_5(0) = 0
+; run @rem_s_8_5(10) = 0
+; run @rem_s_8_5(9) = 9
+; run @rem_s_8_5(29) = 9
+; run @rem_s_8_5(30) = 0
+; run @rem_s_8_5(-10) = 0
+; run @rem_s_8_5(-1) = -1
+; run @rem_s_8_5(-128) = -8
+; run @rem_s_8_5(127) = 7
+; run @rem_s_8_5(-102) = -2
+
+func export @rem_s_8_6 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, 64:i8
+  ret %1
+}
+; run @rem_s_8_6(0) = 0
+; run @rem_s_8_6(64) = 0
+; run @rem_s_8_6(63) = 63
+; run @rem_s_8_6(-65) = -1
+; run @rem_s_8_6(-64) = 0
+; run @rem_s_8_6(-1) = -1
+; run @rem_s_8_6(-128) = 0
+; run @rem_s_8_6(127) = 63
+; run @rem_s_8_6(-119) = -55
+
+func export @rem_s_8_7 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, 100:i8
+  ret %1
+}
+; run @rem_s_8_7(0) = 0
+; run @rem_s_8_7(100) = 0
+; run @rem_s_8_7(99) = 99
+; run @rem_s_8_7(43) = 43
+; run @rem_s_8_7(44) = 44
+; run @rem_s_8_7(-100) = 0
+; run @rem_s_8_7(-1) = -1
+; run @rem_s_8_7(-128) = -28
+; run @rem_s_8_7(127) = 27
+; run @rem_s_8_7(120) = 20
+
+func export @rem_s_8_8 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, 127:i8
+  ret %1
+}
+; run @rem_s_8_8(0) = 0
+; run @rem_s_8_8(127) = 0
+; run @rem_s_8_8(126) = 126
+; run @rem_s_8_8(124) = 124
+; run @rem_s_8_8(125) = 125
+; run @rem_s_8_8(-127) = 0
+; run @rem_s_8_8(-1) = -1
+; run @rem_s_8_8(-128) = -1
+; run @rem_s_8_8(103) = 103
+
+func export @rem_s_8_9 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, -128:i8
+  ret %1
+}
+; run @rem_s_8_9(0) = 0
+; run @rem_s_8_9(-128) = 0
+; run @rem_s_8_9(127) = 127
+; run @rem_s_8_9(-1) = -1
+; run @rem_s_8_9(86) = 86
+
+func export @rem_s_8_10 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, -2:i8
+  ret %1
+}
+; run @rem_s_8_10(0) = 0
+; run @rem_s_8_10(-2) = 0
+; run @rem_s_8_10(-3) = -1
+; run @rem_s_8_10(5) = 1
+; run @rem_s_8_10(6) = 0
+; run @rem_s_8_10(2) = 0
+; run @rem_s_8_10(-1) = -1
+; run @rem_s_8_10(-128) = 0
+; run @rem_s_8_10(127) = 1
+; run @rem_s_8_10(69) = 1
+
+func export @rem_s_8_11 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, -3:i8
+  ret %1
+}
+; run @rem_s_8_11(0) = 0
+; run @rem_s_8_11(-3) = 0
+; run @rem_s_8_11(-4) = -1
+; run @rem_s_8_11(8) = 2
+; run @rem_s_8_11(9) = 0
+; run @rem_s_8_11(3) = 0
+; run @rem_s_8_11(-1) = -1
+; run @rem_s_8_11(-128) = -2
+; run @rem_s_8_11(127) = 1
+; run @rem_s_8_11(52) = 1
+
+func export @rem_s_8_12 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, -7:i8
+  ret %1
+}
+; run @rem_s_8_12(0) = 0
+; run @rem_s_8_12(-7) = 0
+; run @rem_s_8_12(-8) = -1
+; run @rem_s_8_12(20) = 6
+; run @rem_s_8_12(21) = 0
+; run @rem_s_8_12(7) = 0
+; run @rem_s_8_12(-1) = -1
+; run @rem_s_8_12(-128) = -2
+; run @rem_s_8_12(127) = 1
+; run @rem_s_8_12(35) = 0
+
+func export @rem_s_8_13 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, -10:i8
+  ret %1
+}
+; run @rem_s_8_13(0) = 0
+; run @rem_s_8_13(-10) = 0
+; run @rem_s_8_13(-11) = -1
+; run @rem_s_8_13(29) = 9
+; run @rem_s_8_13(30) = 0
+; run @rem_s_8_13(10) = 0
+; run @rem_s_8_13(-1) = -1
+; run @rem_s_8_13(-128) = -8
+; run @rem_s_8_13(127) = 7
+; run @rem_s_8_13(18) = 8
+
+func export @rem_s_8_14 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, -64:i8
+  ret %1
+}
+; run @rem_s_8_14(0) = 0
+; run @rem_s_8_14(-64) = 0
+; run @rem_s_8_14(-65) = -1
+; run @rem_s_8_14(64) = 0
+; run @rem_s_8_14(-1) = -1
+; run @rem_s_8_14(-128) = 0
+; run @rem_s_8_14(127) = 63
+; run @rem_s_8_14(1) = 1
+
+func export @rem_s_8_15 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.s %0, -127:i8
+  ret %1
+}
+; run @rem_s_8_15(0) = 0
+; run @rem_s_8_15(-127) = 0
+; run @rem_s_8_15(-128) = -1
+; run @rem_s_8_15(124) = 124
+; run @rem_s_8_15(125) = 125
+; run @rem_s_8_15(127) = 0
+; run @rem_s_8_15(-1) = -1
+; run @rem_s_8_15(-16) = -16
+
+func export @div_u_8_0 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, 1:i8
+  ret %1
+}
+; run @div_u_8_0(0) = 0
+; run @div_u_8_0(1) = 1
+; run @div_u_8_0(2) = 2
+; run @div_u_8_0(3) = 3
+; run @div_u_8_0(-1) = -1
+; run @div_u_8_0(-128) = -128
+; run @div_u_8_0(127) = 127
+; run @div_u_8_0(-17) = -17
+
+func export @div_u_8_1 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, 2:i8
+  ret %1
+}
+; run @div_u_8_1(0) = 0
+; run @div_u_8_1(2) = 1
+; run @div_u_8_1(1) = 0
+; run @div_u_8_1(5) = 2
+; run @div_u_8_1(6) = 3
+; run @div_u_8_1(-2) = 127
+; run @div_u_8_1(-1) = 127
+; run @div_u_8_1(-128) = 64
+; run @div_u_8_1(127) = 63
+; run @div_u_8_1(-34) = 111
+
+func export @div_u_8_2 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, 3:i8
+  ret %1
+}
+; run @div_u_8_2(0) = 0
+; run @div_u_8_2(3) = 1
+; run @div_u_8_2(2) = 0
+; run @div_u_8_2(8) = 2
+; run @div_u_8_2(9) = 3
+; run @div_u_8_2(-3) = 84
+; run @div_u_8_2(-1) = 85
+; run @div_u_8_2(-128) = 42
+; run @div_u_8_2(127) = 42
+; run @div_u_8_2(-51) = 68
+
+func export @div_u_8_3 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, 5:i8
+  ret %1
+}
+; run @div_u_8_3(0) = 0
+; run @div_u_8_3(5) = 1
+; run @div_u_8_3(4) = 0
+; run @div_u_8_3(14) = 2
+; run @div_u_8_3(15) = 3
+; run @div_u_8_3(-5) = 50
+; run @div_u_8_3(-1) = 51
+; run @div_u_8_3(-128) = 25
+; run @div_u_8_3(127) = 25
+; run @div_u_8_3(-68) = 37
+
+func export @div_u_8_4 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, 7:i8
+  ret %1
+}
+; run @div_u_8_4(0) = 0
+; run @div_u_8_4(7) = 1
+; run @div_u_8_4(6) = 0
+; run @div_u_8_4(20) = 2
+; run @div_u_8_4(21) = 3
+; run @div_u_8_4(-7) = 35
+; run @div_u_8_4(-1) = 36
+; run @div_u_8_4(-128) = 18
+; run @div_u_8_4(127) = 18
+; run @div_u_8_4(-85) = 24
+
+func export @div_u_8_5 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, 10:i8
+  ret %1
+}
+; run @div_u_8_5(0) = 0
+; run @div_u_8_5(10) = 1
+; run @div_u_8_5(9) = 0
+; run @div_u_8_5(29) = 2
+; run @div_u_8_5(30) = 3
+; run @div_u_8_5(-10) = 24
+; run @div_u_8_5(-1) = 25
+; run @div_u_8_5(-128) = 12
+; run @div_u_8_5(127) = 12
+; run @div_u_8_5(-102) = 15
+
+func export @div_u_8_6 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, 64:i8
+  ret %1
+}
+; run @div_u_8_6(0) = 0
+; run @div_u_8_6(64) = 1
+; run @div_u_8_6(63) = 0
+; run @div_u_8_6(-65) = 2
+; run @div_u_8_6(-64) = 3
+; run @div_u_8_6(-1) = 3
+; run @div_u_8_6(-128) = 2
+; run @div_u_8_6(127) = 1
+; run @div_u_8_6(-119) = 2
+
+func export @div_u_8_7 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, 100:i8
+  ret %1
+}
+; run @div_u_8_7(0) = 0
+; run @div_u_8_7(100) = 1
+; run @div_u_8_7(99) = 0
+; run @div_u_8_7(43) = 0
+; run @div_u_8_7(44) = 0
+; run @div_u_8_7(-100) = 1
+; run @div_u_8_7(-1) = 2
+; run @div_u_8_7(-128) = 1
+; run @div_u_8_7(127) = 1
+; run @div_u_8_7(120) = 1
+
+func export @div_u_8_8 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, 127:i8
+  ret %1
+}
+; run @div_u_8_8(0) = 0
+; run @div_u_8_8(127) = 1
+; run @div_u_8_8(126) = 0
+; run @div_u_8_8(124) = 0
+; run @div_u_8_8(125) = 0
+; run @div_u_8_8(-127) = 1
+; run @div_u_8_8(-1) = 2
+; run @div_u_8_8(-128) = 1
+; run @div_u_8_8(103) = 0
+
+func export @div_u_8_9 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, -128:i8
+  ret %1
+}
+; run @div_u_8_9(0) = 0
+; run @div_u_8_9(-128) = 1
+; run @div_u_8_9(127) = 0
+; run @div_u_8_9(-1) = 1
+; run @div_u_8_9(86) = 0
+
+func export @div_u_8_10 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, -127:i8
+  ret %1
+}
+; run @div_u_8_10(0) = 0
+; run @div_u_8_10(-127) = 1
+; run @div_u_8_10(-128) = 0
+; run @div_u_8_10(124) = 0
+; run @div_u_8_10(125) = 0
+; run @div_u_8_10(127) = 0
+; run @div_u_8_10(-1) = 1
+; run @div_u_8_10(69) = 0
+
+func export @div_u_8_11 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = div.u %0, -1:i8
+  ret %1
+}
+; run @div_u_8_11(0) = 0
+; run @div_u_8_11(-1) = 1
+; run @div_u_8_11(-2) = 0
+; run @div_u_8_11(2) = 0
+; run @div_u_8_11(3) = 0
+; run @div_u_8_11(1) = 0
+; run @div_u_8_11(-128) = 0
+; run @div_u_8_11(127) = 0
+; run @div_u_8_11(52) = 0
+
+func export @rem_u_8_0 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, 1:i8
+  ret %1
+}
+; run @rem_u_8_0(0) = 0
+; run @rem_u_8_0(1) = 0
+; run @rem_u_8_0(2) = 0
+; run @rem_u_8_0(3) = 0
+; run @rem_u_8_0(-1) = 0
+; run @rem_u_8_0(-128) = 0
+; run @rem_u_8_0(127) = 0
+; run @rem_u_8_0(-17) = 0
+
+func export @rem_u_8_1 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, 2:i8
+  ret %1
+}
+; run @rem_u_8_1(0) = 0
+; run @rem_u_8_1(2) = 0
+; run @rem_u_8_1(1) = 1
+; run @rem_u_8_1(5) = 1
+; run @rem_u_8_1(6) = 0
+; run @rem_u_8_1(-2) = 0
+; run @rem_u_8_1(-1) = 1
+; run @rem_u_8_1(-128) = 0
+; run @rem_u_8_1(127) = 1
+; run @rem_u_8_1(-34) = 0
+
+func export @rem_u_8_2 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, 3:i8
+  ret %1
+}
+; run @rem_u_8_2(0) = 0
+; run @rem_u_8_2(3) = 0
+; run @rem_u_8_2(2) = 2
+; run @rem_u_8_2(8) = 2
+; run @rem_u_8_2(9) = 0
+; run @rem_u_8_2(-3) = 1
+; run @rem_u_8_2(-1) = 0
+; run @rem_u_8_2(-128) = 2
+; run @rem_u_8_2(127) = 1
+; run @rem_u_8_2(-51) = 1
+
+func export @rem_u_8_3 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, 5:i8
+  ret %1
+}
+; run @rem_u_8_3(0) = 0
+; run @rem_u_8_3(5) = 0
+; run @rem_u_8_3(4) = 4
+; run @rem_u_8_3(14) = 4
+; run @rem_u_8_3(15) = 0
+; run @rem_u_8_3(-5) = 1
+; run @rem_u_8_3(-1) = 0
+; run @rem_u_8_3(-128) = 3
+; run @rem_u_8_3(127) = 2
+; run @rem_u_8_3(-68) = 3
+
+func export @rem_u_8_4 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, 7:i8
+  ret %1
+}
+; run @rem_u_8_4(0) = 0
+; run @rem_u_8_4(7) = 0
+; run @rem_u_8_4(6) = 6
+; run @rem_u_8_4(20) = 6
+; run @rem_u_8_4(21) = 0
+; run @rem_u_8_4(-7) = 4
+; run @rem_u_8_4(-1) = 3
+; run @rem_u_8_4(-128) = 2
+; run @rem_u_8_4(127) = 1
+; run @rem_u_8_4(-85) = 3
+
+func export @rem_u_8_5 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, 10:i8
+  ret %1
+}
+; run @rem_u_8_5(0) = 0
+; run @rem_u_8_5(10) = 0
+; run @rem_u_8_5(9) = 9
+; run @rem_u_8_5(29) = 9
+; run @rem_u_8_5(30) = 0
+; run @rem_u_8_5(-10) = 6
+; run @rem_u_8_5(-1) = 5
+; run @rem_u_8_5(-128) = 8
+; run @rem_u_8_5(127) = 7
+; run @rem_u_8_5(-102) = 4
+
+func export @rem_u_8_6 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, 64:i8
+  ret %1
+}
+; run @rem_u_8_6(0) = 0
+; run @rem_u_8_6(64) = 0
+; run @rem_u_8_6(63) = 63
+; run @rem_u_8_6(-65) = 63
+; run @rem_u_8_6(-64) = 0
+; run @rem_u_8_6(-1) = 63
+; run @rem_u_8_6(-128) = 0
+; run @rem_u_8_6(127) = 63
+; run @rem_u_8_6(-119) = 9
+
+func export @rem_u_8_7 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, 100:i8
+  ret %1
+}
+; run @rem_u_8_7(0) = 0
+; run @rem_u_8_7(100) = 0
+; run @rem_u_8_7(99) = 99
+; run @rem_u_8_7(43) = 43
+; run @rem_u_8_7(44) = 44
+; run @rem_u_8_7(-100) = 56
+; run @rem_u_8_7(-1) = 55
+; run @rem_u_8_7(-128) = 28
+; run @rem_u_8_7(127) = 27
+; run @rem_u_8_7(120) = 20
+
+func export @rem_u_8_8 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, 127:i8
+  ret %1
+}
+; run @rem_u_8_8(0) = 0
+; run @rem_u_8_8(127) = 0
+; run @rem_u_8_8(126) = 126
+; run @rem_u_8_8(124) = 124
+; run @rem_u_8_8(125) = 125
+; run @rem_u_8_8(-127) = 2
+; run @rem_u_8_8(-1) = 1
+; run @rem_u_8_8(-128) = 1
+; run @rem_u_8_8(103) = 103
+
+func export @rem_u_8_9 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, -128:i8
+  ret %1
+}
+; run @rem_u_8_9(0) = 0
+; run @rem_u_8_9(-128) = 0
+; run @rem_u_8_9(127) = 127
+; run @rem_u_8_9(-1) = 127
+; run @rem_u_8_9(86) = 86
+
+func export @rem_u_8_10 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, -127:i8
+  ret %1
+}
+; run @rem_u_8_10(0) = 0
+; run @rem_u_8_10(-127) = 0
+; run @rem_u_8_10(-128) = -128
+; run @rem_u_8_10(124) = 124
+; run @rem_u_8_10(125) = 125
+; run @rem_u_8_10(127) = 127
+; run @rem_u_8_10(-1) = 126
+; run @rem_u_8_10(69) = 69
+
+func export @rem_u_8_11 : (i8 sext) -> i8 sext {
+^b0(%0: i8):
+  %1 = rem.u %0, -1:i8
+  ret %1
+}
+; run @rem_u_8_11(0) = 0
+; run @rem_u_8_11(-1) = 0
+; run @rem_u_8_11(-2) = -2
+; run @rem_u_8_11(2) = 2
+; run @rem_u_8_11(3) = 3
+; run @rem_u_8_11(1) = 1
+; run @rem_u_8_11(-128) = -128
+; run @rem_u_8_11(127) = 127
+; run @rem_u_8_11(52) = 52
+
+func export @div_s_16_0 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, 1:i16
+  ret %1
+}
+; run @div_s_16_0(0) = 0
+; run @div_s_16_0(1) = 1
+; run @div_s_16_0(2) = 2
+; run @div_s_16_0(3) = 3
+; run @div_s_16_0(-1) = -1
+; run @div_s_16_0(-32768) = -32768
+; run @div_s_16_0(32767) = 32767
+; run @div_s_16_0(-12817) = -12817
+
+func export @div_s_16_1 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, 2:i16
+  ret %1
+}
+; run @div_s_16_1(0) = 0
+; run @div_s_16_1(2) = 1
+; run @div_s_16_1(1) = 0
+; run @div_s_16_1(5) = 2
+; run @div_s_16_1(6) = 3
+; run @div_s_16_1(-2) = -1
+; run @div_s_16_1(-1) = 0
+; run @div_s_16_1(-32768) = -16384
+; run @div_s_16_1(32767) = 16383
+; run @div_s_16_1(-25634) = -12817
+
+func export @div_s_16_2 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, 3:i16
+  ret %1
+}
+; run @div_s_16_2(0) = 0
+; run @div_s_16_2(3) = 1
+; run @div_s_16_2(2) = 0
+; run @div_s_16_2(8) = 2
+; run @div_s_16_2(9) = 3
+; run @div_s_16_2(-3) = -1
+; run @div_s_16_2(-1) = 0
+; run @div_s_16_2(-32768) = -10922
+; run @div_s_16_2(32767) = 10922
+; run @div_s_16_2(27085) = 9028
+
+func export @div_s_16_3 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, 5:i16
+  ret %1
+}
+; run @div_s_16_3(0) = 0
+; run @div_s_16_3(5) = 1
+; run @div_s_16_3(4) = 0
+; run @div_s_16_3(14) = 2
+; run @div_s_16_3(15) = 3
+; run @div_s_16_3(-5) = -1
+; run @div_s_16_3(-1) = 0
+; run @div_s_16_3(-32768) = -6553
+; run @div_s_16_3(32767) = 6553
+; run @div_s_16_3(14268) = 2853
+
+func export @div_s_16_4 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, 7:i16
+  ret %1
+}
+; run @div_s_16_4(0) = 0
+; run @div_s_16_4(7) = 1
+; run @div_s_16_4(6) = 0
+; run @div_s_16_4(20) = 2
+; run @div_s_16_4(21) = 3
+; run @div_s_16_4(-7) = -1
+; run @div_s_16_4(-1) = 0
+; run @div_s_16_4(-32768) = -4681
+; run @div_s_16_4(32767) = 4681
+; run @div_s_16_4(1451) = 207
+
+func export @div_s_16_5 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, 10:i16
+  ret %1
+}
+; run @div_s_16_5(0) = 0
+; run @div_s_16_5(10) = 1
+; run @div_s_16_5(9) = 0
+; run @div_s_16_5(29) = 2
+; run @div_s_16_5(30) = 3
+; run @div_s_16_5(-10) = -1
+; run @div_s_16_5(-1) = 0
+; run @div_s_16_5(-32768) = -3276
+; run @div_s_16_5(32767) = 3276
+; run @div_s_16_5(-11366) = -1136
+
+func export @div_s_16_6 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, 64:i16
+  ret %1
+}
+; run @div_s_16_6(0) = 0
+; run @div_s_16_6(64) = 1
+; run @div_s_16_6(63) = 0
+; run @div_s_16_6(191) = 2
+; run @div_s_16_6(192) = 3
+; run @div_s_16_6(-64) = -1
+; run @div_s_16_6(-1) = 0
+; run @div_s_16_6(-32768) = -512
+; run @div_s_16_6(32767) = 511
+; run @div_s_16_6(-24183) = -377
+
+func export @div_s_16_7 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, 100:i16
+  ret %1
+}
+; run @div_s_16_7(0) = 0
+; run @div_s_16_7(100) = 1
+; run @div_s_16_7(99) = 0
+; run @div_s_16_7(299) = 2
+; run @div_s_16_7(300) = 3
+; run @div_s_16_7(-100) = -1
+; run @div_s_16_7(-1) = 0
+; run @div_s_16_7(-32768) = -327
+; run @div_s_16_7(32767) = 327
+; run @div_s_16_7(28536) = 285
+
+func export @div_s_16_8 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, 641:i16
+  ret %1
+}
+; run @div_s_16_8(0) = 0
+; run @div_s_16_8(641) = 1
+; run @div_s_16_8(640) = 0
+; run @div_s_16_8(1922) = 2
+; run @div_s_16_8(1923) = 3
+; run @div_s_16_8(-641) = -1
+; run @div_s_16_8(-1) = 0
+; run @div_s_16_8(-32768) = -51
+; run @div_s_16_8(32767) = 51
+; run @div_s_16_8(15719) = 24
+
+func export @div_s_16_9 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, 16384:i16
+  ret %1
+}
+; run @div_s_16_9(0) = 0
+; run @div_s_16_9(16384) = 1
+; run @div_s_16_9(16383) = 0
+; run @div_s_16_9(-16385) = -1
+; run @div_s_16_9(-16384) = -1
+; run @div_s_16_9(-1) = 0
+; run @div_s_16_9(-32768) = -2
+; run @div_s_16_9(32767) = 1
+; run @div_s_16_9(2902) = 0
+
+func export @div_s_16_10 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, 32767:i16
+  ret %1
+}
+; run @div_s_16_10(0) = 0
+; run @div_s_16_10(32767) = 1
+; run @div_s_16_10(32766) = 0
+; run @div_s_16_10(32764) = 0
+; run @div_s_16_10(32765) = 0
+; run @div_s_16_10(-32767) = -1
+; run @div_s_16_10(-1) = 0
+; run @div_s_16_10(-32768) = -1
+; run @div_s_16_10(-9915) = 0
+
+func export @div_s_16_11 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, -32768:i16
+  ret %1
+}
+; run @div_s_16_11(0) = 0
+; run @div_s_16_11(-32768) = 1
+; run @div_s_16_11(32767) = 0
+; run @div_s_16_11(-1) = 0
+; run @div_s_16_11(-22732) = 0
+
+func export @div_s_16_12 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, -2:i16
+  ret %1
+}
+; run @div_s_16_12(0) = 0
+; run @div_s_16_12(-2) = 1
+; run @div_s_16_12(-3) = 1
+; run @div_s_16_12(5) = -2
+; run @div_s_16_12(6) = -3
+; run @div_s_16_12(2) = -1
+; run @div_s_16_12(-1) = 0
+; run @div_s_16_12(-32768) = 16384
+; run @div_s_16_12(32767) = -16383
+; run @div_s_16_12(29987) = -14993
+
+func export @div_s_16_13 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, -3:i16
+  ret %1
+}
+; run @div_s_16_13(0) = 0
+; run @div_s_16_13(-3) = 1
+; run @div_s_16_13(-4) = 1
+; run @div_s_16_13(8) = -2
+; run @div_s_16_13(9) = -3
+; run @div_s_16_13(3) = -1
+; run @div_s_16_13(-1) = 0
+; run @div_s_16_13(-32768) = 10922
+; run @div_s_16_13(32767) = -10922
+; run @div_s_16_13(17170) = -5723
+
+func export @div_s_16_14 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, -7:i16
+  ret %1
+}
+; run @div_s_16_14(0) = 0
+; run @div_s_16_14(-7) = 1
+; run @div_s_16_14(-8) = 1
+; run @div_s_16_14(20) = -2
+; run @div_s_16_14(21) = -3
+; run @div_s_16_14(7) = -1
+; run @div_s_16_14(-1) = 0
+; run @div_s_16_14(-32768) = 4681
+; run @div_s_16_14(32767) = -4681
+; run @div_s_16_14(4353) = -621
+
+func export @div_s_16_15 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, -10:i16
+  ret %1
+}
+; run @div_s_16_15(0) = 0
+; run @div_s_16_15(-10) = 1
+; run @div_s_16_15(-11) = 1
+; run @div_s_16_15(29) = -2
+; run @div_s_16_15(30) = -3
+; run @div_s_16_15(10) = -1
+; run @div_s_16_15(-1) = 0
+; run @div_s_16_15(-32768) = 3276
+; run @div_s_16_15(32767) = -3276
+; run @div_s_16_15(-8464) = 846
+
+func export @div_s_16_16 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, -64:i16
+  ret %1
+}
+; run @div_s_16_16(0) = 0
+; run @div_s_16_16(-64) = 1
+; run @div_s_16_16(-65) = 1
+; run @div_s_16_16(191) = -2
+; run @div_s_16_16(192) = -3
+; run @div_s_16_16(64) = -1
+; run @div_s_16_16(-1) = 0
+; run @div_s_16_16(-32768) = 512
+; run @div_s_16_16(32767) = -511
+; run @div_s_16_16(-21281) = 332
+
+func export @div_s_16_17 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.s %0, -32767:i16
+  ret %1
+}
+; run @div_s_16_17(0) = 0
+; run @div_s_16_17(-32767) = 1
+; run @div_s_16_17(-32768) = 1
+; run @div_s_16_17(32764) = 0
+; run @div_s_16_17(32765) = 0
+; run @div_s_16_17(32767) = -1
+; run @div_s_16_17(-1) = 0
+; run @div_s_16_17(31438) = 0
+
+func export @rem_s_16_0 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 1:i16
+  ret %1
+}
+; run @rem_s_16_0(0) = 0
+; run @rem_s_16_0(1) = 0
+; run @rem_s_16_0(2) = 0
+; run @rem_s_16_0(3) = 0
+; run @rem_s_16_0(-1) = 0
+; run @rem_s_16_0(-32768) = 0
+; run @rem_s_16_0(32767) = 0
+; run @rem_s_16_0(-12817) = 0
+
+func export @rem_s_16_1 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 2:i16
+  ret %1
+}
+; run @rem_s_16_1(0) = 0
+; run @rem_s_16_1(2) = 0
+; run @rem_s_16_1(1) = 1
+; run @rem_s_16_1(5) = 1
+; run @rem_s_16_1(6) = 0
+; run @rem_s_16_1(-2) = 0
+; run @rem_s_16_1(-1) = -1
+; run @rem_s_16_1(-32768) = 0
+; run @rem_s_16_1(32767) = 1
+; run @rem_s_16_1(-25634) = 0
+
+func export @rem_s_16_2 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 3:i16
+  ret %1
+}
+; run @rem_s_16_2(0) = 0
+; run @rem_s_16_2(3) = 0
+; run @rem_s_16_2(2) = 2
+; run @rem_s_16_2(8) = 2
+; run @rem_s_16_2(9) = 0
+; run @rem_s_16_2(-3) = 0
+; run @rem_s_16_2(-1) = -1
+; run @rem_s_16_2(-32768) = -2
+; run @rem_s_16_2(32767) = 1
+; run @rem_s_16_2(27085) = 1
+
+func export @rem_s_16_3 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 5:i16
+  ret %1
+}
+; run @rem_s_16_3(0) = 0
+; run @rem_s_16_3(5) = 0
+; run @rem_s_16_3(4) = 4
+; run @rem_s_16_3(14) = 4
+; run @rem_s_16_3(15) = 0
+; run @rem_s_16_3(-5) = 0
+; run @rem_s_16_3(-1) = -1
+; run @rem_s_16_3(-32768) = -3
+; run @rem_s_16_3(32767) = 2
+; run @rem_s_16_3(14268) = 3
+
+func export @rem_s_16_4 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 7:i16
+  ret %1
+}
+; run @rem_s_16_4(0) = 0
+; run @rem_s_16_4(7) = 0
+; run @rem_s_16_4(6) = 6
+; run @rem_s_16_4(20) = 6
+; run @rem_s_16_4(21) = 0
+; run @rem_s_16_4(-7) = 0
+; run @rem_s_16_4(-1) = -1
+; run @rem_s_16_4(-32768) = -1
+; run @rem_s_16_4(32767) = 0
+; run @rem_s_16_4(1451) = 2
+
+func export @rem_s_16_5 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 10:i16
+  ret %1
+}
+; run @rem_s_16_5(0) = 0
+; run @rem_s_16_5(10) = 0
+; run @rem_s_16_5(9) = 9
+; run @rem_s_16_5(29) = 9
+; run @rem_s_16_5(30) = 0
+; run @rem_s_16_5(-10) = 0
+; run @rem_s_16_5(-1) = -1
+; run @rem_s_16_5(-32768) = -8
+; run @rem_s_16_5(32767) = 7
+; run @rem_s_16_5(-11366) = -6
+
+func export @rem_s_16_6 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 64:i16
+  ret %1
+}
+; run @rem_s_16_6(0) = 0
+; run @rem_s_16_6(64) = 0
+; run @rem_s_16_6(63) = 63
+; run @rem_s_16_6(191) = 63
+; run @rem_s_16_6(192) = 0
+; run @rem_s_16_6(-64) = 0
+; run @rem_s_16_6(-1) = -1
+; run @rem_s_16_6(-32768) = 0
+; run @rem_s_16_6(32767) = 63
+; run @rem_s_16_6(-24183) = -55
+
+func export @rem_s_16_7 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 100:i16
+  ret %1
+}
+; run @rem_s_16_7(0) = 0
+; run @rem_s_16_7(100) = 0
+; run @rem_s_16_7(99) = 99
+; run @rem_s_16_7(299) = 99
+; run @rem_s_16_7(300) = 0
+; run @rem_s_16_7(-100) = 0
+; run @rem_s_16_7(-1) = -1
+; run @rem_s_16_7(-32768) = -68
+; run @rem_s_16_7(32767) = 67
+; run @rem_s_16_7(28536) = 36
+
+func export @rem_s_16_8 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 641:i16
+  ret %1
+}
+; run @rem_s_16_8(0) = 0
+; run @rem_s_16_8(641) = 0
+; run @rem_s_16_8(640) = 640
+; run @rem_s_16_8(1922) = 640
+; run @rem_s_16_8(1923) = 0
+; run @rem_s_16_8(-641) = 0
+; run @rem_s_16_8(-1) = -1
+; run @rem_s_16_8(-32768) = -77
+; run @rem_s_16_8(32767) = 76
+; run @rem_s_16_8(15719) = 335
+
+func export @rem_s_16_9 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 16384:i16
+  ret %1
+}
+; run @rem_s_16_9(0) = 0
+; run @rem_s_16_9(16384) = 0
+; run @rem_s_16_9(16383) = 16383
+; run @rem_s_16_9(-16385) = -1
+; run @rem_s_16_9(-16384) = 0
+; run @rem_s_16_9(-1) = -1
+; run @rem_s_16_9(-32768) = 0
+; run @rem_s_16_9(32767) = 16383
+; run @rem_s_16_9(2902) = 2902
+
+func export @rem_s_16_10 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, 32767:i16
+  ret %1
+}
+; run @rem_s_16_10(0) = 0
+; run @rem_s_16_10(32767) = 0
+; run @rem_s_16_10(32766) = 32766
+; run @rem_s_16_10(32764) = 32764
+; run @rem_s_16_10(32765) = 32765
+; run @rem_s_16_10(-32767) = 0
+; run @rem_s_16_10(-1) = -1
+; run @rem_s_16_10(-32768) = -1
+; run @rem_s_16_10(-9915) = -9915
+
+func export @rem_s_16_11 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, -32768:i16
+  ret %1
+}
+; run @rem_s_16_11(0) = 0
+; run @rem_s_16_11(-32768) = 0
+; run @rem_s_16_11(32767) = 32767
+; run @rem_s_16_11(-1) = -1
+; run @rem_s_16_11(-22732) = -22732
+
+func export @rem_s_16_12 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, -2:i16
+  ret %1
+}
+; run @rem_s_16_12(0) = 0
+; run @rem_s_16_12(-2) = 0
+; run @rem_s_16_12(-3) = -1
+; run @rem_s_16_12(5) = 1
+; run @rem_s_16_12(6) = 0
+; run @rem_s_16_12(2) = 0
+; run @rem_s_16_12(-1) = -1
+; run @rem_s_16_12(-32768) = 0
+; run @rem_s_16_12(32767) = 1
+; run @rem_s_16_12(29987) = 1
+
+func export @rem_s_16_13 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, -3:i16
+  ret %1
+}
+; run @rem_s_16_13(0) = 0
+; run @rem_s_16_13(-3) = 0
+; run @rem_s_16_13(-4) = -1
+; run @rem_s_16_13(8) = 2
+; run @rem_s_16_13(9) = 0
+; run @rem_s_16_13(3) = 0
+; run @rem_s_16_13(-1) = -1
+; run @rem_s_16_13(-32768) = -2
+; run @rem_s_16_13(32767) = 1
+; run @rem_s_16_13(17170) = 1
+
+func export @rem_s_16_14 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, -7:i16
+  ret %1
+}
+; run @rem_s_16_14(0) = 0
+; run @rem_s_16_14(-7) = 0
+; run @rem_s_16_14(-8) = -1
+; run @rem_s_16_14(20) = 6
+; run @rem_s_16_14(21) = 0
+; run @rem_s_16_14(7) = 0
+; run @rem_s_16_14(-1) = -1
+; run @rem_s_16_14(-32768) = -1
+; run @rem_s_16_14(32767) = 0
+; run @rem_s_16_14(4353) = 6
+
+func export @rem_s_16_15 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, -10:i16
+  ret %1
+}
+; run @rem_s_16_15(0) = 0
+; run @rem_s_16_15(-10) = 0
+; run @rem_s_16_15(-11) = -1
+; run @rem_s_16_15(29) = 9
+; run @rem_s_16_15(30) = 0
+; run @rem_s_16_15(10) = 0
+; run @rem_s_16_15(-1) = -1
+; run @rem_s_16_15(-32768) = -8
+; run @rem_s_16_15(32767) = 7
+; run @rem_s_16_15(-8464) = -4
+
+func export @rem_s_16_16 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, -64:i16
+  ret %1
+}
+; run @rem_s_16_16(0) = 0
+; run @rem_s_16_16(-64) = 0
+; run @rem_s_16_16(-65) = -1
+; run @rem_s_16_16(191) = 63
+; run @rem_s_16_16(192) = 0
+; run @rem_s_16_16(64) = 0
+; run @rem_s_16_16(-1) = -1
+; run @rem_s_16_16(-32768) = 0
+; run @rem_s_16_16(32767) = 63
+; run @rem_s_16_16(-21281) = -33
+
+func export @rem_s_16_17 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.s %0, -32767:i16
+  ret %1
+}
+; run @rem_s_16_17(0) = 0
+; run @rem_s_16_17(-32767) = 0
+; run @rem_s_16_17(-32768) = -1
+; run @rem_s_16_17(32764) = 32764
+; run @rem_s_16_17(32765) = 32765
+; run @rem_s_16_17(32767) = 0
+; run @rem_s_16_17(-1) = -1
+; run @rem_s_16_17(31438) = 31438
+
+func export @div_u_16_0 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, 1:i16
+  ret %1
+}
+; run @div_u_16_0(0) = 0
+; run @div_u_16_0(1) = 1
+; run @div_u_16_0(2) = 2
+; run @div_u_16_0(3) = 3
+; run @div_u_16_0(-1) = -1
+; run @div_u_16_0(-32768) = -32768
+; run @div_u_16_0(32767) = 32767
+; run @div_u_16_0(-12817) = -12817
+
+func export @div_u_16_1 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, 2:i16
+  ret %1
+}
+; run @div_u_16_1(0) = 0
+; run @div_u_16_1(2) = 1
+; run @div_u_16_1(1) = 0
+; run @div_u_16_1(5) = 2
+; run @div_u_16_1(6) = 3
+; run @div_u_16_1(-2) = 32767
+; run @div_u_16_1(-1) = 32767
+; run @div_u_16_1(-32768) = 16384
+; run @div_u_16_1(32767) = 16383
+; run @div_u_16_1(-25634) = 19951
+
+func export @div_u_16_2 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, 3:i16
+  ret %1
+}
+; run @div_u_16_2(0) = 0
+; run @div_u_16_2(3) = 1
+; run @div_u_16_2(2) = 0
+; run @div_u_16_2(8) = 2
+; run @div_u_16_2(9) = 3
+; run @div_u_16_2(-3) = 21844
+; run @div_u_16_2(-1) = 21845
+; run @div_u_16_2(-32768) = 10922
+; run @div_u_16_2(32767) = 10922
+; run @div_u_16_2(27085) = 9028
+
+func export @div_u_16_3 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, 5:i16
+  ret %1
+}
+; run @div_u_16_3(0) = 0
+; run @div_u_16_3(5) = 1
+; run @div_u_16_3(4) = 0
+; run @div_u_16_3(14) = 2
+; run @div_u_16_3(15) = 3
+; run @div_u_16_3(-5) = 13106
+; run @div_u_16_3(-1) = 13107
+; run @div_u_16_3(-32768) = 6553
+; run @div_u_16_3(32767) = 6553
+; run @div_u_16_3(14268) = 2853
+
+func export @div_u_16_4 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, 7:i16
+  ret %1
+}
+; run @div_u_16_4(0) = 0
+; run @div_u_16_4(7) = 1
+; run @div_u_16_4(6) = 0
+; run @div_u_16_4(20) = 2
+; run @div_u_16_4(21) = 3
+; run @div_u_16_4(-7) = 9361
+; run @div_u_16_4(-1) = 9362
+; run @div_u_16_4(-32768) = 4681
+; run @div_u_16_4(32767) = 4681
+; run @div_u_16_4(1451) = 207
+
+func export @div_u_16_5 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, 10:i16
+  ret %1
+}
+; run @div_u_16_5(0) = 0
+; run @div_u_16_5(10) = 1
+; run @div_u_16_5(9) = 0
+; run @div_u_16_5(29) = 2
+; run @div_u_16_5(30) = 3
+; run @div_u_16_5(-10) = 6552
+; run @div_u_16_5(-1) = 6553
+; run @div_u_16_5(-32768) = 3276
+; run @div_u_16_5(32767) = 3276
+; run @div_u_16_5(-11366) = 5417
+
+func export @div_u_16_6 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, 64:i16
+  ret %1
+}
+; run @div_u_16_6(0) = 0
+; run @div_u_16_6(64) = 1
+; run @div_u_16_6(63) = 0
+; run @div_u_16_6(191) = 2
+; run @div_u_16_6(192) = 3
+; run @div_u_16_6(-64) = 1023
+; run @div_u_16_6(-1) = 1023
+; run @div_u_16_6(-32768) = 512
+; run @div_u_16_6(32767) = 511
+; run @div_u_16_6(-24183) = 646
+
+func export @div_u_16_7 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, 100:i16
+  ret %1
+}
+; run @div_u_16_7(0) = 0
+; run @div_u_16_7(100) = 1
+; run @div_u_16_7(99) = 0
+; run @div_u_16_7(299) = 2
+; run @div_u_16_7(300) = 3
+; run @div_u_16_7(-100) = 654
+; run @div_u_16_7(-1) = 655
+; run @div_u_16_7(-32768) = 327
+; run @div_u_16_7(32767) = 327
+; run @div_u_16_7(28536) = 285
+
+func export @div_u_16_8 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, 641:i16
+  ret %1
+}
+; run @div_u_16_8(0) = 0
+; run @div_u_16_8(641) = 1
+; run @div_u_16_8(640) = 0
+; run @div_u_16_8(1922) = 2
+; run @div_u_16_8(1923) = 3
+; run @div_u_16_8(-641) = 101
+; run @div_u_16_8(-1) = 102
+; run @div_u_16_8(-32768) = 51
+; run @div_u_16_8(32767) = 51
+; run @div_u_16_8(15719) = 24
+
+func export @div_u_16_9 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, 16384:i16
+  ret %1
+}
+; run @div_u_16_9(0) = 0
+; run @div_u_16_9(16384) = 1
+; run @div_u_16_9(16383) = 0
+; run @div_u_16_9(-16385) = 2
+; run @div_u_16_9(-16384) = 3
+; run @div_u_16_9(-1) = 3
+; run @div_u_16_9(-32768) = 2
+; run @div_u_16_9(32767) = 1
+; run @div_u_16_9(2902) = 0
+
+func export @div_u_16_10 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, 32767:i16
+  ret %1
+}
+; run @div_u_16_10(0) = 0
+; run @div_u_16_10(32767) = 1
+; run @div_u_16_10(32766) = 0
+; run @div_u_16_10(32764) = 0
+; run @div_u_16_10(32765) = 0
+; run @div_u_16_10(-32767) = 1
+; run @div_u_16_10(-1) = 2
+; run @div_u_16_10(-32768) = 1
+; run @div_u_16_10(-9915) = 1
+
+func export @div_u_16_11 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, -32768:i16
+  ret %1
+}
+; run @div_u_16_11(0) = 0
+; run @div_u_16_11(-32768) = 1
+; run @div_u_16_11(32767) = 0
+; run @div_u_16_11(-1) = 1
+; run @div_u_16_11(-22732) = 1
+
+func export @div_u_16_12 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, -32767:i16
+  ret %1
+}
+; run @div_u_16_12(0) = 0
+; run @div_u_16_12(-32767) = 1
+; run @div_u_16_12(-32768) = 0
+; run @div_u_16_12(32764) = 0
+; run @div_u_16_12(32765) = 0
+; run @div_u_16_12(32767) = 0
+; run @div_u_16_12(-1) = 1
+; run @div_u_16_12(29987) = 0
+
+func export @div_u_16_13 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = div.u %0, -1:i16
+  ret %1
+}
+; run @div_u_16_13(0) = 0
+; run @div_u_16_13(-1) = 1
+; run @div_u_16_13(-2) = 0
+; run @div_u_16_13(2) = 0
+; run @div_u_16_13(3) = 0
+; run @div_u_16_13(1) = 0
+; run @div_u_16_13(-32768) = 0
+; run @div_u_16_13(32767) = 0
+; run @div_u_16_13(17170) = 0
+
+func export @rem_u_16_0 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, 1:i16
+  ret %1
+}
+; run @rem_u_16_0(0) = 0
+; run @rem_u_16_0(1) = 0
+; run @rem_u_16_0(2) = 0
+; run @rem_u_16_0(3) = 0
+; run @rem_u_16_0(-1) = 0
+; run @rem_u_16_0(-32768) = 0
+; run @rem_u_16_0(32767) = 0
+; run @rem_u_16_0(-12817) = 0
+
+func export @rem_u_16_1 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, 2:i16
+  ret %1
+}
+; run @rem_u_16_1(0) = 0
+; run @rem_u_16_1(2) = 0
+; run @rem_u_16_1(1) = 1
+; run @rem_u_16_1(5) = 1
+; run @rem_u_16_1(6) = 0
+; run @rem_u_16_1(-2) = 0
+; run @rem_u_16_1(-1) = 1
+; run @rem_u_16_1(-32768) = 0
+; run @rem_u_16_1(32767) = 1
+; run @rem_u_16_1(-25634) = 0
+
+func export @rem_u_16_2 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, 3:i16
+  ret %1
+}
+; run @rem_u_16_2(0) = 0
+; run @rem_u_16_2(3) = 0
+; run @rem_u_16_2(2) = 2
+; run @rem_u_16_2(8) = 2
+; run @rem_u_16_2(9) = 0
+; run @rem_u_16_2(-3) = 1
+; run @rem_u_16_2(-1) = 0
+; run @rem_u_16_2(-32768) = 2
+; run @rem_u_16_2(32767) = 1
+; run @rem_u_16_2(27085) = 1
+
+func export @rem_u_16_3 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, 5:i16
+  ret %1
+}
+; run @rem_u_16_3(0) = 0
+; run @rem_u_16_3(5) = 0
+; run @rem_u_16_3(4) = 4
+; run @rem_u_16_3(14) = 4
+; run @rem_u_16_3(15) = 0
+; run @rem_u_16_3(-5) = 1
+; run @rem_u_16_3(-1) = 0
+; run @rem_u_16_3(-32768) = 3
+; run @rem_u_16_3(32767) = 2
+; run @rem_u_16_3(14268) = 3
+
+func export @rem_u_16_4 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, 7:i16
+  ret %1
+}
+; run @rem_u_16_4(0) = 0
+; run @rem_u_16_4(7) = 0
+; run @rem_u_16_4(6) = 6
+; run @rem_u_16_4(20) = 6
+; run @rem_u_16_4(21) = 0
+; run @rem_u_16_4(-7) = 2
+; run @rem_u_16_4(-1) = 1
+; run @rem_u_16_4(-32768) = 1
+; run @rem_u_16_4(32767) = 0
+; run @rem_u_16_4(1451) = 2
+
+func export @rem_u_16_5 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, 10:i16
+  ret %1
+}
+; run @rem_u_16_5(0) = 0
+; run @rem_u_16_5(10) = 0
+; run @rem_u_16_5(9) = 9
+; run @rem_u_16_5(29) = 9
+; run @rem_u_16_5(30) = 0
+; run @rem_u_16_5(-10) = 6
+; run @rem_u_16_5(-1) = 5
+; run @rem_u_16_5(-32768) = 8
+; run @rem_u_16_5(32767) = 7
+; run @rem_u_16_5(-11366) = 0
+
+func export @rem_u_16_6 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, 64:i16
+  ret %1
+}
+; run @rem_u_16_6(0) = 0
+; run @rem_u_16_6(64) = 0
+; run @rem_u_16_6(63) = 63
+; run @rem_u_16_6(191) = 63
+; run @rem_u_16_6(192) = 0
+; run @rem_u_16_6(-64) = 0
+; run @rem_u_16_6(-1) = 63
+; run @rem_u_16_6(-32768) = 0
+; run @rem_u_16_6(32767) = 63
+; run @rem_u_16_6(-24183) = 9
+
+func export @rem_u_16_7 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, 100:i16
+  ret %1
+}
+; run @rem_u_16_7(0) = 0
+; run @rem_u_16_7(100) = 0
+; run @rem_u_16_7(99) = 99
+; run @rem_u_16_7(299) = 99
+; run @rem_u_16_7(300) = 0
+; run @rem_u_16_7(-100) = 36
+; run @rem_u_16_7(-1) = 35
+; run @rem_u_16_7(-32768) = 68
+; run @rem_u_16_7(32767) = 67
+; run @rem_u_16_7(28536) = 36
+
+func export @rem_u_16_8 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, 641:i16
+  ret %1
+}
+; run @rem_u_16_8(0) = 0
+; run @rem_u_16_8(641) = 0
+; run @rem_u_16_8(640) = 640
+; run @rem_u_16_8(1922) = 640
+; run @rem_u_16_8(1923) = 0
+; run @rem_u_16_8(-641) = 154
+; run @rem_u_16_8(-1) = 153
+; run @rem_u_16_8(-32768) = 77
+; run @rem_u_16_8(32767) = 76
+; run @rem_u_16_8(15719) = 335
+
+func export @rem_u_16_9 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, 16384:i16
+  ret %1
+}
+; run @rem_u_16_9(0) = 0
+; run @rem_u_16_9(16384) = 0
+; run @rem_u_16_9(16383) = 16383
+; run @rem_u_16_9(-16385) = 16383
+; run @rem_u_16_9(-16384) = 0
+; run @rem_u_16_9(-1) = 16383
+; run @rem_u_16_9(-32768) = 0
+; run @rem_u_16_9(32767) = 16383
+; run @rem_u_16_9(2902) = 2902
+
+func export @rem_u_16_10 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, 32767:i16
+  ret %1
+}
+; run @rem_u_16_10(0) = 0
+; run @rem_u_16_10(32767) = 0
+; run @rem_u_16_10(32766) = 32766
+; run @rem_u_16_10(32764) = 32764
+; run @rem_u_16_10(32765) = 32765
+; run @rem_u_16_10(-32767) = 2
+; run @rem_u_16_10(-1) = 1
+; run @rem_u_16_10(-32768) = 1
+; run @rem_u_16_10(-9915) = 22854
+
+func export @rem_u_16_11 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, -32768:i16
+  ret %1
+}
+; run @rem_u_16_11(0) = 0
+; run @rem_u_16_11(-32768) = 0
+; run @rem_u_16_11(32767) = 32767
+; run @rem_u_16_11(-1) = 32767
+; run @rem_u_16_11(-22732) = 10036
+
+func export @rem_u_16_12 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, -32767:i16
+  ret %1
+}
+; run @rem_u_16_12(0) = 0
+; run @rem_u_16_12(-32767) = 0
+; run @rem_u_16_12(-32768) = -32768
+; run @rem_u_16_12(32764) = 32764
+; run @rem_u_16_12(32765) = 32765
+; run @rem_u_16_12(32767) = 32767
+; run @rem_u_16_12(-1) = 32766
+; run @rem_u_16_12(29987) = 29987
+
+func export @rem_u_16_13 : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = rem.u %0, -1:i16
+  ret %1
+}
+; run @rem_u_16_13(0) = 0
+; run @rem_u_16_13(-1) = 0
+; run @rem_u_16_13(-2) = -2
+; run @rem_u_16_13(2) = 2
+; run @rem_u_16_13(3) = 3
+; run @rem_u_16_13(1) = 1
+; run @rem_u_16_13(-32768) = -32768
+; run @rem_u_16_13(32767) = 32767
+; run @rem_u_16_13(17170) = 17170
+
+func export @div_s_32_0 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 1:i32
+  ret %1
+}
+; run @div_s_32_0(0) = 0
+; run @div_s_32_0(1) = 1
+; run @div_s_32_0(2) = 2
+; run @div_s_32_0(3) = 3
+; run @div_s_32_0(-1) = -1
+; run @div_s_32_0(-2147483648) = -2147483648
+; run @div_s_32_0(2147483647) = 2147483647
+; run @div_s_32_0(-1985229329) = -1985229329
+
+func export @div_s_32_1 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 2:i32
+  ret %1
+}
+; run @div_s_32_1(0) = 0
+; run @div_s_32_1(2) = 1
+; run @div_s_32_1(1) = 0
+; run @div_s_32_1(5) = 2
+; run @div_s_32_1(6) = 3
+; run @div_s_32_1(-2) = -1
+; run @div_s_32_1(-1) = 0
+; run @div_s_32_1(-2147483648) = -1073741824
+; run @div_s_32_1(2147483647) = 1073741823
+; run @div_s_32_1(324508638) = 162254319
+
+func export @div_s_32_2 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 3:i32
+  ret %1
+}
+; run @div_s_32_2(0) = 0
+; run @div_s_32_2(3) = 1
+; run @div_s_32_2(2) = 0
+; run @div_s_32_2(8) = 2
+; run @div_s_32_2(9) = 3
+; run @div_s_32_2(-3) = -1
+; run @div_s_32_2(-1) = 0
+; run @div_s_32_2(-2147483648) = -715827882
+; run @div_s_32_2(2147483647) = 715827882
+; run @div_s_32_2(-1660720691) = -553573563
+
+func export @div_s_32_3 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 5:i32
+  ret %1
+}
+; run @div_s_32_3(0) = 0
+; run @div_s_32_3(5) = 1
+; run @div_s_32_3(4) = 0
+; run @div_s_32_3(14) = 2
+; run @div_s_32_3(15) = 3
+; run @div_s_32_3(-5) = -1
+; run @div_s_32_3(-1) = 0
+; run @div_s_32_3(-2147483648) = -429496729
+; run @div_s_32_3(2147483647) = 429496729
+; run @div_s_32_3(649017276) = 129803455
+
+func export @div_s_32_4 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 7:i32
+  ret %1
+}
+; run @div_s_32_4(0) = 0
+; run @div_s_32_4(7) = 1
+; run @div_s_32_4(6) = 0
+; run @div_s_32_4(20) = 2
+; run @div_s_32_4(21) = 3
+; run @div_s_32_4(-7) = -1
+; run @div_s_32_4(-1) = 0
+; run @div_s_32_4(-2147483648) = -306783378
+; run @div_s_32_4(2147483647) = 306783378
+; run @div_s_32_4(-1336212053) = -190887436
+
+func export @div_s_32_5 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 10:i32
+  ret %1
+}
+; run @div_s_32_5(0) = 0
+; run @div_s_32_5(10) = 1
+; run @div_s_32_5(9) = 0
+; run @div_s_32_5(29) = 2
+; run @div_s_32_5(30) = 3
+; run @div_s_32_5(-10) = -1
+; run @div_s_32_5(-1) = 0
+; run @div_s_32_5(-2147483648) = -214748364
+; run @div_s_32_5(2147483647) = 214748364
+; run @div_s_32_5(973525914) = 97352591
+
+func export @div_s_32_6 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 64:i32
+  ret %1
+}
+; run @div_s_32_6(0) = 0
+; run @div_s_32_6(64) = 1
+; run @div_s_32_6(63) = 0
+; run @div_s_32_6(191) = 2
+; run @div_s_32_6(192) = 3
+; run @div_s_32_6(-64) = -1
+; run @div_s_32_6(-1) = 0
+; run @div_s_32_6(-2147483648) = -33554432
+; run @div_s_32_6(2147483647) = 33554431
+; run @div_s_32_6(-1011703415) = -15807865
+
+func export @div_s_32_7 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 100:i32
+  ret %1
+}
+; run @div_s_32_7(0) = 0
+; run @div_s_32_7(100) = 1
+; run @div_s_32_7(99) = 0
+; run @div_s_32_7(299) = 2
+; run @div_s_32_7(300) = 3
+; run @div_s_32_7(-100) = -1
+; run @div_s_32_7(-1) = 0
+; run @div_s_32_7(-2147483648) = -21474836
+; run @div_s_32_7(2147483647) = 21474836
+; run @div_s_32_7(1298034552) = 12980345
+
+func export @div_s_32_8 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 641:i32
+  ret %1
+}
+; run @div_s_32_8(0) = 0
+; run @div_s_32_8(641) = 1
+; run @div_s_32_8(640) = 0
+; run @div_s_32_8(1922) = 2
+; run @div_s_32_8(1923) = 3
+; run @div_s_32_8(-641) = -1
+; run @div_s_32_8(-1) = 0
+; run @div_s_32_8(-2147483648) = -3350208
+; run @div_s_32_8(2147483647) = 3350208
+; run @div_s_32_8(-687194777) = -1072066
+
+func export @div_s_32_9 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 1000000007:i32
+  ret %1
+}
+; run @div_s_32_9(0) = 0
+; run @div_s_32_9(1000000007) = 1
+; run @div_s_32_9(1000000006) = 0
+; run @div_s_32_9(-1294967276) = -1
+; run @div_s_32_9(-1294967275) = -1
+; run @div_s_32_9(-1000000007) = -1
+; run @div_s_32_9(-1) = 0
+; run @div_s_32_9(-2147483648) = -2
+; run @div_s_32_9(2147483647) = 2
+; run @div_s_32_9(1622543190) = 1
+
+func export @div_s_32_10 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 1073741824:i32
+  ret %1
+}
+; run @div_s_32_10(0) = 0
+; run @div_s_32_10(1073741824) = 1
+; run @div_s_32_10(1073741823) = 0
+; run @div_s_32_10(-1073741825) = -1
+; run @div_s_32_10(-1073741824) = -1
+; run @div_s_32_10(-1) = 0
+; run @div_s_32_10(-2147483648) = -2
+; run @div_s_32_10(2147483647) = 1
+; run @div_s_32_10(-362686139) = 0
+
+func export @div_s_32_11 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, 2147483647:i32
+  ret %1
+}
+; run @div_s_32_11(0) = 0
+; run @div_s_32_11(2147483647) = 1
+; run @div_s_32_11(2147483646) = 0
+; run @div_s_32_11(2147483644) = 0
+; run @div_s_32_11(2147483645) = 0
+; run @div_s_32_11(-2147483647) = -1
+; run @div_s_32_11(-1) = 0
+; run @div_s_32_11(-2147483648) = -1
+; run @div_s_32_11(1947051828) = 0
+
+func export @div_s_32_12 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, -2147483648:i32
+  ret %1
+}
+; run @div_s_32_12(0) = 0
+; run @div_s_32_12(-2147483648) = 1
+; run @div_s_32_12(2147483647) = 0
+; run @div_s_32_12(-1) = 0
+; run @div_s_32_12(-38177501) = 0
+
+func export @div_s_32_13 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, -2:i32
+  ret %1
+}
+; run @div_s_32_13(0) = 0
+; run @div_s_32_13(-2) = 1
+; run @div_s_32_13(-3) = 1
+; run @div_s_32_13(5) = -2
+; run @div_s_32_13(6) = -3
+; run @div_s_32_13(2) = -1
+; run @div_s_32_13(-1) = 0
+; run @div_s_32_13(-2147483648) = 1073741824
+; run @div_s_32_13(2147483647) = -1073741823
+; run @div_s_32_13(-2023406830) = 1011703415
+
+func export @div_s_32_14 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, -3:i32
+  ret %1
+}
+; run @div_s_32_14(0) = 0
+; run @div_s_32_14(-3) = 1
+; run @div_s_32_14(-4) = 1
+; run @div_s_32_14(8) = -2
+; run @div_s_32_14(9) = -3
+; run @div_s_32_14(3) = -1
+; run @div_s_32_14(-1) = 0
+; run @div_s_32_14(-2147483648) = 715827882
+; run @div_s_32_14(2147483647) = -715827882
+; run @div_s_32_14(286331137) = -95443712
+
+func export @div_s_32_15 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, -7:i32
+  ret %1
+}
+; run @div_s_32_15(0) = 0
+; run @div_s_32_15(-7) = 1
+; run @div_s_32_15(-8) = 1
+; run @div_s_32_15(20) = -2
+; run @div_s_32_15(21) = -3
+; run @div_s_32_15(7) = -1
+; run @div_s_32_15(-1) = 0
+; run @div_s_32_15(-2147483648) = 306783378
+; run @div_s_32_15(2147483647) = -306783378
+; run @div_s_32_15(-1698898192) = 242699741
+
+func export @div_s_32_16 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, -10:i32
+  ret %1
+}
+; run @div_s_32_16(0) = 0
+; run @div_s_32_16(-10) = 1
+; run @div_s_32_16(-11) = 1
+; run @div_s_32_16(29) = -2
+; run @div_s_32_16(30) = -3
+; run @div_s_32_16(10) = -1
+; run @div_s_32_16(-1) = 0
+; run @div_s_32_16(-2147483648) = 214748364
+; run @div_s_32_16(2147483647) = -214748364
+; run @div_s_32_16(610839775) = -61083977
+
+func export @div_s_32_17 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, -64:i32
+  ret %1
+}
+; run @div_s_32_17(0) = 0
+; run @div_s_32_17(-64) = 1
+; run @div_s_32_17(-65) = 1
+; run @div_s_32_17(191) = -2
+; run @div_s_32_17(192) = -3
+; run @div_s_32_17(64) = -1
+; run @div_s_32_17(-1) = 0
+; run @div_s_32_17(-2147483648) = 33554432
+; run @div_s_32_17(2147483647) = -33554431
+; run @div_s_32_17(-1374389554) = 21474836
+
+func export @div_s_32_18 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.s %0, -2147483647:i32
+  ret %1
+}
+; run @div_s_32_18(0) = 0
+; run @div_s_32_18(-2147483647) = 1
+; run @div_s_32_18(-2147483648) = 1
+; run @div_s_32_18(2147483644) = 0
+; run @div_s_32_18(2147483645) = 0
+; run @div_s_32_18(2147483647) = -1
+; run @div_s_32_18(-1) = 0
+; run @div_s_32_18(935348413) = 0
+
+func export @rem_s_32_0 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 1:i32
+  ret %1
+}
+; run @rem_s_32_0(0) = 0
+; run @rem_s_32_0(1) = 0
+; run @rem_s_32_0(2) = 0
+; run @rem_s_32_0(3) = 0
+; run @rem_s_32_0(-1) = 0
+; run @rem_s_32_0(-2147483648) = 0
+; run @rem_s_32_0(2147483647) = 0
+; run @rem_s_32_0(-1985229329) = 0
+
+func export @rem_s_32_1 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 2:i32
+  ret %1
+}
+; run @rem_s_32_1(0) = 0
+; run @rem_s_32_1(2) = 0
+; run @rem_s_32_1(1) = 1
+; run @rem_s_32_1(5) = 1
+; run @rem_s_32_1(6) = 0
+; run @rem_s_32_1(-2) = 0
+; run @rem_s_32_1(-1) = -1
+; run @rem_s_32_1(-2147483648) = 0
+; run @rem_s_32_1(2147483647) = 1
+; run @rem_s_32_1(324508638) = 0
+
+func export @rem_s_32_2 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 3:i32
+  ret %1
+}
+; run @rem_s_32_2(0) = 0
+; run @rem_s_32_2(3) = 0
+; run @rem_s_32_2(2) = 2
+; run @rem_s_32_2(8) = 2
+; run @rem_s_32_2(9) = 0
+; run @rem_s_32_2(-3) = 0
+; run @rem_s_32_2(-1) = -1
+; run @rem_s_32_2(-2147483648) = -2
+; run @rem_s_32_2(2147483647) = 1
+; run @rem_s_32_2(-1660720691) = -2
+
+func export @rem_s_32_3 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 5:i32
+  ret %1
+}
+; run @rem_s_32_3(0) = 0
+; run @rem_s_32_3(5) = 0
+; run @rem_s_32_3(4) = 4
+; run @rem_s_32_3(14) = 4
+; run @rem_s_32_3(15) = 0
+; run @rem_s_32_3(-5) = 0
+; run @rem_s_32_3(-1) = -1
+; run @rem_s_32_3(-2147483648) = -3
+; run @rem_s_32_3(2147483647) = 2
+; run @rem_s_32_3(649017276) = 1
+
+func export @rem_s_32_4 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 7:i32
+  ret %1
+}
+; run @rem_s_32_4(0) = 0
+; run @rem_s_32_4(7) = 0
+; run @rem_s_32_4(6) = 6
+; run @rem_s_32_4(20) = 6
+; run @rem_s_32_4(21) = 0
+; run @rem_s_32_4(-7) = 0
+; run @rem_s_32_4(-1) = -1
+; run @rem_s_32_4(-2147483648) = -2
+; run @rem_s_32_4(2147483647) = 1
+; run @rem_s_32_4(-1336212053) = -1
+
+func export @rem_s_32_5 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 10:i32
+  ret %1
+}
+; run @rem_s_32_5(0) = 0
+; run @rem_s_32_5(10) = 0
+; run @rem_s_32_5(9) = 9
+; run @rem_s_32_5(29) = 9
+; run @rem_s_32_5(30) = 0
+; run @rem_s_32_5(-10) = 0
+; run @rem_s_32_5(-1) = -1
+; run @rem_s_32_5(-2147483648) = -8
+; run @rem_s_32_5(2147483647) = 7
+; run @rem_s_32_5(973525914) = 4
+
+func export @rem_s_32_6 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 64:i32
+  ret %1
+}
+; run @rem_s_32_6(0) = 0
+; run @rem_s_32_6(64) = 0
+; run @rem_s_32_6(63) = 63
+; run @rem_s_32_6(191) = 63
+; run @rem_s_32_6(192) = 0
+; run @rem_s_32_6(-64) = 0
+; run @rem_s_32_6(-1) = -1
+; run @rem_s_32_6(-2147483648) = 0
+; run @rem_s_32_6(2147483647) = 63
+; run @rem_s_32_6(-1011703415) = -55
+
+func export @rem_s_32_7 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 100:i32
+  ret %1
+}
+; run @rem_s_32_7(0) = 0
+; run @rem_s_32_7(100) = 0
+; run @rem_s_32_7(99) = 99
+; run @rem_s_32_7(299) = 99
+; run @rem_s_32_7(300) = 0
+; run @rem_s_32_7(-100) = 0
+; run @rem_s_32_7(-1) = -1
+; run @rem_s_32_7(-2147483648) = -48
+; run @rem_s_32_7(2147483647) = 47
+; run @rem_s_32_7(1298034552) = 52
+
+func export @rem_s_32_8 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 641:i32
+  ret %1
+}
+; run @rem_s_32_8(0) = 0
+; run @rem_s_32_8(641) = 0
+; run @rem_s_32_8(640) = 640
+; run @rem_s_32_8(1922) = 640
+; run @rem_s_32_8(1923) = 0
+; run @rem_s_32_8(-641) = 0
+; run @rem_s_32_8(-1) = -1
+; run @rem_s_32_8(-2147483648) = -320
+; run @rem_s_32_8(2147483647) = 319
+; run @rem_s_32_8(-687194777) = -471
+
+func export @rem_s_32_9 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 1000000007:i32
+  ret %1
+}
+; run @rem_s_32_9(0) = 0
+; run @rem_s_32_9(1000000007) = 0
+; run @rem_s_32_9(1000000006) = 1000000006
+; run @rem_s_32_9(-1294967276) = -294967269
+; run @rem_s_32_9(-1294967275) = -294967268
+; run @rem_s_32_9(-1000000007) = 0
+; run @rem_s_32_9(-1) = -1
+; run @rem_s_32_9(-2147483648) = -147483634
+; run @rem_s_32_9(2147483647) = 147483633
+; run @rem_s_32_9(1622543190) = 622543183
+
+func export @rem_s_32_10 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 1073741824:i32
+  ret %1
+}
+; run @rem_s_32_10(0) = 0
+; run @rem_s_32_10(1073741824) = 0
+; run @rem_s_32_10(1073741823) = 1073741823
+; run @rem_s_32_10(-1073741825) = -1
+; run @rem_s_32_10(-1073741824) = 0
+; run @rem_s_32_10(-1) = -1
+; run @rem_s_32_10(-2147483648) = 0
+; run @rem_s_32_10(2147483647) = 1073741823
+; run @rem_s_32_10(-362686139) = -362686139
+
+func export @rem_s_32_11 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, 2147483647:i32
+  ret %1
+}
+; run @rem_s_32_11(0) = 0
+; run @rem_s_32_11(2147483647) = 0
+; run @rem_s_32_11(2147483646) = 2147483646
+; run @rem_s_32_11(2147483644) = 2147483644
+; run @rem_s_32_11(2147483645) = 2147483645
+; run @rem_s_32_11(-2147483647) = 0
+; run @rem_s_32_11(-1) = -1
+; run @rem_s_32_11(-2147483648) = -1
+; run @rem_s_32_11(1947051828) = 1947051828
+
+func export @rem_s_32_12 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, -2147483648:i32
+  ret %1
+}
+; run @rem_s_32_12(0) = 0
+; run @rem_s_32_12(-2147483648) = 0
+; run @rem_s_32_12(2147483647) = 2147483647
+; run @rem_s_32_12(-1) = -1
+; run @rem_s_32_12(-38177501) = -38177501
+
+func export @rem_s_32_13 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, -2:i32
+  ret %1
+}
+; run @rem_s_32_13(0) = 0
+; run @rem_s_32_13(-2) = 0
+; run @rem_s_32_13(-3) = -1
+; run @rem_s_32_13(5) = 1
+; run @rem_s_32_13(6) = 0
+; run @rem_s_32_13(2) = 0
+; run @rem_s_32_13(-1) = -1
+; run @rem_s_32_13(-2147483648) = 0
+; run @rem_s_32_13(2147483647) = 1
+; run @rem_s_32_13(-2023406830) = 0
+
+func export @rem_s_32_14 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, -3:i32
+  ret %1
+}
+; run @rem_s_32_14(0) = 0
+; run @rem_s_32_14(-3) = 0
+; run @rem_s_32_14(-4) = -1
+; run @rem_s_32_14(8) = 2
+; run @rem_s_32_14(9) = 0
+; run @rem_s_32_14(3) = 0
+; run @rem_s_32_14(-1) = -1
+; run @rem_s_32_14(-2147483648) = -2
+; run @rem_s_32_14(2147483647) = 1
+; run @rem_s_32_14(286331137) = 1
+
+func export @rem_s_32_15 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, -7:i32
+  ret %1
+}
+; run @rem_s_32_15(0) = 0
+; run @rem_s_32_15(-7) = 0
+; run @rem_s_32_15(-8) = -1
+; run @rem_s_32_15(20) = 6
+; run @rem_s_32_15(21) = 0
+; run @rem_s_32_15(7) = 0
+; run @rem_s_32_15(-1) = -1
+; run @rem_s_32_15(-2147483648) = -2
+; run @rem_s_32_15(2147483647) = 1
+; run @rem_s_32_15(-1698898192) = -5
+
+func export @rem_s_32_16 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, -10:i32
+  ret %1
+}
+; run @rem_s_32_16(0) = 0
+; run @rem_s_32_16(-10) = 0
+; run @rem_s_32_16(-11) = -1
+; run @rem_s_32_16(29) = 9
+; run @rem_s_32_16(30) = 0
+; run @rem_s_32_16(10) = 0
+; run @rem_s_32_16(-1) = -1
+; run @rem_s_32_16(-2147483648) = -8
+; run @rem_s_32_16(2147483647) = 7
+; run @rem_s_32_16(610839775) = 5
+
+func export @rem_s_32_17 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, -64:i32
+  ret %1
+}
+; run @rem_s_32_17(0) = 0
+; run @rem_s_32_17(-64) = 0
+; run @rem_s_32_17(-65) = -1
+; run @rem_s_32_17(191) = 63
+; run @rem_s_32_17(192) = 0
+; run @rem_s_32_17(64) = 0
+; run @rem_s_32_17(-1) = -1
+; run @rem_s_32_17(-2147483648) = 0
+; run @rem_s_32_17(2147483647) = 63
+; run @rem_s_32_17(-1374389554) = -50
+
+func export @rem_s_32_18 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.s %0, -2147483647:i32
+  ret %1
+}
+; run @rem_s_32_18(0) = 0
+; run @rem_s_32_18(-2147483647) = 0
+; run @rem_s_32_18(-2147483648) = -1
+; run @rem_s_32_18(2147483644) = 2147483644
+; run @rem_s_32_18(2147483645) = 2147483645
+; run @rem_s_32_18(2147483647) = 0
+; run @rem_s_32_18(-1) = -1
+; run @rem_s_32_18(935348413) = 935348413
+
+func export @div_u_32_0 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 1:i32
+  ret %1
+}
+; run @div_u_32_0(0) = 0
+; run @div_u_32_0(1) = 1
+; run @div_u_32_0(2) = 2
+; run @div_u_32_0(3) = 3
+; run @div_u_32_0(-1) = -1
+; run @div_u_32_0(-2147483648) = -2147483648
+; run @div_u_32_0(2147483647) = 2147483647
+; run @div_u_32_0(-1985229329) = -1985229329
+
+func export @div_u_32_1 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 2:i32
+  ret %1
+}
+; run @div_u_32_1(0) = 0
+; run @div_u_32_1(2) = 1
+; run @div_u_32_1(1) = 0
+; run @div_u_32_1(5) = 2
+; run @div_u_32_1(6) = 3
+; run @div_u_32_1(-2) = 2147483647
+; run @div_u_32_1(-1) = 2147483647
+; run @div_u_32_1(-2147483648) = 1073741824
+; run @div_u_32_1(2147483647) = 1073741823
+; run @div_u_32_1(324508638) = 162254319
+
+func export @div_u_32_2 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 3:i32
+  ret %1
+}
+; run @div_u_32_2(0) = 0
+; run @div_u_32_2(3) = 1
+; run @div_u_32_2(2) = 0
+; run @div_u_32_2(8) = 2
+; run @div_u_32_2(9) = 3
+; run @div_u_32_2(-3) = 1431655764
+; run @div_u_32_2(-1) = 1431655765
+; run @div_u_32_2(-2147483648) = 715827882
+; run @div_u_32_2(2147483647) = 715827882
+; run @div_u_32_2(-1660720691) = 878082201
+
+func export @div_u_32_3 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 5:i32
+  ret %1
+}
+; run @div_u_32_3(0) = 0
+; run @div_u_32_3(5) = 1
+; run @div_u_32_3(4) = 0
+; run @div_u_32_3(14) = 2
+; run @div_u_32_3(15) = 3
+; run @div_u_32_3(-5) = 858993458
+; run @div_u_32_3(-1) = 858993459
+; run @div_u_32_3(-2147483648) = 429496729
+; run @div_u_32_3(2147483647) = 429496729
+; run @div_u_32_3(649017276) = 129803455
+
+func export @div_u_32_4 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 7:i32
+  ret %1
+}
+; run @div_u_32_4(0) = 0
+; run @div_u_32_4(7) = 1
+; run @div_u_32_4(6) = 0
+; run @div_u_32_4(20) = 2
+; run @div_u_32_4(21) = 3
+; run @div_u_32_4(-7) = 613566755
+; run @div_u_32_4(-1) = 613566756
+; run @div_u_32_4(-2147483648) = 306783378
+; run @div_u_32_4(2147483647) = 306783378
+; run @div_u_32_4(-1336212053) = 422679320
+
+func export @div_u_32_5 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 10:i32
+  ret %1
+}
+; run @div_u_32_5(0) = 0
+; run @div_u_32_5(10) = 1
+; run @div_u_32_5(9) = 0
+; run @div_u_32_5(29) = 2
+; run @div_u_32_5(30) = 3
+; run @div_u_32_5(-10) = 429496728
+; run @div_u_32_5(-1) = 429496729
+; run @div_u_32_5(-2147483648) = 214748364
+; run @div_u_32_5(2147483647) = 214748364
+; run @div_u_32_5(973525914) = 97352591
+
+func export @div_u_32_6 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 64:i32
+  ret %1
+}
+; run @div_u_32_6(0) = 0
+; run @div_u_32_6(64) = 1
+; run @div_u_32_6(63) = 0
+; run @div_u_32_6(191) = 2
+; run @div_u_32_6(192) = 3
+; run @div_u_32_6(-64) = 67108863
+; run @div_u_32_6(-1) = 67108863
+; run @div_u_32_6(-2147483648) = 33554432
+; run @div_u_32_6(2147483647) = 33554431
+; run @div_u_32_6(-1011703415) = 51300998
+
+func export @div_u_32_7 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 100:i32
+  ret %1
+}
+; run @div_u_32_7(0) = 0
+; run @div_u_32_7(100) = 1
+; run @div_u_32_7(99) = 0
+; run @div_u_32_7(299) = 2
+; run @div_u_32_7(300) = 3
+; run @div_u_32_7(-100) = 42949671
+; run @div_u_32_7(-1) = 42949672
+; run @div_u_32_7(-2147483648) = 21474836
+; run @div_u_32_7(2147483647) = 21474836
+; run @div_u_32_7(1298034552) = 12980345
+
+func export @div_u_32_8 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 641:i32
+  ret %1
+}
+; run @div_u_32_8(0) = 0
+; run @div_u_32_8(641) = 1
+; run @div_u_32_8(640) = 0
+; run @div_u_32_8(1922) = 2
+; run @div_u_32_8(1923) = 3
+; run @div_u_32_8(-641) = 6700415
+; run @div_u_32_8(-1) = 6700416
+; run @div_u_32_8(-2147483648) = 3350208
+; run @div_u_32_8(2147483647) = 3350208
+; run @div_u_32_8(-687194777) = 5628350
+
+func export @div_u_32_9 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 1000000007:i32
+  ret %1
+}
+; run @div_u_32_9(0) = 0
+; run @div_u_32_9(1000000007) = 1
+; run @div_u_32_9(1000000006) = 0
+; run @div_u_32_9(-1294967276) = 2
+; run @div_u_32_9(-1294967275) = 3
+; run @div_u_32_9(-1000000007) = 3
+; run @div_u_32_9(-1) = 4
+; run @div_u_32_9(-2147483648) = 2
+; run @div_u_32_9(2147483647) = 2
+; run @div_u_32_9(1622543190) = 1
+
+func export @div_u_32_10 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 1073741824:i32
+  ret %1
+}
+; run @div_u_32_10(0) = 0
+; run @div_u_32_10(1073741824) = 1
+; run @div_u_32_10(1073741823) = 0
+; run @div_u_32_10(-1073741825) = 2
+; run @div_u_32_10(-1073741824) = 3
+; run @div_u_32_10(-1) = 3
+; run @div_u_32_10(-2147483648) = 2
+; run @div_u_32_10(2147483647) = 1
+; run @div_u_32_10(-362686139) = 3
+
+func export @div_u_32_11 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, 2147483647:i32
+  ret %1
+}
+; run @div_u_32_11(0) = 0
+; run @div_u_32_11(2147483647) = 1
+; run @div_u_32_11(2147483646) = 0
+; run @div_u_32_11(2147483644) = 0
+; run @div_u_32_11(2147483645) = 0
+; run @div_u_32_11(-2147483647) = 1
+; run @div_u_32_11(-1) = 2
+; run @div_u_32_11(-2147483648) = 1
+; run @div_u_32_11(1947051828) = 0
+
+func export @div_u_32_12 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, -2147483648:i32
+  ret %1
+}
+; run @div_u_32_12(0) = 0
+; run @div_u_32_12(-2147483648) = 1
+; run @div_u_32_12(2147483647) = 0
+; run @div_u_32_12(-1) = 1
+; run @div_u_32_12(-38177501) = 1
+
+func export @div_u_32_13 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, -2147483647:i32
+  ret %1
+}
+; run @div_u_32_13(0) = 0
+; run @div_u_32_13(-2147483647) = 1
+; run @div_u_32_13(-2147483648) = 0
+; run @div_u_32_13(2147483644) = 0
+; run @div_u_32_13(2147483645) = 0
+; run @div_u_32_13(2147483647) = 0
+; run @div_u_32_13(-1) = 1
+; run @div_u_32_13(-2023406830) = 1
+
+func export @div_u_32_14 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = div.u %0, -1:i32
+  ret %1
+}
+; run @div_u_32_14(0) = 0
+; run @div_u_32_14(-1) = 1
+; run @div_u_32_14(-2) = 0
+; run @div_u_32_14(2) = 0
+; run @div_u_32_14(3) = 0
+; run @div_u_32_14(1) = 0
+; run @div_u_32_14(-2147483648) = 0
+; run @div_u_32_14(2147483647) = 0
+; run @div_u_32_14(286331137) = 0
+
+func export @rem_u_32_0 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 1:i32
+  ret %1
+}
+; run @rem_u_32_0(0) = 0
+; run @rem_u_32_0(1) = 0
+; run @rem_u_32_0(2) = 0
+; run @rem_u_32_0(3) = 0
+; run @rem_u_32_0(-1) = 0
+; run @rem_u_32_0(-2147483648) = 0
+; run @rem_u_32_0(2147483647) = 0
+; run @rem_u_32_0(-1985229329) = 0
+
+func export @rem_u_32_1 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 2:i32
+  ret %1
+}
+; run @rem_u_32_1(0) = 0
+; run @rem_u_32_1(2) = 0
+; run @rem_u_32_1(1) = 1
+; run @rem_u_32_1(5) = 1
+; run @rem_u_32_1(6) = 0
+; run @rem_u_32_1(-2) = 0
+; run @rem_u_32_1(-1) = 1
+; run @rem_u_32_1(-2147483648) = 0
+; run @rem_u_32_1(2147483647) = 1
+; run @rem_u_32_1(324508638) = 0
+
+func export @rem_u_32_2 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 3:i32
+  ret %1
+}
+; run @rem_u_32_2(0) = 0
+; run @rem_u_32_2(3) = 0
+; run @rem_u_32_2(2) = 2
+; run @rem_u_32_2(8) = 2
+; run @rem_u_32_2(9) = 0
+; run @rem_u_32_2(-3) = 1
+; run @rem_u_32_2(-1) = 0
+; run @rem_u_32_2(-2147483648) = 2
+; run @rem_u_32_2(2147483647) = 1
+; run @rem_u_32_2(-1660720691) = 2
+
+func export @rem_u_32_3 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 5:i32
+  ret %1
+}
+; run @rem_u_32_3(0) = 0
+; run @rem_u_32_3(5) = 0
+; run @rem_u_32_3(4) = 4
+; run @rem_u_32_3(14) = 4
+; run @rem_u_32_3(15) = 0
+; run @rem_u_32_3(-5) = 1
+; run @rem_u_32_3(-1) = 0
+; run @rem_u_32_3(-2147483648) = 3
+; run @rem_u_32_3(2147483647) = 2
+; run @rem_u_32_3(649017276) = 1
+
+func export @rem_u_32_4 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 7:i32
+  ret %1
+}
+; run @rem_u_32_4(0) = 0
+; run @rem_u_32_4(7) = 0
+; run @rem_u_32_4(6) = 6
+; run @rem_u_32_4(20) = 6
+; run @rem_u_32_4(21) = 0
+; run @rem_u_32_4(-7) = 4
+; run @rem_u_32_4(-1) = 3
+; run @rem_u_32_4(-2147483648) = 2
+; run @rem_u_32_4(2147483647) = 1
+; run @rem_u_32_4(-1336212053) = 3
+
+func export @rem_u_32_5 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 10:i32
+  ret %1
+}
+; run @rem_u_32_5(0) = 0
+; run @rem_u_32_5(10) = 0
+; run @rem_u_32_5(9) = 9
+; run @rem_u_32_5(29) = 9
+; run @rem_u_32_5(30) = 0
+; run @rem_u_32_5(-10) = 6
+; run @rem_u_32_5(-1) = 5
+; run @rem_u_32_5(-2147483648) = 8
+; run @rem_u_32_5(2147483647) = 7
+; run @rem_u_32_5(973525914) = 4
+
+func export @rem_u_32_6 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 64:i32
+  ret %1
+}
+; run @rem_u_32_6(0) = 0
+; run @rem_u_32_6(64) = 0
+; run @rem_u_32_6(63) = 63
+; run @rem_u_32_6(191) = 63
+; run @rem_u_32_6(192) = 0
+; run @rem_u_32_6(-64) = 0
+; run @rem_u_32_6(-1) = 63
+; run @rem_u_32_6(-2147483648) = 0
+; run @rem_u_32_6(2147483647) = 63
+; run @rem_u_32_6(-1011703415) = 9
+
+func export @rem_u_32_7 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 100:i32
+  ret %1
+}
+; run @rem_u_32_7(0) = 0
+; run @rem_u_32_7(100) = 0
+; run @rem_u_32_7(99) = 99
+; run @rem_u_32_7(299) = 99
+; run @rem_u_32_7(300) = 0
+; run @rem_u_32_7(-100) = 96
+; run @rem_u_32_7(-1) = 95
+; run @rem_u_32_7(-2147483648) = 48
+; run @rem_u_32_7(2147483647) = 47
+; run @rem_u_32_7(1298034552) = 52
+
+func export @rem_u_32_8 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 641:i32
+  ret %1
+}
+; run @rem_u_32_8(0) = 0
+; run @rem_u_32_8(641) = 0
+; run @rem_u_32_8(640) = 640
+; run @rem_u_32_8(1922) = 640
+; run @rem_u_32_8(1923) = 0
+; run @rem_u_32_8(-641) = 640
+; run @rem_u_32_8(-1) = 639
+; run @rem_u_32_8(-2147483648) = 320
+; run @rem_u_32_8(2147483647) = 319
+; run @rem_u_32_8(-687194777) = 169
+
+func export @rem_u_32_9 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 1000000007:i32
+  ret %1
+}
+; run @rem_u_32_9(0) = 0
+; run @rem_u_32_9(1000000007) = 0
+; run @rem_u_32_9(1000000006) = 1000000006
+; run @rem_u_32_9(-1294967276) = 1000000006
+; run @rem_u_32_9(-1294967275) = 0
+; run @rem_u_32_9(-1000000007) = 294967268
+; run @rem_u_32_9(-1) = 294967267
+; run @rem_u_32_9(-2147483648) = 147483634
+; run @rem_u_32_9(2147483647) = 147483633
+; run @rem_u_32_9(1622543190) = 622543183
+
+func export @rem_u_32_10 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 1073741824:i32
+  ret %1
+}
+; run @rem_u_32_10(0) = 0
+; run @rem_u_32_10(1073741824) = 0
+; run @rem_u_32_10(1073741823) = 1073741823
+; run @rem_u_32_10(-1073741825) = 1073741823
+; run @rem_u_32_10(-1073741824) = 0
+; run @rem_u_32_10(-1) = 1073741823
+; run @rem_u_32_10(-2147483648) = 0
+; run @rem_u_32_10(2147483647) = 1073741823
+; run @rem_u_32_10(-362686139) = 711055685
+
+func export @rem_u_32_11 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, 2147483647:i32
+  ret %1
+}
+; run @rem_u_32_11(0) = 0
+; run @rem_u_32_11(2147483647) = 0
+; run @rem_u_32_11(2147483646) = 2147483646
+; run @rem_u_32_11(2147483644) = 2147483644
+; run @rem_u_32_11(2147483645) = 2147483645
+; run @rem_u_32_11(-2147483647) = 2
+; run @rem_u_32_11(-1) = 1
+; run @rem_u_32_11(-2147483648) = 1
+; run @rem_u_32_11(1947051828) = 1947051828
+
+func export @rem_u_32_12 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, -2147483648:i32
+  ret %1
+}
+; run @rem_u_32_12(0) = 0
+; run @rem_u_32_12(-2147483648) = 0
+; run @rem_u_32_12(2147483647) = 2147483647
+; run @rem_u_32_12(-1) = 2147483647
+; run @rem_u_32_12(-38177501) = 2109306147
+
+func export @rem_u_32_13 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, -2147483647:i32
+  ret %1
+}
+; run @rem_u_32_13(0) = 0
+; run @rem_u_32_13(-2147483647) = 0
+; run @rem_u_32_13(-2147483648) = -2147483648
+; run @rem_u_32_13(2147483644) = 2147483644
+; run @rem_u_32_13(2147483645) = 2147483645
+; run @rem_u_32_13(2147483647) = 2147483647
+; run @rem_u_32_13(-1) = 2147483646
+; run @rem_u_32_13(-2023406830) = 124076817
+
+func export @rem_u_32_14 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = rem.u %0, -1:i32
+  ret %1
+}
+; run @rem_u_32_14(0) = 0
+; run @rem_u_32_14(-1) = 0
+; run @rem_u_32_14(-2) = -2
+; run @rem_u_32_14(2) = 2
+; run @rem_u_32_14(3) = 3
+; run @rem_u_32_14(1) = 1
+; run @rem_u_32_14(-2147483648) = -2147483648
+; run @rem_u_32_14(2147483647) = 2147483647
+; run @rem_u_32_14(286331137) = 286331137
+
+func export @div_s_64_0 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 1:i64
+  ret %1
+}
+; run @div_s_64_0(0) = 0
+; run @div_s_64_0(1) = 1
+; run @div_s_64_0(2) = 2
+; run @div_s_64_0(3) = 3
+; run @div_s_64_0(-1) = -1
+; run @div_s_64_0(-9223372036854775808) = -9223372036854775808
+; run @div_s_64_0(9223372036854775807) = 9223372036854775807
+; run @div_s_64_0(81985529216486895) = 81985529216486895
+
+func export @div_s_64_1 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 2:i64
+  ret %1
+}
+; run @div_s_64_1(0) = 0
+; run @div_s_64_1(2) = 1
+; run @div_s_64_1(1) = 0
+; run @div_s_64_1(5) = 2
+; run @div_s_64_1(6) = 3
+; run @div_s_64_1(-2) = -1
+; run @div_s_64_1(-1) = 0
+; run @div_s_64_1(-9223372036854775808) = -4611686018427387904
+; run @div_s_64_1(9223372036854775807) = 4611686018427387903
+; run @div_s_64_1(163971058432973790) = 81985529216486895
+
+func export @div_s_64_2 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 3:i64
+  ret %1
+}
+; run @div_s_64_2(0) = 0
+; run @div_s_64_2(3) = 1
+; run @div_s_64_2(2) = 0
+; run @div_s_64_2(8) = 2
+; run @div_s_64_2(9) = 3
+; run @div_s_64_2(-3) = -1
+; run @div_s_64_2(-1) = 0
+; run @div_s_64_2(-9223372036854775808) = -3074457345618258602
+; run @div_s_64_2(9223372036854775807) = 3074457345618258602
+; run @div_s_64_2(245956587649460685) = 81985529216486895
+
+func export @div_s_64_3 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 5:i64
+  ret %1
+}
+; run @div_s_64_3(0) = 0
+; run @div_s_64_3(5) = 1
+; run @div_s_64_3(4) = 0
+; run @div_s_64_3(14) = 2
+; run @div_s_64_3(15) = 3
+; run @div_s_64_3(-5) = -1
+; run @div_s_64_3(-1) = 0
+; run @div_s_64_3(-9223372036854775808) = -1844674407370955161
+; run @div_s_64_3(9223372036854775807) = 1844674407370955161
+; run @div_s_64_3(327942116865947580) = 65588423373189516
+
+func export @div_s_64_4 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 7:i64
+  ret %1
+}
+; run @div_s_64_4(0) = 0
+; run @div_s_64_4(7) = 1
+; run @div_s_64_4(6) = 0
+; run @div_s_64_4(20) = 2
+; run @div_s_64_4(21) = 3
+; run @div_s_64_4(-7) = -1
+; run @div_s_64_4(-1) = 0
+; run @div_s_64_4(-9223372036854775808) = -1317624576693539401
+; run @div_s_64_4(9223372036854775807) = 1317624576693539401
+; run @div_s_64_4(409927646082434475) = 58561092297490639
+
+func export @div_s_64_5 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 10:i64
+  ret %1
+}
+; run @div_s_64_5(0) = 0
+; run @div_s_64_5(10) = 1
+; run @div_s_64_5(9) = 0
+; run @div_s_64_5(29) = 2
+; run @div_s_64_5(30) = 3
+; run @div_s_64_5(-10) = -1
+; run @div_s_64_5(-1) = 0
+; run @div_s_64_5(-9223372036854775808) = -922337203685477580
+; run @div_s_64_5(9223372036854775807) = 922337203685477580
+; run @div_s_64_5(491913175298921370) = 49191317529892137
+
+func export @div_s_64_6 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 64:i64
+  ret %1
+}
+; run @div_s_64_6(0) = 0
+; run @div_s_64_6(64) = 1
+; run @div_s_64_6(63) = 0
+; run @div_s_64_6(191) = 2
+; run @div_s_64_6(192) = 3
+; run @div_s_64_6(-64) = -1
+; run @div_s_64_6(-1) = 0
+; run @div_s_64_6(-9223372036854775808) = -144115188075855872
+; run @div_s_64_6(9223372036854775807) = 144115188075855871
+; run @div_s_64_6(573898704515408265) = 8967167258053254
+
+func export @div_s_64_7 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 100:i64
+  ret %1
+}
+; run @div_s_64_7(0) = 0
+; run @div_s_64_7(100) = 1
+; run @div_s_64_7(99) = 0
+; run @div_s_64_7(299) = 2
+; run @div_s_64_7(300) = 3
+; run @div_s_64_7(-100) = -1
+; run @div_s_64_7(-1) = 0
+; run @div_s_64_7(-9223372036854775808) = -92233720368547758
+; run @div_s_64_7(9223372036854775807) = 92233720368547758
+; run @div_s_64_7(655884233731895160) = 6558842337318951
+
+func export @div_s_64_8 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 641:i64
+  ret %1
+}
+; run @div_s_64_8(0) = 0
+; run @div_s_64_8(641) = 1
+; run @div_s_64_8(640) = 0
+; run @div_s_64_8(1922) = 2
+; run @div_s_64_8(1923) = 3
+; run @div_s_64_8(-641) = -1
+; run @div_s_64_8(-1) = 0
+; run @div_s_64_8(-9223372036854775808) = -14389035938931007
+; run @div_s_64_8(9223372036854775807) = 14389035938931007
+; run @div_s_64_8(737869762948382055) = 1151122875114480
+
+func export @div_s_64_9 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 1000000007:i64
+  ret %1
+}
+; run @div_s_64_9(0) = 0
+; run @div_s_64_9(1000000007) = 1
+; run @div_s_64_9(1000000006) = 0
+; run @div_s_64_9(3000000020) = 2
+; run @div_s_64_9(3000000021) = 3
+; run @div_s_64_9(-1000000007) = -1
+; run @div_s_64_9(-1) = 0
+; run @div_s_64_9(-9223372036854775808) = -9223371972
+; run @div_s_64_9(9223372036854775807) = 9223371972
+; run @div_s_64_9(819855292164868950) = 819855286
+
+func export @div_s_64_10 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 4611686018427387904:i64
+  ret %1
+}
+; run @div_s_64_10(0) = 0
+; run @div_s_64_10(4611686018427387904) = 1
+; run @div_s_64_10(4611686018427387903) = 0
+; run @div_s_64_10(-4611686018427387905) = -1
+; run @div_s_64_10(-4611686018427387904) = -1
+; run @div_s_64_10(-1) = 0
+; run @div_s_64_10(-9223372036854775808) = -2
+; run @div_s_64_10(9223372036854775807) = 1
+; run @div_s_64_10(901840821381355845) = 0
+
+func export @div_s_64_11 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, 9223372036854775807:i64
+  ret %1
+}
+; run @div_s_64_11(0) = 0
+; run @div_s_64_11(9223372036854775807) = 1
+; run @div_s_64_11(9223372036854775806) = 0
+; run @div_s_64_11(9223372036854775804) = 0
+; run @div_s_64_11(9223372036854775805) = 0
+; run @div_s_64_11(-9223372036854775807) = -1
+; run @div_s_64_11(-1) = 0
+; run @div_s_64_11(-9223372036854775808) = -1
+; run @div_s_64_11(983826350597842740) = 0
+
+func export @div_s_64_12 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, -9223372036854775808:i64
+  ret %1
+}
+; run @div_s_64_12(0) = 0
+; run @div_s_64_12(-9223372036854775808) = 1
+; run @div_s_64_12(9223372036854775807) = 0
+; run @div_s_64_12(-1) = 0
+; run @div_s_64_12(1065811879814329635) = 0
+
+func export @div_s_64_13 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, -2:i64
+  ret %1
+}
+; run @div_s_64_13(0) = 0
+; run @div_s_64_13(-2) = 1
+; run @div_s_64_13(-3) = 1
+; run @div_s_64_13(5) = -2
+; run @div_s_64_13(6) = -3
+; run @div_s_64_13(2) = -1
+; run @div_s_64_13(-1) = 0
+; run @div_s_64_13(-9223372036854775808) = 4611686018427387904
+; run @div_s_64_13(9223372036854775807) = -4611686018427387903
+; run @div_s_64_13(1147797409030816530) = -573898704515408265
+
+func export @div_s_64_14 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, -3:i64
+  ret %1
+}
+; run @div_s_64_14(0) = 0
+; run @div_s_64_14(-3) = 1
+; run @div_s_64_14(-4) = 1
+; run @div_s_64_14(8) = -2
+; run @div_s_64_14(9) = -3
+; run @div_s_64_14(3) = -1
+; run @div_s_64_14(-1) = 0
+; run @div_s_64_14(-9223372036854775808) = 3074457345618258602
+; run @div_s_64_14(9223372036854775807) = -3074457345618258602
+; run @div_s_64_14(1229782938247303425) = -409927646082434475
+
+func export @div_s_64_15 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, -7:i64
+  ret %1
+}
+; run @div_s_64_15(0) = 0
+; run @div_s_64_15(-7) = 1
+; run @div_s_64_15(-8) = 1
+; run @div_s_64_15(20) = -2
+; run @div_s_64_15(21) = -3
+; run @div_s_64_15(7) = -1
+; run @div_s_64_15(-1) = 0
+; run @div_s_64_15(-9223372036854775808) = 1317624576693539401
+; run @div_s_64_15(9223372036854775807) = -1317624576693539401
+; run @div_s_64_15(1311768467463790320) = -187395495351970045
+
+func export @div_s_64_16 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, -10:i64
+  ret %1
+}
+; run @div_s_64_16(0) = 0
+; run @div_s_64_16(-10) = 1
+; run @div_s_64_16(-11) = 1
+; run @div_s_64_16(29) = -2
+; run @div_s_64_16(30) = -3
+; run @div_s_64_16(10) = -1
+; run @div_s_64_16(-1) = 0
+; run @div_s_64_16(-9223372036854775808) = 922337203685477580
+; run @div_s_64_16(9223372036854775807) = -922337203685477580
+; run @div_s_64_16(1393753996680277215) = -139375399668027721
+
+func export @div_s_64_17 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, -64:i64
+  ret %1
+}
+; run @div_s_64_17(0) = 0
+; run @div_s_64_17(-64) = 1
+; run @div_s_64_17(-65) = 1
+; run @div_s_64_17(191) = -2
+; run @div_s_64_17(192) = -3
+; run @div_s_64_17(64) = -1
+; run @div_s_64_17(-1) = 0
+; run @div_s_64_17(-9223372036854775808) = 144115188075855872
+; run @div_s_64_17(9223372036854775807) = -144115188075855871
+; run @div_s_64_17(1475739525896764110) = -23058430092136939
+
+func export @div_s_64_18 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.s %0, -9223372036854775807:i64
+  ret %1
+}
+; run @div_s_64_18(0) = 0
+; run @div_s_64_18(-9223372036854775807) = 1
+; run @div_s_64_18(-9223372036854775808) = 1
+; run @div_s_64_18(9223372036854775804) = 0
+; run @div_s_64_18(9223372036854775805) = 0
+; run @div_s_64_18(9223372036854775807) = -1
+; run @div_s_64_18(-1) = 0
+; run @div_s_64_18(1557725055113251005) = 0
+
+func export @rem_s_64_0 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 1:i64
+  ret %1
+}
+; run @rem_s_64_0(0) = 0
+; run @rem_s_64_0(1) = 0
+; run @rem_s_64_0(2) = 0
+; run @rem_s_64_0(3) = 0
+; run @rem_s_64_0(-1) = 0
+; run @rem_s_64_0(-9223372036854775808) = 0
+; run @rem_s_64_0(9223372036854775807) = 0
+; run @rem_s_64_0(81985529216486895) = 0
+
+func export @rem_s_64_1 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 2:i64
+  ret %1
+}
+; run @rem_s_64_1(0) = 0
+; run @rem_s_64_1(2) = 0
+; run @rem_s_64_1(1) = 1
+; run @rem_s_64_1(5) = 1
+; run @rem_s_64_1(6) = 0
+; run @rem_s_64_1(-2) = 0
+; run @rem_s_64_1(-1) = -1
+; run @rem_s_64_1(-9223372036854775808) = 0
+; run @rem_s_64_1(9223372036854775807) = 1
+; run @rem_s_64_1(163971058432973790) = 0
+
+func export @rem_s_64_2 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 3:i64
+  ret %1
+}
+; run @rem_s_64_2(0) = 0
+; run @rem_s_64_2(3) = 0
+; run @rem_s_64_2(2) = 2
+; run @rem_s_64_2(8) = 2
+; run @rem_s_64_2(9) = 0
+; run @rem_s_64_2(-3) = 0
+; run @rem_s_64_2(-1) = -1
+; run @rem_s_64_2(-9223372036854775808) = -2
+; run @rem_s_64_2(9223372036854775807) = 1
+; run @rem_s_64_2(245956587649460685) = 0
+
+func export @rem_s_64_3 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 5:i64
+  ret %1
+}
+; run @rem_s_64_3(0) = 0
+; run @rem_s_64_3(5) = 0
+; run @rem_s_64_3(4) = 4
+; run @rem_s_64_3(14) = 4
+; run @rem_s_64_3(15) = 0
+; run @rem_s_64_3(-5) = 0
+; run @rem_s_64_3(-1) = -1
+; run @rem_s_64_3(-9223372036854775808) = -3
+; run @rem_s_64_3(9223372036854775807) = 2
+; run @rem_s_64_3(327942116865947580) = 0
+
+func export @rem_s_64_4 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 7:i64
+  ret %1
+}
+; run @rem_s_64_4(0) = 0
+; run @rem_s_64_4(7) = 0
+; run @rem_s_64_4(6) = 6
+; run @rem_s_64_4(20) = 6
+; run @rem_s_64_4(21) = 0
+; run @rem_s_64_4(-7) = 0
+; run @rem_s_64_4(-1) = -1
+; run @rem_s_64_4(-9223372036854775808) = -1
+; run @rem_s_64_4(9223372036854775807) = 0
+; run @rem_s_64_4(409927646082434475) = 2
+
+func export @rem_s_64_5 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 10:i64
+  ret %1
+}
+; run @rem_s_64_5(0) = 0
+; run @rem_s_64_5(10) = 0
+; run @rem_s_64_5(9) = 9
+; run @rem_s_64_5(29) = 9
+; run @rem_s_64_5(30) = 0
+; run @rem_s_64_5(-10) = 0
+; run @rem_s_64_5(-1) = -1
+; run @rem_s_64_5(-9223372036854775808) = -8
+; run @rem_s_64_5(9223372036854775807) = 7
+; run @rem_s_64_5(491913175298921370) = 0
+
+func export @rem_s_64_6 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 64:i64
+  ret %1
+}
+; run @rem_s_64_6(0) = 0
+; run @rem_s_64_6(64) = 0
+; run @rem_s_64_6(63) = 63
+; run @rem_s_64_6(191) = 63
+; run @rem_s_64_6(192) = 0
+; run @rem_s_64_6(-64) = 0
+; run @rem_s_64_6(-1) = -1
+; run @rem_s_64_6(-9223372036854775808) = 0
+; run @rem_s_64_6(9223372036854775807) = 63
+; run @rem_s_64_6(573898704515408265) = 9
+
+func export @rem_s_64_7 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 100:i64
+  ret %1
+}
+; run @rem_s_64_7(0) = 0
+; run @rem_s_64_7(100) = 0
+; run @rem_s_64_7(99) = 99
+; run @rem_s_64_7(299) = 99
+; run @rem_s_64_7(300) = 0
+; run @rem_s_64_7(-100) = 0
+; run @rem_s_64_7(-1) = -1
+; run @rem_s_64_7(-9223372036854775808) = -8
+; run @rem_s_64_7(9223372036854775807) = 7
+; run @rem_s_64_7(655884233731895160) = 60
+
+func export @rem_s_64_8 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 641:i64
+  ret %1
+}
+; run @rem_s_64_8(0) = 0
+; run @rem_s_64_8(641) = 0
+; run @rem_s_64_8(640) = 640
+; run @rem_s_64_8(1922) = 640
+; run @rem_s_64_8(1923) = 0
+; run @rem_s_64_8(-641) = 0
+; run @rem_s_64_8(-1) = -1
+; run @rem_s_64_8(-9223372036854775808) = -321
+; run @rem_s_64_8(9223372036854775807) = 320
+; run @rem_s_64_8(737869762948382055) = 375
+
+func export @rem_s_64_9 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 1000000007:i64
+  ret %1
+}
+; run @rem_s_64_9(0) = 0
+; run @rem_s_64_9(1000000007) = 0
+; run @rem_s_64_9(1000000006) = 1000000006
+; run @rem_s_64_9(3000000020) = 1000000006
+; run @rem_s_64_9(3000000021) = 0
+; run @rem_s_64_9(-1000000007) = 0
+; run @rem_s_64_9(-1) = -1
+; run @rem_s_64_9(-9223372036854775808) = -291172004
+; run @rem_s_64_9(9223372036854775807) = 291172003
+; run @rem_s_64_9(819855292164868950) = 425881948
+
+func export @rem_s_64_10 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 4611686018427387904:i64
+  ret %1
+}
+; run @rem_s_64_10(0) = 0
+; run @rem_s_64_10(4611686018427387904) = 0
+; run @rem_s_64_10(4611686018427387903) = 4611686018427387903
+; run @rem_s_64_10(-4611686018427387905) = -1
+; run @rem_s_64_10(-4611686018427387904) = 0
+; run @rem_s_64_10(-1) = -1
+; run @rem_s_64_10(-9223372036854775808) = 0
+; run @rem_s_64_10(9223372036854775807) = 4611686018427387903
+; run @rem_s_64_10(901840821381355845) = 901840821381355845
+
+func export @rem_s_64_11 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, 9223372036854775807:i64
+  ret %1
+}
+; run @rem_s_64_11(0) = 0
+; run @rem_s_64_11(9223372036854775807) = 0
+; run @rem_s_64_11(9223372036854775806) = 9223372036854775806
+; run @rem_s_64_11(9223372036854775804) = 9223372036854775804
+; run @rem_s_64_11(9223372036854775805) = 9223372036854775805
+; run @rem_s_64_11(-9223372036854775807) = 0
+; run @rem_s_64_11(-1) = -1
+; run @rem_s_64_11(-9223372036854775808) = -1
+; run @rem_s_64_11(983826350597842740) = 983826350597842740
+
+func export @rem_s_64_12 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, -9223372036854775808:i64
+  ret %1
+}
+; run @rem_s_64_12(0) = 0
+; run @rem_s_64_12(-9223372036854775808) = 0
+; run @rem_s_64_12(9223372036854775807) = 9223372036854775807
+; run @rem_s_64_12(-1) = -1
+; run @rem_s_64_12(1065811879814329635) = 1065811879814329635
+
+func export @rem_s_64_13 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, -2:i64
+  ret %1
+}
+; run @rem_s_64_13(0) = 0
+; run @rem_s_64_13(-2) = 0
+; run @rem_s_64_13(-3) = -1
+; run @rem_s_64_13(5) = 1
+; run @rem_s_64_13(6) = 0
+; run @rem_s_64_13(2) = 0
+; run @rem_s_64_13(-1) = -1
+; run @rem_s_64_13(-9223372036854775808) = 0
+; run @rem_s_64_13(9223372036854775807) = 1
+; run @rem_s_64_13(1147797409030816530) = 0
+
+func export @rem_s_64_14 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, -3:i64
+  ret %1
+}
+; run @rem_s_64_14(0) = 0
+; run @rem_s_64_14(-3) = 0
+; run @rem_s_64_14(-4) = -1
+; run @rem_s_64_14(8) = 2
+; run @rem_s_64_14(9) = 0
+; run @rem_s_64_14(3) = 0
+; run @rem_s_64_14(-1) = -1
+; run @rem_s_64_14(-9223372036854775808) = -2
+; run @rem_s_64_14(9223372036854775807) = 1
+; run @rem_s_64_14(1229782938247303425) = 0
+
+func export @rem_s_64_15 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, -7:i64
+  ret %1
+}
+; run @rem_s_64_15(0) = 0
+; run @rem_s_64_15(-7) = 0
+; run @rem_s_64_15(-8) = -1
+; run @rem_s_64_15(20) = 6
+; run @rem_s_64_15(21) = 0
+; run @rem_s_64_15(7) = 0
+; run @rem_s_64_15(-1) = -1
+; run @rem_s_64_15(-9223372036854775808) = -1
+; run @rem_s_64_15(9223372036854775807) = 0
+; run @rem_s_64_15(1311768467463790320) = 5
+
+func export @rem_s_64_16 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, -10:i64
+  ret %1
+}
+; run @rem_s_64_16(0) = 0
+; run @rem_s_64_16(-10) = 0
+; run @rem_s_64_16(-11) = -1
+; run @rem_s_64_16(29) = 9
+; run @rem_s_64_16(30) = 0
+; run @rem_s_64_16(10) = 0
+; run @rem_s_64_16(-1) = -1
+; run @rem_s_64_16(-9223372036854775808) = -8
+; run @rem_s_64_16(9223372036854775807) = 7
+; run @rem_s_64_16(1393753996680277215) = 5
+
+func export @rem_s_64_17 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, -64:i64
+  ret %1
+}
+; run @rem_s_64_17(0) = 0
+; run @rem_s_64_17(-64) = 0
+; run @rem_s_64_17(-65) = -1
+; run @rem_s_64_17(191) = 63
+; run @rem_s_64_17(192) = 0
+; run @rem_s_64_17(64) = 0
+; run @rem_s_64_17(-1) = -1
+; run @rem_s_64_17(-9223372036854775808) = 0
+; run @rem_s_64_17(9223372036854775807) = 63
+; run @rem_s_64_17(1475739525896764110) = 14
+
+func export @rem_s_64_18 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.s %0, -9223372036854775807:i64
+  ret %1
+}
+; run @rem_s_64_18(0) = 0
+; run @rem_s_64_18(-9223372036854775807) = 0
+; run @rem_s_64_18(-9223372036854775808) = -1
+; run @rem_s_64_18(9223372036854775804) = 9223372036854775804
+; run @rem_s_64_18(9223372036854775805) = 9223372036854775805
+; run @rem_s_64_18(9223372036854775807) = 0
+; run @rem_s_64_18(-1) = -1
+; run @rem_s_64_18(1557725055113251005) = 1557725055113251005
+
+func export @div_u_64_0 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 1:i64
+  ret %1
+}
+; run @div_u_64_0(0) = 0
+; run @div_u_64_0(1) = 1
+; run @div_u_64_0(2) = 2
+; run @div_u_64_0(3) = 3
+; run @div_u_64_0(-1) = -1
+; run @div_u_64_0(-9223372036854775808) = -9223372036854775808
+; run @div_u_64_0(9223372036854775807) = 9223372036854775807
+; run @div_u_64_0(81985529216486895) = 81985529216486895
+
+func export @div_u_64_1 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 2:i64
+  ret %1
+}
+; run @div_u_64_1(0) = 0
+; run @div_u_64_1(2) = 1
+; run @div_u_64_1(1) = 0
+; run @div_u_64_1(5) = 2
+; run @div_u_64_1(6) = 3
+; run @div_u_64_1(-2) = 9223372036854775807
+; run @div_u_64_1(-1) = 9223372036854775807
+; run @div_u_64_1(-9223372036854775808) = 4611686018427387904
+; run @div_u_64_1(9223372036854775807) = 4611686018427387903
+; run @div_u_64_1(163971058432973790) = 81985529216486895
+
+func export @div_u_64_2 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 3:i64
+  ret %1
+}
+; run @div_u_64_2(0) = 0
+; run @div_u_64_2(3) = 1
+; run @div_u_64_2(2) = 0
+; run @div_u_64_2(8) = 2
+; run @div_u_64_2(9) = 3
+; run @div_u_64_2(-3) = 6148914691236517204
+; run @div_u_64_2(-1) = 6148914691236517205
+; run @div_u_64_2(-9223372036854775808) = 3074457345618258602
+; run @div_u_64_2(9223372036854775807) = 3074457345618258602
+; run @div_u_64_2(245956587649460685) = 81985529216486895
+
+func export @div_u_64_3 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 5:i64
+  ret %1
+}
+; run @div_u_64_3(0) = 0
+; run @div_u_64_3(5) = 1
+; run @div_u_64_3(4) = 0
+; run @div_u_64_3(14) = 2
+; run @div_u_64_3(15) = 3
+; run @div_u_64_3(-5) = 3689348814741910322
+; run @div_u_64_3(-1) = 3689348814741910323
+; run @div_u_64_3(-9223372036854775808) = 1844674407370955161
+; run @div_u_64_3(9223372036854775807) = 1844674407370955161
+; run @div_u_64_3(327942116865947580) = 65588423373189516
+
+func export @div_u_64_4 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 7:i64
+  ret %1
+}
+; run @div_u_64_4(0) = 0
+; run @div_u_64_4(7) = 1
+; run @div_u_64_4(6) = 0
+; run @div_u_64_4(20) = 2
+; run @div_u_64_4(21) = 3
+; run @div_u_64_4(-7) = 2635249153387078801
+; run @div_u_64_4(-1) = 2635249153387078802
+; run @div_u_64_4(-9223372036854775808) = 1317624576693539401
+; run @div_u_64_4(9223372036854775807) = 1317624576693539401
+; run @div_u_64_4(409927646082434475) = 58561092297490639
+
+func export @div_u_64_5 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 10:i64
+  ret %1
+}
+; run @div_u_64_5(0) = 0
+; run @div_u_64_5(10) = 1
+; run @div_u_64_5(9) = 0
+; run @div_u_64_5(29) = 2
+; run @div_u_64_5(30) = 3
+; run @div_u_64_5(-10) = 1844674407370955160
+; run @div_u_64_5(-1) = 1844674407370955161
+; run @div_u_64_5(-9223372036854775808) = 922337203685477580
+; run @div_u_64_5(9223372036854775807) = 922337203685477580
+; run @div_u_64_5(491913175298921370) = 49191317529892137
+
+func export @div_u_64_6 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 64:i64
+  ret %1
+}
+; run @div_u_64_6(0) = 0
+; run @div_u_64_6(64) = 1
+; run @div_u_64_6(63) = 0
+; run @div_u_64_6(191) = 2
+; run @div_u_64_6(192) = 3
+; run @div_u_64_6(-64) = 288230376151711743
+; run @div_u_64_6(-1) = 288230376151711743
+; run @div_u_64_6(-9223372036854775808) = 144115188075855872
+; run @div_u_64_6(9223372036854775807) = 144115188075855871
+; run @div_u_64_6(573898704515408265) = 8967167258053254
+
+func export @div_u_64_7 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 100:i64
+  ret %1
+}
+; run @div_u_64_7(0) = 0
+; run @div_u_64_7(100) = 1
+; run @div_u_64_7(99) = 0
+; run @div_u_64_7(299) = 2
+; run @div_u_64_7(300) = 3
+; run @div_u_64_7(-100) = 184467440737095515
+; run @div_u_64_7(-1) = 184467440737095516
+; run @div_u_64_7(-9223372036854775808) = 92233720368547758
+; run @div_u_64_7(9223372036854775807) = 92233720368547758
+; run @div_u_64_7(655884233731895160) = 6558842337318951
+
+func export @div_u_64_8 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 641:i64
+  ret %1
+}
+; run @div_u_64_8(0) = 0
+; run @div_u_64_8(641) = 1
+; run @div_u_64_8(640) = 0
+; run @div_u_64_8(1922) = 2
+; run @div_u_64_8(1923) = 3
+; run @div_u_64_8(-641) = 28778071877862014
+; run @div_u_64_8(-1) = 28778071877862015
+; run @div_u_64_8(-9223372036854775808) = 14389035938931007
+; run @div_u_64_8(9223372036854775807) = 14389035938931007
+; run @div_u_64_8(737869762948382055) = 1151122875114480
+
+func export @div_u_64_9 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 1000000007:i64
+  ret %1
+}
+; run @div_u_64_9(0) = 0
+; run @div_u_64_9(1000000007) = 1
+; run @div_u_64_9(1000000006) = 0
+; run @div_u_64_9(3000000020) = 2
+; run @div_u_64_9(3000000021) = 3
+; run @div_u_64_9(-1000000007) = 18446743943
+; run @div_u_64_9(-1) = 18446743944
+; run @div_u_64_9(-9223372036854775808) = 9223371972
+; run @div_u_64_9(9223372036854775807) = 9223371972
+; run @div_u_64_9(819855292164868950) = 819855286
+
+func export @div_u_64_10 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 4611686018427387904:i64
+  ret %1
+}
+; run @div_u_64_10(0) = 0
+; run @div_u_64_10(4611686018427387904) = 1
+; run @div_u_64_10(4611686018427387903) = 0
+; run @div_u_64_10(-4611686018427387905) = 2
+; run @div_u_64_10(-4611686018427387904) = 3
+; run @div_u_64_10(-1) = 3
+; run @div_u_64_10(-9223372036854775808) = 2
+; run @div_u_64_10(9223372036854775807) = 1
+; run @div_u_64_10(901840821381355845) = 0
+
+func export @div_u_64_11 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, 9223372036854775807:i64
+  ret %1
+}
+; run @div_u_64_11(0) = 0
+; run @div_u_64_11(9223372036854775807) = 1
+; run @div_u_64_11(9223372036854775806) = 0
+; run @div_u_64_11(9223372036854775804) = 0
+; run @div_u_64_11(9223372036854775805) = 0
+; run @div_u_64_11(-9223372036854775807) = 1
+; run @div_u_64_11(-1) = 2
+; run @div_u_64_11(-9223372036854775808) = 1
+; run @div_u_64_11(983826350597842740) = 0
+
+func export @div_u_64_12 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, -9223372036854775808:i64
+  ret %1
+}
+; run @div_u_64_12(0) = 0
+; run @div_u_64_12(-9223372036854775808) = 1
+; run @div_u_64_12(9223372036854775807) = 0
+; run @div_u_64_12(-1) = 1
+; run @div_u_64_12(1065811879814329635) = 0
+
+func export @div_u_64_13 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, -9223372036854775807:i64
+  ret %1
+}
+; run @div_u_64_13(0) = 0
+; run @div_u_64_13(-9223372036854775807) = 1
+; run @div_u_64_13(-9223372036854775808) = 0
+; run @div_u_64_13(9223372036854775804) = 0
+; run @div_u_64_13(9223372036854775805) = 0
+; run @div_u_64_13(9223372036854775807) = 0
+; run @div_u_64_13(-1) = 1
+; run @div_u_64_13(1147797409030816530) = 0
+
+func export @div_u_64_14 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = div.u %0, -1:i64
+  ret %1
+}
+; run @div_u_64_14(0) = 0
+; run @div_u_64_14(-1) = 1
+; run @div_u_64_14(-2) = 0
+; run @div_u_64_14(2) = 0
+; run @div_u_64_14(3) = 0
+; run @div_u_64_14(1) = 0
+; run @div_u_64_14(-9223372036854775808) = 0
+; run @div_u_64_14(9223372036854775807) = 0
+; run @div_u_64_14(1229782938247303425) = 0
+
+func export @rem_u_64_0 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 1:i64
+  ret %1
+}
+; run @rem_u_64_0(0) = 0
+; run @rem_u_64_0(1) = 0
+; run @rem_u_64_0(2) = 0
+; run @rem_u_64_0(3) = 0
+; run @rem_u_64_0(-1) = 0
+; run @rem_u_64_0(-9223372036854775808) = 0
+; run @rem_u_64_0(9223372036854775807) = 0
+; run @rem_u_64_0(81985529216486895) = 0
+
+func export @rem_u_64_1 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 2:i64
+  ret %1
+}
+; run @rem_u_64_1(0) = 0
+; run @rem_u_64_1(2) = 0
+; run @rem_u_64_1(1) = 1
+; run @rem_u_64_1(5) = 1
+; run @rem_u_64_1(6) = 0
+; run @rem_u_64_1(-2) = 0
+; run @rem_u_64_1(-1) = 1
+; run @rem_u_64_1(-9223372036854775808) = 0
+; run @rem_u_64_1(9223372036854775807) = 1
+; run @rem_u_64_1(163971058432973790) = 0
+
+func export @rem_u_64_2 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 3:i64
+  ret %1
+}
+; run @rem_u_64_2(0) = 0
+; run @rem_u_64_2(3) = 0
+; run @rem_u_64_2(2) = 2
+; run @rem_u_64_2(8) = 2
+; run @rem_u_64_2(9) = 0
+; run @rem_u_64_2(-3) = 1
+; run @rem_u_64_2(-1) = 0
+; run @rem_u_64_2(-9223372036854775808) = 2
+; run @rem_u_64_2(9223372036854775807) = 1
+; run @rem_u_64_2(245956587649460685) = 0
+
+func export @rem_u_64_3 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 5:i64
+  ret %1
+}
+; run @rem_u_64_3(0) = 0
+; run @rem_u_64_3(5) = 0
+; run @rem_u_64_3(4) = 4
+; run @rem_u_64_3(14) = 4
+; run @rem_u_64_3(15) = 0
+; run @rem_u_64_3(-5) = 1
+; run @rem_u_64_3(-1) = 0
+; run @rem_u_64_3(-9223372036854775808) = 3
+; run @rem_u_64_3(9223372036854775807) = 2
+; run @rem_u_64_3(327942116865947580) = 0
+
+func export @rem_u_64_4 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 7:i64
+  ret %1
+}
+; run @rem_u_64_4(0) = 0
+; run @rem_u_64_4(7) = 0
+; run @rem_u_64_4(6) = 6
+; run @rem_u_64_4(20) = 6
+; run @rem_u_64_4(21) = 0
+; run @rem_u_64_4(-7) = 2
+; run @rem_u_64_4(-1) = 1
+; run @rem_u_64_4(-9223372036854775808) = 1
+; run @rem_u_64_4(9223372036854775807) = 0
+; run @rem_u_64_4(409927646082434475) = 2
+
+func export @rem_u_64_5 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 10:i64
+  ret %1
+}
+; run @rem_u_64_5(0) = 0
+; run @rem_u_64_5(10) = 0
+; run @rem_u_64_5(9) = 9
+; run @rem_u_64_5(29) = 9
+; run @rem_u_64_5(30) = 0
+; run @rem_u_64_5(-10) = 6
+; run @rem_u_64_5(-1) = 5
+; run @rem_u_64_5(-9223372036854775808) = 8
+; run @rem_u_64_5(9223372036854775807) = 7
+; run @rem_u_64_5(491913175298921370) = 0
+
+func export @rem_u_64_6 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 64:i64
+  ret %1
+}
+; run @rem_u_64_6(0) = 0
+; run @rem_u_64_6(64) = 0
+; run @rem_u_64_6(63) = 63
+; run @rem_u_64_6(191) = 63
+; run @rem_u_64_6(192) = 0
+; run @rem_u_64_6(-64) = 0
+; run @rem_u_64_6(-1) = 63
+; run @rem_u_64_6(-9223372036854775808) = 0
+; run @rem_u_64_6(9223372036854775807) = 63
+; run @rem_u_64_6(573898704515408265) = 9
+
+func export @rem_u_64_7 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 100:i64
+  ret %1
+}
+; run @rem_u_64_7(0) = 0
+; run @rem_u_64_7(100) = 0
+; run @rem_u_64_7(99) = 99
+; run @rem_u_64_7(299) = 99
+; run @rem_u_64_7(300) = 0
+; run @rem_u_64_7(-100) = 16
+; run @rem_u_64_7(-1) = 15
+; run @rem_u_64_7(-9223372036854775808) = 8
+; run @rem_u_64_7(9223372036854775807) = 7
+; run @rem_u_64_7(655884233731895160) = 60
+
+func export @rem_u_64_8 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 641:i64
+  ret %1
+}
+; run @rem_u_64_8(0) = 0
+; run @rem_u_64_8(641) = 0
+; run @rem_u_64_8(640) = 640
+; run @rem_u_64_8(1922) = 640
+; run @rem_u_64_8(1923) = 0
+; run @rem_u_64_8(-641) = 1
+; run @rem_u_64_8(-1) = 0
+; run @rem_u_64_8(-9223372036854775808) = 321
+; run @rem_u_64_8(9223372036854775807) = 320
+; run @rem_u_64_8(737869762948382055) = 375
+
+func export @rem_u_64_9 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 1000000007:i64
+  ret %1
+}
+; run @rem_u_64_9(0) = 0
+; run @rem_u_64_9(1000000007) = 0
+; run @rem_u_64_9(1000000006) = 1000000006
+; run @rem_u_64_9(3000000020) = 1000000006
+; run @rem_u_64_9(3000000021) = 0
+; run @rem_u_64_9(-1000000007) = 582344008
+; run @rem_u_64_9(-1) = 582344007
+; run @rem_u_64_9(-9223372036854775808) = 291172004
+; run @rem_u_64_9(9223372036854775807) = 291172003
+; run @rem_u_64_9(819855292164868950) = 425881948
+
+func export @rem_u_64_10 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 4611686018427387904:i64
+  ret %1
+}
+; run @rem_u_64_10(0) = 0
+; run @rem_u_64_10(4611686018427387904) = 0
+; run @rem_u_64_10(4611686018427387903) = 4611686018427387903
+; run @rem_u_64_10(-4611686018427387905) = 4611686018427387903
+; run @rem_u_64_10(-4611686018427387904) = 0
+; run @rem_u_64_10(-1) = 4611686018427387903
+; run @rem_u_64_10(-9223372036854775808) = 0
+; run @rem_u_64_10(9223372036854775807) = 4611686018427387903
+; run @rem_u_64_10(901840821381355845) = 901840821381355845
+
+func export @rem_u_64_11 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, 9223372036854775807:i64
+  ret %1
+}
+; run @rem_u_64_11(0) = 0
+; run @rem_u_64_11(9223372036854775807) = 0
+; run @rem_u_64_11(9223372036854775806) = 9223372036854775806
+; run @rem_u_64_11(9223372036854775804) = 9223372036854775804
+; run @rem_u_64_11(9223372036854775805) = 9223372036854775805
+; run @rem_u_64_11(-9223372036854775807) = 2
+; run @rem_u_64_11(-1) = 1
+; run @rem_u_64_11(-9223372036854775808) = 1
+; run @rem_u_64_11(983826350597842740) = 983826350597842740
+
+func export @rem_u_64_12 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, -9223372036854775808:i64
+  ret %1
+}
+; run @rem_u_64_12(0) = 0
+; run @rem_u_64_12(-9223372036854775808) = 0
+; run @rem_u_64_12(9223372036854775807) = 9223372036854775807
+; run @rem_u_64_12(-1) = 9223372036854775807
+; run @rem_u_64_12(1065811879814329635) = 1065811879814329635
+
+func export @rem_u_64_13 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, -9223372036854775807:i64
+  ret %1
+}
+; run @rem_u_64_13(0) = 0
+; run @rem_u_64_13(-9223372036854775807) = 0
+; run @rem_u_64_13(-9223372036854775808) = -9223372036854775808
+; run @rem_u_64_13(9223372036854775804) = 9223372036854775804
+; run @rem_u_64_13(9223372036854775805) = 9223372036854775805
+; run @rem_u_64_13(9223372036854775807) = 9223372036854775807
+; run @rem_u_64_13(-1) = 9223372036854775806
+; run @rem_u_64_13(1147797409030816530) = 1147797409030816530
+
+func export @rem_u_64_14 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = rem.u %0, -1:i64
+  ret %1
+}
+; run @rem_u_64_14(0) = 0
+; run @rem_u_64_14(-1) = 0
+; run @rem_u_64_14(-2) = -2
+; run @rem_u_64_14(2) = 2
+; run @rem_u_64_14(3) = 3
+; run @rem_u_64_14(1) = 1
+; run @rem_u_64_14(-9223372036854775808) = -9223372036854775808
+; run @rem_u_64_14(9223372036854775807) = 9223372036854775807
+; run @rem_u_64_14(1229782938247303425) = 1229782938247303425

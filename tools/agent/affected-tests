@@ -61,6 +61,7 @@ ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXT
 
 FORMAT_CHECK = "./format.sh"
 DOC_CHECK = "python3 tools/doc-check/doc-check.py"
+LEAN_CHECK = "(cd verification && lake build && lake test)"
 RUST_TEST = "ctest --test-dir build/<ENABLE_RUST_PLUGIN=ON> -R nautilus-rust-tests --output-on-failure  # docs/rust-api.md"
 RUST_BINDINGS = "plugins/rust/bindgen/generate.sh --check"
 PLAYGROUND_TEST = "npm --prefix tools/playground/server test"
@@ -95,6 +96,8 @@ RULES = [
     (r"^nautilus/src/nautilus/compiler/ir/", [IR_PASS, TRACING, EXECUTION], []),
     (r"^nautilus/src/nautilus/compiler/backends/mlir/", [EXECUTION, LLVM_IR], []),
     (r"^nautilus/src/nautilus/compiler/backends/", [EXECUTION], []),
+    # its multipliers are compared with those of the Lean model
+    (r"^nautilus/src/nautilus/compiler/backends/ConstantDivision\.hpp$", [NIR], []),
     (r"^nautilus/src/nautilus/compiler/(?!ir/|backends/)", [EXECUTION, TRACING], []),
     (r"^nautilus/src/nautilus/conversion/", [NIR, EXECUTION, TRACING], []),
     (r"^nautilus/src/nautilus/link/", [EXECUTION], []),
@@ -121,7 +124,9 @@ RULES = [
     (r"^nautilus/test/benchmark/", ["nautilus-benchmarks"], []),
     (r"^nautilus/test/data/nir-conformance/", [NIR], []),
     (r"^nautilus/test/data/nir-trace/", [TRACING_UNIT, "nautilus-nir-tracer-allocation-tests"], []),
-    (r"^nautilus/test/data/(?!nir-conformance/|nir-trace/)", [TRACING], []),
+    (r"^nautilus/test/data/nir-run/", ["nautilus-nir-run"], []),
+    (r"^nautilus/test/data/lean-vectors/", [NIR], [LEAN_CHECK]),
+    (r"^nautilus/test/data/(?!nir-conformance/|nir-trace/|nir-run/|lean-vectors/)", [TRACING], []),
     # tools and vendored code
     (r"^tools/nir-opt/", ["nautilus-nir-opt", NIR], []),
     (r"^tools/nir-run/", ["nautilus-nir-run", NIR], []),
@@ -131,6 +136,8 @@ RULES = [
     (r"^third_party/xxhash/", [NIR], []),
     (r"^third_party/(?!xxhash/)", [EXECUTION], []),
     (r"^tools/", [], []),
+    # the Lean proofs about the NIR conversion (needs Lean, see verification/README.md)
+    (r"^verification/(?!.*\.md$)", [], [LEAN_CHECK]),
 ]
 COMPILED = re.compile(r"\.(cpp|hpp|h|cc)$")
 PLUGIN_PATH = re.compile(r"^plugins/([^/]+)/")
@@ -228,12 +235,16 @@ def self_test():
         (["nautilus/test/val-tests/ValueTest.cpp"], [VALUE], [FORMAT_CHECK]),
         (["nautilus/test/data/after_constant_folding/x.ir"], [TRACING], []),
         (["nautilus/test/data/nir-conformance/a.nir"], [NIR], []),
+        (["nautilus/test/data/nir-run/division.nir"], ["nautilus-nir-run"], []),
+        (["nautilus/test/data/lean-vectors/arithmetic.txt"], [NIR], [LEAN_CHECK]),
+        (["nautilus/src/nautilus/compiler/backends/ConstantDivision.hpp"], [EXECUTION, NIR], [FORMAT_CHECK]),
         (["plugins/rust/nautilus-jit/src/val.rs"], [], [RUST_TEST]),
         (["plugins/simd/include/nautilus/c/simd.h"], ["nautilus-simd-tests"], [FORMAT_CHECK, RUST_BINDINGS, RUST_TEST]),
         (["AGENTS.md"], [], [DOC_CHECK]),
         (["docs/getting-started.md"], [], [DOC_EXAMPLES]),
         (["docs/plans/nautilus-0.4/00-overview.md"], [], []),
         (["tools/doc-check/doc-check.py"], [], [DOC_CHECK]),
+        (["verification/Nir/Range.lean"], [], [LEAN_CHECK]),
         (["tools/nir-opt/main.cpp"], ["nautilus-nir-opt", NIR], [FORMAT_CHECK]),
         (["third_party/xxhash/xxhash.h"], [NIR], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/brand_new_dir/x.cpp"], [EXECUTION], [FORMAT_CHECK]),

@@ -24,8 +24,9 @@ jobs:
     # Backstop against a hung test: a single ctest case hanging on macos-26
     # once ran for ~6h before hitting GitHub's default 360m job timeout. The
     # per-test `ctest --timeout` below should catch this first; this is the
-    # second line of defense.
-    timeout-minutes: 30
+    # second line of defense. A sanitizer build without a ccache hit takes up to
+    # 29 minutes on a slow runner, before the tests.
+    timeout-minutes: ${{ contains(matrix.flags, 'SANITIZER') && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
