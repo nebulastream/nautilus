@@ -400,7 +400,7 @@ internal form below this point ([05](05-backends.md)).
 
 - **CSE correctness.** Block-local CSE shipped first, dominator-scoped CSE
   after dedicated fuzzing (18,000 random programs of up to 1 KiB of input
-  agreed on the interpreter, `asmjit` and `tbc`). CSE is off in debug builds that need
+  agreed on `asmjit` and `tbc`, with the verifier after every pass). CSE is off in debug builds that need
   per-call-site provenance.
 - **Folding changes which blocks exist.** Braun sealing must not wait on
   predecessors that were folded away. The sealing rule of §3.1 counts
