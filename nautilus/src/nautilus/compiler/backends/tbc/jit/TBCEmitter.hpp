@@ -104,8 +104,6 @@ struct Registers {
 	static constexpr MachineReg kFloatPins[] = {0, 1, 2, 3, 4, 5, 6, 7};
 	static constexpr MachineReg kIntArguments[] = {7, 6, 2, 1, 8, 9};
 	static constexpr uint32_t kFloatArguments = 8;
-	/// The largest slot number that a stencil can access.
-	static constexpr uint32_t kMaxStencilSlot = 0xFFFF;
 };
 
 class Emitter {
@@ -526,7 +524,7 @@ struct Registers {
 	static constexpr MachineReg kFloatPins[] = {0, 1, 2, 3, 4, 5, 6, 7};
 	static constexpr MachineReg kIntArguments[] = {0, 1, 2, 3, 4, 5, 6, 7};
 	static constexpr uint32_t kFloatArguments = 8;
-	static constexpr uint32_t kMaxStencilSlot = 0xFFF; // imm12 of ldr and str
+	static constexpr uint32_t kMaxStencilSlot = 0xFFF; // imm12 of ldr and str, see `accessFarSlot`
 };
 
 class Emitter {
@@ -553,6 +551,19 @@ public:
 		}
 		moveImmediate(Registers::kScratch, value);
 		store(Registers::kScratch, base, offset);
+	}
+	/// Replaces the load or store of a stencil at `at`, whose slot the instruction cannot reach, by a branch to code
+	/// that does it: the stencil keeps its size, and so its branches stay valid. No stencil uses the address scratch
+	/// register (the compiler does not run out of others).
+	void accessFarSlot(uint32_t at, uint32_t slot) {
+		uint32_t instruction;
+		std::memcpy(&instruction, code_.data() + at, 4);
+		const uint32_t branch = 0x14000000;
+		std::memcpy(code_.data() + at, &branch, 4);
+		patchJump(at, code_.size());
+		loadAddress(kAddressScratch, Registers::kFrame, int64_t {slot} * 8);
+		put((instruction & ~reg(31, 5)) | reg(kAddressScratch, 5));
+		patchJump(jump(), at + 4);
 	}
 	void loadAddress(MachineReg to, MachineReg base, int64_t offset) {
 		if (offset >= 0 && offset < (int64_t {1} << 24)) {

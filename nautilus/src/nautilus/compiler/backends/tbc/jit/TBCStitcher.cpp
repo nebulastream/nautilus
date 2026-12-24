@@ -261,6 +261,12 @@ private:
 		if (!whyNot_.empty()) {
 			return;
 		}
+#if !defined(__x86_64__)
+		for (const auto& [at, slot] : farAccesses_) {
+			emit_.accessFarSlot(at, slot);
+		}
+		farAccesses_.clear();
+#endif
 		for (const auto& [field, target] : wordFixups_) {
 			emit_.patchJump(field, words_[target]);
 		}
@@ -1425,8 +1431,8 @@ private:
 				break;
 			case HoleKind::A64Slot:
 				if (regs[field] > Registers::kMaxStencilSlot) {
-					whyNot_ = "a function has more registers than the stencils can address";
-					return;
+					farAccesses_.emplace_back(start + hole.offset(), regs[field]);
+					break;
 				}
 				setBits(at, uint32_t {regs[field]} << 10);
 				break;
@@ -1478,6 +1484,9 @@ private:
 	const TBCFunction* fn_ = nullptr;
 	std::vector<uint32_t> words_;                           // offset of the code of each word
 	std::vector<std::pair<uint32_t, uint32_t>> wordFixups_; // jump field, word
+#if !defined(__x86_64__)
+	std::vector<std::pair<uint32_t, uint32_t>> farAccesses_; // load or store, slot beyond its reach
+#endif
 	std::vector<SlotInfo> slots_;
 	std::array<std::vector<PinnedRange>, kPinCount> pinned_;
 	/// The least and the greatest position of the branches that lead to a word in the cold code; elsewhere its own.

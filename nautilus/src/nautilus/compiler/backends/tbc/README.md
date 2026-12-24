@@ -271,8 +271,9 @@ W^X, MAP_JIT, and icache flushing).
   extractor hard-fails at generation time on any unexpected relocation, symbol,
   or section, and drops a variant whose registers it cannot patch; the stitcher
   then uses one with operands in the frame.
-- **Targets**: x86-64 ELF, AArch64 ELF, arm64 Mach-O (the tables of the latter
-  are built and checked, but nothing in CI executes them, see below).
+- **Targets**: x86-64 ELF, AArch64 ELF, arm64 Mach-O; CI runs the tests on all
+  three. The loads and stores of the AArch64 stencils reach 4096 slots; code out
+  of line does it for those beyond (`Emitter::accessFarSlot`).
 - **Testing**: the whole execution/val/tracing suite runs on stitched code
   via the `"tbc-jit"` pseudo-backend (`ExecutionTest.hpp`), the differential
   fuzzer includes it as a peer, `TBCJitModeTest.cpp` pins jit against a
@@ -300,11 +301,6 @@ W^X, MAP_JIT, and icache flushing).
   `tbc` + `tbc.mode=jit` is a candidate for *both* tiers — measure tier-0
   latency (stitch time vs. lowering time) and the handoff against the
   current `asmjit`/`tbc` tier-0 defaults before changing any default.
-- **macOS execution validation**: the macos-15 CI job uses Apple clang
-  (no `preserve_none` before LLVM 19), so it only validates that the Mach-O
-  stencil table compiles and that `auto` degrades cleanly; the GOT-emulation
-  execution path needs a run under a non-Apple clang ≥ 19 on macOS before
-  it can be considered exercised.
 - **Native-ABI entry stencils**: per-function entry shims with real C
   signatures would let `hasInvocableFunctionPtr()` return true and skip the
   `GenericInvocable` layer on the entry path; deferred because `invokeRaw`

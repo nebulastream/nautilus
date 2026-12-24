@@ -353,6 +353,58 @@ TEST_CASE("TBC JIT white-box: every branch and checked division matches the inte
 	}
 }
 
+// the loads and stores of the AArch64 stencils reach the first 4096 slots
+TEST_CASE("TBC JIT white-box: every value opcode matches the interpreter on slots at the end of a large frame") {
+	if (!jit::jitRuntimeAvailable()) {
+		SKIP("tbc-jit runtime unavailable on this build");
+	}
+	constexpr uint16_t kFar = 5000;
+	const auto makeFar = [](Op op, uint16_t dst, Type type) {
+		auto program = std::make_unique<TBCProgram>();
+		auto& fn = program->functions.emplace_back();
+		fn.name = "far";
+		fn.returnType = type;
+		fn.regSlots = kFar + 5;
+		fn.frameSlots = 3 + fn.regSlots;
+		fn.initImage.assign(fn.regSlots, 0);
+		fn.argRegs = {kFar, kFar + 1, kFar + 2};
+		fn.argTypes = {Type::i64, Type::i64, Type::i64};
+		fn.code = {instr(op, dst, kFar, kFar + 1)};
+		for (uint16_t reg = kFar; reg < kFar + 3; ++reg) { // no machine registers, see `Placement`
+			fn.code.push_back(instr(Op::BNOT_i64, kFar + 3, reg));
+			fn.code.push_back(instr(Op::NEG_f64, kFar + 4, reg));
+		}
+		fn.code.push_back(instr(Op::RET, dst));
+		return program;
+	};
+	for (uint16_t index = opIndex(Op::ADD_i8); index < opIndex(Op::JMP); ++index) {
+		const Op op = static_cast<Op>(index);
+		if (isBetween(op, Op::LOAD_i8, Op::STORE_off_b) || isBetween(op, Op::LOADX_i8_i32, Op::STOREX_f64_i64) ||
+		    isBetween(op, Op::CAST_f32_i8, Op::CAST_f64_ui64)) {
+			continue; // memory, and undefined conversions
+		}
+		const Type type = isBetween(op, Op::ADD_i8, Op::DIV_f64)            ? typeInFamily(op, Op::ADD_i8)
+		                  : isBetween(op, Op::CAST_i8_i8, Op::CAST_f64_f64) ? typeInFamily(op, Op::CAST_i8_i8)
+		                  : op == Op::NEG_f32                               ? Type::f32
+		                                                                    : Type::i64;
+		for (const uint16_t dst : {kFar, uint16_t {kFar + 2}}) {
+			const auto program = makeFar(op, dst, type);
+			const auto stitched = makeFar(op, dst, type);
+			std::string whyNot;
+			stitched->jit = jit::stitchProgram(*stitched, &whyNot);
+			INFO(opName(op) << " destination r" << dst << " " << whyNot);
+			REQUIRE(stitched->jit != nullptr);
+			for (const auto& [l, r] : {std::pair<uint64_t, uint64_t> {0x8182838485868788, 0x0101010101010107},
+			                           std::pair<uint64_t, uint64_t> {13, 5}}) {
+				const uint64_t mask = readsBools(op) ? 1 : ~uint64_t {0};
+				const std::array<uint64_t, 3> args = {l & mask, r & mask, 42 & mask};
+				REQUIRE(sameResult(type, invoke(*program, 0, args.data(), args.size()),
+				                   invoke(*stitched, 0, args.data(), args.size())));
+			}
+		}
+	}
+}
+
 // the stitcher makes a constant a part of the instruction if it fits
 TEST_CASE("TBC JIT white-box: an operation on a constant matches the interpreter") {
 	if (!jit::jitRuntimeAvailable()) {
