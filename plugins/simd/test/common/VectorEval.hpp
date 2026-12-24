@@ -128,12 +128,6 @@ inline void evaluateVectorOp(Evaluator::ExtensionCall& call) {
 			}
 			next += on || op != VOp::StorePacked ? sizeOf(v.elem) : 0;
 		}
-		if (op == VOp::StorePacked && inst.flags == simd::PACKED_SPARE) {
-			// what is behind is undefined: something that a sum or a compare notices
-			for (const uint64_t end = get(inst.a) + v.bytes(); next < end; next += sizeOf(v.elem)) {
-				writeMemory(next, 0x4142434445464748, v.elem);
-			}
-		}
 		return;
 	}
 	case VOp::Scatter: {

@@ -450,22 +450,17 @@ void A64VectorLowering::storePacked(const nir::Inst& inst) {
 	const auto s = shapeOf(inst.b);
 	const uint32_t size = sizeOf(s.elem);
 	const Vec value = vec(inst.b), on = vec(inst.c);
-	const bool spare = inst.flags == simd::PACKED_SPARE; // a lane that is off may go to the next place too
-	if (!sink_ && !spare) {
+	if (!sink_) {
 		sink_ = cc.newStack(8, 8);
 	}
 	const Gp next = cc.newInt64(), nowhere = cc.newInt64(), to = cc.newInt64(), isOn = cc.newInt64();
 	cc.mov(next.x(), in_.gpOperand(inst.a).x());
-	if (!spare) {
-		cc.loadAddressOf(nowhere, *sink_);
-	}
+	cc.loadAddressOf(nowhere, *sink_);
 	for (uint32_t k = 0; k < s.lanes; ++k) {
 		s.lanes == 2 ? cc.umov(isOn.x(), on.d(k)) : cc.smov(isOn.x(), on.s(k));
-		if (!spare) {
-			cc.cmp(isOn.x(), Imm(0));
-			cc.csel(to.x(), next.x(), nowhere.x(), Imm(static_cast<uint32_t>(CC::kNE)));
-		}
-		cc.st1(lane(value, size, k), a64::ptr(spare ? next.x() : to.x()));
+		cc.cmp(isOn.x(), Imm(0));
+		cc.csel(to.x(), next.x(), nowhere.x(), Imm(static_cast<uint32_t>(CC::kNE)));
+		cc.st1(lane(value, size, k), a64::ptr(to.x()));
 		if (k + 1 < s.lanes) {
 			cc.sub(next.x(), next.x(), isOn.x(), arm::lsl(size == 8 ? 3 : 2)); // (on is -1)
 		}

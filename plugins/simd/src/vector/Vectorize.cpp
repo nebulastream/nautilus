@@ -25,7 +25,7 @@
 // Every value of the body is one of a few forms (`Val`): the same for all rows, linear in the row number (what makes an
 // address a column), one value per lane, or a state that the rows update. A loop with anything else is left alone, and
 // the reason is a note of the pass. The results are those of the original loop, bit by bit: float sums add their rows
-// in order (from a buffer on the stack, `Buffers`), and an append writes only the rows it keeps.
+// in order (a row that does not pass adds -0.0, which changes no sum), and an append writes only the rows it keeps.
 //
 // Stores are made after all loads of a step. That keeps the order of every pair of accesses to the same byte: ranges
 // that are written are checked against all others ahead of the loop, and a gather, whose addresses are known only in
@@ -48,9 +48,6 @@ namespace {
 constexpr size_t MAX_LOOP_INSTS = 1024, MAX_CHECKS = 64;
 /// The number of rows times the bytes from one to the next must not overflow in the overlap checks.
 constexpr int64_t MAX_STRIDE = 1 << 20;
-/// The values a buffer of an ordered float sum holds when it is emptied.
-constexpr uint32_t BUFFER_ROWS = 64;
-
 /// One `state = state op value` of a row, for the rows of `mask` (NONE: all).
 struct Update {
 	uint32_t id = 0;
@@ -145,7 +142,7 @@ struct Memory {
 
 struct Found {
 	bool skip = false, filter = false, append = false, gather = false, column = false, orderedSum = false,
-	     filteredSum = false, groups = false, buffers = false, calls = false;
+	     filteredSum = false, groups = false, calls = false;
 	size_t checks = 0;
 };
 
@@ -209,7 +206,7 @@ public:
 		add(found_.append, "append");
 		add(found_.gather, "gather");
 		add(found_.groups, "group update");
-		add(found_.buffers, "ordered float sum");
+		add(found_.orderedSum, "ordered float sum");
 		add(found_.calls, "calls per row");
 		if (found_.checks != 0) {
 			s += ", " + std::to_string(found_.checks) + " overlap checks";
@@ -383,8 +380,8 @@ private:
 
 	/// The rows of a step whose widest value has `widest` bytes.
 	[[nodiscard]] uint32_t lanesFor(uint32_t widest, bool orderedSum) const {
-		// a float sum is added up value by value beside the vectors, and that is up to 1.7 times slower while a CPU
-		// works on 64-byte vectors
+		// a float sum is added up value by value, which wider vectors do not speed up: with 64 bytes a sum of nearly
+		// all rows took 1.7 times as long
 		const uint32_t bytes = orderedSum ? std::min(config_.target.bytes, 32u) : config_.target.bytes;
 		return std::min(bytes / std::max(widest, 4u), simd::MAX_LANES);
 	}
@@ -1657,25 +1654,15 @@ private:
 		Ref sum = NONE;  ///< the vector this step adds to the vector state
 		std::optional<Reduction> extreme;
 		Ref extremeMask = NONE;
-		int buffer = -1;  ///< an ordered float sum: the buffers with its values
-		Ref value = NONE; ///< ... which are these
-		Ref slot = NONE;  ///< ... in this buffer
+		bool ordered = false; ///< a sum of floats, whose additions are in `next`
 		Ref vectorArg = NONE, vectorNext = NONE;
-	};
-	/// The float sums over the same rows: each has a buffer, and they share the number of values in it.
-	struct Buffers {
-		Ref mask = NONE;
-		Ref countArg = NONE, countNext = NONE;
-		std::vector<size_t> sums; ///< indices in kept_
 	};
 	std::vector<Kept> kept_;
 	std::vector<Ref> stateMasks_; ///< the rows that change a state, per update
-	std::vector<Buffers> buffers_;
 
 	void finishStates() {
 		stateMasks_.clear();
 		kept_.clear();
-		buffers_.clear();
 		for (uint32_t k = 0; k < header_.argCount(); ++k) {
 			if (k == counter_ || induction_.count(k) != 0) {
 				continue;
@@ -1715,18 +1702,20 @@ private:
 					keep.sum = u.value;
 					keep.extremeMask = u.mask;
 				} else if (isFloat) {
-					found_.orderedSum = true;
+					found_.orderedSum = keep.ordered = true;
 					found_.filteredSum |= u.mask != NONE;
-					size_t b = 0;
-					while (b < buffers_.size() && buffers_[b].mask != u.mask) {
-						++b;
+					// one value after the other, as in the original loop. A row that is off adds as well: that takes no
+					// longer than in a loop that keeps all rows, and needs no branch and no memory.
+					const uint64_t nothing =
+					    type == TypeId::F64 ? std::bit_cast<uint64_t>(-0.0) : std::bit_cast<uint32_t>(-0.0f);
+					const Ref v = u.mask == NONE
+					                  ? u.value
+					                  : vector(VOp::Select, vectorOf(type), u.mask, u.value, splat(type, nothing));
+					for (uint32_t lane = 0; lane < lanesPerStep_; ++lane) {
+						const Ref x = body([&] { return e_.vop(VOp::Extract, type, v, lane); });
+						const Ref sum = keep.next;
+						keep.next = body([&] { return e_.op(Op::Add, type, sum, x); });
 					}
-					if (b == buffers_.size()) {
-						buffers_.emplace_back().mask = u.mask;
-					}
-					keep.buffer = static_cast<int>(b);
-					keep.value = u.value;
-					buffers_[b].sums.push_back(kept_.size());
 				} else if (u.uniform) {
 					// the same number for every row of the mask
 					const Ref rows = countOf(u.mask);
@@ -1838,12 +1827,9 @@ private:
 		std::for_each(writes_.begin(), writes_.end(), use);
 		std::for_each(windowCode_.begin(), windowCode_.end(), use);
 		for (const auto& k : kept_) {
-			for (const Ref r : {k.next, k.sum, k.extremeMask, k.value}) {
+			for (const Ref r : {k.next, k.sum, k.extremeMask}) {
 				useValue(r);
 			}
-		}
-		for (const auto& b : buffers_) {
-			useValue(b.mask);
 		}
 		useValue(conflict_);
 		bool dead = false;
@@ -1885,8 +1871,8 @@ private:
 		}
 		if (!found_.groups && !found_.append && stores_.empty() &&
 		    std::none_of(kept_.begin(), kept_.end(),
-		                 [&](const Kept& k) { return k.next != state_[k.k] || k.sum != NONE; }) &&
-		    !buffers_.empty() && !found_.filteredSum) {
+		                 [&](const Kept& k) { return !k.ordered && (k.next != state_[k.k] || k.sum != NONE); }) &&
+		    found_.orderedSum && !found_.filteredSum) {
 			bad("only adds floats in row order, which vectors do not speed up");
 			return false;
 		}
@@ -2080,6 +2066,9 @@ private:
 		if (mi.inst.op == simd::opcodeOf(VOp::Scatter)) {
 			return 2 * lanesPerStep_;
 		}
+		if (static_cast<Op>(mi.inst.op) == Op::Add && nir::isFloat(static_cast<TypeId>(mi.inst.type))) {
+			return 4; // of an ordered sum: each addition waits for the one before
+		}
 		return mi.inst.op == simd::opcodeOf(VOp::StorePacked) ? 4 : 1;
 	}
 
@@ -2214,30 +2203,6 @@ private:
 				k.vectorNext = vector(VOp::Add, vectorOf(type), k.vectorArg, k.sum);
 			}
 		}
-		for (auto& b : buffers_) {
-			e_.at = &head_.insts;
-			b.countArg = e_.blockArg(TypeId::I64);
-			const Ref rowsKept = countOf(b.mask), from = b.countArg;
-			b.countNext = body([&] { return e_.add(from, rowsKept); });
-			for (const size_t s : b.sums) {
-				auto& k = kept_[s];
-				const auto type = static_cast<TypeId>(header_.insts[k.k].inst.type);
-				// (a step more than the limit, and the padding)
-				fn_.allocas.push_back({(BUFFER_ROWS + 2 * lanesPerStep_) * nir::sizeOf(type), 16});
-				e_.at = &splats_;
-				k.slot = e_.op(Op::Alloca, TypeId::Ptr, static_cast<uint32_t>(fn_.allocas.size() - 1));
-				const Ref offset = body([&] { return e_.mul(from, e_.i64(nir::sizeOf(type))); });
-				const Ref slot = k.slot, p = body([&] { return e_.add(slot, offset); });
-				e_.at = &writes_;
-				if (b.mask == NONE) {
-					e_.vop(VOp::Store, TypeId::Void, p, k.value);
-				} else {
-					e_.vop(VOp::StorePacked, TypeId::Void, p, k.value, b.mask, simd::PACKED_SPARE);
-				}
-			}
-		}
-		found_.buffers = !buffers_.empty();
-
 		// into the loop
 		std::vector<Ref> args {e_.i64(0)};
 		for (const auto& k : kept_) {
@@ -2249,7 +2214,6 @@ private:
 				args.push_back(k.extreme ? splat(initials[k.k]) : splat(type, 0));
 			}
 		}
-		args.insert(args.end(), buffers_.size(), e_.i64(0));
 		const bool hasChecks = decide(checks, enter.uid, start, end, countCode);
 		enter.insts = std::move(splats_);
 		e_.at = &enter.insts;
@@ -2260,7 +2224,6 @@ private:
 		e_.condbr(more, step.uid, {}, exit.uid, {}, 0.98);
 
 		// a step
-		std::vector<MBlock> tail;
 		MBlock* current = &step;
 		MBlock work, commit;
 		Table<Ref, bool> ahead;
@@ -2283,9 +2246,6 @@ private:
 				if (k.sum != NONE) {
 					same.push_back(k.vectorArg);
 				}
-			}
-			for (const auto& b : buffers_) {
-				same.push_back(b.countArg);
 			}
 			Ref rows = passing[0];
 			for (size_t i = 1; i < passing.size(); ++i) {
@@ -2310,54 +2270,16 @@ private:
 		if (nextRow == NONE) {
 			nextRow = e_.add(row_, e_.i64(lanesPerStep_));
 		}
-		std::vector<Ref> sums, counts;
+		std::vector<Ref> list {nextRow};
 		for (const auto& k : kept_) {
-			sums.push_back(k.next);
+			list.push_back(k.next);
 		}
-		for (const auto& b : buffers_) {
-			counts.push_back(b.countNext);
+		for (const auto& k : kept_) {
+			if (k.sum != NONE) {
+				list.push_back(k.vectorNext);
+			}
 		}
-		const auto again = [&](const std::vector<Ref>& scalars, const std::vector<Ref>& filled) {
-			std::vector<Ref> list {nextRow};
-			list.insert(list.end(), scalars.begin(), scalars.end());
-			for (const auto& k : kept_) {
-				if (k.sum != NONE) {
-					list.push_back(k.vectorNext);
-				}
-			}
-			list.insert(list.end(), filled.begin(), filled.end());
-			e_.br(head_.uid, list);
-		};
-		if (buffers_.empty()) {
-			again(sums, {});
-		} else {
-			// empty the buffers when one of them may not take another step
-			Ref full = NONE;
-			for (const Ref c : counts) {
-				const Ref f = e_.cmp(5, c, e_.i64(BUFFER_ROWS));
-				full = full == NONE ? f : e_.op(Op::Or, TypeId::Bool, full, f);
-			}
-			MBlock latch;
-			latch.uid = fn_.freshBlockUid();
-			e_.at = &latch.insts;
-			std::vector<Ref> sumArgs, countArgs;
-			for (const auto& k : kept_) {
-				sumArgs.push_back(e_.blockArg(static_cast<TypeId>(header_.insts[k.k].inst.type)));
-			}
-			for (size_t i = 0; i < buffers_.size(); ++i) {
-				countArgs.push_back(e_.blockArg(TypeId::I64));
-			}
-			again(sumArgs, countArgs);
-			std::vector<Ref> unchanged = sums;
-			unchanged.insert(unchanged.end(), counts.begin(), counts.end());
-			const uint32_t drain = emitDrain(tail, true, sums, counts, [&](std::vector<Ref> after) {
-				after.insert(after.end(), counts.size(), e_.i64(0));
-				e_.br(latch.uid, after);
-			});
-			e_.at = &current->insts;
-			e_.condbr(full, drain, {}, latch.uid, unchanged, static_cast<double>(lanesPerStep_) / BUFFER_ROWS);
-			tail.push_back(std::move(latch));
-		}
+		e_.br(head_.uid, list);
 
 		// out of the loop: the vector states to scalars, then on with the original loop
 		e_.at = &exit.insts;
@@ -2373,35 +2295,19 @@ private:
 			}
 			left.push_back(s);
 		}
-		std::vector<Ref> filled;
-		for (const auto& b : buffers_) {
-			filled.push_back(b.countArg);
-		}
-		padBuffers(filled); // while there are vectors
 		e_.vop(VOp::End, TypeId::Void, 0);
-		const auto toOriginal = [&](const std::vector<Ref>& states) {
-			std::vector<Ref> list(header_.argCount(), NONE);
-			const Ref at = e_.add(start, row_);
-			const auto counterType = static_cast<TypeId>(header_.insts[counter_].inst.type);
-			list[counter_] = counterType == TypeId::I64 ? at : e_.cast(at, counterType, 2);
-			for (const auto& [k, by] : induction_) {
-				const Ref offset = e_.mul(row_, e_.i64(by));
-				list[k] = e_.add(initials[k], offset);
-			}
-			for (size_t i = 0; i < kept_.size(); ++i) {
-				list[kept_[i].k] = states[i];
-			}
-			e_.br(header_.uid, list);
-		};
-		std::vector<MBlock> last;
-		if (buffers_.empty()) {
-			toOriginal(left);
-		} else {
-			const uint32_t drain =
-			    emitDrain(last, false, left, filled, [&](const std::vector<Ref>& after) { toOriginal(after); });
-			e_.at = &exit.insts;
-			e_.br(drain);
+		std::vector<Ref> onward(header_.argCount(), NONE);
+		const Ref at = e_.add(start, row_);
+		const auto counterType = static_cast<TypeId>(header_.insts[counter_].inst.type);
+		onward[counter_] = counterType == TypeId::I64 ? at : e_.cast(at, counterType, 2);
+		for (const auto& [k, by] : induction_) {
+			const Ref offset = e_.mul(row_, e_.i64(by));
+			onward[k] = e_.add(initials[k], offset);
 		}
+		for (size_t i = 0; i < kept_.size(); ++i) {
+			onward[kept_[i].k] = left[i];
+		}
+		e_.br(header_.uid, onward);
 
 		if (hasChecks) {
 			made.push_back(std::move(checks));
@@ -2415,9 +2321,7 @@ private:
 		if (conflict_ != NONE) {
 			made.push_back(std::move(commit));
 		}
-		std::move(tail.begin(), tail.end(), std::back_inserter(made));
 		made.push_back(std::move(exit));
-		std::move(last.begin(), last.end(), std::back_inserter(made));
 
 		// the original loop runs a few rows now
 		auto& t = fn_.blocks[loop_.header].terminator();
@@ -2529,92 +2433,6 @@ private:
 			return {from, once([&] { return e_.add(span, e_.i64(past)); })};
 		}
 		return {minus(from, span), once([&] { return e_.add(span, e_.i64(r.size)); })};
-	}
-
-	/// The values that one round of the loop in `emitDrain` adds.
-	[[nodiscard]] uint32_t drainRound() const {
-		return std::min<uint32_t>(lanesPerStep_, 8);
-	}
-
-	/// Fills the last round of every buffer with -0.0, which changes no sum.
-	void padBuffers(const std::vector<Ref>& counts) {
-		for (size_t i = 0; i < buffers_.size(); ++i) {
-			for (const size_t s : buffers_[i].sums) {
-				const auto type = static_cast<TypeId>(header_.insts[kept_[s].k].inst.type);
-				const Ref nothing = e_.constant(type, type == TypeId::F64 ? std::bit_cast<uint64_t>(-0.0)
-				                                                          : std::bit_cast<uint32_t>(-0.0f));
-				const Ref offset = e_.mul(counts[i], e_.i64(nir::sizeOf(type)));
-				e_.vop(VOp::Store, TypeId::Void, e_.add(kept_[s].slot, offset),
-				       e_.vop(VOp::Splat, vectorOf(type), nothing));
-			}
-		}
-	}
-
-	/// Loops that add the values of the buffers to `sums`, in order; `then` ends the last block with the new sums.
-	/// Returns the block to enter. The buffers are padded (`padBuffers`), so a round adds several values without a
-	/// branch, and the additions run while the CPU already does the next steps.
-	template <class F>
-	uint32_t emitDrain(std::vector<MBlock>& out, bool pad, std::vector<Ref> sums, const std::vector<Ref>& counts,
-	                   F&& then) {
-		std::vector<uint32_t> heads;
-		for (size_t i = 0; i <= buffers_.size(); ++i) {
-			heads.push_back(fn_.freshBlockUid());
-		}
-		MBlock entry;
-		entry.uid = fn_.freshBlockUid();
-		const uint32_t entered = entry.uid;
-		const auto enterArgs = [&](size_t i) {
-			std::vector<Ref> args;
-			if (i < buffers_.size()) {
-				args.push_back(e_.i64(0));
-				for (const size_t s : buffers_[i].sums) {
-					args.push_back(sums[s]);
-				}
-			}
-			return args;
-		};
-		e_.at = &entry.insts;
-		if (pad) {
-			padBuffers(counts);
-		}
-		e_.br(heads[0], enterArgs(0));
-		out.push_back(std::move(entry));
-		for (size_t i = 0; i < buffers_.size(); ++i) {
-			MBlock head, body;
-			head.uid = heads[i];
-			body.uid = fn_.freshBlockUid();
-			e_.at = &head.insts;
-			const Ref j = e_.blockArg(TypeId::I64);
-			std::vector<Ref> running;
-			for (const size_t s : buffers_[i].sums) {
-				running.push_back(e_.blockArg(static_cast<TypeId>(header_.insts[kept_[s].k].inst.type)));
-				sums[s] = running.back();
-			}
-			const Ref more = e_.cmp(2, j, counts[i]);
-			e_.condbr(more, body.uid, {}, heads[i + 1], enterArgs(i + 1), 0.98);
-			e_.at = &body.insts;
-			std::vector<Ref> args {e_.add(j, e_.i64(drainRound()))};
-			for (size_t s = 0; s < running.size(); ++s) {
-				const auto type = e_.typeOf(running[s]);
-				const Ref offset = e_.mul(j, e_.i64(nir::sizeOf(type)));
-				const Ref first = e_.add(kept_[buffers_[i].sums[s]].slot, offset);
-				Ref sum = running[s];
-				for (uint32_t v = 0; v < drainRound(); ++v) {
-					const Ref at = v == 0 ? first : e_.add(first, e_.i64(v * nir::sizeOf(type)));
-					sum = e_.op(Op::Add, type, sum, e_.load(type, at));
-				}
-				args.push_back(sum);
-			}
-			e_.br(head.uid, args);
-			out.push_back(std::move(head));
-			out.push_back(std::move(body));
-		}
-		MBlock done;
-		done.uid = heads.back();
-		e_.at = &done.insts;
-		then(sums);
-		out.push_back(std::move(done));
-		return entered;
 	}
 };
 

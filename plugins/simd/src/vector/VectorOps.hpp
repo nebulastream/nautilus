@@ -90,7 +90,7 @@ enum class VOp : uint16_t {
 	LoadMasked,  ///< P, M -> V: only the elements of set lanes are read, the other lanes are 0
 	Store,       ///< P, V
 	StoreMasked, ///< P, V, M: only the elements of set lanes are written
-	StorePacked, ///< P, V, M: the set lanes, in order, to consecutive elements from a; flags: PACKED_SPARE
+	StorePacked, ///< P, V, M: the set lanes, in order, to consecutive elements from a
 	Gather,      ///< P, V of positions, M -> V: lane k from a + b[k] where set, else 0
 	Scatter,     ///< [P, V of positions, V, M], lane by lane; flags 0: store, 1: add to the element
 	Count,       ///< M -> i64: the number of set lanes
@@ -102,9 +102,6 @@ enum class VOp : uint16_t {
 	Count_
 };
 constexpr uint16_t OP_COUNT = static_cast<uint16_t>(VOp::Count_);
-
-/// The flag of `StorePacked`: a whole vector may be written, what is behind the set lanes is undefined afterwards.
-constexpr uint8_t PACKED_SPARE = 1;
 
 enum class Reduction : uint8_t { Add, SMin, SMax, UMin, UMax };
 

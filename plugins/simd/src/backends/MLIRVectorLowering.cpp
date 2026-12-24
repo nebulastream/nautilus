@@ -329,11 +329,6 @@ private:
 		if (narrow) {
 			value = M::arith::TruncIOp::create(b_, loc_, type, value);
 		}
-		if (inst_.flags == simd::PACKED_SPARE) {
-			auto store = M::LLVM::StoreOp::create(b_, loc_, value, to);
-			store.setAlignment(elementBytes(value));
-			return;
-		}
 		// the first `count` lanes
 		const auto i32 = b_.getI32Type();
 		const M::Value n = M::LLVM::CtPopOp::create(b_, loc_, M::arith::ExtUIOp::create(b_, loc_, i32, bits(mask)));

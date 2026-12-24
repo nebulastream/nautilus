@@ -671,8 +671,7 @@ private:
 			const auto v = lanesOf(inst.b), m = lanesOf(inst.c);
 			Ref next = inst.a;
 			for (uint32_t k = 0; k < v.size(); ++k) {
-				// (into spare room every lane goes to the next place, where the next one overwrites it if it is off)
-				e_.store(inst.flags == simd::PACKED_SPARE ? next : address(m[k], next, sink_), v[k]);
+				e_.store(address(m[k], next, sink_), v[k]);
 				if (k + 1 < v.size()) {
 					const Ref one = e_.cast(m[k], TypeId::I64, 1);
 					next = e_.add(next, e_.mul(one, e_.i64(nir::sizeOf(e_.typeOf(v[k])))));

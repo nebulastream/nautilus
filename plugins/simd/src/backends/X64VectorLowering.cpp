@@ -1055,10 +1055,8 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 	const uint32_t size = sizeOf(s.elem);
 	auto& pack = packOf(inst.c);
 	const Vec value = vec(inst.b);
-	// no mask into spare room: the CPU cannot hand what a masked store writes on to a load
-	const bool spare = inst.flags == simd::PACKED_SPARE;
 	if (avx512_) {
-		if (!pack.first && !spare) {
+		if (!pack.first) {
 			const Gp bits = cc.newInt32();
 			pack.first = cc.newKw();
 			cc.mov(bits, Imm(-1));
@@ -1069,8 +1067,7 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 			const Vec packed = newVec(s.bytes());
 			cc.k(mask(inst.c)).z();
 			size == 4 ? cc.vpcompressd(packed, value) : cc.vpcompressq(packed, value);
-			spare ? storePlain(in_.addressOperand(inst.a, s.bytes()), packed)
-			      : maskedStore(in_.addressOperand(inst.a, std::max(s.bytes(), 16u)), packed, *pack.first, size);
+			maskedStore(in_.addressOperand(inst.a, std::max(s.bytes(), 16u)), packed, *pack.first, size);
 			return;
 		}
 		// 32-bit lanes for the way: packing narrow ones needs AVX-512 VBMI2
@@ -1078,8 +1075,7 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 		extend(wide, value, size, 4, false);
 		cc.k(mask(inst.c)).z().vpcompressd(wide, wide);
 		truncate(narrow, wide, 4, size, s.lanes);
-		const auto to = in_.addressOperand(inst.a, std::max(s.bytes(), 16u));
-		spare ? storePlain(in_.addressOperand(inst.a, s.bytes()), narrow) : maskedStore(to, narrow, *pack.first, size);
+		maskedStore(in_.addressOperand(inst.a, std::max(s.bytes(), 16u)), narrow, *pack.first, size);
 		return;
 	}
 	const auto& tables = packTables();
@@ -1102,10 +1098,6 @@ void X64VectorLowering::storePacked(const nir::Inst& inst) {
 		cc.mov(table, Imm(reinterpret_cast<uintptr_t>(tables.four.data())));
 		cc.shl(bits, Imm(4));
 		cc.vpermilps(packed, value, x86::xmmword_ptr(table, bits));
-	}
-	if (spare) {
-		storePlain(in_.addressOperand(inst.a, s.bytes()), packed);
-		return;
 	}
 	// the window starts so many lanes before the end of the set ones
 	const Gp from = cc.newInt64();

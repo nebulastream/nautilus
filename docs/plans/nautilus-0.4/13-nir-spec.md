@@ -1134,7 +1134,7 @@ saturate.
 | `simd.load_masked` | `ptr`, M → V | reads only the elements of lanes that are on; the others are 0 |
 | `simd.store` | `ptr`, V | |
 | `simd.store_masked` | `ptr`, V, M | writes only the elements of lanes that are on |
-| `simd.store_packed` | `ptr`, V, M | writes the lanes that are on, in order, to consecutive elements from the address, and nothing else; with flags 1 the rest of a whole vector from the address is writable too and undefined afterwards (a buffer), so the store needs no mask |
+| `simd.store_packed` | `ptr`, V, M | writes the lanes that are on, in order, to consecutive elements from the address, and nothing else |
 | `simd.gather` | `ptr`, V of positions, M → V | lane *k* from a + b[*k*] if it is on, else 0 |
 | `simd.scatter` | list: `ptr`, V of positions, V, M | lane by lane in order; flags 0: stores the lane, 1: adds it to the element |
 | `simd.count` | M → `i64` | number of lanes that are on |
