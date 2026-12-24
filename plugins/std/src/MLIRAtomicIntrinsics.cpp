@@ -81,13 +81,18 @@ using TypeFactory = std::function<::mlir::Type(::mlir::OpBuilder&)>;
 	return b.getI64Type();
 }
 
+/// An atomic access must state its alignment, which is the size of the value.
+unsigned alignmentOf(::mlir::Type type) {
+	return type.getIntOrFloatBitWidth() / 8;
+}
+
 NirIntrinsicFunction makeAtomicLoadLowering(AtomicOrdering ord, TypeFactory tyFn) {
 	return [ord, tyFn](NirIntrinsicCall& call) -> bool {
 		[[maybe_unused]] auto& b = call.builder;
 		auto ptr = call.args[0];
 		auto resultTy = tyFn(*b);
-		auto op = ::mlir::LLVM::LoadOp::create(*b, b->getUnknownLoc(), resultTy, ptr,
-		                                       /*alignment=*/0, /*isVolatile=*/false, /*isNonTemporal=*/false,
+		auto op = ::mlir::LLVM::LoadOp::create(*b, b->getUnknownLoc(), resultTy, ptr, alignmentOf(resultTy),
+		                                       /*isVolatile=*/false, /*isNonTemporal=*/false,
 		                                       /*isInvariant=*/false, /*isInvariantGroup=*/false, ord);
 		call.result = op;
 		return true;
@@ -99,8 +104,8 @@ NirIntrinsicFunction makeAtomicStoreLowering(AtomicOrdering ord) {
 		[[maybe_unused]] auto& b = call.builder;
 		auto ptr = call.args[0];
 		auto value = call.args[1];
-		::mlir::LLVM::StoreOp::create(*b, b->getUnknownLoc(), value, ptr,
-		                              /*alignment=*/0, /*isVolatile=*/false, /*isNonTemporal=*/false,
+		::mlir::LLVM::StoreOp::create(*b, b->getUnknownLoc(), value, ptr, alignmentOf(value.getType()),
+		                              /*isVolatile=*/false, /*isNonTemporal=*/false,
 		                              /*isInvariantGroup=*/false, ord);
 		return true;
 	};
@@ -201,7 +206,9 @@ void MLIRAtomicIntrinsicPlugin::registerIntrinsics(MLIRIntrinsicManager& manager
 	ADD(&nautilus_atomic_thread_fence_acquire, makeFenceLowering(AtomicOrdering::acquire));
 	ADD(&nautilus_atomic_thread_fence_release, makeFenceLowering(AtomicOrdering::release));
 	ADD(&nautilus_atomic_thread_fence_acq_rel, makeFenceLowering(AtomicOrdering::acq_rel));
-	ADD(&nautilus_atomic_thread_fence_relaxed, makeFenceLowering(AtomicOrdering::monotonic));
+	ADD(&nautilus_atomic_thread_fence_relaxed, [](NirIntrinsicCall&) {
+		return true; // orders nothing, and LLVM has no such fence
+	});
 #undef ADD
 }
 

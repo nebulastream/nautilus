@@ -11,6 +11,11 @@
 
 namespace nautilus::compiler::tbc::jit {
 
+/// What a call of stitched code takes of the machine stack, and how much more of the VM stack it takes at least. The
+/// code only checks the VM stack; `invokeJit` limits it so that the machine stack does not overflow first.
+constexpr uint32_t kCallBytes = 16;
+constexpr uint32_t kVmBytesPerMachineByte = 4;
+
 /// True when this build can stitch AND execute copy-and-patch code:
 /// a generated stencil table exists for the target, the host compiler can
 /// call through a preserve_none function pointer (Clang 19+), and ASan is
@@ -31,15 +36,15 @@ uint64_t invokeJit(const TBCProgram& program, uint32_t functionIndex, const uint
 
 } // namespace nautilus::compiler::tbc::jit
 
-// Plain-ABI helpers defined in TBCStencilHelpers.cpp; the stitcher patches
-// their addresses into stencil holes. Signatures must match the declarations
-// in TBCStencilSource.cpp (the stencils were compiled against them).
+// Helpers of the stitched code with the C calling convention (TBCStencilHelpers.cpp). An exception cannot pass through
+// stitched frames, so they record it in the context and the code leaves through the program's unwind stub.
 extern "C" {
-uint64_t* tbcJitPushFrame(nautilus::compiler::tbc::VMContext* ctx, const void* callee, const void* site,
-                          uint64_t* callerFp, void* nativeReturnAddress, uint64_t dstRegRaw) noexcept;
-uint64_t tbcJitExtCall(nautilus::compiler::tbc::VMContext* ctx, const void* site, uint64_t* fp,
-                       uint64_t dstRegRaw) noexcept;
-uint64_t tbcJitIndCall(nautilus::compiler::tbc::VMContext* ctx, const void* site, uint64_t* fp, uint64_t dstRegRaw,
-                       void* target) noexcept;
-bool tbcJitCheckPendingException() noexcept;
+/// Initializes the constants and allocas of a frame.
+void tbcJitInitFrame(uint64_t* fp, const nautilus::compiler::tbc::TBCFunction* fn) noexcept;
+void tbcJitStackOverflow(nautilus::compiler::tbc::VMContext* ctx) noexcept;
+/// Calls the target of a site, or `target`, through dyncall. Returns 0 if that failed.
+uint64_t tbcJitExtCall(nautilus::compiler::tbc::VMContext* ctx, const nautilus::compiler::tbc::CallSite* site,
+                       uint64_t* fp, uint64_t dstReg) noexcept;
+uint64_t tbcJitIndCall(nautilus::compiler::tbc::VMContext* ctx, const nautilus::compiler::tbc::CallSite* site,
+                       uint64_t* fp, uint64_t dstReg, void* target) noexcept;
 }

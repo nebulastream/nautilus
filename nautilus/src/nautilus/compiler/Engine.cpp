@@ -1,6 +1,7 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/JITCompiler.hpp"
 #include "nautilus/common/Arena.hpp"
+#include "nautilus/compiler/EnvironmentOptions.hpp"
 #include "nautilus/compiler/TieredCompiler.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
@@ -13,16 +14,7 @@
 
 namespace nautilus::engine {
 
-/**
- * @brief Layers the options named in the NAUTILUS_OPTIONS environment variable
- * over @p options, so an embedding application's compilations can be
- * reconfigured (backend, passes, ...) without changing its code.
- *
- * NAUTILUS_OPTIONS holds `key=value` pairs separated by `;`. `true` and `false`
- * set booleans, integers and decimals set int and double options, and any other
- * value sets a string option.
- */
-static Options applyEnvironmentOptions(const Options& options) {
+Options applyEnvironmentOptions(const Options& options) {
 	const char* overrides = std::getenv("NAUTILUS_OPTIONS");
 	if (overrides == nullptr || *overrides == '\0') {
 		return options;

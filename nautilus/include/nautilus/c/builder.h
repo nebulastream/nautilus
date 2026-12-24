@@ -33,6 +33,15 @@
  * A value belongs to the construct it was made in and to those nested in it: a value made in the arm of an `if` or in
  * the body of a loop cannot be used after it. Carry it out through a variable that was made outside. A value made in the
  * condition part of a loop can be used in the loop's body and step.
+ *
+ * Types of plugins
+ * ----------------
+ * A value can have a type that a plugin registered, such as a vector or a 128-bit integer: nautilus_ir_extension_type()
+ * of nautilus/c/ir.h finds the type by its name. Such values can be variables, the values of
+ * nautilus_build_select(), and what loads and stores access, at an address with the alignment of the type
+ * (nautilus_ir_type_size()). Everything else is done by the operations of the plugin (nautilus_build_extension()), and by
+ * its intrinsics (nautilus_build_call_intrinsic()) where they may throw. The parameters and results of functions have types
+ * of the core.
  */
 #ifndef NAUTILUS_C_BUILDER_H
 #define NAUTILUS_C_BUILDER_H
@@ -107,6 +116,9 @@ NAUTILUS_C_API NautilusValue nautilus_build_int(NautilusFunctionRef function, Na
 /* A constant of type F32 or F64. */
 NAUTILUS_C_API NautilusValue nautilus_build_float(NautilusFunctionRef function, NautilusType type, double value);
 NAUTILUS_C_API NautilusValue nautilus_build_bool(NautilusFunctionRef function, bool value);
+/* A constant of a type of a plugin: a copy of `size` bytes, which is the size of the type. */
+NAUTILUS_C_API NautilusValue nautilus_build_bytes(NautilusFunctionRef function, NautilusType type, const void* bytes,
+                                                  size_t size);
 /* The address of host memory, which must stay valid for as long as the compiled code runs. */
 NAUTILUS_C_API NautilusValue nautilus_build_pointer(NautilusFunctionRef function, const void* address);
 /* The address that the resolver of the engine finds for `name` when the module is compiled or loaded. */
@@ -119,6 +131,10 @@ NAUTILUS_C_API NautilusValue nautilus_build_data(NautilusFunctionRef function, c
  * (nautilus_options_set_binding()). All uses of a name in a module state the same size and alignment. */
 NAUTILUS_C_API NautilusValue nautilus_build_binding(NautilusFunctionRef function, NautilusStringRef name, uint32_t size,
                                                     uint32_t align);
+
+/* The address of a function of the same module, as a PTR: what nautilus_build_call_indirect() calls, or what a plugin takes
+ * for a kernel. */
+NAUTILUS_C_API NautilusValue nautilus_build_function_address(NautilusFunctionRef function, NautilusFunctionRef callee);
 
 /* A variable that starts as a copy of `initial`. An operation that uses it reads the value it holds at that point. */
 NAUTILUS_C_API NautilusValue nautilus_build_variable(NautilusFunctionRef function, NautilusValue initial);
@@ -200,6 +216,26 @@ NAUTILUS_C_API NautilusValue nautilus_build_call(NautilusFunctionRef function, N
 NAUTILUS_C_API NautilusValue nautilus_build_call_native(NautilusFunctionRef function, NautilusFunctionPointer target,
                                                         NautilusType result, const NautilusValue* args,
                                                         size_t arg_count);
+/* What the caller of a native function guarantees about it, as a set of bits. A function that does not keep a guarantee
+ * is undefined behavior. */
+typedef uint32_t NautilusGuarantees;
+enum {
+	NAUTILUS_GUARANTEE_NONE = 0,
+	/* Neither reads nor writes memory, and always returns: equal calls may be merged, moved or dropped. */
+	NAUTILUS_GUARANTEE_PURE = 1u << 0,
+	/* Does not write memory, and always returns. */
+	NAUTILUS_GUARANTEE_READ_ONLY = 1u << 1,
+	/* Does not read memory. */
+	NAUTILUS_GUARANTEE_WRITE_ONLY = 1u << 2,
+	/* Accesses only memory reachable through its pointer arguments. */
+	NAUTILUS_GUARANTEE_ARGUMENT_MEMORY_ONLY = 1u << 3,
+};
+/* As nautilus_build_call_native(). At most one of PURE, READ_ONLY and WRITE_ONLY can be given. A pure or read-only
+ * function must not call nautilus_raise(). */
+NAUTILUS_C_API NautilusValue nautilus_build_call_native_guaranteed(NautilusFunctionRef function,
+                                                                   NautilusFunctionPointer target,
+                                                                   NautilusGuarantees guarantees, NautilusType result,
+                                                                   const NautilusValue* args, size_t arg_count);
 /* The same for the function that the resolver of the engine finds for `name`. */
 NAUTILUS_C_API NautilusValue nautilus_build_call_symbol(NautilusFunctionRef function, NautilusStringRef name,
                                                         NautilusType result, const NautilusValue* args,
@@ -244,19 +280,29 @@ NAUTILUS_C_API NautilusValue nautilus_build_call_imported(NautilusFunctionRef fu
 
 /* Calls an intrinsic that Nautilus or a plugin of the process registered, such as "core.memcpy" or "std.sqrt_f64": a
  * function that a backend may replace by better code. A name may state the version it was written for ("core.memcpy@1").
- * The arguments must have the types of the intrinsic. */
+ * The arguments must have the types of the intrinsic, which can be types of plugins. */
 NAUTILUS_C_API NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, NautilusStringRef name,
                                                            const NautilusValue* args, size_t arg_count);
 
-/* An operation that a plugin of the process registered. `result` is the type of its result, or VOID. */
+/* Whether nautilus_build_call_intrinsic() finds `name`: the plugin that registers it may not be part of this library. */
+NAUTILUS_C_API bool nautilus_has_intrinsic(NautilusStringRef name);
+
+/* An operation that a plugin of the process registered, such as "simd.add_f32x8". The operands must have the types of the
+ * operation. `result` is the type of its result, or VOID. */
 NAUTILUS_C_API NautilusValue nautilus_build_extension(NautilusFunctionRef function, NautilusStringRef name,
                                                       NautilusType result, const NautilusValue* operands,
                                                       size_t operand_count);
+
+/* Whether nautilus_build_extension() finds `name`. */
+NAUTILUS_C_API bool nautilus_has_extension(NautilusStringRef name);
 
 /* -- Control flow -------------------------------------------------------- */
 
 /* if (condition) { ... } else { ... }. The else part is optional. */
 NAUTILUS_C_API NautilusStatus nautilus_begin_if(NautilusFunctionRef function, NautilusValue condition);
+/* The same with the probability, from 0 to 1, that the condition holds. */
+NAUTILUS_C_API NautilusStatus nautilus_begin_if_probability(NautilusFunctionRef function, NautilusValue condition,
+                                                            double probability);
 NAUTILUS_C_API NautilusStatus nautilus_begin_else(NautilusFunctionRef function);
 NAUTILUS_C_API NautilusStatus nautilus_end_if(NautilusFunctionRef function);
 
@@ -273,6 +319,9 @@ NAUTILUS_C_API NautilusStatus nautilus_end_if(NautilusFunctionRef function);
  */
 NAUTILUS_C_API NautilusStatus nautilus_begin_loop(NautilusFunctionRef function);
 NAUTILUS_C_API NautilusStatus nautilus_loop_while(NautilusFunctionRef function, NautilusValue condition);
+/* The same with the probability, from 0 to 1, that the loop runs another iteration. */
+NAUTILUS_C_API NautilusStatus nautilus_loop_while_probability(NautilusFunctionRef function, NautilusValue condition,
+                                                              double probability);
 NAUTILUS_C_API NautilusStatus nautilus_loop_step(NautilusFunctionRef function);
 NAUTILUS_C_API NautilusStatus nautilus_end_loop(NautilusFunctionRef function);
 

@@ -69,7 +69,8 @@ public:
 class ModuleCache {
 public:
 	virtual ~ModuleCache() = default;
-	/// @p tier0 is empty for a single-tier compiler. Never null.
+	/// @p functions are those to trace; for a module that was recorded without tracing they are empty, and
+	/// `findBeforeTracing` is not called. @p tier0 is empty for a single-tier compiler. Never null.
 	virtual std::shared_ptr<CacheRequest> begin(const std::list<CompilableFunction>& functions,
 	                                            const engine::ModuleOptions& options, const std::string& tier0,
 	                                            const std::string& tier1) = 0;

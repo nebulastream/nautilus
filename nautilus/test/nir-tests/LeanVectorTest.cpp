@@ -1,7 +1,7 @@
 // The C++ against the Lean models of verification/. The vectors in nautilus/test/data/lean-vectors are computed by the
 // definitions that the proofs are about, so a difference here means that the C++ and its model have parted: fix the
 // C++, or change the model and its proofs and regenerate (verification/README.md). They need no Lean to run.
-#include "nautilus/compiler/backends/asmjit/ConstantDivision.hpp"
+#include "nautilus/compiler/backends/ConstantDivision.hpp"
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
@@ -213,7 +213,7 @@ TEST_CASE("the constant evaluator computes what the Lean semantics defines", "[n
 }
 
 TEST_CASE("the multipliers of constant divisions are those of the Lean model", "[nir][lean]") {
-	using namespace nautilus::compiler::asmjit;
+	using namespace nautilus::compiler;
 	const auto rows = readTable("multipliers.txt");
 	REQUIRE(rows.size() >= 600);
 	for (const auto& row : rows) {

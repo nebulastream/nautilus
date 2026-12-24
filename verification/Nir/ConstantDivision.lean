@@ -3,9 +3,9 @@ import Nir.Magic
 /-!
 # The instruction sequence of a division by a constant
 
-A model of `lowerConstantDivision` in `X64NirLowering.cpp` and `A64NirLowering.cpp`
-(`nautilus/src/nautilus/compiler/backends/asmjit/`), as operations on 64-bit registers. The two backends pick different
-instructions for the same arithmetic. `lowering_correct`: the sequence computes the division of §5.10, for every
+A model of `lowerConstantDivision` in `asmjit/X64NirLowering.cpp`, `asmjit/A64NirLowering.cpp` and
+`tbc/TBCNirLowering.cpp` (`nautilus/src/nautilus/compiler/backends/`), as operations on 64-bit registers. The three pick
+different instructions for the same arithmetic; `tbc` has all of it for its JIT only. `lowering_correct`: the sequence computes the division of §5.10, for every
 constant that the lowering accepts and every dividend. What is not modeled is the machine code itself: that `imul` is
 `*`, or that AsmJit encodes it.
 -/

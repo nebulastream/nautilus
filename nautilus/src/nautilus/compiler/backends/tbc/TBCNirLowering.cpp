@@ -1,4 +1,6 @@
 #include "nautilus/compiler/backends/tbc/TBCNirLowering.hpp"
+#include "nautilus/compiler/backends/ConstantDivision.hpp"
+#include "nautilus/compiler/backends/ControlFlowEdges.hpp"
 #include "nautilus/compiler/backends/NativeClosure.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
 #include "nautilus/compiler/backends/tbc/TBCClosure.hpp"
@@ -11,10 +13,17 @@
 #include "nautilus/nir/Uses.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <functional>
-#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <tuple>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace nautilus::compiler::tbc {
 
@@ -84,37 +93,40 @@ unsigned bitWidth(TypeId t) {
 	return nir::sizeOf(t) * 8;
 }
 
-uint64_t widthMask(unsigned bits) {
-	return bits == 64 ? ~uint64_t {0} : (uint64_t {1} << bits) - 1;
-}
-
 class Lowering {
 public:
 	Lowering(const nir::Module& module, uint32_t function, TBCProgram& program, TBCFunction& out,
 	         const nirbackend::HostEnvironment& host)
-	    : m_(module), f_(function), rec_(module.functions[function]), insts_(module.functionInsts(function)),
-	      blocks_(module.functionBlocks(function)), program_(program), out_(out), host_(host), uses_(module, function) {
+	    : m_(module), f_(function), insts_(module.functionInsts(function)), blocks_(module.functionBlocks(function)),
+	      program_(program), out_(out), host_(host), uses_(module, function) {
 	}
 
 	void run() {
 		const uint32_t blockCount = static_cast<uint32_t>(blocks_.size());
 		blockLabel_.resize(blockCount);
-		argRegs_.resize(blockCount);
 		for (uint32_t b = 0; b < blockCount; ++b) {
 			blockLabel_[b] = newLabel();
 		}
 
+		out_.code.reserve(insts_.size() + 8);
+		findIfs();
 		analyzeValues();
+		nearOffsets_ = (insts_.size() + inlinedInsts_) * 8 + m_.extra.size() * 4 < 32000;
+		if (program_.forJit) {
+			findCounters(); // the interpreter extends an index as part of the instruction that uses it
+		}
 		coalesceBlockArguments();
 		threadBlocks();
 
 		// registers of the block arguments; those of the entry block are the function's parameters
 		for (uint32_t b = 0; b < blockCount; ++b) {
 			for (uint32_t k = 0; k < blocks_[b].argCount; ++k) {
-				argRegs_[b].push_back(classRegister(blocks_[b].first + k));
+				const auto parameter = classRegister(blocks_[b].first + k);
+				if (b == 0) {
+					out_.argRegs.push_back(parameter);
+				}
 			}
 		}
-		out_.argRegs = argRegs_[0];
 
 		// one pinned register per alloca, laid out with its alignment; the pointers are computed at frame-push time
 		uint32_t allocaOffset = 0;
@@ -149,7 +161,6 @@ public:
 private:
 	const nir::Module& m_;
 	uint32_t f_;
-	const nir::FunctionRecord& rec_;
 	std::span<const nir::Inst> insts_;
 	std::span<const nir::BlockRecord> blocks_;
 	TBCProgram& program_;
@@ -181,8 +192,10 @@ private:
 		// Folding: an instruction that emits nothing, because each of its users reads its operands instead. Its users
 		// are all in its own block.
 		bool folded;
+		bool isFloat;
+		uint8_t bits; // of an i32 value: how many of its low bits are read
 	};
-	std::vector<Value> values_;
+	std::unique_ptr<Value[]> values_;             // one per instruction, written by `analyzeValues`
 	static constexpr uint32_t kMaxClassSize = 16; // bounds the pairwise interference checks
 	std::vector<uint32_t> lastPadEntry_; // block -> its last instruction that can continue at a landing pad, or 0
 
@@ -190,25 +203,46 @@ private:
 	std::vector<uint32_t>
 	    threaded_;             // block -> the block where its execution starts (itself, unless it only branches on)
 	std::vector<char> elided_; // block -> nothing jumps to it, so it is not emitted
-	std::vector<std::vector<uint16_t>> argRegs_;
+	/// If-conversion: what becomes of a block. `Branches` ends in a branch that selects instead, and `Arm` is computed
+	/// there, ahead of the condition.
+	enum class IfRole : uint8_t { None, Branches, Arm };
+	std::vector<IfRole> ifRole_;
+	/// What the upper half of the register of an i32 value is known to be.
+	enum class Extension : uint8_t { None, Sign, Zero };
+	std::vector<Extension> extended_;            // by instruction, or empty: the loop counters and their next values
+	bool inlining_ = false;                      // the current instructions are those of a callee
+	std::span<const uint32_t> inlinedArguments_; // what the caller passes to it
+	std::vector<uint8_t> predecessors_;          // how many edges enter a block, up to 2
 	std::vector<uint16_t> allocaRegs_;
 	std::vector<std::pair<uint16_t, uint64_t>> constInits_;
-	std::map<std::pair<uint64_t, uint32_t>, uint16_t> constRegs_; // (bits, constant pool index or ~0) -> register
+	std::vector<uint32_t> constTable_; // an open-addressed hash table of `constInits_`: 1 + the index, or 0
 	std::vector<uint16_t> scratch_;
 
-	std::vector<uint16_t> freeRegs_;
+	/// Released registers, floats apart from the rest: stitched code can only keep a register of the frame in a machine
+	/// register if all its values are of one kind.
+	std::array<std::vector<uint16_t>, 2> freeRegs_;
 
 	// ---- code and labels --------------------------------------------------------------------------------------
 
 	struct Fixup {
 		uint32_t at;    // the instruction the offset is relative to
 		uint32_t label; // the branch target
-		bool loHi;      // the offset sits in the a|b words of the second word of a fused branch (at + 1)
+		enum class Field : uint8_t {
+			FirstWord,  // b|c of the instruction
+			SecondWord, // a|b of its second word (at + 1)
+			Else,       // c of its second word: where a fused branch continues that is not taken
+		} field;
 	};
 	std::vector<int32_t> labelPos_;
 	std::vector<Fixup> fixups_;
 	std::vector<std::function<void()>> cold_;
 	uint32_t exitLabel_ = kUnbound;
+	uint32_t lastBound_ = kUnbound; // the position of the last bound label
+	size_t inlinedInsts_ = 0;       // the size of the callees that may be inlined, for every call of one
+	/// Whether every offset in this function fits into 16 bits: an instruction becomes at most eight words, and an
+	/// argument of an edge (an entry of `extra`) a move.
+	bool nearOffsets_ = false;
+	uint32_t currentBlock_ = 0;
 	uint32_t nextBlock_ = kUnbound; // the block emitted next, for fall-through
 
 	uint32_t newLabel() {
@@ -217,6 +251,15 @@ private:
 	}
 	void bind(uint32_t label) {
 		labelPos_[label] = static_cast<int32_t>(out_.code.size());
+		lastBound_ = static_cast<uint32_t>(out_.code.size());
+	}
+	/// The last instruction if it is an `op` and no label separates it from the next one, so that the next one can be
+	/// merged into it.
+	Instr* previous(Op op) {
+		if (out_.code.empty() || lastBound_ == out_.code.size() || out_.code.back().op != opIndex(op)) {
+			return nullptr;
+		}
+		return &out_.code.back();
 	}
 	uint32_t exitLabel() {
 		if (exitLabel_ == kUnbound) {
@@ -230,17 +273,48 @@ private:
 	}
 	/// An instruction whose b|c words hold the offset of a label, patched when all labels are bound.
 	void emitBranch(Op op, uint16_t a, uint32_t label) {
-		fixups_.push_back({static_cast<uint32_t>(out_.code.size()), label, false});
+		fixups_.push_back({static_cast<uint32_t>(out_.code.size()), label, Fixup::Field::FirstWord});
 		emit(op, a);
+	}
+	/// A move. Two in a row are one instruction of the interpreter.
+	void emitMove(uint16_t dst, uint16_t src) {
+		if (Instr* move = program_.forJit ? nullptr : previous(Op::MOV)) {
+			move->op = opIndex(Op::MOV2);
+			move->c = dst;
+			out_.code.push_back(Instr {opIndex(Op::TRAP), src, 0, 0});
+			return;
+		}
+		emit(Op::MOV, dst, src);
 	}
 	/// A fused compare-and-branch: two words, the second one holds the offset (as in the 0.3 lowering).
 	void emitFusedBranch(Op op, uint16_t l, uint16_t r, uint32_t label) {
-		fixups_.push_back({static_cast<uint32_t>(out_.code.size()), label, true});
+		// `i += step` right in front of the test of `i`: the latch of a counted loop is one instruction
+		if (!program_.forJit && op <= Op::CJMP_GE_ui64) {
+			const bool wide = ((opIndex(op) - opIndex(Op::CJMP_EQ_i32)) & 1) != 0;
+			Instr* step = previous(wide ? Op::ADD_imm_i64 : Op::ADD_imm_i32);
+			if (step != nullptr && step->a == l && step->b == l && r != l) {
+				fixups_.push_back({static_cast<uint32_t>(out_.code.size() - 1), label, Fixup::Field::SecondWord});
+				step->op = static_cast<uint16_t>(opIndex(Op::LOOP_EQ_i32) + opIndex(op) - opIndex(Op::CJMP_EQ_i32));
+				step->b = r;
+				emit(Op::TRAP, 0, 0, 2);
+				return;
+			}
+		}
+		fixups_.push_back({static_cast<uint32_t>(out_.code.size()), label, Fixup::Field::SecondWord});
 		emit(op, l, r);
-		emit(Op::TRAP);
+		emit(Op::TRAP, 0, 0, 2);
 	}
 	void jump(uint32_t label) {
 		emitBranch(Op::JMP, 0, label);
+	}
+	/// A jump behind a branch and the moves of its edge. If the branch is a fused one and there are no moves, the
+	/// branch gets the target instead; `branchEnd` is the position behind it.
+	void jumpAfterBranch(uint32_t label, bool fused, size_t branchEnd) {
+		if (fused && out_.code.size() == branchEnd && nearOffsets_) {
+			fixups_.push_back({static_cast<uint32_t>(branchEnd - 2), label, Fixup::Field::Else});
+			return;
+		}
+		jump(label);
 	}
 
 	void patchFixups() {
@@ -250,7 +324,12 @@ private:
 				throw RuntimeException("tbc: a branch to a label that was never bound");
 			}
 			const auto packed = static_cast<uint32_t>(target - static_cast<int32_t>(fixup.at));
-			if (fixup.loHi) {
+			if (fixup.field == Fixup::Field::Else) {
+				if (static_cast<int16_t>(packed) != static_cast<int32_t>(packed)) {
+					throw RuntimeException("tbc: a branch is too far for its 16-bit offset");
+				}
+				out_.code[fixup.at + 1].c = static_cast<uint16_t>(packed);
+			} else if (fixup.field == Fixup::Field::SecondWord) {
 				out_.code[fixup.at + 1].a = static_cast<uint16_t>(packed & 0xFFFF);
 				out_.code[fixup.at + 1].b = static_cast<uint16_t>(packed >> 16);
 			} else {
@@ -271,15 +350,28 @@ private:
 
 	/// A pinned register whose slot holds `bits` from the first instruction on.
 	uint16_t constSlot(uint64_t bits) {
-		auto key = std::make_pair(bits, ~0u);
-		auto it = constRegs_.find(key);
-		if (it != constRegs_.end()) {
-			return it->second;
+		if (constInits_.size() * 2 >= constTable_.size()) {
+			constTable_.assign(std::max<size_t>(16, constTable_.size() * 2), 0);
+			for (uint32_t i = 0; i < constInits_.size(); ++i) {
+				*findConstant(constInits_[i].second) = i + 1;
+			}
 		}
-		const auto reg = newRegister();
-		constInits_.emplace_back(reg, bits);
-		constRegs_.emplace(key, reg);
-		return reg;
+		uint32_t* entry = findConstant(bits);
+		if (*entry == 0) {
+			constInits_.emplace_back(newRegister(), bits);
+			*entry = static_cast<uint32_t>(constInits_.size());
+		}
+		return constInits_[*entry - 1].first;
+	}
+
+	/// The entry of `constTable_` for `bits`, or the free one where it belongs.
+	uint32_t* findConstant(uint64_t bits) {
+		const size_t mask = constTable_.size() - 1;
+		size_t at = (bits * 0x9E3779B97F4A7C15) >> 32 & mask;
+		while (constTable_[at] != 0 && constInits_[constTable_[at] - 1].second != bits) {
+			at = (at + 1) & mask;
+		}
+		return &constTable_[at];
 	}
 
 	uint16_t scratch(unsigned index) {
@@ -293,16 +385,30 @@ private:
 		return nir::isConstRef(r) ? static_cast<TypeId>(m_.consts.record(r).type) : static_cast<TypeId>(insts_[r].type);
 	}
 
+	/// `r`, or the constant that the caller passes if `r` is a parameter of the function that is being inlined.
+	nir::Ref argumentOf(nir::Ref r) const {
+		return nir::isValueRef(r) && r < inlinedArguments_.size() && nir::isConstRef(inlinedArguments_[r])
+		           ? inlinedArguments_[r]
+		           : r;
+	}
+
 	/// The register that holds the value of `r`.
 	uint16_t reg(nir::Ref r) {
 		if (nir::isConstRef(r)) {
 			return constSlot(m_.consts.record(r).bits);
 		}
 		const auto reg = values_[r].reg;
-		if (reg == kUnbound) {
-			throw RuntimeException("tbc: value %" + std::to_string(r) + " is used before it is lowered");
+		if (reg == kUnbound) [[unlikely]] {
+			return aliasedRegister(r);
 		}
 		return static_cast<uint16_t>(reg);
+	}
+	[[gnu::noinline]] uint16_t aliasedRegister(nir::Ref r) {
+		const auto original = aliased(r);
+		if (original == r) {
+			throw RuntimeException("tbc: value %" + std::to_string(r) + " is used before it is lowered");
+		}
+		return reg(original);
 	}
 
 	uint16_t defineResult(uint32_t id) {
@@ -311,9 +417,10 @@ private:
 			return classRegister(id); // the register of the block parameter that it is passed to
 		}
 		uint16_t r;
-		if (value.localTemp && !freeRegs_.empty()) {
-			r = freeRegs_.back();
-			freeRegs_.pop_back();
+		auto& pool = freeRegs_[value.isFloat];
+		if (value.localTemp && !pool.empty()) {
+			r = pool.back();
+			pool.pop_back();
 		} else {
 			r = newRegister();
 		}
@@ -330,6 +437,10 @@ private:
 		}
 		values_[id].reg = values_[root].reg;
 		return static_cast<uint16_t>(values_[id].reg);
+	}
+
+	uint16_t parameterRegister(uint32_t block, size_t index) const {
+		return static_cast<uint16_t>(values_[blocks_[block].first + index].reg);
 	}
 
 	bool inBlock(const nir::BlockRecord& block, uint32_t id) const {
@@ -372,27 +483,53 @@ private:
 		       nir::isValueRef(inst.a) && typeOfRef(inst.a) == TypeId::I32;
 	}
 
+	bool accessesMemory(uint32_t id) const {
+		const auto op = static_cast<N>(insts_[id].op);
+		return op == N::Load || op == N::Store;
+	}
+
 	/// Whether `id`, whose users are all in its own block, needs no instruction of its own: `ptr + constant` becomes
 	/// the offset of the loads and stores that use it, and the scaled (and widened) index of `ptr + index * size`
 	/// becomes the operand of one indexed-address instruction. The users must have been decided already.
-	bool foldsIntoUsers(uint32_t id, const nir::Inst& inst, std::span<const uint32_t> users) const {
+	bool foldsIntoUsers(const nir::BlockRecord& block, uint32_t id, const nir::Inst& inst,
+	                    std::span<const uint32_t> users) const {
+		// `base + index`, whose base is an i64 as well as a pointer; at most one of its operands folds
 		auto addsToPointer = [&](const nir::Inst& add) {
-			return static_cast<N>(add.op) == N::Add && static_cast<TypeId>(add.type) == TypeId::Ptr &&
-			       (add.a == id) != (add.b == id) && !nir::isConstRef(add.a) && !nir::isConstRef(add.b);
+			const auto type = static_cast<TypeId>(add.type);
+			const nir::Ref other = add.a == id ? add.b : add.a;
+			return static_cast<N>(add.op) == N::Add && (type == TypeId::Ptr || type == TypeId::I64) &&
+			       (add.a == id) != (add.b == id) && !nir::isConstRef(other) &&
+			       !(other > id && values_[other].folded); // (one in front of `id` is not decided yet)
 		};
 		switch (static_cast<N>(inst.op)) {
 		case N::Add: {
 			nir::Ref base;
 			int64_t offset;
-			return constantOffset(inst, base, offset) && std::ranges::all_of(users, [&](uint32_t user) {
-				       const auto op = static_cast<N>(insts_[user].op);
-				       return op == N::Load || (op == N::Store && insts_[user].b != id);
-			       });
+			const unsigned elementSize = indexedElementSize(block, inst);
+			if (elementSize == 0 && !constantOffset(inst, base, offset)) {
+				return false;
+			}
+			return std::ranges::all_of(users, [&](uint32_t user) {
+				const nir::Inst& access = insts_[user];
+				const auto op = static_cast<N>(access.op);
+				if (op != N::Load && (op != N::Store || access.b == id)) {
+					return false;
+				}
+				const auto type = op == N::Load ? static_cast<TypeId>(access.type) : typeOfRef(access.b);
+				return elementSize == 0 || (type != TypeId::Bool && nir::sizeOf(type) == elementSize);
+			});
 		}
+		case N::Cmp:
+			// a comparison that only selects: compare-and-select
+			return fusedOp(inst, false, Op::SELECT_EQ_i32) != Op::COUNT &&
+			       std::ranges::all_of(users, [&](uint32_t user) {
+				       const nir::Inst& select = insts_[user];
+				       return static_cast<N>(select.op) == N::Select && select.a == id && select.b != id &&
+				              select.c != id;
+			       });
 		case N::Mul:
-		case N::Shl:
-			return scaleOf(inst) >= 0 &&
-			       std::ranges::all_of(users, [&](uint32_t user) { return addsToPointer(insts_[user]); });
+		case N::Shl: // of a widened index, by the size of an element (`scaleOf`)
+			return std::ranges::all_of(users, [&](uint32_t user) { return addsToPointer(insts_[user]); });
 		case N::Cast:
 			return widensI32(inst) && std::ranges::all_of(users, [&](uint32_t user) {
 				       return (values_[user].folded && scaleOf(insts_[user]) >= 0) || addsToPointer(insts_[user]);
@@ -400,6 +537,59 @@ private:
 		default:
 			return false;
 		}
+	}
+
+	/// Whether `inst` only drops upper bits, or adds ones that nobody reads. Instructions read as many bits of a
+	/// register as their type has, so the users can read the register of the operand.
+	static bool isNarrowInteger(TypeId type) {
+		return type == TypeId::I8 || type == TypeId::I16 || type == TypeId::I32;
+	}
+	bool isAlias(const nir::Inst& inst, unsigned bitsRead) const {
+		const auto kind = inst.flags & 15; // 0 sext, 1 zext, 2 trunc
+		const auto from = typeOfRef(inst.a), to = static_cast<TypeId>(inst.type);
+		return isNarrowInteger(to) && nir::isValueRef(inst.a) &&
+		       (kind == 2 ? from != TypeId::Bool
+		                  : kind <= 1 && isNarrowInteger(from) && nir::sizeOf(from) * 8 >= bitsRead);
+	}
+	/// How many low bits the instructions of a block read of the i32 value `id`, as far as it is worth to know: what
+	/// is computed only to be truncated. (C++ computes with 8 and 16 bits by way of int.)
+	uint8_t bitsRead(std::span<const uint32_t> users, uint32_t id) const {
+		uint8_t bits = 0;
+		for (const auto user : users) {
+			const nir::Inst& inst = insts_[user];
+			switch (static_cast<N>(inst.op)) {
+			case N::Shl:
+				if (inst.a != id || !nir::isConstRef(inst.b)) {
+					return 32;
+				}
+				[[fallthrough]];
+			case N::Add:
+			case N::Sub:
+			case N::Mul:
+			case N::BAnd:
+			case N::BOr:
+			case N::BXor:
+				bits = std::max(bits, values_[user].bits);
+				break;
+			case N::Cast:
+				if ((inst.flags & 15) != 2 || !isNarrowInteger(static_cast<TypeId>(inst.type))) {
+					return 32;
+				}
+				bits = std::max(bits, static_cast<uint8_t>(nir::sizeOf(static_cast<TypeId>(inst.type)) * 8));
+				break;
+			default:
+				return 32;
+			}
+		}
+		return bits;
+	}
+	/// The value whose register holds `r`, which is another one for a cast that is an alias.
+	nir::Ref aliased(nir::Ref r) const {
+		while (nir::isValueRef(r) && values_[r].folded && static_cast<N>(insts_[r].op) == N::Cast &&
+		       isNarrowInteger(static_cast<TypeId>(insts_[r].type))) {
+			r = insts_[r].a;
+		}
+		return r;
 	}
 
 	/// The base register and the constant offset of a load or store address.
@@ -410,14 +600,56 @@ private:
 		return {reg(base), static_cast<uint16_t>(offset)};
 	}
 
-	/// `ptr + index` whose index is folded: one indexed-address instruction.
-	bool lowerIndexedAddress(uint32_t id, const nir::Inst& inst) {
-		nir::Ref base = inst.a, index = inst.b;
+	/// Whether all users of `index`, one of which is an addition to a pointer, are such additions in `block` that it is
+	/// sure to fold into: `x[i]` and `y[i]` often share the scaled index.
+	bool onlyOffsetsPointers(const nir::BlockRecord& block, uint32_t index) const {
+		const auto users = uses_.users(index);
+		return users.size() == 1 ||
+		       (users.size() <= 4 && std::ranges::all_of(users, [&](uint32_t user) {
+			        const nir::Inst& add = insts_[user];
+			        const nir::Ref base = add.a == index ? add.b : add.a;
+			        if (!inBlock(block, user) || static_cast<N>(add.op) != N::Add || add.a == add.b ||
+			            static_cast<TypeId>(add.type) != TypeId::Ptr || !nir::isValueRef(base)) {
+				        return false;
+			        }
+			        // only one operand of an addition folds, so the other one must not be able to
+			        const auto op = static_cast<N>(insts_[base].op);
+			        return op != N::Mul && op != N::Shl && op != N::Cast;
+		        }));
+	}
+
+	/// The element size of the array if `inst` is `ptr + index * size` with an index that is sure to fold into the
+	/// loads and stores of the elements, else 0. The scaled index is only added to pointers, which makes it fold in its
+	/// turn.
+	unsigned indexedElementSize(const nir::BlockRecord& block, const nir::Inst& inst) const {
+		if (static_cast<TypeId>(inst.type) != TypeId::Ptr || nir::isConstRef(inst.a) || nir::isConstRef(inst.b)) {
+			return 0;
+		}
+		for (const auto index : {inst.b, inst.a}) {
+			if (index < block.first + block.argCount || !inBlock(block, index) || !onlyOffsetsPointers(block, index)) {
+				continue;
+			}
+			const int scale = scaleOf(insts_[index]);
+			if (scale >= 0) {
+				return 1u << scale;
+			}
+			if (widensI32(insts_[index])) {
+				return 1;
+			}
+		}
+		return 0;
+	}
+
+	/// The operands of `base + index` whose index is folded.
+	struct IndexedAddress {
+		uint16_t base, index;
+		int kind;  // the type of the index: 0 i32, 1 ui32, 2 i64
+		int scale; // log2 of the element size
+	};
+	IndexedAddress indexedAddress(const nir::Inst& add) {
+		nir::Ref base = add.a, index = add.b;
 		if (nir::isValueRef(base) && values_[base].folded) {
 			std::swap(base, index);
-		}
-		if (!nir::isValueRef(index) || !values_[index].folded) {
-			return false;
 		}
 		int scale = scaleOf(insts_[index]);
 		if (scale >= 0) {
@@ -425,16 +657,59 @@ private:
 		} else {
 			scale = 0; // a widened index of a byte array
 		}
-		Op op = Op::ADDR_i64_x1;
+		int kind = 2;
 		if (values_[index].folded) {
-			op = (insts_[index].flags & 15) == 0 ? Op::ADDR_i32_x1 : Op::ADDR_ui32_x1;
+			if (!isExtendedAlready(insts_[index])) {
+				kind = (insts_[index].flags & 15) == 0 ? 0 : 1;
+			}
 			index = insts_[index].a;
 		}
-		const auto l = reg(base), r = reg(index);
+		return {reg(base), reg(index), kind, scale};
+	}
+
+	bool hasFoldedIndex(const nir::Inst& add) const {
+		return (nir::isValueRef(add.a) && values_[add.a].folded) || (nir::isValueRef(add.b) && values_[add.b].folded);
+	}
+
+	/// `base + index` whose index is folded: one indexed-address instruction.
+	bool lowerIndexedAddress(uint32_t id, const nir::Inst& inst) {
+		if (!hasFoldedIndex(inst)) {
+			return false;
+		}
+		const auto address = indexedAddress(inst);
 		releaseOperands(id);
 		const auto dst = defineResult(id);
-		emit(family(op, scale), dst, l, r);
+		if (address.kind == 0 && address.scale == 0 && dst == address.base && accumulateWidened(inst, address)) {
+			return true;
+		}
+		emit(family(Op::ADDR_i32_x1, address.kind * 4 + address.scale), dst, address.base, address.index);
 		return true;
+	}
+
+	/// `sum = sum + int64_t(x)`, which is a base and an index of bytes, in the register `sum`: the same as `accumulate`
+	/// if the instruction in front loads the i32 element `x` of an array.
+	bool accumulateWidened(const nir::Inst& add, const IndexedAddress& address) {
+		if (out_.code.empty() || lastBound_ == out_.code.size() || out_.code.back().a != address.index) {
+			return false;
+		}
+		Instr& previous = out_.code.back();
+		const int load = previous.op - opIndex(Op::LOADX_i8_i32); // by index type, then by element type
+		const nir::Ref cast = nir::isValueRef(add.b) && values_[add.b].folded ? add.b : add.a;
+		const nir::Ref element = insts_[cast].a;
+		if (load < 0 || load >= 18 || load % 6 != 2 || uses_.useCount(cast) != 1 || uses_.useCount(element) != 1 ||
+		    static_cast<N>(insts_[element].op) != N::Load ||
+		    (program_.forJit && (previous.b == address.base || previous.c == address.base))) {
+			return false;
+		}
+		previous.op = opIndex(family(Op::ADDX_i32to64_i32, load / 6 * 5));
+		previous.a = address.base;
+		return true;
+	}
+
+	/// The indexed form of a load or store of type `type`; `op` is the first one of the family.
+	static Op indexedOp(Op op, int kind, TypeId type) {
+		const int index = familyIndex(type, false);
+		return family(op, kind * 6 + (index >= 8 ? index - 4 : index));
 	}
 
 	// ---- lifetimes --------------------------------------------------------------------------------------------
@@ -443,12 +718,13 @@ private:
 	/// block sees them first. The use table lists them in order, so its ends tell the last one and whether all of them
 	/// are in the block, without another walk over the operands.
 	void analyzeValues() {
-		values_.resize(insts_.size());
+		values_ = std::make_unique_for_overwrite<Value[]>(insts_.size());
 		lastPadEntry_.assign(blocks_.size(), 0);
 		for (uint32_t b = 0; b < blocks_.size(); ++b) {
 			const auto& block = blocks_[b];
 			const uint32_t firstInst = block.first + block.argCount;
 			bool folds = false; // whether an instruction of the block is folded
+			bool truncates = false;
 			for (uint32_t id = block.first + block.count; id-- > block.first;) {
 				const nir::Inst& inst = insts_[id];
 				const auto users = uses_.users(id);
@@ -464,18 +740,47 @@ private:
 					}
 				}
 				bool folded = false;
+				uint8_t bits = 32;
+				if (truncates && local && static_cast<TypeId>(inst.type) == TypeId::I32) {
+					bits = bitsRead(users, id);
+				}
 				if (id >= firstInst) {
 					switch (static_cast<N>(inst.op)) {
 					case N::Add:
-					case N::Mul:
-					case N::Shl:
-					case N::Cast:
-						folded = local && !users.empty() && foldsIntoUsers(id, inst, users);
+						// (most have a user that is neither a load nor a store)
+						folded =
+						    local && lastUse != 0 && accessesMemory(lastUse) && foldsIntoUsers(block, id, inst, users);
 						folds |= folded;
 						break;
+					case N::Mul:
+					case N::Shl:
+						folded =
+						    local && !users.empty() && scaleOf(inst) >= 0 && foldsIntoUsers(block, id, inst, users);
+						folds |= folded;
+						break;
+					case N::Cast:
+						folded =
+						    local && !users.empty() && (isAlias(inst, bits) || foldsIntoUsers(block, id, inst, users));
+						folds |= folded;
+						truncates |= (inst.flags & 15) == 2;
+						break;
+					case N::Cmp:
+						// (the selects of a converted `if` compare by themselves)
+						folded = local && !users.empty() &&
+						         (ifRole_[b] == IfRole::Branches && fusesIntoBranch(id)
+						              ? true
+						              : foldsIntoUsers(block, id, inst, users));
+						folds |= folded;
+						break;
+					case N::Call: {
+						const auto& callee = m_.callees.at(inst.a);
+						if (static_cast<CalleeKind>(callee.kind) == CalleeKind::Internal && isSmall(callee.target)) {
+							inlinedInsts_ += m_.functionInsts(callee.target).size();
+						}
+						[[fallthrough]];
+					}
 					case N::Div:
 					case N::Rem:
-					case N::Call:
 					case N::CallIndirect:
 						if (lastPadEntry_[b] == 0 && entersPad(inst)) {
 							lastPadEntry_[b] = id;
@@ -498,9 +803,112 @@ private:
 				               .classSize = 1,
 				               .localTemp = local,
 				               .pooled = false,
-				               .folded = folded};
+				               .folded = folded,
+				               .isFloat = nir::isFloat(static_cast<TypeId>(inst.type)),
+				               .bits = bits};
 			}
 		}
+	}
+
+	// `for (int32_t i = a; i < n; i = i + 1) x[i]` widens i in every iteration. The counter cannot wrap: `i + 1` is
+	// computed only where `i < n` holds. So a 64-bit register that counts it stays extended if it starts so, and the
+	// widening cast is the register itself.
+
+	/// Finds the i32 parameters of loop headers that are such counters and that a widening cast reads.
+	void findCounters() {
+		std::vector<ControlFlowEdge> edges;
+		for (uint32_t header = 1; header < blocks_.size(); ++header) {
+			const auto& block = blocks_[header];
+			const nir::Inst& branch = insts_[block.first + block.count - 1];
+			if (static_cast<N>(branch.op) != N::CondBr || !nir::isValueRef(branch.a) ||
+			    static_cast<N>(insts_[branch.a].op) != N::Cmp) {
+				continue;
+			}
+			// the comparison that keeps the loop going: `x < bound` or `x <= bound`
+			const nir::Inst& cmp = insts_[branch.a];
+			const auto isCounter = [&](nir::Ref r) {
+				return nir::isValueRef(r) && r >= block.first && r < block.first + block.argCount &&
+				       typeOfRef(r) == TypeId::I32;
+			};
+			const unsigned predicate = cmp.flags & 7; // eq ne lt le gt ge
+			const bool less = predicate == 2 || predicate == 3, greater = predicate == 4 || predicate == 5;
+			const nir::Ref x = less ? cmp.a : cmp.b, bound = less ? cmp.b : cmp.a;
+			if ((!less && !greater) || !isCounter(x) || x == bound) {
+				continue;
+			}
+			const bool isUnsigned = (cmp.flags & 8) != 0;
+			const auto extension = isUnsigned ? Extension::Zero : Extension::Sign;
+			if (std::ranges::none_of(uses_.users(x), [&](uint32_t user) {
+				    return widensI32(insts_[user]) && (insts_[user].flags & 15) == (isUnsigned ? 1 : 0);
+			    })) {
+				continue;
+			}
+			const uint32_t trueBlock = branch.b;
+			const uint32_t* list = m_.extra.data() + branch.c;
+			if (list[2 + list[1]] == trueBlock) {
+				continue;
+			}
+			// the greatest value inside the loop, for a bound that is not constant the greatest of the type
+			const int64_t typeMax = isUnsigned ? int64_t {0xFFFFFFFF} : int64_t {0x7FFFFFFF};
+			const int64_t maxInLoop = (nir::isConstRef(bound) ? extendedConstant(bound, extension) : typeMax) -
+			                          (predicate == 2 || predicate == 4 ? 1 : 0);
+			if (edges.empty()) {
+				edges = collectEdges(m_, insts_, blocks_);
+				extended_.assign(insts_.size(), Extension::None);
+			}
+			bool counts = false, joins = false;
+			std::vector<uint32_t> steps;
+			for (auto e = firstEdgeTo(edges, header); e != edges.end() && e->to == header; ++e) {
+				// (a converted `if` writes the parameters of the block behind it with selects)
+				joins = joins || ifRole_[e->from] != IfRole::None;
+				const nir::Ref next = e->args[x - block.first];
+				if (!nir::isValueRef(next) || next == x) {
+					continue;
+				}
+				const nir::Inst& add = insts_[next];
+				int64_t step;
+				if (static_cast<N>(add.op) != N::Add || add.a != x || !nir::isConstRef(add.b) ||
+				    !smallImmediate(add.b, TypeId::I32, step) || step <= 0 || maxInLoop > typeMax - step ||
+				    !onlyThrough(edges, header, trueBlock, blockIndexOf(next))) {
+					continue; // a start value, whatever it is: extended on its edge
+				}
+				counts = true;
+				steps.push_back(next);
+			}
+			if (counts && !joins) {
+				extended_[x] = extension;
+				for (const auto next : steps) {
+					extended_[next] = extension;
+				}
+			}
+		}
+	}
+
+	static int64_t extend(uint64_t bits, Extension extension) {
+		return extension == Extension::Sign ? static_cast<int64_t>(static_cast<int32_t>(bits))
+		                                    : static_cast<int64_t>(static_cast<uint32_t>(bits));
+	}
+	int64_t extendedConstant(nir::Ref r, Extension extension) const {
+		return extend(m_.consts.record(r).bits, extension);
+	}
+
+	Extension extensionOf(nir::Ref r) const {
+		return extended_.empty() || inlining_ || !nir::isValueRef(r) ? Extension::None : extended_[r];
+	}
+	/// Whether the operand of `cast`, which widens an i32 value, is already in the register the way it extends it.
+	bool isExtendedAlready(const nir::Inst& cast) const {
+		return extensionOf(cast.a) == ((cast.flags & 15) == 0 ? Extension::Sign : Extension::Zero);
+	}
+	/// How `argument` has to be extended when an edge passes it to `parameter`, a value of a loop header or not.
+	Extension extensionOnEdge(uint32_t parameter, nir::Ref argument) const {
+		const auto extension = extensionOf(parameter);
+		if (extension == Extension::None) {
+			return Extension::None;
+		}
+		const bool extended = nir::isConstRef(argument) ? extendedConstant(argument, extension) ==
+		                                                      static_cast<int64_t>(m_.consts.record(argument).bits)
+		                                                : extensionOf(argument) == extension;
+		return extended ? Extension::None : extension;
 	}
 
 	/// Whether the lowering of `inst` writes its result into a register that `defineResult` picks. The others have a
@@ -567,8 +975,8 @@ private:
 		for (uint32_t b = 0; b < blocks_.size(); ++b) {
 			const auto& block = blocks_[b];
 			const nir::Inst& terminator = insts_[block.first + block.count - 1];
-			if (static_cast<N>(terminator.op) != N::Br) {
-				continue;
+			if (static_cast<N>(terminator.op) != N::Br || ifRole_[b] == IfRole::Arm) {
+				continue; // an arm is also computed when it is not taken, so it must not write the parameters
 			}
 			const uint32_t* list = m_.extra.data() + terminator.c;
 			if (list[0] == 0) {
@@ -576,7 +984,7 @@ private:
 			}
 			const uint32_t pad = lastPadEntry_[b];
 			for (uint32_t i = 0; i < list[0]; ++i) {
-				const nir::Ref value = list[1 + i];
+				const nir::Ref value = aliased(list[1 + i]);
 				const uint32_t parameter = blocks_[terminator.a].first + i;
 				if (!nir::isValueRef(value) || !inBlock(block, value) || !values_[value].localTemp ||
 				    uses_.useCount(parameter) == 0 || values_[value].classRoot == values_[parameter].classRoot ||
@@ -610,10 +1018,13 @@ private:
 		return false;
 	}
 
-	const nir::BlockRecord& blockOfValue(uint32_t id) const {
+	uint32_t blockIndexOf(uint32_t id) const {
 		auto it = std::upper_bound(blocks_.begin(), blocks_.end(), id,
 		                           [](uint32_t v, const nir::BlockRecord& block) { return v < block.first; });
-		return *(it - 1);
+		return static_cast<uint32_t>(it - blocks_.begin()) - 1;
+	}
+	const nir::BlockRecord& blockOfValue(uint32_t id) const {
+		return blocks_[blockIndexOf(id)];
 	}
 
 	void mergeClasses(uint32_t into, uint32_t from) {
@@ -629,7 +1040,7 @@ private:
 
 	/// Gives the registers of the temporaries back whose last use is `id`. An instruction that reads all its operands
 	/// before it writes its result calls it before `defineResult`, so that the result can take an operand's register.
-	void releaseOperands(uint32_t id) {
+	[[gnu::always_inline]] void releaseOperands(uint32_t id) {
 		if (values_[id].released != kUnbound) { // else there is none, or they were released before
 			releaseList(std::exchange(values_[id].released, kUnbound));
 		}
@@ -655,13 +1066,14 @@ private:
 
 	void release(Value& value) {
 		value.pooled = false;
-		freeRegs_.push_back(static_cast<uint16_t>(value.reg));
+		freeRegs_[value.isFloat].push_back(static_cast<uint16_t>(value.reg));
 	}
 
 	// ---- blocks -----------------------------------------------------------------------------------------------
 
 	void lowerBlock(uint32_t b) {
 		bind(blockLabel_[b]);
+		currentBlock_ = b;
 		nextBlock_ = b + 1;
 		while (nextBlock_ < blocks_.size() && elided_[nextBlock_]) {
 			++nextBlock_;
@@ -730,6 +1142,15 @@ private:
 		case N::Cmp:
 			return lowerCompare(id, inst);
 		case N::Select: {
+			if (nir::isValueRef(inst.a) && values_[inst.a].folded) {
+				const nir::Inst& cmp = insts_[inst.a];
+				const auto l = reg(cmp.a), r = reg(cmp.b), t = reg(inst.b), f = reg(inst.c);
+				releaseOperands(id);
+				const auto dst = defineResult(id);
+				emit(fusedOp(cmp, false, Op::SELECT_EQ_i32), dst, l, r);
+				out_.code.push_back(Instr {opIndex(Op::TRAP), t, f, 0});
+				return;
+			}
 			const auto cond = reg(inst.a), t = reg(inst.b), f = reg(inst.c);
 			const auto dst = defineResult(id);
 			emit(Op::SELECT, dst, cond, t);
@@ -740,6 +1161,14 @@ private:
 			return lowerCast(id, inst);
 		case N::Load: {
 			if (nir::isValueRef(inst.a) && values_[inst.a].folded) {
+				if (hasFoldedIndex(insts_[inst.a])) {
+					const auto address = indexedAddress(insts_[inst.a]);
+					releaseOperands(id);
+					const auto dst = defineResult(id);
+					emit(indexedOp(Op::LOADX_i8_i32, address.kind, static_cast<TypeId>(inst.type)), dst, address.base,
+					     address.index);
+					return;
+				}
 				const auto [base, offset] = foldedAddress(inst.a);
 				releaseOperands(id);
 				const auto dst = defineResult(id);
@@ -754,6 +1183,12 @@ private:
 		}
 		case N::Store: {
 			if (nir::isValueRef(inst.a) && values_[inst.a].folded) {
+				if (hasFoldedIndex(insts_[inst.a])) {
+					const auto address = indexedAddress(insts_[inst.a]);
+					emit(indexedOp(Op::STOREX_i8_i32, address.kind, typeOfRef(inst.b)), address.base, reg(inst.b),
+					     address.index);
+					return;
+				}
 				const auto [base, offset] = foldedAddress(inst.a);
 				emit(memoryOp(Op::STORE_off_i8, typeOfRef(inst.b)), base, reg(inst.b), offset);
 				return;
@@ -797,6 +1232,9 @@ private:
 			return;
 		}
 		case N::CondBr:
+			if (ifRole_[currentBlock_] == IfRole::Branches) {
+				return lowerConvertedIf(currentBlock_, inst);
+			}
 			return lowerCondBr(inst);
 		case N::Ret:
 			emit(Op::RET, inst.a == nir::NONE ? kNoReg : reg(inst.a));
@@ -814,30 +1252,97 @@ private:
 	void lowerArithmetic(N op, uint32_t id, const nir::Inst& inst) {
 		const Op base = op == N::Add ? Op::ADD_i8 : op == N::Sub ? Op::SUB_i8 : Op::MUL_i8;
 		const auto type = static_cast<TypeId>(inst.type);
-		if (op == N::Add && type == TypeId::Ptr && lowerIndexedAddress(id, inst)) {
+		if (op == N::Add && (type == TypeId::Ptr || type == TypeId::I64) && lowerIndexedAddress(id, inst)) {
 			return;
 		}
 		const int index = familyIndex(type, false);
 		// a small constant operand folds into the 16-bit immediate of the i32/i64 forms (`c` of the instruction)
 		if (index == 2 || index == 3) {
 			nir::Ref value = inst.a, constant = inst.b;
+			if (inlining_) [[unlikely]] {
+				value = argumentOf(value);
+				constant = argumentOf(constant);
+			}
 			if (!nir::isConstRef(constant) && nir::isConstRef(value) && op != N::Sub) {
 				std::swap(value, constant); // add and mul commute
 			}
 			int64_t imm;
 			if (nir::isConstRef(constant) && !nir::isConstRef(value) && smallImmediate(constant, type, imm)) {
+				if (op == N::Add && static_cast<N>(insts_[value].op) == N::Add && addsToPrevious(id, value, imm)) {
+					return;
+				}
 				const auto l = reg(value);
 				releaseOperands(id);
 				const auto dst = defineResult(id);
+				// (the next value of a counter: the whole register counts)
+				const bool wide = index == 3 || extensionOf(id) != Extension::None;
 				const Op immBase = op == N::Add ? Op::ADD_imm_i32 : op == N::Sub ? Op::SUB_imm_i32 : Op::MUL_imm_i32;
-				emit(static_cast<Op>(opIndex(immBase) + (index == 3 ? 1 : 0)), dst, l, static_cast<uint16_t>(imm));
+				const Op opcode = static_cast<Op>(opIndex(immBase) + (wide ? 1 : 0));
+				emit(opcode, dst, l, static_cast<uint16_t>(imm));
 				return;
 			}
 		}
 		const auto l = reg(inst.a), r = reg(inst.b);
 		releaseOperands(id);
 		const auto dst = defineResult(id);
+		if (op == N::Add && dst == l && l != r && accumulate(index, inst.b, r, l)) {
+			return;
+		}
 		emit(family(base, index), dst, l, r);
+	}
+
+	bool addsImmediate(size_t position) const {
+		const auto op = out_.code[position].op;
+		return op == opIndex(Op::ADD_imm_i32) || op == opIndex(Op::ADD_imm_i64);
+	}
+	/// `x + 1 + 2`: adds the constant to the one of the instruction in front of `id`, if that computes `value` and
+	/// nothing else reads it. (An addition is neither an alias nor a parameter of an inlined function, whose registers
+	/// have more readers than their use counts tell.)
+	[[gnu::noinline]] bool addsToPrevious(uint32_t id, nir::Ref value, int64_t imm) {
+		if (value + 1 != id || uses_.useCount(value) != 1 || lastBound_ == out_.code.size()) {
+			return false;
+		}
+		const Instr previous = out_.code.back();
+		const int64_t sum = imm + static_cast<int16_t>(previous.c);
+		if (!addsImmediate(out_.code.size() - 1) || previous.a != values_[value].reg || sum < -32768 || sum > 32767) {
+			return false;
+		}
+		releaseOperands(id);
+		out_.code.back().a = defineResult(id);
+		out_.code.back().c = static_cast<uint16_t>(sum);
+		return true;
+	}
+
+	/// `sum = sum + x`, in the register `sum`: merges the addition into the instruction in front of it if that is the
+	/// load of an array element or the multiplication that computes `x`, and nothing else reads `x`.
+	bool accumulate(int type, nir::Ref value, uint16_t valueReg, uint16_t sum) {
+		// (the second word of an instruction is a TRAP, which is neither)
+		if (out_.code.empty() || out_.code.back().a != valueReg) {
+			return false;
+		}
+		Instr& previous = out_.code.back();
+		const bool multiplies = previous.op == opIndex(family(Op::MUL_i8, type));
+		const int load = previous.op - opIndex(Op::LOADX_i8_i32);
+		if (!multiplies && (load < 0 || load >= 18)) {
+			return false;
+		}
+		static constexpr int kIndices[] = {-1, -1, 0, 1, -1, -1, -1, -1, 2, 3}; // i32 i64 f32 f64
+		if (kIndices[type] < 0 || lastBound_ == out_.code.size() || !nir::isValueRef(value) ||
+		    uses_.useCount(value) != 1 || values_[value].folded) {
+			return false; // (a folded cast names the register of its operand, which may have other users)
+		}
+		if (program_.forJit && (previous.b == sum || previous.c == sum)) {
+			return false; // the stencils keep the sum in a register of its own
+		}
+		if (multiplies) {
+			previous.op = opIndex(family(Op::MULADD_i32, kIndices[type]));
+		} else if (load % 6 == kIndices[type] + 2) {
+			previous.op = opIndex(family(Op::ADDX_i32_i32, load / 6 * 5 + kIndices[type]));
+		} else {
+			return false;
+		}
+		previous.a = sum;
+		return true;
 	}
 
 	/// Whether the constant `r` of integer type `type` is representable as the sign-extended 16-bit immediate.
@@ -856,25 +1361,38 @@ private:
 		return familyIndex(type, unsignedOrder);
 	}
 
-	/// The compare-and-branch form of a comparison, for the opposite predicate if `inverted`, or COUNT. An equality has
-	/// no signedness, so the unsigned types only have the four orderings.
 	Op fusedBranchOp(const nir::Inst& cmp, bool inverted) const {
+		return fusedOp(cmp, inverted, Op::CJMP_EQ_i32);
+	}
+
+	/// The compare-and-branch or compare-and-select form of a comparison (`first` is the first one of its family), for
+	/// the opposite predicate if `inverted`, or COUNT. An equality has no signedness, so the unsigned types only have
+	/// the four orderings. The opposite of an ordering of floats is its negation, which only the branches have.
+	Op fusedOp(const nir::Inst& cmp, bool inverted, Op first) const {
 		static constexpr unsigned opposite[] = {1, 0, 5, 4, 3, 2}; // eq ne lt le gt ge
 		const unsigned given = cmp.flags & 7;
 		const unsigned predicate = inverted ? opposite[given] : given;
 		const int index = compareIndex(cmp);
 		const bool wide = index == 3 || index == 7;
+		if (index >= 8) {
+			if (inverted && given >= 2) {
+				return family(first, opIndex(Op::CJMP_NLT_f32) - opIndex(Op::CJMP_EQ_i32) +
+				                         static_cast<int>(given - 2) * 2 + index - 8);
+			}
+			return family(first, opIndex(Op::CJMP_EQ_f32) - opIndex(Op::CJMP_EQ_i32) + static_cast<int>(predicate) * 2 +
+			                         index - 8);
+		}
 		if (index != 2 && index != 3 && index != 6 && index != 7) {
 			return Op::COUNT;
 		}
 		if (index <= 3 || predicate < 2) {
-			return static_cast<Op>(opIndex(Op::CJMP_EQ_i32) + predicate * 2 + (wide ? 1 : 0));
+			return family(first, static_cast<int>(predicate * 2) + (wide ? 1 : 0));
 		}
-		return static_cast<Op>(opIndex(Op::CJMP_LT_ui32) + (predicate - 2) * 2 + (wide ? 1 : 0));
+		return family(first, 12 + static_cast<int>(predicate - 2) * 2 + (wide ? 1 : 0));
 	}
 
-	/// A comparison of i32 or i64 whose only user is the conditional branch right behind it: the branch compares and
-	/// jumps in one instruction (`tbc.superinstructions` of the 0.3 lowering).
+	/// A comparison of i32, i64 or floats whose only user is the conditional branch right behind it: the branch
+	/// compares and jumps in one instruction (`tbc.superinstructions` of the 0.3 lowering).
 	bool fusesIntoBranch(uint32_t id) const {
 		const nir::Inst& inst = insts_[id];
 		if (static_cast<N>(inst.op) != N::Cmp || uses_.useCount(id) != 1 || id + 1 >= insts_.size()) {
@@ -909,14 +1427,10 @@ private:
 		const auto index = familyIndex(type, isUnsigned);
 		const unsigned bits = bitWidth(type);
 		const auto value = reg(inst.a);
-		// the amount is taken modulo the bit width (D10)
-		uint16_t amount;
-		if (nir::isConstRef(inst.b)) {
-			amount = constSlot(m_.consts.record(inst.b).bits & (bits - 1));
-		} else {
-			amount = scratch(0);
-			emit(family(Op::BAND_i8, index), amount, reg(inst.b), constSlot(bits - 1));
-		}
+		// the amount is taken modulo the bit width (D10), by the instruction
+		const uint16_t amount =
+		    nir::isConstRef(inst.b) ? constSlot(m_.consts.record(inst.b).bits & (bits - 1)) : reg(inst.b);
+		releaseOperands(id);
 		const auto dst = defineResult(id);
 		emit(family(op == N::Shl ? Op::SHL_i8 : Op::SHR_i8, index), dst, value, amount);
 	}
@@ -944,33 +1458,141 @@ private:
 			return;
 		}
 		const bool isUnsigned = (inst.flags & 1) != 0;
-		const bool checked = (inst.flags & 2) != 0;
+		bool checked = (inst.flags & 2) != 0;
+		if (nir::isConstRef(inst.b)) {
+			const auto divisor = extended(m_.consts.record(inst.b).bits, bitWidth(type), !isUnsigned);
+			// 0 and -1 may throw, or are not reached
+			if (divisor != 0 && (isUnsigned || divisor != ~uint64_t {0})) {
+				if (nir::isValueRef(inst.a) && lowerConstantDivision(op == N::Div, id, inst, isUnsigned, divisor)) {
+					return;
+				}
+				checked = false;
+			}
+		}
 		const auto index = familyIndex(type, isUnsigned);
-		const unsigned bits = bitWidth(type);
 		const auto l = reg(inst.a), r = reg(inst.b);
 		if (checked) {
-			// the divisor is zero, or the signed minimum is divided by -1: take the cold path that throws (13 §5.10)
-			const auto zero = scratch(0);
-			emit(family(Op::EQ_i8, index), zero, r, constSlot(0));
-			uint16_t bad = zero;
-			if (!isUnsigned) {
-				const auto isMin = scratch(1), isMinusOne = scratch(2);
-				emit(family(Op::EQ_i8, index), isMin, l, constSlot(uint64_t {1} << (bits - 1)));
-				emit(family(Op::EQ_i8, index), isMinusOne, r, constSlot(widthMask(bits)));
-				emit(Op::AND_b, isMin, isMin, isMinusOne);
-				emit(Op::OR_b, zero, zero, isMin);
-			}
+			// a zero divisor, or the signed minimum divided by -1, takes the cold path that throws (13 §5.10)
 			const auto cold = newLabel();
-			emitBranch(Op::CJMP, bad, cold);
 			const auto target = unwindLabel(inst.c);
 			cold_.push_back([this, cold, target]() {
 				bind(cold);
 				emitThrowArith();
 				jump(target);
 			});
+			const auto dst = defineResult(id);
+			fixups_.push_back({static_cast<uint32_t>(out_.code.size()), cold, Fixup::Field::SecondWord});
+			emit(family(op == N::Div ? Op::DIVC_i8 : Op::MODC_i8, index), dst, l, r);
+			emit(Op::TRAP);
+			return;
 		}
 		const auto dst = defineResult(id);
 		emit(family(op == N::Div ? Op::DIV_i8 : Op::MOD_i8, index), dst, l, r);
+	}
+
+	static uint64_t extended(uint64_t value, unsigned bits, bool isSigned) {
+		const unsigned unused = 64 - bits;
+		return isSigned ? static_cast<uint64_t>(static_cast<int64_t>(value << unused) >> unused)
+		                : value << unused >> unused;
+	}
+
+	/// Division by a constant that is neither 0 nor -1: shifts for a power of two, else the upper bits of a product
+	/// (ConstantDivision.hpp). That takes several instructions, which pay off in stitched code only; the interpreter
+	/// just gets the forms that are one, and otherwise divides (false).
+	bool lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, bool isUnsigned, uint64_t divisor) {
+		const auto type = static_cast<TypeId>(inst.type);
+		const unsigned bits = bitWidth(type);
+		const bool negative = !isUnsigned && static_cast<int64_t>(divisor) < 0;
+		const uint64_t magnitude = negative ? 0 - divisor : divisor;
+		const bool powerOfTwo = std::has_single_bit(magnitude);
+		const auto log = static_cast<unsigned>(std::countr_zero(magnitude));
+		const auto value = reg(inst.a);
+		if (powerOfTwo && isUnsigned) {
+			const auto constant = constSlot(isDiv ? log : magnitude - 1);
+			releaseOperands(id);
+			const auto dst = defineResult(id);
+			emit(family(isDiv ? Op::SHR_i8 : Op::BAND_i8, familyIndex(type, isDiv)), dst, value, constant);
+			return true;
+		}
+		if (!program_.forJit) {
+			return false;
+		}
+
+		// 64-bit operations on three temporaries, most of them in place; the last one writes the result, which may
+		// share a register with the dividend
+		const auto apply = [&](uint16_t to, Op op, uint16_t l, uint16_t r) {
+			emit(op, to, l, r);
+		};
+		const uint16_t quotient = scratch(0), other = scratch(1);
+		uint16_t x = value;
+		if (bits < 64) {
+			x = scratch(2);
+			apply(x,
+			      static_cast<Op>(opIndex(Op::CAST_i8_i8) + familyIndex(type, isUnsigned) * 10 + (isUnsigned ? 7 : 3)),
+			      value, 0);
+		}
+		const Op shiftRight = isUnsigned ? Op::SHR_ui64 : Op::SHR_i64;
+		if (powerOfTwo && log == 0) { // the smallest divisor of a signed type with a positive magnitude
+			const auto dst = defineResult(id);
+			emit(isDiv ? Op::MOV : Op::BXOR_i64, dst, value, isDiv ? uint16_t {0} : value);
+			return true;
+		} else if (powerOfTwo) {
+			// round toward zero: a negative dividend is moved up by divisor - 1 first
+			apply(quotient, Op::SHR_i64, x, constSlot(63));
+			apply(quotient, Op::SHR_ui64, quotient, constSlot(64 - log));
+			apply(quotient, Op::ADD_i64, quotient, x);
+			if (!isDiv) {
+				apply(quotient, Op::BAND_i64, quotient, constSlot(~(magnitude - 1)));
+				apply(quotient, Op::SUB_i64, x, quotient);
+				out_.code.back().a = defineResult(id);
+				return true;
+			}
+			apply(quotient, Op::SHR_i64, quotient, constSlot(log));
+		} else {
+			// the quotient by the magnitude, still rounded down for a negative dividend
+			const auto narrow =
+			    bits < 64 ? narrowMagic(magnitude, isUnsigned ? bits : bits - 1, !isUnsigned) : NarrowMagic {};
+			if (narrow.fits) {
+				apply(quotient, Op::MUL_i64, x, constSlot(narrow.multiplier));
+				apply(quotient, shiftRight, quotient, constSlot(narrow.shift));
+			} else {
+				// a 32-bit value is far below the precision of the 64-bit reciprocal: its product needs no correction
+				const auto wide = bits < 64    ? WideMagic {~uint64_t {0} / magnitude + 1, 0, false}
+				                  : isUnsigned ? unsignedMagic(magnitude)
+				                               : signedMagic(magnitude);
+				apply(quotient, isUnsigned ? Op::MULHI_ui64 : Op::MULHI_i64, x, constSlot(wide.multiplier));
+				unsigned shift = wide.shift;
+				if (wide.add && isUnsigned) {
+					apply(other, Op::SUB_i64, x, quotient);
+					apply(other, Op::SHR_ui64, other, constSlot(1));
+					apply(quotient, Op::ADD_i64, quotient, other);
+					--shift;
+				} else if (wide.add) {
+					apply(quotient, Op::ADD_i64, quotient, x);
+				}
+				if (shift != 0) {
+					apply(quotient, shiftRight, quotient, constSlot(shift));
+				}
+			}
+			if (!isUnsigned) {
+				apply(other, Op::SHR_ui64, x, constSlot(63));
+				apply(quotient, Op::ADD_i64, quotient, other);
+			}
+		}
+		if (!isDiv) {
+			// x - quotient * |d|, whatever the sign of the divisor
+			if (magnitude <= 32767) {
+				apply(quotient, Op::MUL_imm_i64, quotient, static_cast<uint16_t>(magnitude));
+			} else {
+				apply(quotient, Op::MUL_i64, quotient, constSlot(magnitude));
+			}
+			apply(quotient, Op::SUB_i64, x, quotient);
+		} else if (negative) {
+			apply(quotient, Op::SUB_i64, constSlot(0), quotient);
+		}
+		// (an unsigned 64-bit quotient may need no more than the product)
+		out_.code.back().a = defineResult(id);
+		return true;
 	}
 
 	/// The call of `nautilus_rt_throw_arith` through its capture thunk, which stores the exception for the pad.
@@ -980,7 +1602,7 @@ private:
 		site.returnType = Type::v;
 		site.argTypes = {Type::ptr};
 		site.argRegs = {constSlot(reinterpret_cast<uint64_t>(nirbackend::throwArithTarget()))};
-		emit(Op::CALL_EXT, kNoReg, addCallSite(std::move(site)));
+		emitExternalCall(kNoReg, std::move(site));
 	}
 
 	// ---- casts ------------------------------------------------------------------------------------------------
@@ -991,6 +1613,9 @@ private:
 		const auto to = static_cast<TypeId>(inst.type);
 		const auto src = reg(inst.a);
 		const auto dst = defineResult(id);
+		if (widensI32(inst) && isExtendedAlready(inst)) {
+			return emitMove(dst, src);
+		}
 		auto castOp = [&](int srcIndex, int dstIndex) {
 			emit(static_cast<Op>(opIndex(Op::CAST_i8_i8) + srcIndex * 10 + dstIndex), dst, src);
 		};
@@ -1018,24 +1643,12 @@ private:
 			castOp(familyIndex(from, true), familyIndex(to, false));
 			return;
 		case 5:   // fptosi
-		case 6: { // fptoui: saturating, through a helper (D11)
-			const bool isSigned = kind == 5;
-			const unsigned bits = bitWidth(to);
-			void* helper = nirbackend::floatToIntHelper(isSigned, bits, bitWidth(from));
-			if (helper == nullptr) {
+		case 6: { // fptoui: saturating (D11)
+			const int width = familyIndex(to, kind == 6);
+			if (width >= 8) {
 				throw NotImplementedException("tbc: unsupported float to integer cast");
 			}
-			const auto resultType = bits == 8    ? (isSigned ? Type::i8 : Type::ui8)
-			                        : bits == 16 ? (isSigned ? Type::i16 : Type::ui16)
-			                        : bits == 32 ? (isSigned ? Type::i32 : Type::ui32)
-			                                     : (isSigned ? Type::i64 : Type::ui64);
-			// the result register was defined above; the call writes it
-			CallSite site;
-			site.target = helper;
-			site.returnType = resultType;
-			site.argTypes = {from == TypeId::F32 ? Type::f32 : Type::f64};
-			site.argRegs = {src};
-			emit(Op::CALL_EXT, dst, addCallSite(std::move(site)));
+			emit(family(from == TypeId::F32 ? Op::FTOI_f32_i8 : Op::FTOI_f64_i8, width), dst, src);
 			return;
 		}
 		case 7: // fpext
@@ -1063,56 +1676,123 @@ private:
 
 	// ---- control flow -----------------------------------------------------------------------------------------
 
-	using Moves = std::vector<std::pair<uint16_t, uint16_t>>; // destination, source
+	struct Move {
+		uint16_t to, from;
+		Extension extension = Extension::None;
+	};
+	using Moves = std::vector<Move>;
 
 	/// The moves that pass the arguments of an edge to the parameter registers of `target`. A coalesced argument is
-	/// already there, and a parameter that nobody reads gets none.
+	/// already there, and a parameter that nobody reads gets none. The start value of a counter is extended.
 	Moves edgeMoves(uint32_t target, std::span<const uint32_t> args) {
 		Moves moves;
 		for (size_t i = 0; i < args.size(); ++i) {
-			if (uses_.useCount(blocks_[target].first + static_cast<uint32_t>(i)) == 0) {
+			const uint32_t parameter = blocks_[target].first + static_cast<uint32_t>(i);
+			if (uses_.useCount(parameter) == 0) {
 				continue;
 			}
-			const uint16_t dst = argRegs_[target][i];
+			const uint16_t dst = parameterRegister(target, i);
 			const uint16_t src = reg(args[i]);
-			if (dst != src) {
-				moves.emplace_back(dst, src);
+			const auto extension = extensionOnEdge(parameter, args[i]);
+			if (dst != src || extension != Extension::None) {
+				moves.push_back({dst, src, extension});
 			}
 		}
 		return moves;
 	}
 
-	/// Emits the moves of an edge: a parallel copy, since an argument may be a parameter of the target itself.
+	void emitMove(const Move& move) {
+		if (move.extension == Extension::None) {
+			emitMove(move.to, move.from);
+		} else {
+			emit(move.extension == Extension::Sign ? Op::CAST_i32_i64 : Op::CAST_ui32_i64, move.to, move.from);
+		}
+	}
+
+	/// Emits the moves of an edge: a parallel copy, since an argument may be a parameter of the target itself. A move
+	/// is safe once no other pending move reads its destination.
 	void emitParallelCopy(Moves pairs) {
-		// a move is safe once no other pending move reads its destination; edges have few moves, so they are searched
+		if (pairs.size() > 16) {
+			return emitLargeParallelCopy(pairs);
+		}
+		// most edges have few moves, so they are searched
 		size_t remaining = pairs.size();
 		while (remaining > 0) {
 			bool progressed = false;
 			for (size_t i = 0; i < remaining;) {
-				const auto [dst, src] = pairs[i];
 				bool read = false;
 				for (size_t j = 0; j < remaining && !read; ++j) {
-					read = j != i && pairs[j].second == dst;
+					read = j != i && pairs[j].from == pairs[i].to;
 				}
 				if (read) {
 					++i;
 					continue;
 				}
-				emit(Op::MOV, dst, src);
+				emitMove(pairs[i]);
 				pairs[i] = pairs[--remaining];
 				progressed = true;
 			}
 			if (!progressed) {
 				// only cycles are left: stash one destination in a temporary
-				const uint16_t dst = pairs[0].first;
+				const uint16_t dst = pairs[0].to;
 				const uint16_t temp = newRegister();
-				emit(Op::MOV, temp, dst);
+				emitMove(temp, dst);
 				for (size_t j = 0; j < remaining; ++j) {
-					if (pairs[j].second == dst) {
-						pairs[j].second = temp;
+					if (pairs[j].from == dst) {
+						pairs[j].from = temp;
 					}
 				}
 			}
+		}
+	}
+
+	/// The same in linear time: a move becomes safe when the last one that reads its destination is emitted.
+	void emitLargeParallelCopy(Moves& pairs) {
+		constexpr uint32_t kEmitted = kUnbound;
+		std::unordered_map<uint16_t, uint32_t> writer; // the move that writes a register
+		writer.reserve(pairs.size());
+		for (uint32_t i = 0; i < pairs.size(); ++i) {
+			writer.emplace(pairs[i].to, i);
+		}
+		std::vector<uint32_t> readers(pairs.size(), 0); // by move: how many pending ones read its destination
+		const auto written = [&](const Move& move) {    // the move that writes what this one reads
+			const auto found = writer.find(move.from);
+			return found == writer.end() || &pairs[found->second] == &move ? kUnbound : found->second;
+		};
+		for (const auto& move : pairs) {
+			if (const auto i = written(move); i != kUnbound) {
+				++readers[i];
+			}
+		}
+		// Emits a move and those that only waited for it.
+		const auto emitFrom = [&](uint32_t i) {
+			while (i != kUnbound && readers[i] == 0) {
+				readers[i] = kEmitted;
+				emitMove(pairs[i]);
+				i = written(pairs[i]);
+				if (i != kUnbound) {
+					--readers[i];
+				}
+			}
+		};
+		for (uint32_t i = 0; i < pairs.size(); ++i) {
+			emitFrom(i);
+		}
+		// Only cycles are left, in which one move reads each destination: stash one destination in a temporary.
+		for (uint32_t i = 0; i < pairs.size(); ++i) {
+			if (readers[i] == kEmitted) {
+				continue;
+			}
+			const uint16_t temp = newRegister();
+			emitMove(temp, pairs[i].to);
+			uint32_t last = i; // the move that reads it
+			for (uint32_t next = written(pairs[last]); next != i; next = written(pairs[last])) {
+				last = next;
+			}
+			readers[i] = 0;
+			// (looked up before the last move changes: it ends the chain that starts here)
+			pairs[last].from = temp;
+			emitFrom(i);
 		}
 	}
 
@@ -1129,9 +1809,10 @@ private:
 			const uint32_t* list = m_.extra.data() + inst.c;
 			for (uint32_t i = 0; i < list[0]; ++i) {
 				const uint32_t parameter = blocks_[inst.a].first + i;
-				if (uses_.useCount(parameter) != 0 &&
-				    (!nir::isValueRef(list[1 + i]) || values_[list[1 + i]].folded ||
-				     values_[list[1 + i]].classRoot != values_[parameter].classRoot)) {
+				const nir::Ref value = aliased(list[1 + i]);
+				if (uses_.useCount(parameter) != 0 && (!nir::isValueRef(value) || values_[value].folded ||
+				                                       values_[value].classRoot != values_[parameter].classRoot ||
+				                                       extensionOnEdge(parameter, list[1 + i]) != Extension::None)) {
 					return b;
 				}
 			}
@@ -1154,6 +1835,9 @@ private:
 		for (const auto target : threaded_) {
 			elided_[target] = 0;
 		}
+		for (uint32_t b = 0; b < count; ++b) {
+			elided_[b] |= ifRole_[b] == IfRole::Arm;
+		}
 	}
 
 	/// The label of the code that runs when `block` is entered.
@@ -1173,13 +1857,202 @@ private:
 		const uint32_t last = block.first + block.count - 1;
 		const nir::Inst& terminator = insts_[last];
 		const uint32_t body = block.count - block.argCount;
-		if (static_cast<N>(terminator.op) == N::CondBr &&
+		if (static_cast<N>(terminator.op) == N::CondBr && ifRole_[target] == IfRole::None &&
 		    (body == 1 || (body == 2 && !nir::isConstRef(terminator.a) && fusesIntoBranch(terminator.a))) &&
 		    m_.extra[terminator.c + 1] == 0 && m_.extra[terminator.c + 3] == 0) {
 			lowerCondBr(terminator);
 			return;
 		}
 		jump(blockLabel_[target]);
+	}
+
+	// ---- if-conversion ----------------------------------------------------------------------------------------
+
+	/// One side of an `if`: the block where it joins the other side, the arguments it passes there, and the block that
+	/// computes them, if there is one.
+	struct Arm {
+		uint32_t join;
+		std::span<const uint32_t> args;
+		uint32_t block = nir::NONE;
+	};
+
+	/// The side of the `if` at the end of `from` that enters `target`. An arm of its own is a block that only this
+	/// branch enters and that does nothing but a few cheap operations without a side effect; `budget` is what is left
+	/// for them.
+	Arm armOf(uint32_t from, uint32_t target, std::span<const uint32_t> args, uint32_t& budget) const {
+		const Arm direct {target, args};
+		const auto& block = blocks_[target];
+		if (predecessors_[target] != 1 || block.argCount != 0 || block.count - 1u > budget || target <= from ||
+		    (block.flags & nir::BLOCK_LANDING_PAD) != 0) {
+			return direct;
+		}
+		const nir::Inst& last = insts_[block.first + block.count - 1];
+		if (static_cast<N>(last.op) != N::Br) {
+			return direct;
+		}
+		for (uint32_t i = block.first; i + 1 < block.first + block.count; ++i) {
+			switch (static_cast<N>(insts_[i].op)) {
+			case N::Add:
+			case N::Sub:
+			case N::Mul:
+			case N::BAnd:
+			case N::BOr:
+			case N::BXor:
+			case N::BNot:
+			case N::Shl:
+			case N::Shr:
+			case N::Cast:
+				break;
+			default:
+				return direct;
+			}
+		}
+		budget -= block.count - 1u;
+		const uint32_t* list = m_.extra.data() + last.c;
+		return {last.a, std::span<const uint32_t>(list + 1, list[0]), target};
+	}
+
+	/// The arms of the `if` that ends block `b` if it is worth converting: `if (c) x = x + 1;` and the like, whose arms
+	/// are computed ahead of the condition, which then selects the values that they pass to the block where they join.
+	/// That takes about as long as a predicted branch, while one on data that does not repeat is mispredicted every
+	/// other time.
+	std::optional<std::array<Arm, 2>> convertibleArms(uint32_t b) const {
+		constexpr uint32_t kMaxOperations = 2, kMaxSelects = 2;
+		const nir::Inst& inst = insts_[blocks_[b].first + blocks_[b].count - 1];
+		if (static_cast<N>(inst.op) != N::CondBr || nir::isConstRef(inst.a)) {
+			return std::nullopt;
+		}
+		const uint32_t* list = m_.extra.data() + inst.c;
+		// a branch that is known to go one way almost always is predicted
+		if (const uint32_t probability = list[0];
+		    probability != nir::NONE && (probability < (1u << 28) || probability > ~(1u << 28))) {
+			return std::nullopt;
+		}
+		const uint32_t trueArgc = list[1];
+		uint32_t budget = kMaxOperations;
+		const Arm yes = armOf(b, inst.b, std::span<const uint32_t>(list + 2, trueArgc), budget);
+		const Arm no =
+		    armOf(b, list[2 + trueArgc], std::span<const uint32_t>(list + 4 + trueArgc, list[3 + trueArgc]), budget);
+		if (yes.join != no.join) {
+			return std::nullopt;
+		}
+		uint32_t selects = 0;
+		for (uint32_t i = 0; i < yes.args.size(); ++i) {
+			if (yes.args[i] != no.args[i] && uses_.useCount(blocks_[yes.join].first + i) != 0 &&
+			    (++selects > kMaxSelects || nir::isFloat(typeOfRef(yes.args[i])))) {
+				return std::nullopt;
+			}
+		}
+		return std::array {yes, no};
+	}
+
+	void findIfs() {
+		const auto count = static_cast<uint32_t>(blocks_.size());
+		ifRole_.assign(count, IfRole::None);
+		if (count < 3) {
+			return;
+		}
+		predecessors_.assign(count, 0);
+		const auto enter = [&](uint32_t target) {
+			predecessors_[target] = static_cast<uint8_t>(std::min(predecessors_[target] + 1, 2));
+		};
+		for (const auto& block : blocks_) {
+			const nir::Inst& last = insts_[block.first + block.count - 1];
+			if (static_cast<N>(last.op) == N::Br) {
+				enter(last.a);
+			} else if (static_cast<N>(last.op) == N::CondBr) {
+				const uint32_t* list = m_.extra.data() + last.c;
+				enter(last.b);
+				enter(list[2 + list[1]]);
+			}
+		}
+		for (uint32_t b = 0; b < count; ++b) {
+			if (const auto arms = convertibleArms(b)) {
+				ifRole_[b] = IfRole::Branches;
+				for (const Arm& arm : *arms) {
+					if (arm.block != nir::NONE) {
+						ifRole_[arm.block] = IfRole::Arm;
+					}
+				}
+			}
+		}
+	}
+
+	/// A value that a converted `if` passes to its join block: one that it selects, or the same one either way.
+	struct Assignment {
+		uint16_t dst, ifTrue, ifFalse;
+		bool selects;
+	};
+
+	void lowerConvertedIf(uint32_t b, const nir::Inst& inst) {
+		const auto [yes, no] = *convertibleArms(b);
+		for (const Arm& arm : {yes, no}) {
+			if (arm.block == nir::NONE) {
+				continue;
+			}
+			const auto& block = blocks_[arm.block];
+			for (uint32_t id = block.first; id + 1 < block.first + block.count; ++id) {
+				if (!values_[id].folded) {
+					lowerInstruction(id);
+					releaseAfter(id);
+				}
+			}
+		}
+		const bool fused = values_[inst.a].folded;
+		const nir::Inst& cmp = insts_[inst.a];
+		const uint16_t l = reg(fused ? cmp.a : inst.a);
+		const uint16_t r = fused ? reg(cmp.b) : l;
+		const auto emitSelect = [&](uint16_t dst, uint16_t ifTrue, uint16_t ifFalse) {
+			if (fused) {
+				emit(fusedOp(cmp, false, Op::SELECT_EQ_i32), dst, l, r);
+				emit(Op::TRAP, ifTrue, ifFalse);
+			} else {
+				emit(Op::SELECT, dst, l, ifTrue);
+				emit(Op::TRAP, ifFalse);
+			}
+		};
+
+		std::vector<Assignment> pending;
+		for (uint32_t i = 0; i < yes.args.size(); ++i) {
+			if (uses_.useCount(blocks_[yes.join].first + i) == 0) {
+				continue;
+			}
+			const Assignment next {parameterRegister(yes.join, i), reg(yes.args[i]), reg(no.args[i]),
+			                       yes.args[i] != no.args[i]};
+			if (next.selects || next.dst != next.ifTrue) {
+				pending.push_back(next);
+			}
+		}
+		// the parameters are written one after the other, each when no other assignment reads it anymore
+		Moves last;
+		while (!pending.empty()) {
+			const auto isRead = [&](const Assignment& a) {
+				return std::ranges::any_of(pending, [&](const Assignment& other) {
+					return &other != &a && (other.ifTrue == a.dst || other.ifFalse == a.dst ||
+					                        (other.selects && (l == a.dst || r == a.dst)));
+				});
+			};
+			auto next = std::ranges::find_if_not(pending, isRead);
+			uint16_t dst;
+			if (next == pending.end()) {
+				next = pending.begin(); // a cycle: through a temporary
+				dst = newRegister();
+				last.push_back({next->dst, dst});
+			} else {
+				dst = next->dst;
+			}
+			next->selects ? emitSelect(dst, next->ifTrue, next->ifFalse) : emitMove(dst, next->ifTrue);
+			pending.erase(next);
+		}
+		for (const auto& move : last) {
+			emitMove(move.to, move.from);
+		}
+		for (const Arm& arm : {yes, no}) {
+			if (arm.block != nir::NONE) {
+				releaseOperands(blocks_[arm.block].first + blocks_[arm.block].count - 1);
+			}
+		}
+		continueAt(yes.join);
 	}
 
 	void lowerCondBr(const nir::Inst& inst) {
@@ -1194,14 +2067,18 @@ private:
 		Moves falseMoves = edgeMoves(falseBlock, std::span<const uint32_t>(list + 4 + trueArgc, falseArgc));
 		const uint32_t trueTarget = threaded_[inst.b], falseTarget = threaded_[falseBlock];
 
-		// Only the edge that is not jumped to can carry moves in place. A fused comparison can branch on the opposite
+		// Only the edge that is not jumped to can carry moves in place. The branch can be taken on the opposite
 		// condition, so either edge can be that one; prefer the edge with moves, then the one that falls through.
-		if (fused && falseMoves.empty() &&
-		    (!trueMoves.empty() || (trueTarget == nextBlock_ && falseTarget != nextBlock_))) {
-			emitFusedBranch(fusedBranchOp(*cmp, true), reg(cmp->a), reg(cmp->b), blockLabel_[falseTarget]);
+		if (falseMoves.empty() && (!trueMoves.empty() || (trueTarget == nextBlock_ && falseTarget != nextBlock_))) {
+			if (fused) {
+				emitFusedBranch(fusedBranchOp(*cmp, true), reg(cmp->a), reg(cmp->b), blockLabel_[falseTarget]);
+			} else {
+				emitBranch(Op::CJMPN, cond, blockLabel_[falseTarget]);
+			}
+			const auto branchEnd = out_.code.size();
 			emitParallelCopy(std::move(trueMoves));
 			if (trueTarget != nextBlock_) {
-				jump(blockLabel_[trueTarget]);
+				jumpAfterBranch(blockLabel_[trueTarget], fused, branchEnd);
 			}
 			return;
 		}
@@ -1212,9 +2089,10 @@ private:
 		} else {
 			emitBranch(Op::CJMP, cond, label);
 		}
+		const auto branchEnd = out_.code.size();
 		emitParallelCopy(std::move(falseMoves));
 		if (falseTarget != nextBlock_) {
-			jump(blockLabel_[falseTarget]);
+			jumpAfterBranch(blockLabel_[falseTarget], fused, branchEnd);
 		}
 		if (!trueMoves.empty()) {
 			cold_.push_back([this, label, moves = std::move(trueMoves), trueTarget]() mutable {
@@ -1226,6 +2104,7 @@ private:
 	}
 
 	void emitColdCode() {
+		out_.coldStart = static_cast<uint32_t>(out_.code.size());
 		// a cold block may add more cold blocks only through newLabel, never through cold_
 		for (size_t i = 0; i < cold_.size(); ++i) {
 			cold_[i]();
@@ -1241,23 +2120,35 @@ private:
 		if (program_.callsites.size() >= kNoReg) {
 			throw RuntimeException("tbc: too many call sites in program");
 		}
+		classifyCallSite(site);
 		program_.callsites.emplace_back(std::move(site));
 		return static_cast<uint16_t>(program_.callsites.size() - 1);
 	}
 
+	/// A call of `site.target`: for the interpreter in the form of its argument count, if it has one.
+	void emitExternalCall(uint16_t dst, CallSite&& site) {
+		const auto index = addCallSite(std::move(site));
+		const auto& added = program_.callsites.back();
+		Op op = Op::CALL_EXT;
+		if (!program_.forJit && added.native == NativeCall::Integers) {
+			op = family(Op::CALLN_0, static_cast<int>(added.argRegs.size()));
+		}
+		emit(op, dst, index);
+	}
+
 	/// A call of a native helper that cannot throw.
-	void emitHelperCall(void* target, std::vector<Type> argTypes, std::vector<uint16_t> argRegs, Type returnType,
+	void emitHelperCall(void* target, ArgumentList<Type> argTypes, ArgumentList<uint16_t> argRegs, Type returnType,
 	                    uint16_t dst) {
 		CallSite site;
 		site.target = target;
 		site.returnType = returnType;
 		site.argTypes = std::move(argTypes);
 		site.argRegs = std::move(argRegs);
-		emit(Op::CALL_EXT, dst, addCallSite(std::move(site)));
+		emitExternalCall(dst, std::move(site));
 	}
 
 	struct CallArgs {
-		std::vector<uint16_t> regs;
+		ArgumentList<uint16_t> regs;
 		uint32_t unwind;
 		uint32_t thunk;
 	};
@@ -1273,7 +2164,7 @@ private:
 		return a;
 	}
 
-	CallSite siteFor(uint32_t signature, std::vector<uint16_t> argRegs) {
+	CallSite siteFor(uint32_t signature, ArgumentList<uint16_t> argRegs) {
 		const auto& sig = m_.signatures[signature];
 		CallSite site;
 		site.returnType = tbcTypeOfWord(sig.result);
@@ -1295,10 +2186,121 @@ private:
 		return static_cast<TypeId>(inst.type) == TypeId::Void ? kNoReg : defineResult(id);
 	}
 
+	/// Whether a function has the size of one that is inlined.
+	bool isSmall(uint32_t function) const {
+		constexpr size_t kMaxOperations = 24;
+		const auto& record = m_.functions[function];
+		if (record.blockCount != 1 || record.allocaCount != 0) {
+			return false;
+		}
+		const size_t size = m_.functionInsts(function).size(), argCount = m_.functionBlocks(function)[0].argCount;
+		return size > argCount && size - argCount <= kMaxOperations;
+	}
+
+	/// Whether a callee is one small block of plain value operations: less work than a call of it. It is still
+	/// compiled, for other callers and as an export.
+	bool isInlinable(uint32_t callee) const {
+		if (inlining_ || callee == f_ || !isSmall(callee)) {
+			return false;
+		}
+		const auto insts = m_.functionInsts(callee);
+		const uint32_t argCount = m_.functionBlocks(callee)[0].argCount;
+		if (static_cast<N>(insts.back().op) != N::Ret) {
+			return false;
+		}
+		return std::ranges::all_of(insts.subspan(argCount, insts.size() - argCount - 1), [](const nir::Inst& inst) {
+			switch (static_cast<N>(inst.op)) {
+			case N::Div:
+			case N::Rem:
+				return (inst.flags & 2) == 0; // a checked one has an unwind target of its own
+			case N::Add:
+			case N::Sub:
+			case N::Mul:
+			case N::FNeg:
+			case N::And:
+			case N::Or:
+			case N::Not:
+			case N::BAnd:
+			case N::BOr:
+			case N::BXor:
+			case N::BNot:
+			case N::Shl:
+			case N::Shr:
+			case N::Cmp:
+			case N::Select:
+			case N::Cast:
+			case N::Load:
+			case N::Store:
+			case N::DataAddr:
+			case N::PtrConst:
+				return true;
+			default:
+				return false;
+			}
+		});
+	}
+
+	/// Lowers the body of a callee in place of its call. Its parameters are the registers of the arguments, which
+	/// nothing in one block writes.
+	void lowerInlined(uint32_t id, const nir::Inst& call, uint32_t callee, const ArgumentList<uint16_t>& args) {
+		const auto caller = std::tuple(insts_, blocks_);
+		auto uses = std::exchange(uses_, nir::UseTable(m_, callee));
+		auto values = std::exchange(values_, {});
+		auto padEntries = std::exchange(lastPadEntry_, {});
+		auto roles = std::exchange(ifRole_, {IfRole::None});
+		insts_ = m_.functionInsts(callee);
+		blocks_ = m_.functionBlocks(callee);
+		inlining_ = true;
+		inlinedArguments_ = {m_.extra.data() + call.c + 1, m_.extra[call.c]};
+		analyzeValues();
+
+		const auto& block = blocks_[0];
+		for (uint32_t k = 0; k < block.argCount; ++k) {
+			values_[block.first + k].reg = args[k];
+		}
+		const uint32_t ret = block.first + block.count - 1;
+		const nir::Ref result = insts_[ret].a == nir::NONE ? nir::NONE : aliased(insts_[ret].a);
+		size_t start = SIZE_MAX; // of the instruction that computes the result, if nothing follows it
+		for (uint32_t k = block.first + block.argCount; k < ret; ++k) {
+			if (!values_[k].folded) {
+				start = out_.code.size();
+				lowerInstruction(k);
+				// (`addsToPrevious` writes it with the instruction in front)
+				start = k != result                                                          ? SIZE_MAX
+				        : start == out_.code.size() && start > 0 && addsImmediate(start - 1) ? start - 1
+				                                                                             : start;
+				releaseAfter(k);
+			}
+		}
+		const uint16_t resultReg = result == nir::NONE ? kNoReg : reg(result);
+		releaseOperands(ret);
+
+		inlining_ = false;
+		std::tie(insts_, blocks_) = caller;
+		uses_ = std::move(uses);
+		values_ = std::move(values);
+		lastPadEntry_ = std::move(padEntries);
+		ifRole_ = std::move(roles);
+		if (resultReg == kNoReg || static_cast<TypeId>(call.type) == TypeId::Void) {
+			return;
+		}
+		const auto dst = defineResult(id);
+		if (start < out_.code.size() && start + opWords(out_.code[start].op) == out_.code.size() &&
+		    out_.code[start].a == resultReg) {
+			out_.code[start].a = dst;
+		} else if (dst != resultReg) {
+			emitMove(dst, resultReg);
+		}
+	}
+
 	void lowerCall(uint32_t id, const nir::Inst& inst) {
 		const auto& callee = m_.callees.at(inst.a);
 		auto args = callArguments(m_.extra.data() + inst.c);
-		auto site = siteFor(callee.signature, args.regs);
+		if (static_cast<CalleeKind>(callee.kind) == CalleeKind::Internal && args.unwind == nir::NO_UNWIND &&
+		    isInlinable(callee.target)) {
+			return lowerInlined(id, inst, callee.target, args.regs);
+		}
+		auto site = siteFor(callee.signature, std::move(args.regs));
 		const auto dst = resultRegister(id, inst);
 
 		switch (static_cast<CalleeKind>(callee.kind)) {
@@ -1329,7 +2331,7 @@ private:
 	/// A call of an exported function of another module (13 §5.7): load the entry point from the import slot and call
 	/// it with the C convention of the signature. The slot is read with a plain load, which the target orders: the call
 	/// depends on the loaded address.
-	void lowerImportedCall(CallSite site, const nir::CalleeRecord& callee, const CallArgs& args, uint16_t dst) {
+	void lowerImportedCall(CallSite&& site, const nir::CalleeRecord& callee, const CallArgs& args, uint16_t dst) {
 		if (host_.imports == nullptr) {
 			throw RuntimeException("tbc: the module calls an imported function but was not linked");
 		}
@@ -1343,19 +2345,19 @@ private:
 		} else {
 			// the exporter may be code that throws natively (a tier that unwinds): the thunk is a C++ frame that
 			// catches it, as for an external call, so that it does not cross the interpreter
-			site.argTypes.insert(site.argTypes.begin(), Type::ptr);
-			site.argRegs.insert(site.argRegs.begin(), target);
+			site.argTypes.push_front(Type::ptr);
+			site.argRegs.push_front(target);
 			site.target = thunk;
-			emit(Op::CALL_EXT, dst, addCallSite(std::move(site)));
+			emitExternalCall(dst, std::move(site));
 		}
 		emitCheckPending(args.unwind);
 	}
 
-	void emitNativeCall(CallSite site, void* target, const CallArgs& args, uint16_t dst,
+	void emitNativeCall(CallSite&& site, void* target, const CallArgs& args, uint16_t dst,
 	                    void* intrinsicThunk = nullptr) {
 		if (args.unwind == nir::NO_UNWIND) {
 			site.target = target;
-			emit(Op::CALL_EXT, dst, addCallSite(std::move(site)));
+			emitExternalCall(dst, std::move(site));
 			return;
 		}
 		// a call that may throw goes through the capture thunk, a real C++ frame, so that the exception is caught
@@ -1367,17 +2369,17 @@ private:
 			}
 			thunk = nirbackend::resolvePointer(m_, args.thunk, host_);
 		}
-		site.argTypes.insert(site.argTypes.begin(), Type::ptr);
-		site.argRegs.insert(site.argRegs.begin(), constSlot(reinterpret_cast<uint64_t>(target)));
+		site.argTypes.push_front(Type::ptr);
+		site.argRegs.push_front(constSlot(reinterpret_cast<uint64_t>(target)));
 		site.target = thunk;
-		emit(Op::CALL_EXT, dst, addCallSite(std::move(site)));
+		emitExternalCall(dst, std::move(site));
 		emitCheckPending(args.unwind);
 	}
 
 	void lowerCallIndirect(uint32_t id, const nir::Inst& inst) {
 		const uint32_t* list = m_.extra.data() + inst.c;
 		auto args = callArguments(list);
-		auto site = siteFor(inst.b, args.regs);
+		auto site = siteFor(inst.b, std::move(args.regs));
 		const auto target = reg(inst.a);
 		const auto dst = resultRegister(id, inst);
 		if (args.unwind == nir::NO_UNWIND) {
@@ -1387,10 +2389,10 @@ private:
 		if (args.thunk == nir::NONE) {
 			throw RuntimeException("tbc: an indirect call that may throw names no capture thunk");
 		}
-		site.argTypes.insert(site.argTypes.begin(), Type::ptr);
-		site.argRegs.insert(site.argRegs.begin(), target);
+		site.argTypes.push_front(Type::ptr);
+		site.argRegs.push_front(target);
 		site.target = nirbackend::resolvePointer(m_, args.thunk, host_);
-		emit(Op::CALL_EXT, dst, addCallSite(std::move(site)));
+		emitExternalCall(dst, std::move(site));
 		emitCheckPending(args.unwind);
 	}
 
@@ -1419,10 +2421,15 @@ private:
 
 	void finalize() {
 		out_.regSlots = nextRegister_;
-		out_.initImage.assign(nextRegister_, 0);
-		for (const auto& [r, bits] : constInits_) {
-			out_.initImage[r] = bits;
+		// storing the constants one by one is cheaper than copying the whole frame unless it consists mostly of them
+		out_.sparseInit = constInits_.size() <= 8 || constInits_.size() * 4 <= nextRegister_;
+		if (!out_.sparseInit) {
+			out_.initImage.assign(nextRegister_, 0);
+			for (const auto& [r, bits] : constInits_) {
+				out_.initImage[r] = bits;
+			}
 		}
+		out_.constants = std::move(constInits_);
 		// slack slots so the alloca area can be aligned at runtime: the frame itself is 8-byte aligned
 		const uint32_t allocaSlots = out_.allocaBytes > 0 ? (out_.allocaBytes + out_.allocaAlign + 7) / 8 : 0;
 		out_.frameSlots = 3 + nextRegister_ + allocaSlots;

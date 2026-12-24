@@ -1,8 +1,8 @@
 /-!
 # Division by a constant as a multiplication
 
-A model of `nautilus/src/nautilus/compiler/backends/asmjit/ConstantDivision.hpp`, which computes the multipliers that
-the asmjit lowerings use, and the proof that they give the quotient for **every** divisor and dividend. The `uint64_t`
+A model of `nautilus/src/nautilus/compiler/backends/ConstantDivision.hpp`, which computes the multipliers that
+the asmjit and tbc lowerings use, and the proof that they give the quotient for **every** divisor and dividend. The `uint64_t`
 arithmetic of the C++ is written as `Nat` arithmetic modulo 2^64 where it can wrap. `ConstantDivision.lean` has the
 instruction sequences.
 -/

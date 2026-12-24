@@ -22,3 +22,7 @@ perf.data
 perf.data.old
 perf.jit.data
 /.debug/
+
+# cargo
+/plugins/rust/target/
+/plugins/rust/bindgen/target/

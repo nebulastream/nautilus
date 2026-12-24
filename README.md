@@ -140,6 +140,8 @@ Common build options (see `CMakeLists.txt` for the full list):
 | `ENABLE_TBC_BACKEND` | ON | Enable the threaded bytecode interpreter backend |
 | `ENABLE_ASMJIT_BACKEND` | ON on x86-64 and AArch64 hosts, OFF elsewhere | Enable the AsmJit backend (the tier-0 default where it exists; `tbc` is the default elsewhere) |
 | `ENABLE_BUILTIN_PLUGIN` | ON | Enable the compiler builtins plugin (memory prefetch) |
+| `ENABLE_C_API_SHARED_LIBRARY` | OFF | Build `libnautilus-c` for other languages; `NAUTILUS_C_API_PLUGINS` lists the plugins in it, or `all` |
+| `ENABLE_RUST_PLUGIN` | OFF | Test the [Rust API](docs/rust-api.md) |
 | `ENABLE_GPU_PLUGIN` | OFF | Enable the GPU plugin (kernels on CUDA and Metal devices, and on the host for tests) |
 | `ENABLE_LINT_PLUGIN` | OFF | Enable the clang-tidy checks for code that is traced wrongly ([`plugins/lint`](plugins/lint/README.md)) |
 
@@ -158,6 +160,7 @@ The [`docs/`](docs) directory has in-depth guides:
 | [Migrating from 0.3](docs/migration-0.3-to-0.4.md) | What changed in 0.4 and what to do about it |
 | [API Overview](docs/api.md) | The public headers on one page |
 | [C API](docs/c-api.md) | Building, compiling and calling functions from C and other languages |
+| [Rust API](docs/rust-api.md) | Writing and compiling functions in Rust |
 | [Loops](docs/loops.md) | Writing traced for and while loops |
 | [Pointers](docs/pointers.md) | Working with `val<T*>` pointer types |
 | [Functions](docs/functions.md) | Calling and registering functions |

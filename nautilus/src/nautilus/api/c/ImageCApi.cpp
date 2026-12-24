@@ -27,7 +27,7 @@ auto readingImage(F&& body) {
 	} catch (const nautilus::ImageError& e) {
 		// a missing binding has no code, and NIR-L015 is a name that does not resolve: the image itself is fine
 		const bool missing = e.code().empty() || e.code() == "NIR-L015";
-		throw ApiError(missing ? NAUTILUS_ERROR_LINK_FAILED : NAUTILUS_ERROR_INVALID_IMAGE, e.what(), e.code());
+		throw ApiError(missing ? NAUTILUS_ERROR_LINK_FAILED : NAUTILUS_ERROR_INVALID_IMAGE, messageOf(e), e.code());
 	}
 }
 

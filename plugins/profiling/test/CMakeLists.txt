@@ -27,6 +27,15 @@ target_include_directories(nautilus-profiling-tests PRIVATE
         $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/test/common>)
 
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+if (ENABLE_TRACING)
+    # the C API of the plugin
+    target_sources(nautilus-profiling-tests PRIVATE CApiHeader.c CApiTest.cpp)
+    set_source_files_properties(CApiHeader.c PROPERTIES
+            LANGUAGE C
+            COMPILE_OPTIONS "-std=c11;-Wall;-Wextra;-Wpedantic;-Werror")
+    target_include_directories(nautilus-profiling-tests PRIVATE ${PROJECT_SOURCE_DIR}/nautilus/test/c-api-tests)
+endif ()
+
 catch_discover_tests(nautilus-profiling-tests
         TEST_PREFIX "profiling:"
         EXTRA_ARGS --allow-running-no-tests

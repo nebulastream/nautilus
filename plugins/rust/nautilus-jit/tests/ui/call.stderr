@@ -1,0 +1,15 @@
+error[E0599]: the method `call` exists for struct `Function<fn(*mut i64) -> i64>`, but its trait bounds were not satisfied
+ --> tests/ui/call.rs:7:15
+  |
+7 |     let _ = f.call(std::ptr::null_mut());
+  |               ^^^^ method cannot be called on `Function<fn(*mut i64) -> i64>` due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `*mut i64: Castable`
+          which is required by `*mut i64: SafeParam`
+
+error[E0308]: mismatched types
+  --> tests/ui/call.rs:10:22
+   |
+10 |     let _ = f.call(&[1.0]);
+   |                      ^^^ expected `i64`, found floating-point number

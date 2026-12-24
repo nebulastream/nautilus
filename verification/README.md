@@ -12,7 +12,7 @@ built, linked or run by Nautilus, and CI does not run Lean. CI does compare the 
 | `Nir/Division.lean` | `simplifyDivision`; `simplifyDivision_sound`, `simplifyDivision_defined` |
 | `Nir/Convert.lean` | the loop around them for a block of instructions, with the sharing of equal ones; `convert_correct` |
 | `Nir/ConstEval.lean` | the integer part of `nir/Semantics.hpp`, on 64-bit registers; `evalBinary_eq`, `evalCompare_eq`, the casts |
-| `Nir/Magic.lean`, `Nir/ConstantDivision.lean` | `ConstantDivision.hpp`, and `lowerConstantDivision` of both `asmjit` lowerings; `lowering_correct` |
+| `Nir/Magic.lean`, `Nir/ConstantDivision.lean` | `ConstantDivision.hpp`, and `lowerConstantDivision` of both `asmjit` lowerings and of `tbc`; `lowering_correct` |
 | `Nir/StrengthReduction.lean` | the address that `StrengthReduction.cpp` carries around a loop; `pointer_eq` |
 | `Nir/Float.lean` | `f32` and `f64` with exact arithmetic and one rounding; a definition, without proofs |
 | `Nir/Interp.lean`, `Main.lean` | an interpreter of NIR text (integers, floats, memory, calls, exceptions), and `nircheck` |

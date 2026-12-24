@@ -2,6 +2,7 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <unordered_map>
@@ -299,6 +300,85 @@ TEST_CASE("C API: intrinsics and extension operations", "[c-api]") {
 	      NAUTILUS_ERROR_NOT_FOUND);
 	CHECK(error([](auto g, auto x) { nautilus_build_extension(g, str("captest.op"), I64, &x, 1); }) ==
 	      NAUTILUS_ERROR_INVALID_ARGUMENT);
+}
+
+TEST_CASE("C API: a function has an address", "[c-api]") {
+	const Module module(nautilus_module_create());
+	const auto caller = addFunction(module, "f", I64, {I64});
+	const NautilusType parameter = I64;
+	const auto twice =
+	    nautilus_module_add_function(module.get(), str("twice"), I64, &parameter, 1, NAUTILUS_LINKAGE_INTERNAL);
+	const auto x = nautilus_build_param(caller, 0);
+	// its address is taken before it is built
+	const auto address = nautilus_build_function_address(caller, twice);
+	CHECK(nautilus_value_type(caller, address) == NAUTILUS_TYPE_PTR);
+	nautilus_build_return(caller, nautilus_build_call_indirect(caller, address, I64, &x, 1));
+	REQUIRE(nautilus_function_finish(caller) == NAUTILUS_OK);
+	const auto y = nautilus_build_param(twice, 0);
+	nautilus_build_return(twice, nautilus_build_binary(twice, NAUTILUS_OP_ADD, y, y));
+	REQUIRE(nautilus_function_finish(twice) == NAUTILUS_OK);
+
+	const Module other(nautilus_module_create());
+	const auto g = addFunction(other, "g", NAUTILUS_TYPE_PTR, {});
+	CHECK_FALSE(nautilus_value_is_valid(nautilus_build_function_address(g, twice)));
+	CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	for (const auto* backend : backends()) {
+		DYNAMIC_SECTION(backend) {
+			const auto engine = engineFor(backend);
+			CHECK(callI64(compile(engine, module), "f", 21) == 42);
+		}
+	}
+}
+
+TEST_CASE("C API: guarantees of native functions and probabilities", "[c-api]") {
+	static int calls = 0;
+	const auto square = +[](int64_t x) -> int64_t {
+		++calls;
+		return x * x;
+	};
+	const auto target = reinterpret_cast<NautilusFunctionPointer>(square);
+	const auto module = oneFunction("f", [&](NautilusFunctionRef f, NautilusValue x) {
+		const auto sum = nautilus_build_variable(f, nautilus_build_int(f, I64, 0));
+		const auto i = nautilus_build_variable(f, x);
+		const auto zero = nautilus_build_int(f, I64, 0);
+		// not used, so a pure call need not be made
+		nautilus_build_call_native_guaranteed(f, target, NAUTILUS_GUARANTEE_PURE, I64, &x, 1);
+		nautilus_begin_loop(f);
+		nautilus_loop_while_probability(f, nautilus_build_compare(f, NAUTILUS_CMP_GT, i, zero), 0.9);
+		nautilus_begin_if_probability(f, nautilus_build_compare(f, NAUTILUS_CMP_GT, i, x), 0.0);
+		nautilus_build_break(f);
+		nautilus_end_if(f);
+		nautilus_build_assign(f, sum, nautilus_build_binary(f, NAUTILUS_OP_ADD, sum, i));
+		nautilus_loop_step(f);
+		nautilus_build_assign(f, i, nautilus_build_binary(f, NAUTILUS_OP_SUB, i, nautilus_build_int(f, I64, 1)));
+		nautilus_end_loop(f);
+		return sum;
+	});
+	for (const auto* backend : backends()) {
+		DYNAMIC_SECTION(backend) {
+			calls = 0;
+			CHECK(callI64(compile(engineFor(backend), module), "f", 10) == 55);
+			CHECK(calls <= 1);
+		}
+	}
+	const auto rejects = [&](auto&& body) {
+		const Module rejected(nautilus_module_create());
+		const auto f = addFunction(rejected, "f", I64, {I64});
+		body(f);
+		return nautilus_last_error_code() == NAUTILUS_ERROR_INVALID_ARGUMENT &&
+		       nautilus_function_finish(f) == NAUTILUS_ERROR_INVALID_ARGUMENT;
+	};
+	CHECK(rejects([](NautilusFunctionRef f) { nautilus_begin_if_probability(f, nautilus_build_bool(f, true), 1.5); }));
+	CHECK(rejects(
+	    [](NautilusFunctionRef f) { nautilus_begin_if_probability(f, nautilus_build_bool(f, true), std::nan("")); }));
+	CHECK(rejects([&](NautilusFunctionRef f) {
+		nautilus_build_call_native_guaranteed(f, target, NAUTILUS_GUARANTEE_PURE | NAUTILUS_GUARANTEE_READ_ONLY, I64,
+		                                      nullptr, 0);
+	}));
+	CHECK(rejects(
+	    [&](NautilusFunctionRef f) { nautilus_build_call_native_guaranteed(f, target, 1u << 9, I64, nullptr, 0); }));
+	CHECK(nautilus_has_intrinsic(str("core.memcpy")));
+	CHECK_FALSE(nautilus_has_intrinsic(str("core.missing")));
 }
 
 TEST_CASE("C API: functions of other modules", "[c-api]") {

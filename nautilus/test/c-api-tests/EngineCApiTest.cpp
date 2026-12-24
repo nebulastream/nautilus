@@ -2,6 +2,7 @@
 #include "CApiTestUtil.hpp"
 #include <atomic>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <csignal>
 #include <cstring>
 #include <thread>
 
@@ -253,6 +254,155 @@ TEST_CASE("C API: a module compiles again, on other engines and on several threa
 		thread.join();
 	}
 	CHECK(failures == 0);
+}
+
+TEST_CASE("C API: a function can have the name of one of the C library", "[c-api]") {
+	for (const auto* backend : backends()) {
+		INFO(backend);
+		const auto options = withOption("engine.backend", backend);
+		const Engine engine(nautilus_engine_create(options.get()));
+		REQUIRE(engine != nullptr);
+		const Module module(nautilus_module_create());
+		// `div` returns a struct, `labs` has the signature of this one, and compilers know what `labs` computes
+		addDivision(module, "div");
+		addAddition(module, "labs", 1000);
+		const auto f = addFunction(module, "calls", NAUTILUS_TYPE_I64, {NAUTILUS_TYPE_I64});
+		const auto labs = nautilus_module_add_function(module.get(), str("llabs"), NAUTILUS_TYPE_I64,
+		                                               std::vector<NautilusType> {NAUTILUS_TYPE_I64}.data(), 1,
+		                                               NAUTILUS_LINKAGE_INTERNAL);
+		nautilus_build_return(labs, nautilus_build_binary(labs, NAUTILUS_OP_SUB, nautilus_build_param(labs, 0),
+		                                                  nautilus_build_int(labs, NAUTILUS_TYPE_I64, 1)));
+		REQUIRE(nautilus_function_finish(labs) == NAUTILUS_OK);
+		const auto a = nautilus_build_param(f, 0);
+		nautilus_build_return(f, nautilus_build_call(f, labs, &a, 1));
+		REQUIRE(nautilus_function_finish(f) == NAUTILUS_OK);
+		const Executable executable(nautilus_engine_compile(engine.get(), module.get(), nullptr));
+		INFO(lastError());
+		REQUIRE(executable != nullptr);
+		CHECK(callI64(executable, "div", {85, 2}) == 42);
+		CHECK(callI64(executable, "labs", {-5}) == 995);
+		CHECK(callI64(executable, "calls", {-5}) == -6);
+	}
+}
+
+TEST_CASE("C API: a message is for people, without a stack trace", "[c-api]") {
+	const auto unknown = withOption("engine.backend", "abacus");
+	CHECK(nautilus_engine_create(unknown.get()) == nullptr);
+	CHECK(lastError().find("'abacus'") != std::string::npos);
+
+	const Engine engine(nautilus_engine_create(nullptr));
+	const Module module(nautilus_module_create());
+	const auto f = addFunction(module, "f", NAUTILUS_TYPE_VOID, {});
+	nautilus_build_call_imported(f, str("nowhere"), str("g"), NAUTILUS_IMPORT_MAY_THROW, NAUTILUS_TYPE_VOID, nullptr,
+	                             0);
+	REQUIRE(nautilus_function_finish(f) == NAUTILUS_OK);
+	CHECK(nautilus_engine_compile(engine.get(), module.get(), nullptr) == nullptr);
+	CHECK(lastError().find("nowhere") != std::string::npos);
+	CHECK(lastError().find('#') == std::string::npos);
+	CHECK(lastError().find('\n') == std::string::npos);
+}
+
+#ifndef ENABLE_SIGNAL_HANDLERS
+TEST_CASE("C API: the library leaves the signal handlers of the process alone", "[c-api]") {
+	// some that the object of Stacktrace.cpp takes over, but neither Catch2 nor a sanitizer: those handle SIGSEGV,
+	// SIGBUS, SIGABRT and others themselves
+	for (const auto signal : {SIGQUIT, SIGSYS, SIGTRAP, SIGXCPU, SIGXFSZ}) {
+		struct sigaction action {};
+		REQUIRE(sigaction(signal, nullptr, &action) == 0);
+		CHECK(action.sa_handler == SIG_DFL);
+	}
+}
+#endif
+
+TEST_CASE("C API: functions are found once and called through a handle", "[c-api]") {
+	const Engine engine(nautilus_engine_create(nullptr));
+	const Module module(nautilus_module_create());
+	addDivision(module, "quotient");
+	addAddition(module, "increment", 1);
+	const Executable executable(nautilus_engine_compile(engine.get(), module.get(), nullptr));
+	REQUIRE(executable != nullptr);
+
+	REQUIRE(nautilus_executable_function_count(executable.get()) == 2);
+	const auto name = [&](size_t index) {
+		const auto text = nautilus_callable_name(nautilus_executable_function(executable.get(), index));
+		return std::string(text.data, text.length);
+	};
+	CHECK(name(0) == "increment");
+	CHECK(name(1) == "quotient");
+	CHECK(nautilus_executable_function(executable.get(), 2) == nullptr);
+
+	const auto quotient = nautilus_executable_find(executable.get(), str("quotient"));
+	REQUIRE(quotient == nautilus_executable_function(executable.get(), 1));
+	CHECK(nautilus_callable_result(quotient) == NAUTILUS_TYPE_I64);
+	CHECK(nautilus_callable_param_count(quotient) == 2);
+	CHECK(nautilus_callable_param(quotient, 1) == NAUTILUS_TYPE_I64);
+	CHECK(nautilus_callable_param(quotient, 2) == NAUTILUS_TYPE_VOID);
+	CHECK_FALSE(nautilus_callable_any_sign(quotient));
+
+	NautilusScalar args[] = {nautilus_scalar_i64(84), nautilus_scalar_i64(2)}, result;
+	REQUIRE(nautilus_callable_call(quotient, args, 2, &result) == NAUTILUS_OK);
+	CHECK(result.as.i64 == 42);
+	args[1] = nautilus_scalar_i64(0);
+	CHECK(nautilus_callable_call(quotient, args, 2, &result) == NAUTILUS_ERROR_EXCEPTION);
+	CHECK(nautilus_callable_call(quotient, args, 1, &result) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	args[1] = nautilus_scalar_f64(1);
+	CHECK(nautilus_callable_call(quotient, args, 2, &result) == NAUTILUS_ERROR_TYPE_MISMATCH);
+
+	CHECK(nautilus_executable_find(executable.get(), str("missing")) == nullptr);
+	CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_NOT_FOUND);
+	CHECK(nautilus_callable_call(nullptr, nullptr, 0, nullptr) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(nautilus_callable_param_count(nullptr) == 0);
+}
+
+TEST_CASE("C API: the tiers of an executable", "[c-api]") {
+	const Module module(nautilus_module_create());
+	addAddition(module, "increment", 1);
+	NautilusPromotionState state = NAUTILUS_PROMOTION_FAILED;
+	SECTION("one tier") {
+		const auto options = withOption("engine.backend", backends().front());
+		const Engine engine(nautilus_engine_create(options.get()));
+		const Executable executable(nautilus_engine_compile(engine.get(), module.get(), nullptr));
+		CHECK(nautilus_executable_tier(executable.get()) == 1);
+		CHECK_FALSE(nautilus_executable_promote(executable.get()));
+		CHECK(nautilus_executable_wait_for_promotion(executable.get(), 0));
+		REQUIRE(nautilus_executable_promotion(executable.get(), &state, nullptr) == NAUTILUS_OK);
+		CHECK(state == NAUTILUS_PROMOTION_NONE);
+	}
+#if defined(ENABLE_TBC_BACKEND) && defined(ENABLE_C_BACKEND)
+	SECTION("two tiers, promoted by hand") {
+		const auto options = withOption("engine.tier0.backend", "tbc");
+		REQUIRE(nautilus_options_set_string(options.get(), str("engine.tier1.backend"), str("cpp")) == NAUTILUS_OK);
+		REQUIRE(nautilus_options_set_string(options.get(), str("engine.tiered.promotion"), str("manual")) ==
+		        NAUTILUS_OK);
+		const Engine engine(nautilus_engine_create(options.get()));
+		const Executable executable(nautilus_engine_compile(engine.get(), module.get(), nullptr));
+		INFO(lastError());
+		REQUIRE(executable != nullptr);
+		const auto increment = nautilus_executable_find(executable.get(), str("increment"));
+		const auto callIncrement = [&] {
+			const auto argument = nautilus_scalar_i64(41);
+			NautilusScalar result;
+			REQUIRE(nautilus_callable_call(increment, &argument, 1, &result) == NAUTILUS_OK);
+			return result.as.i64;
+		};
+		CHECK(nautilus_executable_tier(executable.get()) == 0);
+		CHECK(callIncrement() == 42);
+		CHECK(nautilus_executable_promote(executable.get()));
+		CHECK_FALSE(nautilus_executable_promote(executable.get()));
+		CHECK(nautilus_executable_wait_for_promotion(executable.get(), INT64_MAX));
+		NautilusString error {};
+		REQUIRE(nautilus_executable_promotion(executable.get(), &state, &error) == NAUTILUS_OK);
+		CHECK(state == NAUTILUS_PROMOTION_DONE);
+		CHECK(error.length == 0);
+		nautilus_string_dispose(error);
+		CHECK(nautilus_executable_tier(executable.get()) == 1);
+		CHECK(callIncrement() == 42);
+		NautilusString text {};
+		REQUIRE(nautilus_executable_explain(executable.get(), &text) == NAUTILUS_OK);
+		CHECK(std::string(text.data).find("tbc") != std::string::npos);
+		nautilus_string_dispose(text);
+	}
+#endif
 }
 
 } // namespace nautilus::capi::test

@@ -104,12 +104,21 @@ SpecializedModule::SpecializedModule(const engine::NautilusEngine& engine, Speci
 	ticket_->module = this;
 }
 
+SpecializedModule::SpecializedModule(const engine::NautilusEngine& engine, CompileVersion compileVersion,
+                                     SpecializationOptions options, std::source_location location)
+    : SpecializedModule(engine, std::move(options), location) {
+	compileVersion_ = std::move(compileVersion);
+}
+
 SpecializedModule::~SpecializedModule() {
 	const std::lock_guard<std::mutex> lock(ticket_->mutex);
 	ticket_->module = nullptr;
 }
 
 void SpecializedModule::addDeclaration(Declaration declaration) {
+	if (compileVersion_) {
+		throw std::logic_error("SpecializedModule: its CompileVersion makes the functions");
+	}
 	if (current_.load(std::memory_order_relaxed) != nullptr) {
 		throw std::logic_error("SpecializedModule: '" + declaration.name + "' is registered after compile()");
 	}
@@ -160,7 +169,11 @@ void SpecializedModule::install(SpecializationMode mode) {
 		// a profiling version calls the same functions to record, but has no guard that could fail
 		const SpecializationContext context(mode, mode == SpecializationMode::Speculate ? &version->deoptimizations
 		                                                                                : nullptr);
-		version->module.emplace(module.compile());
+		if (compileVersion_) {
+			version->custom = compileVersion_();
+		} else {
+			version->module.emplace(module.compile());
+		}
 		version->speculations = context.speculations();
 	}
 	for (const auto& declaration : declarations_) {
@@ -353,7 +366,7 @@ std::exception_ptr SpecializedModule::lastError() const {
 
 std::shared_ptr<const compiler::CompilationStatistics> SpecializedModule::getStatistics() const {
 	const std::lock_guard<std::mutex> lock(stateMutex_);
-	return versions_.empty() ? nullptr : versions_.back()->module->getStatistics();
+	return versions_.empty() || !versions_.back()->module ? nullptr : versions_.back()->module->getStatistics();
 }
 
 SpecializationStatus SpecializedModule::status() const {

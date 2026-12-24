@@ -18,6 +18,11 @@ endif ()
 
 target_sources(nautilus-specialization PRIVATE ${SPECIALIZATION_SOURCES})
 
+# the C API of the plugin, nautilus/c/specialization.h, for libnautilus-c (NAUTILUS_C_API_PLUGINS)
+if (ENABLE_TRACING)
+    target_sources(nautilus-specialization PRIVATE src/SpecializationCApi.cpp)
+endif ()
+
 target_include_directories(nautilus-specialization PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include/>)

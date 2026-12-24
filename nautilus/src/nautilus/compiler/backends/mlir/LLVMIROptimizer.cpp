@@ -10,6 +10,7 @@
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/Analysis/AliasAnalysis.h>
 #include <llvm/Analysis/LoopInfo.h>
+#include <llvm/Analysis/TargetLibraryInfo.h>
 #include <llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/DebugInfoMetadata.h>
@@ -72,6 +73,24 @@ llvm::Error runLLVMPassPipeline(llvm::Module& module, const std::string& pipelin
 	}
 	modulePasses.run(module, moduleAnalyses);
 	return llvm::Error::success();
+}
+
+/// Marks the calls of functions that the module defines under the name of a library function, such as `labs`. LLVM
+/// knows what the library function computes and would replace the call by that. A name alone is no such promise here.
+void keepCallsOfOwnFunctions(llvm::Module& module) {
+	const llvm::TargetLibraryInfoImpl library(llvm::Triple(module.getTargetTriple()));
+	for (auto& function : module) {
+		llvm::LibFunc known;
+		if (function.isDeclaration() || !library.getLibFunc(function.getName(), known)) {
+			continue;
+		}
+		for (auto* user : function.users()) {
+			if (auto* call = llvm::dyn_cast<llvm::CallBase>(user);
+			    call != nullptr && call->getCalledOperand() == &function) {
+				call->addFnAttr(llvm::Attribute::NoBuiltin);
+			}
+		}
+	}
 }
 
 /// Marks the calls that run in a loop, directly or through the function they are in, to be inlined if the callee is not
@@ -223,6 +242,7 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			}
 		}
 
+		keepCallsOfOwnFunctions(*llvmIRModule);
 		if (getOptimizationLevel(options) > 0) {
 			inlineCallsInLoops(*llvmIRModule);
 		}

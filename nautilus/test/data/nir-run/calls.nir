@@ -19,6 +19,7 @@ callee #c7 = external #p4 : (i8 zext) -> i8 zext attrs(noUnwind)
 callee #c8 = external #p5 : (i64) -> void attrs(noUnwind)
 callee #c9 = external #p0 : (i64, i64) -> i64
 callee #c10 = internal @tointeger : (f64) -> i64 attrs(noUnwind)
+callee #c11 = internal @nullpointer : () -> ptr
 
 func export @viaExt : (i64, i64) -> i64 {
 ^b0(%0: i64, %1: i64):
@@ -141,3 +142,16 @@ func export @inlined_conversion : (i64, i64) -> i64 {
 }
 ; run @inlined_conversion(3, -4) = 77
 ; run @inlined_conversion(1000000, -7) = 9223372036854775800
+
+; an inlined callee without any code, in front of all other code
+func @nullpointer : () -> ptr {
+^b0:
+  %0 = ptr.const null
+  ret %0
+}
+func export @inlined_constant : () -> ptr {
+^b0:
+  %0 = call #c11()
+  ret %0
+}
+; run @inlined_constant() = null

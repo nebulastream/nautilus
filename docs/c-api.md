@@ -79,6 +79,7 @@ Every value has a type, and signedness is part of it. Operands are never convert
 
 The condition of a loop is recorded between `nautilus_begin_loop` and `nautilus_loop_while` and runs before every
 iteration. A loop can have a step part, opened with `nautilus_loop_step`, which also runs on a `continue`.
+`nautilus_begin_if_probability` and `nautilus_loop_while_probability` also say how likely the condition is.
 What follows a `break`, `continue` or `return` in the same arm is unreachable: it is checked but not recorded.
 
 ## Errors
@@ -101,8 +102,13 @@ first compile. An executable stays valid after its module and its engine are dis
   call a function. It fails with `NAUTILUS_ERROR_MAY_THROW` for a function that may throw, because an exception cannot
   unwind through C frames.
 
-A raw pointer keeps the tier the function had when it was asked for; calls by name move to the optimized tier once it is
-ready.
+- `nautilus_executable_find` returns a handle that saves the lookup of the name: `nautilus_callable_call` calls it, and
+  `nautilus_callable_result` and `nautilus_callable_param` tell its signature.
+
+A raw pointer keeps the tier the function had when it was asked for; calls by name and by handle move to the optimized
+tier once it is ready. `nautilus_executable_tier` and `nautilus_executable_promotion` tell where that stands,
+`nautilus_executable_promote` asks for it, and `nautilus_executable_wait_for_promotion` waits for it.
+`nautilus_executable_explain` gives a report as text.
 
 ## Native functions
 
@@ -122,6 +128,33 @@ Either way `nautilus_executable_call` returns `NAUTILUS_ERROR_EXCEPTION` with th
 
 `nautilus_build_call_intrinsic(f, "core.memcpy", …)` calls a function that Nautilus or a plugin registered by name, and
 `nautilus_build_extension` records an operation of a plugin.
+
+`nautilus_build_call_native_guaranteed` states what the native function does to memory (`NAUTILUS_GUARANTEE_PURE`, …), as
+`invoke<pure>` does in C++, so that calls can be merged, moved or dropped. `nautilus_build_function_address` gives the
+address of a function of the module, for `nautilus_build_call_indirect` or for a native function that calls back.
+
+## Plugins
+
+`nautilus_build_call_intrinsic` reaches the functions that the [plugins](std-plugin.md) register, such as `std.sqrt_f64`, and
+`nautilus_build_extension` their operations, such as `simd.add_f32x8` on values of the type `simd.vec<f32,8>`. The
+plugins must be in the library, and `nautilus_has_intrinsic` tells whether a function is there. For `libnautilus-c` they
+are chosen when it is built:
+
+```bash
+cmake -DENABLE_C_API_SHARED_LIBRARY=ON -DNAUTILUS_C_API_PLUGINS=all ...            # every enabled plugin
+cmake -DENABLE_C_API_SHARED_LIBRARY=ON "-DNAUTILUS_C_API_PLUGINS=std;simd" ...
+```
+
+What host code needs besides the intrinsics is in a header of the plugin, which must be linked in or part of
+`libnautilus-c`:
+
+| Header | Content |
+|---|---|
+| `nautilus/c/simd.h` | the width of the vectors of the CPU |
+| `nautilus/c/specialization.h` | profiles, assumptions, and modules that are compiled again for what their [profiles](specialization.md) saw |
+| `nautilus/c/gpu.h` | the devices of the [GPU plugin](gpu.md) and their memory |
+| `nautilus/c/profiling.h` | [hardware counters and the sampler](profiling.md) |
+| `nautilus/c/cache.h` | engines with the [caches](cache-plugin.md) |
 
 ## Names and runtime bindings
 
@@ -250,6 +283,6 @@ cmake -S . -B build/c-api -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_C_API_SHA
 cmake --build build/c-api --target nautilus-c
 ```
 
-Generators of bindings can read the headers as they are. `nautilus/test/c-api-tests/rust` is an example for Rust with
+The [Rust API](rust-api.md) is a complete binding. Generators of bindings can read the headers as they are. `nautilus/test/c-api-tests/rust` is an example for Rust with
 bindgen; `-DENABLE_C_API_RUST_TEST=ON` adds it to the tests. The few `static inline` functions, such as
 `nautilus_string_ref`, only fill in a struct, which a binding does itself.

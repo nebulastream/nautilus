@@ -1,0 +1,10 @@
+[package]
+name = "nautilus-jit-bindgen"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+bindgen = { version = "0.73.2", default-features = false, features = ["runtime"] }
+
+[workspace]

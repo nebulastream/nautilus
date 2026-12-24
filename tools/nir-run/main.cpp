@@ -19,6 +19,7 @@
 #include "nautilus/Executable.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
+#include "nautilus/config.hpp"
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/exceptions/ArithmeticException.hpp"
 #include "nautilus/nir/Module.hpp"
@@ -37,6 +38,9 @@
 #include <string>
 #include <variant>
 #include <vector>
+#ifdef ENABLE_TBC_JIT
+#include "nautilus/compiler/backends/tbc/jit/TBCJit.hpp"
+#endif
 #ifdef NIR_RUN_DYNCALL
 #include <dyncall.h>
 #endif
@@ -542,6 +546,12 @@ int main(int argc, char** argv) {
 	if (requireJit) {
 		const auto* mode = statistics.find("tbc.mode");
 		if (mode == nullptr || !std::holds_alternative<std::string>(*mode) || std::get<std::string>(*mode) != "jit") {
+#ifdef ENABLE_TBC_JIT
+			if (tbc::jit::jitRuntimeAvailable()) {
+				std::cerr << path << ": the program could not be stitched\n";
+				return 1;
+			}
+#endif
 			std::cerr << "skipped: the copy-and-patch mode is not available in this build\n";
 			return 77;
 		}

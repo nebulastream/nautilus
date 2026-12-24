@@ -104,6 +104,28 @@ NAUTILUS_C_API NautilusStatus nautilus_executable_call(NautilusExecutableRef exe
                                                        const NautilusScalar* args, size_t arg_count,
                                                        NautilusScalar* result);
 
+/* An exported function of an executable. It is borrowed from the executable, and calling it saves the lookup of the name.
+ * It moves to the optimized tier as calls by name do. */
+typedef const struct NautilusOpaqueCallable* NautilusCallableRef;
+
+/* The exported function `name`, or NULL with NAUTILUS_ERROR_NOT_FOUND. */
+NAUTILUS_C_API NautilusCallableRef nautilus_executable_find(NautilusExecutableRef executable, NautilusStringRef name);
+/* The exported functions in the order of their names; NULL for an index out of range. */
+NAUTILUS_C_API size_t nautilus_executable_function_count(NautilusExecutableRef executable);
+NAUTILUS_C_API NautilusCallableRef nautilus_executable_function(NautilusExecutableRef executable, size_t index);
+
+NAUTILUS_C_API NautilusStringRef nautilus_callable_name(NautilusCallableRef callable);
+/* The signature. A function of a loaded image has I64 for every 64-bit integer (nautilus/c/image.h), which
+ * nautilus_callable_any_sign() tells. An index out of range is NAUTILUS_TYPE_VOID. */
+NAUTILUS_C_API NautilusType nautilus_callable_result(NautilusCallableRef callable);
+NAUTILUS_C_API size_t nautilus_callable_param_count(NautilusCallableRef callable);
+NAUTILUS_C_API NautilusType nautilus_callable_param(NautilusCallableRef callable, size_t index);
+NAUTILUS_C_API bool nautilus_callable_any_sign(NautilusCallableRef callable);
+
+/* As nautilus_executable_call(). */
+NAUTILUS_C_API NautilusStatus nautilus_callable_call(NautilusCallableRef callable, const NautilusScalar* args,
+                                                     size_t arg_count, NautilusScalar* result);
+
 /* The entry point of an exported function, to be cast to its C signature: the fast way to call it. It is valid while the
  * executable is alive, and keeps the tier the function had when it was asked for. Fails with NAUTILUS_ERROR_MAY_THROW
  * for a function that may throw, because an exception cannot unwind through C frames: one with an integer division whose
@@ -111,6 +133,39 @@ NAUTILUS_C_API NautilusStatus nautilus_executable_call(NautilusExecutableRef exe
 NAUTILUS_C_API NautilusStatus nautilus_executable_function_pointer(NautilusExecutableRef executable,
                                                                    NautilusStringRef name,
                                                                    NautilusFunctionPointer* out);
+
+/* -- Tiers ---------------------------------------------------------------- */
+
+/* An engine with two tiers compiles a module with a fast backend first, and again with an optimizing one, which replaces
+ * the code when it is ready ("engine.tiered.promotion" in docs/options.md). */
+
+/* 0 while the code of the first of two tiers runs, otherwise 1. */
+NAUTILUS_C_API int32_t nautilus_executable_tier(NautilusExecutableRef executable);
+
+typedef int32_t NautilusPromotionState;
+enum {
+	/* There is one tier, or nobody has asked for the second one yet. */
+	NAUTILUS_PROMOTION_NONE = 0,
+	NAUTILUS_PROMOTION_QUEUED = 1,
+	NAUTILUS_PROMOTION_RUNNING = 2,
+	NAUTILUS_PROMOTION_DONE = 3,
+	/* The second compile failed, was cancelled, or was not admitted. The module stays on the first tier. */
+	NAUTILUS_PROMOTION_FAILED = 4,
+	NAUTILUS_PROMOTION_CANCELLED = 5,
+	NAUTILUS_PROMOTION_SKIPPED = 6,
+};
+/* `error` (may be NULL) receives the message of a failed promotion, which is empty for another state. */
+NAUTILUS_C_API NautilusStatus nautilus_executable_promotion(NautilusExecutableRef executable,
+                                                            NautilusPromotionState* state, NautilusString* error);
+/* Asks for the second tier now. Returns whether this call queued it. */
+NAUTILUS_C_API bool nautilus_executable_promote(NautilusExecutableRef executable);
+/* Waits until no promotion is queued or running, for at most `timeout_ms` milliseconds, or without a limit if it is
+ * negative. Returns false if the time was over first. */
+NAUTILUS_C_API bool nautilus_executable_wait_for_promotion(NautilusExecutableRef executable, int64_t timeout_ms);
+
+/* What the engine knows about the executable, as text: tiers, backends, functions, and whether an image of it would be
+ * portable. */
+NAUTILUS_C_API NautilusStatus nautilus_executable_explain(NautilusExecutableRef executable, NautilusString* out);
 
 /* -- Errors of native functions ------------------------------------------ */
 
