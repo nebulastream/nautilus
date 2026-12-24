@@ -2,6 +2,7 @@
 #include "vector/InstEmitter.hpp"
 #include "vector/VectorPasses.hpp"
 #include "vector/VectorTarget.hpp"
+#include "vector/VectorsInMemory.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -11,7 +12,8 @@
 #include <unordered_set>
 
 // The expansion of the vector operations (04-extensions.md §3.3: every extension operation has one). A target
-// without vector registers gets scalars only: every vector value becomes one value per lane, block arguments included.
+// without vector registers gets scalars only: every vector value becomes one value per lane, block arguments included
+// (or, for the interpreter of `tbc`, a slot in memory: VectorsInMemory.cpp).
 // A target with vectors keeps them, and only the operations it lacks are carried out by others or lane by lane.
 //
 // A masked access has no branch: a lane that is off reads a zero from a slot of the frame, or writes to another one.
@@ -982,9 +984,16 @@ public:
 		for (uint32_t f = 0; f < in.functions.size(); ++f) {
 			auto fn = decode(in, f);
 			context.changes += CoreOperations(fn, out).run();
-			const auto target = fits(fn, target_) ? target_ : VectorTarget {};
+			const bool keeps = target_.isa == VectorTarget::Isa::Memory ? callsPay(fn) : fits(fn, target_);
+			const auto target = keeps ? target_ : VectorTarget {};
 			const uint64_t folded = MaskFolder::applies(in.functionInsts(f)) ? MaskFolder(fn, out).run() : 0;
-			context.changes += folded + Legalizer(fn, out, target).run();
+			context.changes += folded;
+			if (target.isa == VectorTarget::Isa::Memory) {
+				removeDead(fn);
+				context.changes += moveVectorsToMemory(fn, out);
+			} else {
+				context.changes += Legalizer(fn, out, target).run();
+			}
 			if (livesAcrossEnd(EditedBody {fn})) {
 				for (auto& block : fn.blocks) {
 					context.changes += std::erase_if(
@@ -998,6 +1007,15 @@ public:
 
 private:
 	VectorTarget target_;
+
+	[[nodiscard]] bool callsPay(const MutableFunction& fn) const {
+		return std::any_of(fn.blocks.begin(), fn.blocks.end(), [&](const auto& block) {
+			return std::any_of(block.insts.begin(), block.insts.end(), [&](const MInst& mi) {
+				const auto shape = shapeOf(static_cast<TypeId>(mi.inst.type));
+				return mi.inst.op == simd::opcodeOf(VOp::Fma) || (shape && shape->lanes >= target_.callLanes);
+			});
+		});
+	}
 };
 
 } // namespace

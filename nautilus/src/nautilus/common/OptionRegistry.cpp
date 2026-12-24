@@ -83,7 +83,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"simd.vectorize", OptionType::Bool, "false", true, {}},
 	    {"simd.vectorize.noOverlap", OptionType::Bool, "false", true, {}},
 	    {"simd.vectorize.groupUpdates", OptionType::Bool, "false", true, {}},
-	    {"simd.isa", OptionType::String, "auto", true, {"auto", "avx2", "scalar"}},
+	    {"simd.isa", OptionType::String, "auto", true, {"auto", "avx2", "scalar", "calls"}},
 	    {"ir.maxPipelineIterations", OptionType::Int, "4", true, {}},
 	    {"optimizationLevel", OptionType::Int, "", true, {}},
 	    {"debug", OptionType::Bool, "false", true, {}},

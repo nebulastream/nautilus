@@ -11,6 +11,7 @@ namespace nautilus::simd {
 struct VectorTarget {
 	enum class Isa : uint8_t {
 		None,   ///< no vector registers: every vector value is split into scalars
+		Memory, ///< an interpreter: vectors are in memory, and native functions carry out the operations
 		Neon,   ///< AsmJit, 16-byte registers, masks are vectors
 		Avx2,   ///< AsmJit, 32-byte registers, masks are vectors
 		Avx512, ///< AsmJit, registers of up to 64 bytes and mask registers (F, BW, DQ and VL)
@@ -21,6 +22,9 @@ struct VectorTarget {
 	uint32_t bytes = 0;
 	/// The backend vectorizes plain column loops itself: only what it cannot do (filters, appends, gathers) pays.
 	bool vectorizesItself = false;
+	/// `Memory`: the number of lanes from which a call costs less than an instruction for each lane. A function whose
+	/// vectors all have fewer is split into scalars, unless it has an `fma`, which is a call either way.
+	uint32_t callLanes = 0;
 
 	/// Whether the registers of the target hold a vector or mask of this shape. The vectorizer only makes such; a
 	/// function that uses another one gets scalars instead of vectors.

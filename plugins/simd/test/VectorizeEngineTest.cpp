@@ -78,7 +78,10 @@ TEST_CASE("the engine vectorizes loops over columns", "[passes][vectorize]") {
 		discount[i] = static_cast<double>(random() % 11) / 100;
 	}
 	for (const auto& backend : backends()) {
-		for (const std::string isa : {"auto", "scalar"}) {
+		for (const std::string isa : {"auto", "scalar", "calls"}) {
+			if (isa == "calls" && backend != "tbc") {
+				continue; // the same as "auto"
+			}
 			INFO(backend << " " << isa);
 			auto options = optionsFor(backend);
 			options.setOption("simd.isa", isa);
@@ -103,7 +106,7 @@ TEST_CASE("the engine vectorizes loops over columns", "[passes][vectorize]") {
 				                    [](int32_t v) { return v == -7; }));
 				REQUIRE(revenue(date.data(), price.data(), discount.data(), n) == sum);
 			}
-			if (isa == "scalar") {
+			if (isa != "auto") {
 				CHECK(decisions(*select.getStatistics()).find(": vectorized, ") != std::string::npos);
 				CHECK(decisions(*revenue.getStatistics()).find(": vectorized, ") != std::string::npos);
 			}

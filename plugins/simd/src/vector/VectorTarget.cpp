@@ -62,12 +62,12 @@ bool VectorTarget::fits(simd::Shape shape) const {
 	case Isa::Avx512:
 		return shape.lanes >= 4 && size <= 64;
 	default:
-		return isa == Isa::Llvm;
+		return isa == Isa::Llvm || isa == Isa::Memory;
 	}
 }
 
 bool VectorTarget::legal(VOp op, TypeId elem, uint8_t flags, TypeId from) const {
-	if (isa == Isa::None) {
+	if (isa == Isa::None || isa == Isa::Memory) {
 		return false;
 	}
 	if (isa == Isa::Llvm) {
@@ -151,7 +151,13 @@ VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& opt
 	} else if (backend == "asmjit") {
 		target.isa = isa;
 	} else {
-		target.bytes = 0;
+		// (many loops with vectors would pay in `tbc` too, but not all, and the cost model does not know its calls)
+		target.isa = backend == "tbc" ? Isa::Memory : Isa::None;
+		target.bytes = backend == "tbc" && wanted == "calls" ? simd::MAX_BYTES : 0;
+		if (wanted != "calls") {
+			// (copy-and-patch code has cheap scalar instructions, but its calls cost what they do in the interpreter)
+			target.callLanes = options.getOptionOrDefault<std::string>("tbc.mode", "interp") == "interp" ? 4 : 8;
+		}
 	}
 	return target;
 }

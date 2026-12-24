@@ -21,6 +21,12 @@
 #include <map>
 #include <random>
 
+#ifdef ENABLE_TBC_JIT
+namespace nautilus::compiler::tbc::jit {
+bool jitRuntimeAvailable(); // needs the stencils of Clang 19 and no ASan
+} // namespace nautilus::compiler::tbc::jit
+#endif
+
 namespace nautilus::compiler {
 
 namespace {
@@ -443,7 +449,18 @@ const std::vector<Expected>& expectedFor(Shape s, const nir::Module& module, con
 	return runs;
 }
 
-void check(Shape s, const std::string& backendName, const std::string& isa) {
+void check(Shape s, const std::string& name, const std::string& isa) {
+	const bool jit = name == "tbc-jit";
+#ifdef ENABLE_TBC_JIT
+	if (jit && !tbc::jit::jitRuntimeAvailable()) {
+		return;
+	}
+#else
+	if (jit) {
+		return;
+	}
+#endif
+	const std::string backendName = jit ? "tbc" : name;
 	const auto* backend = nirbackend::NirBackendRegistry::instance().find(backendName);
 	if (backend == nullptr) {
 		return;
@@ -457,11 +474,16 @@ void check(Shape s, const std::string& backendName, const std::string& isa) {
 	}
 	engine::Options options;
 	options.setOption("simd.isa", isa);
+	if (jit) {
+		options.setOption("tbc.mode", std::string("jit"));
+	}
 	passes::PassContext passContext {options};
 	auto module = std::make_shared<nir::Module>(original);
 	const auto legalize = simd::makeLegalizeVectorsPass(simd::vectorTargetOf(backendName, options));
 	if (auto changed = legalize->run(original, passContext)) {
-		REQUIRE(nir::verify(*changed).empty());
+		const auto problems = nir::verify(*changed);
+		INFO((problems.empty() ? "" : problems[0].message));
+		REQUIRE(problems.empty());
 		module = std::make_shared<nir::Module>(std::move(*changed));
 	}
 	module->rebuildIndexes();
@@ -491,10 +513,11 @@ void check(Shape s, const std::string& backendName, const std::string& isa) {
 
 TEST_CASE("every vector operation on every backend") {
 	for (const auto elem : ELEMS) {
-		for (const std::string backend : {"tbc", "asmjit", "mlir", "cpp"}) {
-			for (const std::string isa : {"auto", "avx2", "scalar"}) {
-				if (backend == "cpp" && isa != "auto") {
-					continue; // always the scalar expansion
+		for (const std::string backend : {"tbc", "tbc-jit", "asmjit", "mlir", "cpp"}) {
+			for (const std::string isa : {"auto", "avx2", "scalar", "calls"}) {
+				const bool tbc = backend.starts_with("tbc");
+				if ((backend == "cpp" && isa != "auto") || (tbc && isa == "avx2") || (!tbc && isa == "calls")) {
+					continue; // the same as "auto"
 				}
 				DYNAMIC_SECTION(backend << " " << isa << " of type " << static_cast<int>(elem)) {
 					for (const uint32_t lanes : {2, 4, 8, 16}) {

@@ -4,7 +4,9 @@ add_library(nautilus-simd-nir STATIC
         src/vector/VectorOps.cpp
         src/vector/VectorTarget.cpp
         src/vector/Vectorize.cpp
-        src/vector/LegalizeVectors.cpp)
+        src/vector/LegalizeVectors.cpp
+        src/vector/VectorFunctions.cpp
+        src/vector/VectorsInMemory.cpp)
 target_include_directories(nautilus-simd-nir PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>)
 target_link_libraries(nautilus-simd-nir PUBLIC nautilus-nir)
 set_target_properties(nautilus-simd-nir PROPERTIES POSITION_INDEPENDENT_CODE ON)

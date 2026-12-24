@@ -1165,7 +1165,9 @@ saturate.
   (`plugins/simd/src/vector/LegalizeVectors.cpp`), to other vector operations
   or to scalar ones. A backend declares what it lowers (`VectorTarget.hpp`)
   and gets the rest expanded, or everything if its registers do not hold a
-  shape of the function.
+  shape of the function. For the interpreter of `tbc` the expansion is one
+  call of a native function for each operation, with the vectors in slots of
+  the frame (`VectorsInMemory.cpp`).
 - Function signatures with vector types are not supported by any backend yet.
 
 ## 6. Levels and invariants

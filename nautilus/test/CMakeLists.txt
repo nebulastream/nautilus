@@ -45,6 +45,9 @@ function(nautilus_nir_run_tests directory)
         add_test(NAME nir-run-tbc-optional-${name}
                 COMMAND nautilus-nir-run --backend=tbc --option=ir.inline=true --option=ir.enableLICM=true
                 --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} --option=simd.isa=scalar ${file})
+        add_test(NAME nir-run-tbc-calls-${name}
+                COMMAND nautilus-nir-run --backend=tbc --option=ir.inline=true --option=ir.enableLICM=true
+                ${NIR_RUN_VECTORIZE} --option=simd.isa=calls ${file})
         if (ENABLE_C_BACKEND AND TARGET dyncall_s)
             add_test(NAME nir-run-cpp-${name}
                     COMMAND nautilus-nir-run --backend=cpp ${file})

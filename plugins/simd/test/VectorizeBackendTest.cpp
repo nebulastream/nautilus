@@ -93,6 +93,11 @@ std::vector<std::string> backends() {
 	return names;
 }
 
+/// The values of `simd.isa` that make a difference on a backend.
+std::vector<std::string> instructionSets(const std::string& backend) {
+	return {"auto", backend == "tbc" ? "calls" : "avx2", "scalar"};
+}
+
 struct CompiledKernel {
 	nir::Module original;
 	std::shared_ptr<nir::Module> module; ///< what the backend compiled
@@ -215,7 +220,7 @@ TEST_CASE("vectorized loops on every backend") {
 	static std::vector<ExpectedRun> runs;
 	for (const auto& kernel : testing::vectorKernels()) {
 		for (const auto& backend : backends()) {
-			for (const std::string isa : {"auto", "avx2", "scalar"}) {
+			for (const auto& isa : instructionSets(backend)) {
 				DYNAMIC_SECTION(backend << " " << isa << " " << kernel.name) {
 					if (kept != kernel.name) {
 						kept = kernel.name;
@@ -225,7 +230,7 @@ TEST_CASE("vectorized loops on every backend") {
 					options.setOption("simd.isa", isa);
 					const auto note = check(kernel, backend, options, runs);
 					INFO(note);
-					if (isa == "scalar") {
+					if (isa == "scalar" || isa == "calls") {
 						CHECK((note.find("not vectorized") == std::string::npos) == kernel.vectorized);
 					}
 				}
@@ -237,7 +242,7 @@ TEST_CASE("vectorized loops on every backend") {
 TEST_CASE("random vectorized loops on every backend") {
 	const char* wanted = std::getenv("NAUTILUS_VECTORIZE_LOOPS"); // more of them for a long run
 	for (const auto& backend : backends()) {
-		for (const std::string isa : {"auto", "avx2", "scalar"}) {
+		for (const auto& isa : instructionSets(backend)) {
 			DYNAMIC_SECTION(backend << " " << isa) {
 				engine::Options options;
 				options.setOption("simd.isa", isa);
@@ -264,7 +269,7 @@ TEST_CASE("vectorized loops touch only the memory of the rows they keep") {
 	const std::pair<const char*, size_t> types[] = {{"i8", 1},  {"i16", 2}, {"i32", 4},
 	                                                {"i64", 8}, {"f32", 4}, {"f64", 8}};
 	for (const auto& backend : backends()) {
-		for (const std::string isa : {"auto", "avx2", "scalar"}) {
+		for (const auto& isa : instructionSets(backend)) {
 			if (backend == "cpp" && isa == "avx2") {
 				continue; // no vectors, as with `auto`
 			}
@@ -313,7 +318,7 @@ func export @kernel : (ptr, ptr, ptr, ptr, ptr, i64) -> i64 {
 						options.setOption("simd.isa", isa);
 						const auto compiled = compileKernel(kernel, backend, options);
 						INFO(compiled.note << "\n" << nir::print(*compiled.module));
-						if (isa == "scalar") {
+						if (isa == "scalar" || isa == "calls") {
 							REQUIRE(compiled.note.find("not vectorized") == std::string::npos);
 						}
 						const GuardedArray column, values, addresses, targets, stores, out;

@@ -49,6 +49,7 @@ nothing about vectors: a program without the plugin has no types, no operations 
 | `plugins/simd/src/vector/VectorOps.*` | the types, the operations, their verifier, and the intrinsics that expansions call |
 | `plugins/simd/src/vector/Vectorize.cpp` | the loop vectorizer (`simd.vectorize`): recognizes a loop once, refuses it or writes the vector loop into the function. The comment at the top is the design |
 | `plugins/simd/src/vector/LegalizeVectors.cpp`, `plugins/simd/src/vector/VectorTarget.*` | expands what a target does not lower; which operations those are and how wide its vectors are |
+| `plugins/simd/src/vector/VectorsInMemory.*`, `plugins/simd/src/vector/VectorFunctions.*` | the expansion for `tbc`: vectors in slots of the frame and one call of a native function per operation. A new operation needs its function there |
 | `plugins/simd/src/backends/` | the lowerings for `mlir` (`vector` and LLVM intrinsics), x86-64 (AVX-512 and AVX2) and AArch64 (NEON) |
 | `plugins/simd/src/VectorRecorder.hpp` | which operations each method of `val<vec<T>>` records; `NamedOperations.cpp` has them by name for the C API (`simd.add_f32x8`), and Rust uses those |
 | `plugins/simd/src/vector.cpp`, `plugins/simd/src/VectorFallbacks.hpp` | `val<vec<T>>` on the recorder, and the fallbacks that it calls outside of a trace and in the 0.3 pipeline |

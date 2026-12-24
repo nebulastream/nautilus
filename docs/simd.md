@@ -323,7 +323,8 @@ Each backend lowers them with what the CPU has:
 |---|---|
 | `asmjit` | AVX-512, AVX2 or NEON instructions |
 | `mlir` | LLVM vector operations, optimized with the rest of the function |
-| `cpp`, `tbc` | scalar code for each lane |
+| `cpp` | scalar code for each lane |
+| `tbc` | one call of a compiled function for all lanes, or scalar code for each lane in functions whose vectors have few lanes (2 in the interpreter, up to 4 with `tbc.mode=jit`) |
 | interpreter, and the 0.3 pipeline (`tracing.nirTracer=false`) | calls of portable C++ implementations |
 
 A single operation that the CPU lacks, or a function with vectors wider than its registers, is expanded: to other vector operations if possible, otherwise to scalar code. On x86-64 without AVX2, `asmjit` expands everything. The portable C++ implementations define what an operation computes, and results are bit by bit the same everywhere, apart from the sign and the payload of a NaN.
