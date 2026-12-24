@@ -1,8 +1,8 @@
 #include "nautilus/compiler/backends/tbc/jit/TBCStencils.hpp"
+#include "nautilus/compiler/backends/tbc/TBCOpNames.hpp"
 #include "nautilus/compiler/backends/tbc/jit/TBCStencilOps.hpp"
 #include <algorithm>
 #include <array>
-#include <string_view>
 #include <type_traits>
 
 namespace nautilus::compiler::tbc::jit {
@@ -24,7 +24,7 @@ namespace gen {
 
 namespace {
 
-const StencilTable* stencilTable() {
+constexpr const StencilTable* stencilTable() {
 #ifdef TBC_JIT_HAVE_STENCILS
 	return &gen::kTable;
 #else
@@ -53,7 +53,7 @@ constexpr OpcodeOperands describe() {
 	        useOf<typename Op::D>(OperandRole::Read)};
 }
 
-constexpr std::array<OpcodeOperands, kOpCount> kOperands = [] {
+constexpr std::array<OpcodeOperands, kOpCount> describeOpcodes() {
 	using namespace ops;
 	std::array<OpcodeOperands, kOpCount> table {};
 #define TBC_DESCRIBE(name, type) table[opIndex(Op::name)] = describe<TBC_STRIP_PARENTHESES type>();
@@ -67,26 +67,39 @@ constexpr std::array<OpcodeOperands, kOpCount> kOperands = [] {
 	// copies whole slots, whatever is in them
 	auto& select = table[opIndex(Op::SELECT)];
 	select.a.cls = select.c.cls = select.d.cls = RegClass::None;
+	for (auto& entry : table) {
+		const OperandUse uses[] = {entry.a, entry.b, entry.c, entry.d};
+		for (uint32_t i = 0; i < 4; ++i) {
+			const auto role = uses[i].role;
+			const bool isRead = role == OperandRole::Read || role == OperandRole::ReadWrite;
+			entry.reads |= static_cast<uint8_t>(uint32_t {isRead} << i);
+			entry.registers |= static_cast<uint8_t>(uint32_t {isRead || role == OperandRole::Write} << i);
+		}
+		entry.updates = entry.a.role == OperandRole::ReadWrite;
+		entry.writes = entry.updates || entry.a.role == OperandRole::Write;
+		entry.immediate = entry.c.role == OperandRole::Immediate;
+	}
 	return table;
-}();
+}
 
 } // namespace
 
-const OpcodeOperands& operandsOf(uint16_t op) {
-	return kOperands[op];
-}
+constexpr std::array<OpcodeOperands, kOpCount> kOperands = describeOpcodes();
 
-ResolvedStencils::ResolvedStencils(const StencilTable* table) : table_(table) {
+constexpr ResolvedStencils::ResolvedStencils(const StencilTable* table) : table_(table) {
+	index_.fill(kMissing);
 	if (table == nullptr) {
 		return;
 	}
-	index_.assign(size_t {kOpCount + 1} * kPlacementCount, kMissing);
 	const auto* end = table->opcodes + table->opcodeCount;
-	const auto resolve = [&](uint32_t op, std::string_view name) {
-		// the generator sorts them
-		const auto* found = std::lower_bound(
-		    table->opcodes, end, name, [](const StencilOpcode& entry, auto wanted) { return entry.name < wanted; });
-		if (found == end || found->name != name) {
+	const auto resolve = [&](uint32_t op, const char* name) {
+		// The generator sorts them. The builtin is one step of a constant evaluation, whose length compilers limit;
+		// comparing std::string_views takes a few steps per character.
+		const auto* found =
+		    std::lower_bound(table->opcodes, end, name, [](const StencilOpcode& entry, const char* wanted) {
+			    return __builtin_strcmp(entry.name, wanted) < 0;
+		    });
+		if (found == end || __builtin_strcmp(found->name, name) != 0) {
 			return;
 		}
 		for (uint32_t i = 0; i < found->variantCount; ++i) {
@@ -95,14 +108,11 @@ ResolvedStencils::ResolvedStencils(const StencilTable* table) : table_(table) {
 		}
 	};
 	for (uint16_t op = 0; op < kOpCount; ++op) {
-		resolve(op, opName(static_cast<Op>(op)));
+		resolve(op, kOpNames[op]);
 	}
 	resolve(kSelectFloat, "SELECT_FLOAT");
 }
 
-const ResolvedStencils& resolvedStencils() {
-	static const ResolvedStencils resolved(stencilTable());
-	return resolved;
-}
+constinit const ResolvedStencils kStencils(stencilTable());
 
 } // namespace nautilus::compiler::tbc::jit

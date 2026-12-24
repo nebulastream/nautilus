@@ -36,7 +36,7 @@ namespace nautilus::compiler::tbc::jit {
 
 bool jitRuntimeAvailable() {
 #ifdef TBC_JIT_CAN_EXECUTE
-	return resolvedStencils().valid();
+	return kStencils.valid();
 #else
 	return false;
 #endif

@@ -84,8 +84,86 @@ uint64_t movedImmediate(const Instr& inst) {
 	}
 }
 
-bool isMoveImmediate(uint16_t op) {
-	return op >= opIndex(Op::MOV_imm_i8) && op <= opIndex(Op::MOV_imm_ui64);
+/// What an opcode is to the stitcher: the ones that it encodes itself, or a stencil.
+enum class Form : uint8_t {
+	Stencil,
+	Nop,
+	Move,
+	MoveImmediate,
+	Jump,
+	Return,
+	Call,
+	NativeCall,
+	IndirectCall,
+	CheckPending,
+	Select,
+	// these are stencils as long as the operand that may be a constant is none:
+	Shift,
+	Arithmetic, // a = b op c
+	Scaled,     // a = b + c * 2^n
+	Compare,    // branches, compares integers
+	// a = b op the immediate c:
+	ArithmeticImmediate,
+};
+/// How to compute with a constant that the instruction can hold, so that it needs no register and no slot.
+enum class ImmediateKind : uint8_t { Add, Subtract, Multiply, And, Or, Xor, Compare, Scaled };
+
+struct OpcodeForm {
+	Form form = Form::Stencil;
+	bool wide = false;                       // 64 bits
+	ImmediateKind kind = ImmediateKind::Add; // of (Arithmetic, ArithmeticImmediate)
+	Shift shift = Shift::Left;
+};
+
+constexpr std::array<OpcodeForm, kOpCount> kForms = [] {
+	std::array<OpcodeForm, kOpCount> forms {};
+	const auto set = [&](Op op, OpcodeForm form) {
+		forms[opIndex(op)] = form;
+	};
+	const auto fill = [&](Op first, Op last, Form form) {
+		for (uint32_t op = opIndex(first); op <= opIndex(last); ++op) {
+			forms[op].form = form;
+			forms[op].wide = ((op - opIndex(first)) & 1) != 0; // (where the family alternates between 32 and 64 bits)
+		}
+	};
+	set(Op::NOP, {Form::Nop});
+	set(Op::MOV, {Form::Move});
+	set(Op::JMP, {Form::Jump});
+	set(Op::RET, {Form::Return});
+	set(Op::CALL, {Form::Call});
+	set(Op::CALL_EXT, {Form::NativeCall});
+	set(Op::CALL_IND, {Form::IndirectCall});
+	set(Op::CHECK_PENDING, {Form::CheckPending});
+	fill(Op::MOV_imm_i8, Op::MOV_imm_ui64, Form::MoveImmediate);
+	fill(Op::SELECT_EQ_i32, Op::SELECT_GE_f64, Form::Select);
+	fill(Op::CJMP_EQ_i32, Op::CJMP_GE_ui64, Form::Compare);
+	fill(Op::ADDR_i64_x1, Op::ADDR_i64_x8, Form::Scaled);
+	set(Op::SHL_i32, {Form::Shift, false, {}, Shift::Left});
+	set(Op::SHL_i64, {Form::Shift, true, {}, Shift::Left});
+	set(Op::SHL_ui32, {Form::Shift, false, {}, Shift::Left});
+	set(Op::SHL_ui64, {Form::Shift, true, {}, Shift::Left});
+	set(Op::SHR_i32, {Form::Shift, false, {}, Shift::RightSigned});
+	set(Op::SHR_i64, {Form::Shift, true, {}, Shift::RightSigned});
+	set(Op::SHR_ui32, {Form::Shift, false, {}, Shift::Right});
+	set(Op::SHR_ui64, {Form::Shift, true, {}, Shift::Right});
+	constexpr std::pair<Op, ImmediateKind> kFamilies[] = {
+	    {Op::ADD_i8, ImmediateKind::Add},  {Op::SUB_i8, ImmediateKind::Subtract}, {Op::MUL_i8, ImmediateKind::Multiply},
+	    {Op::BAND_i8, ImmediateKind::And}, {Op::BOR_i8, ImmediateKind::Or},       {Op::BXOR_i8, ImmediateKind::Xor}};
+	for (const auto& [first, kind] : kFamilies) {
+		for (const uint32_t type : {2, 3, 6, 7}) { // i32 i64 ui32 ui64
+			forms[opIndex(first) + type] = {Form::Arithmetic, (type & 1) != 0, kind};
+		}
+	}
+	for (uint32_t i = 0; i < 6; ++i) { // add, sub, mul; i32, i64
+		forms[opIndex(Op::ADD_imm_i32) + i] = {Form::ArithmeticImmediate, (i & 1) != 0,
+		                                       static_cast<ImmediateKind>(i / 2)};
+	}
+	return forms;
+}();
+static_assert(opIndex(Op::MUL_imm_i64) == opIndex(Op::ADD_imm_i32) + 5);
+
+OpcodeForm formOf(uint16_t op) {
+	return op < kOpCount ? kForms[op] : OpcodeForm {};
 }
 
 /// The word that a branch goes to, or -1 for an opcode that does not branch.
@@ -119,8 +197,13 @@ struct SlotInfo {
 	bool isRead() const {
 		return firstRead != ~0u;
 	}
-	bool isInt = false;
-	bool isFloat = false;
+	bool isFloat() const {
+		return (classes & static_cast<uint8_t>(RegClass::Float)) != 0;
+	}
+	bool isMixed() const {
+		return classes == (static_cast<uint8_t>(RegClass::Int) | static_cast<uint8_t>(RegClass::Float));
+	}
+	uint8_t classes = 0; // the RegClass of each use
 	bool written = false;
 	bool constant = false;
 	bool inFrame = false; // a constant that a loop reads from its slot, see `LoopPins`
@@ -318,6 +401,7 @@ private:
 		const auto count = static_cast<uint32_t>(code.size());
 		const uint32_t cold = std::min(fn_->coldStart, count);
 		loopEnd_.assign(count, 0);
+		headers_.clear();
 		weight_.assign(count, 1.0f);
 		positions_.resize(count);
 		for (uint32_t word = 0; word < count; ++word) {
@@ -340,18 +424,22 @@ private:
 		// the code must not end in the middle of something, and neither must a region
 		ordered_ = ordered_ && endsControlFlow(lastWord);
 		placeColdRegions(cold);
-		if (!backward_.empty()) {
-			depthChange_.assign(count + 1, 0);
-			for (uint32_t word = 0; word < cold; ++word) {
-				if (loopEnd_[word] != 0) {
-					++depthChange_[word];
-					--depthChange_[std::min(loopEnd_[word], count)];
-				}
+		if (!headers_.empty()) {
+			depthChanges_.clear();
+			for (const uint32_t header : headers_) {
+				depthChanges_.emplace_back(header, 1);
+				depthChanges_.emplace_back(std::min(loopEnd_[header], count), -1);
 			}
+			std::sort(depthChanges_.begin(), depthChanges_.end());
 			int32_t depth = 0;
-			for (uint32_t word = 0; word < cold; ++word) {
-				depth += depthChange_[word];
-				weight_[word] = static_cast<float>(uint32_t {1} << (3 * std::min(depth, 6)));
+			uint32_t from = 0;
+			for (const auto& [word, change] : depthChanges_) {
+				if (depth != 0) {
+					std::fill(weight_.begin() + from, weight_.begin() + word,
+					          static_cast<float>(uint32_t {1} << (3 * std::min(depth, 6))));
+				}
+				depth += change;
+				from = word;
 			}
 		}
 		for (const auto& [begin, end, calls] : regions_) {
@@ -380,6 +468,9 @@ private:
 	/// A loop from the word `header` to the position `end`.
 	void addLoop(uint32_t header, uint32_t end) {
 		backward_.emplace_back(header + 1, end);
+		if (loopEnd_[header] == 0) {
+			headers_.push_back(header);
+		}
 		loopEnd_[header] = std::max(loopEnd_[header], end);
 	}
 
@@ -416,32 +507,7 @@ private:
 		}
 	}
 
-	static bool isSelect(uint16_t op) {
-		return op >= opIndex(Op::SELECT_EQ_i32) && op <= opIndex(Op::SELECT_GE_f64);
-	}
-
-	/// How to shift by a constant; nullptr if `inst` does not.
-	struct ConstantShift {
-		Op op;
-		Shift shift;
-		bool wide;
-	};
-	const ConstantShift* shiftOf(const Instr& inst) const {
-		static constexpr ConstantShift kShifts[] = {
-		    {Op::SHL_i32, Shift::Left, false},        {Op::SHL_i64, Shift::Left, true},
-		    {Op::SHL_ui32, Shift::Left, false},       {Op::SHL_ui64, Shift::Left, true},
-		    {Op::SHR_i32, Shift::RightSigned, false}, {Op::SHR_i64, Shift::RightSigned, true},
-		    {Op::SHR_ui32, Shift::Right, false},      {Op::SHR_ui64, Shift::Right, true}};
-		if (inst.op < opIndex(Op::SHL_i8) || inst.op > opIndex(Op::SHR_ui64) || !slots_.at(inst.c).constant) {
-			return nullptr;
-		}
-		const auto* found = std::find_if(std::begin(kShifts), std::end(kShifts),
-		                                 [&](const ConstantShift& shift) { return opIndex(shift.op) == inst.op; });
-		return found == std::end(kShifts) ? nullptr : found;
-	}
-
-	/// How to compute with a constant that the instruction can hold, so that it needs no register and no slot.
-	enum class ImmediateKind : uint8_t { Add, Subtract, Multiply, And, Or, Xor, Compare, Scaled };
+	/// The constant in a slot, if an instruction of this kind can hold it.
 	std::optional<int32_t> immediateOf(ImmediateKind kind, bool wide, uint16_t reg) const {
 		const auto& slot = slots_.at(reg);
 		if (!slot.constant) {
@@ -459,47 +525,11 @@ private:
 		}
 		return static_cast<int32_t>(value);
 	}
-	struct ImmediateOperation {
-		ImmediateKind kind;
-		bool wide;
-		int32_t value;
-	};
-	/// `a = b op constant` of 32 or 64 bits.
-	std::optional<ImmediateOperation> immediateOperation(const Instr& inst) const {
-		struct Family {
-			Op first;
-			uint8_t types;
-			ImmediateKind kind;
-		};
-		static constexpr Family kFamilies[] = {
-		    {Op::ADD_i8, 10, ImmediateKind::Add},      {Op::SUB_i8, 10, ImmediateKind::Subtract},
-		    {Op::MUL_i8, 10, ImmediateKind::Multiply}, {Op::BAND_i8, 8, ImmediateKind::And},
-		    {Op::BOR_i8, 8, ImmediateKind::Or},        {Op::BXOR_i8, 8, ImmediateKind::Xor}};
-		for (const auto& family : kFamilies) {
-			const uint32_t type = uint32_t {inst.op} - opIndex(family.first); // i8 i16 i32 i64 ui8 ui16 ui32 ui64
-			if (type < family.types) {
-				if (type >= 8 || (type & 2) == 0) {
-					break;
-				}
-				const bool wide = (type & 1) != 0;
-				const auto value = immediateOf(family.kind, wide, inst.c);
-				return value ? std::optional(ImmediateOperation {family.kind, wide, *value}) : std::nullopt;
-			}
-		}
-		return std::nullopt;
-	}
-	/// The constant in `a = constant + c * 2^n`, an address or what is left of `2 * x + 1`.
-	std::optional<int32_t> scaledImmediate(const Instr& inst) const {
-		return inst.op >= opIndex(Op::ADDR_i64_x1) && inst.op <= opIndex(Op::ADDR_i64_x8)
-		           ? immediateOf(ImmediateKind::Scaled, true, inst.b)
-		           : std::nullopt;
-	}
-	static bool comparesIntegers(uint16_t op) {
-		return op >= opIndex(Op::CJMP_EQ_i32) && op <= opIndex(Op::CJMP_GE_ui64);
-	}
-	/// The constant that a compare-and-branch or compare-and-select of integers compares with.
-	std::optional<int32_t> comparedImmediate(uint16_t op, Op family, uint16_t reg) const {
-		return immediateOf(ImmediateKind::Compare, ((op - opIndex(family)) & 1) != 0, reg);
+	/// The constant that an instruction of the form Arithmetic, Scaled or Compare computes with.
+	std::optional<int32_t> immediateOperand(const Instr& inst, OpcodeForm form) const {
+		return form.form == Form::Arithmetic ? immediateOf(form.kind, form.wide, inst.c)
+		       : form.form == Form::Scaled   ? immediateOf(ImmediateKind::Scaled, true, inst.b)
+		                                     : immediateOf(ImmediateKind::Compare, form.wide, inst.b);
 	}
 
 	/// What the analysis fills in: the table of the function, or the one of a loop that may get pins of its own.
@@ -522,8 +552,7 @@ private:
 		slot.first = std::min(slot.first, position_.min);
 		slot.last = std::max(slot.last, position_.max);
 		slot.uses += weight;
-		slot.isInt = slot.isInt || cls == RegClass::Int;
-		slot.isFloat = slot.isFloat || cls == RegClass::Float;
+		slot.classes |= static_cast<uint8_t>(cls);
 	}
 	template <bool kInLoop>
 	void define(uint16_t reg, RegClass cls, float weight) {
@@ -585,17 +614,22 @@ private:
 			const Instr& inst = code[word];
 			const float weight = weight_[word];
 			position_ = positions_[word];
-			switch (static_cast<Op>(inst.op)) {
-			case Op::MOV:
+			const OpcodeForm form = formOf(inst.op);
+			switch (form.form) {
+			case Form::Nop:
+			case Form::Jump:
+			case Form::CheckPending:
+				break;
+			case Form::Move:
 				use<kInLoop>(inst.b, RegClass::None, weight);
 				define<kInLoop>(inst.a, RegClass::None, weight);
 				break;
-			case Op::RET:
+			case Form::Return:
 				if (inst.a != kNoReg) {
 					use<kInLoop>(inst.a, RegClass::None, weight);
 				}
 				break;
-			case Op::CALL: {
+			case Form::Call: {
 				const auto& site = program_.callsites.at(inst.c);
 				const auto& callee = program_.functions.at(inst.b);
 				hasInternalCalls_ = true;
@@ -607,41 +641,65 @@ private:
 				define<kInLoop>(inst.a, RegClass::None, weight);
 				break;
 			}
-			case Op::CALL_EXT:
+			case Form::NativeCall:
 				analyzeNativeCall<kInLoop>(program_.callsites.at(inst.b), inst.a, weight);
 				break;
-			case Op::CALL_IND:
+			case Form::IndirectCall:
 				use<kInLoop>(inst.b, RegClass::Int, weight);
 				analyzeNativeCall<kInLoop>(program_.callsites.at(inst.c), inst.a, weight);
 				break;
-			default:
-				if (isMoveImmediate(inst.op)) {
-					define<kInLoop>(inst.a, RegClass::Int, weight);
-				} else if (isSelect(inst.op)) {
-					const auto cls = inst.op >= opIndex(Op::SELECT_EQ_f32) ? RegClass::Float : RegClass::Int;
-					use<kInLoop>(inst.b, cls, weight);
-					if (cls == RegClass::Float || !comparedImmediate(inst.op, Op::SELECT_EQ_i32, inst.c)) {
-						use<kInLoop>(inst.c, cls, weight);
-					}
-					use<kInLoop>(code.at(word + 1).a, RegClass::None, weight);
-					use<kInLoop>(code.at(word + 1).b, RegClass::None, weight);
-					define<kInLoop>(inst.a, RegClass::None, weight);
-				} else if (comparesIntegers(inst.op) && comparedImmediate(inst.op, Op::CJMP_EQ_i32, inst.b)) {
-					use<kInLoop>(inst.a, RegClass::Int, weight);
-				} else if (scaledImmediate(inst)) {
+			case Form::MoveImmediate:
+				define<kInLoop>(inst.a, RegClass::Int, weight);
+				break;
+			case Form::Select: {
+				const auto cls = inst.op >= opIndex(Op::SELECT_EQ_f32) ? RegClass::Float : RegClass::Int;
+				use<kInLoop>(inst.b, cls, weight);
+				if (cls == RegClass::Float || !immediateOf(ImmediateKind::Compare, form.wide, inst.c)) {
+					use<kInLoop>(inst.c, cls, weight);
+				}
+				use<kInLoop>(code.at(word + 1).a, RegClass::None, weight);
+				use<kInLoop>(code.at(word + 1).b, RegClass::None, weight);
+				define<kInLoop>(inst.a, RegClass::None, weight);
+				break;
+			}
+			case Form::ArithmeticImmediate:
+				use<kInLoop>(inst.b, RegClass::Int, weight);
+				define<kInLoop>(inst.a, RegClass::Int, weight);
+				break;
+			case Form::Shift:
+				use<kInLoop>(inst.b, RegClass::Int, weight);
+				if (!slots_.at(inst.c).constant) {
 					use<kInLoop>(inst.c, RegClass::Int, weight);
-					define<kInLoop>(inst.a, RegClass::Int, weight);
-				} else if (shiftOf(inst) != nullptr || immediateOperation(inst)) {
+				}
+				define<kInLoop>(inst.a, RegClass::Int, weight);
+				break;
+			case Form::Arithmetic:
+			case Form::Scaled: {
+				const bool constant = immediateOperand(inst, form).has_value();
+				if (!constant || form.form == Form::Arithmetic) {
 					use<kInLoop>(inst.b, RegClass::Int, weight);
-					define<kInLoop>(inst.a, RegClass::Int, weight);
-				} else if (inst.op < kOpCount) {
-					const auto& operands = operandsOf(inst.op);
-					useOperand<kInLoop>(inst.a, operands.a, weight);
+				}
+				if (!constant || form.form == Form::Scaled) {
+					use<kInLoop>(inst.c, RegClass::Int, weight);
+				}
+				define<kInLoop>(inst.a, RegClass::Int, weight);
+				break;
+			}
+			case Form::Compare:
+				use<kInLoop>(inst.a, RegClass::Int, weight);
+				if (!immediateOperand(inst, form)) {
+					use<kInLoop>(inst.b, RegClass::Int, weight);
+				}
+				break;
+			case Form::Stencil:
+				if (inst.op < kOpCount) {
+					const auto& operands = kOperands[inst.op];
 					useOperand<kInLoop>(inst.b, operands.b, weight);
 					useOperand<kInLoop>(inst.c, operands.c, weight);
 					if (operands.d.role != OperandRole::None) {
 						useOperand<kInLoop>(code.at(word + 1).a, operands.d, weight);
 					}
+					useOperand<kInLoop>(inst.a, operands.a, weight);
 				}
 				break;
 			}
@@ -685,6 +743,21 @@ private:
 	static bool isCalleeSaved(uint32_t pin) {
 		return pin < Registers::kCalleeSavedPins;
 	}
+	static constexpr uint32_t kAllIntPins = (1u << kIntPinCount) - 1;
+	static constexpr uint32_t kAllFloatPins = (1u << kPinCount) - 1 - kAllIntPins;
+	static constexpr uint32_t kAllCalleeSavedPins = (1u << Registers::kCalleeSavedPins) - 1;
+	/// Tries the pins of a set until `take` accepts one, those in `last` after the others.
+	template <class F>
+	static bool takeOneOf(uint32_t pins, uint32_t last, F&& take) {
+		for (uint32_t left : {pins & ~last, pins & last}) {
+			for (; left != 0; left &= left - 1) {
+				if (take(static_cast<uint32_t>(std::countr_zero(left)))) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
 
 	/// The slot that is in a pin over a range of positions, both inclusive.
 	struct PinnedRange {
@@ -708,7 +781,7 @@ private:
 		candidates_.clear();
 		for (uint32_t reg = 0; reg < slots_.size(); ++reg) {
 			const auto& slot = slots_[reg];
-			if (slot.uses > 1 && !(slot.isInt && slot.isFloat)) {
+			if (slot.uses > 1 && !slot.isMixed()) {
 				candidates_.push_back(static_cast<uint16_t>(reg));
 			} else {
 				underPressure_ = underPressure_ || slot.uses >= kLoopWeight;
@@ -717,9 +790,14 @@ private:
 		std::sort(candidates_.begin(), candidates_.end(), [&](uint16_t l, uint16_t r) {
 			return slots_[l].uses != slots_[r].uses ? slots_[l].uses > slots_[r].uses : l < r;
 		});
-		for (auto* calls : {&internalCalls_, &externalCalls_}) {
-			std::partial_sum(calls->begin(), calls->end(), calls->begin());
+		if (hasInternalCalls_) {
+			std::partial_sum(internalCalls_.begin(), internalCalls_.end(), internalCalls_.begin());
 		}
+		if (hasExternalCalls_) {
+			std::partial_sum(externalCalls_.begin(), externalCalls_.end(), externalCalls_.begin());
+		}
+		uint32_t full = 0; // the pins that hold one slot all the time
+		const auto positionEnd = static_cast<uint32_t>(fn_->code.size());
 		for (const auto reg : candidates_) {
 			auto& slot = slots_[reg];
 			// the calls while it is live, except for those that read it last or write it first
@@ -732,22 +810,19 @@ private:
 			if (worth <= 0) {
 				continue;
 			}
-			const uint32_t begin = slot.isFloat ? kIntPinCount : 0;
-			const uint32_t end = slot.isFloat ? kPinCount : kIntPinCount;
 			// the pins that survive calls go to the slots that need that
-			const uint32_t start = slot.isFloat || external > 0 ? begin : Registers::kCalleeSavedPins;
-			for (uint32_t i = 0; i < end - begin; ++i) {
-				const uint32_t pin = begin + (start - begin + i) % (end - begin);
-				if (!isCalleeSaved(pin) && worth <= external) {
-					continue;
-				}
-				if (!pinOver(pinned_[pin], {slot.first, slot.last, reg})) {
-					continue;
-				}
-				slot.pinIsFloat = slot.isFloat;
-				slot.pin = registerOf(pin);
-				break;
-			}
+			const uint32_t pins = (slot.isFloat() ? kAllFloatPins : kAllIntPins) & ~full;
+			const PinnedRange range {slot.first, slot.last, reg};
+			takeOneOf(worth > external ? pins : pins & kAllCalleeSavedPins, external > 0 ? 0 : kAllCalleeSavedPins,
+			          [&](uint32_t pin) {
+				          if (!pinOver(pinned_[pin], range)) {
+					          return false;
+				          }
+				          full |= uint32_t {range.first == 0 && range.last >= positionEnd} << pin;
+				          slot.pinIsFloat = slot.isFloat();
+				          slot.pin = registerOf(pin);
+				          return true;
+			          });
 			underPressure_ = underPressure_ || (slot.pin == kNoPin && slot.uses >= kLoopWeight);
 		}
 	}
@@ -868,12 +943,12 @@ private:
 
 		const float outside = weight_[loop.begin] / kLoopWeight;
 		float unpinned = 0;
-		std::array<bool, kPinCount> busy {}; // whether the loop uses what the pin holds
+		uint32_t busy = 0; // the pins whose slots the loop uses
 		for (const auto reg : touched_) {
 			if (slots_[reg].pin == kNoPin) {
 				unpinned += loopSlots_[reg].uses;
 			} else {
-				busy[pinOf(slots_[reg])] = true;
+				busy |= 1u << pinOf(slots_[reg]);
 			}
 		}
 		if (unpinned <= outside) {
@@ -883,44 +958,43 @@ private:
 			return loopSlots_[l].uses != loopSlots_[r].uses ? loopSlots_[l].uses > loopSlots_[r].uses : l < r;
 		});
 		float gain = 0;
+		uint32_t full = 0; // the pins that hold one slot in all of the loop
 		for (const auto reg : touched_) {
 			auto& used = loopSlots_[reg];
 			const auto& slot = slots_[reg];
 			const PinnedRange range {std::max(slot.first, loop.first), std::min(slot.last, loop.last), reg};
 			const uint32_t old = slot.pin == kNoPin ? kPinCount : pinOf(slot);
+			const float worth[] = {worthIn(used, range, true), worthIn(used, range, false)}; // by isCalleeSaved
 			if (old != kPinCount) {
-				gain -= worthIn(used, range, !isCalleeSaved(old));
+				gain -= worth[isCalleeSaved(old)];
 			}
-			if (used.isInt && used.isFloat) {
+			if (used.isMixed()) {
 				continue;
 			}
-			const bool isFloat = used.isFloat || (!used.isInt && slot.isFloat && !slot.isInt);
+			const bool isFloat = used.isFloat() || (used.classes == 0 && slot.isFloat() && !slot.isMixed());
 			const float moves = outside * ((slot.first < loop.first ? 1.0f : 0.0f) +
 			                               (used.written && slot.last > loop.last ? 1.0f : 0.0f));
 			const auto take = [&](uint32_t pin) {
-				const float worth = worthIn(used, range, !isCalleeSaved(pin));
-				if (worth <= (pin == old ? 0.0f : moves) || !pinOver(loop.pinned[pin], range)) {
+				const float saved = worth[isCalleeSaved(pin)];
+				if (saved <= (pin == old ? 0.0f : moves) || !pinOver(loop.pinned[pin], range)) {
 					return false;
 				}
+				full |= uint32_t {range.first == loop.first && range.last == loop.last} << pin;
 				used.pin = registerOf(pin);
 				used.pinIsFloat = isFloat;
-				gain += worth;
+				gain += saved;
 				return true;
 			};
-			if (old != kPinCount && isFloat == slot.pinIsFloat && take(old)) {
+			if ((old != kPinCount && isFloat == slot.pinIsFloat && take(old)) ||
+			    std::max(worth[0], worth[1]) <= moves) {
 				continue;
 			}
-			const uint32_t begin = isFloat ? kIntPinCount : 0;
-			const uint32_t end = isFloat ? kPinCount : kIntPinCount;
 			const bool crossesCalls = externalCalls_[range.last] > externalCalls_[range.first - 1];
-			const uint32_t start = isFloat || crossesCalls ? begin : Registers::kCalleeSavedPins;
-			for (const bool isBusy : {false, true}) { // the slots that the loop does not use make room first
-				for (uint32_t i = 0; i < end - begin && used.pin == kNoPin; ++i) {
-					const uint32_t pin = begin + (start - begin + i) % (end - begin);
-					if (busy[pin] == isBusy) {
-						take(pin);
-					}
-				}
+			const uint32_t pins = (isFloat ? kAllFloatPins : kAllIntPins) & ~full;
+			const uint32_t last = crossesCalls ? 0 : kAllCalleeSavedPins;
+			// the slots that the loop does not use make room first
+			if (!takeOneOf(pins & ~busy, last, take)) {
+				takeOneOf(pins & busy, last, take);
 			}
 		}
 		const auto move = [&](uint16_t reg, const SlotInfo& used) {
@@ -1221,31 +1295,29 @@ private:
 		}
 	}
 
-	/// The slots whose pins a call at the current position overwrites.
-	template <class F>
-	void forEachLostPin(bool native, F&& visit) {
+	/// Before a call: writes back the pins that it may overwrite, those that hold a slot at the current position.
+	void savePins(bool native) {
+		lostPins_.clear();
 		for (uint32_t pin = native ? Registers::kCalleeSavedPins : 0; pin < kPinCount; ++pin) {
+			if (pinned_[pin].empty()) {
+				continue;
+			}
 			const auto range = rangeFrom(pinned_[pin], position_.max);
 			if (range != pinned_[pin].end() && range->first <= position_.min) {
-				visit(*range);
+				lostPins_.push_back(*range);
+				if (slots_[range->reg].written) {
+					writeBack(range->reg);
+				}
 			}
 		}
 	}
-	/// Before a call: writes back the pins that it may overwrite.
-	void savePins(bool native) {
-		forEachLostPin(native, [&](const PinnedRange& range) {
-			if (slots_[range.reg].written) {
-				writeBack(range.reg);
-			}
-		});
-	}
-	/// After a call: loads them again, except for its result.
-	void restorePins(bool native, uint16_t result) {
-		forEachLostPin(native, [&](const PinnedRange& range) {
+	/// After that call: loads them again, except for its result.
+	void restorePins(uint16_t result) {
+		for (const auto& range : lostPins_) {
 			if (range.reg != result && (range.last > position_.max || inColdCode_)) {
 				loadPin(range.reg);
 			}
-		});
+		}
 	}
 
 	// ---- code -------------------------------------------------------------------------------------------------------
@@ -1322,17 +1394,25 @@ private:
 		currentWord_ = word;
 		position_ = positions_[word];
 		inColdCode_ = word >= fn_->coldStart;
-		switch (static_cast<Op>(inst.op)) {
-		case Op::NOP:
+		const OpcodeForm form = formOf(inst.op);
+		switch (form.form) {
+		case Form::Nop:
 			return;
-		case Op::MOV:
+		case Form::Move:
 			return copy(inst.a, inst.b);
-		case Op::JMP:
+		case Form::MoveImmediate:
+			if (const auto& slot = slots_[inst.a]; slot.pin != kNoPin) {
+				emit_.moveImmediate(slot.pin, movedImmediate(inst));
+			} else {
+				emit_.storeImmediate(movedImmediate(inst), Registers::kFrame, offsetOf(inst.a));
+			}
+			return;
+		case Form::Jump:
 			if (const auto target = targetOf(word); target != next) {
 				branchTo(emit_.jump(), target);
 			}
 			return;
-		case Op::RET:
+		case Form::Return:
 			if (inst.a == kNoReg) {
 				emit_.moveImmediate(Registers::kResult, 0);
 			} else {
@@ -1345,58 +1425,53 @@ private:
 				emit_.leaveCaller();
 			}
 			return emit_.ret();
-		case Op::CALL:
+		case Form::Call:
 			return emitCall(inst);
-		case Op::CALL_EXT: {
+		case Form::NativeCall: {
 			const auto& site = program_.callsites[inst.b];
 			return site.native == NativeCall::Dynamic
 			           ? emitHelperCall(site, inst.a, reinterpret_cast<const void*>(&tbcJitExtCall), kNoReg)
 			           : emitNativeCall(site, inst.a, kNoReg);
 		}
-		case Op::CALL_IND: {
+		case Form::IndirectCall: {
 			const auto& site = program_.callsites[inst.c];
 			return site.native == NativeCall::Dynamic
 			           ? emitHelperCall(site, inst.a, reinterpret_cast<const void*>(&tbcJitIndCall), inst.b)
 			           : emitNativeCall(site, inst.a, inst.b);
 		}
-		case Op::CHECK_PENDING:
+		case Form::CheckPending:
 			return emitCheckPending(targetOf(word));
-		default:
-			if (isSelect(inst.op)) {
-				return emitSelect(inst, fn_->code[word + 1]);
+		case Form::Select:
+			return emitSelect(inst, form, fn_->code[word + 1]);
+		case Form::Shift:
+			if (slots_[inst.c].constant) {
+				return emitShift(inst, form);
 			}
-			if (const auto* shift = shiftOf(inst)) {
-				return emitShift(inst, *shift);
+			break;
+		case Form::ArithmeticImmediate:
+			return emitImmediateOperation(inst, form, int32_t {static_cast<int16_t>(inst.c)});
+		case Form::Arithmetic:
+			if (const auto value = immediateOperand(inst, form)) {
+				return emitImmediateOperation(inst, form, *value);
 			}
-			if (inst.op >= opIndex(Op::ADD_imm_i32) && inst.op <= opIndex(Op::MUL_imm_i64)) {
-				const uint32_t index = inst.op - opIndex(Op::ADD_imm_i32); // add, sub, mul; i32, i64
-				return emitImmediateOperation(inst, {static_cast<ImmediateKind>(index / 2), (index & 1) != 0,
-				                                     int32_t {static_cast<int16_t>(inst.c)}});
-			}
-			if (const auto operation = immediateOperation(inst)) {
-				return emitImmediateOperation(inst, *operation);
-			}
-			if (const auto value = scaledImmediate(inst)) {
+			break;
+		case Form::Scaled:
+			if (const auto value = immediateOperand(inst, form)) {
 				const MachineReg to = resultRegister(inst.a, Registers::kTemporaries[0]);
 				emit_.addScaled(to, inRegister(inst.c, Registers::kTemporaries[0]), inst.op - opIndex(Op::ADDR_i64_x1),
 				                *value);
-				write(inst.a, to);
-				return;
+				return write(inst.a, to);
 			}
-			if (comparesIntegers(inst.op)) {
-				if (const auto value = comparedImmediate(inst.op, Op::CJMP_EQ_i32, inst.b)) {
-					return emitCompareAndBranch(inst, *value, word, next);
-				}
+			break;
+		case Form::Compare:
+			if (const auto value = immediateOperand(inst, form)) {
+				return emitCompareAndBranch(inst, *value, word, next);
 			}
-			if (!isMoveImmediate(inst.op)) {
-				return emitStencil(word, next);
-			}
-			if (const auto& slot = slots_[inst.a]; slot.pin != kNoPin) {
-				emit_.moveImmediate(slot.pin, movedImmediate(inst));
-			} else {
-				emit_.storeImmediate(movedImmediate(inst), Registers::kFrame, offsetOf(inst.a));
-			}
+			break;
+		case Form::Stencil:
+			break;
 		}
+		emitStencil(word, next);
 	}
 
 	/// The register that holds a slot: its pin, or `temporary` after a load. Leaves the flags alone.
@@ -1434,32 +1509,32 @@ private:
 		return slot.pin == kNoPin || slot.pinIsFloat ? temporary : slot.pin;
 	}
 
-	void emitShift(const Instr& inst, const ConstantShift& shift) {
+	void emitShift(const Instr& inst, const OpcodeForm& form) {
 		const MachineReg to = resultRegister(inst.a, Registers::kTemporaries[0]);
 		const MachineReg from = inRegister(inst.b, Registers::kTemporaries[0]);
-		const auto amount = static_cast<uint32_t>(slots_[inst.c].bits) & (shift.wide ? 63 : 31);
-		emit_.shiftImmediate(shift.shift, shift.wide, to, from, amount);
+		const auto amount = static_cast<uint32_t>(slots_[inst.c].bits) & (form.wide ? 63 : 31);
+		emit_.shiftImmediate(form.shift, form.wide, to, from, amount);
 		write(inst.a, to);
 	}
 
-	void emitImmediateOperation(const Instr& inst, const ImmediateOperation& operation) {
+	void emitImmediateOperation(const Instr& inst, const OpcodeForm& form, int32_t value) {
 		const MachineReg to = resultRegister(inst.a, Registers::kTemporaries[0]);
 		const MachineReg from = inRegister(inst.b, Registers::kTemporaries[0]);
-		switch (operation.kind) {
+		switch (form.kind) {
 		case ImmediateKind::Add:
 		case ImmediateKind::Subtract:
 			// Always all 64 bits, since nobody reads the upper half of an i32: recent x86-64 processors add a small
 			// constant while they rename the registers, but only to a whole register.
-			emit_.add(true, to, from, operation.kind == ImmediateKind::Add ? operation.value : -operation.value);
+			emit_.add(true, to, from, form.kind == ImmediateKind::Add ? value : -value);
 			break;
 		case ImmediateKind::Multiply:
-			emit_.multiply(operation.wide, to, from, operation.value);
+			emit_.multiply(form.wide, to, from, value);
 			break;
 		default:
-			emit_.logicalImmediate(operation.kind == ImmediateKind::And  ? Logical::And
-			                       : operation.kind == ImmediateKind::Or ? Logical::Or
-			                                                             : Logical::Xor,
-			                       operation.wide, to, from, operation.value);
+			emit_.logicalImmediate(form.kind == ImmediateKind::And  ? Logical::And
+			                       : form.kind == ImmediateKind::Or ? Logical::Or
+			                                                        : Logical::Xor,
+			                       form.wide, to, from, value);
 		}
 		write(inst.a, to);
 	}
@@ -1480,7 +1555,7 @@ private:
 	}
 
 	/// Compare and select without a branch. It has five operands, too many for a stencil per placement.
-	void emitSelect(const Instr& inst, const Instr& values) {
+	void emitSelect(const Instr& inst, const OpcodeForm& form, const Instr& values) {
 		const auto& temporaries = Registers::kTemporaries;
 		Condition condition;
 		const bool isFloatResult = slots_[inst.a].pinIsFloat;
@@ -1516,7 +1591,7 @@ private:
 			const uint32_t index = inst.op - opIndex(Op::SELECT_EQ_i32);
 			condition = static_cast<Condition>(index / 2); // the signed predicates, then the unsigned orderings
 			const MachineReg l = inRegister(inst.b, temporaries[0]);
-			if (const auto value = comparedImmediate(inst.op, Op::SELECT_EQ_i32, inst.c)) {
+			if (const auto value = immediateOf(ImmediateKind::Compare, form.wide, inst.c)) {
 				emit_.compareImmediate((index & 1) != 0, l, *value);
 			} else {
 				emit_.compare((index & 1) != 0, l, inRegister(inst.c, temporaries[1]));
@@ -1554,7 +1629,7 @@ private:
 		if (inst.a != kNoReg) {
 			write(inst.a, Registers::kResult);
 		}
-		restorePins(false, inst.a);
+		restorePins(inst.a);
 	}
 
 	/// Loads an argument of a native call. Pins that are argument registers too may already be overwritten, but the
@@ -1639,7 +1714,7 @@ private:
 				write(dst, Registers::kResult);
 			}
 		}
-		restorePins(true, dst);
+		restorePins(dst);
 	}
 
 	/// Only the bits of its type are defined in the register of a native result.
@@ -1685,7 +1760,7 @@ private:
 		if (dst != kNoReg) {
 			loadPin(dst);
 		}
-		restorePins(true, dst);
+		restorePins(dst);
 	}
 
 	/// Branches if the innermost exception frame has a pending exception (exceptionPending).
@@ -1705,20 +1780,22 @@ private:
 			whyNot_ = "unknown opcode";
 			return;
 		}
-		const auto& operands = operandsOf(inst.op);
-		const OperandUse uses[] = {operands.a, operands.b, operands.c, operands.d};
+		const OpcodeOperands& operands = kOperands[inst.op];
 		const uint16_t regs[] = {inst.a, inst.b, inst.c,
-		                         operands.d.role != OperandRole::None ? fn_->code[word + 1].a : kNoReg};
-		const bool updates = uses[0].role == OperandRole::ReadWrite;
-		const bool writes = uses[0].role == OperandRole::Write || updates;
-
-		bool inPin[4];
+		                         (operands.registers & 8) != 0 ? fn_->code[word + 1].a : kNoReg};
+		MachineReg pins[] = {kNoPin, kNoPin, kNoPin, kNoPin};
+		uint32_t pinned = 0; // the operands in registers, like `operands.registers`
+		for (uint32_t left = operands.registers; left != 0; left &= left - 1) {
+			const auto i = static_cast<uint32_t>(std::countr_zero(left));
+			pins[i] = slots_[regs[i]].pin;
+			pinned |= uint32_t {pins[i] != kNoPin} << i;
+		}
 		bool anyInt = false, anyFloat = false;
-		for (int i = 0; i < 4; ++i) {
-			const bool isRegister = uses[i].role != OperandRole::None && uses[i].role != OperandRole::Immediate;
-			inPin[i] = isRegister && isPinned(regs[i]);
-			if (inPin[i] && uses[i].cls == RegClass::None) {
-				(slots_[regs[i]].pinIsFloat ? anyFloat : anyInt) = true;
+		if (inst.op == opIndex(Op::SELECT)) { // copies slots of either kind
+			for (const uint32_t i : {0, 2, 3}) {
+				if ((pinned >> i & 1) != 0) {
+					(slots_[regs[i]].pinIsFloat ? anyFloat : anyInt) = true;
+				}
 			}
 		}
 		const uint32_t op = anyFloat ? kSelectFloat : inst.op;
@@ -1726,37 +1803,32 @@ private:
 		const StencilRow* row = nullptr;
 		bool loadResult = false;
 		if (!(anyInt && anyFloat)) {
-			auto place = inPin[0] ? Place::Register : Place::Memory;
-			if (writes && inPin[0]) {
-				int shared = 0;
-				for (int i = 1; i < 4; ++i) {
-					if (inPin[i] && regs[i] == regs[0]) {
-						place = static_cast<Place>(static_cast<int>(Place::SameAsB) + i - 1);
-						++shared;
-					}
-				}
-				if (shared > 1) {
-					// the stencils expect that the other operands are in other registers than the result
-					place = Place::Memory;
-					loadResult = true;
-				}
+			auto place = (pinned & 1) != 0 ? Place::Register : Place::Memory;
+			if (operands.writes && (pinned & 1) != 0) {
+				// the operands in the same register as the result; the stencils expect at most one
+				const uint32_t shared =
+				    pinned >> 1 & (uint32_t {regs[1] == regs[0]} | uint32_t {regs[2] == regs[0]} << 1 |
+				                   uint32_t {regs[3] == regs[0]} << 2);
+				static constexpr Place kPlaces[] = {Place::Register, Place::SameAsB, Place::SameAsC, Place::Memory,
+				                                    Place::SameAsD,  Place::Memory,  Place::Memory,  Place::Memory};
+				place = kPlaces[shared];
+				loadResult = place == Place::Memory;
 			}
 			// (an opcode that also reads its result has no stencils for a shared register)
-			row = updates && loadResult ? nullptr
-			                            : stencils_.find(op, placementCode(place, inPin[1], inPin[2], inPin[3]));
-			if (row == nullptr && writes && !updates && place != Place::Memory) {
+			row = operands.updates && loadResult ? nullptr : stencils_.find(op, placementCode(place, pinned >> 1));
+			if (row == nullptr && operands.writes && !operands.updates && place != Place::Memory) {
 				loadResult = true;
-				row = stencils_.find(op, placementCode(Place::Memory, inPin[1], inPin[2], inPin[3]));
+				row = stencils_.find(op, placementCode(Place::Memory, pinned >> 1));
 			}
 		}
 		if (row == nullptr) {
-			for (int i = 0; i < 4; ++i) {
-				if (inPin[i] && uses[i].role != OperandRole::Write) {
+			for (uint32_t i = 0; i < 4; ++i) {
+				if ((pinned & operands.reads & 1u << i) != 0) {
 					writeBack(regs[i]);
 				}
 			}
-			loadResult = writes && inPin[0];
-			row = stencils_.find(inst.op, placementCode(Place::Memory, false, false, false));
+			loadResult = operands.writes && (pinned & 1) != 0;
+			row = stencils_.find(inst.op, placementCode(Place::Memory, 0));
 			if (row == nullptr) {
 				whyNot_ = std::string("no stencil for opcode ") + opName(static_cast<Op>(inst.op));
 				return;
@@ -1769,15 +1841,14 @@ private:
 		if (otherwise >= fn_->code.size()) {
 			throw RuntimeException("tbc-jit: continuation outside function");
 		}
-		if (inPin[0] && !loadResult && slots_[regs[0]].pinIsFloat && writes &&
-		    !(inPin[1] && slots_[regs[1]].pin == slots_[regs[0]].pin && slots_[regs[1]].pinIsFloat) &&
-		    inst.op >= opIndex(Op::CAST_i8_i8) && inst.op <= opIndex(Op::CAST_f64_f64)) {
-			emit_.breakDependency(slots_[regs[0]].pin);
+		if (inst.op >= opIndex(Op::CAST_i8_i8) && inst.op <= opIndex(Op::CAST_f64_f64) && (pinned & 1) != 0 &&
+		    !loadResult && slots_[regs[0]].pinIsFloat && !(pins[1] == pins[0] && slots_[regs[1]].pinIsFloat)) {
+			emit_.breakDependency(pins[0]);
 		}
 		if (isCompareAndBranch && targetOf(word) <= word) {
 			emit_.alignLoopEnd(row->size, words_[targetOf(word)]);
 		}
-		copyStencil(*row, regs, uses[2].role == OperandRole::Immediate, word, otherwise);
+		copyStencil(*row, regs, pins, operands.immediate, word, otherwise);
 		if (loadResult) {
 			loadPin(regs[0]);
 		}
@@ -1786,19 +1857,19 @@ private:
 		}
 	}
 
-	void copyStencil(const StencilRow& row, const uint16_t (&regs)[4], [[maybe_unused]] bool cIsImmediate,
-	                 uint32_t word, uint32_t otherwise) {
-		const auto& table = stencils_.table();
+	void copyStencil(const StencilRow& row, const uint16_t (&regs)[4], const MachineReg (&pins)[4],
+	                 [[maybe_unused]] bool cIsImmediate, uint32_t word, uint32_t otherwise) {
+		const StencilTable& table = stencils_.table();
 		const uint32_t start = code_.size();
-		uint8_t* to = code_.append(row.size);
-		std::memcpy(to, table.code + row.code, row.size);
-		for (uint32_t i = 0; i < row.holeCount; ++i) {
-			const auto hole = table.holes[row.holes + i];
+		// by blocks, since hardly any stencil is longer than one
+		uint8_t* to = code_.makeRoom(row.size + kStencilPadding);
+		for (uint32_t i = 0; i < row.size; i += kStencilPadding) {
+			std::memcpy(to + i, table.code + row.code + i, kStencilPadding);
+		}
+		code_.append(row.size);
+		for (const StencilHole hole : std::span(table.holes + row.holes, row.holeCount)) {
 			uint8_t* at = to + hole.offset();
 			const auto field = static_cast<uint32_t>(hole.sym());
-			const auto machineRegister = [&] {
-				return slots_[regs[field]].pin;
-			};
 			const auto immediate = [&] {
 				return int32_t {static_cast<int16_t>(regs[2])};
 			};
@@ -1818,17 +1889,14 @@ private:
 				}
 				break;
 			case HoleKind::X64RegLow:
-			case HoleKind::X64RegIndex:
-			case HoleKind::X64RegHigh: {
-				const auto pin = machineRegister();
-				const bool isLow = hole.kind() == HoleKind::X64RegLow;
-				*at |= static_cast<uint8_t>((pin & 7) << (isLow ? 0 : 3));
-				if (pin >= 8) {
-					const uint8_t rexBit = isLow ? 1 : hole.kind() == HoleKind::X64RegIndex ? 2 : 4;
-					at[-hole.addend()] |= rexBit;
-				}
+				setRegister(at, pins[field], 0, 1, hole.addend());
 				break;
-			}
+			case HoleKind::X64RegIndex:
+				setRegister(at, pins[field], 3, 2, hole.addend());
+				break;
+			case HoleKind::X64RegHigh:
+				setRegister(at, pins[field], 3, 4, hole.addend());
+				break;
 #else
 			case HoleKind::A64Branch26:
 				branchTo(start + hole.offset(), hole.sym() == HoleSym::Target ? targetOf(word) : otherwise);
@@ -1854,7 +1922,7 @@ private:
 				break;
 			}
 			case HoleKind::A64Reg:
-				setBits(at, uint32_t {machineRegister()} << hole.addend());
+				setBits(at, uint32_t {pins[field]} << hole.addend());
 				break;
 #endif
 			default:
@@ -1863,7 +1931,13 @@ private:
 		}
 	}
 
-#if defined(__aarch64__)
+#if defined(__x86_64__)
+	/// Writes the low bits of a register number to the byte at `at` and the highest one to the REX prefix.
+	static void setRegister(uint8_t* at, MachineReg reg, uint32_t shift, uint8_t rexBit, int32_t distanceToRex) {
+		*at |= static_cast<uint8_t>((reg & 7) << shift);
+		at[-distanceToRex] |= reg >= 8 ? rexBit : 0;
+	}
+#elif defined(__aarch64__)
 	static void setBits(uint8_t* at, uint32_t bits) {
 		uint32_t instruction;
 		std::memcpy(&instruction, at, sizeof(instruction));
@@ -1926,19 +2000,21 @@ private:
 		bool calls;
 	};
 	std::vector<ColdRegion> regions_;
-	std::vector<int32_t> depthChange_;
+	std::vector<uint32_t> headers_;                          // the words that loops start at
+	std::vector<std::pair<uint32_t, int32_t>> depthChanges_; // word, by how much
 	std::vector<uint16_t> candidates_;
 	std::vector<SlotInfo> loopSlots_; // the uses in one loop, and the pins there
 	std::vector<uint16_t> touched_;   // the slots that it uses
 	std::vector<float> best_;
 	std::vector<uint32_t> entered_;
 	std::vector<size_t> stackArguments_;
+	std::vector<PinnedRange> lostPins_; // of the call that is emitted
 };
 
 } // namespace
 
 std::unique_ptr<TBCJitCode> stitchProgram(const TBCProgram& program, std::string* whyNot) {
-	return Stitcher(program, resolvedStencils()).run(whyNot);
+	return Stitcher(program, kStencils).run(whyNot);
 }
 
 #else

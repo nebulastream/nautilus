@@ -45,14 +45,23 @@ public:
 	uint8_t* data() {
 		return bytes_.get();
 	}
-	/// Makes room for `count` more bytes and returns where to write them.
-	uint8_t* append(uint32_t count) {
-		if (capacity_ - size_ < count) {
+	/// Where the next bytes go to. There is room for `count` of them, which are not part of the code yet.
+	uint8_t* makeRoom(uint32_t count) {
+		if (capacity_ - size_ < count) [[unlikely]] {
 			grow(count);
 		}
-		uint8_t* at = bytes_.get() + size_;
+		return bytes_.get() + size_;
+	}
+	/// Appends `count` bytes and returns where to write them.
+	uint8_t* append(uint32_t count) {
+		uint8_t* at = makeRoom(count);
 		size_ += count;
 		return at;
+	}
+	/// Appends the lowest `count` bytes, of up to 8.
+	void append(uint64_t bytes, uint32_t count) {
+		std::memcpy(makeRoom(sizeof(bytes)), &bytes, sizeof(bytes));
+		size_ += count;
 	}
 	void shrink(uint32_t count) {
 		size_ -= count;
@@ -187,17 +196,9 @@ public:
 		if (to == from) {
 			registers(0, wide, isShort ? 0x83 : 0x81, 0, to);
 		} else {
-			opcode(0, wide, 0x8D, to, from); // lea to, [from + value]
-			put8(static_cast<uint8_t>((isShort ? 0x40 : 0x80) | (to & 7) << 3 | (from & 7)));
-			if ((from & 7) == 4) {
-				put8(0x24);
-			}
+			based(0, wide, 0x8D, to, from, isShort); // lea to, [from + value]
 		}
-		if (isShort) {
-			put8(static_cast<uint8_t>(value));
-		} else {
-			put32(value);
-		}
+		putImmediate(value, isShort);
 	}
 	void multiply(bool wide, MachineReg to, MachineReg from, int32_t value) {
 		if (value > 0 && std::has_single_bit(static_cast<uint32_t>(value))) {
@@ -206,19 +207,15 @@ public:
 		}
 		if (value == 3 || value == 5 || value == 9) {
 			// lea to, [from + from * (value - 1)]; this form of the base cannot name rbp and r13, which hold no values
-			put8(static_cast<uint8_t>(0x40 | (wide ? 8 : 0) | (to >= 8 ? 4 : 0) | (from >= 8 ? 3 : 0)));
-			put8(0x8D);
-			put8(static_cast<uint8_t>(0x04 | (to & 7) << 3));
-			put8(static_cast<uint8_t>((value == 3 ? 0x40 : value == 5 ? 0x80 : 0xC0) | (from & 7) << 3 | (from & 7)));
-			return;
+			return put(0x40 | (wide ? 8 : 0) | (to >= 8 ? 4 : 0) | (from >= 8 ? 3 : 0), 0x8D, 0x04 | (to & 7) << 3,
+			           (value == 3   ? 0x40
+			            : value == 5 ? 0x80
+			                         : 0xC0) |
+			               (from & 7) << 3 | (from & 7));
 		}
 		const bool isShort = value >= -128 && value < 128;
 		registers(0, wide, isShort ? 0x6B : 0x69, to, from);
-		if (isShort) {
-			put8(static_cast<uint8_t>(value));
-		} else {
-			put32(value);
-		}
+		putImmediate(value, isShort);
 	}
 	/// Before a conversion into a floating-point register, which keeps the upper half of the old value and so would
 	/// wait for it.
@@ -263,15 +260,13 @@ public:
 		}
 		const bool doubles = shift == 1; // [from + from + value]: a scaled index takes a cycle longer
 		const bool isShort = doubles && value >= -128 && value < 128;
-		put8(static_cast<uint8_t>(0x48 | (to >= 8 ? 4 : 0) | (from >= 8 ? (doubles ? 3 : 2) : 0)));
-		put8(0x8D);
-		put8(static_cast<uint8_t>((isShort ? 0x44 : doubles ? 0x84 : 0x04) | (to & 7) << 3));
-		put8(static_cast<uint8_t>((doubles ? 0 : shift << 6) | (from & 7) << 3 | (doubles ? from & 7 : 5)));
-		if (isShort) {
-			put8(static_cast<uint8_t>(value));
-		} else {
-			put32(value);
-		}
+		put(0x48 | (to >= 8 ? 4 : 0) | (from >= 8 ? (doubles ? 3 : 2) : 0), 0x8D,
+		    (isShort   ? 0x44
+		     : doubles ? 0x84
+		               : 0x04) |
+		        (to & 7) << 3,
+		    (doubles ? 0 : shift << 6) | (from & 7) << 3 | (doubles ? from & 7 : 5));
+		putImmediate(value, isShort);
 	}
 	void compareImmediate(bool wide, MachineReg l, int32_t value) {
 		arithmeticImmediate(7, wide, l, value);
@@ -342,12 +337,10 @@ public:
 
 	/// Each jump returns the offset of its field for `patchJump`.
 	uint32_t jump() {
-		put8(0xE9);
-		return put32(0);
+		return jumpField(0xE9, 1);
 	}
 	uint32_t call() {
-		put8(0xE8);
-		return put32(0);
+		return jumpField(0xE8, 1);
 	}
 	/// Compares and jumps if the scratch register is above [base + offset] (unsigned).
 	uint32_t jumpIfScratchAbove(MachineReg base, int64_t offset) {
@@ -446,10 +439,14 @@ private:
 	void put8(uint8_t byte) {
 		*code_.append(1) = byte;
 	}
-	uint32_t put32(int32_t value) {
-		const auto at = code_.size();
+	void put(uint32_t first, uint32_t second, uint32_t third, uint32_t fourth) {
+		code_.append(first | second << 8 | third << 16 | fourth << 24, 4);
+	}
+	void put32(int32_t value) {
 		std::memcpy(code_.append(4), &value, 4);
-		return at;
+	}
+	void putImmediate(int32_t value, bool isShort) {
+		code_.append(static_cast<uint32_t>(value), isShort ? 1 : 4);
 	}
 	static int32_t checked(int64_t value) {
 		if (value < std::numeric_limits<int32_t>::min() || value > std::numeric_limits<int32_t>::max()) {
@@ -457,37 +454,36 @@ private:
 		}
 		return static_cast<int32_t>(value);
 	}
-	/// Prefix, REX and opcode (0x0Fxx: two bytes).
-	void opcode(uint8_t prefix, bool wide, uint32_t code, MachineReg reg, MachineReg rm) {
-		if (prefix != 0) {
-			put8(prefix);
-		}
-		const auto rex = static_cast<uint8_t>((wide ? 8 : 0) | (reg >= 8 ? 4 : 0) | (rm >= 8 ? 1 : 0));
+	/// Prefix, REX, opcode (0x0Fxx: two bytes) and a byte ModRM of the given mode, then a byte SIB if the base needs
+	/// it.
+	void instruction(uint8_t prefix, bool wide, uint32_t code, MachineReg reg, MachineReg rm, uint32_t mode, bool sib) {
+		const uint32_t operands = mode | (reg & 7u) << 3 | (rm & 7u) | (sib ? 0x2400 : 0); // SIB: only a base
+		uint64_t bytes = code > 0xFF ? 0x0F | uint64_t {code & 0xFF} << 8 | uint64_t {operands} << 16
+		                             : code | uint64_t {operands} << 8;
+		uint32_t count = (code > 0xFF ? 3 : 2) + (sib ? 1 : 0);
+		const uint32_t rex = (wide ? 8 : 0) | (reg >= 8 ? 4 : 0) | (rm >= 8 ? 1 : 0);
 		if (rex != 0) {
-			put8(0x40 | rex);
+			bytes = bytes << 8 | 0x40 | rex;
+			++count;
 		}
-		if (code > 0xFF) {
-			put8(0x0F);
+		if (prefix != 0) {
+			bytes = bytes << 8 | prefix;
+			++count;
 		}
-		put8(static_cast<uint8_t>(code));
+		code_.append(bytes, count);
 	}
 	void registers(uint8_t prefix, bool wide, uint32_t code, MachineReg reg, MachineReg rm) {
-		opcode(prefix, wide, code, reg, rm);
-		put8(static_cast<uint8_t>(0xC0 | (reg & 7) << 3 | (rm & 7)));
+		instruction(prefix, wide, code, reg, rm, 0xC0, false);
+	}
+	/// The part of an instruction in front of the displacement from `base`.
+	void based(uint8_t prefix, bool wide, uint32_t code, MachineReg reg, MachineReg base, bool isShort) {
+		instruction(prefix, wide, code, reg, base, isShort ? 0x40 : 0x80, (base & 7) == 4);
 	}
 	void memory(uint8_t prefix, bool wide, uint32_t code, MachineReg reg, MachineReg base, int64_t offset) {
 		const auto displacement = checked(offset);
-		opcode(prefix, wide, code, reg, base);
 		const bool isShort = displacement >= -128 && displacement < 128;
-		put8(static_cast<uint8_t>((isShort ? 0x40 : 0x80) | (reg & 7) << 3 | (base & 7)));
-		if ((base & 7) == 4) {
-			put8(0x24);
-		}
-		if (isShort) {
-			put8(static_cast<uint8_t>(displacement));
-		} else {
-			put32(displacement);
-		}
+		based(prefix, wide, code, reg, base, isShort);
+		putImmediate(displacement, isShort);
 	}
 	/// In the order of `Condition`; the lowest bit negates one.
 	static constexpr uint8_t kConditionCodes[] = {0x4, 0x5, 0xC, 0xE, 0xF, 0xD, 0x2, 0x6, 0x7, 0x3, 0, 0, 0x7, 0x3};
@@ -495,16 +491,15 @@ private:
 	void arithmeticImmediate(MachineReg operation, bool wide, MachineReg to, int32_t value) {
 		const bool isShort = value >= -128 && value < 128;
 		registers(0, wide, isShort ? 0x83 : 0x81, operation, to);
-		if (isShort) {
-			put8(static_cast<uint8_t>(value));
-		} else {
-			put32(value);
-		}
+		putImmediate(value, isShort);
 	}
 	uint32_t conditionalJump(uint8_t condition) {
-		put8(0x0F);
-		put8(condition);
-		return put32(0);
+		return jumpField(0x0F | uint64_t {condition} << 8, 2);
+	}
+	/// An opcode of `count` bytes and 32 bits to patch.
+	uint32_t jumpField(uint64_t opcode, uint32_t count) {
+		code_.append(opcode, count + 4);
+		return code_.size() - 4;
 	}
 
 	CodeBuffer& code_;

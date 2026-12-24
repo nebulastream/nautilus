@@ -53,8 +53,8 @@ Cross-compilation needs no sysroots — the stencil TU is freestanding.
    unexpected relocation kind, undefined symbol, section or use of the frame
    pointer is a hard error at generation time, so compiler-output surprises can
    never reach the runtime.
-4. The `.inc` tables are emitted keyed by opcode *name*. The runtime resolves
-   names against the current `Op` enum, so a stale table degrades safely: a
+4. The `.inc` tables are emitted keyed by opcode *name*. `TBCStencils.cpp`
+   resolves the names against the current `Op` enum when it is compiled, so a stale table degrades safely: a
    program touching an opcode with no stencil falls back to the interpreter
    (see `TBCStitcher.cpp`'s bail-out), it never mis-executes.
 

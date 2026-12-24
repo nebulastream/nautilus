@@ -2,11 +2,12 @@
 
 #include "nautilus/compiler/backends/tbc/TBCOpcodes.hpp"
 #include "nautilus/compiler/backends/tbc/jit/TBCStencilRuntime.hpp"
-#include <vector>
+#include <array>
+#include <cstddef>
 
 namespace nautilus::compiler::tbc::jit {
 
-enum class RegClass : uint8_t { None, Int, Float };
+enum class RegClass : uint8_t { None = 0, Int = 1, Float = 2 };
 
 /// How an opcode uses one of its instruction fields. An untyped operand (SELECT) has the class None.
 enum class OperandRole : uint8_t { None, Read, Write, ReadWrite, Immediate };
@@ -17,9 +18,15 @@ struct OperandUse {
 /// The operands of an opcode with a stencil, by field: a, b, c, and d for field a of the second word.
 struct OpcodeOperands {
 	OperandUse a, b, c, d;
+	// what follows from them
+	uint8_t registers = 0;  // the ones that a stencil can have in a register: bits 0 to 3 for a to d
+	uint8_t reads = 0;      // the ones that it reads from one, or from a slot
+	bool writes = false;    // field a
+	bool updates = false;   // field a, after reading it
+	bool immediate = false; // field c
 };
 
-const OpcodeOperands& operandsOf(uint16_t op);
+extern const std::array<OpcodeOperands, kOpCount> kOperands; // by opcode
 
 /// The index of the SELECT stencils for values in floating-point registers.
 constexpr uint32_t kSelectFloat = kOpCount;
@@ -27,7 +34,7 @@ constexpr uint32_t kSelectFloat = kOpCount;
 /// The generated stencils, resolved against the current Op enum by opcode name.
 class ResolvedStencils {
 public:
-	explicit ResolvedStencils(const StencilTable* table);
+	constexpr explicit ResolvedStencils(const StencilTable* table);
 
 	/// False when no stencil table exists for this target (JIT unavailable).
 	bool valid() const {
@@ -45,9 +52,11 @@ public:
 private:
 	static constexpr uint16_t kMissing = 0xFFFF;
 	const StencilTable* table_;
-	std::vector<uint16_t> index_;
+	std::array<uint16_t, size_t {kOpCount + 1} * kPlacementCount> index_ {};
 };
 
-const ResolvedStencils& resolvedStencils();
+/// Built by the compiler: matching the names takes as long as stitching a program of a thousand instructions, which a
+/// process that compiles a few small functions would notice.
+extern const ResolvedStencils kStencils;
 
 } // namespace nautilus::compiler::tbc::jit

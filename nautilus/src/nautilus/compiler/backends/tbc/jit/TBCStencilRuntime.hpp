@@ -69,9 +69,10 @@ enum class Place : uint8_t {
 };
 
 constexpr uint32_t kPlacementCount = 40;
-/// The index of a placement (build_stencils.py: placement_code); b, c and d: whether the operand is in a register.
-constexpr uint32_t placementCode(Place a, bool b, bool c, bool d) {
-	return static_cast<uint32_t>(a) + 5 * (uint32_t {b} + 2 * (uint32_t {c} + 2 * uint32_t {d}));
+/// The index of a placement (build_stencils.py: placement_code); bits 0 to 2 of
+/// `registers`: whether b, c and d are in one.
+constexpr uint32_t placementCode(Place a, uint32_t registers) {
+	return static_cast<uint32_t>(a) + 5 * registers;
 }
 
 /// The ranges of one stencil in StencilTable::code and StencilTable::holes.
@@ -82,12 +83,15 @@ struct StencilRow {
 	uint16_t holeCount;
 };
 
+/// How many bytes of StencilTable::code follow the last stencil, so that one can be copied by blocks of this size.
+constexpr uint32_t kStencilPadding = 16;
+
 struct StencilVariant {
 	uint16_t placement;
 	uint16_t stencil;
 };
 
-/// The variants of one opcode, by name: the runtime resolves the names against the current Op enum, so a stale
+/// The variants of one opcode, by name: TBCStencils.cpp resolves the names against the current Op enum, so a stale
 /// generated table degrades (missing stencil => interpreter fallback) and never mis-executes.
 struct StencilOpcode {
 	const char* name;
