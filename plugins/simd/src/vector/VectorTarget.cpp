@@ -143,6 +143,8 @@ VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& opt
 		isa = Isa::Avx2;
 	}
 	target.bytes = bytesOf(isa);
+	// (measured on Neoverse cores: from 0.3 to 2 times the speed of the scalar loop, mostly below 1)
+	target.slowLanes = isa == Isa::Neon && wanted != "neon" && backend != "tbc";
 	if (!options.getOptionOrDefault<bool>(std::string(backend) + ".enableIntrinsics", true)) {
 		target.bytes = 0;
 	} else if (backend == "mlir") {

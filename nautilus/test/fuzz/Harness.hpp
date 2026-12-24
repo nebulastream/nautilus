@@ -207,9 +207,15 @@ inline std::vector<Config> configs() {
 	     }) {
 		asmjitPeers.push_back({"asmjit", label, [option](engine::Options& o) { o.setOption(option, false); }});
 	}
-	asmjitPeers.push_back({"asmjit", "nir-vectorize-avx2", [](engine::Options& o) {
+	// (the vectors that `nir-vectorize` does not use)
+#if defined(__aarch64__) || defined(_M_ARM64)
+	const std::string isa = "neon";
+#else
+	const std::string isa = "avx2";
+#endif
+	asmjitPeers.push_back({"asmjit", "nir-vectorize-" + isa, [isa](engine::Options& o) {
 		                       o.setOption("simd.vectorize", true);
-		                       o.setOption("simd.isa", std::string("avx2"));
+		                       o.setOption("simd.isa", isa);
 	                       }});
 	asmjitPeers.push_back({"asmjit", "licm-cse", legacy([](engine::Options& o) {
 		                       o.setOption("ir.enableLICM", true);

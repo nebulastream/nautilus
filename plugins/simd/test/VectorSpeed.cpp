@@ -81,11 +81,44 @@ val<int64_t> fiveCompares(val<int32_t*> key, val<double*> price, val<double*> di
 	return static_cast<val<int64_t>>(sum);
 }
 
-constexpr std::array<std::pair<const char*, Kernel>, 5> KERNELS {{{"append rows", append},
+val<int64_t> count(val<int32_t*> key, val<double*>, val<double*>, val<int64_t*>, val<int64_t> n, val<int32_t> bound) {
+	val<int64_t> kept = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		if (key[i] < bound) {
+			kept = kept + 1;
+		}
+	}
+	return kept;
+}
+
+val<int64_t> sumOfKeys(val<int32_t*> key, val<double*>, val<double*>, val<int64_t*>, val<int64_t> n,
+                       val<int32_t> bound) {
+	val<int32_t> sum = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		if (key[i] < bound) {
+			sum = sum + key[i];
+		}
+	}
+	return static_cast<val<int64_t>>(sum);
+}
+
+val<int64_t> productOfColumns(val<int32_t*>, val<double*> price, val<double*> discount, val<int64_t*> memory,
+                              val<int64_t> n, val<int32_t>) {
+	auto out = static_cast<val<double*>>(static_cast<val<void*>>(memory));
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		out[i] = val<double>(price[i]) * discount[i];
+	}
+	return n;
+}
+
+constexpr std::array<std::pair<const char*, Kernel>, 8> KERNELS {{{"append rows", append},
                                                                   {"append product", appendProduct},
                                                                   {"sum of integers", sumOfIntegers},
                                                                   {"sum of doubles", sumOfDoubles},
-                                                                  {"five compares", fiveCompares}}};
+                                                                  {"five compares", fiveCompares},
+                                                                  {"count", count},
+                                                                  {"sum of the key", sumOfKeys},
+                                                                  {"no filter", productOfColumns}}};
 constexpr int64_t ROWS = 32768;
 
 /// The best of `rounds` runs of each function in ns. They take turns, so that a busy machine slows down both.
@@ -163,6 +196,7 @@ int main(int argc, char** argv) {
 	if (backends.empty()) {
 		backends = {"asmjit", "mlir"};
 	}
+	// (loops that the pass leaves alone on this CPU have a speedup of 1)
 	std::printf("vectors of up to %zu bytes, %lld rows\n", nautilus::RuntimeSimdWidth(),
 	            static_cast<long long>(nautilus::engine::ROWS));
 	for (const auto& backend : backends) {

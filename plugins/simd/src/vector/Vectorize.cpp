@@ -142,7 +142,8 @@ struct Memory {
 
 struct Found {
 	bool skip = false, filter = false, append = false, gather = false, column = false, orderedSum = false,
-	     filteredSum = false, groups = false, calls = false;
+	     filteredSum = false, groups = false, calls = false,
+	     laneByLane = false; ///< masked accesses, packed stores, gathers and ordered sums
 	size_t checks = 0;
 };
 
@@ -1438,6 +1439,7 @@ private:
 				}
 				return uniform(v, type);
 			}
+			found_.laneByLane = true;
 			v = vector(VOp::Gather, vectorOf(elem), asPtr(address.base), splat(TypeId::I64, 0), mask);
 		} else if (address.lanes.empty() && address.perRow == size && address.base != NONE) {
 			found_.column = true;
@@ -1448,6 +1450,7 @@ private:
 			loads_.push_back(range);
 			loads_.back().behindStore = !stores_.empty();
 			const Ref p = column(address);
+			found_.laneByLane |= mask != NONE;
 			v = mask == NONE ? vector(VOp::Load, vectorOf(elem), p) : vector(VOp::LoadMasked, vectorOf(elem), p, mask);
 		} else {
 			if (address.lanes.empty()) {
@@ -1530,6 +1533,7 @@ private:
 				conflict_ = conflict_ == NONE ? hit : maskOr(conflict_, hit);
 			}
 		}
+		found_.laneByLane = true;
 		const Ref v = vector(VOp::Gather, vectorOf(elem), base, offset, on);
 		memory_.gathered.set(v, {address.base, address.perRow, address.lanes});
 		return v;
@@ -1570,7 +1574,7 @@ private:
 				bad("writes through a running state");
 				return;
 			}
-			found_.append = true;
+			found_.append = found_.laneByLane = true;
 			appendMask_.emplace_back(stores_.size(), mask);
 			stores_.push_back({address.base, 0, size, address.perState, address.state});
 			const Ref p = appendAddress(address.base, address.perState, state_[address.state], body_);
@@ -1582,6 +1586,7 @@ private:
 			found_.column = true;
 			stores_.push_back({address.base, address.perRow, size});
 			const Ref p = column(address);
+			found_.laneByLane |= mask != NONE;
 			mask == NONE ? write(VOp::Store, p, v, 0) : write(VOp::StoreMasked, p, v, mask);
 			return;
 		}
@@ -1594,7 +1599,7 @@ private:
 			bad("writes to computed addresses (group updates)");
 			return;
 		}
-		found_.groups = true;
+		found_.groups = found_.laneByLane = true;
 		const auto [base, offset] = offsets(address);
 		if (offset == NONE) {
 			return;
@@ -1702,7 +1707,7 @@ private:
 					keep.sum = u.value;
 					keep.extremeMask = u.mask;
 				} else if (isFloat) {
-					found_.orderedSum = keep.ordered = true;
+					found_.orderedSum = found_.laneByLane = keep.ordered = true;
 					found_.filteredSum |= u.mask != NONE;
 					// one value after the other, as in the original loop. A row that is off adds as well: that takes no
 					// longer than in a loop that keeps all rows, and needs no branch and no memory.
@@ -1878,6 +1883,11 @@ private:
 		}
 		if (config_.target.vectorizesItself && !found_.filter && !found_.append && !found_.gather && !found_.groups) {
 			bad("a plain column loop, which the backend vectorizes");
+			return false;
+		}
+		if (config_.target.slowLanes && found_.laneByLane) {
+			bad("goes lane by lane through the rows it keeps, which is slower than the loop with the vectors of this "
+			    "CPU");
 			return false;
 		}
 		if (windows_ != 0 && !found_.filter && !found_.append) {

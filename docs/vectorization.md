@@ -57,8 +57,14 @@ division that only an `if` around the call keeps from dividing by zero.
 Put the hints of the [specialization plugin](specialization.md) ahead of the loop: a `nautilus_assume` inside it is a
 call for every row, and the loop stays as it is.
 
-Some loops are recognised but left alone, because vectors do not make them faster: loops that only add floats, and with
-the `mlir` backend loops over columns without a filter, append or lookup, which LLVM vectorizes itself.
+Some loops are recognised but left alone, because vectors do not make them faster:
+
+- loops that only add floats;
+- with the `mlir` backend, loops over columns that LLVM vectorizes itself: those without a filter, append or lookup;
+- on **ARM CPUs with NEON**, loops with an append, a lookup, a sum of floats, or a load or store under a filter. NEON has
+  no instructions for them, so a step would go through its 2 or 4 rows one by one. Measured on the ARM machines of the
+  CI, such loops had 0.3 to 2 times the speed of the scalar loop, and mostly less than 1. What is left are filtered
+  counts, sums, minimum and maximum of integer columns that are read for every row, and arithmetic on columns.
 
 ## When it pays off
 
@@ -73,6 +79,9 @@ The scalar loop is slow when the CPU cannot predict which rows a filter keeps, a
 | sum of integers | 1.8 | 3.0 | 7.5 | 22 | 6.2 | 2.7 | 2.7 |
 | sum of doubles | 2.0 | 1.5 | 1.7 | 6.1 | 1.8 | 1.0 | 1.0 |
 | sum of doubles behind five compares on three columns | 1.4 | 1.3 | 2.1 | 5.0 | 2.8 | 2.2 | 2.0 |
+| count of the kept rows | 4.7 | 4.7 | 4.7 | 4.7 | 4.8 | 4.8 | 4.7 |
+| sum of the column that is filtered | 7.9 | 8.8 | 9.4 | 8.5 | 8.4 | 8.3 | 7.7 |
+| product of two columns, no filter | 1.7 | 1.8 | 1.9 | 1.7 | 1.6 | 1.8 | 1.8 |
 
 - When **no row of a step passes the filters**, the rest of the step is skipped if it is expensive: lookups, sums of
   floats, a few columns. The note of the pass then says `skips steps without a row`. A cheap rest is not worth the

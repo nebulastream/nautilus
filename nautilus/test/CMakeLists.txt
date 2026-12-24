@@ -65,10 +65,15 @@ function(nautilus_nir_run_tests directory)
             add_test(NAME nir-run-asmjit-optional-${name}
                     COMMAND nautilus-nir-run --backend=asmjit --option=ir.inline=true --option=ir.enableLICM=true
                     --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} ${file})
-            add_test(NAME nir-run-asmjit-optional-avx2-${name}
+            # the vectors that `auto` does not use here
+            set(NIR_RUN_ISA avx2)
+            if (CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
+                set(NIR_RUN_ISA neon)
+            endif ()
+            add_test(NAME nir-run-asmjit-optional-${NIR_RUN_ISA}-${name}
                     COMMAND nautilus-nir-run --backend=asmjit --option=ir.inline=true --option=ir.enableLICM=true
                     --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE}
-                    --option=simd.isa=avx2 ${file})
+                    --option=simd.isa=${NIR_RUN_ISA} ${file})
         endif ()
         if (ENABLE_TBC_JIT)
             add_test(NAME nir-run-tbc-jit-${name}

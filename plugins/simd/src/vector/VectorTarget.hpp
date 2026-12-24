@@ -22,6 +22,9 @@ struct VectorTarget {
 	uint32_t bytes = 0;
 	/// The backend vectorizes plain column loops itself: only what it cannot do (filters, appends, gathers) pays.
 	bool vectorizesItself = false;
+	/// The CPU has no masked loads, compressing stores or gathers, and a step only a few rows: loops that need them are
+	/// slower with vectors, and the vectorizer leaves them alone.
+	bool slowLanes = false;
 	/// `Memory`: the number of lanes from which a call costs less than an instruction for each lane. A function whose
 	/// vectors all have fewer is split into scalars, unless it has an `fma`, which is a call either way.
 	uint32_t callLanes = 0;

@@ -72,6 +72,9 @@ nothing about vectors: a program without the plugin has no types, no operations 
   sum use at most 32 bytes. Measure with 0%, 1%, 50%, 99% and 100% of the rows kept: each has its own bottleneck.
 - **The pass runs where compile time counts.** Look at a loop once, keep per-value data in the flat tables of `Table.hpp`
   and refuse a loop before writing any code for it. Measure a change with callgrind (skill `perf-investigation`).
+- **A loop that vectors make slower stays scalar** (`judge` in `Vectorize.cpp`): `VectorTarget::slowLanes` names CPUs without
+  masked and compressing accesses (NEON), `vectorizesItself` the backend that does simple loops as well (`mlir`). Check a
+  change with `nautilus-simd-speed`; CI prints its table for ARM. `simd.isa=neon` turns the first rule off for tests.
 - **A new operation in a step needs a cost** (`costOf`): `findSkip` leaves a step early if no row passes a filter and what
   follows is worth the branch. Measure at 0%, 3%, 10% and 25% of the rows kept: the branch is mispredicted most at 10%.
 - **Masks are cheap, not free:** build them with `maskAnd` and `maskOr`, which leave out what cannot change a mask.

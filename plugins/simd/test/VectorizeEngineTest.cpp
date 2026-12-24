@@ -58,10 +58,18 @@ std::string decisions(const compiler::CompilationStatistics& statistics) {
 	return value != nullptr ? std::get<std::string>(*value) : "";
 }
 
+/// Turns the vectorizer on, also for the loops that it leaves alone on AArch64 because NEON makes them slower.
+void vectorizeIn(Options& options) {
+	options.setOption("simd.vectorize", true);
+#if defined(__aarch64__) || defined(_M_ARM64)
+	options.setOption("simd.isa", std::string("neon"));
+#endif
+}
+
 Options optionsFor(const std::string& backend) {
 	Options options;
 	options.setOption("engine.backend", backend);
-	options.setOption("simd.vectorize", true);
+	vectorizeIn(options);
 	options.setOption("ir.verifyAfterEachPass", true);
 	return options;
 }
@@ -84,7 +92,9 @@ TEST_CASE("the engine vectorizes loops over columns", "[passes][vectorize]") {
 			}
 			INFO(backend << " " << isa);
 			auto options = optionsFor(backend);
-			options.setOption("simd.isa", isa);
+			if (isa != "auto") {
+				options.setOption("simd.isa", isa);
+			}
 			NautilusEngine engine(options);
 			auto select = engine.registerFunction(selectBelow);
 			auto revenue = engine.registerFunction(filteredRevenue);
@@ -156,7 +166,7 @@ TEST_CASE("the promoted tier has the vector loop", "[passes][vectorize][tiering]
 		SKIP("needs two tiers");
 	}
 	Options options;
-	options.setOption("simd.vectorize", true);
+	vectorizeIn(options);
 	NautilusEngine engine(options);
 	auto select = engine.registerFunction(selectBelow);
 	std::vector<int32_t> in(100), out(100);

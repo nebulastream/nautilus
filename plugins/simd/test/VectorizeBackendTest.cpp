@@ -95,7 +95,12 @@ std::vector<std::string> backends() {
 
 /// The values of `simd.isa` that make a difference on a backend.
 std::vector<std::string> instructionSets(const std::string& backend) {
-	return {"auto", backend == "tbc" ? "calls" : "avx2", "scalar"};
+#if defined(__aarch64__) || defined(_M_ARM64)
+	const char* other = "neon";
+#else
+	const char* other = "avx2";
+#endif
+	return {"auto", backend == "tbc" ? "calls" : other, "scalar"};
 }
 
 struct CompiledKernel {
@@ -230,7 +235,7 @@ TEST_CASE("vectorized loops on every backend") {
 					options.setOption("simd.isa", isa);
 					const auto note = check(kernel, backend, options, runs);
 					INFO(note);
-					if (isa == "scalar" || isa == "calls") {
+					if (isa == "scalar" || isa == "calls" || (isa == "neon" && backend != "cpp")) {
 						CHECK((note.find("not vectorized") == std::string::npos) == kernel.vectorized);
 					}
 				}
@@ -270,7 +275,7 @@ TEST_CASE("vectorized loops touch only the memory of the rows they keep") {
 	                                                {"i64", 8}, {"f32", 4}, {"f64", 8}};
 	for (const auto& backend : backends()) {
 		for (const auto& isa : instructionSets(backend)) {
-			if (backend == "cpp" && isa == "avx2") {
+			if (backend == "cpp" && isa != "auto" && isa != "scalar") {
 				continue; // no vectors, as with `auto`
 			}
 			for (const auto& [type, size] : types) {
@@ -318,7 +323,7 @@ func export @kernel : (ptr, ptr, ptr, ptr, ptr, i64) -> i64 {
 						options.setOption("simd.isa", isa);
 						const auto compiled = compileKernel(kernel, backend, options);
 						INFO(compiled.note << "\n" << nir::print(*compiled.module));
-						if (isa == "scalar" || isa == "calls") {
+						if (isa == "scalar" || isa == "calls" || (isa == "neon" && backend != "cpp")) {
 							REQUIRE(compiled.note.find("not vectorized") == std::string::npos);
 						}
 						const GuardedArray column, values, addresses, targets, stores, out;

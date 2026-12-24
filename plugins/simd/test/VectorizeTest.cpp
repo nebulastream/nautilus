@@ -344,6 +344,31 @@ std::string counted(const std::string& name, const std::string& body) {
 
 } // namespace
 
+TEST_CASE("loops that go lane by lane are left alone where that is slow", "[nir][vectorize]") {
+	// on NEON: the filter alone is fast, what it guards is not
+	const std::pair<const char*, bool> bodies[] = {
+	    {"  %p = mul %i, 4:i64\n  %q = add %a, %p\n  %v = load %q : i32\n  %c = cmp.lt.s %v, 7:i32\n"
+	     "  %one = cast.zext %c : i64\n  %u = add %s, %one\n  br ^latch(%u)\n",
+	     true},
+	    {"  %p = mul %i, 4:i64\n  %q = add %a, %p\n  %v = load %q : i32\n  %c = cmp.lt.s %v, 7:i32\n"
+	     "  condbr %c, ^yes, ^latch(%s)\n^yes:\n  %p2 = mul %i, 8:i64\n  %q2 = add %a, %p2\n"
+	     "  %w = load %q2 : i64\n  %t1 = add %s, %w\n  br ^latch(%t1)\n",
+	     false}};
+	for (const auto& [body, vectorized] : bodies) {
+		const auto m = parseOk("nir 1.0\n" + counted("f", body));
+		for (const bool slow : {false, true}) {
+			simd::VectorizeConfig config;
+			config.target = target(VectorTarget::Isa::Neon);
+			config.target.slowLanes = slow;
+			std::string notes;
+			const auto changed = apply(simd::makeVectorizePass(config), m, &notes);
+			INFO(notes);
+			CHECK(changed.has_value() == (vectorized || !slow));
+			CHECK((notes.find("lane by lane") != std::string::npos) == !changed.has_value());
+		}
+	}
+}
+
 TEST_CASE("the code of a vectorized loop grows with the loop", "[nir][vectorize]") {
 	simd::VectorizeConfig config;
 	config.target = target(VectorTarget::Isa::Avx512);
