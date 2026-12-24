@@ -2220,7 +2220,8 @@ private:
 		e_.br(head_.uid, args);
 
 		e_.at = &head_.insts;
-		const Ref more = e_.cmp(2, row_, end);
+		// `end` is a multiple of a step. (LLVM needs a fifth less time for the number of steps than with a `<`.)
+		const Ref more = e_.cmp(1, row_, end);
 		e_.condbr(more, step.uid, {}, exit.uid, {}, 0.98);
 
 		// a step
@@ -2405,11 +2406,11 @@ private:
 				require(from, e_.i64(step + before));
 				continue;
 			}
-			// two pieces of the circle of the addresses: each starts behind the other one's end
-			const auto [x, lengthX] = pieceOf(c.a, rows);
-			const auto [y, lengthY] = pieceOf(c.b, rows);
-			require(minus(y, x), lengthX);
-			require(minus(x, y), lengthY);
+			// two pieces of the circle of the addresses: from the end of x on, y starts early enough to end before x
+			const auto x = pieceOf(c.a, rows), y = pieceOf(c.b, rows);
+			const Ref fromEnd = minus(minus(y.first, x.first), x.second);
+			const Ref lengths = once([&] { return e_.add(x.second, y.second); });
+			require(once([&] { return e_.op(Op::Sub, TypeId::I64, e_.i64(0), lengths); }), fromEnd);
 		}
 		return ok;
 	}
