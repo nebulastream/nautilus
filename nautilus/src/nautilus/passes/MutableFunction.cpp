@@ -226,8 +226,14 @@ void encode(const MutableFunction& fn, nir::Module& out) {
 		    nir::BlockRecord {first, static_cast<uint32_t>(block.insts.size()), block.argCount(), block.flags, 0});
 		first += static_cast<uint32_t>(block.insts.size());
 		for (const auto& mi : block.insts) {
-			MInst copy = mi;
-			forEachValue(copy, [&](Ref& r) {
+			// (written in place: a copy of the instruction would allocate its list)
+			nir::Inst inst = mi.inst;
+			uint32_t* list = nullptr;
+			if (!mi.list.empty()) {
+				const uint32_t at = out.addExtra(mi.list);
+				list = out.extra.data() + at;
+			}
+			nir::forEachRef(inst, list, nir::Level::SSA, [&](Ref& r) {
 				if (nir::isValueRef(r)) {
 					if (r >= idOf.size() || idOf[r] == NONE) {
 						throw std::logic_error("encode: value %" + std::to_string(r) + " has no definition");
@@ -235,16 +241,16 @@ void encode(const MutableFunction& fn, nir::Module& out) {
 					r = idOf[r];
 				}
 			});
-			forEachBlock(copy, [&](uint32_t& uid) { uid = newBlock[uid]; });
-			if (!copy.list.empty()) {
-				copy.inst.c = out.addExtra(copy.list);
+			forEachBlock(inst, list, [&](uint32_t& uid) { uid = newBlock[uid]; });
+			if (list != nullptr) {
+				inst.c = static_cast<uint32_t>(list - out.extra.data());
 			}
-			out.insts.push_back(copy.inst);
+			out.insts.push_back(inst);
 			if (fn.hasLocations) {
-				out.debugInstLocations.push_back(copy.location);
+				out.debugInstLocations.push_back(mi.location);
 			}
 			if (fn.hasRegions) {
-				out.debugInstRegions.push_back(copy.region);
+				out.debugInstRegions.push_back(mi.region);
 			}
 		}
 	}

@@ -78,11 +78,10 @@ void forEachValue(const MInst& mi, F&& f) {
 }
 
 /// Calls `f(uint32_t&)` for every block uid of the instruction: the targets of `br` and `condbr` and the landing pad of
-/// an unwind entry (`NO_UNWIND` and `NO_CLEANUP` are not blocks and are skipped). With a const instruction `f` gets
-/// const references.
-template <class Mi, class F>
-void forEachBlock(Mi& mi, F&& f) {
-	auto& inst = mi.inst;
+/// an unwind entry (`NO_UNWIND` and `NO_CLEANUP` are not blocks and are skipped). `list` is the list of the instruction,
+/// if it has one. With a const instruction `f` gets const references.
+template <class InstT, class WordT, class F>
+void forEachBlock(InstT& inst, WordT* list, F&& f) {
 	auto unwind = [&](auto& entry) {
 		if (entry != nir::NO_UNWIND && entry != nir::NO_CLEANUP) {
 			f(entry);
@@ -94,11 +93,11 @@ void forEachBlock(Mi& mi, F&& f) {
 		break;
 	case nir::Op::CondBr:
 		f(inst.b);
-		f(mi.list[2 + mi.list[1]]);
+		f(list[2 + list[1]]);
 		break;
 	case nir::Op::Call:
 	case nir::Op::CallIndirect:
-		unwind(mi.list[1 + mi.list[0]]);
+		unwind(list[1 + list[0]]);
 		break;
 	case nir::Op::Div:
 	case nir::Op::Rem:
@@ -109,6 +108,10 @@ void forEachBlock(Mi& mi, F&& f) {
 	default:
 		break;
 	}
+}
+template <class Mi, class F>
+void forEachBlock(Mi& mi, F&& f) {
+	forEachBlock(mi.inst, mi.list.data(), f);
 }
 
 /// A module with the tables of `in` and no function bodies, ready for `encode`: the signatures have their parameter
