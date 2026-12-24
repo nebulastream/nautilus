@@ -236,7 +236,11 @@ bytecode of a function twice:
 
 1. It finds the loops, computes live ranges, and gives the slots that are used
    most, weighted by loop depth, a machine register for the whole function
-   (*pins*; slots that are not live at the same time share one).
+   (*pins*; slots that are not live at the same time share one). If a slot that
+   a loop uses gets none, the loop is assigned on its own: it may have another
+   slot in a pin, which moves through the frame on the edges into and out of
+   the loop. Of a loop nest, the loop or the loops are chosen that save most
+   accesses of the frame.
 2. It copies the stencil that matches the places of the operands of each
    instruction and patches the holes. Moves, jumps, selects, calls and returns
    are not stencils; `jit/TBCEmitter.hpp` encodes them for x86-64 and AArch64.
@@ -281,7 +285,7 @@ W^X, MAP_JIT, and icache flushing).
   and `TBCJitWhiteBoxTest.cpp` runs hand-authored programs: every opcode with
   its operands in every combination of places against the interpreter, the
   exception bridge and the stale-table bail-out. `test/data/nir-run/pressure.nir`
-  has more live values than registers.
+  has more live values than registers, and `loops.nir` loops that share too few.
 - **Measuring**: `nautilus-asm-kernels run 5 "" tbc-jit` (`ENABLE_BENCHMARKS`).
 
 ## Follow-ups / future work
@@ -293,10 +297,9 @@ W^X, MAP_JIT, and icache flushing).
 
 ### Copy-and-patch JIT follow-ups
 
-- **Register assignment per loop**: a pin holds a slot for the whole function,
-  so a function with several hot loops and more live values than registers
-  keeps some of them in memory. Splitting live ranges between loops is the
-  largest step left towards the code of `asmjit`.
+- **Ranges within a loop**: a slot has one place in a loop, so a long loop body
+  with more live values than registers keeps some of them in memory, also where
+  a register is free for a part of the body.
 - **Tiering measurement**: stitching is a linear pass over the bytecode, so
   `tbc` + `tbc.mode=jit` is a candidate for *both* tiers — measure tier-0
   latency (stitch time vs. lowering time) and the handoff against the

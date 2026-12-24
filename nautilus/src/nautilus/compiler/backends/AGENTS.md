@@ -52,7 +52,8 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   instruction. `MOV2`, `LOOP_*` and `CALLN_*` are for the interpreter only; the multiplications that replace a division
   and the counters that are kept sign-extended (`findCounters`, the same idea as `analyzeCounters` of `asmjit`; the walk
   over the edges is shared in `ControlFlowEdges.hpp`) are for stitched code only. Measure both modes after a change.
-- The stitcher (`jit/TBCStitcher.cpp`) keeps the most used slots in machine registers for the whole function. What costs
+- The stitcher (`jit/TBCStitcher.cpp`) keeps the most used slots in machine registers for the whole function, and gives
+  a loop an assignment of its own (`assignLoopPins`) if a slot that it uses got none. What costs
   it a register or a write-back matters more than the number of instructions; look at it with `perf` (docs/profiling.md) or a
   debugger. An instruction whose operands have no stencil for their places goes through the frame. Integer operations
   with a constant are emitted by hand (`immediateOperation`); such a constant is not a use of its slot.
