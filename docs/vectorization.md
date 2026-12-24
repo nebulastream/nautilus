@@ -65,7 +65,9 @@ Some loops are recognised but left alone, because vectors do not make them faste
 - on **ARM CPUs with NEON**, loops with an append, a lookup, a sum of floats, or a load or store under a filter. NEON has
   no instructions for them, so a step would go through its 2 or 4 rows one by one. Measured on the ARM machines of the
   CI, such loops had 0.3 to 2 times the speed of the scalar loop, and mostly less than 1. What is left are filtered
-  counts, sums, minimum and maximum of integer columns that are read for every row, and arithmetic on columns.
+  counts, sums, minimum and maximum of integer columns that are read for every row, and arithmetic on columns. With
+  `asmjit` a count of the kept rows is 4.9 times as fast there, a sum of the column that is filtered 3 times, and a
+  product of two columns 1.2 times.
 
 ## When it pays off
 
