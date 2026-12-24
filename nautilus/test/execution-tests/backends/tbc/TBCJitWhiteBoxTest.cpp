@@ -247,6 +247,40 @@ TEST_CASE("TBC JIT white-box: stitched code is available on the supported target
 #endif
 }
 
+// The jump at the end of a loop is shortened afterwards, whatever the bytes in front of it are.
+TEST_CASE("TBC JIT white-box: a short jump back behind any immediate") {
+	if (!jit::jitRuntimeAvailable()) {
+		SKIP("tbc-jit runtime unavailable on this build");
+	}
+	for (int32_t immediate = -128; immediate < 0x1000; immediate += immediate < 0x100 ? 1 : 0xFF) {
+		// while (--r1 != 0) { r0 += immediate; } return r0;
+		TBCProgram program;
+		auto& fn = program.functions.emplace_back();
+		fn.name = "loop";
+		fn.returnType = Type::i64;
+		fn.regSlots = 3;
+		fn.frameSlots = 3 + fn.regSlots;
+		fn.initImage.assign(fn.regSlots, 0);
+		fn.constants.emplace_back(2, 0);
+		fn.argRegs = {0, 1};
+		fn.argTypes = {Type::i64, Type::i64};
+		fn.code = {
+		    instr(Op::ADD_imm_i64, 1, 1, static_cast<uint16_t>(-1)),
+		    instr(Op::CJMP_EQ_i64, 1, 2),
+		    instr(Op::TRAP, 4, 0, 2), // to the RET, or behind this word
+		    instr(Op::ADD_imm_i64, 0, 0, static_cast<uint16_t>(immediate)),
+		    instr(Op::JMP, 0, static_cast<uint16_t>(-4), 0xFFFF),
+		    instr(Op::RET, 0),
+		};
+		std::string whyNot;
+		program.jit = jit::stitchProgram(program, &whyNot);
+		INFO("immediate " << immediate << " " << whyNot);
+		REQUIRE(program.jit != nullptr);
+		const std::array<uint64_t, 2> args = {100, 4};
+		REQUIRE(static_cast<int64_t>(invoke(program, 0, args.data(), args.size())) == 100 + 3 * int64_t {immediate});
+	}
+}
+
 TEST_CASE("TBC JIT white-box: every value opcode matches the interpreter wherever its operands are") {
 	if (!jit::jitRuntimeAvailable()) {
 		SKIP("tbc-jit runtime unavailable on this build");

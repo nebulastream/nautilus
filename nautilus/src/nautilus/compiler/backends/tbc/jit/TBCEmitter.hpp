@@ -372,7 +372,9 @@ public:
 		if (field + 4 != size || size - target > 128) {
 			return false;
 		}
-		const bool conditional = code_.data()[field - 2] == 0x0F; // 0F 8x and four bytes become 7x and one
+		// 0F 8x and four bytes become 7x and one, E9 and four bytes become EB and one. The byte in front of the E9 can
+		// be anything, 0F too.
+		const bool conditional = code_.data()[field - 1] != 0xE9;
 		uint8_t* at = code_.data() + field - (conditional ? 2 : 1);
 		at[0] = conditional ? static_cast<uint8_t>(at[1] - 0x10) : uint8_t {0xEB};
 		code_.shrink(conditional ? 4 : 3);

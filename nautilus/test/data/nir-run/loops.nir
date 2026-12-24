@@ -402,3 +402,38 @@ func export @floats : (f64, i64) -> f64 {
 ; run @floats(1.0, 1) = 4.5
 ; run @floats(1.0, 3) = -50.88094861805439
 ; run @floats(-2.5, 20) = -1087.206136747518
+
+; a short jump back behind an instruction that ends in 0x0F, the first byte of the long conditional jumps
+func export @step15 : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(%0, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = mul %3, %4
+  %6 = add %5, %1
+  %7 = cmp.gt.s %6, %1
+  condbr %7, ^b3, ^b2
+^b2:
+  %9 = add %3, 3:i64
+  %10 = add %4, 15:i64
+  br ^b1(%9, %10)
+^b3:
+  ret %6
+}
+; run @step15(-50, 100) = 355
+
+func export @mask15 : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(%0, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = mul %4, %4
+  %6 = add %5, %3
+  %7 = cmp.gt.s %6, %1
+  condbr %7, ^b3, ^b2
+^b2:
+  %9 = add %4, 3:i64
+  %10 = band %6, 15:i64
+  br ^b1(%10, %9)
+^b3:
+  ret %6
+}
+; run @mask15(1, 100) = 159
