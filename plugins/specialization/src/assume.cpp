@@ -1,4 +1,6 @@
 #include "nautilus/specialization/assume.hpp"
+#include "AssumptionPass.hpp"
+#include "assume_stubs.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include "nautilus/function.hpp"
 
@@ -19,7 +21,7 @@ void nautilus_assume_aligned_stub(void*, int) {
 }
 
 void nautilus_assume_aligned(val<void*> ptr, int alignment) {
-	invoke(nautilus_assume_aligned_stub, ptr, val<int8_t>(alignment));
+	invoke(nautilus_assume_aligned_stub, ptr, val<int32_t>(alignment));
 }
 
 void nautilus_assume_constant_stub(int64_t, int64_t) {
@@ -72,6 +74,7 @@ struct AssumeIntrinsicRegistrar {
 		registerIntrinsicFor("specialization.assume_nonzero", &nautilus::nautilus_assume_nonzero_stub, attrs);
 		registerIntrinsicFor("specialization.assume_separate_storage", &nautilus::nautilus_assume_separate_storage_stub,
 		                     attrs);
+		nautilus::specialization::registerAssumptionPass();
 	}
 };
 const AssumeIntrinsicRegistrar assumeRegistrar_;

@@ -5,7 +5,7 @@ target triple = "x86_64-unknown-linux-gnu"
 
 ; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: read, inaccessiblemem: write)
 define signext i32 @execute(ptr readonly %0) local_unnamed_addr #0 {
-  call void @llvm.assume(i1 true) [ "align"(ptr %0, i8 16) ]
+  call void @llvm.assume(i1 true) [ "align"(ptr %0, i32 16) ]
   %2 = load i32, ptr %0, align 16
   ret i32 %2
 }

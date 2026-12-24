@@ -8,7 +8,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | `std` | `val`-aware wrappers of standard-library functions (`docs/std-plugin.md`) |
 | `simd` | `val<vec<T>>` vector types and operations (`docs/simd.md`) |
 | `builtin` | prefetch, overflow-checked arithmetic, 128-bit integers (`docs/builtin.md`) |
-| `specialization` | profiling and `assume` hints |
+| `specialization` | `assume` hints, profiles and speculative, self-specializing functions (`docs/specialization.md`) |
 | `inlining` | LLVM-level inlining for the MLIR backend (needs MLIR) |
 | `gpu` | kernels on CUDA and Metal devices, and on the host for tests (`docs/gpu.md`; `ENABLE_GPU_PLUGIN`, off by default) |
 | `profiling` | in-process perf counters and sampling (Linux) |
@@ -30,6 +30,25 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
   without `AttrNoUnwind`, so it gets a capture thunk), and shift amounts are masked to the width. Ask the operation for
   the sign with `ext::isUnsignedOp`; the `plugins-no-signed-types` ctest rejects `Type::ui*`.
 - State what a callee does with `invoke<no_throw, ...>` (`nautilus/effects.hpp`); see `docs/functions.md`.
+
+## The specialization plugin
+
+- **Assume hints** are calls of empty stubs. `specialization/src/AssumptionPass.cpp`, a required `beforeLowering` pass, turns
+  them into facts on the SSA NIR and removes them; it returns early for `mlir`, whose handlers emit `llvm.assume`.
+  A fact holds in the blocks its call dominates, so the pass walks the dominator tree and undoes what it learned on the
+  way up. Do not fold hints in the tracer: a path without the hint may merge into code recorded behind it.
+- A rule for a new operation goes into `binaryFact`/`castFact` (`ValueFacts.hpp`); the test "derived facts contain
+  every result" checks them against the reference evaluator.
+- **Speculation** is a tracing technique: a failed guard sets a `static_val` (`SpeculationScope`), so what follows is
+  recorded as operations of its own. Two rules keep replays consistent: a profile is read once per compile
+  (`SpecializationContext::decisionFor`), and a guard in a nested tracer (region, arm) does not change the outer scope.
+- `missedValue`, `missedRange` and `missedCondition` are known to the pass, so that specialized code is folded even without
+  hints. A new kind of guard needs its function in the table of `assumeCallees`.
+- **The life of a function** is in `specialization/src/SpecializedModule.cpp`. Rules to keep: a call never waits for a compilation or
+  fails because of one (`specializeForCall` is `noexcept`), and costs one atomic load and two compares on top of the code; the
+  lock order is the ticket's mutex, `compileMutex_`, `stateMutex_`; `stateMutex_` is never held while compiling or calling the listener;
+  a queued task refers to the `Ticket`, not to the module, which may be gone. A version is published by `current_` and freed only
+  by the destructor and `releaseReplacedVersions`. Run the tests with `tsan` after a change.
 
 ## The GPU plugin
 

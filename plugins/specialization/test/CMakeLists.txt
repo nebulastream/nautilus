@@ -4,6 +4,10 @@ include(Catch)
 add_executable(nautilus-specialization-tests
         AssumeExecutionTest.cpp
         AssumeIntrinsicTest.cpp
+        AssumptionPassTest.cpp
+        SpeculationTest.cpp
+        SpecializedModuleTest.cpp
+        SpecializationEdgeCaseTest.cpp
 )
 
 nautilus_inline(nautilus-specialization-tests)
@@ -17,6 +21,7 @@ target_include_directories(nautilus-specialization-tests PRIVATE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/common>
         $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/test/common>
+        $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>
         $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/plugins/specialization/src>)
 
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
