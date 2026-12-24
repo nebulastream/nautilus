@@ -4,6 +4,7 @@
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/extensions/VectorOps.hpp"
 #include "nautilus/nir/Operands.hpp"
+#include <algorithm>
 #include <mlir/Dialect/Arith/IR/Arith.h>
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 #include <mlir/IR/Builders.h>
@@ -260,10 +261,39 @@ private:
 		return M::arith::ExtUIOp::create(b_, loc_, b_.getI64Type(), n);
 	}
 
-	/// The lanes of the mask next to each other: compressed in a register and stored with a mask, because the
-	/// compressing store is microcoded on some CPUs, and does not exist for narrow lanes before AVX-512 VBMI2.
+	/// Lanes `from` to `from + count` of a vector or mask.
+	M::Value lanes(M::Value v, uint32_t from, uint32_t count) {
+		llvm::SmallVector<int32_t> which;
+		for (uint32_t k = 0; k < count; ++k) {
+			which.push_back(static_cast<int32_t>(from + k));
+		}
+		return M::LLVM::ShuffleVectorOp::create(b_, loc_, v, M::LLVM::PoisonOp::create(b_, loc_, v.getType()), which);
+	}
+
+	/// The lanes of the mask next to each other.
 	void storePacked() {
-		M::Value value = v_[1];
+		const auto type = typeOf(v_[1]);
+		const auto all = static_cast<uint32_t>(type.getNumElements());
+		uint32_t part = all;
+#if defined(__aarch64__) || defined(_M_ARM64)
+		// LLVM 22 packs a vector that needs more than one register wrong on CPUs with SVE: one register at a time
+		part = std::min(part, 16 / std::max(type.getElementTypeBitWidth() / 8, 4u));
+#endif
+		M::Value to = v_[0];
+		for (uint32_t from = 0; from < all; from += part) {
+			const bool whole = part == all;
+			const M::Value mask = whole ? v_[2] : lanes(v_[2], from, part);
+			storePacked(to, whole ? v_[1] : lanes(v_[1], from, part), mask);
+			if (from + part < all) {
+				to = M::LLVM::GEPOp::create(b_, loc_, to.getType(), type.getElementType(), to,
+				                            llvm::ArrayRef<M::LLVM::GEPArg> {count(mask)});
+			}
+		}
+	}
+
+	/// Compressed in a register and stored with a mask, because the compressing store is microcoded on some CPUs, and
+	/// does not exist for narrow lanes before AVX-512 VBMI2.
+	void storePacked(M::Value to, M::Value value, M::Value mask) {
 		const auto type = typeOf(value);
 		const bool narrow = type.getElementTypeBitWidth() < 32;
 		const auto wide = narrow ? M::VectorType::get(type.getShape(), b_.getI32Type()) : type;
@@ -271,26 +301,26 @@ private:
 			value = M::arith::ExtUIOp::create(b_, loc_, wide, value);
 		}
 		const M::Value rest = M::LLVM::PoisonOp::create(b_, loc_, wide);
-		value = intrinsic("llvm.experimental.vector.compress" + suffix(wide), wide, M::ValueRange {value, v_[2], rest});
+		value = intrinsic("llvm.experimental.vector.compress" + suffix(wide), wide, M::ValueRange {value, mask, rest});
 		if (narrow) {
 			value = M::arith::TruncIOp::create(b_, loc_, type, value);
 		}
 		if (inst_.flags == ext::vec::PACKED_SPARE) {
-			auto store = M::LLVM::StoreOp::create(b_, loc_, value, v_[0]);
+			auto store = M::LLVM::StoreOp::create(b_, loc_, value, to);
 			store.setAlignment(elementBytes(value));
 			return;
 		}
 		// the first `count` lanes
-		const auto lanes = static_cast<unsigned>(type.getNumElements());
 		const auto i32 = b_.getI32Type();
-		const M::Value n = M::LLVM::CtPopOp::create(b_, loc_, M::arith::ExtUIOp::create(b_, loc_, i32, bits(v_[2])));
+		const M::Value n = M::LLVM::CtPopOp::create(b_, loc_, M::arith::ExtUIOp::create(b_, loc_, i32, bits(mask)));
 		const M::Value ones = M::arith::ConstantOp::create(b_, loc_, b_.getI32IntegerAttr(-1));
 		const M::Value above = M::arith::ShLIOp::create(b_, loc_, ones, n);
 		const M::Value below = M::arith::XOrIOp::create(b_, loc_, above, ones);
+		const auto lanes = static_cast<unsigned>(type.getNumElements());
 		const M::Value cut = M::arith::TruncIOp::create(b_, loc_, b_.getIntegerType(lanes), below);
 		const M::Value first =
 		    M::LLVM::BitcastOp::create(b_, loc_, M::VectorType::get(type.getShape(), b_.getI1Type()), cut);
-		M::LLVM::MaskedStoreOp::create(b_, loc_, value, v_[0], first, alignment(elementBytes(value)));
+		M::LLVM::MaskedStoreOp::create(b_, loc_, value, to, first, alignment(elementBytes(value)));
 	}
 
 	M::Value reduce() {
