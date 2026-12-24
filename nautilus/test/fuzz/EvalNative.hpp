@@ -83,12 +83,22 @@ T safeDivisor(T r) {
 }
 
 /// D10 division and remainder, for the edge-arithmetic mode: computed in the promoted type, as `val<T>` does; a zero
-/// divisor and the minimum divided by -1 throw.
+/// divisor and the minimum divided by -1 throw, or have the value of D19 in device code (`deviceDivision`).
 template <typename T>
 T checkedDivRem(T l, T r, bool remainder) {
 	using P = decltype(l / r);
 	const P pl = static_cast<P>(l);
 	const P pr = static_cast<P>(r);
+	if (deviceDivision()) {
+		if (pr == P(0)) {
+			return remainder ? l : T(0);
+		}
+		if constexpr (std::is_signed_v<P>) {
+			if (pr == P(-1)) {
+				return remainder ? T(0) : static_cast<T>(wrappingNeg<P>(pl));
+			}
+		}
+	}
 	if (pr == P(0)) {
 		throw OracleArithmeticException {};
 	}

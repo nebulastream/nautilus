@@ -8,6 +8,7 @@
 #include <llvm/IR/Module.h>
 #include <llvm/Support/CodeGen.h>
 #include <llvm/Support/Error.h>
+#include <llvm/Support/MemoryBuffer.h>
 #include <memory>
 #include <mlir/IR/BuiltinOps.h>
 #include <string>
@@ -80,6 +81,14 @@ public:
 	MLIRJit& operator=(MLIRJit&&) noexcept;
 
 	static llvm::Expected<std::unique_ptr<MLIRJit>> create(::mlir::ModuleOp module, const Options& options);
+
+	/// Links a relocatable object instead of compiling a module: a native payload. `symbolMapFn` names everything the
+	/// object refers to. The code is ready when this returns; `definedFunction` is a function the object defines.
+	/// `callees` as in Options.
+	static llvm::Expected<std::unique_ptr<MLIRJit>>
+	createFromObject(std::unique_ptr<llvm::MemoryBuffer> object, std::string definedFunction,
+	                 llvm::function_ref<llvm::orc::SymbolMap(llvm::orc::MangleAndInterner)> symbolMapFn,
+	                 const std::vector<void*>& callees);
 
 	void registerSymbols(llvm::function_ref<llvm::orc::SymbolMap(llvm::orc::MangleAndInterner)> symbolMapFn);
 

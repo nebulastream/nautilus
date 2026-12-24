@@ -1,5 +1,7 @@
 # The val\<T\> Value Type System
 
+<!-- examples: given val<int32_t> x, val<int32_t> threshold -->
+
 ## Overview
 
 `val<T>` is the core abstraction of Nautilus. It is a template wrapper that makes C++ values traceable. When tracing is enabled, all operations on `val<T>` values are recorded, allowing the JIT compiler to analyze and optimize them. When tracing is disabled, `val<T>` acts as a transparent wrapper with minimal overhead, so the same code runs efficiently in both modes.
@@ -197,6 +199,8 @@ if (c == Color::BLUE) {
 ```
 
 Enums support `==` and `!=` comparisons. They can also be converted to their underlying integer type:
+
+<!-- example: continues -->
 
 ```cpp
 val<Color> c = Color::GREEN;

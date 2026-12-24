@@ -49,6 +49,7 @@ std::unique_ptr<Executable> CPPNirBackend::compileNamed(std::shared_ptr<const ni
 	}
 	const auto backendStart = std::chrono::steady_clock::now();
 
+	module = nirbackend::legalizeExtensions(std::move(module), context);
 	const auto loweringStart = std::chrono::steady_clock::now();
 	auto code = lowerNirToCpp(*module, context.host);
 	context.dumpHandler.dump("after_c_generation", ".c", [&]() { return code; });

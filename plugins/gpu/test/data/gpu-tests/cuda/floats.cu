@@ -14,7 +14,6 @@ NAUT_FN T naut_f2i(F x, F low, F high, T minimum, T maximum) {
 }
 
 extern "C" __global__ void floats(u8* v0, u8* v1, u8* v2, u32 v3) {
-	u32 v55;
 	const u32 v4 = blockIdx.x;
 	const u32 v5 = blockDim.x;
 	const u32 v6 = v4 * v5;
@@ -62,16 +61,11 @@ extern "C" __global__ void floats(u8* v0, u8* v1, u8* v2, u32 v3) {
 		u8* const v49 = v2 + i64(v48);
 		*(u32*)(v49) = v45;
 		const bool v51 = v15 > 1.0f;
-		if (v51) {
-			v55 = 1u;
-		} else {
-			v55 = 0u;
-		}
-		const u32 v56 = v8 * 2u;
-		const u32 v57 = v56 + 1u;
-		const u64 v58 = u64(v57);
-		const u64 v59 = v58 * 4ull;
-		u8* const v60 = v2 + i64(v59);
-		*(u32*)(v60) = v55;
+		const u32 v52 = v51 ? 1u : 0u;
+		const u32 v53 = v46 + 1u;
+		const u64 v54 = u64(v53);
+		const u64 v55 = v54 * 4ull;
+		u8* const v56 = v2 + i64(v55);
+		*(u32*)(v56) = v52;
 	}
 }

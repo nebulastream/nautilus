@@ -320,7 +320,8 @@ public:
 	}
 
 	bool isCompiled() const {
-		return options.getOptionOrDefault("engine.Compilation", true);
+		// the former spelling wins if both are set, like every deprecated alias
+		return options.getOptionOrDefault("engine.Compilation", options.getOptionOrDefault("engine.compilation", true));
 	}
 
 private:
@@ -514,6 +515,7 @@ public:
 			auto wrapper = details::createFunctionWrapper(std::move(func));
 			functions_.emplace_back(name, std::move(wrapper), std::unordered_map<std::string, std::string> {}, nullptr,
 			                        SourceLocation::from(location));
+			functions_.back().setSignature(&details::exportSignature<R, FunctionArguments...>);
 		}
 #endif
 	}
@@ -535,6 +537,7 @@ public:
 			auto wrapper = details::createFunctionWrapper(fnptr);
 			functions_.emplace_back(name, std::move(wrapper), std::unordered_map<std::string, std::string> {}, nullptr,
 			                        SourceLocation::from(location));
+			functions_.back().setSignature(&details::exportSignature<R, FunctionArguments...>);
 		}
 #endif
 	}

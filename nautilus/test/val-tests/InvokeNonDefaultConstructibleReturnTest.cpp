@@ -73,7 +73,7 @@ TEST_CASE("invoke() accepts a noexcept function returning a non-default-construc
 	int value = 42;
 	val<int*> p = &value;
 	val<Id> result = invokeNonDefaultConstructibleReturn(p);
-	REQUIRE(result.value == 42UL);
+	REQUIRE(static_cast<bool>(result.value == 42UL));
 }
 
 } // namespace nautilus

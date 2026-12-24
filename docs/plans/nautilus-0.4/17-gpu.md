@@ -22,7 +22,7 @@ GPU support is **switched off from the cut-over until M7**
 ([16 §2](16-implementation-plan.md)), so the rest of 0.4 never waits for it.
 At the release, the GPU user API is source-compatible with 0.3 and extended.
 
-**Status (M7.1–M7.5, most of M7.6).** Built. `docs/gpu.md` is the guide and `plugins/AGENTS.md` the map
+**Status (M7.1–M7.6).** Built, except for the open points below. `docs/gpu.md` is the guide and `plugins/AGENTS.md` the map
 of the code. Where the implementation differs from the text below:
 - *The kernel operand* (§4.3, §4.5) is the address of the kernel's runtime record, which the executable keeps alive,
   not a descriptor data object. Images are taken before the partition, so they hold the kernels as NIR and load for
@@ -35,8 +35,20 @@ of the code. Where the implementation differs from the text below:
   shims for the device libraries, and run on the emulator with the checks of the other devices
   (`nautilus-gpu-source-tests`).
 
-Open: a test of L1/L2 hits of GPU modules (M7.6), device timing (`gpu.kernelMs`) and `explain()` entries (§4.9), the GPU mode of the
-fuzzer, the Metal benchmarks of §4.8, `tools/gpu-validate/`, and any run on NVIDIA hardware.
+- *Division* (§4.7): the conversion reduces a division that always throws to `0 % 0`, whose D19 value is not that of
+  `x % 0`. It keeps the operands in a module that takes the address of a function, since that may be a kernel.
+- *The resource use of CUDA kernels* (§4.8, §5) is what the driver reports of a loaded kernel. CI has NVRTC but not
+  `ptxas`, so no leg records registers or fails on a regression of them.
+
+**Status (M7.7).** The tooling is built and tested on the host only: the GPU mode of the fuzzer
+(`nautilus-gpu-fuzz-replay`, a smoke corpus in every GPU leg), `tools/gpu-validate/` with the benchmarks of §4.8, their
+hand-written MSL and CUDA versions and a dry run without a device, and the frozen 0.3 tests and demo.
+
+Open:
+- **No hardware validation has happened.** `plugins/gpu/validation/` holds no report. The Metal targets of §4.8 have not
+  been measured (they need an Apple-silicon Mac), and nothing has run on NVIDIA hardware (§5.3).
+- The device timing on CUDA and Metal and the direct dispatch of `tools/gpu-validate/` have never executed on a device.
+- A test of L1/L2 hits of GPU modules (M7.6), which needs those caches (M5.7).
 
 ## 2. Today, and why it is not production ready
 
@@ -253,7 +265,7 @@ func export @launchVecAdd : (ptr, ptr, ptr, i32 zext) -> void {
 
 ### 4.4 Memory
 
-0.3 has no memory model (G1, G3). **Proposed (D20):**
+0.3 has no memory model (G1, G3). **Decided (D20):**
 
 - **`gpu::DeviceBuffer<T>`** (new in `gpu.hpp`): an RAII allocation on the
   selected device with `size()`, `copyFrom(span)`, `copyTo(span)` and
@@ -340,7 +352,7 @@ compiler does not know it.
 
 ### 4.7 Semantics on the device
 
-- **Division (D19, proposed, decided at the M7 exit).** D10 makes integer
+- **Division (D19, decided).** D10 makes integer
   division by zero and `MIN / -1` throw, which device code cannot do. Inside
   device functions they give defined results: `x / 0 = 0`, `x % 0 = x`,
   `MIN / -1 = MIN`, `MIN % -1 = 0`. The partition pass emits them as `select`
@@ -384,9 +396,11 @@ compiler does not know it.
 ### 4.9 Observability
 
 - Statistics: `gpu.compileMs`, `gpu.kernels`, `gpu.launches`,
-  `gpu.launchMs`, and `gpu.kernelMs` (device timing, opt-in);
-  `explain()` lists kernels, their device and their resource use
-  (registers, shared memory) where the toolchain reports it.
+  `gpu.launchMs`, and `gpu.kernelMs` (device timing, opt-in with
+  `gpu.kernelTiming`); `explain()` lists kernels, their device and their
+  resource use (registers, shared memory) where the toolchain reports it.
+  What happens at a launch belongs to the process, not to a module:
+  `launches`, `launchMs` and `kernelMs` are fields of `gpu::statistics()`.
 - Dumps: `dump.after_gpu_partition`, `dump.after_gpu_generation` (device
   source).
 
@@ -447,9 +461,9 @@ are unverified. That is why CUDA is experimental (§1).
 | Errors | invalid launch configuration, illegal address, out of memory, compile error: each raises its exception with the kernel name (illegal address and out of memory on Metal) |
 | Concurrency | launches from several threads; `launchAsync` ordering per thread; module release while launches are queued |
 | Device rules and D19 | one negative test per rule; the division cases on Metal, on the emulator and in the fallback |
-| Fuzzer | generated kernels compared between Metal, the emulator, the CPU fallback and the C++ oracle in CI; every generated kernel also compiled for CUDA |
+| Fuzzer | generated kernels compared between Metal, the emulator, the `cpu` device, the interpreter and the C++ oracle in CI; every generated kernel also compiled for CUDA with NVRTC. Without hardware the generated CUDA and MSL run on the host, through the shims of `nautilus-gpu-source-tests` |
 | Benchmarks | §4.8 kernels against hand-written MSL on an Apple-silicon Mac |
-| API compatibility | the 0.3 GPU tests and `example/src/DemoGPU.cpp` join `test/api-compat/`; on hosts without a device the leg sets `gpu.device=cpu` through `NAUTILUS_OPTIONS`, not in the test sources, because `auto` fails without a device (§4.1). **Exception:** the two 0.3 "CPU fallback" sections of `GPUExecutionTest` (`gpuLaunchVecAdd`, `gpuLaunchVecAddDynamic`) launch 256 threads over 3-element arrays and rely on the single call; with the full grid they would write out of bounds. They are rewritten with arrays sized to the grid instead of joining `test/api-compat/`, and the migration guide lists the change |
+| API compatibility | the 0.3 GPU tests and `example/src/DemoGPU.cpp` join `test/api-compat/`; on hosts without a device the leg runs them with `gpu.device=cpu` and again with `gpu.device=emulator`, set through `NAUTILUS_OPTIONS`, not in the test sources, because `auto` fails without a device (§4.1). **Exception:** the two 0.3 "CPU fallback" sections of `GPUExecutionTest` (`gpuLaunchVecAdd`, `gpuLaunchVecAddDynamic`) launch 256 threads over 3-element arrays and rely on the single call; with the full grid they would write out of bounds. They are rewritten with arrays sized to the grid instead of joining `test/api-compat/`, and the migration guide lists the change |
 
 ### 5.3 Lifting CUDA out of experimental
 
@@ -474,7 +488,7 @@ keeping it removed needs such a run before each release.
   grid (§4.1); `docs/gpu.md` documents
   the API, the memory model, errors and limits, marks CUDA as experimental
   and says how it is validated.
-- D19 and D20 decided.
+- D19 and D20 decided (both as proposed, December 2026).
 
 ## 7. Risks
 

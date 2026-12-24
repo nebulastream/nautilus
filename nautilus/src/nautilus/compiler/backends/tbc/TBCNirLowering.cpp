@@ -120,9 +120,7 @@ public:
 		uint32_t allocaOffset = 0;
 		for (const auto& alloca : m_.functionAllocas(f_)) {
 			const uint32_t align = alloca.align == 0 ? 1 : alloca.align;
-			if (align > 16) {
-				throw NotImplementedException("tbc: alloca alignment > 16 is not supported");
-			}
+			out_.allocaAlign = std::max(out_.allocaAlign, align);
 			allocaOffset = (allocaOffset + align - 1) & ~(align - 1);
 			const auto reg = newRegister();
 			out_.allocaRegs.emplace_back(reg, allocaOffset);
@@ -1425,8 +1423,8 @@ private:
 		for (const auto& [r, bits] : constInits_) {
 			out_.initImage[r] = bits;
 		}
-		// +2 slack slots so the alloca area can be 16-aligned at runtime
-		const uint32_t allocaSlots = out_.allocaBytes > 0 ? (out_.allocaBytes + 7) / 8 + 2 : 0;
+		// slack slots so the alloca area can be aligned at runtime: the frame itself is 8-byte aligned
+		const uint32_t allocaSlots = out_.allocaBytes > 0 ? (out_.allocaBytes + out_.allocaAlign + 7) / 8 : 0;
 		out_.frameSlots = 3 + nextRegister_ + allocaSlots;
 	}
 };

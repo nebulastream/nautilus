@@ -99,6 +99,8 @@ then
         ':(exclude)**/*.bin' \
         ':(exclude)**/*.png' \
         ':(exclude)**/*.zip' \
+        ':(exclude)**/*.nimg' \
+        ':(exclude)**/*.nart' \
       | xargs -0 --max-args=10 --max-procs="$NPROC" sh -c '
           for file do
               [ "$(tail -c 1 "$file" | wc -l | tr -d "[:space:]")" = "1" ] || printf "\n" >> "$file"
@@ -127,6 +129,8 @@ else
         ':(exclude)**/*.bin' \
         ':(exclude)**/*.png' \
         ':(exclude)**/*.zip' \
+        ':(exclude)**/*.nimg' \
+        ':(exclude)**/*.nart' \
       | xargs -0 --max-args=10 --max-procs="$NPROC" tail -qc 1  | wc -cl \
       | awk '$1 != $2 { print $2-$1, "missing newline(s) at EOF. Please run \"format.sh -i\" to fix"; exit 1 }' \
       || FAIL=1

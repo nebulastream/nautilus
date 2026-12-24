@@ -1,0 +1,47 @@
+# Changelog
+
+## 0.4.0 (unreleased)
+
+[Migration guide](docs/migration-0.3-to-0.4.md)
+
+### Changed behavior
+
+- `val<bool>` converts to `bool` only in a condition or with a `static_cast` (#626). It converts to an arithmetic `val`
+  without a branch.
+- Integer division by zero and `MIN / -1` throw `nautilus::ArithmeticException`. Shift amounts are masked, and casts from
+  floating point to integers saturate. All of this was undefined.
+- `ptr - n` with a traced 32-bit unsigned `n` steps back; it moved the pointer forward by almost 2^32 elements (#627).
+- Promotions to tier 1 run on a few threads of the engine instead of one per module, and can be started by hand
+  (`engine.tiered.promotion=manual`, `CompiledModule::promote()`).
+- An installed Nautilus with the `mlir` backend looks for MLIR and warns if it is missing.
+- `engine.compilation=false` works in the documented spelling, not only as `engine.Compilation`.
+
+### Added
+
+- A new intermediate representation, NIR, and a compiler pipeline on it. Tracing, conversion and all backends use it.
+- Explicit control flow: `If`, `While`, `For` (`nautilus/control_flow.hpp`).
+- Named modules that import functions of other modules, and inlining across modules.
+- Saving, inspecting and loading compiled modules (`nautilus/ModuleImage.hpp`), portable pointers and runtime bindings.
+- Artifacts with native code (`saveArtifact`), on Linux x86-64.
+- The cache plugin (`ENABLE_CACHE_PLUGIN`): compiled modules are reused in memory and between processes.
+- Declared effects of callees (`invoke<no_throw, pure, …>`), and `engine.checkDeclarations` to test them.
+- Constant data objects (`constData`).
+- Tracing diagnostics with stable codes (`engine.diagnostics`), and `CompiledModule::explain()`.
+- A C API (`nautilus/c/`), and `libnautilus-c`.
+- Extension types and operations for plugins. `val<vec<T>>` and `val<__int128>` use them, and work on every backend.
+- The GPU plugin on NIR: parallel loops, launches, device memory and an emulator. CUDA is experimental.
+- The lint plugin (`ENABLE_LINT_PLUGIN`): clang-tidy checks for code that is traced wrongly or inefficiently (#625).
+- A Claude Code plugin for users of Nautilus (`tools/claude-plugin/`), and an MCP server that compiles, runs and explains
+  kernels in the sandbox of the playground (`tools/playground/`).
+
+### Removed
+
+- The `bc` backend; use `tbc`.
+- The plugin API of 0.3 (`IntrinsicRegistry`, `MLIRIntrinsicPlugin`, `AsmJitIntrinsicPlugin`), replaced by the extension
+  registry.
+
+### Deprecated
+
+- `engine.Compilation`, `engine.tiered.backgroundPromotion`, `engine.Blob.CacheDir`, `engine.Blob.CacheKey`,
+  `engine.backend=cuda` and `engine.backend=metal`.
+- The 0.3 pipeline (`tracing.nirTracer=false`).

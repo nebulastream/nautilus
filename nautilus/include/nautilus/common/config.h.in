@@ -1,5 +1,7 @@
 #pragma once
 
+#define NAUTILUS_VERSION "@nautilus_VERSION@"
+
 #cmakedefine ENABLE_TRACING
 #cmakedefine ENABLE_LOGGING
 #cmakedefine ENABLE_TBC_BACKEND

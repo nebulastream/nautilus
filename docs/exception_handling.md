@@ -1,5 +1,7 @@
 # Exception Handling
 
+<!-- examples: given engine::NautilusEngine& engine -->
+
 ## Overview
 
 Nautilus functions are traced and JIT-compiled. When a function called from a
@@ -34,11 +36,13 @@ cleanup and propagation only.
   (`Executable::Invocable`). Use that API if you need to observe exceptions.
 
 ```cpp
+#include <nautilus/val_std.hpp>
+
 struct Guard {
     ~Guard() noexcept { /* cleanup */ }
 };
 
-void throwingWork(int32_t*) {
+void throwingWork(Guard*) {
     throw std::runtime_error("boom");
 }
 

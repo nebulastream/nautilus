@@ -415,6 +415,8 @@ TEST_CASE("Bool Trace Test") {
 	    {"boolNotEquals", details::createFunctionWrapper(boolNotEquals)},
 	    {"boolIfElse", details::createFunctionWrapper(boolIfElse)},
 	    {"boolNestedFunction", details::createFunctionWrapper(boolNestedFunction)},
+	    {"boolStoredUsedTwice", details::createFunctionWrapper(boolStoredUsedTwice)},
+	    {"boolToIntArithmetic", details::createFunctionWrapper(boolToIntArithmetic)},
 	};
 	runTraceTests("bool-tests", tests);
 }

@@ -68,3 +68,15 @@ if(ENABLE_LLVM_IR_TEST)
     add_subdirectory(llvm-ir-test)
 endif()
 
+
+# An installed Nautilus can be found, linked and run by another project. Not with a sanitizer, whose flags the project
+# would need too, and not in an interpreter-only build, where a division by zero is that of the host.
+if (ENABLE_COMPILER AND ENABLE_TRACING AND CMAKE_BUILD_TYPE AND NOT (ENABLE_ADDRESS_SANITIZER OR
+        ENABLE_THREAD_SANITIZER OR ENABLE_UB_SANITIZER OR ENABLE_LEAK_SANITIZER))
+    add_test(NAME package-consumer
+            COMMAND ${CMAKE_COMMAND} -DBUILD=${CMAKE_BINARY_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/package-test
+            -DGENERATOR=${CMAKE_GENERATOR} -DC=${CMAKE_C_COMPILER} -DCXX=${CMAKE_CXX_COMPILER} -DTYPE=${CMAKE_BUILD_TYPE}
+            -DVERSION=${PROJECT_VERSION} -DMLIR=${MLIR_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/package/check_package.cmake)
+    set_tests_properties(package-consumer PROPERTIES TIMEOUT 600)
+endif ()

@@ -14,6 +14,10 @@ Nautilus supports the vizualization of its intermediate representation using Gra
 
 A simple nautilus function that invokes a native add function for each loop iteration and calculates a final sum.
 
+<!-- example-context
+int32_t add(int32_t x, int32_t y);
+-->
+
 ```Cpp
 val<int32_t> loopDirectCall(val<int32_t> c, val<int32_t> x) {
  val<int32_t> sum = 0;

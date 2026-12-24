@@ -187,7 +187,7 @@ NautilusEngineRef nautilus_engine_create(NautilusOptionsRef options) {
 		auto engine = reportAs(NAUTILUS_ERROR_INVALID_ARGUMENT,
 		                       [&] { return std::make_unique<NautilusOpaqueEngine>(optionsOf(options)); });
 		require(engine->engine.isCompiled(),
-		        "engine.Compilation is false: a module built through the C API has no uncompiled form to run");
+		        "engine.compilation is false: a module built through the C API has no uncompiled form to run");
 		// Fail now and not in every compile: an engine that is pinned to a backend this build lacks cannot compile
 		// anything. The options of the engine include NAUTILUS_OPTIONS.
 		const auto pinned =

@@ -4,7 +4,9 @@
 #include "nautilus/common/FiberState.hpp"
 #include "runtime/Fiber.hpp"
 #include "runtime/HostArrays.hpp"
+#include "runtime/Statistics.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <new>
@@ -389,8 +391,12 @@ public:
 				}
 			}
 		}
+		const auto start = std::chrono::steady_clock::now();
 		runGrid(l.kernel->name, l.grid, l.block, l.kernel->sharedBytes, l.kernel->interleaves,
 		        [&]() NAUTILUS_NO_SANITIZE_FUNCTION { l.hostEntry(l.argv); });
+		if (l.kernel->timed) {
+			recordKernelTime(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+		}
 	}
 	void synchronize() override {
 	}

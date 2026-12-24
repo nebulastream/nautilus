@@ -4,6 +4,7 @@
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/CapturedExceptionTransport.hpp"
+#include "nautilus/compiler/backends/asmjit/AsmJitStackSlot.hpp"
 #include "nautilus/compiler/ir/Usages.hpp"
 #include "nautilus/compiler/ir/operations/DestructorOperands.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
@@ -885,10 +886,10 @@ void AsmJitLoweringProvider::LoweringContext::processAll(std::string* asmjitIRDu
 		const auto& allocaSpecs = funcOp->getAllocaSpecs();
 		functionAllocaSlots_.reserve(allocaSpecs.size());
 		for (const auto& spec : allocaSpecs) {
-			auto stackMem =
-			    cc.newStack(static_cast<uint32_t>(spec.size), static_cast<uint32_t>(std::max<size_t>(spec.align, 1)));
+			const auto align = static_cast<uint32_t>(spec.align);
+			auto stackMem = newAlignedStackSlot(cc, static_cast<uint32_t>(spec.size), align);
 			auto ptrReg = cc.newIntPtr();
-			cc.lea(ptrReg, stackMem);
+			loadStackSlotAddress(cc, ptrReg, stackMem, align);
 			functionAllocaSlots_.emplace_back(AsmReg(ptrReg));
 		}
 

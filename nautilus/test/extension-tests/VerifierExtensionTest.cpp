@@ -41,7 +41,8 @@ struct Fixture {
 		vecC = r.registerType(t);
 
 		ExtOpInfo o;
-		o.hasExpansion = true;
+		o.expand = [](ext::ExpandContext&) {
+		};
 		o.name = "test.add";
 		o.shape.a = o.shape.b = FieldKind::Value;
 		o.sig.operands = 2;
@@ -49,7 +50,8 @@ struct Fixture {
 		add = r.registerOp(o);
 
 		o = ExtOpInfo {};
-		o.hasExpansion = true;
+		o.expand = [](ext::ExpandContext&) {
+		};
 		o.name = "test.splat";
 		o.shape.a = FieldKind::Value;
 		o.shape.b = FieldKind::Imm;
@@ -58,7 +60,8 @@ struct Fixture {
 		splat = r.registerOp(o);
 
 		o = ExtOpInfo {};
-		o.hasExpansion = true;
+		o.expand = [](ext::ExpandContext&) {
+		};
 		o.name = "test.constop";
 		o.shape.a = FieldKind::Value;
 		o.shape.c = FieldKind::Const;
@@ -67,7 +70,8 @@ struct Fixture {
 		constOp = r.registerOp(o);
 
 		o = ExtOpInfo {};
-		o.hasExpansion = true;
+		o.expand = [](ext::ExpandContext&) {
+		};
 		o.name = "test.shuffle";
 		o.shape.c = FieldKind::List;
 		o.shape.prefix = {WordKind::Value, WordKind::Imm};
@@ -77,7 +81,8 @@ struct Fixture {
 		shuffle = r.registerOp(o);
 
 		o = ExtOpInfo {};
-		o.hasExpansion = true;
+		o.expand = [](ext::ExpandContext&) {
+		};
 		o.name = "test.hooked";
 		o.shape.a = FieldKind::Value;
 		o.sig.operands = 1;
@@ -212,7 +217,8 @@ TEST_CASE("NIR-V070 payload pointer words", "[verifier][extension]") {
 	ExtensionRegistryTestAccess::reset(); // a fresh registry with one op that has a pointer word
 	auto& r = ExtensionRegistry::instance();
 	ExtOpInfo o;
-	o.hasExpansion = true;
+	o.expand = [](ext::ExpandContext&) {
+	};
 	o.name = "test.ptrpayload";
 	o.shape.c = FieldKind::List;
 	o.shape.prefix = {WordKind::Pointer};
@@ -252,6 +258,25 @@ TEST_CASE("NIR-V071 signature and the plugin's verify hook", "[verifier][extensi
 	REQUIRE(verify(moduleWith([&](Module&, Builder& b, Ref x) {
 		        return b.emit(Inst {f.hooked, i64, 1, x, 0, 0});
 	        })).empty());
+}
+
+TEST_CASE("NIR-V072 an operation that is restricted to other targets", "[verifier][extension]") {
+	Fixture f;
+	ExtOpInfo restricted;
+	restricted.name = "test.device";
+	restricted.shape.a = FieldKind::Value;
+	restricted.sig.operands = 1;
+	restricted.sig.result = TypeId::I64;
+	restricted.targets = 2; // no fallback: it exists on this target only
+	const auto op = ExtensionRegistry::instance().registerOp(restricted);
+	const auto m = moduleWith(
+	    [&](Module&, Builder& b, Ref x) { return b.emit(Inst {op, static_cast<uint8_t>(TypeId::I64), 0, x, 0, 0}); });
+	REQUIRE(verify(m).empty()); // no target is chosen
+	VerifyOptions options;
+	options.target = 2;
+	REQUIRE(verify(m, options).empty());
+	options.target = 1;
+	REQUIRE(test::has(verify(m, options), DiagCode::V072));
 }
 
 TEST_CASE("extension operands count as uses", "[verifier][extension]") {

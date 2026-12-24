@@ -67,7 +67,7 @@ jobs:
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_GPU_PLUGIN=ON'
+            flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
           # libnautilus-c with every plugin: everything position independent, the test that it exports the C API and
           # nothing else, and the Rust API on it.
           - os: 'ubuntu-24.04'
@@ -85,7 +85,7 @@ jobs:
           - os: 'macos-26'
             cc: 'clang'
             cxx: 'clang++'
-            flags: '-DENABLE_GPU_PLUGIN=ON'
+            flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
           - os: 'ubuntu-24.04'
             cc: 'gcc-14'
             cxx: 'g++-14'
@@ -93,23 +93,30 @@ jobs:
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_ADDRESS_SANITIZER=ON'
+            flags: '-DENABLE_ADDRESS_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON'
           # UBSan is a leg of its own: it is mutually exclusive with ASan and TSan in CMakeLists.txt.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_UB_SANITIZER=ON'
+            flags: '-DENABLE_UB_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON'
           # Concurrent compilation/execution, tiered promotion threads and the
           # profiling sampler all share state across threads; only TSan catches
           # the data races there.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_THREAD_SANITIZER=ON'
+            flags: '-DENABLE_THREAD_SANITIZER=ON -DENABLE_CACHE_PLUGIN=ON'
           - os: 'ubuntu-24.04-arm'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_GPU_PLUGIN=ON'
+            flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
+          # The lint plugin (clang-tidy checks) needs the clang-tidy development files of the compiler. It does not use the
+          # MLIR backend, so the leg skips it.
+          - os: 'ubuntu-24.04'
+            cc: 'clang-22'
+            cxx: 'clang++-22'
+            flags: '-DENABLE_LINT_PLUGIN=ON -DENABLE_MLIR_BACKEND=OFF'
+            llvm-packages: 'libclang-22-dev'
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -146,6 +153,7 @@ jobs:
         uses: ./.github/actions/install-llvm
         with:
           llvm-version: ${{ env.CC_VERSION }}
+          extra-packages: ${{ matrix.llvm-packages }}
       # bindgen reads the headers of the C API with libclang
       - name: Install libclang
         if: contains(matrix.flags, 'ENABLE_C_API_RUST_TEST=ON')
@@ -205,6 +213,11 @@ jobs:
             export NAUTILUS_GPU_REQUIRE_DEVICE=metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1
           fi
           ctest --test-dir build/plugins/gpu/test --output-on-failure --timeout 300
+      - name: test lint plugin
+        if: contains(matrix.flags, 'ENABLE_LINT_PLUGIN=ON')
+        shell: bash
+        run: |
+          ctest --test-dir build/plugins/lint/test --output-on-failure --timeout 300
       - name: test Rust plugin
         if: contains(matrix.flags, 'ENABLE_RUST_PLUGIN=ON')
         shell: bash
@@ -370,6 +383,12 @@ jobs:
         run: python3 tools/doc-check/doc-check.py --self-test
       - name: doc-check
         run: python3 tools/doc-check/doc-check.py
+      - name: The user plugin has the current project skills
+        run: tools/claude-plugin/sync.sh --check
+      - name: every diagnostic code has a catalog entry and a test
+        run: |
+          python3 tools/doc-check/diagnostics-check.py --self-test
+          python3 tools/doc-check/diagnostics-check.py
       - name: affected-tests maps a sample of changed files to the expected targets
         run: python3 tools/agent/affected-tests --self-test
   stencil-check:
@@ -429,6 +448,10 @@ jobs:
         shell: bash
         run: |
           ctest --test-dir build -R '^nir-' --output-on-failure
+      - name: every code example of docs/ compiles
+        shell: bash
+        run: |
+          cmake --build build --target nautilus-doc-examples
       - name: replay the NIR fuzz seeds
         shell: bash
         run: |
@@ -622,7 +645,7 @@ jobs:
       - name: cmake
         shell: bash
         run: |
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_FUZZER_REPLAY=ON -G Ninja -S . -B build
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_FUZZER_REPLAY=ON -DENABLE_CACHE_PLUGIN=ON -G Ninja -S . -B build
       - name: build
         shell: bash
         run: |
@@ -658,6 +681,18 @@ jobs:
           # that computes the defined result and expects ArithmeticException where D10 throws
           # (nautilus/test/fuzz/README.md "Environment variables").
           NAUTILUS_FUZZ_EDGE_ARITH=1 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
+      # Cache mode (M5.7): every kernel is compiled again through the caches, must be found, and must give the same result.
+      # Fewer programs, because every kernel is compiled several times.
+      - name: Replay the smoke corpus with the cache mode
+        run: |
+          NAUTILUS_FUZZ_BACKENDS=mlir,tbc,tbc-jit,asmjit,tiered,interpreter NAUTILUS_FUZZ_CACHE=1 NAUTILUS_FUZZ_ITERATIONS=500 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
+      - name: run the smoke corpus on the types of the simd and builtin plugins
+        shell: bash
+        run: |
+          # The same programs with their operators on val<vec<T>> and val<__int128>, with the backends' handlers,
+          # without them and with the operations' traits ignored (README.md "Environment variables"). Fewer programs,
+          # because every backend has three more configurations.
+          NAUTILUS_FUZZ_EXTENSIONS=1 NAUTILUS_FUZZ_ITERATIONS=500 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
       - name: run the smoke corpus through saved and loaded modules
         shell: bash
         run: |
@@ -761,7 +796,7 @@ jobs:
       - name: build
         shell: bash
         run: |
-          cmake --build build --target nautilus-llvm-ir-test nautilus-std-llvm-ir-test nautilus-simd-llvm-ir-test nautilus-builtin-llvm-ir-test nautilus-inlining-llvm-ir-test
+          cmake --build build --target nautilus-llvm-ir-test nautilus-std-llvm-ir-test nautilus-simd-llvm-ir-test nautilus-builtin-llvm-ir-test nautilus-inlining-llvm-ir-test nautilus-specialization-llvm-ir-test
       - name: test LLVM IR suites
         shell: bash
         run: |
@@ -771,6 +806,7 @@ jobs:
           ctest --test-dir build/plugins/simd/test -L "llvm" --output-on-failure || status=1
           ctest --test-dir build/plugins/builtin/test -L "llvm" --output-on-failure || status=1
           ctest --test-dir build/plugins/inlining/test -L "llvm" --output-on-failure || status=1
+          ctest --test-dir build/plugins/specialization/test -L "llvm" --output-on-failure || status=1
           exit $status
       - name: upload mismatched LLVM IR
         if: failure()

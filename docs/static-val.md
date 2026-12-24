@@ -1,5 +1,7 @@
 # Static Values and Compile-Time Loop Unrolling
 
+<!-- examples: given val<int32_t> sum -->
+
 ## Overview
 
 `static_val<T>` is an integral type that exists at trace time, not at runtime. Unlike `val<T>`, a `static_val<T>` is evaluated during tracing, which means loops using `static_val` counters are fully unrolled. This is useful for fixed-iteration loops where the iteration count is known at trace time.
@@ -39,8 +41,8 @@ Key differences:
 Both pre and post operators work with `static_val`:
 
 ```cpp
-for (static_val<int> i = 0; i < 10; i++) { ... }    // post-increment
-for (static_val<int> i = 0; i < 10; ++i) { ... }    // pre-increment
+for (static_val<int> i = 0; i < 10; i++) { sum += i; }    // post-increment
+for (static_val<int> i = 0; i < 10; ++i) { sum += i; }    // pre-increment
 ```
 
 While loop with decrement:
@@ -105,11 +107,11 @@ The `static_iterable` wrapper causes the loop to be fully unrolled at trace time
 ```cpp
 // C-style array
 int rawArray[] = {2, 4, 6, 8, 10};
-for (auto x : static_iterable(rawArray)) { ... }
+for (auto x : static_iterable(rawArray)) { sum += x; }
 
 // std::array
 std::array<int, 5> stdArray = {3, 6, 9, 12, 15};
-for (auto x : static_iterable(stdArray)) { ... }
+for (auto x : static_iterable(stdArray)) { sum += x; }
 ```
 
 ## static_enumerable

@@ -2,13 +2,13 @@
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include "vector_impl.hpp"
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
+#include <functional>
 #include <limits>
 #include <nautilus/function.hpp>
 #include <nautilus/vector.hpp>
+#include <string>
 #include <type_traits>
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
@@ -54,14 +54,18 @@ static size_t detect_simd_width() {
 #endif
 }
 
+static size_t hardwareSimdWidth() {
+	static const size_t width = detect_simd_width();
+	return width;
+}
+
 static size_t simd_width_override = 0;
 
 size_t RuntimeSimdWidth() {
 	if (simd_width_override != 0) {
 		return simd_width_override;
 	}
-	static const size_t width = detect_simd_width();
-	return width;
+	return hardwareSimdWidth();
 }
 
 void SetSimdWidth(size_t widthInBytes) {
@@ -72,551 +76,472 @@ void ResetSimdWidth() {
 	simd_width_override = 0;
 }
 
-// ============================================================================
-// Scalar default implementations (extern "C" for stable function pointers)
-//
-// These are the fallback implementations used by all non-MLIR backends.
-// The MLIR backend intercepts these function pointers via the intrinsic
-// plugin and replaces them with native vector dialect operations.
-// ============================================================================
+// ---- the fallbacks that are not in the header
+// --------------------------------------------------------------------------
 
-template <typename T>
-static T mask_true() {
-	T result;
-	std::memset(&result, 0xFF, sizeof(T));
-	return result;
-}
+namespace simd {
 
-template <typename T>
-static T mask_false() {
-	return T(0);
-}
-
-// ============================================================================
-// Ring buffer for thread-safe result storage.
-// ============================================================================
-
-template <typename T, size_t N>
-static vector_data<T, N>* nextSlot() {
-	static constexpr size_t RING_SIZE = 32;
-	alignas(sizeof(T) * N) static thread_local vector_data<T, N> ring[RING_SIZE];
-	static thread_local size_t idx = 0;
-	return &ring[idx++ & (RING_SIZE - 1)];
-}
-
-// ============================================================================
-// Macros for extern "C" scalar fallback implementations
-// ============================================================================
-
-// clang-format off
-
-#define VECTOR_IMPL_LOAD(T, N, SUFFIX)                                    \
-	extern "C" vector_data<T, N>* vector_load_##SUFFIX##_impl(const T* ptr) { \
-		auto* result = nextSlot<T, N>();                                  \
-		for (size_t i = 0; i < N; i++) result->data[i] = ptr[i];         \
-		return result;                                                    \
-	}
-
-#define VECTOR_IMPL_STORE(T, N, SUFFIX)                                          \
-	extern "C" void vector_store_##SUFFIX##_impl(T* ptr, vector_data<T, N>* v) { \
-		for (size_t i = 0; i < N; i++) ptr[i] = v->data[i];                     \
-	}
-
-#define VECTOR_IMPL_BINARY(T, N, SUFFIX, NAME, OP)                                                         \
-	extern "C" vector_data<T, N>* vector_##NAME##_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) { \
-		auto* result = nextSlot<T, N>();                                                                    \
-		for (size_t i = 0; i < N; i++) result->data[i] = a->data[i] OP b->data[i];                         \
-		return result;                                                                                      \
-	}
-
-// Lane division (D10, 06 §4): IEEE for floating-point lanes; for integer lanes a zero divisor, and the minimum divided
-// by -1, throw ArithmeticException like the checked `div` of the core instead of trapping.
-template <typename T>
-inline T divideLane(T a, T b) {
-	if constexpr (std::is_integral_v<T>) {
-		if (b == 0 || (std::is_signed_v<T> && b == T(-1) && a == std::numeric_limits<T>::min())) {
-			throw ArithmeticException("integer division or remainder by zero, or the minimum divided by -1");
+template <class T, size_t N>
+void Fallbacks<T, N>::div(V* out, const V* a, const V* b) {
+	eachLane(out, [&](size_t i) {
+		if constexpr (std::is_integral_v<T>) {
+			if (b->data[i] == 0 || (b->data[i] == T(-1) && a->data[i] == std::numeric_limits<T>::min())) {
+				throw ArithmeticException("integer division or remainder by zero, or the minimum divided by -1");
+			}
 		}
-	}
-	return a / b;
+		return static_cast<T>(a->data[i] / b->data[i]);
+	});
 }
 
-#define VECTOR_IMPL_DIV(T, N, SUFFIX)                                                                      \
-	extern "C" vector_data<T, N>* vector_div_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) { \
-		auto* result = nextSlot<T, N>();                                                                    \
-		for (size_t i = 0; i < N; i++) result->data[i] = divideLane<T>(a->data[i], b->data[i]);            \
-		return result;                                                                                      \
-	}
+// ---- registration ---------------------------------------------------------------------------------------------------
 
-#define VECTOR_IMPL_BINARY_FUNC(T, N, SUFFIX, NAME, FUNC)                                                  \
-	extern "C" vector_data<T, N>* vector_##NAME##_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) { \
-		auto* result = nextSlot<T, N>();                                                                    \
-		for (size_t i = 0; i < N; i++) result->data[i] = FUNC(a->data[i], b->data[i]);                     \
-		return result;                                                                                      \
-	}
-
-#define VECTOR_IMPL_UNARY_FUNC(T, N, SUFFIX, NAME, FUNC)                               \
-	extern "C" vector_data<T, N>* vector_##NAME##_##SUFFIX##_impl(vector_data<T, N>* a) { \
-		auto* result = nextSlot<T, N>();                                                \
-		for (size_t i = 0; i < N; i++) result->data[i] = FUNC(a->data[i]);             \
-		return result;                                                                  \
-	}
-
-#define VECTOR_IMPL_NEG(T, N, SUFFIX)                                            \
-	extern "C" vector_data<T, N>* vector_neg_##SUFFIX##_impl(vector_data<T, N>* a) { \
-		auto* result = nextSlot<T, N>();                                          \
-		for (size_t i = 0; i < N; i++) result->data[i] = -a->data[i];            \
-		return result;                                                            \
-	}
-
-#define VECTOR_IMPL_FMA(T, N, SUFFIX)                                                                                       \
-	extern "C" vector_data<T, N>* vector_fma_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b, vector_data<T, N>* c) { \
-		auto* result = nextSlot<T, N>();                                                                                    \
-		for (size_t i = 0; i < N; i++) result->data[i] = std::fma(a->data[i], b->data[i], c->data[i]);                     \
-		return result;                                                                                                      \
-	}
-
-#define VECTOR_IMPL_REDUCE(T, N, SUFFIX, NAME, INIT, OP)                          \
-	extern "C" T vector_reduce_##NAME##_##SUFFIX##_impl(vector_data<T, N>* a) { \
-		T result = INIT;                                                       \
-		for (size_t i = 0; i < N; i++) result = result OP a->data[i];          \
-		return result;                                                         \
-	}
-
-#define VECTOR_IMPL_REDUCE_FUNC(T, N, SUFFIX, NAME, INIT, FUNC)                   \
-	extern "C" T vector_reduce_##NAME##_##SUFFIX##_impl(vector_data<T, N>* a) { \
-		T result = INIT;                                                       \
-		for (size_t i = 0; i < N; i++) result = FUNC(result, a->data[i]);      \
-		return result;                                                         \
-	}
-
-#define VECTOR_IMPL_CMP(T, N, SUFFIX, NAME, OP)                                                            \
-	extern "C" vector_data<T, N>* vector_##NAME##_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) { \
-		auto* result = nextSlot<T, N>();                                                                    \
-		for (size_t i = 0; i < N; i++)                                                                      \
-			result->data[i] = (a->data[i] OP b->data[i]) ? mask_true<T>() : mask_false<T>();               \
-		return result;                                                                                      \
-	}
-
-#define VECTOR_IMPL_BLEND(T, N, SUFFIX)                                                                                     \
-	extern "C" vector_data<T, N>* vector_blend_##SUFFIX##_impl(vector_data<T, N>* mask, vector_data<T, N>* a, vector_data<T, N>* b) { \
-		auto* result = nextSlot<T, N>();                                                                                    \
-		for (size_t i = 0; i < N; i++)                                                                                      \
-			result->data[i] = (mask->data[i] != T(0)) ? a->data[i] : b->data[i];                                           \
-		return result;                                                                                                      \
-	}
-
-#define VECTOR_IMPL_BITWISE(T, N, SUFFIX, NAME, OP)                                                        \
-	extern "C" vector_data<T, N>* vector_##NAME##_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) { \
-		auto* result = nextSlot<T, N>();                                                                    \
-		using U = std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;                                   \
-		for (size_t i = 0; i < N; i++) {                                                                    \
-			U ai, bi;                                                                                       \
-			std::memcpy(&ai, &a->data[i], sizeof(T));                                                       \
-			std::memcpy(&bi, &b->data[i], sizeof(T));                                                       \
-			U ri = ai OP bi;                                                                                \
-			std::memcpy(&result->data[i], &ri, sizeof(T));                                                  \
-		}                                                                                                   \
-		return result;                                                                                      \
-	}
-
-#define VECTOR_IMPL_BROADCAST(T, N, SUFFIX)                                       \
-	extern "C" vector_data<T, N>* vector_broadcast_##SUFFIX##_impl(T scalar) {    \
-		auto* result = nextSlot<T, N>();                                          \
-		for (size_t i = 0; i < N; i++) result->data[i] = scalar;                 \
-		return result;                                                            \
-	}
-
-#define VECTOR_IMPL_GATHER(T, N, SUFFIX)                                                               \
-	extern "C" vector_data<T, N>* vector_gather_##SUFFIX##_impl(const T* base, const int32_t* indices) { \
-		auto* result = nextSlot<T, N>();                                                              \
-		for (size_t i = 0; i < N; i++) result->data[i] = base[indices[i]];                            \
-		return result;                                                                                \
-	}
-
-#define VECTOR_IMPL_SCATTER(T, N, SUFFIX)                                                                        \
-	extern "C" void vector_scatter_##SUFFIX##_impl(T* base, const int32_t* indices, vector_data<T, N>* data) { \
-		for (size_t i = 0; i < N; i++) base[indices[i]] = data->data[i];                                      \
-	}
-
-// Compress-store: write only the lanes whose mask bit is set, packed
-// contiguously at dst. Returns the number of elements written (popcount of
-// the mask). Mirrors LLVM's llvm.masked.compressstore semantics, with a lane
-// considered active when its mask element is non-zero (same convention as blend).
-#define VECTOR_IMPL_COMPRESS_STORE(T, N, SUFFIX)                                                                       \
-	extern "C" int32_t vector_compress_store_##SUFFIX##_impl(T* dst, vector_data<T, N>* mask, vector_data<T, N>* data) { \
-		int32_t count = 0;                                                                                            \
-		for (size_t i = 0; i < N; i++)                                                                                \
-			if (mask->data[i] != T(0)) dst[count++] = data->data[i];                                                  \
-		return count;                                                                                                 \
-	}
-
-#define VECTOR_IMPL_EXTRACT(T, N, SUFFIX)                                                     \
-	extern "C" T vector_extract_##SUFFIX##_impl(vector_data<T, N>* v, int32_t idx) {          \
-		return v->data[idx];                                                                  \
-	}
-
-#define VECTOR_IMPL_INSERT(T, N, SUFFIX)                                                                        \
-	extern "C" vector_data<T, N>* vector_insert_##SUFFIX##_impl(vector_data<T, N>* v, T value, int32_t idx) { \
-		auto* result = nextSlot<T, N>();                                                                    \
-		for (size_t i = 0; i < N; i++) result->data[i] = v->data[i];                                       \
-		result->data[idx] = value;                                                                          \
-		return result;                                                                                      \
-	}
-
-#define VECTOR_IMPL_SHL(T, N, SUFFIX)                                                                           \
-	extern "C" vector_data<T, N>* vector_shl_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) {     \
-		auto* result = nextSlot<T, N>();                                                                    \
-		for (size_t i = 0; i < N; i++) result->data[i] = a->data[i] << (b->data[i] & (sizeof(T) * 8 - 1));  \
-		return result;                                                                                      \
-	}
-
-#define VECTOR_IMPL_SHR(T, N, SUFFIX)                                                                           \
-	extern "C" vector_data<T, N>* vector_shr_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) {     \
-		auto* result = nextSlot<T, N>();                                                                    \
-		for (size_t i = 0; i < N; i++) result->data[i] = a->data[i] >> (b->data[i] & (sizeof(T) * 8 - 1));  \
-		return result;                                                                                      \
-	}
-
-// Shift amounts are masked to the lane width (D10: `amount & (width - 1)`), as for the scalar shifts of the core.
-// Logical (zero-filling) right shift; `shr` is arithmetic for the signed lane types.
-#define VECTOR_IMPL_LSHR(T, N, SUFFIX)                                                                          \
-	extern "C" vector_data<T, N>* vector_lshr_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b) {    \
-		using U = std::make_unsigned_t<T>;                                                                  \
-		auto* result = nextSlot<T, N>();                                                                    \
-		for (size_t i = 0; i < N; i++)                                                                      \
-			result->data[i] = static_cast<T>(static_cast<U>(a->data[i]) >> (static_cast<U>(b->data[i]) & (sizeof(T) * 8 - 1))); \
-		return result;                                                                                      \
-	}
-
-// Two-source shuffle: lane i of the result is lane idx[i] of the concatenation (a, b).
-#define VECTOR_IMPL_SHUFFLE(T, N, SUFFIX)                                                                       \
-	extern "C" vector_data<T, N>* vector_shuffle_##SUFFIX##_impl(vector_data<T, N>* a, vector_data<T, N>* b,  \
-	                                                             const int32_t* idx) {                       \
-		T in[2 * N];                                                                                        \
-		for (size_t i = 0; i < N; i++) {                                                                    \
-			in[i] = a->data[i];                                                                             \
-			in[N + i] = b->data[i];                                                                         \
-		}                                                                                                   \
-		auto* result = nextSlot<T, N>();                                                                    \
-		for (size_t i = 0; i < N; i++) result->data[i] = in[idx[i]];                                        \
-		return result;                                                                                      \
-	}
-
-#define VECTOR_IMPL_ALL_OPS(T, N, SUFFIX)                         \
-	VECTOR_IMPL_LOAD(T, N, SUFFIX)                                \
-	VECTOR_IMPL_STORE(T, N, SUFFIX)                               \
-	VECTOR_IMPL_BINARY(T, N, SUFFIX, add, +)                      \
-	VECTOR_IMPL_BINARY(T, N, SUFFIX, sub, -)                      \
-	VECTOR_IMPL_BINARY(T, N, SUFFIX, mul, *)                      \
-	VECTOR_IMPL_DIV(T, N, SUFFIX)                                 \
-	VECTOR_IMPL_UNARY_FUNC(T, N, SUFFIX, abs, std::abs)           \
-	VECTOR_IMPL_NEG(T, N, SUFFIX)                                 \
-	VECTOR_IMPL_BINARY_FUNC(T, N, SUFFIX, min, std::min)          \
-	VECTOR_IMPL_BINARY_FUNC(T, N, SUFFIX, max, std::max)          \
-	VECTOR_IMPL_CMP(T, N, SUFFIX, eq, ==)                         \
-	VECTOR_IMPL_CMP(T, N, SUFFIX, ne, !=)                         \
-	VECTOR_IMPL_CMP(T, N, SUFFIX, lt, <)                          \
-	VECTOR_IMPL_CMP(T, N, SUFFIX, le, <=)                         \
-	VECTOR_IMPL_CMP(T, N, SUFFIX, gt, >)                          \
-	VECTOR_IMPL_CMP(T, N, SUFFIX, ge, >=)                         \
-	VECTOR_IMPL_BLEND(T, N, SUFFIX)                               \
-	VECTOR_IMPL_BITWISE(T, N, SUFFIX, and, &)                     \
-	VECTOR_IMPL_BITWISE(T, N, SUFFIX, or, |)                      \
-	VECTOR_IMPL_BITWISE(T, N, SUFFIX, xor, ^)                     \
-	VECTOR_IMPL_BROADCAST(T, N, SUFFIX)                           \
-	VECTOR_IMPL_GATHER(T, N, SUFFIX)                              \
-	VECTOR_IMPL_SCATTER(T, N, SUFFIX)                             \
-	VECTOR_IMPL_COMPRESS_STORE(T, N, SUFFIX)                      \
-	VECTOR_IMPL_EXTRACT(T, N, SUFFIX)                             \
-	VECTOR_IMPL_INSERT(T, N, SUFFIX)                              \
-	VECTOR_IMPL_SHUFFLE(T, N, SUFFIX)
-
-#define VECTOR_IMPL_FLOAT_OPS(T, N, SUFFIX)                       \
-	VECTOR_IMPL_ALL_OPS(T, N, SUFFIX)                             \
-	VECTOR_IMPL_FMA(T, N, SUFFIX)                                 \
-	VECTOR_IMPL_REDUCE(T, N, SUFFIX, add, T(0), +)               \
-	VECTOR_IMPL_REDUCE_FUNC(T, N, SUFFIX, min, a->data[0], std::min) \
-	VECTOR_IMPL_REDUCE_FUNC(T, N, SUFFIX, max, a->data[0], std::max)
-
-#define VECTOR_IMPL_INT_OPS(T, N, SUFFIX)                         \
-	VECTOR_IMPL_ALL_OPS(T, N, SUFFIX)                             \
-	VECTOR_IMPL_REDUCE(T, N, SUFFIX, add, T(0), +)               \
-	VECTOR_IMPL_REDUCE_FUNC(T, N, SUFFIX, min, a->data[0], std::min) \
-	VECTOR_IMPL_REDUCE_FUNC(T, N, SUFFIX, max, a->data[0], std::max) \
-	VECTOR_IMPL_SHL(T, N, SUFFIX)                                \
-	VECTOR_IMPL_SHR(T, N, SUFFIX)                                \
-	VECTOR_IMPL_LSHR(T, N, SUFFIX)
-
-// clang-format on
-
-// ============================================================================
-// Instantiate extern "C" implementations for all supported types and widths.
-// All widths are compiled so the MLIR backend can intercept any of them.
-// ============================================================================
-
-VECTOR_IMPL_FLOAT_OPS(float, 4, f32x4)
-VECTOR_IMPL_FLOAT_OPS(float, 8, f32x8)
-VECTOR_IMPL_FLOAT_OPS(float, 16, f32x16)
-
-VECTOR_IMPL_FLOAT_OPS(double, 2, f64x2)
-VECTOR_IMPL_FLOAT_OPS(double, 4, f64x4)
-VECTOR_IMPL_FLOAT_OPS(double, 8, f64x8)
-
-VECTOR_IMPL_INT_OPS(int32_t, 4, i32x4)
-VECTOR_IMPL_INT_OPS(int32_t, 8, i32x8)
-VECTOR_IMPL_INT_OPS(int32_t, 16, i32x16)
-
-VECTOR_IMPL_INT_OPS(int64_t, 2, i64x2)
-VECTOR_IMPL_INT_OPS(int64_t, 4, i64x4)
-VECTOR_IMPL_INT_OPS(int64_t, 8, i64x8)
-
-// ============================================================================
-// detail::invoke() wrappers — explicit specializations.
-// Each calls invoke() with the corresponding extern "C" function pointer.
-// All widths are instantiated so the MLIR intrinsic plugin can intercept them.
-// ============================================================================
-
-namespace detail {
-
-// clang-format off
-
-#define VEC_INVOKE_LOAD(T, N, SUFFIX)                                                                    \
-	template <>                                                                                          \
-	val<vector_data<T, N>*> vec_load<T, N>(val<const T*> ptr) {                                          \
-		return invoke<vector_data<T, N>*, const T*>(vector_load_##SUFFIX##_impl, ptr);                   \
-	}
-
-#define VEC_INVOKE_STORE(T, N, SUFFIX)                                                                   \
-	template <>                                                                                          \
-	void vec_store<T, N>(val<T*> ptr, val<vector_data<T, N>*> v) {                                       \
-		invoke<void, T*, vector_data<T, N>*>(vector_store_##SUFFIX##_impl, ptr, v);                      \
-	}
-
-#define VEC_INVOKE_BINARY(T, N, SUFFIX, NAME)                                                            \
-	template <>                                                                                          \
-	val<vector_data<T, N>*> vec_##NAME<T, N>(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b) {     \
-		return invoke<vector_data<T, N>*, vector_data<T, N>*, vector_data<T, N>*>(                       \
-		    vector_##NAME##_##SUFFIX##_impl, a, b);                                                      \
-	}
-
-#define VEC_INVOKE_UNARY(T, N, SUFFIX, NAME)                                                             \
-	template <>                                                                                          \
-	val<vector_data<T, N>*> vec_##NAME<T, N>(val<vector_data<T, N>*> a) {                                \
-		return invoke<vector_data<T, N>*, vector_data<T, N>*>(vector_##NAME##_##SUFFIX##_impl, a);       \
-	}
-
-#define VEC_INVOKE_TERNARY(T, N, SUFFIX, NAME)                                                           \
-	template <>                                                                                          \
-	val<vector_data<T, N>*> vec_##NAME<T, N>(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b,       \
-	                                         val<vector_data<T, N>*> c) {                                \
-		return invoke<vector_data<T, N>*, vector_data<T, N>*, vector_data<T, N>*, vector_data<T, N>*>(   \
-		    vector_##NAME##_##SUFFIX##_impl, a, b, c);                                                   \
-	}
-
-#define VEC_INVOKE_REDUCE(T, N, SUFFIX, NAME)                                                            \
-	template <>                                                                                          \
-	val<T> vec_reduce_##NAME<T, N>(val<vector_data<T, N>*> a) {                                          \
-		return invoke<T, vector_data<T, N>*>(vector_reduce_##NAME##_##SUFFIX##_impl, a);                 \
-	}
-
-#define VEC_INVOKE_BROADCAST(T, N, SUFFIX)                                                                \
-	template <>                                                                                          \
-	val<vector_data<T, N>*> vec_broadcast<T, N>(val<T> scalar) {                                         \
-		return invoke<vector_data<T, N>*, T>(vector_broadcast_##SUFFIX##_impl, scalar);                  \
-	}
-
-#define VEC_INVOKE_GATHER(T, N, SUFFIX)                                                                   \
-	template <>                                                                                          \
-	val<vector_data<T, N>*> vec_gather<T, N>(val<const T*> base, val<const int32_t*> indices) {           \
-		return invoke<vector_data<T, N>*, const T*, const int32_t*>(                                     \
-		    vector_gather_##SUFFIX##_impl, base, indices);                                               \
-	}
-
-#define VEC_INVOKE_SCATTER(T, N, SUFFIX)                                                                  \
-	template <>                                                                                          \
-	void vec_scatter<T, N>(val<T*> base, val<const int32_t*> indices, val<vector_data<T, N>*> data) {    \
-		invoke<void, T*, const int32_t*, vector_data<T, N>*>(                                            \
-		    vector_scatter_##SUFFIX##_impl, base, indices, data);                                        \
-	}
-
-#define VEC_INVOKE_COMPRESS_STORE(T, N, SUFFIX)                                                           \
-	template <>                                                                                          \
-	val<int32_t> vec_compress_store<T, N>(val<T*> dst, val<vector_data<T, N>*> mask,                     \
-	                                      val<vector_data<T, N>*> data) {                                 \
-		return invoke<int32_t, T*, vector_data<T, N>*, vector_data<T, N>*>(                              \
-		    vector_compress_store_##SUFFIX##_impl, dst, mask, data);                                     \
-	}
-
-#define VEC_INVOKE_EXTRACT(T, N, SUFFIX)                                                                  \
-	template <>                                                                                          \
-	val<T> vec_extract<T, N>(val<vector_data<T, N>*> v, val<int32_t> idx) {                              \
-		return invoke<T, vector_data<T, N>*, int32_t>(vector_extract_##SUFFIX##_impl, v, idx);           \
-	}
-
-#define VEC_INVOKE_INSERT(T, N, SUFFIX)                                                                   \
-	template <>                                                                                          \
-	val<vector_data<T, N>*> vec_insert<T, N>(val<vector_data<T, N>*> v, val<T> value, val<int32_t> idx) {\
-		return invoke<vector_data<T, N>*, vector_data<T, N>*, T, int32_t>(                               \
-		    vector_insert_##SUFFIX##_impl, v, value, idx);                                               \
-	}
-
-#define VEC_INVOKE_SHUFFLE(T, N, SUFFIX)                                                                  \
-	template <>                                                                                          \
-	val<vector_data<T, N>*> vec_shuffle<T, N>(val<vector_data<T, N>*> a, val<vector_data<T, N>*> b,      \
-	                                          const int32_t* idx) {                                      \
-		return invoke<vector_data<T, N>*, vector_data<T, N>*, vector_data<T, N>*, const int32_t*>(       \
-		    vector_shuffle_##SUFFIX##_impl, a, b, val<const int32_t*>(idx));                             \
-	}
-
-#define VEC_INVOKE_ALL(T, N, SUFFIX)                                                                     \
-	VEC_INVOKE_LOAD(T, N, SUFFIX)                                                                        \
-	VEC_INVOKE_STORE(T, N, SUFFIX)                                                                       \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, add)                                                                 \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, sub)                                                                 \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, mul)                                                                 \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, div)                                                                 \
-	VEC_INVOKE_UNARY(T, N, SUFFIX, abs)                                                                  \
-	VEC_INVOKE_UNARY(T, N, SUFFIX, neg)                                                                  \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, min)                                                                 \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, max)                                                                 \
-	VEC_INVOKE_REDUCE(T, N, SUFFIX, add)                                                                 \
-	VEC_INVOKE_REDUCE(T, N, SUFFIX, min)                                                                 \
-	VEC_INVOKE_REDUCE(T, N, SUFFIX, max)                                                                 \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, eq)                                                                  \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, ne)                                                                  \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, lt)                                                                  \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, le)                                                                  \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, gt)                                                                  \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, ge)                                                                  \
-	VEC_INVOKE_TERNARY(T, N, SUFFIX, blend)                                                              \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, and)                                                                 \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, or)                                                                  \
-	VEC_INVOKE_BINARY(T, N, SUFFIX, xor)                                                                 \
-	VEC_INVOKE_BROADCAST(T, N, SUFFIX)                                                                   \
-	VEC_INVOKE_GATHER(T, N, SUFFIX)                                                                      \
-	VEC_INVOKE_SCATTER(T, N, SUFFIX)                                                                     \
-	VEC_INVOKE_COMPRESS_STORE(T, N, SUFFIX)                                                              \
-	VEC_INVOKE_EXTRACT(T, N, SUFFIX)                                                                     \
-	VEC_INVOKE_INSERT(T, N, SUFFIX)                                                                      \
-	VEC_INVOKE_SHUFFLE(T, N, SUFFIX)
-
-#define VEC_INVOKE_FLOAT_ALL(T, N, SUFFIX)                                                               \
-	VEC_INVOKE_ALL(T, N, SUFFIX)                                                                         \
-	VEC_INVOKE_TERNARY(T, N, SUFFIX, fma)
-
-// clang-format on
-
-// 128-bit (SSE / NEON)
-VEC_INVOKE_FLOAT_ALL(float, 4, f32x4)
-VEC_INVOKE_FLOAT_ALL(double, 2, f64x2)
-VEC_INVOKE_ALL(int32_t, 4, i32x4)
-VEC_INVOKE_ALL(int64_t, 2, i64x2)
-VEC_INVOKE_BINARY(int32_t, 4, i32x4, shl)
-VEC_INVOKE_BINARY(int32_t, 4, i32x4, shr)
-VEC_INVOKE_BINARY(int32_t, 4, i32x4, lshr)
-VEC_INVOKE_BINARY(int64_t, 2, i64x2, shl)
-VEC_INVOKE_BINARY(int64_t, 2, i64x2, shr)
-VEC_INVOKE_BINARY(int64_t, 2, i64x2, lshr)
-
-// 256-bit (AVX / AVX2)
-VEC_INVOKE_FLOAT_ALL(float, 8, f32x8)
-VEC_INVOKE_FLOAT_ALL(double, 4, f64x4)
-VEC_INVOKE_ALL(int32_t, 8, i32x8)
-VEC_INVOKE_ALL(int64_t, 4, i64x4)
-VEC_INVOKE_BINARY(int32_t, 8, i32x8, shl)
-VEC_INVOKE_BINARY(int32_t, 8, i32x8, shr)
-VEC_INVOKE_BINARY(int32_t, 8, i32x8, lshr)
-VEC_INVOKE_BINARY(int64_t, 4, i64x4, shl)
-VEC_INVOKE_BINARY(int64_t, 4, i64x4, shr)
-VEC_INVOKE_BINARY(int64_t, 4, i64x4, lshr)
-
-// 512-bit (AVX-512)
-VEC_INVOKE_FLOAT_ALL(float, 16, f32x16)
-VEC_INVOKE_FLOAT_ALL(double, 8, f64x8)
-VEC_INVOKE_ALL(int32_t, 16, i32x16)
-VEC_INVOKE_ALL(int64_t, 8, i64x8)
-VEC_INVOKE_BINARY(int32_t, 16, i32x16, shl)
-VEC_INVOKE_BINARY(int32_t, 16, i32x16, shr)
-VEC_INVOKE_BINARY(int32_t, 16, i32x16, lshr)
-VEC_INVOKE_BINARY(int64_t, 8, i64x8, shl)
-VEC_INVOKE_BINARY(int64_t, 8, i64x8, shr)
-VEC_INVOKE_BINARY(int64_t, 8, i64x8, lshr)
-
-} // namespace detail
-
-} // namespace nautilus
-
-// The backend-neutral registration (04 §3.5). A vector value is a pointer to a thread-local ring slot, so every
-// operation reads and writes memory the optimizer cannot see; only "does not throw" holds for all of them. The names
-// are `simd.<op>_<type>`, e.g. `simd.add_f32x4`.
 namespace {
 
-struct VectorIntrinsicRegistrar {
-	VectorIntrinsicRegistrar() {
-		using namespace nautilus::ext;
-		using namespace nautilus;
-#define SIMD_REG(NAME, SUFFIX)                                                                                         \
-	registerIntrinsicFor("simd." #NAME "_" #SUFFIX, &vector_##NAME##_##SUFFIX##_impl, AttrNoUnwind)
-#define SIMD_REG_ALL(SUFFIX)                                                                                           \
-	SIMD_REG(load, SUFFIX);                                                                                            \
-	SIMD_REG(store, SUFFIX);                                                                                           \
-	SIMD_REG(add, SUFFIX);                                                                                             \
-	SIMD_REG(sub, SUFFIX);                                                                                             \
-	SIMD_REG(mul, SUFFIX);                                                                                             \
-	SIMD_REG(abs, SUFFIX);                                                                                             \
-	SIMD_REG(neg, SUFFIX);                                                                                             \
-	SIMD_REG(min, SUFFIX);                                                                                             \
-	SIMD_REG(max, SUFFIX);                                                                                             \
-	SIMD_REG(reduce_add, SUFFIX);                                                                                      \
-	SIMD_REG(reduce_min, SUFFIX);                                                                                      \
-	SIMD_REG(reduce_max, SUFFIX);                                                                                      \
-	SIMD_REG(eq, SUFFIX);                                                                                              \
-	SIMD_REG(ne, SUFFIX);                                                                                              \
-	SIMD_REG(lt, SUFFIX);                                                                                              \
-	SIMD_REG(le, SUFFIX);                                                                                              \
-	SIMD_REG(gt, SUFFIX);                                                                                              \
-	SIMD_REG(ge, SUFFIX);                                                                                              \
-	SIMD_REG(blend, SUFFIX);                                                                                           \
-	SIMD_REG(and, SUFFIX);                                                                                             \
-	SIMD_REG(or, SUFFIX);                                                                                              \
-	SIMD_REG(xor, SUFFIX);                                                                                             \
-	SIMD_REG(broadcast, SUFFIX);                                                                                       \
-	SIMD_REG(gather, SUFFIX);                                                                                          \
-	SIMD_REG(scatter, SUFFIX);                                                                                         \
-	SIMD_REG(compress_store, SUFFIX);                                                                                  \
-	SIMD_REG(extract, SUFFIX);                                                                                         \
-	SIMD_REG(insert, SUFFIX);                                                                                          \
-	SIMD_REG(shuffle, SUFFIX)
-#define SIMD_REG_FLOAT(SUFFIX)                                                                                         \
-	SIMD_REG_ALL(SUFFIX);                                                                                              \
-	SIMD_REG(div, SUFFIX);                                                                                             \
-	SIMD_REG(fma, SUFFIX)
-#define SIMD_REG_INT(SUFFIX)                                                                                           \
-	SIMD_REG_ALL(SUFFIX);                                                                                              \
-	/* integer lanes throw ArithmeticException (D10): registered with a capture thunk, not as `noUnwind` */            \
-	registerIntrinsicFor("simd.div_" #SUFFIX, &vector_div_##SUFFIX##_impl);                                            \
-	SIMD_REG(shl, SUFFIX);                                                                                             \
-	SIMD_REG(shr, SUFFIX);                                                                                             \
-	SIMD_REG(lshr, SUFFIX)
-		SIMD_REG_FLOAT(f32x4);
-		SIMD_REG_FLOAT(f32x8);
-		SIMD_REG_FLOAT(f32x16);
-		SIMD_REG_FLOAT(f64x2);
-		SIMD_REG_FLOAT(f64x4);
-		SIMD_REG_FLOAT(f64x8);
-		SIMD_REG_INT(i32x4);
-		SIMD_REG_INT(i32x8);
-		SIMD_REG_INT(i32x16);
-		SIMD_REG_INT(i64x2);
-		SIMD_REG_INT(i64x4);
-		SIMD_REG_INT(i64x8);
-#undef SIMD_REG_INT
-#undef SIMD_REG_FLOAT
-#undef SIMD_REG_ALL
-#undef SIMD_REG
+using NirType = nir::TypeId;
+
+template <class T>
+constexpr NirType laneType() {
+	if constexpr (std::is_same_v<T, float>) {
+		return NirType::F32;
+	} else if constexpr (std::is_same_v<T, double>) {
+		return NirType::F64;
+	} else if constexpr (std::is_same_v<T, int32_t>) {
+		return NirType::I32;
+	} else {
+		static_assert(std::is_same_v<T, int64_t>);
+		return NirType::I64;
+	}
+}
+template <class T>
+std::string laneName() {
+	return (std::is_integral_v<T> ? "i" : "f") + std::to_string(sizeof(T) * 8);
+}
+/// The suffix of the operations of an instance, `f32x4`.
+template <class T, size_t N>
+std::string suffix() {
+	return laneName<T>() + "x" + std::to_string(N);
+}
+
+/// The C type of a vector of `bytes` bytes, for a native signature (13 §4.5).
+template <class T, size_t N>
+std::string cabiType() {
+#if NAUTILUS_X86
+	const auto kind = std::is_same_v<T, float> ? "" : std::is_same_v<T, double> ? "d" : "i";
+	return "__m" + std::to_string(sizeof(T) * N * 8) + kind;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+	return std::string(std::is_integral_v<T> ? "int" : "float") + std::to_string(sizeof(T) * 8) + "x" +
+	       std::to_string(N) + "_t";
+#else
+	return "";
+#endif
+}
+
+template <size_t Bytes>
+uint32_t copyIntrinsic() {
+	static const uint32_t id = ext::registerIntrinsicFor("simd.copy" + std::to_string(Bytes), &copyVector<Bytes>,
+	                                                     ext::AttrNoOtherRead | ext::AttrNoOtherWrite |
+	                                                         ext::AttrNoUnwind | ext::AttrWillReturn);
+	return id;
+}
+
+/// The type `simd.vec<T,N>`. Every instance is registered on every host; one that is wider than the registers of this
+/// CPU is marked unavailable and has no C type: a value of it lives in memory or, in MLIR, in several registers (04
+/// §3.2).
+template <class T, size_t N>
+NirType vectorType() {
+	static const NirType type = [] {
+		ext::TypeInfo info;
+		info.name = "simd.vec<" + laneName<T>() + "," + std::to_string(N) + ">";
+		info.size = info.align = sizeof(vector_data<T, N>);
+		info.regClass = ext::RegClass::Vector;
+		info.available = info.size <= hardwareSimdWidth();
+		if (info.available) {
+			info.cabi = cabiType<T, N>();
+		}
+		info.copyIntrinsic = copyIntrinsic<sizeof(vector_data<T, N>)>();
+		return static_cast<NirType>(ext::ExtensionRegistry::instance().registerType(std::move(info)));
+	}();
+	return type;
+}
+
+template <class T, size_t N>
+struct Registration {
+	/// Registers `simd.<name>_<suffix>` with the fallback `fn`; each operand takes a field of the instruction.
+	template <class R, class... P>
+	static ext::Operation<R, P...> add(const char* name, R (*fn)(P...), NirType result, std::vector<NirType> operands,
+	                                   uint8_t traits = ext::TraitPure,
+	                                   ext::EffectClass effects = ext::EffectClass::None) {
+		ext::ExtOpInfo info;
+		info.name = std::string("simd.") + name + "_" + suffix<T, N>();
+		ext::FieldKind* fields[] = {&info.shape.a, &info.shape.b, &info.shape.c};
+		for (size_t i = 0; i < operands.size(); ++i) {
+			*fields[i] = ext::FieldKind::Value;
+		}
+		info.sig.operands = static_cast<uint8_t>(operands.size());
+		info.sig.result = result;
+		info.sig.operandTypes = std::move(operands);
+		info.traits = traits;
+		info.effects = effects;
+		info.nativeFallback = reinterpret_cast<void*>(fn);
+		return {ext::ExtensionRegistry::instance().registerOp(std::move(info)), fn};
+	}
+
+	static Operations<T, N> all() {
+		using F = Fallbacks<T, N>;
+		using enum NirType;
+		using ext::EffectClass;
+		constexpr uint8_t pure = ext::TraitPure, commutative = ext::TraitPure | ext::TraitCommutative;
+		const auto vec = vectorType<T, N>();
+		const auto lane = laneType<T>();
+		const auto lanes = vectorType<LaneIndex<T>, N>();
+
+		Operations<T, N> ops;
+		ops.type = static_cast<uint8_t>(vec);
+		ops.load = add("load", &F::load, vec, {Ptr}, pure, EffectClass::Read);
+		ops.store = add("store", &F::store, Void, {Ptr, vec}, 0, EffectClass::Write);
+		ops.add = add("add", &F::add, vec, {vec, vec}, commutative);
+		ops.sub = add("sub", &F::sub, vec, {vec, vec});
+		ops.mul = add("mul", &F::mul, vec, {vec, vec}, commutative);
+		// not commutative: for a NaN, and for zeros of both signs, the result is the first operand or the second
+		ops.min = add("min", &F::min, vec, {vec, vec}, std::is_integral_v<T> ? commutative : pure);
+		ops.max = add("max", &F::max, vec, {vec, vec}, std::is_integral_v<T> ? commutative : pure);
+		ops.abs = add("abs", &F::abs, vec, {vec});
+		ops.neg = add("neg", &F::neg, vec, {vec});
+		ops.reduceAdd = add("reduce_add", &F::reduceAdd, lane, {vec});
+		ops.reduceMin = add("reduce_min", &F::reduceMin, lane, {vec});
+		ops.reduceMax = add("reduce_max", &F::reduceMax, lane, {vec});
+		ops.eq = add("eq", &F::eq, vec, {vec, vec}, commutative);
+		ops.ne = add("ne", &F::ne, vec, {vec, vec}, commutative);
+		ops.lt = add("lt", &F::lt, vec, {vec, vec});
+		ops.le = add("le", &F::le, vec, {vec, vec});
+		ops.gt = add("gt", &F::gt, vec, {vec, vec});
+		ops.ge = add("ge", &F::ge, vec, {vec, vec});
+		ops.blend = add("blend", &F::blend, vec, {vec, vec, vec});
+		ops.bitAnd = add("and", &F::bitAnd, vec, {vec, vec}, commutative);
+		ops.bitOr = add("or", &F::bitOr, vec, {vec, vec}, commutative);
+		ops.bitXor = add("xor", &F::bitXor, vec, {vec, vec}, commutative);
+		ops.broadcast = add("broadcast", &F::broadcast, vec, {lane});
+		ops.extract = add("extract", &F::extract, lane, {vec, I32});
+		ops.insert = add("insert", &F::insert, vec, {vec, lane, I32});
+		ops.shuffle = add("shuffle", &F::shuffle, vec, {vec, vec, lanes});
+		ops.gather = add("gather", &F::gather, vec, {Ptr, Ptr}, pure, EffectClass::Read);
+		ops.scatter = add("scatter", &F::scatter, Void, {Ptr, Ptr, vec}, 0, EffectClass::ReadWrite);
+		ops.compressStore = add("compress_store", &F::compressStore, I32, {Ptr, vec, vec}, 0, EffectClass::Write);
+		if constexpr (std::is_integral_v<T>) {
+			ops.shl = add("shl", &F::shl, vec, {vec, vec});
+			ops.shr = add("shr", &F::shr, vec, {vec, vec});
+			ops.lshr = add("lshr", &F::lshr, vec, {vec, vec});
+			// D10: it throws, which an extension operation must not (13 §5.11)
+			const auto word = nir::makeTypeWord(vec);
+			ext::registerIntrinsicFor("simd.div_" + suffix<T, N>(), &F::div, {word, word, word});
+		} else {
+			ops.div = add("div", &F::div, vec, {vec, vec});
+			ops.fma = add("fma", &F::fma, vec, {vec, vec, vec});
+		}
+		return ops;
 	}
 };
-const VectorIntrinsicRegistrar vectorRegistrar_;
 
 } // namespace
+
+template <class T, size_t N>
+const Operations<T, N>& operations() {
+	static const auto ops = Registration<T, N>::all();
+	return ops;
+}
+// for the MLIR lowerings, a translation unit of their own
+template const Operations<float, 4>& operations();
+template const Operations<float, 8>& operations();
+template const Operations<float, 16>& operations();
+template const Operations<double, 2>& operations();
+template const Operations<double, 4>& operations();
+template const Operations<double, 8>& operations();
+template const Operations<int32_t, 4>& operations();
+template const Operations<int32_t, 8>& operations();
+template const Operations<int32_t, 16>& operations();
+template const Operations<int64_t, 2>& operations();
+template const Operations<int64_t, 4>& operations();
+template const Operations<int64_t, 8>& operations();
+
+namespace {
+
+/// Calls `f` with the instances of a lane type.
+template <class T, class F>
+void forEachWidth(F&& f) {
+	f.template operator()<T, 16 / sizeof(T)>();
+	f.template operator()<T, 32 / sizeof(T)>();
+	f.template operator()<T, 64 / sizeof(T)>();
+}
+
+struct Registrar {
+	Registrar() {
+		const auto registerInstance = []<class T, size_t N>() {
+			operations<T, N>();
+		};
+		forEachWidth<float>(registerInstance);
+		forEachWidth<double>(registerInstance);
+		forEachWidth<int32_t>(registerInstance);
+		forEachWidth<int64_t>(registerInstance);
+	}
+};
+const Registrar registrar_;
+
+} // namespace
+} // namespace simd
+
+// ---- the operations of `val<vec<T>>` --------------------------------------------------------------------------------
+
+namespace detail {
+namespace {
+
+/// Calls `f` with the operations of the instance that this CPU's lane count, or the override of `SetSimdWidth`, picks:
+/// once per traced operation, so the compiled code names one instance.
+template <class T, class F>
+auto withInstance(F&& f) {
+	const size_t lanes = vec<T>::Lanes();
+	if (lanes == 64 / sizeof(T)) {
+		return f(simd::operations<T, 64 / sizeof(T)>());
+	}
+	if (lanes == 32 / sizeof(T)) {
+		return f(simd::operations<T, 32 / sizeof(T)>());
+	}
+	return f(simd::operations<T, 16 / sizeof(T)>());
+}
+
+/// An operation with a vector result.
+template <class T, class Member, class... Operands>
+VecValue<T> vectorOf(Member&& member, const Operands&... operands) {
+	return withInstance<T>([&](const auto& ops) {
+		return ext::extensionValue<typename VecValue<T>::data_type>(ops.type, member(ops), operands...);
+	});
+}
+
+} // namespace
+
+template <class T>
+VecValue<T> vec_add(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.add; }, a, b);
+}
+template <class T>
+VecValue<T> vec_sub(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.sub; }, a, b);
+}
+template <class T>
+VecValue<T> vec_mul(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.mul; }, a, b);
+}
+template <class T>
+VecValue<T> vec_min(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.min; }, a, b);
+}
+template <class T>
+VecValue<T> vec_max(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.max; }, a, b);
+}
+template <class T>
+VecValue<T> vec_eq(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.eq; }, a, b);
+}
+template <class T>
+VecValue<T> vec_ne(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.ne; }, a, b);
+}
+template <class T>
+VecValue<T> vec_lt(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.lt; }, a, b);
+}
+template <class T>
+VecValue<T> vec_le(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.le; }, a, b);
+}
+template <class T>
+VecValue<T> vec_gt(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.gt; }, a, b);
+}
+template <class T>
+VecValue<T> vec_ge(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.ge; }, a, b);
+}
+template <class T>
+VecValue<T> vec_and(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.bitAnd; }, a, b);
+}
+template <class T>
+VecValue<T> vec_or(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.bitOr; }, a, b);
+}
+template <class T>
+VecValue<T> vec_xor(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.bitXor; }, a, b);
+}
+template <class T>
+VecValue<T> vec_shl(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.shl; }, a, b);
+}
+template <class T>
+VecValue<T> vec_shr(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.shr; }, a, b);
+}
+template <class T>
+VecValue<T> vec_lshr(const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.lshr; }, a, b);
+}
+template <class T>
+VecValue<T> vec_abs(const VecValue<T>& a) {
+	return vectorOf<T>([](const auto& ops) { return ops.abs; }, a);
+}
+template <class T>
+VecValue<T> vec_neg(const VecValue<T>& a) {
+	return vectorOf<T>([](const auto& ops) { return ops.neg; }, a);
+}
+template <class T>
+VecValue<T> vec_fma(const VecValue<T>& a, const VecValue<T>& b, const VecValue<T>& c) {
+	return vectorOf<T>([](const auto& ops) { return ops.fma; }, a, b, c);
+}
+template <class T>
+VecValue<T> vec_blend(const VecValue<T>& mask, const VecValue<T>& a, const VecValue<T>& b) {
+	return vectorOf<T>([](const auto& ops) { return ops.blend; }, mask, a, b);
+}
+template <class T>
+VecValue<T> vec_load(const val<const T*>& ptr) {
+	return vectorOf<T>([](const auto& ops) { return ops.load; }, ptr);
+}
+template <class T>
+VecValue<T> vec_broadcast(const val<T>& scalar) {
+	return vectorOf<T>([](const auto& ops) { return ops.broadcast; }, scalar);
+}
+template <class T>
+VecValue<T> vec_gather(const val<const T*>& base, const val<const int32_t*>& indices) {
+	return vectorOf<T>([](const auto& ops) { return ops.gather; }, base, indices);
+}
+template <class T>
+VecValue<T> vec_insert(const VecValue<T>& v, const val<T>& value, const val<int32_t>& lane) {
+	return vectorOf<T>([](const auto& ops) { return ops.insert; }, v, value, lane);
+}
+template <class T>
+val<T> vec_reduce_add(const VecValue<T>& a) {
+	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.reduceAdd, a); });
+}
+template <class T>
+val<T> vec_reduce_min(const VecValue<T>& a) {
+	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.reduceMin, a); });
+}
+template <class T>
+val<T> vec_reduce_max(const VecValue<T>& a) {
+	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.reduceMax, a); });
+}
+template <class T>
+val<T> vec_extract(const VecValue<T>& v, const val<int32_t>& lane) {
+	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.extract, v, lane); });
+}
+template <class T>
+void vec_store(const val<T*>& ptr, const VecValue<T>& v) {
+	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.store, ptr, v); });
+}
+template <class T>
+void vec_scatter(const val<T*>& base, const val<const int32_t*>& indices, const VecValue<T>& data) {
+	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.scatter, base, indices, data); });
+}
+template <class T>
+val<int32_t> vec_compress_store(const val<T*>& dst, const VecValue<T>& mask, const VecValue<T>& data) {
+	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.compressStore, dst, mask, data); });
+}
+template <class T>
+VecValue<T> vec_div(const VecValue<T>& a, const VecValue<T>& b) {
+	if constexpr (std::is_integral_v<T>) {
+		// it may throw (D10), and it reads and writes nothing but its operands and result
+		constexpr FunctionAttributes attributes {ModRefInfo::ModRef, false, false, true};
+		return withInstance<T>([&]<size_t N>(const simd::Operations<T, N>& ops) {
+			return ext::extensionInvoke<typename VecValue<T>::data_type>(ops.type, attributes,
+			                                                             &simd::Fallbacks<T, N>::div, a, b);
+		});
+	} else {
+		return vectorOf<T>([](const auto& ops) { return ops.div; }, a, b);
+	}
+}
+template <class T>
+VecValue<T> vec_shuffle(const VecValue<T>& a, const VecValue<T>& b, const int32_t* lanes) {
+	using Data = typename VecValue<T>::data_type;
+	using Index = simd::LaneIndex<T>;
+	return withInstance<T>([&]<size_t N>([[maybe_unused]] const simd::Operations<T, N>& ops) {
+		vector_data<Index, N> table;
+		for (size_t i = 0; i < N; ++i) {
+			table.data[i] = static_cast<Index>(static_cast<uint32_t>(lanes[i]) & (2 * N - 1));
+		}
+#ifdef ENABLE_TRACING
+		if (ext::detail::tracesOperations()) {
+			const auto indices = tracing::extensionConstant(static_cast<uint8_t>(simd::vectorType<Index, N>()),
+			                                                std::as_bytes(std::span(&table, 1)));
+			return VecValue<T>(tracing::traceExtOp(ops.shuffle.opcode, ops.type, {a.state, b.state, indices}));
+		}
+		if (tracing::inTracer()) {
+			return ext::extensionInvoke<Data>(ops.type, ops.shuffle.attributes, &simd::Fallbacks<T, N>::shuffleTable, a,
+			                                  b, val<const int32_t*>(lanes));
+		}
+#endif
+		Data result;
+		simd::Fallbacks<T, N>::shuffle(reinterpret_cast<vector_data<T, N>*>(&result),
+		                               reinterpret_cast<const vector_data<T, N>*>(&a.value),
+		                               reinterpret_cast<const vector_data<T, N>*>(&b.value), &table);
+		return VecValue<T>(result);
+	});
+}
+template <class T>
+VecValue<T> vec_at(const val<typename VecValue<T>::data_type*>& ptr) {
+	return withInstance<T>([&](const auto& ops) { return VecValue<T>::at(ops.type, ptr); });
+}
+
+// clang-format off
+#define INSTANTIATE(T) \
+	template VecValue<T> vec_add<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_sub<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_mul<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_min<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_max<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_eq<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_ne<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_lt<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_le<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_gt<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_ge<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_and<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_or<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_xor<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_abs<T>(const VecValue<T>& a); \
+	template VecValue<T> vec_neg<T>(const VecValue<T>& a); \
+	template VecValue<T> vec_blend<T>(const VecValue<T>& mask, const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_load<T>(const val<const T*>& ptr); \
+	template VecValue<T> vec_broadcast<T>(const val<T>& scalar); \
+	template VecValue<T> vec_gather<T>(const val<const T*>& base, const val<const int32_t*>& indices); \
+	template VecValue<T> vec_insert<T>(const VecValue<T>& v, const val<T>& value, const val<int32_t>& lane); \
+	template val<T> vec_reduce_add<T>(const VecValue<T>& a); \
+	template val<T> vec_reduce_min<T>(const VecValue<T>& a); \
+	template val<T> vec_reduce_max<T>(const VecValue<T>& a); \
+	template val<T> vec_extract<T>(const VecValue<T>& v, const val<int32_t>& lane); \
+	template void vec_store<T>(const val<T*>& ptr, const VecValue<T>& v); \
+	template void vec_scatter<T>(const val<T*>& base, const val<const int32_t*>& indices, const VecValue<T>& data); \
+	template val<int32_t> vec_compress_store<T>(const val<T*>& dst, const VecValue<T>& mask, const VecValue<T>& data); \
+	template VecValue<T> vec_div<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_shuffle<T>(const VecValue<T>& a, const VecValue<T>& b, const int32_t* lanes); \
+	template VecValue<T> vec_at<T>(const val<typename VecValue<T>::data_type*>& ptr);
+#define INSTANTIATE_FLOAT(T) \
+	template VecValue<T> vec_fma<T>(const VecValue<T>& a, const VecValue<T>& b, const VecValue<T>& c);
+#define INSTANTIATE_INT(T) \
+	template VecValue<T> vec_shl<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_shr<T>(const VecValue<T>& a, const VecValue<T>& b); \
+	template VecValue<T> vec_lshr<T>(const VecValue<T>& a, const VecValue<T>& b);
+// clang-format on
+INSTANTIATE(float)
+INSTANTIATE(double)
+INSTANTIATE(int32_t)
+INSTANTIATE(int64_t)
+INSTANTIATE_FLOAT(float)
+INSTANTIATE_FLOAT(double)
+INSTANTIATE_INT(int32_t)
+INSTANTIATE_INT(int64_t)
+#undef INSTANTIATE
+#undef INSTANTIATE_FLOAT
+#undef INSTANTIATE_INT
+
+} // namespace detail
+} // namespace nautilus

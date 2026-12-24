@@ -162,6 +162,7 @@ Details and rationale: [02-nir.md](02-nir.md).
 | 16 | [Implementation plan](16-implementation-plan.md) | Work packages per milestone with files, tests and done-when checks, grouped into 19 PRs; build alongside, one cut-over, no bridge; recorded 0.3 baselines and the API-compat suite; CI legs; dependency graph, tracks and effort | 01–15, 17 |
 | 17 | [GPU backends](17-gpu.md) | The GPU plugin rebuilt last (M7); Metal production ready, CUDA experimental: device compilers (NVRTC, Metal) plus a host runtime instead of generated host code; `gpu` extension ops with CPU fallbacks; `gpu.launch`; a memory model with device buffers (D20); errors as exceptions; shared memory, atomics, warp ops; caching; validation without a GPU runner (D21); division on the device (D19) | 0.3 GPU plugin |
 | 18 | [Rust API](18-rust-api.md) | Implemented: a Rust crate on the C API, as a plugin: `Val<T>`, `Var<T>`, control flow with closures, `invoke` of Rust functions, safe slices, an optional macro for native syntax, the plugins | 09 |
+| — | [Validation of 0.4.0](validation-0.4.0.md) | The release criteria of §6: what holds, what is open and what it needs | — |
 | — | [P0 baseline](p0-baseline.md) | Measurements behind this design | design study (closed #562) |
 
 ## 5. Compatibility and versioning
@@ -258,7 +259,8 @@ releases and no temporary formats.
    of cold, cold being the cache plugin on an empty directory and warm a
    second fresh-process run on it, on the reference machine
    ([08 §5.1](08-caching.md)).
-5. `test/api-compat/` passes unchanged on every backend: 0.3's user-API
+5. `test/api-compat/` passes on every backend, unchanged except for the
+   conversions of `val<bool>` to `bool` that #626 rejects: 0.3's user-API
    tests that include public headers only and neither name a backend nor
    parse IR or dump text, and the examples, each on the backends it
    supports, frozen after `bc` was removed (its GPU tests enabled from M7;
@@ -346,8 +348,8 @@ the migration guide from 0.3.
 | D16 | NebulaStream migration | **Decided:** the NebulaStream CI job runs against `nautilus-0.4` from M1 on; it reports until the M4 exit and gates from then on. The user-facing API does not change, so only behavior changes and NebulaStream's own plugins need patches, shipped by the PR that needs them |
 | D17 | Deprecated surfaces | **Decided:** deprecated aliases exist only for the user-facing API (renamed options); each keeps a test that checks it still works and warns once ([12 §2](12-validation.md)). Internal surfaces (the plugin intrinsic API, `TieredJITCompiler::waitForPendingPromotions`) are replaced without shims |
 | D18 | Agent experience | **Decided:** `AGENTS.md` as the contributor guide (imported by `CLAUDE.md`); skills, presets and a session hook on `nautilus-0.4` first; in 0.4 a NIR text parser, diagnostic codes with hints, `explain()`, a playground MCP server and a user plugin ([15](15-agent-experience.md)) |
-| D19 | Integer division on the GPU | Proposed: inside device functions, division and remainder by zero and `MIN / -1` give defined, non-throwing results (`x / 0 = 0`, `x % 0 = x`, `MIN / -1 = MIN`, `MIN % -1 = 0`), emitted in NIR so the CPU fallback matches; decided at the M7 exit ([17 §4.7](17-gpu.md)) |
-| D20 | GPU memory model | Proposed: `gpu::DeviceBuffer<T>` and `gpu::ManagedBuffer<T>`; kernel pointer arguments must point into device-accessible memory and are checked; 0.3's Metal host-pointer copy kept as a compatibility path with a declared size, never past it ([17 §4.4](17-gpu.md)) |
+| D19 | Integer division on the GPU | **Decided:** inside device functions, division and remainder by zero and `MIN / -1` give defined, non-throwing results (`x / 0 = 0`, `x % 0 = x`, `MIN / -1 = MIN`, `MIN % -1 = 0`), emitted in NIR so the CPU fallback matches ([17 §4.7](17-gpu.md)) |
+| D20 | GPU memory model | **Decided:** `gpu::DeviceBuffer<T>` and `gpu::ManagedBuffer<T>`; kernel pointer arguments must point into device-accessible memory and are checked; 0.3's Metal host-pointer copy kept as a compatibility path with a declared size, never past it ([17 §4.4](17-gpu.md)) |
 | D21 | GPU validation without GPU hardware | **Decided:** no GPU runner and no NVIDIA hardware. Metal executes in CI on the hosted macOS runner with validation layers and is **production ready**. CUDA is validated by a CPU grid emulator and an NVRTC/`ptxas` compile leg on every PR and ships as **experimental**, marked in `docs/gpu.md`; a recorded run on NVIDIA hardware can lift the label later ([17 §5](17-gpu.md)) |
 
 ## References

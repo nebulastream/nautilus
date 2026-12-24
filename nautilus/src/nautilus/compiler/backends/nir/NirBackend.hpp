@@ -4,8 +4,10 @@
 #include "nautilus/common/ExceptionPropagation.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/link/ImportSlots.hpp"
+#include "nautilus/nir/Artifact.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/options.hpp"
+#include "nautilus/passes/Legalization.hpp"
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -64,12 +66,43 @@ struct CompileContext {
 	HostEnvironment host {};
 };
 
+/// A native payload, or the reason why there is none: a short stable code for the statistics, then details for a person
+/// (`target`, `inlining: ...`).
+struct PayloadResult {
+	std::shared_ptr<const nir::NativePayload> payload;
+	std::string reason;
+};
+
+/// The executable of a native payload, or the reason why the payload cannot be used here.
+struct LoadedPayload {
+	std::unique_ptr<Executable> executable;
+	std::string reason;
+};
+
 class NirBackend {
 public:
 	/// Compiles `module`, which must be a valid SSA-level module; the executable keeps the shared module alive. Returns
 	/// null if `context.cancellation` was set.
 	virtual std::unique_ptr<Executable> compile(std::shared_ptr<const nir::Module> module,
 	                                            const CompileContext& context) const = 0;
+
+	/// Compiles `module` into a payload for `engine.mlir.targetCpu` (07-serialization.md §2.1): one relocatable object
+	/// that holds no address of this process. The module has no imports, and the indices of the payload's import table
+	/// are those of its tables. Gives a reason and no payload if the backend, this platform or this module does not
+	/// allow one, and `cancelled` if the compile was cancelled; a compile error throws, as in `compile`.
+	[[nodiscard]] virtual PayloadResult compilePayload(const std::shared_ptr<const nir::Module>& module,
+	                                                   const CompileContext& context) const;
+
+	/// What a payload for `options` is compiled for, as text: LLVM version, triple, data layout, CPU and features.
+	/// Equal texts mean that one payload serves both. Empty if the backend makes no payloads here.
+	[[nodiscard]] virtual std::string payloadTarget(const engine::Options& options) const;
+
+	/// Links `payload`, which was compiled from an equal module, into this process. Checks everything that 07 §2.2 asks
+	/// of the payload itself (versions, target, CPU features, sections, relocations, imports) before any of it can run.
+	/// Never throws for a payload that does not fit: it gives the reason, and the caller compiles the module.
+	[[nodiscard]] virtual LoadedPayload loadPayload(const std::shared_ptr<const nir::Module>& module,
+	                                                const nir::NativePayload& payload,
+	                                                const CompileContext& context) const;
 
 	virtual ~NirBackend();
 };
@@ -84,6 +117,25 @@ private:
 	NirBackendRegistry();
 	std::map<std::string, std::unique_ptr<NirBackend>> backends_;
 };
+
+namespace detail {
+std::shared_ptr<const nir::Module> legalize(const nir::Module& module, const CompileContext& context,
+                                            passes::ExtensionTarget target, std::string_view enableIntrinsicsOption);
+}
+
+/// What a backend compiles instead of @p module: the module without the extension types and operations that @p target
+/// does not support (04 §3.3). It is @p module itself when it has none, which costs one pass over its instructions.
+/// Without the option @p enableIntrinsicsOption of the backend (if it has one), its handlers are not used.
+inline std::shared_ptr<const nir::Module> legalizeExtensions(std::shared_ptr<const nir::Module> module,
+                                                             const CompileContext& context,
+                                                             passes::ExtensionTarget (*target)() = nullptr,
+                                                             std::string_view enableIntrinsicsOption = {}) {
+	if (!passes::usesExtensions(*module)) [[likely]] {
+		return module;
+	}
+	return detail::legalize(*module, context, target != nullptr ? target() : passes::ExtensionTarget {},
+	                        enableIntrinsicsOption);
+}
 
 /// The address a `pointers` entry denotes in this process (13 §4.7): the recorded address (mode 0) or the host's
 /// resolution of the symbol (mode 1), or the load bias of the ELF object with the build id plus the offset (mode 2).

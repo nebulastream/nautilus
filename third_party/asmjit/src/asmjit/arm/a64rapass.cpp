@@ -525,8 +525,20 @@ Error RACFGBuilder::moveRegToStackArg(InvokeNode* invokeNode, const FuncValue& a
   DebugUtils::unused(invokeNode);
   Mem stackPtr = ptr(_pass->_sp.as<Gp>(), arg.stackOffset());
 
-  if (reg.isGp())
-    return cc()->str(reg.as<Gp>(), stackPtr);
+  // Store only the bytes of the argument's own type. Apple packs stack arguments by their size, so a store
+  // of the whole register would overwrite the arguments that follow (or memory past the argument area).
+  if (reg.isGp()) {
+    switch (TypeUtils::sizeOf(arg.typeId())) {
+      case 1:
+        return cc()->strb(reg.as<Gp>().w(), stackPtr);
+      case 2:
+        return cc()->strh(reg.as<Gp>().w(), stackPtr);
+      case 4:
+        return cc()->str(reg.as<Gp>().w(), stackPtr);
+      default:
+        return cc()->str(reg.as<Gp>(), stackPtr);
+    }
+  }
 
   if (reg.isVec())
     return cc()->str(reg.as<Vec>(), stackPtr);

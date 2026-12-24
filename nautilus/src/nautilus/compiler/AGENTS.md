@@ -61,6 +61,10 @@
   `afterConversion` plugin passes run once in `traceToNir`. The default compile must stay free: one `hasIrOptions()`
   test and two atomic loads decide that nothing runs, and `irPasses.pipelineIterations` is 0 (the conversion's statistics
   group sets it).
+- **Caches** (`ModuleCache.*`): `TieredJITCompiler` asks a `CacheRequest` at fixed points of a compile (before tracing,
+  after conversion, before and after the tier-1 compile). The core has no cache; `plugins/cache` implements the
+  interface. Modules that share code point to one owner (`ModuleState::sharedWith`), so read the tier, the promotion
+  and the statistics through `CompiledModule`, not from the state.
 - **Persistence** (`../persist/`, `../passes/Bundle.*`): the NIR front end hands every graph a `persist::Persistence` (the SSA
   module and a lazy eligibility scan), `TieredJITCompiler::keepPersistence` stores it in the `ModuleState`, and
   `saveModule`/`inspectModule`/`loadModule` (`include/nautilus/ModuleImage.hpp`) read it. `loadModule` enters the tiered

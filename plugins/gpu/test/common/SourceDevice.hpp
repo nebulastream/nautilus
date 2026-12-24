@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nautilus/gpu/intrinsic_targets.hpp"
+#include "runtime/CudaApi.hpp"
 #include "runtime/Device.hpp"
 #include "runtime/Emulator.hpp"
 #include "runtime/HostArrays.hpp"
@@ -11,7 +12,9 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <new>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <unistd.h>
@@ -20,8 +23,9 @@ namespace nautilus::gpu::testing {
 
 /// A CUDA or Metal device for tests: it compiles the source the plugin generated for the device with the host's
 /// compiler (with `test/shim` in place of the device's library) and runs it on the grid emulator. What it does not test
-/// is the driver, and how the vendor's compiler reads the source.
-class SourceDevice final : public runtime::Device {
+/// is the driver, and how the vendor's compiler reads the source. The engine uses a device from several threads, so
+/// this one can be, too.
+class SourceDevice : public runtime::Device {
 public:
 	explicit SourceDevice(DeviceKind kind) : kind_(kind) {
 	}
@@ -30,16 +34,19 @@ public:
 		return {kind_, "host compiler", 0, 1024, 32768};
 	}
 	std::string toolchain() const override {
-		return "host";
+		return toolchain_;
+	}
+	void setToolchain(std::string toolchain) {
+		toolchain_ = std::move(toolchain);
 	}
 
 	std::shared_ptr<runtime::DeviceModule> load(const runtime::DeviceSource& source) override {
-		// The runtime locks per kernel, so loads of different kernels overlap: each one removes only its own directory.
-		static std::atomic<unsigned> loads = 0;
+		// a directory for this call alone: another thread may be compiling, and removing its files, at the same time
+		static std::atomic<unsigned> modules {0};
 		const auto directory = std::filesystem::temp_directory_path() /
-		                       ("nautilus-gpu-" + std::to_string(getpid()) + "-" + std::to_string(++loads));
+		                       ("nautilus-gpu-" + std::to_string(getpid()) + "-" + std::to_string(++modules));
 		std::filesystem::create_directories(directory);
-		const auto base = (directory / "module").string();
+		const auto base = (directory / "kernels").string();
 		{
 			std::ofstream file(base + ".cpp");
 			file << translate(source);
@@ -111,11 +118,15 @@ public:
 
 	void* allocate(size_t bytes, bool) override {
 		auto* pointer = ::operator new(bytes, std::align_val_t {64});
+		std::scoped_lock lock(mutex_);
 		allocations_[reinterpret_cast<uintptr_t>(pointer)] = bytes;
 		return pointer;
 	}
 	void release(void* pointer, bool) noexcept override {
-		allocations_.erase(reinterpret_cast<uintptr_t>(pointer));
+		{
+			std::scoped_lock lock(mutex_);
+			allocations_.erase(reinterpret_cast<uintptr_t>(pointer));
+		}
 		::operator delete(pointer, std::align_val_t {64});
 	}
 	void copyToDevice(void* target, const void* source, size_t bytes) override {
@@ -137,6 +148,7 @@ private:
 
 	bool owns(const void* pointer) const {
 		const auto address = reinterpret_cast<uintptr_t>(pointer);
+		std::scoped_lock lock(mutex_);
 		auto it = allocations_.upper_bound(address);
 		return it != allocations_.begin() && address - std::prev(it)->first < std::prev(it)->second;
 	}
@@ -159,8 +171,13 @@ private:
 			}
 			return text;
 		}
-		// the blocks run one after the other, so a static variable is the memory of a block
-		replaceAll(text, "\tthreadgroup ulong2 naut_shared", "\tstatic threadgroup ulong2 naut_shared");
+		// the blocks run one after the other, so a static array is the memory of a block
+		text = std::regex_replace(text, std::regex("\n\tthreadgroup (\\w+ \\w+\\[)"), "\n\tstatic threadgroup $1");
+		// the slots of a launch, as whatever type of pointer the kernel declares
+		text += "struct naut_buffer {\n\tunsigned long address;\n"
+		        "\ttemplate <typename T> operator device T*() const { return (device T*)address; }\n};\n"
+		        "struct naut_slots {\n\tconst uint64_t* argv;\n"
+		        "\ttemplate <typename T> operator constant T*() const { return (constant T*)argv; }\n};\n";
 		text += "extern \"C\" {\n";
 		for (const char* name : {"thread_idx", "block_idx", "block_dim", "grid_dim"}) {
 			for (const char* axis : {"_x", "_y", "_z"}) {
@@ -173,13 +190,12 @@ private:
 			bool values = false;
 			for (size_t i = 0; i < entry.kernel.params.size(); ++i) {
 				if (entry.kernel.params[i].pointer) {
-					text += "(device u8*)argv[" + std::to_string(i) + "], ";
+					text += "naut_buffer {argv[" + std::to_string(i) + "]}, ";
 				} else {
 					values = true;
 				}
 			}
-			text += values ? "(constant u8*)argv" : "";
-			text += values ? ", " : "";
+			text += values ? "naut_slots {argv}, " : "";
 			for (const char* name : {"thread_idx", "block_idx", "block_dim", "grid_dim"}) {
 				const auto prefix = std::string("nautilus_gpu_") + name;
 				text += "uint3 {" + prefix + "_x(), " + prefix + "_y(), " + prefix + "_z()}, ";
@@ -190,7 +206,27 @@ private:
 	}
 
 	DeviceKind kind_;
+	std::string toolchain_ = "host";
+	mutable std::mutex mutex_;
 	std::map<uintptr_t, size_t> allocations_;
+};
+
+/// The source device for CUDA that also compiles every source with NVRTC, if there is one: the way the real compiler
+/// reads it.
+class CheckedCudaDevice final : public SourceDevice {
+public:
+	/// `nvrtc` may be null.
+	explicit CheckedCudaDevice(const cuda::CompilerApi* nvrtc) : SourceDevice(DeviceKind::Cuda), nvrtc_(nvrtc) {
+	}
+	std::shared_ptr<runtime::DeviceModule> load(const runtime::DeviceSource& source) override {
+		if (nvrtc_ != nullptr) {
+			(void) cuda::compileToPtx(*nvrtc_, source.source, 75, source.fastMath);
+		}
+		return SourceDevice::load(source);
+	}
+
+private:
+	const cuda::CompilerApi* nvrtc_;
 };
 
 } // namespace nautilus::gpu::testing

@@ -257,7 +257,7 @@ std::optional<IdError> toProcessIds(Module& m) {
 	if (error) {
 		return error;
 	}
-	// an intrinsic callee has the registered signature
+	// an intrinsic callee has the registered signature, or its pointer-convention form (13 §4.6.1)
 	for (uint32_t c = 0; c < m.callees.size(); ++c) {
 		auto& callee = m.callees[c];
 		if (callee.kind != static_cast<uint8_t>(CalleeKind::Intrinsic) || callee.target >= m.extensions.size() ||
@@ -271,11 +271,14 @@ std::optional<IdError> toProcessIds(Module& m) {
 		}
 		auto* info = registry.intrinsic(*id);
 		auto& s = m.signatures[callee.signature];
-		bool same = info->signature.size() == s.paramCount + 1 && info->signature[0] == s.result;
-		for (uint32_t k = 0; same && k < s.paramCount; ++k) {
-			same = s.paramTypes + k < m.extra.size() && info->signature[1 + k] == m.extra[s.paramTypes + k];
-		}
-		if (!same) {
+		auto hasSignature = [&](const std::vector<TypeWord>& words) {
+			bool same = words.size() == s.paramCount + 1 && words[0] == s.result;
+			for (uint32_t k = 0; same && k < s.paramCount; ++k) {
+				same = s.paramTypes + k < m.extra.size() && words[1 + k] == m.extra[s.paramTypes + k];
+			}
+			return same;
+		};
+		if (!hasSignature(info->signature) && !hasSignature(ext::pointerConvention(info->signature))) {
 			return IdError {DiagCode::L012, "callee #c" + std::to_string(c) + ": the signature of the intrinsic '" +
 			                                    name + "' differs from the registered one"};
 		}

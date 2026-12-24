@@ -1,0 +1,11 @@
+{
+  "name": "nautilus",
+  "owner": { "name": "Nautilus" },
+  "plugins": [
+    {
+      "name": "nautilus",
+      "source": "./tools/claude-plugin",
+      "description": "Skills for writing, reviewing, tuning and migrating code that uses the Nautilus tracing JIT compiler"
+    }
+  ]
+}

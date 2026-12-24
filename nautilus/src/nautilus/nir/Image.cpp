@@ -7,13 +7,13 @@ namespace nautilus::nir {
 
 namespace {
 
-template <class T>
-std::span<const std::byte> asBytes(const std::vector<T>& v) {
+template <class T, class A>
+std::span<const std::byte> asBytes(const std::vector<T, A>& v) {
 	return std::as_bytes(std::span<const T>(v));
 }
 
-template <class T>
-void copyInto(std::vector<T>& v, std::span<const std::byte> bytes, uint64_t count) {
+template <class T, class A>
+void copyInto(std::vector<T, A>& v, std::span<const std::byte> bytes, uint64_t count) {
 	v.resize(count);
 	if (count != 0) {
 		std::memcpy(v.data(), bytes.data(), count * sizeof(T));

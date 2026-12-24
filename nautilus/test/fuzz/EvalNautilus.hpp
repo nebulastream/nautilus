@@ -2,8 +2,10 @@
 
 #include "Ast.hpp"
 #include "Callees.hpp"
+#include "EvalExtensions.hpp"
 #include "Types.hpp"
 #include <array>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <map>
@@ -16,8 +18,10 @@
 #include <nautilus/val.hpp>
 #include <nautilus/val_enum.hpp>
 #include <nautilus/val_ptr.hpp>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -514,6 +518,26 @@ val<bool> comparePtrTraced(Kind kind, val<T*> a, val<T*> b) {
 	}
 }
 
+/// The binary operator @p kind on values of an extension type (extension mode), with the operands made safe as
+/// evalNautilusGeneric makes them for the scalar operators. In the edge-arithmetic mode the operators with edge cases
+/// stay scalar: a widened operand does not have them.
+template <typename T>
+std::optional<TracedValue<T>> evalExtensionBinary(Kind kind, const TracedValue<T>& l, TracedValue<T> r, int idx) {
+	if constexpr (!std::is_floating_point_v<T>) {
+		const bool divides = kind == Kind::Div || kind == Kind::Mod;
+		const bool shifts = kind == Kind::Shl || kind == Kind::Shr;
+		if (edgeArithmeticMode() && (divides || shifts)) {
+			return std::nullopt;
+		}
+		if (divides) {
+			r = safeDivisorTraced<T>(r);
+		} else if (shifts) {
+			r = r & TracedValue<T>(T(sizeof(T) * 8 - 1));
+		}
+	}
+	return tryExtensionBinary<T>(kind, l, r, idx);
+}
+
 /// Kind::Loop with a counter of type @p Counter.
 template <typename T, typename Counter>
 TracedValue<T> evalNautilusLoop(const Ast& ast, int idx, std::span<const TracedValue<T>> args,
@@ -521,12 +545,12 @@ TracedValue<T> evalNautilusLoop(const Ast& ast, int idx, std::span<const TracedV
 	const Node& n = ast.nodes[idx];
 	TracedValue<T> rawCount = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
 	val<Counter> trips = clampTripCountTraced<T, Counter>(rawCount);
-	TracedValue<T> acc = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+	CarriedValue<T> acc(evalNautilusGeneric<T>(ast, n.kid[1], args, ctx));
 	ctx.signalStack.push_back(TracedLoopSignal<T> {});
 	if (ctx.useExplicit(idx)) {
 		For(val<Counter>(0), trips, [&](val<Counter> i) {
-			ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(i), acc, i});
-			acc = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+			ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(i), acc.get(idx), i});
+			acc.set(evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
 			ctx.loopStack.pop_back();
 			TracedLoopSignal<T>& sig = ctx.signalStack.back();
 			val<bool> doBreak = sig.breakRequested;
@@ -536,11 +560,11 @@ TracedValue<T> evalNautilusLoop(const Ast& ast, int idx, std::span<const TracedV
 			If(doBreak, [&] { Break(); });
 		});
 		ctx.signalStack.pop_back();
-		return acc;
+		return acc.get(idx);
 	}
 	for (val<Counter> i = 0; i < trips; i = i + 1) {
-		ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(i), acc, i});
-		acc = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+		ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(i), acc.get(idx), i});
+		acc.set(evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
 		ctx.loopStack.pop_back();
 		TracedLoopSignal<T>& sig = ctx.signalStack.back();
 		val<bool> doBreak = sig.breakRequested;
@@ -555,7 +579,7 @@ TracedValue<T> evalNautilusLoop(const Ast& ast, int idx, std::span<const TracedV
 		}
 	}
 	ctx.signalStack.pop_back();
-	return acc;
+	return acc.get(idx);
 }
 
 /// Single traced evaluator for both the integer and float domains -- the
@@ -590,23 +614,26 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 		TracedValue<T> f = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
 		val<bool> cond = c != TracedValue<T>(T(0));
 		applyProbabilityHint<T>(n, cond);
+		if (auto blended = tryExtensionSelect<T>(cond, t, f, idx)) {
+			return *blended;
+		}
 		return select(cond, t, f);
 	}
 	case Kind::If: {
 		TracedValue<T> c = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
 		// Else-branch first (unconditional), then conditionally overwrite with
 		// the then-branch inside a real traced branch -> produces a phi/merge.
-		TracedValue<T> result = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+		CarriedValue<T> result(evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
 		val<bool> cond = c != TracedValue<T>(T(0));
 		applyProbabilityHint<T>(n, cond);
 		if (ctx.useExplicit(idx)) {
-			If(cond, [&] { result = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx); });
-			return result;
+			If(cond, [&] { result.set(evalNautilusGeneric<T>(ast, n.kid[1], args, ctx)); });
+			return result.get(idx);
 		}
 		if (cond) {
-			result = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+			result.set(evalNautilusGeneric<T>(ast, n.kid[1], args, ctx));
 		}
-		return result;
+		return result.get(idx);
 	}
 	case Kind::Loop:
 		if constexpr (std::is_same_v<T, bool>) {
@@ -628,17 +655,18 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 	// condition is a plain `==`/`!=` comparison against T(0), which already
 	// compiles for every domain (see Kind::If above).
 	case Kind::While: {
-		TracedValue<T> acc = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		CarriedValue<T> acc(evalNautilusGeneric<T>(ast, n.kid[0], args, ctx));
 		ctx.signalStack.push_back(TracedLoopSignal<T> {});
 		if (ctx.useExplicit(idx)) {
 			val<int32_t> trips = 0;
 			While([&] { return trips < val<int32_t>(LOOP_MAX_TRIPS); },
 			      [&] {
-				      ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc, trips});
+				      ctx.loopStack.push_back(
+				          TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc.get(idx), trips});
 				      TracedValue<T> condVal = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
 				      // the host state is balanced on every path: the body is run once in C++ whatever Break does
 				      If(condVal == TracedValue<T>(T(0)), [&] { Break(); });
-				      acc = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+				      acc.set(evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
 				      ctx.loopStack.pop_back();
 				      TracedLoopSignal<T>& sig = ctx.signalStack.back();
 				      val<bool> doBreak = sig.breakRequested;
@@ -648,16 +676,16 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 				      trips = trips + 1;
 			      });
 			ctx.signalStack.pop_back();
-			return acc;
+			return acc.get(idx);
 		}
 		for (val<int32_t> trips = 0; trips < val<int32_t>(LOOP_MAX_TRIPS); trips = trips + 1) {
-			ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc, trips});
+			ctx.loopStack.push_back(TracedLoopFrame<T> {static_cast<TracedValue<T>>(trips), acc.get(idx), trips});
 			TracedValue<T> condVal = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
 			if (condVal == TracedValue<T>(T(0))) {
 				ctx.loopStack.pop_back();
 				break;
 			}
-			acc = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+			acc.set(evalNautilusGeneric<T>(ast, n.kid[2], args, ctx));
 			ctx.loopStack.pop_back();
 			TracedLoopSignal<T>& sig = ctx.signalStack.back();
 			val<bool> doBreak = sig.breakRequested;
@@ -672,7 +700,7 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 			}
 		}
 		ctx.signalStack.pop_back();
-		return acc;
+		return acc.get(idx);
 	}
 	// Conditional early exit: `value` is always evaluated (side-effect
 	// parity, same convention as Select), and if `cond` fires (inside a real
@@ -787,6 +815,13 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 
 	TracedValue<T> l = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
 	TracedValue<T> r = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+	if constexpr (!std::is_same_v<T, bool>) {
+		if (extensionMode()) {
+			if (auto result = evalExtensionBinary<T>(n.kind, l, r, idx)) {
+				return *result;
+			}
+		}
+	}
 	switch (n.kind) {
 	case Kind::Add:
 		if constexpr (std::is_same_v<T, bool>) {
@@ -961,12 +996,31 @@ TracedValue<T> evalNautilusCall(const Ast& ast, const Node& n, std::span<const T
 
 } // namespace detail
 
+/// NAUTILUS_FUZZ_INJECT_FAULT=1 (tests only): the traced kernel computes its result plus one, as a tracer that records
+/// a wrong operation would make it, so every compiling peer disagrees with the oracle and the interpreter does not. The
+/// tests of what happens to a finding (its reproducer, the triage) get one this way without a bug in the library.
+inline bool injectFault() {
+	static const bool on = [] {
+		const char* env = std::getenv("NAUTILUS_FUZZ_INJECT_FAULT");
+		return env != nullptr && std::string_view(env) == "1";
+	}();
+	return on;
+}
+
 /// @p outlined holds the subtrees that become internal functions, built outside of the traced kernel.
 template <typename T>
 TracedValue<T> evalNautilus(const Ast& ast, val<T*> basePtr, std::span<const TracedValue<T>> args,
                             detail::OutlinedFunctions<T>* outlined = nullptr) {
 	auto ctx = detail::makeEvalContext<T>(ast, basePtr, outlined);
-	return detail::evalNautilusGeneric<T>(ast, ast.root, args, ctx);
+	TracedValue<T> result = detail::evalNautilusGeneric<T>(ast, ast.root, args, ctx);
+	if (injectFault() && tracing::inTracer()) {
+		if constexpr (std::is_same_v<T, bool>) {
+			result = !result;
+		} else {
+			result = result + TracedValue<T>(T(1));
+		}
+	}
+	return result;
 }
 
 /// Traced counterpart of Types.hpp's convertClamped: converts a val<From>

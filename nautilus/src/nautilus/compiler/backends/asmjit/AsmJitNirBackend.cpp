@@ -3,12 +3,29 @@
 #include "nautilus/compiler/backends/NirCodeProfile.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitExecutable.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
+#include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include <chrono>
 
 namespace nautilus::compiler::asmjit {
+
+#if defined(NAUTILUS_ASMJIT_NIR_LOWERING)
+namespace {
+
+/// Extensions in this backend: values of extension types are lowered to slots and parts, and the calls of the native
+/// fallbacks are expanded where a plugin registered a handler (`AsmJitIntrinsicPlugin`).
+passes::ExtensionTarget extensionTarget() {
+	passes::ExtensionTarget target;
+	target.expandsCall = [](const void* function) {
+		return AsmJitIntrinsicPluginRegistry::instance().handles(const_cast<void*>(function));
+	};
+	return target;
+}
+
+} // namespace
+#endif
 
 std::unique_ptr<Executable> AsmJitNirBackend::compile(std::shared_ptr<const nir::Module> module,
                                                       const nirbackend::CompileContext& context) const {
@@ -19,6 +36,7 @@ std::unique_ptr<Executable> AsmJitNirBackend::compile(std::shared_ptr<const nir:
 	const auto backendStart = std::chrono::steady_clock::now();
 	auto runtime = AsmJitExecutable::sharedRuntime();
 
+	module = nirbackend::legalizeExtensions(std::move(module), context, &extensionTarget, "asmjit.enableIntrinsics");
 	const auto compileStart = std::chrono::steady_clock::now();
 	auto result =
 	    lowerNirModule(*module, *runtime, context.options, context.dumpHandler, context.statistics, context.host);
