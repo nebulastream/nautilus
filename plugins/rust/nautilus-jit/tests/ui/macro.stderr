@@ -1,0 +1,34 @@
+error: `match` is not staged: use `if`, or `#[host]` if the value is known while the function is built
+  --> tests/ui/macro.rs:5:5
+   |
+ 5 | /     match x {
+ 6 | |         0 => 1,
+ 7 | |         _ => 'a: loop {
+ 8 | |             break 'a;
+ 9 | |         },
+10 | |     }
+   | |_____^
+
+error: a staged variable needs a first value
+  --> tests/ui/macro.rs:15:13
+   |
+15 |     let mut last;
+   |             ^^^^
+
+error: a staged `for` counts over a range `a..b`
+  --> tests/ui/macro.rs:16:14
+   |
+16 |     for i in 0..=n {
+   |              ^^^^^
+
+error: `let … else` is not staged: `#[host]` runs it while the function is built
+  --> tests/ui/macro.rs:19:9
+   |
+19 |     let Some(x) = Some(1) else { return 0 };
+   |         ^^^^^^^
+
+error: a staged function is neither `async` nor `const`
+  --> tests/ui/macro.rs:24:1
+   |
+24 | async fn later() {}
+   | ^^^^^

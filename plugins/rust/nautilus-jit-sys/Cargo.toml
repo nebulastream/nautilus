@@ -1,0 +1,24 @@
+[package]
+name = "nautilus-jit-sys"
+description = "Bindings of the C API of Nautilus, a tracing JIT compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+links = "nautilus-c"
+
+[features]
+# builds libnautilus-c from the sources of the repository that this crate is in
+bundled = ["dep:cmake"]
+# with `bundled`: includes the MLIR backend, which downloads MLIR
+mlir = []
+# Plugins whose C functions are used. The library must contain them, which the build script checks.
+plugin-simd = []
+plugin-specialization = []
+plugin-gpu = []
+plugin-profiling = []
+
+[build-dependencies]
+cmake = { version = "0.1", optional = true }
