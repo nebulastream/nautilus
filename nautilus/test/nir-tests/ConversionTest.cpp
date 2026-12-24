@@ -546,6 +546,77 @@ func export pressa @f : (i64, bool zext) -> bool zext {
 	CHECK(text.find("^b1(%3: bool)") != std::string::npos);
 }
 
+TEST_CASE("a branch that a dominating branch decided keeps only the taken edge", "[nir][conversion][fold]") {
+	// `inner` ends ^b1, which only the true edge of the entry reaches, and ^b5 is behind the join
+	const auto source = [](std::string_view inner) {
+		return R"(nir 1.0
+
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  %2 = cmp.lt.s %0, 2:i64
+  [3] condbr %2, ^b1, ^b4
+^b1:
+  %4 = cmp.lt.s %0, 2:i64
+  %5 = not %4
+  [6] condbr )" +
+		       std::string(inner) +
+		       R"(, ^b2, ^b3
+^b2:
+  %7 = add %0, 10:i64
+  [8] assign %1, %7
+  [9] br ^b5
+^b3:
+  %10 = add %0, 20:i64
+  [11] assign %1, %10
+  [12] br ^b5
+^b4:
+  [13] assign %1, 7:i64
+  [14] br ^b5
+^b5:
+  [15] condbr %2, ^b6, ^b7
+^b6:
+  [16] ret %1
+^b7:
+  [17] ret 5:i64
+}
+)";
+	};
+	ConversionStatistics stats;
+	auto text = converted(source("%4"), &stats);
+	CHECK(stats.foldedBranches == 1); // not the one behind the join
+	CHECK(text.find("10:i64") != std::string::npos);
+	CHECK(text.find("20:i64") == std::string::npos);
+	stats = {};
+	text = converted(source("%5"), &stats);
+	CHECK(stats.foldedBranches == 1);
+	CHECK(text.find("10:i64") == std::string::npos);
+	CHECK(text.find("20:i64") != std::string::npos);
+}
+
+TEST_CASE("the condition of a loop is not known in its header", "[nir][conversion][fold]") {
+	ConversionStatistics stats;
+	converted(R"(nir 1.0
+
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var %0
+  [2] br ^b1
+^b1:
+  %3 = cmp.lt.s %1, 100:i64
+  [4] condbr %3, ^b2, ^b3
+^b2:
+  %5 = add %1, 3:i64
+  [6] assign %1, %5
+  [7] br ^b1
+^b3:
+  [8] ret %1
+}
+)",
+	          &stats);
+	CHECK(stats.foldedBranches == 0);
+}
+
 TEST_CASE("a constant branch keeps only the taken edge and the dead block disappears", "[nir][conversion][fold]") {
 	ConversionStatistics stats;
 	auto text = converted(R"(nir 1.0

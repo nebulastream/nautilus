@@ -310,6 +310,7 @@ private:
 		uint32_t aux = NONE;
 		Kind kind = Kind::Inst;
 		TypeId type = TypeId::Void;
+		bool tested = false; // whether a conditional branch depends on the value
 	};
 	/// A call's operand list and the words after its unwind entry (in `words_`), and the unwind of a call or a checked
 	/// division: NO_UNWIND, NO_CLEANUP or a pad (padBase + index, resolved when emitted).
@@ -559,6 +560,8 @@ private:
 	static uint64_t hashOf(const AvailKey& k);
 	Ref findAvailable(const AvailKey& key, uint32_t b) const;
 	[[gnu::always_inline]] void addAvailable(const AvailKey& key, uint32_t b, Ref value);
+	/// What the branches that dominate `b` decided about the condition of the branch at its end.
+	std::optional<bool> knownCondition(Ref cond, uint32_t b);
 	/// Makes the value a store wrote available to the loads of its address.
 	[[gnu::noinline]] void addStored(const Inst& store, uint32_t b);
 	[[gnu::noinline]] void growAvailable();
@@ -2062,6 +2065,43 @@ uint32_t FunctionConverter::refoldExtension(uint32_t t) {
 	return 1;
 }
 
+std::optional<bool> FunctionConverter::knownCondition(Ref cond, uint32_t b) {
+	// how far up the dominator tree a branch on the same value is looked for
+	constexpr uint32_t MaxSteps = 64;
+	const auto withoutNegations = [&](Ref value, bool& negated) {
+		value = resolve(value);
+		while (isTemp(value) && temps_[value].kind == Kind::Inst &&
+		       temps_[value].inst.op == static_cast<uint16_t>(Op::Not)) {
+			value = resolve(temps_[value].inst.a);
+			negated = !negated;
+		}
+		return value;
+	};
+	bool negated = false;
+	cond = withoutNegations(cond, negated);
+	if (!isTemp(cond)) {
+		return std::nullopt;
+	}
+	if (!temps_[cond].tested) {
+		temps_[cond].tested = true; // most conditions are tested once
+		return std::nullopt;
+	}
+	for (uint32_t steps = 0; b != 0 && steps < MaxSteps; ++steps) {
+		const uint32_t dominator = cfg_.dominators.idom(b);
+		// if the edge from the dominator is the only way into the block, the block knows which way the branch went
+		const auto succ = succ_[dominator];
+		if (preds_[b].size() == 1 && succ.size() == 2 && succ[0] != succ[1]) {
+			const auto& branch = temps_[bodyAll_[states_[dominator].bodyEnd - 1]].inst;
+			bool otherNegated = false;
+			if (branch.op == static_cast<uint16_t>(Op::CondBr) && withoutNegations(branch.a, otherNegated) == cond) {
+				return ((succ[0] == b) != otherNegated) != negated;
+			}
+		}
+		b = dominator;
+	}
+	return std::nullopt;
+}
+
 void FunctionConverter::convertTerminator(uint32_t b, const Inst& inst) {
 	auto t = newTemp(Kind::Inst, TypeId::Void, b);
 	temps_[t].inst = inst;
@@ -2090,8 +2130,12 @@ void FunctionConverter::convertTerminator(uint32_t b, const Inst& inst) {
 		temps_[t].inst.a = cond;
 		temps_[t].inst.b = inst.b;
 		temps_[t].inst.c = list[0]; // the probability
-		if (foldBranches_ && isConstRef(cond)) {
-			const bool taken = out().consts.record(cond).bits & 1;
+		std::optional<bool> known;
+		if (foldBranches_) {
+			known = isConstRef(cond) ? out().consts.record(cond).bits & 1 : knownCondition(cond, b);
+		}
+		if (known) {
+			const bool taken = *known;
 			const auto target = succ[taken ? 0 : 1];
 			// the conditional branch becomes a jump to the taken target
 			temps_[t].inst.op = static_cast<uint16_t>(Op::Br);

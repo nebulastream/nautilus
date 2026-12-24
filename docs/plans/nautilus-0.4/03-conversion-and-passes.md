@@ -83,6 +83,10 @@ on its own until the cut-over ([16 §2](16-implementation-plan.md)):
    - a `condbr` on a value that folded to a constant adds only the taken
      edge, so constant branch folding and unreachable-block removal happen
      during conversion;
+   - so does a `condbr` on a value that a branch above decided: if one of its
+     edges is the only way into a block that dominates this one, the block
+     knows the value. Only a value that was tested before is looked up, by
+     walking up the dominator tree (at most 64 steps);
    - a `condbr` that does nothing but set a bool to true on one side and false
      on the other (a compare that gave a plain `bool`) becomes the condition,
      and the block after it part of the block before;
