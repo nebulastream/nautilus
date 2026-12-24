@@ -7,8 +7,7 @@
 // Objects on the stack of traced code have the alignment of their type, also one that the ABI of the platform does not
 // give a stack frame (16 bytes on x86-64 and AArch64).
 
-namespace nautilus::engine {
-namespace {
+namespace nautilus::engine { namespace {
 
 template <uint32_t Align>
 struct alignas(Align) Aligned {
@@ -60,5 +59,4 @@ TEST_CASE("objects on the stack have the alignment of their type", "[alloca]") {
 	}
 }
 
-} // namespace
-} // namespace nautilus::engine
+}} // namespace nautilus::engine
