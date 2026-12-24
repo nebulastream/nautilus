@@ -48,8 +48,8 @@ public:
 /// external or an indirect call) in a type the backend does not keep.
 [[nodiscard]] nir::Module legalizeExtensions(const nir::Module& module, const ExtensionTarget& target);
 
-/// Whether the target supports every extension operation and type of the module, so that `legalizeExtensions` would only
-/// copy it. One pass over the instructions.
+/// Whether the target supports every extension operation and type of the module, so that `legalizeExtensions` would
+/// only copy it. One pass over the instructions.
 [[nodiscard]] bool supportsExtensions(const nir::Module& module, const ExtensionTarget& target);
 
 /// `module` itself if it uses no extensions that need it, else the legalized copy.

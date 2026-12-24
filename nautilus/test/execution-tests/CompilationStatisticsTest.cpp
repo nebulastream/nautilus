@@ -584,8 +584,8 @@ TEST_CASE("CompilationStatistics: a deferred group is filled when the statistics
 	for (const auto& [key, value] : statistics) {
 		entries.emplace_back(key, std::get<int64_t>(value));
 	}
-	REQUIRE(entries == std::vector<std::pair<std::string, int64_t>> {
-	                       {"first", 1}, {"deferred", 2}, {"both", 4}, {"last", 5}});
+	REQUIRE(entries ==
+	        std::vector<std::pair<std::string, int64_t>> {{"first", 1}, {"deferred", 2}, {"both", 4}, {"last", 5}});
 	REQUIRE(filled == 1);
 }
 

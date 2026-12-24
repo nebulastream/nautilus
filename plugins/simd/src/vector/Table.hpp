@@ -14,8 +14,8 @@ inline uint64_t tableHash(const std::pair<uint32_t, uint32_t>& key) {
 	return (uint64_t(key.first) << 32 | key.second) * uint64_t(0x9E3779B97F4A7C15);
 }
 
-/// A map from small keys that is emptied and filled again for every loop: open addressing in one array, which stays when
-/// it is cleared. A pointer to a value holds until the next one is added.
+/// A map from small keys that is emptied and filled again for every loop: open addressing in one array, which stays
+/// when it is cleared. A pointer to a value holds until the next one is added.
 template <class K, class V>
 class Table {
 public:

@@ -78,8 +78,8 @@ void forEachValue(const MInst& mi, F&& f) {
 }
 
 /// Calls `f(uint32_t&)` for every block uid of the instruction: the targets of `br` and `condbr` and the landing pad of
-/// an unwind entry (`NO_UNWIND` and `NO_CLEANUP` are not blocks and are skipped). `list` is the list of the instruction,
-/// if it has one. With a const instruction `f` gets const references.
+/// an unwind entry (`NO_UNWIND` and `NO_CLEANUP` are not blocks and are skipped). `list` is the list of the
+/// instruction, if it has one. With a const instruction `f` gets const references.
 template <class InstT, class WordT, class F>
 void forEachBlock(InstT& inst, WordT* list, F&& f) {
 	auto unwind = [&](auto& entry) {
