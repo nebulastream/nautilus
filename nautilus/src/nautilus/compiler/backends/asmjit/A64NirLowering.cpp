@@ -1944,6 +1944,7 @@ private:
 				const BaseReg dst = moves[i].dst;
 				BaseReg temp = dst.isGp()                       ? BaseReg(cc.newInt64())
 				               : A64VectorLowering::isWide(dst) ? BaseReg(cc.newVecQ())
+				               : dst.size() == 4                ? BaseReg(cc.newVecS())
 				                                                : BaseReg(cc.newVecD());
 				emitMoveRegs(temp, dst);
 				for (size_t j = 0; j < moves.size(); ++j) {
