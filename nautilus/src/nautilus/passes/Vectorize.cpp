@@ -41,6 +41,8 @@ namespace {
 
 /// Loops that are larger, or that need more range checks, are left alone.
 constexpr size_t MAX_LOOP_INSTS = 1024, MAX_CHECKS = 64;
+/// The number of rows times the bytes from one to the next must not overflow in the overlap checks.
+constexpr int64_t MAX_STRIDE = 1 << 20;
 /// The values a buffer of an ordered float sum holds when it is emptied.
 constexpr uint32_t BUFFER_ROWS = 64;
 
@@ -189,7 +191,13 @@ private:
 	std::vector<Range> loads_, stores_;
 	std::vector<std::pair<size_t, Ref>> appendMask_; ///< per append: its store range, and its mask
 	std::vector<Ref> window_;                        ///< per store range: where the step writes, as an integer
-	std::vector<AddressKey> updated_;                ///< the addresses of group updates
+	struct GroupUpdate {
+		AddressKey key;
+		TypeId type;
+		bool adds; ///< integers, in any order
+	};
+	std::vector<GroupUpdate> updated_;
+	std::set<Ref> lateLoads_; ///< the loads in `once_` that a row does behind a store
 	std::vector<Val> next_;
 	Ref conflict_ = NONE;
 	size_t headerOnce_ = 0; ///< how much of `once_` the header computes, which runs before any row
@@ -528,6 +536,7 @@ private:
 		appendMask_.clear();
 		window_.clear();
 		updated_.clear();
+		lateLoads_.clear();
 		next_.clear();
 		found_ = {};
 		conflict_ = NONE;
@@ -655,6 +664,12 @@ private:
 
 	/// The edges that leave block `b`.
 	void leave(uint32_t b, Ref mask, std::map<uint32_t, std::vector<Edge>>& edges) {
+		for (const uint32_t to : cfg_.succs[b]) {
+			if (loop_.inBody[to] && to != loop_.header && cfg_.rpoNumber[to] <= cfg_.rpoNumber[b]) {
+				bad("a cycle with two entries");
+				return;
+			}
+		}
 		const auto& t = fn_.blocks[b].terminator();
 		const auto args = [&](const std::vector<uint32_t>& list, size_t at, size_t count) {
 			std::vector<Val> values;
@@ -967,7 +982,7 @@ private:
 			return {};
 		}
 		Val r = x;
-		r.perRow += y.perRow;
+		r.perRow = static_cast<int64_t>(static_cast<uint64_t>(r.perRow) + static_cast<uint64_t>(y.perRow));
 		if (y.perState != 0) {
 			r.perState = y.perState;
 			r.state = y.state;
@@ -1275,6 +1290,10 @@ private:
 		if (address.perState != 0) {
 			return bad("reads what the loop appends");
 		}
+		if (mask != NONE && conflict_ != NONE) {
+			// what a lookup read may be wrong in these lanes, and with it the condition of this row
+			mask = maskAnd(mask, maskNot(conflict_));
+		}
 		const auto elem = type == TypeId::Bool ? TypeId::I8 : elemOf(type);
 		const uint32_t size = nir::sizeOf(elem);
 		Ref v = NONE;
@@ -1283,7 +1302,14 @@ private:
 			if (mask == NONE) {
 				// the loop does not write it (or the checks send it to the original loop): read once
 				const Ref p = asPtr(address.base);
-				return uniform(once([&] { return e_.load(type, p); }), type);
+				if (dependsOnLateLoad(p)) {
+					return bad("reads through a pointer that is loaded behind a store");
+				}
+				const Ref v = once([&] { return e_.load(type, p); });
+				if (!stores_.empty()) {
+					lateLoads_.insert(v);
+				}
+				return uniform(v, type);
 			}
 			v = vector(VOp::Gather, vectorOf(elem), asPtr(address.base), splat(TypeId::I64, 0), mask);
 		} else if (address.lanes.empty() && address.perRow == size && address.base != NONE) {
@@ -1309,6 +1335,23 @@ private:
 			v = vector(VOp::Cmp, maskType(), v, splat(TypeId::I8, 0), 0, 1);
 		}
 		return lane(v, type);
+	}
+
+	/// Whether `r` comes from a load ahead of the loop that a row does behind a store. If the store changes what it
+	/// reads, the original loop does all rows, but the load was done already: its result must not be an address then.
+	bool dependsOnLateLoad(Ref r) const {
+		if (lateLoads_.empty()) {
+			return false;
+		}
+		std::set<Ref> late = lateLoads_;
+		for (const auto& mi : once_) {
+			forEachValue(mi, [&](const Ref& x) {
+				if (late.count(x) != 0) {
+					late.insert(mi.uid);
+				}
+			});
+		}
+		return late.count(r) != 0;
 	}
 
 	/// The address of the first element that a step reads or writes in a column.
@@ -1440,7 +1483,15 @@ private:
 				v = isOld(it->second.first) ? it->second.second : it->second.first;
 			}
 		}
-		updated_.push_back(key);
+		// every update is done for all rows of the step before the next one
+		const GroupUpdate update {key, type, add == 1 && !nir::isFloat(type)};
+		if (std::any_of(updated_.begin(), updated_.end(), [&](const GroupUpdate& u) {
+			    return u.key == key && !(u.adds && update.adds && u.type == type);
+		    })) {
+			bad("a row writes to its group more than once");
+			return;
+		}
+		updated_.push_back(update);
 		auto* const before = e_.at;
 		e_.at = &writes_;
 		e_.raw(ext::vec::opcodeOf(VOp::Scatter), TypeId::Void, add, 0, 0, 0,
@@ -1662,7 +1713,8 @@ private:
 		std::erase_if(splats_, [&](const MInst& mi) { return used.count(mi.uid) == 0; });
 		for (const auto& mi : body_) {
 			const auto g = gathered_.find(mi.uid);
-			if (g != gathered_.end() && std::find(updated_.begin(), updated_.end(), g->second) != updated_.end()) {
+			if (g != gathered_.end() && std::any_of(updated_.begin(), updated_.end(),
+			                                        [&](const GroupUpdate& u) { return u.key == g->second; })) {
 				bad("a row reads the group it updates");
 			}
 		}
@@ -1691,6 +1743,13 @@ private:
 			return;
 		}
 		if (config_.noOverlap) {
+			return;
+		}
+		const auto far = [](const Range& range) {
+			return range.perRow > MAX_STRIDE || range.perRow < -MAX_STRIDE;
+		};
+		if (std::any_of(loads_.begin(), loads_.end(), far) || std::any_of(stores_.begin(), stores_.end(), far)) {
+			bad("a row is too far from the next one to check for overlaps");
 			return;
 		}
 		found_.checks = checksNeeded().size();
@@ -1994,26 +2053,12 @@ private:
 			if (!fresh) {
 				return known;
 			}
-			Ref from = r.base == NONE ? e_.i64(0) : asInt(r.base);
-			const Ref size = e_.i64(r.size);
-			if (r.perState != 0) {
-				const Ref cursor = asInt(initial(r.state));
-				from = once([&] { return e_.add(from, once([&] { return e_.mul(cursor, e_.i64(r.perState)); })); });
-				const Ref length = once([&] { return e_.mul(rows, size); });
-				return known = {from, once([&] { return e_.add(from, length); })};
-			}
-			if (r.perRow == 0) {
-				return known = {from, once([&] { return e_.add(from, size); })};
-			}
-			// the first element to the end of the last one, in the order of the addresses
-			const Ref span = once([&] { return e_.mul(rows, e_.i64(r.perRow)); });
-			const Ref other = once([&] { return e_.add(from, span); });
-			if (r.perRow > 0) {
-				// (a stride below the size reads past its last step)
-				const int64_t past = std::max<int64_t>(0, static_cast<int64_t>(r.size) - r.perRow);
-				return known = {from, once([&] { return e_.add(other, e_.i64(past)); })};
-			}
-			return known = {other, once([&] { return e_.add(from, size); })};
+			known = limitsAt(r, rows);
+			// (the rows that do not access it may lie across address 0)
+			const auto [from, to] = known;
+			const Ref forward = once([&] { return e_.cmp(3 | 8, from, to); });
+			ok = once([&] { return e_.both(ok, forward); });
+			return known;
 		};
 		for (const auto& [a, b] : checksNeeded()) {
 			const auto x = limitsOf(a), y = limitsOf(b);

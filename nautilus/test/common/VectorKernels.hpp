@@ -1086,6 +1086,28 @@ func export @kernel : (ptr, ptr, ptr, i64, i64) -> i64 {
 ^b4:
 )",
 		                    "", " %n")});
+		// (a second write to the group of a row, which would come after the first writes of all rows)
+		all.push_back({"groupsWrittenTwice",
+		               {Groups, I64, F64, Out, Rows, Bound},
+		               "writes to its group more than once",
+		               true,
+		               false,
+		               loop("%g: ptr, %a: ptr, %b: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, ptr, ptr, i64, i64",
+		                    "i64", "", "", R"(  %o = mul %i, 4:i64
+  %p = add %g, %o
+  %v = load %p : i32
+  %w = cast.zext %v : i64
+  %x = mul %w, 24:i64
+  %q = add %out, %x
+  %o8 = mul %i, 8:i64
+  %ap = add %a, %o8
+  %y = load %ap : i64
+  store %q, %y
+  %s = load %q : i64
+  %s1 = add %s, 1:i64
+  store %q, %s1
+)",
+		                    "", " %n")});
 		// loops the pass leaves alone, and why
 		all.push_back({"plainDoubleSum",
 		               {F64, Rows},
