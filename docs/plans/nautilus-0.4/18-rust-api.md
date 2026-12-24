@@ -1,6 +1,8 @@
 # Component: Rust API
 
-Part of the [Nautilus 0.4 design](README.md) · Proposed, not started · Builds on the [C API](09-c-api.md) (M5.8)
+Part of the [Nautilus 0.4 design](README.md) · Implemented · Guide: [`docs/rust-api.md`](../../rust-api.md) · Builds on the [C API](09-c-api.md) (M5.8)
+
+Sections 1 to 12 are the design. [§13](#13-as-built) says where the code differs from it, and wins.
 
 ## 1. Purpose
 
@@ -322,3 +324,64 @@ session with rustc 1.97:
 3. **crates.io:** not for now. The crate is used as a git or path dependency.
 4. **All plugins** are to be supported: §7. Open there are the cost of the copy for `simd` and `builtin` (R-4, R-7) and
    whether `inlining` is possible at all (R-10).
+
+## 13. As built
+
+All milestones are done. R-10 ended with the decision not to build it.
+
+**In the core.** Independent of Rust, and each a commit of its own:
+
+- `ENABLE_SIGNAL_HANDLERS` is an option, off by default, and off in `libnautilus-c`.
+- The `cpp` backend gives every exported function a prefix, so that one named `div` no longer calls libc. The `mlir` backend had
+  a similar problem, since LLVM knows what `labs` computes, and marks calls of such functions `nobuiltin`.
+- Everything in the table of §9 is in the C API: `NautilusCallableRef` for calls by handle, tiers and promotion, plugins, the
+  address of a function, guarantees of native callees, probabilities, and signatures. The plugins have `nautilus/c/simd.h`,
+  `specialization.h`, `gpu.h` and `profiling.h`.
+- Two bugs in lowerings for `mlir` that no test had reached. In `simd`, gather, scatter and vectors in memory assumed the
+  alignment of a whole vector, and crashed. In `std`, atomic loads and stores and relaxed fences did not compile. The tests
+  of `std` had never linked its lowerings.
+
+**In the crate.**
+
+| Design | Built |
+|---|---|
+| A plugin that the library lacks is `Error::Unavailable` | A build error with the place in the source for intrinsics. For the four plugins with C functions, the build script looks for the plugin in the library, because the linker would only name a symbol |
+| `Simd<T>`, `Atomic<T>`, `CounterSet`, `Kernel` | `Vector<T>` with `Mask<T>` and `VectorVar<T>`; atomics as methods of `Ptr`, because a type of its own would suggest that it is safe; `Counters`; a kernel is an ordinary function with `launch` |
+| `Val<i128>` | `Int128` and `Int128Var`: NIR has no such type, and a `Val` is one NIR value |
+| GPU bodies are `unsafe` | A body is safe to pass and contains `unsafe` where it uses a pointer. It has no slices, whose checks call native code. `parallel_for` waits for the device; the versions that do not are `unsafe` |
+| `SpecializedFunction` | also `SpecializedModule`. A new version has to have the functions and signatures of the first. Modules and executables keep the profiles alive that their code points to |
+| `region()` has no counterpart | unchanged; probabilities have one now |
+| No MSRV | Rust 1.85 |
+
+**Copies of vectors.** Each result is copied from the ring to a stack slot. A sum of products over 4096 `f32` with 16 lanes, in a
+cloud session, against the same calls without copies, and a loop without vectors:
+
+| Backend | With copies | Without | Scalar loop |
+|---|---|---|---|
+| `mlir` | 267 ns | 267 ns | 2.1 µs |
+| `asmjit` | 11.7 µs | 9.9 µs | 2.1 µs |
+| `cpp` | 11.7 µs | 10.1 µs | 2.1 µs |
+| `tbc` | 45 µs | 27 µs | 31 µs |
+
+LLVM removes the copies. On the other backends every operation is a call, so vectors do not pay off there with or without
+copies. The rule stays.
+
+**Calls** through a handle take 20 ns (27 ns by name), direct ones 1 ns.
+
+**R-10: Rust functions are not inlined.** Tried with rustc 1.97 and a patch, not in the repository, that hands bitcode from
+`rustc --emit=llvm-bc` to the registry of the plugin:
+
+- The inliner reads the bitcode, but rejects it because of what it refers to. Even a function of a few integer
+  operations names `rust_eh_personality`, also with `-C panic=abort -C force-unwind-tables=no`, and one that indexes an
+  array names `panic_bounds_check` with a mangled name.
+  The C++ pass registers the addresses of such symbols while it compiles. Stable Rust has no pass, and safe code cannot
+  name these symbols.
+- No function was inlined in the experiment, so its gain was not measured. The call that would go away costs about
+  1.5 ns, together with the body of the test function.
+- What remains needs a second run of rustc for a separate file, in step with the LLVM of Nautilus at every release.
+
+Helpers written with `Val` are inlined on every backend already, and `invoke_with(Guarantees::PURE, …)` lets the optimizer merge
+and move calls.
+
+**Not covered by tests:** real GPUs from Rust (the kernels run on `cpu` and `emulator`), and counters and samples with
+values: machines without access to a PMU, such as cloud sessions, test only that the crate says so.
