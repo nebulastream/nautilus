@@ -1159,6 +1159,7 @@ private:
 		out.initImage.assign(regCount, 0);
 		for (const auto& [reg, value] : constInits) {
 			out.initImage[reg] = value;
+			out.constants.emplace_back(reg, value);
 		}
 		// +2 slack slots so the alloca area can be 16-aligned at runtime.
 		const uint32_t allocaSlots = out.allocaBytes > 0 ? (out.allocaBytes + 7) / 8 + 2 : 0;
@@ -1271,7 +1272,7 @@ private:
 					const Op fusedOp = fusedFormOf(static_cast<Op>(cmp.op));
 					const auto at = static_cast<uint32_t>(codeOut.size());
 					codeOut.push_back(Instr {opIndex(fusedOp), cmp.b, cmp.c, 0});
-					codeOut.push_back(Instr {opIndex(Op::TRAP), 0, 0, 0});
+					codeOut.push_back(Instr {opIndex(Op::TRAP), 0, 0, 2}); // not taken: falls through
 					fixups.push_back({at, at + 1, true, blk.term.trueBlock});
 				} else {
 					const auto at = static_cast<uint32_t>(codeOut.size());

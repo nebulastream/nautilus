@@ -3,6 +3,7 @@
 #include "nautilus/compiler/backends/tbc/TBCInstr.hpp"
 #include "nautilus/compiler/backends/tbc/TBCOpcodes.hpp"
 #include "nautilus/tracing/Types.hpp"
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -16,6 +17,18 @@ class NativeClosure;
 
 namespace nautilus::compiler::tbc {
 
+/// How a native call passes its arguments (classifyCallSite).
+enum class NativeCall : uint8_t {
+	/// Not in registers alone, or not classified: dyncall builds the call.
+	Dynamic,
+	/// Up to six integers or pointers of 32 or 64 bits, and a result that is not a float: any such function is called
+	/// through one function pointer type per argument count.
+	Integers,
+	/// Anything whose integers and floats fit into the argument registers (and, except on Apple arm64, a few more on
+	/// the stack): called through one type that loads all of them.
+	Registers,
+};
+
 /// Per-call-site record. The instruction stream only carries the record index;
 /// argument registers, types, and the target live here. Used by CALL (internal,
 /// interpreter-native), CALL_EXT (external via dyncall), and CALL_IND (register
@@ -26,7 +39,17 @@ struct CallSite {
 	Type returnType = Type::v;
 	std::vector<Type> argTypes;    // callee signature, for dyncall marshaling
 	std::vector<uint16_t> argRegs; // caller registers holding the arguments
+
+	NativeCall native = NativeCall::Dynamic;
+	/// The bits of an integer result; the rest of the register is undefined after a native call.
+	uint64_t resultMask = ~uint64_t {0};
+	/// `argRegs` again if `native` is Integers, without the indirection.
+	std::array<uint16_t, 6> integerRegs {};
 };
+
+/// Decides how the native call of `site` is made; its signature and argument registers must be final. A site that is
+/// never classified goes through dyncall.
+void classifyCallSite(CallSite& site);
 
 /// One lowered function: a flat instruction stream plus its frame metadata.
 /// Frame layout (in 8-byte slots, pushed on the contiguous VM stack):
@@ -34,16 +57,23 @@ struct CallSite {
 ///   fp[0 .. regSlots)              value + constant registers (fp = base + 3)
 ///   fp[regSlots .. frameSlots-3)   alloca area (16-aligned at runtime)
 struct TBCFunction {
-	std::string name;
+	// what a call of the function reads comes first
 	std::vector<Instr> code;
-	/// Initial register contents, memcpy'd into the frame on every call.
-	/// Constant slots hold their values; everything else is zero.
-	std::vector<uint64_t> initImage;
+	std::vector<uint16_t> argRegs;
+	std::vector<std::pair<uint16_t, uint32_t>> allocaRegs; // register -> byte offset in the alloca area
+	/// The registers that hold constants; the other registers are written before they are read.
+	std::vector<std::pair<uint16_t, uint64_t>> constants;
+	/// Whether a call writes the `constants` one by one instead of copying `initImage`: most functions have few.
+	bool sparseInit = false;
 	uint32_t regSlots = 0;
 	uint32_t frameSlots = 0; // 3 header + regSlots + alloca slots (incl. alignment slack)
 	uint32_t allocaBytes = 0;
-	std::vector<std::pair<uint16_t, uint32_t>> allocaRegs; // register -> byte offset in the alloca area
-	std::vector<uint16_t> argRegs;
+	/// Initial register contents, memcpy'd into the frame on every call unless `sparseInit` is set.
+	/// Constant slots hold their values; everything else is zero.
+	std::vector<uint64_t> initImage;
+	/// Where the code starts that only branches lead to: the slow paths and the moves of split edges.
+	uint32_t coldStart = ~0u;
+	std::string name;
 	std::vector<Type> argTypes;
 	Type returnType = Type::v;
 	/// The NIR instruction each word of `code` was lowered from (`nir::NONE`: none, the cold paths and the exit); only
@@ -61,7 +91,7 @@ enum class DispatchMode : uint8_t { Tailcall, Goto, Switch };
 /// builds identically with ENABLE_TBC_JIT off.
 struct TBCJitCode {
 	std::vector<void*> entries; // per-function stitched entry point
-	void* epilogue = nullptr;   // entry-frame landing pad (@EPILOGUE stencil)
+	void* enter = nullptr;      // stub that calls one of them (jit/TBCJit.cpp)
 	size_t codeBytes = 0;       // stitched span size (statistics)
 	/// For a profile (`TBCProgram::recordSources`): the start of the span, where the functions end in it, and the
 	/// offset of every word of every function that starts a stitched instruction (0 for the continuation words of a
@@ -92,6 +122,9 @@ struct TBCProgram {
 	~TBCProgram();
 
 	std::vector<TBCFunction> functions;
+	/// Whether the program will be stitched (`tbc.mode`). The superinstructions that only save dispatches are then not
+	/// emitted: stitched code has none, and keeps more values in machine registers without them.
+	bool forJit = false;
 	/// Whether the lowering records which NIR instruction each word came from (`perf`, `perf.sample`).
 	bool recordSources = false;
 	/// Keeps what the code refers to by address alive: for a program lowered from NIR, the module with its data

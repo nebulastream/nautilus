@@ -3,6 +3,7 @@
 #include "nautilus/common/FiberState.hpp"
 #include "nautilus/compiler/backends/tbc/TBCHandlers.hpp"
 #include <algorithm>
+#include <cstring>
 #include <dyncall.h>
 #include <memory>
 
@@ -17,6 +18,10 @@ VMContext& tlsContext() {
 	}
 	static thread_local VMContext ctx;
 	return ctx;
+}
+
+void throwStackOverflow() {
+	throw RuntimeException("tbc: VM stack overflow (increase tbc.stackSizeKb)");
 }
 
 void growStack(VMContext& ctx, const TBCProgram& program) {
@@ -45,7 +50,168 @@ DCCallVM* tlsDyncallVM() {
 }
 } // namespace
 
+// The direct call relies on the C calling conventions of System V x86-64 and AAPCS64 (Linux and Apple): integers and
+// floats are assigned to their registers independently of each other, a callee ignores argument registers and stack
+// slots it has no parameter for, and the caller extends narrow integers to 32 bits.
+#if (defined(__x86_64__) || defined(__aarch64__)) && !defined(_WIN32)
+#define TBC_DIRECT_NATIVE_CALLS 1
+#endif
+
+namespace {
+#if defined(__aarch64__)
+constexpr size_t kIntegerRegisters = 8;
+#else
+constexpr size_t kIntegerRegisters = 6;
+#endif
+constexpr size_t kFloatRegisters = 8;
+#if defined(__APPLE__)
+constexpr size_t kStackSlots = 0; // stack arguments are packed by their size
+#else
+constexpr size_t kStackSlots = 8;
+#endif
+
+uint64_t maskOf(Type type) {
+	switch (type) {
+	case Type::b:
+	case Type::i8:
+	case Type::ui8:
+		return 0xFF;
+	case Type::i16:
+	case Type::ui16:
+		return 0xFFFF;
+	case Type::i32:
+	case Type::ui32:
+	case Type::f32:
+		return 0xFFFFFFFF;
+	default:
+		return ~uint64_t {0};
+	}
+}
+
+#ifdef TBC_DIRECT_NATIVE_CALLS
+/// An argument slot as the caller has to pass it: extended to 32 bits if it is narrower.
+uint64_t argumentBits(Type type, uint64_t slot) {
+	switch (type) {
+	case Type::i8:
+		return static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(slot)));
+	case Type::i16:
+		return static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(slot)));
+	default:
+		return slot & maskOf(type);
+	}
+}
+
+struct NativeArguments {
+	uint64_t integers[kIntegerRegisters] = {};
+	double floats[kFloatRegisters] = {};
+	uint64_t stack[kStackSlots + 1] = {};
+	bool onStack = false;
+};
+
+template <class R>
+NAUTILUS_NO_SANITIZE_FUNCTION R callWithRegisters(void* target, const NativeArguments& a) {
+	using V = uint64_t;
+	using D = double;
+	const auto& i = a.integers;
+	const auto& d = a.floats;
+#if defined(__aarch64__)
+	if constexpr (kStackSlots != 0) {
+		if (a.onStack) {
+			const auto& s = a.stack;
+			return reinterpret_cast<R (*)(V, V, V, V, V, V, V, V, D, D, D, D, D, D, D, D, V, V, V, V, V, V, V, V)>(
+			    target)(i[0], i[1], i[2], i[3], i[4], i[5], i[6], i[7], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7],
+			            s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]);
+		}
+	}
+	return reinterpret_cast<R (*)(V, V, V, V, V, V, V, V, D, D, D, D, D, D, D, D)>(target)(
+	    i[0], i[1], i[2], i[3], i[4], i[5], i[6], i[7], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
+#else
+	if constexpr (kStackSlots != 0) {
+		if (a.onStack) {
+			const auto& s = a.stack;
+			return reinterpret_cast<R (*)(V, V, V, V, V, V, D, D, D, D, D, D, D, D, V, V, V, V, V, V, V, V)>(target)(
+			    i[0], i[1], i[2], i[3], i[4], i[5], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], s[0], s[1], s[2],
+			    s[3], s[4], s[5], s[6], s[7]);
+		}
+	}
+	return reinterpret_cast<R (*)(V, V, V, V, V, V, D, D, D, D, D, D, D, D)>(target)(
+	    i[0], i[1], i[2], i[3], i[4], i[5], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
+#endif
+}
+
+void directCall(const CallSite& site, void* target, uint64_t* fp, uint16_t dstReg) {
+	NativeArguments args;
+	size_t integers = 0, floats = 0, stack = 0;
+	for (size_t k = 0; k < site.argRegs.size(); ++k) {
+		const Type type = site.argTypes[k];
+		const uint64_t slot = fp[site.argRegs[k]];
+		if (isFloat(type)) {
+			if (floats < kFloatRegisters) {
+				std::memcpy(&args.floats[floats++], &slot, sizeof(slot));
+				continue;
+			}
+		} else if (integers < kIntegerRegisters) {
+			args.integers[integers++] = argumentBits(type, slot);
+			continue;
+		}
+		args.stack[stack++] = isFloat(type) ? slot : argumentBits(type, slot);
+	}
+	args.onStack = stack != 0;
+	uint64_t raw;
+	if (isFloat(site.returnType)) {
+		const double result = callWithRegisters<double>(target, args);
+		std::memcpy(&raw, &result, sizeof(raw));
+	} else {
+		raw = callWithRegisters<uint64_t>(target, args);
+	}
+	if (dstReg != kNoReg && site.returnType != Type::v) {
+		raw &= site.resultMask;
+		fp[dstReg] = site.returnType == Type::b ? static_cast<uint64_t>(raw != 0) : raw;
+	}
+}
+#endif
+} // namespace
+
+void classifyCallSite(CallSite& site) {
+#ifdef TBC_DIRECT_NATIVE_CALLS
+	bool wideIntegers = !isFloat(site.returnType) && site.returnType != Type::b;
+	size_t integers = 0, floats = 0;
+	for (const auto type : site.argTypes) {
+		if (type == Type::v) {
+			return;
+		}
+		if (isFloat(type)) {
+			++floats;
+		} else {
+			++integers;
+		}
+		wideIntegers = wideIntegers && (type == Type::i32 || type == Type::ui32 || type == Type::i64 ||
+		                                type == Type::ui64 || type == Type::ptr);
+	}
+	const size_t stack = (integers > kIntegerRegisters ? integers - kIntegerRegisters : 0) +
+	                     (floats > kFloatRegisters ? floats - kFloatRegisters : 0);
+	if (stack > kStackSlots || site.argRegs.size() != site.argTypes.size()) {
+		return;
+	}
+	site.resultMask = maskOf(site.returnType);
+	if (wideIntegers && integers <= site.integerRegs.size()) {
+		site.native = NativeCall::Integers;
+		std::copy(site.argRegs.begin(), site.argRegs.end(), site.integerRegs.begin());
+	} else {
+		site.native = NativeCall::Registers;
+	}
+#else
+	static_cast<void>(site);
+#endif
+}
+
 void doExtCall(const CallSite& site, void* target, uint64_t* fp, uint16_t dstReg) {
+#ifdef TBC_DIRECT_NATIVE_CALLS
+	if (site.native != NativeCall::Dynamic) {
+		directCall(site, target, fp, dstReg);
+		return;
+	}
+#endif
 	DCCallVM* vm = tlsDyncallVM();
 	dcReset(vm);
 #if defined(__APPLE__) && defined(__aarch64__)

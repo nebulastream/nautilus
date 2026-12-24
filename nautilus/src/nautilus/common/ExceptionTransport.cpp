@@ -1,13 +1,16 @@
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/common/FiberState.hpp"
+#include "nautilus/common/PendingException.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
 #include <cassert>
 #include <utility>
 
 namespace nautilus::compiler {
+
+constinit thread_local ExceptionFrame* tlsExceptionFrame = nullptr;
+
 namespace {
 
-thread_local ExceptionFrame* tlsExceptionFrame = nullptr;
 /// The innermost frame of the thread's own stack while a fiber runs.
 thread_local ExceptionFrame* tlsThreadFrame = nullptr;
 thread_local std::optional<std::string> tlsRaisedError;
@@ -77,8 +80,7 @@ std::optional<std::string> takeRaisedError() {
 }
 
 bool hasPendingException() {
-	auto* frame = currentExceptionFrame();
-	return frame != nullptr && frame->pending != nullptr;
+	return exceptionPending();
 }
 
 } // namespace nautilus::compiler
