@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the tests of a build directory in as many parts at the same time as there are cores: run-tests.sh <directory>.
 # `ctest -j` would not do, because tests write dumps and generated sources under fixed names into the temporary
-# directory and look for them there. Each part has a temporary directory of its own.
+# directory and look for them there. Each part has a temporary directory of its own. The parts do share the working
+# directory of a test: one that looks for files there needs a ScratchDirectory (nautilus/test/common).
 set -uo pipefail
 
 directory=$1
