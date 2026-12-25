@@ -630,11 +630,11 @@ private:
 					}
 				});
 			};
-			// (what is computed ahead of a loop comes right before the jump into it)
+			// (what is computed ahead of a loop comes right before the jump into it, which may be all of the block)
 			const auto& block = f.blocks[b];
 			const auto ahead = f.invariants.at(b);
 			auto next = ahead.rbegin();
-			for (uint32_t k = block.count; k > 0;) {
+			for (uint32_t k = block.count; k > 0 || next != ahead.rend();) {
 				uint32_t id = block.first + k - 1;
 				if (k == block.count || next == ahead.rend()) {
 					--k;
