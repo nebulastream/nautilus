@@ -136,10 +136,12 @@ jobs:
           key: mlir-22.1.8-${{ runner.os }}-${{ runner.arch }}
       # Every leg needs its own cache: the flags change nearly every compile, and legs that shared one restored what
       # another had saved, with 3% hits. The action restores by prefix, so the flags, which can be empty, are not last.
+      # The key has no hash of the build files: ccache compares the command of every compile itself, and a hash would
+      # empty the caches of all legs whenever one CMakeLists.txt changes.
       - name: get ccache
         uses: hendrikmuhs/ccache-action@v1.2.20
         with:
-          key: ${{ github.job }}-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.flags }}-${{ hashFiles('**/CMakeLists.txt') }}
+          key: ${{ github.job }}-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.flags }}-end
       - name: Derive clang version
         if: startsWith(matrix.cc, 'clang-') && startsWith(matrix.os, 'ubuntu')
         run: echo "CC_VERSION=$(echo '${{ matrix.cc }}' | sed 's/clang-//')" >> "$GITHUB_ENV"
