@@ -2,6 +2,7 @@
 
 #if defined(ENABLE_TRACING) && defined(ENABLE_ASMJIT_BACKEND) && defined(__linux__)
 
+#include "ScratchDirectory.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/compiler/JitSymbolRegistry.hpp"
 #include "nautilus/region.hpp"
@@ -68,29 +69,6 @@ uint64_t regionKernelReference(uint64_t n) {
 	return acc;
 }
 
-/// A profiling compile writes the text form of the module to the working directory, where it outlives the process on
-/// purpose (`perf annotate` reads it later). A test works in a directory of its own instead and removes it.
-class ScratchDirectory {
-public:
-	ScratchDirectory() : previous_(std::filesystem::current_path()) {
-		path_ = std::filesystem::temp_directory_path() /
-		        ("nautilus_profiling_symbols_" + std::to_string(::getpid()) + "_" + std::to_string(counter_++));
-		std::filesystem::create_directories(path_);
-		std::filesystem::current_path(path_);
-	}
-	~ScratchDirectory() {
-		std::filesystem::current_path(previous_);
-		std::error_code ignored;
-		std::filesystem::remove_all(path_, ignored);
-	}
-	ScratchDirectory(const ScratchDirectory&) = delete;
-	ScratchDirectory& operator=(const ScratchDirectory&) = delete;
-
-private:
-	static inline int counter_ = 0;
-	std::filesystem::path previous_, path_;
-};
-
 Options profileOptions(const std::string& backend, bool sample = true) {
 	Options options;
 	options.setOption("engine.backend", backend);
@@ -142,7 +120,7 @@ bool anyLineContains(const std::vector<std::string>& text, const std::set<uint32
 } // namespace
 
 TEST_CASE("asmjit publishes a symbol per function and per region", "[profiling][asmjit]") {
-	ScratchDirectory scratch;
+	testing::ScratchDirectory scratch;
 	compiler::JitSymbolRegistry::instance().clear();
 	NautilusEngine engine(profileOptions("asmjit"));
 	auto compiled = engine.registerFunction(regionKernel);
@@ -175,7 +153,7 @@ TEST_CASE("asmjit publishes a symbol per function and per region", "[profiling][
 }
 
 TEST_CASE("asmjit attributes code to the NIR operation it came from", "[profiling][asmjit]") {
-	ScratchDirectory scratch;
+	testing::ScratchDirectory scratch;
 	compiler::JitSymbolRegistry::instance().clear();
 	NautilusEngine engine(profileOptions("asmjit"));
 	auto compiled = engine.registerFunction(regionKernel);
@@ -224,7 +202,7 @@ TEST_CASE("asmjit attributes code to the NIR operation it came from", "[profilin
 }
 
 TEST_CASE("asmjit takes its symbols and lines back with the code", "[profiling][asmjit]") {
-	ScratchDirectory scratch;
+	testing::ScratchDirectory scratch;
 	compiler::JitSymbolRegistry::instance().clear();
 	std::string file;
 	{
@@ -246,7 +224,7 @@ TEST_CASE("asmjit takes its symbols and lines back with the code", "[profiling][
 }
 
 TEST_CASE("asmjit publishes nothing unless asked to", "[profiling][asmjit]") {
-	ScratchDirectory scratch;
+	testing::ScratchDirectory scratch;
 	compiler::JitSymbolRegistry::instance().clear();
 	NautilusEngine engine(profileOptions("asmjit", /*sample=*/false));
 	auto compiled = engine.registerFunction(regionKernel);
@@ -255,7 +233,7 @@ TEST_CASE("asmjit publishes nothing unless asked to", "[profiling][asmjit]") {
 }
 
 TEST_CASE("the default tiers publish the code of tier 0", "[profiling][asmjit]") {
-	ScratchDirectory scratch;
+	testing::ScratchDirectory scratch;
 	// no backend pinned: tier 0 is asmjit, so profiling works with the default engine
 	compiler::JitSymbolRegistry::instance().clear();
 	Options options;
@@ -267,7 +245,7 @@ TEST_CASE("the default tiers publish the code of tier 0", "[profiling][asmjit]")
 }
 
 TEST_CASE("asmjit writes the perf jitdump", "[profiling][asmjit]") {
-	ScratchDirectory scratch;
+	testing::ScratchDirectory scratch;
 	const auto dumpDir =
 	    std::filesystem::temp_directory_path() / ("nautilus_asmjit_jitdump_" + std::to_string(::getpid()));
 	std::filesystem::remove_all(dumpDir);
@@ -342,7 +320,7 @@ TEST_CASE("asmjit writes the perf jitdump", "[profiling][asmjit]") {
 
 #ifdef ENABLE_TBC_JIT
 TEST_CASE("tbc publishes its stitched code", "[profiling][tbc]") {
-	ScratchDirectory scratch;
+	testing::ScratchDirectory scratch;
 	if (!compiler::tbc::jit::jitRuntimeAvailable()) {
 		SKIP("the copy-and-patch mode cannot run in this build");
 	}

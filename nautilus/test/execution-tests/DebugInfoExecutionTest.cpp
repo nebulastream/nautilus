@@ -3,6 +3,7 @@
 #if defined(ENABLE_TRACING) && defined(ENABLE_MLIR_BACKEND)
 
 #include "ExecutionTest.hpp"
+#include "ScratchDirectory.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/region.hpp"
@@ -485,6 +486,7 @@ std::vector<std::filesystem::path> newDebugSourceFiles(const std::vector<std::fi
 /// the synthesized DWARF "source" file (the Nautilus IR dump).
 template <typename Body>
 std::string compileDebugSource(Body&& body, const OptionTweak& tweak = {}) {
+	const testing::ScratchDirectory scratch;
 	auto options = debugOptions(tweak);
 	auto created =
 	    newDebugSourceFiles({std::filesystem::temp_directory_path(), std::filesystem::current_path()}, "ir", [&]() {
@@ -510,6 +512,7 @@ std::string compileDebugSource(Body&& body, const OptionTweak& tweak = {}) {
 template <typename Body>
 DebugIr compileDebugIr(const std::string& functionName, Body&& body, const OptionTweak& tweak = {},
                        const std::string& dumpStage = "before_llvm_optimization") {
+	const testing::ScratchDirectory scratch;
 	const auto dumpRoot = std::filesystem::temp_directory_path() / "dump";
 	std::set<std::filesystem::path> existingDumps;
 	if (std::filesystem::exists(dumpRoot)) {
@@ -592,6 +595,7 @@ TEST_CASE("Debug info: emits the Nautilus IR dump as the source file") {
 }
 
 TEST_CASE("Debug info: the synthesized source file lands in the temp directory") {
+	const testing::ScratchDirectory scratch;
 	// The default keeps generated files out of the user's tree.
 	const auto tempDir = std::filesystem::temp_directory_path();
 	std::set<std::filesystem::path> before;
