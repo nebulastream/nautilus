@@ -8,6 +8,7 @@
 #include "vector/VectorOps.hpp"
 #include <asmjit/a64.h>
 #include <optional>
+#include <unordered_map>
 
 namespace nautilus::compiler::asmjit {
 
@@ -26,7 +27,7 @@ public:
 	::asmjit::BaseReg newRegisterLike(const ::asmjit::BaseReg& r) override;
 	void move(const ::asmjit::BaseReg& dst, const ::asmjit::BaseReg& src) override;
 	/// Makes the calls after `first` clobber all vector registers: a callee preserves only the lower halves of v8-v15.
-	static void clobberVectorsInCalls(::asmjit::BaseNode* first);
+	void clobberVectorsInCalls(::asmjit::BaseNode* first);
 
 	[[nodiscard]] bool accessesMemoryAtFirstOperand(uint16_t opcode) const override;
 	void beginFunction(::asmjit::FuncNode* function, std::span<const nir::Inst> insts) override;
@@ -46,6 +47,8 @@ private:
 	::asmjit::a64::Compiler& cc;
 	const nir::Module& m_;
 	ExtensionOperands& in_;
+	/// The calling conventions for `clobberVectorsInCalls`; the calls refer to them until the registers are allocated.
+	std::unordered_map<const ::asmjit::FuncDetail*, ::asmjit::FuncDetail> clobberingDetails_;
 	std::optional<Mem> sink_; ///< a slot of the frame that takes the lanes a packed store leaves out
 
 	Vec vec(Ref r) {
