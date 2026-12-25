@@ -1,0 +1,265 @@
+; Values that do not change in a loop, which `asmjit` computes once ahead of it (LoopInvariants.hpp), and values that
+; look like it and must stay where they are.
+nir 1.0
+
+; the product and what is computed from it alone
+func export @chain : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = mul %1, %1
+  %8 = add %7, 3:i64
+  %9 = shl %8, 1:i64
+  %10 = mul %9, %3
+  %11 = add %4, %10
+  %12 = add %3, 1:i64
+  br ^b1(%12, %11)
+^b3:
+  ret %4
+}
+; run @chain(4, 5) = 336
+; run @chain(0, 5) = 0
+; run @chain(-1, 5) = 0
+
+; i * n is constant in the inner loop only, n * n in both
+func export @nest : (i32) -> i64 {
+^b0(%0: i32):
+  br ^b1(0:i32, 0:i64)
+^b1(%2: i32, %3: i64):
+  %4 = cmp.lt.s %2, %0
+  condbr %4, ^b2, ^b6
+^b2:
+  br ^b3(0:i32, %3)
+^b3(%7: i32, %8: i64):
+  %9 = cmp.lt.s %7, %0
+  condbr %9, ^b4, ^b5
+^b4:
+  %11 = mul %2, %0
+  %12 = add %11, %7
+  %13 = mul %0, %0
+  %14 = mul %12, %13
+  %15 = cast.sext %14 : i64
+  %16 = add %8, %15
+  %17 = add %7, 1:i32
+  br ^b3(%17, %16)
+^b5:
+  %19 = add %2, 1:i32
+  br ^b1(%19, %8)
+^b6:
+  ret %3
+}
+; run @nest(3) = 324
+; run @nest(1) = 0
+; run @nest(0) = 0
+
+; a checked division throws only where the loop reaches it
+func export @checked : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = div.s.checked 100:i64, %1 unwind caller
+  %8 = mul %7, %7
+  %9 = add %4, %8
+  %10 = add %3, 1:i64
+  br ^b1(%10, %9)
+^b3:
+  ret %4
+}
+; run @checked(3, 10) = 300
+; run @checked(0, 0) = 0
+; run @checked(1, 0) throws ArithmeticException
+
+; a division behind the test of its divisor, and one by a constant
+func export @guarded : (i32, i32) -> i32 {
+^b0(%0: i32, %1: i32):
+  br ^b1(0:i32, 0:i32)
+^b1(%3: i32, %4: i32):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b6
+^b2:
+  %7 = cmp.ne %1, 0:i32
+  condbr %7, ^b3, ^b4
+^b3:
+  %9 = div.s.checked 100:i32, %1 unwind caller
+  %10 = add %4, %9
+  br ^b5(%10)
+^b4:
+  %12 = div.s %0, 3:i32
+  %13 = add %4, %12
+  br ^b5(%13)
+^b5(%15: i32):
+  %16 = add %3, 1:i32
+  br ^b1(%16, %15)
+^b6:
+  ret %4
+}
+; run @guarded(3, 7) = 42
+; run @guarded(9, 0) = 27
+
+; the arms of an `if` that becomes a conditional move, one of them with a product
+func export @choice : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b5
+^b2:
+  %7 = band %4, 1:i64
+  %8 = cmp.eq %7, 0:i64
+  condbr %8, ^b3, ^b4(%4)
+^b3:
+  %10 = mul %1, %1
+  %11 = add %4, %10
+  br ^b4(%11)
+^b4(%13: i64):
+  %14 = add %3, 1:i64
+  br ^b1(%14, %13)
+^b5:
+  ret %4
+}
+; run @choice(4, 4) = 64
+; run @choice(4, 3) = 9
+
+; the variables swap in every iteration: neither the product of the two nor the sum with it is constant for the loop,
+; although each iteration computes the same product
+func export @swapped : (i64, i64, i64) -> i64 {
+^b0(%0: i64, %1: i64, %2: i64):
+  br ^b1(0:i64, %0, %1, 0:i64)
+^b1(%4: i64, %5: i64, %6: i64, %7: i64):
+  %8 = cmp.lt.s %4, %2
+  condbr %8, ^b2, ^b3
+^b2:
+  %10 = mul %5, 7:i64
+  %11 = add %10, %6
+  %12 = add %7, %11
+  %13 = add %4, 1:i64
+  br ^b1(%13, %6, %5, %12)
+^b3:
+  ret %7
+}
+; run @swapped(1, 2, 1) = 9
+; run @swapped(1, 2, 2) = 24
+; run @swapped(1, 2, 3) = 33
+
+; the bound of the loop is a product, in the header
+func export @bound : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64)
+^b1(%3: i64):
+  %4 = mul %0, %1
+  %5 = cmp.lt.s %3, %4
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = add %3, 1:i64
+  br ^b1(%7)
+^b3:
+  ret %3
+}
+; run @bound(6, 7) = 42
+; run @bound(6, -7) = 0
+
+; the product is needed in one arm only, and after the loop as well
+func export @arm : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = mul %1, %1
+  %6 = cmp.lt.s %3, %0
+  condbr %6, ^b2, ^b6
+^b2:
+  %8 = band %3, 1:i64
+  %9 = cmp.eq %8, 0:i64
+  condbr %9, ^b3, ^b4
+^b3:
+  %11 = mul %0, %1
+  %12 = add %4, %11
+  br ^b5(%12)
+^b4:
+  %14 = sub %4, 1:i64
+  br ^b5(%14)
+^b5(%16: i64):
+  %17 = add %3, 1:i64
+  br ^b1(%17, %16)
+^b6:
+  %19 = add %4, %5
+  ret %19
+}
+; run @arm(5, 3) = 52
+; run @arm(0, 3) = 9
+
+; the loop is entered by a conditional branch, and from two blocks
+func export @entries : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = cmp.gt.s %1, 2:i64
+  condbr %2, ^b1, ^b2(1:i64, 0:i64)
+^b1:
+  br ^b2(0:i64, 5:i64)
+^b2(%5: i64, %6: i64):
+  %7 = mul %1, %1
+  %8 = add %6, %7
+  %9 = add %5, 1:i64
+  %10 = cmp.lt.s %9, %0
+  condbr %10, ^b2(%9, %8), ^b3
+^b3:
+  ret %8
+}
+; run @entries(3, 3) = 32
+; run @entries(3, 2) = 8
+
+; more products than registers are given to
+func export @many : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = mul %1, 11:i64
+  %8 = mul %1, 13:i64
+  %9 = mul %1, 17:i64
+  %10 = mul %1, 19:i64
+  %11 = mul %1, 21:i64
+  %12 = mul %1, 23:i64
+  %13 = mul %1, 29:i64
+  %14 = mul %1, 31:i64
+  %15 = bxor %7, %8
+  %16 = add %15, %9
+  %17 = bxor %16, %10
+  %18 = add %17, %11
+  %19 = bxor %18, %12
+  %20 = add %19, %13
+  %21 = bxor %20, %14
+  %22 = mul %21, %3
+  %23 = add %4, %22
+  %24 = add %3, 1:i64
+  br ^b1(%24, %23)
+^b3:
+  ret %4
+}
+; run @many(4, 5) = 2328
+
+; a float product and quotient, and an integer converted ahead of the loop
+func export @floats : (i64, f64) -> f64 {
+^b0(%0: i64, %1: f64):
+  br ^b1(0:i64, 0.0:f64)
+^b1(%3: i64, %4: f64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sitofp %0 : f64
+  %8 = mul %7, %1
+  %9 = div %8, 2.0:f64
+  %10 = add %4, %9
+  %11 = add %3, 1:i64
+  br ^b1(%11, %10)
+^b3:
+  ret %4
+}
+; run @floats(4, 1.5) = 12.0
+; run @floats(0, 1.5) = 0.0

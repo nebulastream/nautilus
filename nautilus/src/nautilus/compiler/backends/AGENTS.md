@@ -170,6 +170,13 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - Instruction selection kept from 0.3, with the same options and `asmjit.lowering.*` counters: compare and branch
   fusion, loop rotation, address fusion, cmov/csel, immediates, small-callee inlining; AArch64 also tail duplication
   (a block that is lowered twice defines its values into the same registers and reuses none).
+- Loop invariants (`LoopInvariants.hpp`, `asmjit.enableInvariantHoisting`, `asmjit.lowering.hoistedInvariants`): before
+  the analyses of a function, `find` picks the expensive operations that do not vary in a loop, and what computes with
+  their results alone, and points their `blockOf` at the block that enters the loop; the lowering emits them at the end
+  of that block. The module does not change and no IR pass runs. So `blockOf[id]` is the block that *computes* `id`, not
+  always the one it stands in, and a walk over the instructions of a block skips those that `isComputedAhead`. Each one
+  holds a register for the whole loop, hence at most six per loop and no lone addition. Nothing that can trap moves: a
+  loop may guard its division.
 - Intrinsics: the plugins' handlers get an `IntrinsicCallContext` (argument registers, result register) and serve the
   0.3 and the NIR lowering alike; the handler is found by the `IntrinsicRegistry` id of the intrinsic's fallback.
 - Test the lowering with `nir-run-asmjit-*` (the `.nir` corpus), the execution tests, and `AsmJitLoweringModeTest` /
