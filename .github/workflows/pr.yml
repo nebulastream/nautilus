@@ -136,10 +136,12 @@ jobs:
           key: mlir-22.1.8-${{ runner.os }}-${{ runner.arch }}
       # Every leg needs its own cache: the flags change nearly every compile, and legs that shared one restored what
       # another had saved, with 3% hits. The action restores by prefix, so the flags, which can be empty, are not last.
+      # The key has no hash of the build files: ccache compares the command of every compile itself, and a hash would
+      # empty the caches of all legs whenever one CMakeLists.txt changes.
       - name: get ccache
         uses: hendrikmuhs/ccache-action@v1.2.20
         with:
-          key: ${{ github.job }}-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.flags }}-${{ hashFiles('**/CMakeLists.txt') }}
+          key: ${{ github.job }}-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.flags }}-end
       - name: Derive clang version
         if: startsWith(matrix.cc, 'clang-') && startsWith(matrix.os, 'ubuntu')
         run: echo "CC_VERSION=$(echo '${{ matrix.cc }}' | sed 's/clang-//')" >> "$GITHUB_ENV"
@@ -172,15 +174,15 @@ jobs:
       - name: test
         shell: bash
         run: |
-          ctest --test-dir build/nautilus --output-on-failure --timeout 300
+          tools/ci/run-tests.sh build/nautilus
       - name: test std plugin
         shell: bash
         run: |
-          ctest --test-dir build/plugins/std/test --output-on-failure --timeout 300
+          tools/ci/run-tests.sh build/plugins/std/test
       - name: test simd plugin
         shell: bash
         run: |
-          ctest --test-dir build/plugins/simd/test --output-on-failure --timeout 300
+          tools/ci/run-tests.sh build/plugins/simd/test
       # reporting only: the numbers for NEON in docs/vectorization.md come from here
       - name: speed of vectorized loops
         if: endsWith(matrix.os, '-arm')
@@ -192,16 +194,16 @@ jobs:
       - name: test builtin plugin
         shell: bash
         run: |
-          ctest --test-dir build/plugins/builtin/test --output-on-failure --timeout 300
+          tools/ci/run-tests.sh build/plugins/builtin/test
       - name: test profiling plugin
         shell: bash
         run: |
-          ctest --test-dir build/plugins/profiling/test --output-on-failure --timeout 300
+          tools/ci/run-tests.sh build/plugins/profiling/test
       - name: test inlining plugin
         if: startsWith(matrix.cc, 'clang-19') || startsWith(matrix.cc, 'clang-20') || startsWith(matrix.cc, 'clang-21')
         shell: bash
         run: |
-          ctest --test-dir build/plugins/inlining/test --output-on-failure --timeout 300
+          tools/ci/run-tests.sh build/plugins/inlining/test
       - name: test gpu plugin
         if: contains(matrix.flags, 'ENABLE_GPU_PLUGIN=ON')
         shell: bash
@@ -668,40 +670,40 @@ jobs:
         shell: bash
         run: |
           ./build/nautilus/test/fuzz/nautilus-fuzz-replay nautilus/test/fuzz/regressions
-      - name: run deterministic smoke corpus
+      # The modes of the smoke corpus are independent and use one core each, so they run at the same time. No libFuzzer,
+      # no nondeterminism, a fixed number of programs; a run aborts with a full `Finding` report on the first genuine
+      # backend disagreement (nautilus/test/fuzz/README.md "Known findings", "Environment variables"). A larger,
+      # coverage-guided sweep runs weekly (fuzz-weekly.yml).
+      - name: run the smoke corpus in every mode
         shell: bash
         run: |
-          # Bounded, deterministic regression gate: no libFuzzer, no
-          # nondeterminism, fixed iteration count. Aborts with a full
-          # `Finding` report on the first genuine backend disagreement (see
-          # nautilus/test/fuzz/README.md "Known findings" / "Build & run").
-          # A larger, coverage-guided sweep runs weekly (fuzz-weekly.yml).
-          ./build/nautilus/test/fuzz/nautilus-fuzz-replay
-      - name: run the smoke corpus with D10/D11 edge arithmetic
-        shell: bash
-        run: |
-          # The same programs with unguarded divisors, shift amounts and float to integer casts, against an oracle
-          # that computes the defined result and expects ArithmeticException where D10 throws
-          # (nautilus/test/fuzz/README.md "Environment variables").
-          NAUTILUS_FUZZ_EDGE_ARITH=1 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
-      # Cache mode (M5.7): every kernel is compiled again through the caches, must be found, and must give the same result.
-      # Fewer programs, because every kernel is compiled several times.
-      - name: Replay the smoke corpus with the cache mode
-        run: |
-          NAUTILUS_FUZZ_BACKENDS=mlir,tbc,tbc-jit,asmjit,tiered,interpreter NAUTILUS_FUZZ_CACHE=1 NAUTILUS_FUZZ_ITERATIONS=500 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
-      - name: run the smoke corpus on the types of the simd and builtin plugins
-        shell: bash
-        run: |
-          # The same programs with their operators on val<vec<T>> and val<__int128>, with the backends' handlers,
-          # without them and with the operations' traits ignored (README.md "Environment variables"). Fewer programs,
-          # because every backend has three more configurations.
-          NAUTILUS_FUZZ_EXTENSIONS=1 NAUTILUS_FUZZ_ITERATIONS=500 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
-      - name: run the smoke corpus through saved and loaded modules
-        shell: bash
-        run: |
+          mkdir logs
+          run() { # <name> [<variable>=<value>...]
+            local name=$1 start=$SECONDS status=0
+            shift
+            env "$@" ./build/nautilus/test/fuzz/nautilus-fuzz-replay > "logs/$name" 2>&1 || status=$?
+            echo "$name: exit code $status after $((SECONDS - start)) s"
+            return $status
+          }
+          jobs=()
+          run default & jobs+=($!)
+          # Unguarded divisors, shift amounts and float to integer casts, against an oracle that computes the defined
+          # result and expects ArithmeticException where D10 throws.
+          run edge-arithmetic NAUTILUS_FUZZ_EDGE_ARITH=1 & jobs+=($!)
+          # The operators on val<vec<T>> and val<__int128>, with the backends' handlers, without them and with the
+          # operations' traits ignored. Fewer programs, because every backend has three more configurations.
+          run extensions NAUTILUS_FUZZ_EXTENSIONS=1 NAUTILUS_FUZZ_ITERATIONS=500 & jobs+=($!)
+          # Without cpp, whose compiler calls take three quarters of the time; fuzz-weekly.yml has the modes with it.
+          without_cpp=NAUTILUS_FUZZ_BACKENDS=mlir,tbc,tbc-jit,asmjit,tiered,interpreter
           # Every kernel of the default pipeline is also saved, loaded on a fresh engine and run against the oracle.
-          # Without cpp, whose compiler calls take three quarters of the time; fuzz-weekly.yml has the mode with it.
-          NAUTILUS_FUZZ_BACKENDS=mlir,tbc,tbc-jit,asmjit,tiered,interpreter NAUTILUS_FUZZ_SAVE_LOAD=1 ./build/nautilus/test/fuzz/nautilus-fuzz-replay
+          # Then (M5.7) every kernel is compiled again through the caches, must be found, and must give the same result:
+          # fewer programs, because every kernel is compiled several times.
+          { run save-load $without_cpp NAUTILUS_FUZZ_SAVE_LOAD=1 &&
+            run cache $without_cpp NAUTILUS_FUZZ_CACHE=1 NAUTILUS_FUZZ_ITERATIONS=500; } & jobs+=($!)
+          status=0
+          for job in "${jobs[@]}"; do wait "$job" || status=1; done
+          for log in logs/*; do echo "::group::$log"; tail -n 400 "$log"; echo "::endgroup::"; done
+          exit $status
   fuzz-libfuzzer-smoke:
     runs-on: ubuntu-24.04
     if: ${{ github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == '0.4') && (github.base_ref == 'main' || github.base_ref == 'nautilus-0.4' || contains(github.event.pull_request.labels.*.name, '0.4'))) }}

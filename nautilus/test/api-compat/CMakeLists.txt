@@ -24,6 +24,9 @@ if (ENABLE_TRACING)
             StaticValTypeTest.cpp
             ValConceptTest.cpp
     )
+    # issue384_traceFollowDesync loops over a plain int, which traces only if the compiler unrolls the loop (NAUT-T001
+    # otherwise): Clang needs -O3 for that, and sanitizer builds use -O1.
+    set_source_files_properties(ExecutionTest.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>")
     target_include_directories(nautilus-api-compat-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/common)
     target_link_libraries(nautilus-api-compat-tests PRIVATE nautilus Catch2::Catch2WithMain nautilus-sanitizer-suppressions)
     list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)

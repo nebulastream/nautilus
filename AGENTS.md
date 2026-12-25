@@ -28,7 +28,7 @@ Presets (`CMakePresets.json`) build into `build/<preset>`:
 | `dev` | **default for iteration:** Release, every backend except MLIR, so no 500 MB MLIR download |
 | `full` | what CI builds by default, MLIR included; first configure downloads MLIR |
 | `debug` | Debug, no MLIR; tracing behaves differently at -O0 (#450) |
-| `asan`, `tsan` | sanitizers, MLIR included |
+| `asan`, `tsan` | sanitizers, MLIR included; built with `-O1`, which compiles in about 30% less time than `-O3` |
 | `nocompiler` | `ENABLE_COMPILER=OFF`, interpreted only (a CI leg) |
 | `bench` | `ENABLE_BENCHMARKS=ON` |
 
@@ -111,7 +111,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `plugins/` | `std`, `simd`, `builtin`, `specialization`, `inlining`, `gpu`, `profiling`, `cache` (off by default, on in the presets), `lint` (clang-tidy checks, off by default), each with its own tests |
 | `nautilus/test/` | tests (§3), `data/` reference dumps, `benchmark/`, `fuzz/` |
 | `docs/` | user documentation; `docs/options.md` lists every option, `docs/diagnostics.md` every diagnostic code, `docs/vectorization.md` explains `simd.vectorize`. The target `nautilus-doc-examples` compiles every C++ and C example (`tools/doc-check/doc-examples.py` describes the annotations) |
-| `tools/` | playground (web UI, and an MCP server with the tools `compile`, `stages`, `run`, `benchmark`, `explain`: `tools/playground/README.md`), `tools/agent/` (`affected-tests`: the test targets for changed files), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives), `gpu-validate` (validation of the GPU plugin on hardware) |
+| `tools/` | playground (web UI, and an MCP server with the tools `compile`, `stages`, `run`, `benchmark`, `explain`: `tools/playground/README.md`), `tools/agent/` (`affected-tests`: the test targets for changed files), `tools/ci/` (`run-tests.sh <directory>`: the tests of a build directory in parallel, each part with its own `TMPDIR`), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives), `gpu-validate` (validation of the GPU plugin on hardware) |
 
 ## 6. Debugging and measuring
 

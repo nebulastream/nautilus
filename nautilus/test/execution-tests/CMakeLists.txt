@@ -82,6 +82,9 @@ endif ()
 # first, not a source-list entry.
 
 add_executable(nautilus-execution-tests ${NAUTILUS_EXECUTION_TEST_SOURCES})
+# issue384_traceFollowDesync loops over a plain int, which traces only if the compiler unrolls the loop (NAUT-T001
+# otherwise): Clang needs -O3 for that, and sanitizer builds use -O1.
+set_source_files_properties(ExecutionTest.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>")
 # images and artifacts of released versions, which every later build loads (D12, M5.9)
 set_source_files_properties(CompatTest.cpp PROPERTIES COMPILE_DEFINITIONS
         NAUTILUS_COMPAT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../nir-tests/compat")
