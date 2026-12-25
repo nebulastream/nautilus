@@ -5,6 +5,8 @@
 #include <catch2/catch_all.hpp>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 TEST_CASE("Specialization plugin: linkable", "[specialization][smoke]") {
 	SUCCEED("nautilus-specialization plugin is built and linkable");
@@ -314,6 +316,76 @@ TEST_CASE("MLIR Intrinsic Function Test") {
 	}
 }
 
+#endif
+
+#ifdef NAUTILUS_SIMD_PLUGIN
+/// The assumption decides the branch in the loop and stands ahead of it, so the pass that consumes it sees the vector
+/// loop that `simd.vectorize` made.
+val<int64_t> selectWithAssumption(val<int32_t*> column, val<int64_t*> out, val<int64_t> rows, val<int64_t> mode) {
+	nautilus_assume_range(mode, 0, 3);
+	val<int64_t> kept = 0;
+	for (val<int64_t> i = 0; i < rows; i = i + 1) {
+		if (column[i] < 50) {
+			val<int64_t> value = i * 2;
+			if (mode > 7) {
+				value = value + 1;
+			}
+			out[kept] = value;
+			kept = kept + 1;
+		}
+	}
+	return kept;
+}
+
+/// The same with the assumption in the loop: a call for every row, so the loop stays as it is.
+val<int64_t> assumeForEveryRow(val<int32_t*> column, val<int64_t*> out, val<int64_t> rows, val<int64_t>) {
+	val<int64_t> kept = 0;
+	for (val<int64_t> i = 0; i < rows; i = i + 1) {
+		nautilus_assume(i >= 0);
+		if (column[i] < 50) {
+			out[kept] = i * 2;
+			kept = kept + 1;
+		}
+	}
+	return kept;
+}
+
+TEST_CASE("assumptions and the loop vectorizer", "[specialization][vectorize]") {
+	std::vector<int32_t> column(203);
+	std::vector<int64_t> expected;
+	for (size_t i = 0; i < column.size(); ++i) {
+		column[i] = static_cast<int32_t>(i * 37 % 101);
+		if (column[i] < 50) {
+			expected.push_back(static_cast<int64_t>(i) * 2);
+		}
+	}
+	const bool everyRow = GENERATE(false, true);
+	const std::string isa = GENERATE("auto", "scalar");
+	bool onNir = true; // (the 0.3 pipeline has no vectorizer)
+	const auto vectorize = [&](Options& options) {
+		onNir = options.getOptionOrDefault("tracing.nirTracer", true);
+		options.setOption("simd.vectorize", true);
+		options.setOption("simd.isa", isa);
+		options.setOption("ir.runOptimizationPasses", true);
+	};
+	const auto body = [&](NautilusEngine& engine) {
+		auto select = engine.registerFunction(everyRow ? assumeForEveryRow : selectWithAssumption);
+		std::vector<int64_t> out(column.size());
+		const auto kept = select(column.data(), out.data(), static_cast<int64_t>(column.size()), int64_t {2});
+		out.resize(static_cast<size_t>(kept));
+		INFO(isa);
+		REQUIRE(out == expected);
+		const auto statistics = select.getStatistics();
+		const auto* decisions = statistics->find("irPasses.simd.vectorize.decisions");
+		if (isa == "scalar" && onNir) {
+			REQUIRE(decisions != nullptr);
+			const auto text = std::get<std::string>(*decisions);
+			INFO(text);
+			REQUIRE((text.find("not vectorized") != std::string::npos) == everyRow);
+		}
+	};
+	nautilus::testing::forEachBackend(body, false, vectorize);
+}
 #endif
 
 } // namespace nautilus::engine

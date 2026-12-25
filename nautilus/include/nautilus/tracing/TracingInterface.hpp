@@ -149,9 +149,11 @@ public:
 
 	/// Trace an extension operation (docs/plans/nautilus-0.4/04-extensions.md §4): @p opcode is the registry's opcode
 	/// (256 and up), @p resultType the TypeId of the result (a core type or an extension type, 0 for none) and
-	/// @p inputs the operands; a value of an extension type has `extensionType(id)` as its `Type`. Tracers that record
-	/// NIR implement it; the others throw.
-	virtual TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs);
+	/// @p inputs the operands: values fill the value fields in order, then the value words of a list; a value of an
+	/// extension type has `extensionType(id)` as its `Type`. @p immediates fills the immediate fields and words the
+	/// same way, @p flags are those of the instruction. Tracers that record NIR implement it; the others throw.
+	virtual TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
+	                                  std::span<const uint32_t> immediates, uint8_t flags);
 
 	/// Whether this tracer records extension operations and values of extension types. With one that does not, a plugin
 	/// keeps its values in stack slots and calls the native fallbacks (`nautilus/val_ext.hpp`).
@@ -162,6 +164,10 @@ public:
 	/// The constant of the extension type @p type with the bytes @p bytes, as an operand of `traceExtOp`. It is not a
 	/// value of its own: no instruction is recorded for it. `traceCopy` of it makes one.
 	virtual TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes);
+	/// The bytes of such a constant, until the next one is made; empty for a value of the running code.
+	[[nodiscard]] virtual std::span<const std::byte> bytesOfConstant(const TypedValueRef&) const {
+		return {};
+	}
 
 	/// Trace a read-only data object (`constData`): a copy of @p bytes in the module's data section; the result is a
 	/// pointer to it. Tracers that record NIR implement it; the others throw.

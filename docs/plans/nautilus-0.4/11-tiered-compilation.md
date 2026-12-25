@@ -141,6 +141,49 @@ executables stay resident for as long as the handles that resolved them
   added later without a format or API break if NebulaStream data shows a
   need.
 
+- **A delay for tier 1.** `engine.tiered.promotionDelayMs` (default 0)
+  holds the tier-1 compile of an `eager` promotion back for that long. A
+  module that is dropped earlier never costs a tier-1 compile, at the
+  price of a later tier 1 for the others. The .NET runtime does the same
+  with its call-counting delay (100 ms). It adds nothing to the call hot
+  path. The job stays `queued` meanwhile and counts as pending for the
+  waits; with the policy `manual` there is no delay.
+
+### 4.4.1 Tier 0 once more, with the optional passes
+
+The caller's tier-0 compile runs no optional passes ([03 §5](03-conversion-and-passes.md)),
+so what they gain, a vectorized loop above all, came with tier 1 only:
+after 10 to 20 ms of MLIR. The tier-0 backend compiles the same
+module *with* the passes in a fraction of a millisecond. A promotion
+therefore has a **first step**: it compiles with the tier-0 backend and the
+optional passes, and installs the result as the new tier 0. The tier-1
+compile follows.
+
+- **When:** an optional pass applies to the module (`PassInfo::applies`, or
+  a core pass that is turned on), the caller's compile left it out, both
+  backends read the immutable NIR module (§4.5) and
+  `engine.tiered.optimizeTier0` is on (the default). If the passes change
+  nothing, no code is generated. With default options no optional pass is
+  on, and a promotion is what it was.
+- **Order:** the first steps of all jobs run ahead of all tier-1 compiles:
+  they are short, and the queue of tier-1 compiles may be long. They do not
+  wait for `promotionDelayMs`.
+- **State:** the module stays `tier0` and its promotion `queued`; the
+  version is bumped under the module's lock like for tier 1, and the caller
+  drops its own tier 0 if this one came first. Cancellation, shutdown and
+  admission are those of the job. A first step that throws is logged and
+  the job goes on to tier 1.
+- **Statistics:** its own report with `tier` = `tier0-optimized` and the
+  unit ID of tier 0 plus `_tier0_optimized`.
+- **It is not a third tier:** there is no further backend, no further state
+  in the API, and no policy that decides between tier 0 and it.
+- **One backend for both tiers** (`engine.tier0.backend` =
+  `engine.tier1.backend`, or a build with one backend) compiled
+  single-tier, passes included, on the caller's thread. A module for which
+  an optional pass applies is now promoted from the backend without the
+  passes to the same backend with them; every other module is compiled
+  once, as before. `engine.backend=<x>` stays single-tier and synchronous.
+
 ### 4.5 Start tier 1 as soon as NIR exists (F9)
 
 With `eager`, the job is queued right after conversion, *before* tier-0 code
@@ -229,6 +272,7 @@ and the tier-0 executable is then discarded unused:
 | Promotion service, cancellation, shutdown (§4.1, §4.2) | 0.4, M4 | Builds on NIR's immutability and #561 |
 | Status API, statistics, one compile path (§4.3, §4.8) | 0.4, M4 | New public API |
 | Promotion policy (§4.4) | 0.4, M4, opt-in `manual` (D8) | Default unchanged |
+| Optimized tier 0 (§4.4.1), delay (§4.4) | 0.4 | Vectorized code without the wait for MLIR |
 | Early start (§4.5), cache interplay (§4.6) | 0.4, M4/M5 | Needs NIR and the caches |
 | Configuration cleanup (§4.7) | 0.4, M4 | Behavior change for half-set options |
 
@@ -262,6 +306,12 @@ and the tier-0 executable is then discarded unused:
     the module is recompiled from the NIR image.
 - **Early start:** a tier 1 that finishes before tier 0 is never
   overwritten by the tier-0 result.
+- **Optimized tier 0 (§4.4.1):** it is installed while tier 1 still
+  compiles, runs ahead of the tier-1 compiles of other modules, does not
+  run without a pass that applies, and a failure in it does not stop the
+  promotion.
+- **Delay:** a module that is dropped within `promotionDelayMs` enters no
+  tier-1 compile, and the end of the engine does not wait for the delay.
 - **Alias:** `engine.tiered.backgroundPromotion=false` compiles single-tier
   with the tier-1 backend, and warns when combined with
   `engine.tiered.promotion`.
@@ -290,7 +340,8 @@ and the tier-0 executable is then discarded unused:
 
 ## 9. Not in 0.4
 
-- Per-tier IR levels and more than two tiers.
+- Per-tier IR levels and more than two tiers. (§4.4.1 compiles tier 0
+  twice; it adds no tier.)
 - On-stack replacement: a single long-running call stays in the tier it
   started in until it returns. NebulaStream calls a pipeline once per
   buffer, so a promotion takes effect at the next buffer.

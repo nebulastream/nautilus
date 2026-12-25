@@ -167,6 +167,23 @@ TypedValueRef binary(Function& f, Op op, const Function::Value& a, const Functio
 	return f.recorder->operations().traceBinaryOp(op, internalType(a.type), refOf(a), refOf(b));
 }
 
+/// Checks the operands and the result of an operation of a plugin: what the verifier would find, but without the place.
+void checkTypes(std::span<const nautilus::nir::TypeId> expected, std::span<const TypedValueRef> inputs,
+                nautilus::nir::TypeId produced, NautilusType result) {
+	require(inputs.size() == expected.size(), "the operation has another number of operands");
+	const auto name = [](nautilus::nir::TypeId type) {
+		return nameOf(typeOf(nautilus::nir::makeTypeWord(type)));
+	};
+	for (size_t i = 0; i < inputs.size(); ++i) {
+		if (nautilus::nir::typeOf(nautilus::engine::details::signatureWord(inputs[i].type)) != expected[i]) {
+			failTypes("operand " + std::to_string(i) + " must be a " + name(expected[i]));
+		}
+	}
+	if (typeIdOf(result) != produced) {
+		failTypes(std::string("the result is a ") + name(produced));
+	}
+}
+
 std::vector<TypedValueRef> argumentsOf(const Function& f, const NautilusValue* args, size_t count,
                                        const std::vector<NautilusType>* parameters, bool anyType = false) {
 	require(args != nullptr || count == 0, "args is NULL");
@@ -804,6 +821,12 @@ NautilusValue nautilus_build_call_imported(NautilusFunctionRef function, Nautilu
 NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, NautilusStringRef name,
                                             const NautilusValue* args, size_t arg_count) {
 	return buildValue(function, [&](Function& f) {
+		if (const auto* composed = findComposed(name, true)) {
+			const auto inputs = argumentsOf(f, args, arg_count, nullptr, true);
+			const auto type = typeOf(nautilus::nir::makeTypeWord(composed->result));
+			checkTypes(composed->operandTypes, inputs, composed->result, type);
+			return define(f, type, composed->record(f.recorder->operations(), inputs));
+		}
 		const auto id = findIntrinsic(name);
 		const auto& signature = nautilus::ext::ExtensionRegistry::instance().intrinsic(id)->signature;
 		const auto arguments = argumentsOf(f, args, arg_count, nullptr, true);
@@ -820,7 +843,9 @@ NautilusValue nautilus_build_call_intrinsic(NautilusFunctionRef function, Nautil
 
 bool nautilus_has_intrinsic(NautilusStringRef name) {
 	return guarded(false, [&] {
-		(void) findIntrinsic(name);
+		if (findComposed(name, true) == nullptr) {
+			(void) findIntrinsic(name);
+		}
 		return true;
 	});
 }
@@ -829,35 +854,34 @@ NautilusValue nautilus_build_extension(NautilusFunctionRef function, NautilusStr
                                        const NautilusValue* operands, size_t operand_count) {
 	return buildValue(function, [&](Function& f) {
 		require(isType(result) || extensionInfo(result) != nullptr, "the result type is not a type");
-		const auto opcode = findOperation(name);
+		const auto* composed = findComposed(name, false);
+		const auto opcode = composed == nullptr ? findOperation(name) : uint16_t {0};
 		const auto inputs = argumentsOf(f, operands, operand_count, nullptr, true);
+		if (composed != nullptr) {
+			checkTypes(composed->operandTypes, inputs, composed->result, result);
+			return define(f, result, reportAs(NAUTILUS_ERROR_INVALID_ARGUMENT, [&] {
+				              return composed->record(f.recorder->operations(), inputs);
+			              }));
+		}
 		const auto& signature = nautilus::ext::ExtensionRegistry::instance().op(opcode)->sig;
-		// what the verifier would find, but without the place
 		if (!signature.operandTypes.empty()) {
-			require(inputs.size() == signature.operandTypes.size(), "the operation has another number of operands");
-			for (size_t i = 0; i < inputs.size(); ++i) {
-				const auto expected = signature.operandTypes[i];
-				if (nautilus::nir::typeOf(nautilus::engine::details::signatureWord(inputs[i].type)) != expected) {
-					failTypes("operand " + std::to_string(i) + " must be a " +
-					          nameOf(typeOf(nautilus::nir::makeTypeWord(expected))));
-				}
-			}
-			const auto type = signature.resultFromOperand == 255 ? signature.result
-			                                                     : signature.operandTypes[signature.resultFromOperand];
-			if (typeIdOf(result) != type) {
-				failTypes(std::string("the result is a ") + nameOf(typeOf(nautilus::nir::makeTypeWord(type))));
-			}
+			checkTypes(signature.operandTypes, inputs,
+			           signature.resultFromOperand == 255 ? signature.result
+			                                              : signature.operandTypes[signature.resultFromOperand],
+			           result);
 		}
 		return define(f, result, reportAs(NAUTILUS_ERROR_INVALID_ARGUMENT, [&]() -> TypedValueRef {
 			              return f.recorder->operations().traceExtOp(opcode, static_cast<uint8_t>(typeIdOf(result)),
-			                                                         inputs);
+			                                                         inputs, {}, 0);
 		              }));
 	});
 }
 
 bool nautilus_has_extension(NautilusStringRef name) {
 	return guarded(false, [&] {
-		(void) findOperation(name);
+		if (findComposed(name, false) == nullptr) {
+			(void) findOperation(name);
+		}
 		return true;
 	});
 }

@@ -64,7 +64,7 @@ ctest --test-dir $B/plugins/<plugin>/test --output-on-failure             # one 
 2. The tests of every area you touched, on the backends you changed;
    `tools/agent/affected-tests` lists them for your diff.
 3. If you added `#ifdef` paths or stubs: build the `nocompiler` preset.
-4. Re-read the diff for what CI's 16 configurations would reject: GCC 14
+4. Re-read the diff for what CI's 15 configurations would reject: GCC 14
    warnings as errors, macOS (no `/proc`, different `dlopen`), AArch64.
 
 ## 5. Reading failures

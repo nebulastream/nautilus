@@ -60,16 +60,8 @@ jobs:
             cc: 'clang-21'
             cxx: 'clang++-21'
             flags: ''
-          - os: 'ubuntu-24.04'
-            cc: 'clang-21'
-            cxx: 'clang++-21'
-            flags: '-DENABLE_SHORT_CIRCUIT_BOOL=ON'
-          - os: 'ubuntu-24.04'
-            cc: 'clang-21'
-            cxx: 'clang++-21'
-            flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
           # libnautilus-c with every plugin: everything position independent, the test that it exports the C API and
-          # nothing else, and the Rust API on it.
+          # nothing else, and the Rust API on it. Also the only leg with the GPU plugin on x86-64 Linux.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
@@ -77,11 +69,12 @@ jobs:
           # The iOS-safe closure path: tbc hands out native function
           # pointers via libffi static trampolines instead of dyncall callbacks,
           # so no runtime-executable memory is allocated. Built nowhere else, so
-          # without this leg the configuration silently rots.
+          # without this leg the configuration silently rots. The same holds for && and || that short-circuit, which
+          # only the tracing sees: the two do not touch each other and share a leg.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_FFI_CLOSURES=ON'
+            flags: '-DENABLE_FFI_CLOSURES=ON -DENABLE_SHORT_CIRCUIT_BOOL=ON'
           - os: 'macos-26'
             cc: 'clang'
             cxx: 'clang++'
@@ -141,10 +134,12 @@ jobs:
         with:
           path: build/mlir-*
           key: mlir-22.1.8-${{ runner.os }}-${{ runner.arch }}
+      # Every leg needs its own cache: the flags change nearly every compile, and legs that shared one restored what
+      # another had saved, with 3% hits. The action restores by prefix, so the flags, which can be empty, are not last.
       - name: get ccache
         uses: hendrikmuhs/ccache-action@v1.2.20
         with:
-          key: ${{ github.job }}-${{ matrix.os }}-${{ matrix.cc }}-${{ hashFiles('**/CMakeLists.txt') }}
+          key: ${{ github.job }}-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.flags }}-${{ hashFiles('**/CMakeLists.txt') }}
       - name: Derive clang version
         if: startsWith(matrix.cc, 'clang-') && startsWith(matrix.os, 'ubuntu')
         run: echo "CC_VERSION=$(echo '${{ matrix.cc }}' | sed 's/clang-//')" >> "$GITHUB_ENV"
@@ -186,6 +181,14 @@ jobs:
         shell: bash
         run: |
           ctest --test-dir build/plugins/simd/test --output-on-failure --timeout 300
+      # reporting only: the numbers for NEON in docs/vectorization.md come from here
+      - name: speed of vectorized loops
+        if: endsWith(matrix.os, '-arm')
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          build/plugins/simd/test/nautilus-simd-speed
       - name: test builtin plugin
         shell: bash
         run: |

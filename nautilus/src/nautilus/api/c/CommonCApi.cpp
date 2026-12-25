@@ -182,6 +182,20 @@ uint16_t findOperation(NautilusStringRef name) {
 	    [&](uint16_t opcode) { return registry.op(opcode); });
 }
 
+const ext::ComposedOpInfo* findComposed(NautilusStringRef name, bool mayThrow) {
+	const auto& registry = ext::ExtensionRegistry::instance();
+	std::string_view plain = view(name);
+	uint32_t version = 0;
+	ext::splitNameVersion(view(name), plain, version);
+	const auto id = registry.findComposedOp(plain);
+	if (!id || registry.composedOp(*id)->mayThrow != mayThrow) {
+		return nullptr;
+	}
+	return registry.composedOp(findExtension(
+	    name, "operation", [&](std::string_view n) { return registry.findComposedOp(n); },
+	    [&](uint32_t found) { return registry.composedOp(found); }));
+}
+
 const engine::ModuleOptions& optionsOf(NautilusOptionsRef options) noexcept {
 	static const engine::ModuleOptions defaults;
 	return options != nullptr ? options->options : defaults;

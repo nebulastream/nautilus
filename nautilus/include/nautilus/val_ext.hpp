@@ -202,7 +202,7 @@ ExtensionValue<Data> extensionValue(uint8_t typeId, const Operation<void, First,
 #else
 	(void) typeId;
 #endif
-	Data data;
+	Data data {}; // (the fallback may write a part only: `Data` can have room for more lanes than the type)
 	operation.fallback(static_cast<First>(static_cast<void*>(&data)), detail::rawArgument<P>(operands)...);
 	return ExtensionValue<Data>(data);
 }
@@ -227,7 +227,7 @@ ExtensionValue<Data> extensionInvoke(uint8_t typeId, const FunctionAttributes& a
 	(void) typeId;
 	(void) attributes;
 #endif
-	Data data;
+	Data data {};
 	function(static_cast<First>(static_cast<void*>(&data)), detail::rawArgument<P>(operands)...);
 	return ExtensionValue<Data>(data);
 }

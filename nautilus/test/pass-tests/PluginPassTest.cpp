@@ -203,6 +203,7 @@ TEST_CASE("a required pass runs on the latency-critical compile of a promoted mo
 	config.tier0.backend = tier0;
 	config.tier1.backend = tier1;
 	config.policy = PromotionPolicy::manual;
+	config.optimizeTier0 = GENERATE(true, false);
 	common::ArenaPool traceArenaPool, irArenaPool;
 	auto jit = std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool, irArenaPool);
 	NautilusEngine engine(std::move(jit), options);
@@ -221,18 +222,21 @@ TEST_CASE("a required pass runs on the latency-critical compile of a promoted mo
 	REQUIRE(tier0Results.d == 400);
 
 	// tier 1 runs everything again that belongs to a compile of its own: the module's required pass of
-	// `afterConversion` is part of the shared conversion and ran once
+	// `afterConversion` is part of the shared conversion and ran once. Before it, tier 0 is compiled again with the
+	// optional passes, if that is turned on
+	const int compiles = config.optimizeTier0 ? 2 : 1;
 	REQUIRE(compiled.promote());
 	REQUIRE(compiled.waitForPromotion(std::chrono::seconds(60)));
 	engine.waitForPromotions();
 	REQUIRE(compiled.tier() == Tier::tier1);
 	REQUIRE(counters.afterRequired == 1);
-	REQUIRE(counters.beforeRequired == 2);
-	REQUIRE(counters.afterOptional == 1);
-	REQUIRE(counters.beforeOptional == 1);
+	REQUIRE(counters.beforeRequired == 1 + compiles);
+	REQUIRE(counters.afterOptional == compiles);
+	REQUIRE(counters.beforeOptional == compiles);
 	{
 		const std::lock_guard<std::mutex> lock(counters.mutex);
-		REQUIRE(counters.backends == std::vector<std::string> {tier0, tier1});
+		REQUIRE(counters.backends == (config.optimizeTier0 ? std::vector<std::string> {tier0, tier0, tier1}
+		                                                   : std::vector<std::string> {tier0, tier1}));
 	}
 	REQUIRE(compiled.getFunction<int64_t(int64_t)>("p400")(0) == 404);
 	REQUIRE(compiled.getFunction<int64_t(int64_t)>("p200")(0) == 202);

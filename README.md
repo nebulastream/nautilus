@@ -169,7 +169,8 @@ The [`docs/`](docs) directory has in-depth guides:
 | [Profiling](docs/profiling.md) | Profiling JIT-compiled code: hardware counters and a sampling profiler in process (the profiling plugin), and `perf` with region flame graphs |
 | [Tracing Internals](docs/tracing.md) | How the tracing system works under the hood |
 | [Graphs](docs/graphs.md) | The IR control-flow graph and SSA representation |
-| [SIMD](docs/simd.md) | The SIMD vector plugin |
+| [SIMD](docs/simd.md) | The SIMD plugin: vectors as values |
+| [Loop vectorization](docs/vectorization.md) | The SIMD plugin: compiling scalar loops over columns to vector instructions |
 | [Builtins](docs/builtin.md) | The compiler builtins plugin: 128-bit integers, overflow checks, prefetch |
 | [Specialization](docs/specialization.md) | The specialization plugin: assumptions, profiles, and functions that specialize themselves speculatively |
 | [GPU](docs/gpu.md) | The GPU plugin: kernels, launches, device memory, CUDA and Metal |

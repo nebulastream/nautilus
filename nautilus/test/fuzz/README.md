@@ -474,7 +474,7 @@ fuzzer). Each compiling backend runs:
 | Config label | Tweak | Why |
 |--------------|-------|-----|
 | `default`              | *(none)* | the backend's shipping defaults, on the NIR pipeline — the baseline peer |
-| `nir-passes`           | `ir.inline`, `ir.enableLICM` and `ir.enableStrengthReduction` `=true` | the optional passes of the NIR pipeline, all default-**off**, flipped **on** |
+| `nir-passes`           | `ir.inline`, `ir.enableLICM`, `ir.enableStrengthReduction` and `simd.vectorize` `=true` | the optional passes of the NIR pipeline, all default-**off**, flipped **on** |
 | `force-construct-restarts` | `tracing.forceConstructRestarts=true` | the rollback of the NIR tracer (see "Explicit and implicit control flow") |
 | `legacy`               | `tracing.nirTracer=false` | the 0.3 pipeline, the fallback of the default one |
 | `no-dead-code-elim`    | 0.3 pipeline, `ir.disableDeadCodeElimination=true` | a default-**on** P0 pass flipped **off** |
@@ -485,10 +485,11 @@ fuzzer). Each compiling backend runs:
 Some backends run more:
 
 - `mlir`: `no-intrinsics` (`mlir.enableIntrinsics=false`).
-- `tbc`: the optional NIR passes one by one (`nir-inline`, `nir-licm`, `nir-strength-reduction`), which names the pass
-  at fault when a `nir-passes` peer disagrees.
+- `tbc`: the optional NIR passes one by one (`nir-inline`, `nir-licm`, `nir-strength-reduction`, and `nir-vectorize`
+  with the vector loop expanded to scalar code), which names the pass at fault when a `nir-passes` peer disagrees.
 - `asmjit`: every default-on optimization of the lowering flipped off (`no-inlining`, `no-load-folding`,
-  `no-if-conversion`, …; one per `asmjit.enable*` option except the intrinsics), and `licm-cse` on the 0.3 pipeline.
+  `no-if-conversion`, …; one per `asmjit.enable*` option except the intrinsics), `nir-vectorize-avx2` (`nir-vectorize-neon` on AArch64), and `licm-cse` on the 0.3
+  pipeline.
 - `nir-tbc` and `nir-tbc-jit`: the 0.3 tracer mapped to NIR (`tracing.nirChain`).
 - `tiered` (`default`, `nir-passes`): promotion forced; the kernel runs on tier 0 and again on tier 1.
 

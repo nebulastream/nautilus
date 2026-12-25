@@ -5,13 +5,17 @@
 // runs external calls on the host. It is slow and simple on purpose; it is the oracle against which the conversion, and
 // later the backends, are compared.
 
+#include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/ExtensionIds.hpp"
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/nir/Semantics.hpp"
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -50,6 +54,36 @@ public:
 		return std::bit_cast<uint64_t>(v);
 	}
 
+	/// A value of an extension type: up to 16 parts of 64 bits, whose meaning is up to the plugin.
+	using Parts = std::array<uint64_t, 16>;
+
+	/// What the evaluation of an extension operation gets: its operands by reference, and where its result goes.
+	struct ExtensionCall {
+		const Module& module;
+		const Inst& inst;
+		TypeId type;                         ///< of the result
+		std::function<uint64_t(Ref)> scalar; ///< the bits of a core value
+		std::function<Parts(Ref)> parts;     ///< the value of an extension type
+		std::function<TypeId(Ref)> typeOf;   ///< the type of an operand
+		uint64_t result = 0;                 ///< of a core type
+		Parts resultParts {};                ///< of an extension type
+	};
+	/// Evaluates the extension operations; returns false for one it does not know. The tests of a plugin set it.
+	using ExtensionEvaluator = std::function<bool(ExtensionCall&)>;
+	static ExtensionEvaluator& extensions() {
+		static ExtensionEvaluator evaluator;
+		return evaluator;
+	}
+
+	static uint64_t readMemory(uint64_t address, TypeId t) {
+		uint64_t v = 0;
+		std::memcpy(&v, reinterpret_cast<const void*>(address), t == TypeId::Bool ? 1 : widthOf(t) / 8);
+		return v;
+	}
+	static void writeMemory(uint64_t address, uint64_t v, TypeId t) {
+		std::memcpy(reinterpret_cast<void*>(address), &v, t == TypeId::Bool ? 1 : widthOf(t) / 8);
+	}
+
 private:
 	static uint32_t widthOf(TypeId t) {
 		return semantics::widthOf(t);
@@ -72,6 +106,7 @@ private:
 		uint32_t index;
 		std::vector<uint64_t> value;
 		std::vector<TypeId> type;
+		std::vector<Parts> parts; ///< the values of extension types; empty in a function without any
 		std::vector<std::vector<std::max_align_t>> slots;
 	};
 
@@ -95,6 +130,8 @@ private:
 	uint64_t callNative(const void* fn, const std::vector<uint64_t>& args, TypeId result) const;
 	uint64_t cast(uint8_t kind, uint64_t v, TypeId from, TypeId to) const;
 	uint64_t compare(const Inst& inst, uint64_t a, uint64_t b, TypeId t) const;
+
+	bool extensionOp(Frame& fr, uint32_t id, const Inst& inst) const;
 
 	const Module& m_;
 	/// A function that does not finish within this many instructions is reported, not waited for.
@@ -127,6 +164,27 @@ inline uint64_t Evaluator::compare(const Inst& inst, uint64_t a, uint64_t b, Typ
 	return semantics::evalCompare(inst.flags, a, b, t);
 }
 
+inline bool Evaluator::extensionOp(Frame& fr, uint32_t id, const Inst& inst) const {
+	if (!extensions()) {
+		return false;
+	}
+	if (fr.parts.empty()) {
+		fr.parts.resize(fr.value.size());
+	}
+	ExtensionCall call {m_,
+	                    inst,
+	                    fr.type[id],
+	                    [&](Ref r) { return get(fr, r); },
+	                    [&](Ref r) { return isValueRef(r) ? fr.parts[r] : Parts {}; },
+	                    [&](Ref r) { return typeOf(fr, r); }};
+	if (!extensions()(call)) {
+		return false;
+	}
+	fr.value[id] = call.result;
+	fr.parts[id] = call.resultParts;
+	return true;
+}
+
 inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 	Frame fr;
 	fr.fn = &m_.functions[f];
@@ -134,7 +192,11 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 	auto insts = m_.functionInsts(f);
 	auto blocks = m_.functionBlocks(f);
 	fr.value.assign(insts.size(), 0);
-	fr.type.assign(insts.size(), TypeId::Void);
+	// the types of the block arguments too: a compare or a cast asks for the type of its operand
+	fr.type.resize(insts.size());
+	for (size_t i = 0; i < insts.size(); ++i) {
+		fr.type[i] = static_cast<TypeId>(insts[i].type);
+	}
 	for (const auto& a : m_.functionAllocas(f)) {
 		fr.slots.emplace_back((a.size + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t) + 1);
 	}
@@ -142,9 +204,7 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 	uint32_t block = 0;
 	// the parameters are the entry block's arguments
 	for (uint32_t i = 0; i < blocks[0].argCount; ++i) {
-		fr.value[i] = args[i];
-		fr.type[i] = static_cast<TypeId>(insts[i].type);
-		fr.value[i] = canon(fr.value[i], fr.type[i]);
+		fr.value[i] = canon(args[i], fr.type[i]);
 	}
 	std::exception_ptr pending;
 
@@ -157,6 +217,15 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 		for (uint32_t i = 0; i < argc; ++i) {
 			fr.value[tb.first + i] = values[i];
 		}
+		if (!fr.parts.empty()) {
+			std::vector<Parts> vectors(argc);
+			for (uint32_t i = 0; i < argc; ++i) {
+				vectors[i] = isValueRef(argList[i]) ? fr.parts[argList[i]] : Parts {};
+			}
+			for (uint32_t i = 0; i < argc; ++i) {
+				fr.parts[tb.first + i] = vectors[i];
+			}
+		}
 		block = target;
 	};
 
@@ -168,8 +237,7 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 			if (budget_-- == 0) {
 				throw std::runtime_error("the evaluator ran out of its instruction budget");
 			}
-			const auto type = static_cast<TypeId>(inst.type);
-			fr.type[id] = type;
+			const auto type = fr.type[id];
 			auto A = [&] {
 				return get(fr, inst.a);
 			};
@@ -269,8 +337,11 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 								fr.value[id] = callNative(
 								    reinterpret_cast<const void*>(m_.pointers[callee.target].address), callArgs, type);
 								break;
+							case CalleeKind::Intrinsic:
+								fr.value[id] = callNative(intrinsicOf(m_, callee)->fallback, callArgs, type);
+								break;
 							default:
-								throw std::runtime_error("the evaluator does not run imported or intrinsic callees");
+								throw std::runtime_error("the evaluator does not run imported callees");
 							}
 						}
 					} catch (...) {
@@ -305,6 +376,9 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 				case Op::BlockArg:
 					break;
 				default:
+					if (extensionOp(fr, id, inst)) {
+						break;
+					}
 					throw std::runtime_error("the evaluator does not run opcode " + std::to_string(inst.op));
 				}
 			} catch (const ArithmeticError&) {

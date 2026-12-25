@@ -48,10 +48,14 @@ public:
 /// external or an indirect call) in a type the backend does not keep.
 [[nodiscard]] nir::Module legalizeExtensions(const nir::Module& module, const ExtensionTarget& target);
 
-/// `module` itself if it uses no extensions, else the legalized copy.
+/// Whether the target supports every extension operation and type of the module, so that `legalizeExtensions` would
+/// only copy it. One pass over the instructions.
+[[nodiscard]] bool supportsExtensions(const nir::Module& module, const ExtensionTarget& target);
+
+/// `module` itself if it uses no extensions that need it, else the legalized copy.
 [[nodiscard]] inline std::shared_ptr<const nir::Module> legalizedFor(std::shared_ptr<const nir::Module> module,
                                                                      const ExtensionTarget& target) {
-	if (!usesExtensions(*module)) [[likely]] {
+	if (!usesExtensions(*module) || supportsExtensions(*module, target)) [[likely]] {
 		return module;
 	}
 	return std::make_shared<const nir::Module>(legalizeExtensions(*module, target));

@@ -18,6 +18,12 @@ if (ENABLE_LOGGING)
     target_link_libraries(nautilus-specialization-tests PRIVATE spdlog::spdlog)
 endif ()
 
+if (ENABLE_SIMD_PLUGIN)
+    # assumptions in loops that the vectorizer rewrites
+    target_link_libraries(nautilus-specialization-tests PRIVATE nautilus-simd-registered)
+    target_compile_definitions(nautilus-specialization-tests PRIVATE NAUTILUS_SIMD_PLUGIN)
+endif ()
+
 target_include_directories(nautilus-specialization-tests PRIVATE
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/common>

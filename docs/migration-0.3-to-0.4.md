@@ -102,7 +102,7 @@ The plugin API was internal in 0.3 and has no compatibility layer.
 - **A value type of a plugin is an SSA value.** `val<vec<T>>` and `val<__int128>` were addresses in a buffer; they are now
   extension types (`simd.vec`, `builtin.i128`), and their operations are folded and merged like those of the core.
 - `.claude/skills/extension-plugin/SKILL.md` is the checklist for a plugin. `plugins/std` is an example with intrinsics,
-  `plugins/simd` one with a type and operations.
+  `plugins/builtin` one with a type and operations, `plugins/simd` one with passes and lowerings to registers.
 
 ## Worth adopting
 

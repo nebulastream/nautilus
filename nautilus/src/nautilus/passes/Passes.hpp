@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/extensions/PassInfo.hpp"
 #include "nautilus/passes/Pass.hpp"
 
 namespace nautilus::passes {
@@ -39,7 +40,28 @@ struct OptionalPasses {
 };
 OptionalPasses optionalPassesOf(const engine::Options& options);
 
-/// The group of enabled core optional passes: inlining, then LICM, then strength reduction.
-std::vector<std::unique_ptr<Pass>> makeOptionalPasses(const OptionalPasses& which);
+/// Adds the enabled core optional passes to `manager`: inlining, then `loops` (the plugin passes that rewrite whole
+/// loops) once, then LICM and strength reduction.
+void addOptionalPasses(PassManager& manager, const OptionalPasses& which,
+                       std::vector<std::unique_ptr<Pass>> loops = {});
+
+/// What a plugin pass of a compile is told besides the options (the views outlive the pass manager).
+struct PluginPassTargets {
+	std::string_view backend;
+	compiler::CompilationStatistics* statistics = nullptr;
+	const compiler::DumpHandler* dumps = nullptr;
+	std::vector<std::shared_ptr<const void>>* resources = nullptr;
+};
+
+/// The plugin passes of `requirement` (of both kinds without it) that run at `point` in a compile of `module`. A pass
+/// that says it does not apply to the module is left out.
+std::vector<std::unique_ptr<Pass>> pluginPasses(ext::PassPoint point, std::optional<ext::PassRequirement> requirement,
+                                                const nir::Module& module, const engine::Options& options,
+                                                const PluginPassTargets& targets);
+
+/// All passes that run on a module before `targets.backend` lowers it, in their order (03 §5). `optional` says whether
+/// the optional passes of plugins run, `which` the optional ones of the core.
+void addLoweringPasses(PassManager& manager, const OptionalPasses& which, bool optional, const nir::Module& module,
+                       const engine::Options& options, const PluginPassTargets& targets);
 
 } // namespace nautilus::passes

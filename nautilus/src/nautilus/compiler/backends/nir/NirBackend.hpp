@@ -119,7 +119,7 @@ private:
 };
 
 namespace detail {
-std::shared_ptr<const nir::Module> legalize(const nir::Module& module, const CompileContext& context,
+std::shared_ptr<const nir::Module> legalize(std::shared_ptr<const nir::Module> module, const CompileContext& context,
                                             passes::ExtensionTarget target, std::string_view enableIntrinsicsOption);
 }
 
@@ -133,7 +133,7 @@ inline std::shared_ptr<const nir::Module> legalizeExtensions(std::shared_ptr<con
 	if (!passes::usesExtensions(*module)) [[likely]] {
 		return module;
 	}
-	return detail::legalize(*module, context, target != nullptr ? target() : passes::ExtensionTarget {},
+	return detail::legalize(std::move(module), context, target != nullptr ? target() : passes::ExtensionTarget {},
 	                        enableIntrinsicsOption);
 }
 

@@ -204,8 +204,8 @@ struct ConstRecord {     // 16 bytes
 	uint8_t  type;       // TypeId; not void, not ptr
 	uint8_t  provenance; // 0 Literal, 1 AuditedInvariant, 2 RawProcessValue (07 §5)
 	uint16_t pad;        // 0
-	uint32_t byteOffset; // into constBytes for types wider than 8 bytes, else 0
-	uint64_t bits;       // the bit pattern, zero-extended; 0 if byteOffset is used
+	uint32_t byteOffset; // into constBytes for extension types, else 0
+	uint64_t bits;       // the bit pattern, zero-extended; 0 for extension types
 };
 ```
 
@@ -228,7 +228,7 @@ struct ConstRecord {     // 16 bytes
   `ModuleRecord.processToken` is set and the image carries
   `PROCESS_LOCAL` (§8.3), exactly as for a `ProcessLocal` pointer.
 - An extension-type constant has `size` bytes (from its `TypeInfo`) at
-  `byteOffset` if wider than 8, else in `bits` (unused upper bytes 0).
+  `byteOffset`, also if they are 8 or fewer; `bits` is 0.
 - Constants are interned per module by `(type, provenance, value bytes)`.
 
 ### 4.3 Blocks
@@ -802,7 +802,14 @@ struct DataRecord {      // 16 bytes
   returned value. A transformation may reorder, merge or remove other
   instructions as long as observable behavior is preserved.
 - Instructions with effects (`load`, `store`, calls, checked division)
-  keep their relative order, except as their guarantees (§4.6.2) allow.
+  keep their relative order, except as their guarantees (§4.6.2) allow and
+  as follows.
+- **Plain loads and stores may be reordered and combined** between two other
+  instructions with effects, if every load still yields the value it would
+  have yielded, the bytes stored are the same afterwards, and no byte is
+  read or written that would not have been: under the memory model below
+  nobody can tell. This is what lets a pass turn the accesses of several
+  iterations of a loop into one of a vector (§5.12).
 - **Memory model:** plain loads and stores only. Concurrent accesses by
   several threads to the same location, at least one of them a write,
   without synchronization through external or intrinsic calls, are
@@ -1086,6 +1093,83 @@ extension instruction:
 - An extension instruction never holds block ids, callee indices, unwind
   entries, or table indices other than through `pointer` and `type` words.
 
+### 5.12 Vector types and operations
+
+The vector types and operations belong to the SIMD plugin (`plugins/simd`),
+which registers them through the extension registry
+([04 §3](04-extensions.md)); the core knows nothing about them. A program
+that does not link the plugin cannot read a module that uses them. Two front
+ends write them: `val<vec<T>>` ([docs/simd.md](../../simd.md)) and the loop
+vectorizer ([03 §5](03-conversion-and-passes.md)). They are ordinary values
+in ordinary blocks: there is no region or loop construct for vectors.
+
+- **`simd.vec<T,N>`** is *N* lanes of *T*, an integer or float type, with
+  *N* in {2, 4, 8, 16} and at most 64 bytes. In memory it is *N*
+  consecutive elements, aligned as one.
+- **`simd.mask<N>`** is *N* `bool` lanes, "on" or "off". It has no form in
+  memory: `load` and `store` do not take it.
+
+Below, V is a vector, M the mask with as many lanes, S the element type.
+Unless stated otherwise an operation works lane by lane with the semantics
+of the core operation of the same name (§5.1–§5.5, §5.10), so integers
+wrap, shift amounts are taken modulo the width and conversions to integers
+saturate.
+
+| Operation | Operands → result | Meaning |
+|---|---|---|
+| `simd.splat` | S → V; `bool` → M | every lane is the operand |
+| `simd.step` | S, `imm` stride (as `i32`) → V | lane *k* is a + *k* · stride; integers |
+| `simd.add`, `sub`, `mul` | V, V → V | |
+| `simd.div` | V, V → V | floats |
+| `simd.fma` | V, V, V → V | a · b + c, rounded once; floats |
+| `simd.min`, `simd.max` | V, V → V | `min` is b < a ? b : a and `max` is a < b ? b : a, so for floats a stays if one is NaN or both are zero; flags 1: unsigned, integers only |
+| `simd.band`, `bor`, `bxor` | V, V → V; M, M → M | integers and masks |
+| `simd.shl`, `simd.shr` | V, V → V | integers; flags of `shr` |
+| `simd.fneg`, `simd.bnot` | V → V; `bnot` also M → M | |
+| `simd.cmp` | V, V → M | flags of `cmp`; the unsigned bit only for an order of integers |
+| `simd.select` | M, V, V → V | |
+| `simd.shuffle` | V, V, list of *N* `imm` → V | lane *k* is lane i of a, or lane i − *N* of b for i ≥ *N*, with i the *k*-th entry |
+| `simd.cast` | V → V with as many lanes; M → V of integers | flags of `cast`, without the pointer kinds; of a mask only kind 0: all bits are set in a lane that is on |
+| `simd.load` | `ptr` → V | *N* consecutive elements |
+| `simd.load_masked` | `ptr`, M → V | reads only the elements of lanes that are on; the others are 0 |
+| `simd.store` | `ptr`, V | |
+| `simd.store_masked` | `ptr`, V, M | writes only the elements of lanes that are on |
+| `simd.store_packed` | `ptr`, V, M | writes the lanes that are on, in order, to consecutive elements from the address, and nothing else |
+| `simd.gather` | `ptr`, V of positions, M → V | lane *k* from a + b[*k*] if it is on, else 0 |
+| `simd.scatter` | list: `ptr`, V of positions, V, M | lane by lane in order; flags 0: stores the lane, 1: adds it to the element |
+| `simd.count` | M → `i64` | number of lanes that are on |
+| `simd.any` | M → `bool` | whether one is on |
+| `simd.reduce` | V → S | flags 0–4: sum, signed minimum and maximum, unsigned minimum and maximum; floats take 0–2 |
+| `simd.extract` | V, `imm` lane → S; M, lane → `bool` | |
+| `simd.insert` | V, S, `imm` lane → V | |
+| `simd.end` | — | a hint: scalar code follows |
+
+- An access of a lane is one of the element: it needs no more alignment, and
+  a lane that is off touches no memory.
+- **The positions** of a gather or scatter are either `i64` offsets in bytes
+  or `i32` numbers of elements, signed. The second form reaches 16 lanes.
+- **A reduction of floats** joins the two halves of the vector, lane *k*
+  with lane *k* + half, until one lane is left, with `add`, `min` or `max`
+  (the lower half is a). Its result is the same on every backend, but a sum
+  is not the one in the order of the lanes. That one is written with
+  `simd.extract` and scalar additions, as the vectorizer does.
+- **`simd.end`** belongs where scalar code follows a vector loop, so that a
+  backend may reset the upper halves of the vector registers there. It
+  changes no value: if a vector or mask is live across one (after inlining,
+  for example), the legalizer drops the hints of the function.
+- **Masks as integers.** A front end without mask values writes them as
+  `simd.cast` of the mask and tests them with `simd.cmp` `!=` 0. The
+  legalizer takes such pairs, also with `band`, `bor`, `bxor` and bitcasts in
+  between, back to operations on masks.
+- Every operation has an expansion
+  (`plugins/simd/src/vector/LegalizeVectors.cpp`), to other vector operations
+  or to scalar ones. A backend declares what it lowers (`VectorTarget.hpp`)
+  and gets the rest expanded, or everything if its registers do not hold a
+  shape of the function. For the interpreter of `tbc` the expansion is one
+  call of a native function for each operation, with the vectors in slots of
+  the frame (`VectorsInMemory.cpp`).
+- Function signatures with vector types are not supported by any backend yet.
+
 ## 6. Levels and invariants
 
 ### 6.1 Both levels
@@ -1117,7 +1201,7 @@ extension instruction:
    itself. A deserialized image has no imports (§8.5).
 10. Type words follow §4.5.1; other type fields have bits 8–31 equal to 0.
 11. Constants follow §4.2 (no `ptr` type, `bool` 0 or 1, unused bits 0,
-    provenance 0–2, `byteOffset` exactly for types wider than 8 bytes).
+    provenance 0–2, `byteOffset` 0 for core types).
     Pointer entries follow §4.7 (kind and mode in range, provenance as the
     kind and mode require: for kind 3, `RawProcessValue` exactly in mode 0;
     fields unused by the mode 0). `processToken` is non-zero exactly when the module is
@@ -1996,3 +2080,4 @@ These questions were open in the draft and are settled here:
 | 1.0 RC | Review round 2: traced-address pointers in modes 1 and 2 may be `Literal` (§4.7); unavailable extension type instances load and use fallbacks, `NIR-L013` unused (§8.4, §6.6); plugin-name rule and reserved `core` prefix (§9.1); exact token spacing, `::` token, `fraction` vs `uint`, float literal conversion (§9.1, §9.3, §9.4); L0/L2 keys add backend and target (§7.2, §7.3); extension-id remapping covers every field (§8.4); C ABI rule for extension types extended to external callees and `call.indirect`, pointer convention for fallbacks (§4.5, §4.6.1, `NIR-V035`) |
 | 1.0 RC | Review round 3: an intrinsic's capture thunk is registered with it and intrinsic calls have `thunk = NONE` (§4.6.1, §5.7, §6.1.7, `NIR-V014`); `funcaddr` targets need C ABI types (§4.5, §5.7, §6.1.8, `NIR-V035`); an unavailable type instance in a C-ABI signature fails `NIR-V035` (§8.4); freeze points (§6.5); `resolve` hook in the options block (§7.2); L0 sharing of code, data objects and stubs (§4.4.1, §4.10, §5.7, §7.3); pointer entries are named at creation (§4.7) |
 | 1.0 | Extension types and operations as built (M6.5, M6.6): `Signature.operandTypes` (§5.11, `NIR-V071`); the pointer-convention form of an intrinsic signature with extension types, and the intrinsic of an operation's native fallback (§4.6.1). No image layout changes |
+| 1.0 | Vector types and operations of the SIMD plugin (§5.12), and when plain loads and stores may be reordered and combined (§5.0). No change to the format: images name them like other extensions |

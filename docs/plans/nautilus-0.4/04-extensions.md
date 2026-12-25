@@ -151,6 +151,12 @@ struct OpInfo {
   some targets declare `targets` and may omit the
   fallback. The verifier rejects them in a module compiled for any other
   target.
+- **The core registers no operations.** Vector types and operations
+  ([13 §5.12](13-nir-spec.md)) belong to the SIMD plugin, which registers
+  them in one go, so that their ids follow from its first one. Where one
+  operation has a result of many types (a load, a
+  cast), `Signature::ANY_RESULT` leaves the result type to the instruction
+  and the `verify` hook.
 - **Traits make extension ops first-class** for the conversion's folding,
   simplification and CSE. A `Pure` op is merged with identical ops and
   hoisted. An op with effects joins the effect chain.
@@ -160,6 +166,21 @@ struct OpInfo {
 - **Payloads** (shuffle masks, GPU address spaces) live in `extra` or
   `ConstPool` and are interned per module, so CSE compares them by index.
 
+#### 3.3.1 Composed operations
+
+An operation often needs flags, immediates or a second operation: an unsigned
+minimum, a shuffle, an `and` of float lanes. The method of a `val` hides that.
+A caller that names operations, the C API and the Rust API on it, needs it
+hidden too, and with a name that does not change when the plugin changes its
+operations. `ExtensionRegistry::registerComposedOp` registers such a name
+(`simd.add_f32x8`) with the type of each operand and of the result, and a
+function that records the operations. `nautilus_build_extension` calls it as it
+would record an operation. One that may throw (`simd.div_i32x8`) is called with
+`nautilus_build_call_intrinsic`, like every other function that may.
+
+A composed operation exists only while code is recorded. NIR has no
+instruction for it, so nothing in an image or a pass refers to one.
+
 ### 3.4 Tracing extension ops
 
 ```cpp
@@ -167,8 +188,14 @@ struct OpInfo {
 auto& ref = tracing::traceExtOp(SimdOps::add, vecType, {lhs.state, rhs.state});
 ```
 
-The trace records the op in the same 16 B format. Direct mode (tracing
-disabled) is unchanged.
+`traceExtOp(opcode, resultType, inputs, immediates, flags)` records the op in
+the same 16 B format. The inputs fill the value fields and words of the
+operand shape in order, the immediates its immediate ones. The result may
+have an extension type; such a value can be assigned like any other and
+becomes a block argument where paths merge. The conversion renames, shares
+and removes extension ops by their shape, traits and effects
+([03 §3.3](03-conversion-and-passes.md)). Direct mode (tracing disabled) is
+unchanged. The 0.3 tracer cannot record extension ops and throws.
 
 ### 3.5 Backend lowering tables
 
@@ -288,7 +315,7 @@ parts or a slot.
 | `builtin` prefetch | intrinsic plus MLIR/AsmJit handlers | intrinsic `builtin.prefetch@1` (call semantics, effect `Read`, locality as a constant argument), with its MLIR and AsmJit lowerings; fallback = the wrapper function. It gains nothing from folding or extension types, so it stays an intrinsic ([13 §4.6.1](13-nir-spec.md) uses it as the example) |
 | `builtin` overflow | intrinsic, MLIR handlers only | `builtin.add_overflow` and friends; `Pure`; plugin `fold` |
 | `builtin` int128 | a boxed `int128_data*` through `invoke`, a 64-slot thread-local ring, MLIR handlers only | type `builtin.i128` (2 GP parts) plus pure ops; stack-slot fallback (§3.3); **int128 ring removed** |
-| `simd` | `vec<T>` as a pointer; ring-buffer fallback | types `simd.vec<T,N>`, enumerated at registration (§3.2); pure ops and mask ops; stack-slot fallback; **ring buffer removed** |
+| `simd` | types `simd.vec<T,N>` and `simd.mask<N>`, enumerated at registration (§3.2); ops with expansions ([13 §5.12](13-nir-spec.md)), written by `val<vec<T>>` and by the loop vectorizer; ring buffer removed | done (M3.8a) |
 | `specialization` assume | six intrinsics (`nautilus_assume`, `nautilus_assume_aligned`, `_constant`, `_range`, `_nonzero`, `_noalias`, with fallbacks `nautilus_assume_*_stub` in `assume.cpp`), MLIR handlers only | the intrinsics `specialization.assume*`; the required pass `specialization.assume` consumes them as facts for the backends without an optimizer ([guide](../../specialization.md)); fallback = no-op |
 | `specialization` `ConditionProfile` | profile with `invoke`, then `setIsTrueProbability` on the condition (`Profile.cpp`) | the probability becomes the `condbr` `prob` field ([13 §5.9](13-nir-spec.md)); new: value and branch profiles, guards and `SpecializedFunction` ([guide](../../specialization.md)) |
 | `std` | wrappers over `invoke`; math, bit (ctlz, cttz, popcount, rotl, rotr, byteswap) and atomics with orderings are intrinsics with MLIR handlers (`StdPluginInit.cpp`, MLIR builds only) | math, bit and atomic functions become intrinsics registered in every build (§3.7), with native fallbacks and MLIR lowerings (AsmJit lowerings optional), plus effect declarations ([06](06-semantics.md)); the atomics are synchronizing intrinsic calls in the memory model ([13 §5.0](13-nir-spec.md)) |
@@ -299,10 +326,12 @@ parts or a slot.
 
 **As built (M6.6), where it differs from the table:**
 
-- An operation has one opcode per instance of its type, `simd.add_f32x4` instead of `simd.add` with the type in the
-  payload: every instance has its own native function anyway, and the signature is then a constant of the opcode.
-- An operation that may throw is an intrinsic (`builtin.i128_div`, `builtin.i128_rem`, the integer `simd.div_*`), because
-  extension operations never throw.
+- An operation of `simd` takes vectors of every shape: `simd.add` is one opcode, and the types of its operands and result
+  say the rest ([13 §5.12](13-nir-spec.md)). It has no native function; the required pass `simd.legalize` expands what a
+  target lacks (`ExtOpInfo::legalizedByPass`). The operations that need one function per type, those of `builtin`, have one
+  opcode each.
+- An operation that may throw is an intrinsic (`builtin.i128_div`, `builtin.i128_rem`), because extension operations never
+  throw. The division of integer vectors is recorded as divisions of the lanes.
 - Prefetch is eight intrinsics, one per direction and locality, with no constant argument: the fallback of each is one
   function and MLIR and AsmJit need the locality at compile time.
 - The multiplications and shifts of `builtin.i128`, and the 64-bit multiplication with overflow check, have no expansion:

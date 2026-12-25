@@ -1,8 +1,11 @@
 #include "CApiTestUtil.hpp"
+#include "VectorFallbacks.hpp"
 #include "nautilus/c/builder.h"
 #include "nautilus/c/ir.h"
 #include "nautilus/c/simd.h"
+#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cstring>
 #include <string>
 
 namespace nautilus::capi::test {
@@ -131,6 +134,9 @@ TEST_CASE("simd C API: what a vector is not", "[simd][c-api]") {
 	rejects("bytes", [&](auto f, auto, auto) { nautilus_build_bytes(f, vector, "1234", 4); }, "size", ARGUMENT);
 	CHECK(addFunction(module, "parameter", NAUTILUS_TYPE_VOID, {vector}) == nullptr);
 	CHECK_FALSE(nautilus_has_extension(str("simd.nothing")));
+	CHECK(nautilus_has_extension(str("simd.add_f64x2@1")));
+	CHECK_FALSE(nautilus_has_extension(str("simd.add_f64x2@2")));
+	CHECK_FALSE(nautilus_has_intrinsic(str("simd.add_f64x2")));
 }
 
 /// The division of integers may throw, so it is an intrinsic and no operation.
@@ -165,6 +171,194 @@ TEST_CASE("simd C API: a call with vectors that throws", "[simd][c-api]") {
 		arguments[1].as.i32 = 0;
 		CHECK(nautilus_executable_call(executable.get(), str("divide"), arguments, 2, &result) ==
 		      NAUTILUS_ERROR_EXCEPTION);
+	}
+}
+
+namespace {
+template <typename T, size_t N>
+struct Lanes {
+	using Element = T;
+	static constexpr size_t count = N;
+};
+} // namespace
+
+/// One function calls them all, and stores each result behind the one before.
+TEMPLATE_TEST_CASE("simd C API: every operation by its name", "[simd][c-api]", (Lanes<float, 4>), (Lanes<float, 8>),
+                   (Lanes<float, 16>), (Lanes<double, 2>), (Lanes<double, 4>), (Lanes<double, 8>), (Lanes<int32_t, 4>),
+                   (Lanes<int32_t, 8>), (Lanes<int32_t, 16>), (Lanes<int64_t, 2>), (Lanes<int64_t, 4>),
+                   (Lanes<int64_t, 8>) ) {
+	using T = typename TestType::Element;
+	constexpr size_t N = TestType::count;
+	using F = simd::Fallbacks<T, N>;
+	using V = typename F::V;
+	using Index = std::conditional_t<sizeof(T) == 4, int32_t, int64_t>;
+	constexpr bool isFloat = std::is_floating_point_v<T>;
+	const auto name = (isFloat ? "f" : "i") + std::to_string(sizeof(T) * 8);
+	const auto shape = name + "x" + std::to_string(N);
+	const auto element = isFloat ? (sizeof(T) == 4 ? NAUTILUS_TYPE_F32 : NAUTILUS_TYPE_F64)
+	                             : (sizeof(T) == 4 ? NAUTILUS_TYPE_I32 : NAUTILUS_TYPE_I64);
+	const auto typeOf = [](const std::string& elem) {
+		return nautilus_ir_extension_type(str(("simd.vec<" + elem + "," + std::to_string(N) + ">").c_str()));
+	};
+	const auto vector = typeOf(name), integers = typeOf("i" + std::to_string(sizeof(T) * 8));
+	constexpr auto PTR = NAUTILUS_TYPE_PTR, I32 = NAUTILUS_TYPE_I32, VOID = NAUTILUS_TYPE_VOID;
+
+	alignas(64) V a, b, c, divisor;
+	int32_t indices[N], lanes[N];
+	Index wideLanes[N];
+	for (size_t k = 0; k < N; ++k) {
+		a.data[k] = static_cast<T>(static_cast<int>(k * 7 % 11) - 5);
+		b.data[k] = static_cast<T>(static_cast<int>(k * 5 % 7) - 2);
+		c.data[k] = static_cast<T>(k % 3 + 1);
+		divisor.data[k] = static_cast<T>(k % 2 == 0 ? 3 : -2);
+		indices[k] = static_cast<int32_t>((k * 3 + 1) % N);
+		lanes[k] = static_cast<int32_t>((k * 5 + 3) % (2 * N));
+		wideLanes[k] = static_cast<Index>(lanes[k]) + static_cast<Index>(k % 2 * 2 * N); // modulo twice the lanes
+	}
+
+	// what the fallbacks compute, which is what val<vec<T>> does
+	std::vector<T> expected;
+	const auto expect = [&](const V& v) {
+		expected.insert(expected.end(), v.data, v.data + N);
+	};
+	const auto expectScalar = [&](T value) {
+		V v {};
+		v.data[0] = value;
+		expect(v);
+	};
+	using Binary = void (*)(V*, const V*, const V*);
+	std::vector<std::pair<const char*, Binary>> binaries = {
+	    {"add", &F::add},    {"sub", &F::sub},  {"mul", &F::mul}, {"min", &F::min},   {"max", &F::max},
+	    {"and", &F::bitAnd}, {"or", &F::bitOr}, {"eq", &F::eq},   {"ne", &F::ne},     {"lt", &F::lt},
+	    {"le", &F::le},      {"gt", &F::gt},    {"ge", &F::ge},   {"xor", &F::bitXor}};
+	if constexpr (!isFloat) {
+		binaries.insert(binaries.end(), {{"shl", &F::shl}, {"shr", &F::shr}, {"lshr", &F::lshr}});
+	}
+	V v, mask;
+	for (const auto& [_, fallback] : binaries) {
+		fallback(&v, &a, &b);
+		expect(v);
+	}
+	F::div(&v, &a, &divisor);
+	expect(v);
+	F::abs(&v, &a);
+	expect(v);
+	F::neg(&v, &a);
+	expect(v);
+	F::broadcast(&v, a.data[1]);
+	expect(v);
+	F::lt(&mask, &a, &b);
+	F::blend(&v, &mask, &a, &b);
+	expect(v);
+	if constexpr (isFloat) {
+		F::fma(&v, &a, &b, &c);
+		expect(v);
+	}
+	F::gather(&v, a.data, indices);
+	expect(v);
+	F::shuffle(&v, &a, &b, lanes);
+	expect(v); // with constant lanes
+	expect(v); // with lanes from memory
+	F::insert(&v, &a, b.data[0], 1);
+	expect(v);
+	v = {};
+	F::scatter(v.data, indices, &a);
+	expect(v);
+	v = {};
+	const auto stored = F::compressStore(v.data, &mask, &a);
+	expect(v);
+	expectScalar(F::reduceAdd(&a));
+	expectScalar(F::reduceMin(&a));
+	expectScalar(F::reduceMax(&a));
+	expectScalar(a.data[N - 1]);
+
+	for (const auto* backend : backends()) {
+		INFO(backend);
+		const Engine engine(nautilus_engine_create(withOption("engine.backend", backend).get()));
+		const Module module(nautilus_module_create());
+		const auto f = addFunction(module, "f", I32, {PTR, PTR, PTR, PTR, PTR, PTR, I32, PTR});
+		const auto call = [&](const std::string& operation, NautilusType result, std::vector<NautilusValue> operands) {
+			const auto full = "simd." + operation + "_" + shape;
+			REQUIRE(nautilus_has_extension(str(full.c_str())));
+			REQUIRE_FALSE(nautilus_has_intrinsic(str(full.c_str())));
+			return nautilus_build_extension(f, str(full.c_str()), result, operands.data(), operands.size());
+		};
+		size_t results = 0;
+		const auto next = [&] {
+			return nautilus_build_offset(
+			    f, nautilus_build_param(f, 7),
+			    nautilus_build_int(f, NAUTILUS_TYPE_I64, static_cast<int64_t>(results++ * N * sizeof(T))));
+		};
+		const auto store = [&](NautilusValue value) {
+			call("store", VOID, {next(), value});
+		};
+		const auto pa = nautilus_build_param(f, 0), pi = nautilus_build_param(f, 4), last = nautilus_build_param(f, 6);
+		const auto va = call("load", vector, {pa}), vb = call("load", vector, {nautilus_build_param(f, 1)}),
+		           vc = call("load", vector, {nautilus_build_param(f, 2)}),
+		           vd = call("load", vector, {nautilus_build_param(f, 3)});
+		for (const auto& [operation, _] : binaries) {
+			store(call(operation, vector, {va, vb}));
+		}
+		if constexpr (isFloat) {
+			store(call("div", vector, {va, vd}));
+		} else {
+			const NautilusValue operands[] = {va, vd};
+			const auto full = "simd.div_" + shape;
+			REQUIRE(nautilus_has_intrinsic(str(full.c_str())));
+			REQUIRE_FALSE(nautilus_has_extension(str(full.c_str())));
+			store(nautilus_build_call_intrinsic(f, str(full.c_str()), operands, 2));
+		}
+		store(call("abs", vector, {va}));
+		store(call("neg", vector, {va}));
+		const auto one = nautilus_build_int(f, I32, 1);
+		store(call("broadcast", vector, {call("extract", element, {va, one})}));
+		const auto selected = call("lt", vector, {va, vb});
+		store(call("blend", vector, {selected, va, vb}));
+		if constexpr (isFloat) {
+			store(call("fma", vector, {va, vb, vc}));
+		}
+		store(call("gather", vector, {pa, pi}));
+		store(call("shuffle", vector, {va, vb, nautilus_build_bytes(f, integers, wideLanes, sizeof(wideLanes))}));
+		const auto integerLoad = "simd.load_i" + std::to_string(sizeof(T) * 8) + "x" + std::to_string(N);
+		const auto pl = nautilus_build_param(f, 5);
+		store(
+		    call("shuffle", vector, {va, vb, nautilus_build_extension(f, str(integerLoad.c_str()), integers, &pl, 1)}));
+		// (the index is taken modulo the lanes)
+		store(call("insert", vector,
+		           {va, call("extract", element, {vb, nautilus_build_int(f, I32, 0)}),
+		            nautilus_build_int(f, I32, static_cast<int64_t>(N + 1))}));
+		call("scatter", VOID, {next(), pi, va});
+		const auto number = call("compress_store", I32, {next(), selected, va});
+		for (const auto* reduction : {"reduce_add", "reduce_min", "reduce_max"}) {
+			nautilus_build_store(f, next(), call(reduction, element, {va}));
+		}
+		nautilus_build_store(f, next(), call("extract", element, {va, last}));
+		nautilus_build_return(f, number);
+		REQUIRE(nautilus_function_finish(f) == NAUTILUS_OK);
+		const Executable executable(nautilus_engine_compile(engine.get(), module.get(), nullptr));
+		INFO(lastError());
+		REQUIRE(executable != nullptr);
+
+		REQUIRE(results * N == expected.size());
+		std::vector<T> out(expected.size());
+		NautilusScalar index {};
+		index.type = I32;
+		index.as.i32 = static_cast<int32_t>(N - 1);
+		const NautilusScalar arguments[] = {nautilus_scalar_ptr(&a),
+		                                    nautilus_scalar_ptr(&b),
+		                                    nautilus_scalar_ptr(&c),
+		                                    nautilus_scalar_ptr(&divisor),
+		                                    nautilus_scalar_ptr(indices),
+		                                    nautilus_scalar_ptr(wideLanes),
+		                                    index,
+		                                    nautilus_scalar_ptr(out.data())};
+		NautilusScalar result {};
+		REQUIRE(nautilus_executable_call(executable.get(), str("f"), arguments, 8, &result) == NAUTILUS_OK);
+		CHECK(result.as.i32 == stored);
+		for (size_t k = 0; k < expected.size(); ++k) {
+			INFO("result " << k / N << ", lane " << k % N);
+			CHECK(std::memcmp(&out[k], &expected[k], sizeof(T)) == 0);
+		}
 	}
 }
 

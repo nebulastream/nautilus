@@ -51,6 +51,11 @@ bool hoistable(const MInst& mi, const nir::Module& m, bool useExtensionTraits) {
 	}
 }
 
+bool endsExtensionValues(const MInst& mi) {
+	const auto* info = nir::isCoreOp(mi.inst.op) ? nullptr : ext::ExtensionRegistry::instance().op(mi.inst.op);
+	return info != nullptr && (info->traits & ext::TraitEndsExtensionValues) != 0;
+}
+
 /// Moves every invariant instruction of the function into the preheader of the outermost loop it is invariant in.
 /// Returns how many moved.
 ///
@@ -67,10 +72,20 @@ size_t hoistInvariants(MutableFunction& fn, const nir::Module& m, bool useExtens
 	for (uint32_t l = 0; l < nest.loops.size(); ++l) {
 		possible[l] = preheaders.possible(l);
 	}
+	const auto n = static_cast<uint32_t>(cfg.size());
+	// the loops with an operation that ends the values of extension types: such a value would be live across it if it
+	// was moved out
+	std::vector<char> ends(nest.loops.size());
+	for (uint32_t b = 0; b < n; ++b) {
+		if (nest.loopOf[b] != NONE && std::ranges::any_of(fn.blocks[b].insts, endsExtensionValues)) {
+			for (uint32_t l = nest.loopOf[b]; l != NONE && !ends[l]; l = nest.loops[l].parent) {
+				ends[l] = 1;
+			}
+		}
+	}
 	std::vector<uint32_t> definedIn(fn.nextUid, NONE); // the innermost loop that holds the definition of a value
 	std::vector<std::vector<MInst>> hoisted(nest.loops.size());
 	size_t total = 0;
-	const auto n = static_cast<uint32_t>(cfg.size());
 	for (uint32_t b = 0; b < n; ++b) {
 		const uint32_t innermost = nest.loopOf[b];
 		auto& insts = fn.blocks[b].insts;
@@ -82,7 +97,7 @@ size_t hoistInvariants(MutableFunction& fn, const nir::Module& m, bool useExtens
 			uint32_t target = NONE;
 			if (hoistable(insts[i], m, useExtensionTraits)) {
 				for (uint32_t l = innermost; l != NONE; l = nest.loops[l].parent) {
-					bool invariant = true;
+					bool invariant = !(ends[l] && nir::isExtension(static_cast<nir::TypeId>(insts[i].inst.type)));
 					forEachValue(std::as_const(insts[i]), [&](const Ref& r) {
 						invariant = invariant && !(nir::isValueRef(r) && nest.containsLoop(l, definedIn[r]));
 					});

@@ -11,19 +11,19 @@
 #include <random>
 #include <vector>
 
-// The fallbacks define what the vector operations compute (04-extensions.md §3.3), and a backend may run them, a
-// handler or its own vector instructions: all of them have to agree with the interpreter, which calls the fallbacks.
+// The fallbacks (VectorFallbacks.hpp) define what the methods compute, and a backend may run them, its own vector
+// instructions or their expansion: all of them have to agree with the interpreter, which calls the fallbacks.
 
 namespace nautilus::engine {
 namespace {
 
-/// How the operations are run: with the handlers of the backend, by the calls of their fallbacks, and with every
-/// instruction kept as it was recorded (`ir.extensionTraits`).
+/// How the operations are run: with the vector instructions of the backend, expanded to scalar code (the 0.3 pipeline
+/// calls the fallbacks in both), and with every instruction kept as it was recorded (`ir.extensionTraits`).
 struct Mode {
 	const char* name;
-	bool handlers, traits;
+	bool instructions, traits;
 };
-constexpr Mode modes[] = {{"handlers", true, true}, {"fallbacks", false, true}, {"traits ignored", true, false}};
+constexpr Mode modes[] = {{"instructions", true, true}, {"expanded", false, true}, {"traits ignored", true, false}};
 
 template <class Body>
 void forEachConfiguration(Body&& body) {
@@ -38,9 +38,9 @@ void forEachConfiguration(Body&& body) {
 				SetSimdWidth(width);
 				INFO(backend << ", " << mode.name << ", " << width << " bytes");
 				auto engine = nautilus::testing::makeEngine(backend, [&](Options& options) {
-					options.setOption("mlir.enableIntrinsics", mode.handlers);
-					options.setOption("asmjit.enableIntrinsics", mode.handlers);
-					options.setOption("ir.expandExtensions", mode.handlers);
+					options.setOption("mlir.enableIntrinsics", mode.instructions);
+					options.setOption("asmjit.enableIntrinsics", mode.instructions);
+					options.setOption("ir.expandExtensions", mode.instructions);
 					options.setOption("ir.extensionTraits", mode.traits);
 				});
 				body(engine);
@@ -225,6 +225,10 @@ TEST_CASE("int32 vector operations agree with their fallbacks on every backend",
 }
 TEST_CASE("int64 vector operations agree with their fallbacks on every backend", "[simd][equivalence]") {
 	compareWithInterpreter<int64_t>();
+}
+TEST_CASE("unsigned vector operations agree with their fallbacks on every backend", "[simd][equivalence]") {
+	compareWithInterpreter<uint32_t>();
+	compareWithInterpreter<uint64_t>();
 }
 
 TEST_CASE("any number of vectors is alive at once", "[simd][lifetime]") {

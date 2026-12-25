@@ -71,6 +71,11 @@ public:
 	[[nodiscard]] bool containsDirect(std::string_view key) const {
 		return indexOf(key, std::hash<std::string_view> {}(key)) != NOT_FOUND;
 	}
+	/// The value that was set directly for @p key, or null: see @ref containsDirect.
+	[[nodiscard]] const StatValue* findDirect(std::string_view key) const {
+		const auto index = indexOf(key, std::hash<std::string_view> {}(key));
+		return index == NOT_FOUND ? nullptr : &entries_[index].second;
+	}
 	[[nodiscard]] const StatValue* find(std::string_view key) const;
 	[[nodiscard]] bool empty() const noexcept {
 		expandDeferred();

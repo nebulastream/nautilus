@@ -1,0 +1,508 @@
+; Loops that the vectorizer (simd.vectorize) got wrong once, or that it has to look at twice.
+nir 1.0
+
+; more masks at a time than the CPU has mask registers, each of them counted
+func export @tenCounts : (i32) -> i64 {
+  alloca 512 align 8
+^b0(%0: i32):
+  %1 = alloca 0
+  br ^b1(0:i64)
+^b1(%3: i64):
+  %4 = cmp.lt.s %3, 128:i64
+  condbr %4, ^b2, ^b3(0:i64, 0:i64, 0:i64, 0:i64, 0:i64, 0:i64, 0:i64, 0:i64, 0:i64, 0:i64, 0:i64)
+^b2:
+  %6 = mul %3, 4:i64
+  %7 = add %1, %6
+  %8 = cast.trunc %3 : i32
+  store %7, %8
+  %10 = add %3, 1:i64
+  br ^b1(%10)
+^b3(%12: i64, %13: i64, %14: i64, %15: i64, %16: i64, %17: i64, %18: i64, %19: i64, %20: i64, %21: i64, %22: i64):
+  %23 = cmp.lt.s %12, 128:i64
+  condbr %23, ^b4, ^b5
+^b4:
+  %25 = mul %12, 4:i64
+  %26 = add %1, %25
+  %27 = load %26 : i32
+  %28 = cmp.lt.s %27, 10:i32
+  %29 = cmp.lt.s %27, 20:i32
+  %30 = cmp.lt.s %27, 30:i32
+  %31 = cmp.lt.s %27, 40:i32
+  %32 = cmp.lt.s %27, 50:i32
+  %33 = cmp.lt.s %27, 60:i32
+  %34 = cmp.lt.s %27, 70:i32
+  %35 = cmp.lt.s %27, 80:i32
+  %36 = cmp.lt.s %27, 90:i32
+  %37 = cmp.lt.s %27, 100:i32
+  %38 = cast.zext %28 : i64
+  %39 = cast.zext %29 : i64
+  %40 = cast.zext %30 : i64
+  %41 = cast.zext %31 : i64
+  %42 = cast.zext %32 : i64
+  %43 = cast.zext %33 : i64
+  %44 = cast.zext %34 : i64
+  %45 = cast.zext %35 : i64
+  %46 = cast.zext %36 : i64
+  %47 = cast.zext %37 : i64
+  %48 = add %13, %38
+  %49 = add %14, %39
+  %50 = add %15, %40
+  %51 = add %16, %41
+  %52 = add %17, %42
+  %53 = add %18, %43
+  %54 = add %19, %44
+  %55 = add %20, %45
+  %56 = add %21, %46
+  %57 = add %22, %47
+  %58 = add %12, 1:i64
+  br ^b3(%58, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57)
+^b5:
+  %60 = add %13, %14
+  %61 = add %60, %15
+  %62 = add %61, %16
+  %63 = add %62, %17
+  %64 = add %63, %18
+  %65 = add %64, %19
+  %66 = add %65, %20
+  %67 = add %66, %21
+  %68 = add %67, %22
+  ret %68
+}
+; run @tenCounts(0) = 550
+
+; a count under filters in filters, with stores in between
+func export @nestedFilters : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %1
+  condbr %5, ^b2, ^b22
+^b2:
+  %7 = mul %3, 8:i64
+  %8 = add %0, %7
+  %9 = load %8 : i64
+  br ^b3
+^b3:
+  %11 = cmp.gt.s %9, -4:i64
+  condbr %11, ^b4, ^b18(%4)
+^b4:
+  %13 = cmp.gt.s %9, -3:i64
+  condbr %13, ^b5, ^b15(%4)
+^b5:
+  %15 = cmp.gt.s %9, -2:i64
+  condbr %15, ^b6, ^b12(%4)
+^b6:
+  %17 = cmp.gt.s %9, -1:i64
+  condbr %17, ^b7, ^b9(%4)
+^b7:
+  %19 = add %4, 1:i64
+  br ^b8
+^b8:
+  br ^b9(%19)
+^b9(%22: i64):
+  %23 = cmp.lt.s %9, 1:i64
+  condbr %23, ^b10, ^b11
+^b10:
+  store %8, 1:i64
+  br ^b12(%22)
+^b11:
+  store %8, 0:i64
+  br ^b12(%22)
+^b12(%29: i64):
+  %30 = cmp.lt.s %9, 2:i64
+  condbr %30, ^b13, ^b14
+^b13:
+  store %8, 2:i64
+  br ^b15(%29)
+^b14:
+  store %8, 0:i64
+  br ^b15(%29)
+^b15(%36: i64):
+  %37 = cmp.lt.s %9, 3:i64
+  condbr %37, ^b16, ^b17
+^b16:
+  store %8, 3:i64
+  br ^b18(%36)
+^b17:
+  store %8, 0:i64
+  br ^b18(%36)
+^b18(%43: i64):
+  %44 = cmp.lt.s %9, 4:i64
+  condbr %44, ^b19, ^b20
+^b19:
+  store %8, 4:i64
+  br ^b21(%43)
+^b20:
+  store %8, 0:i64
+  br ^b21(%43)
+^b21(%50: i64):
+  %51 = add %3, 1:i64
+  br ^b1(%51, %50)
+^b22:
+  ret %4
+}
+; run @nestedFilters(buf, 20) = 20
+
+; a loop in a loop: what the inner one computes once may move out of the outer one, with the vectors in it
+func export @fillTwice : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  br ^b1(0:i64)
+^b1(%3: i64):
+  %4 = cmp.lt.s %3, 2:i64
+  condbr %4, ^b2, ^b6
+^b2:
+  br ^b3(0:i64)
+^b3(%7: i64):
+  %8 = cmp.lt.s %7, %1
+  condbr %8, ^b4, ^b5
+^b4:
+  %10 = mul %7, 4:i64
+  %11 = add %0, %10
+  store %11, 7:i32
+  %13 = add %7, 1:i64
+  br ^b3(%13)
+^b5:
+  %15 = add %3, 1:i64
+  br ^b1(%15)
+^b6:
+  %17 = add %0, 60:i64
+  %18 = load %17 : i32
+  %19 = cast.sext %18 : i64
+  ret %19
+}
+; run @fillTwice(buf, 16) = 7
+
+; the same with a count
+func export @countOften : (i64, i32) -> i32 {
+  alloca 256 align 8
+^b0(%0: i64, %1: i32):
+  %2 = alloca 0
+  br ^b1(0:i64)
+^b1(%4: i64):
+  %5 = cmp.lt.s %4, 64:i64
+  condbr %5, ^b2, ^b3(0:i64, 0:i32)
+^b2:
+  %7 = mul %4, 4:i64
+  %8 = add %2, %7
+  %9 = cast.trunc %4 : i32
+  store %8, %9
+  %11 = add %4, 1:i64
+  br ^b1(%11)
+^b3(%13: i64, %14: i32):
+  %15 = cmp.lt.s %13, %0
+  condbr %15, ^b4(0:i64, %14), ^b7
+^b4(%17: i64, %18: i32):
+  %19 = cmp.lt.s %17, 64:i64
+  condbr %19, ^b5, ^b6
+^b5:
+  %21 = mul %17, 4:i64
+  %22 = add %2, %21
+  %23 = load %22 : i32
+  %24 = cmp.lt.s %23, %1
+  %25 = cast.zext %24 : i32
+  %26 = add %18, %25
+  %27 = add %17, 1:i64
+  br ^b4(%27, %26)
+^b6:
+  %29 = add %13, 1:i64
+  br ^b3(%29, %18)
+^b7:
+  ret %14
+}
+; run @countOften(1, 10) = 10
+; run @countOften(3, 10) = 30
+; run @countOften(5, 40) = 200
+
+; row 0 writes the element that row 1 looks up: with the old one, row 1 would go on to load from null
+func export @staleLookup : (ptr, ptr, ptr, i64) -> i64 {
+^b0(%0: ptr, %1: ptr, %2: ptr, %3: i64):
+  store %0, 1:i64
+  %5 = add %0, 8:i64
+  store %5, 1:i64
+  br ^b1(0:i64, 0:i64)
+^b1(%8: i64, %9: i64):
+  %10 = cmp.lt.s %8, %3
+  condbr %10, ^b2, ^b7
+^b2:
+  %12 = mul %8, 8:i64
+  %13 = add %1, %12
+  %14 = load %13 : i64
+  %15 = add %14, %8
+  %16 = mul %15, 8:i64
+  %17 = add %0, %16
+  %18 = cmp.eq %8, 0:i64
+  condbr %18, ^b3, ^b4(0:i64)
+^b3:
+  br ^b4(0:i64)
+^b4(%21: i64):
+  %22 = load %17 : i64
+  %23 = cmp.ne %8, 0:i64
+  %24 = cmp.ne %22, 0:i64
+  %25 = and %24, %23
+  condbr %25, ^b5, ^b6(%9)
+^b5:
+  %27 = add %2, %12
+  %28 = load %27 : i64
+  %29 = add %9, %28
+  br ^b6(%29)
+^b6(%31: i64):
+  %32 = add %0, 8:i64
+  %33 = add %32, %12
+  store %33, 0:i64
+  %35 = add %8, 1:i64
+  br ^b1(%35, %31)
+^b7:
+  ret %9
+}
+; run @staleLookup(buf, buf, null, 20) = 0
+
+; row 0 stores a pointer, then the row reads it and through it: before the store there is none
+func export @pointerBehindStore : (ptr, i64) -> i64 {
+  alloca 8 align 8
+^b0(%0: ptr, %1: i64):
+  %2 = alloca 0
+  store %2, 7:i64
+  br ^b1(0:i64, 0:i64)
+^b1(%5: i64, %6: i64):
+  %7 = cmp.lt.s %5, %1
+  condbr %7, ^b2, ^b3
+^b2:
+  %9 = mul %5, 8:i64
+  %10 = add %0, %9
+  store %10, %2
+  %12 = load %0 : ptr
+  %13 = load %12 : i64
+  %14 = add %6, %13
+  %15 = add %5, 1:i64
+  br ^b1(%15, %14)
+^b3:
+  ret %6
+}
+; run @pointerBehindStore(buf, 20) = 140
+
+; a row loads what an earlier one has stored; the first rows, which do not load, have addresses below 0
+func export @belowZero : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  %2 = add %0, -560008:i64
+  %3 = add %0, -150330297250912:i64
+  br ^b1(0:i64, 0:i64)
+^b1(%5: i64, %6: i64):
+  %7 = cmp.lt.s %5, %1
+  condbr %7, ^b2, ^b7
+^b2:
+  %9 = mul %5, 8:i64
+  %10 = mul %5, 2147483640:i64
+  %11 = cmp.eq %5, 70003:i64
+  condbr %11, ^b3, ^b4(%6)
+^b3:
+  %13 = add %3, %10
+  %14 = load %13 : i64
+  %15 = add %6, %14
+  br ^b4(%15)
+^b4(%17: i64):
+  %18 = cmp.ge.s %5, 70001:i64
+  condbr %18, ^b5, ^b6
+^b5:
+  %20 = add %2, %9
+  store %20, %5
+  br ^b6
+^b6:
+  %23 = add %5, 1:i64
+  br ^b1(%23, %17)
+^b7:
+  ret %6
+}
+; run @belowZero(buf, 70016) = 70002
+
+; filters in filters again, with a branch at every join: an update passes each of them
+func export @manyJoins : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %1
+  condbr %5, ^b2, ^b62
+^b2:
+  %7 = mul %3, 8:i64
+  %8 = add %0, %7
+  %9 = load %8 : i64
+  br ^b3
+^b3:
+  %11 = cmp.gt.s %9, -14:i64
+  condbr %11, ^b4, ^b58(%4)
+^b4:
+  %13 = cmp.gt.s %9, -13:i64
+  condbr %13, ^b5, ^b55(%4)
+^b5:
+  %15 = cmp.gt.s %9, -12:i64
+  condbr %15, ^b6, ^b52(%4)
+^b6:
+  %17 = cmp.gt.s %9, -11:i64
+  condbr %17, ^b7, ^b49(%4)
+^b7:
+  %19 = cmp.gt.s %9, -10:i64
+  condbr %19, ^b8, ^b46(%4)
+^b8:
+  %21 = cmp.gt.s %9, -9:i64
+  condbr %21, ^b9, ^b43(%4)
+^b9:
+  %23 = cmp.gt.s %9, -8:i64
+  condbr %23, ^b10, ^b40(%4)
+^b10:
+  %25 = cmp.gt.s %9, -7:i64
+  condbr %25, ^b11, ^b37(%4)
+^b11:
+  %27 = cmp.gt.s %9, -6:i64
+  condbr %27, ^b12, ^b34(%4)
+^b12:
+  %29 = cmp.gt.s %9, -5:i64
+  condbr %29, ^b13, ^b31(%4)
+^b13:
+  %31 = cmp.gt.s %9, -4:i64
+  condbr %31, ^b14, ^b28(%4)
+^b14:
+  %33 = cmp.gt.s %9, -3:i64
+  condbr %33, ^b15, ^b25(%4)
+^b15:
+  %35 = cmp.gt.s %9, -2:i64
+  condbr %35, ^b16, ^b22(%4)
+^b16:
+  %37 = cmp.gt.s %9, -1:i64
+  condbr %37, ^b17, ^b19(%4)
+^b17:
+  %39 = add %4, 1:i64
+  br ^b18
+^b18:
+  br ^b19(%39)
+^b19(%42: i64):
+  %43 = cmp.lt.s %9, 1:i64
+  condbr %43, ^b20, ^b21
+^b20:
+  store %8, 1:i64
+  br ^b22(%42)
+^b21:
+  store %8, 0:i64
+  br ^b22(%42)
+^b22(%49: i64):
+  %50 = cmp.lt.s %9, 2:i64
+  condbr %50, ^b23, ^b24
+^b23:
+  store %8, 2:i64
+  br ^b25(%49)
+^b24:
+  store %8, 0:i64
+  br ^b25(%49)
+^b25(%56: i64):
+  %57 = cmp.lt.s %9, 3:i64
+  condbr %57, ^b26, ^b27
+^b26:
+  store %8, 3:i64
+  br ^b28(%56)
+^b27:
+  store %8, 0:i64
+  br ^b28(%56)
+^b28(%63: i64):
+  %64 = cmp.lt.s %9, 4:i64
+  condbr %64, ^b29, ^b30
+^b29:
+  store %8, 4:i64
+  br ^b31(%63)
+^b30:
+  store %8, 0:i64
+  br ^b31(%63)
+^b31(%70: i64):
+  %71 = cmp.lt.s %9, 5:i64
+  condbr %71, ^b32, ^b33
+^b32:
+  store %8, 5:i64
+  br ^b34(%70)
+^b33:
+  store %8, 0:i64
+  br ^b34(%70)
+^b34(%77: i64):
+  %78 = cmp.lt.s %9, 6:i64
+  condbr %78, ^b35, ^b36
+^b35:
+  store %8, 6:i64
+  br ^b37(%77)
+^b36:
+  store %8, 0:i64
+  br ^b37(%77)
+^b37(%84: i64):
+  %85 = cmp.lt.s %9, 7:i64
+  condbr %85, ^b38, ^b39
+^b38:
+  store %8, 7:i64
+  br ^b40(%84)
+^b39:
+  store %8, 0:i64
+  br ^b40(%84)
+^b40(%91: i64):
+  %92 = cmp.lt.s %9, 8:i64
+  condbr %92, ^b41, ^b42
+^b41:
+  store %8, 8:i64
+  br ^b43(%91)
+^b42:
+  store %8, 0:i64
+  br ^b43(%91)
+^b43(%98: i64):
+  %99 = cmp.lt.s %9, 9:i64
+  condbr %99, ^b44, ^b45
+^b44:
+  store %8, 9:i64
+  br ^b46(%98)
+^b45:
+  store %8, 0:i64
+  br ^b46(%98)
+^b46(%105: i64):
+  %106 = cmp.lt.s %9, 10:i64
+  condbr %106, ^b47, ^b48
+^b47:
+  store %8, 10:i64
+  br ^b49(%105)
+^b48:
+  store %8, 0:i64
+  br ^b49(%105)
+^b49(%112: i64):
+  %113 = cmp.lt.s %9, 11:i64
+  condbr %113, ^b50, ^b51
+^b50:
+  store %8, 11:i64
+  br ^b52(%112)
+^b51:
+  store %8, 0:i64
+  br ^b52(%112)
+^b52(%119: i64):
+  %120 = cmp.lt.s %9, 12:i64
+  condbr %120, ^b53, ^b54
+^b53:
+  store %8, 12:i64
+  br ^b55(%119)
+^b54:
+  store %8, 0:i64
+  br ^b55(%119)
+^b55(%126: i64):
+  %127 = cmp.lt.s %9, 13:i64
+  condbr %127, ^b56, ^b57
+^b56:
+  store %8, 13:i64
+  br ^b58(%126)
+^b57:
+  store %8, 0:i64
+  br ^b58(%126)
+^b58(%133: i64):
+  %134 = cmp.lt.s %9, 14:i64
+  condbr %134, ^b59, ^b60
+^b59:
+  store %8, 14:i64
+  br ^b61(%133)
+^b60:
+  store %8, 0:i64
+  br ^b61(%133)
+^b61(%140: i64):
+  %141 = add %3, 1:i64
+  br ^b1(%141, %140)
+^b62:
+  ret %4
+}
+; run @manyJoins(buf, 20) = 20

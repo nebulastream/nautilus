@@ -36,6 +36,16 @@ val<int32_t> promotionAddOne(val<int32_t> x) {
 	return x + 1;
 }
 
+/// A loop with a multiplication that loop-invariant code motion takes out of it, so that the optional passes have
+/// something to do (`ir.enableLICM`).
+val<int32_t> promotionLoop(val<int32_t> x) {
+	val<int32_t> sum = 0;
+	for (val<int32_t> i = 0; i < 10; i = i + 1) {
+		sum = sum + x * x;
+	}
+	return sum;
+}
+
 /// Opens and closes; waiters also wake when their compile is cancelled.
 class Gate {
 public:
@@ -47,6 +57,10 @@ public:
 			open_ = true;
 		}
 		changed_.notify_all();
+	}
+	void close() {
+		const std::lock_guard<std::mutex> lock(mutex_);
+		open_ = false;
 	}
 	void wait(const compiler::nirbackend::CancellationToken* cancellation) {
 		std::unique_lock<std::mutex> lock(mutex_);
@@ -71,6 +85,7 @@ struct Probe {
 	std::atomic<int> completed {0};
 	std::atomic<int> cancelled {0};
 	std::atomic<Fault> fault {Fault::none};
+	std::atomic<int> lastEntered {0}; ///< when, on a clock that all probes share
 	Gate gate;
 };
 
@@ -84,6 +99,8 @@ public:
 	compile(const std::shared_ptr<compiler::ir::IRGraph>& ir, const compiler::DumpHandler& dumpHandler,
 	        const engine::Options& options, compiler::CompilationStatistics* statistics,
 	        const compiler::nirbackend::CancellationToken* cancellation) const override {
+		static std::atomic<int> clock {0};
+		probe_->lastEntered.store(clock.fetch_add(1) + 1);
 		probe_->entered.fetch_add(1);
 		switch (probe_->fault.load()) {
 		case Fault::throwInt:
@@ -139,7 +156,8 @@ bool eventually(Predicate predicate, std::chrono::milliseconds timeout = 10s) {
 /// An engine with a tiered compiler of the given tiers, and the arena pools it needs to outlive.
 struct Fixture {
 	Fixture(const std::string& tier0, const std::string& tier1, int threads, std::optional<int> maxQueued = {},
-	        engine::PromotionPolicy policy = engine::PromotionPolicy::eager, Options options = Options()) {
+	        engine::PromotionPolicy policy = engine::PromotionPolicy::eager, Options options = Options(),
+	        std::chrono::milliseconds delay = 0ms, bool optimizeTier0 = true) {
 		options.setOption("engine.tiered.promotionThreads", threads);
 		if (maxQueued) {
 			options.setOption("engine.tiered.maxQueuedPromotions", *maxQueued);
@@ -148,6 +166,8 @@ struct Fixture {
 		config.tier0.backend = tier0;
 		config.tier1.backend = tier1;
 		config.policy = policy;
+		config.promotionDelay = delay;
+		config.optimizeTier0 = optimizeTier0;
 		auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool, irArenaPool);
 		jit = tieredJit.get();
 		engine = std::make_unique<NautilusEngine>(std::move(tieredJit), options);
@@ -156,6 +176,12 @@ struct Fixture {
 	CompiledModule compileOne() const {
 		auto module = engine->createModule();
 		module.registerFunction("add_one", promotionAddOne);
+		return module.compile();
+	}
+
+	CompiledModule compileLoop() const {
+		auto module = engine->createModule();
+		module.registerFunction("loop", promotionLoop);
 		return module.compile();
 	}
 
@@ -527,6 +553,206 @@ TEST_CASE("Promotion Service - The Tier-1 Report Links The Tier-0 Unit", "[promo
 	}
 	REQUIRE(std::get<double>(*stats->find("promotion.timeToTier1Ms")) >=
 	        std::get<double>(*stats->find("promotion.compileMs")));
+}
+
+namespace {
+Options withLicm() {
+	Options options;
+	options.setOption("ir.enableLICM", true);
+	return options;
+}
+} // namespace
+
+TEST_CASE("Promotion Service - Tier 0 Is Compiled Again With The Passes It Left Out", "[promotion]") {
+	const auto tier0 = std::make_shared<Probe>();
+	const auto tier1 = std::make_shared<Probe>(false);
+	SECTION("and installed while tier 1 compiles") {
+		Fixture fixture(registerProbe(tier0), registerProbe(tier1), 1, {}, PromotionPolicy::eager, withLicm());
+		auto compiled = fixture.compileLoop();
+		auto fn = compiled.getFunction<int32_t(int32_t)>("loop");
+		REQUIRE(fn(3) == 90);
+		REQUIRE(eventually([&] { return tier1->entered.load() == 1; }));
+		REQUIRE(tier0->completed.load() == 2);
+		REQUIRE(compiled.tier() == Tier::tier0);
+		REQUIRE(compiled.promotionStatus().state == PromotionState::running);
+		const auto stats = compiled.getStatistics();
+		REQUIRE(std::get<std::string>(*stats->find("tier")) == "tier0-optimized");
+		const auto unit = std::get<std::string>(*stats->find("compilation.tier0UnitId"));
+		REQUIRE(std::get<std::string>(*stats->find("compilation.unitId")) == unit + "_tier0_optimized");
+		REQUIRE(fn(4) == 160); // the handle takes the new executable
+		tier1->gate.open();
+		REQUIRE(compiled.waitForPromotion(30s));
+		REQUIRE(compiled.tier() == Tier::tier1);
+		REQUIRE(fn(5) == 250);
+	}
+	SECTION("not if the passes change nothing, or none is on") {
+		tier1->gate.open();
+		{
+			Fixture fixture(registerProbe(tier0), registerProbe(tier1), 1, {}, PromotionPolicy::eager, withLicm());
+			auto compiled = fixture.compileOne();
+			REQUIRE(compiled.waitForPromotion(30s));
+			REQUIRE(tier0->entered.load() == 1);
+		}
+		Fixture fixture(registerProbe(tier0), registerProbe(tier1), 1);
+		auto compiled = fixture.compileLoop();
+		REQUIRE(compiled.waitForPromotion(30s));
+		REQUIRE(compiled.tier() == Tier::tier1);
+		REQUIRE(tier0->entered.load() == 2);
+	}
+	SECTION("not if it is turned off") {
+		tier1->gate.open();
+		Fixture fixture(registerProbe(tier0), registerProbe(tier1), 1, {}, PromotionPolicy::eager, withLicm(), 0ms,
+		                false);
+		auto compiled = fixture.compileLoop();
+		REQUIRE(compiled.waitForPromotion(30s));
+		REQUIRE(tier0->entered.load() == 1);
+	}
+	SECTION("ahead of the tier-1 compiles of other modules") {
+		Fixture fixture(registerProbe(tier0), registerProbe(tier1), 1, {}, PromotionPolicy::manual, withLicm());
+		auto a = fixture.compileLoop();
+		auto b = fixture.compileLoop();
+		auto c = fixture.compileLoop();
+		REQUIRE(a.promote());
+		REQUIRE(eventually([&] { return tier1->entered.load() == 1; }));
+		REQUIRE(b.promote());
+		REQUIRE(c.promote());
+		REQUIRE(tier0->entered.load() == 4); // the only worker is busy with tier 1 of a
+		// the first steps of b and c, then their tier 1
+		tier1->gate.open();
+		REQUIRE(fixture.engine->waitForPromotions(30s));
+		REQUIRE(tier0->entered.load() == 6);
+		REQUIRE(tier1->entered.load() == 3);
+		REQUIRE(tier1->lastEntered.load() == tier0->lastEntered.load() + 2);
+		REQUIRE(c.tier() == Tier::tier1);
+	}
+	SECTION("a failure leaves the module as it is, and tier 1 follows") {
+		tier1->gate.open();
+		Fixture fixture(registerProbe(tier0), registerProbe(tier1), 1, {}, PromotionPolicy::manual, withLicm());
+		auto compiled = fixture.compileLoop();
+		tier0->fault = GENERATE(Fault::throwInt, Fault::throwRuntimeError);
+		REQUIRE(compiled.promote());
+		REQUIRE(compiled.waitForPromotion(30s));
+		REQUIRE(tier0->entered.load() == 2);
+		REQUIRE(compiled.promotionStatus().state == PromotionState::done);
+		REQUIRE(compiled.tier() == Tier::tier1);
+		REQUIRE(compiled.getFunction<int32_t(int32_t)>("loop")(3) == 90);
+	}
+	SECTION("dropping the module or the engine cancels it") {
+		std::optional<Fixture> fixture;
+		fixture.emplace(registerProbe(tier0), registerProbe(tier1), 1, std::nullopt, PromotionPolicy::manual,
+		                withLicm());
+		std::optional<CompiledModule> compiled = fixture->compileLoop();
+		tier0->gate.close();
+		REQUIRE(compiled->promote());
+		REQUIRE(eventually([&] { return tier0->entered.load() == 2; }));
+		if (GENERATE(true, false)) {
+			compiled.reset();
+			REQUIRE(fixture->engine->waitForPromotions(30s));
+		} else {
+			fixture.reset();
+			REQUIRE(compiled->promotionStatus().state == PromotionState::cancelled);
+			REQUIRE(compiled->tier() == Tier::tier0);
+			REQUIRE(compiled->getFunction<int32_t(int32_t)>("loop")(3) == 90);
+		}
+		REQUIRE(tier0->cancelled.load() == 1);
+		REQUIRE(tier1->entered.load() == 0);
+	}
+	SECTION("whichever executable is ready first") {
+		tier1->gate.open();
+		Fixture fixture(registerProbe(tier0), registerProbe(tier1), 2, {}, PromotionPolicy::eager, withLicm());
+		std::vector<CompiledModule> modules;
+		for (int i = 0; i < 200; ++i) {
+			modules.push_back(fixture.compileLoop());
+			REQUIRE(modules.back().getFunction<int32_t(int32_t)>("loop")(i) == 10 * i * i);
+		}
+		REQUIRE(fixture.engine->waitForPromotions(30s));
+		for (int i = 0; i < 200; ++i) {
+			auto& module = modules[static_cast<size_t>(i)];
+			REQUIRE(module.tier() == Tier::tier1);
+			REQUIRE(std::get<std::string>(*module.getStatistics()->find("tier")) == "tier1");
+			REQUIRE(module.getFunction<int32_t(int32_t)>("loop")(i) == 10 * i * i);
+		}
+		REQUIRE(tier0->entered.load() == 400);
+	}
+}
+
+TEST_CASE("Promotion Service - One Backend For Both Tiers Promotes Only For The Passes", "[promotion]") {
+	const auto probe = std::make_shared<Probe>();
+	const auto name = registerProbe(probe);
+	const bool licm = GENERATE(true, false);
+	Options options = licm ? withLicm() : Options();
+	options.setOption("engine.tier0.backend", name);
+	options.setOption("engine.tier1.backend", name);
+	NautilusEngine engine(options);
+	REQUIRE(engine.getNameOfBackend() == name);
+	auto module = engine.createModule();
+	module.registerFunction("loop", promotionLoop);
+	auto compiled = module.compile();
+	REQUIRE(compiled.getFunction<int32_t(int32_t)>("loop")(3) == 90);
+	REQUIRE(engine.waitForPromotions(30s));
+	REQUIRE(compiled.tier() == Tier::tier1);
+	REQUIRE(std::get<std::string>(*compiled.getStatistics()->find("tier")) == "tier1");
+	REQUIRE(compiled.promotionStatus().state == (licm ? PromotionState::done : PromotionState::none));
+	REQUIRE(probe->entered.load() == (licm ? 2 : 1));
+	REQUIRE(compiled.getFunction<int32_t(int32_t)>("loop")(3) == 90);
+}
+
+TEST_CASE("Promotion Service - Tier 1 Waits For The Delay", "[promotion]") {
+	const auto tier0 = std::make_shared<Probe>();
+	const auto tier1 = std::make_shared<Probe>();
+	const auto name0 = registerProbe(tier0), name1 = registerProbe(tier1);
+	SECTION("and starts after it") {
+		Fixture fixture(name0, name1, 1, {}, PromotionPolicy::eager, Options(), 50ms);
+		auto compiled = fixture.compileOne();
+		REQUIRE(fixture.engine->waitForPromotions(30s));
+		REQUIRE(compiled.tier() == Tier::tier1);
+		REQUIRE(std::get<double>(*compiled.getStatistics()->find("promotion.queueMs")) >= 50.0);
+	}
+	SECTION("a module that is gone by then costs nothing") {
+		Fixture fixture(name0, name1, 1, {}, PromotionPolicy::eager, Options(), 50ms);
+		for (int i = 0; i < 20; ++i) {
+			(void) fixture.compileOne();
+		}
+		REQUIRE(fixture.engine->waitForPromotions(30s));
+		REQUIRE(tier1->entered.load() == 0);
+	}
+	SECTION("the optimized tier 0 and the end of the engine do not wait") {
+		std::optional<Fixture> fixture;
+		fixture.emplace(name0, name1, 1, std::nullopt, PromotionPolicy::eager, withLicm(), 1h);
+		auto a = fixture->compileOne(); // the worker waits for this one when the next one comes
+		REQUIRE(eventually([&] { return fixture->jit->promotionWorkerCount() == 1; }));
+		std::this_thread::sleep_for(5ms);
+		auto b = fixture->compileLoop();
+		REQUIRE(eventually([&] { return tier0->completed.load() == 3; }));
+		REQUIRE(b.promotionStatus().state == PromotionState::queued);
+		REQUIRE_FALSE(b.waitForPromotion(1ms));
+		fixture.reset();
+		REQUIRE(b.promotionStatus().state == PromotionState::cancelled);
+		REQUIRE(tier1->entered.load() == 0);
+	}
+	SECTION("a promotion that was asked for does not") {
+		Fixture fixture(name0, name1, 1, {}, PromotionPolicy::manual, Options(), 1h);
+		auto compiled = fixture.compileOne();
+		REQUIRE(compiled.promote());
+		REQUIRE(compiled.waitForPromotion(30s));
+		REQUIRE(compiled.tier() == Tier::tier1);
+	}
+	SECTION("the options set both") {
+		Options options = withLicm();
+		options.setOption("engine.tier0.backend", name0);
+		options.setOption("engine.tier1.backend", name1);
+		options.setOption("engine.tiered.promotionDelayMs", 50);
+		options.setOption("engine.tiered.optimizeTier0", false);
+		NautilusEngine engine(options);
+		auto module = engine.createModule();
+		module.registerFunction("loop", promotionLoop);
+		auto compiled = module.compile();
+		REQUIRE(engine.waitForPromotions(30s));
+		REQUIRE(tier0->entered.load() == 1);
+		REQUIRE(std::get<double>(*compiled.getStatistics()->find("promotion.queueMs")) >= 50.0);
+		options.setOption("engine.tiered.promotionDelayMs", -1);
+		REQUIRE_THROWS(NautilusEngine(options));
+	}
 }
 
 TEST_CASE("Promotion Service - promote() After The Engine Is Gone Does Nothing", "[promotion]") {

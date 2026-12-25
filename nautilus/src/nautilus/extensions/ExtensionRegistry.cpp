@@ -169,17 +169,17 @@ uint16_t ExtensionRegistry::registerOp(ExtOpInfo info, Owner owner) {
 	locks_.fetch_add(1, std::memory_order_relaxed);
 	checkOpen("operation", info.name);
 	checkName(info.name, owner, "operation");
-	if (info.targets == 0 && info.nativeFallback == nullptr && !info.expand) {
+	if (info.targets == 0 && info.nativeFallback == nullptr && !info.expand && !info.legalizedByPass) {
 		throw RegistrationError("operation '" + info.name +
-		                        "' has no fallback: a native function or an expansion is mandatory unless its targets "
-		                        "are restricted");
+		                        "' has no fallback: a native function, an expansion or a pass that expands it is "
+		                        "mandatory unless its targets are restricted");
 	}
 	if ((info.nativeFallback != nullptr || !info.sig.operandTypes.empty()) &&
 	    info.sig.operandTypes.size() != info.sig.operands) {
 		throw RegistrationError("operation '" + info.name +
 		                        "' has to state the type of every operand: a native fallback has it in its C type");
 	}
-	if (byName_.contains("op:" + info.name)) {
+	if (byName_.contains("op:" + info.name) || byName_.contains("composed:" + info.name)) {
 		throw RegistrationError("operation '" + info.name + "' is already registered");
 	}
 	if (info.nativeFallback != nullptr) {
@@ -207,7 +207,7 @@ uint32_t ExtensionRegistry::registerIntrinsic(IntrinsicInfo info, Owner owner) {
 		                        "' may throw, so it needs a capture thunk (the registration helper instantiates it)");
 	}
 	auto id = static_cast<uint32_t>(intrinsics_.size());
-	if (!byName_.emplace("intrinsic:" + info.name, id).second) {
+	if (byName_.contains("composed:" + info.name) || !byName_.emplace("intrinsic:" + info.name, id).second) {
 		throw RegistrationError("intrinsic '" + info.name + "' is already registered");
 	}
 	byFallback_.emplace(info.fallback, id);
@@ -254,6 +254,22 @@ uint32_t ExtensionRegistry::registerFallback(const ExtOpInfo& op) {
 	byFallback_.emplace(info.fallback, id);
 	intrinsics_.push_back(std::move(info));
 	return id;
+}
+
+uint32_t ExtensionRegistry::registerComposedOp(ComposedOpInfo info, Owner owner) {
+	const std::lock_guard<std::mutex> lock(mutex_);
+	locks_.fetch_add(1, std::memory_order_relaxed);
+	checkOpen("composed operation", info.name);
+	checkName(info.name, owner, "composed operation");
+	if (!info.record) {
+		throw RegistrationError("composed operation '" + info.name + "' records nothing");
+	}
+	if (byName_.contains("op:" + info.name) || byName_.contains("intrinsic:" + info.name) ||
+	    !byName_.emplace("composed:" + info.name, static_cast<uint32_t>(composedOps_.size())).second) {
+		throw RegistrationError("composed operation '" + info.name + "' is already registered");
+	}
+	composedOps_.push_back(std::move(info));
+	return static_cast<uint32_t>(composedOps_.size() - 1);
 }
 
 uint32_t ExtensionRegistry::registerPass(std::string name, Owner owner) {
@@ -328,6 +344,17 @@ std::optional<uint32_t> ExtensionRegistry::findIntrinsic(std::string_view name) 
 	});
 }
 
+const ComposedOpInfo* ExtensionRegistry::composedOp(uint32_t id) const {
+	return read([&]() -> const ComposedOpInfo* { return id < composedOps_.size() ? &composedOps_[id] : nullptr; });
+}
+
+std::optional<uint32_t> ExtensionRegistry::findComposedOp(std::string_view name) const {
+	return read([&]() -> std::optional<uint32_t> {
+		auto it = byName_.find("composed:" + std::string(name));
+		return it == byName_.end() ? std::nullopt : std::optional<uint32_t>(it->second);
+	});
+}
+
 std::optional<uint32_t> ExtensionRegistry::findIntrinsicByFallback(const void* address) const {
 	return read([&]() -> std::optional<uint32_t> {
 		auto it = byFallback_.find(address);
@@ -367,6 +394,28 @@ std::vector<const PassInfo*> ExtensionRegistry::passesAt(PassPoint point) const 
 bool ExtensionRegistry::hasPassesAt(PassPoint point) const {
 	// a counter, so that the compile that has no plugin pass takes neither a lock nor walks the table
 	return runnablePasses_[static_cast<size_t>(point)].load(std::memory_order_acquire) != 0;
+}
+
+bool ExtensionRegistry::hasPassesFor(const nir::Module& module, const engine::Options& options) const {
+	if (!hasPassesAt(PassPoint::AfterConversion) && !hasPassesAt(PassPoint::AfterInlining) &&
+	    !hasPassesAt(PassPoint::BeforeLowering) && !hasPassesAt(PassPoint::Legalization)) {
+		return false;
+	}
+	return read([&] {
+		return std::any_of(passes_.begin(), passes_.end(), [&](const PassInfo& pass) {
+			const bool ran = pass.point == PassPoint::AfterConversion && pass.requirement == PassRequirement::Required;
+			return pass.run && !ran && (!pass.applies || pass.applies(module, options));
+		});
+	});
+}
+
+bool ExtensionRegistry::hasOptionalPassesFor(const nir::Module& module, const engine::Options& options) const {
+	return hasPassesFor(module, options) && read([&] {
+		       return std::any_of(passes_.begin(), passes_.end(), [&](const PassInfo& pass) {
+			       return pass.run && pass.requirement == PassRequirement::Optional &&
+			              (!pass.applies || pass.applies(module, options));
+		       });
+	       });
 }
 
 } // namespace nautilus::ext

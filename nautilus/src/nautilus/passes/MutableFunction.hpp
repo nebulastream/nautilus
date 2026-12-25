@@ -152,6 +152,10 @@ void forEachSuccessor(const MBlock& block, F&& f) {
 /// that are `NONE` are not substituted.
 void substitute(MutableFunction& fn, const std::vector<nir::Ref>& subst);
 
+/// The constant @p ref of @p from in @p to, another pool. (A constant of an extension type has its value in the bytes
+/// of the pool, however small it is; `bits` does not have it.)
+nir::Ref copyConstant(nir::ConstPool& to, const nir::ConstPool& from, nir::Ref ref);
+
 /// Drops the internal functions that no exported function reaches, with their callees and attributes. `functions` are
 /// the functions of `out`, whose tables they refer to and which has no body yet. Returns whether any went: debug
 /// sections refer to functions by index, so a module that has them keeps every function.

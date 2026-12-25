@@ -457,7 +457,7 @@ own PR after PR 9.
 - **M6.5.** An extension type is a type of the tracer, the conversion, the verifier and the image. A backend is given a
   legalized module (`passes/Legalization.cpp`): a value of a multi-part type is its 64-bit parts, any other a stack slot,
   an operation its expansion or a call of its native fallback in the pointer convention of [04 §3.3](04-extensions.md).
-  Only `mlir` keeps values of the types it maps. `simd.vec<T,N>` is registered for every T and N on every host, with the
+  Only `mlir` keeps values of the types it maps, and `asmjit` those of the SIMD plugin (M3.8a). `simd.vec<T,N>` is registered for every T and N on every host, with the
   instances wider than the CPU's registers marked unavailable; `builtin.i128` is two parts. `val_ext.hpp` is what a plugin
   writes its `val` with; under the 0.3 tracer the same value is the address of a stack slot. `tbc` aligns allocas up to
   4096 bytes. The corpus case is `simdOps`. Deviations in [04 §3.5](04-extensions.md): no `EXT` opcode in `tbc`, handlers of
@@ -470,7 +470,9 @@ own PR after PR 9.
   instructions than before this PR, the `tbc` backend about 1% (`chainedIf/100`: 2.9%), `asmjit` 0.3%; no threshold was raised.
 - **M6.6.** The table of [04 §4](04-extensions.md), with the deviations noted below it. Both rings are gone with their
   lifetime rules, and `SetSimdWidth` still selects the lane count at trace time. `plugins/simd/test/VectorEquivalenceTest.cpp`
-  runs every operation on every backend with the handlers, with the fallbacks alone and with the traits ignored. The `std`
+  runs every operation on every backend with vector instructions, expanded and with the traits ignored. The vector
+  operations are those of M3.8a, which the loop vectorizer writes too; the fallbacks of `val<vec<T>>` serve the
+  interpreter and the 0.3 pipeline. The `std`
   math, bit and atomic functions and the core `mem*` functions were registered in every build already; no `asmjit` lowerings
   were added for them (optional in the plan).
 - **M6.7.** `docs/diagnostics.md` lists every code, and `tools/doc-check/diagnostics-check.py` fails for a code without an
@@ -520,8 +522,8 @@ PRs 3 and 5 run in parallel; PR 4 needs both; PR 7 runs beside PR 4.
   and `IRLocationMap`), `compiler/Frame.hpp`, every backend's 0.3 lowering
   provider (including `plugins/gpu`'s `GPULoweringProviderBase` and its
   CUDA and Metal providers), the 0.3 versions of the plugin AsmJit and
-  MLIR intrinsic handlers (`plugins/simd/src/AsmJitVectorIntrinsics.*`,
-  `plugins/builtin/src/prefetch/AsmJitPrefetchIntrinsics.*`,
+  MLIR intrinsic handlers
+  (`plugins/builtin/src/prefetch/AsmJitPrefetchIntrinsics.*`,
   `plugins/*/src/MLIR*Intrinsics.*`; their NIR versions come with M4.4
   and M4.5),
   `IRPassBenchmark`, `test/ir-pass-tests/`, the `ir::IRGraph` forward
@@ -1256,7 +1258,7 @@ criteria: [03 §6](03-conversion-and-passes.md).
   1 runs them. Statistics: `irPasses.<pass>.ms/.runs/.changes` (`inline`, `licm`, `strengthReduction`, plugin passes by
   name), `irPasses.pipelineIterations`, `irPasses.totalMs`, `irPasses.inline.decisions` and `.importedModules`;
   `explain()` shows them as `inlining`. The default compile does no work for any of it: one `hasIrOptions()` test and
-  two atomic loads. Tests: `PassTest.cpp` (every pass, the pass manager, the options), `data/nir-run/passes.nir` and
+  one question to each plugin pass (`hasPassesFor`). Tests: `PassTest.cpp` (every pass, the pass manager, the options), `data/nir-run/passes.nir` and
   the nested pad case in `exceptions.nir`, and every `nir-run` file again with all passes on (`nir-run-tbc-optional-*`,
   `nir-run-asmjit-optional-*`), `OptionalPassesTest.cpp` (statistics, engine, `explain()`).
   **Cross-module inlining (from M4.6)** is built: an imported callee whose exporter is known (the registry's NIR, the
@@ -1270,6 +1272,23 @@ criteria: [03 §6](03-conversion-and-passes.md).
   over memory for the loop passes (`nautilus/test/fuzz/README.md`). **Not done, and why:** (1) the fuzzer compiles one
   module per program, so cross-module inlining is covered by the engine tests only; (2) loads are not hoisted; (3) a copied exporter body keeps no debug locations; (4) a promoted exporter is not seen by an importer that
   inlined it (13 §4.4.3: the name refers to one module while the importer is linked).
+
+#### M3.8a Loop vectorizer · L · deps: M3.8, M4.7
+- **Builds:** vector types and operations of the SIMD plugin
+  ([13 §5.12](13-nir-spec.md)), the pass that writes them
+  ([03 §5](03-conversion-and-passes.md)), their expansion, lowerings in
+  `mlir` and `asmjit`, and `val<vec<T>>` on top of the same operations, with
+  the mechanisms of M6.5.
+- **Files:** `plugins/simd/src/vector/` (`VectorOps`, `Vectorize`,
+  `LegalizeVectors`, `VectorTarget`), `plugins/simd/src/backends/`,
+  `plugins/simd/src/vector.cpp`; in the core
+  `backends/asmjit/AsmJitExtensionLowering.*` and `NirExtensionHooks`.
+- **Done when:** every kernel of `VectorKernels.hpp` computes on every
+  backend what the scalar loop does, `asmjit` is within 1.5x of `mlir` on
+  the vectorized loops, and a compile without the option does no work for it.
+- **Not done:** the profit on AArch64 has not been measured; group updates
+  are experimental (`simd.vectorize.groupUpdates`); loops with ordered float
+  sums and nothing else, early exits and nested loops stay scalar.
 
 #### M3.9 Plugin pass hooks · S · deps: M3.7
 - **Builds:** `afterConversion` and `beforeLowering` with required/optional

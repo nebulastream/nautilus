@@ -390,14 +390,14 @@ void warnRemovedPassOptions(const engine::ModuleOptions& options) {
 /// What a pipeline of passes did, added to the statistics under `irPasses.*`.
 void recordPassStatistics(CompilationStatistics& statistics, const passes::PipelineReport& report) {
 	auto addMs = [&](const std::string& key, double ms) {
-		const auto* existing = statistics.find(key);
+		const auto* existing = statistics.findDirect(key);
 		statistics.set(key, ms + (existing != nullptr && std::holds_alternative<double>(*existing)
 		                              ? std::get<double>(*existing)
 		                              : 0.0));
 	};
-	// read first: the first read expands the deferred groups, one of which sets the key to 0
+	// (what the conversion deferred has the count of a compile without passes, 0, and is not read here)
 	auto addCount = [&](const std::string& key, uint64_t n) {
-		const auto* existing = statistics.find(key);
+		const auto* existing = statistics.findDirect(key);
 		statistics.set(key, static_cast<int64_t>(n) + (existing != nullptr && std::holds_alternative<int64_t>(*existing)
 		                                                   ? std::get<int64_t>(*existing)
 		                                                   : int64_t {0}));
@@ -409,6 +409,9 @@ void recordPassStatistics(CompilationStatistics& statistics, const passes::Pipel
 		addMs(prefix + ".ms", pass.ms);
 		addCount(prefix + ".runs", pass.runs);
 		addCount(prefix + ".changes", pass.changes);
+		if (!pass.decisions.empty()) {
+			statistics.set(prefix + ".decisions", pass.decisions);
+		}
 	}
 }
 
@@ -435,22 +438,6 @@ private:
 	const link::ImportLink& link_;
 };
 
-/// What a plugin pass of this compile is told besides the options (the views outlive the pass manager).
-struct PluginPassTargets {
-	std::string_view backend;
-	CompilationStatistics* statistics = nullptr;
-	const DumpHandler* dumps = nullptr;
-	std::vector<std::shared_ptr<const void>>* resources = nullptr;
-};
-
-std::unique_ptr<passes::Pass> pluginPass(const ext::PassInfo& info, const PluginPassTargets& targets) {
-	return std::make_unique<passes::FunctionPass>(
-	    info.name, [run = info.run, targets](const nir::Module& module, passes::PassContext& context) {
-		    return run(module, ext::PassEnvironment {context.options, targets.backend, targets.statistics,
-		                                             targets.dumps, targets.resources});
-	    });
-}
-
 /// Whether the optional passes run in a compile (03 §5): not at all with `ir.runPasses=false` or
 /// `ir.runOptimizationPasses=false`, always with `ir.runOptimizationPasses=true`, and otherwise unless the compile is
 /// latency-critical (the tier-0 compile of a module that is promoted).
@@ -473,41 +460,20 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
                                                CompilationStatistics* statistics, const DumpHandler& dumpHandler,
                                                bool latencyCritical,
                                                std::vector<std::shared_ptr<const void>>& resources) {
-	auto& registry = ext::ExtensionRegistry::instance();
-	const bool afterPlugins = registry.hasPassesAt(ext::PassPoint::AfterConversion);
-	const bool beforePlugins = registry.hasPassesAt(ext::PassPoint::BeforeLowering);
-	if (!options.hasIrOptions() && !afterPlugins && !beforePlugins) {
-		return graph; // the default compile: nothing is configured, nothing is asked
+	const auto module = std::static_pointer_cast<const nir::Module>(graph->getNirModule());
+	if (!options.hasIrOptions() && !ext::ExtensionRegistry::instance().hasPassesFor(*module, options)) {
+		return graph; // the default compile: nothing is configured, and no plugin has something to do
 	}
 	const bool optional = optionalPassesRun(options, latencyCritical);
 	const auto which = optional ? passes::optionalPassesOf(options) : passes::OptionalPasses {};
 
 	passes::PassManager manager;
-	const PluginPassTargets targets {backendName, statistics, &dumpHandler, &resources};
-	if (optional && afterPlugins) {
-		std::vector<std::unique_ptr<passes::Pass>> group;
-		for (const auto* info : registry.passesAt(ext::PassPoint::AfterConversion)) {
-			if (info->requirement == ext::PassRequirement::Optional) {
-				group.push_back(pluginPass(*info, targets));
-			}
-		}
-		manager.addGroup(std::move(group), 1);
-	}
-	manager.addGroup(passes::makeOptionalPasses(which), which.maxIterations);
-	if (beforePlugins) {
-		std::vector<std::unique_ptr<passes::Pass>> group;
-		for (const auto* info : registry.passesAt(ext::PassPoint::BeforeLowering)) {
-			if (optional || info->requirement == ext::PassRequirement::Required) {
-				group.push_back(pluginPass(*info, targets));
-			}
-		}
-		manager.addGroup(std::move(group), 1);
-	}
+	passes::addLoweringPasses(manager, which, optional, *module, options,
+	                          {backendName, statistics, &dumpHandler, &resources});
 	if (manager.empty()) {
 		return graph;
 	}
 
-	const auto module = std::static_pointer_cast<const nir::Module>(graph->getNirModule());
 	std::vector<std::string> notes;
 	std::vector<passes::PassContext::InlinedImport> inlinedImports;
 	passes::PassContext context {options};
@@ -535,13 +501,6 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 	});
 	if (statistics != nullptr) {
 		recordPassStatistics(*statistics, report);
-		if (!notes.empty()) {
-			std::string text;
-			for (const auto& n : notes) {
-				text += n + "\n";
-			}
-			statistics->set("irPasses.inline.decisions", text);
-		}
 		if (!inlinedImports.empty()) {
 			std::string text;
 			for (const auto& i : inlinedImports) {
@@ -567,13 +526,9 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 nir::Module runRequiredPluginPasses(nir::Module module, const engine::ModuleOptions& options,
                                     CompilationStatistics* statistics, bool verify) {
 	passes::PassManager manager;
-	std::vector<std::unique_ptr<passes::Pass>> group;
-	for (const auto* info : ext::ExtensionRegistry::instance().passesAt(ext::PassPoint::AfterConversion)) {
-		if (info->requirement == ext::PassRequirement::Required) {
-			group.push_back(pluginPass(*info, PluginPassTargets {{}, statistics}));
-		}
-	}
-	manager.addGroup(std::move(group), 1);
+	manager.addGroup(passes::pluginPasses(ext::PassPoint::AfterConversion, ext::PassRequirement::Required, module,
+	                                      options, {{}, statistics}),
+	                 1);
 	if (manager.empty()) {
 		return module;
 	}
@@ -936,6 +891,32 @@ CompilationPipeline::compileIR(const std::shared_ptr<ir::IRGraph>& ir, const std
                                const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
                                const CompilationUnitID& unitId, const nirbackend::CancellationToken* cancellation,
                                bool latencyCritical) const {
+	return compileWith(ir, backendName, moduleOptions, statistics, unitId, cancellation,
+	                   latencyCritical ? OptionalPassesAre::leftOut : OptionalPassesAre::run);
+}
+
+std::unique_ptr<Executable>
+CompilationPipeline::compileOptimized(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
+                                      const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
+                                      const CompilationUnitID& unitId,
+                                      const nirbackend::CancellationToken* cancellation) const {
+	return compileWith(ir, backendName, moduleOptions, statistics, unitId, cancellation, OptionalPassesAre::theReason);
+}
+
+bool CompilationPipeline::leavesOutPasses(const ir::IRGraph& ir, const engine::ModuleOptions& moduleOptions) {
+	if (!carriesOnlyNir(ir) || optionalPassesRun(moduleOptions, true) || !optionalPassesRun(moduleOptions, false)) {
+		return false;
+	}
+	const auto& module = *std::static_pointer_cast<const nir::Module>(ir.getNirModule());
+	return (moduleOptions.hasIrOptions() && passes::optionalPassesOf(moduleOptions).any()) ||
+	       ext::ExtensionRegistry::instance().hasOptionalPassesFor(module, moduleOptions);
+}
+
+std::unique_ptr<Executable>
+CompilationPipeline::compileWith(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
+                                 const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
+                                 const CompilationUnitID& unitId, const nirbackend::CancellationToken* cancellation,
+                                 OptionalPassesAre optionalPasses) const {
 	const CompilationUnitID compilationId = unitId.empty() ? createCompilationUnitID() : unitId;
 	auto dumpHandler = DumpHandler(moduleOptions, compilationId);
 
@@ -950,7 +931,11 @@ CompilationPipeline::compileIR(const std::shared_ptr<ir::IRGraph>& ir, const std
 	auto graph = ir;
 	std::vector<std::shared_ptr<const void>> resources;
 	if (carriesOnlyNir(*ir)) {
-		graph = runLoweringPasses(ir, backendName, moduleOptions, statistics, dumpHandler, latencyCritical, resources);
+		graph = runLoweringPasses(ir, backendName, moduleOptions, statistics, dumpHandler,
+		                          optionalPasses == OptionalPassesAre::leftOut, resources);
+	}
+	if (optionalPasses == OptionalPassesAre::theReason && graph == ir) {
+		return nullptr;
 	}
 	prepareFor(graph, backendName, moduleOptions, statistics);
 	const auto backend = backends->getBackend(backendName);
@@ -1053,6 +1038,17 @@ std::unique_ptr<Executable> CompilationPipeline::compileIR(const std::shared_ptr
                                                            const CompilationUnitID&,
                                                            const nirbackend::CancellationToken*, bool) const {
 	throw RuntimeException("Jit not initialised");
+}
+
+std::unique_ptr<Executable> CompilationPipeline::compileOptimized(const std::shared_ptr<ir::IRGraph>&,
+                                                                  const std::string&, const engine::ModuleOptions&,
+                                                                  CompilationStatistics*, const CompilationUnitID&,
+                                                                  const nirbackend::CancellationToken*) const {
+	throw RuntimeException("Jit not initialised");
+}
+
+bool CompilationPipeline::leavesOutPasses(const ir::IRGraph&, const engine::ModuleOptions&) {
+	return false;
 }
 
 std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<const void>, std::shared_ptr<const void>,

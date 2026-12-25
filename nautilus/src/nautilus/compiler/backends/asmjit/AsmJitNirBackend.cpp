@@ -2,6 +2,7 @@
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/compiler/backends/NirCodeProfile.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitExecutable.hpp"
+#include "nautilus/compiler/backends/asmjit/AsmJitExtensionLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
@@ -14,10 +15,17 @@ namespace nautilus::compiler::asmjit {
 #if defined(NAUTILUS_ASMJIT_NIR_LOWERING)
 namespace {
 
-/// Extensions in this backend: values of extension types are lowered to slots and parts, and the calls of the native
-/// fallbacks are expanded where a plugin registered a handler (`AsmJitIntrinsicPlugin`).
+/// Extensions in this backend: a type that a plugin lowers (`ExtensionLowerings`) has registers. Other values are
+/// lowered to slots and parts, and the calls of the native fallbacks are expanded where a plugin registered a handler
+/// (`AsmJitIntrinsicPlugin`).
 passes::ExtensionTarget extensionTarget() {
 	passes::ExtensionTarget target;
+	target.keepsType = [](nir::TypeId type) {
+		return ExtensionLowerings::instance().lowersType(type);
+	};
+	target.lowersOp = [](uint16_t op) {
+		return ExtensionLowerings::instance().lowersOperation(op);
+	};
 	target.expandsCall = [](const void* function) {
 		return AsmJitIntrinsicPluginRegistry::instance().handles(const_cast<void*>(function));
 	};

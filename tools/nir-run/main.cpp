@@ -467,10 +467,14 @@ int main(int argc, char** argv) {
 	// the way the engine runs them before a backend lowers it: the same `; run` directives must hold afterwards
 	{
 		const auto which = passes::optionalPassesOf(options);
-		if (which.any()) {
+		{
 			passes::PassManager manager;
-			manager.addGroup(passes::makeOptionalPasses(which), which.maxIterations);
+			std::vector<std::shared_ptr<const void>> resources;
+			passes::addLoweringPasses(manager, which, true, *module, options,
+			                          {backendName, nullptr, nullptr, &resources});
 			passes::PassContext passContext {options};
+			std::vector<std::string> notes;
+			passContext.notes = &notes;
 			passes::PipelineReport report;
 			std::optional<nir::Module> optimized;
 			try {
@@ -478,6 +482,11 @@ int main(int argc, char** argv) {
 			} catch (const std::exception& e) {
 				std::cerr << path << ": the optional passes failed: " << e.what() << "\n";
 				return 1;
+			}
+			if (dump) {
+				for (const auto& note : notes) {
+					std::cout << "; " << note << "\n";
+				}
 			}
 			if (optimized) {
 				const auto diagnostics = nir::verify(*optimized);

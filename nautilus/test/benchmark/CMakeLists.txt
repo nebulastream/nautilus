@@ -13,6 +13,10 @@ if (ENABLE_TRACING AND ENABLE_BENCHMARKS)
             $<INSTALL_INTERFACE:src/nautilus/>)
 
     target_link_libraries(nautilus-benchmarks PUBLIC nautilus Catch2::Catch2WithMain nautilus-sanitizer-suppressions)
+    if (ENABLE_SIMD_PLUGIN)
+        target_link_libraries(nautilus-benchmarks PRIVATE nautilus-simd-registered) # the `_vectorize` benchmarks
+        target_compile_definitions(nautilus-benchmarks PRIVATE NAUTILUS_SIMD_PLUGIN)
+    endif ()
     list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
     catch_discover_tests(nautilus-benchmarks EXTRA_ARGS --allow-running-no-tests)
 

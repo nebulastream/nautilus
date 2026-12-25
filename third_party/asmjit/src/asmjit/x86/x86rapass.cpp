@@ -77,6 +77,29 @@ static ASMJIT_FORCE_INLINE RATiedFlags raMemIndexRwFlags(OpRWFlags flags) noexce
 // x86::RACFGBuilder
 // =================
 
+// [Nautilus] These instructions have two forms, `x, y/mem, imm` and `x, y, z/mem`. Upstream takes the read/write
+// information of the first for both, and a spilled `y` of the second made an instruction that does not exist.
+static bool secondOperandInMemoryNeedsImm(InstId id) noexcept {
+  switch (id) {
+    case Inst::kIdVpermilpd:
+    case Inst::kIdVpermilps:
+    case Inst::kIdVpermpd:
+    case Inst::kIdVpermq:
+    case Inst::kIdVpslld:
+    case Inst::kIdVpsllq:
+    case Inst::kIdVpsllw:
+    case Inst::kIdVpsrad:
+    case Inst::kIdVpsraq:
+    case Inst::kIdVpsraw:
+    case Inst::kIdVpsrld:
+    case Inst::kIdVpsrlq:
+    case Inst::kIdVpsrlw:
+      return true;
+    default:
+      return false;
+  }
+}
+
 class RACFGBuilder : public RACFGBuilderT<RACFGBuilder> {
 public:
   Arch _arch;
@@ -191,7 +214,7 @@ public:
             return;
           shape.flags |= RATiedFlags::kX86_Gpb;
         }
-        if (!hasRmFeature)
+        if (!hasRmFeature || (i == 1 && opCount == 3 && !opArray[2].isImm() && secondOperandInMemoryNeedsImm(inst->id())))
           shape.flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
         shape.definedBytes = opRwInfo.writeByteMask() | opRwInfo.extendByteMask();
         shape.rmSize = opRwInfo.rmSize();
@@ -395,6 +418,11 @@ Error RACFGBuilder::onInst(InstNode* inst, InstControlFlow& cf, RAInstBuilder& i
               if (!cc()->code()->cpuFeatures().has(rwInfo.rmFeature())) {
                 flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
               }
+            }
+
+            // [Nautilus] (initShape() does the same)
+            if (i == 1 && opCount == 3 && !opArray[2].isImm() && secondOperandInMemoryNeedsImm(instId)) {
+              flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
             }
 
             RegGroup group = workReg->group();
@@ -1457,6 +1485,9 @@ ASMJIT_FAVOR_SPEED Error X86RAPass::_rewrite(BaseNode* first, BaseNode* stop) no
               break;
             }
 
+            // [Nautilus] Upstream leaves `kmovw r32, m16` as it is, which does not exist and which the assembler does
+            // not reject.
+            case Inst::kIdKmovw:
             case Inst::kIdVmovw: {
               if (operands[0].isGp() && operands[1].isMem()) {
                 // Transform from [V]MOVD to MOV.

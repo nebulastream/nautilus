@@ -1,9 +1,13 @@
 #pragma once
 
+#include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <nautilus/simd/plugin.hpp>
 #include <nautilus/val.hpp>
 #include <nautilus/val_ext.hpp>
 #include <type_traits>
+#include <utility>
 
 namespace nautilus {
 
@@ -21,7 +25,7 @@ void SetSimdWidth(size_t widthInBytes);
 /// Clear any override set by SetSimdWidth(), reverting to hardware detection.
 void ResetSimdWidth();
 
-/// Fixed-size aligned SIMD storage (internal).
+/// Fixed-size aligned SIMD storage: the lanes of a vector in memory.
 template <typename T, size_t N>
 struct alignas(sizeof(T) * N) vector_data {
 	static_assert(std::is_arithmetic_v<T>, "T must be an arithmetic type");
@@ -49,97 +53,30 @@ struct vec {
 	}
 };
 
-// ============================================================================
-// detail — the traced operations, defined in vector.cpp for every lane type.
-// Each records one instruction of the extension type `simd.vec<T,N>` with the
-// lane count of this CPU.
-// ============================================================================
-
 namespace detail {
 
-/// A vector value; its in-memory representation has room for the widest instance.
+/// The element types with vectors.
+template <typename T>
+concept VectorElement = std::same_as<T, float> || std::same_as<T, double> || std::same_as<T, int32_t> ||
+                        std::same_as<T, int64_t> || std::same_as<T, uint32_t> || std::same_as<T, uint64_t>;
+
+/// The value of a vector; its form in memory has room for the widest instance.
 template <typename T>
 using VecValue = ext::ExtensionValue<vector_data<T, vec<T>::max_lanes>>;
 
-template <typename T>
-VecValue<T> vec_add(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_sub(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_mul(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_min(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_max(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_eq(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_ne(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_lt(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_le(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_gt(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_ge(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_and(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_or(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_xor(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_abs(const VecValue<T>& a);
-template <typename T>
-VecValue<T> vec_neg(const VecValue<T>& a);
-template <typename T>
-VecValue<T> vec_blend(const VecValue<T>& mask, const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_load(const val<const T*>& ptr);
-template <typename T>
-VecValue<T> vec_broadcast(const val<T>& scalar);
-template <typename T>
-VecValue<T> vec_gather(const val<const T*>& base, const val<const int32_t*>& indices);
-template <typename T>
-VecValue<T> vec_insert(const VecValue<T>& v, const val<T>& value, const val<int32_t>& lane);
-template <typename T>
-val<T> vec_reduce_add(const VecValue<T>& a);
-template <typename T>
-val<T> vec_reduce_min(const VecValue<T>& a);
-template <typename T>
-val<T> vec_reduce_max(const VecValue<T>& a);
-template <typename T>
-val<T> vec_extract(const VecValue<T>& v, const val<int32_t>& lane);
-template <typename T>
-void vec_store(const val<T*>& ptr, const VecValue<T>& v);
-template <typename T>
-void vec_scatter(const val<T*>& base, const val<const int32_t*>& indices, const VecValue<T>& data);
-template <typename T>
-val<int32_t> vec_compress_store(const val<T*>& dst, const VecValue<T>& mask, const VecValue<T>& data);
-template <typename T>
-VecValue<T> vec_div(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_shuffle(const VecValue<T>& a, const VecValue<T>& b, const int32_t* lanes);
-/// The value at an address aligned to the size of the vector.
-template <typename T>
-VecValue<T> vec_at(const val<typename VecValue<T>::data_type*>& ptr);
-template <typename T>
-VecValue<T> vec_fma(const VecValue<T>& a, const VecValue<T>& b, const VecValue<T>& c);
-template <typename T>
-VecValue<T> vec_shl(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_shr(const VecValue<T>& a, const VecValue<T>& b);
-template <typename T>
-VecValue<T> vec_lshr(const VecValue<T>& a, const VecValue<T>& b);
+/// The operations on two vectors, lane by lane.
+enum class VectorBinary : uint8_t { Add, Sub, Mul, Div, Min, Max, And, Or, Xor, Shl, Shr, ShrLogical };
+enum class VectorCompare : uint8_t { Eq, Ne, Lt, Le, Gt, Ge };
+enum class VectorReduce : uint8_t { Add, Min, Max };
 
 } // namespace detail
 
 // ============================================================================
 // val<vec<T>> — SIMD vector specialization of val<T>.
 //
-// The lane count is detected at runtime from CPU capabilities.
-// Integrates with the Nautilus tracing and compilation pipeline.
+// The lane count is detected at runtime from CPU capabilities. In a trace each
+// method records the vector operations of the plugin (docs/simd.md), the same
+// that the loop vectorizer writes; without a tracer it computes the lanes in C++.
 //
 // Usage:
 //   auto v = val<vec<float>>::Load(ptr);
@@ -151,8 +88,11 @@ VecValue<T> vec_lshr(const VecValue<T>& a, const VecValue<T>& b);
 
 template <typename T>
 class val<vec<T>> {
-	using max_data_type = vector_data<T, vec<T>::max_lanes>;
-	using ptr_type = val<max_data_type*>;
+	static_assert(detail::VectorElement<T>, "vectors have lanes of float, double or 32- and 64-bit integers");
+	using Binary = detail::VectorBinary;
+	using Compare = detail::VectorCompare;
+	using Value = detail::VecValue<T>;
+	using ptr_type = val<typename Value::data_type*>;
 
 public:
 	using raw_type = vec<T>;
@@ -163,247 +103,262 @@ public:
 		return vec<T>::Lanes();
 	}
 
-	/// The vector at `ptr`, which has to be aligned to the size of the vector; `Load` takes any pointer to elements.
-	explicit val(ptr_type ptr) : value_(detail::vec_at<T>(ptr)) {
-	}
-	/// Wraps the result of an operation.
-	explicit val(detail::VecValue<T> value) : value_(std::move(value)) {
-	}
+	/// The vector at `ptr`, as `Load` of its first lane.
+	explicit val(ptr_type ptr);
 
 	/// The address of a copy of the lanes in memory: a stack slot of the traced function, or the storage of this object
 	/// outside a trace (valid as long as the object is). For advanced use.
-	ptr_type Data() const {
-		return value_.address();
-	}
-	/// The value as an operand of the operations in `detail`.
-	const detail::VecValue<T>& Value() const {
-		return value_;
-	}
+	ptr_type Data() const;
 
 	// -- Load / Store --------------------------------------------------------
 
 	/// Load a vector from contiguous memory.
-	static val Load(val<const T*> ptr) {
-		return val(detail::vec_load<T>(ptr));
-	}
+	static val Load(val<const T*> ptr);
 
 	/// Store this vector to contiguous memory.
-	void Store(val<T*> ptr) const {
-		detail::vec_store<T>(ptr, value_);
-	}
+	void Store(val<T*> ptr) const;
 
 	/// Broadcast a scalar value to all lanes.
-	static val Broadcast(val<T> scalar) {
-		return val(detail::vec_broadcast<T>(scalar));
-	}
+	static val Broadcast(val<T> scalar);
 
 	/// Gather: load elements from non-contiguous memory locations.
 	/// Loads base[indices[0]], base[indices[1]], ..., base[indices[N-1]].
 	template <typename IdxT = int32_t>
 	static val Gather(val<const T*> base, val<const IdxT*> indices) {
 		static_assert(std::is_same_v<IdxT, int32_t>, "Index type must be int32_t");
-		return val(detail::vec_gather<T>(base, indices));
+		return gather(base, indices);
 	}
 
 	/// Scatter: store elements to non-contiguous memory locations.
-	/// Stores lane i to base[indices[i]].
+	/// Stores lane i to base[indices[i]], lane by lane: the last one stays if an index occurs twice.
 	template <typename IdxT = int32_t>
 	void Scatter(val<T*> base, val<const IdxT*> indices) const {
 		static_assert(std::is_same_v<IdxT, int32_t>, "Index type must be int32_t");
-		detail::vec_scatter<T>(base, indices, value_);
+		scatter(base, indices);
 	}
 
 	/// Compress-store: write only the lanes whose mask bit is set, packed
 	/// contiguously starting at dst, and return the number of elements written
 	/// (the popcount of the mask). A lane is active when its mask element is
 	/// non-zero — pass a mask produced by a comparison (operator<, ==, ...).
-	/// This is the core primitive for stream compaction / filtering and lowers
-	/// to llvm.masked.compressstore (AVX-512 vcompressps/vpcompressd) on the
-	/// MLIR backend.
-	val<int32_t> CompressStore(val<T*> dst, val<vec<T>> mask) const {
-		return detail::vec_compress_store<T>(dst, mask.value_, value_);
-	}
+	/// This is the core primitive for stream compaction / filtering.
+	val<int32_t> CompressStore(val<T*> dst, const val& mask) const;
 
 	/// Two-source shuffle: lane i of the result is lane idx[i] of the concatenation (a, b), i.e.
 	/// a[idx[i]] for idx[i] < Lanes(), else b[idx[i] - Lanes()]. `idx` is a host table of at least
-	/// Lanes() entries in [0, 2 * Lanes()); it is read while the function is traced and becomes a
-	/// constant of the operation (the mask of an LLVM shufflevector on the MLIR backend: vpermt2d /
-	/// tbl). With the 0.3 tracer the compiled code reads it, and it must stay valid.
-	static val Shuffle(val a, val b, const int32_t* idx) {
-		return val(detail::vec_shuffle<T>(a.value_, b.value_, idx));
-	}
+	/// Lanes() entries in [0, 2 * Lanes()); it is read during the call, and the lanes are constants of the
+	/// compiled code. With the 0.3 tracer the compiled code reads it, and it must stay valid.
+	static val Shuffle(const val& a, const val& b, const int32_t* idx);
 
 	// -- Lane access ---------------------------------------------------------
 
-	/// Extract a single lane by index, which is taken modulo the lane count.
-	val<T> Get(val<int32_t> idx) const {
-		return detail::vec_extract<T>(value_, idx);
+	/// Extract a single lane by index, which is taken modulo the lane count. An index that is known when the code is
+	/// traced costs less than one of the running code.
+	template <std::integral I>
+	val<T> Get(I idx) const {
+		return get(static_cast<uint32_t>(static_cast<size_t>(idx) % Lanes()));
 	}
+	val<T> Get(val<int32_t> idx) const;
 
-	/// Return a new vector with one lane replaced; the index is taken modulo the lane count.
-	val Set(val<int32_t> idx, val<T> value) const {
-		return val(detail::vec_insert<T>(value_, value, idx));
+	/// Return a new vector with one lane replaced; the index as for Get.
+	template <std::integral I>
+	val Set(I idx, val<T> value) const {
+		return set(static_cast<uint32_t>(static_cast<size_t>(idx) % Lanes()), value);
 	}
+	val Set(val<int32_t> idx, val<T> value) const;
 
 	// -- Unary operations ----------------------------------------------------
 
-	/// Element-wise absolute value.
-	val Abs() const {
-		return val(detail::vec_abs<T>(value_));
-	}
+	/// Element-wise absolute value; the smallest integer stays itself.
+	val Abs() const;
 
 	// -- Reductions (return scalar val<T>) -----------------------------------
+	// Floats are joined half by half on every backend: lane k with lane k + Lanes() / 2, and so on.
 
 	/// Sum all lanes.
 	val<T> ReduceAdd() const {
-		return detail::vec_reduce_add<T>(value_);
+		return reduce(detail::VectorReduce::Add);
 	}
 
 	/// Minimum across all lanes.
 	val<T> ReduceMin() const {
-		return detail::vec_reduce_min<T>(value_);
+		return reduce(detail::VectorReduce::Min);
 	}
 
 	/// Maximum across all lanes.
 	val<T> ReduceMax() const {
-		return detail::vec_reduce_max<T>(value_);
+		return reduce(detail::VectorReduce::Max);
 	}
 
 	// -- Arithmetic operators ------------------------------------------------
 
 	friend val operator+(const val& a, const val& b) {
-		return val(detail::vec_add<T>(a.value_, b.value_));
+		return binary(Binary::Add, a, b);
 	}
 	friend val operator-(const val& a, const val& b) {
-		return val(detail::vec_sub<T>(a.value_, b.value_));
+		return binary(Binary::Sub, a, b);
 	}
 	friend val operator*(const val& a, const val& b) {
-		return val(detail::vec_mul<T>(a.value_, b.value_));
+		return binary(Binary::Mul, a, b);
 	}
+	/// Integer lanes: a zero divisor, and the minimum divided by -1, throw ArithmeticException.
 	friend val operator/(const val& a, const val& b) {
-		return val(detail::vec_div<T>(a.value_, b.value_));
+		return binary(Binary::Div, a, b);
 	}
 	friend val operator-(const val& a) {
-		return val(detail::vec_neg<T>(a.value_));
+		return a.negated();
 	}
 
 	// -- Compound assignment -------------------------------------------------
 
 	val& operator+=(const val& other) {
-		*this = *this + other;
-		return *this;
+		return *this = *this + other;
 	}
 	val& operator-=(const val& other) {
-		*this = *this - other;
-		return *this;
+		return *this = *this - other;
 	}
 	val& operator*=(const val& other) {
-		*this = *this * other;
-		return *this;
+		return *this = *this * other;
 	}
 	val& operator/=(const val& other) {
-		*this = *this / other;
-		return *this;
+		return *this = *this / other;
 	}
 
 	// -- Comparison operators (return element-wise mask vectors) --------------
 
 	friend val operator==(const val& a, const val& b) {
-		return val(detail::vec_eq<T>(a.value_, b.value_));
+		return compare(Compare::Eq, a, b);
 	}
 	friend val operator!=(const val& a, const val& b) {
-		return val(detail::vec_ne<T>(a.value_, b.value_));
+		return compare(Compare::Ne, a, b);
 	}
 	friend val operator<(const val& a, const val& b) {
-		return val(detail::vec_lt<T>(a.value_, b.value_));
+		return compare(Compare::Lt, a, b);
 	}
 	friend val operator<=(const val& a, const val& b) {
-		return val(detail::vec_le<T>(a.value_, b.value_));
+		return compare(Compare::Le, a, b);
 	}
 	friend val operator>(const val& a, const val& b) {
-		return val(detail::vec_gt<T>(a.value_, b.value_));
+		return compare(Compare::Gt, a, b);
 	}
 	friend val operator>=(const val& a, const val& b) {
-		return val(detail::vec_ge<T>(a.value_, b.value_));
+		return compare(Compare::Ge, a, b);
 	}
 
 	// -- Bitwise operators ---------------------------------------------------
 
 	friend val operator&(const val& a, const val& b) {
-		return val(detail::vec_and<T>(a.value_, b.value_));
+		return binary(Binary::And, a, b);
 	}
 	friend val operator|(const val& a, const val& b) {
-		return val(detail::vec_or<T>(a.value_, b.value_));
+		return binary(Binary::Or, a, b);
 	}
 	friend val operator^(const val& a, const val& b) {
-		return val(detail::vec_xor<T>(a.value_, b.value_));
+		return binary(Binary::Xor, a, b);
 	}
 
 	// -- Shift operators (integer types only) --------------------------------
+	// The amounts count modulo the width of a lane.
 
 	friend val operator<<(const val& a, const val& b)
 	    requires std::is_integral_v<T>
 	{
-		return val(detail::vec_shl<T>(a.value_, b.value_));
+		return binary(Binary::Shl, a, b);
+	}
+
+	friend val operator>>(const val& a, const val& b)
+	    requires std::is_integral_v<T>
+	{
+		return binary(Binary::Shr, a, b);
 	}
 
 	/// Logical (zero-filling) right shift by per-lane amounts; `>>` is arithmetic for signed lanes.
 	val ShrLogical(const val& b) const
 	    requires std::is_integral_v<T>
 	{
-		return val(detail::vec_lshr<T>(value_, b.value_));
-	}
-
-	friend val operator>>(const val& a, const val& b)
-	    requires std::is_integral_v<T>
-	{
-		return val(detail::vec_shr<T>(a.value_, b.value_));
+		return binary(Binary::ShrLogical, *this, b);
 	}
 
 	val& operator<<=(const val& other)
 	    requires std::is_integral_v<T>
 	{
-		*this = *this << other;
-		return *this;
+		return *this = *this << other;
 	}
 
 	val& operator>>=(const val& other)
 	    requires std::is_integral_v<T>
 	{
-		*this = *this >> other;
-		return *this;
+		return *this = *this >> other;
 	}
 
+	// -- What the free functions below do ------------------------------------
+
+	static val Min(const val& a, const val& b) {
+		return binary(Binary::Min, a, b);
+	}
+	static val Max(const val& a, const val& b) {
+		return binary(Binary::Max, a, b);
+	}
+	static val Fma(const val& a, const val& b, const val& c)
+	    requires std::is_floating_point_v<T>
+	{
+		return fma(a, b, c);
+	}
+	static val Blend(const val& mask, const val& a, const val& b);
+
 private:
-	detail::VecValue<T> value_;
+	struct Access; // the implementation (vector.cpp)
+
+	explicit val(Value value) : value_(std::move(value)) {
+	}
+
+	Value value_;
+
+	static val gather(val<const T*> base, val<const int32_t*> indices);
+	void scatter(val<T*> base, val<const int32_t*> indices) const;
+	val<T> get(uint32_t lane) const;
+	val set(uint32_t lane, val<T> value) const;
+	val negated() const;
+	val<T> reduce(detail::VectorReduce how) const;
+	static val binary(Binary op, const val& a, const val& b);
+	static val compare(Compare how, const val& a, const val& b);
+	static val fma(const val& a, const val& b, const val& c);
 };
+
+extern template class val<vec<float>>;
+extern template class val<vec<double>>;
+extern template class val<vec<int32_t>>;
+extern template class val<vec<int64_t>>;
+extern template class val<vec<uint32_t>>;
+extern template class val<vec<uint64_t>>;
 
 // ============================================================================
 // Top-level convenience functions
 // ============================================================================
 
-/// Element-wise minimum.
+/// Element-wise minimum: b where b < a, else a.
 template <typename T>
-val<vec<T>> Min(val<vec<T>> a, val<vec<T>> b) {
-	return val<vec<T>>(detail::vec_min<T>(a.Value(), b.Value()));
+val<vec<T>> Min(const val<vec<T>>& a, const val<vec<T>>& b) {
+	return val<vec<T>>::Min(a, b);
 }
 
-/// Element-wise maximum.
+/// Element-wise maximum: b where a < b, else a.
 template <typename T>
-val<vec<T>> Max(val<vec<T>> a, val<vec<T>> b) {
-	return val<vec<T>>(detail::vec_max<T>(a.Value(), b.Value()));
+val<vec<T>> Max(const val<vec<T>>& a, const val<vec<T>>& b) {
+	return val<vec<T>>::Max(a, b);
 }
 
-/// Fused multiply-add: a * b + c.
+/// Fused multiply-add: a * b + c, rounded once.
 template <typename T>
-val<vec<T>> Fma(val<vec<T>> a, val<vec<T>> b, val<vec<T>> c) {
-	return val<vec<T>>(detail::vec_fma<T>(a.Value(), b.Value(), c.Value()));
+    requires std::is_floating_point_v<T>
+val<vec<T>> Fma(const val<vec<T>>& a, const val<vec<T>>& b, const val<vec<T>>& c) {
+	return val<vec<T>>::Fma(a, b, c);
 }
 
-/// Select elements: where mask bits are set take a, otherwise take b.
+/// Select elements: a where the bits of the mask are not all zero, otherwise b.
 template <typename T>
-val<vec<T>> Blend(val<vec<T>> mask, val<vec<T>> a, val<vec<T>> b) {
-	return val<vec<T>>(detail::vec_blend<T>(mask.Value(), a.Value(), b.Value()));
+val<vec<T>> Blend(const val<vec<T>>& mask, const val<vec<T>>& a, const val<vec<T>>& b) {
+	return val<vec<T>>::Blend(mask, a, b);
 }
 
 // ============================================================================

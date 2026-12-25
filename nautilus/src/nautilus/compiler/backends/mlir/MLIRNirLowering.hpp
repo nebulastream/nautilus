@@ -15,8 +15,9 @@
 
 namespace nautilus::compiler::mlir {
 
-/// The hook for the types and operations of extensions (M6.5 maps `!simd.vec` and friends through it): the MLIR type
-/// of an extension `TypeId`, and the lowering of an extension instruction. Nothing is registered by the core.
+/// The hook for the types and operations of extensions (the SIMD plugin maps `!simd.vec` and friends through it): the
+/// MLIR type of an extension `TypeId`, and the lowering of an extension instruction. Plugins register theirs from
+/// static initializers, before the first engine.
 class NirExtensionHooks {
 public:
 	using TypeMapper = std::function<::mlir::Type(::mlir::MLIRContext&)>;
@@ -36,6 +37,9 @@ private:
 	std::unordered_map<uint8_t, TypeMapper> types_;
 	std::unordered_map<uint16_t, OpLowering> ops_;
 };
+
+/// Whether the value is the constant null pointer, as `ptr.const null` is lowered.
+bool isNullPointer(::mlir::Value pointer);
 
 /// The MLIR module of a NIR module and the native functions it calls: the JIT resolves `proxySymbols[i]` to
 /// `proxyAddresses[i]`.

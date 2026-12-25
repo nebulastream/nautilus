@@ -7,7 +7,7 @@ description: Add an extension type, an extension operation or an intrinsic to Na
 
 Background: `docs/plans/nautilus-0.4/04-extensions.md` (design), `docs/plans/nautilus-0.4/13-nir-spec.md` §4.6.1 and
 §5.11 (format). Copy from the plugin nearest to yours: `plugins/builtin/src/int128/int128.cpp` (a type of two 64-bit parts),
-`plugins/simd/src/vector.cpp` (a parameterized type in a slot), `plugins/builtin/src/overflow/overflow.cpp` (operations on
+`plugins/simd/src/vector/VectorOps.cpp` (a parameterized type, operations for every instance of it, and a pass that expands them), `plugins/builtin/src/overflow/overflow.cpp` (operations on
 core types), `plugins/specialization/src/assume.cpp` (operations without a result).
 
 ## 1. Which kind
@@ -16,6 +16,7 @@ core types), `plugins/specialization/src/assume.cpp` (operations without a resul
 |---|---|---|
 | a runtime function that a backend may inline | an intrinsic, `ext::registerIntrinsicFor` | may throw; NIR sees a call with attributes |
 | an operation that is merged, hoisted, folded or dropped | an operation, `ExtensionRegistry::registerOp` | never throws and is never a terminator |
+| a name for the C and Rust APIs, if a call needs flags, immediates or several operations | a composed operation, `ExtensionRegistry::registerComposedOp` | exists only while code is recorded (04 §3.3.1); `plugins/simd/src/NamedOperations.cpp` |
 | a value of a new layout | a type, `ExtensionRegistry::registerType` | at most 240 of them in a process |
 | a rewrite of whole functions | a pass, `ExtensionRegistry::registerPass` | see `plugins/AGENTS.md` |
 
@@ -32,7 +33,8 @@ From a static initializer: the first engine, parse or image load freezes the reg
 - [ ] `TypeInfo::regClass`: `MultiPart` with `parts` 64-bit words, which the expansions work on, or a slot type (`Vector`, …)
       whose values are addresses after legalization.
 - [ ] `ExtOpInfo::sig` states the operand and result types; `shape` the fields that hold them.
-- [ ] The **native fallback defines the semantics**. It has the pointer convention: `void f(R* out, const A* a, int64_t b)`,
+- [ ] The **native fallback defines the semantics**. (An operation without one, nor an `expand`, needs a required pass at
+      `legalization` that replaces it where a target lacks it, and `ExtOpInfo::legalizedByPass`; see `simd.legalize`.) It has the pointer convention: `void f(R* out, const A* a, int64_t b)`,
       with a pointer for each value of an extension type and the result first. `out` never aliases an operand.
 - [ ] `traits`: `TraitPure` only if the result depends on the operands alone and an unused one may be dropped;
       `TraitCommutative` only if swapping gives the same bits. An operation that reads or writes memory sets `effects`.
@@ -57,7 +59,8 @@ Every backend runs the operation without more work: from the handler, else the e
 - `mlir`: `NirExtensionHooks::registerType` for the type, then `registerExtensionLowerings`
   (`nautilus/src/nautilus/compiler/backends/mlir/intrinsics/MLIRExtensionLowering.hpp`), operands to result.
 - `asmjit`: a handler for the address of the fallback (`AsmJitIntrinsicPlugin`), whose arguments are addresses. Return
-  `false` if the CPU lacks the instruction. Write the x86-64 and the AArch64 variant.
+  `false` if the CPU lacks the instruction. Write the x86-64 and the AArch64 variant. Values in registers need an
+  `ExtensionLowering` (`AsmJitExtensionLowering.hpp`), as `plugins/simd/src/backends/` has.
 - `tbc` and `cpp` have no handlers: write an `expand` if the call is too slow there.
 - [ ] Call the registration from `include/nautilus/<name>/plugin.hpp` as well as from the plugin's `PluginInit.cpp`: a static
       link drops the latter.

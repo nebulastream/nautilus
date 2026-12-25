@@ -23,6 +23,10 @@ struct LLVMBackendHooks {
 	// optimizer pipeline is applied.
 	std::function<void(llvm::Module&)> preOptModuleTransform;
 
+	// Runs once after the LLVM optimizer pipeline, on what the code generator
+	// gets: the place to rewrite what the code generator compiles wrong.
+	std::function<void(llvm::Module&)> postOptModuleTransform;
+
 	// Invoked inside the JIT's symbol-map closure. The contributor adds
 	// (name, address) pairs into the ORC symbol map.
 	std::function<void(const SymbolContributor&)> jitSymbolContributor;

@@ -6,7 +6,7 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
 | Plugin | What it adds |
 |---|---|
 | `std` | `val`-aware wrappers of standard-library functions (`docs/std-plugin.md`) |
-| `simd` | `val<vec<T>>` vector types and operations (`docs/simd.md`) |
+| `simd` | vector types and operations on NIR, `val<vec<T>>` (`docs/simd.md`) and the loop vectorizer (`docs/vectorization.md`) that write them |
 | `builtin` | prefetch, overflow-checked arithmetic, 128-bit integers (`docs/builtin.md`) |
 | `specialization` | `assume` hints, profiles and speculative, self-specializing functions (`docs/specialization.md`) |
 | `inlining` | LLVM-level inlining for the MLIR backend (needs MLIR) |
@@ -25,10 +25,10 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
   their operations and the overflow checks are extension operations. The `extension-plugin` skill is the
   checklist for another one. A backend without a handler runs the expansion or calls the native fallback.
 - The fallback defines what an operation computes, bit for bit (NaN operands and shift amounts included).
-  `plugins/simd/test/VectorEquivalenceTest.cpp` compares every operation with it in three modes.
+  `plugins/simd/test/VectorEquivalenceTest.cpp` compares every method of `val<vec<T>>` with its fallback in three modes.
 - A plugin change must pass its tests on every backend it has a lowering for.
 - A plugin can add passes on NIR with `ExtensionRegistry::registerPass(PassInfo)` from a static initializer
-  (`nautilus/src/nautilus/extensions/PassInfo.hpp`): at `afterConversion` or `beforeLowering`, *required* (part of the program's meaning, runs in
+  (`nautilus/src/nautilus/extensions/PassInfo.hpp`): at `afterConversion`, `afterInlining`, `beforeLowering` or `legalization`, *required* (part of the program's meaning, runs in
   every compile) or *optional* (runs where the optional core passes run, not on the tier-0 compile of a promoted module).
   Registration after the first engine throws. See `nautilus/test/pass-tests/PluginPassTest.cpp`.
 - An extension operation or type that keeps a process address in its payload sets `portable = false` in its
@@ -38,6 +38,48 @@ by an `ENABLE_<NAME>_PLUGIN` option in the top-level `CMakeLists.txt`.
   without `AttrNoUnwind`, so it gets a capture thunk), and shift amounts are masked to the width. Ask the operation for
   the sign with `ext::isUnsignedOp`; the `plugins-no-signed-types` ctest rejects `Type::ui*`.
 - State what a callee does with `invoke<no_throw, ...>` (`nautilus/effects.hpp`); see `docs/functions.md`.
+
+## The SIMD plugin
+
+One set of vector operations ([13 §5.12](../docs/plans/nautilus-0.4/13-nir-spec.md)) with two front ends. The core knows
+nothing about vectors: a program without the plugin has no types, no operations and no passes for them.
+
+| Path | Content |
+|---|---|
+| `plugins/simd/src/vector/VectorOps.*` | the types, the operations, their verifier, and the intrinsics that expansions call |
+| `plugins/simd/src/vector/Vectorize.cpp` | the loop vectorizer (`simd.vectorize`): recognizes a loop once, refuses it or writes the vector loop into the function. The comment at the top is the design |
+| `plugins/simd/src/vector/LegalizeVectors.cpp`, `plugins/simd/src/vector/VectorTarget.*` | expands what a target does not lower; which operations those are and how wide its vectors are |
+| `plugins/simd/src/vector/VectorsInMemory.*`, `plugins/simd/src/vector/VectorFunctions.*` | the expansion for `tbc`: vectors in slots of the frame and one call of a native function per operation. A new operation needs its function there |
+| `plugins/simd/src/backends/` | the lowerings for `mlir` (`vector` and LLVM intrinsics), x86-64 (AVX-512 and AVX2) and AArch64 (NEON) |
+| `plugins/simd/src/VectorRecorder.hpp` | which operations each method of `val<vec<T>>` records; `NamedOperations.cpp` has them by name for the C API (`simd.add_f32x8`), and Rust uses those |
+| `plugins/simd/src/vector.cpp`, `plugins/simd/src/VectorFallbacks.hpp` | `val<vec<T>>` on the recorder, and the fallbacks that it calls outside of a trace and in the 0.3 pipeline |
+
+- **A new operation** needs: the row in the spec, `VectorOps.cpp`, a case in the reference evaluator of the tests
+  (`plugins/simd/test/common/VectorEval.hpp`), an expansion, the lowerings with `VectorTarget::legal` (a lowering must do what
+  `legal` promises), and a case in `VectorOpsBackendTest.cpp`, which runs every operation on every shape and backend.
+- **`val<vec<T>>` computes the same bits everywhere.** The fallbacks define them; `VectorValueTest.cpp` and
+  `VectorEquivalenceTest.cpp` compare them with every backend, for NaN, `-0.0`, the smallest integers and huge shifts too.
+- **The library `nautilus-simd-nir`** (operations, passes, evaluator tests) needs no engine and no backend; keep it so.
+- **The vectorizer changes no result.** Not the order of a float sum, not a byte outside of what the scalar loop
+  writes, not an access that a branch guards. A new pattern needs a kernel in `plugins/simd/test/common/VectorKernels.hpp`,
+  which runs against the evaluator with random, short and overlapping columns (`VectorizeTest.cpp`) and on every backend
+  (`VectorizeBackendTest.cpp`). Check that a test notices when you remove the check that you added.
+  An access that must not happen shows only when it traps: extend the test with unmapped pages in
+  `VectorizeBackendTest.cpp` with it.
+- **`simd.end` is a hint.** Passes after the vectorizer may move vectors across it; `LegalizeVectors.cpp`, which runs
+  last, drops it where a vector is live. Do not rely on its position in between.
+- **512-bit operations slow down scalar float adds beside them** (Intel, port 1 closed), so loops with an ordered float
+  sum use at most 32 bytes. Measure with 0%, 1%, 50%, 99% and 100% of the rows kept: each has its own bottleneck.
+- **The pass runs where compile time counts.** Look at a loop once, keep per-value data in the flat tables of `Table.hpp`
+  and refuse a loop before writing any code for it. Measure a change with callgrind (skill `perf-investigation`).
+- **A loop that vectors make slower stays scalar** (`judge` in `Vectorize.cpp`): `VectorTarget::slowLanes` names CPUs without
+  masked and compressing accesses (NEON), `vectorizesItself` the backend that does simple loops as well (`mlir`). Check a
+  change with `nautilus-simd-speed`; CI prints its table for ARM. `simd.isa=neon` turns the first rule off for tests.
+- **A new operation in a step needs a cost** (`costOf`): `findSkip` leaves a step early if no row passes a filter and what
+  follows is worth the branch. Measure at 0%, 3%, 10% and 25% of the rows kept: the branch is mispredicted most at 10%.
+- **Masks are cheap, not free:** build them with `maskAnd` and `maskOr`, which leave out what cannot change a mask.
+- **Reference IR** (`plugins/simd/test/reference-ir*`, `-DENABLE_LLVM_IR_TEST=ON`): delete the changed files, run
+  `nautilus-simd-llvm-ir-test` twice, read the diff, and commit them on their own.
 
 ## The specialization plugin
 
@@ -105,6 +147,6 @@ the runtime. Kernels exist in the NIR pipeline only; with `tracing.nirTracer=fal
 - A safe function must not be able to cause undefined behavior, in the program or in the compiled code. If the caller has to
   promise something, it is `unsafe`.
 - A type of a plugin (`simd.vec<T,N>`, `builtin.i128`) has a Rust type of its own that holds the value, a variable for it, and
-  methods that call the operations by name (`plugins/extension.rs`). What may throw is an intrinsic of the plugin instead.
+  methods that call the operations by name (`plugins/extension.rs`; a composed operation if one is not enough, 04 §3.3.1). What may throw is an intrinsic of the plugin instead.
 - Tests run each case on every backend that the library has (`tests/common/mod.rs`). A library with MLIR finds more:
   the lowerings of the plugins are used there only.

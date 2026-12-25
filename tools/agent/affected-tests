@@ -39,7 +39,7 @@ API_COMPAT = "nautilus-api-compat-tests"
 LLVM_IR = "nautilus-llvm-ir-test"
 PLUGINS = {
     "std": ["nautilus-std-tests"],
-    "simd": ["nautilus-simd-tests"],
+    "simd": ["nautilus-simd-tests", "nautilus-simd-nir-tests"],
     "builtin": ["nautilus-builtin-tests"],
     "specialization": ["nautilus-specialization-tests"],
     "inlining": ["nautilus-inlining-tests"],
@@ -221,7 +221,7 @@ def self_test():
         (["nautilus/src/nautilus/common/Arena.cpp"], [COMMON, EXECUTION], [FORMAT_CHECK]),
         (["nautilus/include/nautilus/val.hpp"], ALL, [FORMAT_CHECK]),
         (["plugins/std/src/string.cpp"], ["nautilus-std-tests"], [FORMAT_CHECK]),
-        (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-tests"], [FORMAT_CHECK]),
+        (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK]),
         (["plugins/cache/src/Cache.cpp"], ["nautilus-cache-tests", "nautilus-cache-gpu-tests"], [FORMAT_CHECK]),
         (["plugins/lint/src/LintModule.cpp"], ["nautilus-lint-tests"], [FORMAT_CHECK]),
         (["nautilus/test/nir-tests/compat/0.4.0/calls.nart"], [EXECUTION], []),
@@ -229,7 +229,7 @@ def self_test():
         (["nautilus/test/data/after_constant_folding/x.ir"], [TRACING], []),
         (["nautilus/test/data/nir-conformance/a.nir"], [NIR], []),
         (["plugins/rust/nautilus-jit/src/val.rs"], [], [RUST_TEST]),
-        (["plugins/simd/include/nautilus/c/simd.h"], ["nautilus-simd-tests"], [FORMAT_CHECK, RUST_BINDINGS, RUST_TEST]),
+        (["plugins/simd/include/nautilus/c/simd.h"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK, RUST_BINDINGS, RUST_TEST]),
         (["AGENTS.md"], [], [DOC_CHECK]),
         (["docs/getting-started.md"], [], [DOC_EXAMPLES]),
         (["docs/plans/nautilus-0.4/00-overview.md"], [], []),

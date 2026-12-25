@@ -5,6 +5,7 @@
 #include "nautilus/compiler/backends/asmjit/A64MemOffsetLegalizationPass.hpp"
 #include "nautilus/compiler/backends/asmjit/A64PostRAPeepholePass.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitCodeMarks.hpp"
+#include "nautilus/compiler/backends/asmjit/AsmJitExtensionLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitStackSlot.hpp"
 #include "nautilus/compiler/backends/asmjit/LoopInvariants.hpp"
@@ -169,6 +170,7 @@ struct Fn {
 	std::vector<uint8_t> converted;    ///< a block that was lowered into the branch that enters it (tryConvertIf)
 	uint32_t pendingChecks = 0;        ///< the calls after which a pending exception is looked for
 	bool hasLoop = false;
+	bool hasExtensions = false;  ///< uses extension operations
 	Gp exceptionFrame;           ///< the exception frame of this activation, if it is read once at the entry
 	std::vector<uint8_t> shared; ///< a block that is lowered twice (tail duplication): its values share registers
 	std::vector<Label> labels;
@@ -182,12 +184,13 @@ struct Fn {
 	std::optional<AsmReg> inlineResult;
 };
 
-class Lowerer {
+class Lowerer final : private ExtensionOperands {
 public:
 	Lowerer(const nir::Module& module, CodeHolder& code, const engine::Options& options,
 	        CompilationStatistics* statistics, const AsmJitIntrinsicManager& intrinsics,
 	        const nirbackend::HostEnvironment& host)
-	    : m_(module), cc(&code), intrinsics_(intrinsics), host_(host), statistics_(statistics) {
+	    : m_(module), cc(&code), intrinsics_(intrinsics), host_(host), statistics_(statistics),
+	      extensions_(module, cc, *this, options) {
 		if (CodeMarks::wanted(options)) {
 			marks_.attach(cc);
 		}
@@ -297,6 +300,7 @@ private:
 	std::vector<int8_t> handled_; // per callee: -1 unknown, else whether a handler expands calls of it
 	const nirbackend::HostEnvironment& host_;
 	CompilationStatistics* statistics_;
+	ModuleExtensions extensions_;
 
 	CodeMarks marks_;
 	std::vector<FuncNode*> nodes_;
@@ -357,6 +361,26 @@ private:
 			return f_->constBits[r];
 		}
 		return std::nullopt;
+	}
+
+	// what the extension lowerings read
+	Gp gpOperand(Ref r) override {
+		return gp(r);
+	}
+	Vec floatOperand(Ref r) override {
+		return vec(r);
+	}
+	const BaseReg& extensionOperand(Ref r) override {
+		return regOf(r);
+	}
+	Mem addressOperand(Ref r, uint32_t /*size*/) override {
+		return a64::ptr(gp(r));
+	}
+	std::optional<uint64_t> constantOperand(Ref r) const override {
+		return constOf(r);
+	}
+	TypeId operandType(Ref r) const override {
+		return typeOfRef(r);
 	}
 
 	Gp gpConst(uint64_t bits) {
@@ -484,7 +508,9 @@ private:
 		const auto id = F().blocks[b].first + k;
 		if (!F().regs[id].isValid()) {
 			const auto t = static_cast<TypeId>(F().insts[id].type);
-			F().regs[id] = isFp(t) ? BaseReg(newVec(t)) : BaseReg(cc.newInt64());
+			F().regs[id] = nir::isExtension(t) ? extensions_.type(t).newRegister(t)
+			               : isFp(t)           ? BaseReg(newVec(t))
+			                                   : BaseReg(cc.newInt64());
 		}
 		return F().regs[id];
 	}
@@ -777,6 +803,13 @@ private:
 		markFusedCompares();
 		const auto& record = m_.functions[function];
 		cc.addFunc(nodes_[function]);
+		fn.hasExtensions =
+		    std::any_of(fn.insts.begin(), fn.insts.end(), [](const auto& inst) { return !nir::isCoreOp(inst.op); });
+		if (fn.hasExtensions) {
+			for (const auto& extension : extensions_) {
+				extension->beginFunction(nodes_[function], fn.insts);
+			}
+		}
 
 		fn.labels.reserve(fn.blocks.size());
 		for (size_t b = 0; b < fn.blocks.size(); ++b) {
@@ -820,6 +853,11 @@ private:
 			cc.bind(fn.exitLabel);
 			emitDefaultReturn(nir::typeOf(m_.signatures[record.signature].result));
 		}
+		if (fn.hasExtensions) {
+			for (const auto& extension : extensions_) {
+				extension->endFunction(nodes_[function]);
+			}
+		}
 		cc.endFunc();
 		f_ = nullptr;
 	}
@@ -839,6 +877,9 @@ private:
 			return;
 		}
 		f.nextBlock = blockAfter(b);
+		for (const auto& extension : extensions_) {
+			extension->beginBlock();
+		}
 		cc.bind(f.labels[b]);
 		const auto& block = f.blocks[b];
 		const uint32_t last = block.first + block.count - 1;
@@ -962,7 +1003,14 @@ private:
 			cc.b(exitLabel());
 			return;
 		default:
-			throw NotImplementedException("asmjit: extension operations are lowered with the extension opcode (M4.4)");
+			if (const BaseReg result = extensions_.operation(inst.op).lower(inst); !result.isValid()) {
+				return;
+			} else if (F().regs[id].isValid()) {
+				emitMoveRegs(F().regs[id], result); // a block that is lowered twice
+			} else {
+				F().regs[id] = result;
+			}
+			return;
 		}
 	}
 
@@ -2072,6 +2120,8 @@ private:
 	void emitMoveRegs(const BaseReg& dst, const BaseReg& src) {
 		if (dst.isGp()) {
 			cc.mov(dst.as<Gp>().x(), src.as<Gp>().x());
+		} else if (auto* extension = extensions_.ownerOf(dst)) {
+			extension->move(dst, src);
 		} else {
 			cc.fmov(dst.as<Vec>(), src.as<Vec>());
 		}
@@ -2124,7 +2174,11 @@ private:
 					continue;
 				}
 				const BaseReg dst = moves[i].dst;
-				BaseReg temp = dst.isGp() ? BaseReg(cc.newInt64()) : BaseReg(cc.newVecD());
+				auto* extension = extensions_.ownerOf(dst);
+				BaseReg temp = dst.isGp()             ? BaseReg(cc.newInt64())
+				               : extension != nullptr ? extension->newRegisterLike(dst)
+				               : dst.size() == 4      ? BaseReg(cc.newVecS())
+				                                      : BaseReg(cc.newVecD());
 				emitMoveRegs(temp, dst);
 				for (size_t j = 0; j < moves.size(); ++j) {
 					if (!done[j] && moves[j].src.id() == dst.id()) {
@@ -2349,7 +2403,8 @@ private:
 		uint32_t selects = 0;
 		for (size_t i = 0; i < yes.args.size(); ++i) {
 			if (yes.args[i] != no.args[i]) {
-				if (++selects > MAX_SELECTS || isFp(typeOfRef(yes.args[i]))) {
+				const auto type = typeOfRef(yes.args[i]);
+				if (++selects > MAX_SELECTS || isFp(type) || nir::isExtension(type)) {
 					return false;
 				}
 			}

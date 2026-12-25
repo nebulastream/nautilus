@@ -326,8 +326,8 @@ fn sum_of_squares(values: Slice<f32>) -> Val<f32> {
 }
 ```
 
-The number of lanes is that of the machine. Only the `mlir` backend keeps vectors in registers. The others mostly call a
-function for each operation ([details](simd.md#how-it-works)), so a loop with vectors can be slower there than one without.
+The number of lanes is that of the machine. The backends `mlir` and `asmjit` use its vector instructions. The others compute
+lane by lane ([details](simd.md#how-it-works)), so a loop with vectors can be slower there than one without.
 
 ### Specialization
 

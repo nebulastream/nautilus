@@ -243,6 +243,8 @@ NautilusType typeOf(nir::TypeWord word) noexcept;
 /// serves the stated one.
 uint32_t findIntrinsic(NautilusStringRef name);
 uint16_t findOperation(NautilusStringRef name);
+/// The name of several operations of a plugin (`ext::ComposedOpInfo`) that may throw or not, or null if it is none.
+const ext::ComposedOpInfo* findComposed(NautilusStringRef name, bool mayThrow);
 uint8_t findExtensionType(NautilusStringRef name);
 
 /// The options of @p options, or none for NULL.

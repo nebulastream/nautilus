@@ -12,6 +12,7 @@
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
+#include "nautilus/passes/Legalization.hpp"
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <stdexcept>
@@ -466,6 +467,39 @@ func export @f : (i64) -> i64 {
 			               CHECK(f(n) == expected(n));
 		               }
 	               });
+}
+
+TEST_CASE("extension types: a module is copied only for a backend that lacks something", "[extension]") {
+	const auto plain = parseModule(R"(nir 1.0
+func export @f : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+)");
+	const auto quads = parseModule(R"(nir 1.0
+func export @f : (ptr) -> i64 {
+^b0(%0: ptr):
+  %1 = load %0 : !exttest.quad align 8
+  %2 = exttest.quad_add %1, %1 : !exttest.quad
+  %3 = exttest.quad_sum %2 : i64
+  ret %3
+}
+)");
+	const auto sum = quads->insts[3].op;
+	passes::ExtensionTarget all {[](nir::TypeId) { return true; }, [](uint16_t) { return true; }, {}};
+	passes::ExtensionTarget noSum {[](nir::TypeId) { return true; }, [&](uint16_t op) { return op != sum; }, {}};
+	passes::ExtensionTarget noType {[](nir::TypeId) { return false; }, [](uint16_t) { return true; }, {}};
+	for (const auto& target : {all, noSum, noType, passes::ExtensionTarget {}}) {
+		CHECK(passes::supportsExtensions(*plain, target));
+		CHECK(passes::legalizedFor(plain, target) == plain);
+	}
+	CHECK(passes::legalizedFor(quads, all) == quads);
+	for (const auto& target : {noSum, noType, passes::ExtensionTarget {}}) {
+		CHECK_FALSE(passes::supportsExtensions(*quads, target));
+		const auto legal = passes::legalizedFor(quads, target);
+		CHECK(legal != quads);
+		CHECK(passes::supportsExtensions(*legal, target));
+	}
 }
 
 TEST_CASE("extension types: a backend that cannot pass one by value says so", "[extension]") {

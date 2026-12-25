@@ -15,6 +15,7 @@ add_executable(nautilus-nir-tests
         HashTest.cpp
         ImageConformanceTest.cpp
         ConversionTest.cpp
+        EvalTest.cpp
         PassTest.cpp
         PersistTest.cpp
         ArtifactTest.cpp

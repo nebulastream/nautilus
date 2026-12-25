@@ -1,63 +1,17 @@
-#include "nautilus/exceptions/ArithmeticException.hpp"
-#include "nautilus/extensions/IntrinsicRegistration.hpp"
-#include "vector_impl.hpp"
-#include <algorithm>
-#include <cstddef>
-#include <cstdint>
-#include <functional>
-#include <limits>
-#include <nautilus/function.hpp>
-#include <nautilus/vector.hpp>
-#include <string>
-#include <type_traits>
+// `val<vec<T>>`: in a trace, each method records operations of vector/VectorOps.hpp (VectorRecorder.hpp), the same that
+// the loop vectorizer writes; `simd.legalize` and the lowerings of the backends do the rest. Outside of a trace, and in
+// one of the 0.3 tracer, a method is a call of its fallback.
 
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
-#include <cpuid.h>
-#define NAUTILUS_X86 1
-#else
-#define NAUTILUS_X86 0
+#include "VectorFallbacks.hpp"
+#include "nautilus/static.hpp"
+#include "vector/VectorTarget.hpp"
+#include <nautilus/vector.hpp>
+#include <vector>
+#ifdef ENABLE_TRACING
+#include "VectorRecorder.hpp"
 #endif
 
 namespace nautilus {
-
-// ============================================================================
-// Runtime SIMD width detection.
-// Detects the widest SIMD register supported by the current CPU at runtime.
-// Result is cached after first call.
-// ============================================================================
-
-static size_t detect_simd_width() {
-#if NAUTILUS_X86
-	// Check for AVX-512F support (CPUID leaf 7, ECX=0, bit 16 of EBX)
-	unsigned int eax, ebx, ecx, edx;
-	if (__get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx)) {
-		if (ebx & (1u << 16)) { // AVX-512F
-			return 64;
-		}
-	}
-	// Check for AVX2 (CPUID leaf 7, ECX=0, bit 5 of EBX) or AVX (leaf 1, bit 28 of ECX)
-	if (__get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx)) {
-		if (ebx & (1u << 5)) { // AVX2
-			return 32;
-		}
-	}
-	if (__get_cpuid(1, &eax, &ebx, &ecx, &edx)) {
-		if (ecx & (1u << 28)) { // AVX
-			return 32;
-		}
-	}
-	return 16; // SSE2 (baseline for x86-64)
-#elif defined(__aarch64__) || defined(_M_ARM64)
-	return 16; // NEON is always 128-bit on AArch64
-#else
-	return 16; // conservative fallback
-#endif
-}
-
-static size_t hardwareSimdWidth() {
-	static const size_t width = detect_simd_width();
-	return width;
-}
 
 static size_t simd_width_override = 0;
 
@@ -65,7 +19,8 @@ size_t RuntimeSimdWidth() {
 	if (simd_width_override != 0) {
 		return simd_width_override;
 	}
-	return hardwareSimdWidth();
+	static const size_t width = simd::hostVectorBytes();
+	return width;
 }
 
 void SetSimdWidth(size_t widthInBytes) {
@@ -76,472 +31,327 @@ void ResetSimdWidth() {
 	simd_width_override = 0;
 }
 
-// ---- the fallbacks that are not in the header
-// --------------------------------------------------------------------------
-
-namespace simd {
-
-template <class T, size_t N>
-void Fallbacks<T, N>::div(V* out, const V* a, const V* b) {
-	eachLane(out, [&](size_t i) {
-		if constexpr (std::is_integral_v<T>) {
-			if (b->data[i] == 0 || (b->data[i] == T(-1) && a->data[i] == std::numeric_limits<T>::min())) {
-				throw ArithmeticException("integer division or remainder by zero, or the minimum divided by -1");
-			}
-		}
-		return static_cast<T>(a->data[i] / b->data[i]);
-	});
-}
-
-// ---- registration ---------------------------------------------------------------------------------------------------
-
 namespace {
 
-using NirType = nir::TypeId;
-
-template <class T>
-constexpr NirType laneType() {
-	if constexpr (std::is_same_v<T, float>) {
-		return NirType::F32;
-	} else if constexpr (std::is_same_v<T, double>) {
-		return NirType::F64;
-	} else if constexpr (std::is_same_v<T, int32_t>) {
-		return NirType::I32;
-	} else {
-		static_assert(std::is_same_v<T, int64_t>);
-		return NirType::I64;
+template <typename F>
+auto fallbackOf(detail::VectorBinary op) {
+	switch (op) {
+	case detail::VectorBinary::Add:
+		return &F::add;
+	case detail::VectorBinary::Sub:
+		return &F::sub;
+	case detail::VectorBinary::Mul:
+		return &F::mul;
+	case detail::VectorBinary::Div:
+		return &F::div;
+	case detail::VectorBinary::Min:
+		return &F::min;
+	case detail::VectorBinary::Max:
+		return &F::max;
+	case detail::VectorBinary::And:
+		return &F::bitAnd;
+	case detail::VectorBinary::Or:
+		return &F::bitOr;
+	case detail::VectorBinary::Xor:
+		return &F::bitXor;
+	case detail::VectorBinary::Shl:
+		return &F::shl;
+	case detail::VectorBinary::Shr:
+		return &F::shr;
+	case detail::VectorBinary::ShrLogical:
+		break;
 	}
-}
-template <class T>
-std::string laneName() {
-	return (std::is_integral_v<T> ? "i" : "f") + std::to_string(sizeof(T) * 8);
-}
-/// The suffix of the operations of an instance, `f32x4`.
-template <class T, size_t N>
-std::string suffix() {
-	return laneName<T>() + "x" + std::to_string(N);
+	return &F::lshr;
 }
 
-/// The C type of a vector of `bytes` bytes, for a native signature (13 §4.5).
-template <class T, size_t N>
-std::string cabiType() {
-#if NAUTILUS_X86
-	const auto kind = std::is_same_v<T, float> ? "" : std::is_same_v<T, double> ? "d" : "i";
-	return "__m" + std::to_string(sizeof(T) * N * 8) + kind;
-#elif defined(__aarch64__) || defined(_M_ARM64)
-	return std::string(std::is_integral_v<T> ? "int" : "float") + std::to_string(sizeof(T) * 8) + "x" +
-	       std::to_string(N) + "_t";
-#else
-	return "";
-#endif
-}
-
-template <size_t Bytes>
-uint32_t copyIntrinsic() {
-	static const uint32_t id = ext::registerIntrinsicFor("simd.copy" + std::to_string(Bytes), &copyVector<Bytes>,
-	                                                     ext::AttrNoOtherRead | ext::AttrNoOtherWrite |
-	                                                         ext::AttrNoUnwind | ext::AttrWillReturn);
-	return id;
-}
-
-/// The type `simd.vec<T,N>`. Every instance is registered on every host; one that is wider than the registers of this
-/// CPU is marked unavailable and has no C type: a value of it lives in memory or, in MLIR, in several registers (04
-/// §3.2).
-template <class T, size_t N>
-NirType vectorType() {
-	static const NirType type = [] {
-		ext::TypeInfo info;
-		info.name = "simd.vec<" + laneName<T>() + "," + std::to_string(N) + ">";
-		info.size = info.align = sizeof(vector_data<T, N>);
-		info.regClass = ext::RegClass::Vector;
-		info.available = info.size <= hardwareSimdWidth();
-		if (info.available) {
-			info.cabi = cabiType<T, N>();
-		}
-		info.copyIntrinsic = copyIntrinsic<sizeof(vector_data<T, N>)>();
-		return static_cast<NirType>(ext::ExtensionRegistry::instance().registerType(std::move(info)));
-	}();
-	return type;
-}
-
-template <class T, size_t N>
-struct Registration {
-	/// Registers `simd.<name>_<suffix>` with the fallback `fn`; each operand takes a field of the instruction.
-	template <class R, class... P>
-	static ext::Operation<R, P...> add(const char* name, R (*fn)(P...), NirType result, std::vector<NirType> operands,
-	                                   uint8_t traits = ext::TraitPure,
-	                                   ext::EffectClass effects = ext::EffectClass::None) {
-		ext::ExtOpInfo info;
-		info.name = std::string("simd.") + name + "_" + suffix<T, N>();
-		ext::FieldKind* fields[] = {&info.shape.a, &info.shape.b, &info.shape.c};
-		for (size_t i = 0; i < operands.size(); ++i) {
-			*fields[i] = ext::FieldKind::Value;
-		}
-		info.sig.operands = static_cast<uint8_t>(operands.size());
-		info.sig.result = result;
-		info.sig.operandTypes = std::move(operands);
-		info.traits = traits;
-		info.effects = effects;
-		info.nativeFallback = reinterpret_cast<void*>(fn);
-		return {ext::ExtensionRegistry::instance().registerOp(std::move(info)), fn};
+template <typename F>
+auto fallbackOf(detail::VectorCompare how) {
+	switch (how) {
+	case detail::VectorCompare::Eq:
+		return &F::eq;
+	case detail::VectorCompare::Ne:
+		return &F::ne;
+	case detail::VectorCompare::Lt:
+		return &F::lt;
+	case detail::VectorCompare::Le:
+		return &F::le;
+	case detail::VectorCompare::Gt:
+		return &F::gt;
+	case detail::VectorCompare::Ge:
+		break;
 	}
-
-	static Operations<T, N> all() {
-		using F = Fallbacks<T, N>;
-		using enum NirType;
-		using ext::EffectClass;
-		constexpr uint8_t pure = ext::TraitPure, commutative = ext::TraitPure | ext::TraitCommutative;
-		const auto vec = vectorType<T, N>();
-		const auto lane = laneType<T>();
-		const auto lanes = vectorType<LaneIndex<T>, N>();
-
-		Operations<T, N> ops;
-		ops.type = static_cast<uint8_t>(vec);
-		ops.load = add("load", &F::load, vec, {Ptr}, pure, EffectClass::Read);
-		ops.store = add("store", &F::store, Void, {Ptr, vec}, 0, EffectClass::Write);
-		ops.add = add("add", &F::add, vec, {vec, vec}, commutative);
-		ops.sub = add("sub", &F::sub, vec, {vec, vec});
-		ops.mul = add("mul", &F::mul, vec, {vec, vec}, commutative);
-		// not commutative: for a NaN, and for zeros of both signs, the result is the first operand or the second
-		ops.min = add("min", &F::min, vec, {vec, vec}, std::is_integral_v<T> ? commutative : pure);
-		ops.max = add("max", &F::max, vec, {vec, vec}, std::is_integral_v<T> ? commutative : pure);
-		ops.abs = add("abs", &F::abs, vec, {vec});
-		ops.neg = add("neg", &F::neg, vec, {vec});
-		ops.reduceAdd = add("reduce_add", &F::reduceAdd, lane, {vec});
-		ops.reduceMin = add("reduce_min", &F::reduceMin, lane, {vec});
-		ops.reduceMax = add("reduce_max", &F::reduceMax, lane, {vec});
-		ops.eq = add("eq", &F::eq, vec, {vec, vec}, commutative);
-		ops.ne = add("ne", &F::ne, vec, {vec, vec}, commutative);
-		ops.lt = add("lt", &F::lt, vec, {vec, vec});
-		ops.le = add("le", &F::le, vec, {vec, vec});
-		ops.gt = add("gt", &F::gt, vec, {vec, vec});
-		ops.ge = add("ge", &F::ge, vec, {vec, vec});
-		ops.blend = add("blend", &F::blend, vec, {vec, vec, vec});
-		ops.bitAnd = add("and", &F::bitAnd, vec, {vec, vec}, commutative);
-		ops.bitOr = add("or", &F::bitOr, vec, {vec, vec}, commutative);
-		ops.bitXor = add("xor", &F::bitXor, vec, {vec, vec}, commutative);
-		ops.broadcast = add("broadcast", &F::broadcast, vec, {lane});
-		ops.extract = add("extract", &F::extract, lane, {vec, I32});
-		ops.insert = add("insert", &F::insert, vec, {vec, lane, I32});
-		ops.shuffle = add("shuffle", &F::shuffle, vec, {vec, vec, lanes});
-		ops.gather = add("gather", &F::gather, vec, {Ptr, Ptr}, pure, EffectClass::Read);
-		ops.scatter = add("scatter", &F::scatter, Void, {Ptr, Ptr, vec}, 0, EffectClass::ReadWrite);
-		ops.compressStore = add("compress_store", &F::compressStore, I32, {Ptr, vec, vec}, 0, EffectClass::Write);
-		if constexpr (std::is_integral_v<T>) {
-			ops.shl = add("shl", &F::shl, vec, {vec, vec});
-			ops.shr = add("shr", &F::shr, vec, {vec, vec});
-			ops.lshr = add("lshr", &F::lshr, vec, {vec, vec});
-			// D10: it throws, which an extension operation must not (13 §5.11)
-			const auto word = nir::makeTypeWord(vec);
-			ext::registerIntrinsicFor("simd.div_" + suffix<T, N>(), &F::div, {word, word, word});
-		} else {
-			ops.div = add("div", &F::div, vec, {vec, vec});
-			ops.fma = add("fma", &F::fma, vec, {vec, vec, vec});
-		}
-		return ops;
-	}
-};
-
-} // namespace
-
-template <class T, size_t N>
-const Operations<T, N>& operations() {
-	static const auto ops = Registration<T, N>::all();
-	return ops;
-}
-// for the MLIR lowerings, a translation unit of their own
-template const Operations<float, 4>& operations();
-template const Operations<float, 8>& operations();
-template const Operations<float, 16>& operations();
-template const Operations<double, 2>& operations();
-template const Operations<double, 4>& operations();
-template const Operations<double, 8>& operations();
-template const Operations<int32_t, 4>& operations();
-template const Operations<int32_t, 8>& operations();
-template const Operations<int32_t, 16>& operations();
-template const Operations<int64_t, 2>& operations();
-template const Operations<int64_t, 4>& operations();
-template const Operations<int64_t, 8>& operations();
-
-namespace {
-
-/// Calls `f` with the instances of a lane type.
-template <class T, class F>
-void forEachWidth(F&& f) {
-	f.template operator()<T, 16 / sizeof(T)>();
-	f.template operator()<T, 32 / sizeof(T)>();
-	f.template operator()<T, 64 / sizeof(T)>();
+	return &F::ge;
 }
 
-struct Registrar {
-	Registrar() {
-		const auto registerInstance = []<class T, size_t N>() {
-			operations<T, N>();
-		};
-		forEachWidth<float>(registerInstance);
-		forEachWidth<double>(registerInstance);
-		forEachWidth<int32_t>(registerInstance);
-		forEachWidth<int64_t>(registerInstance);
-	}
-};
-const Registrar registrar_;
-
-} // namespace
-} // namespace simd
-
-// ---- the operations of `val<vec<T>>` --------------------------------------------------------------------------------
-
-namespace detail {
-namespace {
-
-/// Calls `f` with the operations of the instance that this CPU's lane count, or the override of `SetSimdWidth`, picks:
-/// once per traced operation, so the compiled code names one instance.
-template <class T, class F>
-auto withInstance(F&& f) {
-	const size_t lanes = vec<T>::Lanes();
-	if (lanes == 64 / sizeof(T)) {
-		return f(simd::operations<T, 64 / sizeof(T)>());
-	}
-	if (lanes == 32 / sizeof(T)) {
-		return f(simd::operations<T, 32 / sizeof(T)>());
-	}
-	return f(simd::operations<T, 16 / sizeof(T)>());
-}
-
-/// An operation with a vector result.
-template <class T, class Member, class... Operands>
-VecValue<T> vectorOf(Member&& member, const Operands&... operands) {
-	return withInstance<T>([&](const auto& ops) {
-		return ext::extensionValue<typename VecValue<T>::data_type>(ops.type, member(ops), operands...);
-	});
+template <typename F>
+auto fallbackOf(detail::VectorReduce how) {
+	return how == detail::VectorReduce::Add   ? &F::reduceAdd
+	       : how == detail::VectorReduce::Min ? &F::reduceMin
+	                                          : &F::reduceMax;
 }
 
 } // namespace
 
-template <class T>
-VecValue<T> vec_add(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.add; }, a, b);
-}
-template <class T>
-VecValue<T> vec_sub(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.sub; }, a, b);
-}
-template <class T>
-VecValue<T> vec_mul(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.mul; }, a, b);
-}
-template <class T>
-VecValue<T> vec_min(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.min; }, a, b);
-}
-template <class T>
-VecValue<T> vec_max(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.max; }, a, b);
-}
-template <class T>
-VecValue<T> vec_eq(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.eq; }, a, b);
-}
-template <class T>
-VecValue<T> vec_ne(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.ne; }, a, b);
-}
-template <class T>
-VecValue<T> vec_lt(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.lt; }, a, b);
-}
-template <class T>
-VecValue<T> vec_le(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.le; }, a, b);
-}
-template <class T>
-VecValue<T> vec_gt(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.gt; }, a, b);
-}
-template <class T>
-VecValue<T> vec_ge(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.ge; }, a, b);
-}
-template <class T>
-VecValue<T> vec_and(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.bitAnd; }, a, b);
-}
-template <class T>
-VecValue<T> vec_or(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.bitOr; }, a, b);
-}
-template <class T>
-VecValue<T> vec_xor(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.bitXor; }, a, b);
-}
-template <class T>
-VecValue<T> vec_shl(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.shl; }, a, b);
-}
-template <class T>
-VecValue<T> vec_shr(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.shr; }, a, b);
-}
-template <class T>
-VecValue<T> vec_lshr(const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.lshr; }, a, b);
-}
-template <class T>
-VecValue<T> vec_abs(const VecValue<T>& a) {
-	return vectorOf<T>([](const auto& ops) { return ops.abs; }, a);
-}
-template <class T>
-VecValue<T> vec_neg(const VecValue<T>& a) {
-	return vectorOf<T>([](const auto& ops) { return ops.neg; }, a);
-}
-template <class T>
-VecValue<T> vec_fma(const VecValue<T>& a, const VecValue<T>& b, const VecValue<T>& c) {
-	return vectorOf<T>([](const auto& ops) { return ops.fma; }, a, b, c);
-}
-template <class T>
-VecValue<T> vec_blend(const VecValue<T>& mask, const VecValue<T>& a, const VecValue<T>& b) {
-	return vectorOf<T>([](const auto& ops) { return ops.blend; }, mask, a, b);
-}
-template <class T>
-VecValue<T> vec_load(const val<const T*>& ptr) {
-	return vectorOf<T>([](const auto& ops) { return ops.load; }, ptr);
-}
-template <class T>
-VecValue<T> vec_broadcast(const val<T>& scalar) {
-	return vectorOf<T>([](const auto& ops) { return ops.broadcast; }, scalar);
-}
-template <class T>
-VecValue<T> vec_gather(const val<const T*>& base, const val<const int32_t*>& indices) {
-	return vectorOf<T>([](const auto& ops) { return ops.gather; }, base, indices);
-}
-template <class T>
-VecValue<T> vec_insert(const VecValue<T>& v, const val<T>& value, const val<int32_t>& lane) {
-	return vectorOf<T>([](const auto& ops) { return ops.insert; }, v, value, lane);
-}
-template <class T>
-val<T> vec_reduce_add(const VecValue<T>& a) {
-	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.reduceAdd, a); });
-}
-template <class T>
-val<T> vec_reduce_min(const VecValue<T>& a) {
-	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.reduceMin, a); });
-}
-template <class T>
-val<T> vec_reduce_max(const VecValue<T>& a) {
-	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.reduceMax, a); });
-}
-template <class T>
-val<T> vec_extract(const VecValue<T>& v, const val<int32_t>& lane) {
-	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.extract, v, lane); });
-}
-template <class T>
-void vec_store(const val<T*>& ptr, const VecValue<T>& v) {
-	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.store, ptr, v); });
-}
-template <class T>
-void vec_scatter(const val<T*>& base, const val<const int32_t*>& indices, const VecValue<T>& data) {
-	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.scatter, base, indices, data); });
-}
-template <class T>
-val<int32_t> vec_compress_store(const val<T*>& dst, const VecValue<T>& mask, const VecValue<T>& data) {
-	return withInstance<T>([&](const auto& ops) { return ext::extensionCall(ops.compressStore, dst, mask, data); });
-}
-template <class T>
-VecValue<T> vec_div(const VecValue<T>& a, const VecValue<T>& b) {
-	if constexpr (std::is_integral_v<T>) {
-		// it may throw (D10), and it reads and writes nothing but its operands and result
-		constexpr FunctionAttributes attributes {ModRefInfo::ModRef, false, false, true};
-		return withInstance<T>([&]<size_t N>(const simd::Operations<T, N>& ops) {
-			return ext::extensionInvoke<typename VecValue<T>::data_type>(ops.type, attributes,
-			                                                             &simd::Fallbacks<T, N>::div, a, b);
+/// Writes the operations of a trace for lanes of T, and calls the fallbacks where there is none.
+template <typename T>
+struct val<vec<T>>::Access {
+	/// An operand of a fallback: the value of a vector, a scalar as it is.
+	static const Value& operand(const val& v) {
+		return v.value_;
+	}
+	template <typename V>
+	static const val<V>& operand(const val<V>& v) {
+		return v;
+	}
+	/// Calls `f` with the fallbacks for the number of lanes at hand.
+	template <typename F>
+	static auto withFallbacks(F&& f) {
+		const size_t bytes = Lanes() * sizeof(T);
+		if (bytes == 64) {
+			return f(simd::Fallbacks<T, 64 / sizeof(T)> {});
+		}
+		if (bytes == 32) {
+			return f(simd::Fallbacks<T, 32 / sizeof(T)> {});
+		}
+		return f(simd::Fallbacks<T, 16 / sizeof(T)> {});
+	}
+	/// The vector that the fallback which `pick` takes from the fallbacks computes (outside of NIR traces).
+	template <typename Pick, typename... Operands>
+	static val vector(Pick&& pick, const Operands&... operands) {
+		return withFallbacks([&](auto fallbacks) {
+			return val(ext::extensionValue<typename Value::data_type>(0, ext::Operation {uint16_t {0}, pick(fallbacks)},
+			                                                          operand(operands)...));
 		});
-	} else {
-		return vectorOf<T>([](const auto& ops) { return ops.div; }, a, b);
 	}
-}
-template <class T>
-VecValue<T> vec_shuffle(const VecValue<T>& a, const VecValue<T>& b, const int32_t* lanes) {
-	using Data = typename VecValue<T>::data_type;
-	using Index = simd::LaneIndex<T>;
-	return withInstance<T>([&]<size_t N>([[maybe_unused]] const simd::Operations<T, N>& ops) {
-		vector_data<Index, N> table;
-		for (size_t i = 0; i < N; ++i) {
-			table.data[i] = static_cast<Index>(static_cast<uint32_t>(lanes[i]) & (2 * N - 1));
-		}
+	/// The same for a scalar result, or none.
+	template <typename Pick, typename... Operands>
+	static auto call(Pick&& pick, const Operands&... operands) {
+		return withFallbacks([&](auto fallbacks) {
+			return ext::extensionCall(ext::Operation {uint16_t {0}, pick(fallbacks)}, operand(operands)...);
+		});
+	}
+
 #ifdef ENABLE_TRACING
-		if (ext::detail::tracesOperations()) {
-			const auto indices = tracing::extensionConstant(static_cast<uint8_t>(simd::vectorType<Index, N>()),
-			                                                std::as_bytes(std::span(&table, 1)));
-			return VecValue<T>(tracing::traceExtOp(ops.shuffle.opcode, ops.type, {a.state, b.state, indices}));
+	using Ref = tracing::TypedValueRef;
+
+	static constexpr nir::TypeId INT = sizeof(T) == 4 ? nir::TypeId::I32 : nir::TypeId::I64;
+	static constexpr nir::TypeId ELEM = std::is_integral_v<T> ? INT
+	                                    : sizeof(T) == 4      ? nir::TypeId::F32
+	                                                          : nir::TypeId::F64;
+
+	static simd::VectorRecorder recorder() {
+		return {*tracing::detail::activeTracer, ELEM, static_cast<uint32_t>(Lanes()), std::is_unsigned_v<T>};
+	}
+	template <typename V>
+	static Ref ref(const val<V>& value) {
+		return details::StateResolver<const val<V>&>::getState(value);
+	}
+	static Ref ref(const val& value) {
+		return value.value_.state;
+	}
+	static val vectorOf(const Ref& r) {
+		return val(Value(r));
+	}
+	/// A scalar of the result type (the type id of a trace does not say whether it is signed).
+	template <typename V>
+	static val<V> scalar(Ref r) {
+		r.type = tracing::TypeResolver<V>::to_type();
+		return val<V>(r);
+	}
+	/// No CPU divides integers lane by lane: the division of the core does, with its checks.
+	static Ref divided(const Ref& a, const Ref& b) {
+		const auto r = recorder();
+		Ref result = a;
+		for (static_val<uint32_t> k = 0; k < static_cast<uint32_t>(Lanes()); k++) {
+			const uint32_t lane = k;
+			const val<T> quotient = scalar<T>(r.extract(a, lane)) / scalar<T>(r.extract(b, lane));
+			result = r.insert(result, ref(quotient), lane);
 		}
-		if (tracing::inTracer()) {
-			return ext::extensionInvoke<Data>(ops.type, ops.shuffle.attributes, &simd::Fallbacks<T, N>::shuffleTable, a,
-			                                  b, val<const int32_t*>(lanes));
-		}
+		return result;
+	}
+	/// Memory that holds the vector, for a lane that only the running code knows.
+	static val<T*> spilled(const Ref& v) {
+		return val<T*>(recorder().spilled(v));
+	}
+	static val<int32_t> wrapped(const val<int32_t>& idx) {
+		return idx & static_cast<int32_t>(Lanes() - 1);
+	}
 #endif
-		Data result;
-		simd::Fallbacks<T, N>::shuffle(reinterpret_cast<vector_data<T, N>*>(&result),
-		                               reinterpret_cast<const vector_data<T, N>*>(&a.value),
-		                               reinterpret_cast<const vector_data<T, N>*>(&b.value), &table);
-		return VecValue<T>(result);
-	});
-}
-template <class T>
-VecValue<T> vec_at(const val<typename VecValue<T>::data_type*>& ptr) {
-	return withInstance<T>([&](const auto& ops) { return VecValue<T>::at(ops.type, ptr); });
+};
+
+/// In a NIR trace a method records its operations, otherwise it goes on to the call of its fallback.
+#ifdef ENABLE_TRACING
+#define NAUTILUS_IF_TRACING(...)                                                                                       \
+	if (ext::detail::tracesOperations()) {                                                                             \
+		__VA_ARGS__;                                                                                                   \
+	}
+#else
+#define NAUTILUS_IF_TRACING(...)
+#endif
+/// The function of the fallbacks with this name.
+#define NAUTILUS_FALLBACK(name)                                                                                        \
+	[](auto fallbacks) {                                                                                               \
+		return &decltype(fallbacks)::name;                                                                             \
+	}
+
+template <typename T>
+val<vec<T>>::val(ptr_type ptr) : val(Load(static_cast<val<T*>>(ptr))) {
 }
 
-// clang-format off
-#define INSTANTIATE(T) \
-	template VecValue<T> vec_add<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_sub<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_mul<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_min<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_max<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_eq<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_ne<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_lt<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_le<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_gt<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_ge<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_and<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_or<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_xor<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_abs<T>(const VecValue<T>& a); \
-	template VecValue<T> vec_neg<T>(const VecValue<T>& a); \
-	template VecValue<T> vec_blend<T>(const VecValue<T>& mask, const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_load<T>(const val<const T*>& ptr); \
-	template VecValue<T> vec_broadcast<T>(const val<T>& scalar); \
-	template VecValue<T> vec_gather<T>(const val<const T*>& base, const val<const int32_t*>& indices); \
-	template VecValue<T> vec_insert<T>(const VecValue<T>& v, const val<T>& value, const val<int32_t>& lane); \
-	template val<T> vec_reduce_add<T>(const VecValue<T>& a); \
-	template val<T> vec_reduce_min<T>(const VecValue<T>& a); \
-	template val<T> vec_reduce_max<T>(const VecValue<T>& a); \
-	template val<T> vec_extract<T>(const VecValue<T>& v, const val<int32_t>& lane); \
-	template void vec_store<T>(const val<T*>& ptr, const VecValue<T>& v); \
-	template void vec_scatter<T>(const val<T*>& base, const val<const int32_t*>& indices, const VecValue<T>& data); \
-	template val<int32_t> vec_compress_store<T>(const val<T*>& dst, const VecValue<T>& mask, const VecValue<T>& data); \
-	template VecValue<T> vec_div<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_shuffle<T>(const VecValue<T>& a, const VecValue<T>& b, const int32_t* lanes); \
-	template VecValue<T> vec_at<T>(const val<typename VecValue<T>::data_type*>& ptr);
-#define INSTANTIATE_FLOAT(T) \
-	template VecValue<T> vec_fma<T>(const VecValue<T>& a, const VecValue<T>& b, const VecValue<T>& c);
-#define INSTANTIATE_INT(T) \
-	template VecValue<T> vec_shl<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_shr<T>(const VecValue<T>& a, const VecValue<T>& b); \
-	template VecValue<T> vec_lshr<T>(const VecValue<T>& a, const VecValue<T>& b);
-// clang-format on
-INSTANTIATE(float)
-INSTANTIATE(double)
-INSTANTIATE(int32_t)
-INSTANTIATE(int64_t)
-INSTANTIATE_FLOAT(float)
-INSTANTIATE_FLOAT(double)
-INSTANTIATE_INT(int32_t)
-INSTANTIATE_INT(int64_t)
-#undef INSTANTIATE
-#undef INSTANTIATE_FLOAT
-#undef INSTANTIATE_INT
+template <typename T>
+typename val<vec<T>>::ptr_type val<vec<T>>::Data() const {
+#ifdef ENABLE_TRACING
+	if (ext::detail::tracesOperations()) {
+		const auto slot = ext::detail::newSlot<typename Value::data_type>();
+		Access::recorder().store(slot, value_.state);
+		return ptr_type(slot);
+	}
+#endif
+	return value_.address();
+}
 
-} // namespace detail
+template <typename T>
+val<vec<T>> val<vec<T>>::Load(val<const T*> ptr) {
+	NAUTILUS_IF_TRACING(return Access::vectorOf(Access::recorder().load(Access::ref(ptr))))
+	return Access::vector(NAUTILUS_FALLBACK(load), ptr);
+}
+
+template <typename T>
+void val<vec<T>>::Store(val<T*> ptr) const {
+	NAUTILUS_IF_TRACING(Access::recorder().store(Access::ref(ptr), value_.state); return)
+	Access::call(NAUTILUS_FALLBACK(store), ptr, *this);
+}
+
+template <typename T>
+val<vec<T>> val<vec<T>>::Broadcast(val<T> scalar) {
+	NAUTILUS_IF_TRACING(return Access::vectorOf(Access::recorder().broadcast(Access::ref(scalar))))
+	return Access::vector(NAUTILUS_FALLBACK(broadcast), scalar);
+}
+
+template <typename T>
+val<vec<T>> val<vec<T>>::gather(val<const T*> base, val<const int32_t*> indices) {
+	NAUTILUS_IF_TRACING(return Access::vectorOf(Access::recorder().gather(Access::ref(base), Access::ref(indices))))
+	return Access::vector(NAUTILUS_FALLBACK(gather), base, indices);
+}
+
+template <typename T>
+void val<vec<T>>::scatter(val<T*> base, val<const int32_t*> indices) const {
+	NAUTILUS_IF_TRACING(Access::recorder().scatter(Access::ref(base), Access::ref(indices), value_.state); return)
+	Access::call(NAUTILUS_FALLBACK(scatter), base, indices, *this);
+}
+
+template <typename T>
+val<int32_t> val<vec<T>>::CompressStore(val<T*> dst, const val& mask) const {
+	NAUTILUS_IF_TRACING(return static_cast<val<int32_t>>(Access::template scalar<int64_t>(
+	    Access::recorder().compressStore(Access::ref(dst), mask.value_.state, value_.state))))
+	return Access::call(NAUTILUS_FALLBACK(compressStore), dst, mask, *this);
+}
+
+template <typename T>
+val<vec<T>> val<vec<T>>::Shuffle(const val& a, const val& b, const int32_t* idx) {
+#ifdef ENABLE_TRACING
+	if (ext::detail::tracesOperations()) {
+		std::vector<uint32_t> lanes;
+		for (size_t k = 0; k < Lanes(); ++k) {
+			lanes.push_back(static_cast<uint32_t>(idx[k]) & static_cast<uint32_t>(2 * Lanes() - 1));
+		}
+		return Access::vectorOf(Access::recorder().shuffle(a.value_.state, b.value_.state, lanes));
+	}
+#endif
+	return Access::vector(NAUTILUS_FALLBACK(shuffle), a, b, val<const int32_t*>(idx));
+}
+
+template <typename T>
+val<T> val<vec<T>>::get(uint32_t lane) const {
+	NAUTILUS_IF_TRACING(return Access::template scalar<T>(Access::recorder().extract(value_.state, lane)))
+	return Access::call(NAUTILUS_FALLBACK(extract), *this, val<int32_t>(static_cast<int32_t>(lane)));
+}
+
+template <typename T>
+val<vec<T>> val<vec<T>>::set(uint32_t lane, val<T> value) const {
+	NAUTILUS_IF_TRACING(return Access::vectorOf(Access::recorder().insert(value_.state, Access::ref(value), lane)))
+	return Access::vector(NAUTILUS_FALLBACK(insert), *this, value, val<int32_t>(static_cast<int32_t>(lane)));
+}
+
+template <typename T>
+val<T> val<vec<T>>::Get(val<int32_t> idx) const {
+	NAUTILUS_IF_TRACING(return *(Access::spilled(value_.state) + Access::wrapped(idx)))
+	return Access::call(NAUTILUS_FALLBACK(extract), *this, idx);
+}
+
+template <typename T>
+val<vec<T>> val<vec<T>>::Set(val<int32_t> idx, val<T> value) const {
+#ifdef ENABLE_TRACING
+	if (ext::detail::tracesOperations()) {
+		const auto slot = Access::spilled(value_.state);
+		*(slot + Access::wrapped(idx)) = value;
+		return Access::vectorOf(Access::recorder().load(Access::ref(slot)));
+	}
+#endif
+	return Access::vector(NAUTILUS_FALLBACK(insert), *this, value, idx);
+}
+
+template <typename T>
+val<vec<T>> val<vec<T>>::Abs() const {
+	NAUTILUS_IF_TRACING(return Access::vectorOf(Access::recorder().abs(value_.state)))
+	return Access::vector(NAUTILUS_FALLBACK(abs), *this);
+}
+
+template <typename T>
+val<vec<T>> val<vec<T>>::negated() const {
+	NAUTILUS_IF_TRACING(return Access::vectorOf(Access::recorder().negated(value_.state)))
+	return Access::vector(NAUTILUS_FALLBACK(neg), *this);
+}
+
+template <typename T>
+val<T> val<vec<T>>::reduce(detail::VectorReduce how) const {
+	NAUTILUS_IF_TRACING(return Access::template scalar<T>(Access::recorder().reduce(how, value_.state)))
+	return Access::call([how](auto fallbacks) { return fallbackOf<decltype(fallbacks)>(how); }, *this);
+}
+
+template <typename T>
+val<vec<T>> val<vec<T>>::binary(Binary op, const val& a, const val& b) {
+	NAUTILUS_IF_TRACING(const bool divides = std::is_integral_v<T> && op == Binary::Div; return Access::vectorOf(
+	                        divides ? Access::divided(a.value_.state, b.value_.state)
+	                                : Access::recorder().binary(op, a.value_.state, b.value_.state)))
+	if (std::is_integral_v<T> && op == Binary::Div) {
+		// it may throw, and reads and writes nothing but its operands and result
+		return Access::withFallbacks([&](auto fallbacks) {
+			constexpr FunctionAttributes attributes {ModRefInfo::ModRef, false, false, true};
+			return val(ext::extensionInvoke<typename Value::data_type>(0, attributes, &decltype(fallbacks)::div,
+			                                                           a.value_, b.value_));
+		});
+	}
+	return Access::vector([op](auto fallbacks) { return fallbackOf<decltype(fallbacks)>(op); }, a, b);
+}
+
+template <typename T>
+val<vec<T>> val<vec<T>>::compare(Compare how, const val& a, const val& b) {
+	NAUTILUS_IF_TRACING(return Access::vectorOf(Access::recorder().compare(how, a.value_.state, b.value_.state)))
+	return Access::vector([how](auto fallbacks) { return fallbackOf<decltype(fallbacks)>(how); }, a, b);
+}
+
+template <typename T>
+val<vec<T>> val<vec<T>>::fma(const val& a, const val& b, const val& c) {
+	NAUTILUS_IF_TRACING(return Access::vectorOf(Access::recorder().fma(a.value_.state, b.value_.state, c.value_.state)))
+	return Access::vector(NAUTILUS_FALLBACK(fma), a, b, c);
+}
+
+template <typename T>
+val<vec<T>> val<vec<T>>::Blend(const val& mask, const val& a, const val& b) {
+	NAUTILUS_IF_TRACING(
+	    return Access::vectorOf(Access::recorder().blend(mask.value_.state, a.value_.state, b.value_.state)))
+	return Access::vector(NAUTILUS_FALLBACK(blend), mask, a, b);
+}
+
+#undef NAUTILUS_IF_TRACING
+#undef NAUTILUS_FALLBACK
+
+template class val<vec<float>>;
+template class val<vec<double>>;
+template class val<vec<int32_t>>;
+template class val<vec<int64_t>>;
+template class val<vec<uint32_t>>;
+template class val<vec<uint64_t>>;
+
 } // namespace nautilus

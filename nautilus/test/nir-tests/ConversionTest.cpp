@@ -1,5 +1,6 @@
 // The conversion from pre-SSA to SSA NIR (docs/plans/nautilus-0.4/03-conversion-and-passes.md §3).
 #include "nautilus/conversion/Conversion.hpp"
+#include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
@@ -1734,4 +1735,155 @@ func export pressa @f : (ptr) -> i64 {
 	CHECK(countOps(undeclared, Op::Call) == 2);
 	CHECK(inferredStats.declaredFunctions == 0);
 	CHECK(inferred(undeclared, "peek") == (kNoRead | AttrNoUnwind | AttrWillReturn));
+}
+
+namespace {
+
+/// Three operations of an extension: `convert.pack [a, immediate, b]` is pure, `convert.read a` reads memory and
+/// `convert.write a, b, immediate` writes it.
+/// They are registered before main, like those of a plugin: the first parse of a test freezes the registry.
+[[maybe_unused]] const bool testOperations = [] {
+	using namespace nautilus::ext;
+	auto& registry = ExtensionRegistry::instance();
+	ExtOpInfo pack;
+	pack.name = "convert.pack";
+	pack.shape.c = FieldKind::List;
+	pack.shape.prefix = {WordKind::Value, WordKind::Imm, WordKind::Value};
+	pack.sig.operands = 2;
+	pack.sig.result = TypeId::I64;
+	pack.traits = TraitPure;
+	pack.targets = 1;
+	registry.registerOp(pack, Owner::Plugin);
+	ExtOpInfo read;
+	read.name = "convert.read";
+	read.shape.a = FieldKind::Value;
+	read.sig.operands = 1;
+	read.sig.result = TypeId::I64;
+	read.effects = EffectClass::Read;
+	read.traits = TraitPure; // (it only reads: may be shared and dropped)
+	read.targets = 1;
+	registry.registerOp(read, Owner::Plugin);
+	ExtOpInfo write;
+	write.name = "convert.write";
+	write.shape.a = FieldKind::Value;
+	write.shape.b = FieldKind::Value;
+	write.shape.c = FieldKind::Imm;
+	write.sig.operands = 2;
+	write.effects = EffectClass::Write;
+	write.targets = 1;
+	registry.registerOp(write, Owner::Plugin);
+	return true;
+}();
+
+const std::string EXTENSIONS = R"(nir 1.0
+extension "convert.pack@1"
+extension "convert.read@1"
+extension "convert.write@1"
+)";
+
+size_t occurrences(const std::string& text, const std::string& what) {
+	size_t count = 0;
+	for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) {
+		++count;
+	}
+	return count;
+}
+
+} // namespace
+
+TEST_CASE("the operands of an extension operation are renamed through its shape", "[nir][conversion][extension]") {
+	const auto text = converted(EXTENSIONS + R"(
+func export pressa @f : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  %2 = var %1
+  %3 = var 0:i64
+  [4] br ^b1
+^b1:
+  %5 = cmp.lt.s %3, %1
+  [6] condbr %5, ^b2, ^b3
+^b2:
+  %7 = convert.pack [%2, 3, %3] : i64
+  [8] assign %2, %7
+  %9 = add %3, 1:i64
+  [10] assign %3, %9
+  [11] br ^b1
+^b3:
+  [12] convert.write %0, %2, 7
+  [13] ret %2
+}
+)");
+	// both variables are parameters of the loop header, and the 3 is still the immediate
+	CHECK(text.find("^b1(%3: i64, %4: i64)") != std::string::npos);
+	CHECK((text.find("convert.pack [%3, 3, %4]") != std::string::npos ||
+	       text.find("convert.pack [%4, 3, %3]") != std::string::npos));
+	CHECK(occurrences(text, "convert.write %0, %") == 1);
+}
+
+TEST_CASE("the conversion shares and drops extension operations by their traits and effects",
+          "[nir][conversion][extension]") {
+	const auto text = converted(EXTENSIONS + R"(
+func export pressa @f : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  %2 = convert.pack [%1, 1, %1] : i64
+  %3 = convert.pack [%1, 1, %1] : i64
+  %4 = convert.pack [%1, 2, %1] : i64
+  %5 = convert.read %0 : i64
+  %6 = convert.read %0 : i64
+  %7 = load %0 : i64
+  [8] convert.write %0, %1, 0
+  %9 = convert.read %0 : i64
+  %10 = load %0 : i64
+  %11 = convert.pack [%1, 5, %1] : i64
+  %12 = convert.read %0 : i64
+  %13 = add %2, %3
+  %14 = add %4, %5
+  %15 = add %6, %7
+  %16 = add %9, %10
+  %17 = add %13, %14
+  %18 = add %15, %16
+  %19 = add %17, %18
+  [20] ret %19
+}
+)");
+	CHECK(occurrences(text, "convert.pack [") == 2); // two are equal, one is not read
+	CHECK(occurrences(text, "= convert.read") == 2); // one before the write and one after it
+	CHECK(occurrences(text, "= load") == 2);
+	CHECK(occurrences(text, "  convert.write") == 1);
+}
+
+TEST_CASE("extension operations take away the guarantees that their effects break",
+          "[nir][conversion][attrs][extension]") {
+	const auto ssa = convertedModule(EXTENSIONS + R"(callee #c0 = internal @pure : (ptr, i64) -> i64
+callee #c1 = internal @reader : (ptr, i64) -> i64
+callee #c2 = internal @writer : (ptr, i64) -> void
+
+func pressa @pure : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  %2 = convert.pack [%1, 1, %1] : i64
+  [3] ret %2
+}
+
+func pressa @reader : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  %2 = convert.read %0 : i64
+  [3] ret %2
+}
+
+func pressa @writer : (ptr, i64) -> void {
+^b0(%0: ptr, %1: i64):
+  [2] convert.write %0, %1, 0
+  [3] ret
+}
+
+func export pressa @f : (ptr, i64) -> i64 {
+^b0(%0: ptr, %1: i64):
+  [2] call #c2(%0, %1)
+  %3 = call #c0(%0, %1)
+  %4 = call #c1(%0, %3)
+  [5] ret %4
+}
+)");
+	CHECK(inferred(ssa, "pure") == kPure);
+	CHECK(inferred(ssa, "reader") == (kNoWrite | AttrNoUnwind | AttrWillReturn));
+	CHECK(inferred(ssa, "writer") == (kNoRead | AttrNoUnwind | AttrWillReturn));
 }

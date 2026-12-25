@@ -30,6 +30,9 @@ struct PromotionRun {
 ///
 ///   parked -> queued -> running -> done | failed | cancelled      (skipped: refused on admission)
 ///
+/// A job may have a first step: tier 0 once more, with the passes that the caller's tier-0 compile left out. It runs
+/// while the job is `queued`, ahead of the tier-1 compiles of all jobs, and its result replaces the caller's tier 0.
+///
 /// `parked` is a job of the policy `manual` that waits for `promote()`; an `eager` job is submitted at once. The
 /// transitions are compare-and-swaps, so a job is queued once however many threads ask. The module is held weakly:
 /// the job never keeps a dropped module alive, and a module that is dropped cancels its job (`cancel`).
@@ -41,8 +44,11 @@ public:
 	/// message and marks the job `failed`.
 	using CompileFunction = std::function<std::unique_ptr<Executable>(const PromotionRun&)>;
 
-	PromotionJob(std::weak_ptr<engine::details::ModuleState> module, CompileFunction compile)
-	    : module_(std::move(module)), compile_(std::move(compile)) {
+	/// @p optimizeTier0 is the first step, if there is one: null if there is nothing to install. If it throws, the
+	/// module keeps the tier 0 it has and goes on to tier 1.
+	PromotionJob(std::weak_ptr<engine::details::ModuleState> module, CompileFunction compile,
+	             CompileFunction optimizeTier0 = {})
+	    : module_(std::move(module)), compile_(std::move(compile)), optimizeTier0_(std::move(optimizeTier0)) {
 	}
 
 	PromotionJob(const PromotionJob&) = delete;
@@ -63,9 +69,11 @@ private:
 
 	std::weak_ptr<engine::details::ModuleState> module_;
 	CompileFunction compile_; // the IR graph and options live in it; dropped when the job ends
+	CompileFunction optimizeTier0_;
 	nirbackend::CancellationToken token_;
 	std::atomic<State> state_ {State::parked};
 	std::chrono::steady_clock::time_point submitted_ {};
+	std::chrono::steady_clock::time_point notBefore_ {}; // when tier 1 may start
 };
 
 /// The settings of a service (`engine.tiered.*`).
@@ -105,12 +113,13 @@ public:
 	PromotionService& operator=(const PromotionService&) = delete;
 
 	/**
-	 * @brief Queues @p job unless it was queued before.
+	 * @brief Queues @p job unless it was queued before. Its tier-1 compile starts after @p delay at the earliest: a
+	 * module that is gone by then costs nothing.
 	 *
 	 * Publishes `queued` to the module, or `skipped` if the admission cap is reached or the service is shutting
 	 * down. Returns true if this call queued the job.
 	 */
-	bool submit(const std::shared_ptr<PromotionJob>& job);
+	bool submit(const std::shared_ptr<PromotionJob>& job, std::chrono::milliseconds delay = {});
 
 	/**
 	 * @brief Tracks a job of policy `manual` that waits for `promote()`.
@@ -120,7 +129,8 @@ public:
 	 */
 	void park(const std::shared_ptr<PromotionJob>& job);
 
-	/// Blocks until no job is queued or running (a parked job is not pending). Returns false on timeout.
+	/// Blocks until no job is queued or running (a parked job is not pending, one that waits for its delay is). Returns
+	/// false on timeout.
 	bool waitIdle(std::chrono::milliseconds timeout = std::chrono::milliseconds::max());
 
 	[[nodiscard]] bool idle() const;
@@ -139,6 +149,14 @@ public:
 private:
 	void workerMain();
 	void runJob(const std::shared_ptr<PromotionJob>& job);
+	/// Runs the first step of a job. Returns whether the job goes on to tier 1; if not, it has ended.
+	bool runFirstStep(const std::shared_ptr<PromotionJob>& job);
+	/// Installs what a step of @p job made. False if the module is gone.
+	static bool install(PromotionJob& job, std::unique_ptr<Executable> executable, engine::Tier tier);
+	/// The jobs that wait for a worker, with the mutex held.
+	[[nodiscard]] std::size_t waiting() const {
+		return first_.size() + queue_.size();
+	}
 	/// Ends @p job in the terminal state @p state: publishes it to the module (if it is alive) and drops the compile
 	/// function. Called without the service mutex.
 	void finish(const std::shared_ptr<PromotionJob>& job, PromotionJob::State state, std::string error = {});
@@ -146,9 +164,10 @@ private:
 	const PromotionServiceConfig config_;
 
 	mutable std::mutex mutex_;
-	std::condition_variable wake_; // a job was queued, or the service stops
-	std::condition_variable idle_; // the last running job ended
-	std::deque<std::shared_ptr<PromotionJob>> queue_;
+	std::condition_variable wake_;                    // a job was queued, or the service stops
+	std::condition_variable idle_;                    // the last running job ended
+	std::deque<std::shared_ptr<PromotionJob>> first_; // jobs whose first step has not run: they go ahead of the others
+	std::deque<std::shared_ptr<PromotionJob>> queue_; // jobs that wait for tier 1
 	std::vector<std::weak_ptr<PromotionJob>> parked_;
 	std::size_t parkedPruneAt_ = 64;
 	std::vector<std::shared_ptr<PromotionJob>> active_; // the running jobs

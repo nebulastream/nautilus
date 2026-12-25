@@ -7,7 +7,7 @@ target triple = "x86_64-unknown-linux-gnu"
 define void @execute(ptr readonly %0, ptr readonly %1, ptr writeonly %2) local_unnamed_addr #0 {
   %4 = load <16 x float>, ptr %0, align 4
   %5 = load <16 x float>, ptr %1, align 4
-  %6 = fcmp ogt <16 x float> %5, %4
+  %6 = fcmp olt <16 x float> %4, %5
   %7 = select <16 x i1> %6, <16 x float> %5, <16 x float> %4
   store <16 x float> %7, ptr %2, align 4
   ret void

@@ -52,6 +52,11 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   (`ADDX`, `LOOP`). Small `if`s become selects (`convertibleArms`) and small leaf callees are computed in place
   (`lowerInlined`). The cases that must not be folded are in `nautilus/test/data/nir-run/` (`coalescing.nir`, `addressing.nir`), the shape
   of the bytecode in `TBCNirLoweringShapeTest.cpp`. Look at it with `dump.after_tbc_generation`.
+- Extension operations: a plugin gives `asmjit` an `ExtensionLowering` (`asmjit/AsmJitExtensionLowering.hpp`) and `mlir`
+  a `NirExtensionHooks` entry; `tbc` and `cpp` have none, so a plugin expands its operations for them in a required
+  `legalization` pass. The SIMD plugin does both (`plugins/simd/src/backends/`, `plugins/AGENTS.md`). In a function with
+  vectors, x86 code must not use the legacy form of a scalar float instruction (`useVexForScalars`): it merges with the
+  dirty upper half of its register and made ordered sums 30 times slower.
 - `TBCProgram::forJit` separates the two modes of `tbc`: the interpreter pays per dispatch, stitched code per machine
   instruction. `MOV2`, `LOOP_*` and `CALLN_*` are for the interpreter only; the multiplications that replace a division
   and the counters that are kept sign-extended (`findCounters`, the same idea as `analyzeCounters` of `asmjit`; the walk
@@ -100,8 +105,8 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - **Extension types and operations (M6.5):** `passes/Legalization.cpp` replaces them before a backend sees the module: a
   value becomes its 64-bit parts (`RegClass::MultiPart`) or a stack slot, an operation its `expand` or a call of its native
   fallback in the pointer convention (04 §3.3). It leaves an operation to a backend that says it has a handler for the
-  fallback (`asmjit`, which gets the addresses of the slots) or a lowering of the operation (`mlir`, on values:
-  `NirExtensionHooks::registerType`, `mlir/intrinsics/MLIRExtensionLowering.hpp`). `ir.expandExtensions=false` and
+  fallback (`asmjit`, which gets the addresses of the slots) or a lowering of the operation, on values (`mlir`:
+  `NirExtensionHooks`, `mlir/intrinsics/MLIRExtensionLowering.hpp`; `asmjit`: `AsmJitExtensionLowering.hpp`). `ir.expandExtensions=false` and
   `*.enableIntrinsics=false` turn the ways off one by one, `dump.after_nir_legalization` shows the result; a module without
   extensions pays one scan of its instructions' opcodes and types. A handler computes the same bits as the fallback.
 - **Code quality of `mlir`** (`MLIRCodeQualityTest.cpp` holds each point):

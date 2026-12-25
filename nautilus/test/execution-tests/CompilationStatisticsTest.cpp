@@ -560,6 +560,36 @@ TEST_CASE("CompilationStatistics: NAUTILUS_STATISTICS_FILE receives one JSON lin
 	std::filesystem::remove(path);
 }
 
+TEST_CASE("CompilationStatistics: a deferred group is filled when the statistics are read") {
+	compiler::CompilationStatistics statistics;
+	int filled = 0;
+	statistics.set("first", int64_t {1});
+	statistics.defer([&](compiler::CompilationStatistics& group) {
+		++filled;
+		group.set("deferred", int64_t {2});
+		group.set("both", int64_t {3});
+	});
+	statistics.set("both", int64_t {4});
+	statistics.set("last", int64_t {5});
+
+	// what a stage asks for while the module compiles does not fill the groups
+	REQUIRE(statistics.findDirect("deferred") == nullptr);
+	REQUIRE(statistics.findDirect("both") != nullptr);
+	REQUIRE(std::get<int64_t>(*statistics.findDirect("both")) == 4);
+	REQUIRE(filled == 0);
+
+	// a reader sees the entries where the groups were added, and a value that was set directly wins
+	REQUIRE(std::get<int64_t>(*statistics.find("deferred")) == 2);
+	REQUIRE(filled == 1);
+	std::vector<std::pair<std::string, int64_t>> entries;
+	for (const auto& [key, value] : statistics) {
+		entries.emplace_back(key, std::get<int64_t>(value));
+	}
+	REQUIRE(entries ==
+	        std::vector<std::pair<std::string, int64_t>> {{"first", 1}, {"deferred", 2}, {"both", 4}, {"last", 5}});
+	REQUIRE(filled == 1);
+}
+
 TEST_CASE("CompilationStatistics: interpreted module has no stats") {
 	Options options;
 	options.setOption(std::string(GENERATE("engine.compilation", "engine.Compilation")), false);

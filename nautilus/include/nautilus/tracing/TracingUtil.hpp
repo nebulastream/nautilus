@@ -11,7 +11,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <iosfwd>
+#include <span>
 #include <vector>
 
 namespace nautilus {
@@ -89,7 +91,13 @@ TypedValueRef traceConstant(T&& value) {
 
 /// Extension operations, data objects and runtime bindings; see TracingInterface. They throw when no tracer is active
 /// or the active one cannot record them.
-TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, const std::vector<TypedValueRef>& inputs);
+TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
+                          std::span<const uint32_t> immediates, uint8_t flags);
+inline TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::initializer_list<TypedValueRef> inputs,
+                                 std::initializer_list<uint32_t> immediates = {}, uint8_t flags = 0) {
+	return traceExtOp(opcode, resultType, std::span(inputs.begin(), inputs.size()),
+	                  std::span(immediates.begin(), immediates.size()), flags);
+}
 bool tracesExtensionTypes();
 TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes);
 TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align);

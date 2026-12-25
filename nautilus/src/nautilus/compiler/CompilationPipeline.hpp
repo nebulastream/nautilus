@@ -101,6 +101,16 @@ public:
 	          const CompilationUnitID& unitId = {}, const nirbackend::CancellationToken* cancellation = nullptr,
 	          bool latencyCritical = false) const;
 
+	/// Whether the latency-critical compile of @p ir leaves out an optional pass that has something to do in it.
+	[[nodiscard]] static bool leavesOutPasses(const ir::IRGraph& ir, const engine::ModuleOptions& moduleOptions);
+
+	/// `compileIR` with the optional passes, for a module that runs without them already: null as well if the passes
+	/// changed nothing.
+	[[nodiscard]] std::unique_ptr<Executable>
+	compileOptimized(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
+	                 const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
+	                 const CompilationUnitID& unitId, const nirbackend::CancellationToken* cancellation) const;
+
 	/**
 	 * @brief Compiles a native payload (07-serialization.md §2.1) for @p module, the self-contained module of an image.
 	 *
@@ -159,6 +169,14 @@ public:
 	                const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics = nullptr) const;
 
 private:
+	/// What `compileIR` does with the optional passes.
+	enum class OptionalPassesAre : uint8_t { leftOut, run, theReason };
+	[[nodiscard]] std::unique_ptr<Executable>
+	compileWith(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
+	            const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
+	            const CompilationUnitID& unitId, const nirbackend::CancellationToken* cancellation,
+	            OptionalPassesAre optionalPasses) const;
+
 	/// The NIR front end: traces with the direct NIR tracer, converts, and returns a graph that carries the SSA module.
 	[[nodiscard]] std::shared_ptr<ir::IRGraph> traceToNir(std::list<CompilableFunction>& functions,
 	                                                      const engine::ModuleOptions& moduleOptions,

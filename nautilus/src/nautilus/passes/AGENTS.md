@@ -34,6 +34,8 @@ use it without the engine.
 - **Pipeline wiring is in `compiler/CompilationPipeline.cpp`** (`runLoweringPasses`, `runRequiredPluginPasses`). Required
   `afterConversion` plugin passes run once in `traceToNir`; everything else runs per compile in `compileIR`, on a copy,
   so tier 1 can run what tier 0 (latency-critical) skipped.
+- **The loop vectorizer** and the legalizer of vector operations are passes of the SIMD plugin; their rules are in
+  `plugins/AGENTS.md`.
 - **Tests.** `nautilus/test/nir-tests/PassTest.cpp` (structure, `NIR_PASS_PRINT=1 ctest -V -R <name>` prints the result),
   `nautilus/test/data/nir-run/*.nir` (every file also runs with all three passes on, `nir-run-*-optional-*`),
   `nautilus/test/pass-tests/` (plugin hooks, a binary of its own because the registry is process-wide).

@@ -6,7 +6,7 @@
 `corpus.jsonl` is the output of `nautilus-latency-corpus`. For every (function, N, backend) the NIR instructions after
 the conversion (`nir_ops`) are compared with the operations 0.3 had after its full pass pipeline (`ir_ops` of the
 recorded baseline). The report also shows the refold sweeps of the conversion (03 §3.2) and checks that no optional
-pass ran: `pipeline_iterations` must be exactly 0.
+pass ran: `pipeline_iterations` must be exactly 0, or what the required passes of a plugin need (REQUIRED_ROUNDS).
 
 Exit status 1 if a case has more operations than the baseline, or if a pass ran on a default compile. A case without a
 baseline is listed and does not fail unless --require-baseline is given. Several --baseline files are merged; the
@@ -15,6 +15,9 @@ later one wins.
 import argparse
 import json
 import sys
+
+# a module with vectors has a required pass, `simd.legalize`; every other case has none
+REQUIRED_ROUNDS = {"simdOps": 1}
 
 
 def load(path):
@@ -62,8 +65,10 @@ def main():
                 failures.append(f"{fn}/{n}/{backend}: no 0.3 baseline")
         elif ops > base_ops:
             failures.append(f"{fn}/{n}/{backend}: {ops} NIR instructions, 0.3 had {base_ops}")
-        if rounds != 0:
-            failures.append(f"{fn}/{n}/{backend}: irPasses.pipelineIterations is {rounds} on a default compile")
+        expected = REQUIRED_ROUNDS.get(fn, 0)
+        if rounds != expected:
+            failures.append(f"{fn}/{n}/{backend}: irPasses.pipelineIterations is {rounds} on a default compile, "
+                            f"not {expected}")
     report = "\n".join(lines)
     print(report)
     if args.markdown:

@@ -3,29 +3,37 @@ source_filename = "LLVMDialectModule"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-unknown-linux-gnu"
 
-; Function Attrs: mustprogress nounwind willreturn memory(readwrite)
-declare void @runtimeFunc2(ptr, ptr) local_unnamed_addr #0
-
-; Function Attrs: mustprogress nounwind willreturn memory(readwrite)
-declare void @runtimeFunc1(ptr, ptr, ptr) local_unnamed_addr #0
-
-; Function Attrs: mustprogress nounwind willreturn memory(readwrite)
-declare void @runtimeFunc0(ptr, ptr) local_unnamed_addr #0
-
-; Function Attrs: mustprogress nounwind willreturn
-define void @execute(ptr %0, ptr %1, ptr %2) local_unnamed_addr #1 {
-  %4 = alloca [64 x i8], align 64
-  %5 = alloca [64 x i8], align 64
-  %6 = alloca [64 x i8], align 64
-  call void @runtimeFunc0(ptr nonnull %4, ptr %0)
-  call void @runtimeFunc0(ptr nonnull %5, ptr %1)
-  call void @runtimeFunc1(ptr nonnull %6, ptr nonnull %4, ptr nonnull %5)
-  call void @runtimeFunc2(ptr %2, ptr nonnull %6)
+; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: readwrite)
+define void @execute(ptr readonly %0, ptr readonly %1, ptr writeonly %2) local_unnamed_addr #0 {
+  %4 = getelementptr i8, ptr %0, i64 16
+  %5 = getelementptr i8, ptr %0, i64 32
+  %6 = getelementptr i8, ptr %0, i64 48
+  %7 = getelementptr i8, ptr %1, i64 16
+  %8 = getelementptr i8, ptr %1, i64 32
+  %9 = getelementptr i8, ptr %1, i64 48
+  %10 = load <4 x float>, ptr %0, align 4
+  %11 = load <4 x float>, ptr %1, align 4
+  %12 = fmul <4 x float> %10, %11
+  %13 = getelementptr i8, ptr %2, i64 16
+  %14 = load <4 x float>, ptr %4, align 4
+  %15 = load <4 x float>, ptr %7, align 4
+  %16 = fmul <4 x float> %14, %15
+  %17 = getelementptr i8, ptr %2, i64 32
+  %18 = load <4 x float>, ptr %5, align 4
+  %19 = load <4 x float>, ptr %8, align 4
+  %20 = fmul <4 x float> %18, %19
+  %21 = getelementptr i8, ptr %2, i64 48
+  %22 = load <4 x float>, ptr %6, align 4
+  %23 = load <4 x float>, ptr %9, align 4
+  %24 = fmul <4 x float> %22, %23
+  store <4 x float> %12, ptr %2, align 4
+  store <4 x float> %16, ptr %13, align 4
+  store <4 x float> %20, ptr %17, align 4
+  store <4 x float> %24, ptr %21, align 4
   ret void
 }
 
-attributes #0 = { mustprogress nounwind willreturn memory(readwrite) }
-attributes #1 = { mustprogress nounwind willreturn }
+attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: readwrite) }
 
 !llvm.module.flags = !{!0}
 

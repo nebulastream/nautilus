@@ -10,7 +10,7 @@ define void @execute(ptr readonly %0, ptr readonly %1, ptr readonly %2, ptr writ
   %7 = load <16 x float>, ptr %2, align 4
   %8 = fcmp olt <16 x float> %7, %5
   %9 = select <16 x i1> %8, <16 x float> %7, <16 x float> %5
-  %10 = fcmp ogt <16 x float> %6, %9
+  %10 = fcmp olt <16 x float> %9, %6
   %11 = select <16 x i1> %10, <16 x float> %6, <16 x float> %9
   store <16 x float> %11, ptr %3, align 4
   ret void

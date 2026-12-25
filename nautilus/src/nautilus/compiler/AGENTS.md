@@ -22,7 +22,9 @@
   `engine.tiered.maxQueuedPromotions`) and swap the module's executable. A job holds its module weakly; dropping
   the module cancels the job, and the backends check the token at stage boundaries. With the policy `eager` the job
   is queued right after conversion, before the tier-0 code generation, but only if both backends compile the
-  immutable NIR (`canStartEarly`); tier 0 is installed only while `ModuleState::version` is 0. The service mutex is
+  immutable NIR (`canStartEarly`); tier 0 is installed only while `ModuleState::version` is 0. If an optional pass that
+  the tier-0 compile left out applies to the module (`CompilationPipeline::leavesOutPasses`), the job has a first step:
+  tier 0 again, with the passes. First steps run ahead of all tier-1 compiles and must stay short. The service mutex is
   never held while compiling, publishing a status, joining or waiting. Promotions turn
   `mlir.enableMultithreading` off: workers own no thread pool (11 §4.1).
 - **Tiered compilation** (`TieredCompiler.cpp`): `engine.backend=<x>` pins one
@@ -59,7 +61,8 @@
 - **Optional passes and plugin pass hooks** (`../passes/AGENTS.md`): `runLoweringPasses` in `CompilationPipeline.cpp` runs
   them in `compileIR` on a copy of the graph's module (the module of the graph is shared by the tiers), required
   `afterConversion` plugin passes run once in `traceToNir`. The default compile must stay free: one `hasIrOptions()`
-  test and two atomic loads decide that nothing runs, and `irPasses.pipelineIterations` is 0 (the conversion's statistics
+  test, and `ExtensionRegistry::hasPassesFor`, which asks `PassInfo::applies` of every plugin pass (so `applies` has to
+  be cheap: `usesExtensions` first), decide that nothing runs, and `irPasses.pipelineIterations` is 0 (the conversion's statistics
   group sets it).
 - **Caches** (`ModuleCache.*`): `TieredJITCompiler` asks a `CacheRequest` at fixed points of a compile (before tracing,
   after conversion, before and after the tier-1 compile). The core has no cache; `plugins/cache` implements the
