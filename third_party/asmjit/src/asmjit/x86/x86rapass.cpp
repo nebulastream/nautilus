@@ -77,6 +77,29 @@ static ASMJIT_FORCE_INLINE RATiedFlags raMemIndexRwFlags(OpRWFlags flags) noexce
 // x86::RACFGBuilder
 // =================
 
+// [Nautilus] These instructions have two forms, `x, y/mem, imm` and `x, y, z/mem`. Upstream takes the read/write
+// information of the first for both, and a spilled `y` of the second made an instruction that does not exist.
+static bool secondOperandInMemoryNeedsImm(InstId id) noexcept {
+  switch (id) {
+    case Inst::kIdVpermilpd:
+    case Inst::kIdVpermilps:
+    case Inst::kIdVpermpd:
+    case Inst::kIdVpermq:
+    case Inst::kIdVpslld:
+    case Inst::kIdVpsllq:
+    case Inst::kIdVpsllw:
+    case Inst::kIdVpsrad:
+    case Inst::kIdVpsraq:
+    case Inst::kIdVpsraw:
+    case Inst::kIdVpsrld:
+    case Inst::kIdVpsrlq:
+    case Inst::kIdVpsrlw:
+      return true;
+    default:
+      return false;
+  }
+}
+
 class RACFGBuilder : public RACFGBuilderT<RACFGBuilder> {
 public:
   Arch _arch;
@@ -87,9 +110,26 @@ public:
   // (type and size) of its operands, never on register ids, and a function repeats a handful of such shapes thousands
   // of times: the answers of queryRWInfo are remembered in a small direct-mapped table. (The lookup in the instruction
   // database was 3% of the instructions of a backend compile.)
+  //
+  // For the shapes that make up nearly all of the code, those without fixed or consecutive registers, an entry also
+  // holds what `onInst()` works out per operand.
+  struct ShapeOp {
+    RATiedFlags flags;
+    RegMask allowedRegs;
+    //! The bytes that a register operand defines: all others keep their value.
+    uint64_t definedBytes;
+    uint32_t rmSize;
+  };
   struct RWCacheEntry {
-    uint32_t key[8];
+    static constexpr uint32_t kMaxSimpleOps = 3;
+
+    uint64_t key[3];
     InstRWInfo info;
+    ShapeOp ops[kMaxSimpleOps];
+    RATiedFlags shapeFlags;
+    RATiedFlags forbiddenFlags;
+    uint32_t opTypesMask;
+    bool isSimple;
   };
   static constexpr uint32_t kRWCacheSize = 64;
   uint64_t _rwCacheValid = 0;
@@ -102,33 +142,121 @@ public:
       _avxEnabled(pass->avxEnabled()) {
   }
 
-  /// Returns the RW info of `inst` and stores it in `fallback` when it cannot be cached.
-  inline const InstRWInfo* queryRWInfoCached(const InstNode* inst, const Operand* opArray, uint32_t opCount, InstRWInfo* fallback, Error* err) noexcept {
-    if (opCount > 6 || inst->hasExtraReg()) {
-      *err = InstInternal::queryRWInfo(_arch, inst->baseInst(), opArray, opCount, fallback);
-      return fallback;
+  //! Returns the registers that the operands of an instruction can be allocated to.
+  //!
+  //! The mask is for all registers, but we are mostly interested in AVX-512 registers at the moment. The mask will be
+  //! combined with all available registers of the Compiler at the end so it never uses more registers than available.
+  static inline RegMask allowedRegsOf(const InstDB::InstInfo& instInfo, const Operand* opArray, uint32_t opCount, bool* isTransformable) noexcept {
+    RegMask instructionAllowedRegs = 0xFFFFFFFFu;
+
+    if (instInfo.isEvex()) {
+      // EVEX instruction and VEX instructions that can be encoded with EVEX have the possibility to use 32 SIMD
+      // registers (XMM/YMM/ZMM).
+      if (instInfo.isVex() && !instInfo.isEvexCompatible()) {
+        if (instInfo.isEvexKRegOnly()) {
+          // EVEX encodable only if the first operand is K register (compare instructions).
+          if (!Reg::isKReg(opArray[0]))
+            instructionAllowedRegs = 0xFFFFu;
+        }
+        else if (instInfo.isEvexTwoOpOnly()) {
+          // EVEX encodable only if the instruction has two operands (gather instructions).
+          if (opCount != 2)
+            instructionAllowedRegs = 0xFFFFu;
+        }
+        else {
+          instructionAllowedRegs = 0xFFFFu;
+        }
+      }
     }
-    uint32_t key[8] = {};
-    key[0] = uint32_t(inst->id());
-    key[1] = opCount | (uint32_t(inst->options()) << 8);
-    for (uint32_t i = 0; i < opCount; i++)
-      key[2 + i] = opArray[i]._signature.bits();
-    uint32_t h = (key[0] * 0x9E3779B1u) ^ (key[2] * 0x85EBCA6Bu) ^ (key[3] * 0xC2B2AE35u) ^ key[1];
-    h ^= h >> 15;
+    else if (instInfo.isEvexTransformable()) {
+      *isTransformable = true;
+    }
+    else {
+      // Not EVEX, restrict everything to [0-15] registers.
+      instructionAllowedRegs = 0xFFFFu;
+    }
+
+    return instructionAllowedRegs;
+  }
+
+  //! Fills in what `onInst()` needs to know about the operands of an instruction of the entry's shape.
+  void initShape(RWCacheEntry& entry, const InstNode* inst, const Operand* opArray, uint32_t opCount) noexcept {
+    entry.isSimple = false;
+    entry.shapeFlags = RATiedFlags::kNone;
+    entry.forbiddenFlags = RATiedFlags::kNone;
+    entry.opTypesMask = 0;
+    if (!opCount || opCount > RWCacheEntry::kMaxSimpleOps)
+      return;
+
+    bool isTransformable = false;
+    const RegMask allowedRegs = allowedRegsOf(InstDB::infoById(inst->id()), opArray, opCount, &isTransformable);
+    if (isTransformable)
+      entry.shapeFlags = RATiedFlags::kInst_IsTransformable;
+
+    const bool hasRmFeature = !entry.info.rmFeature() || cc()->code()->cpuFeatures().has(entry.info.rmFeature());
+    for (uint32_t i = 0; i < opCount; i++) {
+      const Operand& op = opArray[i];
+      const OpRWInfo& opRwInfo = entry.info.operand(i);
+      ShapeOp& shape = entry.ops[i];
+
+      entry.opTypesMask |= 1u << uint32_t(op.opType());
+      if (opRwInfo.hasOpFlag(OpRWFlags::kRegPhysId | OpRWFlags::kMemPhysId | OpRWFlags::kConsecutive) || opRwInfo.consecutiveLeadCount())
+        return;
+
+      shape.allowedRegs = allowedRegs;
+      if (op.isReg()) {
+        const Reg& reg = op.as<Reg>();
+        shape.flags = raRegRwFlags(opRwInfo.opFlags());
+        if (opRwInfo.isUnique())
+          shape.flags |= RATiedFlags::kUnique;
+        if (reg.isGpb()) {
+          if (!_is64Bit || reg.isGpbHi())
+            return;
+          shape.flags |= RATiedFlags::kX86_Gpb;
+        }
+        if (!hasRmFeature || (i == 1 && opCount == 3 && !opArray[2].isImm() && secondOperandInMemoryNeedsImm(inst->id())))
+          shape.flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
+        shape.definedBytes = opRwInfo.writeByteMask() | opRwInfo.extendByteMask();
+        shape.rmSize = opRwInfo.rmSize();
+      }
+      else if (op.isMem()) {
+        shape.flags = raMemBaseRwFlags(opRwInfo.opFlags());
+        if (op.as<Mem>().isRegHome() || !Support::test(shape.flags, RATiedFlags::kUse))
+          return;
+        entry.forbiddenFlags = RATiedFlags::kUseRM | RATiedFlags::kOutRM;
+      }
+    }
+    entry.isSimple = true;
+  }
+
+  //! Returns the entry for `inst`, or null when it cannot be cached; its RW info is stored in `fallback` then.
+  inline const RWCacheEntry* queryRWInfoCached(const InstNode* inst, const Operand* opArray, uint32_t opCount, InstRWInfo* fallback, Error* err) noexcept {
+    if (ASMJIT_UNLIKELY(opCount > 4 || inst->hasExtraReg())) {
+      *err = InstInternal::queryRWInfo(_arch, inst->baseInst(), opArray, opCount, fallback);
+      return nullptr;
+    }
+    const auto signatureOf = [&](uint32_t i) noexcept { return i < opCount ? uint64_t(opArray[i]._signature.bits()) : uint64_t(0); };
+    const uint64_t key[3] = {
+      uint64_t(inst->id() | (opCount << 24)) | (uint64_t(inst->options()) << 32),
+      signatureOf(0) | (signatureOf(1) << 32),
+      opCount > 2 ? signatureOf(2) | (signatureOf(3) << 32) : uint64_t(0)
+    };
+    uint32_t h = uint32_t(((key[0] * 0x9E3779B97F4A7C15u) ^ (key[1] * 0xC2B2AE3D27D4EB4Fu) ^ key[2]) >> 40);
     RWCacheEntry& entry = _rwCache[h % kRWCacheSize];
     const uint64_t bit = uint64_t(1) << (h % kRWCacheSize);
-    if ((_rwCacheValid & bit) && memcmp(entry.key, key, sizeof(key)) == 0) {
-      *err = kErrorOk;
-      return &entry.info;
-    }
+    *err = kErrorOk;
+    if (ASMJIT_LIKELY((_rwCacheValid & bit) && entry.key[0] == key[0] && entry.key[1] == key[1] && entry.key[2] == key[2]))
+      return &entry;
+
+    _rwCacheValid &= ~bit;
     *err = InstInternal::queryRWInfo(_arch, inst->baseInst(), opArray, opCount, &entry.info);
-    if (*err != kErrorOk) {
-      _rwCacheValid &= ~bit;
-      return &entry.info;
-    }
+    if (*err != kErrorOk)
+      return &entry;
+
+    initShape(entry, inst, opArray, opCount);
     memcpy(entry.key, key, sizeof(key));
     _rwCacheValid |= bit;
-    return &entry.info;
+    return &entry;
   }
 
   inline Compiler* cc() const noexcept { return static_cast<Compiler*>(_cc); }
@@ -154,28 +282,6 @@ public:
 // x86::RACFGBuilder - OnInst
 // ==========================
 
-// [Nautilus] Used by onInst.
-static bool secondOperandInMemoryNeedsImm(InstId id) noexcept {
-  switch (id) {
-    case Inst::kIdVpermilpd:
-    case Inst::kIdVpermilps:
-    case Inst::kIdVpermpd:
-    case Inst::kIdVpermq:
-    case Inst::kIdVpslld:
-    case Inst::kIdVpsllq:
-    case Inst::kIdVpsllw:
-    case Inst::kIdVpsrad:
-    case Inst::kIdVpsraq:
-    case Inst::kIdVpsraw:
-    case Inst::kIdVpsrld:
-    case Inst::kIdVpsrlq:
-    case Inst::kIdVpsrlw:
-      return true;
-    default:
-      return false;
-  }
-}
-
 Error RACFGBuilder::onInst(InstNode* inst, InstControlFlow& cf, RAInstBuilder& ib) noexcept {
   InstRWInfo rwInfoStorage;
 
@@ -184,7 +290,8 @@ Error RACFGBuilder::onInst(InstNode* inst, InstControlFlow& cf, RAInstBuilder& i
     uint32_t opCount = inst->opCount();
     const Operand* opArray = inst->operands();
     Error rwErr;
-    const InstRWInfo& rwInfo = *queryRWInfoCached(inst, opArray, opCount, &rwInfoStorage, &rwErr);
+    const RWCacheEntry* cached = queryRWInfoCached(inst, opArray, opCount, &rwInfoStorage, &rwErr);
+    const InstRWInfo& rwInfo = cached ? cached->info : rwInfoStorage;
     ASMJIT_PROPAGATE(rwErr);
 
     const InstDB::InstInfo& instInfo = InstDB::infoById(instId);
@@ -197,42 +304,61 @@ Error RACFGBuilder::onInst(InstNode* inst, InstControlFlow& cf, RAInstBuilder& i
     // Mask of all operand types used by the instruction - can be used as an optimization later.
     uint32_t opTypesMask = 0u;
 
-    if (opCount) {
-      // The mask is for all registers, but we are mostly interested in AVX-512 registers at the moment. The mask
-      // will be combined with all available registers of the Compiler at the end so we it never use more registers
-      // than available.
-      RegMask instructionAllowedRegs = 0xFFFFFFFFu;
+    if (cached && cached->isSimple) {
+      ib.addAggregatedFlags(cached->shapeFlags);
+      ib.addForbiddenFlags(cached->forbiddenFlags);
+      opTypesMask = cached->opTypesMask;
+
+      for (uint32_t i = 0; i < opCount; i++) {
+        const Operand& op = opArray[i];
+        const ShapeOp& shape = cached->ops[i];
+        RAWorkReg* workReg;
+
+        if (op.isReg()) {
+          const Reg& reg = op.as<Reg>();
+          uint32_t vIndex = Operand::virtIdToIndex(reg.id());
+          if (vIndex >= Operand::kVirtIdCount)
+            continue;
+          ASMJIT_PROPAGATE(_pass->virtIndexAsWorkReg(vIndex, &workReg));
+
+          // (see below: a register that is only partially written is also read)
+          RATiedFlags flags = shape.flags;
+          if ((flags & RATiedFlags::kRW) == RATiedFlags::kWrite && (workReg->regByteMask() & ~shape.definedBytes))
+            flags = (flags & ~RATiedFlags::kOut) | (RATiedFlags::kRead | RATiedFlags::kUse);
+
+          uint32_t rewriteMask = Support::bitMask(inst->getRewriteIndex(&reg._baseId));
+          bool isUse = Support::test(flags, RATiedFlags::kUse);
+          ib.addSimple(workReg, flags, _pass->_availableRegs[workReg->group()] & shape.allowedRegs, isUse ? rewriteMask : 0u, isUse ? 0u : rewriteMask, shape.rmSize);
+          singleRegOps += uint32_t(singleRegOps == i);
+        }
+        else if (op.isMem()) {
+          const Mem& mem = op.as<Mem>();
+          if (mem.hasBaseReg()) {
+            uint32_t vIndex = Operand::virtIdToIndex(mem.baseId());
+            if (vIndex < Operand::kVirtIdCount) {
+              ASMJIT_PROPAGATE(_pass->virtIndexAsWorkReg(vIndex, &workReg));
+              ib.addSimple(workReg, shape.flags, _pass->_availableRegs[workReg->group()], Support::bitMask(inst->getRewriteIndex(&mem._baseId)), 0u, 0u);
+            }
+          }
+          if (mem.hasIndexReg()) {
+            uint32_t vIndex = Operand::virtIdToIndex(mem.indexId());
+            if (vIndex < Operand::kVirtIdCount) {
+              ASMJIT_PROPAGATE(_pass->virtIndexAsWorkReg(vIndex, &workReg));
+              ib.addSimple(workReg, RATiedFlags::kUse | RATiedFlags::kRead, _pass->_availableRegs[workReg->group()] & shape.allowedRegs, Support::bitMask(inst->getRewriteIndex(&mem._data[Operand::kDataMemIndexId])), 0u, 0u);
+            }
+          }
+        }
+      }
+    }
+    else if (opCount) {
+      bool isTransformable = false;
+      RegMask instructionAllowedRegs = allowedRegsOf(instInfo, opArray, opCount, &isTransformable);
+      if (isTransformable)
+        ib.addAggregatedFlags(RATiedFlags::kInst_IsTransformable);
 
       uint32_t consecutiveOffset = 0;
       uint32_t consecutiveLeadId = Globals::kInvalidId;
       uint32_t consecutiveParent = Globals::kInvalidId;
-
-      if (instInfo.isEvex()) {
-        // EVEX instruction and VEX instructions that can be encoded with EVEX have the possibility to use 32 SIMD
-        // registers (XMM/YMM/ZMM).
-        if (instInfo.isVex() && !instInfo.isEvexCompatible()) {
-          if (instInfo.isEvexKRegOnly()) {
-            // EVEX encodable only if the first operand is K register (compare instructions).
-            if (!Reg::isKReg(opArray[0]))
-              instructionAllowedRegs = 0xFFFFu;
-          }
-          else if (instInfo.isEvexTwoOpOnly()) {
-            // EVEX encodable only if the instruction has two operands (gather instructions).
-            if (opCount != 2)
-              instructionAllowedRegs = 0xFFFFu;
-          }
-          else {
-            instructionAllowedRegs = 0xFFFFu;
-          }
-        }
-      }
-      else if (instInfo.isEvexTransformable()) {
-        ib.addAggregatedFlags(RATiedFlags::kInst_IsTransformable);
-      }
-      else {
-        // Not EVEX, restrict everything to [0-15] registers.
-        instructionAllowedRegs = 0xFFFFu;
-      }
 
       for (uint32_t i = 0; i < opCount; i++) {
         const Operand& op = opArray[i];
@@ -295,9 +421,7 @@ Error RACFGBuilder::onInst(InstNode* inst, InstControlFlow& cf, RAInstBuilder& i
               }
             }
 
-            // [Nautilus] These instructions have two forms, `x, y/mem, imm` and `x, y, z/mem`. Upstream takes the
-            // read/write information of the first for both, and a spilled `y` of the second made an instruction that
-            // does not exist.
+            // [Nautilus] (initShape() does the same)
             if (i == 1 && opCount == 3 && !opArray[2].isImm() && secondOperandInMemoryNeedsImm(instId)) {
               flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
             }
@@ -1338,6 +1462,8 @@ static InstId transformVexToEvex(InstId instId) {
 
 ASMJIT_FAVOR_SPEED Error X86RAPass::_rewrite(BaseNode* first, BaseNode* stop) noexcept {
   uint32_t virtCount = cc()->_vRegArray.size();
+  // [Nautilus] A memory operand only refers to the home of a register if that has a stack slot.
+  const bool hasStackSlots = _stackAllocator.slotCount() != 0;
 
   BaseNode* node = first;
   while (node != stop) {
@@ -1470,7 +1596,7 @@ ASMJIT_FAVOR_SPEED Error X86RAPass::_rewrite(BaseNode* first, BaseNode* stop) no
       }
 
       // Rewrite stack slot addresses.
-      for (i = 0; i < opCount; i++) {
+      for (i = 0; hasStackSlots && i < opCount; i++) {
         Operand& op = operands[i];
         if (op.isMem()) {
           BaseMem& mem = op.as<BaseMem>();

@@ -131,6 +131,10 @@ inline std::vector<Config> configs() {
 		// starts over once, so the rollback of what it recorded optimistically is exercised by every construct.
 		result.push_back({backend, "force-construct-restarts",
 		                  [](engine::Options& o) { o.setOption("tracing.forceConstructRestarts", true); }});
+		// One branch per pass, as before tracing.continueAfterMerge: the recording may not depend on how many branches
+		// a pass explores.
+		result.push_back({backend, "one-branch-per-pass",
+		                  [](engine::Options& o) { o.setOption("tracing.continueAfterMerge", false); }});
 		// Not swept: tracing.unwindPausedPasses (R4). The tail of a finished pass is not run, and the evaluators of
 		// this fuzzer keep host-side stacks (loop frames) that the tail pops; the first run of this peer failed on
 		// exactly that (NAUT-T004 for a frame left behind). R4 is for traced code without such bookkeeping, see
@@ -195,6 +199,7 @@ inline std::vector<Config> configs() {
 	         std::pair {"no-address-fusion", "asmjit.enableAddressFusion"},
 	         std::pair {"no-inlining", "asmjit.enableInlining"},
 	         std::pair {"no-loop-rotation", "asmjit.enableLoopRotation"},
+	         std::pair {"no-invariant-hoisting", "asmjit.enableInvariantHoisting"},
 	         std::pair {"no-tail-duplication", "asmjit.enableTailDuplication"},
 	         std::pair {"no-load-folding", "asmjit.enableLoadFolding"},
 	         std::pair {"no-counter-widening", "asmjit.enableCounterWidening"},

@@ -19,6 +19,8 @@ struct ConversionStatistics {
 	/// Reducible loops and irreducible regions found.
 	uint32_t loops = 0;
 	uint32_t irreducibleRegions = 0;
+	/// Loops that the trace gave several entries or back edges and that got one header and one back edge.
+	uint32_t mergedLoopHeaders = 0;
 	/// Instructions replaced by a constant or one of their operands on emission, and `div`/`rem` whose check was
 	/// dropped.
 	uint32_t folded = 0;

@@ -143,6 +143,36 @@ inline val<float> zeroTripLoopMerge(val<float> p) {
 	return select(result != 0.0f, val<float>(1.0f), val<float>(0.0f));
 }
 
+/// Both arms of the `if` and the back edge merge at the header of the inner loop.
+inline val<int32_t> loopAfterBranchInLoop(val<int32_t> n) {
+	val<int32_t> r = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		if (i % 3 == 0) {
+			r = r + i;
+		}
+		val<int32_t> j = i;
+		while (j > 0) {
+			r = r + 1;
+			j = j - 2;
+		}
+	}
+	return r;
+}
+
+/// Two ways back to the header of the loop.
+inline val<int32_t> loopWithContinue(val<int32_t> n) {
+	val<int32_t> r = 0;
+	val<int32_t> i = 0;
+	while (i < n) {
+		i = i + 1;
+		if (r > 100) {
+			continue;
+		}
+		r = r + i;
+	}
+	return r;
+}
+
 inline val<int32_t> nestedIf(val<int32_t> a, val<int32_t> b) {
 	val<int32_t> r = a;
 	if (a > 0) {
@@ -195,6 +225,8 @@ inline std::vector<CorpusEntry> corpus() {
 	        {"selectOperation", engine::details::createFunctionWrapper(selectOperation)},
 	        {"checkedDivision", engine::details::createFunctionWrapper(checkedDivision)},
 	        {"zeroTripLoopMerge", engine::details::createFunctionWrapper(zeroTripLoopMerge)},
+	        {"loopAfterBranchInLoop", engine::details::createFunctionWrapper(loopAfterBranchInLoop)},
+	        {"loopWithContinue", engine::details::createFunctionWrapper(loopWithContinue)},
 	        {"nestedIf", engine::details::createFunctionWrapper(nestedIf)},
 	        {"extensionOperation", engine::details::createFunctionWrapper(extensionOperation), true}};
 }

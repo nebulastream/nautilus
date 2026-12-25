@@ -10,8 +10,9 @@
 #include "nautilus/tracing/TracingDiagnostics.hpp"
 #include "nautilus/tracing/TracingInterface.hpp"
 #include "nautilus/tracing/TracingStatistics.hpp"
+#include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/tracing/nir/FlatTrace.hpp"
-#include "nautilus/tracing/symbolic_execution/SymbolicExecutionContext.hpp"
+#include "nautilus/tracing/nir/PathExplorer.hpp"
 #include "nautilus/tracing/tag/TagRecorder.hpp"
 #include <chrono>
 #include <deque>
@@ -138,8 +139,21 @@ private:
 	NirTraceResult traceSession(std::list<compiler::CompilableFunction>& functions, const engine::Options& options,
 	                            common::Arena& arena);
 
+	/// Whether the pass steps through recorded operations: a replay, or a pass that goes on after a merge.
 	bool isFollowing();
+	/// Takes the next operation from the recording.
 	TypedValueRef& follow();
+	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
+	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
+	bool continueAfterMerge();
+	/// Skips the region or construct that the recording enters next; false if there is none.
+	bool skipRecordedScope();
+	/// Whether `traceBool` takes a snapshot: to record a branch, or to flip an open one after a merge. The two are
+	/// functions of their own so that the snapshots of both have the same return addresses, see `traceBool`.
+	bool needsBranchSnapshot();
+	Snapshot branchSnapshot(bool needed);
+	/// The direction of the branch that a followed path reached; none if the pass ended there.
+	std::optional<bool> followBranch(const Snapshot& tag);
 	template <typename OnCreation>
 	TypedValueRef& traceOperation(OnCreation&& onCreation);
 	/// The snapshot of the operation being recorded: a frame walk and a hash of the static and alive values. An
@@ -230,7 +244,7 @@ private:
 	struct TraceScope {
 		TagRecorder& tagRecorder;
 		FlatTrace& trace;
-		SymbolicExecutionContext& symbolicExecutionContext;
+		PathExplorer& explorer;
 		const engine::Options& options;
 		/// `dump.copySites` is not supported by this tracer; the option is read by the pipeline only
 	};
@@ -256,7 +270,7 @@ private:
 		std::optional<Snapshot> exitSnapshot;
 		/// by the region's entry block: a replay finds the region it re-enters by the block its recorded path enters
 		std::unordered_map<uint32_t, RegionRecord> regionMemo;
-		SymbolicExecutionContext symbolicExecutionContext {8};
+		PathExplorer explorer;
 		std::deque<TagRecorder> tagRecorders;
 		std::unique_ptr<NirTracer> childScope;
 	};
@@ -313,6 +327,8 @@ private:
 	/// `tracing.unwindPausedPasses` of the session (on the session's tracer), whether this scope still unwinds, and
 	/// whether it threw for the pass it is in.
 	bool unwindPaused_ = false;
+	/// `tracing.continueAfterMerge` (on the session's tracer).
+	bool continueAfterMerge_ = true;
 	bool unwindEnabled_ = false;
 	bool unwindThrown_ = false;
 

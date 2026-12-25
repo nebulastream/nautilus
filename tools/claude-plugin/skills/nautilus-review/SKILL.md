@@ -173,9 +173,9 @@ Each cast is a separate IR op. The IR cannot recognize `i` as an induction varia
 
 ### C. Branching
 
-#### C0. Many independent branches in one function
+#### C0. Many branches that return or nest in one function
 
-Every native `if` over a `val<bool>` makes the tracer run the function body once more, and a chain of N independent branches replays its prefix N times. Check `tracing.replayedOperations` and `tracing.rerun.share`. Wrap each independent branch in `region()` (`docs/region.md`), or write it with `If`, `While` and `For` from `nautilus/control_flow.hpp`, which trace in one pass and mix freely with native control flow. A diagnostic `NAUT-T002` or `NAUT-T003` says the same (`docs/diagnostics.md`).
+A pass of the tracer explores the other side of every branch it passes, so N independent branches in a row take two passes. A pass ends at a `return`, though, so a chain of `if (...) return` replays its prefix N times, and nested branches add passes. Check `tracing.replayedOperations` and `tracing.rerun.share`. Wrap such code in `region()` (`docs/region.md`), or write it with `If`, `While` and `For` from `nautilus/control_flow.hpp`, which trace in one pass and mix freely with native control flow. A diagnostic `NAUT-T002` or `NAUT-T003` says the same (`docs/diagnostics.md`).
 
 #### C1. `if/else` that only chooses between two values
 

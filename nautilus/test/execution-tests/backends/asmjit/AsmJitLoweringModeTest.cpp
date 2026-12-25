@@ -16,6 +16,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -863,6 +864,54 @@ TEST_CASE("AsmJit loop rotation: counters and differential correctness") {
 			REQUIRE(mergeOn(c, p) == mergeOff(c, p));
 		}
 	}
+}
+
+/// `i * cols` is constant in the inner loop, `cols * cols + 3` in both.
+static val<int64_t> sumRows(val<int32_t*> m, val<int32_t> rows, val<int32_t> cols) {
+	val<int64_t> sum = 0;
+	for (val<int32_t> i = 0; i < rows; i = i + 1) {
+		for (val<int32_t> j = 0; j < cols; j = j + 1) {
+			sum = sum + m[i * cols + j] * (cols * cols + 3);
+		}
+	}
+	return sum;
+}
+
+/// A cheap operation on values from outside of the loop, and a division that the loop may never reach.
+static val<int64_t> nothingToHoist(val<int64_t> n, val<int64_t> a, val<int64_t> b) {
+	val<int64_t> sum = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		sum = sum + (a + b) + a / b;
+	}
+	return sum;
+}
+
+TEST_CASE("AsmJit invariant hoisting: counters and differential correctness") {
+	auto engineOn = makeAsmJitOptionEngine("asmjit.enableInvariantHoisting", true);
+	auto engineOff = makeAsmJitOptionEngine("asmjit.enableInvariantHoisting", false);
+	auto on = engineOn.registerFunction(sumRows);
+	auto off = engineOff.registerFunction(sumRows);
+	std::vector<int32_t> matrix(12);
+	std::iota(matrix.begin(), matrix.end(), -4);
+	for (int32_t rows : {0, 1, 3}) {
+		for (int32_t cols : {0, 1, 4}) {
+			int64_t expected = 0;
+			for (int32_t i = 0; i < rows * cols; ++i) {
+				expected += matrix[i] * (cols * cols + 3);
+			}
+			INFO("sumRows rows=" << rows << " cols=" << cols);
+			REQUIRE(on(matrix.data(), rows, cols) == expected);
+			REQUIRE(off(matrix.data(), rows, cols) == expected);
+		}
+	}
+	// i * cols, cols * cols and the sum with 3
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.hoistedInvariants") == 3);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.hoistedInvariants") == nullptr);
+
+	auto none = engineOn.registerFunction(nothingToHoist);
+	REQUIRE(none(0, 1, 0) == 0);
+	REQUIRE(none(3, 12, 4) == 57);
+	REQUIRE(getCounter(none.getStatistics(), "asmjit.lowering.hoistedInvariants") == 0);
 }
 
 TEST_CASE("AsmJit widened indices: sign and zero extension") {

@@ -344,10 +344,11 @@ TEST_CASE("CompilationStatistics: a loop traced with two headers compiles to one
 	REQUIRE(stats != nullptr);
 	// The IR the bridge builds is the shape the conversion gives, and no IR pass merges its single-predecessor seams
 	// (the 0.3 pipeline merged them: 5 blocks and 5 arguments). The counts are pinned to notice a change of the
-	// conversion; what must not appear is the jump-only block of the second header, which the conversion threads away.
+	// conversion; what must not appear is a second header. The seventh argument is the `lo` of the block in which the
+	// two sides of the `if` meet on the way back to the header: it lets a backend compute it without a branch.
 	CHECK(std::get<int64_t>(*stats->find("ir.functions")) == 1);
 	CHECK(std::get<int64_t>(*stats->find("ir.blocks")) == 7);
-	CHECK(std::get<int64_t>(*stats->find("ir.blockArguments")) == 6);
+	CHECK(std::get<int64_t>(*stats->find("ir.blockArguments")) == 7);
 }
 #endif
 

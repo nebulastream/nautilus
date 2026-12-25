@@ -90,7 +90,7 @@ private:
 
 	FlatTrace trace_;
 	TagRecorder tagRecorder_;
-	SymbolicExecutionContext symbolicExecutionContext_;
+	PathExplorer explorer_;
 	NirTracer tracer_;
 	std::vector<TypedValueRef> parameters_;
 	std::vector<Construct> open_;

@@ -258,6 +258,30 @@ void FlatTrace::passJumps() {
 	}
 }
 
+const nir::Inst* FlatTrace::recordAhead() {
+	for (;;) {
+		const auto& ops = blocks[currentBlock_].ops;
+		if (cursor_ >= ops.size()) {
+			return nullptr;
+		}
+		if (!isJump(ops[cursor_])) {
+			return &recs[ops[cursor_]];
+		}
+		setCurrentBlock(recs[ops[cursor_]].a);
+	}
+}
+
+bool FlatTrace::atOperation() {
+	const auto* record = recordAhead();
+	return record != nullptr && record->op != static_cast<uint16_t>(nir::Op::CondBr) &&
+	       record->op != static_cast<uint16_t>(nir::Op::Ret);
+}
+
+bool FlatTrace::atBranch() {
+	const auto* record = recordAhead();
+	return record != nullptr && record->op == static_cast<uint16_t>(nir::Op::CondBr);
+}
+
 const nir::Inst& FlatTrace::currentRecord() {
 	passJumps();
 	return recs[blocks[currentBlock_].ops[cursor_]];

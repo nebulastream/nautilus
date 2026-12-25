@@ -204,6 +204,113 @@ func export pressa @f : (i64) -> i64 {
 	CHECK(stats.irreducibleRegions >= 1);
 }
 
+TEST_CASE("a loop entered around an empty block in front of its header has one entry", "[nir][conversion]") {
+	// as the tracer records `if (n > 5) r = 1; while (r < n) r = r + 2;`: the back edge and one arm go through ^b3
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  %2 = cmp.gt.s %0, 5:i64
+  [3] condbr %2, ^b1, ^b2
+^b1:
+  [4] assign %1, 1:i64
+  [5] br ^b3
+^b2:
+  [6] assign %1, 0:i64
+  [7] br ^b4
+^b3:
+  [8] br ^b4
+^b4:
+  %9 = cmp.lt.s %1, %0
+  [10] condbr %9, ^b5, ^b6
+^b5:
+  %11 = add %1, 2:i64
+  [12] assign %1, %11
+  [13] br ^b3
+^b6:
+  [14] ret %1
+}
+)",
+	                      &stats);
+	INFO(text);
+	CHECK(stats.irreducibleRegions == 0);
+	CHECK(stats.loops == 1);
+	CHECK(stats.mergedLoopHeaders == 1);
+	CHECK(stats.phis == 1);
+}
+
+TEST_CASE("the back edges of a loop share the empty block in front of its header", "[nir][conversion]") {
+	// `while (r < n) { if (r > 7) { r = r + 1; continue; } r = r + 2; }`: ^b1 is a loop around the loop of ^b2
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  [2] br ^b1
+^b1:
+  [3] br ^b2
+^b2:
+  %4 = cmp.lt.s %1, %0
+  [5] condbr %4, ^b3, ^b6
+^b3:
+  %6 = cmp.gt.s %1, 7:i64
+  [7] condbr %6, ^b4, ^b5
+^b4:
+  %8 = add %1, 1:i64
+  [9] assign %1, %8
+  [10] br ^b1
+^b5:
+  %11 = add %1, 2:i64
+  [12] assign %1, %11
+  [13] br ^b2
+^b6:
+  [14] ret %1
+}
+)",
+	                      &stats);
+	INFO(text);
+	CHECK(stats.loops == 1);
+	CHECK(stats.mergedLoopHeaders == 1);
+	// the header's and the one of the shared block
+	CHECK(stats.phis == 2);
+}
+
+TEST_CASE("an empty block in front of a loop that only the entries take stays", "[nir][conversion]") {
+	ConversionStatistics stats;
+	converted(R"(nir 1.0
+
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  %2 = cmp.gt.s %0, 5:i64
+  [3] condbr %2, ^b1, ^b2
+^b1:
+  [4] assign %1, 1:i64
+  [5] br ^b3
+^b2:
+  [6] assign %1, 0:i64
+  [7] br ^b3
+^b3:
+  [8] br ^b4
+^b4:
+  %9 = cmp.lt.s %1, %0
+  [10] condbr %9, ^b5, ^b6
+^b5:
+  %11 = add %1, 2:i64
+  [12] assign %1, %11
+  [13] br ^b4
+^b6:
+  [14] ret %1
+}
+)",
+	          &stats);
+	CHECK(stats.loops == 1);
+	CHECK(stats.mergedLoopHeaders == 0);
+}
+
 TEST_CASE("a long chain of blocks converts without deep recursion", "[nir][conversion]") {
 	// 40000 single-predecessor blocks, the variable defined in the first: reading it in the last walks the chain
 	std::string text =

@@ -523,6 +523,14 @@ public:
   //! \name Utilities
   //! \{
 
+  //! [Nautilus] Uses `words`, which the caller has allocated and initialized, as the bits.
+  ASMJIT_INLINE_NODEBUG void initStorage(BitWord* words, uint32_t wordCount, uint32_t size) noexcept {
+    ASMJIT_ASSERT(_data == nullptr && _wordsPerBits(size) <= wordCount);
+    _data = words;
+    _size = size;
+    _capacity = wordCount * kBitWordSizeInBits;
+  }
+
   ASMJIT_INLINE_NODEBUG void swap(ZoneBitVector& other) noexcept {
     std::swap(_data, other._data);
     std::swap(_size, other._size);
