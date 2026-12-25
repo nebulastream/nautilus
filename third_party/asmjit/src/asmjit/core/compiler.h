@@ -70,6 +70,15 @@ public:
   //! Local constant pool is flushed with each function, global constant pool is flushed only by \ref finalize().
   ConstPoolNode* _constPools[2];
 
+  //! [Nautilus] The calling convention of a signature, which every \ref InvokeNode with that signature refers to.
+  struct InvokeDetail {
+    InvokeDetail* next;
+    FuncSignature signature;
+    FuncDetail detail;
+  };
+  //! [Nautilus] The details of the signatures called so far, the one used last first.
+  InvokeDetail* _invokeDetails = nullptr;
+
   //! \}
 
   //! \name Construction & Destruction
@@ -584,8 +593,9 @@ public:
   //! \name Members
   //! \{
 
-  //! Function detail.
-  FuncDetail _funcDetail;
+  //! [Nautilus] Function detail, shared by the calls with the same signature: a copy in each node was three quarters of
+  //! it, made nodes too large for the slabs of the allocator, and cost more than the rest of creating one.
+  const FuncDetail* _funcDetail;
   //! Function return value(s).
   OperandPack _rets;
   //! Function arguments.
@@ -599,7 +609,7 @@ public:
   //! Creates a new `InvokeNode` instance.
   inline InvokeNode(BaseBuilder* ASMJIT_NONNULL(cb), InstId instId, InstOptions options) noexcept
     : InstNodeWithOperands(cb, instId, options, 0),
-      _funcDetail(),
+      _funcDetail(nullptr),
       _args(nullptr) {
     setType(NodeType::kInvoke);
     _resetOps();
@@ -612,15 +622,8 @@ public:
   //! \name Accessors
   //! \{
 
-  //! Sets the function signature.
-  inline Error init(const FuncSignature& signature, const Environment& environment) noexcept {
-    return _funcDetail.init(signature, environment);
-  }
-
   //! Returns the function detail.
-  ASMJIT_INLINE_NODEBUG FuncDetail& detail() noexcept { return _funcDetail; }
-  //! Returns the function detail.
-  ASMJIT_INLINE_NODEBUG const FuncDetail& detail() const noexcept { return _funcDetail; }
+  ASMJIT_INLINE_NODEBUG const FuncDetail& detail() const noexcept { return *_funcDetail; }
 
   //! Returns the target operand.
   ASMJIT_INLINE_NODEBUG Operand& target() noexcept { return op(0); }
@@ -628,9 +631,9 @@ public:
   ASMJIT_INLINE_NODEBUG const Operand& target() const noexcept { return op(0); }
 
   //! Returns the number of function return values.
-  ASMJIT_INLINE_NODEBUG bool hasRet() const noexcept { return _funcDetail.hasRet(); }
+  ASMJIT_INLINE_NODEBUG bool hasRet() const noexcept { return _funcDetail->hasRet(); }
   //! Returns the number of function arguments.
-  ASMJIT_INLINE_NODEBUG uint32_t argCount() const noexcept { return _funcDetail.argCount(); }
+  ASMJIT_INLINE_NODEBUG uint32_t argCount() const noexcept { return _funcDetail->argCount(); }
 
   //! Returns operand pack representing function return value(s).
   ASMJIT_INLINE_NODEBUG OperandPack& retPack() noexcept { return _rets; }

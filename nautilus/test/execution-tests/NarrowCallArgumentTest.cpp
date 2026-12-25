@@ -1,5 +1,7 @@
 #include "ExecutionTest.hpp"
 #include "nautilus/Engine.hpp"
+#include "nautilus/nautilus_function.hpp"
+#include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_func.hpp"
 #include <algorithm>
@@ -7,7 +9,9 @@
 #include <cstdint>
 #include <limits>
 #include <nautilus/val_ptr.hpp>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 /**
  * @file
@@ -126,6 +130,149 @@ void narrowStackArgumentTest(NautilusEngine& engine) {
 TEST_CASE("Narrow Call Argument Interpreter Test") {
 	auto engine = nautilus::testing::makeEngine("interpreter");
 	narrowCallArgumentTest(engine);
+}
+
+namespace {
+
+// ---- constant arguments: asmjit moves them into the argument registers after it allocated the others --------------
+
+template <typename... Ts>
+uint64_t mixValues(Ts... values) {
+	uint64_t result = 17; // wraps
+	((result = result * 31 + static_cast<uint64_t>(static_cast<int64_t>(values))), ...);
+	return result;
+}
+
+uint64_t mixNarrow(int8_t a, uint8_t b, int16_t c, uint16_t d, int32_t e, uint32_t f) {
+	return mixValues(a, b, c, d, e, f);
+}
+uint64_t mixNarrowNoexcept(int8_t a, uint8_t b, int16_t c, uint16_t d, int32_t e, uint32_t f) noexcept {
+	return mixValues(a, b, c, d, e, f);
+}
+uint64_t mixWide(int64_t a, int64_t b, bool c, int64_t d, double e, uint64_t f) noexcept {
+	return mixValues(a, b, c, d, e, f);
+}
+uint64_t mixFour(int64_t a, int64_t b, int64_t c, int64_t d) noexcept {
+	return mixValues(a, b, c, d);
+}
+uint64_t mixFourOrThrow(int64_t a, int64_t b, int64_t c, int64_t d) {
+	if (a == d) {
+		throw std::runtime_error(std::to_string(mixValues(a, b, c, d)));
+	}
+	return mixValues(a, b, c, d);
+}
+// eight or more integers: the last ones are on the stack
+uint64_t mixStack(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h, int64_t i,
+                  int8_t j, uint8_t k, int16_t l, int32_t m, int64_t n, int64_t o) noexcept {
+	return mixValues(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o);
+}
+
+val<uint64_t> constantNarrow() {
+	return invoke(mixNarrow, val<int8_t>(-3), val<uint8_t>(200), val<int16_t>(-300), val<uint16_t>(65000),
+	              val<int32_t>(INT32_MIN), val<uint32_t>(UINT32_MAX));
+}
+val<uint64_t> constantNarrowNoexcept() {
+	return invoke(mixNarrowNoexcept, val<int8_t>(127), val<uint8_t>(0), val<int16_t>(INT16_MIN), val<uint16_t>(1),
+	              val<int32_t>(-1), val<uint32_t>(1u << 31));
+}
+val<uint64_t> constantWide() {
+	return invoke(mixWide, val<int64_t>(INT64_MIN), val<int64_t>(-1), val<bool>(true), val<int64_t>(int64_t {1} << 32),
+	              val<double>(3.0), val<uint64_t>(UINT32_MAX));
+}
+// the variables are in the registers of the constants, live after the calls, and an argument more than once
+val<uint64_t> constantsBetweenVariables(val<int64_t> x, val<int64_t> y, val<int64_t> z) {
+	auto r = invoke(mixFour, val<int64_t>(5), x, val<int64_t>(-7), y);
+	r = r * 3 + invoke(mixFour, y, val<int64_t>(11), y, y);
+	r = r * 3 + invoke(mixFour, z, y, x, val<int64_t>(0));
+	return r * 3 + static_cast<val<uint64_t>>(x + y * 2 + z * 4);
+}
+val<uint64_t> constantsOnTheStack(val<int64_t> x) {
+	return invoke(mixStack, x, val<int64_t>(2), x, val<int64_t>(4), x, val<int64_t>(6), x, val<int64_t>(-8), x,
+	              val<int8_t>(-10), val<uint8_t>(250), val<int16_t>(-1200), val<int32_t>(-13),
+	              val<int64_t>(int64_t {-14} * (int64_t {1} << 40)), val<int64_t>(int64_t {15} << 33));
+}
+// more values than registers live across the calls
+val<uint64_t> constantsUnderPressure(val<int64_t> x) {
+	std::vector<val<int64_t>> live;
+	for (static_val<int> i = 0; i < 20; i++) {
+		live.push_back(x * val<int64_t>(i + 3));
+	}
+	val<uint64_t> r = 0;
+	for (val<int64_t> n = 0; n < val<int64_t>(3); n = n + 1) {
+		r = r + invoke(mixFour, val<int64_t>(1), live[7], val<int64_t>(3), n);
+		r = r + invoke(mixFourOrThrow, live[2], val<int64_t>(-2), n, val<int64_t>(1000));
+	}
+	for (static_val<int> i = 0; i < 20; i++) {
+		r = r * 31 + static_cast<val<uint64_t>>(live[i]);
+	}
+	return r;
+}
+val<uint64_t> constantsIndirect(val<decltype(&mixFourOrThrow)> target, val<int64_t> x) {
+	return target(val<int64_t>(1), val<int64_t>(2), x, val<int64_t>(4)) +
+	       target(x, val<int64_t>(-1), x, val<int64_t>(9));
+}
+val<uint64_t> constantsThrowing(val<int64_t> x) {
+	return invoke(mixFourOrThrow, x, val<int64_t>(8), val<int64_t>(-9), val<int64_t>(42));
+}
+val<int64_t> internalNarrowImpl(val<int8_t> a, val<uint16_t> b, val<int64_t> c) {
+	return static_cast<val<int64_t>>(a) * 1000000 + static_cast<val<int64_t>>(b) + c;
+}
+auto internalNarrow = NautilusFunction {"constant_arguments_internal", internalNarrowImpl};
+val<int64_t> constantsToInternal(val<int64_t> x) {
+	return internalNarrow(val<int8_t>(-5), val<uint16_t>(65535), x) +
+	       internalNarrow(val<int8_t>(5), val<uint16_t>(0), x);
+}
+
+} // namespace
+
+TEST_CASE("Constant call arguments") {
+	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
+		SECTION("narrow") {
+			REQUIRE(engine.registerFunction(constantNarrow)() ==
+			        mixNarrow(-3, 200, -300, 65000, INT32_MIN, UINT32_MAX));
+			REQUIRE(engine.registerFunction(constantNarrowNoexcept)() == mixNarrow(127, 0, INT16_MIN, 1, -1, 1u << 31));
+		}
+		SECTION("wide") {
+			REQUIRE(engine.registerFunction(constantWide)() ==
+			        mixWide(INT64_MIN, -1, true, int64_t {1} << 32, 3.0, UINT32_MAX));
+		}
+		SECTION("between variables") {
+			const int64_t x = 1001, y = -2002, z = 3003;
+			auto expected = mixFour(5, x, -7, y);
+			expected = expected * 3 + mixFour(y, 11, y, y);
+			expected = expected * 3 + mixFour(z, y, x, 0);
+			expected = expected * 3 + static_cast<uint64_t>(x + y * 2 + z * 4);
+			REQUIRE(engine.registerFunction(constantsBetweenVariables)(x, y, z) == expected);
+		}
+		SECTION("on the stack") {
+			REQUIRE(engine.registerFunction(constantsOnTheStack)(-77) ==
+			        mixStack(-77, 2, -77, 4, -77, 6, -77, -8, -77, -10, 250, -1200, -13,
+			                 int64_t {-14} * (int64_t {1} << 40), int64_t {15} << 33));
+		}
+		SECTION("under register pressure") {
+			const int64_t x = 7;
+			uint64_t expected = 0;
+			for (int64_t n = 0; n < 3; n++) {
+				expected += mixFour(1, x * 10, 3, n) + mixFourOrThrow(x * 5, -2, n, 1000);
+			}
+			for (int i = 0; i < 20; i++) {
+				expected = expected * 31 + static_cast<uint64_t>(x * (i + 3));
+			}
+			REQUIRE(engine.registerFunction(constantsUnderPressure)(x) == expected);
+		}
+		SECTION("of an indirect call") {
+			auto f = engine.registerFunction(constantsIndirect);
+			REQUIRE(f(&mixFourOrThrow, 10) == mixFour(1, 2, 10, 4) + mixFour(10, -1, 10, 9));
+		}
+		SECTION("of a callee that throws") {
+			auto f = engine.registerFunction(constantsThrowing);
+			REQUIRE(f(1) == mixFour(1, 8, -9, 42));
+			REQUIRE_THROWS_WITH(f(42), std::to_string(mixFour(42, 8, -9, 42)));
+		}
+		SECTION("of a compiled function") {
+			REQUIRE(engine.registerFunction(constantsToInternal)(3) == 65535 + 6);
+		}
+	});
 }
 
 #ifdef ENABLE_TBC_BACKEND

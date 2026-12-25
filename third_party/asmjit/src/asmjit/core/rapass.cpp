@@ -853,6 +853,16 @@ namespace LiveOps {
   }
 }
 
+// [Nautilus] `std::lower_bound()` for a result that is probably close to `first`.
+static ASMJIT_FORCE_INLINE const uint32_t* gallopLowerBound(const uint32_t* first, const uint32_t* last, uint32_t value) noexcept {
+  size_t step = 1;
+  while (size_t(last - first) >= step && first[step - 1] < value) {
+    first += step;
+    step *= 2;
+  }
+  return std::lower_bound(first, first + Support::min<size_t>(step - 1, size_t(last - first)), value);
+}
+
 ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
 #ifndef ASMJIT_NO_LOGGING
   Logger* logger = getLoggerIf(DiagnosticOptions::kRADebugLiveness);
@@ -1172,6 +1182,9 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
   // Calculate WorkReg statistics
   // ----------------------------
 
+  // [Nautilus] Where the search for the calls of the previous register ended up, see below.
+  size_t callHint = 0;
+
   for (i = 0; i < numWorkRegs; i++) {
     RAWorkReg* workReg = _workRegs[i];
 
@@ -1182,16 +1195,26 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::buildLiveness() noexcept {
     //
     // Both lists are sorted by position, so the first call of a span is found by binary search rather than by
     // walking every earlier call: the walk restarted at the first call for every register, which made this loop
-    // quadratic in functions with many calls (calls x registers).
+    // quadratic in functions with many calls (calls x registers). Registers are numbered in the order in which the
+    // code mentions them, so the first call of a register is mostly at or next to the first call of the previous one:
+    // the search gallops from there.
     if (!callPositions.empty()) {
       RegGroup group = workReg->group();
       RegMask allClobbered = allCallClobbers[group];
       const uint32_t* firstCall = callPositions.data();
       const uint32_t* endCall = firstCall + callPositions.size();
       const uint32_t* call = firstCall;
+      if (!spans.empty()) {
+        uint32_t start = spans[0].a;
+        call = firstCall + callHint;
+        if (call != firstCall && call[-1] >= start)
+          call = std::lower_bound(firstCall, call, start);
+        callHint = size_t(gallopLowerBound(call, endCall, start) - firstCall);
+        call = firstCall + callHint;
+      }
       for (uint32_t spanIndex = 0; spanIndex < spans.size(); spanIndex++) {
         const LiveRegSpan& span = spans[spanIndex];
-        call = std::lower_bound(call, endCall, span.a);
+        call = gallopLowerBound(call, endCall, span.a);
         for (; call != endCall && *call + 1 < span.b; call++) {
           workReg->addClobberSurvivalMask(callClobbers[size_t(call - firstCall)][group]);
           if ((workReg->clobberSurvivalMask() & allClobbered) == allClobbered)

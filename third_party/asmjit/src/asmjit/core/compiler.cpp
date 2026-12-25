@@ -182,6 +182,35 @@ Error BaseCompiler::endFunc() {
 // BaseCompiler - Function Invocation
 // ==================================
 
+// [Nautilus] Finds or computes the detail of a signature. Only the signatures used last are looked at, so that a function
+// that calls with ever new ones does not take quadratic time.
+static Error BaseCompiler_invokeDetailOf(BaseCompiler* self, const FuncSignature& signature, const FuncDetail** out) {
+  constexpr uint32_t kMaxLookups = 16;
+  BaseCompiler::InvokeDetail** link = &self->_invokeDetails;
+
+  for (uint32_t i = 0; i < kMaxLookups && *link; i++, link = &(*link)->next) {
+    BaseCompiler::InvokeDetail* entry = *link;
+    if (entry->signature == signature) {
+      *link = entry->next;
+      entry->next = self->_invokeDetails;
+      self->_invokeDetails = entry;
+      *out = &entry->detail;
+      return kErrorOk;
+    }
+  }
+
+  BaseCompiler::InvokeDetail* entry = self->_codeZone.allocT<BaseCompiler::InvokeDetail>();
+  if (ASMJIT_UNLIKELY(!entry))
+    return DebugUtils::errored(kErrorOutOfMemory);
+
+  entry = new(Support::PlacementNew{entry}) BaseCompiler::InvokeDetail{self->_invokeDetails, signature, FuncDetail()};
+  ASMJIT_PROPAGATE(entry->detail.init(signature, self->environment()));
+
+  self->_invokeDetails = entry;
+  *out = &entry->detail;
+  return kErrorOk;
+}
+
 Error BaseCompiler::newInvokeNode(InvokeNode** out, InstId instId, const Operand_& o0, const FuncSignature& signature) {
   InvokeNode* node;
   ASMJIT_PROPAGATE(_newNodeT<InvokeNode>(&node, instId, InstOptions::kNone));
@@ -190,7 +219,7 @@ Error BaseCompiler::newInvokeNode(InvokeNode** out, InstId instId, const Operand
   node->setOp(0, o0);
   node->resetOpRange(1, node->opCapacity());
 
-  Error err = node->detail().init(signature, environment());
+  Error err = BaseCompiler_invokeDetailOf(this, signature, &node->_funcDetail);
   if (ASMJIT_UNLIKELY(err))
     return reportError(err);
 
@@ -553,6 +582,7 @@ Error BaseCompiler::onDetach(CodeHolder* code) noexcept {
   _func = nullptr;
   _constPools[uint32_t(ConstPoolScope::kLocal)] = nullptr;
   _constPools[uint32_t(ConstPoolScope::kGlobal)] = nullptr;
+  _invokeDetails = nullptr;
 
   _vRegArray.reset();
   _vRegZone.reset();

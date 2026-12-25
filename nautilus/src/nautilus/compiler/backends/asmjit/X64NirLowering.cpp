@@ -336,6 +336,8 @@ private:
 	const nir::Module& m_;
 	x86::Compiler cc;
 	const AsmJitIntrinsicManager& intrinsics_;
+	std::vector<std::optional<FuncSignature>> signatures_; // per signature, without and with a leading target
+	std::vector<Operand> callArgs_;                        // the arguments of the call that is being lowered
 	std::vector<int8_t> handled_; // per callee: -1 unknown, else whether a handler expands calls of it
 	const nirbackend::HostEnvironment& host_;
 	CompilationStatistics* statistics_;
@@ -362,7 +364,19 @@ private:
 
 	// ---- signatures and types ---------------------------------------------------------------------------------
 
-	FuncSignature signatureOf(const nir::SignatureRecord& sig, bool withTarget = false) const {
+	/// The signature for AsmJit; it is kept, since a function called often would otherwise be described each time.
+	const FuncSignature& signatureOf(const nir::SignatureRecord& sig, bool withTarget = false) {
+		const auto index = 2 * static_cast<size_t>(&sig - m_.signatures.data()) + (withTarget ? 1 : 0);
+		if (index >= signatures_.size()) {
+			signatures_.resize(2 * m_.signatures.size());
+		}
+		auto& known = signatures_[index];
+		if (!known.has_value()) {
+			known = describe(sig, withTarget);
+		}
+		return *known;
+	}
+	FuncSignature describe(const nir::SignatureRecord& sig, bool withTarget) const {
 		FuncSignature out;
 		out.setRet(asmjitType(sig.result));
 		if (withTarget) {
@@ -3692,22 +3706,18 @@ private:
 		cc.jne(target);
 	}
 
-	/// An argument of a call. (A constant could be an immediate of the invoke node, but that only moves the move into
-	/// the register allocator: callgrind shows the same total.)
-	struct CallArg {
-		std::optional<AsmReg> reg;
-	};
-
 	/// The arguments of a call, the integers extended by the extension kinds of the signature when the callee is
-	/// native.
-	std::vector<CallArg> callArguments(const nir::SignatureRecord& sig, std::span<const uint32_t> args, bool native) {
-		std::vector<CallArg> out;
-		out.reserve(args.size());
+	/// native. A constant stays an immediate, which takes no virtual register. They are valid until the next call is
+	/// lowered.
+	const std::vector<Operand>& callArguments(const nir::SignatureRecord& sig, std::span<const uint32_t> args,
+	                                          bool native) {
+		callArgs_.clear();
 		for (size_t i = 0; i < args.size(); ++i) {
 			const auto word = m_.paramType(sig, static_cast<uint32_t>(i));
-			CallArg arg;
 			if (nir::isFloat(nir::typeOf(word))) {
-				arg.reg = xmm(args[i]);
+				callArgs_.emplace_back(xmm(args[i]));
+			} else if (const auto c = constOf(args[i])) {
+				callArgs_.emplace_back(Imm(abiBits(*c, word)));
 			} else {
 				Gp value = native ? extendedForAbi(args[i], word) : gp(args[i]);
 				if (nir::isValueRef(args[i]) && (F().deferred[args[i]] & kAlias) != 0) {
@@ -3717,11 +3727,10 @@ private:
 					cc.mov(copy, value);
 					value = copy;
 				}
-				arg.reg = value;
+				callArgs_.emplace_back(value);
 			}
-			out.push_back(std::move(arg));
 		}
-		return out;
+		return callArgs_;
 	}
 
 	/// The argument registers of an intrinsic call (a handler reads registers): constants are materialised.
@@ -3739,13 +3748,9 @@ private:
 		return regs;
 	}
 
-	void setInvokeArguments(InvokeNode* node, size_t first, const std::vector<CallArg>& args) {
+	void setInvokeArguments(InvokeNode* node, size_t first, const std::vector<Operand>& args) {
 		for (size_t i = 0; i < args.size(); ++i) {
-			if (std::holds_alternative<Xmm>(*args[i].reg)) {
-				node->setArg(first + i, std::get<Xmm>(*args[i].reg));
-			} else {
-				node->setArg(first + i, std::get<Gp>(*args[i].reg));
-			}
+			node->_setArg(first + i, 0, args[i]);
 		}
 	}
 
@@ -3804,7 +3809,7 @@ private:
 			if (tryInline(callee.target, id, inst, record)) {
 				return;
 			}
-			const auto args = callArguments(sig, record.args, false);
+			const auto& args = callArguments(sig, record.args, false);
 			InvokeNode* node = nullptr;
 			cc.invoke(&node, nodes_.at(callee.target)->label(), signatureOf(sig));
 			setInvokeArguments(node, 0, args);
@@ -3861,7 +3866,7 @@ private:
 		Gp entry = cc.newIntPtr();
 		cc.mov(entry, x86::qword_ptr(slot));
 		void* thunk = record.unwind != nir::NO_UNWIND ? host_.imports->captureThunk(callee.target) : nullptr;
-		const auto args = callArguments(sig, record.args, true);
+		const auto& args = callArguments(sig, record.args, true);
 		InvokeNode* node = nullptr;
 		if (thunk != nullptr) {
 			cc.invoke(&node, reinterpret_cast<uint64_t>(thunk), signatureOf(sig, true));
@@ -3879,13 +3884,11 @@ private:
 	/// exception is caught before it crosses the JIT frame, with the target as the thunk's first argument.
 	void emitNativeCall(const nir::SignatureRecord& sig, void* target, void* thunk, const CallRecord& record,
 	                    uint32_t id, TypeId type) {
-		const auto args = callArguments(sig, record.args, true);
+		const auto& args = callArguments(sig, record.args, true);
 		InvokeNode* node = nullptr;
 		if (thunk != nullptr) {
-			Gp targetReg = cc.newIntPtr();
-			cc.mov(targetReg, reinterpret_cast<uint64_t>(target));
 			cc.invoke(&node, reinterpret_cast<uint64_t>(thunk), signatureOf(sig, true));
-			node->setArg(0, targetReg);
+			node->setArg(0, Imm(reinterpret_cast<uint64_t>(target)));
 			setInvokeArguments(node, 1, args);
 		} else {
 			cc.invoke(&node, reinterpret_cast<uint64_t>(target), signatureOf(sig));
@@ -3900,7 +3903,7 @@ private:
 		const auto record = callRecord(m_.extra.data() + inst.c);
 		const auto type = nir::typeOf(sig.result);
 		Gp target = gp(inst.a);
-		const auto args = callArguments(sig, record.args, true);
+		const auto& args = callArguments(sig, record.args, true);
 		InvokeNode* node = nullptr;
 		if (record.unwind != nir::NO_UNWIND) {
 			if (record.thunk == nir::NONE) {
