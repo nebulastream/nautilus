@@ -141,10 +141,12 @@ jobs:
         with:
           path: build/mlir-*
           key: mlir-22.1.8-${{ runner.os }}-${{ runner.arch }}
+      # Every leg needs its own cache: the flags change nearly every compile, and legs that shared one restored what
+      # another had saved, with 3% hits. The action restores by prefix, so the flags, which can be empty, are not last.
       - name: get ccache
         uses: hendrikmuhs/ccache-action@v1.2.20
         with:
-          key: ${{ github.job }}-${{ matrix.os }}-${{ matrix.cc }}-${{ hashFiles('**/CMakeLists.txt') }}
+          key: ${{ github.job }}-${{ matrix.os }}-${{ matrix.cc }}-${{ matrix.flags }}-${{ hashFiles('**/CMakeLists.txt') }}
       - name: Derive clang version
         if: startsWith(matrix.cc, 'clang-') && startsWith(matrix.os, 'ubuntu')
         run: echo "CC_VERSION=$(echo '${{ matrix.cc }}' | sed 's/clang-//')" >> "$GITHUB_ENV"
