@@ -68,7 +68,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 ```
 
 - Run the tests of what you changed before pushing; CI runs all of them on
-  16 configurations (`.github/workflows/pr.yml`). `tools/agent/affected-tests`
+  15 configurations (`.github/workflows/pr.yml`). `tools/agent/affected-tests`
   names them: it maps changed files (arguments, or `git diff --name-only <base>`
   with `--base`) to the targets of this table and the checks to run.
 - `NAUTILUS_IR_VERIFY=1` runs the IR verifier after every pass in the tests.

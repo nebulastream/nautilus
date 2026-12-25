@@ -60,16 +60,8 @@ jobs:
             cc: 'clang-21'
             cxx: 'clang++-21'
             flags: ''
-          - os: 'ubuntu-24.04'
-            cc: 'clang-21'
-            cxx: 'clang++-21'
-            flags: '-DENABLE_SHORT_CIRCUIT_BOOL=ON'
-          - os: 'ubuntu-24.04'
-            cc: 'clang-21'
-            cxx: 'clang++-21'
-            flags: '-DENABLE_GPU_PLUGIN=ON -DENABLE_CACHE_PLUGIN=ON'
           # libnautilus-c with every plugin: everything position independent, the test that it exports the C API and
-          # nothing else, and the Rust API on it.
+          # nothing else, and the Rust API on it. Also the only leg with the GPU plugin on x86-64 Linux.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
@@ -77,11 +69,12 @@ jobs:
           # The iOS-safe closure path: tbc hands out native function
           # pointers via libffi static trampolines instead of dyncall callbacks,
           # so no runtime-executable memory is allocated. Built nowhere else, so
-          # without this leg the configuration silently rots.
+          # without this leg the configuration silently rots. The same holds for && and || that short-circuit, which
+          # only the tracing sees: the two do not touch each other and share a leg.
           - os: 'ubuntu-24.04'
             cc: 'clang-21'
             cxx: 'clang++-21'
-            flags: '-DENABLE_FFI_CLOSURES=ON'
+            flags: '-DENABLE_FFI_CLOSURES=ON -DENABLE_SHORT_CIRCUIT_BOOL=ON'
           - os: 'macos-26'
             cc: 'clang'
             cxx: 'clang++'
