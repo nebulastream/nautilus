@@ -394,6 +394,10 @@ Error RALocalAllocator::allocInst(InstNode* node) noexcept {
   // Whether we already replaced register operand with memory operand.
   bool rmAllocated = false;
 
+  // [Nautilus] Most instructions only use registers of the first group and clobber none: then nothing below has an
+  // effect for the others. (Step 9 looks at every group of a call.)
+  const bool onlyFirstGroup = this->tiedCount(RegGroup::kGp) == _tiedTotal && raInst->_clobberedRegs.empty() && !node->isInvoke();
+
   for (RegGroup group : RegGroupVirtValues{}) {
     uint32_t i, count = this->tiedCount(group);
     RATiedReg* tiedRegs = this->tiedRegs(group);
@@ -813,6 +817,8 @@ Error RALocalAllocator::allocInst(InstNode* node) noexcept {
     // SPILL registers that will be CLOBBERed. Since OUT and KILL were already processed this is used mostly to
     // handle function CALLs.
 
+    // [Nautilus] Only those that hold something: a call clobbers most registers, few of them are in use.
+    willOut &= _curAssignment.assigned(group);
     if (willOut) {
       Support::BitWordIterator<RegMask> it(willOut);
       do {
@@ -983,6 +989,9 @@ Error RALocalAllocator::allocInst(InstNode* node) noexcept {
     }
 
     _clobberedRegs[group] |= clobberedByInst;
+
+    if (onlyFirstGroup)
+      break;
   }
 
   return kErrorOk;

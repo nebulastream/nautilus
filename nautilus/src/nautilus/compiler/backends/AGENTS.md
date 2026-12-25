@@ -205,7 +205,13 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   that walks the list of jumps instead of all nodes, one use-count pass and one `scaledOf` per side in the lowering.
   Check such a change with the assembly dump of `nautilus-asm-kernels dump` before and after (it must be identical).
 - Floor: AsmJit's finalize is about 0.3 us per NIR instruction on linear code (backend total about 0.37 against the
-  0.25 target); a `[Nautilus]` fast path in `queryRWInfo` would be worth at most 11-15% of it.
+  0.25 target).
+- The lowering emits almost nothing that is deleted later, so what is left to save is AsmJit's work per instruction (about
+  2,500 instructions executed per instruction emitted). The `[Nautilus]` patches for it keep the generated code
+  identical: `RACFGBuilder::onInst` (x86-64) takes the per-operand answers from the shape table of `queryRWInfoCached`,
+  `buildLiveness` puts the live bits of all blocks and the first live spans of all registers in one allocation each,
+  and the local allocator skips the register groups that an instruction does not touch and registers that a call
+  clobbers but nobody uses. Compare the assembly of the `.nir` corpus before and after such a change: it must not differ.
 - What a value costs at run time, second round (kernel in `tools/asm-diff/kernels.cpp`, speed-up on x86-64):
   - A compare is emitted by its users: the branch, or every select of the block on it (`fuseSelects`; selectLoop 2.5x).
     Float compares fuse too; `eq`/`ne` need the parity flag on x86-64 and stay materialised there. `a < b ? a : b` of
