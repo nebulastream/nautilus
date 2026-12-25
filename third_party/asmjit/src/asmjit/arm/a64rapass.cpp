@@ -320,6 +320,25 @@ Error RACFGBuilder::onInst(InstNode* inst, InstControlFlow& controlType, RAInstB
 // a64::RACFGBuilder - OnInvoke
 // ============================
 
+// [Nautilus] Extends an immediate argument to the 64 bits of its register.
+static Error extendImmArg(TypeId typeId, Imm& imm) noexcept {
+  switch (typeId) {
+    case TypeId::kInt8  : imm.signExtend8Bits(); break;
+    case TypeId::kUInt8 : imm.zeroExtend8Bits(); break;
+    case TypeId::kInt16 : imm.signExtend16Bits(); break;
+    case TypeId::kUInt16: imm.zeroExtend16Bits(); break;
+    case TypeId::kInt32 : imm.signExtend32Bits(); break;
+    case TypeId::kUInt32: imm.zeroExtend32Bits(); break;
+    case TypeId::kInt64 :
+    case TypeId::kUInt64: break;
+
+    default:
+      return DebugUtils::errored(kErrorInvalidAssignment);
+  }
+
+  return kErrorOk;
+}
+
 Error RACFGBuilder::onBeforeInvoke(InvokeNode* invokeNode) noexcept {
   const FuncDetail& fd = invokeNode->detail();
   uint32_t argCount = invokeNode->argCount();
@@ -358,9 +377,10 @@ Error RACFGBuilder::onBeforeInvoke(InvokeNode* invokeNode) noexcept {
       }
       else if (op.isImm()) {
         if (arg.isReg()) {
-          BaseReg reg;
-          ASMJIT_PROPAGATE(moveImmToRegArg(invokeNode, arg, op.as<Imm>(), &reg));
-          invokeNode->_args[argIndex][valueIndex] = reg;
+          // [Nautilus] Stays an immediate, which `emitPreCall()` moves into the register of the argument: a virtual
+          // register would be allocated only to be moved there.
+          if (Reg::groupOf(arg.regType()) != RegGroup::kGp)
+            return DebugUtils::errored(kErrorInvalidAssignment);
         }
         else {
           ASMJIT_PROPAGATE(moveImmToStackArg(invokeNode, arg, op.as<Imm>()));
@@ -412,7 +432,7 @@ Error RACFGBuilder::onInvoke(InvokeNode* invokeNode, RAInstBuilder& ib) noexcept
     const FuncValuePack& argPack = fd.argPack(argIndex);
     for (uint32_t valueIndex = 0; valueIndex < Globals::kMaxValuePack; valueIndex++) {
       if (!argPack[valueIndex])
-        continue;
+        break;
 
       const FuncValue& arg = argPack[valueIndex];
       const Operand& op = invokeNode->arg(argIndex, valueIndex);
@@ -439,6 +459,9 @@ Error RACFGBuilder::onInvoke(InvokeNode* invokeNode, RAInstBuilder& ib) noexcept
             ASMJIT_PROPAGATE(ib.addCallArg(workReg, arg.regId()));
           }
         }
+      }
+      else if (op.isImm() && arg.isReg()) {
+        ib.addCallImmArg(RegGroup::kGp, arg.regId());
       }
     }
   }
@@ -469,10 +492,10 @@ Error RACFGBuilder::onInvoke(InvokeNode* invokeNode, RAInstBuilder& ib) noexcept
   }
 
   // Setup clobbered registers.
-  ib._clobbered[0] = Support::lsbMask<RegMask>(_pass->_physRegCount[RegGroup(0)]) & ~fd.preservedRegs(RegGroup(0));
-  ib._clobbered[1] = Support::lsbMask<RegMask>(_pass->_physRegCount[RegGroup(1)]) & ~fd.preservedRegs(RegGroup(1));
-  ib._clobbered[2] = Support::lsbMask<RegMask>(_pass->_physRegCount[RegGroup(2)]) & ~fd.preservedRegs(RegGroup(2));
-  ib._clobbered[3] = Support::lsbMask<RegMask>(_pass->_physRegCount[RegGroup(3)]) & ~fd.preservedRegs(RegGroup(3));
+  ib._clobbered[0] |= Support::lsbMask<RegMask>(_pass->_physRegCount[RegGroup(0)]) & ~fd.preservedRegs(RegGroup(0));
+  ib._clobbered[1] |= Support::lsbMask<RegMask>(_pass->_physRegCount[RegGroup(1)]) & ~fd.preservedRegs(RegGroup(1));
+  ib._clobbered[2] |= Support::lsbMask<RegMask>(_pass->_physRegCount[RegGroup(2)]) & ~fd.preservedRegs(RegGroup(2));
+  ib._clobbered[3] |= Support::lsbMask<RegMask>(_pass->_physRegCount[RegGroup(3)]) & ~fd.preservedRegs(RegGroup(3));
 
   return kErrorOk;
 }
@@ -485,23 +508,9 @@ Error RACFGBuilder::moveImmToRegArg(InvokeNode* invokeNode, const FuncValue& arg
   ASMJIT_ASSERT(arg.isReg());
 
   Imm imm(imm_);
-  TypeId typeId = TypeId::kVoid;
+  ASMJIT_PROPAGATE(extendImmArg(arg.typeId(), imm));
 
-  switch (arg.typeId()) {
-    case TypeId::kInt8  : typeId = TypeId::kUInt64; imm.signExtend8Bits(); break;
-    case TypeId::kUInt8 : typeId = TypeId::kUInt64; imm.zeroExtend8Bits(); break;
-    case TypeId::kInt16 : typeId = TypeId::kUInt64; imm.signExtend16Bits(); break;
-    case TypeId::kUInt16: typeId = TypeId::kUInt64; imm.zeroExtend16Bits(); break;
-    case TypeId::kInt32 : typeId = TypeId::kUInt64; imm.signExtend32Bits(); break;
-    case TypeId::kUInt32: typeId = TypeId::kUInt64; imm.zeroExtend32Bits(); break;
-    case TypeId::kInt64 : typeId = TypeId::kUInt64; break;
-    case TypeId::kUInt64: typeId = TypeId::kUInt64; break;
-
-    default:
-      return DebugUtils::errored(kErrorInvalidAssignment);
-  }
-
-  ASMJIT_PROPAGATE(cc()->_newReg(out, typeId, nullptr));
+  ASMJIT_PROPAGATE(cc()->_newReg(out, TypeId::kUInt64, nullptr));
   cc()->virtRegById(out->id())->setWeight(BaseRAPass::kCallArgWeight);
   return cc()->mov(out->as<Gp>(), imm);
 }
@@ -860,7 +869,19 @@ Error ARMRAPass::emitJump(const Label& label) noexcept {
 }
 
 Error ARMRAPass::emitPreCall(InvokeNode* invokeNode) noexcept {
-  DebugUtils::unused(invokeNode);
+  // [Nautilus] Move the immediate arguments into their registers.
+  for (uint32_t argIndex = 0, argCount = invokeNode->argCount(); argIndex < argCount; argIndex++) {
+    const FuncValuePack& argPack = invokeNode->detail().argPack(argIndex);
+    for (uint32_t valueIndex = 0; valueIndex < Globals::kMaxValuePack && argPack[valueIndex]; valueIndex++) {
+      const Operand& op = invokeNode->arg(argIndex, valueIndex);
+      if (op.isImm() && argPack[valueIndex].isReg()) {
+        Imm imm(op.as<Imm>());
+        ASMJIT_PROPAGATE(extendImmArg(argPack[valueIndex].typeId(), imm));
+        ASMJIT_PROPAGATE(cc()->mov(x(argPack[valueIndex].regId()), imm));
+      }
+    }
+  }
+
   return kErrorOk;
 }
 

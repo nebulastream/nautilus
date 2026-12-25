@@ -271,7 +271,6 @@ public:
   Error onInvoke(InvokeNode* invokeNode, RAInstBuilder& ib) noexcept;
 
   Error moveVecToPtr(InvokeNode* invokeNode, const FuncValue& arg, const Vec& src, BaseReg* out) noexcept;
-  Error moveImmToRegArg(InvokeNode* invokeNode, const FuncValue& arg, const Imm& imm_, BaseReg* out) noexcept;
   Error moveImmToStackArg(InvokeNode* invokeNode, const FuncValue& arg, const Imm& imm_) noexcept;
   Error moveRegToStackArg(InvokeNode* invokeNode, const FuncValue& arg, const BaseReg& reg) noexcept;
 
@@ -763,9 +762,10 @@ Error RACFGBuilder::onBeforeInvoke(InvokeNode* invokeNode) noexcept {
       }
       else if (op.isImm()) {
         if (arg.isReg()) {
-          BaseReg reg;
-          ASMJIT_PROPAGATE(moveImmToRegArg(invokeNode, arg, op.as<Imm>(), &reg));
-          invokeNode->_args[argIndex][valueIndex] = reg;
+          // [Nautilus] Stays an immediate, which `emitPreCall()` moves into the register of the argument: a virtual
+          // register would be allocated only to be moved there.
+          if (Reg::groupOf(arg.regType()) != RegGroup::kGp)
+            return DebugUtils::errored(kErrorInvalidAssignment);
         }
         else {
           ASMJIT_PROPAGATE(moveImmToStackArg(invokeNode, arg, op.as<Imm>()));
@@ -775,8 +775,9 @@ Error RACFGBuilder::onBeforeInvoke(InvokeNode* invokeNode) noexcept {
   }
 
   cc()->_setCursor(invokeNode);
-  if (fd.hasFlag(CallConvFlags::kCalleePopsStack) && fd.argStackSize() != 0)
-    ASMJIT_PROPAGATE(cc()->sub(cc()->zsp(), fd.argStackSize()));
+  uint32_t argStackSize = invokeNode->detail().argStackSize(); // [Nautilus] `moveVecToPtr()` replaces the detail.
+  if (fd.hasFlag(CallConvFlags::kCalleePopsStack) && argStackSize != 0)
+    ASMJIT_PROPAGATE(cc()->sub(cc()->zsp(), argStackSize));
 
   if (fd.hasRet()) {
     for (uint32_t valueIndex = 0; valueIndex < Globals::kMaxValuePack; valueIndex++) {
@@ -838,7 +839,7 @@ Error RACFGBuilder::onBeforeInvoke(InvokeNode* invokeNode) noexcept {
   // This block has function call(s).
   _curBlock->addFlags(RABlockFlags::kHasFuncCalls);
   _pass->func()->frame().addAttributes(FuncAttributes::kHasFuncCalls);
-  _pass->func()->frame().updateCallStackSize(fd.argStackSize());
+  _pass->func()->frame().updateCallStackSize(argStackSize);
 
   return kErrorOk;
 }
@@ -851,7 +852,7 @@ Error RACFGBuilder::onInvoke(InvokeNode* invokeNode, RAInstBuilder& ib) noexcept
     const FuncValuePack& argPack = fd.argPack(argIndex);
     for (uint32_t valueIndex = 0; valueIndex < Globals::kMaxValuePack; valueIndex++) {
       if (!argPack[valueIndex])
-        continue;
+        break;
 
       const FuncValue& arg = argPack[valueIndex];
       const Operand& op = invokeNode->arg(argIndex, valueIndex);
@@ -878,6 +879,9 @@ Error RACFGBuilder::onInvoke(InvokeNode* invokeNode, RAInstBuilder& ib) noexcept
             ASMJIT_PROPAGATE(ib.addCallArg(workReg, arg.regId()));
           }
         }
+      }
+      else if (op.isImm() && arg.isReg()) {
+        ib.addCallImmArg(RegGroup::kGp, arg.regId());
       }
     }
   }
@@ -913,7 +917,7 @@ Error RACFGBuilder::onInvoke(InvokeNode* invokeNode, RAInstBuilder& ib) noexcept
 
   // Setup clobbered registers.
   for (RegGroup group : RegGroupVirtValues{})
-    ib._clobbered[group] = Support::lsbMask<RegMask>(_pass->_physRegCount[group]) & ~fd.preservedRegs(group);
+    ib._clobbered[group] |= Support::lsbMask<RegMask>(_pass->_physRegCount[group]) & ~fd.preservedRegs(group);
 
   return kErrorOk;
 }
@@ -939,7 +943,12 @@ Error RACFGBuilder::moveVecToPtr(InvokeNode* invokeNode, const FuncValue& arg, c
 
   uint32_t argStackOffset = Support::alignUp(invokeNode->detail()._argStackSize, argSize);
   _funcNode->frame().updateCallStackAlignment(argSize);
-  invokeNode->detail()._argStackSize = argStackOffset + argSize;
+  // [Nautilus] The detail is shared by all calls with the signature, so the call that changes it gets one of its own.
+  FuncDetail* detail = cc()->_codeZone.newT<FuncDetail>(invokeNode->detail());
+  if (ASMJIT_UNLIKELY(!detail))
+    return DebugUtils::errored(kErrorOutOfMemory);
+  detail->_argStackSize = argStackOffset + argSize;
+  invokeNode->_funcDetail = detail;
 
   Vec vecReg(x86VecRegSignatureBySize(argSize), src.id());
   Mem vecPtr = ptr(_pass->_sp.as<Gp>(), int32_t(argStackOffset));
@@ -962,49 +971,6 @@ Error RACFGBuilder::moveVecToPtr(InvokeNode* invokeNode, const FuncValue& arg, c
   }
 
   return kErrorOk;
-}
-
-// x86::RACFGBuilder - MoveImmToRegArg
-// ===================================
-
-Error RACFGBuilder::moveImmToRegArg(InvokeNode* invokeNode, const FuncValue& arg, const Imm& imm_, BaseReg* out) noexcept {
-  DebugUtils::unused(invokeNode);
-  ASMJIT_ASSERT(arg.isReg());
-
-  Imm imm(imm_);
-  TypeId rTypeId = TypeId::kUInt32;
-
-  switch (arg.typeId()) {
-    case TypeId::kInt8: imm.signExtend8Bits(); goto MovU32;
-    case TypeId::kUInt8: imm.zeroExtend8Bits(); goto MovU32;
-    case TypeId::kInt16: imm.signExtend16Bits(); goto MovU32;
-    case TypeId::kUInt16: imm.zeroExtend16Bits(); goto MovU32;
-
-    case TypeId::kInt32:
-    case TypeId::kUInt32:
-MovU32:
-      imm.zeroExtend32Bits();
-      break;
-
-    case TypeId::kInt64:
-    case TypeId::kUInt64:
-      // Moving to GPD automatically zero extends in 64-bit mode.
-      if (imm.isUInt32()) {
-        imm.zeroExtend32Bits();
-        break;
-      }
-
-      rTypeId = TypeId::kUInt64;
-      break;
-
-    default:
-      return DebugUtils::errored(kErrorInvalidAssignment);
-  }
-
-  ASMJIT_PROPAGATE(cc()->_newReg(out, rTypeId, nullptr));
-  cc()->virtRegById(out->id())->setWeight(BaseRAPass::kCallArgWeight);
-
-  return cc()->mov(out->as<x86::Gp>(), imm);
 }
 
 // x86::RACFGBuilder - MoveImmToStackArg
@@ -1703,7 +1669,40 @@ Error X86RAPass::emitJump(const Label& label) noexcept {
   return cc()->jmp(label);
 }
 
+// [Nautilus] Moves an immediate argument, extended to the whole register, into its register.
+static Error emitImmArg(Compiler* cc, const FuncValue& arg, Imm imm) noexcept {
+  switch (arg.typeId()) {
+    case TypeId::kInt8: imm.signExtend8Bits(); break;
+    case TypeId::kUInt8: imm.zeroExtend8Bits(); break;
+    case TypeId::kInt16: imm.signExtend16Bits(); break;
+    case TypeId::kUInt16: imm.zeroExtend16Bits(); break;
+    case TypeId::kInt32: imm.signExtend32Bits(); break;
+    case TypeId::kUInt32: imm.zeroExtend32Bits(); break;
+
+    case TypeId::kInt64:
+    case TypeId::kUInt64: break;
+
+    default:
+      return DebugUtils::errored(kErrorInvalidAssignment);
+  }
+
+  // Moving to GPD automatically zero extends in 64-bit mode.
+  if (cc->is32Bit() || imm.isUInt32())
+    return cc->mov(gpd(arg.regId()), imm);
+
+  return cc->mov(gpq(arg.regId()), imm);
+}
+
 Error X86RAPass::emitPreCall(InvokeNode* invokeNode) noexcept {
+  for (uint32_t argIndex = 0, argCount = invokeNode->argCount(); argIndex < argCount; argIndex++) {
+    const FuncValuePack& argPack = invokeNode->detail().argPack(argIndex);
+    for (uint32_t valueIndex = 0; valueIndex < Globals::kMaxValuePack && argPack[valueIndex]; valueIndex++) {
+      const Operand& op = invokeNode->arg(argIndex, valueIndex);
+      if (op.isImm() && argPack[valueIndex].isReg())
+        ASMJIT_PROPAGATE(emitImmArg(cc(), argPack[valueIndex], op.as<Imm>()));
+    }
+  }
+
   if (invokeNode->detail().hasVarArgs() && cc()->is64Bit()) {
     const FuncDetail& fd = invokeNode->detail();
     uint32_t argCount = invokeNode->argCount();

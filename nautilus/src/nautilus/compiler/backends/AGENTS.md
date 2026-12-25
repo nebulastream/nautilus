@@ -27,6 +27,10 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   the fuzzer replay; for `asmjit`, also diff the assembly dumps before and
   after (`perf-investigation` skill). Patches to `third_party/asmjit` must keep
   the `[Nautilus]` markers.
+- **Calls in `asmjit`:** pass a constant argument as an `Imm` of the invoke node,
+  not in a fresh register: `emitPreCall()` writes it into the argument register
+  after allocation, so it costs no virtual register. The `FuncDetail` of an
+  `InvokeNode` is shared by all calls with its signature and must not be changed.
 
 ## NIR backends (0.4)
 

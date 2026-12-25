@@ -295,6 +295,8 @@ private:
 	const nir::Module& m_;
 	a64::Compiler cc;
 	const AsmJitIntrinsicManager& intrinsics_;
+	std::vector<std::optional<FuncSignature>> signatures_; // per signature, without and with a leading target
+	std::vector<Operand> callArgs_;                        // the arguments of the call that is being lowered
 	std::vector<int8_t> handled_; // per callee: -1 unknown, else whether a handler expands calls of it
 	const nirbackend::HostEnvironment& host_;
 	CompilationStatistics* statistics_;
@@ -320,7 +322,19 @@ private:
 
 	// ---- signatures and types ---------------------------------------------------------------------------------
 
-	FuncSignature signatureOf(const nir::SignatureRecord& sig, bool withTarget = false) const {
+	/// The signature for AsmJit; it is kept, since a function called often would otherwise be described each time.
+	const FuncSignature& signatureOf(const nir::SignatureRecord& sig, bool withTarget = false) {
+		const auto index = 2 * static_cast<size_t>(&sig - m_.signatures.data()) + (withTarget ? 1 : 0);
+		if (index >= signatures_.size()) {
+			signatures_.resize(2 * m_.signatures.size());
+		}
+		auto& known = signatures_[index];
+		if (!known.has_value()) {
+			known = describe(sig, withTarget);
+		}
+		return *known;
+	}
+	FuncSignature describe(const nir::SignatureRecord& sig, bool withTarget) const {
 		FuncSignature out;
 		out.setRet(asmjitType(sig.result));
 		if (withTarget) {
@@ -2522,18 +2536,23 @@ private:
 		cc.ret(extendedForAbi(inst.a, result));
 	}
 
+	/// The bit pattern of constant `bits` of the type `word` as it crosses a native boundary.
+	static uint64_t abiBits(uint64_t bits, nir::TypeWord word) {
+		const auto t = nir::typeOf(word);
+		if (nir::extKindOf(word) == nir::ExtKind::Sext && bitsOf(t) < 64) {
+			const unsigned w = bitsOf(t);
+			bits = static_cast<uint64_t>(static_cast<int64_t>(bits << (64 - w)) >> (64 - w));
+		}
+		return bits;
+	}
+
 	/// The register of integer value `ref` extended to the full register as the extension kind of `word` says, for a
 	/// value that crosses a native boundary (13 §4.5.1).
 	Gp extendedForAbi(Ref ref, nir::TypeWord word) {
 		const auto t = nir::typeOf(word);
 		const auto kind = nir::extKindOf(word);
 		if (const auto c = constOf(ref)) {
-			uint64_t bits = *c;
-			if (kind == nir::ExtKind::Sext && bitsOf(t) < 64) {
-				const unsigned w = bitsOf(t);
-				bits = static_cast<uint64_t>(static_cast<int64_t>(bits << (64 - w)) >> (64 - w));
-			}
-			return gpConst(bits);
+			return gpConst(abiBits(*c, word));
 		}
 		Gp g = gp(ref);
 		if (bitsOf(t) == 64 || (t == TypeId::I32 && kind == nir::ExtKind::None) || nir::isFloat(t)) {
@@ -2593,8 +2612,27 @@ private:
 		cc.cbnz(pending, target);
 	}
 
-	std::vector<AsmReg> argumentRegisters(const nir::SignatureRecord& sig, std::span<const uint32_t> args,
-	                                      bool native) {
+	/// The arguments of a call, the integers extended by the extension kinds of the signature when the callee is
+	/// native. A constant stays an immediate, which takes no virtual register. They are valid until the next call is
+	/// lowered.
+	const std::vector<Operand>& callArguments(const nir::SignatureRecord& sig, std::span<const uint32_t> args,
+	                                          bool native) {
+		callArgs_.clear();
+		for (size_t i = 0; i < args.size(); ++i) {
+			const auto word = m_.paramType(sig, static_cast<uint32_t>(i));
+			if (nir::isFloat(nir::typeOf(word))) {
+				callArgs_.emplace_back(vec(args[i]));
+			} else if (const auto c = constOf(args[i])) {
+				callArgs_.emplace_back(Imm(abiBits(*c, word)));
+			} else {
+				callArgs_.emplace_back(native ? extendedForAbi(args[i], word) : gp(args[i]));
+			}
+		}
+		return callArgs_;
+	}
+
+	/// The argument registers of an intrinsic call (a handler reads registers): constants are materialised.
+	std::vector<AsmReg> argumentRegisters(const nir::SignatureRecord& sig, std::span<const uint32_t> args) {
 		std::vector<AsmReg> regs;
 		regs.reserve(args.size());
 		for (size_t i = 0; i < args.size(); ++i) {
@@ -2602,19 +2640,15 @@ private:
 			if (nir::isFloat(nir::typeOf(word))) {
 				regs.emplace_back(vec(args[i]));
 			} else {
-				regs.emplace_back(native ? extendedForAbi(args[i], word) : gp(args[i]));
+				regs.emplace_back(extendedForAbi(args[i], word));
 			}
 		}
 		return regs;
 	}
 
-	void setInvokeArguments(InvokeNode* node, size_t first, const std::vector<AsmReg>& regs) {
-		for (size_t i = 0; i < regs.size(); ++i) {
-			if (std::holds_alternative<Vec>(regs[i])) {
-				node->setArg(first + i, std::get<Vec>(regs[i]));
-			} else {
-				node->setArg(first + i, std::get<Gp>(regs[i]));
-			}
+	void setInvokeArguments(InvokeNode* node, size_t first, const std::vector<Operand>& args) {
+		for (size_t i = 0; i < args.size(); ++i) {
+			node->_setArg(first + i, 0, args[i]);
 		}
 	}
 
@@ -2656,7 +2690,7 @@ private:
 	/// Lets the handler of `target` expand the call; false if it declines, and the call is a native one.
 	bool tryHandler(void* target, const nir::SignatureRecord& sig, const CallRecord& record, uint32_t id) {
 		const auto handler = intrinsics_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target));
-		const auto regs = argumentRegisters(sig, record.args, true);
+		const auto regs = argumentRegisters(sig, record.args);
 		IntrinsicCallContext ctx {cc, regs, std::nullopt};
 		if (!(*handler)(ctx)) {
 			return false;
@@ -2677,13 +2711,13 @@ private:
 			if (tryInline(callee.target, id, inst, record)) {
 				return;
 			}
-			const auto regs = argumentRegisters(sig, record.args, false);
+			const auto& args = callArguments(sig, record.args, false);
 			// blr takes a register: the label's address is built with adr
 			Gp target = cc.newIntPtr();
 			cc.adr(target, nodes_.at(callee.target)->label());
 			InvokeNode* node = nullptr;
 			cc.invoke(&node, target, signatureOf(sig));
-			setInvokeArguments(node, 0, regs);
+			setInvokeArguments(node, 0, args);
 			bindCallResult(node, id, type);
 			emitCheckPending(record.unwind);
 			return;
@@ -2735,7 +2769,7 @@ private:
 		cc.mov(slot, reinterpret_cast<uint64_t>(host_.imports->address(callee.target)));
 		Gp entry = cc.newIntPtr();
 		cc.ldar(entry, a64::ptr(slot));
-		const auto regs = argumentRegisters(sig, record.args, true);
+		const auto& args = callArguments(sig, record.args, true);
 		InvokeNode* node = nullptr;
 		void* thunk = record.unwind != nir::NO_UNWIND ? host_.imports->captureThunk(callee.target) : nullptr;
 		if (thunk != nullptr) {
@@ -2743,10 +2777,10 @@ private:
 			cc.mov(thunkReg, reinterpret_cast<uint64_t>(thunk));
 			cc.invoke(&node, thunkReg, signatureOf(sig, true));
 			node->setArg(0, entry);
-			setInvokeArguments(node, 1, regs);
+			setInvokeArguments(node, 1, args);
 		} else {
 			cc.invoke(&node, entry, signatureOf(sig));
-			setInvokeArguments(node, 0, regs);
+			setInvokeArguments(node, 0, args);
 		}
 		bindCallResult(node, id, type);
 		emitCheckPending(record.unwind);
@@ -2754,21 +2788,19 @@ private:
 
 	void emitNativeCall(const nir::SignatureRecord& sig, void* target, void* thunk, const CallRecord& record,
 	                    uint32_t id, TypeId type) {
-		const auto regs = argumentRegisters(sig, record.args, true);
+		const auto& args = callArguments(sig, record.args, true);
 		InvokeNode* node = nullptr;
 		if (thunk != nullptr) {
-			Gp targetReg = cc.newIntPtr();
-			cc.mov(targetReg, reinterpret_cast<uint64_t>(target));
 			Gp thunkReg = cc.newIntPtr();
 			cc.mov(thunkReg, reinterpret_cast<uint64_t>(thunk));
 			cc.invoke(&node, thunkReg, signatureOf(sig, true));
-			node->setArg(0, targetReg);
-			setInvokeArguments(node, 1, regs);
+			node->setArg(0, Imm(reinterpret_cast<uint64_t>(target)));
+			setInvokeArguments(node, 1, args);
 		} else {
 			Gp targetReg = cc.newIntPtr();
 			cc.mov(targetReg, reinterpret_cast<uint64_t>(target));
 			cc.invoke(&node, targetReg, signatureOf(sig));
-			setInvokeArguments(node, 0, regs);
+			setInvokeArguments(node, 0, args);
 		}
 		bindCallResult(node, id, type);
 		emitCheckPending(record.unwind);
@@ -2779,7 +2811,7 @@ private:
 		const auto record = callRecord(m_.extra.data() + inst.c);
 		const auto type = nir::typeOf(sig.result);
 		Gp target = gp(inst.a);
-		const auto regs = argumentRegisters(sig, record.args, true);
+		const auto& args = callArguments(sig, record.args, true);
 		InvokeNode* node = nullptr;
 		if (record.unwind != nir::NO_UNWIND) {
 			if (record.thunk == nir::NONE) {
@@ -2789,10 +2821,10 @@ private:
 			cc.mov(thunkReg, reinterpret_cast<uint64_t>(nirbackend::resolvePointer(m_, record.thunk, host_)));
 			cc.invoke(&node, thunkReg, signatureOf(sig, true));
 			node->setArg(0, target);
-			setInvokeArguments(node, 1, regs);
+			setInvokeArguments(node, 1, args);
 		} else {
 			cc.invoke(&node, target, signatureOf(sig));
-			setInvokeArguments(node, 0, regs);
+			setInvokeArguments(node, 0, args);
 		}
 		bindCallResult(node, id, type);
 		emitCheckPending(record.unwind);
