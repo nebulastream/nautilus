@@ -147,7 +147,7 @@ conversion, copies are free: Braun-style SSA construction resolves them.
 | C1 | **Counters** per copy kind (construction, assignment, explicit); `var` records with a value operand count as construction copies, `var` of a constant is counted separately as constant initialization | Shows which kind dominates on TPC-H and NebulaStream | none |
 | C2 | **Avoid unnecessary copies in library code:** take `const val<T>&` in the `std` plugin and in hot helpers; the `nautilus-review` skill flags by-value `val` parameters | Fewer copies with no semantic change | none |
 | C3 | **Cheaper copy records:** the 16 B flat record (§6) plus the open-addressing tag map (§3) | Per-copy cost drops with every other operation | none |
-| C4 | **Lazy copies (investigation, not committed for 0.4):** record a copy as an alias of its source and materialize the copy (`var` in NIR) only when either side is later assigned | Could remove most copy records | High: copy sites take part in merge detection and in the alive-variable snapshot, so aliasing must not change which paths merge. Prototype behind a flag; adopt only if the fuzzer and every `tracing/` reference trace agree |
+| C4 | **Lazy copies (investigated, not adopted; the result is under "PR 9 status", M2.7, in [16 §4](16-implementation-plan.md)):** record a copy as an alias of its source and materialize the copy (`var` in NIR) only when either side is later assigned | Could remove most copy records | High: copy sites take part in merge detection and in the alive-variable snapshot, so aliasing must not change which paths merge. Prototype behind a flag; adopt only if the fuzzer and every `tracing/` reference trace agree |
 
 ### 4.4 Targets
 
@@ -465,5 +465,5 @@ struct FlatTrace {                     // per function
 - **Unwinding paused passes (R4)** interacts with user code that catches
   everything or is `noexcept`. It stays opt-in until the data supports a
   default, with R3 as the safe fallback.
-- **Lazy copies (C4)** may change which paths merge. They are an
-  investigation and are adopted only if every reference trace agrees.
+- **Lazy copies (C4)** lose the value of an arm where two paths merge. They
+  were investigated and are not adopted (M2.7).
