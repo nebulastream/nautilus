@@ -1,6 +1,5 @@
 #include "nautilus/compiler/backends/mlir/MLIRCompilationBackend.hpp"
 #include "nautilus/compiler/CompilationUnit.hpp"
-#include "nautilus/compiler/backends/mlir/MLIRNirBackend.hpp"
 
 namespace nautilus::compiler::mlir {
 
@@ -11,7 +10,7 @@ std::unique_ptr<Executable> MLIRCompilationBackend::compile(const CompilationUni
 	// a pointer of the module is an address, a symbol or a build id; the options hold what resolves them
 	const nirbackend::CompileContext context {dumpHandler, options, statistics, cancellation,
 	                                          nirbackend::hostEnvironmentFor(unit.importLink.get(), options)};
-	return MLIRNirBackend().compileNamed(unit.module, context, unit.id);
+	return backend_.compileNamed(unit.module, context, unit.id);
 }
 
 } // namespace nautilus::compiler::mlir
