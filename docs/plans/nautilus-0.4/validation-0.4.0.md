@@ -9,7 +9,7 @@ The release criteria of [README §6](README.md#6-release-plan-everything-in-04),
 | 2 | Compile latency | Instruction counts: met. **µs/op on the reference machine: open** |
 | 3 | No slower code, `ExecutionBenchmark` and TPC-H | **Open** |
 | 4 | Warm NebulaStream suite in ≤ 40% of the cold time | **Open** |
-| 5 | `nautilus/test/api-compat` unchanged on every backend | Met, with one exception: see "`main`" below |
+| 5 | `nautilus/test/api-compat` unchanged on every backend | Met, with two exceptions: see "`main`" below |
 | 6 | GPU suite on Metal and the emulator, CUDA compiles, performance on Metal | Emulator and CUDA compile: met. **Metal hardware: open** |
 | 7 | Migration guide | Met: [migration-0.3-to-0.4.md](../../migration-0.3-to-0.4.md) |
 
@@ -51,12 +51,15 @@ The release criteria of [README §6](README.md#6-release-plan-everything-in-04),
 
 ## `main`
 
-0.4 takes #626, which makes `val<bool>::operator bool` explicit. That is the one change to the API which criterion 5
+0.4 takes #626, which makes `val<bool>::operator bool` explicit. That is a change to the API which criterion 5
 freezes. In `nautilus/test/api-compat`, eight lines that store a `val<bool>` in a `bool` and 120 Catch2 assertions, which
 only GCC rejects, got a `static_cast<bool>`; its README and the migration guide explain it. NebulaStream needs the same
 changes.
 
-It also takes #625 (lint plugin), #627 (offsets of `ptr - n`), #629 (narrow stack arguments on Apple arm64) and #635
+#663 is the other one: `-x` of an 8- or 16-bit `val` is a `val<int>`, as in C++. One expectation of
+`IntegerValTypeTest.cpp` changed for it.
+
+0.4 also takes #625 (lint plugin), #627 (offsets of `ptr - n`), #629 (narrow stack arguments on Apple arm64) and #635
 (deterministic inlining pass). With them, 0.4 has everything that `main` has up to `a717fa95`.
 
 ## Planned for 0.4 and not done

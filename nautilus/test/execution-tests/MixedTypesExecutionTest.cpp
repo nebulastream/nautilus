@@ -1,7 +1,7 @@
 // The operators of val<T> have the types and the values of the C++ operators, for two operands of different types that
 // are both known only at runtime (LiteralOperandExecutionTest covers an operand that is a constant, ShiftExecutionTest
-// the shifts). Every kernel body is instantiated with vals and with the plain C++ types, which gives the expected
-// values.
+// the shifts), for the unary operators, and for an array element as the left operand. Every kernel body is instantiated
+// with vals and with the plain C++ types, which gives the expected values.
 
 #include "ExecutionTest.hpp"
 #include "nautilus/Engine.hpp"
@@ -58,6 +58,24 @@ constexpr bool allTypesMatch() {
 	return (typesMatchForAll<Ts, Ts...>() && ...);
 }
 static_assert(allTypesMatch<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t, float, double>());
+
+template <typename... Ts>
+constexpr bool complementTypesMatch() {
+	return (std::is_same_v<decltype(~std::declval<val<Ts>>()), val<decltype(~std::declval<Ts>())>> && ...);
+}
+static_assert(
+    complementTypesMatch<char, int8_t, uint8_t, int16_t, uint16_t, char16_t, int32_t, uint32_t, int64_t, uint64_t>());
+static_assert(std::is_same_v<decltype(~std::declval<val<bool>>()), val<int>>);
+
+template <typename... Ts>
+constexpr bool negationTypesMatch() {
+	return (std::is_same_v<decltype(-std::declval<val<Ts>>()), val<decltype(-std::declval<Ts>())>> && ...);
+}
+static_assert(negationTypesMatch<char, int8_t, uint8_t, int16_t, uint16_t, char16_t, int32_t, uint32_t, int64_t,
+                                 uint64_t, float, double>());
+
+// char has the signedness of the platform: signed on x86-64, unsigned on AArch64 Linux.
+static_assert(tracing::TypeResolver<char>::to_type() == (std::is_signed_v<char> ? Type::i8 : Type::ui8));
 
 // ---- values ---------------------------------------------------------------------------------------------------------
 
@@ -275,6 +293,229 @@ void checkWithAll(NautilusEngine& engine) {
 	checkPair<L, double>(engine);
 }
 
+// ---- unary operators
+// -------------------------------------------------------------------------------------------------
+
+template <typename A, typename Integers, typename Floats>
+void negateBody(A a, Integers integers, Floats floats) {
+	Sink<Integers, Floats> sink {integers, floats};
+	sink(-a);
+	sink(-(-a));
+	sink(-a < a);
+	A stored = a;
+	stored = -a;
+	sink(stored);
+}
+
+template <typename T>
+void checkNegation(NautilusEngine& engine) {
+	auto negate = engine.registerFunction(&negateBody<val<T>, val<int64_t*>, val<double*>>);
+	for (const T a : operandValues<T>()) {
+		// the negation of the smallest int wraps in traced code, and is undefined in C++
+		if (std::is_integral_v<T> && std::is_signed_v<T> && sizeof(T) >= sizeof(int) &&
+		    a == std::numeric_limits<T>::min()) {
+			continue;
+		}
+		INFO("a = " << +a << " (" << typeid(T).name() << ")");
+		Results got, expected;
+		negate(a, got.integers.data(), got.floats.data());
+		negateBody<T, int64_t*, double*>(a, expected.integers.data(), expected.floats.data());
+		REQUIRE(firstDifference(got, expected) == -1);
+	}
+}
+
+template <typename A, typename Integers, typename Floats>
+void complementBody(A a, Integers integers, Floats floats) {
+	Sink<Integers, Floats> sink {integers, floats};
+	sink(~a);
+	sink(~(~a));
+	sink(~a < 0);
+	sink(~(a & a));
+	sink((~a) >> 1);
+}
+
+template <typename T>
+void checkComplement(NautilusEngine& engine) {
+	auto complement = engine.registerFunction(&complementBody<val<T>, val<int64_t*>, val<double*>>);
+	for (const T a : operandValues<T>()) {
+		INFO("a = " << +a << " (" << typeid(T).name() << ")");
+		Results got, expected;
+		complement(a, got.integers.data(), got.floats.data());
+		complementBody<T, int64_t*, double*>(a, expected.integers.data(), expected.floats.data());
+		REQUIRE(firstDifference(got, expected) == -1);
+	}
+}
+
+// 200 is negative in a signed char. The operands are constants of the trace.
+template <typename C, typename Integers, typename Floats>
+void charConstantBody(C c, Integers integers, Floats floats) {
+	Sink<Integers, Floats> sink {integers, floats};
+	const char high = static_cast<char>(200);
+	sink(c + high);
+	sink(c < high);
+	sink(c == high);
+	sink(c == 'a');
+	sink(c / 2);
+	sink(c >> 1);
+	C stored = high;
+	sink(stored);
+	sink(stored + 0);
+}
+
+// ---- array elements as the left operand -----------------------------------------------------------------------------
+
+// Every operator and every compound assignment, on elements that all hold the same value.
+template <typename P, typename B, typename Integers, typename Floats>
+void elementBody(P p, B b, Integers integers, Floats floats) {
+	Sink<Integers, Floats> sink {integers, floats};
+	sink(p[0] + b);
+	sink(p[0] - b);
+	sink(p[0] * b);
+	sink(p[0] == b);
+	sink(p[0] != b);
+	sink(p[0] < b);
+	sink(p[0] <= b);
+	sink(p[0] > b);
+	sink(p[0] >= b);
+	p[1] += b;
+	p[2] -= b;
+	p[3] *= b;
+	if constexpr (std::is_integral_v<std::remove_pointer_t<raw_t<P>>> && std::is_integral_v<raw_t<B>>) {
+		sink(p[0] & b);
+		sink(p[0] | b);
+		sink(p[0] ^ b);
+		p[4] &= b;
+		p[5] |= b;
+		p[6] ^= b;
+	}
+}
+
+template <typename P, typename B>
+void elementDivisionBody(P p, B b) {
+	p[1] /= b;
+	if constexpr (std::is_integral_v<std::remove_pointer_t<raw_t<P>>> && std::is_integral_v<raw_t<B>>) {
+		p[2] %= b;
+	}
+}
+
+enum LargeEnumerator { Large = 300 };
+
+// Operands that are constants of the trace. @p StaticInt is static_val<int> in traced code.
+template <typename StaticInt, typename P, typename Integers, typename Floats>
+void elementConstantBody(P p, Integers integers, Floats floats) {
+	Sink<Integers, Floats> sink {integers, floats};
+	sink(p[0] + 1.5);
+	sink(p[0] * 1.5);
+	sink(p[0] < 0.5);
+	sink(p[0] == 1.5f);
+	sink(p[0] + 300);
+	sink(p[0] < 300);
+	sink(p[0] == 300);
+	sink(p[0] > -1);
+	sink(p[0] - 5000000000LL);
+	sink(p[0] < 3000000000u);
+	sink(p[0] + true);
+	StaticInt large(300);
+	sink(p[0] + large);
+	sink(p[0] < large);
+	p[1] /= 1.5;
+	p[2] -= 0.5;
+	p[3] /= 300;
+	p[4] /= large;
+	p[6] /= 4294967298LL;
+	p[7] += 300;
+	// arithmetic of a floating-point value and an enumerator is deprecated
+	if constexpr (std::is_integral_v<std::remove_pointer_t<raw_t<P>>>) {
+		sink(p[0] + Large);
+		sink(p[0] < Large);
+		p[5] /= Large;
+	}
+}
+
+template <typename E>
+using Elements = std::array<E, 8>;
+
+template <typename E, typename R>
+void checkElementPair(NautilusEngine& engine) {
+	auto operators = engine.registerFunction(&elementBody<val<E*>, val<R>, val<int64_t*>, val<double*>>);
+	auto division = engine.registerFunction(&elementDivisionBody<val<E*>, val<R>>);
+	for (const double element : {0.0, 1.0, 9.0, 100.0, -1.0, -8.0}) {
+		for (const double operand : {0.0, 1.0, 1.5, 7.0, 257.0, 4294967298.0, -2.0}) {
+			// Only values both types hold. A floating-point result has to fit an integer element.
+			if (static_cast<double>(static_cast<E>(element < 0 && std::is_unsigned_v<E> ? 0 : element)) != element ||
+			    (operand < 0 && std::is_unsigned_v<R>) ||
+			    (std::is_integral_v<R> &&
+			     (operand != std::floor(operand) || operand > static_cast<double>(std::numeric_limits<R>::max())))) {
+				continue;
+			}
+			const E a = static_cast<E>(element);
+			const R b = static_cast<R>(operand);
+			INFO("element = " << +a << " (" << typeid(E).name() << "), b = " << +b << " (" << typeid(R).name() << ")");
+			const bool storesFloat = std::is_integral_v<E> && std::is_floating_point_v<R>;
+			const auto fits = [](double v) {
+				return v >= 0 && v <= 127;
+			};
+			// 100 * 4294967298 overflows no 64-bit product, and the 32-bit ones here stay below 2^31
+			if (!storesFloat || (fits(element + operand) && fits(element - operand) && fits(element * operand))) {
+				Elements<E> got, expected;
+				got.fill(a);
+				expected.fill(a);
+				Results gotResults, expectedResults;
+				operators(got.data(), b, gotResults.integers.data(), gotResults.floats.data());
+				elementBody<E*, R, int64_t*, double*>(expected.data(), b, expectedResults.integers.data(),
+				                                      expectedResults.floats.data());
+				REQUIRE(firstDifference(gotResults, expectedResults) == -1);
+				REQUIRE(got == expected);
+			}
+			if (b != R(0) && (!storesFloat || element / operand >= 0 || std::is_signed_v<E>) ) {
+				Elements<E> got, expected;
+				got.fill(a);
+				expected.fill(a);
+				division(got.data(), b);
+				elementDivisionBody<E*, R>(expected.data(), b);
+				REQUIRE(got == expected);
+			}
+		}
+	}
+}
+
+template <typename E>
+void checkElement(NautilusEngine& engine) {
+	checkElementPair<E, int8_t>(engine);
+	checkElementPair<E, uint16_t>(engine);
+	checkElementPair<E, int32_t>(engine);
+	checkElementPair<E, uint32_t>(engine);
+	checkElementPair<E, int64_t>(engine);
+	checkElementPair<E, float>(engine);
+	checkElementPair<E, double>(engine);
+
+	auto constants =
+	    engine.registerFunction(&elementConstantBody<static_val<int>, val<E*>, val<int64_t*>, val<double*>>);
+	for (const int element : {0, 1, 9, 100, -1, -8}) {
+		if (element < 0 && std::is_unsigned_v<E>) {
+			continue;
+		}
+		INFO("element = " << element << " (" << typeid(E).name() << ")");
+		Elements<E> got, expected;
+		got.fill(static_cast<E>(element));
+		expected = got;
+		Results gotResults, expectedResults;
+		constants(got.data(), gotResults.integers.data(), gotResults.floats.data());
+		elementConstantBody<int, E*, int64_t*, double*>(expected.data(), expectedResults.integers.data(),
+		                                                expectedResults.floats.data());
+		REQUIRE(firstDifference(gotResults, expectedResults) == -1);
+		REQUIRE(got == expected);
+	}
+}
+
+// The right operand is an element too.
+template <typename P, typename Q>
+void elementByElementBody(P p, Q q) {
+	p[1] /= q[0];
+	p[2] += q[0];
+	p[3] *= q[0];
+}
+
 // ---- pointers -------------------------------------------------------------------------------------------------------
 
 template <typename P, typename I, typename Out>
@@ -319,6 +560,100 @@ void checkPointerOffset(NautilusEngine& engine) {
 }
 
 } // namespace
+
+TEST_CASE("Mixed types: char has the signedness of the platform") {
+	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
+		checkPair<char, char>(engine);
+		checkPair<char, int32_t>(engine);
+		checkPair<char, uint32_t>(engine);
+		checkPair<char, uint8_t>(engine);
+		checkPair<char, int8_t>(engine);
+		checkPair<int64_t, char>(engine);
+		checkPair<double, char>(engine);
+		auto constants = engine.registerFunction(&charConstantBody<val<char>, val<int64_t*>, val<double*>>);
+		for (const char c : operandValues<char>()) {
+			INFO("c = " << +c);
+			Results got, expected;
+			constants(c, got.integers.data(), got.floats.data());
+			charConstantBody<char, int64_t*, double*>(c, expected.integers.data(), expected.floats.data());
+			REQUIRE(firstDifference(got, expected) == -1);
+		}
+	});
+}
+
+TEST_CASE("The negation of a small type is an int") {
+	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
+		checkNegation<char>(engine);
+		checkNegation<int8_t>(engine);
+		checkNegation<uint8_t>(engine);
+		checkNegation<int16_t>(engine);
+		checkNegation<uint16_t>(engine);
+		checkNegation<int32_t>(engine);
+		checkNegation<uint32_t>(engine);
+		checkNegation<int64_t>(engine);
+		checkNegation<uint64_t>(engine);
+		checkNegation<float>(engine);
+		checkNegation<double>(engine);
+	});
+}
+
+TEST_CASE("The complement of a small type is an int") {
+	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
+		checkComplement<char>(engine);
+		checkComplement<int8_t>(engine);
+		checkComplement<uint8_t>(engine);
+		checkComplement<int16_t>(engine);
+		checkComplement<uint16_t>(engine);
+		checkComplement<int32_t>(engine);
+		checkComplement<uint32_t>(engine);
+		checkComplement<int64_t>(engine);
+		checkComplement<uint64_t>(engine);
+		auto complement = engine.registerFunction(+[](val<bool> a) { return ~a; });
+		REQUIRE(complement(false) == -1);
+		REQUIRE(complement(true) == -2);
+	});
+}
+
+TEST_CASE("Mixed types: an element of a narrow integer array as the left operand") {
+	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
+		checkElement<char>(engine);
+		checkElement<int8_t>(engine);
+		checkElement<uint8_t>(engine);
+		checkElement<uint16_t>(engine);
+	});
+}
+
+TEST_CASE("Mixed types: an element of an int, uint or int64 array as the left operand") {
+	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
+		checkElement<int32_t>(engine);
+		checkElement<uint32_t>(engine);
+		checkElement<int64_t>(engine);
+	});
+}
+
+TEST_CASE("Mixed types: an element of a floating-point array as the left operand") {
+	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
+		checkElement<float>(engine);
+		checkElement<double>(engine);
+	});
+}
+
+TEST_CASE("Mixed types: an element of an array as either operand") {
+	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
+		auto f = engine.registerFunction(&elementByElementBody<val<int32_t*>, val<double*>>);
+		std::array<int32_t, 4> got {9, 9, 9, 9}, expected {9, 9, 9, 9};
+		std::array<double, 1> operand {1.5};
+		f(got.data(), operand.data());
+		elementByElementBody<int32_t*, double*>(expected.data(), operand.data());
+		REQUIRE(got == expected);
+		auto g = engine.registerFunction(&elementByElementBody<val<uint8_t*>, val<int32_t*>>);
+		std::array<uint8_t, 4> gotBytes {200, 200, 200, 200}, expectedBytes {200, 200, 200, 200};
+		std::array<int32_t, 1> divisor {256};
+		g(gotBytes.data(), divisor.data());
+		elementByElementBody<uint8_t*, int32_t*>(expectedBytes.data(), divisor.data());
+		REQUIRE(gotBytes == expectedBytes);
+	});
+}
 
 TEST_CASE("Mixed types: a narrow left operand") {
 	nautilus::testing::forEachBackend([](NautilusEngine& engine) {

@@ -5,15 +5,19 @@ Test cases of 0.3's execution and value tests that use the public API only (M1.1
 `nautilus/test/val-tests/` and **not edited afterwards**: if one fails, the public API changed. The suite builds and runs
 on the 0.3 pipeline and has to keep passing on 0.4 on every enabled backend.
 
-## The one exception
+## The two exceptions
 
 #626 made `val<bool>::operator bool` explicit, on purpose: `bool c = x > y;` was traced as a branch whose result the trace
-does not know, which gave wrong code. Two kinds of lines have a `static_cast<bool>` since then, and nothing else changed:
+does not know, which gave wrong code. Two kinds of lines have a `static_cast<bool>` since then:
 
 - eight that store a `val<bool>` in a `bool`: four in `FloatValTypeTest.cpp`, one each in `ExecutionTest.cpp` and
   `IntegerValTypeTest.cpp`, two in `common/BoolOperations.hpp`;
 - 120 of the form `REQUIRE(a == b)` in the value and function tests. Only GCC rejects them: Catch2 casts the expression to
   `const bool&`, for which GCC does not consider an explicit conversion. Clang compiles them as they were.
+
+#663 gave unary minus the type of C++, on purpose: `-x` of an 8- or 16-bit value is a `val<int>`. One expectation in
+`IntegerValTypeTest.cpp` ("unary minus on const value") required the narrow type, so that `-val<uint8_t>(42)` was 214. It
+now compares with the C++ expression, -42.
 
 ## Selection rule
 
