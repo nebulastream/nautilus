@@ -833,6 +833,16 @@ TEST_CASE("Promotion Service - The Tier Options Can Be Set Alone", "[promotion]"
 	}
 }
 
+TEST_CASE("Promotion Service - The Default Pool Has More Than One Worker", "[promotion]") {
+	// one worker would let a module that takes long to compile hold up the promotion of all others
+	REQUIRE(compiler::defaultPromotionThreads(1) == 1);
+	REQUIRE(compiler::defaultPromotionThreads(2) == 2);
+	REQUIRE(compiler::defaultPromotionThreads(4) == 2);
+	REQUIRE(compiler::defaultPromotionThreads(8) == 2);
+	REQUIRE(compiler::defaultPromotionThreads(64) == 16);
+	REQUIRE(compiler::defaultPromotionThreads(0) == 2); // the platform does not say
+}
+
 TEST_CASE("Promotion Service - The Options Of The Service Are Checked", "[promotion]") {
 	SECTION("promotion=none is not a policy") {
 		Options options;

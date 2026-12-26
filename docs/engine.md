@@ -124,7 +124,7 @@ fails when the engine is created.
 ### The promotion service
 
 Each engine owns a **promotion service**: a pool of `engine.tiered.promotionThreads` worker threads (default a quarter
-of the hardware threads, at least one) that compile the tier 1 of all of the engine's modules. The workers are created
+of the hardware threads, but at least two unless there is only one) that compile the tier 1 of all of the engine's modules. The workers are created
 with the first promotion, run at a lower OS priority than your threads, and live as long as the engine, so the number
 of threads stays the same however many modules you compile, and the state a backend keeps per thread (the MLIR context
 and target machines) is reused by every promotion after a worker's first. `engine.tiered.maxQueuedPromotions` caps how
