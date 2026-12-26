@@ -57,9 +57,9 @@ void hideStart(llvm::PHINode& phi, const llvm::Loop& loop, HidingFunctions& hidi
 	auto* type = phi.getType();
 	for (auto* block : phi.blocks()) {
 		auto* start = phi.getIncomingValueForBlock(block);
-		// The solver knows nothing about most other values, and one may be the result of the terminator (an invoke), which
-		// a call before the terminator could not use. A start that this loop has hidden already is an instruction too: a
-		// block with two edges to the header is listed twice.
+		// The solver knows nothing about most other values, and one may be the result of the terminator (an invoke),
+		// which a call before the terminator could not use. A start that this loop has hidden already is an instruction
+		// too: a block with two edges to the header is listed twice.
 		if (loop.contains(block) || !llvm::isa<llvm::ConstantInt, llvm::Argument>(start)) {
 			continue;
 		}
