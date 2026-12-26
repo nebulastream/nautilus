@@ -250,8 +250,8 @@ TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, in
 			// C++ allows -x on const values
 			const auto f1 = val<TestType>(static_cast<TestType>(42));
 			auto res = -f1;
-			// Note: for unsigned types, this wraps around
-			TestType expected = static_cast<TestType>(0) - static_cast<TestType>(42);
+			// Note: the operand is promoted, so only unsigned types of the size of int or more wrap around
+			auto expected = -static_cast<TestType>(42);
 			REQUIRE(static_cast<bool>(res == expected));
 		}
 		SECTION("move assignment") {

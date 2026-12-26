@@ -1,6 +1,6 @@
 // The operators of val<T> have the types and the values of the C++ operators, for two operands of different types that
 // are both known only at runtime (LiteralOperandExecutionTest covers an operand that is a constant, ShiftExecutionTest
-// the shifts), for `~`, and for an array element as the left operand. Every kernel body is instantiated
+// the shifts), for the unary operators, and for an array element as the left operand. Every kernel body is instantiated
 // with vals and with the plain C++ types, which gives the expected values.
 
 #include "ExecutionTest.hpp"
@@ -66,6 +66,13 @@ constexpr bool complementTypesMatch() {
 static_assert(
     complementTypesMatch<char, int8_t, uint8_t, int16_t, uint16_t, char16_t, int32_t, uint32_t, int64_t, uint64_t>());
 static_assert(std::is_same_v<decltype(~std::declval<val<bool>>()), val<int>>);
+
+template <typename... Ts>
+constexpr bool negationTypesMatch() {
+	return (std::is_same_v<decltype(-std::declval<val<Ts>>()), val<decltype(-std::declval<Ts>())>> && ...);
+}
+static_assert(negationTypesMatch<char, int8_t, uint8_t, int16_t, uint16_t, char16_t, int32_t, uint32_t, int64_t,
+                                 uint64_t, float, double>());
 
 // char has the signedness of the platform: signed on x86-64, unsigned on AArch64 Linux.
 static_assert(tracing::TypeResolver<char>::to_type() == (std::is_signed_v<char> ? Type::i8 : Type::ui8));
@@ -286,7 +293,36 @@ void checkWithAll(NautilusEngine& engine) {
 	checkPair<L, double>(engine);
 }
 
-// ---- complement -----------------------------------------------------------------------------------------------------
+// ---- unary operators
+// -------------------------------------------------------------------------------------------------
+
+template <typename A, typename Integers, typename Floats>
+void negateBody(A a, Integers integers, Floats floats) {
+	Sink<Integers, Floats> sink {integers, floats};
+	sink(-a);
+	sink(-(-a));
+	sink(-a < a);
+	A stored = a;
+	stored = -a;
+	sink(stored);
+}
+
+template <typename T>
+void checkNegation(NautilusEngine& engine) {
+	auto negate = engine.registerFunction(&negateBody<val<T>, val<int64_t*>, val<double*>>);
+	for (const T a : operandValues<T>()) {
+		// the negation of the smallest int wraps in traced code, and is undefined in C++
+		if (std::is_integral_v<T> && std::is_signed_v<T> && sizeof(T) >= sizeof(int) &&
+		    a == std::numeric_limits<T>::min()) {
+			continue;
+		}
+		INFO("a = " << +a << " (" << typeid(T).name() << ")");
+		Results got, expected;
+		negate(a, got.integers.data(), got.floats.data());
+		negateBody<T, int64_t*, double*>(a, expected.integers.data(), expected.floats.data());
+		REQUIRE(firstDifference(got, expected) == -1);
+	}
+}
 
 template <typename A, typename Integers, typename Floats>
 void complementBody(A a, Integers integers, Floats floats) {
@@ -542,6 +578,22 @@ TEST_CASE("Mixed types: char has the signedness of the platform") {
 			charConstantBody<char, int64_t*, double*>(c, expected.integers.data(), expected.floats.data());
 			REQUIRE(firstDifference(got, expected) == -1);
 		}
+	});
+}
+
+TEST_CASE("The negation of a small type is an int") {
+	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
+		checkNegation<char>(engine);
+		checkNegation<int8_t>(engine);
+		checkNegation<uint8_t>(engine);
+		checkNegation<int16_t>(engine);
+		checkNegation<uint16_t>(engine);
+		checkNegation<int32_t>(engine);
+		checkNegation<uint32_t>(engine);
+		checkNegation<int64_t>(engine);
+		checkNegation<uint64_t>(engine);
+		checkNegation<float>(engine);
+		checkNegation<double>(engine);
 	});
 }
 
