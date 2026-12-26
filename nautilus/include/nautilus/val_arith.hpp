@@ -392,7 +392,6 @@ DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(>>, shr, RSH, NAUTILUS_EVAL_SHR, Sh
 DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH, NAUTILUS_EVAL_SHL, ShiftOperandType, ShiftOperandType,
                                              convert_value)
 
-#ifdef ENABLE_TRACING
 constexpr bool isOrder(tracing::Op op) {
 	return op == tracing::LT || op == tracing::LTE || op == tracing::GT || op == tracing::GTE;
 }
@@ -407,7 +406,6 @@ tracing::TypedValueRef traceBoolOrder(const tracing::TypedValueRef& left, const 
 	return negatesLeft ? tracing::traceBinaryOp(combine, Type::b, negated, right)
 	                   : tracing::traceBinaryOp(combine, Type::b, left, negated);
 }
-#endif
 
 /// Binary operator helper for comparison operations (no promotion)
 #define DEFINE_BINARY_OPERATOR_HELPER(OP, OP_NAME, OP_TRACE, RES_TYPE)                                                 \
