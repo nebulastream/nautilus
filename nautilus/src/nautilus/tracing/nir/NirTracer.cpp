@@ -648,6 +648,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	setFoldStaticConstants(options.getOptionOrDefault("engine.foldStaticConstants", true));
 	unwindPaused_ = options.getOptionOrDefault("tracing.unwindPausedPasses", false);
 	continueAfterMerge_ = options.getOptionOrDefault("tracing.continueAfterMerge", true);
+	checkOperands_ = options.getOptionOrDefault("tracing.checkOperands", true);
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
 	loops_.clear();
 	diagnosticsMode_ = diagnosticsMode(options);
@@ -684,7 +685,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		auto tr = TagRecorder((TagAddress) rootAddress, arena);
 		// kept by the thread: its tables survive from one function to the next
 		static thread_local PathExplorer explorer;
-		explorer.reset(continueAfterMerge_);
+		explorer.reset(continueAfterMerge_, checkOperands_);
 		state.emplace(TraceScope {tr, trace, explorer, options});
 
 		if (regionState_) {
@@ -909,6 +910,26 @@ Snapshot NirTracer::recordSnapshot(bool force) {
 	return {state->tagRecorder.createTag(), hashStaticVector(staticVars) ^ aliveVars.hash()};
 }
 
+namespace {
+uint32_t mixOperand(uint64_t hash, uint64_t operand) {
+	const uint64_t h = (hash ^ operand) * 0x9E3779B97F4A7C15ull;
+	return static_cast<uint32_t>(h >> 32) | 1u; // never 0, which states no operands
+}
+template <typename... Refs>
+uint32_t operandsOf(Op op, const Refs&... refs) {
+	uint32_t hash = static_cast<uint32_t>(op) + 1;
+	((hash = mixOperand(hash, refs.ref)), ...);
+	return hash;
+}
+uint32_t operandsOf(std::span<const TypedValueRef> refs, const void* callee = nullptr, uint32_t calleeRef = 0) {
+	uint32_t hash = mixOperand(calleeRef + 1, reinterpret_cast<uintptr_t>(callee));
+	for (const auto& r : refs) {
+		hash = mixOperand(hash, r.ref);
+	}
+	return hash;
+}
+} // namespace
+
 bool NirTracer::isFollowing() {
 	return state->explorer.mode() != PathExplorer::Mode::Record;
 }
@@ -920,6 +941,15 @@ bool NirTracer::continueAfterMerge() {
 	}
 	pauseAndUnwind();
 	return false;
+}
+
+template <typename Operands>
+TypedValueRef& NirTracer::follow(Operands&& operands) {
+	if (session_->checkOperands_ && state->explorer.mode() == PathExplorer::Mode::Continue &&
+	    state->trace.atOperation()) {
+		checkOperands(state->trace.currentRecordId(), operands());
+	}
+	return follow();
 }
 
 TypedValueRef& NirTracer::follow() {
@@ -935,21 +965,47 @@ TypedValueRef& NirTracer::follow() {
 	return result_;
 }
 
-template <typename OnCreation>
-TypedValueRef& NirTracer::traceOperation(OnCreation&& onCreation) {
+template <typename Operands, typename OnCreation>
+TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&& onCreation) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
 	if (isFollowing()) {
-		return follow();
+		return follow(operands);
 	}
 	auto tag = recordSnapshot();
-	if (state->trace.checkTag(tag)) {
-		return onCreation(tag);
+	auto& trace = state->trace;
+	const auto existing = trace.tags.find(tag);
+	if (existing == nir::NONE) {
+		const auto first = trace.nextId();
+		auto& result = onCreation(tag);
+		// without a snapshot no path gets here again
+		if (session_->checkOperands_ && tag.getTag() != nullptr && first < trace.meta.size()) {
+			trace.meta[first].operands = operands();
+		}
+		return result;
 	}
+	// in its own block the operation is reached by a loop that never ends, which checkTag reports
+	if (session_->checkOperands_ && trace.meta[existing].block != trace.currentBlock()) {
+		checkOperands(existing, operands());
+	}
+	trace.checkTag(tag); // merges
 	// already explored from here
-	return continueAfterMerge() ? follow() : dummyRef_;
+	return continueAfterMerge() ? follow(operands) : dummyRef_;
+}
+
+void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
+	const auto& recorded = state->trace.meta[operation];
+	if (recorded.operands == operands || recorded.operands == 0 || operands == 0 || !session_->checkOperands_) {
+		return;
+	}
+	fail(makeDiagnostic(
+	    "NAUT-T006", "operands differ per path",
+	    "two paths reach the same operation with different operands, and the trace has room for those of "
+	    "one of them only",
+	    "use select(c, x, y) or copy into a val (`val<T> v = c ? x : y`) instead of using `c ? x : y` or "
+	    "a reference to it as an operand; do not let a traced branch change plain C++ state"));
 }
 
 // ---- recording ---------------------------------------------------------------------------------------------------
@@ -1172,12 +1228,14 @@ TypedValueRef& NirTracer::traceImportedCall(std::string_view moduleName, std::st
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		const auto first = state->trace.nextId();
-		const auto callee = importedCallee(moduleName, functionName, resultType, arguments, fnAttrs);
-		// no capture thunk: the engine bridges exceptions between Nautilus frames itself (13 §5.7)
-		return recordCallRecord(first, tag, callee, true, resultType, arguments, fnAttrs, false, nullptr);
-	});
+	return traceOperation(
+	    [&] { return operandsOf(arguments); },
+	    [&](Snapshot& tag) -> TypedValueRef& {
+		    const auto first = state->trace.nextId();
+		    const auto callee = importedCallee(moduleName, functionName, resultType, arguments, fnAttrs);
+		    // no capture thunk: the engine bridges exceptions between Nautilus frames itself (13 §5.7)
+		    return recordCallRecord(first, tag, callee, true, resultType, arguments, fnAttrs, false, nullptr);
+	    });
 }
 
 uint32_t NirTracer::internalCallee(uint32_t functionIndex) {
@@ -1285,14 +1343,15 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 }
 
 TypedValueRef& NirTracer::traceAlloca(size_t size, size_t align) {
-	return traceOperation([&, size, align](Snapshot& tag) -> TypedValueRef& {
-		auto& trace = state->trace;
-		const auto first = trace.nextId();
-		const auto index = static_cast<uint32_t>(trace.allocas.size());
-		trace.allocas.push_back({static_cast<uint32_t>(size), static_cast<uint32_t>(align)});
-		const auto id = emit(NOp::Alloca, TypeId::Ptr, 0, index);
-		return finish(first, tag, id, Type::ptr);
-	});
+	return traceOperation([] { return 0u; },
+	                      [&, size, align](Snapshot& tag) -> TypedValueRef& {
+		                      auto& trace = state->trace;
+		                      const auto first = trace.nextId();
+		                      const auto index = static_cast<uint32_t>(trace.allocas.size());
+		                      trace.allocas.push_back({static_cast<uint32_t>(size), static_cast<uint32_t>(align)});
+		                      const auto id = emit(NOp::Alloca, TypeId::Ptr, 0, index);
+		                      return finish(first, tag, id, Type::ptr);
+	                      });
 }
 
 TypedValueRef& NirTracer::traceCopy(const TypedValueRef& ref) {
@@ -1302,7 +1361,7 @@ TypedValueRef& NirTracer::traceCopy(const TypedValueRef& ref) {
 	}
 	const bool explicitCopy = std::exchange(nextCopyExplicit_, false);
 	if (isFollowing()) {
-		return follow();
+		return follow([&] { return operandsOf(ASSIGN, ref); });
 	}
 	++(explicitCopy ? session_->stats_.copiesExplicit : session_->stats_.copiesConstruct);
 	auto tag = recordSnapshot();
@@ -1314,9 +1373,11 @@ TypedValueRef& NirTracer::traceCopy(const TypedValueRef& ref) {
 		// first visit (#95), and the value of the copy stays that variable.
 		const auto original = TypedValueRef(trace.meta[existing].result, ref.type);
 		emit(NOp::Assign, TypeId::Void, 0, original.ref, ref.ref);
+		trace.meta[first].operands = operandsOf(ASSIGN, ref);
 		return finish(first, tag, original);
 	}
 	const auto id = emit(NOp::Var, typeInfo(ref.type).id, 0, ref.ref);
+	trace.meta[first].operands = operandsOf(ASSIGN, ref);
 	return finish(first, tag, id, ref.type);
 }
 
@@ -1325,108 +1386,110 @@ TypedValueRef& NirTracer::traceBinaryOp(Op op, Type resultType, const TypedValue
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		auto& trace = state->trace;
-		const auto first = trace.nextId();
-		auto info = typeInfo(resultType);
-		auto cmp = [&](Op comparison) {
-			uint8_t predicate = 0;
-			bool ordered = false;
-			switch (comparison) {
-			case EQ:
-				break;
-			case NEQ:
-				predicate = 1;
-				break;
-			case LT:
-				predicate = 2;
-				ordered = true;
-				break;
-			case LTE:
-				predicate = 3;
-				ordered = true;
-				break;
-			case GT:
-				predicate = 4;
-				ordered = true;
-				break;
-			default:
-				predicate = 5;
-				ordered = true;
-				break;
-			}
-			auto t = typeInfo(left.type);
-			uint8_t flags = predicate;
-			if (ordered && nir::isInteger(t.id) && !t.isSigned) {
-				flags |= 8;
-			}
-			return emit(NOp::Cmp, TypeId::Bool, flags, left.ref, right.ref);
-		};
-		nir::Ref id = 0;
-		switch (op) {
-		case ADD:
-			id = emitBinary(NOp::Add, resultType, left, right);
-			break;
-		case SUB:
-			id = emitBinary(NOp::Sub, resultType, left, right);
-			break;
-		case MUL:
-			id = emitBinary(NOp::Mul, resultType, left, right);
-			break;
-		case DIV:
-		case MOD: {
-			const auto nop = op == DIV ? NOp::Div : NOp::Rem;
-			if (info.isFloat) {
-				id = emitBinary(nop, resultType, left, right);
-			} else {
-				// an integer division is checked until the conversion proves its divisor safe: it carries the cleanup
-				// list of the destructors that are live here (13 §5.10)
-				id = emitBinary(nop, resultType, left, right, static_cast<uint8_t>((info.isSigned ? 0 : 1) | 2),
-				                cleanupList());
-			}
-			break;
-		}
-		case EQ:
-		case NEQ:
-		case LT:
-		case LTE:
-		case GT:
-		case GTE:
-			id = cmp(op);
-			break;
-		case AND:
-			id = emit(NOp::And, TypeId::Bool, 0, left.ref, right.ref);
-			break;
-		case OR:
-			id = emit(NOp::Or, TypeId::Bool, 0, left.ref, right.ref);
-			break;
-		// val<bool>'s `&`, `|` and `^` combine two values of a 0/1 domain: NIR has no bitwise operation on `bool`
-		case BAND:
-			id = resultType == Type::b ? emit(NOp::And, TypeId::Bool, 0, left.ref, right.ref)
-			                           : emitBinary(NOp::BAnd, resultType, left, right);
-			break;
-		case BOR:
-			id = resultType == Type::b ? emit(NOp::Or, TypeId::Bool, 0, left.ref, right.ref)
-			                           : emitBinary(NOp::BOr, resultType, left, right);
-			break;
-		case BXOR:
-			id = resultType == Type::b ? emit(NOp::Cmp, TypeId::Bool, 1 /* ne */, left.ref, right.ref)
-			                           : emitBinary(NOp::BXor, resultType, left, right);
-			break;
-		case LSH:
-			id = emitBinary(NOp::Shl, resultType, left, right);
-			break;
-		case RSH:
-			id = emitBinary(NOp::Shr, resultType, left, right, info.isSigned ? 0 : 1);
-			break;
-		case STORE:
-			emit(NOp::Store, TypeId::Void, 0, left.ref, right.ref);
-			return finish(first, tag, TypedValueRef(0, Type::v));
-		default:
-			throw RuntimeException(fmt::format("NIR trace: {} is not a binary operation", toString(op)));
-		}
-		return finish(first, tag, id, resultType);
-	});
+	return traceOperation(
+	    [&] { return operandsOf(op, left, right); },
+	    [&](Snapshot& tag) -> TypedValueRef& {
+		    auto& trace = state->trace;
+		    const auto first = trace.nextId();
+		    auto info = typeInfo(resultType);
+		    auto cmp = [&](Op comparison) {
+			    uint8_t predicate = 0;
+			    bool ordered = false;
+			    switch (comparison) {
+			    case EQ:
+				    break;
+			    case NEQ:
+				    predicate = 1;
+				    break;
+			    case LT:
+				    predicate = 2;
+				    ordered = true;
+				    break;
+			    case LTE:
+				    predicate = 3;
+				    ordered = true;
+				    break;
+			    case GT:
+				    predicate = 4;
+				    ordered = true;
+				    break;
+			    default:
+				    predicate = 5;
+				    ordered = true;
+				    break;
+			    }
+			    auto t = typeInfo(left.type);
+			    uint8_t flags = predicate;
+			    if (ordered && nir::isInteger(t.id) && !t.isSigned) {
+				    flags |= 8;
+			    }
+			    return emit(NOp::Cmp, TypeId::Bool, flags, left.ref, right.ref);
+		    };
+		    nir::Ref id = 0;
+		    switch (op) {
+		    case ADD:
+			    id = emitBinary(NOp::Add, resultType, left, right);
+			    break;
+		    case SUB:
+			    id = emitBinary(NOp::Sub, resultType, left, right);
+			    break;
+		    case MUL:
+			    id = emitBinary(NOp::Mul, resultType, left, right);
+			    break;
+		    case DIV:
+		    case MOD: {
+			    const auto nop = op == DIV ? NOp::Div : NOp::Rem;
+			    if (info.isFloat) {
+				    id = emitBinary(nop, resultType, left, right);
+			    } else {
+				    // an integer division is checked until the conversion proves its divisor safe: it carries the
+				    // cleanup list of the destructors that are live here (13 §5.10)
+				    id = emitBinary(nop, resultType, left, right, static_cast<uint8_t>((info.isSigned ? 0 : 1) | 2),
+				                    cleanupList());
+			    }
+			    break;
+		    }
+		    case EQ:
+		    case NEQ:
+		    case LT:
+		    case LTE:
+		    case GT:
+		    case GTE:
+			    id = cmp(op);
+			    break;
+		    case AND:
+			    id = emit(NOp::And, TypeId::Bool, 0, left.ref, right.ref);
+			    break;
+		    case OR:
+			    id = emit(NOp::Or, TypeId::Bool, 0, left.ref, right.ref);
+			    break;
+			// val<bool>'s `&`, `|` and `^` combine two values of a 0/1 domain: NIR has no bitwise operation on `bool`
+		    case BAND:
+			    id = resultType == Type::b ? emit(NOp::And, TypeId::Bool, 0, left.ref, right.ref)
+			                               : emitBinary(NOp::BAnd, resultType, left, right);
+			    break;
+		    case BOR:
+			    id = resultType == Type::b ? emit(NOp::Or, TypeId::Bool, 0, left.ref, right.ref)
+			                               : emitBinary(NOp::BOr, resultType, left, right);
+			    break;
+		    case BXOR:
+			    id = resultType == Type::b ? emit(NOp::Cmp, TypeId::Bool, 1 /* ne */, left.ref, right.ref)
+			                               : emitBinary(NOp::BXor, resultType, left, right);
+			    break;
+		    case LSH:
+			    id = emitBinary(NOp::Shl, resultType, left, right);
+			    break;
+		    case RSH:
+			    id = emitBinary(NOp::Shr, resultType, left, right, info.isSigned ? 0 : 1);
+			    break;
+		    case STORE:
+			    emit(NOp::Store, TypeId::Void, 0, left.ref, right.ref);
+			    return finish(first, tag, TypedValueRef(0, Type::v));
+		    default:
+			    throw RuntimeException(fmt::format("NIR trace: {} is not a binary operation", toString(op)));
+		    }
+		    return finish(first, tag, id, resultType);
+	    });
 }
 
 TypedValueRef& NirTracer::traceUnaryOp(Op op, Type resultType, const TypedValueRef& input) {
@@ -1434,29 +1497,31 @@ TypedValueRef& NirTracer::traceUnaryOp(Op op, Type resultType, const TypedValueR
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		const auto first = state->trace.nextId();
-		nir::Ref id = 0;
-		switch (op) {
-		case NOT:
-			id = emit(NOp::Not, TypeId::Bool, 0, input.ref);
-			break;
-		case NEGATE: {
-			auto t = typeInfo(resultType);
-			id = emit(t.isFloat ? NOp::FNeg : NOp::BNot, t.id, 0, input.ref);
-			break;
-		}
-		case CAST:
-			id = emitConversion(input, resultType);
-			break;
-		case LOAD:
-			id = emit(NOp::Load, typeInfo(resultType).id, 0, input.ref);
-			break;
-		default:
-			throw RuntimeException(fmt::format("NIR trace: {} is not a unary operation", toString(op)));
-		}
-		return finish(first, tag, id, resultType);
-	});
+	return traceOperation([&] { return operandsOf(op, input); },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto first = state->trace.nextId();
+		                      nir::Ref id = 0;
+		                      switch (op) {
+		                      case NOT:
+			                      id = emit(NOp::Not, TypeId::Bool, 0, input.ref);
+			                      break;
+		                      case NEGATE: {
+			                      auto t = typeInfo(resultType);
+			                      id = emit(t.isFloat ? NOp::FNeg : NOp::BNot, t.id, 0, input.ref);
+			                      break;
+		                      }
+		                      case CAST:
+			                      id = emitConversion(input, resultType);
+			                      break;
+		                      case LOAD:
+			                      id = emit(NOp::Load, typeInfo(resultType).id, 0, input.ref);
+			                      break;
+		                      default:
+			                      throw RuntimeException(
+			                          fmt::format("NIR trace: {} is not a unary operation", toString(op)));
+		                      }
+		                      return finish(first, tag, id, resultType);
+	                      });
 }
 
 TypedValueRef& NirTracer::traceTernaryOp(Op op, Type resultType, const TypedValueRef& a, const TypedValueRef& b,
@@ -1465,14 +1530,16 @@ TypedValueRef& NirTracer::traceTernaryOp(Op op, Type resultType, const TypedValu
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		if (op != SELECT) {
-			throw RuntimeException(fmt::format("NIR trace: {} is not a ternary operation", toString(op)));
-		}
-		const auto first = state->trace.nextId();
-		const auto id = emit(NOp::Select, typeInfo(resultType).id, 0, a.ref, b.ref, c.ref);
-		return finish(first, tag, id, resultType);
-	});
+	return traceOperation([&] { return operandsOf(op, a, b, c); },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      if (op != SELECT) {
+			                      throw RuntimeException(
+			                          fmt::format("NIR trace: {} is not a ternary operation", toString(op)));
+		                      }
+		                      const auto first = state->trace.nextId();
+		                      const auto id = emit(NOp::Select, typeInfo(resultType).id, 0, a.ref, b.ref, c.ref);
+		                      return finish(first, tag, id, resultType);
+	                      });
 }
 
 void NirTracer::traceReturnOperation(Type resultType, const TypedValueRef& ref) {
@@ -1510,8 +1577,11 @@ void NirTracer::traceAssignment(const TypedValueRef& target, const TypedValueRef
 		++session_->stats_.pausedOperations;
 		return;
 	}
+	const auto operands = [&] {
+		return operandsOf(ASSIGN, target, source);
+	};
 	if (isFollowing()) {
-		follow();
+		follow(operands);
 		return;
 	}
 	++session_->stats_.copiesAssign;
@@ -1528,16 +1598,20 @@ void NirTracer::traceAssignment(const TypedValueRef& target, const TypedValueRef
 			trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
 			return;
 		}
+		if (trace.meta[existing].block != trace.currentBlock()) {
+			checkOperands(existing, operands());
+		}
 	}
 	if (!trace.checkTag(tag)) {
 		if (continueAfterMerge()) {
-			follow();
+			follow(operands);
 		}
 		return;
 	}
 	const auto first = trace.nextId();
 	emit(NOp::Assign, TypeId::Void, 0, target.ref, source.ref);
 	trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
+	trace.meta[first].operands = operands();
 }
 
 bool NirTracer::traceBool(const TypedValueRef& value, double probability) {
@@ -1568,6 +1642,7 @@ bool NirTracer::traceBool(const TypedValueRef& value, double probability) {
 		const auto first = trace.nextId();
 		emit(NOp::CondBr, TypeId::Void, 0, value.ref, trueBlock, condIndex);
 		trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
+		trace.meta[first].operands = operandsOf(JMP, value);
 		lastBranchTag_ = tag.getTag();
 		state->explorer.recorded(trace.conds, condIndex);
 		trace.setCurrentBlock(trueBlock);
@@ -1576,6 +1651,9 @@ bool NirTracer::traceBool(const TypedValueRef& value, double probability) {
 	// a merge with a recorded branch, whose directions the pass may still flip, or a branch of the followed path
 	if (recording && !continueAfterMerge()) {
 		return false;
+	}
+	if (state->explorer.mode() == PathExplorer::Mode::Continue && trace.atBranch()) {
+		checkOperands(trace.currentRecordId(), operandsOf(JMP, value));
 	}
 	const auto direction = followBranch(tag);
 	if (!direction) {
@@ -1638,11 +1716,13 @@ TypedValueRef& NirTracer::traceCall(void* fptn, Type resultType, const std::vect
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		const auto first = state->trace.nextId();
-		const auto callee = externalCallee(fptn, resultType, arguments, fnAttrs);
-		return recordCallRecord(first, tag, callee, false, resultType, arguments, fnAttrs, true, nullptr);
-	});
+	return traceOperation([&] { return operandsOf(arguments, fptn); },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto first = state->trace.nextId();
+		                      const auto callee = externalCallee(fptn, resultType, arguments, fnAttrs);
+		                      return recordCallRecord(first, tag, callee, false, resultType, arguments, fnAttrs, true,
+		                                              nullptr);
+	                      });
 }
 
 TypedValueRef& NirTracer::traceCallWithExceptionHandling(void* fptn, Type resultType,
@@ -1652,11 +1732,13 @@ TypedValueRef& NirTracer::traceCallWithExceptionHandling(void* fptn, Type result
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		const auto first = state->trace.nextId();
-		const auto callee = externalCallee(fptn, resultType, arguments, fnAttrs);
-		return recordCallRecord(first, tag, callee, true, resultType, arguments, fnAttrs, true, captureFunc);
-	});
+	return traceOperation([&] { return operandsOf(arguments, fptn); },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto first = state->trace.nextId();
+		                      const auto callee = externalCallee(fptn, resultType, arguments, fnAttrs);
+		                      return recordCallRecord(first, tag, callee, true, resultType, arguments, fnAttrs, true,
+		                                              captureFunc);
+	                      });
 }
 
 TypedValueRef& NirTracer::traceIndirectCall(const TypedValueRef& fnPtrRef, Type resultType,
@@ -1666,9 +1748,11 @@ TypedValueRef& NirTracer::traceIndirectCall(const TypedValueRef& fnPtrRef, Type 
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		return recordIndirectCall(tag, false, fnPtrRef, resultType, arguments, fnAttrs, captureFunc);
-	});
+	return traceOperation([&] { return operandsOf(arguments, nullptr, fnPtrRef.ref); },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      return recordIndirectCall(tag, false, fnPtrRef, resultType, arguments, fnAttrs,
+		                                                captureFunc);
+	                      });
 }
 
 TypedValueRef& NirTracer::traceIndirectCallWithExceptionHandling(const TypedValueRef& fnPtrRef, Type resultType,
@@ -1678,9 +1762,11 @@ TypedValueRef& NirTracer::traceIndirectCallWithExceptionHandling(const TypedValu
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		return recordIndirectCall(tag, true, fnPtrRef, resultType, arguments, fnAttrs, captureFunc);
-	});
+	return traceOperation([&] { return operandsOf(arguments, nullptr, fnPtrRef.ref); },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      return recordIndirectCall(tag, true, fnPtrRef, resultType, arguments, fnAttrs,
+		                                                captureFunc);
+	                      });
 }
 
 TypedValueRef& NirTracer::recordCallRecord(uint32_t first, const Snapshot& tag, uint32_t callee, bool exceptionHandling,
@@ -1787,11 +1873,12 @@ TypedValueRef& NirTracer::traceNautilusCall(const NautilusFunctionDefinition* de
 		return dummyRef_;
 	}
 	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), fnAttrs, false);
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		const auto first = state->trace.nextId();
-		return recordCallRecord(first, tag, internalCallee(function), false, resultType, arguments, fnAttrs, false,
-		                        nullptr);
-	});
+	return traceOperation([&] { return operandsOf(arguments); },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto first = state->trace.nextId();
+		                      return recordCallRecord(first, tag, internalCallee(function), false, resultType,
+		                                              arguments, fnAttrs, false, nullptr);
+	                      });
 }
 
 TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
@@ -1803,11 +1890,12 @@ TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusF
 		return dummyRef_;
 	}
 	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), fnAttrs, false);
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		const auto first = state->trace.nextId();
-		return recordCallRecord(first, tag, internalCallee(function), true, resultType, arguments, fnAttrs, false,
-		                        nullptr);
-	});
+	return traceOperation([&] { return operandsOf(arguments); },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto first = state->trace.nextId();
+		                      return recordCallRecord(first, tag, internalCallee(function), true, resultType, arguments,
+		                                              fnAttrs, false, nullptr);
+	                      });
 }
 
 TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
@@ -1817,11 +1905,12 @@ TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinit
 		return dummyRef_;
 	}
 	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), {}, true);
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		const auto first = state->trace.nextId();
-		const auto id = emit(NOp::FuncAddr, TypeId::Ptr, 0, internalCallee(function));
-		return finish(first, tag, id, Type::ptr);
-	});
+	return traceOperation([] { return 0u; },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      const auto first = state->trace.nextId();
+		                      const auto id = emit(NOp::FuncAddr, TypeId::Ptr, 0, internalCallee(function));
+		                      return finish(first, tag, id, Type::ptr);
+	                      });
 }
 
 TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
@@ -1855,61 +1944,63 @@ TypedValueRef& NirTracer::traceExtOp(uint16_t opcode, uint8_t resultType, std::s
 	if (!known) {
 		throw RuntimeException(fmt::format("NIR trace: '{}' has no result type {}", info->name, resultType));
 	}
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		auto& trace = state->trace;
-		const auto first = trace.nextId();
-		// each field takes the next input or immediate, a list field all that are left as the words of its payload
-		size_t nextInput = 0, nextImmediate = 0;
-		const auto input = [&] {
-			if (nextInput >= inputs.size()) {
-				throw RuntimeException(fmt::format("NIR trace: '{}' is missing operands", info->name));
-			}
-			return inputs[nextInput++].ref;
-		};
-		const auto immediate = [&] {
-			if (nextImmediate >= immediates.size()) {
-				throw RuntimeException(fmt::format("NIR trace: '{}' is missing an immediate", info->name));
-			}
-			return immediates[nextImmediate++];
-		};
-		uint32_t fields[3] = {0, 0, 0};
-		const ext::FieldKind kinds[3] = {info->shape.a, info->shape.b, info->shape.c};
-		for (int f = 0; f < 3; ++f) {
-			switch (kinds[f]) {
-			case ext::FieldKind::Unused:
-				break;
-			case ext::FieldKind::Value:
-			case ext::FieldKind::Const:
-				fields[f] = input();
-				break;
-			case ext::FieldKind::Imm:
-				fields[f] = immediate();
-				break;
-			case ext::FieldKind::List: {
-				const auto& prefix = info->shape.prefix;
-				const auto& group = info->shape.group;
-				std::vector<uint32_t> words {0};
-				while (nextInput < inputs.size() || nextImmediate < immediates.size()) {
-					const size_t at = words.size() - 1;
-					const bool isImmediate =
-					    at < prefix.size()
-					        ? prefix[at] == ext::WordKind::Imm
-					        : !group.empty() && group[(at - prefix.size()) % group.size()] == ext::WordKind::Imm;
-					words.push_back(isImmediate ? immediate() : input());
-				}
-				words[0] = static_cast<uint32_t>(words.size() - 1);
-				fields[f] = trace.module().addExtra(words);
-				break;
-			}
-			}
-		}
-		if (nextInput != inputs.size() || nextImmediate != immediates.size()) {
-			throw RuntimeException(fmt::format("NIR trace: '{}' got more operands than its shape has", info->name));
-		}
-		const auto id =
-		    emit(static_cast<NOp>(opcode), static_cast<TypeId>(resultType), flags, fields[0], fields[1], fields[2]);
-		return finish(first, tag, id, valType);
-	});
+	return traceOperation(
+	    [&] { return operandsOf(inputs, nullptr, opcode); },
+	    [&](Snapshot& tag) -> TypedValueRef& {
+		    auto& trace = state->trace;
+		    const auto first = trace.nextId();
+		    // each field takes the next input or immediate, a list field all that are left as the words of its payload
+		    size_t nextInput = 0, nextImmediate = 0;
+		    const auto input = [&] {
+			    if (nextInput >= inputs.size()) {
+				    throw RuntimeException(fmt::format("NIR trace: '{}' is missing operands", info->name));
+			    }
+			    return inputs[nextInput++].ref;
+		    };
+		    const auto immediate = [&] {
+			    if (nextImmediate >= immediates.size()) {
+				    throw RuntimeException(fmt::format("NIR trace: '{}' is missing an immediate", info->name));
+			    }
+			    return immediates[nextImmediate++];
+		    };
+		    uint32_t fields[3] = {0, 0, 0};
+		    const ext::FieldKind kinds[3] = {info->shape.a, info->shape.b, info->shape.c};
+		    for (int f = 0; f < 3; ++f) {
+			    switch (kinds[f]) {
+			    case ext::FieldKind::Unused:
+				    break;
+			    case ext::FieldKind::Value:
+			    case ext::FieldKind::Const:
+				    fields[f] = input();
+				    break;
+			    case ext::FieldKind::Imm:
+				    fields[f] = immediate();
+				    break;
+			    case ext::FieldKind::List: {
+				    const auto& prefix = info->shape.prefix;
+				    const auto& group = info->shape.group;
+				    std::vector<uint32_t> words {0};
+				    while (nextInput < inputs.size() || nextImmediate < immediates.size()) {
+					    const size_t at = words.size() - 1;
+					    const bool isImmediate =
+					        at < prefix.size()
+					            ? prefix[at] == ext::WordKind::Imm
+					            : !group.empty() && group[(at - prefix.size()) % group.size()] == ext::WordKind::Imm;
+					    words.push_back(isImmediate ? immediate() : input());
+				    }
+				    words[0] = static_cast<uint32_t>(words.size() - 1);
+				    fields[f] = trace.module().addExtra(words);
+				    break;
+			    }
+			    }
+		    }
+		    if (nextInput != inputs.size() || nextImmediate != immediates.size()) {
+			    throw RuntimeException(fmt::format("NIR trace: '{}' got more operands than its shape has", info->name));
+		    }
+		    const auto id =
+		        emit(static_cast<NOp>(opcode), static_cast<TypeId>(resultType), flags, fields[0], fields[1], fields[2]);
+		    return finish(first, tag, id, valType);
+	    });
 }
 
 TypedValueRef NirTracer::extensionConstant(uint8_t type, std::span<const std::byte> bytes) {
@@ -1937,29 +2028,32 @@ std::span<const std::byte> NirTracer::bytesOfConstant(const TypedValueRef& ref) 
 }
 
 TypedValueRef& NirTracer::traceData(std::span<const std::byte> bytes, size_t align) {
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		auto& trace = state->trace;
-		const auto first = trace.nextId();
-		const auto index = trace.module().internData(bytes, static_cast<uint32_t>(align));
-		const auto id = emit(NOp::DataAddr, TypeId::Ptr, 0, index);
-		return finish(first, tag, id, Type::ptr);
-	});
+	return traceOperation([] { return 0u; },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      auto& trace = state->trace;
+		                      const auto first = trace.nextId();
+		                      const auto index = trace.module().internData(bytes, static_cast<uint32_t>(align));
+		                      const auto id = emit(NOp::DataAddr, TypeId::Ptr, 0, index);
+		                      return finish(first, tag, id, Type::ptr);
+	                      });
 }
 
 TypedValueRef& NirTracer::traceBinding(std::string_view name, size_t size, size_t align) {
-	return traceOperation([&](Snapshot& tag) -> TypedValueRef& {
-		auto& trace = state->trace;
-		auto& session = *session_->sessionState_;
-		const auto first = trace.nextId();
-		auto it = session.bindingIndex.find(std::string(name));
-		if (it == session.bindingIndex.end()) {
-			const auto index = trace.module().addBinding(trace.module().internName(name), TypeId::Void,
-			                                             static_cast<uint32_t>(size), static_cast<uint32_t>(align));
-			it = session.bindingIndex.emplace(std::string(name), index).first;
-		}
-		const auto id = emit(NOp::BindAddr, TypeId::Ptr, 0, it->second);
-		return finish(first, tag, id, Type::ptr);
-	});
+	return traceOperation([] { return 0u; },
+	                      [&](Snapshot& tag) -> TypedValueRef& {
+		                      auto& trace = state->trace;
+		                      auto& session = *session_->sessionState_;
+		                      const auto first = trace.nextId();
+		                      auto it = session.bindingIndex.find(std::string(name));
+		                      if (it == session.bindingIndex.end()) {
+			                      const auto index = trace.module().addBinding(
+			                          trace.module().internName(name), TypeId::Void, static_cast<uint32_t>(size),
+			                          static_cast<uint32_t>(align));
+			                      it = session.bindingIndex.emplace(std::string(name), index).first;
+		                      }
+		                      const auto id = emit(NOp::BindAddr, TypeId::Ptr, 0, it->second);
+		                      return finish(first, tag, id, Type::ptr);
+	                      });
 }
 
 TypedValueRef& NirTracer::traceRuntimeBinding(const runtime_binding::Entry& entry) {
@@ -2078,7 +2172,7 @@ void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit
 	region.attributes = attributes;
 	region.exitSnapshot.reset();
 	region.regionMemo.clear();
-	region.explorer.reset(session_->continueAfterMerge_);
+	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
 	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
 }
 
@@ -2260,7 +2354,7 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 	region.attributes = {};
 	region.exitSnapshot.reset();
 	region.regionMemo.clear();
-	region.explorer.reset(session_->continueAfterMerge_);
+	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
 	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
 }
 
@@ -2300,7 +2394,7 @@ void NirTracer::restartScope() {
 	// the nested constructs and regions recorded after the checkpoint are gone, and so are their memo entries
 	region.regionMemo.clear();
 	region.exitSnapshot.reset();
-	region.explorer.reset(session_->continueAfterMerge_);
+	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
 	// the restarting pass is paused, and not an explored path
 	--session_->stats_.iterations;
 	++session_->stats_.constructRestarts;

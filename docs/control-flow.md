@@ -136,6 +136,20 @@ val<int64_t> clampToZero(val<int64_t> x) {
 }
 ```
 
+A native `c ? x : y` works where its value initializes a `val`. As an operand it does not, because it only picks which of
+the two variables the operation refers to, and both paths share the operation. The compilation fails with `NAUT-T006`:
+
+```cpp
+val<int64_t> picked(val<bool> c, val<int64_t> x, val<int64_t> y) {
+    // return 1 + (c ? x : y);      // NAUT-T006
+    val<int64_t> value = c ? x : y; // a copy, or select(c, x, y)
+    return 1 + value;
+}
+```
+
+The check does not see a reference such as `const auto& r = c ? x : y` that is used only in the body of a `region()` or an
+explicit construct, because that body is traced once.
+
 ## How It Works
 
 When a `val<bool>` is converted to `bool` inside an if-statement, the tracer intercepts the conversion through `operator bool()`. The tracing system then uses symbolic execution to explore both branches of the conditional:

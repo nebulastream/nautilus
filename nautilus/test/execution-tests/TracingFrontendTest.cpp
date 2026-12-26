@@ -213,7 +213,7 @@ val<int64_t> branchesAroundRegions(val<int64_t> x) {
 }
 
 /// The arms leave host state behind that no static_val tracks: the code after the first `if` depends on which arm was
-/// traced last. The tracer keeps what it recorded first, as it always did, whatever the later passes run into.
+/// traced last. Without `tracing.checkOperands`, which rejects it, the tracer keeps what it recorded first.
 val<int64_t> untrackedHostState(val<int64_t> x) {
 	bool doubled = false;
 	val<int64_t> r = x;
@@ -237,9 +237,10 @@ struct ContinueRun {
 };
 
 template <typename F>
-ContinueRun runContinuing(bool continueAfterMerge, F fn) {
+ContinueRun runContinuing(bool continueAfterMerge, F fn, bool checkOperands = true) {
 	auto engine = testing::makeEngine(pinnedBackend(), [&](Options& options) {
 		options.setOption("tracing.continueAfterMerge", continueAfterMerge);
+		options.setOption("tracing.checkOperands", checkOperands);
 	});
 	auto function = engine.registerFunction(fn);
 	ContinueRun run {};
@@ -307,8 +308,8 @@ TEST_CASE("A pass that goes on after a merge survives host state that differs be
 	if (pinnedBackend().empty()) {
 		SKIP("No compilation backend available");
 	}
-	const auto each = runContinuing(false, untrackedHostState);
-	const auto several = runContinuing(true, untrackedHostState);
+	const auto each = runContinuing(false, untrackedHostState, false);
+	const auto several = runContinuing(true, untrackedHostState, false);
 	CHECK(several.results == each.results);
 	CHECK(several.operations == each.operations);
 }
