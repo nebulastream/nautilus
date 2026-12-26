@@ -192,8 +192,8 @@ opened as drafts early and kept up to date with the branch.
 | 18 | GPU production features and validation: shared memory, atomics, warp ops, math; device-code caching, artifacts carrying the NIR image; Metal benchmarks and validation tooling, `docs/gpu.md` | M7.5–M7.7 | 13, 17 | 5–12 |
 | 19 | Documentation, migration guide, release validation, merge and tag | M8.1–M8.3 | 13–18 | 2.5–7 |
 
-**State and next steps (after the rebase onto `main` of December 2026).** The branch holds M1–M6 (but for
-M2.7) and M7 without its hardware runs. It is rebased onto `main` instead of merged with it, so `main`'s fixes arrive as
+**State and next steps (after the rebase onto `main` of December 2026).** The branch holds M1–M6 and M7 without its
+hardware runs; M2.7 was investigated and not adopted. It is rebased onto `main` instead of merged with it, so `main`'s fixes arrive as
 ordinary commits below the 0.4 work and what they need on the NIR pipeline is in a commit of its own on top.
 
 The pull requests did not land one per row of the table above, and the titles of the later ones do not use its
@@ -219,7 +219,7 @@ numbers of the table. Open rows, in the order their dependencies allow:
 5. **Row 19 (M8):** the documentation is written. [validation-0.4.0.md](validation-0.4.0.md) says which release criteria
    hold and what the others need. Open: those, the merge into `main` and the tag.
 
-M2.7 is not started. The external validation of §10 (M4.10, "Open: needs …") has not run: the NebulaStream job, the
+The external validation of §10 (M4.10, "Open: needs …") has not run: the NebulaStream job, the
 TPC-H job and the reference machine each need their owner.
 
 **PR 1 status.** M1.1–M1.6 are implemented on `claude/nir-format-pr1` (code in `nautilus/src/nautilus/nir/`,
@@ -369,10 +369,9 @@ recorded; the replay already needs no tag (it follows the cursor). What remains 
 instructions per operation: the tag (about 160), the `val<T>` machinery and reference counts (about 150), the tag map
 (about 100) and the write-out (about 250). Chained `if`s stay quadratic.
 
-M2.7 (lazy copies) is an investigation; if it is adopted, it lands as its
-own PR after PR 9.
+M2.7 (lazy copies) was an investigation; it is not adopted (below).
 
-**PR 9 status (M2.2–M2.6, M2.8; M2.7 not done).** Built on the direct tracer of #576 and the cut-over:
+**PR 9 status (M2.2–M2.8).** Built on the direct tracer of #576 and the cut-over:
 
 - **M2.2.** R3: a paused scope publishes a thread-local flag (`detail::pausedFast`) and the `val` holders return on it
   (checked on the slow path, so the common case pays nothing). R2: a region in a replay is found by the entry block that
@@ -409,7 +408,22 @@ own PR after PR 9.
   On the explicit `chainedIf` every size traces in `1 + 2·N` passes (the function, two arms per `if`), zero replayed and
   zero paused operations.
 - **M2.6.** `nautilus/data.hpp`; the conversion folds loads at constant offsets from `data.addr`. Persistability is M5.3.
-- **M2.7.** Not started.
+- **M2.7.** Investigated in December 2026, not adopted, prototype removed. Two variants, behind an environment variable:
+  - *No record.* A copy records nothing and is its source; a function that assigns a variable it also copied is traced
+    again with recorded copies. **This generates wrong code.** A merge is found by the tag of an operation and does not
+    compare operands, so after `val<int64_t> lo = a < b ? a : b;` the second arm merges with what the first one recorded
+    and `b` is lost: the kernel `jitSelect` of `TBCJitModeTest.cpp` returned -20017 instead of -17020, and three cases of
+    `nautilus-tracing-unit-tests` failed. The record of a copy is what carries the value of each arm (#95). 600 programs of the
+    fuzzer (`tbc`, `asmjit`) all agreed, so they do not cover this. 354 of the 2,186 functions with a copy in the
+    execution tests, and 18,171 of 28,755 in the fuzzer, were traced twice.
+  - *Recorded, dropped when the trace is written out.* The execution, `val` and `std` tests and the same 600 programs
+    agree; golden pre-SSA dumps differ by the dropped records. But the copy has already paid for its snapshot and its tag, and
+    the conversion resolves copies anyway.
+  - *What there is to gain.* Copies are 0.7% of the records in the execution tests and 10% in those of the `std`
+    plugin. A kernel with one copy per three operations (N = 1000, `asmjit`, callgrind, Clang 21, not the pinned image)
+    compiles in 15.39 M instructions; without records 15.23 M (-1.0%), with records dropped 15.83 M (+2.9%), and with
+    `const val<T>&` instead of the by-value parameter 14.70 M (-4.5%). C2 of [01 §4.3](01-tracing-frontend.md) is the way
+    to fewer copies.
 
 **PR 15 status (M6.1–M6.4; the plan's PR 15, opened as "PR 14").**
 
@@ -1749,14 +1763,14 @@ checked at M4.2.
     job gates once it runs.
 
   **Open, not external:**
-  - `chainedIfExplicit/300/asmjit` backend (above): **the cause is fixed, the ratchet is not yet lowered.** The
+  - `chainedIfExplicit/300/asmjit` backend (above): **the cause is fixed and the ratchet is lowered.** The
     explicit `If` records its condition in the block before the one that branches (`cmp; br ^b` and `^b: condbr`),
     so the compare was never next to its `condbr` and was materialised; the phi per diamond is the same as in the
     implicit twin and was not the cause. `X64NirLowering` and `A64NirLowering` now hand the flags to a `condbr`
     that is alone in the block the jump after the compare enters (`fusedCondBrOf`). On the corpus the twin has the
     code of the implicit function: 300 fused branches and 4,726 bytes at N = 300 (before: 0 and 22,319), and the
-    backend's wall clock falls by about 45% on a shared machine. The threshold of the gate still holds the old
-    ratio; lower it with `callgrind-gate.py update` from the artifact of the first run in the pinned image;
+    backend's wall clock falls by about 45% on a shared machine. The gate job of `c4b1dee8` measures 0.291 in the pinned image,
+    and the threshold went from 1.1395 to 0.2998 (all 240 thresholds were lowered with it);
   - the fuzzer's own generation of D10/D11 edge cases: **built**, as a mode beside the default sweep
     (`NAUTILUS_FUZZ_EDGE_ARITH=1`, `nautilus/test/fuzz/README.md`). The programs divide, shift and cast floats to
     integers without the guards; the oracle computes D10/D11 and throws where D10 does, and every peer of the default
