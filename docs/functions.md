@@ -185,6 +185,26 @@ val<int32_t> loopWithCall(val<int32_t> count, val<int32_t> x) {
 }
 ```
 
+## Function Pointers as Values
+
+A `val<R (*)(Args...)>` holds a function pointer that is only known at run time: a parameter, a field of a struct, or one of several functions. Calling it records an indirect call. The arguments are `val<T>` values or literals and convert to the parameter types as in C++.
+
+```cpp
+struct Node {
+    int32_t (*callback)(int32_t);
+};
+
+val<int32_t> notify(val<Node*> node, val<int32_t (*)(int32_t)> fallback, val<int32_t> x) {
+    val<int32_t (*)(int32_t)> callback = node.get(&Node::callback);
+    if (callback == nullptr) {
+        callback = fallback;
+    }
+    return callback(x) + fallback(10);
+}
+```
+
+The callee may throw (see [exception handling](exception_handling.md)). A pointer type with `noexcept`, `val<R (*)(Args...) noexcept>`, saves the handling of exceptions. A function pointer does not convert to `bool`; compare it with `nullptr`.
+
 ## NautilusFunction
 
 While `invoke()` calls external C++ functions that operate on raw types, `NautilusFunction` wraps functions that operate on `val<T>` types. This means the wrapped function's body is itself traced and compiled — enabling cross-function optimization and separate compilation of reusable components.

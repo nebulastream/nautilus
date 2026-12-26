@@ -24,6 +24,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ExplicitControlFlowTest.cpp
         ExtensionTypeTest.cpp
         EnumExecutionTest.cpp
+        FunctionPtrEdgeCaseTest.cpp
         FunctionPtrExecutionTest.cpp
 		InvokeExceptionExecutionTest.cpp
         LiteralOperandExecutionTest.cpp
