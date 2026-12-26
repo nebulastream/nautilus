@@ -296,12 +296,14 @@ TEST_CASE("Comparisons of pointers to a class and its base", "[pointer][cast]") 
 			out[1] = b != d;
 			out[2] = d < b;
 			out[3] = b >= d;
+			out[4] = d == static_cast<const ThirdBase*>(&objects[1]);
+			out[5] = &objects[1] == b;
 		});
 		const std::array<Derived*, 3> pointers {&objects[0], &objects[1], nullptr};
 		for (Derived* d : pointers) {
 			for (Derived* e : pointers) {
 				const ThirdBase* b = e;
-				std::array<bool, 4> out {};
+				std::array<bool, 6> out {};
 				compare(d, b, out.data());
 				CHECK(out[0] == (d == b));
 				CHECK(out[1] == (b != d));
@@ -309,6 +311,8 @@ TEST_CASE("Comparisons of pointers to a class and its base", "[pointer][cast]") 
 					CHECK(out[2] == (d < b));
 					CHECK(out[3] == (b >= d));
 				}
+				CHECK(out[4] == (d == &objects[1]));
+				CHECK(out[5] == (b == &objects[1]));
 			}
 		}
 	});

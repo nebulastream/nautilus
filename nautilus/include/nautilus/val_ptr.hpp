@@ -856,6 +856,25 @@ val<ValueType> inline operator-(const val<ValueType>& left, IndexType&& offset) 
 	}
 }
 
+/// `raw + n`, `n + raw` and `raw - n` with a traced n: the pointer C++ already knows is a constant of the trace.
+template <typename T, typename IndexType>
+    requires(is_ptr<T*> && !std::is_void_v<T> && (is_integral_val<IndexType> || is_integral_ref_val<IndexType>) )
+val<T*> inline operator+(T* left, IndexType&& offset) {
+	return val<T*>(left) + std::forward<IndexType>(offset);
+}
+
+template <typename T, typename IndexType>
+    requires(is_ptr<T*> && !std::is_void_v<T> && (is_integral_val<IndexType> || is_integral_ref_val<IndexType>) )
+val<T*> inline operator+(IndexType&& offset, T* right) {
+	return val<T*>(right) + std::forward<IndexType>(offset);
+}
+
+template <typename T, typename IndexType>
+    requires(is_ptr<T*> && !std::is_void_v<T> && (is_integral_val<IndexType> || is_integral_ref_val<IndexType>) )
+val<T*> inline operator-(T* left, IndexType&& offset) {
+	return val<T*>(left) - std::forward<IndexType>(offset);
+}
+
 /// Pointer difference in elements; both operands must point to the same type (ignoring cv-qualifiers).
 template <is_ptr LeftType, is_ptr RightType>
     requires(!is_void_ptr<LeftType> && std::is_same_v<std::remove_cv_t<std::remove_pointer_t<LeftType>>,
@@ -863,6 +882,18 @@ template <is_ptr LeftType, is_ptr RightType>
 val<std::ptrdiff_t> inline operator-(const val<LeftType>& left, const val<RightType>& right) {
 	auto byteDiff = static_cast<val<std::ptrdiff_t>>(left) - static_cast<val<std::ptrdiff_t>>(right);
 	return byteDiff / static_cast<std::ptrdiff_t>(sizeof(std::remove_pointer_t<LeftType>));
+}
+
+template <is_ptr LeftType, is_ptr RightType>
+    requires(!is_void_ptr<LeftType> && std::is_same_v<details::pointee_t<LeftType>, details::pointee_t<RightType>>)
+val<std::ptrdiff_t> inline operator-(const val<LeftType>& left, RightType right) {
+	return left - val<RightType>(right);
+}
+
+template <is_ptr LeftType, is_ptr RightType>
+    requires(!is_void_ptr<LeftType> && std::is_same_v<details::pointee_t<LeftType>, details::pointee_t<RightType>>)
+val<std::ptrdiff_t> inline operator-(LeftType left, const val<RightType>& right) {
+	return val<LeftType>(left) - right;
 }
 
 template <typename ValueType>
@@ -975,6 +1006,11 @@ using composite_ptr_t = decltype(true ? std::declval<LeftType>() : std::declval<
 template <typename LeftType, typename RightType>
 concept comparable_ptrs = is_ptr<LeftType> && is_ptr<RightType> && !std::is_same_v<LeftType, RightType> &&
                           requires { typename composite_ptr_t<LeftType, RightType>; };
+
+/// A traced pointer and one C++ already knows, of the same type or of types with a composite pointer type.
+template <typename LeftType, typename RightType>
+concept comparable_with_raw_ptr = is_ptr<LeftType> && is_ptr<RightType> &&
+                                  (std::is_same_v<LeftType, RightType> || comparable_ptrs<LeftType, RightType>);
 } // namespace details
 
 #define DEFINE_MIXED_PTR_COMPARISON(OP)                                                                                \
@@ -983,6 +1019,16 @@ concept comparable_ptrs = is_ptr<LeftType> && is_ptr<RightType> && !std::is_same
 	val<bool> inline operator OP(const val<LeftType>& left, const val<RightType>& right) {                             \
 		using Composite = details::composite_ptr_t<LeftType, RightType>;                                               \
 		return details::aliasingPointerCast<Composite>(left) OP details::aliasingPointerCast<Composite>(right);        \
+	}                                                                                                                  \
+	template <typename LeftType, typename RightType>                                                                   \
+	    requires details::comparable_with_raw_ptr<LeftType, RightType>                                                 \
+	val<bool> inline operator OP(const val<LeftType>& left, RightType right) {                                         \
+		return left OP val<RightType>(right);                                                                          \
+	}                                                                                                                  \
+	template <typename LeftType, typename RightType>                                                                   \
+	    requires details::comparable_with_raw_ptr<LeftType, RightType>                                                 \
+	val<bool> inline operator OP(LeftType left, const val<RightType>& right) {                                         \
+		return val<LeftType>(left) OP right;                                                                           \
 	}
 
 DEFINE_MIXED_PTR_COMPARISON(==)

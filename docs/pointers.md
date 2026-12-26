@@ -109,6 +109,10 @@ val<bool> less = (ptr1 < ptr2);
 val<bool> lessEq = (ptr1 <= ptr2);
 val<bool> greater = (ptr1 > ptr2);
 val<bool> greaterEq = (ptr1 >= ptr2);
+
+// With a raw pointer, which becomes a constant of the trace
+static int32_t sentinel;
+val<bool> atSentinel = (ptr1 == &sentinel);
 ```
 
 ## Void Pointer Casting
