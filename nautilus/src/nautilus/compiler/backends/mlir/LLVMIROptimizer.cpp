@@ -26,6 +26,7 @@
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/FileCollector.h>
+#include <llvm/Support/VirtualFileSystem.h>
 #include <optional>
 
 namespace nautilus::compiler::mlir {
@@ -58,7 +59,10 @@ llvm::Error runLLVMPasses(
 	llvm::PassInstrumentationCallbacks callbacks;
 	hideLoopCountersFromSCCP(module, callbacks);
 
-	llvm::PassBuilder passBuilder(targetMachine, tuning, std::nullopt, &callbacks);
+	// A file system of its own: the default is one object that all threads count references to, from code in this file.
+	// LLVM creates it without the instrumentation of ThreadSanitizer, which then reports a race.
+	llvm::PassBuilder passBuilder(targetMachine, tuning, std::nullopt, &callbacks,
+	                              llvm::vfs::createPhysicalFileSystem());
 	// The default alias-analysis pipeline, so GVN, DSE, LICM and friends see
 	// the same alias information in a user-selected pipeline as in the -O levels.
 	functionAnalyses.registerPass([&] { return passBuilder.buildDefaultAAPipeline(); });
