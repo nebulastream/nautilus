@@ -36,6 +36,14 @@ val<int64_t> sumToN(val<int64_t> n) {
 	return acc;
 }
 
+val<double> sumOfHalves(val<int64_t> n) {
+	val<double> acc = 0.0;
+	for (val<int64_t> i = (int64_t) 0; i < n; i = i + 1) {
+		acc = acc + static_cast<val<double>>(i) * 0.5;
+	}
+	return acc;
+}
+
 // Multi-phi loop with several loop-carried values. With more values
 // competing for the same coalescing slots, a same-register self-move is
 // substantially more likely to survive RA. Used as the integration probe
@@ -148,6 +156,18 @@ TEST_CASE("PostRA peephole: pass publishes counters via CompilationStatistics") 
 		                      getCounter(stats, "asmjit.peephole.zeroIdiomsApplied");
 		REQUIRE(total > 0);
 	}
+}
+
+TEST_CASE("PostRA peephole: a loop does not copy the float that it carries to itself") {
+	auto engine = makeAsmJitEngine(true);
+	auto kernel = engine.registerFunction(sumOfHalves);
+	REQUIRE(kernel(10) == 22.5);
+#if defined(__aarch64__) || defined(_M_ARM64)
+	// (x86-64 adds to the register of the sum, without a copy)
+	auto stats = kernel.getStatistics();
+	REQUIRE(stats != nullptr);
+	REQUIRE(getCounter(stats, "asmjit.peephole.selfMovesRemoved") >= 1);
+#endif
 }
 
 TEST_CASE("PostRA peephole: jumps to the next instruction are removed") {
