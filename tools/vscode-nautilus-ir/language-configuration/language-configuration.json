@@ -1,43 +1,71 @@
 {
 	"comments": {
-		"lineComment": "//",
-		"blockComment": ["/*", "*/"]
+		"lineComment": ";"
 	},
 	"brackets": [
-		["{", "}"],
-		["[", "]"],
-		["(", ")"]
+		[
+			"{",
+			"}"
+		],
+		[
+			"[",
+			"]"
+		],
+		[
+			"(",
+			")"
+		]
 	],
 	"autoClosingPairs": [
-		{ "open": "{", "close": "}" },
-		{ "open": "[", "close": "]" },
-		{ "open": "(", "close": ")" },
-		{ "open": "\"", "close": "\"", "notIn": ["string"] },
-		{ "open": "'", "close": "'", "notIn": ["string", "comment"] }
+		{
+			"open": "{",
+			"close": "}"
+		},
+		{
+			"open": "[",
+			"close": "]"
+		},
+		{
+			"open": "(",
+			"close": ")"
+		},
+		{
+			"open": "\"",
+			"close": "\"",
+			"notIn": [
+				"string",
+				"comment"
+			]
+		}
 	],
 	"surroundingPairs": [
-		["{", "}"],
-		["[", "]"],
-		["(", ")"],
-		["\"", "\""],
-		["'", "'"]
+		[
+			"{",
+			"}"
+		],
+		[
+			"[",
+			"]"
+		],
+		[
+			"(",
+			")"
+		],
+		[
+			"\"",
+			"\""
+		]
 	],
 	"folding": {
 		"markers": {
-			"start": "^\\s*(nautilus\\s*\\{|[A-Za-z_][A-Za-z0-9_]*\\s*\\(\\s*\\)\\s*\\{|Block_\\d+\\b)",
-			"end": "^\\s*(\\}|//\\s*nautilus)"
+			"start": "^\\s*(func\\b.*\\{|\\^b\\d+.*:)\\s*(;.*)?$",
+			"end": "^\\s*\\}"
 		},
 		"offSide": false
 	},
-	"wordPattern": "(\\$?[A-Za-z_][A-Za-z0-9_]*)|(\\$\\d+)",
+	"wordPattern": "%\\d+|\\^b\\d+|#[a-z]\\d+|@?[A-Za-z_$][A-Za-z0-9_$.]*|-?\\d+(\\.\\d+)?",
 	"indentationRules": {
-		"increaseIndentPattern": "^\\s*(nautilus\\s*\\{|[A-Za-z_][A-Za-z0-9_]*\\s*\\(\\s*\\)\\s*\\{|Block_\\d+.*:)\\s*$",
-		"decreaseIndentPattern": "^\\s*\\}\\s*(//.*)?$"
-	},
-	"onEnterRules": [
-		{
-			"beforeText": "^\\s*Block_\\d+\\b.*:\\s*$",
-			"action": { "indent": "indent" }
-		}
-	]
+		"increaseIndentPattern": "^\\s*(func\\b.*\\{|\\^b\\d+.*:)\\s*(;.*)?$",
+		"decreaseIndentPattern": "^\\s*(\\}|\\^b\\d+.*:)\\s*(;.*)?$"
+	}
 }
