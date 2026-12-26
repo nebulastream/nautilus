@@ -254,7 +254,7 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   - A widening cast emits nothing if its users compute with it and then truncate to the narrow type (`onlyLowBitsUsed`):
     every sum of `int8_t` or `int16_t` in C++ is one of `int`.
   - `sext` of a bool is 0 or -1: what `Fn::extended` says about the register of a bool does not help it.
-- Fourth round, x86-64 only (kernels `caseSumF64` 7x, `selectF64` 7.5x, `unpackBits` 1.3x, `rotateHash` 1.4x; `flagSum` and
+- Fourth round, for x86-64 (kernels `caseSumF64` 7x, `selectF64` 7.5x, `unpackBits` 1.3x, `rotateHash` 1.4x; `flagSum` and
   `validitySum` have two instructions less per iteration, and take as long as before, since their branch is mispredicted):
   - A select of floats is a mask (`emitSelectMask`, `chooseByMask`): `cmpsd`, or `setcc`+`neg`+`movq` for any other
     condition. A branch is faster (2.5x at most) only if it is predicted and the loop carries the result.
@@ -273,8 +273,14 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   moved to a register with room for both. Its cost is most of a compile: check both `loop-diff.py` and callgrind.
 - `A64NirLowering.cpp` has the compare fusion, if conversion, constant division and the single read of the exception
   frame. An `and` / `or` of compares is a chain of `ccmp` / `fccmp` (`kChain`), of any compares, not only of ranges. The extension of an `i32` index belongs to the address there (`kExtendedIndex`: `[x0, w1, sxtw #3]`), which is
-  why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains, bit
-  tests (`tst`, `tbz`). Rotations are `ror` (`markRotation`; `rotateHash` has two instructions less per iteration).
+  why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains.
+- Bit tests and rotations on AArch64 (`markBitTest`, `markRotation`; `flagSum` and `validitySum` have one instruction
+  less per iteration, `rotateHash` two):
+  - A branch on one bit is a `tbz` / `tbnz`, any other test a `tst`. There is no conditional `tst`: in a chain of
+    `ccmp` only the first compare is a bit test (`chainSides`), the others compute their `and` (`unmarkBitTest`).
+  - `tbz` reaches 32 KB, the other conditional branches 1 MB, and AsmJit throws `InvalidDisplacement` beyond that.
+    `A64BranchRangeLegalizationPass` rewrites those that may not reach; it has to stay the last pass.
+  - There is no `bt`: `(x >> n) & 1` stays a shift and tests bit 0, and `x & (1 << n)` becomes that.
 - AArch64 code runs in an x86-64 session under QEMU: `apt-get install qemu-user-static g++-14-aarch64-linux-gnu`, a
   toolchain file with `CMAKE_SYSTEM_NAME Linux`, `CMAKE_SYSTEM_PROCESSOR aarch64`, clang-21 with
   `CMAKE_<LANG>_COMPILER_TARGET aarch64-linux-gnu` (C, CXX, ASM), `CMAKE_CXX_FLAGS_INIT

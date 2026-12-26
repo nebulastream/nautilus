@@ -16,8 +16,8 @@ namespace nautilus::compiler::asmjit {
 ///
 ///  1. Same-register move elimination (allow-list below).
 ///  2. A `b` to the label bound right after it is removed.
-///  3. `b.cond A; b B; A:` becomes `b.!cond B; A:` (and `cbz`/`cbnz` invert
-///     likewise). Rules 2 and 3 run to a fixpoint.
+///  3. `b.cond A; b B; A:` becomes `b.!cond B; A:` (and `cbz`/`cbnz` and
+///     `tbz`/`tbnz` invert likewise). Rules 2 and 3 run to a fixpoint.
 ///
 /// Rule 1 allow-list:
 ///   * `mov Xd, Xm` when Xd == Xm (64-bit GPR; encoded as `orr Xd, xzr, Xm`).

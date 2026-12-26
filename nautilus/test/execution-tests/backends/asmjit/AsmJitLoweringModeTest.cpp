@@ -447,6 +447,42 @@ val<uint64_t> bitTests(val<uint64_t> x, val<uint64_t> n, val<uint32_t*> flags) {
 	return r + select(kept != uint64_t {0}, n, x) + kept;
 }
 
+// tests of bits before, after and between other compares
+val<int32_t> chainedBitTests(val<uint64_t> x, val<uint64_t> n) {
+	val<int32_t> r = 0;
+	if ((x & uint64_t {4}) != uint64_t {0} && n < uint64_t {40}) {
+		r = r + invoke(+[]() noexcept { return 1; });
+	}
+	if (n < uint64_t {40} && ((x >> uint64_t {5}) & uint64_t {1}) == uint64_t {0}) {
+		r = r + invoke(+[]() noexcept { return 2; });
+	}
+	if ((x & uint64_t {1}) == uint64_t {0} || (x & uint64_t {0xF0}) != uint64_t {0} || n == uint64_t {7}) {
+		r = r + invoke(+[]() noexcept { return 4; });
+	}
+	val<bool> both = n > uint64_t {3} && (x & (val<uint64_t>(uint64_t {1}) << n)) != uint64_t {0};
+	return r + select(both, val<int32_t>(8), val<int32_t>(0));
+}
+
+constexpr uint64_t FAR_FACTOR = 0x9E3779B185EBCA87ULL;
+constexpr int FAR_STEPS = 2500;
+
+// branches on a bit, forward and backward, over more code than the 32 KB that `tbz` reaches
+val<uint64_t> farBitTests(val<uint64_t> x, val<uint64_t> n) {
+	val<uint64_t> r = x;
+	if ((x & uint64_t {4}) != uint64_t {0}) {
+		for (static_val<int> i = 0; i < FAR_STEPS; i++) {
+			r = r * FAR_FACTOR + n;
+		}
+	}
+	while ((n & uint64_t {8}) == uint64_t {0}) {
+		for (static_val<int> i = 0; i < FAR_STEPS; i++) {
+			r = (r ^ n) * FAR_FACTOR;
+		}
+		n = n + uint64_t {1};
+	}
+	return r;
+}
+
 // two rotations, and two shifts that are none
 val<uint64_t> rotations(val<uint64_t> x, val<uint32_t> y) {
 	val<uint64_t> h = (x << uint64_t {31}) | (x >> uint64_t {33});
@@ -1298,10 +1334,48 @@ TEST_CASE("AsmJit bit tests: counters and differential correctness") {
 			}
 		}
 	}
-#if defined(__x86_64__) || defined(_M_X64)
 	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.bitTests") == 3);
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.bitTests") == nullptr);
+}
+
+TEST_CASE("AsmJit bit tests: in chains of compares") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableBranchFusion", true).registerFunction(chainedBitTests);
+	auto off = makeAsmJitOptionEngine("asmjit.enableBranchFusion", false).registerFunction(chainedBitTests);
+	for (uint64_t x : {uint64_t {0}, uint64_t {1}, uint64_t {4}, uint64_t {0x25}, uint64_t {0x90}, ~uint64_t {0}}) {
+		for (uint64_t n : {uint64_t {0}, uint64_t {2}, uint64_t {5}, uint64_t {7}, uint64_t {39}, uint64_t {63}}) {
+			int32_t r = (x & 4) != 0 && n < 40 ? 1 : 0;
+			r += n < 40 && ((x >> 5) & 1) == 0 ? 2 : 0;
+			r += (x & 1) == 0 || (x & 0xF0) != 0 || n == 7 ? 4 : 0;
+			r += n > 3 && ((x >> n) & 1) != 0 ? 8 : 0;
+			INFO("chainedBitTests x=" << x << " n=" << n);
+			REQUIRE(on(x, n) == r);
+			REQUIRE(off(x, n) == r);
+		}
+	}
+}
+
+TEST_CASE("AsmJit bit tests: a branch further than tbz reaches") {
+	for (bool peephole : {true, false}) {
+		auto f = makeAsmJitOptionEngine("asmjit.enablePostRAPeephole", peephole).registerFunction(farBitTests);
+		for (uint64_t x : {uint64_t {0}, uint64_t {4}, ~uint64_t {0}}) {
+			for (uint64_t n : {uint64_t {5}, uint64_t {8}}) {
+				uint64_t r = x;
+				for (int i = 0; (x & 4) != 0 && i < FAR_STEPS; i++) {
+					r = r * FAR_FACTOR + n;
+				}
+				for (uint64_t k = n; (k & 8) == 0; k++) {
+					for (int i = 0; i < FAR_STEPS; i++) {
+						r = (r ^ k) * FAR_FACTOR;
+					}
+				}
+				INFO("farBitTests x=" << x << " n=" << n << " peephole=" << peephole);
+				REQUIRE(f(x, n) == r);
+			}
+		}
+#if defined(__aarch64__) || defined(_M_ARM64)
+		REQUIRE(getCounter(f.getStatistics(), "asmjit.legalizedBranches") >= 2);
 #endif
+	}
 }
 
 TEST_CASE("AsmJit rotations: counters and differential correctness") {
