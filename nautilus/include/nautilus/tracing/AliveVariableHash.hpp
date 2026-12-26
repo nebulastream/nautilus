@@ -9,7 +9,7 @@
 namespace nautilus::tracing {
 
 // The bookkeeping that every tracer keeps per scope: the static variables that go into a snapshot and the alive
-// variables (with their reference counts) that go into it too. Shared by TraceContext and the NIR tracer.
+// variables (with their reference counts) that go into it too.
 
 struct StaticVarHolder {
 	explicit StaticVarHolder(const void* ptr, size_t size) : ptr(ptr), size(size) {
@@ -61,7 +61,7 @@ inline size_t getStaticVarValue(const StaticVarHolder& holder) {
 /**
  * @brief Efficiently tracks reference counts and computes an incremental hash of alive variables.
  *
- * ValueRefs are dense small integers (ExecutionTrace::getNextValueRef() is a plain incrementing
+ * ValueRefs are dense small integers (the tracer's value counter is a plain incrementing
  * counter), so reference counts are stored in a vector indexed by id rather than a hash map.
  * The hash reflects both which variables are alive and their reference counts, updated
  * incrementally in O(1) time.

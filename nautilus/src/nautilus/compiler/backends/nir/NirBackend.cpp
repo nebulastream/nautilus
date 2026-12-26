@@ -100,10 +100,10 @@ std::shared_ptr<const nir::Module> legalize(std::shared_ptr<const nir::Module> m
 }
 } // namespace detail
 
-HostEnvironment hostEnvironmentFor(const std::shared_ptr<const void>& importLink, const engine::Options& options) {
+HostEnvironment hostEnvironmentFor(const link::ImportLink* importLink, const engine::Options& options) {
 	HostEnvironment host;
 	if (importLink != nullptr) {
-		host.imports = &static_cast<const link::ImportLink*>(importLink.get())->slots;
+		host.imports = &importLink->slots;
 	}
 	if (const auto& symbols = options.symbolEnvironment(); symbols && symbols->resolver()) {
 		host.resolveSymbol = [symbols](std::string_view name) -> void* {

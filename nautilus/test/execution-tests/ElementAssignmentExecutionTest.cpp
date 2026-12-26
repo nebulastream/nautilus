@@ -5,8 +5,8 @@
 #include "nautilus/val_ptr.hpp"
 #ifdef ENABLE_TRACING
 #include "nautilus/CompilableFunction.hpp"
-#include "nautilus/tracing/ExecutionTrace.hpp"
-#include "nautilus/tracing/TraceContext.hpp"
+#include "nautilus/nir/Printer.hpp"
+#include "nautilus/tracing/nir/NirTracer.hpp"
 #endif
 #include <algorithm>
 #include <array>
@@ -281,8 +281,8 @@ Accesses accessesOf(Body body) {
 	std::list<compiler::CompilableFunction> functions;
 	functions.emplace_back("execute", std::function<void()> {details::createFunctionWrapper(body)});
 	common::Arena arena;
-	const auto text = tracing::TraceContext::Trace(functions, engine::Options(), arena)->toString();
-	return {countOf(text, "LOAD"), countOf(text, "STORE")};
+	const auto text = nir::print(tracing::nirtrace::NirTracer::Trace(functions, engine::Options(), arena).module);
+	return {countOf(text, " load "), countOf(text, " store ")};
 }
 #endif
 

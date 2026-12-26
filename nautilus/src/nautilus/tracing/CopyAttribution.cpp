@@ -1,5 +1,4 @@
 #include "nautilus/tracing/CopyAttribution.hpp"
-#include "nautilus/tracing/ExecutionTrace.hpp"
 #include "nautilus/tracing/tag/SourceLocationResolver.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -97,25 +96,23 @@ void printTable(std::string& out, std::string_view title, const std::map<std::st
 
 } // namespace
 
-std::string formatCopySites(const TraceModule& module, SourceLocationResolver& resolver, size_t limit) {
+std::string formatCopySites(const std::vector<std::vector<TagAddress>>& copies, SourceLocationResolver& resolver,
+                            size_t limit) {
 	std::map<std::string, size_t> byChain;
 	std::map<std::string, size_t> byOrigin;
 	std::map<std::string, size_t> byApi;
-	size_t total = 0;
-	for (const auto& name : module.getFunctionNames()) {
-		for (const auto& stack : module.getFunction(name)->copySites) {
-			auto attribution = attribute(stack, resolver);
-			std::string chain;
-			for (const auto& frame : attribution.chain) {
-				chain += chain.empty() ? frame : "\n" + std::string(20, ' ') + "<- " + frame;
-			}
-			byChain[chain.empty() ? std::string("<unresolved>") : chain]++;
-			byOrigin[attribution.origin.empty() ? std::string("<no frame outside nautilus>") : attribution.origin]++;
-			byApi[attribution.api.empty() ? std::string("<no frame outside nautilus>") : attribution.api]++;
-			total++;
+	const size_t total = copies.size();
+	for (const auto& stack : copies) {
+		auto attribution = attribute(stack, resolver);
+		std::string chain;
+		for (const auto& frame : attribution.chain) {
+			chain += chain.empty() ? frame : "\n" + std::string(20, ' ') + "<- " + frame;
 		}
+		byChain[chain.empty() ? std::string("<unresolved>") : chain]++;
+		byOrigin[attribution.origin.empty() ? std::string("<no frame outside nautilus>") : attribution.origin]++;
+		byApi[attribution.api.empty() ? std::string("<no frame outside nautilus>") : attribution.api]++;
 	}
-	std::string out = fmt::format("{} copies traced (traceCopy: ASSIGN to a fresh value)\n\n", total);
+	std::string out = fmt::format("{} copies traced (traceCopy: a fresh variable)\n\n", total);
 	if (total == 0) {
 		return out;
 	}

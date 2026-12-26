@@ -2,6 +2,7 @@
 #include "nautilus/JITCompiler.hpp"
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/compiler/EnvironmentOptions.hpp"
+#include "nautilus/compiler/RemovedOptions.hpp"
 #include "nautilus/compiler/TieredCompiler.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
@@ -59,20 +60,15 @@ Options applyEnvironmentOptions(const Options& options) {
  * backend (synchronous, no promotion) and `engine.tiered.backgroundPromotion=false`
  * compiles single-tier with the tier-1 backend.
  *
- * The engine-owned @p traceArenaPool and @p irArenaPool are injected into the
- * compiler so every compile() acquires a fresh, recycled trace arena (trace
- * pool), and every IR-graph allocation likewise recycles its arena across
- * compiles (IR pool).  Both pools are internally synchronized, so a single
- * compiler may serve concurrent compile() calls from multiple threads.
+ * The engine-owned @p traceArenaPool is injected into the compiler so every
+ * compile() acquires a fresh, recycled trace arena.  The pool is internally
+ * synchronized, so a single compiler may serve concurrent compile() calls from
+ * multiple threads.
  */
-inline std::unique_ptr<compiler::JITCompiler>
-createJITCompiler(const Options& options, common::ArenaPool& traceArenaPool, common::ArenaPool& irArenaPool) {
-	if (!options.getOptionOrDefault<std::string>("engine.compilationStrategy", "").empty()) {
-		log::warn("The option 'engine.compilationStrategy' was removed and is ignored; the tiered compiler is always "
-		          "used. Set 'engine.backend' or 'engine.tiered.backgroundPromotion=false' for single-tier "
-		          "compilation.");
-	}
-	return std::make_unique<compiler::TieredJITCompiler>(options, traceArenaPool, irArenaPool);
+inline std::unique_ptr<compiler::JITCompiler> createJITCompiler(const Options& options,
+                                                                common::ArenaPool& traceArenaPool) {
+	compiler::warnRemovedOptions(options);
+	return std::make_unique<compiler::TieredJITCompiler>(options, traceArenaPool);
 }
 
 static std::unique_ptr<common::ChunkPool> createChunkPool(const Options& options,
@@ -92,8 +88,7 @@ NautilusEngine::NautilusEngine(const Options& options, std::shared_ptr<common::C
     : registry_(std::make_shared<link::ModuleRegistry>()),
       chunkPool_(createChunkPool(applyEnvironmentOptions(options), std::move(provider))),
       traceArenaPool_(std::make_unique<common::ArenaPool>(*chunkPool_)),
-      irArenaPool_(std::make_unique<common::ArenaPool>(*chunkPool_)),
-      jit_(createJITCompiler(applyEnvironmentOptions(options), *traceArenaPool_, *irArenaPool_)),
+      jit_(createJITCompiler(applyEnvironmentOptions(options), *traceArenaPool_)),
       options(applyEnvironmentOptions(options)) {
 	// from here on no extension, intrinsic or pass can be registered (04 §3.7)
 	ext::ExtensionRegistry::instance().freeze();
@@ -102,8 +97,7 @@ NautilusEngine::NautilusEngine(const Options& options, std::shared_ptr<common::C
 NautilusEngine::NautilusEngine(std::unique_ptr<compiler::JITCompiler> jit, const Options& options)
     : registry_(std::make_shared<link::ModuleRegistry>()),
       chunkPool_(createChunkPool(applyEnvironmentOptions(options), nullptr)),
-      traceArenaPool_(std::make_unique<common::ArenaPool>(*chunkPool_)),
-      irArenaPool_(std::make_unique<common::ArenaPool>(*chunkPool_)), jit_(std::move(jit)),
+      traceArenaPool_(std::make_unique<common::ArenaPool>(*chunkPool_)), jit_(std::move(jit)),
       options(applyEnvironmentOptions(options)) {
 	ext::ExtensionRegistry::instance().freeze();
 }

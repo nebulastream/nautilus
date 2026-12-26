@@ -42,6 +42,15 @@ struct OptionSpec {
 const std::vector<OptionSpec>& optionRegistry();
 const std::vector<DeprecatedAlias>& deprecatedAliases();
 
+/// An option of an earlier version that no longer does anything.
+struct RemovedOption {
+	std::string_view name;
+	/// What to use or know instead, as the end of a sentence.
+	std::string_view instead;
+};
+/// The options of the section "Removed options" of docs/options.md. Setting one is accepted and has no effect.
+const std::vector<RemovedOption>& removedOptions();
+
 /// Parses the text of NAUTILUS_OPTIONS (`true`/`false` booleans, numbers, anything else a string) according to the
 /// option's type. Throws std::invalid_argument for text of the wrong kind or outside `allowed`.
 OptionValue parseOptionValue(const OptionSpec& spec, std::string_view text);

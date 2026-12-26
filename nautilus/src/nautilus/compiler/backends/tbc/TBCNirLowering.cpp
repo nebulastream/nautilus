@@ -307,7 +307,7 @@ private:
 		}
 		emit(Op::MOV, dst, src);
 	}
-	/// A fused compare-and-branch: two words, the second one holds the offset (as in the 0.3 lowering).
+	/// A fused compare-and-branch: two words, the second one holds the offset.
 	void emitFusedBranch(Op op, uint16_t l, uint16_t r, uint32_t label) {
 		// `i += step` right in front of the test of `i`: the latch of a counted loop is one instruction
 		if (!program_.forJit && op <= Op::CJMP_GE_ui64) {

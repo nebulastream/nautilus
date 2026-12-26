@@ -60,7 +60,7 @@ struct ModuleExplanation {
 	/// The module's name; empty for an anonymous module.
 	std::string name;
 	/// The stage in the module registry (`built`, `linked`, `compiled`, `released`); `unregistered` for a module the
-	/// registry does not know (a loaded image, the 0.3 pipeline, interpreted modules).
+	/// registry does not know (a loaded image, interpreted modules).
 	std::string stage;
 	/// The tier that runs the module now, and that tier's backend.
 	std::string tier;

@@ -16,12 +16,12 @@
 // -----------------------------------------------------------------------------
 //
 // Every conditional in user code lowers to a single CMP operation tagged by
-// `TraceContext::recordSnapshot()` (`TraceContext.cpp`).  A tag is the
+// `NirTracer::recordSnapshot()` (`NirTracer.cpp`).  A tag is the
 // pair `(stack_trace_hash, staticValueHash ^ aliveVars.hash())`
-// (`Snapshot.hpp`).  The symbolic executor (`SymbolicExecutionContext`)
+// (`Snapshot.hpp`).  The symbolic executor (`PathExplorer`)
 // visits each unique tag at most twice — once down the `true` arm, once
 // down the `false` arm.  After the second visit, that tag is pruned
-// (`SymbolicExecutionContext::record`).  Total iterations:
+// (`PathExplorer`).  Total iterations:
 //
 //     iterations  ==  Σ ( 2  for each distinct tag )
 //
@@ -82,7 +82,7 @@
 //    A `NautilusFunction` wraps the callee in a tracing boundary;
 //    every unique callee reached during tracing is enqueued in
 //    `functionsToTrace` and traced independently
-//    (`TraceContext::registerNautilusFunction`).  Depth-N call chain
+//    (`NirTracer::nautilusFunctionIndex`).  Depth-N call chain
 //    => N traces.  Each individual trace is small, but the overhead
 //    of starting fresh symbolic-execution loops compounds.  See the
 //    `multipleReturnsRoot` fixture in `NautilusFunction.hpp`.
@@ -97,8 +97,8 @@
 //   pathExplosion_constraintBlind*    — Tier (4): dead-branch
 //
 // Path counts in comments below are *upper bounds* on the number of leaf
-// return sites recorded in the raw trace dump (count `RETURN` lines in
-// `nautilus/test/data/control-flow-tests/tracing/<name>.trace`).  Block
+// return sites recorded in the raw trace dump (count `ret` lines in
+// `nautilus/test/data/path-explosion-tests/nir/<name>.nir`).  Block
 // counts and total op counts are also useful proxies.
 //
 // All fixtures use plain `val<T>` functions; they intentionally avoid the

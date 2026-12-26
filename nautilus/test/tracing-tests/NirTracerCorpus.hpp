@@ -11,9 +11,7 @@
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include "nautilus/select.hpp"
-#include "nautilus/tracing/TraceContext.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
-#include "nautilus/tracing/nir/NirTrace.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdlib>
@@ -211,8 +209,6 @@ inline val<int32_t> extensionOperation(val<int32_t> a, val<int32_t> b) {
 struct CorpusEntry {
 	std::string name;
 	std::function<void()> wrapper;
-	/// The 0.3 tracer cannot record it
-	bool directOnly = false;
 };
 
 inline std::vector<CorpusEntry> corpus() {
@@ -228,7 +224,7 @@ inline std::vector<CorpusEntry> corpus() {
 	        {"loopAfterBranchInLoop", engine::details::createFunctionWrapper(loopAfterBranchInLoop)},
 	        {"loopWithContinue", engine::details::createFunctionWrapper(loopWithContinue)},
 	        {"nestedIf", engine::details::createFunctionWrapper(nestedIf)},
-	        {"extensionOperation", engine::details::createFunctionWrapper(extensionOperation), true}};
+	        {"extensionOperation", engine::details::createFunctionWrapper(extensionOperation)}};
 }
 
 inline nir::Module traceDirect(const std::function<void()>& wrapper, common::Arena& arena,
@@ -240,13 +236,6 @@ inline nir::Module traceDirect(const std::function<void()>& wrapper, common::Are
 		*operations = result.statistics.operations;
 	}
 	return std::move(result.module);
-}
-
-inline nir::Module trace03(const std::function<void()>& wrapper, common::Arena& arena) {
-	std::list<compiler::CompilableFunction> functions;
-	functions.emplace_back("execute", wrapper);
-	auto module = tracing::TraceContext::Trace(functions, engine::Options {}, arena);
-	return tracing::nirtrace::toPreSSA(*module);
 }
 
 inline std::string diagnostics(const nir::Module& m) {

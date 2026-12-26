@@ -18,7 +18,7 @@ target_include_directories(nautilus-tracing-unit-tests PRIVATE
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
 catch_discover_tests(nautilus-tracing-unit-tests EXTRA_ARGS --allow-running-no-tests)
 
-# The direct NIR tracer: golden pre-SSA dumps and agreement with the 0.3 tracer. NAUTILUS_UPDATE_GOLDEN=1 rewrites the
+# The direct NIR tracer: golden pre-SSA dumps. NAUTILUS_UPDATE_GOLDEN=1 rewrites the
 # dumps in data/nir-trace.
 target_sources(nautilus-tracing-unit-tests PRIVATE NirTracerTest.cpp NirTracerFrontendTest.cpp NirTracerPointersTest.cpp)
 target_compile_definitions(nautilus-tracing-unit-tests PRIVATE

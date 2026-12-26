@@ -7,7 +7,7 @@
 #include <fmt/format.h>
 
 #ifdef ENABLE_TRACING
-#include "nautilus/tracing/nir/NirTrace.hpp"
+#include "nautilus/tracing/nir/TypeMapping.hpp"
 #endif
 
 namespace nautilus::engine::details {

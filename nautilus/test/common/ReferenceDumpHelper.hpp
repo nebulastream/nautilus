@@ -20,8 +20,7 @@ namespace nautilus::testing {
  * so CI fails on the first run and the developer can commit the generated
  * reference. This matches the existing tracing-test workflow exactly.
  *
- * The default extension is `.trace` (raw execution trace dumps); Nautilus IR
- * dumps should pass `.nautilus` so the on-disk artefacts carry the right name.
+ * @p extension is that of the format of the dump, e.g. `.nir`.
  *
  * When the build defines `ENABLE_SHORT_CIRCUIT_BOOL`, the IR shape produced by
  * `&&` / `||` is no longer a flat AND/OR op but a short-circuit branch tree,
@@ -34,7 +33,7 @@ namespace nautilus::testing {
  * the default-fixture case.
  */
 inline bool checkReferenceDump(const std::string& actual, const std::string& category, const std::string& group,
-                               const std::string& name, const std::string& extension = ".trace") {
+                               const std::string& name, const std::string& extension) {
 	auto groupDir = std::string(TEST_DATA_FOLDER) + category + "/" + group + "/";
 	if (!std::filesystem::exists(groupDir)) {
 		std::filesystem::create_directories(groupDir);

@@ -46,30 +46,22 @@ auto createTraceableArgument() {
 
 #ifdef ENABLE_TRACING
 
-// The wrappers trace a function to its end. A `Return` (control_flow.hpp) that the NIR tracer records does not get
-// here; with the 0.3 tracer it arrives as a signal and is traced as the native `return` it stands for. The bodies are
-// not shared through a helper: its frame would be part of the tag of every operation.
+// The wrappers trace a function to its end. A `Return` (control_flow.hpp) does not get here: the tracer records it
+// and unwinds the function itself. The bodies are not shared through a helper: its frame would be part of the tag of
+// every operation.
 template <size_t... Indices, typename R, typename... FunctionArguments>
 std::function<void()> createFunctionWrapper(std::index_sequence<Indices...>,
                                             std::function<R(FunctionArguments...)> func) {
 	return std::function([func = std::move(func)]() {
 		if constexpr (std::is_void_v<R>) {
 			const nautilus::details::ReturnTarget target(Type::v);
-			try {
-				func(details::createTraceableArgument<FunctionArguments, Indices>()...);
-				tracing::traceReturnOperation(Type::v, tracing::TypedValueRef());
-			} catch (const nautilus::details::ExitSignal& signal) {
-				tracing::traceReturnOperation(Type::v, nautilus::details::returnedState(signal));
-			}
+			func(details::createTraceableArgument<FunctionArguments, Indices>()...);
+			tracing::traceReturnOperation(Type::v, tracing::TypedValueRef());
 		} else {
 			constexpr auto type = tracing::TypeResolver<typename R::raw_type>::to_type();
 			const nautilus::details::ReturnTarget target(type);
-			try {
-				auto returnValue = func(details::createTraceableArgument<FunctionArguments, Indices>()...);
-				tracing::traceReturnOperation(type, returnValue.state);
-			} catch (const nautilus::details::ExitSignal& signal) {
-				tracing::traceReturnOperation(type, nautilus::details::returnedState(signal));
-			}
+			auto returnValue = func(details::createTraceableArgument<FunctionArguments, Indices>()...);
+			tracing::traceReturnOperation(type, returnValue.state);
 		}
 	});
 }
@@ -86,21 +78,13 @@ std::function<void()> createFunctionWrapper(std::index_sequence<Indices...>, R (
 	auto traceFunc = [=]() {
 		if constexpr (std::is_void_v<R>) {
 			const nautilus::details::ReturnTarget target(Type::v);
-			try {
-				fnptr(details::createTraceableArgument<FunctionArguments, Indices>()...);
-				tracing::traceReturnOperation(Type::v, tracing::TypedValueRef());
-			} catch (const nautilus::details::ExitSignal& signal) {
-				tracing::traceReturnOperation(Type::v, nautilus::details::returnedState(signal));
-			}
+			fnptr(details::createTraceableArgument<FunctionArguments, Indices>()...);
+			tracing::traceReturnOperation(Type::v, tracing::TypedValueRef());
 		} else {
 			constexpr auto type = tracing::TypeResolver<typename R::raw_type>::to_type();
 			const nautilus::details::ReturnTarget target(type);
-			try {
-				auto returnValue = fnptr(details::createTraceableArgument<FunctionArguments, Indices>()...);
-				tracing::traceReturnOperation(type, returnValue.state);
-			} catch (const nautilus::details::ExitSignal& signal) {
-				tracing::traceReturnOperation(type, nautilus::details::returnedState(signal));
-			}
+			auto returnValue = fnptr(details::createTraceableArgument<FunctionArguments, Indices>()...);
+			tracing::traceReturnOperation(type, returnValue.state);
 		}
 	};
 	return traceFunc;
@@ -330,15 +314,15 @@ private:
 	/// The namer and the resolver of the engine, shared with the options of every module it creates.
 	std::shared_ptr<details::SymbolEnvironment> symbols_ = std::make_shared<details::SymbolEnvironment>();
 	/**
-	 * @brief The chunk pool both arena pools draw from (`engine.arena.retainedBytes` bounds what it keeps idle).
-	 * Declared first: it outlives the arena pools and the compiler.
+	 * @brief The chunk pool the arena pool draws from (`engine.arena.retainedBytes` bounds what it keeps idle).
+	 * Declared first: it outlives the arena pool and the compiler.
 	 */
 	std::unique_ptr<common::ChunkPool> chunkPool_;
 	/**
 	 * @brief Pool of trace arenas owned by the engine.
 	 *
 	 * Each compile() acquires a fresh trace arena from this pool for the
-	 * duration of its tracing/IR-generation, then returns it (softReset and
+	 * duration of its tracing and conversion, then returns it (softReset and
 	 * recycled) when done.  Because the pool is internally synchronized and
 	 * hands every concurrent compile() a distinct arena, multiple threads may
 	 * compile on a single shared engine without racing on a common bump
@@ -346,17 +330,6 @@ private:
 	 * remains valid throughout its lifetime.
 	 */
 	std::unique_ptr<common::ArenaPool> traceArenaPool_;
-	/**
-	 * @brief Pool of IR-graph arenas owned by the engine.
-	 *
-	 * Each IRGraph created during compilation acquires its arena from
-	 * here and returns it on destruction (including async tier-1
-	 * promotion paths in TieredJITCompiler).  Recycling chunk memory
-	 * across IR graphs amortises the per-IRGraph heap allocation that
-	 * would otherwise dominate compile times for tiny IRs.  Declared
-	 * before @ref jit_ so the compiler's reference outlives every IR.
-	 */
-	std::unique_ptr<common::ArenaPool> irArenaPool_;
 	std::unique_ptr<compiler::JITCompiler> jit_;
 	const Options options;
 };

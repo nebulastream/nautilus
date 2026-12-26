@@ -104,8 +104,8 @@ void launchKernel(void* handle, void* hostEntry, Dim3 grid, Dim3 block, void* ar
 	uint64_t magic = 0;
 	std::memcpy(&magic, handle, sizeof(magic));
 	if (magic != Kernel::MAGIC) {
-		throw GPUException("a kernel launch was compiled without the pass 'gpu.partition': GPU launches need the "
-		                   "default pipeline (tracing.nirTracer=true)");
+		throw GPUException("a kernel launch was compiled without the pass 'gpu.partition': GPU launches need "
+		                   "compiled code");
 	}
 	auto& kernel = *static_cast<Kernel*>(handle);
 	if (kernel.device == nullptr) {

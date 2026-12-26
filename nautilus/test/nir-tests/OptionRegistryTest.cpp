@@ -199,3 +199,34 @@ TEST_CASE("a resolve hook maps the effective value before it is hashed", "[nir][
 	REQUIRE(automatic == cuda);
 	REQUIRE(automatic != none);
 }
+
+TEST_CASE("the removed options are those of the section in docs/options.md and no longer registered",
+          "[nir][options]") {
+	std::ifstream in(NIR_OPTIONS_DOC);
+	std::set<std::string> documented;
+	std::string line;
+	bool section = false;
+	while (std::getline(in, line)) {
+		if (line.rfind("## ", 0) == 0) {
+			section = line == "## Removed options";
+		}
+		if (!section || line.rfind("| `", 0) != 0) {
+			continue;
+		}
+		const auto first = line.substr(0, line.find('|', 1));
+		const std::regex name("`([A-Za-z0-9]+\\.[A-Za-z0-9_.]+)`");
+		for (std::sregex_iterator it(first.begin(), first.end(), name), end; it != end; ++it) {
+			documented.insert((*it)[1]);
+		}
+	}
+	std::set<std::string> removed;
+	for (const auto& option : removedOptions()) {
+		removed.insert(std::string(option.name));
+		CHECK_FALSE(option.instead.empty());
+		for (const auto& registered : optionRegistry()) {
+			CHECK(registered.name != option.name);
+		}
+	}
+	CHECK(removed.size() == removedOptions().size());
+	CHECK(removed == documented);
+}

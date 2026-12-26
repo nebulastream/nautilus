@@ -9,8 +9,8 @@
 #include "nautilus/val_ptr.hpp"
 #ifdef ENABLE_TRACING
 #include "nautilus/CompilableFunction.hpp"
-#include "nautilus/tracing/ExecutionTrace.hpp"
-#include "nautilus/tracing/TraceContext.hpp"
+#include "nautilus/nir/Printer.hpp"
+#include "nautilus/tracing/nir/NirTracer.hpp"
 #endif
 #include <array>
 #include <catch2/catch_all.hpp>
@@ -272,9 +272,9 @@ size_t branchesOf(Body body) {
 	std::list<compiler::CompilableFunction> functions;
 	functions.emplace_back("execute", std::function<void()> {details::createFunctionWrapper(body)});
 	common::Arena arena;
-	const auto text = tracing::TraceContext::Trace(functions, engine::Options(), arena)->toString();
+	const auto text = nir::print(tracing::nirtrace::NirTracer::Trace(functions, engine::Options(), arena).module);
 	size_t count = 0;
-	for (auto at = text.find("CMP"); at != std::string::npos; at = text.find("CMP", at + 1)) {
+	for (auto at = text.find(" condbr "); at != std::string::npos; at = text.find(" condbr ", at + 1)) {
 		count++;
 	}
 	return count;

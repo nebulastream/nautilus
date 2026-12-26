@@ -72,28 +72,19 @@ struct Config {
 /// miscompile a single default build would never surface. This is a
 /// deliberately BOUNDED, curated menu of high-value toggles -- NOT a cartesian
 /// product (see fuzz/README.md "Config sweep"). Each compiling backend runs its
-/// plain defaults plus a small set of IR-pass permutations that each exercise a
-/// distinct lowering/optimization path; a pass author soaking a not-yet-default
-/// pass adds one entry here (see the README).
+/// plain defaults plus a small set of permutations that each exercise a distinct
+/// lowering/optimization path; a pass author soaking a not-yet-default pass adds
+/// it to nirPasses (see the README).
 inline std::vector<Config> configs() {
 	std::vector<Config> result;
 
 	// The interpreter runs uncompiled (engine.Compilation=false), so the IR
-	// optimization pipeline never runs for it -- IR-pass tweaks would be exact
+	// optimization pipeline never runs for it -- pass tweaks would be exact
 	// no-op rebuilds. It contributes a single differential peer.
 	result.push_back({"interpreter", "default", {}});
 
-	// Appends one compiling backend's permutation menu: plain defaults plus the
-	// shared IR-pass sweep, plus any backend-specific `extra` permutations.
-	// The IR passes belong to the 0.3 pipeline (tracing.nirTracer=false); the default pipeline converts NIR instead.
-	auto legacy = [](OptionsTweak tweak) -> OptionsTweak {
-		return [tweak = std::move(tweak)](engine::Options& o) {
-			o.setOption("tracing.nirTracer", false);
-			if (tweak) {
-				tweak(o);
-			}
-		};
-	};
+	// Appends one compiling backend's permutation menu: plain defaults, the optional passes and the tracing modes, plus
+	// any backend-specific `extra` permutations.
 	// The optional passes of the NIR pipeline, all off by default: inlining of the internal functions
 	// (OutlinedFunctions in EvalNautilus.hpp), loop-invariant code motion, strength reduction and the loop vectorizer.
 	const OptionsTweak nirPasses = [](engine::Options& o) {
@@ -102,32 +93,12 @@ inline std::vector<Config> configs() {
 		o.setOption("ir.enableStrengthReduction", true);
 		o.setOption("simd.vectorize", true);
 	};
-	auto addCompiling = [&result, &legacy, &nirPasses](const std::string& backend, std::vector<Config> extra = {}) {
+	auto addCompiling = [&result, &nirPasses](const std::string& backend, std::vector<Config> extra = {}) {
 		result.push_back({backend, "default", {}});
-		// the 0.3 pipeline (fallback of the cut-over) and the IR-pass permutations that run on it
-		result.push_back({backend, "legacy", legacy({})});
 		// Every backend compiles what the optional NIR passes make of the program; tbc, the cheapest one, also runs
 		// them one by one (nir-inline, nir-licm, nir-strength-reduction), which names the pass at fault. This is the
 		// soak of a pass before its default flips: a new pass goes into nirPasses.
 		result.push_back({backend, "nir-passes", nirPasses});
-		// Individual default-ON optimization passes flipped OFF, each isolating a
-		// distinct lowering path. NOTE: we deliberately do NOT expose a blanket
-		// `ir.runPasses=false` -- that also disables constant folding, and the
-		// resulting unoptimized IR of a large generated program can exceed the tbc
-		// backend's 32767-register limit (see README.md "Config sweep"); these
-		// per-pass toggles keep constant folding on, so the IR stays bounded while
-		// still exercising the un-optimized path.
-		result.push_back({backend, "no-dead-code-elim",
-		                  legacy([](engine::Options& o) { o.setOption("ir.disableDeadCodeElimination", true); })});
-		result.push_back({backend, "no-const-branch-fold",
-		                  legacy([](engine::Options& o) { o.setOption("ir.disableConstantBranchFolding", true); })});
-		// The strength reduction of the 0.3 IR, off by default (issue #343); the NIR pass is in nir-passes.
-		result.push_back({backend, "strength-reduction",
-		                  legacy([](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); })});
-		// A default-ON P0 pass flipped OFF: differentially tests the
-		// un-simplified lowering path against the simplified default.
-		result.push_back({backend, "no-algebraic-simpl",
-		                  legacy([](engine::Options& o) { o.setOption("ir.disableAlgebraicSimplification", true); })});
 		// Every scope of an explicit construct (If/Loop/While nodes the program writes with nautilus/control_flow.hpp)
 		// starts over once, so the rollback of what it recorded optimistically is exercised by every construct.
 		result.push_back({backend, "force-construct-restarts",
@@ -149,7 +120,6 @@ inline std::vector<Config> configs() {
 				o.setOption("ir.expandExtensions", false);
 			};
 			result.push_back({backend, "extension-fallbacks", fallbacks});
-			result.push_back({backend, "legacy-extension-fallbacks", legacy(fallbacks)});
 			result.push_back(
 			    {backend, "no-extension-traits", [](engine::Options& o) { o.setOption("ir.extensionTraits", false); }});
 		}
@@ -176,24 +146,19 @@ inline std::vector<Config> configs() {
 		                      o.setOption("simd.vectorize", true);
 		                      o.setOption("simd.isa", std::string("scalar"));
 	                      }}});
-	// The NIR chain from the 0.3 tracer (0.3 tracer -> NIR -> conversion -> tbc on NIR, tracing.nirChain). The default
-	// pipeline covers the direct NIR tracer; one peer per execution mode covers this mapping against the same native
-	// oracle as every backend.
-	result.push_back({"nir-tbc", "default", {}});
 #endif
 #ifdef ENABLE_TBC_JIT
 	// tbc's copy-and-patch JIT (tbc.mode=jit, strict). It shares tbc's
-	// lowering, so the IR-pass permutations each exercise a different
+	// lowering, so the permutations each exercise a different
 	// bytecode shape and therefore a different stencil population.
 	if (compiler::tbc::jit::jitRuntimeAvailable()) {
 		addCompiling("tbc-jit");
-		result.push_back({"nir-tbc-jit", "default", {}});
 	}
 #endif
 #ifdef ENABLE_ASMJIT_BACKEND
 	// AsmJit-specific: each default-ON instruction-selection optimization
 	// flipped OFF, so the optimized lowering is differentially tested against
-	// the plain one (and the 0.3 LICM/local CSE ON, as the benchmarks configure it).
+	// the plain one.
 	std::vector<Config> asmjitPeers;
 	for (const auto& [label, option] : {
 	         std::pair {"no-lazy-narrowing", "asmjit.enableLazyNarrowing"},
@@ -224,10 +189,6 @@ inline std::vector<Config> configs() {
 		                       o.setOption("simd.vectorize", true);
 		                       o.setOption("simd.isa", isa);
 	                       }});
-	asmjitPeers.push_back({"asmjit", "licm-cse", legacy([](engine::Options& o) {
-		                       o.setOption("ir.enableLICM", true);
-		                       o.setOption("ir.enableLocalCSE", true);
-	                       })});
 	addCompiling("asmjit", std::move(asmjitPeers));
 #endif
 #if defined(ENABLE_TBC_BACKEND) &&                                                                                     \
@@ -265,12 +226,6 @@ inline engine::Options makeOptions(const std::string& backend, const OptionsTwea
 		options.setOption("engine.tier0.backend", std::string("tbc"));
 		options.setOption("engine.tiered.promotion", std::string("eager"));
 		options.setOption("engine.tiered.promotionThreads", 1);
-	} else if (backend == "nir-tbc" || backend == "nir-tbc-jit") {
-		// the 0.3 tracer, mapped to NIR and converted
-		options.setOption("engine.backend", std::string("nirtbc"));
-		options.setOption("tracing.nirTracer", false);
-		options.setOption("tracing.nirChain", true);
-		options.setOption("tbc.mode", std::string(backend == "nir-tbc-jit" ? "jit" : "interp"));
 	} else {
 		options.setOption("engine.backend", backend);
 		options.setOption("tbc.mode", std::string("interp")); // "tbc-jit" is the other mode
@@ -288,7 +243,6 @@ inline engine::Options makeOptions(const std::string& backend, const OptionsTwea
 	const char* verify = std::getenv("NAUTILUS_IR_VERIFY");
 	if (verify != nullptr && std::string(verify) == "1") {
 		options.setOption("ir.verifyAfterEachPass", true);
-		options.setOption("ir.failOnVerifyError", true);
 	}
 	// The config's option permutation wins over the backend defaults and env
 	// hooks above (matches testing::makeEngine's tweak-last ordering).
@@ -362,20 +316,8 @@ void runAcrossSwap(const Config& config, engine::NautilusEngine& engine, Run&& r
 /// and on NAUTILUS_FUZZ_BACKENDS, neither of which changes mid-run, so there
 /// is no reason to re-read the environment and rebuild the option closures for
 /// every one of the (many) inputs a long libFuzzer session executes.
-/// Whether the config traces with the 0.3 tracer (`tracing.nirTracer=false`, or the NIR chain from its trace).
-inline bool usesLegacyTracer(const Config& config) {
-	if (config.backend == "nir-tbc" || config.backend == "nir-tbc-jit") {
-		return true;
-	}
-	engine::Options options;
-	if (config.tweak) {
-		config.tweak(options);
-	}
-	return !options.getOptionOrDefault("tracing.nirTracer", true);
-}
-
 /// How often each optimization that a peer can switch fired, by the name of its statistics counter, summed over the
-/// kernels compiled by the default pipeline (the 0.3 passes have counters of their own): the drivers report it, because
+/// kernels compiled: the drivers report it, because
 /// a peer for a pass that never finds anything to change is no test.
 inline std::map<std::string, int64_t>& optimizationCounts() {
 	static std::map<std::string, int64_t> counts;
@@ -384,7 +326,7 @@ inline std::map<std::string, int64_t>& optimizationCounts() {
 
 template <typename Compiled>
 void countOptimizations(const Config& config, const Compiled& compiled) {
-	if (usesLegacyTracer(config) || config.promotes) {
+	if (config.promotes) {
 		return;
 	}
 	const auto statistics = compiled.getStatistics();
@@ -404,9 +346,8 @@ inline const std::vector<Config>& activeConfigs() {
 	static const std::vector<Config> cached = [] {
 		auto all = configs();
 		if (edgeArithmeticMode()) {
-			// D10/D11 hold on the backends of the default pipeline. The interpreter runs the C++ operators on the
-			// host, and the 0.3 tracer and the chain over it keep the 0.3 semantics (ArithmeticSemanticsTest.cpp).
-			std::erase_if(all, [](const Config& c) { return c.backend == "interpreter" || usesLegacyTracer(c); });
+			// D10/D11 hold on the backends. The interpreter runs the C++ operators on the host.
+			std::erase_if(all, [](const Config& c) { return c.backend == "interpreter"; });
 		}
 		return all;
 	}();
@@ -431,7 +372,6 @@ struct Finding {
 	bool exception = false;
 	std::string what; // exception message, when exception == true
 	bool hasParam = false;
-	bool extended = false; // whether the program is of the extended grammar (Ast::extended), set by checkOne
 };
 
 /// Stable one-line bucket key for a finding, used to deduplicate crash inputs
@@ -710,12 +650,12 @@ void checkCaches(const Config& cfg, const Kernel& kernel, const Run& run) {
 /// The save/load mode's half of a check: compiles @p kernel as a module, saves it, loads the image on a fresh engine of
 /// the same config and runs the loaded code. @p Signature is the raw signature of the kernel, @p run receives the
 /// loaded function, and @p label, the label a finding of the caller carries, names the mode from here on. Does nothing
-/// outside of the mode, for peers without an image (the interpreter and the 0.3 pipeline) and for the promoting peers,
+/// outside of the mode, for peers without an image (the interpreter) and for the promoting peers,
 /// whose tiers are peers of their own.
 template <typename Signature, typename Kernel, typename Run, typename Check>
 void runReloaded(const Config& config, engine::NautilusEngine& engine, const Kernel& kernel, std::string& label,
                  Run&& run, Check&& check) {
-	if (!saveLoadMode() || config.backend == "interpreter" || usesLegacyTracer(config) || config.promotes) {
+	if (!saveLoadMode() || config.backend == "interpreter" || config.promotes) {
 		return;
 	}
 	label += "+save-load";
@@ -793,13 +733,11 @@ std::vector<Finding> checkOneArity(ByteReader& reader, bool extended) {
 		std::string label = cfg.label;
 		try {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
-			ExplicitControlFlowGuard explicitGuard(!usesLegacyTracer(cfg));
 			std::function<ArityKernelSignature<T, N>> kernel = [&ast, &outlined](val<T*> mem, auto... a) {
 				TracedArgs<T, static_cast<std::size_t>(N)> traced {a...};
 				return evalNautilus<T>(ast, mem, traced, &outlined);
 			};
-			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expected,
-			                  oracleThrew());
+			captureReproducer(cfg, kernel, initialMemory, std::tuple_cat(args), expected, oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			T got {};
@@ -819,8 +757,7 @@ std::vector<Finding> checkOneArity(ByteReader& reader, bool extended) {
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
 			runReloaded<typename ArityRaw<T, N>::Signature>(cfg, engine, kernel, label, run, check);
 #ifdef NAUTILUS_FUZZ_WITH_CACHE
-			if (cacheMode() && !oracleThrew() && cfg.backend != "interpreter" && !usesLegacyTracer(cfg) &&
-			    !cfg.promotes) {
+			if (cacheMode() && !oracleThrew() && cfg.backend != "interpreter" && !cfg.promotes) {
 				checkCaches(cfg, kernel, [&](engine::CompiledModule& module, const std::string& level) {
 					auto fn = module.template getFunction<typename ArityRaw<T, N>::Signature>("execute");
 					memory = initialMemory;
@@ -881,14 +818,13 @@ std::vector<Finding> checkOneMixed(ByteReader& reader, bool extended) {
 		std::string label = cfg.label;
 		try {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
-			ExplicitControlFlowGuard explicitGuard(!usesLegacyTracer(cfg));
 			std::function<MixedKernelSignature<T>> kernel = [&ast, &outlined](val<T*> mem, val<S> p0, val<T> p1,
 			                                                                  val<T> p2) {
 				TracedArgs<T, N> traced {convertClampedTraced<S, T>(p0), p1, p2};
 				return evalNautilus<T>(ast, mem, traced, &outlined);
 			};
-			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple(secondaryRaw, arg1, arg2),
-			                  expected, oracleThrew());
+			captureReproducer(cfg, kernel, initialMemory, std::tuple(secondaryRaw, arg1, arg2), expected,
+			                  oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			T got {};
@@ -954,15 +890,13 @@ std::vector<Finding> checkOneNarrowReturn(ByteReader& reader, bool extended) {
 		std::string label = cfg.label;
 		try {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
-			ExplicitControlFlowGuard explicitGuard(!usesLegacyTracer(cfg));
 			std::function<NarrowReturnKernelSignature<T>> kernel = [&ast, &outlined](val<T*> mem, val<T> a, val<T> b,
 			                                                                         val<T> c) {
 				TracedArgs<T, N> traced {a, b, c};
 				TracedValue<T> result = evalNautilus<T>(ast, mem, traced, &outlined);
 				return convertClampedTraced<T, NarrowReturnType>(result);
 			};
-			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expected,
-			                  oracleThrew());
+			captureReproducer(cfg, kernel, initialMemory, std::tuple_cat(args), expected, oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			NarrowReturnType got {};
@@ -1033,15 +967,13 @@ std::vector<Finding> checkOneVoidReturn(ByteReader& reader, bool extended) {
 		std::string label = cfg.label;
 		try {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
-			ExplicitControlFlowGuard explicitGuard(!usesLegacyTracer(cfg));
 			std::function<VoidReturnKernelSignature<T>> kernel = [&ast, &outlined](val<T*> mem, val<T> a, val<T> b,
 			                                                                       val<T> c) {
 				TracedArgs<T, N> traced {a, b, c};
 				TracedValue<T> result = evalNautilus<T>(ast, mem, traced, &outlined);
 				*mem = result;
 			};
-			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expectedMemory,
-			                  oracleThrew());
+			captureReproducer(cfg, kernel, initialMemory, std::tuple_cat(args), expectedMemory, oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			const auto run = [&](const auto& fn) {
@@ -1157,7 +1089,6 @@ std::vector<Finding> checkOneEnum(ByteReader& reader, bool extended) {
 		std::string label = cfg.label;
 		try {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
-			ExplicitControlFlowGuard explicitGuard(!usesLegacyTracer(cfg));
 			// The kernel returns val<Underlying>, not val<E>: unlike
 			// every other domain here, val<E>::raw_type (Underlying) is
 			// NOT E itself (val_enum.hpp), so registerFunction's
@@ -1172,8 +1103,7 @@ std::vector<Finding> checkOneEnum(ByteReader& reader, bool extended) {
 				    val<E> result = evalNautilusEnum<E, Element>(ast, mem, traced);
 				    return static_cast<val<Underlying>>(result);
 			    };
-			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialUnderlying, std::tuple_cat(args), expected,
-			                  oracleThrew());
+			captureReproducer(cfg, kernel, initialUnderlying, std::tuple_cat(args), expected, oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			E got {};
@@ -1221,27 +1151,21 @@ inline std::vector<Finding> checkOne(const uint8_t* data, size_t size) {
 	const uint8_t first = reader.byte();
 	const bool extended = first >= EXTENDED_GRAMMAR;
 	const TypeId ty = ROOT_TYPES[(extended ? first - EXTENDED_GRAMMAR : first) % std::size(ROOT_TYPES)];
-	auto findings = [&]() -> std::vector<Finding> {
-		if (ty == TypeId::Enum && !extended) {
-			return checkOneEnum<FuzzEnum, std::underlying_type_t<FuzzEnum>>(reader, false);
-		}
-		const uint32_t shape = reader.byte();
-		if (ty != TypeId::Enum) {
-			return dispatchRootType(ty, [&]<typename T>() { return checkOneTyped<T>(reader, shape, extended); });
-		}
-		switch (shape % 3) { // the enum domain has one signature shape, and three enums in the extended grammar
-		case 0:
-			return checkOneEnum<FuzzEnum, FuzzEnum>(reader, true);
-		case 1:
-			return checkOneEnum<FuzzEnumU8, FuzzEnumU8>(reader, true);
-		default:
-			return checkOneEnum<FuzzEnumI64, FuzzEnumI64>(reader, true);
-		}
-	}();
-	for (Finding& finding : findings) {
-		finding.extended = extended;
+	if (ty == TypeId::Enum && !extended) {
+		return checkOneEnum<FuzzEnum, std::underlying_type_t<FuzzEnum>>(reader, false);
 	}
-	return findings;
+	const uint32_t shape = reader.byte();
+	if (ty != TypeId::Enum) {
+		return dispatchRootType(ty, [&]<typename T>() { return checkOneTyped<T>(reader, shape, extended); });
+	}
+	switch (shape % 3) { // the enum domain has one signature shape, and three enums in the extended grammar
+	case 0:
+		return checkOneEnum<FuzzEnum, FuzzEnum>(reader, true);
+	case 1:
+		return checkOneEnum<FuzzEnumU8, FuzzEnumU8>(reader, true);
+	default:
+		return checkOneEnum<FuzzEnumI64, FuzzEnumI64>(reader, true);
+	}
 #endif
 }
 
@@ -1250,15 +1174,10 @@ inline std::vector<Finding> checkOne(const uint8_t* data, size_t size) {
 /// sweep stops at the first input reaching a known bug and never gets to
 /// anything else. See README.md "Known findings" for the write-up of each
 /// entry, and ReplayMain.cpp for the history of the entries since removed.
+/// Only exceptions are ever tolerated -- a value mismatch never is.
 ///
-/// The open entry, only in programs of the extended grammar:
-///
-/// - The 0.3 pipeline (`tracing.nirTracer=false`) merges two assigned variables into one when `previous = last` stands
-///   between two assignments of `last` on different paths, as in `if (c) { old = q++; }` in a loop. The peers on the
-///   default pipeline and the NIR chain do not have the bug, so a wrong value is tolerated only from a peer that runs
-///   the 0.3 pipeline.
-///
-/// To tolerate an exception, match its message on prefix: RuntimeException
+/// There are currently no open entries. To add one, match the exception's
+/// message on prefix: RuntimeException
 /// (nautilus/exceptions/RuntimeException.cpp) appends a full stack trace.
 ///
 /// Setting NAUTILUS_FUZZ_STRICT=1 disables the filter, e.g. to reproduce or
@@ -1268,13 +1187,11 @@ inline bool isKnownFinding(const Finding& f) {
 		const char* env = std::getenv("NAUTILUS_FUZZ_STRICT");
 		return env != nullptr && std::string(env) == "1";
 	}();
-	if (strict || !f.extended || f.exception) {
+	if (strict || !f.exception) {
 		return false;
 	}
-	return std::any_of(activeConfigs().begin(), activeConfigs().end(), [&](const Config& config) {
-		return config.backend == f.backend && config.label == f.config && usesLegacyTracer(config) &&
-		       !config.backend.starts_with("nir-");
-	});
+	// No open entries; add `f.what.starts_with("<message prefix>")` checks here.
+	return false;
 }
 
 /// libFuzzer behavior: abort (so the input is captured as a reproducer) on the

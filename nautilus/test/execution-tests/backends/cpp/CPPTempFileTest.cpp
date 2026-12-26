@@ -1,21 +1,15 @@
-#include "nautilus/CompilableFunction.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
-#include "nautilus/common/Arena.hpp"
+#include "nautilus/compiler/CompilationUnit.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/compiler/backends/cpp/CPPCompiler.hpp"
 #include "nautilus/compiler/backends/cpp/SharedLibrary.hpp"
-#include "nautilus/compiler/ir/IRGraph.hpp"
 #include "nautilus/nir/Parser.hpp"
-#include "nautilus/tracing/TraceContext.hpp"
-#include "nautilus/tracing/TracingUtil.hpp"
-#include "nautilus/tracing/phases/TraceToIRConversionPhase.hpp"
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <filesystem>
 #include <functional>
-#include <list>
 #include <string>
 #include <thread>
 #include <vector>
@@ -85,20 +79,6 @@ void runThreads(const std::function<int(int)>& body) {
 	REQUIRE(errors.load() == 0);
 }
 
-// A compilation unit graph without an id: what the backend tests and the benchmark create. Its files were named
-// /tmp/nautilus_.* for every compile, so concurrent compiles overwrote the source of each other, removed each other's
-// library, or loaded the library of another compile.
-std::shared_ptr<compiler::ir::IRGraph> traceReturning(int32_t value) {
-	common::Arena arena;
-	std::list<compiler::CompilableFunction> functions;
-	functions.emplace_back("execute", [value] {
-		auto& constant = tracing::traceConstant(Type::i32, tracing::createConstLiteral(value));
-		tracing::traceReturnOperation(Type::i32, constant);
-	});
-	auto module = tracing::TraceContext::Trace(functions, engine::Options {}, arena);
-	return tracing::TraceToIRConversionPhase().apply(std::shared_ptr<tracing::TraceModule>(std::move(module)));
-}
-
 } // namespace
 
 TEST_CASE("CPP compiler names the files of every compile uniquely") {
@@ -117,24 +97,10 @@ TEST_CASE("CPP compiler names the files of every compile uniquely") {
 	}
 }
 
-TEST_CASE("CPP backend compiles graphs without a unit id concurrently, 0.3 IR path") {
-	runThreads([](int t) {
-		int errors = 0;
-		auto* backend = compiler::CompilationBackendRegistry::getInstance()->getBackend("cpp");
-		for (int i = 0; i < PerThread; ++i) {
-			const int32_t value = t * PerThread + i;
-			auto ir = traceReturning(value);
-			REQUIRE(ir->getId().empty());
-			engine::Options options;
-			compiler::DumpHandler dumpHandler(options, ir->getId());
-			auto executable = backend->compile(ir, dumpHandler, options, nullptr);
-			errors += executable->getInvocableMember<int32_t>("execute")() != value;
-		}
-		return errors;
-	});
-}
-
-TEST_CASE("CPP backend compiles graphs without a unit id concurrently, NIR path") {
+// The files of a unit without an id, which the backend tests and the benchmarks create, were named /tmp/nautilus_.* for
+// every compile, so concurrent compiles overwrote the source of each other, removed each other's library, or loaded the
+// library of another compile.
+TEST_CASE("CPP backend compiles units without an id concurrently") {
 	runThreads([](int t) {
 		int errors = 0;
 		auto* backend = compiler::CompilationBackendRegistry::getInstance()->getBackend("cpp");
@@ -143,12 +109,11 @@ TEST_CASE("CPP backend compiles graphs without a unit id concurrently, NIR path"
 			auto parsed = nir::parse("nir 1.0\nfunc export @execute : () -> i32 {\n^b0:\n  ret " +
 			                         std::to_string(value) + ":i32\n}\n");
 			REQUIRE(parsed.ok());
-			// the graph of the NIR front end carries the module and no IR
-			auto ir = std::make_shared<compiler::ir::IRGraph>(compiler::CompilationUnitID {});
-			ir->setNirModule(std::make_shared<const nir::Module>(std::move(*parsed.module)));
+			compiler::CompilationUnit unit;
+			unit.module = std::make_shared<const nir::Module>(std::move(*parsed.module));
 			engine::Options options;
-			compiler::DumpHandler dumpHandler(options, ir->getId());
-			auto executable = backend->compile(ir, dumpHandler, options, nullptr);
+			compiler::DumpHandler dumpHandler(options, unit.id);
+			auto executable = backend->compile(unit, dumpHandler, options, nullptr);
 			errors += executable->getInvocableMember<int32_t>("execute")() != value;
 		}
 		return errors;

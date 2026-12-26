@@ -361,9 +361,7 @@ TEST_CASE("assumptions and the loop vectorizer", "[specialization][vectorize]") 
 	}
 	const bool everyRow = GENERATE(false, true);
 	const std::string isa = GENERATE("auto", "scalar");
-	bool onNir = true; // (the 0.3 pipeline has no vectorizer)
 	const auto vectorize = [&](Options& options) {
-		onNir = options.getOptionOrDefault("tracing.nirTracer", true);
 		options.setOption("simd.vectorize", true);
 		options.setOption("simd.isa", isa);
 		options.setOption("ir.runOptimizationPasses", true);
@@ -377,7 +375,7 @@ TEST_CASE("assumptions and the loop vectorizer", "[specialization][vectorize]") 
 		REQUIRE(out == expected);
 		const auto statistics = select.getStatistics();
 		const auto* decisions = statistics->find("irPasses.simd.vectorize.decisions");
-		if (isa == "scalar" && onNir) {
+		if (isa == "scalar") {
 			REQUIRE(decisions != nullptr);
 			const auto text = std::get<std::string>(*decisions);
 			INFO(text);

@@ -3,11 +3,13 @@
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_ptr.hpp"
+#include <algorithm>
 #include <array>
 #include <catch2/catch_all.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <type_traits>
@@ -392,12 +394,7 @@ TEST_CASE("Comparisons of pointers with a composite type", "[pointer]") {
 TEST_CASE("Addresses are compared as unsigned values", "[pointer]") {
 	std::vector<std::string> backends {"interpreter"};
 #ifdef ENABLE_TRACING
-	for (const auto& backend : testing::availableBackends()) {
-		// tbc on the 0.3 IR compares them signed; no address of a process has the top bit set
-		if (backend != "legacy-tbc") {
-			backends.push_back(backend);
-		}
-	}
+	std::ranges::copy(testing::availableBackends(), std::back_inserter(backends));
 #endif
 	auto* low = reinterpret_cast<int32_t*>(uintptr_t {8});
 	auto* high = reinterpret_cast<int32_t*>(~uintptr_t {7});

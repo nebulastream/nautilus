@@ -1,7 +1,6 @@
 
 
 #include "nautilus/compiler/backends/mlir/MLIRExecutable.hpp"
-#include "nautilus/compiler/backends/mlir/MLIRLoweringProvider.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRPassManager.hpp"
 #include <mlir/IR/MLIRContext.h>
 
