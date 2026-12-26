@@ -1,6 +1,7 @@
 #include "EnumTestTypes.hpp"
 #include "ExecutionTest.hpp"
 #include "nautilus/Engine.hpp"
+#include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_enum.hpp"
 #include "nautilus/val_ptr.hpp"
@@ -37,10 +38,21 @@ void convertAll(const X& x, Out&& out) {
 template <typename E>
 void convertKernel(val<const E*> values, val<int64_t*> results, val<double*> doubles, val<float*> floats,
                    val<int32_t> size) {
+	// One loop per signedness: LLVM 22.1.8 vectorizes the stores of a sign- and a zero-extended result of one 64-bit
+	// value into a shift by 255 that its x86 code generation gets wrong (the IR it is given is right).
+	for (static_val<int> parity = 0; parity < 2; ++parity) {
+		for (val<int32_t> i = 0; i < size; i = i + 1) {
+			val<int64_t*> slot = results + i * CONVERSIONS;
+			const val<E> x = values[i];
+			convertAll<true>(x, [&](int index, const val<int64_t>& result) {
+				if (index % 2 == parity) {
+					slot[index] = result;
+				}
+			});
+		}
+	}
 	for (val<int32_t> i = 0; i < size; i = i + 1) {
-		val<int64_t*> slot = results + i * CONVERSIONS;
 		const val<E> x = values[i];
-		convertAll<true>(x, [&](int index, const val<int64_t>& result) { slot[index] = result; });
 		doubles[i] = static_cast<val<double>>(x);
 		floats[i] = static_cast<val<float>>(x);
 	}
