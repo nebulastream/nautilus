@@ -608,10 +608,15 @@ auto& operator>>=(val<LHS>& left, RHS right) {
 	return left;
 }
 
-// Bitwise NOT for integral types
+// Bitwise NOT for integral types. Promotes as in C++: `~` of a val<uint16_t> or a val<bool> is a val<int>.
 template <is_integral_val LHS>
 auto inline operator~(LHS left) {
-	return details::neg(left);
+	using Promoted = decltype(+std::declval<typename LHS::basic_type>());
+	if constexpr (tracing::same_nautilus_type<typename LHS::basic_type, Promoted>::value) {
+		return details::neg(left);
+	} else {
+		return details::neg(static_cast<val<Promoted>>(left));
+	}
 }
 
 } // namespace nautilus
