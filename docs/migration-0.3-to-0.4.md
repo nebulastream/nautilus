@@ -12,6 +12,8 @@ plugin.
 | divides integers by a value that can be 0 | expect `nautilus::ArithmeticException`, see [Arithmetic](#arithmetic) |
 | shifts by the width of the type or more | expect the masked result |
 | converts out-of-range floats to integers | expect the nearest representable value; NaN gives 0 |
+| uses `~x` on 8- or 16-bit types, or `~b` on a `val<bool>` | expect a `val<int>`, see [Types of operators](#types-of-operators) |
+| combines an array element with a value of a wider type (`ints[i] /= 1.5`) | expect the C++ result, see [Types of operators](#types-of-operators) |
 | sets `engine.backend=bc`, `ENABLE_BC_BACKEND` or a `bc.*` option | use `tbc` |
 | sets `engine.tiered.backgroundPromotion` | use `engine.tiered.promotion` |
 | parses trace or IR dumps | the text format is new, see [graphs.md](graphs.md) |
@@ -65,6 +67,20 @@ divisor in the traced code.
 
 **Interpreted mode is different.** With `engine.compilation=false` the operators are those of C++, so the cases above are
 still undefined there. A division by zero ends the process on x86-64.
+
+### Types of operators
+
+Some operators computed in another type than C++. Now they convert their operands as C++ does.
+
+| Expression | 0.3 | 0.4 |
+|---|---|---|
+| `~x` on 8- and 16-bit integers | the type of `x`: `~val<uint16_t>(0)` was 65535 | `val<int>`: -1 |
+| `~b` on a `val<bool>` | a `val<bool>` | `val<int>`: -1 or -2, both of which are true as a condition; use `!b` |
+| `ints[i] /= y`, for a `y` of a wider or floating-point type | converted `y` to the element type first: `9 /= 1.5` was 9 | converts the result: 6 |
+| `bytes[i] + 300`, `bytes[i] < 300` | converted 300 to the element type with GCC, did not compile with Clang | computed as `int` |
+| `val<char>` where `char` is unsigned (AArch64 Linux) | signed | unsigned |
+
+To keep the narrow type, assign to it: `val<uint16_t> inverse = ~x;`.
 
 ## Options
 
