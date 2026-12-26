@@ -23,6 +23,7 @@
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/FileCollector.h>
+#include <llvm/Support/VirtualFileSystem.h>
 #include <llvm/Transforms/IPO/SCCP.h>
 #include <llvm/Transforms/Scalar/SCCP.h>
 
@@ -78,7 +79,10 @@ llvm::Error runLLVMPassPipeline(llvm::Module& module, const std::string& pipelin
 	llvm::CGSCCAnalysisManager cgsccAnalyses;
 	llvm::ModuleAnalysisManager moduleAnalyses;
 
-	llvm::PassBuilder passBuilder(targetMachine, tuning, std::nullopt, callbacks);
+	// A file system of its own (passes read profiles with it): the default is one object of the whole process, whose
+	// reference count all threads that compile would write to.
+	llvm::PassBuilder passBuilder(targetMachine, tuning, std::nullopt, callbacks,
+	                              llvm::vfs::createPhysicalFileSystem());
 	// The default alias-analysis pipeline, so GVN, DSE, LICM and friends see
 	// the same alias information as in the -O levels.
 	functionAnalyses.registerPass([&] { return passBuilder.buildDefaultAAPipeline(); });

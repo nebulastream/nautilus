@@ -59,9 +59,15 @@ extern "C" const char* __lsan_default_suppressions() {
 // synchronization inside its thread pool (std::future state inlined into LLVM)
 // and its lock-free uniquing is invisible to TSan and every hand-off to an
 // llvm-worker thread is reported as a race. Nautilus itself uses no futures.
+//
+// The same holds for libgcc, where the JIT registers the exception tables of its code: threads that compile at the same
+// time insert them into one tree, whose nodes have locks that TSan does not see. `called_from_lib` ignores only the
+// calls libgcc makes to malloc and memmove. `race` would hide every race of a destructor that runs while the stack is
+// unwound, because libgcc is on the stack then.
 extern "C" const char* __tsan_default_suppressions() {
 	return "race:std::__future_base::_State_baseV2::_M_do_set\n"
 	       "race:mlir::StorageUniquer\n"
-	       "race:mlir::LLVM::detail::getAttrNameToKindMapping\n";
+	       "race:mlir::LLVM::detail::getAttrNameToKindMapping\n"
+	       "called_from_lib:libgcc_s.so\n";
 }
 #endif
