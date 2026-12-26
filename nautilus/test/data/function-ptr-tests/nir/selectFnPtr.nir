@@ -1,6 +1,7 @@
 nir 1.0
 pointer #p0 = address local 0x0 raw
 pointer #p1 = address local 0x0 raw
+pointer #p2 = thunk local 0x0
 
 func export pressa @execute : (bool zext, i32 sext, i32 sext) -> i32 sext {
 ^b0(%0: bool, %1: i32, %2: i32):
@@ -15,6 +16,6 @@ func export pressa @execute : (bool zext, i32 sext, i32 sext) -> i32 sext {
   [9] assign %3, %8
   [10] br ^b3
 ^b3:
-  %11 = call.indirect %3(%1, %2) : (i32 sext, i32 sext) -> i32 sext
+  %11 = call.indirect %3(%1, %2) : (i32 sext, i32 sext) -> i32 sext cleanup [] thunk #p2
   [12] ret %11
 }

@@ -1,9 +1,10 @@
 nir 1.0
+pointer #p0 = thunk local 0x0
 
 func export pressa @execute : (ptr, i32 sext, i32 sext) -> i32 sext {
 ^b0(%0: ptr, %1: i32, %2: i32):
   %3 = var %0
   %4 = var %3
-  %5 = call.indirect %4(%1, %2) : (i32 sext, i32 sext) -> i32 sext
+  %5 = call.indirect %4(%1, %2) : (i32 sext, i32 sext) -> i32 sext cleanup [] thunk #p0
   [6] ret %5
 }
