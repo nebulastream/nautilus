@@ -560,49 +560,6 @@ auto inline operator!=(bool left, const val<bool>& right) {
 	return details::neq(leftVal, right);
 }
 
-namespace details {
-template <typename T>
-concept is_bool_val = is_fundamental_val<T> && std::is_same_v<typename std::remove_cvref_t<T>::basic_type, bool>;
-template <typename T>
-concept is_bool_operand = is_bool_val<T> || std::is_same_v<std::remove_cvref_t<T>, bool>;
-} // namespace details
-
-// The order of two bools: false < true. A backend has no ordered comparison of bools, so the comparison is a logical
-// operation. These are the operators of val_arith.hpp with the constraints narrowed to bools, which makes them the
-// better match for every operand, const or not; a bool next to a number is promoted there.
-#define DEFINE_BOOL_ORDER(OP, EXPR)                                                                                    \
-	template <typename LHS, typename RHS>                                                                              \
-	    requires((is_fundamental_val<LHS> && is_fundamental_val<RHS>) && details::is_bool_val<LHS> &&                  \
-	             details::is_bool_val<RHS>)                                                                            \
-	auto inline operator OP(LHS&& left, RHS&& right) {                                                                 \
-		const val<bool>& a = left;                                                                                     \
-		const val<bool>& b = right;                                                                                    \
-		return EXPR;                                                                                                   \
-	}                                                                                                                  \
-	template <typename LHS, typename RHS>                                                                              \
-	    requires((is_fundamental_val<LHS> && convertible_to_fundamental<RHS>) && details::is_bool_val<LHS> &&          \
-	             details::is_bool_operand<RHS>)                                                                        \
-	auto inline operator OP(LHS&& left, RHS&& right) {                                                                 \
-		const val<bool>& a = left;                                                                                     \
-		const val<bool> b = static_cast<bool>(right);                                                                  \
-		return EXPR;                                                                                                   \
-	}                                                                                                                  \
-	template <typename LHS, typename RHS>                                                                              \
-	    requires((convertible_to_fundamental<LHS> && is_fundamental_val<RHS>) && details::is_bool_operand<LHS> &&      \
-	             details::is_bool_val<RHS>)                                                                            \
-	auto inline operator OP(LHS&& left, RHS&& right) {                                                                 \
-		const val<bool> a = static_cast<bool>(left);                                                                   \
-		const val<bool>& b = right;                                                                                    \
-		return EXPR;                                                                                                   \
-	}
-
-DEFINE_BOOL_ORDER(<, details::lAnd(details::lNot(a), b))
-DEFINE_BOOL_ORDER(<=, details::lOr(details::lNot(a), b))
-DEFINE_BOOL_ORDER(>, details::lAnd(a, details::lNot(b)))
-DEFINE_BOOL_ORDER(>=, details::lOr(a, details::lNot(b)))
-
-#undef DEFINE_BOOL_ORDER
-
 // ============================================================================
 // Logical Operators for val<bool>
 // ============================================================================

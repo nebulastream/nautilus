@@ -942,8 +942,8 @@ would keep stopping at (and re-filing) the same tracked bug instead of finding
 new ones. (That finding has since stopped reproducing and was removed from the
 filter.)
 
-Two findings are open. Both need the extended grammar, and `isKnownFinding`
-tolerates them:
+One finding is open. It needs the extended grammar, and `isKnownFinding`
+tolerates it:
 
 * **The 0.3 pipeline merges two variables.** With `tracing.nirTracer=false`, a
   program that saves a variable between two branches that assign it computes a
@@ -963,11 +963,6 @@ tolerates them:
   ```
   The filter tolerates a wrong value of a program of the extended grammar on the
   configurations that run the 0.3 pipeline, and nothing else on them.
-* **`val<bool> < *p` does not verify.** An ordered comparison (`<`, `<=`, `>`,
-  `>=`) of a `val<bool>` with an element of a `val<bool*>` is recorded as one of
-  two bools, and the NIR verifier rejects it (NIR-V017). The other forms
-  (`b < c`, `*p < b`) convert to `int` first. The result is right on the
-  pipelines that do not verify, but a saved kernel does not load.
 
 Running the harness with the AsmJit backend enabled on ARM (it is off in the
 default CI configuration) surfaced a third bug -- now fixed: the A64 lowering

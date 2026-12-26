@@ -392,6 +392,23 @@ DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(>>, shr, RSH, NAUTILUS_EVAL_SHR, Sh
 DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH, NAUTILUS_EVAL_SHL, ShiftOperandType, ShiftOperandType,
                                              convert_value)
 
+#ifdef ENABLE_TRACING
+constexpr bool isOrder(tracing::Op op) {
+	return op == tracing::LT || op == tracing::LTE || op == tracing::GT || op == tracing::GTE;
+}
+
+/// The order of two bools, false < true, as a logical operation: a backend has no ordered comparison of bools.
+template <tracing::Op Comparison>
+tracing::TypedValueRef traceBoolOrder(const tracing::TypedValueRef& left, const tracing::TypedValueRef& right) {
+	constexpr bool negatesLeft = Comparison == tracing::LT || Comparison == tracing::LTE;
+	constexpr auto combine = Comparison == tracing::LT || Comparison == tracing::GT ? tracing::AND : tracing::OR;
+	const tracing::TypedValueRefHolder negated =
+	    tracing::traceUnaryOp(tracing::NOT, Type::b, negatesLeft ? left : right);
+	return negatesLeft ? tracing::traceBinaryOp(combine, Type::b, negated, right)
+	                   : tracing::traceBinaryOp(combine, Type::b, left, negated);
+}
+#endif
+
 /// Binary operator helper for comparison operations (no promotion)
 #define DEFINE_BINARY_OPERATOR_HELPER(OP, OP_NAME, OP_TRACE, RES_TYPE)                                                 \
 	template <typename LHS, typename RHS>                                                                              \
@@ -406,6 +423,11 @@ DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH, NAUTILUS_EVAL_SHL, Sh
 		auto&& rValue = cast_value<RHS, commonType>(std::forward<RHS>(right));                                         \
                                                                                                                        \
 		if SHOULD_TRACE () {                                                                                           \
+			if constexpr (std::is_same_v<commonType, bool> && isOrder(tracing::OP_TRACE)) {                            \
+				auto order = traceBoolOrder<tracing::OP_TRACE>(StateResolver<decltype(lValue)>::getState(lValue),      \
+				                                               StateResolver<decltype(rValue)>::getState(rValue));     \
+				return val<RES_TYPE>(order);                                                                           \
+			}                                                                                                          \
 			auto tc = tracing::traceBinaryOp(tracing::OP_TRACE, tracing::TypeResolver<RES_TYPE>::to_type(),            \
 			                                 StateResolver<decltype(lValue)>::getState(lValue),                        \
 			                                 StateResolver<decltype(rValue)>::getState(rValue));                       \

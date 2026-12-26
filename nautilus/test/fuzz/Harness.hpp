@@ -1250,14 +1250,12 @@ inline std::vector<Finding> checkOne(const uint8_t* data, size_t size) {
 /// anything else. See README.md "Known findings" for the write-up of each
 /// entry, and ReplayMain.cpp for the history of the entries since removed.
 ///
-/// The open entries, both only in programs of the extended grammar:
+/// The open entry, only in programs of the extended grammar:
 ///
-/// 1. The 0.3 pipeline (`tracing.nirTracer=false`) merges two assigned variables into one when `previous = last` stands
-///    between two assignments of `last` on different paths, as in `if (c) { old = q++; }` in a loop. The peers on the
-///    default pipeline and the NIR chain do not have the bug, so a wrong value is tolerated only from a peer that runs
-///    the 0.3 pipeline.
-/// 2. `val<bool> < *p` (and `<=`, `>`, `>=`) is recorded as an ordered comparison of bools, which the NIR verifier
-///    rejects; the value is right wherever the verifier does not run.
+/// - The 0.3 pipeline (`tracing.nirTracer=false`) merges two assigned variables into one when `previous = last` stands
+///   between two assignments of `last` on different paths, as in `if (c) { old = q++; }` in a loop. The peers on the
+///   default pipeline and the NIR chain do not have the bug, so a wrong value is tolerated only from a peer that runs
+///   the 0.3 pipeline.
 ///
 /// To tolerate an exception, match its message on prefix: RuntimeException
 /// (nautilus/exceptions/RuntimeException.cpp) appends a full stack trace.
@@ -1269,12 +1267,8 @@ inline bool isKnownFinding(const Finding& f) {
 		const char* env = std::getenv("NAUTILUS_FUZZ_STRICT");
 		return env != nullptr && std::string(env) == "1";
 	}();
-	if (strict || !f.extended) {
+	if (strict || !f.extended || f.exception) {
 		return false;
-	}
-	if (f.exception) {
-		return f.typeName == "bool" && f.what.find("NIR-V017") != std::string::npos &&
-		       f.what.find("bool allows only eq and ne") != std::string::npos;
 	}
 	return std::any_of(activeConfigs().begin(), activeConfigs().end(), [&](const Config& config) {
 		return config.backend == f.backend && config.label == f.config && usesLegacyTracer(config) &&

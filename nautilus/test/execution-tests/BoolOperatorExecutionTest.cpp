@@ -439,6 +439,40 @@ TEST_CASE("val<bool> operators: truth tables", "[bool]") {
 	});
 }
 
+TEST_CASE("val<bool> operators: elements in memory", "[bool]") {
+	// not only the value: an ordered comparison of bools in the IR is rejected by the verifier
+	testing::forEachBackend(
+	    [](NautilusEngine& engine) {
+		    auto compare = engine.registerFunction(+[](val<bool> a, val<const bool*> p, val<bool*> out) {
+			    out[0] = a < p[0];
+			    out[1] = a <= p[0];
+			    out[2] = a > p[0];
+			    out[3] = a >= p[0];
+			    out[4] = p[0] < a;
+			    out[5] = p[0] <= a;
+			    out[6] = p[0] > a;
+			    out[7] = p[0] >= a;
+			    out[8] = a == p[0];
+			    out[9] = p[0] != a;
+			    out[10] = p[0] < p[1];
+			    out[11] = p[0] >= p[1];
+			    out[12] = true > p[0];
+			    out[13] = p[0] <= false;
+		    });
+		    for (bool a : BOOLS) {
+			    for (bool b : BOOLS) {
+				    CAPTURE(a, b);
+				    const std::array<bool, 2> memory {b, a};
+				    std::array<bool, 14> got {};
+				    compare(a, memory.data(), got.data());
+				    CHECK(got == std::array<bool, 14> {a<b, a <= b, a> b, a >= b, b<a, b <= a, b> a, b >= a, a == b,
+				                                       b != a, b<a, b >= a, true> b, b <= false});
+			    }
+		    }
+	    },
+	    true, [](engine::Options& options) { options.setOption("ir.verifyAfterEachPass", true); });
+}
+
 TEST_CASE("val<bool> operators: promotion next to numbers", "[bool]") {
 	testing::forEachBackend([](NautilusEngine& engine) {
 		auto promotion =
