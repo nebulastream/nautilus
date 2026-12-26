@@ -29,6 +29,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         NoThrowInferenceIntegrationTest.cpp
         OptionalPassesTest.cpp
         MemoryIntrinsicExecutionTest.cpp
+        MixedTypesExecutionTest.cpp
         ModuleExplainTest.cpp
         ModuleImageTest.cpp
         ModuleLifecycleTest.cpp

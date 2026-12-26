@@ -12,6 +12,7 @@
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <cstdint>
+#include <ctime>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -126,37 +127,6 @@ val<int64_t> helperOutsideLoop(val<int64_t> a, val<int64_t> b) {
 	r = r + qualityHelper(r, a);
 	r = r + qualityHelper(r, b);
 	return r;
-}
-
-// a loop of 2 * STEPS operations whose sums all depend on the loop variable, and a helper that gets the same constant
-// from every caller
-constexpr int64_t SAME = 7;
-
-template <int STEPS>
-val<int64_t> unrolledLoop(val<int64_t> n) {
-	val<int64_t> r = 1;
-	for (val<int64_t> j = 0; j < n; j = j + 1) {
-		for (static_val<int> i = 0; i < STEPS; i++) {
-			r = r + j * i;
-		}
-	}
-	r = r + qualityHelper(r, val<int64_t>(SAME));
-	r = r + qualityHelper(r, val<int64_t>(SAME));
-	return r + qualityHelper(r, val<int64_t>(SAME));
-}
-
-template <int STEPS>
-int64_t unrolledLoopNative(int64_t n) {
-	uint64_t r = 1;
-	for (int64_t j = 0; j < n; ++j) {
-		for (int i = 0; i < STEPS; ++i) {
-			r += static_cast<uint64_t>(j * i);
-		}
-	}
-	for (int call = 0; call < 3; ++call) {
-		r += static_cast<uint64_t>(mixNative<LARGE>(static_cast<int64_t>(r), SAME));
-	}
-	return static_cast<int64_t>(r);
 }
 
 // recursive through its own handle
@@ -317,26 +287,6 @@ TEST_CASE("MLIR code: a large helper called from several places outside a loop i
 	REQUIRE(defines(ir, "qualityHelper"));
 }
 
-TEST_CASE("MLIR code: a large loop is compiled without constant propagation between functions") {
-	// The range analysis of LLVM's IPSCCP is quadratic in such a loop (LLVMIROptimizer, `hasLargeLoop`). The pass shows
-	// in the helper: it replaces a parameter that is the same constant in every call, and the parameter goes.
-	auto engine = NautilusEngine(mlirOptions());
-	const auto twoParameters = [](const std::string& ir) {
-		REQUIRE(callsOf(ir, "qualityHelper") == 3);
-		return linesWith(ir, {"define ", "@qualityHelper(", "%0", "%1"}) == 1;
-	};
-	SECTION("a small loop") {
-		auto function = engine.registerFunction(unrolledLoop<20>);
-		REQUIRE(function(9) == unrolledLoopNative<20>(9));
-		REQUIRE_FALSE(twoParameters(llvmIR(function)));
-	}
-	SECTION("a large loop") {
-		auto function = engine.registerFunction(unrolledLoop<400>);
-		REQUIRE(function(9) == unrolledLoopNative<400>(9));
-		REQUIRE(twoParameters(llvmIR(function)));
-	}
-}
-
 TEST_CASE("MLIR code: recursive helpers called in a loop") {
 	auto engine = NautilusEngine(mlirOptions());
 	auto function = engine.registerFunction(recursionInLoop);
@@ -355,6 +305,214 @@ TEST_CASE("MLIR code: a 64-bit access states its natural alignment") {
 	const auto ir = llvmIR(function, "before_llvm_optimization");
 	REQUIRE(linesWith(ir, {"load i64, ptr"}) != 0);
 	REQUIRE(linesWith(ir, {"load i64, ptr", "align 4"}) == 0);
+}
+
+namespace {
+
+/// The number of terms in the body of the loops below, read at trace time.
+int loopTerms = 0;
+
+/// Every term depends on the loop counter and on the sum of the terms before it.
+val<int64_t> sumOfTerms(val<int64_t> n, val<int64_t> start) {
+	val<int64_t> sum = 1;
+	for (val<int64_t> i = start; i < n; i = i + 1) {
+		for (static_val<int32_t> term = 0; term < loopTerms; ++term) {
+			sum = sum + i * int64_t {term + 3};
+		}
+	}
+	return sum;
+}
+auto sumOfTermsFunction = NautilusFunction {"sumOfTerms", sumOfTerms};
+
+int64_t sumOfTermsNative(int64_t n, int64_t start) {
+	int64_t sum = 1;
+	for (int64_t i = start; i < n; ++i) {
+		for (int64_t term = 0; term < loopTerms; ++term) {
+			sum += i * (term + 3);
+		}
+	}
+	return sum;
+}
+
+val<int64_t> sumFromZero(val<int64_t> n) {
+	return sumOfTerms(n, val<int64_t>(int64_t {0}));
+}
+
+val<int64_t> sumDown(val<int64_t> n) {
+	val<int64_t> sum = 1;
+	for (val<int64_t> i = 9; i > n; i = i - 1) {
+		for (static_val<int32_t> term = 0; term < loopTerms; ++term) {
+			sum = sum + i * int64_t {term + 3};
+		}
+	}
+	return sum;
+}
+
+/// The callee always starts at 3, which IPSCCP finds out.
+val<int64_t> sumFromConstantArgument(val<int64_t> n) {
+	return sumOfTermsFunction(n, val<int64_t>(int64_t {3})) +
+	       sumOfTermsFunction(n + int64_t {1}, val<int64_t>(int64_t {3}));
+}
+
+/// The loop never runs, which only the constant arguments of the call show.
+val<int64_t> sumOfNothing(val<int64_t> x) {
+	return sumOfTermsFunction(val<int64_t>(int64_t {3}), val<int64_t>(int64_t {5})) + x;
+}
+
+/// The inner loop starts at the counter of the outer one. Both are large, and use both counters.
+val<int64_t> sumNested(val<int64_t> n) {
+	val<int64_t> sum = 1;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		for (val<int64_t> j = i; j < n; j = j + 2) {
+			for (static_val<int32_t> term = 0; term < loopTerms; ++term) {
+				sum = sum + (j ^ (i * int64_t {term + 3}));
+			}
+		}
+		for (static_val<int32_t> term = 0; term < loopTerms; ++term) {
+			sum = sum ^ (i * int64_t {term + 5});
+		}
+	}
+	return sum;
+}
+
+int64_t sumNestedNative(int64_t n) {
+	int64_t sum = 1;
+	for (int64_t i = 0; i < n; ++i) {
+		for (int64_t j = i; j < n; j += 2) {
+			for (int64_t term = 0; term < loopTerms; ++term) {
+				sum += j ^ (i * (term + 3));
+			}
+		}
+		for (int64_t term = 0; term < loopTerms; ++term) {
+			sum ^= i * (term + 5);
+		}
+	}
+	return sum;
+}
+
+/// Three counters of different widths and steps, two of which wrap around. The product of `same` stays 7.
+val<uint64_t> sumOfWrappingCounters(val<uint64_t> n) {
+	val<uint64_t> sum = uint64_t {1};
+	val<uint32_t> down = uint32_t {5};
+	val<uint8_t> narrow = uint8_t {250};
+	val<uint64_t> same = uint64_t {7};
+	for (val<uint64_t> i = uint64_t {0}; i < n; i = i + uint64_t {1}) {
+		for (static_val<int32_t> term = 0; term < loopTerms; ++term) {
+			sum =
+			    sum + static_cast<val<uint64_t>>(down) * uint64_t(term + 3) + static_cast<val<uint64_t>>(narrow) * same;
+		}
+		down = down - uint32_t {3};
+		narrow = static_cast<val<uint8_t>>(narrow + uint8_t {1});
+		same = same + uint64_t {0};
+	}
+	return sum;
+}
+
+uint64_t sumOfWrappingCountersNative(uint64_t n) {
+	uint64_t sum = 1;
+	uint32_t down = 5;
+	uint8_t narrow = 250;
+	for (uint64_t i = 0; i < n; ++i) {
+		for (uint64_t term = 0; term < static_cast<uint64_t>(loopTerms); ++term) {
+			sum += uint64_t {down} * (term + 3) + uint64_t {narrow} * 7;
+		}
+		down -= 3;
+		++narrow;
+	}
+	return sum;
+}
+
+/// The CPU time to compile a loop of `loopTerms` terms with these LLVM passes, the least of three runs.
+double compileSeconds(const std::string& passes) {
+	auto options = mlirOptions();
+	options.setOption("dump.before_llvm_optimization", false);
+	options.setOption("dump.after_llvm_generation", false);
+	options.setOption("llvm.passPipeline", passes);
+	auto least = std::numeric_limits<double>::max();
+	for (int run = 0; run < 3; ++run) {
+		auto engine = NautilusEngine(options);
+		const auto start = std::clock();
+		auto function = engine.registerFunction(sumFromZero);
+		least = std::min(least, static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC);
+		REQUIRE(function(5) == sumOfTermsNative(5, 0));
+	}
+	return least;
+}
+
+} // namespace
+
+TEST_CASE("MLIR code: the counters of a large loop are only hidden while (IP)SCCP runs") {
+	auto options = mlirOptions();
+	const auto pipeline = GENERATE(as<std::string> {}, "", "default<O2>", "ipsccp", "function(sccp)");
+	if (!pipeline.empty()) {
+		options.setOption("llvm.passPipeline", pipeline);
+	}
+	loopTerms = GENERATE(3, 200);
+	INFO(pipeline << " with " << loopTerms << " terms");
+	auto engine = NautilusEngine(options);
+	SECTION("counting up") {
+		auto function = engine.registerFunction(sumFromZero);
+		for (const int64_t n : {-1, 0, 1, 2, 3, 100}) {
+			REQUIRE(function(n) == sumOfTermsNative(n, 0));
+		}
+		REQUIRE(linesWith(llvmIR(function), {"nautilus.hidden"}) == 0);
+	}
+	SECTION("counting down") {
+		auto function = engine.registerFunction(sumDown);
+		REQUIRE(function(9) == 1);
+		REQUIRE(function(-1) == sumOfTermsNative(10, 0));
+		REQUIRE(linesWith(llvmIR(function), {"nautilus.hidden"}) == 0);
+	}
+	SECTION("starting at an argument") {
+		auto function = engine.registerFunction(sumOfTerms);
+		REQUIRE(function(100, 7) == sumOfTermsNative(100, 7));
+		REQUIRE(linesWith(llvmIR(function), {"nautilus.hidden"}) == 0);
+	}
+	SECTION("a loop that never runs") {
+		auto function = engine.registerFunction(sumOfNothing);
+		REQUIRE(function(41) == 42);
+		const auto ir = llvmIR(function);
+		REQUIRE(linesWith(ir, {"nautilus.hidden"}) == 0);
+		if (pipeline == "ipsccp") {
+			// found across the call: nothing is left of the body
+			REQUIRE(linesWith(ir, {" = mul "}) == 0);
+		}
+	}
+	SECTION("nested loops") {
+		auto function = engine.registerFunction(sumNested);
+		for (const int64_t n : {0, 1, 2, 3, 12}) {
+			REQUIRE(function(n) == sumNestedNative(n));
+		}
+		REQUIRE(linesWith(llvmIR(function), {"nautilus.hidden"}) == 0);
+	}
+	SECTION("counters that wrap around") {
+		auto function = engine.registerFunction(sumOfWrappingCounters);
+		for (const uint64_t n : {0, 1, 2, 7, 300}) {
+			REQUIRE(function(n) == sumOfWrappingCountersNative(n));
+		}
+		REQUIRE(linesWith(llvmIR(function), {"nautilus.hidden"}) == 0);
+	}
+	SECTION("starting at an argument that is constant in all calls") {
+		auto function = engine.registerFunction(sumFromConstantArgument);
+		REQUIRE(function(20) == sumOfTermsNative(20, 3) + sumOfTermsNative(21, 3));
+		const auto ir = llvmIR(function);
+		REQUIRE(linesWith(ir, {"nautilus.hidden"}) == 0);
+		if (pipeline == "ipsccp") {
+			// the constant has replaced the argument in the callee
+			REQUIRE(linesWith(ir, {" = phi i64 ", "[ 3, "}) == 1);
+		}
+	}
+}
+
+TEST_CASE("MLIR code: the time of IPSCCP and SCCP is linear in the size of a loop") {
+	loopTerms = 3000;
+	// These passes fold the terms into one, so that little time goes into generating code. All of it is linear, and
+	// before the counters were hidden either SCCP pass in front of it took more than ten times as long as the rest
+	// together.
+	const std::string foldTerms = "function(reassociate,instcombine)";
+	const auto withoutSCCP = compileSeconds(foldTerms);
+	REQUIRE(compileSeconds("ipsccp," + foldTerms) < 4 * withoutSCCP);
+	REQUIRE(compileSeconds("function(sccp)," + foldTerms) < 4 * withoutSCCP);
 }
 
 #if defined(__x86_64__)
