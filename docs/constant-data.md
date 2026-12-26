@@ -25,4 +25,4 @@ Compared with tracing a pointer to the host array (`val<const uint8_t*>(kMasks)`
 * the module has no traced address in it, so it stays persistable (the data has `Literal` provenance).
 
 The elements must be trivially copyable and must not hold addresses: a data object has no relocations. Without tracing,
-`constData` returns the pointer it was given. It needs the NIR tracer (`tracing.nirTracer=true`, the default).
+`constData` returns the pointer it was given.

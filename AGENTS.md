@@ -1,8 +1,8 @@
 # AGENTS.md: working on Nautilus
 
 Nautilus is a tracing JIT compiler for C++: user code written with `val<T>`
-is executed once per explored path, the recorded trace becomes an SSA IR, the
-IR passes clean it up, and a backend turns it into executable code. It is
+is executed once per explored path, the recorded trace becomes an SSA IR (NIR),
+and a backend turns it into executable code. It is
 used for query compilation in NebulaStream. C++20; CMake + Ninja.
 
 This file is for agents and people changing Nautilus itself. Users of the
@@ -50,7 +50,6 @@ Test binaries (Catch2) under `build/<preset>/`:
 | `nautilus/test/execution-tests/nautilus-execution-tests` | end-to-end behavior on every built backend |
 | `nautilus/test/execution-tests/nautilus-tracing-tests` | reference dumps in `nautilus/test/data` (**Clang only**) |
 | `nautilus/test/tracing-tests/nautilus-tracing-unit-tests` | tracer internals |
-| `nautilus/test/ir-pass-tests/nautilus-ir-pass-tests` | each IR pass in isolation, and the NIR → 0.3 IR bridge |
 | `nautilus/test/val-tests/nautilus-value-tests` | `val<T>` semantics |
 | `nautilus/test/common/nautilus-common-tests` | arenas, exception transport, utilities |
 | `nautilus/test/nir-tests/nautilus-nir-tests` | NIR (0.4): data structures, verifier, text form, canonical form and hash, images, option registry, conformance corpus |
@@ -98,12 +97,13 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | Path | Content |
 |---|---|
 | `nautilus/include/nautilus/` | public API: `val.hpp` and `val_*.hpp`, `Engine.hpp`, `Module.hpp`, `options.hpp`, `region.hpp`, `static.hpp`, `select.hpp`, `function.hpp` |
-| `nautilus/src/nautilus/tracing/` | the tracers: `nir/` (the direct NIR tracer, the default) and the 0.3 `TraceContext`, `ExecutionTrace`, snapshots, tags (`tag/`), symbolic execution, trace → IR conversion (`phases/TraceToIRConversionPhase.cpp`; fallback) |
+| `nautilus/src/nautilus/tracing/` | the tracer (`nir/`), snapshots, tags (`tag/`), diagnostics, copy attribution |
+| `nautilus/src/nautilus/conversion/` | the trace (pre-SSA NIR) to SSA NIR |
+| `nautilus/src/nautilus/passes/` | the optional passes on NIR, legalization of extensions, bundles (see its `AGENTS.md`) |
 | `nautilus/src/nautilus/compiler/` | `CompilationPipeline`, `TieredCompiler` (tier 0 / tier 1 promotion), `Engine.cpp`, dumps and statistics |
-| `nautilus/src/nautilus/compiler/ir/` | the IR (`IRGraph`, `operations/`, `blocks/`) and its passes (`passes/`, run by `IRPassManager`) |
 | `nautilus/src/nautilus/compiler/backends/` | `asmjit` (x86-64, AArch64), `tbc` (threaded bytecode, optional copy-and-patch JIT), `mlir` (MLIR → LLVM), `cpp` (C++ source + system compiler) |
 | `nautilus/src/nautilus/link/` | named modules, linking by signature and guarantees, import slots, the lifecycle (13 §4.4; see `compiler/AGENTS.md`) |
-| `nautilus/src/nautilus/nir/` | NIR, the 0.4 IR: the engine's default pipeline traces to it and converts it (see its `AGENTS.md`); `compiler/NirToIR.cpp` is the temporary bridge to the 0.3 IR for `mlir` (`tbc`, `cpp` and `asmjit` compile the NIR) |
+| `nautilus/src/nautilus/nir/` | NIR, the IR: data structures, verifier, text form, images (see its `AGENTS.md`) |
 | `nautilus/include/nautilus/c/`, `nautilus/src/nautilus/api/c/` | the C API on `tracing/nir/ModuleRecorder`; `-DENABLE_C_API_SHARED_LIBRARY=ON` builds `libnautilus-c`, `-DENABLE_C_API_RUST_TEST=ON` tests it from Rust |
 | `plugins/rust/` | the Rust API on the C API (`docs/rust-api.md`); `-DENABLE_RUST_PLUGIN=ON` with `-DENABLE_C_API_SHARED_LIBRARY=ON` tests it |
 | `third_party/asmjit/` | vendored AsmJit with Nautilus patches, marked `[Nautilus]` |
@@ -117,7 +117,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 
 - **Options from the environment:** `NAUTILUS_OPTIONS="engine.backend=asmjit;dump.all=true"`
   layers options over every engine (`docs/options.md`).
-- **Dumps:** `dump.after_tracing`, `dump.after_ir_creation`, `dump.all`,
+- **Dumps:** `dump.after_nir_tracing`, `dump.after_nir_conversion`, `dump.all`,
   `dump.console=true` (to stdout), `dump.graph`; backend dumps such as
   `dump.after_asmjit_generation` and `dump.after_asmjit_assembly`.
 - **Statistics:** `engine.logStatistics=true` logs per-stage timings;
@@ -128,9 +128,6 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 - `NAUTILUS_DETERMINISTIC=1` makes two runs execute the same instructions (measurement only, `docs/options.md`).
 - `engine.backend=<x>` pins a single backend; without it the engine compiles
   tier 0 (`asmjit` where available) and promotes to MLIR in the background.
-- `tracing.nirTracer=false` compiles with the 0.3 pipeline (0.3 tracer and IR
-  passes) instead of the default NIR pipeline: use it to tell a bug of the new
-  front end from one of a backend, and for `dump.after_tracing` / the `ir.*` options.
 
 ## 7. Changes, commits, pull requests
 

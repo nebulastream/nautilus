@@ -52,7 +52,7 @@ nothing about vectors: a program without the plugin has no types, no operations 
 | `plugins/simd/src/vector/VectorsInMemory.*`, `plugins/simd/src/vector/VectorFunctions.*` | the expansion for `tbc`: vectors in slots of the frame and one call of a native function per operation. A new operation needs its function there |
 | `plugins/simd/src/backends/` | the lowerings for `mlir` (`vector` and LLVM intrinsics), x86-64 (AVX-512 and AVX2) and AArch64 (NEON) |
 | `plugins/simd/src/VectorRecorder.hpp` | which operations each method of `val<vec<T>>` records; `NamedOperations.cpp` has them by name for the C API (`simd.add_f32x8`), and Rust uses those |
-| `plugins/simd/src/vector.cpp`, `plugins/simd/src/VectorFallbacks.hpp` | `val<vec<T>>` on the recorder, and the fallbacks that it calls outside of a trace and in the 0.3 pipeline |
+| `plugins/simd/src/vector.cpp`, `plugins/simd/src/VectorFallbacks.hpp` | `val<vec<T>>` on the recorder, and the fallbacks that it calls outside of a trace |
 
 - **A new operation** needs: the row in the spec, `VectorOps.cpp`, a case in the reference evaluator of the tests
   (`plugins/simd/test/common/VectorEval.hpp`), an expansion, the lowerings with `VectorTarget::legal` (a lowering must do what
@@ -104,7 +104,7 @@ nothing about vectors: a program without the plugin has no types, no operations 
 
 It is not a backend: the required pass `gpu.partition` (`plugins/gpu/src/partition/`) finds the launches in the SSA NIR and moves
 the kernels, with the functions they call, into a device module. The host module goes on to the normal backend and calls
-the runtime. Kernels exist in the NIR pipeline only; with `tracing.nirTracer=false` a launch throws.
+the runtime.
 
 | Path | Content |
 |---|---|

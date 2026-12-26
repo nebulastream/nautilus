@@ -20,11 +20,14 @@ The guide is `docs/migration-0.3-to-0.4.md` in the Nautilus repository. Work in 
 4. **Arithmetic.** Look at each integer `/` and `%` on `val`s whose divisor can be 0. It throws
    `nautilus::ArithmeticException` now. Decide per place: test the divisor in the traced code, or catch the exception at
    the call. Casts from floating point saturate, and shift amounts are masked.
-5. **Dumps.** Tests that compare trace or IR text need new expected files.
+5. **Dumps and removed options.** Tests that compare trace or IR text need new expected files, from
+   `dump.after_nir_tracing` and `dump.after_nir_conversion`. Remove the options that `docs/options.md` lists under "Removed
+   options"; the engine warns about each one that is still set.
 6. **Plugins.** The old plugin classes are gone. Follow `plugins/AGENTS.md`; port one intrinsic with its native fallback
    first, run the tests on every backend, then add the backend handlers. Integer types have no sign: take it from the
    operation.
 7. **Test on all backends** the project uses, and with the default tiers.
 
-If a result differs, set `tracing.nirTracer=false` for that module. If the difference disappears, it comes from the new
-pipeline: reduce it to a small function and report it. Do not leave the option on; the old pipeline will be removed.
+If a result differs, run the function with `engine.compilation=false`, which interprets it, and on another backend. If only
+one backend differs, or the interpreter disagrees with all of them for a reason that is not in step 4, reduce it to a
+small function and report it.

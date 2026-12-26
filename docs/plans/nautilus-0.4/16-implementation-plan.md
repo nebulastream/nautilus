@@ -281,7 +281,7 @@ changes M4.2 and §2 step 2 as follows:
   their lowerings; PRs 7 and 8 replace backend and bridge together. A backend that has a NIR port says so with
   `CompilationBackend::compilesNir()`. Intrinsics need nothing: the 0.3 backends find them by address in the
   `IntrinsicRegistry`, and `tbc` calls their fallbacks as before.
-- **Nothing is deleted.** The 0.3 pipeline (`TraceContext`, `ExecutionTrace`, the trace-to-IR conversion, `compiler/ir/`
+- **Nothing is deleted** (done since, see M4.2). The 0.3 pipeline (`TraceContext`, `ExecutionTrace`, the trace-to-IR conversion, `compiler/ir/`
   with its passes) stays as the fallback `tracing.nirTracer=false` for one release, and so do `NirChain` (`nir-tbc`
   test backends, which check the mapping from the 0.3 trace) and `test/ir-pass-tests/`. They go with the last 0.3
   backend (PRs 7 and 8). The sources of no backend are excluded from the build.
@@ -1435,6 +1435,17 @@ checked at M4.2.
   includes a deleted header (a CI grep over the configured source set);
   the sources of switched-off components (§5) are excluded from the build
   and listed in the cut-over PR.
+- **Status:** done. PR 6 switched the engine over and kept the 0.3 pipeline as a fallback ("PR 6 status" in §4). It is
+  deleted since: the 0.3 tracer and trace, the trace-to-IR conversion, `compiler/ir/`, the bridge `NirToIR`, the 0.3
+  lowerings of all backends, `NirChain`, their options, and the tests that compared the two pipelines.
+  - A `CompilationUnit` carries the NIR module instead of an `IRGraph`.
+  - `dump.graph` and `dump.copySites` work on NIR, and the NIR dumps name the regions when the module records them.
+  - The removed options are listed in `docs/options.md`; setting one logs a warning.
+  - `test/data/*/nir` is what the direct tracer writes. The mapping of the 0.3 trace had written it before, with the same
+    SSA form but another numbering of blocks and values. The dumps of the 0.3 stages are deleted.
+  - `tools/asm-diff/loop-diff.py` compares with the recorded instruction counts of the 0.3 lowering
+    (`test/baselines/0.3/asm-loops.json`) instead of compiling with it.
+  - The playground and the VS Code extension read NIR.
 
 #### M4.3 `cpp` on NIR · S · deps: M4.0
 - **Builds:** printing from NIR; extension ops as expression templates or
@@ -1784,9 +1795,7 @@ checked at M4.2.
     the job to the required checks of `nautilus-0.4` is a repository setting and is still open;
   - the callgrind gate measures x86-64 only (the pinned image); AArch64 is covered by the execution tests of the
     `ubuntu-24.04-arm` leg and by no instruction-count gate;
-  - the 0.3 pipeline (`tracing.nirTracer=false`, `IRGraph`, the IR passes, `MLIRLoweringProvider`, `CPPLoweringProvider`,
-    the legacy test backends) is still in the tree as the fallback of one release (M4.2); the README says it is deleted
-    at the cut-over, so its deletion needs a decision by the owner;
+  - the 0.3 pipeline stayed in the tree as a fallback; it was deleted later, by a decision of the owner (M4.2);
   - the Caches bullet of 11 §6 (M5.7) and the other "Not done" items of M4.1–M4.9 above are unchanged by this item.
 
 ## 11. M5 Reuse
@@ -2114,8 +2123,8 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
   resolves (`Symbols.hpp`). **Tests:** `npm test` (protocol, arguments), `npm run test:e2e` (every tool against the real
   runner, the failure cases, and a finding made with `NAUTILUS_FUZZ_INJECT_FAULT`, a fault in the fuzzer's traced kernel, that
   reproduces from its image), `fuzz-replay-reproducer` in ctest; CI: `.github/workflows/playground-mcp.yml`, without MLIR.
-  **Not done:** the web UI still shows the 0.3 pipeline (the rest of the runner port of M4.2), and native functions of
-  the caller's own can be called from C++ input only.
+  The web UI shows the NIR stages since the 0.3 pipeline was deleted (M4.2). **Not done:** native functions of the
+  caller's own can be called from C++ input only.
 
 ## 12. M6 Semantics and extensions
 

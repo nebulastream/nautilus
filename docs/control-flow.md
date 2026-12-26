@@ -224,9 +224,7 @@ body must not outlive it. This includes the elements of a `std::vector<val<T>>` 
 them, and a moved `val` is a new one, created in the body (`NAUT-T004`). `reserve` the capacity before the construct, or
 let the vector grow outside it.
 
-**Without the NIR tracer.** Without tracing the lambdas run natively, and with the 0.3 tracer
-(`tracing.nirTracer=false`) the constructs trace as the native control flow they stand for. The exits work the same way
-in both.
+**Without tracing** (`engine.compilation=false`) the lambdas run natively, and the exits work the same way.
 
 **Generating constructs in a host loop.** Make the loop variable a `static_val`, so the operations of different
 iterations get different snapshots (as for any unrolled code).

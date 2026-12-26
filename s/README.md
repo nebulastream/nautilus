@@ -20,15 +20,14 @@ Calls the individual scripts below.
 
 ### `regenerate-trace-data.sh`
 
-Regenerates trace test references for every pipeline stage.
+Regenerates the trace references, the pre-SSA NIR of every traced test function.
 
 ```bash
-./s/regenerate-trace-data.sh
+./s/regenerate-trace-data.sh                # builds and uses build/dev
+./s/regenerate-trace-data.sh <build dir>
 ```
 
-Deletes the existing reference files under `nautilus/test/data/*/` and reruns tests to regenerate them. Raw execution traces (`tracing/`) live in `.trace` files; Nautilus IR dumps (`ir/`, `after_constant_folding/`, `after_empty_block_elim/`) live in `.nautilus` files.
-
-**Verify:** `cd build && ctest --test-dir nautilus -R "Trace Test" --output-on-failure`
+Runs `nautilus-tracing-tests` once to find the references that differ, deletes those, runs it again to write them, and a third time to verify. References that still match are not touched. In a build with `ENABLE_SHORT_CIRCUIT_BOOL` it updates the `.shortcircuit.nir` files.
 
 ---
 
@@ -58,9 +57,9 @@ Use these scripts when:
 
 ## Test Reference Structure
 
-**Trace tests:** `nautilus/test/data/{category}/{tracing,ir,after_constant_folding,after_empty_block_elim}/`
-- Categories: bool-tests, cast-tests, control-flow-tests, enum-tests, expression-tests, loop-tests, pointer-tests, regressions, runtime-call-tests, static-loop-tests
-- Raw execution traces (`tracing`) use the `.trace` extension; Nautilus IR dumps (`ir`, `after_constant_folding`, `after_empty_block_elim`) use the `.nautilus` extension
+**Trace tests:** `nautilus/test/data/{category}/nir/*.nir`
+- One category per group of test functions: bool-tests, cast-tests, control-flow-tests, loop-tests, …
+- The pre-SSA NIR of the function; `nautilus-nir-opt` reads it
 
 **LLVM IR tests:** `nautilus/test/llvm-ir-test/reference-ir/*.ll`
 - Normalized LLVM IR files (machine-specific attributes removed)
