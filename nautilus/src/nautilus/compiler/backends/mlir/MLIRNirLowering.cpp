@@ -734,9 +734,9 @@ private:
 	}
 
 	/// A call of the function at address `callee`. A `leading` argument is passed before `args` (the target of a
-	/// thunk); `nativeAbi` states the extension of narrow arguments, for a callee that is native code.
+	/// thunk).
 	M::Value emitIndirectCall(M::Value callee, const nir::SignatureRecord& sig, llvm::ArrayRef<M::Value> args,
-	                          uint32_t unwind, M::Value leading = M::Value(), bool nativeAbi = false) {
+	                          uint32_t unwind, M::Value leading = M::Value()) {
 		const auto results = resultTypes(sig);
 		M::Type resultType = results.empty() ? static_cast<M::Type>(M::LLVM::LLVMVoidType::get(&ctx_)) : results[0];
 		llvm::SmallVector<M::Type> parameters;
@@ -751,8 +751,8 @@ private:
 		}
 		operands.append(args.begin(), args.end());
 		auto functionType = M::LLVM::LLVMFunctionType::get(resultType, parameters);
-		const M::ArrayAttr argumentAttributes =
-		    nativeAbi ? nativeArgumentAttributes(sig, static_cast<bool>(leading)) : M::ArrayAttr {};
+		// the callee may be a native function, which relies on the caller to extend its narrow arguments
+		const M::ArrayAttr argumentAttributes = nativeArgumentAttributes(sig, static_cast<bool>(leading));
 		if (isPad(unwind)) {
 			auto* current = builder_.getInsertionBlock();
 			auto* region = current->getParent();
@@ -800,10 +800,10 @@ private:
 		    /*isInvariant=*/false, /*isInvariantGroup=*/false, M::LLVM::AtomicOrdering::acquire);
 		if (unwind != nir::NO_UNWIND) {
 			if (void* thunk = host_.imports->frameThunk(callee.target)) {
-				return emitIndirectCall(pointerConstant(thunk), sig, args, unwind, entry, true);
+				return emitIndirectCall(pointerConstant(thunk), sig, args, unwind, entry);
 			}
 		}
-		return emitIndirectCall(entry, sig, args, unwind, M::Value(), true);
+		return emitIndirectCall(entry, sig, args, unwind);
 	}
 
 	// ---- instructions ---------------------------------------------------------------------------------------
