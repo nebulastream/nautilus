@@ -1315,10 +1315,8 @@ TEST_CASE("AsmJit rotations: counters and differential correctness") {
 			REQUIRE(off(x, y) == r);
 		}
 	}
-#if defined(__x86_64__) || defined(_M_X64)
 	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.rotations") == 2);
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.rotations") == nullptr);
-#endif
 }
 
 TEST_CASE("AsmJit float selects: differential correctness") {

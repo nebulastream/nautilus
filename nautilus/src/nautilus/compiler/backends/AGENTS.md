@@ -274,7 +274,7 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - `A64NirLowering.cpp` has the compare fusion, if conversion, constant division and the single read of the exception
   frame. An `and` / `or` of compares is a chain of `ccmp` / `fccmp` (`kChain`), of any compares, not only of ranges. The extension of an `i32` index belongs to the address there (`kExtendedIndex`: `[x0, w1, sxtw #3]`), which is
   why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains, bit
-  tests (`tst`, `tbz`), rotations (`ror`).
+  tests (`tst`, `tbz`). Rotations are `ror` (`markRotation`; `rotateHash` has two instructions less per iteration).
 - AArch64 code runs in an x86-64 session under QEMU: `apt-get install qemu-user-static g++-14-aarch64-linux-gnu`, a
   toolchain file with `CMAKE_SYSTEM_NAME Linux`, `CMAKE_SYSTEM_PROCESSOR aarch64`, clang-21 with
   `CMAKE_<LANG>_COMPILER_TARGET aarch64-linux-gnu` (C, CXX, ASM), `CMAKE_CXX_FLAGS_INIT

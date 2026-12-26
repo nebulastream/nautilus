@@ -136,6 +136,7 @@ constexpr uint8_t kExtendedIndex = 8; ///< the extension of a 32-bit index that 
 constexpr uint8_t kEmitsCompare = 1; ///< a `condbr` or `select` that emits the compare of its condition itself
 constexpr uint8_t kNotEmitted = 2;   ///< a compare (or a chain of them) that its user emits
 constexpr uint8_t kChain = 4;        ///< an `and` / `or` of compares that is emitted as conditional compares
+constexpr uint8_t kRotate = 8;       ///< an `or` / `xor` of two shifts that is a rotation
 
 /// What a conditional compare continues: the value of the compares before it, and how the next one joins them.
 struct Chained {
@@ -165,7 +166,8 @@ struct Fn {
 	std::vector<uint8_t> signExtended; ///< a narrow value whose load extended it to 64 bits
 	std::vector<uint64_t> constBits;
 	std::vector<uint32_t> soleUser;    ///< for a value with one use: the instruction that uses it
-	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare
+	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare; also
+	                                   ///< kNotEmitted on the shifts of a rotation (kRotate)
 	std::vector<uint32_t> preds;       ///< the number of edges into each block
 	std::vector<uint8_t> converted;    ///< a block that was lowered into the branch that enters it (tryConvertIf)
 	uint32_t pendingChecks = 0;        ///< the calls after which a pending exception is looked for
@@ -240,6 +242,7 @@ public:
 		}
 		if (statistics_ != nullptr && constFolding_) {
 			statistics_->add("asmjit.lowering.foldedImmediates", foldedImmediates_);
+			statistics_->add("asmjit.lowering.rotations", rotations_);
 		}
 		if (statistics_ != nullptr && addressFusion_) {
 			statistics_->add("asmjit.lowering.fusedAddresses", fusedAddresses_);
@@ -312,7 +315,7 @@ private:
 	     inlining_ = true, loopRotation_ = true, invariantHoisting_ = true, tailDuplication_ = true,
 	     constantDivision_ = true, ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
-	int64_t chainedCompares_ = 0;
+	int64_t chainedCompares_ = 0, rotations_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
 	        hoistedInvariants_ = 0, duplicatedTails_ = 0, fusedSelects_ = 0, constantDivisions_ = 0, convertedIfs_ = 0;
 
@@ -1137,7 +1140,9 @@ private:
 
 	void lowerBitwise(N op, uint32_t id, const nir::Inst& inst) {
 		if (const auto fused = F().fusedCompare[id]; fused != 0) {
-			if ((fused & kNotEmitted) == 0) {
+			if (fused == kRotate) {
+				lowerRotation(id, inst);
+			} else if ((fused & kNotEmitted) == 0) {
 				const auto test = emitCondition(id, false);
 				cc.cset(defGp(id).w(), Imm(static_cast<uint32_t>(test.cond)));
 			}
@@ -1164,6 +1169,17 @@ private:
 		}
 	}
 
+	/// The rotation that `id` and its two shifts are (markRotation).
+	void lowerRotation(uint32_t id, const nir::Inst& inst) {
+		const auto& shift = F().insts[inst.a];
+		const unsigned bits = bitsOf(static_cast<TypeId>(inst.type));
+		const auto amount = static_cast<uint32_t>(*constOf(shift.b) & (bits - 1));
+		const uint32_t right = static_cast<N>(shift.op) == N::Shr ? amount : bits - amount;
+		const Gp source = gp(shift.a);
+		cc.ror(view(defGp(id), bits), view(source, bits), Imm(right));
+		++rotations_;
+	}
+
 	void lowerNot(N op, uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
 		const unsigned ow = opBitsOf(t);
@@ -1179,6 +1195,9 @@ private:
 	// ---- shifts -----------------------------------------------------------------------------------------------
 
 	void lowerShift(N op, uint32_t id, const nir::Inst& inst) {
+		if (F().fusedCompare[id] != 0) {
+			return; // part of a rotation
+		}
 		const auto t = static_cast<TypeId>(inst.type);
 		const unsigned bits = bitsOf(t);
 		const unsigned ow = opBitsOf(t);
@@ -1505,6 +1524,36 @@ private:
 		return {Imm(flagsFor(cond, !chained.isAnd)), Imm(static_cast<uint32_t>(compareIf))};
 	}
 
+	/// Whether `r` is computed for `user` alone, in its block, and has not been folded into something else.
+	bool belongsTo(Ref r, uint32_t user) const {
+		return nir::isValueRef(r) && f_->soleUser[r] == user && f_->blockOf[r] == f_->blockOf[user] &&
+		       f_->deferred[r] == 0 && f_->fusedCompare[r] == 0;
+	}
+
+	/// Marks `(x << c) | (x >> (width - c))`, or with `^`, where the right shift is logical: hash functions rotate.
+	void markRotation(uint32_t id, const nir::Inst& inst) {
+		auto& f = F();
+		const auto t = static_cast<TypeId>(inst.type);
+		if (!constFolding_ || (t != TypeId::I32 && t != TypeId::I64) || inst.a == inst.b || !belongsTo(inst.a, id) ||
+		    !belongsTo(inst.b, id)) {
+			return;
+		}
+		const auto &a = f.insts[inst.a], &b = f.insts[inst.b];
+		const bool aIsLeft = static_cast<N>(a.op) == N::Shl;
+		const auto &left = aIsLeft ? a : b, &right = aIsLeft ? b : a;
+		if (static_cast<N>(left.op) != N::Shl || static_cast<N>(right.op) != N::Shr || (right.flags & 1) == 0 ||
+		    left.a != right.a) {
+			return;
+		}
+		const auto up = constOf(left.b), down = constOf(right.b);
+		const unsigned bits = bitsOf(t);
+		if (!up.has_value() || !down.has_value() || (*up & (bits - 1)) + (*down & (bits - 1)) != bits) {
+			return;
+		}
+		f.fusedCompare[inst.a] = f.fusedCompare[inst.b] = kNotEmitted;
+		f.fusedCompare[id] = kRotate;
+	}
+
 	/// The compare of `cmp`: flags under a condition, or a register tested against zero for an `eq`/`ne` with zero.
 	Test emitIntegerCompare(const nir::Inst& cmp, bool allowZeroTest, const Chained* chained = nullptr) {
 		unsigned predicate = cmp.flags & 7;
@@ -1706,13 +1755,16 @@ private:
 		return static_cast<N>(only.op) == N::CondBr && only.a == id ? target.first : nir::NONE;
 	}
 
-	/// Marks the branches that emit their compare themselves; needs `f_` to be the function.
+	/// Marks the branches that emit their compare themselves, and what else several instructions are emitted as; needs
+	/// `f_` to be the function.
 	void markFusedCompares() {
 		auto& f = F();
 		for (uint32_t id = 0; id < f.insts.size(); ++id) {
 			const auto op = static_cast<N>(f.insts[id].op);
 			if ((op == N::And || op == N::Or) && branchFusion_) {
 				findChain(id);
+			} else if (op == N::BOr || op == N::BXor) {
+				markRotation(id, f.insts[id]);
 			}
 			if (op != N::Cmp && f.fusedCompare[id] != kChain) {
 				continue;
