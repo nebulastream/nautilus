@@ -368,6 +368,7 @@ TEST_CASE("Modules - the promotion of an exporter is seen by its importers") {
 	TieredCompilationConfig config;
 	config.tier0.backend = tier0;
 	config.tier1.backend = tier1;
+	config.policy = PromotionPolicy::manual; // eager, it may end before the test has read what it replaces
 	common::ArenaPool traceArenaPool;
 	common::ArenaPool irArenaPool;
 	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
@@ -390,7 +391,9 @@ TEST_CASE("Modules - the promotion of an exporter is seen by its importers") {
 	REQUIRE(check(1) == 4);
 	REQUIRE_THROWS_AS(check(-1), std::runtime_error);
 
-	engine.waitForPromotions();
+	REQUIRE(library.promote());
+	REQUIRE(compiled.promote());
+	REQUIRE(engine.waitForPromotions());
 
 	// the exporter runs other code now, the slot names it, and the importer (itself promoted) still computes the same
 	REQUIRE(library.getExecutable() != libraryTier0);
