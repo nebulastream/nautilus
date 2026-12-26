@@ -100,6 +100,12 @@ static bool secondOperandInMemoryNeedsImm(InstId id) noexcept {
   }
 }
 
+// [Nautilus] `bt mem, reg` reads the bit string that starts at `mem`: an amount that is not masked selects a bit outside
+// of the operand, where `bt reg, reg` takes it modulo the width. So the register must not become its spill slot.
+static inline bool isBitOffsetInMemory(InstId instId, uint32_t opIndex, const Operand* opArray) noexcept {
+  return instId == Inst::kIdBt && opIndex == 0 && !opArray[1].isImm();
+}
+
 class RACFGBuilder : public RACFGBuilderT<RACFGBuilder> {
 public:
   Arch _arch;
@@ -214,7 +220,8 @@ public:
             return;
           shape.flags |= RATiedFlags::kX86_Gpb;
         }
-        if (!hasRmFeature || (i == 1 && opCount == 3 && !opArray[2].isImm() && secondOperandInMemoryNeedsImm(inst->id())))
+        if (!hasRmFeature || isBitOffsetInMemory(inst->id(), i, opArray) ||
+            (i == 1 && opCount == 3 && !opArray[2].isImm() && secondOperandInMemoryNeedsImm(inst->id())))
           shape.flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
         shape.definedBytes = opRwInfo.writeByteMask() | opRwInfo.extendByteMask();
         shape.rmSize = opRwInfo.rmSize();
@@ -421,7 +428,8 @@ Error RACFGBuilder::onInst(InstNode* inst, InstControlFlow& cf, RAInstBuilder& i
             }
 
             // [Nautilus] (initShape() does the same)
-            if (i == 1 && opCount == 3 && !opArray[2].isImm() && secondOperandInMemoryNeedsImm(instId)) {
+            if (isBitOffsetInMemory(instId, i, opArray) ||
+                (i == 1 && opCount == 3 && !opArray[2].isImm() && secondOperandInMemoryNeedsImm(instId))) {
               flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
             }
 

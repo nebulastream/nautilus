@@ -119,6 +119,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"asmjit.enableConstantDivision", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableIfConversion", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableTailDuplication", OptionType::Bool, "true", true, {}},
+	    {"asmjit.enableBmi2", OptionType::Bool, "true", true, {}},
 	    {"specialization.foldAssumptions", OptionType::Bool, "true", true, {}},
 	    {"specialization.enabled", OptionType::Bool, "true", false, {}},
 	    {"specialization.background", OptionType::Bool, "true", false, {}},
