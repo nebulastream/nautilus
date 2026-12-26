@@ -16,29 +16,133 @@ namespace nautilus {
 
 namespace details {
 
+template <typename T>
+struct is_element_val_type : std::false_type {};
+template <typename T>
+struct is_element_val_type<val<T&>> : std::true_type {};
+
+/// True for a val<T&>: the reference to an element in memory that `*p`, `p[i]` and `p.get(&S::field)` return.
+template <typename T>
+concept is_element_val = is_element_val_type<std::remove_cvref_t<T>>::value;
+
+template <typename T>
+struct is_scalar_val_type : std::false_type {};
+template <typename T>
+struct is_scalar_val_type<val<T>> : std::is_scalar<T> {
+	using type = T;
+};
+
+/// A pointer, raw or a val. (An element of pointer type is not one.)
+template <typename T>
+struct is_pointer_operand : std::is_pointer<T> {};
+template <typename T>
+struct is_pointer_operand<val<T>> : std::is_pointer<T> {};
+
+/// Values C++ converts to an arithmetic operand: a literal, an unscoped enum or a static_val.
+template <typename T>
+concept is_arithmetic_literal =
+    std::is_arithmetic_v<literal_raw_t<T>> || (std::is_enum_v<T> && std::is_convertible_v<T, int>);
+
+/// The other operand of an operator on an element of type @p Element: another element, a val of a scalar, a literal, a
+/// pointer, or an object that converts to Element. Anything else (a stream, a vector) has operators of its own, and so
+/// does a pointer that is offset by an integral element.
+template <typename Operand, typename Element>
+concept is_element_operand =
+    (std::is_pointer_v<Element> || !is_pointer_operand<Operand>::value) &&
+    (is_element_val<Operand> || is_scalar_val_type<Operand>::value || is_arithmetic_literal<Operand> ||
+     std::is_scalar_v<Operand> || std::is_convertible_v<Operand, Element>);
+
 /// Whether `element OP operand` converts the operand to the type of the element and computes in it (for the operand of
 /// a `val<Element&>`, a value of type @p Operand or a val of it). Otherwise the operand has to keep its type: converted
-/// to the element's, 1.5 would become 1 and 300 would become 44. Operands that are not arithmetic values (pointers,
-/// classes with a conversion operator) are always converted.
+/// to the element's, 1.5 would become 1 and 300 would become 44.
 template <typename Element, typename Operand>
 consteval bool converts_to_element() {
 	using Raw = literal_raw_t<Operand>;
-	if constexpr (!std::is_arithmetic_v<Element> || !(std::is_arithmetic_v<Raw> || std::is_enum_v<Raw>) ) {
+	if constexpr (!std::is_arithmetic_v<Element> || std::is_same_v<Element, bool> ||
+	              !(std::is_arithmetic_v<Raw> || std::is_enum_v<Raw>) ) {
+		return false;
+	} else if constexpr (std::is_same_v<Raw, Element>) {
 		return true;
+	} else if constexpr (requires { +std::declval<Raw>(); }) {
+		return std::is_same_v<decltype(std::declval<Element>() + +std::declval<Raw>()), Element>;
 	} else {
-		return std::is_same_v<Raw, Element> ||
-		       std::is_same_v<decltype(std::declval<Element>() + +std::declval<Raw>()), Element>;
+		return false;
 	}
 }
 
-/// The arithmetic value of an operand that keeps its type: the one a static_val holds, or the promoted one of an enum.
-template <typename Operand>
-constexpr auto element_operand(const Operand& operand) {
-	using Raw = literal_raw_t<Operand>;
-	if constexpr (std::is_enum_v<Raw>) {
-		return +operand;
+/// Whether `element OP= operand` converts the val @p Operand to the type of the element, before the element is loaded.
+template <typename Element, typename Operand>
+consteval bool converts_val_operand() {
+	if constexpr (is_scalar_val_type<Operand>::value) {
+		using Raw = typename is_scalar_val_type<Operand>::type;
+		return std::is_arithmetic_v<Raw> && !std::is_same_v<Raw, Element> && converts_to_element<Element, Raw>();
 	} else {
-		return static_cast<Raw>(operand);
+		return false;
+	}
+}
+
+/// The value of an element, by one load. Any other operand is passed through.
+template <typename Operand>
+decltype(auto) loadElement(const Operand& operand) {
+	if constexpr (is_element_val<Operand>) {
+		return val<typename Operand::baseType>(operand);
+	} else {
+		return (operand);
+	}
+}
+
+/// The operand to combine with the loaded element of type @p Element. Elements and vals are passed through, an element
+/// without being loaded. A literal keeps its type (the one a static_val holds, the promoted one of an enum) unless
+/// @p Converts allows to convert it to the element's and C++ would do so too. Other objects are converted to the
+/// element's type, or are values of their own (pointers).
+template <typename Element, bool Converts, typename Operand>
+decltype(auto) elementOperand(const Operand& operand) {
+	if constexpr (is_element_val<Operand> || is_scalar_val_type<Operand>::value) {
+		return (operand);
+	} else if constexpr (is_arithmetic_literal<Operand>) {
+		if constexpr (Converts && converts_to_element<Element, Operand>()) {
+			return val<Element>(static_cast<Element>(operand));
+		} else if constexpr (std::is_enum_v<Operand>) {
+			return +operand;
+		} else {
+			return static_cast<literal_raw_t<Operand>>(operand);
+		}
+	} else if constexpr (std::is_convertible_v<Operand, Element>) {
+		return val<Element>(static_cast<Element>(operand));
+	} else {
+		return val<Operand>(operand);
+	}
+}
+
+/// What an operator on an element computes with: the type of loadElement(elementOperand(operand)).
+template <typename Element, bool Converts, typename Operand>
+using element_operand_t =
+    decltype(loadElement(elementOperand<Element, Converts>(std::declval<const std::remove_cvref_t<Operand>&>())));
+
+/// The operands of `!`, `&&` and `||` on elements: arithmetic ones. A pointer is not a condition, see base_ptr_val.
+template <typename T>
+struct is_condition_type : std::is_arithmetic<literal_raw_t<T>> {};
+template <typename T>
+struct is_condition_type<val<T>> : std::is_arithmetic<std::remove_reference_t<T>> {};
+template <typename T>
+concept is_condition = is_condition_type<T>::value;
+
+/// The truth value of a condition operand, `operand != 0`: a val<bool>, recorded without a branch, or a bool if C++
+/// knows it.
+template <is_condition Operand>
+decltype(auto) truthValue(const Operand& operand) {
+	if constexpr (std::is_same_v<Operand, val<bool>>) {
+		return (operand);
+	} else if constexpr (is_element_val<Operand>) {
+		if constexpr (std::is_same_v<typename Operand::baseType, bool>) {
+			return val<bool>(operand);
+		} else {
+			return truthValue(val<typename Operand::baseType>(operand));
+		}
+	} else if constexpr (is_scalar_val_type<Operand>::value) {
+		return operand != typename is_scalar_val_type<Operand>::type {0};
+	} else {
+		return static_cast<bool>(static_cast<literal_raw_t<Operand>>(operand));
 	}
 }
 
@@ -56,12 +160,24 @@ val<To> aliasingPointerCast(const val<From>& pointer) {
 
 } // namespace details
 
+/// A reference to an element in memory. It behaves like the `T&` of C++: reading it loads the element, assigning to it
+/// stores, and `a[i] = b[i]` copies the element. A reference cannot be made to refer to something else, so assigning
+/// through a const one is allowed, as it is through a `T&` member of a const object; a `val<const T&>` is read-only.
+///
+/// The operators at the end of this file compute with the loaded value; the ones that modify the element are members
+/// and return the reference, so that `(p[i] += 1) *= 2` works.
 template <is_nautilus_ref ValueType>
 class val<ValueType> : public val_base {
 public:
 	using baseType = std::remove_cvref_t<ValueType>;
 	using ref_less_type = std::remove_reference_t<ValueType>;
 	using ptrType = ref_less_type*;
+	static constexpr bool is_writable = !std::is_const_v<ref_less_type>;
+	static constexpr bool is_incrementable =
+	    is_writable && ((std::is_arithmetic_v<baseType> && !std::is_same_v<baseType, bool>) ||
+	                    (std::is_pointer_v<baseType> && !std::is_void_v<std::remove_pointer_t<baseType>>) );
+	/// The type of the 1 that an increment adds: the element's own, or a number of elements for a pointer.
+	using Step = std::conditional_t<std::is_pointer_v<baseType>, int32_t, baseType>;
 
 	[[nodiscard]] Type getType() const override {
 		return tracing::TypeResolver<baseType>::to_type();
@@ -120,135 +236,132 @@ public:
 		return static_cast<val<T>>(static_cast<val<baseType>>(*this));
 	}
 
+	/// A pointer element converts to another pointer type where the raw pointer does (`const T* q = pp[i]`).
+	template <class T>
+	    requires(std::is_pointer_v<T> && std::is_convertible_v<baseType, T> && !std::is_same_v<T, baseType>)
+	operator val<T>() const {
+		return static_cast<val<T>>(static_cast<val<baseType>>(*this));
+	}
+
+	/// Loads the element and converts it to a native bool, whether it is not 0: a traced branch (see
+	/// val<bool>::operator bool). There is none for a pointer element, as there is none for a val<T*>.
+	explicit operator bool() const
+	    requires std::is_arithmetic_v<baseType>
+	{
+		return static_cast<bool>(details::truthValue(*this));
+	}
+
 	val(const val&) = default;
 	val(val&&) = default;
 
 	/// `a[i] = b[i]` copies the element, as for a C++ reference: it does not make this one refer to the other.
-	void operator=(const val& other) {
-		*this = static_cast<val<baseType>>(other);
+	const val& operator=(const val& other) const
+	    requires is_writable
+	{
+		return *this = static_cast<val<baseType>>(other);
 	}
 
 	/// Stores @p value. Taken by reference: storing reads the value, it never needs a copy of it.
-	void operator=(const val<baseType>& value) {
+	const val& operator=(const val<baseType>& value) const
+	    requires is_writable
+	{
 #ifdef ENABLE_TRACING
 		if (tracing::inTracer()) {
 			tracing::traceBinaryOp(tracing::STORE, Type::v, ptr.state, value.state);
-			return;
+			return *this;
 		}
 #endif
 		auto rawPtr =
 		    details::RawValueResolver<typename std::remove_cvref_t<decltype((ptr))>::raw_type>::getRawValue(ptr);
-		*rawPtr =
-		    details::RawValueResolver<typename std::remove_cvref_t<decltype((value))>::raw_type>::getRawValue(value);
+		*rawPtr = details::RawValueResolver<baseType>::getRawValue(value);
+		return *this;
 	}
 
 	template <class T>
-	    requires std::is_convertible_v<T, baseType>
-	void operator=(val<T> other) {
-		*this = val<baseType> {other};
+	    requires(is_writable && std::is_convertible_v<T, baseType>)
+	const val& operator=(const val<T>& other) const {
+		return *this = val<baseType> {other};
 	}
 
 	template <class T>
-	    requires std::is_convertible_v<T, baseType>
-	void operator=(T other) {
-		if constexpr (tracing::same_nautilus_type<T, baseType>::value) {
-			*this = val<baseType> {other};
+	    requires(is_writable && std::is_convertible_v<T, baseType>)
+	const val& operator=(T other) const {
+		if constexpr (!std::is_arithmetic_v<T> || !std::is_arithmetic_v<baseType> || std::is_same_v<baseType, bool>) {
+			// converted by C++: a static_val, an enumerator, nullptr, a pointer, or a literal stored to a bool
+			return *this = val<baseType>(static_cast<baseType>(static_cast<details::literal_raw_t<T>>(other)));
+		} else if constexpr (tracing::same_nautilus_type<T, baseType>::value) {
+			return *this = val<baseType>(other);
 		} else {
-			*this = val<baseType> {val<T> {other}};
+			return *this = val<baseType> {val<T> {other}};
 		}
 	}
 
-	// The operators convert as those of C++: `ints[i] /= 1.5` divides doubles and converts the quotient, and
-	// `bytes[i] < 300` compares ints. An operand is converted to baseType first only where that is what C++ does
-	// (see converts_to_element). The val<T> operands below are taken by const reference, so an operand that is already
-	// a val is not copied. A val<U&> operand is still taken by value.
-#define BINARY_AND_ASSIGN_OPERATOR(OP)                                                                                 \
+	// The operators convert as those of C++: `ints[i] /= 1.5` divides doubles and converts the quotient. An operand is
+	// converted to baseType first only where that is what C++ does (see converts_to_element). An element operand is
+	// loaded before the one assigned to, as C++ evaluates the right side of an assignment first.
+#define NAUTILUS_ELEMENT_ASSIGNMENT(OP, CONVERTS)                                                                      \
 	template <class T>                                                                                                 \
-	    requires std::is_convertible_v<T, baseType>                                                                    \
-	void operator OP## = (T other) noexcept {                                                                          \
-		if constexpr (details::converts_to_element<baseType, T>()) {                                                   \
-			*this OP## = val<baseType>(other);                                                                         \
+	    requires(is_writable && details::is_element_operand<T, baseType> &&                                            \
+	             requires(const val& element, const T& other) { element = element OP other; })                         \
+	const val& operator OP## = (const T& other) const {                                                                \
+		if constexpr (details::is_element_val<T>) {                                                                    \
+			return *this OP## = val<typename T::baseType>(other);                                                      \
+		} else if constexpr (CONVERTS && details::converts_val_operand<baseType, T>()) {                               \
+			return *this = *this OP val<baseType> {other};                                                             \
 		} else {                                                                                                       \
-			*this = *this OP other;                                                                                    \
+			return *this = *this OP other;                                                                             \
 		}                                                                                                              \
-	}                                                                                                                  \
-	template <class T>                                                                                                 \
-	    requires(std::is_convertible_v<T, baseType> && !std::is_reference_v<T>)                                        \
-	void operator OP## = (const val<T>& other) noexcept {                                                              \
-		if constexpr (!std::is_same_v<T, baseType> && details::converts_to_element<baseType, T>()) {                   \
-			*this = *this OP val<baseType> {other};                                                                    \
-		} else {                                                                                                       \
-			*this = *this OP other;                                                                                    \
-		}                                                                                                              \
-	}                                                                                                                  \
-	template <class T>                                                                                                 \
-	    requires(std::is_convertible_v<T, baseType> && std::is_reference_v<T>)                                         \
-	void operator OP## = (val<T> other) noexcept {                                                                     \
-		*this OP## = val<std::remove_cvref_t<T>> {other};                                                              \
-	}                                                                                                                  \
-                                                                                                                       \
-	template <class T>                                                                                                 \
-	    requires std::is_convertible_v<T, baseType>                                                                    \
-	auto operator OP(T other) {                                                                                        \
-		if constexpr (details::converts_to_element<baseType, T>()) {                                                   \
-			return *this OP val<baseType>(other);                                                                      \
-		} else {                                                                                                       \
-			val<baseType> ourVal {*this};                                                                              \
-			return ourVal OP details::element_operand(other);                                                          \
-		}                                                                                                              \
-	}                                                                                                                  \
-	template <class T>                                                                                                 \
-	    requires(std::is_convertible_v<T, baseType> && !std::is_reference_v<T>)                                        \
-	auto operator OP(const val<T>& other) {                                                                            \
-		val<baseType> ourVal {*this};                                                                                  \
-		return ourVal OP other;                                                                                        \
-	}                                                                                                                  \
-	template <class T>                                                                                                 \
-	    requires(std::is_convertible_v<T, baseType> && std::is_reference_v<T>)                                         \
-	auto operator OP(val<T> other) {                                                                                   \
-		val<baseType> ourVal {*this};                                                                                  \
-		return ourVal OP other;                                                                                        \
 	}
 
-	BINARY_AND_ASSIGN_OPERATOR(+)
-	BINARY_AND_ASSIGN_OPERATOR(-)
-	BINARY_AND_ASSIGN_OPERATOR(*)
-	BINARY_AND_ASSIGN_OPERATOR(/)
-	BINARY_AND_ASSIGN_OPERATOR(%)
-	BINARY_AND_ASSIGN_OPERATOR(|)
-	BINARY_AND_ASSIGN_OPERATOR(&)
-	BINARY_AND_ASSIGN_OPERATOR(^)
+	NAUTILUS_ELEMENT_ASSIGNMENT(+, true)
+	NAUTILUS_ELEMENT_ASSIGNMENT(-, true)
+	NAUTILUS_ELEMENT_ASSIGNMENT(*, true)
+	NAUTILUS_ELEMENT_ASSIGNMENT(/, true)
+	NAUTILUS_ELEMENT_ASSIGNMENT(%, true)
+	NAUTILUS_ELEMENT_ASSIGNMENT(|, true)
+	NAUTILUS_ELEMENT_ASSIGNMENT(&, true)
+	NAUTILUS_ELEMENT_ASSIGNMENT(^, true)
+	NAUTILUS_ELEMENT_ASSIGNMENT(<<, false)
+	NAUTILUS_ELEMENT_ASSIGNMENT(>>, false)
 
-#define BINARY_COMPARISON_OPERATOR(OP)                                                                                 \
-	template <class T>                                                                                                 \
-	    requires std::is_convertible_v<T, baseType>                                                                    \
-	val<bool> operator OP(T other) {                                                                                   \
-		if constexpr (details::converts_to_element<baseType, T>()) {                                                   \
-			return *this OP val<baseType>(other);                                                                      \
-		} else {                                                                                                       \
-			val<baseType> ourVal {*this};                                                                              \
-			return ourVal OP details::element_operand(other);                                                          \
-		}                                                                                                              \
-	}                                                                                                                  \
-	template <class T>                                                                                                 \
-	    requires(std::is_convertible_v<T, baseType> && !std::is_reference_v<T>)                                        \
-	val<bool> operator OP(const val<T>& other) {                                                                       \
-		val<baseType> ourVal {*this};                                                                                  \
-		return ourVal OP other;                                                                                        \
-	}                                                                                                                  \
-	template <class T>                                                                                                 \
-	    requires(std::is_convertible_v<T, baseType> && std::is_reference_v<T>)                                         \
-	val<bool> operator OP(val<T> other) {                                                                              \
-		val<baseType> ourVal {*this};                                                                                  \
-		return ourVal OP other;                                                                                        \
+#undef NAUTILUS_ELEMENT_ASSIGNMENT
+
+	/// Increments and decrements load once and store once. As in C++, there is none for a bool.
+	const val& operator++() const
+	    requires is_incrementable
+	{
+		return *this = static_cast<val<baseType>>(*this) + Step {1};
 	}
 
-	BINARY_COMPARISON_OPERATOR(<)
-	BINARY_COMPARISON_OPERATOR(>)
-	BINARY_COMPARISON_OPERATOR(<=)
-	BINARY_COMPARISON_OPERATOR(>=)
-	BINARY_COMPARISON_OPERATOR(==)
-	BINARY_COMPARISON_OPERATOR(!=)
+	const val& operator--() const
+	    requires is_incrementable
+	{
+		return *this = static_cast<val<baseType>>(*this) - Step {1};
+	}
+
+	/// The postfix forms return the old value, not a reference.
+	val<baseType> operator++(int) const
+	    requires is_incrementable
+	{
+		val<baseType> old {*this};
+		*this = old + Step {1};
+		return old;
+	}
+
+	val<baseType> operator--(int) const
+	    requires is_incrementable
+	{
+		val<baseType> old {*this};
+		*this = old - Step {1};
+		return old;
+	}
+
+	/// `pp[i][j]`: loads the pointer element and accesses what it points to.
+	template <class IndexType>
+	    requires requires(const val<baseType>& pointer, IndexType&& index) { pointer[std::forward<IndexType>(index)]; }
+	auto operator[](IndexType&& index) const {
+		return static_cast<val<baseType>>(*this)[std::forward<IndexType>(index)];
+	}
 
 private:
 	val<ptrType> ptr;
@@ -901,100 +1014,123 @@ DEFINE_MIXED_PTR_COMPARISON(>=)
 
 #undef DEFINE_MIXED_PTR_COMPARISON
 
-template <>
-class val<bool&> : public val_base {
-public:
-	using baseType = std::remove_cvref_t<bool&>;
-	using ref_less_type = std::remove_reference_t<bool&>;
-	using ptrType = ref_less_type*;
-
-	[[nodiscard]] Type getType() const override {
-		return Type::b;
+// The operators of elements: they load the element and compute with its value, by the operators of val<T>. The operands
+// convert as those of C++: `bytes[i] < 300` compares ints. `val<T> OP element of T` is an operator of val_arith.hpp.
+//
+// CONVERTS: whether a literal on the right is converted to the element's type where C++ does so (see
+// converts_to_element). A shift does not convert its amount.
+// GATE is the operator the constraint checks: the same one for `==` and `!=`, since a `==` whose `!=` differs in its
+// constraint is also a candidate for reversed operands (P2468), and would beat the one of val_arith.hpp.
+#define NAUTILUS_ELEMENT_OPERATOR(OP, GATE, CONVERTS)                                                                  \
+	template <typename Element, typename Operand>                                                                      \
+	    requires(details::is_element_operand<Operand, std::remove_cv_t<Element>> &&                                    \
+	             requires(const val<std::remove_cv_t<Element>>& value,                                                 \
+	                      const details::element_operand_t<std::remove_cv_t<Element>, CONVERTS, Operand>& operand) {   \
+		             value GATE operand;                                                                               \
+	             })                                                                                                    \
+	auto inline operator OP(const val<Element&>& left, const Operand& right) {                                         \
+		using Value = std::remove_cv_t<Element>;                                                                       \
+		decltype(auto) operand = details::elementOperand<Value, CONVERTS>(right);                                      \
+		val<Value> value {left};                                                                                       \
+		return value OP details::loadElement(operand);                                                                 \
+	}                                                                                                                  \
+	template <typename Operand, typename Element>                                                                      \
+	    requires(!details::is_element_val<Operand> &&                                                                  \
+	             !(std::is_arithmetic_v<Element> && std::is_same_v<Operand, val<std::remove_cv_t<Element>>>) &&        \
+	             details::is_element_operand<Operand, std::remove_cv_t<Element>> &&                                    \
+	             requires(const details::element_operand_t<std::remove_cv_t<Element>, false, Operand>& operand,        \
+	                      const val<std::remove_cv_t<Element>>& value) { operand GATE value; })                        \
+	auto inline operator OP(const Operand& left, const val<Element&>& right) {                                         \
+		using Value = std::remove_cv_t<Element>;                                                                       \
+		decltype(auto) operand = details::elementOperand<Value, false>(left);                                          \
+		val<Value> value {right};                                                                                      \
+		return operand OP value;                                                                                       \
 	}
 
-	[[nodiscard]] TypeId getTypeId() const override {
-		return typeIdOf<val<bool&>>();
+NAUTILUS_ELEMENT_OPERATOR(+, +, true)
+NAUTILUS_ELEMENT_OPERATOR(-, -, true)
+NAUTILUS_ELEMENT_OPERATOR(*, *, true)
+NAUTILUS_ELEMENT_OPERATOR(/, /, true)
+NAUTILUS_ELEMENT_OPERATOR(%, %, true)
+NAUTILUS_ELEMENT_OPERATOR(|, |, true)
+NAUTILUS_ELEMENT_OPERATOR(&, &, true)
+NAUTILUS_ELEMENT_OPERATOR(^, ^, true)
+NAUTILUS_ELEMENT_OPERATOR(<<, <<, false)
+NAUTILUS_ELEMENT_OPERATOR(>>, >>, false)
+NAUTILUS_ELEMENT_OPERATOR(<, <, true)
+NAUTILUS_ELEMENT_OPERATOR(<=, <=, true)
+NAUTILUS_ELEMENT_OPERATOR(>, >, true)
+NAUTILUS_ELEMENT_OPERATOR(>=, >=, true)
+NAUTILUS_ELEMENT_OPERATOR(==, ==, true)
+NAUTILUS_ELEMENT_OPERATOR(!=, ==, true)
+
+#undef NAUTILUS_ELEMENT_OPERATOR
+
+#define NAUTILUS_ELEMENT_UNARY_OPERATOR(OP)                                                                            \
+	template <typename Element>                                                                                        \
+	    requires requires(const val<std::remove_cv_t<Element>>& value) { OP value; }                                   \
+	auto inline operator OP(const val<Element&>& element) {                                                            \
+		return OP static_cast<val<std::remove_cv_t<Element>>>(element);                                                \
 	}
 
-#ifdef ENABLE_TRACING
-	[[nodiscard]] tracing::TypedValueRef getState() const override {
-		return state;
+NAUTILUS_ELEMENT_UNARY_OPERATOR(+)
+NAUTILUS_ELEMENT_UNARY_OPERATOR(-)
+NAUTILUS_ELEMENT_UNARY_OPERATOR(~)
+NAUTILUS_ELEMENT_UNARY_OPERATOR(*)
+
+#undef NAUTILUS_ELEMENT_UNARY_OPERATOR
+
+/// `!p[i]` is `p[i] == 0`: a val<bool>, not a branch.
+template <typename Element>
+    requires std::is_arithmetic_v<Element>
+val<bool> inline operator!(const val<Element&>& element) {
+	const val<std::remove_cv_t<Element>> value {element};
+	if constexpr (is_bool<std::remove_cv_t<Element>>) {
+		return !value;
+	} else {
+		return value == std::remove_cv_t<Element> {0};
+	}
+}
+
+// As for val<bool>, `&&` and `||` evaluate both operands, unless ENABLE_SHORT_CIRCUIT_BOOL leaves them to the built-in
+// operators, which branch on operator bool (see val_bool.hpp).
+#ifndef ENABLE_SHORT_CIRCUIT_BOOL
+#define NAUTILUS_ELEMENT_LOGICAL_OPERATOR(OP)                                                                          \
+	template <typename Element, details::is_condition Operand>                                                         \
+	    requires std::is_arithmetic_v<Element>                                                                         \
+	val<bool> inline operator OP(const val<Element&>& left, const Operand& right) {                                    \
+		const val<bool>& truth = details::truthValue(left);                                                            \
+		return truth OP details::truthValue(right);                                                                    \
+	}                                                                                                                  \
+	template <details::is_condition Operand, typename Element>                                                         \
+	    requires(std::is_arithmetic_v<Element> && !details::is_element_val<Operand>)                                   \
+	val<bool> inline operator OP(const Operand& left, const val<Element&>& right) {                                    \
+		const auto& truth = details::truthValue(left);                                                                 \
+		return truth OP details::truthValue(right);                                                                    \
 	}
 
-	tracing::TypedValueRefHolder state;
-	val(bool ref) : state(tracing::TypedValueRef()), ptr(&ref) {
-	}
-	val(bool& ref, tracing::TypedValueRef TypedValueRef) : state(TypedValueRef), ptr(&ref) {
-	}
-	// See val<T&>: an rvalue pointer is adopted, an lvalue one copied.
-	val(const val<ptrType>& ptr, tracing::TypedValueRef ref) : state(ref), ptr(ptr) {
-	}
-	val(val<ptrType>&& ptr, tracing::TypedValueRef ref)
-	    : state(ref), ptr(details::RawValueResolver<ptrType>::getRawValue(ptr), ptr.state) {
-	}
-#else
-	val(bool ref) : ptr(&ref) {
-	}
-	val(const val<ptrType>& ptr) : ptr(ptr) {
-	}
-	val(val<ptrType>&& ptr) : ptr(details::RawValueResolver<ptrType>::getRawValue(ptr)) {
-	}
-#endif
+NAUTILUS_ELEMENT_LOGICAL_OPERATOR(&&)
+NAUTILUS_ELEMENT_LOGICAL_OPERATOR(||)
 
-	template <class T>
-	    requires std::is_convertible_v<T, baseType>
-	void operator=(T other) {
-		*this = val<baseType> {other};
+#undef NAUTILUS_ELEMENT_LOGICAL_OPERATOR
+#endif // !ENABLE_SHORT_CIRCUIT_BOOL
+
+/// select() with elements among its operands: loads them. (The other select() overloads load a bool condition.)
+template <typename Condition, typename TrueValue, typename FalseValue>
+    requires((details::is_element_val<Condition> && details::is_condition<Condition>) ||
+             std::is_convertible_v<const Condition&, val<bool>>) &&
+            (details::is_element_val<TrueValue> || details::is_element_val<FalseValue> ||
+             (details::is_element_val<Condition> && !std::is_convertible_v<const Condition&, val<bool>>) ) &&
+            is_val_type<TrueValue> && is_val_type<FalseValue> &&
+            std::is_same_v<std::remove_cvref_t<decltype(details::loadElement(std::declval<const TrueValue&>()))>,
+                           std::remove_cvref_t<decltype(details::loadElement(std::declval<const FalseValue&>()))>>
+auto select(const Condition& condition, const TrueValue& true_value, const FalseValue& false_value) {
+	if constexpr (details::is_element_val<Condition>) {
+		return select(details::truthValue(condition), details::loadElement(true_value),
+		              details::loadElement(false_value));
+	} else {
+		return select(condition, details::loadElement(true_value), details::loadElement(false_value));
 	}
-
-	template <class T>
-	    requires std::is_convertible_v<T, baseType>
-	void operator=(val<T> other) {
-		*this = val<baseType> {other};
-	}
-
-	val(const val&) = default;
-	val(val&&) = default;
-
-	/// See val<T&>: copies the element.
-	void operator=(const val& other) {
-		*this = static_cast<val<bool>>(other);
-	}
-
-	/// Stores @p value. Taken by reference: storing reads the value, it never needs a copy of it.
-	void operator=(const val<baseType>& value) {
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			tracing::traceBinaryOp(tracing::STORE, Type::v, ptr.state, value.state);
-			return;
-		}
-#endif
-		auto rawPtr = details::RawValueResolver<bool*>::getRawValue(ptr);
-		*rawPtr =
-		    details::RawValueResolver<typename std::remove_cvref_t<decltype((value))>::raw_type>::getRawValue(value);
-	}
-
-	operator val<baseType>() const {
-		// load
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			auto& ref = tracing::traceUnaryOp(tracing::LOAD, tracing::TypeResolver<baseType>::to_type(), ptr.state);
-			return val<baseType>(ref);
-		}
-#endif
-		auto rawPtr = details::RawValueResolver<bool*>::getRawValue(ptr);
-		return val<baseType>(*rawPtr);
-	}
-
-	/// Loads the referenced bool and converts it to a native bool: a traced branch (see val<bool>::operator bool)
-	explicit operator bool() {
-		val<bool> boolValue = *this;
-		return static_cast<bool>(boolValue);
-	}
-
-private:
-	val<bool*> ptr;
-	friend val<ptrType>;
-};
+}
 
 } // namespace nautilus

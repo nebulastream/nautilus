@@ -22,6 +22,10 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         DumpHelperTest.cpp
         ExplicitControlFlowTest.cpp
         ExtensionTypeTest.cpp
+        ElementAssignmentExecutionTest.cpp
+        ElementReferenceExecutionTest.cpp
+        ElementReferenceWideExecutionTest.cpp
+        ElementUsageExecutionTest.cpp
         EnumExecutionTest.cpp
         FunctionPtrExecutionTest.cpp
 		InvokeExceptionExecutionTest.cpp

@@ -18,6 +18,8 @@
 
 ### Added
 
+- Array elements (`p[i]`, `*p`, a `val<T&>`) take every operator of the value: with a literal on the left, shifts, unary
+  operators, `++` and `--`, `x &= p[i]`, and those of `bool` and pointer elements. Assignments return the reference.
 - A new intermediate representation, NIR, and a compiler pipeline on it. Tracing, conversion and all backends use it.
 - Explicit control flow: `If`, `While`, `For` (`nautilus/control_flow.hpp`).
 - Named modules that import functions of other modules, and inlining across modules.

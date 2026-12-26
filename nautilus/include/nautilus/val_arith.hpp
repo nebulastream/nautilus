@@ -577,35 +577,40 @@ auto& operator%=(val<LHS>& left, RHS right) {
 }
 
 template <typename LHS, typename RHS>
-    requires(is_integral<LHS> && (is_integral_val<RHS> || convertible_to_integral<RHS>) )
+    requires(is_integral<LHS> &&
+             (is_integral_val<RHS> || convertible_to_integral<RHS> || requires(val<LHS>& l, RHS r) { l = l | r; }))
 auto& operator|=(val<LHS>& left, RHS right) {
 	left = left | right;
 	return left;
 }
 
 template <typename LHS, typename RHS>
-    requires(is_integral<LHS> && (is_integral_val<RHS> || convertible_to_integral<RHS>) )
+    requires(is_integral<LHS> &&
+             (is_integral_val<RHS> || convertible_to_integral<RHS> || requires(val<LHS>& l, RHS r) { l = l ^ r; }))
 auto& operator^=(val<LHS>& left, RHS right) {
 	left = left ^ right;
 	return left;
 }
 
 template <typename LHS, typename RHS>
-    requires(is_integral<LHS> && (is_integral_val<RHS> || convertible_to_integral<RHS>) )
+    requires(is_integral<LHS> &&
+             (is_integral_val<RHS> || convertible_to_integral<RHS> || requires(val<LHS>& l, RHS r) { l = l & r; }))
 auto& operator&=(val<LHS>& left, RHS right) {
 	left = left & right;
 	return left;
 }
 
 template <typename LHS, typename RHS>
-    requires(is_integral<LHS> && (is_integral_val<RHS> || convertible_to_integral<RHS>) )
+    requires(is_integral<LHS> &&
+             (is_integral_val<RHS> || convertible_to_integral<RHS> || requires(val<LHS>& l, RHS r) { l = l << r; }))
 auto& operator<<=(val<LHS>& left, RHS right) {
 	left = left << right;
 	return left;
 }
 
 template <typename LHS, typename RHS>
-    requires(is_integral<LHS> && (is_integral_val<RHS> || convertible_to_integral<RHS>) )
+    requires(is_integral<LHS> &&
+             (is_integral_val<RHS> || convertible_to_integral<RHS> || requires(val<LHS>& l, RHS r) { l = l >> r; }))
 auto& operator>>=(val<LHS>& left, RHS right) {
 	left = left >> right;
 	return left;
