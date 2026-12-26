@@ -6,6 +6,7 @@ add_executable(nautilus-nir-tests
         VerifierModuleTest.cpp
         VerifierFunctionTest.cpp
         VerifierFlowTest.cpp
+        GraphTest.cpp
         PrinterTest.cpp
         ParserTest.cpp
         ConformanceTest.cpp
