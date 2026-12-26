@@ -122,6 +122,9 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
     are marked `alwaysinline` up to 1000 instructions (`inlineCallsInLoops`), all others follow LLVM's cost model.
   - `fptosi`/`fptoui` to a type whose bounds the float type represents exactly are spelled out on x86 as clamp, convert
     and select, since x86 has no vector form of the `.sat` intrinsics.
+  - IPSCCP and SCCP get large loops with the steps of the counters hidden (`mlir/LoopCounterHiding.cpp`). Their solver
+    is quadratic in a chain of operations that all use the counter, and finds nothing about a counter that runs on. The
+    start values stay visible: they show that a loop never runs.
   - Do not add `nsw`, `inbounds` or fast-math flags: integers and addresses wrap and floats are strict (13 §5.1).
 - **State reuse (#561):** `MLIRThreadState` keeps the `MLIRContext` (no thread pool unless `mlir.enableMultithreading`) and
   the `TargetMachine` of each (CPU, level) per thread, and the host is detected once per process; a worker that promotes many
