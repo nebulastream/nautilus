@@ -5,12 +5,14 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/nautilus_function.hpp"
+#include "nautilus/static.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <cstdint>
+#include <ctime>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -303,6 +305,122 @@ TEST_CASE("MLIR code: a 64-bit access states its natural alignment") {
 	const auto ir = llvmIR(function, "before_llvm_optimization");
 	REQUIRE(linesWith(ir, {"load i64, ptr"}) != 0);
 	REQUIRE(linesWith(ir, {"load i64, ptr", "align 4"}) == 0);
+}
+
+namespace {
+
+/// The number of terms in the body of the loops below, read at trace time.
+int loopTerms = 0;
+
+/// Every term depends on the loop counter and on the sum of the terms before it.
+val<int64_t> sumOfTerms(val<int64_t> n, val<int64_t> start) {
+	val<int64_t> sum = 1;
+	for (val<int64_t> i = start; i < n; i = i + 1) {
+		for (static_val<int32_t> term = 0; term < loopTerms; ++term) {
+			sum = sum + i * int64_t {term + 3};
+		}
+	}
+	return sum;
+}
+auto sumOfTermsFunction = NautilusFunction {"sumOfTerms", sumOfTerms};
+
+int64_t sumOfTermsNative(int64_t n, int64_t start) {
+	int64_t sum = 1;
+	for (int64_t i = start; i < n; ++i) {
+		for (int64_t term = 0; term < loopTerms; ++term) {
+			sum += i * (term + 3);
+		}
+	}
+	return sum;
+}
+
+val<int64_t> sumFromZero(val<int64_t> n) {
+	return sumOfTerms(n, val<int64_t>(int64_t {0}));
+}
+
+val<int64_t> sumDown(val<int64_t> n) {
+	val<int64_t> sum = 1;
+	for (val<int64_t> i = 9; i > n; i = i - 1) {
+		for (static_val<int32_t> term = 0; term < loopTerms; ++term) {
+			sum = sum + i * int64_t {term + 3};
+		}
+	}
+	return sum;
+}
+
+/// The callee always starts at 3, which IPSCCP finds out.
+val<int64_t> sumFromConstantArgument(val<int64_t> n) {
+	return sumOfTermsFunction(n, val<int64_t>(int64_t {3})) +
+	       sumOfTermsFunction(n + int64_t {1}, val<int64_t>(int64_t {3}));
+}
+
+/// The CPU time to compile a loop of `loopTerms` terms with these LLVM passes, the least of three runs.
+double compileSeconds(const std::string& passes) {
+	auto options = mlirOptions();
+	options.setOption("dump.before_llvm_optimization", false);
+	options.setOption("dump.after_llvm_generation", false);
+	options.setOption("llvm.passPipeline", passes);
+	auto least = std::numeric_limits<double>::max();
+	for (int run = 0; run < 3; ++run) {
+		auto engine = NautilusEngine(options);
+		const auto start = std::clock();
+		auto function = engine.registerFunction(sumFromZero);
+		least = std::min(least, static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC);
+		REQUIRE(function(5) == sumOfTermsNative(5, 0));
+	}
+	return least;
+}
+
+} // namespace
+
+TEST_CASE("MLIR code: the counters of a large loop are only hidden while (IP)SCCP runs") {
+	auto options = mlirOptions();
+	const auto pipeline = GENERATE(as<std::string> {}, "", "default<O2>", "ipsccp", "function(sccp)");
+	if (!pipeline.empty()) {
+		options.setOption("llvm.passPipeline", pipeline);
+	}
+	loopTerms = GENERATE(3, 200);
+	INFO(pipeline << " with " << loopTerms << " terms");
+	auto engine = NautilusEngine(options);
+	SECTION("counting up") {
+		auto function = engine.registerFunction(sumFromZero);
+		for (const int64_t n : {-1, 0, 1, 2, 3, 100}) {
+			REQUIRE(function(n) == sumOfTermsNative(n, 0));
+		}
+		REQUIRE(linesWith(llvmIR(function), {"nautilus.hidden"}) == 0);
+	}
+	SECTION("counting down") {
+		auto function = engine.registerFunction(sumDown);
+		REQUIRE(function(9) == 1);
+		REQUIRE(function(-1) == sumOfTermsNative(10, 0));
+		REQUIRE(linesWith(llvmIR(function), {"nautilus.hidden"}) == 0);
+	}
+	SECTION("starting at an argument") {
+		auto function = engine.registerFunction(sumOfTerms);
+		REQUIRE(function(100, 7) == sumOfTermsNative(100, 7));
+		REQUIRE(linesWith(llvmIR(function), {"nautilus.hidden"}) == 0);
+	}
+	SECTION("starting at an argument that is constant in all calls") {
+		auto function = engine.registerFunction(sumFromConstantArgument);
+		REQUIRE(function(20) == sumOfTermsNative(20, 3) + sumOfTermsNative(21, 3));
+		const auto ir = llvmIR(function);
+		REQUIRE(linesWith(ir, {"nautilus.hidden"}) == 0);
+		if (pipeline == "ipsccp") {
+			// the constant has replaced the argument in the callee
+			REQUIRE(linesWith(ir, {" = phi i64 ", "[ 3, "}) == 1);
+		}
+	}
+}
+
+TEST_CASE("MLIR code: the time of IPSCCP and SCCP is linear in the size of a loop") {
+	loopTerms = 3000;
+	// These passes fold the terms into one, so that little time goes into generating code. All of it is linear, and
+	// before the counters were hidden either SCCP pass in front of it took more than ten times as long as the rest
+	// together.
+	const std::string foldTerms = "function(reassociate,instcombine)";
+	const auto withoutSCCP = compileSeconds(foldTerms);
+	REQUIRE(compileSeconds("ipsccp," + foldTerms) < 4 * withoutSCCP);
+	REQUIRE(compileSeconds("function(sccp)," + foldTerms) < 4 * withoutSCCP);
 }
 
 #if defined(__x86_64__)
