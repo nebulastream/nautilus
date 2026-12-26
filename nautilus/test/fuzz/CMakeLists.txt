@@ -111,7 +111,7 @@ if (ENABLE_FUZZING OR ENABLE_FUZZER_REPLAY)
 	if (ENABLE_SIMD_PLUGIN AND ENABLE_BUILTIN_PLUGIN)
 		add_test(NAME fuzz-replay-smoke-extensions COMMAND nautilus-fuzz-replay)
 		set_tests_properties(fuzz-replay-smoke-extensions PROPERTIES
-				ENVIRONMENT "NAUTILUS_FUZZ_EXTENSIONS=1;NAUTILUS_FUZZ_ITERATIONS=500"
+				ENVIRONMENT "NAUTILUS_IR_VERIFY=1;NAUTILUS_FUZZ_EXTENSIONS=1;NAUTILUS_FUZZ_ITERATIONS=500"
 				LABELS fuzz TIMEOUT 1200)
 	endif ()
 	# the same smoke corpus with the verifier after every stage of both pipelines

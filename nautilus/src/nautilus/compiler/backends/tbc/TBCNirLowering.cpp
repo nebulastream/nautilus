@@ -1,6 +1,7 @@
 #include "nautilus/compiler/backends/tbc/TBCNirLowering.hpp"
 #include "nautilus/compiler/backends/ConstantDivision.hpp"
 #include "nautilus/compiler/backends/ControlFlowEdges.hpp"
+#include "nautilus/compiler/backends/LoopInvariants.hpp"
 #include "nautilus/compiler/backends/NativeClosure.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
 #include "nautilus/compiler/backends/tbc/TBCClosure.hpp"
@@ -18,6 +19,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <tuple>
@@ -110,11 +112,14 @@ public:
 
 		out_.code.reserve(insts_.size() + 8);
 		findIfs();
+		if (invariants_.findLoops(m_, insts_, blocks_)) {
+			invariants_.findIn(m_, insts_, blocks_);
+			if (program_.forJit) {
+				findCounters(); // the interpreter extends an index as part of the instruction that uses it
+			}
+		}
 		analyzeValues();
 		nearOffsets_ = (insts_.size() + inlinedInsts_) * 8 + m_.extra.size() * 4 < 32000;
-		if (program_.forJit) {
-			findCounters(); // the interpreter extends an index as part of the instruction that uses it
-		}
 		coalesceBlockArguments();
 		threadBlocks();
 
@@ -189,14 +194,30 @@ private:
 		// parameters and constants keep a register of their own, so no liveness over loops or unwind edges is needed.
 		bool localTemp;
 		bool pooled; // the register came from the pool and is not yet released
-		// Folding: an instruction that emits nothing, because each of its users reads its operands instead. Its users
-		// are all in its own block.
+		// Folding: an instruction that emits nothing, because each of its users reads its operands instead. If it has
+		// users in other blocks, neither it nor its operands are local.
 		bool folded;
 		bool isFloat;
 		uint8_t bits; // of an i32 value: how many of its low bits are read
 	};
 	std::unique_ptr<Value[]> values_;             // one per instruction, written by `analyzeValues`
 	static constexpr uint32_t kMaxClassSize = 16; // bounds the pairwise interference checks
+	/// `x >= lo && x <= hi`, or the `or` of the opposite: one comparison of `x - lo`.
+	struct RangeCheck {
+		uint32_t id = 0; // the `and` or `or`
+		// Of a chain `(rest && lower) && upper`: the `and` in parentheses, and a condition that is not part of the
+		// range.
+		uint32_t inner = nir::NONE;
+		nir::Ref rest = nir::NONE;
+		nir::Ref lower = 0, upper = 0; // the comparisons, in either order
+		nir::Ref x = 0;
+		uint64_t lo = 0, span = 0; // of the type of x
+		bool negated = false;
+	};
+	std::vector<RangeCheck> ranges_;     // by descending id
+	std::vector<uint32_t> splits_;       // descending: folded `and`s and `or`s whose branch jumps once per operand
+	bool foldsAcross_ = false;           // whether an instruction is folded into users in other blocks
+	LoopInvariants invariants_;          // what is computed at the end of the block that enters a loop
 	std::vector<uint32_t> lastPadEntry_; // block -> its last instruction that can continue at a landing pad, or 0
 
 	std::vector<uint32_t> blockLabel_;
@@ -443,6 +464,11 @@ private:
 		return static_cast<uint16_t>(values_[blocks_[block].first + index].reg);
 	}
 
+	/// Whether another block than its own computes `id`, ahead of a loop.
+	bool isHoisted(uint32_t id) const {
+		return !inlining_ && invariants_.contains(id);
+	}
+
 	bool inBlock(const nir::BlockRecord& block, uint32_t id) const {
 		return id >= block.first && id < block.first + block.count;
 	}
@@ -488,24 +514,23 @@ private:
 		return op == N::Load || op == N::Store;
 	}
 
-	/// Whether `id`, whose users are all in its own block, needs no instruction of its own: `ptr + constant` becomes
-	/// the offset of the loads and stores that use it, and the scaled (and widened) index of `ptr + index * size`
-	/// becomes the operand of one indexed-address instruction. The users must have been decided already.
-	bool foldsIntoUsers(const nir::BlockRecord& block, uint32_t id, const nir::Inst& inst,
-	                    std::span<const uint32_t> users) const {
+	/// Whether `id` needs no instruction of its own: `ptr + constant` becomes the offset of the loads and stores that
+	/// use it, and the scaled (and widened) index of `ptr + index * size` becomes the operand of one indexed-address
+	/// instruction. The users must have been decided already.
+	bool foldsIntoUsers(uint32_t id, const nir::Inst& inst, std::span<const uint32_t> users) const {
 		// `base + index`, whose base is an i64 as well as a pointer; at most one of its operands folds
 		auto addsToPointer = [&](const nir::Inst& add) {
 			const auto type = static_cast<TypeId>(add.type);
 			const nir::Ref other = add.a == id ? add.b : add.a;
 			return static_cast<N>(add.op) == N::Add && (type == TypeId::Ptr || type == TypeId::I64) &&
 			       (add.a == id) != (add.b == id) && !nir::isConstRef(other) &&
-			       !(other > id && values_[other].folded); // (one in front of `id` is not decided yet)
+			       !(other > id && isFoldedIndex(other)); // (one in front of `id` is not decided yet)
 		};
 		switch (static_cast<N>(inst.op)) {
 		case N::Add: {
 			nir::Ref base;
 			int64_t offset;
-			const unsigned elementSize = indexedElementSize(block, inst);
+			const unsigned elementSize = indexedElementSize(id, inst);
 			if (elementSize == 0 && !constantOffset(inst, base, offset)) {
 				return false;
 			}
@@ -516,12 +541,12 @@ private:
 					return false;
 				}
 				const auto type = op == N::Load ? static_cast<TypeId>(access.type) : typeOfRef(access.b);
-				return elementSize == 0 || (type != TypeId::Bool && nir::sizeOf(type) == elementSize);
+				return elementSize == 0 || nir::sizeOf(type) == elementSize;
 			});
 		}
 		case N::Cmp:
 			// a comparison that only selects: compare-and-select
-			return fusedOp(inst, false, Op::SELECT_EQ_i32) != Op::COUNT &&
+			return fusedOp(comparisonOf(inst), false, Op::SELECT_EQ_i32) != Op::COUNT &&
 			       std::ranges::all_of(users, [&](uint32_t user) {
 				       const nir::Inst& select = insts_[user];
 				       return static_cast<N>(select.op) == N::Select && select.a == id && select.b != id &&
@@ -583,10 +608,14 @@ private:
 		}
 		return bits;
 	}
+	/// Whether `r` is a cast that has the register of its operand.
+	bool isAliased(nir::Ref r) const {
+		return nir::isValueRef(r) && values_[r].folded && static_cast<N>(insts_[r].op) == N::Cast &&
+		       (isNarrowInteger(static_cast<TypeId>(insts_[r].type)) || isExtendedAlready(insts_[r]));
+	}
 	/// The value whose register holds `r`, which is another one for a cast that is an alias.
 	nir::Ref aliased(nir::Ref r) const {
-		while (nir::isValueRef(r) && values_[r].folded && static_cast<N>(insts_[r].op) == N::Cast &&
-		       isNarrowInteger(static_cast<TypeId>(insts_[r].type))) {
+		while (isAliased(r)) {
 			r = insts_[r].a;
 		}
 		return r;
@@ -600,47 +629,40 @@ private:
 		return {reg(base), static_cast<uint16_t>(offset)};
 	}
 
-	/// Whether all users of `index`, one of which is an addition to a pointer, are such additions in `block` that it is
-	/// sure to fold into: `x[i]` and `y[i]` often share the scaled index.
-	bool onlyOffsetsPointers(const nir::BlockRecord& block, uint32_t index) const {
+	/// Whether all users of the scaled index `index`, one of which is the addition to a pointer `user`, are such
+	/// additions that it is sure to fold into: `x[i]` and `y[i]` often share it.
+	bool onlyOffsetsPointers(uint32_t index, uint32_t user) const {
 		const auto users = uses_.users(index);
-		return users.size() == 1 ||
-		       (users.size() <= 4 && std::ranges::all_of(users, [&](uint32_t user) {
-			        const nir::Inst& add = insts_[user];
-			        const nir::Ref base = add.a == index ? add.b : add.a;
-			        if (!inBlock(block, user) || static_cast<N>(add.op) != N::Add || add.a == add.b ||
-			            static_cast<TypeId>(add.type) != TypeId::Ptr || !nir::isValueRef(base)) {
-				        return false;
-			        }
-			        // only one operand of an addition folds, so the other one must not be able to
-			        const auto op = static_cast<N>(insts_[base].op);
-			        return op != N::Mul && op != N::Shl && op != N::Cast;
-		        }));
+		return !isHoisted(index) && users.front() > index &&
+		       ((users.size() == 1 && users.front() == user) ||
+		        (users.size() <= 4 && std::ranges::all_of(users, [&](uint32_t other) {
+			         const nir::Inst& add = insts_[other];
+			         const nir::Ref base = add.a == index ? add.b : add.a;
+			         if (static_cast<N>(add.op) != N::Add || add.a == add.b ||
+			             static_cast<TypeId>(add.type) != TypeId::Ptr || !nir::isValueRef(base)) {
+				         return false;
+			         }
+			         // only one operand of an addition folds, so the other one must not be able to
+			         const auto op = static_cast<N>(insts_[base].op);
+			         return op != N::Mul && op != N::Shl && op != N::Cast;
+		         })));
 	}
 
-	/// The element size of the array if `inst` is `ptr + index * size` with an index that is sure to fold into the
-	/// loads and stores of the elements, else 0. The scaled index is only added to pointers, which makes it fold in its
-	/// turn.
-	unsigned indexedElementSize(const nir::BlockRecord& block, const nir::Inst& inst) const {
+	/// The size of the elements that `id`, `ptr + index * size`, can address as part of their loads and stores, else 0.
+	/// The scaled index is only added to pointers, which makes it fold in its turn.
+	unsigned indexedElementSize(uint32_t id, const nir::Inst& inst) const {
 		if (static_cast<TypeId>(inst.type) != TypeId::Ptr || nir::isConstRef(inst.a) || nir::isConstRef(inst.b)) {
 			return 0;
 		}
 		for (const auto index : {inst.b, inst.a}) {
-			if (index < block.first + block.argCount || !inBlock(block, index) || !onlyOffsetsPointers(block, index)) {
-				continue;
-			}
-			const int scale = scaleOf(insts_[index]);
-			if (scale >= 0) {
+			if (const int scale = scaleOf(insts_[index]); scale >= 0 && onlyOffsetsPointers(index, id)) {
 				return 1u << scale;
 			}
-			if (widensI32(insts_[index])) {
-				return 1;
-			}
 		}
-		return 0;
+		return 1; // two registers
 	}
 
-	/// The operands of `base + index` whose index is folded.
+	/// The operands of `base + index`, whose index may be folded.
 	struct IndexedAddress {
 		uint16_t base, index;
 		int kind;  // the type of the index: 0 i32, 1 ui32, 2 i64
@@ -648,27 +670,32 @@ private:
 	};
 	IndexedAddress indexedAddress(const nir::Inst& add) {
 		nir::Ref base = add.a, index = add.b;
-		if (nir::isValueRef(base) && values_[base].folded) {
+		if (isFoldedIndex(base)) {
 			std::swap(base, index);
 		}
-		int scale = scaleOf(insts_[index]);
-		if (scale >= 0) {
+		int scale = 0;
+		if (isFoldedIndex(index) && scaleOf(insts_[index]) >= 0) {
+			scale = scaleOf(insts_[index]);
 			index = insts_[index].a;
-		} else {
-			scale = 0; // a widened index of a byte array
 		}
 		int kind = 2;
-		if (values_[index].folded) {
-			if (!isExtendedAlready(insts_[index])) {
-				kind = (insts_[index].flags & 15) == 0 ? 0 : 1;
-			}
+		if (isFoldedIndex(index)) {
+			kind = (insts_[index].flags & 15) == 0 ? 0 : 1;
 			index = insts_[index].a;
 		}
 		return {reg(base), reg(index), kind, scale};
 	}
 
+	/// Whether `r` is a scaled or widened index that its users compute.
+	bool isFoldedIndex(nir::Ref r) const {
+		return nir::isValueRef(r) && values_[r].folded && !isAliased(r);
+	}
 	bool hasFoldedIndex(const nir::Inst& add) const {
-		return (nir::isValueRef(add.a) && values_[add.a].folded) || (nir::isValueRef(add.b) && values_[add.b].folded);
+		return isFoldedIndex(add.a) || isFoldedIndex(add.b);
+	}
+	/// Whether a folded address is the sum of two registers, not of one and a constant.
+	static bool isIndexed(const nir::Inst& add) {
+		return !nir::isConstRef(add.a) && !nir::isConstRef(add.b);
 	}
 
 	/// `base + index` whose index is folded: one indexed-address instruction.
@@ -694,7 +721,7 @@ private:
 		}
 		Instr& previous = out_.code.back();
 		const int load = previous.op - opIndex(Op::LOADX_i8_i32); // by index type, then by element type
-		const nir::Ref cast = nir::isValueRef(add.b) && values_[add.b].folded ? add.b : add.a;
+		const nir::Ref cast = isFoldedIndex(add.b) ? add.b : add.a;
 		const nir::Ref element = insts_[cast].a;
 		if (load < 0 || load >= 18 || load % 6 != 2 || uses_.useCount(cast) != 1 || uses_.useCount(element) != 1 ||
 		    static_cast<N>(insts_[element].op) != N::Load ||
@@ -708,37 +735,59 @@ private:
 
 	/// The indexed form of a load or store of type `type`; `op` is the first one of the family.
 	static Op indexedOp(Op op, int kind, TypeId type) {
-		const int index = familyIndex(type, false);
+		const int index = type == TypeId::Bool ? 0 : familyIndex(type, false);
 		return family(op, kind * 6 + (index >= 8 ? index - 4 : index));
 	}
 
 	// ---- lifetimes --------------------------------------------------------------------------------------------
 
-	/// Fills `values_` and `lastPadEntry_`. Users come after what they use, so one pass that goes backward through each
-	/// block sees them first. The use table lists them in order, so its ends tell the last one and whether all of them
-	/// are in the block, without another walk over the operands.
+	/// Fills `values_` and `lastPadEntry_`. Users come after what they use, so one pass that goes backward sees them
+	/// first. The use table lists them in order, so its ends tell the last one and whether all of them are in the
+	/// block, without another walk over the operands.
 	void analyzeValues() {
+		if (inlining_ || invariants_.empty()) {
+			analyzeValuesOf<false>();
+		} else {
+			analyzeValuesOf<true>();
+		}
+	}
+	/// `kHoists`: whether other blocks than their own compute some of the values. A test for each value that is never
+	/// true would take a few percent of the lowering.
+	template <bool kHoists>
+	void analyzeValuesOf() {
 		values_ = std::make_unique_for_overwrite<Value[]>(insts_.size());
 		lastPadEntry_.assign(blocks_.size(), 0);
-		for (uint32_t b = 0; b < blocks_.size(); ++b) {
+		foldsAcross_ = false;
+		const uint32_t* nextHoisted = kHoists ? &invariants_.ids().back() : nullptr;
+		uint32_t hoisted = kHoists ? *nextHoisted : nir::NONE; // the next one that the walk comes to
+		for (uint32_t b = static_cast<uint32_t>(blocks_.size()); b-- > 0;) {
 			const auto& block = blocks_[b];
 			const uint32_t firstInst = block.first + block.argCount;
-			bool folds = false; // whether an instruction of the block is folded
+			bool folds = foldsAcross_; // whether an instruction of the block is folded, or one that may use its values
 			bool truncates = false;
 			for (uint32_t id = block.first + block.count; id-- > block.first;) {
 				const nir::Inst& inst = insts_[id];
 				const auto users = uses_.users(id);
 				uint32_t lastUse = 0;
 				bool local = true;
+				const bool isAhead = kHoists && id == hoisted;
+				if (isAhead) [[unlikely]] {
+					hoisted = nextHoisted == invariants_.ids().data() ? nir::NONE : *--nextHoisted;
+				}
 				if (!users.empty()) {
 					lastUse = users.back();
-					local = users.front() >= block.first && lastUse < block.first + block.count;
+					local = users.front() >= block.first && lastUse < block.first + block.count && !isAhead;
 				}
 				if (folds && local) {
 					for (const auto user : users) {
 						lastUse = std::max(lastUse, values_[user].folded ? values_[user].lastUse : user);
+						local &= !values_[user].folded || values_[user].localTemp;
 					}
 				}
+				// (a value that a branch passes back to the loop around it has a user in front of it)
+				const auto isFoldable = [&] {
+					return !users.empty() && (local || (users.front() > id && !isAhead));
+				};
 				bool folded = false;
 				uint8_t bits = 32;
 				if (truncates && local && static_cast<TypeId>(inst.type) == TypeId::I32) {
@@ -748,29 +797,36 @@ private:
 					switch (static_cast<N>(inst.op)) {
 					case N::Add:
 						// (most have a user that is neither a load nor a store)
-						folded =
-						    local && lastUse != 0 && accessesMemory(lastUse) && foldsIntoUsers(block, id, inst, users);
+						folded = local && lastUse != 0 && accessesMemory(lastUse) && foldsIntoUsers(id, inst, users);
 						folds |= folded;
 						break;
 					case N::Mul:
 					case N::Shl:
-						folded =
-						    local && !users.empty() && scaleOf(inst) >= 0 && foldsIntoUsers(block, id, inst, users);
+						folded = isFoldable() && scaleOf(inst) >= 0 && foldsIntoUsers(id, inst, users);
 						folds |= folded;
+						foldsAcross_ |= folded && !local;
 						break;
 					case N::Cast:
-						folded =
-						    local && !users.empty() && (isAlias(inst, bits) || foldsIntoUsers(block, id, inst, users));
+						// (stitched code widens it once if it has users in several blocks)
+						folded = !users.empty() && ((local && isAlias(inst, bits)) ||
+						                            (widensI32(inst) && isFoldable() &&
+						                             (isExtendedAlready(inst) || ((local || !program_.forJit) &&
+						                                                          foldsIntoUsers(id, inst, users)))));
 						folds |= folded;
+						foldsAcross_ |= folded && !local;
 						truncates |= (inst.flags & 15) == 2;
 						break;
 					case N::Cmp:
-						// (the selects of a converted `if` compare by themselves)
 						folded = local && !users.empty() &&
-						         (ifRole_[b] == IfRole::Branches && fusesIntoBranch(id)
-						              ? true
-						              : foldsIntoUsers(block, id, inst, users));
+						         (foldsIntoCondition(block, id, inst, users) || foldsIntoUsers(id, inst, users));
 						folds |= folded;
+						break;
+					case N::And:
+					case N::Or:
+						if (local && !users.empty()) {
+							folded = foldsAsCondition(b, id, inst, users);
+							folds |= folded;
+						}
 						break;
 					case N::Call: {
 						const auto& callee = m_.callees.at(inst.a);
@@ -810,6 +866,288 @@ private:
 		}
 	}
 
+	// ---- conditions -------------------------------------------------------------------------------------------
+
+	bool isBranch(uint32_t id) const {
+		return static_cast<N>(insts_[id].op) == N::CondBr;
+	}
+
+	/// Whether there is a compare-and-branch for `cmp`: not for all comparisons of narrow values.
+	bool fusesIntoBranch(const nir::Inst& cmp) const {
+		return nir::sizeOf(typeOfRef(cmp.a)) >= 4 || fusedBranchOp(cmp, false) != Op::COUNT;
+	}
+
+	/// Whether a comparison is part of what its only user does: a branch, or an `and` or `or` that is a range check or
+	/// that a branch splits.
+	bool foldsIntoCondition(const nir::BlockRecord& block, uint32_t id, const nir::Inst& cmp,
+	                        std::span<const uint32_t> users) const {
+		if (users.size() != 1) {
+			return false;
+		}
+		const uint32_t user = users[0];
+		if (user == block.first + block.count - 1) {
+			return isBranch(user) && fusesIntoBranch(cmp);
+		}
+		const auto op = static_cast<N>(insts_[user].op);
+		if (op != N::And && op != N::Or) {
+			return false;
+		}
+		if (isSplit(user) && fusesIntoBranch(cmp)) {
+			return true;
+		}
+		const uint32_t outer = values_[user].localTemp && isInnerOfRange(user) ? uses_.users(user)[0] : user;
+		const auto* range = rangeOf(outer);
+		return range != nullptr && (range->lower == id || range->upper == id);
+	}
+
+	/// Whether the `and` or `or` `id`, whose users are all in its block, is the `RangeCheck::inner` of its only one.
+	bool isInnerOfRange(uint32_t id) const {
+		const auto users = uses_.users(id);
+		const auto* range = users.size() == 1 ? rangeOf(users[0]) : nullptr;
+		return range != nullptr && range->inner == id;
+	}
+
+	/// Decides what becomes of `id`, an `and` or `or` in block `b` whose users are all in the block and decided
+	/// already: whether it is a range check, whether a branch splits it, and, as the result, whether it is folded.
+	bool foldsAsCondition(uint32_t b, uint32_t id, const nir::Inst& inst, std::span<const uint32_t> users) {
+		const auto& block = blocks_[b];
+		const uint32_t user = users[0];
+		if (isInnerOfRange(id)) {
+			if (isSplit(user)) {
+				splits_.push_back(id);
+			}
+			return true; // `branchOn` and `lowerRangeCheck` skip it
+		}
+		const auto range = rangeCheck(block, id, inst);
+		if (range) {
+			ranges_.push_back(*range);
+		}
+		if (users.size() != 1) {
+			return false;
+		}
+		if (range && range->rest == nir::NONE) { // one comparison
+			const nir::Inst& select = insts_[user];
+			return (user == block.first + block.count - 1 && isBranch(user)) || isSplit(user) ||
+			       (static_cast<N>(select.op) == N::Select && select.a == id && select.b != id && select.c != id);
+		}
+		const bool splits = user == block.first + block.count - 1 && isBranch(user)
+		                        ? ifRole_[b] != IfRole::Branches && leavesLoop(b, inst, insts_[user])
+		                        : isSplit(user) && insts_[user].op == inst.op;
+		if (splits) {
+			splits_.push_back(id);
+		}
+		return splits;
+	}
+
+	/// Whether the branch that uses the folded `and` or `or` `id` jumps once per operand.
+	bool isSplit(uint32_t id) const {
+		return !splits_.empty() && std::ranges::binary_search(splits_, id, std::greater {});
+	}
+
+	/// Whether the loop around block `b` ends where one operand of the `and` (`or`) alone decides the branch: `while (a
+	/// && b)`. Such a branch goes the same way until the last iteration, so a jump per operand is predicted, and
+	/// cheaper than bringing the operands together. (Elsewhere, on data that does not repeat, one branch is. And so it
+	/// is in the interpreter: every branch makes the address of the next instruction depend on the values it compares.)
+	bool leavesLoop(uint32_t b, const nir::Inst& condition, const nir::Inst& branch) const {
+		const auto [header, end] = invariants_.loopAround(b);
+		if (header == 0 || !program_.forJit) {
+			return false;
+		}
+		const uint32_t* list = m_.extra.data() + branch.c;
+		const uint32_t onTrue = branch.b, onFalse = list[2 + list[1]];
+		const bool isAnd = static_cast<N>(condition.op) == N::And;
+		const uint32_t decided = isAnd ? onFalse : onTrue, other = isAnd ? onTrue : onFalse;
+		const uint32_t argc = isAnd ? list[3 + list[1]] : list[1]; // (the moves of an edge need a label of their own)
+		return other >= header && other <= end && (decided < header || decided > end) && argc == 0;
+	}
+
+	/// What the comparison `ref` of a value and a constant says about the value: it is at least (`isLower`) or at most
+	/// `bound`. Of the opposite comparison if `negate`.
+	struct Bound {
+		nir::Ref x;
+		bool isLower, isUnsigned;
+		int64_t bound;
+	};
+	std::optional<Bound> boundOf(const nir::BlockRecord& block, nir::Ref ref, bool negate) const {
+		if (!nir::isValueRef(ref) || !inBlock(block, ref) || static_cast<N>(insts_[ref].op) != N::Cmp ||
+		    uses_.useCount(ref) != 1) {
+			return std::nullopt;
+		}
+		const nir::Inst& cmp = insts_[ref];
+		const auto type = typeOfRef(cmp.a);
+		unsigned predicate = cmp.flags & 7; // eq ne lt le gt ge
+		nir::Ref x = cmp.a, constant = cmp.b;
+		if (predicate < 2 || (!isNarrowInteger(type) && type != TypeId::I64)) {
+			return std::nullopt;
+		}
+		if (nir::isConstRef(x)) {
+			std::swap(x, constant);
+			predicate = predicate < 4 ? predicate + 2 : predicate - 2; // lt <-> gt, le <-> ge
+		}
+		if (nir::isConstRef(x) || !nir::isConstRef(constant)) {
+			return std::nullopt;
+		}
+		if (negate) {
+			predicate = 7 - predicate; // lt <-> ge, le <-> gt
+		}
+		const bool isUnsigned = (cmp.flags & 8) != 0;
+		const auto value = static_cast<int64_t>(extended(m_.consts.record(constant).bits, bitWidth(type), !isUnsigned));
+		// (an unsigned constant above the greatest signed one, or `value - 1` and `value + 1` that wrap)
+		if (value == INT64_MIN || value == INT64_MAX || (isUnsigned && value < 0)) {
+			return std::nullopt;
+		}
+		return Bound {x, predicate >= 4, isUnsigned, value + (predicate == 4 ? 1 : predicate == 2 ? -1 : 0)};
+	}
+
+	/// The range check that the `and` or `or` `id` of two comparisons is: of its operands, or of the right one and the
+	/// end of the chain on the left, as `a && x >= 1 && x < 5` groups them.
+	std::optional<RangeCheck> rangeCheck(const nir::BlockRecord& block, uint32_t id, const nir::Inst& inst) const {
+		const bool isOr = static_cast<N>(inst.op) == N::Or;
+		const auto second = boundOf(block, inst.b, isOr);
+		if (!second || !nir::isValueRef(inst.a)) {
+			return std::nullopt;
+		}
+		const nir::Inst& left = insts_[inst.a];
+		RangeCheck range {.id = id, .lower = inst.a, .upper = inst.b, .x = second->x, .negated = isOr};
+		if (left.op == inst.op && inBlock(block, inst.a) && uses_.useCount(inst.a) == 1) {
+			range.inner = inst.a;
+			range.rest = left.a;
+			range.lower = left.b;
+		}
+		const auto first = boundOf(block, range.lower, isOr);
+		if (!first || first->x != second->x || first->isLower == second->isLower ||
+		    first->isUnsigned != second->isUnsigned) {
+			return std::nullopt;
+		}
+		const int64_t lo = first->isLower ? first->bound : second->bound;
+		const int64_t hi = first->isLower ? second->bound : first->bound;
+		const unsigned bits = bitWidth(typeOfRef(range.x));
+		const int64_t min = first->isUnsigned ? 0 : bits == 64 ? INT64_MIN : -(int64_t {1} << (bits - 1));
+		const int64_t max = bits == 64 ? INT64_MAX : (int64_t {1} << (first->isUnsigned ? bits : bits - 1)) - 1;
+		if (lo > hi || lo < min || hi > max) { // an empty range, or a bound outside of the type
+			return std::nullopt;
+		}
+		range.lo = static_cast<uint64_t>(lo);
+		range.span = static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo);
+		return range;
+	}
+
+	/// The range check that the `and` or `or` `id` is, if it is one.
+	const RangeCheck* rangeOf(uint32_t id) const {
+		const auto range = std::ranges::lower_bound(ranges_, id, std::greater {}, &RangeCheck::id);
+		return range != ranges_.end() && range->id == id ? &*range : nullptr;
+	}
+
+	/// A comparison to emit: of two registers, as the type with the family index `index`.
+	struct Comparison {
+		int index;
+		unsigned predicate; // eq ne lt le gt ge
+		uint16_t l = 0, r = 0;
+	};
+
+	/// Computes `x - lo` into a scratch register, to be compared with the span of the range.
+	Comparison emitRange(const RangeCheck& range) {
+		const auto type = typeOfRef(range.x);
+		const unsigned bits = bitWidth(type);
+		const bool wide = bits == 64;
+		uint16_t moved = reg(range.x);
+		if (const auto offset = static_cast<int64_t>(0 - range.lo); bits < 32) {
+			const auto x = std::exchange(moved, scratch(0));
+			if (offset == 0) {
+				emit(bits == 8 ? Op::CAST_ui8_ui32 : Op::CAST_ui16_ui32, moved, x);
+			} else {
+				emit(bits == 8 ? Op::ADD_ui8 : Op::ADD_ui16, moved, x, constSlot(extended(0 - range.lo, bits, false)));
+			}
+		} else if (offset != 0) {
+			const auto x = std::exchange(moved, scratch(0));
+			if (offset >= -32768 && offset <= 32767) {
+				emit(wide ? Op::ADD_imm_i64 : Op::ADD_imm_i32, moved, x, static_cast<uint16_t>(offset));
+			} else {
+				emit(wide ? Op::ADD_i64 : Op::ADD_i32, moved, x, constSlot(extended(0 - range.lo, bits, false)));
+			}
+		}
+		return {wide ? 7 : 6, range.negated ? 4u : 3u, moved, constSlot(range.span)};
+	}
+
+	/// The one comparison that the folded condition `id` is.
+	Comparison emitComparison(uint32_t id) {
+		if (const auto* range = rangeOf(id)) {
+			return emitRange(*range);
+		}
+		const nir::Inst& cmp = insts_[id];
+		Comparison result = comparisonOf(cmp);
+		result.l = reg(cmp.a);
+		result.r = reg(cmp.b);
+		return result;
+	}
+
+	/// Whether the register of a value narrower than 32 bits holds nothing above it. The register of a cast may be the
+	/// one of its operand.
+	bool isZeroExtended(nir::Ref r) const {
+		const auto type = typeOfRef(r);
+		if (type == TypeId::Bool) {
+			return true;
+		}
+		if (nir::isConstRef(r)) {
+			return m_.consts.record(r).bits >> bitWidth(type) == 0;
+		}
+		switch (static_cast<N>(insts_[r].op)) {
+		case N::Load:
+		case N::Add:
+		case N::Sub:
+		case N::Mul:
+		case N::BAnd:
+		case N::BOr:
+		case N::BXor:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	/// How to compare the operands of `cmp`: narrow ones that are zero-extended like 32-bit ones, if that is the same.
+	Comparison comparisonOf(const nir::Inst& cmp) const {
+		const unsigned predicate = cmp.flags & 7;
+		int index = compareIndex(cmp);
+		if ((index == 0 || index == 1 || index == 4 || index == 5) && (predicate < 2 || index >= 4) &&
+		    isZeroExtended(cmp.a) && isZeroExtended(cmp.b)) {
+			index = 6;
+		}
+		return {index, predicate};
+	}
+
+	/// Jumps to `target` if the condition `cond` is `when`, else continues behind, or at `otherwise` if that is a
+	/// label. Returns whether the last instruction is a fused branch that nothing jumps behind.
+	bool branchOn(nir::Ref cond, bool when, uint32_t target, uint32_t otherwise = kUnbound) {
+		if (nir::isConstRef(cond) || !values_[cond].folded) {
+			emitBranch(when ? Op::CJMP : Op::CJMPN, reg(cond), target);
+			return false;
+		}
+		if (!isSplit(cond)) {
+			const auto comparison = emitComparison(cond);
+			emitFusedBranch(fusedOp(comparison, !when, Op::CJMP_EQ_i32), comparison.l, comparison.r, target);
+			return true;
+		}
+		const nir::Inst& inst = insts_[cond];
+		const bool decides = static_cast<N>(inst.op) == N::Or; // the value of an operand that decides the condition
+		const RangeCheck* range = rangeOf(cond);
+		const uint32_t skip = decides == when ? target : otherwise != kUnbound ? otherwise : newLabel();
+		branchOn(range != nullptr ? range->rest : inst.a, decides, skip);
+		bool fused;
+		if (range != nullptr) {
+			const auto comparison = emitRange(*range);
+			emitFusedBranch(fusedOp(comparison, !when, Op::CJMP_EQ_i32), comparison.l, comparison.r, target);
+			fused = true;
+		} else {
+			fused = branchOn(inst.b, when, target, otherwise);
+		}
+		if (skip != target && skip != otherwise) {
+			bind(skip);
+			return false;
+		}
+		return fused;
+	}
+
 	// `for (int32_t i = a; i < n; i = i + 1) x[i]` widens i in every iteration. The counter cannot wrap: `i + 1` is
 	// computed only where `i < n` holds. So a 64-bit register that counts it stays extended if it starts so, and the
 	// widening cast is the register itself.
@@ -820,66 +1158,84 @@ private:
 		for (uint32_t header = 1; header < blocks_.size(); ++header) {
 			const auto& block = blocks_[header];
 			const nir::Inst& branch = insts_[block.first + block.count - 1];
-			if (static_cast<N>(branch.op) != N::CondBr || !nir::isValueRef(branch.a) ||
-			    static_cast<N>(insts_[branch.a].op) != N::Cmp) {
+			if (static_cast<N>(branch.op) != N::CondBr || !nir::isValueRef(branch.a)) {
 				continue;
 			}
-			// the comparison that keeps the loop going: `x < bound` or `x <= bound`
-			const nir::Inst& cmp = insts_[branch.a];
-			const auto isCounter = [&](nir::Ref r) {
-				return nir::isValueRef(r) && r >= block.first && r < block.first + block.argCount &&
-				       typeOfRef(r) == TypeId::I32;
-			};
-			const unsigned predicate = cmp.flags & 7; // eq ne lt le gt ge
-			const bool less = predicate == 2 || predicate == 3, greater = predicate == 4 || predicate == 5;
-			const nir::Ref x = less ? cmp.a : cmp.b, bound = less ? cmp.b : cmp.a;
-			if ((!less && !greater) || !isCounter(x) || x == bound) {
-				continue;
-			}
-			const bool isUnsigned = (cmp.flags & 8) != 0;
-			const auto extension = isUnsigned ? Extension::Zero : Extension::Sign;
-			if (std::ranges::none_of(uses_.users(x), [&](uint32_t user) {
-				    return widensI32(insts_[user]) && (insts_[user].flags & 15) == (isUnsigned ? 1 : 0);
-			    })) {
-				continue;
-			}
-			const uint32_t trueBlock = branch.b;
-			const uint32_t* list = m_.extra.data() + branch.c;
-			if (list[2 + list[1]] == trueBlock) {
-				continue;
-			}
-			// the greatest value inside the loop, for a bound that is not constant the greatest of the type
-			const int64_t typeMax = isUnsigned ? int64_t {0xFFFFFFFF} : int64_t {0x7FFFFFFF};
-			const int64_t maxInLoop = (nir::isConstRef(bound) ? extendedConstant(bound, extension) : typeMax) -
-			                          (predicate == 2 || predicate == 4 ? 1 : 0);
-			if (edges.empty()) {
-				edges = collectEdges(m_, insts_, blocks_);
-				extended_.assign(insts_.size(), Extension::None);
-			}
-			bool counts = false, joins = false;
-			std::vector<uint32_t> steps;
-			for (auto e = firstEdgeTo(edges, header); e != edges.end() && e->to == header; ++e) {
-				// (a converted `if` writes the parameters of the block behind it with selects)
-				joins = joins || ifRole_[e->from] != IfRole::None;
-				const nir::Ref next = e->args[x - block.first];
-				if (!nir::isValueRef(next) || next == x) {
-					continue;
+			// the comparison that keeps the loop going: `x < bound` or `x <= bound`, or several that all have to hold
+			nir::Ref condition = branch.a;
+			for (int i = 0; i < 4 && static_cast<N>(insts_[condition].op) == N::And; ++i) {
+				const nir::Inst& both = insts_[condition];
+				if (nir::isValueRef(both.b) && static_cast<N>(insts_[both.b].op) == N::Cmp) {
+					findCounter(header, branch, insts_[both.b], edges);
 				}
-				const nir::Inst& add = insts_[next];
-				int64_t step;
-				if (static_cast<N>(add.op) != N::Add || add.a != x || !nir::isConstRef(add.b) ||
-				    !smallImmediate(add.b, TypeId::I32, step) || step <= 0 || maxInLoop > typeMax - step ||
-				    !onlyThrough(edges, header, trueBlock, blockIndexOf(next))) {
-					continue; // a start value, whatever it is: extended on its edge
+				if (!nir::isValueRef(both.a)) {
+					break;
 				}
-				counts = true;
-				steps.push_back(next);
+				condition = both.a;
 			}
-			if (counts && !joins) {
-				extended_[x] = extension;
-				for (const auto next : steps) {
-					extended_[next] = extension;
-				}
+			if (static_cast<N>(insts_[condition].op) == N::Cmp) {
+				findCounter(header, branch, insts_[condition], edges);
+			}
+		}
+	}
+
+	/// The same for the loop header `header`, which ends in `branch` and stays in the loop only if `cmp` holds.
+	void findCounter(uint32_t header, const nir::Inst& branch, const nir::Inst& cmp,
+	                 std::vector<ControlFlowEdge>& edges) {
+		const auto& block = blocks_[header];
+		const auto isCounter = [&](nir::Ref r) {
+			return nir::isValueRef(r) && r >= block.first && r < block.first + block.argCount &&
+			       typeOfRef(r) == TypeId::I32;
+		};
+		const unsigned predicate = cmp.flags & 7; // eq ne lt le gt ge
+		const bool less = predicate == 2 || predicate == 3, greater = predicate == 4 || predicate == 5;
+		const nir::Ref x = less ? cmp.a : cmp.b, bound = less ? cmp.b : cmp.a;
+		if ((!less && !greater) || !isCounter(x) || x == bound) {
+			return;
+		}
+		const bool isUnsigned = (cmp.flags & 8) != 0;
+		const auto extension = isUnsigned ? Extension::Zero : Extension::Sign;
+		if (std::ranges::none_of(uses_.users(x), [&](uint32_t user) {
+			    return widensI32(insts_[user]) && (insts_[user].flags & 15) == (isUnsigned ? 1 : 0);
+		    })) {
+			return;
+		}
+		const uint32_t trueBlock = branch.b;
+		const uint32_t* list = m_.extra.data() + branch.c;
+		if (list[2 + list[1]] == trueBlock) {
+			return;
+		}
+		// the greatest value inside the loop, for a bound that is not constant the greatest of the type
+		const int64_t typeMax = isUnsigned ? int64_t {0xFFFFFFFF} : int64_t {0x7FFFFFFF};
+		const int64_t maxInLoop = (nir::isConstRef(bound) ? extendedConstant(bound, extension) : typeMax) -
+		                          (predicate == 2 || predicate == 4 ? 1 : 0);
+		if (edges.empty()) {
+			edges = collectEdges(m_, insts_, blocks_);
+			extended_.assign(insts_.size(), Extension::None);
+		}
+		bool counts = false, joins = false;
+		std::vector<uint32_t> steps;
+		for (auto e = firstEdgeTo(edges, header); e != edges.end() && e->to == header; ++e) {
+			// (a converted `if` writes the parameters of the block behind it with selects)
+			joins = joins || ifRole_[e->from] != IfRole::None;
+			const nir::Ref next = e->args[x - block.first];
+			if (!nir::isValueRef(next) || next == x) {
+				continue;
+			}
+			const nir::Inst& add = insts_[next];
+			int64_t step;
+			if (static_cast<N>(add.op) != N::Add || add.a != x || !nir::isConstRef(add.b) ||
+			    !smallImmediate(add.b, TypeId::I32, step) || step <= 0 || maxInLoop > typeMax - step ||
+			    !onlyThrough(edges, header, trueBlock, blockIndexOf(next))) {
+				continue; // a start value, whatever it is: extended on its edge
+			}
+			counts = true;
+			steps.push_back(next);
+		}
+		if (counts && !joins) {
+			extended_[x] = extension;
+			for (const auto next : steps) {
+				extended_[next] = extension;
 			}
 		}
 	}
@@ -897,7 +1253,26 @@ private:
 	}
 	/// Whether the operand of `cast`, which widens an i32 value, is already in the register the way it extends it.
 	bool isExtendedAlready(const nir::Inst& cast) const {
-		return extensionOf(cast.a) == ((cast.flags & 15) == 0 ? Extension::Sign : Extension::Zero);
+		const auto extension = (cast.flags & 15) == 0 ? Extension::Sign : Extension::Zero;
+		return extensionOf(cast.a) == extension || extensionOfDivision(cast.a) == extension;
+	}
+	/// The same for a division of i32 values by a constant, which `lowerConstantDivision` computes with 64 bits.
+	Extension extensionOfDivision(nir::Ref r) const {
+		if (!program_.forJit || !nir::isValueRef(r)) {
+			return Extension::None;
+		}
+		const nir::Inst& inst = insts_[r];
+		const auto op = static_cast<N>(inst.op);
+		if ((op != N::Div && op != N::Rem) || static_cast<TypeId>(inst.type) != TypeId::I32 ||
+		    !nir::isValueRef(inst.a) || !nir::isConstRef(inst.b)) {
+			return Extension::None;
+		}
+		const bool isUnsigned = (inst.flags & 1) != 0;
+		const int64_t divisor = extend(m_.consts.record(inst.b).bits, isUnsigned ? Extension::Zero : Extension::Sign);
+		if (divisor >= -1 && divisor <= 1) {
+			return Extension::None;
+		}
+		return isUnsigned ? Extension::Zero : Extension::Sign;
 	}
 	/// How `argument` has to be extended when an edge passes it to `parameter`, a value of a loop header or not.
 	Extension extensionOnEdge(uint32_t parameter, nir::Ref argument) const {
@@ -953,14 +1328,25 @@ private:
 				return true;
 			}
 		}
-		const auto users = uses_.users(other);
+		return isReadAfter(block, other, from);
+	}
+
+	/// Whether an instruction of `block` behind `from` reads the register of `id`, possibly by way of a folded one.
+	bool isReadAfter(const nir::BlockRecord& block, uint32_t id, uint32_t from) const {
+		const auto users = uses_.users(id);
 		for (auto it = std::lower_bound(users.begin(), users.end(), block.first);
 		     it != users.end() && *it < block.first + block.count; ++it) {
-			if ((values_[*it].folded ? values_[*it].lastUse : *it) > from) {
+			const Value& user = values_[*it];
+			if (user.folded && !user.localTemp) {
+				continue; // below
+			}
+			if ((user.folded ? user.lastUse : *it) > from) {
 				return true;
 			}
 		}
-		return false;
+		return foldsAcross_ && std::ranges::any_of(users, [&](uint32_t user) {
+			       return values_[user].folded && !values_[user].localTemp && isReadAfter(block, user, from);
+		       });
 	}
 
 	/// Gives a value that is only passed on to a block parameter the register of the parameter, so that the edge needs
@@ -1057,7 +1443,7 @@ private:
 	}
 
 	/// Gives the registers of the temporaries back whose last use is `id`, and the result's own when it is never used.
-	void releaseAfter(uint32_t id) {
+	[[gnu::always_inline]] void releaseAfter(uint32_t id) {
 		releaseOperands(id);
 		if (values_[id].pooled && values_[id].lastUse == 0) {
 			release(values_[id]);
@@ -1079,15 +1465,46 @@ private:
 			++nextBlock_;
 		}
 		const auto& block = blocks_[b];
-		for (uint32_t k = block.argCount; k < block.count; ++k) {
-			if (values_[block.first + k].folded) {
-				continue; // its users read its operands
+		uint32_t next = block.first + block.argCount;
+		const uint32_t terminator = block.first + block.count - 1;
+		if (!invariants_.empty()) {
+			const auto hoisted = invariants_.ids();
+			for (auto it = std::ranges::lower_bound(hoisted, next); it != hoisted.end() && *it < terminator; ++it) {
+				lowerInstructions(next, *it);
+				next = *it + 1; // another block computes this one
 			}
-			lowerInstruction(block.first + k);
+			lowerInstructions(next, terminator);
+			lowerHoisted(b);
+			next = terminator;
+		}
+		lowerInstructions(next, terminator + 1);
+	}
+
+	void lowerInstructions(uint32_t begin, uint32_t end) {
+		for (uint32_t id = begin; id < end; ++id) {
+			if (values_[id].folded) {
+				continue; // (its users read its operands)
+			}
+			lowerInstruction(id);
 			if (program_.recordSources) {
-				out_.nirInst.resize(out_.code.size(), block.first + k);
+				out_.nirInst.resize(out_.code.size(), id);
 			}
-			releaseAfter(block.first + k);
+			releaseAfter(id);
+		}
+	}
+
+	/// What block `b` computes ahead of the loop that it enters.
+	void lowerHoisted(uint32_t b) {
+		for (const auto& [entry, id] : invariants_.at(b)) {
+			for (const nir::Ref r : {insts_[id].a, insts_[id].b}) {
+				if (nir::isValueRef(r) && r < id && !definesRegister(insts_[r])) {
+					lowerInstruction(r); // a constant whose place is inside of the loop
+				}
+			}
+			lowerInstruction(id);
+			if (program_.recordSources) {
+				out_.nirInst.resize(out_.code.size(), id);
+			}
 		}
 	}
 
@@ -1104,19 +1521,25 @@ private:
 			return lowerDivision(op, id, inst);
 		case N::FNeg: {
 			const auto src = reg(inst.a);
+			releaseOperands(id);
 			const auto dst = defineResult(id);
 			emit(static_cast<TypeId>(inst.type) == TypeId::F32 ? Op::NEG_f32 : Op::NEG_f64, dst, src);
 			return;
 		}
 		case N::And:
 		case N::Or: {
+			if (const auto* range = rangeOf(id)) {
+				return lowerRangeCheck(id, op, *range);
+			}
 			const auto l = reg(inst.a), r = reg(inst.b);
+			releaseOperands(id);
 			const auto dst = defineResult(id);
 			emit(op == N::And ? Op::AND_b : Op::OR_b, dst, l, r);
 			return;
 		}
 		case N::Not: {
 			const auto src = reg(inst.a);
+			releaseOperands(id);
 			const auto dst = defineResult(id);
 			emit(Op::NOT_b, dst, src);
 			return;
@@ -1126,12 +1549,14 @@ private:
 		case N::BXor: {
 			const auto base = op == N::BAnd ? Op::BAND_i8 : op == N::BOr ? Op::BOR_i8 : Op::BXOR_i8;
 			const auto l = reg(inst.a), r = reg(inst.b);
+			releaseOperands(id);
 			const auto dst = defineResult(id);
 			emit(family(base, familyIndex(static_cast<TypeId>(inst.type), false)), dst, l, r);
 			return;
 		}
 		case N::BNot: {
 			const auto src = reg(inst.a);
+			releaseOperands(id);
 			const auto dst = defineResult(id);
 			emit(Op::BNOT_i64, dst, src); // on the whole slot: consumers read their exact width
 			return;
@@ -1143,15 +1568,16 @@ private:
 			return lowerCompare(id, inst);
 		case N::Select: {
 			if (nir::isValueRef(inst.a) && values_[inst.a].folded) {
-				const nir::Inst& cmp = insts_[inst.a];
-				const auto l = reg(cmp.a), r = reg(cmp.b), t = reg(inst.b), f = reg(inst.c);
+				const auto comparison = emitComparison(inst.a);
+				const auto t = reg(inst.b), f = reg(inst.c);
 				releaseOperands(id);
 				const auto dst = defineResult(id);
-				emit(fusedOp(cmp, false, Op::SELECT_EQ_i32), dst, l, r);
+				emit(fusedOp(comparison, false, Op::SELECT_EQ_i32), dst, comparison.l, comparison.r);
 				out_.code.push_back(Instr {opIndex(Op::TRAP), t, f, 0});
 				return;
 			}
 			const auto cond = reg(inst.a), t = reg(inst.b), f = reg(inst.c);
+			releaseOperands(id);
 			const auto dst = defineResult(id);
 			emit(Op::SELECT, dst, cond, t);
 			out_.code.push_back(Instr {opIndex(Op::TRAP), f, 0, 0}); // the operand word is never dispatched
@@ -1161,7 +1587,7 @@ private:
 			return lowerCast(id, inst);
 		case N::Load: {
 			if (nir::isValueRef(inst.a) && values_[inst.a].folded) {
-				if (hasFoldedIndex(insts_[inst.a])) {
+				if (isIndexed(insts_[inst.a])) {
 					const auto address = indexedAddress(insts_[inst.a]);
 					releaseOperands(id);
 					const auto dst = defineResult(id);
@@ -1183,7 +1609,7 @@ private:
 		}
 		case N::Store: {
 			if (nir::isValueRef(inst.a) && values_[inst.a].folded) {
-				if (hasFoldedIndex(insts_[inst.a])) {
+				if (isIndexed(insts_[inst.a])) {
 					const auto address = indexedAddress(insts_[inst.a]);
 					emit(indexedOp(Op::STOREX_i8_i32, address.kind, typeOfRef(inst.b)), address.base, reg(inst.b),
 					     address.index);
@@ -1362,17 +1788,17 @@ private:
 	}
 
 	Op fusedBranchOp(const nir::Inst& cmp, bool inverted) const {
-		return fusedOp(cmp, inverted, Op::CJMP_EQ_i32);
+		return fusedOp(comparisonOf(cmp), inverted, Op::CJMP_EQ_i32);
 	}
 
 	/// The compare-and-branch or compare-and-select form of a comparison (`first` is the first one of its family), for
 	/// the opposite predicate if `inverted`, or COUNT. An equality has no signedness, so the unsigned types only have
 	/// the four orderings. The opposite of an ordering of floats is its negation, which only the branches have.
-	Op fusedOp(const nir::Inst& cmp, bool inverted, Op first) const {
+	static Op fusedOp(const Comparison& comparison, bool inverted, Op first) {
 		static constexpr unsigned opposite[] = {1, 0, 5, 4, 3, 2}; // eq ne lt le gt ge
-		const unsigned given = cmp.flags & 7;
+		const unsigned given = comparison.predicate;
 		const unsigned predicate = inverted ? opposite[given] : given;
-		const int index = compareIndex(cmp);
+		const int index = comparison.index;
 		const bool wide = index == 3 || index == 7;
 		if (index >= 8) {
 			if (inverted && given >= 2) {
@@ -1391,24 +1817,7 @@ private:
 		return family(first, 12 + static_cast<int>(predicate - 2) * 2 + (wide ? 1 : 0));
 	}
 
-	/// A comparison of i32, i64 or floats whose only user is the conditional branch right behind it: the branch
-	/// compares and jumps in one instruction (`tbc.superinstructions` of the 0.3 lowering).
-	bool fusesIntoBranch(uint32_t id) const {
-		const nir::Inst& inst = insts_[id];
-		if (static_cast<N>(inst.op) != N::Cmp || uses_.useCount(id) != 1 || id + 1 >= insts_.size()) {
-			return false;
-		}
-		const nir::Inst& next = insts_[id + 1];
-		if (static_cast<N>(next.op) != N::CondBr || next.a != id) {
-			return false;
-		}
-		return fusedBranchOp(inst, false) != Op::COUNT;
-	}
-
 	void lowerCompare(uint32_t id, const nir::Inst& inst) {
-		if (fusesIntoBranch(id)) {
-			return; // emitted by the branch
-		}
 		const unsigned predicate = inst.flags & 7;
 		const bool isUnsigned = (inst.flags & 8) != 0;
 		const auto type = typeOfRef(inst.a);
@@ -1419,6 +1828,22 @@ private:
 		releaseOperands(id);
 		const auto dst = defineResult(id);
 		emit(static_cast<Op>(opIndex(Op::EQ_i8) + static_cast<int>(predicate) * 10 + index), dst, l, r);
+	}
+
+	/// A range check whose result is needed as a bool.
+	void lowerRangeCheck(uint32_t id, N op, const RangeCheck& range) {
+		const auto comparison = emitRange(range);
+		const Op compare =
+		    static_cast<Op>(opIndex(Op::EQ_i8) + static_cast<int>(comparison.predicate) * 10 + comparison.index);
+		if (range.rest == nir::NONE) {
+			releaseOperands(id);
+			emit(compare, defineResult(id), comparison.l, comparison.r);
+			return;
+		}
+		emit(compare, scratch(0), comparison.l, comparison.r);
+		const auto rest = reg(range.rest);
+		releaseOperands(id);
+		emit(op == N::And ? Op::AND_b : Op::OR_b, defineResult(id), rest, scratch(0));
 	}
 
 	void lowerShift(N op, uint32_t id, const nir::Inst& inst) {
@@ -1612,6 +2037,7 @@ private:
 		const auto from = typeOfRef(inst.a);
 		const auto to = static_cast<TypeId>(inst.type);
 		const auto src = reg(inst.a);
+		releaseOperands(id);
 		const auto dst = defineResult(id);
 		if (widensI32(inst) && isExtendedAlready(inst)) {
 			return emitMove(dst, src);
@@ -1803,7 +2229,7 @@ private:
 		auto forwardsTo = [&](uint32_t b) {
 			const auto& block = blocks_[b];
 			const nir::Inst& inst = insts_[block.first + block.argCount];
-			if (b == 0 || static_cast<N>(inst.op) != N::Br) {
+			if (b == 0 || static_cast<N>(inst.op) != N::Br || !invariants_.at(b).empty()) {
 				return b;
 			}
 			const uint32_t* list = m_.extra.data() + inst.c;
@@ -1856,10 +2282,14 @@ private:
 		const auto& block = blocks_[target];
 		const uint32_t last = block.first + block.count - 1;
 		const nir::Inst& terminator = insts_[last];
-		const uint32_t body = block.count - block.argCount;
+		constexpr uint32_t kMaxOperations = 6;
+		const uint32_t body = block.first + block.argCount;
+		const auto emitsNothing = [&](uint32_t id) {
+			return values_[id].folded || isHoisted(id);
+		};
 		if (static_cast<N>(terminator.op) == N::CondBr && ifRole_[target] == IfRole::None &&
-		    (body == 1 || (body == 2 && !nir::isConstRef(terminator.a) && fusesIntoBranch(terminator.a))) &&
-		    m_.extra[terminator.c + 1] == 0 && m_.extra[terminator.c + 3] == 0) {
+		    last - body <= kMaxOperations && m_.extra[terminator.c + 1] == 0 && m_.extra[terminator.c + 3] == 0 &&
+		    std::ranges::all_of(std::views::iota(body, last), emitsNothing)) {
 			lowerCondBr(terminator);
 			return;
 		}
@@ -1992,19 +2422,19 @@ private:
 			}
 			const auto& block = blocks_[arm.block];
 			for (uint32_t id = block.first; id + 1 < block.first + block.count; ++id) {
-				if (!values_[id].folded) {
+				if (!values_[id].folded && !isHoisted(id)) {
 					lowerInstruction(id);
 					releaseAfter(id);
 				}
 			}
 		}
 		const bool fused = values_[inst.a].folded;
-		const nir::Inst& cmp = insts_[inst.a];
-		const uint16_t l = reg(fused ? cmp.a : inst.a);
-		const uint16_t r = fused ? reg(cmp.b) : l;
+		const auto comparison = fused ? emitComparison(inst.a) : Comparison {};
+		const uint16_t l = fused ? comparison.l : reg(inst.a);
+		const uint16_t r = fused ? comparison.r : l;
 		const auto emitSelect = [&](uint16_t dst, uint16_t ifTrue, uint16_t ifFalse) {
 			if (fused) {
-				emit(fusedOp(cmp, false, Op::SELECT_EQ_i32), dst, l, r);
+				emit(fusedOp(comparison, false, Op::SELECT_EQ_i32), dst, l, r);
 				emit(Op::TRAP, ifTrue, ifFalse);
 			} else {
 				emit(Op::SELECT, dst, l, ifTrue);
@@ -2060,9 +2490,6 @@ private:
 		const uint32_t trueArgc = list[1];
 		const uint32_t falseBlock = list[2 + trueArgc];
 		const uint32_t falseArgc = list[3 + trueArgc];
-		const bool fused = !nir::isConstRef(inst.a) && fusesIntoBranch(inst.a);
-		const nir::Inst* cmp = fused ? &insts_[inst.a] : nullptr;
-		const auto cond = fused ? uint16_t {0} : reg(inst.a);
 		Moves trueMoves = edgeMoves(inst.b, std::span<const uint32_t>(list + 2, trueArgc));
 		Moves falseMoves = edgeMoves(falseBlock, std::span<const uint32_t>(list + 4 + trueArgc, falseArgc));
 		const uint32_t trueTarget = threaded_[inst.b], falseTarget = threaded_[falseBlock];
@@ -2070,11 +2497,8 @@ private:
 		// Only the edge that is not jumped to can carry moves in place. The branch can be taken on the opposite
 		// condition, so either edge can be that one; prefer the edge with moves, then the one that falls through.
 		if (falseMoves.empty() && (!trueMoves.empty() || (trueTarget == nextBlock_ && falseTarget != nextBlock_))) {
-			if (fused) {
-				emitFusedBranch(fusedBranchOp(*cmp, true), reg(cmp->a), reg(cmp->b), blockLabel_[falseTarget]);
-			} else {
-				emitBranch(Op::CJMPN, cond, blockLabel_[falseTarget]);
-			}
+			const bool fused = branchOn(inst.a, false, blockLabel_[falseTarget],
+			                            trueMoves.empty() ? blockLabel_[trueTarget] : kUnbound);
 			const auto branchEnd = out_.code.size();
 			emitParallelCopy(std::move(trueMoves));
 			if (trueTarget != nextBlock_) {
@@ -2084,11 +2508,7 @@ private:
 		}
 		// moves on both edges: those of the true edge go to a stub after the function body
 		const auto label = trueMoves.empty() ? blockLabel_[trueTarget] : newLabel();
-		if (fused) {
-			emitFusedBranch(fusedBranchOp(*cmp, false), reg(cmp->a), reg(cmp->b), label);
-		} else {
-			emitBranch(Op::CJMP, cond, label);
-		}
+		const bool fused = branchOn(inst.a, true, label, falseMoves.empty() ? blockLabel_[falseTarget] : kUnbound);
 		const auto branchEnd = out_.code.size();
 		emitParallelCopy(std::move(falseMoves));
 		if (falseTarget != nextBlock_) {
@@ -2246,6 +2666,9 @@ private:
 		const auto caller = std::tuple(insts_, blocks_);
 		auto uses = std::exchange(uses_, nir::UseTable(m_, callee));
 		auto values = std::exchange(values_, {});
+		auto ranges = std::exchange(ranges_, {});
+		auto splits = std::exchange(splits_, {});
+		const bool foldsAcross = foldsAcross_;
 		auto padEntries = std::exchange(lastPadEntry_, {});
 		auto roles = std::exchange(ifRole_, {IfRole::None});
 		insts_ = m_.functionInsts(callee);
@@ -2279,6 +2702,9 @@ private:
 		std::tie(insts_, blocks_) = caller;
 		uses_ = std::move(uses);
 		values_ = std::move(values);
+		ranges_ = std::move(ranges);
+		splits_ = std::move(splits);
+		foldsAcross_ = foldsAcross;
 		lastPadEntry_ = std::move(padEntries);
 		ifRole_ = std::move(roles);
 		if (resultReg == kNoReg || static_cast<TypeId>(call.type) == TypeId::Void) {

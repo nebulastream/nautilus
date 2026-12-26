@@ -28,7 +28,7 @@ suite = true
 
 [[configuration]]
 name = "tbc"
-options = { "engine.backend" = "tbc" }
+options = { "engine.backend" = "tbc", "tbc.mode" = "interp" }
 suite = true
 
 [[configuration]]

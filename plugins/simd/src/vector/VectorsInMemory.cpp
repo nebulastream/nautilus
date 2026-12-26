@@ -1,4 +1,5 @@
 #include "vector/VectorsInMemory.hpp"
+#include "nautilus/passes/Cfg.hpp"
 #include "vector/InstEmitter.hpp"
 #include "vector/VectorFunctions.hpp"
 #include <algorithm>
@@ -61,7 +62,11 @@ public:
 			}
 			edges_.clear();
 		}
+		const bool hasNewBlocks = blocks.size() != fn_.blocks.size();
 		fn_.blocks = std::move(blocks);
+		if (hasNewBlocks) {
+			layoutBlocks(fn_); // the block for an edge that leaves a loop is behind the loop
+		}
 		placeSlots();
 		return expanded_;
 	}

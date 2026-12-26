@@ -308,6 +308,10 @@ int main(int argc, char** argv) {
 	backends.emplace_back("mlir");
 #endif
 
+	if (onlyBackend == "tbc-jit") {
+		backends = {onlyBackend}; // only on request: 0.3 gives the gate nothing to compare it with
+	}
+
 	std::vector<CorpusEntry> corpus = {
 	    {"straight", straight, {100, 1000, 10000}},
 	    {"chainedIf", chainedIf, {10, 100, 300}},
@@ -352,7 +356,10 @@ int main(int argc, char** argv) {
 					continue;
 				}
 				engine::Options options;
-				options.setOption("engine.backend", backend);
+				options.setOption("engine.backend", backend == "tbc-jit" ? std::string("tbc") : backend);
+				if (backend.starts_with("tbc")) {
+					options.setOption("tbc.mode", std::string(backend == "tbc" ? "interp" : "jit"));
+				}
 				if (backend == "mlir") {
 					options.setOption("mlir.eager_compilation", true);
 				}

@@ -4,6 +4,7 @@
 #include "nautilus/compiler/backends/tbc/jit/TBCStencils.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include <algorithm>
+#include <tuple>
 #include <utility>
 #if defined(__APPLE__) || defined(__linux__)
 #include <pthread.h>
@@ -36,7 +37,8 @@ namespace nautilus::compiler::tbc::jit {
 
 bool jitRuntimeAvailable() {
 #ifdef TBC_JIT_CAN_EXECUTE
-	return kStencils.valid();
+	static const bool available = kStencils.valid() && executableMemoryAvailable();
+	return available;
 #else
 	return false;
 #endif
@@ -103,6 +105,37 @@ size_t availableMachineStack() {
 	const size_t left = position - bounds.low;
 	return left > 2 * kReserve ? left - kReserve : left / 2;
 }
+
+void copyArguments(const TBCFunction& fn, uint64_t* fp, const uint64_t* args, size_t argCount) {
+	const size_t argsToCopy = std::min(argCount, fn.argRegs.size());
+	for (size_t i = 0; i < argsToCopy; ++i) {
+		fp[fn.argRegs[i]] = args[i];
+	}
+}
+
+uint64_t enterStitched(const TBCProgram& program, uint32_t functionIndex, VMContext& ctx) {
+	const auto enter = reinterpret_cast<JitEntry>(program.jit->enter);
+	return enter(ctx.sp + 3, &ctx, program.jit->entries[functionIndex]);
+}
+
+void rethrowPending(VMContext& ctx) {
+	if (ctx.pendingException) [[unlikely]] {
+		std::rethrow_exception(std::exchange(ctx.pendingException, nullptr));
+	}
+}
+
+/// Runs a function that calls nothing: nobody but its entry stub looks at the context, and it takes no more of the
+/// machine stack than this does.
+uint64_t invokeLeaf(const TBCProgram& program, uint32_t functionIndex, VMContext& ctx, const uint64_t* args,
+                    size_t argCount) {
+	copyArguments(program.functions[functionIndex], ctx.sp + 3, args, argCount);
+	const auto saved = std::tuple(ctx.nativeStack, ctx.nativeReturn, ctx.stitchedEnd);
+	ctx.stitchedEnd = ctx.stackEnd;
+	const uint64_t result = enterStitched(program, functionIndex, ctx);
+	std::tie(ctx.nativeStack, ctx.nativeReturn, ctx.stitchedEnd) = saved;
+	rethrowPending(ctx);
+	return result;
+}
 } // namespace
 
 uint64_t invokeJit(const TBCProgram& program, uint32_t functionIndex, const uint64_t* args, size_t argCount) {
@@ -110,25 +143,20 @@ uint64_t invokeJit(const TBCProgram& program, uint32_t functionIndex, const uint
 	prepareStack(ctx, program);
 
 	const TBCFunction& fn = program.functions[functionIndex];
-	const ProgramScope scope(ctx, program);
-	const NativeFrameScope nativeScope(ctx);
-
-	uint64_t* fp = ctx.sp + 3;
 	if (static_cast<size_t>(ctx.stackEnd - ctx.sp) < fn.frameSlots) {
 		throwStackOverflow();
 	}
+	if (program.jit->leaves[functionIndex] != 0) {
+		return invokeLeaf(program, functionIndex, ctx, args, argCount);
+	}
+	const ProgramScope scope(ctx, program);
+	const NativeFrameScope nativeScope(ctx);
+
 	const size_t machineSlots = availableMachineStack() / sizeof(uint64_t) * kVmBytesPerMachineByte;
 	ctx.stitchedEnd = static_cast<size_t>(ctx.stackEnd - ctx.sp) <= machineSlots ? ctx.stackEnd : ctx.sp + machineSlots;
-	const size_t argsToCopy = std::min(argCount, fn.argRegs.size());
-	for (size_t i = 0; i < argsToCopy; ++i) {
-		fp[fn.argRegs[i]] = args[i];
-	}
-
-	const auto enter = reinterpret_cast<JitEntry>(program.jit->enter);
-	const uint64_t result = enter(fp, &ctx, program.jit->entries[functionIndex]);
-	if (ctx.pendingException) [[unlikely]] {
-		std::rethrow_exception(std::exchange(ctx.pendingException, nullptr));
-	}
+	copyArguments(fn, ctx.sp + 3, args, argCount);
+	const uint64_t result = enterStitched(program, functionIndex, ctx);
+	rethrowPending(ctx);
 	return result;
 }
 

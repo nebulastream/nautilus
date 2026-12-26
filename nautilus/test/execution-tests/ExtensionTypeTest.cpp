@@ -196,9 +196,7 @@ void onEveryBackend(const std::string& text, Check&& check) {
 				options.setOption("asmjit.enableIntrinsics", handlers);
 				options.setOption("mlir.enableIntrinsics", handlers);
 				options.setOption("tracing.verifyNir", true);
-				if (jit) {
-					options.setOption("tbc.mode", std::string("jit"));
-				}
+				options.setOption("tbc.mode", std::string(jit ? "jit" : "interp"));
 				const DumpHandler dumps(options, "extension-type-test");
 				auto executable = backend->compile(module, {dumps, options});
 				REQUIRE(executable != nullptr);

@@ -45,7 +45,8 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   computed into the register of its block parameter) and `threadBlocks` (blocks that only branch on). A folded
   instruction emits nothing and its users read its operands, so take the last read of a value from `Value::lastUse`, not
   from the use table. A cast that is an alias (`isAlias`) shares the register of its operand: resolve a value with
-  `aliased` before you compare registers or congruence classes. `analyzeValues` computes that in one pass without walking operands; keep it that way, since
+  `aliased` before you compare registers or congruence classes. An index may fold into users in other blocks; then it
+  and its operands are not local, and `isReadAfter` follows it to find the last read of a register. `analyzeValues` computes that in one pass without walking operands; keep it that way, since
   compile latency is why one picks `tbc` (`tools/latency/callgrind-corpus.sh -c tbc <driver> <out>` before and after a
   change). Coalescing is only for values that are local to a block ending in an unconditional branch; the
   argument why that needs no global liveness is at `coalesceBlockArguments`. `sum += a[i]` is 2 dispatches per iteration
@@ -64,12 +65,13 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - The stitcher (`jit/TBCStitcher.cpp`) keeps the most used slots in machine registers for the whole function, and gives
   a loop an assignment of its own (`assignLoopPins`) if a slot that it uses got none. What costs
   it a register or a write-back matters more than the number of instructions; look at it with `perf` (docs/profiling.md) or a
-  debugger. An instruction whose operands have no stencil for their places goes through the frame. Integer operations
-  with a constant are emitted by hand (`immediateOperation`); such a constant is not a use of its slot.
+  debugger. An instruction whose operands have no stencil for their places goes through the frame. `kForms` lists the
+  opcodes that are emitted by hand instead: integer operations with a constant (`immediateOperation`; such a constant is
+  not a use of its slot), and for x86-64 all integer arithmetic, loads and stores.
 - A new opcode goes into the lists of `TBCOpcodes.hpp`, `TBCHandlers.hpp`, `jit/TBCStencilOps.hpp` and `jit/TBCStencilSource.cpp`; then run
   `tools/stencils/build_stencils.py` (all three targets, no cross toolchain needed) and commit the tables separately.
 - Run time of every backend against 0.3 on the loop kernels: `nautilus-asm-kernels run 5 "" tbc` (or `tbc-jit`,
-  `asmjit`, `mlir`, `cpp`), pinned to one core.
+  `asmjit`, `mlir`, `cpp`), pinned to one core; `compare 5` compares `tbc-jit` with `asmjit`.
 - `cpp/CPPNirLowering.cpp` prints C++ from SSA NIR (M4.3): values of integer and pointer types are unsigned integers of
   their width, so arithmetic wraps and the signed view is a cast; checked `div`/`rem` test the divisor (and the minimum
   divided by -1) and throw through the same captured-call `try` as calls that may throw; shift amounts are masked;
@@ -182,7 +184,8 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - Instruction selection kept from 0.3, with the same options and `asmjit.lowering.*` counters: compare and branch
   fusion, loop rotation, address fusion, cmov/csel, immediates, small-callee inlining; AArch64 also tail duplication
   (a block that is lowered twice defines its values into the same registers and reuses none).
-- Loop invariants (`LoopInvariants.hpp`, `asmjit.enableInvariantHoisting`, `asmjit.lowering.hoistedInvariants`): before
+- Loop invariants (`LoopInvariants.hpp`, also used by `tbc`; `asmjit.enableInvariantHoisting`,
+  `asmjit.lowering.hoistedInvariants`): before
   the analyses of a function, `find` picks the expensive operations that do not vary in a loop, and what computes with
   their results alone, and points their `blockOf` at the block that enters the loop; the lowering emits them at the end
   of that block. The module does not change and no IR pass runs. So `blockOf[id]` is the block that *computes* `id`, not

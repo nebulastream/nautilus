@@ -268,11 +268,10 @@ inline engine::Options makeOptions(const std::string& backend, const OptionsTwea
 		options.setOption("engine.backend", std::string("nirtbc"));
 		options.setOption("tracing.nirTracer", false);
 		options.setOption("tracing.nirChain", true);
-		if (backend == "nir-tbc-jit") {
-			options.setOption("tbc.mode", std::string("jit"));
-		}
+		options.setOption("tbc.mode", std::string(backend == "nir-tbc-jit" ? "jit" : "interp"));
 	} else {
 		options.setOption("engine.backend", backend);
+		options.setOption("tbc.mode", std::string("interp")); // "tbc-jit" is the other mode
 	}
 	// Triage aid: NAUTILUS_FUZZ_DUMP=1 dumps every compilation stage to the
 	// console while replaying a saved finding, so the IR a mismatching

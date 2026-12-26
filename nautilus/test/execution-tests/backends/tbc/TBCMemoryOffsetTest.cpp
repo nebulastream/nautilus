@@ -101,6 +101,7 @@ val<int64_t> tbcFoldedConstAcrossBlocks(val<int64_t> a) {
 engine::NautilusEngine tbcEngine(const std::string& dispatch, bool superinstructions, bool immediates) {
 	engine::Options options;
 	options.setOption("engine.backend", std::string("tbc"));
+	options.setOption("tbc.mode", std::string("interp"));
 	options.setOption("tbc.dispatch", dispatch);
 	options.setOption("tbc.superinstructions", superinstructions);
 	options.setOption("tbc.immediates", immediates);
@@ -129,6 +130,7 @@ std::string dumpTbcCode(bool superinstructions, bool immediates) {
 
 	engine::Options options;
 	options.setOption("engine.backend", std::string("tbc"));
+	options.setOption("tbc.mode", std::string("interp"));
 	// the superinstruction and immediate options belong to the 0.3 lowering
 	options.setOption("tracing.nirTracer", false);
 	options.setOption("tbc.superinstructions", superinstructions);
@@ -194,7 +196,7 @@ TEST_CASE("TBC memory-offset superinstructions produce correct results") {
 }
 
 TEST_CASE("TBC keeps a folded constant's MOV_imm when an earlier use reads its register") {
-	std::vector<std::string> modes = {"interpreter"};
+	std::vector<std::string> modes = {"interp"};
 #ifdef ENABLE_TBC_JIT
 	// tbc.mode=jit is strict and throws where stitched code cannot run.
 	if (compiler::tbc::jit::jitRuntimeAvailable()) {

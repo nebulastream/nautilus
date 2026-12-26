@@ -96,8 +96,10 @@ private:
 
 #if defined(__x86_64__)
 
-/// The registers of the stitched code. The pins are parameters of every stencil (TBCStencilSource.cpp); the first
-/// `kCalleeSavedPins` survive calls of native functions.
+/// The registers of the stitched code. The first `kCalleeSavedPins` pins survive calls of native functions. The pins
+/// are parameters of every stencil (TBCStencilSource.cpp), except for rbx, rbp and r10, which preserve_none cannot
+/// pass: no stencil touches those (build_stencils.py checks that). rbp is not a base register of a stencil either,
+/// since [rbp] has an encoding of its own; the stitcher encodes the instructions that compute with addresses itself.
 struct Registers {
 	static constexpr MachineReg kFrame = 12;   // r12
 	static constexpr MachineReg kContext = 13; // r13
@@ -108,16 +110,101 @@ struct Registers {
 	/// Free between two instructions, besides the scratch register.
 	static constexpr MachineReg kTemporaries[] = {1, 2}; // rcx, rdx
 	static constexpr MachineReg kFloatTemporaries[] = {8, 9};
-	static constexpr MachineReg kIntPins[] = {14, 15, 8, 9, 11, 7, 6};
-	static constexpr uint32_t kCalleeSavedPins = 2;
+	static constexpr MachineReg kIntPins[] = {14, 15, 3, 5, 8, 9, 10, 11, 7, 6};
+	static constexpr uint32_t kCalleeSavedPins = 4;
 	static constexpr MachineReg kFloatPins[] = {0, 1, 2, 3, 4, 5, 6, 7};
 	static constexpr MachineReg kIntArguments[] = {7, 6, 2, 1, 8, 9};
 	static constexpr uint32_t kFloatArguments = 8;
 };
 
+/// [base + (index << scale) + offset]
+struct Address {
+	static constexpr MachineReg kNoIndex = 4; // rsp cannot be one
+	MachineReg base;
+	MachineReg index = kNoIndex;
+	uint8_t scale = 0;
+	int32_t offset = 0;
+};
+
 class Emitter {
 public:
 	explicit Emitter(CodeBuffer& code) : code_(code) {
+	}
+
+	/// Loads a value of 1 << `size` bytes; an integer is zero-extended.
+	void loadValue(uint32_t size, MachineReg to, const Address& from) {
+		static constexpr uint32_t kOpcodes[] = {0x0FB6, 0x0FB7, 0x8B, 0x8B};
+		memory(0, size == 3, kOpcodes[size], to, from);
+	}
+	void storeValue(uint32_t size, MachineReg from, const Address& to) {
+		// (REX.W makes sil, dil and bpl of the registers 6, 7 and 5, and does nothing else to a byte)
+		memory(size == 1 ? 0x66 : 0, size == 3 || size == 0, size == 0 ? 0x88 : 0x89, from, to);
+	}
+	/// Stores a constant. Not for 16 bits, where the length of the constant changes with the prefix, which is slow.
+	void storeConstant(uint32_t size, int32_t value, const Address& to) {
+		memory(0, size == 3, size == 0 ? 0xC6 : 0xC7, 0, to);
+		putImmediate(value, size == 0);
+	}
+	void loadFloatValue(bool wide, MachineReg to, const Address& from) {
+		memory(wide ? 0xF2 : 0xF3, false, 0x0F10, to, from); // movsd, movss
+	}
+	void storeFloatValue(bool wide, MachineReg from, const Address& to) {
+		memory(wide ? 0xF2 : 0xF3, false, 0x0F11, from, to);
+	}
+	void loadSignExtended(MachineReg to, const Address& from) {
+		memory(0, true, 0x63, to, from); // movsxd
+	}
+	void addressOf(MachineReg to, const Address& address, bool wide = true) {
+		memory(0, wide, 0x8D, to, address);
+	}
+	/// Extends the 32 bits of `from` to 64.
+	void widen(bool isSigned, MachineReg to, MachineReg from) {
+		isSigned ? registers(0, true, 0x63, to, from) : registers(0, false, 0x8B, to, from);
+	}
+	void addFloat(bool wide, MachineReg to, const Address& from) {
+		memory(wide ? 0xF2 : 0xF3, false, 0x0F58, to, from);
+	}
+	/// `to = to op from`
+	enum class Operation : uint32_t {
+		Add = 0x03,
+		Subtract = 0x2B,
+		And = 0x23,
+		Or = 0x0B,
+		Xor = 0x33,
+		Multiply = 0x0FAF
+	};
+	void operate(Operation op, bool wide, MachineReg to, MachineReg from) {
+		registers(0, wide, static_cast<uint32_t>(op), to, from);
+	}
+	void operate(Operation op, bool wide, MachineReg to, const Address& from) {
+		memory(0, wide, static_cast<uint32_t>(op), to, from);
+	}
+	void negate(bool wide, MachineReg to) {
+		registers(0, wide, 0xF7, 3, to);
+	}
+	void compareNarrow(uint32_t bits, MachineReg l, MachineReg r) {
+		bits == 8 ? registers(0, true, 0x38, r, l) : registers(0x66, false, 0x39, r, l);
+	}
+	void compareNarrow8(MachineReg l, int32_t value) {
+		registers(0, true, 0x80, 7, l);
+		put8(static_cast<uint8_t>(value));
+	}
+	static constexpr bool kLogicalSetsFlags = true; ///< `logical` leaves whether its result is 0 in the flags
+	static constexpr bool kZeroesFirst = true;
+	/// `to` = the condition holds. `isZero` says that `to` was 0 before the comparison, which cannot be made now.
+	void setCondition(Condition condition, MachineReg to, bool isZero) {
+		registers(0, true, 0x0F90u | kConditionCodes[static_cast<uint8_t>(condition)], 0, to);
+		if (!isZero) {
+			registers(0, false, 0x0FB6, to, to, true);
+		}
+	}
+	/// `to = l op r` for bools, whose registers hold 0 or 1.
+	void logical(Logical op, MachineReg to, MachineReg l, MachineReg r) {
+		if (to == r) {
+			std::swap(l, r);
+		}
+		move(to, l);
+		registers(0, false, op == Logical::And ? 0x23 : 0x0B, to, r);
 	}
 
 	/// `base` is the frame, the context or the stack pointer.
@@ -206,12 +293,9 @@ public:
 			                      static_cast<uint32_t>(std::countr_zero(static_cast<uint32_t>(value))));
 		}
 		if (value == 3 || value == 5 || value == 9) {
-			// lea to, [from + from * (value - 1)]; this form of the base cannot name rbp and r13, which hold no values
-			return put(0x40 | (wide ? 8 : 0) | (to >= 8 ? 4 : 0) | (from >= 8 ? 3 : 0), 0x8D, 0x04 | (to & 7) << 3,
-			           (value == 3   ? 0x40
-			            : value == 5 ? 0x80
-			                         : 0xC0) |
-			               (from & 7) << 3 | (from & 7));
+			const Address sum {
+			    .base = from, .index = from, .scale = static_cast<uint8_t>(std::countr_zero(uint32_t(value) - 1))};
+			return addressOf(to, sum, wide); // [from + from * (value - 1)]
 		}
 		const bool isShort = value >= -128 && value < 128;
 		registers(0, wide, isShort ? 0x6B : 0x69, to, from);
@@ -383,9 +467,6 @@ public:
 	void callRegister(MachineReg target) {
 		registers(0, false, 0xFF, 2, target);
 	}
-	void jumpRegister(MachineReg target) {
-		registers(0, false, 0xFF, 4, target);
-	}
 	/// The stack pointer is off by 8 at the entry of a function, and has to be a multiple of 16 where it calls.
 	void enterCaller() {
 		addImmediate(Registers::kStack, -8);
@@ -396,12 +477,21 @@ public:
 	void ret() {
 		put8(0xC3);
 	}
-	/// Saves what `restoreNative` needs to return from the function that the current one was called from.
+	/// Saves what `restoreNative` needs to return from the function that the current one was called from: the stack
+	/// pointer, and rbp, the only other register that a caller expects to be preserved (preserve_none).
 	void saveNative(int64_t contextStack, int64_t) {
+		put8(0x55); // push rbp
 		store(Registers::kStack, Registers::kContext, contextStack);
 	}
 	void restoreNative(int64_t contextStack, int64_t) {
 		load(Registers::kStack, Registers::kContext, contextStack);
+		put8(0x5D); // pop rbp
+	}
+	/// Runs the stitched function at `target` between the two, and returns its result.
+	void enterFunction(MachineReg target) {
+		callRegister(target);
+		put8(0x5D); // pop rbp
+		ret();
 	}
 
 	/// Many x86-64 processors fetch decoded instructions by blocks of 32 bytes, and some do not keep the decoded form
@@ -456,13 +546,14 @@ private:
 	}
 	/// Prefix, REX, opcode (0x0Fxx: two bytes) and a byte ModRM of the given mode, then a byte SIB if the base needs
 	/// it.
-	void instruction(uint8_t prefix, bool wide, uint32_t code, MachineReg reg, MachineReg rm, uint32_t mode, bool sib) {
+	void instruction(uint8_t prefix, bool wide, uint32_t code, MachineReg reg, MachineReg rm, uint32_t mode, bool sib,
+	                 bool isByte = false) {
 		const uint32_t operands = mode | (reg & 7u) << 3 | (rm & 7u) | (sib ? 0x2400 : 0); // SIB: only a base
 		uint64_t bytes = code > 0xFF ? 0x0F | uint64_t {code & 0xFF} << 8 | uint64_t {operands} << 16
 		                             : code | uint64_t {operands} << 8;
 		uint32_t count = (code > 0xFF ? 3 : 2) + (sib ? 1 : 0);
 		const uint32_t rex = (wide ? 8 : 0) | (reg >= 8 ? 4 : 0) | (rm >= 8 ? 1 : 0);
-		if (rex != 0) {
+		if (rex != 0 || isByte) { // without a REX prefix, the byte registers 4 to 7 are others
 			bytes = bytes << 8 | 0x40 | rex;
 			++count;
 		}
@@ -472,8 +563,39 @@ private:
 		}
 		code_.append(bytes, count);
 	}
-	void registers(uint8_t prefix, bool wide, uint32_t code, MachineReg reg, MachineReg rm) {
-		instruction(prefix, wide, code, reg, rm, 0xC0, false);
+	void registers(uint8_t prefix, bool wide, uint32_t code, MachineReg reg, MachineReg rm, bool isByte = false) {
+		instruction(prefix, wide, code, reg, rm, 0xC0, false, isByte);
+	}
+	void memory(uint8_t prefix, bool wide, uint32_t code, MachineReg reg, const Address& address) {
+		// without a displacement, the base registers rbp and r13 would mean something else
+		const bool isShort = address.offset >= -128 && address.offset < 128;
+		const uint32_t mode = address.offset == 0 && (address.base & 7) != 5 ? 0 : isShort ? 1 : 2;
+		const bool sib = address.index != Address::kNoIndex || (address.base & 7) == 4;
+		uint64_t bytes = 0;
+		uint32_t count = 0;
+		const auto add = [&](uint32_t byte) {
+			bytes |= uint64_t {byte} << (8 * count++);
+		};
+		if (prefix != 0) {
+			add(prefix);
+		}
+		const uint32_t rex =
+		    (wide ? 8 : 0) | (reg >= 8 ? 4 : 0) | (address.index >= 8 ? 2 : 0) | (address.base >= 8 ? 1 : 0);
+		if (rex != 0) {
+			add(0x40 | rex);
+		}
+		if (code > 0xFF) {
+			add(0x0F);
+		}
+		add(code & 0xFF);
+		add(mode << 6 | (reg & 7u) << 3 | (sib ? 4u : address.base & 7u));
+		if (sib) {
+			add(uint32_t {address.scale} << 6 | (address.index & 7u) << 3 | (address.base & 7u));
+		}
+		code_.append(bytes, count);
+		if (mode != 0) {
+			putImmediate(address.offset, mode == 1);
+		}
 	}
 	/// The part of an instruction in front of the displacement from `base`.
 	void based(uint8_t prefix, bool wide, uint32_t code, MachineReg reg, MachineReg base, bool isShort) {
@@ -699,6 +821,18 @@ public:
 	void select(Condition condition, MachineReg to, MachineReg ifTrue, MachineReg ifFalse) {
 		put(0x9A800000 | reg(ifFalse, 16) | codeOf(condition) << 12 | reg(ifTrue, 5) | to); // csel
 	}
+	static constexpr bool kLogicalSetsFlags = false; ///< `logical` leaves whether its result is 0 in the flags
+	static constexpr bool kZeroesFirst = false;
+	void compareNarrow(uint32_t, MachineReg, MachineReg) {
+	}
+	void compareNarrow8(MachineReg, int32_t) {
+	}
+	void setCondition(Condition condition, MachineReg to, bool) {
+		put(0x9A9F07E0 | (codeOf(condition) ^ 1) << 12 | to); // cset
+	}
+	void logical(Logical op, MachineReg to, MachineReg l, MachineReg r) {
+		put((op == Logical::And ? 0x0A000000 : 0x2A000000) | reg(r, 16) | reg(l, 5) | to);
+	}
 	void selectFloat(Condition condition, MachineReg to, MachineReg ifTrue, MachineReg ifFalse) {
 		put(0x1E600C00 | reg(ifFalse, 16) | codeOf(condition) << 12 | reg(ifTrue, 5) | to); // fcsel
 	}
@@ -778,6 +912,9 @@ public:
 		load(Registers::kScratch, Registers::kContext, contextStack);
 		put(0x91000000 | reg(Registers::kScratch, 5) | 31); // mov sp, scratch
 		load(30, Registers::kContext, contextReturn);
+	}
+	void enterFunction(MachineReg target) {
+		jumpRegister(target); // which returns to the caller
 	}
 	void alignLoop() {
 	}

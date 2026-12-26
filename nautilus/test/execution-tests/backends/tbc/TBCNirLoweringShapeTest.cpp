@@ -244,6 +244,81 @@ func export @loop : (ptr, i32) -> i64 {
 }
 )";
 
+// while (i < n && a[i] == b[i])
+constexpr const char* commonPrefix = R"(nir 1.0
+func export @loop : (ptr, ptr, i32) -> i32 {
+^b0(%0: ptr, %1: ptr, %2: i32):
+  br ^b1(0:i32)
+^b1(%4: i32):
+  %5 = cmp.lt.s %4, %2
+  %6 = cast.sext %4 : i64
+  %7 = add %0, %6
+  %8 = load %7 : i8
+  %9 = add %1, %6
+  %10 = load %9 : i8
+  %11 = cmp.eq %8, %10
+  %12 = and %5, %11
+  condbr %12, ^b2, ^b3
+^b2:
+  %14 = add %4, 1:i32
+  br ^b1(%14)
+^b3:
+  ret %4
+}
+)";
+
+// if (x[i] >= 100 && x[i] < 900) sum += y[i], with the index computed ahead of the branch
+constexpr const char* scanFilter = R"(nir 1.0
+func export @loop : (ptr, ptr, i32) -> i64 {
+^b0(%0: ptr, %1: ptr, %2: i32):
+  br ^b1(0:i32, 0:i64)
+^b1(%4: i32, %5: i64):
+  %6 = cmp.lt.s %4, %2
+  condbr %6, ^b2, ^b5
+^b2:
+  %8 = cast.sext %4 : i64
+  %9 = mul %8, 8:i64
+  %10 = add %0, %9
+  %11 = load %10 : i64
+  %12 = cmp.ge.s %11, 100:i64
+  %13 = cmp.lt.s %11, 900:i64
+  %14 = and %12, %13
+  condbr %14, ^b3, ^b4(%5)
+^b3:
+  %16 = add %1, %9
+  %17 = load %16 : i64
+  %18 = add %5, %17
+  br ^b4(%18)
+^b4(%20: i64):
+  %21 = add %4, 1:i32
+  br ^b1(%21, %20)
+^b5:
+  ret %5
+}
+)";
+
+// sum += m[i * cols + j] over j
+constexpr const char* invariantLoop = R"(nir 1.0
+func export @loop : (ptr, i64, i64) -> i64 {
+^b0(%0: ptr, %1: i64, %2: i64):
+  br ^b1(0:i64, 0:i64)
+^b1(%4: i64, %5: i64):
+  %6 = cmp.lt.s %4, %2
+  condbr %6, ^b2, ^b3
+^b2:
+  %8 = mul %1, %2
+  %9 = add %8, %4
+  %10 = mul %9, 8:i64
+  %11 = add %0, %10
+  %12 = load %11 : i64
+  %13 = add %5, %12
+  %14 = add %4, 1:i64
+  br ^b1(%14, %13)
+^b3:
+  ret %5
+}
+)";
+
 constexpr const char* constantDivisions = R"(nir 1.0
 func export @divide : (i64) -> i64 {
 ^b0(%0: i64):
@@ -345,10 +420,31 @@ TEST_CASE("tbc on NIR: an i64 sum of i32 elements is one instruction per element
 	REQUIRE_FALSE(contains(lowered.listing, "LOADX_"));
 }
 
+TEST_CASE("tbc on NIR: a range check is one comparison, and an index folds into a load of another block") {
+	const auto lowered = lowerToTbc(scanFilter);
+	INFO(lowered.listing);
+	REQUIRE(contains(lowered.listing, "4:\tLOADX_i64_i32 r6, r0, r3\n"
+	                                  "  5:\tADD_imm_i64 r7, r6, -100\n"
+	                                  "  6:\tCJMP_GT_ui64 r7, r8 -> 9\n"
+	                                  "  8:\tADDX_i64_i32 r4, r1, r3\n"
+	                                  "  9:\tLOOP_LT_i32 r3, r2 step 1 -> 4\n"));
+}
+
+TEST_CASE("tbc on NIR: a product that does not change in a loop is computed ahead of it") {
+	const auto lowered = lowerToTbc(invariantLoop);
+	INFO(lowered.listing);
+	REQUIRE(contains(lowered.listing, "0:\tMUL_i64 r5, r1, r2\n"
+	                                  "  1:\tMOV2 r3 = r6, r4 = r6\n"
+	                                  "  3:\tCJMP_GE_i64 r3, r2 -> 9\n"
+	                                  "  5:\tADD_i64 r7, r5, r3\n"
+	                                  "  6:\tADDX_i64_i64 r4, r0, r7\n"
+	                                  "  7:\tLOOP_LT_i64 r3, r2 step 1 -> 5\n"));
+}
+
 #ifdef ENABLE_TBC_JIT
 // what is different for stitched code: no instructions that only save dispatches, but no slow machine instructions
 // either
-TEST_CASE("tbc on NIR: the copy-and-patch mode keeps loop counters extended and divides by multiplying") {
+TEST_CASE("tbc on NIR: the copy-and-patch mode has its own loop counters, conditions and divisions") {
 	if (!tbc::jit::jitRuntimeAvailable()) {
 		SKIP("tbc-jit runtime unavailable on this build");
 	}
@@ -357,6 +453,12 @@ TEST_CASE("tbc on NIR: the copy-and-patch mode keeps loop counters extended and 
 	REQUIRE(contains(sum.listing, "4:\tADDX_i32_i64 r3, r0, r2\n"
 	                              "  5:\tADD_imm_i64 r2, r2, 1\n"
 	                              "  6:\tCJMP_LT_i32 r2, r1 -> 4\n"));
+	// a loop that ends where either of two conditions fails has a jump for each
+	const auto prefix = lowerToTbc(commonPrefix, "jit");
+	INFO(prefix.listing);
+	REQUIRE(contains(prefix.listing, "CJMP_GE_i32"));
+	REQUIRE(contains(prefix.listing, "CJMP_NE_i32"));
+	REQUIRE_FALSE(contains(prefix.listing, "AND_b"));
 	const auto divisions = lowerToTbc(constantDivisions, "jit");
 	INFO(divisions.listing);
 	REQUIRE(contains(divisions.listing, "MULHI_ui64"));

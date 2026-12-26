@@ -254,6 +254,59 @@ TEST_CASE("TBC copy-and-patch JIT matches the interpreter") {
 	}
 }
 
+namespace {
+
+// the outer function keeps values across a native call that enters the leaf, and may throw afterwards
+std::function<int64_t(int64_t)> enterLeaf;
+int64_t callLeaf(int64_t x) {
+	const int64_t result = enterLeaf(x);
+	if (result < 0) {
+		throw std::runtime_error("negative");
+	}
+	return result;
+}
+val<int64_t> jitLeafLoop(val<int64_t> x) {
+	val<int64_t> sum = x;
+	for (val<int64_t> i = 0; i < 4; i = i + 1) {
+		sum = sum * 3 - i;
+	}
+	return sum;
+}
+val<int64_t> callsLeafTwice(val<int64_t> x) {
+	val<int64_t> first = invoke(callLeaf, x);
+	val<int64_t> second = invoke(callLeaf, first - x);
+	return first * 1000 + second * x;
+}
+
+} // namespace
+
+// A function that calls nothing is entered without most of what the others need. What the function around it needs must
+// still be there afterwards.
+TEST_CASE("TBC JIT a leaf runs inside of a native call") {
+	if (!jitAvailable()) {
+		SKIP("tbc-jit runtime unavailable on this build");
+	}
+	auto engine = nirEngine("jit");
+	auto leaf = engine.registerFunction(jitLeafLoop);
+	auto outer = engine.registerFunction(callsLeafTwice);
+	auto descend = engine.registerFunction(jitDescendBody);
+	const auto native = [](int64_t x) {
+		return ((((x * 3) - 0) * 3 - 1) * 3 - 2) * 3 - 3;
+	};
+	enterLeaf = [&](int64_t x) {
+		return leaf(x);
+	};
+	for (int64_t x = 2; x < 6; ++x) {
+		REQUIRE(outer(x) == native(x) * 1000 + native(native(x) - x) * x);
+		REQUIRE_THROWS_AS(outer(-x), std::runtime_error);
+	}
+	enterLeaf = nullptr;
+	// and the limit of the machine stack is still the one of the function that recurses
+	REQUIRE_THROWS_AS(descend(int64_t {1} << 40), RuntimeException);
+	REQUIRE(descend(500) == 500);
+	REQUIRE(leaf(7) == native(7));
+}
+
 TEST_CASE("TBC JIT internal and external calls") {
 	if (!jitAvailable()) {
 		SKIP("tbc-jit runtime unavailable on this build");

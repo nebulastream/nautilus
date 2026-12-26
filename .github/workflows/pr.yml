@@ -705,8 +705,9 @@ jobs:
           # result and expects ArithmeticException where D10 throws.
           run edge-arithmetic NAUTILUS_FUZZ_EDGE_ARITH=1 & jobs+=($!)
           # The operators on val<vec<T>> and val<__int128>, with the backends' handlers, without them and with the
-          # operations' traits ignored. Fewer programs, because every backend has three more configurations.
-          run extensions NAUTILUS_FUZZ_EXTENSIONS=1 NAUTILUS_FUZZ_ITERATIONS=500 & jobs+=($!)
+          # operations' traits ignored. Fewer programs, because every backend has three more configurations. With the
+          # verifier, because a module that the legalization of the vectors breaks can still compute the right result.
+          run extensions NAUTILUS_IR_VERIFY=1 NAUTILUS_FUZZ_EXTENSIONS=1 NAUTILUS_FUZZ_ITERATIONS=500 & jobs+=($!)
           # Without cpp, whose compiler calls take three quarters of the time; fuzz-weekly.yml has the modes with it.
           without_cpp=NAUTILUS_FUZZ_BACKENDS=mlir,tbc,tbc-jit,asmjit,tiered,interpreter
           # Every kernel of the default pipeline is also saved, loaded on a fresh engine and run against the oracle.

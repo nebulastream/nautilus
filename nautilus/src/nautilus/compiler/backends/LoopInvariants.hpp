@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-namespace nautilus::compiler::asmjit {
+namespace nautilus::compiler {
 
 /// Chooses the instructions that the lowerings compute ahead of a loop instead of in every iteration: `i * n` in
 /// `a[i * n + k]`, where the loop counts k. The module is not changed: the lowerings emit these instructions at the
@@ -25,66 +25,46 @@ public:
 	void find(const nir::Module& module, std::span<const nir::Inst> insts, std::span<const nir::BlockRecord> blocks,
 	          std::vector<uint32_t>& blockOf) {
 		hoisted_.clear();
-		if (!findLoops(module, insts, blocks)) {
-			return;
+		if (findLoops(module, insts, blocks)) {
+			findIn(module, insts, blocks);
 		}
+		for (const auto& [entry, id] : hoisted_) {
+			blockOf[id] = entry;
+		}
+	}
+
+	/// The second half of `find`, for a function in which `findLoops` found some.
+	void findIn(const nir::Module& module, std::span<const nir::Inst> insts, std::span<const nir::BlockRecord> blocks) {
+		hoisted_.clear();
+		ids_.clear();
+		uint32_t firstMoved = nir::NONE;
 		for (uint32_t b = 1; b < blocks.size(); ++b) {
 			const uint32_t header = loops_[b].innermost;
-			if (header == 0) {
+			if (!canTakeMore(header)) {
 				continue;
 			}
-			for (uint32_t k = blocks[b].argCount; k + 1 < blocks[b].count; ++k) {
-				const uint32_t id = blocks[b].first + k;
+			const uint32_t loopBegin = blocks[header].first, last = blocks[b].first + blocks[b].count - 1;
+			for (uint32_t id = blocks[b].first + blocks[b].argCount; id < last; ++id) {
 				// most instructions vary: they use a value of the loop, mostly as their first operand
-				if (nir::isValueRef(insts[id].a) && insts[id].a < id && blockOf[insts[id].a] >= header) {
+				const nir::Ref a = insts[id].a;
+				if (a >= loopBegin && a < id && (a < firstMoved || !isMoved(a))) {
 					continue;
 				}
 				const auto cost = costOf(module, insts[id]);
-				if (cost == Cost::High || (cost == Cost::Cheap && !hoisted_.empty())) {
-					hoist(id, b, cost, insts, blocks, blockOf);
+				if ((cost == Cost::High || (cost == Cost::Cheap && !ids_.empty())) &&
+				    hoist(id, b, cost, insts, blocks)) {
+					firstMoved = ids_.front();
+					if (!canTakeMore(header)) {
+						break;
+					}
 				}
 			}
 		}
 		std::sort(hoisted_.begin(), hoisted_.end());
 	}
 
-	void clear() {
-		hoisted_.clear();
-	}
-	bool empty() const {
-		return hoisted_.empty();
-	}
-	size_t size() const {
-		return hoisted_.size();
-	}
-	/// What block `b` computes ahead of the loop that it enters, in order: pairs of `b` and an instruction.
-	std::span<const std::pair<uint32_t, uint32_t>> at(uint32_t b) const {
-		const auto first = std::lower_bound(hoisted_.begin(), hoisted_.end(), std::pair {b, 0u});
-		return {first, std::lower_bound(first, hoisted_.end(), std::pair {b + 1, 0u})};
-	}
-	/// Whether another block than its own computes instruction `id`, which its own then has to skip.
-	bool contains(uint32_t id, std::span<const nir::BlockRecord> blocks, const std::vector<uint32_t>& blockOf) const {
-		return !hoisted_.empty() && isMoved(id, blocks, blockOf);
-	}
-
-private:
-	enum class Cost : uint8_t {
-		Keep,  ///< has an effect, may throw, or is not worth a register
-		Cheap, ///< worth it only as a use of a value that is computed ahead
-		High
-	};
-	struct Loop {
-		uint32_t innermost = 0; ///< of a block: the header of the innermost loop around it, or 0
-		// of a header:
-		uint32_t end = 0;           ///< the last block of the loop, or 0 if the block is not a header
-		uint32_t parent = 0;        ///< the header of the loop around it, or 0
-		uint32_t entry = nir::NONE; ///< the block outside of the loop that jumps to the header
-		uint32_t entries = 0;       ///< the edges into the header from outside of the loop
-		uint32_t hoisted = 0;       ///< how many values are computed ahead of it
-		bool usable = true;         ///< it is entered through its header alone, from a block that does nothing else
-	};
-
 	/// Finds the loops: blocks are laid out with every loop in one piece, its header first (13 §6.3).
+	/// Returns whether there are any that can be told apart.
 	bool findLoops(const nir::Module& module, std::span<const nir::Inst> insts,
 	               std::span<const nir::BlockRecord> blocks) {
 		const auto forEachTarget = [&](uint32_t b, auto&& visit) {
@@ -97,6 +77,7 @@ private:
 				visit(list[2 + list[1]], false);
 			}
 		};
+		loops_.clear();
 		bool any = false;
 		for (uint32_t b = 0; b < blocks.size(); ++b) {
 			forEachTarget(b, [&](uint32_t to, bool) {
@@ -119,7 +100,8 @@ private:
 			}
 			loop.parent = loop.innermost;
 			if (loop.parent != 0 && loop.end > loops_[loop.parent].end) {
-				return false; // not nested: an irreducible region
+				loops_.clear(); // not nested: an irreducible region
+				return false;
 			}
 			for (uint32_t b = header; b <= loop.end; ++b) {
 				loops_[b].innermost = header;
@@ -137,6 +119,61 @@ private:
 		}
 		return true;
 	}
+
+	/// The header and the last block of the innermost loop around block `b`, once `findLoops` ran; {0, 0} without one.
+	std::pair<uint32_t, uint32_t> loopAround(uint32_t b) const {
+		const uint32_t header = loops_.empty() ? 0 : loops_[b].innermost;
+		return {header, header == 0 ? 0 : loops_[header].end};
+	}
+
+	void clear() {
+		hoisted_.clear();
+		ids_.clear();
+	}
+	bool empty() const {
+		return hoisted_.empty();
+	}
+	size_t size() const {
+		return hoisted_.size();
+	}
+	/// What block `b` computes ahead of the loop that it enters, in order: pairs of `b` and an instruction.
+	std::span<const std::pair<uint32_t, uint32_t>> at(uint32_t b) const {
+		const auto first = std::lower_bound(hoisted_.begin(), hoisted_.end(), std::pair {b, 0u});
+		return {first, std::lower_bound(first, hoisted_.end(), std::pair {b + 1, 0u})};
+	}
+	/// Whether another block than its own computes instruction `id`, which its own then has to skip.
+	bool contains(uint32_t id) const {
+		return isMoved(id);
+	}
+	/// All of these instructions, in order.
+	std::span<const uint32_t> ids() const {
+		return ids_;
+	}
+	/// The same for an instruction whose block is at hand.
+	bool contains(uint32_t id, std::span<const nir::BlockRecord> blocks, const std::vector<uint32_t>& blockOf) const {
+		if (hoisted_.empty()) {
+			return false;
+		}
+		const auto& block = blocks[blockOf[id]];
+		return id >= block.first + block.count; // (only ever to an earlier block)
+	}
+
+private:
+	enum class Cost : uint8_t {
+		Keep,  ///< has an effect, may throw, or is not worth a register
+		Cheap, ///< worth it only as a use of a value that is computed ahead
+		High
+	};
+	struct Loop {
+		uint32_t innermost = 0; ///< of a block: the header of the innermost loop around it, or 0
+		// of a header:
+		uint32_t end = 0;           ///< the last block of the loop, or 0 if the block is not a header
+		uint32_t parent = 0;        ///< the header of the loop around it, or 0
+		uint32_t entry = nir::NONE; ///< the block outside of the loop that jumps to the header
+		uint32_t entries = 0;       ///< the edges into the header from outside of the loop
+		uint32_t hoisted = 0;       ///< how many values are computed ahead of it
+		bool usable = true;         ///< it is entered through its header alone, from a block that does nothing else
+	};
 
 	static Cost costOf(const nir::Module& module, const nir::Inst& inst) {
 		const auto type = static_cast<nir::TypeId>(inst.type);
@@ -187,18 +224,33 @@ private:
 		return op == nir::Op::Cast || op == nir::Op::BNot || op == nir::Op::FNeg;
 	}
 
-	static bool isMoved(uint32_t id, std::span<const nir::BlockRecord> blocks, const std::vector<uint32_t>& blockOf) {
-		const auto& block = blocks[blockOf[id]];
-		return id >= block.first + block.count; // (only ever to an earlier block)
+	bool isMoved(uint32_t id) const {
+		return !ids_.empty() && id >= ids_.front() && id <= ids_.back() && std::ranges::binary_search(ids_, id);
+	}
+	/// The instruction at whose place `r` is computed. While `findIn` runs, `hoisted_` is in the order of `ids_`.
+	uint32_t placeOf(nir::Ref r, std::span<const nir::BlockRecord> blocks) const {
+		const auto& entry = blocks[hoisted_[std::ranges::lower_bound(ids_, r) - ids_.begin()].first];
+		return entry.first + entry.count - 1;
 	}
 
-	/// Moves the instruction ahead of the outermost loop that it does not vary in.
-	void hoist(uint32_t id, uint32_t b, Cost cost, std::span<const nir::Inst> insts,
-	           std::span<const nir::BlockRecord> blocks, std::vector<uint32_t>& blockOf) {
-		// so few that the registers of the loop's own values are not at stake
-		constexpr uint32_t MAX_VALUES = 6;
+	/// How many values are computed ahead of a loop: so few that the registers of its own values are not at stake.
+	static constexpr uint32_t MAX_VALUES = 6;
+	bool canTakeMore(const Loop& loop) const {
+		return loop.usable && loop.hoisted < MAX_VALUES;
+	}
+	/// Whether a value may still be computed ahead of the loop with this header (0: none) or of one around it.
+	bool canTakeMore(uint32_t header) const {
+		while (header != 0 && !canTakeMore(loops_[header])) {
+			header = loops_[header].parent;
+		}
+		return header != 0;
+	}
+
+	/// Moves the instruction ahead of the outermost loop that it does not vary in. Returns whether there is one.
+	bool hoist(uint32_t id, uint32_t b, Cost cost, std::span<const nir::Inst> insts,
+	           std::span<const nir::BlockRecord> blocks) {
 		const auto& inst = insts[id];
-		uint32_t latest = 0; // the last block that defines an operand
+		uint32_t latest = 0; // the last instruction that defines an operand
 		bool usesMoved = false;
 		for (const nir::Ref r : {inst.a, isUnary(inst) ? nir::NONE : inst.b}) {
 			if (!nir::isValueRef(r)) {
@@ -208,27 +260,30 @@ private:
 			if (op == nir::Op::PtrConst || op == nir::Op::DataAddr || op == nir::Op::BindAddr) {
 				continue; // a constant for the lowerings
 			}
-			latest = std::max(latest, blockOf[r]);
-			usesMoved = usesMoved || isMoved(r, blocks, blockOf);
+			const bool moved = isMoved(r);
+			latest = std::max(latest, moved ? placeOf(r, blocks) : r);
+			usesMoved = usesMoved || moved;
 		}
 		if (cost == Cost::Cheap && !usesMoved) {
-			return;
+			return false;
 		}
 		uint32_t target = 0;
-		for (uint32_t h = loops_[b].innermost; h != 0 && latest < h; h = loops_[h].parent) {
-			if (loops_[h].usable && loops_[h].hoisted < MAX_VALUES) {
+		for (uint32_t h = loops_[b].innermost; h != 0 && latest < blocks[h].first; h = loops_[h].parent) {
+			if (canTakeMore(loops_[h])) {
 				target = h;
 			}
 		}
 		if (target != 0) {
 			++loops_[target].hoisted;
-			blockOf[id] = loops_[target].entry;
+			ids_.push_back(id);
 			hoisted_.emplace_back(loops_[target].entry, id);
 		}
+		return target != 0;
 	}
 
 	std::vector<Loop> loops_;
 	std::vector<std::pair<uint32_t, uint32_t>> hoisted_;
+	std::vector<uint32_t> ids_; ///< the instructions of `hoisted_`, in order
 };
 
-} // namespace nautilus::compiler::asmjit
+} // namespace nautilus::compiler
