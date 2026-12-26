@@ -8,633 +8,985 @@
  "cases": {
   "straight/100/tbc": {
    "total": {
-    "threshold": 0.1428,
+    "threshold": 0.1366,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.5992,
+    "threshold": 0.565,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0641,
+    "threshold": 0.0615,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.1002,
+    "threshold": 0.0991,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "straight/100/asmjit": {
    "total": {
-    "threshold": 0.1997,
+    "threshold": 0.1826,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.5992,
+    "threshold": 0.565,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0641,
+    "threshold": 0.0615,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.3421,
+    "threshold": 0.2959,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "straight/1000/tbc": {
    "total": {
-    "threshold": 0.127,
+    "threshold": 0.1212,
     "target": 0.295,
     "target_source": "0.75 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "tracing": {
-    "threshold": 0.5725,
+    "threshold": 0.5371,
     "target": 0.583,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "ir": {
-    "threshold": 0.0538,
+    "threshold": 0.0522,
     "target": 0.142,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "backend": {
-    "threshold": 0.0813,
+    "threshold": 0.0805,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "straight/1000/asmjit": {
    "total": {
-    "threshold": 0.1844,
+    "threshold": 0.1664,
     "target": 0.275,
     "target_source": "0.75 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "tracing": {
-    "threshold": 0.5725,
+    "threshold": 0.5371,
     "target": 0.583,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "ir": {
-    "threshold": 0.0538,
+    "threshold": 0.0522,
     "target": 0.142,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "backend": {
-    "threshold": 0.324,
+    "threshold": 0.2728,
     "target": 0.583,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    }
   },
   "straight/10000/tbc": {
    "total": {
-    "threshold": 0.1272,
+    "threshold": 0.1214,
     "target": 0.295,
     "target_source": "0.75 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "tracing": {
-    "threshold": 0.5807,
+    "threshold": 0.5457,
     "target": 0.583,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "ir": {
-    "threshold": 0.0536,
+    "threshold": 0.0518,
     "target": 0.142,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "backend": {
-    "threshold": 0.0803,
+    "threshold": 0.0797,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "straight/10000/asmjit": {
    "total": {
-    "threshold": 0.1838,
+    "threshold": 0.1659,
     "target": 0.275,
     "target_source": "0.75 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "tracing": {
-    "threshold": 0.5807,
+    "threshold": 0.5457,
     "target": 0.583,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "ir": {
-    "threshold": 0.0536,
+    "threshold": 0.0518,
     "target": 0.142,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "backend": {
-    "threshold": 0.32,
+    "threshold": 0.2687,
     "target": 0.583,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    }
   },
   "chainedIf/10/tbc": {
    "total": {
-    "threshold": 0.2333,
+    "threshold": 0.1648,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.7434,
+    "threshold": 0.4164,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.1086,
+    "threshold": 0.1028,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.2351,
+    "threshold": 0.1591,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIf/10/asmjit": {
    "total": {
-    "threshold": 0.3049,
+    "threshold": 0.22,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.7434,
+    "threshold": 0.4164,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.1086,
+    "threshold": 0.1028,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.5191,
+    "threshold": 0.3815,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIf/100/tbc": {
    "total": {
-    "threshold": 0.329,
+    "threshold": 0.0679,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.5346,
+    "threshold": 0.0557,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0806,
+    "threshold": 0.0734,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.208,
+    "threshold": 0.1142,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIf/100/asmjit": {
    "total": {
-    "threshold": 0.3656,
+    "threshold": 0.1004,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.5346,
+    "threshold": 0.0557,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0806,
+    "threshold": 0.0734,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.5035,
+    "threshold": 0.3085,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIf/300/tbc": {
    "total": {
-    "threshold": 0.415,
+    "threshold": 0.0335,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.5168,
+    "threshold": 0.019,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.076,
+    "threshold": 0.0712,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.2069,
+    "threshold": 0.11,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIf/300/asmjit": {
    "total": {
-    "threshold": 0.4314,
+    "threshold": 0.052,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.5168,
+    "threshold": 0.019,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.076,
+    "threshold": 0.0712,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.5022,
+    "threshold": 0.2996,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIfRegion/10/tbc": {
    "total": {
-    "threshold": 0.2837,
+    "threshold": 0.237,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.9352,
+    "threshold": 0.7728,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.1274,
+    "threshold": 0.1199,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.3287,
+    "threshold": 0.2149,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIfRegion/10/asmjit": {
    "total": {
-    "threshold": 0.3917,
+    "threshold": 0.3118,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.9352,
+    "threshold": 0.7728,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.1273,
+    "threshold": 0.1199,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.7705,
+    "threshold": 0.5444,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIfRegion/100/tbc": {
    "total": {
-    "threshold": 0.2374,
+    "threshold": 0.1854,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.8542,
+    "threshold": 0.6626,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0906,
+    "threshold": 0.0851,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.2806,
+    "threshold": 0.16,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIfRegion/100/asmjit": {
    "total": {
-    "threshold": 0.3582,
+    "threshold": 0.2573,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.8542,
+    "threshold": 0.6626,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0906,
+    "threshold": 0.0851,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.7997,
+    "threshold": 0.4886,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIfRegion/300/tbc": {
    "total": {
-    "threshold": 0.2294,
+    "threshold": 0.1775,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.833,
+    "threshold": 0.6407,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.085,
+    "threshold": 0.0804,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.2735,
+    "threshold": 0.1516,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIfRegion/300/asmjit": {
    "total": {
-    "threshold": 0.3556,
+    "threshold": 0.2511,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.833,
+    "threshold": 0.6407,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.085,
+    "threshold": 0.0804,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.8075,
+    "threshold": 0.4819,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "loopBody/100/tbc": {
    "total": {
-    "threshold": 0.1636,
+    "threshold": 0.1559,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.6115,
+    "threshold": 0.5764,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0831,
+    "threshold": 0.0808,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.1459,
+    "threshold": 0.1359,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "loopBody/100/asmjit": {
    "total": {
-    "threshold": 0.2478,
+    "threshold": 0.2242,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.6115,
+    "threshold": 0.5764,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0831,
+    "threshold": 0.0808,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.4497,
+    "threshold": 0.3852,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "loopBody/1000/tbc": {
    "total": {
-    "threshold": 0.1412,
+    "threshold": 0.1348,
     "target": 0.308,
     "target_source": "0.75 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "tracing": {
-    "threshold": 0.5635,
+    "threshold": 0.5303,
     "target": 0.674,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "ir": {
-    "threshold": 0.069,
+    "threshold": 0.0671,
     "target": 0.144,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "backend": {
-    "threshold": 0.1276,
+    "threshold": 0.1213,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "loopBody/1000/asmjit": {
    "total": {
-    "threshold": 0.2267,
+    "threshold": 0.1994,
     "target": 0.287,
     "target_source": "0.75 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "tracing": {
-    "threshold": 0.5635,
+    "threshold": 0.5303,
     "target": 0.674,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "ir": {
-    "threshold": 0.069,
+    "threshold": 0.0671,
     "target": 0.144,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "backend": {
-    "threshold": 0.4258,
+    "threshold": 0.3458,
     "target": 0.426,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    }
   },
   "loopBody/10000/tbc": {
    "total": {
-    "threshold": 0.1393,
+    "threshold": 0.1323,
     "target": 0.308,
     "target_source": "0.75 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "tracing": {
-    "threshold": 0.5413,
+    "threshold": 0.5088,
     "target": 0.674,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "ir": {
-    "threshold": 0.069,
+    "threshold": 0.0664,
     "target": 0.144,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "backend": {
-    "threshold": 0.1132,
+    "threshold": 0.1079,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "loopBody/10000/asmjit": {
    "total": {
-    "threshold": 0.2251,
+    "threshold": 0.1966,
     "target": 0.287,
     "target_source": "0.75 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "tracing": {
-    "threshold": 0.5413,
+    "threshold": 0.5088,
     "target": 0.674,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "ir": {
-    "threshold": 0.069,
+    "threshold": 0.0664,
     "target": 0.144,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    },
    "backend": {
-    "threshold": 0.4236,
+    "threshold": 0.3427,
     "target": 0.426,
     "target_source": "0.25 us/op on linear code (README \u00a71) over 0.3's cost"
    }
   },
   "chainedIfExplicit/10/tbc": {
    "total": {
-    "threshold": 0.1923,
+    "threshold": 0.1558,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.4759,
+    "threshold": 0.3837,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.1088,
+    "threshold": 0.0977,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.2579,
+    "threshold": 0.1594,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIfExplicit/10/asmjit": {
    "total": {
-    "threshold": 0.3197,
+    "threshold": 0.2102,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.4759,
+    "threshold": 0.3837,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.1088,
+    "threshold": 0.0977,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.7485,
+    "threshold": 0.3802,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIfExplicit/100/tbc": {
    "total": {
-    "threshold": 0.0842,
+    "threshold": 0.0626,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.0673,
+    "threshold": 0.0508,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0754,
+    "threshold": 0.0663,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.2216,
+    "threshold": 0.1145,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIfExplicit/100/asmjit": {
    "total": {
-    "threshold": 0.1954,
+    "threshold": 0.0948,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.0673,
+    "threshold": 0.0508,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0754,
+    "threshold": 0.0663,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.9115,
+    "threshold": 0.3088,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "chainedIfExplicit/300/tbc": {
    "total": {
-    "threshold": 0.0425,
+    "threshold": 0.0312,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.0234,
+    "threshold": 0.0176,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0718,
+    "threshold": 0.0625,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.1099,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "chainedIfExplicit/300/asmjit": {
+   "total": {
+    "threshold": 0.0495,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.0176,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.0625,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.2998,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "loopBodyExplicit/100/tbc": {
+   "total": {
+    "threshold": 0.134,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.4023,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.0793,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.1367,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "loopBodyExplicit/100/asmjit": {
+   "total": {
+    "threshold": 0.2045,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.4023,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.0793,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.3844,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "loopBodyExplicit/1000/tbc": {
+   "total": {
+    "threshold": 0.1101,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.3433,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.0646,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.1213,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "loopBodyExplicit/1000/asmjit": {
+   "total": {
+    "threshold": 0.1773,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.3433,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.0646,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.3458,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "loopBodyExplicit/10000/tbc": {
+   "total": {
+    "threshold": 0.109,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.3368,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.0638,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.1078,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "loopBodyExplicit/10000/asmjit": {
+   "total": {
+    "threshold": 0.1759,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.3368,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.0638,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.3427,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "loopInvariantReassign/100/tbc": {
+   "total": {
+    "threshold": 0.168,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.5797,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.0845,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.1334,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "loopInvariantReassign/100/asmjit": {
+   "total": {
+    "threshold": 0.237,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.5797,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.0845,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.3974,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "loopInvariantReassign/1000/tbc": {
+   "total": {
+    "threshold": 0.1474,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.5401,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.0711,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.1071,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "loopInvariantReassign/1000/asmjit": {
+   "total": {
+    "threshold": 0.2117,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.5401,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.0711,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.3552,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "calls/100/tbc": {
+   "total": {
+    "threshold": 0.3427,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.7924,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.1936,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.2595,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "calls/100/asmjit": {
+   "total": {
+    "threshold": 0.398,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.7924,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.1936,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.4213,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "calls/1000/tbc": {
+   "total": {
+    "threshold": 0.31,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.7256,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.1648,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.2374,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "calls/1000/asmjit": {
+   "total": {
+    "threshold": 0.3694,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.7256,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.1648,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "backend": {
+    "threshold": 0.3973,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   }
+  },
+  "calls/5000/tbc": {
+   "total": {
+    "threshold": 0.2973,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "tracing": {
+    "threshold": 0.709,
+    "target": 1.0,
+    "target_source": "no slower than 0.3 (README \u00a76.2)"
+   },
+   "ir": {
+    "threshold": 0.1621,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
@@ -644,654 +996,302 @@
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
-  "chainedIfExplicit/300/asmjit": {
-   "total": {
-    "threshold": 0.1237,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.0234,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.0718,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 1.1395,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "loopBodyExplicit/100/tbc": {
-   "total": {
-    "threshold": 0.1435,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.4453,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.0825,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.1465,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "loopBodyExplicit/100/asmjit": {
-   "total": {
-    "threshold": 0.2304,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.4453,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.0825,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.4516,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "loopBodyExplicit/1000/tbc": {
-   "total": {
-    "threshold": 0.1179,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.381,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.067,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.1283,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "loopBodyExplicit/1000/asmjit": {
-   "total": {
-    "threshold": 0.2059,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.381,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.067,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.4264,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "loopBodyExplicit/10000/tbc": {
-   "total": {
-    "threshold": 0.1172,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.3732,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.0668,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.1139,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "loopBodyExplicit/10000/asmjit": {
-   "total": {
-    "threshold": 0.2052,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.3732,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.0668,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.4241,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "loopInvariantReassign/100/tbc": {
-   "total": {
-    "threshold": 0.1782,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.6124,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.0898,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.1448,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "loopInvariantReassign/100/asmjit": {
-   "total": {
-    "threshold": 0.2594,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.6124,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.0898,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.4524,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "loopInvariantReassign/1000/tbc": {
-   "total": {
-    "threshold": 0.1558,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.5652,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.0759,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.1151,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "loopInvariantReassign/1000/asmjit": {
-   "total": {
-    "threshold": 0.2377,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.5652,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.0759,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.4266,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "calls/100/tbc": {
-   "total": {
-    "threshold": 0.4273,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.813,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.207,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.5185,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "calls/100/asmjit": {
-   "total": {
-    "threshold": 0.5609,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.813,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.207,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.7285,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "calls/1000/tbc": {
-   "total": {
-    "threshold": 0.4128,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.7522,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.177,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.5516,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "calls/1000/asmjit": {
-   "total": {
-    "threshold": 0.552,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.7522,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.177,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.7364,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
-  "calls/5000/tbc": {
-   "total": {
-    "threshold": 0.4104,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "tracing": {
-    "threshold": 0.7353,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "ir": {
-    "threshold": 0.1754,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   },
-   "backend": {
-    "threshold": 0.5437,
-    "target": 1.0,
-    "target_source": "no slower than 0.3 (README \u00a76.2)"
-   }
-  },
   "calls/5000/asmjit": {
    "total": {
-    "threshold": 0.5522,
+    "threshold": 0.3648,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.7353,
+    "threshold": 0.709,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.1754,
+    "threshold": 0.1621,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.7393,
+    "threshold": 0.395,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "manyVariables/30/tbc": {
    "total": {
-    "threshold": 0.1392,
+    "threshold": 0.1252,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.6317,
+    "threshold": 0.5914,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.061,
+    "threshold": 0.0569,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.1796,
+    "threshold": 0.1266,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "manyVariables/30/asmjit": {
    "total": {
-    "threshold": 0.1968,
+    "threshold": 0.1804,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.6317,
+    "threshold": 0.5914,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.061,
+    "threshold": 0.0569,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.4233,
+    "threshold": 0.3792,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "manyVariables/300/tbc": {
    "total": {
-    "threshold": 0.1166,
+    "threshold": 0.1006,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.6447,
+    "threshold": 0.5903,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0458,
+    "threshold": 0.0428,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.2441,
+    "threshold": 0.1446,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "manyVariables/300/asmjit": {
    "total": {
-    "threshold": 0.1664,
+    "threshold": 0.1511,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.6447,
+    "threshold": 0.5903,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0458,
+    "threshold": 0.0428,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.434,
+    "threshold": 0.3873,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "manyLoops/10/tbc": {
    "total": {
-    "threshold": 0.2326,
+    "threshold": 0.2168,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.8372,
+    "threshold": 0.767,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.1214,
+    "threshold": 0.1141,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.2369,
+    "threshold": 0.224,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "manyLoops/10/asmjit": {
    "total": {
-    "threshold": 0.3675,
+    "threshold": 0.3314,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.8372,
+    "threshold": 0.767,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.1214,
+    "threshold": 0.1141,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.7238,
+    "threshold": 0.636,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "manyLoops/100/tbc": {
    "total": {
-    "threshold": 0.1902,
+    "threshold": 0.176,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.7539,
+    "threshold": 0.6749,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0889,
+    "threshold": 0.0851,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.1948,
+    "threshold": 0.1849,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "manyLoops/100/asmjit": {
    "total": {
-    "threshold": 0.3318,
+    "threshold": 0.2943,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.7539,
+    "threshold": 0.6749,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "ir": {
-    "threshold": 0.0889,
+    "threshold": 0.0851,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.6904,
+    "threshold": 0.5963,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "distinctSites1024/1/tbc": {
    "total": {
-    "threshold": 0.1909,
+    "threshold": 0.1835,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.3026,
+    "threshold": 0.2908,
     "target": 0.7,
     "target_source": "tracing at least 30% cheaper than 0.3 (01 \u00a77, M2.8)"
    },
    "ir": {
-    "threshold": 0.1219,
+    "threshold": 0.1164,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.0818,
+    "threshold": 0.0809,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "distinctSites1024/1/asmjit": {
    "total": {
-    "threshold": 0.2514,
+    "threshold": 0.2305,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "tracing": {
-    "threshold": 0.3026,
+    "threshold": 0.2908,
     "target": 0.7,
     "target_source": "tracing at least 30% cheaper than 0.3 (01 \u00a77, M2.8)"
    },
    "ir": {
-    "threshold": 0.1219,
+    "threshold": 0.1164,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    },
    "backend": {
-    "threshold": 0.3241,
+    "threshold": 0.2731,
     "target": 1.0,
     "target_source": "no slower than 0.3 (README \u00a76.2)"
    }
   },
   "simdOps/100/tbc": {
    "total": {
-    "threshold_ir": 2533299
+    "threshold_ir": 1514427
    },
    "tracing": {
-    "threshold_ir": 387679
+    "threshold_ir": 361656
    },
    "ir": {
-    "threshold_ir": 362008
+    "threshold_ir": 327491
    },
    "backend": {
-    "threshold_ir": 1775534
+    "threshold_ir": 816975
    }
   },
   "simdOps/100/asmjit": {
    "total": {
-    "threshold_ir": 6448502
+    "threshold_ir": 1546745
    },
    "tracing": {
-    "threshold_ir": 387679
+    "threshold_ir": 361656
    },
    "ir": {
-    "threshold_ir": 362009
+    "threshold_ir": 327491
    },
    "backend": {
-    "threshold_ir": 5691406
+    "threshold_ir": 849302
    }
   },
   "simdOps/1000/tbc": {
    "total": {
-    "threshold_ir": 23402141
+    "threshold_ir": 13717717
    },
    "tracing": {
-    "threshold_ir": 3454087
+    "threshold_ir": 3267271
    },
    "ir": {
-    "threshold_ir": 3097048
+    "threshold_ir": 2815526
    },
    "backend": {
-    "threshold_ir": 16842375
+    "threshold_ir": 7626615
    }
   },
   "simdOps/1000/asmjit": {
    "total": {
-    "threshold_ir": 62146684
+    "threshold_ir": 13694220
    },
    "tracing": {
-    "threshold_ir": 3454087
+    "threshold_ir": 3267271
    },
    "ir": {
-    "threshold_ir": 3097047
+    "threshold_ir": 2815526
    },
    "backend": {
-    "threshold_ir": 55588143
+    "threshold_ir": 7603128
    }
   }
  }
