@@ -520,10 +520,10 @@ val<double> floatSelects(val<double> x, val<double> y, val<int32_t> k) {
 	return r + select(both, r, y);
 }
 
-// choices that a loop carries: two that are one operation on a choice, one that is only a choice, and one that a branch
-// has to decide
+// choices that a loop carries: two that are one operation on a choice, one that is only a choice, and two that are more
+// than that; and one that it does not carry
 val<double> carriedSelects(val<double> x, val<int32_t> n) {
-	val<double> sum = -0.0, product = 1.0, last = 0.0, decayed = 1.0;
+	val<double> sum = -0.0, product = 1.0, last = 0.0, decayed = 1.0, capped = 0.0, other = 0.0;
 	for (val<int32_t> i = 0; i < n; i = i + 1) {
 		val<double> v = x + static_cast<val<double>>(i);
 		val<bool> chosen = (i & 3) != 1;
@@ -531,8 +531,10 @@ val<double> carriedSelects(val<double> x, val<int32_t> n) {
 		product = select(chosen, product * v, product * 0.5);
 		last = select(chosen, v, last);
 		decayed = select(chosen, decayed * 0.5 + v, decayed);
+		capped = select(capped + v < 9.0, capped + v, capped);
+		other = select(chosen, x + v, x) * 2.0;
 	}
-	return sum + product * last - decayed;
+	return sum + product * last - decayed + capped * other;
 }
 
 // `if`s whose sides are a cheap operation or nothing.
@@ -1487,7 +1489,7 @@ TEST_CASE("AsmJit float selects that a loop carries") {
 	auto off = makeAsmJitOptionEngine("asmjit.enableSelectCmov", false).registerFunction(carriedSelects);
 	for (double x : {-3.0, 0.25, 7.0}) {
 		for (int32_t n : {0, 1, 2, 9}) {
-			double sum = -0.0, product = 1.0, last = 0.0, decayed = 1.0;
+			double sum = -0.0, product = 1.0, last = 0.0, decayed = 1.0, capped = 0.0, other = 0.0;
 			for (int32_t i = 0; i < n; i++) {
 				const double v = x + i;
 				const bool chosen = (i & 3) != 1;
@@ -1495,16 +1497,22 @@ TEST_CASE("AsmJit float selects that a loop carries") {
 				product = product * (chosen ? v : 0.5);
 				last = chosen ? v : last;
 				decayed = chosen ? decayed * 0.5 + v : decayed;
+				capped = capped + v < 9.0 ? capped + v : capped;
+				other = (chosen ? x + v : x) * 2.0;
 			}
 			INFO("carriedSelects x=" << x << " n=" << n);
-			REQUIRE(on(x, n) == sum + product * last - decayed);
-			REQUIRE(off(x, n) == sum + product * last - decayed);
+			const double expected = sum + product * last - decayed + capped * other;
+			REQUIRE(on(x, n) == expected);
+			REQUIRE(off(x, n) == expected);
 		}
 	}
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.factoredSelects") == nullptr);
 #if defined(__x86_64__) || defined(_M_X64)
-	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.factoredSelects") == 2);
-	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.branchedSelects") == 1);
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.factoredSelects") == 3);
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.branchedSelects") == 2);
+#else
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.factoredSelects") ==
+	        2); // the one that is not carried is not
 #endif
 }
 

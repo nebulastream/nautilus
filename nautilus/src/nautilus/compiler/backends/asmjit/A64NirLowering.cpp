@@ -9,6 +9,7 @@
 #include "nautilus/compiler/backends/asmjit/AsmJitExtensionLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitStackSlot.hpp"
+#include "nautilus/compiler/backends/asmjit/CarriedSelects.hpp"
 #include "nautilus/compiler/backends/asmjit/LoopInvariants.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirRuntime.hpp"
@@ -138,6 +139,7 @@ constexpr uint8_t kEmitsCompare = 1; ///< a `condbr` or `select` that emits the 
 constexpr uint8_t kNotEmitted = 2;   ///< a compare (or a chain of them) that its user emits
 constexpr uint8_t kChain = 4;        ///< an `and` / `or` of compares that is emitted as conditional compares
 constexpr uint8_t kRotate = 8;       ///< an `or` / `xor` of two shifts that is a rotation
+constexpr uint8_t kFactor = 16;      ///< a `select` of floats that is one operation on a choice (FactoredSelect)
 
 /// What a conditional compare continues: the value of the compares before it, and how the next one joins them.
 struct Chained {
@@ -171,7 +173,7 @@ struct Fn {
 	std::vector<uint32_t> soleUser;    ///< for a value with one use: the instruction that uses it
 	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare; also
 	                                   ///< kNotEmitted on the `and` and the shift of a bit test, and the shifts of a
-	                                   ///< rotation (kRotate)
+	                                   ///< rotation (kRotate) or a choice (kFactor)
 	std::vector<uint32_t> preds;       ///< the number of edges into each block
 	std::vector<uint8_t> converted;    ///< a block that was lowered into the branch that enters it (tryConvertIf)
 	uint32_t pendingChecks = 0;        ///< the calls after which a pending exception is looked for
@@ -263,6 +265,7 @@ public:
 		}
 		if (statistics_ != nullptr && branchFusion_ && selectCmov_) {
 			statistics_->add("asmjit.lowering.fusedSelects", fusedSelects_);
+			statistics_->add("asmjit.lowering.factoredSelects", factoredSelects_);
 		}
 		if (statistics_ != nullptr && constantDivision_) {
 			statistics_->add("asmjit.lowering.constantDivisions", constantDivisions_);
@@ -325,7 +328,7 @@ private:
 	     constantDivision_ = true, ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
 	bool branchesOnBit_ = false; ///< a `tbz` or `tbnz` was emitted
-	int64_t chainedCompares_ = 0, bitTests_ = 0, rotations_ = 0;
+	int64_t factoredSelects_ = 0, chainedCompares_ = 0, bitTests_ = 0, rotations_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
 	        hoistedInvariants_ = 0, duplicatedTails_ = 0, fusedSelects_ = 0, constantDivisions_ = 0, convertedIfs_ = 0;
 
@@ -814,6 +817,7 @@ private:
 		f_ = &fn;
 		analyzeAddresses();
 		markFusedCompares();
+		markFloatSelects();
 		const auto& record = m_.functions[function];
 		cc.addFunc(nodes_[function]);
 		fn.hasExtensions =
@@ -1063,6 +1067,9 @@ private:
 	void lowerArithmetic(N op, uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
 		if (isFp(t)) {
+			if (F().fusedCompare[id] != 0) {
+				return; // a side of a select that is lowered as this operation on a choice
+			}
 			bool reused = false;
 			Vec d = destVec(id, inst.a, t, &reused);
 			const Vec a = vec(inst.a), b = vec(inst.b);
@@ -1961,7 +1968,7 @@ private:
 		const auto t = static_cast<TypeId>(inst.type);
 		if (selectCmov_) {
 			CC holdsIf = CC::kNE;
-			if (F().fusedCompare[id] == kEmitsCompare) {
+			if ((F().fusedCompare[id] & kEmitsCompare) != 0) {
 				holdsIf = emitCondition(inst.a, false).cond;
 				++fusedSelects_;
 			} else {
@@ -1973,7 +1980,9 @@ private:
 			}
 			// (loading a constant leaves the flags alone)
 			const Imm holds(static_cast<uint32_t>(holdsIf));
-			if (isFp(t)) {
+			if ((F().fusedCompare[id] & kFactor) != 0) {
+				lowerFactoredSelect(id, inst, holds, t);
+			} else if (isFp(t)) {
 				Vec d = defVec(id, t);
 				cc.fcsel(d, vec(inst.b), vec(inst.c), holds);
 			} else {
@@ -1992,6 +2001,68 @@ private:
 		cc.bind(falsePath);
 		emitMove(d, inst.c);
 		cc.bind(done);
+	}
+
+	std::optional<FactoredSelect> factorsOf(const nir::Inst& select) const {
+		return FactoredSelect::of(f_->insts, select, [this](Ref r) { return constOf(r).has_value(); });
+	}
+
+	/// Takes what the sides of a select of floats have in common out of the choice where a loop carries it: an
+	/// iteration then does not wait for the `fcsel` of the previous one. Elsewhere the operation and the compare can
+	/// run at the same time as they are, and if the choice depends on the previous iteration anyway, too. (A branch
+	/// would save no more than the `fcsel`, and cost a misprediction where the condition does not repeat.)
+	void markFloatSelects() {
+		auto& f = F();
+		if (!selectCmov_ || !f.hasLoop) {
+			return;
+		}
+		CarriedSelects carried(m_, f.insts, f.blocks, f.blockOf);
+		for (uint32_t id = 0; id < f.insts.size(); ++id) {
+			const auto& select = f.insts[id];
+			if (static_cast<N>(select.op) != N::Select || !isFp(static_cast<TypeId>(select.type))) {
+				continue;
+			}
+			const auto factored = factorsOf(select);
+			if (!factored.has_value()) {
+				continue;
+			}
+			const auto isOnlyChosen = [&](Ref r) {
+				return r == factored->common || belongsTo(r, id);
+			};
+			if (isOnlyChosen(select.b) && isOnlyChosen(select.c) && carried.isCarried(id, {factored->common}, false) &&
+			    !carried.isCarried(id, {select.a, factored->x, factored->y}, false)) {
+				for (const Ref r : {select.b, select.c}) {
+					if (r != factored->common) {
+						f.fusedCompare[r] = kNotEmitted;
+					}
+				}
+				f.fusedCompare[id] |= kFactor;
+			}
+		}
+	}
+
+	/// The operation that a select is (kFactor) on the choice under the flags `holds`.
+	void lowerFactoredSelect(uint32_t id, const nir::Inst& select, const Imm& holds, TypeId t) {
+		const auto [op, common, x, y] = *factorsOf(select);
+		++factoredSelects_;
+		// what leaves `common` as it is, also a negative zero; none of these changes the flags
+		const auto neutral = [&, op = op]() {
+			const Vec v = newVec(t);
+			if (op == N::Mul) {
+				cc.fmov(v, 1.0);
+			} else if (op == N::Sub) {
+				cc.movi(v.d(), 0);
+			} else {
+				loadFloatConst(v, t == TypeId::F32 ? 0x80000000u : 0x8000000000000000ULL, t);
+			}
+			return v;
+		};
+		const Vec onTrue = x != nir::NONE ? vec(x) : neutral();
+		const Vec onFalse = y != nir::NONE ? vec(y) : neutral();
+		const Vec chosen = newVec(t);
+		cc.fcsel(chosen, onTrue, onFalse, holds);
+		const Vec s = vec(common), d = defVec(id, t);
+		op == N::Add ? cc.fadd(d, s, chosen) : op == N::Sub ? cc.fsub(d, s, chosen) : cc.fmul(d, s, chosen);
 	}
 
 	void emitMove(const AsmReg& dst, Ref src) {

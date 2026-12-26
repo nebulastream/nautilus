@@ -7,6 +7,7 @@
 #include "nautilus/compiler/backends/asmjit/AsmJitExtensionLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitNirLowering.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitStackSlot.hpp"
+#include "nautilus/compiler/backends/asmjit/CarriedSelects.hpp"
 #include "nautilus/compiler/backends/asmjit/LoopInvariants.hpp"
 #include "nautilus/compiler/backends/asmjit/X64PostRAPeepholePass.hpp"
 #include "nautilus/compiler/backends/asmjit/intrinsics/AsmJitBackendIntrinsic.hpp"
@@ -180,13 +181,6 @@ struct RangeCheck {
 	Ref left = nir::NONE; ///< the rest of a longer conjunction: the value is `left && range` (`left || range`)
 	uint64_t lo, span;    ///< at the width of x
 	bool negated;         ///< of an `or`: true outside of the range
-};
-
-/// `select(c, s + x, s)` is `s + select(c, x, -0.0)`, and `select(c, s + x, s + y)` is `s + select(c, x, y)`.
-struct FactoredSelect {
-	N op;
-	Ref common;
-	Ref x, y; ///< what is chosen if the condition holds, and if not; NONE for what `op` leaves `common` as it is with
 };
 
 /// The state of the function being lowered, in arrays indexed by value id (the position of the instruction within the
@@ -2906,42 +2900,8 @@ private:
 		cc.bind(done);
 	}
 
-	/// What the two sides of `select` have in common, if anything.
 	std::optional<FactoredSelect> factorsOf(const nir::Inst& select) const {
-		const auto opOf = [&](Ref r) {
-			return nir::isValueRef(r) ? static_cast<N>(f_->insts[r].op) : N::BlockArg;
-		};
-		const auto isFactor = [](N op) {
-			return op == N::Add || op == N::Sub || op == N::Mul;
-		};
-		// the other operand of `r`, an operation on `common`
-		const auto otherOf = [&](Ref r, Ref common) -> Ref {
-			const auto& inst = f_->insts[r];
-			return inst.a == common ? inst.b : inst.b == common && opOf(r) != N::Sub ? inst.a : nir::NONE;
-		};
-		const Ref b = select.b, c = select.c;
-		if (b == c) {
-			return std::nullopt;
-		}
-		if (const N op = opOf(b); isFactor(op) && !constOf(c).has_value()) {
-			if (const Ref x = otherOf(b, c); x != nir::NONE) {
-				return FactoredSelect {op, c, x, nir::NONE};
-			}
-			if (opOf(c) == op) {
-				for (const Ref common : {f_->insts[b].a, f_->insts[b].b}) {
-					const Ref x = otherOf(b, common), y = otherOf(c, common);
-					if (x != nir::NONE && y != nir::NONE && !constOf(common).has_value()) {
-						return FactoredSelect {op, common, x, y};
-					}
-				}
-			}
-		}
-		if (const N op = opOf(c); isFactor(op) && !constOf(b).has_value()) {
-			if (const Ref y = otherOf(c, b); y != nir::NONE) {
-				return FactoredSelect {op, b, nir::NONE, y};
-			}
-		}
-		return std::nullopt;
+		return FactoredSelect::of(f_->insts, select, [this](Ref r) { return constOf(r).has_value(); });
 	}
 
 	/// Decides how the selects of floats are lowered. A mask makes the next iteration of a loop that carries the result
@@ -2952,7 +2912,7 @@ private:
 		if (!selectCmov_ || f.selects.empty()) {
 			return;
 		}
-		EdgeArguments incoming;
+		CarriedSelects carried(m_, f.insts, f.blocks, f.blockOf);
 		for (const uint32_t id : f.selects) {
 			const auto& select = f.insts[id];
 			if (const auto factored = factorsOf(select)) {
@@ -2960,7 +2920,7 @@ private:
 					return r == factored->common || belongsTo(r, id);
 				};
 				if (isOnlyChosen(select.b) && isOnlyChosen(select.c) &&
-				    !isCarried(id, {select.a, factored->x, factored->y}, false, incoming)) {
+				    !carried.isCarried(id, {select.a, factored->x, factored->y}, false)) {
 					for (const Ref r : {select.b, select.c}) {
 						if (r != factored->common) {
 							f.fusedCompare[r] = kNotEmitted;
@@ -2970,74 +2930,10 @@ private:
 					continue;
 				}
 			}
-			if (isCarried(id, {select.a}, false, incoming) || isCarried(id, {select.b, select.c}, true, incoming)) {
+			if (carried.isCarried(id, {select.a}, false) || carried.isCarried(id, {select.b, select.c}, true)) {
 				f.fusedCompare[id] |= kBranch;
 			}
 		}
-	}
-
-	/// The arguments of the edges into each block, sorted by the block; collected when they are first asked for.
-	using EdgeArguments = std::vector<std::pair<uint32_t, std::span<const uint32_t>>>;
-
-	/// Whether one of `values` depends on the result that `id` had in the previous iteration of the innermost loop
-	/// around it; with `computed`, only if something else than a choice was computed with it on the way.
-	bool isCarried(uint32_t id, std::initializer_list<Ref> values, bool computed, EdgeArguments& incoming) const {
-		const auto& f = *f_;
-		const uint32_t header = f.loopOf[f.blockOf[id]];
-		if (f.loopEnd[header] == 0) {
-			return false;
-		}
-		if (incoming.empty()) {
-			forEachEdge([&](uint32_t target, std::span<const uint32_t> args) {
-				if (!args.empty()) {
-					incoming.emplace_back(target, args);
-				}
-			});
-			std::stable_sort(incoming.begin(), incoming.end(),
-			                 [](const auto& a, const auto& b) { return a.first < b.first; });
-		}
-		struct Step {
-			Ref value;
-			bool computed;
-			bool operator==(const Step&) const = default;
-		};
-		constexpr uint32_t MAX_STEPS = 64; // (beyond, the select is a small part of what the iteration waits for)
-		std::array<Step, MAX_STEPS> steps;
-		uint32_t count = 0;
-		bool found = false;
-		const auto visit = [&](Ref r, bool through) {
-			if (!nir::isValueRef(r) || f.blockOf[r] < header || f.blockOf[r] > f.loopEnd[header]) {
-				return;
-			}
-			if (r == id) {
-				found |= through || !computed;
-				return;
-			}
-			const Step step {r, through};
-			if (count < MAX_STEPS && std::find(steps.begin(), steps.begin() + count, step) == steps.begin() + count) {
-				steps[count++] = step;
-			}
-		};
-		for (const Ref r : values) {
-			visit(r, false);
-		}
-		for (uint32_t next = 0; next < count && !found; ++next) {
-			const auto [value, through] = steps[next];
-			const auto& inst = f.insts[value];
-			const auto op = static_cast<N>(inst.op);
-			if (op == N::BlockArg) {
-				const uint32_t block = f.blockOf[value], position = value - f.blocks[block].first;
-				auto edge = std::lower_bound(incoming.begin(), incoming.end(), block,
-				                             [](const auto& e, uint32_t b) { return e.first < b; });
-				for (; edge != incoming.end() && edge->first == block; ++edge) {
-					visit(edge->second[position], through);
-				}
-				continue;
-			}
-			nir::forEachRef(inst, m_.extra.data(), nir::Level::SSA,
-			                [&](const uint32_t& ref) { visit(ref, through || op != N::Select); });
-		}
-		return found;
 	}
 
 	/// The operation that a select is (kFactor) on the choice by `mask`: `s - (-x & mask)` for `select(c, s + x, s)`,
