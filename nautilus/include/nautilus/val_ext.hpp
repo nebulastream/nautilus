@@ -55,6 +55,9 @@ void copySlot(const tracing::TypedValueRef& to, const tracing::TypedValueRef& fr
 
 } // namespace detail
 
+/// Selects the constructor of ExtensionValue that takes a value over instead of copying it.
+struct Adopt {};
+
 /// The value of a `val<T>` whose T is an extension type with the in-memory representation `Data`.
 template <class Data>
 class ExtensionValue {
@@ -74,11 +77,18 @@ public:
 	/// Copies, as the other val types do: the source can be assigned again, which must not change this value.
 	ExtensionValue(ExtensionValue&& other) : state(copyOf(other)), value(other.value) {
 	}
+	/// Takes over @p temporary, the result of an operation, without recording a copy. The two share a reference, so
+	/// nothing may be assigned to @p temporary after this: it has to be about to go out of scope.
+	ExtensionValue(Adopt, ExtensionValue&& temporary)
+	    : state(static_cast<const tracing::TypedValueRef&>(temporary.state)), value(temporary.value) {
+	}
 #else
 	explicit ExtensionValue(const Data& data) : value(data) {
 	}
 	ExtensionValue(const ExtensionValue&) = default;
 	ExtensionValue(ExtensionValue&&) noexcept = default;
+	ExtensionValue(Adopt, ExtensionValue&& temporary) : value(temporary.value) {
+	}
 #endif
 
 	ExtensionValue& operator=(const ExtensionValue& other) {

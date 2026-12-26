@@ -313,6 +313,32 @@ TEST_CASE("int128: division by zero and the minimum divided by -1 throw", "[int1
 	nautilus::testing::forEachBackend([](auto& engine) { exerciseDivision(engine); });
 }
 
+TEST_CASE("int128: a moved or copied value is independent of its source", "[int128][aliasing]") {
+	nautilus::testing::forEachBackend([](nautilus::engine::NautilusEngine& engine) {
+		auto swapped = engine.registerFunction(+[](val<uint64_t> a, val<uint64_t> b) {
+			I128 x(a);
+			I128 y(b);
+			std::swap(x, y);
+			return x.low() * 10 + y.low();
+		});
+		REQUIRE(swapped(2, 7) == 72);
+		auto moved = engine.registerFunction(+[](val<uint64_t> a, val<uint64_t> b) {
+			I128 x(a);
+			I128 y = std::move(x);
+			x = I128(b);
+			return y.low() * 10 + x.low();
+		});
+		REQUIRE(moved(2, 7) == 27);
+		auto fromValue = engine.registerFunction(+[](val<uint64_t> a, val<uint64_t> b) {
+			I128 x(a);
+			I128 y(x.value());
+			x = I128(b);
+			return y.low() * 10 + x.low();
+		});
+		REQUIRE(fromValue(2, 7) == 27);
+	});
+}
+
 TEST_CASE("int128: every operation agrees with the native type", "[int128][equivalence]") {
 	nautilus::testing::forEachBackend([](auto& engine) { exerciseEveryOperation(engine); });
 }
