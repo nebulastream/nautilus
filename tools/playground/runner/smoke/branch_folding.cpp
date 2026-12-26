@@ -1,6 +1,5 @@
-// Smoke fixture: constant-fed branch — after constant folding, the compare
-// becomes a constant and ConstantBranchFolding removes the dead arm, so the
-// per-pass tabs show visible IR changes.
+// Smoke fixture: a constant-fed branch. The conversion to SSA folds the compare
+// and drops the dead arm, so the traced and the converted module differ visibly.
 #include <nautilus/Engine.hpp>
 #include <nautilus/val.hpp>
 

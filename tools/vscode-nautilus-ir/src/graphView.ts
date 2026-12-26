@@ -27,7 +27,7 @@ export class GraphPanel {
 		const editor = vscode.window.activeTextEditor;
 		if (!editor || editor.document.languageId !== 'nautilus-ir') {
 			vscode.window.showInformationMessage(
-				'Open a Nautilus IR (.nautilus) file before opening the graph view.',
+				'Open a Nautilus IR (.nir) file before opening the graph view.',
 			);
 			return;
 		}

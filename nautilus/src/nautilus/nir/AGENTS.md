@@ -4,9 +4,8 @@ NIR is the Nautilus IR of 0.4. The design is in `docs/plans/nautilus-0.4/` (star
 normative definition is `13-nir-spec.md`**, and where code and spec differ the spec wins. A change to the format
 follows the spec's change control (§11): change the spec first, in the same PR.
 
-Since the cut-over (plan PR 6) the engine's default pipeline traces to NIR and converts it (`tracing/nir/`,
-`conversion/`, driven by `compiler/CompilationPipeline.cpp`); `tracing.nirTracer=false` selects the 0.3 pipeline. `tbc`,
-`cpp`, `asmjit` and `mlir` compile NIR natively; `compiler/NirToIR.cpp` (the bridge) remains for backends without a port. It is the static library `nautilus-nir`; its tests are `nautilus-nir-tests`; the tool is `nautilus-nir-opt`.
+The engine traces to NIR and converts it to SSA (`tracing/nir/`, `conversion/`, driven by
+`compiler/CompilationPipeline.cpp`), and every backend compiles it. It is the static library `nautilus-nir`; its tests are `nautilus-nir-tests`; the tool is `nautilus-nir-opt`.
 
 ## Files
 
@@ -18,6 +17,7 @@ Since the cut-over (plan PR 6) the engine's default pipeline traces to NIR and c
 | `ControlFlow.hpp` | block lists, reverse post-order and dominator tree (`dominates` in constant time), for the conversion, the passes and the verifier | |
 | `Verifier.*`, `VerifierFunction.cpp` | `verify`: module tables, then each function (structure, types, levels, dominance, layout) | §6 |
 | `Printer.*`, `Parser.*` | the text form | §9 |
+| `Graph.*` | the module as a Graphviz or Mermaid graph (`dump.graph`) | |
 | `Canonicalize.*`, `Hash.*` | canonical form, structural hash (XXH3-128, vendored in `third_party/xxhash`), key of inlined imports | §7 |
 | `Image.*`, `ImageLoader.*`, `Inspect.*` | the binary image: writer, loader (`NIR-L` codes; `LoadOptions::resolvePointer` is the `NIR-L015` check, `mapExtensions` off for tools), description without materializing (`InspectOptions::summary` adds pointer modes and table sizes) | §8 |
 | `Eligibility.*` | `scanEligibility`: why a module cannot be persisted portably (raw pointers, raw and encoded-address constants, non-portable extensions); read the codes in `Eligibility.hpp` | 07 §5 |

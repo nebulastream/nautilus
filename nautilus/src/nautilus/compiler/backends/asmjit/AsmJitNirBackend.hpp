@@ -4,7 +4,7 @@
 
 namespace nautilus::compiler::asmjit {
 
-/// The `asmjit` backend on NIR (M4.4): lowers the SSA module straight to AsmJit's `Compiler`, without the 0.3 IR.
+/// The `asmjit` backend on NIR (M4.4): lowers the SSA module straight to AsmJit's `Compiler`.
 class AsmJitNirBackend : public nirbackend::NirBackend {
 public:
 	std::unique_ptr<Executable> compile(std::shared_ptr<const nir::Module> module,

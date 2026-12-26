@@ -2,8 +2,8 @@
 // `val<T>` front end on every backend that compiles NIR: a checked division or remainder throws
 // `nautilus::ArithmeticException` for a zero divisor and for `MIN / -1`, a shift amount is masked to the width of the
 // promoted type, and a float to integer cast saturates (NaN gives 0). Each case is compared with a plain C++ oracle
-// that computes the same definition without undefined behavior. The 0.3 pipeline (`legacy-*`) and the chain over it
-// (`nir-tbc`) keep the 0.3 semantics, and the interpreter runs the C++ operators on the host, so they are left out.
+// that computes the same definition without undefined behavior. The interpreter runs the C++ operators on the
+// host, so it is left out.
 
 #include "ExecutionTest.hpp"
 #include "nautilus/Engine.hpp"
@@ -23,21 +23,9 @@ namespace nautilus::engine { namespace {
 
 #ifdef ENABLE_TRACING
 
-// The backends that implement D10/D11: every one of the default pipeline.
-std::vector<std::string> d10Backends() {
-	std::vector<std::string> names;
-	for (const auto& backend : nautilus::testing::availableBackends(true)) {
-		if (backend.rfind("legacy-", 0) == 0 || backend.rfind("nir-", 0) == 0) {
-			continue;
-		}
-		names.push_back(backend);
-	}
-	return names;
-}
-
 template <typename Body>
 void forEachD10Backend(Body&& body) {
-	for (const auto& backend : d10Backends()) {
+	for (const auto& backend : nautilus::testing::availableBackends(true)) {
 		DYNAMIC_SECTION(backend) {
 			auto engine = nautilus::testing::makeEngine(backend);
 			body(engine);

@@ -37,6 +37,10 @@
 ### Removed
 
 - The `bc` backend; use `tbc`.
+- The compiler pipeline of 0.3 with its trace, its IR and its passes, and their options: `ir.disable*`,
+  `ir.enableLocalCSE`, `dump.after_tracing`, `dump.after_ir_creation`, `tbc.registerAllocator`, `tbc.coalescing`,
+  `tbc.superinstructions`, `tbc.immediates`. Setting one logs a warning ([options](docs/options.md#removed-options)).
+- `log::options` (`setLogAddresses`, `setLogStaticVars`, `setLogSourceLocations`), which configured the dumps of that IR.
 - The plugin API of 0.3 (`IntrinsicRegistry`, `MLIRIntrinsicPlugin`, `AsmJitIntrinsicPlugin`), replaced by the extension
   registry.
 
@@ -44,4 +48,3 @@
 
 - `engine.Compilation`, `engine.tiered.backgroundPromotion`, `engine.Blob.CacheDir`, `engine.Blob.CacheKey`,
   `engine.backend=cuda` and `engine.backend=metal`.
-- The 0.3 pipeline (`tracing.nirTracer=false`).

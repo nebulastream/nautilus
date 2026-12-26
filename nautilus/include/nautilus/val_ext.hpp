@@ -13,13 +13,9 @@
 /// storage of a value (`ExtensionValue`) and the functions that record an operation on one (`extensionValue`,
 /// `extensionCall`). `builtin.i128` and `simd.vec` are written with them.
 ///
-/// An operation has three ways to run, all with the native fallback the operation is registered with, a function of the
-/// pointer convention `void f(Data* result, const Data* a, int64_t b, …)`:
-///  - outside a trace the fallback is called on the values themselves;
-///  - a tracer that records extension types (`tracing::tracesExtensionTypes`, the default one) records one instruction
-///    of the operation's opcode, and its value is an SSA value of the extension type;
-///  - for the 0.3 tracer, whose IR has only core types, every value has a stack slot, and the fallback is a traced
-///  call.
+/// In a trace an operation is one instruction of its opcode, and its value is an SSA value of the extension type.
+/// Outside a trace the native fallback that the operation is registered with is called on the values themselves, a
+/// function of the pointer convention `void f(Data* result, const Data* a, int64_t b, …)`.
 
 namespace nautilus::ext {
 
@@ -28,8 +24,6 @@ template <class R, class... P>
 struct Operation {
 	uint16_t opcode;
 	R (*fallback)(P...);
-	/// What a traced call of the fallback states; nothing about memory by default, since its operands are in slots.
-	FunctionAttributes attributes {ModRefInfo::ModRef, true, true};
 };
 template <class R, class... P>
 Operation(uint16_t, R (*)(P...)) -> Operation<R, P...>;
@@ -37,19 +31,10 @@ Operation(uint16_t, R (*)(P...)) -> Operation<R, P...>;
 namespace detail {
 
 #ifdef ENABLE_TRACING
-inline bool tracesOperations() {
-	return tracing::inTracer() && tracing::tracesExtensionTypes();
-}
-
 /// A new stack slot of the function being traced.
 template <class Data>
 tracing::TypedValueRef newSlot() {
 	return tracing::traceAlloca(sizeof(Data), alignof(Data));
-}
-
-template <class Data>
-void copySlot(const tracing::TypedValueRef& to, const tracing::TypedValueRef& from) {
-	nautilus::memcpy(val<void*>(to), val<void*>(from), val<size_t>(sizeof(Data)));
 }
 #endif
 
@@ -66,10 +51,10 @@ public:
 #ifdef ENABLE_TRACING
 	explicit ExtensionValue(const Data& data) : state(tracing::TypedValueRef()), value(data) {
 	}
-	/// A value of a trace: one of the extension type, or the address of its slot for the 0.3 tracer.
+	/// A value of a trace.
 	explicit ExtensionValue(const tracing::TypedValueRef& ref) : state(ref) {
 	}
-	ExtensionValue(const ExtensionValue& other) : state(copyOf(other)), value(other.value) {
+	ExtensionValue(const ExtensionValue& other) : state(tracing::traceCopy(other.state)), value(other.value) {
 	}
 	ExtensionValue(ExtensionValue&& other) noexcept : state(std::move(other.state)), value(other.value) {
 	}
@@ -82,10 +67,8 @@ public:
 
 	ExtensionValue& operator=(const ExtensionValue& other) {
 #ifdef ENABLE_TRACING
-		if (detail::tracesOperations()) {
+		if (tracing::inTracer()) {
 			tracing::traceAssignment(state, other.state, static_cast<const tracing::TypedValueRef&>(state).type);
-		} else if (tracing::inTracer()) {
-			detail::copySlot<Data>(state, other.state);
 		}
 #endif
 		value = other.value;
@@ -98,13 +81,8 @@ public:
 #ifdef ENABLE_TRACING
 		if (tracing::inTracer()) {
 			const auto slot = detail::newSlot<Data>();
-			const val<Data*> pointer {tracing::TypedValueRef(slot)};
-			if (detail::tracesOperations()) {
-				tracing::traceBinaryOp(tracing::STORE, Type::v, slot, state);
-			} else {
-				detail::copySlot<Data>(slot, state);
-			}
-			return pointer;
+			tracing::traceBinaryOp(tracing::STORE, Type::v, slot, state);
+			return val<Data*>(tracing::TypedValueRef(slot));
 		}
 #endif
 		return val<Data*>(const_cast<Data*>(&value));
@@ -113,14 +91,8 @@ public:
 	/// The value of type @p typeId at @p pointer, which has to be aligned as `Data` is.
 	static ExtensionValue at(uint8_t typeId, const val<Data*>& pointer) {
 #ifdef ENABLE_TRACING
-		if (detail::tracesOperations()) {
-			return ExtensionValue(tracing::traceUnaryOp(tracing::LOAD, extensionType(typeId), pointer.state));
-		}
 		if (tracing::inTracer()) {
-			const auto slot = detail::newSlot<Data>();
-			ExtensionValue result(slot);
-			detail::copySlot<Data>(slot, pointer.state);
-			return result;
+			return ExtensionValue(tracing::traceUnaryOp(tracing::LOAD, extensionType(typeId), pointer.state));
 		}
 #else
 		(void) typeId;
@@ -132,18 +104,6 @@ public:
 	tracing::TypedValueRefHolder state;
 #endif
 	Data value;
-
-#ifdef ENABLE_TRACING
-private:
-	static tracing::TypedValueRefHolder copyOf(const ExtensionValue& other) {
-		if (tracing::inTracer() && !tracing::tracesExtensionTypes()) {
-			const auto slot = detail::newSlot<Data>();
-			detail::copySlot<Data>(slot, other.state);
-			return tracing::TypedValueRefHolder(slot);
-		}
-		return tracing::TypedValueRefHolder(tracing::traceCopy(other.state));
-	}
-#endif
 };
 
 namespace detail {
@@ -157,17 +117,6 @@ template <class P, class T>
 P rawArgument(const val<T>& operand) {
 	return nautilus::details::RawValueResolver<T>::getRawValue(operand);
 }
-
-#ifdef ENABLE_TRACING
-template <class P, class Data>
-val<P> slotArgument(const ExtensionValue<Data>& operand) {
-	return val<P>(static_cast<const tracing::TypedValueRef&>(operand.state));
-}
-template <class P, class T>
-const val<T>& slotArgument(const val<T>& operand) {
-	return operand;
-}
-#endif
 
 #ifdef ENABLE_TRACING
 template <class P, class Data>
@@ -189,15 +138,8 @@ ExtensionValue<Data> extensionValue(uint8_t typeId, const Operation<void, First,
                                     const Operands&... operands) {
 	static_assert(std::is_pointer_v<First> && sizeof...(P) == sizeof...(Operands));
 #ifdef ENABLE_TRACING
-	if (detail::tracesOperations()) {
-		return ExtensionValue<Data>(tracing::traceExtOp(operation.opcode, typeId, {operands.state...}));
-	}
 	if (tracing::inTracer()) {
-		const auto slot = detail::newSlot<Data>();
-		ExtensionValue<Data> result(slot);
-		invoke(operation.attributes, operation.fallback, detail::slotArgument<First>(result),
-		       detail::slotArgument<P>(operands)...);
-		return result;
+		return ExtensionValue<Data>(tracing::traceExtOp(operation.opcode, typeId, {operands.state...}));
 	}
 #else
 	(void) typeId;
@@ -215,13 +157,9 @@ ExtensionValue<Data> extensionInvoke(uint8_t typeId, const FunctionAttributes& a
 	static_assert(std::is_pointer_v<First> && sizeof...(P) == sizeof...(Operands));
 #ifdef ENABLE_TRACING
 	if (tracing::inTracer()) {
-		const ExtensionValue<Data> slot(detail::newSlot<Data>());
-		if (detail::tracesOperations()) {
-			invoke(attributes, function, detail::slotArgument<First>(slot), detail::addressArgument<P>(operands)...);
-			return ExtensionValue<Data>(tracing::traceUnaryOp(tracing::LOAD, extensionType(typeId), slot.state));
-		}
-		invoke(attributes, function, detail::slotArgument<First>(slot), detail::slotArgument<P>(operands)...);
-		return slot;
+		const auto slot = detail::newSlot<Data>();
+		invoke(attributes, function, val<First>(tracing::TypedValueRef(slot)), detail::addressArgument<P>(operands)...);
+		return ExtensionValue<Data>(tracing::traceUnaryOp(tracing::LOAD, extensionType(typeId), slot));
 	}
 #else
 	(void) typeId;
@@ -238,28 +176,21 @@ auto extensionCall(const Operation<R, P...>& operation, const Operands&... opera
 	static_assert(sizeof...(P) == sizeof...(Operands));
 	if constexpr (std::is_void_v<R>) {
 #ifdef ENABLE_TRACING
-		if (detail::tracesOperations()) {
-			tracing::traceExtOp(operation.opcode, 0, {operands.state...});
-			return;
-		}
 		if (tracing::inTracer()) {
-			invoke(operation.attributes, operation.fallback, detail::slotArgument<P>(operands)...);
+			tracing::traceExtOp(operation.opcode, 0, {operands.state...});
 			return;
 		}
 #endif
 		operation.fallback(detail::rawArgument<P>(operands)...);
 	} else {
 #ifdef ENABLE_TRACING
-		if (detail::tracesOperations()) {
+		if (tracing::inTracer()) {
 			// the operation's result type has no signedness; the `val` has
 			constexpr auto type = tracing::TypeResolver<R>::to_type();
 			tracing::TypedValueRef ref =
 			    tracing::traceExtOp(operation.opcode, extensionResultType(type), {operands.state...});
 			ref.type = type;
 			return val<R>(ref);
-		}
-		if (tracing::inTracer()) {
-			return val<R>(invoke(operation.attributes, operation.fallback, detail::slotArgument<P>(operands)...));
 		}
 #endif
 		return val<R>(operation.fallback(detail::rawArgument<P>(operands)...));

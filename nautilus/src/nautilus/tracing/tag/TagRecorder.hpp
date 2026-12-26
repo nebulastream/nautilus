@@ -17,7 +17,7 @@ public:
 	/**
 	 * @brief Factory to create a new tag recorder.
 	 * @param arena Arena to allocate the trie's nodes from. Must be the same arena that backs the
-	 * ExecutionTrace the resulting tags are attached to (they are referenced by Operation::sourceTag
+	 * trace the resulting tags are attached to (they are referenced by Operation::sourceTag
 	 * and compared by pointer identity), so tag node addresses stay valid for as long as that trace
 	 * -- not merely for the lifetime of this TagRecorder.
 	 * @return TagRecorder

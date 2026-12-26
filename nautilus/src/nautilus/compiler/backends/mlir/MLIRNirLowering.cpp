@@ -67,7 +67,7 @@ using N = nir::Op;
 using nir::CalleeKind;
 using nir::TypeId;
 
-/// Whether the host C ABI makes the caller extend a narrow integer argument (see the 0.3 lowering): then the entry of
+/// Whether the host C ABI makes the caller extend a narrow integer argument: then the entry of
 /// a function can trust it. AAPCS64 leaves the upper bits unspecified.
 constexpr bool callerExtendsNarrowArguments() {
 #if defined(__aarch64__) && !defined(__APPLE__)
@@ -192,7 +192,7 @@ private:
 
 	// ---- debug information (D14) ------------------------------------------------------------------------------
 	// Locations point into the text form of the module (`NirDebugInfo::sourceFile`), one line per instruction, the way
-	// 0.3's IRLocationMap did for the 0.3 IR. A value is named `$N` after its instruction number (`%N` in the text),
+	// a debugger reads a source file. A value is named `$N` after its instruction number (`%N` in the text),
 	// which is what EmitDbgValuePass looks for; regions travel as the chain RegionScopeInfo.hpp describes.
 
 	std::vector<std::optional<M::LocationAttr>> regionScopes_;
@@ -1345,7 +1345,7 @@ private:
 		if (intrinsics_ == nullptr) {
 			return false;
 		}
-		const auto* handler = intrinsics_->getNirIntrinsic(address);
+		const auto* handler = intrinsics_->getIntrinsic(address);
 		if (handler == nullptr) {
 			return false;
 		}

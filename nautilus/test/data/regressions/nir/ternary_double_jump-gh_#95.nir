@@ -13,12 +13,10 @@ func export pressa @execute : (ptr, ptr) -> void {
   %9 = var %0
   [10] br ^b3
 ^b2:
-  %11 = var %5
-  [12] assign %8, %11
-  %13 = var %0
-  [14] assign %9, %13
-  [15] br ^b3
+  [11] assign %8, %5
+  [12] assign %9, %0
+  [13] br ^b3
 ^b3:
-  [16] store %9, %8
-  [17] ret
+  [14] store %9, %8
+  [15] ret
 }

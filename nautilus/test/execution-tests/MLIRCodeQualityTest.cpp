@@ -11,6 +11,7 @@
 #include <catch2/catch_all.hpp>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -19,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // What the MLIR backend promises about the code LLVM is given and generates, beyond its results: how calls of internal
@@ -430,6 +432,44 @@ TEST_CASE("MLIR code: a saturating conversion in a vectorized loop") {
 	SECTION("f32 to u32") {
 		checkConversion<uint32_t, float>();
 	}
+}
+
+namespace {
+
+// labs is exported from the C library, so dladdr can name it: by any of the aliases at its address, e.g. imaxabs
+val<long> callsExportedFunction(val<long> x) {
+	return invoke(::labs, x);
+}
+
+} // namespace
+
+// Looking up the names of native functions is slow, so only a module that somebody inspects has them.
+TEST_CASE("MLIR names native callees only when the module is inspected") {
+	struct Case {
+		const char* description;
+		std::vector<std::pair<std::string, bool>> settings;
+		bool resolved;
+	};
+	const auto testCase = GENERATE(values<Case>({
+	    {"default", {}, false},
+	    {"debug", {{"debug", true}}, true},
+	    {"explicitly on", {{"engine.resolveFunctionNames", true}}, true},
+	    {"explicitly off under debug", {{"debug", true}, {"engine.resolveFunctionNames", false}}, false},
+	    {"normalized only", {{"engine.normalizeFunctionNames", true}}, false},
+	}));
+	INFO(testCase.description);
+	auto options = mlirOptions();
+	for (const auto& [name, value] : testCase.settings) {
+		options.setOption(name, value);
+	}
+	auto function = NautilusEngine(options).registerFunction(callsExportedFunction);
+	CHECK(function(-5) == 5);
+	const auto ir = llvmIR(function, "before_llvm_optimization");
+	INFO(ir);
+	// the names the lowering makes up: from the address, or normalized
+	const auto generated = linesWith(ir, {"call ", "@nautilus_ext_"}) + linesWith(ir, {"call ", "@runtimeFunc"});
+	CHECK(linesWith(ir, {"call ", "@"}) == 1);
+	CHECK(generated == (testCase.resolved ? 0 : 1));
 }
 
 } // namespace nautilus::engine

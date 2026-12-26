@@ -1,7 +1,6 @@
 #include "nautilus/common/OptionRegistry.hpp"
 #include <catch2/catch_all.hpp>
 #include <fstream>
-#include <regex>
 #include <set>
 #include <sstream>
 
@@ -198,4 +197,38 @@ TEST_CASE("a resolve hook maps the effective value before it is hashed", "[nir][
 	auto none = encodeOptionsBlock(effectiveOptions({{"gpu.device", std::string("none")}}, reg, {}), reg);
 	REQUIRE(automatic == cuda);
 	REQUIRE(automatic != none);
+}
+
+TEST_CASE("the removed options are those of the section in docs/options.md and no longer registered",
+          "[nir][options]") {
+	std::ifstream in(NIR_OPTIONS_DOC);
+	std::set<std::string> documented;
+	std::string line;
+	bool section = false;
+	while (std::getline(in, line)) {
+		if (line.rfind("## ", 0) == 0) {
+			section = line == "## Removed options";
+		}
+		if (!section || line.rfind("| `", 0) != 0) {
+			continue;
+		}
+		// every second piece between backticks is code; the names of options have a dot, that of a backend has none
+		std::istringstream first(line.substr(0, line.find('|', 1)));
+		std::string piece;
+		for (bool code = false; std::getline(first, piece, '`'); code = !code) {
+			if (code && piece.find('.') != std::string::npos) {
+				documented.insert(piece);
+			}
+		}
+	}
+	std::set<std::string> removed;
+	for (const auto& option : removedOptions()) {
+		removed.insert(std::string(option.name));
+		CHECK_FALSE(option.instead.empty());
+		for (const auto& registered : optionRegistry()) {
+			CHECK(registered.name != option.name);
+		}
+	}
+	CHECK(removed.size() == removedOptions().size());
+	CHECK(removed == documented);
 }

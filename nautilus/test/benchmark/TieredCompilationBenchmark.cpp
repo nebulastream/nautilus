@@ -41,9 +41,8 @@ TEST_CASE("Tiered Compilation Latency Benchmark") {
 				    config.tier1.backend = "mlir";
 				    config.backgroundPromotion = true;
 				    common::ArenaPool traceArenaPool;
-				    common::ArenaPool irArenaPool;
 				    auto engine = NautilusEngine(
-				        std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool));
+				        std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool));
 				    auto module = engine.createModule();
 				    registerFn(module);
 				    return module.compile();
@@ -60,9 +59,8 @@ TEST_CASE("Tiered Compilation Latency Benchmark") {
 				    config.tier1.backend = "mlir";
 				    config.backgroundPromotion = false;
 				    common::ArenaPool traceArenaPool;
-				    common::ArenaPool irArenaPool;
 				    auto engine = NautilusEngine(
-				        std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool));
+				        std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool));
 				    auto module = engine.createModule();
 				    registerFn(module);
 				    return module.compile();
@@ -150,9 +148,7 @@ TEST_CASE("Tiered End-to-End Benchmark") {
 			config.tier0.backend = "tbc";
 			config.tier1.backend = "mlir";
 			common::ArenaPool traceArenaPool;
-			common::ArenaPool irArenaPool;
-			auto tieredJit =
-			    std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
+			auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool);
 			auto engine = NautilusEngine(std::move(tieredJit));
 			auto module = engine.createModule();
 			module.registerFunction<val<int32_t>(val<int32_t>)>("f", benchAddOne);

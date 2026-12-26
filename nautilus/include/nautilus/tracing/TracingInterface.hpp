@@ -30,7 +30,7 @@ namespace nautilus::tracing {
  * as a thread-local pointer, so all operations within a single trace go through the
  * same implementation while different traces can use different ones.
  *
- * Concrete implementations (e.g. TraceContext) are set via setActiveTracer() before
+ * The implementation (the NirTracer) is set via setActiveTracer() before
  * executing a traced function and cleared afterwards.
  */
 class TracingInterface {
@@ -88,11 +88,10 @@ public:
 
 	/// Trace a call to an exported function of another module (13-nir-spec.md §4.4): a call of an imported callee,
 	/// made through the import slot the link step fills. @p fnAttrs are the guarantees the caller assumes of the
-	/// exporter; a call that may throw records the destructors live at this point. Only the NIR tracer records
-	/// imports; the default throws.
+	/// exporter; a call that may throw records the destructors live at this point.
 	virtual TypedValueRef& traceImportedCall(std::string_view moduleName, std::string_view functionName,
 	                                         Type resultType, const std::vector<TypedValueRef>& arguments,
-	                                         FunctionAttributes fnAttrs);
+	                                         FunctionAttributes fnAttrs) = 0;
 
 	/// Maintain the host-side cleanup stack used to annotate throwing calls.
 	virtual void registerDestructor(const TypedValueRef& address, void* destructor) = 0;
@@ -142,78 +141,59 @@ public:
 	virtual bool traceBool(const TypedValueRef& value, double probability) = 0;
 
 	/// Trace @p regionFunction as an isolated tracing region at the current call site,
-	/// described by @p attributes. See docs/region.md. Implementations that do not scope
-	/// tracing state per region simply invoke the body inline, which traces it into the
-	/// enclosing function.
+	/// described by @p attributes. See docs/region.md.
 	virtual void traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) = 0;
 
 	/// Trace an extension operation (docs/plans/nautilus-0.4/04-extensions.md §4): @p opcode is the registry's opcode
 	/// (256 and up), @p resultType the TypeId of the result (a core type or an extension type, 0 for none) and
 	/// @p inputs the operands: values fill the value fields in order, then the value words of a list; a value of an
 	/// extension type has `extensionType(id)` as its `Type`. @p immediates fills the immediate fields and words the
-	/// same way, @p flags are those of the instruction. Tracers that record NIR implement it; the others throw.
+	/// same way, @p flags are those of the instruction.
 	virtual TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
-	                                  std::span<const uint32_t> immediates, uint8_t flags);
-
-	/// Whether this tracer records extension operations and values of extension types. With one that does not, a plugin
-	/// keeps its values in stack slots and calls the native fallbacks (`nautilus/val_ext.hpp`).
-	virtual bool tracesExtensionTypes() const {
-		return false;
-	}
+	                                  std::span<const uint32_t> immediates, uint8_t flags) = 0;
 
 	/// The constant of the extension type @p type with the bytes @p bytes, as an operand of `traceExtOp`. It is not a
 	/// value of its own: no instruction is recorded for it. `traceCopy` of it makes one.
-	virtual TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes);
+	virtual TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes) = 0;
 	/// The bytes of such a constant, until the next one is made; empty for a value of the running code.
-	[[nodiscard]] virtual std::span<const std::byte> bytesOfConstant(const TypedValueRef&) const {
-		return {};
-	}
+	[[nodiscard]] virtual std::span<const std::byte> bytesOfConstant(const TypedValueRef& ref) const = 0;
 
 	/// Trace a read-only data object (`constData`): a copy of @p bytes in the module's data section; the result is a
-	/// pointer to it. Tracers that record NIR implement it; the others throw.
-	virtual TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align);
+	/// pointer to it.
+	virtual TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align) = 0;
 
 	/// Trace the address of the runtime binding @p name of @p size bytes and @p align alignment (`bind.addr`).
-	/// Tracers that record NIR implement it; the others throw.
-	virtual TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
+	virtual TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align) = 0;
 
 	/// Trace the address of the runtime binding @p entry of a `RuntimeBinding<T>` handle (07 §4). The registry snapshot
 	/// of the module being traced must hold exactly this registration, else `std::invalid_argument` is thrown, also
-	/// while the trace is paused. Tracers that record NIR implement it; the others throw.
-	virtual TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
-
-	/// Whether this tracer records the explicit control-flow constructs of `nautilus/control_flow.hpp` (`If`, `While`,
-	/// `For`, `Break`, `Continue`, `Return`) as blocks. A tracer that does not has the constructs run as the implicit
-	/// control flow they stand for (the lambdas of an `If` trace as a native `if`).
-	virtual bool tracesExplicitControlFlow() const {
-		return false;
-	}
+	/// while the trace is paused.
+	virtual TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry) = 0;
 
 	/// Trace an `If` (docs/plans/nautilus-0.4/01-tracing-frontend.md §5): @p thenArm and @p elseArm are scopes of their
 	/// own, run once per explored path through them, and both end at the construct's exit. @p condition is the
-	/// condition. Only tracers that return true from `tracesExplicitControlFlow` implement the construct hooks; the
-	/// others throw.
+	/// condition.
 	virtual void traceIf(const TypedValueRef& condition, double probability, std::function<void()>& thenArm,
-	                     std::function<void()>& elseArm);
+	                     std::function<void()>& elseArm) = 0;
 
 	/// Trace a loop: @p header evaluates the condition and reports it with `traceLoopCondition`, @p body is the loop
 	/// body, and the optional @p step runs after the body and on `Continue`.
-	virtual void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step);
+	virtual void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step) = 0;
 
 	/// The condition of the loop whose header is being traced: branches to the body (true) or leaves the loop.
-	virtual void traceLoopCondition(const TypedValueRef& condition, double probability);
+	virtual void traceLoopCondition(const TypedValueRef& condition, double probability) = 0;
 
 	/// Leave the innermost explicit loop, or start its next iteration. Like every exit, they unwind to the scope of the
 	/// calling lambda with an exception of the tracer.
-	[[noreturn]] virtual void traceBreak();
-	[[noreturn]] virtual void traceContinue();
+	[[noreturn]] virtual void traceBreak() = 0;
+	[[noreturn]] virtual void traceContinue() = 0;
 
 	/// Return from the traced function with @p ref (void if @p type is `Type::v`) from inside an explicit construct.
-	[[noreturn]] virtual void traceExplicitReturn(Type type, const TypedValueRef& ref);
+	[[noreturn]] virtual void traceExplicitReturn(Type type, const TypedValueRef& ref) = 0;
 
 	/// Fails the trace because of an exit at @p at that has no place to go (NAUT-T005).
 	[[noreturn]] virtual void invalidExit(const std::string& message, const std::string& hint,
-	                                      const SourceLocation& at);
+	                                      const SourceLocation& at) = 0;
 
 	/// Increment the reference count of a value.
 	virtual void allocateValRef(ValueRef ref) = 0;

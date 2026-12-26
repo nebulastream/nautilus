@@ -2,13 +2,11 @@
 #pragma once
 
 #include "nautilus/compiler/backends/asmjit/AsmJitRegister.hpp"
-#include "nautilus/compiler/ir/IntrinsicRegistry.hpp"
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
-#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -17,14 +15,12 @@ namespace nautilus::compiler::asmjit {
 /// A plugin names an intrinsic by the raw `void*` address of its native
 /// implementation — same convention as the MLIR intrinsic plugin. That address
 /// is both the intrinsic's identity and the fallback a backend without a
-/// handler emits, which is why registration is by address while lookup, below,
-/// is by the IntrinsicId the IR carries.
+/// handler emits.
 using IntrinsicTarget = void*;
 
 /// Context handed to intrinsic handlers. A handler is independent of the IR the backend lowers: it reads its operand
 /// registers from `args` (in call order, a narrow integer already extended to the full register), emits instructions
-/// through `cc`, and publishes the call's result by setting `result`. The 0.3 lowering and the NIR lowering
-/// (`X64NirLowering.cpp`, `A64NirLowering.cpp`) fill the same context, so a plugin writes each handler once.
+/// through `cc`, and publishes the call's result by setting `result`.
 struct IntrinsicCallContext {
 	AsmJitCompiler& cc;
 	std::span<const AsmReg> args;
@@ -39,14 +35,12 @@ using AsmJitIntrinsicFunction = std::function<bool(IntrinsicCallContext&)>;
 
 class AsmJitIntrinsicManager {
 public:
-	/// Registers @p function as the expansion of the intrinsic implemented by
-	/// @p target, interning @p target in the process-wide IntrinsicRegistry.
-	/// @p name is optional and only ever used in diagnostics.
-	void addIntrinsic(IntrinsicTarget target, AsmJitIntrinsicFunction function, std::string_view name = {});
+	/// Registers @p function as the expansion of the intrinsic implemented by @p target.
+	void addIntrinsic(IntrinsicTarget target, AsmJitIntrinsicFunction function);
 
-	/// The handler for @p id, or nullopt when this backend does not expand it
-	/// — in which case the caller emits the ordinary call to its address.
-	std::optional<AsmJitIntrinsicFunction> getIntrinsic(ir::IntrinsicId id) const;
+	/// The handler for @p target, or null when this backend does not expand it
+	/// — in which case the caller emits the ordinary call.
+	[[nodiscard]] const AsmJitIntrinsicFunction* getIntrinsic(IntrinsicTarget target) const;
 
 	[[nodiscard]] bool empty() const {
 		return intrinsicMap.empty();
@@ -57,7 +51,7 @@ public:
 	void merge(const AsmJitIntrinsicManager& other);
 
 private:
-	std::unordered_map<ir::IntrinsicId, AsmJitIntrinsicFunction> intrinsicMap;
+	std::unordered_map<IntrinsicTarget, AsmJitIntrinsicFunction> intrinsicMap;
 };
 
 class AsmJitIntrinsicPlugin {
@@ -87,9 +81,7 @@ private:
 	AsmJitIntrinsicPluginRegistry() = default;
 	mutable std::mutex mutex_;
 	std::vector<std::shared_ptr<AsmJitIntrinsicPlugin>> plugins_;
-	/// Handlers harvested as each plugin is added, so an intrinsic's identity
-	/// exists in the IntrinsicRegistry from the moment its plugin is
-	/// registered — which is before any graph that calls it is converted.
+	/// Harvested as each plugin is added, so that a compile does not run every plugin's registration.
 	std::shared_ptr<const AsmJitIntrinsicManager> harvested_ = std::make_shared<const AsmJitIntrinsicManager>();
 };
 

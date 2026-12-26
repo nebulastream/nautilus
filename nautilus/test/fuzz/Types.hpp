@@ -323,8 +323,8 @@ To convertClamped(From v) {
 /// integer directly. The oracle computes the defined result: a division or remainder by zero, or of the minimum by
 /// -1, throws (OracleArithmeticException), and every peer has to throw `nautilus::ArithmeticException` for the same
 /// input; a shift amount is masked to the width of the promoted type; a float to integer cast saturates (NaN gives 0),
-/// which is what convertClamped computes already. Off by default: the mode drops the peers that keep the 0.3
-/// semantics (see configs() in Harness.hpp), so it is a second sweep and not a replacement of the first.
+/// which is what convertClamped computes already. Off by default: the mode drops the interpreter
+/// (see activeConfigs() in Harness.hpp), so it is a second sweep and not a replacement of the first.
 inline bool edgeArithmeticMode() {
 	static const bool on = std::getenv("NAUTILUS_FUZZ_EDGE_ARITH") != nullptr;
 	return on;

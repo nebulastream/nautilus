@@ -158,7 +158,7 @@ than it needs per-call latency.
 
 ### Lowering (`TBCNirLowering.cpp`)
 
-The default pipeline lowers SSA NIR in one pass over the blocks. What it does
+SSA NIR is lowered in one pass over the blocks. What it does
 beyond selecting opcodes, to keep the number of dispatches down:
 
 - a cast that only drops upper bits, or adds ones that nobody reads, is no
@@ -182,35 +182,14 @@ dispatch are for the interpreter, and sequences that replace a slow machine
 instruction by several fast ones, or keep a loop counter sign-extended, are for
 stitched code. `TBCNirLoweringShapeTest.cpp` pins the result for small loops.
 
-### 0.3 lowering (`TBCLoweringProvider.cpp`)
-
-Used with `tracing.nirTracer=false`. Ports the proven structure of `BCLoweringProvider` (block-argument edges as
-parallel copies, per-arm landing pads for `IfOp`, free-list linear register
-allocation with global use counts, merge-parameter register reuse — issue
-#321) and then **flattens** the block-structured code into the final stream:
-jumps to the next block in emission order fall through, and branch offsets
-are patched once all block positions are known.
-
-Optimizations are **on by default** (flags exist only for A/B benchmarking):
-
-- `tbc.superinstructions` — a single-use comparison feeding a conditional
-  branch fuses into one 2-word compare-and-branch instruction.
-- `tbc.immediates` — small constant right operands of i32/i64 add/sub/mul
-  fold into the 16-bit immediate field; small integer constants materialize
-  via `MOV_imm` without occupying a constant slot at all.
-- `tbc.coalescing` — block-edge parallel copies emit the minimum number of
-  MOVs (one temp only for a genuine permutation cycle).
-
-Other options: `tbc.dispatch` (see above), `tbc.stackSizeKb` (default 1024),
-`tbc.registerAllocator` (default true).
+Options: `tbc.dispatch` (see above), `tbc.stackSizeKb` (default 1024).
 
 ## Testing
 
 - The whole execution/val/tracing suite runs on `tbc` via
   `test/common/ExecutionTest.hpp::availableBackends()`.
-- `test/execution-tests/backends/tbc/TBCDispatchModeTest.cpp` pins every
-  dispatch skin × lowering-option combination against a de-optimized switch
-  reference.
+- `test/execution-tests/backends/tbc/TBCDispatchModeTest.cpp` compares the
+  dispatch skins with each other.
 - The differential fuzz harness (`test/fuzz/Harness.hpp`) includes `tbc`,
   continuously cross-checking it against the interpreter and all other
   backends.
@@ -282,9 +261,8 @@ W^X, MAP_JIT, and icache flushing).
   of line does it for those beyond (`Emitter::accessFarSlot`).
 - **Testing**: the whole execution/val/tracing suite runs on stitched code
   via the `"tbc-jit"` pseudo-backend (`ExecutionTest.hpp`), the differential
-  fuzzer includes it as a peer, `TBCJitModeTest.cpp` pins jit against a
-  de-optimized interpreter reference (with the default lowering and, for the
-  0.3 IR, across its option combinations) and overflows the stack,
+  fuzzer includes it as a peer, `TBCJitModeTest.cpp` compares jit with the
+  interpreter and overflows the stack,
   and `TBCJitWhiteBoxTest.cpp` runs hand-authored programs: every opcode with
   its operands in every combination of places against the interpreter, the
   exception bridge and the stale-table bail-out. `test/data/nir-run/pressure.nir`

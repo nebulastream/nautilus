@@ -27,9 +27,8 @@ constexpr uint8_t extensionResultType(Type type) {
 	return id <= 5 || isExtensionType(type) ? id : static_cast<uint8_t>(id - 4);
 }
 
-/// The integer types of the 0.3 IR by width and sign, for code that must not enumerate them (06 §4: values are
-/// signless in 0.4, an operation carries the sign; the 0.3 IR that the remaining backends and the GPU plugin read still
-/// has it on its stamps). `integerBits` is 0 for a type that is not an integer.
+/// The integer types of the tracing interface by width and sign, for code that must not enumerate them (06 §4: values
+/// are signless in NIR, an operation carries the sign). `integerBits` is 0 for a type that is not an integer.
 constexpr bool isIntegerType(Type type) {
 	return type >= Type::i8 && type <= Type::ui64;
 }

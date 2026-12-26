@@ -59,10 +59,6 @@ TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const T
 	return detail::activeTracer->traceExtOp(opcode, resultType, inputs, immediates, flags);
 }
 
-bool tracesExtensionTypes() {
-	return detail::activeTracer != nullptr && detail::activeTracer->tracesExtensionTypes();
-}
-
 TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes) {
 	if (!detail::activeTracer) {
 		throw RuntimeException("extensionConstant outside of a trace");

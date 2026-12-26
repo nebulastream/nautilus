@@ -98,18 +98,10 @@ int32_t lookupsPerExecution(engine::NautilusEngine& engine, Kernel kernel, int32
 	return lookupCalls;
 }
 
-/// The backends whose pipeline is the 0.4 one: the 0.3 pipeline (`legacy-*`) does not know declarations.
-bool runsNirPipeline(const std::string& backend) {
-	return backend.rfind("legacy-", 0) != 0;
-}
-
 } // namespace
 
 TEST_CASE("declared effects: a call declared pure and no_throw is merged, others are not", "[effects][declared]") {
 	for (const auto& backend : testing::availableBackends()) {
-		if (!runsNirPipeline(backend)) {
-			continue;
-		}
 		DYNAMIC_SECTION(backend) {
 			auto engine = testing::makeEngine(backend);
 			// lookup(5) = 16, twice
@@ -129,9 +121,6 @@ TEST_CASE("declared effects: a call declared pure and no_throw is merged, others
 TEST_CASE("declared effects: the declaration of a Nautilus function takes precedence over inference",
           "[effects][declared]") {
 	for (const auto& backend : testing::availableBackends()) {
-		if (!runsNirPipeline(backend)) {
-			continue;
-		}
 		DYNAMIC_SECTION(backend) {
 			auto engine = testing::makeEngine(backend);
 			// the body calls `lookup` through an exception-handling call, so inference gives the function nothing
@@ -144,9 +133,6 @@ TEST_CASE("declared effects: the declaration of a Nautilus function takes preced
 
 TEST_CASE("declared effects: no_throw removes the exception handling of a call site", "[effects][declared]") {
 	for (const auto& backend : testing::availableBackends()) {
-		if (backend.rfind("legacy-", 0) == 0 || backend == "nir-tbc" || backend == "nir-tbc-jit") {
-			continue;
-		}
 		DYNAMIC_SECTION(backend) {
 			auto engine = testing::makeEngine(
 			    backend, [](engine::Options& options) { options.setOption("ir.exceptionStatistics", true); });
@@ -168,7 +154,8 @@ TEST_CASE("declared effects: no_throw removes the exception handling of a call s
 			CHECK(count(*declaredStats, "exceptions.captureThunks") == 0);
 			CHECK(count(*undeclaredStats, "exceptions.mayUnwindCallSites") == 2);
 			CHECK(count(*undeclaredStats, "exceptions.captureThunks") == 2);
-			// what the trace recorded is what 0.3 emitted: the same for both kernels' undeclared calls
+			// what the trace recorded, before the conversion dropped unwind entries: the same for both kernels'
+			// undeclared calls
 			CHECK(count(*declaredStats, "exceptions.recorded.mayUnwindCallSites") == 0);
 			CHECK(count(*undeclaredStats, "exceptions.recorded.mayUnwindCallSites") == 2);
 		}

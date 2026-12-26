@@ -2,9 +2,10 @@
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Executable.hpp"
 #include "nautilus/common/Deterministic.hpp"
+#include "nautilus/compiler/CompilationUnit.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
+#include "nautilus/compiler/RemovedOptions.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
-#include "nautilus/compiler/ir/IRGraph.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/link/LinkSession.hpp"
@@ -26,46 +27,25 @@
 #ifdef ENABLE_COMPILER
 
 #include "nautilus/CompilableFunction.hpp"
-#include "nautilus/compiler/NirToIR.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
-#include "nautilus/compiler/ir/passes/AlgebraicSimplificationPass.hpp"
-#include "nautilus/compiler/ir/passes/BlockArgumentPruningPass.hpp"
-#include "nautilus/compiler/ir/passes/BlockMergingPass.hpp"
-#include "nautilus/compiler/ir/passes/ConstantBranchFoldingPass.hpp"
-#include "nautilus/compiler/ir/passes/ConstantFoldingAndCopyPropagationPass.hpp"
-#include "nautilus/compiler/ir/passes/DeadCodeEliminationPass.hpp"
-#include "nautilus/compiler/ir/passes/EmptyBlockEliminationPass.hpp"
-#include "nautilus/compiler/ir/passes/ExceptionRegionPreparationPass.hpp"
-#include "nautilus/compiler/ir/passes/FunctionAttributeInferencePass.hpp"
-#include "nautilus/compiler/ir/passes/IRLocationPass.hpp"
-#include "nautilus/compiler/ir/passes/IRPassManager.hpp"
-#include "nautilus/compiler/ir/passes/IRStatistics.hpp"
-#include "nautilus/compiler/ir/passes/LocalCSEPass.hpp"
-#include "nautilus/compiler/ir/passes/LoopInvariantCodeMotionPass.hpp"
-#include "nautilus/compiler/ir/passes/NoThrowInferencePass.hpp"
-#include "nautilus/compiler/ir/passes/StrengthReductionPass.hpp"
-#include "nautilus/compiler/ir/util/GraphVizUtil.hpp"
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/nir/Eligibility.hpp"
+#include "nautilus/nir/Graph.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include "nautilus/passes/Passes.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include "nautilus/tracing/CopyAttribution.hpp"
-#include "nautilus/tracing/TraceContext.hpp"
-#include "nautilus/tracing/nir/NirTrace.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
-#include "nautilus/tracing/phases/TraceToIRConversionPhase.hpp"
 #include "nautilus/tracing/tag/SourceLocationResolver.hpp"
 #endif
 
 namespace nautilus::compiler {
 
-CompilationPipeline::CompilationPipeline(engine::Options options, common::ArenaPool& traceArenaPool,
-                                         common::ArenaPool& irArenaPool)
+CompilationPipeline::CompilationPipeline(engine::Options options, common::ArenaPool& traceArenaPool)
     : options(std::move(options)), backends(CompilationBackendRegistry::getInstance()),
-      traceArenaPool_(&traceArenaPool), irArenaPool_(&irArenaPool) {
+      traceArenaPool_(&traceArenaPool) {
 }
 
 CompilationPipeline::~CompilationPipeline() = default;
@@ -126,103 +106,7 @@ std::string createCompilationUnitID() {
 
 namespace {
 
-/// The cleanup that makes trace-generated IR small: registers the fixed-point
-/// group and the analyses feeding it. At `ArgumentPruning` only the pruning
-/// pass is registered (see `IROptimizationLevel` for why that one still pays
-/// for a self-optimizing backend); at `None` nothing is.
-void addOptimizationPasses(ir::IRPassManager& passManager, const engine::ModuleOptions& moduleOptions,
-                           IROptimizationLevel level) {
-	if (level == IROptimizationLevel::None) {
-		return;
-	}
-	if (level == IROptimizationLevel::ArgumentPruning) {
-		if (!moduleOptions.getOptionOrDefault("ir.disableBlockArgumentPruning", false)) {
-			passManager.addPass(std::make_unique<ir::BlockArgumentPruningPass>());
-		}
-		return;
-	}
-	std::vector<std::unique_ptr<ir::IRPass>> group;
-	if (!moduleOptions.getOptionOrDefault("ir.disableConstantFolding", false)) {
-		group.push_back(std::make_unique<ir::ConstantFoldingAndCopyPropagationPass>());
-	}
-	// Canonicalizes and folds local algebraic identities; see design
-	// §4.3-B. Runs right after constant folding so the constants it
-	// produces are canonicalized to the right operand immediately.
-	if (!moduleOptions.getOptionOrDefault("ir.disableAlgebraicSimplification", false)) {
-		group.push_back(std::make_unique<ir::AlgebraicSimplificationPass>());
-	}
-	// Closes the loop constant folding/simplification opens: a compare
-	// that folded to a constant bool still drives a conditional branch
-	// until this pass turns it into an unconditional one and sweeps the
-	// dead arm; see design §4.3-C.
-	if (!moduleOptions.getOptionOrDefault("ir.disableConstantBranchFolding", false)) {
-		group.push_back(std::make_unique<ir::ConstantBranchFoldingPass>());
-	}
-	if (!moduleOptions.getOptionOrDefault("ir.disableEmptyBlockElimination", false)) {
-		group.push_back(std::make_unique<ir::EmptyBlockEliminationPass>());
-	}
-	// Collapses the single-predecessor seams trace-generated IR is full
-	// of (and that branch folding just created more of) into straight-line
-	// blocks; see design §4.3-D. Runs after the empty-block pass so
-	// trivial hops are gone before whole blocks are spliced.
-	if (!moduleOptions.getOptionOrDefault("ir.disableBlockMerging", false)) {
-		group.push_back(std::make_unique<ir::BlockMergingPass>());
-	}
-	// Block-local CSE over the long straight-line blocks block merging
-	// just produced; see design §4.3-F. Opt-in (default off) pending the
-	// benchmark sweep that gates promoting it to default-on
-	// (`ir.disableLocalCSE`); DCE below sweeps the duplicates it removes.
-	if (moduleOptions.getOptionOrDefault("ir.enableLocalCSE", false)) {
-		group.push_back(std::make_unique<ir::LocalCSEPass>());
-	}
-	// Opt-in (default off), unlike the two passes above: correct, but
-	// measured to regress the bytecode interpreter's dispatch-bound cost model
-	// (see StrengthReductionPass.hpp) -- may still be worth enabling for
-	// an ALU-bound backend.
-	if (moduleOptions.getOptionOrDefault("ir.enableStrengthReduction", false)) {
-		group.push_back(std::make_unique<ir::StrengthReductionPass>());
-	}
-	// Sweeps constant-folding and strength-reduction residue (dead
-	// feeding constants, the neutralized multiply) every round; see
-	// design §4.3-A. Runs last in the group so it cleans up whatever the
-	// passes above it produced that round.
-	if (!moduleOptions.getOptionOrDefault("ir.disableDeadCodeElimination", false)) {
-		group.push_back(std::make_unique<ir::DeadCodeEliminationPass>());
-	}
-	// The only pass that changes block-argument arity: prunes unused and
-	// same-value pass-through arguments; see design §4.3-E. Runs last in
-	// the group because every CFG change above can strand arguments, and
-	// DCE's sweep is what turns "used only by dead code" into "unused".
-	if (!moduleOptions.getOptionOrDefault("ir.disableBlockArgumentPruning", false)) {
-		group.push_back(std::make_unique<ir::BlockArgumentPruningPass>());
-	}
-	// Re-run the whole group until a full round changes nothing (e.g.
-	// empty-block elimination exposing a new copy-propagation
-	// opportunity for constant folding), capped at `ir.maxPipelineIterations`.
-	const auto maxIterations = static_cast<size_t>(moduleOptions.getOptionOrDefault("ir.maxPipelineIterations", 4));
-
-	// Derive what each in-module function does to memory before the passes
-	// that could act on it. Every traced call to a Nautilus function
-	// declares the pessimistic default, so without this no call is ever
-	// eligible for CSE, hoisting or elimination.
-	//
-	// It runs first, on pre-cleanup IR, and that is safe in one direction
-	// only: the later passes remove and move operations, never add them,
-	// so a derived attribute can become stale by being *more* pessimistic
-	// than the final body -- which costs optimisation, never correctness.
-	if (!moduleOptions.getOptionOrDefault("ir.disableAttributeInference", false)) {
-		passManager.addPass(std::make_unique<ir::FunctionAttributeInferencePass>());
-	}
-	passManager.addFixedPointGroup(std::move(group), maxIterations);
-	// Loop-invariant code motion runs once, after the cleanup group has
-	// canonicalized the CFG (single preheaders/latches), and stays opt-in
-	// (default off) as the highest-risk pass; see design §4.3-G / §4.4.
-	if (moduleOptions.getOptionOrDefault("ir.enableLICM", false)) {
-		passManager.addPass(std::make_unique<ir::LoopInvariantCodeMotionPass>());
-	}
-}
-
-/// The `tracing.*` statistics of one trace, whichever tracer recorded it.
+/// The `tracing.*` statistics of one trace.
 void recordTracingStatistics(CompilationStatistics& statistics, const tracing::TracingStatistics& t) {
 	// kept as the plain struct and turned into entries when the statistics are read
 	statistics.defer([t](CompilationStatistics& s) {
@@ -360,33 +244,6 @@ nir::Module convertToSSA(const nir::Module& pre, const engine::ModuleOptions& mo
 	return ssa;
 }
 
-/// The options of passes that 0.3 had and 0.4 does not: the conversion does what they did (03 §2.1). They are accepted
-/// and ignored, with one warning each per process.
-void warnRemovedPassOptions(const engine::ModuleOptions& options) {
-	static constexpr std::string_view removed[] = {"ir.disableConstantFolding",
-	                                               "ir.disableAlgebraicSimplification",
-	                                               "ir.disableConstantBranchFolding",
-	                                               "ir.disableEmptyBlockElimination",
-	                                               "ir.disableBlockMerging",
-	                                               "ir.disableDeadCodeElimination",
-	                                               "ir.disableBlockArgumentPruning",
-	                                               "ir.disableAttributeInference",
-	                                               "ir.enableLocalCSE"};
-	static std::mutex mutex;
-	static std::set<std::string_view> warned;
-	for (const auto name : removed) {
-		if (!options.hasOption(name)) {
-			continue;
-		}
-		const std::lock_guard<std::mutex> lock(mutex);
-		if (warned.insert(name).second) {
-			log::warn("The option '{}' belongs to an IR pass that 0.4 does not have: the conversion folds, simplifies, "
-			          "merges, removes dead code and infers attributes on its own. The option is ignored.",
-			          std::string(name));
-		}
-	}
-}
-
 /// What a pipeline of passes did, added to the statistics under `irPasses.*`.
 void recordPassStatistics(CompilationStatistics& statistics, const passes::PipelineReport& report) {
 	auto addMs = [&](const std::string& key, double ms) {
@@ -452,17 +309,18 @@ bool optionalPassesRun(const engine::ModuleOptions& options, bool latencyCritica
 }
 
 /// Runs the passes of one compile for `backendName`: the optional plugin passes of `afterConversion`, the optional core
-/// passes, and the passes of `beforeLowering` (the required ones always). Returns `graph` itself when no pass changed
-/// the module, else a graph with the new module: the module of `graph` is shared by the tiers of a module and stays as
+/// passes, and the passes of `beforeLowering` (the required ones always). Returns `unit` itself when no pass changed
+/// the module, else a unit with the new module: the module of `unit` is shared by the tiers of a module and stays as
 /// the conversion made it.
-std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph>& graph,
-                                               const std::string& backendName, const engine::ModuleOptions& options,
-                                               CompilationStatistics* statistics, const DumpHandler& dumpHandler,
-                                               bool latencyCritical,
-                                               std::vector<std::shared_ptr<const void>>& resources) {
-	const auto module = std::static_pointer_cast<const nir::Module>(graph->getNirModule());
+std::shared_ptr<const CompilationUnit> runLoweringPasses(const std::shared_ptr<const CompilationUnit>& unit,
+                                                         const std::string& backendName,
+                                                         const engine::ModuleOptions& options,
+                                                         CompilationStatistics* statistics,
+                                                         const DumpHandler& dumpHandler, bool latencyCritical,
+                                                         std::vector<std::shared_ptr<const void>>& resources) {
+	const auto& module = unit->module;
 	if (!options.hasIrOptions() && !ext::ExtensionRegistry::instance().hasPassesFor(*module, options)) {
-		return graph; // the default compile: nothing is configured, and no plugin has something to do
+		return unit; // the default compile: nothing is configured, and no plugin has something to do
 	}
 	const bool optional = optionalPassesRun(options, latencyCritical);
 	const auto which = optional ? passes::optionalPassesOf(options) : passes::OptionalPasses {};
@@ -471,7 +329,7 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 	passes::addLoweringPasses(manager, which, optional, *module, options,
 	                          {backendName, statistics, &dumpHandler, &resources});
 	if (manager.empty()) {
-		return graph;
+		return unit;
 	}
 
 	std::vector<std::string> notes;
@@ -480,8 +338,8 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 	context.notes = statistics != nullptr ? &notes : nullptr;
 	context.inlinedImports = &inlinedImports;
 	std::optional<LinkImportView> imports;
-	if (const auto* link = static_cast<const link::ImportLink*>(graph->getImportLink().get()); link != nullptr) {
-		imports.emplace(*link);
+	if (unit->importLink != nullptr) {
+		imports.emplace(*unit->importLink);
 		context.imports = &*imports;
 	}
 	const bool verify = options.getOptionOrDefault("tracing.verifyNir", false) ||
@@ -493,7 +351,7 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 		if (dumpEachPass) {
 			// numbered: a pass that runs in several rounds writes one file per round that changed the module
 			dumpHandler.forceDump(fmt::format("after_nir_pass_{:02}_{}", ++changedModules, pass), "nir",
-			                      nir::print(changed));
+			                      nir::printWithRegions(changed));
 		}
 		if (verify) {
 			verifyOrThrow(changed, "the module after the pass " + std::string(pass), module.get());
@@ -510,13 +368,13 @@ std::shared_ptr<ir::IRGraph> runLoweringPasses(const std::shared_ptr<ir::IRGraph
 		}
 	}
 	if (!result) {
-		return graph;
+		return unit;
 	}
-	auto derived = std::make_shared<ir::IRGraph>(graph->getId());
-	auto changed = std::make_shared<const nir::Module>(std::move(*result));
-	dumpHandler.dump("after_nir_passes", "nir", [&]() { return nir::print(*changed); });
-	derived->setNirModule(std::move(changed));
-	derived->setImportLink(graph->getImportLink());
+	auto derived = std::make_shared<CompilationUnit>();
+	derived->id = unit->id;
+	derived->module = std::make_shared<const nir::Module>(std::move(*result));
+	derived->importLink = unit->importLink;
+	dumpHandler.dump("after_nir_passes", "nir", [&]() { return nir::printWithRegions(*derived->module); });
 	return derived;
 }
 
@@ -547,11 +405,14 @@ nir::Module runRequiredPluginPasses(nir::Module module, const engine::ModuleOpti
 
 } // namespace
 
-std::shared_ptr<ir::IRGraph> CompilationPipeline::traceToNir(std::list<CompilableFunction>& functions,
-                                                             const engine::ModuleOptions& moduleOptions,
-                                                             CompilationStatistics* statistics,
-                                                             const CompilationUnitID& compilationId,
-                                                             const DumpHandler& dumpHandler) const {
+std::shared_ptr<const CompilationUnit> CompilationPipeline::compileToIR(std::list<CompilableFunction>& functions,
+                                                                        const engine::ModuleOptions& moduleOptions,
+                                                                        CompilationStatistics* statistics) const {
+	const CompilationUnitID compilationId = createCompilationUnitID();
+	const auto dumpHandler = DumpHandler(moduleOptions, compilationId);
+	if (statistics != nullptr && !statistics->containsDirect("compilation.unitId")) {
+		statistics->set("compilation.unitId", compilationId);
+	}
 	const auto frontendStart = std::chrono::steady_clock::now();
 	const auto tracingStart = std::chrono::steady_clock::now();
 	// A trace arena per compile: concurrent compiles never share a bump allocator, and the arena is recycled into the
@@ -563,36 +424,42 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::traceToNir(std::list<Compilabl
 		recordTracingStatistics(*statistics, traced.statistics);
 		recordTracingDiagnostics(*statistics, traced.diagnostics);
 	}
-	auto carrier = convertToGraph(traced.module, moduleOptions, statistics, compilationId, dumpHandler);
+	// Not part of dump.all: resolving every copy's call stack through the debug information is slow.
+	if (moduleOptions.getOptionOrDefault("dump.copySites", false)) {
+		tracing::SourceLocationResolver resolver;
+		dumpHandler.forceDump("copy_sites", "txt", tracing::formatCopySites(traced.copySites, resolver));
+	}
+	auto unit = convertToUnit(traced.module, moduleOptions, statistics, compilationId, dumpHandler);
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("frontend.totalMs", frontendStart);
 	}
-	return carrier;
+	return unit;
 }
 
-std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromRecording(const std::shared_ptr<const void>& module,
-                                                                     const engine::ModuleOptions& moduleOptions,
-                                                                     CompilationStatistics* statistics) const {
+std::shared_ptr<const CompilationUnit>
+CompilationPipeline::unitFromRecording(const std::shared_ptr<const void>& module,
+                                       const engine::ModuleOptions& moduleOptions,
+                                       CompilationStatistics* statistics) const {
 	const CompilationUnitID compilationId = createCompilationUnitID();
 	const auto dumpHandler = DumpHandler(moduleOptions, compilationId);
 	const auto frontendStart = std::chrono::steady_clock::now();
 	if (statistics != nullptr) {
 		statistics->set("compilation.unitId", compilationId);
 	}
-	auto carrier = convertToGraph(*std::static_pointer_cast<const nir::Module>(module), moduleOptions, statistics,
-	                              compilationId, dumpHandler);
+	auto unit = convertToUnit(*std::static_pointer_cast<const nir::Module>(module), moduleOptions, statistics,
+	                          compilationId, dumpHandler);
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("frontend.totalMs", frontendStart);
 	}
-	return carrier;
+	return unit;
 }
 
-std::shared_ptr<ir::IRGraph> CompilationPipeline::convertToGraph(const nir::Module& preSSA,
-                                                                 const engine::ModuleOptions& moduleOptions,
-                                                                 CompilationStatistics* statistics,
-                                                                 const CompilationUnitID& compilationId,
-                                                                 const DumpHandler& dumpHandler) const {
-	dumpHandler.dump("after_nir_tracing", "nir", [&]() { return nir::print(preSSA); });
+std::shared_ptr<const CompilationUnit> CompilationPipeline::convertToUnit(const nir::Module& preSSA,
+                                                                          const engine::ModuleOptions& moduleOptions,
+                                                                          CompilationStatistics* statistics,
+                                                                          const CompilationUnitID& compilationId,
+                                                                          const DumpHandler& dumpHandler) const {
+	dumpHandler.dump("after_nir_tracing", "nir", [&]() { return nir::printWithRegions(preSSA); });
 
 	// The verifier is a debugging tool here: `tracing.verifyNir`, or the `ir.verifyAfterEachPass` hook of the tests.
 	const bool verify = moduleOptions.getOptionOrDefault("tracing.verifyNir", false) ||
@@ -600,33 +467,39 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::convertToGraph(const nir::Modu
 	if (verify) {
 		verifyOrThrow(preSSA, "the pre-SSA NIR of the trace");
 	}
-	if (moduleOptions.hasIrOptions()) {
-		warnRemovedPassOptions(moduleOptions);
+	// The options of the engine were checked when it was made; this finds those of a module, and costs a compile
+	// without such options nothing.
+	if (moduleOptions.hasIrOptions() || moduleOptions.hasDumpOptions()) {
+		warnRemovedOptions(moduleOptions);
 	}
 	// 07 §5: the module keeps what a save and `explain()` need; the eligibility scan runs when one of them asks
 	auto persistence = std::make_shared<persist::Persistence>();
 	auto ssa = convertToSSA(preSSA, moduleOptions, statistics, verify,
 	                        moduleOptions.getOptionOrDefault<std::string>("tracing.nirAttributesFile", ""));
-	dumpHandler.dump("after_nir_conversion", "nir", [&]() { return nir::print(ssa); });
+	dumpHandler.dump("after_nir_conversion", "nir", [&]() { return nir::printWithRegions(ssa); });
 	if (ext::ExtensionRegistry::instance().hasPassesAt(ext::PassPoint::AfterConversion)) {
 		ssa = runRequiredPluginPasses(std::move(ssa), moduleOptions, statistics, verify);
 	}
+	if (moduleOptions.getOptionOrDefault("dump.graph", false)) {
+		const bool mermaid = moduleOptions.getOptionOrDefault<std::string>("dump.graph.type", "graphviz") == "mermaid";
+		const auto format = mermaid ? nir::GraphFormat::Mermaid : nir::GraphFormat::Graphviz;
+		dumpHandler.forceDump(mermaid ? "mermaid" : "graphviz", mermaid ? "mermaid" : "dot",
+		                      nir::printGraph(ssa, format, moduleOptions.getOptionOrDefault("dump.graph.full", false)));
+	}
 
-	// The graph carries the module to the backend: a NIR backend compiles it as it is, the others get the 0.3 IR built
-	// from it (`lowerToIR`).
 	// A module that is named or imports others takes part in the module registry of its engine (13 §4.4): the session
 	// of this compile resolves its imports against the compiled modules and the backends call through the slots.
 	auto* linkSession = engine::details::LinkSession::current();
-	std::shared_ptr<const void> importLink;
+	auto unit = std::make_shared<CompilationUnit>();
+	unit->id = compilationId;
 	if (linkSession != nullptr) {
-		importLink = link::prepareModule(*linkSession, ssa);
+		unit->importLink = link::prepareModule(*linkSession, ssa);
 	}
-	auto carrier = std::make_shared<ir::IRGraph>(irArenaPool_->acquire(), compilationId);
-	auto finalModule = std::make_shared<const nir::Module>(std::move(ssa));
+	unit->module = std::make_shared<const nir::Module>(std::move(ssa));
 	if (linkSession != nullptr) {
-		link::noteCompiledModule(*linkSession, finalModule);
+		link::noteCompiledModule(*linkSession, unit->module);
 	}
-	persistence->module = finalModule;
+	persistence->module = unit->module;
 	// registered once the module is set: expanding deferred groups (a statistics read during the compile) runs the scan
 	if (statistics != nullptr) {
 		statistics->defer([persistence](CompilationStatistics& stats) {
@@ -637,283 +510,69 @@ std::shared_ptr<ir::IRGraph> CompilationPipeline::convertToGraph(const nir::Modu
 			}
 		});
 	}
-	carrier->setPersistence(std::move(persistence));
-	carrier->setNirModule(std::move(finalModule));
-	carrier->setImportLink(std::move(importLink));
-	return carrier;
+	unit->persistence = std::move(persistence);
+	return unit;
 }
 
-void CompilationPipeline::lowerToIR(ir::IRGraph& graph, const engine::ModuleOptions& moduleOptions,
-                                    CompilationStatistics* statistics, DumpHandler& dumpHandler) const {
-	const auto bridgeStart = std::chrono::steady_clock::now();
-	const auto module = std::static_pointer_cast<const nir::Module>(graph.getNirModule());
-	const auto host = nirbackend::hostEnvironmentFor(graph.getImportLink(), moduleOptions);
-	buildIRFromNir(*module, graph, moduleOptions, &host);
-	if (statistics != nullptr) {
-		statistics->recordTimingMs("bridge.ms", bridgeStart);
-		const auto snapshot = ir::computeStatistics(graph);
-		statistics->set("ir.functions", static_cast<int64_t>(snapshot.numFunctions));
-		statistics->set("ir.blocks", static_cast<int64_t>(snapshot.numBlocks));
-		statistics->set("ir.blockArguments", static_cast<int64_t>(snapshot.numBlockArguments));
-		statistics->set("ir.operations", static_cast<int64_t>(snapshot.numOperations));
-	}
-	ir::IRPrintOptions irPrintOptions;
-	dumpHandler.dump("after_ir_creation", "nautilus", [&]() { return graph.toString(irPrintOptions); });
-	if (!moduleOptions.getOptionOrDefault("ir.runPasses", true)) {
-		return;
-	}
-	// The conversion of NIR has done what the optimization passes of 0.3 do; they run only when asked for. What every
-	// backend needs, the exception regions its landing pads come from, always runs.
-	ir::IRPassManager passManager(moduleOptions, &dumpHandler, statistics, &irPrintOptions);
-	if (moduleOptions.getOptionOrDefault("ir.runOptimizationPasses", false)) {
-		addOptimizationPasses(passManager, moduleOptions, IROptimizationLevel::Full);
-	}
-	passManager.addPass(std::make_unique<ir::ExceptionRegionPreparationPass>());
-	if (moduleOptions.getOptionOrDefault("debug", false) || moduleOptions.getOptionOrDefault("perf", false)) {
-		passManager.addPass(std::make_unique<ir::IRLocationPass>());
-	}
-	passManager.run(graph);
-	dumpHandler.dump("after_ir_passes", "nautilus", [&]() { return graph.toString(irPrintOptions); });
-}
-
-std::shared_ptr<ir::IRGraph> CompilationPipeline::compileToIR(std::list<CompilableFunction>& functions,
-                                                              const engine::ModuleOptions& moduleOptions,
-                                                              CompilationStatistics* statistics,
-                                                              IROptimizationLevel optimization) const {
-	const CompilationUnitID compilationId = createCompilationUnitID();
-	auto dumpHandler = DumpHandler(moduleOptions, compilationId);
-
-	if (statistics != nullptr && !statistics->containsDirect("compilation.unitId")) {
-		statistics->set("compilation.unitId", compilationId);
-	}
-
-	// The default front end: the direct NIR tracer and the conversion. `tracing.nirTracer=false` selects the 0.3
-	// pipeline below, kept as a fallback for one release, and so does `dump.copySites`, which needs its tags.
-	// `debug`, `perf` and `perf.sample` stay on this pipeline: the NIR tracer records the debug sections they need (the
-	// regions and function locations, 13 §4.9) when one of them is set, and the backends read them (M4.8).
-	const bool needs03Trace = moduleOptions.getOptionOrDefault("dump.copySites", false);
-	if (moduleOptions.getOptionOrDefault("tracing.nirTracer", true) && !needs03Trace) {
-		return traceToNir(functions, moduleOptions, statistics, compilationId, dumpHandler);
-	}
-
-	std::unique_ptr<tracing::SourceLocationResolver> sourceLocationResolver;
-	ir::IRPrintOptions irPrintOptions;
-	if (moduleOptions.getOptionOrDefault("dump.sourceLocations", false)) {
-		sourceLocationResolver = std::make_unique<tracing::SourceLocationResolver>();
-		irPrintOptions.showSourceLocations = true;
-		irPrintOptions.resolver = sourceLocationResolver.get();
-	}
-
-	const auto frontendStart = std::chrono::steady_clock::now();
-
-	const auto tracingStart = std::chrono::steady_clock::now();
-	// Acquire a fresh trace arena for the lifetime of this compile.  Each
-	// concurrent compile() gets its own arena from the synchronized pool, so
-	// there is no shared bump allocator to race on.  The handle stays alive
-	// until the end of this function; on release the arena is softReset and
-	// recycled back into the pool.  Trace data is dead once IR generation has
-	// finished, so this is safe (the IRGraph owns a separate IR arena).
-	auto traceArenaHandle = traceArenaPool_->acquire();
-	common::Arena& arena = *traceArenaHandle;
-	auto traceModule = tracing::TraceContext::Trace(functions, moduleOptions, arena);
-	if (statistics != nullptr) {
-		statistics->recordTimingMs("tracing.ms", tracingStart);
-		recordTracingStatistics(*statistics, traceModule->statistics);
-	}
-	dumpHandler.dump("after_tracing", "trace", [&]() { return traceModule->toString(); });
-	// tracing.nirChain: the trace is also mapped to NIR and converted, for the `nirtbc` pseudo-backend of the tests
-	const auto nirAttributesFile = moduleOptions.getOptionOrDefault<std::string>("tracing.nirAttributesFile", "");
-	const bool nirChain = moduleOptions.getOptionOrDefault("tracing.nirChain", false);
-	std::shared_ptr<const nir::Module> chainModule;
-	if (const bool verifyNir = moduleOptions.getOptionOrDefault("tracing.verifyNir", false) || nirChain;
-	    verifyNir || !nirAttributesFile.empty() || dumpHandler.shouldDump("after_nir_tracing")) {
-		try {
-			auto nirModule = tracing::nirtrace::toPreSSA(*traceModule);
-			dumpHandler.dump("after_nir_tracing", "nir", [&]() { return nir::print(nirModule); });
-			if (verifyNir) {
-				verifyOrThrow(nirModule, "the pre-SSA NIR of the trace");
-			}
-			if (verifyNir || !nirAttributesFile.empty() || statistics != nullptr) {
-				auto ssa = convertToSSA(nirModule, moduleOptions, statistics, verifyNir, nirAttributesFile);
-				if (nirChain) {
-					chainModule = std::make_shared<const nir::Module>(std::move(ssa));
-				}
-			}
-		} catch (const std::exception&) {
-			// a dump must not fail a compilation; the verification exists to fail it
-			if (verifyNir) {
-				throw;
-			}
-		}
-	}
-	// Not part of dump.all: resolving every copy's call stack through the debug information is slow.
-	if (moduleOptions.getOptionOrDefault("dump.copySites", false)) {
-		tracing::SourceLocationResolver copySiteResolver;
-		dumpHandler.forceDump("copy_sites", "txt", tracing::formatCopySites(*traceModule, copySiteResolver));
-	}
-
-	const auto irGenStart = std::chrono::steady_clock::now();
-	auto ir = tracing::TraceToIRConversionPhase().apply(std::move(traceModule), *irArenaPool_, compilationId);
-	if (statistics != nullptr) {
-		statistics->recordTimingMs("irGeneration.ms", irGenStart);
-	}
-	if (chainModule) {
-		ir->setNirModule(std::move(chainModule));
-	}
-	if (statistics != nullptr) {
-		const auto snapshot = ir::computeStatistics(*ir);
-		statistics->set("ir.functions", static_cast<int64_t>(snapshot.numFunctions));
-		statistics->set("ir.blocks", static_cast<int64_t>(snapshot.numBlocks));
-		statistics->set("ir.blockArguments", static_cast<int64_t>(snapshot.numBlockArguments));
-		statistics->set("ir.operations", static_cast<int64_t>(snapshot.numOperations));
-	}
-	dumpHandler.dump("after_ir_creation", "nautilus", [&]() { return ir->toString(irPrintOptions); });
-	if (moduleOptions.getOptionOrDefault("dump.graph", false)) {
-		ir::createGraphVizFromIr(ir, moduleOptions, dumpHandler);
-	}
-
-	if (moduleOptions.getOptionOrDefault("ir.runPasses", true)) {
-		ir::IRPassManager passManager(moduleOptions, &dumpHandler, statistics, &irPrintOptions);
-		// The optimization passes are for the backends that execute the IR as
-		// it is; a backend that optimizes on its own (MLIR, through LLVM) gets
-		// the same cleanups from its pipeline, so by default the graph gets
-		// only what the backends compiling it ask for. The option pins it
-		// either way.
-		if (moduleOptions.hasOption("ir.runOptimizationPasses")) {
-			optimization = moduleOptions.getOptionOrDefault("ir.runOptimizationPasses", true)
-			                   ? IROptimizationLevel::Full
-			                   : IROptimizationLevel::None;
-		} else if (moduleOptions.getOptionOrDefault("ir.enableLocalCSE", false) ||
-		           moduleOptions.getOptionOrDefault("ir.enableStrengthReduction", false) ||
-		           moduleOptions.getOptionOrDefault("ir.enableLICM", false)) {
-			// An opt-in pass is an explicit request, so it is honored even for
-			// a backend that would otherwise take less than the full pipeline.
-			// It needs that pipeline: CSE works on the blocks block merging
-			// produces, and LICM on the preheaders the cleanup group creates.
-			optimization = IROptimizationLevel::Full;
-		}
-		addOptimizationPasses(passManager, moduleOptions, optimization);
-		// Proves Nautilus-to-Nautilus calls noUnwind via whole-module
-		// call-graph analysis, downgrading calls the trace-time heuristic
-		// pessimistically marked exception-handling; see
-		// NoThrowInferencePass.hpp. Must run before exception-region
-		// preparation so a proven-noThrow function skips landing-pad
-		// construction entirely.
-		passManager.addPass(std::make_unique<ir::NoThrowInferencePass>());
-		// Exception-region preparation: collects cleanup metadata for backends.
-		// Terminal pass -- runs once after all optimisation. Every backend
-		// lowers its landing pads from this side table, so it is not optional.
-		passManager.addPass(std::make_unique<ir::ExceptionRegionPreparationPass>());
-		// Records where every operation lands in a rendering of the final IR,
-		// and publishes it on the graph for the backend. Strictly last: a map
-		// is a snapshot, and any pass that mints or removes an operation after
-		// it invalidates every line.
-		//
-		// Opt-in, because it renders the whole module to a string: only when
-		// the MLIR backend is going to point DWARF line numbers at a
-		// Nautilus-IR dump. `perf` needs this exactly as much as `debug`
-		// does -- both are the MLIR backend's DebugInfoOptions::
-		// emitDebugInfo() axis, mirrored here via raw options since this
-		// file is backend-agnostic and cannot depend on the MLIR backend's
-		// headers. Skipping it when only perf is set would not break
-		// correctness (MLIRCompilationBackend falls back to computing the
-		// map itself for a locationMap-less graph), only duplicate the work
-		// IRLocationPass would otherwise have cached.
-		const bool writesDwarfSource =
-		    moduleOptions.getOptionOrDefault("debug", false) || moduleOptions.getOptionOrDefault("perf", false);
-		if (writesDwarfSource) {
-			passManager.addPass(std::make_unique<ir::IRLocationPass>());
-		}
-		passManager.run(*ir);
-		dumpHandler.dump("after_ir_passes", "nautilus", [&]() { return ir->toString(irPrintOptions); });
-	}
-
-	if (statistics != nullptr) {
-		statistics->recordTimingMs("frontend.totalMs", frontendStart);
-	}
-	return ir;
-}
-
-std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<const void> module,
-                                                               std::shared_ptr<const void> persistence,
-                                                               CompilationStatistics* statistics) const {
+std::shared_ptr<const CompilationUnit>
+CompilationPipeline::unitFromNir(std::shared_ptr<const nir::Module> module,
+                                 std::shared_ptr<const persist::Persistence> persistence,
+                                 CompilationStatistics* statistics) const {
 	const CompilationUnitID compilationId = createCompilationUnitID();
 	if (statistics != nullptr) {
 		statistics->set("compilation.unitId", compilationId);
-		const auto info = std::static_pointer_cast<const persist::Persistence>(persistence);
-		statistics->set("artifact.loaded", static_cast<int64_t>(info->loaded ? 1 : 0));
-		if (!info->payloadRejected.empty()) {
-			statistics->set("cache.payloadRejected", info->payloadRejected);
+		statistics->set("artifact.loaded", static_cast<int64_t>(persistence->loaded ? 1 : 0));
+		if (!persistence->payloadRejected.empty()) {
+			statistics->set("cache.payloadRejected", persistence->payloadRejected);
 		}
-		const auto& eligibility = info->eligibility();
+		const auto& eligibility = persistence->eligibility();
 		statistics->set("artifact.eligible", static_cast<int64_t>(eligibility.eligible() ? 1 : 0));
 		if (!eligibility.eligible()) {
 			statistics->set("artifact.ineligibleReason", eligibility.reason());
 		}
 	}
-	auto carrier = std::make_shared<ir::IRGraph>(irArenaPool_->acquire(), compilationId);
-	// an image has no imports, but a module that was built at the SSA level may (convertToGraph)
+	auto unit = std::make_shared<CompilationUnit>();
+	unit->id = compilationId;
+	// an image has no imports, but a module that was built at the SSA level may (convertToUnit)
 	if (auto* linkSession = engine::details::LinkSession::current()) {
-		auto linked = std::make_shared<nir::Module>(*std::static_pointer_cast<const nir::Module>(module));
-		carrier->setImportLink(link::prepareModule(*linkSession, *linked));
+		auto linked = std::make_shared<nir::Module>(*module);
+		unit->importLink = link::prepareModule(*linkSession, *linked);
 		link::noteCompiledModule(*linkSession, linked);
 		module = std::move(linked);
 	}
-	carrier->setNirModule(std::move(module));
-	carrier->setPersistence(std::move(persistence));
-	return carrier;
-}
-
-CompilationUnitID CompilationPipeline::unitIdOf(const ir::IRGraph& ir) {
-	return ir.getId();
-}
-
-bool CompilationPipeline::carriesOnlyNir(const ir::IRGraph& ir) {
-	return ir.getNirModule() != nullptr && ir.getFunctionOperations().empty();
-}
-
-void CompilationPipeline::prepareFor(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
-                                     const engine::ModuleOptions& moduleOptions,
-                                     CompilationStatistics* statistics) const {
-	const auto backend = backends->getBackend(backendName);
-	// A graph with a NIR module and no functions is the carrier of the NIR front end; one that has functions already
-	// has its 0.3 IR (built for the backend of a previous tier, or by the 0.3 tracer).
-	if (ir->getNirModule() == nullptr || !ir->getFunctionOperations().empty() || backend->compilesNir()) {
-		return;
-	}
-	const auto compilationId = ir->getId();
-	auto dumpHandler = DumpHandler(moduleOptions, compilationId);
-	lowerToIR(*ir, moduleOptions, statistics, dumpHandler);
+	unit->module = std::move(module);
+	unit->persistence = std::move(persistence);
+	return unit;
 }
 
 std::unique_ptr<Executable>
-CompilationPipeline::compileIR(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
+CompilationPipeline::compileIR(const std::shared_ptr<const CompilationUnit>& unit, const std::string& backendName,
                                const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
                                const CompilationUnitID& unitId, const nirbackend::CancellationToken* cancellation,
                                bool latencyCritical) const {
-	return compileWith(ir, backendName, moduleOptions, statistics, unitId, cancellation,
+	return compileWith(unit, backendName, moduleOptions, statistics, unitId, cancellation,
 	                   latencyCritical ? OptionalPassesAre::leftOut : OptionalPassesAre::run);
 }
 
 std::unique_ptr<Executable>
-CompilationPipeline::compileOptimized(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
-                                      const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
-                                      const CompilationUnitID& unitId,
+CompilationPipeline::compileOptimized(const std::shared_ptr<const CompilationUnit>& unit,
+                                      const std::string& backendName, const engine::ModuleOptions& moduleOptions,
+                                      CompilationStatistics* statistics, const CompilationUnitID& unitId,
                                       const nirbackend::CancellationToken* cancellation) const {
-	return compileWith(ir, backendName, moduleOptions, statistics, unitId, cancellation, OptionalPassesAre::theReason);
+	return compileWith(unit, backendName, moduleOptions, statistics, unitId, cancellation,
+	                   OptionalPassesAre::theReason);
 }
 
-bool CompilationPipeline::leavesOutPasses(const ir::IRGraph& ir, const engine::ModuleOptions& moduleOptions) {
-	if (!carriesOnlyNir(ir) || optionalPassesRun(moduleOptions, true) || !optionalPassesRun(moduleOptions, false)) {
+bool CompilationPipeline::leavesOutPasses(const CompilationUnit& unit, const engine::ModuleOptions& moduleOptions) {
+	if (optionalPassesRun(moduleOptions, true) || !optionalPassesRun(moduleOptions, false)) {
 		return false;
 	}
-	const auto& module = *std::static_pointer_cast<const nir::Module>(ir.getNirModule());
 	return (moduleOptions.hasIrOptions() && passes::optionalPassesOf(moduleOptions).any()) ||
-	       ext::ExtensionRegistry::instance().hasOptionalPassesFor(module, moduleOptions);
+	       ext::ExtensionRegistry::instance().hasOptionalPassesFor(*unit.module, moduleOptions);
 }
 
 std::unique_ptr<Executable>
-CompilationPipeline::compileWith(const std::shared_ptr<ir::IRGraph>& ir, const std::string& backendName,
+CompilationPipeline::compileWith(const std::shared_ptr<const CompilationUnit>& unit, const std::string& backendName,
                                  const engine::ModuleOptions& moduleOptions, CompilationStatistics* statistics,
                                  const CompilationUnitID& unitId, const nirbackend::CancellationToken* cancellation,
                                  OptionalPassesAre optionalPasses) const {
@@ -927,19 +586,15 @@ CompilationPipeline::compileWith(const std::shared_ptr<ir::IRGraph>& ir, const s
 		statistics->set("backend.name", backendName);
 	}
 
-	// the passes of this compile (03 §5) work on a copy of the module: the graph's own is shared by the tiers
-	auto graph = ir;
+	// the passes of this compile (03 §5) work on a copy of the module: the unit's own is shared by the tiers
 	std::vector<std::shared_ptr<const void>> resources;
-	if (carriesOnlyNir(*ir)) {
-		graph = runLoweringPasses(ir, backendName, moduleOptions, statistics, dumpHandler,
-		                          optionalPasses == OptionalPassesAre::leftOut, resources);
-	}
-	if (optionalPasses == OptionalPassesAre::theReason && graph == ir) {
+	const auto lowered = runLoweringPasses(unit, backendName, moduleOptions, statistics, dumpHandler,
+	                                       optionalPasses == OptionalPassesAre::leftOut, resources);
+	if (optionalPasses == OptionalPassesAre::theReason && lowered == unit) {
 		return nullptr;
 	}
-	prepareFor(graph, backendName, moduleOptions, statistics);
 	const auto backend = backends->getBackend(backendName);
-	auto executable = backend->compile(graph, dumpHandler, moduleOptions, statistics, cancellation);
+	auto executable = backend->compile(*lowered, dumpHandler, moduleOptions, statistics, cancellation);
 	if (executable == nullptr) {
 		return nullptr; // cancelled
 	}
@@ -967,17 +622,16 @@ nirbackend::PayloadResult CompilationPipeline::compilePayload(const std::shared_
 	if (backend == nullptr) {
 		return {nullptr, "backend"};
 	}
-	const auto unit = createCompilationUnitID();
-	const DumpHandler dumpHandler(moduleOptions, unit);
-	auto graph = std::make_shared<ir::IRGraph>(unit);
-	graph->setNirModule(module);
+	auto unit = std::make_shared<CompilationUnit>();
+	unit->id = createCompilationUnitID();
+	unit->module = module;
+	const DumpHandler dumpHandler(moduleOptions, unit->id);
 	std::vector<std::shared_ptr<const void>> resources;
-	const auto lowered =
-	    runLoweringPasses(graph, backendName, moduleOptions, statistics, dumpHandler, false, resources);
+	const auto lowered = runLoweringPasses(unit, backendName, moduleOptions, statistics, dumpHandler, false, resources);
 	if (!resources.empty()) {
 		return {nullptr, "resources"}; // objects of this process that the code refers to (GPU kernels, 17 §4.8)
 	}
-	const auto code = std::static_pointer_cast<const nir::Module>(lowered->getNirModule());
+	const auto& code = lowered->module;
 	// the import table of a payload has indices into the tables of the image, so a pass may only append to them
 	if (code != module &&
 	    (code->bindings.size() != module->bindings.size() || !startsWith(code->bindings, module->bindings) ||
@@ -1027,66 +681,42 @@ nirbackend::LoadedPayload CompilationPipeline::loadPayload(const std::shared_ptr
 	return {nullptr, "compiler"};
 }
 
-std::shared_ptr<ir::IRGraph> CompilationPipeline::compileToIR(std::list<CompilableFunction>&,
-                                                              const engine::ModuleOptions&, CompilationStatistics*,
-                                                              IROptimizationLevel) const {
+std::shared_ptr<const CompilationUnit> CompilationPipeline::compileToIR(std::list<CompilableFunction>&,
+                                                                        const engine::ModuleOptions&,
+                                                                        CompilationStatistics*) const {
 	throw RuntimeException("Jit not initialised");
 }
 
-std::unique_ptr<Executable> CompilationPipeline::compileIR(const std::shared_ptr<ir::IRGraph>&, const std::string&,
-                                                           const engine::ModuleOptions&, CompilationStatistics*,
-                                                           const CompilationUnitID&,
+std::unique_ptr<Executable> CompilationPipeline::compileIR(const std::shared_ptr<const CompilationUnit>&,
+                                                           const std::string&, const engine::ModuleOptions&,
+                                                           CompilationStatistics*, const CompilationUnitID&,
                                                            const nirbackend::CancellationToken*, bool) const {
 	throw RuntimeException("Jit not initialised");
 }
 
-std::unique_ptr<Executable> CompilationPipeline::compileOptimized(const std::shared_ptr<ir::IRGraph>&,
+std::unique_ptr<Executable> CompilationPipeline::compileOptimized(const std::shared_ptr<const CompilationUnit>&,
                                                                   const std::string&, const engine::ModuleOptions&,
                                                                   CompilationStatistics*, const CompilationUnitID&,
                                                                   const nirbackend::CancellationToken*) const {
 	throw RuntimeException("Jit not initialised");
 }
 
-bool CompilationPipeline::leavesOutPasses(const ir::IRGraph&, const engine::ModuleOptions&) {
+bool CompilationPipeline::leavesOutPasses(const CompilationUnit&, const engine::ModuleOptions&) {
 	return false;
 }
 
-std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromNir(std::shared_ptr<const void>, std::shared_ptr<const void>,
-                                                               CompilationStatistics*) const {
+std::shared_ptr<const CompilationUnit> CompilationPipeline::unitFromNir(std::shared_ptr<const nir::Module>,
+                                                                        std::shared_ptr<const persist::Persistence>,
+                                                                        CompilationStatistics*) const {
 	throw RuntimeException("Jit not initialised");
 }
 
-std::shared_ptr<ir::IRGraph> CompilationPipeline::graphFromRecording(const std::shared_ptr<const void>&,
-                                                                     const engine::ModuleOptions&,
-                                                                     CompilationStatistics*) const {
+std::shared_ptr<const CompilationUnit> CompilationPipeline::unitFromRecording(const std::shared_ptr<const void>&,
+                                                                              const engine::ModuleOptions&,
+                                                                              CompilationStatistics*) const {
 	throw RuntimeException("Jit not initialised");
-}
-
-CompilationUnitID CompilationPipeline::unitIdOf(const ir::IRGraph&) {
-	return {};
-}
-
-bool CompilationPipeline::carriesOnlyNir(const ir::IRGraph&) {
-	return false;
-}
-
-void CompilationPipeline::prepareFor(const std::shared_ptr<ir::IRGraph>&, const std::string&,
-                                     const engine::ModuleOptions&, CompilationStatistics*) const {
 }
 
 #endif
-
-IROptimizationLevel CompilationPipeline::irOptimizationLevel(std::initializer_list<std::string> backendNames) const {
-	bool any = false;
-	auto level = IROptimizationLevel::None;
-	for (const auto& name : backendNames) {
-		if (!backends->hasBackend(name)) {
-			continue;
-		}
-		any = true;
-		level = std::max(level, backends->getBackend(name)->irOptimizationLevel());
-	}
-	return any ? level : IROptimizationLevel::Full;
-}
 
 } // namespace nautilus::compiler

@@ -1,7 +1,0 @@
-nautilus {
-execute() :i32 {
-Block_0():
-	$11 = 230 :i32
-	return ($11) :i32
-}
-} //nautilus

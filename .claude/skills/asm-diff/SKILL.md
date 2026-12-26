@@ -23,10 +23,11 @@ python3 tools/asm-diff/asm-diff.py corpus.jsonl
 ## 1b. The loops of the kernels against the 0.3 lowering (the CI leg too)
 
 `nautilus-asm-kernels` (`tools/asm-diff/kernels.cpp`) holds loops that run long enough for code quality to show
-(`fib`, `sum`, an internal and an external call loop). `python3 tools/asm-diff/loop-diff.py <binary>` compiles each on
-both pipelines (NIR and `tracing.nirTracer=false`) and fails when a loop of the NIR lowering has more instructions.
-`nautilus-asm-kernels run [reps]` times them (microseconds per call, best of reps); pin the CPU (`taskset`) and compare
-the two pipelines in the same process, since code placement moves a run time by tens of percent.
+(`fib`, `sum`, an internal and an external call loop). `python3 tools/asm-diff/loop-diff.py <binary>` counts the
+instructions in their loops and fails when one has more than the 0.3 lowering had
+(`nautilus/test/baselines/0.3/asm-loops.json`, x86-64). `nautilus-asm-kernels run [reps]` times them (microseconds per
+call, best of reps). To compare two builds, pin the CPU (`taskset`) and run their binaries alternately; code placement
+alone moves a run time by tens of percent.
 
 ## 2. The instructions of one function, before and after
 
@@ -35,7 +36,7 @@ NAUTILUS_OPTIONS="engine.backend=asmjit;dump.after_asmjit_assembly=true;dump.con
 ```
 
 Build the program on the base commit and on your change, run both, and diff `after.txt` (labels and register names are
-stable between runs of one build). The same dump with `tracing.nirTracer=false` is the 0.3 lowering of the same
+stable between runs of one build).
 function, which is what a "no regression" claim is measured against. Look for extra `mov`s at block edges (parallel
 copies), missed immediates (`mov r, imm` before an `add`/`cmp`), a compare that is materialised and tested instead of
 fused, and a divisor or shift amount that is masked although it did not have to be.

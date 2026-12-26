@@ -8,24 +8,17 @@
 #include <nautilus/CompilableFunction.hpp>
 #include <nautilus/Engine.hpp>
 #include <nautilus/common/ExceptionTransport.hpp>
+#include <nautilus/compiler/CompilationUnit.hpp>
 #include <nautilus/compiler/DumpHandler.hpp>
 #include <nautilus/compiler/backends/CompilationBackend.hpp>
-#include <nautilus/compiler/ir/IRGraph.hpp>
-#include <nautilus/compiler/ir/blocks/BasicBlock.hpp>
-#include <nautilus/compiler/ir/operations/FunctionOperation.hpp>
-#include <nautilus/compiler/ir/operations/IndirectCallOperation.hpp>
-#include <nautilus/compiler/ir/passes/ExceptionRegionPreparationPass.hpp>
-#include <nautilus/compiler/ir/passes/IRPassManager.hpp>
 #include <nautilus/conversion/Conversion.hpp>
 #include <nautilus/function.hpp>
 #include <nautilus/nautilus_function.hpp>
 #include <nautilus/nir/Printer.hpp>
 #include <nautilus/nir/Verifier.hpp>
 #include <nautilus/region.hpp>
-#include <nautilus/tracing/TraceContext.hpp>
 #include <nautilus/tracing/TracingUtil.hpp>
 #include <nautilus/tracing/nir/NirTracer.hpp>
-#include <nautilus/tracing/phases/TraceToIRConversionPhase.hpp>
 #include <nautilus/val_std.hpp>
 #include <stdexcept>
 #include <string>
@@ -442,7 +435,6 @@ engine::NautilusEngine makeMlirEngine() {
 	engine::Options options;
 	options.setOption("engine.Compilation", true);
 	options.setOption("engine.backend", std::string("mlir"));
-	options.setOption("engine.compilationStrategy", std::string("legacy"));
 	options.setOption("mlir.enableMultithreading", false);
 	return engine::NautilusEngine {options};
 }
@@ -453,7 +445,6 @@ engine::NautilusEngine makeCppEngine() {
 	engine::Options options;
 	options.setOption("engine.Compilation", true);
 	options.setOption("engine.backend", std::string("cpp"));
-	options.setOption("engine.compilationStrategy", std::string("legacy"));
 	return engine::NautilusEngine {options};
 }
 #endif // ENABLE_C_BACKEND
@@ -463,7 +454,6 @@ engine::NautilusEngine makeTbcEngine() {
 	engine::Options options;
 	options.setOption("engine.Compilation", true);
 	options.setOption("engine.backend", std::string("tbc"));
-	options.setOption("engine.compilationStrategy", std::string("legacy"));
 	return engine::NautilusEngine {options};
 }
 
@@ -477,7 +467,6 @@ engine::NautilusEngine makeTbcJitEngine() {
 	options.setOption("engine.Compilation", true);
 	options.setOption("engine.backend", std::string("tbc"));
 	options.setOption("tbc.mode", std::string("jit"));
-	options.setOption("engine.compilationStrategy", std::string("legacy"));
 	return engine::NautilusEngine {options};
 }
 #endif // ENABLE_TBC_JIT
@@ -488,7 +477,6 @@ engine::NautilusEngine makeAsmJitEngine() {
 	engine::Options options;
 	options.setOption("engine.Compilation", true);
 	options.setOption("engine.backend", std::string("asmjit"));
-	options.setOption("engine.compilationStrategy", std::string("legacy"));
 	return engine::NautilusEngine {options};
 }
 #endif // ENABLE_ASMJIT_BACKEND
@@ -554,9 +542,7 @@ TEST_CASE("invokes in a loop unwind a struct declared before the loop across bac
 			engine::Options options;
 			options.setOption("engine.Compilation", true);
 			options.setOption("engine.backend", backend.registryName);
-			options.setOption("engine.compilationStrategy", std::string("legacy"));
 			options.setOption("ir.verifyAfterEachPass", true);
-			options.setOption("ir.failOnVerifyError", true);
 			if (backend.compileOptions != nullptr) {
 				backend.compileOptions(options);
 			}
@@ -619,75 +605,6 @@ TEST_CASE("interpreter invokes use native C++ exception unwinding") {
 	destructorCalls = 0;
 	REQUIRE_THROWS_AS(function(), std::runtime_error);
 	REQUIRE(destructorCalls == 1);
-}
-
-TEST_CASE("throwing invokes without live structs retain exception handling") {
-	common::Arena arena;
-	std::list<compiler::CompilableFunction> functions;
-	functions.emplace_back("execute", [] { (void) invokeThrowingWithoutStruct(); });
-	auto module = tracing::TraceContext::Trace(functions, engine::Options {}, arena);
-	auto* trace = module->getFunction("execute");
-
-	auto exceptionCalls = size_t {0};
-	for (const auto* block : trace->getBlocks()) {
-		for (const auto* operation : block->operations) {
-			if (operation->op == tracing::Op::CALL_WITH_EXCEPTION_HANDLING) {
-				const auto* call = std::get<tracing::FunctionCall*>(operation->input[0]);
-				REQUIRE(call->destructors.empty());
-				++exceptionCalls;
-			}
-		}
-	}
-	REQUIRE(exceptionCalls == 1);
-
-#ifdef ENABLE_MLIR_BACKEND
-	auto engine = makeMlirEngine();
-	auto function = engine.registerFunction(invokeThrowingWithoutStruct);
-	REQUIRE_THROWS_AS(function(), std::runtime_error);
-#endif
-}
-
-TEST_CASE("indirect invokes carry live struct destructors through trace and IR") {
-	common::Arena arena;
-	std::list<compiler::CompilableFunction> functions;
-	functions.emplace_back("execute", [] {
-		val<ExceptionResult> result;
-		auto& fnPtrRef =
-		    tracing::traceConstant(Type::ptr, tracing::createConstLiteral(reinterpret_cast<void*>(&throwWhileWriting)));
-		std::vector<tracing::TypedValueRef> arguments;
-		tracing::traceIndirectCallWithExceptionHandling(
-		    fnPtrRef, Type::v, arguments, {},
-		    reinterpret_cast<void*>(&compiler::captureThrowingCall<void, ExceptionResult*, int32_t>));
-	});
-	auto module = tracing::TraceContext::Trace(functions, engine::Options {}, arena);
-	auto* trace = module->getFunction("execute");
-
-	auto indirectEhCalls = size_t {0};
-	for (const auto* block : trace->getBlocks()) {
-		for (const auto* operation : block->operations) {
-			if (operation->op == tracing::Op::INDIRECT_CALL_WITH_EXCEPTION_HANDLING) {
-				const auto* call = std::get<tracing::IndirectFunctionCall*>(operation->input[0]);
-				REQUIRE(call->destructors.size() == 1);
-				++indirectEhCalls;
-			}
-		}
-	}
-	REQUIRE(indirectEhCalls == 1);
-
-	auto ir = tracing::TraceToIRConversionPhase().apply(std::move(module));
-	auto irIndirectEhCalls = size_t {0};
-	for (const auto* functionOperation : ir->getFunctionOperations()) {
-		for (const auto* block : functionOperation->getBasicBlocks()) {
-			for (const auto* operation : block->getOperations()) {
-				if (const auto* indirect = compiler::ir::dyn_cast<compiler::ir::IndirectCallOperation>(operation)) {
-					REQUIRE(indirect->requiresExceptionHandling());
-					REQUIRE(indirect->getDestructors().size() == 1);
-					++irIndirectEhCalls;
-				}
-			}
-		}
-	}
-	REQUIRE(irIndirectEhCalls == 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -767,21 +684,8 @@ void indirectThrow() {
 	tracing::traceReturnOperation(Type::v, tracing::TypedValueRef {});
 }
 
-std::shared_ptr<compiler::ir::IRGraph> traceIndirectThrowIR() {
-	common::Arena arena;
-	std::list<compiler::CompilableFunction> functions;
-	functions.emplace_back("execute", indirectThrow);
-	auto module = tracing::TraceContext::Trace(functions, engine::Options {}, arena);
-	auto ir = tracing::TraceToIRConversionPhase().apply(std::shared_ptr<tracing::TraceModule>(std::move(module)));
-	engine::Options passOpts;
-	compiler::ir::IRPassManager passManager(passOpts);
-	passManager.addPass(std::make_unique<compiler::ir::ExceptionRegionPreparationPass>());
-	passManager.run(*ir);
-	return ir;
-}
-
-// The two trace-level tests above for the front end of the default pipeline. In pre-SSA NIR a call that may throw has
-// the list of the live objects to destroy, in SSA NIR it unwinds to a landing pad that destroys them.
+// In pre-SSA NIR a call that may throw has the list of the live objects to destroy, in SSA NIR it unwinds to a landing
+// pad that destroys them.
 TEST_CASE("the NIR of a throwing call carries its cleanup") {
 	const auto trace = [](std::function<void()> body) {
 		common::Arena arena;
@@ -847,7 +751,12 @@ TEST_CASE("the NIR of a throwing call carries its cleanup") {
 TEST_CASE("indirect throwing invokes unwind destructors across backends") {
 	for (const auto& backend : exceptionBackends()) {
 		DYNAMIC_SECTION(backend.name) {
-			auto ir = traceIndirectThrowIR();
+			common::Arena arena;
+			std::list<compiler::CompilableFunction> functions;
+			functions.emplace_back("execute", indirectThrow);
+			const auto trace = tracing::nirtrace::NirTracer::Trace(functions, engine::Options {}, arena);
+			compiler::CompilationUnit unit;
+			unit.module = std::make_shared<const nir::Module>(conversion::convert(trace.module));
 			auto* compilationBackend =
 			    compiler::CompilationBackendRegistry::getInstance()->getBackend(backend.registryName);
 			// DumpHandler stores Options by reference, so the options must
@@ -858,7 +767,7 @@ TEST_CASE("indirect throwing invokes unwind destructors across backends") {
 			if (backend.compileOptions != nullptr) {
 				backend.compileOptions(compileOptions);
 			}
-			auto executable = compilationBackend->compile(ir, dumpHandler, compileOptions, nullptr);
+			auto executable = compilationBackend->compile(unit, dumpHandler, compileOptions, nullptr);
 			auto function = executable->getInvocableMember<void>("execute");
 			destructorCalls = 0;
 			REQUIRE_THROWS_AS(function(), std::runtime_error);
@@ -939,7 +848,6 @@ TEST_CASE("four-level nested chain unwinds without the MLIR inliner") {
 	engine::Options options;
 	options.setOption("engine.Compilation", true);
 	options.setOption("engine.backend", std::string("mlir"));
-	options.setOption("engine.compilationStrategy", std::string("legacy"));
 	options.setOption("mlir.enableMultithreading", false);
 	// debug=true is the switch that skips the MLIR inliner, keeping
 	// every level its own llvm.func.
@@ -1064,11 +972,9 @@ std::vector<EngineConfig> engineConfigs() {
 		                   options.setOption("engine.Compilation", true);
 		                   options.setOption("engine.backend", std::string("mlir"));
 		                   options.setOption("mlir.enableMultithreading", false);
-		                   options.setOption("ir.enableLocalCSE", true);
 		                   options.setOption("ir.enableLICM", true);
 		                   options.setOption("ir.enableStrengthReduction", true);
 		                   options.setOption("ir.verifyAfterEachPass", true);
-		                   options.setOption("ir.failOnVerifyError", true);
 		                   return engine::NautilusEngine {options};
 	                   }});
 #endif

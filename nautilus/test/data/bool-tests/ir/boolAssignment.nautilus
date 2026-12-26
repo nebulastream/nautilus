@@ -1,6 +1,0 @@
-nautilus {
-execute($1:bool) :bool {
-Block_0($1:bool):
-	return ($1) :bool
-}
-} //nautilus

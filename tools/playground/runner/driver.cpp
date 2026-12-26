@@ -26,7 +26,6 @@ struct DriverArgs {
 	std::string backend = "mlir";
 	std::string outDir = "/out";
 	bool enableLICM = false;
-	bool enableLocalCSE = false;
 	bool enableStrengthReduction = false;
 	bool enableDwarf = false;
 	int maxPipelineIterations = 4;
@@ -47,8 +46,6 @@ DriverArgs parseArgs(int argc, char** argv) {
 			args.outDir = arg.substr(6);
 		} else if (arg == "--enable-licm") {
 			args.enableLICM = true;
-		} else if (arg == "--enable-local-cse") {
-			args.enableLocalCSE = true;
 		} else if (arg == "--enable-strength-reduction") {
 			args.enableStrengthReduction = true;
 		} else if (arg == "--enable-dwarf") {
@@ -114,11 +111,8 @@ int main(int argc, char** argv) {
 	// Single-tier, synchronous compile: no background promotion threads and
 	// no second dump directory from a tier-1 recompile.
 	options.setOption("engine.tiered.backgroundPromotion", false);
-	// The playground shows the 0.3 pipeline (trace, IR, one dump per IR pass); its port to the NIR stages is M4.2's
-	// remaining item (docs/plans/nautilus-0.4/16-implementation-plan.md). Kernels exist in the NIR pipeline only.
-	options.setOption("tracing.nirTracer", gpu);
+	// Every stage, and the module after each optional pass that changed it.
 	options.setOption("dump.all", true);
-	options.setOption("ir.dumpAfterEachPass", true);
 	options.setOption("dump.graph", true);
 	options.setOption("dump.graph.type", std::string("mermaid"));
 	options.setOption("ir.maxPipelineIterations", args.maxPipelineIterations);
@@ -127,9 +121,6 @@ int main(int argc, char** argv) {
 	options.setOption("gpu.codegenOnly", true);
 	if (args.enableLICM) {
 		options.setOption("ir.enableLICM", true);
-	}
-	if (args.enableLocalCSE) {
-		options.setOption("ir.enableLocalCSE", true);
 	}
 	if (args.enableStrengthReduction) {
 		options.setOption("ir.enableStrengthReduction", true);

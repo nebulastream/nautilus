@@ -57,7 +57,7 @@ private:
  * bundled into it as internal functions, so it loads without another module (13 §8.5). The image is `Portable` when
  * the module has no raw address (see `ModuleInfo::portable`); otherwise it is process-local.
  *
- * @throws ImageError if the module has no NIR (it was compiled with the 0.3 pipeline, or is interpreted), or two
+ * @throws ImageError if the module has no NIR (it is interpreted), or two
  *         modules of the bundle bind one name with different schemas.
  */
 [[nodiscard]] std::vector<uint8_t> saveModule(const engine::CompiledModule& module);

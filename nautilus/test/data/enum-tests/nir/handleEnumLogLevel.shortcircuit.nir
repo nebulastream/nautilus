@@ -16,7 +16,6 @@ func export pressa @execute : (i8 zext) -> bool zext {
   %9 = var true:bool
   [10] ret %9
 ^b4:
-  %11 = var false:bool
-  [12] assign %9, %11
-  [13] ret %9
+  [11] assign %9, false:bool
+  [12] ret %9
 }

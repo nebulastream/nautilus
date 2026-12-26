@@ -3,14 +3,11 @@
 // arithmetic, internal and external calls.
 //
 //   nautilus-asm-kernels run [reps [kernel [backend]]]
-//                                              steady-state microseconds per call: the NIR and the 0.3 lowering are
-//                                              compiled first and then timed in alternation (best of reps each), so
-//                                              that their ratio does not depend on code placement or on the machine's
-//                                              mood; pin the process to one core. The backend is asmjit unless named
-//                                              (tbc, tbc-jit, mlir, cpp); an empty kernel name runs all of them
-//   nautilus-asm-kernels dump [kernel]         the assembly of every kernel on both pipelines, between "== pipeline
-//                                              kernel" lines (tools/asm-diff/loop-diff.py counts the instructions of
-//                                              the loops)
+//                                              steady-state microseconds per call, best of reps; pin the process to one
+//                                              core. The backend is asmjit unless named (tbc, tbc-jit, mlir, cpp); an
+//                                              empty kernel name runs all of them
+//   nautilus-asm-kernels dump [kernel]         the assembly of every kernel, after a line "== kernel"
+//                                              (tools/asm-diff/loop-diff.py counts the instructions of the loops)
 //
 // Same source on every branch, so it also runs against `main`.
 #include "nautilus/Engine.hpp"
@@ -539,7 +536,7 @@ static std::vector<Entry> entries() {
 	return e;
 }
 
-static engine::Options options(bool nir, bool dump, const std::string& backend = "asmjit") {
+static engine::Options options(bool dump, const std::string& backend = "asmjit") {
 	engine::Options op;
 	const bool stitched = backend == "tbc-jit";
 	op.setOption("engine.backend", stitched ? std::string("tbc") : backend);
@@ -550,7 +547,6 @@ static engine::Options options(bool nir, bool dump, const std::string& backend =
 	} else if (backend == "mlir") {
 		op.setOption("mlir.eager_compilation", true);
 	}
-	op.setOption("tracing.nirTracer", nir);
 	if (dump) {
 		op.setOption("dump.after_asmjit_assembly", true);
 		op.setOption("dump.console", true);
@@ -559,18 +555,16 @@ static engine::Options options(bool nir, bool dump, const std::string& backend =
 }
 
 static int dumpAll(const std::string& only) {
-	for (bool nir : {true, false}) {
-		for (const auto& e : entries()) {
-			if (!only.empty() && only != e.name) {
-				continue;
-			}
-			std::printf("== %s %s\n", nir ? "asmjit-nir" : "asmjit-0.3", e.name);
-			std::fflush(stdout);
-			engine::NautilusEngine eng(options(nir, true));
-			auto timer = e.prepare(eng);
-			(void) timer;
-			std::fflush(stdout);
+	for (const auto& e : entries()) {
+		if (!only.empty() && only != e.name) {
+			continue;
 		}
+		std::printf("== %s\n", e.name);
+		std::fflush(stdout);
+		engine::NautilusEngine eng(options(true));
+		auto timer = e.prepare(eng);
+		(void) timer;
+		std::fflush(stdout);
 	}
 	return 0;
 }
@@ -582,29 +576,27 @@ int main(int argc, char** argv) {
 	const int reps = argc > 2 ? atoi(argv[2]) : 11;
 	const std::string only = argc > 3 ? argv[3] : "";
 	const std::string backend = argc > 4 ? argv[4] : "asmjit";
-	std::printf("kernel\tnir_us\told_us\tnir/old\n");
+	std::printf("kernel\tus\n");
 	for (const auto& e : entries()) {
 		if (!only.empty() && only != e.name) {
 			continue;
 		}
-		engine::NautilusEngine nirEngine(options(true, false, backend)), oldEngine(options(false, false, backend));
-		auto nirTimer = e.prepare(nirEngine);
-		auto oldTimer = e.prepare(oldEngine);
+		engine::NautilusEngine engine(options(false, backend));
+		auto timer = e.prepare(engine);
 		if (std::getenv("ONE_CALL") != nullptr) {
-			std::printf("%s one call: nir %.3f old %.3f\n", e.name, nirTimer(1), oldTimer(1));
+			std::printf("%s one call: %.3f\n", e.name, timer(1));
 			continue;
 		}
 		// the batch is sized so that one timing takes about a millisecond
 		int batch = 1;
-		while (oldTimer(batch) * batch < 1000.0 && batch < 100000) {
+		while (timer(batch) * batch < 1000.0 && batch < 100000) {
 			batch *= 2;
 		}
-		double bestNir = 1e18, bestOld = 1e18;
+		double best = 1e18;
 		for (int r = 0; r < reps; r++) {
-			bestNir = std::min(bestNir, nirTimer(batch));
-			bestOld = std::min(bestOld, oldTimer(batch));
+			best = std::min(best, timer(batch));
 		}
-		std::printf("%s\t%.3f\t%.3f\t%.3f\n", e.name, bestNir, bestOld, bestNir / bestOld);
+		std::printf("%s\t%.3f\n", e.name, best);
 		std::fflush(stdout);
 	}
 	return 0;

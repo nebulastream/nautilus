@@ -44,6 +44,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ArenaMemoryTest.cpp
         PointerExecutionTest.cpp
         RegionTest.cpp
+        RemovedOptionsTest.cpp
         SelectExecutionTest.cpp
         StackAlignmentTest.cpp
         ShiftExecutionTest.cpp

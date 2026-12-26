@@ -47,7 +47,7 @@ From a static initializer: the first engine, parse or image load freezes the reg
 
 `nautilus/include/nautilus/val_ext.hpp`: hold the value as `ext::ExtensionValue<Data>` in your `val<...>` specialization and record with
 `ext::extensionValue` (result of the extension type), `ext::extensionCall` (core result or none) and
-`ext::extensionInvoke` (a function that may throw). They also cover running without a trace and the 0.3 tracer. Values
+`ext::extensionInvoke` (a function that may throw). They also cover running without a trace. Values
 are ordinary SSA values: never keep them in a buffer that is reused, and never hand out the address of one except as
 `address()`, a copy.
 

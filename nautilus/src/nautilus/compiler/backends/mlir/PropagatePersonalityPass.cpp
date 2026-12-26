@@ -25,7 +25,7 @@ struct PropagatePersonalityPass
 	void runOnOperation() override {
 		auto module = getOperation();
 
-		// Every landing pad MLIRLoweringProvider emits uses the same personality,
+		// Every landing pad MLIRNirLowering emits uses the same personality,
 		// so reuse whichever one is still attached to a function. The inliner may
 		// already have erased the callee that carried it; the lowering provider
 		// always declares the Itanium C++ personality alongside the first landing

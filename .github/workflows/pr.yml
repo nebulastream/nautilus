@@ -335,19 +335,17 @@ jobs:
           out=$(./demo_regions)
           echo "$out"
           echo "$out" | grep -q "summarize(threshold=8) = 6503"
-          # the trace names a region by index where a block belongs to it, and defines
-          # the three nested regions -- each named at the call site that opened it,
+          # the trace names the region of every instruction by index, and defines the
+          # three nested regions -- each named at the call site that opened it,
           # "accumulate" through the stage() helper, which is the point of that overload --
           # once in a legend closing the trace
-          echo "$out" | grep -q ') ; region #0$'
+          echo "$out" | grep -qE '%[0-9]+ = var 0:i32  ; region #0$'
           echo "$out" | grep -q '; region #0 = "scan" at .*DemoRegions.cpp:'
           echo "$out" | grep -q '; region #1 = "classify" at .*DemoRegions.cpp:'
-          # the IR refers to regions by id -- a block in its header, and an operation
-          # where it came from deeper in the nesting than its block: the tracer splices
-          # a region's seam blocks away, so "accumulate" lives inside a "classify" block
-          # -- and defines them in the legend closing the module
-          echo "$out" | grep -q '): ; region #1$'
-          echo "$out" | grep -q ' :i64  ; region #2$'
+          # the SSA form keeps them: the branch of "classify" and the additions of
+          # "accumulate", whose operands are values and not the variables of the trace
+          echo "$out" | grep -qE 'condbr %[0-9]+, \^b[0-9]+, \^b[0-9]+ prob [0-9]+  ; region #1$'
+          echo "$out" | grep -qE '%[0-9]+ = add %[0-9]+, 1:i32  ; region #2$'
           echo "$out" | grep -q '; region #2 = "accumulate" at .*DemoRegions.cpp:.*, nested in #1'
 
       - name: run demo_backends
@@ -453,7 +451,7 @@ jobs:
       - name: cmake
         shell: bash
         run: |
-          # NIR is built next to the 0.3 pipeline and does not need a backend, so no MLIR.
+          # NIR does not need a backend, so no MLIR.
           cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_MLIR_BACKEND=OFF -DENABLE_FUZZER_REPLAY=ON -G Ninja -S . -B build
       - name: build
         shell: bash

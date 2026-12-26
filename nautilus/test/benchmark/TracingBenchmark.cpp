@@ -13,12 +13,13 @@
 #include "TracingUtil.hpp"
 #include "nautilus/CompilableFunction.hpp"
 #include "nautilus/Engine.hpp"
-#include "nautilus/compiler/backends/mlir/MLIRCompilationBackend.hpp"
-#include "nautilus/compiler/ir/IRGraph.hpp"
+#include "nautilus/common/Arena.hpp"
+#include "nautilus/compiler/CompilationUnit.hpp"
+#include "nautilus/compiler/DumpHandler.hpp"
+#include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/config.hpp"
-#include "nautilus/tracing/ExecutionTrace.hpp"
-#include "nautilus/tracing/TraceContext.hpp"
-#include "nautilus/tracing/phases/TraceToIRConversionPhase.hpp"
+#include "nautilus/conversion/Conversion.hpp"
+#include "nautilus/tracing/nir/NirTracer.hpp"
 #include <catch2/catch_all.hpp>
 #include <list>
 
@@ -44,6 +45,12 @@ static auto tests = std::vector<std::tuple<std::string, std::function<void()>>> 
     {"distinctSites1024", details::createFunctionWrapper(distinctSites1024)},
 };
 
+static nir::Module traceExecute(const std::function<void()>& func, common::Arena& arena) {
+	std::list<compiler::CompilableFunction> functions;
+	functions.emplace_back("execute", func);
+	return std::move(tracing::nirtrace::NirTracer::Trace(functions, engine::Options(), arena).module);
+}
+
 TEST_CASE("Tracing Benchmark") {
 	// Route every sample's arena through a single ArenaPool so chunk memory
 	// is recycled across samples (and across the many iterations within each
@@ -51,47 +58,28 @@ TEST_CASE("Tracing Benchmark") {
 	// long-lived ArenaPool serves many compilations.
 	for (auto& [name, func] : tests) {
 		// The "completing_trace_" prefix is kept so results stay comparable with the
-		// published benchmark history of this tracer.
+		// published benchmark history.
 		auto benchName = "completing_trace_" + name;
 		common::ArenaPool pool;
 		Catch::Benchmark::Benchmark(std::string(benchName))
 		    .operator=([&func, &pool](Catch::Benchmark::Chronometer meter) {
 			    meter.measure([&func, &pool] {
 				    auto arena = pool.acquire();
-				    auto trace = tracing::TraceContext::trace(func, engine::Options(), *arena);
-				    // Drop the trace first; then the arena handle goes
-				    // out of scope and is recycled into the pool.
-				    trace.reset();
-				    return 0;
+				    return traceExecute(func, *arena).insts.size();
 			    });
 		    });
 	}
 }
 
+// The conversion of the trace to SSA with everything it folds and merges on the way. The `ir_` prefix is that of the
+// published benchmark history.
 TEST_CASE("IR Creation Benchmark") {
-	// Route both the trace arena and every IRGraph's arena through a single
-	// ArenaPool.  The first sample pays the usual heap allocation; subsequent
-	// samples (and iterations within a sample) recycle Arenas whose chunks
-	// and inline buffers are already sized for the workload, matching the
-	// amortisation pattern the engine relies on in production.
-	for (auto& test : tests) {
-		auto func = std::get<1>(test);
-		auto name = std::get<0>(test);
-
-		common::ArenaPool pool;
-		Catch::Benchmark::Benchmark("ir_" + name).operator=([&func, &pool](Catch::Benchmark::Chronometer meter) {
-			auto traceArena = pool.acquire();
-			std::shared_ptr<tracing::ExecutionTrace> trace =
-			    tracing::TraceContext::trace(func, engine::Options(), *traceArena);
-
+	for (auto& [name, func] : tests) {
+		common::Arena arena;
+		const auto trace = traceExecute(func, arena);
+		Catch::Benchmark::Benchmark("ir_" + name).operator=([&trace](Catch::Benchmark::Chronometer meter) {
 			// The conversion only reads the trace, so every iteration converts the same one.
-			meter.measure([&] {
-				auto irConversionPhase = tracing::TraceToIRConversionPhase();
-				return irConversionPhase.apply(trace, pool);
-			});
-			// Drop trace state before the trace-arena handle is recycled
-			// into the pool at the end of this sample.
-			trace.reset();
+			meter.measure([&] { return conversion::convert(trace); });
 		});
 	}
 }
@@ -118,18 +106,12 @@ TEST_CASE("Backend Compilation Benchmark") {
 			auto func = std::get<1>(test);
 			auto name = std::get<0>(test);
 
-			// Route both the trace arena and every IRGraph's arena through a
-			// single ArenaPool so chunk memory is recycled across samples.
-			common::ArenaPool pool;
+			common::Arena arena;
+			compiler::CompilationUnit unit;
+			unit.module = std::make_shared<const nir::Module>(conversion::convert(traceExecute(func, arena)));
 			Catch::Benchmark::Benchmark("comp_" + backend + "_" + name)
-			    .operator=([&func, &registry, backend, &pool](Catch::Benchmark::Chronometer meter) {
-				    auto traceArena = pool.acquire();
-				    std::shared_ptr<tracing::ExecutionTrace> trace =
-				        tracing::TraceContext::trace(func, engine::Options(), *traceArena);
-
+			    .operator=([&unit, &registry, backend](Catch::Benchmark::Chronometer meter) {
 				    auto backendBackend = registry->getBackend(backend);
-				    auto irConversionPhase = tracing::TraceToIRConversionPhase();
-				    auto ir = irConversionPhase.apply(trace, pool);
 				    auto op = engine::Options();
 				    if (backend == "mlir") {
 					    // force compilation for the MLIR backend.
@@ -140,11 +122,7 @@ TEST_CASE("Backend Compilation Benchmark") {
 				    }
 				    op.setOption("engine.backend", backend);
 				    auto dh = compiler::DumpHandler(op, "");
-				    meter.measure([&] { return backendBackend->compile(ir, dh, op); });
-				    // Drop trace/IR state before the trace-arena handle is
-				    // recycled into the pool at the end of this sample.
-				    ir.reset();
-				    trace.reset();
+				    meter.measure([&] { return backendBackend->compile(unit, dh, op); });
 			    });
 		}
 	}

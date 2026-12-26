@@ -197,14 +197,8 @@ struct TBCProgram {
 	/// Keeps what the code refers to by address alive: for a program lowered from NIR, the module with its data
 	/// objects.
 	std::shared_ptr<const void> owner;
-	/// Name -> function slot. Used by TBCExecutable to resolve a function the
-	/// *user* asks for by name; not a lowering-time predicate.
+	/// Name -> function slot: how TBCExecutable resolves a function the user asks for.
 	std::unordered_map<std::string, uint32_t> functionIndex;
-	/// FunctionId -> function slot. This is what lowering resolves calls
-	/// through, so an in-module call is recognised by identity rather than by
-	/// a name lookup that could miss (and dispatch through a definition
-	/// object as if it were code).
-	std::unordered_map<uint32_t, uint32_t> functionSlotById;
 	std::vector<CallSite> callsites;
 	uint64_t minStackSlots = 0;
 	DispatchMode dispatch = DispatchMode::Switch;

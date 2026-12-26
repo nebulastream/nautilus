@@ -1,5 +1,5 @@
-// The direct NIR tracer (tracing/nir/NirTracer): golden pre-SSA dumps of a small corpus and agreement with the 0.3
-// tracer after conversion.
+// The direct NIR tracer (tracing/nir/NirTracer): golden pre-SSA dumps of a small corpus, calls, extension
+// operations and debug sections.
 #include "NirTracerCorpus.hpp"
 #include "nautilus/region.hpp"
 #include <algorithm>
@@ -34,49 +34,63 @@ TEST_CASE("the direct tracer's pre-SSA output verifies, converts and matches the
 	}
 }
 
-TEST_CASE("the direct tracer and the 0.3 tracer converge to the same SSA", "[nir-tracer][equivalence]") {
-	for (const auto& entry : corpus()) {
-		if (entry.directOnly) {
-			continue;
+namespace {
+
+/// The number of arguments of every call of @p module, in order.
+std::vector<uint32_t> callsOf(const nir::Module& module) {
+	std::vector<uint32_t> counts;
+	for (const auto& inst : module.insts) {
+		if (inst.op == static_cast<uint16_t>(nir::Op::Call)) {
+			counts.push_back(module.extra[inst.c]);
 		}
-		DYNAMIC_SECTION(entry.name) {
-			common::Arena arena03, arenaDirect;
-			auto direct = conversion::convert(traceDirect(entry.wrapper, arenaDirect));
-			auto reference = conversion::convert(trace03(entry.wrapper, arena03));
-			REQUIRE(nir::print(direct) == nir::print(reference));
+	}
+	return counts;
+}
+
+/// Every call of @p module has the first parameter of its function as its only argument.
+void checkCallArguments(const nir::Module& module) {
+	for (const auto& inst : module.insts) {
+		if (inst.op == static_cast<uint16_t>(nir::Op::Call)) {
+			CHECK(module.extra[inst.c + 1] == 0);
 		}
 	}
 }
 
+} // namespace
+
 TEST_CASE("runtime calls share their callee, signature and pointer entries", "[nir-tracer][calls]") {
 	// five calls of two functions: the callee cache of the tracer must hand out the ids interning would
-	common::Arena arena, arena03;
+	common::Arena arena;
 	auto module = traceDirect(engine::details::createFunctionWrapper(runtimeCalls), arena);
 	REQUIRE(diagnostics(module).empty());
 	REQUIRE(module.callees.size() == 2);
 	REQUIRE(module.pointers.size() == 2);
 	REQUIRE(module.signatures.size() == 3); // the two callees and the function itself
-	REQUIRE(nir::print(conversion::convert(module)) ==
-	        nir::print(conversion::convert(trace03(engine::details::createFunctionWrapper(runtimeCalls), arena03))));
+	REQUIRE(callsOf(conversion::convert(module)) == std::vector<uint32_t> {2, 2, 1, 2, 1});
 }
 
 TEST_CASE("a function that needs a hoisted declaration keeps the arguments of its calls", "[nir-tracer][calls]") {
 	// the tracer writes the blocks in one pass and starts over, hoisting, when a declaration comes after a use; the
 	// calls renumbered by the first attempt must be back as they were
-	common::Arena arena, arena03;
+	common::Arena arena;
 	auto module = traceDirect(engine::details::createFunctionWrapper(guardedCalls), arena);
 	REQUIRE(diagnostics(module).empty());
-	REQUIRE(nir::print(conversion::convert(module)) ==
-	        nir::print(conversion::convert(trace03(engine::details::createFunctionWrapper(guardedCalls), arena03))));
+	const auto ssa = conversion::convert(module);
+	INFO(nir::print(ssa));
+	REQUIRE(callsOf(ssa) == std::vector<uint32_t> {1, 1});
+	checkCallArguments(ssa);
 }
 
 TEST_CASE("the declaration of a pointer constant is hoisted too", "[nir-tracer][calls]") {
-	common::Arena arena, arena03;
+	common::Arena arena;
 	auto module = traceDirect(engine::details::createFunctionWrapper(guardedPointer), arena);
 	INFO(nir::print(module));
 	REQUIRE(diagnostics(module).empty());
-	REQUIRE(nir::print(conversion::convert(module)) ==
-	        nir::print(conversion::convert(trace03(engine::details::createFunctionWrapper(guardedPointer), arena03))));
+	const auto ssa = conversion::convert(module);
+	INFO(nir::print(ssa));
+	REQUIRE(diagnostics(ssa).empty());
+	REQUIRE(callsOf(ssa) == std::vector<uint32_t> {1});
+	checkCallArguments(ssa);
 }
 
 // ---- extension operations (04 §3.4)

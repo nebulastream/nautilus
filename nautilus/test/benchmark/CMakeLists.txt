@@ -2,7 +2,6 @@ if (ENABLE_TRACING AND ENABLE_BENCHMARKS)
     add_executable(nautilus-benchmarks
             TracingBenchmark.cpp
             ExecutionBenchmark.cpp
-            IRPassBenchmark.cpp
             TieredCompilationBenchmark.cpp
     )
     target_include_directories(nautilus-benchmarks PRIVATE
@@ -20,15 +19,15 @@ if (ENABLE_TRACING AND ENABLE_BENCHMARKS)
     list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
     catch_discover_tests(nautilus-benchmarks EXTRA_ARGS --allow-running-no-tests)
 
-    # the tracer alone, for a profiler: nautilus-tracing-corpus [function [reps [nir]]]
+    # the tracer alone, for a profiler: nautilus-tracing-corpus [function [reps [mode]]]
     add_executable(nautilus-tracing-corpus TracingCorpus.cpp)
     target_include_directories(nautilus-tracing-corpus PRIVATE
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../common>
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../src>)
     target_link_libraries(nautilus-tracing-corpus PRIVATE nautilus)
 
-    # Per-stage compile cost per operation of small and large kernels, 0.3 pipeline against the NIR tracer on one
-    # binary: nautilus-compile-bench [repetitions [kernel [backend [mode]]]]
+    # Per-stage compile cost per operation of small and large kernels:
+    # nautilus-compile-bench [repetitions [kernel [backend]]]
     add_executable(nautilus-compile-bench CompileTimeBench.cpp)
     target_link_libraries(nautilus-compile-bench PRIVATE nautilus)
 

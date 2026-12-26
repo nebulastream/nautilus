@@ -111,8 +111,8 @@ export const LLVM_PASSES: PassInfo[] = [
 ];
 
 export const MLIR_PASSES: PassInfo[] = [
-	mlir('inline', 'Inlines calls (the default pipeline runs only this).'),
-	mlir('canonicalize', 'Folds constants and applies canonicalization patterns.'),
+	mlir('inline', 'Inlines calls.'),
+	mlir('canonicalize', 'Folds constants and applies canonicalization patterns (the default pipeline runs only this).'),
 	mlir('cse', 'Common-subexpression elimination.'),
 	mlir('sccp', 'Sparse conditional constant propagation.'),
 	mlir('symbol-dce', 'Removes unused private functions.'),
@@ -217,7 +217,7 @@ export function llvmPipelineFor(config: PassConfig): string | undefined {
 	}
 }
 
-/** MLIR pipeline text, or undefined for the engine default (the inliner only). */
+/** MLIR pipeline text, or undefined for the engine default (the canonicalizer only). */
 export function mlirPipelineFor(config: PassConfig): string | undefined {
 	switch (config.preset) {
 		case 'default':

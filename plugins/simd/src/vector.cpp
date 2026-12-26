@@ -1,6 +1,6 @@
 // `val<vec<T>>`: in a trace, each method records operations of vector/VectorOps.hpp (VectorRecorder.hpp), the same that
-// the loop vectorizer writes; `simd.legalize` and the lowerings of the backends do the rest. Outside of a trace, and in
-// one of the 0.3 tracer, a method is a call of its fallback.
+// the loop vectorizer writes; `simd.legalize` and the lowerings of the backends do the rest. Outside of a trace a
+// method is a call of its fallback.
 
 #include "VectorFallbacks.hpp"
 #include "nautilus/static.hpp"
@@ -115,7 +115,7 @@ struct val<vec<T>>::Access {
 		}
 		return f(simd::Fallbacks<T, 16 / sizeof(T)> {});
 	}
-	/// The vector that the fallback which `pick` takes from the fallbacks computes (outside of NIR traces).
+	/// The vector that the fallback which `pick` takes from the fallbacks computes (outside of a trace).
 	template <typename Pick, typename... Operands>
 	static val vector(Pick&& pick, const Operands&... operands) {
 		return withFallbacks([&](auto fallbacks) {
@@ -179,10 +179,10 @@ struct val<vec<T>>::Access {
 #endif
 };
 
-/// In a NIR trace a method records its operations, otherwise it goes on to the call of its fallback.
+/// In a trace a method records its operations, otherwise it goes on to the call of its fallback.
 #ifdef ENABLE_TRACING
 #define NAUTILUS_IF_TRACING(...)                                                                                       \
-	if (ext::detail::tracesOperations()) {                                                                             \
+	if (tracing::inTracer()) {                                                                                         \
 		__VA_ARGS__;                                                                                                   \
 	}
 #else
@@ -201,7 +201,7 @@ val<vec<T>>::val(ptr_type ptr) : val(Load(static_cast<val<T*>>(ptr))) {
 template <typename T>
 typename val<vec<T>>::ptr_type val<vec<T>>::Data() const {
 #ifdef ENABLE_TRACING
-	if (ext::detail::tracesOperations()) {
+	if (tracing::inTracer()) {
 		const auto slot = ext::detail::newSlot<typename Value::data_type>();
 		Access::recorder().store(slot, value_.state);
 		return ptr_type(slot);
@@ -250,7 +250,7 @@ val<int32_t> val<vec<T>>::CompressStore(val<T*> dst, const val& mask) const {
 template <typename T>
 val<vec<T>> val<vec<T>>::Shuffle(const val& a, const val& b, const int32_t* idx) {
 #ifdef ENABLE_TRACING
-	if (ext::detail::tracesOperations()) {
+	if (tracing::inTracer()) {
 		std::vector<uint32_t> lanes;
 		for (size_t k = 0; k < Lanes(); ++k) {
 			lanes.push_back(static_cast<uint32_t>(idx[k]) & static_cast<uint32_t>(2 * Lanes() - 1));
@@ -282,7 +282,7 @@ val<T> val<vec<T>>::Get(val<int32_t> idx) const {
 template <typename T>
 val<vec<T>> val<vec<T>>::Set(val<int32_t> idx, val<T> value) const {
 #ifdef ENABLE_TRACING
-	if (ext::detail::tracesOperations()) {
+	if (tracing::inTracer()) {
 		const auto slot = Access::spilled(value_.state);
 		*(slot + Access::wrapped(idx)) = value;
 		return Access::vectorOf(Access::recorder().load(Access::ref(slot)));

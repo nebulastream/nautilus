@@ -3,9 +3,10 @@
 // A region (docs/region.md) marks a bounded part of a traced function as its own tracing
 // scope. Every region records two attributes about the call site that opened it -- an
 // optional name and the source location it was written at -- and those travel with the
-// traced code: into the trace, into the IR, and into the error message if the body is
-// malformed. This demo builds a three-level nesting and prints the dumps so you can see
-// each stage of the pipeline naming the region its code came from.
+// traced code: into the trace, into the SSA form the backends compile, into the symbols of
+// a profile, and into the error message if the body is malformed. This demo builds a
+// three-level nesting and prints the dumps so you can see each stage of the pipeline
+// naming the region its code came from.
 
 #include <cstdint>
 #include <iostream>
@@ -60,12 +61,12 @@ val<int64_t> summarize(val<int32_t> size, val<int32_t*> values, val<int32_t> thr
 int main(int, char*[]) {
 	engine::Options options;
 	options.setOption("engine.backend", "cpp");
-	// the demo shows the 0.3 trace and IR with their regions; NIR has no region producers yet
-	options.setOption("tracing.nirTracer", false);
-	// Print the trace and the Nautilus IR to the console so the region markers are
-	// visible. `dump.file` would additionally write them to a temp folder.
-	options.setOption("dump.after_tracing", true);
-	options.setOption("dump.after_ir_creation", true);
+	// Print the trace and its SSA form to the console. `dump.file` would additionally write
+	// them to a temp folder. The tracer records the regions for `debug`, `perf` and
+	// `perf.sample`, which use them, so that other compiles do not pay for them.
+	options.setOption("debug", true);
+	options.setOption("dump.after_nir_tracing", true);
+	options.setOption("dump.after_nir_conversion", true);
 	options.setOption("dump.console", true);
 	options.setOption("dump.file", false);
 
@@ -81,22 +82,16 @@ int main(int, char*[]) {
 	          << ")\n\n";
 
 	std::cout << "What the dumps above show:\n"
-	          << "  * both the trace and the IR name a region by id where the code is -- a\n"
-	          << "    block in its header, an operation only where it came from deeper in the\n"
-	          << "    nesting than its block:\n"
-	          << "      B1() ; region #0                  (trace block)\n"
-	          << "      Block_N(...): ; region #1         (IR block)\n"
-	          << "      $N = $A + $B :i64  ; region #2    (IR operation, nested deeper than its block)\n"
-	          << "  * and each says once, in a legend closing it, what each id means:\n"
+	          << "  * both the trace and the SSA form name the innermost region of every instruction\n"
+	          << "    that is in one, by id:\n"
+	          << "      %17 = add %5, %16  ; region #2\n"
+	          << "  * and each says once, in a legend at the end, what the ids mean:\n"
 	          << "      ; region #0 = \"scan\" at DemoRegions.cpp:<line>:<column>\n"
 	          << "      ; region #1 = \"classify\" at ..., nested in #0\n"
 	          << "      ; region #2 = \"accumulate\" at ..., nested in #1\n"
-	          << "    which is the shape LLVM gives the metadata its instructions attach\n"
 	          << "  * \"accumulate\" is named at its call site inside summarize(), not inside the\n"
 	          << "    stage() helper that opened it -- that is what passing RegionAttributes does\n"
-	          << "  * region ids are unique across the module; the index each block and\n"
-	          << "    operation stores is only meaningful within its own function\n"
-	          << "  * the regions leave no trace in the generated code: their entry and exit\n"
-	          << "    blocks are seams the tracer splices out, and no backend reads any of this\n";
+	          << "  * the regions leave nothing in the generated code: their entry and exit blocks\n"
+	          << "    are seams the tracer splices out\n";
 	return 0;
 }

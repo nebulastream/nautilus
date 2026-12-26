@@ -132,7 +132,7 @@ int MLIRPassManager::lowerAndOptimizeMLIRModule(mlir::OwningOpRef<mlir::ModuleOp
 	passManager.addPass(mlir::createReconcileUnrealizedCastsPass());
 
 	// Materialize a DISubprogram on every llvm.func.  Required so that
-	// the FileLineColLocs MLIRLoweringProvider attached (from positions in
+	// the FileLineColLocs MLIRNirLowering attached (from positions in
 	// the Nautilus IR dump) translate into valid DWARF line tables; it may
 	// already have attached a DISubprogramAttr itself, in which case this
 	// pass is a no-op on that function.

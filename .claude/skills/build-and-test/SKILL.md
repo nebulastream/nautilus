@@ -31,7 +31,7 @@ cmake --build build/<preset> --target nautilus-execution-tests
 | `nautilus-execution-tests` | almost always |
 | `nautilus-tracing-tests` | tracing or IR-shape changes (Clang only) |
 | `nautilus-tracing-unit-tests` | tracer internals |
-| `nautilus-ir-pass-tests` | IR passes |
+| `nautilus-nir-tests` | NIR, the conversion, passes |
 | `nautilus-value-tests` | `val<T>` API |
 | `nautilus-common-tests` | `common/` (arenas, exception transport) |
 | `nautilus-<plugin>-tests` | plugin changes (`std`, `simd`, `builtin`, `profiling`, `inlining`, `specialization`) |

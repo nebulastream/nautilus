@@ -254,7 +254,7 @@ export function PassConfigDialog({ opened, onClose, options, onApply }: PassConf
 				<Tabs.Panel value="mlir">
 					<PipelineEditor
 						title="MLIR pipeline"
-						defaultHint="The engine default: the inliner only."
+						defaultHint="The engine default: the canonicalizer (LLVM inlines)."
 						presetNote="O0 runs no pass; higher levels add canonicalization, CSE, constant propagation and dead-symbol removal."
 						catalog={MLIR_PASSES}
 						config={mlirPasses}

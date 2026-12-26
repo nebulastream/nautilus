@@ -57,7 +57,7 @@ void setFoldStaticConstants(bool fold);
 
 /// RAII guard that clears the active tracer on scope exit. Use in tracing entry
 /// points so an exception escaping the symbolic-execution loop (RuntimeException
-/// from ExecutionTrace, TagCreationException, or any exception from the traced
+/// from the recorded trace, TagCreationException, or any exception from the traced
 /// function) still deregisters the thread-local tracer.
 struct ActiveTracerGuard {
 	ActiveTracerGuard() = default;
@@ -89,8 +89,7 @@ TypedValueRef traceConstant(T&& value) {
 	return {0, TypeResolver<T>::to_type()};
 }
 
-/// Extension operations, data objects and runtime bindings; see TracingInterface. They throw when no tracer is active
-/// or the active one cannot record them.
+/// Extension operations, data objects and runtime bindings; see TracingInterface. They throw when no tracer is active.
 TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
                           std::span<const uint32_t> immediates, uint8_t flags);
 inline TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::initializer_list<TypedValueRef> inputs,
@@ -98,7 +97,6 @@ inline TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::initi
 	return traceExtOp(opcode, resultType, std::span(inputs.begin(), inputs.size()),
 	                  std::span(immediates.begin(), immediates.size()), flags);
 }
-bool tracesExtensionTypes();
 TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes);
 TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align);
 TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
@@ -153,7 +151,7 @@ void traceReturnOperation(Type type, const TypedValueRef& ref);
 /// see docs/region.md.
 ///
 /// Forced inline (like TagRecorder::createTag(), for the same reason) so this dispatch never
-/// shows up as its own stack frame: TraceContext::traceRegion roots a new region scope's
+/// shows up as its own stack frame: NirTracer::traceRegion roots a new region scope's
 /// tags at __builtin_return_address(0), which is only call-site-specific if its immediate
 /// caller is region()'s own (per-lambda) instantiation. A real, out-of-line frame for this
 /// forwarder sits at the exact same address for every region() call in the program regardless

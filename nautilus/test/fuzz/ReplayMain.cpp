@@ -255,8 +255,8 @@ int builtinCorpus() {
 	}
 	std::printf("OK: %d generated programs agreed across all backends + interpreter", iterations);
 	if (nautilus::fuzz::edgeArithmeticMode()) {
-		// the interpreter and the 0.3 peers are left out of this mode (Harness.hpp, activeConfigs)
-		std::printf(" [edge arithmetic: the interpreter and the 0.3 peers left out; %llu programs threw "
+		// the interpreter is left out of this mode (Harness.hpp, activeConfigs)
+		std::printf(" [edge arithmetic: the interpreter left out; %llu programs threw "
 		            "ArithmeticException on every peer, as the oracle expects]",
 		            static_cast<unsigned long long>(nautilus::fuzz::oracleThrowCount()));
 	}
@@ -275,7 +275,7 @@ int builtinCorpus() {
 // involving a runtime parameter would point to a codegen bug rather than
 // constant folding; the type breaks out e.g. an i8-only bug from an f64-only
 // one; the config permutation breaks out an option-gated miscompile -- one that
-// only appears under a non-default IR-pass toggle -- from a plain backend bug
+// only appears under a non-default toggle -- from a plain backend bug
 // that reproduces under every config).
 // Each bucket's first input is also saved to fuzz-finding-<n>.bin in the
 // working directory so it can be replayed (`nautilus-fuzz-replay <file>`)

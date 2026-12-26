@@ -196,13 +196,6 @@ export function Toolbar({
 						<Checkbox
 							size="xs"
 							mb={6}
-							label="Local CSE"
-							checked={options.enableLocalCSE ?? false}
-							onChange={(e) => onOptionsChange({ ...options, enableLocalCSE: e.currentTarget.checked })}
-						/>
-						<Checkbox
-							size="xs"
-							mb={6}
 							label="Strength reduction"
 							checked={options.enableStrengthReduction ?? false}
 							onChange={(e) => onOptionsChange({ ...options, enableStrengthReduction: e.currentTarget.checked })}

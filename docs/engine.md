@@ -66,11 +66,7 @@ compiled(&buffer, 42); // buffer is now 42
 
 ### Registration Source Location
 
-`registerFunction` (and `NautilusFunction`, `NautilusModule::registerFunction`) captures the call site it was written at via a defaulted `std::source_location` parameter -- no cost to the caller, no debug info required. It is printed on the compiled function's signature line in the IR dump (`docs/graphs.md`), under the `log::options::setLogSourceLocations` flag, and named in diagnostics raised while tracing the function (e.g. a rejected `region()` body):
-
-```
-execute($1:i64) :i64  ; at src/Query.cpp:42:1 {
-```
+`registerFunction` (and `NautilusFunction`, `NautilusModule::registerFunction`) captures the call site it was written at via a defaulted `std::source_location` parameter -- no cost to the caller, no debug info required. Diagnostics raised while tracing the function name it (e.g. a rejected `region()` body), and `debug`, `perf` and `perf.sample` record it in the debug sections of the module.
 
 This is where the function was *registered*, not necessarily where its body is *defined*. For `NautilusFunction{"f", fBody}` the two usually coincide; for `engine.registerFunction(myKernel)` the location is the call site in setup code, which may be far from `myKernel`'s own definition. Symbolising the callee's address to recover the true definition site would need debug info and a resolver lookup; that is a separate, opt-in enrichment (see `dump.sourceLocations` and `SourceLocationResolver`), not what this parameter provides.
 
@@ -268,9 +264,7 @@ would have a cycle. Nothing is bound when a link fails, and the name of the modu
   them for a function, as `invoke(attributes, ...)` does for a native one). Pass `FunctionAttributes` to
   `importFunction` to assume less, or more, which the link then checks. A call that may throw goes through a thunk that
   carries the exception across the tiers, whichever the exporter's current tier is.
-* Imports are linked on the default (NIR) pipeline of the `tbc`, `cpp`, `asmjit` and `mlir` backends. With
-  `tracing.nirTracer=false` (or `debug` and `perf`, which select the 0.3 pipeline) a call of an imported function
-  throws. An engine that interprets (`engine.compilation=false`) calls the exporter by name.
+* Every backend links imports. An engine that interprets (`engine.compilation=false`) calls the exporter by name.
 
 ### Memory Use of a Long-Running Engine
 
@@ -315,7 +309,7 @@ auto compiledB = moduleB.compile();
 
 // ...or override after creation:
 auto moduleC = engine.createModule();
-moduleC.setOption("dump.after_ir_creation", true);
+moduleC.setOption("dump.after_nir_conversion", true);
 ```
 
 ## Saving, Loading and Reusing Modules
@@ -432,9 +426,9 @@ These options control the output of intermediate representations at various stag
 | Option | Default | Description |
 |--------|---------|-------------|
 | `dump.all` | `false` | Dumps intermediate representations at all compilation steps. |
-| `dump.after_tracing` | `false` | Dumps traces directly after trace generation. |
+| `dump.after_nir_tracing` | `false` | Dumps the trace, as pre-SSA NIR. |
 | `dump.copySites` | `false` | Dumps `copy_sites.txt`, the copies traced per C++ call site (see [options.md](options.md)). Not part of `dump.all`. |
-| `dump.after_ir_creation` | `false` | Dumps the Nautilus IR after generation. |
+| `dump.after_nir_conversion` | `false` | Dumps the IR (SSA NIR) that the backends compile. |
 | `dump.after_mlir_generation` | `false` | Dumps the generated MLIR (MLIR backend only). |
 | `dump.after_llvm_generation` | `false` | Dumps the generated LLVM IR (MLIR backend only). |
 | `dump.after_cpp_generation` | `false` | Dumps the generated C++ code (C++ backend only). |
@@ -468,12 +462,12 @@ options.setOption("dump.console", true);
 auto engine = engine::NautilusEngine(options);
 ```
 
-This prints the execution trace, SSA form, Nautilus IR, and backend-specific output (MLIR, LLVM IR, C++ source, or bytecode) to standard output.
+This prints the trace, its SSA form, and backend-specific output (MLIR, LLVM IR, C++ source, or bytecode) to standard output.
 
 To inspect only a specific stage:
 
 ```cpp
-options.setOption("dump.after_ir_creation", true);
+options.setOption("dump.after_nir_conversion", true);
 options.setOption("dump.console", true);
 ```
 

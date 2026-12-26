@@ -1,7 +1,7 @@
 // Traces one function of the tracing corpus a number of times and does nothing else, so that a profiler (callgrind)
-// sees the tracer alone: `nautilus-tracing-corpus [function[:N] [reps [mode]]]`; mode `nir` drives the direct NIR
-// tracer, `ir` and `nirconv` add the IR generation of 0.3 and the conversion to SSA of 0.4 to the respective tracer;
-// `conv` traces once and converts `reps` times, so that a profiler sees the conversion alone.
+// sees the tracer alone: `nautilus-tracing-corpus [function[:N] [reps [mode]]]`; mode `nirconv` adds
+// the conversion to SSA to the tracer; `conv` traces once and converts `reps` times, so that a profiler sees the
+// conversion alone.
 #include "CompileKernels.hpp"
 #include "DistinctSitesFunctions.hpp"
 #include "NestedIfBenchmarks.hpp"
@@ -10,10 +10,7 @@
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/nir/Printer.hpp"
-#include "nautilus/tracing/ExecutionTrace.hpp"
-#include "nautilus/tracing/TraceContext.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
-#include "nautilus/tracing/phases/TraceToIRConversionPhase.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -60,10 +57,13 @@ int main(int argc, char** argv) {
 		std::fprintf(stderr, "unknown function '%s'\n", name.c_str());
 		return 1;
 	}
-	// mode: "" the 0.3 tracer; "ir" the 0.3 tracer and its IR generation; "nir" the NIR tracer (including the write-out
-	// to a module); "nirconv" the NIR tracer and the conversion to SSA
+	// mode: "" or "nir" the tracer (including the write-out to a module); "nirconv" the tracer and the conversion to
+	// SSA; "conv" the conversion
 	const std::string mode = argc > 3 ? argv[3] : "";
-	const bool direct = mode == "nir" || mode == "nirconv";
+	if (mode != "" && mode != "nir" && mode != "nirconv" && mode != "conv") {
+		std::fprintf(stderr, "unknown mode '%s'\n", mode.c_str());
+		return 1;
+	}
 	if (mode == "conv") {
 		common::Arena arena;
 		std::list<compiler::CompilableFunction> functions;
@@ -92,32 +92,16 @@ int main(int argc, char** argv) {
 		    microseconds.empty() ? 0.0 : microseconds[microseconds.size() / 2], static_cast<unsigned long long>(hash));
 		return 0;
 	}
-	common::ArenaPool irPool;
 	uint64_t operations = 0, snapshots = 0;
 	for (int i = 0; i < reps; ++i) {
 		common::Arena arena;
 		std::list<compiler::CompilableFunction> functions;
 		functions.emplace_back("execute", it->second);
-		if (direct) {
-			auto result = tracing::nirtrace::NirTracer::Trace(functions, engine::Options {}, arena);
-			operations = result.statistics.operations;
-			snapshots = result.statistics.snapshots;
-			if (mode == "nirconv") {
-				auto ssa = conversion::convert(result.module);
-				if (ssa.insts.empty()) {
-					return 2;
-				}
-			}
-		} else {
-			auto module = tracing::TraceContext::Trace(functions, engine::Options {}, arena);
-			operations = module->statistics.operations;
-			snapshots = module->statistics.snapshots;
-			if (mode == "ir") {
-				auto graph = tracing::TraceToIRConversionPhase().apply(std::move(module), irPool, "bench");
-				if (!graph) {
-					return 2;
-				}
-			}
+		auto result = tracing::nirtrace::NirTracer::Trace(functions, engine::Options {}, arena);
+		operations = result.statistics.operations;
+		snapshots = result.statistics.snapshots;
+		if (mode == "nirconv" && conversion::convert(result.module).insts.empty()) {
+			return 2;
 		}
 	}
 	std::printf("%s: %llu operations, %llu snapshots\n", name.c_str(), static_cast<unsigned long long>(operations),

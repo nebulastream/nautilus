@@ -10,18 +10,16 @@ func export pressa @execute : (i32 sext) -> i32 sext {
   %5 = var 0:i32
   [6] br ^b3
 ^b2:
-  %7 = var 5:i32
-  [8] assign %4, %7
-  %9 = var 0:i32
-  [10] assign %5, %9
-  [11] br ^b3
+  [7] assign %4, 5:i32
+  [8] assign %5, 0:i32
+  [9] br ^b3
 ^b3:
-  %12 = cmp.eq %0, %5
-  [13] condbr %12, ^b4, ^b5 prob 2147483647
+  %10 = cmp.eq %0, %5
+  [11] condbr %10, ^b4, ^b5 prob 2147483647
 ^b4:
-  %14 = var -1:i32
-  [15] assign %4, %14
-  [16] ret %4
+  %12 = var -1:i32
+  [13] assign %4, %12
+  [14] ret %4
 ^b5:
-  [17] ret %4
+  [15] ret %4
 }

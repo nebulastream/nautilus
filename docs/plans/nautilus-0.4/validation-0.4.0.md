@@ -27,17 +27,17 @@ The release criteria of [README §6](README.md#6-release-plan-everything-in-04),
 - **AArch64, macOS, GCC 14 and the sanitizers for the other suites** are legs of `pr.yml`. The release needs a green run
   of all of them on the commit that is tagged.
 - **Compatibility fixtures** (D12): the files in `nautilus/test/nir-tests/compat/0.4.0` load and run on every backend.
-- **Criterion 2 in CI.** The callgrind gate on `nautilus-0.4` (commit `ac1d6274`, December 2026) has no failure and no
-  unmet target. Compared with 0.3, end to end on `tbc` and `asmjit`:
+- **Criterion 2 in CI.** The callgrind gate on `nautilus-0.4` (commit `c4b1dee8`, December 2026) has no failure and no
+  unmet target. Instructions of one compile as a fraction of 0.3's, end to end on `tbc` and `asmjit`:
 
   | Case | `tbc` | `asmjit` | Target (`asmjit`) |
   |---|---|---|---|
-  | `straight`, 10,000 operations | 0.078 | 0.305 | 0.583 |
-  | `loopBody`, 10,000 operations | 0.111 | 0.407 | 0.426 |
-  | `chainedIfExplicit`, 300 `if`s | 0.169 | 0.375 | 1.0 |
-  | `calls`, 5,000 calls | 0.522 | 0.723 | 1.0 |
+  | `straight`, 10,000 operations | 0.118 | 0.161 | 0.275 |
+  | `loopBody`, 10,000 operations | 0.128 | 0.191 | 0.287 |
+  | `chainedIfExplicit`, 300 `if`s | 0.030 | 0.048 | 1.0 |
+  | `calls`, 5,000 calls | 0.289 | 0.354 | 1.0 |
 
-  Explicit `if`s trace in linear time: 154,126, 1,025,369 and 2,980,410 instructions for 10, 100 and 300 of them.
+  Explicit `if`s trace in linear time: 127,858, 895,065 and 2,618,499 instructions for 10, 100 and 300 of them.
 
 ## What is open
 
@@ -57,17 +57,17 @@ only GCC rejects, got a `static_cast<bool>`; its README and the migration guide 
 changes.
 
 It also takes #625 (lint plugin), #627 (offsets of `ptr - n`), #629 (narrow stack arguments on Apple arm64) and #635
-(deterministic inlining pass). With them, 0.4 has everything that `main` has up to `a717fa95`.
+(deterministic inlining pass). Of #645 (type of a shift) it takes the tests: 0.4 had fixed the same bug in its own way.
+With them, 0.4 has everything that `main` has up to `554ed76f`.
 
 ## Planned for 0.4 and not done
 
-- The 0.3 pipeline is still there as `tracing.nirTracer=false`. The plan deletes it at the cut-over; the migration guide
-  calls it a deprecated fallback.
-- M2.7 (lazy copies), an investigation.
+- M2.7 (lazy copies) was investigated and is not adopted: it generates wrong code or saves nothing
+  ("PR 9 status" in [16 §4](16-implementation-plan.md)).
 
 ## Before the tag
 
-1. Take what `main` got after `a717fa95`.
+1. Take what `main` got after `554ed76f`.
 2. Run what the table above lists and record the results here.
 3. Merge `nautilus-0.4` into `main`, remove "(unreleased)" from `CHANGELOG.md`, and tag `v0.4.0`.
 4. Start the scheduled workflows once by hand; they run from the default branch only.

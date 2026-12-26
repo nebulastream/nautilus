@@ -252,8 +252,8 @@ void calleeConformanceModuleTests(engine::NautilusEngine& engine) {
 
 /// The demo binaries -- and any user who does not set engine.backend -- run on
 /// the *default* engine, which is the tiered compiler rather than any single
-/// backend the matrix above sweeps. It caches the IRGraph across compile
-/// cycles and promotes asynchronously, so it is its own path through the
+/// backend the matrix above sweeps. It compiles what it traced
+/// twice and promotes asynchronously, so it is its own path through the
 /// function table and needs its own coverage.
 TEST_CASE("Callee Conformance: default engine (tiered)") {
 	engine::Options options;

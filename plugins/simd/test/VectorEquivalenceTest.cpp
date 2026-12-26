@@ -17,8 +17,8 @@
 namespace nautilus::engine {
 namespace {
 
-/// How the operations are run: with the vector instructions of the backend, expanded to scalar code (the 0.3 pipeline
-/// calls the fallbacks in both), and with every instruction kept as it was recorded (`ir.extensionTraits`).
+/// How the operations are run: with the vector instructions of the backend, expanded to scalar code, and
+/// with every instruction kept as it was recorded (`ir.extensionTraits`).
 struct Mode {
 	const char* name;
 	bool instructions, traits;
@@ -56,8 +56,8 @@ void storeAt(val<T*> out, size_t index, const val<vec<T>>& value) {
 	value.Store(out + val<int64_t>(static_cast<int64_t>(index * vec<T>::Lanes())));
 }
 
-/// The lanes of the shuffle, for the current width. It outlives the engines: the 0.3 pipeline reads the table in the
-/// compiled code, and the NIR tracer when the function is traced.
+/// The lanes of the shuffle, for the current width. The tracer reads the table when the function is
+/// traced, the interpreter when it runs.
 template <class T>
 std::array<int32_t, vec<T>::max_lanes>& shuffleTable() {
 	static std::array<int32_t, vec<T>::max_lanes> table;
@@ -188,7 +188,7 @@ void compareWithInterpreter() {
 	});
 }
 
-/// More vectors alive at once than any buffer of the 0.3 fallbacks had (32), read in the opposite order, and copies
+/// More vectors alive at once than the buffers of 0.3 had (32), read in the opposite order, and copies
 /// that are independent of what they were copied from.
 val<int64_t> manyLiveVectors(val<const int64_t*> in, val<int64_t> rounds) {
 	using V = val<vec<int64_t>>;

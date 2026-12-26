@@ -1,0 +1,22 @@
+nir 1.0
+pointer #p0 = callee local 0x0
+pointer #p1 = callee local 0x0
+pointer #p2 = destructor local 0x0
+pointer #p3 = thunk local 0x0
+pointer #p4 = callee local 0x0
+callee #c0 = external #p0 : (ptr) -> void attrs(noUnwind)
+callee #c1 = external #p1 : (ptr) -> void
+callee #c2 = external #p2 : (ptr) -> void attrs(noUnwind)
+callee #c3 = external #p4 : (ptr) -> void attrs(noUnwind)
+
+func export pressa @execute : () -> i32 sext {
+  alloca 1 align 1
+^b0:
+  %0 = alloca 0
+  [1] call #c0(%0)
+  %2 = var %0
+  [3] call #c1(%2) cleanup [(#c2, %0)] thunk #p3
+  %4 = var 42:i32
+  [5] call #c3(%0)
+  [6] ret %4
+}

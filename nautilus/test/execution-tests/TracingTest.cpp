@@ -19,24 +19,13 @@
 #include "ValueTypeFunctions.hpp"
 #include "nautilus/CompilableFunction.hpp"
 #include "nautilus/Engine.hpp"
-#include "nautilus/compiler/ir/passes/ConstantFoldingAndCopyPropagationPass.hpp"
-#include "nautilus/compiler/ir/passes/EmptyBlockEliminationPass.hpp"
-#include "nautilus/compiler/ir/passes/ExceptionRegionPreparationPass.hpp"
-#include "nautilus/compiler/ir/passes/IRPassManager.hpp"
-#include "nautilus/compiler/ir/passes/IRVerifier.hpp"
-#include "nautilus/compiler/ir/util/ControlFlowUtil.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/conversion/Conversion.hpp"
-#include "nautilus/exceptions/NotImplementedException.hpp"
-#include "nautilus/nir/Canonicalize.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
+#include "nautilus/region.hpp"
 #include "nautilus/tracing/CopyAttribution.hpp"
-#include "nautilus/tracing/ExecutionTrace.hpp"
-#include "nautilus/tracing/TraceContext.hpp"
-#include "nautilus/tracing/nir/NirTrace.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
-#include "nautilus/tracing/phases/TraceToIRConversionPhase.hpp"
 #include "nautilus/tracing/tag/SourceLocationResolver.hpp"
 #include <algorithm>
 #include <array>
@@ -49,21 +38,7 @@
 #include <stdexcept>
 #include <tuple>
 
-namespace nautilus::log::options {
-
-bool getLogAddresses();
-void setLogAddresses(bool);
-void setLogSourceLocations(bool);
-
-} // namespace nautilus::log::options
 namespace nautilus::engine {
-
-/// Thin alias over the shared `testing::checkReferenceDump` helper so the
-/// existing call sites keep compiling unchanged.
-inline bool checkTestFile(std::string actual, const std::string category, const std::string group,
-                          const std::string& name, const std::string& extension = ".trace") {
-	return testing::checkReferenceDump(actual, category, group, name, extension);
-}
 
 // Exception-handling trace fixtures live in the shared common header so the
 // LLVM IR suite reuses the exact same functions.
@@ -82,170 +57,36 @@ std::string invalidNir(const nir::Module& module) {
 	return text.empty() ? text : text + nir::print(module);
 }
 
-/// The text of the canonical form: the two tracers number the functions of a module in a different order.
-std::string canonicalText(const nir::Module& ssa) {
-	return nir::print(nir::canonicalize(ssa));
-}
-
-/// The pre-SSA NIR of @p func as the default pipeline records it: by the direct NIR tracer, not by way of the 0.3
-/// trace.
-nir::Module traceDirect(const std::function<void()>& func, common::Arena& arena,
-                        const engine::Options& options = engine::Options()) {
+/// The pre-SSA NIR of @p func.
+nir::Module trace(const std::function<void()>& func, common::Arena& arena,
+                  const engine::Options& options = engine::Options()) {
 	std::list<compiler::CompilableFunction> functions;
 	functions.emplace_back("execute", func);
 	return std::move(tracing::nirtrace::NirTracer::Trace(functions, options, arena).module);
 }
 
+/// The trace of every function must be valid and match its reference dump, `data/<category>/nir/<name>.nir`, and the
+/// SSA NIR the conversion makes of it must be valid.
 void runTraceTests(const std::string& category, std::vector<std::tuple<std::string, std::function<void()>>>& tests) {
-	// disable logging of addresses such that the trace is deterministic
-	nautilus::log::options::setLogAddresses(false);
-	// and of source locations, so a checked-in dump does not depend on where the build
-	// compiled from or on which compiler produced it (see setLogSourceLocations). Region
-	// names and ids survive, which is what these dumps are pinning; the exact line each
-	// region() sits on is asserted in RegionTest.cpp instead.
-	nautilus::log::options::setLogSourceLocations(false);
 	for (auto& [name, func] : tests) {
 		DYNAMIC_SECTION(name) {
-			auto rootFunction = compiler::CompilableFunction("execute", func);
-			std::list<compiler::CompilableFunction> functionsToTrace;
-			functionsToTrace.push_back(rootFunction);
-
-			// Trace all functions (initially just "execute", but may include nested functions)
-
 			common::Arena arena;
-			auto executionTrace = tracing::TraceContext::Trace(functionsToTrace, engine::Options(), arena);
-			DYNAMIC_SECTION("tracing") {
-				REQUIRE(checkTestFile(executionTrace.get()->toString(), category, "tracing", name));
-			}
-			DYNAMIC_SECTION("nir") {
-				// the trace as pre-SSA NIR must verify (docs/plans/nautilus-0.4/01-tracing-frontend.md §6)
-				auto nirModule = tracing::nirtrace::toPreSSA(*executionTrace);
-				auto diagnostics = nir::verify(nirModule);
-				std::string all;
-				for (auto& d : diagnostics) {
-					all += d.str() + "\n";
-				}
-				if (!diagnostics.empty()) {
-					all += nir::print(nirModule);
-				}
-				INFO(all);
-				REQUIRE(diagnostics.empty());
-				// and so must the SSA NIR the conversion makes of it
-				auto ssa = conversion::convert(nirModule);
-				auto ssaDiagnostics = nir::verify(ssa);
-				std::string ssaAll;
-				for (auto& d : ssaDiagnostics) {
-					ssaAll += d.str() + "\n";
-				}
-				if (!ssaDiagnostics.empty()) {
-					ssaAll += nir::print(ssa);
-				}
-				INFO(ssaAll);
-				REQUIRE(ssaDiagnostics.empty());
-				// host addresses differ from run to run; the dump keeps the shape of the pointers table
-				auto text = std::regex_replace(nir::print(nirModule), std::regex("0x[0-9a-f]+"), "0x0");
-				REQUIRE(checkTestFile(text, category, "nir", name, ".nir"));
-			}
-			DYNAMIC_SECTION("nir-direct") {
-				// The front end of the default pipeline: its trace must be valid, and so must the SSA NIR made of it.
-				// It is compared with the SSA NIR of the 0.3 trace instead of a dump of its own: the dumps above
-				// already pin that one, and the two tracers must agree after the conversion.
-				common::Arena directArena;
-				const auto direct = traceDirect(func, directArena);
-				REQUIRE(invalidNir(direct) == "");
-				const auto ssa = conversion::convert(direct);
-				REQUIRE(invalidNir(ssa) == "");
-				REQUIRE(canonicalText(ssa) ==
-				        canonicalText(conversion::convert(tracing::nirtrace::toPreSSA(*executionTrace))));
-			}
-			DYNAMIC_SECTION("ir") {
-				auto ir = tracing::TraceToIRConversionPhase().apply(
-				    std::shared_ptr<tracing::TraceModule>(std::move(executionTrace)));
-				REQUIRE(checkTestFile(ir.get()->toString(), category, "ir", name, ".nautilus"));
-				compiler::ir::rebuildPredecessorLists(*ir);
-				const auto verification = compiler::ir::IRVerifier::verify(*ir);
-				INFO(verification.toString());
-				REQUIRE(verification.ok());
-			}
-			DYNAMIC_SECTION("after_constant_folding") {
-				// Re-run the tracing pipeline for this section since
-				// earlier ones consumed their IR.
-				auto rootFunction3 = compiler::CompilableFunction("execute", func);
-				std::list<compiler::CompilableFunction> functionsToTrace3;
-				functionsToTrace3.push_back(rootFunction3);
-				common::Arena arena3;
-				auto executionTrace3 = tracing::TraceContext::Trace(functionsToTrace3, engine::Options(), arena3);
-				auto ir3 = tracing::TraceToIRConversionPhase().apply(
-				    std::shared_ptr<tracing::TraceModule>(std::move(executionTrace3)));
-				engine::Options passOpts;
-				compiler::ir::IRPassManager passManager(passOpts);
-				passManager.addPass(std::make_unique<compiler::ir::ConstantFoldingAndCopyPropagationPass>());
-				passManager.run(*ir3);
-				REQUIRE(checkTestFile(ir3.get()->toString(), category, "after_constant_folding", name, ".nautilus"));
-			}
-			DYNAMIC_SECTION("after_empty_block_elim") {
-				// Re-run the tracing pipeline: the "ir" section moved
-				// the trace into its conversion, so we need a fresh one.
-				auto rootFunction2 = compiler::CompilableFunction("execute", func);
-				std::list<compiler::CompilableFunction> functionsToTrace2;
-				functionsToTrace2.push_back(rootFunction2);
-				common::Arena arena2;
-				auto executionTrace2 = tracing::TraceContext::Trace(functionsToTrace2, engine::Options(), arena2);
-				auto ir2 = tracing::TraceToIRConversionPhase().apply(
-				    std::shared_ptr<tracing::TraceModule>(std::move(executionTrace2)));
-				engine::Options passOpts;
-				compiler::ir::IRPassManager passManager(passOpts);
-				passManager.addPass(std::make_unique<compiler::ir::EmptyBlockEliminationPass>());
-				passManager.run(*ir2);
-				REQUIRE(checkTestFile(ir2.get()->toString(), category, "after_empty_block_elim", name, ".nautilus"));
-			}
+			const auto module = trace(func, arena);
+			REQUIRE(invalidNir(module) == "");
+			REQUIRE(invalidNir(conversion::convert(module)) == "");
+			// host addresses differ from run to run; the dump keeps the shape of the pointers table
+			const auto text = std::regex_replace(nir::print(module), std::regex("0x[0-9a-f]+"), "0x0");
+			REQUIRE(testing::checkReferenceDump(text, category, "nir", name, ".nir"));
 		}
 	}
 }
 
 TEST_CASE("Exception handling call trace golden") {
-	nautilus::log::options::setLogAddresses(false);
-	nautilus::log::options::setLogSourceLocations(false);
 	auto tests = std::vector<std::tuple<std::string, std::function<void()>>> {
 	    {"withoutCleanup", details::createFunctionWrapper(exceptionCallWithoutCleanup)},
 	    {"withCleanup", details::createFunctionWrapper(exceptionCallWithCleanup)},
 	};
-
-	for (const auto& [name, function] : tests) {
-		DYNAMIC_SECTION(name) {
-			common::Arena arena;
-			std::list<compiler::CompilableFunction> functions;
-			functions.emplace_back("execute", function);
-			auto trace = tracing::TraceContext::Trace(functions, engine::Options {}, arena);
-			auto traceDump = trace->toString();
-			traceDump.pop_back();
-			REQUIRE(checkTestFile(traceDump, "exception-handling-tests", "tracing", name));
-
-			DYNAMIC_SECTION("nir-direct") {
-				// the default pipeline's front end agrees with the 0.3 trace on the calls and their cleanup
-				common::Arena directArena;
-				const auto direct = traceDirect(function, directArena);
-				REQUIRE(invalidNir(direct) == "");
-				const auto ssa = conversion::convert(direct);
-				REQUIRE(invalidNir(ssa) == "");
-				REQUIRE(canonicalText(ssa) == canonicalText(conversion::convert(tracing::nirtrace::toPreSSA(*trace))));
-			}
-
-			DYNAMIC_SECTION("after_region_pass") {
-				common::Arena arena2;
-				std::list<compiler::CompilableFunction> functions2;
-				functions2.emplace_back("execute", function);
-				auto trace2 = tracing::TraceContext::Trace(functions2, engine::Options {}, arena2);
-				auto ir =
-				    tracing::TraceToIRConversionPhase().apply(std::shared_ptr<tracing::TraceModule>(std::move(trace2)));
-				engine::Options passOpts;
-				compiler::ir::IRPassManager passManager(passOpts);
-				passManager.addPass(std::make_unique<compiler::ir::ExceptionRegionPreparationPass>());
-				passManager.run(*ir);
-				REQUIRE(checkTestFile(ir->toString(), "exception-tests", "after_region_pass", name, ".nautilus"));
-			}
-		}
-	}
+	runTraceTests("exception-handling-tests", tests);
 }
 
 TEST_CASE("Expression Trace Test") {
@@ -589,17 +430,6 @@ TEST_CASE("Pointer Trace Test") {
 }
 
 namespace {
-std::string traceWithOptions(std::function<void()> func, const engine::Options& options) {
-	nautilus::log::options::setLogAddresses(false);
-	nautilus::log::options::setLogSourceLocations(false);
-	std::list<compiler::CompilableFunction> functionsToTrace;
-	functionsToTrace.emplace_back("execute", func);
-	common::Arena arena;
-	return tracing::TraceContext::Trace(functionsToTrace, options, arena)->toString();
-}
-} // namespace
-
-namespace {
 val<int32_t> copyTwice(val<int32_t> x) {
 	val<int32_t> a = x;
 	val<int32_t> b = a;
@@ -614,10 +444,9 @@ TEST_CASE("Copy sites are attributed") {
 		std::list<compiler::CompilableFunction> functionsToTrace;
 		functionsToTrace.emplace_back("execute", details::createFunctionWrapper(copyTwice));
 		common::Arena arena;
-		auto module = tracing::TraceContext::Trace(functionsToTrace, options, arena);
+		const auto traced = tracing::nirtrace::NirTracer::Trace(functionsToTrace, options, arena);
 		tracing::SourceLocationResolver resolver;
-		return std::make_pair(module->getFunction("execute")->copySites.size(),
-		                      tracing::formatCopySites(*module, resolver));
+		return std::make_pair(traced.copySites.size(), tracing::formatCopySites(traced.copySites, resolver));
 	};
 
 	auto [unrecorded, emptyReport] = traceCopySites(engine::Options());
@@ -634,63 +463,53 @@ TEST_CASE("Copy sites are attributed") {
 	CHECK(report.find("by the first frame outside nautilus") != std::string::npos);
 }
 
-// engine.foldStaticConstants=false traces offsets and literals the way they were traced before they were folded.
-TEST_CASE("Static constant folding can be disabled") {
-	engine::Options unfolded;
-	unfolded.setOption("engine.foldStaticConstants", false);
-
-	auto folded = traceWithOptions(details::createFunctionWrapper(pointerAddConst), engine::Options());
-	CHECK(folded.find("MUL") == std::string::npos);
-	auto pointerAddConstUnfolded = traceWithOptions(details::createFunctionWrapper(pointerAddConst), unfolded);
-	CHECK(pointerAddConstUnfolded.find("CONST\t$2\t2\t:ui64") != std::string::npos);
-	CHECK(pointerAddConstUnfolded.find("CONST\t$3\t4\t:ui64") != std::string::npos);
-	CHECK(pointerAddConstUnfolded.find("MUL") != std::string::npos);
-
-	auto bytePointerUnfolded = traceWithOptions(details::createFunctionWrapper(bytePointerIndexSizeT), unfolded);
-	CHECK(bytePointerUnfolded.find("MUL") != std::string::npos);
-
-	auto literalFolded = traceWithOptions(details::createFunctionWrapper(addInt64AndLiteral), engine::Options());
-	CHECK(literalFolded.find("CAST") == std::string::npos);
-	auto literalUnfolded = traceWithOptions(details::createFunctionWrapper(addInt64AndLiteral), unfolded);
-	CHECK(literalUnfolded.find("CONST\t$2\t1\t:i32") != std::string::npos);
-	CHECK(literalUnfolded.find("CAST") != std::string::npos);
-
-	// a static_val is folded like a literal
-	auto staticFolded = traceWithOptions(details::createFunctionWrapper(addInt64AndStaticVal), engine::Options());
-	CHECK(staticFolded.find("CAST") == std::string::npos);
-	CHECK(staticFolded.find("CONST\t$2\t3\t:i64") != std::string::npos);
-	auto staticUnfolded = traceWithOptions(details::createFunctionWrapper(addInt64AndStaticVal), unfolded);
-	CHECK(staticUnfolded.find("CONST\t$2\t3\t:i32") != std::string::npos);
-	CHECK(staticUnfolded.find("CAST") != std::string::npos);
-	auto staticCompareFolded =
-	    traceWithOptions(details::createFunctionWrapper(compareUInt32AndStaticVal), engine::Options());
-	CHECK(staticCompareFolded.find("CAST") == std::string::npos);
-	CHECK(staticCompareFolded.find("CONST\t$2\t4294967295\t:ui32") != std::string::npos);
-
-	// The option applies to the trace it was given to only.
-	CHECK(traceWithOptions(details::createFunctionWrapper(pointerAddConst), engine::Options()) == folded);
+// The tags of the copies belong to the recorder of their function or region, which may be gone when the session ends.
+TEST_CASE("Copy sites are attributed in regions and in every function") {
+	const auto copyInRegion = [](val<int32_t> x) {
+		val<int32_t> result = x;
+		region("copies", [&]() {
+			val<int32_t> a = result;
+			result = a + 1;
+		});
+		return result;
+	};
+	std::list<compiler::CompilableFunction> functionsToTrace;
+	functionsToTrace.emplace_back("first", details::createFunctionWrapper(+copyInRegion));
+	functionsToTrace.emplace_back("second", details::createFunctionWrapper(copyTwice));
+	engine::Options options;
+	options.setOption("dump.copySites", true);
+	common::Arena arena;
+	const auto traced = tracing::nirtrace::NirTracer::Trace(functionsToTrace, options, arena);
+	CHECK(traced.copySites.size() == 4);
+	for (const auto& stack : traced.copySites) {
+		CHECK_FALSE(stack.empty());
+	}
 }
 
-// The same option in the default pipeline: the recorded NIR has the arithmetic or not, the converted NIR never does.
-TEST_CASE("Static constant folding can be disabled in the NIR tracer") {
+// engine.foldStaticConstants=false traces offsets and literals the way they were traced before they were folded: the
+// recorded NIR has the arithmetic or not, the converted NIR never does.
+TEST_CASE("Static constant folding can be disabled") {
 	const auto countOf = [](const nir::Module& module, nir::Op op) {
 		return std::count_if(module.insts.begin(), module.insts.end(),
 		                     [&](const nir::Inst& inst) { return inst.op == static_cast<uint16_t>(op); });
 	};
-	const auto check = [&](const std::function<void()>& func, nir::Op op) {
+	const auto check = [&](const std::function<void()>& func, nir::Op op, long whenFolded = 0) {
 		engine::Options unfoldedOptions;
 		unfoldedOptions.setOption("engine.foldStaticConstants", false);
 		common::Arena foldedArena, unfoldedArena;
-		const auto folded = traceDirect(func, foldedArena);
-		const auto unfolded = traceDirect(func, unfoldedArena, unfoldedOptions);
+		const auto folded = trace(func, foldedArena);
+		const auto unfolded = trace(func, unfoldedArena, unfoldedOptions);
 		INFO("folded:\n" << nir::print(folded) << "\nunfolded:\n" << nir::print(unfolded));
-		CHECK(countOf(folded, op) == 0);
-		CHECK(countOf(unfolded, op) > 0);
+		CHECK(countOf(folded, op) == whenFolded);
+		CHECK(countOf(unfolded, op) > whenFolded);
 		CHECK(nir::print(conversion::convert(folded)) == nir::print(conversion::convert(unfolded)));
 	};
 	check(details::createFunctionWrapper(pointerAddConst), nir::Op::Mul);
+	check(details::createFunctionWrapper(bytePointerIndexSizeT), nir::Op::Mul);
 	check(details::createFunctionWrapper(addInt64AndLiteral), nir::Op::Cast);
 	check(details::createFunctionWrapper(addInt64AndStaticVal), nir::Op::Cast);
+	// the integers of NIR have no sign, so the cast to uint32_t is a copy
+	check(details::createFunctionWrapper(compareUInt32AndStaticVal), nir::Op::Var, 1);
 }
 
 TEST_CASE("Cast Trace Test") {
@@ -963,13 +782,8 @@ TEST_CASE("Path Explosion Trace Test") {
 	runTraceTests("path-explosion-tests", tests);
 }
 
-// Golden dumps of the region metadata (docs/region.md) at every stage of the pipeline:
-// the region markers in the trace, and the block- and operation-level regions the IR
-// carries after conversion and after the passes that collapse a region's seams.
-//
-// The dumps carry each region's name (and, in the IR, its id) but not its source
-// location: runTraceTests turns those off precisely so these files stay identical across
-// checkouts and compilers. Which line a region() sits on is pinned by RegionTest.cpp.
+// A region leaves no blocks of its own in the trace. What the trace records about regions (names, positions, nesting)
+// is tested in RegionTest.cpp.
 TEST_CASE("Region Trace Test") {
 	auto tests = std::vector<std::tuple<std::string, std::function<void()>>> {
 	    {"regionNamed", details::createFunctionWrapper(regionNamed)},
@@ -1024,21 +838,18 @@ val<int32_t*> pointerPlusZero(val<int32_t*> p) {
 	return p + 0;
 }
 
-/// The statistics of tracing @p function with the direct NIR tracer or the 0.3 tracer.
-tracing::TracingStatistics statisticsOf(std::function<void()> function, bool direct) {
+/// The statistics of tracing @p function.
+tracing::TracingStatistics statisticsOf(std::function<void()> function) {
 	common::Arena arena;
 	std::list<compiler::CompilableFunction> functions;
 	functions.emplace_back("execute", std::move(function));
-	return direct ? tracing::nirtrace::NirTracer::Trace(functions, engine::Options {}, arena).statistics
-	              : tracing::TraceContext::Trace(functions, engine::Options {}, arena)->statistics;
+	return tracing::nirtrace::NirTracer::Trace(functions, engine::Options {}, arena).statistics;
 }
 
 } // namespace
 
 TEST_CASE("Tracing statistics: straight-line code is one pass", "[tracing][statistics]") {
-	const bool direct = GENERATE(true, false);
-	CAPTURE(direct);
-	auto stats = statisticsOf(details::createFunctionWrapper(int8AddExpression), direct);
+	auto stats = statisticsOf(details::createFunctionWrapper(int8AddExpression));
 	CHECK(stats.iterations == 1);
 	CHECK(stats.scopes == 1);
 	CHECK(stats.maxScopeIterations == 1);
@@ -1051,13 +862,10 @@ TEST_CASE("Tracing statistics: straight-line code is one pass", "[tracing][stati
 }
 
 TEST_CASE("Tracing statistics: independent branches are replayed", "[tracing][statistics]") {
-	const bool direct = GENERATE(true, false);
-	CAPTURE(direct);
-	auto stats = statisticsOf(details::createFunctionWrapper(chainedIf10), direct);
-	// Ten independent ifs need eleven passes of the 0.3 tracer: one per path, which replays what leads to it. The NIR
-	// tracer goes on after a merge and takes the other side of all ten in its second pass.
-	CHECK(stats.iterations == (direct ? 2 : 11));
-	CHECK(stats.maxScopeIterations == (direct ? 2 : 11));
+	auto stats = statisticsOf(details::createFunctionWrapper(chainedIf10));
+	// The tracer goes on after a merge, so its second pass takes the other side of all ten ifs.
+	CHECK(stats.iterations == 2);
+	CHECK(stats.maxScopeIterations == 2);
 	CHECK(stats.replayedOperations > 0);
 	CHECK(stats.rerunMs > 0);
 	// the split covers the re-run time and no more
@@ -1065,24 +873,10 @@ TEST_CASE("Tracing statistics: independent branches are replayed", "[tracing][st
 	CHECK(stats.rerunFollowMs > 0);
 }
 
-TEST_CASE("The 0.3 tracer rejects the NIR tracer's hooks", "[tracing]") {
-	common::Arena arena;
-	auto attempt = [&](std::function<void()> hook) {
-		std::list<compiler::CompilableFunction> functions;
-		functions.emplace_back("execute", std::move(hook));
-		return tracing::TraceContext::Trace(functions, engine::Options {}, arena);
-	};
-	CHECK_THROWS_AS(attempt([] { tracing::traceExtOp(256, 0, {}); }), NotImplementedException);
-	CHECK_THROWS_AS(attempt([] { tracing::traceData({}, 1); }), NotImplementedException);
-	CHECK_THROWS_AS(attempt([] { tracing::traceBinding("state", 8, 8); }), NotImplementedException);
-}
-
 TEST_CASE("Tracing statistics: copies by kind", "[tracing][statistics]") {
-	const bool direct = GENERATE(true, false);
-	CAPTURE(direct);
-	auto assignments = statisticsOf(details::createFunctionWrapper(assignAdd), direct);
+	auto assignments = statisticsOf(details::createFunctionWrapper(assignAdd));
 	CHECK(assignments.copiesAssign > 0);
-	auto pointers = statisticsOf(details::createFunctionWrapper(pointerPlusZero), direct);
+	auto pointers = statisticsOf(details::createFunctionWrapper(pointerPlusZero));
 	CHECK(pointers.copiesExplicit == 1);
 	CHECK(pointers.copiesConstruct == 0);
 	CHECK(pointers.copies() == pointers.copiesExplicit + pointers.copiesConstruct);
@@ -1111,37 +905,24 @@ uint64_t rawBitsOf(T v) {
 
 template <class R, class... A>
 void checkConversion(const std::string& name, val<R> (*fn)(val<A>...), const std::vector<std::tuple<A...>>& inputs) {
-	// both front ends: the direct NIR tracer (the default pipeline) and the 0.3 trace mapped to NIR
-	for (const bool direct : {true, false}) {
-		DYNAMIC_SECTION(name << (direct ? " (NIR tracer)" : " (0.3 tracer)")) {
-			common::Arena arena;
-			const auto wrapper = details::createFunctionWrapper(fn);
-			nir::Module preSSA;
-			if (direct) {
-				preSSA = traceDirect(wrapper, arena);
-			} else {
-				std::list<compiler::CompilableFunction> functions;
-				functions.emplace_back("execute", wrapper);
-				preSSA =
-				    tracing::nirtrace::toPreSSA(*tracing::TraceContext::Trace(functions, engine::Options {}, arena));
-			}
-			auto ssa = conversion::convert(preSSA);
-			REQUIRE(invalidNir(ssa) == "");
+	DYNAMIC_SECTION(name) {
+		common::Arena arena;
+		const auto ssa = conversion::convert(trace(details::createFunctionWrapper(fn), arena));
+		REQUIRE(invalidNir(ssa) == "");
 
-			engine::Options nativeOptions;
-			nativeOptions.setOption("engine.compilation", false);
-			NautilusEngine nativeEngine(nativeOptions);
-			auto native = nativeEngine.registerFunction(fn);
+		engine::Options nativeOptions;
+		nativeOptions.setOption("engine.compilation", false);
+		NautilusEngine nativeEngine(nativeOptions);
+		auto native = nativeEngine.registerFunction(fn);
 
-			nir::test::Evaluator evaluator(ssa);
-			for (const auto& input : inputs) {
-				std::array<uint64_t, sizeof...(A)> args =
-				    std::apply([](auto... v) { return std::array<uint64_t, sizeof...(A)> {rawBitsOf(v)...}; }, input);
-				uint64_t got = evaluator.call("execute", args);
-				R expected = std::apply([&](auto... v) { return native(v...); }, input);
-				CAPTURE(name, args);
-				CHECK(got == rawBitsOf(expected));
-			}
+		nir::test::Evaluator evaluator(ssa);
+		for (const auto& input : inputs) {
+			std::array<uint64_t, sizeof...(A)> args =
+			    std::apply([](auto... v) { return std::array<uint64_t, sizeof...(A)> {rawBitsOf(v)...}; }, input);
+			uint64_t got = evaluator.call("execute", args);
+			R expected = std::apply([&](auto... v) { return native(v...); }, input);
+			CAPTURE(name, args);
+			CHECK(got == rawBitsOf(expected));
 		}
 	}
 }
@@ -1155,7 +936,6 @@ const std::vector<std::tuple<int32_t, int32_t>> ints2 {{0, 0}, {1, 2}, {5, 3}, {
 } // namespace
 
 TEST_CASE("The SSA NIR of a traced function computes what the function computes", "[tracing][conversion]") {
-	nautilus::log::options::setLogAddresses(false);
 	checkConversion("assignment1", assignment1, ints1);
 	checkConversion("assignment2", assignment2, ints1);
 	checkConversion("assignment3", assignment3, ints1);

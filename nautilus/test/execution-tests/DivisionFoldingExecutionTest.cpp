@@ -34,11 +34,8 @@ val<int64_t> byVariable(val<int64_t> x, val<int64_t> y) {
 } // namespace
 
 TEST_CASE("division folding: identities, proven divisors and the constant zero divisor", "[d10][fold]") {
-	// not the interpreter (plain C++ arithmetic on the values) and not the 0.3 pipeline: D10 is the 0.4 semantics
+	// not the interpreter, which does plain C++ arithmetic on the values
 	for (const auto& backend : testing::availableBackends()) {
-		if (backend.rfind("legacy-", 0) == 0) {
-			continue;
-		}
 		DYNAMIC_SECTION(backend) {
 			auto engine = testing::makeEngine(backend);
 			auto one = engine.registerFunction(byOne);

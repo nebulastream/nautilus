@@ -11,7 +11,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	// Generated from the table of docs/options.md; the doc-check test keeps the two in step.
 	static const std::vector<OptionSpec> registry = {
 	    {"engine.compilation", OptionType::Bool, "true", false, {}},
-	    {"engine.backend", OptionType::String, "", false, {"mlir", "cpp", "tbc", "asmjit", "nirtbc", "cuda", "metal"}},
+	    {"engine.backend", OptionType::String, "", false, {"mlir", "cpp", "tbc", "asmjit", "cuda", "metal"}},
 	    {"engine.tier0.backend", OptionType::String, "", false, {}},
 	    {"engine.tier1.backend", OptionType::String, "", false, {}},
 	    {"engine.tiered.promotion", OptionType::String, "eager", false, {"eager", "manual", "none"}},
@@ -46,16 +46,12 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"dump.after_nir_legalization", OptionType::Bool, "false", false, {}},
 	    {"tracing.verifyNir", OptionType::Bool, "false", false, {}},
 	    {"tracing.nirAttributesFile", OptionType::String, "", false, {}},
-	    {"tracing.nirChain", OptionType::Bool, "false", false, {}},
-	    {"tracing.nirTracer", OptionType::Bool, "true", false, {}},
 	    {"tracing.continueAfterMerge", OptionType::Bool, "true", false, {}},
 	    {"tracing.unwindPausedPasses", OptionType::Bool, "false", false, {}},
 	    {"tracing.forceConstructRestarts", OptionType::Bool, "false", false, {}},
 	    {"tracing.diagnostics.maxPasses", OptionType::Int, "256", false, {}},
 	    {"tracing.diagnostics.replayedOperations", OptionType::Int, "100000", false, {}},
 	    {"engine.diagnostics", OptionType::String, "off", false, {"off", "text", "json"}},
-	    {"dump.after_tracing", OptionType::Bool, "false", false, {}},
-	    {"dump.after_ir_creation", OptionType::Bool, "false", false, {}},
 	    {"dump.after_mlir_generation", OptionType::Bool, "false", false, {}},
 	    {"dump.after_mlir_lowering", OptionType::Bool, "false", false, {}},
 	    {"dump.after_llvm_generation", OptionType::Bool, "false", false, {}},
@@ -70,12 +66,6 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"dump.graph.full", OptionType::Bool, "false", false, {}},
 	    {"ir.runPasses", OptionType::Bool, "true", true, {}},
 	    {"ir.runOptimizationPasses", OptionType::Bool, "", true, {}},
-	    {"ir.disableDeadCodeElimination", OptionType::Bool, "false", true, {}},
-	    {"ir.disableAlgebraicSimplification", OptionType::Bool, "false", true, {}},
-	    {"ir.disableConstantBranchFolding", OptionType::Bool, "false", true, {}},
-	    {"ir.disableBlockMerging", OptionType::Bool, "false", true, {}},
-	    {"ir.disableBlockArgumentPruning", OptionType::Bool, "false", true, {}},
-	    {"ir.enableLocalCSE", OptionType::Bool, "false", true, {}},
 	    {"ir.enableLICM", OptionType::Bool, "false", true, {}},
 	    {"ir.enableStrengthReduction", OptionType::Bool, "false", true, {}},
 	    {"ir.inline", OptionType::Bool, "false", true, {}},
@@ -99,10 +89,6 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"tbc.mode", OptionType::String, "interp", true, {"interp", "jit", "auto"}},
 	    {"tbc.dispatch", OptionType::String, "auto", false, {"auto", "tailcall", "goto", "switch"}},
 	    {"tbc.stackSizeKb", OptionType::Int, "1024", false, {}},
-	    {"tbc.registerAllocator", OptionType::Bool, "true", true, {}},
-	    {"tbc.coalescing", OptionType::Bool, "true", true, {}},
-	    {"tbc.superinstructions", OptionType::Bool, "true", true, {}},
-	    {"tbc.immediates", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableIntrinsics", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enablePostRAPeephole", OptionType::Bool, "true", true, {}},
 	    {"asmjit.enableBranchFusion", OptionType::Bool, "true", true, {}},
@@ -217,6 +203,33 @@ const std::vector<DeprecatedAlias>& deprecatedAliases() {
 	    {"engine.Blob.CacheKey", "engine.cache.key", mapUnchanged},
 	};
 	return aliases;
+}
+
+const std::vector<RemovedOption>& removedOptions() {
+	static constexpr std::string_view onePipeline = "NIR is the only pipeline";
+	static constexpr std::string_view conversion = "the conversion always does this work";
+	static constexpr std::string_view lowering = "the lowering of tbc always does this";
+	static const std::vector<RemovedOption> removed = {
+	    {"tracing.nirTracer", onePipeline},
+	    {"tracing.nirChain", onePipeline},
+	    {"dump.after_tracing", "use dump.after_nir_tracing"},
+	    {"dump.after_ir_creation", "use dump.after_nir_conversion"},
+	    {"ir.disableConstantFolding", conversion},
+	    {"ir.disableAlgebraicSimplification", conversion},
+	    {"ir.disableConstantBranchFolding", conversion},
+	    {"ir.disableEmptyBlockElimination", conversion},
+	    {"ir.disableBlockMerging", conversion},
+	    {"ir.disableDeadCodeElimination", conversion},
+	    {"ir.disableBlockArgumentPruning", conversion},
+	    {"ir.disableAttributeInference", conversion},
+	    {"ir.enableLocalCSE", conversion},
+	    {"tbc.registerAllocator", lowering},
+	    {"tbc.coalescing", lowering},
+	    {"tbc.superinstructions", lowering},
+	    {"tbc.immediates", lowering},
+	    {"engine.compilationStrategy", "the compiler is always tiered; set engine.backend for a single tier"},
+	};
+	return removed;
 }
 
 OptionValue parseOptionValue(const OptionSpec& spec, std::string_view text) {

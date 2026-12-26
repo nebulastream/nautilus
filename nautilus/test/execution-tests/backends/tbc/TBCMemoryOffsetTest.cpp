@@ -2,21 +2,14 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_ptr.hpp"
-#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
-#include <set>
-#include <sstream>
+#include <string>
+#include <vector>
 
-// Covers two tbc backend follow-ups (see
-// src/nautilus/compiler/backends/tbc/README.md, "Follow-ups"): dead-MOV
-// elimination after immediate folding, and LOAD_off/STORE_off memory-offset
-// superinstructions that fuse a single-use `ptr + const` into the
-// load/store. Both are exercised for correctness across dispatch/lowering
-// variants, and their effect on the emitted instruction stream is checked
-// directly via the after_tbc_generation dump.
+// Constant offsets that the tbc lowering folds into loads and stores (LOAD_off/STORE_off), and constants that are both
+// folded into an instruction and read from a register. TBCNirLoweringShapeTest.cpp pins the instructions; here the
+// results are checked on every dispatch mode.
 #ifdef ENABLE_TBC_BACKEND
 
 namespace nautilus::engine {
@@ -98,74 +91,20 @@ val<int64_t> tbcFoldedConstAcrossBlocks(val<int64_t> a) {
 	return r + (a + k);
 }
 
-engine::NautilusEngine tbcEngine(const std::string& dispatch, bool superinstructions, bool immediates) {
+engine::NautilusEngine tbcEngine(const std::string& dispatch) {
 	engine::Options options;
 	options.setOption("engine.backend", std::string("tbc"));
 	options.setOption("tbc.dispatch", dispatch);
-	options.setOption("tbc.superinstructions", superinstructions);
-	options.setOption("tbc.immediates", immediates);
 	return engine::NautilusEngine(options);
-}
-
-std::string readFile(const std::filesystem::path& path) {
-	std::ifstream in(path);
-	std::stringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
-}
-
-// DumpHandler writes under $TMPDIR/dump/<compilation-unit-id>/ with no way
-// to override the location, so snapshot the existing subdirs, run the
-// compilation, then read back the one freshly-created after_tbc_generation
-// dump (mirrors DebugInfoExecutionTest.cpp's approach for MLIR IR dumps).
-std::string dumpTbcCode(bool superinstructions, bool immediates) {
-	const auto dumpRoot = std::filesystem::temp_directory_path() / "dump";
-	std::set<std::filesystem::path> existing;
-	if (std::filesystem::exists(dumpRoot)) {
-		for (const auto& e : std::filesystem::directory_iterator(dumpRoot)) {
-			existing.insert(e.path());
-		}
-	}
-
-	engine::Options options;
-	options.setOption("engine.backend", std::string("tbc"));
-	// the superinstruction and immediate options belong to the 0.3 lowering
-	options.setOption("tracing.nirTracer", false);
-	options.setOption("tbc.superinstructions", superinstructions);
-	options.setOption("tbc.immediates", immediates);
-	options.setOption("dump.after_tbc_generation", true);
-	NautilusEngine engine(options);
-	auto fn = engine.registerFunction(tbcOffsetLoadSum);
-	Record record {1, 2, 3};
-	REQUIRE(fn(&record) == 6);
-
-	std::string content;
-	if (std::filesystem::exists(dumpRoot)) {
-		for (const auto& dir : std::filesystem::directory_iterator(dumpRoot)) {
-			if (existing.count(dir.path()) > 0) {
-				continue;
-			}
-			for (const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
-				if (entry.is_regular_file() && entry.path().extension() == ".tbc") {
-					content += readFile(entry.path());
-				}
-			}
-		}
-	}
-	return content;
 }
 
 } // namespace
 
 TEST_CASE("TBC memory-offset superinstructions produce correct results") {
-	auto reference = tbcEngine("switch", false, false);
-	const std::vector<std::tuple<std::string, bool, bool>> variants = {
-	    {"switch", true, true},   {"goto", true, true},      {"goto", false, true},
-	    {"tailcall", true, true}, {"tailcall", true, false}, {"auto", true, true},
-	};
-	for (const auto& [dispatch, super, imm] : variants) {
-		DYNAMIC_SECTION(dispatch << "_super" << super << "_imm" << imm) {
-			auto alt = tbcEngine(dispatch, super, imm);
+	auto reference = tbcEngine("switch");
+	for (const std::string dispatch : {"goto", "tailcall", "auto"}) {
+		DYNAMIC_SECTION(dispatch) {
+			auto alt = tbcEngine(dispatch);
 
 			auto cLoad = reference.registerFunction(tbcOffsetLoadSum);
 			auto aLoad = alt.registerFunction(tbcOffsetLoadSum);
@@ -226,28 +165,6 @@ TEST_CASE("TBC keeps a folded constant's MOV_imm when an earlier use reads its r
 			}
 		}
 	}
-}
-
-TEST_CASE("TBC memory-offset fusion and dead-MOV elimination fire when enabled") {
-	const auto optimized = dumpTbcCode(/*superinstructions=*/true, /*immediates=*/true);
-	const auto unoptimized = dumpTbcCode(/*superinstructions=*/false, /*immediates=*/false);
-
-	REQUIRE_FALSE(optimized.empty());
-	REQUIRE_FALSE(unoptimized.empty());
-
-	// The fused address computation for the two non-zero-offset fields
-	// (b, c) must show up as LOAD_off, and must not appear at all when the
-	// optimizations are disabled.
-	CHECK(optimized.find("LOAD_off_i64") != std::string::npos);
-	CHECK(unoptimized.find("LOAD_off_i64") == std::string::npos);
-
-	// Fusing away the two pointer adds (and immediate folding + dead-MOV
-	// elimination collapsing their constant materialization) must strictly
-	// shrink the instruction count relative to the unoptimized baseline.
-	auto countLines = [](const std::string& text) {
-		return static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n'));
-	};
-	CHECK(countLines(optimized) < countLines(unoptimized));
 }
 
 } // namespace nautilus::engine

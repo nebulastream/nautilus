@@ -29,6 +29,11 @@ struct PrintLines {
 /// The text form (identical to `print(m)`) and the lines of its objects.
 std::string print(const Module& m, PrintLines& lines);
 
+/// The text form for a dump: a comment names the `region()` of every instruction that is in one (docs/region.md), and a
+/// legend at the end gives the name, the position and the parent of each. Identical to `print(m)` for a module that has
+/// no region table, which the tracer records for `debug`, `perf` and `perf.sample` only.
+std::string printWithRegions(const Module& m);
+
 /// The spelling of a core type ("i64"), or "!ext.t<N>" for an extension type.
 std::string typeName(TypeId t);
 

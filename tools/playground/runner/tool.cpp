@@ -3,9 +3,8 @@
 //   tool --request=FILE --module=FILE --out=DIR --timeout=SECONDS
 //
 // The request (see parseRequest) names what to do and on which backends; the module is NIR text, a NIR image, or, for
-// `input cpp`, the user's translation unit this program was linked with. Unlike the driver of the web UI, which shows
-// the 0.3 pipeline, everything here runs the NIR pipeline. Every backend is served by a child process of its own, so a
-// module that crashes or does not end on one of them is a result, not the end of the request.
+// `input cpp`, the user's translation unit this program was linked with. Every backend is served by a child
+// process of its own, so a module that crashes or does not end on one of them is a result, not the end of the request.
 //
 // Writes `<out>/result.json` and exits with 0 whenever it could say what happened; `error` of the document or of one
 // of its results tells what went wrong.
@@ -515,9 +514,9 @@ Input openInput(const Request& request, const std::string& path) {
 engine::Options engineOptions(const Request& request, const std::string& backend) {
 	engine::Options options;
 	// set below, or what makes the answer the one that was asked for
-	static const std::vector<std::string_view> reserved {
-	    "engine.backend",   "engine.Compilation",   "engine.compilation",     "tracing.nirTracer",
-	    "tracing.nirChain", "engine.logStatistics", "mlir.eager_compilation", "tracing.nirAttributesFile"};
+	static const std::vector<std::string_view> reserved {"engine.backend",         "engine.Compilation",
+	                                                     "engine.compilation",     "engine.logStatistics",
+	                                                     "mlir.eager_compilation", "tracing.nirAttributesFile"};
 	for (const auto& [name, text] : request.options) {
 		const auto& registry = optionRegistry();
 		const auto spec = std::find_if(registry.begin(), registry.end(), [&](const auto& s) { return s.name == name; });

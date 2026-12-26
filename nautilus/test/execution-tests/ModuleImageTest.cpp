@@ -19,7 +19,7 @@ extern "C" int64_t imageTestTriple(int64_t x) noexcept {
 	return 3 * x;
 }
 
-/// The backends that compile NIR: the pseudo-backends of the test harness (legacy, nir-tbc, tbc-jit) are no engines.
+/// The backends that compile NIR: the pseudo-backend `tbc-jit` of the test harness is no engine.
 std::vector<std::string> nirBackends() {
 	std::vector<std::string> result;
 	for (const auto& name : testing::availableBackends()) {

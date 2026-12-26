@@ -2683,13 +2683,13 @@ private:
 		}
 		auto& known = handled_[index];
 		if (known < 0) {
-			known = intrinsics_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target)).has_value();
+			known = intrinsics_.getIntrinsic(target) != nullptr;
 		}
 		return known != 0;
 	}
 	/// Lets the handler of `target` expand the call; false if it declines, and the call is a native one.
 	bool tryHandler(void* target, const nir::SignatureRecord& sig, const CallRecord& record, uint32_t id) {
-		const auto handler = intrinsics_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target));
+		const auto* handler = intrinsics_.getIntrinsic(target);
 		const auto regs = argumentRegisters(sig, record.args);
 		IntrinsicCallContext ctx {cc, regs, std::nullopt};
 		if (!(*handler)(ctx)) {
