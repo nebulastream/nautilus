@@ -258,7 +258,7 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   `validitySum` have two instructions less per iteration, and take as long as before, since their branch is mispredicted):
   - A select of floats is a mask (`emitSelectMask`, `chooseByMask`): `cmpsd`, or `setcc`+`neg`+`movq` for any other
     condition. A branch is faster (up to 4x) only if it is predicted and the loop carries the result, so
-    `markFloatSelects` looks for such a cycle (`isCarried`). `select(c, s + x, s)` is `s + select(c, x, -0.0)`, where only
+    `markFloatSelects` looks for such a cycle (`CarriedSelects.hpp`). `select(c, s + x, s)` is `s + select(c, x, -0.0)`, where only
     the addition waits for the previous iteration (`lowerFactoredSelect`); this is as fast as a predicted branch. Any
     other operation in the cycle, or a condition that depends on it, keeps the branch (`kBranch`). A cycle of nothing but
     selects (`last = select(c, x, last)`) stays a mask, up to 1.5x slower than a predicted branch for each of them.
@@ -286,6 +286,11 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   - `tbz` reaches 32 KB, the other conditional branches 1 MB, and AsmJit throws `InvalidDisplacement` beyond that.
     `A64BranchRangeLegalizationPass` rewrites those that may not reach; it has to stay the last pass.
   - There is no `bt`: `(x >> n) & 1` stays a shift and tests bit 0, and `x & (1 << n)` becomes that.
+- Selects of floats on AArch64 are `fcsel`, and `s + select(c, x, -0.0)` where a loop carries `s` (`markFloatSelects`).
+  Nothing goes back to a branch: that would save the two cycles of the `fcsel` and cost a misprediction. Copies of
+  floats are `mov v.16b`, not `fmov`, because only a copy of the whole register to itself can be removed
+  (`A64PostRAPeepholePass`), and one in a loop is as slow as an addition. Estimates of `llvm-mca -mcpu=...` for a
+  conditional sum, in cycles per row: Neoverse V2 6 -> 2, Apple M1 9 -> 5, Cortex-A55 (in order) 17 -> 20.
 - AArch64 code runs in an x86-64 session under QEMU: `apt-get install qemu-user-static g++-14-aarch64-linux-gnu`, a
   toolchain file with `CMAKE_SYSTEM_NAME Linux`, `CMAKE_SYSTEM_PROCESSOR aarch64`, clang-21 with
   `CMAKE_<LANG>_COMPILER_TARGET aarch64-linux-gnu` (C, CXX, ASM), `CMAKE_CXX_FLAGS_INIT

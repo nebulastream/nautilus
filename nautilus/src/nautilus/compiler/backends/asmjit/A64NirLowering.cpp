@@ -2065,13 +2065,20 @@ private:
 		op == N::Add ? cc.fadd(d, s, chosen) : op == N::Sub ? cc.fsub(d, s, chosen) : cc.fmul(d, s, chosen);
 	}
 
+	/// Copies the whole register: unlike an `fmov`, which clears the upper half, this does nothing if the register
+	/// allocator gives both values the same register, and the peephole pass removes it. An `fmov d0, d0` would cost
+	/// every iteration of a loop that carries the value two cycles.
+	void moveVec(const Vec& dst, const Vec& src) {
+		cc.mov(dst.b16(), src.b16());
+	}
+
 	void emitMove(const AsmReg& dst, Ref src) {
 		if (std::holds_alternative<Vec>(dst)) {
 			const auto d = std::get<Vec>(dst);
 			if (const auto c = constOf(src)) {
 				loadFloatConst(d, *c, typeOfRef(src));
 			} else {
-				cc.fmov(d, regOf(src).as<Vec>());
+				moveVec(d, regOf(src).as<Vec>());
 			}
 		} else {
 			const auto d = std::get<Gp>(dst);
@@ -2403,7 +2410,7 @@ private:
 		} else if (auto* extension = extensions_.ownerOf(dst)) {
 			extension->move(dst, src);
 		} else {
-			cc.fmov(dst.as<Vec>(), src.as<Vec>());
+			moveVec(dst.as<Vec>(), src.as<Vec>());
 		}
 	}
 

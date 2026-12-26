@@ -35,11 +35,10 @@ bool isRemovableSelfMove(const InstNode* inst) noexcept {
 		}
 		return false;
 	}
-	// Intentionally no vector cases: fmov Sd,Sd / fmov Dd,Dd zero the
-	// upper bits of the V register and are therefore NOT pure no-ops.
-	// mov V.16B (kIdMov_v with full 128-bit element) would be safe, but
-	// Nautilus emits fmov (not mov) for Vec copies, so this case never
-	// arises in practice.
+	case Inst::kIdMov_v:
+		// The whole register. fmov Sd,Sd / fmov Dd,Dd and mov Vd.8B zero the
+		// upper bits of the V register and are therefore NOT pure no-ops.
+		return dst.as<Vec>().isVecB16() && src.as<Vec>().isVecB16();
 	default:
 		return false;
 	}

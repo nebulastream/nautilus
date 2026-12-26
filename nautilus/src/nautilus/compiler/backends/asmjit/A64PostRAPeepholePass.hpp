@@ -21,6 +21,8 @@ namespace nautilus::compiler::asmjit {
 ///
 /// Rule 1 allow-list:
 ///   * `mov Xd, Xm` when Xd == Xm (64-bit GPR; encoded as `orr Xd, xzr, Xm`).
+///   * `mov Vd.16b, Vm.16b` when Vd == Vm: the whole register, which is how
+///     the lowering copies floats for this reason.
 ///
 /// Explicitly NOT removed:
 ///   * `mov Wd, Wm` — writes to a W-register zero-extend the upper 32 bits,
