@@ -26,6 +26,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         EnumExecutionTest.cpp
         FunctionPtrExecutionTest.cpp
 		InvokeExceptionExecutionTest.cpp
+        IncrementExecutionTest.cpp
         LiteralOperandExecutionTest.cpp
         ManyLiveValuesExecutionTest.cpp
         NoThrowInferenceIntegrationTest.cpp
