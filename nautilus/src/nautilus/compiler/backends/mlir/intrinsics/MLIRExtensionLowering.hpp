@@ -17,10 +17,7 @@ struct ExtensionLowering {
 	ExtensionValueLowering lowering;
 };
 
-/// Registers the lowerings of a plugin's operations, whose types must be registered with `NirExtensionHooks` before:
-/// for the instructions of the operations, and for the calls of their native fallbacks that a module of the 0.3 tracer
-/// has, where every value of an extension type is the address of a stack slot (04 §3.3) and the lowering is wrapped in
-/// loads and a store.
+/// Registers the lowerings of a plugin's operations, whose types must be registered with `NirExtensionHooks` before.
 void registerExtensionLowerings(const std::vector<ExtensionLowering>& lowerings);
 
 } // namespace nautilus::compiler::mlir

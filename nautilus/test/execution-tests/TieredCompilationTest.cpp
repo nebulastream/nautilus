@@ -46,8 +46,7 @@ TEST_CASE("Tiered Compilation - Tier 0 Executes Correctly") {
 	config.tier1.backend = tier1Backend;
 
 	common::ArenaPool traceArenaPool;
-	common::ArenaPool irArenaPool;
-	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
+	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool);
 	auto engine = NautilusEngine(std::move(tieredJit));
 	auto module = engine.createModule();
 	module.registerFunction("add_one", tieredAddOne);
@@ -84,8 +83,7 @@ TEST_CASE("Tiered Compilation - Background Promotion Completes") {
 	config.tier1.backend = tier1Backend;
 
 	common::ArenaPool traceArenaPool;
-	common::ArenaPool irArenaPool;
-	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
+	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool);
 	auto* jit = tieredJit.get();
 	auto engine = NautilusEngine(std::move(tieredJit));
 	auto module = engine.createModule();
@@ -118,8 +116,7 @@ TEST_CASE("Tiered Compilation - Results Correct After Promotion") {
 	config.tier1.backend = tier1Backend;
 
 	common::ArenaPool traceArenaPool;
-	common::ArenaPool irArenaPool;
-	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
+	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool);
 	auto engine = NautilusEngine(std::move(tieredJit));
 	auto module = engine.createModule();
 	module.registerFunction("add_one", tieredAddOne);
@@ -160,9 +157,7 @@ TEST_CASE("Tiered Compilation - MLIR Tier 1 Generates Machine Code On The Promot
 			}
 
 			common::ArenaPool traceArenaPool;
-			common::ArenaPool irArenaPool;
-			auto tieredJit =
-			    std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool, irArenaPool);
+			auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool);
 			auto* jit = tieredJit.get();
 			auto engine = NautilusEngine(std::move(tieredJit), options);
 			auto module = engine.createModule();
@@ -207,9 +202,7 @@ TEST_CASE("Tiered Compilation - Custom Backend Per Tier") {
 			config.tier1.backend = t1;
 
 			common::ArenaPool traceArenaPool;
-			common::ArenaPool irArenaPool;
-			auto tieredJit =
-			    std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
+			auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool);
 			auto* jit = tieredJit.get();
 			auto engine = NautilusEngine(std::move(tieredJit));
 			auto module = engine.createModule();
@@ -267,8 +260,7 @@ TEST_CASE("Tiered Compilation - Multiple Functions In Module") {
 	config.tier1.backend = tier1Backend;
 
 	common::ArenaPool traceArenaPool;
-	common::ArenaPool irArenaPool;
-	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
+	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool);
 	auto* jit = tieredJit.get();
 	auto engine = NautilusEngine(std::move(tieredJit));
 	auto module = engine.createModule();
@@ -310,8 +302,7 @@ TEST_CASE("Tiered Compilation - Single Tier Mode") {
 	config.backgroundPromotion = false;
 
 	common::ArenaPool traceArenaPool;
-	common::ArenaPool irArenaPool;
-	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
+	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool);
 	auto* jit = tieredJit.get();
 	auto engine = NautilusEngine(std::move(tieredJit));
 	auto module = engine.createModule();
@@ -373,8 +364,7 @@ TEST_CASE("Tiered Compilation - Interpreter Tier 0") {
 	config.tier1.backend = tier1Backend;
 
 	common::ArenaPool traceArenaPool;
-	common::ArenaPool irArenaPool;
-	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
+	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool);
 	auto* jit = tieredJit.get();
 	auto engine = NautilusEngine(std::move(tieredJit));
 	auto module = engine.createModule();

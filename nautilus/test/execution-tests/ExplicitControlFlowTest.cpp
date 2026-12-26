@@ -524,44 +524,20 @@ int64_t cfOwnedReturnRef(int64_t n) {
 // ---- the harness
 // ---------------------------------------------------------------------------------------------------------
 
-/// The engines that trace with the NIR tracer, where every construct is recorded as blocks, and the interpreter.
-std::vector<std::string> nirEngines() {
+/// Every way to run a function: interpreted, and compiled by every backend.
+std::vector<std::string> allEngines() {
 	std::vector<std::string> names {"interpreter"};
 #ifdef ENABLE_TRACING
-	for (const auto& backend : testing::availableBackends()) {
-		if (backend.rfind("legacy-", 0) != 0 && backend.rfind("nir-", 0) != 0) {
-			names.push_back(backend);
-		}
-	}
+	const auto backends = testing::availableBackends();
+	names.insert(names.end(), backends.begin(), backends.end());
 #endif
 	return names;
 }
 
-/// The engines that compile, with the NIR tracer.
+/// The engines that compile.
 std::vector<std::string> tracedEngines() {
-	auto names = nirEngines();
+	auto names = allEngines();
 	names.erase(names.begin());
-	return names;
-}
-
-/// The engines that trace with the 0.3 tracer, where the constructs trace as the native control flow they stand for.
-std::vector<std::string> legacyEngines() {
-	std::vector<std::string> names;
-#ifdef ENABLE_TRACING
-	for (const auto& backend : testing::availableBackends()) {
-		if (backend.rfind("legacy-", 0) == 0) {
-			names.push_back(backend);
-		}
-	}
-#endif
-	return names;
-}
-
-/// Every way to run a function: interpreted, traced by either tracer, on every backend.
-std::vector<std::string> allEngines() {
-	auto names = nirEngines();
-	const auto legacy = legacyEngines();
-	names.insert(names.end(), legacy.begin(), legacy.end());
 	return names;
 }
 
@@ -591,19 +567,19 @@ void checkAgainstOracle(const std::vector<std::string>& engines, val<int64_t> (*
 TEST_CASE("Explicit control flow: If, value If, For, While with Break and Continue", "[explicit-control-flow]") {
 	const std::vector<int64_t> small {-3, 0, 1, 2, 5, 9, 13};
 	SECTION("If") {
-		checkAgainstOracle(nirEngines(), cfIfElse, cfIfElseRef, small);
+		checkAgainstOracle(allEngines(), cfIfElse, cfIfElseRef, small);
 	}
 	SECTION("value If") {
-		checkAgainstOracle(nirEngines(), cfValueIf, cfValueIfRef, {-5, 0, 40, 50, 51, 200});
+		checkAgainstOracle(allEngines(), cfValueIf, cfValueIfRef, {-5, 0, 40, 50, 51, 200});
 	}
 	SECTION("For") {
-		checkAgainstOracle(nirEngines(), cfSumFor, cfSumForRef, small);
+		checkAgainstOracle(allEngines(), cfSumFor, cfSumForRef, small);
 	}
 	SECTION("While with Break in an If") {
-		checkAgainstOracle(nirEngines(), cfWhileBreak, cfWhileBreakRef, {0, 1, 7, 99, 150});
+		checkAgainstOracle(allEngines(), cfWhileBreak, cfWhileBreakRef, {0, 1, 7, 99, 150});
 	}
 	SECTION("For with Continue") {
-		checkAgainstOracle(nirEngines(), cfForContinue, cfForContinueRef, {0, 1, 2, 10});
+		checkAgainstOracle(allEngines(), cfForContinue, cfForContinueRef, {0, 1, 2, 10});
 	}
 	SECTION("operations after Break in the same lambda") {
 		hostEffects = 0;
@@ -611,7 +587,7 @@ TEST_CASE("Explicit control flow: If, value If, For, While with Break and Contin
 		CHECK(hostEffects == 0);
 	}
 	SECTION("nested loops and arms") {
-		checkAgainstOracle(nirEngines(), cfNested, cfNestedRef, {0, 1, 2, 5, 8});
+		checkAgainstOracle(allEngines(), cfNested, cfNestedRef, {0, 1, 2, 5, 8});
 	}
 }
 
@@ -653,29 +629,23 @@ TEST_CASE("Explicit control flow: an arm whose paths all leave makes the rest un
 
 TEST_CASE("Explicit control flow mixed with native control flow", "[explicit-control-flow]") {
 	SECTION("a native if inside an arm") {
-		checkAgainstOracle(nirEngines(), cfNativeIfInArm, cfNativeIfInArmRef, {-1, 0, 3, 5, 10, 11, 40});
+		checkAgainstOracle(allEngines(), cfNativeIfInArm, cfNativeIfInArmRef, {-1, 0, 3, 5, 10, 11, 40});
 	}
 	SECTION("arms that restart after they recorded constructs and regions") {
-		checkAgainstOracle(nirEngines(), cfRestartedChain, cfRestartedChainRef, {-1, 0, 1, 4, 9, 13, 19, 20, 100});
+		checkAgainstOracle(allEngines(), cfRestartedChain, cfRestartedChainRef, {-1, 0, 1, 4, 9, 13, 19, 20, 100});
 	}
 	SECTION("native ifs before and after a construct") {
-		checkAgainstOracle(nirEngines(), cfNativeBeforeAndAfter, cfNativeBeforeAndAfterRef,
+		checkAgainstOracle(allEngines(), cfNativeBeforeAndAfter, cfNativeBeforeAndAfterRef,
 		                   {-10, 0, 4, 7, 50, 101, 1000});
 	}
 	SECTION("a native loop in a loop body") {
-		checkAgainstOracle(nirEngines(), cfNativeLoopInBody, cfNativeLoopInBodyRef, {0, 1, 4, 9});
+		checkAgainstOracle(allEngines(), cfNativeLoopInBody, cfNativeLoopInBodyRef, {0, 1, 4, 9});
 	}
 	SECTION("Break inside a native if of a While body") {
-		checkAgainstOracle(nirEngines(), cfBreakInNativeIf, cfBreakInNativeIfRef, {0, 1, 5, 999, 2000});
+		checkAgainstOracle(allEngines(), cfBreakInNativeIf, cfBreakInNativeIfRef, {0, 1, 5, 999, 2000});
 	}
 	SECTION("a region() inside an arm") {
-		checkAgainstOracle(nirEngines(), cfRegionInArm, cfRegionInArmRef, {-2, 1, 5, 6, 30});
-	}
-	SECTION("the 0.3 tracer traces the constructs as native control flow") {
-		checkAgainstOracle(legacyEngines(), cfNativeIfInArm, cfNativeIfInArmRef, {-1, 3, 5, 11});
-		checkAgainstOracle(legacyEngines(), cfWhileBreak, cfWhileBreakRef, {0, 7, 150});
-		checkAgainstOracle(legacyEngines(), cfForContinue, cfForContinueRef, {0, 1, 10});
-		checkAgainstOracle(legacyEngines(), cfValueIf, cfValueIfRef, {-5, 40, 200});
+		checkAgainstOracle(allEngines(), cfRegionInArm, cfRegionInArmRef, {-2, 1, 5, 6, 30});
 	}
 }
 

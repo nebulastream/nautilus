@@ -2,7 +2,6 @@
 #include "nautilus/compiler/backends/mlir/JITCompiler.hpp"
 #include "fmt/format.h"
 #include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
-#include "nautilus/compiler/backends/mlir/MLIRLoweringProvider.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include <llvm/Support/Error.h>
 #include <mlir/ExecutionEngine/OptUtils.h>

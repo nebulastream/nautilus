@@ -11,7 +11,7 @@
 #include <type_traits>
 
 // The methods of `val<vec<T>>` as portable C++. They define what the methods compute: vector.cpp calls them outside of
-// a trace, and the 0.3 tracer, whose IR has no vectors, records calls of them. Compiled code has the operations of
+// a trace. Compiled code has the operations of
 // vector/VectorOps.hpp instead and gives the same bits, apart from the sign and the payload of a NaN.
 
 namespace nautilus::simd {

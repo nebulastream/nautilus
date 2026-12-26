@@ -16,7 +16,7 @@ namespace {
 class CachingCompiler final : public compiler::JITCompiler {
 public:
 	explicit CachingCompiler(const engine::Options& options)
-	    : cache_(std::make_shared<detail::Cache>(options)), compiler_(options, tracePool_, irPool_) {
+	    : cache_(std::make_shared<detail::Cache>(options)), compiler_(options, tracePool_) {
 		compiler_.setCache(cache_);
 	}
 	~CachingCompiler() override {
@@ -62,7 +62,6 @@ public:
 private:
 	std::shared_ptr<detail::Cache> cache_;
 	common::ArenaPool tracePool_;
-	common::ArenaPool irPool_;
 	compiler::TieredJITCompiler compiler_; // destroyed first: ends the promotions, which use the caches
 };
 

@@ -15,8 +15,8 @@ namespace nautilus::tracing {
  * Nodes and child-pointer storage are allocated from a caller-supplied Arena rather than
  * individually via `make_unique`, so appending to the trie amortises to a bump-pointer
  * allocation instead of a `malloc` per node. Callers must pass the same Arena that backs the
- * data structure(s) the resulting node pointers end up referenced by (e.g. an ExecutionTrace's
- * Operations), so that node addresses -- which are handed out and compared/hashed by identity --
+ * data structure(s) the resulting node pointers end up referenced by (e.g. a trace's
+ * snapshots), so that node addresses -- which are handed out and compared/hashed by identity --
  * stay valid for as long as those references are needed, instead of only for the lifetime of the
  * trie's owner.
  *

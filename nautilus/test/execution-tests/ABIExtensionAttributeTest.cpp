@@ -26,7 +26,7 @@ namespace {
 // whether the entry function is entitled to trust that it did. AAPCS64 leaves
 // the bits above a narrow argument unspecified; Darwin AArch64 and x86-64 SysV
 // require the caller to extend. Mirrors callerExtendsNarrowArguments() in
-// MLIRLoweringProvider.cpp -- annotating parameters on AAPCS64 makes the callee
+// MLIRNirLowering.cpp -- annotating parameters on AAPCS64 makes the callee
 // read register bits nothing ever set, which is a wrong-answer bug and not a
 // missed optimization.
 #if defined(__aarch64__) && !defined(__APPLE__)

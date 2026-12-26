@@ -214,7 +214,6 @@ TEST_CASE("Execution Benchmark") {
 		Options op;
 		op.setOption("engine.backend", std::string("asmjit"));
 		op.setOption("ir.enableLICM", true);
-		op.setOption("ir.enableLocalCSE", true);
 		op.setOption("asmjit.enableBranchFusion", true);
 		op.setOption("asmjit.enableConstFolding", true);
 		op.setOption("asmjit.enableSelectCmov", true);
@@ -226,7 +225,6 @@ TEST_CASE("Execution Benchmark") {
 		Options op;
 		op.setOption("engine.backend", std::string("tbc"));
 		op.setOption("ir.enableLICM", true);
-		op.setOption("ir.enableLocalCSE", true);
 		op.setOption("tbc.mode", std::string("interp"));
 		configs.emplace_back("tbc_interp", op);
 	}
@@ -235,7 +233,6 @@ TEST_CASE("Execution Benchmark") {
 		Options op;
 		op.setOption("engine.backend", std::string("tbc"));
 		op.setOption("ir.enableLICM", true);
-		op.setOption("ir.enableLocalCSE", true);
 		op.setOption("tbc.mode", std::string("jit"));
 		configs.emplace_back("tbc_jit", op);
 	}

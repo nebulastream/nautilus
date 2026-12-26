@@ -29,9 +29,9 @@
 #include <span>
 #include <stdexcept>
 
-// The x86-64 lowering of SSA NIR (docs/plans/nautilus-0.4/05-backends.md §4, M4.4): the instruction selection of the
-// 0.3 lowering over AsmJit's `Compiler` and register allocator, reading the module's flat arrays instead of an
-// `IRGraph`. Every per-value side table is an array indexed by the value id of the function.
+// The x86-64 lowering of SSA NIR (docs/plans/nautilus-0.4/05-backends.md §4, M4.4): the instruction selection over
+// AsmJit's `Compiler` and register allocator, which reads the module's flat arrays. Every per-value side table is an
+// array indexed by the value id of the function.
 //
 // Integers live in 64-bit virtual registers and are not kept extended: an operation on a narrower type leaves garbage
 // above its width, and each consumer that reads more than the low bits (division, right shifts, widening casts, calls,
@@ -3837,13 +3837,13 @@ private:
 		}
 		auto& known = handled_[index];
 		if (known < 0) {
-			known = intrinsics_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target)).has_value();
+			known = intrinsics_.getIntrinsic(target) != nullptr;
 		}
 		return known != 0;
 	}
 	/// Lets the handler of `target` expand the call; false if it declines, and the call is a native one.
 	bool tryHandler(void* target, const nir::SignatureRecord& sig, const CallRecord& record, uint32_t id) {
-		const auto handler = intrinsics_.getIntrinsic(ir::IntrinsicRegistry::instance().lookup(target));
+		const auto* handler = intrinsics_.getIntrinsic(target);
 		const auto regs = argumentRegisters(sig, record.args);
 		IntrinsicCallContext ctx {cc, regs, std::nullopt};
 		if (!(*handler)(ctx)) {

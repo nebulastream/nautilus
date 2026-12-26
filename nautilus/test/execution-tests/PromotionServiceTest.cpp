@@ -96,7 +96,7 @@ public:
 	}
 
 	std::unique_ptr<compiler::Executable>
-	compile(const std::shared_ptr<compiler::ir::IRGraph>& ir, const compiler::DumpHandler& dumpHandler,
+	compile(const compiler::CompilationUnit& unit, const compiler::DumpHandler& dumpHandler,
 	        const engine::Options& options, compiler::CompilationStatistics* statistics,
 	        const compiler::nirbackend::CancellationToken* cancellation) const override {
 		static std::atomic<int> clock {0};
@@ -111,18 +111,12 @@ public:
 			break;
 		}
 		probe_->gate.wait(cancellation);
-		auto executable = delegate().compile(ir, dumpHandler, options, statistics, cancellation);
+		auto executable = delegate().compile(unit, dumpHandler, options, statistics, cancellation);
 		(executable ? probe_->completed : probe_->cancelled).fetch_add(1);
 		return executable;
 	}
 	[[nodiscard]] compiler::ExceptionPropagationMode getExceptionPropagationMode() const override {
 		return delegate().getExceptionPropagationMode();
-	}
-	[[nodiscard]] compiler::IROptimizationLevel irOptimizationLevel() const override {
-		return delegate().irOptimizationLevel();
-	}
-	[[nodiscard]] bool compilesNir() const override {
-		return true;
 	}
 
 private:
@@ -153,7 +147,7 @@ bool eventually(Predicate predicate, std::chrono::milliseconds timeout = 10s) {
 	return true;
 }
 
-/// An engine with a tiered compiler of the given tiers, and the arena pools it needs to outlive.
+/// An engine with a tiered compiler of the given tiers, and the arena pool it needs to outlive.
 struct Fixture {
 	Fixture(const std::string& tier0, const std::string& tier1, int threads, std::optional<int> maxQueued = {},
 	        engine::PromotionPolicy policy = engine::PromotionPolicy::eager, Options options = Options(),
@@ -168,7 +162,7 @@ struct Fixture {
 		config.policy = policy;
 		config.promotionDelay = delay;
 		config.optimizeTier0 = optimizeTier0;
-		auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool, irArenaPool);
+		auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool);
 		jit = tieredJit.get();
 		engine = std::make_unique<NautilusEngine>(std::move(tieredJit), options);
 	}
@@ -186,7 +180,6 @@ struct Fixture {
 	}
 
 	common::ArenaPool traceArenaPool;
-	common::ArenaPool irArenaPool;
 	compiler::TieredJITCompiler* jit = nullptr;
 	std::unique_ptr<NautilusEngine> engine;
 };

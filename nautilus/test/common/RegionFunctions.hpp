@@ -5,11 +5,9 @@
 
 /// Fixtures for the region golden traces (test/data/region-tests).
 ///
-/// Every region() call site records the position it was written at (docs/region.md), but
-/// the golden dumps deliberately omit it: the tracing tests print with
-/// log::options::setLogSourceLocations(false), so a path from the build machine and a
-/// column from the compiler never reach a checked-in file. Editing this file therefore
-/// does not invalidate the dumps -- only changing what a fixture *traces* does.
+/// The dumps show that a region leaves no blocks of its own in the trace. The position a region() call site records
+/// (docs/region.md) is not part of them, so editing this file does not invalidate the dumps -- only changing what a
+/// fixture *traces* does.
 namespace nautilus::engine {
 
 /// The simplest region there is: a name, a location, and one traced operation inside.

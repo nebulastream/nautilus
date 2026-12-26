@@ -139,7 +139,7 @@ struct ModuleState {
 	/// modules it calls.
 	std::shared_ptr<void> link;
 	/// What `saveModule` and `explain()` read of the compile: the NIR the module was compiled from and the result of
-	/// the eligibility scan. Null for a module without NIR (the 0.3 pipeline, an interpreted module). Set once, before
+	/// the eligibility scan. Null for a module without NIR (an interpreted module). Set once, before
 	/// the module is returned.
 	std::shared_ptr<const persist::Persistence> persistence;
 	/// The options the module was compiled with, for `saveArtifact`. Set together with `persistence`.

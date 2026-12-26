@@ -1,0 +1,54 @@
+#pragma once
+
+#include "nautilus/nir/Module.hpp"
+#include "nautilus/tracing/Types.hpp"
+
+/// The types of the tracing interface in NIR (docs/plans/nautilus-0.4/01-tracing-frontend.md §6). This namespace is not
+/// `nautilus::tracing::nir` so that `nir::` keeps meaning the IR library.
+namespace nautilus::tracing::nirtrace {
+
+/// What `Type` means in NIR: the width of the type and, where an operation depends on it, the signedness.
+struct TypeInfo {
+	::nautilus::nir::TypeId id;
+	bool isSigned;
+	bool isFloat;
+};
+TypeInfo extensionTypeInfo(Type type); // throws for a value that is no type
+inline TypeInfo typeInfo(Type type) {
+	using ::nautilus::nir::TypeId;
+	switch (type) {
+	case Type::v:
+		return {TypeId::Void, false, false};
+	case Type::b:
+		return {TypeId::Bool, false, false};
+	case Type::i8:
+		return {TypeId::I8, true, false};
+	case Type::i16:
+		return {TypeId::I16, true, false};
+	case Type::i32:
+		return {TypeId::I32, true, false};
+	case Type::i64:
+		return {TypeId::I64, true, false};
+	case Type::ui8:
+		return {TypeId::I8, false, false};
+	case Type::ui16:
+		return {TypeId::I16, false, false};
+	case Type::ui32:
+		return {TypeId::I32, false, false};
+	case Type::ui64:
+		return {TypeId::I64, false, false};
+	case Type::f32:
+		return {TypeId::F32, false, true};
+	case Type::f64:
+		return {TypeId::F64, false, true};
+	case Type::ptr:
+		return {TypeId::Ptr, false, false};
+	}
+	return extensionTypeInfo(type);
+}
+
+/// The type word of `type` at a native boundary (13 §4.5.1): narrow integers carry the extension their signedness
+/// implies.
+::nautilus::nir::TypeWord typeWord(Type type);
+
+} // namespace nautilus::tracing::nirtrace

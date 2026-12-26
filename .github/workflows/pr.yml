@@ -453,7 +453,7 @@ jobs:
       - name: cmake
         shell: bash
         run: |
-          # NIR is built next to the 0.3 pipeline and does not need a backend, so no MLIR.
+          # NIR does not need a backend, so no MLIR.
           cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DENABLE_MLIR_BACKEND=OFF -DENABLE_FUZZER_REPLAY=ON -G Ninja -S . -B build
       - name: build
         shell: bash

@@ -8,9 +8,8 @@
 // (computed goto, GCC/Clang) and "switch" (portable). "auto" — the default —
 // picks the strongest one the build supports, and unavailable requests
 // silently degrade. forEachBackend only exercises the default, so this test
-// pins that every skin and every lowering-option combination produce results
-// identical to the plain switch/no-optimization reference across a range of
-// inputs and opcode families.
+// pins that every skin produces results identical to the switch skin across a
+// range of inputs and opcode families.
 #ifdef ENABLE_TBC_BACKEND
 
 namespace nautilus::engine {
@@ -66,46 +65,20 @@ val<int64_t> tbcModBit(val<int64_t> a, val<int64_t> b) {
 	return m + (a & b) + (a | b) + (a ^ b);
 }
 
-engine::NautilusEngine tbcEngine(const std::string& dispatch, bool superinstructions, bool immediates,
-                                 bool coalescing) {
+engine::NautilusEngine tbcEngine(const std::string& dispatch) {
 	engine::Options options;
 	options.setOption("engine.backend", std::string("tbc"));
-	options.setOption("tracing.nirTracer", false); // only the lowering of the 0.3 IR reads the three below
 	options.setOption("tbc.dispatch", dispatch);
-	options.setOption("tbc.superinstructions", superinstructions);
-	options.setOption("tbc.immediates", immediates);
-	options.setOption("tbc.coalescing", coalescing);
 	return engine::NautilusEngine(options);
 }
-
-struct Variant {
-	std::string dispatch;
-	bool super;
-	bool imm;
-	bool coalesce;
-	std::string name() const {
-		return dispatch + (super ? "_superinstructions" : "") + (imm ? "_immediates" : "") +
-		       (coalesce ? "_coalescing" : "");
-	}
-};
 
 } // namespace
 
 TEST_CASE("TBC dispatch modes produce identical results") {
-	// Reference: portable switch skin with every lowering optimization off.
-	auto reference = tbcEngine("switch", false, false, false);
-	// Every (dispatch, superinstructions, immediates, coalescing) combination
-	// must match the reference. The kernels contain constant right operands
-	// (i + 1, b + 7, x - 100, …) and compare-fed branches, so immediate
-	// folding and compare-and-branch fusion are actually exercised.
-	const std::vector<Variant> variants = {
-	    {"switch", true, true, true},   {"goto", false, false, false},     {"goto", true, true, true},
-	    {"tailcall", true, true, true}, {"tailcall", false, false, false}, {"auto", true, true, true},
-	    {"auto", true, false, true},    {"auto", false, true, false},
-	};
-	for (const auto& variant : variants) {
-		DYNAMIC_SECTION(variant.name()) {
-			auto alt = tbcEngine(variant.dispatch, variant.super, variant.imm, variant.coalesce);
+	auto reference = tbcEngine("switch");
+	for (const std::string dispatch : {"goto", "tailcall", "auto"}) {
+		DYNAMIC_SECTION(dispatch) {
+			auto alt = tbcEngine(dispatch);
 
 			auto cArith = reference.registerFunction(tbcArith);
 			auto aArith = alt.registerFunction(tbcArith);

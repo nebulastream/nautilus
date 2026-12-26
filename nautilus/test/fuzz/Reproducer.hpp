@@ -5,8 +5,6 @@
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/nir/Image.hpp"
 #include "nautilus/persist/ImageLoading.hpp"
-#include "nautilus/tracing/TraceContext.hpp"
-#include "nautilus/tracing/nir/NirTrace.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
 #include <array>
 #include <cmath>
@@ -135,16 +133,13 @@ inline std::string optionText(const engine::OptionValue& value) {
 	    value);
 }
 
-/// The pre-SSA image of @p kernel under @p options, with the callees named. The tracer is the one the peer uses: the
-/// NIR tracer, or for the NIR chain the 0.3 tracer whose trace is mapped to NIR.
+/// The pre-SSA image of @p kernel under @p options, with the callees named.
 template <typename Kernel>
-std::vector<uint8_t> preSSAImage(const Kernel& kernel, const engine::Options& options, bool legacyTracer) {
+std::vector<uint8_t> preSSAImage(const Kernel& kernel, const engine::Options& options) {
 	std::list<compiler::CompilableFunction> functions;
 	functions.emplace_back("execute", engine::details::createFunctionWrapper(kernel));
 	common::Arena arena;
-	nir::Module module = legacyTracer
-	                         ? tracing::nirtrace::toPreSSA(*tracing::TraceContext::Trace(functions, options, arena))
-	                         : tracing::nirtrace::NirTracer::Trace(functions, options, arena).module;
+	nir::Module module = tracing::nirtrace::NirTracer::Trace(functions, options, arena).module;
 	persist::namePointers(module, [](const void* address) { return CalleeSymbols::instance().name(address); }, false);
 	return nir::writeImage(module);
 }
@@ -181,7 +176,7 @@ inline void writeReproducer(const Reproducer& reproducer, const std::string& sig
 /// Keeps the reproducer of the peer @p config for the input being checked, and writes it (see writeReproducer). Called
 /// before the peer compiles the kernel, so there is one for a compile that throws as well.
 template <typename Config, typename Kernel, typename T, size_t M, typename Expected, typename... Args>
-void captureReproducer(const Config& config, bool legacyTracer, const Kernel& kernel, const std::array<T, M>& memory,
+void captureReproducer(const Config& config, const Kernel& kernel, const std::array<T, M>& memory,
                        const std::tuple<Args...>& args, const Expected& expected, bool throws) {
 	if (reproducerPrefix().empty()) {
 		return;
@@ -192,12 +187,9 @@ void captureReproducer(const Config& config, bool legacyTracer, const Kernel& ke
 	}
 	Reproducer reproducer;
 	reproducer.backend = config.backend;
-	const bool chain = config.backend == "nir-tbc" || config.backend == "nir-tbc-jit";
-	if (chain || config.backend == "tbc-jit") {
+	if (config.backend == "tbc-jit") {
 		reproducer.backend = "tbc";
-		if (config.backend != "nir-tbc") {
-			options.setOption("tbc.mode", std::string("jit"));
-		}
+		options.setOption("tbc.mode", std::string("jit"));
 	} else if (config.promotes) {
 		// tier 0 is a peer of its own, and the peers are checked in order: what is left to disagree is tier 1
 #if defined(ENABLE_MLIR_BACKEND)
@@ -210,11 +202,9 @@ void captureReproducer(const Config& config, bool legacyTracer, const Kernel& ke
 	}
 	if (config.backend == "interpreter") {
 		reproducer.unavailable = "the interpreter runs the C++ of the kernel; it has no trace";
-	} else if (legacyTracer && !chain) {
-		reproducer.unavailable = "the peer runs the 0.3 pipeline (tracing.nirTracer=false), which has no NIR";
 	} else {
 		try {
-			reproducer.image = preSSAImage(kernel, options, legacyTracer);
+			reproducer.image = preSSAImage(kernel, options);
 			reproducer.call = callAsJson(memory, args, expected, throws);
 		} catch (const std::exception& e) {
 			const std::string what = e.what();

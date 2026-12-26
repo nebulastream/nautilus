@@ -30,7 +30,7 @@ public:
 	///        not in this set is reported as NativeUnwind: it never touches
 	///        the ExceptionFrame machinery, so it is safe to call directly.
 	/// @param owner what the generated code points into and so must outlive it: the NIR module of the lowering (its
-	///        data objects), null for code lowered from the 0.3 IR.
+	///        data objects), or null.
 	AsmJitExecutable(std::shared_ptr<::asmjit::JitRuntime> runtime, void* basePtr,
 	                 std::unordered_map<std::string, void*> jitPtrs,
 	                 std::unordered_set<std::string> functionsNeedingCapture,

@@ -64,26 +64,6 @@ using TracedArgs = std::array<TracedValue<T>, N>;
  *     handling here: producing the correct two's-complement result for
  *     `+ - * unary-` is exactly the behavior under test.
  */
-/// Whether the program being traced on this thread may write its If/Loop/While nodes with the explicit constructs. The
-/// peers that trace with the 0.3 tracer run the constructs as native control flow, which that tracer explores
-/// exponentially for nested loops, so they trace the native form of the same program instead.
-inline bool& explicitControlFlowAllowed() {
-	static thread_local bool allowed = true;
-	return allowed;
-}
-
-struct ExplicitControlFlowGuard {
-	explicit ExplicitControlFlowGuard(bool allowed) : previous(explicitControlFlowAllowed()) {
-		explicitControlFlowAllowed() = allowed;
-	}
-	~ExplicitControlFlowGuard() {
-		explicitControlFlowAllowed() = previous;
-	}
-	ExplicitControlFlowGuard(const ExplicitControlFlowGuard&) = delete;
-	ExplicitControlFlowGuard& operator=(const ExplicitControlFlowGuard&) = delete;
-	bool previous;
-};
-
 namespace detail {
 
 template <typename T>
@@ -252,8 +232,7 @@ struct TracedEvalContext {
 	val<T*> lastPtr; // basePtr + (BUFFER_ELEMS - 1), precomputed once
 	/// Which If/Loop/While nodes are written with the explicit constructs of nautilus/control_flow.hpp instead of
 	/// native control flow: 0 none, 1 all, 2 the nodes with an odd index (mixed with native ones, which also nest in
-	/// the arms). Derived from the program, so every backend traces the same shape; the 0.3 tracer peers trace the
-	/// constructs as native control flow and are a differential reference for them.
+	/// the arms). Derived from the program, so every backend traces the same shape.
 	int explicitMode = 0;
 	[[nodiscard]] bool useExplicit(int idx) const {
 		return explicitMode == 1 || (explicitMode == 2 && (idx & 1) != 0);
@@ -395,9 +374,7 @@ TracedEvalContext<T> makeEvalContext(const Ast& ast, val<T*> basePtr, OutlinedFu
 	TracedEvalContext<T> ctx;
 	ctx.basePtr = basePtr;
 	ctx.lastPtr = basePtr + static_cast<int32_t>(BUFFER_ELEMS - 1);
-	ctx.explicitMode = !explicitControlFlowAllowed()
-	                       ? 0
-	                       : static_cast<int>((static_cast<size_t>(ast.root + 1) * 7 + ast.nodes.size()) % 3);
+	ctx.explicitMode = static_cast<int>((static_cast<size_t>(ast.root + 1) * 7 + ast.nodes.size()) % 3);
 	ctx.outlined = outlined;
 	return ctx;
 }

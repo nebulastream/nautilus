@@ -111,8 +111,7 @@ std::vector<uint8_t> saveImpl(const engine::CompiledModule& compiled, const Symb
 	const auto state = compiled.getState();
 	const auto& persistence = state->persistence;
 	if (persistence == nullptr || persistence->module == nullptr) {
-		throw ImageError("", "the module has no NIR to save: it was compiled with the 0.3 pipeline "
-		                     "(tracing.nirTracer=false) or runs interpreted");
+		throw ImageError("", "the module has no NIR to save: it runs interpreted");
 	}
 	return persist::writeModule(
 	    persist::selfContained(*persistence->module, std::static_pointer_cast<link::ModuleHandle>(state->link)), namer);

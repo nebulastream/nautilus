@@ -49,16 +49,11 @@ val<int32_t> linkChecked(val<int32_t> x) {
 	return x + 1;
 }
 
-/// The backends whose pipeline handles imports: every one that runs the NIR tracer (the pseudo-backends of the 0.3
-/// tracer do not), and the interpreter.
+/// Every backend, and the interpreter.
 std::vector<std::string> linkBackends() {
 	std::vector<std::string> names {"interpreter"};
-	for (const auto& name : testing::availableBackends()) {
-		if (name.starts_with("legacy-") || name.starts_with("nir-")) {
-			continue;
-		}
-		names.push_back(name);
-	}
+	const auto backends = testing::availableBackends();
+	names.insert(names.end(), backends.begin(), backends.end());
 	return names;
 }
 
@@ -369,8 +364,7 @@ TEST_CASE("Modules - the promotion of an exporter is seen by its importers") {
 	config.tier0.backend = tier0;
 	config.tier1.backend = tier1;
 	common::ArenaPool traceArenaPool;
-	common::ArenaPool irArenaPool;
-	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
+	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool);
 	auto engine = NautilusEngine(std::move(tieredJit));
 
 	auto library = compileLibrary(engine);
@@ -411,8 +405,7 @@ TEST_CASE("Modules - calls run while the exporter is promoted") {
 	config.tier0.backend = tier0;
 	config.tier1.backend = tier1;
 	common::ArenaPool traceArenaPool;
-	common::ArenaPool irArenaPool;
-	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool, irArenaPool);
+	auto tieredJit = std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool);
 	auto engine = NautilusEngine(std::move(tieredJit));
 
 	auto library = compileLibrary(engine);

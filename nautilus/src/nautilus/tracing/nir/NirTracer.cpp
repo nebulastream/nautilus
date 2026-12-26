@@ -11,8 +11,8 @@
 #include "nautilus/nir/Builder.hpp"
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
-#include "nautilus/tracing/nir/NirTrace.hpp"
 #include "nautilus/tracing/nir/SessionState.hpp"
+#include "nautilus/tracing/nir/TypeMapping.hpp"
 #include "nautilus/tracing/tag/SourceLocationResolver.hpp"
 #include <algorithm>
 #include <array>
@@ -30,7 +30,7 @@ namespace nir = ::nautilus::nir;
 using NOp = nir::Op;
 using nir::TypeId;
 
-// Thread-local tracer object, like TraceContext's.
+// Thread-local tracer object.
 static thread_local NirTracer nirTracer;
 
 namespace {
@@ -648,6 +648,8 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	setFoldStaticConstants(options.getOptionOrDefault("engine.foldStaticConstants", true));
 	unwindPaused_ = options.getOptionOrDefault("tracing.unwindPausedPasses", false);
 	continueAfterMerge_ = options.getOptionOrDefault("tracing.continueAfterMerge", true);
+	recordCopySites_ = options.getOptionOrDefault("dump.copySites", false);
+	copyTags_.clear();
 	forceRestarts_ = options.getOptionOrDefault("tracing.forceConstructRestarts", false);
 	loops_.clear();
 	diagnosticsMode_ = diagnosticsMode(options);
@@ -721,7 +723,16 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		session.emitFunction(index, currentFunction.getName(), trace, exported);
 	}
 	session.finish();
-	NirTraceResult result {std::move(session.module), stats_, {}};
+	NirTraceResult result {std::move(session.module), stats_, {}, {}};
+	for (const Tag* tag : copyTags_) {
+		auto& stack = result.copySites.emplace_back();
+		for (const Tag* node = tag; node != nullptr && node->getParent() != nullptr; node = node->getParent()) {
+			stack.push_back(node->getContent());
+		}
+		// the recorder appends frames innermost first, so the leaf of a tag is its outermost frame
+		std::reverse(stack.begin(), stack.end());
+	}
+	copyTags_.clear();
 	{
 		const auto maxPasses = maxPasses_;
 		const auto maxReplayed = maxReplayed_;
@@ -815,7 +826,7 @@ void NirTracer::endPass() {
 
 // The tag of an operation is the chain of return addresses between the scope's root and the operation, so it includes
 // the address in this function the body is called from; peeling the loop below would give the first pass another
-// call site than the later ones (see TraceContext::runScope).
+// call site than the later ones.
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC push_options
 #pragma GCC optimize("no-peel-loops")
@@ -1305,6 +1316,9 @@ TypedValueRef& NirTracer::traceCopy(const TypedValueRef& ref) {
 		return follow();
 	}
 	++(explicitCopy ? session_->stats_.copiesExplicit : session_->stats_.copiesConstruct);
+	if (session_->recordCopySites_) [[unlikely]] {
+		session_->copyTags_.push_back(state->tagRecorder.createTag());
+	}
 	auto tag = recordSnapshot();
 	auto& trace = state->trace;
 	const auto first = trace.nextId();

@@ -212,7 +212,7 @@ ModuleExplanation CompiledModule::explain() const {
 			}
 		}
 	} else {
-		report.persistability.status = "no NIR kept (the module is interpreted or compiled with the 0.3 pipeline)";
+		report.persistability.status = "no NIR kept (the module is interpreted)";
 	}
 
 	// The tiers: a module with a promotion has two, whose backends the promotion remembers; any other has the one it

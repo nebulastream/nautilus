@@ -194,7 +194,7 @@ public:
 	/// Appends a `br` to `target` (a jump a replay passes through) to the current block.
 	uint32_t addJump(uint32_t target, const Snapshot* snapshot);
 
-	/// Splits the block of record `op` there and joins the tail with the current block's path; see ExecutionTrace.
+	/// Splits the block of record `op` there and joins the tail with the current block's path.
 	uint32_t processControlFlowMerge(uint32_t op);
 
 	// ---- checkpoints (optimistic recording of explicit constructs, 01 §5.2) ------------------------------------

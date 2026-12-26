@@ -1318,12 +1318,9 @@ TEST_CASE("Vector Interpreter Test") {
 #ifdef ENABLE_TRACING
 TEST_CASE("Vector Compiler Test") {
 	for (const auto& backend : nautilus::testing::availableBackends()) {
-		// The 0.3 tracer rejects vectors, which "The 0.3 tracer rejects vectors" checks (VectorValueTest.cpp).
-		if (!backend.starts_with("nir-") && !backend.starts_with("legacy-")) {
-			DYNAMIC_SECTION(backend) {
-				auto engine = nautilus::testing::makeEngine(backend);
-				vectorTests(engine);
-			}
+		DYNAMIC_SECTION(backend) {
+			auto engine = nautilus::testing::makeEngine(backend);
+			vectorTests(engine);
 		}
 	}
 }

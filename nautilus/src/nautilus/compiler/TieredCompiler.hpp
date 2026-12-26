@@ -108,12 +108,11 @@ namespace nautilus::compiler {
  */
 class TieredJITCompiler : public JITCompiler {
 public:
-	/// Construct a tiered compiler that draws tier-0 trace arenas from
-	/// @p traceArenaPool and IR-graph arenas from @p irArenaPool.  Both pools
-	/// are internally synchronized and must outlive the compiler.
-	TieredJITCompiler(engine::Options options, common::ArenaPool& traceArenaPool, common::ArenaPool& irArenaPool);
+	/// Construct a tiered compiler that draws trace arenas from
+	/// @p traceArenaPool, which must outlive the compiler.
+	TieredJITCompiler(engine::Options options, common::ArenaPool& traceArenaPool);
 	TieredJITCompiler(engine::Options options, engine::TieredCompilationConfig config,
-	                  common::ArenaPool& traceArenaPool, common::ArenaPool& irArenaPool);
+	                  common::ArenaPool& traceArenaPool);
 	~TieredJITCompiler() override;
 
 	/// Makes every later compile go through @p cache. Called once, before the first compile.
@@ -129,7 +128,7 @@ public:
 	/**
 	 * @brief Compile tier-0 into @p state and queue the background tier-1 promotion.
 	 *
-	 * The IR produced for tier-0 is handed directly to the promotion for this
+	 * The unit produced for tier-0 is handed directly to the promotion for this
 	 * module -- no compiler-level cache is shared between calls, so concurrent
 	 * compileModule() invocations on a single shared compiler are race-free.
 	 * With the policy `eager` the job is queued right after conversion, before
@@ -177,11 +176,11 @@ private:
 	                   const std::shared_ptr<engine::details::ModuleState>& state) const;
 	[[nodiscard]] std::shared_ptr<CacheRequest> beginRequest(const std::list<CompilableFunction>& functions,
 	                                                         const engine::ModuleOptions& moduleOptions) const;
-	/// The part of a compile with a cache after conversion. @p graph is what the front end made of @p module, with the
+	/// The part of a compile with a cache after conversion. @p unit is what the front end made of @p module, with the
 	/// statistics @p front, or null if the module was found before tracing.
 	void compileConverted(const std::shared_ptr<CacheRequest>& request,
 	                      const std::shared_ptr<const persist::Persistence>& module,
-	                      const std::shared_ptr<ir::IRGraph>& graph, const CompilationStatistics& front,
+	                      const std::shared_ptr<const CompilationUnit>& unit, const CompilationStatistics& front,
 	                      const engine::ModuleOptions& moduleOptions,
 	                      const std::shared_ptr<engine::details::ModuleState>& state) const;
 
@@ -193,30 +192,25 @@ private:
 		/// promotion runs them.
 		bool latencyCritical = false;
 	};
-	/// Called with the converted graph, before the tier backend compiles it. It may still change the plan.
-	using GraphReady = std::function<void(const std::shared_ptr<ir::IRGraph>&, TierPlan&)>;
-	/// Makes the graph a tier compiles: traces and converts the functions of a module, or wraps the module of a loaded
+	/// Called with the converted unit, before the tier backend compiles it. It may still change the plan.
+	using UnitReady = std::function<void(const std::shared_ptr<const CompilationUnit>&, TierPlan&)>;
+	/// Makes the unit a tier compiles: traces and converts the functions of a module, or wraps the module of a loaded
 	/// image. The statistics are null when the caller does not collect them.
-	using Frontend = std::function<std::shared_ptr<ir::IRGraph>(CompilationStatistics*, IROptimizationLevel)>;
+	using Frontend = std::function<std::shared_ptr<const CompilationUnit>(CompilationStatistics*)>;
 
 	/**
 	 * @brief Trace and compile @p functions as @p plan says.
 	 *
-	 * @p optimization is how much of the IR optimization pipeline runs before
-	 * the graph is compiled; the caller decides it from every backend that
-	 * will compile this graph, the promotion target included, since the graph
-	 * is traced once and shared between the tiers.
-	 * @p graphReady, if set, is called between conversion and the backend: the
+	 * @p unitReady, if set, is called between conversion and the backend: the
 	 * point where an eager promotion starts (§4.5).
 	 */
 	[[nodiscard]] std::unique_ptr<Executable> compileTier(std::list<CompilableFunction>& functions,
-	                                                      const engine::ModuleOptions& moduleOptions, TierPlan plan,
-	                                                      IROptimizationLevel optimization) const;
+	                                                      const engine::ModuleOptions& moduleOptions,
+	                                                      TierPlan plan) const;
 
 	[[nodiscard]] std::unique_ptr<Executable> compileTier(const Frontend& frontend,
 	                                                      const engine::ModuleOptions& moduleOptions, TierPlan plan,
-	                                                      IROptimizationLevel optimization,
-	                                                      const GraphReady& graphReady = {},
+	                                                      const UnitReady& unitReady = {},
 	                                                      CacheRequest* request = nullptr) const;
 
 	/// `compileModule` for any front end: the tiers, the promotion and the state are the same.
@@ -227,18 +221,12 @@ private:
 	/// Queues @p job for a module that was compiled just now.
 	void submitEager(const std::shared_ptr<PromotionJob>& job) const;
 
-	/// The promotion job of @p state: compiles @p ir with the tier-1 backend on a worker. Installs the job as the
+	/// The promotion job of @p state: compiles @p unit with the tier-1 backend on a worker. Installs the job as the
 	/// state's promotion control and, under the policy `manual`, parks it.
 	[[nodiscard]] std::shared_ptr<PromotionJob>
-	createPromotion(const std::shared_ptr<engine::details::ModuleState>& state, std::shared_ptr<ir::IRGraph> ir,
-	                const engine::ModuleOptions& options, std::shared_ptr<CacheRequest> request = nullptr) const;
-
-	/// Hands what the front end recorded in @p ir (the NIR and the eligibility scan, 07 §5) to the module @p state.
-	static void keepPersistence(engine::details::ModuleState& state, const ir::IRGraph& ir);
-
-	/// Whether tier 1 can compile @p ir while tier 0 still does: both backends read the immutable NIR module
-	/// and neither builds the 0.3 IR into the graph.
-	[[nodiscard]] bool canStartEarly(const ir::IRGraph& ir) const;
+	createPromotion(const std::shared_ptr<engine::details::ModuleState>& state,
+	                std::shared_ptr<const CompilationUnit> unit, const engine::ModuleOptions& options,
+	                std::shared_ptr<CacheRequest> request = nullptr) const;
 
 	CompilationPipeline pipeline_;
 	engine::TieredCompilationConfig config_;

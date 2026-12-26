@@ -6,6 +6,8 @@
 #include <catch2/catch_all.hpp>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <nautilus/nautilus_function.hpp>
 #include <nautilus/val_std.hpp>
 #include <optional>
@@ -147,17 +149,29 @@ val<int64_t> optionalStackSlot(val<int64_t> x) {
 } // namespace
 
 TEST_CASE("dump.graph draws a function with a stack slot", "[passes][dump]") {
-	const TemporaryDirectory temporary;
+	const std::string type = GENERATE("graphviz", "mermaid");
+	const bool full = GENERATE(false, true);
 	for (const auto& backend : backends()) {
-		INFO(backend);
+		INFO(backend << " " << type << (full ? " full" : ""));
+		const TemporaryDirectory temporary;
 		Options options;
 		options.setOption("engine.backend", backend);
-		options.setOption("tracing.nirTracer", false); // the graphs are of the 0.3 IR
-		options.setOption("dump.all", true);
 		options.setOption("dump.graph", true);
+		options.setOption("dump.graph.type", type);
+		options.setOption("dump.graph.full", full);
 		NautilusEngine engine(options);
 		auto function = engine.registerFunction(optionalStackSlot);
 		REQUIRE(function(4) == 8);
+		std::string graph;
+		for (const auto& entry : std::filesystem::recursive_directory_iterator(temporary.path)) {
+			if (entry.path().filename().string().starts_with(type)) {
+				std::ifstream in(entry.path());
+				graph.assign(std::istreambuf_iterator<char>(in), {});
+			}
+		}
+		INFO(graph);
+		REQUIRE(graph.starts_with(type == "mermaid" ? "flowchart TD" : "digraph G"));
+		REQUIRE((graph.find("alloca") != std::string::npos) == full);
 	}
 }
 

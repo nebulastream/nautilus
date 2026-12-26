@@ -32,23 +32,24 @@ struct NirTraceResult {
 	TracingStatistics statistics;
 	/// The warnings of the session (NAUT-T002, NAUT-T003).
 	std::vector<TracingDiagnostic> diagnostics;
+	/// With `dump.copySites`: the call stack of every copy, innermost frame first (`formatCopySites`).
+	std::vector<std::vector<TagAddress>> copySites;
 };
 
-/**
- * @brief The NIR tracer (docs/plans/nautilus-0.4/01-tracing-frontend.md §6): a second implementation of
- * `TracingInterface` next to `TraceContext`, which records the pre-SSA NIR of a function directly.
- *
- * It keeps the algorithm of `TraceContext` -- one pass of the traced body per explored path, a replay that follows
- * the recorded decisions, a recording that ends at an operation whose snapshot exists (a control-flow merge), then a
- * paused tail -- and changes what a recording is: 16-byte NIR instruction records in a `FlatTrace`, an open-addressing
- * tag map from snapshot to record id, and a replay cursor over the block's list of record ids. A `val<T>` holds the
- * id of the record that defined it.
- */
 /// Thrown to leave the body of a scope when its pass is finished: by an explicit exit (`Break`, `Continue`, `Return`),
 /// and by a merge with `tracing.unwindPausedPasses`. It derives from nothing, so a `catch (const std::exception&)` of
 /// the traced code does not see it.
 struct PausedPass {};
 
+/**
+ * @brief The tracer (docs/plans/nautilus-0.4/01-tracing-frontend.md §6), which records the pre-SSA NIR of a function
+ * directly.
+ *
+ * It runs one pass of the traced body per explored path: a replay that follows the recorded decisions, a recording that
+ * ends at an operation whose snapshot exists (a control-flow merge), then a paused tail. A recording is 16-byte NIR
+ * instruction records in a `FlatTrace`, an open-addressing tag map from snapshot to record id, and a replay cursor over
+ * the block's list of record ids. A `val<T>` holds the id of the record that defined it.
+ */
 class NirTracer final : public TracingInterface {
 public:
 	TypedValueRef& registerFunctionArgument(Type type, size_t index) override;
@@ -92,17 +93,11 @@ public:
 	void traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) override;
 	TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
 	                          std::span<const uint32_t> immediates, uint8_t flags) override;
-	bool tracesExtensionTypes() const override {
-		return true;
-	}
 	TypedValueRef extensionConstant(uint8_t type, std::span<const std::byte> bytes) override;
 	[[nodiscard]] std::span<const std::byte> bytesOfConstant(const TypedValueRef& ref) const override;
 	TypedValueRef& traceData(std::span<const std::byte> bytes, size_t align) override;
 	TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align) override;
 	TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry) override;
-	bool tracesExplicitControlFlow() const override {
-		return true;
-	}
 	void traceIf(const TypedValueRef& condition, double probability, std::function<void()>& thenArm,
 	             std::function<void()>& elseArm) override;
 	void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step) override;
@@ -246,7 +241,6 @@ private:
 		FlatTrace& trace;
 		PathExplorer& explorer;
 		const engine::Options& options;
-		/// `dump.copySites` is not supported by this tracer; the option is read by the pipeline only
 	};
 	std::optional<TraceScope> state;
 
@@ -327,6 +321,9 @@ private:
 	/// `tracing.unwindPausedPasses` of the session (on the session's tracer), whether this scope still unwinds, and
 	/// whether it threw for the pass it is in.
 	bool unwindPaused_ = false;
+	/// `dump.copySites` (on the session's tracer): the tags of the copies, which live in the arena of the session.
+	bool recordCopySites_ = false;
+	std::vector<const Tag*> copyTags_;
 	/// `tracing.continueAfterMerge` (on the session's tracer).
 	bool continueAfterMerge_ = true;
 	bool unwindEnabled_ = false;

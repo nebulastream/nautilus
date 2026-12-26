@@ -25,11 +25,11 @@ DumpHandler::DumpHandler(const engine::Options& options, const nautilus::compile
 bool DumpHandler::shallCreateFolder() const {
 	// We should only create a folder, if we dump to a file later on.
 	// This means that we must check if we generally dump something and dump something to a file
-	bool generallyDump = shouldDump("after_tracing");
-	generallyDump = generallyDump or shouldDump("after_nir_tracing");
+	bool generallyDump = shouldDump("after_nir_tracing");
 	generallyDump = generallyDump or shouldDump("after_nir_conversion");
 	generallyDump = generallyDump or shouldDump("after_each_nir_pass");
-	generallyDump = generallyDump or shouldDump("after_ir_creation");
+	generallyDump = generallyDump or shouldDump("after_nir_passes");
+	generallyDump = generallyDump or shouldDump("graph");
 	generallyDump = generallyDump or shouldDump("after_mlir_generation");
 	generallyDump = generallyDump or shouldDump("after_mlir_lowering");
 	generallyDump = generallyDump or shouldDump("before_llvm_optimization");

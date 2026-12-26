@@ -19,10 +19,12 @@
 namespace nautilus::compiler {
 class CompilationStatistics;
 }
+namespace nautilus::link {
+class ImportLink;
+}
 
 // The backend interface of 0.4 (docs/plans/nautilus-0.4/05-backends.md, M4.0): a backend compiles a legalized SSA-level
-// `nir::Module`. It lives next to the 0.3 `CompilationBackend` until the cut-over (M4.2), which replaces that
-// interface with this one.
+// `nir::Module`. The engine reaches it through a `CompilationBackend`, which adds what a compile takes from its unit.
 namespace nautilus::compiler::nirbackend {
 
 /// Set by another thread to stop a compile that runs in the background (11-tiered-compilation.md §4.2). A backend
@@ -51,10 +53,10 @@ struct HostEnvironment {
 	const link::ImportSlots* imports = nullptr;
 };
 
-/// The host environment for a compile of a graph whose `IRGraph::getImportLink()` is @p importLink with @p options: the
-/// import slots of its link, if it has one; the resolver of the engine for the named pointers (07 §3); and the
+/// The host environment for a compile with @p options of a unit whose import link is @p importLink (null without
+/// imports): its import slots; the resolver of the engine for the named pointers (07 §3); and the
 /// addresses of the runtime bindings of the options (07 §4).
-HostEnvironment hostEnvironmentFor(const std::shared_ptr<const void>& importLink, const engine::Options& options);
+HostEnvironment hostEnvironmentFor(const link::ImportLink* importLink, const engine::Options& options);
 
 /// Everything a compile receives besides the module.
 struct CompileContext {

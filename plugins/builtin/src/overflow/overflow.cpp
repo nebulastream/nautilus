@@ -145,11 +145,11 @@ const OverflowOperations& operations() {
 	return ops;
 }
 
-/// Whether the checks are recorded as the operations above. Outside a trace and with the 0.3 tracer they are one call
-/// of the function that also writes the result.
+/// Whether the checks are recorded as the operations above. Outside a trace they are one call of the
+/// function that also writes the result.
 bool tracesTests() {
 #ifdef ENABLE_TRACING
-	return ext::detail::tracesOperations();
+	return tracing::inTracer();
 #else
 	return false;
 #endif
@@ -239,8 +239,8 @@ val<bool> mul_overflow_i128(val<const void*> a, val<const void*> b, val<void*> o
 } // namespace nautilus::builtin
 
 // The backend-neutral registration (04 §3.5) of the operations and of the functions that also write the result, which
-// the 0.3 tracer records. The scalar forms only write through `out`; the 128-bit forms also read
-// their operands through pointers. None throws, and each returns.
+// images saved by earlier versions and traced code that calls them itself refer to. The scalar forms only write through
+// `out`; the 128-bit forms also read their operands through pointers. None throws, and each returns.
 namespace {
 
 struct OverflowIntrinsicRegistrar {

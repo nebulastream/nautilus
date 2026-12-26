@@ -13,7 +13,6 @@ if (ENABLE_TBC_BACKEND)
             TBCCode.cpp
             TBCExecutable.cpp
             TBCInterpreter.cpp
-            TBCLoweringProvider.cpp
             TBCNirBackend.cpp
             TBCNirLowering.cpp
             TBCProgramSetup.cpp

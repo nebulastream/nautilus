@@ -14,9 +14,7 @@
 // The tbc backend's copy-and-patch JIT (tbc.mode=jit) must produce results
 // identical to the interpreter on the same bytecode — the strongest oracle
 // available, since both modes execute the exact same TBCProgram. This test
-// pins the JIT against a de-optimized switch-dispatch interpreter reference
-// on the default pipeline and, with the 0.3 lowering, across its options (so superinstruction and
-// immediate-folded opcodes hit their stencils), and covers the paths the
+// pins the JIT against the switch-dispatch interpreter and covers the paths the
 // generic suite exercises less directly: internal Nautilus-to-Nautilus
 // calls, external calls, and C++ exceptions traversing stitched frames.
 //
@@ -147,25 +145,11 @@ val<int64_t> jitCallerInternalThrow(val<int64_t*> cell) {
 // CALL) are bridged through VMContext::pendingException and rethrown by the
 // entry shim; TBCJitWhiteBoxTest.cpp exercises that path.
 
-/// Without the NIR tracer, whose lowering does not read the three options: every combination emits other opcodes.
-NautilusEngine jitEngine(const std::string& mode, bool superinstructions, bool immediates, bool coalescing,
-                         const std::string& dispatch = "auto") {
+NautilusEngine jitEngine(const std::string& mode, const std::string& dispatch = "auto", int stackSizeKb = 1024) {
 	engine::Options options;
-	options.setOption("tracing.nirTracer", false);
 	options.setOption("engine.backend", std::string("tbc"));
 	options.setOption("tbc.mode", mode);
 	options.setOption("tbc.dispatch", dispatch);
-	options.setOption("tbc.superinstructions", superinstructions);
-	options.setOption("tbc.immediates", immediates);
-	options.setOption("tbc.coalescing", coalescing);
-	return NautilusEngine(options);
-}
-
-/// The default pipeline.
-NautilusEngine nirEngine(const std::string& mode, int stackSizeKb = 1024) {
-	engine::Options options;
-	options.setOption("engine.backend", std::string("tbc"));
-	options.setOption("tbc.mode", mode);
 	options.setOption("tbc.stackSizeKb", stackSizeKb);
 	return NautilusEngine(options);
 }
@@ -189,68 +173,39 @@ TEST_CASE("TBC copy-and-patch JIT matches the interpreter") {
 	if (!jitAvailable()) {
 		SKIP("tbc-jit runtime unavailable on this build");
 	}
-	// Reference: portable switch skin with every lowering optimization off.
-	auto reference = jitEngine("interp", false, false, false, "switch");
+	auto reference = jitEngine("interp", "switch");
+	auto jit = jitEngine("jit");
+	auto cArith = reference.registerFunction(jitArith);
+	auto jArith = jit.registerFunction(jitArith);
+	auto cFib = reference.registerFunction(jitFib);
+	auto jFib = jit.registerFunction(jitFib);
+	auto cSum = reference.registerFunction(jitSumSquares);
+	auto jSum = jit.registerFunction(jitSumSquares);
+	auto cBranch = reference.registerFunction(jitBranchy);
+	auto jBranch = jit.registerFunction(jitBranchy);
+	auto cCast = reference.registerFunction(jitCasts);
+	auto jCast = jit.registerFunction(jitCasts);
+	auto cMod = reference.registerFunction(jitModBit);
+	auto jMod = jit.registerFunction(jitModBit);
+	auto cFloat = reference.registerFunction(jitFloats);
+	auto jFloat = jit.registerFunction(jitFloats);
+	auto cSel = reference.registerFunction(jitSelect);
+	auto jSel = jit.registerFunction(jitSelect);
 
-	struct Variant {
-		bool super;
-		bool imm;
-		bool coalesce;
-		std::string name() const {
-			return std::string("jit") + (super ? "_superinstructions" : "") + (imm ? "_immediates" : "") +
-			       (coalesce ? "_coalescing" : "");
-		}
-	};
-	// The lowering options change which opcodes are emitted (fused
-	// compare-and-branch, immediate-folded arithmetic, LOAD_off/STORE_off),
-	// so each combination exercises a different stencil population.
-	const std::vector<Variant> variants = {
-	    {false, false, false},
-	    {true, false, false},
-	    {false, true, false},
-	    {true, true, true},
-	};
-	const auto check = [&](NautilusEngine jit) {
-		auto cArith = reference.registerFunction(jitArith);
-		auto jArith = jit.registerFunction(jitArith);
-		auto cFib = reference.registerFunction(jitFib);
-		auto jFib = jit.registerFunction(jitFib);
-		auto cSum = reference.registerFunction(jitSumSquares);
-		auto jSum = jit.registerFunction(jitSumSquares);
-		auto cBranch = reference.registerFunction(jitBranchy);
-		auto jBranch = jit.registerFunction(jitBranchy);
-		auto cCast = reference.registerFunction(jitCasts);
-		auto jCast = jit.registerFunction(jitCasts);
-		auto cMod = reference.registerFunction(jitModBit);
-		auto jMod = jit.registerFunction(jitModBit);
-		auto cFloat = reference.registerFunction(jitFloats);
-		auto jFloat = jit.registerFunction(jitFloats);
-		auto cSel = reference.registerFunction(jitSelect);
-		auto jSel = jit.registerFunction(jitSelect);
-
-		for (int64_t a = -20; a <= 20; a += 3) {
-			REQUIRE(jFib(a) == cFib(a));
-			REQUIRE(jBranch(a) == cBranch(a));
-			REQUIRE(jCast(a * 1000003) == cCast(a * 1000003));
-			for (int64_t b = -20; b <= 20; b += 5) {
-				REQUIRE(jArith(a, b) == cArith(a, b));
-				REQUIRE(jMod(a, b) == cMod(a, b));
-				REQUIRE(jSel(a, b) == cSel(a, b));
-				REQUIRE(jFloat(static_cast<double>(a), static_cast<float>(b)) ==
-				        cFloat(static_cast<double>(a), static_cast<float>(b)));
-			}
-		}
-		for (int32_t n = 0; n <= 5000; n += 777) {
-			REQUIRE(jSum(n) == cSum(n));
-		}
-	};
-	for (const auto& variant : variants) {
-		DYNAMIC_SECTION(variant.name()) {
-			check(jitEngine("jit", variant.super, variant.imm, variant.coalesce));
+	for (int64_t a = -20; a <= 20; a += 3) {
+		REQUIRE(jFib(a) == cFib(a));
+		REQUIRE(jBranch(a) == cBranch(a));
+		REQUIRE(jCast(a * 1000003) == cCast(a * 1000003));
+		for (int64_t b = -20; b <= 20; b += 5) {
+			REQUIRE(jArith(a, b) == cArith(a, b));
+			REQUIRE(jMod(a, b) == cMod(a, b));
+			REQUIRE(jSel(a, b) == cSel(a, b));
+			REQUIRE(jFloat(static_cast<double>(a), static_cast<float>(b)) ==
+			        cFloat(static_cast<double>(a), static_cast<float>(b)));
 		}
 	}
-	SECTION("the default pipeline") {
-		check(nirEngine("jit"));
+	for (int32_t n = 0; n <= 5000; n += 777) {
+		REQUIRE(jSum(n) == cSum(n));
 	}
 }
 
@@ -258,8 +213,8 @@ TEST_CASE("TBC JIT internal and external calls") {
 	if (!jitAvailable()) {
 		SKIP("tbc-jit runtime unavailable on this build");
 	}
-	auto reference = jitEngine("interp", false, false, false, "switch");
-	auto jit = jitEngine("jit", true, true, true);
+	auto reference = jitEngine("interp", "switch");
+	auto jit = jitEngine("jit");
 
 	SECTION("internal calls run through stitched entries") {
 		auto cCaller = reference.registerFunction(jitCaller);
@@ -299,7 +254,7 @@ TEST_CASE("TBC recursion that is too deep throws") {
 		// 256 MiB is more than the machine stack can follow
 		const int stackSizeKb = GENERATE(64, 1024, 256 * 1024);
 		CAPTURE(stackSizeKb);
-		auto engine = nirEngine(mode, stackSizeKb);
+		auto engine = jitEngine(mode, "auto", stackSizeKb);
 		auto descend = engine.registerFunction(jitDescendBody);
 		REQUIRE(descend(500) == 500);
 		REQUIRE_THROWS_AS(descend(kEndless), RuntimeException);
@@ -307,7 +262,7 @@ TEST_CASE("TBC recursion that is too deep throws") {
 	}
 #if defined(__linux__) || defined(__APPLE__)
 	SECTION("on a thread with a small stack") {
-		auto engine = nirEngine(mode);
+		auto engine = jitEngine(mode);
 		auto descend = engine.registerFunction(jitDescendBody);
 		struct Result {
 			std::function<int64_t(int64_t)> call;
@@ -344,11 +299,11 @@ TEST_CASE("TBC JIT exception through an internal call") {
 		SKIP("tbc-jit runtime unavailable on this build");
 	}
 	// The JIT path exercises the stencil_CHECK_PENDING inserted by the
-	// lowering after same-module CALLs. The interpreter path (switch, low
-	// optimisation) confirms CHECK_PENDING works in the interpreted mode.
+	// lowering after same-module CALLs. The interpreter path
+	// confirms CHECK_PENDING works in the interpreted mode.
 	for (const std::string mode : {"jit", "interp"}) {
 		DYNAMIC_SECTION("mode=" + mode) {
-			auto engine = jitEngine(mode, false, false, false);
+			auto engine = jitEngine(mode);
 			auto caller = engine.registerFunction(jitCallerInternalThrow);
 			int64_t cell = 0;
 			REQUIRE_THROWS_AS(caller(&cell), std::runtime_error);
@@ -363,7 +318,7 @@ TEST_CASE("TBC JIT exception through an internal call") {
 TEST_CASE("TBC tbc.mode=auto degrades, tbc.mode=jit is strict") {
 	// auto must work on every build: jit when available, interpreter
 	// otherwise.
-	auto autoEngine = jitEngine("auto", true, true, true);
+	auto autoEngine = jitEngine("auto");
 	auto fn = autoEngine.registerFunction(jitFib);
 	REQUIRE(fn(30) == 832040);
 
@@ -373,7 +328,7 @@ TEST_CASE("TBC tbc.mode=auto degrades, tbc.mode=jit is strict") {
 		// throw can surface at registration or at first call, so the whole
 		// sequence goes inside the assertion.
 		REQUIRE_THROWS([&] {
-			auto strict = jitEngine("jit", true, true, true);
+			auto strict = jitEngine("jit");
 			auto strictFn = strict.registerFunction(jitFib);
 			return strictFn(1);
 		}());

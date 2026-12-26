@@ -286,7 +286,7 @@ private:
 		}
 		emit(Op::MOV, dst, src);
 	}
-	/// A fused compare-and-branch: two words, the second one holds the offset (as in the 0.3 lowering).
+	/// A fused compare-and-branch: two words, the second one holds the offset.
 	void emitFusedBranch(Op op, uint16_t l, uint16_t r, uint32_t label) {
 		// `i += step` right in front of the test of `i`: the latch of a counted loop is one instruction
 		if (!program_.forJit && op <= Op::CJMP_GE_ui64) {
@@ -1392,7 +1392,7 @@ private:
 	}
 
 	/// A comparison of i32, i64 or floats whose only user is the conditional branch right behind it: the branch
-	/// compares and jumps in one instruction (`tbc.superinstructions` of the 0.3 lowering).
+	/// compares and jumps in one instruction.
 	bool fusesIntoBranch(uint32_t id) const {
 		const nir::Inst& inst = insts_[id];
 		if (static_cast<N>(inst.op) != N::Cmp || uses_.useCount(id) != 1 || id + 1 >= insts_.size()) {

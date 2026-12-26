@@ -943,14 +943,11 @@ TEST_CASE("AsmJit widened indices: sign and zero extension") {
 
 TEST_CASE("AsmJit address fusion: adds of a deferred scaled index") {
 	const std::vector<uint64_t> inputs = {0, 1, 7, 0x123456789, uint64_t {1} << 63, ~uint64_t {0}};
-	auto withoutIrPasses = nautilus::testing::makeEngine("asmjit", [](engine::Options& opts) {
-		opts.setOption("ir.disableConstantFolding", true);
-		opts.setOption("ir.disableAlgebraicSimplification", true);
-	});
-	SECTION("scaled by one, without IR passes") {
+	auto withDefaults = makeAsmJitOptionEngine("asmjit.enableAddressFusion", true);
+	SECTION("scaled by one") {
 		for (auto* kernel :
 		     {addIndexScaledByOne, addIndexScaledByOneOnTheLeft, addIndexShiftedByZero, addIndexScaledByWidenedOne}) {
-			auto fn = withoutIrPasses.registerFunction(kernel);
+			auto fn = withDefaults.registerFunction(kernel);
 			for (uint64_t base : inputs) {
 				for (uint64_t x : inputs) {
 					INFO("base=" << base << " x=" << x);
@@ -960,32 +957,26 @@ TEST_CASE("AsmJit address fusion: adds of a deferred scaled index") {
 		}
 	}
 	SECTION("reassociated") {
-		auto withDefaults = makeAsmJitOptionEngine("asmjit.enableAddressFusion", true);
-		for (auto* engine : {&withDefaults, &withoutIrPasses}) {
-			auto adds = engine->registerFunction(chainedScaledIndexAdds);
-			auto addSub = engine->registerFunction(chainedScaledIndexAddSub);
-			for (uint64_t base : inputs) {
-				for (uint64_t x : inputs) {
-					for (uint64_t y : inputs) {
-						INFO("base=" << base << " x=" << x << " y=" << y);
-						REQUIRE(adds(base, x, y) == base + 4 * x + 8 * y);
-						REQUIRE(addSub(base, x, y) == base + 4 * x - 8 * y);
-					}
+		auto adds = withDefaults.registerFunction(chainedScaledIndexAdds);
+		auto addSub = withDefaults.registerFunction(chainedScaledIndexAddSub);
+		for (uint64_t base : inputs) {
+			for (uint64_t x : inputs) {
+				for (uint64_t y : inputs) {
+					INFO("base=" << base << " x=" << x << " y=" << y);
+					REQUIRE(adds(base, x, y) == base + 4 * x + 8 * y);
+					REQUIRE(addSub(base, x, y) == base + 4 * x - 8 * y);
 				}
 			}
 		}
 	}
 	SECTION("shared by two materialised adds") {
-		auto withDefaults = makeAsmJitOptionEngine("asmjit.enableAddressFusion", true);
-		for (auto* engine : {&withDefaults, &withoutIrPasses}) {
-			auto fn = engine->registerFunction(sharedScaledIndex);
-			for (uint64_t a : inputs) {
-				for (uint64_t b : inputs) {
-					for (uint64_t i : inputs) {
-						INFO("a=" << a << " b=" << b << " i=" << i);
-						const uint64_t index = i * 12 * 4;
-						REQUIRE(fn(a, b, i) == ((a + index) ^ ((b + index) << 1)) + a + b);
-					}
+		auto fn = withDefaults.registerFunction(sharedScaledIndex);
+		for (uint64_t a : inputs) {
+			for (uint64_t b : inputs) {
+				for (uint64_t i : inputs) {
+					INFO("a=" << a << " b=" << b << " i=" << i);
+					const uint64_t index = i * 12 * 4;
+					REQUIRE(fn(a, b, i) == ((a + index) ^ ((b + index) << 1)) + a + b);
 				}
 			}
 		}

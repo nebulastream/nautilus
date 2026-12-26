@@ -8,7 +8,7 @@ namespace nautilus::compiler::mlir {
 // MLIR pass that restores the `personality` attribute on every `func.func`
 // that contains an `llvm.landingpad`.
 //
-// MLIRLoweringProvider marks a function that needs exception handling by
+// MLIRNirLowering marks a function that needs exception handling by
 // setting a `personality` *discardable* attribute on its `func.func`, which
 // `convert-func-to-llvm` later forwards onto the resulting `llvm.func`. The
 // generic MLIR inliner knows nothing about that convention: when it inlines a

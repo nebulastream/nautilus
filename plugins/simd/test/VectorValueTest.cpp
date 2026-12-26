@@ -45,8 +45,8 @@ struct Sink {
 };
 constexpr size_t RESULTS = 64 * 16;
 
-/// The table of a shuffle for the number of lanes at hand. It stays valid: code of the 0.3 pipeline reads it when it
-/// runs.
+/// The table of a shuffle for the number of lanes at hand. It stays valid, since the interpreter
+/// reads it when the function runs.
 template <typename T>
 const std::vector<int32_t>& lanesOf(auto&& lane) {
 	static std::deque<std::vector<int32_t>> tables;

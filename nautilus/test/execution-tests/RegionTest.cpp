@@ -16,23 +16,14 @@
 #include <vector>
 
 #ifdef ENABLE_TRACING
-// Only the white-box tests below reach past the engine API into the tracer and the IR
-// pipeline, and they only exist when there is a tracer to drive.
+// Only the white-box tests below reach past the engine API into the tracer and the
+// conversion, and they only exist when there is a tracer to drive.
 #include "nautilus/common/Arena.hpp"
-#include "nautilus/compiler/ir/operations/FunctionOperation.hpp"
-#include "nautilus/compiler/ir/passes/BlockMergingPass.hpp"
-#include "nautilus/compiler/ir/passes/EmptyBlockEliminationPass.hpp"
-#include "nautilus/compiler/ir/passes/IRPassManager.hpp"
-#include "nautilus/compiler/ir/passes/IRStatistics.hpp"
-#include "nautilus/compiler/ir/passes/IRVerifier.hpp"
-#include "nautilus/compiler/ir/util/ControlFlowUtil.hpp"
 #include "nautilus/conversion/Conversion.hpp"
-#include "nautilus/logging.hpp"
+#include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
-#include "nautilus/tracing/TraceContext.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
-#include "nautilus/tracing/phases/TraceToIRConversionPhase.hpp"
 #include <list>
 #include <map>
 #include <memory>
@@ -50,7 +41,7 @@ val<int64_t> regionBasic() {
 }
 
 /// Line of the region below; the unroll enters it once per iteration, so it is also the
-/// line the IR's single table entry for that call site must name.
+/// line the module's single table entry for that call site must name.
 uint32_t staticUnrollRegionLine = 0;
 
 val<int64_t> regionStaticUnroll() {
@@ -94,7 +85,7 @@ val<int64_t> regionInternalBranch(val<int64_t> x) {
 }
 
 // Three sequential independent branches in one region: exercises multiple
-// local exploration passes (a fresh SymbolicExecutionContext per region --
+// local exploration passes (a fresh PathExplorer per region --
 // see docs/region.md) resolving several internal CMPs within a single
 // region invocation, and the lazily-created exit block converging all eight
 // combinations' tails.
@@ -139,9 +130,9 @@ val<int64_t> regionBranchWritesDifferentVars(val<int64_t> x) {
 }
 
 // A native loop inside a region: the loop's back-edge is a CMP whose tag,
-// on revisit, is detected via ExecutionTrace::checkTag within a single local
+// on revisit, is detected via the tag map within a single local
 // pass (the same mechanism that already handles top-level loops) rather than
-// through SymbolicExecutionContext's cross-pass exploration.
+// through the exploration of branches across passes.
 val<int64_t> regionInternalLoop(val<int64_t> n) {
 	val<int64_t> sum = 0;
 	region([&]() {
@@ -713,30 +704,7 @@ val<int64_t> countedUnregioned(val<int64_t> a, val<int64_t> b, val<int64_t> c) {
 	return sum;
 }
 
-/// Traces @p func and returns its IR straight out of the trace-to-IR conversion, with no
-/// IR pass run on it.
-std::shared_ptr<compiler::ir::IRGraph> traceToRawIr(const std::function<void()>& func) {
-	auto rootFunction = compiler::CompilableFunction("execute", func);
-	std::list<compiler::CompilableFunction> functionsToTrace;
-	functionsToTrace.push_back(rootFunction);
-	common::Arena arena;
-	auto traceModule = tracing::TraceContext::Trace(functionsToTrace, engine::Options(), arena);
-	return tracing::TraceToIRConversionPhase().apply(std::shared_ptr<tracing::TraceModule>(std::move(traceModule)));
-}
-
-/// Traces @p func and returns its IR after the two block-level
-/// cleanup passes the default pipeline runs.
-std::shared_ptr<compiler::ir::IRGraph> traceToCleanedIr(const std::function<void()>& func) {
-	auto ir = traceToRawIr(func);
-	engine::Options passOpts;
-	compiler::ir::IRPassManager passManager(passOpts);
-	passManager.addPass(std::make_unique<compiler::ir::EmptyBlockEliminationPass>());
-	passManager.addPass(std::make_unique<compiler::ir::BlockMergingPass>());
-	passManager.run(*ir);
-	return ir;
-}
-
-/// The SSA NIR of @p func as the default pipeline makes it: traced by the direct NIR tracer, then converted.
+/// The SSA NIR of @p func as the engine makes it: traced, then converted.
 nir::Module traceToSsa(const std::function<void()>& func, const engine::Options& options = engine::Options()) {
 	std::list<compiler::CompilableFunction> functions {compiler::CompilableFunction("execute", func)};
 	common::Arena arena;
@@ -751,18 +719,11 @@ nir::Module traceToSsa(const std::function<void()>& func, const engine::Options&
 
 // The reason regions exist: a branch inside a region is resolved by re-running only that
 // region's body, so the enclosing function does not have to be re-run once per branch.
-// Holds for both tracers: the NIR tracer of the default pipeline and the 0.3 tracer.
 TEST_CASE("Region Bounds Branch Exploration To The Region", "[region]") {
-	const bool direct = GENERATE(true, false);
-	CAPTURE(direct);
-	const auto trace = [&](const std::function<void()>& wrapper) {
+	const auto trace = [](const std::function<void()>& wrapper) {
 		std::list<compiler::CompilableFunction> functions {compiler::CompilableFunction("execute", wrapper)};
 		common::Arena arena;
-		if (direct) {
-			tracing::nirtrace::NirTracer::Trace(functions, engine::Options(), arena);
-		} else {
-			tracing::TraceContext::Trace(functions, engine::Options(), arena);
-		}
+		tracing::nirtrace::NirTracer::Trace(functions, engine::Options(), arena);
 	};
 
 	functionPasses = 0;
@@ -788,69 +749,8 @@ TEST_CASE("Region Bounds Branch Exploration To The Region", "[region]") {
 	REQUIRE(totalRegionBodyPasses <= 9);
 }
 
-// A regioned function must not cost anything in the generated code: same control-flow
-// graph, and no more operations than the unregioned equivalent. The entry and exit block
-// a region adds are single-predecessor seams the tracer splices out of the finished trace,
-// so they leave no trace in the CFG -- with the block-cleanup passes run here, and, as the
-// next test pins, without them.
-//
-// The two are not textually identical, and asserting that they were would be asserting
-// something false. Exploring each region independently means the code after a region's
-// internal branch is recorded once, in the merge block, whereas the unregioned tracer
-// re-records it on each incoming path: for the three ifs below the unregioned form
-// materializes five `0` constants and threads one of them through a block argument,
-// against three constants and no such argument for the regioned form. The regioned IR is
-// the smaller of the two, which is why this asserts <= rather than ==.
-TEST_CASE("Region IR Matches Unregioned IR", "[region]") {
-	auto regioned = traceToCleanedIr(details::createFunctionWrapper(countedRegioned));
-	auto unregioned = traceToCleanedIr(details::createFunctionWrapper(countedUnregioned));
-	auto regionedStats = compiler::ir::computeStatistics(*regioned);
-	auto unregionedStats = compiler::ir::computeStatistics(*unregioned);
-	INFO("regioned:\n" << regioned->toString() << "\nunregioned:\n" << unregioned->toString());
-	REQUIRE(regionedStats.numFunctions == unregionedStats.numFunctions);
-	REQUIRE(regionedStats.numBlocks == unregionedStats.numBlocks);
-	REQUIRE(regionedStats.numOperations <= unregionedStats.numOperations);
-}
-
-// The seams are gone before any IR pass runs, so a region is free in the IR whichever
-// passes are enabled -- a module that disables the block-cleanup passes, or runs none at
-// all, pays nothing per region engagement either (issue #497: with the passes off, every
-// engagement used to leave two blocks and two jumps behind, once per duplicated path).
-TEST_CASE("Region Seams Are Collapsed Without IR Passes", "[region]") {
-	auto regioned = traceToRawIr(details::createFunctionWrapper(countedRegioned));
-	auto unregioned = traceToRawIr(details::createFunctionWrapper(countedUnregioned));
-	auto regionedStats = compiler::ir::computeStatistics(*regioned);
-	auto unregionedStats = compiler::ir::computeStatistics(*unregioned);
-	INFO("regioned:\n" << regioned->toString() << "\nunregioned:\n" << unregioned->toString());
-	// The conversion leaves the predecessor lists to the pass manager, which rebuilds
-	// them before the first pass; the verifier's CFG checks need them.
-	compiler::ir::rebuildPredecessorLists(*regioned);
-	const auto verification = compiler::ir::IRVerifier::verify(*regioned);
-	INFO(verification.toString());
-	REQUIRE(verification.ok());
-	REQUIRE(regionedStats.numBlocks == unregionedStats.numBlocks);
-	REQUIRE(regionedStats.numOperations <= unregionedStats.numOperations);
-
-	// The raw IR already is what the cleanup passes would have produced: they find
-	// nothing left to collapse.
-	auto cleaned = traceToCleanedIr(details::createFunctionWrapper(countedRegioned));
-	auto cleanedStats = compiler::ir::computeStatistics(*cleaned);
-	REQUIRE(cleanedStats.numBlocks == regionedStats.numBlocks);
-	REQUIRE(cleanedStats.numOperations == regionedStats.numOperations);
-
-	// A straight-line body -- a region nested in a region -- collapses into the single
-	// block the same code traces to without regions: no seam block, no jump.
-	auto straight = traceToRawIr(details::createFunctionWrapper(regionNested));
-	INFO("straight-line:\n" << straight->toString());
-	compiler::ir::rebuildPredecessorLists(*straight);
-	const auto straightVerification = compiler::ir::IRVerifier::verify(*straight);
-	INFO(straightVerification.toString());
-	REQUIRE(straightVerification.ok());
-	REQUIRE(compiler::ir::computeStatistics(*straight).numBlocks == 1);
-	REQUIRE(straight->getFunctionOperations().front()->getRegionSpecs().size() == 2);
-}
-
-// The same two properties in the default pipeline: a region costs nothing in the SSA NIR.
+// A regioned function must not cost anything in the generated code: the entry and exit block a region adds are spliced
+// out of the trace.
 TEST_CASE("Region NIR Matches Unregioned NIR", "[region]") {
 	const auto regioned = traceToSsa(details::createFunctionWrapper(countedRegioned));
 	const auto unregioned = traceToSsa(details::createFunctionWrapper(countedUnregioned));
@@ -933,303 +833,10 @@ val<int64_t> regionNamedEscape() {
 	return out;
 }
 
-/// Restores log::options::setLogSourceLocations on scope exit: it is process-wide state,
-/// and every other test in this binary that dumps a trace or IR would inherit a leaked
-/// value.
-struct SourceLocationPrintingGuard {
-	explicit SourceLocationPrintingGuard(bool enabled) : previous(log::options::getLogSourceLocations()) {
-		log::options::setLogSourceLocations(enabled);
-	}
-	~SourceLocationPrintingGuard() {
-		log::options::setLogSourceLocations(previous);
-	}
-	SourceLocationPrintingGuard(const SourceLocationPrintingGuard&) = delete;
-	SourceLocationPrintingGuard& operator=(const SourceLocationPrintingGuard&) = delete;
-
-	bool previous;
-};
-
-std::unique_ptr<tracing::TraceModule> traceRegionTestFunction(const std::function<void()>& func, common::Arena& arena) {
-	std::list<compiler::CompilableFunction> functions {compiler::CompilableFunction("execute", func)};
-	return tracing::TraceContext::Trace(functions, engine::Options(), arena);
-}
-
 } // namespace
 
-// The attributes are recorded against the blocks the region body was traced into, so a
-// trace can be read back against the source it came from.
-TEST_CASE("Region Attributes Are Recorded In The Trace", "[region]") {
-	common::Arena arena;
-	auto module = traceRegionTestFunction(details::createFunctionWrapper(regionAttributed), arena);
-	auto* trace = module->getFunction("execute");
-	REQUIRE(trace != nullptr);
-
-	const auto& regions = trace->getRegions();
-	INFO("trace:\n" << trace->toString());
-	// Recorded in the order the tracer entered them: the outer region, the inner one
-	// nested in its body, then the unnamed one after it.
-	REQUIRE(regions.size() == 3);
-
-	REQUIRE(regions[0].attributes.hasName());
-	REQUIRE(std::string(regions[0].attributes.name) == "accumulate");
-	REQUIRE(regions[0].attributes.location.line == outerRegionLine);
-	REQUIRE(std::string(regions[0].attributes.location.file).find("RegionTest.cpp") != std::string::npos);
-	REQUIRE(regions[0].attributes.location.column > 0);
-	REQUIRE(std::string(regions[0].attributes.location.function).find("regionAttributed") != std::string::npos);
-
-	REQUIRE(std::string(regions[1].attributes.name) == "inner");
-	REQUIRE(regions[1].attributes.location.line == innerRegionLine);
-
-	// An unnamed region still carries its position; only the name is absent.
-	REQUIRE_FALSE(regions[2].attributes.hasName());
-	REQUIRE(regions[2].attributes.name == nullptr);
-	REQUIRE(regions[2].attributes.location.line == unnamedRegionLine);
-
-	// Every operation names the region it was traced in, and a block names the innermost
-	// region containing all of its operations: the tracer splices the blocks that only
-	// bounded a region body out of the finished trace (docs/region.md), so a block may
-	// hold code of several regions. Here nothing branches, so one block holds all three
-	// regions' code and, being the function's own entry, belongs to no region at all.
-	std::vector<bool> regionHasOperations(regions.size(), false);
-	for (const auto* block : trace->getBlocks()) {
-		for (const auto* operation : block->operations) {
-			if (operation->regionIndex == tracing::NO_REGION) {
-				continue;
-			}
-			regionHasOperations[operation->regionIndex] = true;
-			REQUIRE(trace->commonRegionAncestor(operation->regionIndex, block->regionIndex) == block->regionIndex);
-		}
-	}
-	for (uint32_t i = 0; i < regions.size(); i++) {
-		INFO("region #" << i);
-		REQUIRE(regionHasOperations[i]);
-	}
-	REQUIRE(regions[1].parent == 0);
-	REQUIRE(trace->getBlocks().size() == 1);
-	REQUIRE(trace->getBlock(0).regionIndex == tracing::NO_REGION);
-
-	// And they are visible in the trace dump, named once in the legend at the end (the
-	// same layout the IR dump uses), with each block naming its region by index.
-	const auto dump = trace->toString();
-	REQUIRE(dump.find("; region #0 = \"accumulate\" at ") != std::string::npos);
-	REQUIRE(dump.find("; region #1 = \"inner\" at ") != std::string::npos);
-}
-
-// What the attributes are for downstream: they survive the trace-to-IR conversion and the
-// block-cleanup passes that collapse a region's entry and exit block, because they ride on
-// the operations rather than on the blocks that bounded the body.
-TEST_CASE("Region Attributes Survive Into The IR", "[region]") {
-	auto ir = traceToCleanedIr(details::createFunctionWrapper(regionAttributed));
-	REQUIRE(ir->getFunctionOperations().size() == 1);
-	const auto* function = ir->getFunctionOperations().front();
-
-	// One entry per region() call site: the outer region, the one nested in it, and the
-	// unnamed one after it.
-	const auto& specs = function->getRegionSpecs();
-	INFO("ir:\n" << ir->toString());
-	REQUIRE(specs.size() == 3);
-	REQUIRE(std::string(specs[0].attributes.name) == "accumulate");
-	REQUIRE(specs[0].parent == compiler::ir::NO_REGION);
-	REQUIRE(specs[0].attributes.location.line == outerRegionLine);
-	REQUIRE(std::string(specs[1].attributes.name) == "inner");
-	// The nesting is recoverable from the table: the inner region names the outer one.
-	REQUIRE(specs[1].parent == 0);
-	REQUIRE(specs[1].attributes.location.line == innerRegionLine);
-	REQUIRE_FALSE(specs[2].attributes.hasName());
-	REQUIRE(specs[2].parent == compiler::ir::NO_REGION);
-
-	// Every operation the body produced points back at its region, and operations traced
-	// outside every region point at none.
-	std::vector<size_t> operationsPerRegion(specs.size(), 0);
-	size_t unattributed = 0;
-	for (const auto* block : function->getBasicBlocks()) {
-		for (const auto* operation : block->getOperations()) {
-			const auto index = operation->getRegionIndex();
-			if (index == compiler::ir::NO_REGION) {
-				unattributed++;
-				continue;
-			}
-			REQUIRE(function->findRegion(index) != nullptr);
-			operationsPerRegion[index]++;
-		}
-	}
-	for (size_t i = 0; i < specs.size(); i++) {
-		INFO("region " << i << ": " << specs[i].attributes.toString());
-		REQUIRE(operationsPerRegion[i] > 0);
-	}
-	// The function's own operations -- at least the return -- belong to no region.
-	REQUIRE(unattributed > 0);
-
-	// Every region carries an id of its own, and the ids are handed out by the module.
-	REQUIRE(specs[0].id != specs[1].id);
-	REQUIRE(specs[1].id != specs[2].id);
-	REQUIRE(specs[0].id != specs[2].id);
-
-	// This body is straight-line, so the cleanup passes merge all of it into one block.
-	// That block holds code from three regions and from outside them, so it claims none
-	// of them -- while each operation still names the region it came from exactly.
-	REQUIRE(function->getBasicBlocks().size() == 1);
-	REQUIRE(function->getEntryBlock()->getRegionIndex() == compiler::ir::NO_REGION);
-
-	// The metadata is self-consistent after the pipeline, which the verifier checks.
-	REQUIRE(compiler::ir::IRVerifier::verify(*ir).ok());
-
-	// The IR dump refers to a region by id where the code is, and defines what that id
-	// means once, in the legend at the end of the module.
-	const auto dump = ir->toString();
-	REQUIRE(dump.find("; region #") != std::string::npos);
-	const auto legend = dump.find("; region #0 = ");
-	REQUIRE(legend != std::string::npos);
-	REQUIRE(dump.find("; region #0 = \"accumulate\" at ") != std::string::npos);
-	REQUIRE(dump.find("; region #1 = \"inner\" at ") != std::string::npos);
-	// The nesting is stated there too, by id, instead of at every block in the region.
-	REQUIRE(dump.find(", nested in #0") != std::string::npos);
-	// The legend closes the module: every block and operation comes before it.
-	REQUIRE(legend > dump.find("Block_0"));
-	REQUIRE(legend < dump.find("} //nautilus"));
-}
-
-// A block that is wholly inside a region says so once, instead of every operation in it
-// repeating the answer -- and a block outside every region still says nothing.
-TEST_CASE("Region Blocks Name Their Region", "[region]") {
-	auto ir = traceToCleanedIr(details::createFunctionWrapper(regionedBranch));
-	const auto* function = ir->getFunctionOperations().front();
-	INFO("ir:\n" << ir->toString());
-	REQUIRE(function->getRegionSpecs().size() == 1);
-	REQUIRE(compiler::ir::IRVerifier::verify(*ir).ok());
-
-	// The two arms of the branch inside the region are blocks of their own; both belong
-	// to the region, and every operation in them agrees with the block.
-	size_t blocksInRegion = 0;
-	size_t blocksOutside = 0;
-	for (const auto* block : function->getBasicBlocks()) {
-		if (block->getRegionIndex() == 0) {
-			blocksInRegion++;
-			for (const auto* operation : block->getOperations()) {
-				// Operations a pass minted -- the branches these blocks now end in --
-				// carry no region; the traced ones must agree with their block.
-				if (operation->getRegionIndex() != compiler::ir::NO_REGION) {
-					REQUIRE(function->isRegionNestedIn(operation->getRegionIndex(), block->getRegionIndex()));
-				}
-			}
-		} else {
-			REQUIRE(block->getRegionIndex() == compiler::ir::NO_REGION);
-			blocksOutside++;
-		}
-	}
-	REQUIRE(blocksInRegion >= 2);
-	// The entry block, at least: the function's own code is outside the region.
-	REQUIRE(blocksOutside >= 1);
-
-	// A block that carries a region names it in its header, by id alone, so neither the
-	// operations under it nor the header itself carry the description.
-	const auto dump = ir->toString();
-	REQUIRE(dump.find("): ; region #0\n") != std::string::npos);
-	REQUIRE(dump.find("; region #0 = \"branching\" at ") != std::string::npos);
-}
-
-// Region ids identify a region across the whole module: two functions each opening one
-// region both index their own table at zero, and the ids are what tells them apart.
-TEST_CASE("Region Ids Are Unique Across The Module", "[region]") {
-	auto ir = traceToCleanedIr(details::createFunctionWrapper(regionedCaller));
-	INFO("ir:\n" << ir->toString());
-	REQUIRE(ir->getFunctionOperations().size() == 2);
-
-	std::vector<uint32_t> ids;
-	for (const auto* function : ir->getFunctionOperations()) {
-		REQUIRE(function->getRegionSpecs().size() == 1);
-		ids.push_back(function->getRegionSpecs()[0].id);
-	}
-	REQUIRE(ids.size() == 2);
-	REQUIRE(ids[0] != ids[1]);
-	REQUIRE(compiler::ir::IRVerifier::verify(*ir).ok());
-}
-
-// One entry per call site, not one per traced engagement: a region in a statically
-// unrolled loop is entered once per iteration, and all of those are the same region().
-TEST_CASE("Region IR Table Holds One Entry Per Call Site", "[region]") {
-	auto ir = traceToCleanedIr(details::createFunctionWrapper(regionStaticUnroll));
-	REQUIRE(ir->getFunctionOperations().size() == 1);
-	const auto* function = ir->getFunctionOperations().front();
-	INFO("ir:\n" << ir->toString());
-	REQUIRE(function->getRegionSpecs().size() == 1);
-	REQUIRE(function->getRegionSpecs()[0].attributes.location.line == staticUnrollRegionLine);
-}
-
-// Printing the source location is a choice, not a property of the metadata. A dump that
-// has to be identical across machines and compilers -- a checked-in golden trace, say --
-// turns it off, and the region is still named in every place it was named before.
-TEST_CASE("Region Dumps Can Omit The Source Location", "[region]") {
-	common::Arena arena;
-	auto module = traceRegionTestFunction(details::createFunctionWrapper(regionAttributed), arena);
-	auto* trace = module->getFunction("execute");
-	REQUIRE(trace != nullptr);
-	auto ir = traceToCleanedIr(details::createFunctionWrapper(regionAttributed));
-
-	std::string traceWithLocations;
-	std::string irWithLocations;
-	{
-		// On by default, so this is also what a user reading a dump sees.
-		SourceLocationPrintingGuard guard(true);
-		REQUIRE(log::options::getLogSourceLocations());
-		traceWithLocations = trace->toString();
-		irWithLocations = ir->toString();
-	}
-	INFO("trace with locations:\n" << traceWithLocations << "\nir with locations:\n" << irWithLocations);
-	REQUIRE(traceWithLocations.find("RegionTest.cpp:" + std::to_string(outerRegionLine)) != std::string::npos);
-	REQUIRE(irWithLocations.find("RegionTest.cpp:" + std::to_string(innerRegionLine)) != std::string::npos);
-
-	std::string traceWithout;
-	std::string irWithout;
-	{
-		SourceLocationPrintingGuard guard(false);
-		traceWithout = trace->toString();
-		irWithout = ir->toString();
-	}
-	INFO("trace without locations:\n" << traceWithout << "\nir without locations:\n" << irWithout);
-
-	// Nothing of the call site's position survives -- no file, no line, no column.
-	REQUIRE(traceWithout.find("RegionTest.cpp") == std::string::npos);
-	REQUIRE(irWithout.find("RegionTest.cpp") == std::string::npos);
-	REQUIRE(traceWithout.find(" at ") == std::string::npos);
-	REQUIRE(irWithout.find(" at ") == std::string::npos);
-
-	// What identifies a region does survive: its name everywhere, its id in the trace and
-	// the IR, and the nesting of the inner region inside the outer one -- both dumps name
-	// a region by index where the code is and spell out what the index means once, in a
-	// legend at the end.
-	REQUIRE(traceWithout.find("; region #0 = \"accumulate\"\n") != std::string::npos);
-	REQUIRE(traceWithout.find("; region #1 = \"inner\", nested in #0") != std::string::npos);
-	REQUIRE(irWithout.find("; region #0 = \"accumulate\"\n") != std::string::npos);
-	REQUIRE(irWithout.find("; region #1 = \"inner\", nested in #0") != std::string::npos);
-	// An unnamed region has neither a name nor a location left, so it says so.
-	REQUIRE(traceWithout.find("; region #2 = <unnamed>") != std::string::npos);
-
-	// The flag is a printing choice: the attributes themselves are untouched by it.
-	REQUIRE(std::string(trace->getRegions()[0].attributes.name) == "accumulate");
-	REQUIRE(trace->getRegions()[0].attributes.location.line == outerRegionLine);
-
-	// And the guard put the process-wide default back.
-	REQUIRE(log::options::getLogSourceLocations());
-}
-
-// A helper that opens regions on its callers' behalf can hand region() the caller's
-// position, so the recorded attributes point at the user's code and not at the helper.
-TEST_CASE("Region Attributes Can Be Supplied Explicitly", "[region]") {
-	common::Arena arena;
-	auto module = traceRegionTestFunction(details::createFunctionWrapper(regionThroughHelper), arena);
-	auto* trace = module->getFunction("execute");
-	REQUIRE(trace != nullptr);
-
-	const auto& regions = trace->getRegions();
-	REQUIRE(regions.size() == 1);
-	REQUIRE(std::string(regions[0].attributes.name) == "helper");
-	REQUIRE(regions[0].attributes.location.line == helperRegionLine);
-	REQUIRE(std::string(regions[0].attributes.location.function).find("regionThroughHelper") != std::string::npos);
-}
-
-// The default pipeline records the attributes in the debug sections of the NIR module (13 §4.9), when an option that
-// reads them is set. The region table has what the 0.3 trace and IR have: names, call sites and nesting.
+// The tracer records the attributes in the debug sections of the NIR module (13 §4.9), when an option that reads them
+// is set: names, call sites and nesting.
 namespace {
 
 struct NirRegion {
@@ -1281,6 +888,34 @@ TEST_CASE("Region Attributes Are In The NIR", "[region]") {
 	CHECK(regions[2].name.empty());
 	CHECK(regions[2].line == unnamedRegionLine);
 	CHECK(regions[2].parent.empty());
+}
+
+TEST_CASE("Region Dumps Name The Region Of An Instruction", "[region]") {
+	const auto module = traceToSsa(details::createFunctionWrapper(regionedBranch), withRegions());
+	const auto dump = nir::printWithRegions(module);
+	INFO(dump);
+	CHECK(dump.find("  ; region #0\n") != std::string::npos);
+	CHECK(dump.find("; region #0 = \"branching\" at ") != std::string::npos);
+	CHECK(dump.find("RegionTest.cpp:") != std::string::npos);
+	// the code after the region is in none
+	const auto ret = dump.find("  ret ");
+	REQUIRE(ret != std::string::npos);
+	CHECK(dump.substr(ret, dump.find('\n', ret) - ret).find("region") == std::string::npos);
+	// the annotations are comments: the text is still that of the module
+	auto parsed = nir::parse(dump);
+	REQUIRE(parsed.ok());
+	CHECK(nir::print(*parsed.module) == nir::print(module));
+
+	const auto nested =
+	    nir::printWithRegions(traceToSsa(details::createFunctionWrapper(regionAttributed), withRegions()));
+	INFO(nested);
+	CHECK(nested.find("; region #1 = \"inner\" at ") != std::string::npos);
+	CHECK(nested.find(", nested in #0\n") != std::string::npos);
+	CHECK(nested.find("; region #2 = <unnamed> at ") != std::string::npos);
+
+	// without the region table the dump is the plain text
+	const auto plain = traceToSsa(details::createFunctionWrapper(regionedBranch));
+	CHECK(nir::printWithRegions(plain) == nir::print(plain));
 }
 
 TEST_CASE("Region NIR Table Names The Function And Holds One Entry Per Call Site", "[region]") {
@@ -1345,7 +980,7 @@ TEST_CASE("Region Compiler Test", "[region]") {
 }
 
 // Every way a value created inside a region body can outlive it. The tracer rejects all
-// of them; see TraceContext::traceScopeExit for why it cannot do anything else. What is
+// of them; see NirTracer::traceScopeExit for why it cannot do anything else. What is
 // pinned here is that each is *diagnosed* -- an exception naming region(), not a crash
 // and not a silently wrong trace.
 //
@@ -1392,11 +1027,6 @@ TEST_CASE("Region Rejects Values Outliving The Body", "[region]") {
 	requireRejected(backend, "regionEscapeAcrossBranch", regionEscapeAcrossBranch);
 }
 
-// Native callees are named after tracing, from one process-wide cache, rather than per
-// scope while tracing: a region scope used to resolve (and, with normalization on,
-// number) every potentially-throwing invoke() target and every destructor on its own,
-// paying a dladdr symbol-table scan per region scope and giving one callee a different
-// normalized name inside a region than outside it (issue #491).
 namespace {
 
 int64_t regionNameCallee(int64_t x) {
@@ -1420,60 +1050,9 @@ val<int64_t> regionNamedCalls(val<int64_t> x) {
 	return v;
 }
 
-/// Every native call recorded in @p trace, keyed by callee: the display and symbol names
-/// each of its call sites was given.
-std::map<void*, std::set<std::pair<std::string, std::string>>> nativeCallNames(tracing::ExecutionTrace& trace) {
-	std::map<void*, std::set<std::pair<std::string, std::string>>> names;
-	for (auto* block : trace.getBlocks()) {
-		for (auto* operation : block->operations) {
-			for (auto& input : operation->input) {
-				if (auto** call = std::get_if<tracing::FunctionCall*>(&input);
-				    call != nullptr && (*call)->kind == tracing::CalleeKind::External) {
-					names[(*call)->ptr].emplace((*call)->functionName, (*call)->mangledName);
-				}
-			}
-		}
-	}
-	return names;
-}
-
-std::unique_ptr<tracing::TraceModule> traceNamedCalls(const Options& options, common::Arena& arena) {
-	std::list<compiler::CompilableFunction> functions {
-	    compiler::CompilableFunction("execute", details::createFunctionWrapper(regionNamedCalls))};
-	return tracing::TraceContext::Trace(functions, options, arena);
-}
-
 } // namespace
 
-TEST_CASE("Region Native Callees Are Named Like Unregioned Ones", "[region]") {
-	auto normalize = GENERATE(false, true);
-	Options options;
-	options.setOption("engine.normalizeFunctionNames", normalize);
-	options.setOption("engine.resolveFunctionNames", true);
-	common::Arena arena;
-	auto module = traceNamedCalls(options, arena);
-	auto* trace = module->getFunction("execute");
-	REQUIRE(trace != nullptr);
-	INFO("normalize: " << normalize << "\ntrace:\n" << trace->toString());
-
-	auto names = nativeCallNames(*trace);
-	REQUIRE(names.size() == 2);
-	std::set<std::string> displayNames;
-	for (const auto& [ptr, callSiteNames] : names) {
-		// One callee, one name: every call site agrees, in or out of a region.
-		REQUIRE(callSiteNames.size() == 1);
-		const auto& [functionName, mangledName] = *callSiteNames.begin();
-		REQUIRE_FALSE(functionName.empty());
-		REQUIRE_FALSE(mangledName.empty());
-		displayNames.insert(functionName);
-	}
-	REQUIRE(displayNames.size() == 2);
-	if (normalize) {
-		REQUIRE(displayNames == std::set<std::string> {"runtimeFunc0", "runtimeFunc1"});
-	}
-}
-
-// NIR interns its callees, so in the default pipeline one entry is all there can be, whichever region a call is in.
+// NIR interns its callees: a callee has one entry, and so one name, whichever region its calls are in (issue #491).
 TEST_CASE("Region Native Callees Are One NIR Entry", "[region]") {
 	const auto module = traceToSsa(details::createFunctionWrapper(regionNamedCalls));
 	INFO(nir::print(module));
@@ -1482,69 +1061,6 @@ TEST_CASE("Region Native Callees Are One NIR Entry", "[region]") {
 		external += callee.kind == static_cast<uint8_t>(nir::CalleeKind::External) ? 1 : 0;
 	}
 	REQUIRE(external == 2);
-}
-
-// Resolving a native callee's name costs a dladdr scan and changes nothing about the
-// generated code, so it happens only when the compiled code will be looked at: under
-// `debug`, `perf` or `perf.sample`, or when asked for explicitly. Otherwise the names stay
-// empty and the function table mints one. Normalized names are assigned while tracing and
-// are unaffected.
-namespace {
-
-// labs is exported from the C library, so dladdr can name it; the callees above are local
-// to this file and dladdr leaves them unnamed whether or not names are resolved.
-val<long> exportedCallee(val<long> x) {
-	val<long> v = invoke(::labs, x);
-	region("exported", [&]() { v = invoke(::labs, v); });
-	return v;
-}
-
-} // namespace
-
-TEST_CASE("Native Callee Names Are Resolved Only When Inspected", "[region]") {
-	struct Case {
-		const char* description;
-		std::vector<std::pair<std::string, bool>> settings;
-		bool resolved;
-	};
-	auto testCase = GENERATE(values<Case>({
-	    {"default", {}, false},
-	    {"debug", {{"debug", true}}, true},
-	    {"perf", {{"perf", true}}, true},
-	    {"perf.sample", {{"perf.sample", true}}, true},
-	    {"explicitly on", {{"engine.resolveFunctionNames", true}}, true},
-	    {"explicitly off under debug", {{"debug", true}, {"engine.resolveFunctionNames", false}}, false},
-	    {"normalized only", {{"engine.normalizeFunctionNames", true}}, false},
-	}));
-	Options options;
-	bool normalize = false;
-	for (const auto& [key, value] : testCase.settings) {
-		options.setOption(key, value);
-		normalize = normalize || (key == "engine.normalizeFunctionNames" && value);
-	}
-	common::Arena arena;
-	std::list<compiler::CompilableFunction> functions {
-	    compiler::CompilableFunction("execute", details::createFunctionWrapper(exportedCallee))};
-	auto module = tracing::TraceContext::Trace(functions, options, arena);
-	auto* trace = module->getFunction("execute");
-	REQUIRE(trace != nullptr);
-	INFO(testCase.description << "\ntrace:\n" << trace->toString());
-
-	auto names = nativeCallNames(*trace);
-	REQUIRE(names.size() == 1);
-	const auto& callSiteNames = names.begin()->second;
-	// Both call sites, in and out of the region, agree.
-	REQUIRE(callSiteNames.size() == 1);
-	const auto& [functionName, mangledName] = *callSiteNames.begin();
-	// A resolved callee is named by its symbol, which need not read `labs`: C libraries
-	// alias it (glibc names it `imaxabs`). An unresolved one is left unnamed.
-	REQUIRE(mangledName.empty() == !testCase.resolved);
-	REQUIRE(mangledName.rfind("0x", 0) != 0);
-	if (normalize) {
-		REQUIRE(functionName == "runtimeFunc0");
-	} else {
-		REQUIRE(functionName == mangledName);
-	}
 }
 
 #else
