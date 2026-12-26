@@ -48,8 +48,8 @@ target_include_directories(nautilus-simd PRIVATE
 
 target_link_libraries(nautilus-simd PUBLIC nautilus nautilus-simd-nir)
 
-if (ENABLE_MLIR_BACKEND OR ENABLE_ASMJIT_BACKEND)
-    # The lowerings of both backends need access to nautilus's internal headers.
+if (ENABLE_MLIR_BACKEND OR ENABLE_ASMJIT_BACKEND OR ENABLE_TBC_BACKEND)
+    # The lowerings of the backends and the plugin's registration need access to nautilus's internal headers.
     target_include_directories(nautilus-simd PRIVATE
             $<BUILD_INTERFACE:${nautilus_SOURCE_DIR}/nautilus/src>)
 endif ()

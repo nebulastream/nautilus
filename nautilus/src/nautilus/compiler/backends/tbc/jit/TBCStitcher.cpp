@@ -314,21 +314,11 @@ public:
 				}
 			}
 		}
-		if (!whyNot_.empty()) {
-			if (whyNot != nullptr) {
-				*whyNot = whyNot_;
-			}
-			return nullptr;
+		auto result = whyNot_.empty() ? finish() : nullptr;
+		if (result == nullptr && whyNot != nullptr) {
+			*whyNot = whyNot_;
 		}
-		for (const auto& [field, callee] : calls_) {
-			if (program_.functions[callee].code.empty()) {
-				throw RuntimeException("tbc-jit: call to function without code");
-			}
-			emit_.patchJump(field, entries_[callee]);
-		}
-		const uint32_t functionsEnd = code_.size();
-		appendData();
-		return publish(functionsEnd);
+		return result;
 	}
 
 private:
@@ -354,6 +344,18 @@ private:
 		emit_.patchJump(emit_.jump(), unwind_);
 	}
 
+	std::unique_ptr<TBCJitCode> finish() {
+		for (const auto& [field, callee] : calls_) {
+			if (program_.functions[callee].code.empty()) {
+				throw RuntimeException("tbc-jit: call to function without code");
+			}
+			emit_.patchJump(field, entries_[callee]);
+		}
+		const uint32_t functionsEnd = code_.size();
+		appendData();
+		return publish(functionsEnd);
+	}
+
 	/// The read-only data that the stencils refer to, if any of them does.
 	void appendData() {
 		if (dataFixups_.empty()) {
@@ -374,7 +376,8 @@ private:
 		auto result = std::make_unique<StitchedCode>();
 		asmjit::JitAllocator::Span span;
 		if (jitAllocator().alloc(span, code_.size()) != asmjit::kErrorOk) {
-			throw RuntimeException("tbc-jit: executable memory allocation failed");
+			whyNot_ = "executable memory allocation failed";
+			return nullptr;
 		}
 		result->rx = span.rx();
 		result->codeBytes = code_.size();
@@ -382,7 +385,8 @@ private:
 			    std::memcpy(s.rw(), code_.data(), code_.size());
 			    return asmjit::kErrorOk;
 		    }) != asmjit::kErrorOk) {
-			throw RuntimeException("tbc-jit: writing stitched code failed");
+			whyNot_ = "writing the code to executable memory failed";
+			return nullptr;
 		}
 		auto* base = static_cast<uint8_t*>(span.rx());
 		result->enter = base;
@@ -2364,6 +2368,11 @@ std::unique_ptr<TBCJitCode> stitchProgram(const TBCProgram& program, std::string
 	return Stitcher(program, kStencils).run(whyNot);
 }
 
+bool executableMemoryAvailable() {
+	asmjit::JitAllocator::Span span;
+	return jitAllocator().alloc(span, 1) == asmjit::kErrorOk && jitAllocator().release(span.rx()) == asmjit::kErrorOk;
+}
+
 #else
 
 std::unique_ptr<TBCJitCode> stitchProgram(const TBCProgram&, std::string* whyNot) {
@@ -2371,6 +2380,10 @@ std::unique_ptr<TBCJitCode> stitchProgram(const TBCProgram&, std::string* whyNot
 		*whyNot = "no stencil table for this target";
 	}
 	return nullptr;
+}
+
+bool executableMemoryAvailable() {
+	return false;
 }
 
 #endif

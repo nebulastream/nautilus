@@ -86,6 +86,20 @@ if (ENABLE_TBC_BACKEND)
     nautilus_nir_run_tests(${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run)
 endif ()
 
+# `tbc.mode=auto` where the system refuses executable memory: the program is interpreted. (The sanitizers' runtimes do
+# not work with another library preloaded.)
+if (ENABLE_TBC_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT (ENABLE_ADDRESS_SANITIZER OR
+        ENABLE_THREAD_SANITIZER OR ENABLE_UB_SANITIZER OR ENABLE_LEAK_SANITIZER))
+    enable_language(C)
+    add_library(nautilus-no-executable-memory MODULE common/NoExecutableMemory.c)
+    target_link_libraries(nautilus-no-executable-memory PRIVATE ${CMAKE_DL_LIBS})
+    add_test(NAME nir-run-tbc-auto-without-executable-memory
+            COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=auto
+            ${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run/loops.nir)
+    set_tests_properties(nir-run-tbc-auto-without-executable-memory PROPERTIES
+            ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:nautilus-no-executable-memory>")
+endif ()
+
 if(ENABLE_LLVM_IR_TEST)
     add_subdirectory(llvm-ir-test)
 endif()

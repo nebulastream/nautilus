@@ -37,7 +37,8 @@ namespace nautilus::compiler::tbc::jit {
 
 bool jitRuntimeAvailable() {
 #ifdef TBC_JIT_CAN_EXECUTE
-	return kStencils.valid();
+	static const bool available = kStencils.valid() && executableMemoryAvailable();
+	return available;
 #else
 	return false;
 #endif
