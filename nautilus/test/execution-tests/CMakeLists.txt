@@ -14,6 +14,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         CastExecutionTest.cpp
         NarrowCallArgumentTest.cpp
         CompatTest.cpp
+        CompoundAssignmentExecutionTest.cpp
         CompilationStatisticsTest.cpp
         DeclaredEffectsTest.cpp
         DivisionFoldingExecutionTest.cpp
