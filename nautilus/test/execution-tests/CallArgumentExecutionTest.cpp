@@ -557,7 +557,7 @@ TEST_CASE("Converted arguments in registers and on the stack", "[call-argument]"
 			    return invoke(describeAll, i, i, i, i, i, i, i, n, d, d, n, i, n, d, n, d, 7, i, d, -1, e, p);
 		    });
 		int32_t pointee = 99;
-		for (const auto [i, d] : {std::pair {-300, 2.5}, {70000, -3.75}, {0, 0.0}}) {
+		for (const auto& [i, d] : {std::pair {-300, 2.5}, {70000, -3.75}, {0, 0.0}}) {
 			const uint8_t n = 200;
 			described.clear();
 			const auto result = f(i, d, n, Offset::After, &pointee);
