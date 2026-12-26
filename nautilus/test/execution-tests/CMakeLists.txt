@@ -10,6 +10,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         backends/tbc/TBCJitWhiteBoxTest.cpp
         backends/tbc/TBCMemoryOffsetTest.cpp
         BoolExecutionTest.cpp
+        BoolOperatorExecutionTest.cpp
         CalleeConformanceTest.cpp
         CastExecutionTest.cpp
         NarrowCallArgumentTest.cpp

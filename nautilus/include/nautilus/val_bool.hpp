@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/val_arith.hpp"
 #include "nautilus/val_base.hpp"
 #include "nautilus/val_concepts.hpp"
 #include "nautilus/val_details.hpp"
@@ -136,8 +137,9 @@ using TrueProbability = double;
 /// val<bool> includes:
 /// - Probability tracking through the probability_ field
 /// - Special conversion operator with probability reporting
-/// - No arithmetic operators (bool arithmetic is not defined)
-/// - Logical operators only (&&, ||, !)
+/// - Logical operators (&&, ||, !)
+/// - Arithmetic, bitwise and relational operators as in C++: the operand is promoted to int (see val_arith.hpp),
+///   except that `&`, `|` and `^` of two bools are a val<bool>
 ///
 /// @see val_arith.hpp for generic arithmetic template specialization
 /// @see val_details.hpp for implementation utilities
@@ -411,19 +413,10 @@ public:
 	/// - Inaccurate probabilities can slow down code generation
 	/// - Branch-heavy code benefits most from accurate probabilities
 	///
-	/// # Preconditions
-	/// - `prob` must be in the range [0.0, 1.0] (not validated in release builds for performance)
+	/// A value outside of [0.0, 1.0] is clamped to that range, in every build. The hint belongs to this value: copies
+	/// and assignments take it along, the result of an operator (`!condition`, `a && b`) starts at 0.5 again.
 	void setIsTrueProbability(TrueProbability prob) {
-		// In debug builds, validate the probability range
-		// In release builds, rely on user correctness for performance
-#ifndef NDEBUG
-		if (prob < 0.0 || prob > 1.0) {
-			// For now, just clamp the value instead of throwing
-			// This is more forgiving and avoids introducing exceptions
-			prob = prob < 0.0 ? 0.0 : (prob > 1.0 ? 1.0 : prob);
-		}
-#endif
-		this->probability = prob;
+		this->probability = prob < 0.0 ? 0.0 : (prob > 1.0 ? 1.0 : prob);
 	}
 
 	/// Gets the current probability hint for branch prediction.
@@ -561,6 +554,49 @@ auto inline operator!=(bool left, const val<bool>& right) {
 	return details::neq(leftVal, right);
 }
 
+namespace details {
+template <typename T>
+concept is_bool_val = is_fundamental_val<T> && std::is_same_v<typename std::remove_cvref_t<T>::basic_type, bool>;
+template <typename T>
+concept is_bool_operand = is_bool_val<T> || std::is_same_v<std::remove_cvref_t<T>, bool>;
+} // namespace details
+
+// The order of two bools: false < true. A backend has no ordered comparison of bools, so the comparison is a logical
+// operation. These are the operators of val_arith.hpp with the constraints narrowed to bools, which makes them the
+// better match for every operand, const or not; a bool next to a number is promoted there.
+#define DEFINE_BOOL_ORDER(OP, EXPR)                                                                                    \
+	template <typename LHS, typename RHS>                                                                              \
+	    requires((is_fundamental_val<LHS> && is_fundamental_val<RHS>) && details::is_bool_val<LHS> &&                  \
+	             details::is_bool_val<RHS>)                                                                            \
+	auto inline operator OP(LHS&& left, RHS&& right) {                                                                 \
+		const val<bool>& a = left;                                                                                     \
+		const val<bool>& b = right;                                                                                    \
+		return EXPR;                                                                                                   \
+	}                                                                                                                  \
+	template <typename LHS, typename RHS>                                                                              \
+	    requires((is_fundamental_val<LHS> && convertible_to_fundamental<RHS>) && details::is_bool_val<LHS> &&          \
+	             details::is_bool_operand<RHS>)                                                                        \
+	auto inline operator OP(LHS&& left, RHS&& right) {                                                                 \
+		const val<bool>& a = left;                                                                                     \
+		const val<bool> b = static_cast<bool>(right);                                                                  \
+		return EXPR;                                                                                                   \
+	}                                                                                                                  \
+	template <typename LHS, typename RHS>                                                                              \
+	    requires((convertible_to_fundamental<LHS> && is_fundamental_val<RHS>) && details::is_bool_operand<LHS> &&      \
+	             details::is_bool_val<RHS>)                                                                            \
+	auto inline operator OP(LHS&& left, RHS&& right) {                                                                 \
+		const val<bool> a = static_cast<bool>(left);                                                                   \
+		const val<bool>& b = right;                                                                                    \
+		return EXPR;                                                                                                   \
+	}
+
+DEFINE_BOOL_ORDER(<, details::lAnd(details::lNot(a), b))
+DEFINE_BOOL_ORDER(<=, details::lOr(details::lNot(a), b))
+DEFINE_BOOL_ORDER(>, details::lAnd(a, details::lNot(b)))
+DEFINE_BOOL_ORDER(>=, details::lOr(a, details::lNot(b)))
+
+#undef DEFINE_BOOL_ORDER
+
 // ============================================================================
 // Logical Operators for val<bool>
 // ============================================================================
@@ -608,6 +644,16 @@ auto inline operator&&(const val<bool>& left, const val<bool>& right) {
 
 auto inline operator!(const val<bool>& left) {
 	return details::lNot(left);
+}
+
+/// Unary plus: the promoted value, a val<int> that is 1 or 0.
+auto inline operator+(const val<bool>& value) {
+	return static_cast<val<int>>(value);
+}
+
+/// Unary minus: the negated promoted value, a val<int> that is -1 or 0.
+auto inline operator-(const val<bool>& value) {
+	return -static_cast<val<int>>(value);
 }
 
 } // namespace nautilus
