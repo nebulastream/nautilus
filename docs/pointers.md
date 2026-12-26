@@ -109,6 +109,10 @@ val<bool> less = (ptr1 < ptr2);
 val<bool> lessEq = (ptr1 <= ptr2);
 val<bool> greater = (ptr1 > ptr2);
 val<bool> greaterEq = (ptr1 >= ptr2);
+
+// With a raw pointer, which becomes a constant of the trace
+static int32_t sentinel;
+val<bool> atSentinel = (ptr1 == &sentinel);
 ```
 
 ## Void Pointer Casting
@@ -121,6 +125,33 @@ val<int32_t> castVoidPtr(val<void*> data) {
     return intPtr[0];
 }
 ```
+
+## Pointers to Structs
+
+`get` returns a reference to a field and `set` stores a value, converted as an assignment converts it in C++. Both take a
+pointer to a member, also of a base class. There is no `val` of the struct behind a pointer, so `*ptr` and `ptr[i]` do
+not exist for one: use `(ptr + i).get(...)`.
+
+```cpp
+struct Entry {
+    int64_t key;
+    int32_t count;
+    Entry* next;
+};
+
+val<int64_t> countEntries(val<Entry*> entry) {
+    val<int64_t> sum = 0;
+    while (entry != nullptr) {
+        sum += val<int32_t>(entry.get(&Entry::count));
+        entry.set(&Entry::count, 0);
+        entry = val<Entry*>(entry.get(&Entry::next));
+    }
+    return sum;
+}
+```
+
+A `val<Derived*>` converts to a `val<Base*>`, and back with a `static_cast`. As in C++, the cast moves the address if the
+base class does not lie at the start of the object, and a null pointer stays null.
 
 ## Pointer Assignment
 

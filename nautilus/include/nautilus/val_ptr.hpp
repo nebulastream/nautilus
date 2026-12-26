@@ -9,6 +9,7 @@
 #include "nautilus/val_base.hpp"
 #include "nautilus/val_concepts.hpp"
 #include "nautilus/val_enum.hpp"
+#include <cstddef>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
@@ -147,13 +148,106 @@ decltype(auto) truthValue(const Operand& operand) {
 	}
 }
 
-/// The pointer cast of Nautilus' own temporaries: the result shares the reference of @p pointer, so neither of them may
-/// be assigned to while the result is alive. The conversion operators of val<T*> copy it instead.
+/// The class a pointer type points to, without its qualifiers.
+template <typename Pointer>
+using pointee_t = std::remove_cv_t<std::remove_pointer_t<Pointer>>;
+
+/// @p Base is a base class of the different class @p Derived, and both are complete: as in C++, the cast between
+/// pointers to incomplete classes does not know that they are related.
+template <typename Derived, typename Base>
+concept has_base_class =
+    std::is_class_v<Derived> && std::is_class_v<Base> && !std::is_same_v<Derived, Base> && requires {
+	    sizeof(Derived);
+	    sizeof(Base);
+    } && std::is_base_of_v<Base, Derived>;
+
+/// Where a virtual base lies depends on the object, so C++ has no cast back from one.
+template <typename Derived, typename Base>
+concept has_virtual_base_class = has_base_class<Derived, Base> && !requires(Base* base) { (Derived*) base; };
+
+/// The bytes by which the cast of a non-null pointer from @p From to @p To moves the address: the offset of the base
+/// class subobject for a cast between a class and its (non-virtual) base, 0 for every other cast. Like field_offset,
+/// not a constant expression in C++20.
+template <typename To, typename From>
+std::ptrdiff_t classCastOffset() {
+	const auto baseOffset = []<typename Derived, typename Base>(std::type_identity<Derived>, std::type_identity<Base>) {
+		alignas(Derived) std::byte storage[sizeof(Derived)] {};
+		auto* base = (Base*) reinterpret_cast<Derived*>(storage);
+		return reinterpret_cast<std::byte*>(base) - storage;
+	};
+	if constexpr (has_base_class<pointee_t<From>, pointee_t<To>>) {
+		return baseOffset(std::type_identity<pointee_t<From>> {}, std::type_identity<pointee_t<To>> {});
+	} else if constexpr (has_base_class<pointee_t<To>, pointee_t<From>>) {
+		return -baseOffset(std::type_identity<pointee_t<To>> {}, std::type_identity<pointee_t<From>> {});
+	} else {
+		return 0;
+	}
+}
+
+#ifdef ENABLE_TRACING
+/// Traces the pointer cast of @p pointer from @p From to @p To. Only a cast to a base class at another address (or back
+/// from it) needs an operation; the result of any other one has the reference @p same makes of @p pointer.
+template <typename To, typename From, typename Same>
+tracing::TypedValueRef tracePointerCast(const tracing::TypedValueRef& pointer, Same&& same) {
+	if constexpr (has_virtual_base_class<pointee_t<From>, pointee_t<To>>) {
+		if (tracing::inTracer()) {
+			FunctionAttributes attributes;
+			attributes.noUnwind = true;
+			To (*toBase)(From) = +[](From derived) -> To {
+				return (To) derived;
+			};
+			return tracing::traceCall(reinterpret_cast<void*>(toBase), Type::ptr, {pointer}, attributes);
+		}
+	} else if constexpr (has_base_class<pointee_t<From>, pointee_t<To>> ||
+	                     has_base_class<pointee_t<To>, pointee_t<From>>) {
+		const auto offset = classCastOffset<To, From>();
+		if (offset != 0 && tracing::inTracer()) {
+			// a null pointer stays null: (p == nullptr) ? p : p + offset
+			const tracing::TypedValueRef offsetRef = tracing::traceConstant(static_cast<size_t>(offset));
+			const tracing::TypedValueRef moved = tracing::traceBinaryOp(tracing::ADD, Type::ptr, pointer, offsetRef);
+			const tracing::TypedValueRef null = tracing::traceConstant<void*>(nullptr);
+			const tracing::TypedValueRef isNull = tracing::traceBinaryOp(tracing::EQ, Type::b, pointer, null);
+			return tracing::traceTernaryOp(tracing::SELECT, Type::ptr, isNull, pointer, moved);
+		}
+	}
+	return same(pointer);
+}
+#endif
+
+/// The raw value of a pointer cast. While tracing, a pointer need not hold the address of an object, which the cast to
+/// a virtual base would read.
+template <typename To, typename From>
+To rawPointerCast(From pointer) {
+#ifdef ENABLE_TRACING
+	if constexpr (has_virtual_base_class<pointee_t<From>, pointee_t<To>>) {
+		if (tracing::inTracer()) {
+			return nullptr;
+		}
+	}
+#endif
+	return (To) pointer;
+}
+
+/// The pointer cast of Nautilus' own temporaries: the result may share the reference of @p pointer, so neither of them
+/// may be assigned to while the result is alive. The conversion operators of val<T*> copy it instead.
 template <typename To, typename From>
 val<To> aliasingPointerCast(const val<From>& pointer) {
-	const auto raw = (To) RawValueResolver<From>::getRawValue(pointer);
+	const auto raw = rawPointerCast<To>(RawValueResolver<From>::getRawValue(pointer));
 #ifdef ENABLE_TRACING
-	return val<To>(raw, pointer.state);
+	return val<To>(raw,
+	               tracePointerCast<To, From>(pointer.state, [](const tracing::TypedValueRef& ref) { return ref; }));
+#else
+	return val<To>(raw);
+#endif
+}
+
+/// The pointer cast of the conversion operators: the result is a copy, so it and @p pointer can be assigned to
+/// independently.
+template <typename To, typename From>
+val<To> copyingPointerCast(const val<From>& pointer) {
+	const auto raw = rawPointerCast<To>(RawValueResolver<From>::getRawValue(pointer));
+#ifdef ENABLE_TRACING
+	return val<To>(raw, tracePointerCast<To, From>(pointer.state, tracing::traceCopy));
 #else
 	return val<To>(raw);
 #endif
@@ -505,9 +599,55 @@ protected:
 template <typename T, typename F>
 std::size_t field_offset(F T::* pm) {
 	alignas(T) std::byte storage[sizeof(T)] {};
-	T* obj = std::launder(reinterpret_cast<T*>(storage));                       // ← reinterpret_cast: not constexpr
-	return reinterpret_cast<char*>(&(obj->*pm)) - reinterpret_cast<char*>(obj); // ← same
+	T* obj = std::launder(reinterpret_cast<T*>(storage)); // ← reinterpret_cast: not constexpr
+	// the member may be const or volatile
+	return reinterpret_cast<const volatile char*>(&(obj->*pm)) - reinterpret_cast<const volatile char*>(obj); // ← same
 }
+
+namespace details {
+/// The offset of a field in an object of type @p Object. `&Derived::member` of an inherited member is a pointer to a
+/// member of the base class, whose field_offset does not count where the base lies in the derived class.
+template <typename Object, typename T, typename F>
+std::size_t object_field_offset(F T::* pm) {
+	if constexpr (has_base_class<std::remove_cv_t<Object>, T>) {
+		static_assert(std::is_convertible_v<F T::*, F std::remove_cv_t<Object>::*>,
+		              "the member belongs to a virtual, ambiguous or inaccessible base class: cast the pointer to that "
+		              "base first");
+		return field_offset<std::remove_cv_t<Object>, F>(pm);
+	} else {
+		return field_offset(pm);
+	}
+}
+
+/// Whether a field of type @p Field can be set from a @p Value that is not already of that type: whatever C++ converts
+/// implicitly to the type of the field, as a plain value, a val or a val<T&> (an element or another field).
+template <typename Field, typename Value>
+struct is_field_value
+    : std::bool_constant<!std::is_same_v<Field, std::decay_t<Value>> && std::is_convertible_v<Value, Field>> {};
+template <typename Field, typename T>
+struct is_field_value<Field, val<T>>
+    : std::bool_constant<!std::is_same_v<Field, T> && std::is_convertible_v<T, Field>> {};
+
+template <typename Value, typename Field>
+concept field_value = is_field_value<Field, std::remove_cvref_t<Value>>::value;
+
+/// The value a field of type @p Field is set to.
+template <typename Field, typename Value>
+val<Field> toFieldValue(Value&& value) {
+	if constexpr (!is_val_type<std::remove_cvref_t<Value>>) {
+		return val<Field> {static_cast<Field>(value)};
+	} else if constexpr (requires { typename std::remove_cvref_t<Value>::ref_less_type; }) {
+		using Element = typename std::remove_cvref_t<Value>::baseType;
+		if constexpr (std::is_same_v<Element, Field>) {
+			return static_cast<val<Field>>(value);
+		} else {
+			return static_cast<val<Field>>(static_cast<val<Element>>(value));
+		}
+	} else {
+		return static_cast<val<Field>>(value);
+	}
+}
+} // namespace details
 
 template <is_ptr ValuePtrType>
 class val<ValuePtrType> : public base_ptr_val<ValuePtrType> {
@@ -518,8 +658,8 @@ public:
 
 	template <typename F, typename T = ValType>
 	    requires std::is_class_v<T>
-	auto get(F T::* pm) {
-		auto offset = field_offset(pm);
+	auto get(F T::* pm) const {
+		auto offset = details::object_field_offset<ValType>(pm);
 		const val<uint8_t*> bytePtr = details::aliasingPointerCast<uint8_t*>(*this);
 		val<uint8_t*> fieldBytePtr = bytePtr + offset;
 		val<F*> fieldPtr = details::aliasingPointerCast<F*>(fieldBytePtr);
@@ -543,6 +683,14 @@ public:
 		storeField(pm, val<F> {value});
 	}
 
+	/// Sets a field to a value of another type, converted as an assignment to the field converts it in C++, or to an
+	/// element or another field: `p.set(&S::wide, 1)`, `p.set(&S::next, nullptr)`, `p.set(&S::x, q.get(&S::x))`.
+	template <typename F, details::field_value<F> V, typename T = ValType>
+	    requires std::is_class_v<T>
+	void set(F T::* pm, V&& value) {
+		storeField(pm, details::toFieldValue<F>(std::forward<V>(value)));
+	}
+
 #ifdef ENABLE_TRACING
 	val(const val<ValuePtrType>& otherValue)
 	    : base_ptr_val<ValuePtrType>(otherValue.value, tracing::traceCopy(otherValue.state)) {
@@ -563,7 +711,7 @@ public:
 	}
 
 	val<ValType&> operator*() const
-	    requires is_arithmetic<ValType> || is_ptr<ValType> || is_enum<ValType>
+	    requires is_arithmetic<ValType> || is_ptr<ValType> || is_function_ptr<ValType> || is_enum<ValType>
 	{
 #ifdef ENABLE_TRACING
 		return val<ValType&>(*this, this->state);
@@ -574,7 +722,7 @@ public:
 
 	template <ptr_offset IndexType>
 	val<ValType&> operator[](IndexType&& index) const
-	    requires is_arithmetic<ValType> || is_ptr<ValType> || is_enum<ValType>
+	    requires is_arithmetic<ValType> || is_ptr<ValType> || is_function_ptr<ValType> || is_enum<ValType>
 	{
 		auto valuePtr = (*this) + std::forward<IndexType>(index);
 #ifdef ENABLE_TRACING
@@ -587,25 +735,13 @@ public:
 	template <typename OtherType>
 	    requires std::is_pointer_v<OtherType>
 	explicit(!std::is_convertible_v<ValuePtrType, OtherType>) operator val<OtherType>() const {
-		// ptr cast
-#ifdef ENABLE_TRACING
-		// a copy: the result and this pointer can be assigned to independently, so they must not share a reference
-		return val<OtherType>((OtherType) this->value, tracing::traceCopy(this->state));
-#else
-		return val<OtherType>((OtherType) this->value);
-#endif
+		return details::copyingPointerCast<OtherType>(*this);
 	}
 
 	template <typename OtherType>
 	    requires std::is_pointer_v<OtherType>
 	explicit(!std::is_convertible_v<ValuePtrType, OtherType>) operator val<const OtherType>() const {
-		// ptr cast
-#ifdef ENABLE_TRACING
-		// a copy: the result and this pointer can be assigned to independently, so they must not share a reference
-		return val<OtherType>((OtherType) this->value, tracing::traceCopy(this->state));
-#else
-		return val<OtherType>((OtherType) this->value);
-#endif
+		return details::copyingPointerCast<OtherType>(*this);
 	}
 
 	/// Conversion from pointer to arithmetic type (ptr→int, ptr→float).
@@ -672,7 +808,7 @@ private:
 	/// assign to this pointer, so a field at offset 0 is addressed through this pointer's own value, not a copy.
 	template <typename F, typename T>
 	void storeField(F T::* pm, const val<F>& value) {
-		if (field_offset(pm) != 0) {
+		if (details::object_field_offset<ValType>(pm) != 0) {
 			val<F&> field = get(pm);
 			field = value;
 			return;
@@ -717,13 +853,7 @@ public:
 	template <typename OtherType>
 	    requires std::is_pointer_v<OtherType>
 	explicit(!std::is_convertible_v<ValuePtrType, OtherType>) operator val<OtherType>() const {
-		// ptr cast
-#ifdef ENABLE_TRACING
-		// a copy: the result and this pointer can be assigned to independently, so they must not share a reference
-		return val<OtherType>((OtherType) this->value, tracing::traceCopy(this->state));
-#else
-		return val<OtherType>((OtherType) this->value);
-#endif
+		return details::copyingPointerCast<OtherType>(*this);
 	}
 
 	/// Conversion from pointer to arithmetic type (ptr→int, ptr→float).
@@ -883,6 +1013,25 @@ val<ValueType> inline operator-(const val<ValueType>& left, IndexType&& offset) 
 	}
 }
 
+/// `raw + n`, `n + raw` and `raw - n` with a traced n: the pointer C++ already knows is a constant of the trace.
+template <typename T, typename IndexType>
+    requires(is_ptr<T*> && !std::is_void_v<T> && (is_integral_val<IndexType> || is_integral_ref_val<IndexType>) )
+val<T*> inline operator+(T* left, IndexType&& offset) {
+	return val<T*>(left) + std::forward<IndexType>(offset);
+}
+
+template <typename T, typename IndexType>
+    requires(is_ptr<T*> && !std::is_void_v<T> && (is_integral_val<IndexType> || is_integral_ref_val<IndexType>) )
+val<T*> inline operator+(IndexType&& offset, T* right) {
+	return val<T*>(right) + std::forward<IndexType>(offset);
+}
+
+template <typename T, typename IndexType>
+    requires(is_ptr<T*> && !std::is_void_v<T> && (is_integral_val<IndexType> || is_integral_ref_val<IndexType>) )
+val<T*> inline operator-(T* left, IndexType&& offset) {
+	return val<T*>(left) - std::forward<IndexType>(offset);
+}
+
 /// Pointer difference in elements; both operands must point to the same type (ignoring cv-qualifiers).
 template <is_ptr LeftType, is_ptr RightType>
     requires(!is_void_ptr<LeftType> && std::is_same_v<std::remove_cv_t<std::remove_pointer_t<LeftType>>,
@@ -890,6 +1039,18 @@ template <is_ptr LeftType, is_ptr RightType>
 val<std::ptrdiff_t> inline operator-(const val<LeftType>& left, const val<RightType>& right) {
 	auto byteDiff = static_cast<val<std::ptrdiff_t>>(left) - static_cast<val<std::ptrdiff_t>>(right);
 	return byteDiff / static_cast<std::ptrdiff_t>(sizeof(std::remove_pointer_t<LeftType>));
+}
+
+template <is_ptr LeftType, is_ptr RightType>
+    requires(!is_void_ptr<LeftType> && std::is_same_v<details::pointee_t<LeftType>, details::pointee_t<RightType>>)
+val<std::ptrdiff_t> inline operator-(const val<LeftType>& left, RightType right) {
+	return left - val<RightType>(right);
+}
+
+template <is_ptr LeftType, is_ptr RightType>
+    requires(!is_void_ptr<LeftType> && std::is_same_v<details::pointee_t<LeftType>, details::pointee_t<RightType>>)
+val<std::ptrdiff_t> inline operator-(LeftType left, const val<RightType>& right) {
+	return val<LeftType>(left) - right;
 }
 
 template <typename ValueType>
@@ -1002,6 +1163,11 @@ using composite_ptr_t = decltype(true ? std::declval<LeftType>() : std::declval<
 template <typename LeftType, typename RightType>
 concept comparable_ptrs = is_ptr<LeftType> && is_ptr<RightType> && !std::is_same_v<LeftType, RightType> &&
                           requires { typename composite_ptr_t<LeftType, RightType>; };
+
+/// A traced pointer and one C++ already knows, of the same type or of types with a composite pointer type.
+template <typename LeftType, typename RightType>
+concept comparable_with_raw_ptr = is_ptr<LeftType> && is_ptr<RightType> &&
+                                  (std::is_same_v<LeftType, RightType> || comparable_ptrs<LeftType, RightType>);
 } // namespace details
 
 #define DEFINE_MIXED_PTR_COMPARISON(OP)                                                                                \
@@ -1010,6 +1176,16 @@ concept comparable_ptrs = is_ptr<LeftType> && is_ptr<RightType> && !std::is_same
 	val<bool> inline operator OP(const val<LeftType>& left, const val<RightType>& right) {                             \
 		using Composite = details::composite_ptr_t<LeftType, RightType>;                                               \
 		return details::aliasingPointerCast<Composite>(left) OP details::aliasingPointerCast<Composite>(right);        \
+	}                                                                                                                  \
+	template <typename LeftType, typename RightType>                                                                   \
+	    requires details::comparable_with_raw_ptr<LeftType, RightType>                                                 \
+	val<bool> inline operator OP(const val<LeftType>& left, RightType right) {                                         \
+		return left OP val<RightType>(right);                                                                          \
+	}                                                                                                                  \
+	template <typename LeftType, typename RightType>                                                                   \
+	    requires details::comparable_with_raw_ptr<LeftType, RightType>                                                 \
+	val<bool> inline operator OP(LeftType left, const val<RightType>& right) {                                         \
+		return val<LeftType>(left) OP right;                                                                           \
 	}
 
 DEFINE_MIXED_PTR_COMPARISON(==)
