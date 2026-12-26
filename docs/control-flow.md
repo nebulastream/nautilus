@@ -124,6 +124,18 @@ val<int32_t> conditionalReturn(val<int32_t> value) {
 }
 ```
 
+## Selecting a Value Without a Branch
+
+`select(condition, a, b)` from `nautilus/select.hpp` is the conditional operator without control flow: it records one operation and no paths. Both operands are evaluated. As with `?:`, the result has the common type of the operands, one of which can be a literal, an element `p[i]` or `nullptr`.
+
+```cpp
+#include <nautilus/select.hpp>
+
+val<int64_t> clampToZero(val<int64_t> x) {
+    return select(x < 0, 0, x);
+}
+```
+
 ## How It Works
 
 When a `val<bool>` is converted to `bool` inside an if-statement, the tracer intercepts the conversion through `operator bool()`. The tracing system then uses symbolic execution to explore both branches of the conditional:

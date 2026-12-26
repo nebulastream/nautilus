@@ -11,6 +11,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         backends/tbc/TBCJitWhiteBoxTest.cpp
         backends/tbc/TBCMemoryOffsetTest.cpp
         BoolExecutionTest.cpp
+        BoolOperatorExecutionTest.cpp
         CalleeConformanceTest.cpp
         CastEdgeCaseTest.cpp
         CastExecutionTest.cpp
@@ -27,6 +28,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ExplicitControlFlowTest.cpp
         ExtensionTypeTest.cpp
         EnumExecutionTest.cpp
+        FunctionPtrEdgeCaseTest.cpp
         FunctionPtrExecutionTest.cpp
 		InvokeExceptionExecutionTest.cpp
         IncrementExecutionTest.cpp
@@ -35,6 +37,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         NoThrowInferenceIntegrationTest.cpp
         OptionalPassesTest.cpp
         MemoryIntrinsicExecutionTest.cpp
+        MemoryIntrinsicSizeTest.cpp
         MixedTypesExecutionTest.cpp
         ModuleExplainTest.cpp
         ModuleImageTest.cpp
@@ -52,6 +55,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ArenaMemoryTest.cpp
         PointerExecutionTest.cpp
         RegionTest.cpp
+        SelectEdgeCaseTest.cpp
         SelectExecutionTest.cpp
         StackAlignmentTest.cpp
         ShiftExecutionTest.cpp

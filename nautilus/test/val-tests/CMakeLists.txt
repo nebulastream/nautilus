@@ -6,6 +6,7 @@ add_executable(nautilus-value-tests
         FunctionTest.cpp
         InvokeNonDefaultConstructibleReturnTest.cpp
         ValConceptTest.cpp
+        ValIntrospectionTest.cpp
         StaticValTypeTest.cpp
         CompilationStatisticsTest.cpp
         #  Interface/IntegerTypeTest.cpp
