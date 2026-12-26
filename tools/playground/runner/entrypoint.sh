@@ -85,7 +85,6 @@ timeout -k 5 "$PG_LINK_TIMEOUT" clang++-21 -fuse-ld=lld \
 # `<`, `>`, `(`, `)` and `{`, which must reach the driver as single arguments.
 set -- "--backend=$PG_BACKEND" "--out=/out"
 [ "${PG_ENABLE_LICM:-0}" = "1" ] && set -- "$@" --enable-licm
-[ "${PG_ENABLE_LOCAL_CSE:-0}" = "1" ] && set -- "$@" --enable-local-cse
 [ "${PG_ENABLE_STRENGTH_REDUCTION:-0}" = "1" ] && set -- "$@" --enable-strength-reduction
 [ "${PG_ENABLE_DWARF:-0}" = "1" ] && set -- "$@" --enable-dwarf
 [ -n "${PG_MAX_ITERATIONS:-}" ] && set -- "$@" "--max-iterations=$PG_MAX_ITERATIONS"

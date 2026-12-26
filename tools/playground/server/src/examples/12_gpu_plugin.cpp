@@ -22,7 +22,7 @@ static auto saxpyKernel =
 
 void playground_register(engine::NautilusModule& m) {
 	// The host-side launch wrapper is traced too: grid dimensions computed
-	// from `n` end up as regular IR feeding the launch call.
+	// from `n` end up as regular NIR feeding the launch call.
 	m.registerFunction<void(val<float*>, val<float*>, val<float>, val<uint32_t>)>(
 	    "launchSaxpy", [](val<float*> x, val<float*> y, val<float> a, val<uint32_t> n) {
 		    auto blocks = (n + val<uint32_t>((uint32_t) 255)) / val<uint32_t>((uint32_t) 256);

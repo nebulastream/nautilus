@@ -1,5 +1,5 @@
 // title: Exception handling & landing pads
-// description: A call that is not noexcept becomes CALL_WITH_EXCEPTION_HANDLING in the trace, and the IR grows an exception_region whose pad runs the live destructors.
+// description: The trace lists the live destructors of a call that is not noexcept, and the conversion to SSA makes a landing pad of them.
 #include <nautilus/Engine.hpp>
 #include <nautilus/function.hpp>
 #include <nautilus/val.hpp>
@@ -18,15 +18,15 @@ struct Guard {
     }
 };
 
-// noexcept, so this stays on the direct path: a plain CALL, no pad.
+// noexcept, so this stays on the direct path: a plain call, no pad.
 void store(Guard* guard, int32_t value) noexcept {
     guard->value = value;
 }
 
-// NOT noexcept: traced as CALL_WITH_EXCEPTION_HANDLING with the live
-// destructor in its `unwind[...]` list. After ExceptionRegionPreparationPass
-// the call site carries `-> pad_0`, and the pad itself shows up under
-// `exception_region:` at the end of the function.
+// NOT noexcept: the traced call lists the live destructor in `cleanup [...]`.
+// The conversion to SSA turns the list into a landing pad: the call says
+// `unwind ^bN`, and the block `^bN pad:` at the end of the function runs the
+// destructor and resumes.
 int32_t checkedDivide(int32_t a, int32_t b) {
     if (b == 0) {
         throw std::domain_error("division by zero");

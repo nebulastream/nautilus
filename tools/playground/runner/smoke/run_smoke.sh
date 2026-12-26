@@ -48,7 +48,7 @@ run_fixture() {
 		fi
 		case "$backend" in
 		cuda | metal) frontend_keys="after_nir_tracing after_nir_conversion after_gpu_partition" ;;
-		*) frontend_keys="after_tracing after_ir_creation after_ir_passes" ;;
+		*) frontend_keys="after_nir_tracing after_nir_conversion mermaid" ;;
 		esac
 		for key in $frontend_keys; do
 			if ! grep -q "\"key\":\"$key\"" "$manifest"; then

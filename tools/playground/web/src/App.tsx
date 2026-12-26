@@ -3,7 +3,6 @@ import { Badge, Button, CopyButton, Group, SegmentedControl, Select, Switch, Tex
 import { useMediaQuery } from '@mantine/hooks';
 import { parse } from '@nautilus-ir/parser';
 import { makeTextDocument } from './lib/vscodeShim';
-import { splitTraceSections } from './lib/traceSections';
 import { decodeShareHash, encodeShareHash } from './lib/permalink';
 import {
 	compile,
@@ -271,9 +270,9 @@ export function App() {
 								pick a backend, and hit <b>Compile</b> (Ctrl/Cmd+Enter).
 							</p>
 							<p>
-								You will see every stage of the pipeline: the execution trace, the IR after SSA construction
-								and after each optimization pass, a control-flow graph, and the code the selected backend
-								generates.
+								You will see every stage of the pipeline: the NIR the tracer records, the NIR after the
+								conversion to SSA and after each optimization pass, a control-flow graph, and the code the
+								selected backend generates.
 							</p>
 						</div>
 					)}
@@ -297,47 +296,20 @@ export function App() {
 
 function StageBody({ stage, stages }: { stage: Stage; stages: Stage[] }) {
 	const [showDiff, setShowDiff] = useState(true);
-	const [traceFunction, setTraceFunction] = useState('all');
 	// Shared across stage switches (the component stays mounted), so flipping
 	// to CFG and stepping through passes keeps showing graphs.
 	const [irView, setIrView] = useState<'text' | 'cfg'>('text');
 	const isIr = stage.lang === 'nautilus-ir';
 	const showCfg = isIr && irView === 'cfg';
 
-	// Predecessor snapshot for pass stages: nearest earlier IR-bearing stage.
+	// The module a pass stage changed: the nearest NIR stage before it. The
+	// stages are sorted, and those of the passes share one order number.
 	const previousIr = useMemo(() => {
 		if (stage.phase !== 'pass') {
 			return null;
 		}
-		const irStages = stages
-			.filter((s) => s.lang === 'nautilus-ir' && s.order < stage.order)
-			.sort((a, b) => a.order - b.order);
-		return irStages[irStages.length - 1] ?? null;
+		return stages.slice(0, stages.indexOf(stage)).filter((s) => s.lang === 'nautilus-ir').at(-1) ?? null;
 	}, [stage, stages]);
-
-	// Function names (case preserved) from the first parsable IR stage, used
-	// to label the trace sections' uppercase headers.
-	const irFunctionNames = useMemo(() => {
-		const irStage = stages.find((s) => s.lang === 'nautilus-ir');
-		if (!irStage) {
-			return [];
-		}
-		try {
-			return parse(makeTextDocument(irStage.text)).functions.map((f) => f.name);
-		} catch {
-			return [];
-		}
-	}, [stages]);
-
-	const traceSections = useMemo(
-		() => (stage.lang === 'nautilus-trace' ? splitTraceSections(stage.text, irFunctionNames) : []),
-		[stage, irFunctionNames],
-	);
-
-	const traceText =
-		traceFunction === 'all'
-			? stage.text
-			: (traceSections.find((s) => s.header === traceFunction)?.text ?? stage.text);
 
 	const showDiffView = stage.phase === 'pass' && showDiff && previousIr !== null && !showCfg;
 
@@ -362,9 +334,9 @@ function StageBody({ stage, stages }: { stage: Stage; stages: Stage[] }) {
 							color="gray"
 							radius="xl"
 							style={{ textTransform: 'none', fontWeight: 500 }}
-							title="Per-pass dumps are written when the pass changed the IR, once per fixed-point iteration"
+							title="A pass has one dump per round in which it changed the module"
 						>
-							after last iteration that changed the IR
+							module after this pass
 						</Badge>
 						{previousIr && !showCfg && (
 							<Switch
@@ -375,25 +347,6 @@ function StageBody({ stage, stages }: { stage: Stage; stages: Stage[] }) {
 							/>
 						)}
 					</>
-				)}
-				{traceSections.length > 1 && (
-					<Group gap="xs">
-						<Text size="xs" c="dimmed">
-							Function
-						</Text>
-						<Select
-							size="xs"
-							w={170}
-							value={traceFunction}
-							data={[
-								{ value: 'all', label: 'All functions' },
-								...traceSections.map((section) => ({ value: section.header, label: section.name })),
-							]}
-							onChange={(value) => value && setTraceFunction(value)}
-							comboboxProps={{ shadow: 'md' }}
-							allowDeselect={false}
-						/>
-					</Group>
 				)}
 				{stage.truncated && (
 					<Badge variant="light" color="yellow" radius="xl" style={{ textTransform: 'none', fontWeight: 500 }}>
@@ -414,7 +367,7 @@ function StageBody({ stage, stages }: { stage: Stage; stages: Stage[] }) {
 			) : showDiffView ? (
 				<DiffEditor original={previousIr.text} modified={stage.text} language="nautilus-ir" />
 			) : (
-				<Editor value={stage.lang === 'nautilus-trace' ? traceText : stage.text} language={stage.lang} readOnly />
+				<Editor value={stage.text} language={stage.lang} readOnly />
 			)}
 		</div>
 	);
