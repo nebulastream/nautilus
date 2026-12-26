@@ -351,3 +351,167 @@ func export @carried : (i64, f64) -> f64 {
 ; run @carried(5, 10.0) = 6.0
 ; run @carried(20, 30.0) = 28.5
 ; run @carried(20, 1000000000.0) = 210.5
+
+; the smaller and the larger one, whose operands are the compared ones: an unordered result and equal zeros choose the right one
+
+func export @min32 : (f32, f32) -> f32 {
+^b0(%0: f32, %1: f32):
+  %2 = cmp.lt %0, %1
+  %3 = select %2, %0, %1
+  ret %3
+}
+; run @min32(1.0, 2.0) = 1.0
+; run @min32(2.0, 1.0) = 1.0
+; run @min32(0.0, -0.0) = -0.0
+; run @min32(-0.0, 0.0) = 0.0
+; run @min32(nan, 1.0) = 1.0
+; run @min32(1.0, nan) = nan
+; run @min32(-inf, inf) = -inf
+; run @min32(inf, inf) = inf
+
+func export @max32 : (f32, f32) -> f32 {
+^b0(%0: f32, %1: f32):
+  %2 = cmp.gt %0, %1
+  %3 = select %2, %0, %1
+  ret %3
+}
+; run @max32(1.0, 2.0) = 2.0
+; run @max32(2.0, 1.0) = 2.0
+; run @max32(0.0, -0.0) = -0.0
+; run @max32(-0.0, 0.0) = 0.0
+; run @max32(nan, 1.0) = 1.0
+; run @max32(1.0, nan) = nan
+; run @max32(-inf, inf) = inf
+; run @max32(inf, inf) = inf
+
+func export @minOrEqual32 : (f32, f32) -> f32 {
+^b0(%0: f32, %1: f32):
+  %2 = cmp.le %0, %1
+  %3 = select %2, %0, %1
+  ret %3
+}
+; run @minOrEqual32(1.0, 2.0) = 1.0
+; run @minOrEqual32(2.0, 1.0) = 1.0
+; run @minOrEqual32(0.0, -0.0) = 0.0
+; run @minOrEqual32(-0.0, 0.0) = -0.0
+; run @minOrEqual32(nan, 1.0) = 1.0
+; run @minOrEqual32(1.0, nan) = nan
+; run @minOrEqual32(-inf, inf) = -inf
+; run @minOrEqual32(inf, inf) = inf
+
+func export @maxOrEqual32 : (f32, f32) -> f32 {
+^b0(%0: f32, %1: f32):
+  %2 = cmp.ge %0, %1
+  %3 = select %2, %0, %1
+  ret %3
+}
+; run @maxOrEqual32(1.0, 2.0) = 2.0
+; run @maxOrEqual32(2.0, 1.0) = 2.0
+; run @maxOrEqual32(0.0, -0.0) = 0.0
+; run @maxOrEqual32(-0.0, 0.0) = -0.0
+; run @maxOrEqual32(nan, 1.0) = 1.0
+; run @maxOrEqual32(1.0, nan) = nan
+; run @maxOrEqual32(-inf, inf) = inf
+; run @maxOrEqual32(inf, inf) = inf
+
+func export @min64 : (f64, f64) -> f64 {
+^b0(%0: f64, %1: f64):
+  %2 = cmp.lt %0, %1
+  %3 = select %2, %0, %1
+  ret %3
+}
+; run @min64(1.0, 2.0) = 1.0
+; run @min64(2.0, 1.0) = 1.0
+; run @min64(0.0, -0.0) = -0.0
+; run @min64(-0.0, 0.0) = 0.0
+; run @min64(nan, 1.0) = 1.0
+; run @min64(1.0, nan) = nan
+; run @min64(-inf, inf) = -inf
+; run @min64(inf, inf) = inf
+
+func export @max64 : (f64, f64) -> f64 {
+^b0(%0: f64, %1: f64):
+  %2 = cmp.gt %0, %1
+  %3 = select %2, %0, %1
+  ret %3
+}
+; run @max64(1.0, 2.0) = 2.0
+; run @max64(2.0, 1.0) = 2.0
+; run @max64(0.0, -0.0) = -0.0
+; run @max64(-0.0, 0.0) = 0.0
+; run @max64(nan, 1.0) = 1.0
+; run @max64(1.0, nan) = nan
+; run @max64(-inf, inf) = inf
+; run @max64(inf, inf) = inf
+
+func export @minOrEqual64 : (f64, f64) -> f64 {
+^b0(%0: f64, %1: f64):
+  %2 = cmp.le %0, %1
+  %3 = select %2, %0, %1
+  ret %3
+}
+; run @minOrEqual64(1.0, 2.0) = 1.0
+; run @minOrEqual64(2.0, 1.0) = 1.0
+; run @minOrEqual64(0.0, -0.0) = 0.0
+; run @minOrEqual64(-0.0, 0.0) = -0.0
+; run @minOrEqual64(nan, 1.0) = 1.0
+; run @minOrEqual64(1.0, nan) = nan
+; run @minOrEqual64(-inf, inf) = -inf
+; run @minOrEqual64(inf, inf) = inf
+
+func export @maxOrEqual64 : (f64, f64) -> f64 {
+^b0(%0: f64, %1: f64):
+  %2 = cmp.ge %0, %1
+  %3 = select %2, %0, %1
+  ret %3
+}
+; run @maxOrEqual64(1.0, 2.0) = 2.0
+; run @maxOrEqual64(2.0, 1.0) = 2.0
+; run @maxOrEqual64(0.0, -0.0) = 0.0
+; run @maxOrEqual64(-0.0, 0.0) = -0.0
+; run @maxOrEqual64(nan, 1.0) = 1.0
+; run @maxOrEqual64(1.0, nan) = nan
+; run @maxOrEqual64(-inf, inf) = inf
+; run @maxOrEqual64(inf, inf) = inf
+
+; compared with memory that is written before the choice, and both choices the same value
+
+func export @stored32 : (f32, f32) -> f32 {
+  alloca 8 align 8
+^b0(%0: f32, %1: f32):
+  %2 = alloca 0
+  store %2, %1
+  %4 = load %2 : f32
+  %5 = cmp.lt %0, %4
+  store %2, %0
+  %7 = select %5, %0, 0.0:f32
+  %8 = load %2 : f32
+  %9 = cmp.ge %8, %1
+  %10 = select %9, %7, %7
+  %11 = add %10, %8
+  ret %11
+}
+; run @stored32(1.0, 2.0) = 2.0
+; run @stored32(2.0, 1.0) = 2.0
+; run @stored32(-4.0, nan) = -4.0
+; run @stored32(-1.5, inf) = -3.0
+
+func export @stored64 : (f64, f64) -> f64 {
+  alloca 8 align 8
+^b0(%0: f64, %1: f64):
+  %2 = alloca 0
+  store %2, %1
+  %4 = load %2 : f64
+  %5 = cmp.lt %0, %4
+  store %2, %0
+  %7 = select %5, %0, 0.0:f64
+  %8 = load %2 : f64
+  %9 = cmp.ge %8, %1
+  %10 = select %9, %7, %7
+  %11 = add %10, %8
+  ret %11
+}
+; run @stored64(1.0, 2.0) = 2.0
+; run @stored64(2.0, 1.0) = 2.0
+; run @stored64(-4.0, nan) = -4.0
+; run @stored64(-1.5, inf) = -3.0

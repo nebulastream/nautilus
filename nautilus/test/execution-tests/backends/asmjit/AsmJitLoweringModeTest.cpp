@@ -483,6 +483,27 @@ val<uint64_t> farBitTests(val<uint64_t> x, val<uint64_t> n) {
 	return r;
 }
 
+// The same with sides of `reachSteps` times two instructions, 8 bytes on AArch64, to end just before and just after the
+// 32 KB that a `tbz` reaches.
+int reachSteps = 0;
+val<uint64_t> bitTestsAtReach(val<uint64_t> x, val<uint64_t> n) {
+	val<uint64_t> r = x;
+	if ((x & uint64_t {4}) != uint64_t {0}) {
+		r = r + uint64_t {1};
+	} else {
+		for (static_val<int> i = 0; i < reachSteps; i++) {
+			r = (r ^ n) + r;
+		}
+	}
+	while ((n & uint64_t {8}) == uint64_t {0}) {
+		for (static_val<int> i = 0; i < reachSteps; i++) {
+			r = (r ^ n) + r;
+		}
+		n = n + uint64_t {1};
+	}
+	return r;
+}
+
 // two rotations, and two shifts that are none
 val<uint64_t> rotations(val<uint64_t> x, val<uint32_t> y) {
 	val<uint64_t> h = (x << uint64_t {31}) | (x >> uint64_t {33});
@@ -1374,6 +1395,40 @@ TEST_CASE("AsmJit bit tests: a branch further than tbz reaches") {
 		}
 #if defined(__aarch64__) || defined(_M_ARM64)
 		REQUIRE(getCounter(f.getStatistics(), "asmjit.legalizedBranches") >= 2);
+#endif
+	}
+}
+
+TEST_CASE("AsmJit bit tests: branches as far as tbz reaches") {
+	for (reachSteps = 4084; reachSteps <= 4098; reachSteps += 2) {
+		auto f = makeAsmJitOptionEngine("asmjit.enablePostRAPeephole", true).registerFunction(bitTestsAtReach);
+		for (uint64_t x : {uint64_t {3}, uint64_t {4}}) {
+			uint64_t r = x;
+			const uint64_t n = 6;
+			if ((x & 4) != 0) {
+				r++;
+			} else {
+				for (int i = 0; i < reachSteps; i++) {
+					r = (r ^ n) + r;
+				}
+			}
+			for (uint64_t k = n; (k & 8) == 0; k++) {
+				for (int i = 0; i < reachSteps; i++) {
+					r = (r ^ k) + r;
+				}
+			}
+			INFO("bitTestsAtReach x=" << x << " steps=" << reachSteps);
+			REQUIRE(f(x, n) == r);
+		}
+#if defined(__aarch64__) || defined(_M_ARM64)
+		const auto statistics = f.getStatistics();
+		const bool rewritten = statistics->find("asmjit.legalizedBranches") != nullptr;
+		INFO("steps=" << reachSteps);
+		if (reachSteps == 4084) {
+			REQUIRE(!rewritten);
+		} else if (reachSteps == 4098) {
+			REQUIRE(getCounter(statistics, "asmjit.legalizedBranches") == 3);
+		}
 #endif
 	}
 }

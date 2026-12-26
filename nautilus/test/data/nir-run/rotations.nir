@@ -1,6 +1,9 @@
 ; Rotations, written as two shifts: `(x << c) | (x >> (width - c))`, and what looks like one but is none.
 nir 1.0
 
+callee #c0 = internal @turn32 : (i32) -> i32
+callee #c1 = internal @turn64 : (i64) -> i64
+
 func export @rotl32_1 : (i32) -> i32 {
 ^b0(%0: i32):
   %1 = shl %0, 1:i32
@@ -226,3 +229,99 @@ func export @variable64 : (i64, i64, i64) -> i64 {
 ; run @variable64(-5, 63, 64) = 9223372036854775807
 ; run @variable64(-8381779389435692354, 67, -1) = -4642171499324327847
 ; run @variable64(-1, -1, -1) = -4
+
+; parameters of functions that a backend may inline: the caller reads them again
+
+func @turn32 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shr.u %0, 25:i32
+  %2 = shl %0, 7:i32
+  %3 = bxor %2, %1
+  ret %3
+}
+
+func @turn64 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.u %0, 19:i64
+  %2 = shl %0, 45:i64
+  %3 = bxor %2, %1
+  ret %3
+}
+
+func export @inlined32 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = add %0, 3:i32
+  %2 = call #c0(%1)
+  %3 = bxor %1, %2
+  %4 = call #c0(%3)
+  %5 = add %4, %0
+  %6 = add %5, %1
+  ret %6
+}
+; run @inlined32(0) = 49539
+; run @inlined32(1) = 66053
+; run @inlined32(-1) = 33025
+; run @inlined32(305419896) = 874423799
+; run @inlined32(-305419896) = -347237993
+
+func export @inlined64 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = add %0, 3:i64
+  %2 = call #c1(%1)
+  %3 = bxor %1, %2
+  %4 = call #c1(%3)
+  %5 = add %4, %0
+  %6 = add %5, %1
+  ret %6
+}
+; run @inlined64(0) = 105553317593091
+; run @inlined64(1) = 140737756790789
+; run @inlined64(-1) = 70368878395393
+; run @inlined64(305419896) = -8464601974239088839
+; run @inlined64(-305419896) = -8464989004023507623
+
+; in a loop: of the loop variable, and of a value from outside
+
+func export @mix : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64, %0)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %1
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = shl %4, 13:i64
+  %8 = shr.u %4, 51:i64
+  %9 = bor %7, %8
+  %10 = mul %9, 5:i64
+  %11 = shl %0, 1:i64
+  %12 = shr.u %0, 63:i64
+  %13 = bor %11, %12
+  %14 = add %10, %13
+  %15 = add %14, %3
+  %16 = add %3, 1:i64
+  br ^b1(%16, %15)
+^b3:
+  ret %4
+}
+; run @mix(1, 0) = 1
+; run @mix(1, 1) = 40962
+; run @mix(-7, 3) = -412345382338576
+; run @mix(-9223372036854775803, 9) = -7357537123191707044
+
+; two shifts by nothing, and by the width, of which neither is a rotation by a multiple of it
+
+func export @nothing : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shl %0, 32:i32
+  %2 = shr.u %0, 0:i32
+  %3 = bxor %1, %2
+  %4 = shl %0, 0:i32
+  %5 = shr.u %0, 32:i32
+  %6 = bor %4, %5
+  %7 = add %3, %6
+  ret %7
+}
+; run @nothing(0) = 0
+; run @nothing(1) = 1
+; run @nothing(-1) = -1
+; run @nothing(1234567) = 1234567

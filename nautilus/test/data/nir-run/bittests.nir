@@ -2161,3 +2161,575 @@ func export @spilled64left : (i64, i64) -> i64 {
 ; run @spilled64left(6510731457645777460, 69) = 845721174560095779
 ; run @spilled64left(6510731457645777460, 1000) = 845721175537672386
 ; run @spilled64left(6510731457645777460, -7) = 845721175537672386
+
+; a mask of which the shift would lose bits: they test copies of the sign
+
+func export @signs8_24_s : (i8 sext) -> i32 {
+^b0(%0: i8):
+  %1 = shr.s %0, 5:i8
+  %2 = band %1, 24:i8
+  %3 = cmp.ne %2, 0:i8
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs8_24_s(0) = 2
+; run @signs8_24_s(-1) = 1
+; run @signs8_24_s(1) = 2
+; run @signs8_24_s(-128) = 1
+; run @signs8_24_s(127) = 2
+; run @signs8_24_s(-64) = 1
+; run @signs8_24_s(32) = 2
+; run @signs8_24_s(-96) = 1
+
+func export @signs8_24_u : (i8 sext) -> i32 {
+^b0(%0: i8):
+  %1 = shr.u %0, 5:i8
+  %2 = band %1, 24:i8
+  %3 = cmp.ne %2, 0:i8
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs8_24_u(0) = 2
+; run @signs8_24_u(-1) = 2
+; run @signs8_24_u(1) = 2
+; run @signs8_24_u(-128) = 2
+; run @signs8_24_u(127) = 2
+; run @signs8_24_u(-64) = 2
+; run @signs8_24_u(32) = 2
+; run @signs8_24_u(-96) = 2
+
+func export @signs8_9_s : (i8 sext) -> i32 {
+^b0(%0: i8):
+  %1 = shr.s %0, 5:i8
+  %2 = band %1, 9:i8
+  %3 = cmp.ne %2, 0:i8
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs8_9_s(0) = 2
+; run @signs8_9_s(-1) = 1
+; run @signs8_9_s(1) = 2
+; run @signs8_9_s(-128) = 1
+; run @signs8_9_s(127) = 1
+; run @signs8_9_s(-64) = 1
+; run @signs8_9_s(32) = 1
+; run @signs8_9_s(-96) = 1
+
+func export @signs8_9_u : (i8 sext) -> i32 {
+^b0(%0: i8):
+  %1 = shr.u %0, 5:i8
+  %2 = band %1, 9:i8
+  %3 = cmp.ne %2, 0:i8
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs8_9_u(0) = 2
+; run @signs8_9_u(-1) = 1
+; run @signs8_9_u(1) = 2
+; run @signs8_9_u(-128) = 2
+; run @signs8_9_u(127) = 1
+; run @signs8_9_u(-64) = 2
+; run @signs8_9_u(32) = 1
+; run @signs8_9_u(-96) = 1
+
+func export @signs16_112_s : (i16 sext) -> i32 {
+^b0(%0: i16):
+  %1 = shr.s %0, 12:i16
+  %2 = band %1, 112:i16
+  %3 = cmp.ne %2, 0:i16
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs16_112_s(0) = 2
+; run @signs16_112_s(-1) = 1
+; run @signs16_112_s(1) = 2
+; run @signs16_112_s(-32768) = 1
+; run @signs16_112_s(32767) = 2
+; run @signs16_112_s(-16384) = 1
+; run @signs16_112_s(4096) = 2
+; run @signs16_112_s(-28672) = 1
+
+func export @signs16_112_u : (i16 sext) -> i32 {
+^b0(%0: i16):
+  %1 = shr.u %0, 12:i16
+  %2 = band %1, 112:i16
+  %3 = cmp.ne %2, 0:i16
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs16_112_u(0) = 2
+; run @signs16_112_u(-1) = 2
+; run @signs16_112_u(1) = 2
+; run @signs16_112_u(-32768) = 2
+; run @signs16_112_u(32767) = 2
+; run @signs16_112_u(-16384) = 2
+; run @signs16_112_u(4096) = 2
+; run @signs16_112_u(-28672) = 2
+
+func export @signs16_17_s : (i16 sext) -> i32 {
+^b0(%0: i16):
+  %1 = shr.s %0, 12:i16
+  %2 = band %1, 17:i16
+  %3 = cmp.ne %2, 0:i16
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs16_17_s(0) = 2
+; run @signs16_17_s(-1) = 1
+; run @signs16_17_s(1) = 2
+; run @signs16_17_s(-32768) = 1
+; run @signs16_17_s(32767) = 1
+; run @signs16_17_s(-16384) = 1
+; run @signs16_17_s(4096) = 1
+; run @signs16_17_s(-28672) = 1
+
+func export @signs16_17_u : (i16 sext) -> i32 {
+^b0(%0: i16):
+  %1 = shr.u %0, 12:i16
+  %2 = band %1, 17:i16
+  %3 = cmp.ne %2, 0:i16
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs16_17_u(0) = 2
+; run @signs16_17_u(-1) = 1
+; run @signs16_17_u(1) = 2
+; run @signs16_17_u(-32768) = 2
+; run @signs16_17_u(32767) = 1
+; run @signs16_17_u(-16384) = 2
+; run @signs16_17_u(4096) = 1
+; run @signs16_17_u(-28672) = 1
+
+func export @signs32_16773120_s : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shr.s %0, 20:i32
+  %2 = band %1, 16773120:i32
+  %3 = cmp.ne %2, 0:i32
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs32_16773120_s(0) = 2
+; run @signs32_16773120_s(-1) = 1
+; run @signs32_16773120_s(1) = 2
+; run @signs32_16773120_s(-2147483648) = 1
+; run @signs32_16773120_s(2147483647) = 2
+; run @signs32_16773120_s(-1073741824) = 1
+; run @signs32_16773120_s(1048576) = 2
+; run @signs32_16773120_s(-2146435072) = 1
+
+func export @signs32_16773120_u : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shr.u %0, 20:i32
+  %2 = band %1, 16773120:i32
+  %3 = cmp.ne %2, 0:i32
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs32_16773120_u(0) = 2
+; run @signs32_16773120_u(-1) = 2
+; run @signs32_16773120_u(1) = 2
+; run @signs32_16773120_u(-2147483648) = 2
+; run @signs32_16773120_u(2147483647) = 2
+; run @signs32_16773120_u(-1073741824) = 2
+; run @signs32_16773120_u(1048576) = 2
+; run @signs32_16773120_u(-2146435072) = 2
+
+func export @signs32_4097_s : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shr.s %0, 20:i32
+  %2 = band %1, 4097:i32
+  %3 = cmp.ne %2, 0:i32
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs32_4097_s(0) = 2
+; run @signs32_4097_s(-1) = 1
+; run @signs32_4097_s(1) = 2
+; run @signs32_4097_s(-2147483648) = 1
+; run @signs32_4097_s(2147483647) = 1
+; run @signs32_4097_s(-1073741824) = 1
+; run @signs32_4097_s(1048576) = 1
+; run @signs32_4097_s(-2146435072) = 1
+
+func export @signs32_4097_u : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shr.u %0, 20:i32
+  %2 = band %1, 4097:i32
+  %3 = cmp.ne %2, 0:i32
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs32_4097_u(0) = 2
+; run @signs32_4097_u(-1) = 1
+; run @signs32_4097_u(1) = 2
+; run @signs32_4097_u(-2147483648) = 2
+; run @signs32_4097_u(2147483647) = 1
+; run @signs32_4097_u(-1073741824) = 2
+; run @signs32_4097_u(1048576) = 1
+; run @signs32_4097_u(-2146435072) = 1
+
+func export @signs64_140737471578112_s : (i64) -> i32 {
+^b0(%0: i64):
+  %1 = shr.s %0, 40:i64
+  %2 = band %1, 140737471578112:i64
+  %3 = cmp.ne %2, 0:i64
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs64_140737471578112_s(0) = 2
+; run @signs64_140737471578112_s(-1) = 1
+; run @signs64_140737471578112_s(1) = 2
+; run @signs64_140737471578112_s(-9223372036854775808) = 1
+; run @signs64_140737471578112_s(9223372036854775807) = 2
+; run @signs64_140737471578112_s(-4611686018427387904) = 1
+; run @signs64_140737471578112_s(1099511627776) = 2
+; run @signs64_140737471578112_s(-9223370937343148032) = 1
+
+func export @signs64_140737471578112_u : (i64) -> i32 {
+^b0(%0: i64):
+  %1 = shr.u %0, 40:i64
+  %2 = band %1, 140737471578112:i64
+  %3 = cmp.ne %2, 0:i64
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs64_140737471578112_u(0) = 2
+; run @signs64_140737471578112_u(-1) = 2
+; run @signs64_140737471578112_u(1) = 2
+; run @signs64_140737471578112_u(-9223372036854775808) = 2
+; run @signs64_140737471578112_u(9223372036854775807) = 2
+; run @signs64_140737471578112_u(-4611686018427387904) = 2
+; run @signs64_140737471578112_u(1099511627776) = 2
+; run @signs64_140737471578112_u(-9223370937343148032) = 2
+
+func export @signs64_16777217_s : (i64) -> i32 {
+^b0(%0: i64):
+  %1 = shr.s %0, 40:i64
+  %2 = band %1, 16777217:i64
+  %3 = cmp.ne %2, 0:i64
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs64_16777217_s(0) = 2
+; run @signs64_16777217_s(-1) = 1
+; run @signs64_16777217_s(1) = 2
+; run @signs64_16777217_s(-9223372036854775808) = 1
+; run @signs64_16777217_s(9223372036854775807) = 1
+; run @signs64_16777217_s(-4611686018427387904) = 1
+; run @signs64_16777217_s(1099511627776) = 1
+; run @signs64_16777217_s(-9223370937343148032) = 1
+
+func export @signs64_16777217_u : (i64) -> i32 {
+^b0(%0: i64):
+  %1 = shr.u %0, 40:i64
+  %2 = band %1, 16777217:i64
+  %3 = cmp.ne %2, 0:i64
+  %4 = select %3, 1:i32, 2:i32
+  ret %4
+}
+; run @signs64_16777217_u(0) = 2
+; run @signs64_16777217_u(-1) = 1
+; run @signs64_16777217_u(1) = 2
+; run @signs64_16777217_u(-9223372036854775808) = 2
+; run @signs64_16777217_u(9223372036854775807) = 1
+; run @signs64_16777217_u(-4611686018427387904) = 2
+; run @signs64_16777217_u(1099511627776) = 1
+; run @signs64_16777217_u(-9223370937343148032) = 1
+
+; masks that are moved by a variable amount, but are more than a single bit or not bit 0
+
+func export @moved8_2 : (i8 sext, i8 sext) -> i32 {
+^b0(%0: i8, %1: i8):
+  %2 = shl 2:i8, %1
+  %3 = band %2, %0
+  %4 = cmp.eq %3, 0:i8
+  %5 = shr.u %0, %1
+  %6 = band %5, 2:i8
+  %7 = cmp.ne %6, 0:i8
+  %8 = select %4, 1:i32, 2:i32
+  %9 = select %7, 10:i32, 20:i32
+  %10 = add %8, %9
+  ret %10
+}
+; run @moved8_2(1, 0) = 21
+; run @moved8_2(2, 0) = 12
+; run @moved8_2(4, 1) = 12
+; run @moved8_2(2, 1) = 21
+; run @moved8_2(-128, 7) = 21
+; run @moved8_2(-128, 6) = 12
+; run @moved8_2(-1, 7) = 21
+; run @moved8_2(5, 9) = 12
+
+func export @moved8_3 : (i8 sext, i8 sext) -> i32 {
+^b0(%0: i8, %1: i8):
+  %2 = shl 3:i8, %1
+  %3 = band %2, %0
+  %4 = cmp.eq %3, 0:i8
+  %5 = shr.u %0, %1
+  %6 = band %5, 3:i8
+  %7 = cmp.ne %6, 0:i8
+  %8 = select %4, 1:i32, 2:i32
+  %9 = select %7, 10:i32, 20:i32
+  %10 = add %8, %9
+  ret %10
+}
+; run @moved8_3(1, 0) = 12
+; run @moved8_3(2, 0) = 12
+; run @moved8_3(4, 1) = 12
+; run @moved8_3(2, 1) = 12
+; run @moved8_3(-128, 7) = 12
+; run @moved8_3(-128, 6) = 12
+; run @moved8_3(-1, 7) = 12
+; run @moved8_3(5, 9) = 12
+
+func export @moved16_2 : (i16 sext, i16 sext) -> i32 {
+^b0(%0: i16, %1: i16):
+  %2 = shl 2:i16, %1
+  %3 = band %2, %0
+  %4 = cmp.eq %3, 0:i16
+  %5 = shr.u %0, %1
+  %6 = band %5, 2:i16
+  %7 = cmp.ne %6, 0:i16
+  %8 = select %4, 1:i32, 2:i32
+  %9 = select %7, 10:i32, 20:i32
+  %10 = add %8, %9
+  ret %10
+}
+; run @moved16_2(1, 0) = 21
+; run @moved16_2(2, 0) = 12
+; run @moved16_2(4, 1) = 12
+; run @moved16_2(2, 1) = 21
+; run @moved16_2(-32768, 15) = 21
+; run @moved16_2(-32768, 14) = 12
+; run @moved16_2(-1, 15) = 21
+; run @moved16_2(5, 17) = 12
+
+func export @moved16_3 : (i16 sext, i16 sext) -> i32 {
+^b0(%0: i16, %1: i16):
+  %2 = shl 3:i16, %1
+  %3 = band %2, %0
+  %4 = cmp.eq %3, 0:i16
+  %5 = shr.u %0, %1
+  %6 = band %5, 3:i16
+  %7 = cmp.ne %6, 0:i16
+  %8 = select %4, 1:i32, 2:i32
+  %9 = select %7, 10:i32, 20:i32
+  %10 = add %8, %9
+  ret %10
+}
+; run @moved16_3(1, 0) = 12
+; run @moved16_3(2, 0) = 12
+; run @moved16_3(4, 1) = 12
+; run @moved16_3(2, 1) = 12
+; run @moved16_3(-32768, 15) = 12
+; run @moved16_3(-32768, 14) = 12
+; run @moved16_3(-1, 15) = 12
+; run @moved16_3(5, 17) = 12
+
+func export @moved32_2 : (i32, i32) -> i32 {
+^b0(%0: i32, %1: i32):
+  %2 = shl 2:i32, %1
+  %3 = band %2, %0
+  %4 = cmp.eq %3, 0:i32
+  %5 = shr.u %0, %1
+  %6 = band %5, 2:i32
+  %7 = cmp.ne %6, 0:i32
+  %8 = select %4, 1:i32, 2:i32
+  %9 = select %7, 10:i32, 20:i32
+  %10 = add %8, %9
+  ret %10
+}
+; run @moved32_2(1, 0) = 21
+; run @moved32_2(2, 0) = 12
+; run @moved32_2(4, 1) = 12
+; run @moved32_2(2, 1) = 21
+; run @moved32_2(-2147483648, 31) = 21
+; run @moved32_2(-2147483648, 30) = 12
+; run @moved32_2(-1, 31) = 21
+; run @moved32_2(5, 33) = 12
+
+func export @moved32_3 : (i32, i32) -> i32 {
+^b0(%0: i32, %1: i32):
+  %2 = shl 3:i32, %1
+  %3 = band %2, %0
+  %4 = cmp.eq %3, 0:i32
+  %5 = shr.u %0, %1
+  %6 = band %5, 3:i32
+  %7 = cmp.ne %6, 0:i32
+  %8 = select %4, 1:i32, 2:i32
+  %9 = select %7, 10:i32, 20:i32
+  %10 = add %8, %9
+  ret %10
+}
+; run @moved32_3(1, 0) = 12
+; run @moved32_3(2, 0) = 12
+; run @moved32_3(4, 1) = 12
+; run @moved32_3(2, 1) = 12
+; run @moved32_3(-2147483648, 31) = 12
+; run @moved32_3(-2147483648, 30) = 12
+; run @moved32_3(-1, 31) = 12
+; run @moved32_3(5, 33) = 12
+
+func export @moved64_2 : (i64, i64) -> i32 {
+^b0(%0: i64, %1: i64):
+  %2 = shl 2:i64, %1
+  %3 = band %2, %0
+  %4 = cmp.eq %3, 0:i64
+  %5 = shr.u %0, %1
+  %6 = band %5, 2:i64
+  %7 = cmp.ne %6, 0:i64
+  %8 = select %4, 1:i32, 2:i32
+  %9 = select %7, 10:i32, 20:i32
+  %10 = add %8, %9
+  ret %10
+}
+; run @moved64_2(1, 0) = 21
+; run @moved64_2(2, 0) = 12
+; run @moved64_2(4, 1) = 12
+; run @moved64_2(2, 1) = 21
+; run @moved64_2(-9223372036854775808, 63) = 21
+; run @moved64_2(-9223372036854775808, 62) = 12
+; run @moved64_2(-1, 63) = 21
+; run @moved64_2(5, 65) = 12
+
+func export @moved64_3 : (i64, i64) -> i32 {
+^b0(%0: i64, %1: i64):
+  %2 = shl 3:i64, %1
+  %3 = band %2, %0
+  %4 = cmp.eq %3, 0:i64
+  %5 = shr.u %0, %1
+  %6 = band %5, 3:i64
+  %7 = cmp.ne %6, 0:i64
+  %8 = select %4, 1:i32, 2:i32
+  %9 = select %7, 10:i32, 20:i32
+  %10 = add %8, %9
+  ret %10
+}
+; run @moved64_3(1, 0) = 12
+; run @moved64_3(2, 0) = 12
+; run @moved64_3(4, 1) = 12
+; run @moved64_3(2, 1) = 12
+; run @moved64_3(-9223372036854775808, 63) = 12
+; run @moved64_3(-9223372036854775808, 62) = 12
+; run @moved64_3(-1, 63) = 12
+; run @moved64_3(5, 65) = 12
+
+; narrow operands whose registers may hold anything above the width
+
+func export @garbage8 : (i8 sext, i8 sext, i8 sext) -> i32 {
+^b0(%0: i8, %1: i8, %2: i8):
+  %3 = mul %0, 77:i8
+  %4 = mul %1, 91:i8
+  %5 = band %3, %4
+  %6 = cmp.eq %5, 0:i8
+  %7 = mul %0, 77:i8
+  %8 = add %2, 1:i8
+  %9 = shl 1:i8, %8
+  %10 = band %7, %9
+  %11 = cmp.ne %10, 0:i8
+  %12 = mul %1, 91:i8
+  %13 = shr.u %12, %8
+  %14 = band %13, 1:i8
+  %15 = cmp.ne %14, 0:i8
+  %16 = select %6, 1:i32, 2:i32
+  %17 = select %11, 10:i32, 20:i32
+  %18 = select %15, 100:i32, 200:i32
+  %19 = add %16, %17
+  %20 = add %19, %18
+  ret %20
+}
+; run @garbage8(16, 64, 0) = 222
+; run @garbage8(-128, 2, 1) = 122
+; run @garbage8(64, 4, 6) = 222
+; run @garbage8(127, 127, 7) = 112
+; run @garbage8(127, 127, 8) = 212
+; run @garbage8(127, 127, 9) = 122
+; run @garbage8(-1, -1, 18) = 222
+; run @garbage8(3, 5, -1) = 112
+
+func export @garbage16 : (i16 sext, i16 sext, i16 sext) -> i32 {
+^b0(%0: i16, %1: i16, %2: i16):
+  %3 = mul %0, 77:i16
+  %4 = mul %1, 91:i16
+  %5 = band %3, %4
+  %6 = cmp.eq %5, 0:i16
+  %7 = mul %0, 77:i16
+  %8 = add %2, 1:i16
+  %9 = shl 1:i16, %8
+  %10 = band %7, %9
+  %11 = cmp.ne %10, 0:i16
+  %12 = mul %1, 91:i16
+  %13 = shr.u %12, %8
+  %14 = band %13, 1:i16
+  %15 = cmp.ne %14, 0:i16
+  %16 = select %6, 1:i32, 2:i32
+  %17 = select %11, 10:i32, 20:i32
+  %18 = select %15, 100:i32, 200:i32
+  %19 = add %16, %17
+  %20 = add %19, %18
+  ret %20
+}
+; run @garbage16(16, 64, 0) = 222
+; run @garbage16(-32768, 2, 1) = 121
+; run @garbage16(16384, 4, 14) = 221
+; run @garbage16(127, 127, 15) = 112
+; run @garbage16(127, 127, 16) = 212
+; run @garbage16(127, 127, 17) = 122
+; run @garbage16(-1, -1, 34) = 222
+; run @garbage16(3, 5, -1) = 112
+
+; a loop that reads the tested value from memory again and again, while its body writes it
+
+func export @spin : (i32, i32) -> i32 {
+  alloca 8 align 8
+^b0(%0: i32, %1: i32):
+  %2 = alloca 0
+  store %2, %0
+  br ^b1(0:i32)
+^b1(%5: i32):
+  %6 = load %2 : i32
+  %7 = band %6, 64:i32
+  %8 = cmp.eq %7, 0:i32
+  %9 = cmp.lt.s %5, %1
+  %10 = and %8, %9
+  condbr %10, ^b2, ^b3
+^b2:
+  %12 = load %2 : i32
+  %13 = add %12, 9:i32
+  store %2, %13
+  %15 = add %5, 1:i32
+  br ^b1(%15)
+^b3:
+  %17 = load %2 : i32
+  %18 = mul %17, 100:i32
+  %19 = add %18, %5
+  ret %19
+}
+; run @spin(0, 100) = 7208
+; run @spin(0, 3) = 2703
+; run @spin(64, 5) = 6400
+; run @spin(65, 0) = 6500
+; run @spin(-9, 50) = -900
+
+; one test that a branch, a select and a sum read, and the tested value after it
+
+func export @shared : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = shr.u %0, %1
+  %3 = band %2, 1:i64
+  %4 = cmp.ne %3, 0:i64
+  %5 = select %4, %0, %1
+  %6 = add %5, %3
+  condbr %4, ^b1, ^b2(%6)
+^b1:
+  %8 = add %6, %2
+  br ^b2(%8)
+^b2(%10: i64):
+  ret %10
+}
+; run @shared(5, 0) = 11
+; run @shared(5, 1) = 1
+; run @shared(-1, 63) = 1
+; run @shared(-1, 64) = -1
+; run @shared(1099511627776, 40) = 1099511627778
+; run @shared(1099511627776, 104) = 1099511627778
