@@ -264,7 +264,8 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
     the operand. The allocator must not put a spill slot there (`isBitOffsetInMemory` in `x86rapass.cpp`,
     `@spilled64left` of `bittests.nir`). Check `rm` of `queryRWInfo` for every instruction that is new to the lowering.
   - Shifts by a variable amount are `shlx`/`shrx`/`sarx` if the CPU has BMI2 (`bmi2_`): the amount of a legacy shift is in
-    `cl`, whose allocation spilled a loop variable. To test the other path, set `bmi2_` to false; no option does.
+    `cl`, whose allocation spilled a loop variable. `asmjit.enableBmi2=false` takes the other path
+    (the `nir-run-asmjit-no-bmi2-*` tests).
   - Two shifts that are a rotation are one `rol` or `rorx` (`markRotation`).
 - The register allocator (`core/rapass.cpp`, `[Nautilus]`): `buildCFGLoops` weighs a use by the loops around it, else a value
   the innermost loop reads loses its register to one used twice outside. `binPack` asks a map from positions to occupied

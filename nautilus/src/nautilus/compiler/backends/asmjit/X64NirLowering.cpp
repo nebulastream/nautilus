@@ -232,7 +232,8 @@ public:
 	        CompilationStatistics* statistics, const AsmJitIntrinsicManager& intrinsics,
 	        const nirbackend::HostEnvironment& host)
 	    : m_(module), cc(&code), intrinsics_(intrinsics), host_(host), statistics_(statistics),
-	      extensions_(module, cc, *this, options), bmi2_(code.cpuFeatures().x86().hasBMI2()) {
+	      extensions_(module, cc, *this, options),
+	      bmi2_(code.cpuFeatures().x86().hasBMI2() && options.getOptionOrDefault<bool>("asmjit.enableBmi2", true)) {
 		if (CodeMarks::wanted(options)) {
 			marks_.attach(cc);
 		}

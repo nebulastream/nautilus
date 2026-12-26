@@ -74,6 +74,11 @@ function(nautilus_nir_run_tests directory)
                     COMMAND nautilus-nir-run --backend=asmjit --option=ir.inline=true --option=ir.enableLICM=true
                     --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE}
                     --option=simd.isa=${NIR_RUN_ISA} ${file})
+            if (NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
+                # the code for a CPU without BMI2, which the machines that run the tests have
+                add_test(NAME nir-run-asmjit-no-bmi2-${name}
+                        COMMAND nautilus-nir-run --backend=asmjit --option=asmjit.enableBmi2=false ${file})
+            endif ()
         endif ()
         if (ENABLE_TBC_JIT)
             add_test(NAME nir-run-tbc-jit-${name}
