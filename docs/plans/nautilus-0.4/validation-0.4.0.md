@@ -62,8 +62,6 @@ With them, 0.4 has everything that `main` has up to `554ed76f`.
 
 ## Planned for 0.4 and not done
 
-- The 0.3 pipeline is still there as `tracing.nirTracer=false`. The plan deletes it at the cut-over; the migration guide
-  calls it a deprecated fallback.
 - M2.7 (lazy copies) was investigated and is not adopted: it generates wrong code or saves nothing
   ("PR 9 status" in [16 §4](16-implementation-plan.md)).
 

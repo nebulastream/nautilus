@@ -75,12 +75,14 @@ still undefined there. A division by zero ends the process on x86-64.
 | `engine.Blob.CacheDir`, `engine.Blob.CacheKey` | `engine.cache.directory`, `engine.cache.key` ([cache plugin](cache-plugin.md)); the old names still work |
 | `engine.backend=bc`, `bc.*` | `engine.backend=tbc`; `bc` fails with an error that says so |
 | `engine.backend=cuda`, `metal` | `gpu.device=cuda`, `metal`; the old values still work |
-| `ir.*` | they configure the 0.3 pipeline, except `ir.runPasses`, `ir.runOptimizationPasses` and the `ir.inline*` options |
+| `dump.after_tracing`, `dump.after_ir_creation` | `dump.after_nir_tracing`, `dump.after_nir_conversion`; the old names have no effect |
+| `ir.disable*`, `ir.enableLocalCSE`, `tbc.registerAllocator`, `tbc.coalescing`, `tbc.superinstructions`, `tbc.immediates` | gone, with the passes they switched; [options.md](options.md#removed-options) |
 
-The old names stay through 0.4.x. [options.md](options.md) lists every option.
+Old names that still work stay through 0.4.x. The engine logs a warning once for a removed option.
+[options.md](options.md) lists every option.
 
-If a function behaves differently in 0.4, compile it with `tracing.nirTracer=false`. This selects the 0.3 pipeline, which
-0.4 still has as a fallback. Please report the difference: the fallback will be removed.
+The pipeline of 0.3 is gone. If a function behaves differently in 0.4 and it is none of the changes above, compare it with
+`engine.compilation=false`, which runs it without tracing, and report the difference.
 
 ## Build
 

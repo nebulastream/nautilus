@@ -70,8 +70,7 @@ address of the buffer, and `f64` outside programs over `f64`.
 The traced kernel writes the `If`, `Loop` and `While` nodes either with native control flow or with the explicit
 constructs of `nautilus/control_flow.hpp` (`If`, `For`, `While`, `Break`; docs/plans/nautilus-0.4/01-tracing-frontend.md §5).
 The choice is made per program from its shape (`TracedEvalContext::explicitMode`): none, all, or the nodes with an odd
-index, so explicit and native nodes nest in each other. The oracle is unchanged, the `legacy` peers trace the constructs
-as native control flow, and the `force-construct-restarts` peer starts every construct scope over once
+index, so explicit and native nodes nest in each other. The oracle is unchanged, and the `force-construct-restarts` peer starts every construct scope over once
 (`tracing.forceConstructRestarts`), which exercises the rollback of optimistic recording in every program.
 
 ## Internal functions
@@ -476,11 +475,7 @@ fuzzer). Each compiling backend runs:
 | `default`              | *(none)* | the backend's shipping defaults, on the NIR pipeline — the baseline peer |
 | `nir-passes`           | `ir.inline`, `ir.enableLICM`, `ir.enableStrengthReduction` and `simd.vectorize` `=true` | the optional passes of the NIR pipeline, all default-**off**, flipped **on** |
 | `force-construct-restarts` | `tracing.forceConstructRestarts=true` | the rollback of the NIR tracer (see "Explicit and implicit control flow") |
-| `legacy`               | `tracing.nirTracer=false` | the 0.3 pipeline, the fallback of the default one |
-| `no-dead-code-elim`    | 0.3 pipeline, `ir.disableDeadCodeElimination=true` | a default-**on** P0 pass flipped **off** |
-| `no-const-branch-fold` | 0.3 pipeline, `ir.disableConstantBranchFolding=true` | a default-**on** P0 pass flipped **off** |
-| `strength-reduction`   | 0.3 pipeline, `ir.enableStrengthReduction=true` | a default-**off** pass flipped **on** |
-| `no-algebraic-simpl`   | 0.3 pipeline, `ir.disableAlgebraicSimplification=true` | a default-**on** P0 pass flipped **off** |
+| `one-branch-per-pass`  | `tracing.continueAfterMerge=false` | the recording may not depend on how many branches a pass explores |
 
 Some backends run more:
 
@@ -488,25 +483,15 @@ Some backends run more:
 - `tbc`: the optional NIR passes one by one (`nir-inline`, `nir-licm`, `nir-strength-reduction`, and `nir-vectorize`
   with the vector loop expanded to scalar code), which names the pass at fault when a `nir-passes` peer disagrees.
 - `asmjit`: every default-on optimization of the lowering flipped off (`no-inlining`, `no-load-folding`,
-  `no-if-conversion`, …; one per `asmjit.enable*` option except the intrinsics), `nir-vectorize-avx2` (`nir-vectorize-neon` on AArch64), and `licm-cse` on the 0.3
-  pipeline.
-- `nir-tbc` and `nir-tbc-jit`: the 0.3 tracer mapped to NIR (`tracing.nirChain`).
+  `no-if-conversion`, …; one per `asmjit.enable*` option except the intrinsics), `nir-vectorize-avx2` (`nir-vectorize-neon` on AArch64).
 - `tiered` (`default`, `nir-passes`): promotion forced; the kernel runs on tier 0 and again on tier 1.
 
 `nautilus-fuzz-replay` ends with a line `optimizations applied:` that sums the statistics counters of these passes over
-the programs it compiled on the default pipeline. A 0 there means that the peer for the pass compared two equal
+the programs it compiled. A 0 there means that the peer for the pass compared two equal
 compiles.
 
 The interpreter runs uncompiled (`engine.Compilation=false`), so the IR pipeline
 never runs for it and it contributes a single `default` peer.
-
-These are per-pass toggles that keep constant folding **on**, so the IR stays
-bounded. There is deliberately **no** blanket `ir.runPasses=false` peer:
-disabling the whole pipeline also disables constant folding, and the resulting
-unoptimized IR of a large generated program can exceed the BC backend's
-32767-register limit (`BCLoweringProvider::RegisterProvider::allocRegister()`
-throws a `RuntimeException` rather than overflowing) — a scalability limit
-unrelated to the miscompiles this fuzzer hunts.
 
 A finding records **which** permutation disagreed (the `config` field on
 `Finding`, printed by the harness and part of the `--survey` bucket key), so an
@@ -633,8 +618,8 @@ titles, and `nautilus-fuzz-replay --survey` buckets all use it.
 |----------|--------|
 | `NAUTILUS_FUZZ_SAVE_LOAD=1` | Save/load mode (M5.5): the kernel of every config on the default pipeline, in every signature shape, is also compiled as a module, saved with `saveModule`, loaded on a fresh engine of the same config with `loadModule` and run against the same oracle; a disagreement is a finding of the config `<label>+save-load`. The promoting `tiered` peers are left out: their tiers are peers of their own. Compiles each kernel twice, so it is off by default (ctest and the `fuzz-replay-smoke` job run the smoke corpus with it on every backend but `cpp`, and the weekly sweep has a variant for it with all of them). |
 | `NAUTILUS_FUZZ_CACHE=1` | Cache mode (M5.7), in builds with `ENABLE_CACHE_PLUGIN=ON`: every arity kernel of every NIR config is also compiled through the cache plugin four times: cold, again on the same engine (must hit L0), on a fresh engine under the same key (must hit L1) and, for `mlir`, under another key (must hit L2). Each result runs against the same oracle; a disagreement is a finding of the config `<label>+cache-…`, a missing hit is an error. ctest and the `fuzz-replay-smoke` job run 500 programs of the smoke corpus with it (`fuzz-replay-smoke-cache`) on every backend but `cpp`. |
-| `NAUTILUS_FUZZ_EDGE_ARITH=1` | Edge-arithmetic mode (D10/D11, `docs/plans/nautilus-0.4/06-semantics.md` §4): the programs use the integer operators as `val<T>` defines them instead of steering around their edge cases. Divisors are not forced away from 0 and -1, shift amounts are not masked by the program, and a float is cast to an integer directly. The oracle computes the defined result (the shift amount masked to the promoted width, the cast saturating with NaN as 0) and throws where D10 does: a division or remainder by zero, or of the minimum by -1. Every peer then has to throw `nautilus::ArithmeticException`; one that returns a value, or throws where the oracle has one, is a finding. The interpreter (it runs the C++ operators on the host) and the peers on the 0.3 tracer (they keep the 0.3 semantics) are left out, which is why this is a mode beside the default sweep and not a replacement of it. `nautilus-fuzz-replay` reports how many programs threw. ctest runs the smoke corpus with it as `fuzz-replay-smoke-edge-arith`, and so does the `fuzz-replay-smoke` job. |
-| `NAUTILUS_FUZZ_EXTENSIONS=1` | Extension mode (`docs/plans/nautilus-0.4/04-extensions.md` §5): the operators, comparisons and selects of the programs run on `val<vec<T>>` (float, double, int32_t, int64_t) or `val<__int128>` (every integer type), and the merged value of an `if` and the accumulator of a loop are kept in that type. The oracle is unchanged. Every compiling backend gets three more configs: the native fallbacks alone, the same on the 0.3 tracer, and the traits of the operations ignored. Needs the `simd` and `builtin` plugins in the build. ctest runs 500 programs of the smoke corpus with it as `fuzz-replay-smoke-extensions`, and so does the `fuzz-replay-smoke` job. |
+| `NAUTILUS_FUZZ_EDGE_ARITH=1` | Edge-arithmetic mode (D10/D11, `docs/plans/nautilus-0.4/06-semantics.md` §4): the programs use the integer operators as `val<T>` defines them instead of steering around their edge cases. Divisors are not forced away from 0 and -1, shift amounts are not masked by the program, and a float is cast to an integer directly. The oracle computes the defined result (the shift amount masked to the promoted width, the cast saturating with NaN as 0) and throws where D10 does: a division or remainder by zero, or of the minimum by -1. Every peer then has to throw `nautilus::ArithmeticException`; one that returns a value, or throws where the oracle has one, is a finding. The interpreter (it runs the C++ operators on the host) is left out, which is why this is a mode beside the default sweep and not a replacement of it. `nautilus-fuzz-replay` reports how many programs threw. ctest runs the smoke corpus with it as `fuzz-replay-smoke-edge-arith`, and so does the `fuzz-replay-smoke` job. |
+| `NAUTILUS_FUZZ_EXTENSIONS=1` | Extension mode (`docs/plans/nautilus-0.4/04-extensions.md` §5): the operators, comparisons and selects of the programs run on `val<vec<T>>` (float, double, int32_t, int64_t) or `val<__int128>` (every integer type), and the merged value of an `if` and the accumulator of a loop are kept in that type. The oracle is unchanged. Every compiling backend gets two more configs: the native fallbacks alone, and the traits of the operations ignored. Needs the `simd` and `builtin` plugins in the build. ctest runs 500 programs of the smoke corpus with it as `fuzz-replay-smoke-extensions`, and so does the `fuzz-replay-smoke` job. |
 | `NAUTILUS_FUZZ_BACKENDS=a,b` | Restrict the differential peers to these backends (e.g. `interpreter,tbc`); an empty selection is a startup error. |
 | `NAUTILUS_FUZZ_STRICT=1` | Stop tolerating [known findings](#known-findings) (to reproduce or minimize one, or check it is fixed). |
 | `NAUTILUS_FUZZ_DUMP=1` | Dump every compilation stage to the console (triage a replayed finding). |
@@ -798,8 +783,7 @@ tells a wrong trace (all of them disagree) from a wrong backend (one does), and
 `stages` shows where the value goes wrong.
 
 The files are written before a peer compiles the kernel, so a peer that kills
-the process leaves them as well. A finding of the interpreter or of a peer on
-the 0.3 pipeline has no NIR; the JSON says so in `unavailable`. For a
+the process leaves them as well. A finding of the interpreter has no NIR; the JSON says so in `unavailable`. For a
 program that computes with the address of its buffer (`Kind::PtrToInt`) the
 expected value holds in the fuzzer's process only; its JSON has a `note` that
 says so.

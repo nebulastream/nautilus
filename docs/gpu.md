@@ -289,5 +289,3 @@ every module that calls host functions.
 - `setGrid` and `setBlock` do nothing: a launch takes its dimensions.
 - The header `nautilus/gpu/backends.hpp` (`lowerToCUDA`, `lowerToMetal`) is gone;
   use `gpu.codegenOnly` with `dump.after_gpu_generation`.
-- Launches need the default pipeline; `tracing.nirTracer=false` does not support
-  them.

@@ -4,7 +4,7 @@
 
 ## Overview
 
-Nautilus uses a tracing-based approach to JIT compilation. Instead of parsing source code or analyzing an abstract syntax tree, Nautilus executes user functions once with special `val<T>` wrapper types that record every operation performed during that execution. The resulting execution trace -- a complete record of all arithmetic, comparison, memory, and control-flow operations -- is then converted to an intermediate representation (IR), optimized through several passes, and compiled to native machine code.
+Nautilus uses a tracing-based approach to JIT compilation. Instead of parsing source code or analyzing an abstract syntax tree, Nautilus executes user functions once with special `val<T>` wrapper types that record every operation performed during that execution. The resulting execution trace -- a complete record of all arithmetic, comparison, memory, and control-flow operations -- is then converted to an intermediate representation (IR), simplified on the way, and compiled to native machine code.
 
 This approach has a key advantage: users write ordinary C++ functions. There is no separate language, no special syntax, and no external compiler toolchain to invoke at build time. The same function can run interpreted (for debugging) or compiled (for performance), with no changes to the source code.
 
@@ -16,7 +16,7 @@ Tracing proceeds through the following steps:
 
 2. **The user registers the function with the engine.** When `engine.registerFunction()` is called, Nautilus prepares to trace the function by creating symbolic arguments -- `val<T>` instances that carry tracing state rather than meaningful runtime values.
 
-3. **Nautilus executes the function once with symbolic arguments.** Each `val<T>` operation (addition, comparison, memory load, etc.) records itself in a global execution trace managed by the `ExecutionContext`. The function runs to completion, producing a linear sequence of recorded operations.
+3. **Nautilus executes the function once with symbolic arguments.** Each `val<T>` operation (addition, comparison, memory load, etc.) records itself in the trace of the function. The function runs to completion, producing a linear sequence of recorded operations.
 
 4. **Control flow is traced by exploring all branches.** When a `val<bool>` is converted to `bool` inside an `if` statement, the tracer records the branch and uses symbolic execution to explore both the true and false paths. Loops are detected by identifying repeated states (snapshot hashes) in the trace.
 
@@ -29,33 +29,33 @@ The trace passes through several transformation stages before becoming executabl
 ```
 User Function (C++ with val<T>)
     |
-Tracing (symbolic execution, records all operations)
+Tracing (runs the function once per unexplored path, records all operations)
     |
-Execution Trace (recorded operations, grouped into blocks)
+Trace (recorded operations, grouped into blocks: pre-SSA NIR)
     |
-IR Generation (Control Flow Graph in SSA form)
+Conversion (control flow graph in SSA form: SSA NIR)
+    |-- Constant folding and algebraic simplification
+    |-- Constant branches, empty blocks
+    \-- Unused values and block arguments
     |
-Optimization Phases
-    |-- Constant Propagation
-    |-- Dead Code Elimination
-    |-- Loop Analysis
-    \-- Control Flow Analysis
+Optional Passes (loop-invariant code motion, strength reduction, inlining, ...)
     |
 Backend Code Generation
     |-- MLIR -> LLVM -> Native Code
     |-- C++ Source Code
-    \-- Bytecode Interpreter
+    |-- Machine code from AsmJit
+    \-- Bytecode, interpreted or stitched
     |
 Executable Function
 ```
 
 **Tracing** executes the user function with symbolic `val<T>` arguments and captures every operation.
 
-**IR Generation** builds a control flow graph (CFG) in Static Single Assignment form from the trace: every value is defined exactly once, and where control flow merges different values of a variable, the merge block takes them as block arguments (the IR's phis). The IR consists of basic blocks connected by branch and jump edges. Each block contains a sequence of IR operations (arithmetic, comparisons, loads, stores, function calls).
+**The conversion** builds a control flow graph (CFG) in Static Single Assignment form from the trace: every value is defined exactly once, and where control flow merges different values of a variable, the merge block takes them as block arguments (the IR's phis). It simplifies while it emits: operations on known constants are computed, branches on constants disappear with the code they skip, and operations whose results nobody uses are not emitted.
 
-**Optimization Phases** transform the IR to produce more efficient code. Constant propagation evaluates operations on known constants at compile time. Dead code elimination removes operations whose results are never used. Loop analysis identifies loop structures and their properties. Control flow analysis simplifies branch structures and removes unreachable blocks.
+**Optional passes** transform the SSA form further if an option asks for them or a plugin needs them ([options.md](options.md), `ir.*`). By default none runs, so that a compile stays fast; the tiered compiler can run them for the second tier.
 
-**Backend Code Generation** converts the optimized IR into executable form. The MLIR backend (the primary backend) lowers the IR through MLIR dialects to LLVM IR, then compiles to native machine code. The C++ backend emits compilable C++ source code, which is useful for debugging. The bytecode backend produces bytecode for an interpreter, which has minimal dependencies and fast compilation.
+**Backend Code Generation** converts the IR into executable form. The `mlir` backend lowers it through MLIR dialects to LLVM IR, then compiles to optimized machine code. `asmjit` emits machine code directly, which takes microseconds. `tbc` produces bytecode for an interpreter, or stitches machine code from prebuilt pieces. The `cpp` backend emits C++ source code, which is useful for debugging.
 
 ## Dual-Mode Execution
 
@@ -177,8 +177,8 @@ options.setOption("dump.console", true);  // Print to console (default: false)
 options.setOption("dump.file", true);     // Write to temp folder (default: true)
 
 // Individual compilation stages:
-options.setOption("dump.after_tracing", true);         // Raw execution trace
-options.setOption("dump.after_ir_creation", true);      // Nautilus IR (control flow graph)
+options.setOption("dump.after_nir_tracing", true);      // The trace
+options.setOption("dump.after_nir_conversion", true);   // The IR: its SSA form (control flow graph)
 options.setOption("dump.after_mlir_generation", true);  // MLIR output (MLIR backend only)
 options.setOption("dump.after_llvm_generation", true);  // LLVM IR output (MLIR backend only)
 options.setOption("dump.after_cpp_generation", true);   // Generated C++ (C++ backend only)

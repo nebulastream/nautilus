@@ -62,8 +62,8 @@ For the other backends (`tbc`, `cpp`, `asmjit`), which have no such optimizer, a
 - a mask that an alignment or a range makes redundant goes;
 - the hints and what was computed only for them disappear: they cost nothing at run time.
 
-`nautilus_assume_noalias` only helps on `mlir`; the others drop it. The interpreter and the 0.3 pipeline
-(`tracing.nirTracer=false`) run the hints as calls of an empty function.
+`nautilus_assume_noalias` only helps on `mlir`; the others drop it. The interpreter
+runs the hints as calls of an empty function.
 
 If a result looks wrong, set `specialization.foldAssumptions=false` ([options.md](options.md)): if that fixes it, an assumption
 does not hold. The [statistics](engine.md) of a compile count what was done: `specialization.assumptions`, `.foldedValues`,

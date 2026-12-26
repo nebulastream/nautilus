@@ -1,55 +1,43 @@
 # Tracing: notes for agents
 
-The tracer turns a C++ function written with `val<T>` into an
-`ExecutionTrace`, then `phases/TraceToIRConversionPhase.cpp` converts it into
-the SSA `IRGraph`. Read `docs/tracing.md` and `docs/region.md` first.
+The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `../conversion/` converts to SSA. Read
+`docs/tracing.md` and `docs/region.md` first.
 
-- **Entry point:** `TraceContext` (`TraceContext.hpp/.cpp`). `runScope`
-  executes a scope body once per unexplored branch direction; recorded
-  decisions are replayed in *follow* mode, new ones are *recorded*, and after
-  a control-flow merge the rest of the pass runs *paused*.
+- **Entry point:** `NirTracer` (`nir/NirTracer.hpp/.cpp`), which records into a `FlatTrace` (16-byte records, tag map,
+  replay cursor). `runScope` executes a scope body once per pass: a pass *follows* the recording up to the first open
+  branch, *records* from there, and after a control-flow merge goes on through the recording or runs *paused*.
 - **Tags** (`tag/`): every recorded operation is identified by a frame-pointer
   walk (`TagRecorder`, a trie of return addresses) plus static values, as a
   `Snapshot`. Equal snapshots mean a control-flow merge. The build therefore
   uses `-fno-omit-frame-pointer`, and inlining differences change traces:
   tracing behaves differently at `-O0` (#450, the `debug` preset).
 - **Changing what is recorded changes the reference dumps** in
-  `nautilus/test/data/*/tracing` and the IR dumps after it. Those tests only
+  `nautilus/test/data/*/nir`. Those tests only
   build with Clang (`nautilus-tracing-tests`). Regenerate dumps in a separate
   commit (`regenerate-dumps` skill).
-- **Copies:** `val<T>` copy construction records an `ASSIGN`;
+- **Copies:** `val<T>` copy construction records a `var`;
   `dump.copySites=true` shows where copies come from.
 - **Tests:** `nautilus-tracing-unit-tests` for internals, `nautilus-tracing-tests`
   for dumps, `nautilus-execution-tests` for behavior, the differential fuzzer for
   mixed control flow.
-- **Statistics:** `TraceContext` counts iterations, replayed and paused operations, snapshots and copies by kind
+- **Statistics:** the tracer counts iterations, replayed and paused operations, snapshots and copies by kind
   (`TracingStatistics.hpp`) and times the first pass and the re-runs, split into follow, record and paused time. The
   compilation pipeline reports them as `tracing.*` (`engine.logStatistics=true`).
-- **NIR:** `nir/NirTrace.cpp` maps a finished trace to pre-SSA NIR. `tracing.verifyNir=true` runs the NIR verifier
-  on it for every compilation (`NAUTILUS_OPTIONS="tracing.verifyNir=true" ctest --preset dev` checks the mapping on
-  the whole suite); `nautilus-tracing-tests` compares the text with `nautilus/test/data/*/nir`.
+- **Verification:** `tracing.verifyNir=true` runs the NIR verifier on every trace
+  (`NAUTILUS_OPTIONS="tracing.verifyNir=true" ctest --preset dev` checks the whole suite), as does `NAUTILUS_IR_VERIFY=1`
+  in the tests.
 
-## The direct NIR tracer (`tracing/nir/NirTracer`, `FlatTrace`)
+## The recording (`tracing/nir/NirTracer`, `FlatTrace`)
 
-Since the cut-over the engine traces with this tracer: it records pre-SSA NIR directly (16-byte records, tag map,
-replay cursor), and `CompilationPipeline::traceToNir` verifies (under `tracing.verifyNir` or the
-`NAUTILUS_IR_VERIFY=1` hook) and converts the module. `tracing.nirTracer=false` selects the 0.3 tracer described above
-(`TraceContext`, `ExecutionTrace`) and the IR passes, kept as a fallback for one release; the `nir-tbc` test backends
-and the dump tests (`nautilus-tracing-tests`, which call `TraceContext::Trace` directly) still use it. When the layout
-puts an assigning block before the block that declared a variable (a constant reached again on the second path),
-`emitFunction` hoists the declaration to the entry block and leaves an assign at the original site.
-`tracing.nirTracer=true` records pre-SSA NIR directly (16-byte records, tag map, replay cursor) instead of the 0.3
-`TraceContext` + `toPreSSA`; the module then goes through verification and conversion into an empty IR graph for the
-`nirtbc` pseudo-backend. Tests run it as the `nir-direct` / `nir-direct-jit` backends, the fuzzer as peers. When the
-layout puts an assigning block before the block that declared a variable (a constant reached again on the second
-path), `emitFunction` hoists the declaration to the entry block and leaves an assign at the original site (for a
-pointer constant, its `ptr.const` and the assign).
+When the layout puts an assigning block before the block that declared a variable (a constant reached again on the second
+path), `emitFunction` hoists the declaration to the entry block and leaves an assign at the original site (for a pointer
+constant, its `ptr.const` and the assign).
 
 **Debug sections (D14).** With `debug`, `perf` or `perf.sample` the tracer writes the optional debug sections of the
 module (13 §4.9) in `SessionState::emitDebugData`, once per function: the region table (`debugRegions`: name, call-site
 location, parent; the flat trace already keeps it for `region()`), the location of the function (`debugFunctions`) and the
 region of every instruction, which is that of its block (`debugInstRegions`); `debugInstLocations` is `NONE` (the C++
-location of each operation is not recorded: 0.3 never put it in DWARF either, which points at the IR text). The
+location of each operation is not recorded: DWARF points at the NIR text). The
 conversion copies the regions of the instructions it emits from their pre-SSA block (`FunctionConverter::emit`) and the
 passes that rebuild a function must do the same or the backends lose the regions. Off, a trace pays one branch per
 function.
@@ -61,7 +49,7 @@ and callgrind on `nautilus-tracing-corpus` (the `perf-investigation` skill).
 
 ## Exploring branches (`nir/PathExplorer.hpp`)
 
-`PathExplorer` decides the direction of every branch of a scope (the 0.3 tracer keeps `SymbolicExecutionContext`). A pass
+`PathExplorer` decides the direction of every branch of a scope. A pass
 replays the path to the first open branch, flips it and records; where it merges, it goes on through the recording
 (`Mode::Continue`) and flips every open branch it reaches, so a chain of N branches takes two passes and a loop one.
 What to keep in mind when changing the tracer:
@@ -73,7 +61,7 @@ What to keep in mind when changing the tracer:
 - A traced operation handles a merge with `continueAfterMerge()`, never with `pauseAndUnwind()` alone.
 - `tracing.continueAfterMerge=false` ends passes at their first merge; the fuzzer compares both.
 
-## Frontend features of M2 (NIR tracer)
+## Features of the tracer
 
 - **Paused passes (R3, R4, R2).** A paused scope publishes `detail::pausedFast` (`syncAlive`), so the holders of `val<T>`
   skip the reference counting; any new code that relies on `allocateValRef` while paused must say so there.
