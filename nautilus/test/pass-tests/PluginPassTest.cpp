@@ -204,8 +204,8 @@ TEST_CASE("a required pass runs on the latency-critical compile of a promoted mo
 	config.tier1.backend = tier1;
 	config.policy = PromotionPolicy::manual;
 	config.optimizeTier0 = GENERATE(true, false);
-	common::ArenaPool traceArenaPool, irArenaPool;
-	auto jit = std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool, irArenaPool);
+	common::ArenaPool traceArenaPool;
+	auto jit = std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool);
 	NautilusEngine engine(std::move(jit), options);
 
 	std::optional<CompiledModule> kept;
@@ -256,8 +256,8 @@ TEST_CASE("ir.runOptimizationPasses=true runs the optional passes in the tier-0 
 	config.tier0.backend = tier0;
 	config.tier1.backend = tier1;
 	config.policy = PromotionPolicy::manual;
-	common::ArenaPool traceArenaPool, irArenaPool;
-	auto jit = std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool, irArenaPool);
+	common::ArenaPool traceArenaPool;
+	auto jit = std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool);
 	NautilusEngine engine(std::move(jit), options);
 	const auto r = compileAndRun(engine);
 	REQUIRE(counters.afterOptional == 1);

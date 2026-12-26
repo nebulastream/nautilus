@@ -74,11 +74,4 @@ void requireReturn(const ExitSignal& signal) {
 	}
 }
 
-#ifdef ENABLE_TRACING
-tracing::TypedValueRef returnedState(const ExitSignal& signal) {
-	requireReturn(signal);
-	return static_cast<const ReturnSignal&>(signal).state.valueRef;
-}
-#endif
-
 } // namespace nautilus::details

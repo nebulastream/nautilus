@@ -37,8 +37,7 @@
  * Values flow out of a construct through `val`s declared outside it and assigned inside, as with `region()`; a value
  * created inside an arm or body must not outlive it.
  *
- * Without tracing the lambdas run natively. With the 0.3 tracer (`tracing.nirTracer=false`) the constructs trace as
- * the native control flow they stand for.
+ * Without tracing the lambdas run natively.
  *
  * @warning When generating constructs from a host (plain C++) loop, make the loop counter a `static_val<T>` (as
  * `static_iterable` loops do), so that the operations inside the bodies of different iterations get distinct snapshots.
@@ -47,10 +46,10 @@
 namespace nautilus {
 
 namespace cf_detail {
-/// Whether the active tracer records the constructs as blocks.
+/// Whether the constructs are recorded as blocks instead of run.
 inline bool explicitTracing() {
 #ifdef ENABLE_TRACING
-	return tracing::inTracer() && tracing::getActiveTracer()->tracesExplicitControlFlow();
+	return tracing::inTracer();
 #else
 	return false;
 #endif
@@ -130,7 +129,7 @@ void If(const val<bool>& condition, ThenFn&& thenBody, ElseFn&& elseBody) {
 		return;
 	}
 #endif
-	// Not traced by the default tracer, which records each arm as a scope of its own above.
+	// Not traced: the tracer records each arm as a scope of its own above.
 	if (condition) {
 		// NOLINTNEXTLINE(nautilus-traced-branch-tail-collision)
 		thenBody();

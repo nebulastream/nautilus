@@ -29,7 +29,6 @@ import tempfile
 EXECUTION = "nautilus-execution-tests"
 TRACING = "nautilus-tracing-tests"
 TRACING_UNIT = "nautilus-tracing-unit-tests"
-IR_PASS = "nautilus-ir-pass-tests"
 VALUE = "nautilus-value-tests"
 COMMON = "nautilus-common-tests"
 NIR = "nautilus-nir-tests"
@@ -56,7 +55,7 @@ OPTIONAL = {
     "nautilus-gpu-fuzz-replay", "nautilus-gpu-benchmark", "nautilus-api-compat-gpu-tests",
     "nautilus-cache-gpu-tests", "nautilus-lint-tests",
 }
-ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, IR_PASS, VALUE, COMMON, NIR, EXTENSION, C_API}
+ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, VALUE, COMMON, NIR, EXTENSION, C_API}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
 
 FORMAT_CHECK = "./format.sh"
@@ -92,10 +91,9 @@ RULES = [
     (r"^nautilus/src/nautilus/nir/", [NIR, EXECUTION, TRACING], []),
     (r"^nautilus/src/nautilus/(api/c/|tracing/nir/)", [C_API], []),
     (r"^nautilus/src/nautilus/tracing/", [TRACING_UNIT, TRACING, EXECUTION, VALUE], []),
-    (r"^nautilus/src/nautilus/compiler/ir/", [IR_PASS, TRACING, EXECUTION], []),
     (r"^nautilus/src/nautilus/compiler/backends/mlir/", [EXECUTION, LLVM_IR], []),
     (r"^nautilus/src/nautilus/compiler/backends/", [EXECUTION], []),
-    (r"^nautilus/src/nautilus/compiler/(?!ir/|backends/)", [EXECUTION, TRACING], []),
+    (r"^nautilus/src/nautilus/compiler/(?!backends/)", [EXECUTION, TRACING], []),
     (r"^nautilus/src/nautilus/conversion/", [NIR, EXECUTION, TRACING], []),
     (r"^nautilus/src/nautilus/link/", [EXECUTION], []),
     (r"^nautilus/src/nautilus/common/", [COMMON, EXECUTION], []),
@@ -106,7 +104,6 @@ RULES = [
     # the tests themselves
     (r"^nautilus/test/execution-tests/", [EXECUTION, TRACING], []),
     (r"^nautilus/test/tracing-tests/", [TRACING_UNIT, "nautilus-nir-tracer-allocation-tests"], []),
-    (r"^nautilus/test/ir-pass-tests/", [IR_PASS], []),
     (r"^nautilus/test/val-tests/", [VALUE], []),
     (r"^nautilus/test/common/", [COMMON], []),
     (r"^nautilus/test/nir-tests/compat/", [EXECUTION], []),
@@ -213,8 +210,7 @@ def self_test():
     # 2. a sample of changed files maps to the expected targets
     samples = [
         (["nautilus/src/nautilus/nir/Parser.cpp"], [EXECUTION, NIR, TRACING], [FORMAT_CHECK]),
-        (["nautilus/src/nautilus/tracing/TraceContext.cpp"], [EXECUTION, TRACING, TRACING_UNIT, VALUE], [FORMAT_CHECK]),
-        (["nautilus/src/nautilus/compiler/ir/passes/DeadCodeElimination.cpp"], [EXECUTION, IR_PASS, TRACING], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/tracing/CopyAttribution.cpp"], [EXECUTION, TRACING, TRACING_UNIT, VALUE], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/compiler/backends/asmjit/AsmJitBackend.cpp"], [EXECUTION], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/compiler/TieredCompiler.cpp"], [EXECUTION, TRACING, "nautilus-cache-tests"], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/link/ModuleRegistry.cpp"], [EXECUTION], [FORMAT_CHECK]),
@@ -226,7 +222,7 @@ def self_test():
         (["plugins/lint/src/LintModule.cpp"], ["nautilus-lint-tests"], [FORMAT_CHECK]),
         (["nautilus/test/nir-tests/compat/0.4.0/calls.nart"], [EXECUTION], []),
         (["nautilus/test/val-tests/ValueTest.cpp"], [VALUE], [FORMAT_CHECK]),
-        (["nautilus/test/data/after_constant_folding/x.ir"], [TRACING], []),
+        (["nautilus/test/data/loop-tests/nir/x.nir"], [TRACING], []),
         (["nautilus/test/data/nir-conformance/a.nir"], [NIR], []),
         (["plugins/rust/nautilus-jit/src/val.rs"], [], [RUST_TEST]),
         (["plugins/simd/include/nautilus/c/simd.h"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK, RUST_BINDINGS, RUST_TEST]),
@@ -237,7 +233,7 @@ def self_test():
         (["tools/nir-opt/main.cpp"], ["nautilus-nir-opt", NIR], [FORMAT_CHECK]),
         (["third_party/xxhash/xxhash.h"], [NIR], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/brand_new_dir/x.cpp"], [EXECUTION], [FORMAT_CHECK]),
-        (["nautilus/test/ir-pass-tests/A.cpp", "nautilus/test/nir-tests/B.cpp"], [IR_PASS, NIR], [FORMAT_CHECK]),
+        (["nautilus/test/val-tests/A.cpp", "nautilus/test/nir-tests/B.cpp"], [VALUE, NIR], [FORMAT_CHECK]),
         ([], [], []),
     ]
     for files, expected_targets, expected_checks in samples:

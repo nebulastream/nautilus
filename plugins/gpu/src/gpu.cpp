@@ -398,16 +398,13 @@ void registerDeviceOperations() {
 class DeviceAliasBackend final : public compiler::CompilationBackend {
 public:
 	std::unique_ptr<compiler::Executable>
-	compile(const std::shared_ptr<compiler::ir::IRGraph>& ir, const compiler::DumpHandler& dumpHandler,
+	compile(const compiler::CompilationUnit& unit, const compiler::DumpHandler& dumpHandler,
 	        const engine::Options& options, compiler::CompilationStatistics* statistics,
 	        const compiler::nirbackend::CancellationToken* cancellation) const override {
-		return host().compile(ir, dumpHandler, options, statistics, cancellation);
+		return host().compile(unit, dumpHandler, options, statistics, cancellation);
 	}
 	compiler::ExceptionPropagationMode getExceptionPropagationMode() const override {
 		return host().getExceptionPropagationMode();
-	}
-	bool compilesNir() const override {
-		return host().compilesNir();
 	}
 
 private:

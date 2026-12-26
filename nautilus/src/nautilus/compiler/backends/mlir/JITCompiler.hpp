@@ -1,6 +1,5 @@
 #pragma once
 
-#include "nautilus/compiler/backends/mlir/MLIRLoweringProvider.hpp"
 #include "nautilus/compiler/backends/mlir/jit/MLIRJit.hpp"
 #include <llvm/IR/Module.h>
 #include <llvm/Support/CodeGen.h>

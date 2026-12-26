@@ -24,7 +24,6 @@
 #include "nautilus/CompilableFunction.hpp"
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/nir/Printer.hpp"
-#include "nautilus/tracing/nir/NirTrace.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
 #endif
 

@@ -338,7 +338,7 @@ private:
  * @brief A pool of independent Arenas with recycled storage.
  *
  * Hands out @ref Handle objects that own an Arena for some scope (e.g. one
- * IRGraph, one compile cycle).  When a Handle is destroyed the Arena is
+ * trace, one compile cycle).  When a Handle is destroyed the Arena is
  * @ref Arena::softReset reset and pushed back into the pool, so the next
  * call to @ref acquire reuses that Arena's already-allocated heap chunks
  * instead of going through @c malloc again.  This amortises the per-Arena

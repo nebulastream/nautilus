@@ -111,23 +111,23 @@ bool replaceWithMemcmpCall(NirIntrinsicCall& call) {
 void MLIRMemoryIntrinsicPlugin::registerIntrinsics(MLIRIntrinsicManager& manager) {
 	// Register memcpy
 	manager.addIntrinsic(reinterpret_cast<void*>(static_cast<void* (*) (void*, const void*, size_t)>(&std::memcpy)),
-	                     replaceWithMemcpyIntrinsic, "memcpy");
+	                     replaceWithMemcpyIntrinsic);
 
 	// Register memmove
 	manager.addIntrinsic(reinterpret_cast<void*>(static_cast<void* (*) (void*, const void*, size_t)>(&std::memmove)),
-	                     replaceWithMemmoveIntrinsic, "memmove");
+	                     replaceWithMemmoveIntrinsic);
 
 	// Register memset
 	manager.addIntrinsic(reinterpret_cast<void*>(static_cast<void* (*) (void*, int, size_t)>(&std::memset)),
-	                     replaceWithMemsetIntrinsic, "memset");
+	                     replaceWithMemsetIntrinsic);
 
 	// Register memcmp (a named library call LLVM can expand)
 	manager.addIntrinsic(reinterpret_cast<void*>(static_cast<int (*)(const void*, const void*, size_t)>(&std::memcmp)),
-	                     replaceWithMemcmpCall, "memcmp");
+	                     replaceWithMemcmpCall);
 }
 
 void RegisterMLIRMemoryIntrinsicPlugin() {
-	// both the 0.3 backend and the NIR backend ask for it: once is enough
+	// every compile asks for it: once is enough
 	static std::once_flag registered;
 	std::call_once(registered, [] {
 		MLIRIntrinsicPluginRegistry::instance().addPlugin(std::make_shared<MLIRMemoryIntrinsicPlugin>());

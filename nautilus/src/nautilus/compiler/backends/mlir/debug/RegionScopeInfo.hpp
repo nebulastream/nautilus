@@ -22,7 +22,7 @@ namespace nautilus::compiler::mlir {
 // chain deeper than two levels. It is a LocationAttr rather than a Location
 // because, unlike Location, LocationAttr is nullable -- exactly what "no
 // enclosing region" needs. No Nautilus IR object needs to be threaded across
-// the MLIRLoweringProvider / MLIR-pass boundary -- the chain is
+// the MLIRNirLowering / MLIR-pass boundary -- the chain is
 // self-contained.
 //
 // A region is lowered to a DWARF *inlined subroutine*, not a plain lexical

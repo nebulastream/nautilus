@@ -1,5 +1,6 @@
-#include "nautilus/tracing/TraceContext.hpp"
+#include "nautilus/tracing/AliveVariableHash.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <vector>
 
 namespace nautilus::tracing {
 

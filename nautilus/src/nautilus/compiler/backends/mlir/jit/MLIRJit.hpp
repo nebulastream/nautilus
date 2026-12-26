@@ -57,7 +57,7 @@ public:
 		// it -- either, both or neither may be enabled.
 		bool enableJitSymbolRegistration = false;
 
-		// The compile this module belongs to (IRGraph::getId()). Published with
+		// The compile this module belongs to (CompilationUnit::id). Published with
 		// every code range so a profile can tell two modules' identically named
 		// `execute` symbols apart, and so the ranges can be dropped again when
 		// this JIT -- and the code it owns -- is destroyed.

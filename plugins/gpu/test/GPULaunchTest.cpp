@@ -390,13 +390,6 @@ TEST_CASE("An image of a module with a launch runs on another device") {
 	REQUIRE(data[0] == 12);
 }
 
-TEST_CASE("Launches need the NIR tracer") {
-	auto engine = engineOn("emulator", {}, {{"tracing.nirTracer", false}});
-	std::vector<uint32_t> data(64, 1);
-	auto f = engine.registerFunction(launchEither);
-	REQUIRE_THROWS_WITH(f(data.data(), true), ContainsSubstring("gpu.partition"));
-}
-
 #if defined(ENABLE_CUDA_BACKEND) && defined(ENABLE_METAL_BACKEND)
 TEST_CASE("Device code can be generated without a device") {
 	for (const std::string device : {"cuda", "metal"}) {

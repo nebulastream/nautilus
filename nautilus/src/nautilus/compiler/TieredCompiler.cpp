@@ -2,8 +2,8 @@
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Executable.hpp"
 #include "nautilus/Module.hpp"
+#include "nautilus/compiler/CompilationUnit.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
-#include "nautilus/compiler/ir/IRGraph.hpp"
 #include "nautilus/link/LinkSession.hpp"
 #include "nautilus/logging.hpp"
 #include "nautilus/persist/Persistence.hpp"
@@ -101,9 +101,8 @@ private:
 
 // --- TieredJITCompiler ---
 
-TieredJITCompiler::TieredJITCompiler(engine::Options options, common::ArenaPool& traceArenaPool,
-                                     common::ArenaPool& irArenaPool)
-    : pipeline_(options, traceArenaPool, irArenaPool) {
+TieredJITCompiler::TieredJITCompiler(engine::Options options, common::ArenaPool& traceArenaPool)
+    : pipeline_(options, traceArenaPool) {
 	// checked whether or not this engine promotes, so a wrong value is not found only after a configuration change
 	const auto serviceConfig = promotionServiceConfig(options);
 	// An explicitly selected backend pins single-tier compilation: the engine
@@ -185,8 +184,8 @@ TieredJITCompiler::TieredJITCompiler(engine::Options options, common::ArenaPool&
 }
 
 TieredJITCompiler::TieredJITCompiler(engine::Options options, engine::TieredCompilationConfig config,
-                                     common::ArenaPool& traceArenaPool, common::ArenaPool& irArenaPool)
-    : pipeline_(options, traceArenaPool, irArenaPool), config_(std::move(config)) {
+                                     common::ArenaPool& traceArenaPool)
+    : pipeline_(options, traceArenaPool), config_(std::move(config)) {
 	const auto serviceConfig = promotionServiceConfig(options);
 	if (config_.backgroundPromotion) {
 		service_ = std::make_shared<PromotionService>(serviceConfig);
@@ -210,27 +209,26 @@ std::unique_ptr<Executable> TieredJITCompiler::compile(wrapper_function function
 }
 
 std::unique_ptr<Executable> TieredJITCompiler::compileTier(std::list<CompilableFunction>& functions,
-                                                           const engine::ModuleOptions& moduleOptions, TierPlan plan,
-                                                           IROptimizationLevel optimization) const {
-	const Frontend frontend = [&](CompilationStatistics* statistics, IROptimizationLevel level) {
-		return pipeline_.compileToIR(functions, moduleOptions, statistics, level);
+                                                           const engine::ModuleOptions& moduleOptions,
+                                                           TierPlan plan) const {
+	const Frontend frontend = [&](CompilationStatistics* statistics) {
+		return pipeline_.compileToIR(functions, moduleOptions, statistics);
 	};
-	return compileTier(frontend, moduleOptions, std::move(plan), optimization);
+	return compileTier(frontend, moduleOptions, std::move(plan));
 }
 
 std::unique_ptr<Executable> TieredJITCompiler::compileTier(const Frontend& frontend,
                                                            const engine::ModuleOptions& moduleOptions, TierPlan plan,
-                                                           IROptimizationLevel optimization,
-                                                           const GraphReady& graphReady, CacheRequest* request) const {
+                                                           const UnitReady& unitReady, CacheRequest* request) const {
 	// One shared statistics object covers the entire tier compile so the
 	// user's CompiledModule::getStatistics() reflects tracing + IR passes +
 	// backend work in a single report.
 	auto statistics = std::make_shared<CompilationStatistics>();
 	const auto compilationStart = std::chrono::steady_clock::now();
 
-	auto ir = frontend(statistics.get(), optimization);
-	if (graphReady) {
-		graphReady(ir, plan);
+	const auto unit = frontend(statistics.get());
+	if (unitReady) {
+		unitReady(unit, plan);
 	}
 	std::unique_ptr<Executable> executable;
 	if (request != nullptr && plan.label == TIER1) {
@@ -238,7 +236,7 @@ std::unique_ptr<Executable> TieredJITCompiler::compileTier(const Frontend& front
 	}
 	if (executable == nullptr) {
 		executable =
-		    pipeline_.compileIR(ir, plan.backend, moduleOptions, statistics.get(), {}, nullptr, plan.latencyCritical);
+		    pipeline_.compileIR(unit, plan.backend, moduleOptions, statistics.get(), {}, nullptr, plan.latencyCritical);
 	}
 
 	statistics->recordTimingMs("compilation.totalMs", compilationStart);
@@ -266,33 +264,19 @@ std::unique_ptr<Executable> TieredJITCompiler::compile(std::list<CompilableFunct
 		// Single-tier: compile directly with the high-performance backend.
 		// The interpreter tier-0 also lands here: without a module state
 		// there is nothing to run interpreted, so compile tier-1 up front.
-		return compileTier(functions, moduleOptions, {config_.tier1.backend, TIER1},
-		                   pipeline_.irOptimizationLevel({config_.tier1.backend}));
+		return compileTier(functions, moduleOptions, {config_.tier1.backend, TIER1});
 	}
 	// Two-tier: return the fast tier-0 executable (no module state to promote
-	// into, so tier 0 is the graph's only consumer).
-	return compileTier(functions, moduleOptions, {config_.tier0.backend, TIER0},
-	                   pipeline_.irOptimizationLevel({config_.tier0.backend}));
+	// into, so tier 0 is the unit's only consumer).
+	return compileTier(functions, moduleOptions, {config_.tier0.backend, TIER0});
 }
 
-bool TieredJITCompiler::canStartEarly(const ir::IRGraph& ir) const {
-	// Tier 1 may read the graph while tier 0 does only if neither builds the 0.3 IR into it: the backends that
-	// compile NIR read the immutable module (§4.5); the others lower it in `prepareFor`, which writes the graph.
-	if (!CompilationPipeline::carriesOnlyNir(ir)) {
-		return false;
-	}
-	auto* registry = CompilationBackendRegistry::getInstance();
-	return registry->getBackend(config_.tier0.backend)->compilesNir() &&
-	       registry->getBackend(config_.tier1.backend)->compilesNir();
-}
-
-std::shared_ptr<PromotionJob>
-TieredJITCompiler::createPromotion(const std::shared_ptr<engine::details::ModuleState>& state,
-                                   std::shared_ptr<ir::IRGraph> ir, const engine::ModuleOptions& moduleOptions,
-                                   std::shared_ptr<CacheRequest> request) const {
+std::shared_ptr<PromotionJob> TieredJITCompiler::createPromotion(
+    const std::shared_ptr<engine::details::ModuleState>& state, std::shared_ptr<const CompilationUnit> unit,
+    const engine::ModuleOptions& moduleOptions, std::shared_ptr<CacheRequest> request) const {
 	// The unit ID of the tier-1 compile is the tier-0 one plus `_tier1`: the dumps of one module sit side by side
 	// and the report links its tier-0 report (11 §4.8).
-	auto tier0UnitId = CompilationPipeline::unitIdOf(*ir);
+	auto tier0UnitId = unit->id;
 	auto options = moduleOptions;
 	// Workers own no thread pool: a promotion lowers one module, and a context with a pool of its own would cost
 	// `promotionThreads x hardware_concurrency` threads (11 §4.1).
@@ -305,13 +289,13 @@ TieredJITCompiler::createPromotion(const std::shared_ptr<engine::details::Module
 		options.setOption("mlir.eager_compilation", true);
 	}
 	// Tier 0 once more with the passes the caller's compile leaves out, which takes the tier-0 backend a fraction of
-	// what tier 1 costs: the module does not wait for tier 1 to run a vectorized loop. Both backends have to read the
-	// immutable module, as this may run while the caller still compiles.
+	// what tier 1 costs: the module does not wait for tier 1 to run a vectorized loop. This may run while the caller
+	// still compiles: every compile only reads the unit.
 	PromotionJob::CompileFunction optimizeTier0;
 	if (config_.optimizeTier0 && !config_.promoteOnlyForPasses &&
-	    config_.tier0.backend != engine::INTERPRETER_BACKEND && canStartEarly(*ir) &&
-	    CompilationPipeline::leavesOutPasses(*ir, moduleOptions)) {
-		optimizeTier0 = [pipeline = &pipeline_, backend = config_.tier0.backend, tier0UnitId, ir,
+	    config_.tier0.backend != engine::INTERPRETER_BACKEND &&
+	    CompilationPipeline::leavesOutPasses(*unit, moduleOptions)) {
+		optimizeTier0 = [pipeline = &pipeline_, backend = config_.tier0.backend, tier0UnitId, unit,
 		                 options](const PromotionRun& run) -> std::unique_ptr<Executable> {
 			auto statistics = std::make_shared<CompilationStatistics>();
 			const auto unitId = tier0UnitId + "_tier0_optimized";
@@ -320,7 +304,7 @@ TieredJITCompiler::createPromotion(const std::shared_ptr<engine::details::Module
 			statistics->set("tier", std::string {"tier0-optimized"});
 			statistics->set("promotion.queueMs", millisecondsBetween(run.submitted, run.started));
 			auto executable =
-			    pipeline->compileOptimized(ir, backend, options, statistics.get(), unitId, &run.cancellation);
+			    pipeline->compileOptimized(unit, backend, options, statistics.get(), unitId, &run.cancellation);
 			if (executable == nullptr) {
 				return nullptr; // nothing to gain, or cancelled
 			}
@@ -337,7 +321,7 @@ TieredJITCompiler::createPromotion(const std::shared_ptr<engine::details::Module
 	}
 	PromotionJob::CompileFunction compile =
 	    [pipeline = &pipeline_, backend = config_.tier1.backend, tier0UnitId = std::move(tier0UnitId),
-	     ir = std::move(ir), options = std::move(options),
+	     unit = std::move(unit), options = std::move(options),
 	     request = std::move(request)](const PromotionRun& run) -> std::unique_ptr<Executable> {
 		const auto unitId = tier0UnitId + "_tier1";
 		auto statistics = std::make_shared<CompilationStatistics>();
@@ -357,7 +341,7 @@ TieredJITCompiler::createPromotion(const std::shared_ptr<engine::details::Module
 				executable = request->compilePersistable(options, *statistics, &run.cancellation);
 			}
 			if (executable == nullptr) {
-				executable = pipeline->compileIR(ir, backend, options, statistics.get(), unitId, &run.cancellation);
+				executable = pipeline->compileIR(unit, backend, options, statistics.get(), unitId, &run.cancellation);
 			}
 		} catch (const std::exception& e) {
 			recordFailure(e.what());
@@ -394,21 +378,15 @@ TieredJITCompiler::createPromotion(const std::shared_ptr<engine::details::Module
 	return job;
 }
 
-void TieredJITCompiler::keepPersistence(engine::details::ModuleState& state, const ir::IRGraph& ir) {
-	// the tiers share the module, so the state keeps one more reference to what the front end recorded (07 §2)
-	state.persistence = std::static_pointer_cast<const persist::Persistence>(ir.getPersistence());
-}
-
 void TieredJITCompiler::compileModule(std::list<CompilableFunction>& functions,
                                       const engine::ModuleOptions& moduleOptions,
                                       std::shared_ptr<engine::details::ModuleState> state) const {
-	if (cache_ != nullptr && !moduleOptions.getOptionOrDefault("tracing.nirChain", false) &&
-	    moduleOptions.getOptionOrDefault("tracing.nirTracer", true)) {
+	if (cache_ != nullptr) {
 		compileCached(functions, moduleOptions, state);
 		return;
 	}
-	const Frontend frontend = [&](CompilationStatistics* statistics, IROptimizationLevel level) {
-		return pipeline_.compileToIR(functions, moduleOptions, statistics, level);
+	const Frontend frontend = [&](CompilationStatistics* statistics) {
+		return pipeline_.compileToIR(functions, moduleOptions, statistics);
 	};
 	compileModuleFrom(frontend, moduleOptions, std::move(state));
 }
@@ -419,21 +397,13 @@ void TieredJITCompiler::compileCached(std::list<CompilableFunction>& functions,
 	const auto request = beginRequest(functions, moduleOptions);
 	// what the front end records goes into the report of the first tier
 	CompilationStatistics front;
-	std::shared_ptr<ir::IRGraph> graph;
+	std::shared_ptr<const CompilationUnit> unit;
 	auto module = request->findBeforeTracing();
 	if (module == nullptr) {
-		const auto level = config_.backgroundPromotion && config_.tier0.backend != engine::INTERPRETER_BACKEND
-		                       ? pipeline_.irOptimizationLevel({config_.tier0.backend, config_.tier1.backend})
-		                       : pipeline_.irOptimizationLevel({config_.tier1.backend});
-		graph = pipeline_.compileToIR(functions, moduleOptions, &front, level);
-		module = std::static_pointer_cast<const persist::Persistence>(graph->getPersistence());
-		if (module == nullptr) {
-			// an option selected the 0.3 pipeline (a dump of its trace), which has no NIR to cache
-			compileModuleFrom([&](CompilationStatistics*, IROptimizationLevel) { return graph; }, moduleOptions, state);
-			return;
-		}
+		unit = pipeline_.compileToIR(functions, moduleOptions, &front);
+		module = unit->persistence;
 	}
-	compileConverted(request, module, graph, front, moduleOptions, state);
+	compileConverted(request, module, unit, front, moduleOptions, state);
 }
 
 std::shared_ptr<CacheRequest> TieredJITCompiler::beginRequest(const std::list<CompilableFunction>& functions,
@@ -445,14 +415,14 @@ std::shared_ptr<CacheRequest> TieredJITCompiler::beginRequest(const std::list<Co
 
 void TieredJITCompiler::compileConverted(const std::shared_ptr<CacheRequest>& request,
                                          const std::shared_ptr<const persist::Persistence>& module,
-                                         const std::shared_ptr<ir::IRGraph>& graph, const CompilationStatistics& front,
-                                         const engine::ModuleOptions& moduleOptions,
+                                         const std::shared_ptr<const CompilationUnit>& unit,
+                                         const CompilationStatistics& front, const engine::ModuleOptions& moduleOptions,
                                          const std::shared_ptr<engine::details::ModuleState>& state) const {
 	// The registry gets a module that was neither traced nor compiled as from a compile; its imports are bundled, so it
-	// links to nothing. The front end and `graphFromNir` do this for the modules that pass through them.
+	// links to nothing. The front end and `unitFromNir` do this for the modules that pass through them.
 	const auto linkStored = [&] {
 		auto* session = engine::details::LinkSession::current();
-		if (graph != nullptr || session == nullptr) {
+		if (unit != nullptr || session == nullptr) {
 			return;
 		}
 		auto linked = std::make_shared<nir::Module>(*module->module);
@@ -473,16 +443,16 @@ void TieredJITCompiler::compileConverted(const std::shared_ptr<CacheRequest>& re
 		return;
 	}
 	request->payloadTried(module, rejected);
-	const Frontend frontend = [&](CompilationStatistics* statistics, IROptimizationLevel) {
-		if (graph == nullptr) {
-			return pipeline_.graphFromNir(module->module, module, statistics);
+	const Frontend frontend = [&](CompilationStatistics* statistics) {
+		if (unit == nullptr) {
+			return pipeline_.unitFromNir(module->module, module, statistics);
 		}
 		if (statistics != nullptr) {
 			for (const auto& [key, value] : front) {
 				statistics->set(key, value);
 			}
 		}
-		return graph;
+		return unit;
 	};
 	compileModuleFrom(frontend, moduleOptions, owner, request);
 	request->publish(owner);
@@ -537,12 +507,14 @@ void TieredJITCompiler::compileLoaded(std::shared_ptr<const void> module, std::s
 		state->compileOptions = std::make_shared<const engine::ModuleOptions>(moduleOptions);
 		return;
 	}
-	const Frontend frontend = [&](CompilationStatistics* statistics, IROptimizationLevel) {
-		auto graph = pipeline_.graphFromNir(module, persistence, statistics);
+	const Frontend frontend = [&](CompilationStatistics* statistics) {
+		auto unit =
+		    pipeline_.unitFromNir(std::static_pointer_cast<const nir::Module>(module),
+		                          std::static_pointer_cast<const persist::Persistence>(persistence), statistics);
 		if (statistics != nullptr && !rejected.empty()) {
 			statistics->set("cache.payloadRejected", rejected);
 		}
-		return graph;
+		return unit;
 	};
 	compileModuleFrom(frontend, moduleOptions, std::move(state));
 }
@@ -554,13 +526,12 @@ void TieredJITCompiler::compileRecorded(std::shared_ptr<const void> module, cons
 		static const std::list<CompilableFunction> untraced;
 		const auto request = beginRequest(untraced, moduleOptions);
 		CompilationStatistics front;
-		const auto graph = pipeline_.graphFromRecording(module, moduleOptions, &front);
-		compileConverted(request, std::static_pointer_cast<const persist::Persistence>(graph->getPersistence()), graph,
-		                 front, moduleOptions, state);
+		const auto unit = pipeline_.unitFromRecording(module, moduleOptions, &front);
+		compileConverted(request, unit->persistence, unit, front, moduleOptions, state);
 		return;
 	}
-	const Frontend frontend = [&](CompilationStatistics* statistics, IROptimizationLevel) {
-		return pipeline_.graphFromRecording(module, moduleOptions, statistics);
+	const Frontend frontend = [&](CompilationStatistics* statistics) {
+		return pipeline_.unitFromRecording(module, moduleOptions, statistics);
 	};
 	compileModuleFrom(frontend, moduleOptions, std::move(state));
 }
@@ -573,43 +544,43 @@ void TieredJITCompiler::compileModuleFrom(const Frontend& frontend, const engine
 		// Single-tier: compile directly with the high-performance backend, no promotion.
 		state->executable = compileTier(
 		    frontend, moduleOptions, {config_.tier1.backend, TIER1},
-		    pipeline_.irOptimizationLevel({config_.tier1.backend}),
-		    [&](const std::shared_ptr<ir::IRGraph>& ir, TierPlan&) { keepPersistence(*state, *ir); }, request.get());
+		    [&](const std::shared_ptr<const CompilationUnit>& unit, TierPlan&) {
+			    state->persistence = unit->persistence;
+		    },
+		    request.get());
 		state->tier.store(engine::Tier::tier1, std::memory_order_relaxed);
 		return;
 	}
 	const bool eager = config_.policy == engine::PromotionPolicy::eager;
 	if (config_.tier0.backend == engine::INTERPRETER_BACKEND) {
 		// Interpreter tier-0: leave the executable null so ModuleFunction
-		// invokes the original callables directly, and only trace to IR for
+		// invokes the original callables directly, and only trace for
 		// the background tier-1 promotion. When the promotion completes, the
 		// executable swap and version bump re-resolve all function handles.
-		auto tracedIR = frontend(nullptr, pipeline_.irOptimizationLevel({config_.tier1.backend}));
-		keepPersistence(*state, *tracedIR);
-		auto job = createPromotion(state, std::move(tracedIR), moduleOptions, request);
+		auto unit = frontend(nullptr);
+		state->persistence = unit->persistence;
+		auto job = createPromotion(state, std::move(unit), moduleOptions, request);
 		if (eager) {
 			submitEager(job);
 		}
 		return;
 	}
-	// Two-tier: fast tier-0 now, then promote to tier-1 in the background using
-	// this module's own IR -- so both tiers' backends have a say in optimizing it.
-	// With the policy `eager` the promotion is queued as soon as the graph exists, before the tier-0 code generation.
+	// Two-tier: fast tier-0 now, then promote to tier-1 in the background from the same unit. With the policy `eager`
+	// the promotion is queued as soon as the unit exists, before the tier-0 code generation: both compiles only read
+	// it.
 	std::shared_ptr<PromotionJob> job;
-	bool submitted = false;
 	auto tier0 = compileTier(
 	    frontend, moduleOptions, {config_.tier0.backend, TIER0, /*latencyCritical=*/true},
-	    pipeline_.irOptimizationLevel({config_.tier0.backend, config_.tier1.backend}),
-	    [&](const std::shared_ptr<ir::IRGraph>& ir, TierPlan& plan) {
-		    keepPersistence(*state, *ir);
-		    if (config_.promoteOnlyForPasses && !CompilationPipeline::leavesOutPasses(*ir, moduleOptions)) {
+	    [&](const std::shared_ptr<const CompilationUnit>& unit, TierPlan& plan) {
+		    // the tiers share the module, so the state keeps one more reference to what the front end recorded (07 §2)
+		    state->persistence = unit->persistence;
+		    if (config_.promoteOnlyForPasses && !CompilationPipeline::leavesOutPasses(*unit, moduleOptions)) {
 			    plan = {config_.tier1.backend, TIER1};
 			    return;
 		    }
-		    job = createPromotion(state, ir, moduleOptions, request);
-		    if (eager && canStartEarly(*ir)) {
+		    job = createPromotion(state, unit, moduleOptions, request);
+		    if (eager) {
 			    submitEager(job);
-			    submitted = true;
 		    }
 	    },
 	    request.get());
@@ -624,9 +595,6 @@ void TieredJITCompiler::compileModuleFrom(const Frontend& frontend, const engine
 		}
 	}
 	tier0.reset(); // a tier-0 executable that lost against tier 1 is freed here, outside the lock
-	if (eager && !submitted && job != nullptr) {
-		submitEager(job);
-	}
 }
 
 void TieredJITCompiler::submitEager(const std::shared_ptr<PromotionJob>& job) const {
@@ -666,12 +634,12 @@ const engine::Options& TieredJITCompiler::getOptions() const {
 
 namespace nautilus::compiler {
 
-TieredJITCompiler::TieredJITCompiler(engine::Options, common::ArenaPool& traceArenaPool, common::ArenaPool& irArenaPool)
-    : pipeline_(engine::Options(), traceArenaPool, irArenaPool) {
+TieredJITCompiler::TieredJITCompiler(engine::Options, common::ArenaPool& traceArenaPool)
+    : pipeline_(engine::Options(), traceArenaPool) {
 }
 TieredJITCompiler::TieredJITCompiler(engine::Options, engine::TieredCompilationConfig,
-                                     common::ArenaPool& traceArenaPool, common::ArenaPool& irArenaPool)
-    : pipeline_(engine::Options(), traceArenaPool, irArenaPool) {
+                                     common::ArenaPool& traceArenaPool)
+    : pipeline_(engine::Options(), traceArenaPool) {
 }
 TieredJITCompiler::~TieredJITCompiler() = default;
 std::unique_ptr<Executable> TieredJITCompiler::compile(wrapper_function, const engine::ModuleOptions&) const {

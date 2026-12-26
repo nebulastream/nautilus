@@ -437,15 +437,13 @@ TEST_CASE("a specialized module before it is compiled", "[specialization][edge]"
 
 namespace {
 
-/// The backends of the default pipeline: the 0.3 pipeline does not define what a division by zero does.
+/// The backends: the interpreter does not define what a division by zero does.
 template <typename Body>
 void forEachCheckedBackend(Body&& body) {
 	for (const auto& backend : nautilus::testing::availableBackends()) {
-		if (backend.rfind("legacy-", 0) != 0 && backend.rfind("nir-", 0) != 0) {
-			DYNAMIC_SECTION(backend) {
-				auto engine = nautilus::testing::makeEngine(backend);
-				body(engine);
-			}
+		DYNAMIC_SECTION(backend) {
+			auto engine = nautilus::testing::makeEngine(backend);
+			body(engine);
 		}
 	}
 }

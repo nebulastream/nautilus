@@ -35,9 +35,6 @@ TEST_CASE("a condition profile becomes the probability of the branch", "[special
 	}
 	REQUIRE(profile.isValid());
 	for (const auto& backend : nautilus::testing::availableBackends()) {
-		if (backend.starts_with("legacy-") || backend.starts_with("nir-")) {
-			continue; // the 0.3 tracer keeps no NIR to save
-		}
 		DYNAMIC_SECTION(backend) {
 			auto engine = nautilus::testing::makeEngine(backend, [](Options&) {});
 			auto module = engine.createModule();

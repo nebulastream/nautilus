@@ -4,7 +4,6 @@ if (ENABLE_C_BACKEND)
             CPPCompiler.cpp
             CPPCompilationBackend.cpp
             CPPExecutable.cpp
-            CPPLoweringProvider.cpp
             CPPNirLowering.cpp
             CPPNirBackend.cpp
             CPPCompilerFlags.cpp

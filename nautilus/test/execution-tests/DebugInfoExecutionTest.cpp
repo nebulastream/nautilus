@@ -707,7 +707,7 @@ TEST_CASE("Debug info: emits alloca + dbg.declare for each $N DILocalVariable") 
 }
 
 TEST_CASE("Debug info: perf-only mode gets a line table but no $N shadow allocas") {
-	// perf alone (debug off) is Axis B off / Axis A on: MLIRLoweringProvider
+	// perf alone (debug off) is Axis B off / Axis A on: MLIRNirLowering
 	// only ever creates a $N shadow alloca (and the dbg.declare/dbg.value
 	// machinery this test's sibling above checks for) when `enableDebug`
 	// clamps for stepping, so a perf-only compile should keep the

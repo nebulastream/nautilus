@@ -71,11 +71,10 @@ struct ManualTiers {
 		config.tier0.backend = "tbc";
 		config.tier1.backend = "tbc";
 		config.policy = PromotionPolicy::manual;
-		auto jit = std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool, irArenaPool);
+		auto jit = std::make_unique<compiler::TieredJITCompiler>(options, config, traceArenaPool);
 		engine = std::make_unique<NautilusEngine>(std::move(jit), options);
 	}
 	common::ArenaPool traceArenaPool;
-	common::ArenaPool irArenaPool;
 	std::unique_ptr<NautilusEngine> engine;
 };
 

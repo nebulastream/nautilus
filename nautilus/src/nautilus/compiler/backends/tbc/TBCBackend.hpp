@@ -17,17 +17,12 @@ namespace nautilus::compiler::tbc {
  */
 class TBCBackend : public CompilationBackend {
 public:
-	std::unique_ptr<Executable> compile(const std::shared_ptr<ir::IRGraph>& ir, const DumpHandler& dumpHandler,
+	std::unique_ptr<Executable> compile(const CompilationUnit& unit, const DumpHandler& dumpHandler,
 	                                    const engine::Options& options, CompilationStatistics* statistics = nullptr,
 	                                    const nirbackend::CancellationToken* cancellation = nullptr) const override;
 
 	[[nodiscard]] ExceptionPropagationMode getExceptionPropagationMode() const override {
 		return ExceptionPropagationMode::CapturedHostRethrow;
-	}
-
-	/// The NIR the engine's front end produces is compiled natively, by `TBCNirBackend`.
-	[[nodiscard]] bool compilesNir() const override {
-		return true;
 	}
 };
 

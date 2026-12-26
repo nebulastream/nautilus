@@ -17,10 +17,6 @@ class Executable;
 class CompilationBackendRegistry;
 class CompilableFunction;
 
-namespace ir {
-class IRGraph;
-}
-
 using CompilationUnitID = std::string;
 
 /**

@@ -147,7 +147,7 @@ public:
 	/// Two-source shuffle: lane i of the result is lane idx[i] of the concatenation (a, b), i.e.
 	/// a[idx[i]] for idx[i] < Lanes(), else b[idx[i] - Lanes()]. `idx` is a host table of at least
 	/// Lanes() entries in [0, 2 * Lanes()); it is read during the call, and the lanes are constants of the
-	/// compiled code. With the 0.3 tracer the compiled code reads it, and it must stay valid.
+	/// compiled code.
 	static val Shuffle(const val& a, const val& b, const int32_t* idx);
 
 	// -- Lane access ---------------------------------------------------------

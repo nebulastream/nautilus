@@ -15,8 +15,8 @@
  * @file ExplicitExit.hpp
  * @brief How `Break()`, `Continue()` and `Return(v)` (nautilus/control_flow.hpp) leave the lambdas they are called in.
  *
- * With the NIR tracer an exit records a terminator and unwinds to the scope of the lambda, inside the tracer. Without a
- * tracer that records the constructs (interpreter, 0.3 tracer) it throws one of the signals below, which passes through
+ * While tracing, an exit records a terminator and unwinds to the scope of the lambda, inside the tracer. Without a
+ * tracer it throws one of the signals below, which passes through
  * the lambdas to the loop, or to the function, that it leaves.
  */
 
@@ -46,13 +46,7 @@ struct ReturnSignal : ExitSignal {
 	ReturnSignal() : ExitSignal(ExitKind::Return) {
 	}
 	template <typename T>
-	explicit ReturnSignal(const val<T>& value)
-	    : ExitSignal(ExitKind::Return)
-#ifdef ENABLE_TRACING
-	      ,
-	      state(StateResolver<const val<T>&>::getState(value))
-#endif
-	{
+	explicit ReturnSignal(const val<T>& value) : ExitSignal(ExitKind::Return) {
 		const T plain = RawValueResolver<T>::getRawValue(value);
 		static_assert(sizeof(T) <= sizeof(raw) && std::is_trivially_copyable_v<T>);
 		std::memcpy(raw, &plain, sizeof(T));
@@ -65,9 +59,6 @@ struct ReturnSignal : ExitSignal {
 		return val<T>(plain);
 	}
 
-#ifdef ENABLE_TRACING
-	tracing::TypedValueRefHolder state {tracing::TypedValueRef()};
-#endif
 	alignas(8) unsigned char raw[8] = {};
 };
 
@@ -97,11 +88,6 @@ private:
 
 /// Reports @p signal, which reached the end of the function, unless it is a `Return`.
 void requireReturn(const ExitSignal& signal);
-
-#ifdef ENABLE_TRACING
-/// What the function returns if @p signal ended it, for a tracer that sees the exit as the function's end.
-[[nodiscard]] tracing::TypedValueRef returnedState(const ExitSignal& signal);
-#endif
 
 /// The result of a function as `Return` sees it: nothing, or a `val` of a value that fits a register.
 template <typename Result>

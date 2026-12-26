@@ -48,7 +48,6 @@ if (ENABLE_MLIR_BACKEND)
     add_subdirectory(intrinsics)
     add_subdirectory(jit)
     add_source_files(nautilus
-            MLIRLoweringProvider.cpp
             MLIRCompilationBackend.cpp
             MLIRNirBackend.cpp
             MLIRNirLowering.cpp
