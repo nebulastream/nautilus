@@ -26,6 +26,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         EnumConversionExecutionTest.cpp
         EnumExecutionTest.cpp
         EnumMemoryExecutionTest.cpp
+        EnumUnscopedExecutionTest.cpp
         FunctionPtrExecutionTest.cpp
 		InvokeExceptionExecutionTest.cpp
         LiteralOperandExecutionTest.cpp

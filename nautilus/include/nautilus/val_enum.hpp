@@ -25,9 +25,11 @@ template <is_enum E>
 struct TypeResolver<E&> : TypeResolver<E> {};
 } // namespace tracing
 
-/// A value of an enum, traced as its underlying type. It is compared with values and enumerators of its own type. It
-/// converts implicitly to and from the val of the underlying type, also where the plain enum does not, and to and from
-/// every other arithmetic val and enum by static_cast.
+/// A value of a scoped or unscoped enum, traced as its underlying type. It has the operations of the plain enum: a
+/// scoped one is compared with values and enumerators of its own type, and converted to another type by static_cast; an
+/// unscoped one also takes part in integer arithmetic and comparisons, promoted as in C++. Deviations: both convert
+/// implicitly to and from the val of the underlying type, and an unscoped one converts to every other arithmetic val
+/// only explicitly.
 template <typename T>
     requires std::is_enum_v<T>
 class val<T> : public val_base {
@@ -242,5 +244,159 @@ DEFINE_ENUM_RELATIONAL_OPERATOR(>=, GTE)
 
 #undef DEFINE_ENUM_RELATIONAL_OPERATOR
 #undef DEFINE_ENUM_ELEMENT_COMPARISON
+
+// ============================================================================
+// Integer operators of unscoped enums
+// ============================================================================
+
+namespace details {
+
+/// What an operand is to the operators of an unscoped enum.
+enum class EnumOperandKind : uint8_t {
+	Other,
+	Literal,     // a native arithmetic value or a static_val
+	Value,       // a val<A> of an arithmetic type
+	Element,     // a val<A&>
+	Enumerator,  // a native value of the enum
+	EnumValue,   // a val<U>
+	EnumElement, // a val<U&>
+};
+
+template <typename T>
+struct enum_operand {
+	using raw = literal_raw_t<T>;
+	static constexpr EnumOperandKind kind = is_unscoped_enum<T>  ? EnumOperandKind::Enumerator
+	                                        : is_arithmetic<raw> ? EnumOperandKind::Literal
+	                                                             : EnumOperandKind::Other;
+};
+
+template <typename T>
+struct enum_operand<val<T>> {
+	using raw = std::remove_cvref_t<T>;
+	static constexpr EnumOperandKind kind =
+	    is_unscoped_enum<raw> ? (std::is_reference_v<T> ? EnumOperandKind::EnumElement : EnumOperandKind::EnumValue)
+	    : is_arithmetic<raw>  ? (std::is_reference_v<T> ? EnumOperandKind::Element : EnumOperandKind::Value)
+	                          : EnumOperandKind::Other;
+};
+
+/// Whether `left OP right` is one of the operators defined below: at least one operand is of an unscoped enum, at least
+/// one is a val, and the operands do not belong to two different enums (deprecated in C++20). Excluded is what other
+/// operators cover: an element on the left (members of val<T&>), and a val of the underlying type on the left.
+template <typename Left, typename Right>
+consteval bool unscoped_enum_operands() {
+	using enum EnumOperandKind;
+	using L = enum_operand<std::remove_cvref_t<Left>>;
+	using R = enum_operand<std::remove_cvref_t<Right>>;
+	constexpr bool leftEnum = L::kind >= Enumerator;
+	constexpr bool rightEnum = R::kind >= Enumerator;
+	if constexpr (L::kind == Other || R::kind == Other || !(leftEnum || rightEnum)) {
+		return false;
+	} else if constexpr (leftEnum && rightEnum) {
+		return std::is_same_v<typename L::raw, typename R::raw> && L::kind != EnumElement &&
+		       !(L::kind == Enumerator && R::kind == Enumerator);
+	} else if constexpr (rightEnum) {
+		if constexpr (R::kind == EnumValue && L::kind == Value) {
+			return !std::is_same_v<typename L::raw, std::underlying_type_t<typename R::raw>>;
+		} else {
+			return L::kind == Value || (L::kind == Literal && R::kind != Enumerator);
+		}
+	} else if constexpr (L::kind == Enumerator) {
+		return R::kind == Value;
+	} else {
+		return true;
+	}
+}
+
+template <typename Left, typename Right>
+concept unscoped_enum_arithmetic = unscoped_enum_operands<Left, Right>();
+
+/// The comparisons of two operands of one enum are those of every enum.
+template <typename Left, typename Right>
+concept unscoped_enum_comparison =
+    unscoped_enum_arithmetic<Left, Right> && !std::is_same_v<typename enum_operand<std::remove_cvref_t<Left>>::raw,
+                                                             typename enum_operand<std::remove_cvref_t<Right>>::raw>;
+
+/// A value, a val or an element of an unscoped enum.
+template <typename T>
+concept unscoped_enum_operand = enum_operand<std::remove_cvref_t<T>>::kind >= EnumOperandKind::Enumerator;
+
+/// The operand of an integer operator: a value of an unscoped enum is promoted as by the unary +, others are kept.
+template <typename Operand>
+decltype(auto) promoteEnum(const Operand& operand) {
+	using Info = enum_operand<Operand>;
+	using Raw = typename Info::raw;
+	if constexpr (Info::kind == EnumOperandKind::Enumerator) {
+		return +operand;
+	} else if constexpr (Info::kind == EnumOperandKind::EnumValue) {
+		return static_cast<val<decltype(+std::declval<Raw>())>>(operand);
+	} else if constexpr (Info::kind == EnumOperandKind::EnumElement) {
+		return static_cast<val<decltype(+std::declval<Raw>())>>(static_cast<val<Raw>>(operand));
+	} else if constexpr (Info::kind == EnumOperandKind::Element) {
+		return static_cast<val<Raw>>(operand);
+	} else {
+		return (operand);
+	}
+}
+
+} // namespace details
+
+#define DEFINE_UNSCOPED_ENUM_OPERATOR(OP, OPERANDS)                                                                    \
+	template <typename LHS, typename RHS>                                                                              \
+	    requires(OPERANDS<LHS, RHS>)                                                                                   \
+	auto inline operator OP(const LHS& left, const RHS& right) {                                                       \
+		return details::promoteEnum(left) OP details::promoteEnum(right);                                              \
+	}
+
+DEFINE_UNSCOPED_ENUM_OPERATOR(+, details::unscoped_enum_arithmetic)
+DEFINE_UNSCOPED_ENUM_OPERATOR(-, details::unscoped_enum_arithmetic)
+DEFINE_UNSCOPED_ENUM_OPERATOR(*, details::unscoped_enum_arithmetic)
+DEFINE_UNSCOPED_ENUM_OPERATOR(/, details::unscoped_enum_arithmetic)
+DEFINE_UNSCOPED_ENUM_OPERATOR(%, details::unscoped_enum_arithmetic)
+DEFINE_UNSCOPED_ENUM_OPERATOR(|, details::unscoped_enum_arithmetic)
+DEFINE_UNSCOPED_ENUM_OPERATOR(&, details::unscoped_enum_arithmetic)
+DEFINE_UNSCOPED_ENUM_OPERATOR(^, details::unscoped_enum_arithmetic)
+DEFINE_UNSCOPED_ENUM_OPERATOR(<<, details::unscoped_enum_arithmetic)
+DEFINE_UNSCOPED_ENUM_OPERATOR(>>, details::unscoped_enum_arithmetic)
+DEFINE_UNSCOPED_ENUM_OPERATOR(==, details::unscoped_enum_comparison)
+DEFINE_UNSCOPED_ENUM_OPERATOR(!=, details::unscoped_enum_comparison)
+DEFINE_UNSCOPED_ENUM_OPERATOR(<, details::unscoped_enum_comparison)
+DEFINE_UNSCOPED_ENUM_OPERATOR(<=, details::unscoped_enum_comparison)
+DEFINE_UNSCOPED_ENUM_OPERATOR(>, details::unscoped_enum_comparison)
+DEFINE_UNSCOPED_ENUM_OPERATOR(>=, details::unscoped_enum_comparison)
+
+#undef DEFINE_UNSCOPED_ENUM_OPERATOR
+
+// The bitwise and shift assignments with an operand of an unscoped enum; those of val_arith.hpp take integral operands
+// only, unlike += and its likes.
+#define DEFINE_UNSCOPED_ENUM_ASSIGNMENT(OP)                                                                            \
+	template <is_integral_val LHS, typename RHS>                                                                       \
+	    requires(!std::is_const_v<LHS> && details::unscoped_enum_operand<RHS>)                                         \
+	auto& operator OP## = (LHS & left, const RHS& right) {                                                             \
+		left = left OP details::promoteEnum(right);                                                                    \
+		return left;                                                                                                   \
+	}
+
+DEFINE_UNSCOPED_ENUM_ASSIGNMENT(|)
+DEFINE_UNSCOPED_ENUM_ASSIGNMENT(&)
+DEFINE_UNSCOPED_ENUM_ASSIGNMENT(^)
+DEFINE_UNSCOPED_ENUM_ASSIGNMENT(<<)
+DEFINE_UNSCOPED_ENUM_ASSIGNMENT(>>)
+
+#undef DEFINE_UNSCOPED_ENUM_ASSIGNMENT
+
+template <is_unscoped_enum E>
+auto inline operator+(const val<E>& value) {
+	return details::promoteEnum(value);
+}
+
+template <is_unscoped_enum E>
+auto inline operator-(const val<E>& value) {
+	return -details::promoteEnum(value);
+}
+
+template <is_unscoped_enum E>
+auto inline operator~(const val<E>& value) {
+	return ~details::promoteEnum(value);
+}
 
 } // namespace nautilus

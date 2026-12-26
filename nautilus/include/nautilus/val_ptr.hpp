@@ -275,10 +275,10 @@ struct is_integral_ref_val_type<val<T&>> : std::bool_constant<std::is_integral_v
 template <typename T>
 concept is_integral_ref_val = is_integral_ref_val_type<std::remove_cvref_t<T>>::value;
 
-/// Types a pointer can be offset by: like the built-in operators, only integral values.
+/// Types a pointer can be offset by: like the built-in operators, only integral values and unscoped enums.
 template <typename T>
-concept ptr_offset =
-    is_integral<T> || is_integral_val<std::remove_cvref_t<T>> || is_static_val<T> || is_integral_ref_val<T>;
+concept ptr_offset = is_integral<T> || is_integral_val<std::remove_cvref_t<T>> || is_static_val<T> ||
+                     is_integral_ref_val<T> || details::unscoped_enum_operand<T>;
 
 namespace details {
 template <is_ptr ValueType, is_integral_val IndexType>
@@ -723,6 +723,8 @@ val<ValueType> inline operator+(const val<ValueType>& left, IndexType&& offset) 
 		return details::ptrAdd(left, offset);
 	} else if constexpr (is_integral_ref_val<Index>) {
 		return details::ptrAdd(left, val<typename Index::baseType>(offset));
+	} else if constexpr (details::unscoped_enum_operand<Index>) {
+		return left + details::promoteEnum(offset);
 	} else {
 		return details::ptrAddStatic(left, details::staticElementCount(offset));
 	}
@@ -759,6 +761,8 @@ val<ValueType> inline operator-(const val<ValueType>& left, IndexType&& offset) 
 		return details::ptrAdd(left, details::negatedPtrOffset(offset));
 	} else if constexpr (is_integral_ref_val<Index>) {
 		return details::ptrAdd(left, details::negatedPtrOffset(val<typename Index::baseType>(offset)));
+	} else if constexpr (details::unscoped_enum_operand<Index>) {
+		return left - details::promoteEnum(offset);
 	} else {
 		// Negated in C++ after widening to size_t, so `ptr - 2u` steps back by two elements.
 		return details::ptrAddStatic(left, size_t {0} - details::staticElementCount(offset));

@@ -216,6 +216,8 @@ val<Color> next = static_cast<val<Color>>(wide + 1);     // from an integer of a
 val<bool> last = c >= Color::BLUE;
 ```
 
+An unscoped `enum` also has the integer operators, with the promotions of C++: for `enum Flags : uint8_t { READ = 1, WRITE = 2 }` and a `val<Flags> f`, `f | WRITE` is a `val<int>` and `f < 300` compares ints. The one difference to C++ is that only the conversion to the underlying type is implicit, for scoped and unscoped enums alike; every other one is a `static_cast`.
+
 ## Auto Return Type
 
 Functions returning `val<T>` values can use `auto` as the return type. The result type follows standard C++ promotion rules.
