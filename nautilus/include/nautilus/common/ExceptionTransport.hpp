@@ -73,6 +73,24 @@ private:
 	bool enabled_;
 };
 
+namespace details {
+template <typename T>
+struct GeneratedCodeArgument {
+	using type = T;
+};
+template <typename T>
+    requires std::is_enum_v<T>
+struct GeneratedCodeArgument<T> {
+	using type = std::underlying_type_t<T>;
+};
+} // namespace details
+
+/// The type as which an argument of type T is passed to generated code: an enum as its underlying type. Generated code
+/// relies on its caller to extend a narrow integer where the ABI has the caller do so, and GCC does not extend one of a
+/// scoped enum type: `enum class E : int8_t { A = -1 }` arrived as 255.
+template <typename T>
+using generated_code_argument_t = typename details::GeneratedCodeArgument<T>::type;
+
 /// The counterpart of `captureThrowingCall` for a caller that unwinds natively (MLIR code) and calls a function of
 /// another module (13-nir-spec.md §4.4.2). The callee may be code that throws natively or code that captures its
 /// exceptions into the frame of the thread, and the caller cannot know which, because the callee's module can be
@@ -80,14 +98,15 @@ private:
 /// to, and rethrows what ends up in it, so the caller only ever sees a native exception.
 template <typename R, typename... Args>
 R callInExceptionFrame(R (*target)(Args...), Args... args) {
+	auto* generated = reinterpret_cast<R (*)(generated_code_argument_t<Args>...)>(target);
 	ExceptionFrameScope scope(true);
 	if constexpr (std::is_void_v<R>) {
-		target(std::forward<Args>(args)...);
+		generated(static_cast<generated_code_argument_t<Args>>(args)...);
 		if (scope.pending()) {
 			std::rethrow_exception(scope.pending());
 		}
 	} else {
-		R result = target(std::forward<Args>(args)...);
+		R result = generated(static_cast<generated_code_argument_t<Args>>(args)...);
 		if (scope.pending()) {
 			std::rethrow_exception(scope.pending());
 		}

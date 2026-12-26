@@ -348,13 +348,15 @@ class ModuleFunction<R(Args...)> {
 			// so the frame is pushed/rethrown around the call.
 			if (executable->hasInvocableFunctionPtr() &&
 			    executable->getExceptionPropagationMode(name_) == compiler::ExceptionPropagationMode::NativeUnwind) {
-				auto* fptr = reinterpret_cast<R (*)(Args...)>(executable->getInvocableFunctionPtr(name_));
+				auto* fptr = reinterpret_cast<R (*)(compiler::generated_code_argument_t<Args>...)>(
+				    executable->getInvocableFunctionPtr(name_));
 				// See NAUTILUS_NO_SANITIZE_FUNCTION in Executable.hpp: fptr is a JIT
 				// entry point with no UBSan type-hash prologue, so the indirect call
 				// through it must be exempted from -fsanitize=function.
 				impl = std::make_unique<const ImplType>(
-				    [executable, fptr](Args... args)
-				        NAUTILUS_NO_SANITIZE_FUNCTION -> R { return fptr(std::forward<Args>(args)...); });
+				    [executable, fptr](Args... args) NAUTILUS_NO_SANITIZE_FUNCTION -> R {
+					    return fptr(static_cast<compiler::generated_code_argument_t<Args>>(args)...);
+				    });
 			} else {
 				auto invocable = std::make_shared<compiler::Executable::Invocable<R, Args...>>(
 				    executable->getInvocableMember<R, Args...>(name_));
