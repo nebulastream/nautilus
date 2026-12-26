@@ -18,7 +18,7 @@ const PHASE_LABELS: Record<string, string> = {
 /**
  * Pipeline stepper: stages grouped by phase in pipeline order, plus the
  * synthetic Statistics tab. The engine's own graph/mermaid dumps are hidden —
- * every IR stage offers its own Text|CFG toggle instead.
+ * every NIR stage offers its own Text|CFG toggle instead.
  */
 export function StageTabs({ stages, hasStatistics, activeKey, onSelect }: StageTabsProps) {
 	const groups = new Map<string, Stage[]>();
@@ -51,7 +51,7 @@ export function StageTabs({ stages, hasStatistics, activeKey, onSelect }: StageT
 						<button
 							key={stage.key}
 							className={stage.key === activeKey ? 'stage-tab active' : 'stage-tab'}
-							title={stage.phase === 'pass' ? `${stage.title} (last iteration that changed the IR)` : stage.title}
+							title={stage.title}
 							onClick={() => onSelect(stage.key)}
 						>
 							{stage.title}

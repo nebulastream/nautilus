@@ -118,14 +118,14 @@ private:
 //
 // The switch and the recursion run in plain C++ *during tracing*, so the
 // tracer only sees the arithmetic they produce. The tree is "compiled away":
-// the trace and IR hold one arithmetic op per operator node and no dispatch, no
+// the NIR holds one arithmetic op per operator node and no dispatch, no
 // branches and no pointer chasing (first Futamura projection, in miniature).
 // ---------------------------------------------------------------------------
 
 val<int64_t> eval(const Expr& e, const val<int64_t>& x, const val<int64_t>& y) {
 	switch (e.kind) {
 	case Expr::Kind::Constant:
-		return e.value; // becomes a CONST in the trace
+		return e.value; // becomes a constant in the NIR
 	case Expr::Kind::VarX:
 		return x;
 	case Expr::Kind::VarY:

@@ -7,10 +7,7 @@ const MANIFEST_MAX_BYTES = 64 * 1024 * 1024;
 
 /** Maps a stage to the Monaco language id the frontend highlights it with. */
 function langFor(key: string, ext: string): string {
-	if (ext === 'trace') {
-		return 'nautilus-trace';
-	}
-	if (ext === 'nautilus' || ext === 'ir') {
+	if (ext === 'nir') {
 		return 'nautilus-ir';
 	}
 	if (ext === 'mermaid') {

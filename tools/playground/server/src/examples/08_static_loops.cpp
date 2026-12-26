@@ -1,5 +1,5 @@
 // title: Static loops: unrolling at trace time
-// description: static_val loop bounds are plain C++ values — the tracer unrolls the loop, so the IR has no branches at all.
+// description: static_val loop bounds are plain C++ values — the tracer unrolls the loop, so the NIR has no branches at all.
 #include <nautilus/Engine.hpp>
 #include <nautilus/static.hpp>
 #include <nautilus/val.hpp>
@@ -19,8 +19,8 @@ void playground_register(engine::NautilusModule& m) {
 
 	// A static_val loop is invisible to the tracer: the loop runs in plain
 	// C++ *during tracing* and each iteration's body is recorded once.
-	// The result is straight-line IR — 8 additions, no blocks, no branches.
-	// Check the execution trace and the CFG: there is nothing to jump to.
+	// The result is straight-line NIR — 8 additions, no blocks, no branches.
+	// Check the traced NIR and the CFG: there is nothing to jump to.
 	m.registerFunction<val<int32_t>(val<int32_t>)>("unrolledPolynomial", [](val<int32_t> x) {
 		// Coefficients are ordinary C++ data — never traced, folded straight
 		// into the recorded operations as constants.

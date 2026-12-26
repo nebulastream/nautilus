@@ -33,9 +33,6 @@ export function runInSandbox(jobId: string, source: string, backend: Backend, op
 	if (options.enableLICM) {
 		env.PG_ENABLE_LICM = '1';
 	}
-	if (options.enableLocalCSE) {
-		env.PG_ENABLE_LOCAL_CSE = '1';
-	}
 	if (options.enableStrengthReduction) {
 		env.PG_ENABLE_STRENGTH_REDUCTION = '1';
 	}

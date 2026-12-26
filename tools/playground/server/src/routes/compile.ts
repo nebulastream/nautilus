@@ -12,7 +12,6 @@ const compileSchema = z.object({
 	options: z
 		.object({
 			enableLICM: z.boolean().optional(),
-			enableLocalCSE: z.boolean().optional(),
 			enableStrengthReduction: z.boolean().optional(),
 			enableDwarf: z.boolean().optional(),
 			maxPipelineIterations: z.number().int().min(1).max(8).optional(),
@@ -95,7 +94,7 @@ export function registerRoutes(app: FastifyInstance, examples: Example[]): void 
 
 	app.get('/api/meta', async () => ({
 		backends: BACKENDS,
-		passOptions: ['enableLICM', 'enableLocalCSE', 'enableStrengthReduction', 'enableDwarf', 'mlirPassPipeline', 'llvmPassPipeline'],
+		passOptions: ['enableLICM', 'enableStrengthReduction', 'enableDwarf', 'mlirPassPipeline', 'llvmPassPipeline'],
 		limits: {
 			sourceMaxBytes: config.sourceMaxBytes,
 			maxPipelineIterations: 8,
