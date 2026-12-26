@@ -435,6 +435,14 @@ val<int64_t> loadMix(val<int32_t*> w, val<int64_t*> q, val<double*> d, val<int32
 }
 
 // `if`s whose sides are a cheap operation or nothing.
+// choices between floats by a float, an integer and a bool, with and without a zero
+val<double> floatSelects(val<double> x, val<double> y, val<int32_t> k) {
+	val<double> r = select(x > y, y * 2.0, x);
+	r = r + select(k < 3, x, val<double>(0.0));
+	val<bool> both = k > 1 && x < 4.0;
+	return r + select(both, r, y);
+}
+
 val<int64_t> smallIfs(val<int64_t> x, val<int64_t> y) {
 	val<int64_t> r = y;
 	if (x > 0) {
@@ -1251,6 +1259,25 @@ TEST_CASE("AsmJit if conversion: counters and differential correctness") {
 	}
 	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.convertedIfs") == 3);
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.convertedIfs") == nullptr);
+}
+
+TEST_CASE("AsmJit float selects: differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableSelectCmov", true).registerFunction(floatSelects);
+	auto off = makeAsmJitOptionEngine("asmjit.enableSelectCmov", false).registerFunction(floatSelects);
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	for (double x : {-1.5, 0.0, 3.0, 5.0, nan}) {
+		for (double y : {-2.0, 3.0, 8.0}) {
+			for (int32_t k : {-1, 2, 3}) {
+				double r = x > y ? y * 2.0 : x;
+				r += k < 3 ? x : 0.0;
+				r += k > 1 && x < 4.0 ? r : y;
+				INFO("floatSelects x=" << x << " y=" << y << " k=" << k);
+				const double a = on(x, y, k), b = off(x, y, k);
+				REQUIRE((std::isnan(r) ? std::isnan(a) : a == r));
+				REQUIRE((std::isnan(r) ? std::isnan(b) : b == r));
+			}
+		}
+	}
 }
 
 TEST_CASE("AsmJit division by constants: counters and differential correctness") {

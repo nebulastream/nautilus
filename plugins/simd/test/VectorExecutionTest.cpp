@@ -37,6 +37,23 @@ void vectorTests(engine::NautilusEngine& engine) {
 			REQUIRE(c[i] == a[i] + b[i]);
 	}
 
+	SECTION("scalar selects between vector operations") {
+		auto f = engine.registerFunction(selectsBetweenVectors);
+		alignas(64) float a[FL_MAX], c[FL_MAX] = {};
+		for (size_t i = 0; i < FL; i++) {
+			a[i] = static_cast<float>(i + 1);
+		}
+		for (double x : {1.0, 2.0, 5.0}) {
+			for (int32_t k : {2, 3}) {
+				const double r = (x < 2.0 ? x : 6.0) + (k > 2 ? 2.0 : 0.0);
+				REQUIRE(f(a, c, x, 2.0, k) == r + (k > 2 ? 1.5 : r));
+			}
+		}
+		for (size_t i = 0; i < FL; i++) {
+			REQUIRE(c[i] == 2 * a[i]);
+		}
+	}
+
 	SECTION("sub float") {
 		auto f = engine.registerFunction(vectorSubFloat);
 		alignas(64) float a[FL_MAX], b[FL_MAX], c[FL_MAX] = {};

@@ -2643,6 +2643,10 @@ private:
 			++fusedSelects_;
 			return;
 		}
+		if (selectCmov_ && isFp(t)) {
+			const Xmm mask = emitSelectMask(cmp, t, emitCondition);
+			return chooseByMask(id, inst, mask, t);
+		}
 		Label falsePath = cc.newLabel(), done = cc.newLabel();
 		AsmReg d = isFp(t) ? AsmReg(defXmm(id, t)) : AsmReg(defGp(id));
 		cc.j(negateCond(emitCondition()), falsePath);
@@ -2651,6 +2655,61 @@ private:
 		cc.bind(falsePath);
 		emitMove(d, inst.c);
 		cc.bind(done);
+	}
+
+	/// The condition of a choice between floats, of the fused compare `cmp` if there is one, as a mask. (There is no
+	/// conditional move of float registers.)
+	template <typename EmitCondition>
+	Xmm emitSelectMask(const nir::Inst* cmp, TypeId t, EmitCondition&& emitCondition) {
+		const bool single = t == TypeId::F32;
+		Xmm mask = newXmm(t);
+		// (the SIMD plugin has no VEX form for this one in a function with vectors)
+		if (cmp != nullptr && static_cast<N>(cmp->op) == N::Cmp && typeOfRef(cmp->a) == t && !F().hasExtensions) {
+			++fusedSelects_;
+			// `lt` and `le` are false for an unordered result, and `gt` and `ge` are the same with the operands swapped
+			const unsigned predicate = cmp->flags & 7;
+			const bool swapped = predicate >= 4;
+			const Imm code(predicate == 2 || predicate == 4 ? 1 : 2);
+			const Ref left = swapped ? cmp->b : cmp->a, right = swapped ? cmp->a : cmp->b;
+			emitMove(AsmReg(mask), left);
+			if (const auto mem = fpMemOperand(right)) {
+				single ? cc.cmpss(mask, *mem, code) : cc.cmpsd(mask, *mem, code);
+			} else {
+				const Xmm r = xmm(right);
+				single ? cc.cmpss(mask, r, code) : cc.cmpsd(mask, r, code);
+			}
+			return mask;
+		}
+		Gp bits = cc.newInt64();
+		cc.xor_(bits.r32(), bits.r32());
+		const auto cond = emitCondition();
+		cc.set(cond, bits.r8());
+		cc.neg(bits.r64());
+		single ? cc.movd(mask, bits.r32()) : cc.movq(mask, bits.r64());
+		return mask;
+	}
+
+	/// `select` by the mask of its condition: `(b & mask) | (c & ~mask)`, where zero needs no register.
+	void chooseByMask(uint32_t id, const nir::Inst& select, const Xmm& mask, TypeId t) {
+		if (constOf(select.c) == uint64_t {0}) {
+			cc.andps(mask, xmm(select.b));
+			F().regs[id] = mask;
+			return;
+		}
+		if (constOf(select.b) == uint64_t {0}) {
+			cc.andnps(mask, xmm(select.c));
+			F().regs[id] = mask;
+			return;
+		}
+		const Xmm other = xmm(select.c);
+		bool reused = false;
+		Xmm d = destXmm(id, select.b, t, &reused);
+		if (!reused) {
+			emitMove(AsmReg(d), select.b);
+		}
+		cc.andps(d, mask);
+		cc.andnps(mask, other);
+		cc.orps(d, mask);
 	}
 
 	/// Whether a choice between `yes` and `no` is the condition itself (true) or its negation (false) as a number.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <nautilus/Engine.hpp>
+#include <nautilus/select.hpp>
 #include <nautilus/vector.hpp>
 
 namespace nautilus::engine {
@@ -254,6 +255,16 @@ val<float> vectorDotProductFloat(val<const float*> a, val<const float*> b) {
 
 val<int32_t> vectorDotProductInt(val<const int32_t*> a, val<const int32_t*> b) {
 	return (val<vec<int32_t>>::Load(a) * val<vec<int32_t>>::Load(b)).ReduceAdd();
+}
+
+// --- Scalar choices between floats while vector registers are live ---
+val<double> selectsBetweenVectors(val<const float*> a, val<float*> out, val<double> x, val<double> y, val<int32_t> k) {
+	auto va = val<vec<float>>::Load(a);
+	val<double> r = select(x < y, x, y * 3.0);
+	r = r + select(k > 2, y, val<double>(0.0));
+	val<float> f = select(k > 2, val<float>(1.5f), static_cast<val<float>>(r));
+	(va + va).Store(out);
+	return r + static_cast<val<double>>(f);
 }
 
 // --- Squared L2 norm: sum(a[i]^2) ---

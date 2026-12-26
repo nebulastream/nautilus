@@ -1,0 +1,353 @@
+; Choices between floats, which a lowering may compute with a mask instead of a branch: by a compare of floats (false if
+; unordered, except for `ne`), by one of integers and by a bool, with and without a zero (`-0.0` is not one).
+nir 1.0
+
+func export @lt32 : (f32, f32, f32, f32) -> f32 {
+^b0(%0: f32, %1: f32, %2: f32, %3: f32):
+  %4 = cmp.lt %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @lt32(1.0, 2.0, 3.5, 4.5) = 3.5
+; run @lt32(2.0, 2.0, 3.5, 4.5) = 4.5
+; run @lt32(3.0, 2.0, 3.5, nan) = nan
+; run @lt32(nan, 2.0, 3.5, 4.5) = 4.5
+; run @lt32(2.0, nan, 3.5, 4.5) = 4.5
+; run @lt32(0.0, -0.0, -0.0, 1.5) = 1.5
+; run @lt32(-inf, inf, inf, 0.0) = inf
+
+func export @le32 : (f32, f32, f32, f32) -> f32 {
+^b0(%0: f32, %1: f32, %2: f32, %3: f32):
+  %4 = cmp.le %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @le32(1.0, 2.0, 3.5, 4.5) = 3.5
+; run @le32(2.0, 2.0, 3.5, 4.5) = 3.5
+; run @le32(3.0, 2.0, 3.5, nan) = nan
+; run @le32(nan, 2.0, 3.5, 4.5) = 4.5
+; run @le32(2.0, nan, 3.5, 4.5) = 4.5
+; run @le32(0.0, -0.0, -0.0, 1.5) = -0.0
+; run @le32(-inf, inf, inf, 0.0) = inf
+
+func export @gt32 : (f32, f32, f32, f32) -> f32 {
+^b0(%0: f32, %1: f32, %2: f32, %3: f32):
+  %4 = cmp.gt %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @gt32(1.0, 2.0, 3.5, 4.5) = 4.5
+; run @gt32(2.0, 2.0, 3.5, 4.5) = 4.5
+; run @gt32(3.0, 2.0, 3.5, nan) = 3.5
+; run @gt32(nan, 2.0, 3.5, 4.5) = 4.5
+; run @gt32(2.0, nan, 3.5, 4.5) = 4.5
+; run @gt32(0.0, -0.0, -0.0, 1.5) = 1.5
+; run @gt32(-inf, inf, inf, 0.0) = 0.0
+
+func export @ge32 : (f32, f32, f32, f32) -> f32 {
+^b0(%0: f32, %1: f32, %2: f32, %3: f32):
+  %4 = cmp.ge %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @ge32(1.0, 2.0, 3.5, 4.5) = 4.5
+; run @ge32(2.0, 2.0, 3.5, 4.5) = 3.5
+; run @ge32(3.0, 2.0, 3.5, nan) = 3.5
+; run @ge32(nan, 2.0, 3.5, 4.5) = 4.5
+; run @ge32(2.0, nan, 3.5, 4.5) = 4.5
+; run @ge32(0.0, -0.0, -0.0, 1.5) = -0.0
+; run @ge32(-inf, inf, inf, 0.0) = 0.0
+
+func export @eq32 : (f32, f32, f32, f32) -> f32 {
+^b0(%0: f32, %1: f32, %2: f32, %3: f32):
+  %4 = cmp.eq %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @eq32(1.0, 2.0, 3.5, 4.5) = 4.5
+; run @eq32(2.0, 2.0, 3.5, 4.5) = 3.5
+; run @eq32(3.0, 2.0, 3.5, nan) = nan
+; run @eq32(nan, 2.0, 3.5, 4.5) = 4.5
+; run @eq32(2.0, nan, 3.5, 4.5) = 4.5
+; run @eq32(0.0, -0.0, -0.0, 1.5) = -0.0
+; run @eq32(-inf, inf, inf, 0.0) = 0.0
+
+func export @ne32 : (f32, f32, f32, f32) -> f32 {
+^b0(%0: f32, %1: f32, %2: f32, %3: f32):
+  %4 = cmp.ne %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @ne32(1.0, 2.0, 3.5, 4.5) = 3.5
+; run @ne32(2.0, 2.0, 3.5, 4.5) = 4.5
+; run @ne32(3.0, 2.0, 3.5, nan) = 3.5
+; run @ne32(nan, 2.0, 3.5, 4.5) = 3.5
+; run @ne32(2.0, nan, 3.5, 4.5) = 3.5
+; run @ne32(0.0, -0.0, -0.0, 1.5) = 1.5
+; run @ne32(-inf, inf, inf, 0.0) = inf
+
+func export @operands32 : (f32, f32) -> f32 {
+^b0(%0: f32, %1: f32):
+  %2 = cmp.lt %0, 10.0:f32
+  %3 = select %2, %1, %0
+  %4 = cmp.gt %1, %0
+  %5 = select %4, %3, %1
+  %6 = add %5, %0
+  ret %6
+}
+; run @operands32(1.0, 2.0) = 3.0
+; run @operands32(11.0, 2.0) = 13.0
+; run @operands32(11.0, 12.0) = 22.0
+; run @operands32(nan, 1.0) = nan
+; run @operands32(1.0, nan) = nan
+
+func export @zeros32 : (i32, f32) -> f32 {
+^b0(%0: i32, %1: f32):
+  %2 = cmp.gt.s %0, 5:i32
+  %3 = select %2, %1, 0.0:f32
+  %4 = select %2, 0.0:f32, %1
+  %5 = select %2, -0.0:f32, 2.5:f32
+  %6 = mul %4, 2.0:f32
+  %7 = add %3, %6
+  %8 = add %7, %5
+  ret %8
+}
+; run @zeros32(6, 1.5) = 1.5
+; run @zeros32(5, 1.5) = 5.5
+; run @zeros32(-1, -3.0) = -3.5
+; run @zeros32(6, inf) = inf
+
+func export @negativeZero32 : (i64, f32) -> f32 {
+^b0(%0: i64, %1: f32):
+  %2 = cmp.eq %0, 0:i64
+  %3 = select %2, %1, -0.0:f32
+  %4 = div 1.0:f32, %3
+  ret %4
+}
+; run @negativeZero32(0, 2.0) = 0.5
+; run @negativeZero32(1, 2.0) = -inf
+; run @negativeZero32(0, 0.0) = inf
+; run @negativeZero32(4294967296, 2.0) = -inf
+
+func export @flag32 : (bool zext, f32, f32) -> f32 {
+^b0(%0: bool, %1: f32, %2: f32):
+  %3 = select %0, %1, %2
+  %4 = select %0, %2, %1
+  %5 = sub %3, %4
+  ret %5
+}
+; run @flag32(true, 1.5, 4.0) = -2.5
+; run @flag32(false, 1.5, 4.0) = 2.5
+
+func export @lt64 : (f64, f64, f64, f64) -> f64 {
+^b0(%0: f64, %1: f64, %2: f64, %3: f64):
+  %4 = cmp.lt %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @lt64(1.0, 2.0, 3.5, 4.5) = 3.5
+; run @lt64(2.0, 2.0, 3.5, 4.5) = 4.5
+; run @lt64(3.0, 2.0, 3.5, nan) = nan
+; run @lt64(nan, 2.0, 3.5, 4.5) = 4.5
+; run @lt64(2.0, nan, 3.5, 4.5) = 4.5
+; run @lt64(0.0, -0.0, -0.0, 1.5) = 1.5
+; run @lt64(-inf, inf, inf, 0.0) = inf
+
+func export @le64 : (f64, f64, f64, f64) -> f64 {
+^b0(%0: f64, %1: f64, %2: f64, %3: f64):
+  %4 = cmp.le %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @le64(1.0, 2.0, 3.5, 4.5) = 3.5
+; run @le64(2.0, 2.0, 3.5, 4.5) = 3.5
+; run @le64(3.0, 2.0, 3.5, nan) = nan
+; run @le64(nan, 2.0, 3.5, 4.5) = 4.5
+; run @le64(2.0, nan, 3.5, 4.5) = 4.5
+; run @le64(0.0, -0.0, -0.0, 1.5) = -0.0
+; run @le64(-inf, inf, inf, 0.0) = inf
+
+func export @gt64 : (f64, f64, f64, f64) -> f64 {
+^b0(%0: f64, %1: f64, %2: f64, %3: f64):
+  %4 = cmp.gt %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @gt64(1.0, 2.0, 3.5, 4.5) = 4.5
+; run @gt64(2.0, 2.0, 3.5, 4.5) = 4.5
+; run @gt64(3.0, 2.0, 3.5, nan) = 3.5
+; run @gt64(nan, 2.0, 3.5, 4.5) = 4.5
+; run @gt64(2.0, nan, 3.5, 4.5) = 4.5
+; run @gt64(0.0, -0.0, -0.0, 1.5) = 1.5
+; run @gt64(-inf, inf, inf, 0.0) = 0.0
+
+func export @ge64 : (f64, f64, f64, f64) -> f64 {
+^b0(%0: f64, %1: f64, %2: f64, %3: f64):
+  %4 = cmp.ge %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @ge64(1.0, 2.0, 3.5, 4.5) = 4.5
+; run @ge64(2.0, 2.0, 3.5, 4.5) = 3.5
+; run @ge64(3.0, 2.0, 3.5, nan) = 3.5
+; run @ge64(nan, 2.0, 3.5, 4.5) = 4.5
+; run @ge64(2.0, nan, 3.5, 4.5) = 4.5
+; run @ge64(0.0, -0.0, -0.0, 1.5) = -0.0
+; run @ge64(-inf, inf, inf, 0.0) = 0.0
+
+func export @eq64 : (f64, f64, f64, f64) -> f64 {
+^b0(%0: f64, %1: f64, %2: f64, %3: f64):
+  %4 = cmp.eq %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @eq64(1.0, 2.0, 3.5, 4.5) = 4.5
+; run @eq64(2.0, 2.0, 3.5, 4.5) = 3.5
+; run @eq64(3.0, 2.0, 3.5, nan) = nan
+; run @eq64(nan, 2.0, 3.5, 4.5) = 4.5
+; run @eq64(2.0, nan, 3.5, 4.5) = 4.5
+; run @eq64(0.0, -0.0, -0.0, 1.5) = -0.0
+; run @eq64(-inf, inf, inf, 0.0) = 0.0
+
+func export @ne64 : (f64, f64, f64, f64) -> f64 {
+^b0(%0: f64, %1: f64, %2: f64, %3: f64):
+  %4 = cmp.ne %0, %1
+  %5 = select %4, %2, %3
+  ret %5
+}
+; run @ne64(1.0, 2.0, 3.5, 4.5) = 3.5
+; run @ne64(2.0, 2.0, 3.5, 4.5) = 4.5
+; run @ne64(3.0, 2.0, 3.5, nan) = 3.5
+; run @ne64(nan, 2.0, 3.5, 4.5) = 3.5
+; run @ne64(2.0, nan, 3.5, 4.5) = 3.5
+; run @ne64(0.0, -0.0, -0.0, 1.5) = 1.5
+; run @ne64(-inf, inf, inf, 0.0) = inf
+
+func export @operands64 : (f64, f64) -> f64 {
+^b0(%0: f64, %1: f64):
+  %2 = cmp.lt %0, 10.0:f64
+  %3 = select %2, %1, %0
+  %4 = cmp.gt %1, %0
+  %5 = select %4, %3, %1
+  %6 = add %5, %0
+  ret %6
+}
+; run @operands64(1.0, 2.0) = 3.0
+; run @operands64(11.0, 2.0) = 13.0
+; run @operands64(11.0, 12.0) = 22.0
+; run @operands64(nan, 1.0) = nan
+; run @operands64(1.0, nan) = nan
+
+func export @zeros64 : (i32, f64) -> f64 {
+^b0(%0: i32, %1: f64):
+  %2 = cmp.gt.s %0, 5:i32
+  %3 = select %2, %1, 0.0:f64
+  %4 = select %2, 0.0:f64, %1
+  %5 = select %2, -0.0:f64, 2.5:f64
+  %6 = mul %4, 2.0:f64
+  %7 = add %3, %6
+  %8 = add %7, %5
+  ret %8
+}
+; run @zeros64(6, 1.5) = 1.5
+; run @zeros64(5, 1.5) = 5.5
+; run @zeros64(-1, -3.0) = -3.5
+; run @zeros64(6, inf) = inf
+
+func export @negativeZero64 : (i64, f64) -> f64 {
+^b0(%0: i64, %1: f64):
+  %2 = cmp.eq %0, 0:i64
+  %3 = select %2, %1, -0.0:f64
+  %4 = div 1.0:f64, %3
+  ret %4
+}
+; run @negativeZero64(0, 2.0) = 0.5
+; run @negativeZero64(1, 2.0) = -inf
+; run @negativeZero64(0, 0.0) = inf
+; run @negativeZero64(4294967296, 2.0) = -inf
+
+func export @flag64 : (bool zext, f64, f64) -> f64 {
+^b0(%0: bool, %1: f64, %2: f64):
+  %3 = select %0, %1, %2
+  %4 = select %0, %2, %1
+  %5 = sub %3, %4
+  ret %5
+}
+; run @flag64(true, 1.5, 4.0) = -2.5
+; run @flag64(false, 1.5, 4.0) = 2.5
+
+; a compare of the other float type, a compare that has other users, a range, a bit test
+
+func export @mixed : (f32, f64, f64) -> f64 {
+^b0(%0: f32, %1: f64, %2: f64):
+  %3 = cmp.ge %0, 1.0:f32
+  %4 = select %3, %1, %2
+  %5 = select %3, 1:i32, 2:i32
+  %6 = cast.sitofp %5 : f64
+  %7 = add %4, %6
+  ret %7
+}
+; run @mixed(1.0, 8.0, 16.0) = 9.0
+; run @mixed(0.5, 8.0, 16.0) = 18.0
+; run @mixed(nan, 8.0, 16.0) = 18.0
+
+func export @range : (i64, f64, f64) -> f64 {
+^b0(%0: i64, %1: f64, %2: f64):
+  %3 = cmp.ge.s %0, 10:i64
+  %4 = cmp.lt.s %0, 20:i64
+  %5 = and %3, %4
+  %6 = select %5, %1, %2
+  %7 = band %0, 1:i64
+  %8 = cmp.ne %7, 0:i64
+  %9 = select %8, %6, 0.0:f64
+  ret %9
+}
+; run @range(9, 1.5, 2.5) = 2.5
+; run @range(11, 1.5, 2.5) = 1.5
+; run @range(12, 1.5, 2.5) = 0.0
+; run @range(21, 1.5, 2.5) = 2.5
+
+; loaded operands, and a choice that the loop carries
+
+func export @loaded : (f64, f64) -> f64 {
+  alloca 16 align 8
+^b0(%0: f64, %1: f64):
+  %2 = alloca 0
+  %3 = add %2, 8:i64
+  store %2, %0
+  store %3, %1
+  %6 = load %2 : f64
+  %7 = load %3 : f64
+  %8 = cmp.lt %6, %7
+  %9 = load %3 : f64
+  %10 = select %8, %9, 1.0:f64
+  ret %10
+}
+; run @loaded(1.0, 2.0) = 2.0
+; run @loaded(2.0, 2.0) = 1.0
+; run @loaded(nan, 2.0) = 1.0
+
+func export @carried : (i64, f64) -> f64 {
+^b0(%0: i64, %1: f64):
+  br ^b1(0:i64, 0.5:f64)
+^b1(%3: i64, %4: f64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sitofp %3 : f64
+  %8 = mul %7, 1.5:f64
+  %9 = add %4, %8
+  %10 = band %3, 3:i64
+  %11 = cmp.ne %10, 2:i64
+  %12 = select %11, %9, %4
+  %13 = cmp.gt %12, %1
+  %14 = select %13, %8, %12
+  %15 = add %3, 1:i64
+  br ^b1(%15, %14)
+^b3:
+  ret %4
+}
+; run @carried(0, 10.0) = 0.5
+; run @carried(5, 10.0) = 6.0
+; run @carried(20, 30.0) = 28.5
+; run @carried(20, 1000000000.0) = 210.5
