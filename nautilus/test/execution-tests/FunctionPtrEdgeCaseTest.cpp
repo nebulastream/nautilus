@@ -90,8 +90,8 @@ int64_t widened(T x) {
 
 template <typename T>
 void checkEcho(NautilusEngine& engine, const std::vector<T>& inputs) {
-	auto f = engine.registerFunction(
-	    +[](val<T (*)(T)> callee, val<T*> in, val<T*> out) { *out = callee(val<T>(*in)); });
+	auto f =
+	    engine.registerFunction(+[](val<T (*)(T)> callee, val<T*> in, val<T*> out) { *out = callee(val<T>(*in)); });
 	for (T input : inputs) {
 		T memory = input;
 		T result {};
@@ -293,10 +293,9 @@ TEST_CASE("Calls through a function pointer: many arguments", "[function-ptr]") 
 		});
 		CHECK(doubles(tenDoubles, 0.25, -3) == tenDoubles(0.25, 1, -3, 1.25, -5.5, 0.25, 7, -3, 0.25, 7));
 
-		auto all = engine.registerFunction(+[](val<decltype(&mixed)> f, val<int8_t> a, val<double> b, val<uint8_t> c,
-		                                       val<float> d, val<uint32_t> e, val<bool> flag) {
-			return f(a, b, c, d, a, b, c, d, a, b, e, d, a, b, flag, 2, a, b, c, 1.5f);
-		});
+		auto all = engine.registerFunction(
+		    +[](val<decltype(&mixed)> f, val<int8_t> a, val<double> b, val<uint8_t> c, val<float> d, val<uint32_t> e,
+		        val<bool> flag) { return f(a, b, c, d, a, b, c, d, a, b, e, d, a, b, flag, 2, a, b, c, 1.5f); });
 		CHECK(all(mixed, int8_t {-128}, 0.5, uint8_t {255}, 0.25f, UINT32_MAX, true) ==
 		      mixed(-128, 0.5, 255, 0.25f, -128, 0.5, 255, 0.25f, -128, 0.5, UINT32_MAX, 0.25f, -128, 0.5, true, 2,
 		            -128, 0.5, 255, 1.5f));
@@ -329,8 +328,12 @@ TEST_CASE("Calls through a function pointer: void, no arguments, callbacks", "[f
 		    +[](val<int32_t (*)(Unary, int32_t)> apply, val<Unary> f, val<Unary (*)(bool)> choose, val<int32_t> x) {
 			    return apply(f, x) * 100 + apply(twice, 4) * 10 + choose(x > 0)(1);
 		    });
-		const auto apply = +[](Unary f, int32_t x) { return f(x); };
-		const auto choose = +[](bool positive) -> Unary { return positive ? twice : negated; };
+		const auto apply = +[](Unary f, int32_t x) {
+			return f(x);
+		};
+		const auto choose = +[](bool positive) -> Unary {
+			return positive ? twice : negated;
+		};
 		CHECK(callback(apply, negated, choose, 3) == -300 + 80 + 2);
 		CHECK(callback(apply, twice, choose, -3) == -600 + 80 - 1);
 	});
@@ -352,7 +355,9 @@ TEST_CASE("Function pointers are copied, assigned and swapped", "[function-ptr]"
 			f = g; // neither copy follows
 			val<int32_t> result = original(x) * 1000 + moved(x) * 100 + f(x) * 10;
 			(moved = g) = plusOne;
-			f = +[](int32_t v) { return v + 5; };
+			f = +[](int32_t v) {
+				return v + 5;
+			};
 			return result + moved(x) + (*f)(x) + (**g)(0);
 		});
 		CHECK(assigned(twice, negated, 3) == 6000 + 600 - 30 + 4 + 8);
@@ -373,7 +378,9 @@ TEST_CASE("Function pointers are copied, assigned and swapped", "[function-ptr]"
 		CHECK(alternating(twice, plusOne, 5) == 14); // 2 3 6 7 14
 
 		auto lambda = engine.registerFunction(+[](val<int32_t> x) {
-			val<Unary> f = [](int32_t v) { return v * v; };
+			val<Unary> f = [](int32_t v) {
+				return v * v;
+			};
 			val<Unary> g([](int32_t v) noexcept { return v - 1; });
 			return f(x) * 10 + g(x);
 		});

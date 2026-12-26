@@ -100,8 +100,8 @@ void sameTypeKernel(val<bool> c, val<T*> in, val<T*> out) {
 template <typename T>
 std::array<T, SLOTS> sameTypeExpected(bool c, T x, T y) {
 	const T a = c ? x : y;
-	return {c ? x : y, c ? y : x,       x, a, c ? y : a, c ? y : a, c ? x : T {1}, c ? T {1} : y,
-	        T(c),      c ? y : x, c ? x : y, c ? y : x, c ? x : y,       c ? y : x};
+	return {c ? x : y,     c ? y : x, x,         a,         c ? y : a, c ? y : a, c ? x : T {1},
+	        c ? T {1} : y, T(c),      c ? y : x, c ? x : y, c ? y : x, c ? x : y, c ? y : x};
 }
 
 template <typename T>
@@ -368,8 +368,8 @@ TEST_CASE("select: in loops, branches and as a condition", "[select]") {
 		extremes(data.data(), 6, out.data());
 		CHECK(out == std::array<int64_t, 3> {-7, 12, 2});
 		extremes(data.data(), 0, out.data());
-		CHECK(out == std::array<int64_t, 3> {std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::min(),
-		                                     -1});
+		CHECK(out ==
+		      std::array<int64_t, 3> {std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::min(), -1});
 
 		auto clamp = engine.registerFunction(+[](val<int32_t> x) { return select(x < 0, 0, select(x > 100, 100, x)); });
 		for (int32_t x : {-5, 0, 1, 99, 100, 101}) {

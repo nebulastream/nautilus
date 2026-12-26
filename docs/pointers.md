@@ -134,13 +134,23 @@ val<int32_t> ptrAssignment(val<int32_t*> ptr, val<int32_t*> ptr2) {
 }
 ```
 
-## Compound Assignment Through References
+## Elements
 
-When the `[]` operator returns a reference, compound assignment operators work as expected.
+`array[i]`, `*ptr` and `ptr.get(&S::field)` return a `val<T&>`, a reference to an element in memory. It behaves like the
+`T&` of C++ and takes every operator that `val<T>` has, on either side:
 
+<!-- example: given val<int32_t*> array, val<bool*> mask, val<int32_t**> pointers, val<int32_t> i, val<int32_t> j, val<int32_t> value, val<int32_t> sum -->
 ```cpp
-// These work with pointer-based array access
-array[i] += value;
-array[i] -= value;
-array[i] *= value;
+array[i] = array[j];           // copies the element
+array[i] += value;             // and -=, *=, /=, %=, &=, |=, ^=, <<=, >>=
+array[i]++;                    // one load, one store
+sum = 3 * array[i] + ~array[j];
+if (mask[i] && array[i] < 5) {
+    sum = 0;
+}
+val<int32_t> x = pointers[i][j]; // an element of a pointer to pointers
 ```
+
+Every use of the reference reads or writes memory. To read an element once, store it in a `val<T>`:
+`val<int32_t> x = array[i];`, not `auto x = array[i];`. An element of another type is converted explicitly:
+`val<int32_t> x = val<int32_t>(bytes[i]);`.

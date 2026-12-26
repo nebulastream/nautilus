@@ -163,16 +163,16 @@ TEST_CASE("Memory intrinsics: typed pointers, results and loops", "[memory]") {
 		CHECK(ordered(&a, &b, 5) == 500 - 10 + 6);
 
 		// memcmp in the condition of a loop
-		auto find = engine.registerFunction(+[](val<const char*> text, val<size_t> n, val<const char*> word,
-		                                        val<size_t> length) {
-			val<int64_t> found = -1;
-			for (val<size_t> i = 0; i + length <= n && found < 0; i = i + 1) {
-				if (nautilus::memcmp(text + i, word, length) == 0) {
-					found = static_cast<val<int64_t>>(i);
-				}
-			}
-			return found;
-		});
+		auto find = engine.registerFunction(
+		    +[](val<const char*> text, val<size_t> n, val<const char*> word, val<size_t> length) {
+			    val<int64_t> found = -1;
+			    for (val<size_t> i = 0; i + length <= n && found < 0; i = i + 1) {
+				    if (nautilus::memcmp(text + i, word, length) == 0) {
+					    found = static_cast<val<int64_t>>(i);
+				    }
+			    }
+			    return found;
+		    });
 		CHECK(find("a tracing compiler", 18, "comp", 4) == 10);
 		CHECK(find("a tracing compiler", 18, "comb", 4) == -1);
 		CHECK(find("a tracing compiler", 18, "", 0) == 0);

@@ -160,12 +160,13 @@ TEST_CASE("Type queries: structs are addressed by a pointer", "[val-base]") {
 }
 
 TEST_CASE("The type id tells vals of one Type apart", "[val-base]") {
-	const std::vector<TypeId> ids {
-	    typeIdOf<val<int64_t>>(),    typeIdOf<val<int64_t*>>(),     typeIdOf<val<const int64_t*>>(),
-	    typeIdOf<val<int64_t&>>(),   typeIdOf<val<void*>>(),        typeIdOf<val<double*>>(),
-	    typeIdOf<val<Color>>(),      typeIdOf<val<int16_t>>(),      typeIdOf<val<Pair>>(),
-	    typeIdOf<val<Pair*>>(),      typeIdOf<val<Function>>(),     typeIdOf<val<int32_t (*)(int32_t)>>(),
-	    typeIdOf<val<void (*)()>>(), typeIdOf<val<void (*)() noexcept>>()};
+	const std::vector<TypeId> ids {typeIdOf<val<int64_t>>(),        typeIdOf<val<int64_t*>>(),
+	                               typeIdOf<val<const int64_t*>>(), typeIdOf<val<int64_t&>>(),
+	                               typeIdOf<val<void*>>(),          typeIdOf<val<double*>>(),
+	                               typeIdOf<val<Color>>(),          typeIdOf<val<int16_t>>(),
+	                               typeIdOf<val<Pair>>(),           typeIdOf<val<Pair*>>(),
+	                               typeIdOf<val<Function>>(),       typeIdOf<val<int32_t (*)(int32_t)>>(),
+	                               typeIdOf<val<void (*)()>>(),     typeIdOf<val<void (*)() noexcept>>()};
 	for (size_t i = 0; i < ids.size(); ++i) {
 		CAPTURE(i);
 		CHECK(std::count(ids.begin(), ids.end(), ids[i]) == 1);

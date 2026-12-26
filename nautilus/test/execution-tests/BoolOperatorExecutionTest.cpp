@@ -151,7 +151,7 @@ void comparisonKernel(Bool a, Bool b, Out out) {
 	STORE(true <= cb);
 	STORE(a == a);
 	STORE(a != a);
-	STORE(a);  // the operands did not change
+	STORE(a); // the operands did not change
 	STORE(cb);
 }
 

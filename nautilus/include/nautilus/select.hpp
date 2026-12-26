@@ -3,6 +3,7 @@
 #include "nautilus/static.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/val.hpp"
+#include "nautilus/val_ptr.hpp"
 #include <type_traits>
 #include <utility>
 
@@ -94,18 +95,21 @@ namespace details {
 template <typename Operand>
 struct select_operand {
 	static constexpr bool is_val = false;
+	static constexpr bool is_element = false;
 	/// The type of the value: a function decays to a pointer.
 	using type = std::decay_t<Operand>;
 };
 template <typename T>
 struct select_operand<val<T>> {
 	static constexpr bool is_val = true;
+	static constexpr bool is_element = std::is_reference_v<T>;
 	/// An element reference (`p[i]`) is the value it refers to.
 	using type = std::remove_cvref_t<T>;
 };
 template <typename T>
 struct select_operand<static_val<T>> {
 	static constexpr bool is_val = false;
+	static constexpr bool is_element = false;
 	using type = T;
 };
 
@@ -119,12 +123,24 @@ concept is_selectable = is_arithmetic<T> || std::is_pointer_v<T> || std::is_null
 template <typename A, typename B>
 using conditional_t = std::decay_t<decltype(true ? std::declval<A>() : std::declval<B>())>;
 
+/// An element that is not a bool is a condition too, as in `if (p[i])`; it only converts to a val<bool> explicitly.
+template <typename Condition>
+concept is_element_condition = select_operand<std::remove_cvref_t<Condition>>::is_element && is_condition<Condition> &&
+                               !std::is_convertible_v<Condition, val<bool>>;
+
+/// Enums have overloads of their own, which do not take an element.
+template <typename A, typename B>
+concept is_enum_element_select =
+    (is_enum<select_operand_t<A>> || is_enum<select_operand_t<B>>) &&
+    (select_operand<std::remove_cvref_t<A>>::is_element || select_operand<std::remove_cvref_t<B>>::is_element) &&
+    std::is_same_v<select_operand_t<A>, select_operand_t<B>>;
+
 /// The operands of a select that C++ has to convert first: a literal, an element of memory or two values of different
 /// types. At least one operand or the condition is a val, and two vals of the same type have overloads of their own.
 template <typename Condition, typename A, typename B>
 concept converted_select =
-    std::is_convertible_v<Condition, val<bool>> && is_selectable<select_operand_t<A>> &&
-    is_selectable<select_operand_t<B>> &&
+    std::is_convertible_v<Condition, val<bool>> &&
+    ((is_selectable<select_operand_t<A>> && is_selectable<select_operand_t<B>>) || is_enum_element_select<A, B>) &&
     (select_operand<std::remove_cvref_t<Condition>>::is_val || select_operand<std::remove_cvref_t<A>>::is_val ||
      select_operand<std::remove_cvref_t<B>>::is_val) &&
     !(std::is_same_v<std::remove_cvref_t<A>, std::remove_cvref_t<B>> &&
@@ -169,6 +185,14 @@ auto select(Condition&& condition, TrueValue&& true_value, FalseValue&& false_va
 	return select(static_cast<const val<bool>&>(condition),
 	              details::selectOperand<Result>(std::forward<TrueValue>(true_value)),
 	              details::selectOperand<Result>(std::forward<FalseValue>(false_value)));
+}
+
+/// Select on an element that is not a bool, `select(p[i], a, b)`: true if it is not zero.
+template <typename Condition, typename TrueValue, typename FalseValue>
+    requires details::is_element_condition<Condition>
+auto select(Condition&& condition, TrueValue&& true_value, FalseValue&& false_value) {
+	return select(details::truthValue(condition), std::forward<TrueValue>(true_value),
+	              std::forward<FalseValue>(false_value));
 }
 
 } // namespace nautilus

@@ -29,6 +29,10 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ExtensionTypeTest.cpp
         EnumCallExecutionTest.cpp
         EnumConversionExecutionTest.cpp
+        ElementAssignmentExecutionTest.cpp
+        ElementReferenceExecutionTest.cpp
+        ElementReferenceWideExecutionTest.cpp
+        ElementUsageExecutionTest.cpp
         EnumExecutionTest.cpp
         FunctionPtrEdgeCaseTest.cpp
         EnumMemoryExecutionTest.cpp
