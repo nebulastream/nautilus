@@ -307,6 +307,7 @@ public:
 			code_.reserve(static_cast<uint32_t>(std::min<size_t>(1024 + words * 16, size_t {1} << 28)));
 			emitStubs();
 			entries_.resize(program_.functions.size(), 0);
+			leaves_.resize(program_.functions.size(), 0);
 			for (uint32_t i = 0; i < program_.functions.size() && whyNot_.empty(); ++i) {
 				if (!program_.functions[i].code.empty()) {
 					stitchFunction(program_.functions[i], i);
@@ -386,6 +387,7 @@ private:
 		auto* base = static_cast<uint8_t*>(span.rx());
 		result->enter = base;
 		result->entries.resize(entries_.size(), nullptr);
+		result->leaves = std::move(leaves_);
 		for (size_t i = 0; i < entries_.size(); ++i) {
 			if (!program_.functions[i].code.empty()) {
 				result->entries[i] = base + entries_[i];
@@ -403,6 +405,7 @@ private:
 
 	void stitchFunction(const TBCFunction& fn, uint32_t index) {
 		fn_ = &fn;
+		functionIndex_ = index;
 		words_.assign(fn.code.size(), 0);
 		wordFixups_.clear();
 		analyze();
@@ -1472,6 +1475,7 @@ private:
 		}
 		const bool initWithHelper = constants > kInlineConstants || !fn.allocaRegs.empty();
 		callsAnything_ = hasInternalCalls_ || hasExternalCalls_ || initWithHelper;
+		leaves_[functionIndex_] = !hasInternalCalls_ && !hasExternalCalls_;
 		if (callsAnything_) {
 			emit_.enterCaller();
 		}
@@ -2254,12 +2258,14 @@ private:
 	uint32_t unwind_ = 0;
 	uint32_t overflow_ = 0;
 	std::vector<uint32_t> entries_;                    // by function
+	std::vector<uint8_t> leaves_;                      // by function: whether it calls nothing
 	std::vector<std::vector<uint32_t>> wordOffsets_;   // by function, for a profile
 	std::vector<std::pair<uint32_t, uint32_t>> calls_; // jump field, function
 	std::vector<std::pair<uint32_t, int32_t>> dataFixups_;
 
 	// the function that is stitched
 	const TBCFunction* fn_ = nullptr;
+	uint32_t functionIndex_ = 0;
 	std::vector<uint32_t> words_;                           // offset of the code of each word
 	std::vector<std::pair<uint32_t, uint32_t>> wordFixups_; // jump field, word
 #if !defined(__x86_64__)

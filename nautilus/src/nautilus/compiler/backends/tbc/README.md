@@ -274,6 +274,8 @@ W^X, MAP_JIT, and icache flushing).
   a helper and dyncall. Pins that a callee may overwrite are saved around the
   call. Trampolines and reentrancy work as in the interpreter (both modes share
   the VM stack; `invoke()` dispatches per program).
+- **Entry**: `invokeJit` prepares the context for what the code may call. A
+  function that calls nothing (`TBCJitCode::leaves`) skips most of that.
 - **Exceptions**: stitched code carries no unwind info. The capture thunks of
   `invoke` store an exception in the innermost frame, and `CHECK_PENDING`
   branches to the landing pad or the exit; a failure in a helper (stack
