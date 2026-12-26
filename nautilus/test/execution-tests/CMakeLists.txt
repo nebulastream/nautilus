@@ -69,6 +69,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         PointerLoadStoreExecutionTest.cpp
         PointerOperatorExecutionTest.cpp
         RegionTest.cpp
+        RemovedOptionsTest.cpp
         SelectEdgeCaseTest.cpp
         SelectExecutionTest.cpp
         StackAlignmentTest.cpp
