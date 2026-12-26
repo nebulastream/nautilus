@@ -27,8 +27,12 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         DumpHelperTest.cpp
         ExplicitControlFlowTest.cpp
         ExtensionTypeTest.cpp
+        EnumCallExecutionTest.cpp
+        EnumConversionExecutionTest.cpp
         EnumExecutionTest.cpp
         FunctionPtrEdgeCaseTest.cpp
+        EnumMemoryExecutionTest.cpp
+        EnumUnscopedExecutionTest.cpp
         FunctionPtrExecutionTest.cpp
 		InvokeExceptionExecutionTest.cpp
         IncrementExecutionTest.cpp

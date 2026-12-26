@@ -42,6 +42,13 @@ class val {
 };
 
 template <typename T>
+concept is_enum = std::is_enum_v<T>;
+
+/// An enum without `class`, whose values convert implicitly to integers.
+template <typename T>
+concept is_unscoped_enum = std::is_enum_v<T> && std::is_convertible_v<T, long long>;
+
+template <typename T>
 concept is_integral_val = requires {
 	typename std::remove_reference_t<T>::basic_type; // Ensure T has a member type 'basic_type'
 	requires std::is_integral_v<typename std::remove_reference_t<T>::basic_type> &&
@@ -57,9 +64,12 @@ concept is_integral_val = requires {
 /// (val_arith.hpp) become ambiguous for val<bool> & val<bool>: both the
 /// is_integral_val<LHS> && is_integral_val<RHS> overload and the
 /// is_integral_val<LHS> && convertible_to_integral<RHS> overload match.
+///
+/// Neither concept covers a native enum: an unscoped one converts to an integer, but its operators first promote it
+/// (val_enum.hpp).
 template <typename T>
 concept convertible_to_integral =
-    !is_integral_val<T> &&
+    !is_integral_val<T> && !std::is_enum_v<std::remove_cvref_t<T>> &&
     (std::is_convertible_v<T, int> || std::is_convertible_v<T, char> || std::is_convertible_v<T, long> ||
      std::is_convertible_v<T, short> || std::is_convertible_v<T, unsigned long> ||
      std::is_convertible_v<T, unsigned int> || std::is_convertible_v<T, unsigned short> ||
@@ -74,14 +84,15 @@ concept is_fundamental_val = requires {
 };
 
 template <typename T>
-concept convertible_to_fundamental = !std::is_enum_v<T> && !is_fundamental_val<T> &&
+concept convertible_to_fundamental = !std::is_enum_v<std::remove_cvref_t<T>> && !is_fundamental_val<T> &&
                                      !(std::is_pointer_v<T> && std::is_function_v<std::remove_pointer_t<T>>) &&
                                      (convertible_to_integral<T> || std::is_convertible_v<T, float> ||
                                       std::is_convertible_v<T, double> || std::is_convertible_v<T, bool>);
 
+/// Not the enumerators, as above: converted to the type of the val, 300 would become 44 for a val<uint8_t>.
 template <typename T, typename ValT>
-concept convertible_to_fundamental_val =
-    is_fundamental_val<ValT> && std::is_convertible_v<T, std::remove_cvref_t<ValT>>;
+concept convertible_to_fundamental_val = is_fundamental_val<ValT> && !std::is_enum_v<std::remove_cvref_t<T>> &&
+                                         std::is_convertible_v<T, std::remove_cvref_t<ValT>>;
 
 template <typename T>
 concept is_arithmetic = std::is_arithmetic_v<T> && !is_nautilus_int128<T>;
@@ -91,7 +102,8 @@ concept is_fundamental_convertable =
     std::is_fundamental_v<std::remove_cvref_t<T>> && !std::is_pointer_v<T> && !is_nautilus_int128<T>;
 
 template <typename T, typename ValT>
-concept convertible_to_integral_val = is_integral_val<ValT> && std::is_convertible_v<T, std::remove_cvref_t<ValT>>;
+concept convertible_to_integral_val = is_integral_val<ValT> && !std::is_enum_v<std::remove_cvref_t<T>> &&
+                                      std::is_convertible_v<T, std::remove_cvref_t<ValT>>;
 
 template <typename T>
 concept is_function_ptr = std::is_pointer_v<T> && std::is_function_v<std::remove_pointer_t<T>>;
@@ -109,7 +121,10 @@ template <typename T>
 concept is_arithmetic_ref = std::is_arithmetic_v<std::remove_reference_t<T>> && std::is_reference_v<T>;
 
 template <typename T>
-concept is_nautilus_ref = is_ptr_ref<T> || is_arithmetic_ref<T>;
+concept is_enum_ref = std::is_enum_v<std::remove_reference_t<T>> && std::is_reference_v<T>;
+
+template <typename T>
+concept is_nautilus_ref = is_ptr_ref<T> || is_arithmetic_ref<T> || is_enum_ref<T>;
 
 template <typename T>
 concept is_void_ptr = is_ptr<T> && std::is_void_v<std::remove_pointer_t<T>>;
@@ -132,9 +147,6 @@ concept is_bool = std::is_same_v<T, bool>;
 
 template <typename T>
 concept is_bool_ref = std::is_same_v<std::remove_reference_t<T>, bool> && std::is_reference_v<T>;
-
-template <typename T>
-concept is_enum = std::is_enum_v<T>;
 
 // checks if the specialization of value is defined
 template <typename T>
