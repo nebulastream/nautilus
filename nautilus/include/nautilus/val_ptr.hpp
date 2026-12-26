@@ -595,7 +595,7 @@ public:
 	}
 
 	val<ValType&> operator*() const
-	    requires is_arithmetic<ValType> || is_ptr<ValType>
+	    requires is_arithmetic<ValType> || is_ptr<ValType> || is_function_ptr<ValType>
 	{
 #ifdef ENABLE_TRACING
 		return val<ValType&>(*this, this->state);
@@ -606,7 +606,7 @@ public:
 
 	template <ptr_offset IndexType>
 	val<ValType&> operator[](IndexType&& index) const
-	    requires is_arithmetic<ValType> || is_ptr<ValType>
+	    requires is_arithmetic<ValType> || is_ptr<ValType> || is_function_ptr<ValType>
 	{
 		auto valuePtr = (*this) + std::forward<IndexType>(index);
 #ifdef ENABLE_TRACING
