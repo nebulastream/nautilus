@@ -166,7 +166,14 @@ beyond selecting opcodes, to keep the number of dispatches down:
 - constants that are added one after the other are one addition (`addsToPrevious`);
 - constant offsets, scaled and widened indexes fold into the loads and stores
   (`foldsIntoUsers`), an addition into the load or multiplication in front of
-  it (`accumulate`), comparisons into branches and selects;
+  it (`accumulate`), comparisons into branches and selects, also when a scaled
+  index is computed in one block and used in others;
+- `x >= lo && x <= hi` is one comparison of `x - lo` (`rangeCheck`);
+- a loop `while (a && b)` has a jump per operand in stitched code
+  (`leavesLoop`). The interpreter computes the address of its next instruction
+  in every branch, so two of them take longer than `a && b`;
+- a multiplication or other slow operation that does not change in a loop is
+  computed ahead of it (`backends/LoopInvariants.hpp`, shared with `asmjit`);
 - a loop-carried value is computed in the register of its block parameter
   (`coalesceBlockArguments`), empty blocks disappear (`threadBlocks`), and the
   test of a loop is repeated at its end;

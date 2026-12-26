@@ -45,7 +45,8 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   computed into the register of its block parameter) and `threadBlocks` (blocks that only branch on). A folded
   instruction emits nothing and its users read its operands, so take the last read of a value from `Value::lastUse`, not
   from the use table. A cast that is an alias (`isAlias`) shares the register of its operand: resolve a value with
-  `aliased` before you compare registers or congruence classes. `analyzeValues` computes that in one pass without walking operands; keep it that way, since
+  `aliased` before you compare registers or congruence classes. An index may fold into users in other blocks; then it
+  and its operands are not local, and `isReadAfter` follows it to find the last read of a register. `analyzeValues` computes that in one pass without walking operands; keep it that way, since
   compile latency is why one picks `tbc` (`tools/latency/callgrind-corpus.sh -c tbc <driver> <out>` before and after a
   change). Coalescing is only for values that are local to a block ending in an unconditional branch; the
   argument why that needs no global liveness is at `coalesceBlockArguments`. `sum += a[i]` is 2 dispatches per iteration
