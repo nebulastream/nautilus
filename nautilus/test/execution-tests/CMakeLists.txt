@@ -12,6 +12,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         backends/tbc/TBCMemoryOffsetTest.cpp
         BoolExecutionTest.cpp
         CalleeConformanceTest.cpp
+        CastEdgeCaseTest.cpp
         CastExecutionTest.cpp
         NarrowCallArgumentTest.cpp
         CompatTest.cpp
