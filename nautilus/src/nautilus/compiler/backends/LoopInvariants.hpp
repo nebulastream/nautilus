@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-namespace nautilus::compiler::asmjit {
+namespace nautilus::compiler {
 
 /// Chooses the instructions that the lowerings compute ahead of a loop instead of in every iteration: `i * n` in
 /// `a[i * n + k]`, where the loop counts k. The module is not changed: the lowerings emit these instructions at the
@@ -25,9 +25,14 @@ public:
 	void find(const nir::Module& module, std::span<const nir::Inst> insts, std::span<const nir::BlockRecord> blocks,
 	          std::vector<uint32_t>& blockOf) {
 		hoisted_.clear();
-		if (!findLoops(module, insts, blocks)) {
-			return;
+		if (findLoops(module, insts, blocks)) {
+			findIn(module, insts, blocks, blockOf);
 		}
+	}
+
+	/// The second half of `find`, for a function in which `findLoops` found some.
+	void findIn(const nir::Module& module, std::span<const nir::Inst> insts, std::span<const nir::BlockRecord> blocks,
+	            std::vector<uint32_t>& blockOf) {
 		for (uint32_t b = 1; b < blocks.size(); ++b) {
 			const uint32_t header = loops_[b].innermost;
 			if (header == 0) {
@@ -46,6 +51,69 @@ public:
 			}
 		}
 		std::sort(hoisted_.begin(), hoisted_.end());
+	}
+
+	/// Finds the loops: blocks are laid out with every loop in one piece, its header first (13 §6.3).
+	/// Returns whether there are any that can be told apart.
+	bool findLoops(const nir::Module& module, std::span<const nir::Inst> insts,
+	               std::span<const nir::BlockRecord> blocks) {
+		const auto forEachTarget = [&](uint32_t b, auto&& visit) {
+			const auto& last = insts[blocks[b].first + blocks[b].count - 1];
+			if (last.op == static_cast<uint16_t>(nir::Op::Br)) {
+				visit(last.a, true);
+			} else if (last.op == static_cast<uint16_t>(nir::Op::CondBr)) {
+				const uint32_t* list = module.extra.data() + last.c;
+				visit(last.b, false);
+				visit(list[2 + list[1]], false);
+			}
+		};
+		loops_.clear();
+		bool any = false;
+		for (uint32_t b = 0; b < blocks.size(); ++b) {
+			forEachTarget(b, [&](uint32_t to, bool) {
+				if (to <= b) {
+					if (!any) {
+						loops_.assign(blocks.size(), Loop {});
+						any = true;
+					}
+					loops_[to].end = std::max(loops_[to].end, b);
+				}
+			});
+		}
+		if (!any) {
+			return false;
+		}
+		for (uint32_t header = 0; header < blocks.size(); ++header) {
+			auto& loop = loops_[header];
+			if (loop.end == 0) {
+				continue;
+			}
+			loop.parent = loop.innermost;
+			if (loop.parent != 0 && loop.end > loops_[loop.parent].end) {
+				loops_.clear(); // not nested: an irreducible region
+				return false;
+			}
+			for (uint32_t b = header; b <= loop.end; ++b) {
+				loops_[b].innermost = header;
+			}
+		}
+		for (uint32_t from = 0; from < blocks.size(); ++from) {
+			forEachTarget(from, [&](uint32_t to, bool only) {
+				for (uint32_t h = loops_[to].innermost; h != 0 && (from < h || from > loops_[h].end);
+				     h = loops_[h].parent) {
+					auto& loop = loops_[h];
+					loop.usable = loop.usable && to == h && only && from < h && ++loop.entries == 1;
+					loop.entry = from;
+				}
+			});
+		}
+		return true;
+	}
+
+	/// The header and the last block of the innermost loop around block `b`, once `findLoops` ran; {0, 0} without one.
+	std::pair<uint32_t, uint32_t> loopAround(uint32_t b) const {
+		const uint32_t header = loops_.empty() ? 0 : loops_[b].innermost;
+		return {header, header == 0 ? 0 : loops_[header].end};
 	}
 
 	void clear() {
@@ -83,60 +151,6 @@ private:
 		uint32_t hoisted = 0;       ///< how many values are computed ahead of it
 		bool usable = true;         ///< it is entered through its header alone, from a block that does nothing else
 	};
-
-	/// Finds the loops: blocks are laid out with every loop in one piece, its header first (13 §6.3).
-	bool findLoops(const nir::Module& module, std::span<const nir::Inst> insts,
-	               std::span<const nir::BlockRecord> blocks) {
-		const auto forEachTarget = [&](uint32_t b, auto&& visit) {
-			const auto& last = insts[blocks[b].first + blocks[b].count - 1];
-			if (last.op == static_cast<uint16_t>(nir::Op::Br)) {
-				visit(last.a, true);
-			} else if (last.op == static_cast<uint16_t>(nir::Op::CondBr)) {
-				const uint32_t* list = module.extra.data() + last.c;
-				visit(last.b, false);
-				visit(list[2 + list[1]], false);
-			}
-		};
-		bool any = false;
-		for (uint32_t b = 0; b < blocks.size(); ++b) {
-			forEachTarget(b, [&](uint32_t to, bool) {
-				if (to <= b) {
-					if (!any) {
-						loops_.assign(blocks.size(), Loop {});
-						any = true;
-					}
-					loops_[to].end = std::max(loops_[to].end, b);
-				}
-			});
-		}
-		if (!any) {
-			return false;
-		}
-		for (uint32_t header = 0; header < blocks.size(); ++header) {
-			auto& loop = loops_[header];
-			if (loop.end == 0) {
-				continue;
-			}
-			loop.parent = loop.innermost;
-			if (loop.parent != 0 && loop.end > loops_[loop.parent].end) {
-				return false; // not nested: an irreducible region
-			}
-			for (uint32_t b = header; b <= loop.end; ++b) {
-				loops_[b].innermost = header;
-			}
-		}
-		for (uint32_t from = 0; from < blocks.size(); ++from) {
-			forEachTarget(from, [&](uint32_t to, bool only) {
-				for (uint32_t h = loops_[to].innermost; h != 0 && (from < h || from > loops_[h].end);
-				     h = loops_[h].parent) {
-					auto& loop = loops_[h];
-					loop.usable = loop.usable && to == h && only && from < h && ++loop.entries == 1;
-					loop.entry = from;
-				}
-			});
-		}
-		return true;
-	}
 
 	static Cost costOf(const nir::Module& module, const nir::Inst& inst) {
 		const auto type = static_cast<nir::TypeId>(inst.type);
@@ -231,4 +245,4 @@ private:
 	std::vector<std::pair<uint32_t, uint32_t>> hoisted_;
 };
 
-} // namespace nautilus::compiler::asmjit
+} // namespace nautilus::compiler
