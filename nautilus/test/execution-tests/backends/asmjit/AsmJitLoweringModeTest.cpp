@@ -9,6 +9,7 @@
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
 #include <algorithm>
+#include <bit>
 #include <catch2/catch_all.hpp>
 #include <cctype>
 #include <cmath>
@@ -435,6 +436,14 @@ val<int64_t> loadMix(val<int32_t*> w, val<int64_t*> q, val<double*> d, val<int32
 }
 
 // `if`s whose sides are a cheap operation or nothing.
+// two rotations, and two shifts that are none
+val<uint64_t> rotations(val<uint64_t> x, val<uint32_t> y) {
+	val<uint64_t> h = (x << uint64_t {31}) | (x >> uint64_t {33});
+	val<uint32_t> g = (y >> uint32_t {5}) ^ (y << uint32_t {27});
+	val<uint64_t> none = (x << uint64_t {29}) | (x >> uint64_t {34});
+	return h + static_cast<val<uint64_t>>(g) + none + x;
+}
+
 // choices between floats by a float, an integer and a bool, with and without a zero
 val<double> floatSelects(val<double> x, val<double> y, val<int32_t> k) {
 	val<double> r = select(x > y, y * 2.0, x);
@@ -1260,6 +1269,23 @@ TEST_CASE("AsmJit if conversion: counters and differential correctness") {
 	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.convertedIfs") == 3);
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.convertedIfs") == nullptr);
 }
+
+#if defined(__x86_64__) || defined(_M_X64)
+TEST_CASE("AsmJit rotations: counters and differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableConstFolding", true).registerFunction(rotations);
+	auto off = makeAsmJitOptionEngine("asmjit.enableConstFolding", false).registerFunction(rotations);
+	for (uint64_t x : {uint64_t {0}, uint64_t {1}, uint64_t {0x123456789abcdef1}, ~uint64_t {0}}) {
+		for (uint32_t y : {0u, 1u, 0x80000001u, ~0u}) {
+			const uint64_t r = std::rotl(x, 31) + std::rotr(y, 5) + ((x << 29) | (x >> 34)) + x;
+			INFO("rotations x=" << x << " y=" << y);
+			REQUIRE(on(x, y) == r);
+			REQUIRE(off(x, y) == r);
+		}
+	}
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.rotations") == 2);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.rotations") == nullptr);
+}
+#endif
 
 TEST_CASE("AsmJit float selects: differential correctness") {
 	auto on = makeAsmJitOptionEngine("asmjit.enableSelectCmov", true).registerFunction(floatSelects);

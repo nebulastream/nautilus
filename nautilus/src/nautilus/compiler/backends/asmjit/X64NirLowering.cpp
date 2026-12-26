@@ -163,7 +163,8 @@ constexpr uint8_t kEmitsCompare = 1; ///< a `condbr` or `select` that emits the 
 constexpr uint8_t kNotEmitted = 2;   ///< a compare (or an `and` / `or` of bools) that all of its users emit
 constexpr uint8_t kRangeCheck = 4;   ///< an `and` / `or` whose compares are one check of a range (`Fn::ranges`)
 
-constexpr uint8_t kSplit = 8; ///< an `and` / `or` that leaves a loop: a jump for each of its operands
+constexpr uint8_t kSplit = 8;   ///< an `and` / `or` that leaves a loop: a jump for each of its operands
+constexpr uint8_t kRotate = 16; ///< an `or` / `xor` of two shifts that is a rotation
 
 constexpr uint8_t kEscapes = 4; ///< in `lastUse`: the value itself is used in another block
 
@@ -279,6 +280,7 @@ public:
 		}
 		if (statistics_ != nullptr && constFolding_) {
 			statistics_->add("asmjit.lowering.foldedImmediates", foldedImmediates_);
+			statistics_->add("asmjit.lowering.rotations", rotations_);
 		}
 		if (statistics_ != nullptr && addressFusion_) {
 			statistics_->add("asmjit.lowering.fusedAddresses", fusedAddresses_);
@@ -358,7 +360,7 @@ private:
 	     inlining_ = true, loopRotation_ = true, invariantHoisting_ = true, loadFolding_ = true,
 	     counterWidening_ = true, constantDivision_ = true, ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
-	int64_t foldedUpdates_ = 0, rangeChecks_ = 0;
+	int64_t foldedUpdates_ = 0, rangeChecks_ = 0, rotations_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
 	        hoistedInvariants_ = 0, fusedSelects_ = 0, foldedLoads_ = 0, wideCounters_ = 0, constantDivisions_ = 0,
 	        convertedIfs_ = 0;
@@ -794,6 +796,36 @@ private:
 		return false;
 	}
 
+	/// Whether `r` is computed for `user` alone, in its block, and has not been folded into something else.
+	bool belongsTo(Ref r, uint32_t user) const {
+		return nir::isValueRef(r) && f_->soleUser[r] == user && f_->blockOf[r] == f_->blockOf[user] &&
+		       f_->deferred[r] == 0 && f_->fusedCompare[r] == 0;
+	}
+
+	/// Marks `(x << c) | (x >> (width - c))`, or with `^`, where the right shift is logical: hash functions rotate.
+	void markRotation(uint32_t id, const nir::Inst& inst) {
+		auto& f = F();
+		const auto t = static_cast<TypeId>(inst.type);
+		if (!constFolding_ || (t != TypeId::I32 && t != TypeId::I64) || inst.a == inst.b || !belongsTo(inst.a, id) ||
+		    !belongsTo(inst.b, id)) {
+			return;
+		}
+		const auto &a = f.insts[inst.a], &b = f.insts[inst.b];
+		const bool aIsLeft = static_cast<N>(a.op) == N::Shl;
+		const auto &left = aIsLeft ? a : b, &right = aIsLeft ? b : a;
+		if (static_cast<N>(left.op) != N::Shl || static_cast<N>(right.op) != N::Shr || (right.flags & 1) == 0 ||
+		    left.a != right.a) {
+			return;
+		}
+		const auto up = constOf(left.b), down = constOf(right.b);
+		const unsigned bits = bitsOf(t);
+		if (!up.has_value() || !down.has_value() || (*up & (bits - 1)) + (*down & (bits - 1)) != bits) {
+			return;
+		}
+		f.fusedCompare[inst.a] = f.fusedCompare[inst.b] = kNotEmitted;
+		f.fusedCompare[id] = kRotate;
+	}
+
 	bool writesMemoryBetween(uint32_t from, uint32_t to) const {
 		for (uint32_t i = from + 1; i < to; ++i) {
 			const auto op = static_cast<N>(f_->insts[i].op);
@@ -983,8 +1015,8 @@ private:
 			case N::BAnd:
 			case N::BOr:
 			case N::BXor:
-				if (isOnlyStored(id)) {
-					markUpdate(id, inst, true);
+				if (!(isOnlyStored(id) && markUpdate(id, inst, true)) && static_cast<N>(inst.op) != N::BAnd) {
+					markRotation(id, inst);
 				}
 				break;
 			case N::Add:
@@ -1764,7 +1796,9 @@ private:
 
 	void lowerBitwise(N op, uint32_t id, const nir::Inst& inst) {
 		if (const auto fused = F().fusedCompare[id]; fused != 0) {
-			if ((fused & kNotEmitted) == 0) {
+			if (fused == kRotate) {
+				lowerRotation(id, inst);
+			} else if ((fused & kNotEmitted) == 0) {
 				materialiseCondition(id);
 			}
 			return;
@@ -1801,6 +1835,33 @@ private:
 		}
 	}
 
+	/// The rotation that `id` and its two shifts are (markRotation).
+	void lowerRotation(uint32_t id, const nir::Inst& inst) {
+		auto& f = F();
+		const auto& shift = f.insts[inst.a];
+		const Ref x = shift.a;
+		const unsigned bits = bitsOf(static_cast<TypeId>(inst.type));
+		const auto amount = static_cast<uint32_t>(*constOf(shift.b) & (bits - 1));
+		const uint32_t left = static_cast<N>(shift.op) == N::Shl ? amount : bits - amount;
+		++rotations_;
+		// the two shifts are the only users of x: its register takes the result, as in `canReuse`
+		const bool dies = nir::isValueRef(x) && f.useCount[x] == 2 && f.deferred[x] == 0 && f.blockOf[x] == f.block &&
+		                  f.regs[x].isValid() && !(f.inlined && f.insts[x].op == static_cast<uint16_t>(N::BlockArg));
+		if (dies) {
+			f.regs[id] = f.regs[x];
+			cc.rol(view(f.regs[id].as<Gp>(), bits), left);
+			return;
+		}
+		const Gp source = gp(x);
+		const Gp d = defGp(id);
+		if (bmi2_) {
+			cc.rorx(view(d, bits), view(source, bits), bits - left);
+		} else {
+			cc.mov(d, source);
+			cc.rol(view(d, bits), left);
+		}
+	}
+
 	void lowerNot(N op, uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
 		const unsigned ow = 64;
@@ -1822,6 +1883,9 @@ private:
 
 	void lowerShift(N op, uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
+		if (F().fusedCompare[id] != 0) {
+			return; // part of a rotation
+		}
 		const unsigned bits = bitsOf(t);
 		const unsigned ow = opBitsOf(t);
 		if (op == N::Shl && addressFusion_ && F().useCount[id] > 0 && F().scaledUses[id] == F().useCount[id]) {
