@@ -13,6 +13,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         BoolExecutionTest.cpp
         BoolOperatorExecutionTest.cpp
         CallArgumentExecutionTest.cpp
+        CallBaseClassExecutionTest.cpp
         CallConversionExecutionTest.cpp
         CalleeConformanceTest.cpp
         CastEdgeCaseTest.cpp
