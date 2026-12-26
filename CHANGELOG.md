@@ -11,6 +11,9 @@
 - Integer division by zero and `MIN / -1` throw `nautilus::ArithmeticException`. Shift amounts are masked, and casts from
   floating point to integers saturate. All of this was undefined.
 - `ptr - n` with a traced 32-bit unsigned `n` steps back; it moved the pointer forward by almost 2^32 elements (#627).
+- A moved or cast `val` is a new variable: assigning to its source no longer changes it (`std::swap(a, b)` gave both the
+  same value). A `std::vector<val<T>>` that grows inside `If`, `While`, `For` or `region()` therefore fails with
+  `NAUT-T004`; `reserve` its capacity before.
 - Promotions to tier 1 run on a few threads of the engine instead of one per module, and can be started by hand
   (`engine.tiered.promotion=manual`, `CompiledModule::promote()`).
 - An installed Nautilus with the `mlir` backend looks for MLIR and warns if it is missing.

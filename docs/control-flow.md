@@ -206,7 +206,9 @@ construct and one per operation outside the constructs (`tracing.snapshots`), an
 - If every path through an `If` leaves, the code after the `If` is unreachable: it does not run either.
 
 **Values leave a construct through `val`s declared outside it**, as with `region()`: a `val` created inside an arm or a
-body must not outlive it.
+body must not outlive it. This includes the elements of a `std::vector<val<T>>` that grows in there: the vector moves
+them, and a moved `val` is a new one, created in the body (`NAUT-T004`). `reserve` the capacity before the construct, or
+let the vector grow outside it.
 
 **Without the NIR tracer.** Without tracing the lambdas run natively, and with the 0.3 tracer
 (`tracing.nirTracer=false`) the constructs trace as the native control flow they stand for. The exits work the same way

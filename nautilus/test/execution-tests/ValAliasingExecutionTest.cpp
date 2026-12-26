@@ -1,5 +1,6 @@
 #include "ExecutionTest.hpp"
 #include "nautilus/Engine.hpp"
+#include "nautilus/control_flow.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_enum.hpp"
@@ -159,6 +160,25 @@ TEST_CASE("Growing a vector of vals", "[aliasing]") {
 			return result;
 		});
 		CHECK(grown(1) == 123456789);
+	});
+}
+
+TEST_CASE("A vector of vals with enough capacity grows in a construct", "[aliasing]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		// without the `reserve` the vector moves its elements in the body, where the new ones must not leave it
+		auto pushInArm = engine.registerFunction(+[](val<int32_t> n) {
+			std::vector<val<int32_t>> values;
+			values.reserve(2);
+			values.push_back(n + 1);
+			If(n > 5, [&] {
+				values.push_back(n);
+				values[0] += values.back();
+				values.pop_back();
+			});
+			return values[0];
+		});
+		CHECK(pushInArm(3) == 4);
+		CHECK(pushInArm(6) == 13);
 	});
 }
 
