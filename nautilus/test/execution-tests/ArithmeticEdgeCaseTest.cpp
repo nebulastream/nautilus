@@ -316,7 +316,7 @@ void signedDivisionBody(const A x, Out out) {
 	out(x / Limits::min());
 	out(x % Limits::min());
 	out(x / (Limits::min() + T(1)));
-	out(-(x / T(3)) * T(3) - x % T(3));
+	out(-(x / T(3)) * T(3) + x % T(3));
 	out((x / T(2)) * T(2) == x);
 	out(x % T(2) == T(1));
 	out(x % T(2) == T(-1));

@@ -116,13 +116,19 @@ std::vector<T> boundaryValues() {
 template <typename Call>
 void checkEveryConversion(NautilusEngine& engine) {
 	forEachType([&]<size_t, typename From>() {
-		auto passToAll = engine.registerFunction(+[](val<From> x, val<uint64_t*> out) {
-			forEachType(
-			    [&]<size_t To, typename Parameter>() { out[static_cast<int>(To)] = Call::template to<Parameter>(x); });
+		// one argument per parameter type: a conversion that C++ does not define for x gets a 0 instead
+		auto passToAll = engine.registerFunction(+[](val<From*> in, val<uint64_t*> out) {
+			forEachType([&]<size_t To, typename Parameter>() {
+				const val<From> x = in[static_cast<int>(To)];
+				out[static_cast<int>(To)] = Call::template to<Parameter>(x);
+			});
 		});
 		for (const From x : boundaryValues<From>()) {
+			std::array<From, std::tuple_size_v<Observations>> in {};
+			forEachType(
+			    [&]<size_t To, typename Parameter>() { in[To] = conversionIsDefined<Parameter>(x) ? x : From {}; });
 			Observations out {};
-			passToAll(x, out.data());
+			passToAll(in.data(), out.data());
 			forEachType([&]<size_t To, typename Parameter>() {
 				if (conversionIsDefined<Parameter>(x)) {
 					CAPTURE(typeid(From).name(), typeid(Parameter).name(), x);

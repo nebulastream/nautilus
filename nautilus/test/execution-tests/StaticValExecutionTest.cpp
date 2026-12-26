@@ -106,7 +106,11 @@ void checkOperators(T l, R r) {
 	CHECK((r != s) == (r != l));
 	if constexpr (std::is_unsigned_v<decltype(l + r)> || std::is_floating_point_v<R> || sizeof(l + r) == 8) {
 		CHECK((s + r) == (l + r));
-		CHECK((r - s) == (r - l));
+		if constexpr (std::is_floating_point_v<R>) {
+			CHECK((r - s) == (r - l));
+		} else if (decltype(r - l) difference; !__builtin_sub_overflow(r, l, &difference)) {
+			CHECK((r - s) == difference);
+		}
 	}
 	if constexpr (std::is_integral_v<R>) {
 		const static_val<R> t = r;

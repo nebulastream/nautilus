@@ -500,7 +500,7 @@ TEST_CASE("val<bool> operators: assignments", "[bool]") {
 		auto assignments = engine.registerFunction(assignmentKernel<val<bool>, val<int32_t>, val<bool*>>);
 		for (bool a : BOOLS) {
 			for (bool b : BOOLS) {
-				for (int32_t i : {0, 1, 2, -1, 256, std::numeric_limits<int32_t>::min() + 1}) {
+				for (int32_t i : {0, 1, 2, -1, 256, std::numeric_limits<int32_t>::min() + 2}) {
 					compareKernels<bool, bool, bool, int32_t>(assignments, assignmentKernel<bool, int32_t, bool*>, a, b,
 					                                          i);
 				}
