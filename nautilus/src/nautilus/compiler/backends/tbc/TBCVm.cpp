@@ -227,7 +227,12 @@ void doExtCall(const CallSite& site, void* target, uint64_t* fp, uint16_t dstReg
 #endif
 		switch (site.argTypes[i]) {
 		case Type::b:
-			dcArgBool(vm, readReg<bool>(fp, r));
+			// dyncall's bool is an int, which takes four bytes of a packed stack instead of one
+			if (inRegister) {
+				dcArgBool(vm, readReg<bool>(fp, r));
+			} else {
+				dcArgChar(vm, readReg<bool>(fp, r) ? 1 : 0);
+			}
 			break;
 		case Type::i8:
 			dcArgChar(vm, readReg<int8_t>(fp, r));

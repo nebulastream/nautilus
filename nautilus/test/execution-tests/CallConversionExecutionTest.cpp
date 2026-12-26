@@ -398,4 +398,26 @@ TEST_CASE("Arguments and results of registered functions", "[call-argument]") {
 	});
 }
 
+TEST_CASE("A registered function with narrow arguments on the stack", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		// the first eight fill the integer registers; some ABIs (Apple arm64) pack those that follow by their size
+		auto f =
+		    engine.registerFunction(+[](val<int64_t> a, val<int64_t> b, val<int64_t> c, val<int64_t> d, val<int64_t> e,
+		                                val<int64_t> f, val<int64_t> g, val<int64_t> h, val<bool> i, val<int8_t> j,
+		                                val<bool> k, val<uint16_t> l, val<bool> m, val<int64_t*> out) {
+			    out[0] = a + b + c + d + e + f + g + h;
+			    out[1] = i;
+			    out[2] = j;
+			    out[3] = k;
+			    out[4] = l;
+			    out[5] = m;
+		    });
+		for (const bool flag : {false, true}) {
+			std::array<int64_t, 6> out {};
+			f(1, 2, 3, 4, 5, 6, 7, 8, flag, int8_t {-128}, !flag, uint16_t {65535}, flag, out.data());
+			CHECK(out == std::array<int64_t, 6> {36, flag, -128, !flag, 65535, flag});
+		}
+	});
+}
+
 } // namespace nautilus::engine
