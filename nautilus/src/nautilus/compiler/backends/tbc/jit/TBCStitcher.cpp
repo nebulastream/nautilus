@@ -102,9 +102,18 @@ enum class Form : uint8_t {
 	Arithmetic, // a = b op c
 	Scaled,     // a = b + c * 2^n
 	Compare,    // branches, compares integers
+	Predicate,  // a = b < c, compares integers
 	// a = b op the immediate c:
 	ArithmeticImmediate,
+	Bool, // a = b and c, a = b or c
+	// x86-64 only; stencils for AArch64:
+	Load,           // a = [address of b and c]
+	Store,          // [address of a and c] = b
+	LoadAndAdd,     // a += [address of b and c]
+	IndexedAddress, // a = address of b and c
 };
+/// What an address adds to its base register: nothing or the immediate c, or the index c.
+enum class IndexKind : uint8_t { None, Offset, Signed32, Unsigned32, Whole };
 /// How to compute with a constant that the instruction can hold, so that it needs no register and no slot.
 enum class ImmediateKind : uint8_t { Add, Subtract, Multiply, And, Or, Xor, Compare, Scaled };
 
@@ -113,6 +122,14 @@ struct OpcodeForm {
 	bool wide = false;                       // 64 bits
 	ImmediateKind kind = ImmediateKind::Add; // of (Arithmetic, ArithmeticImmediate)
 	Shift shift = Shift::Left;
+	uint8_t bits = 0; // of an integer type narrower than 32 bits
+	Condition condition = Condition::Eq;
+	// of an access of memory: the value has 1 << size bytes
+	uint8_t size = 0;
+	bool isFloat = false;
+	bool widens = false; // a sum of 64 bits of elements of 32
+	IndexKind index = IndexKind::None;
+	uint8_t scale = 0;
 };
 
 constexpr std::array<OpcodeForm, kOpCount> kForms = [] {
@@ -154,6 +171,67 @@ constexpr std::array<OpcodeForm, kOpCount> kForms = [] {
 			forms[opIndex(first) + type] = {Form::Arithmetic, (type & 1) != 0, kind};
 		}
 	}
+	const auto setPredicates = [&](std::initializer_list<uint32_t> types) {
+		for (uint32_t predicate = 0; predicate < 6; ++predicate) { // eq ne lt le gt ge, like Condition
+			for (const uint32_t type : types) {
+				OpcodeForm form {Form::Predicate, (type & 3) == 3};
+				form.bits = static_cast<uint8_t>((type & 3) == 0 ? 8 : (type & 3) == 1 ? 16 : 0);
+				form.condition = static_cast<Condition>(predicate + (type >= 4 && predicate >= 2 ? 4 : 0));
+				forms[opIndex(Op::EQ_i8) + predicate * 10 + type] = form;
+			}
+		}
+	};
+	set(Op::AND_b, {Form::Bool, false, ImmediateKind::And});
+	set(Op::OR_b, {Form::Bool, false, ImmediateKind::Or});
+	setPredicates({2, 3, 6, 7});
+#if defined(__x86_64__)
+	setPredicates({0, 1, 4, 5});
+	for (const auto& [first, kind] : kFamilies) {
+		for (const uint32_t type : {0, 1, 4, 5}) { // i8 i16 ui8 ui16
+			OpcodeForm form {Form::Arithmetic, false, kind};
+			form.bits = (type & 1) != 0 ? 16 : 8;
+			forms[opIndex(first) + type] = form;
+		}
+	}
+	const auto memory = [](Form form, uint8_t size, bool isFloat, IndexKind index, uint8_t scale) {
+		OpcodeForm result {form};
+		result.size = size;
+		result.isFloat = isFloat;
+		result.index = index;
+		result.scale = scale;
+		return result;
+	};
+	for (uint32_t type = 0; type <= 10; ++type) { // the integers, f32 f64 b
+		const auto size = static_cast<uint8_t>(type < 8 ? type & 3 : type == 8 ? 2 : type == 9 ? 3 : 0);
+		const bool isFloat = type == 8 || type == 9;
+		forms[opIndex(Op::LOAD_i8) + type] = memory(Form::Load, size, isFloat, IndexKind::None, 0);
+		forms[opIndex(Op::LOAD_off_i8) + type] = memory(Form::Load, size, isFloat, IndexKind::Offset, 0);
+		forms[opIndex(Op::STORE_i8) + type] = memory(Form::Store, size, isFloat, IndexKind::None, 0);
+		forms[opIndex(Op::STORE_off_i8) + type] = memory(Form::Store, size, isFloat, IndexKind::Offset, 0);
+	}
+	for (uint32_t i = 0; i < 3; ++i) {
+		const auto index = static_cast<IndexKind>(static_cast<uint32_t>(IndexKind::Signed32) + i);
+		for (uint32_t type = 0; type < 6; ++type) { // i8 i16 i32 i64 f32 f64
+			const auto size = static_cast<uint8_t>(type < 4 ? type : type - 2);
+			forms[opIndex(Op::LOADX_i8_i32) + i * 6 + type] = memory(Form::Load, size, type >= 4, index, size);
+			forms[opIndex(Op::STOREX_i8_i32) + i * 6 + type] = memory(Form::Store, size, type >= 4, index, size);
+		}
+		for (uint32_t type = 0; type < 5; ++type) { // i32 i64 f32 f64 i32to64
+			const uint8_t size = (type & 1) != 0 ? 3 : 2;
+			auto& form = forms[opIndex(Op::ADDX_i32_i32) + i * 5 + type];
+			form = memory(Form::LoadAndAdd, size, type == 2 || type == 3, index, size);
+			form.widens = type == 4;
+		}
+		for (uint8_t scale = 0; scale < 4; ++scale) {
+			auto& form = forms[opIndex(Op::ADDR_i32_x1) + i * 4 + scale];
+			if (form.form != Form::Scaled) { // (Scaled falls back to this form)
+				form.form = Form::IndexedAddress;
+			}
+			form.index = index;
+			form.scale = scale;
+		}
+	}
+#endif
 	for (uint32_t i = 0; i < 6; ++i) { // add, sub, mul; i32, i64
 		forms[opIndex(Op::ADD_imm_i32) + i] = {Form::ArithmeticImmediate, (i & 1) != 0,
 		                                       static_cast<ImmediateKind>(i / 2)};
@@ -261,7 +339,7 @@ private:
 		constexpr auto returnAddress = static_cast<int64_t>(offsetof(VMContext, nativeReturn));
 		// uint64_t enter(fp, context, function), with the convention of the stencils
 		emit_.saveNative(stack, returnAddress);
-		emit_.jumpRegister(Registers::kIntPins[0]);
+		emit_.enterFunction(Registers::kIntPins[0]);
 
 		unwind_ = code_.size();
 		emit_.restoreNative(stack, returnAddress);
@@ -531,6 +609,29 @@ private:
 		       : form.form == Form::Scaled   ? immediateOf(ImmediateKind::Scaled, true, inst.b)
 		                                     : immediateOf(ImmediateKind::Compare, form.wide, inst.b);
 	}
+	/// The constant that an instruction of the form Predicate compares with, extended from its type.
+	std::optional<int32_t> predicateImmediate(const Instr& inst, OpcodeForm form) const {
+		if (form.bits == 0) {
+			return immediateOf(ImmediateKind::Compare, form.wide, inst.c);
+		}
+		const auto& slot = slots_.at(inst.c);
+		if (!slot.constant || form.bits != 8) { // (a constant of 16 bits makes the instruction slow to decode)
+			return std::nullopt;
+		}
+		return static_cast<int8_t>(slot.bits);
+	}
+	/// The integer constant that an instruction of the form Store writes.
+	std::optional<int32_t> storedImmediate(const Instr& inst, OpcodeForm form) const {
+		const auto& slot = slots_.at(inst.b);
+		if (!slot.constant || form.isFloat || form.size == 1) {
+			return std::nullopt;
+		}
+		const auto value = static_cast<int64_t>(slot.bits);
+		if (form.size == 3 && value != static_cast<int32_t>(value)) {
+			return std::nullopt;
+		}
+		return static_cast<int32_t>(value);
+	}
 
 	/// What the analysis fills in: the table of the function, or the one of a loop that may get pins of its own.
 	template <bool kInLoop>
@@ -691,6 +792,26 @@ private:
 					use<kInLoop>(inst.b, RegClass::Int, weight);
 				}
 				break;
+			case Form::Predicate:
+				use<kInLoop>(inst.b, RegClass::Int, weight);
+				if (!predicateImmediate(inst, form)) {
+					use<kInLoop>(inst.c, RegClass::Int, weight);
+				}
+				define<kInLoop>(inst.a, RegClass::Int, weight);
+				break;
+			case Form::Store:
+				use<kInLoop>(inst.a, RegClass::Int, weight);
+				if (!storedImmediate(inst, form)) {
+					use<kInLoop>(inst.b, form.isFloat ? RegClass::Float : RegClass::Int, weight);
+				}
+				if (form.index > IndexKind::Offset) {
+					use<kInLoop>(inst.c, RegClass::Int, weight);
+				}
+				break;
+			case Form::Bool:
+			case Form::Load:
+			case Form::LoadAndAdd:
+			case Form::IndexedAddress:
 			case Form::Stencil:
 				if (inst.op < kOpCount) {
 					const auto& operands = kOperands[inst.op];
@@ -1454,6 +1575,9 @@ private:
 			if (const auto value = immediateOperand(inst, form)) {
 				return emitImmediateOperation(inst, form, *value);
 			}
+#if defined(__x86_64__)
+			return emitOperation(inst, form);
+#endif
 			break;
 		case Form::Scaled:
 			if (const auto value = immediateOperand(inst, form)) {
@@ -1462,7 +1586,35 @@ private:
 				                *value);
 				return write(inst.a, to);
 			}
+#if defined(__x86_64__)
+			return emitIndexedAddress(inst, form);
+#endif
 			break;
+		case Form::Predicate:
+			return emitPredicate(inst, form);
+		case Form::Bool: {
+			const MachineReg to = resultRegister(inst.a, Registers::kTemporaries[0]);
+			const MachineReg l = inRegister(inst.b, Registers::kTemporaries[0]);
+			const MachineReg r = inRegister(inst.c, Registers::kTemporaries[1]);
+			emit_.logical(form.kind == ImmediateKind::And ? Logical::And : Logical::Or, to, l, r);
+			return write(inst.a, to);
+		}
+#if defined(__x86_64__)
+		case Form::Load:
+			return emitLoad(inst, form);
+		case Form::Store:
+			return emitStore(inst, form);
+		case Form::LoadAndAdd:
+			return emitLoadAndAdd(inst, form);
+		case Form::IndexedAddress:
+			return emitIndexedAddress(inst, form);
+#else
+		case Form::Load:
+		case Form::Store:
+		case Form::LoadAndAdd:
+		case Form::IndexedAddress:
+			break;
+#endif
 		case Form::Compare:
 			if (const auto value = immediateOperand(inst, form)) {
 				return emitCompareAndBranch(inst, *value, word, next);
@@ -1517,6 +1669,151 @@ private:
 		write(inst.a, to);
 	}
 
+	/// Compares integers into a bool.
+	void emitPredicate(const Instr& inst, const OpcodeForm& form) {
+		const auto& temporaries = Registers::kTemporaries;
+		const auto value = predicateImmediate(inst, form);
+		const MachineReg l = inRegister(inst.b, temporaries[0]);
+		const MachineReg r = value ? l : inRegister(inst.c, temporaries[1]);
+		const MachineReg to = resultRegister(inst.a, Registers::kScratch);
+		const bool isZero = Emitter::kZeroesFirst && to != l && to != r;
+		if (isZero) {
+			emit_.moveImmediate(to, 0);
+		}
+		if (form.bits != 0) {
+			value ? emit_.compareNarrow8(l, *value) : emit_.compareNarrow(form.bits, l, r);
+		} else {
+			value ? emit_.compareImmediate(form.wide, l, *value) : emit_.compare(form.wide, l, r);
+		}
+		emit_.setCondition(form.condition, to, isZero);
+		write(inst.a, to);
+	}
+
+#if defined(__x86_64__)
+	/// The address that the operands `base` and `c` of an instruction name; uses the two temporaries.
+	Address addressIn(uint16_t base, uint16_t c, const OpcodeForm& form) {
+		Address address {inRegister(base, Registers::kTemporaries[0])};
+		if (form.index == IndexKind::Offset) {
+			address.offset = static_cast<int16_t>(c);
+		} else if (form.index != IndexKind::None) {
+			address.index = inRegister(c, Registers::kTemporaries[1]);
+			address.scale = form.scale;
+			if (form.index != IndexKind::Whole) {
+				emit_.widen(form.index == IndexKind::Signed32, Registers::kTemporaries[1], address.index);
+				address.index = Registers::kTemporaries[1];
+			}
+		}
+		return address;
+	}
+	static Address inFrame(uint16_t reg) {
+		return {Registers::kFrame, Address::kNoIndex, 0, static_cast<int32_t>(offsetOf(reg))};
+	}
+	MachineReg floatResultRegister(uint16_t reg) const {
+		return slots_[reg].pinIsFloat ? slots_[reg].pin : Registers::kFloatTemporaries[0];
+	}
+
+	void emitLoad(const Instr& inst, const OpcodeForm& form) {
+		const Address from = addressIn(inst.b, inst.c, form);
+		if (form.isFloat) {
+			const MachineReg to = floatResultRegister(inst.a);
+			emit_.loadFloatValue(form.size == 3, to, from);
+			return writeFloat(inst.a, to);
+		}
+		const MachineReg to = resultRegister(inst.a, Registers::kScratch);
+		emit_.loadValue(form.size, to, from);
+		write(inst.a, to);
+	}
+
+	void emitStore(const Instr& inst, const OpcodeForm& form) {
+		const Address to = addressIn(inst.a, inst.c, form);
+		if (form.isFloat) {
+			return emit_.storeFloatValue(form.size == 3, inFloatRegister(inst.b, Registers::kFloatTemporaries[0]), to);
+		}
+		if (const auto value = storedImmediate(inst, form)) {
+			return emit_.storeConstant(form.size, *value, to);
+		}
+		emit_.storeValue(form.size, inRegister(inst.b, Registers::kScratch), to);
+	}
+
+	void emitLoadAndAdd(const Instr& inst, const OpcodeForm& form) {
+		const Address from = addressIn(inst.b, inst.c, form);
+		if (form.isFloat) {
+			const MachineReg to = inFloatRegister(inst.a, Registers::kFloatTemporaries[0]);
+			emit_.addFloat(form.size == 3, to, from);
+			return writeFloat(inst.a, to);
+		}
+		const auto& slot = slots_[inst.a];
+		const bool wide = form.size == 3 || form.widens;
+		if (form.widens || slot.pin == kNoPin || slot.pinIsFloat) {
+			form.widens ? emit_.loadSignExtended(Registers::kScratch, from)
+			            : emit_.loadValue(form.size, Registers::kScratch, from);
+			if (slot.pin == kNoPin) {
+				emit_.operate(Emitter::Operation::Add, wide, Registers::kScratch, inFrame(inst.a));
+				return write(inst.a, Registers::kScratch);
+			}
+			const MachineReg to = inRegister(inst.a, Registers::kTemporaries[0]);
+			emit_.operate(Emitter::Operation::Add, wide, to, Registers::kScratch);
+			return write(inst.a, to);
+		}
+		emit_.operate(Emitter::Operation::Add, wide, slot.pin, from);
+	}
+
+	void emitIndexedAddress(const Instr& inst, const OpcodeForm& form) {
+		const Address address = addressIn(inst.b, inst.c, form);
+		const MachineReg to = resultRegister(inst.a, Registers::kScratch);
+		if (address.scale == 0 && (to == address.base || to == address.index)) {
+			emit_.operate(Emitter::Operation::Add, true, to, to == address.base ? address.index : address.base);
+		} else {
+			emit_.addressOf(to, address);
+		}
+		write(inst.a, to);
+	}
+
+	/// `a = b op c` for integers. A slot that has no register is read by the instruction itself.
+	void emitOperation(const Instr& inst, const OpcodeForm& form) {
+		using Operation = Emitter::Operation;
+		static constexpr Operation kOperations[] = {Operation::Add, Operation::Subtract, Operation::Multiply,
+		                                            Operation::And, Operation::Or,       Operation::Xor};
+		const Operation op = kOperations[static_cast<uint8_t>(form.kind)];
+		const auto isInRegister = [&](uint16_t reg) {
+			return slots_[reg].pin != kNoPin;
+		};
+		const auto operate = [&](MachineReg to, uint16_t from) {
+			if (isInRegister(from) || isImmediate(slots_[from])) {
+				emit_.operate(op, form.wide, to, inRegister(from, Registers::kTemporaries[1]));
+			} else {
+				emit_.operate(op, form.wide, to, inFrame(from));
+			}
+		};
+		const MachineReg to = resultRegister(inst.a, Registers::kScratch);
+		uint16_t left = inst.b, right = inst.c;
+		const auto isResult = [&](uint16_t reg) {
+			return isInRegister(reg) && !slots_[reg].pinIsFloat && slots_[reg].pin == to;
+		};
+		if (op != Operation::Subtract && (isResult(right) || !isInRegister(left))) {
+			std::swap(left, right);
+		}
+		if (isResult(right) && !isResult(left)) { // a subtraction
+			emit_.negate(form.wide, to);
+			if (isInRegister(left) || isImmediate(slots_[left])) {
+				emit_.operate(Operation::Add, form.wide, to, inRegister(left, Registers::kTemporaries[1]));
+			} else {
+				emit_.operate(Operation::Add, form.wide, to, inFrame(left));
+			}
+		} else if (op == Operation::Add && !isResult(left) && isInRegister(left) && isInRegister(right)) {
+			const MachineReg base = inRegister(left, Registers::kTemporaries[0]);
+			emit_.addressOf(to, {base, inRegister(right, Registers::kTemporaries[1])}, form.wide);
+		} else {
+			read(to, left);
+			operate(to, right);
+		}
+		if (form.bits != 0) {
+			emit_.zeroExtend(to, form.bits);
+		}
+		write(inst.a, to);
+	}
+#endif
+
 	void emitImmediateOperation(const Instr& inst, const OpcodeForm& form, int32_t value) {
 		const MachineReg to = resultRegister(inst.a, Registers::kTemporaries[0]);
 		const MachineReg from = inRegister(inst.b, Registers::kTemporaries[0]);
@@ -1535,6 +1832,9 @@ private:
 			                       : form.kind == ImmediateKind::Or ? Logical::Or
 			                                                        : Logical::Xor,
 			                       form.wide, to, from, value);
+		}
+		if (form.bits != 0) {
+			emit_.zeroExtend(to, form.bits);
 		}
 		write(inst.a, to);
 	}

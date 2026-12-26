@@ -94,12 +94,16 @@ std::shared_ptr<TBCProgram> makeOverflowProgram() {
 /// with a register: one that is copied a few times gets a machine register, one that is used as an integer and as a
 /// float stays in memory.
 struct Placement {
-	uint32_t pinned;      // bit i: register i
-	uint16_t destination; // register 3, or one of the operands
+	uint32_t pinned;       // bit i: register i
+	uint16_t destination;  // register 3, or one of the operands
+	uint16_t occupied = 0; // machine registers of each kind that others get first, so the operands get later ones
 };
+/// More than the stitcher has. Some have an encoding of their own: rbp as a base, or r12 to r15 and the byte registers.
+constexpr uint16_t kMostOccupied = 12;
 
 constexpr uint16_t kRegisterCount = 4;
 constexpr uint16_t kConstantRegister = kRegisterCount + 2;
+constexpr uint16_t kFirstOccupant = kConstantRegister + 1;
 
 /// `instruction` on the parameters r0, r1 and r2 (and a register that holds a constant), which then returns register
 /// `returned`.
@@ -121,6 +125,18 @@ std::unique_ptr<TBCProgram> makeProbe(const std::vector<Instr>& instruction, Pla
 	fn.argRegs = {0, 1, 2, 3};
 	fn.argTypes = {Type::i64, Type::i64, Type::i64, Type::i64};
 	fn.code = instruction;
+	if (placement.occupied != 0) {
+		// they are live all the time and used more often than the operands
+		fn.regSlots = kFirstOccupant + 2 * placement.occupied;
+		fn.frameSlots = 3 + fn.regSlots;
+		fn.initImage.resize(fn.regSlots, 0);
+		for (uint16_t reg = kFirstOccupant; reg < fn.regSlots; ++reg) {
+			const Op use = (reg - kFirstOccupant) % 2 == 0 ? Op::BNOT_i64 : Op::NEG_f64;
+			fn.code.insert(fn.code.begin(), instr(Op::MOV_imm_i64, reg, 0, reg));
+			fn.code.insert(fn.code.end(), 12,
+			               instr(use, use == Op::BNOT_i64 ? kRegisterCount : kRegisterCount + 1, reg));
+		}
+	}
 	for (uint16_t reg = 0; reg < kRegisterCount; ++reg) {
 		if ((placement.pinned >> reg & 1) != 0) {
 			fn.code.insert(fn.code.end(), 3, instr(Op::MOV, kRegisterCount, reg));
@@ -170,37 +186,45 @@ bool sameResult(Type type, uint64_t l, uint64_t r) {
 	       (type == Type::f64 && std::isnan(std::bit_cast<double>(l)) && std::isnan(std::bit_cast<double>(r)));
 }
 
-/// Runs the instruction that `make` returns for a destination register, in every placement of its operands.
+/// Runs the instruction that `make` returns for a destination register, in every placement of its operands: in a
+/// machine register or not, and in each of the machine registers.
 template <class Make>
 void compareWithInterpreter(Op op, bool writes, Type resultType, const std::vector<std::array<uint64_t, 3>>& inputs,
                             Make&& make) {
-	for (uint32_t pinned = 0; pinned < (1u << kRegisterCount); ++pinned) {
-		for (uint16_t destination = writes ? 0 : 3; destination < kRegisterCount; ++destination) {
-			for (uint16_t returned = 0; returned < kRegisterCount; ++returned) {
-				if (returned != destination && pinned % 5 != 0) {
-					continue; // whether it leaves the other registers alone: a few placements are enough
-				}
-				const Type type = returned == destination ? resultType : Type::i64;
-				const Placement placement {pinned, destination};
-				const auto program = makeProbe(make(destination), placement, returned, type);
-				const auto stitched = makeProbe(make(destination), placement, returned, type);
-				std::string whyNot;
-				stitched->jit = jit::stitchProgram(*stitched, &whyNot);
-				INFO(opName(op) << " pinned " << pinned << " destination r" << destination << " returned r" << returned
-				                << " " << whyNot);
-				REQUIRE(stitched->jit != nullptr);
-				size_t mismatches = 0;
-				for (const auto& input : inputs) {
-					const std::array<uint64_t, 4> args = {input[0], input[1], input[2], 42};
-					const uint64_t expected = invoke(*program, 0, args.data(), args.size());
-					const uint64_t actual = invoke(*stitched, 0, args.data(), args.size());
-					if (!sameResult(type, expected, actual) && ++mismatches == 1) {
-						UNSCOPED_INFO("inputs " << std::hex << input[0] << " " << input[1] << " " << input[2]
-						                        << " expected " << expected << " actual " << actual);
-					}
-				}
-				REQUIRE(mismatches == 0);
+	const auto compare = [&](const Placement& placement, uint16_t returned) {
+		const uint16_t destination = placement.destination;
+		const Type type = returned == destination ? resultType : Type::i64;
+		const auto program = makeProbe(make(destination), placement, returned, type);
+		const auto stitched = makeProbe(make(destination), placement, returned, type);
+		std::string whyNot;
+		stitched->jit = jit::stitchProgram(*stitched, &whyNot);
+		INFO(opName(op) << " pinned " << placement.pinned << " behind " << placement.occupied << " destination r"
+		                << destination << " returned r" << returned << " " << whyNot);
+		REQUIRE(stitched->jit != nullptr);
+		size_t mismatches = 0;
+		for (const auto& input : inputs) {
+			const std::array<uint64_t, 4> args = {input[0], input[1], input[2], 42};
+			const uint64_t expected = invoke(*program, 0, args.data(), args.size());
+			const uint64_t actual = invoke(*stitched, 0, args.data(), args.size());
+			if (!sameResult(type, expected, actual) && ++mismatches == 1) {
+				UNSCOPED_INFO("inputs " << std::hex << input[0] << " " << input[1] << " " << input[2] << " expected "
+				                        << expected << " actual " << actual);
 			}
+		}
+		REQUIRE(mismatches == 0);
+	};
+	constexpr uint32_t kAllPinned = (1u << kRegisterCount) - 1;
+	for (uint16_t destination = writes ? 0 : 3; destination < kRegisterCount; ++destination) {
+		for (uint32_t pinned = 0; pinned <= kAllPinned; ++pinned) {
+			for (uint16_t returned = 0; returned < kRegisterCount; ++returned) {
+				// whether it leaves the other registers alone: a few placements are enough
+				if (returned == destination || pinned % 5 == 0) {
+					compare({pinned, destination}, returned);
+				}
+			}
+		}
+		for (uint16_t occupied = 1; occupied <= kMostOccupied; ++occupied) {
+			compare({kAllPinned, destination, occupied}, destination);
 		}
 	}
 }
@@ -328,7 +352,7 @@ TEST_CASE("TBC JIT white-box: every value opcode matches the interpreter whereve
 	}
 	for (const Op op :
 	     {Op::ADD_imm_i32, Op::ADD_imm_i64, Op::SUB_imm_i32, Op::SUB_imm_i64, Op::MUL_imm_i32, Op::MUL_imm_i64}) {
-		for (const int value : {0, 1, -1, 127, -128, 128, 4095, -4096, 32767, -32768}) {
+		for (const int value : {0, 1, -1, 3, 5, 9, 127, -128, 128, 4095, -4096, 32767, -32768}) {
 			const bool narrow = op == Op::ADD_imm_i32 || op == Op::SUB_imm_i32 || op == Op::MUL_imm_i32;
 			compareWithInterpreter(op, true, narrow ? Type::i32 : Type::i64, pairs, [&](uint16_t dst) {
 				return std::vector {instr(op, dst, 0, static_cast<uint16_t>(value))};
@@ -461,16 +485,21 @@ TEST_CASE("TBC JIT white-box: an operation on a constant matches the interpreter
 	}
 	std::vector<uint64_t> constants = interestingBits();
 	for (const int64_t value :
-	     {2, 5, 8, 9, 16, 17, 100, 127, 128, 4095, 4096, 65537, -1, -2, -3, -8, -128, -129, -4095, -4096}) {
+	     {2, 5, 6, 8, 9, 16, 17, 100, 127, 128, 4095, 4096, 65537, -1, -2, -3, -8, -128, -129, -4095, -4096}) {
 		constants.push_back(static_cast<uint64_t>(value));
+	}
+	std::vector<Placement> placements = {{0b0000, 3}, {0b0001, 3}, {0b1000, 3}, {0b1001, 3}, {0b1111, 3}};
+	for (uint16_t occupied = 1; occupied <= kMostOccupied; ++occupied) {
+		placements.push_back({0b1111, 3, occupied});
 	}
 	const auto compare = [&](Type type, const std::vector<Instr>& code, uint16_t returned) {
 		for (const auto constant : constants) {
-			for (const uint32_t pinned : {0b0000u, 0b0001u, 0b1000u, 0b1001u, 0b1111u}) {
-				const auto program = makeProbe(code, {pinned, 3}, returned, type, constant);
-				const auto stitched = makeProbe(code, {pinned, 3}, returned, type, constant);
+			for (const auto& placement : placements) {
+				const auto program = makeProbe(code, placement, returned, type, constant);
+				const auto stitched = makeProbe(code, placement, returned, type, constant);
 				stitched->jit = jit::stitchProgram(*stitched, nullptr);
-				INFO(opName(static_cast<Op>(code[0].op)) << " with " << constant << " pinned " << pinned);
+				INFO(opName(static_cast<Op>(code[0].op))
+				     << " with " << constant << " pinned " << placement.pinned << " behind " << placement.occupied);
 				REQUIRE(stitched->jit != nullptr);
 				size_t mismatches = 0;
 				for (const auto input : constants) {
@@ -577,12 +606,20 @@ TEST_CASE("TBC JIT white-box: every load, store and address matches the interpre
 	}
 
 	// a store, and what the memory holds afterwards
+	std::vector<Placement> placements;
+	for (uint32_t pinned = 0; pinned < (1u << kRegisterCount); ++pinned) {
+		placements.push_back({pinned, 3});
+	}
+	for (uint16_t occupied = 1; occupied <= kMostOccupied; ++occupied) {
+		placements.push_back({0b1111, 3, occupied});
+	}
 	const auto stores = [&](Instr store, const std::vector<std::array<uint64_t, 3>>& inputs) {
-		for (uint32_t pinned = 0; pinned < (1u << kRegisterCount); ++pinned) {
-			const auto program = makeProbe({store}, {pinned, 3}, 3, Type::i64);
-			const auto stitched = makeProbe({store}, {pinned, 3}, 3, Type::i64);
+		for (const auto& placement : placements) {
+			const auto program = makeProbe({store}, placement, 3, Type::i64);
+			const auto stitched = makeProbe({store}, placement, 3, Type::i64);
 			stitched->jit = jit::stitchProgram(*stitched, nullptr);
-			INFO(opName(static_cast<Op>(store.op)) << " pinned " << pinned);
+			INFO(opName(static_cast<Op>(store.op))
+			     << " pinned " << placement.pinned << " behind " << placement.occupied);
 			REQUIRE(stitched->jit != nullptr);
 			for (const auto& input : inputs) {
 				const std::array<uint64_t, 4> args = {input[0], input[1], 0x1122334455667701, 42};
