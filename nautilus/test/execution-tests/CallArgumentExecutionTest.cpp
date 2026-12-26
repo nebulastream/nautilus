@@ -637,7 +637,8 @@ TEST_CASE("Checked declarations convert the arguments", "[call-argument][effects
 		    CHECK(violations.empty());
 
 		    auto broken = engine.registerFunction(+[](val<int32_t> x) { return invoke<pure>(unstable, x); });
-		    CHECK(broken(1) == calls - (violations.empty() ? 0 : 1));
+		    const auto result = broken(1);
+		    CHECK(result == calls - (violations.empty() ? 0 : 1));
 	    },
 	    true, [](engine::Options& options) { options.setOption("engine.checkDeclarations", true); });
 	compiler::setDeclarationViolationHandler(previous);

@@ -319,7 +319,8 @@ TEST_CASE("Calls through a function pointer: void, no arguments, callbacks", "[f
 		auto none = engine.registerFunction(+[](val<void (*)()> f, val<int32_t (*)()> g) {
 			f();
 			f();
-			return g() * 10 + g();
+			val<int32_t> first = g();
+			return first * 10 + g();
 		});
 		CHECK(none(+[] { ++calls; }, +[] { return calls++; }) == 23);
 

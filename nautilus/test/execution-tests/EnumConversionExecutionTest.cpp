@@ -126,15 +126,19 @@ void checkConversions(CompiledModule& module) {
 		integers.insert(integers.end(), {-1, -128, 300, 65535, 65536, INT32_MIN, INT64_MAX, INT64_MIN, 0x123456789});
 	}
 	std::vector<E> expectedEnums;
+	// by way of the underlying type, as [expr.static.cast] defines it: Clang and GCC get 7.0 -> enum of bool wrong, and
+	// GCC 100 -> enum of bool
+	const auto expect = [&](auto x) {
+		expectedEnums.push_back(static_cast<E>(static_cast<std::underlying_type_t<E>>(x)));
+	};
 	for (int64_t x : integers) {
-		expectedEnums.push_back(static_cast<E>(x));
-		expectedEnums.push_back(static_cast<E>(static_cast<int8_t>(x)));
-		expectedEnums.push_back(static_cast<E>(static_cast<uint16_t>(x)));
-		expectedEnums.push_back(static_cast<E>(static_cast<U32>(x)));
-		expectedEnums.push_back(static_cast<E>(static_cast<I64>(x)));
-		expectedEnums.push_back(static_cast<E>(x));
-		// by way of the underlying type, as [expr.static.cast] defines it: Clang and GCC get 7.0 -> enum of bool wrong
-		expectedEnums.push_back(static_cast<E>(static_cast<std::underlying_type_t<E>>(static_cast<double>(x & 127))));
+		expect(x);
+		expect(static_cast<int8_t>(x));
+		expect(static_cast<uint16_t>(x));
+		expect(static_cast<U32>(x));
+		expect(static_cast<I64>(x));
+		expect(x);
+		expect(static_cast<double>(x & 127));
 	}
 	std::vector<E> enums(expectedEnums.size());
 	module.getFunction<void(const int64_t*, E*, int32_t)>("convertBack")(integers.data(), enums.data(),

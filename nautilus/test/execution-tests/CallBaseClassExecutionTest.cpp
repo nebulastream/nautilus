@@ -90,7 +90,8 @@ TEST_CASE("Member functions of a base class", "[call-argument][member-function]"
 	testing::forEachBackend([](NautilusEngine& engine) {
 		auto f = engine.registerFunction(+[](val<Item*> item, val<int32_t> step) {
 			memberFunc<&Counted::next>()(item, step);
-			return memberFunc<&Counted::next>()(item, 1) * 100 + memberFunc<&Counted::current>()(item);
+			val<int32_t> next = memberFunc<&Counted::next>()(item, 1);
+			return next * 100 + memberFunc<&Counted::current>()(item);
 		});
 		Item item;
 		CHECK(f(&item, 256 + 2) == 2525);
