@@ -9,6 +9,7 @@
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
 #include <algorithm>
+#include <bit>
 #include <catch2/catch_all.hpp>
 #include <cctype>
 #include <cmath>
@@ -432,6 +433,106 @@ val<int64_t> loadMix(val<int32_t*> w, val<int64_t*> q, val<double*> d, val<int32
 		b = b - old;
 	}
 	return static_cast<val<int64_t>>(a) + b + static_cast<val<int64_t>>(c);
+}
+
+// tests of a mask, of a bit of a loaded value, and of a bit that a variable amount picks; the last `and` has another
+// user
+val<uint64_t> bitTests(val<uint64_t> x, val<uint64_t> n, val<uint32_t*> flags) {
+	val<uint64_t> r = select((x & uint64_t {6}) != uint64_t {0}, x, n);
+	if ((flags[0] & uint32_t {256}) == uint32_t {0}) {
+		r = r + invoke(+[](uint64_t v) noexcept { return v * 3; }, n);
+	}
+	r = r ^ select(((x >> n) & uint64_t {1}) == uint64_t {1}, val<uint64_t>(uint64_t {77}), x);
+	val<uint64_t> kept = x & uint64_t {8};
+	return r + select(kept != uint64_t {0}, n, x) + kept;
+}
+
+// tests of bits before, after and between other compares
+val<int32_t> chainedBitTests(val<uint64_t> x, val<uint64_t> n) {
+	val<int32_t> r = 0;
+	if ((x & uint64_t {4}) != uint64_t {0} && n < uint64_t {40}) {
+		r = r + invoke(+[]() noexcept { return 1; });
+	}
+	if (n < uint64_t {40} && ((x >> uint64_t {5}) & uint64_t {1}) == uint64_t {0}) {
+		r = r + invoke(+[]() noexcept { return 2; });
+	}
+	if ((x & uint64_t {1}) == uint64_t {0} || (x & uint64_t {0xF0}) != uint64_t {0} || n == uint64_t {7}) {
+		r = r + invoke(+[]() noexcept { return 4; });
+	}
+	val<bool> both = n > uint64_t {3} && (x & (val<uint64_t>(uint64_t {1}) << n)) != uint64_t {0};
+	return r + select(both, val<int32_t>(8), val<int32_t>(0));
+}
+
+constexpr uint64_t FAR_FACTOR = 0x9E3779B185EBCA87ULL;
+constexpr int FAR_STEPS = 2500;
+
+// branches on a bit, forward and backward, over more code than the 32 KB that `tbz` reaches
+val<uint64_t> farBitTests(val<uint64_t> x, val<uint64_t> n) {
+	val<uint64_t> r = x;
+	if ((x & uint64_t {4}) != uint64_t {0}) {
+		for (static_val<int> i = 0; i < FAR_STEPS; i++) {
+			r = r * FAR_FACTOR + n;
+		}
+	}
+	while ((n & uint64_t {8}) == uint64_t {0}) {
+		for (static_val<int> i = 0; i < FAR_STEPS; i++) {
+			r = (r ^ n) * FAR_FACTOR;
+		}
+		n = n + uint64_t {1};
+	}
+	return r;
+}
+
+// The same with sides of `reachSteps` times two instructions, 8 bytes on AArch64, to end just before and just after the
+// 32 KB that a `tbz` reaches.
+int reachSteps = 0;
+val<uint64_t> bitTestsAtReach(val<uint64_t> x, val<uint64_t> n) {
+	val<uint64_t> r = x;
+	if ((x & uint64_t {4}) != uint64_t {0}) {
+		r = r + uint64_t {1};
+	} else {
+		for (static_val<int> i = 0; i < reachSteps; i++) {
+			r = (r ^ n) + r;
+		}
+	}
+	while ((n & uint64_t {8}) == uint64_t {0}) {
+		for (static_val<int> i = 0; i < reachSteps; i++) {
+			r = (r ^ n) + r;
+		}
+		n = n + uint64_t {1};
+	}
+	return r;
+}
+
+// two rotations, and two shifts that are none
+val<uint64_t> rotations(val<uint64_t> x, val<uint32_t> y) {
+	val<uint64_t> h = (x << uint64_t {31}) | (x >> uint64_t {33});
+	val<uint32_t> g = (y >> uint32_t {5}) ^ (y << uint32_t {27});
+	val<uint64_t> none = (x << uint64_t {29}) | (x >> uint64_t {34});
+	return h + static_cast<val<uint64_t>>(g) + none + x;
+}
+
+// choices between floats by a float, an integer and a bool, with and without a zero
+val<double> floatSelects(val<double> x, val<double> y, val<int32_t> k) {
+	val<double> r = select(x > y, y * 2.0, x);
+	r = r + select(k < 3, x, val<double>(0.0));
+	val<bool> both = k > 1 && x < 4.0;
+	return r + select(both, r, y);
+}
+
+// choices that a loop carries: two that are one operation on a choice, one that is only a choice, and one that a branch
+// has to decide
+val<double> carriedSelects(val<double> x, val<int32_t> n) {
+	val<double> sum = -0.0, product = 1.0, last = 0.0, decayed = 1.0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<double> v = x + static_cast<val<double>>(i);
+		val<bool> chosen = (i & 3) != 1;
+		sum = select(chosen, sum + v, sum);
+		product = select(chosen, product * v, product * 0.5);
+		last = select(chosen, v, last);
+		decayed = select(chosen, decayed * 0.5 + v, decayed);
+	}
+	return sum + product * last - decayed;
 }
 
 // `if`s whose sides are a cheap operation or nothing.
@@ -1251,6 +1352,160 @@ TEST_CASE("AsmJit if conversion: counters and differential correctness") {
 	}
 	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.convertedIfs") == 3);
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.convertedIfs") == nullptr);
+}
+
+TEST_CASE("AsmJit bit tests: counters and differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableBranchFusion", true).registerFunction(bitTests);
+	auto off = makeAsmJitOptionEngine("asmjit.enableBranchFusion", false).registerFunction(bitTests);
+	for (uint64_t x : {uint64_t {0}, uint64_t {1}, uint64_t {4}, uint64_t {8}, uint64_t {1} << 63, ~uint64_t {0}}) {
+		for (uint64_t n : {uint64_t {0}, uint64_t {2}, uint64_t {63}}) {
+			for (uint32_t flag : {0u, 256u, ~256u}) {
+				uint64_t r = (x & 6) != 0 ? x : n;
+				r += (flag & 256) == 0 ? n * 3 : 0;
+				r ^= ((x >> n) & 1) == 1 ? 77 : x;
+				r += ((x & 8) != 0 ? n : x) + (x & 8);
+				INFO("bitTests x=" << x << " n=" << n << " flag=" << flag);
+				REQUIRE(on(x, n, &flag) == r);
+				REQUIRE(off(x, n, &flag) == r);
+			}
+		}
+	}
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.bitTests") == 3);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.bitTests") == nullptr);
+}
+
+TEST_CASE("AsmJit bit tests: in chains of compares") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableBranchFusion", true).registerFunction(chainedBitTests);
+	auto off = makeAsmJitOptionEngine("asmjit.enableBranchFusion", false).registerFunction(chainedBitTests);
+	for (uint64_t x : {uint64_t {0}, uint64_t {1}, uint64_t {4}, uint64_t {0x25}, uint64_t {0x90}, ~uint64_t {0}}) {
+		for (uint64_t n : {uint64_t {0}, uint64_t {2}, uint64_t {5}, uint64_t {7}, uint64_t {39}, uint64_t {63}}) {
+			int32_t r = (x & 4) != 0 && n < 40 ? 1 : 0;
+			r += n < 40 && ((x >> 5) & 1) == 0 ? 2 : 0;
+			r += (x & 1) == 0 || (x & 0xF0) != 0 || n == 7 ? 4 : 0;
+			r += n > 3 && ((x >> n) & 1) != 0 ? 8 : 0;
+			INFO("chainedBitTests x=" << x << " n=" << n);
+			REQUIRE(on(x, n) == r);
+			REQUIRE(off(x, n) == r);
+		}
+	}
+}
+
+TEST_CASE("AsmJit bit tests: a branch further than tbz reaches") {
+	for (bool peephole : {true, false}) {
+		auto f = makeAsmJitOptionEngine("asmjit.enablePostRAPeephole", peephole).registerFunction(farBitTests);
+		for (uint64_t x : {uint64_t {0}, uint64_t {4}, ~uint64_t {0}}) {
+			for (uint64_t n : {uint64_t {5}, uint64_t {8}}) {
+				uint64_t r = x;
+				for (int i = 0; (x & 4) != 0 && i < FAR_STEPS; i++) {
+					r = r * FAR_FACTOR + n;
+				}
+				for (uint64_t k = n; (k & 8) == 0; k++) {
+					for (int i = 0; i < FAR_STEPS; i++) {
+						r = (r ^ k) * FAR_FACTOR;
+					}
+				}
+				INFO("farBitTests x=" << x << " n=" << n << " peephole=" << peephole);
+				REQUIRE(f(x, n) == r);
+			}
+		}
+#if defined(__aarch64__) || defined(_M_ARM64)
+		REQUIRE(getCounter(f.getStatistics(), "asmjit.legalizedBranches") >= 2);
+#endif
+	}
+}
+
+TEST_CASE("AsmJit bit tests: branches as far as tbz reaches") {
+	for (reachSteps = 4084; reachSteps <= 4098; reachSteps += 2) {
+		auto f = makeAsmJitOptionEngine("asmjit.enablePostRAPeephole", true).registerFunction(bitTestsAtReach);
+		for (uint64_t x : {uint64_t {3}, uint64_t {4}}) {
+			uint64_t r = x;
+			const uint64_t n = 6;
+			if ((x & 4) != 0) {
+				r++;
+			} else {
+				for (int i = 0; i < reachSteps; i++) {
+					r = (r ^ n) + r;
+				}
+			}
+			for (uint64_t k = n; (k & 8) == 0; k++) {
+				for (int i = 0; i < reachSteps; i++) {
+					r = (r ^ k) + r;
+				}
+			}
+			INFO("bitTestsAtReach x=" << x << " steps=" << reachSteps);
+			REQUIRE(f(x, n) == r);
+		}
+#if defined(__aarch64__) || defined(_M_ARM64)
+		const auto statistics = f.getStatistics();
+		const bool rewritten = statistics->find("asmjit.legalizedBranches") != nullptr;
+		INFO("steps=" << reachSteps);
+		if (reachSteps == 4084) {
+			REQUIRE(!rewritten);
+		} else if (reachSteps == 4098) {
+			REQUIRE(getCounter(statistics, "asmjit.legalizedBranches") == 3);
+		}
+#endif
+	}
+}
+
+TEST_CASE("AsmJit rotations: counters and differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableConstFolding", true).registerFunction(rotations);
+	auto off = makeAsmJitOptionEngine("asmjit.enableConstFolding", false).registerFunction(rotations);
+	for (uint64_t x : {uint64_t {0}, uint64_t {1}, uint64_t {0x123456789abcdef1}, ~uint64_t {0}}) {
+		for (uint32_t y : {0u, 1u, 0x80000001u, ~0u}) {
+			const uint64_t r = std::rotl(x, 31) + std::rotr(y, 5) + ((x << 29) | (x >> 34)) + x;
+			INFO("rotations x=" << x << " y=" << y);
+			REQUIRE(on(x, y) == r);
+			REQUIRE(off(x, y) == r);
+		}
+	}
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.rotations") == 2);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.rotations") == nullptr);
+}
+
+TEST_CASE("AsmJit float selects: differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableSelectCmov", true).registerFunction(floatSelects);
+	auto off = makeAsmJitOptionEngine("asmjit.enableSelectCmov", false).registerFunction(floatSelects);
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	for (double x : {-1.5, 0.0, 3.0, 5.0, nan}) {
+		for (double y : {-2.0, 3.0, 8.0}) {
+			for (int32_t k : {-1, 2, 3}) {
+				double r = x > y ? y * 2.0 : x;
+				r += k < 3 ? x : 0.0;
+				r += k > 1 && x < 4.0 ? r : y;
+				INFO("floatSelects x=" << x << " y=" << y << " k=" << k);
+				const double a = on(x, y, k), b = off(x, y, k);
+				REQUIRE((std::isnan(r) ? std::isnan(a) : a == r));
+				REQUIRE((std::isnan(r) ? std::isnan(b) : b == r));
+			}
+		}
+	}
+}
+
+TEST_CASE("AsmJit float selects that a loop carries") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableSelectCmov", true).registerFunction(carriedSelects);
+	auto off = makeAsmJitOptionEngine("asmjit.enableSelectCmov", false).registerFunction(carriedSelects);
+	for (double x : {-3.0, 0.25, 7.0}) {
+		for (int32_t n : {0, 1, 2, 9}) {
+			double sum = -0.0, product = 1.0, last = 0.0, decayed = 1.0;
+			for (int32_t i = 0; i < n; i++) {
+				const double v = x + i;
+				const bool chosen = (i & 3) != 1;
+				sum = chosen ? sum + v : sum;
+				product = product * (chosen ? v : 0.5);
+				last = chosen ? v : last;
+				decayed = chosen ? decayed * 0.5 + v : decayed;
+			}
+			INFO("carriedSelects x=" << x << " n=" << n);
+			REQUIRE(on(x, n) == sum + product * last - decayed);
+			REQUIRE(off(x, n) == sum + product * last - decayed);
+		}
+	}
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.factoredSelects") == nullptr);
+#if defined(__x86_64__) || defined(_M_X64)
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.factoredSelects") == 2);
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.branchedSelects") == 1);
+#endif
 }
 
 TEST_CASE("AsmJit division by constants: counters and differential correctness") {

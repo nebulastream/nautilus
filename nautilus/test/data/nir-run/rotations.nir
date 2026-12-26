@@ -1,0 +1,327 @@
+; Rotations, written as two shifts: `(x << c) | (x >> (width - c))`, and what looks like one but is none.
+nir 1.0
+
+callee #c0 = internal @turn32 : (i32) -> i32
+callee #c1 = internal @turn64 : (i64) -> i64
+
+func export @rotl32_1 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shl %0, 1:i32
+  %2 = shr.u %0, 31:i32
+  %3 = bor %1, %2
+  ret %3
+}
+; run @rotl32_1(0) = 0
+; run @rotl32_1(1) = 2
+; run @rotl32_1(-1) = -1
+; run @rotl32_1(-1698898191) = 897170915
+
+func export @rotl32_13 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shl %0, 13:i32
+  %2 = shr.u %0, 19:i32
+  %3 = bor %1, %2
+  ret %3
+}
+; run @rotl32_13(0) = 0
+; run @rotl32_13(1) = 8192
+; run @rotl32_13(-1) = -1
+; run @rotl32_13(-1698898191) = -1679936681
+
+func export @rotl32_31 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shl %0, 31:i32
+  %2 = shr.u %0, 1:i32
+  %3 = bor %1, %2
+  ret %3
+}
+; run @rotl32_31(0) = 0
+; run @rotl32_31(1) = -2147483648
+; run @rotl32_31(-1) = -1
+; run @rotl32_31(-1698898191) = -849449096
+
+func export @rotl64_31 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl %0, 31:i64
+  %2 = shr.u %0, 33:i64
+  %3 = bor %1, %2
+  ret %3
+}
+; run @rotl64_31(0) = 0
+; run @rotl64_31(1) = 2147483648
+; run @rotl64_31(-1) = -1
+; run @rotl64_31(1311768467463790321) = 5575015952218204988
+
+func export @rotl64_32 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl %0, 32:i64
+  %2 = shr.u %0, 32:i64
+  %3 = bor %1, %2
+  ret %3
+}
+; run @rotl64_32(0) = 0
+; run @rotl64_32(1) = 4294967296
+; run @rotl64_32(-1) = -1
+; run @rotl64_32(1311768467463790321) = -7296712169273141640
+
+func export @rotl64_63 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl %0, 63:i64
+  %2 = shr.u %0, 1:i64
+  %3 = bor %1, %2
+  ret %3
+}
+; run @rotl64_63(0) = 0
+; run @rotl64_63(1) = -9223372036854775808
+; run @rotl64_63(-1) = -1
+; run @rotl64_63(1311768467463790321) = -8567487803122880648
+
+; the right shift first, joined by `bxor`, and the value is used again
+
+func export @usedAgain : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.u %0, 20:i64
+  %2 = shl %0, 44:i64
+  %3 = bxor %1, %2
+  %4 = add %3, %0
+  ret %4
+}
+; run @usedAgain(1) = 17592186044417
+; run @usedAgain(-1) = -2
+; run @usedAgain(1311768467463790321) = -2295877465850746724
+
+; amounts count modulo the width
+
+func export @modulo : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shl %0, 37:i32
+  %2 = shr.u %0, 59:i32
+  %3 = bor %1, %2
+  ret %3
+}
+; run @modulo(1) = 32
+; run @modulo(-1) = -1
+; run @modulo(305419896) = 1183502082
+
+; no rotations: an arithmetic shift, amounts that do not add up, two values, a narrow type
+
+func export @arithmetic : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shl %0, 8:i32
+  %2 = shr.s %0, 24:i32
+  %3 = bor %1, %2
+  ret %3
+}
+; run @arithmetic(-2147483647) = -128
+; run @arithmetic(305419896) = 878082066
+
+func export @gap : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shl %0, 8:i64
+  %2 = shr.u %0, 55:i64
+  %3 = bor %1, %2
+  ret %3
+}
+; run @gap(-9223372036854775807) = 256
+; run @gap(1311768467463790321) = 3771334343958393124
+
+func export @twoValues : (i32, i32) -> i32 {
+^b0(%0: i32, %1: i32):
+  %2 = shl %0, 8:i32
+  %3 = shr.u %1, 24:i32
+  %4 = bor %2, %3
+  ret %4
+}
+; run @twoValues(1, -1) = 511
+; run @twoValues(-1, 1) = -256
+
+func export @narrow : (i16 sext) -> i16 sext {
+^b0(%0: i16):
+  %1 = shl %0, 4:i16
+  %2 = shr.u %0, 12:i16
+  %3 = bor %1, %2
+  ret %3
+}
+; run @narrow(4660) = 9025
+; run @narrow(-32768) = 8
+; run @narrow(-1) = -1
+
+; the result is used by a wider type, which has to extend it
+
+func export @widened : (i32) -> i64 {
+^b0(%0: i32):
+  %1 = shl %0, 3:i32
+  %2 = shr.u %0, 29:i32
+  %3 = bor %1, %2
+  %4 = cast.sext %3 : i64
+  %5 = cast.zext %3 : i64
+  %6 = sub %5, %4
+  ret %6
+}
+; run @widened(1) = 0
+; run @widened(-1) = 4294967296
+; run @widened(268435456) = 4294967296
+
+; a value that the loop carries
+
+func export @hash : (i64) -> i64 {
+^b0(%0: i64):
+  br ^b1(0:i64, 7:i64)
+^b1(%2: i64, %3: i64):
+  %4 = cmp.lt.s %2, %0
+  condbr %4, ^b2, ^b3
+^b2:
+  %6 = bxor %3, %2
+  %7 = mul %6, 2654435761:i64
+  %8 = shl %7, 23:i64
+  %9 = shr.u %7, 41:i64
+  %10 = bor %8, %9
+  %11 = add %2, 1:i64
+  br ^b1(%11, %10)
+^b3:
+  ret %3
+}
+; run @hash(0) = 7
+; run @hash(1) = 155869147421474816
+; run @hash(2) = -1875507640660328493
+; run @hash(17) = 1022060570408540176
+
+; shifts by variable amounts, whose operands live on
+
+func export @variable32 : (i32, i32, i32) -> i32 {
+^b0(%0: i32, %1: i32, %2: i32):
+  %3 = shl %0, %1
+  %4 = shr.u %0, %1
+  %5 = shr.s %0, %2
+  %6 = shl %1, %2
+  %7 = shr.u %2, %2
+  %8 = bxor %3, %4
+  %9 = bxor %8, %5
+  %10 = bxor %9, %6
+  %11 = bxor %10, %7
+  %12 = add %11, %0
+  %13 = add %12, %1
+  %14 = add %13, %2
+  ret %14
+}
+; run @variable32(1, 2, 3) = 26
+; run @variable32(-5, 31, 32) = 2147483647
+; run @variable32(-889275714, 35, -1) = -61556679
+; run @variable32(-1, -1, -1) = -4
+
+func export @variable64 : (i64, i64, i64) -> i64 {
+^b0(%0: i64, %1: i64, %2: i64):
+  %3 = shl %0, %1
+  %4 = shr.u %0, %1
+  %5 = shr.s %0, %2
+  %6 = shl %1, %2
+  %7 = shr.u %2, %2
+  %8 = bxor %3, %4
+  %9 = bxor %8, %5
+  %10 = bxor %9, %6
+  %11 = bxor %10, %7
+  %12 = add %11, %0
+  %13 = add %12, %1
+  %14 = add %13, %2
+  ret %14
+}
+; run @variable64(1, 2, 3) = 26
+; run @variable64(-5, 63, 64) = 9223372036854775807
+; run @variable64(-8381779389435692354, 67, -1) = -4642171499324327847
+; run @variable64(-1, -1, -1) = -4
+
+; parameters of functions that a backend may inline: the caller reads them again
+
+func @turn32 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shr.u %0, 25:i32
+  %2 = shl %0, 7:i32
+  %3 = bxor %2, %1
+  ret %3
+}
+
+func @turn64 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = shr.u %0, 19:i64
+  %2 = shl %0, 45:i64
+  %3 = bxor %2, %1
+  ret %3
+}
+
+func export @inlined32 : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = add %0, 3:i32
+  %2 = call #c0(%1)
+  %3 = bxor %1, %2
+  %4 = call #c0(%3)
+  %5 = add %4, %0
+  %6 = add %5, %1
+  ret %6
+}
+; run @inlined32(0) = 49539
+; run @inlined32(1) = 66053
+; run @inlined32(-1) = 33025
+; run @inlined32(305419896) = 874423799
+; run @inlined32(-305419896) = -347237993
+
+func export @inlined64 : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = add %0, 3:i64
+  %2 = call #c1(%1)
+  %3 = bxor %1, %2
+  %4 = call #c1(%3)
+  %5 = add %4, %0
+  %6 = add %5, %1
+  ret %6
+}
+; run @inlined64(0) = 105553317593091
+; run @inlined64(1) = 140737756790789
+; run @inlined64(-1) = 70368878395393
+; run @inlined64(305419896) = -8464601974239088839
+; run @inlined64(-305419896) = -8464989004023507623
+
+; in a loop: of the loop variable, and of a value from outside
+
+func export @mix : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  br ^b1(0:i64, %0)
+^b1(%3: i64, %4: i64):
+  %5 = cmp.lt.s %3, %1
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = shl %4, 13:i64
+  %8 = shr.u %4, 51:i64
+  %9 = bor %7, %8
+  %10 = mul %9, 5:i64
+  %11 = shl %0, 1:i64
+  %12 = shr.u %0, 63:i64
+  %13 = bor %11, %12
+  %14 = add %10, %13
+  %15 = add %14, %3
+  %16 = add %3, 1:i64
+  br ^b1(%16, %15)
+^b3:
+  ret %4
+}
+; run @mix(1, 0) = 1
+; run @mix(1, 1) = 40962
+; run @mix(-7, 3) = -412345382338576
+; run @mix(-9223372036854775803, 9) = -7357537123191707044
+
+; two shifts by nothing, and by the width, of which neither is a rotation by a multiple of it
+
+func export @nothing : (i32) -> i32 {
+^b0(%0: i32):
+  %1 = shl %0, 32:i32
+  %2 = shr.u %0, 0:i32
+  %3 = bxor %1, %2
+  %4 = shl %0, 0:i32
+  %5 = shr.u %0, 32:i32
+  %6 = bor %4, %5
+  %7 = add %3, %6
+  ret %7
+}
+; run @nothing(0) = 0
+; run @nothing(1) = 1
+; run @nothing(-1) = -1
+; run @nothing(1234567) = 1234567

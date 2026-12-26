@@ -399,6 +399,78 @@ val<int32_t> commonPrefix(val<int8_t*> a, val<int8_t*> b, val<int32_t> n) {
 	return i;
 }
 
+// SUM(CASE WHEN key < t THEN amount ELSE 0 END): a float chosen by a compare of integers
+val<double> caseSumF64(val<int32_t*> key, val<double*> amount, val<int32_t> n, val<int32_t> t) {
+	val<double> s = 0.0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		s = s + select(key[i] < t, val<double>(amount[i]), val<double>(0.0));
+	}
+	return s;
+}
+// the same with the sum in the choice
+val<double> conditionalSumF64(val<int32_t*> key, val<double*> amount, val<int32_t> n, val<int32_t> t) {
+	val<double> s = 0.0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		s = select(key[i] < t, s + amount[i], s);
+	}
+	return s;
+}
+// a choice between two floats, by a compare of floats that is neither a minimum nor a maximum
+val<double> selectF64(val<double*> x, val<double*> y, val<int32_t> n, val<double> t) {
+	val<double> s = 0.0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<double> v = x[i], w = y[i];
+		s = s + select(v > t, v, w);
+	}
+	return s;
+}
+// a column with a bitmap of its valid rows
+val<int64_t> validitySum(val<uint8_t*> valid, val<int64_t*> x, val<int32_t> n) {
+	val<int64_t> s = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int32_t> bits = static_cast<val<int32_t>>(valid[i >> 3]);
+		if (((bits >> (i & 7)) & 1) != 0) {
+			s = s + x[i];
+		}
+	}
+	return s;
+}
+// a flag of a word that decides a branch
+val<int64_t> flagSum(val<int32_t*> flags, val<int64_t*> x, val<int32_t> n) {
+	val<int64_t> s = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		if ((flags[i] & 4) != 0) {
+			s = s + x[i];
+		}
+	}
+	return s;
+}
+// integers of a few bits each, packed into words: shifts by amounts that vary
+val<uint64_t> unpackBits(val<uint64_t*> words, val<uint64_t> n, val<uint64_t> width) {
+	val<uint64_t> s = 0;
+	val<uint64_t> mask = (val<uint64_t>(uint64_t {1}) << width) - val<uint64_t>(uint64_t {1});
+	for (val<uint64_t> i = uint64_t {0}; i < n; i = i + val<uint64_t>(uint64_t {1})) {
+		val<uint64_t> bit = i * width;
+		val<uint64_t> shift = bit & val<uint64_t>(uint64_t {63});
+		val<uint64_t> word = bit >> val<uint64_t>(uint64_t {6});
+		val<uint64_t> low = words[word], high = words[word + val<uint64_t>(uint64_t {1})];
+		low = low >> shift;
+		high = (high << val<uint64_t>(uint64_t {1})) << (shift ^ val<uint64_t>(uint64_t {63}));
+		s = s + ((low | high) & mask);
+	}
+	return s;
+}
+// a hash that rotates (a round of xxHash per value)
+val<uint64_t> rotateHash(val<uint64_t*> x, val<int32_t> n) {
+	val<uint64_t> h = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		h = h + x[i] * val<uint64_t>(uint64_t {0xC2B2AE3D27D4EB4FULL});
+		h = (h << val<uint64_t>(uint64_t {31})) | (h >> val<uint64_t>(uint64_t {33}));
+		h = h * val<uint64_t>(uint64_t {0x9E3779B185EBCA87ULL});
+	}
+	return h;
+}
+
 static double us(Clock::duration d) {
 	return std::chrono::duration<double, std::micro>(d).count();
 }
@@ -536,6 +608,16 @@ static std::vector<Entry> entries() {
 	                  [](auto& fn) { return fn(boolIn.data(), boolOut.data(), randomI32.data(), N); }));
 	e.push_back(entry("inList", inList, [](auto& fn) { return fn(randomI32.data(), N); }));
 	e.push_back(entry("commonPrefix", commonPrefix, [](auto& fn) { return fn(i8Data.data(), i8Data.data(), N); }));
+	e.push_back(entry("caseSumF64", caseSumF64, [](auto& fn) { return fn(randomI32.data(), f64X.data(), N, 500); }));
+	e.push_back(entry("conditionalSumF64", conditionalSumF64,
+	                  [](auto& fn) { return fn(randomI32.data(), f64X.data(), N, 500); }));
+	e.push_back(entry("selectF64", selectF64, [](auto& fn) { return fn(randomF64.data(), f64Y.data(), N, 500.0); }));
+	e.push_back(entry("validitySum", validitySum,
+	                  [](auto& fn) { return fn(reinterpret_cast<uint8_t*>(randomI32.data()), i64X.data(), N); }));
+	e.push_back(entry("flagSum", flagSum, [](auto& fn) { return fn(randomI32.data(), i64X.data(), N); }));
+	e.push_back(
+	    entry("unpackBits", unpackBits, [](auto& fn) { return fn(u64X.data(), uint64_t {100000}, uint64_t {13}); }));
+	e.push_back(entry("rotateHash", rotateHash, [](auto& fn) { return fn(u64X.data(), N); }));
 	return e;
 }
 

@@ -163,7 +163,10 @@ constexpr uint8_t kEmitsCompare = 1; ///< a `condbr` or `select` that emits the 
 constexpr uint8_t kNotEmitted = 2;   ///< a compare (or an `and` / `or` of bools) that all of its users emit
 constexpr uint8_t kRangeCheck = 4;   ///< an `and` / `or` whose compares are one check of a range (`Fn::ranges`)
 
-constexpr uint8_t kSplit = 8; ///< an `and` / `or` that leaves a loop: a jump for each of its operands
+constexpr uint8_t kSplit = 8;   ///< an `and` / `or` that leaves a loop: a jump for each of its operands
+constexpr uint8_t kRotate = 16; ///< an `or` / `xor` of two shifts that is a rotation
+constexpr uint8_t kBranch = 32; ///< a `select` of floats that a branch decides
+constexpr uint8_t kFactor = 64; ///< a `select` of floats that is one operation on a choice (FactoredSelect)
 
 constexpr uint8_t kEscapes = 4; ///< in `lastUse`: the value itself is used in another block
 
@@ -177,6 +180,13 @@ struct RangeCheck {
 	Ref left = nir::NONE; ///< the rest of a longer conjunction: the value is `left && range` (`left || range`)
 	uint64_t lo, span;    ///< at the width of x
 	bool negated;         ///< of an `or`: true outside of the range
+};
+
+/// `select(c, s + x, s)` is `s + select(c, x, -0.0)`, and `select(c, s + x, s + y)` is `s + select(c, x, y)`.
+struct FactoredSelect {
+	N op;
+	Ref common;
+	Ref x, y; ///< what is chosen if the condition holds, and if not; NONE for what `op` leaves `common` as it is with
 };
 
 /// The state of the function being lowered, in arrays indexed by value id (the position of the instruction within the
@@ -197,10 +207,13 @@ struct Fn {
 	std::vector<uint32_t> foldRoot;    ///< for a kFoldedAdd value: the value its chain of constant adds starts from
 	std::vector<uint32_t> soleUser;    ///< for a value with one use: the instruction that uses it
 	std::vector<uint8_t> fusedLoad;    ///< a cast whose load already widened the value
-	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare
+	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare; also
+	                                   ///< kNotEmitted on the `and` and the shift of a bit test, and the shifts of a
+	                                   ///< rotation (kRotate) or a choice (kFactor)
 	std::vector<uint8_t> extended;     ///< kSignExtended or kZeroExtended: what the register of a narrow value holds
 	std::vector<uint32_t> counters;    ///< block arguments that a widening cast reads
 	std::vector<uint32_t> conditions;  ///< the compares, `and` and `or`, in order
+	std::vector<uint32_t> selects;     ///< the selects of floats, in order
 	std::vector<uint32_t> preds;       ///< the number of edges into each block
 	std::vector<uint32_t> loopEnd;     ///< for a loop header: the last block that branches back to it, else 0
 	std::vector<uint32_t> loopOf;      ///< the header of the innermost loop around each block, or 0
@@ -229,7 +242,8 @@ public:
 	        CompilationStatistics* statistics, const AsmJitIntrinsicManager& intrinsics,
 	        const nirbackend::HostEnvironment& host)
 	    : m_(module), cc(&code), intrinsics_(intrinsics), host_(host), statistics_(statistics),
-	      extensions_(module, cc, *this, options) {
+	      extensions_(module, cc, *this, options),
+	      bmi2_(code.cpuFeatures().x86().hasBMI2() && options.getOptionOrDefault<bool>("asmjit.enableBmi2", true)) {
 		if (CodeMarks::wanted(options)) {
 			marks_.attach(cc);
 		}
@@ -276,9 +290,11 @@ public:
 		if (statistics_ != nullptr && branchFusion_) {
 			statistics_->add("asmjit.lowering.fusedBranches", fusedBranches_);
 			statistics_->add("asmjit.lowering.rangeChecks", rangeChecks_);
+			statistics_->add("asmjit.lowering.bitTests", bitTests_);
 		}
 		if (statistics_ != nullptr && constFolding_) {
 			statistics_->add("asmjit.lowering.foldedImmediates", foldedImmediates_);
+			statistics_->add("asmjit.lowering.rotations", rotations_);
 		}
 		if (statistics_ != nullptr && addressFusion_) {
 			statistics_->add("asmjit.lowering.fusedAddresses", fusedAddresses_);
@@ -294,6 +310,8 @@ public:
 		}
 		if (statistics_ != nullptr && branchFusion_ && selectCmov_) {
 			statistics_->add("asmjit.lowering.fusedSelects", fusedSelects_);
+			statistics_->add("asmjit.lowering.factoredSelects", factoredSelects_);
+			statistics_->add("asmjit.lowering.branchedSelects", branchedSelects_);
 		}
 		if (statistics_ != nullptr && loadFolding_) {
 			statistics_->add("asmjit.lowering.foldedLoads", foldedLoads_);
@@ -345,6 +363,7 @@ private:
 	const nirbackend::HostEnvironment& host_;
 	CompilationStatistics* statistics_;
 	ModuleExtensions extensions_;
+	const bool bmi2_; ///< shifts by a register other than cl, and into another register
 
 	CodeMarks marks_;
 	std::vector<FuncNode*> nodes_;
@@ -357,7 +376,8 @@ private:
 	     inlining_ = true, loopRotation_ = true, invariantHoisting_ = true, loadFolding_ = true,
 	     counterWidening_ = true, constantDivision_ = true, ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
-	int64_t foldedUpdates_ = 0, rangeChecks_ = 0;
+	int64_t factoredSelects_ = 0, branchedSelects_ = 0;
+	int64_t foldedUpdates_ = 0, rangeChecks_ = 0, bitTests_ = 0, rotations_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
 	        hoistedInvariants_ = 0, fusedSelects_ = 0, foldedLoads_ = 0, wideCounters_ = 0, constantDivisions_ = 0,
 	        convertedIfs_ = 0;
@@ -605,6 +625,7 @@ private:
 		f.loopOf.assign(f.blocks.size(), 0);
 		f.counters.clear();
 		f.conditions.clear();
+		f.selects.clear();
 		f.ranges.clear();
 		f.labels.clear();
 		f.cold.clear();
@@ -793,6 +814,36 @@ private:
 		return false;
 	}
 
+	/// Whether `r` is computed for `user` alone, in its block, and has not been folded into something else.
+	bool belongsTo(Ref r, uint32_t user) const {
+		return nir::isValueRef(r) && f_->soleUser[r] == user && f_->blockOf[r] == f_->blockOf[user] &&
+		       f_->deferred[r] == 0 && f_->fusedCompare[r] == 0;
+	}
+
+	/// Marks `(x << c) | (x >> (width - c))`, or with `^`, where the right shift is logical: hash functions rotate.
+	void markRotation(uint32_t id, const nir::Inst& inst) {
+		auto& f = F();
+		const auto t = static_cast<TypeId>(inst.type);
+		if (!constFolding_ || (t != TypeId::I32 && t != TypeId::I64) || inst.a == inst.b || !belongsTo(inst.a, id) ||
+		    !belongsTo(inst.b, id)) {
+			return;
+		}
+		const auto &a = f.insts[inst.a], &b = f.insts[inst.b];
+		const bool aIsLeft = static_cast<N>(a.op) == N::Shl;
+		const auto &left = aIsLeft ? a : b, &right = aIsLeft ? b : a;
+		if (static_cast<N>(left.op) != N::Shl || static_cast<N>(right.op) != N::Shr || (right.flags & 1) == 0 ||
+		    left.a != right.a) {
+			return;
+		}
+		const auto up = constOf(left.b), down = constOf(right.b);
+		const unsigned bits = bitsOf(t);
+		if (!up.has_value() || !down.has_value() || (*up & (bits - 1)) + (*down & (bits - 1)) != bits) {
+			return;
+		}
+		f.fusedCompare[inst.a] = f.fusedCompare[inst.b] = kNotEmitted;
+		f.fusedCompare[id] = kRotate;
+	}
+
 	bool writesMemoryBetween(uint32_t from, uint32_t to) const {
 		for (uint32_t i = from + 1; i < to; ++i) {
 			const auto op = static_cast<N>(f_->insts[i].op);
@@ -954,6 +1005,11 @@ private:
 			case N::Or:
 				f.conditions.push_back(id);
 				break;
+			case N::Select:
+				if (isFp(static_cast<TypeId>(inst.type))) {
+					f.selects.push_back(id);
+				}
+				break;
 			case N::Br:
 				countEdge(id, inst.a);
 				break;
@@ -982,8 +1038,8 @@ private:
 			case N::BAnd:
 			case N::BOr:
 			case N::BXor:
-				if (isOnlyStored(id)) {
-					markUpdate(id, inst, true);
+				if (!(isOnlyStored(id) && markUpdate(id, inst, true)) && static_cast<N>(inst.op) != N::BAnd) {
+					markRotation(id, inst);
 				}
 				break;
 			case N::Add:
@@ -1283,6 +1339,7 @@ private:
 		analyzeUses();
 		analyzeCounters();
 		markFusedCompares();
+		markFloatSelects();
 		const auto& record = m_.functions[function];
 		cc.addFunc(nodes_[function]);
 		if (fn.hasExtensions) {
@@ -1504,6 +1561,9 @@ private:
 	// ---- arithmetic -------------------------------------------------------------------------------------------
 
 	void lowerFloatBinary(N op, uint32_t id, const nir::Inst& inst) {
+		if (F().fusedCompare[id] != 0) {
+			return; // a side of a select that is lowered as this operation on a choice
+		}
 		const auto t = static_cast<TypeId>(inst.type);
 		const bool single = t == TypeId::F32;
 		Ref a = inst.a, b = inst.b;
@@ -1763,7 +1823,9 @@ private:
 
 	void lowerBitwise(N op, uint32_t id, const nir::Inst& inst) {
 		if (const auto fused = F().fusedCompare[id]; fused != 0) {
-			if ((fused & kNotEmitted) == 0) {
+			if (fused == kRotate) {
+				lowerRotation(id, inst);
+			} else if ((fused & kNotEmitted) == 0) {
 				materialiseCondition(id);
 			}
 			return;
@@ -1800,6 +1862,33 @@ private:
 		}
 	}
 
+	/// The rotation that `id` and its two shifts are (markRotation).
+	void lowerRotation(uint32_t id, const nir::Inst& inst) {
+		auto& f = F();
+		const auto& shift = f.insts[inst.a];
+		const Ref x = shift.a;
+		const unsigned bits = bitsOf(static_cast<TypeId>(inst.type));
+		const auto amount = static_cast<uint32_t>(*constOf(shift.b) & (bits - 1));
+		const uint32_t left = static_cast<N>(shift.op) == N::Shl ? amount : bits - amount;
+		++rotations_;
+		// the two shifts are the only users of x: its register takes the result, as in `canReuse`
+		const bool dies = nir::isValueRef(x) && f.useCount[x] == 2 && f.deferred[x] == 0 && f.blockOf[x] == f.block &&
+		                  f.regs[x].isValid() && !(f.inlined && f.insts[x].op == static_cast<uint16_t>(N::BlockArg));
+		if (dies) {
+			f.regs[id] = f.regs[x];
+			cc.rol(view(f.regs[id].as<Gp>(), bits), left);
+			return;
+		}
+		const Gp source = gp(x);
+		const Gp d = defGp(id);
+		if (bmi2_) {
+			cc.rorx(view(d, bits), view(source, bits), bits - left);
+		} else {
+			cc.mov(d, source);
+			cc.rol(view(d, bits), left);
+		}
+	}
+
 	void lowerNot(N op, uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
 		const unsigned ow = 64;
@@ -1821,6 +1910,9 @@ private:
 
 	void lowerShift(N op, uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
+		if (F().fusedCompare[id] != 0) {
+			return; // part of a rotation or a bit test
+		}
 		const unsigned bits = bitsOf(t);
 		const unsigned ow = opBitsOf(t);
 		if (op == N::Shl && addressFusion_ && F().useCount[id] > 0 && F().scaledUses[id] == F().useCount[id]) {
@@ -1830,8 +1922,11 @@ private:
 		const bool isLeft = op == N::Shl;
 		const bool isUnsigned = !isLeft && (inst.flags & 1) != 0;
 		// a right shift pulls the bits above the width down, so the value is extended to the width of the shift first
+		const auto count = constOf(inst.b);
+		const bool threeOperands = bmi2_ && !count.has_value();
 		bool reused = false;
 		Gp d = destGp(id, inst.a, &reused);
+		Gp source = d;
 		if (!isLeft && bits < 32) {
 			const auto src = gp(inst.a);
 			if (isUnsigned) {
@@ -1839,15 +1934,17 @@ private:
 			} else {
 				bits == 8 ? cc.movsx(d.r32(), src.r8()) : cc.movsx(d.r32(), src.r16());
 			}
+		} else if (threeOperands) {
+			source = gp(inst.a);
 		} else if (!reused) {
 			cc.mov(d, gp(inst.a));
 		}
 		const auto dv = view(d, ow);
-		if (const auto c = constOf(inst.b)) {
+		if (count.has_value()) {
 			// the amount is taken modulo the width (D10)
-			const auto count = static_cast<uint32_t>(*c & (bits - 1));
-			if (count != 0) {
-				isLeft ? cc.shl(dv, count) : isUnsigned ? cc.shr(dv, count) : cc.sar(dv, count);
+			const auto amount = static_cast<uint32_t>(*count & (bits - 1));
+			if (amount != 0) {
+				isLeft ? cc.shl(dv, amount) : isUnsigned ? cc.shr(dv, amount) : cc.sar(dv, amount);
 				++foldedImmediates_;
 				if (isUnsigned && bits < 64) {
 					F().extended[id] = kSignExtended | kZeroExtended; // (a zero came in at the top)
@@ -1863,6 +1960,15 @@ private:
 				amount = masked.r64();
 			}
 			// x86 masks the count of 32- and 64-bit shifts by itself (mod 32, mod 64), as the width of the value
+			if (threeOperands) {
+				// any register holds the amount: a shift by cl moves whatever is in rcx away, and takes two cycles
+				const auto sv = view(source, ow), av = view(amount, ow);
+				isLeft ? cc.shlx(dv, sv, av) : isUnsigned ? cc.shrx(dv, sv, av) : cc.sarx(dv, sv, av);
+				if (isLeft) {
+					narrowResult(d, t);
+				}
+				return;
+			}
 			isLeft ? cc.shl(dv, amount.r8()) : isUnsigned ? cc.shr(dv, amount.r8()) : cc.sar(dv, amount.r8());
 		}
 		if (isLeft) {
@@ -2365,9 +2471,145 @@ private:
 		}
 	}
 
+	/// Marks `(x & m) != 0`, `== 0` and, for a single bit, `== m`: the compare emits the `and` as a `test`, which
+	/// writes no register. If the mask picks one bit by a shift, `(x >> n) & 1` or `x & (1 << n)`, the shift goes too.
+	void markBitTest(uint32_t id) {
+		auto& f = F();
+		const auto& cmp = f.insts[id];
+		const auto t = typeOfRef(cmp.a);
+		if (!branchFusion_ || !constFolding_ || (cmp.flags & 7) > 1 || t == TypeId::Bool || t == TypeId::Ptr ||
+		    isFp(t) || nir::isExtension(t)) {
+			return;
+		}
+		const unsigned bits = bitsOf(t);
+		const uint64_t all = extendBits(~uint64_t {0}, bits, false);
+		const Ref tested = constOf(cmp.b).has_value() ? cmp.a : cmp.b;
+		const auto expected = constOf(tested == cmp.a ? cmp.b : cmp.a);
+		if (!expected.has_value() || !belongsTo(tested, id) || static_cast<N>(f.insts[tested].op) != N::BAnd) {
+			return;
+		}
+		const auto& both = f.insts[tested];
+		const auto mask = constOf(both.a).has_value() ? constOf(both.a) : constOf(both.b);
+		if ((*expected & all) != 0 &&
+		    (!mask.has_value() || !std::has_single_bit(*mask & all) || ((*expected ^ *mask) & all) != 0)) {
+			return;
+		}
+		f.fusedCompare[tested] = kNotEmitted;
+		for (const Ref shift : {both.a, both.b}) {
+			if (belongsTo(shift, tested) && isTestedShift(f.insts[shift], shift == both.a ? both.b : both.a, bits)) {
+				f.fusedCompare[shift] = kNotEmitted;
+				return;
+			}
+		}
+	}
+
+	/// Whether `shift & other` picks bits of the shifted value that a test finds where they are: `(x >> n) & 1` and
+	/// `(1 << n) & x`, whose amount the hardware takes modulo 32 or 64, and `(x >> c) & m` if no bit of `m << c` is
+	/// lost.
+	bool isTestedShift(const nir::Inst& shift, Ref other, unsigned bits) const {
+		const auto amount = constOf(shift.b);
+		if (static_cast<N>(shift.op) == N::Shl) {
+			return !amount.has_value() && bits >= 32 && constOf(shift.a) == uint64_t {1};
+		}
+		const auto mask = constOf(other);
+		if (static_cast<N>(shift.op) != N::Shr || !mask.has_value()) {
+			return false;
+		}
+		if (!amount.has_value()) {
+			return bits >= 32 && *mask == 1;
+		}
+		const uint64_t m = extendBits(*mask, bits, false);
+		const auto count = static_cast<unsigned>(*amount & (bits - 1));
+		return extendBits(m << count, bits, false) >> count == m;
+	}
+
+	/// The flags of the bit test that `both`, an `and`, is (markBitTest); returns the condition under which a bit is
+	/// set.
+	CondCode emitBitTest(const nir::Inst& both) {
+		++bitTests_;
+		const unsigned bits = bitsOf(static_cast<TypeId>(both.type));
+		Ref x = both.a, m = both.b;
+		if (constOf(x).has_value()) {
+			std::swap(x, m);
+		}
+		unsigned moved = 0; // the mask belongs this many bits further up
+		for (const Ref r : {both.a, both.b}) {
+			if (!nir::isValueRef(r) || F().fusedCompare[r] != kNotEmitted) {
+				continue;
+			}
+			const auto& shift = F().insts[r];
+			const bool isLeft = static_cast<N>(shift.op) == N::Shl;
+			if (const auto amount = constOf(shift.b)) {
+				moved = static_cast<unsigned>(*amount & (bits - 1));
+				x = shift.a;
+				break;
+			}
+			const Gp value = gp(isLeft ? (r == both.a ? both.b : both.a) : shift.a);
+			cc.bt(view(value, bits), view(gp(shift.b), bits));
+			return CondCode::kC;
+		}
+		const auto c = constOf(m);
+		if (!c.has_value()) {
+			const Gp other = view(gp(isFoldedLoad(x) ? m : x), bits);
+			if (const Ref load = isFoldedLoad(x) ? x : m; isFoldedLoad(load)) {
+				cc.test(takeLoad(load), other);
+			} else {
+				cc.test(other, view(gp(m), bits));
+			}
+			return CondCode::kNotZero;
+		}
+		++foldedImmediates_;
+		const uint64_t mask = extendBits(*c << moved, bits, false);
+		const bool isSigned32 = static_cast<int64_t>(mask) >= INT32_MIN && static_cast<int64_t>(mask) < 0;
+		if (isFoldedLoad(x)) { // (of a mask that is an immediate: foldsIntoTest)
+			Mem mem = takeLoad(x);
+			if (mask <= 0xFF) {
+				mem.setSize(1);
+				cc.test(mem, static_cast<int8_t>(mask));
+			} else {
+				cc.test(mem, static_cast<int32_t>(mask));
+			}
+			return CondCode::kNotZero;
+		}
+		const Gp value = gp(x);
+		if (mask <= 0xFF) {
+			cc.test(value.r8(), static_cast<int8_t>(mask));
+		} else if (mask <= UINT32_MAX) {
+			cc.test(value.r32(), static_cast<int32_t>(mask));
+		} else if (isSigned32) {
+			cc.test(value.r64(), static_cast<int32_t>(mask));
+		} else if (std::has_single_bit(mask)) {
+			cc.bt(value.r64(), static_cast<uint32_t>(std::countr_zero(mask)));
+			return CondCode::kC;
+		} else {
+			cc.test(value.r64(), gpConst(mask));
+		}
+		return CondCode::kNotZero;
+	}
+
+	/// Whether the bit test `both` can read its operand, a load of type `t`, from memory.
+	bool foldsIntoTest(const nir::Inst& both, uint32_t load, TypeId t) const {
+		const auto mask = constOf(both.a == load ? both.b : both.a);
+		if (!mask.has_value()) {
+			return true;
+		}
+		const uint64_t m = extendBits(*mask, bitsOf(t), false);
+		// (a 16-bit immediate stalls the decoder)
+		return m <= 0xFF || (bitsOf(t) == 32) || (bitsOf(t) == 64 && m <= INT32_MAX);
+	}
+
 	/// The flag-setting half of an integer compare at its own width; returns the condition under which it holds.
 	CondCode emitIntegerCompare(const nir::Inst& cmp) {
 		unsigned predicate = cmp.flags & 7;
+		for (const Ref r : {cmp.a, cmp.b}) {
+			if (nir::isValueRef(r) && F().fusedCompare[r] == kNotEmitted &&
+			    static_cast<N>(F().insts[r].op) == N::BAnd) {
+				const auto expected = constOf(r == cmp.a ? cmp.b : cmp.a);
+				const bool wantsZero = extendBits(*expected, bitsOf(typeOfRef(r)), false) == 0;
+				const auto isSet = emitBitTest(F().insts[r]);
+				return (predicate == 0) == wantsZero ? negateCond(isSet) : isSet;
+			}
+		}
 		const auto type = typeOfRef(cmp.a);
 		const bool isUnsigned = (cmp.flags & 8) != 0 || type == TypeId::Ptr;
 		const unsigned bits = bitsOf(type);
@@ -2444,7 +2686,9 @@ private:
 	void markFusedCompares() {
 		auto& f = F();
 		for (const uint32_t id : f.conditions) {
-			if (static_cast<N>(f.insts[id].op) != N::Cmp && branchFusion_) {
+			if (static_cast<N>(f.insts[id].op) == N::Cmp) {
+				markBitTest(id);
+			} else if (branchFusion_) {
 				findRangeCheck(id);
 			}
 			if (const auto branch = fusedCondBrOf(id); branch != nir::NONE) {
@@ -2600,7 +2844,7 @@ private:
 
 	void lowerSelect(uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
-		const bool fused = F().fusedCompare[id] == kEmitsCompare;
+		const bool fused = (F().fusedCompare[id] & kEmitsCompare) != 0;
 		const nir::Inst* cmp = fused ? &F().insts[inst.a] : nullptr;
 		// the flags of the condition: of its compare, or of a test of the bool
 		const auto emitCondition = [&]() {
@@ -2643,6 +2887,15 @@ private:
 			++fusedSelects_;
 			return;
 		}
+		if ((F().fusedCompare[id] & kBranch) != 0) {
+			++branchedSelects_;
+		} else if (selectCmov_ && isFp(t)) {
+			const Xmm mask = emitSelectMask(cmp, t, emitCondition);
+			if ((F().fusedCompare[id] & kFactor) != 0) {
+				return lowerFactoredSelect(id, inst, mask, t);
+			}
+			return chooseByMask(id, inst, mask, t);
+		}
 		Label falsePath = cc.newLabel(), done = cc.newLabel();
 		AsmReg d = isFp(t) ? AsmReg(defXmm(id, t)) : AsmReg(defGp(id));
 		cc.j(negateCond(emitCondition()), falsePath);
@@ -2651,6 +2904,238 @@ private:
 		cc.bind(falsePath);
 		emitMove(d, inst.c);
 		cc.bind(done);
+	}
+
+	/// What the two sides of `select` have in common, if anything.
+	std::optional<FactoredSelect> factorsOf(const nir::Inst& select) const {
+		const auto opOf = [&](Ref r) {
+			return nir::isValueRef(r) ? static_cast<N>(f_->insts[r].op) : N::BlockArg;
+		};
+		const auto isFactor = [](N op) {
+			return op == N::Add || op == N::Sub || op == N::Mul;
+		};
+		// the other operand of `r`, an operation on `common`
+		const auto otherOf = [&](Ref r, Ref common) -> Ref {
+			const auto& inst = f_->insts[r];
+			return inst.a == common ? inst.b : inst.b == common && opOf(r) != N::Sub ? inst.a : nir::NONE;
+		};
+		const Ref b = select.b, c = select.c;
+		if (b == c) {
+			return std::nullopt;
+		}
+		if (const N op = opOf(b); isFactor(op) && !constOf(c).has_value()) {
+			if (const Ref x = otherOf(b, c); x != nir::NONE) {
+				return FactoredSelect {op, c, x, nir::NONE};
+			}
+			if (opOf(c) == op) {
+				for (const Ref common : {f_->insts[b].a, f_->insts[b].b}) {
+					const Ref x = otherOf(b, common), y = otherOf(c, common);
+					if (x != nir::NONE && y != nir::NONE && !constOf(common).has_value()) {
+						return FactoredSelect {op, common, x, y};
+					}
+				}
+			}
+		}
+		if (const N op = opOf(c); isFactor(op) && !constOf(b).has_value()) {
+			if (const Ref y = otherOf(c, b); y != nir::NONE) {
+				return FactoredSelect {op, b, nir::NONE, y};
+			}
+		}
+		return std::nullopt;
+	}
+
+	/// Decides how the selects of floats are lowered. A mask makes the next iteration of a loop that carries the result
+	/// wait for the condition and both values, where a predicted branch does not. So what the sides have in common is
+	/// taken out of the choice, and if the loop still computes something with the result, a branch decides.
+	void markFloatSelects() {
+		auto& f = F();
+		if (!selectCmov_ || f.selects.empty()) {
+			return;
+		}
+		EdgeArguments incoming;
+		for (const uint32_t id : f.selects) {
+			const auto& select = f.insts[id];
+			if (const auto factored = factorsOf(select)) {
+				const auto isOnlyChosen = [&](Ref r) {
+					return r == factored->common || belongsTo(r, id);
+				};
+				if (isOnlyChosen(select.b) && isOnlyChosen(select.c) &&
+				    !isCarried(id, {select.a, factored->x, factored->y}, false, incoming)) {
+					for (const Ref r : {select.b, select.c}) {
+						if (r != factored->common) {
+							f.fusedCompare[r] = kNotEmitted;
+						}
+					}
+					f.fusedCompare[id] |= kFactor;
+					continue;
+				}
+			}
+			if (isCarried(id, {select.a}, false, incoming) || isCarried(id, {select.b, select.c}, true, incoming)) {
+				f.fusedCompare[id] |= kBranch;
+			}
+		}
+	}
+
+	/// The arguments of the edges into each block, sorted by the block; collected when they are first asked for.
+	using EdgeArguments = std::vector<std::pair<uint32_t, std::span<const uint32_t>>>;
+
+	/// Whether one of `values` depends on the result that `id` had in the previous iteration of the innermost loop
+	/// around it; with `computed`, only if something else than a choice was computed with it on the way.
+	bool isCarried(uint32_t id, std::initializer_list<Ref> values, bool computed, EdgeArguments& incoming) const {
+		const auto& f = *f_;
+		const uint32_t header = f.loopOf[f.blockOf[id]];
+		if (f.loopEnd[header] == 0) {
+			return false;
+		}
+		if (incoming.empty()) {
+			forEachEdge([&](uint32_t target, std::span<const uint32_t> args) {
+				if (!args.empty()) {
+					incoming.emplace_back(target, args);
+				}
+			});
+			std::stable_sort(incoming.begin(), incoming.end(),
+			                 [](const auto& a, const auto& b) { return a.first < b.first; });
+		}
+		struct Step {
+			Ref value;
+			bool computed;
+			bool operator==(const Step&) const = default;
+		};
+		constexpr uint32_t MAX_STEPS = 64; // (beyond, the select is a small part of what the iteration waits for)
+		std::array<Step, MAX_STEPS> steps;
+		uint32_t count = 0;
+		bool found = false;
+		const auto visit = [&](Ref r, bool through) {
+			if (!nir::isValueRef(r) || f.blockOf[r] < header || f.blockOf[r] > f.loopEnd[header]) {
+				return;
+			}
+			if (r == id) {
+				found |= through || !computed;
+				return;
+			}
+			const Step step {r, through};
+			if (count < MAX_STEPS && std::find(steps.begin(), steps.begin() + count, step) == steps.begin() + count) {
+				steps[count++] = step;
+			}
+		};
+		for (const Ref r : values) {
+			visit(r, false);
+		}
+		for (uint32_t next = 0; next < count && !found; ++next) {
+			const auto [value, through] = steps[next];
+			const auto& inst = f.insts[value];
+			const auto op = static_cast<N>(inst.op);
+			if (op == N::BlockArg) {
+				const uint32_t block = f.blockOf[value], position = value - f.blocks[block].first;
+				auto edge = std::lower_bound(incoming.begin(), incoming.end(), block,
+				                             [](const auto& e, uint32_t b) { return e.first < b; });
+				for (; edge != incoming.end() && edge->first == block; ++edge) {
+					visit(edge->second[position], through);
+				}
+				continue;
+			}
+			nir::forEachRef(inst, m_.extra.data(), nir::Level::SSA,
+			                [&](const uint32_t& ref) { visit(ref, through || op != N::Select); });
+		}
+		return found;
+	}
+
+	/// The operation that a select is (kFactor) on the choice by `mask`: `s - (-x & mask)` for `select(c, s + x, s)`,
+	/// since `s - 0.0` is `s` for a negative zero, too.
+	void lowerFactoredSelect(uint32_t id, const nir::Inst& select, const Xmm& mask, TypeId t) {
+		const bool single = t == TypeId::F32;
+		const auto [op, common, x, y] = *factorsOf(select);
+		++factoredSelects_;
+		bool subtracts = op == N::Sub;
+		if (x != nir::NONE && y != nir::NONE) {
+			const Xmm chosen = newXmm(t);
+			emitMove(AsmReg(chosen), x);
+			cc.andps(chosen, mask);
+			cc.andnps(mask, xmm(y));
+			cc.orps(mask, chosen);
+		} else {
+			const uint64_t one = single ? 0x3F800000u : 0x3FF0000000000000ULL;
+			const uint64_t sign = single ? 0x80000000u : 0x8000000000000000ULL;
+			const uint64_t flipped = op == N::Mul ? one : op == N::Add ? sign : 0;
+			const Ref operand = x != nir::NONE ? x : y;
+			Xmm value = newXmm(t), bits = newXmm(t);
+			if (flipped == 0) {
+				value = xmm(operand);
+			} else {
+				emitMove(AsmReg(value), operand);
+				single ? cc.movss(bits, floatConst(flipped, t)) : cc.movsd(bits, floatConst(flipped, t));
+				cc.xorps(value, bits);
+			}
+			x != nir::NONE ? cc.andps(mask, value) : cc.andnps(mask, value);
+			if (op == N::Mul) {
+				cc.xorps(mask, bits);
+			}
+			subtracts |= op == N::Add;
+		}
+		const Xmm d = defXmm(id, t);
+		cc.movaps(d, xmm(common));
+		if (op == N::Mul) {
+			single ? cc.mulss(d, mask) : cc.mulsd(d, mask);
+		} else if (subtracts) {
+			single ? cc.subss(d, mask) : cc.subsd(d, mask);
+		} else {
+			single ? cc.addss(d, mask) : cc.addsd(d, mask);
+		}
+	}
+
+	/// The condition of a choice between floats, of the fused compare `cmp` if there is one, as a mask. (There is no
+	/// conditional move of float registers.)
+	template <typename EmitCondition>
+	Xmm emitSelectMask(const nir::Inst* cmp, TypeId t, EmitCondition&& emitCondition) {
+		const bool single = t == TypeId::F32;
+		Xmm mask = newXmm(t);
+		// (the SIMD plugin has no VEX form for this one in a function with vectors)
+		if (cmp != nullptr && static_cast<N>(cmp->op) == N::Cmp && typeOfRef(cmp->a) == t && !F().hasExtensions) {
+			++fusedSelects_;
+			// `lt` and `le` are false for an unordered result, and `gt` and `ge` are the same with the operands swapped
+			const unsigned predicate = cmp->flags & 7;
+			const bool swapped = predicate >= 4;
+			const Imm code(predicate == 2 || predicate == 4 ? 1 : 2);
+			const Ref left = swapped ? cmp->b : cmp->a, right = swapped ? cmp->a : cmp->b;
+			emitMove(AsmReg(mask), left);
+			if (const auto mem = fpMemOperand(right)) {
+				single ? cc.cmpss(mask, *mem, code) : cc.cmpsd(mask, *mem, code);
+			} else {
+				const Xmm r = xmm(right);
+				single ? cc.cmpss(mask, r, code) : cc.cmpsd(mask, r, code);
+			}
+			return mask;
+		}
+		Gp bits = cc.newInt64();
+		cc.xor_(bits.r32(), bits.r32());
+		const auto cond = emitCondition();
+		cc.set(cond, bits.r8());
+		cc.neg(bits.r64());
+		single ? cc.movd(mask, bits.r32()) : cc.movq(mask, bits.r64());
+		return mask;
+	}
+
+	/// `select` by the mask of its condition: `(b & mask) | (c & ~mask)`, where zero needs no register.
+	void chooseByMask(uint32_t id, const nir::Inst& select, const Xmm& mask, TypeId t) {
+		if (constOf(select.c) == uint64_t {0}) {
+			cc.andps(mask, xmm(select.b));
+			F().regs[id] = mask;
+			return;
+		}
+		if (constOf(select.b) == uint64_t {0}) {
+			cc.andnps(mask, xmm(select.c));
+			F().regs[id] = mask;
+			return;
+		}
+		const Xmm other = xmm(select.c);
+		bool reused = false;
+		Xmm d = destXmm(id, select.b, t, &reused);
+		if (!reused) {
+			emitMove(AsmReg(d), select.b);
+		}
+		cc.andps(d, mask);
+		cc.andnps(mask, other);
+		cc.orps(d, mask);
 	}
 
 	/// Whether a choice between `yes` and `no` is the condition itself (true) or its negation (false) as a number.
@@ -3049,13 +3534,28 @@ private:
 		const Ref other = u.a == id ? u.b : u.a;
 		uint32_t position = user;
 		switch (op) {
+		case N::BAnd:
+			if (f.fusedCompare[user] == kNotEmitted) {
+				// a bit test, which its compare emits, or what emits that
+				position = f.soleUser[user];
+				if ((f.fusedCompare[position] & kNotEmitted) != 0) {
+					position = f.soleUser[position];
+				}
+				if (position == nir::NONE || f.blockOf[position] != f.blockOf[id] || !foldsIntoTest(u, id, t)) {
+					return false;
+				}
+				break;
+			}
+			[[fallthrough]];
 		case N::Add:
 		case N::Mul:
-		case N::BAnd:
 		case N::BOr:
 		case N::BXor:
 		case N::Sub:
 		case N::Div:
+			if (f.fusedCompare[user] == kNotEmitted) {
+				return false; // the select that it is a part of emits it
+			}
 			if (!isFp(t)) {
 				// (an operation on 8 or 16 bits would write a part of its register)
 				if (op == N::Div || bitsOf(t) < 32 || constOf(other).has_value() ||
@@ -3404,7 +3904,7 @@ private:
 		}
 		const uint32_t cmpId = block.first + block.count - 2, brId = cmpId + 1;
 		for (uint32_t i = block.first + block.argCount; i < cmpId; ++i) {
-			if (!isComputedAhead(i)) {
+			if (!isComputedAhead(i) && f.fusedCompare[i] != kNotEmitted) { // (the compare emits its bit test)
 				return false;
 			}
 		}
@@ -4089,6 +4589,7 @@ private:
 		f_ = &callee;
 		analyzeUses();
 		markFusedCompares();
+		markFloatSelects();
 		for (uint32_t k = block.argCount; k + 1 < block.count; ++k) {
 			lowerInstruction(block.first + k);
 		}

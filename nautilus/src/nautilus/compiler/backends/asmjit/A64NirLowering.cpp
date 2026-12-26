@@ -2,6 +2,7 @@
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/compiler/DumpHandler.hpp"
 #include "nautilus/compiler/backends/ConstantDivision.hpp"
+#include "nautilus/compiler/backends/asmjit/A64BranchRangeLegalizationPass.hpp"
 #include "nautilus/compiler/backends/asmjit/A64MemOffsetLegalizationPass.hpp"
 #include "nautilus/compiler/backends/asmjit/A64PostRAPeepholePass.hpp"
 #include "nautilus/compiler/backends/asmjit/AsmJitCodeMarks.hpp"
@@ -136,6 +137,7 @@ constexpr uint8_t kExtendedIndex = 8; ///< the extension of a 32-bit index that 
 constexpr uint8_t kEmitsCompare = 1; ///< a `condbr` or `select` that emits the compare of its condition itself
 constexpr uint8_t kNotEmitted = 2;   ///< a compare (or a chain of them) that its user emits
 constexpr uint8_t kChain = 4;        ///< an `and` / `or` of compares that is emitted as conditional compares
+constexpr uint8_t kRotate = 8;       ///< an `or` / `xor` of two shifts that is a rotation
 
 /// What a conditional compare continues: the value of the compares before it, and how the next one joins them.
 struct Chained {
@@ -143,9 +145,11 @@ struct Chained {
 	bool isAnd;
 };
 
-/// What a compare leaves for a branch to read: the flags under a condition, or a register that is compared with zero.
+/// What a compare leaves for a branch to read: the flags under a condition, or a register that is compared with zero,
+/// or one bit of it.
 struct Test {
 	std::optional<Gp> zeroReg;
+	std::optional<unsigned> bit;
 	bool equalZero = false;
 	CC cond = CC::kAL;
 };
@@ -165,7 +169,9 @@ struct Fn {
 	std::vector<uint8_t> signExtended; ///< a narrow value whose load extended it to 64 bits
 	std::vector<uint64_t> constBits;
 	std::vector<uint32_t> soleUser;    ///< for a value with one use: the instruction that uses it
-	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare
+	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare; also
+	                                   ///< kNotEmitted on the `and` and the shift of a bit test, and the shifts of a
+	                                   ///< rotation (kRotate)
 	std::vector<uint32_t> preds;       ///< the number of edges into each block
 	std::vector<uint8_t> converted;    ///< a block that was lowered into the branch that enters it (tryConvertIf)
 	uint32_t pendingChecks = 0;        ///< the calls after which a pending exception is looked for
@@ -237,9 +243,11 @@ public:
 		if (statistics_ != nullptr && branchFusion_) {
 			statistics_->add("asmjit.lowering.fusedBranches", fusedBranches_);
 			statistics_->add("asmjit.lowering.chainedCompares", chainedCompares_);
+			statistics_->add("asmjit.lowering.bitTests", bitTests_);
 		}
 		if (statistics_ != nullptr && constFolding_) {
 			statistics_->add("asmjit.lowering.foldedImmediates", foldedImmediates_);
+			statistics_->add("asmjit.lowering.rotations", rotations_);
 		}
 		if (statistics_ != nullptr && addressFusion_) {
 			statistics_->add("asmjit.lowering.fusedAddresses", fusedAddresses_);
@@ -271,6 +279,10 @@ public:
 			::asmjit::FormatOptions formatOptions;
 			::asmjit::Formatter::formatNodeList(sb, formatOptions, &cc);
 			irDump->assign(sb.data(), sb.size());
+		}
+		if (branchesOnBit_) {
+			// the last pass: it depends on where the code of the others ends up
+			cc.addPassT<A64BranchRangeLegalizationPass>(statistics_);
 		}
 		const auto finalizeStart = std::chrono::steady_clock::now();
 		cc.finalize();
@@ -312,7 +324,8 @@ private:
 	     inlining_ = true, loopRotation_ = true, invariantHoisting_ = true, tailDuplication_ = true,
 	     constantDivision_ = true, ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
-	int64_t chainedCompares_ = 0;
+	bool branchesOnBit_ = false; ///< a `tbz` or `tbnz` was emitted
+	int64_t chainedCompares_ = 0, bitTests_ = 0, rotations_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
 	        hoistedInvariants_ = 0, duplicatedTails_ = 0, fusedSelects_ = 0, constantDivisions_ = 0, convertedIfs_ = 0;
 
@@ -1137,7 +1150,9 @@ private:
 
 	void lowerBitwise(N op, uint32_t id, const nir::Inst& inst) {
 		if (const auto fused = F().fusedCompare[id]; fused != 0) {
-			if ((fused & kNotEmitted) == 0) {
+			if (fused == kRotate) {
+				lowerRotation(id, inst);
+			} else if ((fused & kNotEmitted) == 0) {
 				const auto test = emitCondition(id, false);
 				cc.cset(defGp(id).w(), Imm(static_cast<uint32_t>(test.cond)));
 			}
@@ -1164,6 +1179,17 @@ private:
 		}
 	}
 
+	/// The rotation that `id` and its two shifts are (markRotation).
+	void lowerRotation(uint32_t id, const nir::Inst& inst) {
+		const auto& shift = F().insts[inst.a];
+		const unsigned bits = bitsOf(static_cast<TypeId>(inst.type));
+		const auto amount = static_cast<uint32_t>(*constOf(shift.b) & (bits - 1));
+		const uint32_t right = static_cast<N>(shift.op) == N::Shr ? amount : bits - amount;
+		const Gp source = gp(shift.a);
+		cc.ror(view(defGp(id), bits), view(source, bits), Imm(right));
+		++rotations_;
+	}
+
 	void lowerNot(N op, uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
 		const unsigned ow = opBitsOf(t);
@@ -1179,6 +1205,9 @@ private:
 	// ---- shifts -----------------------------------------------------------------------------------------------
 
 	void lowerShift(N op, uint32_t id, const nir::Inst& inst) {
+		if (F().fusedCompare[id] != 0) {
+			return; // part of a rotation or a bit test
+		}
 		const auto t = static_cast<TypeId>(inst.type);
 		const unsigned bits = bitsOf(t);
 		const unsigned ow = opBitsOf(t);
@@ -1505,9 +1534,173 @@ private:
 		return {Imm(flagsFor(cond, !chained.isAnd)), Imm(static_cast<uint32_t>(compareIf))};
 	}
 
+	/// Whether `r` is computed for `user` alone, in its block, and has not been folded into something else.
+	bool belongsTo(Ref r, uint32_t user) const {
+		return nir::isValueRef(r) && f_->soleUser[r] == user && f_->blockOf[r] == f_->blockOf[user] &&
+		       f_->deferred[r] == 0 && f_->fusedCompare[r] == 0;
+	}
+
+	/// Marks `(x << c) | (x >> (width - c))`, or with `^`, where the right shift is logical: hash functions rotate.
+	void markRotation(uint32_t id, const nir::Inst& inst) {
+		auto& f = F();
+		const auto t = static_cast<TypeId>(inst.type);
+		if (!constFolding_ || (t != TypeId::I32 && t != TypeId::I64) || inst.a == inst.b || !belongsTo(inst.a, id) ||
+		    !belongsTo(inst.b, id)) {
+			return;
+		}
+		const auto &a = f.insts[inst.a], &b = f.insts[inst.b];
+		const bool aIsLeft = static_cast<N>(a.op) == N::Shl;
+		const auto &left = aIsLeft ? a : b, &right = aIsLeft ? b : a;
+		if (static_cast<N>(left.op) != N::Shl || static_cast<N>(right.op) != N::Shr || (right.flags & 1) == 0 ||
+		    left.a != right.a) {
+			return;
+		}
+		const auto up = constOf(left.b), down = constOf(right.b);
+		const unsigned bits = bitsOf(t);
+		if (!up.has_value() || !down.has_value() || (*up & (bits - 1)) + (*down & (bits - 1)) != bits) {
+			return;
+		}
+		f.fusedCompare[inst.a] = f.fusedCompare[inst.b] = kNotEmitted;
+		f.fusedCompare[id] = kRotate;
+	}
+
+	/// The `and` of the bit test that the compare `cmp` emits (markBitTest), or NONE.
+	Ref bitTestOf(const nir::Inst& cmp) const {
+		for (const Ref r : {cmp.a, cmp.b}) {
+			if (nir::isValueRef(r) && f_->fusedCompare[r] == kNotEmitted &&
+			    static_cast<N>(f_->insts[r].op) == N::BAnd) {
+				return r;
+			}
+		}
+		return nir::NONE;
+	}
+
+	/// Marks `(x & m) != 0`, `== 0` and, for a single bit, `== m`: the compare emits the `and` as a `tst`, which writes
+	/// no register, or a branch reads the bit itself (`tbz`). A shift that only moves the bits to the mask goes too.
+	void markBitTest(uint32_t id) {
+		auto& f = F();
+		const auto& cmp = f.insts[id];
+		const auto t = typeOfRef(cmp.a);
+		if (!branchFusion_ || !constFolding_ || (cmp.flags & 7) > 1 || t == TypeId::Bool || t == TypeId::Ptr ||
+		    isFp(t) || nir::isExtension(t)) {
+			return;
+		}
+		const unsigned bits = bitsOf(t);
+		const Ref tested = constOf(cmp.b).has_value() ? cmp.a : cmp.b;
+		const auto expected = constOf(tested == cmp.a ? cmp.b : cmp.a);
+		if (!expected.has_value() || !belongsTo(tested, id) || static_cast<N>(f.insts[tested].op) != N::BAnd) {
+			return;
+		}
+		const auto& both = f.insts[tested];
+		const auto mask = constOf(both.a).has_value() ? constOf(both.a) : constOf(both.b);
+		if (!mask.has_value() && bits < 32) {
+			return; // the bits above the width are garbage in both
+		}
+		if ((*expected & maskOf(bits)) != 0 && (!mask.has_value() || !std::has_single_bit(*mask & maskOf(bits)) ||
+		                                        ((*expected ^ *mask) & maskOf(bits)) != 0)) {
+			return;
+		}
+		f.fusedCompare[tested] = kNotEmitted;
+		for (const Ref shift : {both.a, both.b}) {
+			if (belongsTo(shift, tested) && isTestedShift(f.insts[shift], shift == both.a ? both.b : both.a, bits)) {
+				f.fusedCompare[shift] = kNotEmitted;
+				return;
+			}
+		}
+	}
+
+	/// Whether the test of `shift & other` replaces the shift: `(x >> c) & m` if `m << c` is an immediate and loses no
+	/// bit, and `(1 << n) & x`, which is bit 0 of `x >> n`.
+	bool isTestedShift(const nir::Inst& shift, Ref other, unsigned bits) const {
+		const auto amount = constOf(shift.b);
+		if (static_cast<N>(shift.op) == N::Shl) {
+			return !amount.has_value() && bits >= 32 && constOf(shift.a) == uint64_t {1};
+		}
+		const auto mask = constOf(other);
+		if (static_cast<N>(shift.op) != N::Shr || !mask.has_value() || !amount.has_value()) {
+			return false;
+		}
+		const uint64_t m = *mask & maskOf(bits);
+		const auto count = static_cast<unsigned>(*amount & (bits - 1));
+		const uint64_t moved = (m << count) & maskOf(bits);
+		return moved >> count == m && isLogicalImm(moved, bits == 64 ? 64 : 32);
+	}
+
+	/// Lets the `and` of the bit test `cmp`, and its shift, be computed on their own after all.
+	void unmarkBitTest(const nir::Inst& cmp) {
+		auto& f = F();
+		const Ref both = bitTestOf(cmp);
+		if (both == nir::NONE) {
+			return;
+		}
+		f.fusedCompare[both] = 0;
+		for (const Ref r : {f.insts[both].a, f.insts[both].b}) {
+			if (nir::isValueRef(r)) {
+				f.fusedCompare[r] &= static_cast<uint8_t>(~kNotEmitted);
+			}
+		}
+	}
+
+	/// The bit test that `both`, an `and`, is (markBitTest); it holds if one of the bits is set, or if none is.
+	Test emitBitTest(const nir::Inst& both, bool ifSet, bool allowBitBranch) {
+		++bitTests_;
+		const unsigned bits = bitsOf(static_cast<TypeId>(both.type));
+		const unsigned ow = bits == 64 ? 64 : 32;
+		Ref x = both.a, m = both.b;
+		if (constOf(x).has_value()) {
+			std::swap(x, m);
+		}
+		Gp value;
+		std::optional<uint64_t> mask = constOf(m);
+		for (const Ref r : {both.a, both.b}) {
+			if (!nir::isValueRef(r) || F().fusedCompare[r] != kNotEmitted) {
+				continue;
+			}
+			const auto& shift = F().insts[r];
+			if (const auto amount = constOf(shift.b)) {
+				x = shift.a;
+				*mask <<= *amount & (bits - 1);
+			} else {
+				// (the register form takes the amount modulo the width)
+				const Gp source = gp(r == both.a ? both.b : both.a), count = gp(shift.b);
+				value = cc.newInt64();
+				cc.lsr(view(value, ow), view(source, ow), view(count, ow));
+				mask = 1;
+			}
+			break;
+		}
+		if (!value.isValid()) {
+			value = gp(x);
+		}
+		Test test;
+		test.cond = ifSet ? CC::kNE : CC::kEQ;
+		if (!mask.has_value()) {
+			cc.tst(view(value, ow), view(gp(m), ow));
+			return test;
+		}
+		*mask &= maskOf(bits);
+		if (allowBitBranch && std::has_single_bit(*mask)) {
+			test.bit = static_cast<unsigned>(std::countr_zero(*mask));
+			test.zeroReg = view(value, ow);
+			test.equalZero = !ifSet;
+			++foldedImmediates_;
+		} else if (isLogicalImm(*mask, ow)) {
+			cc.tst(view(value, ow), Imm(*mask));
+			++foldedImmediates_;
+		} else {
+			cc.tst(view(value, ow), view(gpConst(*mask), ow));
+		}
+		return test;
+	}
+
 	/// The compare of `cmp`: flags under a condition, or a register tested against zero for an `eq`/`ne` with zero.
 	Test emitIntegerCompare(const nir::Inst& cmp, bool allowZeroTest, const Chained* chained = nullptr) {
 		unsigned predicate = cmp.flags & 7;
+		if (const Ref both = bitTestOf(cmp); both != nir::NONE) { // (the first of a chain: findChain)
+			const auto expected = constOf(both == cmp.a ? cmp.b : cmp.a);
+			const bool isZero = (*expected & maskOf(bitsOf(typeOfRef(both)))) == 0;
+			return emitBitTest(F().insts[both], (predicate == 0) != isZero, allowZeroTest);
+		}
 		const auto type = typeOfRef(cmp.a);
 		const bool isUnsigned = (cmp.flags & 8) != 0 || type == TypeId::Ptr;
 		const unsigned bits = bitsOf(type);
@@ -1645,9 +1838,13 @@ private:
 	}
 
 	/// The operands of an `and` / `or` in a chain: what comes first, and the compare that is added to it.
+	/// Of two compares a bit test comes first, since there is no conditional one.
 	std::pair<Ref, Ref> chainSides(const nir::Inst& link) const {
-		return static_cast<N>(f_->insts[link.b].op) == N::Cmp ? std::make_pair(link.a, link.b)
-		                                                      : std::make_pair(link.b, link.a);
+		const auto &a = f_->insts[link.a], &b = f_->insts[link.b];
+		const bool isCompare = static_cast<N>(b.op) == N::Cmp;
+		const bool testsFirst =
+		    isCompare && static_cast<N>(a.op) == N::Cmp && bitTestOf(b) != nir::NONE && bitTestOf(a) == nir::NONE;
+		return isCompare && !testsFirst ? std::make_pair(link.a, link.b) : std::make_pair(link.b, link.a);
 	}
 
 	/// Marks the `and` / `or` `id` as conditional compares if its operands are compares, one of them possibly such a
@@ -1670,12 +1867,19 @@ private:
 			f.fusedCompare[inst.a] |= kNotEmitted;
 			f.fusedCompare[inst.b] |= kNotEmitted;
 			f.fusedCompare[id] = kChain;
+			unmarkBitTest(f.insts[chainSides(inst).second]);
 		}
 	}
 
 	void emitBranchOn(const Test& test, bool jumpIfTrue, const Label& target) {
 		if (test.zeroReg.has_value()) {
 			const bool branchIfZero = test.equalZero == jumpIfTrue;
+			if (test.bit.has_value()) {
+				const Imm bit(*test.bit);
+				branchIfZero ? cc.tbz(*test.zeroReg, bit, target) : cc.tbnz(*test.zeroReg, bit, target);
+				branchesOnBit_ = true;
+				return;
+			}
 			branchIfZero ? cc.cbz(*test.zeroReg, target) : cc.cbnz(*test.zeroReg, target);
 			return;
 		}
@@ -1706,13 +1910,18 @@ private:
 		return static_cast<N>(only.op) == N::CondBr && only.a == id ? target.first : nir::NONE;
 	}
 
-	/// Marks the branches that emit their compare themselves; needs `f_` to be the function.
+	/// Marks the branches that emit their compare themselves, and what else several instructions are emitted as; needs
+	/// `f_` to be the function.
 	void markFusedCompares() {
 		auto& f = F();
 		for (uint32_t id = 0; id < f.insts.size(); ++id) {
 			const auto op = static_cast<N>(f.insts[id].op);
 			if ((op == N::And || op == N::Or) && branchFusion_) {
 				findChain(id);
+			} else if (op == N::BOr || op == N::BXor) {
+				markRotation(id, f.insts[id]);
+			} else if (op == N::Cmp) {
+				markBitTest(id);
 			}
 			if (op != N::Cmp && f.fusedCompare[id] != kChain) {
 				continue;
@@ -2223,7 +2432,7 @@ private:
 		}
 		const uint32_t cmpId = block.first + block.count - 2, brId = cmpId + 1;
 		for (uint32_t i = block.first + block.argCount; i < cmpId; ++i) {
-			if (!isComputedAhead(i)) {
+			if (!isComputedAhead(i) && f.fusedCompare[i] != kNotEmitted) { // (the compare emits its bit test)
 				return false;
 			}
 		}

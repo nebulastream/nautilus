@@ -201,6 +201,7 @@ inline std::vector<Config> configs() {
 	         std::pair {"no-loop-rotation", "asmjit.enableLoopRotation"},
 	         std::pair {"no-invariant-hoisting", "asmjit.enableInvariantHoisting"},
 	         std::pair {"no-tail-duplication", "asmjit.enableTailDuplication"},
+	         std::pair {"no-bmi2", "asmjit.enableBmi2"},
 	         std::pair {"no-load-folding", "asmjit.enableLoadFolding"},
 	         std::pair {"no-counter-widening", "asmjit.enableCounterWidening"},
 	         std::pair {"no-constant-division", "asmjit.enableConstantDivision"},

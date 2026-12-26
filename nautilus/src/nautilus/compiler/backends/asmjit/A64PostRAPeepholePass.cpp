@@ -75,6 +75,22 @@ const Label* unconditionalTarget(const InstNode* inst) noexcept {
 	return labelOperand(inst, 0);
 }
 
+/// The branch that is taken when `id`, one on a register or a bit of it, is not; kIdNone for any other instruction.
+InstId invertedBranch(InstId id) noexcept {
+	switch (id) {
+	case Inst::kIdCbz:
+		return Inst::kIdCbnz;
+	case Inst::kIdCbnz:
+		return Inst::kIdCbz;
+	case Inst::kIdTbz:
+		return Inst::kIdTbnz;
+	case Inst::kIdTbnz:
+		return Inst::kIdTbz;
+	default:
+		return Inst::kIdNone;
+	}
+}
+
 /// Rules 2 and 3 (branch simplification) over the whole node list, once.
 /// Returns the number of branches removed.
 int64_t simplifyBranches(BaseBuilder* cb) noexcept {
@@ -102,24 +118,24 @@ int64_t simplifyBranches(BaseBuilder* cb) noexcept {
 		}
 
 		// Rule 3: `b.cond A; b B; A:` -> `b.!cond B; A:`, and likewise for
-		// cbz/cbnz. The `b` is not a branch target itself (it directly follows
+		// cbz/cbnz and tbz/tbnz. The `b` is not a branch target itself (it directly follows
 		// the conditional branch), so folding it into the inverted branch
 		// removes one taken branch from the path that previously went through
 		// it.
 		const InstId realId = BaseInst::extractRealId(inst->id());
 		const arm::CondCode cond = BaseInst::extractARMCondCode(inst->id());
 		const bool isCondBranch = realId == Inst::kIdB && cond != arm::CondCode::kAL && cond != arm::CondCode::kNA;
-		const bool isCompareBranch = realId == Inst::kIdCbz || realId == Inst::kIdCbnz;
-		if ((isCondBranch || isCompareBranch) && next != nullptr && next->isInst()) {
+		const InstId inverted = invertedBranch(realId);
+		if ((isCondBranch || inverted != Inst::kIdNone) && next != nullptr && next->isInst()) {
 			auto* jump = next->as<InstNode>();
-			const uint32_t labelIndex = isCondBranch ? 0 : 1;
+			const uint32_t labelIndex = isCondBranch ? 0 : inst->opCount() - 1;
 			const Label* condTarget = labelOperand(inst, labelIndex);
 			const Label* jumpTarget = unconditionalTarget(jump);
 			if (condTarget != nullptr && jumpTarget != nullptr && isBoundDirectlyAfter(jump, condTarget->id())) {
 				if (isCondBranch) {
 					inst->setId(BaseInst::composeARMInstId(Inst::kIdB, arm::negateCond(cond)));
 				} else {
-					inst->setId(realId == Inst::kIdCbz ? Inst::kIdCbnz : Inst::kIdCbz);
+					inst->setId(inverted);
 				}
 				inst->setOp(labelIndex, *jumpTarget);
 				next = jump->next();

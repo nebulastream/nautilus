@@ -257,6 +257,23 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   - A widening cast emits nothing if its users compute with it and then truncate to the narrow type (`onlyLowBitsUsed`):
     every sum of `int8_t` or `int16_t` in C++ is one of `int`.
   - `sext` of a bool is 0 or -1: what `Fn::extended` says about the register of a bool does not help it.
+- Fourth round, for x86-64 (kernels `caseSumF64` 7x, `selectF64` 7.5x, `unpackBits` 1.3x, `rotateHash` 1.4x; `flagSum` and
+  `validitySum` have two instructions less per iteration, and take as long as before, since their branch is mispredicted):
+  - A select of floats is a mask (`emitSelectMask`, `chooseByMask`): `cmpsd`, or `setcc`+`neg`+`movq` for any other
+    condition. A branch is faster (up to 4x) only if it is predicted and the loop carries the result, so
+    `markFloatSelects` looks for such a cycle (`isCarried`). `select(c, s + x, s)` is `s + select(c, x, -0.0)`, where only
+    the addition waits for the previous iteration (`lowerFactoredSelect`); this is as fast as a predicted branch. Any
+    other operation in the cycle, or a condition that depends on it, keeps the branch (`kBranch`). A cycle of nothing but
+    selects (`last = select(c, x, last)`) stays a mask, up to 1.5x slower than a predicted branch for each of them.
+  - `(x & m) != 0` is a `test`, and `((x >> n) & 1) != 0` a `bt` (`markBitTest`). The compare emits both, so the `and` and
+    the shift are `kNotEmitted`: whatever moves a compare has to keep their operands readable there.
+  - `bt mem, reg` is no `bt reg, reg` with an operand in memory: it takes the amount as an offset that may lie outside of
+    the operand. The allocator must not put a spill slot there (`isBitOffsetInMemory` in `x86rapass.cpp`,
+    `@spilled64left` of `bittests.nir`). Check `rm` of `queryRWInfo` for every instruction that is new to the lowering.
+  - Shifts by a variable amount are `shlx`/`shrx`/`sarx` if the CPU has BMI2 (`bmi2_`): the amount of a legacy shift is in
+    `cl`, whose allocation spilled a loop variable. `asmjit.enableBmi2=false` takes the other path
+    (the `nir-run-asmjit-no-bmi2-*` tests).
+  - Two shifts that are a rotation are one `rol` or `rorx` (`markRotation`).
 - The register allocator (`core/rapass.cpp`, `[Nautilus]`): `buildCFGLoops` weighs a use by the loops around it, else a value
   the innermost loop reads loses its register to one used twice outside. `binPack` asks a map from positions to occupied
   registers which registers are free, for all of them at once. While there are enough registers, those that are copied
@@ -265,6 +282,13 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - `A64NirLowering.cpp` has the compare fusion, if conversion, constant division and the single read of the exception
   frame. An `and` / `or` of compares is a chain of `ccmp` / `fccmp` (`kChain`), of any compares, not only of ranges. The extension of an `i32` index belongs to the address there (`kExtendedIndex`: `[x0, w1, sxtw #3]`), which is
   why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains.
+- Bit tests and rotations on AArch64 (`markBitTest`, `markRotation`; `flagSum` and `validitySum` have one instruction
+  less per iteration, `rotateHash` two):
+  - A branch on one bit is a `tbz` / `tbnz`, any other test a `tst`. There is no conditional `tst`: in a chain of
+    `ccmp` only the first compare is a bit test (`chainSides`), the others compute their `and` (`unmarkBitTest`).
+  - `tbz` reaches 32 KB, the other conditional branches 1 MB, and AsmJit throws `InvalidDisplacement` beyond that.
+    `A64BranchRangeLegalizationPass` rewrites those that may not reach; it has to stay the last pass.
+  - There is no `bt`: `(x >> n) & 1` stays a shift and tests bit 0, and `x & (1 << n)` becomes that.
 - AArch64 code runs in an x86-64 session under QEMU: `apt-get install qemu-user-static g++-14-aarch64-linux-gnu`, a
   toolchain file with `CMAKE_SYSTEM_NAME Linux`, `CMAKE_SYSTEM_PROCESSOR aarch64`, clang-21 with
   `CMAKE_<LANG>_COMPILER_TARGET aarch64-linux-gnu` (C, CXX, ASM), `CMAKE_CXX_FLAGS_INIT
