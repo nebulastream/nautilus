@@ -87,6 +87,7 @@ TEST_CASE("Tiered Compilation Latency Benchmark") {
 				    meter.measure([&registerFn, &backend] {
 					    Options opts;
 					    opts.setOption("engine.backend", backend);
+					    opts.setOption("tbc.mode", std::string("interp"));
 					    auto engine = NautilusEngine(opts);
 					    auto module = engine.createModule();
 					    registerFn(module);
@@ -114,6 +115,7 @@ TEST_CASE("Tiered Execution Throughput Benchmark") {
 		    .operator=([&backend](Catch::Benchmark::Chronometer meter) {
 			    Options opts;
 			    opts.setOption("engine.backend", backend);
+			    opts.setOption("tbc.mode", std::string("interp"));
 			    auto engine = NautilusEngine(opts);
 			    auto module = engine.createModule();
 			    module.registerFunction<val<int32_t>(val<int32_t>)>("f", benchAddOne);

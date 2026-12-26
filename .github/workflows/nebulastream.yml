@@ -177,7 +177,7 @@ jobs:
         # support every type NebulaStream's aggregations and joins use yet.
         if: ${{ !cancelled() }}
         run: |
-          for options in "engine.backend=asmjit" "engine.backend=tbc" "engine.backend=tbc;tbc.mode=jit" "engine.backend=cpp"; do
+          for options in "engine.backend=asmjit" "engine.backend=tbc;tbc.mode=interp" "engine.backend=tbc;tbc.mode=jit" "engine.backend=cpp"; do
             echo "::group::systests with $options"
             docker exec -e NAUTILUS_OPTIONS="$options" "$CONTAINER" ctest --test-dir build --no-tests=error -j "$(nproc)" \
               -L Systest -E interpreter --output-on-failure --timeout 4800

@@ -193,11 +193,9 @@ void captureReproducer(const Config& config, bool legacyTracer, const Kernel& ke
 	Reproducer reproducer;
 	reproducer.backend = config.backend;
 	const bool chain = config.backend == "nir-tbc" || config.backend == "nir-tbc-jit";
-	if (chain || config.backend == "tbc-jit") {
+	if (chain || config.backend == "tbc" || config.backend == "tbc-jit") {
 		reproducer.backend = "tbc";
-		if (config.backend != "nir-tbc") {
-			options.setOption("tbc.mode", std::string("jit"));
-		}
+		options.setOption("tbc.mode", std::string(config.backend.ends_with("-jit") ? "jit" : "interp"));
 	} else if (config.promotes) {
 		// tier 0 is a peer of its own, and the peers are checked in order: what is left to disagree is tier 1
 #if defined(ENABLE_MLIR_BACKEND)

@@ -38,15 +38,17 @@ function(nautilus_nir_run_tests directory)
     foreach (file ${NIR_RUN_TESTS})
         get_filename_component(name ${file} NAME_WE)
         add_test(NAME nir-run-tbc-${name}
-                COMMAND nautilus-nir-run --backend=tbc ${file})
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp ${file})
         add_test(NAME nir-run-tbc-switch-${name}
-                COMMAND nautilus-nir-run --backend=tbc --option=tbc.dispatch=switch ${file})
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=tbc.dispatch=switch ${file})
         # the same files with every optional pass of the NIR pipeline on (M3.8): the directives must still hold
         add_test(NAME nir-run-tbc-optional-${name}
-                COMMAND nautilus-nir-run --backend=tbc --option=ir.inline=true --option=ir.enableLICM=true
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
+                --option=ir.enableLICM=true
                 --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} --option=simd.isa=scalar ${file})
         add_test(NAME nir-run-tbc-calls-${name}
-                COMMAND nautilus-nir-run --backend=tbc --option=ir.inline=true --option=ir.enableLICM=true
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
+                --option=ir.enableLICM=true
                 ${NIR_RUN_VECTORIZE} --option=simd.isa=calls ${file})
         if (ENABLE_C_BACKEND AND TARGET dyncall_s)
             add_test(NAME nir-run-cpp-${name}

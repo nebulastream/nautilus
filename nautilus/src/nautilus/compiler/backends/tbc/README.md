@@ -1,16 +1,18 @@
 # TBC — Threaded Bytecode Interpreter Backend
 
 `tbc` is a from-scratch bytecode interpreter backend built for high execution
-performance and portability. It runs on x86-64 and ARM64 (Linux/macOS) and, in
-its default execution mode, generates **no machine code at runtime**: build it
-with `ENABLE_FFI_CLOSURES` and it allocates no executable memory at all, so it
-also works on platforms that forbid runtime code generation (iOS).
+performance and portability. It runs on x86-64 and ARM64 (Linux/macOS). The
+interpreter generates **no machine code at runtime**: build it with
+`ENABLE_FFI_CLOSURES`, select `tbc.mode = interp` (or build without
+`ENABLE_TBC_JIT`), and it allocates no executable memory at all, so it also
+works on platforms that forbid runtime code generation (iOS).
 
 Select it with `options.setOption("engine.backend", "tbc")`. It is built when
 `ENABLE_TBC_BACKEND` is on (default, dependent on `ENABLE_TRACING`).
 
-On top of the interpreter, tbc has an opt-in **copy-and-patch JIT** execution
-mode (`tbc.mode = jit`, see [jit/](#copy-and-patch-jit-tbcmode--jit)) that
+On top of the interpreter, tbc has a **copy-and-patch JIT** execution mode
+(`tbc.mode`, see [jit/](#copy-and-patch-jit-tbcmode--jit)), the default where
+the build and the system support it, that
 stitches pre-compiled per-opcode machine-code stencils into executable memory,
 which removes the dispatch and keeps the hot values in machine registers. It
 shares the bytecode and the lowering with the interpreter.
@@ -264,11 +266,12 @@ does not cross one (the JCC erratum).
 The code goes into one executable span (asmjit's `JitAllocator`/`VirtMem` own
 W^X, MAP_JIT, and icache flushing).
 
-- **Modes**: `tbc.mode = interp` (default) | `jit` (strict: throws when this
-  build cannot execute stitched code, so tests never silently run the wrong
-  engine) | `auto` (jit when available, interpreter otherwise). Availability
+- **Modes**: `tbc.mode = auto` (default: jit when available, interpreter
+  otherwise) | `jit` (strict: throws when stitched code cannot run, so tests
+  never silently run the wrong engine) | `interp`. Availability
   requires a generated stencil table for the target, a Clang 19+ host build
-  (the entry shim calls through a `preserve_none` pointer), and no ASan.
+  (the entry shim calls through a `preserve_none` pointer), no ASan, and a
+  system that gives the process executable memory.
 - **Calls**: an internal `CALL` is a machine call, so that returns are
   predicted; the frame of the callee is at a fixed distance on the VM stack,
   and the callee checks that it fits. The machine stack grows by at most a

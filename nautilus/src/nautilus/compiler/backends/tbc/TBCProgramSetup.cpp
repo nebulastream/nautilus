@@ -38,21 +38,21 @@ const char* dispatchModeName(DispatchMode mode) {
 	return "unknown";
 }
 
-/// Execution mode: `interp` (default) runs the dispatch-loop interpreter;
-/// `jit` stitches copy-and-patch code and fails fast when this build cannot
-/// (so tests never silently pass on the wrong engine); `auto` uses the JIT
-/// when available and degrades to the interpreter otherwise.
+/// Execution mode: `auto` (default) stitches copy-and-patch code when this
+/// build and system can run it and degrades to the interpreter otherwise;
+/// `jit` fails fast instead (so tests never silently pass on the wrong
+/// engine); `interp` runs the dispatch-loop interpreter.
 enum class ExecutionMode : uint8_t { Interp, Jit, Auto };
 
 ExecutionMode executionModeOf(const engine::Options& options) {
-	const auto name = options.getOptionOrDefault<std::string>("tbc.mode", "interp");
+	const auto name = options.getOptionOrDefault<std::string>("tbc.mode", "auto");
 	if (name == "jit") {
 		return ExecutionMode::Jit;
 	}
-	if (name == "auto") {
-		return ExecutionMode::Auto;
+	if (name == "interp") {
+		return ExecutionMode::Interp;
 	}
-	return ExecutionMode::Interp;
+	return ExecutionMode::Auto;
 }
 } // namespace
 

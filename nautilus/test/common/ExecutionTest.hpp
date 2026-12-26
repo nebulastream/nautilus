@@ -89,15 +89,15 @@ inline engine::NautilusEngine makeEngine(const std::string& backend, const Optio
 		options.setOption("engine.backend", std::string("nirtbc"));
 		options.setOption("tracing.nirTracer", false);
 		options.setOption("tracing.nirChain", true);
-		if (backend == "nir-tbc-jit") {
-			options.setOption("tbc.mode", std::string("jit"));
-		}
+		options.setOption("tbc.mode", std::string(backend == "nir-tbc-jit" ? "jit" : "interp"));
 	} else if (backend == "legacy-tbc" || backend == "legacy-asmjit") {
 		// the 0.3 pipeline: the 0.3 tracer and the IR passes
 		options.setOption("engine.backend", backend.substr(std::string("legacy-").size()));
 		options.setOption("tracing.nirTracer", false);
+		options.setOption("tbc.mode", std::string("interp"));
 	} else {
 		options.setOption("engine.backend", backend);
+		options.setOption("tbc.mode", std::string("interp")); // "tbc-jit" is the other mode
 	}
 	applyIrVerifyEnvHook(options);
 	if (tweak) {
