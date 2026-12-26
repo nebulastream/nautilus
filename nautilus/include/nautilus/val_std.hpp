@@ -29,7 +29,7 @@
  * | Copy construction          | Yes       | `memcpy` for trivially-copyable; otherwise `invoke`|
  * | Copy assignment            | Yes       | same as copy construction                          |
  * | Move construction          | Yes       | Transfers the underlying alloca; no new allocation |
- * | Move assignment            | Yes       | Destroys the LHS storage, then transfers from RHS  |
+ * | Move assignment            | Yes       | `memcpy` for trivially-copyable; otherwise see rule 6 |
  * | Destruction                | Yes       | Non-trivial dtor forwarded through `invoke()`      |
  * | Field read  (`get`)        | Yes       | Returns `val<F&>` for arithmetic/pointer fields    |
  * | Field write (`set`)        | Yes       | Accepts what converts to `F`: val, element or plain |
@@ -70,7 +70,14 @@
  *    (`Engine::Compile`/`CompiledFunction::operator()`). Constructing a `val<ClassType>`
  *    outside an engine call will trigger an assertion failure.
  *
- * 6. **No virtual dispatch inside traced code**: Virtual method calls are not tracked by the
+ * 6. **Moved-from objects**: a move construction transfers the storage, so the source has none. It
+ *    can be destroyed or assigned to; reading or writing its fields would access the object it was
+ *    moved to. A move assignment of a type that is not trivially copyable destroys the target and
+ *    transfers the storage too. It must not move an object from the body of a traced loop to one that
+ *    outlives the iteration (`best = std::move(candidate)`): the next iteration constructs its object
+ *    in the same stack slot. Copy it instead.
+ *
+ * 7. **No virtual dispatch inside traced code**: Virtual method calls are not tracked by the
  *    tracer. Use `invoke()` with a non-virtual free function or lambda instead.
  *
  * ## Usage example
@@ -108,10 +115,12 @@
 #pragma once
 
 #include "nautilus/function.hpp"
+#include "nautilus/static.hpp"
 #include "nautilus/val_base.hpp"
 #include "nautilus/val_concepts.hpp"
 #include "nautilus/val_memcpy.hpp"
 #include <concepts>
+#include <cstdint>
 #include <cstring>
 #include <type_traits>
 #include <utility>
@@ -254,6 +263,16 @@ private:
 		new (ptr) ValueType(args...);
 	}
 
+	// Constructs the copy of other in the storage that was just allocated for this object.
+	void copy_into_new_storage(const val<ValueType>& other) {
+		if constexpr (std::is_trivially_copyable_v<ValueType>) {
+			nautilus::memcpy(value_ptr, other.value_ptr, sizeof(ValueType));
+		} else {
+			invoke(copy_construct, value_ptr, other.value_ptr);
+		}
+		register_destructor();
+	}
+
 	// Releases the resources owned by value_ptr (traced destruct + heap free in
 	// interpreter mode) unless this object has been moved-from. Used by both
 	// the destructor and move assignment.
@@ -291,12 +310,7 @@ public:
 	// Copy-constructs from another val<ValueType>.
 	// Trivially-copyable types use a traced memcpy; others use copy_construct via invoke().
 	val(const val<ValueType>& other) : value_ptr(details::nautilus_alloca<ValueType>()) {
-		if constexpr (std::is_trivially_copyable_v<ValueType>) {
-			nautilus::memcpy(value_ptr, other.value_ptr, sizeof(ValueType));
-		} else {
-			invoke(copy_construct, value_ptr, other.value_ptr);
-		}
-		register_destructor();
+		copy_into_new_storage(other);
 	}
 
 	// Move-constructs from another val<ValueType>.
@@ -334,7 +348,18 @@ public:
 
 	// Copy-assigns from another val<ValueType>.
 	// Trivially-copyable types use a traced memcpy; others use copy_assign via invoke().
+	//
+	// An object that was moved from has no storage any more: the pointer still leads to the one of the object it was
+	// moved to. It gets a new storage, holding a copy.
 	val<ValueType>& operator=(const val<ValueType>& other) {
+		if (moved_) {
+			if (std::addressof(other) != this) {
+				value_ptr = details::nautilus_alloca<ValueType>();
+				copy_into_new_storage(other);
+				moved_ = false;
+			}
+			return *this;
+		}
 		if constexpr (std::is_trivially_copyable_v<ValueType>) {
 			nautilus::memcpy(value_ptr, other.value_ptr, sizeof(ValueType));
 		} else {
@@ -344,7 +369,13 @@ public:
 	}
 
 	// Move-assigns from another val<ValueType>.
-	// Releases this object's storage, then transfers ownership of other's storage.
+	//
+	// A trivially copyable type is copied into the storage of this object, as C++ does. Taking over the storage of a
+	// source that lives in the body of a traced loop would be wrong: a stack slot belongs to the place that allocates
+	// it, so the next iteration constructs its object in the storage this one would still use.
+	//
+	// Any other type releases this object's storage, then transfers ownership of other's storage. So does an object
+	// that was moved from, which has no storage to copy into; std::swap ends up here twice.
 	//
 	// Unlike the move constructor, `value_ptr` keeps its own SSA identity here:
 	// the assignment is a traced store into this object's existing pointer slot,
@@ -357,6 +388,17 @@ public:
 	val<ValueType>& operator=(val<ValueType>&& other) noexcept {
 		if (std::addressof(other) == this) {
 			return *this;
+		}
+		if constexpr (std::is_trivially_copyable_v<ValueType>) {
+			if (!moved_) {
+#ifdef ENABLE_TRACING
+				// An algorithm like std::vector::erase moves all its elements from one call site, in a loop the tracer
+				// does not see: the pair of objects tells the copies apart.
+				static_val<uint64_t> objects =
+				    (uint64_t {value_ptr.getState().ref} << 32) | uint64_t {other.value_ptr.getState().ref};
+#endif
+				return *this = std::as_const(other);
+			}
 		}
 		release_storage();
 		value_ptr = other.value_ptr;
