@@ -135,6 +135,15 @@ public:
 		return *this = val<ValueType>(static_cast<ValueType>(static_cast<OtherType>(other)));
 	}
 
+	/// Assignment of an element of another type, `x = shorts[i]`: loads it and converts it as in C++. One of the same
+	/// type converts to val<ValueType> by itself.
+	template <typename OtherType>
+	    requires(std::is_arithmetic_v<std::remove_cvref_t<OtherType>> &&
+	             !std::is_same_v<std::remove_cv_t<OtherType>, ValueType>)
+	val<ValueType>& operator=(const val<OtherType&>& other) {
+		return *this = static_cast<val<ValueType>>(static_cast<val<std::remove_cv_t<OtherType>>>(other));
+	}
+
 	/// Type conversion operator. Casts to compatible arithmetic types with tracing.
 	template <typename OtherType>
 	    requires std::is_convertible_v<ValueType, OtherType>

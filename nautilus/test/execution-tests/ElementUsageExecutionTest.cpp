@@ -5,6 +5,7 @@
 #include "nautilus/select.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
+#include "nautilus/val_enum.hpp"
 #include "nautilus/val_ptr.hpp"
 #ifdef ENABLE_TRACING
 #include "nautilus/CompilableFunction.hpp"
@@ -405,6 +406,69 @@ TEST_CASE("Elements: arguments of a call", "[element]") {
 		int32_t pointee = 9;
 		const int32_t* e = &pointee;
 		CHECK(f(a.data(), &b, &c, &d, &e) == combine(a[0], b, c, d, e) + combine(a[1], b, c, d, e));
+	});
+}
+
+TEST_CASE("Elements: assigned to a val of another type", "[element]") {
+	int8_t bytes[] = {-128, 127, -1};
+	uint32_t words[] = {0, 0xFFFFFFFFu, 300};
+	double doubles[] = {-2.75, 0.0, 1e9};
+	bool flags[] = {false, true, true};
+	testing::forEachBackend([&](NautilusEngine& engine) {
+		auto widened = engine.registerFunction(+[](val<int8_t*> p, val<int32_t> i) {
+			val<int64_t> x = 5;
+			x = p[i];
+			return x;
+		});
+		auto narrowed = engine.registerFunction(+[](val<const uint32_t*> p, val<int32_t> i) {
+			val<uint8_t> x = uint8_t {5};
+			x = p[i];
+			return x;
+		});
+		auto truncated = engine.registerFunction(+[](val<double*> p, val<int32_t> i) {
+			val<int32_t> x = 5;
+			x = p[i];
+			return x;
+		});
+		auto fromBool = engine.registerFunction(+[](val<bool*> p, val<int32_t> i) {
+			val<float> x = 5.0f;
+			x = p[i];
+			return x;
+		});
+		for (int32_t i = 0; i < 3; ++i) {
+			CHECK(widened(bytes, i) == int64_t {bytes[i]});
+			CHECK(narrowed(words, i) == static_cast<uint8_t>(words[i]));
+			CHECK(truncated(doubles, i) == static_cast<int32_t>(doubles[i]));
+			CHECK(fromBool(flags, i) == static_cast<float>(flags[i]));
+		}
+	});
+}
+
+TEST_CASE("Elements: enums and conditions of select", "[element]") {
+	enum class State : int32_t { Open = 1, Done = 2 };
+	int32_t numbers[] = {0, 5};
+	State states[] = {State::Open, State::Done};
+	testing::forEachBackend([&](NautilusEngine& engine) {
+		auto elements = engine.registerFunction(+[](val<int32_t*> c, val<State*> p) {
+			val<State> chosen = select(c[0], p[0], p[1]);
+			return static_cast<val<int32_t>>(chosen);
+		});
+		CHECK(elements(&numbers[0], states) == 2);
+		CHECK(elements(&numbers[1], states) == 1);
+		auto enumerator = engine.registerFunction(+[](val<bool> c, val<State*> p) {
+			val<State> chosen = select(c, State::Done, p[0]);
+			return static_cast<val<int32_t>>(chosen);
+		});
+		CHECK(enumerator(true, states) == 2);
+		CHECK(enumerator(false, states) == 1);
+		auto constOperands = engine.registerFunction(+[](val<int32_t> x, val<int32_t*> p) {
+			const val<int32_t> value = x;
+			const auto element = p[1];
+			const val<bool> condition = x < 3;
+			return select(condition, element, value);
+		});
+		CHECK(constOperands(1, numbers) == 5);
+		CHECK(constOperands(9, numbers) == 9);
 	});
 }
 

@@ -328,6 +328,12 @@ public:
 		return *this;
 	}
 
+	/// Assignment of a static_val: that of its value, as a native value.
+	template <typename OtherType>
+	val<bool>& operator=(const static_val<OtherType>& other) {
+		return *this = val<bool>(static_cast<bool>(static_cast<OtherType>(other)));
+	}
+
 	/// Converts this val<bool> to an arithmetic val: 1 if true, 0 if false.
 	///
 	/// Traced as a SELECT of two constants, not as a branch, so it is a data operation in the trace.

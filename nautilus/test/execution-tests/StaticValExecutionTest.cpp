@@ -321,4 +321,22 @@ TEST_CASE("static_val: assignment to a val") {
 	CHECK(nautilus::details::RawValueResolver<float>::getRawValue(rounded) == 16777216.0f);
 }
 
+TEST_CASE("static_val: assigned to a val<bool>", "[static]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		auto last = engine.registerFunction(+[](val<bool> x) {
+			for (static_val<int> i = 2; i >= 0; --i) {
+				x = i;
+			}
+			return x;
+		});
+		CHECK(last(true) == false);
+		auto assigned = engine.registerFunction(+[](val<bool> x) {
+			static_val<bool> on = true;
+			x = on;
+			return x;
+		});
+		CHECK(assigned(false) == true);
+	});
+}
+
 } // namespace nautilus::engine
