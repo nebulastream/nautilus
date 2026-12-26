@@ -109,7 +109,7 @@ std::vector<Entry> entries() {
 
 /// The golden dump of @p name. The dumps are written on a platform with a signed char, and constDataString returns a
 /// char: where char is unsigned (AArch64 Linux), the result is zero-extended.
-std::string goldenDump(const std::string& name) {
+[[maybe_unused]] std::string goldenDump(const std::string& name) {
 	auto golden = readFile(goldenPath(name));
 	if (std::is_unsigned_v<char> && name == "constDataString") {
 		const std::string signedResult = "-> i8 sext";
