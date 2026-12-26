@@ -254,6 +254,18 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   - A widening cast emits nothing if its users compute with it and then truncate to the narrow type (`onlyLowBitsUsed`):
     every sum of `int8_t` or `int16_t` in C++ is one of `int`.
   - `sext` of a bool is 0 or -1: what `Fn::extended` says about the register of a bool does not help it.
+- Fourth round, x86-64 only (kernels `caseSumF64` 7x, `selectF64` 7.5x, `unpackBits` 1.3x, `rotateHash` 1.4x; `flagSum` and
+  `validitySum` have two instructions less per iteration, and take as long as before, since their branch is mispredicted):
+  - A select of floats is a mask (`emitSelectMask`, `chooseByMask`): `cmpsd`, or `setcc`+`neg`+`movq` for any other
+    condition. A branch is faster (2.5x at most) only if it is predicted and the loop carries the result.
+  - `(x & m) != 0` is a `test`, and `((x >> n) & 1) != 0` a `bt` (`markBitTest`). The compare emits both, so the `and` and
+    the shift are `kNotEmitted`: whatever moves a compare has to keep their operands readable there.
+  - `bt mem, reg` is no `bt reg, reg` with an operand in memory: it takes the amount as an offset that may lie outside of
+    the operand. The allocator must not put a spill slot there (`isBitOffsetInMemory` in `x86rapass.cpp`,
+    `@spilled64left` of `bittests.nir`). Check `rm` of `queryRWInfo` for every instruction that is new to the lowering.
+  - Shifts by a variable amount are `shlx`/`shrx`/`sarx` if the CPU has BMI2 (`bmi2_`): the amount of a legacy shift is in
+    `cl`, whose allocation spilled a loop variable. To test the other path, set `bmi2_` to false; no option does.
+  - Two shifts that are a rotation are one `rol` or `rorx` (`markRotation`).
 - The register allocator (`core/rapass.cpp`, `[Nautilus]`): `buildCFGLoops` weighs a use by the loops around it, else a value
   the innermost loop reads loses its register to one used twice outside. `binPack` asks a map from positions to occupied
   registers which registers are free, for all of them at once. While there are enough registers, those that are copied
@@ -261,7 +273,8 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   moved to a register with room for both. Its cost is most of a compile: check both `loop-diff.py` and callgrind.
 - `A64NirLowering.cpp` has the compare fusion, if conversion, constant division and the single read of the exception
   frame. An `and` / `or` of compares is a chain of `ccmp` / `fccmp` (`kChain`), of any compares, not only of ranges. The extension of an `i32` index belongs to the address there (`kExtendedIndex`: `[x0, w1, sxtw #3]`), which is
-  why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains.
+  why it needs no extended loop counters. Not mirrored: block threading, the `lea` rule, constant add chains, bit
+  tests (`tst`, `tbz`), rotations (`ror`).
 - AArch64 code runs in an x86-64 session under QEMU: `apt-get install qemu-user-static g++-14-aarch64-linux-gnu`, a
   toolchain file with `CMAKE_SYSTEM_NAME Linux`, `CMAKE_SYSTEM_PROCESSOR aarch64`, clang-21 with
   `CMAKE_<LANG>_COMPILER_TARGET aarch64-linux-gnu` (C, CXX, ASM), `CMAKE_CXX_FLAGS_INIT

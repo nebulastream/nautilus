@@ -436,6 +436,18 @@ val<int64_t> loadMix(val<int32_t*> w, val<int64_t*> q, val<double*> d, val<int32
 }
 
 // `if`s whose sides are a cheap operation or nothing.
+// tests of a mask, of a bit of a loaded value, and of a bit that a variable amount picks; the last `and` has another
+// user
+val<uint64_t> bitTests(val<uint64_t> x, val<uint64_t> n, val<uint32_t*> flags) {
+	val<uint64_t> r = select((x & uint64_t {6}) != uint64_t {0}, x, n);
+	if ((flags[0] & uint32_t {256}) == uint32_t {0}) {
+		r = r + invoke(+[](uint64_t v) noexcept { return v * 3; }, n);
+	}
+	r = r ^ select(((x >> n) & uint64_t {1}) == uint64_t {1}, val<uint64_t>(uint64_t {77}), x);
+	val<uint64_t> kept = x & uint64_t {8};
+	return r + select(kept != uint64_t {0}, n, x) + kept;
+}
+
 // two rotations, and two shifts that are none
 val<uint64_t> rotations(val<uint64_t> x, val<uint32_t> y) {
 	val<uint64_t> h = (x << uint64_t {31}) | (x >> uint64_t {33});
@@ -1271,6 +1283,26 @@ TEST_CASE("AsmJit if conversion: counters and differential correctness") {
 }
 
 #if defined(__x86_64__) || defined(_M_X64)
+TEST_CASE("AsmJit bit tests: counters and differential correctness") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableBranchFusion", true).registerFunction(bitTests);
+	auto off = makeAsmJitOptionEngine("asmjit.enableBranchFusion", false).registerFunction(bitTests);
+	for (uint64_t x : {uint64_t {0}, uint64_t {1}, uint64_t {4}, uint64_t {8}, uint64_t {1} << 63, ~uint64_t {0}}) {
+		for (uint64_t n : {uint64_t {0}, uint64_t {2}, uint64_t {63}}) {
+			for (uint32_t flag : {0u, 256u, ~256u}) {
+				uint64_t r = (x & 6) != 0 ? x : n;
+				r += (flag & 256) == 0 ? n * 3 : 0;
+				r ^= ((x >> n) & 1) == 1 ? 77 : x;
+				r += ((x & 8) != 0 ? n : x) + (x & 8);
+				INFO("bitTests x=" << x << " n=" << n << " flag=" << flag);
+				REQUIRE(on(x, n, &flag) == r);
+				REQUIRE(off(x, n, &flag) == r);
+			}
+		}
+	}
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.bitTests") == 3);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.bitTests") == nullptr);
+}
+
 TEST_CASE("AsmJit rotations: counters and differential correctness") {
 	auto on = makeAsmJitOptionEngine("asmjit.enableConstFolding", true).registerFunction(rotations);
 	auto off = makeAsmJitOptionEngine("asmjit.enableConstFolding", false).registerFunction(rotations);

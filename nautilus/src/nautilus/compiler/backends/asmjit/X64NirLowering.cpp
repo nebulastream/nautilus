@@ -198,7 +198,9 @@ struct Fn {
 	std::vector<uint32_t> foldRoot;    ///< for a kFoldedAdd value: the value its chain of constant adds starts from
 	std::vector<uint32_t> soleUser;    ///< for a value with one use: the instruction that uses it
 	std::vector<uint8_t> fusedLoad;    ///< a cast whose load already widened the value
-	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare
+	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare; also
+	                                   ///< kNotEmitted on the `and` and the shift of a bit test, and the shifts of a
+	                                   ///< rotation (kRotate)
 	std::vector<uint8_t> extended;     ///< kSignExtended or kZeroExtended: what the register of a narrow value holds
 	std::vector<uint32_t> counters;    ///< block arguments that a widening cast reads
 	std::vector<uint32_t> conditions;  ///< the compares, `and` and `or`, in order
@@ -277,6 +279,7 @@ public:
 		if (statistics_ != nullptr && branchFusion_) {
 			statistics_->add("asmjit.lowering.fusedBranches", fusedBranches_);
 			statistics_->add("asmjit.lowering.rangeChecks", rangeChecks_);
+			statistics_->add("asmjit.lowering.bitTests", bitTests_);
 		}
 		if (statistics_ != nullptr && constFolding_) {
 			statistics_->add("asmjit.lowering.foldedImmediates", foldedImmediates_);
@@ -360,7 +363,7 @@ private:
 	     inlining_ = true, loopRotation_ = true, invariantHoisting_ = true, loadFolding_ = true,
 	     counterWidening_ = true, constantDivision_ = true, ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
-	int64_t foldedUpdates_ = 0, rangeChecks_ = 0, rotations_ = 0;
+	int64_t foldedUpdates_ = 0, rangeChecks_ = 0, bitTests_ = 0, rotations_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
 	        hoistedInvariants_ = 0, fusedSelects_ = 0, foldedLoads_ = 0, wideCounters_ = 0, constantDivisions_ = 0,
 	        convertedIfs_ = 0;
@@ -1884,7 +1887,7 @@ private:
 	void lowerShift(N op, uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
 		if (F().fusedCompare[id] != 0) {
-			return; // part of a rotation
+			return; // part of a rotation or a bit test
 		}
 		const unsigned bits = bitsOf(t);
 		const unsigned ow = opBitsOf(t);
@@ -2444,9 +2447,145 @@ private:
 		}
 	}
 
+	/// Marks `(x & m) != 0`, `== 0` and, for a single bit, `== m`: the compare emits the `and` as a `test`, which
+	/// writes no register. If the mask picks one bit by a shift, `(x >> n) & 1` or `x & (1 << n)`, the shift goes too.
+	void markBitTest(uint32_t id) {
+		auto& f = F();
+		const auto& cmp = f.insts[id];
+		const auto t = typeOfRef(cmp.a);
+		if (!branchFusion_ || !constFolding_ || (cmp.flags & 7) > 1 || t == TypeId::Bool || t == TypeId::Ptr ||
+		    isFp(t) || nir::isExtension(t)) {
+			return;
+		}
+		const unsigned bits = bitsOf(t);
+		const uint64_t all = extendBits(~uint64_t {0}, bits, false);
+		const Ref tested = constOf(cmp.b).has_value() ? cmp.a : cmp.b;
+		const auto expected = constOf(tested == cmp.a ? cmp.b : cmp.a);
+		if (!expected.has_value() || !belongsTo(tested, id) || static_cast<N>(f.insts[tested].op) != N::BAnd) {
+			return;
+		}
+		const auto& both = f.insts[tested];
+		const auto mask = constOf(both.a).has_value() ? constOf(both.a) : constOf(both.b);
+		if ((*expected & all) != 0 &&
+		    (!mask.has_value() || !std::has_single_bit(*mask & all) || ((*expected ^ *mask) & all) != 0)) {
+			return;
+		}
+		f.fusedCompare[tested] = kNotEmitted;
+		for (const Ref shift : {both.a, both.b}) {
+			if (belongsTo(shift, tested) && isTestedShift(f.insts[shift], shift == both.a ? both.b : both.a, bits)) {
+				f.fusedCompare[shift] = kNotEmitted;
+				return;
+			}
+		}
+	}
+
+	/// Whether `shift & other` picks bits of the shifted value that a test finds where they are: `(x >> n) & 1` and
+	/// `(1 << n) & x`, whose amount the hardware takes modulo 32 or 64, and `(x >> c) & m` if no bit of `m << c` is
+	/// lost.
+	bool isTestedShift(const nir::Inst& shift, Ref other, unsigned bits) const {
+		const auto amount = constOf(shift.b);
+		if (static_cast<N>(shift.op) == N::Shl) {
+			return !amount.has_value() && bits >= 32 && constOf(shift.a) == uint64_t {1};
+		}
+		const auto mask = constOf(other);
+		if (static_cast<N>(shift.op) != N::Shr || !mask.has_value()) {
+			return false;
+		}
+		if (!amount.has_value()) {
+			return bits >= 32 && *mask == 1;
+		}
+		const uint64_t m = extendBits(*mask, bits, false);
+		const auto count = static_cast<unsigned>(*amount & (bits - 1));
+		return extendBits(m << count, bits, false) >> count == m;
+	}
+
+	/// The flags of the bit test that `both`, an `and`, is (markBitTest); returns the condition under which a bit is
+	/// set.
+	CondCode emitBitTest(const nir::Inst& both) {
+		++bitTests_;
+		const unsigned bits = bitsOf(static_cast<TypeId>(both.type));
+		Ref x = both.a, m = both.b;
+		if (constOf(x).has_value()) {
+			std::swap(x, m);
+		}
+		unsigned moved = 0; // the mask belongs this many bits further up
+		for (const Ref r : {both.a, both.b}) {
+			if (!nir::isValueRef(r) || F().fusedCompare[r] != kNotEmitted) {
+				continue;
+			}
+			const auto& shift = F().insts[r];
+			const bool isLeft = static_cast<N>(shift.op) == N::Shl;
+			if (const auto amount = constOf(shift.b)) {
+				moved = static_cast<unsigned>(*amount & (bits - 1));
+				x = shift.a;
+				break;
+			}
+			const Gp value = gp(isLeft ? (r == both.a ? both.b : both.a) : shift.a);
+			cc.bt(view(value, bits), view(gp(shift.b), bits));
+			return CondCode::kC;
+		}
+		const auto c = constOf(m);
+		if (!c.has_value()) {
+			const Gp other = view(gp(isFoldedLoad(x) ? m : x), bits);
+			if (const Ref load = isFoldedLoad(x) ? x : m; isFoldedLoad(load)) {
+				cc.test(takeLoad(load), other);
+			} else {
+				cc.test(other, view(gp(m), bits));
+			}
+			return CondCode::kNotZero;
+		}
+		++foldedImmediates_;
+		const uint64_t mask = extendBits(*c << moved, bits, false);
+		const bool isSigned32 = static_cast<int64_t>(mask) >= INT32_MIN && static_cast<int64_t>(mask) < 0;
+		if (isFoldedLoad(x)) { // (of a mask that is an immediate: foldsIntoTest)
+			Mem mem = takeLoad(x);
+			if (mask <= 0xFF) {
+				mem.setSize(1);
+				cc.test(mem, static_cast<int8_t>(mask));
+			} else {
+				cc.test(mem, static_cast<int32_t>(mask));
+			}
+			return CondCode::kNotZero;
+		}
+		const Gp value = gp(x);
+		if (mask <= 0xFF) {
+			cc.test(value.r8(), static_cast<int8_t>(mask));
+		} else if (mask <= UINT32_MAX) {
+			cc.test(value.r32(), static_cast<int32_t>(mask));
+		} else if (isSigned32) {
+			cc.test(value.r64(), static_cast<int32_t>(mask));
+		} else if (std::has_single_bit(mask)) {
+			cc.bt(value.r64(), static_cast<uint32_t>(std::countr_zero(mask)));
+			return CondCode::kC;
+		} else {
+			cc.test(value.r64(), gpConst(mask));
+		}
+		return CondCode::kNotZero;
+	}
+
+	/// Whether the bit test `both` can read its operand, a load of type `t`, from memory.
+	bool foldsIntoTest(const nir::Inst& both, uint32_t load, TypeId t) const {
+		const auto mask = constOf(both.a == load ? both.b : both.a);
+		if (!mask.has_value()) {
+			return true;
+		}
+		const uint64_t m = extendBits(*mask, bitsOf(t), false);
+		// (a 16-bit immediate stalls the decoder)
+		return m <= 0xFF || (bitsOf(t) == 32) || (bitsOf(t) == 64 && m <= INT32_MAX);
+	}
+
 	/// The flag-setting half of an integer compare at its own width; returns the condition under which it holds.
 	CondCode emitIntegerCompare(const nir::Inst& cmp) {
 		unsigned predicate = cmp.flags & 7;
+		for (const Ref r : {cmp.a, cmp.b}) {
+			if (nir::isValueRef(r) && F().fusedCompare[r] == kNotEmitted &&
+			    static_cast<N>(F().insts[r].op) == N::BAnd) {
+				const auto expected = constOf(r == cmp.a ? cmp.b : cmp.a);
+				const bool wantsZero = extendBits(*expected, bitsOf(typeOfRef(r)), false) == 0;
+				const auto isSet = emitBitTest(F().insts[r]);
+				return (predicate == 0) == wantsZero ? negateCond(isSet) : isSet;
+			}
+		}
 		const auto type = typeOfRef(cmp.a);
 		const bool isUnsigned = (cmp.flags & 8) != 0 || type == TypeId::Ptr;
 		const unsigned bits = bitsOf(type);
@@ -2523,7 +2662,9 @@ private:
 	void markFusedCompares() {
 		auto& f = F();
 		for (const uint32_t id : f.conditions) {
-			if (static_cast<N>(f.insts[id].op) != N::Cmp && branchFusion_) {
+			if (static_cast<N>(f.insts[id].op) == N::Cmp) {
+				markBitTest(id);
+			} else if (branchFusion_) {
 				findRangeCheck(id);
 			}
 			if (const auto branch = fusedCondBrOf(id); branch != nir::NONE) {
@@ -3187,9 +3328,21 @@ private:
 		const Ref other = u.a == id ? u.b : u.a;
 		uint32_t position = user;
 		switch (op) {
+		case N::BAnd:
+			if (f.fusedCompare[user] == kNotEmitted) {
+				// a bit test, which its compare emits, or what emits that
+				position = f.soleUser[user];
+				if ((f.fusedCompare[position] & kNotEmitted) != 0) {
+					position = f.soleUser[position];
+				}
+				if (position == nir::NONE || f.blockOf[position] != f.blockOf[id] || !foldsIntoTest(u, id, t)) {
+					return false;
+				}
+				break;
+			}
+			[[fallthrough]];
 		case N::Add:
 		case N::Mul:
-		case N::BAnd:
 		case N::BOr:
 		case N::BXor:
 		case N::Sub:
@@ -3542,7 +3695,7 @@ private:
 		}
 		const uint32_t cmpId = block.first + block.count - 2, brId = cmpId + 1;
 		for (uint32_t i = block.first + block.argCount; i < cmpId; ++i) {
-			if (!isComputedAhead(i)) {
+			if (!isComputedAhead(i) && f.fusedCompare[i] != kNotEmitted) { // (the compare emits its bit test)
 				return false;
 			}
 		}
