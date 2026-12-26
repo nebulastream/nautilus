@@ -22,10 +22,22 @@ val<int32_t> myFunction(val<int32_t> x, val<int32_t> y) {
 
 The `invoke()` function:
 
-- Takes a function pointer and `val<T>` arguments
+- Takes a function pointer and `val<T>` or literal arguments
 - Records the call in the execution trace
 - Returns `val<R>` wrapping the result
 - At runtime, calls the native function directly
+
+The arguments convert to the parameter types as in C++: a `val<int32_t>` passed for a `double` or an `int8_t` is cast, an element `p[i]` is loaded, and a literal becomes a constant of the parameter's type. The same holds for `function()`, `memberFunc()`, function pointer values and `NautilusFunction`. A `val<E>` of an enum also passes for a parameter of the enum's underlying type and the other way round.
+
+```cpp
+double half(double x) {
+    return x / 2;
+}
+
+val<double> halves(val<int32_t> x) {
+    return invoke(half, x) + invoke(half, 3);
+}
+```
 
 ## Void Functions
 

@@ -7,10 +7,11 @@
 #include "nautilus/effects.hpp"                 // declare<...>
 #include "nautilus/function.hpp"                // getArgumentReferences
 #include "nautilus/val_func.hpp"                // val<R(*)(Args...)>
-#include <functional>                           // std::invoke
+#include <functional> // std::invoke
 #include <optional>
 #include <source_location>
 #include <string>
+#include <tuple>
 #include <type_traits> // std::is_void_v, std::invoke_result_t
 #include <unordered_map>
 #include <utility> // std::forward, std::move
@@ -54,6 +55,27 @@ struct nautilus_function_traits<void (*)(Args...), void> {
 template <typename F>
 struct nautilus_function_traits<F, std::void_t<decltype(std::function(std::declval<F>()))>>
     : nautilus_function_traits<decltype(std::function(std::declval<F>()))> {};
+
+/// The parameter types of a callable, deduced as those of the function that is compiled for it.
+template <typename F>
+struct nautilus_parameters : nautilus_parameters<decltype(std::function(std::declval<F>()))> {};
+template <typename R, typename... Parameters>
+struct nautilus_parameters<std::function<R(Parameters...)>> {
+	using type = std::type_identity<std::tuple<Parameters...>>;
+};
+
+/// An argument of a call of a traced function that takes a @p Parameter: a val of the type of the parameter, or the
+/// argument itself if it has that type.
+template <typename Parameter, typename Argument>
+decltype(auto) nautilusArgument(Argument&& argument) {
+	if constexpr (std::is_same_v<Parameter, std::remove_cvref_t<Argument>>) {
+		return std::forward<Argument>(argument);
+	} else if constexpr (is_val_type<Parameter>) {
+		return details::callArgument<details::wrapped_type_t<Parameter>>(std::forward<Argument>(argument));
+	} else {
+		return static_cast<Parameter>(std::forward<Argument>(argument));
+	}
+}
 
 } // namespace detail
 
@@ -144,46 +166,15 @@ public:
 		return *this;
 	}
 
+	/// The arguments are vals or literals and convert to the parameter types as in C++.
 	template <class... Args>
-	    requires std::invocable<F&, Args...>
+	    requires std::invocable<F&, details::loaded_t<Args>...>
 	decltype(auto) operator()(Args&&... args) {
 		if constexpr ((details::is_ref_val<Args> || ...)) {
 			return (*this)(details::loadReference(std::forward<Args>(args))...);
+		} else {
+			return call(std::forward<Args>(args)...);
 		}
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			auto functionArgumentReferences = getArgumentReferences(std::forward<Args>(args)...);
-			FunctionAttributes attrs = hasDeclaration_ ? declared_ : FunctionAttributes {};
-			attrs.noUnwind = attrs.noUnwind || std::is_nothrow_invocable_v<F&, Args...>;
-
-			if constexpr (std::is_void_v<std::invoke_result_t<F&, Args...>>) {
-				if (attrs.noUnwind) {
-					tracing::traceNautilusCall(&definition_, fwrapper, Type::v, functionArgumentReferences, attrs);
-				} else {
-					tracing::traceNautilusCallWithExceptionHandling(&definition_, fwrapper, Type::v,
-					                                                functionArgumentReferences, attrs);
-				}
-				return;
-			} else {
-				using R = std::invoke_result_t<F&, Args...>;
-				if (attrs.noUnwind) {
-					auto resultRef = tracing::traceNautilusCall(&definition_, fwrapper,
-					                                            tracing::TypeResolver<typename R::raw_type>::to_type(),
-					                                            functionArgumentReferences, attrs);
-					return R(resultRef);
-				} else {
-					auto resultRef = tracing::traceNautilusCallWithExceptionHandling(
-					    &definition_, fwrapper, tracing::TypeResolver<typename R::raw_type>::to_type(),
-					    functionArgumentReferences, attrs);
-					return R(resultRef);
-				}
-			}
-		}
-#endif
-		// Execute the actual function
-		using Result = std::invoke_result_t<F&, Args...>;
-		return details::callAsFunction(
-		    [&]() -> Result { return static_cast<Result>(std::invoke(f_, std::forward<Args>(args)...)); });
 	}
 
 	const std::string& name() const noexcept {
@@ -212,6 +203,44 @@ public:
 	}
 
 private:
+	/// Calls with arguments that are no element references.
+	template <typename... Args>
+	decltype(auto) call(Args&&... args) {
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			using Result = std::invoke_result_t<F&, Args...>;
+			FunctionAttributes attrs = hasDeclaration_ ? declared_ : FunctionAttributes {};
+			attrs.noUnwind = attrs.noUnwind || std::is_nothrow_invocable_v<F&, Args...>;
+			return [&]<typename... Parameters>(std::type_identity<std::tuple<Parameters...>>) -> Result {
+				return traceCall<Result>(attrs, detail::nautilusArgument<Parameters>(std::forward<Args>(args))...);
+			}(typename detail::nautilus_parameters<F>::type {});
+		}
+#endif
+		// Execute the actual function
+		using Result = std::invoke_result_t<F&, Args...>;
+		return details::callAsFunction(
+		    [&]() -> Result { return static_cast<Result>(std::invoke(f_, std::forward<Args>(args)...)); });
+	}
+
+#ifdef ENABLE_TRACING
+	/// Records the call with arguments that have the types of the parameters.
+	template <typename Result, typename... Args>
+	Result traceCall(const FunctionAttributes& attrs, const Args&... args) {
+		const auto references = getArgumentReferences(args...);
+		const auto trace = [&](Type type) -> tracing::TypedValueRef& {
+			return attrs.noUnwind ? tracing::traceNautilusCall(&definition_, fwrapper, type, references, attrs)
+			                      : tracing::traceNautilusCallWithExceptionHandling(&definition_, fwrapper, type,
+			                                                                        references, attrs);
+		};
+		if constexpr (std::is_void_v<Result>) {
+			trace(Type::v);
+		} else {
+			tracing::TypedValueRef result = trace(tracing::TypeResolver<typename Result::raw_type>::to_type());
+			return Result(result);
+		}
+	}
+#endif
+
 	// Trampoline for non-tracing mode: a static function pointer that forwards
 	// raw arguments to f_ via val<T> implicit conversions.
 	template <typename RawFP>

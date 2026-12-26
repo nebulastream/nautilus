@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/call_arguments.hpp"
 #include "nautilus/common/DeclarationChecks.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/common/FunctionAttributes.hpp"
@@ -11,35 +12,6 @@
 #include <utility>
 
 namespace nautilus {
-
-namespace details {
-template <typename T>
-struct is_ref_val_type : std::false_type {};
-
-template <typename T>
-struct is_ref_val_type<val<T&>> : std::true_type {};
-
-/// True for a val<T&>, e.g. the element reference `ptr[i]` returns.
-template <typename T>
-concept is_ref_val = is_ref_val_type<std::remove_cvref_t<T>>::value;
-
-/// Loads a val<T&> call argument into a val<T>; any other argument is passed through. The trace state of a val<T&> is
-/// the address it refers to, so a call traced with it would hand the callee that address instead of the element
-/// (#525). Call operators route their arguments through this before tracing the call.
-template <typename Argument>
-decltype(auto) loadReference(Argument&& argument) {
-	if constexpr (is_ref_val<Argument>) {
-		return val<typename std::remove_cvref_t<Argument>::baseType>(argument);
-	} else {
-		return std::forward<Argument>(argument);
-	}
-}
-} // namespace details
-
-template <typename... ValueArguments>
-auto getArgumentReferences(const ValueArguments&... arguments) {
-	return std::vector<tracing::TypedValueRef> {details::StateResolver<const ValueArguments&>::getState(arguments)...};
-}
 
 /// `NoUnwind` is a compile-time counterpart to `FunctionAttributes::noUnwind`: it is `true` only
 /// for the `invoke()`/`function()` overloads that take a genuinely `noexcept`-qualified function
@@ -58,73 +30,15 @@ public:
 	    : fnAttrs(fnAttrs), fnptr(fnptr) {
 	}
 
+	/// The arguments are vals or literals and convert to the parameter types as in C++.
 	template <typename... FunctionArgumentsRaw>
-	    requires(!std::is_void_v<R>)
+	    requires(sizeof...(FunctionArgumentsRaw) == sizeof...(FunctionArguments))
 	auto operator()(FunctionArgumentsRaw&&... args) {
 		if constexpr ((details::is_ref_val<FunctionArgumentsRaw> || ...)) {
 			return (*this)(details::loadReference(std::forward<FunctionArgumentsRaw>(args))...);
+		} else {
+			return call(details::callArgument<FunctionArguments>(std::forward<FunctionArgumentsRaw>(args))...);
 		}
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			auto functionArgumentReferences = getArgumentReferences(std::forward<FunctionArgumentsRaw>(args)...);
-			if (void* checkThunk = declarationCheckThunk()) {
-				// engine.checkDeclarations: the declaration is verified on every call instead of relied on
-				auto& resultRef = tracing::traceCallWithExceptionHandling(
-				    reinterpret_cast<void*>(fnptr), tracing::TypeResolver<R>::to_type(), functionArgumentReferences,
-				    checkedAttributes(), checkThunk);
-				return val<R>(resultRef);
-			}
-			if constexpr (NoUnwind) {
-				auto& resultRef =
-				    tracing::traceCall(reinterpret_cast<void*>(fnptr), tracing::TypeResolver<R>::to_type(),
-				                       functionArgumentReferences, fnAttrs);
-				return val<R>(resultRef);
-			} else {
-				auto& resultRef =
-				    fnAttrs.noUnwind
-				        ? tracing::traceCall(reinterpret_cast<void*>(fnptr), tracing::TypeResolver<R>::to_type(),
-				                             functionArgumentReferences, fnAttrs)
-				        : tracing::traceCallWithExceptionHandling(
-				              reinterpret_cast<void*>(fnptr), tracing::TypeResolver<R>::to_type(),
-				              functionArgumentReferences, fnAttrs,
-				              reinterpret_cast<void*>(&compiler::captureThrowingCall<R, FunctionArguments...>));
-				return val<R>(resultRef);
-			}
-		}
-#endif
-		return val<R>(fnptr(
-		    details::RawValueResolver<FunctionArguments>::getRawValue(std::forward<FunctionArgumentsRaw>(args))...));
-	}
-
-	template <typename... FunctionArgumentsRaw>
-	    requires std::is_void_v<R>
-	void operator()(FunctionArgumentsRaw&&... args) {
-		if constexpr ((details::is_ref_val<FunctionArgumentsRaw> || ...)) {
-			return (*this)(details::loadReference(std::forward<FunctionArgumentsRaw>(args))...);
-		}
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			auto functionArgumentReferences = getArgumentReferences(std::forward<FunctionArgumentsRaw>(args)...);
-			if (void* checkThunk = declarationCheckThunk()) {
-				tracing::traceCallWithExceptionHandling(reinterpret_cast<void*>(fnptr), Type::v,
-				                                        functionArgumentReferences, checkedAttributes(), checkThunk);
-				return;
-			}
-			if constexpr (NoUnwind) {
-				tracing::traceCall(reinterpret_cast<void*>(fnptr), Type::v, functionArgumentReferences, fnAttrs);
-			} else {
-				if (fnAttrs.noUnwind) {
-					tracing::traceCall(reinterpret_cast<void*>(fnptr), Type::v, functionArgumentReferences, fnAttrs);
-				} else {
-					tracing::traceCallWithExceptionHandling(
-					    reinterpret_cast<void*>(fnptr), Type::v, functionArgumentReferences, fnAttrs,
-					    reinterpret_cast<void*>(&compiler::captureThrowingCall<void, FunctionArguments...>));
-				}
-			}
-			return;
-		}
-#endif
-		(fnptr(details::RawValueResolver<FunctionArguments>::getRawValue(std::forward<FunctionArgumentsRaw>(args))...));
 	}
 
 	template <is_integral... FunctionArgumentsRaw>
@@ -133,6 +47,47 @@ public:
 	}
 
 private:
+	/// Calls with arguments that have the types of the parameters.
+	template <typename... Arguments>
+	auto call(const Arguments&... args) {
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			auto& resultRef = traceCall(getArgumentReferences(args...));
+			if constexpr (std::is_void_v<R>) {
+				(void) resultRef;
+				return;
+			} else {
+				return details::callResult<R>(resultRef);
+			}
+		}
+#endif
+		if constexpr (std::is_void_v<R>) {
+			fnptr(details::RawValueResolver<FunctionArguments>::getRawValue(args)...);
+		} else {
+			return val<R>(fnptr(details::RawValueResolver<FunctionArguments>::getRawValue(args)...));
+		}
+	}
+
+#ifdef ENABLE_TRACING
+	tracing::TypedValueRef& traceCall(const std::vector<tracing::TypedValueRef>& arguments) const {
+		const Type resultType = details::callResultType<R>();
+		auto* target = reinterpret_cast<void*>(fnptr);
+		if (void* checkThunk = declarationCheckThunk()) {
+			// engine.checkDeclarations: the declaration is verified on every call instead of relied on
+			return tracing::traceCallWithExceptionHandling(target, resultType, arguments, checkedAttributes(),
+			                                               checkThunk);
+		}
+		if constexpr (!NoUnwind) {
+			if (!fnAttrs.noUnwind) {
+				return tracing::traceCallWithExceptionHandling(
+				    target, resultType, arguments, fnAttrs,
+				    reinterpret_cast<void*>(&compiler::captureThrowingCall<R, FunctionArguments...>));
+			}
+		}
+		return tracing::traceCall(target, resultType, arguments, fnAttrs);
+	}
+#endif
+
 	/// The checking thunk of a declared call while `engine.checkDeclarations` is on
 	/// (nautilus/common/DeclarationChecks), null for a call that is not declared, has nothing to verify, or when the
 	/// checks are off.
