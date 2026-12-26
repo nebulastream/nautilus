@@ -22,9 +22,10 @@ func pressa @recursiveHelper : (i32 sext, i32 sext) -> i32 sext {
   %3 = cmp.le.s %1, %2
   [4] condbr %3, ^b1, ^b2 prob 2147483647
 ^b1:
-  [5] ret %0
+  %5 = var %0
+  [6] ret %5
 ^b2:
-  %6 = var 1:i32
-  %7 = add %0, %6
-  [8] ret %7
+  %7 = var 1:i32
+  %8 = add %0, %7
+  [9] ret %8
 }

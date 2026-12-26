@@ -97,6 +97,8 @@ struct RecordMeta {
 	uint8_t flags = 0;
 	/// The block the record is in. Updated for the moved tail of a split.
 	uint32_t block = 0;
+	/// For the first record of an operation: a hash of its operands (NirTracer::checkOperands), 0 if it has none.
+	uint32_t operands = 0;
 };
 
 struct FlatBlock {

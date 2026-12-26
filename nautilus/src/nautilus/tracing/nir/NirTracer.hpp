@@ -143,6 +143,12 @@ private:
 	bool isFollowing();
 	/// Takes the next operation from the recording.
 	TypedValueRef& follow();
+	/// The same, and compares @p operands (a function that returns their hash) with the recorded ones after a merge.
+	template <typename Operands>
+	TypedValueRef& follow(Operands&& operands);
+	/// Fails (NAUT-T006) if @p operation was recorded with other operands than those with the hash @p operands: the
+	/// merge would drop the ones of this path.
+	void checkOperands(uint32_t operation, uint32_t operands);
 	/// The pass reached recorded operations (`FlatTrace::checkTag` merged). True if it follows them from here to the
 	/// next open branch (`PathExplorer`); otherwise the pass is over, and paused.
 	bool continueAfterMerge();
@@ -154,8 +160,9 @@ private:
 	Snapshot branchSnapshot(bool needed);
 	/// The direction of the branch that a followed path reached; none if the pass ended there.
 	std::optional<bool> followBranch(const Snapshot& tag);
-	template <typename OnCreation>
-	TypedValueRef& traceOperation(OnCreation&& onCreation);
+	/// @p operands returns the hash of the operands (`checkOperands`).
+	template <typename Operands, typename OnCreation>
+	TypedValueRef& traceOperation(Operands&& operands, OnCreation&& onCreation);
 	/// The snapshot of the operation being recorded: a frame walk and a hash of the static and alive values. An
 	/// optimistic scope (explicit constructs, 01 §5.2) records its operations without one, which is a snapshot with no
 	/// tag; @p force takes it anyway, for the constructs and regions that are memo keys.
@@ -329,6 +336,8 @@ private:
 	bool unwindPaused_ = false;
 	/// `tracing.continueAfterMerge` (on the session's tracer).
 	bool continueAfterMerge_ = true;
+	/// `tracing.checkOperands` (on the session's tracer).
+	bool checkOperands_ = true;
 	bool unwindEnabled_ = false;
 	bool unwindThrown_ = false;
 

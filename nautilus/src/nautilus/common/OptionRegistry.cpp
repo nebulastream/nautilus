@@ -49,6 +49,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"tracing.nirChain", OptionType::Bool, "false", false, {}},
 	    {"tracing.nirTracer", OptionType::Bool, "true", false, {}},
 	    {"tracing.continueAfterMerge", OptionType::Bool, "true", false, {}},
+	    {"tracing.checkOperands", OptionType::Bool, "true", false, {}},
 	    {"tracing.unwindPausedPasses", OptionType::Bool, "false", false, {}},
 	    {"tracing.forceConstructRestarts", OptionType::Bool, "false", false, {}},
 	    {"tracing.diagnostics.maxPasses", OptionType::Int, "256", false, {}},

@@ -59,6 +59,24 @@ val<int32_t> countdown() {
 }
 ```
 
+## Other Operators
+
+Every operator of `T` works on a `static_val<T>`, with another `static_val` or a native value of any arithmetic type.
+The operators follow C++: the result is a native value of the type that `T` gives (`static_val<uint8_t>(200) + 100` is
+the `int` 300), and nothing is recorded in the trace. The compound assignments return the `static_val`.
+
+```cpp
+for (static_val<int64_t> i = 1; i < 100; i *= 2) { sum += i; }
+for (static_val<size_t> i = 8; i != 0; i -= 2) { sum += i; }
+```
+
+With a `val<T>` operand, the result is a `val`, as with any native value. A `static_val` can be assigned to a `val`, not
+a `val` to a `static_val`: its value is not known at trace time.
+
+Copy a `static_val` only to read it. The copy is not part of the state that tells the iterations of an unrolled loop
+apart, so a loop that counts with it fails with `NAUT-T001`; start such a counter from the native value, as in
+`static_val<int> j = (int) i;`.
+
 ## Mixing Static and Dynamic Loops
 
 Static and dynamic loops can be freely combined:

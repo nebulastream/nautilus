@@ -251,9 +251,9 @@ uint64_t ClosureArgs::next(Type type) {
 	// must consume them in declaration order.
 	switch (type) {
 	case Type::b:
-		// dyncall's dcbArgBool returns DCbool (int); mask to the low byte
-		// before converting to bool -- see Dyncall::callB.
-		return slotOf((dcbArgBool(args_) & 0xFF) != 0);
+		// Read as a char: callers only set the low byte, and Apple arm64 packs a bool on the stack into one byte, where
+		// dcbArgBool takes the four of an int.
+		return slotOf(dcbArgChar(args_) != 0);
 	case Type::i8:
 		return slotOf(static_cast<int8_t>(dcbArgChar(args_)));
 	case Type::i16:

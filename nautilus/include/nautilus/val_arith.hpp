@@ -84,8 +84,10 @@ public:
 	val(const val<ValueType>& other) : state(tracing::traceCopy(other.state)), value(other.value) {
 	}
 
-	/// Move constructor. Moves value and tracing state.
-	val(val<ValueType>&& other) noexcept : state(std::move(other.state)), value(std::move(other.value)) {
+	/// Move constructor. Copies the traced value: the source stays a variable that can be assigned again (std::swap
+	/// does), and an assignment is recorded on its reference, which must not be the one of this value too. Not
+	/// noexcept, since recording an operation can throw.
+	val(val<ValueType>&& other) : state(tracing::traceCopy(other.state)), value(other.value) {
 	}
 
 	/// Tracing constructor. Creates from TypedValueRef for internal use.
@@ -127,6 +129,21 @@ public:
 		return *this;
 	}
 
+	/// Assignment of a static_val: that of its value, converted to ValueType as in C++.
+	template <typename OtherType>
+	val<ValueType>& operator=(const static_val<OtherType>& other) {
+		return *this = val<ValueType>(static_cast<ValueType>(static_cast<OtherType>(other)));
+	}
+
+	/// Assignment of an element of another type, `x = shorts[i]`: loads it and converts it as in C++. One of the same
+	/// type converts to val<ValueType> by itself.
+	template <typename OtherType>
+	    requires(std::is_arithmetic_v<std::remove_cvref_t<OtherType>> &&
+	             !std::is_same_v<std::remove_cv_t<OtherType>, ValueType>)
+	val<ValueType>& operator=(const val<OtherType&>& other) {
+		return *this = static_cast<val<ValueType>>(static_cast<val<std::remove_cv_t<OtherType>>>(other));
+	}
+
 	/// Type conversion operator. Casts to compatible arithmetic types with tracing.
 	template <typename OtherType>
 	    requires std::is_convertible_v<ValueType, OtherType>
@@ -152,6 +169,17 @@ public:
 #endif
 		}
 		return val<OtherType>(reinterpret_cast<OtherType>(static_cast<uintptr_t>(value)));
+	}
+
+	/// Converts to a native bool: a traced branch on `x != 0`, as in C++ (NaN is true, -0.0 is false).
+	///
+	/// Explicit: conditions (`if`, `while`, `for`, `?:`) convert, every other conversion needs a `static_cast<bool>`.
+	/// `!`, `&&` and `||` do not convert, they are operators on `val<bool>` (see below). To test a value without a
+	/// branch, convert it to a `val<bool>`.
+	explicit operator bool() const
+	    requires(!std::is_same_v<ValueType, bool>)
+	{
+		return static_cast<bool>(*this != static_cast<ValueType>(0));
 	}
 
 	/// Prefix increment operator.
@@ -364,6 +392,21 @@ DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(>>, shr, RSH, NAUTILUS_EVAL_SHR, Sh
 DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH, NAUTILUS_EVAL_SHL, ShiftOperandType, ShiftOperandType,
                                              convert_value)
 
+constexpr bool isOrder(tracing::Op op) {
+	return op == tracing::LT || op == tracing::LTE || op == tracing::GT || op == tracing::GTE;
+}
+
+/// The order of two bools, false < true, as a logical operation: a backend has no ordered comparison of bools.
+template <tracing::Op Comparison>
+tracing::TypedValueRef traceBoolOrder(const tracing::TypedValueRef& left, const tracing::TypedValueRef& right) {
+	constexpr bool negatesLeft = Comparison == tracing::LT || Comparison == tracing::LTE;
+	constexpr auto combine = Comparison == tracing::LT || Comparison == tracing::GT ? tracing::AND : tracing::OR;
+	const tracing::TypedValueRefHolder negated =
+	    tracing::traceUnaryOp(tracing::NOT, Type::b, negatesLeft ? left : right);
+	return negatesLeft ? tracing::traceBinaryOp(combine, Type::b, negated, right)
+	                   : tracing::traceBinaryOp(combine, Type::b, left, negated);
+}
+
 /// Binary operator helper for comparison operations (no promotion)
 #define DEFINE_BINARY_OPERATOR_HELPER(OP, OP_NAME, OP_TRACE, RES_TYPE)                                                 \
 	template <typename LHS, typename RHS>                                                                              \
@@ -378,6 +421,11 @@ DEFINE_BINARY_OPERATOR_HELPER_WITH_PROMOTION(<<, shl, LSH, NAUTILUS_EVAL_SHL, Sh
 		auto&& rValue = cast_value<RHS, commonType>(std::forward<RHS>(right));                                         \
                                                                                                                        \
 		if SHOULD_TRACE () {                                                                                           \
+			if constexpr (std::is_same_v<commonType, bool> && isOrder(tracing::OP_TRACE)) {                            \
+				auto order = traceBoolOrder<tracing::OP_TRACE>(StateResolver<decltype(lValue)>::getState(lValue),      \
+				                                               StateResolver<decltype(rValue)>::getState(rValue));     \
+				return val<RES_TYPE>(order);                                                                           \
+			}                                                                                                          \
 			auto tc = tracing::traceBinaryOp(tracing::OP_TRACE, tracing::TypeResolver<RES_TYPE>::to_type(),            \
 			                                 StateResolver<decltype(lValue)>::getState(lValue),                        \
 			                                 StateResolver<decltype(rValue)>::getState(rValue));                       \
@@ -575,39 +623,99 @@ auto& operator%=(val<LHS>& left, RHS right) {
 }
 
 template <typename LHS, typename RHS>
-    requires(is_integral<LHS> && (is_integral_val<RHS> || convertible_to_integral<RHS>) )
+    requires(is_integral<LHS> &&
+             (is_integral_val<RHS> || convertible_to_integral<RHS> || requires(val<LHS>& l, RHS r) { l = l | r; }))
 auto& operator|=(val<LHS>& left, RHS right) {
 	left = left | right;
 	return left;
 }
 
 template <typename LHS, typename RHS>
-    requires(is_integral<LHS> && (is_integral_val<RHS> || convertible_to_integral<RHS>) )
+    requires(is_integral<LHS> &&
+             (is_integral_val<RHS> || convertible_to_integral<RHS> || requires(val<LHS>& l, RHS r) { l = l ^ r; }))
 auto& operator^=(val<LHS>& left, RHS right) {
 	left = left ^ right;
 	return left;
 }
 
 template <typename LHS, typename RHS>
-    requires(is_integral<LHS> && (is_integral_val<RHS> || convertible_to_integral<RHS>) )
+    requires(is_integral<LHS> &&
+             (is_integral_val<RHS> || convertible_to_integral<RHS> || requires(val<LHS>& l, RHS r) { l = l & r; }))
 auto& operator&=(val<LHS>& left, RHS right) {
 	left = left & right;
 	return left;
 }
 
 template <typename LHS, typename RHS>
-    requires(is_integral<LHS> && (is_integral_val<RHS> || convertible_to_integral<RHS>) )
+    requires(is_integral<LHS> &&
+             (is_integral_val<RHS> || convertible_to_integral<RHS> || requires(val<LHS>& l, RHS r) { l = l << r; }))
 auto& operator<<=(val<LHS>& left, RHS right) {
 	left = left << right;
 	return left;
 }
 
 template <typename LHS, typename RHS>
-    requires(is_integral<LHS> && (is_integral_val<RHS> || convertible_to_integral<RHS>) )
+    requires(is_integral<LHS> &&
+             (is_integral_val<RHS> || convertible_to_integral<RHS> || requires(val<LHS>& l, RHS r) { l = l >> r; }))
 auto& operator>>=(val<LHS>& left, RHS right) {
 	left = left >> right;
 	return left;
 }
+
+namespace details {
+
+/// A val<T> of an arithmetic type other than bool.
+template <typename T>
+struct is_number_val : std::false_type {};
+template <typename T>
+struct is_number_val<val<T>> : std::bool_constant<is_arithmetic<T> && !std::is_same_v<T, bool>> {};
+
+/// The other operand of `&&` and `||`: a value that is a val<bool> or can be one, or that C++ takes for a bool there.
+template <typename T>
+concept logical_operand = std::is_convertible_v<T, val<bool>> || std::is_constructible_v<bool, T>;
+
+/// A val<bool> is taken as it is: a copy would be an operation of the trace.
+template <logical_operand T>
+decltype(auto) toLogicalOperand(const T& value) {
+	if constexpr (std::is_same_v<T, val<bool>>) {
+		return (value);
+	} else if constexpr (std::is_convertible_v<const T&, val<bool>>) {
+		return static_cast<val<bool>>(value);
+	} else {
+		return val<bool>(static_cast<bool>(value));
+	}
+}
+
+template <typename LHS, typename RHS>
+concept number_logical_operands = (is_number_val<LHS>::value && logical_operand<const RHS&>) ||
+                                  (is_number_val<RHS>::value && logical_operand<const LHS&>);
+
+} // namespace details
+
+// Logical operators with a val of a number. They convert their operands to val<bool> and stay data operations. Without
+// these overloads, the built-in operators would convert the operands to a native bool, which is a branch of the trace.
+template <typename T>
+    requires(details::is_number_val<val<T>>::value)
+auto inline operator!(const val<T>& value) {
+	return !details::toLogicalOperand(value);
+}
+
+// See val_bool.hpp: with ENABLE_SHORT_CIRCUIT_BOOL, && and || are the built-in operators.
+#ifndef ENABLE_SHORT_CIRCUIT_BOOL
+
+template <typename LHS, typename RHS>
+    requires(details::number_logical_operands<LHS, RHS>)
+auto inline operator&&(const LHS& left, const RHS& right) {
+	return details::toLogicalOperand(left) && details::toLogicalOperand(right);
+}
+
+template <typename LHS, typename RHS>
+    requires(details::number_logical_operands<LHS, RHS>)
+auto inline operator||(const LHS& left, const RHS& right) {
+	return details::toLogicalOperand(left) || details::toLogicalOperand(right);
+}
+
+#endif // !ENABLE_SHORT_CIRCUIT_BOOL
 
 // Bitwise NOT for integral types. Promotes as in C++: `~` of a val<uint16_t> or a val<bool> is a val<int>.
 template <is_integral_val LHS>

@@ -124,6 +124,32 @@ val<int32_t> conditionalReturn(val<int32_t> value) {
 }
 ```
 
+## Selecting a Value Without a Branch
+
+`select(condition, a, b)` from `nautilus/select.hpp` is the conditional operator without control flow: it records one operation and no paths. Both operands are evaluated. As with `?:`, the result has the common type of the operands, one of which can be a literal, an element `p[i]` or `nullptr`.
+
+```cpp
+#include <nautilus/select.hpp>
+
+val<int64_t> clampToZero(val<int64_t> x) {
+    return select(x < 0, 0, x);
+}
+```
+
+A native `c ? x : y` works where its value initializes a `val`. As an operand it does not, because it only picks which of
+the two variables the operation refers to, and both paths share the operation. The compilation fails with `NAUT-T006`:
+
+```cpp
+val<int64_t> picked(val<bool> c, val<int64_t> x, val<int64_t> y) {
+    // return 1 + (c ? x : y);      // NAUT-T006
+    val<int64_t> value = c ? x : y; // a copy, or select(c, x, y)
+    return 1 + value;
+}
+```
+
+The check does not see a reference such as `const auto& r = c ? x : y` that is used only in the body of a `region()` or an
+explicit construct, because that body is traced once.
+
 ## How It Works
 
 When a `val<bool>` is converted to `bool` inside an if-statement, the tracer intercepts the conversion through `operator bool()`. The tracing system then uses symbolic execution to explore both branches of the conditional:
@@ -194,7 +220,9 @@ construct and one per operation outside the constructs (`tracing.snapshots`), an
 - If every path through an `If` leaves, the code after the `If` is unreachable: it does not run either.
 
 **Values leave a construct through `val`s declared outside it**, as with `region()`: a `val` created inside an arm or a
-body must not outlive it.
+body must not outlive it. This includes the elements of a `std::vector<val<T>>` that grows in there: the vector moves
+them, and a moved `val` is a new one, created in the body (`NAUT-T004`). `reserve` the capacity before the construct, or
+let the vector grow outside it.
 
 **Without the NIR tracer.** Without tracing the lambdas run natively, and with the 0.3 tracer
 (`tracing.nirTracer=false`) the constructs trace as the native control flow they stand for. The exits work the same way

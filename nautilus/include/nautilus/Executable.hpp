@@ -71,7 +71,7 @@ public:
 	 */
 	template <typename R, typename... Args>
 	class Invocable {
-		using FunctionType = R(Args...);
+		using FunctionType = R(generated_code_argument_t<Args>...);
 		std::variant<FunctionType*, std::unique_ptr<GenericInvocable>> func;
 		ExceptionPropagationMode exceptionMode = ExceptionPropagationMode::NativeUnwind;
 
@@ -265,9 +265,9 @@ public:
 				if (std::holds_alternative<FunctionType*>(func)) {
 					auto fptr = std::get<FunctionType*>(func);
 					if constexpr (!std::is_void_v<R>) {
-						return fptr(std::forward<Args>(arguments)...);
+						return fptr(static_cast<generated_code_argument_t<Args>>(arguments)...);
 					} else {
-						fptr(std::forward<Args>(arguments)...);
+						fptr(static_cast<generated_code_argument_t<Args>>(arguments)...);
 					}
 				} else {
 					auto& genericFunction = std::get<std::unique_ptr<GenericInvocable>>(func);

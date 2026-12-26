@@ -8,7 +8,8 @@ B1()
 	CONST	$7	0	:i32
 	JMP	$0	B5()	:void
 B2()
-	RETURN	$0	$2	:i64
+	ASSIGN	$29	$2	:i64
+	RETURN	$0	$29	:i64
 B3()
 	ALLOCA	$10	:ptr
 	CONST	$11	7	:i64

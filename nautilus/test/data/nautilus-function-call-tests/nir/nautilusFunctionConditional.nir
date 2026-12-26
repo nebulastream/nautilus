@@ -10,7 +10,8 @@ func export pressa @execute : (i32 sext) -> i32 sext {
   %4 = call #c0(%0) cleanup []
   [5] ret %4
 ^b2:
-  [6] ret %0
+  %6 = var %0
+  [7] ret %6
 }
 
 func pressa @conditionalHelper : (i32 sext) -> i32 sext {

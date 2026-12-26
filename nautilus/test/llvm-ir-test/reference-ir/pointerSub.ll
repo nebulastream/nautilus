@@ -5,12 +5,11 @@ target triple = "x86_64-unknown-linux-gnu"
 
 ; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: read)
 define signext i32 @execute(ptr readonly %0, i32 %1) local_unnamed_addr #0 {
-  %3 = sub i32 0, %1
-  %4 = sext i32 %3 to i64
-  %5 = shl nsw i64 %4, 2
-  %6 = getelementptr i8, ptr %0, i64 %5
-  %7 = load i32, ptr %6, align 4
-  ret i32 %7
+  %3 = sext i32 %1 to i64
+  %.neg = mul nsw i64 %3, -4
+  %4 = getelementptr i8, ptr %0, i64 %.neg
+  %5 = load i32, ptr %4, align 4
+  ret i32 %5
 }
 
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: read) }

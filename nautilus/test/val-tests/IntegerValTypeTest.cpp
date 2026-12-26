@@ -57,9 +57,11 @@ TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, in
 			REQUIRE(static_cast<bool>(res == static_cast<TestType>(0)));
 		}
 		SECTION("~") {
-			// auto f1 = val<TestType>(static_cast<TestType>(42));
-			// auto res = ~f1;
-			// REQUIRE(res == static_cast<TestType>(84));
+			const auto f1 = val<TestType>(static_cast<TestType>(42));
+			auto res = ~f1; // promoted, as in C++
+			STATIC_REQUIRE(std::is_same_v<decltype(res), val<decltype(~TestType {})>>);
+			REQUIRE(static_cast<bool>(res == ~static_cast<TestType>(42)));
+			REQUIRE(static_cast<bool>(~res == static_cast<TestType>(42)));
 		}
 		SECTION("<<") {
 			auto f1 = val<TestType>(static_cast<TestType>(42));
@@ -157,16 +159,15 @@ TEMPLATE_TEST_CASE("Integer Val Operation Test", "[value][template]", int8_t, in
 			auto res = f1 % f2;
 			REQUIRE(static_cast<bool>(res == static_cast<TestType>(1)));
 		}
-		/*SECTION("++") {
-
-		    auto f1 = val<TestType>(static_cast<TestType>(3));
-		    auto res = f1++;
-		    REQUIRE(res == static_cast<TestType>(3));
-		    REQUIRE(f1 == static_cast<TestType>(4));
-		    auto res2 = ++f1;
-		    REQUIRE(res2 == static_cast<TestType>(5));
-		    REQUIRE(f1 == static_cast<TestType>(5));
-		}*/
+		SECTION("++") {
+			auto f1 = val<TestType>(static_cast<TestType>(3));
+			auto res = f1++;
+			REQUIRE(static_cast<bool>(res == static_cast<TestType>(3)));
+			REQUIRE(static_cast<bool>(f1 == static_cast<TestType>(4)));
+			auto res2 = ++f1;
+			REQUIRE(static_cast<bool>(res2 == static_cast<TestType>(5)));
+			REQUIRE(static_cast<bool>(f1 == static_cast<TestType>(5)));
+		}
 		SECTION("--") {
 			auto f1 = val<TestType>(static_cast<TestType>(3));
 			auto res = f1--;

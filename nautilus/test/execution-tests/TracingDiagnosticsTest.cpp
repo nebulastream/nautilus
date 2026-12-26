@@ -5,12 +5,14 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/control_flow.hpp"
+#include "nautilus/function.hpp"
 #include "nautilus/region.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/tracing/TracingDiagnostics.hpp"
 #include "nautilus/val.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdint>
+#include <exception>
 #include <string>
 
 namespace nautilus::engine {
@@ -191,6 +193,179 @@ TEST_CASE("Diagnostics: NAUT-T005 an exit that does not fit", "[diagnostics]") {
 		CHECK(message.find("NAUT-T005 ") == 0);
 		CHECK(message.find("region()") != std::string::npos);
 	}
+}
+
+namespace {
+
+int32_t scaled(int32_t a, int32_t b) {
+	return a * 100 + b;
+}
+int32_t callScaled(int32_t a, int32_t b) {
+	return scaled(a, b);
+}
+val<int32_t> callScaled(const val<int32_t>& a, const val<int32_t>& b) {
+	return invoke(scaled, a, b);
+}
+
+int rejectedBodies = 0;
+
+/// Traces @p body, which picks one of its values with a native branch and does not copy it. It fails with NAUT-T006, or
+/// is right: a compiler may copy the operation that uses the value into both arms, and then each path has its own.
+template <typename Body>
+void checkRejectedOrRight(Body body) {
+	static Body traced = body;
+	const auto run = [](bool check, bool c) {
+		auto engine = testing::makeEngine(
+		    nirBackend(), [&](engine::Options& options) { options.setOption("tracing.checkOperands", check); });
+		auto f = engine.registerFunction(
+		    +[](val<bool> c, val<int32_t> x, val<int32_t> y) -> val<int32_t> { return traced(c, x, y); });
+		return f(c, 10, 20);
+	};
+	bool rejected = false;
+	try {
+		const auto whenTrue = run(true, true);
+		const auto whenFalse = run(true, false);
+		CHECK(whenTrue == body(true, 10, 20));
+		CHECK(whenFalse == body(false, 10, 20));
+	} catch (const std::exception& e) {
+		rejected = true;
+		CHECK_THAT(e.what(), Catch::Matchers::StartsWith("NAUT-T006 "));
+	}
+	if (rejected) {
+		++rejectedBodies;
+		// without the check it has the operands of the first path, which is the true one
+		CHECK(run(false, true) == body(true, 10, 20));
+	}
+}
+
+/// Traces @p body and compares what it returns with the same C++ on plain integers.
+template <typename Body>
+void checkAccepted(Body body) {
+	static Body traced = body;
+	auto engine = testing::makeEngine(nirBackend(), [](engine::Options&) {});
+	auto f = engine.registerFunction(
+	    +[](val<bool> c, val<int32_t> x, val<int32_t> y) -> val<int32_t> { return traced(c, x, y); });
+	for (const bool c : {false, true}) {
+		CAPTURE(c);
+		CHECK(f(c, 10, 20) == body(c, 10, 20));
+	}
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: NAUT-T006 operands that differ per path", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	rejectedBodies = 0;
+	// the value is an operand
+	{
+		checkRejectedOrRight([](auto c, auto x, auto y) { return 1 + (c ? x : y); });
+		checkRejectedOrRight([](auto c, auto x, auto y) { return (c ? x : y) * y; });
+		checkRejectedOrRight([](auto c, auto x, auto y) { return -(c ? x : y); });
+		checkRejectedOrRight([](auto c, auto x, auto y) { return (c ? x : y) - (x > 5 ? y : x); });
+		checkRejectedOrRight([](auto c, auto x, auto y) { return callScaled(x + 1, c ? x : y); });
+	}
+	// the value is assigned, or assigned to
+	{
+		checkRejectedOrRight([](auto c, auto x, auto y) {
+			decltype(x) z = 0;
+			z = c ? x : y;
+			return z + 1;
+		});
+		checkRejectedOrRight([](auto c, auto x, auto y) {
+			(c ? x : y) += 7;
+			return x * 100 + y;
+		});
+	}
+	// the value is a condition
+	{
+		checkRejectedOrRight([](auto c, auto x, auto y) {
+			decltype(x) z = 2;
+			if ((c ? x : y) < 15) {
+				z = 1;
+			}
+			return z;
+		});
+	}
+	// another operation is in between
+	{
+		checkRejectedOrRight([](auto c, auto x, auto y) { return (c ? x : y) * (x + 1); });
+		checkRejectedOrRight([](auto c, auto x, auto y) { return callScaled(c ? x : y, x + 1); });
+		checkRejectedOrRight([](auto c, auto x, auto y) {
+			const auto& r = c ? x : y;
+			decltype(x) z = x * y;
+			z = z - x;
+			return z + r;
+		});
+		checkRejectedOrRight([](auto c, auto x, auto y) {
+			const auto& r = c ? x : y;
+			decltype(x) z = x * y;
+			decltype(x) copy = r;
+			return z + copy;
+		});
+		checkRejectedOrRight([](auto c, auto x, auto y) {
+			const auto& r = c ? x : y;
+			decltype(x) s = 0;
+			for (decltype(x) i = 0; i < 3; i = i + 1) {
+				s = s + r;
+			}
+			return s;
+		});
+	}
+	// a plain C++ variable that a traced branch sets
+	{
+		checkRejectedOrRight([](auto c, auto x, auto y) {
+			decltype(x) r = x + 1;
+			decltype(x)* target = &x;
+			if (c) {
+				target = &r;
+			}
+			r = r + 5;
+			return *target * y;
+		});
+	}
+	CHECK(rejectedBodies > 0);
+}
+
+TEST_CASE("Diagnostics: a native ?: that initializes a val is accepted", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	// also an assignment, a prvalue and both sides of a branch
+	checkAccepted([](auto c, auto x, auto y) {
+		decltype(x) z = c ? x : y;
+		return 1 + z;
+	});
+	checkAccepted([](auto c, auto x, auto y) {
+		decltype(x) z = 0;
+		if (c) {
+			z = x;
+		} else {
+			z = y;
+		}
+		return callScaled(z, x + 1);
+	});
+	checkAccepted([](auto c, auto x, auto y) {
+		(c ? x : y) = 7;
+		return x * 100 + y;
+	});
+	checkAccepted([](auto c, auto x, auto y) { return (c ? x + 1 : y * 2) * y; });
+	checkAccepted([](auto c, auto x, auto y) {
+		decltype(x) s = 0;
+		for (decltype(x) i = 0; i < 5; i = i + 1) {
+			if (c) {
+				s = s + i * x;
+			} else {
+				s = s - i * y;
+			}
+			if (i > 2) {
+				continue;
+			}
+			s = s + 1;
+		}
+		return s;
+	});
 }
 
 TEST_CASE("Diagnostics: engine.diagnostics=json writes the error as it is raised", "[diagnostics]") {

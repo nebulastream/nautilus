@@ -84,7 +84,10 @@ public:
 	}
 
 	/// Wraps the result of an operation.
-	explicit val(builtin::detail::Int128Value value) : value_(std::move(value)) {
+	explicit val(builtin::detail::Int128Value&& result) : value_(ext::Adopt {}, std::move(result)) {
+	}
+	/// A copy of a value that has an owner, such as another val's `value()`.
+	explicit val(const builtin::detail::Int128Value& value) : value_(value) {
 	}
 
 	/// Constructs from explicit low and high halves.

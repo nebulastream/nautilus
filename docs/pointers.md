@@ -109,6 +109,10 @@ val<bool> less = (ptr1 < ptr2);
 val<bool> lessEq = (ptr1 <= ptr2);
 val<bool> greater = (ptr1 > ptr2);
 val<bool> greaterEq = (ptr1 >= ptr2);
+
+// With a raw pointer, which becomes a constant of the trace
+static int32_t sentinel;
+val<bool> atSentinel = (ptr1 == &sentinel);
 ```
 
 ## Void Pointer Casting
@@ -122,6 +126,33 @@ val<int32_t> castVoidPtr(val<void*> data) {
 }
 ```
 
+## Pointers to Structs
+
+`get` returns a reference to a field and `set` stores a value, converted as an assignment converts it in C++. Both take a
+pointer to a member, also of a base class. There is no `val` of the struct behind a pointer, so `*ptr` and `ptr[i]` do
+not exist for one: use `(ptr + i).get(...)`.
+
+```cpp
+struct Entry {
+    int64_t key;
+    int32_t count;
+    Entry* next;
+};
+
+val<int64_t> countEntries(val<Entry*> entry) {
+    val<int64_t> sum = 0;
+    while (entry != nullptr) {
+        sum += val<int32_t>(entry.get(&Entry::count));
+        entry.set(&Entry::count, 0);
+        entry = val<Entry*>(entry.get(&Entry::next));
+    }
+    return sum;
+}
+```
+
+A `val<Derived*>` converts to a `val<Base*>`, and back with a `static_cast`. As in C++, the cast moves the address if the
+base class does not lie at the start of the object, and a null pointer stays null.
+
 ## Pointer Assignment
 
 Pointers can be reassigned. Copies of a pointer value before reassignment retain the original address.
@@ -134,13 +165,23 @@ val<int32_t> ptrAssignment(val<int32_t*> ptr, val<int32_t*> ptr2) {
 }
 ```
 
-## Compound Assignment Through References
+## Elements
 
-When the `[]` operator returns a reference, compound assignment operators work as expected.
+`array[i]`, `*ptr` and `ptr.get(&S::field)` return a `val<T&>`, a reference to an element in memory. It behaves like the
+`T&` of C++ and takes every operator that `val<T>` has, on either side:
 
+<!-- example: given val<int32_t*> array, val<bool*> mask, val<int32_t**> pointers, val<int32_t> i, val<int32_t> j, val<int32_t> value, val<int32_t> sum -->
 ```cpp
-// These work with pointer-based array access
-array[i] += value;
-array[i] -= value;
-array[i] *= value;
+array[i] = array[j];           // copies the element
+array[i] += value;             // and -=, *=, /=, %=, &=, |=, ^=, <<=, >>=
+array[i]++;                    // one load, one store
+sum = 3 * array[i] + ~array[j];
+if (mask[i] && array[i] < 5) {
+    sum = 0;
+}
+val<int32_t> x = pointers[i][j]; // an element of a pointer to pointers
 ```
+
+Every use of the reference reads or writes memory. To read an element once, store it in a `val<T>`:
+`val<int32_t> x = array[i];`, not `auto x = array[i];`. An element of another type is converted explicitly:
+`val<int32_t> x = val<int32_t>(bytes[i]);`.

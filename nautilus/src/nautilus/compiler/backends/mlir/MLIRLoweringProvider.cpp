@@ -1141,6 +1141,17 @@ void MLIRLoweringProvider::visitIndirectCall(ir::IndirectCallOperation* indirect
 	auto resultMLIRType = getMLIRType(indirectCallOp->getStamp());
 	auto fnType = mlir::LLVM::LLVMFunctionType::get(resultMLIRType, argTypes);
 
+	// The callee may be a native function, which relies on the caller to extend its narrow arguments.
+	std::vector<mlir::Attribute> argumentAttributes;
+	for (const auto& arg : indirectCallOp->getInputArguments()) {
+		llvm::SmallVector<mlir::NamedAttribute> attributes;
+		if (const char* extension = getNarrowIntExtensionAttr(arg->getStamp())) {
+			attributes.push_back(builder->getNamedAttr(extension, builder->getUnitAttr()));
+		}
+		argumentAttributes.push_back(builder->getDictionaryAttr(attributes));
+	}
+	const auto argAttrs = builder->getArrayAttr(argumentAttributes);
+
 	// See visitCall: only calls with an actual landing pad (live
 	// destructors) need the invoke/landingpad machinery; pad-less calls fall
 	// through to the plain LLVM call below and the exception propagates
@@ -1169,7 +1180,7 @@ void MLIRLoweringProvider::visitIndirectCall(ir::IndirectCallOperation* indirect
 		auto invoke = mlir::LLVM::InvokeOp::create(*builder, getNameLoc("indirectInvoke"), resultTypes,
 		                                           /*var_callee_type=*/mlir::TypeAttr {},
 		                                           /*callee=*/mlir::FlatSymbolRefAttr {}, calleeOperands,
-		                                           /*arg_attrs=*/mlir::ArrayAttr {},
+		                                           /*arg_attrs=*/argAttrs,
 		                                           /*res_attrs=*/mlir::ArrayAttr {},
 		                                           /*normalDestOperands=*/mlir::ValueRange {},
 		                                           /*unwindDestOperands=*/mlir::ValueRange {},
@@ -1217,9 +1228,11 @@ void MLIRLoweringProvider::visitIndirectCall(ir::IndirectCallOperation* indirect
 	allOperands.insert(allOperands.end(), callArgs.begin(), callArgs.end());
 	if (indirectCallOp->getStamp() != Type::v) {
 		auto res = mlir::LLVM::CallOp::create(*builder, getNameLoc("indirectCall"), fnType, allOperands);
+		res.setArgAttrsAttr(argAttrs);
 		bind(frame, indirectCallOp, res.getResult());
 	} else {
-		mlir::LLVM::CallOp::create(*builder, builder->getUnknownLoc(), fnType, allOperands);
+		auto call = mlir::LLVM::CallOp::create(*builder, builder->getUnknownLoc(), fnType, allOperands);
+		call.setArgAttrsAttr(argAttrs);
 	}
 }
 

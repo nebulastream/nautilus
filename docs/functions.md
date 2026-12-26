@@ -22,10 +22,24 @@ val<int32_t> myFunction(val<int32_t> x, val<int32_t> y) {
 
 The `invoke()` function:
 
-- Takes a function pointer and `val<T>` arguments
+- Takes a function pointer and `val<T>` or literal arguments
 - Records the call in the execution trace
 - Returns `val<R>` wrapping the result
 - At runtime, calls the native function directly
+
+The arguments convert to the parameter types as in C++: a `val<int32_t>` passed for a `double` or an `int8_t` is cast, an element `p[i]` is loaded, and a literal becomes a constant of the parameter's type. The same holds for `function()`, `memberFunc()`, function pointer values and `NautilusFunction`. A `val<E>` of an enum also passes for a parameter of the enum's underlying type and the other way round.
+
+```cpp
+double half(double x) {
+    return x / 2;
+}
+
+val<double> halves(val<int32_t> x) {
+    return invoke(half, x) + invoke(half, 3);
+}
+```
+
+A `std::function` can be passed only if it holds a function pointer; `invoke()` throws `std::invalid_argument` otherwise.
 
 ## Void Functions
 
@@ -84,14 +98,18 @@ Call member functions on traced pointers using `memberFunc<>()`:
 class MyClass {
 public:
     int32_t get() { return value; }
+    void add(int32_t x) { value += x; }
     int32_t value = 42;
 };
 
 val<int32_t> callMember(val<MyClass*> obj) {
+    memberFunc<&MyClass::add>()(obj, 1);
     auto& func = memberFunc<&MyClass::get>();
     return func(obj);
 }
 ```
+
+The arguments of the member function follow the object. A `const` member function also takes a `val<const MyClass*>`.
 
 ## NAUTILUS_INLINE Macro
 
@@ -184,6 +202,26 @@ val<int32_t> loopWithCall(val<int32_t> count, val<int32_t> x) {
     return sum;
 }
 ```
+
+## Function Pointers as Values
+
+A `val<R (*)(Args...)>` holds a function pointer that is only known at run time: a parameter, a field of a struct, or one of several functions. Calling it records an indirect call. The arguments are `val<T>` values or literals and convert to the parameter types as in C++.
+
+```cpp
+struct Node {
+    int32_t (*callback)(int32_t);
+};
+
+val<int32_t> notify(val<Node*> node, val<int32_t (*)(int32_t)> fallback, val<int32_t> x) {
+    val<int32_t (*)(int32_t)> callback = node.get(&Node::callback);
+    if (callback == nullptr) {
+        callback = fallback;
+    }
+    return callback(x) + fallback(10);
+}
+```
+
+The callee may throw (see [exception handling](exception_handling.md)). A pointer type with `noexcept`, `val<R (*)(Args...) noexcept>`, saves the handling of exceptions. A function pointer does not convert to `bool`; compare it with `nullptr`.
 
 ## NautilusFunction
 
@@ -311,7 +349,7 @@ val<int32_t> useFuncPtr(val<int32_t> a, val<int32_t> b) {
 }
 ```
 
-During tracing, `getFuncPtr()` emits a `FUNC_ADDR` operation that registers the function for compilation. Outside tracing, it JIT-compiles the function on demand, caches the result, and returns the compiled pointer.
+During tracing, `getFuncPtr()` emits a `FUNC_ADDR` operation that registers the function for compilation. Outside tracing, it returns a pointer that runs the function in the interpreter. That pointer is valid as long as the `NautilusFunction` is, and at most 64 functions of one C++ type (for example, those that wrap a function pointer of one signature) can have one at a time.
 
 ### Important Constraints
 

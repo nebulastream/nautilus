@@ -22,6 +22,7 @@
 #include <shared_mutex>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -229,6 +230,34 @@ namespace details {
 /// The NIR type word of the C++ type @p T at a native boundary (13 §4.5.1); defined below.
 template <typename T>
 uint32_t signatureWordOf();
+
+/// The return type an interpreted function is stored and looked up under. A `val<enum>` counts as the `val` of its
+/// underlying type, which is what registerFunction names it by; every other type is itself.
+template <typename R>
+struct InterpretedReturn {
+	using type = R;
+};
+
+template <typename E>
+    requires std::is_enum_v<E>
+struct InterpretedReturn<val<E>> {
+	using type = val<std::underlying_type_t<E>>;
+};
+
+template <typename R>
+using interpreted_return_t = typename InterpretedReturn<R>::type;
+
+/// @p func as the std::function that ModuleFunction looks up.
+template <typename R, typename... Args>
+std::function<interpreted_return_t<R>(Args...)> interpretedFunction(std::function<R(Args...)> func) {
+	if constexpr (std::is_same_v<R, interpreted_return_t<R>>) {
+		return func;
+	} else {
+		return [func = std::move(func)](Args... args) -> interpreted_return_t<R> {
+			return static_cast<interpreted_return_t<R>>(func(std::move(args)...));
+		};
+	}
+}
 } // namespace details
 
 template <typename Signature>
@@ -236,7 +265,7 @@ class ModuleFunction;
 
 template <typename R, typename... Args>
 class ModuleFunction<R(Args...)> {
-	using ValReturnType = std::conditional_t<std::is_void_v<R>, void, val<R>>;
+	using ValReturnType = details::interpreted_return_t<std::conditional_t<std::is_void_v<R>, void, val<R>>>;
 	using ValFuncType = std::function<ValReturnType(val<Args>...)>;
 	using ImplType = std::function<R(Args...)>;
 
@@ -319,13 +348,15 @@ class ModuleFunction<R(Args...)> {
 			// so the frame is pushed/rethrown around the call.
 			if (executable->hasInvocableFunctionPtr() &&
 			    executable->getExceptionPropagationMode(name_) == compiler::ExceptionPropagationMode::NativeUnwind) {
-				auto* fptr = reinterpret_cast<R (*)(Args...)>(executable->getInvocableFunctionPtr(name_));
+				auto* fptr = reinterpret_cast<R (*)(compiler::generated_code_argument_t<Args>...)>(
+				    executable->getInvocableFunctionPtr(name_));
 				// See NAUTILUS_NO_SANITIZE_FUNCTION in Executable.hpp: fptr is a JIT
 				// entry point with no UBSan type-hash prologue, so the indirect call
 				// through it must be exempted from -fsanitize=function.
 				impl = std::make_unique<const ImplType>(
-				    [executable, fptr](Args... args)
-				        NAUTILUS_NO_SANITIZE_FUNCTION -> R { return fptr(std::forward<Args>(args)...); });
+				    [executable, fptr](Args... args) NAUTILUS_NO_SANITIZE_FUNCTION -> R {
+					    return fptr(static_cast<compiler::generated_code_argument_t<Args>>(args)...);
+				    });
 			} else {
 				auto invocable = std::make_shared<compiler::Executable::Invocable<R, Args...>>(
 				    executable->getInvocableMember<R, Args...>(name_));
@@ -341,7 +372,8 @@ class ModuleFunction<R(Args...)> {
 					} else {
 						auto result =
 						    nautilus::details::callAsFunction([&]() { return typedFunc(make_value(args)...); });
-						return nautilus::details::RawValueResolver<R>::getRawValue(result);
+						return static_cast<R>(
+						    nautilus::details::RawValueResolver<typename ValReturnType::raw_type>::getRawValue(result));
 					}
 				});
 			} catch (const std::bad_any_cast&) {
@@ -625,7 +657,7 @@ uint32_t signatureWordOf() {
 	if constexpr (std::is_void_v<T>) {
 		return signatureWord(Type::v);
 	} else {
-		return signatureWord(tracing::TypeResolver<T>::to_type());
+		return signatureWord(nautilus::details::callResultType<T>());
 	}
 }
 
@@ -756,9 +788,8 @@ public:
 				tracing::traceImportedCall(module_, function_, Type::v, references, attributes_);
 				return;
 			} else {
-				auto& result = tracing::traceImportedCall(module_, function_, tracing::TypeResolver<R>::to_type(),
-				                                          references, attributes_);
-				return val<R>(result);
+				return nautilus::details::callResult<R>(tracing::traceImportedCall(
+				    module_, function_, nautilus::details::callResultType<R>(), references, attributes_));
 			}
 		}
 #endif

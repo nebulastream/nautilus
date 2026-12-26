@@ -17,16 +17,18 @@ func export pressa @execute : (i32 sext) -> i32 sext {
   [8] condbr %7, ^b2, ^b3 prob 2147483647
 ^b2:
   %9 = alloca 1
-  %10 = var 8:i64
-  %11 = call #c0(%9, %1, %10)
-  %12 = var %9
-  %13 = load %12 : i32
-  %14 = add %4, %13
-  [15] assign %4, %14
-  %16 = var 1:i32
-  %17 = add %5, %16
-  [18] assign %5, %17
-  [19] br ^b1
+  %10 = var %9
+  %11 = var %1
+  %12 = var 8:i64
+  %13 = call #c0(%10, %11, %12)
+  %14 = var %9
+  %15 = load %14 : i32
+  %16 = add %4, %15
+  [17] assign %4, %16
+  %18 = var 1:i32
+  %19 = add %5, %18
+  [20] assign %5, %19
+  [21] br ^b1
 ^b3:
-  [20] ret %4
+  [22] ret %4
 }

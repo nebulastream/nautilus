@@ -309,7 +309,7 @@ public:
 private:
 	struct Access; // the implementation (vector.cpp)
 
-	explicit val(Value value) : value_(std::move(value)) {
+	explicit val(Value&& result) : value_(ext::Adopt {}, std::move(result)) {
 	}
 
 	Value value_;

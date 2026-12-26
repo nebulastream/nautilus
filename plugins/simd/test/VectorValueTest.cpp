@@ -7,11 +7,13 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/vector.hpp"
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cstring>
 #include <deque>
 #include <limits>
 #include <random>
+#include <utility>
 #include <vector>
 
 namespace nautilus::engine {
@@ -335,6 +337,39 @@ TEST_CASE("Data gives the address of a copy", "[simd]") {
 		const std::vector<int32_t> a(16, 3);
 		auto f = engine.registerFunction(throughMemory);
 		REQUIRE(f(a.data()) == 18 * static_cast<int32_t>(vec<int32_t>::Lanes()));
+	});
+}
+TEST_CASE("A moved vector is independent of its source", "[simd][aliasing]") {
+	forEveryBackend([](NautilusEngine& engine) {
+		const std::vector<int32_t> a(16, 2);
+		const std::vector<int32_t> b(16, 7);
+		std::vector<int32_t> first(16);
+		std::vector<int32_t> second(16);
+		const std::vector<int32_t> twos(vec<int32_t>::Lanes(), 2);
+		const std::vector<int32_t> sevens(vec<int32_t>::Lanes(), 7);
+		auto check = [&](const auto& function, const auto& wantFirst, const auto& wantSecond) {
+			function(a.data(), b.data(), first.data(), second.data());
+			REQUIRE(std::equal(wantFirst.begin(), wantFirst.end(), first.begin()));
+			REQUIRE(std::equal(wantSecond.begin(), wantSecond.end(), second.begin()));
+		};
+		auto swapped = engine.registerFunction(
+		    +[](val<const int32_t*> a, val<const int32_t*> b, val<int32_t*> first, val<int32_t*> second) {
+			    auto x = val<vec<int32_t>>::Load(a);
+			    auto y = val<vec<int32_t>>::Load(b);
+			    std::swap(x, y);
+			    x.Store(first);
+			    y.Store(second);
+		    });
+		check(swapped, sevens, twos);
+		auto moved = engine.registerFunction(
+		    +[](val<const int32_t*> a, val<const int32_t*> b, val<int32_t*> first, val<int32_t*> second) {
+			    auto x = val<vec<int32_t>>::Load(a);
+			    auto y = std::move(x);
+			    x = val<vec<int32_t>>::Load(b);
+			    x.Store(first);
+			    y.Store(second);
+		    });
+		check(moved, sevens, twos);
 	});
 }
 #endif // ENABLE_TRACING

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/val_arith.hpp"
 #include "nautilus/val_base.hpp"
 #include "nautilus/val_concepts.hpp"
 #include "nautilus/val_details.hpp"
@@ -136,8 +137,9 @@ using TrueProbability = double;
 /// val<bool> includes:
 /// - Probability tracking through the probability_ field
 /// - Special conversion operator with probability reporting
-/// - No arithmetic operators (bool arithmetic is not defined)
-/// - Logical operators only (&&, ||, !)
+/// - Logical operators (&&, ||, !)
+/// - Arithmetic, bitwise and relational operators as in C++: the operand is promoted to int (see val_arith.hpp),
+///   except that `&`, `|` and `^` of two bools are a val<bool>
 ///
 /// @see val_arith.hpp for generic arithmetic template specialization
 /// @see val_details.hpp for implementation utilities
@@ -236,9 +238,9 @@ public:
 
 	/// Move constructor.
 	///
-	/// Moves the contents of another val<bool> into this instance, including
-	/// both the boolean value and the tracing state. The move operation is
-	/// efficient and preserves state information.
+	/// Takes the value and the probability of another val<bool>. When tracing it
+	/// records a copy, like the copy constructor: the source can be assigned again
+	/// (std::swap does), which must not change this value.
 	///
 	/// # Arguments
 	/// * `other` - The val<bool> instance to move from (will be in valid but unspecified state)
@@ -250,8 +252,8 @@ public:
 	/// }
 	/// ```
 #ifdef ENABLE_TRACING
-	val(val<bool>&& other) noexcept
-	    : state(std::move(other.state)), value(std::move(other.value)), probability(other.probability) {
+	val(val<bool>&& other)
+	    : state(tracing::traceCopy(other.state)), value(other.value), probability(other.probability) {
 	}
 #else
 	val(val<bool>&& other) noexcept : value(std::move(other.value)), probability(other.probability) {
@@ -324,6 +326,12 @@ public:
 		this->value = std::move(other.value);
 		this->probability = std::move(other.probability);
 		return *this;
+	}
+
+	/// Assignment of a static_val: that of its value, as a native value.
+	template <typename OtherType>
+	val<bool>& operator=(const static_val<OtherType>& other) {
+		return *this = val<bool>(static_cast<bool>(static_cast<OtherType>(other)));
 	}
 
 	/// Converts this val<bool> to an arithmetic val: 1 if true, 0 if false.
@@ -411,19 +419,10 @@ public:
 	/// - Inaccurate probabilities can slow down code generation
 	/// - Branch-heavy code benefits most from accurate probabilities
 	///
-	/// # Preconditions
-	/// - `prob` must be in the range [0.0, 1.0] (not validated in release builds for performance)
+	/// A value outside of [0.0, 1.0] is clamped to that range, in every build. The hint belongs to this value: copies
+	/// and assignments take it along, the result of an operator (`!condition`, `a && b`) starts at 0.5 again.
 	void setIsTrueProbability(TrueProbability prob) {
-		// In debug builds, validate the probability range
-		// In release builds, rely on user correctness for performance
-#ifndef NDEBUG
-		if (prob < 0.0 || prob > 1.0) {
-			// For now, just clamp the value instead of throwing
-			// This is more forgiving and avoids introducing exceptions
-			prob = prob < 0.0 ? 0.0 : (prob > 1.0 ? 1.0 : prob);
-		}
-#endif
-		this->probability = prob;
+		this->probability = prob < 0.0 ? 0.0 : (prob > 1.0 ? 1.0 : prob);
 	}
 
 	/// Gets the current probability hint for branch prediction.
@@ -608,6 +607,16 @@ auto inline operator&&(const val<bool>& left, const val<bool>& right) {
 
 auto inline operator!(const val<bool>& left) {
 	return details::lNot(left);
+}
+
+/// Unary plus: the promoted value, a val<int> that is 1 or 0.
+auto inline operator+(const val<bool>& value) {
+	return static_cast<val<int>>(value);
+}
+
+/// Unary minus: the negated promoted value, a val<int> that is -1 or 0.
+auto inline operator-(const val<bool>& value) {
+	return -static_cast<val<int>>(value);
 }
 
 } // namespace nautilus

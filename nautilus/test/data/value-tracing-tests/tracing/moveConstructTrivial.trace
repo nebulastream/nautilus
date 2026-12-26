@@ -8,10 +8,11 @@ B0()
 	ADD	$6	$1	$5	:ptr
 	STORE	$7	$6	$4	:void
 	ASSIGN	$8	$1	:ptr
-	CONST	$9	4	:ui64
-	ADD	$10	$1	$9	:ptr
-	LOAD	$11	$8	:i32
-	LOAD	$12	$10	:i32
-	ADD	$13	$11	$12	:i32
-	RETURN	$0	$13	:i32
+	ASSIGN	$9	$8	:ptr
+	CONST	$10	4	:ui64
+	ADD	$11	$8	$10	:ptr
+	LOAD	$12	$9	:i32
+	LOAD	$13	$11	:i32
+	ADD	$14	$12	$13	:i32
+	RETURN	$0	$14	:i32
 

@@ -77,13 +77,13 @@ void createCastTest(engine::NautilusEngine& engine, std::string name, BaseType m
 			REQUIRE(f(min) == static_cast<double>(min));
 			REQUIRE(f(max) == static_cast<double>(max));
 		}
-		/*SECTION("to_bool") {
-		    auto f = engine.registerFunction(staticCastExpression<BaseType, bool>);
-		    REQUIRE(f(zero) == static_cast<bool>(zero));
-		    REQUIRE(f(BaseType(1)) == static_cast<bool>(BaseType(1)));
-		    REQUIRE(f(min) == static_cast<bool>(min));
-		    REQUIRE(f(max) == static_cast<bool>(max));
-		}*/
+		SECTION("to_bool") {
+			auto f = engine.registerFunction(staticCastExpression<BaseType, bool>);
+			REQUIRE(f(zero) == static_cast<bool>(zero));
+			REQUIRE(f(BaseType(1)) == static_cast<bool>(BaseType(1)));
+			REQUIRE(f(min) == static_cast<bool>(min));
+			REQUIRE(f(max) == static_cast<bool>(max));
+		}
 	}
 }
 

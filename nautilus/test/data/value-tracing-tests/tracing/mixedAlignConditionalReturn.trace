@@ -28,5 +28,6 @@ B1()
 	ADD	$26	$25	$22	:i64
 	RETURN	$0	$26	:i64
 B2()
-	RETURN	$0	$1	:i64
+	ASSIGN	$28	$1	:i64
+	RETURN	$0	$28	:i64
 

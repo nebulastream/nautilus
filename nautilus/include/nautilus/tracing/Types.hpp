@@ -91,7 +91,11 @@ struct TypeResolver<T> {
 			return Type::i8;
 		} else if constexpr (std::is_same_v<type, int16_t>) {
 			return Type::i16;
-		} else if constexpr (std::is_same_v<type, int32_t> || std::is_same_v<type, wchar_t>) {
+		} else if constexpr (std::is_same_v<type, wchar_t>) {
+			// like char: 32 bits and unsigned on AArch64 Linux
+			static_assert(sizeof(wchar_t) == sizeof(int32_t));
+			return std::is_signed_v<wchar_t> ? Type::i32 : Type::ui32;
+		} else if constexpr (std::is_same_v<type, int32_t>) {
 			return Type::i32;
 		} else if constexpr (std::is_same_v<type, int64_t> || std::is_same_v<type, long> ||
 		                     std::is_same_v<type, long long>) {

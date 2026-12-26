@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/call_arguments.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
@@ -7,40 +8,43 @@
 #include "nautilus/val_concepts.hpp"
 #include "nautilus/val_details.hpp"
 #include "nautilus/val_ptr.hpp"
+#include <cstddef>
 #include <type_traits>
+#include <utility>
 
 namespace nautilus {
 
-/// val<> specialization for function pointer types R(*)(Args...).
+/// val<> specialization for function pointer types R(*)(Args...) and R(*)(Args...) noexcept.
 ///
 /// Internally wraps a val<void*> to carry the function address and its
 /// tracing state, following the same pattern as val<T*> in val_ptr.hpp.
 ///
 /// Supported operations:
-///   - Construction from a raw function pointer or nullptr
+///   - Construction from a raw function pointer, nullptr or a lambda without captures
 ///   - Copy construction / copy assignment
-///   - Calling through the pointer via operator() — delegates to invoke(),
-///     which handles both tracing and non-tracing paths.  At trace time the
-///     concrete runtime address is used, so the traced CallOperation is
-///     specialised for that specific address.
+///   - Calling through the pointer, `f(x, 10)` or `(*f)(x, 10)`: the arguments are
+///     vals or literals and convert to the parameter types as in C++. The call is
+///     traced as an indirect call on the runtime address. The callee may throw
+///     (docs/exception_handling.md) unless the pointer type is noexcept, which
+///     saves the exception handling.
 ///   - Null check via explicit == nullptr / != nullptr (no implicit operator bool())
-///   - Pointer equality: == and != with another val<FuncPtr> of the same type
+///   - Comparison with another val<FuncPtr> or a raw function pointer of the same type
 ///   - Implicit conversion to val<void*> for passing to runtime functions that
-///     accept a generic opaque callback pointer
+///     accept a generic opaque callback pointer; explicit casts to integers and
+///     other function pointer types
+///   - Use as a struct field, `node.get(&Node::callback)`, through val<R(*&)(Args...)>
 ///
 /// Limitations:
 ///   - Capturing lambdas and std::bind results cannot be wrapped here because
 ///     they are callable objects, not plain function pointers.  Use the
 ///     memberFunc() helper in function.hpp instead.
-///   - Non-capturing lambdas can be decayed to a function pointer first using
-///     the unary + operator: make_fn_val(+myLambda).
 ///   - Member function pointers (R (C::*)(Args...)) have a different ABI;
 ///     use memberFunc() in function.hpp.
 
-template <typename R, typename... Args>
-class val<R (*)(Args...)> : public val_base {
+template <typename R, bool IsNoexcept, typename... Args>
+class val<R (*)(Args...) noexcept(IsNoexcept)> : public val_base {
 public:
-	using raw_type = R (*)(Args...);
+	using raw_type = R (*)(Args...) noexcept(IsNoexcept);
 	using basic_type = raw_type;
 	using return_type = R;
 
@@ -49,7 +53,7 @@ public:
 	}
 
 	[[nodiscard]] TypeId getTypeId() const override {
-		return typeIdOf<val<R (*)(Args...)>>();
+		return typeIdOf<val<raw_type>>();
 	}
 
 #ifdef ENABLE_TRACING
@@ -65,6 +69,18 @@ public:
 	}
 
 	val(std::nullptr_t) : ptr(static_cast<void*>(nullptr)) {
+	}
+
+	/// A lambda without captures, which converts to the function pointer.
+	template <typename Callable>
+	    requires(std::is_class_v<Callable> && std::is_convertible_v<const Callable&, raw_type>)
+	val(const Callable& callable) : val(static_cast<raw_type>(callable)) {
+	}
+
+	/// A pointer to a noexcept function converts to one that may throw, as in C++.
+	val(const val<R (*)(Args...) noexcept>& other)
+	    requires(!IsNoexcept)
+	    : ptr(static_cast<val<void*>>(other)) {
 	}
 
 	val(const val& other) : ptr(other.ptr) {
@@ -126,35 +142,78 @@ public:
 		return ptr != nullptr;
 	}
 
+	// ---- Order: by address ----
+
+	val<bool> operator<(const val& other) const {
+		return ptr < other.ptr;
+	}
+
+	val<bool> operator<=(const val& other) const {
+		return ptr <= other.ptr;
+	}
+
+	val<bool> operator>(const val& other) const {
+		return ptr > other.ptr;
+	}
+
+	val<bool> operator>=(const val& other) const {
+		return ptr >= other.ptr;
+	}
+
 	// ---- Conversion to val<void*> ----
 
 	operator val<void*>() const {
 		return ptr;
 	}
 
+	/// The casts C++ spells reinterpret_cast: to another function pointer type, and to an integer.
+	template <typename OtherType>
+	    requires((is_function_ptr<OtherType> && !std::is_same_v<OtherType, raw_type>) ||
+	             (is_arithmetic<OtherType> && std::is_integral_v<OtherType> && !std::is_same_v<OtherType, bool>) )
+	explicit operator val<OtherType>() const {
+		return static_cast<val<OtherType>>(ptr);
+	}
+
+	// ---- Dereference ----
+
+	/// A dereferenced function pointer is only good for a call, `(*f)(x)`: it is the pointer itself.
+	const val& operator*() const {
+		return *this;
+	}
+
+	val operator+() const {
+		return *this;
+	}
+
 	// ---- Indirect call ----
-	// When tracing is active, records an IndirectCallOperation so the
+	// When tracing is active, records an indirect call so the
 	// function pointer is treated as a runtime SSA value rather than a
 	// compile-time constant address.  When not tracing, calls through the
 	// raw function pointer directly.
 
 	template <typename... ValueArgs>
-	decltype(auto) operator()(ValueArgs&&... args) {
+	    requires(sizeof...(ValueArgs) == sizeof...(Args))
+	decltype(auto) operator()(ValueArgs&&... args) const {
 		if constexpr ((details::is_ref_val<ValueArgs> || ...)) {
 			return (*this)(details::loadReference(std::forward<ValueArgs>(args))...);
+		} else {
+			return call(details::callArgument<Args>(std::forward<ValueArgs>(args))...);
 		}
+	}
+
+private:
+	template <typename... ValueArgs>
+	decltype(auto) call(ValueArgs&&... args) const {
 #ifdef ENABLE_TRACING
 		if (tracing::inTracer()) {
 			auto fnPtrRef = details::StateResolver<const val<void*>&>::getState(ptr);
 			auto argRefs = getArgumentReferences(std::forward<ValueArgs>(args)...);
-			auto captureFunc = reinterpret_cast<void*>(&compiler::captureThrowingCall<R, Args...>);
+			auto& resultRef = traceCall(fnPtrRef, argRefs);
 			if constexpr (std::is_void_v<R>) {
-				tracing::traceIndirectCall(fnPtrRef, Type::v, argRefs, {}, captureFunc);
+				(void) resultRef;
 				return;
 			} else {
-				auto& resultRef =
-				    tracing::traceIndirectCall(fnPtrRef, tracing::TypeResolver<R>::to_type(), argRefs, {}, captureFunc);
-				return val<R>(resultRef);
+				return details::callResult<R>(resultRef);
 			}
 		}
 #endif
@@ -166,12 +225,184 @@ public:
 		}
 	}
 
-private:
+#ifdef ENABLE_TRACING
+	/// Compiled code has no unwind tables on most backends, so a callee that can throw needs the capture thunk, like
+	/// one called by invoke(): without it, the exception would terminate the process.
+	static tracing::TypedValueRef& traceCall(const tracing::TypedValueRef& target,
+	                                         const std::vector<tracing::TypedValueRef>& arguments) {
+		if constexpr (IsNoexcept) {
+			FunctionAttributes attributes;
+			attributes.noUnwind = true;
+			return tracing::traceIndirectCall(target, details::callResultType<R>(), arguments, attributes);
+		} else {
+			return tracing::traceIndirectCallWithExceptionHandling(
+			    target, details::callResultType<R>(), arguments, {},
+			    reinterpret_cast<void*>(&compiler::captureThrowingCall<R, Args...>));
+		}
+	}
+#endif
+
 	val<void*> ptr;
 
 	template <typename>
 	friend struct details::RawValueResolver;
 };
+
+/// The element reference of a function pointer in memory: what `node.get(&Node::callback)` returns for a function
+/// pointer field. Reads load the pointer, assignments store one; see val<T&> in val_ptr.hpp.
+template <typename ValueType>
+    requires(std::is_reference_v<ValueType> && is_function_ptr<std::remove_cvref_t<ValueType>>)
+class val<ValueType> : public val_base {
+public:
+	using baseType = std::remove_cvref_t<ValueType>;
+	using ptrType = std::remove_reference_t<ValueType>*;
+
+	[[nodiscard]] Type getType() const override {
+		return Type::ptr;
+	}
+
+	[[nodiscard]] TypeId getTypeId() const override {
+		return typeIdOf<val<ValueType>>();
+	}
+
+#ifdef ENABLE_TRACING
+	[[nodiscard]] tracing::TypedValueRef getState() const override {
+		return state;
+	}
+
+	const tracing::TypedValueRefHolder state;
+
+	// See val<T&>: an rvalue pointer is adopted, an lvalue one copied.
+	val(const val<ptrType>& ptr, tracing::TypedValueRef ref) : state(ref), ptr(ptr) {
+	}
+	val(val<ptrType>&& ptr, tracing::TypedValueRef ref)
+	    : state(ref), ptr(details::RawValueResolver<ptrType>::getRawValue(ptr), ptr.state) {
+	}
+#else
+	val(const val<ptrType>& ptr) : ptr(ptr) {
+	}
+#endif
+
+	val(const val&) = default;
+	val(val&&) = default;
+
+	/// Loads the function pointer.
+	operator val<baseType>() const {
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			auto& ref = tracing::traceUnaryOp(tracing::LOAD, Type::ptr, ptr.state);
+			return val<baseType>(ref);
+		}
+#endif
+		return val<baseType>(*details::RawValueResolver<ptrType>::getRawValue(ptr));
+	}
+
+	/// Copies the element, as for a C++ reference: it does not make this one refer to the other.
+	void operator=(const val& other) {
+		*this = static_cast<val<baseType>>(other);
+	}
+
+	/// Stores @p value.
+	void operator=(const val<baseType>& value) {
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			tracing::traceBinaryOp(tracing::STORE, Type::v, ptr.state, value.state);
+			return;
+		}
+#endif
+		*details::RawValueResolver<ptrType>::getRawValue(ptr) = details::RawValueResolver<baseType>::getRawValue(value);
+	}
+
+	val<baseType> operator*() const {
+		return *this;
+	}
+
+	/// Loads the function pointer and calls it.
+	template <typename... ValueArgs>
+	decltype(auto) operator()(ValueArgs&&... args) const {
+		return static_cast<val<baseType>>(*this)(std::forward<ValueArgs>(args)...);
+	}
+
+private:
+	val<ptrType> ptr;
+};
+
+namespace details {
+
+template <typename T>
+struct function_val_type {};
+template <typename T>
+    requires is_function_ptr<T>
+struct function_val_type<val<T>> {
+	using type = T;
+};
+template <typename T>
+    requires(std::is_reference_v<T> && is_function_ptr<std::remove_cvref_t<T>>)
+struct function_val_type<val<T>> {
+	using type = std::remove_cvref_t<T>;
+};
+
+/// A val of a function pointer or of a reference to one.
+template <typename T>
+concept is_function_val = requires { typename function_val_type<std::remove_cvref_t<T>>::type; };
+
+template <typename T>
+using function_val_type_t = typename function_val_type<std::remove_cvref_t<T>>::type;
+
+/// Whether @p Function is a val of a function pointer and @p Operand converts to that pointer.
+template <typename Operand, typename Function>
+concept function_operand =
+    is_function_val<Function> && std::is_convertible_v<Operand, val<function_val_type_t<Function>>>;
+
+/// The function pointer type to compare @p Left and @p Right in, if one of them is a val of a function pointer and the
+/// other one converts to it: a raw pointer, a function, nullptr or a pointer in memory. A noexcept pointer converts to
+/// one that may throw, not the other way round.
+template <typename Left, typename Right>
+struct common_function {};
+template <typename Left, typename Right>
+    requires function_operand<Right, Left>
+struct common_function<Left, Right> {
+	using type = function_val_type_t<Left>;
+};
+template <typename Left, typename Right>
+    requires(function_operand<Left, Right> && !function_operand<Right, Left>)
+struct common_function<Left, Right> {
+	using type = function_val_type_t<Right>;
+};
+
+template <typename Left, typename Right>
+concept comparable_functions = requires { typename common_function<Left, Right>::type; };
+
+} // namespace details
+
+// Two val<R(*)(Args...)> of one type compare with the members; these are the other operands.
+#define DEFINE_FUNCTION_COMPARISON(OP, ...)                                                                            \
+	template <typename Left, typename Right>                                                                           \
+	    requires(details::comparable_functions<Left, Right> __VA_ARGS__)                                               \
+	val<bool> inline operator OP(const Left& left, const Right& right) {                                               \
+		using Function = val<typename details::common_function<Left, Right>::type>;                                    \
+		return static_cast<const Function&>(left).operator OP(static_cast<const Function&>(right));                    \
+	}
+
+DEFINE_FUNCTION_COMPARISON(==)
+DEFINE_FUNCTION_COMPARISON(!=)
+DEFINE_FUNCTION_COMPARISON(<, &&!std::is_null_pointer_v<Left> && !std::is_null_pointer_v<Right>)
+DEFINE_FUNCTION_COMPARISON(<=, &&!std::is_null_pointer_v<Left> && !std::is_null_pointer_v<Right>)
+DEFINE_FUNCTION_COMPARISON(>, &&!std::is_null_pointer_v<Left> && !std::is_null_pointer_v<Right>)
+DEFINE_FUNCTION_COMPARISON(>=, &&!std::is_null_pointer_v<Left> && !std::is_null_pointer_v<Right>)
+
+#undef DEFINE_FUNCTION_COMPARISON
+
+/// `nullptr == f`: more specialized than the operators of val_ptr.hpp, which take any pointer.
+template <typename R, bool IsNoexcept, typename... Args>
+val<bool> inline operator==(std::nullptr_t, const val<R (*)(Args...) noexcept(IsNoexcept)>& right) {
+	return right == nullptr;
+}
+
+template <typename R, bool IsNoexcept, typename... Args>
+val<bool> inline operator!=(std::nullptr_t, const val<R (*)(Args...) noexcept(IsNoexcept)>& right) {
+	return right != nullptr;
+}
 
 // ---- Free helper ----
 
@@ -192,10 +423,11 @@ namespace nautilus::details {
 /// the stored void* and reinterpreting it as the concrete type.  This lets
 /// invoke() pass a val<FuncPtr> to a callee that declares the exact typed
 /// function pointer parameter.
-template <typename R, typename... Args>
-struct RawValueResolver<R (*)(Args...)> {
-	static R (*getRawValue(const val<R (*)(Args...)>& v))(Args...) {
-		return reinterpret_cast<R (*)(Args...)>(RawValueResolver<void*>::getRawValue(static_cast<val<void*>>(v)));
+template <typename R, bool IsNoexcept, typename... Args>
+struct RawValueResolver<R (*)(Args...) noexcept(IsNoexcept)> {
+	using raw_type = R (*)(Args...) noexcept(IsNoexcept);
+	static raw_type getRawValue(const val<raw_type>& v) {
+		return reinterpret_cast<raw_type>(RawValueResolver<void*>::getRawValue(static_cast<val<void*>>(v)));
 	}
 };
 

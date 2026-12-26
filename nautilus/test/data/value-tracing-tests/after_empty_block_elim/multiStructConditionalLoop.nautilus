@@ -33,7 +33,7 @@ Block_3():
 	$26 = $7 + $25 :i32
 	br Block_5($26, $24) :void
 
-Block_6($2:i64):
-	return ($2) :i64
+Block_6($29:i64):
+	return ($29) :i64
 }
 } //nautilus

@@ -36,8 +36,8 @@ Block_3():
 Block_4():
 	br Block_6($6) :void
 
-Block_6($2:i64):
-	return ($2) :i64
+Block_6($29:i64):
+	return ($29) :i64
 
 Block_2():
 	br Block_6($2) :void

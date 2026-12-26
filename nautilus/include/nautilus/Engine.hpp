@@ -508,7 +508,7 @@ public:
 	template <typename R, typename... FunctionArguments>
 	void registerFunction(const std::string& name, std::function<R(val<FunctionArguments>...)> func,
 	                      [[maybe_unused]] std::source_location location = std::source_location::current()) {
-		interpretedFunctions_[name] = func;
+		interpretedFunctions_[name] = details::interpretedFunction(func);
 		declareExport<R, FunctionArguments...>(name);
 #ifdef ENABLE_TRACING
 		if (compiled_) {
@@ -530,7 +530,7 @@ public:
 	void registerFunction(const std::string& name, R (*fnptr)(val<FunctionArguments>...),
 	                      [[maybe_unused]] std::source_location location = std::source_location::current()) {
 		std::function<R(val<FunctionArguments>...)> func = fnptr;
-		interpretedFunctions_[name] = func;
+		interpretedFunctions_[name] = details::interpretedFunction(func);
 		declareExport<R, FunctionArguments...>(name);
 #ifdef ENABLE_TRACING
 		if (compiled_) {

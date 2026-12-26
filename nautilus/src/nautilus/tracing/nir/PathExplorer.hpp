@@ -33,10 +33,12 @@ public:
 		Continue, ///< the pass reached recorded operations and follows them
 	};
 
-	/// Forgets the branches; @p continueAfterMerge is `tracing.continueAfterMerge`.
-	void reset(bool continueAfterMerge) {
+	/// Forgets the branches; @p continueAfterMerge is `tracing.continueAfterMerge` and @p checkOperands
+	/// `tracing.checkOperands`.
+	void reset(bool continueAfterMerge, bool checkOperands) {
 		mode_ = Mode::Record;
 		continueAfterMerge_ = continueAfterMerge;
+		checkOperands_ = checkOperands;
 		queue_.clear();
 		next_ = 0;
 		arms_.assign(1, Arm {nir::NONE, 0});
@@ -114,11 +116,12 @@ public:
 		return false;
 	}
 
-	/// The pass reached a recorded operation. True if it goes on from there, for which a branch has to be open.
+	/// The pass reached a recorded operation. True if it goes on from there: to an open branch, or to compare the
+	/// operands of what follows with the recorded ones.
 	/// @p operations is the size of the recording: no more of it is followed before a branch flips, so that a cycle
 	/// without a branch ends.
 	bool continueAfterMerge(size_t operations) {
-		if (!continueAfterMerge_ || arms_.front().open == 0) {
+		if (!continueAfterMerge_ || (arms_.front().open == 0 && !checkOperands_)) {
 			return false;
 		}
 		mode_ = Mode::Continue;
@@ -165,6 +168,7 @@ private:
 
 	Mode mode_ = Mode::Record;
 	bool continueAfterMerge_ = false;
+	bool checkOperands_ = false;
 	uint32_t pass_ = 0;
 	/// The decision after which the pass records: the path to the next new branch.
 	uint32_t last_ = nir::NONE;
