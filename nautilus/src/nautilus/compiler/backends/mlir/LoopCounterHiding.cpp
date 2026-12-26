@@ -1,4 +1,5 @@
 #include "nautilus/compiler/backends/mlir/LoopCounterHiding.hpp"
+#include <iterator>
 #include <llvm/ADT/Any.h>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallVector.h>
@@ -36,44 +37,35 @@ bool isLarge(const llvm::Loop& loop) {
 	return false;
 }
 
-/// True if every iteration adds a constant other than zero to @p phi. The solver finds nothing about such a value,
-/// unless the loop runs only two or three times, where unrolling finds the same. Another value may turn out to be the
-/// same in all iterations, so it is left alone.
-bool isCounter(llvm::PHINode& phi, const llvm::Loop& loop) {
+/// The value of the counter @p phi in the next iteration, if every iteration adds a constant other than zero to it, or
+/// null. Another value may turn out to be the same in all iterations, which the solver has to find.
+llvm::Instruction* nextOfCounter(llvm::PHINode& phi, const llvm::Loop& loop) {
 	using namespace llvm::PatternMatch;
-	return phi.getType()->isIntegerTy() && llvm::all_of(phi.blocks(), [&](llvm::BasicBlock* block) {
-		       if (!loop.contains(block)) {
-			       return true;
-		       }
-		       const llvm::APInt* step = nullptr;
-		       auto* next = phi.getIncomingValueForBlock(block);
-		       return (match(next, m_Add(m_Specific(&phi), m_APInt(step))) ||
-		               match(next, m_Sub(m_Specific(&phi), m_APInt(step)))) &&
-		              !step->isZero();
-	       });
+	const auto* latch = loop.getLoopLatch();
+	if (latch == nullptr || !phi.getType()->isIntegerTy()) {
+		return nullptr;
+	}
+	auto* next = phi.getIncomingValueForBlock(latch);
+	const llvm::APInt* step = nullptr;
+	const bool counts =
+	    match(next, m_Add(m_Specific(&phi), m_APInt(step))) || match(next, m_Sub(m_Specific(&phi), m_APInt(step)));
+	return counts && !step->isZero() ? llvm::cast<llvm::Instruction>(next) : nullptr;
 }
 
-void hideStart(llvm::PHINode& phi, const llvm::Loop& loop, HidingFunctions& hidingFunctions) {
+/// Hides @p next from @p phi only. The start stays visible, so that the solver still finds that a loop never runs, or
+/// never repeats.
+void hideNext(llvm::PHINode& phi, llvm::Instruction& next, HidingFunctions& hidingFunctions) {
 	auto* type = phi.getType();
-	for (auto* block : phi.blocks()) {
-		auto* start = phi.getIncomingValueForBlock(block);
-		// The solver knows nothing about most other values, and one may be the result of the terminator (an invoke),
-		// which a call before the terminator could not use. A start that this loop has hidden already is an instruction
-		// too: a block with two edges to the header is listed twice.
-		if (loop.contains(block) || !llvm::isa<llvm::ConstantInt, llvm::Argument>(start)) {
-			continue;
-		}
-		auto hide = phi.getModule()->getOrInsertFunction(
-		    ("nautilus.hidden.i" + llvm::Twine(type->getIntegerBitWidth())).str(), type, type);
-		auto* hidingFunction = llvm::cast<llvm::Function>(hide.getCallee());
-		if (!llvm::is_contained(hidingFunctions, hidingFunction)) {
-			hidingFunctions.push_back(hidingFunction);
-		}
-		auto* call = llvm::CallInst::Create(hide, {start}, "", block->getTerminator()->getIterator());
-		call->setDoesNotAccessMemory();
-		call->setDoesNotThrow();
-		phi.setIncomingValueForBlock(block, call);
+	auto hide = phi.getModule()->getOrInsertFunction(
+	    ("nautilus.hidden.i" + llvm::Twine(type->getIntegerBitWidth())).str(), type, type);
+	auto* hidingFunction = llvm::cast<llvm::Function>(hide.getCallee());
+	if (!llvm::is_contained(hidingFunctions, hidingFunction)) {
+		hidingFunctions.push_back(hidingFunction);
 	}
+	auto* call = llvm::CallInst::Create(hide, {&next}, "", std::next(next.getIterator()));
+	call->setDoesNotAccessMemory();
+	call->setDoesNotThrow();
+	phi.replaceUsesOfWith(&next, call);
 }
 
 void hideLoopCounters(llvm::Function& function, HidingFunctions& hidingFunctions) {
@@ -87,8 +79,8 @@ void hideLoopCounters(llvm::Function& function, HidingFunctions& hidingFunctions
 			continue;
 		}
 		for (auto& phi : loop->getHeader()->phis()) {
-			if (isCounter(phi, *loop)) {
-				hideStart(phi, *loop, hidingFunctions);
+			if (auto* next = nextOfCounter(phi, *loop)) {
+				hideNext(phi, *next, hidingFunctions);
 			}
 		}
 	}

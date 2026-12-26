@@ -354,6 +354,74 @@ val<int64_t> sumFromConstantArgument(val<int64_t> n) {
 	       sumOfTermsFunction(n + int64_t {1}, val<int64_t>(int64_t {3}));
 }
 
+/// The loop never runs, which only the constant arguments of the call show.
+val<int64_t> sumOfNothing(val<int64_t> x) {
+	return sumOfTermsFunction(val<int64_t>(int64_t {3}), val<int64_t>(int64_t {5})) + x;
+}
+
+/// The inner loop starts at the counter of the outer one. Both are large, and use both counters.
+val<int64_t> sumNested(val<int64_t> n) {
+	val<int64_t> sum = 1;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		for (val<int64_t> j = i; j < n; j = j + 2) {
+			for (static_val<int32_t> term = 0; term < loopTerms; ++term) {
+				sum = sum + (j ^ (i * int64_t {term + 3}));
+			}
+		}
+		for (static_val<int32_t> term = 0; term < loopTerms; ++term) {
+			sum = sum ^ (i * int64_t {term + 5});
+		}
+	}
+	return sum;
+}
+
+int64_t sumNestedNative(int64_t n) {
+	int64_t sum = 1;
+	for (int64_t i = 0; i < n; ++i) {
+		for (int64_t j = i; j < n; j += 2) {
+			for (int64_t term = 0; term < loopTerms; ++term) {
+				sum += j ^ (i * (term + 3));
+			}
+		}
+		for (int64_t term = 0; term < loopTerms; ++term) {
+			sum ^= i * (term + 5);
+		}
+	}
+	return sum;
+}
+
+/// Three counters of different widths and steps, two of which wrap around. The product of `same` stays 7.
+val<uint64_t> sumOfWrappingCounters(val<uint64_t> n) {
+	val<uint64_t> sum = uint64_t {1};
+	val<uint32_t> down = uint32_t {5};
+	val<uint8_t> narrow = uint8_t {250};
+	val<uint64_t> same = uint64_t {7};
+	for (val<uint64_t> i = uint64_t {0}; i < n; i = i + uint64_t {1}) {
+		for (static_val<int32_t> term = 0; term < loopTerms; ++term) {
+			sum =
+			    sum + static_cast<val<uint64_t>>(down) * uint64_t(term + 3) + static_cast<val<uint64_t>>(narrow) * same;
+		}
+		down = down - uint32_t {3};
+		narrow = static_cast<val<uint8_t>>(narrow + uint8_t {1});
+		same = same + uint64_t {0};
+	}
+	return sum;
+}
+
+uint64_t sumOfWrappingCountersNative(uint64_t n) {
+	uint64_t sum = 1;
+	uint32_t down = 5;
+	uint8_t narrow = 250;
+	for (uint64_t i = 0; i < n; ++i) {
+		for (uint64_t term = 0; term < static_cast<uint64_t>(loopTerms); ++term) {
+			sum += uint64_t {down} * (term + 3) + uint64_t {narrow} * 7;
+		}
+		down -= 3;
+		++narrow;
+	}
+	return sum;
+}
+
 /// The CPU time to compile a loop of `loopTerms` terms with these LLVM passes, the least of three runs.
 double compileSeconds(const std::string& passes) {
 	auto options = mlirOptions();
@@ -398,6 +466,30 @@ TEST_CASE("MLIR code: the counters of a large loop are only hidden while (IP)SCC
 	SECTION("starting at an argument") {
 		auto function = engine.registerFunction(sumOfTerms);
 		REQUIRE(function(100, 7) == sumOfTermsNative(100, 7));
+		REQUIRE(linesWith(llvmIR(function), {"nautilus.hidden"}) == 0);
+	}
+	SECTION("a loop that never runs") {
+		auto function = engine.registerFunction(sumOfNothing);
+		REQUIRE(function(41) == 42);
+		const auto ir = llvmIR(function);
+		REQUIRE(linesWith(ir, {"nautilus.hidden"}) == 0);
+		if (pipeline == "ipsccp") {
+			// found across the call: nothing is left of the body
+			REQUIRE(linesWith(ir, {" = mul "}) == 0);
+		}
+	}
+	SECTION("nested loops") {
+		auto function = engine.registerFunction(sumNested);
+		for (const int64_t n : {0, 1, 2, 3, 12}) {
+			REQUIRE(function(n) == sumNestedNative(n));
+		}
+		REQUIRE(linesWith(llvmIR(function), {"nautilus.hidden"}) == 0);
+	}
+	SECTION("counters that wrap around") {
+		auto function = engine.registerFunction(sumOfWrappingCounters);
+		for (const uint64_t n : {0, 1, 2, 7, 300}) {
+			REQUIRE(function(n) == sumOfWrappingCountersNative(n));
+		}
 		REQUIRE(linesWith(llvmIR(function), {"nautilus.hidden"}) == 0);
 	}
 	SECTION("starting at an argument that is constant in all calls") {
