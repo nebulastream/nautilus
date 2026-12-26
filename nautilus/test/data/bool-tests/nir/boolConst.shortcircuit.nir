@@ -7,7 +7,6 @@ func export pressa @execute : (bool zext) -> bool zext {
   %2 = var true:bool
   [3] ret %2
 ^b2:
-  %4 = var false:bool
-  [5] assign %2, %4
-  [6] ret %2
+  [4] assign %2, false:bool
+  [5] ret %2
 }

@@ -21,9 +21,8 @@ func export pressa @execute : (i32 sext) -> i32 sext {
   %16 = cmp.gt.s %0, %15
   [17] condbr %16, ^b2, ^b3 prob 2147483647
 ^b2:
-  %18 = var 2:i32
-  [19] assign %3, %18
-  [20] br ^b1
+  [18] assign %3, 2:i32
+  [19] br ^b1
 ^b3:
-  [21] ret %1
+  [20] ret %1
 }

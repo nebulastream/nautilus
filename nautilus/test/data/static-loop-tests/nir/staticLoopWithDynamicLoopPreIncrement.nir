@@ -19,48 +19,45 @@ func export pressa @execute : (i32 sext) -> i32 sext {
   %12 = var 10:i32
   [13] br ^b5
 ^b4:
-  %14 = var 10:i32
-  [15] assign %12, %14
-  [16] br ^b5
+  [14] assign %12, 10:i32
+  [15] br ^b5
 ^b5:
-  %17 = add %1, %12
-  [18] assign %1, %17
-  %19 = var 5:i32
-  %20 = cmp.gt.s %2, %19
-  [21] condbr %20, ^b6, ^b7 prob 2147483647
+  %16 = add %1, %12
+  [17] assign %1, %16
+  %18 = var 5:i32
+  %19 = cmp.gt.s %2, %18
+  [20] condbr %19, ^b6, ^b7 prob 2147483647
 ^b6:
-  %22 = var 1:i32
-  %23 = add %1, %22
-  [24] assign %1, %23
-  %25 = var 10:i32
-  [26] br ^b8
+  %21 = var 1:i32
+  %22 = add %1, %21
+  [23] assign %1, %22
+  %24 = var 10:i32
+  [25] br ^b8
 ^b7:
-  %27 = var 10:i32
-  [28] assign %25, %27
-  [29] br ^b8
+  [26] assign %24, 10:i32
+  [27] br ^b8
 ^b8:
-  %30 = add %1, %25
-  [31] assign %1, %30
-  %32 = var 5:i32
-  %33 = cmp.gt.s %2, %32
-  [34] condbr %33, ^b9, ^b10 prob 2147483647
+  %28 = add %1, %24
+  [29] assign %1, %28
+  %30 = var 5:i32
+  %31 = cmp.gt.s %2, %30
+  [32] condbr %31, ^b9, ^b10 prob 2147483647
 ^b9:
-  %35 = var 1:i32
-  %36 = add %1, %35
-  [37] assign %1, %36
-  %38 = var 10:i32
-  [39] br ^b11
+  %33 = var 1:i32
+  %34 = add %1, %33
+  [35] assign %1, %34
+  %36 = var 10:i32
+  [37] br ^b11
 ^b10:
-  %40 = var 10:i32
-  [41] assign %38, %40
-  [42] br ^b11
+  [38] assign %36, 10:i32
+  [39] br ^b11
 ^b11:
-  %43 = add %1, %38
-  [44] assign %1, %43
-  %45 = var 1:i32
-  %46 = add %2, %45
-  [47] assign %2, %46
-  [48] br ^b1
+  %40 = add %1, %36
+  [41] assign %1, %40
+  %42 = var 1:i32
+  %43 = add %2, %42
+  [44] assign %2, %43
+  [45] br ^b1
 ^b12:
-  [49] ret %1
+  [46] ret %1
 }

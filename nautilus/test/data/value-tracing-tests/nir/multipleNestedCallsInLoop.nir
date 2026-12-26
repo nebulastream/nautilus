@@ -33,6 +33,17 @@ func export pressa @execute : (i32 sext) -> i32 sext {
   [22] ret %21
 }
 
+func pressa @sumFields : (ptr) -> i32 sext {
+^b0(%0: ptr):
+  %1 = var %0
+  %2 = var 4:i64
+  %3 = add %0, %2
+  %4 = load %1 : i32
+  %5 = load %3 : i32
+  %6 = add %4, %5
+  [7] ret %6
+}
+
 func pressa @incrementFieldA : (ptr, i32 sext) -> void {
 ^b0(%0: ptr, %1: i32):
   %2 = var %0
@@ -47,15 +58,4 @@ func pressa @readFieldA : (ptr) -> i32 sext {
   %1 = var %0
   %2 = load %1 : i32
   [3] ret %2
-}
-
-func pressa @sumFields : (ptr) -> i32 sext {
-^b0(%0: ptr):
-  %1 = var %0
-  %2 = var 4:i64
-  %3 = add %0, %2
-  %4 = load %1 : i32
-  %5 = load %3 : i32
-  %6 = add %4, %5
-  [7] ret %6
 }

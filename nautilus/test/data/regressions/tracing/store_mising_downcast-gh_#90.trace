@@ -1,8 +1,0 @@
-EXECUTE:
-B0($1:ptr)
-	CONST	$2	-1	:i64
-	ASSIGN	$3	$1	:ptr
-	CAST	$4	$2	:ui32
-	STORE	$5	$3	$4	:void
-	RETURN	$0	:void
-

@@ -17,9 +17,8 @@ func export pressa @execute : (i32 sext) -> i32 sext {
   %9 = var 10:i32
   %10 = add %1, %9
   [11] assign %1, %10
-  %12 = var 100:i32
-  [13] assign %2, %12
-  [14] br ^b1
+  [12] assign %2, 100:i32
+  [13] br ^b1
 ^b5:
-  [15] ret %1
+  [14] ret %1
 }

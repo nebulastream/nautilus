@@ -12,9 +12,8 @@ func export pressa @execute : (i32 sext, i32 sext) -> i32 sext {
   %7 = rem.s.checked %0, %1 cleanup []
   [8] assign %1, %7
   [9] assign %0, %6
-  %10 = var 0:i32
-  [11] assign %2, %10
-  [12] br ^b1
+  [10] assign %2, 0:i32
+  [11] br ^b1
 ^b3:
-  [13] ret %0
+  [12] ret %0
 }
