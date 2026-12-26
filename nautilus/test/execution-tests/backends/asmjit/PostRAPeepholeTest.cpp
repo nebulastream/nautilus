@@ -162,10 +162,12 @@ TEST_CASE("PostRA peephole: a loop does not copy the float that it carries to it
 	auto engine = makeAsmJitEngine(true);
 	auto kernel = engine.registerFunction(sumOfHalves);
 	REQUIRE(kernel(10) == 22.5);
+#if defined(__aarch64__) || defined(_M_ARM64)
+	// (x86-64 adds to the register of the sum, without a copy)
 	auto stats = kernel.getStatistics();
 	REQUIRE(stats != nullptr);
-	// the sum; the counter alone may be updated in place
 	REQUIRE(getCounter(stats, "asmjit.peephole.selfMovesRemoved") >= 1);
+#endif
 }
 
 TEST_CASE("PostRA peephole: jumps to the next instruction are removed") {
