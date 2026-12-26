@@ -23,6 +23,7 @@
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
+#include "nautilus/region.hpp"
 #include "nautilus/tracing/CopyAttribution.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
 #include "nautilus/tracing/tag/SourceLocationResolver.hpp"
@@ -460,6 +461,29 @@ TEST_CASE("Copy sites are attributed") {
 	CHECK(report.starts_with("2 copies traced"));
 	CHECK(report.find("by call chain") != std::string::npos);
 	CHECK(report.find("by the first frame outside nautilus") != std::string::npos);
+}
+
+// The tags of the copies belong to the recorder of their function or region, which may be gone when the session ends.
+TEST_CASE("Copy sites are attributed in regions and in every function") {
+	const auto copyInRegion = [](val<int32_t> x) {
+		val<int32_t> result = x;
+		region("copies", [&]() {
+			val<int32_t> a = result;
+			result = a + 1;
+		});
+		return result;
+	};
+	std::list<compiler::CompilableFunction> functionsToTrace;
+	functionsToTrace.emplace_back("first", details::createFunctionWrapper(+copyInRegion));
+	functionsToTrace.emplace_back("second", details::createFunctionWrapper(copyTwice));
+	engine::Options options;
+	options.setOption("dump.copySites", true);
+	common::Arena arena;
+	const auto traced = tracing::nirtrace::NirTracer::Trace(functionsToTrace, options, arena);
+	CHECK(traced.copySites.size() == 4);
+	for (const auto& stack : traced.copySites) {
+		CHECK_FALSE(stack.empty());
+	}
 }
 
 // engine.foldStaticConstants=false traces offsets and literals the way they were traced before they were folded: the
