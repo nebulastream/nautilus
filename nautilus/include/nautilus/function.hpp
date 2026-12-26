@@ -9,6 +9,7 @@
 #include "nautilus/val_ptr.hpp"
 #include <functional>
 #include <stdexcept>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -236,43 +237,56 @@ auto function(R (*fnptr)(FunctionArguments...) noexcept) {
 
 class MemberFuncWrapper {};
 
-template <typename T, typename Rp, typename Tp>
+/// Calls the member function @p T of @p Tp (a const class for a const member function) with the result @p Rp.
+template <typename T, typename Rp, typename Tp, bool NoUnwind = false, typename... Args>
 class MemberFuncWrapperImpl : public MemberFuncWrapper {
 public:
 	MemberFuncWrapperImpl(T func)
-	    : func(func), callableRuntimeFunction(function(+[](MemberFuncWrapper* ptr, Tp* clazzPtr) -> auto {
-		      auto p = static_cast<MemberFuncWrapperImpl<T, Rp, Tp>*>(ptr);
-		      Rp (Tp::*func)() = p->func;
-		      return (*clazzPtr.*func)();
-	      })) {
+	    : func(func), callableRuntimeFunction(function(static_cast<Thunk>(
+	                      [](MemberFuncWrapper* ptr, Tp* clazzPtr, Args... args) noexcept(NoUnwind) -> Rp {
+		                      T func = static_cast<MemberFuncWrapperImpl*>(ptr)->func;
+		                      return (clazzPtr->*func)(std::forward<Args>(args)...);
+	                      }))) {
 	}
 
+	/// The object, a pointer to it, then the arguments of the member function.
 	template <typename... FunctionArgumentsRaw>
 	auto operator()(FunctionArgumentsRaw... args) {
 		auto state = val<MemberFuncWrapper*>(this);
 		return callableRuntimeFunction(state, args...);
 	}
+
+private:
+	using Thunk = Rp (*)(MemberFuncWrapper*, Tp*, Args...) noexcept(NoUnwind);
+
+public:
 	T func;
-	CallableRuntimeFunction<Rp, false, MemberFuncWrapper*, Tp*> callableRuntimeFunction;
+	CallableRuntimeFunction<Rp, NoUnwind, MemberFuncWrapper*, Tp*, Args...> callableRuntimeFunction;
 };
 
 template <typename T>
 struct member_function_traits;
 
-template <typename C, typename R, typename... Args>
-struct member_function_traits<R (C::*)(Args...)> {
+template <typename C, typename R, bool IsNoexcept, typename... Args>
+struct member_function_traits<R (C::*)(Args...) noexcept(IsNoexcept)> {
 	using class_type = C;
 	using return_type = R;
 	using arg_types = std::tuple<Args...>;
+	using wrapper_type = MemberFuncWrapperImpl<R (C::*)(Args...) noexcept(IsNoexcept), R, C, IsNoexcept, Args...>;
+};
+
+template <typename C, typename R, bool IsNoexcept, typename... Args>
+struct member_function_traits<R (C::*)(Args...) const noexcept(IsNoexcept)> {
+	using class_type = const C;
+	using return_type = R;
+	using arg_types = std::tuple<Args...>;
+	using wrapper_type =
+	    MemberFuncWrapperImpl<R (C::*)(Args...) const noexcept(IsNoexcept), R, const C, IsNoexcept, Args...>;
 };
 
 template <auto Func>
 auto& memberFunc() {
-	using T = decltype(Func);
-	using traits = member_function_traits<T>;
-	using ClassType = typename traits::class_type;
-	using ReturnType = typename traits::return_type;
-	static auto* ptr = new MemberFuncWrapperImpl<T, ReturnType, ClassType>(Func);
+	static auto* ptr = new typename member_function_traits<decltype(Func)>::wrapper_type(Func);
 	return *ptr;
 }
 

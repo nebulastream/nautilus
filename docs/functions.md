@@ -98,14 +98,18 @@ Call member functions on traced pointers using `memberFunc<>()`:
 class MyClass {
 public:
     int32_t get() { return value; }
+    void add(int32_t x) { value += x; }
     int32_t value = 42;
 };
 
 val<int32_t> callMember(val<MyClass*> obj) {
+    memberFunc<&MyClass::add>()(obj, 1);
     auto& func = memberFunc<&MyClass::get>();
     return func(obj);
 }
 ```
+
+The arguments of the member function follow the object. A `const` member function also takes a `val<const MyClass*>`.
 
 ## NAUTILUS_INLINE Macro
 

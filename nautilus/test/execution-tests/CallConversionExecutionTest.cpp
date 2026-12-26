@@ -194,6 +194,74 @@ TEST_CASE("Recursion with converted arguments", "[call-argument][nautilus-functi
 	});
 }
 
+// ---- member functions -----------------------------------------------------------------------------------------------
+
+namespace {
+
+struct Account {
+	int64_t balance = 100;
+	Level level = Level::Low;
+
+	int32_t get() {
+		return static_cast<int32_t>(balance);
+	}
+	int64_t peek() const {
+		return balance;
+	}
+	void deposit(int8_t amount, double factor) {
+		balance += static_cast<int64_t>(amount * factor);
+	}
+	double scaled(double factor) const noexcept {
+		return static_cast<double>(balance) * factor;
+	}
+	Level exchange(Level next) noexcept {
+		return std::exchange(level, next);
+	}
+	bool withdraw(uint16_t amount) {
+		if (amount > balance) {
+			throw std::runtime_error("overdrawn");
+		}
+		balance -= amount;
+		return balance == 0;
+	}
+};
+
+static_assert(std::is_same_v<decltype(memberFunc<&Account::get>()(std::declval<val<Account*>&>())), val<int32_t>>);
+static_assert(std::is_void_v<decltype(memberFunc<&Account::deposit>()(std::declval<val<Account*>&>(), 1, 2))>);
+
+} // namespace
+
+TEST_CASE("Member functions with arguments", "[call-argument][member-function]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		auto f = engine.registerFunction(
+		    +[](val<Account*> account, val<const Account*> other, val<int32_t> x, val<double*> out) {
+			    out[0] = memberFunc<&Account::get>()(account);
+			    out[1] = memberFunc<&Account::peek>()(account); // as in C++, a pointer to const is enough
+			    out[2] = memberFunc<&Account::peek>()(other);
+			    memberFunc<&Account::deposit>()(account, x, x);
+			    memberFunc<&Account::deposit>()(account, 257, 2);
+			    out[3] = memberFunc<&Account::scaled>()(account, x);
+			    out[4] = memberFunc<&Account::scaled>()(other, 0.5f);
+			    return memberFunc<&Account::exchange>()(account, Level::High);
+		    });
+		Account account;
+		const Account other {7};
+		std::array<double, 5> out {};
+		CHECK(static_cast<Level>(f(&account, &other, 3, out.data())) == Level::Low);
+		CHECK(account.level == Level::High);
+		CHECK(account.balance == 100 + 9 + 2);
+		CHECK(out == std::array<double, 5> {100, 100, 7, 333, 3.5});
+
+		auto withdraw = engine.registerFunction(+[](val<Account*> account, val<int32_t> amount) {
+			return memberFunc<&Account::withdraw>()(account, amount);
+		});
+		CHECK_FALSE(withdraw(&account, 65536 + 11));
+		CHECK_THROWS_WITH(withdraw(&account, 101), "overdrawn");
+		CHECK(account.balance == 100);
+		CHECK(withdraw(&account, 100));
+	});
+}
+
 // ---- functions of other modules -------------------------------------------------------------------------------------
 
 TEST_CASE("Imported functions convert their arguments", "[call-argument][modules]") {
