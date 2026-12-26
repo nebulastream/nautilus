@@ -18,12 +18,12 @@ Block_0($1:i32, $2:i32):
 Block_1():
 	br Block_3($1) :void
 
-Block_3($1:i32):
-	return ($1) :i32
+Block_3($6:i32):
+	return ($6) :i32
 
 Block_2():
-	$8 = 1 :i32
-	$9 = $1 + $8 :i32
-	br Block_3($9) :void
+	$9 = 1 :i32
+	$10 = $1 + $9 :i32
+	br Block_3($10) :void
 }
 } //nautilus

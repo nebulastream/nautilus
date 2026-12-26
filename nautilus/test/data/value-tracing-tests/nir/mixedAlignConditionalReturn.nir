@@ -31,5 +31,6 @@ func export pressa @execute : (i64) -> i64 {
   %25 = add %24, %21
   [26] ret %25
 ^b2:
-  [27] ret %0
+  %27 = var %0
+  [28] ret %27
 }

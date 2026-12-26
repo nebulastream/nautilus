@@ -10,31 +10,31 @@ Block_0($1:i32):
 Block_1():
 	br Block_8($2) :void
 
-Block_8($2:bool):
-	return ($2) :bool
+Block_8($7:bool):
+	return ($7) :bool
 
 Block_2():
-	$8 = 2 :i32
-	br Block_7($8) :void
+	$9 = 2 :i32
+	br Block_7($9) :void
 
-Block_7($8:i32):
-	$9 = $8 * $8 :i32
-	$10 = $9 <= $1 :bool
-	if $10 ? Block_3() : Block_4() :void
+Block_7($9:i32):
+	$10 = $9 * $9 :i32
+	$11 = $10 <= $1 :bool
+	if $11 ? Block_3() : Block_4() :void
 
 Block_3():
-	$12 = $1 % $8 :i32
-	$13 = 0 :i32
-	$14 = $12 == $13 :bool
-	if $14 ? Block_5() : Block_6() :void
+	$13 = $1 % $9 :i32
+	$14 = 0 :i32
+	$15 = $13 == $14 :bool
+	if $15 ? Block_5() : Block_6() :void
 
 Block_5():
 	br Block_8($2) :void
 
 Block_6():
-	$18 = 1 :i32
-	$19 = $8 + $18 :i32
-	br Block_7($19) :void
+	$21 = 1 :i32
+	$22 = $9 + $21 :i32
+	br Block_7($22) :void
 
 Block_4():
 	br Block_8($3) :void

@@ -1,6 +1,7 @@
 EXECUTE:
 B0($1:ptr)
 	ASSIGN	$2	$1	:ptr
-	LOAD	$3	$2	:i32
-	RETURN	$0	$3	:i32
+	ASSIGN	$3	$2	:ptr
+	LOAD	$4	$3	:i32
+	RETURN	$0	$4	:i32
 

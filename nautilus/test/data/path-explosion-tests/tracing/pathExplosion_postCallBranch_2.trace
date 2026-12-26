@@ -40,19 +40,20 @@ B7()
 	ADD	$21	$16	$20	:i32
 	RETURN	$0	$21	:i32
 B8()
-	RETURN	$0	$16	:i32
+	ASSIGN	$56	$16	:i32
+	RETURN	$0	$56	:i32
 B9()
 	CONST	$26	42	:i32
 	CONST	$27	42	:i32
 	EQ	$28	$26	$27	:bool
 	CMP	$29	$28	B11()	B12()	:void
 B10()
-	ADD	$57	$2	$2	:i32
-	CONST	$58	1	:i32
-	ADD	$59	$57	$58	:i32
-	CONST	$60	42	:i32
-	EQ	$61	$59	$60	:bool
-	CMP	$62	$61	B22()	B23()	:void
+	ADD	$58	$2	$2	:i32
+	CONST	$59	1	:i32
+	ADD	$60	$58	$59	:i32
+	CONST	$61	42	:i32
+	EQ	$62	$60	$61	:bool
+	CMP	$63	$62	B22()	B23()	:void
 B11()
 	CONST	$30	1	:i32
 	ADD	$31	$26	$30	:i32
@@ -61,10 +62,10 @@ B11()
 	CONST	$33	1	:i32
 	JMP	$0	B28()	:void
 B12()
-	ASSIGN	$76	$26	:i32
-	ASSIGN	$32	$76	:i32
-	CONST	$77	1	:i32
-	ASSIGN	$33	$77	:i32
+	ASSIGN	$77	$26	:i32
+	ASSIGN	$32	$77	:i32
+	CONST	$78	1	:i32
+	ASSIGN	$33	$78	:i32
 	JMP	$0	B28()	:void
 B13()
 	CONST	$36	1	:i32
@@ -72,15 +73,16 @@ B13()
 	EQ	$38	$36	$37	:bool
 	CMP	$39	$38	B15()	B16()	:void
 B14()
-	CONST	$79	10	:i32
-	LT	$80	$32	$79	:bool
-	CMP	$81	$80	B29()	B30()	:void
+	CONST	$80	10	:i32
+	LT	$81	$32	$80	:bool
+	CMP	$82	$81	B29()	B30()	:void
 B15()
 	CONST	$40	1	:i32
 	ADD	$41	$36	$40	:i32
 	RETURN	$0	$41	:i32
 B16()
-	RETURN	$0	$36	:i32
+	ASSIGN	$90	$36	:i32
+	RETURN	$0	$90	:i32
 B17() ControlFlowMerge
 	EQ	$14	$12	$13	:bool
 	CMP	$15	$14	B5()	B6()	:void
@@ -90,104 +92,111 @@ B18()
 	EQ	$51	$49	$50	:bool
 	CMP	$52	$51	B20()	B21()	:void
 B19()
-	ADD	$90	$12	$12	:i32
-	CONST	$91	1	:i32
-	ADD	$92	$90	$91	:i32
-	CONST	$93	42	:i32
-	EQ	$94	$92	$93	:bool
-	CMP	$95	$94	B33()	B34()	:void
+	ADD	$92	$12	$12	:i32
+	CONST	$93	1	:i32
+	ADD	$94	$92	$93	:i32
+	CONST	$95	42	:i32
+	EQ	$96	$94	$95	:bool
+	CMP	$97	$96	B33()	B34()	:void
 B20()
 	CONST	$53	1	:i32
 	ADD	$54	$49	$53	:i32
 	RETURN	$0	$54	:i32
 B21()
-	RETURN	$0	$49	:i32
+	ASSIGN	$101	$49	:i32
+	RETURN	$0	$101	:i32
 B22()
-	CONST	$63	1	:i32
-	ADD	$64	$59	$63	:i32
-	ASSIGN	$59	$64	:i32
-	ASSIGN	$65	$59	:i32
-	CONST	$66	1	:i32
+	CONST	$64	1	:i32
+	ADD	$65	$60	$64	:i32
+	ASSIGN	$60	$65	:i32
+	ASSIGN	$66	$60	:i32
+	CONST	$67	1	:i32
 	JMP	$0	B35()	:void
 B23()
-	ASSIGN	$100	$59	:i32
-	ASSIGN	$65	$100	:i32
-	CONST	$101	1	:i32
-	ASSIGN	$66	$101	:i32
+	ASSIGN	$103	$60	:i32
+	ASSIGN	$66	$103	:i32
+	CONST	$104	1	:i32
+	ASSIGN	$67	$104	:i32
 	JMP	$0	B35()	:void
 B24()
-	CONST	$69	1	:i32
-	CONST	$70	42	:i32
-	EQ	$71	$69	$70	:bool
-	CMP	$72	$71	B26()	B27()	:void
+	CONST	$70	1	:i32
+	CONST	$71	42	:i32
+	EQ	$72	$70	$71	:bool
+	CMP	$73	$72	B26()	B27()	:void
 B25()
-	CONST	$103	10	:i32
-	LT	$104	$65	$103	:bool
-	CMP	$105	$104	B36()	B37()	:void
+	CONST	$106	10	:i32
+	LT	$107	$66	$106	:bool
+	CMP	$108	$107	B36()	B37()	:void
 B26()
-	CONST	$73	1	:i32
-	ADD	$74	$69	$73	:i32
-	RETURN	$0	$74	:i32
+	CONST	$74	1	:i32
+	ADD	$75	$70	$74	:i32
+	RETURN	$0	$75	:i32
 B27()
-	RETURN	$0	$69	:i32
+	ASSIGN	$116	$70	:i32
+	RETURN	$0	$116	:i32
 B28() ControlFlowMerge
 	EQ	$34	$32	$33	:bool
 	CMP	$35	$34	B13()	B14()	:void
 B29()
-	CONST	$82	42	:i32
 	CONST	$83	42	:i32
-	EQ	$84	$82	$83	:bool
-	CMP	$85	$84	B31()	B32()	:void
+	CONST	$84	42	:i32
+	EQ	$85	$83	$84	:bool
+	CMP	$86	$85	B31()	B32()	:void
 B30()
-	ADD	$114	$32	$32	:i32
-	CONST	$115	1	:i32
-	ADD	$116	$114	$115	:i32
-	CONST	$117	42	:i32
-	EQ	$118	$116	$117	:bool
-	CMP	$119	$118	B40()	B41()	:void
+	ADD	$118	$32	$32	:i32
+	CONST	$119	1	:i32
+	ADD	$120	$118	$119	:i32
+	CONST	$121	42	:i32
+	EQ	$122	$120	$121	:bool
+	CMP	$123	$122	B40()	B41()	:void
 B31()
-	CONST	$86	1	:i32
-	ADD	$87	$82	$86	:i32
-	RETURN	$0	$87	:i32
+	CONST	$87	1	:i32
+	ADD	$88	$83	$87	:i32
+	RETURN	$0	$88	:i32
 B32()
-	RETURN	$0	$82	:i32
-B33()
-	CONST	$96	1	:i32
-	ADD	$97	$92	$96	:i32
-	RETURN	$0	$97	:i32
-B34()
-	RETURN	$0	$92	:i32
-B35() ControlFlowMerge
-	EQ	$67	$65	$66	:bool
-	CMP	$68	$67	B24()	B25()	:void
-B36()
-	CONST	$106	42	:i32
-	CONST	$107	42	:i32
-	EQ	$108	$106	$107	:bool
-	CMP	$109	$108	B38()	B39()	:void
-B37()
-	ADD	$125	$65	$65	:i32
-	CONST	$126	1	:i32
-	ADD	$127	$125	$126	:i32
-	CONST	$128	42	:i32
-	EQ	$129	$127	$128	:bool
-	CMP	$130	$129	B42()	B43()	:void
-B38()
-	CONST	$110	1	:i32
-	ADD	$111	$106	$110	:i32
-	RETURN	$0	$111	:i32
-B39()
-	RETURN	$0	$106	:i32
-B40()
-	CONST	$120	1	:i32
-	ADD	$121	$116	$120	:i32
-	RETURN	$0	$121	:i32
-B41()
-	RETURN	$0	$116	:i32
-B42()
-	CONST	$131	1	:i32
-	ADD	$132	$127	$131	:i32
-	RETURN	$0	$132	:i32
-B43()
+	ASSIGN	$127	$83	:i32
 	RETURN	$0	$127	:i32
+B33()
+	CONST	$98	1	:i32
+	ADD	$99	$94	$98	:i32
+	RETURN	$0	$99	:i32
+B34()
+	ASSIGN	$129	$94	:i32
+	RETURN	$0	$129	:i32
+B35() ControlFlowMerge
+	EQ	$68	$66	$67	:bool
+	CMP	$69	$68	B24()	B25()	:void
+B36()
+	CONST	$109	42	:i32
+	CONST	$110	42	:i32
+	EQ	$111	$109	$110	:bool
+	CMP	$112	$111	B38()	B39()	:void
+B37()
+	ADD	$131	$66	$66	:i32
+	CONST	$132	1	:i32
+	ADD	$133	$131	$132	:i32
+	CONST	$134	42	:i32
+	EQ	$135	$133	$134	:bool
+	CMP	$136	$135	B42()	B43()	:void
+B38()
+	CONST	$113	1	:i32
+	ADD	$114	$109	$113	:i32
+	RETURN	$0	$114	:i32
+B39()
+	ASSIGN	$140	$109	:i32
+	RETURN	$0	$140	:i32
+B40()
+	CONST	$124	1	:i32
+	ADD	$125	$120	$124	:i32
+	RETURN	$0	$125	:i32
+B41()
+	ASSIGN	$142	$120	:i32
+	RETURN	$0	$142	:i32
+B42()
+	CONST	$137	1	:i32
+	ADD	$138	$133	$137	:i32
+	RETURN	$0	$138	:i32
+B43()
+	ASSIGN	$144	$133	:i32
+	RETURN	$0	$144	:i32
 

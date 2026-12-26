@@ -11,10 +11,11 @@ func export pressa @execute : () -> i32 sext {
   %5 = add %0, %4
   [6] store %5, %3
   %7 = var %0
-  %8 = var 4:i64
-  %9 = add %0, %8
-  %10 = load %7 : i32
-  %11 = load %9 : i32
-  %12 = add %10, %11
-  [13] ret %12
+  %8 = var %7
+  %9 = var 4:i64
+  %10 = add %7, %9
+  %11 = load %8 : i32
+  %12 = load %10 : i32
+  %13 = add %11, %12
+  [14] ret %13
 }

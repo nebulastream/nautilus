@@ -38,5 +38,6 @@ func export pressa @execute : (i32 sext, i64) -> i64 {
 ^b4:
   [30] ret %5
 ^b5:
-  [31] ret %1
+  %31 = var %1
+  [32] ret %31
 }

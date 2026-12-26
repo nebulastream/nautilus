@@ -38,19 +38,19 @@ Block_8():
 	br Block_11($16) :void
 
 Block_6():
-	$24 = $1 + $1 :i32
-	$25 = 1 :i32
-	$26 = $24 + $25 :i32
-	$27 = 42 :i32
-	$28 = $26 == $27 :bool
-	if $28 ? Block_9() : Block_10() :void
+	$25 = $1 + $1 :i32
+	$26 = 1 :i32
+	$27 = $25 + $26 :i32
+	$28 = 42 :i32
+	$29 = $27 == $28 :bool
+	if $29 ? Block_9() : Block_10() :void
 
 Block_9():
-	$30 = 1 :i32
-	$31 = $26 + $30 :i32
-	br Block_11($31) :void
+	$31 = 1 :i32
+	$32 = $27 + $31 :i32
+	br Block_11($32) :void
 
 Block_10():
-	br Block_11($26) :void
+	br Block_11($27) :void
 }
 } //nautilus

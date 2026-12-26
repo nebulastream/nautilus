@@ -6,26 +6,29 @@ B0($1:i32)
 	LTE	$5	$1	$4	:bool
 	CMP	$6	$5	B1()	B2()	:void
 B1()
-	RETURN	$0	$2	:bool
+	ASSIGN	$7	$2	:bool
+	RETURN	$0	$7	:bool
 B2()
-	CONST	$8	2	:i32
+	CONST	$9	2	:i32
 	JMP	$0	B7()	:void
 B3()
-	MOD	$12	$1	$8	:i32
-	CONST	$13	0	:i32
-	EQ	$14	$12	$13	:bool
-	CMP	$15	$14	B5()	B6()	:void
+	MOD	$13	$1	$9	:i32
+	CONST	$14	0	:i32
+	EQ	$15	$13	$14	:bool
+	CMP	$16	$15	B5()	B6()	:void
 B4()
-	RETURN	$0	$3	:bool
+	ASSIGN	$19	$3	:bool
+	RETURN	$0	$19	:bool
 B5()
-	RETURN	$0	$2	:bool
+	ASSIGN	$17	$2	:bool
+	RETURN	$0	$17	:bool
 B6()
-	CONST	$18	1	:i32
-	ADD	$19	$8	$18	:i32
-	ASSIGN	$8	$19	:i32
+	CONST	$21	1	:i32
+	ADD	$22	$9	$21	:i32
+	ASSIGN	$9	$22	:i32
 	JMP	$0	B7()	:void
 B7() ControlFlowMerge
-	MUL	$9	$8	$8	:i32
-	LTE	$10	$9	$1	:bool
-	CMP	$11	$10	B3()	B4()	:void
+	MUL	$10	$9	$9	:i32
+	LTE	$11	$10	$1	:bool
+	CMP	$12	$11	B3()	B4()	:void
 

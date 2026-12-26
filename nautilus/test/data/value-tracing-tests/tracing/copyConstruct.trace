@@ -8,13 +8,15 @@ B0()
 	ADD	$6	$1	$5	:ptr
 	STORE	$7	$6	$4	:void
 	ALLOCA	$8	:ptr
-	CONST	$9	8	:ui64
-	CALL	$10	func_*($8,$1,$9)	:ptr
-	ASSIGN	$11	$8	:ptr
-	CONST	$12	4	:ui64
-	ADD	$13	$8	$12	:ptr
-	LOAD	$14	$11	:i32
-	LOAD	$15	$13	:i32
-	ADD	$16	$14	$15	:i32
-	RETURN	$0	$16	:i32
+	ASSIGN	$9	$8	:ptr
+	ASSIGN	$10	$1	:ptr
+	CONST	$11	8	:ui64
+	CALL	$12	func_*($9,$10,$11)	:ptr
+	ASSIGN	$13	$8	:ptr
+	CONST	$14	4	:ui64
+	ADD	$15	$8	$14	:ptr
+	LOAD	$16	$13	:i32
+	LOAD	$17	$15	:i32
+	ADD	$18	$16	$17	:i32
+	RETURN	$0	$18	:i32
 
