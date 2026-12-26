@@ -2,6 +2,7 @@ include(CTest)
 include(Catch)
 set(NAUTILUS_EXECUTION_TEST_SOURCES
         ExecutionTest.cpp
+        ArithmeticEdgeCaseTest.cpp
         ArithmeticSemanticsTest.cpp
         backends/asmjit/AsmJitLoweringModeTest.cpp
         backends/asmjit/PostRAPeepholeTest.cpp
