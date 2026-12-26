@@ -7,10 +7,14 @@
 #include "nautilus/effects.hpp"                 // declare<...>
 #include "nautilus/function.hpp"                // getArgumentReferences
 #include "nautilus/val_func.hpp"                // val<R(*)(Args...)>
-#include <functional>                           // std::invoke
+#include <array>
+#include <atomic>
+#include <functional> // std::invoke
 #include <optional>
 #include <source_location>
+#include <stdexcept>
 #include <string>
+#include <tuple>
 #include <type_traits> // std::is_void_v, std::invoke_result_t
 #include <unordered_map>
 #include <utility> // std::forward, std::move
@@ -54,6 +58,27 @@ struct nautilus_function_traits<void (*)(Args...), void> {
 template <typename F>
 struct nautilus_function_traits<F, std::void_t<decltype(std::function(std::declval<F>()))>>
     : nautilus_function_traits<decltype(std::function(std::declval<F>()))> {};
+
+/// The parameter types of a callable, deduced as those of the function that is compiled for it.
+template <typename F>
+struct nautilus_parameters : nautilus_parameters<decltype(std::function(std::declval<F>()))> {};
+template <typename R, typename... Parameters>
+struct nautilus_parameters<std::function<R(Parameters...)>> {
+	using type = std::type_identity<std::tuple<Parameters...>>;
+};
+
+/// An argument of a call of a traced function that takes a @p Parameter: a val of the type of the parameter, or the
+/// argument itself if it has that type.
+template <typename Parameter, typename Argument>
+decltype(auto) nautilusArgument(Argument&& argument) {
+	if constexpr (std::is_same_v<Parameter, std::remove_cvref_t<Argument>>) {
+		return std::forward<Argument>(argument);
+	} else if constexpr (is_val_type<Parameter>) {
+		return details::callArgument<details::wrapped_type_t<Parameter>>(std::forward<Argument>(argument));
+	} else {
+		return static_cast<Parameter>(std::forward<Argument>(argument));
+	}
+}
 
 } // namespace detail
 
@@ -133,7 +158,12 @@ public:
 	NautilusFunction(NautilusFunction&&) = delete;
 	NautilusFunction& operator=(NautilusFunction&&) = delete;
 
-public:
+	~NautilusFunction() {
+		if (trampolineSlot_ != nullptr) {
+			trampolineSlot_->store(nullptr);
+		}
+	}
+
 	/// Declares what every call of this function does (nautilus/effects.hpp): `fn.declare<pure, no_throw>()`. A
 	/// declaration takes precedence over what the conversion infers from the body (a wrong one is undefined,
 	/// docs/plans/nautilus-0.4/06-semantics.md §3.3). Declare before the first call is traced.
@@ -144,46 +174,15 @@ public:
 		return *this;
 	}
 
+	/// The arguments are vals or literals and convert to the parameter types as in C++.
 	template <class... Args>
-	    requires std::invocable<F&, Args...>
+	    requires std::invocable<F&, details::loaded_t<Args>...>
 	decltype(auto) operator()(Args&&... args) {
 		if constexpr ((details::is_ref_val<Args> || ...)) {
 			return (*this)(details::loadReference(std::forward<Args>(args))...);
+		} else {
+			return call(std::forward<Args>(args)...);
 		}
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			auto functionArgumentReferences = getArgumentReferences(std::forward<Args>(args)...);
-			FunctionAttributes attrs = hasDeclaration_ ? declared_ : FunctionAttributes {};
-			attrs.noUnwind = attrs.noUnwind || std::is_nothrow_invocable_v<F&, Args...>;
-
-			if constexpr (std::is_void_v<std::invoke_result_t<F&, Args...>>) {
-				if (attrs.noUnwind) {
-					tracing::traceNautilusCall(&definition_, fwrapper, Type::v, functionArgumentReferences, attrs);
-				} else {
-					tracing::traceNautilusCallWithExceptionHandling(&definition_, fwrapper, Type::v,
-					                                                functionArgumentReferences, attrs);
-				}
-				return;
-			} else {
-				using R = std::invoke_result_t<F&, Args...>;
-				if (attrs.noUnwind) {
-					auto resultRef = tracing::traceNautilusCall(&definition_, fwrapper,
-					                                            tracing::TypeResolver<typename R::raw_type>::to_type(),
-					                                            functionArgumentReferences, attrs);
-					return R(resultRef);
-				} else {
-					auto resultRef = tracing::traceNautilusCallWithExceptionHandling(
-					    &definition_, fwrapper, tracing::TypeResolver<typename R::raw_type>::to_type(),
-					    functionArgumentReferences, attrs);
-					return R(resultRef);
-				}
-			}
-		}
-#endif
-		// Execute the actual function
-		using Result = std::invoke_result_t<F&, Args...>;
-		return details::callAsFunction(
-		    [&]() -> Result { return static_cast<Result>(std::invoke(f_, std::forward<Args>(args)...)); });
 	}
 
 	const std::string& name() const noexcept {
@@ -192,7 +191,8 @@ public:
 
 	/// Returns a val wrapping the compiled function pointer for this NautilusFunction.
 	/// During tracing: emits a FUNC_ADDR operation that registers the function for compilation.
-	/// Outside tracing: JIT-compiles the function on demand and returns the compiled pointer.
+	/// Outside tracing: returns a pointer to a trampoline that runs the function, valid as long as this object is. At
+	/// most 64 functions of one type F can have one at a time.
 	auto getFuncPtr() {
 		using RawFuncPtr = nautilus_raw_func_ptr_t<F>;
 #ifdef ENABLE_TRACING
@@ -201,33 +201,93 @@ public:
 			return val<RawFuncPtr>(resultRef);
 		}
 #endif
-		// Non-tracing path: JIT-compile on demand and cache.
-		if (!compiledFuncPtr_) {
-			// Without tracing, create a trampoline that forwards to f_ directly.
-			// NautilusFunction is non-copyable/non-movable, so the address is stable.
-			TrampolineHelper<RawFuncPtr>::fn = &f_;
-			compiledFuncPtr_ = reinterpret_cast<void*>(&TrampolineHelper<RawFuncPtr>::call);
+		// NautilusFunction is non-copyable/non-movable, so the address the trampoline is given is stable.
+		if (compiledFuncPtr_ == nullptr) {
+			using Trampolines = TrampolineHelper<RawFuncPtr>;
+			for (size_t slot = 0; slot < TrampolineCount; ++slot) {
+				F* unused = nullptr;
+				if (Trampolines::functions[slot].compare_exchange_strong(unused, &f_)) {
+					trampolineSlot_ = &Trampolines::functions[slot];
+					compiledFuncPtr_ = reinterpret_cast<void*>(Trampolines::trampolines[slot]);
+					break;
+				}
+			}
+			if (compiledFuncPtr_ == nullptr) {
+				throw std::runtime_error("getFuncPtr() of '" + name() + "': too many functions of one type");
+			}
 		}
 		return val<RawFuncPtr>(reinterpret_cast<RawFuncPtr>(compiledFuncPtr_));
 	}
 
 private:
-	// Trampoline for non-tracing mode: a static function pointer that forwards
-	// raw arguments to f_ via val<T> implicit conversions.
+	/// Calls with arguments that are no element references.
+	template <typename... Args>
+	decltype(auto) call(Args&&... args) {
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			using Result = std::invoke_result_t<F&, Args...>;
+			FunctionAttributes attrs = hasDeclaration_ ? declared_ : FunctionAttributes {};
+			attrs.noUnwind = attrs.noUnwind || std::is_nothrow_invocable_v<F&, Args...>;
+			return [&]<typename... Parameters>(std::type_identity<std::tuple<Parameters...>>) -> Result {
+				return traceCall<Result>(attrs, detail::nautilusArgument<Parameters>(std::forward<Args>(args))...);
+			}(typename detail::nautilus_parameters<F>::type {});
+		}
+#endif
+		// Execute the actual function
+		using Result = std::invoke_result_t<F&, Args...>;
+		return details::callAsFunction(
+		    [&]() -> Result { return static_cast<Result>(std::invoke(f_, std::forward<Args>(args)...)); });
+	}
+
+#ifdef ENABLE_TRACING
+	/// Records the call with arguments that have the types of the parameters.
+	template <typename Result, typename... Args>
+	Result traceCall(const FunctionAttributes& attrs, const Args&... args) {
+		const auto references = getArgumentReferences(args...);
+		const auto trace = [&](Type type) -> tracing::TypedValueRef& {
+			return attrs.noUnwind ? tracing::traceNautilusCall(&definition_, fwrapper, type, references, attrs)
+			                      : tracing::traceNautilusCallWithExceptionHandling(&definition_, fwrapper, type,
+			                                                                        references, attrs);
+		};
+		if constexpr (std::is_void_v<Result>) {
+			trace(Type::v);
+		} else {
+			tracing::TypedValueRef result = trace(tracing::TypeResolver<typename Result::raw_type>::to_type());
+			return Result(result);
+		}
+	}
+#endif
+
+	/// The function pointers of the non-tracing mode: static functions that forward raw arguments to an f_ via the
+	/// implicit conversions of val<T>. A function pointer has no room for the object it belongs to, and the functions
+	/// of several objects have one type F (any two with the same signature that wrap a function pointer), so each
+	/// object takes a trampoline of its own.
+	static constexpr size_t TrampolineCount = 64;
+
 	template <typename RawFP>
 	struct TrampolineHelper;
 
 	template <typename Ret, typename... RawArgs>
 	struct TrampolineHelper<Ret (*)(RawArgs...)> {
-		static inline F* fn = nullptr;
-		static Ret call(RawArgs... args) {
+		static inline std::array<std::atomic<F*>, TrampolineCount> functions {};
+
+		static Ret run(F& function, RawArgs... args) {
 			if constexpr (std::is_void_v<Ret>) {
-				details::callAsFunction([&]() { std::invoke(*fn, make_value(args)...); });
+				details::callAsFunction([&]() { std::invoke(function, make_value(args)...); });
 			} else {
 				return details::RawValueResolver<Ret>::getRawValue(
-				    details::callAsFunction([&]() { return std::invoke(*fn, make_value(args)...); }));
+				    details::callAsFunction([&]() { return std::invoke(function, make_value(args)...); }));
 			}
 		}
+
+		template <size_t Slot>
+		static Ret trampoline(RawArgs... args) {
+			return run(*functions[Slot].load(std::memory_order_relaxed), args...);
+		}
+
+		static constexpr auto trampolines = []<size_t... Slots>(std::index_sequence<Slots...>) {
+			return std::array<Ret (*)(RawArgs...), TrampolineCount> {&trampoline<Slots>...};
+		}(std::make_index_sequence<TrampolineCount> {});
 	};
 
 protected:
@@ -241,6 +301,7 @@ private:
 	std::function<void()> fwrapper;
 #endif
 	void* compiledFuncPtr_ = nullptr;
+	std::atomic<F*>* trampolineSlot_ = nullptr;
 };
 
 // CTAD helper (so you can write NautilusFunction{"name", callable};)

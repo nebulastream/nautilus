@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/call_arguments.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
@@ -12,72 +13,6 @@
 #include <utility>
 
 namespace nautilus {
-
-namespace details {
-
-/// The Nautilus type of a call result: an enum is traced as its underlying type.
-template <typename R>
-constexpr Type callResultType() {
-	if constexpr (std::is_enum_v<R>) {
-		return tracing::TypeResolver<std::underlying_type_t<R>>::to_type();
-	} else {
-		return tracing::TypeResolver<R>::to_type();
-	}
-}
-
-/// Whether a value of type @p Argument can be passed as it is where the callee declares a parameter of type
-/// @p Parameter: the traced value already has the parameter's type.
-template <typename Parameter, typename Argument>
-consteval bool passesUnconverted() {
-	if constexpr (std::is_same_v<Parameter, Argument>) {
-		return true;
-	} else if constexpr (std::is_enum_v<Parameter>) {
-		return passesUnconverted<std::underlying_type_t<Parameter>, Argument>();
-	} else if constexpr (std::is_enum_v<Argument>) {
-		return passesUnconverted<Parameter, std::underlying_type_t<Argument>>();
-	} else if constexpr (std::is_pointer_v<Parameter> && std::is_pointer_v<Argument>) {
-		return std::is_convertible_v<Argument, Parameter>;
-	} else if constexpr (is_arithmetic<Parameter> && is_arithmetic<Argument>) {
-		return tracing::same_nautilus_type_v<Argument, Parameter>;
-	} else {
-		return false;
-	}
-}
-
-template <typename T>
-struct val_value_type {};
-template <typename T>
-struct val_value_type<val<T>> {
-	using type = T;
-};
-
-/// The argument of a call through a function pointer as the val the callee's parameter needs: C++ converts an argument
-/// to the type of the parameter, so a val<int> passed for a double or an int8_t is cast, and a literal becomes a
-/// constant of the parameter's type. An argument of the right type is passed through and records nothing.
-template <typename Parameter, typename Argument>
-decltype(auto) callArgument(Argument&& argument) {
-	using Plain = std::remove_cvref_t<Argument>;
-	if constexpr (is_an_val<Plain>::value) {
-		if constexpr (passesUnconverted<Parameter, typename val_value_type<Plain>::type>()) {
-			return std::forward<Argument>(argument);
-		} else {
-			static_assert(std::is_convertible_v<Argument, val<Parameter>>,
-			              "the argument of a call through a val<R (*)(Args...)> does not convert to the parameter");
-			return val<Parameter>(static_cast<val<Parameter>>(argument));
-		}
-	} else {
-		using Literal = literal_raw_t<Argument>;
-		if constexpr (std::is_same_v<Literal, Plain>) {
-			static_assert(std::is_convertible_v<Argument, Parameter>,
-			              "the argument of a call through a val<R (*)(Args...)> does not convert to the parameter");
-			return val<Parameter>(static_cast<Parameter>(argument));
-		} else {
-			return val<Parameter>(static_cast<Parameter>(static_cast<Literal>(argument)));
-		}
-	}
-}
-
-} // namespace details
 
 /// val<> specialization for function pointer types R(*)(Args...) and R(*)(Args...) noexcept.
 ///
@@ -277,10 +212,8 @@ private:
 			if constexpr (std::is_void_v<R>) {
 				(void) resultRef;
 				return;
-			} else if constexpr (std::is_enum_v<R>) {
-				return val<R>(val<std::underlying_type_t<R>>(resultRef));
 			} else {
-				return val<R>(resultRef);
+				return details::callResult<R>(resultRef);
 			}
 		}
 #endif

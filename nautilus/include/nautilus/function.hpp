@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/call_arguments.hpp"
 #include "nautilus/common/DeclarationChecks.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/common/FunctionAttributes.hpp"
@@ -7,39 +8,12 @@
 #include "nautilus/val.hpp"
 #include "nautilus/val_ptr.hpp"
 #include <functional>
+#include <stdexcept>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
 namespace nautilus {
-
-namespace details {
-template <typename T>
-struct is_ref_val_type : std::false_type {};
-
-template <typename T>
-struct is_ref_val_type<val<T&>> : std::true_type {};
-
-/// True for a val<T&>, e.g. the element reference `ptr[i]` returns.
-template <typename T>
-concept is_ref_val = is_ref_val_type<std::remove_cvref_t<T>>::value;
-
-/// Loads a val<T&> call argument into a val<T>; any other argument is passed through. The trace state of a val<T&> is
-/// the address it refers to, so a call traced with it would hand the callee that address instead of the element
-/// (#525). Call operators route their arguments through this before tracing the call.
-template <typename Argument>
-decltype(auto) loadReference(Argument&& argument) {
-	if constexpr (is_ref_val<Argument>) {
-		return val<typename std::remove_cvref_t<Argument>::baseType>(argument);
-	} else {
-		return std::forward<Argument>(argument);
-	}
-}
-} // namespace details
-
-template <typename... ValueArguments>
-auto getArgumentReferences(const ValueArguments&... arguments) {
-	return std::vector<tracing::TypedValueRef> {details::StateResolver<const ValueArguments&>::getState(arguments)...};
-}
 
 /// `NoUnwind` is a compile-time counterpart to `FunctionAttributes::noUnwind`: it is `true` only
 /// for the `invoke()`/`function()` overloads that take a genuinely `noexcept`-qualified function
@@ -58,73 +32,15 @@ public:
 	    : fnAttrs(fnAttrs), fnptr(fnptr) {
 	}
 
+	/// The arguments are vals or literals and convert to the parameter types as in C++.
 	template <typename... FunctionArgumentsRaw>
-	    requires(!std::is_void_v<R>)
+	    requires(sizeof...(FunctionArgumentsRaw) == sizeof...(FunctionArguments))
 	auto operator()(FunctionArgumentsRaw&&... args) {
 		if constexpr ((details::is_ref_val<FunctionArgumentsRaw> || ...)) {
 			return (*this)(details::loadReference(std::forward<FunctionArgumentsRaw>(args))...);
+		} else {
+			return call(details::callArgument<FunctionArguments>(std::forward<FunctionArgumentsRaw>(args))...);
 		}
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			auto functionArgumentReferences = getArgumentReferences(std::forward<FunctionArgumentsRaw>(args)...);
-			if (void* checkThunk = declarationCheckThunk()) {
-				// engine.checkDeclarations: the declaration is verified on every call instead of relied on
-				auto& resultRef = tracing::traceCallWithExceptionHandling(
-				    reinterpret_cast<void*>(fnptr), tracing::TypeResolver<R>::to_type(), functionArgumentReferences,
-				    checkedAttributes(), checkThunk);
-				return val<R>(resultRef);
-			}
-			if constexpr (NoUnwind) {
-				auto& resultRef =
-				    tracing::traceCall(reinterpret_cast<void*>(fnptr), tracing::TypeResolver<R>::to_type(),
-				                       functionArgumentReferences, fnAttrs);
-				return val<R>(resultRef);
-			} else {
-				auto& resultRef =
-				    fnAttrs.noUnwind
-				        ? tracing::traceCall(reinterpret_cast<void*>(fnptr), tracing::TypeResolver<R>::to_type(),
-				                             functionArgumentReferences, fnAttrs)
-				        : tracing::traceCallWithExceptionHandling(
-				              reinterpret_cast<void*>(fnptr), tracing::TypeResolver<R>::to_type(),
-				              functionArgumentReferences, fnAttrs,
-				              reinterpret_cast<void*>(&compiler::captureThrowingCall<R, FunctionArguments...>));
-				return val<R>(resultRef);
-			}
-		}
-#endif
-		return val<R>(fnptr(
-		    details::RawValueResolver<FunctionArguments>::getRawValue(std::forward<FunctionArgumentsRaw>(args))...));
-	}
-
-	template <typename... FunctionArgumentsRaw>
-	    requires std::is_void_v<R>
-	void operator()(FunctionArgumentsRaw&&... args) {
-		if constexpr ((details::is_ref_val<FunctionArgumentsRaw> || ...)) {
-			return (*this)(details::loadReference(std::forward<FunctionArgumentsRaw>(args))...);
-		}
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			auto functionArgumentReferences = getArgumentReferences(std::forward<FunctionArgumentsRaw>(args)...);
-			if (void* checkThunk = declarationCheckThunk()) {
-				tracing::traceCallWithExceptionHandling(reinterpret_cast<void*>(fnptr), Type::v,
-				                                        functionArgumentReferences, checkedAttributes(), checkThunk);
-				return;
-			}
-			if constexpr (NoUnwind) {
-				tracing::traceCall(reinterpret_cast<void*>(fnptr), Type::v, functionArgumentReferences, fnAttrs);
-			} else {
-				if (fnAttrs.noUnwind) {
-					tracing::traceCall(reinterpret_cast<void*>(fnptr), Type::v, functionArgumentReferences, fnAttrs);
-				} else {
-					tracing::traceCallWithExceptionHandling(
-					    reinterpret_cast<void*>(fnptr), Type::v, functionArgumentReferences, fnAttrs,
-					    reinterpret_cast<void*>(&compiler::captureThrowingCall<void, FunctionArguments...>));
-				}
-			}
-			return;
-		}
-#endif
-		(fnptr(details::RawValueResolver<FunctionArguments>::getRawValue(std::forward<FunctionArgumentsRaw>(args))...));
 	}
 
 	template <is_integral... FunctionArgumentsRaw>
@@ -133,6 +49,47 @@ public:
 	}
 
 private:
+	/// Calls with arguments that have the types of the parameters.
+	template <typename... Arguments>
+	auto call(const Arguments&... args) {
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			auto& resultRef = traceCall(getArgumentReferences(args...));
+			if constexpr (std::is_void_v<R>) {
+				(void) resultRef;
+				return;
+			} else {
+				return details::callResult<R>(resultRef);
+			}
+		}
+#endif
+		if constexpr (std::is_void_v<R>) {
+			fnptr(details::RawValueResolver<FunctionArguments>::getRawValue(args)...);
+		} else {
+			return val<R>(fnptr(details::RawValueResolver<FunctionArguments>::getRawValue(args)...));
+		}
+	}
+
+#ifdef ENABLE_TRACING
+	tracing::TypedValueRef& traceCall(const std::vector<tracing::TypedValueRef>& arguments) const {
+		const Type resultType = details::callResultType<R>();
+		auto* target = reinterpret_cast<void*>(fnptr);
+		if (void* checkThunk = declarationCheckThunk()) {
+			// engine.checkDeclarations: the declaration is verified on every call instead of relied on
+			return tracing::traceCallWithExceptionHandling(target, resultType, arguments, checkedAttributes(),
+			                                               checkThunk);
+		}
+		if constexpr (!NoUnwind) {
+			if (!fnAttrs.noUnwind) {
+				return tracing::traceCallWithExceptionHandling(
+				    target, resultType, arguments, fnAttrs,
+				    reinterpret_cast<void*>(&compiler::captureThrowingCall<R, FunctionArguments...>));
+			}
+		}
+		return tracing::traceCall(target, resultType, arguments, fnAttrs);
+	}
+#endif
+
 	/// The checking thunk of a declared call while `engine.checkDeclarations` is on
 	/// (nautilus/common/DeclarationChecks), null for a call that is not declared, has nothing to verify, or when the
 	/// checks are off.
@@ -161,6 +118,22 @@ private:
 	FunctionAttributes fnAttrs;
 	R (*fnptr)(FunctionArguments...);
 };
+
+namespace details {
+/// The function a std::function holds. A call is recorded with an address, which a lambda or another functor in a
+/// std::function does not have.
+template <typename R, typename... Arguments>
+auto wrappedFunction(const std::function<R(Arguments...)>& function) -> R (*)(Arguments...) {
+	if (auto* const* pointer = function.template target<R (*)(Arguments...)>()) {
+		return *pointer;
+	}
+	if (auto* const* pointer = function.template target<R (*)(Arguments...) noexcept>()) {
+		return *pointer;
+	}
+	throw std::invalid_argument("invoke() calls a std::function only if it holds a function pointer; pass a lambda "
+	                            "without captures as +[](...) {...}");
+}
+} // namespace details
 
 /// `invoke<no_throw>(fn, args...)`, `invoke<pure, no_throw>(fn, args...)`: a call with declared effects
 /// (nautilus/effects.hpp). The declarations take precedence over what is inferred, and a callee that is not
@@ -197,7 +170,7 @@ auto invoke(R (*fnptr)(FunctionArguments...), ValueArguments&&... args) {
 
 template <typename R, typename... FunctionArguments, typename... ValueArguments>
 auto invoke(std::function<R(FunctionArguments...)> func, ValueArguments&&... args) {
-	auto fnptr = func.template target<R(FunctionArguments...)>();
+	auto fnptr = details::wrappedFunction(func);
 	return CallableRuntimeFunction<R, false, FunctionArguments...>(fnptr)(std::forward<ValueArguments>(args)...);
 }
 
@@ -223,7 +196,7 @@ auto invoke(const FunctionAttributes fnAttrs, R (*fnptr)(FunctionArguments...), 
 
 template <typename R, typename... FunctionArguments, typename... ValueArguments>
 auto invoke(const FunctionAttributes fnAttrs, std::function<R(FunctionArguments...)> func, ValueArguments&&... args) {
-	auto fnptr = func.template target<R(FunctionArguments...)>();
+	auto fnptr = details::wrappedFunction(func);
 	return CallableRuntimeFunction<R, false, FunctionArguments...>(fnptr,
 	                                                               fnAttrs)(std::forward<ValueArguments>(args)...);
 }
@@ -264,43 +237,56 @@ auto function(R (*fnptr)(FunctionArguments...) noexcept) {
 
 class MemberFuncWrapper {};
 
-template <typename T, typename Rp, typename Tp>
+/// Calls the member function @p T of @p Tp (a const class for a const member function) with the result @p Rp.
+template <typename T, typename Rp, typename Tp, bool NoUnwind = false, typename... Args>
 class MemberFuncWrapperImpl : public MemberFuncWrapper {
 public:
 	MemberFuncWrapperImpl(T func)
-	    : func(func), callableRuntimeFunction(function(+[](MemberFuncWrapper* ptr, Tp* clazzPtr) -> auto {
-		      auto p = static_cast<MemberFuncWrapperImpl<T, Rp, Tp>*>(ptr);
-		      Rp (Tp::*func)() = p->func;
-		      return (*clazzPtr.*func)();
-	      })) {
+	    : func(func), callableRuntimeFunction(function(static_cast<Thunk>(
+	                      [](MemberFuncWrapper* ptr, Tp* clazzPtr, Args... args) noexcept(NoUnwind) -> Rp {
+		                      T func = static_cast<MemberFuncWrapperImpl*>(ptr)->func;
+		                      return (clazzPtr->*func)(std::forward<Args>(args)...);
+	                      }))) {
 	}
 
+	/// The object, a pointer to it, then the arguments of the member function.
 	template <typename... FunctionArgumentsRaw>
 	auto operator()(FunctionArgumentsRaw... args) {
 		auto state = val<MemberFuncWrapper*>(this);
 		return callableRuntimeFunction(state, args...);
 	}
+
+private:
+	using Thunk = Rp (*)(MemberFuncWrapper*, Tp*, Args...) noexcept(NoUnwind);
+
+public:
 	T func;
-	CallableRuntimeFunction<Rp, false, MemberFuncWrapper*, Tp*> callableRuntimeFunction;
+	CallableRuntimeFunction<Rp, NoUnwind, MemberFuncWrapper*, Tp*, Args...> callableRuntimeFunction;
 };
 
 template <typename T>
 struct member_function_traits;
 
-template <typename C, typename R, typename... Args>
-struct member_function_traits<R (C::*)(Args...)> {
+template <typename C, typename R, bool IsNoexcept, typename... Args>
+struct member_function_traits<R (C::*)(Args...) noexcept(IsNoexcept)> {
 	using class_type = C;
 	using return_type = R;
 	using arg_types = std::tuple<Args...>;
+	using wrapper_type = MemberFuncWrapperImpl<R (C::*)(Args...) noexcept(IsNoexcept), R, C, IsNoexcept, Args...>;
+};
+
+template <typename C, typename R, bool IsNoexcept, typename... Args>
+struct member_function_traits<R (C::*)(Args...) const noexcept(IsNoexcept)> {
+	using class_type = const C;
+	using return_type = R;
+	using arg_types = std::tuple<Args...>;
+	using wrapper_type =
+	    MemberFuncWrapperImpl<R (C::*)(Args...) const noexcept(IsNoexcept), R, const C, IsNoexcept, Args...>;
 };
 
 template <auto Func>
 auto& memberFunc() {
-	using T = decltype(Func);
-	using traits = member_function_traits<T>;
-	using ClassType = typename traits::class_type;
-	using ReturnType = typename traits::return_type;
-	static auto* ptr = new MemberFuncWrapperImpl<T, ReturnType, ClassType>(Func);
+	static auto* ptr = new typename member_function_traits<decltype(Func)>::wrapper_type(Func);
 	return *ptr;
 }
 

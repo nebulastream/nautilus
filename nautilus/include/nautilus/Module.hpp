@@ -655,7 +655,7 @@ uint32_t signatureWordOf() {
 	if constexpr (std::is_void_v<T>) {
 		return signatureWord(Type::v);
 	} else {
-		return signatureWord(tracing::TypeResolver<T>::to_type());
+		return signatureWord(nautilus::details::callResultType<T>());
 	}
 }
 
@@ -786,9 +786,8 @@ public:
 				tracing::traceImportedCall(module_, function_, Type::v, references, attributes_);
 				return;
 			} else {
-				auto& result = tracing::traceImportedCall(module_, function_, tracing::TypeResolver<R>::to_type(),
-				                                          references, attributes_);
-				return val<R>(result);
+				return nautilus::details::callResult<R>(tracing::traceImportedCall(
+				    module_, function_, nautilus::details::callResultType<R>(), references, attributes_));
 			}
 		}
 #endif
