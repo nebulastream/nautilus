@@ -1,0 +1,11 @@
+nir 1.0
+pointer #p0 = callee local 0x0
+pointer #p1 = thunk local 0x0
+callee #c0 = external #p0 : () -> void
+
+func export pressa @execute : () -> i32 sext {
+^b0:
+  [0] call #c0() cleanup [] thunk #p1
+  %1 = var 42:i32
+  [2] ret %1
+}

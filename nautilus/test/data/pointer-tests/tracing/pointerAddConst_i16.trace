@@ -1,8 +1,0 @@
-EXECUTE:
-B0($1:ptr)
-	CONST	$2	4	:ui64
-	ADD	$3	$1	$2	:ptr
-	ASSIGN	$4	$3	:ptr
-	LOAD	$5	$4	:i16
-	RETURN	$0	$5	:i16
-

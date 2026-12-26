@@ -1,6 +1,0 @@
-nautilus {
-execute($1:ui64) :ui64 {
-Block_0($1:ui64):
-	return ($1) :ui64
-}
-} //nautilus

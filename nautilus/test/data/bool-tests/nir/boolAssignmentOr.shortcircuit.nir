@@ -11,11 +11,9 @@ func export pressa @execute : (bool zext, bool zext) -> bool zext {
 ^b2:
   [7] condbr %1, ^b3, ^b4 prob 2147483647
 ^b3:
-  %8 = var true:bool
-  [9] assign %5, %8
-  [10] ret %5
+  [8] assign %5, true:bool
+  [9] ret %5
 ^b4:
-  %11 = var false:bool
-  [12] assign %5, %11
-  [13] ret %5
+  [10] assign %5, false:bool
+  [11] ret %5
 }

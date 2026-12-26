@@ -1,7 +1,0 @@
-nautilus {
-execute($1:ptr) :i16 {
-Block_0($1:ptr):
-	$4 = load($1) :i16
-	return ($4) :i16
-}
-} //nautilus
