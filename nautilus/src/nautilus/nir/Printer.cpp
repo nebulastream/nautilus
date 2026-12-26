@@ -704,4 +704,51 @@ std::string print(const Module& m, PrintLines& lines) {
 	return buffer.str();
 }
 
+std::string printWithRegions(const Module& m) {
+	if (m.debugRegions.empty()) {
+		return print(m);
+	}
+	PrintLines lines;
+	const auto text = print(m, lines);
+	std::vector<uint32_t> regionOfLine(std::count(text.begin(), text.end(), '\n') + 2, NONE);
+	for (uint32_t f = 0; f < m.functions.size(); ++f) {
+		for (uint32_t id = 0; id < m.functions[f].instCount; ++id) {
+			const auto index = m.functions[f].firstInst + id;
+			// the line of a block argument is the header of its block, which is in no region
+			if (m.insts[index].op != static_cast<uint16_t>(Op::BlockArg)) {
+				regionOfLine[lines.instruction[index]] = m.regionOf(f, id);
+			}
+		}
+	}
+	std::ostringstream os;
+	size_t begin = 0;
+	for (uint32_t line = 1; begin < text.size(); ++line) {
+		const auto end = std::min(text.find('\n', begin), text.size());
+		os << std::string_view(text).substr(begin, end - begin);
+		if (line < regionOfLine.size() && regionOfLine[line] != NONE) {
+			os << "  ; region #" << regionOfLine[line];
+		}
+		os << '\n';
+		begin = end + 1;
+	}
+	for (uint32_t r = 0; r < m.debugRegions.size(); ++r) {
+		const auto& region = m.debugRegions[r];
+		os << "; region #" << r << " = ";
+		if (region.nameId != NONE) {
+			os << '"' << m.debugName(region.nameId) << '"';
+		} else {
+			os << "<unnamed>";
+		}
+		if (region.location != NONE) {
+			const auto& location = m.debugLocations[region.location];
+			os << " at " << m.debugName(location.file) << ':' << location.line << ':' << location.column;
+		}
+		if (region.parent != NONE) {
+			os << ", nested in #" << region.parent;
+		}
+		os << '\n';
+	}
+	return os.str();
+}
+
 } // namespace nautilus::nir

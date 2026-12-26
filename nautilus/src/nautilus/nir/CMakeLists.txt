@@ -1,4 +1,4 @@
-# NIR: the Nautilus IR of 0.4 (docs/plans/nautilus-0.4). Built next to the 0.3 pipeline; the engine does not use it yet.
+# NIR: the Nautilus IR of 0.4 (docs/plans/nautilus-0.4).
 add_library(nautilus-nir STATIC
         ConstPool.cpp
         Module.cpp
@@ -9,6 +9,7 @@ add_library(nautilus-nir STATIC
         Verifier.cpp
         VerifierFunction.cpp
         Printer.cpp
+        Graph.cpp
         Parser.cpp
         Canonicalize.cpp
         ExtensionIds.cpp
