@@ -59,7 +59,7 @@ Apply the **Anti-Pattern Catalog** below. For each match, record:
 
 - File:line of the offending pattern.
 - One-sentence description of the smell.
-- The IR / codegen consequence (be specific — e.g. "prevents `ConstantFoldingAndCopyPropagationPass` from collapsing the constant", "forces an opaque CALL in the loop body").
+- The IR / codegen consequence (be specific — e.g. "prevents the conversion from folding the constant", "forces an opaque CALL in the loop body").
 - A concrete rewrite suggestion.
 
 ### 4. (Optional) Cross-check against the IR
@@ -68,12 +68,11 @@ If the user has access to a build, suggest enabling IR dumps to confirm a findin
 
 ```cpp
 nautilus::engine::Options options;
-options.setOption("dump.ir", true);
-options.setOption("dump.after_constant_folding", true);
+options.setOption("dump.after_nir_conversion", true);
 // Also useful: "mlir.inline_invoke_calls", "engine.backend"
 ```
 
-Compare the generated IR / `after_constant_folding` files (the same layout used under `nautilus/test/data/<category>/`). If a finding is about a CALL that should have been inlined, look for the `call` op in the dumped IR. If it's about constant folding, look at `after_constant_folding/`.
+Compare the generated IR. The conversion that makes it has already folded constants. If a finding is about a CALL that should have been inlined, look for the `call` op in the dumped IR. If it's about constant folding, compare with the trace (`dump.after_nir_tracing`).
 
 ### 5. Report findings
 
@@ -121,7 +120,7 @@ Rewrite: always go through `get()` / `set()` for fields; use `p[i]` for array in
 
 #### A4. `val<T>` parameters taken by value
 
-A by-value `val<T>` parameter copies its argument when the caller passes an lvalue, and a copy is a recorded operation (a `var` in NIR) with a snapshot in record mode and a cursor step on every re-run. Helpers and library code that only read their parameters should take `const val<T>&`; keep by-value only where the function assigns to the parameter, and pass `std::move` or a temporary there. `tracing.copies.construct` in `engine.logStatistics=true` shows how many there are; `dump.copySites` on the 0.3 tracer lists where they come from.
+A by-value `val<T>` parameter copies its argument when the caller passes an lvalue, and a copy is a recorded operation (a `var` in NIR) with a snapshot in record mode and a cursor step on every re-run. Helpers and library code that only read their parameters should take `const val<T>&`; keep by-value only where the function assigns to the parameter, and pass `std::move` or a temporary there. `tracing.copies.construct` in `engine.logStatistics=true` shows how many there are; `dump.copySites` lists where they come from.
 
 Bad: `val<int64_t> scale(val<int64_t> x) { return x * 3; }`
 Rewrite: `val<int64_t> scale(const val<int64_t>& x) { return x * 3; }`
@@ -134,7 +133,7 @@ Rewrite: `val<int64_t> scale(const val<int64_t>& x) { return x * 3; }`
 
 #### B1. Using `val<T>` for a loop bound that is known at trace-construction time
 
-Dynamic loops are explored by the symbolic execution engine (`src/nautilus/tracing/symbolic_execution/`), which iterates until paths converge — small fixed counts (e.g., a 4-lane unroll, a tile size) cause no real speedup as `val<T>` and only inflate the trace and the resulting CFG.
+Dynamic loops are explored by the tracer (`src/nautilus/tracing/nir/PathExplorer.hpp`), which iterates until paths converge — small fixed counts (e.g., a 4-lane unroll, a tile size) cause no real speedup as `val<T>` and only inflate the trace and the resulting CFG.
 
 Bad:
 ```cpp
@@ -143,7 +142,7 @@ for (val<int32_t> j = 0; j < tile_size; j = j + 1) { … }
 ```
 Rewrite: `for (static_val<int> j = 0; j < 4; j = j + 1) { … }` — `static_val` (defined in `include/nautilus/static.hpp`) unrolls at trace time, so the loop disappears from the IR and the body is fully visible to constant folding.
 
-**Hard cap: never use `static_val` for a loop with more than 100 iterations.** A `static_val` loop is fully unrolled at trace time — every iteration's body is appended verbatim to the trace and to the resulting IR. Past ~100 iterations the trace blows up, compile time grows superlinearly, and the resulting IR is large enough to thrash the optimizer's working set without producing better code than a dynamic loop would. (For context, the symbolic-execution path explorer caps total iterations at `MAX_ITERATIONS = 100000`, see `src/nautilus/tracing/symbolic_execution/SymbolicExecutionContext.hpp:30` — but that's a tracer safety net, not a target. Stay under 100 unrolled bodies.)
+**Hard cap: never use `static_val` for a loop with more than 100 iterations.** A `static_val` loop is fully unrolled at trace time — every iteration's body is appended verbatim to the trace and to the resulting IR. Past ~100 iterations the trace blows up, compile time grows superlinearly, and the resulting IR is large enough to thrash the optimizer's working set without producing better code than a dynamic loop would. (The tracer warns when one scope takes more than `tracing.diagnostics.maxPasses` passes, but that is a safety net, not a target. Stay under 100 unrolled bodies.)
 
 When in doubt — use a dynamic `val<T>` loop:
 
@@ -179,14 +178,14 @@ A pass of the tracer explores the other side of every branch it passes, so N ind
 
 #### C1. `if/else` that only chooses between two values
 
-`select(cond, a, b)` from `include/nautilus/select.hpp` lowers to LLVM's `select` intrinsic and typically becomes a `cmov`. An `if/else` produces two basic blocks plus a phi (block argument) at the merge — visible in `ir/`.
+`select(cond, a, b)` from `include/nautilus/select.hpp` lowers to LLVM's `select` intrinsic and typically becomes a `cmov`. An `if/else` produces two basic blocks plus a phi (block argument) at the merge.
 
 Bad: `if (x < 0) y = 0; else y = x;`
 Rewrite: `val<int32_t> y = select(x < 0, val<int32_t>(0), x);`
 
 Use this only for **simple value selection**. Don't use it when both arms have side effects — `select` evaluates both arms unconditionally.
 
-Note: LLVM's later mid-end pipeline often collapses tiny if/else-of-constants into a `select` automatically (see `test/llvm-ir-test/reference-ir/conditionalReturn.ll` and `ifElseIfElse.ll`, both of which boil down to a `select` chain even though the source uses if/else). Manual `select()` still wins because it (a) keeps the *Nautilus* IR shorter — fewer blocks, smaller `ir/`, faster compilation — and (b) makes the intent explicit, so the upstream `ConstantFoldingAndCopyPropagationPass` can fold it before MLIR ever runs. Reach for `select` whenever both arms are cheap, side-effect-free expressions. `select` is also the canonical rewrite when the single-return rule (H1) bans an early-return-of-constants pattern.
+Note: LLVM's later mid-end pipeline often collapses tiny if/else-of-constants into a `select` automatically (see `test/llvm-ir-test/reference-ir/conditionalReturn.ll` and `ifElseIfElse.ll`, both of which boil down to a `select` chain even though the source uses if/else). Manual `select()` still wins because it (a) keeps the *Nautilus* IR shorter — fewer blocks, faster compilation — and (b) makes the intent explicit, so the conversion can fold it before MLIR ever runs. Reach for `select` whenever both arms are cheap, side-effect-free expressions. `select` is also the canonical rewrite when the single-return rule (H1) bans an early-return-of-constants pattern.
 
 #### C2. No probability hint on a heavily skewed `val<bool>` condition
 
@@ -235,7 +234,7 @@ Or build the structure with two `if`s. See `include/nautilus/val_bool.hpp` lines
 
 #### D1. Wrapping a literal in `val<T>` only to pass it as an operand
 
-`val<int32_t>(0) + x` causes the `0` to be emitted as a ConstInt op. That's fine — the `ConstantFoldingAndCopyPropagationPass` (see `src/nautilus/compiler/ir/passes/`) will collapse it later if the other operand is also constant. But avoid wrapping `static_val` constants where the framework already handles the propagation natively — the unrolled trace already has the constant inline.
+`val<int32_t>(0) + x` records the `0` as a constant of its own. That's fine — the conversion (`src/nautilus/conversion/`) folds the operation if the other operand is also constant. But avoid wrapping `static_val` constants where the framework already handles the propagation natively — the unrolled trace already has the constant inline.
 
 #### D2. Implicit cross-width conversions in arithmetic
 
@@ -243,7 +242,7 @@ Or build the structure with two `if`s. See `include/nautilus/val_bool.hpp` lines
 
 #### D3. Storing a wider type through a narrower pointer without an explicit cast
 
-This is the regression captured in `nautilus/test/data/regressions/tracing/store_mising_downcast-gh_#90.*`. Implicit narrowing on `*ptr = wider_val` historically produced an IR `Store` with mismatched operand and pointer types. Always write the cast explicitly:
+This is the regression captured in `nautilus/test/data/regressions/nir/store_mising_downcast-gh_#90.nir`. Implicit narrowing on `*ptr = wider_val` historically produced an IR `Store` with mismatched operand and pointer types. Always write the cast explicitly:
 
 ```cpp
 *ptr32 = static_cast<val<uint32_t>>(value64);
@@ -310,12 +309,12 @@ See A3. The Member-pointer overload (`val_ptr.hpp:264`) produces a typed `Load` 
 
 **Project policy.** Any Nautilus function that uses `val<T>` (parameter, local, or return type) must have exactly one `return` statement, placed at the bottom of the function. Multiple `return` statements — including early-exit guards, per-branch returns, and returns inside loops — are not allowed and must be flagged in review as **Major**.
 
-The motivation is concrete. Trace-to-IR conversion (`src/nautilus/tracing/phases/TraceToIRConversionPhase.cpp`, `processReturn`) handles multi-return functions by synthesising a merge block: every return site becomes a jump to one return block that takes the returned value as its block argument, typed by the first return it converts. That synthesis works, but it has costs that pile up:
+The motivation is concrete. The trace keeps every return as a `ret` of its own, which has costs that pile up:
 
-- The first traced return fixes the function's IR return type. If a later return contributes a value of different width or signedness, its jump silently carries an implicit cast — the GH#90-class regression family lives here (`nautilus/test/data/regressions/tracing/store_mising_downcast-gh_#90.*`).
-- The merge only shares the *value*. Side effects (Stores, Calls, allocations) sitting in the per-branch tails before each return are duplicated in the trace and the IR; the optimizer often fails to coalesce them.
-- A `return` inside a dynamic `for (val<…> …)` loop adds a second exit edge to the loop body. `LoopAnalysisPhase` then frequently fails to recognise the canonical for-shape, blocking strength reduction and induction-variable simplification.
-- A canonical single-return function has source structure that matches the IR shape, so reviewing `dump.after_ir_creation` against the source is straightforward.
+- A pass of the tracer ends in the `return` it reaches. A chain of `if (x == i) return …` takes one pass per branch, and each replays the path before it; the same chain that assigns a result takes two.
+- Side effects (stores, calls, allocations) sitting in the per-branch tails before each return are duplicated in the trace and the IR; the optimizer often fails to coalesce them.
+- A `return` inside a dynamic `for (val<…> …)` loop adds a second exit edge to the loop, which blocks optimizations that need a canonical loop (vectorization, strength reduction).
+- A canonical single-return function has source structure that matches the IR shape, so reviewing `dump.after_nir_conversion` against the source is straightforward.
 
 **The rewrite recipes below are exhaustive — every multi-return shape encountered in review maps to one of them.**
 
@@ -470,11 +469,11 @@ The functions `conditionalReturn`, `multipleReturns`, and `withBranchProbability
 
 #### I1. When a finding is non-obvious, ask the user to dump the IR
 
-`Engine` accepts options (`include/nautilus/options.hpp`) — `dump.all`, `dump.after_tracing`, `dump.after_ir_creation`. The same directory layout is mirrored under `nautilus/test/data/<category>/` so you can diff a problematic kernel against a known-good test for the same shape.
+`Engine` accepts options (`include/nautilus/options.hpp`) — `dump.all`, `dump.after_nir_tracing`, `dump.after_nir_conversion`. The traces of the test functions are under `nautilus/test/data/<category>/nir/`, so you can diff a problematic kernel against a known-good test for the same shape.
 
-For return-merge findings specifically, the smoking gun is in `dump.after_ir_creation`:
-- A merge block whose only operation is `RETURN` and whose argument list has multiple incoming values → the source has multiple `return` statements that conversion merged. Under the single-return rule (H1), this is a violation; rewrite per H2–H8.
-- The same merge block containing extra ops (Stores, Calls) duplicated across predecessors → H5 candidate (per-branch side effects), and the multi-return shape that produced it is itself an H1 violation.
+For return-merge findings specifically, the smoking gun is in `dump.after_nir_conversion`:
+- More than one `ret` in a function → the source has multiple `return` statements. Under the single-return rule (H1), this is a violation; rewrite per H2–H8.
+- The same operations (stores, calls) in several blocks that end in `ret` → H5 candidate (per-branch side effects), and the multi-return shape that produced it is itself an H1 violation.
 
 For probability-hint findings, dump the LLVM IR (`dump.after_llvm_generation`) and look for `!prof !{!"branch_weights", …}` metadata on the relevant `br` instruction (see `withBranchProbability.ll:9`).
 

@@ -109,9 +109,7 @@ same measurements without the image.
   reporting are not counted. Besides the total, the inclusive cost of the tracer, of the rest of the front end
   (conversion and passes) and of the backend (`compileIR`) are taken from the same profile, so that the stage budgets
   of the plan have a ratio of their own. `mlir` and `cpp` are not gated: their cost is LLVM's and the system compiler's.
-- **The reference.** The same driver built from `main` in the same job and image and run under the same setup. The
-  in-binary 0.3 pipeline (`tracing.nirTracer=false`) is no substitute: it shares the compiler and library code this
-  branch has since made cheaper and counts 1% to 30% fewer instructions than `main` on the corpus.
+- **The reference.** The same driver built from `main` in the same job and image and run under the same setup.
 - **Pinned dispatch.** `env -i`, `GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX...` (glibc's ifunc selection of the string
   functions then takes the x86-64 baseline variants whatever the host's CPUID, which valgrind passes through),
   `LD_BIND_NOW=1` (lazy binding is CPU-dependent), `NAUTILUS_DETERMINISTIC=1` (below), single tier (the driver pins the

@@ -27,10 +27,11 @@ NAUTILUS_OPTIONS="engine.logStatistics=true" ./your-binary # human-readable repo
 Keys include tracing, IR generation, each pass (`irPasses.<pass>.ms`, runs,
 changes) and backend sub-stages.
 
-The ready-made harness (`-DENABLE_BENCHMARKS=ON`) is `nautilus-compile-bench [reps [kernel [backend [mode]]]]`
-(`nautilus/test/benchmark/CompileTimeBench.cpp`): per kernel and size, tracing, conversion (or IR generation plus
-passes) and backend time and microseconds per traced operation, for the 0.3 pipeline and the NIR tracer on one binary.
-`nautilus-tracing-corpus function[:N] [reps [nir]]` runs the tracer alone for callgrind; the same kernels.
+The ready-made harness (`-DENABLE_BENCHMARKS=ON`) is `nautilus-compile-bench [reps [kernel [backend]]]`
+(`nautilus/test/benchmark/CompileTimeBench.cpp`): per kernel and size, tracing, conversion and backend
+time and microseconds per traced operation.
+`nautilus-tracing-corpus function[:N] [reps [nir|nirconv|conv]]` runs the tracer, both or the conversion alone for
+callgrind; the same kernels.
 `nautilus-fixed-cost-bench [reps [kernel [backend]]]` is the harness for the cost that does not grow with the function:
 one engine, one tiny kernel registered over and over, the median wall time of `registerFunction` next to every duration
 statistic and the time no stage accounts for (`FIXED_COST_CALL=1` adds the first call). Compare two builds by running
@@ -101,7 +102,7 @@ Unit ids contain timestamps, so compare files by their order or name inside
 each unit directory, not by directory name.
 
 Use `dump.after_mlir_generation` / `dump.after_llvm_generation` for MLIR,
-`dump.after_ir_creation` for the IR. Identical output is the strongest
+`dump.after_nir_conversion` for the IR. Identical output is the strongest
 evidence that a compile-time change is safe.
 
 ## 6. Benchmarks and the bot

@@ -99,7 +99,7 @@ The indices are signed. On AVX2 and AVX-512 this is one gather instruction (`vpg
 
 ### Shuffle
 
-Pick lanes from two vectors: lane `i` of the result is lane `idx[i]` of the concatenation `(a, b)` — `a[idx[i]]` for `idx[i] < Lanes()`, else `b[idx[i] - Lanes()]`. `idx` is a host table of at least `Lanes()` entries in `[0, 2 * Lanes())`; it is read while the function is traced and becomes part of the instruction (x86 `vpermt2d`, AArch64 `tbl`), so a local array will do. With the 0.3 pipeline (`tracing.nirTracer=false`) the compiled code reads it, and it must stay valid and unchanged.
+Pick lanes from two vectors: lane `i` of the result is lane `idx[i]` of the concatenation `(a, b)` — `a[idx[i]]` for `idx[i] < Lanes()`, else `b[idx[i] - Lanes()]`. `idx` is a host table of at least `Lanes()` entries in `[0, 2 * Lanes())`; it is read while the function is traced and becomes part of the instruction (x86 `vpermt2d`, AArch64 `tbl`), so a local array will do.
 
 <!-- example: given val<vec<int32_t>> va, val<vec<int32_t>> vb -->
 
@@ -325,7 +325,7 @@ Each backend lowers them with what the CPU has:
 | `mlir` | LLVM vector operations, optimized with the rest of the function |
 | `cpp` | scalar code for each lane |
 | `tbc` | one call of a compiled function for all lanes, or scalar code for each lane in functions whose vectors have few lanes (2 in the interpreter, up to 4 with `tbc.mode=jit`) |
-| interpreter, and the 0.3 pipeline (`tracing.nirTracer=false`) | calls of portable C++ implementations |
+| interpreter | calls of portable C++ implementations |
 
 A single operation that the CPU lacks, or a function with vectors wider than its registers, is expanded: to other vector operations if possible, otherwise to scalar code. On x86-64 without AVX2, `asmjit` expands everything. The portable C++ implementations define what an operation computes, and results are bit by bit the same everywhere, apart from the sign and the payload of a NaN.
 

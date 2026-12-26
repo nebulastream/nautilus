@@ -56,14 +56,15 @@ freezes. In `nautilus/test/api-compat`, eight lines that store a `val<bool>` in 
 only GCC rejects, got a `static_cast<bool>`; its README and the migration guide explain it. NebulaStream needs the same
 changes.
 
-It also takes #625 (lint plugin), #627 (offsets of `ptr - n`), #629 (narrow stack arguments on Apple arm64) and #635
+#663 is the other one: `-x` of an 8- or 16-bit `val` is a `val<int>`, as in C++. One expectation of
+`IntegerValTypeTest.cpp` changed for it.
+
+0.4 also takes #625 (lint plugin), #627 (offsets of `ptr - n`), #629 (narrow stack arguments on Apple arm64) and #635
 (deterministic inlining pass). Of #645 (type of a shift) it takes the tests: 0.4 had fixed the same bug in its own way.
 With them, 0.4 has everything that `main` has up to `554ed76f`.
 
 ## Planned for 0.4 and not done
 
-- The 0.3 pipeline is still there as `tracing.nirTracer=false`. The plan deletes it at the cut-over; the migration guide
-  calls it a deprecated fallback.
 - M2.7 (lazy copies) was investigated and is not adopted: it generates wrong code or saves nothing
   ("PR 9 status" in [16 §4](16-implementation-plan.md)).
 
