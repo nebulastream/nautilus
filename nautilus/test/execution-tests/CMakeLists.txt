@@ -45,6 +45,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         TracingFrontendTest.cpp
         PromotionServiceTest.cpp
         ArenaMemoryTest.cpp
+        PointerCastExecutionTest.cpp
         PointerExecutionTest.cpp
         RegionTest.cpp
         SelectExecutionTest.cpp
