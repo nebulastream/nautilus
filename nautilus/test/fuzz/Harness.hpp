@@ -6,6 +6,7 @@
 #include "EvalNautilus.hpp"
 #include "Reproducer.hpp"
 #include "Types.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -429,6 +430,7 @@ struct Finding {
 	bool exception = false;
 	std::string what; // exception message, when exception == true
 	bool hasParam = false;
+	bool extended = false; // whether the program is of the extended grammar (Ast::extended), set by checkOne
 };
 
 /// Stable one-line bucket key for a finding, used to deduplicate crash inputs
@@ -503,6 +505,13 @@ inline void printFinding(const Finding& f) {
 		std::fprintf(stderr, "================================================\n");
 	}
 	std::fflush(stderr);
+}
+
+/// What a kernel left behind: its result and the buffer. Both are compared, so that a store the program does not read
+/// again is checked too.
+template <typename R, typename T, size_t M>
+std::string formatOutcome(R result, const std::array<T, M>& memory) {
+	return formatValue<R>(result) + ", memory " + formatArray<T, M>(memory);
 }
 
 inline bool astHasParam(const Ast& ast) {
@@ -746,9 +755,9 @@ using VoidReturnKernelSignature = void(val<T*>, val<T>, val<T>, val<T>);
 /// of arities (param-count coverage: 1, 2, 3, and >=4 register/stack-passed
 /// arguments).
 template <typename T, int N>
-std::vector<Finding> checkOneArity(ByteReader& reader) {
+std::vector<Finding> checkOneArity(ByteReader& reader, bool extended) {
 	static_assert(N >= 1 && N <= 4, "arity shape menu only covers N in [1, 4]");
-	const Ast ast = generate<T>(reader, static_cast<uint32_t>(N));
+	const Ast ast = generate<T>(reader, static_cast<uint32_t>(N), extended);
 	detail::OutlinedFunctions<T> outlined(ast, N);
 	const bool hasParam = astHasParam(ast);
 
@@ -764,6 +773,7 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 	std::array<T, BUFFER_ELEMS> memory = initialMemory;
 
 	const T expected = oracleResult([&] { return evalNative<T>(ast, args, memory); });
+	const std::array<T, BUFFER_ELEMS> expectedMemory = memory;
 	const std::string program = toString<T>(ast);
 	std::vector<std::string> argStrs;
 	argStrs.reserve(N);
@@ -799,9 +809,10 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 				}(std::make_index_sequence<static_cast<std::size_t>(N)> {});
 			};
 			const auto check = [&] {
-				if (!valuesEqual<T>(got, expected)) {
+				if (!valuesEqual<T>(got, expected) || !arraysEqual<T, BUFFER_ELEMS>(memory, expectedMemory)) {
 					findings.push_back({cfg.backend, label, typeSuffix<T>(), shapeName, program, argStrs, memoryStrs,
-					                    formatValue<T>(expected), formatValue<T>(got), false, "", hasParam});
+					                    formatOutcome(expected, expectedMemory), formatOutcome(got, memory), false, "",
+					                    hasParam});
 				}
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
@@ -836,10 +847,10 @@ std::vector<Finding> checkOneArity(ByteReader& reader) {
 /// boundary (both natively and traced) before joining the AST's T-only
 /// argument domain -- see the module comment above.
 template <typename T>
-std::vector<Finding> checkOneMixed(ByteReader& reader) {
+std::vector<Finding> checkOneMixed(ByteReader& reader, bool extended) {
 	using S = MixedSecondaryType<T>;
 	constexpr int N = 3;
-	const Ast ast = generate<T>(reader, N);
+	const Ast ast = generate<T>(reader, N, extended);
 	detail::OutlinedFunctions<T> outlined(ast, N);
 	const bool hasParam = astHasParam(ast);
 
@@ -855,6 +866,7 @@ std::vector<Finding> checkOneMixed(ByteReader& reader) {
 	std::array<T, BUFFER_ELEMS> memory = initialMemory;
 
 	const T expected = oracleResult([&] { return evalNative<T>(ast, args, memory); });
+	const std::array<T, BUFFER_ELEMS> expectedMemory = memory;
 	const std::string program = toString<T>(ast);
 	const std::vector<std::string> argStrs {formatValue<S>(secondaryRaw), formatValue<T>(arg1), formatValue<T>(arg2)};
 	std::vector<std::string> memoryStrs;
@@ -884,9 +896,10 @@ std::vector<Finding> checkOneMixed(ByteReader& reader) {
 				got = fn(memory.data(), secondaryRaw, arg1, arg2);
 			};
 			const auto check = [&] {
-				if (!valuesEqual<T>(got, expected)) {
+				if (!valuesEqual<T>(got, expected) || !arraysEqual<T, BUFFER_ELEMS>(memory, expectedMemory)) {
 					findings.push_back({cfg.backend, label, typeSuffix<T>(), "mixed", program, argStrs, memoryStrs,
-					                    formatValue<T>(expected), formatValue<T>(got), false, "", hasParam});
+					                    formatOutcome(expected, expectedMemory), formatOutcome(got, memory), false, "",
+					                    hasParam});
 				}
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
@@ -903,9 +916,9 @@ std::vector<Finding> checkOneMixed(ByteReader& reader) {
 /// instead of T. The AST still evaluates in T -- only the final result is
 /// cast down at the return boundary, on both the native and traced side.
 template <typename T>
-std::vector<Finding> checkOneNarrowReturn(ByteReader& reader) {
+std::vector<Finding> checkOneNarrowReturn(ByteReader& reader, bool extended) {
 	constexpr int N = 3;
-	const Ast ast = generate<T>(reader, N);
+	const Ast ast = generate<T>(reader, N, extended);
 	detail::OutlinedFunctions<T> outlined(ast, N);
 	const bool hasParam = astHasParam(ast);
 
@@ -922,6 +935,7 @@ std::vector<Finding> checkOneNarrowReturn(ByteReader& reader) {
 
 	const T rawExpected = oracleResult([&] { return evalNative<T>(ast, args, memory); });
 	const NarrowReturnType expected = convertClamped<T, NarrowReturnType>(rawExpected);
+	const std::array<T, BUFFER_ELEMS> expectedMemory = memory;
 	const std::string program = toString<T>(ast);
 	std::vector<std::string> argStrs;
 	argStrs.reserve(N);
@@ -956,10 +970,11 @@ std::vector<Finding> checkOneNarrowReturn(ByteReader& reader) {
 				got = fn(memory.data(), args[0], args[1], args[2]);
 			};
 			const auto check = [&] {
-				if (!valuesEqual<NarrowReturnType>(got, expected)) {
+				if (!valuesEqual<NarrowReturnType>(got, expected) ||
+				    !arraysEqual<T, BUFFER_ELEMS>(memory, expectedMemory)) {
 					findings.push_back({cfg.backend, label, typeSuffix<T>(), "narrowReturn", program, argStrs,
-					                    memoryStrs, formatValue<NarrowReturnType>(expected),
-					                    formatValue<NarrowReturnType>(got), false, "", hasParam});
+					                    memoryStrs, formatOutcome(expected, expectedMemory), formatOutcome(got, memory),
+					                    false, "", hasParam});
 				}
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
@@ -979,9 +994,9 @@ std::vector<Finding> checkOneNarrowReturn(ByteReader& reader) {
 /// performs), and the whole buffer is diffed elementwise instead of a scalar
 /// return.
 template <typename T>
-std::vector<Finding> checkOneVoidReturn(ByteReader& reader) {
+std::vector<Finding> checkOneVoidReturn(ByteReader& reader, bool extended) {
 	constexpr int N = 3;
-	const Ast ast = generate<T>(reader, N);
+	const Ast ast = generate<T>(reader, N, extended);
 	detail::OutlinedFunctions<T> outlined(ast, N);
 	const bool hasParam = astHasParam(ast);
 
@@ -1066,76 +1081,74 @@ std::vector<Finding> checkOneVoidReturn(ByteReader& reader) {
 /// built to support, the same reasoning that already excludes Kind::Cast
 /// from BOOL_KINDS.
 template <typename T>
-std::vector<Finding> checkOneTyped(ByteReader& reader, uint32_t shape) {
+std::vector<Finding> checkOneTyped(ByteReader& reader, uint32_t shape, bool extended) {
 	if constexpr (std::is_same_v<T, bool>) {
 		constexpr uint32_t kBoolShapeCount = 5; // arity1, arity2, arity3, arity4, voidReturn
 		switch (shape % kBoolShapeCount) {
 		case 0:
-			return checkOneArity<T, 1>(reader);
+			return checkOneArity<T, 1>(reader, extended);
 		case 1:
-			return checkOneArity<T, 2>(reader);
+			return checkOneArity<T, 2>(reader, extended);
 		case 2:
-			return checkOneArity<T, 3>(reader);
+			return checkOneArity<T, 3>(reader, extended);
 		case 3:
-			return checkOneArity<T, 4>(reader);
+			return checkOneArity<T, 4>(reader, extended);
 		default:
-			return checkOneVoidReturn<T>(reader);
+			return checkOneVoidReturn<T>(reader, extended);
 		}
 	} else {
 		switch (shape % NUM_SIGNATURE_SHAPES) {
 		case 0:
-			return checkOneArity<T, 1>(reader);
+			return checkOneArity<T, 1>(reader, extended);
 		case 1:
-			return checkOneArity<T, 2>(reader);
+			return checkOneArity<T, 2>(reader, extended);
 		case 2:
-			return checkOneArity<T, 3>(reader);
+			return checkOneArity<T, 3>(reader, extended);
 		case 3:
-			return checkOneArity<T, 4>(reader);
+			return checkOneArity<T, 4>(reader, extended);
 		case 4:
-			return checkOneMixed<T>(reader);
+			return checkOneMixed<T>(reader, extended);
 		case 5:
-			return checkOneNarrowReturn<T>(reader);
+			return checkOneNarrowReturn<T>(reader, extended);
 		default:
-			return checkOneVoidReturn<T>(reader);
+			return checkOneVoidReturn<T>(reader, extended);
 		}
 	}
 }
 
-/// Enum-domain differential check, mirroring checkOneTyped<T> but not an
-/// instantiation of it: val<enum> has no arithmetic/bitwise/pointer-offset
-/// operators (val_enum.hpp), so its shared buffer is of FuzzEnum's
-/// *underlying* integer type rather than `val<FuzzEnum*>` -- see
-/// evalNautilusFuzzEnum (EvalNautilus.hpp) for why a real `val<enum*>`
-/// wouldn't even be dereferenceable. The kernel closure below spells out the
-/// enum-domain signature directly rather than reusing one of the
-/// ArityTraits/Mixed/NarrowReturn/VoidReturn signature aliases above.
-inline std::vector<Finding> checkOneEnum(ByteReader& reader) {
-	using Underlying = std::underlying_type_t<FuzzEnum>;
-	const Ast ast = generateFuzzEnumAst(reader);
+/// Enum-domain differential check, the counterpart of checkOneTyped<T> for the generator and the evaluators of enums.
+/// @p Element is the type of the buffer: the underlying type of @p E in the original grammar, @p E in the extended one.
+template <typename E, typename Element>
+std::vector<Finding> checkOneEnum(ByteReader& reader, bool extended) {
+	using Underlying = std::underlying_type_t<E>;
+	const Ast ast = generateEnumAst<E>(reader, extended);
 	const bool hasParam = astHasParam(ast);
 
-	std::array<FuzzEnum, ENUM_NUM_PARAMS> args {};
+	std::array<E, ENUM_NUM_PARAMS> args {};
 	for (uint32_t i = 0; i < ENUM_NUM_PARAMS; ++i) {
-		args[i] = reader.consume<FuzzEnum>();
+		args[i] = reader.consume<E>();
 	}
 
-	std::array<Underlying, BUFFER_ELEMS> initialMemory {};
+	std::array<Element, BUFFER_ELEMS> initialMemory {};
+	std::array<Underlying, BUFFER_ELEMS> initialUnderlying {}; // for the reproducer
 	for (int i = 0; i < BUFFER_ELEMS; ++i) {
-		initialMemory[i] = reader.consume<Underlying>();
+		initialMemory[i] = reader.consume<Element>();
+		initialUnderlying[i] = static_cast<Underlying>(initialMemory[i]);
 	}
-	std::array<Underlying, BUFFER_ELEMS> memory = initialMemory;
+	std::array<Element, BUFFER_ELEMS> memory = initialMemory;
 
-	const FuzzEnum expected = oracleResult([&] { return evalNativeFuzzEnum(ast, args, memory); });
-	const std::string program = toString<FuzzEnum>(ast);
+	const E expected = oracleResult([&] { return evalNativeEnum<E, Element>(ast, args, memory); });
+	const std::array<Element, BUFFER_ELEMS> expectedMemory = memory;
+	const std::string program = toString<E>(ast);
 	std::vector<std::string> argStrs;
 	argStrs.reserve(ENUM_NUM_PARAMS);
-	for (FuzzEnum a : args) {
-		argStrs.push_back(formatValue<FuzzEnum>(a));
+	for (E a : args) {
+		argStrs.push_back(formatValue<E>(a));
 	}
 	std::vector<std::string> memoryStrs;
 	memoryStrs.reserve(BUFFER_ELEMS);
-	for (Underlying v : initialMemory) {
-		memoryStrs.push_back(formatValue<Underlying>(v));
+	for (Element v : initialMemory) {
+		memoryStrs.push_back(formatValue<Element>(v));
 	}
 
 	std::vector<Finding> findings;
@@ -1144,41 +1157,41 @@ inline std::vector<Finding> checkOneEnum(ByteReader& reader) {
 		try {
 			auto engine = makeEngine(cfg.backend, cfg.tweak);
 			ExplicitControlFlowGuard explicitGuard(!usesLegacyTracer(cfg));
-			// The kernel returns val<Underlying>, not val<FuzzEnum>: unlike
-			// every other domain here, val<FuzzEnum>::raw_type (Underlying) is
-			// NOT val<FuzzEnum> itself (val_enum.hpp), so registerFunction's
+			// The kernel returns val<Underlying>, not val<E>: unlike
+			// every other domain here, val<E>::raw_type (Underlying) is
+			// NOT E itself (val_enum.hpp), so registerFunction's
 			// interpreter path -- which any_casts the stored std::function to
 			// a type built from val<raw_type> -- can't recover a function
-			// that literally returns val<FuzzEnum>. Converting at the kernel's
+			// that literally returns val<E>. Converting at the kernel's
 			// outer boundary (the same val<enum> -> val<underlying> conversion
 			// Store already uses) keeps that any_cast's type consistent.
-			std::function<val<Underlying>(val<Underlying*>, val<FuzzEnum>, val<FuzzEnum>, val<FuzzEnum>)> kernel =
-			    [&ast](val<Underlying*> mem, val<FuzzEnum> a, val<FuzzEnum> b, val<FuzzEnum> c) {
-				    TracedArgs<FuzzEnum, ENUM_NUM_PARAMS> traced {a, b, c};
-				    val<FuzzEnum> result = evalNautilusFuzzEnum(ast, mem, traced);
+			std::function<val<Underlying>(val<Element*>, val<E>, val<E>, val<E>)> kernel =
+			    [&ast](val<Element*> mem, val<E> a, val<E> b, val<E> c) {
+				    TracedArgs<E, ENUM_NUM_PARAMS> traced {a, b, c};
+				    val<E> result = evalNautilusEnum<E, Element>(ast, mem, traced);
 				    return static_cast<val<Underlying>>(result);
 			    };
-			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialMemory, std::tuple_cat(args), expected,
+			captureReproducer(cfg, usesLegacyTracer(cfg), kernel, initialUnderlying, std::tuple_cat(args), expected,
 			                  oracleThrew());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
-			FuzzEnum got {};
+			E got {};
 			const auto run = [&](const auto& fn) {
 				memory = initialMemory;
-				got = static_cast<FuzzEnum>(fn(memory.data(), args[0], args[1], args[2]));
+				got = static_cast<E>(fn(memory.data(), args[0], args[1], args[2]));
 			};
 			const auto check = [&] {
-				if (!valuesEqual<FuzzEnum>(got, expected)) {
-					findings.push_back({cfg.backend, label, typeSuffix<FuzzEnum>(), "arity3", program, argStrs,
-					                    memoryStrs, formatValue<FuzzEnum>(expected), formatValue<FuzzEnum>(got), false,
-					                    "", hasParam});
+				if (!valuesEqual<E>(got, expected) || !arraysEqual<Element, BUFFER_ELEMS>(memory, expectedMemory)) {
+					findings.push_back({cfg.backend, label, typeSuffix<E>(), "arity3", program, argStrs, memoryStrs,
+					                    formatOutcome(expected, expectedMemory), formatOutcome(got, memory), false, "",
+					                    hasParam});
 				}
 			};
 			runAcrossSwap(cfg, engine, [&] { run(compiled); }, check);
-			runReloaded<Underlying(Underlying*, FuzzEnum, FuzzEnum, FuzzEnum)>(cfg, engine, kernel, label, run, check);
+			runReloaded<Underlying(Element*, E, E, E)>(cfg, engine, kernel, label, run, check);
 		} catch (const std::exception& e) {
-			findings.push_back({cfg.backend, label, typeSuffix<FuzzEnum>(), "arity3", program, argStrs, memoryStrs, "",
-			                    "", true, e.what(), hasParam});
+			findings.push_back({cfg.backend, label, typeSuffix<E>(), "arity3", program, argStrs, memoryStrs, "", "",
+			                    true, e.what(), hasParam});
 		}
 	}
 	return findings;
@@ -1196,18 +1209,38 @@ std::vector<Finding> checkOneGpu(const uint8_t* data, size_t size);
 /// preserved end to end. TypeId::Enum is handled directly (checkOneEnum, not
 /// checkOneTyped<T> -- see dispatchRootType in Types.hpp for why); every
 /// other domain, including bool, goes through dispatchRootType into
-/// checkOneTyped<T>.
+/// checkOneTyped<T>. A first byte of EXTENDED_GRAMMAR or more draws the program
+/// from the extended grammar (Ast::extended); the inputs below it decode as they
+/// did before that grammar existed.
 inline std::vector<Finding> checkOne(const uint8_t* data, size_t size) {
 #ifdef NAUTILUS_FUZZ_GPU
 	return checkOneGpu(data, size);
 #else
 	ByteReader reader(data, size);
-	const TypeId ty = ROOT_TYPES[reader.byte() % (sizeof(ROOT_TYPES) / sizeof(ROOT_TYPES[0]))];
-	if (ty == TypeId::Enum) {
-		return checkOneEnum(reader);
+	const uint8_t first = reader.byte();
+	const bool extended = first >= EXTENDED_GRAMMAR;
+	const TypeId ty = ROOT_TYPES[(extended ? first - EXTENDED_GRAMMAR : first) % std::size(ROOT_TYPES)];
+	auto findings = [&]() -> std::vector<Finding> {
+		if (ty == TypeId::Enum && !extended) {
+			return checkOneEnum<FuzzEnum, std::underlying_type_t<FuzzEnum>>(reader, false);
+		}
+		const uint32_t shape = reader.byte();
+		if (ty != TypeId::Enum) {
+			return dispatchRootType(ty, [&]<typename T>() { return checkOneTyped<T>(reader, shape, extended); });
+		}
+		switch (shape % 3) { // the enum domain has one signature shape, and three enums in the extended grammar
+		case 0:
+			return checkOneEnum<FuzzEnum, FuzzEnum>(reader, true);
+		case 1:
+			return checkOneEnum<FuzzEnumU8, FuzzEnumU8>(reader, true);
+		default:
+			return checkOneEnum<FuzzEnumI64, FuzzEnumI64>(reader, true);
+		}
+	}();
+	for (Finding& finding : findings) {
+		finding.extended = extended;
 	}
-	const uint32_t shape = reader.byte();
-	return dispatchRootType(ty, [&]<typename T>() { return checkOneTyped<T>(reader, shape); });
+	return findings;
 #endif
 }
 
@@ -1216,10 +1249,17 @@ inline std::vector<Finding> checkOne(const uint8_t* data, size_t size) {
 /// sweep stops at the first input reaching a known bug and never gets to
 /// anything else. See README.md "Known findings" for the write-up of each
 /// entry, and ReplayMain.cpp for the history of the entries since removed.
-/// Only exceptions are ever tolerated -- a value mismatch never is.
 ///
-/// There are currently no open entries. To add one, match the exception's
-/// message on prefix: RuntimeException
+/// The open entries, both only in programs of the extended grammar:
+///
+/// 1. The 0.3 pipeline (`tracing.nirTracer=false`) merges two assigned variables into one when `previous = last` stands
+///    between two assignments of `last` on different paths, as in `if (c) { old = q++; }` in a loop. The peers on the
+///    default pipeline and the NIR chain do not have the bug, so a wrong value is tolerated only from a peer that runs
+///    the 0.3 pipeline.
+/// 2. `val<bool> < *p` (and `<=`, `>`, `>=`) is recorded as an ordered comparison of bools, which the NIR verifier
+///    rejects; the value is right wherever the verifier does not run.
+///
+/// To tolerate an exception, match its message on prefix: RuntimeException
 /// (nautilus/exceptions/RuntimeException.cpp) appends a full stack trace.
 ///
 /// Setting NAUTILUS_FUZZ_STRICT=1 disables the filter, e.g. to reproduce or
@@ -1229,11 +1269,17 @@ inline bool isKnownFinding(const Finding& f) {
 		const char* env = std::getenv("NAUTILUS_FUZZ_STRICT");
 		return env != nullptr && std::string(env) == "1";
 	}();
-	if (strict || !f.exception) {
+	if (strict || !f.extended) {
 		return false;
 	}
-	// No open entries; add `f.what.starts_with("<message prefix>")` checks here.
-	return false;
+	if (f.exception) {
+		return f.typeName == "bool" && f.what.find("NIR-V017") != std::string::npos &&
+		       f.what.find("bool allows only eq and ne") != std::string::npos;
+	}
+	return std::any_of(activeConfigs().begin(), activeConfigs().end(), [&](const Config& config) {
+		return config.backend == f.backend && config.label == f.config && usesLegacyTracer(config) &&
+		       !config.backend.starts_with("nir-");
+	});
 }
 
 /// libFuzzer behavior: abort (so the input is captured as a reproducer) on the

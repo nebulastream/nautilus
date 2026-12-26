@@ -23,17 +23,17 @@
 //                                              corpus of N pseudo-random inputs
 //                                              (N = NAUTILUS_FUZZ_ITERATIONS env
 //                                              var if set, else 2000)
-//   nautilus-fuzz-replay --survey [N]          run N inputs without aborting and
+//   nautilus-fuzz-replay --survey [N [SEED]]   run N inputs without aborting and
 //                                              print findings bucketed by
-//                                              signature (see Harness.hpp)
+//                                              signature (see Harness.hpp); another
+//                                              SEED gives other inputs
 //
 // Any mismatch aborts with a full report (see Harness.hpp), so this also works
 // as a self-checking smoke test: exit 0 means every generated program agreed
 // across all backends and the interpreter. Like the libFuzzer driver, a small,
-// fixed set of pre-existing, already-diagnosed tracer/IR exceptions is
-// tolerated (see isKnownFinding in Harness.hpp and README.md "Known findings";
-// NAUTILUS_FUZZ_STRICT=1 turns that off); any other exception, or any value
-// mismatch, still aborts immediately.
+// fixed set of pre-existing, already-diagnosed findings is tolerated (see
+// isKnownFinding in Harness.hpp and README.md "Known findings";
+// NAUTILUS_FUZZ_STRICT=1 turns that off); anything else aborts immediately.
 
 namespace {
 
@@ -133,8 +133,8 @@ std::vector<uint8_t> randomBuffer() {
 }
 
 // Known findings are tolerated by every driver through
-// nautilus::fuzz::isKnownFinding (Harness.hpp), which lists the open entries
-// (currently none); `--survey` still buckets each occurrence by
+// nautilus::fuzz::isKnownFinding (Harness.hpp), which lists the open entries;
+// `--survey` still buckets each occurrence by
 // backend/type/exception text so they stay individually visible. The entries
 // below have since been fixed and removed from that list -- the smoke corpus
 // now actively guards against their recurrence.
@@ -261,8 +261,7 @@ int builtinCorpus() {
 		            static_cast<unsigned long long>(nautilus::fuzz::oracleThrowCount()));
 	}
 	if (toleratedFindings > 0) {
-		std::printf(" (%d known pre-existing tracer/IR exceptions tolerated, see README.md \"Known findings\")",
-		            toleratedFindings);
+		std::printf(" (%d known findings tolerated, see README.md \"Known findings\")", toleratedFindings);
 	}
 	std::printf("\n");
 	printOptimizationCounts();
@@ -292,8 +291,9 @@ int survey(int iterations) {
 		const std::vector<uint8_t> buf = randomBuffer();
 		for (const auto& f : nautilus::fuzz::checkOne(buf.data(), buf.size())) {
 			++totalFindings;
-			const std::string key =
-			    nautilus::fuzz::signature(f) + (f.exception ? "" : (f.hasParam ? "|has-param" : "|all-const"));
+			const std::string key = nautilus::fuzz::signature(f) +
+			                        (f.exception ? "" : (f.hasParam ? "|has-param" : "|all-const")) +
+			                        (nautilus::fuzz::isKnownFinding(f) ? "|known" : "");
 			counts[key]++;
 			if (!buckets.count(key)) {
 				buckets.emplace(key, f);
@@ -359,9 +359,14 @@ bool collectInputs(int argc, char** argv, std::vector<std::filesystem::path>& in
 } // namespace
 
 int main(int argc, char** argv) {
-	// Survey mode: nautilus-fuzz-replay --survey [N]
+	// Survey mode: nautilus-fuzz-replay --survey [N [SEED]]
 	if (argc > 1 && std::strcmp(argv[1], "--survey") == 0) {
 		const int n = (argc > 2) ? std::atoi(argv[2]) : 5000;
+		if (argc > 3) {
+			// (never 0, the fixed point of xorshift)
+			rngState ^= std::strtoull(argv[3], nullptr, 10) << 1;
+			nextRand();
+		}
 		return survey(n);
 	}
 	if (argc > 1) {

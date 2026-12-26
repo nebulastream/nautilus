@@ -41,7 +41,8 @@ bug because every generated program is fully defined by construction.
   * `nautilus-fuzz-replay <path> ...` — replay specific saved inputs; a
     directory replays every file in it (e.g. `corpus/`). A path that does not
     exist is an error (exit 2), never a silently-passing empty input.
-  * `nautilus-fuzz-replay --survey [N]` — run N inputs **without** aborting and
+  * `nautilus-fuzz-replay --survey [N [SEED]]` — run N inputs (others for another
+    `SEED`) **without** aborting and
     print findings bucketed by `(backend, config, type, shape, kind)`, to triage
     how many distinct bug classes exist (e.g. an `i8`-only bug breaks out from an
     `f64`-only one instead of merging into one bucket; an option-gated miscompile
@@ -97,7 +98,9 @@ first byte of the fuzzer input: `int8_t/16/32/64_t`, `uint8/16/32/64_t`,
 `float`, `double`, `bool`, and a small fixed `enum class FuzzEnum` (`TypeId` in
 `Types.hpp`, via `ROOT_TYPES`). The rest of the input (AST shape, constants,
 parameters) is generated and evaluated entirely in that one type, mirroring
-how the original `uint64_t`-only fuzzer worked. For every domain except enum,
+how the original `uint64_t`-only fuzzer worked. The upper half of the values
+of that byte (`EXTENDED_GRAMMAR`, 0x80) selects the same types with the
+[extended grammar](#extended-grammar). For every domain except enum,
 the second byte of the input separately picks the kernel *signature* shape
 the AST is compiled into -- see "Kernel signature space" below -- independent
 of this type selection; the enum domain keeps its own fixed shape (see
@@ -263,30 +266,25 @@ A small, fixed `enum class FuzzEnum : int32_t` (`Types.hpp`) with a *fixed*
 underlying type, so every bit pattern of that underlying type is already a
 valid `FuzzEnum` value ([dcl.enum]) -- Const/Param leaves can draw raw bytes
 exactly like every other domain, with no need to clamp to the named
-enumerators. `val<enum>` (`val_enum.hpp`) supports only construction/copy and
-`==`/`!=` -- no arithmetic, bitwise, or pointer-offset operator exists for it
-at all, and critically `val<enum*>` has no dereference operator whatsoever
-(`val_ptr.hpp`'s `operator*` requires `is_arithmetic<ValType> ||
-is_ptr<ValType>`, which no enum satisfies). This is different enough from
-every other domain (including bool) that it is **not** an instantiation of
-`generateNode<T>`/`evalNativeGeneric<T>`/`evalNautilusGeneric<T>`: it has its
-own bespoke, much smaller generator (`generateFuzzEnumAst`/
-`detail::generateEnumNode` in `Ast.hpp`) and evaluators
-(`evalNativeFuzzEnum`/`evalNautilusFuzzEnum`), covering exactly `Const`,
-`Param`, `Eq`, `Ne`, `Load`, and `Store`.
+enumerators. An enum has no arithmetic, bitwise or pointer-offset operator,
+so this domain is **not** an instantiation of `generateNode<T>`/
+`evalNativeGeneric<T>`/`evalNautilusGeneric<T>`: it has its own, much smaller
+generator (`generateEnumAst`/`detail::generateEnumNode` in `Ast.hpp`),
+evaluators (`evalNativeEnum`/`evalNautilusEnum`), and check (`checkOneEnum` in
+`Harness.hpp`, always with three parameters).
 
-Because `val<enum*>` cannot be dereferenced, `Load`/`Store` instead run
-against a shared buffer of `FuzzEnum`'s *underlying* integer type: `Load`
-loads a `val<underlying_type_t>` and constructs a `val<enum>` from it, and
-`Store` converts a `val<enum>` to `val<underlying_type_t>` before writing --
-exactly the two conversions `val<enum>` actually provides. `Eq`/`Ne` similarly
-can't use `select()` to materialize their 0/1 result (`select.hpp` only
-supports `is_arithmetic`/pointer `T`, and enums are neither), so they
-materialize it via a real branch instead, the same real-control-flow
-mechanism `Kind::If` already uses elsewhere. `checkOneEnum` (`Harness.hpp`) is
-consequently a bespoke differential check rather than a `checkOneTyped<T>`
-instantiation, with its own enum-domain kernel signature
-(`val<enum>(val<underlying_type_t*>, val<enum>, val<enum>, val<enum>)`).
+In the original grammar the domain has exactly `Const`, `Param`, `Eq`, `Ne`,
+`Load` and `Store`. The buffer is of the *underlying* integer type: `Load`
+constructs a `val<enum>` from a `val<underlying_type_t>`, `Store` converts the
+other way, and a comparison materializes its 0/1 with a branch.
+
+In the [extended grammar](#extended-grammar) a byte in the place of the
+signature shape picks one of three enums, whose underlying types are
+`int32_t`, `uint8_t` and `int64_t`. The buffer is of the enum itself, so `Load`
+and `Store` dereference a `val<enum*>`. The domain also has the four ordered
+comparisons, all six comparisons with an element (`MemBinary`), `Select`
+(also for the 0/1 of a comparison), `If`, casts to every integer type and back
+(`EnumCast`), and variables that are assigned, moved and swapped.
 
 Implementing this domain surfaced two genuine, previously-latent bugs in
 `val<enum>` (unexercised because nothing had ever round-tripped a traced
@@ -359,7 +357,7 @@ left as follow-up work.
   generation cost/tree size, not soundness. On the traced side, each hop's
   index is threaded alongside its `val<T*>` (`PtrEvalResult<T>` in
   `EvalNautilus.hpp`) purely so an outer hop can compute its own capacity
-  without a pointer-minus-pointer operator (which `val<T*>` doesn't have);
+  from a value that does not depend on the pointer operations under test;
   the pointer itself is built by chaining real `val<T*>::operator+`/
   `operator-` calls, one per hop, so a nested pointer genuinely exercises
   pointer arithmetic applied to the *result* of a prior pointer operation,
@@ -369,6 +367,9 @@ left as follow-up work.
   same initial values before the native-oracle run and before each backend
   run, so Store side effects from one run never leak into the next, while
   `PtrToInt` still observes one stable address throughout.
+* **Comparison**: every signature shape compares the whole buffer after the
+  run besides the result, so a store that the program does not read again is
+  checked too.
 * **`Select` and memory side effects**: `Select`'s traced form
   (`select(cond, t, f)`) is a data mux -- both `t` and `f` are always
   evaluated/lowered, unlike a real C++ ternary or `If`. Once `Store` could
@@ -379,6 +380,60 @@ left as follow-up work.
   kernel exactly; `If` needed no change since its native/traced forms
   already evaluate the else-branch unconditionally and the then-branch only
   when taken (see the `Kind::If` comment in `EvalNative.hpp`).
+
+## Extended grammar
+
+The programs above are pure expressions: every `val` in them is a temporary
+that nothing assigns to. The extended grammar (`Ast::extended`, the kinds from
+`Kind::Seq` on in `Ast.hpp`) adds variables, and the operators that only
+variables and elements have. An input selects it with a first byte of
+`EXTENDED_GRAMMAR` (0x80) or more. An input with a smaller first byte decodes
+to exactly the program it had before the extended grammar existed, so older
+crash inputs and seeds keep their meaning; keep that when you add a
+production, by adding it to the `EXT_*` tables only. Adding to those changes
+the meaning of the inputs of the extended grammar, as for any other table.
+
+A program has three value variables `v0`..`v2`, which start as its arguments,
+and two pointer variables: `q0` starts at the first element and `q1` at the
+last. What the variables hold at the end is written to the buffer (elements 3
+and 4 take `*q0` and `*q1`, 5 to 7 the value variables), which the harness
+compares, so a wrong value in a variable that the program does not read again
+is found too.
+
+* **Variables**: `VarGet`, `VarSet` (`v = x`), `VarMove`
+  (`auto y = std::move(v); v = x;`, which yields `y`), `VarSwap`
+  (`std::swap(v, w)`), `VarStep` (`++v`, `v++`, `--v`, `v--`; not for bool),
+  `Seq` (`(a, b)`). A moved-from `val` stays a variable that can be assigned,
+  which must not change the value that was moved out of it.
+* **Compound assignment**: `VarAssign` (`v op= x`), `VarAssignMem`
+  (`v op= *p`), `MemAssign` (`*p op= x`), `MemAssignMem` (`*p op= *q`), with every
+  operator the type has.
+* **Elements as operands**: `MemStep` (`++`/`--` of an element), `MemBinary`
+  (`*p op x` or `x op *p` with every binary and logical operator and every
+  comparison). The element is not loaded into a `val` first. It is written as `*p`,
+  `p[0]` or `base[index]`, depending on the index of the node.
+* **Truth values of numbers**: `TruthNot` (`!x`), `TruthAnd`/`TruthOr`
+  (`x && y`, `x || y`), `TruthIf` (`if (x)`). Both operands of the logical
+  operators are evaluated, by the oracle too, as with every `val`.
+* **`SelectMixed`**: `select()` with a value of `T` and one of another type.
+* **Pointer variables**: `PtrVarSet`, `PtrVarMove`, `PtrVarSwap`,
+  `PtrVarStep` (`++`/`--`, only where the pointer stays in the buffer),
+  `PtrVarMoveBy` (`q += n`, `q -= n`), and `PtrVarCast`, which casts `q` to
+  `char*` or `const T*`, advances the result and casts it back: `q` must not
+  move. `PtrDiff` is `p - q`.
+* **`IndexedLoad`/`IndexedAssign`**: `p[*q]` and `p[*q] op= x`, where the index
+  is an element that the program sets to a value in bounds right before.
+
+The guards of the [soundness model](#soundness-model) apply to all of these:
+divisors and shift amounts are the same as those of the binary operators, and
+the oracle steps signed variables with wraparound.
+
+The kernel keeps no `val` in a container that grows inside a region: moving a
+`val` records a copy, so the elements that a growing `std::vector` moves would be
+values of the body in progress, and an explicit region (`If`, `For`, ...)
+rejects them after it (NAUT-T004).
+
+The GPU mode draws only programs of the original grammar.
 
 ## Kernel signature space
 
@@ -677,7 +732,8 @@ Two standard levers close this gap:
   `Add(MAX, 1)` and `Eq(Add(MAX, 1), 0)` (narrow-int wrap-then-compare),
   `Div(0.0, 0.0)`/`Div(+-1.0, 0.0)` (IEEE-754 division-by-zero results), and
   narrowing/`NaN`/`inf` casts at `hiLimitExclusive`/`loLimitInclusive`'s clamp
-  boundary (`Types.hpp`).
+  boundary (`Types.hpp`). The `seed-*-ext-*` inputs have one program per production of
+  the extended grammar that has its own implementation in the library.
 
   Hand-encoding a `ByteReader`-decodable byte stream is error-prone to do by
   hand and silently drifts out of sync if `Ast.hpp`'s generator ever changes,
@@ -884,8 +940,34 @@ The same hardening moved the known-finding filter from the smoke corpus into
 used to abort on known finding 1 below like on any other, so a long session
 would keep stopping at (and re-filing) the same tracked bug instead of finding
 new ones. (That finding has since stopped reproducing and was removed from the
-filter, which currently has no open entries; the mechanism stays for the next
-tracked bug.)
+filter.)
+
+Two findings are open. Both need the extended grammar, and `isKnownFinding`
+tolerates them:
+
+* **The 0.3 pipeline merges two variables.** With `tracing.nirTracer=false`, a
+  program that saves a variable between two branches that assign it computes a
+  wrong value, on every backend. The default pipeline is right:
+
+  ```cpp
+  val<int> sum(val<int*> p, val<int> n) { // reads p[0], p[1], ...
+      val<int*> q = p;
+      val<int> s = 0;
+      for (val<int> i = 0; i < n; i = i + 1) {
+          val<int*> r = q;
+          if (i < 7) { r = q++; }
+          s = s * 3 + *r;
+      }
+      return s;
+  }
+  ```
+  The filter tolerates a wrong value of a program of the extended grammar on the
+  configurations that run the 0.3 pipeline, and nothing else on them.
+* **`val<bool> < *p` does not verify.** An ordered comparison (`<`, `<=`, `>`,
+  `>=`) of a `val<bool>` with an element of a `val<bool*>` is recorded as one of
+  two bools, and the NIR verifier rejects it (NIR-V017). The other forms
+  (`b < c`, `*p < b`) convert to `int` first. The result is right on the
+  pipelines that do not verify, but a saved kernel does not load.
 
 Running the harness with the AsmJit backend enabled on ARM (it is off in the
 default CI configuration) surfaced a third bug -- now fixed: the A64 lowering

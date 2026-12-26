@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <string>
@@ -131,6 +132,15 @@ constexpr std::array<T, N> toArray(const T (&src)[N]) {
 inline const auto kIntKinds = toArray(detail::INT_KINDS);
 inline const auto kFloatKinds = toArray(detail::FLOAT_KINDS);
 inline const auto kBoolKinds = toArray(detail::BOOL_KINDS);
+inline const auto kExtIntKinds = toArray(detail::EXT_INT_KINDS);
+inline const auto kExtFloatKinds = toArray(detail::EXT_FLOAT_KINDS);
+inline const auto kExtBoolKinds = toArray(detail::EXT_BOOL_KINDS);
+inline const auto kExtPtrKinds = toArray(detail::EXT_PTR_KINDS);
+inline const auto kExtEnumKinds = toArray(detail::EXT_ENUM_KINDS);
+inline const auto kIntAssignOps = toArray(detail::INT_ASSIGN_OPS);
+inline const auto kFloatAssignOps = toArray(detail::FLOAT_ASSIGN_OPS);
+inline const auto kBoolAssignOps = toArray(detail::BOOL_ASSIGN_OPS);
+inline const auto kIntTypes = toArray(INT_TYPE_IDS);
 inline const auto kAllTypes = toArray(ALL_TYPES);
 inline const auto kRootTypes = toArray(ROOT_TYPES);
 
@@ -524,6 +534,172 @@ void addArrayLoopSeeds(std::vector<Seed>& seeds) {
 	});
 }
 
+/// The encoder of the extended grammar (Kind::Seq.. in Ast.hpp) for programs over T. A node is written as its selector,
+/// its kind, the bytes extendedImm reads, and then its kids, which are written by the calls that follow.
+template <typename T>
+struct Extended {
+	Writer w;
+
+	/// A node of the kinds only the extended grammar has, or listed in its tables.
+	Extended& node(Kind kind, std::initializer_list<int> imm = {}) {
+		w.byte(0x21);
+		if constexpr (std::is_enum_v<T>) {
+			w.selectIndex(Writer::indexOf(kind, kExtEnumKinds));
+		} else if constexpr (std::is_same_v<T, bool>) {
+			w.selectIndex(Writer::indexOf(kind, kExtBoolKinds));
+		} else if constexpr (std::is_floating_point_v<T>) {
+			w.selectIndex(Writer::indexOf(kind, kExtFloatKinds));
+		} else {
+			w.selectIndex(Writer::indexOf(kind, kExtIntKinds));
+		}
+		return bytes(imm);
+	}
+	/// A node of the original grammar.
+	Extended& plain(Kind kind) {
+		w.internalSelector();
+		w.selectIndex(Writer::indexOf(kind, kindTableFor<T>()));
+		return *this;
+	}
+	/// A pointer-domain node.
+	Extended& ptr(Kind kind, std::initializer_list<int> imm = {}) {
+		w.byte(static_cast<uint8_t>(0x05 | (Writer::indexOf(kind, kExtPtrKinds) << 3)));
+		return bytes(imm);
+	}
+	Extended& ptrVar(int q) {
+		w.byte(static_cast<uint8_t>(0x04 | (q << 3)));
+		return *this;
+	}
+	Extended& mem() {
+		w.byte(0x00);
+		return *this;
+	}
+	Extended& var(int v) {
+		w.byte(0x40);
+		w.byte(static_cast<uint8_t>(v));
+		return *this;
+	}
+	Extended& constant(T v) {
+		writeConst<T>(w, v);
+		return *this;
+	}
+	Extended& leaf(Kind loopLeaf) {
+		writeLoopLeaf(w, loopLeaf);
+		return *this;
+	}
+	Extended& bytes(std::initializer_list<int> imm) {
+		for (int b : imm) {
+			w.byte(static_cast<uint8_t>(b));
+		}
+		return *this;
+	}
+	static int op(Kind kind) {
+		if constexpr (std::is_same_v<T, bool>) {
+			return static_cast<int>(Writer::indexOf(kind, kBoolAssignOps));
+		} else if constexpr (std::is_floating_point_v<T>) {
+			return static_cast<int>(Writer::indexOf(kind, kFloatAssignOps));
+		} else {
+			return static_cast<int>(Writer::indexOf(kind, kIntAssignOps));
+		}
+	}
+};
+
+/// One input per production of the extended grammar that has an own implementation in the library: what a moved,
+/// swapped or cast val shares with its source, ++ and --, compound assignments and binary operators with elements,
+/// truth values of numbers, and the comparisons of enums. @p shape is the signature shape, or for an enum which one.
+template <typename T, typename Body>
+void addExtendedSeed(std::vector<Seed>& seeds, const std::string& name, TypeId root, int shape, int params,
+                     Body&& body) {
+	Extended<T> e;
+	e.w.byte(static_cast<uint8_t>(EXTENDED_GRAMMAR + Writer::indexOf(root, kRootTypes)));
+	e.w.byte(static_cast<uint8_t>(shape));
+	body(e);
+	// arguments and elements that all differ (as far as they can), with the sign bit set in some
+	for (int i = 0; i < params + BUFFER_ELEMS; ++i) {
+		if constexpr (std::is_same_v<T, bool>) {
+			e.w.byte(static_cast<uint8_t>(0b11101001110 >> i & 1));
+		} else {
+			e.w.template raw<T>(static_cast<T>(i % 3 == 0 ? 7 * i + 1 : -7 * i - 1));
+		}
+	}
+	seeds.push_back({"ext-" + name + "-" + typeSuffix<T>(), std::move(e.w.buf)});
+}
+
+template <typename T>
+void addExtendedSeeds(std::vector<Seed>& seeds, TypeId root) {
+	using X = Extended<T>;
+	const auto add = [&](const std::string& name, const auto& body) {
+		constexpr int arity3ShapeByte = 2;
+		addExtendedSeed<T>(seeds, name, root, arity3ShapeByte, 3, body);
+	};
+	constexpr bool isBool = std::is_same_v<T, bool>;
+	constexpr bool isInteger = std::is_integral_v<T> && !isBool;
+	const Kind op = isBool ? Kind::Xor : Kind::Add;
+	add("swap", [](X& e) { e.node(Kind::VarSwap, {0}); });
+	add("move", [](X& e) { e.node(Kind::VarMove, {0}).var(1); });
+	add("assign-element", [&](X& e) { e.node(Kind::VarAssignMem, {0, X::op(op)}).ptrVar(1); });
+	add("element-assign-element", [&](X& e) { e.node(Kind::MemAssignMem, {X::op(op)}).ptrVar(1).mem(); });
+	add("element-left", [&](X& e) { e.node(Kind::MemBinary, {0, X::op(op)}).ptrVar(1).var(2); });
+	add("ptr-swap-move", [](X& e) {
+		e.plain(Kind::Store).ptr(Kind::PtrVarSwap).plain(Kind::Load).ptr(Kind::PtrVarMove, {1}).ptrVar(0);
+	});
+	add("branch-assign", [](X& e) { e.node(Kind::TruthIf).var(0).node(Kind::VarSet, {1}).var(2).var(1); });
+	if constexpr (!isBool) {
+		add("var-steps", [](X& e) {
+			e.plain(Kind::Add).node(Kind::VarStep, {0, 1}).plain(Kind::Add).node(Kind::VarStep, {1, 2});
+			e.plain(Kind::Add).node(Kind::VarStep, {2, 0}).node(Kind::VarStep, {0, 3});
+		});
+		add("element-steps",
+		    [](X& e) { e.plain(Kind::Add).node(Kind::MemStep, {1}).mem().node(Kind::MemStep, {2}).ptrVar(1); });
+		add("ptr-cast-advance", [](X& e) {
+			e.plain(Kind::Sub).plain(Kind::Load).ptr(Kind::PtrVarCast, {0}).constant(T(3));
+			e.plain(Kind::Load).ptr(Kind::PtrVarCast, {2}).constant(T(2));
+		});
+		add("ptr-difference", [](X& e) {
+			e.node(Kind::PtrDiff).ptr(Kind::PtrVarMoveBy, {3}).constant(T(2)).ptr(Kind::PtrVarMoveBy, {0});
+			e.constant(T(1));
+		});
+		add("ptr-walk", [&](X& e) { // v0 += *q0++ for every element
+			e.plain(Kind::Loop).constant(T(LOOP_MAX_TRIPS)).constant(T(0));
+			e.node(Kind::VarAssignMem, {0, X::op(op)}).ptr(Kind::PtrVarStep, {2});
+		});
+		add("truth",
+		    [](X& e) { e.node(Kind::TruthOr).node(Kind::TruthNot).var(0).node(Kind::TruthAnd).var(1).constant(T(0)); });
+		for (const TypeId other : {TypeId::I64, TypeId::F32}) {
+			add(std::string("select-") + typeName(other), [&](X& e) {
+				const int type = static_cast<int>(Writer::indexOf(other, kAllTypes));
+				e.node(Kind::SelectMixed, {type << 1}).constant(T(0)).var(0).var(1);
+			});
+		}
+	}
+	if constexpr (isInteger) {
+		for (const Kind assign : {Kind::Mod, Kind::Shl, Kind::Shr}) {
+			add(std::string("indexed-") + (assign == Kind::Mod   ? "mod"
+			                               : assign == Kind::Shl ? "shl"
+			                                                     : "shr"),
+			    [&](X& e) { e.node(Kind::IndexedAssign, {X::op(assign)}).ptrVar(0).constant(T(5)).var(1); });
+		}
+		add("indexed-load", [](X& e) { e.node(Kind::IndexedLoad).ptrVar(1).constant(T(4)); });
+	}
+}
+
+/// An enum of the underlying type of E, where shape byte @p which selects E.
+template <typename E>
+void addExtendedEnumSeeds(std::vector<Seed>& seeds, int which) {
+	using X = Extended<E>;
+	const auto add = [&](const std::string& name, const auto& body) {
+		addExtendedSeed<E>(seeds, name, TypeId::Enum, which, ENUM_NUM_PARAMS, body);
+	};
+	add("order", [](X& e) { e.node(Kind::Lt).var(0).var(1); });
+	add("element-order", [](X& e) { // the choice byte: the element on the left, and Kind::Eq + 5
+		e.node(Kind::MemBinary, {(static_cast<int>(Kind::Ge) - static_cast<int>(Kind::Eq)) << 1}).var(1);
+	});
+	add("select", [](X& e) { e.node(Kind::Select).node(Kind::Gt).var(0).var(1).var(1).var(2); });
+	add("cast-i8",
+	    [](X& e) { e.node(Kind::EnumCast, {static_cast<int>(Writer::indexOf(TypeId::I8, kIntTypes))}).var(1); });
+	add("move", [](X& e) { e.node(Kind::VarMove, {0}).var(1); });
+	add("swap", [](X& e) { e.node(Kind::Seq).node(Kind::VarSwap, {0}).node(Kind::Store).var(1); });
+}
+
 std::vector<Seed> buildAllSeeds() {
 	std::vector<Seed> seeds;
 
@@ -580,6 +756,16 @@ std::vector<Seed> buildAllSeeds() {
 	addArrayLoopSeeds<int32_t>(seeds);
 	addArrayLoopSeeds<int64_t>(seeds);
 	addArrayLoopSeeds<double>(seeds);
+
+	addExtendedSeeds<int8_t>(seeds, TypeId::I8);
+	addExtendedSeeds<uint16_t>(seeds, TypeId::U16);
+	addExtendedSeeds<int32_t>(seeds, TypeId::I32);
+	addExtendedSeeds<uint64_t>(seeds, TypeId::U64);
+	addExtendedSeeds<double>(seeds, TypeId::F64);
+	addExtendedSeeds<bool>(seeds, TypeId::Bool);
+	addExtendedEnumSeeds<FuzzEnum>(seeds, 0);
+	addExtendedEnumSeeds<FuzzEnumU8>(seeds, 1);
+	addExtendedEnumSeeds<FuzzEnumI64>(seeds, 2);
 
 	return seeds;
 }

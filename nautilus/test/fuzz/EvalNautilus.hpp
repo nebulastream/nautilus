@@ -6,6 +6,7 @@
 #include "Types.hpp"
 #include <array>
 #include <cstdlib>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <map>
@@ -23,6 +24,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -135,6 +137,18 @@ TracedValue<CrossType<T>> toCrossTraced(TracedValue<T> v) {
 	}
 }
 
+/// Traced mirror of Types.hpp's convertClamped.
+template <typename From, typename To>
+TracedValue<To> convertTraced(const TracedValue<From>& v) {
+	if constexpr (std::is_same_v<From, To>) {
+		return v;
+	} else if constexpr (std::is_floating_point_v<From> && !std::is_floating_point_v<To>) {
+		return clampFloatToIntTraced<From, To>(v);
+	} else {
+		return static_cast<TracedValue<To>>(v);
+	}
+}
+
 template <typename From>
 TracedValue<From> castThroughTraced(TracedValue<From> v, TypeId target) {
 	if constexpr (std::is_floating_point_v<From>) {
@@ -244,10 +258,27 @@ struct TracedLoopSignal {
 template <typename T>
 class OutlinedFunctions;
 
+/// Result of evaluating a pointer-domain node: the real val<T*> (for
+/// Load/Store/PtrToInt/Ptr-comparisons to consume) plus its buffer index
+/// (always in [0, BUFFER_ELEMS), tracked alongside the pointer purely so an
+/// outer, nested hop can derive its own safe clamp modulus from a value that
+/// does not depend on the pointer operations under test).
+template <typename T>
+struct PtrEvalResult {
+	val<T*> ptr;
+	val<int32_t> index;
+};
+
 template <typename T>
 struct TracedEvalContext {
-	std::vector<TracedLoopFrame<T>> loopStack;
-	std::vector<TracedLoopSignal<T>> signalStack;
+	/// Deques, because they never move an element that is on them. The move of a val records a copy, so a vector that
+	/// grows inside the body of a construct would leave the frames of the outer loops with values made in that body,
+	/// and the tracer rejects those (NAUT-T004).
+	std::deque<TracedLoopFrame<T>> loopStack;
+	std::deque<TracedLoopSignal<T>> signalStack;
+	/// The variables of a program of the extended grammar (Kind::Seq in Ast.hpp); empty if it uses none.
+	std::vector<TracedValue<T>> vars;
+	std::vector<PtrEvalResult<T>> ptrVars;
 	val<T*> basePtr;
 	val<T*> lastPtr; // basePtr + (BUFFER_ELEMS - 1), precomputed once
 	/// Which If/Loop/While nodes are written with the explicit constructs of nautilus/control_flow.hpp instead of
@@ -276,6 +307,10 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 template <typename T>
 TracedValue<T> evalNautilusCall(const Ast& ast, const Node& n, std::span<const TracedValue<T>> args,
                                 TracedEvalContext<T>& ctx);
+
+template <typename T>
+PtrEvalResult<T> evalNautilusPtr(const Ast& ast, int idx, std::span<const TracedValue<T>> args,
+                                 TracedEvalContext<T>& ctx);
 
 /**
  * @brief The subtrees of a program that the traced kernel calls as internal functions (`NautilusFunction`) instead of
@@ -347,14 +382,18 @@ private:
 		case Kind::PtrSub:
 			return false;
 		default:
+			// (isClosed rejects the operations of the extended grammar on variables)
 			return true;
 		}
 	}
 
-	/// Whether the subtree uses no loop outside of it. @p loops and @p breakable count the enclosing loops, and those
-	/// that a LoopBreak or LoopContinue can leave, inside the subtree.
+	/// Whether the subtree uses no loop outside of it, and no variable: those belong to the kernel. @p loops and @p
+	/// breakable count the enclosing loops, and those that a LoopBreak or LoopContinue can leave, inside the subtree.
 	[[nodiscard]] bool isClosed(int idx, int loops, int breakable) const {
 		const Node& n = ast_.nodes[idx];
+		if (usesVars(n.kind) || usesPtrVars(n.kind)) {
+			return false;
+		}
 		switch (n.kind) {
 		case Kind::LoopIndex:
 		case Kind::LoopAcc:
@@ -413,17 +452,90 @@ std::unique_ptr<NautilusFunction<typename OutlinedFunctions<T>::Body>> OutlinedF
 	return std::make_unique<NautilusFunction<Body>>("outlined_" + std::to_string(idx), std::move(body));
 }
 
-/// Result of evaluating a pointer-domain node: the real val<T*> (for
-/// Load/Store/PtrToInt/Ptr-comparisons to consume) plus its buffer index
-/// (always in [0, BUFFER_ELEMS), tracked alongside the pointer purely so an
-/// outer, nested hop can derive its own safe clamp modulus without
-/// re-deriving it from the pointer itself -- val<T*> has no pointer-minus-
-/// pointer operator to recover an index from a bare val<T*>).
+/// The pointer variables of the extended grammar (Kind::PtrVar.. in Ast.hpp).
 template <typename T>
-struct PtrEvalResult {
-	val<T*> ptr;
-	val<int32_t> index;
-};
+PtrEvalResult<T> evalNautilusPtrExtended(const Ast& ast, const Node& n, std::span<const TracedValue<T>> args,
+                                         TracedEvalContext<T>& ctx) {
+	PtrEvalResult<T>& q = ctx.ptrVars[varOf(n.imm)];
+	switch (n.kind) {
+	case Kind::PtrVar:
+		return q;
+	case Kind::PtrVarSet: {
+		PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+		q.ptr = p.ptr;
+		q.index = p.index;
+		return q;
+	}
+	case Kind::PtrVarMove: {
+		PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+		PtrEvalResult<T> moved = std::move(q);
+		q = std::move(p);
+		return moved;
+	}
+	case Kind::PtrVarSwap:
+		std::swap(ctx.ptrVars[0], ctx.ptrVars[1]);
+		return q;
+	case Kind::PtrVarStep: {
+		PtrEvalResult<T> result = q;
+		if (stepIsDecrement(n.imm)) {
+			if (q.index > 0) {
+				q.index--;
+				if (stepIsPostfix(n.imm)) {
+					result.ptr = q.ptr--;
+				} else {
+					result.ptr = --q.ptr;
+					result.index = q.index;
+				}
+			}
+		} else if (q.index < BUFFER_ELEMS - 1) {
+			++q.index;
+			if (stepIsPostfix(n.imm)) {
+				result.ptr = q.ptr++;
+			} else {
+				result.ptr = ++q.ptr;
+				result.index = q.index;
+			}
+		}
+		return result;
+	}
+	case Kind::PtrVarMoveBy: {
+		// The capacity is that of the pointer after the kid was evaluated, which may assign to it.
+		if constexpr (std::is_same_v<T, bool>) {
+			__builtin_unreachable();
+		} else {
+			TracedValue<T> raw = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+			if (flagOf(n.imm)) {
+				val<int32_t> n32 = clampIndexModTraced<T>(raw, static_cast<val<uint64_t>>(q.index + 1));
+				// an unsigned offset is not negated in its own type (val_ptr.hpp, negatedPtrOffset)
+				q.ptr -= static_cast<val<uint32_t>>(n32);
+				q.index -= n32;
+			} else {
+				val<int32_t> n32 = clampIndexModTraced<T>(raw, static_cast<val<uint64_t>>(BUFFER_ELEMS - q.index));
+				q.ptr += static_cast<val<uint8_t>>(n32);
+				q.index += n32;
+			}
+			return q;
+		}
+	}
+	case Kind::PtrVarCast:
+		if constexpr (std::is_same_v<T, bool>) {
+			__builtin_unreachable();
+		} else {
+			TracedValue<T> raw = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+			val<int32_t> n32 = clampIndexModTraced<T>(raw, static_cast<val<uint64_t>>(BUFFER_ELEMS - q.index));
+			if (flagOf(n.imm)) {
+				auto elements = static_cast<val<const T*>>(q.ptr);
+				elements += n32;
+				return {static_cast<val<T*>>(elements), q.index + n32};
+			}
+			auto bytes = static_cast<val<char*>>(q.ptr);
+			bytes += n32 * static_cast<int32_t>(sizeof(T));
+			return {static_cast<val<T*>>(bytes), q.index + n32};
+		}
+	default:
+		__builtin_unreachable();
+	}
+}
 
 /// Traced mirror of EvalNative.hpp's evalNativePtr: evaluates a
 /// pointer-domain node to a real val<T*>, using the exact same
@@ -456,6 +568,9 @@ PtrEvalResult<T> evalNautilusPtr(const Ast& ast, int idx, std::span<const Traced
 			    return PtrEvalResult<T> {ctx.basePtr + counter, static_cast<val<int32_t>>(counter)};
 		    },
 		    ctx.loopStack.back().counter);
+	}
+	if (isExtended(n.kind)) {
+		return evalNautilusPtrExtended<T>(ast, n, args, ctx);
 	}
 	switch (n.kind) {
 	case Kind::PtrAdd:
@@ -582,6 +697,314 @@ TracedValue<T> evalNautilusLoop(const Ast& ast, int idx, std::span<const TracedV
 	return acc.get(idx);
 }
 
+/// `left op= right` with the guards of safeDivisorTraced and the shifts. @p left is a variable or an element
+/// (`val<T&>`), @p right a value or an element; an element is passed to the operator as it is.
+template <typename T, typename Left, typename Right>
+void assignTraced(Kind op, Left& left, const Right& right) {
+	if constexpr (std::is_integral_v<T>) {
+		switch (op) {
+		case Kind::And:
+			left &= right;
+			return;
+		case Kind::Or:
+			left |= right;
+			return;
+		case Kind::Xor:
+			left ^= right;
+			return;
+		default:
+			break;
+		}
+	}
+	if constexpr (!std::is_same_v<T, bool>) {
+		switch (op) {
+		case Kind::Add:
+			left += right;
+			return;
+		case Kind::Sub:
+			left -= right;
+			return;
+		case Kind::Mul:
+			left *= right;
+			return;
+		default:
+			break;
+		}
+		if constexpr (std::is_floating_point_v<T>) {
+			left /= right;
+		} else {
+			const bool shifts = op == Kind::Shl || op == Kind::Shr;
+			if (!edgeArithmeticMode()) {
+				const TracedValue<T> value = right;
+				const TracedValue<T> safe =
+				    shifts ? TracedValue<T>(value & TracedValue<T>(T(sizeof(T) * 8 - 1))) : safeDivisorTraced<T>(value);
+				switch (op) {
+				case Kind::Div:
+					left /= safe;
+					return;
+				case Kind::Mod:
+					left %= safe;
+					return;
+				case Kind::Shl:
+					left <<= safe;
+					return;
+				default:
+					left >>= safe;
+					return;
+				}
+			}
+			switch (op) {
+			case Kind::Div:
+				left /= right;
+				return;
+			case Kind::Mod:
+				left %= right;
+				return;
+			case Kind::Shl:
+				left <<= right;
+				return;
+			default:
+				left >>= right;
+				return;
+			}
+		}
+	}
+}
+
+/// `left op right` for Kind::MemBinary, where one of the two is an element.
+template <typename T, typename Left, typename Right>
+TracedValue<T> elementBinaryTraced(Kind op, const Left& left, const Right& right) {
+	const auto truth = [](const val<bool>& b) {
+		return select(b, TracedValue<T>(T(1)), TracedValue<T>(T(0)));
+	};
+	switch (op) {
+	case Kind::Eq:
+		return truth(left == right);
+	case Kind::Ne:
+		return truth(left != right);
+	case Kind::Lt:
+		return truth(left < right);
+	case Kind::Le:
+		return truth(left <= right);
+	case Kind::Gt:
+		return truth(left > right);
+	case Kind::Ge:
+		return truth(left >= right);
+	case Kind::LAnd:
+		return truth(left && right);
+	case Kind::LOr:
+		return truth(left || right);
+	default:
+		break;
+	}
+	if constexpr (std::is_integral_v<T>) {
+		switch (op) {
+		case Kind::And:
+			return static_cast<TracedValue<T>>(left & right);
+		case Kind::Or:
+			return static_cast<TracedValue<T>>(left | right);
+		case Kind::Xor:
+			return static_cast<TracedValue<T>>(left ^ right);
+		default:
+			break;
+		}
+	}
+	if constexpr (std::is_same_v<T, bool>) {
+		__builtin_unreachable();
+	} else {
+		switch (op) {
+		case Kind::Add:
+			return static_cast<TracedValue<T>>(left + right);
+		case Kind::Sub:
+			return static_cast<TracedValue<T>>(left - right);
+		case Kind::Mul:
+			return static_cast<TracedValue<T>>(left * right);
+		default:
+			break;
+		}
+		if constexpr (std::is_floating_point_v<T>) {
+			return static_cast<TracedValue<T>>(left / right);
+		} else {
+			const bool guarded = !edgeArithmeticMode();
+			const TracedValue<T> mask(T(sizeof(T) * 8 - 1));
+			switch (op) {
+			case Kind::Div:
+				return static_cast<TracedValue<T>>(guarded ? left / safeDivisorTraced<T>(right) : left / right);
+			case Kind::Mod:
+				return static_cast<TracedValue<T>>(guarded ? left % safeDivisorTraced<T>(right) : left % right);
+			case Kind::Shl:
+				return static_cast<TracedValue<T>>(guarded ? left << (right & mask) : left << right);
+			default:
+				return static_cast<TracedValue<T>>(guarded ? left >> (right & mask) : left >> right);
+			}
+		}
+	}
+}
+
+/// ++ or -- on a variable or an element, in the form @p imm says.
+template <typename T, typename Target>
+TracedValue<T> stepTraced(uint64_t imm, Target& target) {
+	if constexpr (std::is_same_v<T, bool>) {
+		__builtin_unreachable(); // C++ has none for a bool, and neither has val<bool>
+	} else if (stepIsPostfix(imm)) {
+		return stepIsDecrement(imm) ? target-- : target++;
+	} else if (stepIsDecrement(imm)) {
+		return --target;
+	} else {
+		return ++target;
+	}
+}
+
+/// The nodes of the extended grammar that have a value (Kind::Seq.. in Ast.hpp), the mirror of evalNativeExtended.
+template <typename T>
+TracedValue<T> evalNautilusExtended(const Ast& ast, int idx, std::span<const TracedValue<T>> args,
+                                    TracedEvalContext<T>& ctx) {
+	const Node& n = ast.nodes[idx];
+	// An element, written in one of the ways that name the same one.
+	const auto element = [&](const PtrEvalResult<T>& p) -> val<T&> {
+		switch (idx % 3) {
+		case 0:
+			return *p.ptr;
+		case 1:
+			return p.ptr[0];
+		default:
+			return ctx.basePtr[p.index];
+		}
+	};
+	switch (n.kind) {
+	case Kind::Seq:
+		(void) evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		return evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+	case Kind::VarGet:
+		return ctx.vars[varOf(n.imm)];
+	case Kind::VarSet: {
+		TracedValue<T> v = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		return ctx.vars[varOf(n.imm)] = v;
+	}
+	case Kind::VarStep:
+		return stepTraced<T>(n.imm, ctx.vars[varOf(n.imm)]);
+	case Kind::VarAssign: {
+		TracedValue<T> r = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		TracedValue<T>& var = ctx.vars[varOf(n.imm)];
+		assignTraced<T>(opOf(n.imm), var, r);
+		return var;
+	}
+	case Kind::VarAssignMem: {
+		PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+		TracedValue<T>& var = ctx.vars[varOf(n.imm)];
+		assignTraced<T>(opOf(n.imm), var, element(p));
+		return var;
+	}
+	case Kind::VarMove: {
+		TracedValue<T> v = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		TracedValue<T>& var = ctx.vars[varOf(n.imm)];
+		TracedValue<T> moved = std::move(var);
+		var = v;
+		return moved;
+	}
+	case Kind::VarSwap:
+		std::swap(ctx.vars[varOf(n.imm)], ctx.vars[(varOf(n.imm) + 1) % NUM_VARS]);
+		return ctx.vars[varOf(n.imm)];
+	case Kind::MemStep: {
+		PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+		const val<T&> target = element(p);
+		return stepTraced<T>(n.imm, target);
+	}
+	case Kind::MemAssign: {
+		PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+		TracedValue<T> r = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		const val<T&> target = element(p);
+		assignTraced<T>(opOf(n.imm), target, r);
+		return target;
+	}
+	case Kind::MemAssignMem: {
+		PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+		PtrEvalResult<T> q = evalNautilusPtr<T>(ast, n.kid[1], args, ctx);
+		const val<T&> target = element(p);
+		assignTraced<T>(opOf(n.imm), target, element(q));
+		return target;
+	}
+	case Kind::MemBinary: {
+		PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+		TracedValue<T> other = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		return flagOf(n.imm) ? elementBinaryTraced<T>(opOf(n.imm), other, element(p))
+		                     : elementBinaryTraced<T>(opOf(n.imm), element(p), other);
+	}
+	case Kind::SelectMixed: {
+		TracedValue<T> c = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		TracedValue<T> same = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		TracedValue<T> raw = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+		if constexpr (std::is_same_v<T, bool>) {
+			__builtin_unreachable(); // not in EXT_BOOL_KINDS
+		} else {
+			val<bool> cond = c != TracedValue<T>(T(0));
+			return dispatchAnyType(static_cast<TypeId>(n.imm & 0xFF), [&]<typename U>() -> TracedValue<T> {
+				using Common = std::common_type_t<T, U>;
+				TracedValue<U> other = convertTraced<T, U>(raw);
+				auto result = flagOf(n.imm) ? select(cond, other, same) : select(cond, same, other);
+				static_assert(std::is_same_v<decltype(result), val<Common>>);
+				return convertTraced<Common, T>(result);
+			});
+		}
+	}
+	case Kind::TruthNot: {
+		TracedValue<T> v = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		return static_cast<TracedValue<T>>(!v);
+	}
+	case Kind::TruthAnd:
+	case Kind::TruthOr: {
+		TracedValue<T> l = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		TracedValue<T> r = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		// a bool with ENABLE_SHORT_CIRCUIT_BOOL
+		const val<bool> truth = n.kind == Kind::TruthAnd ? val<bool>(l && r) : val<bool>(l || r);
+		return static_cast<TracedValue<T>>(truth);
+	}
+	case Kind::TruthIf: {
+		TracedValue<T> c = evalNautilusGeneric<T>(ast, n.kid[0], args, ctx);
+		TracedValue<T> result = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+		if (ctx.useExplicit(idx)) {
+			If(static_cast<val<bool>>(c), [&] { result = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx); });
+			return result;
+		}
+		if (c) {
+			result = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+		}
+		return result;
+	}
+	case Kind::PtrDiff: {
+		val<T*> a = evalNautilusPtr<T>(ast, n.kid[0], args, ctx).ptr;
+		val<T*> b = evalNautilusPtr<T>(ast, n.kid[1], args, ctx).ptr;
+		if constexpr (std::is_same_v<T, bool>) {
+			__builtin_unreachable();
+		} else {
+			return static_cast<TracedValue<T>>(a - b);
+		}
+	}
+	case Kind::IndexedLoad:
+	case Kind::IndexedAssign:
+		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
+			PtrEvalResult<T> p = evalNautilusPtr<T>(ast, n.kid[0], args, ctx);
+			TracedValue<T> raw = evalNautilusGeneric<T>(ast, n.kid[1], args, ctx);
+			val<int32_t> i = clampBufferIndexTraced<T>(raw);
+			if (n.kind == Kind::IndexedLoad) {
+				const val<T&> index = element(p);
+				index = static_cast<TracedValue<T>>(i);
+				return ctx.basePtr[index];
+			}
+			TracedValue<T> r = evalNautilusGeneric<T>(ast, n.kid[2], args, ctx);
+			const val<T&> index = element(p);
+			index = static_cast<TracedValue<T>>(i);
+			const val<T&> target = ctx.basePtr[index];
+			assignTraced<T>(opOf(n.imm), target, r);
+			return target;
+		} else {
+			__builtin_unreachable();
+		}
+	default:
+		__builtin_unreachable();
+	}
+}
+
 /// Single traced evaluator for both the integer and float domains -- the
 /// traced mirror of EvalNative.hpp's evalNativeGeneric, merged from the
 /// former evalNautilusInt/evalNautilusFloat pair for the same reason (see
@@ -597,6 +1020,9 @@ TracedValue<T> evalNautilusGeneric(const Ast& ast, int idx, std::span<const Trac
 		return ctx.outlined->call(idx, ctx.basePtr, args);
 	}
 	const Node& n = ast.nodes[idx];
+	if (isExtended(n.kind)) {
+		return evalNautilusExtended<T>(ast, idx, args, ctx);
+	}
 	switch (n.kind) {
 	case Kind::Const:
 		return TracedValue<T>(unpackImm<T>(n.imm));
@@ -1012,7 +1438,30 @@ template <typename T>
 TracedValue<T> evalNautilus(const Ast& ast, val<T*> basePtr, std::span<const TracedValue<T>> args,
                             detail::OutlinedFunctions<T>* outlined = nullptr) {
 	auto ctx = detail::makeEvalContext<T>(ast, basePtr, outlined);
+	if (usesVars(ast)) {
+		ctx.vars.reserve(NUM_VARS);
+		for (static_val<int> i = 0; i < NUM_VARS; ++i) {
+			ctx.vars.emplace_back(args[static_cast<size_t>(static_cast<int>(i)) % args.size()]);
+		}
+	}
+	if (usesPtrVars(ast)) {
+		ctx.ptrVars.reserve(NUM_PTR_VARS);
+		ctx.ptrVars.push_back({ctx.basePtr, val<int32_t>(0)});
+		ctx.ptrVars.push_back({ctx.lastPtr, val<int32_t>(BUFFER_ELEMS - 1)});
+	}
 	TracedValue<T> result = detail::evalNautilusGeneric<T>(ast, ast.root, args, ctx);
+	// what usesVars and usesPtrVars in Ast.hpp say, in this order
+	if (usesPtrVars(ast)) {
+		TracedValue<T> first = *ctx.ptrVars[0].ptr;
+		TracedValue<T> second = *ctx.ptrVars[1].ptr;
+		basePtr[3] = first;
+		basePtr[4] = second;
+	}
+	if (usesVars(ast)) {
+		for (static_val<int> i = 0; i < NUM_VARS; ++i) {
+			basePtr[5 + static_cast<int>(i)] = ctx.vars[static_cast<size_t>(static_cast<int>(i))];
+		}
+	}
 	if (injectFault() && tracing::inTracer()) {
 		if constexpr (std::is_same_v<T, bool>) {
 			result = !result;
@@ -1033,79 +1482,151 @@ TracedValue<T> evalNautilus(const Ast& ast, val<T*> basePtr, std::span<const Tra
 /// the traced kernel agree on every boundary conversion by construction.
 template <typename From, typename To>
 TracedValue<To> convertClampedTraced(TracedValue<From> v) {
-	if constexpr (std::is_floating_point_v<From> && !std::is_floating_point_v<To>) {
-		return detail::clampFloatToIntTraced<From, To>(v);
-	} else {
-		return static_cast<TracedValue<To>>(v);
-	}
+	return detail::convertTraced<From, To>(v);
 }
 
 namespace detail {
 
-/// Traced evaluator for the enum domain (see generateFuzzEnumAst), mirroring
-/// evalNativeFuzzEnumGeneric. Not an evalNautilusGeneric<T> instantiation:
-/// val<enum> supports construction/copy and ==/!= (val_enum.hpp) but no
-/// arithmetic/bitwise/pointer-offset operator at all, and -- unlike every
-/// other domain here -- its copy constructor only takes a non-const `val<T>&`
-/// (val_enum.hpp has no `const val<T>&` overload), so `args` is taken by
-/// value rather than by the `const TracedArgs<T>&` every other domain uses.
-///
-/// `basePtr` points at FuzzEnum's *underlying* integer type, not at
-/// `val<FuzzEnum>`: `val<enum*>` has no dereference operator at all
-/// (val_ptr.hpp's `operator*` requires `is_arithmetic<ValType> ||
-/// is_ptr<ValType>`, and enums satisfy neither), so Load/Store instead
-/// exercise exactly the two conversions val<enum> does provide --
-/// construction from, and conversion to, `val<underlying_type_t>` -- against
-/// a buffer of that underlying type.
-inline val<FuzzEnum> evalNautilusFuzzEnumGeneric(const Ast& ast, int idx, TracedArgs<FuzzEnum, ENUM_NUM_PARAMS> args,
-                                                 val<std::underlying_type_t<FuzzEnum>*> basePtr) {
-	using Underlying = std::underlying_type_t<FuzzEnum>;
-	const Node& n = ast.nodes[idx];
-	switch (n.kind) {
-	case Kind::Const:
-		return val<FuzzEnum>(unpackImm<FuzzEnum>(n.imm));
-	case Kind::Param:
-		return args[n.imm % ENUM_NUM_PARAMS];
-	case Kind::Load: {
-		val<Underlying> loaded = *basePtr;
-		return val<FuzzEnum>(loaded);
-	}
-	case Kind::Store: {
-		val<FuzzEnum> v = evalNautilusFuzzEnumGeneric(ast, n.kid[1], args, basePtr);
-		*basePtr = static_cast<val<Underlying>>(v);
-		return v;
-	}
-	case Kind::Eq: {
-		val<FuzzEnum> l = evalNautilusFuzzEnumGeneric(ast, n.kid[0], args, basePtr);
-		val<FuzzEnum> r = evalNautilusFuzzEnumGeneric(ast, n.kid[1], args, basePtr);
-		// select() only supports is_arithmetic/is_pointer T (select.hpp), and
-		// val<enum> is neither, so the 0/1 result is materialized via a real
-		// branch instead (the same real-control-flow mechanism Kind::If uses).
-		val<FuzzEnum> result = val<FuzzEnum>(FuzzEnum(0));
-		if (l == r) {
-			result = val<FuzzEnum>(FuzzEnum(1));
-		}
-		return result;
-	}
-	case Kind::Ne: {
-		val<FuzzEnum> l = evalNautilusFuzzEnumGeneric(ast, n.kid[0], args, basePtr);
-		val<FuzzEnum> r = evalNautilusFuzzEnumGeneric(ast, n.kid[1], args, basePtr);
-		val<FuzzEnum> result = val<FuzzEnum>(FuzzEnum(0));
-		if (l != r) {
-			result = val<FuzzEnum>(FuzzEnum(1));
-		}
-		return result;
-	}
-	default:
-		return val<FuzzEnum>(FuzzEnum(0)); // unreachable
+template <typename Left, typename Right>
+val<bool> compareEnumsTraced(Kind kind, const Left& l, const Right& r) {
+	switch (kind) {
+	case Kind::Eq:
+		return l == r;
+	case Kind::Ne:
+		return l != r;
+	case Kind::Lt:
+		return l < r;
+	case Kind::Le:
+		return l <= r;
+	case Kind::Gt:
+		return l > r;
+	default: // Kind::Ge
+		return l >= r;
 	}
 }
 
+/// Traced evaluator for the enum domain (see generateEnumAst), the mirror of NativeEnumEvaluator. @p Element is what
+/// the buffer holds: in the original grammar the underlying type, so that a load and a store convert between it and the
+/// enum, and in the extended one the enum itself.
+template <typename E, typename Element>
+struct TracedEnumEvaluator {
+	using Underlying = std::underlying_type_t<E>;
+
+	const Ast& ast;
+	const TracedArgs<E, ENUM_NUM_PARAMS>& args;
+	val<Element*> memory;
+	std::vector<val<E>> vars;
+
+	/// 0/1 as the enum: by a branch in the original grammar, by a select in the extended one.
+	val<E> truth(const val<bool>& condition) {
+		if (ast.extended) {
+			return select(condition, val<E>(E(1)), E(0));
+		}
+		val<E> result(E(0));
+		if (condition) {
+			result = val<E>(E(1));
+		}
+		return result;
+	}
+
+	val<E> eval(int idx) {
+		const Node& n = ast.nodes[idx];
+		switch (n.kind) {
+		case Kind::Const:
+			return val<E>(unpackImm<E>(n.imm));
+		case Kind::Param:
+			return args[n.imm % ENUM_NUM_PARAMS];
+		case Kind::Load: {
+			val<Element> loaded = *memory;
+			return val<E>(loaded);
+		}
+		case Kind::Store: {
+			val<E> v = eval(n.kid[1]);
+			*memory = static_cast<val<Element>>(v);
+			return v;
+		}
+		case Kind::Eq:
+		case Kind::Ne:
+		case Kind::Lt:
+		case Kind::Le:
+		case Kind::Gt:
+		case Kind::Ge: {
+			val<E> l = eval(n.kid[0]);
+			val<E> r = eval(n.kid[1]);
+			return truth(compareEnumsTraced(n.kind, l, r));
+		}
+		case Kind::MemBinary: {
+			val<E> other = eval(n.kid[1]);
+			if constexpr (std::is_same_v<Element, E>) {
+				return truth(flagOf(n.imm) ? compareEnumsTraced(opOf(n.imm), other, *memory)
+				                           : compareEnumsTraced(opOf(n.imm), *memory, other));
+			} else {
+				__builtin_unreachable(); // extended grammar only
+			}
+		}
+		case Kind::Select: {
+			val<E> c = eval(n.kid[0]);
+			val<E> t = eval(n.kid[1]);
+			val<E> f = eval(n.kid[2]);
+			return select(c != E(0), t, f);
+		}
+		case Kind::If: {
+			val<E> c = eval(n.kid[0]);
+			val<E> result = eval(n.kid[2]);
+			if (c != E(0)) {
+				result = eval(n.kid[1]);
+			}
+			return result;
+		}
+		case Kind::EnumCast: {
+			val<E> v = eval(n.kid[0]);
+			return dispatchIntType(static_cast<TypeId>(n.imm), [&]<typename To>() -> val<E> {
+				return static_cast<val<E>>(static_cast<val<To>>(v));
+			});
+		}
+		case Kind::Seq:
+			(void) eval(n.kid[0]);
+			return eval(n.kid[1]);
+		case Kind::VarGet:
+			return vars[varOf(n.imm)];
+		case Kind::VarSet: {
+			val<E> v = eval(n.kid[0]);
+			return vars[varOf(n.imm)] = v;
+		}
+		case Kind::VarMove: {
+			val<E> v = eval(n.kid[0]);
+			val<E> moved = std::move(vars[varOf(n.imm)]);
+			vars[varOf(n.imm)] = v;
+			return moved;
+		}
+		case Kind::VarSwap:
+			std::swap(vars[varOf(n.imm)], vars[(varOf(n.imm) + 1) % NUM_VARS]);
+			return vars[varOf(n.imm)];
+		default:
+			__builtin_unreachable();
+		}
+	}
+};
+
 } // namespace detail
 
-inline val<FuzzEnum> evalNautilusFuzzEnum(const Ast& ast, val<std::underlying_type_t<FuzzEnum>*> basePtr,
-                                          TracedArgs<FuzzEnum, ENUM_NUM_PARAMS> args) {
-	return detail::evalNautilusFuzzEnumGeneric(ast, ast.root, args, basePtr);
+template <typename E, typename Element>
+val<E> evalNautilusEnum(const Ast& ast, val<Element*> basePtr, const TracedArgs<E, ENUM_NUM_PARAMS>& args) {
+	detail::TracedEnumEvaluator<E, Element> evaluator {ast, args, basePtr, {}};
+	if (usesVars(ast)) {
+		evaluator.vars.reserve(NUM_VARS);
+		for (static_val<int> i = 0; i < NUM_VARS; ++i) {
+			evaluator.vars.push_back(args[static_cast<size_t>(static_cast<int>(i))]);
+		}
+	}
+	val<E> result = evaluator.eval(ast.root);
+	if (usesVars(ast)) {
+		for (static_val<int> i = 0; i < NUM_VARS; ++i) {
+			basePtr[5 + static_cast<int>(i)] =
+			    static_cast<val<Element>>(evaluator.vars[static_cast<size_t>(static_cast<int>(i))]);
+		}
+	}
+	return result;
 }
 
 } // namespace nautilus::fuzz
