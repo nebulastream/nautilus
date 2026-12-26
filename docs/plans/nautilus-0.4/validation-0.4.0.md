@@ -59,7 +59,7 @@ changes.
 #663 is the other one: `-x` of an 8- or 16-bit `val` is a `val<int>`, as in C++. One expectation of
 `IntegerValTypeTest.cpp` changed for it.
 
-It also takes #625 (lint plugin), #627 (offsets of `ptr - n`), #629 (narrow stack arguments on Apple arm64) and #635
+0.4 also takes #625 (lint plugin), #627 (offsets of `ptr - n`), #629 (narrow stack arguments on Apple arm64) and #635
 (deterministic inlining pass). With them, 0.4 has everything that `main` has up to `a717fa95`.
 
 ## Planned for 0.4 and not done
