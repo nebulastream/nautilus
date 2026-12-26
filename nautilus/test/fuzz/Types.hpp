@@ -18,16 +18,20 @@ namespace nautilus::fuzz {
 /// generation/evaluation -- each generated program is monomorphic in one of
 /// these types, mirroring how the original uint64_t-only fuzzer worked.
 /// `Bool`/`Enum` are additional first-class domains alongside the original
-/// ten (see `BOOL_KINDS` in Ast.hpp and `generateFuzzEnumAst`); they are
+/// ten (see `BOOL_KINDS` and `generateEnumAst` in Ast.hpp); they are
 /// deliberately excluded from `ALL_TYPES` below since that array also serves
-/// as the `Cast` target list for the original ten, and neither `val<bool>`
-/// nor `val<enum>` participates in `Cast` (see Ast.hpp/EvalNautilus.hpp).
+/// as the `Cast` target list for the original ten. Casts of enums have a kind
+/// of their own in the extended grammar (`Kind::EnumCast`).
 enum class TypeId : uint8_t { I8, I16, I32, I64, U8, U16, U32, U64, F32, F64, Bool, Enum };
 
 /// A small, fixed enum with a fixed underlying type (required so every bit
 /// pattern of that underlying type is a valid value, letting Const leaves be
-/// generated the same way as any other domain's -- see generateFuzzEnumAst).
+/// generated the same way as any other domain's -- see generateEnumAst).
 enum class FuzzEnum : int32_t { A = 0, B = 1, C = 2, D = 3 };
+/// The enums that the extended grammar uses besides: an unsigned one narrower than a register, whose upper bits a
+/// comparison has to ignore, and a wide one.
+enum class FuzzEnumU8 : uint8_t { A = 0, B = 1, C = 2, D = 3 };
+enum class FuzzEnumI64 : int64_t { A = 0, B = 1, C = 2, D = 3 };
 
 /// Number of value-domain parameters the enum domain's kernels take. Unlike
 /// every other domain, enum doesn't participate in the arity{1,2,3,4}/mixed/
@@ -166,7 +170,7 @@ auto dispatchAnyType(TypeId target, Fn&& fn) {
 /// bool). Excludes TypeId::Enum -- unlike bool, the enum domain doesn't reuse
 /// generateNode<T>/evalNativeGeneric<T>/evalNautilusGeneric<T> (val<enum> is
 /// missing too many of the operators those templates assume; see
-/// generateFuzzEnumAst/evalNativeFuzzEnum/evalNautilusFuzzEnum), so its
+/// generateEnumAst/evalNativeEnum/evalNautilusEnum), so its
 /// caller (Harness.hpp's checkOne) handles TypeId::Enum directly instead of
 /// going through this generic `fn.template operator()<T>()` dispatch.
 template <typename Fn>
@@ -203,6 +207,10 @@ constexpr const char* typeSuffix() {
 		return "f64";
 	} else if constexpr (std::is_same_v<T, bool>) {
 		return "bool";
+	} else if constexpr (std::is_same_v<T, FuzzEnumU8>) {
+		return "enum_u8";
+	} else if constexpr (std::is_same_v<T, FuzzEnumI64>) {
+		return "enum_i64";
 	} else if constexpr (std::is_enum_v<T>) {
 		return "enum";
 	} else {

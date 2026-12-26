@@ -3,7 +3,9 @@
 #include "ByteReader.hpp"
 #include "Callees.hpp"
 #include "Types.hpp"
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -178,8 +180,71 @@ enum class Kind : uint8_t {
 	// bound of PtrAdd's. When kid[0] is the base leaf this reduces to the
 	// original `(base + (BUFFER_ELEMS - 1)) - clampBufferIndex<T>(offset)`.
 	// Exercises val<T*>::operator-, chained hop-over-hop when nested.
-	PtrSub
+	PtrSub,
+	// --- Extended grammar -----------------------------------------------------
+	// Generated only for an Ast with `extended` set (see there). These nodes read and write the variables of the
+	// program: NUM_VARS values of type T, `v0`.., which start as the parameters, and NUM_PTR_VARS pointers into the
+	// buffer, `q0`.., which start at its first and its last element. A variable is one `val` for the whole kernel, so
+	// an assignment in a branch or a loop body is a merge or a loop-carried value. imm says which variable (varOf) and
+	// which operation (opOf, flagOf). A kid is evaluated before the variable or element is read, as C++ evaluates the
+	// right side of an assignment first.
+	//
+	// Seq: evaluates kid[0], then kid[1], and is the value of the latter: the `;` of the language.
+	Seq,
+	VarGet,       // leaf: a copy of the variable
+	VarSet,       // v = kid[0]
+	VarStep,      // ++v, v++, --v or v--
+	VarAssign,    // v op= kid[0]
+	VarAssignMem, // v op= *kid[0], with the element as the operand
+	VarMove,      // auto y = std::move(v); v = kid[0]; the value is y, which the assignment must not change
+	VarSwap,      // std::swap(v, w); the value is v
+	MemStep,      // ++*p, (*p)++, --*p or (*p)--
+	MemAssign,    // *kid[0] op= kid[1]
+	MemAssignMem, // *kid[0] op= *kid[1]
+	MemBinary,    // *kid[0] op kid[1], or the other way around: the element itself is the operand, loaded last
+	SelectMixed,  // kid[0] != 0 ? kid[1] : (U)kid[2] in the common type of T and U, converted to T
+	TruthNot,     // !kid[0] on the number itself, not on `kid[0] != 0`
+	TruthAnd,     // kid[0] && kid[1], both evaluated
+	TruthOr,      // kid[0] || kid[1], both evaluated
+	TruthIf,      // If, with the number itself as the condition
+	PtrDiff,      // (T)(kid[0] - kid[1])
+	// The element `mem[*q]`, with q = kid[0] and `*q = idx(kid[1])` stored right before, so the index read from memory
+	// is in bounds. IndexedAssign: mem[*q] op= kid[2]. Integers only.
+	IndexedLoad,
+	IndexedAssign,
+	// Pointer-domain nodes of the extended grammar
+	PtrVar,       // leaf: a copy of the pointer variable
+	PtrVarSet,    // q = kid[0]
+	PtrVarMove,   // auto p = std::move(q); q = kid[0]; the value is p
+	PtrVarSwap,   // std::swap(q0, q1); the value is q0
+	PtrVarStep,   // ++q, q++, --q or q--, in a branch that is taken if q stays in the buffer
+	PtrVarMoveBy, // q += n or q -= n with the offset kid[0], reduced as that of PtrAdd and PtrSub
+	PtrVarCast,   // auto c = (U*)q; c += n; the value is (T*)c. q must stay where it is
+	// Enum domain only: static_cast<E>(static_cast<U>(kid[0])) with an integer type U.
+	EnumCast
 };
+
+/// The fields of Node::imm of the nodes that work on variables and elements: the variable, a flag, and the operator of
+/// a compound assignment or a binary operation.
+inline constexpr uint64_t packOp(uint32_t var, bool flag, Kind op) {
+	return uint64_t(var) | (uint64_t(flag) << 8) | (uint64_t(op) << 16);
+}
+inline constexpr int varOf(uint64_t imm) {
+	return static_cast<int>(imm & 0xFF);
+}
+inline constexpr bool flagOf(uint64_t imm) {
+	return ((imm >> 8) & 1) != 0;
+}
+inline constexpr Kind opOf(uint64_t imm) {
+	return static_cast<Kind>((imm >> 16) & 0xFF);
+}
+/// The forms of a VarStep, MemStep or PtrVarStep, in bits 16 and 17.
+inline constexpr bool stepIsPostfix(uint64_t imm) {
+	return ((imm >> 16) & 1) != 0;
+}
+inline constexpr bool stepIsDecrement(uint64_t imm) {
+	return ((imm >> 16) & 2) != 0;
+}
 
 struct Node {
 	Kind kind;
@@ -190,7 +255,34 @@ struct Node {
 struct Ast {
 	std::vector<Node> nodes;
 	int root = -1;
+	/// Whether the program is drawn from the extended grammar (the kinds from Kind::Seq on, besides the others). It is
+	/// chosen by the first byte of the input (Harness.hpp), so that every input for the original grammar keeps decoding
+	/// to the program it always was.
+	bool extended = false;
 };
+
+/// The first value of an input's first byte that selects the extended grammar.
+inline constexpr uint8_t EXTENDED_GRAMMAR = 0x80;
+
+/// The variables of a program of the extended grammar, see Kind::Seq.
+inline constexpr int NUM_VARS = 3;
+inline constexpr int NUM_PTR_VARS = 2;
+
+inline bool usesVars(Kind k) {
+	return k >= Kind::VarGet && k <= Kind::VarSwap;
+}
+inline bool usesPtrVars(Kind k) {
+	return k >= Kind::PtrVar && k <= Kind::PtrVarCast;
+}
+/// Whether the program reads or writes variables. If so, it ends by storing them into the buffer (storeVariables in the
+/// evaluators): mem[3] and mem[4] become *q0 and *q1, and mem[5] to mem[7] the values. The buffer is compared like the
+/// result, so an assignment is checked whether or not the program reads the variable again.
+inline bool usesVars(const Ast& ast) {
+	return std::any_of(ast.nodes.begin(), ast.nodes.end(), [](const Node& n) { return usesVars(n.kind); });
+}
+inline bool usesPtrVars(const Ast& ast) {
+	return std::any_of(ast.nodes.begin(), ast.nodes.end(), [](const Node& n) { return usesPtrVars(n.kind); });
+}
 
 /// Depth / node budget bounds. Kept small so each program compiles quickly
 /// (this is a soundness fuzzer, not a throughput one) and generation always
@@ -259,6 +351,143 @@ inline constexpr Kind FLOAT_KINDS[] = {
 inline constexpr Kind BOOL_KINDS[] = {Kind::And,  Kind::Or,     Kind::Xor,  Kind::Not,  Kind::Eq,
                                       Kind::Ne,   Kind::Select, Kind::If,   Kind::LAnd, Kind::LOr,
                                       Kind::LNot, Kind::Call,   Kind::Load, Kind::Store};
+
+/// The kinds that the extended grammar adds for a value of an integer type, a floating-point type and bool. Frequent
+/// ones are listed twice: a program needs an assignment before anything can be wrong with a variable.
+inline constexpr Kind EXT_INT_KINDS[] = {
+    Kind::Seq,          Kind::Seq,          Kind::VarSet,        Kind::VarSet,     Kind::VarStep,  Kind::VarAssign,
+    Kind::VarAssign,    Kind::VarAssignMem, Kind::VarMove,       Kind::VarSwap,    Kind::MemStep,  Kind::MemAssign,
+    Kind::MemAssignMem, Kind::MemBinary,    Kind::SelectMixed,   Kind::TruthNot,   Kind::TruthAnd, Kind::TruthOr,
+    Kind::TruthIf,      Kind::PtrDiff,      Kind::IndexedAssign, Kind::IndexedLoad};
+inline constexpr Kind EXT_FLOAT_KINDS[] = {Kind::Seq,          Kind::Seq,       Kind::VarSet,      Kind::VarSet,
+                                           Kind::VarStep,      Kind::VarAssign, Kind::VarAssign,   Kind::VarAssignMem,
+                                           Kind::VarMove,      Kind::VarSwap,   Kind::MemStep,     Kind::MemAssign,
+                                           Kind::MemAssignMem, Kind::MemBinary, Kind::SelectMixed, Kind::TruthNot,
+                                           Kind::TruthAnd,     Kind::TruthOr,   Kind::TruthIf,     Kind::PtrDiff};
+inline constexpr Kind EXT_BOOL_KINDS[] = {Kind::Seq,       Kind::Seq,       Kind::VarSet,       Kind::VarSet,
+                                          Kind::VarAssign, Kind::VarAssign, Kind::VarAssignMem, Kind::VarMove,
+                                          Kind::VarSwap,   Kind::MemAssign, Kind::MemAssignMem, Kind::MemBinary,
+                                          Kind::TruthIf,   Kind::While};
+
+/// The operators of the compound assignments.
+inline constexpr Kind INT_ASSIGN_OPS[] = {Kind::Add, Kind::Sub, Kind::Mul, Kind::Div, Kind::Mod,
+                                          Kind::And, Kind::Or,  Kind::Xor, Kind::Shl, Kind::Shr};
+inline constexpr Kind FLOAT_ASSIGN_OPS[] = {Kind::Add, Kind::Sub, Kind::Mul, Kind::Div};
+inline constexpr Kind BOOL_ASSIGN_OPS[] = {Kind::And, Kind::Or, Kind::Xor};
+
+/// What Kind::MemBinary has besides those: the operators whose result is a bool.
+inline constexpr Kind TRUTH_OPS[] = {Kind::Eq, Kind::Ne, Kind::Lt, Kind::Le, Kind::Gt, Kind::Ge, Kind::LAnd, Kind::LOr};
+
+/// The pointer-domain kinds of the extended grammar. A bool program has no offsets, so it uses the first ones only.
+inline constexpr Kind EXT_PTR_KINDS[] = {Kind::PtrVarSet,  Kind::PtrVarMove,   Kind::PtrVarSwap,
+                                         Kind::PtrVarStep, Kind::PtrVarMoveBy, Kind::PtrVarCast};
+inline constexpr uint32_t EXT_PTR_KINDS_BOOL = 4;
+
+/// The kids of the kinds of the extended grammar, in the order in which they are generated and evaluated: 'p' is a
+/// pointer-domain node, 'v' a value.
+inline const char* extendedKids(Kind k) {
+	switch (k) {
+	case Kind::VarSet:
+	case Kind::VarAssign:
+	case Kind::VarMove:
+	case Kind::TruthNot:
+	case Kind::PtrVarMoveBy:
+	case Kind::PtrVarCast:
+	case Kind::EnumCast:
+		return "v";
+	case Kind::Seq:
+	case Kind::TruthAnd:
+	case Kind::TruthOr:
+		return "vv";
+	case Kind::SelectMixed:
+	case Kind::TruthIf:
+		return "vvv";
+	case Kind::VarAssignMem:
+	case Kind::MemStep:
+	case Kind::PtrVarSet:
+	case Kind::PtrVarMove:
+		return "p";
+	case Kind::MemAssign:
+	case Kind::MemBinary:
+	case Kind::IndexedLoad:
+		return "pv";
+	case Kind::MemAssignMem:
+	case Kind::PtrDiff:
+		return "pp";
+	case Kind::IndexedAssign:
+		return "pvv";
+	default: // the leaves, VarStep, VarSwap, PtrVarSwap and PtrVarStep
+		return "";
+	}
+}
+
+inline bool isExtended(Kind k) {
+	return k >= Kind::Seq;
+}
+
+template <typename T>
+Kind pickAssignOp(ByteReader& reader) {
+	if constexpr (std::is_same_v<T, bool>) {
+		return BOOL_ASSIGN_OPS[reader.byte() % std::size(BOOL_ASSIGN_OPS)];
+	} else if constexpr (std::is_floating_point_v<T>) {
+		return FLOAT_ASSIGN_OPS[reader.byte() % std::size(FLOAT_ASSIGN_OPS)];
+	} else {
+		return INT_ASSIGN_OPS[reader.byte() % std::size(INT_ASSIGN_OPS)];
+	}
+}
+
+/// The imm of a node of the extended grammar, from as many bytes as its kind has choices.
+template <typename T>
+uint64_t extendedImm(Kind k, ByteReader& reader) {
+	switch (k) {
+	case Kind::VarGet:
+	case Kind::VarSet:
+	case Kind::VarMove:
+	case Kind::VarSwap: // with the next variable
+		return reader.byte() % NUM_VARS;
+	case Kind::PtrVarSet:
+	case Kind::PtrVarMove:
+		return reader.byte() % NUM_PTR_VARS;
+	case Kind::PtrVarMoveBy:
+	case Kind::PtrVarCast: {
+		const uint8_t choice = reader.byte();
+		return packOp(choice % NUM_PTR_VARS, (choice & 0x2) != 0, Kind::Const);
+	}
+	case Kind::VarStep: {
+		const uint8_t var = reader.byte() % NUM_VARS;
+		return uint64_t(var) | (uint64_t(reader.byte() % 4) << 16);
+	}
+	case Kind::PtrVarStep: {
+		const uint8_t choice = reader.byte();
+		return uint64_t(choice % NUM_PTR_VARS) | (uint64_t((choice >> 1) % 4) << 16);
+	}
+	case Kind::MemStep:
+		return uint64_t(reader.byte() % 4) << 16;
+	case Kind::VarAssign:
+	case Kind::VarAssignMem: {
+		const uint32_t var = reader.byte() % NUM_VARS;
+		return packOp(var, false, pickAssignOp<T>(reader));
+	}
+	case Kind::MemAssign:
+	case Kind::MemAssignMem:
+	case Kind::IndexedAssign:
+		return packOp(0, false, pickAssignOp<T>(reader));
+	case Kind::MemBinary: {
+		const uint8_t choice = reader.byte();
+		const bool elementOnTheRight = (choice & 1) != 0;
+		if ((choice & 2) == 0) {
+			return packOp(0, elementOnTheRight, pickAssignOp<T>(reader));
+		}
+		return packOp(0, elementOnTheRight, TRUTH_OPS[(choice >> 2) % std::size(TRUTH_OPS)]);
+	}
+	case Kind::SelectMixed: {
+		const uint8_t choice = reader.byte();
+		return uint64_t(ALL_TYPES[(choice >> 1) % std::size(ALL_TYPES)]) | (uint64_t(choice & 1) << 8);
+	}
+	default:
+		return 0;
+	}
+}
 
 inline int arity(Kind k) {
 	switch (k) {
@@ -333,6 +562,28 @@ template <typename T>
 int generatePtrNode(Ast& ast, ByteReader& reader, int depth, int& budget, int loopDepth, int breakDepth,
                     uint32_t numParams, int hopsRemaining = PTR_MAX_HOPS) {
 	const uint8_t sel = reader.byte();
+	if (ast.extended && (sel & 0x4) != 0) { // a pointer variable, or an operation on one
+		Node node;
+		node.kind = Kind::PtrVar;
+		if (depth > 0 && budget > 1 && !reader.exhausted() && (sel & 0x1) != 0) {
+			const uint32_t count = std::is_same_v<T, bool> ? EXT_PTR_KINDS_BOOL : std::size(EXT_PTR_KINDS);
+			node.kind = EXT_PTR_KINDS[(sel >> 3) % count];
+			--budget;
+			node.imm = extendedImm<T>(node.kind, reader);
+			// Besides a pointer that is assigned (it does not add a hop), the only kid is an offset.
+			if (const char kid = extendedKids(node.kind)[0]; kid == 'p') {
+				node.kid[0] =
+				    generatePtrNode<T>(ast, reader, depth - 1, budget, loopDepth, breakDepth, numParams, hopsRemaining);
+			} else if (kid == 'v') {
+				node.kid[0] = generateNode<T>(ast, reader, depth - 1, budget, loopDepth, breakDepth, numParams);
+			}
+		} else {
+			node.imm = (sel >> 3) % NUM_PTR_VARS;
+		}
+		const int idx = static_cast<int>(ast.nodes.size());
+		ast.nodes.push_back(node);
+		return idx;
+	}
 	bool leaf = depth <= 0 || budget <= 1 || reader.exhausted() || hopsRemaining <= 0 || (sel & 0x1) == 0;
 	if constexpr (std::is_same_v<T, bool>) {
 		// val<bool> has no arithmetic to build a PtrAdd/PtrSub offset from (see
@@ -386,6 +637,9 @@ int generateNode(Ast& ast, ByteReader& reader, int depth, int& budget, int loopD
 		// bodies of random loops would hardly use their loop.
 		if (loopDepth > 0 && (forcedLeaf ? (sel & 0x6) == 0x6 : (sel & 0x18) == 0x18)) {
 			node.kind = (sel & (forcedLeaf ? 0x1 : 0x20)) ? Kind::LoopAcc : Kind::LoopIndex;
+		} else if (ast.extended && (sel & 0x40) != 0) {
+			node.kind = Kind::VarGet;
+			node.imm = extendedImm<T>(node.kind, reader);
 		} else if (sel & 0x4) {
 			node.kind = Kind::Param;
 			node.imm = reader.byte() % numParams;
@@ -403,6 +657,14 @@ int generateNode(Ast& ast, ByteReader& reader, int depth, int& budget, int loopD
 		// conditional break/continue instead of consulting the normal kind
 		// table below.
 		node.kind = (sel & 0x1) ? Kind::LoopContinue : Kind::LoopBreak;
+	} else if (ast.extended && (sel & 0x60) != 0) { // three of four
+		if constexpr (std::is_floating_point_v<T>) {
+			node.kind = EXT_FLOAT_KINDS[reader.byte() % std::size(EXT_FLOAT_KINDS)];
+		} else if constexpr (std::is_same_v<T, bool>) {
+			node.kind = EXT_BOOL_KINDS[reader.byte() % std::size(EXT_BOOL_KINDS)];
+		} else {
+			node.kind = EXT_INT_KINDS[reader.byte() % std::size(EXT_INT_KINDS)];
+		}
 	} else if constexpr (std::is_floating_point_v<T>) {
 		constexpr uint32_t kindCount = sizeof(FLOAT_KINDS) / sizeof(FLOAT_KINDS[0]);
 		node.kind = FLOAT_KINDS[reader.byte() % kindCount];
@@ -422,6 +684,8 @@ int generateNode(Ast& ast, ByteReader& reader, int depth, int& budget, int loopD
 		node.imm = static_cast<uint64_t>(ALL_TYPES[reader.byte() % typeCount]);
 	} else if (node.kind == Kind::Call) {
 		node.imm = reader.byte() % NUM_CALLEES;
+	} else if (isExtended(node.kind)) {
+		node.imm = extendedImm<T>(node.kind, reader);
 	}
 
 	if constexpr (std::is_same_v<T, bool>) {
@@ -445,7 +709,14 @@ int generateNode(Ast& ast, ByteReader& reader, int depth, int& budget, int loopD
 	// Children must be generated before the parent is pushed so that parent
 	// indices stay greater than their children (handy for evaluation/printing).
 	int kids[3] = {-1, -1, -1};
-	if (node.kind == Kind::Loop) {
+	if (isExtended(node.kind)) {
+		int slot = 0;
+		for (const char* kid = extendedKids(node.kind); *kid != '\0'; ++kid) {
+			kids[slot++] = *kid == 'p'
+			                   ? generatePtrNode<T>(ast, reader, depth - 1, budget, loopDepth, breakDepth, numParams)
+			                   : generateNode<T>(ast, reader, depth - 1, budget, loopDepth, breakDepth, numParams);
+		}
+	} else if (node.kind == Kind::Loop) {
 		// count (kid[0]) and init (kid[1]) live in the *outer* scope -- they
 		// must not see this loop's own LoopIndex/LoopAcc. Only the body
 		// (kid[2]) is generated one loop (and one break scope) deeper.
@@ -507,10 +778,11 @@ int generateNode(Ast& ast, ByteReader& reader, int depth, int& budget, int loopD
 /// an empty tree: an empty buffer yields a single Const(0) leaf. `numParams`
 /// bounds which parameter indices Kind::Param leaves may reference (must be
 /// >= 1); it is independent of the concrete kernel signature the harness
-/// eventually compiles the AST into.
+/// eventually compiles the AST into. @p extended draws the program from the extended grammar (Ast::extended).
 template <typename T>
-Ast generate(ByteReader& reader, uint32_t numParams) {
+Ast generate(ByteReader& reader, uint32_t numParams, bool extended = false) {
 	Ast ast;
+	ast.extended = extended;
 	ast.nodes.reserve(MAX_NODES + 1);
 	int budget = MAX_NODES;
 	ast.root = detail::generateNode<T>(ast, reader, MAX_DEPTH, budget, /*loopDepth=*/0, /*breakDepth=*/0, numParams);
@@ -519,50 +791,70 @@ Ast generate(ByteReader& reader, uint32_t numParams) {
 
 namespace detail {
 
-/// val<enum> (val_enum.hpp) supports only construction/copy, ==/!=, and (via
-/// the underlying-integer buffer the harness hands it -- see
-/// evalNautilusFuzzEnum and checkOneEnum in Harness.hpp) Load/Store: no
-/// arithmetic, bitwise, or pointer-offset operator exists for it at all.
-/// Generation is therefore a small, bespoke function rather than another
-/// generateNode<T> instantiation. Load/Store always target the buffer's base
-/// slot -- there is no offset-producing operator to build a PtrAdd/PtrSub
-/// from -- represented by a Kind::PtrBase leaf so the shared pretty-printer
-/// (print<T> below) renders it unchanged.
+/// The enum domain has a generator of its own, because an enum has none of the arithmetic that generateNode<T> is
+/// about. The original grammar (ENUM_KINDS) has == and != and loads and stores the first element of the buffer, which
+/// is of the underlying type. The extended one adds what a val<enum> has besides: the order, select, a branch, casts to
+/// every integer type and back, variables that are copied, moved and swapped, and a buffer of enums.
 inline constexpr Kind ENUM_KINDS[] = {Kind::Eq, Kind::Ne, Kind::Load, Kind::Store};
+inline constexpr Kind EXT_ENUM_KINDS[] = {Kind::Eq,       Kind::Ne,     Kind::Lt,      Kind::Le,      Kind::Gt,
+                                          Kind::Ge,       Kind::Select, Kind::Select,  Kind::If,      Kind::If,
+                                          Kind::Load,     Kind::Store,  Kind::Seq,     Kind::VarSet,  Kind::VarSet,
+                                          Kind::EnumCast, Kind::Seq,    Kind::VarMove, Kind::VarSwap, Kind::MemBinary};
 
-inline int generateEnumNode(Ast& ast, ByteReader& reader, int depth, int& budget) {
+/// The kids of a node of the enum domain, as extendedKids: 'p' is the first element of the buffer.
+inline const char* enumKids(Kind k) {
+	switch (k) {
+	case Kind::Load:
+		return "p";
+	case Kind::Store:
+		return "pv";
+	case Kind::Select:
+	case Kind::If:
+		return "vvv";
+	default:
+		return isExtended(k) ? extendedKids(k) : "vv";
+	}
+}
+
+template <typename E>
+int generateEnumNode(Ast& ast, ByteReader& reader, int depth, int& budget) {
 	const uint8_t sel = reader.byte();
 	const bool leaf = depth <= 0 || budget <= 1 || reader.exhausted() || (sel & 0x3) == 0;
 
 	Node node;
 	if (leaf) {
-		if (sel & 0x4) {
+		if (ast.extended && (sel & 0x40) != 0) {
+			node.kind = Kind::VarGet;
+			node.imm = extendedImm<E>(node.kind, reader);
+		} else if (sel & 0x4) {
 			node.kind = Kind::Param;
 			node.imm = reader.byte() % ENUM_NUM_PARAMS;
 		} else {
 			node.kind = Kind::Const;
-			node.imm = packImm<FuzzEnum>(reader.consume<FuzzEnum>());
+			node.imm = packImm<E>(reader.consume<E>());
 		}
 		const int idx = static_cast<int>(ast.nodes.size());
 		ast.nodes.push_back(node);
 		return idx;
 	}
 
-	constexpr uint32_t kindCount = sizeof(ENUM_KINDS) / sizeof(ENUM_KINDS[0]);
-	node.kind = ENUM_KINDS[reader.byte() % kindCount];
+	if (ast.extended) {
+		node.kind = EXT_ENUM_KINDS[reader.byte() % std::size(EXT_ENUM_KINDS)];
+	} else {
+		node.kind = ENUM_KINDS[reader.byte() % std::size(ENUM_KINDS)];
+	}
 	--budget;
-
-	if (node.kind == Kind::Load || node.kind == Kind::Store) {
-		Node ptrBase;
-		ptrBase.kind = Kind::PtrBase;
-		node.kid[0] = static_cast<int>(ast.nodes.size());
-		ast.nodes.push_back(ptrBase);
-		if (node.kind == Kind::Store) {
-			node.kid[1] = generateEnumNode(ast, reader, depth - 1, budget);
-		}
-	} else { // Kind::Eq / Kind::Ne
-		node.kid[0] = generateEnumNode(ast, reader, depth - 1, budget);
-		node.kid[1] = generateEnumNode(ast, reader, depth - 1, budget);
+	if (node.kind == Kind::EnumCast) {
+		node.imm = static_cast<uint64_t>(INT_TYPE_IDS[reader.byte() % std::size(INT_TYPE_IDS)]);
+	} else if (node.kind == Kind::MemBinary) { // the comparisons of an element
+		const uint8_t choice = reader.byte();
+		node.imm = packOp(0, (choice & 1) != 0, static_cast<Kind>(static_cast<uint8_t>(Kind::Eq) + (choice >> 1) % 6));
+	} else if (isExtended(node.kind)) {
+		node.imm = extendedImm<E>(node.kind, reader);
+	}
+	int slot = 0;
+	for (const char* kid = enumKids(node.kind); *kid != '\0'; ++kid) {
+		node.kid[slot++] = *kid == 'p' ? pushPtrBase(ast) : generateEnumNode<E>(ast, reader, depth - 1, budget);
 	}
 	const int idx = static_cast<int>(ast.nodes.size());
 	ast.nodes.push_back(node);
@@ -571,17 +863,14 @@ inline int generateEnumNode(Ast& ast, ByteReader& reader, int depth, int& budget
 
 } // namespace detail
 
-/// Build a random enum-domain AST (see detail::generateEnumNode). Mirrors
-/// generate<T> for the other domains but is not an instantiation of it --
-/// val<enum>'s much smaller operator set doesn't fit generateNode<T>'s shared
-/// machinery (see the Kind::Not/Cast/PtrToInt gating in
-/// EvalNative.hpp/EvalNautilus.hpp for how much extra care even val<bool>,
-/// which fits far more of that machinery, already needs).
-inline Ast generateFuzzEnumAst(ByteReader& reader) {
+/// Build a random enum-domain AST (see detail::generateEnumNode), the counterpart of generate<T>.
+template <typename E>
+Ast generateEnumAst(ByteReader& reader, bool extended) {
 	Ast ast;
+	ast.extended = extended;
 	ast.nodes.reserve(MAX_NODES + 1);
 	int budget = MAX_NODES;
-	ast.root = detail::generateEnumNode(ast, reader, MAX_DEPTH, budget);
+	ast.root = detail::generateEnumNode<E>(ast, reader, MAX_DEPTH, budget);
 	return ast;
 }
 
@@ -621,14 +910,136 @@ inline const char* opSymbol(Kind k) {
 		return ">";
 	case Kind::Ge:
 		return ">=";
+	case Kind::LAnd:
+		return "&&";
+	case Kind::LOr:
+		return "||";
 	default:
 		return "?";
+	}
+}
+
+/// @p operand with the ++ or -- of a VarStep, MemStep or PtrVarStep.
+inline std::string stepped(uint64_t imm, const std::string& operand) {
+	const std::string op = stepIsDecrement(imm) ? "--" : "++";
+	return "(" + (stepIsPostfix(imm) ? operand + op : op + operand) + ")";
+}
+
+template <typename T>
+void print(const Ast& ast, int idx, std::string& out);
+
+/// The printer of the extended grammar.
+template <typename T>
+void printExtended(const Ast& ast, const Node& n, std::string& out) {
+	const auto kid = [&](int i) {
+		std::string text;
+		print<T>(ast, n.kid[i], text);
+		return text;
+	};
+	const auto element = [&](int i) {
+		return "*(" + kid(i) + ")";
+	};
+	const std::string var = "v" + std::to_string(varOf(n.imm));
+	const std::string ptr = "q" + std::to_string(varOf(n.imm));
+	const std::string op = opSymbol(opOf(n.imm));
+	switch (n.kind) {
+	case Kind::Seq:
+		out += "(" + kid(0) + ", " + kid(1) + ")";
+		return;
+	case Kind::VarGet:
+		out += var;
+		return;
+	case Kind::VarSet:
+		out += "(" + var + " = " + kid(0) + ")";
+		return;
+	case Kind::VarStep:
+		out += stepped(n.imm, var);
+		return;
+	case Kind::VarAssign:
+		out += "(" + var + " " + op + "= " + kid(0) + ")";
+		return;
+	case Kind::VarAssignMem:
+		out += "(" + var + " " + op + "= " + element(0) + ")";
+		return;
+	case Kind::VarMove:
+		out += "move(" + var + ", then " + var + " = " + kid(0) + ")";
+		return;
+	case Kind::VarSwap:
+		out += "swap(" + var + ", v" + std::to_string((varOf(n.imm) + 1) % NUM_VARS) + ")";
+		return;
+	case Kind::MemStep:
+		out += stepped(n.imm, "(" + element(0) + ")");
+		return;
+	case Kind::MemAssign:
+		out += "(" + element(0) + " " + op + "= " + kid(1) + ")";
+		return;
+	case Kind::MemAssignMem:
+		out += "(" + element(0) + " " + op + "= " + element(1) + ")";
+		return;
+	case Kind::MemBinary:
+		out += flagOf(n.imm) ? "(" + kid(1) + " " + op + " " + element(0) + ")"
+		                     : "(" + element(0) + " " + op + " " + kid(1) + ")";
+		return;
+	case Kind::SelectMixed: {
+		const std::string other = std::string("(") + typeName(static_cast<TypeId>(n.imm & 0xFF)) + ")(" + kid(2) + ")";
+		out += "sel(" + kid(0) + " != 0, " + (flagOf(n.imm) ? other + ", " + kid(1) : kid(1) + ", " + other) + ")";
+		return;
+	}
+	case Kind::TruthNot:
+		out += "(!" + kid(0) + ")";
+		return;
+	case Kind::TruthAnd:
+	case Kind::TruthOr:
+		out += "(" + kid(0) + (n.kind == Kind::TruthAnd ? " && " : " || ") + kid(1) + ")";
+		return;
+	case Kind::TruthIf:
+		out += "if(" + kid(0) + ", " + kid(1) + ", " + kid(2) + ")";
+		return;
+	case Kind::PtrDiff:
+		out += "(" + kid(0) + " - " + kid(1) + ")";
+		return;
+	case Kind::IndexedLoad:
+		out += "mem[" + element(0) + " = idx(" + kid(1) + ")]";
+		return;
+	case Kind::IndexedAssign:
+		out += "(mem[" + element(0) + " = idx(" + kid(1) + ")] " + op + "= " + kid(2) + ")";
+		return;
+	case Kind::PtrVar:
+		out += ptr;
+		return;
+	case Kind::PtrVarSet:
+		out += "(" + ptr + " = " + kid(0) + ")";
+		return;
+	case Kind::PtrVarMove:
+		out += "move(" + ptr + ", then " + ptr + " = " + kid(0) + ")";
+		return;
+	case Kind::PtrVarSwap:
+		out += "swap(q0, q1)";
+		return;
+	case Kind::PtrVarStep:
+		out += stepped(n.imm, ptr);
+		return;
+	case Kind::PtrVarMoveBy:
+		out += "(" + ptr + (flagOf(n.imm) ? " -= idx(" : " += idx(") + kid(0) + "))";
+		return;
+	case Kind::PtrVarCast:
+		out += "((T*)(" + std::string(flagOf(n.imm) ? "(const T*)" : "(char*)") + ptr + " + idx(" + kid(0) + ")))";
+		return;
+	case Kind::EnumCast:
+		out += std::string("(enum)(") + typeName(static_cast<TypeId>(n.imm)) + ")(" + kid(0) + ")";
+		return;
+	default:
+		return;
 	}
 }
 
 template <typename T>
 void print(const Ast& ast, int idx, std::string& out) {
 	const Node& n = ast.nodes[idx];
+	if (isExtended(n.kind)) {
+		printExtended<T>(ast, n, out);
+		return;
+	}
 	switch (n.kind) {
 	case Kind::Const:
 		out += formatValue<T>(unpackImm<T>(n.imm)) + typeSuffix<T>();

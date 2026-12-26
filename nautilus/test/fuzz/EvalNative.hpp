@@ -3,12 +3,14 @@
 #include "Ast.hpp"
 #include "Callees.hpp"
 #include "Types.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <span>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace nautilus::fuzz {
@@ -246,6 +248,9 @@ struct EvalContext {
 	std::vector<LoopFrame<T>> loopStack;
 	std::vector<LoopSignal> signalStack;
 	std::array<T, BUFFER_ELEMS>* memory = nullptr;
+	/// The variables of a program of the extended grammar (Kind::Seq in Ast.hpp); a pointer is its buffer index.
+	std::array<T, NUM_VARS> vars {};
+	std::array<int, NUM_PTR_VARS> ptrVars {0, BUFFER_ELEMS - 1};
 };
 
 template <typename T>
@@ -271,6 +276,39 @@ template <typename T>
 int evalNativePtr(const Ast& ast, int idx, std::span<const T> args, EvalContext<T>& ctx) {
 	const Node& n = ast.nodes[idx];
 	switch (n.kind) {
+	case Kind::PtrVar:
+		return ctx.ptrVars[varOf(n.imm)];
+	case Kind::PtrVarSet: {
+		const int p = evalNativePtr<T>(ast, n.kid[0], args, ctx);
+		return ctx.ptrVars[varOf(n.imm)] = p;
+	}
+	case Kind::PtrVarMove: {
+		const int p = evalNativePtr<T>(ast, n.kid[0], args, ctx);
+		return std::exchange(ctx.ptrVars[varOf(n.imm)], p);
+	}
+	case Kind::PtrVarSwap:
+		std::swap(ctx.ptrVars[0], ctx.ptrVars[1]);
+		return ctx.ptrVars[0];
+	case Kind::PtrVarStep: {
+		int& q = ctx.ptrVars[varOf(n.imm)];
+		const int old = q;
+		if (stepIsDecrement(n.imm)) {
+			q -= q > 0 ? 1 : 0;
+		} else {
+			q += q < BUFFER_ELEMS - 1 ? 1 : 0;
+		}
+		return stepIsPostfix(n.imm) ? old : q;
+	}
+	case Kind::PtrVarMoveBy: {
+		const T rawOffset = evalNativeGeneric<T>(ast, n.kid[0], args, ctx);
+		int& q = ctx.ptrVars[varOf(n.imm)];
+		return q += flagOf(n.imm) ? -clampIndexMod<T>(rawOffset, q + 1) : clampIndexMod<T>(rawOffset, BUFFER_ELEMS - q);
+	}
+	case Kind::PtrVarCast: {
+		const T rawOffset = evalNativeGeneric<T>(ast, n.kid[0], args, ctx);
+		const int q = ctx.ptrVars[varOf(n.imm)];
+		return q + clampIndexMod<T>(rawOffset, BUFFER_ELEMS - q);
+	}
 	case Kind::PtrAdd: {
 		const T rawOffset = evalNativeGeneric<T>(ast, n.kid[1], args, ctx);
 		if (ast.nodes[n.kid[0]].kind == Kind::PtrBase) {
@@ -317,6 +355,233 @@ inline bool comparePtrIndices(Kind kind, int a, int b) {
 	}
 }
 
+/// The value of `l kind r` for the binary operators, comparisons and logical operators, with the operands made safe as
+/// described at the top of this file. The compound assignments of the extended grammar use it too: C++ defines
+/// `v op= r` as `v = v op r`.
+template <typename T>
+T nativeBinary(Kind kind, T l, T r) {
+	switch (kind) {
+	case Kind::Add:
+		if constexpr (std::is_floating_point_v<T>) {
+			return static_cast<T>(l + r);
+		} else if constexpr (std::is_signed_v<T>) {
+			return wrappingAdd<T>(l, r);
+		} else {
+			return static_cast<T>(l + r);
+		}
+	case Kind::Sub:
+		if constexpr (std::is_floating_point_v<T>) {
+			return static_cast<T>(l - r);
+		} else if constexpr (std::is_signed_v<T>) {
+			return wrappingSub<T>(l, r);
+		} else {
+			return static_cast<T>(l - r);
+		}
+	case Kind::Mul:
+		if constexpr (std::is_floating_point_v<T>) {
+			return static_cast<T>(l * r);
+		} else if constexpr (std::is_signed_v<T>) {
+			return wrappingMul<T>(l, r);
+		} else {
+			return static_cast<T>(l * r);
+		}
+	case Kind::Div:
+		if constexpr (std::is_floating_point_v<T>) {
+			return static_cast<T>(l / r); // well-defined IEEE 754: produces +-inf / NaN for r == 0
+		} else {
+			if (edgeArithmeticMode()) {
+				return checkedDivRem<T>(l, r, false);
+			}
+			return static_cast<T>(l / safeDivisor<T>(r));
+		}
+	case Kind::Mod:
+		if constexpr (!std::is_floating_point_v<T>) {
+			if (edgeArithmeticMode()) {
+				return checkedDivRem<T>(l, r, true);
+			}
+			return static_cast<T>(l % safeDivisor<T>(r));
+		} else {
+			__builtin_unreachable();
+		}
+	case Kind::And:
+		if constexpr (!std::is_floating_point_v<T>) {
+			return static_cast<T>(l & r);
+		} else {
+			__builtin_unreachable();
+		}
+	case Kind::Or:
+		if constexpr (!std::is_floating_point_v<T>) {
+			return static_cast<T>(l | r);
+		} else {
+			__builtin_unreachable();
+		}
+	case Kind::Xor:
+		if constexpr (!std::is_floating_point_v<T>) {
+			return static_cast<T>(l ^ r);
+		} else {
+			__builtin_unreachable();
+		}
+	case Kind::Shl:
+		if constexpr (!std::is_floating_point_v<T>) {
+			if (edgeArithmeticMode()) {
+				return maskedShift<T>(l, r, true);
+			}
+			return static_cast<T>(l << (r & T(sizeof(T) * 8 - 1)));
+		} else {
+			__builtin_unreachable();
+		}
+	case Kind::Shr:
+		if constexpr (!std::is_floating_point_v<T>) {
+			if (edgeArithmeticMode()) {
+				return maskedShift<T>(l, r, false);
+			}
+			return static_cast<T>(l >> (r & T(sizeof(T) * 8 - 1)));
+		} else {
+			__builtin_unreachable();
+		}
+	// LAnd/LOr sit in this binary tail so l and r are both already evaluated
+	// unconditionally -- deliberate, see the Kind::LAnd comment in Ast.hpp.
+	case Kind::LAnd:
+		return (l != T(0)) && (r != T(0)) ? T(1) : T(0);
+	case Kind::LOr:
+		return (l != T(0)) || (r != T(0)) ? T(1) : T(0);
+	case Kind::Eq:
+		return l == r ? T(1) : T(0);
+	case Kind::Ne:
+		return l != r ? T(1) : T(0);
+	case Kind::Lt:
+		return l < r ? T(1) : T(0);
+	case Kind::Le:
+		return l <= r ? T(1) : T(0);
+	case Kind::Gt:
+		return l > r ? T(1) : T(0);
+	case Kind::Ge:
+		return l >= r ? T(1) : T(0);
+	default:
+		return T(0); // unreachable
+	}
+}
+
+/// ++ or -- of @p v, which wraps like the other signed arithmetic.
+template <typename T>
+T nativeStepped(uint64_t imm, T v) {
+	return nativeBinary<T>(stepIsDecrement(imm) ? Kind::Sub : Kind::Add, v, T(1));
+}
+
+/// The nodes of the extended grammar that have a value, see Kind::Seq in Ast.hpp.
+template <typename T>
+T evalNativeExtended(const Ast& ast, const Node& n, std::span<const T> args, EvalContext<T>& ctx) {
+	const auto value = [&](int kid) {
+		return evalNativeGeneric<T>(ast, n.kid[kid], args, ctx);
+	};
+	const auto element = [&](int kid) -> T& {
+		return (*ctx.memory)[static_cast<size_t>(evalNativePtr<T>(ast, n.kid[kid], args, ctx))];
+	};
+	switch (n.kind) {
+	case Kind::Seq:
+		value(0);
+		return value(1);
+	case Kind::VarGet:
+		return ctx.vars[varOf(n.imm)];
+	case Kind::VarSet: {
+		const T v = value(0);
+		return ctx.vars[varOf(n.imm)] = v;
+	}
+	case Kind::VarStep: {
+		T& var = ctx.vars[varOf(n.imm)];
+		const T old = var;
+		var = nativeStepped<T>(n.imm, var);
+		return stepIsPostfix(n.imm) ? old : var;
+	}
+	case Kind::VarAssign: {
+		const T r = value(0);
+		T& var = ctx.vars[varOf(n.imm)];
+		return var = nativeBinary<T>(opOf(n.imm), var, r);
+	}
+	case Kind::VarAssignMem: {
+		const T r = element(0);
+		T& var = ctx.vars[varOf(n.imm)];
+		return var = nativeBinary<T>(opOf(n.imm), var, r);
+	}
+	case Kind::VarMove: {
+		const T v = value(0);
+		return std::exchange(ctx.vars[varOf(n.imm)], v);
+	}
+	case Kind::VarSwap:
+		std::swap(ctx.vars[varOf(n.imm)], ctx.vars[(varOf(n.imm) + 1) % NUM_VARS]);
+		return ctx.vars[varOf(n.imm)];
+	case Kind::MemStep: {
+		T& target = element(0);
+		const T old = target;
+		target = nativeStepped<T>(n.imm, target);
+		return stepIsPostfix(n.imm) ? old : target;
+	}
+	case Kind::MemAssign: {
+		T& target = element(0);
+		const T r = value(1);
+		return target = nativeBinary<T>(opOf(n.imm), target, r);
+	}
+	case Kind::MemAssignMem: {
+		T& target = element(0);
+		const T& source = element(1);
+		return target = nativeBinary<T>(opOf(n.imm), target, source);
+	}
+	case Kind::MemBinary: {
+		const T& operand = element(0);
+		const T other = value(1);
+		return flagOf(n.imm) ? nativeBinary<T>(opOf(n.imm), other, operand)
+		                     : nativeBinary<T>(opOf(n.imm), operand, other);
+	}
+	case Kind::SelectMixed: {
+		const bool cond = value(0) != T(0);
+		const T same = value(1);
+		const T raw = value(2);
+		if constexpr (std::is_same_v<T, bool>) {
+			__builtin_unreachable(); // not in EXT_BOOL_KINDS
+		} else {
+			return dispatchAnyType(static_cast<TypeId>(n.imm & 0xFF), [&]<typename U>() -> T {
+				using Common = std::common_type_t<T, U>;
+				const U other = convertClamped<T, U>(raw);
+				const Common result = cond != flagOf(n.imm) ? static_cast<Common>(same) : static_cast<Common>(other);
+				return convertClamped<Common, T>(result);
+			});
+		}
+	}
+	case Kind::TruthNot:
+		return static_cast<T>(!value(0));
+	case Kind::TruthAnd:
+	case Kind::TruthOr: {
+		const bool l = static_cast<bool>(value(0));
+		const bool r = static_cast<bool>(value(1));
+		return static_cast<T>(n.kind == Kind::TruthAnd ? l && r : l || r);
+	}
+	case Kind::TruthIf: { // as Kind::If: the else arm always, the then arm if the condition holds
+		const T c = value(0);
+		const T e = value(2);
+		return c ? value(1) : e;
+	}
+	case Kind::PtrDiff: {
+		const int a = evalNativePtr<T>(ast, n.kid[0], args, ctx);
+		const int b = evalNativePtr<T>(ast, n.kid[1], args, ctx);
+		return static_cast<T>(a - b);
+	}
+	case Kind::IndexedLoad:
+	case Kind::IndexedAssign: {
+		T& index = element(0);
+		const int i = clampBufferIndex<T>(value(1));
+		const T r = n.kind == Kind::IndexedAssign ? value(2) : T(0);
+		index = static_cast<T>(i);
+		T& target = (*ctx.memory)[static_cast<size_t>(i)];
+		if (n.kind == Kind::IndexedAssign) {
+			target = nativeBinary<T>(opOf(n.imm), target, r);
+		}
+		return target;
+	}
+	default:
+		__builtin_unreachable();
+	}
+}
+
 /// Single evaluator for both the integer and float domains. The two used to
 /// be separate functions (evalNativeInt/evalNativeFloat) that duplicated
 /// every control-flow, memory, call and comparison case verbatim -- the
@@ -330,6 +595,9 @@ inline bool comparePtrIndices(Kind kind, int a, int b) {
 template <typename T>
 T evalNativeGeneric(const Ast& ast, int idx, std::span<const T> args, EvalContext<T>& ctx) {
 	const Node& n = ast.nodes[idx];
+	if (isExtended(n.kind)) {
+		return evalNativeExtended<T>(ast, n, args, ctx);
+	}
 	switch (n.kind) {
 	case Kind::Const:
 		return unpackImm<T>(n.imm);
@@ -508,106 +776,7 @@ T evalNativeGeneric(const Ast& ast, int idx, std::span<const T> args, EvalContex
 
 	const T l = evalNativeGeneric<T>(ast, n.kid[0], args, ctx);
 	const T r = evalNativeGeneric<T>(ast, n.kid[1], args, ctx);
-	switch (n.kind) {
-	case Kind::Add:
-		if constexpr (std::is_floating_point_v<T>) {
-			return static_cast<T>(l + r);
-		} else if constexpr (std::is_signed_v<T>) {
-			return wrappingAdd<T>(l, r);
-		} else {
-			return static_cast<T>(l + r);
-		}
-	case Kind::Sub:
-		if constexpr (std::is_floating_point_v<T>) {
-			return static_cast<T>(l - r);
-		} else if constexpr (std::is_signed_v<T>) {
-			return wrappingSub<T>(l, r);
-		} else {
-			return static_cast<T>(l - r);
-		}
-	case Kind::Mul:
-		if constexpr (std::is_floating_point_v<T>) {
-			return static_cast<T>(l * r);
-		} else if constexpr (std::is_signed_v<T>) {
-			return wrappingMul<T>(l, r);
-		} else {
-			return static_cast<T>(l * r);
-		}
-	case Kind::Div:
-		if constexpr (std::is_floating_point_v<T>) {
-			return static_cast<T>(l / r); // well-defined IEEE 754: produces +-inf / NaN for r == 0
-		} else {
-			if (edgeArithmeticMode()) {
-				return checkedDivRem<T>(l, r, false);
-			}
-			return static_cast<T>(l / safeDivisor<T>(r));
-		}
-	case Kind::Mod:
-		if constexpr (!std::is_floating_point_v<T>) {
-			if (edgeArithmeticMode()) {
-				return checkedDivRem<T>(l, r, true);
-			}
-			return static_cast<T>(l % safeDivisor<T>(r));
-		} else {
-			__builtin_unreachable();
-		}
-	case Kind::And:
-		if constexpr (!std::is_floating_point_v<T>) {
-			return static_cast<T>(l & r);
-		} else {
-			__builtin_unreachable();
-		}
-	case Kind::Or:
-		if constexpr (!std::is_floating_point_v<T>) {
-			return static_cast<T>(l | r);
-		} else {
-			__builtin_unreachable();
-		}
-	case Kind::Xor:
-		if constexpr (!std::is_floating_point_v<T>) {
-			return static_cast<T>(l ^ r);
-		} else {
-			__builtin_unreachable();
-		}
-	case Kind::Shl:
-		if constexpr (!std::is_floating_point_v<T>) {
-			if (edgeArithmeticMode()) {
-				return maskedShift<T>(l, r, true);
-			}
-			return static_cast<T>(l << (r & T(sizeof(T) * 8 - 1)));
-		} else {
-			__builtin_unreachable();
-		}
-	case Kind::Shr:
-		if constexpr (!std::is_floating_point_v<T>) {
-			if (edgeArithmeticMode()) {
-				return maskedShift<T>(l, r, false);
-			}
-			return static_cast<T>(l >> (r & T(sizeof(T) * 8 - 1)));
-		} else {
-			__builtin_unreachable();
-		}
-	// LAnd/LOr sit in this binary tail so l and r are both already evaluated
-	// unconditionally -- deliberate, see the Kind::LAnd comment in Ast.hpp.
-	case Kind::LAnd:
-		return (l != T(0)) && (r != T(0)) ? T(1) : T(0);
-	case Kind::LOr:
-		return (l != T(0)) || (r != T(0)) ? T(1) : T(0);
-	case Kind::Eq:
-		return l == r ? T(1) : T(0);
-	case Kind::Ne:
-		return l != r ? T(1) : T(0);
-	case Kind::Lt:
-		return l < r ? T(1) : T(0);
-	case Kind::Le:
-		return l <= r ? T(1) : T(0);
-	case Kind::Gt:
-		return l > r ? T(1) : T(0);
-	case Kind::Ge:
-		return l >= r ? T(1) : T(0);
-	default:
-		return T(0); // unreachable
-	}
+	return nativeBinary<T>(n.kind, l, r);
 }
 
 /// Evaluate a Kind::Call node: fetch its kids according to the selected
@@ -658,53 +827,134 @@ template <typename T>
 T evalNative(const Ast& ast, std::span<const T> args, std::array<T, BUFFER_ELEMS>& memory) {
 	detail::EvalContext<T> ctx;
 	ctx.memory = &memory;
-	return detail::evalNativeGeneric<T>(ast, ast.root, args, ctx);
+	for (int i = 0; i < NUM_VARS; ++i) {
+		ctx.vars[static_cast<size_t>(i)] = args[static_cast<size_t>(i) % args.size()];
+	}
+	const T result = detail::evalNativeGeneric<T>(ast, ast.root, args, ctx);
+	// what usesVars and usesPtrVars in Ast.hpp say, in this order
+	if (usesPtrVars(ast)) {
+		const T first = memory[static_cast<size_t>(ctx.ptrVars[0])];
+		const T second = memory[static_cast<size_t>(ctx.ptrVars[1])];
+		memory[3] = first;
+		memory[4] = second;
+	}
+	if (usesVars(ast)) {
+		std::copy(ctx.vars.begin(), ctx.vars.end(), memory.begin() + 5);
+	}
+	return result;
 }
 
 namespace detail {
 
-/// Native oracle for the enum domain (see generateFuzzEnumAst): the AST only
-/// ever contains Const/Param/Eq/Ne/Load/Store, so this is a small, bespoke
-/// evaluator rather than another evalNativeGeneric<T> instantiation. Load/
-/// Store always target the buffer's base slot -- generateEnumNode never
-/// builds a PtrAdd/PtrSub offset -- and the buffer is of FuzzEnum's
-/// underlying integer type, mirroring evalNautilusFuzzEnum's traced buffer
-/// (see EvalNautilus.hpp for why: val<enum*> can't be dereferenced at all).
-inline FuzzEnum evalNativeFuzzEnumGeneric(const Ast& ast, int idx, const std::array<FuzzEnum, ENUM_NUM_PARAMS>& args,
-                                          std::array<std::underlying_type_t<FuzzEnum>, BUFFER_ELEMS>& memory) {
-	const Node& n = ast.nodes[idx];
-	switch (n.kind) {
-	case Kind::Const:
-		return unpackImm<FuzzEnum>(n.imm);
-	case Kind::Param:
-		return args[n.imm % ENUM_NUM_PARAMS];
-	case Kind::Load:
-		return static_cast<FuzzEnum>(memory[0]);
-	case Kind::Store: {
-		const FuzzEnum v = evalNativeFuzzEnumGeneric(ast, n.kid[1], args, memory);
-		memory[0] = static_cast<std::underlying_type_t<FuzzEnum>>(v);
-		return v;
-	}
-	case Kind::Eq: {
-		const FuzzEnum l = evalNativeFuzzEnumGeneric(ast, n.kid[0], args, memory);
-		const FuzzEnum r = evalNativeFuzzEnumGeneric(ast, n.kid[1], args, memory);
-		return l == r ? FuzzEnum(1) : FuzzEnum(0);
-	}
-	case Kind::Ne: {
-		const FuzzEnum l = evalNativeFuzzEnumGeneric(ast, n.kid[0], args, memory);
-		const FuzzEnum r = evalNativeFuzzEnumGeneric(ast, n.kid[1], args, memory);
-		return l != r ? FuzzEnum(1) : FuzzEnum(0);
-	}
-	default:
-		return FuzzEnum(0); // unreachable
+template <typename E>
+bool compareEnums(Kind kind, E l, E r) {
+	switch (kind) {
+	case Kind::Eq:
+		return l == r;
+	case Kind::Ne:
+		return l != r;
+	case Kind::Lt:
+		return l < r;
+	case Kind::Le:
+		return l <= r;
+	case Kind::Gt:
+		return l > r;
+	default: // Kind::Ge
+		return l >= r;
 	}
 }
 
+/// Native oracle for the enum domain (see generateEnumAst). @p Element is what the buffer holds: the enum, or its
+/// underlying type in the original grammar. Loads and stores always use the first element.
+template <typename E, typename Element>
+struct NativeEnumEvaluator {
+	const Ast& ast;
+	const std::array<E, ENUM_NUM_PARAMS>& args;
+	std::array<Element, BUFFER_ELEMS>& memory;
+	std::array<E, NUM_VARS> vars;
+
+	E eval(int idx) {
+		const Node& n = ast.nodes[idx];
+		switch (n.kind) {
+		case Kind::Const:
+			return unpackImm<E>(n.imm);
+		case Kind::Param:
+			return args[n.imm % ENUM_NUM_PARAMS];
+		case Kind::Load:
+			return static_cast<E>(memory[0]);
+		case Kind::Store: {
+			const E v = eval(n.kid[1]);
+			memory[0] = static_cast<Element>(v);
+			return v;
+		}
+		case Kind::Eq:
+		case Kind::Ne:
+		case Kind::Lt:
+		case Kind::Le:
+		case Kind::Gt:
+		case Kind::Ge: {
+			const E l = eval(n.kid[0]);
+			const E r = eval(n.kid[1]);
+			return static_cast<E>(compareEnums(n.kind, l, r));
+		}
+		case Kind::MemBinary: {
+			const E other = eval(n.kid[1]);
+			const E element = static_cast<E>(memory[0]);
+			return static_cast<E>(flagOf(n.imm) ? compareEnums(opOf(n.imm), other, element)
+			                                    : compareEnums(opOf(n.imm), element, other));
+		}
+		case Kind::Select: {
+			const E c = eval(n.kid[0]);
+			const E t = eval(n.kid[1]);
+			const E f = eval(n.kid[2]);
+			return c != E(0) ? t : f;
+		}
+		case Kind::If: {
+			const E c = eval(n.kid[0]);
+			const E e = eval(n.kid[2]);
+			return c != E(0) ? eval(n.kid[1]) : e;
+		}
+		case Kind::EnumCast: {
+			const E v = eval(n.kid[0]);
+			return dispatchIntType(static_cast<TypeId>(n.imm),
+			                       [&]<typename To>() -> E { return static_cast<E>(static_cast<To>(v)); });
+		}
+		case Kind::Seq:
+			eval(n.kid[0]);
+			return eval(n.kid[1]);
+		case Kind::VarGet:
+			return vars[varOf(n.imm)];
+		case Kind::VarSet: {
+			const E v = eval(n.kid[0]);
+			return vars[varOf(n.imm)] = v;
+		}
+		case Kind::VarMove: {
+			const E v = eval(n.kid[0]);
+			return std::exchange(vars[varOf(n.imm)], v);
+		}
+		case Kind::VarSwap:
+			std::swap(vars[varOf(n.imm)], vars[(varOf(n.imm) + 1) % NUM_VARS]);
+			return vars[varOf(n.imm)];
+		default:
+			__builtin_unreachable();
+		}
+	}
+};
+
 } // namespace detail
 
-inline FuzzEnum evalNativeFuzzEnum(const Ast& ast, const std::array<FuzzEnum, ENUM_NUM_PARAMS>& args,
-                                   std::array<std::underlying_type_t<FuzzEnum>, BUFFER_ELEMS>& memory) {
-	return detail::evalNativeFuzzEnumGeneric(ast, ast.root, args, memory);
+template <typename E, typename Element>
+E evalNativeEnum(const Ast& ast, const std::array<E, ENUM_NUM_PARAMS>& args,
+                 std::array<Element, BUFFER_ELEMS>& memory) {
+	static_assert(ENUM_NUM_PARAMS == NUM_VARS);
+	detail::NativeEnumEvaluator<E, Element> evaluator {ast, args, memory, args};
+	const E result = evaluator.eval(ast.root);
+	if (usesVars(ast)) {
+		for (size_t i = 0; i < NUM_VARS; ++i) {
+			memory[5 + i] = static_cast<Element>(evaluator.vars[i]);
+		}
+	}
+	return result;
 }
 
 } // namespace nautilus::fuzz
