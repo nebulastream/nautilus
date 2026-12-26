@@ -321,7 +321,7 @@ private:
 	/// `tracing.unwindPausedPasses` of the session (on the session's tracer), whether this scope still unwinds, and
 	/// whether it threw for the pass it is in.
 	bool unwindPaused_ = false;
-	/// `dump.copySites` (on the session's tracer): the tags of the copies, which live in the arena of the session.
+	/// `dump.copySites` (on the session's tracer): the tags of the copies in the function that is traced.
 	bool recordCopySites_ = false;
 	std::vector<const Tag*> copyTags_;
 	/// `tracing.continueAfterMerge` (on the session's tracer).

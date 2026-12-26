@@ -665,6 +665,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	for (const auto& f : functions) {
 		rootNames.insert(f.getName());
 	}
+	std::vector<std::vector<TagAddress>> copySites;
 	while (!session.functionsToTrace.empty()) {
 		auto currentFunction = session.functionsToTrace.front();
 		session.functionsToTrace.pop_front();
@@ -718,21 +719,22 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 			hotLine_ = located.line;
 			hotTag_ = nullptr;
 		}
+		// the same holds for the tags of the copies
+		for (const Tag* tag : copyTags_) {
+			auto& stack = copySites.emplace_back();
+			for (const Tag* node = tag; node != nullptr && node->getParent() != nullptr; node = node->getParent()) {
+				stack.push_back(node->getContent());
+			}
+			// the recorder appends frames innermost first, so the leaf of a tag is its outermost frame
+			std::reverse(stack.begin(), stack.end());
+		}
+		copyTags_.clear();
 		trace.collapseRegionSeams();
 		stats_.operations += trace.recs.size() - 1;
 		session.emitFunction(index, currentFunction.getName(), trace, exported);
 	}
 	session.finish();
-	NirTraceResult result {std::move(session.module), stats_, {}, {}};
-	for (const Tag* tag : copyTags_) {
-		auto& stack = result.copySites.emplace_back();
-		for (const Tag* node = tag; node != nullptr && node->getParent() != nullptr; node = node->getParent()) {
-			stack.push_back(node->getContent());
-		}
-		// the recorder appends frames innermost first, so the leaf of a tag is its outermost frame
-		std::reverse(stack.begin(), stack.end());
-	}
-	copyTags_.clear();
+	NirTraceResult result {std::move(session.module), stats_, {}, std::move(copySites)};
 	{
 		const auto maxPasses = maxPasses_;
 		const auto maxReplayed = maxReplayed_;
