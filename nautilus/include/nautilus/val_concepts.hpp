@@ -42,6 +42,9 @@ class val {
 };
 
 template <typename T>
+concept is_enum = std::is_enum_v<T>;
+
+template <typename T>
 concept is_integral_val = requires {
 	typename std::remove_reference_t<T>::basic_type; // Ensure T has a member type 'basic_type'
 	requires std::is_integral_v<typename std::remove_reference_t<T>::basic_type> &&
@@ -109,7 +112,10 @@ template <typename T>
 concept is_arithmetic_ref = std::is_arithmetic_v<std::remove_reference_t<T>> && std::is_reference_v<T>;
 
 template <typename T>
-concept is_nautilus_ref = is_ptr_ref<T> || is_arithmetic_ref<T>;
+concept is_enum_ref = std::is_enum_v<std::remove_reference_t<T>> && std::is_reference_v<T>;
+
+template <typename T>
+concept is_nautilus_ref = is_ptr_ref<T> || is_arithmetic_ref<T> || is_enum_ref<T>;
 
 template <typename T>
 concept is_void_ptr = is_ptr<T> && std::is_void_v<std::remove_pointer_t<T>>;
@@ -132,9 +138,6 @@ concept is_bool = std::is_same_v<T, bool>;
 
 template <typename T>
 concept is_bool_ref = std::is_same_v<std::remove_reference_t<T>, bool> && std::is_reference_v<T>;
-
-template <typename T>
-concept is_enum = std::is_enum_v<T>;
 
 // checks if the specialization of value is defined
 template <typename T>

@@ -8,6 +8,7 @@
 #include "nautilus/val.hpp"
 #include "nautilus/val_base.hpp"
 #include "nautilus/val_concepts.hpp"
+#include "nautilus/val_enum.hpp"
 #include <cstdint>
 #include <type_traits>
 #include <utility>
@@ -113,9 +114,11 @@ public:
 		return val<baseType>(*rawPtr);
 	}
 
-	/// The element converted to another arithmetic type, `val<float>(ints[i])`: a load and a cast.
+	/// The element, arithmetic or an enum, converted to another arithmetic type, `val<float>(ints[i])`: a load and a
+	/// cast.
 	template <class T>
-	    requires(std::is_arithmetic_v<T> && std::is_arithmetic_v<baseType> && !std::is_same_v<T, baseType>)
+	    requires(std::is_arithmetic_v<T> && (std::is_arithmetic_v<baseType> || std::is_enum_v<baseType>) &&
+	             !std::is_same_v<T, baseType>)
 	explicit operator val<T>() const {
 		return static_cast<val<T>>(static_cast<val<baseType>>(*this));
 	}
@@ -138,8 +141,7 @@ public:
 #endif
 		auto rawPtr =
 		    details::RawValueResolver<typename std::remove_cvref_t<decltype((ptr))>::raw_type>::getRawValue(ptr);
-		*rawPtr =
-		    details::RawValueResolver<typename std::remove_cvref_t<decltype((value))>::raw_type>::getRawValue(value);
+		*rawPtr = details::RawValueResolver<baseType>::getRawValue(value);
 	}
 
 	template <class T>
@@ -447,7 +449,7 @@ public:
 	}
 
 	val<ValType&> operator*() const
-	    requires is_arithmetic<ValType> || is_ptr<ValType>
+	    requires is_arithmetic<ValType> || is_ptr<ValType> || is_enum<ValType>
 	{
 #ifdef ENABLE_TRACING
 		return val<ValType&>(*this, this->state);
@@ -458,7 +460,7 @@ public:
 
 	template <ptr_offset IndexType>
 	val<ValType&> operator[](IndexType&& index) const
-	    requires is_arithmetic<ValType> || is_ptr<ValType>
+	    requires is_arithmetic<ValType> || is_ptr<ValType> || is_enum<ValType>
 	{
 		auto valuePtr = (*this) + std::forward<IndexType>(index);
 #ifdef ENABLE_TRACING

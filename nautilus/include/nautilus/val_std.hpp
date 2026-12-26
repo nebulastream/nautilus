@@ -56,7 +56,7 @@
  * 3. **Field access via member pointers**: `get()`/`set()` accept a pointer-to-member (`F T::*`).
  *    The field offset is computed once using `field_offset()` (pointer arithmetic on a local
  *    buffer). This works correctly for:
- *    - Direct data members of arithmetic or pointer types.
+ *    - Direct data members of arithmetic, enum or pointer types.
  *    Limitations:
  *    - Nested class fields are not yet supported (returning `val<NestedStruct>` from `get()`).
  *    - Base-class members require an explicit pointer cast first (`val<Base*>`).
@@ -353,7 +353,7 @@ public:
 	/**
 	 * Read a direct data member.
 	 *
-	 * @tparam F   Field type (must be arithmetic or pointer — class-typed fields are not yet supported).
+	 * @tparam F   Field type (must be arithmetic, enum or pointer — class-typed fields are not yet supported).
 	 * @param  pm  Pointer-to-member (e.g. `&MyStruct::field`).
 	 * @return     A `val<F&>` reference that can be converted to `val<F>` for a load
 	 *             or used as an lvalue for a store.
