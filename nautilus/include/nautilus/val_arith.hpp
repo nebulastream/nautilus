@@ -84,8 +84,10 @@ public:
 	val(const val<ValueType>& other) : state(tracing::traceCopy(other.state)), value(other.value) {
 	}
 
-	/// Move constructor. Moves value and tracing state.
-	val(val<ValueType>&& other) noexcept : state(std::move(other.state)), value(std::move(other.value)) {
+	/// Move constructor. Copies the traced value: the source stays a variable that can be assigned again (std::swap
+	/// does), and an assignment is recorded on its reference, which must not be the one of this value too. Not
+	/// noexcept, since recording an operation can throw.
+	val(val<ValueType>&& other) : state(tracing::traceCopy(other.state)), value(other.value) {
 	}
 
 	/// Tracing constructor. Creates from TypedValueRef for internal use.

@@ -71,7 +71,8 @@ public:
 	}
 	ExtensionValue(const ExtensionValue& other) : state(copyOf(other)), value(other.value) {
 	}
-	ExtensionValue(ExtensionValue&& other) noexcept : state(std::move(other.state)), value(other.value) {
+	/// Copies, as the other val types do: the source can be assigned again, which must not change this value.
+	ExtensionValue(ExtensionValue&& other) : state(copyOf(other)), value(other.value) {
 	}
 #else
 	explicit ExtensionValue(const Data& data) : value(data) {

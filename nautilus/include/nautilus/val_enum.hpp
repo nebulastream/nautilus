@@ -49,7 +49,7 @@ public:
 	}
 	val(val<T>& t) : state(tracing::traceCopy(t.state)), value(t.value) {
 	}
-	val(val<T>&& t) : state(t.state), value(t.value) {
+	val(val<T>&& t) : state(tracing::traceCopy(t.state)), value(t.value) {
 	}
 	val(T val) : state(tracing::traceConstant(static_cast<std::underlying_type_t<T>>(val))), value(val) {
 	}

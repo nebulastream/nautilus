@@ -236,9 +236,9 @@ public:
 
 	/// Move constructor.
 	///
-	/// Moves the contents of another val<bool> into this instance, including
-	/// both the boolean value and the tracing state. The move operation is
-	/// efficient and preserves state information.
+	/// Takes the value and the probability of another val<bool>. When tracing it
+	/// records a copy, like the copy constructor: the source can be assigned again
+	/// (std::swap does), which must not change this value.
 	///
 	/// # Arguments
 	/// * `other` - The val<bool> instance to move from (will be in valid but unspecified state)
@@ -250,8 +250,8 @@ public:
 	/// }
 	/// ```
 #ifdef ENABLE_TRACING
-	val(val<bool>&& other) noexcept
-	    : state(std::move(other.state)), value(std::move(other.value)), probability(other.probability) {
+	val(val<bool>&& other)
+	    : state(tracing::traceCopy(other.state)), value(other.value), probability(other.probability) {
 	}
 #else
 	val(val<bool>&& other) noexcept : value(std::move(other.value)), probability(other.probability) {

@@ -42,6 +42,18 @@ constexpr auto element_operand(const Operand& operand) {
 	}
 }
 
+/// The pointer cast of Nautilus' own temporaries: the result shares the reference of @p pointer, so neither of them may
+/// be assigned to while the result is alive. The conversion operators of val<T*> copy it instead.
+template <typename To, typename From>
+val<To> aliasingPointerCast(const val<From>& pointer) {
+	const auto raw = (To) RawValueResolver<From>::getRawValue(pointer);
+#ifdef ENABLE_TRACING
+	return val<To>(raw, pointer.state);
+#else
+	return val<To>(raw);
+#endif
+}
+
 } // namespace details
 
 template <is_nautilus_ref ValueType>
@@ -392,9 +404,9 @@ public:
 	    requires std::is_class_v<T>
 	auto get(F T::* pm) {
 		auto offset = field_offset(pm);
-		val<uint8_t*> bytePtr = static_cast<val<uint8_t*>>(*this);
+		const val<uint8_t*> bytePtr = details::aliasingPointerCast<uint8_t*>(*this);
 		val<uint8_t*> fieldBytePtr = bytePtr + offset;
-		val<F*> fieldPtr = static_cast<val<F*>>(fieldBytePtr);
+		val<F*> fieldPtr = details::aliasingPointerCast<F*>(fieldBytePtr);
 #ifdef ENABLE_TRACING
 		tracing::TypedValueRef fieldState = fieldPtr.state;
 		return val<F&>(std::move(fieldPtr), fieldState);
@@ -461,7 +473,8 @@ public:
 	explicit(!std::is_convertible_v<ValuePtrType, OtherType>) operator val<OtherType>() const {
 		// ptr cast
 #ifdef ENABLE_TRACING
-		return val<OtherType>((OtherType) this->value, this->state);
+		// a copy: the result and this pointer can be assigned to independently, so they must not share a reference
+		return val<OtherType>((OtherType) this->value, tracing::traceCopy(this->state));
 #else
 		return val<OtherType>((OtherType) this->value);
 #endif
@@ -472,7 +485,8 @@ public:
 	explicit(!std::is_convertible_v<ValuePtrType, OtherType>) operator val<const OtherType>() const {
 		// ptr cast
 #ifdef ENABLE_TRACING
-		return val<OtherType>((OtherType) this->value, this->state);
+		// a copy: the result and this pointer can be assigned to independently, so they must not share a reference
+		return val<OtherType>((OtherType) this->value, tracing::traceCopy(this->state));
 #else
 		return val<OtherType>((OtherType) this->value);
 #endif
@@ -547,7 +561,7 @@ private:
 			field = value;
 			return;
 		}
-		val<F*> fieldPtr = static_cast<val<F*>>(*this);
+		val<F*> fieldPtr = details::aliasingPointerCast<F*>(*this);
 #ifdef ENABLE_TRACING
 		tracing::TypedValueRef fieldState = fieldPtr.state;
 		val<F&> field(std::move(fieldPtr), fieldState);
@@ -589,7 +603,8 @@ public:
 	explicit(!std::is_convertible_v<ValuePtrType, OtherType>) operator val<OtherType>() const {
 		// ptr cast
 #ifdef ENABLE_TRACING
-		return val<OtherType>((OtherType) this->value, this->state);
+		// a copy: the result and this pointer can be assigned to independently, so they must not share a reference
+		return val<OtherType>((OtherType) this->value, tracing::traceCopy(this->state));
 #else
 		return val<OtherType>((OtherType) this->value);
 #endif
@@ -874,7 +889,7 @@ concept comparable_ptrs = is_ptr<LeftType> && is_ptr<RightType> && !std::is_same
 	    requires details::comparable_ptrs<LeftType, RightType>                                                         \
 	val<bool> inline operator OP(const val<LeftType>& left, const val<RightType>& right) {                             \
 		using Composite = details::composite_ptr_t<LeftType, RightType>;                                               \
-		return static_cast<val<Composite>>(left) OP static_cast<val<Composite>>(right);                                \
+		return details::aliasingPointerCast<Composite>(left) OP details::aliasingPointerCast<Composite>(right);        \
 	}
 
 DEFINE_MIXED_PTR_COMPARISON(==)

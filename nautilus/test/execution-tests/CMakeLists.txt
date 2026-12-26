@@ -39,6 +39,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         MLIRCodeQualityTest.cpp
         PassPipelineTest.cpp
         TieredCompilationTest.cpp
+        ValAliasingExecutionTest.cpp
         TracingDiagnosticsTest.cpp
         TracingFrontendTest.cpp
         PromotionServiceTest.cpp

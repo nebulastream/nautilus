@@ -285,33 +285,21 @@ public:
 	}
 
 	// Move-constructs from another val<ValueType>.
-	// Transfers the underlying alloca/heap pointer; no new allocation, no copy.
-	// In tracing mode this constructs the new value_ptr directly from the source's
-	// SSA ref instead of going through val<T*>'s copy ctor, which would emit an
-	// extra traceCopy/ASSIGN op into the IR for what is logically just an alias.
+	// Transfers the underlying alloca/heap pointer; no new allocation, no copy of
+	// the object. The pointer itself is copied: the source stays a variable that can
+	// be assigned again (std::swap does), and move assignment records that on the
+	// source's reference, which must not be the one of this object too.
 	// The source is left in a moved-from state and its destructor becomes a no-op.
 	//
-	// Deliberately does NOT touch the destructor registration: `value_ptr` is
-	// constructed directly from `other.value_ptr.getState()` (see above), so
-	// this object's state compares equal to other's -- same underlying address,
-	// same destructor function, since both are the same val<ValueType>
-	// instantiation. The registration made when the (possibly several moves
-	// back) original object was constructed already covers `this`; re-deriving
-	// it here would only remove and re-append that entry at the same address,
-	// reordering it after every other value currently live -- wrong when a
-	// throw during unwind must run destructors in reverse construction order,
-	// and, since register_destructor()/unregister_destructor() can allocate
-	// (activeDestructors is a std::vector), an avoidable way for an allocation
-	// to happen inside a noexcept move constructor.
-#ifdef ENABLE_TRACING
-	val(val<ValueType>&& other) noexcept : value_ptr(other.value_ptr.value, other.value_ptr.getState()) {
+	// The landing-pad cleanup registered for the source is re-keyed onto this
+	// object, in place: registering it anew would reorder it after every other value
+	// currently live, wrong when a throw during unwind must run destructors in
+	// reverse construction order.
+	val(val<ValueType>&& other) noexcept : value_ptr(other.value_ptr) {
+		transfer_destructor(other);
+		moved_ = other.moved_;
 		other.moved_ = true;
 	}
-#else
-	val(val<ValueType>&& other) noexcept : value_ptr(other.value_ptr.value) {
-		other.moved_ = true;
-	}
-#endif
 
 	// Constructs the object from one or more traced (val<T>) or plain arguments.
 	// Each argument's raw type is deduced via unwrap_val_t, which produces the concrete
