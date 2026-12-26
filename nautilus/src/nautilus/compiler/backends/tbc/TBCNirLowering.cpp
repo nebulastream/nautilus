@@ -113,11 +113,7 @@ public:
 		out_.code.reserve(insts_.size() + 8);
 		findIfs();
 		if (invariants_.findLoops(m_, insts_, blocks_)) {
-			blockOf_.resize(insts_.size());
-			for (uint32_t b = 0; b < blockCount; ++b) {
-				std::fill_n(blockOf_.begin() + blocks_[b].first, blocks_[b].count, b);
-			}
-			invariants_.findIn(m_, insts_, blocks_, blockOf_);
+			invariants_.findIn(m_, insts_, blocks_);
 			if (program_.forJit) {
 				findCounters(); // the interpreter extends an index as part of the instruction that uses it
 			}
@@ -202,8 +198,6 @@ private:
 		// users in other blocks, neither it nor its operands are local.
 		bool folded;
 		bool isFloat;
-		bool isRange; // an `and` or `or` that is a range check, see `ranges_`
-		bool splits;  // a folded `and` or `or`: the branch that uses it jumps once per operand
 		uint8_t bits; // of an i32 value: how many of its low bits are read
 	};
 	std::unique_ptr<Value[]> values_;             // one per instruction, written by `analyzeValues`
@@ -221,9 +215,9 @@ private:
 		bool negated = false;
 	};
 	std::vector<RangeCheck> ranges_;     // by descending id
+	std::vector<uint32_t> splits_;       // descending: folded `and`s and `or`s whose branch jumps once per operand
 	bool foldsAcross_ = false;           // whether an instruction is folded into users in other blocks
 	LoopInvariants invariants_;          // what is computed at the end of the block that enters a loop
-	std::vector<uint32_t> blockOf_;      // the block that computes an instruction, if the function has a loop
 	std::vector<uint32_t> lastPadEntry_; // block -> its last instruction that can continue at a landing pad, or 0
 
 	std::vector<uint32_t> blockLabel_;
@@ -472,7 +466,7 @@ private:
 
 	/// Whether another block than its own computes `id`, ahead of a loop.
 	bool isHoisted(uint32_t id) const {
-		return !inlining_ && invariants_.contains(id, blocks_, blockOf_);
+		return !inlining_ && invariants_.contains(id);
 	}
 
 	bool inBlock(const nir::BlockRecord& block, uint32_t id) const {
@@ -751,9 +745,21 @@ private:
 	/// first. The use table lists them in order, so its ends tell the last one and whether all of them are in the
 	/// block, without another walk over the operands.
 	void analyzeValues() {
+		if (inlining_ || invariants_.empty()) {
+			analyzeValuesOf<false>();
+		} else {
+			analyzeValuesOf<true>();
+		}
+	}
+	/// `kHoists`: whether other blocks than their own compute some of the values. A test for each value that is never
+	/// true would take a few percent of the lowering.
+	template <bool kHoists>
+	void analyzeValuesOf() {
 		values_ = std::make_unique_for_overwrite<Value[]>(insts_.size());
 		lastPadEntry_.assign(blocks_.size(), 0);
 		foldsAcross_ = false;
+		const uint32_t* nextHoisted = kHoists ? &invariants_.ids().back() : nullptr;
+		uint32_t hoisted = kHoists ? *nextHoisted : nir::NONE; // the next one that the walk comes to
 		for (uint32_t b = static_cast<uint32_t>(blocks_.size()); b-- > 0;) {
 			const auto& block = blocks_[b];
 			const uint32_t firstInst = block.first + block.argCount;
@@ -764,9 +770,13 @@ private:
 				const auto users = uses_.users(id);
 				uint32_t lastUse = 0;
 				bool local = true;
+				const bool isAhead = kHoists && id == hoisted;
+				if (isAhead) [[unlikely]] {
+					hoisted = nextHoisted == invariants_.ids().data() ? nir::NONE : *--nextHoisted;
+				}
 				if (!users.empty()) {
 					lastUse = users.back();
-					local = users.front() >= block.first && lastUse < block.first + block.count && !isHoisted(id);
+					local = users.front() >= block.first && lastUse < block.first + block.count && !isAhead;
 				}
 				if (folds && local) {
 					for (const auto user : users) {
@@ -775,8 +785,10 @@ private:
 					}
 				}
 				// (a value that a branch passes back to the loop around it has a user in front of it)
-				const bool foldable = local || (!users.empty() && users.front() > id && !isHoisted(id));
-				bool folded = false, isRange = false, splits = false;
+				const auto isFoldable = [&] {
+					return !users.empty() && (local || (users.front() > id && !isAhead));
+				};
+				bool folded = false;
 				uint8_t bits = 32;
 				if (truncates && local && static_cast<TypeId>(inst.type) == TypeId::I32) {
 					bits = bitsRead(users, id);
@@ -790,16 +802,18 @@ private:
 						break;
 					case N::Mul:
 					case N::Shl:
-						folded = foldable && !users.empty() && scaleOf(inst) >= 0 && foldsIntoUsers(id, inst, users);
+						folded = isFoldable() && scaleOf(inst) >= 0 && foldsIntoUsers(id, inst, users);
 						folds |= folded;
+						foldsAcross_ |= folded && !local;
 						break;
 					case N::Cast:
 						// (stitched code widens it once if it has users in several blocks)
-						folded = !users.empty() &&
-						         ((local && isAlias(inst, bits)) ||
-						          (foldable && widensI32(inst) && isExtendedAlready(inst)) ||
-						          ((program_.forJit ? local : foldable) && foldsIntoUsers(id, inst, users)));
+						folded = !users.empty() && ((local && isAlias(inst, bits)) ||
+						                            (widensI32(inst) && isFoldable() &&
+						                             (isExtendedAlready(inst) || ((local || !program_.forJit) &&
+						                                                          foldsIntoUsers(id, inst, users)))));
 						folds |= folded;
+						foldsAcross_ |= folded && !local;
 						truncates |= (inst.flags & 15) == 2;
 						break;
 					case N::Cmp:
@@ -810,10 +824,7 @@ private:
 					case N::And:
 					case N::Or:
 						if (local && !users.empty()) {
-							const auto role = roleInCondition(b, id, inst, users);
-							folded = role.folded;
-							isRange = role.isRange;
-							splits = role.splits;
+							folded = foldsAsCondition(b, id, inst, users);
 							folds |= folded;
 						}
 						break;
@@ -835,7 +846,6 @@ private:
 						break;
 					}
 				}
-				foldsAcross_ |= folded && !local;
 				uint32_t nextReleased = kUnbound;
 				if (local && !folded && lastUse != 0) {
 					nextReleased = std::exchange(values_[lastUse].released, id);
@@ -851,8 +861,6 @@ private:
 				               .pooled = false,
 				               .folded = folded,
 				               .isFloat = nir::isFloat(static_cast<TypeId>(inst.type)),
-				               .isRange = isRange,
-				               .splits = splits,
 				               .bits = bits};
 			}
 		}
@@ -864,6 +872,11 @@ private:
 		return static_cast<N>(insts_[id].op) == N::CondBr;
 	}
 
+	/// Whether there is a compare-and-branch for `cmp`: not for all comparisons of narrow values.
+	bool fusesIntoBranch(const nir::Inst& cmp) const {
+		return nir::sizeOf(typeOfRef(cmp.a)) >= 4 || fusedBranchOp(cmp, false) != Op::COUNT;
+	}
+
 	/// Whether a comparison is part of what its only user does: a branch, or an `and` or `or` that is a range check or
 	/// that a branch splits.
 	bool foldsIntoCondition(const nir::BlockRecord& block, uint32_t id, const nir::Inst& cmp,
@@ -873,61 +886,62 @@ private:
 		}
 		const uint32_t user = users[0];
 		if (user == block.first + block.count - 1) {
-			return isBranch(user) && fusedBranchOp(cmp, false) != Op::COUNT;
+			return isBranch(user) && fusesIntoBranch(cmp);
 		}
 		const auto op = static_cast<N>(insts_[user].op);
 		if (op != N::And && op != N::Or) {
 			return false;
 		}
-		if (values_[user].splits && fusedBranchOp(cmp, false) != Op::COUNT) {
+		if (isSplit(user) && fusesIntoBranch(cmp)) {
 			return true;
 		}
 		const uint32_t outer = values_[user].localTemp && isInnerOfRange(user) ? uses_.users(user)[0] : user;
-		if (!values_[outer].isRange) {
-			return false;
-		}
-		const auto& range = rangeOf(outer);
-		return range.lower == id || range.upper == id;
+		const auto* range = rangeOf(outer);
+		return range != nullptr && (range->lower == id || range->upper == id);
 	}
 
 	/// Whether the `and` or `or` `id`, whose users are all in its block, is the `RangeCheck::inner` of its only one.
 	bool isInnerOfRange(uint32_t id) const {
 		const auto users = uses_.users(id);
-		return users.size() == 1 && values_[users[0]].isRange && rangeOf(users[0]).inner == id;
+		const auto* range = users.size() == 1 ? rangeOf(users[0]) : nullptr;
+		return range != nullptr && range->inner == id;
 	}
 
-	struct ConditionRole {
-		bool folded = false, isRange = false, splits = false;
-	};
-	/// What becomes of `id`, an `and` or `or` in block `b` whose users are all in the block and decided already.
-	ConditionRole roleInCondition(uint32_t b, uint32_t id, const nir::Inst& inst, std::span<const uint32_t> users) {
+	/// Decides what becomes of `id`, an `and` or `or` in block `b` whose users are all in the block and decided
+	/// already: whether it is a range check, whether a branch splits it, and, as the result, whether it is folded.
+	bool foldsAsCondition(uint32_t b, uint32_t id, const nir::Inst& inst, std::span<const uint32_t> users) {
 		const auto& block = blocks_[b];
 		const uint32_t user = users[0];
-		const bool only = users.size() == 1;
 		if (isInnerOfRange(id)) {
-			return {.folded = true, .splits = values_[user].splits}; // `branchOn` and `lowerRangeCheck` skip it
+			if (isSplit(user)) {
+				splits_.push_back(id);
+			}
+			return true; // `branchOn` and `lowerRangeCheck` skip it
 		}
-		ConditionRole role;
-		if (auto range = rangeCheck(block, id, inst)) {
-			role.isRange = true;
+		const auto range = rangeCheck(block, id, inst);
+		if (range) {
 			ranges_.push_back(*range);
 		}
-		if (!only) {
-			return role;
+		if (users.size() != 1) {
+			return false;
 		}
-		const bool isOneComparison = role.isRange && ranges_.back().rest == nir::NONE;
-		if (user == block.first + block.count - 1 && isBranch(user)) {
-			role.splits = !isOneComparison && ifRole_[b] != IfRole::Branches && leavesLoop(b, inst, insts_[user]);
-			role.folded = role.splits || isOneComparison;
-		} else if (values_[user].splits) {
-			role.splits = !isOneComparison && insts_[user].op == inst.op;
-			role.folded = role.splits || isOneComparison;
-		} else {
+		if (range && range->rest == nir::NONE) { // one comparison
 			const nir::Inst& select = insts_[user];
-			role.folded = isOneComparison && static_cast<N>(select.op) == N::Select && select.a == id &&
-			              select.b != id && select.c != id;
+			return (user == block.first + block.count - 1 && isBranch(user)) || isSplit(user) ||
+			       (static_cast<N>(select.op) == N::Select && select.a == id && select.b != id && select.c != id);
 		}
-		return role;
+		const bool splits = user == block.first + block.count - 1 && isBranch(user)
+		                        ? ifRole_[b] != IfRole::Branches && leavesLoop(b, inst, insts_[user])
+		                        : isSplit(user) && insts_[user].op == inst.op;
+		if (splits) {
+			splits_.push_back(id);
+		}
+		return splits;
+	}
+
+	/// Whether the branch that uses the folded `and` or `or` `id` jumps once per operand.
+	bool isSplit(uint32_t id) const {
+		return !splits_.empty() && std::ranges::binary_search(splits_, id, std::greater {});
 	}
 
 	/// Whether the loop around block `b` ends where one operand of the `and` (`or`) alone decides the branch: `while (a
@@ -1018,8 +1032,10 @@ private:
 		return range;
 	}
 
-	const RangeCheck& rangeOf(uint32_t id) const {
-		return *std::ranges::lower_bound(ranges_, id, std::greater {}, &RangeCheck::id);
+	/// The range check that the `and` or `or` `id` is, if it is one.
+	const RangeCheck* rangeOf(uint32_t id) const {
+		const auto range = std::ranges::lower_bound(ranges_, id, std::greater {}, &RangeCheck::id);
+		return range != ranges_.end() && range->id == id ? &*range : nullptr;
 	}
 
 	/// A comparison to emit: of two registers, as the type with the family index `index`.
@@ -1055,8 +1071,8 @@ private:
 
 	/// The one comparison that the folded condition `id` is.
 	Comparison emitComparison(uint32_t id) {
-		if (values_[id].isRange) {
-			return emitRange(rangeOf(id));
+		if (const auto* range = rangeOf(id)) {
+			return emitRange(*range);
 		}
 		const nir::Inst& cmp = insts_[id];
 		Comparison result = comparisonOf(cmp);
@@ -1107,14 +1123,14 @@ private:
 			emitBranch(when ? Op::CJMP : Op::CJMPN, reg(cond), target);
 			return false;
 		}
-		if (!values_[cond].splits) {
+		if (!isSplit(cond)) {
 			const auto comparison = emitComparison(cond);
 			emitFusedBranch(fusedOp(comparison, !when, Op::CJMP_EQ_i32), comparison.l, comparison.r, target);
 			return true;
 		}
 		const nir::Inst& inst = insts_[cond];
 		const bool decides = static_cast<N>(inst.op) == N::Or; // the value of an operand that decides the condition
-		const RangeCheck* range = values_[cond].isRange ? &rangeOf(cond) : nullptr;
+		const RangeCheck* range = rangeOf(cond);
 		const uint32_t skip = decides == when ? target : otherwise != kUnbound ? otherwise : newLabel();
 		branchOn(range != nullptr ? range->rest : inst.a, decides, skip);
 		bool fused;
@@ -1427,7 +1443,7 @@ private:
 	}
 
 	/// Gives the registers of the temporaries back whose last use is `id`, and the result's own when it is never used.
-	void releaseAfter(uint32_t id) {
+	[[gnu::always_inline]] void releaseAfter(uint32_t id) {
 		releaseOperands(id);
 		if (values_[id].pooled && values_[id].lastUse == 0) {
 			release(values_[id]);
@@ -1449,18 +1465,31 @@ private:
 			++nextBlock_;
 		}
 		const auto& block = blocks_[b];
-		for (uint32_t k = block.argCount; k < block.count; ++k) {
-			if (values_[block.first + k].folded || isHoisted(block.first + k)) {
-				continue; // (the users of a folded one read its operands)
+		uint32_t next = block.first + block.argCount;
+		const uint32_t terminator = block.first + block.count - 1;
+		if (!invariants_.empty()) {
+			const auto hoisted = invariants_.ids();
+			for (auto it = std::ranges::lower_bound(hoisted, next); it != hoisted.end() && *it < terminator; ++it) {
+				lowerInstructions(next, *it);
+				next = *it + 1; // another block computes this one
 			}
-			if (k + 1 == block.count) {
-				lowerHoisted(b);
+			lowerInstructions(next, terminator);
+			lowerHoisted(b);
+			next = terminator;
+		}
+		lowerInstructions(next, terminator + 1);
+	}
+
+	void lowerInstructions(uint32_t begin, uint32_t end) {
+		for (uint32_t id = begin; id < end; ++id) {
+			if (values_[id].folded) {
+				continue; // (its users read its operands)
 			}
-			lowerInstruction(block.first + k);
+			lowerInstruction(id);
 			if (program_.recordSources) {
-				out_.nirInst.resize(out_.code.size(), block.first + k);
+				out_.nirInst.resize(out_.code.size(), id);
 			}
-			releaseAfter(block.first + k);
+			releaseAfter(id);
 		}
 	}
 
@@ -1499,8 +1528,8 @@ private:
 		}
 		case N::And:
 		case N::Or: {
-			if (values_[id].isRange) {
-				return lowerRangeCheck(id, op, rangeOf(id));
+			if (const auto* range = rangeOf(id)) {
+				return lowerRangeCheck(id, op, *range);
 			}
 			const auto l = reg(inst.a), r = reg(inst.b);
 			releaseOperands(id);
@@ -2638,6 +2667,7 @@ private:
 		auto uses = std::exchange(uses_, nir::UseTable(m_, callee));
 		auto values = std::exchange(values_, {});
 		auto ranges = std::exchange(ranges_, {});
+		auto splits = std::exchange(splits_, {});
 		const bool foldsAcross = foldsAcross_;
 		auto padEntries = std::exchange(lastPadEntry_, {});
 		auto roles = std::exchange(ifRole_, {IfRole::None});
@@ -2673,6 +2703,7 @@ private:
 		uses_ = std::move(uses);
 		values_ = std::move(values);
 		ranges_ = std::move(ranges);
+		splits_ = std::move(splits);
 		foldsAcross_ = foldsAcross;
 		lastPadEntry_ = std::move(padEntries);
 		ifRole_ = std::move(roles);
