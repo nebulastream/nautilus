@@ -32,7 +32,7 @@
  * | Move assignment            | Yes       | Destroys the LHS storage, then transfers from RHS  |
  * | Destruction                | Yes       | Non-trivial dtor forwarded through `invoke()`      |
  * | Field read  (`get`)        | Yes       | Returns `val<F&>` for arithmetic/pointer fields    |
- * | Field write (`set`)        | Yes       | Accepts `val<F>` or plain `F`                      |
+ * | Field write (`set`)        | Yes       | Accepts what converts to `F`: val, element or plain |
  * | Arithmetic / comparison operators | No | Access fields then operate on their `val<>`s      |
  * | Method calls               | Via `invoke()` | Wrap member functions with a free function    |
  *
@@ -49,7 +49,7 @@
  *    via `val<T>(val<A> a, val<B> b, …)`. Each argument's raw type is deduced through
  *    `details::unwrap_val_t` and a concrete `construct_with<RawArgs…>` instantiation is
  *    forwarded to `invoke()`, so the constructor call is recorded in the IR trace.
- *    Plain (non-val) argument types are also accepted and passed through directly.
+ *    Plain (non-val) arguments are also accepted and traced as constants.
  *    There is no constructor that wraps an existing `T` value; to work with an externally
  *    owned object, pass a pointer: `val<T*>`.
  *
@@ -59,9 +59,8 @@
  *    - Direct data members of arithmetic or pointer types.
  *    Limitations:
  *    - Nested class fields are not yet supported (returning `val<NestedStruct>` from `get()`).
- *    - Base-class members require an explicit pointer cast first (`val<Base*>`).
+ *    - Members of a virtual base class require an explicit pointer cast first (`val<Base*>`).
  *    - Bitfield members cannot form a member pointer (C++ restriction).
- *    - Virtual-base or multiple-inheritance layouts may produce incorrect offsets.
  *
  * 4. **No arithmetic/comparison operators on `val<T>`**: The class-type specialization only
  *    provides structural access (get/set). Operate on the retrieved `val<Field>` values instead.
@@ -135,6 +134,22 @@ struct unwrap_val<val<T>> {
 };
 template <typename T>
 using unwrap_val_t = typename unwrap_val<std::remove_cvref_t<T>>::type;
+
+/// The raw type of a constructor argument: of the element for a val<T&>, of the value for a static_val, and the decayed
+/// type of a plain value (a string literal is a const char*).
+template <typename T>
+using constructor_argument_t = literal_raw_t<std::remove_cvref_t<unwrap_val_t<std::decay_t<T>>>>;
+
+/// A constructor argument as a val, which is what a traced call takes: a plain value becomes a constant.
+template <typename Argument>
+decltype(auto) constructorArgument(Argument&& argument) {
+	if constexpr (is_val_type<std::remove_cvref_t<Argument>>) {
+		return loadReference(std::forward<Argument>(argument));
+	} else {
+		using Raw = constructor_argument_t<Argument>;
+		return val<Raw>(static_cast<Raw>(argument));
+	}
+}
 
 template <typename ValueType>
 val<ValueType*> nautilus_alloca() {
@@ -311,8 +326,9 @@ public:
 	             !(sizeof...(ValArgs) == 1 && (std::same_as<std::remove_cvref_t<ValArgs>, val<ValueType>> || ...)))
 	val(ValArgs&&... args) : value_ptr(details::nautilus_alloca<ValueType>()) {
 		FunctionAttributes attrs;
-		attrs.noUnwind = std::is_nothrow_constructible_v<ValueType, details::unwrap_val_t<ValArgs>...>;
-		invoke(attrs, construct_with<details::unwrap_val_t<ValArgs>...>, value_ptr, std::forward<ValArgs>(args)...);
+		attrs.noUnwind = std::is_nothrow_constructible_v<ValueType, details::constructor_argument_t<ValArgs>...>;
+		invoke(attrs, construct_with<details::constructor_argument_t<ValArgs>...>, value_ptr,
+		       details::constructorArgument(std::forward<ValArgs>(args))...);
 		register_destructor();
 	}
 
@@ -351,20 +367,26 @@ public:
 	}
 
 	/**
-	 * Read a direct data member.
+	 * Read a data member.
 	 *
 	 * @tparam F   Field type (must be arithmetic or pointer — class-typed fields are not yet supported).
 	 * @param  pm  Pointer-to-member (e.g. `&MyStruct::field`).
 	 * @return     A `val<F&>` reference that can be converted to `val<F>` for a load
 	 *             or used as an lvalue for a store.
 	 *
-	 * Limitation: `pm` must designate a *direct* member. Base-class members require
-	 * casting the internal pointer to `val<Base*>` first.
+	 * `pm` may designate an inherited member, except one of a virtual base class.
 	 */
 	template <typename F, typename T = ValueType>
 	    requires std::is_class_v<T>
 	auto get(F T::* pm) {
 		return value_ptr.get(pm);
+	}
+
+	/// The field of a const object, a `val<const F&>`: it can be read, but not assigned to.
+	template <typename F, typename T = ValueType>
+	    requires std::is_class_v<T>
+	auto get(F T::* pm) const {
+		return value_ptr.get(static_cast<const F T::*>(pm));
 	}
 
 	/**
@@ -392,6 +414,13 @@ public:
 	    requires std::is_class_v<T>
 	void set(F T::* pm, F value) {
 		return value_ptr.set(pm, value);
+	}
+
+	/// Sets a field to a value of another type, or to an element or another field; see val<T*>::set.
+	template <typename F, details::field_value<F> V, typename T = ValueType>
+	    requires std::is_class_v<T>
+	void set(F T::* pm, V&& value) {
+		return value_ptr.set(pm, std::forward<V>(value));
 	}
 
 	/**

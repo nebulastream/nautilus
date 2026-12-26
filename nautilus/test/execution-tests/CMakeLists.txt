@@ -52,6 +52,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         RegionTest.cpp
         SelectExecutionTest.cpp
         StackAlignmentTest.cpp
+        StructValExecutionTest.cpp
         ShiftExecutionTest.cpp
 )
 

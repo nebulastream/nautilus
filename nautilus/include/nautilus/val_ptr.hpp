@@ -502,6 +502,35 @@ std::size_t object_field_offset(F T::* pm) {
 		return field_offset(pm);
 	}
 }
+
+/// Whether a field of type @p Field can be set from a @p Value that is not already of that type: whatever C++ converts
+/// implicitly to the type of the field, as a plain value, a val or a val<T&> (an element or another field).
+template <typename Field, typename Value>
+struct is_field_value
+    : std::bool_constant<!std::is_same_v<Field, std::decay_t<Value>> && std::is_convertible_v<Value, Field>> {};
+template <typename Field, typename T>
+struct is_field_value<Field, val<T>>
+    : std::bool_constant<!std::is_same_v<Field, T> && std::is_convertible_v<T, Field>> {};
+
+template <typename Value, typename Field>
+concept field_value = is_field_value<Field, std::remove_cvref_t<Value>>::value;
+
+/// The value a field of type @p Field is set to.
+template <typename Field, typename Value>
+val<Field> toFieldValue(Value&& value) {
+	if constexpr (!is_val_type<std::remove_cvref_t<Value>>) {
+		return val<Field> {static_cast<Field>(value)};
+	} else if constexpr (requires { typename std::remove_cvref_t<Value>::ref_less_type; }) {
+		using Element = typename std::remove_cvref_t<Value>::baseType;
+		if constexpr (std::is_same_v<Element, Field>) {
+			return static_cast<val<Field>>(value);
+		} else {
+			return static_cast<val<Field>>(static_cast<val<Element>>(value));
+		}
+	} else {
+		return static_cast<val<Field>>(value);
+	}
+}
 } // namespace details
 
 template <is_ptr ValuePtrType>
@@ -513,7 +542,7 @@ public:
 
 	template <typename F, typename T = ValType>
 	    requires std::is_class_v<T>
-	auto get(F T::* pm) {
+	auto get(F T::* pm) const {
 		auto offset = details::object_field_offset<ValType>(pm);
 		const val<uint8_t*> bytePtr = details::aliasingPointerCast<uint8_t*>(*this);
 		val<uint8_t*> fieldBytePtr = bytePtr + offset;
@@ -536,6 +565,14 @@ public:
 	    requires std::is_class_v<T>
 	void set(F T::* pm, F value) {
 		storeField(pm, val<F> {value});
+	}
+
+	/// Sets a field to a value of another type, converted as an assignment to the field converts it in C++, or to an
+	/// element or another field: `p.set(&S::wide, 1)`, `p.set(&S::next, nullptr)`, `p.set(&S::x, q.get(&S::x))`.
+	template <typename F, details::field_value<F> V, typename T = ValType>
+	    requires std::is_class_v<T>
+	void set(F T::* pm, V&& value) {
+		storeField(pm, details::toFieldValue<F>(std::forward<V>(value)));
 	}
 
 #ifdef ENABLE_TRACING
