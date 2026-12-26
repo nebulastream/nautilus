@@ -8,8 +8,17 @@
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <vector>
+
+// The library prints a Type only if it was built with the compiler (ENABLE_COMPILER).
+template <>
+struct Catch::StringMaker<nautilus::Type> {
+	static std::string convert(nautilus::Type type) {
+		return "Type " + std::to_string(static_cast<int>(type));
+	}
+};
 
 // The queries of val_base (type, kind, width, identity) and isa / cast / dyn_cast, for every kind of val, through the
 // static type and through a reference to the base class.
