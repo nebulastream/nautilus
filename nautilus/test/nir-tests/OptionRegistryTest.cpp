@@ -1,7 +1,6 @@
 #include "nautilus/common/OptionRegistry.hpp"
 #include <catch2/catch_all.hpp>
 #include <fstream>
-#include <regex>
 #include <set>
 #include <sstream>
 
@@ -213,10 +212,13 @@ TEST_CASE("the removed options are those of the section in docs/options.md and n
 		if (!section || line.rfind("| `", 0) != 0) {
 			continue;
 		}
-		const auto first = line.substr(0, line.find('|', 1));
-		const std::regex name("`([A-Za-z0-9]+\\.[A-Za-z0-9_.]+)`");
-		for (std::sregex_iterator it(first.begin(), first.end(), name), end; it != end; ++it) {
-			documented.insert((*it)[1]);
+		// every second piece between backticks is code; the names of options have a dot, that of a backend has none
+		std::istringstream first(line.substr(0, line.find('|', 1)));
+		std::string piece;
+		for (bool code = false; std::getline(first, piece, '`'); code = !code) {
+			if (code && piece.find('.') != std::string::npos) {
+				documented.insert(piece);
+			}
 		}
 	}
 	std::set<std::string> removed;
