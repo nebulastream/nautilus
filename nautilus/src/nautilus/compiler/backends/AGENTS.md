@@ -120,6 +120,9 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
     function names from the module before it is optimized, and keep the symbols JITLink would prune.
   - LLVM inlines, MLIR only canonicalizes (LLVM's results depend on the block structure that leaves). The calls in loops
     are marked `alwaysinline` up to 1000 instructions (`inlineCallsInLoops`), all others follow LLVM's cost model.
+  - The -O levels leave out (IP)SCCP for a function with a loop of more than 500 instructions (`hasLargeLoop`): its
+    range analysis is quadratic there and took 90% of the compile, and more the larger the loop. A `llvm.passPipeline`
+    runs as written.
   - `fptosi`/`fptoui` to a type whose bounds the float type represents exactly are spelled out on x86 as clamp, convert
     and select, since x86 has no vector form of the `.sat` intrinsics.
   - Do not add `nsw`, `inbounds` or fast-math flags: integers and addresses wrap and floats are strict (13 §5.1).

@@ -18,11 +18,13 @@
 #include <llvm/IR/InstIterator.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Module.h>
+#include <llvm/IR/PassInstrumentation.h>
 #include <llvm/IRReader/IRReader.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/FileCollector.h>
-#include <mlir/ExecutionEngine/OptUtils.h>
+#include <llvm/Transforms/IPO/SCCP.h>
+#include <llvm/Transforms/Scalar/SCCP.h>
 
 namespace nautilus::compiler::mlir {
 
@@ -42,17 +44,41 @@ int getOptimizationLevel(const engine::Options& options) {
 
 namespace {
 
-/// Runs a user-selected pass pipeline, in LLVM's textual new-pass-manager syntax
-/// (`opt -passes=...`), instead of one of the fixed -O levels. `default<O2>`
-/// names a preset, a comma-separated list such as `sroa,instcombine` runs those
-/// passes in that order (nesting as in `function(loop-mssa(licm))` is allowed).
-llvm::Error runLLVMPassPipeline(llvm::Module& module, const std::string& pipeline, llvm::TargetMachine* targetMachine) {
+/// Whether @p function has a loop that sparse conditional constant propagation takes too long for.
+///
+/// The solver also tracks the range of every integer. The range of a loop variable grows step by step, and each step
+/// visits everything computed from it again: with `r = r + j * i` unrolled in the body, every product changes all sums
+/// behind it, which is quadratic. With 1,000 such steps the pass was almost 90% of an -O3 compile, and 10,000 took 27
+/// seconds. Little is lost without the pass: the conversion to NIR has folded the constants already, and InstCombine
+/// and GVN run on.
+bool hasLargeLoop(const llvm::Function& function) {
+	constexpr size_t MAX_INSTRUCTIONS = 500;
+	if (function.isDeclaration() || function.getInstructionCount() <= MAX_INSTRUCTIONS) {
+		return false; // most functions: no loop analysis for them
+	}
+	const llvm::DominatorTree dominators(const_cast<llvm::Function&>(function));
+	const llvm::LoopInfo loops(dominators);
+	return llvm::any_of(loops, [](const llvm::Loop* loop) {
+		size_t instructions = 0;
+		for (const auto* block : loop->blocks()) {
+			instructions += block->size();
+		}
+		return instructions > MAX_INSTRUCTIONS;
+	});
+}
+
+/// Runs @p pipeline, in LLVM's textual new-pass-manager syntax (`opt -passes=...`): a preset such as `default<O2>`, or
+/// a comma-separated list such as `sroa,instcombine`, which runs those passes in that order (nesting as in
+/// `function(loop-mssa(licm))` is allowed).
+llvm::Error runLLVMPassPipeline(llvm::Module& module, const std::string& pipeline, llvm::TargetMachine* targetMachine,
+                                const llvm::PipelineTuningOptions& tuning = {},
+                                llvm::PassInstrumentationCallbacks* callbacks = nullptr) {
 	llvm::LoopAnalysisManager loopAnalyses;
 	llvm::FunctionAnalysisManager functionAnalyses;
 	llvm::CGSCCAnalysisManager cgsccAnalyses;
 	llvm::ModuleAnalysisManager moduleAnalyses;
 
-	llvm::PassBuilder passBuilder(targetMachine);
+	llvm::PassBuilder passBuilder(targetMachine, tuning, std::nullopt, callbacks);
 	// The default alias-analysis pipeline, so GVN, DSE, LICM and friends see
 	// the same alias information as in the -O levels.
 	functionAnalyses.registerPass([&] { return passBuilder.buildDefaultAAPipeline(); });
@@ -73,6 +99,28 @@ llvm::Error runLLVMPassPipeline(llvm::Module& module, const std::string& pipelin
 	}
 	modulePasses.run(module, moduleAnalyses);
 	return llvm::Error::success();
+}
+
+/// Runs the pipeline of an -O level, tuned as `mlir::makeOptimizingTransformer` does it, but without the passes that a
+/// module or function is too large for.
+llvm::Error runOptimizationLevel(llvm::Module& module, int level, llvm::TargetMachine* targetMachine) {
+	llvm::PipelineTuningOptions tuning;
+	tuning.LoopInterleaving = true;
+	tuning.LoopVectorization = true;
+	tuning.SLPVectorization = true;
+	llvm::PassInstrumentationCallbacks callbacks;
+	callbacks.registerShouldRunOptionalPassCallback([](llvm::StringRef pass, llvm::Any ir) {
+		if (pass == llvm::IPSCCPPass::name()) {
+			const auto* unit = llvm::any_cast<const llvm::Module*>(&ir);
+			return unit == nullptr || llvm::none_of(**unit, hasLargeLoop);
+		}
+		if (pass == llvm::SCCPPass::name()) {
+			const auto* unit = llvm::any_cast<const llvm::Function*>(&ir);
+			return unit == nullptr || !hasLargeLoop(**unit);
+		}
+		return true;
+	});
+	return runLLVMPassPipeline(module, "default<O" + std::to_string(level) + ">", targetMachine, tuning, &callbacks);
 }
 
 /// Marks the calls of functions that the module defines under the name of a library function, such as `labs`. LLVM
@@ -155,9 +203,6 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
                                                                                     llvm::TargetMachine* machine) {
 	// Return LLVM optimizer pipeline.
 	return [options, &handler, machine](llvm::Module* llvmIRModule) {
-		// Currently, we do not increase the sizeLevel requirement of the
-		// optimizingTransformer beyond 0.
-		constexpr int SIZE_LEVEL = 0;
 		const std::string pinnedCpu = options.getOptionOrDefault<std::string>("mlir.targetCpu", "");
 		// With debug info active, lower the codegen opt level to `Less`
 		// (-O1 equivalent) so the register allocator does not collapse
@@ -264,9 +309,7 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 		// produced by a single expression instead of being assigned twice.)
 		auto optimizedModule = [&]() -> llvm::Error {
 			if (llvmPassPipeline.empty()) {
-				auto optPipeline =
-				    ::mlir::makeOptimizingTransformer(getOptimizationLevel(options), SIZE_LEVEL, targetMachinePtr);
-				return optPipeline(llvmIRModule);
+				return runOptimizationLevel(*llvmIRModule, getOptimizationLevel(options), targetMachinePtr);
 			}
 			return runLLVMPassPipeline(*llvmIRModule, llvmPassPipeline, targetMachinePtr);
 		}();

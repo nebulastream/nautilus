@@ -5,6 +5,7 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/nautilus_function.hpp"
+#include "nautilus/static.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -125,6 +126,37 @@ val<int64_t> helperOutsideLoop(val<int64_t> a, val<int64_t> b) {
 	r = r + qualityHelper(r, a);
 	r = r + qualityHelper(r, b);
 	return r;
+}
+
+// a loop of 2 * STEPS operations whose sums all depend on the loop variable, and a helper that gets the same constant
+// from every caller
+constexpr int64_t SAME = 7;
+
+template <int STEPS>
+val<int64_t> unrolledLoop(val<int64_t> n) {
+	val<int64_t> r = 1;
+	for (val<int64_t> j = 0; j < n; j = j + 1) {
+		for (static_val<int> i = 0; i < STEPS; i++) {
+			r = r + j * i;
+		}
+	}
+	r = r + qualityHelper(r, val<int64_t>(SAME));
+	r = r + qualityHelper(r, val<int64_t>(SAME));
+	return r + qualityHelper(r, val<int64_t>(SAME));
+}
+
+template <int STEPS>
+int64_t unrolledLoopNative(int64_t n) {
+	uint64_t r = 1;
+	for (int64_t j = 0; j < n; ++j) {
+		for (int i = 0; i < STEPS; ++i) {
+			r += static_cast<uint64_t>(j * i);
+		}
+	}
+	for (int call = 0; call < 3; ++call) {
+		r += static_cast<uint64_t>(mixNative<LARGE>(static_cast<int64_t>(r), SAME));
+	}
+	return static_cast<int64_t>(r);
 }
 
 // recursive through its own handle
@@ -283,6 +315,26 @@ TEST_CASE("MLIR code: a large helper called from several places outside a loop i
 	const auto ir = llvmIR(function);
 	REQUIRE(callsOf(ir, "qualityHelper") == 3);
 	REQUIRE(defines(ir, "qualityHelper"));
+}
+
+TEST_CASE("MLIR code: a large loop is compiled without constant propagation between functions") {
+	// The range analysis of LLVM's IPSCCP is quadratic in such a loop (LLVMIROptimizer, `hasLargeLoop`). The pass shows
+	// in the helper: it replaces a parameter that is the same constant in every call, and the parameter goes.
+	auto engine = NautilusEngine(mlirOptions());
+	const auto twoParameters = [](const std::string& ir) {
+		REQUIRE(callsOf(ir, "qualityHelper") == 3);
+		return linesWith(ir, {"define ", "@qualityHelper(", "%0", "%1"}) == 1;
+	};
+	SECTION("a small loop") {
+		auto function = engine.registerFunction(unrolledLoop<20>);
+		REQUIRE(function(9) == unrolledLoopNative<20>(9));
+		REQUIRE_FALSE(twoParameters(llvmIR(function)));
+	}
+	SECTION("a large loop") {
+		auto function = engine.registerFunction(unrolledLoop<400>);
+		REQUIRE(function(9) == unrolledLoopNative<400>(9));
+		REQUIRE(twoParameters(llvmIR(function)));
+	}
 }
 
 TEST_CASE("MLIR code: recursive helpers called in a loop") {
