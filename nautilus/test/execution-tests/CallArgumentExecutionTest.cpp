@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -178,6 +179,8 @@ void everySpelling(val<int32_t> x, val<double*> out) {
 	out[slot++] = invoke<no_throw>(half, x);
 	out[slot++] = invoke<pure, no_throw>(half, x);
 	out[slot++] = invoke<pure>(halfNoexcept, x);
+	out[slot++] = invoke(std::function<double(double)>(half), x);
+	out[slot++] = invoke(readOnly, std::function<double(double)>(halfNoexcept), x);
 	out[slot++] = invoke<double, double>(half, x);
 	out[slot++] = invoke(+[](double d) { return d / 2; }, x);
 	auto callable = function(half);
@@ -195,13 +198,22 @@ void everySpelling(val<int32_t> x, val<double*> out) {
 TEST_CASE("Every way to call a function converts the arguments", "[call-argument]") {
 	testing::forEachBackend([](NautilusEngine& engine) {
 		auto f = engine.registerFunction(everySpelling);
-		std::array<double, 16> out {};
+		std::array<double, 18> out {};
 		f(3, out.data());
 		for (size_t i = 0; i < out.size(); ++i) {
 			CAPTURE(i);
 			CHECK(out[i] == 1.5);
 		}
 	});
+}
+
+TEST_CASE("A std::function without a function pointer cannot be invoked", "[call-argument]") {
+	int captured = 1;
+	std::function<int(int)> function = [captured](int x) {
+		return x + captured;
+	};
+	CHECK_THROWS_AS(invoke(function, val<int>(1)), std::invalid_argument);
+	CHECK_THROWS_AS(invoke(std::function<int(int)>(), val<int>(1)), std::invalid_argument);
 }
 
 // ---- literals, elements and constants -------------------------------------------------------------------------------

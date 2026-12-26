@@ -8,6 +8,7 @@
 #include "nautilus/val.hpp"
 #include "nautilus/val_ptr.hpp"
 #include <functional>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -117,6 +118,22 @@ private:
 	R (*fnptr)(FunctionArguments...);
 };
 
+namespace details {
+/// The function a std::function holds. A call is recorded with an address, which a lambda or another functor in a
+/// std::function does not have.
+template <typename R, typename... Arguments>
+auto wrappedFunction(const std::function<R(Arguments...)>& function) -> R (*)(Arguments...) {
+	if (auto* const* pointer = function.template target<R (*)(Arguments...)>()) {
+		return *pointer;
+	}
+	if (auto* const* pointer = function.template target<R (*)(Arguments...) noexcept>()) {
+		return *pointer;
+	}
+	throw std::invalid_argument("invoke() calls a std::function only if it holds a function pointer; pass a lambda "
+	                            "without captures as +[](...) {...}");
+}
+} // namespace details
+
 /// `invoke<no_throw>(fn, args...)`, `invoke<pure, no_throw>(fn, args...)`: a call with declared effects
 /// (nautilus/effects.hpp). The declarations take precedence over what is inferred, and a callee that is not
 /// `noexcept` but declared `no_throw` is called without exception handling.
@@ -152,7 +169,7 @@ auto invoke(R (*fnptr)(FunctionArguments...), ValueArguments&&... args) {
 
 template <typename R, typename... FunctionArguments, typename... ValueArguments>
 auto invoke(std::function<R(FunctionArguments...)> func, ValueArguments&&... args) {
-	auto fnptr = func.template target<R(FunctionArguments...)>();
+	auto fnptr = details::wrappedFunction(func);
 	return CallableRuntimeFunction<R, false, FunctionArguments...>(fnptr)(std::forward<ValueArguments>(args)...);
 }
 
@@ -178,7 +195,7 @@ auto invoke(const FunctionAttributes fnAttrs, R (*fnptr)(FunctionArguments...), 
 
 template <typename R, typename... FunctionArguments, typename... ValueArguments>
 auto invoke(const FunctionAttributes fnAttrs, std::function<R(FunctionArguments...)> func, ValueArguments&&... args) {
-	auto fnptr = func.template target<R(FunctionArguments...)>();
+	auto fnptr = details::wrappedFunction(func);
 	return CallableRuntimeFunction<R, false, FunctionArguments...>(fnptr,
 	                                                               fnAttrs)(std::forward<ValueArguments>(args)...);
 }

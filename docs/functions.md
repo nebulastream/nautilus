@@ -39,6 +39,8 @@ val<double> halves(val<int32_t> x) {
 }
 ```
 
+A `std::function` can be passed only if it holds a function pointer; `invoke()` throws `std::invalid_argument` otherwise.
+
 ## Void Functions
 
 Functions that return `void` can also be called with `invoke()`:
