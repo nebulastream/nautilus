@@ -59,9 +59,10 @@ T wrappingSub(T a, T b) {
 	return static_cast<T>(static_cast<U>(a) - static_cast<U>(b));
 }
 
+/// For unsigned types too: C++ promotes a uint16_t to int, which a product of two overflows.
 template <typename T>
 T wrappingMul(T a, T b) {
-	using U = std::make_unsigned_t<T>;
+	using U = std::make_unsigned_t<std::common_type_t<T, unsigned>>;
 	return static_cast<T>(static_cast<U>(a) * static_cast<U>(b));
 }
 
@@ -380,10 +381,8 @@ T nativeBinary(Kind kind, T l, T r) {
 	case Kind::Mul:
 		if constexpr (std::is_floating_point_v<T>) {
 			return static_cast<T>(l * r);
-		} else if constexpr (std::is_signed_v<T>) {
-			return wrappingMul<T>(l, r);
 		} else {
-			return static_cast<T>(l * r);
+			return wrappingMul<T>(l, r);
 		}
 	case Kind::Div:
 		if constexpr (std::is_floating_point_v<T>) {
