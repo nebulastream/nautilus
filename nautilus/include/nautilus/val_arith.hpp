@@ -129,6 +129,12 @@ public:
 		return *this;
 	}
 
+	/// Assignment of a static_val: that of its value, converted to ValueType as in C++.
+	template <typename OtherType>
+	val<ValueType>& operator=(const static_val<OtherType>& other) {
+		return *this = val<ValueType>(static_cast<ValueType>(static_cast<OtherType>(other)));
+	}
+
 	/// Type conversion operator. Casts to compatible arithmetic types with tracing.
 	template <typename OtherType>
 	    requires std::is_convertible_v<ValueType, OtherType>

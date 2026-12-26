@@ -12,6 +12,29 @@ namespace nautilus {
 
 template <typename T>
     requires std::is_integral_v<T>
+class static_val;
+
+namespace details {
+
+/// The native type a value known at trace time has: T for a static_val<T>, an arithmetic type for itself.
+template <typename T>
+struct static_operand {
+	using type = T;
+};
+template <typename T>
+struct static_operand<static_val<T>> {
+	using type = T;
+};
+template <typename T>
+using static_operand_t = typename static_operand<T>::type;
+
+template <typename T>
+concept is_static_operand = std::is_arithmetic_v<static_operand_t<T>>;
+
+} // namespace details
+
+template <typename T>
+    requires std::is_integral_v<T>
 class alignas(64) static_val {
 public:
 	using raw_type = T;
@@ -90,12 +113,12 @@ public:
 		return value;
 	}
 
-	const T& operator=(const T& t) {
+	static_val& operator=(const T& t) {
 		value = t;
-		return t;
+		return *this;
 	}
 
-	const auto& operator++() {
+	static_val& operator++() {
 		++value;
 		return *this;
 	}
@@ -106,7 +129,7 @@ public:
 		return temp;
 	}
 
-	auto& operator--() {
+	static_val& operator--() {
 		--value;
 		return *this;
 	}
@@ -117,30 +140,40 @@ public:
 		return temp;
 	}
 
-	bool operator<(const T& other) const {
-		return value < other;
-	}
-	bool operator<=(const T& other) const {
-		return value <= other;
-	}
-	bool operator>=(const T& other) const {
-		return value >= other;
-	}
-	bool operator==(const T& other) const {
-		return value == other;
-	}
-	bool operator!=(const T& other) const {
-		return value != other;
-	}
-	bool operator>(const T& other) const {
-		return value > other;
+	// There are no binary operators here: every one of them is the operator of the language on the converted value,
+	// with the promotions and the result type that T itself has. A member `operator<(const T&)` next to them made
+	// `static_val<int64_t> < 9` ambiguous, and one that converted its right operand to T truncated it.
+
+	// The exception: `static_val<bool> == true` would be ambiguous between the operator of the language and those of a
+	// val<bool>, to which both operands convert too.
+	template <typename Arg>
+	    requires(std::is_same_v<T, bool> && details::is_static_operand<Arg>)
+	friend bool operator==(const static_val& left, const Arg& right) {
+		return left.value == static_cast<details::static_operand_t<Arg>>(right);
 	}
 
-	template <typename Arg>
-	    requires std::is_integral_v<Arg>
-	T operator+(const Arg& other) const {
-		return value + static_cast<T>(other);
+	// Compound assignments, with a native value or a static_val of any type. The result is converted to T, as in C++.
+	// There is none for a val: its value is not known when the trace is recorded.
+#define NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT(OP)                                                                    \
+	template <typename Arg>                                                                                            \
+	    requires(details::is_static_operand<Arg> && requires(T l, details::static_operand_t<Arg> r) { l OP r; })       \
+	static_val& operator OP## = (const Arg& other) {                                                                   \
+		value = static_cast<T>(value OP static_cast<details::static_operand_t<Arg>>(other));                           \
+		return *this;                                                                                                  \
 	}
+
+	NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT(+)
+	NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT(-)
+	NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT(*)
+	NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT(/)
+	NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT(%)
+	NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT(&)
+	NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT(|)
+	NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT(^)
+	NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT(<<)
+	NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT(>>)
+
+#undef NAUTILUS_STATIC_VAL_COMPOUND_ASSIGNMENT
 
 private:
 	T value {};

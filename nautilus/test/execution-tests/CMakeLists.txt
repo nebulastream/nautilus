@@ -50,6 +50,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         SelectExecutionTest.cpp
         StackAlignmentTest.cpp
         ShiftExecutionTest.cpp
+        StaticValExecutionTest.cpp
 )
 
 if (ENABLE_TBC_BACKEND)
