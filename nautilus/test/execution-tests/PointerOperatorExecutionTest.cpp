@@ -106,10 +106,6 @@ void checkOffsets() {
 			CHECK(out[8] == forward);
 			CHECK(out[10] == forward);
 			CHECK(out[12] == base);
-			if (std::is_same_v<Index, int32_t> && index == std::numeric_limits<Index>::min()) {
-				// `p - i` negates the index in its own type, where -INT32_MIN wraps back to INT32_MIN
-				continue;
-			}
 			const auto backward = movedBy(&object, size_t {0} - count);
 			CHECK(out[2] == backward);
 			CHECK(out[4] == backward);

@@ -981,15 +981,13 @@ val<ValueType> inline operator+(IndexType&& offset, const val<ValueType>& right)
 }
 
 namespace details {
-/// Negated element count of a traced offset, for `ptr - offset`. For an `unsigned int` offset, `0 - offset` stays
-/// `unsigned int`, so it wraps at 32 bits: `0 - 2u` is `2^32 - 2`, which ptrAdd then zero-extends, moving the pointer
-/// forward by almost 2^32 elements. Such an offset is widened to size_t before the negation, as the built-in
-/// `ptr - 2u` and ptrAddStatic do. Every other offset is negated as is: a signed one stays signed and is sign-extended
-/// by ptrAdd, and an unsigned one at least as wide as size_t already wraps at the pointer's width.
+/// Negated element count of a traced offset, for `ptr - offset`. An offset narrower than a pointer is widened first, as
+/// the built-in `ptr - 2u` and ptrAddStatic do: negated in its own type, an `unsigned int` wraps at 32 bits and moves
+/// the pointer forward by almost 2^32 elements, and INT_MIN stays what it is. The conversion to size_t keeps the sign.
 template <is_integral_val IndexType>
 auto inline negatedPtrOffset(const IndexType& offset) {
 	using Promoted = decltype(+std::declval<typename IndexType::basic_type>());
-	if constexpr (std::is_unsigned_v<Promoted> && sizeof(Promoted) < sizeof(size_t)) {
+	if constexpr (sizeof(Promoted) < sizeof(size_t)) {
 		return size_t {0} - cast_value<const IndexType&, size_t>(offset);
 	} else {
 		return 0 - offset;
