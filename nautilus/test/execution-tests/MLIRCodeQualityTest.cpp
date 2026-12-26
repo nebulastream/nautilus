@@ -436,7 +436,7 @@ TEST_CASE("MLIR code: a saturating conversion in a vectorized loop") {
 
 namespace {
 
-// labs is exported from the C library, so dladdr can name it
+// labs is exported from the C library, so dladdr can name it: by any of the aliases at its address, e.g. imaxabs
 val<long> callsExportedFunction(val<long> x) {
 	return invoke(::labs, x);
 }
@@ -466,7 +466,10 @@ TEST_CASE("MLIR names native callees only when the module is inspected") {
 	CHECK(function(-5) == 5);
 	const auto ir = llvmIR(function, "before_llvm_optimization");
 	INFO(ir);
-	CHECK((callsOf(ir, "labs") == 1) == testCase.resolved);
+	// the names the lowering makes up: from the address, or normalized
+	const auto generated = linesWith(ir, {"call ", "@nautilus_ext_"}) + linesWith(ir, {"call ", "@runtimeFunc"});
+	CHECK(linesWith(ir, {"call ", "@"}) == 1);
+	CHECK(generated == (testCase.resolved ? 0 : 1));
 }
 
 } // namespace nautilus::engine
