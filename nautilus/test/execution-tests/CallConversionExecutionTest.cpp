@@ -194,6 +194,48 @@ TEST_CASE("Recursion with converted arguments", "[call-argument][nautilus-functi
 	});
 }
 
+// ---- getFuncPtr -----------------------------------------------------------------------------------------------------
+
+namespace {
+
+val<int32_t> addOne(val<int32_t> x) {
+	return x + 1;
+}
+val<int32_t> addTwo(val<int32_t> x) {
+	return x + 2;
+}
+auto addOneFunction = NautilusFunction {"conversion_add_one", addOne};
+auto addTwoFunction = NautilusFunction {"conversion_add_two", addTwo};
+
+int32_t applyBoth(int32_t (*f)(int32_t), int32_t (*g)(int32_t), int16_t x) {
+	return f(x) * 1000 + g(x);
+}
+
+} // namespace
+
+TEST_CASE("Function pointers of two NautilusFunctions with one type", "[call-argument][nautilus-function]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		auto f = engine.registerFunction(+[](val<int64_t> x) {
+			auto one = addOneFunction.getFuncPtr();
+			auto two = addTwoFunction.getFuncPtr();
+			return static_cast<val<int64_t>>(invoke(applyBoth, one, two, x)) * 100 + one(x) + two(x);
+		});
+		CHECK(f(65536 + 5) == 600700 + 65542 + 65543);
+	});
+}
+
+TEST_CASE("A function pointer lasts as long as its NautilusFunction", "[call-argument][nautilus-function]") {
+	for (int round = 0; round < 200; ++round) {
+		// more functions of one type than can have a pointer at a time
+		NautilusFunction one {"conversion_local", addOne};
+		NautilusFunction two {"conversion_local", addTwo};
+		CHECK(applyBoth(nautilus::details::RawValueResolver<int32_t (*)(int32_t)>::getRawValue(one.getFuncPtr()),
+		                nautilus::details::RawValueResolver<int32_t (*)(int32_t)>::getRawValue(two.getFuncPtr()),
+		                1) == 2003);
+		CHECK(static_cast<bool>(one.getFuncPtr() == one.getFuncPtr()));
+	}
+}
+
 // ---- member functions -----------------------------------------------------------------------------------------------
 
 namespace {

@@ -349,7 +349,7 @@ val<int32_t> useFuncPtr(val<int32_t> a, val<int32_t> b) {
 }
 ```
 
-During tracing, `getFuncPtr()` emits a `FUNC_ADDR` operation that registers the function for compilation. Outside tracing, it JIT-compiles the function on demand, caches the result, and returns the compiled pointer.
+During tracing, `getFuncPtr()` emits a `FUNC_ADDR` operation that registers the function for compilation. Outside tracing, it returns a pointer that runs the function in the interpreter. That pointer is valid as long as the `NautilusFunction` is, and at most 64 functions of one C++ type (for example, those that wrap a function pointer of one signature) can have one at a time.
 
 ### Important Constraints
 

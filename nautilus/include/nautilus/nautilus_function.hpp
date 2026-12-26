@@ -7,9 +7,12 @@
 #include "nautilus/effects.hpp"                 // declare<...>
 #include "nautilus/function.hpp"                // getArgumentReferences
 #include "nautilus/val_func.hpp"                // val<R(*)(Args...)>
+#include <array>
+#include <atomic>
 #include <functional> // std::invoke
 #include <optional>
 #include <source_location>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <type_traits> // std::is_void_v, std::invoke_result_t
@@ -155,7 +158,12 @@ public:
 	NautilusFunction(NautilusFunction&&) = delete;
 	NautilusFunction& operator=(NautilusFunction&&) = delete;
 
-public:
+	~NautilusFunction() {
+		if (trampolineSlot_ != nullptr) {
+			trampolineSlot_->store(nullptr);
+		}
+	}
+
 	/// Declares what every call of this function does (nautilus/effects.hpp): `fn.declare<pure, no_throw>()`. A
 	/// declaration takes precedence over what the conversion infers from the body (a wrong one is undefined,
 	/// docs/plans/nautilus-0.4/06-semantics.md §3.3). Declare before the first call is traced.
@@ -183,7 +191,8 @@ public:
 
 	/// Returns a val wrapping the compiled function pointer for this NautilusFunction.
 	/// During tracing: emits a FUNC_ADDR operation that registers the function for compilation.
-	/// Outside tracing: JIT-compiles the function on demand and returns the compiled pointer.
+	/// Outside tracing: returns a pointer to a trampoline that runs the function, valid as long as this object is. At
+	/// most 64 functions of one type F can have one at a time.
 	auto getFuncPtr() {
 		using RawFuncPtr = nautilus_raw_func_ptr_t<F>;
 #ifdef ENABLE_TRACING
@@ -192,12 +201,20 @@ public:
 			return val<RawFuncPtr>(resultRef);
 		}
 #endif
-		// Non-tracing path: JIT-compile on demand and cache.
-		if (!compiledFuncPtr_) {
-			// Without tracing, create a trampoline that forwards to f_ directly.
-			// NautilusFunction is non-copyable/non-movable, so the address is stable.
-			TrampolineHelper<RawFuncPtr>::fn = &f_;
-			compiledFuncPtr_ = reinterpret_cast<void*>(&TrampolineHelper<RawFuncPtr>::call);
+		// NautilusFunction is non-copyable/non-movable, so the address the trampoline is given is stable.
+		if (compiledFuncPtr_ == nullptr) {
+			using Trampolines = TrampolineHelper<RawFuncPtr>;
+			for (size_t slot = 0; slot < TrampolineCount; ++slot) {
+				F* unused = nullptr;
+				if (Trampolines::functions[slot].compare_exchange_strong(unused, &f_)) {
+					trampolineSlot_ = &Trampolines::functions[slot];
+					compiledFuncPtr_ = reinterpret_cast<void*>(Trampolines::trampolines[slot]);
+					break;
+				}
+			}
+			if (compiledFuncPtr_ == nullptr) {
+				throw std::runtime_error("getFuncPtr() of '" + name() + "': too many functions of one type");
+			}
 		}
 		return val<RawFuncPtr>(reinterpret_cast<RawFuncPtr>(compiledFuncPtr_));
 	}
@@ -241,22 +258,36 @@ private:
 	}
 #endif
 
-	// Trampoline for non-tracing mode: a static function pointer that forwards
-	// raw arguments to f_ via val<T> implicit conversions.
+	/// The function pointers of the non-tracing mode: static functions that forward raw arguments to an f_ via the
+	/// implicit conversions of val<T>. A function pointer has no room for the object it belongs to, and the functions
+	/// of several objects have one type F (any two with the same signature that wrap a function pointer), so each
+	/// object takes a trampoline of its own.
+	static constexpr size_t TrampolineCount = 64;
+
 	template <typename RawFP>
 	struct TrampolineHelper;
 
 	template <typename Ret, typename... RawArgs>
 	struct TrampolineHelper<Ret (*)(RawArgs...)> {
-		static inline F* fn = nullptr;
-		static Ret call(RawArgs... args) {
+		static inline std::array<std::atomic<F*>, TrampolineCount> functions {};
+
+		static Ret run(F& function, RawArgs... args) {
 			if constexpr (std::is_void_v<Ret>) {
-				details::callAsFunction([&]() { std::invoke(*fn, make_value(args)...); });
+				details::callAsFunction([&]() { std::invoke(function, make_value(args)...); });
 			} else {
 				return details::RawValueResolver<Ret>::getRawValue(
-				    details::callAsFunction([&]() { return std::invoke(*fn, make_value(args)...); }));
+				    details::callAsFunction([&]() { return std::invoke(function, make_value(args)...); }));
 			}
 		}
+
+		template <size_t Slot>
+		static Ret trampoline(RawArgs... args) {
+			return run(*functions[Slot].load(std::memory_order_relaxed), args...);
+		}
+
+		static constexpr auto trampolines = []<size_t... Slots>(std::index_sequence<Slots...>) {
+			return std::array<Ret (*)(RawArgs...), TrampolineCount> {&trampoline<Slots>...};
+		}(std::make_index_sequence<TrampolineCount> {});
 	};
 
 protected:
@@ -270,6 +301,7 @@ private:
 	std::function<void()> fwrapper;
 #endif
 	void* compiledFuncPtr_ = nullptr;
+	std::atomic<F*>* trampolineSlot_ = nullptr;
 };
 
 // CTAD helper (so you can write NautilusFunction{"name", callable};)
