@@ -229,7 +229,7 @@ public:
 	        CompilationStatistics* statistics, const AsmJitIntrinsicManager& intrinsics,
 	        const nirbackend::HostEnvironment& host)
 	    : m_(module), cc(&code), intrinsics_(intrinsics), host_(host), statistics_(statistics),
-	      extensions_(module, cc, *this, options) {
+	      extensions_(module, cc, *this, options), bmi2_(code.cpuFeatures().x86().hasBMI2()) {
 		if (CodeMarks::wanted(options)) {
 			marks_.attach(cc);
 		}
@@ -345,6 +345,7 @@ private:
 	const nirbackend::HostEnvironment& host_;
 	CompilationStatistics* statistics_;
 	ModuleExtensions extensions_;
+	const bool bmi2_; ///< shifts by a register other than cl, and into another register
 
 	CodeMarks marks_;
 	std::vector<FuncNode*> nodes_;
@@ -1830,8 +1831,11 @@ private:
 		const bool isLeft = op == N::Shl;
 		const bool isUnsigned = !isLeft && (inst.flags & 1) != 0;
 		// a right shift pulls the bits above the width down, so the value is extended to the width of the shift first
+		const auto count = constOf(inst.b);
+		const bool threeOperands = bmi2_ && !count.has_value();
 		bool reused = false;
 		Gp d = destGp(id, inst.a, &reused);
+		Gp source = d;
 		if (!isLeft && bits < 32) {
 			const auto src = gp(inst.a);
 			if (isUnsigned) {
@@ -1839,15 +1843,17 @@ private:
 			} else {
 				bits == 8 ? cc.movsx(d.r32(), src.r8()) : cc.movsx(d.r32(), src.r16());
 			}
+		} else if (threeOperands) {
+			source = gp(inst.a);
 		} else if (!reused) {
 			cc.mov(d, gp(inst.a));
 		}
 		const auto dv = view(d, ow);
-		if (const auto c = constOf(inst.b)) {
+		if (count.has_value()) {
 			// the amount is taken modulo the width (D10)
-			const auto count = static_cast<uint32_t>(*c & (bits - 1));
-			if (count != 0) {
-				isLeft ? cc.shl(dv, count) : isUnsigned ? cc.shr(dv, count) : cc.sar(dv, count);
+			const auto amount = static_cast<uint32_t>(*count & (bits - 1));
+			if (amount != 0) {
+				isLeft ? cc.shl(dv, amount) : isUnsigned ? cc.shr(dv, amount) : cc.sar(dv, amount);
 				++foldedImmediates_;
 				if (isUnsigned && bits < 64) {
 					F().extended[id] = kSignExtended | kZeroExtended; // (a zero came in at the top)
@@ -1863,6 +1869,15 @@ private:
 				amount = masked.r64();
 			}
 			// x86 masks the count of 32- and 64-bit shifts by itself (mod 32, mod 64), as the width of the value
+			if (threeOperands) {
+				// any register holds the amount: a shift by cl moves whatever is in rcx away, and takes two cycles
+				const auto sv = view(source, ow), av = view(amount, ow);
+				isLeft ? cc.shlx(dv, sv, av) : isUnsigned ? cc.shrx(dv, sv, av) : cc.sarx(dv, sv, av);
+				if (isLeft) {
+					narrowResult(d, t);
+				}
+				return;
+			}
 			isLeft ? cc.shl(dv, amount.r8()) : isUnsigned ? cc.shr(dv, amount.r8()) : cc.sar(dv, amount.r8());
 		}
 		if (isLeft) {
