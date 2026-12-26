@@ -10,8 +10,6 @@ self.MonacoEnvironment = {
 	getWorker: () => new EditorWorker(),
 };
 
-const IR_TYPES = ['i8', 'i16', 'i32', 'i64', 'ui8', 'ui16', 'ui32', 'ui64', 'f32', 'f64', 'bool', 'ptr', 'void'];
-
 let registered = false;
 
 export function registerLanguages(): void {
@@ -20,80 +18,54 @@ export function registerLanguages(): void {
 	}
 	registered = true;
 
-	// --- Nautilus IR (.nautilus / .ir dumps) ---
+	// --- NIR (.nir dumps), 13-nir-spec.md §9 ---
 	monaco.languages.register({ id: 'nautilus-ir' });
 	monaco.languages.setMonarchTokensProvider('nautilus-ir', {
 		defaultToken: '',
+		keywords: [
+			...['nir', 'module', 'extension', 'import', 'pointer', 'binding', 'data', 'callee', 'location', 'region'],
+			...['func', 'export', 'pressa', 'pad', 'attr', 'debug', 'unwind', 'cleanup', 'caller', 'resume'],
+			...['br', 'condbr', 'ret', 'call', 'call.indirect', 'load', 'store', 'alloca', 'assign', 'var', 'select'],
+			...['add', 'sub', 'mul', 'fneg', 'and', 'or', 'not', 'band', 'bor', 'bxor', 'bnot', 'shl'],
+			...['funcaddr', 'bind.addr', 'data.addr', 'ptr.const', 'null', 'true', 'false'],
+		],
+		modifiers: [
+			...['internal', 'external', 'imported', 'intrinsic', 'thunk', 'destructor', 'address', 'payload'],
+			...['local', 'symbol', 'image', 'audited', 'raw', 'zext', 'sext', 'align', 'size', 'prob', 'flags'],
+		],
 		tokenizer: {
 			root: [
-				[/\/\/.*$/, 'comment'],
-				// Source-location trailer, emitted with dump.sourceLocations.
 				[/;.*$/, 'comment'],
-				// An internal callee is spelled by name; the negative lookahead
-				// keeps `func_*` out of this rule so the withheld-native form
-				// below owns it whole.
-				[
-					/\b(call|func_addr)(\s+)([A-Za-z_][A-Za-z0-9_]*)(?![*\w])/,
-					['keyword', 'white', 'entity.name.function'],
-				],
-				[
-					/\b(nautilus|declare|external|intrinsic|exception_region|br|if|return|store|load|call|alloca|func_addr|cast_to)\b/,
-					'keyword',
-				],
-				// Function attributes derived by FunctionAttributeInferencePass.
-				[/\b(readnone|readonly|writeonly|willreturn|nounwind)\b/, 'attribute.name'],
-				[new RegExp(`\\b(${IR_TYPES.join('|')})\\b`), 'type'],
-				[/\bBlock_\d+\b/, 'type.identifier'],
-				// Landing pads: `pad_N:` headers and the `-> pad_N` unwind link.
-				[/\bpad_\d+\b/, 'type.identifier'],
-				[/\$\d+/, 'variable.name'],
-				// A native callee is spelled `func_*`, disambiguated by the
-				// function-table id its declaration carries (`func_*#3`).
-				[/\bfunc_\*(#\d+)?/, 'entity.name.function'],
-				[/\bfunc_[A-Za-z0-9_]*\b/, 'entity.name.function'],
-				[/-?\d+\.\d+/, 'number.float'],
-				[/#?-?\d+/, 'number'],
-				[/->/, 'delimiter'],
-				[/[=?:(){}[\],]/, 'delimiter'],
-				[/[A-Za-z_][A-Za-z0-9_]*(?=\s*\()/, 'entity.name.function'],
-			],
-		},
-	});
-
-	// --- Execution trace (.trace dumps) ---
-	monaco.languages.register({ id: 'nautilus-trace' });
-	monaco.languages.setMonarchTokensProvider('nautilus-trace', {
-		defaultToken: '',
-		tokenizer: {
-			root: [
-				[/\/\/.*$/, 'comment'],
-				// Per-function section header emitted by TraceModule::toString().
-				[/^[A-Z0-9_]+:$/, 'entity.name.function'],
-				// Block references: the header `B0(...)` and the targets a JMP
-				// or CMP names mid-line.
-				[/\bB\d+\b/, 'type.identifier'],
-				[/\bBlock_?\d+\b/, 'type.identifier'],
-				// Block annotation from ExecutionTrace's block formatter.
-				[/\bControlFlowMerge\b/, 'attribute.name'],
-				// nautilus::tracing::Op, in enum order (Operations.hpp). The
-				// _WITH_EXCEPTION_HANDLING variants must precede their plain
-				// forms so the longer name wins.
-				[
-					/\b(JMP|CMP|RETURN|ASSIGN|CONST|CAST|FREE|INDIRECT_CALL_WITH_EXCEPTION_HANDLING|INDIRECT_CALL|CALL_WITH_EXCEPTION_HANDLING|CALL|LOAD|STORE|EQ|NEQ|LTE|LT|GTE|GT|NOT|AND|OR|ADD|MUL|DIV|SUB|MOD|LSH|RSH|BOR|BXOR|BAND|NEGATE|SELECT|ALLOCA|FUNC_ADDR)\b/,
-					'keyword',
-				],
-				// Cleanup list on a potentially-throwing call.
-				[/\bunwind\b/, 'keyword'],
-				[new RegExp(`\\b(${IR_TYPES.join('|')})\\b`), 'type'],
-				// Callee spellings: withheld native (`func_*`), destructor
-				// (`dtor_*`), or an internal function's own name.
-				[/\b(func_\*|dtor_\*)/, 'entity.name.function'],
-				[/\$\d+|T\d+/, 'variable.name'],
-				// An internal callee is spelled by name: `CALL $3 add($1,$2)`.
-				[/[A-Za-z_][A-Za-z0-9_]*(?=\s*\()/, 'entity.name.function'],
-				[/-?\d+\.\d+/, 'number.float'],
+				// Function names, bare or quoted: @run, @"lib.math::hash".
+				[/@"(?:[^"\\]|\\.)*"/, 'entity.name.function'],
+				[/@[A-Za-z_$][\w$.]*/, 'entity.name.function'],
+				[/x?"(?:[^"\\]|\\.)*"/, 'string'],
+				[/%\d+/, 'variable.name'],
+				[/\^b\d+/, 'type.identifier'],
+				// Entries of the module tables: callees, pointers, imports, …
+				[/#[a-z]\d+/, 'constant'],
+				// Extension types of plugins: !simd.vec<f32,8>.
+				[/![A-Za-z_][\w.]*(?:<[^\s()]*>)?/, 'type'],
+				[/(attrs)(\()([^)]*)(\))/, ['keyword', 'delimiter', 'attribute.name', 'delimiter']],
+				[/-?0x[0-9a-fA-F]+/, 'number'],
+				[/-?(?:nan|inf)\b/, 'number.float'],
+				[/-?\d+(?:\.\d+(?:e[+-]?\d+)?|e[+-]?\d+)/, 'number.float'],
 				[/-?\d+/, 'number'],
-				[/[[\]()]/, 'delimiter'],
+				// Mnemonics contain dots; one that is not of the core belongs to
+				// an extension.
+				[
+					/[A-Za-z_]\w*(?:\.\w+)*/,
+					{
+						cases: {
+							'@keywords': 'keyword',
+							'(?:(?:div|rem)(?:\\.[su])?(?:\\.checked)?|shr\\.[su]|(?:cmp|cast)\\.[a-z.]+)': 'keyword',
+							'@modifiers': 'attribute.name',
+							'i8|i16|i32|i64|f32|f64|bool|ptr|void': 'type',
+							'@default': 'entity.name.function',
+						},
+					},
+				],
+				[/->|::|[=:(){}[\],+]/, 'delimiter'],
 			],
 		},
 	});

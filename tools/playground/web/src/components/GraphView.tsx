@@ -20,13 +20,13 @@ mermaid.initialize({
 let renderCounter = 0;
 
 interface GraphViewProps {
-	/** The IR-bearing stage to render; the stage bar drives which one is shown. */
+	/** The NIR stage to render; the stage bar drives which one is shown. */
 	stage: Stage;
 }
 
 /**
- * Renders a control-flow graph for ANY IR-bearing stage by parsing the IR
- * text client-side with the vscode-nautilus-ir parser and synthesizing
+ * Renders a control-flow graph for ANY NIR stage by parsing its text
+ * client-side with the vscode-nautilus-ir parser and synthesizing
  * Mermaid via cfgFor — this covers every per-pass snapshot, not just the
  * single stage the engine's own dump.graph option would export.
  */

@@ -15,10 +15,7 @@ export interface AgentOutcome {
 /** Maps a stage to the Monaco language id the frontend highlights it with. */
 function langFor(key: string, ext: string): string {
 	switch (ext) {
-		case 'trace':
-			return 'nautilus-trace';
-		case 'nautilus':
-		case 'ir':
+		case 'nir':
 			return 'nautilus-ir';
 		case 'mermaid':
 			return 'mermaid';

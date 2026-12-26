@@ -4,25 +4,21 @@ A Godbolt-style web UI for exploring the Nautilus compilation pipeline. Users
 write a Nautilus module (real `val<T>` C++ code with multiple functions), hit
 **Compile**, and inspect every stage:
 
-- the **execution trace** captured while the traced functions run once,
-- the trace **after SSA construction**,
-- the **IR** right after trace-to-IR conversion,
-- the IR **after each optimization pass** (constant folding, algebraic
-  simplification, branch folding, empty-block elimination, block merging,
-  DCE, block-argument pruning, plus the opt-in LICM/CSE/strength-reduction),
-  and after the two terminal passes — no-throw inference and exception-region
-  preparation,
-- an interactive **control-flow graph** for any IR-bearing stage, landing pads
+- the **traced NIR** (pre-SSA), recorded while the functions run once,
+- the **NIR after the conversion to SSA**, which already folds constants and
+  branches and removes duplicates and dead code,
+- the NIR **after each optimization pass** that changed the module. No pass
+  runs by default; loop-invariant code motion and strength reduction are
+  opt-in,
+- the NIR **after legalization**, if the module has extension operations the
+  backend lowers,
+- an interactive **control-flow graph** for any NIR stage, landing pads
   included,
-- and the **final backend code**: MLIR + LLVM IR, generated C, bytecode,
-  tiered bytecode, or AsmJit assembly.
+- and the **final backend code**: MLIR + LLVM IR, generated C, tiered
+  bytecode, or AsmJit assembly.
 
-Everything the pipeline prints today is rendered as such: the module's
-`declare` region and the function attributes `FunctionAttributeInferencePass`
-derives, `alloca[N]` / `func_addr` / indirect calls, the trace's
-`CALL_WITH_EXCEPTION_HANDLING` with its `unwind[...]` destructor list, and the
-`-> pad_N` links into a function's `exception_region:` section. See
-`docs/exception_handling.md` for what the exception-handling dialect means; the
+The NIR text form is specified in `docs/plans/nautilus-0.4/13-nir-spec.md` §9.
+See `docs/exception_handling.md` for how calls that throw run destructors; the
 "Exception handling & landing pads" example is the shortest way to see it.
 
 The "Passes & debug" menu also has an opt-in **DWARF debug info** toggle
@@ -31,8 +27,7 @@ MLIR/LLVM IR stages show the `!dbg`/`llvm.dbg.value` annotations the backend
 emits when debug info is on.
 
 Nautilus itself needs **zero changes** — everything is driven through the
-engine's existing options (`dump.all`, `ir.dumpAfterEachPass`,
-`engine.backend`, …).
+engine's existing options (`dump.all`, `engine.backend`, …).
 
 ## Architecture
 
@@ -44,7 +39,7 @@ browser ──> Caddy ──> API server (Node/Fastify)        tools/playground/
                  (one per compile job)
                    1. clang++ user_module.cpp   (PCH-accelerated)
                    2. link with prebuilt driver + libplayground_core.so
-                   3. run driver: trace → SSA → IR → passes → backend
+                   3. run driver: trace → SSA → passes → backend
                       with every dump enabled → /out/manifest.json
                           │
                           ▼
@@ -57,32 +52,30 @@ Key design points:
 - **User-code contract**: the user writes one translation unit defining
   `void playground_register(nautilus::engine::NautilusModule&)` — the exact
   module API from `example/src/DemoModules.cpp`, minus the engine
-  boilerplate. All registered functions share one trace, one IR graph, and
-  one optimization run.
+  boilerplate. All registered functions are one NIR module and share one
+  optimization run.
 - **Runner image** (`runner/Dockerfile.runner`) bakes in the expensive work
-  once: the full nautilus build with all five backends (the MLIR toolchain
+  once: the full nautilus build with every backend (the MLIR toolchain
   tarball downloads at image-build time), pre-linked into
   `libplayground_core.so`, plus a precompiled header for the public API.
   A request only compiles the user TU (~1–3 s with the PCH), links one
   object, and runs the driver once.
-- **Stage capture**: the driver enables `dump.all` + `ir.dumpAfterEachPass`,
-  compiles, then scans `$TMPDIR/dump/*/` (one compile produces two dump
-  directories — frontend and backend — each with its own compilation-unit
-  id) and writes a single `manifest.json`. Per-pass dumps are only written
-  when a pass changed the IR and show the state after the last fixed-point
-  iteration in which it fired; the UI labels them accordingly.
-- **Graph view**: the React app reuses the IR parser and Mermaid CFG builder
+- **Stage capture**: the driver enables `dump.all`, compiles, then scans
+  `$TMPDIR/dump/*/` and writes a single `manifest.json`. A pass has one dump
+  per round in which it changed the module, numbered in their order; the UI
+  shows each as a diff against the stage before it.
+- **Graph view**: the React app reuses the NIR parser and Mermaid CFG builder
   from `tools/vscode-nautilus-ir` (via a ~50-line `vscode` shim aliased in
-  Vite), so a CFG can be rendered for *every* IR stage client-side — more
-  than the engine's own `dump.graph` provides. Landing pads are drawn as
-  detached nodes joined by dotted `unwind` edges, since they are off the
-  normal control-flow path.
-- **Keeping up with the dialect**: the IR and trace formats are defined by
-  `IRGraph.cpp` and `ExecutionTrace.cpp`. When they change, the parser
-  (`tools/vscode-nautilus-ir/src/parser.ts`), its TextMate grammar, and the
-  playground's mirrored Monarch grammars in `web/src/monaco/languages.ts` all
-  need the same update; the stage table in `runner/manifest.hpp` needs a row
-  per new pass that can dump.
+  Vite), so a CFG can be rendered for *every* NIR stage client-side — more
+  than the engine's own `dump.graph` provides. Landing pads are
+  joined by dotted `unwind` edges, since they are off the normal control-flow
+  path.
+- **Keeping up with the text form**: when `nautilus/src/nautilus/nir/Printer.cpp`
+  or `Opcodes.def` changes, the parser (`tools/vscode-nautilus-ir/src/parser.ts`,
+  tested by `npm test` there), its TextMate grammar, and the playground's Monarch
+  grammar in `web/src/monaco/languages.ts` need the same update; the stage table
+  in `runner/manifest.hpp` needs a row per new `dump.*` stage. The dumps of new
+  passes need none.
 
 ## Threat model & sandboxing
 
@@ -229,9 +222,6 @@ the time limit. For example, to compare two backends:
 Arguments are JSON numbers and booleans, or strings for what JSON cannot say
 exactly (`"9223372036854775807"`, `"0x1.8p+1"`, `"nan"`, `"null"`); a pointer
 parameter takes `{"buffer": "i32", "values": [1, 2, 3]}`.
-
-Unlike the web UI, which still shows the 0.3 pipeline, the tools run the NIR
-pipeline, the default of the engine.
 
 Every backend is served by a process of its own inside the container: one that
 crashes or does not end is reported as such, and the others still answer. An

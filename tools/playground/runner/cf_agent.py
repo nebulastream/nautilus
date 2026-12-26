@@ -120,8 +120,6 @@ def run_job(source: str, backend: str, options: dict) -> dict:
     }
     if options.get("enableLICM"):
         env["PG_ENABLE_LICM"] = "1"
-    if options.get("enableLocalCSE"):
-        env["PG_ENABLE_LOCAL_CSE"] = "1"
     if options.get("enableStrengthReduction"):
         env["PG_ENABLE_STRENGTH_REDUCTION"] = "1"
     if options.get("enableDwarf"):

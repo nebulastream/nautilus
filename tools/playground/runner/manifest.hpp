@@ -1,11 +1,10 @@
 // Scans the Nautilus dump directories produced by one compile and writes a
 // single JSON manifest with every pipeline-stage artifact.
 //
-// One module compile creates TWO dump directories under
-// `$TMPDIR/dump/<compilationId>/`: CompilationPipeline::compileToIR and
-// ::compileIR each construct their own DumpHandler with a fresh compilation
-// unit ID. The entrypoint gives every run a fresh TMPDIR, so scanning
-// `$TMPDIR/dump/*/*` deterministically yields exactly this run's files.
+// A compile writes one dump directory per compilation unit under
+// `$TMPDIR/dump/<compilationId>/`. The entrypoint gives every run a fresh
+// TMPDIR, so scanning `$TMPDIR/dump/*/*` deterministically yields exactly this
+// run's files.
 //
 // The manifest is written to a file (not stdout) because `dump.file=true`
 // makes DumpHandler print a `stage -- id -- file://...` line to stdout for
@@ -34,39 +33,23 @@ struct StageMeta {
 	int order;
 };
 
-// Canonical stage ordering. Frontend stage names come from
-// CompilationPipeline::compileToIR, per-pass names are "after_" + getName()
-// of each pass in the order IRPassManager runs them, graph names come from
-// GraphVizUtil, and backend names from the backends' dump calls. Per-pass
-// files are only written when the pass changed the IR and are overwritten
-// each fixed-point iteration, so they show the state after the LAST iteration
-// in which the pass fired.
+// Canonical stage ordering. The names come from the dump calls of
+// CompilationPipeline (tracing, conversion, passes, graph), of the NIR backends
+// (legalization) and of the code generators. The dumps of the optional passes
+// are numbered and have no row, see NIR_PASS_PREFIX.
 //
-// The two terminal passes below run once, after the fixed-point group and
-// after LICM. FunctionAttributeInferencePass, which runs before the group,
-// has no row: it only annotates the function table and always reports "no
-// change", so IRPassManager never dumps it.
+// The conversion to SSA already folds constants and branches and removes
+// duplicates and dead code, and no pass runs by default, so `after_nir_passes`
+// and the dumps of the passes only exist if an option asked for a pass and it
+// changed the module. `after_nir_legalization` exists if the module has
+// extension operations the backend lowers.
 inline constexpr StageMeta STAGE_TABLE[] = {
-    {"after_tracing", "frontend", "Execution trace", 0},
-    {"after_ir_creation", "frontend", "IR (initial)", 2},
     {"after_nir_tracing", "frontend", "NIR (traced)", 0},
     {"after_nir_conversion", "frontend", "NIR (SSA)", 2},
+    {"mermaid", "graph", "CFG (Mermaid)", 3},
+    {"graphviz", "graph", "CFG (Graphviz)", 4},
     {"after_nir_passes", "frontend", "NIR (optimized)", 30},
-    {"mermaid", "graph", "CFG (Mermaid, initial IR)", 3},
-    {"graphviz", "graph", "CFG (Graphviz, initial IR)", 4},
-    {"after_ConstantFoldingAndCopyPropagation", "pass", "After constant folding & copy propagation", 10},
-    {"after_AlgebraicSimplification", "pass", "After algebraic simplification", 11},
-    {"after_ConstantBranchFolding", "pass", "After constant branch folding", 12},
-    {"after_EmptyBlockElimination", "pass", "After empty block elimination", 13},
-    {"after_BlockMerging", "pass", "After block merging", 14},
-    {"after_LocalCSE", "pass", "After local CSE", 15},
-    {"after_StrengthReduction", "pass", "After strength reduction", 16},
-    {"after_DeadCodeElimination", "pass", "After dead code elimination", 17},
-    {"after_BlockArgumentPruning", "pass", "After block argument pruning", 18},
-    {"after_LoopInvariantCodeMotion", "pass", "After loop-invariant code motion", 19},
-    {"after_noThrowInference", "pass", "After no-throw inference", 20},
-    {"after_exceptionRegionPreparation", "pass", "After exception-region preparation", 21},
-    {"after_ir_passes", "frontend", "IR (optimized)", 30},
+    {"after_nir_legalization", "backend", "NIR (legalized)", 37},
     {"after_mlir_generation", "backend", "MLIR", 40},
     {"after_mlir_lowering", "backend", "MLIR (after passes, LLVM dialect)", 41},
     {"before_llvm_optimization", "backend", "LLVM IR (before optimization)", 42},
@@ -80,7 +63,8 @@ inline constexpr StageMeta STAGE_TABLE[] = {
     {"after_gpu_generation", "backend", "Device code (CUDA / Metal)", 39},
 };
 
-// The per-pass dumps of the NIR pipeline (`dump.after_each_nir_pass`).
+// The per-pass dumps (`dump.after_each_nir_pass`): `after_nir_pass_<n>_<pass>`,
+// one file per change of the module, numbered with two digits in their order.
 inline constexpr std::string_view NIR_PASS_PREFIX = "after_nir_pass_";
 
 struct StageEntry {
@@ -198,15 +182,15 @@ inline StageEntry readStageFile(const std::filesystem::path& file) {
 		entry.title = meta->title;
 		entry.order = meta->order;
 	} else if (entry.key.starts_with(NIR_PASS_PREFIX)) {
-		// `after_nir_pass_<n>_<pass>`: one file per change of the module, numbered in their order.
+		// all of the same order: the number in the key sorts them
 		const auto rest = entry.key.substr(NIR_PASS_PREFIX.size());
 		entry.phase = "pass";
 		entry.title = "NIR after " + rest.substr(std::min(rest.find('_') + 1, rest.size()));
 		entry.order = 10;
 	} else {
-		// Unknown stage (e.g. a pass added after this table was written):
+		// Unknown stage (added after this table was written):
 		// keep it visible instead of dropping it.
-		entry.phase = (entry.key.starts_with("after_") && entry.ext == "ir") ? "pass" : "other";
+		entry.phase = "other";
 		entry.title = entry.key;
 		entry.order = 100;
 	}

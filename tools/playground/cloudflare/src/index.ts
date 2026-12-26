@@ -89,7 +89,6 @@ const compileSchema = z.object({
 	options: z
 		.object({
 			enableLICM: z.boolean().optional(),
-			enableLocalCSE: z.boolean().optional(),
 			enableStrengthReduction: z.boolean().optional(),
 			enableDwarf: z.boolean().optional(),
 			maxPipelineIterations: z.number().int().min(1).max(8).optional(),
@@ -192,7 +191,7 @@ export default {
 		if (url.pathname === '/api/meta') {
 			return json({
 				backends: BACKENDS,
-				passOptions: ['enableLICM', 'enableLocalCSE', 'enableStrengthReduction', 'enableDwarf', 'mlirPassPipeline', 'llvmPassPipeline'],
+				passOptions: ['enableLICM', 'enableStrengthReduction', 'enableDwarf', 'mlirPassPipeline', 'llvmPassPipeline'],
 				limits: { sourceMaxBytes: Number.parseInt(env.SOURCE_MAX_BYTES, 10) || 131_072, maxPipelineIterations: 8 },
 				version: { commit: env.GIT_COMMIT, deployedAt: env.DEPLOYED_AT || new Date(0).toISOString() },
 			});
