@@ -252,7 +252,11 @@ bytecode of a function twice:
    instruction and patches the holes. Moves, jumps, selects, calls and returns
    are not stencils; `jit/TBCEmitter.hpp` encodes them for x86-64 and AArch64.
    Nor are integer operations and comparisons with a constant that fits into the
-   instruction, which then needs neither a register nor a slot.
+   instruction, which then needs neither a register nor a slot. On x86-64 that
+   also holds for all other integer arithmetic, loads, stores and addresses, so
+   that they can read a slot in the frame directly. Three of the ten integer pins
+   there (rbx, rbp and r10) are registers that no stencil touches;
+   `build_stencils.py` checks that.
 
 On x86-64 a loop starts at a multiple of 32 bytes and ends in a short jump that
 does not cross one (the JCC erratum).
@@ -298,7 +302,8 @@ W^X, MAP_JIT, and icache flushing).
   its operands in every combination of places against the interpreter, the
   exception bridge and the stale-table bail-out. `test/data/nir-run/pressure.nir`
   has more live values than registers, and `loops.nir` loops that share too few.
-- **Measuring**: `nautilus-asm-kernels run 5 "" tbc-jit` (`ENABLE_BENCHMARKS`).
+- **Measuring**: `nautilus-asm-kernels compare 5` (`ENABLE_BENCHMARKS`) prints the
+  time of each kernel next to that of `asmjit`.
 
 ## Follow-ups / future work
 

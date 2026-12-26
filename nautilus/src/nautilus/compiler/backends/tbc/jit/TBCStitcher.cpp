@@ -482,6 +482,7 @@ private:
 		const auto count = static_cast<uint32_t>(code.size());
 		const uint32_t cold = std::min(fn_->coldStart, count);
 		loopEnd_.assign(count, 0);
+		isTarget_.assign(count, 0);
 		headers_.clear();
 		weight_.assign(count, 1.0f);
 		positions_.resize(count);
@@ -495,6 +496,7 @@ private:
 		for (uint32_t word = 0; word < count; word += opWords(code[word].op)) {
 			lastWord = word;
 			forEachTarget(word, [&](uint32_t target) {
+				isTarget_[target] = 1;
 				if (target >= cold) {
 					coldEntries_.emplace_back(target, word);
 				} else if (target <= word && word < cold) {
@@ -1601,7 +1603,12 @@ private:
 			const MachineReg l = inRegister(inst.b, Registers::kTemporaries[0]);
 			const MachineReg r = inRegister(inst.c, Registers::kTemporaries[1]);
 			emit_.logical(form.kind == ImmediateKind::And ? Logical::And : Logical::Or, to, l, r);
-			return write(inst.a, to);
+			write(inst.a, to);
+			if (Emitter::kLogicalSetsFlags) {
+				flagsEnd_ = code_.size();
+				flagsSlot_ = inst.a;
+			}
+			return;
 		}
 #if defined(__x86_64__)
 		case Form::Load:
@@ -1625,9 +1632,34 @@ private:
 			}
 			break;
 		case Form::Stencil:
+			if (flagsEnd_ == code_.size() && isTarget_[word] == 0 && emitOnFlags(inst, word)) {
+				return;
+			}
 			break;
 		}
 		emitStencil(word, next);
+	}
+
+	/// An instruction that branches or selects on the bool that the one in front of it computed.
+	bool emitOnFlags(const Instr& inst, uint32_t word) {
+		switch (static_cast<Op>(inst.op)) {
+		case Op::CJMP:
+		case Op::CJMPN:
+			if (inst.a != flagsSlot_) {
+				return false;
+			}
+			branchTo(emit_.jumpIf(static_cast<Op>(inst.op) == Op::CJMP ? Condition::Ne : Condition::Eq),
+			         targetOf(word));
+			return true;
+		case Op::SELECT:
+			if (inst.b != flagsSlot_ || slots_[inst.a].pinIsFloat) {
+				return false;
+			}
+			emitSelected(Condition::Ne, inst.a, inst.c, fn_->code[word + 1].a);
+			return true;
+		default:
+			return false;
+		}
 	}
 
 	/// The register that holds a slot: its pin, or `temporary` after a load. Leaves the flags alone.
@@ -1908,11 +1940,17 @@ private:
 				return emit_.selectFloat(condition, slots_[inst.a].pin, ifTrue, ifFalse);
 			}
 		}
-		const MachineReg ifTrue = inRegister(values.a, temporaries[0]);
-		const MachineReg ifFalse = inRegister(values.b, temporaries[1]);
-		const MachineReg to = resultRegister(inst.a, temporaries[1]);
+		emitSelected(condition, inst.a, values.a, values.b);
+	}
+
+	/// Copies one of two slots, as the flags tell.
+	void emitSelected(Condition condition, uint16_t dst, uint16_t trueSlot, uint16_t falseSlot) {
+		const auto& temporaries = Registers::kTemporaries;
+		const MachineReg ifTrue = inRegister(trueSlot, temporaries[0]);
+		const MachineReg ifFalse = inRegister(falseSlot, temporaries[1]);
+		const MachineReg to = resultRegister(dst, temporaries[1]);
 		emit_.select(condition, to, ifTrue, ifFalse);
-		write(inst.a, to);
+		write(dst, to);
 	}
 
 	/// A call of another function of the program. The callee keeps the frame and context registers and nothing
@@ -2287,9 +2325,12 @@ private:
 	bool ordered_ = true;               // whether the positions are known
 	std::vector<uint16_t> overwritten_; // slots with an initial value that the function changes
 	uint32_t currentWord_ = 0;          // the one that is emitted; the code of those in front of it is in place
-	std::vector<uint32_t> loopEnd_;     // by the word a loop starts at: the word behind it, or 0
-	std::vector<float> weight_;         // by word
-	std::vector<float> internalCalls_;  // by position: the weights of the calls there, then of all up to there
+	std::vector<uint8_t> isTarget_;     // by word: whether a branch leads there
+	uint32_t flagsEnd_ = ~0u;           // the end of the code after which the flags tell whether `flagsSlot_` is true
+	uint16_t flagsSlot_ = 0;
+	std::vector<uint32_t> loopEnd_;    // by the word a loop starts at: the word behind it, or 0
+	std::vector<float> weight_;        // by word
+	std::vector<float> internalCalls_; // by position: the weights of the calls there, then of all up to there
 	std::vector<float> externalCalls_;
 	bool hasInternalCalls_ = false;
 	bool hasExternalCalls_ = false;

@@ -65,12 +65,13 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - The stitcher (`jit/TBCStitcher.cpp`) keeps the most used slots in machine registers for the whole function, and gives
   a loop an assignment of its own (`assignLoopPins`) if a slot that it uses got none. What costs
   it a register or a write-back matters more than the number of instructions; look at it with `perf` (docs/profiling.md) or a
-  debugger. An instruction whose operands have no stencil for their places goes through the frame. Integer operations
-  with a constant are emitted by hand (`immediateOperation`); such a constant is not a use of its slot.
+  debugger. An instruction whose operands have no stencil for their places goes through the frame. `kForms` lists the
+  opcodes that are emitted by hand instead: integer operations with a constant (`immediateOperation`; such a constant is
+  not a use of its slot), and for x86-64 all integer arithmetic, loads and stores.
 - A new opcode goes into the lists of `TBCOpcodes.hpp`, `TBCHandlers.hpp`, `jit/TBCStencilOps.hpp` and `jit/TBCStencilSource.cpp`; then run
   `tools/stencils/build_stencils.py` (all three targets, no cross toolchain needed) and commit the tables separately.
 - Run time of every backend against 0.3 on the loop kernels: `nautilus-asm-kernels run 5 "" tbc` (or `tbc-jit`,
-  `asmjit`, `mlir`, `cpp`), pinned to one core.
+  `asmjit`, `mlir`, `cpp`), pinned to one core; `compare 5` compares `tbc-jit` with `asmjit`.
 - `cpp/CPPNirLowering.cpp` prints C++ from SSA NIR (M4.3): values of integer and pointer types are unsigned integers of
   their width, so arithmetic wraps and the signed view is a cast; checked `div`/`rem` test the divisor (and the minimum
   divided by -1) and throw through the same captured-call `try` as calls that may throw; shift amounts are masked;

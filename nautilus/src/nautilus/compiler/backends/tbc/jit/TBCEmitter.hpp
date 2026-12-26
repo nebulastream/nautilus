@@ -189,6 +189,7 @@ public:
 		registers(0, true, 0x80, 7, l);
 		put8(static_cast<uint8_t>(value));
 	}
+	static constexpr bool kLogicalSetsFlags = true; ///< `logical` leaves whether its result is 0 in the flags
 	static constexpr bool kZeroesFirst = true;
 	/// `to` = the condition holds. `isZero` says that `to` was 0 before the comparison, which cannot be made now.
 	void setCondition(Condition condition, MachineReg to, bool isZero) {
@@ -820,6 +821,7 @@ public:
 	void select(Condition condition, MachineReg to, MachineReg ifTrue, MachineReg ifFalse) {
 		put(0x9A800000 | reg(ifFalse, 16) | codeOf(condition) << 12 | reg(ifTrue, 5) | to); // csel
 	}
+	static constexpr bool kLogicalSetsFlags = false; ///< `logical` leaves whether its result is 0 in the flags
 	static constexpr bool kZeroesFirst = false;
 	void compareNarrow(uint32_t, MachineReg, MachineReg) {
 	}
