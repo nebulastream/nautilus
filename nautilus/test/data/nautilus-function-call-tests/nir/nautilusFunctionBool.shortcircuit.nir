@@ -16,11 +16,9 @@ func pressa @andBool : (bool zext, bool zext) -> bool zext {
   %4 = var true:bool
   [5] ret %4
 ^b3:
-  %6 = var false:bool
-  [7] assign %4, %6
-  [8] ret %4
+  [6] assign %4, false:bool
+  [7] ret %4
 ^b4:
-  %9 = var false:bool
-  [10] assign %4, %9
-  [11] ret %4
+  [8] assign %4, false:bool
+  [9] ret %4
 }

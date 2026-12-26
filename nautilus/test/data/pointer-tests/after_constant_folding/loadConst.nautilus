@@ -1,8 +1,0 @@
-nautilus {
-execute() :i32 {
-Block_0():
-	$1 = * :ptr
-	$3 = load($1) :i32
-	return ($3) :i32
-}
-} //nautilus

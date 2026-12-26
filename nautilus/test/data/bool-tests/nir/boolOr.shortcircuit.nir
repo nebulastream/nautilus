@@ -9,11 +9,9 @@ func export pressa @execute : (bool zext, bool zext) -> bool zext {
 ^b2:
   [5] condbr %1, ^b3, ^b4 prob 2147483647
 ^b3:
-  %6 = var true:bool
-  [7] assign %3, %6
-  [8] ret %3
+  [6] assign %3, true:bool
+  [7] ret %3
 ^b4:
-  %9 = var false:bool
-  [10] assign %3, %9
-  [11] ret %3
+  [8] assign %3, false:bool
+  [9] ret %3
 }
