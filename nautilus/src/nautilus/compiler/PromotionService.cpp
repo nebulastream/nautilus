@@ -20,8 +20,8 @@
 
 namespace nautilus::compiler {
 
-std::size_t defaultPromotionThreads() {
-	return std::max<std::size_t>(1, std::thread::hardware_concurrency() / 4);
+std::size_t defaultPromotionThreads(std::size_t hardwareThreads) {
+	return hardwareThreads == 1 ? 1 : std::max<std::size_t>(2, hardwareThreads / 4);
 }
 
 namespace {
