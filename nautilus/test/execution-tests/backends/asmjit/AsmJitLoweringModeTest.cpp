@@ -435,7 +435,6 @@ val<int64_t> loadMix(val<int32_t*> w, val<int64_t*> q, val<double*> d, val<int32
 	return static_cast<val<int64_t>>(a) + b + static_cast<val<int64_t>>(c);
 }
 
-// `if`s whose sides are a cheap operation or nothing.
 // tests of a mask, of a bit of a loaded value, and of a bit that a variable amount picks; the last `and` has another
 // user
 val<uint64_t> bitTests(val<uint64_t> x, val<uint64_t> n, val<uint32_t*> flags) {
@@ -464,6 +463,7 @@ val<double> floatSelects(val<double> x, val<double> y, val<int32_t> k) {
 	return r + select(both, r, y);
 }
 
+// `if`s whose sides are a cheap operation or nothing.
 val<int64_t> smallIfs(val<int64_t> x, val<int64_t> y) {
 	val<int64_t> r = y;
 	if (x > 0) {
@@ -1282,7 +1282,6 @@ TEST_CASE("AsmJit if conversion: counters and differential correctness") {
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.convertedIfs") == nullptr);
 }
 
-#if defined(__x86_64__) || defined(_M_X64)
 TEST_CASE("AsmJit bit tests: counters and differential correctness") {
 	auto on = makeAsmJitOptionEngine("asmjit.enableBranchFusion", true).registerFunction(bitTests);
 	auto off = makeAsmJitOptionEngine("asmjit.enableBranchFusion", false).registerFunction(bitTests);
@@ -1299,8 +1298,10 @@ TEST_CASE("AsmJit bit tests: counters and differential correctness") {
 			}
 		}
 	}
+#if defined(__x86_64__) || defined(_M_X64)
 	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.bitTests") == 3);
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.bitTests") == nullptr);
+#endif
 }
 
 TEST_CASE("AsmJit rotations: counters and differential correctness") {
@@ -1314,10 +1315,11 @@ TEST_CASE("AsmJit rotations: counters and differential correctness") {
 			REQUIRE(off(x, y) == r);
 		}
 	}
+#if defined(__x86_64__) || defined(_M_X64)
 	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.rotations") == 2);
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.rotations") == nullptr);
-}
 #endif
+}
 
 TEST_CASE("AsmJit float selects: differential correctness") {
 	auto on = makeAsmJitOptionEngine("asmjit.enableSelectCmov", true).registerFunction(floatSelects);
