@@ -87,8 +87,10 @@ struct PromotionServiceConfig {
 	bool lowPriority = true;
 };
 
-/// The default of `engine.tiered.promotionThreads`: a quarter of the hardware threads, at least one.
-std::size_t defaultPromotionThreads();
+/// The default of `engine.tiered.promotionThreads`: a quarter of the hardware threads, but at least two, so that one
+/// module that takes long to compile does not hold up the promotion of all others. One on a machine with a single
+/// hardware thread.
+std::size_t defaultPromotionThreads(std::size_t hardwareThreads = std::thread::hardware_concurrency());
 
 /**
  * @brief The promotion service of an engine (11-tiered-compilation.md §4.1, §4.2).

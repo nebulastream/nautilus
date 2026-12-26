@@ -11,6 +11,9 @@ class CompilationStatistics;
 
 namespace nautilus::compiler::tbc {
 
+/// Whether a program will be stitched into machine code: `tbc.mode` asks for it, and this build and system can do it.
+bool stitchesCode(const engine::Options& options);
+
 /// Sets the dispatch mode and the stack size of a program from the options (`tbc.dispatch`, `tbc.stackSizeKb`).
 void configureProgram(TBCProgram& program, const engine::Options& options);
 

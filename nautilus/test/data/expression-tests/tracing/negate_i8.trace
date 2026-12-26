@@ -1,6 +1,8 @@
 EXECUTE:
 B0($1:i8)
 	ASSIGN	$2	$1	:i8
-	NEGATE	$3	$2	:i8
-	RETURN	$0	$3	:i8
+	CAST	$3	$2	:i32
+	NEGATE	$4	$3	:i32
+	CAST	$5	$4	:i8
+	RETURN	$0	$5	:i8
 

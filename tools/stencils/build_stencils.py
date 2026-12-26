@@ -337,8 +337,8 @@ def x86_instruction_starts(objdump, obj_path):
 
 
 def x86_register_fields(code, start, end):
-    """The register fields of the instruction in code[start:end]: (byte offset, shift, REX bit, value), and the offset
-    of its REX prefix (None without one)."""
+    """The register fields of the instruction in code[start:end]: (byte offset, shift, REX bit, value, whether it is the
+    base of a memory operand without a displacement), and the offset of its REX prefix (None without one)."""
     at = start
     while code[at] in (0x66, 0xF2, 0xF3):
         at += 1
@@ -358,13 +358,13 @@ def x86_register_fields(code, start, end):
             at += 1
             has_modrm, extension = True, False
         elif 0xC8 <= opcode <= 0xCF:  # bswap
-            return [(at - 1, 0, 0, (opcode & 7) | (rex & 1) << 3)], rex_at
+            return [(at - 1, 0, 0, (opcode & 7) | (rex & 1) << 3, False)], rex_at
         else:
             has_modrm = not (0x80 <= opcode <= 0x8F or opcode == 0x0B)
             extension = opcode in (0x71, 0x72, 0x73, 0xBA) or 0x90 <= opcode <= 0x9F
     else:
         if 0x50 <= opcode <= 0x5F or 0xB0 <= opcode <= 0xBF or 0x90 < opcode <= 0x97:
-            return [(at - 1, 0, 0, (opcode & 7) | (rex & 1) << 3)], rex_at
+            return [(at - 1, 0, 0, (opcode & 7) | (rex & 1) << 3, False)], rex_at
         has_modrm = ((opcode < 0x40 and (opcode & 7) < 4) or opcode in (0x63, 0x69, 0x6B) or 0x80 <= opcode <= 0x8F
                      or opcode in (0xC0, 0xC1, 0xC6, 0xC7) or 0xD0 <= opcode <= 0xD3 or opcode in (0xF6, 0xF7, 0xFE, 0xFF))
         extension = opcode in (0x80, 0x81, 0x83, 0x8F, 0xC0, 0xC1, 0xC6, 0xC7, 0xD0, 0xD1, 0xD2, 0xD3, 0xF6, 0xF7, 0xFE,
@@ -375,19 +375,26 @@ def x86_register_fields(code, start, end):
     modrm = code[at]
     mod, reg, rm = modrm >> 6, (modrm >> 3) & 7, modrm & 7
     if not extension:
-        fields.append((at, 3, 2, reg | (rex & 4) << 1))
+        fields.append((at, 3, 2, reg | (rex & 4) << 1, False))
     if mod == 3 or rm != 4:
         if mod != 0 or rm != 5:  # otherwise relative to rip
-            fields.append((at, 0, 0, rm | (rex & 1) << 3))
+            fields.append((at, 0, 0, rm | (rex & 1) << 3, mod == 0))
     else:
         sib = code[at + 1]
         index, base = ((sib >> 3) & 7) | (rex & 2) << 2, (sib & 7) | (rex & 1) << 3
         if index != 4:
-            fields.append((at + 1, 3, 1, index))
+            fields.append((at + 1, 3, 1, index, False))
         if mod != 0 or (sib & 7) != 5:
-            fields.append((at + 1, 0, 0, base))
+            fields.append((at + 1, 0, 0, base, mod == 0))
     assert at < end
     return fields, rex_at
+
+
+# The pins that no stencil reads or writes: what `Registers::kIntPins` (TBCEmitter.hpp) has beyond the operands.
+X86_UNTOUCHED = re.compile(r"%(rbx|ebx|bx|bl|bh|r10[dwb]?)\b")
+# The stitcher encodes these itself for x86-64, so one of their operands can be in rbp, which a base cannot be if there
+# is no displacement.
+HAND_ENCODED_X86 = re.compile(r"(ADD|ADDR|ADDX|LOAD|LOADX|STORE|STOREX)_")
 
 
 def operand_of(values, positions):
@@ -405,6 +412,8 @@ def add_register_holes_x86(first, second, starts_first, starts_second):
     """Turns the register fields of `first` into holes by comparing it with `second`."""
     if any("%rsp" in text or "%rbp" in text or "call" in text for _, text in starts_first):
         fail(f"{first.name}: a stencil must not use the stack")
+    if any(X86_UNTOUCHED.search(text) for _, text in starts_first):
+        fail(f"{first.name}: uses a register that the stitcher keeps values in")
     offsets = [offset for offset, _ in starts_first]
     if len(first.code) != len(second.code) or offsets != [offset for offset, _ in starts_second]:
         raise Unusable
@@ -416,11 +425,13 @@ def add_register_holes_x86(first, second, starts_first, starts_second):
         fields_second, rex_second = x86_register_fields(second.code, start, end)
         if rex_first != rex_second or [f[:3] for f in fields_first] != [f[:3] for f in fields_second]:
             raise Unusable
-        for (at, shift, rex_bit, value0), (_, _, _, value1) in zip(fields_first, fields_second):
+        for (at, shift, rex_bit, value0, bare_base), (_, _, _, value1, _) in zip(fields_first, fields_second):
             operand = (operand_of((value0, value1), INT_POSITIONS["x86_64"])
                        or operand_of((value0, value1), FLOAT_POSITIONS))
             if operand is None:
                 continue  # a fixed register; if it is not the same in both, the comparison below fails
+            if bare_base and not HAND_ENCODED_X86.match(first.name):
+                fail(f"{first.name}: operand {operand} is a base without a displacement, which cannot be rbp")
             distance = 0
             if value0 >= 8:
                 distance = at - rex_first

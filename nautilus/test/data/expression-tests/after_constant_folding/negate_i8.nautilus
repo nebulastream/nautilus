@@ -1,7 +1,9 @@
 nautilus {
 execute($1:i8) :i8 {
 Block_0($1:i8):
-	$3 = ~$1 :i8
-	return ($3) :i8
+	$3 = $1 cast_to i32 :i32
+	$4 = ~$3 :i32
+	$5 = $4 cast_to i8 :i8
+	return ($5) :i8
 }
 } //nautilus

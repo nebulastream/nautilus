@@ -5,11 +5,18 @@
 #include "NamedOperations.hpp"
 #endif
 #include "vector/VectorOps.hpp"
+#ifdef ENABLE_TBC_BACKEND
+#include "nautilus/compiler/backends/tbc/TBCProgramSetup.hpp"
+#include "vector/VectorTarget.hpp"
+#endif
 
 namespace nautilus::simd {
 
 void registerPlugin() {
 	static const bool once = [] {
+#ifdef ENABLE_TBC_BACKEND
+		tbcStitchesCode = &compiler::tbc::stitchesCode;
+#endif
 		registerVectorExtensions();
 #ifdef ENABLE_TRACING
 		registerNamedOperations();

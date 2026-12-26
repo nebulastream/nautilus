@@ -96,7 +96,7 @@ options.setOption("engine.backend", "cpp");
 
 ### Threaded bytecode (`tbc`)
 
-The `tbc` backend interprets threaded bytecode at runtime (the former `bc` backend was removed in 0.4). It has the fastest compilation time and does not require native code generation, making it portable across platforms.
+The `tbc` backend compiles to threaded bytecode (the former `bc` backend was removed in 0.4). Where the build and the system support it (Clang 19 or newer, x86-64 or AArch64, executable memory), it then copies pre-compiled machine code for each instruction together and runs that; otherwise it interprets the bytecode, which needs no native code generation and is portable across platforms. `tbc.mode=interp` always interprets: it compiles fastest and generates no machine code.
 
 ```cpp
 options.setOption("engine.backend", "tbc");
@@ -124,7 +124,7 @@ fails when the engine is created.
 ### The promotion service
 
 Each engine owns a **promotion service**: a pool of `engine.tiered.promotionThreads` worker threads (default a quarter
-of the hardware threads, at least one) that compile the tier 1 of all of the engine's modules. The workers are created
+of the hardware threads, but at least two unless there is only one) that compile the tier 1 of all of the engine's modules. The workers are created
 with the first promotion, run at a lower OS priority than your threads, and live as long as the engine, so the number
 of threads stays the same however many modules you compile, and the state a backend keeps per thread (the MLIR context
 and target machines) is reused by every promotion after a worker's first. `engine.tiered.maxQueuedPromotions` caps how

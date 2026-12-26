@@ -62,7 +62,12 @@ constexpr ConstantLiteral createConstLiteral(T&& t) noexcept {
 template <typename T>
     requires is_fundamental<std::remove_cvref_t<T>> || is_bool<std::remove_cvref_t<T>>
 constexpr ConstantLiteral createConstLiteral(T&& t) noexcept {
-	return ConstantLiteral(t);
+	if constexpr (std::is_same_v<std::remove_cvref_t<T>, char>) {
+		// char is none of the alternatives: the variant would hold it as an int, wider than the type of the constant
+		return ConstantLiteral(static_cast<std::conditional_t<std::is_signed_v<char>, int8_t, uint8_t>>(t));
+	} else {
+		return ConstantLiteral(t);
+	}
 }
 
 /**
@@ -79,7 +84,10 @@ struct TypeResolver<T> {
 		using type = std::remove_cvref_t<T>;
 		if constexpr (std::is_same_v<type, bool>) {
 			return Type::b;
-		} else if constexpr (std::is_same_v<type, int8_t> || (std::is_same_v<type, char>) ) {
+		} else if constexpr (std::is_same_v<type, char>) {
+			// the platform decides whether char is signed: it is not on AArch64 Linux
+			return std::is_signed_v<char> ? Type::i8 : Type::ui8;
+		} else if constexpr (std::is_same_v<type, int8_t>) {
 			return Type::i8;
 		} else if constexpr (std::is_same_v<type, int16_t>) {
 			return Type::i16;

@@ -21,6 +21,9 @@
 #include "nautilus/tracing/phases/TraceToIRConversionPhase.hpp"
 #include <catch2/catch_all.hpp>
 #include <list>
+#ifdef ENABLE_TBC_JIT
+#include "nautilus/compiler/backends/tbc/jit/TBCJit.hpp"
+#endif
 
 namespace nautilus::engine {
 
@@ -109,6 +112,11 @@ TEST_CASE("Backend Compilation Benchmark") {
 #endif
 #ifdef ENABLE_TBC_BACKEND
 	backends.emplace_back("tbc");
+#ifdef ENABLE_TBC_JIT
+	if (compiler::tbc::jit::jitRuntimeAvailable()) {
+		backends.emplace_back("tbc_jit");
+	}
+#endif
 #endif
 #ifdef ENABLE_ASMJIT_BACKEND
 	backends.emplace_back("asmjit");
@@ -127,7 +135,8 @@ TEST_CASE("Backend Compilation Benchmark") {
 				    std::shared_ptr<tracing::ExecutionTrace> trace =
 				        tracing::TraceContext::trace(func, engine::Options(), *traceArena);
 
-				    auto backendBackend = registry->getBackend(backend);
+				    const std::string backendName = backend == "tbc_jit" ? "tbc" : backend;
+				    auto backendBackend = registry->getBackend(backendName);
 				    auto irConversionPhase = tracing::TraceToIRConversionPhase();
 				    auto ir = irConversionPhase.apply(trace, pool);
 				    auto op = engine::Options();
@@ -138,7 +147,8 @@ TEST_CASE("Backend Compilation Benchmark") {
 					    // for: with AVX512BW, its SLP vectorizer takes several times as long for chainedIf100.
 					    op.setOption("engine.mlir.targetCpu", std::string("generic"));
 				    }
-				    op.setOption("engine.backend", backend);
+				    op.setOption("engine.backend", backendName);
+				    op.setOption("tbc.mode", std::string(backend == "tbc_jit" ? "jit" : "interp"));
 				    auto dh = compiler::DumpHandler(op, "");
 				    meter.measure([&] { return backendBackend->compile(ir, dh, op); });
 				    // Drop trace/IR state before the trace-arena handle is

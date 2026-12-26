@@ -61,8 +61,9 @@ executables stay resident for as long as the handles that resolved them
 
 - **One `PromotionService` per engine,** owning a job queue and up to
   `engine.tiered.promotionThreads` workers (default
-  `max(1, hardware_concurrency / 4)`), created lazily and kept for the
-  engine's lifetime.
+  `max(2, hardware_concurrency / 4)`, so that one slow compile does not
+  hold up every other promotion; 1 on a single hardware thread), created
+  lazily and kept for the engine's lifetime.
 - **Bounded thread count** whatever the number of modules compiled or in
   flight (F1).
 - **Long-lived workers make #561's per-thread MLIR state reuse effective**

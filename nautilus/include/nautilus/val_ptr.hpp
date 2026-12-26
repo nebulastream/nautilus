@@ -14,6 +14,36 @@
 
 namespace nautilus {
 
+namespace details {
+
+/// Whether `element OP operand` converts the operand to the type of the element and computes in it (for the operand of
+/// a `val<Element&>`, a value of type @p Operand or a val of it). Otherwise the operand has to keep its type: converted
+/// to the element's, 1.5 would become 1 and 300 would become 44. Operands that are not arithmetic values (pointers,
+/// classes with a conversion operator) are always converted.
+template <typename Element, typename Operand>
+consteval bool converts_to_element() {
+	using Raw = literal_raw_t<Operand>;
+	if constexpr (!std::is_arithmetic_v<Element> || !(std::is_arithmetic_v<Raw> || std::is_enum_v<Raw>) ) {
+		return true;
+	} else {
+		return std::is_same_v<Raw, Element> ||
+		       std::is_same_v<decltype(std::declval<Element>() + +std::declval<Raw>()), Element>;
+	}
+}
+
+/// The arithmetic value of an operand that keeps its type: the one a static_val holds, or the promoted one of an enum.
+template <typename Operand>
+constexpr auto element_operand(const Operand& operand) {
+	using Raw = literal_raw_t<Operand>;
+	if constexpr (std::is_enum_v<Raw>) {
+		return +operand;
+	} else {
+		return static_cast<Raw>(operand);
+	}
+}
+
+} // namespace details
+
 template <is_nautilus_ref ValueType>
 class val<ValueType> : public val_base {
 public:
@@ -116,33 +146,44 @@ public:
 		}
 	}
 
-	// The val<T> operands below are taken by const reference, so an operand that is already a val is not copied,
-	// and converted to baseType only when its type differs. A val<U&> operand is still taken by value.
+	// The operators convert as those of C++: `ints[i] /= 1.5` divides doubles and converts the quotient, and
+	// `bytes[i] < 300` compares ints. An operand is converted to baseType first only where that is what C++ does
+	// (see converts_to_element). The val<T> operands below are taken by const reference, so an operand that is already
+	// a val is not copied. A val<U&> operand is still taken by value.
 #define BINARY_AND_ASSIGN_OPERATOR(OP)                                                                                 \
 	template <class T>                                                                                                 \
 	    requires std::is_convertible_v<T, baseType>                                                                    \
 	void operator OP## = (T other) noexcept {                                                                          \
-		*this OP## = val<baseType> {other};                                                                            \
+		if constexpr (details::converts_to_element<baseType, T>()) {                                                   \
+			*this OP## = val<baseType>(other);                                                                         \
+		} else {                                                                                                       \
+			*this = *this OP other;                                                                                    \
+		}                                                                                                              \
 	}                                                                                                                  \
 	template <class T>                                                                                                 \
 	    requires(std::is_convertible_v<T, baseType> && !std::is_reference_v<T>)                                        \
 	void operator OP## = (const val<T>& other) noexcept {                                                              \
-		if constexpr (std::is_same_v<T, baseType>) {                                                                   \
-			*this = *this OP other;                                                                                    \
-		} else {                                                                                                       \
+		if constexpr (!std::is_same_v<T, baseType> && details::converts_to_element<baseType, T>()) {                   \
 			*this = *this OP val<baseType> {other};                                                                    \
+		} else {                                                                                                       \
+			*this = *this OP other;                                                                                    \
 		}                                                                                                              \
 	}                                                                                                                  \
 	template <class T>                                                                                                 \
 	    requires(std::is_convertible_v<T, baseType> && std::is_reference_v<T>)                                         \
 	void operator OP## = (val<T> other) noexcept {                                                                     \
-		*this = *this OP val<baseType> {other};                                                                        \
+		*this OP## = val<std::remove_cvref_t<T>> {other};                                                              \
 	}                                                                                                                  \
                                                                                                                        \
 	template <class T>                                                                                                 \
 	    requires std::is_convertible_v<T, baseType>                                                                    \
 	auto operator OP(T other) {                                                                                        \
-		return *this OP val<baseType> {other};                                                                         \
+		if constexpr (details::converts_to_element<baseType, T>()) {                                                   \
+			return *this OP val<baseType>(other);                                                                      \
+		} else {                                                                                                       \
+			val<baseType> ourVal {*this};                                                                              \
+			return ourVal OP details::element_operand(other);                                                          \
+		}                                                                                                              \
 	}                                                                                                                  \
 	template <class T>                                                                                                 \
 	    requires(std::is_convertible_v<T, baseType> && !std::is_reference_v<T>)                                        \
@@ -170,9 +211,13 @@ public:
 	template <class T>                                                                                                 \
 	    requires std::is_convertible_v<T, baseType>                                                                    \
 	val<bool> operator OP(T other) {                                                                                   \
-		return *this OP val<baseType> {other};                                                                         \
+		if constexpr (details::converts_to_element<baseType, T>()) {                                                   \
+			return *this OP val<baseType>(other);                                                                      \
+		} else {                                                                                                       \
+			val<baseType> ourVal {*this};                                                                              \
+			return ourVal OP details::element_operand(other);                                                          \
+		}                                                                                                              \
 	}                                                                                                                  \
-                                                                                                                       \
 	template <class T>                                                                                                 \
 	    requires(std::is_convertible_v<T, baseType> && !std::is_reference_v<T>)                                        \
 	val<bool> operator OP(const val<T>& other) {                                                                       \

@@ -26,7 +26,6 @@ if (ENABLE_MLIR_BACKEND)
             MLIRTargetLLVMIRExport                  # translateModuleToLLVMIR
             MLIRBuiltinToLLVMIRTranslation          # registerBuiltinDialectTranslation
             MLIRLLVMToLLVMIRTranslation             # registerLLVMDialectTranslation
-            MLIRExecutionEngineUtils                # makeOptimizingTransformer (OptUtils)
             MLIRFuncAllExtensions
             # LLVM libs for our direct LLJIT build.
             LLVMPasses                             # PassBuilder: user-selected LLVM pass pipelines
@@ -60,6 +59,7 @@ if (ENABLE_MLIR_BACKEND)
             MLIRExecutable.cpp
             MLIRPassManager.cpp
             LLVMIROptimizer.cpp
+            LoopCounterHiding.cpp
             JITCompiler.cpp
             LLVMBackendHooks.cpp
             PropagatePersonalityPass.cpp

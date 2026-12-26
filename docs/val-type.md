@@ -22,7 +22,7 @@ val<int32_t> compute(val<int32_t> x) {
 |----------|-------|
 | **Signed integers** | `int8_t`, `int16_t`, `int32_t`, `int64_t` |
 | **Unsigned integers** | `uint8_t`, `uint16_t`, `uint32_t`, `uint64_t` |
-| **Character** | `char` |
+| **Character** | `char` (signed or unsigned, as on the platform) |
 | **Floating-point** | `float`, `double` |
 | **Boolean** | `bool` (specialized with probability tracking, see [Boolean Values](#boolean-values)) |
 | **Pointers** | `T*` (see [pointers.md](pointers.md)) |
@@ -57,7 +57,11 @@ Unary operators are also available:
 val<int32_t> x = 5;
 auto pos = +x;         // unary plus (integral promotion for small types)
 auto neg = -x;         // unary negation: -5
+auto inv = ~x;         // bitwise complement: -6 (integral types only)
 ```
+
+As in C++, they promote small types to `int`: `-x` and `~x` of a `val<uint8_t>` are a `val<int>`, and so is `~b` of a
+`val<bool>`. For the logical negation of a `val<bool>`, use `!b`.
 
 ## Comparison Operations
 

@@ -38,22 +38,31 @@ const char* dispatchModeName(DispatchMode mode) {
 	return "unknown";
 }
 
-/// Execution mode: `interp` (default) runs the dispatch-loop interpreter;
-/// `jit` stitches copy-and-patch code and fails fast when this build cannot
-/// (so tests never silently pass on the wrong engine); `auto` uses the JIT
-/// when available and degrades to the interpreter otherwise.
+/// Execution mode: `auto` (default) stitches copy-and-patch code when this
+/// build and system can run it and degrades to the interpreter otherwise;
+/// `jit` fails fast instead (so tests never silently pass on the wrong
+/// engine); `interp` runs the dispatch-loop interpreter.
 enum class ExecutionMode : uint8_t { Interp, Jit, Auto };
 
-ExecutionMode parseExecutionMode(const std::string& name) {
+ExecutionMode executionModeOf(const engine::Options& options) {
+	const auto name = options.getOptionOrDefault<std::string>("tbc.mode", "auto");
 	if (name == "jit") {
 		return ExecutionMode::Jit;
 	}
-	if (name == "auto") {
-		return ExecutionMode::Auto;
+	if (name == "interp") {
+		return ExecutionMode::Interp;
 	}
-	return ExecutionMode::Interp;
+	return ExecutionMode::Auto;
 }
 } // namespace
+
+bool stitchesCode([[maybe_unused]] const engine::Options& options) {
+#ifdef ENABLE_TBC_JIT
+	return executionModeOf(options) != ExecutionMode::Interp && jit::jitRuntimeAvailable();
+#else
+	return false;
+#endif
+}
 
 void configureProgram(TBCProgram& program, const engine::Options& options) {
 	program.dispatch =
@@ -61,11 +70,7 @@ void configureProgram(TBCProgram& program, const engine::Options& options) {
 	const auto stackSizeKb = options.getOptionOrDefault("tbc.stackSizeKb", 1024);
 	program.minStackSlots = static_cast<uint64_t>(stackSizeKb) * 1024 / sizeof(uint64_t);
 	program.recordSources = profilesCode(options);
-#ifdef ENABLE_TBC_JIT
-	program.forJit =
-	    parseExecutionMode(options.getOptionOrDefault<std::string>("tbc.mode", "interp")) != ExecutionMode::Interp &&
-	    jit::jitRuntimeAvailable();
-#endif
+	program.forJit = stitchesCode(options);
 }
 
 void finishProgram(TBCProgram& programRef, const engine::Options& options, CompilationStatistics* statistics,
@@ -84,13 +89,15 @@ void finishProgram(TBCProgram& programRef, const engine::Options& options, Compi
 	// degrades to the interpreter.
 	std::string jitMode = "interp";
 	std::string jitSkipReason;
-	const auto mode = parseExecutionMode(options.getOptionOrDefault<std::string>("tbc.mode", "interp"));
+	const auto mode = executionModeOf(options);
 	if (mode != ExecutionMode::Interp) {
 #ifdef ENABLE_TBC_JIT
 		if (jit::jitRuntimeAvailable()) {
 			program->jit = jit::stitchProgram(*program, &jitSkipReason);
 		} else {
-			jitSkipReason = "jit runtime unavailable on this build (needs Clang 19+ stencil ABI support, no ASan)";
+			jitSkipReason =
+			    "jit runtime unavailable (needs a build with Clang 19+ stencil ABI support and without ASan, and a "
+			    "system that allows executable memory)";
 		}
 #else
 		jitSkipReason = "built without ENABLE_TBC_JIT";

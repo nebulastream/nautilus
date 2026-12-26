@@ -196,6 +196,8 @@ TEST_CASE("the optional passes do not run on the tier-0 compile unless asked to"
 	Options options;
 	options.setOption("ir.enableLICM", true);
 	options.setOption("ir.runOptimizationPasses", false);
+	// the module has the statistics of tier 1 once that is ready
+	options.setOption("engine.tiered.promotion", std::string {"manual"});
 	NautilusEngine engine(options);
 	auto fn = engine.registerFunction(optionalInvariantLoop);
 	REQUIRE(fn(3, 3, 4) == 39);

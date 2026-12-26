@@ -183,7 +183,8 @@ public:
 
 	/// Unary negation operator.
 	/// Const-qualified to work on const values, matching C++ semantics.
-	val<ValueType> operator-() const {
+	/// Promotes like the unary plus: the negation of a val<int8_t> is a val<int>, so that of -128 is 128.
+	auto operator-() const -> val<decltype(+std::declval<ValueType>())> {
 		if constexpr (std::floating_point<ValueType>) {
 			// `0 - x` is not IEEE-754 negation: subtraction of two exactly
 			// equal-magnitude operands rounds to +0.0 in the default
@@ -193,7 +194,7 @@ public:
 			// value) instead of going through cancellation.
 			return details::neg(*this);
 		} else {
-			return (ValueType) 0 - *this;
+			return decltype(+std::declval<ValueType>())(0) - *this;
 		}
 	}
 
@@ -608,10 +609,15 @@ auto& operator>>=(val<LHS>& left, RHS right) {
 	return left;
 }
 
-// Bitwise NOT for integral types
+// Bitwise NOT for integral types. Promotes as in C++: `~` of a val<uint16_t> or a val<bool> is a val<int>.
 template <is_integral_val LHS>
 auto inline operator~(LHS left) {
-	return details::neg(left);
+	using Promoted = decltype(+std::declval<typename LHS::basic_type>());
+	if constexpr (tracing::same_nautilus_type<typename LHS::basic_type, Promoted>::value) {
+		return details::neg(left);
+	} else {
+		return details::neg(static_cast<val<Promoted>>(left));
+	}
 }
 
 } // namespace nautilus

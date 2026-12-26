@@ -8,6 +8,8 @@
 #include <catch2/catch_all.hpp>
 #include <cstdlib>
 #include <fstream>
+#include <string>
+#include <type_traits>
 
 using namespace nautilus;
 using namespace nautilus::testing::nirtracer;
@@ -105,6 +107,19 @@ std::vector<Entry> entries() {
 	        {"explicitMixed", createFunctionWrapper(explicitMixed)}};
 }
 
+/// The golden dump of @p name. The dumps are written on a platform with a signed char, and constDataString returns a
+/// char: where char is unsigned (AArch64 Linux), the result is zero-extended.
+[[maybe_unused]] std::string goldenDump(const std::string& name) {
+	auto golden = readFile(goldenPath(name));
+	if (std::is_unsigned_v<char> && name == "constDataString") {
+		const std::string signedResult = "-> i8 sext";
+		const auto position = golden.find(signedResult);
+		REQUIRE(position != std::string::npos);
+		golden.replace(position, signedResult.size(), "-> i8 zext");
+	}
+	return golden;
+}
+
 } // namespace
 
 TEST_CASE("frontend features: pre-SSA output verifies, converts and matches the golden dump",
@@ -123,7 +138,7 @@ TEST_CASE("frontend features: pre-SSA output verifies, converts and matches the 
 				std::ofstream(goldenPath(entry.name)) << text;
 			} else {
 #ifdef __clang__
-				REQUIRE(text == readFile(goldenPath(entry.name)));
+				REQUIRE(text == goldenDump(entry.name));
 #endif
 			}
 		}
