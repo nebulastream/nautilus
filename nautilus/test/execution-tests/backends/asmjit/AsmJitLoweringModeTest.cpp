@@ -520,6 +520,21 @@ val<double> floatSelects(val<double> x, val<double> y, val<int32_t> k) {
 	return r + select(both, r, y);
 }
 
+// choices that a loop carries: two that are one operation on a choice, one that is only a choice, and one that a branch
+// has to decide
+val<double> carriedSelects(val<double> x, val<int32_t> n) {
+	val<double> sum = -0.0, product = 1.0, last = 0.0, decayed = 1.0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<double> v = x + static_cast<val<double>>(i);
+		val<bool> chosen = (i & 3) != 1;
+		sum = select(chosen, sum + v, sum);
+		product = select(chosen, product * v, product * 0.5);
+		last = select(chosen, v, last);
+		decayed = select(chosen, decayed * 0.5 + v, decayed);
+	}
+	return sum + product * last - decayed;
+}
+
 // `if`s whose sides are a cheap operation or nothing.
 val<int64_t> smallIfs(val<int64_t> x, val<int64_t> y) {
 	val<int64_t> r = y;
@@ -1465,6 +1480,32 @@ TEST_CASE("AsmJit float selects: differential correctness") {
 			}
 		}
 	}
+}
+
+TEST_CASE("AsmJit float selects that a loop carries") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableSelectCmov", true).registerFunction(carriedSelects);
+	auto off = makeAsmJitOptionEngine("asmjit.enableSelectCmov", false).registerFunction(carriedSelects);
+	for (double x : {-3.0, 0.25, 7.0}) {
+		for (int32_t n : {0, 1, 2, 9}) {
+			double sum = -0.0, product = 1.0, last = 0.0, decayed = 1.0;
+			for (int32_t i = 0; i < n; i++) {
+				const double v = x + i;
+				const bool chosen = (i & 3) != 1;
+				sum = chosen ? sum + v : sum;
+				product = product * (chosen ? v : 0.5);
+				last = chosen ? v : last;
+				decayed = chosen ? decayed * 0.5 + v : decayed;
+			}
+			INFO("carriedSelects x=" << x << " n=" << n);
+			REQUIRE(on(x, n) == sum + product * last - decayed);
+			REQUIRE(off(x, n) == sum + product * last - decayed);
+		}
+	}
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.factoredSelects") == nullptr);
+#if defined(__x86_64__) || defined(_M_X64)
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.factoredSelects") == 2);
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.branchedSelects") == 1);
+#endif
 }
 
 TEST_CASE("AsmJit division by constants: counters and differential correctness") {

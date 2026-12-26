@@ -257,7 +257,11 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
 - Fourth round, for x86-64 (kernels `caseSumF64` 7x, `selectF64` 7.5x, `unpackBits` 1.3x, `rotateHash` 1.4x; `flagSum` and
   `validitySum` have two instructions less per iteration, and take as long as before, since their branch is mispredicted):
   - A select of floats is a mask (`emitSelectMask`, `chooseByMask`): `cmpsd`, or `setcc`+`neg`+`movq` for any other
-    condition. A branch is faster (2.5x at most) only if it is predicted and the loop carries the result.
+    condition. A branch is faster (up to 4x) only if it is predicted and the loop carries the result, so
+    `markFloatSelects` looks for such a cycle (`isCarried`). `select(c, s + x, s)` is `s + select(c, x, -0.0)`, where only
+    the addition waits for the previous iteration (`lowerFactoredSelect`); this is as fast as a predicted branch. Any
+    other operation in the cycle, or a condition that depends on it, keeps the branch (`kBranch`). A cycle of nothing but
+    selects (`last = select(c, x, last)`) stays a mask, up to 1.5x slower than a predicted branch for each of them.
   - `(x & m) != 0` is a `test`, and `((x >> n) & 1) != 0` a `bt` (`markBitTest`). The compare emits both, so the `and` and
     the shift are `kNotEmitted`: whatever moves a compare has to keep their operands readable there.
   - `bt mem, reg` is no `bt reg, reg` with an operand in memory: it takes the amount as an offset that may lie outside of

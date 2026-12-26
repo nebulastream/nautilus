@@ -165,6 +165,8 @@ constexpr uint8_t kRangeCheck = 4;   ///< an `and` / `or` whose compares are one
 
 constexpr uint8_t kSplit = 8;   ///< an `and` / `or` that leaves a loop: a jump for each of its operands
 constexpr uint8_t kRotate = 16; ///< an `or` / `xor` of two shifts that is a rotation
+constexpr uint8_t kBranch = 32; ///< a `select` of floats that a branch decides
+constexpr uint8_t kFactor = 64; ///< a `select` of floats that is one operation on a choice (FactoredSelect)
 
 constexpr uint8_t kEscapes = 4; ///< in `lastUse`: the value itself is used in another block
 
@@ -178,6 +180,13 @@ struct RangeCheck {
 	Ref left = nir::NONE; ///< the rest of a longer conjunction: the value is `left && range` (`left || range`)
 	uint64_t lo, span;    ///< at the width of x
 	bool negated;         ///< of an `or`: true outside of the range
+};
+
+/// `select(c, s + x, s)` is `s + select(c, x, -0.0)`, and `select(c, s + x, s + y)` is `s + select(c, x, y)`.
+struct FactoredSelect {
+	N op;
+	Ref common;
+	Ref x, y; ///< what is chosen if the condition holds, and if not; NONE for what `op` leaves `common` as it is with
 };
 
 /// The state of the function being lowered, in arrays indexed by value id (the position of the instruction within the
@@ -200,10 +209,11 @@ struct Fn {
 	std::vector<uint8_t> fusedLoad;    ///< a cast whose load already widened the value
 	std::vector<uint8_t> fusedCompare; ///< kEmitsCompare on a branch or select, kNotEmitted on its compare; also
 	                                   ///< kNotEmitted on the `and` and the shift of a bit test, and the shifts of a
-	                                   ///< rotation (kRotate)
+	                                   ///< rotation (kRotate) or a choice (kFactor)
 	std::vector<uint8_t> extended;     ///< kSignExtended or kZeroExtended: what the register of a narrow value holds
 	std::vector<uint32_t> counters;    ///< block arguments that a widening cast reads
 	std::vector<uint32_t> conditions;  ///< the compares, `and` and `or`, in order
+	std::vector<uint32_t> selects;     ///< the selects of floats, in order
 	std::vector<uint32_t> preds;       ///< the number of edges into each block
 	std::vector<uint32_t> loopEnd;     ///< for a loop header: the last block that branches back to it, else 0
 	std::vector<uint32_t> loopOf;      ///< the header of the innermost loop around each block, or 0
@@ -300,6 +310,8 @@ public:
 		}
 		if (statistics_ != nullptr && branchFusion_ && selectCmov_) {
 			statistics_->add("asmjit.lowering.fusedSelects", fusedSelects_);
+			statistics_->add("asmjit.lowering.factoredSelects", factoredSelects_);
+			statistics_->add("asmjit.lowering.branchedSelects", branchedSelects_);
 		}
 		if (statistics_ != nullptr && loadFolding_) {
 			statistics_->add("asmjit.lowering.foldedLoads", foldedLoads_);
@@ -364,6 +376,7 @@ private:
 	     inlining_ = true, loopRotation_ = true, invariantHoisting_ = true, loadFolding_ = true,
 	     counterWidening_ = true, constantDivision_ = true, ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
+	int64_t factoredSelects_ = 0, branchedSelects_ = 0;
 	int64_t foldedUpdates_ = 0, rangeChecks_ = 0, bitTests_ = 0, rotations_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
 	        hoistedInvariants_ = 0, fusedSelects_ = 0, foldedLoads_ = 0, wideCounters_ = 0, constantDivisions_ = 0,
@@ -612,6 +625,7 @@ private:
 		f.loopOf.assign(f.blocks.size(), 0);
 		f.counters.clear();
 		f.conditions.clear();
+		f.selects.clear();
 		f.ranges.clear();
 		f.labels.clear();
 		f.cold.clear();
@@ -991,6 +1005,11 @@ private:
 			case N::Or:
 				f.conditions.push_back(id);
 				break;
+			case N::Select:
+				if (isFp(static_cast<TypeId>(inst.type))) {
+					f.selects.push_back(id);
+				}
+				break;
 			case N::Br:
 				countEdge(id, inst.a);
 				break;
@@ -1320,6 +1339,7 @@ private:
 		analyzeUses();
 		analyzeCounters();
 		markFusedCompares();
+		markFloatSelects();
 		const auto& record = m_.functions[function];
 		cc.addFunc(nodes_[function]);
 		if (fn.hasExtensions) {
@@ -1541,6 +1561,9 @@ private:
 	// ---- arithmetic -------------------------------------------------------------------------------------------
 
 	void lowerFloatBinary(N op, uint32_t id, const nir::Inst& inst) {
+		if (F().fusedCompare[id] != 0) {
+			return; // a side of a select that is lowered as this operation on a choice
+		}
 		const auto t = static_cast<TypeId>(inst.type);
 		const bool single = t == TypeId::F32;
 		Ref a = inst.a, b = inst.b;
@@ -2821,7 +2844,7 @@ private:
 
 	void lowerSelect(uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
-		const bool fused = F().fusedCompare[id] == kEmitsCompare;
+		const bool fused = (F().fusedCompare[id] & kEmitsCompare) != 0;
 		const nir::Inst* cmp = fused ? &F().insts[inst.a] : nullptr;
 		// the flags of the condition: of its compare, or of a test of the bool
 		const auto emitCondition = [&]() {
@@ -2864,8 +2887,13 @@ private:
 			++fusedSelects_;
 			return;
 		}
-		if (selectCmov_ && isFp(t)) {
+		if ((F().fusedCompare[id] & kBranch) != 0) {
+			++branchedSelects_;
+		} else if (selectCmov_ && isFp(t)) {
 			const Xmm mask = emitSelectMask(cmp, t, emitCondition);
+			if ((F().fusedCompare[id] & kFactor) != 0) {
+				return lowerFactoredSelect(id, inst, mask, t);
+			}
 			return chooseByMask(id, inst, mask, t);
 		}
 		Label falsePath = cc.newLabel(), done = cc.newLabel();
@@ -2876,6 +2904,183 @@ private:
 		cc.bind(falsePath);
 		emitMove(d, inst.c);
 		cc.bind(done);
+	}
+
+	/// What the two sides of `select` have in common, if anything.
+	std::optional<FactoredSelect> factorsOf(const nir::Inst& select) const {
+		const auto opOf = [&](Ref r) {
+			return nir::isValueRef(r) ? static_cast<N>(f_->insts[r].op) : N::BlockArg;
+		};
+		const auto isFactor = [](N op) {
+			return op == N::Add || op == N::Sub || op == N::Mul;
+		};
+		// the other operand of `r`, an operation on `common`
+		const auto otherOf = [&](Ref r, Ref common) -> Ref {
+			const auto& inst = f_->insts[r];
+			return inst.a == common ? inst.b : inst.b == common && opOf(r) != N::Sub ? inst.a : nir::NONE;
+		};
+		const Ref b = select.b, c = select.c;
+		if (b == c) {
+			return std::nullopt;
+		}
+		if (const N op = opOf(b); isFactor(op) && !constOf(c).has_value()) {
+			if (const Ref x = otherOf(b, c); x != nir::NONE) {
+				return FactoredSelect {op, c, x, nir::NONE};
+			}
+			if (opOf(c) == op) {
+				for (const Ref common : {f_->insts[b].a, f_->insts[b].b}) {
+					const Ref x = otherOf(b, common), y = otherOf(c, common);
+					if (x != nir::NONE && y != nir::NONE && !constOf(common).has_value()) {
+						return FactoredSelect {op, common, x, y};
+					}
+				}
+			}
+		}
+		if (const N op = opOf(c); isFactor(op) && !constOf(b).has_value()) {
+			if (const Ref y = otherOf(c, b); y != nir::NONE) {
+				return FactoredSelect {op, b, nir::NONE, y};
+			}
+		}
+		return std::nullopt;
+	}
+
+	/// Decides how the selects of floats are lowered. A mask makes the next iteration of a loop that carries the result
+	/// wait for the condition and both values, where a predicted branch does not. So what the sides have in common is
+	/// taken out of the choice, and if the loop still computes something with the result, a branch decides.
+	void markFloatSelects() {
+		auto& f = F();
+		if (!selectCmov_ || f.selects.empty()) {
+			return;
+		}
+		EdgeArguments incoming;
+		for (const uint32_t id : f.selects) {
+			const auto& select = f.insts[id];
+			if (const auto factored = factorsOf(select)) {
+				const auto isOnlyChosen = [&](Ref r) {
+					return r == factored->common || belongsTo(r, id);
+				};
+				if (isOnlyChosen(select.b) && isOnlyChosen(select.c) &&
+				    !isCarried(id, {select.a, factored->x, factored->y}, false, incoming)) {
+					for (const Ref r : {select.b, select.c}) {
+						if (r != factored->common) {
+							f.fusedCompare[r] = kNotEmitted;
+						}
+					}
+					f.fusedCompare[id] |= kFactor;
+					continue;
+				}
+			}
+			if (isCarried(id, {select.a}, false, incoming) || isCarried(id, {select.b, select.c}, true, incoming)) {
+				f.fusedCompare[id] |= kBranch;
+			}
+		}
+	}
+
+	/// The arguments of the edges into each block, sorted by the block; collected when they are first asked for.
+	using EdgeArguments = std::vector<std::pair<uint32_t, std::span<const uint32_t>>>;
+
+	/// Whether one of `values` depends on the result that `id` had in the previous iteration of the innermost loop
+	/// around it; with `computed`, only if something else than a choice was computed with it on the way.
+	bool isCarried(uint32_t id, std::initializer_list<Ref> values, bool computed, EdgeArguments& incoming) const {
+		const auto& f = *f_;
+		const uint32_t header = f.loopOf[f.blockOf[id]];
+		if (f.loopEnd[header] == 0) {
+			return false;
+		}
+		if (incoming.empty()) {
+			forEachEdge([&](uint32_t target, std::span<const uint32_t> args) {
+				if (!args.empty()) {
+					incoming.emplace_back(target, args);
+				}
+			});
+			std::stable_sort(incoming.begin(), incoming.end(),
+			                 [](const auto& a, const auto& b) { return a.first < b.first; });
+		}
+		struct Step {
+			Ref value;
+			bool computed;
+			bool operator==(const Step&) const = default;
+		};
+		constexpr uint32_t MAX_STEPS = 64; // (beyond, the select is a small part of what the iteration waits for)
+		std::array<Step, MAX_STEPS> steps;
+		uint32_t count = 0;
+		bool found = false;
+		const auto visit = [&](Ref r, bool through) {
+			if (!nir::isValueRef(r) || f.blockOf[r] < header || f.blockOf[r] > f.loopEnd[header]) {
+				return;
+			}
+			if (r == id) {
+				found |= through || !computed;
+				return;
+			}
+			const Step step {r, through};
+			if (count < MAX_STEPS && std::find(steps.begin(), steps.begin() + count, step) == steps.begin() + count) {
+				steps[count++] = step;
+			}
+		};
+		for (const Ref r : values) {
+			visit(r, false);
+		}
+		for (uint32_t next = 0; next < count && !found; ++next) {
+			const auto [value, through] = steps[next];
+			const auto& inst = f.insts[value];
+			const auto op = static_cast<N>(inst.op);
+			if (op == N::BlockArg) {
+				const uint32_t block = f.blockOf[value], position = value - f.blocks[block].first;
+				auto edge = std::lower_bound(incoming.begin(), incoming.end(), block,
+				                             [](const auto& e, uint32_t b) { return e.first < b; });
+				for (; edge != incoming.end() && edge->first == block; ++edge) {
+					visit(edge->second[position], through);
+				}
+				continue;
+			}
+			nir::forEachRef(inst, m_.extra.data(), nir::Level::SSA,
+			                [&](const uint32_t& ref) { visit(ref, through || op != N::Select); });
+		}
+		return found;
+	}
+
+	/// The operation that a select is (kFactor) on the choice by `mask`: `s - (-x & mask)` for `select(c, s + x, s)`,
+	/// since `s - 0.0` is `s` for a negative zero, too.
+	void lowerFactoredSelect(uint32_t id, const nir::Inst& select, const Xmm& mask, TypeId t) {
+		const bool single = t == TypeId::F32;
+		const auto [op, common, x, y] = *factorsOf(select);
+		++factoredSelects_;
+		bool subtracts = op == N::Sub;
+		if (x != nir::NONE && y != nir::NONE) {
+			const Xmm chosen = newXmm(t);
+			emitMove(AsmReg(chosen), x);
+			cc.andps(chosen, mask);
+			cc.andnps(mask, xmm(y));
+			cc.orps(mask, chosen);
+		} else {
+			const uint64_t one = single ? 0x3F800000u : 0x3FF0000000000000ULL;
+			const uint64_t sign = single ? 0x80000000u : 0x8000000000000000ULL;
+			const uint64_t flipped = op == N::Mul ? one : op == N::Add ? sign : 0;
+			const Ref operand = x != nir::NONE ? x : y;
+			Xmm value = newXmm(t), bits = newXmm(t);
+			if (flipped == 0) {
+				value = xmm(operand);
+			} else {
+				emitMove(AsmReg(value), operand);
+				single ? cc.movss(bits, floatConst(flipped, t)) : cc.movsd(bits, floatConst(flipped, t));
+				cc.xorps(value, bits);
+			}
+			x != nir::NONE ? cc.andps(mask, value) : cc.andnps(mask, value);
+			if (op == N::Mul) {
+				cc.xorps(mask, bits);
+			}
+			subtracts |= op == N::Add;
+		}
+		const Xmm d = defXmm(id, t);
+		cc.movaps(d, xmm(common));
+		if (op == N::Mul) {
+			single ? cc.mulss(d, mask) : cc.mulsd(d, mask);
+		} else if (subtracts) {
+			single ? cc.subss(d, mask) : cc.subsd(d, mask);
+		} else {
+			single ? cc.addss(d, mask) : cc.addsd(d, mask);
+		}
 	}
 
 	/// The condition of a choice between floats, of the fused compare `cmp` if there is one, as a mask. (There is no
@@ -3348,6 +3553,9 @@ private:
 		case N::BXor:
 		case N::Sub:
 		case N::Div:
+			if (f.fusedCompare[user] == kNotEmitted) {
+				return false; // the select that it is a part of emits it
+			}
 			if (!isFp(t)) {
 				// (an operation on 8 or 16 bits would write a part of its register)
 				if (op == N::Div || bitsOf(t) < 32 || constOf(other).has_value() ||
@@ -4381,6 +4589,7 @@ private:
 		f_ = &callee;
 		analyzeUses();
 		markFusedCompares();
+		markFloatSelects();
 		for (uint32_t k = block.argCount; k + 1 < block.count; ++k) {
 			lowerInstruction(block.first + k);
 		}

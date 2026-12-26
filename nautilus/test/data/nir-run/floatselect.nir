@@ -515,3 +515,983 @@ func export @stored64 : (f64, f64) -> f64 {
 ; run @stored64(2.0, 1.0) = 2.0
 ; run @stored64(-4.0, nan) = -4.0
 ; run @stored64(-1.5, inf) = -3.0
+
+; an operation on the first value or the value itself, which is the operation on a choice: a value that is not chosen has no
+; effect, and what stands in for it keeps a negative zero
+
+func export @addOr32 : (i32, f32, f32) -> i32 {
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = cmp.ne %0, 0:i32
+  %4 = add %1, %2
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i32
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i32
+  ret %8
+}
+; run @addOr32(0, -0.0, 1.5) = -2147483648
+; run @addOr32(0, -0.0, nan) = -2147483648
+; run @addOr32(0, 3.0, inf) = 1077936128
+; run @addOr32(0, 0.0, -0.0) = 0
+; run @addOr32(0, inf, -inf) = 2139095040
+; run @addOr32(1, -0.0, 0.0) = 0
+; run @addOr32(1, -0.0, -0.0) = -2147483648
+; run @addOr32(1, 0.0, -0.0) = 0
+; run @addOr32(1, 3.0, -1.25) = 1071644672
+; run @addOr32(1, inf, -inf) = 77
+; run @addOr32(1, 1.0, nan) = 77
+; run @addOr32(0, -2.5, 0.0) = -1071644672
+; run @addOr32(1, -2.5, -2.5) = -1063256064
+
+func export @addOrNot32 : (i32, f32, f32) -> i32 {
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = cmp.ne %0, 0:i32
+  %4 = add %1, %2
+  %5 = select %3, %1, %4
+  %6 = cast.bitcast %5 : i32
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i32
+  ret %8
+}
+; run @addOrNot32(0, -0.0, 1.5) = 1069547520
+; run @addOrNot32(0, -0.0, nan) = 77
+; run @addOrNot32(0, 3.0, inf) = 2139095040
+; run @addOrNot32(0, 0.0, -0.0) = 0
+; run @addOrNot32(0, inf, -inf) = 77
+; run @addOrNot32(1, -0.0, 0.0) = -2147483648
+; run @addOrNot32(1, -0.0, -0.0) = -2147483648
+; run @addOrNot32(1, 0.0, -0.0) = 0
+; run @addOrNot32(1, 3.0, -1.25) = 1077936128
+; run @addOrNot32(1, inf, -inf) = 2139095040
+; run @addOrNot32(1, 1.0, nan) = 1065353216
+; run @addOrNot32(0, -2.5, 0.0) = -1071644672
+; run @addOrNot32(1, -2.5, -2.5) = -1071644672
+
+func export @addReversed32 : (i32, f32, f32) -> i32 {
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = cmp.ne %0, 0:i32
+  %4 = add %2, %1
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i32
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i32
+  ret %8
+}
+; run @addReversed32(0, -0.0, 1.5) = -2147483648
+; run @addReversed32(0, -0.0, nan) = -2147483648
+; run @addReversed32(0, 3.0, inf) = 1077936128
+; run @addReversed32(0, 0.0, -0.0) = 0
+; run @addReversed32(0, inf, -inf) = 2139095040
+; run @addReversed32(1, -0.0, 0.0) = 0
+; run @addReversed32(1, -0.0, -0.0) = -2147483648
+; run @addReversed32(1, 0.0, -0.0) = 0
+; run @addReversed32(1, 3.0, -1.25) = 1071644672
+; run @addReversed32(1, inf, -inf) = 77
+; run @addReversed32(1, 1.0, nan) = 77
+; run @addReversed32(0, -2.5, 0.0) = -1071644672
+; run @addReversed32(1, -2.5, -2.5) = -1063256064
+
+func export @subOr32 : (i32, f32, f32) -> i32 {
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = cmp.ne %0, 0:i32
+  %4 = sub %1, %2
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i32
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i32
+  ret %8
+}
+; run @subOr32(0, -0.0, 1.5) = -2147483648
+; run @subOr32(0, -0.0, nan) = -2147483648
+; run @subOr32(0, 3.0, inf) = 1077936128
+; run @subOr32(0, 0.0, -0.0) = 0
+; run @subOr32(0, inf, -inf) = 2139095040
+; run @subOr32(1, -0.0, 0.0) = -2147483648
+; run @subOr32(1, -0.0, -0.0) = 0
+; run @subOr32(1, 0.0, -0.0) = 0
+; run @subOr32(1, 3.0, -1.25) = 1082654720
+; run @subOr32(1, inf, -inf) = 2139095040
+; run @subOr32(1, 1.0, nan) = 77
+; run @subOr32(0, -2.5, 0.0) = -1071644672
+; run @subOr32(1, -2.5, -2.5) = 0
+
+func export @subOrNot32 : (i32, f32, f32) -> i32 {
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = cmp.ne %0, 0:i32
+  %4 = sub %1, %2
+  %5 = select %3, %1, %4
+  %6 = cast.bitcast %5 : i32
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i32
+  ret %8
+}
+; run @subOrNot32(0, -0.0, 1.5) = -1077936128
+; run @subOrNot32(0, -0.0, nan) = 77
+; run @subOrNot32(0, 3.0, inf) = -8388608
+; run @subOrNot32(0, 0.0, -0.0) = 0
+; run @subOrNot32(0, inf, -inf) = 2139095040
+; run @subOrNot32(1, -0.0, 0.0) = -2147483648
+; run @subOrNot32(1, -0.0, -0.0) = -2147483648
+; run @subOrNot32(1, 0.0, -0.0) = 0
+; run @subOrNot32(1, 3.0, -1.25) = 1077936128
+; run @subOrNot32(1, inf, -inf) = 2139095040
+; run @subOrNot32(1, 1.0, nan) = 1065353216
+; run @subOrNot32(0, -2.5, 0.0) = -1071644672
+; run @subOrNot32(1, -2.5, -2.5) = -1071644672
+
+func export @subReversed32 : (i32, f32, f32) -> i32 {
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = cmp.ne %0, 0:i32
+  %4 = sub %2, %1
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i32
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i32
+  ret %8
+}
+; run @subReversed32(0, -0.0, 1.5) = -2147483648
+; run @subReversed32(0, -0.0, nan) = -2147483648
+; run @subReversed32(0, 3.0, inf) = 1077936128
+; run @subReversed32(0, 0.0, -0.0) = 0
+; run @subReversed32(0, inf, -inf) = 2139095040
+; run @subReversed32(1, -0.0, 0.0) = 0
+; run @subReversed32(1, -0.0, -0.0) = 0
+; run @subReversed32(1, 0.0, -0.0) = -2147483648
+; run @subReversed32(1, 3.0, -1.25) = -1064828928
+; run @subReversed32(1, inf, -inf) = -8388608
+; run @subReversed32(1, 1.0, nan) = 77
+; run @subReversed32(0, -2.5, 0.0) = -1071644672
+; run @subReversed32(1, -2.5, -2.5) = 0
+
+func export @mulOr32 : (i32, f32, f32) -> i32 {
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = cmp.ne %0, 0:i32
+  %4 = mul %1, %2
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i32
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i32
+  ret %8
+}
+; run @mulOr32(0, -0.0, 1.5) = -2147483648
+; run @mulOr32(0, -0.0, nan) = -2147483648
+; run @mulOr32(0, 3.0, inf) = 1077936128
+; run @mulOr32(0, 0.0, -0.0) = 0
+; run @mulOr32(0, inf, -inf) = 2139095040
+; run @mulOr32(1, -0.0, 0.0) = -2147483648
+; run @mulOr32(1, -0.0, -0.0) = 0
+; run @mulOr32(1, 0.0, -0.0) = -2147483648
+; run @mulOr32(1, 3.0, -1.25) = -1066401792
+; run @mulOr32(1, inf, -inf) = -8388608
+; run @mulOr32(1, 1.0, nan) = 77
+; run @mulOr32(0, -2.5, 0.0) = -1071644672
+; run @mulOr32(1, -2.5, -2.5) = 1086849024
+
+func export @mulOrNot32 : (i32, f32, f32) -> i32 {
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = cmp.ne %0, 0:i32
+  %4 = mul %1, %2
+  %5 = select %3, %1, %4
+  %6 = cast.bitcast %5 : i32
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i32
+  ret %8
+}
+; run @mulOrNot32(0, -0.0, 1.5) = -2147483648
+; run @mulOrNot32(0, -0.0, nan) = 77
+; run @mulOrNot32(0, 3.0, inf) = 2139095040
+; run @mulOrNot32(0, 0.0, -0.0) = -2147483648
+; run @mulOrNot32(0, inf, -inf) = -8388608
+; run @mulOrNot32(1, -0.0, 0.0) = -2147483648
+; run @mulOrNot32(1, -0.0, -0.0) = -2147483648
+; run @mulOrNot32(1, 0.0, -0.0) = 0
+; run @mulOrNot32(1, 3.0, -1.25) = 1077936128
+; run @mulOrNot32(1, inf, -inf) = 2139095040
+; run @mulOrNot32(1, 1.0, nan) = 1065353216
+; run @mulOrNot32(0, -2.5, 0.0) = -2147483648
+; run @mulOrNot32(1, -2.5, -2.5) = -1071644672
+
+func export @mulReversed32 : (i32, f32, f32) -> i32 {
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = cmp.ne %0, 0:i32
+  %4 = mul %2, %1
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i32
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i32
+  ret %8
+}
+; run @mulReversed32(0, -0.0, 1.5) = -2147483648
+; run @mulReversed32(0, -0.0, nan) = -2147483648
+; run @mulReversed32(0, 3.0, inf) = 1077936128
+; run @mulReversed32(0, 0.0, -0.0) = 0
+; run @mulReversed32(0, inf, -inf) = 2139095040
+; run @mulReversed32(1, -0.0, 0.0) = -2147483648
+; run @mulReversed32(1, -0.0, -0.0) = 0
+; run @mulReversed32(1, 0.0, -0.0) = -2147483648
+; run @mulReversed32(1, 3.0, -1.25) = -1066401792
+; run @mulReversed32(1, inf, -inf) = -8388608
+; run @mulReversed32(1, 1.0, nan) = 77
+; run @mulReversed32(0, -2.5, 0.0) = -1071644672
+; run @mulReversed32(1, -2.5, -2.5) = 1086849024
+
+func export @addOr64 : (i32, f64, f64) -> i64 {
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = cmp.ne %0, 0:i32
+  %4 = add %1, %2
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i64
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i64
+  ret %8
+}
+; run @addOr64(0, -0.0, 1.5) = -9223372036854775808
+; run @addOr64(0, -0.0, nan) = -9223372036854775808
+; run @addOr64(0, 3.0, inf) = 4613937818241073152
+; run @addOr64(0, 0.0, -0.0) = 0
+; run @addOr64(0, inf, -inf) = 9218868437227405312
+; run @addOr64(1, -0.0, 0.0) = 0
+; run @addOr64(1, -0.0, -0.0) = -9223372036854775808
+; run @addOr64(1, 0.0, -0.0) = 0
+; run @addOr64(1, 3.0, -1.25) = 4610560118520545280
+; run @addOr64(1, inf, -inf) = 77
+; run @addOr64(1, 1.0, nan) = 77
+; run @addOr64(0, -2.5, 0.0) = -4610560118520545280
+; run @addOr64(1, -2.5, -2.5) = -4606056518893174784
+
+func export @addOrNot64 : (i32, f64, f64) -> i64 {
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = cmp.ne %0, 0:i32
+  %4 = add %1, %2
+  %5 = select %3, %1, %4
+  %6 = cast.bitcast %5 : i64
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i64
+  ret %8
+}
+; run @addOrNot64(0, -0.0, 1.5) = 4609434218613702656
+; run @addOrNot64(0, -0.0, nan) = 77
+; run @addOrNot64(0, 3.0, inf) = 9218868437227405312
+; run @addOrNot64(0, 0.0, -0.0) = 0
+; run @addOrNot64(0, inf, -inf) = 77
+; run @addOrNot64(1, -0.0, 0.0) = -9223372036854775808
+; run @addOrNot64(1, -0.0, -0.0) = -9223372036854775808
+; run @addOrNot64(1, 0.0, -0.0) = 0
+; run @addOrNot64(1, 3.0, -1.25) = 4613937818241073152
+; run @addOrNot64(1, inf, -inf) = 9218868437227405312
+; run @addOrNot64(1, 1.0, nan) = 4607182418800017408
+; run @addOrNot64(0, -2.5, 0.0) = -4610560118520545280
+; run @addOrNot64(1, -2.5, -2.5) = -4610560118520545280
+
+func export @addReversed64 : (i32, f64, f64) -> i64 {
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = cmp.ne %0, 0:i32
+  %4 = add %2, %1
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i64
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i64
+  ret %8
+}
+; run @addReversed64(0, -0.0, 1.5) = -9223372036854775808
+; run @addReversed64(0, -0.0, nan) = -9223372036854775808
+; run @addReversed64(0, 3.0, inf) = 4613937818241073152
+; run @addReversed64(0, 0.0, -0.0) = 0
+; run @addReversed64(0, inf, -inf) = 9218868437227405312
+; run @addReversed64(1, -0.0, 0.0) = 0
+; run @addReversed64(1, -0.0, -0.0) = -9223372036854775808
+; run @addReversed64(1, 0.0, -0.0) = 0
+; run @addReversed64(1, 3.0, -1.25) = 4610560118520545280
+; run @addReversed64(1, inf, -inf) = 77
+; run @addReversed64(1, 1.0, nan) = 77
+; run @addReversed64(0, -2.5, 0.0) = -4610560118520545280
+; run @addReversed64(1, -2.5, -2.5) = -4606056518893174784
+
+func export @subOr64 : (i32, f64, f64) -> i64 {
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = cmp.ne %0, 0:i32
+  %4 = sub %1, %2
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i64
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i64
+  ret %8
+}
+; run @subOr64(0, -0.0, 1.5) = -9223372036854775808
+; run @subOr64(0, -0.0, nan) = -9223372036854775808
+; run @subOr64(0, 3.0, inf) = 4613937818241073152
+; run @subOr64(0, 0.0, -0.0) = 0
+; run @subOr64(0, inf, -inf) = 9218868437227405312
+; run @subOr64(1, -0.0, 0.0) = -9223372036854775808
+; run @subOr64(1, -0.0, -0.0) = 0
+; run @subOr64(1, 0.0, -0.0) = 0
+; run @subOr64(1, 3.0, -1.25) = 4616471093031469056
+; run @subOr64(1, inf, -inf) = 9218868437227405312
+; run @subOr64(1, 1.0, nan) = 77
+; run @subOr64(0, -2.5, 0.0) = -4610560118520545280
+; run @subOr64(1, -2.5, -2.5) = 0
+
+func export @subOrNot64 : (i32, f64, f64) -> i64 {
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = cmp.ne %0, 0:i32
+  %4 = sub %1, %2
+  %5 = select %3, %1, %4
+  %6 = cast.bitcast %5 : i64
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i64
+  ret %8
+}
+; run @subOrNot64(0, -0.0, 1.5) = -4613937818241073152
+; run @subOrNot64(0, -0.0, nan) = 77
+; run @subOrNot64(0, 3.0, inf) = -4503599627370496
+; run @subOrNot64(0, 0.0, -0.0) = 0
+; run @subOrNot64(0, inf, -inf) = 9218868437227405312
+; run @subOrNot64(1, -0.0, 0.0) = -9223372036854775808
+; run @subOrNot64(1, -0.0, -0.0) = -9223372036854775808
+; run @subOrNot64(1, 0.0, -0.0) = 0
+; run @subOrNot64(1, 3.0, -1.25) = 4613937818241073152
+; run @subOrNot64(1, inf, -inf) = 9218868437227405312
+; run @subOrNot64(1, 1.0, nan) = 4607182418800017408
+; run @subOrNot64(0, -2.5, 0.0) = -4610560118520545280
+; run @subOrNot64(1, -2.5, -2.5) = -4610560118520545280
+
+func export @subReversed64 : (i32, f64, f64) -> i64 {
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = cmp.ne %0, 0:i32
+  %4 = sub %2, %1
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i64
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i64
+  ret %8
+}
+; run @subReversed64(0, -0.0, 1.5) = -9223372036854775808
+; run @subReversed64(0, -0.0, nan) = -9223372036854775808
+; run @subReversed64(0, 3.0, inf) = 4613937818241073152
+; run @subReversed64(0, 0.0, -0.0) = 0
+; run @subReversed64(0, inf, -inf) = 9218868437227405312
+; run @subReversed64(1, -0.0, 0.0) = 0
+; run @subReversed64(1, -0.0, -0.0) = 0
+; run @subReversed64(1, 0.0, -0.0) = -9223372036854775808
+; run @subReversed64(1, 3.0, -1.25) = -4606900943823306752
+; run @subReversed64(1, inf, -inf) = -4503599627370496
+; run @subReversed64(1, 1.0, nan) = 77
+; run @subReversed64(0, -2.5, 0.0) = -4610560118520545280
+; run @subReversed64(1, -2.5, -2.5) = 0
+
+func export @mulOr64 : (i32, f64, f64) -> i64 {
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = cmp.ne %0, 0:i32
+  %4 = mul %1, %2
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i64
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i64
+  ret %8
+}
+; run @mulOr64(0, -0.0, 1.5) = -9223372036854775808
+; run @mulOr64(0, -0.0, nan) = -9223372036854775808
+; run @mulOr64(0, 3.0, inf) = 4613937818241073152
+; run @mulOr64(0, 0.0, -0.0) = 0
+; run @mulOr64(0, inf, -inf) = 9218868437227405312
+; run @mulOr64(1, -0.0, 0.0) = -9223372036854775808
+; run @mulOr64(1, -0.0, -0.0) = 0
+; run @mulOr64(1, 0.0, -0.0) = -9223372036854775808
+; run @mulOr64(1, 3.0, -1.25) = -4607745368753438720
+; run @mulOr64(1, inf, -inf) = -4503599627370496
+; run @mulOr64(1, 1.0, nan) = 77
+; run @mulOr64(0, -2.5, 0.0) = -4610560118520545280
+; run @mulOr64(1, -2.5, -2.5) = 4618722892845154304
+
+func export @mulOrNot64 : (i32, f64, f64) -> i64 {
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = cmp.ne %0, 0:i32
+  %4 = mul %1, %2
+  %5 = select %3, %1, %4
+  %6 = cast.bitcast %5 : i64
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i64
+  ret %8
+}
+; run @mulOrNot64(0, -0.0, 1.5) = -9223372036854775808
+; run @mulOrNot64(0, -0.0, nan) = 77
+; run @mulOrNot64(0, 3.0, inf) = 9218868437227405312
+; run @mulOrNot64(0, 0.0, -0.0) = -9223372036854775808
+; run @mulOrNot64(0, inf, -inf) = -4503599627370496
+; run @mulOrNot64(1, -0.0, 0.0) = -9223372036854775808
+; run @mulOrNot64(1, -0.0, -0.0) = -9223372036854775808
+; run @mulOrNot64(1, 0.0, -0.0) = 0
+; run @mulOrNot64(1, 3.0, -1.25) = 4613937818241073152
+; run @mulOrNot64(1, inf, -inf) = 9218868437227405312
+; run @mulOrNot64(1, 1.0, nan) = 4607182418800017408
+; run @mulOrNot64(0, -2.5, 0.0) = -9223372036854775808
+; run @mulOrNot64(1, -2.5, -2.5) = -4610560118520545280
+
+func export @mulReversed64 : (i32, f64, f64) -> i64 {
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = cmp.ne %0, 0:i32
+  %4 = mul %2, %1
+  %5 = select %3, %4, %1
+  %6 = cast.bitcast %5 : i64
+  %7 = cmp.eq %5, %5
+  %8 = select %7, %6, 77:i64
+  ret %8
+}
+; run @mulReversed64(0, -0.0, 1.5) = -9223372036854775808
+; run @mulReversed64(0, -0.0, nan) = -9223372036854775808
+; run @mulReversed64(0, 3.0, inf) = 4613937818241073152
+; run @mulReversed64(0, 0.0, -0.0) = 0
+; run @mulReversed64(0, inf, -inf) = 9218868437227405312
+; run @mulReversed64(1, -0.0, 0.0) = -9223372036854775808
+; run @mulReversed64(1, -0.0, -0.0) = 0
+; run @mulReversed64(1, 0.0, -0.0) = -9223372036854775808
+; run @mulReversed64(1, 3.0, -1.25) = -4607745368753438720
+; run @mulReversed64(1, inf, -inf) = -4503599627370496
+; run @mulReversed64(1, 1.0, nan) = 77
+; run @mulReversed64(0, -2.5, 0.0) = -4610560118520545280
+; run @mulReversed64(1, -2.5, -2.5) = 4618722892845154304
+
+; the same operation on both sides, with one value in common; and with two different operations, or a side that is used again
+
+func export @addFirst32 : (i32, f32, f32, f32) -> f32 {
+^b0(%0: i32, %1: f32, %2: f32, %3: f32):
+  %4 = add %1, %2
+  %5 = add %1, %3
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @addFirst32(0, 1.5, 2.5, -4.0) = -2.5
+; run @addFirst32(1, 1.5, 2.5, -4.0) = 4.0
+; run @addFirst32(0, -0.0, nan, -0.0) = -0.0
+; run @addFirst32(1, -0.0, -0.0, nan) = -0.0
+; run @addFirst32(1, inf, -inf, 1.0) = nan
+; run @addFirst32(0, inf, -inf, 1.0) = inf
+
+func export @addSecond32 : (i32, f32, f32, f32) -> f32 {
+^b0(%0: i32, %1: f32, %2: f32, %3: f32):
+  %4 = add %2, %1
+  %5 = add %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @addSecond32(0, 1.5, 2.5, -4.0) = -2.5
+; run @addSecond32(1, 1.5, 2.5, -4.0) = 4.0
+; run @addSecond32(0, -0.0, nan, -0.0) = -0.0
+; run @addSecond32(1, -0.0, -0.0, nan) = -0.0
+; run @addSecond32(1, inf, -inf, 1.0) = nan
+; run @addSecond32(0, inf, -inf, 1.0) = inf
+
+func export @addMixed32 : (i32, f32, f32, f32) -> f32 {
+^b0(%0: i32, %1: f32, %2: f32, %3: f32):
+  %4 = add %1, %2
+  %5 = add %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @addMixed32(0, 1.5, 2.5, -4.0) = -2.5
+; run @addMixed32(1, 1.5, 2.5, -4.0) = 4.0
+; run @addMixed32(0, -0.0, nan, -0.0) = -0.0
+; run @addMixed32(1, -0.0, -0.0, nan) = -0.0
+; run @addMixed32(1, inf, -inf, 1.0) = nan
+; run @addMixed32(0, inf, -inf, 1.0) = inf
+
+func export @subFirst32 : (i32, f32, f32, f32) -> f32 {
+^b0(%0: i32, %1: f32, %2: f32, %3: f32):
+  %4 = sub %1, %2
+  %5 = sub %1, %3
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @subFirst32(0, 1.5, 2.5, -4.0) = 5.5
+; run @subFirst32(1, 1.5, 2.5, -4.0) = -1.0
+; run @subFirst32(0, -0.0, nan, -0.0) = 0.0
+; run @subFirst32(1, -0.0, -0.0, nan) = 0.0
+; run @subFirst32(1, inf, -inf, 1.0) = inf
+; run @subFirst32(0, inf, -inf, 1.0) = inf
+
+func export @subSecond32 : (i32, f32, f32, f32) -> f32 {
+^b0(%0: i32, %1: f32, %2: f32, %3: f32):
+  %4 = sub %2, %1
+  %5 = sub %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @subSecond32(0, 1.5, 2.5, -4.0) = -5.5
+; run @subSecond32(1, 1.5, 2.5, -4.0) = 1.0
+; run @subSecond32(0, -0.0, nan, -0.0) = 0.0
+; run @subSecond32(1, -0.0, -0.0, nan) = 0.0
+; run @subSecond32(1, inf, -inf, 1.0) = -inf
+; run @subSecond32(0, inf, -inf, 1.0) = -inf
+
+func export @subMixed32 : (i32, f32, f32, f32) -> f32 {
+^b0(%0: i32, %1: f32, %2: f32, %3: f32):
+  %4 = sub %1, %2
+  %5 = sub %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @subMixed32(0, 1.5, 2.5, -4.0) = -5.5
+; run @subMixed32(1, 1.5, 2.5, -4.0) = -1.0
+; run @subMixed32(0, -0.0, nan, -0.0) = 0.0
+; run @subMixed32(1, -0.0, -0.0, nan) = 0.0
+; run @subMixed32(1, inf, -inf, 1.0) = inf
+; run @subMixed32(0, inf, -inf, 1.0) = -inf
+
+func export @mulFirst32 : (i32, f32, f32, f32) -> f32 {
+^b0(%0: i32, %1: f32, %2: f32, %3: f32):
+  %4 = mul %1, %2
+  %5 = mul %1, %3
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @mulFirst32(0, 1.5, 2.5, -4.0) = -6.0
+; run @mulFirst32(1, 1.5, 2.5, -4.0) = 3.75
+; run @mulFirst32(0, -0.0, nan, -0.0) = 0.0
+; run @mulFirst32(1, -0.0, -0.0, nan) = 0.0
+; run @mulFirst32(1, inf, -inf, 1.0) = -inf
+; run @mulFirst32(0, inf, -inf, 1.0) = inf
+
+func export @mulSecond32 : (i32, f32, f32, f32) -> f32 {
+^b0(%0: i32, %1: f32, %2: f32, %3: f32):
+  %4 = mul %2, %1
+  %5 = mul %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @mulSecond32(0, 1.5, 2.5, -4.0) = -6.0
+; run @mulSecond32(1, 1.5, 2.5, -4.0) = 3.75
+; run @mulSecond32(0, -0.0, nan, -0.0) = 0.0
+; run @mulSecond32(1, -0.0, -0.0, nan) = 0.0
+; run @mulSecond32(1, inf, -inf, 1.0) = -inf
+; run @mulSecond32(0, inf, -inf, 1.0) = inf
+
+func export @mulMixed32 : (i32, f32, f32, f32) -> f32 {
+^b0(%0: i32, %1: f32, %2: f32, %3: f32):
+  %4 = mul %1, %2
+  %5 = mul %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @mulMixed32(0, 1.5, 2.5, -4.0) = -6.0
+; run @mulMixed32(1, 1.5, 2.5, -4.0) = 3.75
+; run @mulMixed32(0, -0.0, nan, -0.0) = 0.0
+; run @mulMixed32(1, -0.0, -0.0, nan) = 0.0
+; run @mulMixed32(1, inf, -inf, 1.0) = -inf
+; run @mulMixed32(0, inf, -inf, 1.0) = inf
+
+func export @addOrSub32 : (i32, f32, f32) -> f32 {
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = add %1, %2
+  %4 = sub %1, %2
+  %5 = cmp.ne %0, 0:i32
+  %6 = select %5, %3, %4
+  ret %6
+}
+; run @addOrSub32(0, 3.0, 1.0) = 2.0
+; run @addOrSub32(1, 3.0, 1.0) = 4.0
+
+func export @sideAgain32 : (i32, f32, f32) -> f32 {
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = add %1, %2
+  %4 = cmp.ne %0, 0:i32
+  %5 = select %4, %3, %1
+  %6 = mul %5, %3
+  ret %6
+}
+; run @sideAgain32(0, 3.0, 1.0) = 12.0
+; run @sideAgain32(1, 3.0, 1.0) = 16.0
+
+func export @addFirst64 : (i32, f64, f64, f64) -> f64 {
+^b0(%0: i32, %1: f64, %2: f64, %3: f64):
+  %4 = add %1, %2
+  %5 = add %1, %3
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @addFirst64(0, 1.5, 2.5, -4.0) = -2.5
+; run @addFirst64(1, 1.5, 2.5, -4.0) = 4.0
+; run @addFirst64(0, -0.0, nan, -0.0) = -0.0
+; run @addFirst64(1, -0.0, -0.0, nan) = -0.0
+; run @addFirst64(1, inf, -inf, 1.0) = nan
+; run @addFirst64(0, inf, -inf, 1.0) = inf
+
+func export @addSecond64 : (i32, f64, f64, f64) -> f64 {
+^b0(%0: i32, %1: f64, %2: f64, %3: f64):
+  %4 = add %2, %1
+  %5 = add %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @addSecond64(0, 1.5, 2.5, -4.0) = -2.5
+; run @addSecond64(1, 1.5, 2.5, -4.0) = 4.0
+; run @addSecond64(0, -0.0, nan, -0.0) = -0.0
+; run @addSecond64(1, -0.0, -0.0, nan) = -0.0
+; run @addSecond64(1, inf, -inf, 1.0) = nan
+; run @addSecond64(0, inf, -inf, 1.0) = inf
+
+func export @addMixed64 : (i32, f64, f64, f64) -> f64 {
+^b0(%0: i32, %1: f64, %2: f64, %3: f64):
+  %4 = add %1, %2
+  %5 = add %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @addMixed64(0, 1.5, 2.5, -4.0) = -2.5
+; run @addMixed64(1, 1.5, 2.5, -4.0) = 4.0
+; run @addMixed64(0, -0.0, nan, -0.0) = -0.0
+; run @addMixed64(1, -0.0, -0.0, nan) = -0.0
+; run @addMixed64(1, inf, -inf, 1.0) = nan
+; run @addMixed64(0, inf, -inf, 1.0) = inf
+
+func export @subFirst64 : (i32, f64, f64, f64) -> f64 {
+^b0(%0: i32, %1: f64, %2: f64, %3: f64):
+  %4 = sub %1, %2
+  %5 = sub %1, %3
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @subFirst64(0, 1.5, 2.5, -4.0) = 5.5
+; run @subFirst64(1, 1.5, 2.5, -4.0) = -1.0
+; run @subFirst64(0, -0.0, nan, -0.0) = 0.0
+; run @subFirst64(1, -0.0, -0.0, nan) = 0.0
+; run @subFirst64(1, inf, -inf, 1.0) = inf
+; run @subFirst64(0, inf, -inf, 1.0) = inf
+
+func export @subSecond64 : (i32, f64, f64, f64) -> f64 {
+^b0(%0: i32, %1: f64, %2: f64, %3: f64):
+  %4 = sub %2, %1
+  %5 = sub %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @subSecond64(0, 1.5, 2.5, -4.0) = -5.5
+; run @subSecond64(1, 1.5, 2.5, -4.0) = 1.0
+; run @subSecond64(0, -0.0, nan, -0.0) = 0.0
+; run @subSecond64(1, -0.0, -0.0, nan) = 0.0
+; run @subSecond64(1, inf, -inf, 1.0) = -inf
+; run @subSecond64(0, inf, -inf, 1.0) = -inf
+
+func export @subMixed64 : (i32, f64, f64, f64) -> f64 {
+^b0(%0: i32, %1: f64, %2: f64, %3: f64):
+  %4 = sub %1, %2
+  %5 = sub %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @subMixed64(0, 1.5, 2.5, -4.0) = -5.5
+; run @subMixed64(1, 1.5, 2.5, -4.0) = -1.0
+; run @subMixed64(0, -0.0, nan, -0.0) = 0.0
+; run @subMixed64(1, -0.0, -0.0, nan) = 0.0
+; run @subMixed64(1, inf, -inf, 1.0) = inf
+; run @subMixed64(0, inf, -inf, 1.0) = -inf
+
+func export @mulFirst64 : (i32, f64, f64, f64) -> f64 {
+^b0(%0: i32, %1: f64, %2: f64, %3: f64):
+  %4 = mul %1, %2
+  %5 = mul %1, %3
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @mulFirst64(0, 1.5, 2.5, -4.0) = -6.0
+; run @mulFirst64(1, 1.5, 2.5, -4.0) = 3.75
+; run @mulFirst64(0, -0.0, nan, -0.0) = 0.0
+; run @mulFirst64(1, -0.0, -0.0, nan) = 0.0
+; run @mulFirst64(1, inf, -inf, 1.0) = -inf
+; run @mulFirst64(0, inf, -inf, 1.0) = inf
+
+func export @mulSecond64 : (i32, f64, f64, f64) -> f64 {
+^b0(%0: i32, %1: f64, %2: f64, %3: f64):
+  %4 = mul %2, %1
+  %5 = mul %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @mulSecond64(0, 1.5, 2.5, -4.0) = -6.0
+; run @mulSecond64(1, 1.5, 2.5, -4.0) = 3.75
+; run @mulSecond64(0, -0.0, nan, -0.0) = 0.0
+; run @mulSecond64(1, -0.0, -0.0, nan) = 0.0
+; run @mulSecond64(1, inf, -inf, 1.0) = -inf
+; run @mulSecond64(0, inf, -inf, 1.0) = inf
+
+func export @mulMixed64 : (i32, f64, f64, f64) -> f64 {
+^b0(%0: i32, %1: f64, %2: f64, %3: f64):
+  %4 = mul %1, %2
+  %5 = mul %3, %1
+  %6 = cmp.ne %0, 0:i32
+  %7 = select %6, %4, %5
+  ret %7
+}
+; run @mulMixed64(0, 1.5, 2.5, -4.0) = -6.0
+; run @mulMixed64(1, 1.5, 2.5, -4.0) = 3.75
+; run @mulMixed64(0, -0.0, nan, -0.0) = 0.0
+; run @mulMixed64(1, -0.0, -0.0, nan) = 0.0
+; run @mulMixed64(1, inf, -inf, 1.0) = -inf
+; run @mulMixed64(0, inf, -inf, 1.0) = inf
+
+func export @addOrSub64 : (i32, f64, f64) -> f64 {
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = add %1, %2
+  %4 = sub %1, %2
+  %5 = cmp.ne %0, 0:i32
+  %6 = select %5, %3, %4
+  ret %6
+}
+; run @addOrSub64(0, 3.0, 1.0) = 2.0
+; run @addOrSub64(1, 3.0, 1.0) = 4.0
+
+func export @sideAgain64 : (i32, f64, f64) -> f64 {
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = add %1, %2
+  %4 = cmp.ne %0, 0:i32
+  %5 = select %4, %3, %1
+  %6 = mul %5, %3
+  ret %6
+}
+; run @sideAgain64(0, 3.0, 1.0) = 12.0
+; run @sideAgain64(1, 3.0, 1.0) = 16.0
+
+func export @overwritten32 : (i32, f32, f32) -> f32 {
+  alloca 8 align 8
+^b0(%0: i32, %1: f32, %2: f32):
+  %3 = alloca 0
+  store %3, %2
+  %5 = load %3 : f32
+  %6 = add %1, %5
+  store %3, 100.0:f32
+  %8 = cmp.ne %0, 0:i32
+  %9 = select %8, %6, %1
+  ret %9
+}
+; run @overwritten32(0, 3.0, 1.0) = 3.0
+; run @overwritten32(1, 3.0, 1.0) = 4.0
+
+func export @overwritten64 : (i32, f64, f64) -> f64 {
+  alloca 8 align 8
+^b0(%0: i32, %1: f64, %2: f64):
+  %3 = alloca 0
+  store %3, %2
+  %5 = load %3 : f64
+  %6 = add %1, %5
+  store %3, 100.0:f64
+  %8 = cmp.ne %0, 0:i32
+  %9 = select %8, %6, %1
+  ret %9
+}
+; run @overwritten64(0, 3.0, 1.0) = 3.0
+; run @overwritten64(1, 3.0, 1.0) = 4.0
+
+; results that a loop carries: through the choice alone, through an operation, and through the condition
+
+func export @sum : (i64, f64) -> f64 {
+^b0(%0: i64, %1: f64):
+  br ^b1(0:i64, -0.0:f64)
+^b1(%3: i64, %4: f64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sitofp %3 : f64
+  %8 = mul %7, 1.5:f64
+  %9 = band %3, 3:i64
+  %10 = cmp.eq %9, 1:i64
+  %11 = add %4, %8
+  %12 = select %10, %11, %4
+  %13 = add %3, 1:i64
+  br ^b1(%13, %12)
+^b3:
+  ret %4
+}
+; run @sum(0, 1.0) = -0.0
+; run @sum(1, 1.0) = -0.0
+; run @sum(2, 1.0) = 1.5
+; run @sum(11, 20.0) = 22.5
+; run @sum(12, -3.0) = 22.5
+
+func export @product : (i64, f64) -> f64 {
+^b0(%0: i64, %1: f64):
+  br ^b1(0:i64, -0.0:f64)
+^b1(%3: i64, %4: f64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sitofp %3 : f64
+  %8 = mul %7, 1.5:f64
+  %9 = band %3, 3:i64
+  %10 = cmp.eq %9, 1:i64
+  %11 = mul %8, %4
+  %12 = select %10, %4, %11
+  %13 = add %3, 1:i64
+  br ^b1(%13, %12)
+^b3:
+  ret %4
+}
+; run @product(0, 1.0) = -0.0
+; run @product(1, 1.0) = -0.0
+; run @product(2, 1.0) = -0.0
+; run @product(11, 20.0) = -0.0
+; run @product(12, -3.0) = -0.0
+
+func export @last : (i64, f64) -> f64 {
+^b0(%0: i64, %1: f64):
+  br ^b1(0:i64, -0.0:f64)
+^b1(%3: i64, %4: f64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sitofp %3 : f64
+  %8 = mul %7, 1.5:f64
+  %9 = band %3, 3:i64
+  %10 = cmp.eq %9, 1:i64
+  %11 = select %10, %8, %4
+  %12 = add %3, 1:i64
+  br ^b1(%12, %11)
+^b3:
+  ret %4
+}
+; run @last(0, 1.0) = -0.0
+; run @last(1, 1.0) = -0.0
+; run @last(2, 1.0) = 1.5
+; run @last(11, 20.0) = 13.5
+; run @last(12, -3.0) = 13.5
+
+func export @decay : (i64, f64) -> f64 {
+^b0(%0: i64, %1: f64):
+  br ^b1(0:i64, -0.0:f64)
+^b1(%3: i64, %4: f64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sitofp %3 : f64
+  %8 = mul %7, 1.5:f64
+  %9 = band %3, 3:i64
+  %10 = cmp.eq %9, 1:i64
+  %11 = mul %4, 0.5:f64
+  %12 = add %11, %8
+  %13 = select %10, %12, %4
+  %14 = add %3, 1:i64
+  br ^b1(%14, %13)
+^b3:
+  ret %4
+}
+; run @decay(0, 1.0) = -0.0
+; run @decay(1, 1.0) = -0.0
+; run @decay(2, 1.0) = 1.5
+; run @decay(11, 20.0) = 17.625
+; run @decay(12, -3.0) = 17.625
+
+func export @restart : (i64, f64) -> f64 {
+^b0(%0: i64, %1: f64):
+  br ^b1(0:i64, -0.0:f64)
+^b1(%3: i64, %4: f64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sitofp %3 : f64
+  %8 = mul %7, 1.5:f64
+  %9 = band %3, 3:i64
+  %10 = cmp.eq %9, 1:i64
+  %11 = select %10, 0.0:f64, %4
+  %12 = add %11, %8
+  %13 = add %3, 1:i64
+  br ^b1(%13, %12)
+^b3:
+  ret %4
+}
+; run @restart(0, 1.0) = -0.0
+; run @restart(1, 1.0) = 0.0
+; run @restart(2, 1.0) = 1.5
+; run @restart(11, 20.0) = 28.5
+; run @restart(12, -3.0) = 45.0
+
+func export @capped : (i64, f64) -> f64 {
+^b0(%0: i64, %1: f64):
+  br ^b1(0:i64, -0.0:f64)
+^b1(%3: i64, %4: f64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sitofp %3 : f64
+  %8 = mul %7, 1.5:f64
+  %9 = band %3, 3:i64
+  %10 = cmp.eq %9, 1:i64
+  %11 = add %4, %8
+  %12 = cmp.lt %11, %1
+  %13 = select %12, %11, %4
+  %14 = add %3, 1:i64
+  br ^b1(%14, %13)
+^b3:
+  ret %4
+}
+; run @capped(0, 1.0) = -0.0
+; run @capped(1, 1.0) = 0.0
+; run @capped(2, 1.0) = 0.0
+; run @capped(11, 20.0) = 15.0
+; run @capped(12, -3.0) = -0.0
+
+func export @reset : (i64, f64) -> f64 {
+^b0(%0: i64, %1: f64):
+  br ^b1(0:i64, -0.0:f64)
+^b1(%3: i64, %4: f64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sitofp %3 : f64
+  %8 = mul %7, 1.5:f64
+  %9 = band %3, 3:i64
+  %10 = cmp.eq %9, 1:i64
+  %11 = add %4, %8
+  %12 = cmp.gt %4, %1
+  %13 = select %12, %8, %11
+  %14 = add %3, 1:i64
+  br ^b1(%14, %13)
+^b3:
+  ret %4
+}
+; run @reset(0, 1.0) = -0.0
+; run @reset(1, 1.0) = 0.0
+; run @reset(2, 1.0) = 1.5
+; run @reset(11, 20.0) = 28.5
+; run @reset(12, -3.0) = 16.5
+
+func export @twice : (i64, f64) -> f64 {
+^b0(%0: i64, %1: f64):
+  br ^b1(0:i64, -0.0:f64)
+^b1(%3: i64, %4: f64):
+  %5 = cmp.lt.s %3, %0
+  condbr %5, ^b2, ^b3
+^b2:
+  %7 = cast.sitofp %3 : f64
+  %8 = mul %7, 1.5:f64
+  %9 = band %3, 3:i64
+  %10 = cmp.eq %9, 1:i64
+  %11 = add %4, %8
+  %12 = select %10, %11, %4
+  %13 = cmp.lt.s %3, 5:i64
+  %14 = sub %12, 0.25:f64
+  %15 = select %13, %14, %12
+  %16 = add %3, 1:i64
+  br ^b1(%16, %15)
+^b3:
+  ret %4
+}
+; run @twice(0, 1.0) = -0.0
+; run @twice(1, 1.0) = -0.25
+; run @twice(2, 1.0) = 1.0
+; run @twice(11, 20.0) = 21.25
+; run @twice(12, -3.0) = 21.25

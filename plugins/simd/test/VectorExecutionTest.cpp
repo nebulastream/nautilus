@@ -45,7 +45,7 @@ void vectorTests(engine::NautilusEngine& engine) {
 		}
 		for (double x : {1.0, 2.0, 5.0}) {
 			for (int32_t k : {2, 3}) {
-				const double r = (x < 2.0 ? x : 6.0) + (k > 2 ? 2.0 : 0.0);
+				const double r = ((x < 2.0 ? x : 6.0) + (k > 2 ? 2.0 : 0.0)) * (k > 2 ? 2.0 : 1.0);
 				REQUIRE(f(a, c, x, 2.0, k) == r + (k > 2 ? 1.5 : r));
 			}
 		}

@@ -262,6 +262,7 @@ val<double> selectsBetweenVectors(val<const float*> a, val<float*> out, val<doub
 	auto va = val<vec<float>>::Load(a);
 	val<double> r = select(x < y, x, y * 3.0);
 	r = r + select(k > 2, y, val<double>(0.0));
+	r = select(k > 2, r * y, r);
 	val<float> f = select(k > 2, val<float>(1.5f), static_cast<val<float>>(r));
 	(va + va).Store(out);
 	return r + static_cast<val<double>>(f);

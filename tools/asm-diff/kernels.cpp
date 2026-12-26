@@ -407,6 +407,14 @@ val<double> caseSumF64(val<int32_t*> key, val<double*> amount, val<int32_t> n, v
 	}
 	return s;
 }
+// the same with the sum in the choice
+val<double> conditionalSumF64(val<int32_t*> key, val<double*> amount, val<int32_t> n, val<int32_t> t) {
+	val<double> s = 0.0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		s = select(key[i] < t, s + amount[i], s);
+	}
+	return s;
+}
 // a choice between two floats, by a compare of floats that is neither a minimum nor a maximum
 val<double> selectF64(val<double*> x, val<double*> y, val<int32_t> n, val<double> t) {
 	val<double> s = 0.0;
@@ -601,6 +609,8 @@ static std::vector<Entry> entries() {
 	e.push_back(entry("inList", inList, [](auto& fn) { return fn(randomI32.data(), N); }));
 	e.push_back(entry("commonPrefix", commonPrefix, [](auto& fn) { return fn(i8Data.data(), i8Data.data(), N); }));
 	e.push_back(entry("caseSumF64", caseSumF64, [](auto& fn) { return fn(randomI32.data(), f64X.data(), N, 500); }));
+	e.push_back(entry("conditionalSumF64", conditionalSumF64,
+	                  [](auto& fn) { return fn(randomI32.data(), f64X.data(), N, 500); }));
 	e.push_back(entry("selectF64", selectF64, [](auto& fn) { return fn(randomF64.data(), f64Y.data(), N, 500.0); }));
 	e.push_back(entry("validitySum", validitySum,
 	                  [](auto& fn) { return fn(reinterpret_cast<uint8_t*>(randomI32.data()), i64X.data(), N); }));
