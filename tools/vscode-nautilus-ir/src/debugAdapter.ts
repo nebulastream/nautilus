@@ -491,14 +491,14 @@ function mergeEnv(custom: Record<string, string> | undefined): NodeJS.ProcessEnv
 }
 
 // Locate the first executable instruction of an IR file — the line right
-// after the entry block header (`Block_0(...):`). This is what the user
+// after the entry block header (`^b0(...):`). This is what the user
 // almost always wants `stopAtIrEntry` to halt on.
 async function detectIrEntryLine(file: string): Promise<number> {
 	try {
 		const text = await fs.promises.readFile(file, 'utf8');
 		const lines = text.split(/\r?\n/);
 		for (let i = 0; i < lines.length; i++) {
-			if (/^\s*Block_0\s*\(/.test(lines[i])) {
+			if (/^\s*\^b0\s*[(:]/.test(lines[i])) {
 				// Scan forward for the first non-blank, non-header line.
 				for (let j = i + 1; j < lines.length; j++) {
 					if (lines[j].trim() !== '') {

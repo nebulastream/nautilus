@@ -1,7 +1,7 @@
 {
 	"name": "nautilus-ir",
 	"displayName": "Nautilus IR",
-	"description": "Syntax highlighting, navigation, and gdb-based debugging for Nautilus IR (.nautilus) files emitted by the Nautilus tracing JIT compiler.",
+	"description": "Syntax highlighting, navigation, and gdb-based debugging for NIR (.nir) files, the IR of the Nautilus tracing JIT compiler.",
 	"version": "0.1.0",
 	"publisher": "nebulastream",
 	"license": "MIT",
@@ -42,14 +42,14 @@
 					"nautilus-ir"
 				],
 				"extensions": [
-					".nautilus"
+					".nir"
 				],
 				"configuration": "./language-configuration/language-configuration.json",
 				"icon": {
 					"light": "./images/file-icon-light.svg",
 					"dark": "./images/file-icon-dark.svg"
 				},
-				"firstLine": "^\\s*nautilus\\s*\\{"
+				"firstLine": "^\\s*nir \\d+\\.\\d+"
 			}
 		],
 		"grammars": [
@@ -126,7 +126,7 @@
 				"nautilusIr.inlineValues": {
 					"type": "boolean",
 					"default": true,
-					"description": "While debugging, show the live value of each SSA $N next to its definition (and parameters / block arguments). Values are resolved through gdb against Nautilus's DWARF locals (which name $N as vN)."
+					"description": "While debugging, show the live value of each %N next to its definition (and block arguments). Values are resolved through gdb against Nautilus's DWARF locals (which name %N as vN)."
 				},
 				"nautilusIr.lastHostProgram": {
 					"type": "string",
@@ -350,7 +350,8 @@
 		"build:media": "node scripts/build-media.js",
 		"watch": "esbuild src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node --sourcemap --watch",
 		"package": "vsce package",
-		"lint": "tsc --noEmit"
+		"lint": "tsc --noEmit",
+		"test": "node --test"
 	},
 	"dependencies": {},
 	"devDependencies": {
