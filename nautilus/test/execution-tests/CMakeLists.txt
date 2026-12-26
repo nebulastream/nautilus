@@ -17,6 +17,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         CompilationStatisticsTest.cpp
         DeclaredEffectsTest.cpp
         DivisionFoldingExecutionTest.cpp
+        ConditionExecutionTest.cpp
         ConcurrentCompilationTest.cpp
         ConcurrentExecutionTest.cpp
         DumpHelperTest.cpp

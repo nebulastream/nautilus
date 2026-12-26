@@ -162,6 +162,17 @@ public:
 		return val<OtherType>(reinterpret_cast<OtherType>(static_cast<uintptr_t>(value)));
 	}
 
+	/// Converts to a native bool: a traced branch on `x != 0`, as in C++ (NaN is true, -0.0 is false).
+	///
+	/// Explicit: conditions (`if`, `while`, `for`, `?:`) convert, every other conversion needs a `static_cast<bool>`.
+	/// `!`, `&&` and `||` do not convert, they are operators on `val<bool>` (see below). To test a value without a
+	/// branch, convert it to a `val<bool>`.
+	explicit operator bool() const
+	    requires(!std::is_same_v<ValueType, bool>)
+	{
+		return static_cast<bool>(*this != static_cast<ValueType>(0));
+	}
+
 	/// Prefix increment operator.
 	/// Returns a non-const reference to allow chaining like ++(++x).
 	val<ValueType>& operator++() {
@@ -616,6 +627,61 @@ auto& operator>>=(val<LHS>& left, RHS right) {
 	left = left >> right;
 	return left;
 }
+
+namespace details {
+
+/// A val<T> of an arithmetic type other than bool.
+template <typename T>
+struct is_number_val : std::false_type {};
+template <typename T>
+struct is_number_val<val<T>> : std::bool_constant<is_arithmetic<T> && !std::is_same_v<T, bool>> {};
+
+/// The other operand of `&&` and `||`: a value that is a val<bool> or can be one, or that C++ takes for a bool there.
+template <typename T>
+concept logical_operand = std::is_convertible_v<T, val<bool>> || std::is_constructible_v<bool, T>;
+
+/// A val<bool> is taken as it is: a copy would be an operation of the trace.
+template <logical_operand T>
+decltype(auto) toLogicalOperand(const T& value) {
+	if constexpr (std::is_same_v<T, val<bool>>) {
+		return (value);
+	} else if constexpr (std::is_convertible_v<const T&, val<bool>>) {
+		return static_cast<val<bool>>(value);
+	} else {
+		return val<bool>(static_cast<bool>(value));
+	}
+}
+
+template <typename LHS, typename RHS>
+concept number_logical_operands = (is_number_val<LHS>::value && logical_operand<const RHS&>) ||
+                                  (is_number_val<RHS>::value && logical_operand<const LHS&>);
+
+} // namespace details
+
+// Logical operators with a val of a number. They convert their operands to val<bool> and stay data operations. Without
+// these overloads, the built-in operators would convert the operands to a native bool, which is a branch of the trace.
+template <typename T>
+    requires(details::is_number_val<val<T>>::value)
+auto inline operator!(const val<T>& value) {
+	return !details::toLogicalOperand(value);
+}
+
+// See val_bool.hpp: with ENABLE_SHORT_CIRCUIT_BOOL, && and || are the built-in operators.
+#ifndef ENABLE_SHORT_CIRCUIT_BOOL
+
+template <typename LHS, typename RHS>
+    requires(details::number_logical_operands<LHS, RHS>)
+auto inline operator&&(const LHS& left, const RHS& right) {
+	return details::toLogicalOperand(left) && details::toLogicalOperand(right);
+}
+
+template <typename LHS, typename RHS>
+    requires(details::number_logical_operands<LHS, RHS>)
+auto inline operator||(const LHS& left, const RHS& right) {
+	return details::toLogicalOperand(left) || details::toLogicalOperand(right);
+}
+
+#endif // !ENABLE_SHORT_CIRCUIT_BOOL
 
 // Bitwise NOT for integral types. Promotes as in C++: `~` of a val<uint16_t> or a val<bool> is a val<int>.
 template <is_integral_val LHS>

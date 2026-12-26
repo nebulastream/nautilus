@@ -152,6 +152,24 @@ val<int32_t> b = 20;
 auto result = a + b;   // result type follows C++ integer promotion rules
 ```
 
+## Conditions
+
+As in C++, a `val` of a number is a condition: it is true if it is not zero (NaN is true, `-0.0` is false).
+
+```cpp
+val<int32_t> n = 10, sum = 0;
+while (n) {            // a traced branch on n != 0
+    sum += n--;
+}
+val<bool> none = !sum;         // no branch
+val<bool> both = sum && n;     // no branch: both operands are evaluated
+```
+
+The conversion to a native `bool` is explicit, and every one of them is a branch of the traced code: `if`, the loops,
+`?:` and `static_cast<bool>`. The operators `!`, `&&` and `||` and the conversion to a `val<bool>` record none. (With the
+CMake option `ENABLE_SHORT_CIRCUIT_BOOL`, `&&` and `||` are the operators of C++, which branch.) A `val<T*>` has no
+conversion to `bool`; compare it with `nullptr`.
+
 ## Boolean Values
 
 `val<bool>` is a specialized template with additional features for branch prediction optimization.
