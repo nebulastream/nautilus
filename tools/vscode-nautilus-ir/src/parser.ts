@@ -1,60 +1,46 @@
-// Lightweight, regex-based parser for Nautilus IR (the dialect dumped into
-// `nautilus/test/data/*/ir/*.nautilus`).
+// Lightweight parser for the text form of NIR, the IR of Nautilus: the `.nir`
+// files the engine dumps (`dump.after_nir_*`) and the ones under
+// `nautilus/test/data`.
 //
-// Grammar reference (informally):
+// The grammar is docs/plans/nautilus-0.4/13-nir-spec.md §9; the printer
+// (`nautilus/src/nautilus/nir/Printer.cpp`) and the parser next to it are the
+// authority. A module looks like this:
 //
-//   module      ::= 'nautilus' '{' declaration* function* '}' '//nautilus'?
-//   declaration ::= 'declare' ('external' | 'intrinsic') '#' INT CALLEE
-//                   '(' type-list? ')' ':' TYPE attributes?
-//   function    ::= IDENT '(' arg-list? ')' (':' TYPE)? attributes?
-//                   '{' block+ exception-region? '}'
-//   attributes  ::= '[' ATTR (',' ATTR)* ']'      // readnone | readonly |
-//                                                 // writeonly | willreturn |
-//                                                 // nounwind
-//   block       ::= 'Block_' INT '(' arg-list? ')' ':' statement*
-//   arg-list    ::= typed-ssa (',' typed-ssa)*
-//   typed-ssa   ::= '$' INT ':' TYPE
-//   statement   ::= def | bare-decl | branch | conditional | return | store | void-call
-//   def         ::= '$' INT '=' rhs ':' TYPE pad-link?
-//   bare-decl   ::= '$' INT ':' TYPE
-//   rhs         ::= constant | unary | binary | cast | load | alloca
-//                 | func-addr | call
-//   unary       ::= ('!' | '~') '$' INT
-//   binary      ::= '$' INT BIN-OP ('$' INT | INT)
-//   cast        ::= '$' INT 'cast_to' TYPE
-//   load        ::= 'load' '(' '$' INT ')'
-//   alloca      ::= 'alloca' '[' INT ']'          // index into the alloca table
-//   func-addr   ::= 'func_addr' CALLEE
-//   call        ::= 'call' (CALLEE | '$' INT) '(' arg* ')'
-//   branch      ::= 'br' BLOCK '(' ssa-list? ')' ':' 'void'
-//   conditional ::= 'if' '$' INT '?' BLOCK '(' ssa-list? ')' ':' BLOCK '(' ssa-list? ')' ':' 'void'
-//   return      ::= 'return' ('(' '$' INT ')')? ':' TYPE
-//   store       ::= 'store' '(' '$' INT ',' '$' INT ')' ':' 'void'
-//   void-call   ::= 'call' (CALLEE | '$' INT) '(' arg* ')' ':' 'void' pad-link?
-//   pad-link    ::= '->' 'pad_' INT
+//   nir 1.0
+//   module "nes.q1"
+//   pointer #p0 = callee symbol "process"
+//   callee #c0 = external #p0 : (ptr) -> i64
 //
-//   exception-region ::= 'exception_region:' pad+
-//   pad              ::= 'pad_' INT ':' statement*
+//   func export @run : (ptr) -> i64 {
+//     alloca 16 align 8
+//   ^b0(%0: ptr):
+//     %1 = alloca 0
+//     %2 = call #c0(%1) unwind ^b1
+//     ret %2
+//   ^b1 pad:
+//     resume
+//   }
 //
-// A CALLEE is either an internal function's own name (`add`), or the withheld
-// spelling of a native one suffixed with its function-table id (`func_*#3`);
-// `IRGraph.cpp` decides which. An operation line may carry a trailing
-// `; at file:line (function)` source-location comment when the dump was taken
-// with `dump.sourceLocations` on, with `; inlined from ...` continuation lines
-// under it.
+// Functions exist at two levels: SSA, and the pre-SSA form the tracer records
+// (`func pressa`), where a void instruction carries its id in brackets
+// (`[4] br ^b2`) and a value may be written again (`assign %2, %5`).
 //
-// Function names are arbitrary identifiers (the most common is `execute`,
-// but multi-function modules also contain `add`, `inner`, `outer`,
-// `sumFields`, `loopHelper`, etc.).
+// This parser serves an editor, so it never rejects anything: it takes the
+// text line by line, the layout the printer produces (§9.3), and keeps what it
+// recognizes. `nautilus-nir-opt` is the tool that verifies a module.
+//
+// The playground's web UI compiles this file too, against a small shim of the
+// `vscode` module; only Range, Position and TextDocument may be used here.
 
 import * as vscode from 'vscode';
 
 export interface SsaDefinition {
-	name: string;
+	name: string;            // `%5`
 	line: number;
 	character: number;
-	rhs: string;             // empty string for bare-typed declarations
-	type: string | undefined;
+	rhs: string;             // the instruction, without the `%5 = `
+	op: string;              // its mnemonic
+	type: string | undefined; // inferred from the operands where the text does not say it (§9.4)
 	functionName: string;    // owning function
 }
 
@@ -70,464 +56,546 @@ export interface BlockArgument {
 	type: string;
 }
 
-export type Terminator = 'return' | 'br' | 'if' | 'unknown';
+export type Terminator = 'ret' | 'br' | 'condbr' | 'resume' | 'unknown';
 
 export interface Block {
-	name: string;
+	name: string;            // `^b3`
 	functionName: string;
 	headerLine: number;
 	headerRange: vscode.Range;
 	bodyRange: vscode.Range;
 	args: BlockArgument[];
+	/** A landing pad (`^b3 pad:`): cleanup code that runs when a call unwinds. */
+	isPad: boolean;
+	/** Targets of the terminator; the true target of a `condbr` first. */
 	successors: string[];
 	predecessors: string[];
 	/**
-	 * Landing pads (`pad_0`, …) this block's calls unwind to, from their
-	 * `-> pad_N` links. Not successors: control only reaches them when a call
-	 * throws, so they stay off the normal-path edges.
+	 * Landing pads this block's instructions unwind to (`unwind ^bN`). Not
+	 * successors: control only reaches them when a call throws, so they stay
+	 * off the normal-path edges.
 	 */
 	padLinks: string[];
+	/** Blocks that unwind to this one, the counterpart of `padLinks`. */
+	unwindPredecessors: string[];
 	instructions: number;
 	terminator: Terminator;
 }
 
-/**
- * One landing pad from a function's `exception_region:` section — the cleanup
- * code an unwinding call branches to, emitted by ExceptionRegionPreparationPass.
- * Pads are not basic blocks: they sit outside the CFG and are reached by the
- * `-> pad_N` link on a call rather than by a terminator, so they are tracked
- * separately and never appear in `blocks`.
- */
-export interface LandingPad {
-	name: string;                          // `pad_0`, `pad_1`, …
-	functionName: string;
-	headerLine: number;
-	headerRange: vscode.Range;
-	bodyRange: vscode.Range;
-	instructions: number;
-}
-
 export interface IrFunction {
-	name: string;
-	args: BlockArgument[];                 // typed parameters from the header
-	returnType: string | undefined;        // primitive type after `):` (undefined if absent)
-	attributes: string[];                  // `[readnone, nounwind]` suffix, empty when absent
+	name: string;                          // without the `@` and the quotes
+	args: BlockArgument[];                 // the arguments of `^b0`
+	returnType: string | undefined;
+	attributes: string[];                  // `attrs(noUnwind, …)`, empty when absent
+	isExported: boolean;
+	isPreSsa: boolean;
 	headerLine: number;
 	headerRange: vscode.Range;
 	bodyRange: vscode.Range;
 	blocks: Block[];
 	blockByName: Map<string, Block>;
 	definitions: Map<string, SsaDefinition>;
-	pads: LandingPad[];
 }
 
-/** One entry of the module's `declare` region: a callee defined elsewhere. */
+export type DeclarationKind =
+	| 'import' | 'pointer' | 'binding' | 'data' | 'callee' | 'location' | 'region';
+
+/** One record of the module's tables, such as `callee #c0 = external #p0 : …`. */
 export interface Declaration {
-	linkage: 'external' | 'intrinsic';
-	id: number;                            // function-table id, as printed after `#`
-	callee: string;                        // `func_*` unless address logging is on
+	kind: DeclarationKind;
+	name: string;                          // `#c0`
+	text: string;                          // the whole line
 	line: number;
-	attributes: string[];
+	range: vscode.Range;                   // of the name
+}
+
+/** An occurrence of a table entry (`#c0`) or a function name (`@run`). */
+export interface EntityReference {
+	name: string;
+	line: number;
+	character: number;
+	length: number;
 }
 
 export interface ParsedIr {
+	moduleName: string | undefined;
 	moduleRange: vscode.Range | undefined;
 	declarations: Declaration[];
+	declarationByName: Map<string, Declaration>;
 	functions: IrFunction[];
 	functionByName: Map<string, IrFunction>;
 	// Convenience: aggregate views across the whole module.
 	blocks: Block[];
-	blockByName: Map<string, Block>;
+	blockByName: Map<string, Block>;       // the first block of a name, and `fn::^b0`
 	definitions: Map<string, SsaDefinition>;
 	references: Map<string, SsaReference[]>;
+	/** Uses of table entries (`#c0`) and of functions (`@name`), by name. */
+	entityReferences: Map<string, EntityReference[]>;
 }
 
-// Matches "name(arg-list?) :returnType? [attrs]? ; at location? {". The arg
-// list, the return type and the attribute suffix are all optional: the first
-// two to support legacy dumps, the third because
-// FunctionAttributeInferencePass only prints what it could prove beyond the
-// pessimistic default. The `; at file:line:col` comment (where the function
-// was registered) sits *before* the opening brace and is absent when source
-// locations are turned off, so this is matched against the raw line, not the
-// comment-stripped one -- stripping at `;` would cut the brace off too.
-const FUNCTION_HEADER_RE =
-	/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?::\s*([a-z0-9]+))?\s*(?:\[([^\]]*)\])?\s*(?:;\s*at\s[^{]*)?\{\s*$/;
-// The module's declaration region: one line per callee defined outside it.
-const DECLARE_RE =
-	/^\s*declare\s+(external|intrinsic)\s+#(\d+)\s+(\S+?)\s*\([^)]*\)\s*:\s*[a-z0-9]+\s*(?:\[([^\]]*)\])?\s*$/;
-const BLOCK_HEADER_RE = /^\s*(Block_\d+)\s*\(([^)]*)\)\s*:\s*$/;
-// Opens a function's landing-pad section; every `pad_N:` until the closing
-// brace belongs to it.
-const EXCEPTION_REGION_RE = /^\s*exception_region:\s*$/;
-const PAD_HEADER_RE = /^\s*(pad_\d+):\s*$/;
-// The `-> pad_N` link an unwinding call carries after its type suffix.
-const PAD_LINK_RE = /->\s*(pad_\d+)\s*$/;
-const SSA_DEF_RE = /^\s*(\$\d+)\s*=\s*(.+?)\s*$/;
-const BARE_DECL_RE = /^\s*(\$\d+)\s*:\s*([a-z0-9]+)\s*$/;
-const SSA_REF_RE = /\$\d+/g;
-const BLOCK_REF_RE = /\bBlock_\d+\b/g;
-// The type suffix ends the operation, except for the `-> pad_N` link an
-// unwinding call carries after it.
-const TYPE_TAIL_RE =
-	/:\s*(i8|i16|i32|i64|ui8|ui16|ui32|ui64|f32|f64|bool|ptr|void)\s*(?:->\s*pad_\d+\s*)?$/;
-const PRIMITIVE_TYPES = new Set([
-	'i8', 'i16', 'i32', 'i64',
-	'ui8', 'ui16', 'ui32', 'ui64',
-	'f32', 'f64', 'bool', 'ptr', 'void',
-]);
+const HEADER_RE = /^\s*nir\s+\d+\.\d+/;
+const MODULE_NAME_RE = /^\s*module\s+"/;
+const DECLARATION_RE = /^\s*(import|pointer|binding|data|callee|location|region)\s+(#[a-z]\d+)\b/;
+const FUNCTION_RE = /^\s*func\b/;
+const FUNCTION_END_RE = /^\s*\}/;
+const BLOCK_HEADER_RE = /^\s*(\^b\d+)\s*(?:\((.*)\))?\s*(pad)?\s*:\s*$/;
+// Function items: they precede `^b0`, so they need no telling apart from instructions.
+const INSTRUCTION_RE = /^\s*(?:(%\d+)\s*=\s*|\[\s*\d+\s*\]\s*)?([A-Za-z_][A-Za-z0-9_.]*)\s*(.*)$/;
+const VALUE_RE = /%\d+/g;
+const BLOCK_REF_RE = /\^b\d+/g;
+const ENTITY_RE = /#[a-z]\d+\b/g;
+const FUNCTION_REF_RE = /@(?:"[^"]*"|[A-Za-z_$][A-Za-z0-9_$.]*)/g;
 
-const MODULE_OPEN_RE = /^\s*nautilus\s*\{\s*$/;
-const MODULE_KEYWORD = 'nautilus';
+const TERMINATORS = new Set(['ret', 'br', 'condbr', 'resume']);
 
 export function parse(document: vscode.TextDocument): ParsedIr {
 	const ir: ParsedIr = {
+		moduleName: undefined,
 		moduleRange: undefined,
 		declarations: [],
+		declarationByName: new Map(),
 		functions: [],
 		functionByName: new Map(),
 		blocks: [],
 		blockByName: new Map(),
 		definitions: new Map(),
 		references: new Map(),
+		entityReferences: new Map(),
 	};
 
-	const lineCount = document.lineCount;
-	let moduleStart = -1;
-	let currentFn: IrFunction | undefined;
-	let currentBlock: Block | undefined;
-	// Set once `exception_region:` opens; the pads that follow are collected
-	// on the function instead of being folded into the block above them.
-	let currentPad: LandingPad | undefined;
-	let inExceptionRegion = false;
+	let fn: IrFunction | undefined;
+	let block: Block | undefined;
+	// The last line with content, where a block ends that no `}` closes yet.
+	let lastLine = 0;
 
-	for (let i = 0; i < lineCount; i++) {
-		const text = document.lineAt(i).text;
-		const code = stripComment(text);
-		const trimmed = code.trim();
+	const closeBlock = () => {
+		if (block) {
+			block.bodyRange = rangeOfLines(document, block.headerLine, lastLine);
+			block = undefined;
+		}
+	};
+	const closeFunction = (endLine: number) => {
+		closeBlock();
+		if (fn) {
+			fn.bodyRange = rangeOfLines(document, fn.headerLine, endLine);
+			fn = undefined;
+		}
+	};
 
-		if (MODULE_OPEN_RE.test(text)) {
-			moduleStart = i;
+	for (let line = 0; line < document.lineCount; line++) {
+		const raw = document.lineAt(line).text;
+		// Strings and comments blanked out, at unchanged offsets.
+		const text = maskLine(raw);
+		if (text.trim() === '') {
 			continue;
 		}
+		collectEntities(ir, raw, text, line);
 
-		// Declaration region: callees defined outside this module. Recorded,
-		// but never a function header — they carry no body.
-		const declMatch = code.match(DECLARE_RE);
-		if (declMatch && currentFn === undefined) {
-			ir.declarations.push({
-				linkage: declMatch[1] as 'external' | 'intrinsic',
-				id: Number.parseInt(declMatch[2], 10),
-				callee: declMatch[3],
-				line: i,
-				attributes: splitAttributes(declMatch[4]),
-			});
-			continue;
-		}
-
-		// Function header. Distinguish from block headers (Block_N) and
-		// from the literal `nautilus {` module-open line.
-		const fnMatch = text.match(FUNCTION_HEADER_RE);
-		if (fnMatch && fnMatch[1] !== MODULE_KEYWORD) {
-			finalizeBlock(currentBlock, i - 1, document);
-			finalizePad(currentPad, i - 1, document);
-			finalizeFunction(currentFn, i - 1, document);
-			const argList = fnMatch[2].trim();
-			const args: BlockArgument[] = argList === ''
-				? []
-				: argList.split(',').map(rawArgToken);
-			const returnType = fnMatch[3] && PRIMITIVE_TYPES.has(fnMatch[3]) ? fnMatch[3] : undefined;
-			currentFn = {
-				name: fnMatch[1],
-				args,
-				returnType,
-				attributes: splitAttributes(fnMatch[4]),
-				headerLine: i,
-				headerRange: new vscode.Range(i, 0, i, text.length),
-				bodyRange: new vscode.Range(i, 0, i, text.length),
-				blocks: [],
-				blockByName: new Map(),
-				definitions: new Map(),
-				pads: [],
-			};
-			ir.functions.push(currentFn);
-			ir.functionByName.set(currentFn.name, currentFn);
-			currentBlock = undefined;
-			currentPad = undefined;
-			inExceptionRegion = false;
-			continue;
-		}
-
-		// `exception_region:` closes the last basic block: everything below it
-		// is landing-pad cleanup, reached by a call's `-> pad_N` link rather
-		// than by any terminator.
-		if (currentFn && EXCEPTION_REGION_RE.test(code)) {
-			finalizeBlock(currentBlock, i - 1, document);
-			currentBlock = undefined;
-			inExceptionRegion = true;
-			continue;
-		}
-
-		const padMatch = code.match(PAD_HEADER_RE);
-		if (padMatch && currentFn && inExceptionRegion) {
-			finalizePad(currentPad, i - 1, document);
-			currentPad = {
-				name: padMatch[1],
-				functionName: currentFn.name,
-				headerLine: i,
-				headerRange: new vscode.Range(i, 0, i, text.length),
-				bodyRange: new vscode.Range(i, 0, i, text.length),
-				instructions: 0,
-			};
-			currentFn.pads.push(currentPad);
-			continue;
-		}
-
-		// Block header.
-		const headerMatch = code.match(BLOCK_HEADER_RE);
-		if (headerMatch && currentFn) {
-			finalizeBlock(currentBlock, i - 1, document);
-			const name = headerMatch[1];
-			const argList = headerMatch[2].trim();
-			const args: BlockArgument[] = argList === ''
-				? []
-				: argList.split(',').map(rawArgToken);
-			currentBlock = {
-				name,
-				functionName: currentFn.name,
-				headerLine: i,
-				headerRange: new vscode.Range(i, 0, i, text.length),
-				bodyRange: new vscode.Range(i, 0, i, text.length),
-				args,
-				successors: [],
-				predecessors: [],
-				padLinks: [],
-				instructions: 0,
-				terminator: 'unknown',
-			};
-			currentFn.blocks.push(currentBlock);
-			currentFn.blockByName.set(name, currentBlock);
-			ir.blocks.push(currentBlock);
-			// Aggregate by `function::block` to keep names unique across functions
-			// while still supporting plain `Block_0` lookups for the active function.
-			ir.blockByName.set(`${currentFn.name}::${name}`, currentBlock);
-			if (!ir.blockByName.has(name)) {
-				ir.blockByName.set(name, currentBlock);
+		if (HEADER_RE.test(text)) {
+			ir.moduleRange = rangeOfLines(document, line, document.lineCount - 1);
+		} else if (FUNCTION_RE.test(text)) {
+			closeFunction(lastLine); // the closing brace is missing: still being typed
+			fn = parseFunctionHeader(raw, text, line);
+			ir.functions.push(fn);
+			if (!ir.functionByName.has(fn.name)) {
+				ir.functionByName.set(fn.name, fn);
 			}
-			continue;
-		}
-
-		// Function-end brace.
-		if (trimmed === '}') {
-			finalizeBlock(currentBlock, i - 1, document);
-			currentBlock = undefined;
-			finalizePad(currentPad, i - 1, document);
-			currentPad = undefined;
-			inExceptionRegion = false;
-			finalizeFunction(currentFn, i - 1, document);
-			currentFn = undefined;
-			continue;
-		}
-
-		// Module-end brace + comment ("} //NESIR") was already split above; ignore.
-		if (trimmed === '' || trimmed === '{') {
-			continue;
-		}
-
-		// Inside a landing pad: the destructor calls it runs are real uses of
-		// the function's SSA values, so they are indexed like any other
-		// operand — but they define nothing and branch nowhere.
-		if (inExceptionRegion) {
-			if (currentPad && currentFn) {
-				currentPad.instructions++;
-				collectSsaReferences(ir, currentFn.name, text, 0, i);
-				currentPad.bodyRange = new vscode.Range(currentPad.headerLine, 0, i, text.length);
-			}
-			continue;
-		}
-
-		// Inside a block: capture defs, bare declarations, and references.
-		if (currentBlock && currentFn) {
-			currentBlock.instructions++;
-
-			// Bare typed declaration: `$N :type`
-			const bareMatch = code.match(BARE_DECL_RE);
-			if (bareMatch && PRIMITIVE_TYPES.has(bareMatch[2])) {
-				const name = bareMatch[1];
-				const def: SsaDefinition = {
-					name,
-					line: i,
-					character: text.indexOf(name),
-					rhs: '',
-					type: bareMatch[2],
-					functionName: currentFn.name,
-				};
-				registerDef(ir, currentFn, def);
-				continue;
-			}
-
-			// Standard def: `$N = rhs :type`
-			const defMatch = code.match(SSA_DEF_RE);
-			if (defMatch) {
-				const name = defMatch[1];
-				const rhs = defMatch[2];
-				const typeMatch = rhs.match(TYPE_TAIL_RE);
-				const def: SsaDefinition = {
-					name,
-					line: i,
-					character: text.indexOf(name),
-					rhs,
-					type: typeMatch?.[1],
-					functionName: currentFn.name,
-				};
-				registerDef(ir, currentFn, def);
-			}
-
-			// Determine terminator.
-			if (/^\s*return\b/.test(code)) {
-				currentBlock.terminator = 'return';
-			} else if (/^\s*if\b/.test(code)) {
-				currentBlock.terminator = 'if';
-			} else if (/^\s*br\b/.test(code)) {
-				currentBlock.terminator = 'br';
-			}
-
-			// SSA references on the line (excluding the LHS of a def).
-			const lhsEnd = defMatch ? text.indexOf('=') + 1 : 0;
-			collectSsaReferences(ir, currentFn.name, text, Math.max(lhsEnd, 0), i);
-
-			// Unwind edge: the pad this call branches to when it throws.
-			const padLink = code.match(PAD_LINK_RE);
-			if (padLink && !currentBlock.padLinks.includes(padLink[1])) {
-				currentBlock.padLinks.push(padLink[1]);
-			}
-
-			// Successor block references (only collect for terminator-bearing lines).
-			let m: RegExpExecArray | null;
-			BLOCK_REF_RE.lastIndex = 0;
-			while ((m = BLOCK_REF_RE.exec(code)) !== null) {
-				const target = m[0];
-				if (target !== currentBlock.name && !currentBlock.successors.includes(target)) {
-					currentBlock.successors.push(target);
+		} else if (!fn) {
+			parseModuleItem(ir, raw, text, line);
+		} else if (FUNCTION_END_RE.test(text)) {
+			closeFunction(line);
+		} else {
+			const header = BLOCK_HEADER_RE.exec(text);
+			if (header) {
+				closeBlock();
+				block = parseBlockHeader(fn, header, raw, line);
+				ir.blocks.push(block);
+				if (!ir.blockByName.has(block.name)) {
+					ir.blockByName.set(block.name, block);
 				}
-			}
-
-			currentBlock.bodyRange = new vscode.Range(
-				currentBlock.headerLine,
-				0,
-				i,
-				text.length,
-			);
-		}
-	}
-
-	finalizeBlock(currentBlock, lineCount - 1, document);
-	finalizePad(currentPad, lineCount - 1, document);
-	finalizeFunction(currentFn, lineCount - 1, document);
-
-	// Compute predecessors per function (control flow does not cross function
-	// boundaries — each function has its own Block_0).
-	for (const fn of ir.functions) {
-		for (const block of fn.blocks) {
-			for (const succ of block.successors) {
-				const target = fn.blockByName.get(succ);
-				if (target && !target.predecessors.includes(block.name)) {
-					target.predecessors.push(block.name);
-				}
+				ir.blockByName.set(`${fn.name}::${block.name}`, block);
+			} else if (block) {
+				parseInstruction(ir, fn, block, raw, text, line);
 			}
 		}
+		lastLine = line;
 	}
+	closeFunction(lastLine);
 
-	if (moduleStart >= 0) {
-		ir.moduleRange = new vscode.Range(moduleStart, 0, lineCount - 1, 0);
+	for (const f of ir.functions) {
+		f.args = f.blocks[0]?.args ?? [];
+		linkBlocks(f);
 	}
-
+	inferTypes(ir);
 	return ir;
 }
 
-/**
- * Drops a trailing comment. `//` opens the module-end marker; `;` opens the
- * source-location trailer `dump.sourceLocations` appends to an operation (and
- * the `; inlined from ...` continuation lines under it, which strip to
- * nothing and are then skipped as blank).
- */
-function stripComment(text: string): string {
-	const slash = text.indexOf('//');
-	const semi = text.indexOf(';');
-	const cut = slash < 0 ? semi : semi < 0 ? slash : Math.min(slash, semi);
-	return cut < 0 ? text : text.slice(0, cut);
-}
-
-/** `readnone, willreturn, nounwind` → the individual attribute names. */
-function splitAttributes(raw: string | undefined): string[] {
-	if (!raw) {
-		return [];
-	}
-	return raw.split(',').map(a => a.trim()).filter(a => a !== '');
-}
-
-/** Indexes every `$N` on `text` at or after `scanStart` as a use. */
-function collectSsaReferences(
-	ir: ParsedIr,
-	functionName: string,
-	text: string,
-	scanStart: number,
-	line: number,
-): void {
-	const scanText = text.slice(scanStart);
-	SSA_REF_RE.lastIndex = 0;
-	let m: RegExpExecArray | null;
-	while ((m = SSA_REF_RE.exec(scanText)) !== null) {
-		const refName = m[0];
-		const refs = ir.references.get(refName) ?? [];
-		refs.push({ name: refName, line, character: scanStart + m.index, functionName });
-		ir.references.set(refName, refs);
-	}
-}
-
-function registerDef(ir: ParsedIr, fn: IrFunction, def: SsaDefinition): void {
-	fn.definitions.set(def.name, def);
-	// The module-level definitions map keys SSA names to the *first* observed
-	// definition. This is good enough for navigation in single-function
-	// modules; multi-function modules still get scoped lookups via the
-	// per-function map.
-	if (!ir.definitions.has(def.name)) {
-		ir.definitions.set(def.name, def);
-	}
-}
-
-function finalizeBlock(block: Block | undefined, endLine: number, document: vscode.TextDocument): void {
-	if (!block) {
+function parseModuleItem(ir: ParsedIr, raw: string, text: string, line: number): void {
+	if (MODULE_NAME_RE.test(text)) {
+		ir.moduleName = unquote(raw.slice(raw.indexOf('"'), raw.lastIndexOf('"') + 1));
 		return;
 	}
-	const lastLineIdx = Math.max(block.headerLine, endLine);
-	const last = document.lineAt(Math.min(lastLineIdx, document.lineCount - 1));
-	block.bodyRange = new vscode.Range(block.headerLine, 0, last.lineNumber, last.text.length);
-}
-
-function finalizePad(pad: LandingPad | undefined, endLine: number, document: vscode.TextDocument): void {
-	if (!pad) {
+	const m = DECLARATION_RE.exec(text);
+	if (!m) {
 		return;
 	}
-	const lastLineIdx = Math.max(pad.headerLine, endLine);
-	const last = document.lineAt(Math.min(lastLineIdx, document.lineCount - 1));
-	pad.bodyRange = new vscode.Range(pad.headerLine, 0, last.lineNumber, last.text.length);
-}
-
-function finalizeFunction(fn: IrFunction | undefined, endLine: number, document: vscode.TextDocument): void {
-	if (!fn) {
-		return;
+	const start = text.indexOf(m[2]);
+	const declaration: Declaration = {
+		kind: m[1] as DeclarationKind,
+		name: m[2],
+		text: withoutComment(raw, text).trim(),
+		line,
+		range: new vscode.Range(line, start, line, start + m[2].length),
+	};
+	ir.declarations.push(declaration);
+	if (!ir.declarationByName.has(declaration.name)) {
+		ir.declarationByName.set(declaration.name, declaration);
 	}
-	const last = document.lineAt(Math.min(Math.max(fn.headerLine, endLine), document.lineCount - 1));
-	fn.bodyRange = new vscode.Range(fn.headerLine, 0, last.lineNumber, last.text.length);
 }
 
-function rawArgToken(raw: string): BlockArgument {
-	const parts = raw.split(':').map(s => s.trim());
+function parseFunctionHeader(raw: string, text: string, line: number): IrFunction {
+	FUNCTION_REF_RE.lastIndex = 0;
+	const m = FUNCTION_REF_RE.exec(text);
+	const nameEnd = m ? m.index + m[0].length : text.length;
+	const flags = text.slice(0, m ? m.index : text.length);
+	const signature = parseSignature(text.slice(nameEnd).replace(/^\s*:/, ''));
+	const range = new vscode.Range(line, 0, line, raw.length);
 	return {
-		name: parts[0] ?? '',
-		type: parts[1] ?? '',
+		name: m ? functionNameOf(raw.slice(m.index, nameEnd)) : '?',
+		args: [],
+		returnType: signature?.result,
+		attributes: signature?.attributes ?? [],
+		isExported: /\bexport\b/.test(flags),
+		isPreSsa: /\bpressa\b/.test(flags),
+		headerLine: line,
+		headerRange: range,
+		bodyRange: range,
+		blocks: [],
+		blockByName: new Map(),
+		definitions: new Map(),
 	};
 }
+
+function parseBlockHeader(fn: IrFunction, header: RegExpExecArray, raw: string, line: number): Block {
+	const range = new vscode.Range(line, 0, line, raw.length);
+	const block: Block = {
+		name: header[1],
+		functionName: fn.name,
+		headerLine: line,
+		headerRange: range,
+		bodyRange: range,
+		args: splitList(header[2] ?? '').map(parseBlockArgument),
+		isPad: header[3] !== undefined,
+		successors: [],
+		predecessors: [],
+		padLinks: [],
+		unwindPredecessors: [],
+		instructions: 0,
+		terminator: 'unknown',
+	};
+	fn.blocks.push(block);
+	if (!fn.blockByName.has(block.name)) {
+		fn.blockByName.set(block.name, block);
+	}
+	return block;
+}
+
+function parseInstruction(ir: ParsedIr, fn: IrFunction, block: Block, raw: string, text: string, line: number): void {
+	const m = INSTRUCTION_RE.exec(text);
+	if (!m) {
+		return;
+	}
+	const [, result, op, operands] = m;
+	block.instructions++;
+
+	let scanFrom = 0;
+	if (result) {
+		const character = text.indexOf(result);
+		scanFrom = character + result.length;
+		const definition: SsaDefinition = {
+			name: result,
+			line,
+			character,
+			rhs: withoutComment(raw, text).slice(text.indexOf(op, text.indexOf('=', scanFrom))).trim(),
+			op,
+			type: undefined,
+			functionName: fn.name,
+		};
+		if (!fn.definitions.has(result)) {
+			fn.definitions.set(result, definition);
+		}
+		if (!ir.definitions.has(result)) {
+			ir.definitions.set(result, definition);
+		}
+	}
+
+	VALUE_RE.lastIndex = scanFrom;
+	let ref: RegExpExecArray | null;
+	while ((ref = VALUE_RE.exec(text)) !== null) {
+		addTo(ir.references, ref[0], { name: ref[0], line, character: ref.index, functionName: fn.name });
+	}
+
+	if (TERMINATORS.has(op)) {
+		block.terminator = op as Terminator;
+		// Duplicates stay: both targets of a `condbr` may be the same block.
+		block.successors = operands.match(BLOCK_REF_RE) ?? [];
+	} else {
+		block.terminator = 'unknown';
+		const unwind = /\bunwind\s+(\^b\d+)/.exec(operands);
+		if (unwind && !block.padLinks.includes(unwind[1])) {
+			block.padLinks.push(unwind[1]);
+		}
+	}
+}
+
+function linkBlocks(fn: IrFunction): void {
+	for (const block of fn.blocks) {
+		for (const name of new Set(block.successors)) {
+			fn.blockByName.get(name)?.predecessors.push(block.name);
+		}
+		for (const name of block.padLinks) {
+			fn.blockByName.get(name)?.unwindPredecessors.push(block.name);
+		}
+	}
+}
+
+// ----- Types -----
+
+// The text names a result type only where the operands do not determine it
+// (§9.4), so the rest is derived here, for hover and outline.
+function inferTypes(ir: ParsedIr): void {
+	const calleeResults = new Map<string, string>();
+	for (const d of ir.declarations) {
+		if (d.kind === 'callee') {
+			const masked = maskLine(d.text);
+			const result = parseSignature(masked.slice(masked.indexOf(':') + 1))?.result;
+			if (result) {
+				calleeResults.set(d.name, result);
+			}
+		}
+	}
+	for (const fn of ir.functions) {
+		const blockArgs = new Map<string, string>();
+		for (const block of fn.blocks) {
+			for (const arg of block.args) {
+				blockArgs.set(arg.name, arg.type);
+			}
+		}
+		for (const start of fn.definitions.values()) {
+			// Follow the operand that determines the type to a value whose type
+			// is known. A loop, not a recursion: a chain of `add`s can be as long
+			// as the function.
+			const chain: SsaDefinition[] = [];
+			const seen = new Set<SsaDefinition>();
+			let type: string | undefined;
+			let current: SsaDefinition | undefined = start;
+			while (current && !seen.has(current)) {
+				if (current.type) {
+					type = current.type;
+					break;
+				}
+				seen.add(current);
+				chain.push(current);
+				const next = resultTypeOf(current, calleeResults);
+				if (next.type) {
+					type = next.type;
+					break;
+				}
+				type = next.value ? blockArgs.get(next.value) : undefined;
+				current = type || !next.value ? undefined : fn.definitions.get(next.value);
+			}
+			for (const definition of chain) {
+				definition.type = type;
+			}
+		}
+	}
+}
+
+/** The result type of an instruction, or the value that has the same type. */
+function resultTypeOf(def: SsaDefinition, calleeResults: Map<string, string>): { type?: string; value?: string } {
+	const text = maskLine(def.rhs);
+	const operands = text.slice(def.op.length).trim();
+	switch (def.op) {
+	case 'and':
+	case 'or':
+	case 'not':
+		return { type: 'bool' };
+	case 'alloca':
+	case 'funcaddr':
+	case 'bind.addr':
+	case 'data.addr':
+	case 'ptr.const':
+		return { type: 'ptr' };
+	case 'call':
+		return { type: calleeResults.get(/#c\d+/.exec(operands)?.[0] ?? '') };
+	case 'call.indirect': {
+		const signature = parseSignature(operands.slice(operands.search(/\s:\s/) + 2));
+		return { type: signature?.result };
+	}
+	case 'select':
+		return typeOfOperand(splitList(operands)[1]);
+	}
+	if (def.op.startsWith('cmp.')) {
+		return { type: 'bool' };
+	}
+	// `cast.*`, `load` and the extension operations write it. A constant has no
+	// space around its colon, so this cannot match `5:i64`.
+	const written = /\s:\s+(!?[A-Za-z_][^\s]*)/.exec(` ${operands}`);
+	if (written) {
+		return { type: written[1] };
+	}
+	return typeOfOperand(splitList(operands)[0]);
+}
+
+function typeOfOperand(operand: string | undefined): { type?: string; value?: string } {
+	const token = operand?.trim().split(/\s/)[0] ?? '';
+	if (token.startsWith('%')) {
+		return { value: token };
+	}
+	const constant = /:(!?[A-Za-z_][^\s[]*)/.exec(token);
+	return { type: constant?.[1] };
+}
+
+interface Signature {
+	params: string[];
+	result: string;
+	attributes: string[];
+}
+
+/** Parses `(ptr, i32 zext) -> i64 attrs(noUnwind)`, the text after a colon. */
+function parseSignature(text: string): Signature | undefined {
+	const start = text.indexOf('(');
+	const end = closingIndex(text, start);
+	if (start < 0 || end < 0) {
+		return undefined;
+	}
+	const result = /^\s*->\s*(\S+)/.exec(text.slice(end + 1));
+	if (!result) {
+		return undefined;
+	}
+	const attributes = /\battrs\(([^)]*)\)/.exec(text.slice(end + 1));
+	return {
+		params: splitList(text.slice(start + 1, end)),
+		result: result[1],
+		attributes: splitList(attributes?.[1] ?? ''),
+	};
+}
+
+function parseBlockArgument(text: string): BlockArgument {
+	const colon = text.indexOf(':');
+	return colon < 0
+		? { name: text, type: '' }
+		: { name: text.slice(0, colon).trim(), type: text.slice(colon + 1).trim() };
+}
+
+// ----- Text -----
+
+/**
+ * Replaces the comment and the contents of the strings of a line with spaces,
+ * so that nothing in them is taken for a reference. Offsets do not change.
+ */
+export function maskLine(text: string): string {
+	if (!text.includes('"') && !text.includes(';')) {
+		return text;
+	}
+	let out = '';
+	let inString = false;
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i];
+		if (inString) {
+			if (c === '\\' && i + 1 < text.length) {
+				out += '  ';
+				i++;
+			} else if (c === '"') {
+				inString = false;
+				out += c;
+			} else {
+				out += ' ';
+			}
+		} else if (c === ';') {
+			return out.padEnd(text.length);
+		} else {
+			inString = c === '"';
+			out += c;
+		}
+	}
+	return out;
+}
+
+// `masked` ends in spaces where the comment was.
+function withoutComment(raw: string, masked: string): string {
+	return raw.slice(0, masked.trimEnd().length);
+}
+
+/** Splits at the commas outside brackets: `%0, !simd.vec<f32,8>` has two parts. */
+function splitList(text: string): string[] {
+	const parts: string[] = [];
+	let depth = 0;
+	let start = 0;
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i];
+		if (c === '(' || c === '[' || c === '<') {
+			depth++;
+		} else if (c === ')' || c === ']' || (c === '>' && text[i - 1] !== '-')) {
+			depth--;
+		} else if (c === ',' && depth === 0) {
+			parts.push(text.slice(start, i).trim());
+			start = i + 1;
+		}
+	}
+	parts.push(text.slice(start).trim());
+	return parts.filter(p => p !== '');
+}
+
+function closingIndex(text: string, open: number): number {
+	let depth = 0;
+	for (let i = open; i >= 0 && i < text.length; i++) {
+		if (text[i] === '(') {
+			depth++;
+		} else if (text[i] === ')' && --depth === 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/** The name in `@run` or `@"lib.math::hash"`. */
+function functionNameOf(token: string): string {
+	const name = token.slice(1);
+	return name.startsWith('"') ? unquote(name) : name;
+}
+
+function unquote(text: string): string {
+	return text.replace(/^"|"$/g, '').replace(/\\(["\\])/g, '$1');
+}
+
+function rangeOfLines(document: vscode.TextDocument, first: number, last: number): vscode.Range {
+	const line = Math.max(first, Math.min(last, document.lineCount - 1));
+	return new vscode.Range(first, 0, line, document.lineAt(line).text.length);
+}
+
+function addTo<T>(map: Map<string, T[]>, key: string, value: T): void {
+	const list = map.get(key);
+	if (list) {
+		list.push(value);
+	} else {
+		map.set(key, [value]);
+	}
+}
+
+function collectEntities(ir: ParsedIr, raw: string, text: string, line: number): void {
+	for (const re of [ENTITY_RE, FUNCTION_REF_RE]) {
+		re.lastIndex = 0;
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(text)) !== null) {
+			const token = raw.slice(m.index, m.index + m[0].length);
+			const name = token.startsWith('@') ? `@${functionNameOf(token)}` : token;
+			addTo(ir.entityReferences, name, { name, line, character: m.index, length: token.length });
+		}
+	}
+}
+
+// ----- Lookup -----
 
 // Find the function that owns a given line.
 export function functionAt(ir: ParsedIr, line: number): IrFunction | undefined {
@@ -539,37 +607,73 @@ export function blockAtLine(ir: ParsedIr, line: number): Block | undefined {
 	return ir.blocks.find(b => line >= b.headerLine && line <= b.bodyRange.end.line);
 }
 
-// Extract the SSA name that the cursor is currently positioned on.
-export function ssaAt(document: vscode.TextDocument, position: vscode.Position): { name: string; range: vscode.Range } | undefined {
-	const line = document.lineAt(position.line).text;
-	const re = /\$\d+/g;
+interface NameAt {
+	name: string;
+	range: vscode.Range;
+}
+
+// Extract the value (`%3`) that the cursor is currently positioned on.
+export function ssaAt(document: vscode.TextDocument, position: vscode.Position): NameAt | undefined {
+	return tokenAt(document, position, VALUE_RE);
+}
+
+// Extract the block name (`^b1`) the cursor is on.
+export function blockAt(document: vscode.TextDocument, position: vscode.Position): NameAt | undefined {
+	return tokenAt(document, position, BLOCK_REF_RE);
+}
+
+// Extract the table entry (`#c0`) or function (`@run`) the cursor is on. The
+// name of a function has no quotes.
+export function entityAt(document: vscode.TextDocument, position: vscode.Position): NameAt | undefined {
+	const entity = tokenAt(document, position, ENTITY_RE);
+	if (entity) {
+		return entity;
+	}
+	const fn = tokenAt(document, position, FUNCTION_REF_RE);
+	return fn && { name: `@${functionNameOf(fn.name)}`, range: fn.range };
+}
+
+function tokenAt(document: vscode.TextDocument, position: vscode.Position, re: RegExp): NameAt | undefined {
+	const raw = document.lineAt(position.line).text;
+	const text = maskLine(raw);
+	re.lastIndex = 0;
 	let m: RegExpExecArray | null;
-	while ((m = re.exec(line)) !== null) {
-		const start = m.index;
-		const end = start + m[0].length;
-		if (position.character >= start && position.character <= end) {
+	while ((m = re.exec(text)) !== null) {
+		const end = m.index + m[0].length;
+		if (position.character >= m.index && position.character <= end) {
 			return {
-				name: m[0],
-				range: new vscode.Range(position.line, start, position.line, end),
+				name: raw.slice(m.index, end),
+				range: new vscode.Range(position.line, m.index, position.line, end),
 			};
 		}
 	}
 	return undefined;
 }
 
-// Extract the block name (Block_N) the cursor is on.
-export function blockAt(document: vscode.TextDocument, position: vscode.Position): { name: string; range: vscode.Range } | undefined {
-	const line = document.lineAt(position.line).text;
-	const re = /\bBlock_\d+\b/g;
+/** Every occurrence of the block `name` in the lines of `fn`, its header included. */
+export function blockOccurrences(document: vscode.TextDocument, fn: IrFunction, name: string): vscode.Range[] {
+	const out: vscode.Range[] = [];
+	for (let line = fn.headerLine; line <= fn.bodyRange.end.line; line++) {
+		const text = maskLine(document.lineAt(line).text);
+		BLOCK_REF_RE.lastIndex = 0;
+		let m: RegExpExecArray | null;
+		while ((m = BLOCK_REF_RE.exec(text)) !== null) {
+			if (m[0] === name) {
+				out.push(new vscode.Range(line, m.index, line, m.index + name.length));
+			}
+		}
+	}
+	return out;
+}
+
+/** The range of the argument `name` in the header of `block`. */
+export function blockArgumentRange(document: vscode.TextDocument, block: Block, name: string): vscode.Range | undefined {
+	const text = maskLine(document.lineAt(block.headerLine).text);
+	VALUE_RE.lastIndex = 0;
 	let m: RegExpExecArray | null;
-	while ((m = re.exec(line)) !== null) {
-		const start = m.index;
-		const end = start + m[0].length;
-		if (position.character >= start && position.character <= end) {
-			return {
-				name: m[0],
-				range: new vscode.Range(position.line, start, position.line, end),
-			};
+	while ((m = VALUE_RE.exec(text)) !== null) {
+		if (m[0] === name) {
+			return new vscode.Range(block.headerLine, m.index, block.headerLine, m.index + name.length);
 		}
 	}
 	return undefined;

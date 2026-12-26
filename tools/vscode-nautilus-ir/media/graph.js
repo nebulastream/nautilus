@@ -114,7 +114,7 @@
 
 	function attachClickHandlers(blocks) {
 		for (const block of blocks) {
-			if (typeof block !== 'string' || !/^Block_\d+$/.test(block)) {
+			if (typeof block !== 'string' || !/^\^b\d+$/.test(block)) {
 				continue; // defensive: only known-shape block ids are wired
 			}
 			const node = findBlockNode(block);
@@ -128,7 +128,8 @@
 	}
 
 	function findBlockNode(blockName) {
-		const safe = cssEscape(blockName);
+		// The node of block `^b3` is `b3` (nodeIdOf in cfgFromParsedIr.ts).
+		const safe = cssEscape(blockName.slice(1));
 		return (
 			container.querySelector(`g.node[id^='flowchart-${safe}-']`) ||
 			container.querySelector(`g[id^='flowchart-${safe}-']`)
@@ -184,7 +185,7 @@
 			highlightedEl.classList.remove('cursor-current');
 			highlightedEl = null;
 		}
-		if (typeof blockName !== 'string' || !/^Block_\d+$/.test(blockName)) {
+		if (typeof blockName !== 'string' || !/^\^b\d+$/.test(blockName)) {
 			return;
 		}
 		const node = findBlockNode(blockName);

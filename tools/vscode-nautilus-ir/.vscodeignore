@@ -2,6 +2,7 @@
 .vscode-test/**
 src/**
 scripts/**
+test/**
 .gitignore
 .eslintrc.json
 **/tsconfig.json

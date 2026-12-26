@@ -1,63 +1,71 @@
 # Nautilus IR — VS Code Extension
 
-A first-class editor experience for the intermediate representation (IR)
-emitted by [Nautilus](https://github.com/nebulastream/nautilus), the tracing
-JIT compiler used by NebulaStream.
+A first-class editor experience for NIR, the intermediate representation of
+[Nautilus](https://github.com/nebulastream/nautilus), the tracing JIT compiler
+used by NebulaStream.
 
-This extension turns plain `.nautilus` IR dumps from the Nautilus test
-suite, the engine's `dump.ir = true` option, or any custom pipeline into
-a navigable, debuggable artifact.
+This extension turns `.nir` files into navigable, debuggable artifacts: the
+dumps of the engine (`dump.after_nir_tracing`, `dump.after_nir_conversion`,
+`dump.after_each_nir_pass`, `dump.after_nir_passes`,
+`dump.after_nir_legalization` or all of them with `dump.all`, see
+`docs/options.md`), the files of the test suite, or modules written by hand.
+
+The text form is specified in `docs/plans/nautilus-0.4/13-nir-spec.md` §9:
+
+```
+nir 1.0
+pointer #p0 = callee symbol "process"
+callee #c0 = external #p0 : (ptr) -> i64
+
+func export @run : (ptr) -> i64 {
+^b0(%0: ptr):
+  %1 = call #c0(%0) unwind caller
+  %2 = cmp.lt.s %1, 0:i64
+  condbr %2, ^b1, ^b2
+^b1:
+  ret 0:i64
+^b2:
+  ret %1
+}
+```
 
 ## Features
 
 ### Editing
 
-- **Syntax highlighting** for the full Nautilus IR grammar as emitted into
-  `nautilus/test/data/*/ir/*.nautilus` — primitive types
-  (`i8…i64`, `ui8…ui64`, `f32`, `f64`, `bool`, `ptr`, `void`), arithmetic,
-  bitwise, logical, comparison and unary (`~`, `!`) operators, control
-  flow (`if … ? … : …`, `br`, `return`), memory (`load`, `store`,
-  `alloca Nb`), casts (`cast_to TYPE`), runtime function pointer calls
-  (`func_*(…)`), block headers (`Block_N(...):`), bare-typed
-  declarations (`$N :type`), the `nautilus { … }` module wrapper,
-  arbitrary function definitions (`execute()`, `add()`, `inner()`,
-  `loopHelper()`, …), and the `//nautilus` end marker. Validated
-  against all 439 IR fixtures in the test corpus with 100% token
-  coverage.
-
-  > Note: the alternate "mnemonic" dialect that appears in
-  > `*/tracing/*.trace` (`EXECUTE: B0(…)
-  > CONST $3 5 :i32 …`) is not handled by this extension. Open those
-  > files as plain text.
+- **Syntax highlighting** for the whole text form: the header and the module
+  tables (`import`, `pointer`, `binding`, `data`, `callee`), functions at both
+  levels (SSA and `pressa`), every core instruction, extension types and
+  operations of plugins (`!simd.vec<f32,8>`, `simd.add`), constants with their
+  provenance, landing pads and comments (`;`).
 - **Bracket matching, auto-close, smart indent** for `{}`, `()`, `[]`.
-- **Code folding** for the module wrapper, the `execute()` body, and every
-  basic block.
-- **Snippets** (`nesir`, `block`, `br`, `if`, `const`, `cast`, `load`,
-  `store`, `ret`, `call`) for quickly authoring IR by hand.
+- **Code folding** for the module, its functions and every block.
+- **Snippets** (`nir`, `func`, `callee`, `block`, `pad`, `br`, `condbr`,
+  `cast`, `load`, `store`, `ret`, `call`) for quickly writing NIR by hand.
 
 ### Navigation
 
-- **Document outline / breadcrumbs** — top level: every IR function in
-  the module, rendered with its typed signature
-  (e.g. `add($1:i32, $2:i32) :i32`). A single file may contain
-  `execute()` plus helpers like `add()`, `inner()`, `loopHelper()`, etc.
-  Children: basic blocks. Grandchildren: SSA definitions with types.
-  Use the outline view, breadcrumb dropdowns, and **Go to Symbol in
-  File** (`Ctrl+Shift+O`).
-- **Go to Definition** (`F12`) on `$N` jumps to its assignment; on
-  `Block_N` it jumps to the block header.
-- **Find All References** (`Shift+F12`) for SSA values and block names.
-  References are scoped to the cursor's enclosing function — `$3` in
-  `add()` is correctly distinguished from `$3` in `execute()`.
-- **Document highlight** — placing the caret on `$N` or `Block_N` paints
-  every occurrence within the enclosing function (definition vs. use
-  distinguished).
-- **Rename Symbol** (`F2`) renames an SSA value consistently across its
-  enclosing function, including its block-argument occurrences. Other
-  functions in the same module are untouched.
-- **Hover** shows the SSA value's defining expression, type, and use count;
-  for blocks it lists arguments, predecessors, successors, and instruction
-  count; for types and operations it shows inline docs.
+- **Document outline / breadcrumbs** — top level: the entries of the module's
+  tables and every function with its typed signature
+  (e.g. `@add(%0: i32, %1: i32) -> i32`). Children: blocks. Grandchildren:
+  values with their types. Use the outline view, breadcrumb dropdowns, and
+  **Go to Symbol in File** (`Ctrl+Shift+O`).
+- **Go to Definition** (`F12`) on `%N`, on a block `^bN`, on a table entry
+  (`#cN`, `#pN`, …) and on a function name.
+- **Find All References** (`Shift+F12`) for the same four. Values and blocks
+  are scoped to the cursor's enclosing function: `%3` in `@add` is not `%3` in
+  `@execute`.
+- **Document highlight** — placing the caret on one of them paints every
+  occurrence (definition vs. use distinguished for values).
+- **Rename Symbol** (`F2`) renames a value consistently across its enclosing
+  function, including its block-argument occurrences. Other functions in the
+  same module are untouched. A module only parses at the SSA level if `%N` is
+  the position of its instruction, so this is for reading, not for editing.
+- **Hover** shows a value's instruction, type, and use count. NIR writes a
+  result type only where the operands do not determine it; the extension
+  derives the others. For blocks it lists arguments, predecessors, successors,
+  landing pads and instruction count; for a callee its declaration with the
+  symbol it stands for; for types and operations it shows inline docs.
 - **CodeLens** above every block: `N preds · M succs · K insn`.
 - **Status bar** indicator for the block currently containing the cursor,
   with a quick tooltip of its CFG context.
@@ -67,12 +75,12 @@ a navigable, debuggable artifact.
 ### Graph view
 
 Run **Nautilus IR: Show Graph** (palette, editor title bar, or right-click
-menu) to open a side-by-side control-flow graph of the active `.nautilus`
-file. The graph is synthesized in the extension from the parsed IR text, so
-it works on any IR dump — there is no dependency on Nautilus's
+menu) to open a side-by-side control-flow graph of the active `.nir`
+file. The graph is synthesized in the extension from the parsed text, so
+it works on any dump — there is no dependency on Nautilus's
 `dump.graph=true` option.
 
-- **Click a block node** to jump to its `Block_N(...)` header in the editor.
+- **Click a block node** to jump to its `^bN` header in the editor.
 - **Move the cursor** in the editor to highlight the enclosing block in the
   graph; switching between functions in the file flips the rendered graph
   automatically.
@@ -83,24 +91,29 @@ it works on any IR dump — there is no dependency on Nautilus's
 
 The graph shape conveys terminator type at a glance:
 
-| Shape       | Meaning                                |
-|-------------|----------------------------------------|
-| Rectangle   | Block ends in `br` (unconditional jump) |
-| Diamond     | Block ends in `if` (conditional)        |
-| Stadium     | Block ends in `return`                  |
+| Shape       | Meaning                                                        |
+|-------------|----------------------------------------------------------------|
+| Rectangle   | Block ends in `br` (unconditional jump)                        |
+| Hexagon     | Block ends in `condbr`                                         |
+| Stadium     | Block ends in `ret`                                            |
+| Flag        | Landing pad: cleanup code that runs when a call unwinds        |
 
-Conditional edges are labeled `true` / `false`. Entry blocks (`Block_0`)
-are tinted teal; return blocks are tinted pink, mirroring the palette of
-Nautilus's own C++ Mermaid dumper.
+Conditional edges are labeled `true` / `false`. Dotted `unwind` edges lead from
+a block with an unwinding call to its landing pad. Entry blocks (`^b0`) are
+tinted teal, return blocks pink and landing pads orange, close to the palette
+of Nautilus's own `dump.graph`.
 
 ### Diagnostics
 
 Light static checks are surfaced in the Problems panel:
 
-- Undefined SSA references (`$N` used without an assignment or block-arg
-  binding).
-- Branches that target a block that does not exist in the file.
-- Blocks with no `return` / `br` / `if` terminator.
+- Undefined values (`%N` used without an instruction or block argument that
+  defines it).
+- Branches and unwind targets that do not exist in the function.
+- Blocks without a terminator (`ret`, `br`, `condbr`, `resume`).
+
+They are no verifier: `nautilus-nir-opt` (`tools/nir-opt`) reads a file with the
+engine's own parser and verifier.
 
 ### Debugging (gdb, via the C++ host program)
 
@@ -121,11 +134,11 @@ The extension contributes a `nautilus-ir-gdb` debug adapter that drives
   they remain pending until the JIT registers symbols for the IR file.
 - Step over / into / out, continue, pause, restart.
 - Live **Variables** view (locals, arguments, registers).
-- **Inline values** — while stopped, the live value of every SSA `$N`,
-  function parameter, and block argument is displayed next to its
+- **Inline values** — while stopped, the live value of every `%N`
+  (block arguments and with them the parameters included) is displayed next to its
   definition in the editor (only for definitions at or above the current
   stop line, since later defs have not yet been computed). Nautilus emits
-  each IR value `$N` into DWARF as a local named `vN`; the extension
+  each value `%N` into DWARF as a local named `vN`; the extension
   rewrites the lookup automatically. Toggle via `nautilusIr.inlineValues`.
 - **Watch** and **Hover** evaluation via `data-evaluate-expression`.
 - Stack trace and frame navigation across host C++ ↔ JIT'd IR frames.
@@ -137,7 +150,7 @@ The extension contributes a `nautilus-ir-gdb` debug adapter that drives
 #### Quick start
 
 1. Build a host program with debug info (`cmake -DCMAKE_BUILD_TYPE=Debug ..`).
-2. Open a `.nautilus` file.
+2. Open a `.nir` file.
 3. Click **Run and Debug** in the side bar, then **Nautilus IR via host
    program (gdb)**. Edit `program` in `launch.json` to point at the host
    binary that loads this IR (e.g. `${workspaceFolder}/build/nautilus/test/execution-tests/ExecutionTest`).
@@ -191,10 +204,10 @@ honored so gdb can locate the IR source.
 |--------------------------------------|---------|----------------------------------------------------------------------------------|
 | `nautilusIr.gdbPath`                 | `gdb`   | Default gdb executable.                                                          |
 | `nautilusIr.gdbExtraArgs`            | `[]`    | Extra args appended to every gdb invocation.                                     |
-| `nautilusIr.highlightDefinitions`    | `true`  | Highlight all uses of an SSA value when the cursor is on its definition.         |
+| `nautilusIr.highlightDefinitions`    | `true`  | Highlight all uses of a value when     the cursor is on its definition.         |
 | `nautilusIr.codeLens`                | `true`  | Show CodeLens above every block.                                                 |
-| `nautilusIr.graph.autoOpen`          | `false` | Open the graph view automatically when a `.nautilus` file is opened.             |
-| `nautilusIr.inlineValues`            | `true`  | Show SSA values inline next to their definitions while debugging.                |
+| `nautilusIr.graph.autoOpen`          | `false` | Open the graph view automatically when a `.nir` file is opened.                  |
+| `nautilusIr.inlineValues`            | `true`  | Show values inline     next to their definitions while debugging.                |
 | `nautilusIr.lastHostProgram`         | `""`    | Remembered host program for the ad-hoc "Debug Current File" command.             |
 
 ### Commands
@@ -217,6 +230,11 @@ npm run compile           # tsc → ./out, plus copies Mermaid + svg-pan-zoom
 # Open this folder in VS Code and press F5 to launch an Extension Host.
 ```
 
+`npm run lint` type-checks, `npm test` runs the parser and the CFG view over
+the `.nir` files in `nautilus/test/data`. The web UI of the playground
+(`tools/playground/web`) compiles `src/parser.ts` and `src/cfgFromParsedIr.ts`
+too, so check it after changing them.
+
 To package a `.vsix`:
 
 ```bash
@@ -226,22 +244,14 @@ vsce package
 
 ## File associations
 
-The extension registers itself for the `.nautilus` extension. If you also
-want it to handle older IR dumps that still carry a different extension
-(e.g. legacy `.trace` files from before the Nautilus rename), add an
-explicit association in your settings:
-
-```jsonc
-"files.associations": {
-    "**/test/data/**/ir/*.trace": "nautilus-ir"
-}
-```
+The extension registers itself for `.nir` files, and for files whose first line
+is a NIR header (`nir 1.0`).
 
 ## Example
 
-Open `nautilus/test/data/loop-tests/ir/collatz.nautilus` and you should see
+Open `nautilus/test/data/nir-conformance/text/pad.nir` and you should see
 syntax-highlighted blocks, a populated outline, and CodeLens annotations
-above each `Block_N(...)` showing predecessor and successor counts.
+above each `^bN` showing predecessor and successor counts.
 
 ## License
 

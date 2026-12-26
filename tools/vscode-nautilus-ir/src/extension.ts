@@ -30,7 +30,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		vscode.languages.registerInlineValuesProvider(SELECTOR, new IrInlineValuesProvider()),
 	);
 
-	// Diagnostics: light static checks (undefined SSA references, dangling branches).
+	// Diagnostics: light static checks (undefined values, dangling branches).
 	const diagnostics = vscode.languages.createDiagnosticCollection('nautilus-ir');
 	context.subscriptions.push(diagnostics);
 
@@ -154,13 +154,13 @@ function dumpInfoCommand(): void {
 	for (const fn of ir.functions) {
 		const entry = fn.blocks[0];
 		for (const block of fn.blocks) {
-			if (block !== entry && block.predecessors.length === 0) {
+			if (block !== entry && block.predecessors.length === 0 && block.unwindPredecessors.length === 0) {
 				unreachable.push(`${fn.name}::${block.name}`);
 			}
 		}
 	}
 	vscode.window.showInformationMessage(
-		`Nautilus IR: ${ir.functions.length} functions · ${ir.blocks.length} blocks · ${totalInsns} instructions · ${totalDefs} SSA defs · ${unreachable.length} unreachable`,
+		`Nautilus IR: ${ir.functions.length} functions · ${ir.blocks.length} blocks · ${totalInsns} instructions · ${totalDefs} values · ${unreachable.length} unreachable`,
 	);
 }
 
@@ -228,8 +228,8 @@ function runLint(doc: vscode.TextDocument): vscode.Diagnostic[] {
 	const ir = irFor(doc);
 	const out: vscode.Diagnostic[] = [];
 
-	// SSA names are scoped per function — `$3` in `add()` is unrelated to
-	// `$3` in `execute()`. Validate each function in isolation.
+	// Value names are scoped per function: `%3` in `@add` is unrelated to
+	// `%3` in `@execute`. Validate each function in isolation.
 	for (const fn of ir.functions) {
 		const known = new Set<string>(fn.definitions.keys());
 		for (const block of fn.blocks) {
@@ -237,7 +237,7 @@ function runLint(doc: vscode.TextDocument): vscode.Diagnostic[] {
 				known.add(arg.name);
 			}
 		}
-		// Undefined SSA references inside this function.
+		// Undefined values inside this function.
 		for (const [name, refs] of ir.references) {
 			if (known.has(name)) {
 				continue;
@@ -248,18 +248,18 @@ function runLint(doc: vscode.TextDocument): vscode.Diagnostic[] {
 				}
 				out.push(new vscode.Diagnostic(
 					new vscode.Range(r.line, r.character, r.line, r.character + name.length),
-					`Undefined SSA value ${name} in ${fn.name}().`,
+					`Undefined value ${name} in @${fn.name}.`,
 					vscode.DiagnosticSeverity.Warning,
 				));
 			}
 		}
 		// Dangling branch targets.
 		for (const block of fn.blocks) {
-			for (const succ of block.successors) {
+			for (const succ of new Set([...block.successors, ...block.padLinks])) {
 				if (!fn.blockByName.has(succ)) {
 					out.push(new vscode.Diagnostic(
 						block.headerRange,
-						`Branch in ${fn.name}() targets unknown block ${succ}.`,
+						`@${fn.name} branches or unwinds to the unknown block ${succ}.`,
 						vscode.DiagnosticSeverity.Warning,
 					));
 				}
@@ -267,7 +267,7 @@ function runLint(doc: vscode.TextDocument): vscode.Diagnostic[] {
 			if (block.instructions > 0 && block.terminator === 'unknown') {
 				out.push(new vscode.Diagnostic(
 					block.headerRange,
-					`Block ${block.name} in ${fn.name}() has no return/branch terminator.`,
+					`Block ${block.name} in @${fn.name} has no terminator (ret, br, condbr, resume).`,
 					vscode.DiagnosticSeverity.Information,
 				));
 			}
