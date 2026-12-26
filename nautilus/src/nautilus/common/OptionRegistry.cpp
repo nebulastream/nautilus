@@ -96,7 +96,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"mlir.eager_compilation", OptionType::Bool, "false", false, {}},
 	    {"mlir.passPipeline", OptionType::String, "", true, {}},
 	    {"llvm.passPipeline", OptionType::String, "", true, {}},
-	    {"tbc.mode", OptionType::String, "interp", true, {"interp", "jit", "auto"}},
+	    {"tbc.mode", OptionType::String, "auto", true, {"interp", "jit", "auto"}},
 	    {"tbc.dispatch", OptionType::String, "auto", false, {"auto", "tailcall", "goto", "switch"}},
 	    {"tbc.stackSizeKb", OptionType::Int, "1024", false, {}},
 	    {"tbc.registerAllocator", OptionType::Bool, "true", true, {}},

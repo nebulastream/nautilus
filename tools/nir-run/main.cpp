@@ -516,7 +516,7 @@ int main(int argc, char** argv) {
 	}
 
 	// tbc.mode=jit fails a compile that cannot stitch; here that is a skip, so ask for `auto` and look at what happened
-	const bool requireJit = options.getOptionOrDefault<std::string>("tbc.mode", "interp") == "jit";
+	const bool requireJit = options.getOptionOrDefault<std::string>("tbc.mode", "auto") == "jit";
 	if (requireJit) {
 		options.setOption("tbc.mode", std::string("auto"));
 	}

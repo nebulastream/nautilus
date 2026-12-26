@@ -90,6 +90,7 @@ To keep the narrow type, assign to it: `val<uint16_t> inverse = ~x;`.
 | `engine.tiered.backgroundPromotion=true` / `false` | `engine.tiered.promotion=eager` / `engine.backend=<tier-1 backend>`; the old name still works |
 | `engine.Blob.CacheDir`, `engine.Blob.CacheKey` | `engine.cache.directory`, `engine.cache.key` ([cache plugin](cache-plugin.md)); the old names still work |
 | `engine.backend=bc`, `bc.*` | `engine.backend=tbc`; `bc` fails with an error that says so |
+| `tbc.mode=interp` by default | `tbc.mode=auto`: `tbc` runs machine code where the build and the system support it; set `interp` to interpret always |
 | `engine.backend=cuda`, `metal` | `gpu.device=cuda`, `metal`; the old values still work |
 | `ir.*` | they configure the 0.3 pipeline, except `ir.runPasses`, `ir.runOptimizationPasses` and the `ir.inline*` options |
 

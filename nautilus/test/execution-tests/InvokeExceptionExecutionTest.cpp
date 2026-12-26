@@ -463,6 +463,7 @@ engine::NautilusEngine makeTbcEngine() {
 	engine::Options options;
 	options.setOption("engine.Compilation", true);
 	options.setOption("engine.backend", std::string("tbc"));
+	options.setOption("tbc.mode", std::string("interp"));
 	options.setOption("engine.compilationStrategy", std::string("legacy"));
 	return engine::NautilusEngine {options};
 }
@@ -520,7 +521,8 @@ std::vector<BackendSpec> exceptionBackends() {
 	backends.push_back({"cpp", makeCppEngine, "cpp"});
 #endif
 #ifdef ENABLE_TBC_BACKEND
-	backends.push_back({"tbc", makeTbcEngine, "tbc"});
+	backends.push_back(
+	    {"tbc", makeTbcEngine, "tbc", [](engine::Options& o) { o.setOption("tbc.mode", std::string("interp")); }});
 #ifdef ENABLE_TBC_JIT
 	// Gated on runtime availability the same way testing::availableBackends is:
 	// tbc.mode=jit is strict and throws where stitched code cannot run.

@@ -38,15 +38,17 @@ function(nautilus_nir_run_tests directory)
     foreach (file ${NIR_RUN_TESTS})
         get_filename_component(name ${file} NAME_WE)
         add_test(NAME nir-run-tbc-${name}
-                COMMAND nautilus-nir-run --backend=tbc ${file})
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp ${file})
         add_test(NAME nir-run-tbc-switch-${name}
-                COMMAND nautilus-nir-run --backend=tbc --option=tbc.dispatch=switch ${file})
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=tbc.dispatch=switch ${file})
         # the same files with every optional pass of the NIR pipeline on (M3.8): the directives must still hold
         add_test(NAME nir-run-tbc-optional-${name}
-                COMMAND nautilus-nir-run --backend=tbc --option=ir.inline=true --option=ir.enableLICM=true
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
+                --option=ir.enableLICM=true
                 --option=ir.enableStrengthReduction=true ${NIR_RUN_VECTORIZE} --option=simd.isa=scalar ${file})
         add_test(NAME nir-run-tbc-calls-${name}
-                COMMAND nautilus-nir-run --backend=tbc --option=ir.inline=true --option=ir.enableLICM=true
+                COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=interp --option=ir.inline=true
+                --option=ir.enableLICM=true
                 ${NIR_RUN_VECTORIZE} --option=simd.isa=calls ${file})
         if (ENABLE_C_BACKEND AND TARGET dyncall_s)
             add_test(NAME nir-run-cpp-${name}
@@ -84,6 +86,20 @@ function(nautilus_nir_run_tests directory)
 endfunction()
 if (ENABLE_TBC_BACKEND)
     nautilus_nir_run_tests(${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run)
+endif ()
+
+# `tbc.mode=auto` where the system refuses executable memory: the program is interpreted. (The sanitizers' runtimes do
+# not work with another library preloaded.)
+if (ENABLE_TBC_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT (ENABLE_ADDRESS_SANITIZER OR
+        ENABLE_THREAD_SANITIZER OR ENABLE_UB_SANITIZER OR ENABLE_LEAK_SANITIZER))
+    enable_language(C)
+    add_library(nautilus-no-executable-memory MODULE common/NoExecutableMemory.c)
+    target_link_libraries(nautilus-no-executable-memory PRIVATE ${CMAKE_DL_LIBS})
+    add_test(NAME nir-run-tbc-auto-without-executable-memory
+            COMMAND nautilus-nir-run --backend=tbc --option=tbc.mode=auto
+            ${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run/loops.nir)
+    set_tests_properties(nir-run-tbc-auto-without-executable-memory PROPERTIES
+            ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:nautilus-no-executable-memory>")
 endif ()
 
 if(ENABLE_LLVM_IR_TEST)

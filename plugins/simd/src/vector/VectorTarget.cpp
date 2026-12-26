@@ -130,6 +130,8 @@ bool VectorTarget::legal(VOp op, TypeId elem, uint8_t flags, TypeId from) const 
 	}
 }
 
+bool (*tbcStitchesCode)(const engine::Options& options) = nullptr;
+
 VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& options) {
 	Isa isa = hostIsa();
 	VectorTarget target;
@@ -158,7 +160,7 @@ VectorTarget vectorTargetOf(std::string_view backend, const engine::Options& opt
 		target.bytes = backend == "tbc" && wanted == "calls" ? simd::MAX_BYTES : 0;
 		if (wanted != "calls") {
 			// (copy-and-patch code has cheap scalar instructions, but its calls cost what they do in the interpreter)
-			target.callLanes = options.getOptionOrDefault<std::string>("tbc.mode", "interp") == "interp" ? 4 : 8;
+			target.callLanes = tbcStitchesCode != nullptr && tbcStitchesCode(options) ? 8 : 4;
 		}
 	}
 	return target;

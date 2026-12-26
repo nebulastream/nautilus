@@ -157,9 +157,10 @@ enum class DispatchMode : uint8_t { Tailcall, Goto, Switch };
 /// base keeps TBCCode free of any JIT/asmjit dependency so the interpreter
 /// builds identically with ENABLE_TBC_JIT off.
 struct TBCJitCode {
-	std::vector<void*> entries; // per-function stitched entry point
-	void* enter = nullptr;      // stub that calls one of them (jit/TBCJit.cpp)
-	size_t codeBytes = 0;       // stitched span size (statistics)
+	std::vector<void*> entries;  // per-function stitched entry point
+	std::vector<uint8_t> leaves; // per-function: whether it calls nothing, not even a native function
+	void* enter = nullptr;       // stub that calls one of them (jit/TBCJit.cpp)
+	size_t codeBytes = 0;        // stitched span size (statistics)
 	/// For a profile (`TBCProgram::recordSources`): the start of the span, where the functions end in it, and the
 	/// offset of every word of every function that starts a stitched instruction (0 for the continuation words of a
 	/// two-word instruction).

@@ -19,13 +19,17 @@ constexpr uint32_t kVmBytesPerMachineByte = 4;
 /// True when this build can stitch AND execute copy-and-patch code:
 /// a generated stencil table exists for the target, the host compiler can
 /// call through a preserve_none function pointer (Clang 19+), and ASan is
-/// off (same restriction as the interpreter's tail-call skin).
+/// off (same restriction as the interpreter's tail-call skin). False as well
+/// when the system gives this process no executable memory.
 bool jitRuntimeAvailable();
 
+/// Whether the system gives this process executable memory: some never do (iOS, hardened sandboxes).
+bool executableMemoryAvailable();
+
 /// Stitch every function of `program` into one executable span. Returns
-/// nullptr (and sets `whyNot`) when the program cannot be stitched — e.g. an
-/// instruction has no stencil in a stale generated table; callers then leave
-/// the program to the interpreter. `program.functions`/`program.callsites`
+/// nullptr (and sets `whyNot`) when the program cannot be stitched — an
+/// instruction has no stencil in a stale generated table, or there is no
+/// executable memory (left); callers then leave the program to the interpreter. `program.functions`/`program.callsites`
 /// must be final: their element addresses are patched into the code.
 std::unique_ptr<TBCJitCode> stitchProgram(const TBCProgram& program, std::string* whyNot);
 

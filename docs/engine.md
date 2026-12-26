@@ -96,7 +96,7 @@ options.setOption("engine.backend", "cpp");
 
 ### Threaded bytecode (`tbc`)
 
-The `tbc` backend interprets threaded bytecode at runtime (the former `bc` backend was removed in 0.4). It has the fastest compilation time and does not require native code generation, making it portable across platforms.
+The `tbc` backend compiles to threaded bytecode (the former `bc` backend was removed in 0.4). Where the build and the system support it (Clang 19 or newer, x86-64 or AArch64, executable memory), it then copies pre-compiled machine code for each instruction together and runs that; otherwise it interprets the bytecode, which needs no native code generation and is portable across platforms. `tbc.mode=interp` always interprets: it compiles fastest and generates no machine code.
 
 ```cpp
 options.setOption("engine.backend", "tbc");

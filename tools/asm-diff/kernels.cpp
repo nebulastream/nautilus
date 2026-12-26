@@ -8,6 +8,9 @@
 //                                              that their ratio does not depend on code placement or on the machine's
 //                                              mood; pin the process to one core. The backend is asmjit unless named
 //                                              (tbc, tbc-jit, mlir, cpp); an empty kernel name runs all of them
+//   nautilus-asm-kernels compare [reps [kernel [backend...]]]
+//                                              the same for several backends on NIR (asmjit and tbc-jit unless named),
+//                                              with the ratio of each to the first one and its geometric mean
 //   nautilus-asm-kernels dump [kernel]         the assembly of every kernel on both pipelines, between "== pipeline
 //                                              kernel" lines (tools/asm-diff/loop-diff.py counts the instructions of
 //                                              the loops)
@@ -22,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -575,9 +579,67 @@ static int dumpAll(const std::string& only) {
 	return 0;
 }
 
+static int compareBackends(int reps, const std::string& only, const std::vector<std::string>& backends) {
+	std::printf("kernel");
+	for (const auto& backend : backends) {
+		std::printf("\t%s", backend.c_str());
+	}
+	std::printf("\tratio\n");
+	std::vector<double> logSums(backends.size(), 0.0);
+	int kernels = 0;
+	for (const auto& e : entries()) {
+		if (!only.empty() && only != e.name) {
+			continue;
+		}
+		std::vector<std::unique_ptr<engine::NautilusEngine>> engines;
+		std::vector<std::function<double(int)>> timers;
+		std::vector<int> batches;
+		for (const auto& backend : backends) {
+			engines.push_back(std::make_unique<engine::NautilusEngine>(options(true, false, backend)));
+			timers.push_back(e.prepare(*engines.back()));
+			// the batch is sized so that one timing takes about a millisecond
+			int batch = 1;
+			while (timers.back()(batch) * batch < 1000.0 && batch < 100000) {
+				batch *= 2;
+			}
+			batches.push_back(batch);
+		}
+		std::vector<double> best(backends.size(), 1e18);
+		for (int r = 0; r < reps; r++) {
+			for (size_t i = 0; i < timers.size(); i++) {
+				best[i] = std::min(best[i], timers[i](batches[i]));
+			}
+		}
+		std::printf("%s", e.name);
+		for (const double time : best) {
+			std::printf("\t%.3f", time);
+		}
+		for (size_t i = 1; i < best.size(); i++) {
+			std::printf("\t%.3f", best[i] / best[0]);
+			logSums[i] += std::log(best[i] / best[0]);
+		}
+		std::printf("\n");
+		std::fflush(stdout);
+		kernels++;
+	}
+	std::printf("geometric mean");
+	for (size_t i = 1; i < backends.size() && kernels > 0; i++) {
+		std::printf("\t%.3f", std::exp(logSums[i] / kernels));
+	}
+	std::printf("\n");
+	return 0;
+}
+
 int main(int argc, char** argv) {
 	if (argc > 1 && std::string(argv[1]) == "dump") {
 		return dumpAll(argc > 2 ? argv[2] : "");
+	}
+	if (argc > 1 && std::string(argv[1]) == "compare") {
+		std::vector<std::string> backends(argv + std::min(argc, 4), argv + argc);
+		if (backends.empty()) {
+			backends = {"asmjit", "tbc-jit"};
+		}
+		return compareBackends(argc > 2 ? atoi(argv[2]) : 11, argc > 3 ? argv[3] : "", backends);
 	}
 	const int reps = argc > 2 ? atoi(argv[2]) : 11;
 	const std::string only = argc > 3 ? argv[3] : "";

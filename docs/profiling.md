@@ -223,7 +223,7 @@ Those are the same region-qualified names `perf report` shows after a `perf inje
 ### Three things to get right
 
 - **`perf.sample` on the engine options.** Without it the backend publishes no code ranges and JIT frames come back as bare addresses under `unresolved`.
-- **A backend that publishes its code.** `mlir` and `asmjit` do (`tbc` does in its copy-and-patch mode, `tbc.mode=jit`), so the default tiered compiler is profiled from tier 0 on. The interpreting mode of `tbc` generates no code: its samples are in the handlers of the host binary, which the ELF resolver names. Pin `engine.backend` to profile one tier. `asmjit` names regions like `mlir` (`execute::hot`) and attributes samples to NIR instructions through a line table into the text form of the module, which it writes to the working directory.
+- **A backend that publishes its code.** `mlir` and `asmjit` do (`tbc` does in its copy-and-patch mode, the default where it is available), so the default tiered compiler is profiled from tier 0 on. The interpreting mode of `tbc` generates no code: its samples are in the handlers of the host binary, which the ELF resolver names. Pin `engine.backend` to profile one tier. `asmjit` names regions like `mlir` (`execute::hot`) and attributes samples to NIR instructions through a line table into the text form of the module, which it writes to the working directory.
 - **Warm up before the window.** LLJIT materializes lazily, so the first call is what triggers LLVM codegen — and that compile runs *in this process*. Sampling across it profiles the compiler, not the compiled code; a cold first run yields a report full of `llvm::SelectionDAG` frames.
 
 `report().total()` and the table's JIT share make all three visible, so none of these mistakes is silent.

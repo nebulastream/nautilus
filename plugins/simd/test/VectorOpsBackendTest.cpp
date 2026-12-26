@@ -474,9 +474,7 @@ void check(Shape s, const std::string& name, const std::string& isa) {
 	}
 	engine::Options options;
 	options.setOption("simd.isa", isa);
-	if (jit) {
-		options.setOption("tbc.mode", std::string("jit"));
-	}
+	options.setOption("tbc.mode", std::string(jit ? "jit" : "interp"));
 	passes::PassContext passContext {options};
 	auto module = std::make_shared<nir::Module>(original);
 	const auto legalize = simd::makeLegalizeVectorsPass(simd::vectorTargetOf(backendName, options));
