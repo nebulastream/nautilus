@@ -17,9 +17,10 @@ namespace nautilus::cache::detail {
 template <class OptionsType>
 OptionsType normalized(const OptionsType& options);
 
-/// The L1 key. Read before tracing: it covers the caller's key, the code-affecting and the application options, the
-/// signatures of the exports and, for every import, the exporter's code. Nothing if a function has no known signature
-/// or an exporter keeps no NIR; the module is then not looked up.
+/// The L1 key. Read before tracing: it covers the build of the code that is traced, the caller's key, the
+/// code-affecting and the application options, the signatures of the exports and, for every import, the exporter's
+/// code. Nothing if the build cannot be told, a function has no known signature or an exporter keeps no NIR; the module
+/// is then not looked up.
 std::optional<nir::Hash128> semanticKey(const std::string& callerKey, const EffectiveOptions& options,
                                         const std::list<compiler::CompilableFunction>& functions);
 

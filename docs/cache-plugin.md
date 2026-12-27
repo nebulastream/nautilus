@@ -35,10 +35,13 @@ The [C API](c-api.md) has `nautilus_engine_create_cached` in `nautilus/c/cache.h
 imported functions does not take part, because its code belongs to its place in the module registry. If the promotion of
 the shared code was skipped or failed, the next equal module queues it again (up to three failures).
 
-**L1** is used when `engine.cache.key` is set. The key is a promise: *equal keys mean equal traced code*. It must change
-with function bodies, captured values and anything else that steers the trace. The cache cannot check this. It adds to
-the key by itself:
+**L1** is used when `engine.cache.key` is set. The key is a promise: *in one build of the application, equal keys mean
+equal traced code*. It must change with captured values, with the choice between functions, and with anything else that
+steers the trace. The cache cannot check this. It adds to the key by itself:
 
+- the build of the application, so that a rebuilt application does not run the code of the previous one: the build IDs
+  of the executable and of every loaded shared library that uses Nautilus. An executable or library without a build ID
+  is read and hashed once per process; link with `-Wl,--build-id` to avoid that (about 40 ms per 100 MB);
 - every option that affects the code, and every option that Nautilus does not know (options of the application);
 - the names and types of the registered functions, and the name of the module;
 - for each imported function its signature and the code of the module that exports it.

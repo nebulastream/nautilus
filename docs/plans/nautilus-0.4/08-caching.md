@@ -14,7 +14,7 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
 | Level | Key | Lookup point | Hit skips | Scope |
 |---|---|---|---|---|
 | **L0 in-process** | structural hash of the in-memory canonical module ([13 §7.3](13-nir-spec.md)), pointers in whatever mode they resolved to (`ProcessLocal` allowed) + backend + the binding environment (names and addresses) | after conversion | everything after conversion: the executable already in memory is reused | one process, in memory |
-| **L1 semantic** | the L1 key (below): caller-supplied `engine.cache.key`, options, declared exports and declared imports (with each exporter's structural hash); the rest of the compatibility identity is checked on the stored entry | **before tracing** | tracing and conversion; code generation too when a native payload matches (otherwise recompiled from the NIR image) | persistent directory |
+| **L1 semantic** | the L1 key (below): the build of the traced code, caller-supplied `engine.cache.key`, options, declared exports and declared imports (with each exporter's structural hash); the rest of the compatibility identity is checked on the stored entry | **before tracing** | tracing and conversion; code generation too when a native payload matches (otherwise recompiled from the NIR image) | persistent directory |
 | **L2 structural** | structural hash of the canonical NIR image ([13 §7.2](13-nir-spec.md); names, not ids; portable pointers; code-affecting options; extension versions) + backend + LLVM target triple, data layout, target CPU and feature string (+ the spliced-bitcode hash for `inlining` payloads) | after conversion | code generation, via a matching native payload; a hit's payload is used only if its compatibility descriptor matches ([07 §2.2](07-serialization.md)), otherwise the entry's NIR image is recompiled | persistent directory |
 
 - **Lookup order.** L1 is looked up before tracing; L0 (by the
@@ -32,11 +32,20 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
 
 ### L1: semantic key (#528)
 
-- **The caller's key must cover** interchangeable bodies, captures and
-  specialization choices. Neither function names nor an IR hash replace it.
+- **The caller's key must cover** the choice between interchangeable bodies,
+  captures and specialization choices. Neither function names nor an IR hash
+  replace it. It need not cover the bodies themselves: they change with the
+  build of the application, which item 0 below identifies.
 - **The L1 key** is computed before tracing, so it hashes only what is
   known before a trace exists. It is `XXH3_128bits_withSeed(input, length,
   0)` over:
+  0. the build of the code that can be traced: `u32 length`, bytes that
+     identify the main executable, the object that contains Nautilus and
+     every loaded object whose dynamic symbols name Nautilus, sorted. An
+     object is identified by its GNU build ID (`LC_UUID` on macOS), or by a
+     hash of its read-only segments if it has no build ID. Without this item a
+     rebuilt application with the same keys ran the code of the previous
+     build. Where the objects cannot be identified there is no L1;
   1. `engine.cache.key`: `u32 length`, bytes;
   2. the code-affecting options block: every option whose registry entry
      has `affectsCode` (M1.4a), with defaults filled in and `resolve` hooks
@@ -80,9 +89,9 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
     plugin's hooks the hash of the spliced bitcode
     ([07 §2.2](07-serialization.md)).
 
-  Missing or changed identities fail closed. A changed option, export, import
-  (including a changed exporter), extension or application option is a
-  miss. A changed core or provider
+  Missing or changed identities fail closed. A changed application build,
+  option, export, import (including a changed exporter), extension or
+  application option is a miss. A changed core or provider
   build, target, CPU, feature string or spliced bitcode makes only the
   entry's native payloads unusable: they are never executed, and the entry's NIR image is
   recompiled, still without tracing (D12, [07 §2.2](07-serialization.md)).
@@ -285,6 +294,10 @@ guarantees.
 
 ## 6. Risks
 
+- **The build identity is coarse.** Every change to an object with traced
+  functions misses L1 once for all modules, also for those it did not
+  change; L2 still has their native code. Loading an object with traced
+  functions late (`dlopen`) changes the identity too.
 - **An incomplete caller key** causes wrong reuse at L1. It is the caller's
   contract, documented with examples; debug mode can re-trace and compare
   on hit.

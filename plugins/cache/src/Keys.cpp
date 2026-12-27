@@ -1,5 +1,6 @@
 #include "Keys.hpp"
 #include "nautilus/Module.hpp"
+#include "nautilus/common/ProcessImage.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
 #include "nautilus/link/LinkSession.hpp"
 #include "nautilus/persist/ImageLoading.hpp"
@@ -118,7 +119,14 @@ template engine::ModuleOptions normalized(const engine::ModuleOptions&);
 
 std::optional<nir::Hash128> semanticKey(const std::string& callerKey, const EffectiveOptions& options,
                                         const std::list<compiler::CompilableFunction>& functions) {
+	// The caller's key names a query, not the functions that trace it: with another build of the application they may
+	// trace something else.
+	const auto code = process::tracedCodeIdentity();
+	if (!code) {
+		return std::nullopt;
+	}
 	Input input;
+	input.text(*code);
 	input.text(callerKey);
 	input.raw(encodeOptionsBlock(options));
 
