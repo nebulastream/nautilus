@@ -24,10 +24,17 @@ PROGRAM_TEST("expression-tests/addFive", addFive) {
 | `nir` | the trace and its SSA form pass the verifier; the trace is `data/<category>/nir/<name>.nir`, if there is such a file (Clang only) |
 | `evaluator` | the body, on the reference evaluator of NIR (`common/NirEval.hpp`) |
 | `mlir`, `cpp`, `tbc`, `tbc-jit`, `asmjit` | the body, on each backend of the build, with every dump written and the IR verified after every pass |
+| `image` | the body, on the module that `loadModule` makes of what `saveModule` wrote, on another engine; saving it again gives the same bytes |
+| `artifact` | where the build has native payloads (`mlir` on Linux x86-64): the body, on what `loadModule` makes of what `saveArtifact` wrote; a payload has to be linked, not compiled again |
 | `llvm-ir` | with `-DENABLE_LLVM_IR_TEST=ON`: the LLVM IR is `data/<category>/llvm-ir/<name>.ll`, if there is such a file; `<name>.no-intrinsics.ll` is the one with `mlir.enableIntrinsics=false` |
 
 A bug that is in one backend fails one section, and a bug in the tracer fails all but `interpreter`: the first failing
 stage of the pipeline says where to look.
+
+`image` and `artifact` compile on the first backend that the program runs on (`asmjit` where it is built) and trace with
+`engine.pointers.buildId=true`, so the native functions that a program calls have a name in the image. A program that
+keeps another address of the test process, such as that of a local variable, has a process-local image and an artifact
+without a payload, and runs from those.
 
 ```bash
 B=build/dev/nautilus/test/program-tests/nautilus-program-tests
@@ -52,7 +59,7 @@ $B -c nir                                 # every reference trace
 | a `val<T>` as a C++ type, without an engine | `val-tests/` |
 
 `PROGRAM_TEST_WITH(name, ({.evaluator = false}), function)` deviates from the defaults: `interpreter`, `evaluator`,
-`notOn` (backends), `referenceDump`, `tweak` (engine options) and `dataFolder` (`ProgramOptions` in `common/ProgramTest.hpp`). Say in a
+`image`, `notOn` (backends), `referenceDump`, `tweak` (engine options) and `dataFolder` (`ProgramOptions` in `common/ProgramTest.hpp`). Say in a
 comment why. Inside the body, `f.stage()` is the name of the section, for the rare expectation that depends on it.
 
 `forEachStage` runs a body on the same stages, but for `nir` and `llvm-ir`, and takes the same options. The body registers

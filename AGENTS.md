@@ -47,7 +47,7 @@ Test binaries (Catch2) under `build/<preset>/`:
 
 | Binary | Covers |
 |---|---|
-| `nautilus/test/program-tests/nautilus-program-tests` | what traced functions compute, each on every stage: interpreter, reference trace (**Clang only**), evaluator, every backend, LLVM IR |
+| `nautilus/test/program-tests/nautilus-program-tests` | what traced functions compute, each on every stage: interpreter, reference trace (**Clang only**), evaluator, every backend, a saved image and artifact, LLVM IR |
 | `nautilus/test/execution-tests/nautilus-execution-tests` | the engine end to end: modules, tiers, options, threads, statistics, what single backends do |
 | `nautilus/test/tracing-tests/nautilus-tracing-unit-tests` | tracer internals |
 | `nautilus/test/val-tests/nautilus-value-tests` | `val<T>` semantics |

@@ -1,4 +1,5 @@
 #include "nautilus/compiler/backends/mlir/PropagatePersonalityPass.hpp"
+#include "nautilus/compiler/backends/mlir/ExceptionPersonality.hpp"
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/Dialect/LLVMIR/LLVMDialect.h>
 #include <mlir/IR/BuiltinAttributes.h>
@@ -28,8 +29,10 @@ struct PropagatePersonalityPass
 		// Every landing pad MLIRNirLowering emits uses the same personality,
 		// so reuse whichever one is still attached to a function. The inliner may
 		// already have erased the callee that carried it; the lowering provider
-		// always declares the Itanium C++ personality alongside the first landing
-		// pad, so fall back to that.
+		// always declares the personality alongside the first landing pad, so fall
+		// back to the one it declared: that of a native payload if the module may
+		// be persisted (07 §2.1), else the Itanium C++ personality. Naming one
+		// that the module does not declare crashes the translation to LLVM IR.
 		::mlir::Attribute personality;
 		module.walk([&](::mlir::func::FuncOp func) {
 			if (auto attr = func->getDiscardableAttr(PERSONALITY_ATTR)) {
@@ -39,7 +42,9 @@ struct PropagatePersonalityPass
 			return ::mlir::WalkResult::advance();
 		});
 		if (!personality) {
-			personality = ::mlir::FlatSymbolRefAttr::get(module.getContext(), "__gxx_personality_v0");
+			const char* name =
+			    module.lookupSymbol(PAYLOAD_PERSONALITY) != nullptr ? PAYLOAD_PERSONALITY : "__gxx_personality_v0";
+			personality = ::mlir::FlatSymbolRefAttr::get(module.getContext(), name);
 		}
 
 		module.walk([&](::mlir::func::FuncOp func) {

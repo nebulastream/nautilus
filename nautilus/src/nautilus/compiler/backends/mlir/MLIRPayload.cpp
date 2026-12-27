@@ -340,6 +340,12 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 	if (!module->imports.empty()) {
 		return {nullptr, "imports"};
 	}
+	// An extension operation or type that the backend does not lower by itself is legalized before a compile: it
+	// becomes its expansion or a call of its native fallback, an intrinsic that the image does not list. A payload
+	// refers to the tables of the image by index (07 §2.1), so such a module has none, and the image is compiled.
+	if (passes::usesExtensions(*module) && !passes::supportsExtensions(*module, mlirExtensionTarget())) {
+		return {nullptr, "extension.legalized"};
+	}
 	// The hooks put bitcode that this process registered, and its addresses, into the module (07 §2.1). That can be
 	// stored if the plugin says what the bitcode is (the cache has it in its key) and names the addresses.
 	const bool transforms = transformsModule(options);

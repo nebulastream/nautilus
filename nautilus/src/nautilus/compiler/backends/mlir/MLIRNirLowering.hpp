@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/compiler/backends/mlir/ExceptionPersonality.hpp"
 #include "nautilus/compiler/backends/mlir/intrinsics/MLIRBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
 #include "nautilus/nir/Artifact.hpp"
@@ -59,8 +60,6 @@ enum class NirLinkage {
 	Persistable,
 };
 
-/// The personality routine of a persistable module.
-constexpr const char* PAYLOAD_PERSONALITY = "nautilus_rt_personality";
 constexpr const char* PAYLOAD_THROW_ARITH = "nautilus_rt_throw_arith";
 /// Before the name that a plugin registered for what its code refers to (`ImportClass::RegisteredSymbol`).
 constexpr const char* PAYLOAD_REGISTERED_PREFIX = "__nautilus_sym_";

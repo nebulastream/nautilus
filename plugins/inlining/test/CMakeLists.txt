@@ -1,6 +1,6 @@
 # These tests use the same API as the core tests, but their OWN annotated copies of the common functions (common/), so
 # that NAUTILUS_INLINE stays confined to the plugin.
-nautilus_add_test(nautilus-inlining-tests INLINE BUILD_ID LIBRARIES nautilus-inlining
+nautilus_add_test(nautilus-inlining-tests INLINE LIBRARIES nautilus-inlining
         INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/common
         SOURCES
         FunctionPtrInliningTest.cpp
