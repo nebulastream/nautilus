@@ -327,15 +327,9 @@ private:
 
 	/// Reads the artifact of an entry; its payloads are dropped, with the reason, if this build may not use them.
 	std::string readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact) {
-		auto stored = cache_->storage_->read(name);
-		if (stored.status != StoreStatus::Ok) {
-			return reasonOf(stored.status);
+		if (const auto status = cache_->readArtifact(name, artifact); status != StoreStatus::Ok) {
+			return reasonOf(status);
 		}
-		auto read = nir::readArtifact(stored.bytes);
-		if (!read.ok()) {
-			return "corrupt";
-		}
-		artifact = std::move(read.artifact);
 		if (!artifact->payloads.empty()) {
 			auto rejected = persist::checkDescriptor(*artifact);
 			const auto* provider = artifact->get<Bytes>(nir::DescriptorKey::CacheProviderBuild);
@@ -423,12 +417,14 @@ private:
 		nir::CanonOptions anonymous;
 		anonymous.anonymous = true;
 		anonymousImage_ = nir::writeImage(nir::canonicalize(*canonical_, anonymous));
+		optionsBlock_ = encodeOptionsBlock(effective_);
+		structure_ = nir::structuralHash(anonymousImage_, optionsBlock_);
 		const auto* backend = compiler::nirbackend::NirBackendRegistry::instance().find(tier1_);
 		const auto target = backend == nullptr ? std::string {} : backend->payloadTarget(options_);
 		if (target.empty()) {
 			structural_ = "backend"; // only a backend with payloads has L2 entries
 		} else {
-			structuralName_ = "l2-" + structuralKey(nir::structuralHash(*canonical_, effective_), tier1_, target).hex();
+			structuralName_ = "l2-" + structuralKey(structure_, tier1_, target).hex();
 		}
 		addHashTime(start);
 		return true;
@@ -463,7 +459,7 @@ private:
 
 	nir::Artifact artifactFor(const Bytes& image, const std::optional<nir::NativePayload>& payload,
 	                          bool semantic) const {
-		auto artifact = persist::makeArtifact(image, options_);
+		auto artifact = persist::makeArtifact(image, optionsBlock_, structure_);
 		artifact.set(nir::DescriptorKey::CacheProviderBuild, providerBuildId());
 		if (semantic) {
 			artifact.set(nir::DescriptorKey::CacheKey, Bytes(callerKey_.begin(), callerKey_.end()));
@@ -480,11 +476,10 @@ private:
 		      artifactFor(image_, payload != nullptr ? std::optional(*payload) : std::nullopt, /*semantic=*/true));
 	}
 
-	void store(const std::string& name, const nir::Artifact& artifact) {
-		if (cache_->storage_->write(name, nir::writeArtifact(artifact)) != StoreStatus::Ok) {
+	void store(const std::string& name, nir::Artifact artifact) {
+		if (!cache_->storeArtifact(name, std::move(artifact))) {
 			const std::lock_guard<std::mutex> lock(mutex_);
 			storeFailed_ = true;
-			cache_->count(&Counters::storeFailures);
 		}
 	}
 
@@ -506,6 +501,8 @@ private:
 	/// The self-contained module of the entries, its image, and that image without the name of the module (L2).
 	std::shared_ptr<const nir::Module> canonical_;
 	Bytes image_, anonymousImage_;
+	Bytes optionsBlock_;
+	nir::Hash128 structure_;
 
 	/// The promotion works while the compile that started it still runs: guards what `describe` reports.
 	mutable std::mutex mutex_;
@@ -530,14 +527,21 @@ Cache::Cache(const engine::Options& options) {
 	memoryEntries_ = number("engine.cache.memoryEntries");
 	memoryBytes_ = number("engine.cache.memoryBytes");
 	wait_ = std::chrono::milliseconds(number("engine.cache.waitMs"));
+	maxBytes_ = number("engine.cache.maxBytes");
 	const auto directory = options.getOptionOrDefault<std::string>("engine.cache.directory", "");
 	if (!directory.empty()) {
-		auto storage = std::make_unique<Storage>(directory, number("engine.cache.maxBytes"), wait_);
-		if (!storage->usable()) {
+		storage_ = std::make_unique<Storage>(directory, maxBytes_, wait_);
+		if (storage_->usable()) {
+			writer_ = std::make_unique<Writer>(*storage_, [this, directory, logged = false]() mutable {
+				count(&Counters::storeFailures);
+				if (!std::exchange(logged, true)) {
+					log::warn("The cache could not write to the directory '{}'", directory);
+				}
+			});
+		} else {
 			// a cache that does not work never fails the application (08 §3.1)
-			log::warn("The cache directory '{}' is not used: {}", directory, storage->problem());
+			log::warn("The cache directory '{}' is not used: {}", directory, storage_->problem());
 		}
-		storage_ = std::move(storage);
 	}
 }
 
@@ -546,6 +550,44 @@ std::shared_ptr<compiler::CacheRequest> Cache::begin(const std::list<compiler::C
                                                      const std::string& tier1) {
 	count(&Counters::requests);
 	return std::make_shared<Request>(shared_from_this(), functions, options, tier0, tier1);
+}
+
+StoreStatus Cache::readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact) const {
+	if (writer_ != nullptr) {
+		if (const auto queued = writer_->pending(name)) {
+			artifact = *queued;
+			return StoreStatus::Ok;
+		}
+	}
+	const auto stored = storage_->read(name);
+	if (stored.status != StoreStatus::Ok) {
+		return stored.status;
+	}
+	auto read = nir::readArtifact(stored.bytes);
+	if (!read.ok()) {
+		return StoreStatus::Corrupt;
+	}
+	artifact = std::move(read.artifact);
+	return StoreStatus::Ok;
+}
+
+bool Cache::storeArtifact(const std::string& name, nir::Artifact artifact) {
+	if (writer_ != nullptr && artifact.image.size() <= maxBytes_ &&
+	    writer_->write(name, std::make_shared<const nir::Artifact>(std::move(artifact)))) {
+		return true;
+	}
+	count(&Counters::storeFailures);
+	return false;
+}
+
+bool Cache::waitForStores(std::chrono::milliseconds timeout) const {
+	return writer_ == nullptr || writer_->wait(timeout);
+}
+
+void Cache::finishStores() {
+	if (writer_ != nullptr) {
+		writer_->finish();
+	}
 }
 
 Counters Cache::counters() const {

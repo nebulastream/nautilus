@@ -1,5 +1,6 @@
 #include "TestModules.hpp"
 #include "nautilus/nir/Hash.hpp"
+#include "nautilus/nir/Image.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include <catch2/catch_all.hpp>
 
@@ -80,6 +81,15 @@ TEST_CASE("options enter the hash only when they affect code", "[nir][hash]") {
 	REQUIRE(hashOf(m, {{"dump.all", true}, {"engine.logStatistics", true}}) == base);
 	REQUIRE(hashOf(m, {{"unknown.application.option", std::string("x")}}) == base);
 	REQUIRE(hashOf(m, {{"optimizationLevel", int64_t(1)}}) != hashOf(m, {{"optimizationLevel", int64_t(2)}}));
+}
+
+TEST_CASE("the hash can be taken from the anonymous image", "[nir][hash]") {
+	const auto options = nautilus::effectiveOptions({{"engine.foldStaticConstants", nautilus::OptionValue {false}}});
+	CanonOptions anonymous;
+	anonymous.anonymous = true;
+	const auto m = parseOk(program);
+	CHECK(structuralHash(writeImage(canonicalize(m, anonymous)), nautilus::encodeOptionsBlock(options)) ==
+	      structuralHash(m, options));
 }
 
 TEST_CASE("debug sections do not enter the hash", "[nir][hash]") {

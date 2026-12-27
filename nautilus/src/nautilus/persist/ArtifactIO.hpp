@@ -2,6 +2,7 @@
 
 #include "nautilus/common/OptionRegistry.hpp"
 #include "nautilus/nir/Artifact.hpp"
+#include "nautilus/nir/Hash.hpp"
 #include "nautilus/options.hpp"
 #include <cstdint>
 #include <string>
@@ -21,6 +22,10 @@ EffectiveOptions effectiveOptionsOf(const engine::Options& options);
 
 /// An artifact with the canonical NIR @p image, the descriptor of this build for it and no payload.
 nir::Artifact makeArtifact(std::vector<uint8_t> image, const engine::Options& options);
+
+/// The same for a caller that knows the structural hash of the image and the options block (`encodeOptionsBlock`):
+/// @p image is not looked at.
+nir::Artifact makeArtifact(std::vector<uint8_t> image, std::vector<uint8_t> optionsBlock, const nir::Hash128& hash);
 
 /// Whether this build may use the payloads of @p artifact: empty if so, else the check of 07 §2.2 that fails. The
 /// backend checks the payloads themselves.

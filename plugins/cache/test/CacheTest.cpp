@@ -13,8 +13,10 @@
 #include "nautilus/val_std.hpp"
 #include <atomic>
 #include <catch2/catch_all.hpp>
+#include <fcntl.h>
 #include <fstream>
 #include <stdexcept>
+#include <sys/file.h>
 #include <sys/mount.h>
 #include <thread>
 #include <unistd.h>
@@ -604,15 +606,45 @@ TEST_CASE("Options: the deprecated names work and must not contradict", "[cache]
 	CHECK(traces == before);
 }
 
+TEST_CASE("Stores: no compile waits for the lock of the directory", "[cache][storage]") {
+	const TemporaryDirectory directory;
+	std::atomic<int> traces {0};
+	const auto options = optionsFor(backends().back(), directory.path());
+	{
+		CachedEngine cached(options);
+		const int lock = ::open((directory.path() + "/lock").c_str(), O_RDWR | O_CREAT, 0600);
+		REQUIRE(::flock(lock, LOCK_EX) == 0);
+		auto module = cached.compile("key", sample(traces)); // engine.cache.waitMs is 10 s
+		CHECK(call(module, 2) == 11);
+		CHECK_FALSE(cache::waitForStores(cached.engine.getCompiler(), std::chrono::milliseconds(20)));
+		CHECK(entriesOf(directory.path(), "l1-").empty());
+		// what is not in the directory yet is found all the same
+		cache::clearMemory(cached.engine.getCompiler());
+		const int before = traces;
+		auto again = cached.compile("key", sample(traces));
+		CHECK(statistic(again, "cache.level") == "L1");
+		CHECK(traces == before);
+		CHECK(call(again, 2) == 11);
+		REQUIRE(::flock(lock, LOCK_UN) == 0);
+		::close(lock);
+	} // the engine writes what is left
+	CHECK(entriesOf(directory.path(), "l1-").size() == 1);
+	CachedEngine other(options);
+	CHECK(statistic(other.compile("key", sample(traces)), "cache.level") == "L1");
+}
+
 TEST_CASE("Storage failures never fail a compile", "[cache][storage]") {
 	const TemporaryDirectory directory;
 	std::atomic<int> traces {0};
-	const auto check = [&](const Options& options) {
+	const auto check = [&](const Options& options, bool known = true) {
 		CachedEngine cached(options);
 		auto module = cached.compile("key", sample(traces));
 		CHECK(statistic(module, "cache.level") == "miss");
-		CHECK(statistic(module, "cache.storeFailed") == "1");
+		if (known) { // before the writer tries
+			CHECK(statistic(module, "cache.storeFailed") == "1");
+		}
 		CHECK(call(module, 2) == 11);
+		CHECK(cache::waitForStores(cached.engine.getCompiler()));
 		CHECK(cached.counters().storeFailures > 0);
 	};
 	SECTION("the directory cannot be used") {
@@ -629,7 +661,7 @@ TEST_CASE("Storage failures never fail a compile", "[cache][storage]") {
 			SKIP("root writes to a read-only directory");
 		}
 		fs::permissions(directory.path(), fs::perms::owner_read | fs::perms::owner_exec);
-		check(optionsFor(backends().back(), directory.path()));
+		check(optionsFor(backends().back(), directory.path()), false);
 	}
 #ifdef __linux__
 	SECTION("the file system is full") {
@@ -639,7 +671,7 @@ TEST_CASE("Storage failures never fail a compile", "[cache][storage]") {
 			SKIP("mounting a small tmpfs needs root");
 		}
 		std::ofstream(small + "/filler") << std::string(4096, 'x');
-		check(optionsFor(backends().back(), small));
+		check(optionsFor(backends().back(), small), false);
 		CHECK(::umount(small.c_str()) == 0);
 	}
 #endif
@@ -689,6 +721,7 @@ TEST_CASE("L2: another CPU has another entry", "[cache][l2]") {
 	auto module = cached.compile("", sample(traces));
 	CHECK(statistic(module, "cache.level") == "miss");
 	CHECK(call(module, 2) == 11);
+	CHECK(cache::waitForStores(cached.engine.getCompiler()));
 	CHECK(entriesOf(directory.path(), "l2-").size() == 2);
 }
 

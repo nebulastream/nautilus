@@ -2,6 +2,7 @@
 
 #include "nautilus/JITCompiler.hpp"
 #include "nautilus/options.hpp"
+#include <chrono>
 #include <cstdint>
 #include <memory>
 
@@ -37,8 +38,9 @@ struct Counters {
 	/// Native payloads that were linked instead of compiled, and those that did not fit.
 	uint64_t payloadsUsed = 0;
 	uint64_t payloadsRejected = 0;
+	/// Native payloads that were made for the directory.
 	uint64_t payloadsStored = 0;
-	/// Entries that could not be written.
+	/// Entries that could not be written. They are written in the background: `waitForStores` first.
 	uint64_t storeFailures = 0;
 	/// Entries that were removed from the memory cache to keep its bounds.
 	uint64_t memoryEvictions = 0;
@@ -49,5 +51,11 @@ Counters counters(const compiler::JITCompiler& compiler);
 
 /// Drops every entry of the memory cache of @p compiler. Modules that share an entry keep running.
 void clearMemory(const compiler::JITCompiler& compiler);
+
+/// Waits until everything that @p compiler has stored so far is in `engine.cache.directory`, where other engines and
+/// processes find it. Without this a thread writes it in the background, at the latest before the engine is destroyed.
+/// Returns false if @p timeout passes first.
+bool waitForStores(const compiler::JITCompiler& compiler,
+                   std::chrono::milliseconds timeout = std::chrono::milliseconds::max());
 
 } // namespace nautilus::cache

@@ -235,7 +235,25 @@ guarantees.
   used, and only the payload is rebuilt.
 - **Store failures** (`ENOSPC`, `EACCES`, a lock timeout) are a miss with
   reason `storeFailed`, never an error. The compiled module is returned
-  normally.
+  normally. The compile reports only what it knows at once (an unusable
+  directory, an entry beyond the bound, a full queue); the counters have the
+  failures of the writer thread (§3.2) too.
+
+### 3.2 Stores in the background
+
+- **A thread per cache** writes the entries. Whoever compiles, or promotes,
+  queues the artifact and goes on: neither the file system nor the lock of
+  another process holds up a compile.
+- **Lookups see the queue,** so within an engine an entry exists from the
+  moment it is stored. A second artifact for a name that is still queued
+  replaces the first: the image and the payload of a module that is promoted
+  quickly are written once.
+- **Bounded:** 64 MiB of images and payloads. Beyond that a store is
+  refused and counts as failed.
+- **At the end** of the engine, after its promotions, the queue is written.
+  If a store fails then, the rest is dropped, so that a lock that is held
+  elsewhere costs `engine.cache.waitMs` once.
+  `nautilus::cache::waitForStores` waits for the queue earlier.
 
 ## 4. Integration
 

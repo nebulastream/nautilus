@@ -80,7 +80,7 @@ value of the wrong type, throws `std::invalid_argument` before anything is trace
 | `cache.hashMs` | time spent on the keys and images |
 | `cache.payloadRejected` | why stored native code was not used (`buildId`, `cpu: …`, …) |
 | `cache.payloadIneligible` | why the module's native code was not stored |
-| `cache.storeFailed` | 1 if an entry could not be written |
+| `cache.storeFailed` | 1 if the compile already knows that an entry cannot be written; the counter `storeFailures` has all |
 
 The answers are `hit`, `absent`, `corrupt`, `incompatible` (it needs something this process lacks, or belongs
 to another key), `stale` (native code of another build), `ineligible`, `keyless`, `linked`, `disabled`, `unneeded`,
@@ -92,6 +92,11 @@ to another key), `stale` (native code of another build), `ineligible`, `keyless`
 with mode 0700, and does not use a directory that is open to others, that lies in one others can write, or whose path
 contains a symbolic link. Checksums find damage, not manipulation: do not share a directory between users or load one
 from an untrusted source.
+
+A thread of the engine writes the entries, so a compile waits neither for the file system nor for another process.
+The engine finds what it has stored at once, others when it is written: at the latest when the engine is destroyed, or
+after `cache::waitForStores(engine.getCompiler())`. A process that ends without destroying the engine loses what is
+still queued.
 
 Several processes may use one directory. Entries are written to a temporary file and renamed. They are not synced: after
 a power failure some may be damaged, which their checksums reveal, and they are made again. If the directory grows beyond

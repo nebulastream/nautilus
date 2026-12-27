@@ -6,7 +6,8 @@ target_sources(nautilus-cache PRIVATE
         src/Cache.cpp
         src/CachingCompiler.cpp
         src/Keys.cpp
-        src/Storage.cpp)
+        src/Storage.cpp
+        src/Writer.cpp)
 
 if (ENABLE_TRACING)
     target_sources(nautilus-cache PRIVATE src/CacheCApi.cpp)
