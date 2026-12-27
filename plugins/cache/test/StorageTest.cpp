@@ -150,6 +150,28 @@ TEST_CASE("Storage: the bound holds without a trustworthy usage file", "[cache][
 	}
 }
 
+TEST_CASE("Storage: an entry that is replaced counts once", "[cache][storage]") {
+	const TemporaryDirectory directory;
+	const Storage storage(directory.path(), 100, 1s);
+	const auto noted = [&] {
+		std::ifstream file(directory.path() + "/usage", std::ios::binary);
+		uint64_t total = 0;
+		file.seekg(8);
+		file.read(reinterpret_cast<char*>(&total), sizeof(total));
+		return total;
+	};
+	REQUIRE(storage.write("old", bytesOf(30)) == StoreStatus::Ok);
+	setAge(directory, "old.nart", 2h);
+	REQUIRE(storage.write("a", bytesOf(50)) == StoreStatus::Ok);
+	CHECK(noted() == 80);
+	REQUIRE(storage.write("a", bytesOf(60)) == StoreStatus::Ok);
+	CHECK(noted() == 90);
+	fs::remove(directory.path() + "/usage"); // the next store looks at the files
+	REQUIRE(storage.write("a", bytesOf(65)) == StoreStatus::Ok);
+	CHECK(noted() == 95);
+	CHECK(storage.totalBytes() == 95); // "old" did not have to go
+}
+
 TEST_CASE("Storage: an entry that somebody removed is absent and can be stored again", "[cache][storage]") {
 	const TemporaryDirectory directory;
 	const Storage storage(directory.path(), 1000, 1s);

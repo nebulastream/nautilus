@@ -1,6 +1,6 @@
 // Parses the flat benchmark names emitted by nautilus-benchmarks (catch2) into
 // structured dimensions. The grammar is defined by the name-building code in
-// nautilus/test/benchmark/{TracingBenchmark,ExecutionBenchmark,TieredCompilationBenchmark}.cpp:
+// nautilus/test/benchmark/{TracingBenchmark,ExecutionBenchmark,TieredCompilationBenchmark,CacheBenchmark}.cpp:
 //
 //   trace_{workload}             tracer = exception-based trace context
 //   completing_trace_{workload}  tracer = lazy trace context
@@ -9,6 +9,7 @@
 //   exec_{backend}[_{mode}]_{workload}[_variantTag[_variantTag...]]
 //   single_compile_{backend}_{workload}
 //   tiered_{twotier|singletier}_{workload}
+//   cache_{backend}_{level}
 //   pass_{pass}_{workload}
 //   e2e_{anything}
 //
@@ -24,7 +25,7 @@
 // The names are those of every published history, so backends and benchmarks
 // that a branch no longer has (bc in 0.4) stay.
 
-export const PHASE_ORDER = ['trace', 'ssa', 'ir', 'pass', 'comp', 'exec', 'single_compile', 'tiered', 'e2e', 'other'];
+export const PHASE_ORDER = ['trace', 'ssa', 'ir', 'pass', 'comp', 'exec', 'single_compile', 'tiered', 'cache', 'e2e', 'other'];
 
 export const PHASE_LABELS = {
 	trace: 'Tracing',
@@ -35,6 +36,7 @@ export const PHASE_LABELS = {
 	exec: 'Execution',
 	single_compile: 'Single Compile',
 	tiered: 'Tiered',
+	cache: 'Cache',
 	e2e: 'End-to-End',
 	other: 'Other',
 };
@@ -74,8 +76,8 @@ export function parse(name) {
 	if ((m = name.match(/^tiered_(twotier|singletier)_(.+)$/))) {
 		return mk(name, 'tiered', m[1], m[2], 'default');
 	}
-	if ((m = name.match(/^single_compile_([a-z]+)_(.+)$/)) && BACKENDS.has(m[1])) {
-		return mk(name, 'single_compile', m[1], m[2], 'default');
+	if ((m = name.match(/^(single_compile|cache)_([a-z]+)_(.+)$/)) && BACKENDS.has(m[2])) {
+		return mk(name, m[1], m[2], m[3], 'default');
 	}
 	if ((m = name.match(/^(comp|exec)_([a-z]+)_(.+)$/)) && BACKENDS.has(m[2])) {
 		const tokens = m[3].split('_');

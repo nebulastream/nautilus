@@ -2043,12 +2043,16 @@ criteria: [07 §6](07-serialization.md), [08 §5](08-caching.md),
 - **As built (M5.7).** The core has the hook (`compiler/ModuleCache.*`), the plugin the three levels, the keys and the
   directory (`plugins/cache/`, user guide `docs/cache-plugin.md`). Differences: (1) a module with a name or with imports
   does not take part in L0 (`cache.l0=linked`), so no L0 entry pins an exporter and the eviction of pinned names is not
-  needed; L1 and L2 cover these modules. (2) The locks of the entries are 256 files by hash, not one per entry, so they
-  need no cleaning up. (3) `cpuMismatch` is reported as `cache.payloadRejected=cpu: ...` or `cpuFeature: ...`.
+  needed; L1 and L2 cover these modules. (2) The directory has one lock, no manifest and no `fsync`
+  ([08 §3](08-caching.md)). (3) `cpuMismatch` is reported as `cache.payloadRejected=cpu: ...` or `cpuFeature: ...`.
   **Not done:** the `nebulastream-cache` workflow and the NebulaStream patch that sets `engine.cache.key` (they need the
   NebulaStream repository), and with them the measurement of warm against cold; the budget of 0.05 µs/op for
   `cache.hashMs`, which is defined on the reference machine; the cache cases of the corpus; the debug mode that traces again on a hit and compares.
-
+  **Later:** the build of the application in the L1 key, L1 in memory, stores in the background, skipped and failed
+  promotions repeated on a hit, and the `cache_*` benchmarks of `nautilus-benchmarks` (`CacheBenchmark.cpp`), which the
+  benchmark bot runs. Measured in a cloud session, compile and first call of a function with 128 branches: 670 µs
+  without a cache on `asmjit`, 7 µs with a key that the engine knows; 47 ms and 12 µs on `mlir`, 0.4 ms from the
+  directory in a new engine.
 #### M5.8 C API on NIR · L · deps: M5.5
 - **Builds:** port of #531 ([09](09-c-api.md)): handles as `u32` ids, C
   enums generated from `Opcodes.def`, extension ops by name, modules,

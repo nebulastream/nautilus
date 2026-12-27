@@ -5,6 +5,7 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/RuntimeBinding.hpp"
+#include "nautilus/Symbols.hpp"
 #include "nautilus/cache/plugin.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/config.hpp"
@@ -243,6 +244,26 @@ TEST_CASE("L0: threads that miss on one key compile once", "[cache][l0][concurre
 	CHECK(cached.counters().memoryHits == 5);
 }
 
+TEST_CASE("L0: modules in the registry do not share", "[cache][l0][link]") {
+	std::atomic<int> traces {0};
+	CachedEngine cached(optionsFor(backends().front()));
+	const auto compile = [&](const std::string& name) {
+		auto module = cached.engine.createModule(name);
+		module.setOption("engine.cache.key", std::string("key"));
+		module.registerFunction("f", sample(traces));
+		return module.compile();
+	};
+	auto a = compile("a");
+	auto b = compile("b");
+	for (auto* module : {&a, &b}) {
+		CHECK(statistic(*module, "cache.level") == "miss");
+		CHECK(statistic(*module, "cache.l1") == "disabled"); // there is no directory
+		CHECK(statistic(*module, "cache.l0") == "linked");
+		CHECK(call(*module, 2) == 11);
+	}
+	CHECK(a.getExecutable() != b.getExecutable());
+}
+
 #if defined(ENABLE_MLIR_BACKEND) && (defined(ENABLE_ASMJIT_BACKEND) || defined(ENABLE_TBC_BACKEND))
 TEST_CASE("L0: a promotion happens once, for every module that shares the code", "[cache][l0][tiering]") {
 	std::atomic<int> traces {0};
@@ -340,6 +361,20 @@ Options probeOptions(const std::shared_ptr<ProbeBackend::Control>& control) {
 
 } // namespace
 
+TEST_CASE("L0: nobody waits for a compile that failed", "[cache][l0]") {
+	const auto control = std::make_shared<ProbeBackend::Control>();
+	auto options = probeOptions(control);
+	options.setOption("engine.tiered.backgroundPromotion", false); // a single tier with the probe
+	std::atomic<int> traces {0};
+	CachedEngine cached(options);
+	control->failures = 1;
+	const auto start = std::chrono::steady_clock::now(); // engine.cache.waitMs is 10 s
+	CHECK_THROWS(cached.compile("", sample(traces)));
+	auto module = cached.compile("", sample(traces));
+	CHECK(call(module, 2) == 11);
+	CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(8));
+}
+
 TEST_CASE("L0: a hit queues a promotion again that was skipped", "[cache][l0][tiering]") {
 	const auto control = std::make_shared<ProbeBackend::Control>();
 	control->open = false;
@@ -362,8 +397,9 @@ TEST_CASE("L0: a hit queues a promotion again that was skipped", "[cache][l0][ti
 	control->open = true;
 	REQUIRE(cached.engine.waitForPromotions(std::chrono::seconds(30)));
 	CHECK(skipped.tier() == Tier::tier0);
+	const auto hits = cached.counters().memoryHits;
 	auto again = cached.compile("", sample(traces, 4));
-	CHECK(statistic(again, "cache.l0") == "hit");
+	CHECK(cached.counters().memoryHits == hits + 1); // the report is that of the promotion as soon as it is done
 	REQUIRE(cached.engine.waitForPromotions(std::chrono::seconds(30)));
 	CHECK(again.promotionStatus().state == PromotionState::done);
 	CHECK(again.tier() == Tier::tier1);
@@ -470,6 +506,10 @@ TEST_CASE("L1: everything the key covers makes another entry", "[cache][l1]") {
 	CHECK(levelWith([](NautilusModule& m) { m.setOption("application.option", 1); }) == "miss");
 	CHECK(levelWith([](NautilusModule& m) { m.setOption("application.option", 1); }) == "L1");
 	CHECK(levelWith([](NautilusModule& m) { m.setOption("application.option", std::string("1")); }) == "miss");
+	CHECK(levelWith([](NautilusModule& m) { m.setOption("application.option", 1.5); }) == "miss");
+	CHECK(levelWith([](NautilusModule& m) { m.setOption("application.option", 1.5); }) == "L1");
+	CHECK(levelWith([](NautilusModule& m) { m.setOption("application.option", true); }) == "miss");
+	CHECK(levelWith([](NautilusModule& m) { m.setOption("application.option", false); }) == "miss");
 	CHECK(levelWith(nothing, "other") == "miss");
 	CHECK(levelWith(nothing, "key", "g") == "miss");
 	CHECK(levelWith([](NautilusModule& m) {
@@ -506,6 +546,141 @@ TEST_CASE("L1: an importer misses after its exporter changed", "[cache][l1][link
 	CHECK(traces == before);
 	CHECK(run(3) == std::pair {std::string("miss"), int64_t {31}});
 	CHECK(run(3) == std::pair {std::string("L1"), int64_t {31}});
+}
+
+TEST_CASE("L1: the exporter of an exporter counts too", "[cache][l1][link]") {
+	const TemporaryDirectory directory;
+	std::atomic<int> traces {0};
+	const auto run = [&](int64_t summand) {
+		CachedEngine cached(optionsFor(backends().front(), directory.path()));
+		auto base = cached.engine.createModule("base");
+		base.registerFunction<val<int64_t>(val<int64_t>)>(
+		    "add", [summand](val<int64_t> x) -> val<int64_t> { return x + val<int64_t>(summand); });
+		const auto compiledBase = base.compile();
+		auto middle = cached.engine.createModule("middle");
+		auto add = middle.importFunction<int64_t(int64_t)>("base", "add");
+		middle.registerFunction<val<int64_t>(val<int64_t>)>(
+		    "twice", [add](val<int64_t> x) -> val<int64_t> { return add(add(x)); });
+		const auto compiledMiddle = middle.compile();
+		auto top = cached.engine.createModule("top");
+		top.setOption("engine.cache.key", std::string("top"));
+		auto twice = top.importFunction<int64_t(int64_t)>("middle", "twice"); // and nothing from `base`
+		top.registerFunction<val<int64_t>(val<int64_t>)>("f", [&traces, twice](val<int64_t> x) -> val<int64_t> {
+			++traces;
+			return twice(x) * 10;
+		});
+		auto compiled = top.compile();
+		return std::pair {statistic(compiled, "cache.level"), call(compiled, 10)};
+	};
+	CHECK(run(1) == std::pair {std::string("miss"), int64_t {120}});
+	CHECK(run(1) == std::pair {std::string("L1"), int64_t {120}});
+	CHECK(run(2) == std::pair {std::string("miss"), int64_t {140}});
+}
+
+TEST_CASE("L1: the functions a module imports make another entry, their order does not", "[cache][l1][link]") {
+	const TemporaryDirectory directory;
+	const auto run = [&](const std::string& first, const std::string& second) {
+		CachedEngine cached(optionsFor(backends().front(), directory.path()));
+		auto library = cached.engine.createModule("library");
+		for (const int64_t summand : {1, 2, 3}) {
+			library.registerFunction<val<int64_t>(val<int64_t>)>(
+			    "add" + std::to_string(summand),
+			    [summand](val<int64_t> x) -> val<int64_t> { return x + val<int64_t>(summand); });
+		}
+		const auto compiledLibrary = library.compile();
+		auto user = cached.engine.createModule("user");
+		user.setOption("engine.cache.key", std::string("key"));
+		auto f = user.importFunction<int64_t(int64_t)>("library", first);
+		auto g = user.importFunction<int64_t(int64_t)>("library", second);
+		user.registerFunction<val<int64_t>(val<int64_t>)>(
+		    "f", [f, g](val<int64_t> x) -> val<int64_t> { return f(x) * g(x); });
+		auto compiled = user.compile();
+		return std::pair {statistic(compiled, "cache.level"), call(compiled, 10)};
+	};
+	CHECK(run("add1", "add2") == std::pair {std::string("miss"), int64_t {132}});
+	CHECK(run("add1", "add2") == std::pair {std::string("L1"), int64_t {132}});
+	CHECK(run("add2", "add1") == std::pair {std::string("L1"), int64_t {132}});
+	CHECK(run("add1", "add3") == std::pair {std::string("miss"), int64_t {143}});
+}
+
+TEST_CASE("L1: one engine keeps modules with other options apart", "[cache][l1]") {
+	std::atomic<int> traces {0};
+	CachedEngine cached(optionsFor(backends().front()));
+	const auto tracesWith = [&](int value) {
+		auto module = cached.engine.createModule();
+		module.setOption("engine.cache.key", std::string("key"));
+		module.setOption("application.option", value);
+		module.registerFunction("f", sample(traces));
+		(void) module.compile();
+		return traces.load();
+	};
+	CHECK(tracesWith(1) == 1);
+	CHECK(tracesWith(2) == 2);
+	CHECK(tracesWith(1) == 2);
+}
+
+TEST_CASE("L1: the name of a module and what its exports promise make another entry", "[cache][l1][link]") {
+	const TemporaryDirectory directory;
+	std::atomic<int> traces {0};
+	const auto levelWith = [&](const std::string& name, bool noUnwind) {
+		CachedEngine cached(optionsFor(backends().front(), directory.path()));
+		auto module = cached.engine.createModule(name);
+		module.setOption("engine.cache.key", std::string("key"));
+		module.registerFunction("f", sample(traces));
+		if (noUnwind) {
+			FunctionAttributes attributes;
+			attributes.noUnwind = true;
+			module.setFunctionAttributes("f", attributes);
+		}
+		return statistic(module.compile(), "cache.level");
+	};
+	CHECK(levelWith("a", false) == "miss");
+	CHECK(levelWith("a", false) == "L1");
+	CHECK(levelWith("b", false) == "miss");
+	CHECK(levelWith("a", true) == "miss");
+	CHECK(levelWith("a", true) == "L1");
+}
+
+TEST_CASE("L1: an entry that needs what this process lacks is not used", "[cache][l1]") {
+	const TemporaryDirectory directory;
+	std::atomic<int> traces {0};
+	SECTION("a symbol") {
+		const auto options = optionsFor(backends().front(), directory.path());
+		const auto compile = [&](const std::string& name) {
+			CachedEngine cached(options);
+			SymbolTable symbols;
+			symbols.add(name, &addFive);
+			cached.engine.setSymbolNamer(symbols.namer());
+			cached.engine.setSymbolResolver(symbols.resolver());
+			auto module = cached.compile("key", sample(traces));
+			CHECK(call(module, 2) == 11);
+			return statistic(module, "cache.l1");
+		};
+		CHECK(compile("app.add") == "absent");
+		CHECK(compile("app.add") == "hit");
+		CHECK(compile("app.renamed") == "incompatible");
+		CHECK(compile("app.renamed") == "hit"); // the entry was replaced
+	}
+	SECTION("a binding") {
+		const auto compile = [&](const std::string& name) {
+			CachedEngine cached(optionsFor(backends().front(), directory.path()));
+			int64_t value = 1;
+			RuntimeBindings bindings;
+			auto state = bindings.bind<int64_t>(name, &value);
+			auto module = cached.engine.createModule();
+			module.setOption("engine.cache.key", std::string("key"));
+			module.setRuntimeBindings(bindings);
+			module.registerFunction<val<int64_t>(val<int64_t>)>(
+			    "f", [state](val<int64_t> x) -> val<int64_t> { return *state.get() + x; });
+			auto compiled = module.compile();
+			CHECK(call(compiled, 2) == 3);
+			return statistic(compiled, "cache.l1");
+		};
+		CHECK(compile("state") == "absent");
+		CHECK(compile("state") == "hit");
+		CHECK(compile("renamed") == "incompatible");
+		CHECK(compile("renamed") == "hit");
+	}
 }
 
 TEST_CASE("L1: a module that is not portable compiles and is not stored", "[cache][l1]") {
@@ -853,6 +1028,7 @@ TEST_CASE("L2: a structurally equal module under another key has its code", "[ca
 	cache::clearMemory(warm.engine.getCompiler());
 	CHECK(statistic(warm.compile("", sample(traces)), "cache.level") == "L2");
 	// and the entry of the second key has the code now
+	CHECK(cache::waitForStores(warm.engine.getCompiler()));
 	CachedEngine third(optionsFor("mlir", directory.path()));
 	const int before = traces;
 	auto again = third.compile("second", sample(traces));
@@ -876,6 +1052,31 @@ TEST_CASE("L2: another CPU has another entry", "[cache][l2]") {
 	CHECK(call(module, 2) == 11);
 	CHECK(cache::waitForStores(cached.engine.getCompiler()));
 	CHECK(entriesOf(directory.path(), "l2-").size() == 2);
+}
+
+TEST_CASE("L2: an entry with the image of another module is not used", "[cache][l2]") {
+	const TemporaryDirectory directory;
+	std::atomic<int> traces {0};
+	const auto options = optionsFor("mlir", directory.path());
+	{
+		CachedEngine cold(options);
+		(void) cold.compile("", sample(traces, 3));
+	}
+	const auto file = entriesOf(directory.path(), "l2-").at(0);
+	const auto artifact = readFile(file);
+	{
+		CachedEngine cold(options);
+		(void) cold.compile("", sample(traces, 4));
+	}
+	for (const auto& other : entriesOf(directory.path(), "l2-")) {
+		if (other != file) {
+			writeFile(other, artifact); // as if the hashes were equal
+		}
+	}
+	CachedEngine cached(options);
+	auto module = cached.compile("", sample(traces, 4));
+	CHECK(statistic(module, "cache.l2") == "incompatible");
+	CHECK(call(module, 2) == 13);
 }
 
 TEST_CASE("Payloads: that of another build is not run, its image is used", "[cache][l1][payload]") {

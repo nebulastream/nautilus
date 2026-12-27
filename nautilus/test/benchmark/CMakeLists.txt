@@ -16,6 +16,10 @@ if (ENABLE_TRACING AND ENABLE_BENCHMARKS)
         target_link_libraries(nautilus-benchmarks PRIVATE nautilus-simd-registered) # the `_vectorize` benchmarks
         target_compile_definitions(nautilus-benchmarks PRIVATE NAUTILUS_SIMD_PLUGIN)
     endif ()
+    if (ENABLE_CACHE_PLUGIN)
+        target_sources(nautilus-benchmarks PRIVATE CacheBenchmark.cpp) # the `cache_` benchmarks
+        target_link_libraries(nautilus-benchmarks PRIVATE nautilus-cache nautilus-test-temporary-directory)
+    endif ()
     list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
     catch_discover_tests(nautilus-benchmarks EXTRA_ARGS --allow-running-no-tests)
 
