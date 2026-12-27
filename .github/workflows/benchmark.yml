@@ -71,6 +71,13 @@ jobs:
         shell: bash
         run: |
           ./nautilus/test/benchmark/nautilus-benchmarks | tee benchmark_result.txt
+      # Catch2 writes an estimated run time of a minute or more in minutes, a unit that the parser of the next step does
+      # not know: it would silently drop that benchmark and the rest of its test case. The estimate is not published.
+      - name: Write estimated run times in seconds
+        shell: bash
+        run: |
+          awk '/ [0-9]+ +[0-9]+ +[0-9.]+ m *$/ { sub(/[0-9.]+ m *$/, $(NF - 1) * 60 " s") } { print }' benchmark_result.txt > benchmark_result.tmp
+          mv benchmark_result.tmp benchmark_result.txt
       - name: Store benchmark result
         uses: benchmark-action/github-action-benchmark@v1.20.7
         with:
