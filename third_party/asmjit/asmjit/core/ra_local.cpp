@@ -1017,6 +1017,8 @@ Error RALocalAllocator::alloc_instruction(InstNode* node) {
     // SPILL registers that will be CLOBBERed. Since OUT and KILL were already processed this is used mostly to
     // handle function CALLs.
 
+    // [Nautilus] Only those that hold something: a call clobbers most registers, few of them are in use.
+    will_out &= _cur_assignment.assigned(group);
     if (will_out) {
       axl::BitWordIterator<RegMask> it(will_out);
       do {
