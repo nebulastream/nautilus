@@ -4,7 +4,20 @@
 import { pickDisplayUnit, formatValue, shortHash, firstLine, formatDate } from '../format.js';
 
 const SLOT_VARS = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'];
-const BACKEND_ORDER = ['mlir', 'cpp', 'tbc', 'asmjit', 'interpreted', 'twotier', 'singletier'];
+const BACKEND_ORDER = [
+	'mlir',
+	'mlir_vectorize',
+	'cpp',
+	'bc',
+	'tbc',
+	'tbc_interp',
+	'tbc_jit',
+	'asmjit',
+	'asmjit_vectorize',
+	'interpreted',
+	'twotier',
+	'singletier',
+];
 
 function cssVar(name) {
 	return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -82,9 +95,9 @@ export function renderTrends(container, model, phase, params, navigate) {
 	const subtitle = document.createElement('p');
 	subtitle.className = 'subtitle';
 	subtitle.textContent = model.fixedSeriesOrder
-		? `${model.runs.length} runs on main · one chart per measurement, one line per nautilus configuration · ` +
+		? `${model.runs.length} runs on ${model.branch} · one chart per measurement, one line per nautilus configuration · ` +
 			'click a point for the full run.'
-		: `${model.runs.length} runs on main · one chart per workload, one line per variation · ` +
+		: `${model.runs.length} runs on ${model.branch} · one chart per workload, one line per variation · ` +
 			'click a point for the full run.';
 	container.appendChild(subtitle);
 
