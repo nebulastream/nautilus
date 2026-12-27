@@ -167,6 +167,23 @@ inline uint64_t Evaluator::callNative(const void* fn, const std::vector<uint64_t
 			    extKindOf(word) == ExtKind::Sext ? static_cast<uint64_t>(sext(args[i], nir::typeOf(word))) : args[i];
 		}
 	}
+#if defined(__APPLE__) && defined(__aarch64__)
+	// Apple does not give an argument on the stack eight bytes, but its size and alignment.
+	constexpr size_t used = 8; // registers
+	uint8_t stack[(integerRegisters + stackArguments - used) * sizeof(uint64_t)] = {};
+	size_t offset = 0, integer = 0;
+	for (size_t i = 0; i < args.size(); ++i) {
+		const auto type = nir::typeOf(m_.paramType(signature, static_cast<uint32_t>(i)));
+		if (isFloat(type) || integer++ < used) {
+			continue;
+		}
+		const size_t size = (semantics::widthOf(type) + 7) / 8;
+		offset = (offset + size - 1) / size * size;
+		std::memcpy(stack + offset, &n[integer - 1], size);
+		offset += size;
+	}
+	std::memcpy(&n[used], stack, sizeof(stack));
+#endif
 	const auto call = [&]<typename R>(std::type_identity<R>) {
 		using I = uint64_t;
 		using F = R (*)(I, I, I, I, I, I, double, double, double, double, double, double, double, double, I, I, I, I, I,
