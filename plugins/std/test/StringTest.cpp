@@ -207,7 +207,7 @@ PROGRAM_TEST("string/stringClear", stringClear) {
 }
 
 PROGRAM_TEST("string/stringReserve", stringReserve) {
-	REQUIRE(f(0) >= 0);
+	REQUIRE(f(0) < 4096); // nothing is reserved for nothing
 	REQUIRE(f(1) >= 1);
 	REQUIRE(f(4096) >= 4096);
 }
