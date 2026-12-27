@@ -32,6 +32,12 @@ int64_t throwIfNegative(int64_t x) {
 	}
 	return x + 2;
 }
+int64_t negate(int64_t x) {
+	return -x;
+}
+int64_t square(int64_t x) {
+	return x * x;
+}
 int checksAfterRaise = 0;
 void countCall() {
 	++checksAfterRaise;
@@ -59,6 +65,9 @@ struct Names {
 int testRegistrations = [] {
 	// a test intrinsic that throws, with the thunk that the registration instantiates
 	ext::registerIntrinsicFor("captest.throw_if_negative", &throwIfNegative, 0, ext::Owner::Plugin);
+	for (const auto& [name, function] : {std::pair {"captest.negate", &negate}, {"captest.square", &square}}) {
+		ext::registerIntrinsicFor(name, function, nir::AttrNoUnwind, ext::Owner::Plugin);
+	}
 	ext::ExtOpInfo op;
 	op.name = "captest.op";
 	op.version = 3;
@@ -473,6 +482,36 @@ TEST_CASE("C API: functions of other modules", "[c-api]") {
 				INFO(lastError());
 				CHECK(lastError().find("$call") == std::string::npos);
 			}
+		}
+	}
+}
+
+TEST_CASE("C API: an inlined function of another module calls its own intrinsic", "[c-api]") {
+	const auto intrinsic = [](const char* name) {
+		return [name](NautilusFunctionRef f, NautilusValue x) {
+			return nautilus_build_call_intrinsic(f, str(name), &x, 1);
+		};
+	};
+	const auto library = oneFunction("square", intrinsic("captest.square"));
+	REQUIRE(nautilus_module_set_name(library.get(), str("library")) == NAUTILUS_OK);
+	const auto importer = [&](bool withOwn) {
+		return oneFunction("f", [&](NautilusFunctionRef f, NautilusValue x) {
+			const auto own = withOwn ? intrinsic("captest.negate")(f, x) : x;
+			const auto squared =
+			    nautilus_build_call_imported(f, str("library"), str("square"), NAUTILUS_IMPORT_NO_THROW, I64, &x, 1);
+			return nautilus_build_binary(f, NAUTILUS_OP_ADD, own, squared);
+		});
+	};
+	for (const auto* backend : backends()) {
+		DYNAMIC_SECTION(backend) {
+			const auto engine = engineFor(backend);
+			const auto exporter = compile(engine, library);
+			const Options inlining(nautilus_options_create());
+			for (const auto* option : {"ir.runOptimizationPasses", "ir.inline"}) {
+				REQUIRE(nautilus_options_set_bool(inlining.get(), str(option), true) == NAUTILUS_OK);
+			}
+			CHECK(callI64(compile(engine, importer(true), inlining.get()), "f", 5) == 20);
+			CHECK(callI64(compile(engine, importer(false), inlining.get()), "f", 5) == 30);
 		}
 	}
 }

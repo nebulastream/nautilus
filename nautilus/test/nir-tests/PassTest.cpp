@@ -723,17 +723,15 @@ TEST_CASE("the inlined body of an imported callee refers to what the exporter re
 	FakeImports imports(std::make_shared<Module>(parseOk(nir::test::exporterWithReferences)));
 	auto r = run(passes::makeInlinePass({}), nir::test::importerWithReferences, &imports);
 	REQUIRE(r.changed);
-	// The copy calls core.memmove as well. The pass does not translate the index of an intrinsic from the table of the
-	// exporter to the one of the importer, so that the call is one of core.memcpy: not checked until that is fixed.
-	const auto references = nir::test::references(r.module);
-	CHECK(references.substr(0, references.rfind("call intrinsic")) == "data 1\n"
-	                                                                  "ptr own\n"
-	                                                                  "call intrinsic core.memcpy@1 thunk none\n"
-	                                                                  "call may_throw thunk may_throw$thunk\n"
-	                                                                  "funcaddr @lib::helper\n"
-	                                                                  "call.indirect thunk indirect$thunk\n"
-	                                                                  "data 42\n"
-	                                                                  "ptr table\n");
+	CHECK(nir::test::references(r.module) == "data 1\n"
+	                                         "ptr own\n"
+	                                         "call intrinsic core.memcpy@1 thunk none\n"
+	                                         "call may_throw thunk may_throw$thunk\n"
+	                                         "funcaddr @lib::helper\n"
+	                                         "call.indirect thunk indirect$thunk\n"
+	                                         "data 42\n"
+	                                         "ptr table\n"
+	                                         "call intrinsic core.memmove@1 thunk none\n");
 }
 
 TEST_CASE("the copy of an imported function takes a name that is free", "[nir][passes][inline]") {

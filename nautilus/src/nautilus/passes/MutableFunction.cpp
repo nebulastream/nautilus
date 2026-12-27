@@ -382,4 +382,15 @@ Ref copyConstant(nir::ConstPool& to, const nir::ConstPool& from, Ref ref) {
 	return to.intern(type, provenance, record.bits);
 }
 
+uint32_t copyExtension(nir::Module& to, const nir::Module& from, uint32_t index) {
+	auto record = from.extensions[index];
+	record.nameId = to.internName(from.name(record.nameId));
+	const auto known = std::find(to.extensions.begin(), to.extensions.end(), record);
+	const auto position = static_cast<uint32_t>(known - to.extensions.begin());
+	if (known == to.extensions.end()) {
+		to.extensions.push_back(record);
+	}
+	return position;
+}
+
 } // namespace nautilus::passes

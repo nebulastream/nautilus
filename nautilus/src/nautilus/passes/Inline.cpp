@@ -252,8 +252,11 @@ private:
 		case CalleeKind::External:
 			rec.target = pointer(rec.target);
 			break;
-		default:
-			break; // an intrinsic is identified by the process's registry
+		case CalleeKind::Intrinsic:
+			rec.target = copyExtension(m_, e_, rec.target);
+			break;
+		case CalleeKind::Imported:
+			break; // `plan` refuses a body that calls one
 		}
 		return m_.internCallee(rec);
 	}

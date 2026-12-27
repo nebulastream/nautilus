@@ -156,6 +156,10 @@ void substitute(MutableFunction& fn, const std::vector<nir::Ref>& subst);
 /// of the pool, however small it is; `bits` does not have it.)
 nir::Ref copyConstant(nir::ConstPool& to, const nir::ConstPool& from, nir::Ref ref);
 
+/// The index in the `extensions` of @p to of the entry @p index of @p from, another module: an intrinsic callee refers
+/// to its intrinsic by the position in the table of its own module.
+uint32_t copyExtension(nir::Module& to, const nir::Module& from, uint32_t index);
+
 /// Drops the internal functions that no exported function reaches, with their callees and attributes. `functions` are
 /// the functions of `out`, whose tables they refer to and which has no body yet. Returns whether any went: debug
 /// sections refer to functions by index, so a module that has them keeps every function.
