@@ -1,3 +1,4 @@
+#include "ExecutionTest.hpp"
 #include "catch2/catch_test_macros.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
@@ -450,12 +451,7 @@ TEST_CASE("Tiered Compilation - Explicit Backend Runs Single-Tier") {
 	// never promotes.
 	std::vector<std::string> backends;
 #ifdef ENABLE_TRACING
-#ifdef ENABLE_MLIR_BACKEND
-	backends.emplace_back("mlir");
-#endif
-#ifdef ENABLE_TBC_BACKEND
-	backends.emplace_back("tbc");
-#endif
+	backends = testing::availableBackends({"mlir", "tbc"});
 #endif
 
 	for (auto& backend : backends) {

@@ -1,4 +1,5 @@
 // The loop vectorizer from the outside: functions written with val<T>, compiled by the engine with `simd.vectorize`.
+#include "ExecutionTest.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
@@ -42,15 +43,7 @@ val<double> filteredRevenue(val<int32_t*> date, val<double*> price, val<double*>
 }
 
 std::vector<std::string> backends() {
-	std::vector<std::string> names;
-#ifdef ENABLE_COMPILER
-	for (const char* name : {"tbc", "asmjit", "mlir", "cpp"}) {
-		if (compiler::CompilationBackendRegistry::getInstance()->hasBackend(name)) {
-			names.emplace_back(name);
-		}
-	}
-#endif
-	return names;
+	return testing::availableBackends({"tbc", "asmjit", "mlir", "cpp"});
 }
 
 std::string decisions(const compiler::CompilationStatistics& statistics) {

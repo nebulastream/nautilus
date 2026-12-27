@@ -1,16 +1,11 @@
-include(CTest)
-include(Catch)
-
 # The programs are plain C on purpose: they prove that the headers are usable from C.
 set(NAUTILUS_C_API_STRICT_C_OPTIONS -std=c11 -Wall -Wextra -Wpedantic -Werror)
 set_source_files_properties(CApiPrograms.c CIrPrograms.c SharedLibraryTest.c PROPERTIES
         LANGUAGE C
         COMPILE_OPTIONS "${NAUTILUS_C_API_STRICT_C_OPTIONS}")
 
-add_executable(nautilus-c-api-tests CApiPrograms.c CIrPrograms.c BuilderCApiTest.cpp EngineCApiTest.cpp
+nautilus_add_test(nautilus-c-api-tests SOURCES CApiPrograms.c CIrPrograms.c BuilderCApiTest.cpp EngineCApiTest.cpp
         ImageCApiTest.cpp IrCApiTest.cpp NativeCApiTest.cpp)
-target_include_directories(nautilus-c-api-tests PRIVATE ${PROJECT_SOURCE_DIR}/nautilus/src)
-target_link_libraries(nautilus-c-api-tests PRIVATE nautilus Catch2::Catch2WithMain nautilus-sanitizer-suppressions)
 
 if (ENABLE_MLIR_BACKEND)
     # a type of a plugin with its lowering
@@ -18,9 +13,6 @@ if (ENABLE_MLIR_BACKEND)
     target_sources(nautilus-c-api-tests PRIVATE PairLowering.cpp)
     target_include_directories(nautilus-c-api-tests SYSTEM PRIVATE ${MLIR_INCLUDE_DIRS})
 endif ()
-
-list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
-catch_discover_tests(nautilus-c-api-tests EXTRA_ARGS --allow-running-no-tests)
 
 if (ENABLE_C_API_SHARED_LIBRARY)
     add_executable(nautilus-c-api-shared-library-test SharedLibraryTest.c CApiPrograms.c CIrPrograms.c)

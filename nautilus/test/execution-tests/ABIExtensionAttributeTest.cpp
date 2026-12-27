@@ -16,7 +16,7 @@ namespace nautilus::engine {
 namespace {
 
 // `llvm-diff` ignores parameter and result attributes, so the reference-IR
-// suite in test/llvm-ir-test cannot observe an ABI extension attribute
+// sections of the program tests cannot observe an ABI extension attribute
 // appearing or disappearing: two modules differing only by `zeroext i1` vs
 // `i1` compare equal there. These tests therefore assert on the text of the
 // generated `define` line directly -- that is the only thing standing between

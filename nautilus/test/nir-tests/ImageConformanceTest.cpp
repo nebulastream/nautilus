@@ -1,6 +1,7 @@
 // Golden images: conformance material for the binary format (13-nir-spec.md §11, plan M1.5). The files under
 // nautilus/test/data/nir-conformance/images are checked in. To regenerate them after an intentional change of the
-// format (a new minor version), run this binary with NIR_UPDATE_GOLDEN=1 and review the diff.
+// format (a new minor version), run this binary with NAUTILUS_UPDATE_GOLDEN=1 and review the diff.
+#include "Golden.hpp"
 #include "ImageTestUtil.hpp"
 #include "TestModules.hpp"
 #include "nautilus/nir/Canonicalize.hpp"
@@ -10,12 +11,11 @@
 #include "nautilus/nir/Printer.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
-#include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 
 using namespace nautilus::nir;
+using namespace nautilus::testing;
 using test::RawImage;
 namespace fs = std::filesystem;
 
@@ -25,30 +25,13 @@ fs::path imagesDir() {
 	return fs::path(NIR_CONFORMANCE_DIR) / "images";
 }
 
-std::string slurp(const fs::path& p) {
-	std::ifstream in(p, std::ios::binary);
-	std::stringstream ss;
-	ss << in.rdbuf();
-	return ss.str();
-}
-
-std::vector<uint8_t> slurpBytes(const fs::path& p) {
-	auto s = slurp(p);
+std::vector<uint8_t> readBytes(const fs::path& p) {
+	auto s = readFile(p);
 	return {s.begin(), s.end()};
 }
 
-void spit(const fs::path& p, const std::string& s) {
-	fs::create_directories(p.parent_path());
-	std::ofstream out(p, std::ios::binary);
-	out.write(s.data(), static_cast<std::streamsize>(s.size()));
-}
-
-void spitBytes(const fs::path& p, const std::vector<uint8_t>& b) {
-	spit(p, std::string(b.begin(), b.end()));
-}
-
-bool update() {
-	return std::getenv("NIR_UPDATE_GOLDEN") != nullptr;
+void writeBytes(const fs::path& p, const std::vector<uint8_t>& b) {
+	writeFile(p, std::string(b.begin(), b.end()));
 }
 
 std::vector<fs::path> corpusTexts() {
@@ -63,7 +46,7 @@ std::vector<fs::path> corpusTexts() {
 }
 
 Module parseFile(const fs::path& p) {
-	auto r = parse(slurp(p));
+	auto r = parse(readFile(p));
 	REQUIRE(r.ok());
 	return std::move(*r.module);
 }
@@ -260,41 +243,41 @@ LoadOptions forGolden() {
 
 } // namespace
 
-TEST_CASE("golden images are up to date (NIR_UPDATE_GOLDEN=1 regenerates them)", "[nir][image][conformance]") {
+TEST_CASE("golden images are up to date (NAUTILUS_UPDATE_GOLDEN=1 regenerates them)", "[nir][image][conformance]") {
 	std::vector<std::string> hashes;
 	auto valid = validImages(&hashes);
 	auto invalid = invalidImages();
-	if (update()) {
+	if (goldenUpdate() != GoldenUpdate::No) {
 		fs::remove_all(imagesDir());
 		std::string list;
 		for (size_t i = 0; i < valid.size(); ++i) {
-			spitBytes(imagesDir() / "valid" / valid[i].first, valid[i].second);
+			writeBytes(imagesDir() / "valid" / valid[i].first, valid[i].second);
 			list += valid[i].first + " " + hashes[i] + "\n";
 		}
-		spit(imagesDir() / "valid.txt", list);
+		writeFile(imagesDir() / "valid.txt", list);
 		std::string bad;
 		for (auto& [name, code, image] : invalid) {
-			spitBytes(imagesDir() / "invalid" / (name + ".bin"), image);
+			writeBytes(imagesDir() / "invalid" / (name + ".bin"), image);
 			bad += name + ".bin " + code + "\n";
 		}
-		spit(imagesDir() / "invalid.txt", bad);
-		spit(imagesDir() / "example2.hexdump.txt", exampleDump());
+		writeFile(imagesDir() / "invalid.txt", bad);
+		writeFile(imagesDir() / "example2.hexdump.txt", exampleDump());
 	}
-	std::string list = slurp(imagesDir() / "valid.txt");
+	std::string list = readFile(imagesDir() / "valid.txt");
 	std::string expected;
 	for (size_t i = 0; i < valid.size(); ++i) {
 		expected += valid[i].first + " " + hashes[i] + "\n";
 		INFO(valid[i].first);
-		REQUIRE(slurpBytes(imagesDir() / "valid" / valid[i].first) == valid[i].second);
+		REQUIRE(readBytes(imagesDir() / "valid" / valid[i].first) == valid[i].second);
 	}
 	REQUIRE(list == expected);
 	std::string bad;
 	for (auto& [name, code, image] : invalid) {
 		bad += name + ".bin " + code + "\n";
 		INFO(name);
-		REQUIRE(slurpBytes(imagesDir() / "invalid" / (name + ".bin")) == image);
+		REQUIRE(readBytes(imagesDir() / "invalid" / (name + ".bin")) == image);
 	}
-	REQUIRE(slurp(imagesDir() / "invalid.txt") == bad);
+	REQUIRE(readFile(imagesDir() / "invalid.txt") == bad);
 	// no stale files
 	size_t files = 0;
 	for (auto& e : fs::directory_iterator(imagesDir() / "valid")) {
@@ -312,12 +295,12 @@ TEST_CASE("golden images are up to date (NIR_UPDATE_GOLDEN=1 regenerates them)",
 
 TEST_CASE("every valid golden image loads, re-serializes identically and matches its text",
           "[nir][image][conformance]") {
-	std::istringstream list(slurp(imagesDir() / "valid.txt"));
+	std::istringstream list(readFile(imagesDir() / "valid.txt"));
 	std::string file, hash;
 	int n = 0;
 	while (list >> file >> hash) {
 		INFO(file);
-		auto image = slurpBytes(imagesDir() / "valid" / file);
+		auto image = readBytes(imagesDir() / "valid" / file);
 		auto loaded = loadImage(image, forGolden());
 		INFO(test::why(loaded));
 		REQUIRE(loaded.ok());
@@ -337,12 +320,12 @@ TEST_CASE("every valid golden image loads, re-serializes identically and matches
 }
 
 TEST_CASE("every invalid golden image is rejected with its code", "[nir][image][conformance]") {
-	std::istringstream list(slurp(imagesDir() / "invalid.txt"));
+	std::istringstream list(readFile(imagesDir() / "invalid.txt"));
 	std::string file, code;
 	std::set<std::string> codes;
 	while (list >> file >> code) {
 		INFO(file);
-		auto r = loadImage(slurpBytes(imagesDir() / "invalid" / file));
+		auto r = loadImage(readBytes(imagesDir() / "invalid" / file));
 		REQUIRE_FALSE(r.ok());
 		REQUIRE(std::string(codeName(r.error->code)) == code);
 		codes.insert(code);
@@ -357,8 +340,8 @@ TEST_CASE("every invalid golden image is rejected with its code", "[nir][image][
 }
 
 TEST_CASE("the annotated hex dump of the second example matches byte for byte", "[nir][image][conformance]") {
-	if (update()) {
-		spit(imagesDir() / "example2.hexdump.txt", exampleDump());
+	if (goldenUpdate() != GoldenUpdate::No) {
+		writeFile(imagesDir() / "example2.hexdump.txt", exampleDump());
 	}
-	REQUIRE(slurp(imagesDir() / "example2.hexdump.txt") == exampleDump());
+	REQUIRE(readFile(imagesDir() / "example2.hexdump.txt") == exampleDump());
 }

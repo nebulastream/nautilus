@@ -1,37 +1,34 @@
 # The API-compatibility suite (docs/plans/nautilus-0.4/16-implementation-plan.md, M1.10): test cases of 0.3's execution
 # and value tests that include public headers only, name no backend and neither parse IR nor read dumps, copied
-# unchanged (the sources are frozen: do not edit them; a failure means the public API changed). The harness in
-# common/ runs a body on the interpreter and on every enabled backend.
-include(CTest)
-include(Catch)
-
+# unchanged (the sources are frozen: do not edit them; a failure means the public API changed).
+set(NAUTILUS_API_COMPAT_SOURCES
+        ConcurrentExecutionTest.cpp
+        FloatValTypeTest.cpp
+        FunctionPtrValTypeTest.cpp
+        FunctionTest.cpp
+        IntegerValTypeTest.cpp
+        InvokeNonDefaultConstructibleReturnTest.cpp
+        ModuleLifecycleTest.cpp
+        PtrValTypeTest.cpp
+        StaticValTypeTest.cpp
+        ValConceptTest.cpp
+)
 if (ENABLE_TRACING)
-    add_executable(nautilus-api-compat-tests
+    list(APPEND NAUTILUS_API_COMPAT_SOURCES
             BoolExecutionTest.cpp
             CastExecutionTest.cpp
-            ConcurrentExecutionTest.cpp
             ExecutionTest.cpp
-            FloatValTypeTest.cpp
-            FunctionPtrValTypeTest.cpp
-            FunctionTest.cpp
-            IntegerValTypeTest.cpp
-            InvokeNonDefaultConstructibleReturnTest.cpp
             MemoryIntrinsicExecutionTest.cpp
-            ModuleLifecycleTest.cpp
             PointerExecutionTest.cpp
-            PtrValTypeTest.cpp
             SelectExecutionTest.cpp
-            StaticValTypeTest.cpp
-            ValConceptTest.cpp
     )
-    # issue384_traceFollowDesync loops over a plain int, which traces only if the compiler unrolls the loop (NAUT-T001
-    # otherwise): Clang needs -O3 for that, and sanitizer builds use -O1.
-    set_source_files_properties(ExecutionTest.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>")
-    target_include_directories(nautilus-api-compat-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/common)
-    target_link_libraries(nautilus-api-compat-tests PRIVATE nautilus Catch2::Catch2WithMain nautilus-sanitizer-suppressions)
-    list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
-    catch_discover_tests(nautilus-api-compat-tests TEST_PREFIX "api-compat: " EXTRA_ARGS --allow-running-no-tests)
 endif ()
+nautilus_add_test(nautilus-api-compat-tests SOURCES ${NAUTILUS_API_COMPAT_SOURCES}
+        INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/common
+        TEST_PREFIX "api-compat: ")
+# issue384_traceFollowDesync loops over a plain int, which traces only if the compiler unrolls the loop (NAUT-T001
+# otherwise): Clang needs -O3 for that, and sanitizer builds use -O1.
+set_source_files_properties(ExecutionTest.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>")
 
 # The examples (docs/plans/nautilus-0.4/16-implementation-plan.md, M1.10), copied unchanged. An example that pins no
 # backend runs on the default configuration; one that pins a backend is recorded here with it and runs only when that
@@ -91,13 +88,12 @@ endif ()
 # way 0.3 named the device. Without a GPU, NAUTILUS_OPTIONS, which an engine layers over the options of the program,
 # names the host backends and a device on the host instead: the frozen kernels run on every one of them.
 if (ENABLE_TRACING AND ENABLE_GPU_PLUGIN)
-    add_executable(nautilus-api-compat-gpu-tests gpu/GPUExecutionTest.cpp)
-    target_include_directories(nautilus-api-compat-gpu-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/gpu)
-    target_link_libraries(nautilus-api-compat-gpu-tests PRIVATE nautilus nautilus-gpu Catch2::Catch2WithMain
-            nautilus-sanitizer-suppressions)
-    # 0.3's CMake file set it where the Metal backend had a device to run on
-    target_compile_definitions(nautilus-api-compat-gpu-tests PRIVATE ENABLE_METAL_EXECUTION)
-    catch_discover_tests(nautilus-api-compat-gpu-tests TEST_SPEC "~GPU Metal Execution Test"
+    # 0.3's CMake file set the definition where the Metal backend had a device to run on
+    nautilus_add_test(nautilus-api-compat-gpu-tests SOURCES gpu/GPUExecutionTest.cpp
+            LIBRARIES nautilus-gpu
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/gpu
+            DEFINITIONS ENABLE_METAL_EXECUTION
+            TEST_SPEC "~GPU Metal Execution Test"
             TEST_PREFIX "api-compat: ")
 
     add_executable(api_compat_demo_gpu examples/DemoGPU.cpp)

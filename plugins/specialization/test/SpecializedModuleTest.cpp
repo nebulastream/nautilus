@@ -509,11 +509,7 @@ TEST_CASE("a profiling version has no failed guards", "[specialization][module]"
 }
 
 TEST_CASE("a range that was seen makes a division cheap", "[specialization][speculation]") {
-	for (const std::string backend : {"tbc", "cpp", "asmjit"}) {
-		const auto available = nautilus::testing::availableBackends();
-		if (std::find(available.begin(), available.end(), backend) == available.end()) {
-			continue;
-		}
+	for (const auto& backend : nautilus::testing::availableBackends({"tbc", "cpp", "asmjit"})) {
 		DYNAMIC_SECTION(backend) {
 			auto engine = nautilus::testing::makeEngine(backend);
 			RangeProfile<int64_t> dividend, divisor;

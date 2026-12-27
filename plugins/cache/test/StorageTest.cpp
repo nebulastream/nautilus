@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 using namespace nautilus::cache::detail;
+using nautilus::testing::TemporaryDirectory;
 using namespace std::chrono_literals;
 namespace fs = std::filesystem;
 

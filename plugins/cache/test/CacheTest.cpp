@@ -1,4 +1,5 @@
 // The caches L0, L1 and L2 (docs/plans/nautilus-0.4/08-caching.md, plan M5.7).
+#include "ExecutionTest.hpp"
 #include "TemporaryDirectory.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
@@ -20,6 +21,9 @@
 namespace fs = std::filesystem;
 
 namespace nautilus::engine {
+
+using testing::TemporaryDirectory;
+
 namespace {
 
 using Function = std::function<val<int64_t>(val<int64_t>)>;
@@ -36,17 +40,7 @@ int64_t throwIfNegative(int64_t x) {
 }
 
 std::vector<std::string> backends() {
-	std::vector<std::string> result;
-#ifdef ENABLE_TBC_BACKEND
-	result.emplace_back("tbc");
-#endif
-#ifdef ENABLE_ASMJIT_BACKEND
-	result.emplace_back("asmjit");
-#endif
-#ifdef ENABLE_MLIR_BACKEND
-	result.emplace_back("mlir");
-#endif
-	return result;
+	return testing::availableBackends({"tbc", "asmjit", "mlir"});
 }
 
 constexpr bool HAS_PAYLOADS =

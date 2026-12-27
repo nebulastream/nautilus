@@ -27,7 +27,7 @@ import sys
 import tempfile
 
 EXECUTION = "nautilus-execution-tests"
-TRACING = "nautilus-tracing-tests"
+PROGRAM = "nautilus-program-tests"
 TRACING_UNIT = "nautilus-tracing-unit-tests"
 VALUE = "nautilus-value-tests"
 COMMON = "nautilus-common-tests"
@@ -35,7 +35,6 @@ NIR = "nautilus-nir-tests"
 EXTENSION = "nautilus-extension-tests"
 C_API = "nautilus-c-api-tests"
 API_COMPAT = "nautilus-api-compat-tests"
-LLVM_IR = "nautilus-llvm-ir-test"
 PLUGINS = {
     "std": ["nautilus-std-tests"],
     "simd": ["nautilus-simd-tests", "nautilus-simd-nir-tests"],
@@ -50,12 +49,12 @@ PLUGINS = {
 }
 # targets that a default (`dev`) configure does not build
 OPTIONAL = {
-    LLVM_IR, API_COMPAT, "nautilus-benchmarks", "nautilus-fuzz-replay", "nautilus-gpu-execution-tests",
+    API_COMPAT, "nautilus-benchmarks", "nautilus-fuzz-replay", "nautilus-gpu-execution-tests",
     "nautilus-gpu-source-tests", "nautilus-gpu-tracing-tests", "nautilus-gpu-codegen-tests",
     "nautilus-gpu-fuzz-replay", "nautilus-gpu-benchmark", "nautilus-api-compat-gpu-tests",
-    "nautilus-cache-gpu-tests", "nautilus-lint-tests",
+    "nautilus-cache-gpu-tests", "nautilus-lint-tests", "nautilus-simd-llvm-ir-test", "nautilus-inlining-llvm-ir-test",
 }
-ALL = sorted({EXECUTION, TRACING, TRACING_UNIT, VALUE, COMMON, NIR, EXTENSION, C_API}
+ALL = sorted({EXECUTION, PROGRAM, TRACING_UNIT, VALUE, COMMON, NIR, EXTENSION, C_API}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
 
 FORMAT_CHECK = "./format.sh"
@@ -88,24 +87,25 @@ RULES = [
     (r"^plugins/rust/", [], [RUST_TEST]),
     (r"^(nautilus|plugins/[^/]+)/include/nautilus/c/|^plugins/rust/bindgen/", [], [RUST_BINDINGS, RUST_TEST]),
     # the library, by subsystem
-    (r"^nautilus/src/nautilus/nir/", [NIR, EXECUTION, TRACING], []),
+    (r"^nautilus/src/nautilus/nir/", [NIR, EXECUTION, PROGRAM], []),
     (r"^nautilus/src/nautilus/(api/c/|tracing/nir/)", [C_API], []),
-    (r"^nautilus/src/nautilus/tracing/", [TRACING_UNIT, TRACING, EXECUTION, VALUE], []),
-    (r"^nautilus/src/nautilus/compiler/backends/mlir/", [EXECUTION, LLVM_IR], []),
-    (r"^nautilus/src/nautilus/compiler/backends/", [EXECUTION], []),
-    (r"^nautilus/src/nautilus/compiler/(?!backends/)", [EXECUTION, TRACING], []),
-    (r"^nautilus/src/nautilus/conversion/", [NIR, EXECUTION, TRACING], []),
+    (r"^nautilus/src/nautilus/tracing/", [TRACING_UNIT, PROGRAM, EXECUTION, VALUE], []),
+    (r"^nautilus/src/nautilus/compiler/backends/mlir/", [EXECUTION, PROGRAM, "nautilus-simd-llvm-ir-test", "nautilus-inlining-llvm-ir-test"], []),
+    (r"^nautilus/src/nautilus/compiler/backends/", [EXECUTION, PROGRAM], []),
+    (r"^nautilus/src/nautilus/compiler/(?!backends/)", [EXECUTION, PROGRAM], []),
+    (r"^nautilus/src/nautilus/conversion/", [NIR, EXECUTION, PROGRAM], []),
     (r"^nautilus/src/nautilus/link/", [EXECUTION], []),
     (r"^nautilus/src/nautilus/common/", [COMMON, EXECUTION], []),
     (r"^nautilus/src/nautilus/(exceptions/|logging\.)", [COMMON, EXECUTION], []),
     (r"^nautilus/src/nautilus/extensions/", [EXTENSION, EXECUTION], []),
     (r"^nautilus/src/nautilus/api/", [VALUE, EXECUTION], []),
-    (r"^nautilus/src/", [EXECUTION], []),
+    (r"^nautilus/src/", [EXECUTION, PROGRAM], []),
     # the tests themselves
-    (r"^nautilus/test/execution-tests/", [EXECUTION, TRACING], []),
+    (r"^nautilus/test/execution-tests/", [EXECUTION], []),
+    (r"^nautilus/test/program-tests/", [PROGRAM], []),
     (r"^nautilus/test/tracing-tests/", [TRACING_UNIT, "nautilus-nir-tracer-allocation-tests"], []),
     (r"^nautilus/test/val-tests/", [VALUE], []),
-    (r"^nautilus/test/common/", [COMMON], []),
+    (r"^nautilus/test/common/", ALL, []),
     (r"^nautilus/test/nir-tests/compat/", [EXECUTION], []),
     (r"^nautilus/test/nir-tests/(?!compat/)", [NIR], []),
     (r"^nautilus/src/nautilus/(persist/|compiler/ModuleCache|compiler/TieredCompiler)", ["nautilus-cache-tests"], []),
@@ -113,20 +113,21 @@ RULES = [
     (r"^nautilus/test/c-api-tests/", [C_API], []),
     (r"^nautilus/test/api-compat/", [API_COMPAT], []),
     (r"^nautilus/test/api-compat/gpu/", ["nautilus-api-compat-gpu-tests"], []),
-    (r"^nautilus/test/llvm-ir-test/", [LLVM_IR], []),
     (r"^nautilus/test/fuzz/", ["nautilus-fuzz-replay", "nautilus-gpu-fuzz-replay"], []),
     (r"^nautilus/test/benchmark/", ["nautilus-benchmarks"], []),
     (r"^nautilus/test/data/nir-conformance/", [NIR], []),
-    (r"^nautilus/test/data/nir-trace/", [TRACING_UNIT, "nautilus-nir-tracer-allocation-tests"], []),
-    (r"^nautilus/test/data/(?!nir-conformance/|nir-trace/)", [TRACING], []),
+    (r"^nautilus/test/data/nir-trace/", [PROGRAM, TRACING_UNIT, "nautilus-nir-tracer-allocation-tests"], []),
+    (r"^nautilus/test/data/(?!nir-conformance/|nir-trace/)", [PROGRAM], []),
+    (r"^plugins/simd/test/(data/|VectorLLVMIR)", ["nautilus-simd-llvm-ir-test"], []),
+    (r"^plugins/inlining/test/(data/|LLVMIR)", ["nautilus-inlining-llvm-ir-test"], []),
     # tools and vendored code
     (r"^tools/nir-opt/", ["nautilus-nir-opt", NIR], []),
     (r"^tools/nir-run/", ["nautilus-nir-run", NIR], []),
     (r"^tools/playground/server/.*\.(ts|json)$", [], [PLAYGROUND_TEST]),
     (r"^tools/gpu-validate/", ["nautilus-gpu-benchmark"], []),
-    (r"^tools/stencils/", [EXECUTION], []),
+    (r"^tools/stencils/", [EXECUTION, PROGRAM], []),
     (r"^third_party/xxhash/", [NIR], []),
-    (r"^third_party/(?!xxhash/)", [EXECUTION], []),
+    (r"^third_party/(?!xxhash/)", [EXECUTION, PROGRAM], []),
     (r"^tools/", [], []),
 ]
 COMPILED = re.compile(r"\.(cpp|hpp|h|cc)$")
@@ -179,7 +180,7 @@ def target_dirs(root):
     dirs = {}
     for f in (x for x in out.split("\0") if x):
         with open(os.path.join(root, f), errors="replace") as fh:
-            for m in re.finditer(r"add_executable\(\s*(nautilus-[A-Za-z0-9_-]+)", fh.read()):
+            for m in re.finditer(r"(?:add_executable|nautilus_add_test)\(\s*(nautilus-[A-Za-z0-9_-]+)", fh.read()):
                 dirs.setdefault(m.group(1), os.path.dirname(f))
     return dirs
 
@@ -209,12 +210,12 @@ def self_test():
         problems.append(f"rule target {t} is not defined by any CMakeLists.txt")
     # 2. a sample of changed files maps to the expected targets
     samples = [
-        (["nautilus/src/nautilus/nir/Parser.cpp"], [EXECUTION, NIR, TRACING], [FORMAT_CHECK]),
-        (["nautilus/src/nautilus/tracing/CopyAttribution.cpp"], [EXECUTION, TRACING, TRACING_UNIT, VALUE], [FORMAT_CHECK]),
-        (["nautilus/src/nautilus/compiler/backends/asmjit/AsmJitBackend.cpp"], [EXECUTION], [FORMAT_CHECK]),
-        (["nautilus/src/nautilus/compiler/TieredCompiler.cpp"], [EXECUTION, TRACING, "nautilus-cache-tests"], [FORMAT_CHECK]),
-        (["nautilus/src/nautilus/link/ModuleRegistry.cpp"], [EXECUTION], [FORMAT_CHECK]),
-        (["nautilus/src/nautilus/common/Arena.cpp"], [COMMON, EXECUTION], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/nir/Parser.cpp"], [EXECUTION, NIR, PROGRAM], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/tracing/CopyAttribution.cpp"], [EXECUTION, PROGRAM, TRACING_UNIT, VALUE], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/compiler/backends/asmjit/AsmJitBackend.cpp"], [EXECUTION, PROGRAM], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/compiler/TieredCompiler.cpp"], [EXECUTION, PROGRAM, "nautilus-cache-tests"], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/link/ModuleRegistry.cpp"], [EXECUTION, PROGRAM], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/common/Arena.cpp"], [COMMON, EXECUTION, PROGRAM], [FORMAT_CHECK]),
         (["nautilus/include/nautilus/val.hpp"], ALL, [FORMAT_CHECK]),
         (["plugins/std/src/string.cpp"], ["nautilus-std-tests"], [FORMAT_CHECK]),
         (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK]),
@@ -222,7 +223,9 @@ def self_test():
         (["plugins/lint/src/LintModule.cpp"], ["nautilus-lint-tests"], [FORMAT_CHECK]),
         (["nautilus/test/nir-tests/compat/0.4.0/calls.nart"], [EXECUTION], []),
         (["nautilus/test/val-tests/ValueTest.cpp"], [VALUE], [FORMAT_CHECK]),
-        (["nautilus/test/data/loop-tests/nir/x.nir"], [TRACING], []),
+        (["nautilus/test/program-tests/LoopTest.cpp"], [PROGRAM], [FORMAT_CHECK]),
+        (["nautilus/test/common/ProgramTest.hpp"], ALL, [FORMAT_CHECK]),
+        (["nautilus/test/data/loop-tests/nir/x.nir"], [PROGRAM], []),
         (["nautilus/test/data/nir-conformance/a.nir"], [NIR], []),
         (["plugins/rust/nautilus-jit/src/val.rs"], [], [RUST_TEST]),
         (["plugins/simd/include/nautilus/c/simd.h"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK, RUST_BINDINGS, RUST_TEST]),
@@ -232,7 +235,7 @@ def self_test():
         (["tools/doc-check/doc-check.py"], [], [DOC_CHECK]),
         (["tools/nir-opt/main.cpp"], ["nautilus-nir-opt", NIR], [FORMAT_CHECK]),
         (["third_party/xxhash/xxhash.h"], [NIR], [FORMAT_CHECK]),
-        (["nautilus/src/nautilus/brand_new_dir/x.cpp"], [EXECUTION], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/brand_new_dir/x.cpp"], [EXECUTION, PROGRAM], [FORMAT_CHECK]),
         (["nautilus/test/val-tests/A.cpp", "nautilus/test/nir-tests/B.cpp"], [VALUE, NIR], [FORMAT_CHECK]),
         ([], [], []),
     ]
@@ -261,7 +264,7 @@ def self_test():
         open(os.path.join(tmp, "nautilus/src/nautilus/nir/a.cpp"), "w").write("2\n")
         if changed_files(tmp, "HEAD") != ["nautilus/src/nautilus/nir/a.cpp"]:
             problems.append("changed_files did not return the modified file")
-        if affected(changed_files(tmp, "HEAD"))[0] != sorted([NIR, EXECUTION, TRACING]):
+        if affected(changed_files(tmp, "HEAD"))[0] != sorted([NIR, EXECUTION, PROGRAM]):
             problems.append("a modified NIR source did not map to the NIR targets")
     dirs = target_dirs(root)
     if dirs.get(NIR) != "nautilus/test/nir-tests" or dirs.get(EXECUTION) != "nautilus/test/execution-tests":

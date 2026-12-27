@@ -1,4 +1,5 @@
 #include "ExecutionTest.hpp"
+#include "TemporaryDirectory.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/config.hpp"
@@ -188,8 +189,8 @@ TEST_CASE("CompilationStatistics: NAUTILUS_STATISTICS_FILE receives one JSON lin
 		SKIP("No compilation backend available");
 	}
 
-	const auto path = std::filesystem::temp_directory_path() / "nautilus-statistics-test.jsonl";
-	std::filesystem::remove(path);
+	const testing::TemporaryDirectory directory;
+	const auto path = directory.path() + "/statistics.jsonl";
 	struct EnvironmentGuard {
 		explicit EnvironmentGuard(const char* value) {
 			setenv("NAUTILUS_STATISTICS_FILE", value, 1);
@@ -216,7 +217,6 @@ TEST_CASE("CompilationStatistics: NAUTILUS_STATISTICS_FILE receives one JSON lin
 	REQUIRE(line == reported);
 	REQUIRE(line.find("\"compilation.totalMs\":") != std::string::npos);
 	REQUIRE_FALSE(std::getline(in, line));
-	std::filesystem::remove(path);
 }
 
 TEST_CASE("CompilationStatistics: a deferred group is filled when the statistics are read") {

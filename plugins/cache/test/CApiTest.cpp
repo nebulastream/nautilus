@@ -5,6 +5,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 namespace nautilus::capi::test {
+
+using testing::TemporaryDirectory;
+
 namespace {
 
 /// int64_t scale(int64_t x) { return x * factor; }

@@ -2,17 +2,15 @@
 
 #ifdef ENABLE_TRACING
 
-#include "nautilus/CompilableFunction.hpp"
+#include "NirTestUtil.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
-#include "nautilus/tracing/nir/NirTracer.hpp"
 #include "nautilus/val.hpp"
 #include <catch2/catch_all.hpp>
-#include <list>
 #include <stdexcept>
 
 // The conversion infers the guarantees of the internal functions of a trace and drops the unwind entries of the calls
@@ -82,13 +80,11 @@ uint32_t guaranteesOf(const nir::Module& module, std::string_view name) {
 TEST_CASE("NoThrowInference end-to-end: the conversion proves which callees cannot throw") {
 	const auto convertTrace = [](const std::function<void()>& func, NirCallCounts& traced) {
 		common::Arena arena;
-		std::list<compiler::CompilableFunction> functions;
-		functions.emplace_back("execute", func);
-		const auto trace = tracing::nirtrace::NirTracer::Trace(functions, engine::Options(), arena);
-		REQUIRE(nir::verify(trace.module).empty());
-		traced = countInternalCalls(trace.module);
-		auto ssa = conversion::convert(trace.module);
-		REQUIRE(nir::verify(ssa).empty());
+		const auto trace = testing::traceToNir(func, arena);
+		REQUIRE(testing::nirProblems(trace) == "");
+		traced = countInternalCalls(trace);
+		auto ssa = conversion::convert(trace);
+		REQUIRE(testing::nirProblems(ssa) == "");
 		return ssa;
 	};
 	NirCallCounts traced;

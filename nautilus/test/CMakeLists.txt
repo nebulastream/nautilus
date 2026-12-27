@@ -10,8 +10,56 @@ add_library(nautilus-sanitizer-suppressions OBJECT
     ${CMAKE_CURRENT_SOURCE_DIR}/common/SanitizerSuppressions.cpp
 )
 
+# What the tests share (nautilus/test/README.md): PROGRAM_TEST, reference files, temporary directories, main().
+add_library(nautilus-test-harness STATIC common/Golden.cpp common/LlvmIr.cpp common/ProgramTest.cpp)
+target_include_directories(nautilus-test-harness PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/common
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(nautilus-test-harness PUBLIC nautilus Catch2::Catch2WithMain nautilus-sanitizer-suppressions)
+if (ENABLE_LOGGING)
+    target_link_libraries(nautilus-test-harness PUBLIC spdlog::spdlog)
+endif ()
+if (ENABLE_LLVM_IR_TEST)
+    target_compile_definitions(nautilus-test-harness PUBLIC ENABLE_LLVM_IR_TEST)
+endif ()
+
+# nautilus_add_test(<target> SOURCES <file>... [LIBRARIES <library>...] [DEFINITIONS <definition>...]
+#                   [INCLUDES <directory>...] [TEST_PREFIX <prefix>] [TEST_SPEC <spec>...] [INLINE] [C_API] [BUILD_ID])
+# A test executable on the harness, with every test case of it as a test of ctest. The plugins use it too: the
+# reference files of their programs are in data/ next to the CMakeLists.txt.
+#   INLINE    compiles it with the pass of the inlining plugin
+#   C_API     adds CApiTest.cpp and CApiHeader.c, which proves that the header of the plugin is C11
+#   BUILD_ID  links a build id, by which an image recognises the build that made it (07 §2.2)
+function(nautilus_add_test target)
+    cmake_parse_arguments(PARSE_ARGV 1 TEST "INLINE;C_API;BUILD_ID" "TEST_PREFIX"
+            "SOURCES;LIBRARIES;DEFINITIONS;INCLUDES;TEST_SPEC")
+    add_executable(${target} ${TEST_SOURCES})
+    target_link_libraries(${target} PRIVATE nautilus-test-harness ${TEST_LIBRARIES})
+    target_compile_definitions(${target} PRIVATE ${TEST_DEFINITIONS})
+    target_include_directories(${target} BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${TEST_INCLUDES})
+    if (NOT CMAKE_CURRENT_SOURCE_DIR MATCHES "^${nautilus_SOURCE_DIR}/nautilus/")
+        target_compile_definitions(${target} PRIVATE NAUTILUS_PROGRAM_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
+    endif ()
+    if (TEST_INLINE)
+        nautilus_inline(${target})
+    endif ()
+    if (TEST_C_API AND ENABLE_TRACING)
+        target_sources(${target} PRIVATE CApiHeader.c CApiTest.cpp)
+        set_source_files_properties(CApiHeader.c PROPERTIES
+                LANGUAGE C
+                COMPILE_OPTIONS "-std=c11;-Wall;-Wextra;-Wpedantic;-Werror")
+        target_include_directories(${target} PRIVATE ${nautilus_SOURCE_DIR}/nautilus/test/c-api-tests)
+    endif ()
+    if (TEST_BUILD_ID AND NOT APPLE)
+        target_link_options(${target} PRIVATE -Wl,--build-id)
+    endif ()
+    include(Catch) # here, as it sets a variable that a plugin directory would not see
+    catch_discover_tests(${target} TEST_PREFIX "${TEST_TEST_PREFIX}" TEST_SPEC ${TEST_TEST_SPEC}
+            EXTRA_ARGS --allow-running-no-tests)
+endfunction()
+
 add_subdirectory(benchmark)
 add_subdirectory(common)
+add_subdirectory(program-tests)
 add_subdirectory(execution-tests)
 if (ENABLE_TRACING)
     add_subdirectory(c-api-tests)
@@ -105,10 +153,6 @@ if (ENABLE_TBC_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT (ENABLE_ADDRES
     set_tests_properties(nir-run-tbc-auto-without-executable-memory PROPERTIES
             ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:nautilus-no-executable-memory>")
 endif ()
-
-if(ENABLE_LLVM_IR_TEST)
-    add_subdirectory(llvm-ir-test)
-endif()
 
 
 # An installed Nautilus can be found, linked and run by another project. Not with a sanitizer, whose flags the project

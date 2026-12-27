@@ -25,6 +25,11 @@ void throwVoid() {
 
 } // namespace
 
+TEST_CASE("nothing is pending without a frame", "[ExceptionTransport]") {
+	REQUIRE(currentExceptionFrame() == nullptr);
+	REQUIRE(!hasPendingException());
+}
+
 TEST_CASE("ExceptionFrame TLS push/pop", "[ExceptionTransport]") {
 	ExceptionFrame a;
 	ExceptionFrame b;

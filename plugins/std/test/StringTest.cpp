@@ -1,8 +1,6 @@
 
-#include "ExecutionTest.hpp"
-#include "nautilus/Engine.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/std/string.h"
-#include <catch2/catch_all.hpp>
 
 namespace nautilus::engine {
 
@@ -32,45 +30,31 @@ val<std::string*> stringReturnPtr() {
 	return str.release();
 }
 
-void runStringTest(engine::NautilusEngine& engine) {
-	SECTION("stringAppendCopy") {
-		auto array = std::array<char, 42>();
-		auto f = engine.registerFunction(stringAppendCopy);
-		f(array.data());
-		auto s = std::string(array.data());
-		REQUIRE(s == "test");
-	}
-	SECTION("stringAppendCopy") {
-		auto array = std::array<char, 42>();
-		auto f = engine.registerFunction(stringAppendCopy);
-		f(array.data());
-		auto s = std::string(array.data());
-		REQUIRE(s == "test");
-	}
-	SECTION("stringReturnPtr") {
-		auto f = engine.registerFunction(stringFromPtrReturnPtr);
-		std::string source = "HelloWorld";
-		auto str = f(source.c_str());
-		REQUIRE(*str == source);
-		delete str;
-	}
-	SECTION("stringReturnPtr") {
-		auto f = engine.registerFunction(stringReturnPtr);
-		std::string source = "input";
-		auto str = f();
-		REQUIRE(*str == source);
-		delete str;
-	}
+PROGRAM_TEST("string/stringAppendCopy", stringAppendCopy) {
+	auto array = std::array<char, 42>();
+	f(array.data());
+	auto s = std::string(array.data());
+	REQUIRE(s == "test");
 }
 
-TEST_CASE("StringTest - Interpreter") {
-	auto engine = nautilus::testing::makeEngine("interpreter");
-	runStringTest(engine);
+PROGRAM_TEST("string/stringFromPtrReturnPtr", stringFromPtrReturnPtr) {
+	std::string source = "HelloWorld";
+	auto str = f(source.c_str());
+	REQUIRE(*str == source);
+	delete str;
 }
 
-#ifdef ENABLE_TRACING
-TEST_CASE("StringTest - Compiler") {
-	nautilus::testing::forEachBackend([](engine::NautilusEngine& engine) { runStringTest(engine); }, false);
+PROGRAM_TEST("string/stringReturnPtr", stringReturnPtr) {
+	std::string source = "input";
+	auto str = f();
+	REQUIRE(*str == source);
+	delete str;
 }
-#endif
+
+PROGRAM_TEST("string/stringAppendOpCopy", stringAppendOpCopy) {
+	auto array = std::array<char, 42> {"input"};
+	f(array.data());
+	REQUIRE(std::string(array.data()) == "input");
+}
+
 } // namespace nautilus::engine

@@ -1,3 +1,4 @@
+#include "ExecutionTest.hpp"
 #include "common/ProfilingTestSupport.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/compiler/JitSymbolRegistry.hpp"
@@ -54,14 +55,7 @@ val<int64_t> twoRegions(val<int64_t> iterations) {
 /// The backends whose code a profile can name: `mlir` through the DWARF of its objects, `asmjit` through the symbols
 /// and line table its lowering publishes (D14). The tests that do not depend on the backend run on each of them.
 std::vector<std::string> sampledBackends() {
-	std::vector<std::string> backends;
-#ifdef ENABLE_MLIR_BACKEND
-	backends.emplace_back("mlir");
-#endif
-#ifdef ENABLE_ASMJIT_BACKEND
-	backends.emplace_back("asmjit");
-#endif
-	return backends;
+	return testing::availableBackends({"mlir", "asmjit"});
 }
 
 engine::Options samplingOptions(const std::string& backend = sampledBackends().front()) {

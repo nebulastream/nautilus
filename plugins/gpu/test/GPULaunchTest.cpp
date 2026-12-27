@@ -1,3 +1,4 @@
+#include "ExecutionTest.hpp"
 #include "common/DeviceFunctions.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/ModuleImage.hpp"
@@ -206,20 +207,7 @@ static void launchDivergent(val<uint32_t*> data) {
 }
 
 static std::vector<std::string> compilingBackends() {
-	std::vector<std::string> backends;
-#ifdef ENABLE_ASMJIT_BACKEND
-	backends.emplace_back("asmjit");
-#endif
-#ifdef ENABLE_TBC_BACKEND
-	backends.emplace_back("tbc");
-#endif
-#ifdef ENABLE_C_BACKEND
-	backends.emplace_back("cpp");
-#endif
-#ifdef ENABLE_MLIR_BACKEND
-	backends.emplace_back("mlir");
-#endif
-	return backends;
+	return testing::availableBackends({"asmjit", "tbc", "cpp", "mlir"});
 }
 
 TEST_CASE("Errors of a launch reach the caller as GPUException") {

@@ -1,11 +1,10 @@
+#include "TemporaryDirectory.hpp"
 #include "common/DeviceSources.hpp"
 #include "nautilus/gpu/config.hpp"
 #include "runtime/CudaApi.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdlib>
-#include <filesystem>
 #include <fstream>
-#include <unistd.h>
 
 namespace nautilus::engine {
 
@@ -13,8 +12,9 @@ namespace nautilus::engine {
 TEST_CASE("GPU CUDA Codegen Test") {
 	for (const auto& f : launchingFunctions()) {
 		DYNAMIC_SECTION(f.name) {
-			const auto source = gpu::deviceSourceOf(traceToNir(f.wrapper), gpu::DeviceKind::Cuda, engine::Options());
-			REQUIRE(checkGpuDump(source, "cuda", f.name, ".cu"));
+			const auto source =
+			    gpu::deviceSourceOf(testing::traceToSsa(f.wrapper), gpu::DeviceKind::Cuda, engine::Options());
+			checkGpuDump(source, "cuda", f.name + ".cu");
 		}
 	}
 }
@@ -23,10 +23,10 @@ TEST_CASE("GPU Metal Codegen Test") {
 	for (const auto& f : launchingFunctions()) {
 		DYNAMIC_SECTION(f.name) {
 			auto generate = [&] {
-				return gpu::deviceSourceOf(traceToNir(f.wrapper), gpu::DeviceKind::Metal, engine::Options());
+				return gpu::deviceSourceOf(testing::traceToSsa(f.wrapper), gpu::DeviceKind::Metal, engine::Options());
 			};
 			if (f.onMetal) {
-				REQUIRE(checkGpuDump(generate(), "metal", f.name, ".metal"));
+				checkGpuDump(generate(), "metal", f.name + ".metal");
 			} else {
 				REQUIRE_THROWS_WITH(generate(), Catch::Matchers::StartsWith("NAUT-G007"));
 			}
@@ -48,13 +48,13 @@ TEST_CASE("NVRTC compiles the generated CUDA source") {
 		SKIP(why);
 	}
 	const char* ptxas = std::getenv("NAUTILUS_PTXAS");
-	const auto file =
-	    (std::filesystem::temp_directory_path() / ("nautilus-" + std::to_string(getpid()) + ".ptx")).string();
+	const testing::TemporaryDirectory directory;
+	const auto file = directory.path() + "/kernel.ptx";
 	for (const auto& f : launchingFunctions()) {
 		for (const bool fastMath : {false, true}) {
 			engine::Options options;
 			options.setOption("gpu.fastMath", fastMath);
-			const auto source = gpu::deviceSourceOf(traceToNir(f.wrapper), gpu::DeviceKind::Cuda, options);
+			const auto source = gpu::deviceSourceOf(testing::traceToSsa(f.wrapper), gpu::DeviceKind::Cuda, options);
 			INFO(f.name);
 			std::string ptx;
 			REQUIRE_NOTHROW(ptx = gpu::cuda::compileToPtx(*nvrtc, source, 75, fastMath));
@@ -66,7 +66,6 @@ TEST_CASE("NVRTC compiles the generated CUDA source") {
 			}
 		}
 	}
-	std::filesystem::remove(file);
 }
 
 TEST_CASE("NVRTC reports an error with the source and the log") {

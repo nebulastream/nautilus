@@ -814,17 +814,18 @@ jobs:
       - name: build
         shell: bash
         run: |
-          cmake --build build --target nautilus-llvm-ir-test nautilus-std-llvm-ir-test nautilus-simd-llvm-ir-test nautilus-builtin-llvm-ir-test nautilus-inlining-llvm-ir-test nautilus-specialization-llvm-ir-test
+          cmake --build build --target nautilus-program-tests nautilus-std-tests nautilus-builtin-tests nautilus-specialization-tests nautilus-simd-llvm-ir-test nautilus-inlining-llvm-ir-test
       - name: test LLVM IR suites
         shell: bash
         run: |
+          # The program tests compare the LLVM IR in their section "llvm-ir"; the other sections run in the other jobs.
           status=0
-          ctest --test-dir build/nautilus/test/llvm-ir-test --output-on-failure || status=1
-          ctest --test-dir build/plugins/std/test -L "llvm" --output-on-failure || status=1
-          ctest --test-dir build/plugins/simd/test -L "llvm" --output-on-failure || status=1
-          ctest --test-dir build/plugins/builtin/test -L "llvm" --output-on-failure || status=1
-          ctest --test-dir build/plugins/inlining/test -L "llvm" --output-on-failure || status=1
-          ctest --test-dir build/plugins/specialization/test -L "llvm" --output-on-failure || status=1
+          ./build/nautilus/test/program-tests/nautilus-program-tests -c llvm-ir || status=1
+          for plugin in std builtin specialization; do
+            ./build/plugins/$plugin/test/nautilus-$plugin-tests "[program]" -c llvm-ir || status=1
+          done
+          ./build/plugins/simd/test/nautilus-simd-llvm-ir-test || status=1
+          ./build/plugins/inlining/test/nautilus-inlining-llvm-ir-test || status=1
           exit $status
       - name: upload mismatched LLVM IR
         if: failure()

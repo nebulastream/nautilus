@@ -11,6 +11,9 @@
 #include <catch2/catch_all.hpp>
 
 namespace nautilus::engine {
+
+using testing::TemporaryDirectory;
+
 namespace {
 
 auto squares = gpu::NautilusKernelFunction {"cachedSquares", [](val<uint32_t*> out) {

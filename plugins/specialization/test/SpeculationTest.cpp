@@ -443,11 +443,7 @@ TEST_CASE("a specialized function is called from many threads", "[specialization
 
 #ifdef ENABLE_TRACING
 TEST_CASE("the code behind a guard is folded on every backend", "[specialization][speculation]") {
-	for (const std::string backend : {"tbc", "tbc-jit", "cpp", "asmjit"}) {
-		const auto available = nautilus::testing::availableBackends();
-		if (std::find(available.begin(), available.end(), backend) == available.end()) {
-			continue;
-		}
+	for (const auto& backend : nautilus::testing::availableBackends({"tbc", "tbc-jit", "cpp", "asmjit"})) {
 		DYNAMIC_SECTION(backend) {
 			auto engine = nautilus::testing::makeEngine(backend);
 			ValueProfile<int64_t> mode;

@@ -23,14 +23,8 @@ namespace {
 
 /// A backend that takes the NIR pipeline: the statistics of the tracer do not depend on it.
 std::string pinnedBackend() {
-	for (const auto* name : {"tbc", "asmjit", "cpp", "mlir"}) {
-		for (const auto& available : testing::availableBackends()) {
-			if (available == name) {
-				return available;
-			}
-		}
-	}
-	return {};
+	const auto backends = testing::availableBackends({"tbc", "asmjit", "cpp", "mlir"});
+	return backends.empty() ? std::string() : backends.front();
 }
 
 int64_t counter(const compiler::CompilationStatistics& stats, const char* key) {

@@ -1,5 +1,6 @@
 // The kernels of VectorKernels.hpp on every backend, vectorized for the instruction sets of this CPU and expanded to
 // scalar code: memory and result must be those of the original loop in the reference evaluator.
+#include "ExecutionTest.hpp"
 #include "common/VectorEval.hpp"
 #include "common/VectorKernels.hpp"
 #include "nautilus/CompilationStatistics.hpp"
@@ -84,13 +85,7 @@ uint64_t call(Executable& code, const VectorKernel& kernel, bool returnsDouble, 
 
 /// The names of the backends of this build.
 std::vector<std::string> backends() {
-	std::vector<std::string> names;
-	for (const char* name : {"tbc", "asmjit", "mlir", "cpp"}) {
-		if (nirbackend::NirBackendRegistry::instance().find(name) != nullptr) {
-			names.emplace_back(name);
-		}
-	}
-	return names;
+	return testing::availableBackends({"tbc", "asmjit", "mlir", "cpp"});
 }
 
 /// The values of `simd.isa` that make a difference on a backend.
