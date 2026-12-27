@@ -188,6 +188,14 @@ ASMJIT_FAVOR_SIZE Error FuncFrame::finalize() noexcept {
     _dirty_regs[RegGroup::kGp] |= axl::bit_mask<RegMask>(kLr);
   }
 
+  // [Nautilus] The AArch64 prolog saves FP and LR as a pair whenever one of them is dirty, so both have to be counted
+  // here. With LR alone (a function with calls and without a preserved frame pointer) and an odd number of other saved
+  // registers, the prolog pushes 16 bytes more than `_push_pop_save_size`, and the arguments on the stack are read 16
+  // bytes below where they are.
+  if (_arch == Arch::kAArch64 && (_dirty_regs[RegGroup::kGp] & axl::bit_mask<RegMask>(kFp, kLr)) != 0u) {
+    _dirty_regs[RegGroup::kGp] |= axl::bit_mask<RegMask>(kFp, kLr);
+  }
+
   // These two are identical if the function doesn't align its stack dynamically.
   uint32_t sa_reg_id = _sa_reg_id;
   if (sa_reg_id == Reg::kIdBad) {
