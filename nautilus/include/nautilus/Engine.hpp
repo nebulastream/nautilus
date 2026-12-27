@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <source_location>
+#include <stdexcept>
 
 #ifdef ENABLE_TRACING
 #include "nautilus/CompilableFunction.hpp"
@@ -460,7 +461,7 @@ public:
 	 * @brief Register a function with an explicit signature (needed for lambdas).
 	 * @tparam Signature The val-typed function signature, e.g. val<int32_t>(val<int32_t>)
 	 * @tparam F Callable type (lambda, functor)
-	 * @param name Unique name for this function in the module
+	 * @param name Unique name for this function in the module, not empty
 	 * @param func The callable to register
 	 * @param location Where this call was written (docs/engine.md).
 	 */
@@ -474,13 +475,14 @@ public:
 
 	/**
 	 * @brief Register a function from a std::function.
-	 * @param name Unique name for this function in the module
+	 * @param name Unique name for this function in the module, not empty
 	 * @param func The std::function to register
 	 * @param location Where this call was written (docs/engine.md).
 	 */
 	template <typename R, typename... FunctionArguments>
 	void registerFunction(const std::string& name, std::function<R(val<FunctionArguments>...)> func,
 	                      [[maybe_unused]] std::source_location location = std::source_location::current()) {
+		requireFunctionName(name);
 		interpretedFunctions_[name] = details::interpretedFunction(func);
 		declareExport<R, FunctionArguments...>(name);
 #ifdef ENABLE_TRACING
@@ -495,7 +497,7 @@ public:
 
 	/**
 	 * @brief Register a function from a function pointer.
-	 * @param name Unique name for this function in the module
+	 * @param name Unique name for this function in the module, not empty
 	 * @param fnptr The function pointer to register
 	 * @param location Where this call was written (docs/engine.md).
 	 */
@@ -503,6 +505,7 @@ public:
 	void registerFunction(const std::string& name, R (*fnptr)(val<FunctionArguments>...),
 	                      [[maybe_unused]] std::source_location location = std::source_location::current()) {
 		std::function<R(val<FunctionArguments>...)> func = fnptr;
+		requireFunctionName(name);
 		interpretedFunctions_[name] = details::interpretedFunction(func);
 		declareExport<R, FunctionArguments...>(name);
 #ifdef ENABLE_TRACING
@@ -557,6 +560,14 @@ public:
 	}
 
 private:
+	/// A function is found by its name, and a backend names the code after it: the `mlir` backend ran into nothing
+	/// that it could call for a function without one.
+	static void requireFunctionName(const std::string& name) {
+		if (name.empty()) {
+			throw std::invalid_argument("a function of a module needs a name");
+		}
+	}
+
 	template <typename R, typename... FunctionArguments>
 	void declareExport(const std::string& name) {
 		if (!name_.empty()) {
