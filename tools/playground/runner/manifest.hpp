@@ -164,17 +164,17 @@ inline std::string clangFormatFile(const std::filesystem::path& file, std::strin
 inline StageEntry readStageFile(const std::filesystem::path& file) {
 	StageEntry entry;
 	const auto filename = file.filename().string();
-	// Filenames are `<stage>.<ext>`; the cpp backend passes ".c" as the
-	// extension, producing `after_c_generation..c`, so split on the FIRST
-	// dot and strip any leading dots from the extension.
-	const auto dot = filename.find('.');
+	// Filenames are `<stage>.<ext>`. Split on the LAST dot: the names of the
+	// passes of plugins contain one (`after_nir_pass_01_simd.vectorize.nir`).
+	// The cpp backend passes ".c" as the extension, producing
+	// `after_c_generation..c`, so strip any dots left at the end of the stage.
+	const auto dot = filename.rfind('.');
 	entry.key = filename.substr(0, dot);
 	if (dot != std::string::npos) {
-		auto ext = filename.substr(dot + 1);
-		while (!ext.empty() && ext.front() == '.') {
-			ext.erase(ext.begin());
+		entry.ext = filename.substr(dot + 1);
+		while (entry.key.ends_with('.')) {
+			entry.key.pop_back();
 		}
-		entry.ext = ext;
 	}
 
 	if (const auto* meta = findStageMeta(entry.key)) {
