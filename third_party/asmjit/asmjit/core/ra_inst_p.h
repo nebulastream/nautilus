@@ -348,6 +348,34 @@ public:
     }
   }
 
+  //! [Nautilus] `add()` for a register without a fixed id of an instruction that has no consecutive registers.
+  ASMJIT_INLINE void add_simple(RAWorkReg* work_reg, RATiedFlags flags, RegMask reg_mask, uint32_t use_rewrite_mask, uint32_t out_rewrite_mask, uint32_t rm_size) noexcept {
+    RegGroup group = work_reg->group();
+    RATiedReg* tied_reg = work_reg->tied_reg();
+
+    _aggregated_flags |= flags;
+    _stats.make_used(group);
+
+    if (!tied_reg) {
+      ASMJIT_ASSERT(tied_reg_count() < ASMJIT_ARRAY_SIZE(_tied_regs));
+
+      tied_reg = _cur++;
+      tied_reg->init(work_reg, flags, reg_mask, Reg::kIdBad, use_rewrite_mask, reg_mask, Reg::kIdBad, out_rewrite_mask, rm_size);
+      work_reg->set_tied_reg(tied_reg);
+
+      _count.add(group);
+    }
+    else {
+      tied_reg->add_ref_count();
+      tied_reg->add_flags(flags);
+      tied_reg->_use_reg_mask &= reg_mask;
+      tied_reg->_use_rewrite_mask |= use_rewrite_mask;
+      tied_reg->_out_reg_mask &= reg_mask;
+      tied_reg->_out_rewrite_mask |= out_rewrite_mask;
+      tied_reg->_rm_size = uint8_t(axl::max<uint32_t>(tied_reg->rm_size(), rm_size));
+    }
+  }
+
   [[nodiscard]]
   Error add_call_arg(RAWorkReg* work_reg, uint32_t use_id) noexcept {
     ASMJIT_ASSERT(use_id != Reg::kIdBad);

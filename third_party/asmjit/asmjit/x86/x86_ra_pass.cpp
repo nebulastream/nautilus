@@ -126,11 +126,175 @@ public:
   bool _is_64bit;
   const EmitHelperInstructionIds& _ids;
 
+  // [Nautilus] The read/write information of an instruction depends only on its id, its options and the signature
+  // (type and size) of its operands, never on register ids, and a function repeats a handful of such shapes thousands
+  // of times: the answers of query_rw_info are remembered in a small direct-mapped table. (The lookup in the
+  // instruction database was 8% of the instructions of a backend compile.)
+  //
+  // For the shapes that make up nearly all of the code, those without fixed or consecutive registers, an entry also
+  // holds what `on_instruction()` works out per operand.
+  struct ShapeOp {
+    RATiedFlags flags;
+    RegMask allowed_regs;
+    //! The bytes that a register operand defines: all others keep their value.
+    uint64_t defined_bytes;
+    uint32_t rm_size;
+  };
+  struct RWCacheEntry {
+    static constexpr size_t kMaxSimpleOps = 3;
+
+    uint64_t key[3];
+    InstRWInfo info;
+    ShapeOp ops[kMaxSimpleOps];
+    RATiedFlags shape_flags;
+    RATiedFlags forbidden_flags;
+    uint32_t op_types_mask;
+    bool is_simple;
+  };
+  static constexpr uint32_t kRWCacheSize = 64;
+  uint64_t _rw_cache_valid = 0;
+  RWCacheEntry _rw_cache[kRWCacheSize];
+
   ASMJIT_INLINE_NODEBUG RACFGBuilder(X86RAPass& pass) noexcept
     : RACFGBuilderT<RACFGBuilder>(pass),
       _arch(pass.cc().arch()),
       _is_64bit(pass.register_size() == 8),
       _ids(pass._emit_helper.ids()) {
+  }
+
+  //! [Nautilus] Returns the registers that the operands of an instruction can be allocated to (taken out of
+  //! `on_instruction()`).
+  //!
+  //! The mask is for all registers, but we are mostly interested in AVX-512 registers at the moment. The mask will be
+  //! combined with all available registers of the Compiler at the end so it never uses more registers than available.
+  static ASMJIT_INLINE RegMask allowed_regs_of(const InstDB::InstInfo& inst_info, Span<const Operand> operands, bool* is_transformable) noexcept {
+    RegMask instruction_allowed_regs = 0xFFFFFFFFu;
+
+    if (inst_info.is_evex()) {
+      // EVEX instruction and VEX instructions that can be encoded with EVEX have the possibility to use 32 SIMD
+      // registers (XMM/YMM/ZMM).
+      if (inst_info.is_vex() && !inst_info.is_evex_compatible()) {
+        if (inst_info.is_evex_kreg_only()) {
+          // EVEX encodable only if the first operand is K register (compare instructions).
+          if (!operands[0].is_mask_reg()) {
+            instruction_allowed_regs = 0xFFFFu;
+          }
+        }
+        else if (inst_info.is_evex_two_op_only()) {
+          // EVEX encodable only if the instruction has two operands (gather instructions).
+          if (operands.size() != 2u) {
+            instruction_allowed_regs = 0xFFFFu;
+          }
+        }
+        else {
+          instruction_allowed_regs = 0xFFFFu;
+        }
+      }
+    }
+    else if (inst_info.is_evex_transformable()) {
+      *is_transformable = true;
+    }
+    else {
+      // Not EVEX, restrict everything to [0-15] registers.
+      instruction_allowed_regs = 0xFFFFu;
+    }
+
+    return instruction_allowed_regs;
+  }
+
+  //! [Nautilus] Fills in what `on_instruction()` needs to know about the operands of an instruction of the entry's
+  //! shape. The shape stays not simple wherever the general code does more than the short path.
+  void init_shape(RWCacheEntry& entry, const InstNode* inst, Span<const Operand> operands) noexcept {
+    entry.is_simple = false;
+    entry.shape_flags = RATiedFlags::kNone;
+    entry.forbidden_flags = RATiedFlags::kNone;
+    entry.op_types_mask = 0;
+    if (operands.is_empty() || operands.size() > RWCacheEntry::kMaxSimpleOps) {
+      return;
+    }
+
+    bool is_transformable = false;
+    const RegMask allowed_regs = allowed_regs_of(InstDB::inst_info_by_id(inst->inst_id()), operands, &is_transformable);
+    if (is_transformable) {
+      entry.shape_flags = RATiedFlags::kInst_IsTransformable;
+    }
+
+    const bool has_rm_feature = !entry.info.rm_feature() || cc().code()->cpu_features().has(entry.info.rm_feature());
+    for (size_t i = 0; i < operands.size(); i++) {
+      const Operand& op = operands[i];
+      const OpRWInfo& op_rw_info = entry.info.operand(i);
+      ShapeOp& shape = entry.ops[i];
+
+      entry.op_types_mask |= 1u << uint32_t(op.op_type());
+      if (op_rw_info.has_op_flag(OpRWFlags::kRegPhysId | OpRWFlags::kMemPhysId | OpRWFlags::kConsecutive) || op_rw_info.consecutive_lead_count()) {
+        return;
+      }
+
+      shape.flags = RATiedFlags::kNone;
+      shape.allowed_regs = allowed_regs;
+      shape.defined_bytes = 0;
+      shape.rm_size = 0;
+      if (op.is_reg()) {
+        const Reg& reg = op.as<Reg>();
+        shape.flags = ra_reg_rw_flags(op_rw_info.op_flags());
+        if (op_rw_info.is_unique()) {
+          shape.flags |= RATiedFlags::kUnique;
+        }
+        if (reg.is_gp8()) {
+          if (!_is_64bit || reg.is_gp8_hi()) {
+            return;
+          }
+          shape.flags |= RATiedFlags::kX86_Gpb;
+        }
+        if (!has_rm_feature || must_stay_in_register(inst->inst_id(), i, operands)) {
+          shape.flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
+        }
+        shape.defined_bytes = op_rw_info.write_byte_mask() | op_rw_info.extend_byte_mask();
+        shape.rm_size = op_rw_info.rm_size();
+      }
+      else if (op.is_mem()) {
+        shape.flags = ra_mem_base_rw_flags(op_rw_info.op_flags());
+        if (op.as<Mem>().is_reg_home() || !axl::test(shape.flags, RATiedFlags::kUse)) {
+          return;
+        }
+        entry.forbidden_flags = RATiedFlags::kUseRM | RATiedFlags::kOutRM;
+      }
+    }
+    entry.is_simple = true;
+  }
+
+  //! [Nautilus] Returns the entry for `inst`, or null when it cannot be cached; its RW info is stored in `fallback`
+  //! then.
+  ASMJIT_INLINE const RWCacheEntry* query_rw_info_cached(const InstNode* inst, Span<const Operand> operands, InstRWInfo* fallback, Error* err) noexcept {
+    const size_t op_count = operands.size();
+    if (ASMJIT_UNLIKELY(op_count > 4 || inst->has_extra_reg())) {
+      *err = InstInternal::query_rw_info(_arch, inst->base_inst(), operands.data(), op_count, fallback);
+      return nullptr;
+    }
+    const auto signature_of = [&](size_t i) noexcept { return i < op_count ? uint64_t(operands[i]._signature.bits()) : uint64_t(0); };
+    const uint64_t key[3] = {
+      uint64_t(uint32_t(inst->inst_id()) | (uint32_t(op_count) << 24)) | (uint64_t(inst->options()) << 32),
+      signature_of(0) | (signature_of(1) << 32),
+      op_count > 2 ? signature_of(2) | (signature_of(3) << 32) : uint64_t(0)
+    };
+    uint32_t h = uint32_t(((key[0] * 0x9E3779B97F4A7C15u) ^ (key[1] * 0xC2B2AE3D27D4EB4Fu) ^ key[2]) >> 40);
+    RWCacheEntry& entry = _rw_cache[h % kRWCacheSize];
+    const uint64_t bit = uint64_t(1) << (h % kRWCacheSize);
+    *err = Error::kOk;
+    if (ASMJIT_LIKELY((_rw_cache_valid & bit) && entry.key[0] == key[0] && entry.key[1] == key[1] && entry.key[2] == key[2])) {
+      return &entry;
+    }
+
+    _rw_cache_valid &= ~bit;
+    *err = InstInternal::query_rw_info(_arch, inst->base_inst(), operands.data(), op_count, &entry.info);
+    if (*err != Error::kOk) {
+      return &entry;
+    }
+
+    init_shape(entry, inst, operands);
+    memcpy(entry.key, key, sizeof(key));
+    _rw_cache_valid |= bit;
+    return &entry;
   }
 
   [[nodiscard]]
@@ -175,11 +339,15 @@ public:
 
 Error RACFGBuilder::on_instruction(InstNode* inst, InstControlFlow& cf, RAInstBuilder& ib) {
   InstId inst_id = inst->inst_id();
-  InstRWInfo rw_info;
+  InstRWInfo rw_info_storage;
 
   if (Inst::is_defined_id(inst_id)) {
     Span<const Operand> operands = inst->operands();
-    ASMJIT_PROPAGATE(InstInternal::query_rw_info(_arch, inst->base_inst(), operands.data(), operands.size(), &rw_info));
+    // [Nautilus]
+    Error rw_err;
+    const RWCacheEntry* cached = query_rw_info_cached(inst, operands, &rw_info_storage, &rw_err);
+    const InstRWInfo& rw_info = cached ? cached->info : rw_info_storage;
+    ASMJIT_PROPAGATE(rw_err);
 
     const InstDB::InstInfo& inst_info = InstDB::inst_info_by_id(inst_id);
     bool has_gpb_hi_constraint = false;
@@ -191,44 +359,65 @@ Error RACFGBuilder::on_instruction(InstNode* inst, InstControlFlow& cf, RAInstBu
     // Mask of all operand types used by the instruction - can be used as an optimization later.
     uint32_t op_types_mask = 0u;
 
-    if (!operands.is_empty()) {
-      // The mask is for all registers, but we are mostly interested in AVX-512 registers at the moment. The mask
-      // will be combined with all available registers of the Compiler at the end so we it never use more registers
-      // than available.
-      RegMask instruction_allowed_regs = 0xFFFFFFFFu;
+    if (cached && cached->is_simple) {
+      // [Nautilus] The short path: only virtual registers that any register of their group can hold.
+      ib.add_aggregated_flags(cached->shape_flags);
+      ib.add_forbidden_flags(cached->forbidden_flags);
+      op_types_mask = cached->op_types_mask;
+
+      for (size_t i = 0u; i < operands.size(); i++) {
+        const Operand& op = operands[i];
+        const ShapeOp& shape = cached->ops[i];
+        RAWorkReg* work_reg;
+
+        if (op.is_reg()) {
+          const Reg& reg = op.as<Reg>();
+          uint32_t virt_index = Operand::virt_id_to_index(reg.id());
+          if (virt_index >= Operand::kVirtIdCount) {
+            continue;
+          }
+          ASMJIT_PROPAGATE(_pass.virt_index_as_work_reg(&work_reg, virt_index));
+
+          // (see below: a register that is only partially written is also read)
+          RATiedFlags flags = shape.flags;
+          if ((flags & RATiedFlags::kRW) == RATiedFlags::kWrite && (work_reg->reg_byte_mask() & ~shape.defined_bytes)) {
+            flags = (flags & ~RATiedFlags::kOut) | (RATiedFlags::kRead | RATiedFlags::kUse);
+          }
+
+          uint32_t rewrite_mask = axl::bit_mask<uint32_t>(inst->_get_rewrite_index(&reg._base_id));
+          bool is_use = axl::test(flags, RATiedFlags::kUse);
+          ib.add_simple(work_reg, flags, _pass._available_regs[work_reg->group()] & shape.allowed_regs, is_use ? rewrite_mask : 0u, is_use ? 0u : rewrite_mask, shape.rm_size);
+          single_reg_ops += size_t(single_reg_ops == i);
+        }
+        else if (op.is_mem()) {
+          const Mem& mem = op.as<Mem>();
+          if (mem.has_base_reg()) {
+            uint32_t virt_index = Operand::virt_id_to_index(mem.base_id());
+            if (virt_index < Operand::kVirtIdCount) {
+              ASMJIT_PROPAGATE(_pass.virt_index_as_work_reg(&work_reg, virt_index));
+              ib.add_simple(work_reg, shape.flags, _pass._available_regs[work_reg->group()], axl::bit_mask<uint32_t>(inst->_get_rewrite_index(&mem._base_id)), 0u, 0u);
+            }
+          }
+          if (mem.has_index_reg()) {
+            uint32_t virt_index = Operand::virt_id_to_index(mem.index_id());
+            if (virt_index < Operand::kVirtIdCount) {
+              ASMJIT_PROPAGATE(_pass.virt_index_as_work_reg(&work_reg, virt_index));
+              ib.add_simple(work_reg, RATiedFlags::kUse | RATiedFlags::kRead, _pass._available_regs[work_reg->group()] & shape.allowed_regs, axl::bit_mask<uint32_t>(inst->_get_rewrite_index(&mem._data[Operand::kDataMemIndexId])), 0u, 0u);
+            }
+          }
+        }
+      }
+    }
+    else if (!operands.is_empty()) {
+      bool is_transformable = false;
+      RegMask instruction_allowed_regs = allowed_regs_of(inst_info, operands, &is_transformable);
+      if (is_transformable) {
+        ib.add_aggregated_flags(RATiedFlags::kInst_IsTransformable);
+      }
 
       uint32_t consecutive_offset = 0;
       RAWorkId consecutive_lead_id = kBadWorkId;
       RAWorkReg* consecutive_parent = nullptr;
-
-      if (inst_info.is_evex()) {
-        // EVEX instruction and VEX instructions that can be encoded with EVEX have the possibility to use 32 SIMD
-        // registers (XMM/YMM/ZMM).
-        if (inst_info.is_vex() && !inst_info.is_evex_compatible()) {
-          if (inst_info.is_evex_kreg_only()) {
-            // EVEX encodable only if the first operand is K register (compare instructions).
-            if (!operands[0].is_mask_reg()) {
-              instruction_allowed_regs = 0xFFFFu;
-            }
-          }
-          else if (inst_info.is_evex_two_op_only()) {
-            // EVEX encodable only if the instruction has two operands (gather instructions).
-            if (operands.size() != 2u) {
-              instruction_allowed_regs = 0xFFFFu;
-            }
-          }
-          else {
-            instruction_allowed_regs = 0xFFFFu;
-          }
-        }
-      }
-      else if (inst_info.is_evex_transformable()) {
-        ib.add_aggregated_flags(RATiedFlags::kInst_IsTransformable);
-      }
-      else {
-        // Not EVEX, restrict everything to [0-15] registers.
-        instruction_allowed_regs = 0xFFFFu;
-      }
 
       for (size_t i = 0u; i < operands.size(); i++) {
         const Operand& op = operands[i];
