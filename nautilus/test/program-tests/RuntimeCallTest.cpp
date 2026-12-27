@@ -92,7 +92,8 @@ PROGRAM_TEST("runtime-call-tests/checkRefAttribute", incrementFuncCallFiveTimesW
 	/// because of side effects
 	/// Backends that optimize 'Ref' functions should reduce the number of function calls to 'countFuncCall' to 2,
 	/// one function call with 'true' and one with 'false' as input argument
-	REQUIRE(f(true) == (f.stage() == "mlir" ? 2 : 5));
+	/// (the stage "artifact" runs the code of mlir)
+	REQUIRE(f(true) == (f.stage() == "mlir" || f.stage() == "artifact" ? 2 : 5));
 }
 
 // Regression (differential fuzzer): narrow i16 return value of a proxy

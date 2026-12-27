@@ -1,11 +1,11 @@
-nautilus_add_test(nautilus-cache-tests C_API BUILD_ID LIBRARIES nautilus-cache
+nautilus_add_test(nautilus-cache-tests C_API LIBRARIES nautilus-cache
         INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../src
         SOURCES CacheTest.cpp StorageTest.cpp WriterTest.cpp)
 
 if (TARGET nautilus-gpu)
     # static initializers register the operations and the pass of a plugin: only this file may link the GPU plugin, so
     # that the other tests run without it
-    nautilus_add_test(nautilus-cache-gpu-tests BUILD_ID LIBRARIES nautilus-cache nautilus-gpu
+    nautilus_add_test(nautilus-cache-gpu-tests LIBRARIES nautilus-cache nautilus-gpu
             SOURCES GpuCacheTest.cpp)
 endif ()
 

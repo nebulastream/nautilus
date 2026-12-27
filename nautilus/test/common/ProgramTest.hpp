@@ -19,6 +19,11 @@
 //   evaluator     the SSA NIR in the reference evaluator (NirEval.hpp), which follows the specification literally
 //   mlir, cpp, tbc, tbc-jit, asmjit
 //                 compiled by each backend that is built, with the IR verified after every pass and every dump written
+//   image         compiled, saved with saveModule and loaded on another engine: the body runs on what was loaded, and
+//                 saving that again gives the same bytes
+//   artifact      (builds with native payloads: mlir on Linux x86-64) the same with saveArtifact, loaded on mlir: if
+//   the
+//                 artifact has a payload, the body runs on its native code, which was linked and not compiled
 //   llvm-ir       (does not run the body; with ENABLE_LLVM_IR_TEST) the LLVM IR is the one in
 //                 data/<category>/llvm-ir/<name>.ll if there is such a file, and with mlir.enableIntrinsics=false the
 //                 one in <name>.no-intrinsics.ll
@@ -30,6 +35,7 @@
 #include "ExecutionTest.hpp"
 #include "LlvmIr.hpp"
 #include "nautilus/Engine.hpp"
+#include "nautilus/Module.hpp"
 #include "nautilus/config.hpp"
 #include <array>
 #include <bit>
@@ -61,6 +67,9 @@ struct ProgramOptions {
 	bool evaluator = true;
 	/// Backends that the program does not run on, by the name of their stage. Say why.
 	std::vector<std::string> notOn = {};
+	/// Runs from a saved image, and from an artifact where the build has native payloads. Off for what an image cannot
+	/// hold. The stages use the first backend that the program runs on, and `artifact` needs "mlir" among them.
+	bool image = true;
 	/// Compares the trace with its reference dump, which not every program has. `Required` for the dumps of a family of
 	/// programs (checkProgram), `No` where the trace depends on the target.
 	enum class Dump { IfPresent, Required, No } referenceDump = Dump::IfPresent;
@@ -104,6 +113,11 @@ T fromBits(uint64_t bits) {
 	}
 }
 
+/// What the stages `image` and `artifact` run: @p compiled saved, and loaded on @p loader. Checks that the image is
+/// canonical and that the payload of an artifact is used.
+engine::CompiledModule reloadSaved(const engine::CompiledModule& compiled, engine::NautilusEngine& loader,
+                                   bool artifact);
+
 /// The function on the reference evaluator.
 class EvaluatedProgram {
 public:
@@ -137,7 +151,7 @@ public:
 		return call_(args...);
 	}
 
-	/// "interpreter", "evaluator" or the name of a backend.
+	/// "interpreter", "evaluator", the name of a backend, "image" or "artifact" (which runs code of "mlir").
 	const std::string& stage() const {
 		return stage_;
 	}
@@ -181,8 +195,12 @@ public:
 	/// On the reference evaluator.
 	Stage() : name_("evaluator") {
 	}
+	/// From a saved module: compiled on @p engine, saved as an image or as an artifact, and loaded on @p loader.
+	Stage(std::string name, engine::NautilusEngine& engine, engine::NautilusEngine& loader, bool artifact)
+	    : name_(std::move(name)), engine_(&engine), loader_(&loader), artifact_(artifact) {
+	}
 
-	/// "interpreter", "evaluator" or the name of a backend.
+	/// "interpreter", "evaluator", the name of a backend, "image" or "artifact".
 	const std::string& name() const {
 		return name_;
 	}
@@ -211,6 +229,15 @@ private:
 			        },
 			        interpreter};
 		}
+		if (loader_ != nullptr) {
+			auto module = engine_->createModule();
+			module.registerFunction("execute", function);
+			auto loaded =
+			    std::make_shared<engine::CompiledModule>(details::reloadSaved(module.compile(), *loader_, artifact_));
+			auto call =
+			    std::make_shared<engine::ModuleFunction<R(Args...)>>(loaded->getFunction<R(Args...)>("execute"));
+			return {name_, [loaded, call](Args... args) -> R { return (*call)(args...); }, interpreter};
+		}
 #endif
 		auto compiled =
 		    std::make_shared<decltype(engine_->registerFunction(function))>(engine_->registerFunction(function));
@@ -219,6 +246,9 @@ private:
 
 	std::string name_;
 	engine::NautilusEngine* engine_ = nullptr;
+	/// Set for the stages that run a saved module.
+	[[maybe_unused]] engine::NautilusEngine* loader_ = nullptr;
+	[[maybe_unused]] bool artifact_ = false;
 };
 
 /// Runs `body(stage)` on the stages of a PROGRAM_TEST that run code. For several functions that share their checks,
