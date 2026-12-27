@@ -6,8 +6,10 @@ add_library(nautilus-rt STATIC
         ../exceptions/ArithmeticException.cpp
         ../exceptions/RuntimeException.cpp
         ../exceptions/Stacktrace.cpp)
+# The include directories are spelled as `nautilus` spells them, so that CMake sees the same directory and the command
+# line of no other target changes (another spelling adds a flag to every one of them and empties the compiler cache).
 target_include_directories(nautilus-rt PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../../include>
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/nautilus/include>
         $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/nautilus/include>
         $<INSTALL_INTERFACE:include/nautilus/>
         $<INSTALL_INTERFACE:include/>)
