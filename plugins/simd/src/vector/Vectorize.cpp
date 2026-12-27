@@ -153,7 +153,10 @@ public:
 	               const Cfg& cfg, const LoopNest& nest, uint32_t loop, uint32_t preheader,
 	               const std::vector<uint32_t>& blockIndex, Memory& memory)
 	    : fn_(fn), m_(m), e_(e), config_(config), cfg_(cfg), nest_(nest), loopIndex_(loop), loop_(nest.loops[loop]),
-	      index_(blockIndex), memory_(memory), header_(fn.blocks[loop_.header]), preheader_(index_[preheader]) {
+	      index_(blockIndex), memory_(memory), header_(fn.blocks[loop_.header]), preheader_(index_[preheader]),
+	      order_(loop_.body.begin(), loop_.body.end()) {
+		std::sort(order_.begin(), order_.end(),
+		          [&](uint32_t a, uint32_t b) { return cfg_.rpoNumber[a] < cfg_.rpoNumber[b]; });
 	}
 
 	/// Appends the blocks of the vector loop to `made`; false with the reasons if the loop is left alone.
@@ -232,6 +235,9 @@ private:
 	Memory& memory_;
 	const MBlock& header_;
 	uint32_t preheader_;
+	/// The blocks of the loop in reverse post-order: a round walks these, not the function, which may have thousands
+	/// of loops.
+	std::vector<uint32_t> order_;
 
 	std::set<std::string> reasons_;
 	Found found_;
@@ -708,10 +714,7 @@ private:
 		std::vector<Block> state(loop_.body.size());
 		Edges edges(loop_.body.size());
 		const uint32_t latch = loop_.latches[0];
-		for (const uint32_t b : cfg_.rpo) {
-			if (!inBody(b)) {
-				continue;
-			}
+		for (const uint32_t b : order_) {
 			const auto& block = fn_.blocks[b];
 			auto& here = state[inLoop(b)];
 			if (b != loop_.header) {
