@@ -24,6 +24,9 @@
 #include "vector/VectorOps.hpp"
 #include "vector/VectorPasses.hpp"
 #endif
+#ifdef NAUTILUS_SPECIALIZATION_PLUGIN
+#include "AssumptionPass.hpp"
+#endif
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -389,6 +392,118 @@ void registerBenchExtensions() {
 	operation("passbench.octet_sum", TypeId::I64, {octet}, reinterpret_cast<void*>(&octetSum));
 }
 
+#ifdef NAUTILUS_SPECIALIZATION_PLUGIN
+/// The start of a function for the assumption pass: `%0` is assumed to be 7, and the branch on it is what the pass
+/// folds, which removes the block `^b2` and with it the only edge that passed something else to `^b3`.
+/// The values up to %5 and the blocks up to ^b3 are taken; `arguments` are what both ways pass to `^b3`.
+std::string assumedStart(const std::string& arguments, const std::string& other) {
+	return "nir 1.0\ncallee #c0 = intrinsic specialization.assume_constant : (i64, i64) -> void\n\n"
+	       "func export @f : (i64, i64) -> i64 {\n^b0(%0: i64, %1: i64):\n  call #c0(%0, 7:i64)\n"
+	       "  %3 = cmp.eq %0, 7:i64\n  %4 = cmp.lt.s %1, 0:i64\n  condbr %3, ^b1, ^b2\n^b1:\n  br ^b3(" +
+	       arguments + ")\n^b2:\n  br ^b3(" + other + ")\n";
+}
+
+/// A chain of `n` merges. The argument of a merge is the argument of the one before on one way and `%1` on the other,
+/// (`same`: on both ways), so it is the same on all ways only once the one before is known to be `%1`.
+std::string argumentChain(int n, bool same) {
+	std::string text = assumedStart("%1", "%0") + "^b3(%8: i64):\n";
+	int value = 9;
+	std::string last = "%8";
+	for (int i = 0; i < n; ++i) {
+		const int left = 4 + 3 * i;
+		++value;
+		text += "  condbr %4, " + b(left) + ", " + b(left + 1) + "\n";
+		value += 2;
+		const auto argument = v(value++);
+		text += b(left) + ":\n  br " + b(left + 2) + "(" + last + ")\n" + b(left + 1) + ":\n  br " + b(left + 2) + "(" +
+		        (same ? last : std::string("%1")) + ")\n" + b(left + 2) + "(" + argument + ": i64):\n";
+		last = argument;
+	}
+	return text + "  ret " + last + "\n}\n";
+}
+
+/// One merge with `n` arguments that become the same on all ways, and `n` instructions behind them.
+std::string manyArguments(int n) {
+	std::string same, parameters;
+	for (int i = 0; i < n; ++i) {
+		same += (i ? ", " : "") + std::to_string(i) + ":i64";
+		parameters += (i ? ", " : "") + v(8 + i) + ": i64";
+	}
+	std::string text = assumedStart(same, same) + "^b3(" + parameters + "):\n";
+	std::string sum = "%1";
+	for (int i = 0; i < n; ++i) {
+		const auto next = v(8 + n + i);
+		text += "  " + next + " = add " + sum + ", " + v(8 + i) + "\n";
+		sum = next;
+	}
+	return text + "  ret " + sum + "\n}\n";
+}
+
+/// `n` branches in a row that the assumed value of `%0` decides.
+std::string decidedBranches(int n) {
+	std::string text = "nir 1.0\ncallee #c0 = intrinsic specialization.assume_constant : (i64, i64) -> void\n\n"
+	                   "func export @f : (i64, i64) -> i64 {\n^b0(%0: i64, %1: i64):\n  call #c0(%0, 7:i64)\n";
+	int value = 3;
+	std::string sum = "%1";
+	for (int i = 0; i < n; ++i) {
+		const int yes = 1 + 3 * i;
+		const auto condition = v(value++);
+		++value;
+		text += "  " + condition + " = cmp.lt.s %0, " + std::to_string(i % 16) + ":i64\n  condbr " + condition + ", " +
+		        b(yes) + ", " + b(yes + 1) + "\n";
+		const auto more = v(value++);
+		++value;
+		const auto less = v(value++);
+		++value;
+		const auto merged = v(value++);
+		text += b(yes) + ":\n  " + more + " = add " + sum + ", %0\n  br " + b(yes + 2) + "(" + more + ")\n";
+		text += b(yes + 1) + ":\n  " + less + " = sub " + sum + ", %0\n  br " + b(yes + 2) + "(" + less + ")\n";
+		text += b(yes + 2) + "(" + merged + ": i64):\n";
+		sum = merged;
+	}
+	return text + "  ret " + sum + "\n}\n";
+}
+#endif
+
+#ifdef NAUTILUS_SIMD_PLUGIN
+/// One loop over an array with `n` sums and `n` counters.
+std::string wideLoop(int n) {
+	std::string text = "nir 1.0\n\nfunc export @f : (ptr, i64) -> i64 {\n^b0(%0: ptr, %1: i64):\n  br ^b1(0:i64";
+	for (int i = 0; i < 2 * n; ++i) {
+		text += ", 0:i64";
+	}
+	text += ")\n^b1(%3: i64";
+	int value = 4;
+	std::vector<std::string> carried;
+	for (int i = 0; i < 2 * n; ++i) {
+		carried.push_back(v(value++));
+		text += ", " + carried.back() + ": i64";
+	}
+	const auto condition = v(value++);
+	++value;
+	const auto offset = v(value++), address = v(value++), loaded = v(value++);
+	text += "):\n  " + condition + " = cmp.lt.s %3, %1\n  condbr " + condition + ", ^b2, ^b3\n^b2:\n  " + offset +
+	        " = mul %3, 8:i64\n  " + address + " = add %0, " + offset + "\n  " + loaded + " = load " + address +
+	        " : i64\n";
+	std::string next;
+	for (int i = 0; i < 2 * n; ++i) {
+		const auto to = v(value++);
+		text += "  " + to + " = add " + carried[i] + ", " + (i % 2 ? std::string("3:i64") : loaded) + "\n";
+		next += ", " + to;
+	}
+	const auto index = v(value++);
+	text += "  " + index + " = add %3, 1:i64\n  br ^b1(" + index + next + ")\n^b3:\n";
+	++value;
+	std::string sum = carried[0];
+	for (int i = 1; i < 2 * n; ++i) {
+		const auto to = v(value++);
+		text += "  " + to + " = add " + sum + ", " + carried[i] + "\n";
+		sum = to;
+	}
+	return text + "  ret " + sum + "\n}\n";
+}
+#endif
+
 #ifdef NAUTILUS_SIMD_PLUGIN
 /// `loops` loops one after the other that add two arrays into a third.
 std::string vectorizableLoops(int loops) {
@@ -565,6 +680,19 @@ std::vector<Case> cases() {
 	    simple("simd-legalize/carried-values", 100, [](int n) { return carriedValues(VECTOR, n); }, scalarize));
 	list.push_back(simple("vectorize/loops-in-a-row", 250, vectorizableLoops, vectorize));
 	list.push_back(simple("vectorize/nest", 100, loopNest, vectorize));
+	list.push_back(simple("vectorize/wide-loop", 20, wideLoop, vectorize));
+#endif
+#ifdef NAUTILUS_SPECIALIZATION_PLUGIN
+	const Action assume = [](const nir::Module& m) {
+		static const engine::Options options;
+		specialization::AssumptionReport report;
+		auto out = specialization::consumeAssumptions(m, options, report);
+		return Outcome {report.foldedBranches + report.foldedValues, std::move(out)};
+	};
+	list.push_back(simple("assume/branches", 250, decidedBranches, assume));
+	list.push_back(simple("assume/argument-chain", 250, [](int n) { return argumentChain(n, false); }, assume));
+	list.push_back(simple("assume/same-argument-chain", 250, [](int n) { return argumentChain(n, true); }, assume));
+	list.push_back(simple("assume/arguments", 250, manyArguments, assume));
 #endif
 	return list;
 }
