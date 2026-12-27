@@ -372,9 +372,117 @@ PROGRAM_TEST_WITH("call-argument-tests/passManyIndirect", ({.evaluator = false, 
 	checkMany([&](int64_t x, int8_t y, uint16_t z) { return f(&manyIntegers, x, y, z); });
 }
 
-// Known bug: on asmjit the callee reads 0 for a double on the stack that follows a float on the stack.
-PROGRAM_TEST_WITH("call-argument-tests/passFloats", ({.evaluator = false, .notOn = {"asmjit"}}), passFloats) {
+PROGRAM_TEST_WITH("call-argument-tests/passFloats", ({.evaluator = false}), passFloats) {
 	REQUIRE(f(0.5, 0.25f, -7) == manyFloats(0.5, 0.25f, 1.5, 1.25f, 2.5, 2.25f, 3.5, 3.25f, 4.5, 4.25f, 5.5, -7));
+}
+
+namespace {
+
+// ---- floats on the stack: each takes a slot of 8 bytes, but for Apple arm64, which packs them ---------------------
+
+/// The arguments by their positions; exact for the small multiples of 1/4 below.
+template <typename... Ts>
+double sumByPosition(Ts... values) {
+	double result = 0;
+	int position = 0;
+	((result += ++position * static_cast<double>(values)), ...);
+	return result;
+}
+
+// The first eight floats and eight integers fill the registers of every ABI.
+double stackFloats(double a0, double a1, double a2, double a3, double a4, double a5, double a6, double a7, int64_t b0,
+                   int64_t b1, int64_t b2, int64_t b3, int64_t b4, int64_t b5, int64_t b6, int64_t b7, float s0,
+                   double s1, double s2, float s3, float s4, float s5, int8_t s6, double s7, float s8, int32_t s9,
+                   double s10) {
+	return sumByPosition(a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7, s0, s1, s2, s3, s4, s5, s6, s7,
+	                     s8, s9, s10);
+}
+double stackFloatsNoexcept(double a0, double a1, double a2, double a3, double a4, double a5, double a6, double a7,
+                           int64_t b0, int64_t b1, int64_t b2, int64_t b3, int64_t b4, int64_t b5, int64_t b6,
+                           int64_t b7, float s0, double s1, double s2, float s3, float s4, float s5, int8_t s6,
+                           double s7, float s8, int32_t s9, double s10) noexcept {
+	return sumByPosition(a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7, s0, s1, s2, s3, s4, s5, s6, s7,
+	                     s8, s9, s10);
+}
+// the same in compiled code
+val<double> receiveStackFloats(val<double> a0, val<double> a1, val<double> a2, val<double> a3, val<double> a4,
+                               val<double> a5, val<double> a6, val<double> a7, val<int64_t> b0, val<int64_t> b1,
+                               val<int64_t> b2, val<int64_t> b3, val<int64_t> b4, val<int64_t> b5, val<int64_t> b6,
+                               val<int64_t> b7, val<float> s0, val<double> s1, val<double> s2, val<float> s3,
+                               val<float> s4, val<float> s5, val<int8_t> s6, val<double> s7, val<float> s8,
+                               val<int32_t> s9, val<double> s10) {
+	const auto d = [](auto value) {
+		return static_cast<val<double>>(value);
+	};
+	return a0 + a1 * 2.0 + a2 * 3.0 + a3 * 4.0 + a4 * 5.0 + a5 * 6.0 + a6 * 7.0 + a7 * 8.0 + d(b0) * 9.0 +
+	       d(b1) * 10.0 + d(b2) * 11.0 + d(b3) * 12.0 + d(b4) * 13.0 + d(b5) * 14.0 + d(b6) * 15.0 + d(b7) * 16.0 +
+	       d(s0) * 17.0 + s1 * 18.0 + s2 * 19.0 + d(s3) * 20.0 + d(s4) * 21.0 + d(s5) * 22.0 + d(s6) * 23.0 +
+	       s7 * 24.0 + d(s8) * 25.0 + d(s9) * 26.0 + s10 * 27.0;
+}
+auto internalStackFloats = NautilusFunction {"stack_floats_internal", receiveStackFloats};
+
+/// Calls `f` with arguments made of the five values, which are plain ones or `val`s.
+template <typename F, typename Double, typename Float, typename Int64, typename Int32, typename Int8>
+auto callWithStackFloats(F&& f, Double d, Float s, Int64 l, Int32 i, Int8 b) {
+	return f(d, d + 1.0, d + 2.0, d + 3.0, d + 4.0, d + 5.0, d + 6.0, d + 7.0, l, l + 1, l + 2, l + 3, l + 4, l + 5,
+	         l + 6, l + 7, s, d + 8.0, d + 9.0, s + 1.0f, s + 2.0f, s + 3.0f, b, d + 10.0, s + 4.0f, i, d + 11.0);
+}
+
+val<double> passStackFloats(val<double> d, val<float> s, val<int64_t> l, val<int32_t> i, val<int8_t> b) {
+	return callWithStackFloats([](auto... arguments) { return invoke(stackFloats, arguments...); }, d, s, l, i, b);
+}
+val<double> passStackFloatsNoexcept(val<double> d, val<float> s, val<int64_t> l, val<int32_t> i, val<int8_t> b) {
+	return callWithStackFloats([](auto... arguments) { return invoke(stackFloatsNoexcept, arguments...); }, d, s, l, i,
+	                           b);
+}
+val<double> passStackFloatsIndirect(val<decltype(&stackFloats)> target, val<double> d, val<float> s, val<int64_t> l,
+                                    val<int32_t> i, val<int8_t> b) {
+	return callWithStackFloats([&](auto... arguments) { return target(arguments...); }, d, s, l, i, b);
+}
+val<double> passStackFloatsInternal(val<double> d, val<float> s, val<int64_t> l, val<int32_t> i, val<int8_t> b) {
+	return callWithStackFloats([](auto... arguments) { return internalStackFloats(arguments...); }, d, s, l, i, b);
+}
+val<double> passConstantStackFloats() {
+	return passStackFloatsNoexcept(val<double>(-20.5), val<float>(0.25f), val<int64_t>(-3), val<int32_t>(-70000),
+	                               val<int8_t>(-128));
+}
+
+template <typename F>
+void checkStackFloats(F&& call) {
+	for (double d : {-20.5, 0.75}) {
+		for (float s : {0.25f, -1024.0f}) {
+			INFO(d << ", " << s);
+			REQUIRE(call(d, s, int64_t {-3}, -70000, int8_t {-128}) ==
+			        callWithStackFloats(stackFloats, d, s, int64_t {-3}, -70000, int8_t {-128}));
+		}
+	}
+}
+
+} // namespace
+
+// (the evaluator calls functions of up to 14 integers and 8 floats)
+PROGRAM_TEST_WITH("call-argument-tests/passStackFloats", ({.evaluator = false}), passStackFloats) {
+	checkStackFloats(f);
+}
+
+PROGRAM_TEST_WITH("call-argument-tests/passStackFloatsNoexcept", ({.evaluator = false}), passStackFloatsNoexcept) {
+	checkStackFloats(f);
+}
+
+PROGRAM_TEST_WITH("call-argument-tests/passStackFloatsIndirect", ({.evaluator = false}), passStackFloatsIndirect) {
+	checkStackFloats([&](auto... arguments) { return f(&stackFloats, arguments...); });
+}
+
+PROGRAM_TEST_WITH("call-argument-tests/passConstantStackFloats", ({.evaluator = false}), passConstantStackFloats) {
+	REQUIRE(f() == callWithStackFloats(stackFloats, -20.5, 0.25f, int64_t {-3}, -70000, int8_t {-128}));
+}
+
+PROGRAM_TEST("call-argument-tests/passStackFloatsInternal", passStackFloatsInternal) {
+	checkStackFloats(f);
+}
+
+PROGRAM_TEST("call-argument-tests/receiveStackFloats", receiveStackFloats) {
+	checkStackFloats([&](auto... values) { return callWithStackFloats(f, values...); });
 }
 
 } // namespace nautilus::engine
