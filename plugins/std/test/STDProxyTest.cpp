@@ -1,7 +1,14 @@
 
+#include "FunctionTable.hpp"
 #include "ProgramTest.hpp"
 #include "nautilus/std/cmath.h"
 #include "nautilus/std/cstdlib.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <utility>
 
 namespace nautilus::engine {
 
@@ -22,6 +29,61 @@ auto getInt(val<const char*> str) {
 PROGRAM_TEST("cstdlib/atoi", getInt) {
 	REQUIRE(f("42") == 42);
 	REQUIRE(f("0") == 0);
+}
+
+template <typename T, val<T> (*parse)(const val<const char*>&) noexcept>
+val<T> parsed(val<const char*> text) {
+	return parse(text);
+}
+
+PROGRAM_TEST("cstdlib/atol", parsed<long, &atol>) {
+	REQUIRE(f("  -42 and more") == -42);
+	REQUIRE(f("9223372036854775807") == std::numeric_limits<int64_t>::max());
+	REQUIRE(f("none") == 0);
+}
+
+PROGRAM_TEST("cstdlib/atoll", parsed<long long, &atoll>) {
+	REQUIRE(f("  -42 and more") == -42);
+	REQUIRE(f("-9223372036854775808") == std::numeric_limits<int64_t>::min());
+	REQUIRE(f("none") == 0);
+}
+
+PROGRAM_TEST("cstdlib/atof", parsed<double, &atof>) {
+	REQUIRE(f("-1.5e3x") == -1500.0);
+	REQUIRE(f("0.1") == 0.1);
+	REQUIRE(f("none") == 0.0);
+	REQUIRE(f("-inf") == -std::numeric_limits<double>::infinity());
+	REQUIRE(std::isnan(f("nan")));
+}
+
+val<uint64_t> allocateAndGrow(val<uint64_t> value, val<size_t> size) {
+	auto memory = static_cast<val<uint64_t*>>(malloc(size));
+	memory[0] = value;
+	memory[size / sizeof(uint64_t) - size_t {1}] = value + uint64_t {1};
+	auto grown = static_cast<val<uint64_t*>>(realloc(static_cast<val<void*>>(memory), size * size_t {100}));
+	grown[size * size_t {100} / sizeof(uint64_t) - size_t {1}] = value;
+	val<uint64_t> kept = grown[0] + grown[size / sizeof(uint64_t) - size_t {1}];
+	free(static_cast<val<void*>>(grown));
+	return kept;
+}
+
+PROGRAM_TEST("cstdlib/allocateAndGrow", allocateAndGrow) {
+	REQUIRE(f(20, 16) == 41);
+	REQUIRE(f(20, 4096) == 41);
+}
+
+val<void*> allocateAligned(val<size_t> alignment, val<size_t> size) {
+	return aligned_alloc(alignment, size);
+}
+
+PROGRAM_TEST("cstdlib/allocateAligned", allocateAligned) {
+	for (const size_t alignment : {16, 64, 4096}) {
+		void* memory = f(alignment, 2 * alignment);
+		REQUIRE(memory != nullptr);
+		REQUIRE(reinterpret_cast<uintptr_t>(memory) % alignment == 0);
+		std::memset(memory, 1, 2 * alignment);
+		std::free(memory);
+	}
 }
 
 PROGRAM_TEST("cmath/abs_f", absTest<float>) {
