@@ -19,15 +19,14 @@ TEST_CASE("Inlining plugin: linkable", "[inlining][smoke]") {
 #if defined(ENABLE_TRACING) && defined(ENABLE_MLIR_BACKEND)
 
 // A host is expected to actually exercise the inlining pass when:
-//   1. the compiler is Clang in the supported 19-21 range, AND
-//   2. the host is not ARM/aarch64.
+//   the compiler is Clang in the supported 19-22 range.
 // On such hosts the pass plugin is always loaded via `nautilus_inline()`
 // in the test CMakeLists, so the registry MUST be populated by the time
 // the test binary starts running. On any other host we expect the
 // registry to be empty. Historically we conditionally asserted "sub is
 // registered IFF add is registered", which allowed a silent-skip failure
 // mode where the pass ran but added nothing.
-#if defined(__clang__) && __clang_major__ >= 19 && __clang_major__ < 22 && !defined(__aarch64__) && !defined(__arm__)
+#if defined(__clang__) && __clang_major__ >= 19 && __clang_major__ < 23
 #define NAUTILUS_INLINING_EXPECTED_ACTIVE 1
 #else
 #define NAUTILUS_INLINING_EXPECTED_ACTIVE 0

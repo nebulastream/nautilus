@@ -92,7 +92,7 @@ target_link_libraries(demo_speculation PRIVATE
 # Inlining plugin demo — needs both the plugin library AND the Clang pass
 # plugin attached to this TU so NAUTILUS_INLINE-annotated helpers get their
 # bitcode extracted at compile time. `is_inlining_supported()` gates builds
-# on compiler/host support (Clang 19-21 on non-ARM, non-AppleClang); on
+# on compiler/host support (Clang 19-22, non-AppleClang); on
 # unsupported toolchains the demo is silently skipped. Unlike the other
 # plugin demos, `nautilus-inlining` does not need `--whole-archive` because
 # `<nautilus/inline.hpp>` uses an anchor trick to force its init TU to be
