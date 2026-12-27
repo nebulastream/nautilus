@@ -9,13 +9,35 @@ InlineFunctionRegistry& InlineFunctionRegistry::instance() {
 int InlineFunctionRegistry::addBitcode(void* fn, std::string bitcode) {
 	std::lock_guard<std::mutex> lock(mutex_);
 	bitcodeRegistry_[fn] = std::move(bitcode);
+	++generation_;
 	return 0;
 }
 
 int InlineFunctionRegistry::addSymbol(std::string_view symbolName, void* ptr) {
 	std::lock_guard<std::mutex> lock(mutex_);
 	symbolRegistry_[std::string(symbolName)] = ptr;
+	// two names of one address: the smaller one, so that every process picks the same
+	auto [it, added] = symbolNames_.try_emplace(ptr, symbolName);
+	if (!added && symbolName < it->second) {
+		it->second = std::string(symbolName);
+	}
+	++generation_;
 	return 0;
+}
+
+std::optional<std::string> InlineFunctionRegistry::getSymbolName(void* ptr) const {
+	std::lock_guard<std::mutex> lock(mutex_);
+	auto it = symbolNames_.find(ptr);
+	// the name may have been registered again for another address since
+	if (it == symbolNames_.end() || symbolRegistry_.at(it->second) != ptr) {
+		return std::nullopt;
+	}
+	return it->second;
+}
+
+uint64_t InlineFunctionRegistry::generation() const {
+	std::lock_guard<std::mutex> lock(mutex_);
+	return generation_;
 }
 
 std::optional<std::string> InlineFunctionRegistry::getBitcode(void* fn) const {

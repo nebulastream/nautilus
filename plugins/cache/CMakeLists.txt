@@ -13,6 +13,26 @@ if (ENABLE_TRACING)
     target_sources(nautilus-cache PRIVATE src/CacheCApi.cpp)
 endif ()
 
+# The identity of the source that generates and loads native code, for `engine.cache.acrossBuilds`. It is made again
+# whenever one of the files changes, so that code of an older Nautilus is never taken for that of this one.
+set(NAUTILUS_CACHE_SOURCE_ROOTS nautilus/src nautilus/include plugins)
+set(NAUTILUS_CACHE_SOURCE_FILES "")
+foreach (root IN LISTS NAUTILUS_CACHE_SOURCE_ROOTS)
+    file(GLOB_RECURSE files CONFIGURE_DEPENDS LIST_DIRECTORIES false
+            ${nautilus_SOURCE_DIR}/${root}/*.cpp ${nautilus_SOURCE_DIR}/${root}/*.hpp ${nautilus_SOURCE_DIR}/${root}/*.h
+            ${nautilus_SOURCE_DIR}/${root}/*.inc ${nautilus_SOURCE_DIR}/${root}/*.def)
+    list(FILTER files EXCLUDE REGEX "/test/")
+    list(APPEND NAUTILUS_CACHE_SOURCE_FILES ${files})
+endforeach ()
+set(NAUTILUS_CACHE_SOURCE_IDENTITY ${CMAKE_CURRENT_BINARY_DIR}/SourceIdentity.cpp)
+add_custom_command(OUTPUT ${NAUTILUS_CACHE_SOURCE_IDENTITY}
+        COMMAND ${CMAKE_COMMAND} -DBASE=${nautilus_SOURCE_DIR} "-DROOTS=${NAUTILUS_CACHE_SOURCE_ROOTS}"
+        -DOUTPUT=${NAUTILUS_CACHE_SOURCE_IDENTITY} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/SourceIdentity.cmake
+        DEPENDS ${NAUTILUS_CACHE_SOURCE_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/SourceIdentity.cmake
+        COMMENT "Hashing the source of Nautilus for the cache"
+        VERBATIM)
+target_sources(nautilus-cache PRIVATE ${NAUTILUS_CACHE_SOURCE_IDENTITY})
+
 target_include_directories(nautilus-cache PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include/>)

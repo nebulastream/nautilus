@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -64,10 +65,19 @@ public:
 	// ctors that may still be running `addSymbol`.
 	std::unordered_map<std::string, void*> getSymbolTable() const;
 
+	// The name under which `ptr` is registered: the same one in every process that registers the same symbols.
+	// std::nullopt if it is not registered.
+	std::optional<std::string> getSymbolName(void* ptr) const;
+
+	// Changes whenever bitcode or a symbol is registered.
+	uint64_t generation() const;
+
 private:
 	mutable std::mutex mutex_;
 	std::unordered_map<void*, std::string> bitcodeRegistry_; // mapping: function runtime address -> LLVM IR bitstring
 	std::unordered_map<std::string, void*> symbolRegistry_;  // mapping: symbol name -> runtime address
+	std::unordered_map<void*, std::string> symbolNames_;     // mapping: runtime address -> its smallest symbol name
+	uint64_t generation_ = 0;
 
 	// those functions should normally not be used in nautilus, and are used by the llvm pass only
 	int addBitcode(void* fn, std::string bitcode);

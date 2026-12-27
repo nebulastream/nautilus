@@ -67,11 +67,22 @@ Artifact
 - **The `inlining` plugin's LLVM hooks** rename external calls to process
   addresses (`callNameOverride` → `ptrToHex`) and splice registered bitcode
   into the module. A payload compiled with those hooks active is
-  non-persistable unless every renamed symbol goes through the import table
-  as a `Portable` pointer name (§2.1); the XXH3-128 hash of the spliced
-  bitcode then joins the payload's descriptor and the L2 key, and L1
-  checks it at a hit ([08 §2](08-caching.md)). Otherwise the artifact carries only the NIR
-  image, and the statistics record `artifact.ineligibleReason=inlining`.
+  persistable if the plugin sets the hooks `codeIdentity`, `symbolName`
+  and `symbolAddress` (`LLVMBackendHooks.hpp`), as the `inlining` plugin
+  does: after the transform every address that is left in the module as a
+  name becomes an import again, a callee that was not inlined as its
+  `pointers` entry and what the spliced bitcode refers to as a
+  `__nautilus_sym_<name>` symbol (§2.1). The check for embedded addresses
+  runs before the transform only: the transform must refer to addresses
+  by name, and an integer that spliced code uses as a pointer is a
+  constant of its source. The XXH3-128 hash of the
+  identities of the spliced functions (for the `inlining` plugin a hash of
+  their bitcode and of the bitcode they reach, without debug information)
+  is the payload's `inlinedBitcode`; the loader computes it for the
+  receiving module and rejects a payload with another one, and the
+  identities are in the L2 key ([08 §2](08-caching.md), "Shapes").
+  With a plugin that lacks the three hooks the artifact carries only the
+  NIR image, and the statistics record `artifact.ineligibleReason=inlining`.
 - **The NIR image follows the canonical-section rules** of
   [02-nir.md §3.6](02-nir.md): deterministic bytes, per-section strides,
   feature bits, CRC-32C, framing via the total size.
@@ -115,12 +126,13 @@ instance at load from the image's tables and the load environment:
 
 | Symbol | Refers to | Resolved from |
 |---|---|---|
-| `__nautilus_ptr_<i>` | `pointers` entry *i* ([13 §4.7](13-nir-spec.md)): callees, thunks, destructors, traced addresses | mode 1 by the `SymbolResolver`, mode 2 by build ID + offset (§3); mode 0 entries never appear in a payload |
+| `__nautilus_ptr_<i>` | `pointers` entry *i* ([13 §4.7](13-nir-spec.md)): callees, thunks, destructors, traced addresses | mode 1 by the `SymbolResolver`, mode 2 by build ID + offset (§3); mode 0 by its address in the module the payload is linked with, which is of this process ([08 §2](08-caching.md), "Shapes"); no stored image has a mode 0 entry |
 | `__nautilus_bind_<i>` | `bindings` entry *i* | the binding environment of this load (§4) |
 | `__nautilus_data_<i>` | data object *i* ([13 §4.10](13-nir-spec.md)) | the address where the engine placed it; the same for every tier of the module |
 | `__nautilus_stub_<i>` | the `funcaddr` forwarding stub of callee *i* ([13 §5.7](13-nir-spec.md)) | the stub the engine creates for the loaded module |
 | `__nautilus_intr_<i>` | the native fallback of the intrinsic whose `extensions` entry is *i* ([13 §4.6.1, §8.4](13-nir-spec.md)), where the backend did not lower it inline ([04](04-extensions.md), [05 §5.2](05-backends.md)) | by `name@version` through the `ExtensionRegistry` of the loading process; a name the registry lacks rejects the payload |
 | `__nautilus_intr_thunk_<i>` | the capture thunk registered with the intrinsic whose `extensions` entry is *i* ([13 §4.6.1, §5.7](13-nir-spec.md)), for a may-throw call that the payload makes through a thunk | like `__nautilus_intr_<i>`; an intrinsic registered without a thunk (`noUnwind`) rejects the payload |
+| `__nautilus_sym_<name>` | what code that a plugin spliced into the module refers to (§2, the `inlining` plugin): a function or a global of the application, by the name it was registered with (import class 8) | the plugin of the loading process (`LLVMBackendHooks::symbolAddress`); a name it does not know rejects the payload |
 | `nautilus_rt_*` | runtime helpers: the capture-thunk entry, `nautilus_rt_throw_arith` for checked division ([06 §4](06-semantics.md)), the personality bridge (`nautilus_rt_personality`, the function's personality and the target of the `DW.ref` slot in `.eh_frame`) | by name from `libnautilus`; each name is listed in the payload's import table |
 | system symbols | the libcalls LLVM emits by name: `memcpy`, `memmove`, `memset`, `_Unwind_Resume` (bound to #527's unwind-resume bridge), `__stack_chk_fail`, the libm functions of float `rem` and the compiler-rt builtins of wide or half-precision arithmetic (`__divti3`, `__udivti3`, `__extendhfsf2`, …) | by name from the process, but only names on a fixed allowlist compiled into `libnautilus`; any other name rejects the payload |
 
@@ -258,7 +270,9 @@ ignore comes with an `incompatFeatures` bit.
   without materializing the module.
 - **Using a payload** requires, in this order: a valid header and checksum,
   the required descriptor keys, an equal core build identity (and, for
-  cache entries, an equal cache-provider build identity, key 3), an image that
+  cache entries, an equal cache-provider build identity, key 3; an L2 entry
+  under `engine.cache.acrossBuilds` has the source of Nautilus in its key
+  instead, [08 §2](08-caching.md)), an image that
   loads ([13 §8.1](13-nir-spec.md)), and a payload record whose backend,
   LLVM version, triple and data layout are equal to the receiver's, whose
   `cpu` is `generic` or equal to the host CPU name, and every feature
@@ -432,8 +446,8 @@ pass**:
   an exception thrown by the fallback reaches the caller's landing pad;
   where the lowering calls through the thunk, `__nautilus_intr_thunk_<i>`
   resolves through the registry by `name@version`.
-- A module compiled with `NAUTILUS_INLINE` functions is either reported
-  ineligible or reloads correctly in a fresh process.
+- A module compiled with `NAUTILUS_INLINE` functions reloads correctly in
+  a fresh process, with the functions inlined in its payload.
 - The D12 fixtures (M5.9) include artifacts with a payload: after a build
   change the payload is rejected and the image is used.
 
