@@ -180,7 +180,11 @@ private:
 
 	/// What is known about @p ref here: the learned facts, and what follows from those of its operands. A value that
 	/// was computed before the assumption profits from it this way.
-	Fact factOf(Ref ref, int depth = 3) const {
+	///
+	/// The operands are followed `FACT_DEPTH` definitions deep. An answer of that depth is kept until something is
+	/// learned or forgotten, and an operand that has one uses it: in code that only computes, every value is derived
+	/// once and from all that is known of its operands, however far back that reaches.
+	Fact factOf(Ref ref, int depth = FACT_DEPTH) const {
 		ref = resolve(ref);
 		const auto t = valueType(ref);
 		if (const auto bits = constantOf(ref)) {
@@ -189,9 +193,16 @@ private:
 		if (!nir::isValueRef(ref)) {
 			return Fact::any(t);
 		}
+		if (derivedAt_[ref] == learned_) {
+			return derived_[ref];
+		}
 		Fact f = known_[ref] ? facts_[ref] : Fact::any(t);
 		if (const auto* d = def(ref); d != nullptr && depth > 0) {
 			f = f.meet(derivedFact(*d, depth - 1), t);
+		}
+		if (depth == FACT_DEPTH) { // (a shallower answer may know less than the next question wants)
+			derivedAt_[ref] = learned_;
+			derived_[ref] = f;
 		}
 		return f;
 	}
@@ -368,6 +379,7 @@ private:
 	void replaceHere(uint32_t value, Ref by) {
 		undo_.push_back(Undo {Undo::Replacement, 0, value, replacement_[value], {}, {}});
 		replacement_[value] = by;
+		++learned_;
 	}
 	void learnRelation(Relation::Kind kind, Ref x, Ref y, bool holds) {
 		const RelationKey key {kind, x, y};
@@ -393,6 +405,7 @@ private:
 		undo_.push_back(Undo {Undo::FactLearned, known_[ref], ref, NONE, facts_[ref], {}});
 		known_[ref] = 1;
 		facts_[ref] = merged;
+		++learned_;
 		const auto single = merged.single(t);
 		const auto* d = def(ref);
 		if (single && t != TypeId::Ptr) { // `ptr` has no constants
@@ -742,6 +755,9 @@ private:
 		known_.assign(fn_.nextUid, 0);
 		replacement_.assign(fn_.nextUid, NONE);
 		folded_.assign(fn_.nextUid, NONE);
+		derived_.assign(fn_.nextUid, Fact {});
+		derivedAt_.assign(fn_.nextUid, 0);
+		++learned_;
 		relations_.clear();
 		for (const auto& block : fn_.blocks) {
 			for (const auto& mi : block.insts) {
@@ -786,6 +802,9 @@ private:
 	}
 
 	void rollback(size_t mark) {
+		if (undo_.size() > mark) {
+			++learned_;
+		}
 		while (undo_.size() > mark) {
 			const auto& undo = undo_.back();
 			switch (undo.kind) {
@@ -841,7 +860,9 @@ private:
 			}
 			if (const Ref value = simplified(mi); value != NONE) {
 				folded_[mi.uid] = value;
-				replacement_[mi.uid] = value; // for good: the definition is what dominates every use
+				// for good: the definition is what dominates every use. (No kept fact is of a value that uses this
+				// one: those are defined behind it.)
+				replacement_[mi.uid] = value;
 				++report_.foldedValues;
 			}
 		}
@@ -1136,6 +1157,10 @@ private:
 		RelationKey relation;
 	};
 	std::vector<Undo> undo_;
+	static constexpr int FACT_DEPTH = 3;
+	mutable std::vector<Fact> derived_; ///< `factOf` at full depth, valid where `derivedAt_` is `learned_`
+	mutable std::vector<uint64_t> derivedAt_;
+	uint64_t learned_ = 0; ///< counts the changes of `facts_` and `replacement_`
 	bool graphChanged_ = false;
 };
 

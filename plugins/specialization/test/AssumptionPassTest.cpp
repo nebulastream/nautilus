@@ -141,6 +141,22 @@ func export @f : (i64, i64) -> i64 {
 	REQUIRE(r.count(Op::Rem) == 0);
 }
 
+TEST_CASE("a fact follows a chain of computations to its end", "[specialization][assume][pass]") {
+	// every sum is derived from what is known of the one before, so the range of %0 reaches the comparison
+	const int steps = 2000;
+	std::string text = "func export @f : (i64) -> bool zext {\n^b0(%0: i64):\n  call #c3(%0, 0:i64, 10:i64)\n";
+	for (int i = 0; i < steps; ++i) {
+		text += "  %" + std::to_string(2 + i) + " = add %" + std::to_string(i == 0 ? 0 : 1 + i) + ", 1:i64\n";
+	}
+	const std::string last = "%" + std::to_string(1 + steps);
+	text += "  %" + std::to_string(2 + steps) + " = cmp.lt.s " + last + ", " + std::to_string(steps + 11) +
+	        ":i64\n  ret %" + std::to_string(2 + steps) + "\n}\n";
+	const auto r = run(text);
+	REQUIRE(r.count(Op::Cmp) == 0);
+	INFO(r.text.substr(r.text.size() > 200 ? r.text.size() - 200 : 0));
+	REQUIRE(r.has("ret true"));
+}
+
 TEST_CASE("the divisor check stays while an overflow is possible", "[specialization][assume][pass]") {
 	const std::string body = R"(
 func export @f : (i64, i64) -> i64 {
