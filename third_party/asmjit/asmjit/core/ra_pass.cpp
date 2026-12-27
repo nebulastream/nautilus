@@ -1162,6 +1162,12 @@ static ASMJIT_INLINE Error BaseRAPass_calculateInOutKill(
       block->clear_flags(RABlockFlags::kIsEnqueued);
 
       for (RABlock* predecessor : block->predecessors()) {
+        // [Nautilus] An unreachable block stays a predecessor of its successors, and has no live bits (only the blocks
+        // of the post-order view get them) and no place in the queue.
+        if (!predecessor->is_reachable()) {
+          continue;
+        }
+
         axl::BitWord changed = BaseRAPass_recalculateInOut<BitMutator>(predecessor, multi_work_reg_count_as_bit_words, block);
         if (axl::bool_and(changed, !predecessor->is_enqueued())) {
           predecessor->add_flags(RABlockFlags::kIsEnqueued);
