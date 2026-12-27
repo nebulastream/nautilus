@@ -91,8 +91,13 @@ function json(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-async function cacheKeyFor(body: unknown): Promise<Request> {
-	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(body)));
+/**
+ * The cache outlives a deployment, so the key names the one that made the
+ * result: another Nautilus compiles the same source differently, and another
+ * runner reports other things. The time tells apart two of the same commit.
+ */
+async function cacheKeyFor(body: unknown, { GIT_COMMIT, DEPLOYED_AT }: Pick<Env, 'GIT_COMMIT' | 'DEPLOYED_AT'>): Promise<Request> {
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([GIT_COMMIT, DEPLOYED_AT, body])));
 	const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 	// The Cache API is keyed by URL; the host is synthetic and never fetched.
 	return new Request(`https://playground-cache.invalid/${hex}`);
@@ -159,7 +164,7 @@ async function handleCompile(request: Request, env: Env, ctx: ExecutionContext):
 
 	// Cache hits are free: no rate budget, no container start.
 	const cache = caches.default;
-	const cacheKey = await cacheKeyFor({ source, input, backend, options });
+	const cacheKey = await cacheKeyFor({ source, input, backend, options }, env);
 	const hit = await cache.match(cacheKey);
 	if (hit) {
 		return json({ jobId: 'cached', cached: true, result: await hit.json() });
