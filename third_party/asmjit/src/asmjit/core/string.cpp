@@ -254,7 +254,7 @@ Error String::_opNumber(ModifyOp op, uint64_t i, uint32_t base, size_t width, St
   // -----------
 
   if (Support::test(flags, StringFormatFlags::kSigned) && int64_t(i) < 0) {
-    i = uint64_t(-int64_t(i));
+    i = 0 - i; // [Nautilus] Upstream negates the signed value, which is undefined for the smallest one.
     sign = '-';
   }
   else if (Support::test(flags, StringFormatFlags::kShowSign)) {
