@@ -19,13 +19,13 @@ namespace nautilus::gpu {
 
 using Catch::Matchers::ContainsSubstring;
 
-/// A module whose only launch is of `@test : (ptr, i64, i64) -> void`. `tables` may declare callees from #c3 on.
+/// A module whose only launch is of `@<name> : (ptr, i64, i64) -> void`. `tables` may declare callees from #c3 on.
 static nir::Module moduleOf(const std::string& kernel, const std::string& tables = {},
-                            const std::string& parameters = "ptr, i64, i64") {
+                            const std::string& parameters = "ptr, i64, i64", const std::string& name = "test") {
 	const auto parsed = nir::parse(
 	    "nir 1.0\n"
-	    "callee #c0 = internal @test : (" +
-	    parameters +
+	    "callee #c0 = internal @\"" +
+	    name + "\" : (" + parameters +
 	    ") -> void\n"
 	    "callee #c1 = intrinsic gpu.launch : (ptr, ptr, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, i32 zext, "
 	    "ptr, i32 zext) -> void\n"
@@ -52,7 +52,15 @@ static std::string sourceOf(const nir::Module& module, DeviceKind kind) {
 	return deviceSourceOf(module, kind, engine::Options());
 }
 
-/// Runs the kernel `@test` of `module` on `threads` threads: its arguments are a copy of `data` in device memory and
+/// What is between `before` and the next parenthesis in `source`.
+static std::string nameAfter(const std::string& source, const std::string& before) {
+	const auto start = source.find(before);
+	REQUIRE(start != std::string::npos);
+	const auto name = source.substr(start + before.size());
+	return name.substr(0, name.find('('));
+}
+
+/// Runs the kernel of `module` on `threads` threads: its arguments are a copy of `data` in device memory and
 /// `x` and `y`. Returns the data as the kernel left it.
 template <typename T, size_t N>
 static std::array<T, N> run(const nir::Module& module, DeviceKind kind, std::array<T, N> data, uint64_t x = 0,
@@ -64,7 +72,8 @@ static std::array<T, N> run(const nir::Module& module, DeviceKind kind, std::arr
 	runtime::Kernel kernel;
 	kernel.name = "test";
 	kernel.params = {{true, 8}, {false, 8}, {false, 8}};
-	source.kernels.push_back({"test", kernel});
+	const auto* head = kind == DeviceKind::Metal ? "kernel void " : "__global__ void ";
+	source.kernels.push_back({nameAfter(source.source, head), kernel});
 	const auto compiled = device.load(source);
 	auto* memory = device.allocate(sizeof(data), false);
 	device.copyToDevice(memory, data.data(), sizeof(data));
@@ -693,6 +702,85 @@ func @min : (i64) -> i64 {
 	for (const char* name : {" k_2nd(", " a__b(", " a__b_2(", " min_kernel("}) {
 		CHECK_THAT(source, ContainsSubstring(name));
 	}
+}
+
+/// The name that the generated source gives to a function that is called `name` in the program.
+static std::string deviceNameOf(const std::string& name, DeviceKind kind) {
+	const auto source = sourceOf(moduleOf(R"(
+func @test : (ptr, i64, i64) -> void {
+^b0(%0: ptr, %1: i64, %2: i64):
+  %3 = call #c3(%1)
+  store %0, %3
+  ret
+}
+
+func @")" + name + R"(" : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+)",
+	                                      "callee #c3 = internal @\"" + name + "\" : (i64) -> i64\n"),
+	                             kind);
+	INFO(source);
+	return nameAfter(source, "NAUT_FN u64 ");
+}
+
+TEST_CASE("Functions keep their names unless the source or its language uses them") {
+	const auto kind = anyKind();
+	for (const std::string name : {"vecAdd", "divideI64", "sumRange", "add_2", "blockSum", "x", "myFloat3", "Min",
+	                               "values", "kernelOf", "atomics", "twice_i64", "sum_f32"}) {
+		CHECK(deviceNameOf(name, kind) == name);
+	}
+	const std::vector<std::string> cpp = {"asm", "and", "nullptr", "char16_t", "int8_t", "size_t", "requires", "M_PI"};
+	const std::vector<std::string> cuda = {"threadIdx", "blockDim", "atomicAdd", "make_int3", "float3",
+	                                       "tex2D",     "sincos",   "rsqrtf",    "norm3d",    "cyl_bessel_i0"};
+	const std::vector<std::string> metal = {"kernel",   "threadgroup", "simd_ballot",  "atomic_load_explicit",
+	                                        "float4x4", "texture2d",   "packed_half2", "popcount",
+	                                        "is_same"};
+	// Of both dialects in both, so that a program has the same names on every device.
+	const std::vector<std::string> generated = {"v0",     "data0", "slot0",     "u8",      "i64",
+	                                            "block_", "naut",  "naut_args", "NAUT_FN", "NautThread"};
+	for (const auto& names : {cpp, cuda, metal, generated}) {
+		for (const auto& name : names) {
+			CHECK(deviceNameOf(name, kind) == name + "_kernel");
+		}
+	}
+	// names of the compiler
+	CHECK(deviceNameOf("_", kind) == "k___kernel");
+	CHECK(deviceNameOf("__syncthreads", kind) == "k___syncthreads");
+}
+
+/// Compiles functions with such names in a program that uses values, data and the thread index, so that those names
+/// have their other meaning in the same source.
+TEST_CASE("Names that the source uses itself name kernels and functions") {
+	const std::string name = GENERATE("v3", "v5", "data0", "slot0", "u64", "naut", "asm", "and", "nullptr", "int8_t",
+	                                  "char16_t", "uint3", "threadIdx", "blockDim", "fabs", "_");
+	const auto kind = anyKind();
+	INFO(name);
+	const auto module = moduleOf("func @\"" + name + R"(" : (ptr, i64, i64) -> void {
+^b0(%0: ptr, %1: i64, %2: i64):
+  %3 = call #c2()
+  %4 = cast.zext %3 : i64
+  %5 = data.addr #d0
+  %6 = load %5 : i64
+  %7 = add %6, %4
+  %8 = add %7, %1
+  %9 = call #c3(%8)
+  store %0, %9
+  ret
+}
+
+func @")" + name + R"(_kernel" : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = mul %0, 10:i64
+  ret %1
+}
+)",
+	                             "data #d0 align 8 = x\"0700000000000000\"\n"
+	                             "callee #c3 = internal @\"" +
+	                                 name + "_kernel\" : (i64) -> i64\n",
+	                             "ptr, i64, i64", name);
+	CHECK(run(module, kind, std::array<uint64_t, 1> {}, 4)[0] == (7 + 4) * 10);
 }
 
 TEST_CASE("Metal binds 31 buffers at most") {

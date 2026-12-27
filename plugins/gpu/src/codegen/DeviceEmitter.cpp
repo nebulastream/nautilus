@@ -40,32 +40,105 @@ const char* spaceName(Space s) {
 	}
 }
 
-/// Names a kernel cannot have in the generated source: keywords, the functions the builtins map to, and entry points.
+/// Whether the generated source, CUDA C++ or MSL may use `name` for something else. Most of their names have a shape
+/// that says so; the others are words. (The source of a function is in the global namespace, and all of `metal` with
+/// it.)
 bool isReservedName(std::string_view name) {
-	static const std::set<std::string_view> reserved = {
-	    "main",    "kernel",   "device",   "constant", "thread",   "threadgroup", "metal",     "vertex",    "fragment",
-	    "auto",    "bool",     "break",    "case",     "char",     "class",       "const",     "continue",  "default",
-	    "delete",  "do",       "double",   "else",     "enum",     "extern",      "false",     "float",     "for",
-	    "goto",    "half",     "if",       "inline",   "int",      "long",        "namespace", "new",       "operator",
-	    "private", "public",   "register", "return",   "short",    "signed",      "sizeof",    "static",    "struct",
-	    "switch",  "template", "this",     "true",     "typedef",  "typename",    "union",     "unsigned",  "using",
-	    "virtual", "void",     "volatile", "while",    "u8",       "u16",         "u32",       "u64",       "i8",
-	    "i16",     "i32",      "i64",      "sin",      "cos",      "tan",         "exp",       "log",       "sqrt",
-	    "pow",     "min",      "max",      "abs",      "clamp",    "floor",       "ceil",      "round",     "trunc",
-	    "rint",    "fma",      "select",   "dot",      "cross",    "length",      "distance",  "normalize", "step",
-	    "mix",     "sign",     "fract",    "uint",     "ushort",   "uchar",       "ulong",     "vec",       "matrix",
-	    "array",   "sampler",  "texture",  "discard",  "popcount", "clz",         "ctz",       "reduce",    "memcpy",
-	    "memset",  "printf",   "malloc",   "free",     "assert",   "fmod",        "transpose", "all",       "any"};
-	return reserved.contains(name) || name.starts_with("naut_") || name.starts_with("__");
+	const auto lower = [](char c) {
+		return c >= 'a' && c <= 'z';
+	};
+	const auto upper = [](char c) {
+		return c >= 'A' && c <= 'Z';
+	};
+	// macros, such as INFINITY and NAUT_FN
+	if (std::none_of(name.begin(), name.end(), lower)) {
+		return true;
+	}
+	// exit_ and block_ of the generated code, size_t
+	if (name.ends_with('_') || name.ends_with("_t")) {
+		return true;
+	}
+	// lower-case letters up to a digit: values (v3) and data (data0) of the generated code, types (u32, float4x4,
+	// texture2d_array) and functions (atan2, tex2D, norm3d); not twice_i64
+	const auto end = std::find_if_not(name.begin(), name.end(), lower);
+	if (end != name.begin() && end != name.end() && *end >= '0' && *end <= '9') {
+		return true;
+	}
+	// families of functions and types: atomicAdd, simd_ballot, mem_flags, ...
+	for (const std::string_view family :
+	     {"naut_", "atomic_", "simd_", "simdgroup_", "quad_", "quadgroup_", "threadgroup_", "mem_", "memory_",
+	      "thread_scope_", "is_", "make_", "remove_", "pack_", "unpack_", "packed_", "imageblock_", "cyl_"}) {
+		if (name.starts_with(family)) {
+			return true;
+		}
+	}
+	for (const std::string_view family : {"atomic", "cuda"}) {
+		if (name.starts_with(family) && name.size() > family.size() && upper(name[family.size()])) {
+			return true;
+		}
+	}
+	static const std::set<std::string_view> words = {
+	    // C++, with the operators that are words and what the generated code defines
+	    "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch",
+	    "char", "class", "compl", "concept", "const", "const_cast", "consteval", "constexpr", "constinit", "continue",
+	    "co_await", "co_return", "co_yield", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else",
+	    "enum", "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int",
+	    "long", "main", "mutable", "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or",
+	    "or_eq", "private", "protected", "public", "register", "reinterpret_cast", "requires", "return", "short",
+	    "signed", "sizeof", "static", "static_assert", "static_cast", "std", "struct", "switch", "template", "this",
+	    "thread_local", "throw", "true", "try", "typedef", "typeid", "typename", "typeof", "union", "unsigned", "using",
+	    "virtual", "void", "volatile", "while", "xor", "xor_eq", "naut", "NautThread",
+	    // variables, types and functions of CUDA, and of the C library that it has
+	    "abort", "alloca", "array", "assert", "blockDim", "blockIdx", "clock", "exit", "free", "gridDim", "malloc",
+	    "memchr", "memcmp", "memcpy", "memmove", "memset", "printf", "surface", "surfaceReference", "texture",
+	    "textureReference", "threadIdx", "uchar", "uint", "ulong", "ushort", "vprintf", "warpSize",
+	    // address spaces and function qualifiers of MSL
+	    "constant", "device", "fragment", "intersection", "kernel", "mesh", "metal", "object", "object_data",
+	    "ray_data", "raytracing", "thread", "threadgroup", "tile", "vertex", "visible",
+	    // types and namespaces of the namespace metal
+	    "add_const", "add_cv", "add_volatile", "common_type", "conditional", "decay", "declval", "enable_if",
+	    "false_type", "fast", "integral_constant", "numeric_limits", "os_log", "precise", "rank", "true_type",
+	    "underlying_type", "access", "address", "array_ref", "atomic", "bfloat", "bias", "border_color",
+	    "command_buffer", "compare_func", "component", "compute_command", "compute_pipeline_state", "coord",
+	    "depth_stencil_state", "extents", "filter", "gradientcube", "half", "imageblock", "intersection_function_table",
+	    "level", "lod_clamp", "mag_filter", "matrix", "max_anisotropy", "mesh_grid_properties", "min_filter",
+	    "min_lod_clamp", "mip_filter", "patch_control_point", "primitive_type", "r_address", "reduction",
+	    "render_command", "render_pipeline_state", "s_address", "sampler", "t_address", "tensor", "topology", "vec",
+	    "visible_function_table",
+	    // functions of the namespace metal and of the math library of CUDA
+	    "abs", "absdiff", "acos", "acosf", "acosh", "acoshf", "addsat", "all", "any", "as_type", "asin", "asinf",
+	    "asinh", "asinhf", "atan", "atanf", "atanh", "atanhf", "cbrt", "cbrtf", "ceil", "ceilf", "clamp", "clz",
+	    "copysign", "copysignf", "cos", "cosf", "cosh", "coshf", "cospi", "cospif", "cross", "ctz", "determinant",
+	    "dfdx", "dfdy", "discard", "discard_fragment", "distance", "distance_squared", "divide", "dot", "erf", "erfc",
+	    "erfcf", "erfcinv", "erfcinvf", "erfcx", "erfcxf", "erff", "erfinv", "erfinvf", "exp", "expf", "extract_bits",
+	    "fabs", "fabsf", "faceforward", "fdim", "fdimf", "fdivide", "fdividef", "finite", "finitef", "floor", "floorf",
+	    "fma", "fmaf", "fmax", "fmaxf", "fmin", "fminf", "fmod", "fmodf", "fpclassify", "fract", "frexp", "frexpf",
+	    "fwidth", "gamma", "hadd", "hypot", "hypotf", "ilogb", "ilogbf", "insert_bits", "isfinite", "isgreater",
+	    "isgreaterequal", "isinf", "isinff", "isless", "islessequal", "islessgreater", "isnan", "isnanf", "isnormal",
+	    "isordered", "isunordered", "jn", "jnf", "labs", "ldexp", "ldexpf", "length", "length_squared", "lgamma",
+	    "lgammaf", "llabs", "llmax", "llmin", "llrint", "llrintf", "llround", "llroundf", "log", "logb", "logbf",
+	    "logf", "lrint", "lrintf", "lround", "lroundf", "madhi", "madsat", "max", "min", "mix", "modf", "modff",
+	    "mulhi", "nan", "nanf", "nearbyint", "nearbyintf", "nextafter", "nextafterf", "norm", "normalize", "normcdf",
+	    "normcdff", "normcdfinv", "normcdfinvf", "normf", "popcount", "pow", "powf", "powi", "powif", "powr", "rcbrt",
+	    "rcbrtf", "reduce", "reflect", "refract", "remainder", "remainderf", "remquo", "remquof", "reverse_bits",
+	    "rhadd", "rhypot", "rhypotf", "rint", "rintf", "rnorm", "rnormf", "rotate", "round", "roundf", "rsqrt",
+	    "rsqrtf", "saturate", "scalbln", "scalblnf", "scalbn", "scalbnf", "select", "sign", "signbit", "signbitf",
+	    "sin", "sincos", "sincosf", "sincospi", "sincospif", "sinf", "sinh", "sinhf", "sinpi", "sinpif", "smoothstep",
+	    "sqrt", "sqrtf", "step", "subsat", "tan", "tanf", "tanh", "tanhf", "tanpi", "tanpif", "tgamma", "tgammaf",
+	    "transpose", "trunc", "truncf", "ullmax", "ullmin", "umax", "umin", "yn", "ynf"};
+	return words.contains(name);
 }
 
+/// The name of a function in the generated source: the one the user gave it, as far as possible. No reserved name ends
+/// with `_kernel`; `ModuleEmitter::instance` numbers the functions whose names become the same.
 std::string identifier(std::string_view name) {
 	std::string result;
 	for (char c : name) {
 		const bool valid = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 		result += valid ? c : '_';
 	}
-	if (result.empty() || (result[0] >= '0' && result[0] <= '9')) {
+	// no name starts with a digit, and those that start with `_` belong to the compiler
+	if (result.empty() || result[0] == '_' || (result[0] >= '0' && result[0] <= '9')) {
 		result.insert(0, "k_");
 	}
 	if (isReservedName(result)) {
