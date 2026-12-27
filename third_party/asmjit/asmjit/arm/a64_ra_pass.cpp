@@ -375,6 +375,25 @@ Error RACFGBuilder::on_instruction(InstNode* inst, InstControlFlow& control_type
 // a64::RACFGBuilder - OnInvoke
 // ============================
 
+// [Nautilus] Extends an immediate argument to the 64 bits of its register.
+static Error extend_imm_arg(TypeId type_id, Imm& imm) noexcept {
+  switch (type_id) {
+    case TypeId::kInt8  : imm.sign_extend_int8(); break;
+    case TypeId::kUInt8 : imm.zero_extend_uint8(); break;
+    case TypeId::kInt16 : imm.sign_extend_int16(); break;
+    case TypeId::kUInt16: imm.zero_extend_uint16(); break;
+    case TypeId::kInt32 : imm.sign_extend_int32(); break;
+    case TypeId::kUInt32: imm.zero_extend_uint32(); break;
+    case TypeId::kInt64 :
+    case TypeId::kUInt64: break;
+
+    default:
+      return make_error(Error::kInvalidAssignment);
+  }
+
+  return Error::kOk;
+}
+
 Error RACFGBuilder::on_before_invoke(InvokeNode* invoke_node) {
   const FuncDetail& fd = invoke_node->detail();
   uint32_t arg_count = invoke_node->arg_count();
@@ -415,9 +434,11 @@ Error RACFGBuilder::on_before_invoke(InvokeNode* invoke_node) {
       }
       else if (op.is_imm()) {
         if (arg.is_reg()) {
-          Reg reg;
-          ASMJIT_PROPAGATE(move_imm_to_reg_arg(invoke_node, arg, op.as<Imm>(), Out(reg)));
-          invoke_node->_args[arg_index][value_index] = reg;
+          // [Nautilus] Stays an immediate, which `emit_pre_call()` moves into the register of the argument: a virtual
+          // register would be allocated only to be moved there.
+          if (RegUtils::group_of(arg.reg_type()) != RegGroup::kGp) {
+            return make_error(Error::kInvalidAssignment);
+          }
         }
         else {
           ASMJIT_PROPAGATE(move_imm_to_stack_arg(invoke_node, arg, op.as<Imm>()));
@@ -534,6 +555,9 @@ Error RACFGBuilder::on_invoke(InvokeNode* invoke_node, RAInstBuilder& ib) {
           }
         }
       }
+      else if (op.is_imm() && arg.is_reg()) {
+        ib.add_call_imm_arg(RegGroup::kGp, arg.reg_id()); // [Nautilus]
+      }
     }
   }
 
@@ -564,10 +588,11 @@ Error RACFGBuilder::on_invoke(InvokeNode* invoke_node, RAInstBuilder& ib) {
   }
 
   // Setup clobbered registers.
-  ib._clobbered[0] = (axl::trailing_bits_run<RegMask>(_pass._phys_reg_count.get(RegGroup(0))) & ~fd.preserved_regs(RegGroup(0))) | axl::bit_mask<RegMask>(Gp::kIdLr);
-  ib._clobbered[1] = axl::trailing_bits_run<RegMask>(_pass._phys_reg_count.get(RegGroup(1))) & ~fd.preserved_regs(RegGroup(1));
-  ib._clobbered[2] = axl::trailing_bits_run<RegMask>(_pass._phys_reg_count.get(RegGroup(2))) & ~fd.preserved_regs(RegGroup(2));
-  ib._clobbered[3] = axl::trailing_bits_run<RegMask>(_pass._phys_reg_count.get(RegGroup(3))) & ~fd.preserved_regs(RegGroup(3));
+  // [Nautilus] (`|=`: the registers of immediate arguments are in already)
+  ib._clobbered[0] |= (axl::trailing_bits_run<RegMask>(_pass._phys_reg_count.get(RegGroup(0))) & ~fd.preserved_regs(RegGroup(0))) | axl::bit_mask<RegMask>(Gp::kIdLr);
+  ib._clobbered[1] |= axl::trailing_bits_run<RegMask>(_pass._phys_reg_count.get(RegGroup(1))) & ~fd.preserved_regs(RegGroup(1));
+  ib._clobbered[2] |= axl::trailing_bits_run<RegMask>(_pass._phys_reg_count.get(RegGroup(2))) & ~fd.preserved_regs(RegGroup(2));
+  ib._clobbered[3] |= axl::trailing_bits_run<RegMask>(_pass._phys_reg_count.get(RegGroup(3))) & ~fd.preserved_regs(RegGroup(3));
 
   return Error::kOk;
 }
@@ -580,23 +605,9 @@ Error RACFGBuilder::move_imm_to_reg_arg(InvokeNode* invoke_node, const FuncValue
   ASMJIT_ASSERT(arg.is_reg());
 
   Imm imm(imm_);
-  TypeId type_id = TypeId::kVoid;
+  ASMJIT_PROPAGATE(extend_imm_arg(arg.type_id(), imm));
 
-  switch (arg.type_id()) {
-    case TypeId::kInt8  : type_id = TypeId::kUInt64; imm.sign_extend_int8(); break;
-    case TypeId::kUInt8 : type_id = TypeId::kUInt64; imm.zero_extend_uint8(); break;
-    case TypeId::kInt16 : type_id = TypeId::kUInt64; imm.sign_extend_int16(); break;
-    case TypeId::kUInt16: type_id = TypeId::kUInt64; imm.zero_extend_uint16(); break;
-    case TypeId::kInt32 : type_id = TypeId::kUInt64; imm.sign_extend_int32(); break;
-    case TypeId::kUInt32: type_id = TypeId::kUInt64; imm.zero_extend_uint32(); break;
-    case TypeId::kInt64 : type_id = TypeId::kUInt64; break;
-    case TypeId::kUInt64: type_id = TypeId::kUInt64; break;
-
-    default:
-      return make_error(Error::kInvalidAssignment);
-  }
-
-  ASMJIT_PROPAGATE(cc()._new_reg(out, type_id, nullptr));
+  ASMJIT_PROPAGATE(cc()._new_reg(out, TypeId::kUInt64, nullptr));
   cc().virt_reg_by_id(out->id())->set_weight(BaseRAPass::kCallArgWeight);
   return cc().mov(out->as<Gp>(), imm);
 }
@@ -956,7 +967,19 @@ Error ARMRAPass::emit_jump(const Label& label) {
 }
 
 Error ARMRAPass::emit_pre_call(InvokeNode* invoke_node) {
-  axl::maybe_unused(invoke_node);
+  // [Nautilus] Move the immediate arguments into their registers.
+  for (uint32_t arg_index = 0, arg_count = invoke_node->arg_count(); arg_index < arg_count; arg_index++) {
+    const FuncValuePack& arg_pack = invoke_node->detail().arg_pack(arg_index);
+    for (uint32_t value_index = 0; value_index < Globals::kMaxValuePack && arg_pack[value_index]; value_index++) {
+      const Operand& op = invoke_node->arg(arg_index, value_index);
+      if (op.is_imm() && arg_pack[value_index].is_reg()) {
+        Imm imm(op.as<Imm>());
+        ASMJIT_PROPAGATE(extend_imm_arg(arg_pack[value_index].type_id(), imm));
+        ASMJIT_PROPAGATE(cc().mov(x(arg_pack[value_index].reg_id()), imm));
+      }
+    }
+  }
+
   return Error::kOk;
 }
 

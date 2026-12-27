@@ -417,6 +417,17 @@ public:
     }
   }
 
+  //! [Nautilus] Reserves the register of an argument that is an immediate: `emit_pre_call()` writes it right before the
+  //! call, after the registers that the call uses or clobbers have been moved out of the way.
+  inline void add_call_imm_arg(RegGroup group, uint32_t use_id) noexcept {
+    ASMJIT_ASSERT(use_id != Reg::kIdBad);
+
+    _used[group] |= axl::bit_mask<RegMask>(use_id);
+    _clobbered[group] |= axl::bit_mask<RegMask>(use_id);
+    _stats.make_fixed(group);
+    _stats.make_used(group);
+  }
+
   [[nodiscard]]
   Error add_call_ret(RAWorkReg* work_reg, uint32_t out_id) noexcept {
     ASMJIT_ASSERT(out_id != Reg::kIdBad);

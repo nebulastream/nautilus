@@ -319,9 +319,6 @@ public:
   Error move_vec_to_ptr(InvokeNode* invoke_node, const FuncValue& arg, const Vec& src, Out<Reg> out);
 
   [[nodiscard]]
-  Error move_imm_to_reg_arg(InvokeNode* invoke_node, const FuncValue& arg, const Imm& imm_, Out<Reg> out);
-
-  [[nodiscard]]
   Error move_imm_to_stack_arg(InvokeNode* invoke_node, const FuncValue& arg, const Imm& imm_);
 
   [[nodiscard]]
@@ -857,9 +854,11 @@ Error RACFGBuilder::on_before_invoke(InvokeNode* invoke_node) {
       }
       else if (op.is_imm()) {
         if (arg.is_reg()) {
-          Reg reg;
-          ASMJIT_PROPAGATE(move_imm_to_reg_arg(invoke_node, arg, op.as<Imm>(), Out(reg)));
-          invoke_node->_args[arg_index][value_index] = reg;
+          // [Nautilus] Stays an immediate, which `emit_pre_call()` moves into the register of the argument: a virtual
+          // register would be allocated only to be moved there.
+          if (RegUtils::group_of(arg.reg_type()) != RegGroup::kGp) {
+            return make_error(Error::kInvalidAssignment);
+          }
         }
         else {
           ASMJIT_PROPAGATE(move_imm_to_stack_arg(invoke_node, arg, op.as<Imm>()));
@@ -980,6 +979,9 @@ Error RACFGBuilder::on_invoke(InvokeNode* invoke_node, RAInstBuilder& ib) {
           }
         }
       }
+      else if (op.is_imm() && arg.is_reg()) {
+        ib.add_call_imm_arg(RegGroup::kGp, arg.reg_id()); // [Nautilus]
+      }
     }
   }
 
@@ -1016,7 +1018,8 @@ Error RACFGBuilder::on_invoke(InvokeNode* invoke_node, RAInstBuilder& ib) {
 
   // Setup clobbered registers.
   for (RegGroup group : axl::enumerate(RegGroup::kMaxVirt)) {
-    ib._clobbered[group] = axl::trailing_bits_run<RegMask>(_pass._phys_reg_count.get(group)) & ~fd.preserved_regs(group);
+    // [Nautilus] (`|=`: the registers of immediate arguments are in already)
+    ib._clobbered[group] |= axl::trailing_bits_run<RegMask>(_pass._phys_reg_count.get(group)) & ~fd.preserved_regs(group);
   }
 
   return Error::kOk;
@@ -1072,49 +1075,6 @@ Error RACFGBuilder::move_vec_to_ptr(InvokeNode* invoke_node, const FuncValue& ar
   }
 
   return Error::kOk;
-}
-
-// x86::RACFGBuilder - Move Imm to Reg Arg
-// =======================================
-
-Error RACFGBuilder::move_imm_to_reg_arg(InvokeNode* invoke_node, const FuncValue& arg, const Imm& imm_, Out<Reg> out) {
-  axl::maybe_unused(invoke_node);
-  ASMJIT_ASSERT(arg.is_reg());
-
-  Imm imm(imm_);
-  TypeId reg_type_id = TypeId::kUInt32;
-
-  switch (arg.type_id()) {
-    case TypeId::kInt8: imm.sign_extend_int8(); goto MovU32;
-    case TypeId::kUInt8: imm.zero_extend_uint8(); goto MovU32;
-    case TypeId::kInt16: imm.sign_extend_int16(); goto MovU32;
-    case TypeId::kUInt16: imm.zero_extend_uint16(); goto MovU32;
-
-    case TypeId::kInt32:
-    case TypeId::kUInt32:
-MovU32:
-      imm.zero_extend_uint32();
-      break;
-
-    case TypeId::kInt64:
-    case TypeId::kUInt64:
-      // Moving to GPD automatically zero extends in 64-bit mode.
-      if (imm.is_uint32()) {
-        imm.zero_extend_uint32();
-        break;
-      }
-
-      reg_type_id = TypeId::kUInt64;
-      break;
-
-    default:
-      return make_error(Error::kInvalidAssignment);
-  }
-
-  ASMJIT_PROPAGATE(cc()._new_reg(out, reg_type_id, nullptr));
-  cc().virt_reg_by_id(out->id())->set_weight(BaseRAPass::kCallArgWeight);
-
-  return cc().mov(out->as<x86::Gp>(), imm);
 }
 
 // x86::RACFGBuilder - Move Imm to Stack Arg
@@ -1822,7 +1782,51 @@ Error X86RAPass::emit_jump(const Label& label) {
   return cc().jmp(label);
 }
 
+// [Nautilus] Moves an immediate argument into its register, extended as upstream's `move_imm_to_reg_arg()` did for
+// the virtual register it made for the immediate.
+static Error emit_imm_arg(Compiler& cc, const FuncValue& arg, Imm imm) {
+  bool is_64bit = false;
+
+  switch (arg.type_id()) {
+    case TypeId::kInt8: imm.sign_extend_int8(); break;
+    case TypeId::kUInt8: imm.zero_extend_uint8(); break;
+    case TypeId::kInt16: imm.sign_extend_int16(); break;
+    case TypeId::kUInt16: imm.zero_extend_uint16(); break;
+
+    case TypeId::kInt32:
+    case TypeId::kUInt32:
+      break;
+
+    case TypeId::kInt64:
+    case TypeId::kUInt64:
+      // Moving to GPD automatically zero extends in 64-bit mode.
+      is_64bit = !imm.is_uint32();
+      break;
+
+    default:
+      return make_error(Error::kInvalidAssignment);
+  }
+
+  if (is_64bit) {
+    return cc.mov(gpq(arg.reg_id()), imm);
+  }
+
+  imm.zero_extend_uint32();
+  return cc.mov(gpd(arg.reg_id()), imm);
+}
+
 Error X86RAPass::emit_pre_call(InvokeNode* invoke_node) {
+  // [Nautilus] Move the immediate arguments into their registers.
+  for (uint32_t arg_index = 0, arg_count = invoke_node->arg_count(); arg_index < arg_count; arg_index++) {
+    const FuncValuePack& arg_pack = invoke_node->detail().arg_pack(arg_index);
+    for (uint32_t value_index = 0; value_index < Globals::kMaxValuePack && arg_pack[value_index]; value_index++) {
+      const Operand& op = invoke_node->arg(arg_index, value_index);
+      if (op.is_imm() && arg_pack[value_index].is_reg()) {
+        ASMJIT_PROPAGATE(emit_imm_arg(cc(), arg_pack[value_index], op.as<Imm>()));
+      }
+    }
+  }
+
   if (invoke_node->detail().has_var_args() && cc().is_64bit()) {
     const FuncDetail& fd = invoke_node->detail();
     uint32_t arg_count = invoke_node->arg_count();
