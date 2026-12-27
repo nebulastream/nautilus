@@ -23,6 +23,8 @@
 //                 data/<category>/llvm-ir/<name>.ll if there is such a file, and with mlir.enableIntrinsics=false the
 //                 one in <name>.no-intrinsics.ll
 //
+// Several functions that share their checks run on the same stages with forEachStage.
+//
 // See nautilus/test/README.md for which kind of test to write when.
 
 #include "ExecutionTest.hpp"
@@ -114,23 +116,6 @@ private:
 	std::unique_ptr<State> state_;
 };
 
-/// What runProgram knows of the types of a program. The rest is not a template, which keeps the tests fast to compile.
-struct ProgramStages {
-	std::string name;
-	const ProgramOptions& options;
-	/// Traces the function.
-	std::function<void()> wrapper;
-	/// Runs the body on an engine: that of a backend, or the interpreter.
-	std::function<void(engine::NautilusEngine&, const std::string& stage)> onEngine;
-	/// Runs the body on the reference evaluator.
-	std::function<void(EvaluatedProgram&)> onEvaluator;
-	/// Compiles the function; returns the file with the LLVM IR of it.
-	std::function<std::string(engine::NautilusEngine&)> llvmIr;
-};
-
-/// Runs every stage, each in a section.
-void runStages(const ProgramStages& stages);
-
 } // namespace details
 
 /// The `f` of a PROGRAM_TEST.
@@ -174,6 +159,78 @@ private:
 	Call call_, interpreter_;
 };
 
+namespace details {
+
+template <typename R, typename... Args>
+std::type_identity<ProgramFunction<engine::details::raw_return_type_t<R>(Args...)>>
+    programFunctionOf(std::function<R(val<Args>...)>);
+
+/// ProgramFunction<...> of a function, a function pointer or a std::function on vals.
+template <typename F>
+using ProgramFunctionOf = typename decltype(programFunctionOf(std::function {std::declval<F>()}))::type;
+
+} // namespace details
+
+/// Where functions run: the interpreter, the reference evaluator or a backend. It is a class like the engine, not a
+/// template, so a body that takes a Stage& is compiled once for all of them.
+class Stage {
+public:
+	/// On @p engine, that of a backend or the interpreter, which has to outlive the stage.
+	Stage(std::string name, engine::NautilusEngine& engine) : name_(std::move(name)), engine_(&engine) {
+	}
+	/// On the reference evaluator.
+	Stage() : name_("evaluator") {
+	}
+
+	/// "interpreter", "evaluator" or the name of a backend.
+	const std::string& name() const {
+		return name_;
+	}
+
+	/// Compiles a function; the result is the `f` of a PROGRAM_TEST.
+	template <typename F>
+	details::ProgramFunctionOf<F> registerFunction(F function) {
+		return registerAs(std::type_identity<details::ProgramFunctionOf<F>> {}, std::move(function));
+	}
+
+private:
+	template <typename R, typename... Args, typename F>
+	ProgramFunction<R(Args...)> registerAs(std::type_identity<ProgramFunction<R(Args...)>>, F function) {
+		const auto interpreter = [function](Args... args) -> R {
+			auto engine = makeEngine("interpreter");
+			return engine.registerFunction(function)(args...);
+		};
+#ifdef ENABLE_TRACING
+		if (engine_ == nullptr) {
+			auto program =
+			    std::make_shared<details::EvaluatedProgram>(engine::details::createFunctionWrapper(function));
+			return {name_,
+			        [program](Args... args) -> R {
+				        const std::array<uint64_t, sizeof...(Args)> bits {details::toBits(args)...};
+				        return details::fromBits<R>(program->call(bits));
+			        },
+			        interpreter};
+		}
+#endif
+		auto compiled =
+		    std::make_shared<decltype(engine_->registerFunction(function))>(engine_->registerFunction(function));
+		return {name_, [compiled](Args... args) -> R { return (*compiled)(args...); }, interpreter};
+	}
+
+	std::string name_;
+	engine::NautilusEngine* engine_ = nullptr;
+};
+
+/// Runs `body(stage)` on the stages of a PROGRAM_TEST that run code. For several functions that share their checks,
+/// such as the instances of a template for every type:
+///
+///   forEachStage([](Stage& stage) {
+///   	auto f = stage.registerFunction(add<int8_t>);
+///   	auto g = stage.registerFunction(add<int16_t>);
+///   	...
+///   });
+void forEachStage(const std::function<void(Stage&)>& body, const ProgramOptions& options = {});
+
 /// Inputs for ProgramFunction::matchesInterpreter.
 inline const std::vector<std::tuple<int32_t>> someInts {-7, 0, 1, 2, 5, 10, 42, 100};
 inline const std::vector<std::tuple<int32_t>> smallInts {0, 1, 2, 3, 7, 10};
@@ -193,39 +250,29 @@ std::vector<RegisteredProgram>& registeredPrograms();
 
 namespace details {
 
-template <typename R, typename... Args>
-std::type_identity<ProgramFunction<engine::details::raw_return_type_t<R>(Args...)>>
-    programFunctionOf(std::function<R(val<Args>...)>);
+/// What runProgram knows of the types of a program. The rest is not a template, which keeps the tests fast to compile.
+struct ProgramStages {
+	std::string name;
+	const ProgramOptions& options;
+	/// Runs the body on a stage.
+	std::function<void(Stage&)> onStage;
+	/// Traces the function.
+	std::function<void()> wrapper = {};
+	/// Compiles the function; returns the file with the LLVM IR of it.
+	std::function<std::string(engine::NautilusEngine&)> llvmIr = {};
+};
 
-/// ProgramFunction<...> of a function, a function pointer or a std::function on vals.
-template <typename F>
-using ProgramFunctionOf = typename decltype(programFunctionOf(std::function {std::declval<F>()}))::type;
+/// Runs every stage, each in a section.
+void runStages(const ProgramStages& stages);
 
-template <typename R, typename... Args, typename F, typename Body>
-void runProgram(std::type_identity<ProgramFunction<R(Args...)>>, const std::string& name, const ProgramOptions& options,
-                const F& function, const Body& body) {
-	auto interpreterEngine = makeEngine("interpreter");
-	auto interpreted = interpreterEngine.registerFunction(function);
-	const std::function<R(Args...)> interpreter = [&](Args... args) -> R {
-		return interpreted(args...);
-	};
-	ProgramStages stages {
-	    .name = name, .options = options, .wrapper = {}, .onEngine = {}, .onEvaluator = {}, .llvmIr = {}};
-	stages.onEngine = [&](engine::NautilusEngine& engine, const std::string& stage) {
-		auto compiled = engine.registerFunction(function);
-		ProgramFunction<R(Args...)> f(stage, [&](Args... args) -> R { return compiled(args...); }, interpreter);
-		body(f);
-	};
+template <typename F, typename Body>
+void runProgram(const std::string& name, const ProgramOptions& options, const F& function, const Body& body) {
+	ProgramStages stages {.name = name, .options = options, .onStage = [&](Stage& stage) {
+		                      auto f = stage.registerFunction(function);
+		                      body(f);
+	                      }};
 #ifdef ENABLE_TRACING
 	stages.wrapper = engine::details::createFunctionWrapper(function);
-	stages.onEvaluator = [&](EvaluatedProgram& program) {
-		const auto call = [&](Args... args) -> R {
-			const std::array<uint64_t, sizeof...(Args)> bits {toBits(args)...};
-			return fromBits<R>(program.call(bits));
-		};
-		ProgramFunction<R(Args...)> f("evaluator", call, interpreter);
-		body(f);
-	};
 	stages.llvmIr = [&](engine::NautilusEngine& engine) {
 		return std::string(
 		    engine.registerFunction(function).getExecutable()->getGeneratedFile("after_llvm_generation"));
@@ -235,14 +282,10 @@ void runProgram(std::type_identity<ProgramFunction<R(Args...)>>, const std::stri
 }
 
 struct ProgramRegistration {
-	template <typename R, typename... Args, typename F>
-	ProgramRegistration(std::string name, F function, void (*body)(ProgramFunction<R(Args...)>&)) {
+	template <typename F>
+	ProgramRegistration(std::string name, F function, void (*body)(ProgramFunctionOf<F>&)) {
 		registeredPrograms().push_back({std::move(name), [function, body](engine::NautilusEngine& engine) {
-			                                auto compiled = engine.registerFunction(function);
-			                                const auto call = [&](Args... args) -> R {
-				                                return compiled(args...);
-			                                };
-			                                ProgramFunction<R(Args...)> f("engine", call, call);
+			                                auto f = Stage("engine", engine).registerFunction(function);
 			                                body(f);
 		                                }});
 	}
@@ -257,7 +300,7 @@ struct ProgramRegistration {
 template <typename F, typename Body>
 void checkProgram(const std::string& name, const F& function, const Body& body, const ProgramOptions& options = {}) {
 	DYNAMIC_SECTION(name) {
-		details::runProgram(std::type_identity<details::ProgramFunctionOf<F>> {}, name, options, function, body);
+		details::runProgram(name, options, function, body);
 	}
 }
 
@@ -277,9 +320,8 @@ void checkProgramsOn(const std::string& category, engine::NautilusEngine& engine
 	static void ID(ID##Function& f);                                                                                   \
 	static const ::nautilus::testing::details::ProgramRegistration ID##Registration(NAME, __VA_ARGS__, &ID);           \
 	TEST_CASE(NAME, "[program]") {                                                                                     \
-		::nautilus::testing::details::runProgram(std::type_identity<ID##Function> {}, NAME,                            \
-		                                         ::nautilus::testing::ProgramOptions NAUTILUS_UNPARENTHESIZE OPTIONS,  \
-		                                         __VA_ARGS__, &ID);                                                    \
+		::nautilus::testing::details::runProgram(                                                                      \
+		    NAME, ::nautilus::testing::ProgramOptions NAUTILUS_UNPARENTHESIZE OPTIONS, __VA_ARGS__, &ID);              \
 	}                                                                                                                  \
 	static void ID([[maybe_unused]] ID##Function& f)
 #define NAUTILUS_PROGRAM_TEST_WITH_ID(ID, NAME, OPTIONS, ...) NAUTILUS_PROGRAM_TEST(ID, NAME, OPTIONS, __VA_ARGS__)

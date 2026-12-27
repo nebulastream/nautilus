@@ -5,7 +5,7 @@
 // common type, of the other signedness, wider than the value, floating point, bool. Whether the conversion is done in
 // C++ or traced does not change a value, so each expression is evaluated in six forms that all must agree.
 
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
@@ -261,10 +261,10 @@ std::vector<T> inputValues(Inputs kind) {
 /// Compiles the six forms of every operation of `Ops` applied to `val<T>` and the literal `K` of type `L` and compares
 /// them with plain C++ for each input.
 template <typename T, typename L, L K, typename Ops, unsigned Forms = RightForms | LeftForms>
-void checkLiteral(engine::NautilusEngine& engine, Inputs inputs = Inputs::Any) {
+void checkLiteral(testing::Stage& stage, Inputs inputs = Inputs::Any) {
 	using Kern = Kernel<T, L, K, Ops, Forms>;
 	using Out = typename Kern::Out;
-	auto f = engine.registerFunction(&Kern::traced);
+	auto f = stage.registerFunction(&Kern::traced);
 	for (T x : inputValues<T>(inputs)) {
 		std::array<Out, Kern::slots> got {};
 		std::array<Out, Kern::slots> want {};
@@ -288,198 +288,198 @@ constexpr uint64_t U64Max = std::numeric_limits<uint64_t>::max();
 // A literal of another type than the value: the operator converts both to the common type. The literal is converted in
 // C++ where that is exact for every value of its type.
 TEST_CASE("Literal operands: integral literals of every width and signedness") {
-	nautilus::testing::forEachBackend([](engine::NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		SECTION("int8_t") {
 			// 300 does not fit the value type, and neither does -1 fit an unsigned one
-			checkLiteral<int8_t, int, 300, Basic>(engine);
-			checkLiteral<int8_t, int, -1, Basic>(engine);
-			checkLiteral<int8_t, uint8_t, 255, Basic>(engine);
-			checkLiteral<int8_t, uint32_t, 4000000000u, Basic>(engine);
-			checkLiteral<int8_t, int64_t, -5000000000LL, Basic>(engine);
-			checkLiteral<int8_t, int, 0x0f0, Bits>(engine);
+			checkLiteral<int8_t, int, 300, Basic>(stage);
+			checkLiteral<int8_t, int, -1, Basic>(stage);
+			checkLiteral<int8_t, uint8_t, 255, Basic>(stage);
+			checkLiteral<int8_t, uint32_t, 4000000000u, Basic>(stage);
+			checkLiteral<int8_t, int64_t, -5000000000LL, Basic>(stage);
+			checkLiteral<int8_t, int, 0x0f0, Bits>(stage);
 		}
 		SECTION("uint8_t") {
-			checkLiteral<uint8_t, int, -1, Basic>(engine);
-			checkLiteral<uint8_t, int, 511, Basic>(engine);
-			checkLiteral<uint8_t, int8_t, -128, Basic>(engine);
-			checkLiteral<uint8_t, uint64_t, U64Max, Basic>(engine);
-			checkLiteral<uint8_t, int, 0x1ff, Bits>(engine);
+			checkLiteral<uint8_t, int, -1, Basic>(stage);
+			checkLiteral<uint8_t, int, 511, Basic>(stage);
+			checkLiteral<uint8_t, int8_t, -128, Basic>(stage);
+			checkLiteral<uint8_t, uint64_t, U64Max, Basic>(stage);
+			checkLiteral<uint8_t, int, 0x1ff, Bits>(stage);
 		}
 		SECTION("int16_t and uint16_t") {
-			checkLiteral<int16_t, uint16_t, 65535, Basic>(engine);
-			checkLiteral<int16_t, int, -70000, Basic>(engine);
-			checkLiteral<uint16_t, int16_t, -2, Basic>(engine);
-			checkLiteral<uint16_t, uint32_t, 4294967295u, Basic>(engine);
-			checkLiteral<uint16_t, int, -70000, Bits>(engine);
+			checkLiteral<int16_t, uint16_t, 65535, Basic>(stage);
+			checkLiteral<int16_t, int, -70000, Basic>(stage);
+			checkLiteral<uint16_t, int16_t, -2, Basic>(stage);
+			checkLiteral<uint16_t, uint32_t, 4294967295u, Basic>(stage);
+			checkLiteral<uint16_t, int, -70000, Bits>(stage);
 		}
 		SECTION("int32_t") {
 			// int32_t against uint32_t: the value is converted to the literal's unsigned type
-			checkLiteral<int32_t, uint32_t, 4000000000u, Basic>(engine);
-			checkLiteral<int32_t, uint32_t, 1u, Basic>(engine);
-			checkLiteral<int32_t, int8_t, -128, Basic>(engine);
-			checkLiteral<int32_t, uint8_t, 255, Basic>(engine);
-			checkLiteral<int32_t, int64_t, 5000000000LL, Basic>(engine);
-			checkLiteral<int32_t, uint64_t, U64Max, Basic>(engine);
-			checkLiteral<int32_t, int, -1, Bits>(engine);
+			checkLiteral<int32_t, uint32_t, 4000000000u, Basic>(stage);
+			checkLiteral<int32_t, uint32_t, 1u, Basic>(stage);
+			checkLiteral<int32_t, int8_t, -128, Basic>(stage);
+			checkLiteral<int32_t, uint8_t, 255, Basic>(stage);
+			checkLiteral<int32_t, int64_t, 5000000000LL, Basic>(stage);
+			checkLiteral<int32_t, uint64_t, U64Max, Basic>(stage);
+			checkLiteral<int32_t, int, -1, Bits>(stage);
 		}
 		SECTION("uint32_t") {
 			// `u < -1` converts -1 to 4294967295
-			checkLiteral<uint32_t, int, -1, Basic>(engine);
-			checkLiteral<uint32_t, int, -5, Basic>(engine);
-			checkLiteral<uint32_t, int8_t, -128, Basic>(engine);
-			checkLiteral<uint32_t, int16_t, -32768, Basic>(engine);
-			checkLiteral<uint32_t, int64_t, -1, Basic>(engine);
-			checkLiteral<uint32_t, int64_t, 5000000000LL, Basic>(engine);
-			checkLiteral<uint32_t, int, -1, Bits>(engine);
+			checkLiteral<uint32_t, int, -1, Basic>(stage);
+			checkLiteral<uint32_t, int, -5, Basic>(stage);
+			checkLiteral<uint32_t, int8_t, -128, Basic>(stage);
+			checkLiteral<uint32_t, int16_t, -32768, Basic>(stage);
+			checkLiteral<uint32_t, int64_t, -1, Basic>(stage);
+			checkLiteral<uint32_t, int64_t, 5000000000LL, Basic>(stage);
+			checkLiteral<uint32_t, int, -1, Bits>(stage);
 		}
 		SECTION("int64_t") {
-			checkLiteral<int64_t, int, 3, Basic>(engine);
-			checkLiteral<int64_t, int, -1, Basic>(engine);
-			checkLiteral<int64_t, uint32_t, 4294967295u, Basic>(engine);
-			checkLiteral<int64_t, uint64_t, U64Max, Basic>(engine);
-			checkLiteral<int64_t, uint64_t, 9223372036854775808ull, Basic>(engine);
-			checkLiteral<int64_t, int8_t, -128, Basic>(engine);
-			checkLiteral<int64_t, uint64_t, 0x00ff00ff00ff00ffull, Bits>(engine);
+			checkLiteral<int64_t, int, 3, Basic>(stage);
+			checkLiteral<int64_t, int, -1, Basic>(stage);
+			checkLiteral<int64_t, uint32_t, 4294967295u, Basic>(stage);
+			checkLiteral<int64_t, uint64_t, U64Max, Basic>(stage);
+			checkLiteral<int64_t, uint64_t, 9223372036854775808ull, Basic>(stage);
+			checkLiteral<int64_t, int8_t, -128, Basic>(stage);
+			checkLiteral<int64_t, uint64_t, 0x00ff00ff00ff00ffull, Bits>(stage);
 		}
 		SECTION("uint64_t") {
-			checkLiteral<uint64_t, int, -1, Basic>(engine);
-			checkLiteral<uint64_t, int, 7, Basic>(engine);
-			checkLiteral<uint64_t, int64_t, -5000000000LL, Basic>(engine);
-			checkLiteral<uint64_t, int8_t, -128, Basic>(engine);
-			checkLiteral<uint64_t, uint32_t, 4294967295u, Basic>(engine);
-			checkLiteral<uint64_t, int, -1, Bits>(engine);
+			checkLiteral<uint64_t, int, -1, Basic>(stage);
+			checkLiteral<uint64_t, int, 7, Basic>(stage);
+			checkLiteral<uint64_t, int64_t, -5000000000LL, Basic>(stage);
+			checkLiteral<uint64_t, int8_t, -128, Basic>(stage);
+			checkLiteral<uint64_t, uint32_t, 4294967295u, Basic>(stage);
+			checkLiteral<uint64_t, int, -1, Bits>(stage);
 		}
 		SECTION("bool literals") {
-			checkLiteral<int32_t, bool, true, Basic>(engine);
-			checkLiteral<uint64_t, bool, true, Basic>(engine);
-			checkLiteral<int8_t, bool, false, Basic>(engine);
-			checkLiteral<int32_t, bool, true, Bits>(engine);
+			checkLiteral<int32_t, bool, true, Basic>(stage);
+			checkLiteral<uint64_t, bool, true, Basic>(stage);
+			checkLiteral<int8_t, bool, false, Basic>(stage);
+			checkLiteral<int32_t, bool, true, Bits>(stage);
 		}
 	});
 }
 
 TEST_CASE("Literal operands: division and modulo") {
-	nautilus::testing::forEachBackend([](engine::NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// the divisor is never 0, the dividend never -1 together with the smallest value
-		checkLiteral<int32_t, int, 7, DivideAndModulo>(engine, Inputs::NonZero);
-		checkLiteral<int32_t, int, -3, DivideAndModulo>(engine, Inputs::NonZero);
-		checkLiteral<int8_t, int, 300, DivideAndModulo>(engine, Inputs::NonZero);
-		checkLiteral<uint32_t, int, -3, DivideAndModulo>(engine, Inputs::NonZero);
-		checkLiteral<uint32_t, int64_t, -3, DivideAndModulo>(engine, Inputs::NonZero);
-		checkLiteral<uint64_t, int, -7, DivideAndModulo>(engine, Inputs::NonZero);
-		checkLiteral<int64_t, uint32_t, 4000000000u, DivideAndModulo>(engine, Inputs::NonZero);
-		checkLiteral<int64_t, uint64_t, 9223372036854775809ull, DivideAndModulo>(engine, Inputs::NonZero);
-		checkLiteral<uint8_t, int8_t, -128, DivideAndModulo>(engine, Inputs::NonZero);
+		checkLiteral<int32_t, int, 7, DivideAndModulo>(stage, Inputs::NonZero);
+		checkLiteral<int32_t, int, -3, DivideAndModulo>(stage, Inputs::NonZero);
+		checkLiteral<int8_t, int, 300, DivideAndModulo>(stage, Inputs::NonZero);
+		checkLiteral<uint32_t, int, -3, DivideAndModulo>(stage, Inputs::NonZero);
+		checkLiteral<uint32_t, int64_t, -3, DivideAndModulo>(stage, Inputs::NonZero);
+		checkLiteral<uint64_t, int, -7, DivideAndModulo>(stage, Inputs::NonZero);
+		checkLiteral<int64_t, uint32_t, 4000000000u, DivideAndModulo>(stage, Inputs::NonZero);
+		checkLiteral<int64_t, uint64_t, 9223372036854775809ull, DivideAndModulo>(stage, Inputs::NonZero);
+		checkLiteral<uint8_t, int8_t, -128, DivideAndModulo>(stage, Inputs::NonZero);
 	});
 }
 
 TEST_CASE("Literal operands: shifts") {
-	nautilus::testing::forEachBackend([](engine::NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// the shifted value is the val, with literal shift amounts of other types than the value. The result has the
 		// type of the shifted value, promoted, and wraps at its width: the amount is masked, whatever its type is.
-		checkLiteral<int32_t, int, 3, ShiftRight, RightForms>(engine);
-		checkLiteral<int32_t, int, 3, ShiftLeft, RightForms>(engine);
-		checkLiteral<int32_t, int, 31, Shifts, RightForms>(engine);
-		checkLiteral<int32_t, uint8_t, 31, ShiftRight, RightForms>(engine);
-		checkLiteral<int32_t, uint8_t, 31, ShiftLeft, RightForms>(engine);
-		checkLiteral<uint32_t, int8_t, 1, ShiftRight, RightForms>(engine);
-		checkLiteral<uint32_t, int8_t, 1, ShiftLeft, RightForms>(engine);
-		checkLiteral<uint32_t, int, 17, Shifts, RightForms>(engine);
-		checkLiteral<int64_t, int, 63, ShiftRight, RightForms>(engine);
-		checkLiteral<int64_t, int, 63, ShiftLeft, RightForms>(engine);
-		checkLiteral<int64_t, uint32_t, 40, ShiftRight, RightForms>(engine);
-		checkLiteral<int64_t, uint32_t, 40, ShiftLeft, RightForms>(engine);
-		checkLiteral<uint64_t, uint8_t, 7, ShiftRight, RightForms>(engine);
-		checkLiteral<uint64_t, uint8_t, 7, ShiftLeft, RightForms>(engine);
-		checkLiteral<int8_t, int, 7, ShiftRight, RightForms>(engine);
-		checkLiteral<int8_t, int, 7, ShiftLeft, RightForms>(engine);
-		checkLiteral<int16_t, int, 9, Shifts, RightForms>(engine);
-		checkLiteral<uint16_t, uint8_t, 15, Shifts, RightForms>(engine);
+		checkLiteral<int32_t, int, 3, ShiftRight, RightForms>(stage);
+		checkLiteral<int32_t, int, 3, ShiftLeft, RightForms>(stage);
+		checkLiteral<int32_t, int, 31, Shifts, RightForms>(stage);
+		checkLiteral<int32_t, uint8_t, 31, ShiftRight, RightForms>(stage);
+		checkLiteral<int32_t, uint8_t, 31, ShiftLeft, RightForms>(stage);
+		checkLiteral<uint32_t, int8_t, 1, ShiftRight, RightForms>(stage);
+		checkLiteral<uint32_t, int8_t, 1, ShiftLeft, RightForms>(stage);
+		checkLiteral<uint32_t, int, 17, Shifts, RightForms>(stage);
+		checkLiteral<int64_t, int, 63, ShiftRight, RightForms>(stage);
+		checkLiteral<int64_t, int, 63, ShiftLeft, RightForms>(stage);
+		checkLiteral<int64_t, uint32_t, 40, ShiftRight, RightForms>(stage);
+		checkLiteral<int64_t, uint32_t, 40, ShiftLeft, RightForms>(stage);
+		checkLiteral<uint64_t, uint8_t, 7, ShiftRight, RightForms>(stage);
+		checkLiteral<uint64_t, uint8_t, 7, ShiftLeft, RightForms>(stage);
+		checkLiteral<int8_t, int, 7, ShiftRight, RightForms>(stage);
+		checkLiteral<int8_t, int, 7, ShiftLeft, RightForms>(stage);
+		checkLiteral<int16_t, int, 9, Shifts, RightForms>(stage);
+		checkLiteral<uint16_t, uint8_t, 15, Shifts, RightForms>(stage);
 		// a shift amount wider than the shifted value: the result still has the type of the shifted value
-		checkLiteral<int32_t, int64_t, 3, Shifts, RightForms>(engine);
-		checkLiteral<int32_t, int64_t, 31, Shifts, RightForms>(engine);
-		checkLiteral<int32_t, uint64_t, 5, Shifts, RightForms>(engine);
-		checkLiteral<uint32_t, int64_t, 1, Shifts, RightForms>(engine);
-		checkLiteral<uint32_t, uint64_t, 31, Shifts, RightForms>(engine);
-		checkLiteral<uint8_t, int, 3, Shifts, RightForms>(engine);
-		checkLiteral<uint8_t, int64_t, 7, Shifts, RightForms>(engine);
-		checkLiteral<int8_t, int64_t, 6, Shifts, RightForms>(engine);
-		checkLiteral<int8_t, int, 7, Shifts, RightForms>(engine);
-		checkLiteral<int16_t, int64_t, 15, Shifts, RightForms>(engine);
-		checkLiteral<uint16_t, int, 12, Shifts, RightForms>(engine);
+		checkLiteral<int32_t, int64_t, 3, Shifts, RightForms>(stage);
+		checkLiteral<int32_t, int64_t, 31, Shifts, RightForms>(stage);
+		checkLiteral<int32_t, uint64_t, 5, Shifts, RightForms>(stage);
+		checkLiteral<uint32_t, int64_t, 1, Shifts, RightForms>(stage);
+		checkLiteral<uint32_t, uint64_t, 31, Shifts, RightForms>(stage);
+		checkLiteral<uint8_t, int, 3, Shifts, RightForms>(stage);
+		checkLiteral<uint8_t, int64_t, 7, Shifts, RightForms>(stage);
+		checkLiteral<int8_t, int64_t, 6, Shifts, RightForms>(stage);
+		checkLiteral<int8_t, int, 7, Shifts, RightForms>(stage);
+		checkLiteral<int16_t, int64_t, 15, Shifts, RightForms>(stage);
+		checkLiteral<uint16_t, int, 12, Shifts, RightForms>(stage);
 		// ... and the val is the shift amount
-		checkLiteral<int32_t, int, 3, Shifts, LeftForms>(engine, Inputs::SmallNonNegative);
-		checkLiteral<uint8_t, uint8_t, 255, Shifts, LeftForms>(engine, Inputs::SmallNonNegative);
-		checkLiteral<int8_t, int, -5, Shifts, LeftForms>(engine, Inputs::SmallNonNegative);
-		checkLiteral<uint32_t, int, 1000, Shifts, LeftForms>(engine, Inputs::SmallNonNegative);
-		checkLiteral<int64_t, uint64_t, 0x8000000000000000ull, Shifts, LeftForms>(engine, Inputs::SmallNonNegative);
+		checkLiteral<int32_t, int, 3, Shifts, LeftForms>(stage, Inputs::SmallNonNegative);
+		checkLiteral<uint8_t, uint8_t, 255, Shifts, LeftForms>(stage, Inputs::SmallNonNegative);
+		checkLiteral<int8_t, int, -5, Shifts, LeftForms>(stage, Inputs::SmallNonNegative);
+		checkLiteral<uint32_t, int, 1000, Shifts, LeftForms>(stage, Inputs::SmallNonNegative);
+		checkLiteral<int64_t, uint64_t, 0x8000000000000000ull, Shifts, LeftForms>(stage, Inputs::SmallNonNegative);
 		// the amount (the val) wider than the literal that is shifted
-		checkLiteral<int64_t, int, 3, Shifts, LeftForms>(engine, Inputs::SmallNonNegative);
-		checkLiteral<int64_t, uint8_t, 200, Shifts, LeftForms>(engine, Inputs::SmallNonNegative);
-		checkLiteral<int32_t, int8_t, -3, Shifts, LeftForms>(engine, Inputs::SmallNonNegative);
+		checkLiteral<int64_t, int, 3, Shifts, LeftForms>(stage, Inputs::SmallNonNegative);
+		checkLiteral<int64_t, uint8_t, 200, Shifts, LeftForms>(stage, Inputs::SmallNonNegative);
+		checkLiteral<int32_t, int8_t, -3, Shifts, LeftForms>(stage, Inputs::SmallNonNegative);
 	});
 }
 
 // An integer that a floating-point type cannot represent keeps its CAST; the others are converted in C++. Both must
 // give the value C++ gives.
 TEST_CASE("Literal operands: floating point") {
-	nautilus::testing::forEachBackend([](engine::NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		SECTION("float") {
-			checkLiteral<float, int, 3, Basic>(engine);
-			checkLiteral<float, int, 16777217, Basic>(engine);
-			checkLiteral<float, int, -2147483647 - 1, Basic>(engine);
-			checkLiteral<float, int16_t, -3, Basic>(engine);
-			checkLiteral<float, uint8_t, 200, Basic>(engine);
-			checkLiteral<float, uint32_t, 4294967295u, Basic>(engine);
-			checkLiteral<float, int64_t, 9007199254740993LL, Basic>(engine);
-			checkLiteral<float, uint64_t, U64Max, Basic>(engine);
-			checkLiteral<float, bool, true, Basic>(engine);
-			checkLiteral<float, double, 1.5, Basic>(engine);
-			checkLiteral<float, double, 0.1, Basic>(engine);
-			checkLiteral<float, double, 1.0e30, Basic>(engine);
-			checkLiteral<float, int, 7, Divide>(engine, Inputs::NonZero);
-			checkLiteral<float, double, 0.1, Divide>(engine, Inputs::NonZero);
+			checkLiteral<float, int, 3, Basic>(stage);
+			checkLiteral<float, int, 16777217, Basic>(stage);
+			checkLiteral<float, int, -2147483647 - 1, Basic>(stage);
+			checkLiteral<float, int16_t, -3, Basic>(stage);
+			checkLiteral<float, uint8_t, 200, Basic>(stage);
+			checkLiteral<float, uint32_t, 4294967295u, Basic>(stage);
+			checkLiteral<float, int64_t, 9007199254740993LL, Basic>(stage);
+			checkLiteral<float, uint64_t, U64Max, Basic>(stage);
+			checkLiteral<float, bool, true, Basic>(stage);
+			checkLiteral<float, double, 1.5, Basic>(stage);
+			checkLiteral<float, double, 0.1, Basic>(stage);
+			checkLiteral<float, double, 1.0e30, Basic>(stage);
+			checkLiteral<float, int, 7, Divide>(stage, Inputs::NonZero);
+			checkLiteral<float, double, 0.1, Divide>(stage, Inputs::NonZero);
 		}
 		SECTION("double") {
-			checkLiteral<double, int, 3, Basic>(engine);
-			checkLiteral<double, uint32_t, 4000000000u, Basic>(engine);
-			checkLiteral<double, int64_t, 9007199254740993LL, Basic>(engine);
-			checkLiteral<double, int64_t, -9007199254740993LL, Basic>(engine);
-			checkLiteral<double, uint64_t, U64Max, Basic>(engine);
-			checkLiteral<double, uint64_t, 9223372036854775809ull, Basic>(engine);
-			checkLiteral<double, float, 0.1f, Basic>(engine);
-			checkLiteral<double, float, -16777217.0f, Basic>(engine);
-			checkLiteral<double, bool, true, Basic>(engine);
-			checkLiteral<double, uint8_t, 255, Divide>(engine, Inputs::NonZero);
-			checkLiteral<double, float, 0.1f, Divide>(engine, Inputs::NonZero);
+			checkLiteral<double, int, 3, Basic>(stage);
+			checkLiteral<double, uint32_t, 4000000000u, Basic>(stage);
+			checkLiteral<double, int64_t, 9007199254740993LL, Basic>(stage);
+			checkLiteral<double, int64_t, -9007199254740993LL, Basic>(stage);
+			checkLiteral<double, uint64_t, U64Max, Basic>(stage);
+			checkLiteral<double, uint64_t, 9223372036854775809ull, Basic>(stage);
+			checkLiteral<double, float, 0.1f, Basic>(stage);
+			checkLiteral<double, float, -16777217.0f, Basic>(stage);
+			checkLiteral<double, bool, true, Basic>(stage);
+			checkLiteral<double, uint8_t, 255, Divide>(stage, Inputs::NonZero);
+			checkLiteral<double, float, 0.1f, Divide>(stage, Inputs::NonZero);
 		}
 		SECTION("an integral value against a floating-point literal") {
-			checkLiteral<int32_t, double, 2.5, Basic>(engine);
-			checkLiteral<int32_t, float, 0.1f, Basic>(engine);
-			checkLiteral<int64_t, float, 0.5f, Basic>(engine);
-			checkLiteral<int64_t, double, 1.0e10, Basic>(engine);
-			checkLiteral<uint8_t, double, 0.5, Basic>(engine);
-			checkLiteral<uint64_t, double, 3.0, Basic>(engine);
-			checkLiteral<int8_t, float, -2.5f, Divide>(engine, Inputs::NonZero);
+			checkLiteral<int32_t, double, 2.5, Basic>(stage);
+			checkLiteral<int32_t, float, 0.1f, Basic>(stage);
+			checkLiteral<int64_t, float, 0.5f, Basic>(stage);
+			checkLiteral<int64_t, double, 1.0e10, Basic>(stage);
+			checkLiteral<uint8_t, double, 0.5, Basic>(stage);
+			checkLiteral<uint64_t, double, 3.0, Basic>(stage);
+			checkLiteral<int8_t, float, -2.5f, Divide>(stage, Inputs::NonZero);
 		}
 	});
 }
 
 // The folding is an option; the unfolded traces must compute the same values.
 TEST_CASE("Literal operands: without static constant folding") {
-	nautilus::testing::forEachBackend(
-	    [](engine::NautilusEngine& engine) {
-		    checkLiteral<int8_t, int, 300, Basic>(engine);
-		    checkLiteral<uint32_t, int, -1, Basic>(engine);
-		    checkLiteral<int64_t, uint64_t, U64Max, Basic>(engine);
-		    checkLiteral<uint64_t, int8_t, -128, Basic>(engine);
-		    checkLiteral<float, int, 16777217, Basic>(engine);
-		    checkLiteral<double, uint64_t, U64Max, Basic>(engine);
-		    checkLiteral<int32_t, uint8_t, 31, ShiftRight, RightForms>(engine);
-		    checkLiteral<int32_t, uint8_t, 31, ShiftLeft, RightForms>(engine);
-		    checkLiteral<int32_t, int64_t, 3, Shifts, RightForms>(engine);
+	testing::forEachStage(
+	    [](testing::Stage& stage) {
+		    checkLiteral<int8_t, int, 300, Basic>(stage);
+		    checkLiteral<uint32_t, int, -1, Basic>(stage);
+		    checkLiteral<int64_t, uint64_t, U64Max, Basic>(stage);
+		    checkLiteral<uint64_t, int8_t, -128, Basic>(stage);
+		    checkLiteral<float, int, 16777217, Basic>(stage);
+		    checkLiteral<double, uint64_t, U64Max, Basic>(stage);
+		    checkLiteral<int32_t, uint8_t, 31, ShiftRight, RightForms>(stage);
+		    checkLiteral<int32_t, uint8_t, 31, ShiftLeft, RightForms>(stage);
+		    checkLiteral<int32_t, int64_t, 3, Shifts, RightForms>(stage);
 	    },
-	    true, [](engine::Options& options) { options.setOption("engine.foldStaticConstants", false); });
+	    {.tweak = [](engine::Options& options) { options.setOption("engine.foldStaticConstants", false); }});
 }
 
 // A static_val that changes between the uses (a loop counter) is the operand of each use with its current value.
@@ -533,9 +533,9 @@ uint32_t accumulateUnsignedNative(uint32_t x) {
 } // namespace
 
 TEST_CASE("Literal operands: static_val loop counters") {
-	nautilus::testing::forEachBackend([](engine::NautilusEngine& engine) {
-		auto f = engine.registerFunction(accumulateWithStaticCounter);
-		auto g = engine.registerFunction(accumulateUnsignedWithStaticCounter);
+	testing::forEachStage([](testing::Stage& stage) {
+		auto f = stage.registerFunction(accumulateWithStaticCounter);
+		auto g = stage.registerFunction(accumulateUnsignedWithStaticCounter);
 		for (int64_t x : {int64_t(0), int64_t(1), int64_t(-1), int64_t(1234567890123), int64_t(-987654321)}) {
 			INFO("x = " << x);
 			CHECK(f(x) == accumulateNative(x));

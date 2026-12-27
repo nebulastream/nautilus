@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/control_flow.hpp"
 #include "nautilus/static.hpp"
@@ -66,12 +66,12 @@ val<T> exchanged(val<T> x, val<T> y) {
 
 template <typename T>
 void checkIndependent(T first, T second) {
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		CHECK(engine.registerFunction(firstAfterSwap<T>)(first, second) == second);
-		CHECK(engine.registerFunction(secondAfterSwap<T>)(first, second) == first);
-		CHECK(engine.registerFunction(movedThenSourceAssigned<T>)(first, second) == first);
-		CHECK(engine.registerFunction(movedThenAssigned<T>)(first, second) == first);
-		CHECK(engine.registerFunction(exchanged<T>)(first, second) == first);
+	testing::forEachStage([&](testing::Stage& stage) {
+		CHECK(stage.registerFunction(firstAfterSwap<T>)(first, second) == second);
+		CHECK(stage.registerFunction(secondAfterSwap<T>)(first, second) == first);
+		CHECK(stage.registerFunction(movedThenSourceAssigned<T>)(first, second) == first);
+		CHECK(stage.registerFunction(movedThenAssigned<T>)(first, second) == first);
+		CHECK(stage.registerFunction(exchanged<T>)(first, second) == first);
 	});
 }
 
@@ -94,15 +94,15 @@ TEST_CASE("A moved val<T*> is independent of its source", "[aliasing]") {
 }
 
 TEST_CASE("A moved val<enum> is independent of its source", "[aliasing]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto swapped = engine.registerFunction(+[](val<Color> x, val<Color> y) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto swapped = stage.registerFunction(+[](val<Color> x, val<Color> y) {
 			std::swap(x, y);
 			return static_cast<val<int32_t>>(x) * 10 + static_cast<val<int32_t>>(y);
 		});
 		CHECK(swapped(Color::Red, Color::Green) == 90);
 		CHECK(swapped(Color::Green, Color::Red) == 9);
 
-		auto moved = engine.registerFunction(+[](val<Color> x) {
+		auto moved = stage.registerFunction(+[](val<Color> x) {
 			val<Color> y = std::move(x);
 			x = Color::Red;
 			return static_cast<val<int32_t>>(y);
@@ -111,44 +111,52 @@ TEST_CASE("A moved val<enum> is independent of its source", "[aliasing]") {
 	});
 }
 
-TEST_CASE("A moved val<struct> is independent of its source", "[aliasing]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto swapped = engine.registerFunction(+[](val<int32_t> x, val<int32_t> y) {
-			val<Pair> first;
-			first.set(&Pair::a, x);
-			first.set(&Pair::b, x + 1);
-			val<Pair> second;
-			second.set(&Pair::a, y);
-			second.set(&Pair::b, y + 1);
-			std::swap(first, second);
-			return val<int32_t>(first.get(&Pair::a)) * 1000 + val<int32_t>(first.get(&Pair::b)) * 100 +
-			       val<int32_t>(second.get(&Pair::a)) * 10 + val<int32_t>(second.get(&Pair::b));
-		});
-		CHECK(swapped(2, 7) == 7823);
-	});
+namespace {
+
+auto movedStruct(val<int32_t> x, val<int32_t> y) {
+	val<Pair> first;
+	first.set(&Pair::a, x);
+	first.set(&Pair::b, x + 1);
+	val<Pair> second;
+	second.set(&Pair::a, y);
+	second.set(&Pair::b, y + 1);
+	std::swap(first, second);
+	return val<int32_t>(first.get(&Pair::a)) * 1000 + val<int32_t>(first.get(&Pair::b)) * 100 +
+	       val<int32_t>(second.get(&Pair::a)) * 10 + val<int32_t>(second.get(&Pair::b));
 }
 
-TEST_CASE("std::swap of loop-carried vals", "[aliasing]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto fibonacci = engine.registerFunction(+[](val<int32_t> n) {
-			val<int32_t> a = 0;
-			val<int32_t> b = 1;
-			for (val<int32_t> i = 0; i < n; i = i + 1) {
-				a = a + b;
-				std::swap(a, b);
-			}
-			return a;
-		});
-		CHECK(fibonacci(0) == 0);
-		CHECK(fibonacci(1) == 1);
-		CHECK(fibonacci(10) == 55);
-	});
+} // namespace
+
+// A moved val<struct> is independent of its source.
+PROGRAM_TEST("val-aliasing-tests/movedStruct", movedStruct) {
+	CHECK(f(2, 7) == 7823);
+}
+
+namespace {
+
+auto swapLoopCarried(val<int32_t> n) {
+	val<int32_t> a = 0;
+	val<int32_t> b = 1;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		a = a + b;
+		std::swap(a, b);
+	}
+	return a;
+}
+
+} // namespace
+
+// Std::swap of loop-carried vals.
+PROGRAM_TEST("val-aliasing-tests/swapLoopCarried", swapLoopCarried) {
+	CHECK(f(0) == 0);
+	CHECK(f(1) == 1);
+	CHECK(f(10) == 55);
 }
 
 TEST_CASE("Growing a vector of vals", "[aliasing]") {
 	// a reallocation moves every element from one call site
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto grown = engine.registerFunction(+[](val<int64_t> x) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto grown = stage.registerFunction(+[](val<int64_t> x) {
 			std::vector<val<int64_t>> values;
 			for (static_val<int> i = 0; i < 9; ++i) {
 				values.push_back(x + i);
@@ -164,9 +172,9 @@ TEST_CASE("Growing a vector of vals", "[aliasing]") {
 }
 
 TEST_CASE("A vector of vals with enough capacity grows in a construct", "[aliasing]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// without the `reserve` the vector moves its elements in the body, where the new ones must not leave it
-		auto pushInArm = engine.registerFunction(+[](val<int32_t> n) {
+		auto pushInArm = stage.registerFunction(+[](val<int32_t> n) {
 			std::vector<val<int32_t>> values;
 			values.reserve(2);
 			values.push_back(n + 1);
@@ -183,7 +191,7 @@ TEST_CASE("A vector of vals with enough capacity grows in a construct", "[aliasi
 }
 
 TEST_CASE("Standard algorithms that move vals", "[aliasing]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		auto digits = [](const auto& values) {
 			val<int32_t> result = 0;
 			for (static_val<size_t> i = 0; i < values.size(); ++i) {
@@ -196,14 +204,14 @@ TEST_CASE("Standard algorithms that move vals", "[aliasing]") {
 			std::reverse(values.begin(), values.end());
 			return digits(values);
 		};
-		CHECK(engine.registerFunction(reversed)(1) == 4321);
+		CHECK(stage.registerFunction(reversed)(1) == 4321);
 
 		std::function<val<int32_t>(val<int32_t>)> rotated = [&](val<int32_t> x) {
 			std::array<val<int32_t>, 4> values {x, x + 1, x + 2, x + 3};
 			std::rotate(values.begin(), values.begin() + 1, values.end());
 			return digits(values);
 		};
-		CHECK(engine.registerFunction(rotated)(1) == 2341);
+		CHECK(stage.registerFunction(rotated)(1) == 2341);
 
 		std::function<val<int32_t>(val<int32_t>)> inserted = [&](val<int32_t> x) {
 			std::vector<val<int32_t>> values {x, x + 1, x + 2};
@@ -212,28 +220,28 @@ TEST_CASE("Standard algorithms that move vals", "[aliasing]") {
 			values.erase(values.begin() + 1);
 			return digits(values);
 		};
-		CHECK(engine.registerFunction(inserted)(1) == 923);
+		CHECK(stage.registerFunction(inserted)(1) == 923);
 	});
 }
 
 TEST_CASE("A cast pointer is independent of its source", "[aliasing]") {
 	std::array<int32_t, 8> data {0, 1, 2, 3, 4, 5, 6, 7};
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto castAdvanced = engine.registerFunction(+[](val<int32_t*> p) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto castAdvanced = stage.registerFunction(+[](val<int32_t*> p) {
 			auto bytes = static_cast<val<uint8_t*>>(p);
 			bytes += 4;
 			return val<int32_t>(*p) * 10 + val<int32_t>(*static_cast<val<int32_t*>>(bytes));
 		});
 		CHECK(castAdvanced(&data[2]) == 23);
 
-		auto voidAssigned = engine.registerFunction(+[](val<int32_t*> p, val<int32_t*> q) {
+		auto voidAssigned = stage.registerFunction(+[](val<int32_t*> p, val<int32_t*> q) {
 			val<void*> erased = p;
 			erased = q;
 			return val<int32_t>(*p) * 10 + val<int32_t>(*static_cast<val<int32_t*>>(erased));
 		});
 		CHECK(voidAssigned(&data[2], &data[5]) == 25);
 
-		auto constAdvanced = engine.registerFunction(+[](val<int32_t*> p) {
+		auto constAdvanced = stage.registerFunction(+[](val<int32_t*> p) {
 			val<int32_t> sum = 0;
 			val<const int32_t*> cursor = p;
 			for (val<int32_t> i = 0; i < 4; i = i + 1) {
@@ -244,7 +252,7 @@ TEST_CASE("A cast pointer is independent of its source", "[aliasing]") {
 		});
 		CHECK(constAdvanced(&data[1]) == 101);
 
-		auto sourceAssigned = engine.registerFunction(+[](val<int32_t*> p, val<int32_t*> q) {
+		auto sourceAssigned = stage.registerFunction(+[](val<int32_t*> p, val<int32_t*> q) {
 			val<const int32_t*> view = p;
 			p = q;
 			return val<int32_t>(*view);
@@ -256,8 +264,8 @@ TEST_CASE("A cast pointer is independent of its source", "[aliasing]") {
 TEST_CASE("A list walk through a cast pointer", "[aliasing]") {
 	Node last {20, nullptr};
 	Node first {10, &last};
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto sum = engine.registerFunction(+[](val<Node*> list) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto sum = stage.registerFunction(+[](val<Node*> list) {
 			val<void*> cursor = list;
 			val<int32_t> result = 0;
 			while (cursor != nullptr) {

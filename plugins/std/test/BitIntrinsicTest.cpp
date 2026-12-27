@@ -166,9 +166,9 @@ PROGRAM_TEST("bit/rotr64", rotr64Function) {
 }
 
 TEST_CASE("rotl and rotr are inverses", "[std][intrinsic]") {
-	forEachBackend([](engine::NautilusEngine& engine) {
-		auto left = engine.registerFunction(rotlFunction);
-		auto right = engine.registerFunction(rotrFunction);
+	forEachStage([](Stage& stage) {
+		auto left = stage.registerFunction(rotlFunction);
+		auto right = stage.registerFunction(rotrFunction);
 		REQUIRE(right(left(0x12345678, 13), 13) == 0x12345678);
 		REQUIRE(left(right(0x12345678, 13), 13) == 0x12345678);
 	});

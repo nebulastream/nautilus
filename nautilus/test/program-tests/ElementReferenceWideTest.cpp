@@ -9,13 +9,13 @@ TEMPLATE_TEST_CASE("Elements: reading operators, 64-bit integers and floating po
 }
 
 TEMPLATE_TEST_CASE("Elements: shifts of 64-bit elements", "[element]", int64_t, uint64_t) {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		using T = TestType;
 		// the amounts are above the width of an int, and of a type of their own
-		auto left = engine.registerFunction(+[](val<const T*> p, val<const uint8_t*> n) { return p[0] << n[0]; });
-		auto right = engine.registerFunction(+[](val<const T*> p, val<const uint8_t*> n) { return p[0] >> n[0]; });
-		auto literal = engine.registerFunction(+[](val<const uint8_t*> n) { return T(-3) << n[0]; });
-		auto assigned = engine.registerFunction(+[](val<T*> p, val<const uint8_t*> n) {
+		auto left = stage.registerFunction(+[](val<const T*> p, val<const uint8_t*> n) { return p[0] << n[0]; });
+		auto right = stage.registerFunction(+[](val<const T*> p, val<const uint8_t*> n) { return p[0] >> n[0]; });
+		auto literal = stage.registerFunction(+[](val<const uint8_t*> n) { return T(-3) << n[0]; });
+		auto assigned = stage.registerFunction(+[](val<T*> p, val<const uint8_t*> n) {
 			p[0] <<= n[0];
 			p[0] >>= 40;
 		});

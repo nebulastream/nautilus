@@ -1,5 +1,5 @@
 #include "EnumTestTypes.hpp"
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_enum.hpp"
@@ -75,7 +75,7 @@ void compareMixedKernel(val<const E*> left, val<const A*> right, val<bool*> resu
 }
 
 template <typename E, typename A, E ENUMERATOR>
-void checkMixed(NautilusEngine& engine, const std::vector<E>& enums, const std::vector<A>& integers) {
+void checkMixed(testing::Stage& stage, const std::vector<E>& enums, const std::vector<A>& integers) {
 	std::vector<E> left;
 	std::vector<A> right;
 	std::vector<bool> expected;
@@ -87,7 +87,7 @@ void checkMixed(NautilusEngine& engine, const std::vector<E>& enums, const std::
 		}
 	}
 	std::array<bool, 64 * COMPARISONS> results {};
-	auto function = engine.registerFunction(compareMixedKernel<E, A, ENUMERATOR>);
+	auto function = stage.registerFunction(compareMixedKernel<E, A, ENUMERATOR>);
 	function(left.data(), right.data(), results.data(), static_cast<int32_t>(left.size()));
 	CHECK(std::vector<bool>(results.begin(), results.begin() + static_cast<long>(expected.size())) == expected);
 }
@@ -95,18 +95,18 @@ void checkMixed(NautilusEngine& engine, const std::vector<E>& enums, const std::
 } // namespace
 
 TEST_CASE("An unscoped enum compared with integers", "[enum]") {
-	forEachBackend([](NautilusEngine& engine) {
+	forEachStage([](testing::Stage& stage) {
 		// the enumerator is not converted to the narrow type, which would make it 44
-		checkMixed<Wide, int8_t, WideTop>(engine, {WideNone, WideOne, WideTop, WideMax}, {-128, -1, 0, 1, 44, 127});
-		checkMixed<Wide, uint8_t, WideTop>(engine, {WideNone, WideOne, WideTop, WideMax}, {0, 1, 44, 255});
-		checkMixed<Wide, int64_t, WideMax>(engine, {WideNone, WideOne, WideTop, WideMax},
+		checkMixed<Wide, int8_t, WideTop>(stage, {WideNone, WideOne, WideTop, WideMax}, {-128, -1, 0, 1, 44, 127});
+		checkMixed<Wide, uint8_t, WideTop>(stage, {WideNone, WideOne, WideTop, WideMax}, {0, 1, 44, 255});
+		checkMixed<Wide, int64_t, WideMax>(stage, {WideNone, WideOne, WideTop, WideMax},
 		                                   {INT64_MIN, -1, 0, 300, 65535, 65536 + 300, INT64_MAX});
 		// promoted to int, not converted to the unsigned underlying type: -1 is less than each of the values
-		checkMixed<Loose, int32_t, LooseOne>(engine, {LooseZero, LooseOne, LooseFive}, {INT32_MIN, -1, 0, 1, 5, 6});
-		checkMixed<Loose, uint32_t, LooseOne>(engine, {LooseZero, LooseOne, LooseFive}, {0, 1, 5, 0xFFFFFFFF});
-		checkMixed<Fixed, int16_t, FixedLow>(engine, {FixedLow, FixedZero, FixedHigh}, {-32768, -300, 0, 300, 32767});
+		checkMixed<Loose, int32_t, LooseOne>(stage, {LooseZero, LooseOne, LooseFive}, {INT32_MIN, -1, 0, 1, 5, 6});
+		checkMixed<Loose, uint32_t, LooseOne>(stage, {LooseZero, LooseOne, LooseFive}, {0, 1, 5, 0xFFFFFFFF});
+		checkMixed<Fixed, int16_t, FixedLow>(stage, {FixedLow, FixedZero, FixedHigh}, {-32768, -300, 0, 300, 32767});
 		// an unsigned enum makes the comparison unsigned: -1 equals the largest value
-		checkMixed<Unsigned, int32_t, UnsignedMax>(engine, {UnsignedZero, UnsignedMax}, {INT32_MIN, -1, 0, 1});
+		checkMixed<Unsigned, int32_t, UnsignedMax>(stage, {UnsignedZero, UnsignedMax}, {INT32_MIN, -1, 0, 1});
 	});
 }
 
@@ -165,7 +165,7 @@ void operateKernel(val<const E*> left, val<const E*> right, val<const int16_t*> 
 }
 
 template <typename E, E ENUMERATOR>
-void checkOperations(NautilusEngine& engine, const std::vector<E>& enums) {
+void checkOperations(testing::Stage& stage, const std::vector<E>& enums) {
 	std::vector<E> left;
 	std::vector<E> right;
 	std::vector<int16_t> integers;
@@ -182,7 +182,7 @@ void checkOperations(NautilusEngine& engine, const std::vector<E>& enums) {
 		}
 	}
 	std::vector<int32_t> results(expected.size());
-	auto function = engine.registerFunction(operateKernel<E, ENUMERATOR>);
+	auto function = stage.registerFunction(operateKernel<E, ENUMERATOR>);
 	function(left.data(), right.data(), integers.data(), results.data(), static_cast<int32_t>(left.size()));
 	CHECK(results == expected);
 }
@@ -219,12 +219,12 @@ void elementKernel(val<E*> enums, val<int32_t*> ints, val<int32_t*> results) {
 } // namespace
 
 TEST_CASE("Arithmetic of an unscoped enum", "[enum]") {
-	forEachBackend([](NautilusEngine& engine) {
-		checkOperations<Bits, BitsWrite>(engine, {BitsNone, BitsRead, BitsWrite, BitsHigh, Bits(255)});
-		checkOperations<Fixed, FixedLow>(engine, {FixedLow, FixedZero, FixedHigh});
-		checkOperations<Loose, LooseFive>(engine, {LooseZero, LooseOne, LooseFive});
+	forEachStage([](testing::Stage& stage) {
+		checkOperations<Bits, BitsWrite>(stage, {BitsNone, BitsRead, BitsWrite, BitsHigh, Bits(255)});
+		checkOperations<Fixed, FixedLow>(stage, {FixedLow, FixedZero, FixedHigh});
+		checkOperations<Loose, LooseFive>(stage, {LooseZero, LooseOne, LooseFive});
 
-		auto elements = engine.registerFunction(elementKernel<Bits>);
+		auto elements = stage.registerFunction(elementKernel<Bits>);
 		std::array<Bits, 2> enums {BitsWrite, BitsHigh};
 		std::array<int32_t, 2> ints {2, 200};
 		std::array<int32_t, 9> results {};
@@ -254,8 +254,8 @@ void indexKernel(val<int32_t*> table, val<E> x, val<E*> indices, val<int32_t*> r
 }
 
 template <typename E, E ENUMERATOR>
-void checkIndex(NautilusEngine& engine, E x) {
-	auto function = engine.registerFunction(indexKernel<E, ENUMERATOR>);
+void checkIndex(testing::Stage& stage, E x) {
+	auto function = stage.registerFunction(indexKernel<E, ENUMERATOR>);
 	std::array<int32_t, 41> memory {};
 	for (size_t i = 0; i < memory.size(); ++i) {
 		memory[i] = static_cast<int32_t>(i) * 3;
@@ -275,11 +275,11 @@ enum Offset : int8_t { OffsetBack = -5, OffsetNone = 0, OffsetAhead = 7 };
 } // namespace
 
 TEST_CASE("An unscoped enum as an index", "[enum]") {
-	forEachBackend([](NautilusEngine& engine) {
-		checkIndex<Offset, OffsetAhead>(engine, OffsetBack);
-		checkIndex<Offset, OffsetBack>(engine, OffsetAhead);
-		checkIndex<Bits, BitsWrite>(engine, BitsRead);
-		checkIndex<Loose, LooseOne>(engine, LooseFive);
+	forEachStage([](testing::Stage& stage) {
+		checkIndex<Offset, OffsetAhead>(stage, OffsetBack);
+		checkIndex<Offset, OffsetBack>(stage, OffsetAhead);
+		checkIndex<Bits, BitsWrite>(stage, BitsRead);
+		checkIndex<Loose, LooseOne>(stage, LooseFive);
 	});
 	// not a scoped one
 	STATIC_REQUIRE(!ptr_offset<val<U8>>);

@@ -1,5 +1,5 @@
 #include "EnumTestTypes.hpp"
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/val.hpp"
@@ -72,22 +72,24 @@ void callKernel(val<E> x, val<bool> fail, val<E*> results, val<int64_t*> wide) {
 
 TEMPLATE_TEST_CASE("Calls with val<enum> arguments and results", "[enum]", I8, U8, I16, U16, I32, U32, I64, U64) {
 	using E = TestType;
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto function = engine.registerFunction(callKernel<E>);
-		for (E x : valuesOf<E>()) {
-			std::array<E, 7> results {};
-			std::array<int64_t, 5> wide {};
-			function(x, false, results.data(), wide.data());
-			const E n = next(x);
-			CHECK(results == std::array<E, 7> {n, n, n, Constant<E>, next(n), x, n});
-			CHECK(wide == std::array<int64_t, 5> {static_cast<int64_t>(n), static_cast<int64_t>(x),
-			                                      static_cast<int64_t>(Constant<E>), static_cast<int64_t>(n),
-			                                      static_cast<int64_t>(x)});
-		}
-		std::array<E, 7> results {};
-		std::array<int64_t, 5> wide {};
-		CHECK_THROWS_AS(function(E(0), true, results.data(), wide.data()), std::runtime_error);
-	});
+	testing::forEachStage(
+	    [](testing::Stage& stage) {
+		    auto function = stage.registerFunction(callKernel<E>);
+		    for (E x : valuesOf<E>()) {
+			    std::array<E, 7> results {};
+			    std::array<int64_t, 5> wide {};
+			    function(x, false, results.data(), wide.data());
+			    const E n = next(x);
+			    CHECK(results == std::array<E, 7> {n, n, n, Constant<E>, next(n), x, n});
+			    CHECK(wide == std::array<int64_t, 5> {static_cast<int64_t>(n), static_cast<int64_t>(x),
+			                                          static_cast<int64_t>(Constant<E>), static_cast<int64_t>(n),
+			                                          static_cast<int64_t>(x)});
+		    }
+		    std::array<E, 7> results {};
+		    std::array<int64_t, 5> wide {};
+		    CHECK_THROWS_AS(function(E(0), true, results.data(), wide.data()), std::runtime_error);
+	    },
+	    {.evaluator = false}); // which has no address for a NautilusFunction
 }
 
 } // namespace nautilus::engine

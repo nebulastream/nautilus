@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/select.hpp"
@@ -106,8 +106,8 @@ std::array<T, SLOTS> sameTypeExpected(bool c, T x, T y) {
 
 template <typename T>
 void checkSameType(const std::vector<T>& values) {
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto f = engine.registerFunction(sameTypeKernel<T>);
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto f = stage.registerFunction(sameTypeKernel<T>);
 		for (T x : values) {
 			for (T y : values) {
 				for (bool c : {true, false}) {
@@ -134,18 +134,16 @@ TEMPLATE_TEST_CASE("select: integers", "[select]", char, int8_t, uint8_t, int16_
 	checkSameType<TestType>({TestType {0}, TestType {5}, static_cast<TestType>(-1), Limits::min(), Limits::max()});
 }
 
-TEST_CASE("select: bools", "[select]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(sameTypeKernel<bool>);
-		for (int bits = 0; bits < 8; ++bits) {
-			const bool c = bits & 1;
-			bool in[] = {(bits & 2) != 0, (bits & 4) != 0};
-			std::array<bool, SLOTS> out {};
-			f(c, in, out.data());
-			CAPTURE(c, in[0], in[1]);
-			CHECK(out == sameTypeExpected(c, in[0], in[1]));
-		}
-	});
+// Select: bools.
+PROGRAM_TEST("select-tests/selectBools", sameTypeKernel<bool>) {
+	for (int bits = 0; bits < 8; ++bits) {
+		const bool c = bits & 1;
+		bool in[] = {(bits & 2) != 0, (bits & 4) != 0};
+		std::array<bool, SLOTS> out {};
+		f(c, in, out.data());
+		CAPTURE(c, in[0], in[1]);
+		CHECK(out == sameTypeExpected(c, in[0], in[1]));
+	}
 }
 
 TEST_CASE("select: floats keep every bit", "[select]") {
@@ -210,31 +208,29 @@ constexpr size_t MIXED_SLOTS = 23;
 
 } // namespace
 
-TEST_CASE("select: operands of two types and literals", "[select]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(mixedKernel<val, val<double*>>);
-		for (bool c : {true, false}) {
-			for (int32_t i : {-1, 0, 1, 200, std::numeric_limits<int32_t>::max() - 1}) {
-				const auto i8 = static_cast<int8_t>(i);
-				const auto u8 = static_cast<uint8_t>(i);
-				const auto u = static_cast<uint32_t>(i);
-				const int64_t l = int64_t {i} * 1000;
-				std::array<double, MIXED_SLOTS> got {};
-				std::array<double, MIXED_SLOTS> want {};
-				f(c, i8, u8, i, u, l, 0.25f, -3.75, got.data());
-				mixedKernel<Plain, double*>(c, i8, u8, i, u, l, 0.25f, -3.75, want.data());
-				for (size_t slot = 0; slot < MIXED_SLOTS; ++slot) {
-					CAPTURE(c, i, slot);
-					CHECK(got[slot] == want[slot]);
-				}
+// Select: operands of two types and literals.
+PROGRAM_TEST("select-tests/selectMixedTypes", mixedKernel<val, val<double*>>) {
+	for (bool c : {true, false}) {
+		for (int32_t i : {-1, 0, 1, 200, std::numeric_limits<int32_t>::max() - 1}) {
+			const auto i8 = static_cast<int8_t>(i);
+			const auto u8 = static_cast<uint8_t>(i);
+			const auto u = static_cast<uint32_t>(i);
+			const int64_t l = int64_t {i} * 1000;
+			std::array<double, MIXED_SLOTS> got {};
+			std::array<double, MIXED_SLOTS> want {};
+			f(c, i8, u8, i, u, l, 0.25f, -3.75, got.data());
+			mixedKernel<Plain, double*>(c, i8, u8, i, u, l, 0.25f, -3.75, want.data());
+			for (size_t slot = 0; slot < MIXED_SLOTS; ++slot) {
+				CAPTURE(c, i, slot);
+				CHECK(got[slot] == want[slot]);
 			}
 		}
-	});
+	}
 }
 
 TEST_CASE("select: elements, static values and conditions of other types", "[select]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto elements = engine.registerFunction(+[](val<bool*> flags, val<int32_t*> p, val<int64_t> l) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto elements = stage.registerFunction(+[](val<bool*> flags, val<int32_t*> p, val<int64_t> l) {
 			// the condition is an element too; the elements are loaded, not referred to
 			auto first = select(flags[0], p[0], p[1]);
 			p[0] = 100;
@@ -251,7 +247,7 @@ TEST_CASE("select: elements, static values and conditions of other types", "[sel
 			}
 		}
 
-		auto statics = engine.registerFunction(+[](val<int32_t> x) {
+		auto statics = stage.registerFunction(+[](val<int32_t> x) {
 			val<int64_t> result = 0;
 			for (static_val<int32_t> i = 0; i < 5; ++i) {
 				result = result * 10 + select(x == i, i, 9);
@@ -262,7 +258,7 @@ TEST_CASE("select: elements, static values and conditions of other types", "[sel
 		CHECK(statics(7) == 99999);
 
 		// a native condition is a constant one
-		auto native = engine.registerFunction(
+		auto native = stage.registerFunction(
 		    +[](val<int32_t> x, val<int32_t> y) { return select(true, x, y) * 10 + select(false, x, 4); });
 		CHECK(native(2, 3) == 24);
 	});
@@ -274,8 +270,8 @@ TEST_CASE("select: pointers", "[select]") {
 	std::array<int32_t, 2> data {10, 20};
 	int32_t* p = &data[0];
 	int32_t* q = &data[1];
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto same = engine.registerFunction(+[](val<bool> c, val<int32_t*> a, val<int32_t*> b) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto same = stage.registerFunction(+[](val<bool> c, val<int32_t*> a, val<int32_t*> b) {
 			val<int32_t*> r = select(c, a, b);
 			a = select(c, b, a); // assigned to one of its operands
 			*r = *r + 1;
@@ -288,19 +284,19 @@ TEST_CASE("select: pointers", "[select]") {
 		CHECK(data[1] == 21);
 		data = {10, 20};
 
-		auto constant = engine.registerFunction(+[](val<bool> c, val<const int32_t*> a, val<const int32_t*> b) {
+		auto constant = stage.registerFunction(+[](val<bool> c, val<const int32_t*> a, val<const int32_t*> b) {
 			return select(c, a, b) == select(!c, b, a);
 		});
 		CHECK(constant(true, p, q));
 		CHECK(constant(false, p, q));
 
-		auto erased = engine.registerFunction(
+		auto erased = stage.registerFunction(
 		    +[](val<bool> c, val<void*> a, val<int32_t*> b) { return select(c, a, select(c, nullptr, b)); });
 		CHECK(erased(true, p, q) == p);
 		CHECK(erased(false, p, q) == q);
 		CHECK(erased(true, nullptr, q) == nullptr);
 
-		auto nullable = engine.registerFunction(+[](val<bool> c, val<int32_t*> a, val<int32_t> fallback) {
+		auto nullable = stage.registerFunction(+[](val<bool> c, val<int32_t*> a, val<int32_t> fallback) {
 			val<int32_t*> chosen = select(c, a, nullptr);
 			val<int32_t> result = fallback;
 			if (chosen != nullptr) {
@@ -314,7 +310,7 @@ TEST_CASE("select: pointers", "[select]") {
 
 		// a T* next to a const T*, a raw pointer and an element that is a pointer
 		static const int32_t fixed = 77;
-		auto mixed = engine.registerFunction(+[](val<bool> c, val<int32_t*> a, val<int32_t**> table) {
+		auto mixed = stage.registerFunction(+[](val<bool> c, val<int32_t*> a, val<int32_t**> table) {
 			val<const int32_t*> r = select(c, a, &fixed);
 			return val<int32_t>(*r) * 100 + *select(c, table[0], a);
 		});
@@ -322,7 +318,7 @@ TEST_CASE("select: pointers", "[select]") {
 		CHECK(mixed(true, p, table.data()) == 1020);
 		CHECK(mixed(false, p, table.data()) == 7710);
 
-		auto base = engine.registerFunction(+[](val<bool> c, val<Derived*> d, val<Base*> b) {
+		auto base = stage.registerFunction(+[](val<bool> c, val<Derived*> d, val<Base*> b) {
 			val<Base*> chosen = select(c, d, b);
 			return val<int32_t>(chosen.get(&Base::a));
 		});
@@ -346,9 +342,9 @@ int32_t countEvaluation(int32_t x) {
 } // namespace
 
 TEST_CASE("select: in loops, branches and as a condition", "[select]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// loop-carried minimum, maximum and the position of the maximum
-		auto extremes = engine.registerFunction(+[](val<int32_t*> p, val<int64_t> n, val<int64_t*> out) {
+		auto extremes = stage.registerFunction(+[](val<int32_t*> p, val<int64_t> n, val<int64_t*> out) {
 			val<int32_t> smallest = std::numeric_limits<int32_t>::max();
 			val<int32_t> largest = std::numeric_limits<int32_t>::min();
 			val<int64_t> position = -1;
@@ -371,13 +367,13 @@ TEST_CASE("select: in loops, branches and as a condition", "[select]") {
 		CHECK(out ==
 		      std::array<int64_t, 3> {std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::min(), -1});
 
-		auto clamp = engine.registerFunction(+[](val<int32_t> x) { return select(x < 0, 0, select(x > 100, 100, x)); });
+		auto clamp = stage.registerFunction(+[](val<int32_t> x) { return select(x < 0, 0, select(x > 100, 100, x)); });
 		for (int32_t x : {-5, 0, 1, 99, 100, 101}) {
 			CHECK(clamp(x) == std::clamp(x, 0, 100));
 		}
 
 		// the condition is used again, by a branch and after it was assigned to
-		auto reused = engine.registerFunction(+[](val<int32_t> x, val<int32_t> y) {
+		auto reused = stage.registerFunction(+[](val<int32_t> x, val<int32_t> y) {
 			val<bool> c = x < y;
 			val<int32_t> result = select(c, x, y);
 			if (c) {
@@ -392,7 +388,7 @@ TEST_CASE("select: in loops, branches and as a condition", "[select]") {
 		CHECK(reused(6, 5) == 54);
 
 		// a select as the condition of a branch
-		auto condition = engine.registerFunction(+[](val<bool> c, val<int32_t> x) {
+		auto condition = stage.registerFunction(+[](val<bool> c, val<int32_t> x) {
 			val<int32_t> result = 1;
 			if (select(c, x > 3, x < 3)) {
 				result = 2;
@@ -407,7 +403,7 @@ TEST_CASE("select: in loops, branches and as a condition", "[select]") {
 		}
 
 		// unlike `?:`, both operands are evaluated
-		auto both = engine.registerFunction(+[](val<bool> c, val<int32_t> x) {
+		auto both = stage.registerFunction(+[](val<bool> c, val<int32_t> x) {
 			return select(c, invoke(countEvaluation, x), invoke(countEvaluation, x + 1));
 		});
 		evaluated = 0;

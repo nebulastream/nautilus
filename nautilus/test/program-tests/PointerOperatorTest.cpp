@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
@@ -92,8 +92,8 @@ template <typename Element, typename Index>
 void checkOffsets() {
 	static Element object {};
 	const auto base = reinterpret_cast<uintptr_t>(&object);
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto function = engine.registerFunction(offsetForms<Element, Index>);
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto function = stage.registerFunction(offsetForms<Element, Index>);
 		for (Index index : indexValues<Index>()) {
 			CAPTURE(sizeof(Element), sizeof(Index), index);
 			std::array<uintptr_t, OffsetForms> out {};
@@ -139,9 +139,9 @@ void stepForms(val<Element*> p, val<uintptr_t*> out) {
 template <typename Element>
 void checkSteps() {
 	static std::array<std::remove_cv_t<Element>, 2> objects {};
-	testing::forEachBackend([&](NautilusEngine& engine) {
+	testing::forEachStage([&](testing::Stage& stage) {
 		std::array<uintptr_t, 10> out {};
-		engine.registerFunction(stepForms<Element>)(objects.data(), out.data());
+		stage.registerFunction(stepForms<Element>)(objects.data(), out.data());
 		const std::array<size_t, 10> counts {1, 1, 2, 1, 1, 0, 2, 4, 1, 1};
 		for (size_t i = 0; i < counts.size(); ++i) {
 			CAPTURE(sizeof(Element), i);
@@ -183,9 +183,9 @@ void checkLiterals() {
 	const std::array<int64_t, 18> counts {-128,        200,         -200,       -300,        -65535, 4000000000,
 	                                      -4000000000, -5000000000, 2147483648, 1,           'a',    5,
 	                                      -3,          -3,          3,          -4000000000, -5,     0};
-	testing::forEachBackend([&](NautilusEngine& engine) {
+	testing::forEachStage([&](testing::Stage& stage) {
 		std::array<uintptr_t, 18> out {};
-		engine.registerFunction(literalForms<Element>)(&object, out.data());
+		stage.registerFunction(literalForms<Element>)(&object, out.data());
 		for (size_t i = 0; i < counts.size(); ++i) {
 			CAPTURE(sizeof(Element), i);
 			CHECK(out[i] == movedBy(&object, static_cast<size_t>(counts[i])));
@@ -197,16 +197,16 @@ template <typename Element>
 void checkDifference() {
 	static std::array<Element, 40> objects {};
 	Element* base = objects.data();
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto difference = engine.registerFunction(+[](val<Element*> p, val<const Element*> q) { return p - q; });
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto difference = stage.registerFunction(+[](val<Element*> p, val<const Element*> q) { return p - q; });
 		std::function<val<std::ptrdiff_t>(val<Element*>)> fromRawOf = [=](val<Element*> p) {
 			return p - base;
 		};
 		std::function<val<std::ptrdiff_t>(val<Element*>)> toRawOf = [=](val<Element*> p) {
 			return static_cast<const Element*>(base) - p;
 		};
-		auto fromRaw = engine.registerFunction(fromRawOf);
-		auto toRaw = engine.registerFunction(toRawOf);
+		auto fromRaw = stage.registerFunction(fromRawOf);
+		auto toRaw = stage.registerFunction(toRawOf);
 		for (std::ptrdiff_t i : {0, 1, 39}) {
 			CAPTURE(sizeof(Element), i);
 			CHECK(difference(base + i, base) == i);
@@ -242,9 +242,8 @@ void checkComparisons() {
 	int32_t objects[3] {};
 	const std::array<void*, 5> pointers {nullptr, &objects[0], &objects[1], &objects[2],
 	                                     reinterpret_cast<void*>(~uintptr_t {0} / 2 - 7)};
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto traced =
-		    engine.registerFunction(+[](val<Left> l, val<Right> r, val<bool*> out) { compareAll(l, r, out); });
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto traced = stage.registerFunction(+[](val<Left> l, val<Right> r, val<bool*> out) { compareAll(l, r, out); });
 		for (void* left : pointers) {
 			for (void* right : pointers) {
 				std::array<bool, 6> out {};
@@ -259,8 +258,8 @@ void checkComparisons() {
 			std::function<void(val<Right>, val<bool*>)> leftKnown = [=](val<Right> r, val<bool*> out) {
 				compareAll(static_cast<Left>(known), r, out);
 			};
-			auto onRight = engine.registerFunction(rightKnown);
-			auto onLeft = engine.registerFunction(leftKnown);
+			auto onRight = stage.registerFunction(rightKnown);
+			auto onLeft = stage.registerFunction(leftKnown);
 			for (void* other : pointers) {
 				std::array<bool, 6> out {};
 				onRight(static_cast<Left>(other), out.data());
@@ -274,8 +273,8 @@ void checkComparisons() {
 
 template <typename Pointer>
 void checkNullComparisons(Pointer nonNull) {
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto function = engine.registerFunction(+[](val<Pointer> p, val<bool*> out) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto function = stage.registerFunction(+[](val<Pointer> p, val<bool*> out) {
 			out[0] = p == nullptr;
 			out[1] = nullptr == p;
 			out[2] = p != nullptr;
@@ -321,8 +320,8 @@ TEST_CASE("Pointers to constants advance by the size of their element", "[pointe
 
 TEST_CASE("Pointers advance by a traced bool", "[pointer]") {
 	std::array<int32_t, 3> data {10, 20, 30};
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto function = engine.registerFunction(+[](val<int32_t*> p, val<bool> one, val<bool*> ones) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto function = stage.registerFunction(+[](val<int32_t*> p, val<bool> one, val<bool*> ones) {
 			val<int32_t> result = p[one] + *(one + p) * 100;
 			p += one;
 			p += ones[0];
@@ -341,8 +340,8 @@ TEST_CASE("Pointers advance by a traced bool", "[pointer]") {
 
 TEST_CASE("A pointer advances by an element of its own array", "[pointer]") {
 	std::array<int32_t, 5> data {3, 11, 22, 33, -2};
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto function = engine.registerFunction(+[](val<int32_t*> p) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto function = stage.registerFunction(+[](val<int32_t*> p) {
 			val<int32_t> result = *(p + p[0]) * 100;
 			result = result + p[p[0]];
 			p += p[0]; // the element is read before the pointer moves
@@ -361,7 +360,7 @@ TEST_CASE("A pointer C++ knows advances by a traced index", "[pointer]") {
 	static_assert(std::is_same_v<decltype(middle + std::declval<val<int8_t>&>()), val<int32_t*>>);
 	static_assert(std::is_same_v<decltype(std::declval<val<uint64_t>>() + constant), val<const int32_t*>>);
 	static_assert(std::is_same_v<decltype(constant - std::declval<const val<int64_t>&>()), val<const int32_t*>>);
-	testing::forEachBackend([&](NautilusEngine& engine) {
+	testing::forEachStage([&](testing::Stage& stage) {
 		std::function<void(val<int8_t>, val<int8_t*>, val<int32_t*>)> forms = [=](val<int8_t> i, val<int8_t*> elements,
 		                                                                          val<int32_t*> out) {
 			out[0] = *(middle + i);
@@ -371,7 +370,7 @@ TEST_CASE("A pointer C++ knows advances by a traced index", "[pointer]") {
 			out[4] = *(elements[0] + middle);
 			out[5] = *(middle - elements[0]);
 		};
-		auto function = engine.registerFunction(forms);
+		auto function = stage.registerFunction(forms);
 		for (int8_t i : {-2, -1, 0, 1, 2}) {
 			std::array<int32_t, 6> out {};
 			function(i, &i, out.data());
@@ -392,24 +391,17 @@ TEST_CASE("Comparisons of pointers with a composite type", "[pointer]") {
 }
 
 TEST_CASE("Addresses are compared as unsigned values", "[pointer]") {
-	std::vector<std::string> backends {"interpreter"};
-#ifdef ENABLE_TRACING
-	std::ranges::copy(testing::availableBackends(), std::back_inserter(backends));
-#endif
 	auto* low = reinterpret_cast<int32_t*>(uintptr_t {8});
 	auto* high = reinterpret_cast<int32_t*>(~uintptr_t {7});
-	for (const auto& backend : backends) {
-		DYNAMIC_SECTION(backend) {
-			auto engine = testing::makeEngine(backend);
-			auto compare = engine.registerFunction(
-			    +[](val<int32_t*> l, val<const int32_t*> r, val<bool*> out) { compareAll(l, r, out); });
-			std::array<bool, 6> out {};
-			compare(low, high, out.data());
-			CHECK(out == expectedComparisons(low, high));
-			compare(high, low, out.data());
-			CHECK(out == expectedComparisons(high, low));
-		}
-	}
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto compare = stage.registerFunction(
+		    +[](val<int32_t*> l, val<const int32_t*> r, val<bool*> out) { compareAll(l, r, out); });
+		std::array<bool, 6> out {};
+		compare(low, high, out.data());
+		CHECK(out == expectedComparisons(low, high));
+		compare(high, low, out.data());
+		CHECK(out == expectedComparisons(high, low));
+	});
 }
 
 TEST_CASE("Comparisons with nullptr", "[pointer]") {
@@ -424,8 +416,8 @@ TEST_CASE("Comparisons with nullptr", "[pointer]") {
 
 TEST_CASE("A comparison with a raw array uses its first element", "[pointer]") {
 	static int32_t array[3] {};
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto isFirst = engine.registerFunction(+[](val<int32_t*> p) { return p == array; });
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto isFirst = stage.registerFunction(+[](val<int32_t*> p) { return p == array; });
 		CHECK(isFirst(array));
 		CHECK_FALSE(isFirst(array + 1));
 	});
@@ -434,29 +426,29 @@ TEST_CASE("A comparison with a raw array uses its first element", "[pointer]") {
 TEST_CASE("Loops that end at a pointer", "[pointer]") {
 	std::array<int16_t, 6> data {1, 2, 3, 4, 5, 6};
 	int16_t* begin = data.data();
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto notEqual = engine.registerFunction(+[](val<const int16_t*> p, val<const int16_t*> end) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto notEqual = stage.registerFunction(+[](val<const int16_t*> p, val<const int16_t*> end) {
 			val<int64_t> result = 0;
 			for (; p != end; ++p) {
 				result = result * 10 + val<int16_t>(*p);
 			}
 			return result;
 		});
-		auto less = engine.registerFunction(+[](val<int16_t*> p, val<const int16_t*> end) {
+		auto less = stage.registerFunction(+[](val<int16_t*> p, val<const int16_t*> end) {
 			val<int64_t> result = 0;
 			while (p < end) {
 				result = result * 10 + val<int16_t>(*p++);
 			}
 			return result;
 		});
-		auto backwards = engine.registerFunction(+[](val<int16_t*> first, val<int16_t*> end) {
+		auto backwards = stage.registerFunction(+[](val<int16_t*> first, val<int16_t*> end) {
 			val<int64_t> result = 0;
 			while (end > first) {
 				result = result * 10 + val<int16_t>(*--end);
 			}
 			return result;
 		});
-		auto everySecond = engine.registerFunction(+[](val<int16_t*> p, val<int32_t> count) {
+		auto everySecond = stage.registerFunction(+[](val<int16_t*> p, val<int32_t> count) {
 			val<int64_t> result = 0;
 			const val<int16_t*> end = p + count;
 			for (; p < end; p += 2) {
@@ -483,15 +475,15 @@ TEST_CASE("Loops that end at a pointer", "[pointer]") {
 			}
 			return result;
 		};
-		CHECK(engine.registerFunction(toKnownEnd)(begin + 3) == 456);
+		CHECK(stage.registerFunction(toKnownEnd)(begin + 3) == 456);
 	});
 }
 
 TEST_CASE("A pointer that changes in a branch", "[pointer]") {
 	std::array<int32_t, 5> data {0, 1, 2, 3, 4};
 	int32_t* middle = &data[2];
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto stepped = engine.registerFunction(+[](val<int32_t*> p, val<int8_t> i) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto stepped = stage.registerFunction(+[](val<int32_t*> p, val<int8_t> i) {
 			const val<int32_t*> original = p;
 			if (i < 0) {
 				p -= i;
@@ -506,7 +498,7 @@ TEST_CASE("A pointer that changes in a branch", "[pointer]") {
 		CHECK(stepped(middle, 0) == 22);
 		CHECK(stepped(middle, 1) == 32);
 
-		auto nullIfOut = engine.registerFunction(+[](val<int32_t*> p, val<int32_t*> end) {
+		auto nullIfOut = stage.registerFunction(+[](val<int32_t*> p, val<int32_t*> end) {
 			++p;
 			if (p >= end) {
 				p = nullptr;
@@ -521,16 +513,16 @@ TEST_CASE("A pointer that changes in a branch", "[pointer]") {
 TEST_CASE("Pointers to pointers", "[pointer]") {
 	std::array<int32_t, 3> first {1, 2, 3};
 	std::array<int32_t, 3> second {4, 5, 6};
-	testing::forEachBackend([&](NautilusEngine& engine) {
+	testing::forEachStage([&](testing::Stage& stage) {
 		std::array<int32_t*, 3> rows {first.data(), second.data(), nullptr};
-		auto element = engine.registerFunction(+[](val<int32_t**> pp, val<int8_t> row, val<int32_t> column) {
+		auto element = stage.registerFunction(+[](val<int32_t**> pp, val<int8_t> row, val<int32_t> column) {
 			val<int32_t*> selected = pp[row];
 			return val<int32_t>(selected[column]);
 		});
 		CHECK(element(rows.data(), 1, 2) == 6);
 		CHECK(element(rows.data() + 1, -1, 0) == 1);
 
-		auto sum = engine.registerFunction(+[](val<int32_t**> pp) {
+		auto sum = stage.registerFunction(+[](val<int32_t**> pp) {
 			val<int32_t> result = 0;
 			while (*pp != nullptr) {
 				val<int32_t*> row = *pp++;
@@ -540,7 +532,7 @@ TEST_CASE("Pointers to pointers", "[pointer]") {
 		});
 		CHECK(sum(rows.data()) == 25);
 
-		auto swapRows = engine.registerFunction(+[](val<int32_t**> pp) {
+		auto swapRows = stage.registerFunction(+[](val<int32_t**> pp) {
 			val<int32_t*> saved = pp[0];
 			pp[0] = pp[1];
 			pp[1] = saved;
@@ -549,7 +541,7 @@ TEST_CASE("Pointers to pointers", "[pointer]") {
 		CHECK(rows == std::array<int32_t*, 3> {second.data(), first.data(), nullptr});
 
 		int32_t** table = rows.data();
-		auto deepest = engine.registerFunction(+[](val<int32_t***> ppp) {
+		auto deepest = stage.registerFunction(+[](val<int32_t***> ppp) {
 			val<int32_t**> pp = *ppp;
 			val<int32_t*> p = pp[1];
 			return val<int32_t>(p[2]);

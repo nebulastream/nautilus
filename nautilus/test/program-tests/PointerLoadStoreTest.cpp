@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_ptr.hpp"
@@ -29,10 +29,10 @@ template <typename T>
 void checkLoadStore(std::initializer_list<T> values) {
 	std::vector<T> storage(2 * Near + 1);
 	T* base = storage.data() + Near;
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto load = engine.registerFunction(+[](val<const T*> p, val<int32_t> i) { return val<T>(p[i]); });
-		auto store = engine.registerFunction(+[](val<T*> p, val<int32_t> i, val<T> value) { p[i] = value; });
-		auto storeAtConstants = engine.registerFunction(+[](val<T*> p, val<T> value) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto load = stage.registerFunction(+[](val<const T*> p, val<int32_t> i) { return val<T>(p[i]); });
+		auto store = stage.registerFunction(+[](val<T*> p, val<int32_t> i, val<T> value) { p[i] = value; });
+		auto storeAtConstants = stage.registerFunction(+[](val<T*> p, val<T> value) {
 			*p = value;
 			p[1] = value;
 			p[-1] = value;
@@ -41,7 +41,7 @@ void checkLoadStore(std::initializer_list<T> values) {
 			p[Near] = value;
 			*(p - Near) = value;
 		});
-		auto loadAtConstants = engine.registerFunction(+[](val<const T*> p, val<T*> out) {
+		auto loadAtConstants = stage.registerFunction(+[](val<const T*> p, val<T*> out) {
 			out[0] = *p;
 			out[1] = p[1];
 			out[2] = p[-1];
@@ -98,8 +98,8 @@ TEMPLATE_TEST_CASE("Loads and stores of floating point values", "[pointer]", flo
 	checkLoadStore<TestType>({TestType(1.5), Limits::lowest(), Limits::infinity(), Limits::denorm_min()});
 
 	// == does not tell -0.0 from 0.0, and no NaN is equal to anything: compare the bits
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto copy = engine.registerFunction(+[](val<TestType*> to, val<const TestType*> from) { *to = *from; });
+	testing::forEachStage([](testing::Stage& stage) {
+		auto copy = stage.registerFunction(+[](val<TestType*> to, val<const TestType*> from) { *to = *from; });
 		for (TestType value : {-TestType(0), Limits::quiet_NaN(), -Limits::quiet_NaN()}) {
 			TestType result = 1;
 			copy(&result, &value);
@@ -111,9 +111,9 @@ TEMPLATE_TEST_CASE("Loads and stores of floating point values", "[pointer]", flo
 TEST_CASE("Loads and stores of bools and pointers", "[pointer]") {
 	std::array<bool, 4> bools {};
 	int32_t object = 0;
-	testing::forEachBackend([&](NautilusEngine& engine) {
+	testing::forEachStage([&](testing::Stage& stage) {
 		bools = {true, false, true, false};
-		auto negate = engine.registerFunction(+[](val<bool*> p, val<int8_t> i) {
+		auto negate = stage.registerFunction(+[](val<bool*> p, val<int8_t> i) {
 			p[i] = !val<bool>(p[i]);
 			*(p + i + 1) = p[i];
 			p[i - 1] = false;
@@ -124,7 +124,7 @@ TEST_CASE("Loads and stores of bools and pointers", "[pointer]") {
 		CHECK(bools == std::array {false, false, false, false});
 
 		std::array<int32_t*, 3> pointers {nullptr, nullptr, nullptr};
-		auto store = engine.registerFunction(+[](val<int32_t**> pp, val<int32_t*> p) {
+		auto store = stage.registerFunction(+[](val<int32_t**> pp, val<int32_t*> p) {
 			*pp = p;
 			pp[1] = pp[0];
 			val<int32_t*> null = nullptr;
@@ -137,9 +137,9 @@ TEST_CASE("Loads and stores of bools and pointers", "[pointer]") {
 }
 
 TEST_CASE("Writes that overlap", "[pointer]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// a store of one width is seen by a load of another at the same address
-		auto bytesOf = engine.registerFunction(+[](val<uint32_t*> word, val<uint32_t> value, val<uint8_t> byte) {
+		auto bytesOf = stage.registerFunction(+[](val<uint32_t*> word, val<uint32_t> value, val<uint8_t> byte) {
 			auto bytes = static_cast<val<uint8_t*>>(word);
 			*word = value;
 			val<uint32_t> before = static_cast<val<uint32_t>>(val<uint8_t>(bytes[1]));
@@ -159,7 +159,7 @@ TEST_CASE("Writes that overlap", "[pointer]") {
 		CHECK(word == expected);
 
 		// two pointers to one address: a store through one is seen through the other
-		auto aliased = engine.registerFunction(+[](val<int32_t*> p, val<int32_t*> q) {
+		auto aliased = stage.registerFunction(+[](val<int32_t*> p, val<int32_t*> q) {
 			*p = 1;
 			*q = 2;
 			val<int32_t> seen = *p;
@@ -172,7 +172,7 @@ TEST_CASE("Writes that overlap", "[pointer]") {
 		CHECK(aliased(&a, &b) == 12);
 
 		// each iteration reads what the previous one wrote
-		auto smear = engine.registerFunction(+[](val<int32_t*> p, val<int32_t> n) {
+		auto smear = stage.registerFunction(+[](val<int32_t*> p, val<int32_t> n) {
 			for (val<int32_t> i = 1; i < n; i = i + 1) {
 				p[i] = p[i - 1] + p[i];
 			}
@@ -193,10 +193,10 @@ TEST_CASE("Offsets that no 32 bit immediate holds", "[pointer]") {
 	}
 	auto* base = static_cast<int32_t*>(memory);
 	int32_t* last = base + Far / 4;
-	testing::forEachBackend([&](NautilusEngine& engine) {
+	testing::forEachStage([&](testing::Stage& stage) {
 		base[0] = 3;
 		last[0] = 4;
-		auto constants = engine.registerFunction(+[](val<int32_t*> first, val<int32_t*> end) {
+		auto constants = stage.registerFunction(+[](val<int32_t*> first, val<int32_t*> end) {
 			val<int32_t> result = val<int32_t>(first[Far / 4]) * 10 + end[-static_cast<int64_t>(Far / 4)];
 			first[Far / 4] = 7;
 			end[-static_cast<int64_t>(Far / 4)] = 8;
@@ -205,7 +205,7 @@ TEST_CASE("Offsets that no 32 bit immediate holds", "[pointer]") {
 		CHECK(constants(base, last) == 43);
 		CHECK(base[0] == 8);
 		CHECK(last[0] == 7);
-		auto traced = engine.registerFunction(+[](val<int32_t*> p, val<uint32_t> i) {
+		auto traced = stage.registerFunction(+[](val<int32_t*> p, val<uint32_t> i) {
 			auto bytes = static_cast<val<uint8_t*>>(p);
 			return val<uint8_t>(*(bytes + i + 9u));
 		});

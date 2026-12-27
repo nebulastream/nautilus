@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/function.hpp"
@@ -284,10 +284,9 @@ size_t branchesOf(Body body) {
 } // namespace
 
 TEST_CASE("Elements: bool operators", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto operators =
-		    engine.registerFunction(&boolOperators<val<bool*>, val<const bool*>, val<bool>, val<int64_t*>>);
-		auto assignments = engine.registerFunction(&boolAssignments<val<bool*>, val<int32_t*>, val<bool>>);
+	testing::forEachStage([](testing::Stage& stage) {
+		auto operators = stage.registerFunction(&boolOperators<val<bool*>, val<const bool*>, val<bool>, val<int64_t*>>);
+		auto assignments = stage.registerFunction(&boolAssignments<val<bool*>, val<int32_t*>, val<bool>>);
 		for (bool a : {false, true}) {
 			for (bool b : {false, true}) {
 				CAPTURE(a, b);
@@ -309,10 +308,10 @@ TEST_CASE("Elements: bool operators", "[element]") {
 }
 
 TEST_CASE("Elements: logical operators", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		const auto check = [&]<int Group>(std::integral_constant<int, Group>) {
 			auto f =
-			    engine.registerFunction(&logicalOperators<Group, val<bool*>, val<double*>, val<bool>, val<int64_t*>>);
+			    stage.registerFunction(&logicalOperators<Group, val<bool*>, val<double*>, val<bool>, val<int64_t*>>);
 			for (double number : {0.0, -0.0, 0.5, std::numeric_limits<double>::quiet_NaN()}) {
 				for (int bits = 0; bits < 8; bits++) {
 					std::array<bool, 2> bools {(bits & 1) != 0, (bits & 2) != 0};
@@ -334,8 +333,8 @@ TEST_CASE("Elements: logical operators", "[element]") {
 }
 
 TEMPLATE_TEST_CASE("Elements: conditions", "[element]", int8_t, uint16_t, int32_t, uint64_t, float, double) {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(&conditions<val<bool*>, val<TestType*>, val<int64_t*>>);
+	testing::forEachStage([](testing::Stage& stage) {
+		auto f = stage.registerFunction(&conditions<val<bool*>, val<TestType*>, val<int64_t*>>);
 		std::vector<TestType> values {TestType(0), TestType(1), std::numeric_limits<TestType>::max()};
 		if constexpr (std::is_floating_point_v<TestType>) {
 			values.insert(values.end(), {TestType(-0.0), std::numeric_limits<TestType>::quiet_NaN(),
@@ -355,58 +354,57 @@ TEMPLATE_TEST_CASE("Elements: conditions", "[element]", int8_t, uint16_t, int32_
 	});
 }
 
-TEST_CASE("Elements: a pointer to pointers", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(
-		    &pointerElements<val<int32_t**>, val<int32_t*>, val<const int32_t*>, val<int32_t>, val<int64_t*>>);
-		const auto run = [](auto&& function, std::array<int32_t, 8>& data, std::array<int64_t, 9>& offsets) {
-			std::array<int32_t*, 9> pointers {&data[0], &data[4], nullptr, nullptr, &data[1],
-			                                  nullptr,  nullptr,  nullptr, &data[1]};
-			Results results {};
-			function(pointers.data(), &data[4], 1, results.data());
-			for (size_t i = 0; i < offsets.size(); i++) {
-				offsets[i] = pointers[i] == nullptr ? -1 : pointers[i] - data.data();
-			}
-			return results;
-		};
-		std::array<int32_t, 8> data {2, 1, 30, 40, 50, 60, 70, 80}, expectedData = data;
-		std::array<int64_t, 9> offsets {}, expectedOffsets {};
-		const auto got = run(f, data, offsets);
-		const auto expected = run(&pointerElements<int32_t**, int32_t*, const int32_t*, int32_t, int64_t*>,
-		                          expectedData, expectedOffsets);
-		CHECK(got == expected);
-		CHECK(data == expectedData);
-		CHECK(offsets == expectedOffsets);
-	});
+// Elements: a pointer to pointers.
+PROGRAM_TEST("element-tests/pointerToPointers",
+             &pointerElements<val<int32_t**>, val<int32_t*>, val<const int32_t*>, val<int32_t>, val<int64_t*>>) {
+	const auto run = [](auto&& function, std::array<int32_t, 8>& data, std::array<int64_t, 9>& offsets) {
+		std::array<int32_t*, 9> pointers {&data[0], &data[4], nullptr, nullptr, &data[1],
+		                                  nullptr,  nullptr,  nullptr, &data[1]};
+		Results results {};
+		function(pointers.data(), &data[4], 1, results.data());
+		for (size_t i = 0; i < offsets.size(); i++) {
+			offsets[i] = pointers[i] == nullptr ? -1 : pointers[i] - data.data();
+		}
+		return results;
+	};
+	std::array<int32_t, 8> data {2, 1, 30, 40, 50, 60, 70, 80}, expectedData = data;
+	std::array<int64_t, 9> offsets {}, expectedOffsets {};
+	const auto got = run(f, data, offsets);
+	const auto expected =
+	    run(&pointerElements<int32_t**, int32_t*, const int32_t*, int32_t, int64_t*>, expectedData, expectedOffsets);
+	CHECK(got == expected);
+	CHECK(data == expectedData);
+	CHECK(offsets == expectedOffsets);
 }
 
-TEST_CASE("Elements: the fields of a linked list", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(sumOfList);
-		Node third {30, nullptr}, second {20, &third}, first {10, &second};
-		CHECK(f(&first) == 60);
-		CHECK(first.value == 20);
-		CHECK(second.value == 40);
-		CHECK(third.value == 61);
-		CHECK(f(nullptr) == 0);
-	});
+// Elements: the fields of a linked list.
+PROGRAM_TEST("element-tests/sumOfList", sumOfList) {
+	Node third {30, nullptr}, second {20, &third}, first {10, &second};
+	CHECK(f(&first) == 60);
+	CHECK(first.value == 20);
+	CHECK(second.value == 40);
+	CHECK(third.value == 61);
+	CHECK(f(nullptr) == 0);
 }
 
-TEST_CASE("Elements: arguments of a call", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(
-		    +[](val<int32_t*> a, val<uint8_t*> b, val<const double*> c, val<bool*> d, val<const int32_t**> e) {
-			    const auto& last = a[1];
-			    return invoke(combine, a[0], b[0], c[0], d[0], e[0]) + invoke(combine, last, b[0], c[0], d[0], e[0]);
-		    });
-		std::array<int32_t, 2> a {7, -3};
-		uint8_t b = 200;
-		double c = 2.5;
-		bool d = true;
-		int32_t pointee = 9;
-		const int32_t* e = &pointee;
-		CHECK(f(a.data(), &b, &c, &d, &e) == combine(a[0], b, c, d, e) + combine(a[1], b, c, d, e));
-	});
+namespace {
+
+auto elementsAsArguments(val<int32_t*> a, val<uint8_t*> b, val<const double*> c, val<bool*> d, val<const int32_t**> e) {
+	const auto& last = a[1];
+	return invoke(combine, a[0], b[0], c[0], d[0], e[0]) + invoke(combine, last, b[0], c[0], d[0], e[0]);
+}
+
+} // namespace
+
+// Elements: arguments of a call.
+PROGRAM_TEST("element-tests/elementsAsArguments", elementsAsArguments) {
+	std::array<int32_t, 2> a {7, -3};
+	uint8_t b = 200;
+	double c = 2.5;
+	bool d = true;
+	int32_t pointee = 9;
+	const int32_t* e = &pointee;
+	CHECK(f(a.data(), &b, &c, &d, &e) == combine(a[0], b, c, d, e) + combine(a[1], b, c, d, e));
 }
 
 TEST_CASE("Elements: assigned to a val of another type", "[element]") {
@@ -414,23 +412,23 @@ TEST_CASE("Elements: assigned to a val of another type", "[element]") {
 	uint32_t words[] = {0, 0xFFFFFFFFu, 300};
 	double doubles[] = {-2.75, 0.0, 1e9};
 	bool flags[] = {false, true, true};
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto widened = engine.registerFunction(+[](val<int8_t*> p, val<int32_t> i) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto widened = stage.registerFunction(+[](val<int8_t*> p, val<int32_t> i) {
 			val<int64_t> x = 5;
 			x = p[i];
 			return x;
 		});
-		auto narrowed = engine.registerFunction(+[](val<const uint32_t*> p, val<int32_t> i) {
+		auto narrowed = stage.registerFunction(+[](val<const uint32_t*> p, val<int32_t> i) {
 			val<uint8_t> x = uint8_t {5};
 			x = p[i];
 			return x;
 		});
-		auto truncated = engine.registerFunction(+[](val<double*> p, val<int32_t> i) {
+		auto truncated = stage.registerFunction(+[](val<double*> p, val<int32_t> i) {
 			val<int32_t> x = 5;
 			x = p[i];
 			return x;
 		});
-		auto fromBool = engine.registerFunction(+[](val<bool*> p, val<int32_t> i) {
+		auto fromBool = stage.registerFunction(+[](val<bool*> p, val<int32_t> i) {
 			val<float> x = 5.0f;
 			x = p[i];
 			return x;
@@ -448,20 +446,20 @@ TEST_CASE("Elements: enums and conditions of select", "[element]") {
 	enum class State : int32_t { Open = 1, Done = 2 };
 	int32_t numbers[] = {0, 5};
 	State states[] = {State::Open, State::Done};
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto elements = engine.registerFunction(+[](val<int32_t*> c, val<State*> p) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto elements = stage.registerFunction(+[](val<int32_t*> c, val<State*> p) {
 			val<State> chosen = select(c[0], p[0], p[1]);
 			return static_cast<val<int32_t>>(chosen);
 		});
 		CHECK(elements(&numbers[0], states) == 2);
 		CHECK(elements(&numbers[1], states) == 1);
-		auto enumerator = engine.registerFunction(+[](val<bool> c, val<State*> p) {
+		auto enumerator = stage.registerFunction(+[](val<bool> c, val<State*> p) {
 			val<State> chosen = select(c, State::Done, p[0]);
 			return static_cast<val<int32_t>>(chosen);
 		});
 		CHECK(enumerator(true, states) == 2);
 		CHECK(enumerator(false, states) == 1);
-		auto constOperands = engine.registerFunction(+[](val<int32_t> x, val<int32_t*> p) {
+		auto constOperands = stage.registerFunction(+[](val<int32_t> x, val<int32_t*> p) {
 			const val<int32_t> value = x;
 			const auto element = p[1];
 			const val<bool> condition = x < 3;
@@ -473,16 +471,15 @@ TEST_CASE("Elements: enums and conditions of select", "[element]") {
 }
 
 TEST_CASE("Elements: operands of select", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto both = engine.registerFunction(+[](val<bool> c, val<const float*> p) { return select(c, p[0], p[1]); });
+	testing::forEachStage([](testing::Stage& stage) {
+		auto both = stage.registerFunction(+[](val<bool> c, val<const float*> p) { return select(c, p[0], p[1]); });
 		auto left =
-		    engine.registerFunction(+[](val<bool> c, val<int8_t*> p, val<int8_t> x) { return select(c, p[0], x); });
-		auto right = engine.registerFunction(+[](val<int8_t> x, val<int8_t*> p) { return select(x < p[0], x, p[0]); });
+		    stage.registerFunction(+[](val<bool> c, val<int8_t*> p, val<int8_t> x) { return select(c, p[0], x); });
+		auto right = stage.registerFunction(+[](val<int8_t> x, val<int8_t*> p) { return select(x < p[0], x, p[0]); });
 		auto condition =
-		    engine.registerFunction(+[](val<bool*> c, val<int64_t> x, val<int64_t> y) { return select(c[0], x, y); });
-		auto number =
-		    engine.registerFunction(+[](val<double*> c, val<int64_t*> p) { return select(c[0], p[0], p[1]); });
-		auto pointer = engine.registerFunction(
+		    stage.registerFunction(+[](val<bool*> c, val<int64_t> x, val<int64_t> y) { return select(c[0], x, y); });
+		auto number = stage.registerFunction(+[](val<double*> c, val<int64_t*> p) { return select(c[0], p[0], p[1]); });
+		auto pointer = stage.registerFunction(
 		    +[](val<bool*> c, val<int32_t**> pp, val<int32_t*> other) { return select(c[0], pp[0], other); });
 		std::array<float, 2> floats {1.5f, -2.5f};
 		CHECK(both(true, floats.data()) == 1.5f);
@@ -508,50 +505,54 @@ TEST_CASE("Elements: operands of select", "[element]") {
 }
 
 TEST_CASE("Elements: an index, an offset and a result", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		std::array<int32_t, 5> data {3, 4, 1, 2, 50};
 		std::array<int8_t, 2> bytes {-1, 4};
-		auto nested = engine.registerFunction(+[](val<int32_t*> p) { return val<int32_t>(p[p[p[0]]]); });
+		auto nested = stage.registerFunction(+[](val<int32_t*> p) { return val<int32_t>(p[p[p[0]]]); });
 		CHECK(nested(data.data()) == data[data[data[0]]]);
-		auto narrow = engine.registerFunction(+[](val<int32_t*> p, val<const int8_t*> b) {
+		auto narrow = stage.registerFunction(+[](val<int32_t*> p, val<const int8_t*> b) {
 			p = p + 2;
 			return p[b[0]] * 100 + *(p + b[0]) * 10 + *(p - b[0]) + *(b[0] + p);
 		});
 		CHECK(narrow(data.data(), bytes.data()) == 4 * 100 + 4 * 10 + 2 + 4);
-		auto stored = engine.registerFunction(+[](val<int32_t*> p, val<const int8_t*> b) { p[b[1]] = p[p[2]]; });
+		auto stored = stage.registerFunction(+[](val<int32_t*> p, val<const int8_t*> b) { p[b[1]] = p[p[2]]; });
 		stored(data.data(), bytes.data());
 		CHECK(data == std::array<int32_t, 5> {3, 4, 1, 2, 4});
-		auto result = engine.registerFunction(+[](val<const int8_t*> b) -> val<int8_t> { return b[0]; });
+		auto result = stage.registerFunction(+[](val<const int8_t*> b) -> val<int8_t> { return b[0]; });
 		CHECK(result(bytes.data()) == -1);
-		auto pointerResult = engine.registerFunction(+[](val<int32_t**> pp) -> val<int32_t*> { return *pp; });
+		auto pointerResult = stage.registerFunction(+[](val<int32_t**> pp) -> val<int32_t*> { return *pp; });
 		int32_t* pointer = &data[3];
 		CHECK(pointerResult(&pointer) == &data[3]);
 	});
 }
 
-TEST_CASE("Elements: static_val and enumerator operands", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(+[](val<uint8_t*> p) {
-			val<int32_t> sum = 0;
-			for (static_val<int> i = 0; i < 3; ++i) {
-				sum += i * p[i] + (p[i] << i);
-				p[i] = i;
-				p[i] += i;
-			}
-			p[3] = One;
-			p[4] += One;
-			return sum + (p[4] + ThreeHundred) + (ThreeHundred - p[4]);
-		});
-		std::array<uint8_t, 5> data {200, 250, 100, 9, 255};
-		CHECK(f(data.data()) == 200 + 250 + 500 + 200 + 400 + 300 + 300);
-		CHECK(data == std::array<uint8_t, 5> {0, 2, 4, 1, 0});
-	});
+namespace {
+
+auto staticOperands(val<uint8_t*> p) {
+	val<int32_t> sum = 0;
+	for (static_val<int> i = 0; i < 3; ++i) {
+		sum += i * p[i] + (p[i] << i);
+		p[i] = i;
+		p[i] += i;
+	}
+	p[3] = One;
+	p[4] += One;
+	return sum + (p[4] + ThreeHundred) + (ThreeHundred - p[4]);
+}
+
+} // namespace
+
+// Elements: static_val and enumerator operands.
+PROGRAM_TEST("element-tests/staticOperands", staticOperands) {
+	std::array<uint8_t, 5> data {200, 250, 100, 9, 255};
+	CHECK(f(data.data()) == 200 + 250 + 500 + 200 + 400 + 300 + 300);
+	CHECK(data == std::array<uint8_t, 5> {0, 2, 4, 1, 0});
 }
 
 TEST_CASE("Elements: loops over elements", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// the bound and the counter are in memory, and the bound changes in the loop
-		auto f = engine.registerFunction(
+		auto f = stage.registerFunction(
 		    +[](val<int32_t*> counter, val<int32_t*> bound, val<const int16_t*> values, val<int64_t*> sums) {
 			    val<int64_t> sum = 0;
 			    for (counter[0] = 0; counter[0] < bound[0]; ++counter[0]) {

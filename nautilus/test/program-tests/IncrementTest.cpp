@@ -2,8 +2,8 @@
 // that the prefix forms return, wrap-around, and their use as a loop step. The kernels are instantiated with vals and
 // with the plain C++ types, which gives the expected values.
 
-#include "ExecutionTest.hpp"
 #include "KernelResults.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_ptr.hpp"
@@ -144,14 +144,14 @@ std::vector<T> incrementValues() {
 }
 
 template <typename T>
-void checkIncrements(NautilusEngine& engine) {
-	auto f = engine.registerFunction(+[](val<T> x, val<int64_t*> integers, val<double*> floats) {
+void checkIncrements(testing::Stage& stage) {
+	auto f = stage.registerFunction(+[](val<T> x, val<int64_t*> integers, val<double*> floats) {
 		incrementBody<val<T>>(x, Sink {integers, floats});
 	});
-	auto postfix = engine.registerFunction(postfixResult<val<T>>);
-	auto prefix = engine.registerFunction(prefixResult<val<T>>);
-	auto postfixDecrement = engine.registerFunction(postfixDecrementResult<val<T>>);
-	auto prefixDecrement = engine.registerFunction(prefixDecrementResult<val<T>>);
+	auto postfix = stage.registerFunction(postfixResult<val<T>>);
+	auto prefix = stage.registerFunction(prefixResult<val<T>>);
+	auto postfixDecrement = stage.registerFunction(postfixDecrementResult<val<T>>);
+	auto prefixDecrement = stage.registerFunction(prefixDecrementResult<val<T>>);
 	for (const T x : incrementValues<T>()) {
 		INFO(typeid(T).name() << " x = " << +x);
 		CHECK_KERNEL(incrementBody<T>(x, out), f, x);
@@ -166,9 +166,9 @@ void checkIncrements(NautilusEngine& engine) {
 
 // Undefined in C++, but documented to wrap (val_arith.hpp, wrappingAdd).
 template <typename T>
-void checkSignedWrap(NautilusEngine& engine) {
-	auto increment = engine.registerFunction(prefixResult<val<T>>);
-	auto decrement = engine.registerFunction(prefixDecrementResult<val<T>>);
+void checkSignedWrap(testing::Stage& stage) {
+	auto increment = stage.registerFunction(prefixResult<val<T>>);
+	auto decrement = stage.registerFunction(prefixDecrementResult<val<T>>);
 	CHECK(increment(std::numeric_limits<T>::max()) == std::numeric_limits<T>::min());
 	CHECK(decrement(std::numeric_limits<T>::min()) == std::numeric_limits<T>::max());
 }
@@ -206,8 +206,8 @@ void loopBody(A from, A to, Out out) {
 }
 
 template <typename T>
-void checkLoops(NautilusEngine& engine, std::vector<std::pair<T, T>> ranges) {
-	auto f = engine.registerFunction(+[](val<T> from, val<T> to, val<int64_t*> integers, val<double*> floats) {
+void checkLoops(testing::Stage& stage, std::vector<std::pair<T, T>> ranges) {
+	auto f = stage.registerFunction(+[](val<T> from, val<T> to, val<int64_t*> integers, val<double*> floats) {
 		loopBody<val<T>>(from, to, Sink {integers, floats});
 	});
 	for (const auto& [from, to] : ranges) {
@@ -230,59 +230,57 @@ val<int32_t> copyAndCount(val<int32_t*> from, val<int32_t*> to, val<int32_t> n) 
 } // namespace
 
 TEST_CASE("Increment and decrement: integers up to 16 bits", "[increment]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkIncrements<char>(engine);
-		checkIncrements<int8_t>(engine);
-		checkIncrements<uint8_t>(engine);
-		checkIncrements<int16_t>(engine);
-		checkIncrements<uint16_t>(engine);
-		checkIncrements<char16_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkIncrements<char>(stage);
+		checkIncrements<int8_t>(stage);
+		checkIncrements<uint8_t>(stage);
+		checkIncrements<int16_t>(stage);
+		checkIncrements<uint16_t>(stage);
+		checkIncrements<char16_t>(stage);
 	});
 }
 
 TEST_CASE("Increment and decrement: wider integers", "[increment]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkIncrements<int32_t>(engine);
-		checkIncrements<uint32_t>(engine);
-		checkIncrements<int64_t>(engine);
-		checkIncrements<uint64_t>(engine);
-		checkIncrements<unsigned long long>(engine);
-		checkSignedWrap<int32_t>(engine);
-		checkSignedWrap<int64_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkIncrements<int32_t>(stage);
+		checkIncrements<uint32_t>(stage);
+		checkIncrements<int64_t>(stage);
+		checkIncrements<uint64_t>(stage);
+		checkIncrements<unsigned long long>(stage);
+		checkSignedWrap<int32_t>(stage);
+		checkSignedWrap<int64_t>(stage);
 	});
 }
 
 TEST_CASE("Increment and decrement: floating point", "[increment]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkIncrements<float>(engine);
-		checkIncrements<double>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkIncrements<float>(stage);
+		checkIncrements<double>(stage);
 	});
 }
 
 TEST_CASE("Increment and decrement: loop steps", "[increment]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// the first range of each unsigned type passes its maximum
-		checkLoops<uint8_t>(engine, {{250, 5}, {0, 255}, {7, 7}});
-		checkLoops<int8_t>(engine, {{120, -120}, {-128, 127}, {0, 0}});
-		checkLoops<uint16_t>(engine, {{65530, 4}, {0, 1}});
-		checkLoops<int32_t>(engine, {{-3, 4}, {0, 0}});
-		checkLoops<uint32_t>(engine, {{4294967290U, 3}, {0, 9}});
-		checkLoops<int64_t>(engine, {{(int64_t {1} << 32) - 2, (int64_t {1} << 32) + 3}});
-		checkLoops<uint64_t>(engine, {{std::numeric_limits<uint64_t>::max() - 1, 2}});
-		checkLoops<float>(engine, {{-2.5f, 3.5f}, {0.0f, 4.0f}});
-		checkLoops<double>(engine, {{9007199254740984.0, 9007199254740990.0}, {-0.0, 0.0}});
+		checkLoops<uint8_t>(stage, {{250, 5}, {0, 255}, {7, 7}});
+		checkLoops<int8_t>(stage, {{120, -120}, {-128, 127}, {0, 0}});
+		checkLoops<uint16_t>(stage, {{65530, 4}, {0, 1}});
+		checkLoops<int32_t>(stage, {{-3, 4}, {0, 0}});
+		checkLoops<uint32_t>(stage, {{4294967290U, 3}, {0, 9}});
+		checkLoops<int64_t>(stage, {{(int64_t {1} << 32) - 2, (int64_t {1} << 32) + 3}});
+		checkLoops<uint64_t>(stage, {{std::numeric_limits<uint64_t>::max() - 1, 2}});
+		checkLoops<float>(stage, {{-2.5f, 3.5f}, {0.0f, 4.0f}});
+		checkLoops<double>(stage, {{9007199254740984.0, 9007199254740990.0}, {-0.0, 0.0}});
 	});
 }
 
-TEST_CASE("Increment and decrement: subscripts", "[increment]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(copyAndCount);
-		std::array<int32_t, 5> from {1, 2, 3, 4, 5};
-		std::array<int32_t, 5> to {};
-		CHECK(f(from.data(), to.data(), 5) == 500);
-		CHECK(to == std::array<int32_t, 5> {5, 4, 3, 2, 1});
-		CHECK(f(from.data(), to.data(), 0) == 0);
-	});
+// Increment and decrement: subscripts.
+PROGRAM_TEST("increment-tests/copyAndCount", copyAndCount) {
+	std::array<int32_t, 5> from {1, 2, 3, 4, 5};
+	std::array<int32_t, 5> to {};
+	CHECK(f(from.data(), to.data(), 5) == 500);
+	CHECK(to == std::array<int32_t, 5> {5, 4, 3, 2, 1});
+	CHECK(f(from.data(), to.data(), 0) == 0);
 }
 
 } // namespace nautilus::engine

@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -15,6 +15,7 @@
 namespace {
 using I128 = nautilus::val<nautilus::detail::int128_t>;
 using nautilus::val;
+using nautilus::testing::Stage;
 
 val<uint64_t> multiplyHigh(val<uint64_t> x) {
 	I128 wide(x);
@@ -82,11 +83,11 @@ val<uint64_t> minimumDividedBy(val<int64_t> b) {
 	return (minimum / I128(b)).low();
 }
 
-void exerciseDivision(const nautilus::engine::NautilusEngine& engine) {
+void exerciseDivision(Stage& stage) {
 	using Catch::Matchers::ContainsSubstring;
-	auto divideFn = engine.registerFunction(divide);
-	auto remainderFn = engine.registerFunction(remainder);
-	auto minimumFn = engine.registerFunction(minimumDividedBy);
+	auto divideFn = stage.registerFunction(divide);
+	auto remainderFn = stage.registerFunction(remainder);
+	auto minimumFn = stage.registerFunction(minimumDividedBy);
 	REQUIRE(divideFn(100, 7) == 14);
 	REQUIRE(divideFn(-100, 7) == -14);
 	REQUIRE(remainderFn(-100, 7) == -2);
@@ -99,19 +100,19 @@ void exerciseDivision(const nautilus::engine::NautilusEngine& engine) {
 	REQUIRE(divideFn(9, 3) == 3);
 }
 
-void exercise(const nautilus::engine::NautilusEngine& engine) {
-	auto arithmeticFn = engine.registerFunction(arithmetic);
-	auto multiplyHighFn = engine.registerFunction(multiplyHigh);
-	auto signedArithmeticFn = engine.registerFunction(signedArithmetic);
-	auto bitwiseFn = engine.registerFunction(bitwise);
-	auto comparisonsFn = engine.registerFunction(comparisons);
-	auto castsFn = engine.registerFunction(casts);
-	auto boolCastFn = engine.registerFunction(boolCast);
-	auto memoryFn = engine.registerFunction(memoryRoundTrip);
-	auto notOnlyFn = engine.registerFunction(notOnly);
-	auto negOnlyFn = engine.registerFunction(negOnly);
-	auto constMathFn = engine.registerFunction(constMath);
-	auto unsignedCtorFn = engine.registerFunction(unsignedCtor);
+void exercise(Stage& stage) {
+	auto arithmeticFn = stage.registerFunction(arithmetic);
+	auto multiplyHighFn = stage.registerFunction(multiplyHigh);
+	auto signedArithmeticFn = stage.registerFunction(signedArithmetic);
+	auto bitwiseFn = stage.registerFunction(bitwise);
+	auto comparisonsFn = stage.registerFunction(comparisons);
+	auto castsFn = stage.registerFunction(casts);
+	auto boolCastFn = stage.registerFunction(boolCast);
+	auto memoryFn = stage.registerFunction(memoryRoundTrip);
+	auto notOnlyFn = stage.registerFunction(notOnly);
+	auto negOnlyFn = stage.registerFunction(negOnly);
+	auto constMathFn = stage.registerFunction(constMath);
+	auto unsignedCtorFn = stage.registerFunction(unsignedCtor);
 
 	__extension__ typedef unsigned __int128 uint128;
 	const uint64_t a = UINT64_C(0xfedcba9876543210);
@@ -209,8 +210,8 @@ val<int32_t> everyOperation(val<const char*> in, val<uint32_t> amount, val<char*
 	return flags;
 }
 
-void exerciseEveryOperation(const nautilus::engine::NautilusEngine& engine) {
-	auto fn = engine.registerFunction(everyOperation);
+void exerciseEveryOperation(Stage& stage) {
+	auto fn = stage.registerFunction(everyOperation);
 	const native maximum = static_cast<native>((static_cast<unsignedNative>(1) << 127) - 1);
 	const native values[] = {0,       1,           -1,          17, -1234567, static_cast<native>(UINT64_MAX),
 	                         maximum, maximum / 7, -maximum - 1};
@@ -275,8 +276,8 @@ val<uint64_t> manyLiveValues(val<uint64_t> x, val<int64_t> rounds) {
 	return result.low() ^ static_cast<val<uint64_t>>(result.high());
 }
 
-void exerciseLifetime(const nautilus::engine::NautilusEngine& engine) {
-	auto fn = engine.registerFunction(manyLiveValues);
+void exerciseLifetime(Stage& stage) {
+	auto fn = stage.registerFunction(manyLiveValues);
 	const uint64_t x = UINT64_C(0xfedcba9876543210);
 	for (const int64_t rounds : {0, 1, 2, 5}) {
 		std::vector<unsignedNative> live;
@@ -297,50 +298,56 @@ void exerciseLifetime(const nautilus::engine::NautilusEngine& engine) {
 	}
 }
 
+/// The evaluator does not know the operations of builtin.i128.
+const nautilus::testing::ProgramOptions onBackends {.evaluator = false};
+
 /// By the calls of the fallbacks alone, with every operation kept as it was recorded.
-void fallbacksOnly(nautilus::engine::Options& options) {
-	options.setOption("mlir.enableIntrinsics", false);
-	options.setOption("ir.expandExtensions", false);
-	options.setOption("ir.extensionTraits", false);
-}
+const nautilus::testing::ProgramOptions throughFallbacks {
+    .interpreter = false, .evaluator = false, .tweak = [](nautilus::engine::Options& options) {
+	    options.setOption("mlir.enableIntrinsics", false);
+	    options.setOption("ir.expandExtensions", false);
+	    options.setOption("ir.extensionTraits", false);
+    }};
 } // namespace
 
 TEST_CASE("int128: every backend", "[int128]") {
-	nautilus::testing::forEachBackend([](auto& engine) { exercise(engine); });
+	nautilus::testing::forEachStage(exercise, onBackends);
 }
 
 TEST_CASE("int128: division by zero and the minimum divided by -1 throw", "[int128][d10]") {
-	nautilus::testing::forEachBackend([](auto& engine) { exerciseDivision(engine); });
+	nautilus::testing::forEachStage(exerciseDivision, onBackends);
 }
 
 TEST_CASE("int128: a moved or copied value is independent of its source", "[int128][aliasing]") {
-	nautilus::testing::forEachBackend([](nautilus::engine::NautilusEngine& engine) {
-		auto swapped = engine.registerFunction(+[](val<uint64_t> a, val<uint64_t> b) {
-			I128 x(a);
-			I128 y(b);
-			std::swap(x, y);
-			return x.low() * 10 + y.low();
-		});
-		REQUIRE(swapped(2, 7) == 72);
-		auto moved = engine.registerFunction(+[](val<uint64_t> a, val<uint64_t> b) {
-			I128 x(a);
-			I128 y = std::move(x);
-			x = I128(b);
-			return y.low() * 10 + x.low();
-		});
-		REQUIRE(moved(2, 7) == 27);
-		auto fromValue = engine.registerFunction(+[](val<uint64_t> a, val<uint64_t> b) {
-			I128 x(a);
-			I128 y(x.value());
-			x = I128(b);
-			return y.low() * 10 + x.low();
-		});
-		REQUIRE(fromValue(2, 7) == 27);
-	});
+	nautilus::testing::forEachStage(
+	    [](Stage& stage) {
+		    auto swapped = stage.registerFunction(+[](val<uint64_t> a, val<uint64_t> b) {
+			    I128 x(a);
+			    I128 y(b);
+			    std::swap(x, y);
+			    return x.low() * 10 + y.low();
+		    });
+		    REQUIRE(swapped(2, 7) == 72);
+		    auto moved = stage.registerFunction(+[](val<uint64_t> a, val<uint64_t> b) {
+			    I128 x(a);
+			    I128 y = std::move(x);
+			    x = I128(b);
+			    return y.low() * 10 + x.low();
+		    });
+		    REQUIRE(moved(2, 7) == 27);
+		    auto fromValue = stage.registerFunction(+[](val<uint64_t> a, val<uint64_t> b) {
+			    I128 x(a);
+			    I128 y(x.value());
+			    x = I128(b);
+			    return y.low() * 10 + x.low();
+		    });
+		    REQUIRE(fromValue(2, 7) == 27);
+	    },
+	    onBackends);
 }
 
 TEST_CASE("int128: every operation agrees with the native type", "[int128][equivalence]") {
-	nautilus::testing::forEachBackend([](auto& engine) { exerciseEveryOperation(engine); });
+	nautilus::testing::forEachStage(exerciseEveryOperation, onBackends);
 }
 #ifdef ENABLE_MLIR_BACKEND
 // LLVM aligns an i128 to 16 bytes, but a slot of builtin.i128 is aligned to 8. An access that did not say so became an
@@ -371,17 +378,17 @@ TEST_CASE("int128: accesses to a slot state its alignment", "[int128][mlir]") {
 }
 #endif
 TEST_CASE("int128: the fallbacks agree with the native type", "[int128][equivalence]") {
-	nautilus::testing::forEachBackend(
-	    [](auto& engine) {
-		    exerciseEveryOperation(engine);
-		    exercise(engine);
-		    exerciseDivision(engine);
+	nautilus::testing::forEachStage(
+	    [](Stage& stage) {
+		    exerciseEveryOperation(stage);
+		    exercise(stage);
+		    exerciseDivision(stage);
 	    },
-	    false, fallbacksOnly);
+	    throughFallbacks);
 }
 TEST_CASE("int128: any number of values is alive at once", "[int128][lifetime]") {
-	nautilus::testing::forEachBackend([](auto& engine) { exerciseLifetime(engine); });
+	nautilus::testing::forEachStage(exerciseLifetime, onBackends);
 }
 TEST_CASE("int128: any number of values is alive at once, through the fallbacks", "[int128][lifetime]") {
-	nautilus::testing::forEachBackend([](auto& engine) { exerciseLifetime(engine); }, false, fallbacksOnly);
+	nautilus::testing::forEachStage(exerciseLifetime, throughFallbacks);
 }

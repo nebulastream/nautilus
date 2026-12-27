@@ -1,7 +1,7 @@
 // The operators of static_val<T>: they give the type and the value the operators of T give, for every type of the other
 // operand, and none of them is an operation of the trace. The expected values and types come from the plain C++ types.
 
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
@@ -286,32 +286,30 @@ TEST_CASE("static_val: compound assignment") {
 	CHECK(static_cast<uint8_t>(wraps) == 255);
 }
 
-TEST_CASE("static_val: loop counters of every type") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(countersOfEveryType);
-		for (const int64_t x : {int64_t {0}, int64_t {7}, int64_t {-3}, int64_t {1} << 33}) {
-			CHECK(f(x) == countersOfEveryTypeReference(x));
-		}
-	});
+// Static_val: loop counters of every type.
+PROGRAM_TEST("static-val-tests/countersOfEveryType", countersOfEveryType) {
+	for (const int64_t x : {int64_t {0}, int64_t {7}, int64_t {-3}, int64_t {1} << 33}) {
+		CHECK(f(x) == countersOfEveryTypeReference(x));
+	}
 }
 
 template <typename T>
-void checkAssignedFromStaticVal(NautilusEngine& engine) {
-	auto f = engine.registerFunction(assignedFromStaticVal<T>);
+void checkAssignedFromStaticVal(testing::Stage& stage) {
+	auto f = stage.registerFunction(assignedFromStaticVal<T>);
 	T out = 0;
 	CHECK(f(T {3}, &out) == T {122});
 	CHECK(out == T {3});
 }
 
 TEST_CASE("static_val: assignment to a val") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkAssignedFromStaticVal<int8_t>(engine);
-		checkAssignedFromStaticVal<uint16_t>(engine);
-		checkAssignedFromStaticVal<int32_t>(engine);
-		checkAssignedFromStaticVal<uint64_t>(engine);
-		checkAssignedFromStaticVal<float>(engine);
-		checkAssignedFromStaticVal<double>(engine);
-		auto loop = engine.registerFunction(assignedInALoop);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkAssignedFromStaticVal<int8_t>(stage);
+		checkAssignedFromStaticVal<uint16_t>(stage);
+		checkAssignedFromStaticVal<int32_t>(stage);
+		checkAssignedFromStaticVal<uint64_t>(stage);
+		checkAssignedFromStaticVal<float>(stage);
+		checkAssignedFromStaticVal<double>(stage);
+		auto loop = stage.registerFunction(assignedInALoop);
 		CHECK(loop(1) == 1);
 		CHECK(loop(4) == 3);
 		CHECK(loop(9) == 5);
@@ -326,15 +324,15 @@ TEST_CASE("static_val: assignment to a val") {
 }
 
 TEST_CASE("static_val: assigned to a val<bool>", "[static]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto last = engine.registerFunction(+[](val<bool> x) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto last = stage.registerFunction(+[](val<bool> x) {
 			for (static_val<int> i = 2; i >= 0; --i) {
 				x = i;
 			}
 			return x;
 		});
 		CHECK(last(true) == false);
-		auto assigned = engine.registerFunction(+[](val<bool> x) {
+		auto assigned = stage.registerFunction(+[](val<bool> x) {
 			static_val<bool> on = true;
 			x = on;
 			return x;

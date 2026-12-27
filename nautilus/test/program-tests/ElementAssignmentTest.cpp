@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/common/Arena.hpp"
 #include "nautilus/val.hpp"
@@ -161,9 +161,9 @@ bool sameValues(const std::array<T, slots>& got, const std::array<T, slots>& exp
 
 template <typename T>
 void checkAssignments(const std::vector<T>& values) {
-	testing::forEachBackend([&](NautilusEngine& engine) {
+	testing::forEachStage([&](testing::Stage& stage) {
 		const auto check = [&]<auto Traced, auto Native>(const std::vector<T>& rightValues) {
-			auto f = engine.registerFunction(Traced);
+			auto f = stage.registerFunction(Traced);
 			for (T a : values) {
 				for (T b : rightValues) {
 					std::array<T, 2> data {a, b}, expectedData = data;
@@ -310,54 +310,49 @@ TEMPLATE_TEST_CASE("Elements: assignments and increments of floating-point value
 	                            Limits::denorm_min(), Limits::infinity(), Limits::quiet_NaN()});
 }
 
-TEST_CASE("Elements: assignments of a value of another type", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(&mixedAssignments<val<uint8_t*>, val<int32_t*>, val<int64_t*>, val<double*>>);
-		std::array<uint8_t, 7> bytes {200, 3, 250, 100, 255, 9, 128};
-		std::array<int32_t, 9> ints {1, -10, 5, 0, 0, 3, -100, 5, 7};
-		std::array<int64_t, 5> longs {-(int64_t {1} << 32) + 3, 2, 16, 0, -1};
-		std::array<double, 6> doubles {2.5, 0.25, 100, 0, 0, 0.5};
-		auto expectedBytes = bytes;
-		auto expectedInts = ints;
-		auto expectedLongs = longs;
-		auto expectedDoubles = doubles;
-		f(bytes.data(), ints.data(), longs.data(), doubles.data());
-		mixedAssignments(expectedBytes.data(), expectedInts.data(), expectedLongs.data(), expectedDoubles.data());
-		CHECK(bytes == expectedBytes);
-		CHECK(ints == expectedInts);
-		CHECK(longs == expectedLongs);
-		CHECK(doubles == expectedDoubles);
-	});
+// Elements: assignments of a value of another type.
+PROGRAM_TEST("element-tests/mixedAssignments",
+             &mixedAssignments<val<uint8_t*>, val<int32_t*>, val<int64_t*>, val<double*>>) {
+	std::array<uint8_t, 7> bytes {200, 3, 250, 100, 255, 9, 128};
+	std::array<int32_t, 9> ints {1, -10, 5, 0, 0, 3, -100, 5, 7};
+	std::array<int64_t, 5> longs {-(int64_t {1} << 32) + 3, 2, 16, 0, -1};
+	std::array<double, 6> doubles {2.5, 0.25, 100, 0, 0, 0.5};
+	auto expectedBytes = bytes;
+	auto expectedInts = ints;
+	auto expectedLongs = longs;
+	auto expectedDoubles = doubles;
+	f(bytes.data(), ints.data(), longs.data(), doubles.data());
+	mixedAssignments(expectedBytes.data(), expectedInts.data(), expectedLongs.data(), expectedDoubles.data());
+	CHECK(bytes == expectedBytes);
+	CHECK(ints == expectedInts);
+	CHECK(longs == expectedLongs);
+	CHECK(doubles == expectedDoubles);
 }
 
-TEST_CASE("Elements: assignments between aliasing elements", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(&aliasing<val<int32_t*>>);
-		std::array<int32_t, 20> data;
-		// the two pointers are equal, overlap, or do not
-		for (int distance : {0, 1, 10}) {
-			for (int i = 0; i < 20; i++) {
-				data[i] = i * i - 7;
-			}
-			auto expected = data;
-			f(data.data(), data.data() + distance);
-			aliasing<int32_t*>(expected.data(), expected.data() + distance);
-			CAPTURE(distance);
-			CHECK(data == expected);
+// Elements: assignments between aliasing elements.
+PROGRAM_TEST("element-tests/aliasing", &aliasing<val<int32_t*>>) {
+	std::array<int32_t, 20> data;
+	// the two pointers are equal, overlap, or do not
+	for (int distance : {0, 1, 10}) {
+		for (int i = 0; i < 20; i++) {
+			data[i] = i * i - 7;
 		}
-	});
+		auto expected = data;
+		f(data.data(), data.data() + distance);
+		aliasing<int32_t*>(expected.data(), expected.data() + distance);
+		CAPTURE(distance);
+		CHECK(data == expected);
+	}
 }
 
-TEST_CASE("Elements: a reference does not follow the pointer it was made from", "[element]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(&referenceOutlivesPointer<val<int32_t*>, val<int32_t>>);
-		std::array<int32_t, 6> data {1, 2, 3, 4, 5, 6};
-		auto expected = data;
-		f(data.data(), 1);
-		referenceOutlivesPointer<int32_t*, int32_t>(expected.data(), 1);
-		CHECK(data == expected);
-		CHECK(data == std::array<int32_t, 6> {8, 100, 3, 4, 5, 100});
-	});
+// Elements: a reference does not follow the pointer it was made from.
+PROGRAM_TEST("element-tests/referenceOutlivesPointer", &referenceOutlivesPointer<val<int32_t*>, val<int32_t>>) {
+	std::array<int32_t, 6> data {1, 2, 3, 4, 5, 6};
+	auto expected = data;
+	f(data.data(), 1);
+	referenceOutlivesPointer<int32_t*, int32_t>(expected.data(), 1);
+	CHECK(data == expected);
+	CHECK(data == std::array<int32_t, 6> {8, 100, 3, 4, 5, 100});
 }
 
 #ifdef ENABLE_TRACING

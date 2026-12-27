@@ -3,7 +3,7 @@
 // `||` are the operators of the language and branch). Every kernel is instantiated with vals and with the plain types,
 // which gives the expected values.
 
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/select.hpp"
@@ -143,9 +143,9 @@ std::vector<T> conditionValues() {
 }
 
 template <typename T>
-void checkConditions(NautilusEngine& engine) {
-	auto branches = engine.registerFunction(conditions<val<int32_t>, val<T>, val<T>>);
-	auto values = engine.registerFunction(logicalValues<val<bool>, val<int32_t>, val<T>, val<T>>);
+void checkConditions(testing::Stage& stage) {
+	auto branches = stage.registerFunction(conditions<val<int32_t>, val<T>, val<T>>);
+	auto values = stage.registerFunction(logicalValues<val<bool>, val<int32_t>, val<T>, val<T>>);
 	for (const T x : conditionValues<T>()) {
 		for (const T y : conditionValues<T>()) {
 			// `x + y` must not overflow
@@ -189,8 +189,8 @@ Int loops(A n) {
 }
 
 template <typename T>
-void checkLoops(NautilusEngine& engine) {
-	auto f = engine.registerFunction(loops<val<int64_t>, val<T>>);
+void checkLoops(testing::Stage& stage) {
+	auto f = stage.registerFunction(loops<val<int64_t>, val<T>>);
 	for (const T n : {T(0), T(1), T(2), T(5), T(127)}) {
 		CHECK(f(n) == (loops<int64_t, T>(n)));
 	}
@@ -231,31 +231,31 @@ val<int32_t> orWithCall(val<double> x, val<int32_t> y) {
 } // namespace
 
 TEST_CASE("A number as a condition: integers", "[condition]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkConditions<int8_t>(engine);
-		checkConditions<uint8_t>(engine);
-		checkConditions<uint16_t>(engine);
-		checkConditions<int32_t>(engine);
-		checkConditions<uint32_t>(engine);
-		checkConditions<int64_t>(engine);
-		checkConditions<uint64_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkConditions<int8_t>(stage);
+		checkConditions<uint8_t>(stage);
+		checkConditions<uint16_t>(stage);
+		checkConditions<int32_t>(stage);
+		checkConditions<uint32_t>(stage);
+		checkConditions<int64_t>(stage);
+		checkConditions<uint64_t>(stage);
 	});
 }
 
 TEST_CASE("A number as a condition: floating point", "[condition]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkConditions<float>(engine);
-		checkConditions<double>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkConditions<float>(stage);
+		checkConditions<double>(stage);
 	});
 }
 
 TEST_CASE("A number as a loop condition", "[condition]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkLoops<int8_t>(engine);
-		checkLoops<uint8_t>(engine);
-		checkLoops<int32_t>(engine);
-		checkLoops<uint64_t>(engine);
-		auto f = engine.registerFunction(halve);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkLoops<int8_t>(stage);
+		checkLoops<uint8_t>(stage);
+		checkLoops<int32_t>(stage);
+		checkLoops<uint64_t>(stage);
+		auto f = stage.registerFunction(halve);
 		CHECK(f(1.0) == 68.0); // 2^-1072 is a denormal, 2^-1088 rounds to 0
 		CHECK(f(-1.0) == 68.0);
 		CHECK(f(0.0) == 0.0);
@@ -264,9 +264,9 @@ TEST_CASE("A number as a loop condition", "[condition]") {
 }
 
 TEST_CASE("&& and || of numbers evaluate the right operand like those of val<bool>", "[condition]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		auto conjunction = engine.registerFunction(andWithCall);
-		auto disjunction = engine.registerFunction(orWithCall);
+	testing::forEachStage([](testing::Stage& stage) {
+		auto conjunction = stage.registerFunction(andWithCall);
+		auto disjunction = stage.registerFunction(orWithCall);
 #ifdef ENABLE_SHORT_CIRCUIT_BOOL
 		constexpr int32_t skipped = 0;
 #else

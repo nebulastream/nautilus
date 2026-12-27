@@ -3,8 +3,8 @@
 // MixedTypesExecutionTest assigns every pair of types with two runtime operands, and ShiftExecutionTest shifts. The
 // kernels are instantiated with vals and with the plain C++ types, which gives the expected values.
 
-#include "ExecutionTest.hpp"
 #include "KernelResults.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
@@ -241,8 +241,8 @@ void loopBody(const A a, const A n, Out out) {
 }
 
 template <typename T>
-void checkSelf(NautilusEngine& engine) {
-	auto f = engine.registerFunction(+[](val<T> a, val<T> b, val<int64_t*> integers, val<double*> floats) {
+void checkSelf(testing::Stage& stage) {
+	auto f = stage.registerFunction(+[](val<T> a, val<T> b, val<int64_t*> integers, val<double*> floats) {
 		selfBody<val<T>>(a, b, Sink {integers, floats});
 	});
 	std::vector<std::pair<T, T>> values = {{T(0), T(1)}, {T(5), T(3)}, {T(100), T(7)}, {T(7), T(100)}};
@@ -271,8 +271,8 @@ void checkSelf(NautilusEngine& engine) {
 }
 
 template <typename T>
-void checkLiterals(NautilusEngine& engine) {
-	auto f = engine.registerFunction(+[](val<T> a, val<int64_t*> integers, val<double*> floats) {
+void checkLiterals(testing::Stage& stage) {
+	auto f = stage.registerFunction(+[](val<T> a, val<int64_t*> integers, val<double*> floats) {
 		literalBody<val<T>>(a, Sink {integers, floats});
 	});
 	std::vector<T> values = {T(0), T(1), T(20), T(100), T(127)};
@@ -289,8 +289,8 @@ void checkLiterals(NautilusEngine& engine) {
 }
 
 template <typename L, typename R>
-void checkFloatIntoInteger(NautilusEngine& engine) {
-	auto f = engine.registerFunction(+[](val<L> a, val<R> b, val<int64_t*> integers, val<double*> floats) {
+void checkFloatIntoInteger(testing::Stage& stage) {
+	auto f = stage.registerFunction(+[](val<L> a, val<R> b, val<int64_t*> integers, val<double*> floats) {
 		floatIntoIntegerBody<val<L>, val<R>>(a, b, Sink {integers, floats});
 	});
 	// every result is in the range of L, also where L is int8_t
@@ -314,8 +314,8 @@ void checkFloatIntoInteger(NautilusEngine& engine) {
 }
 
 template <typename T>
-void checkLoop(NautilusEngine& engine) {
-	auto f = engine.registerFunction(+[](val<T> a, val<T> n, val<int64_t*> integers, val<double*> floats) {
+void checkLoop(testing::Stage& stage) {
+	auto f = stage.registerFunction(+[](val<T> a, val<T> n, val<int64_t*> integers, val<double*> floats) {
 		loopBody<val<T>>(a, n, Sink {integers, floats});
 	});
 	for (const T n : {T(0), T(1), T(4), T(15)}) {
@@ -327,50 +327,50 @@ void checkLoop(NautilusEngine& engine) {
 } // namespace
 
 TEST_CASE("Compound assignment: the operand itself, returned references and chains", "[compound]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkSelf<int8_t>(engine);
-		checkSelf<uint8_t>(engine);
-		checkSelf<int32_t>(engine);
-		checkSelf<uint32_t>(engine);
-		checkSelf<int64_t>(engine);
-		checkSelf<uint64_t>(engine);
-		checkSelf<float>(engine);
-		checkSelf<double>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkSelf<int8_t>(stage);
+		checkSelf<uint8_t>(stage);
+		checkSelf<int32_t>(stage);
+		checkSelf<uint32_t>(stage);
+		checkSelf<int64_t>(stage);
+		checkSelf<uint64_t>(stage);
+		checkSelf<float>(stage);
+		checkSelf<double>(stage);
 	});
 }
 
 TEST_CASE("Compound assignment: literals of another type", "[compound]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkLiterals<int8_t>(engine);
-		checkLiterals<uint8_t>(engine);
-		checkLiterals<int16_t>(engine);
-		checkLiterals<uint16_t>(engine);
-		checkLiterals<int32_t>(engine);
-		checkLiterals<uint32_t>(engine);
-		checkLiterals<int64_t>(engine);
-		checkLiterals<uint64_t>(engine);
-		checkLiterals<float>(engine);
-		checkLiterals<double>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkLiterals<int8_t>(stage);
+		checkLiterals<uint8_t>(stage);
+		checkLiterals<int16_t>(stage);
+		checkLiterals<uint16_t>(stage);
+		checkLiterals<int32_t>(stage);
+		checkLiterals<uint32_t>(stage);
+		checkLiterals<int64_t>(stage);
+		checkLiterals<uint64_t>(stage);
+		checkLiterals<float>(stage);
+		checkLiterals<double>(stage);
 	});
 }
 
 TEST_CASE("Compound assignment: a floating-point value into an integer", "[compound]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkFloatIntoInteger<int8_t, double>(engine);
-		checkFloatIntoInteger<uint16_t, float>(engine);
-		checkFloatIntoInteger<int32_t, float>(engine);
-		checkFloatIntoInteger<int32_t, double>(engine);
-		checkFloatIntoInteger<uint32_t, double>(engine);
-		checkFloatIntoInteger<int64_t, float>(engine);
-		checkFloatIntoInteger<uint64_t, double>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkFloatIntoInteger<int8_t, double>(stage);
+		checkFloatIntoInteger<uint16_t, float>(stage);
+		checkFloatIntoInteger<int32_t, float>(stage);
+		checkFloatIntoInteger<int32_t, double>(stage);
+		checkFloatIntoInteger<uint32_t, double>(stage);
+		checkFloatIntoInteger<int64_t, float>(stage);
+		checkFloatIntoInteger<uint64_t, double>(stage);
 	});
 }
 
 TEST_CASE("Compound assignment: loop-carried variables", "[compound]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkLoop<int16_t>(engine);
-		checkLoop<int32_t>(engine);
-		checkLoop<int64_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkLoop<int16_t>(stage);
+		checkLoop<int32_t>(stage);
+		checkLoop<int64_t>(stage);
 	});
 }
 

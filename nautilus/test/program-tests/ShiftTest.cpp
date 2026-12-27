@@ -3,7 +3,7 @@
 // signedness of the shifted value, on every backend, and compare with plain C++. The amounts stay below the width of
 // the promoted type: C++ does not define the others, and masking them is the business of the NIR tests.
 
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
@@ -29,11 +29,11 @@ void shiftKernel(val<T> x, val<A> amount, val<int64_t*> out) {
 }
 
 template <typename T, typename A>
-void checkShifts(NautilusEngine& engine) {
+void checkShifts(testing::Stage& stage) {
 	using Promoted = decltype(+std::declval<T>());
 	using UnsignedPromoted = std::make_unsigned_t<Promoted>;
 	constexpr int bits = sizeof(Promoted) * 8;
-	auto f = engine.registerFunction(&shiftKernel<T, A>);
+	auto f = stage.registerFunction(&shiftKernel<T, A>);
 
 	std::vector<T> values;
 	for (long long v : {0LL, 1LL, -1LL, 2LL, 3LL, 100LL, -100LL, 127LL, -128LL, 255LL, 0x5555LL, 0x7fffLL, -0x8000LL,
@@ -60,37 +60,37 @@ void checkShifts(NautilusEngine& engine) {
 }
 
 template <typename T>
-void checkAllAmounts(NautilusEngine& engine) {
-	checkShifts<T, T>(engine);
-	checkShifts<T, int32_t>(engine);
-	checkShifts<T, uint8_t>(engine);
-	checkShifts<T, int64_t>(engine);
-	checkShifts<T, uint64_t>(engine);
+void checkAllAmounts(testing::Stage& stage) {
+	checkShifts<T, T>(stage);
+	checkShifts<T, int32_t>(stage);
+	checkShifts<T, uint8_t>(stage);
+	checkShifts<T, int64_t>(stage);
+	checkShifts<T, uint64_t>(stage);
 }
 
 } // namespace
 
 TEST_CASE("Shifts: narrow shifted values") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkAllAmounts<int8_t>(engine);
-		checkAllAmounts<uint8_t>(engine);
-		checkAllAmounts<int16_t>(engine);
-		checkAllAmounts<uint16_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkAllAmounts<int8_t>(stage);
+		checkAllAmounts<uint8_t>(stage);
+		checkAllAmounts<int16_t>(stage);
+		checkAllAmounts<uint16_t>(stage);
 	});
 }
 
 // An int32_t shifted out of its 32 bits keeps 32 bits.
 TEST_CASE("Shifts: 32-bit shifted values wrap") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkAllAmounts<int32_t>(engine);
-		checkAllAmounts<uint32_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkAllAmounts<int32_t>(stage);
+		checkAllAmounts<uint32_t>(stage);
 	});
 }
 
 TEST_CASE("Shifts: 64-bit shifted values") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkAllAmounts<int64_t>(engine);
-		checkAllAmounts<uint64_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkAllAmounts<int64_t>(stage);
+		checkAllAmounts<uint64_t>(stage);
 	});
 }
 
@@ -163,57 +163,57 @@ static_assert(std::is_same_v<shift_left_t<val<int32_t>, uint64_t>, val<int32_t>>
 } // namespace
 
 TEST_CASE("Shift result keeps the type of the left operand") {
-	nautilus::testing::forEachBackend([](engine::NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		SECTION("int32 >> uint32") {
-			auto f = engine.registerFunction(shiftRightSignedByUnsigned);
+			auto f = stage.registerFunction(shiftRightSignedByUnsigned);
 			REQUIRE(f(-8, 1u) == (-8 >> 1u));
 			REQUIRE(f(INT32_MIN, 31u) == (INT32_MIN >> 31u));
 			REQUIRE(f(100, 2u) == (100 >> 2u));
 		}
 		SECTION("int64 >> uint64") {
-			auto f = engine.registerFunction(shiftRightSigned64ByUnsigned64);
+			auto f = stage.registerFunction(shiftRightSigned64ByUnsigned64);
 			REQUIRE(f(int64_t {-8}, uint64_t {1}) == (int64_t {-8} >> uint64_t {1}));
 			REQUIRE(f(INT64_MIN, uint64_t {63}) == (INT64_MIN >> uint64_t {63}));
 		}
 		SECTION("int32 >> size_t, widened") {
-			auto f = engine.registerFunction(shiftRightSignedBySizeThenWiden);
+			auto f = stage.registerFunction(shiftRightSignedBySizeThenWiden);
 			REQUIRE(f(-8, size_t {1}) == static_cast<int64_t>(-8 >> size_t {1}));
 		}
 		SECTION("uint32 << int64, widened") {
-			auto f = engine.registerFunction(shiftLeftUnsignedBySigned64ThenWiden);
+			auto f = stage.registerFunction(shiftLeftUnsignedBySigned64ThenWiden);
 			REQUIRE(f(0x80000000u, int64_t {1}) == static_cast<uint64_t>(0x80000000u << int64_t {1}));
 			REQUIRE(f(3u, int64_t {4}) == static_cast<uint64_t>(3u << int64_t {4}));
 		}
 		SECTION("int32 << int64, widened") {
-			auto f = engine.registerFunction(shiftLeftSignedBySigned64ThenWiden);
+			auto f = stage.registerFunction(shiftLeftSignedBySigned64ThenWiden);
 			REQUIRE(f(0x40000000, int64_t {1}) == static_cast<int64_t>(int32_t(0x40000000u << 1)));
 		}
 		SECTION("int8 >> uint64") {
-			auto f = engine.registerFunction(shiftRightInt8ByUnsigned64);
+			auto f = stage.registerFunction(shiftRightInt8ByUnsigned64);
 			REQUIRE(f(int8_t {-8}, uint64_t {1}) == -4);
 		}
 		SECTION("int32 >> uint8") {
-			auto f = engine.registerFunction(shiftRightSignedByUnsigned8);
+			auto f = stage.registerFunction(shiftRightSignedByUnsigned8);
 			REQUIRE(f(-8, uint8_t {1}) == -4);
 		}
 		SECTION("int32 >>= uint64") {
-			auto f = engine.registerFunction(shiftRightCompoundByUnsigned64);
+			auto f = stage.registerFunction(shiftRightCompoundByUnsigned64);
 			REQUIRE(f(-8, uint64_t {1}) == -4);
 		}
 		SECTION("uint64 literal << int32") {
-			auto f = engine.registerFunction(shiftLeftLiteralUnsigned64BySigned);
+			auto f = stage.registerFunction(shiftLeftLiteralUnsigned64BySigned);
 			REQUIRE(f(40) == uint64_t {1} << 40);
 		}
 		SECTION("int32 literal >> uint32, widened") {
-			auto f = engine.registerFunction(shiftRightLiteralSignedByUnsignedThenWiden);
+			auto f = stage.registerFunction(shiftRightLiteralSignedByUnsignedThenWiden);
 			REQUIRE(f(1u) == -4);
 		}
 		SECTION("uint32 literal << uint64, widened") {
-			auto f = engine.registerFunction(shiftLeftLiteralUnsignedByUnsigned64ThenWiden);
+			auto f = stage.registerFunction(shiftLeftLiteralUnsignedByUnsigned64ThenWiden);
 			REQUIRE(f(uint64_t {1}) == 0);
 		}
 		SECTION("int32 >> uint64 literal") {
-			auto f = engine.registerFunction(shiftRightSignedByLiteralUnsigned64);
+			auto f = stage.registerFunction(shiftRightSignedByLiteralUnsigned64);
 			REQUIRE(f(-8) == -4);
 		}
 	});
@@ -300,8 +300,8 @@ void compoundBody(X x, N n, Out out) {
 }
 
 template <typename T, typename A>
-void checkCompound(NautilusEngine& engine) {
-	auto f = engine.registerFunction(&compoundBody<val<T>, val<A>, val<int64_t*>>);
+void checkCompound(testing::Stage& stage) {
+	auto f = stage.registerFunction(&compoundBody<val<T>, val<A>, val<int64_t*>>);
 	for (const T x : shiftedValues<T>()) {
 		for (int k = 0; k < static_cast<int>(sizeof(+x) * 8); ++k) {
 			Results got {}, expected {};
@@ -326,9 +326,9 @@ void knownOperandBody(X x, X n, Out out) {
 }
 
 template <typename T, typename C, C Value>
-void checkKnownOperand(NautilusEngine& engine) {
-	auto literal = engine.registerFunction(&knownOperandBody<T, C, Value, Plain, val<T>, val<int64_t*>>);
-	auto staticVal = engine.registerFunction(&knownOperandBody<T, C, Value, TracedStatic, val<T>, val<int64_t*>>);
+void checkKnownOperand(testing::Stage& stage) {
+	auto literal = stage.registerFunction(&knownOperandBody<T, C, Value, Plain, val<T>, val<int64_t*>>);
+	auto staticVal = stage.registerFunction(&knownOperandBody<T, C, Value, TracedStatic, val<T>, val<int64_t*>>);
 	for (const T x : shiftedValues<T>()) {
 		for (const int k : {0, 1, 7, 31}) {
 			Results gotLiteral {}, gotStatic {}, expected {};
@@ -344,13 +344,13 @@ void checkKnownOperand(NautilusEngine& engine) {
 }
 
 template <typename T>
-void checkKnownOperands(NautilusEngine& engine) {
-	checkKnownOperand<T, int8_t, int8_t {-8}>(engine);
-	checkKnownOperand<T, uint8_t, uint8_t {0x81}>(engine);
-	checkKnownOperand<T, int32_t, int32_t {-8}>(engine);
-	checkKnownOperand<T, uint32_t, uint32_t {0x80000001u}>(engine);
-	checkKnownOperand<T, int64_t, std::numeric_limits<int64_t>::min() + 5>(engine);
-	checkKnownOperand<T, uint64_t, uint64_t {0x8000000000000001u}>(engine);
+void checkKnownOperands(testing::Stage& stage) {
+	checkKnownOperand<T, int8_t, int8_t {-8}>(stage);
+	checkKnownOperand<T, uint8_t, uint8_t {0x81}>(stage);
+	checkKnownOperand<T, int32_t, int32_t {-8}>(stage);
+	checkKnownOperand<T, uint32_t, uint32_t {0x80000001u}>(stage);
+	checkKnownOperand<T, int64_t, std::numeric_limits<int64_t>::min() + 5>(stage);
+	checkKnownOperand<T, uint64_t, uint64_t {0x8000000000000001u}>(stage);
 }
 
 template <typename Bool, typename X, typename N, typename Out>
@@ -375,8 +375,8 @@ void elementBody(X x, Elements amounts, Out out) {
 }
 
 template <typename T>
-void checkElements(NautilusEngine& engine) {
-	auto f = engine.registerFunction(&elementBody<val<T>, val<T*>, val<int64_t*>>);
+void checkElements(testing::Stage& stage) {
+	auto f = stage.registerFunction(&elementBody<val<T>, val<T*>, val<int64_t*>>);
 	for (const T x : shiftedValues<T>()) {
 		for (const int k : {0, 1, 7, 31}) {
 			Results got {}, expected {};
@@ -408,9 +408,9 @@ void constantBody(Out out) {
 }
 
 template <typename T, typename A>
-void checkConstants(NautilusEngine& engine) {
+void checkConstants(testing::Stage& stage) {
 	Results got {}, expected {};
-	engine.registerFunction (&constantBody<Traced, T, A, val<int64_t*>>)(got.data());
+	stage.registerFunction (&constantBody<Traced, T, A, val<int64_t*>>)(got.data());
 	constantBody<Plain, T, A, int64_t*>(expected.data());
 	INFO("x is " << typeid(T).name() << ", amount is " << typeid(A).name());
 	REQUIRE(got == expected);
@@ -429,8 +429,8 @@ void chainBody(X x, Out out) {
 }
 
 template <typename T, int First, int Second>
-void checkChain(NautilusEngine& engine) {
-	auto f = engine.registerFunction(&chainBody<First, Second, val<T>, val<int64_t*>>);
+void checkChain(testing::Stage& stage) {
+	auto f = stage.registerFunction(&chainBody<First, Second, val<T>, val<int64_t*>>);
 	for (const T x : shiftedValues<T>()) {
 		Results got {}, expected {};
 		f(x, got.data());
@@ -441,98 +441,96 @@ void checkChain(NautilusEngine& engine) {
 }
 
 template <typename T>
-void checkChains(NautilusEngine& engine) {
+void checkChains(testing::Stage& stage) {
 	constexpr int bits = sizeof(decltype(+T {})) * 8;
-	checkChain<T, 3, 5>(engine);
-	checkChain<T, bits / 2, bits / 2>(engine);
-	checkChain<T, bits / 2 + 4, bits / 2 + 4>(engine);
-	checkChain<T, bits - 1, bits - 1>(engine);
-	checkChain<T, bits - 8, bits - 8>(engine);
+	checkChain<T, 3, 5>(stage);
+	checkChain<T, bits / 2, bits / 2>(stage);
+	checkChain<T, bits / 2 + 4, bits / 2 + 4>(stage);
+	checkChain<T, bits - 1, bits - 1>(stage);
+	checkChain<T, bits - 8, bits - 8>(stage);
 }
 
 } // namespace
 
 TEST_CASE("Shifts: compound assignment") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkCompound<int8_t, uint64_t>(engine);
-		checkCompound<uint8_t, int32_t>(engine);
-		checkCompound<int16_t, uint8_t>(engine);
-		checkCompound<uint16_t, int64_t>(engine);
-		checkCompound<int32_t, uint32_t>(engine);
-		checkCompound<uint32_t, int64_t>(engine);
-		checkCompound<int64_t, uint8_t>(engine);
-		checkCompound<uint64_t, int32_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkCompound<int8_t, uint64_t>(stage);
+		checkCompound<uint8_t, int32_t>(stage);
+		checkCompound<int16_t, uint8_t>(stage);
+		checkCompound<uint16_t, int64_t>(stage);
+		checkCompound<int32_t, uint32_t>(stage);
+		checkCompound<uint32_t, int64_t>(stage);
+		checkCompound<int64_t, uint8_t>(stage);
+		checkCompound<uint64_t, int32_t>(stage);
 	});
 }
 
 TEST_CASE("Shifts: literals and static_vals") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkKnownOperands<int8_t>(engine);
-		checkKnownOperands<uint32_t>(engine);
-		checkKnownOperands<int32_t>(engine);
-		checkKnownOperands<uint64_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkKnownOperands<int8_t>(stage);
+		checkKnownOperands<uint32_t>(stage);
+		checkKnownOperands<int32_t>(stage);
+		checkKnownOperands<uint64_t>(stage);
 	});
 }
 
 // The literal stays a constant of its own type, and the shift traces the cast.
 TEST_CASE("Shifts: literals and static_vals without folding") {
-	nautilus::testing::forEachBackend(
-	    [](NautilusEngine& engine) {
-		    checkKnownOperands<uint8_t>(engine);
-		    checkKnownOperands<int32_t>(engine);
-		    checkKnownOperands<int64_t>(engine);
+	testing::forEachStage(
+	    [](testing::Stage& stage) {
+		    checkKnownOperands<uint8_t>(stage);
+		    checkKnownOperands<int32_t>(stage);
+		    checkKnownOperands<int64_t>(stage);
 	    },
-	    true, [](Options& options) { options.setOption("engine.foldStaticConstants", false); });
+	    {.tweak = [](Options& options) { options.setOption("engine.foldStaticConstants", false); }});
 }
 
-TEST_CASE("Shifts: bool operands") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(&boolBody<val<bool>, val<int32_t>, val<uint64_t>, val<int64_t*>>);
-		for (const bool b : {false, true}) {
-			for (const int32_t x : shiftedValues<int32_t>()) {
-				for (const uint64_t n : {0, 1, 7, 31}) {
-					Results got {}, expected {};
-					f(b, x, n, got.data());
-					boolBody<bool, int32_t, uint64_t, int64_t*>(b, x, n, expected.data());
-					INFO("b = " << b << ", x = " << x << ", n = " << n);
-					REQUIRE(got == expected);
-				}
+// Shifts: bool operands.
+PROGRAM_TEST("shift-tests/shiftBools", &boolBody<val<bool>, val<int32_t>, val<uint64_t>, val<int64_t*>>) {
+	for (const bool b : {false, true}) {
+		for (const int32_t x : shiftedValues<int32_t>()) {
+			for (const uint64_t n : {0, 1, 7, 31}) {
+				Results got {}, expected {};
+				f(b, x, n, got.data());
+				boolBody<bool, int32_t, uint64_t, int64_t*>(b, x, n, expected.data());
+				INFO("b = " << b << ", x = " << x << ", n = " << n);
+				REQUIRE(got == expected);
 			}
 		}
-	});
+	}
 }
 
 TEST_CASE("Shifts: amounts that are array elements") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkElements<int8_t>(engine);
-		checkElements<uint16_t>(engine);
-		checkElements<int32_t>(engine);
-		checkElements<uint32_t>(engine);
-		checkElements<int64_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkElements<int8_t>(stage);
+		checkElements<uint16_t>(stage);
+		checkElements<int32_t>(stage);
+		checkElements<uint32_t>(stage);
+		checkElements<int64_t>(stage);
 	});
 }
 
 TEST_CASE("Shifts: constants of the trace") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkConstants<int8_t, uint64_t>(engine);
-		checkConstants<uint8_t, int64_t>(engine);
-		checkConstants<int16_t, uint8_t>(engine);
-		checkConstants<uint16_t, uint32_t>(engine);
-		checkConstants<int32_t, uint64_t>(engine);
-		checkConstants<uint32_t, int64_t>(engine);
-		checkConstants<int64_t, uint8_t>(engine);
-		checkConstants<uint64_t, int32_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkConstants<int8_t, uint64_t>(stage);
+		checkConstants<uint8_t, int64_t>(stage);
+		checkConstants<int16_t, uint8_t>(stage);
+		checkConstants<uint16_t, uint32_t>(stage);
+		checkConstants<int32_t, uint64_t>(stage);
+		checkConstants<uint32_t, int64_t>(stage);
+		checkConstants<int64_t, uint8_t>(stage);
+		checkConstants<uint64_t, int32_t>(stage);
 	});
 }
 
 TEST_CASE("Shifts: chains of constant amounts") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkChains<int8_t>(engine);
-		checkChains<uint16_t>(engine);
-		checkChains<int32_t>(engine);
-		checkChains<uint32_t>(engine);
-		checkChains<int64_t>(engine);
-		checkChains<uint64_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkChains<int8_t>(stage);
+		checkChains<uint16_t>(stage);
+		checkChains<int32_t>(stage);
+		checkChains<uint32_t>(stage);
+		checkChains<int64_t>(stage);
+		checkChains<uint64_t>(stage);
 	});
 }
 

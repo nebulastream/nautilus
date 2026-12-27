@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/Module.hpp"
 #include "nautilus/function.hpp"
@@ -63,8 +63,8 @@ static_assert(callable<decltype(halfFunction), val<bool>>);
 } // namespace
 
 TEST_CASE("NautilusFunction converts its arguments", "[call-argument][nautilus-function]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto doubles = engine.registerFunction(+[](val<int32_t> x, val<float*> fs, val<double*> out) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto doubles = stage.registerFunction(+[](val<int32_t> x, val<float*> fs, val<double*> out) {
 			int slot = 0;
 			out[slot++] = halfFunction(x);
 			out[slot++] = halfFunction(static_cast<val<int8_t>>(x));
@@ -84,7 +84,7 @@ TEST_CASE("NautilusFunction converts its arguments", "[call-argument][nautilus-f
 		CHECK(out == std::array<double, 11> {-1.5, -1.5, static_cast<double>(UINT64_MAX - 2) / 2, 0, 1.25, 1.5, -0.25,
 		                                     0.5, -0.75, 3.5, 500000});
 
-		auto mix = engine.registerFunction(+[](val<int32_t> x, val<int64_t*> l, val<bool*> b, val<int64_t*> out) {
+		auto mix = stage.registerFunction(+[](val<int32_t> x, val<int64_t*> l, val<bool*> b, val<int64_t*> out) {
 			out[0] = mixedFunction(x, x, x, x);
 			out[1] = mixedFunction(l[0], l[1], l[0], l[1]);
 			out[2] = mixedFunction(300, -1, 0.25f, 256);
@@ -109,8 +109,8 @@ TEST_CASE("NautilusFunction converts its arguments", "[call-argument][nautilus-f
 }
 
 TEST_CASE("NautilusFunction with enums and pointers", "[call-argument][nautilus-function]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto levels = engine.registerFunction(+[](val<Level> level, val<bool*> out) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto levels = stage.registerFunction(+[](val<Level> level, val<bool*> out) {
 			out[0] = otherLevel(level) == level;
 			out[1] = otherLevel(Level::Low) == Level::High;
 			out[2] = otherLevel(static_cast<val<uint8_t>>(level)) == Level::Low;
@@ -122,7 +122,7 @@ TEST_CASE("NautilusFunction with enums and pointers", "[call-argument][nautilus-
 		CHECK(static_cast<Level>(levels(Level::High, out.data())) == Level::High);
 		CHECK(out == std::array {false, true, true});
 
-		auto copy = engine.registerFunction(+[](val<int32_t*> from, val<double*> to, val<int64_t> index) {
+		auto copy = stage.registerFunction(+[](val<int32_t*> from, val<double*> to, val<int64_t> index) {
 			store(from, to, 0);
 			store(from, to, index);
 		});
@@ -174,19 +174,19 @@ auto countDown = NautilusFunction {"conversion_throwing", [](val<int64_t> x) { r
 } // namespace
 
 TEST_CASE("Recursion with converted arguments", "[call-argument][nautilus-function]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto sum = engine.registerFunction(+[](val<uint8_t> n) { return sumDownFunction(n, 2); });
+	testing::forEachStage([](testing::Stage& stage) {
+		auto sum = stage.registerFunction(+[](val<uint8_t> n) { return sumDownFunction(n, 2); });
 		CHECK(sum(0) == 0);
 		CHECK(sum(1) == 2);
 		CHECK(sum(200) == 200 * 201);
 
-		auto even = engine.registerFunction(+[](val<int32_t> n) { return isEvenFunction(n); });
+		auto even = stage.registerFunction(+[](val<int32_t> n) { return isEvenFunction(n); });
 		CHECK(even(0));
 		CHECK(even(200));
 		CHECK_FALSE(even(201));
 		CHECK_FALSE(even(257)); // 256 is 0 as a uint8_t, which is not odd
 
-		auto throws = engine.registerFunction(+[](val<int32_t> x) { return countDown(x); });
+		auto throws = stage.registerFunction(+[](val<int32_t> x) { return countDown(x); });
 		CHECK(throws(2) == 3);
 		CHECK_THROWS_WITH(throws(3), "three");
 		CHECK_THROWS_WITH(throws(259), "three");
@@ -214,14 +214,16 @@ int32_t applyBoth(int32_t (*f)(int32_t), int32_t (*g)(int32_t), int16_t x) {
 } // namespace
 
 TEST_CASE("Function pointers of two NautilusFunctions with one type", "[call-argument][nautilus-function]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(+[](val<int64_t> x) {
-			auto one = addOneFunction.getFuncPtr();
-			auto two = addTwoFunction.getFuncPtr();
-			return static_cast<val<int64_t>>(invoke(applyBoth, one, two, x)) * 100 + one(x) + two(x);
-		});
-		CHECK(f(65536 + 5) == 600700 + 65542 + 65543);
-	});
+	testing::forEachStage(
+	    [](testing::Stage& stage) {
+		    auto f = stage.registerFunction(+[](val<int64_t> x) {
+			    auto one = addOneFunction.getFuncPtr();
+			    auto two = addTwoFunction.getFuncPtr();
+			    return static_cast<val<int64_t>>(invoke(applyBoth, one, two, x)) * 100 + one(x) + two(x);
+		    });
+		    CHECK(f(65536 + 5) == 600700 + 65542 + 65543);
+	    },
+	    {.evaluator = false}); // which has no address for a NautilusFunction
 }
 
 TEST_CASE("A function pointer lasts as long as its NautilusFunction", "[call-argument][nautilus-function]") {
@@ -274,8 +276,8 @@ static_assert(std::is_void_v<decltype(memberFunc<&Account::deposit>()(std::declv
 } // namespace
 
 TEST_CASE("Member functions with arguments", "[call-argument][member-function]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(
+	testing::forEachStage([](testing::Stage& stage) {
+		auto f = stage.registerFunction(
 		    +[](val<Account*> account, val<const Account*> other, val<int32_t> x, val<double*> out) {
 			    out[0] = memberFunc<&Account::get>()(account);
 			    out[1] = memberFunc<&Account::peek>()(account); // as in C++, a pointer to const is enough
@@ -294,7 +296,7 @@ TEST_CASE("Member functions with arguments", "[call-argument][member-function]")
 		CHECK(account.balance == 100 + 9 + 2);
 		CHECK(out == std::array<double, 5> {100, 100, 7, 333, 3.5});
 
-		auto withdraw = engine.registerFunction(+[](val<Account*> account, val<int32_t> amount) {
+		auto withdraw = stage.registerFunction(+[](val<Account*> account, val<int32_t> amount) {
 			return memberFunc<&Account::withdraw>()(account, amount);
 		});
 		CHECK_FALSE(withdraw(&account, 65536 + 11));
@@ -348,11 +350,11 @@ TEST_CASE("Imported functions convert their arguments", "[call-argument][modules
 namespace {
 
 template <typename T>
-void checkIdentity(NautilusEngine& engine, const std::vector<T>& values) {
+void checkIdentity(testing::Stage& stage, const std::vector<T>& values) {
 	// the arguments in front of the last one fill the registers
-	auto identity = engine.registerFunction(+[](val<T> x) { return x; });
-	auto last = engine.registerFunction(+[](val<int64_t> a, val<double> b, val<bool> c, val<int64_t> d, val<int64_t> e,
-	                                        val<int64_t> f, val<int64_t> g, val<int64_t> h, val<int64_t> i, val<T> x) {
+	auto identity = stage.registerFunction(+[](val<T> x) { return x; });
+	auto last = stage.registerFunction(+[](val<int64_t> a, val<double> b, val<bool> c, val<int64_t> d, val<int64_t> e,
+	                                       val<int64_t> f, val<int64_t> g, val<int64_t> h, val<int64_t> i, val<T> x) {
 		val<T> result = x;
 		if (static_cast<val<double>>(a + d + e + f + g + h + i) != b || !c) {
 			result = static_cast<T>(0);
@@ -367,44 +369,44 @@ void checkIdentity(NautilusEngine& engine, const std::vector<T>& values) {
 }
 
 template <typename T>
-void checkInteger(NautilusEngine& engine) {
+void checkInteger(testing::Stage& stage) {
 	using Limits = std::numeric_limits<T>;
-	checkIdentity<T>(engine, {T {0}, T {1}, static_cast<T>(-1), Limits::min(), Limits::max()});
+	checkIdentity<T>(stage, {T {0}, T {1}, static_cast<T>(-1), Limits::min(), Limits::max()});
 }
 
 } // namespace
 
 TEST_CASE("Arguments and results of registered functions", "[call-argument]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		checkInteger<int8_t>(engine);
-		checkInteger<uint8_t>(engine);
-		checkInteger<int16_t>(engine);
-		checkInteger<uint16_t>(engine);
-		checkInteger<uint32_t>(engine);
-		checkInteger<int64_t>(engine);
-		checkInteger<uint64_t>(engine);
-		checkIdentity<float>(engine,
+	testing::forEachStage([](testing::Stage& stage) {
+		checkInteger<int8_t>(stage);
+		checkInteger<uint8_t>(stage);
+		checkInteger<int16_t>(stage);
+		checkInteger<uint16_t>(stage);
+		checkInteger<uint32_t>(stage);
+		checkInteger<int64_t>(stage);
+		checkInteger<uint64_t>(stage);
+		checkIdentity<float>(stage,
 		                     {0, -1.5f, std::numeric_limits<float>::max(), std::numeric_limits<float>::infinity()});
-		checkIdentity<double>(engine, {0, 1e-300, std::numeric_limits<double>::lowest()});
-		checkIdentity<bool>(engine, {false, true});
-		checkIdentity<Level>(engine, {Level::Low, Level::High, static_cast<Level>(255)});
-		checkIdentity<Offset>(engine, {Offset::Before, Offset::None, Offset::After});
-		checkIdentity<Color>(engine, {Red, Blue});
+		checkIdentity<double>(stage, {0, 1e-300, std::numeric_limits<double>::lowest()});
+		checkIdentity<bool>(stage, {false, true});
+		checkIdentity<Level>(stage, {Level::Low, Level::High, static_cast<Level>(255)});
+		checkIdentity<Offset>(stage, {Offset::Before, Offset::None, Offset::After});
+		checkIdentity<Color>(stage, {Red, Blue});
 
 		// the caller converts as for any other function
-		auto half = engine.registerFunction(+[](val<double> x, val<int8_t> narrow) { return x / 2.0 + narrow; });
+		auto half = stage.registerFunction(+[](val<double> x, val<int8_t> narrow) { return x / 2.0 + narrow; });
 		const int32_t three = 3;
 		CHECK(half(three, static_cast<int8_t>(257)) == 2.5);
 	});
 }
 
 TEST_CASE("A registered function with narrow arguments on the stack", "[call-argument]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// the first eight fill the integer registers; some ABIs (Apple arm64) pack those that follow by their size
 		auto f =
-		    engine.registerFunction(+[](val<int64_t> a, val<int64_t> b, val<int64_t> c, val<int64_t> d, val<int64_t> e,
-		                                val<int64_t> f, val<int64_t> g, val<int64_t> h, val<bool> i, val<int8_t> j,
-		                                val<bool> k, val<uint16_t> l, val<bool> m, val<int64_t*> out) {
+		    stage.registerFunction(+[](val<int64_t> a, val<int64_t> b, val<int64_t> c, val<int64_t> d, val<int64_t> e,
+		                               val<int64_t> f, val<int64_t> g, val<int64_t> h, val<bool> i, val<int8_t> j,
+		                               val<bool> k, val<uint16_t> l, val<bool> m, val<int64_t*> out) {
 			    out[0] = a + b + c + d + e + f + g + h;
 			    out[1] = i;
 			    out[2] = j;

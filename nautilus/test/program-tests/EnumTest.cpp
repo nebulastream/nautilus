@@ -47,9 +47,7 @@ PROGRAM_TEST("enum-tests/isEnum", isEnum) {
 	REQUIRE(f(Color::GREEN) == 2);
 }
 
-// A function that returns a val of an enum cannot be called through an engine without a backend: "ModuleFunction type
-// mismatch", as the interpreted function returns a val<Color> and the call expects one of the underlying type.
-PROGRAM_TEST_WITH("enum-tests/getEnum", ({.interpreter = false}), getEnum) {
+PROGRAM_TEST("enum-tests/getEnum", getEnum) {
 	REQUIRE(f() == Color::BLUE);
 }
 

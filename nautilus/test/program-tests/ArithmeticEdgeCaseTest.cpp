@@ -4,8 +4,8 @@
 // cover the pairs of types. The kernels are instantiated with vals and with the plain C++ types, which gives the
 // expected values; what is undefined there is left out.
 
-#include "ExecutionTest.hpp"
 #include "KernelResults.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_ptr.hpp"
@@ -168,14 +168,14 @@ void floatConstantBody(Out out) {
 }
 
 template <typename T>
-void checkFloatingPoint(NautilusEngine& engine) {
-	auto pair = engine.registerFunction(+[](val<T> a, val<T> b, val<int64_t*> integers, val<double*> floats) {
+void checkFloatingPoint(testing::Stage& stage) {
+	auto pair = stage.registerFunction(+[](val<T> a, val<T> b, val<int64_t*> integers, val<double*> floats) {
 		floatPairBody<val<T>>(a, b, Sink {integers, floats});
 	});
-	auto identity = engine.registerFunction(+[](val<T> x, val<int64_t*> integers, val<double*> floats) {
+	auto identity = stage.registerFunction(+[](val<T> x, val<int64_t*> integers, val<double*> floats) {
 		floatIdentityBody<val<T>>(x, Sink {integers, floats});
 	});
-	auto constant = engine.registerFunction(
+	auto constant = stage.registerFunction(
 	    +[](val<int64_t*> integers, val<double*> floats) { floatConstantBody<val<T>>(Sink {integers, floats}); });
 	for (const T a : floatValues<T>()) {
 		INFO("a = " << a);
@@ -193,15 +193,15 @@ void checkFloatingPoint(NautilusEngine& engine) {
 
 // The result of a function, compared by its bits: a -0.0 that is lost on the way is equal to 0.0.
 template <typename T>
-void checkSignOfZero(NautilusEngine& engine) {
-	auto negate = engine.registerFunction(+[](val<T> x) -> val<T> { return -x; });
+void checkSignOfZero(testing::Stage& stage) {
+	auto negate = stage.registerFunction(+[](val<T> x) -> val<T> { return -x; });
 	CHECK(std::signbit(negate(T(0))));
 	CHECK(!std::signbit(negate(T(-0.0))));
-	auto constant = engine.registerFunction(+[]() -> val<T> { return -val<T>(T(0)); });
+	auto constant = stage.registerFunction(+[]() -> val<T> { return -val<T>(T(0)); });
 	CHECK(std::signbit(constant()));
-	auto literal = engine.registerFunction(+[]() -> val<T> { return val<T>(T(-0.0)); });
+	auto literal = stage.registerFunction(+[]() -> val<T> { return val<T>(T(-0.0)); });
 	CHECK(std::signbit(literal()));
-	auto denormal = engine.registerFunction(+[](val<T> x) -> val<T> { return x * T(0.5); });
+	auto denormal = stage.registerFunction(+[](val<T> x) -> val<T> { return x * T(0.5); });
 	CHECK(denormal(std::numeric_limits<T>::min()) == std::numeric_limits<T>::min() / 2);
 	CHECK(denormal(std::numeric_limits<T>::denorm_min()) == T(0));
 }
@@ -332,11 +332,11 @@ void divisionPairBody(const A a, const A b, Out out) {
 }
 
 template <typename T>
-void checkIntegers(NautilusEngine& engine) {
-	auto identity = engine.registerFunction(+[](val<T> x, val<int64_t*> integers, val<double*> floats) {
+void checkIntegers(testing::Stage& stage) {
+	auto identity = stage.registerFunction(+[](val<T> x, val<int64_t*> integers, val<double*> floats) {
 		integerIdentityBody<val<T>>(x, Sink {integers, floats});
 	});
-	auto division = engine.registerFunction(+[](val<T> a, val<T> b, val<int64_t*> integers, val<double*> floats) {
+	auto division = stage.registerFunction(+[](val<T> a, val<T> b, val<int64_t*> integers, val<double*> floats) {
 		divisionPairBody<val<T>>(a, b, Sink {integers, floats});
 	});
 	for (const T x : integerValues<T>()) {
@@ -352,7 +352,7 @@ void checkIntegers(NautilusEngine& engine) {
 		}
 	}
 	if constexpr (std::is_signed_v<T>) {
-		auto signedDivision = engine.registerFunction(+[](val<T> x, val<int64_t*> integers, val<double*> floats) {
+		auto signedDivision = stage.registerFunction(+[](val<T> x, val<int64_t*> integers, val<double*> floats) {
 			signedDivisionBody<val<T>>(x, Sink {integers, floats});
 		});
 		for (const T x : integerValues<T>()) {
@@ -365,35 +365,35 @@ void checkIntegers(NautilusEngine& engine) {
 } // namespace
 
 TEST_CASE("Floating-point operators at zeros, infinities, NaN and denormals", "[arithmetic]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkFloatingPoint<float>(engine);
-		checkFloatingPoint<double>(engine);
-		checkSignOfZero<float>(engine);
-		checkSignOfZero<double>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkFloatingPoint<float>(stage);
+		checkFloatingPoint<double>(stage);
+		checkSignOfZero<float>(stage);
+		checkSignOfZero<double>(stage);
 	});
 }
 
 TEST_CASE("Integer operators at the limits of a type", "[arithmetic]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkIntegers<int8_t>(engine);
-		checkIntegers<uint8_t>(engine);
-		checkIntegers<int16_t>(engine);
-		checkIntegers<uint16_t>(engine);
-		checkIntegers<int32_t>(engine);
-		checkIntegers<uint32_t>(engine);
-		checkIntegers<int64_t>(engine);
-		checkIntegers<uint64_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkIntegers<int8_t>(stage);
+		checkIntegers<uint8_t>(stage);
+		checkIntegers<int16_t>(stage);
+		checkIntegers<uint16_t>(stage);
+		checkIntegers<int32_t>(stage);
+		checkIntegers<uint32_t>(stage);
+		checkIntegers<int64_t>(stage);
+		checkIntegers<uint64_t>(stage);
 	});
 }
 
 TEST_CASE("Integer operators of the character types and long long", "[arithmetic]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkIntegers<char>(engine);
-		checkIntegers<char16_t>(engine);
-		checkIntegers<char32_t>(engine);
-		checkIntegers<wchar_t>(engine);
-		checkIntegers<long long>(engine);
-		checkIntegers<unsigned long long>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkIntegers<char>(stage);
+		checkIntegers<char16_t>(stage);
+		checkIntegers<char32_t>(stage);
+		checkIntegers<wchar_t>(stage);
+		checkIntegers<long long>(stage);
+		checkIntegers<unsigned long long>(stage);
 	});
 }
 

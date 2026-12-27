@@ -1,5 +1,5 @@
 #include "EnumTestTypes.hpp"
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_enum.hpp"
@@ -101,7 +101,7 @@ val<E> identity(val<E> x) {
 }
 
 template <typename E>
-void checkComparisons(CompiledModule& module) {
+void checkComparisons(testing::Stage& stage) {
 	std::vector<E> left;
 	std::vector<E> right;
 	std::vector<bool> expected;
@@ -114,33 +114,29 @@ void checkComparisons(CompiledModule& module) {
 	}
 	const auto size = static_cast<int32_t>(left.size());
 	std::array<bool, 64 * COMPARISONS> results {};
-	module.getFunction<void(const E*, const E*, bool*, int32_t)>("compare")(left.data(), right.data(), results.data(),
-	                                                                        size);
+	stage.registerFunction(compareKernel<E>)(left.data(), right.data(), results.data(), size);
 	CHECK(std::vector<bool>(results.begin(), results.begin() + static_cast<long>(expected.size())) == expected);
 	results.fill(false);
-	module.getFunction<void(E*, E*, bool*, int32_t)>("compareElements")(left.data(), right.data(), results.data(),
-	                                                                    size);
+	stage.registerFunction(compareElementKernel<E>)(left.data(), right.data(), results.data(), size);
 	CHECK(std::vector<bool>(results.begin(), results.begin() + static_cast<long>(expected.size())) == expected);
 }
 
 } // namespace
 
 TEMPLATE_TEST_CASE("Comparisons of val<enum>", "[enum]", I8, U8, I16, U16, I32, U32, I64, U64, Flag, Plain, Fixed) {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto module = engine.createModule();
-		module.registerFunction("compare", compareKernel<TestType>);
-		module.registerFunction("compareElements", compareElementKernel<TestType>);
-		auto compiled = module.compile();
-		checkComparisons<TestType>(compiled);
-	});
+	testing::forEachStage([](testing::Stage& stage) { checkComparisons<TestType>(stage); });
 }
 
 TEST_CASE("A function that returns val<enum>", "[enum]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// registerFunction names the function by the underlying type
-		CHECK(engine.registerFunction(identity<Color>)(Color::Green) == 9);
-		CHECK(engine.registerFunction(identity<Small>)(Small::High) == 200);
+		CHECK(stage.registerFunction(identity<Color>)(Color::Green) == 9);
+		CHECK(stage.registerFunction(identity<Small>)(Small::High) == 200);
+	});
+}
 
+TEST_CASE("A function of a module that returns val<enum>", "[enum][modules]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
 		auto module = engine.createModule();
 		module.registerFunction("identity", identity<Color>);
 		auto compiled = module.compile();

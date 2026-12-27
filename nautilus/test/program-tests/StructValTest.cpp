@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/static.hpp"
@@ -156,7 +156,7 @@ val<int32_t> idOf(val<Counted>& object) {
 namespace {
 
 template <auto Member>
-void checkField(NautilusEngine& engine, auto first, auto second) {
+void checkField(testing::Stage& stage, auto first, auto second) {
 	static Fields object {};
 	static Fields other {};
 	object = {};
@@ -164,10 +164,10 @@ void checkField(NautilusEngine& engine, auto first, auto second) {
 	using Field = std::remove_cvref_t<decltype(object.*Member)>;
 	const Field a = static_cast<Field>(first);
 	const Field b = static_cast<Field>(second);
-	auto set = engine.registerFunction(+[](val<Fields*> p, val<Field> value) { p.set(Member, value); });
-	auto get = engine.registerFunction(+[](val<const Fields*> p) { return val<Field>(p.get(Member)); });
-	auto assign = engine.registerFunction(+[](val<Fields*> p, val<Field> value) { p.get(Member) = value; });
-	auto copy = engine.registerFunction(+[](val<Fields*> to, val<const Fields*> from) {
+	auto set = stage.registerFunction(+[](val<Fields*> p, val<Field> value) { p.set(Member, value); });
+	auto get = stage.registerFunction(+[](val<const Fields*> p) { return val<Field>(p.get(Member)); });
+	auto assign = stage.registerFunction(+[](val<Fields*> p, val<Field> value) { p.get(Member) = value; });
+	auto copy = stage.registerFunction(+[](val<Fields*> to, val<const Fields*> from) {
 		// the field of another object is the value
 		to.set(Member, from.get(Member));
 	});
@@ -192,31 +192,31 @@ void checkField(NautilusEngine& engine, auto first, auto second) {
 TEST_CASE("Fields of every type through a pointer", "[struct]") {
 	static int32_t object = 0;
 	static Fields next {};
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		checkField<&Fields::flag>(engine, true, false);
-		checkField<&Fields::i8>(engine, INT8_MIN, INT8_MAX);
-		checkField<&Fields::u8>(engine, 200, UINT8_MAX);
-		checkField<&Fields::i16>(engine, INT16_MIN, -1);
-		checkField<&Fields::u16>(engine, 40000, UINT16_MAX);
-		checkField<&Fields::i32>(engine, INT32_MIN, INT32_MAX);
-		checkField<&Fields::u32>(engine, 3000000000u, UINT32_MAX);
-		checkField<&Fields::i64>(engine, INT64_MIN, INT64_MAX);
-		checkField<&Fields::u64>(engine, uint64_t {1} << 63, UINT64_MAX);
-		checkField<&Fields::f32>(engine, -1.5f, std::numeric_limits<float>::infinity());
-		checkField<&Fields::f64>(engine, -1.5, std::numeric_limits<double>::denorm_min());
-		checkField<&Fields::pointer>(engine, &object, nullptr);
-		checkField<&Fields::text>(engine, "text", nullptr);
-		checkField<&Fields::erased>(engine, static_cast<void*>(&object), nullptr);
-		checkField<&Fields::next>(engine, &next, nullptr);
-		checkField<&Fields::far>(engine, -5, 5);
-		checkField<&Fields::last>(engine, false, true);
+	testing::forEachStage([&](testing::Stage& stage) {
+		checkField<&Fields::flag>(stage, true, false);
+		checkField<&Fields::i8>(stage, INT8_MIN, INT8_MAX);
+		checkField<&Fields::u8>(stage, 200, UINT8_MAX);
+		checkField<&Fields::i16>(stage, INT16_MIN, -1);
+		checkField<&Fields::u16>(stage, 40000, UINT16_MAX);
+		checkField<&Fields::i32>(stage, INT32_MIN, INT32_MAX);
+		checkField<&Fields::u32>(stage, 3000000000u, UINT32_MAX);
+		checkField<&Fields::i64>(stage, INT64_MIN, INT64_MAX);
+		checkField<&Fields::u64>(stage, uint64_t {1} << 63, UINT64_MAX);
+		checkField<&Fields::f32>(stage, -1.5f, std::numeric_limits<float>::infinity());
+		checkField<&Fields::f64>(stage, -1.5, std::numeric_limits<double>::denorm_min());
+		checkField<&Fields::pointer>(stage, &object, nullptr);
+		checkField<&Fields::text>(stage, "text", nullptr);
+		checkField<&Fields::erased>(stage, static_cast<void*>(&object), nullptr);
+		checkField<&Fields::next>(stage, &next, nullptr);
+		checkField<&Fields::far>(stage, -5, 5);
+		checkField<&Fields::last>(stage, false, true);
 	});
 }
 
 TEST_CASE("Setting a field converts the value like an assignment in C++", "[struct]") {
 	static int32_t object = 0;
-	testing::forEachBackend([&](NautilusEngine& engine) {
-		auto literals = engine.registerFunction(+[](val<Fields*> p) {
+	testing::forEachStage([&](testing::Stage& stage) {
+		auto literals = stage.registerFunction(+[](val<Fields*> p) {
 			p.set(&Fields::i64, 3);
 			p.set(&Fields::i32, 7L);
 			p.set(&Fields::u8, 200);
@@ -251,7 +251,7 @@ TEST_CASE("Setting a field converts the value like an assignment in C++", "[stru
 		CHECK(fields.next == nullptr);
 		CHECK(fields.far == -9);
 
-		auto traced = engine.registerFunction(
+		auto traced = stage.registerFunction(
 		    +[](val<Fields*> p, val<int32_t> i, val<double> d, val<int32_t*> pointer, val<bool*> flags) {
 			    p.set(&Fields::i64, i);
 			    p.set(&Fields::u8, i);
@@ -280,9 +280,9 @@ TEST_CASE("Setting a field converts the value like an assignment in C++", "[stru
 }
 
 TEST_CASE("Fields of the elements of an array of structs", "[struct]") {
-	testing::forEachBackend([&](NautilusEngine& engine) {
+	testing::forEachStage([&](testing::Stage& stage) {
 		std::array<Pod, 4> pods {{{1, 10}, {2, 20}, {3, 30}, {4, 40}}};
-		auto sum = engine.registerFunction(+[](val<const Pod*> p, val<int32_t> n) {
+		auto sum = stage.registerFunction(+[](val<const Pod*> p, val<int32_t> n) {
 			val<int64_t> result = 0;
 			for (val<int32_t> i = 0; i < n; i = i + 1) {
 				result =
@@ -293,7 +293,7 @@ TEST_CASE("Fields of the elements of an array of structs", "[struct]") {
 		CHECK(sum(pods.data(), 4) == 11223344);
 		CHECK(sum(pods.data(), 0) == 0);
 
-		auto update = engine.registerFunction(+[](val<Pod*> p, val<Pod*> end) {
+		auto update = stage.registerFunction(+[](val<Pod*> p, val<Pod*> end) {
 			for (; p != end; ++p) {
 				p.get(&Pod::x) += 1;
 				p.get(&Pod::x) *= p.get(&Pod::x);
@@ -313,14 +313,14 @@ TEST_CASE("Fields of the elements of an array of structs", "[struct]") {
 
 TEST_CASE("A walk along pointer fields", "[struct]") {
 	static Fields nodes[3];
-	testing::forEachBackend([&](NautilusEngine& engine) {
+	testing::forEachStage([&](testing::Stage& stage) {
 		nodes[0].next = &nodes[1];
 		nodes[1].next = &nodes[2];
 		nodes[2].next = nullptr;
 		for (int32_t i = 0; i < 3; ++i) {
 			nodes[i].far = i + 1;
 		}
-		auto walk = engine.registerFunction(+[](val<const Fields*> node) {
+		auto walk = stage.registerFunction(+[](val<const Fields*> node) {
 			val<int32_t> result = 0;
 			while (node != nullptr) {
 				result = result * 10 + node.get(&Fields::far);
@@ -332,7 +332,7 @@ TEST_CASE("A walk along pointer fields", "[struct]") {
 		CHECK(walk(&nodes[0]) == 123);
 		CHECK(walk(nullptr) == 0);
 
-		auto unlink = engine.registerFunction(+[](val<Fields*> node) {
+		auto unlink = stage.registerFunction(+[](val<Fields*> node) {
 			val<Fields*> next = node.get(&Fields::next);
 			node.set(&Fields::next, next.get(&Fields::next));
 			next.set(&Fields::next, nullptr);
@@ -345,9 +345,9 @@ TEST_CASE("A walk along pointer fields", "[struct]") {
 }
 
 TEST_CASE("Nested structs, arrays and constant members", "[struct]") {
-	testing::forEachBackend([&](NautilusEngine& engine) {
+	testing::forEachStage([&](testing::Stage& stage) {
 		Outer outer {1, {2, 3}, {4, 5, 6, 7}};
-		auto access = engine.registerFunction(+[](val<Outer*> p, val<int32_t> i) {
+		auto access = stage.registerFunction(+[](val<Outer*> p, val<int32_t> i) {
 			// there is no val of a member that is a class or an array: a pointer to it is cast from the address
 			auto bytes = static_cast<val<uint8_t*>>(p);
 			auto inner = static_cast<val<Pod*>>(bytes + offsetof(Outer, inner));
@@ -365,20 +365,24 @@ TEST_CASE("Nested structs, arrays and constant members", "[struct]") {
 	});
 }
 
-TEST_CASE("Fields of a const val", "[struct]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto read = engine.registerFunction(+[](val<int32_t> x) {
-			val<Pod> object;
-			object.set(&Pod::x, x);
-			object.set(&Pod::y, object.get(&Pod::x));
-			const val<Pod>& constant = object;
-			static_assert(std::is_same_v<decltype(constant.get(&Pod::x)), val<const int32_t&>>);
-			const val<Pod*> pointer = &object;
-			pointer.get(&Pod::y) += 1;
-			return static_cast<val<int64_t>>(constant.get(&Pod::x)) * 10 + val<int64_t>(constant.get(&Pod::y));
-		});
-		CHECK(read(4) == 45);
-	});
+namespace {
+
+auto fieldsOfConstVal(val<int32_t> x) {
+	val<Pod> object;
+	object.set(&Pod::x, x);
+	object.set(&Pod::y, object.get(&Pod::x));
+	const val<Pod>& constant = object;
+	static_assert(std::is_same_v<decltype(constant.get(&Pod::x)), val<const int32_t&>>);
+	const val<Pod*> pointer = &object;
+	pointer.get(&Pod::y) += 1;
+	return static_cast<val<int64_t>>(constant.get(&Pod::x)) * 10 + val<int64_t>(constant.get(&Pod::y));
+}
+
+} // namespace
+
+// Fields of a const val.
+PROGRAM_TEST("struct-tests/fieldsOfConstVal", fieldsOfConstVal) {
+	CHECK(f(4) == 45);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -386,9 +390,9 @@ TEST_CASE("Fields of a const val", "[struct]") {
 // ---------------------------------------------------------------------------------------------------------------------
 
 TEST_CASE("Constructor arguments are vals, elements, plain values and static_vals", "[struct]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		std::array<float, 2> floats {0.5f, 2.5f};
-		auto number = engine.registerFunction(+[](val<float*> p, val<int32_t> i, val<int32_t> form) {
+		auto number = stage.registerFunction(+[](val<float*> p, val<int32_t> i, val<int32_t> form) {
 			if (form == 0) {
 				val<Converted> object(p[1]);
 				return val<double>(object.get(&Converted::number));
@@ -410,7 +414,7 @@ TEST_CASE("Constructor arguments are vals, elements, plain values and static_val
 		CHECK(number(floats.data(), -9, 2) == 3.0);
 		CHECK(number(floats.data(), -9, 3) == -4.0);
 
-		auto mixed = engine.registerFunction(+[](val<int8_t> narrow, val<Converted*> out) {
+		auto mixed = stage.registerFunction(+[](val<int8_t> narrow, val<Converted*> out) {
 			val<Converted> object(1.5, narrow, "text", Kind::Some);
 			invoke(+[](Converted* to, Converted* from) noexcept { *to = *from; }, out, &object);
 		});
@@ -421,7 +425,7 @@ TEST_CASE("Constructor arguments are vals, elements, plain values and static_val
 		CHECK(std::string(out.text) == "text");
 		CHECK(out.kind == Kind::Some);
 
-		auto strings = engine.registerFunction(+[](val<int32_t> n) {
+		auto strings = stage.registerFunction(+[](val<int32_t> n) {
 			val<Text> fromLiteral("literal");
 			val<Text> repeated(n, 'x');
 			val<Text> defaulted;
@@ -461,8 +465,8 @@ val<int64_t> digits(const val<Pod>& pod) {
 
 TEST_CASE("Copies of a trivially copyable struct are independent", "[struct]") {
 	static_assert(std::is_trivially_copyable_v<Pod>);
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto copied = engine.registerFunction(+[](val<int32_t> x) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto copied = stage.registerFunction(+[](val<int32_t> x) {
 			val<Pod> a = makePod(x, 2);
 			val<Pod> b = a;
 			val<Pod> c;
@@ -473,7 +477,7 @@ TEST_CASE("Copies of a trivially copyable struct are independent", "[struct]") {
 		});
 		CHECK(copied(1) == 921812);
 
-		auto moved = engine.registerFunction(+[](val<int32_t> x) {
+		auto moved = stage.registerFunction(+[](val<int32_t> x) {
 			val<Pod> a = makePod(x, 2);
 			val<Pod> b = std::move(a);
 			a = makePod(9, 2);
@@ -484,7 +488,7 @@ TEST_CASE("Copies of a trivially copyable struct are independent", "[struct]") {
 		});
 		CHECK(moved(1) == 921812);
 
-		auto self = engine.registerFunction(+[](val<int32_t> x) {
+		auto self = stage.registerFunction(+[](val<int32_t> x) {
 			val<Pod> a = makePod(x, 2);
 			val<Pod>& alias = a;
 			a = alias;
@@ -497,9 +501,9 @@ TEST_CASE("Copies of a trivially copyable struct are independent", "[struct]") {
 }
 
 TEST_CASE("A trivially copyable struct that a loop moves outlives the loop body", "[struct]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// the body constructs the source anew, in the storage of the previous iteration
-		auto largest = engine.registerFunction(+[](val<const int32_t*> p, val<int32_t> n) {
+		auto largest = stage.registerFunction(+[](val<const int32_t*> p, val<int32_t> n) {
 			val<Pod> best = makePod(-1, -1);
 			for (val<int32_t> i = 0; i < n; i = i + 1) {
 				val<Pod> candidate = makePod(p[i], i);
@@ -514,7 +518,7 @@ TEST_CASE("A trivially copyable struct that a loop moves outlives the loop body"
 		CHECK(largest(values.data(), 1) == 30);
 		CHECK(largest(values.data(), 0) == -11);
 
-		auto alternating = engine.registerFunction(+[](val<int32_t> n) {
+		auto alternating = stage.registerFunction(+[](val<int32_t> n) {
 			val<Pod> pod = makePod(1, 2);
 			for (val<int32_t> i = 0; i < n; i = i + 1) {
 				pod = swapFields(pod);
@@ -526,7 +530,7 @@ TEST_CASE("A trivially copyable struct that a loop moves outlives the loop body"
 		CHECK(alternating(2) == 12);
 		CHECK(alternating(5) == 21);
 
-		auto swapped = engine.registerFunction(+[](val<int32_t> n) {
+		auto swapped = stage.registerFunction(+[](val<int32_t> n) {
 			val<Pod> a = makePod(1, 2);
 			val<Pod> b = makePod(3, 4);
 			for (val<int32_t> i = 0; i < n; i = i + 1) {
@@ -542,8 +546,8 @@ TEST_CASE("A trivially copyable struct that a loop moves outlives the loop body"
 }
 
 TEST_CASE("Trivially copyable structs in branches, helpers and vectors", "[struct]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto selected = engine.registerFunction(+[](val<bool> first) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto selected = stage.registerFunction(+[](val<bool> first) {
 			val<Pod> a = makePod(1, 2);
 			val<Pod> b = makePod(3, 4);
 			val<Pod> result;
@@ -558,7 +562,7 @@ TEST_CASE("Trivially copyable structs in branches, helpers and vectors", "[struc
 		CHECK(selected(true) == 6212);
 		CHECK(selected(false) == 8412);
 
-		auto grown = engine.registerFunction(+[](val<int32_t> x) {
+		auto grown = stage.registerFunction(+[](val<int32_t> x) {
 			std::vector<val<Pod>> pods;
 			for (static_val<int> i = 0; i < 5; ++i) {
 				pods.push_back(makePod(x + i, 0));
@@ -580,8 +584,8 @@ TEST_CASE("Trivially copyable structs in branches, helpers and vectors", "[struc
 // ---------------------------------------------------------------------------------------------------------------------
 
 TEST_CASE("A struct with a destructor is constructed and destroyed once", "[struct]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto constructed = engine.registerFunction(+[](val<int32_t> x) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto constructed = stage.registerFunction(+[](val<int32_t> x) {
 			val<Counted> defaulted;
 			val<Counted> object(x);
 			val<Counted> copy = object;
@@ -591,7 +595,7 @@ TEST_CASE("A struct with a destructor is constructed and destroyed once", "[stru
 		});
 		checkBalanced(3, [&] { CHECK(constructed(2) == -1000 + 500 + 20); });
 
-		auto assigned = engine.registerFunction(+[](val<int32_t> x) {
+		auto assigned = stage.registerFunction(+[](val<int32_t> x) {
 			val<Counted> a(x);
 			val<Counted> b(x + 1);
 			val<Counted>& alias = a;
@@ -602,7 +606,7 @@ TEST_CASE("A struct with a destructor is constructed and destroyed once", "[stru
 		});
 		checkBalanced(2, [&] { CHECK(assigned(3) == 73); });
 
-		auto moved = engine.registerFunction(+[](val<int32_t> x) {
+		auto moved = stage.registerFunction(+[](val<int32_t> x) {
 			val<Counted> a(x);
 			val<Counted> b = std::move(a);
 			val<Counted> c(x + 1);
@@ -616,9 +620,9 @@ TEST_CASE("A struct with a destructor is constructed and destroyed once", "[stru
 }
 
 TEST_CASE("A moved-from struct is assigned again", "[struct]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// by a copy: the source gets storage of its own, and does not write into the object it was moved to
-		auto copied = engine.registerFunction(+[](val<int32_t> x) {
+		auto copied = stage.registerFunction(+[](val<int32_t> x) {
 			val<Counted> a(x);
 			val<Counted> other(x + 1);
 			val<Counted> b = std::move(a);
@@ -628,7 +632,7 @@ TEST_CASE("A moved-from struct is assigned again", "[struct]") {
 		});
 		checkBalanced(3, [&] { CHECK(copied(1) == 2120); });
 
-		auto movedInto = engine.registerFunction(+[](val<int32_t> x) {
+		auto movedInto = stage.registerFunction(+[](val<int32_t> x) {
 			val<Counted> a(x);
 			val<Counted> other(x + 1);
 			val<Counted> b = std::move(a);
@@ -638,7 +642,7 @@ TEST_CASE("A moved-from struct is assigned again", "[struct]") {
 		});
 		checkBalanced(2, [&] { CHECK(movedInto(1) == 210); });
 
-		auto swapped = engine.registerFunction(+[](val<int32_t> n) {
+		auto swapped = stage.registerFunction(+[](val<int32_t> n) {
 			val<Counted> a(val<int32_t>(1));
 			val<Counted> b(val<int32_t>(2));
 			for (val<int32_t> i = 0; i < n; i = i + 1) {
@@ -673,8 +677,8 @@ val<Counted> largerOf(val<int32_t> x, val<int32_t> y) {
 } // namespace
 
 TEST_CASE("Structs with a destructor in loops, branches and helpers", "[struct]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto inLoop = engine.registerFunction(+[](val<int32_t> n) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto inLoop = stage.registerFunction(+[](val<int32_t> n) {
 			val<Counted> last;
 			for (val<int32_t> i = 0; i < n; i = i + 1) {
 				val<Counted> current = makeCounted(i);
@@ -691,7 +695,7 @@ TEST_CASE("Structs with a destructor in loops, branches and helpers", "[struct]"
 		checkBalanced(2, [&] { CHECK(inLoop(1) == 0); });
 		checkBalanced(5, [&] { CHECK(inLoop(4) == 200 + 4 + 6); });
 
-		auto inBranch = engine.registerFunction(+[](val<int32_t> x) {
+		auto inBranch = stage.registerFunction(+[](val<int32_t> x) {
 			val<int32_t> result = 0;
 			if (x > 0) {
 				val<Counted> object(x);
@@ -707,7 +711,7 @@ TEST_CASE("Structs with a destructor in loops, branches and helpers", "[struct]"
 		checkBalanced(2, [&] { CHECK(inBranch(-3) == -6); });
 		checkBalanced(0, [&] { CHECK(inBranch(0) == 0); });
 
-		auto returned = engine.registerFunction(+[](val<int32_t> x, val<int32_t> y) {
+		auto returned = stage.registerFunction(+[](val<int32_t> x, val<int32_t> y) {
 			val<Counted> larger = largerOf(x, y);
 			return idOf(larger);
 		});
@@ -716,52 +720,60 @@ TEST_CASE("Structs with a destructor in loops, branches and helpers", "[struct]"
 	});
 }
 
-TEST_CASE("A vector of structs with a destructor", "[struct]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto grown = engine.registerFunction(+[](val<int32_t> x) {
-			std::vector<val<Counted>> objects;
-			for (static_val<int> i = 0; i < 5; ++i) {
-				objects.emplace_back(x + i);
-			}
-			objects.pop_back();
-			objects.erase(objects.begin());
-			objects.push_back(makeCounted(x + 8));
-			val<int32_t> result = 0;
-			for (static_val<size_t> i = 0; i < objects.size(); ++i) {
-				result = result * 10 + objects[i].get(&Counted::id);
-			}
-			return result;
-		});
-		checkBalanced(6, [&] { CHECK(grown(1) == 2349); });
-	});
+namespace {
+
+auto vectorOfStructs(val<int32_t> x) {
+	std::vector<val<Counted>> objects;
+	for (static_val<int> i = 0; i < 5; ++i) {
+		objects.emplace_back(x + i);
+	}
+	objects.pop_back();
+	objects.erase(objects.begin());
+	objects.push_back(makeCounted(x + 8));
+	val<int32_t> result = 0;
+	for (static_val<size_t> i = 0; i < objects.size(); ++i) {
+		result = result * 10 + objects[i].get(&Counted::id);
+	}
+	return result;
 }
 
-TEST_CASE("A struct that points into itself is moved", "[struct]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto lengths = engine.registerFunction(+[](val<int32_t> n) {
-			val<Text> text(n, 'a');
-			val<Text> moved = std::move(text);
-			val<Text> copy = moved;
-			invoke(+[](Text* t) { t->text += "bc"; }, &copy);
-			std::swap(moved, copy);
-			val<Text> assigned;
-			assigned = copy;
-			text = moved;
-			return length(assigned) * 10000 + length(copy) * 100 + length(text);
-		});
-		CHECK(lengths(3) == 30305);
-		CHECK(lengths(40) == 404042);
-	});
+} // namespace
+
+// A vector of structs with a destructor.
+PROGRAM_TEST("struct-tests/vectorOfStructs", vectorOfStructs) {
+	checkBalanced(6, [&] { CHECK(f(1) == 2349); });
+}
+
+namespace {
+
+auto selfPointingStructMoved(val<int32_t> n) {
+	val<Text> text(n, 'a');
+	val<Text> moved = std::move(text);
+	val<Text> copy = moved;
+	invoke(+[](Text* t) { t->text += "bc"; }, &copy);
+	std::swap(moved, copy);
+	val<Text> assigned;
+	assigned = copy;
+	text = moved;
+	return length(assigned) * 10000 + length(copy) * 100 + length(text);
+}
+
+} // namespace
+
+// A struct that points into itself is moved.
+PROGRAM_TEST("struct-tests/selfPointingStructMoved", selfPointingStructMoved) {
+	CHECK(f(3) == 30305);
+	CHECK(f(40) == 404042);
 }
 
 TEST_CASE("A moved struct is destroyed once when a later call throws", "[struct]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		constexpr auto throwIf = +[](bool fails) {
 			if (fails) {
 				throw std::runtime_error("expected");
 			}
 		};
-		auto movedOnce = engine.registerFunction(+[](val<int32_t> x, val<bool> fails) {
+		auto movedOnce = stage.registerFunction(+[](val<int32_t> x, val<bool> fails) {
 			val<Counted> a(x);
 			val<Counted> b = std::move(a);
 			invoke(throwIf, fails);
@@ -770,7 +782,7 @@ TEST_CASE("A moved struct is destroyed once when a later call throws", "[struct]
 		checkBalanced(1, [&] { CHECK_THROWS_AS(movedOnce(1, true), std::runtime_error); });
 		checkBalanced(1, [&] { CHECK(movedOnce(1, false) == 1); });
 
-		auto reassigned = engine.registerFunction(+[](val<int32_t> x, val<bool> fails) {
+		auto reassigned = stage.registerFunction(+[](val<int32_t> x, val<bool> fails) {
 			val<Counted> other(x + 1);
 			val<Counted> a(x);
 			val<Counted> b = std::move(a);
@@ -781,7 +793,7 @@ TEST_CASE("A moved struct is destroyed once when a later call throws", "[struct]
 		checkBalanced(3, [&] { CHECK_THROWS_AS(reassigned(1, true), std::runtime_error); });
 		checkBalanced(3, [&] { CHECK(reassigned(1, false) == 21); });
 
-		auto swapped = engine.registerFunction(+[](val<int32_t> x, val<bool> fails) {
+		auto swapped = stage.registerFunction(+[](val<int32_t> x, val<bool> fails) {
 			val<Counted> a(x);
 			val<Counted> b(x + 1);
 			std::swap(a, b);
@@ -791,7 +803,7 @@ TEST_CASE("A moved struct is destroyed once when a later call throws", "[struct]
 		checkBalanced(2, [&] { CHECK_THROWS_AS(swapped(1, true), std::runtime_error); });
 		checkBalanced(2, [&] { CHECK(swapped(1, false) == 21); });
 
-		auto inLoop = engine.registerFunction(+[](val<int32_t> n, val<int32_t> failing) {
+		auto inLoop = stage.registerFunction(+[](val<int32_t> n, val<int32_t> failing) {
 			val<Counted> outer(n);
 			for (val<int32_t> i = 0; i < n; i = i + 1) {
 				val<Counted> a(i);

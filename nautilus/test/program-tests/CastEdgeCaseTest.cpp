@@ -4,7 +4,7 @@
 // vals and with the plain C++ types, which gives the expected values. The floating-point values an integer cannot hold
 // are undefined in C++ and are left out (ArithmeticSemanticsTest covers them).
 
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_ptr.hpp"
@@ -60,8 +60,8 @@ void castNatively(From x, Slots& out, Types<Tos...>) {
 }
 
 template <typename From, typename Tos>
-void checkCasts(NautilusEngine& engine, const std::vector<From>& values) {
-	auto f = engine.registerFunction(+[](val<From> x, val<int64_t*> out) { castKernel<From>(x, out, Tos {}); });
+void checkCasts(testing::Stage& stage, const std::vector<From>& values) {
+	auto f = stage.registerFunction(+[](val<From> x, val<int64_t*> out) { castKernel<From>(x, out, Tos {}); });
 	for (const From x : values) {
 		INFO(typeid(From).name() << " " << +x);
 		Slots got {}, expected {};
@@ -108,20 +108,20 @@ std::vector<T> smallFloats() {
 }
 
 template <typename T>
-void checkFloatCasts(NautilusEngine& engine) {
+void checkFloatCasts(testing::Stage& stage) {
 	using Limits = std::numeric_limits<T>;
 	auto values = smallFloats<T>();
-	checkCasts<T, Everything>(engine, values);
+	checkCasts<T, Everything>(stage, values);
 	values.insert(values.end(), {Limits::denorm_min(), -Limits::denorm_min(), Limits::min(), Limits::infinity(),
 	                             -Limits::infinity(), Limits::quiet_NaN(), T(0.1), T(16777217), T(3.5e30), T(1e-30)});
-	checkCasts<T, FloatsAndBool>(engine, values);
-	checkCasts<T, SignedIntegers>(engine, {T(-1), T(-1.5), T(-100.9), T(-128), T(-128.5)});
-	checkCasts<T, WideIntegers>(engine, {T(128), T(65535.5), T(65536), T(16777217), T(2147483520)});
+	checkCasts<T, FloatsAndBool>(stage, values);
+	checkCasts<T, SignedIntegers>(stage, {T(-1), T(-1.5), T(-100.9), T(-128), T(-128.5)});
+	checkCasts<T, WideIntegers>(stage, {T(128), T(65535.5), T(65536), T(16777217), T(2147483520)});
 	checkCasts<T, LongIntegers>(
-	    engine, {T(2147483648), T(4294967296), T(9007199254740993), T(4611686018427387904), T(9223371487098961920)});
-	checkCasts<T, UnsignedLong>(engine,
+	    stage, {T(2147483648), T(4294967296), T(9007199254740993), T(4611686018427387904), T(9223371487098961920)});
+	checkCasts<T, UnsignedLong>(stage,
 	                            {T(9223372036854775808ULL), T(9223373136366403584ULL), T(18446742974197923840ULL)});
-	checkCasts<T, Types<int64_t>>(engine, {T(-9223372036854775807 - 1), T(-4294967297.5), T(-9007199254740993)});
+	checkCasts<T, Types<int64_t>>(stage, {T(-9223372036854775807 - 1), T(-4294967297.5), T(-9007199254740993)});
 }
 
 // ---- implicit conversions -------------------------------------------------------------------------------------------
@@ -147,8 +147,8 @@ int64_t throughNatively(From x) {
 }
 
 template <typename From, typename Via>
-void checkThrough(NautilusEngine& engine) {
-	auto f = engine.registerFunction(through<From, Via>);
+void checkThrough(testing::Stage& stage) {
+	auto f = stage.registerFunction(through<From, Via>);
 	for (const From x : {From(0), From(1), From(-1), From(127), From(128), From(255), From(300), From(-129),
 	                     From(40000), From(70000), From(3000000000)}) {
 		INFO(typeid(From).name() << " through " << typeid(Via).name() << ": " << +x);
@@ -215,83 +215,83 @@ val<T> sourceIsAssignedLater(val<T> x, val<T> n) {
 }
 
 template <typename T>
-void checkConstruction(NautilusEngine& engine) {
+void checkConstruction(testing::Stage& stage) {
 	INFO(typeid(T).name());
-	const T zero = engine.registerFunction(defaultConstructed<T>)();
+	const T zero = stage.registerFunction(defaultConstructed<T>)();
 	CHECK(zero == T(0));
 	if constexpr (std::is_floating_point_v<T>) {
 		CHECK(!std::signbit(zero));
 	}
-	CHECK(engine.registerFunction(defaultAccumulator<T>)(T(7)) == T(21));
-	CHECK(engine.registerFunction(selfAssigned<T>)(T(7)) == T(7));
-	CHECK(engine.registerFunction(copyIsIndependent<T>)(T(7), T(20)) == T(34));
-	CHECK(engine.registerFunction(chained<T>)(T(20), T(7)) == T(13));
-	CHECK(engine.registerFunction(chainThroughNarrow<T>)(20.75) == static_cast<double>(static_cast<T>(20.75)));
-	CHECK(engine.registerFunction(sourceIsAssignedLater<T>)(T(3), T(50)) == T(48));
+	CHECK(stage.registerFunction(defaultAccumulator<T>)(T(7)) == T(21));
+	CHECK(stage.registerFunction(selfAssigned<T>)(T(7)) == T(7));
+	CHECK(stage.registerFunction(copyIsIndependent<T>)(T(7), T(20)) == T(34));
+	CHECK(stage.registerFunction(chained<T>)(T(20), T(7)) == T(13));
+	CHECK(stage.registerFunction(chainThroughNarrow<T>)(20.75) == static_cast<double>(static_cast<T>(20.75)));
+	CHECK(stage.registerFunction(sourceIsAssignedLater<T>)(T(3), T(50)) == T(48));
 }
 
 } // namespace
 
 TEST_CASE("Casts from bool and narrow integers to every type", "[cast]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkCasts<bool, Everything>(engine, {false, true});
-		checkCasts<char, Everything>(engine, integerValues<char>());
-		checkCasts<int8_t, Everything>(engine, integerValues<int8_t>());
-		checkCasts<uint8_t, Everything>(engine, integerValues<uint8_t>());
-		checkCasts<int16_t, Everything>(engine, integerValues<int16_t>());
-		checkCasts<uint16_t, Everything>(engine, integerValues<uint16_t>());
-		checkCasts<char16_t, Everything>(engine, integerValues<char16_t>());
+	testing::forEachStage([](testing::Stage& stage) {
+		checkCasts<bool, Everything>(stage, {false, true});
+		checkCasts<char, Everything>(stage, integerValues<char>());
+		checkCasts<int8_t, Everything>(stage, integerValues<int8_t>());
+		checkCasts<uint8_t, Everything>(stage, integerValues<uint8_t>());
+		checkCasts<int16_t, Everything>(stage, integerValues<int16_t>());
+		checkCasts<uint16_t, Everything>(stage, integerValues<uint16_t>());
+		checkCasts<char16_t, Everything>(stage, integerValues<char16_t>());
 	});
 }
 
 TEST_CASE("Casts from wide integers to every type", "[cast]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkCasts<int32_t, Everything>(engine, integerValues<int32_t>());
-		checkCasts<uint32_t, Everything>(engine, integerValues<uint32_t>());
-		checkCasts<int64_t, Everything>(engine, integerValues<int64_t>());
-		checkCasts<uint64_t, Everything>(engine, integerValues<uint64_t>());
-		checkCasts<unsigned long long, Everything>(engine, integerValues<unsigned long long>());
+	testing::forEachStage([](testing::Stage& stage) {
+		checkCasts<int32_t, Everything>(stage, integerValues<int32_t>());
+		checkCasts<uint32_t, Everything>(stage, integerValues<uint32_t>());
+		checkCasts<int64_t, Everything>(stage, integerValues<int64_t>());
+		checkCasts<uint64_t, Everything>(stage, integerValues<uint64_t>());
+		checkCasts<unsigned long long, Everything>(stage, integerValues<unsigned long long>());
 	});
 }
 
 TEST_CASE("Casts from floating point to every type", "[cast]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		SECTION("float") {
-			checkFloatCasts<float>(engine);
+			checkFloatCasts<float>(stage);
 		}
 		SECTION("double") {
-			checkFloatCasts<double>(engine);
+			checkFloatCasts<double>(stage);
 			// values that a float rounds: down, a tie to even, up, and to infinity
-			checkCasts<double, FloatsAndBool>(engine, {16777217.0, 16777219.0, 1.0 + 0x1p-24, 1.0 + 0x1p-24 + 0x1p-52,
-			                                           0x1p-149, 0x1p-150, 0x1.8p-150, 3.4028235677973366e38});
+			checkCasts<double, FloatsAndBool>(stage, {16777217.0, 16777219.0, 1.0 + 0x1p-24, 1.0 + 0x1p-24 + 0x1p-52,
+			                                          0x1p-149, 0x1p-150, 0x1.8p-150, 3.4028235677973366e38});
 		}
 	});
 }
 
 TEST_CASE("Implicit conversions through a narrower type", "[cast]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkThrough<int32_t, int8_t>(engine);
-		checkThrough<int64_t, uint8_t>(engine);
-		checkThrough<int64_t, int16_t>(engine);
-		checkThrough<uint32_t, uint16_t>(engine);
-		checkThrough<uint64_t, int32_t>(engine);
-		checkThrough<int64_t, uint32_t>(engine);
-		auto toDouble = engine.registerFunction(
+	testing::forEachStage([](testing::Stage& stage) {
+		checkThrough<int32_t, int8_t>(stage);
+		checkThrough<int64_t, uint8_t>(stage);
+		checkThrough<int64_t, int16_t>(stage);
+		checkThrough<uint32_t, uint16_t>(stage);
+		checkThrough<uint64_t, int32_t>(stage);
+		checkThrough<int64_t, uint32_t>(stage);
+		auto toDouble = stage.registerFunction(
 		    +[](val<int32_t> x, val<float> y) -> val<double> { return takesDouble(x) + takesDouble(y); });
 		CHECK(toDouble(std::numeric_limits<int32_t>::min(), 0.1f) == -2147483648.0 + static_cast<double>(0.1f));
 	});
 }
 
 TEST_CASE("Construction, copy and assignment of a val", "[cast]") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkConstruction<int8_t>(engine);
-		checkConstruction<uint8_t>(engine);
-		checkConstruction<int16_t>(engine);
-		checkConstruction<uint32_t>(engine);
-		checkConstruction<int64_t>(engine);
-		checkConstruction<uint64_t>(engine);
-		checkConstruction<float>(engine);
-		checkConstruction<double>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkConstruction<int8_t>(stage);
+		checkConstruction<uint8_t>(stage);
+		checkConstruction<int16_t>(stage);
+		checkConstruction<uint32_t>(stage);
+		checkConstruction<int64_t>(stage);
+		checkConstruction<uint64_t>(stage);
+		checkConstruction<float>(stage);
+		checkConstruction<double>(stage);
 	});
 }
 

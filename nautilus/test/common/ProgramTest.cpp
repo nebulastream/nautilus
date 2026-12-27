@@ -62,18 +62,6 @@ namespace {
 	       (name.substr(separator + 1) + extension);
 }
 
-/// The stage of one backend.
-[[maybe_unused]] void runBackend(const std::string& backend, const ProgramStages& stages) {
-	auto engine = makeEngine(backend, [&](engine::Options& options) {
-		options.setOption("dump.all", true);
-		options.setOption("ir.verifyAfterEachPass", true);
-		if (stages.options.tweak) {
-			stages.options.tweak(options);
-		}
-	});
-	stages.onEngine(engine, backend);
-}
-
 } // namespace
 
 #ifdef ENABLE_TRACING
@@ -145,37 +133,51 @@ void checkLlvmIrStage(const ProgramStages& stages) {
 #endif
 
 void runStages(const ProgramStages& stages) {
-	if (stages.options.interpreter) {
-		SECTION("interpreter") {
-			auto engine = makeEngine("interpreter");
-			stages.onEngine(engine, "interpreter");
-		}
-	}
 #ifdef ENABLE_TRACING
 	SECTION("nir") {
 		checkTrace(stages.name, stages.options, stages.wrapper);
-	}
-	if (stages.options.evaluator) {
-		SECTION("evaluator") {
-			EvaluatedProgram program(stages.wrapper);
-			stages.onEvaluator(program);
-		}
-	}
-	const auto& notOn = stages.options.notOn;
-	for (const auto& backend : availableBackends()) {
-		if (std::find(notOn.begin(), notOn.end(), backend) != notOn.end()) {
-			continue;
-		}
-		DYNAMIC_SECTION(backend) {
-			runBackend(backend, stages);
-		}
 	}
 #if defined(ENABLE_LLVM_IR_TEST) && defined(ENABLE_MLIR_BACKEND)
 	checkLlvmIrStage(stages);
 #endif
 #endif
+	forEachStage(stages.onStage, stages.options);
 }
 
 } // namespace details
+
+void forEachStage(const std::function<void(Stage&)>& body, const ProgramOptions& options) {
+	if (options.interpreter) {
+		SECTION("interpreter") {
+			auto engine = makeEngine("interpreter");
+			Stage stage("interpreter", engine);
+			body(stage);
+		}
+	}
+#ifdef ENABLE_TRACING
+	if (options.evaluator) {
+		SECTION("evaluator") {
+			Stage stage;
+			body(stage);
+		}
+	}
+	for (const auto& backend : availableBackends()) {
+		if (std::find(options.notOn.begin(), options.notOn.end(), backend) != options.notOn.end()) {
+			continue;
+		}
+		DYNAMIC_SECTION(backend) {
+			auto engine = makeEngine(backend, [&](engine::Options& engineOptions) {
+				engineOptions.setOption("dump.all", true);
+				engineOptions.setOption("ir.verifyAfterEachPass", true);
+				if (options.tweak) {
+					options.tweak(engineOptions);
+				}
+			});
+			Stage stage(backend, engine);
+			body(stage);
+		}
+	}
+#endif
+}
 
 } // namespace nautilus::testing

@@ -3,7 +3,7 @@
 // the shifts), for the unary operators, and for an array element as the left operand. Every kernel body is instantiated
 // with vals and with the plain C++ types, which gives the expected values.
 
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_ptr.hpp"
@@ -260,9 +260,9 @@ int firstDifference(const Results& got, const Results& expected) {
 }
 
 template <typename L, typename R>
-void checkPair(NautilusEngine& engine) {
-	auto arithmetic = engine.registerFunction(&arithmeticBody<val<L>, val<R>, val<int64_t*>, val<double*>>);
-	auto division = engine.registerFunction(&divisionBody<val<L>, val<R>, val<int64_t*>, val<double*>>);
+void checkPair(testing::Stage& stage) {
+	auto arithmetic = stage.registerFunction(&arithmeticBody<val<L>, val<R>, val<int64_t*>, val<double*>>);
+	auto division = stage.registerFunction(&divisionBody<val<L>, val<R>, val<int64_t*>, val<double*>>);
 	for (const L a : operandValues<L>()) {
 		for (const R b : operandValues<R>()) {
 			INFO("a = " << +a << " (" << typeid(L).name() << "), b = " << +b << " (" << typeid(R).name() << ")");
@@ -282,15 +282,15 @@ void checkPair(NautilusEngine& engine) {
 }
 
 template <typename L>
-void checkWithAll(NautilusEngine& engine) {
-	checkPair<L, int8_t>(engine);
-	checkPair<L, uint16_t>(engine);
-	checkPair<L, int32_t>(engine);
-	checkPair<L, uint32_t>(engine);
-	checkPair<L, int64_t>(engine);
-	checkPair<L, uint64_t>(engine);
-	checkPair<L, float>(engine);
-	checkPair<L, double>(engine);
+void checkWithAll(testing::Stage& stage) {
+	checkPair<L, int8_t>(stage);
+	checkPair<L, uint16_t>(stage);
+	checkPair<L, int32_t>(stage);
+	checkPair<L, uint32_t>(stage);
+	checkPair<L, int64_t>(stage);
+	checkPair<L, uint64_t>(stage);
+	checkPair<L, float>(stage);
+	checkPair<L, double>(stage);
 }
 
 // ---- unary operators
@@ -308,8 +308,8 @@ void negateBody(A a, Integers integers, Floats floats) {
 }
 
 template <typename T>
-void checkNegation(NautilusEngine& engine) {
-	auto negate = engine.registerFunction(&negateBody<val<T>, val<int64_t*>, val<double*>>);
+void checkNegation(testing::Stage& stage) {
+	auto negate = stage.registerFunction(&negateBody<val<T>, val<int64_t*>, val<double*>>);
 	for (const T a : operandValues<T>()) {
 		// the negation of the smallest int wraps in traced code, and is undefined in C++
 		if (std::is_integral_v<T> && std::is_signed_v<T> && sizeof(T) >= sizeof(int) &&
@@ -335,8 +335,8 @@ void complementBody(A a, Integers integers, Floats floats) {
 }
 
 template <typename T>
-void checkComplement(NautilusEngine& engine) {
-	auto complement = engine.registerFunction(&complementBody<val<T>, val<int64_t*>, val<double*>>);
+void checkComplement(testing::Stage& stage) {
+	auto complement = stage.registerFunction(&complementBody<val<T>, val<int64_t*>, val<double*>>);
 	for (const T a : operandValues<T>()) {
 		INFO("a = " << +a << " (" << typeid(T).name() << ")");
 		Results got, expected;
@@ -436,9 +436,9 @@ template <typename E>
 using Elements = std::array<E, 8>;
 
 template <typename E, typename R>
-void checkElementPair(NautilusEngine& engine) {
-	auto operators = engine.registerFunction(&elementBody<val<E*>, val<R>, val<int64_t*>, val<double*>>);
-	auto division = engine.registerFunction(&elementDivisionBody<val<E*>, val<R>>);
+void checkElementPair(testing::Stage& stage) {
+	auto operators = stage.registerFunction(&elementBody<val<E*>, val<R>, val<int64_t*>, val<double*>>);
+	auto division = stage.registerFunction(&elementDivisionBody<val<E*>, val<R>>);
 	for (const double element : {0.0, 1.0, 9.0, 100.0, -1.0, -8.0}) {
 		for (const double operand : {0.0, 1.0, 1.5, 7.0, 257.0, 4294967298.0, -2.0}) {
 			// Only values both types hold. A floating-point result has to fit an integer element.
@@ -480,17 +480,17 @@ void checkElementPair(NautilusEngine& engine) {
 }
 
 template <typename E>
-void checkElement(NautilusEngine& engine) {
-	checkElementPair<E, int8_t>(engine);
-	checkElementPair<E, uint16_t>(engine);
-	checkElementPair<E, int32_t>(engine);
-	checkElementPair<E, uint32_t>(engine);
-	checkElementPair<E, int64_t>(engine);
-	checkElementPair<E, float>(engine);
-	checkElementPair<E, double>(engine);
+void checkElement(testing::Stage& stage) {
+	checkElementPair<E, int8_t>(stage);
+	checkElementPair<E, uint16_t>(stage);
+	checkElementPair<E, int32_t>(stage);
+	checkElementPair<E, uint32_t>(stage);
+	checkElementPair<E, int64_t>(stage);
+	checkElementPair<E, float>(stage);
+	checkElementPair<E, double>(stage);
 
 	auto constants =
-	    engine.registerFunction(&elementConstantBody<static_val<int>, val<E*>, val<int64_t*>, val<double*>>);
+	    stage.registerFunction(&elementConstantBody<static_val<int>, val<E*>, val<int64_t*>, val<double*>>);
 	for (const int element : {0, 1, 9, 100, -1, -8}) {
 		if (element < 0 && std::is_unsigned_v<E>) {
 			continue;
@@ -540,13 +540,13 @@ void pointerBody(P p, I i, Out out) {
 }
 
 template <typename I>
-void checkPointerOffset(NautilusEngine& engine) {
+void checkPointerOffset(testing::Stage& stage) {
 	std::array<int64_t, 512> elements {};
 	for (size_t i = 0; i < elements.size(); ++i) {
 		elements[i] = static_cast<int64_t>(i * 7);
 	}
 	int64_t* middle = elements.data() + elements.size() / 2;
-	auto f = engine.registerFunction(&pointerBody<val<int64_t*>, val<I>, val<int64_t*>>);
+	auto f = stage.registerFunction(&pointerBody<val<int64_t*>, val<I>, val<int64_t*>>);
 	for (const int offset : {0, 1, 5, 127, -1, -5, -128}) {
 		if (offset < 0 && std::is_unsigned_v<I>) {
 			continue;
@@ -562,15 +562,15 @@ void checkPointerOffset(NautilusEngine& engine) {
 } // namespace
 
 TEST_CASE("Mixed types: char has the signedness of the platform") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkPair<char, char>(engine);
-		checkPair<char, int32_t>(engine);
-		checkPair<char, uint32_t>(engine);
-		checkPair<char, uint8_t>(engine);
-		checkPair<char, int8_t>(engine);
-		checkPair<int64_t, char>(engine);
-		checkPair<double, char>(engine);
-		auto constants = engine.registerFunction(&charConstantBody<val<char>, val<int64_t*>, val<double*>>);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkPair<char, char>(stage);
+		checkPair<char, int32_t>(stage);
+		checkPair<char, uint32_t>(stage);
+		checkPair<char, uint8_t>(stage);
+		checkPair<char, int8_t>(stage);
+		checkPair<int64_t, char>(stage);
+		checkPair<double, char>(stage);
+		auto constants = stage.registerFunction(&charConstantBody<val<char>, val<int64_t*>, val<double*>>);
 		for (const char c : operandValues<char>()) {
 			INFO("c = " << +c);
 			Results got, expected;
@@ -582,71 +582,71 @@ TEST_CASE("Mixed types: char has the signedness of the platform") {
 }
 
 TEST_CASE("The negation of a small type is an int") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkNegation<char>(engine);
-		checkNegation<int8_t>(engine);
-		checkNegation<uint8_t>(engine);
-		checkNegation<int16_t>(engine);
-		checkNegation<uint16_t>(engine);
-		checkNegation<int32_t>(engine);
-		checkNegation<uint32_t>(engine);
-		checkNegation<int64_t>(engine);
-		checkNegation<uint64_t>(engine);
-		checkNegation<float>(engine);
-		checkNegation<double>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkNegation<char>(stage);
+		checkNegation<int8_t>(stage);
+		checkNegation<uint8_t>(stage);
+		checkNegation<int16_t>(stage);
+		checkNegation<uint16_t>(stage);
+		checkNegation<int32_t>(stage);
+		checkNegation<uint32_t>(stage);
+		checkNegation<int64_t>(stage);
+		checkNegation<uint64_t>(stage);
+		checkNegation<float>(stage);
+		checkNegation<double>(stage);
 	});
 }
 
 TEST_CASE("The complement of a small type is an int") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkComplement<char>(engine);
-		checkComplement<int8_t>(engine);
-		checkComplement<uint8_t>(engine);
-		checkComplement<int16_t>(engine);
-		checkComplement<uint16_t>(engine);
-		checkComplement<int32_t>(engine);
-		checkComplement<uint32_t>(engine);
-		checkComplement<int64_t>(engine);
-		checkComplement<uint64_t>(engine);
-		auto complement = engine.registerFunction(+[](val<bool> a) { return ~a; });
+	testing::forEachStage([](testing::Stage& stage) {
+		checkComplement<char>(stage);
+		checkComplement<int8_t>(stage);
+		checkComplement<uint8_t>(stage);
+		checkComplement<int16_t>(stage);
+		checkComplement<uint16_t>(stage);
+		checkComplement<int32_t>(stage);
+		checkComplement<uint32_t>(stage);
+		checkComplement<int64_t>(stage);
+		checkComplement<uint64_t>(stage);
+		auto complement = stage.registerFunction(+[](val<bool> a) { return ~a; });
 		REQUIRE(complement(false) == -1);
 		REQUIRE(complement(true) == -2);
 	});
 }
 
 TEST_CASE("Mixed types: an element of a narrow integer array as the left operand") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkElement<char>(engine);
-		checkElement<int8_t>(engine);
-		checkElement<uint8_t>(engine);
-		checkElement<uint16_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkElement<char>(stage);
+		checkElement<int8_t>(stage);
+		checkElement<uint8_t>(stage);
+		checkElement<uint16_t>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: an element of an int, uint or int64 array as the left operand") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkElement<int32_t>(engine);
-		checkElement<uint32_t>(engine);
-		checkElement<int64_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkElement<int32_t>(stage);
+		checkElement<uint32_t>(stage);
+		checkElement<int64_t>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: an element of a floating-point array as the left operand") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkElement<float>(engine);
-		checkElement<double>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkElement<float>(stage);
+		checkElement<double>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: an element of an array as either operand") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(&elementByElementBody<val<int32_t*>, val<double*>>);
+	testing::forEachStage([](testing::Stage& stage) {
+		auto f = stage.registerFunction(&elementByElementBody<val<int32_t*>, val<double*>>);
 		std::array<int32_t, 4> got {9, 9, 9, 9}, expected {9, 9, 9, 9};
 		std::array<double, 1> operand {1.5};
 		f(got.data(), operand.data());
 		elementByElementBody<int32_t*, double*>(expected.data(), operand.data());
 		REQUIRE(got == expected);
-		auto g = engine.registerFunction(&elementByElementBody<val<uint8_t*>, val<int32_t*>>);
+		auto g = stage.registerFunction(&elementByElementBody<val<uint8_t*>, val<int32_t*>>);
 		std::array<uint8_t, 4> gotBytes {200, 200, 200, 200}, expectedBytes {200, 200, 200, 200};
 		std::array<int32_t, 1> divisor {256};
 		g(gotBytes.data(), divisor.data());
@@ -656,43 +656,43 @@ TEST_CASE("Mixed types: an element of an array as either operand") {
 }
 
 TEST_CASE("Mixed types: a narrow left operand") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkWithAll<int8_t>(engine);
-		checkWithAll<uint16_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkWithAll<int8_t>(stage);
+		checkWithAll<uint16_t>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: a 32-bit left operand") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkWithAll<int32_t>(engine);
-		checkWithAll<uint32_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkWithAll<int32_t>(stage);
+		checkWithAll<uint32_t>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: a 64-bit left operand") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkWithAll<int64_t>(engine);
-		checkWithAll<uint64_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkWithAll<int64_t>(stage);
+		checkWithAll<uint64_t>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: a floating-point left operand") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkWithAll<float>(engine);
-		checkWithAll<double>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkWithAll<float>(stage);
+		checkWithAll<double>(stage);
 	});
 }
 
 TEST_CASE("Mixed types: pointer offsets of every integer type") {
-	nautilus::testing::forEachBackend([](NautilusEngine& engine) {
-		checkPointerOffset<int8_t>(engine);
-		checkPointerOffset<uint8_t>(engine);
-		checkPointerOffset<int16_t>(engine);
-		checkPointerOffset<uint16_t>(engine);
-		checkPointerOffset<int32_t>(engine);
-		checkPointerOffset<uint32_t>(engine);
-		checkPointerOffset<int64_t>(engine);
-		checkPointerOffset<uint64_t>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkPointerOffset<int8_t>(stage);
+		checkPointerOffset<uint8_t>(stage);
+		checkPointerOffset<int16_t>(stage);
+		checkPointerOffset<uint16_t>(stage);
+		checkPointerOffset<int32_t>(stage);
+		checkPointerOffset<uint32_t>(stage);
+		checkPointerOffset<int64_t>(stage);
+		checkPointerOffset<uint64_t>(stage);
 	});
 }
 

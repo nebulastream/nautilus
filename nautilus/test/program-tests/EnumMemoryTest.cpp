@@ -1,5 +1,5 @@
 #include "EnumTestTypes.hpp"
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/select.hpp"
@@ -79,16 +79,7 @@ void selectKernel(val<bool> condition, val<E> x, val<E> y, val<E*> results) {
 }
 
 template <typename E>
-auto compileMemory(NautilusEngine& engine) {
-	auto module = engine.createModule();
-	module.registerFunction("fields", fieldKernel<E>);
-	module.registerFunction("record", recordKernel<E>);
-	module.registerFunction("select", selectKernel<E>);
-	return module.compile();
-}
-
-template <typename E>
-void checkMemory(CompiledModule& module) {
+void checkMemory(testing::Stage& stage) {
 	constexpr auto values = valuesOf<E>();
 	constexpr E a = values[0];
 	constexpr E b = values[1];
@@ -96,8 +87,8 @@ void checkMemory(CompiledModule& module) {
 	const auto untouched = [](const Record<E>& record) {
 		return record.before == 11 && record.between == 22 && record.after == 33;
 	};
-	auto fields = module.getFunction<void(Record<E>*, Record<E>*, E*, E)>("fields");
-	auto record = module.getFunction<E(E, bool)>("record");
+	auto fields = stage.registerFunction(fieldKernel<E>);
+	auto record = stage.registerFunction(recordKernel<E>);
 	for (E x : values) {
 		Record<E> rotated;
 		rotated.first = a;
@@ -109,14 +100,14 @@ void checkMemory(CompiledModule& module) {
 		CHECK((rotated.first == b && rotated.second == c && rotated.last == a && untouched(rotated)));
 		CHECK((stored.first == Constant<E> && stored.second == x && stored.last == c && untouched(stored)));
 		CHECK(array == std::array<E, 6> {x, Constant<E>, b, Constant<E>, a, c});
-		CHECK(record(x, true) == x);
-		CHECK(record(x, false) == Constant<E>);
+		CHECK(static_cast<E>(record(x, true)) == x);
+		CHECK(static_cast<E>(record(x, false)) == Constant<E>);
 	}
 }
 
 template <typename E>
-void checkSelect(CompiledModule& module) {
-	auto function = module.getFunction<void(bool, E, E, E*)>("select");
+void checkSelect(testing::Stage& stage) {
+	auto function = stage.registerFunction(selectKernel<E>);
 	constexpr E k = Constant<E>;
 	for (E x : valuesOf<E>()) {
 		for (E y : valuesOf<E>()) {
@@ -137,10 +128,9 @@ void checkSelect(CompiledModule& module) {
 
 TEMPLATE_TEST_CASE("Elements, fields and selects of val<enum>", "[enum]", I8, U8, I16, U16, I32, U32, I64, U64, Flag,
                    Plain, Fixed) {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto module = compileMemory<TestType>(engine);
-		checkMemory<TestType>(module);
-		checkSelect<TestType>(module);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkMemory<TestType>(stage);
+		checkSelect<TestType>(stage);
 	});
 }
 
@@ -192,16 +182,14 @@ void copyKernel(val<I8> x, val<I8> y, val<I8*> results) {
 
 } // namespace
 
-TEST_CASE("Copies of a val<enum> are independent", "[enum]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto function = engine.registerFunction(copyKernel);
-		constexpr I8 x {-128};
-		constexpr I8 y {127};
-		std::array<I8, 14> results {};
-		results.fill(I8 {42});
-		function(x, y, results.data());
-		CHECK(results == std::array<I8, 14> {x, y, x, x, I8 {-7}, x, x, I8 {}, x, I8 {}, x, y, x, I8 {5}});
-	});
+// Copies of a val<enum> are independent.
+PROGRAM_TEST("enum-tests/copyKernel", copyKernel) {
+	constexpr I8 x {-128};
+	constexpr I8 y {127};
+	std::array<I8, 14> results {};
+	results.fill(I8 {42});
+	f(x, y, results.data());
+	CHECK(results == std::array<I8, 14> {x, y, x, x, I8 {-7}, x, x, I8 {}, x, I8 {}, x, y, x, I8 {5}});
 }
 
 // ---- control flow --------------------------------------------------------------------------------------------------
@@ -297,8 +285,8 @@ val<Permission> addPermissions(val<Permission> x, val<bool*> executable) {
 } // namespace
 
 TEST_CASE("Control flow over a val<enum>", "[enum]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto count = engine.registerFunction(countNumbers<true>);
+	testing::forEachStage([](testing::Stage& stage) {
+		auto count = stage.registerFunction(countNumbers<true>);
 		for (const std::string text : {"", " ", "7", "12 345  6", " 1 x 2", "x", "1 2 3 "}) {
 			State last {};
 			State expectedLast {};
@@ -308,19 +296,19 @@ TEST_CASE("Control flow over a val<enum>", "[enum]") {
 			CHECK(last == expectedLast);
 		}
 
-		auto dispatched = engine.registerFunction(dispatch);
+		auto dispatched = stage.registerFunction(dispatch);
 		CHECK(dispatched(State::Start) == 1);
 		CHECK(dispatched(State::Number) == 2);
 		CHECK(dispatched(State::Space) == 3);
 		CHECK(dispatched(State::Error) == 4);
 		CHECK(dispatched(State {-128}) == -1);
 
-		auto states = engine.registerFunction(countStates);
+		auto states = stage.registerFunction(countStates);
 		CHECK(states(State::Start, State::Error) == 102);
 		CHECK(states(State::Error, State::Start) == 0);
 		CHECK(states(State {-128}, State {127}) == 255);
 
-		auto sort = engine.registerFunction(sortStates);
+		auto sort = stage.registerFunction(sortStates);
 		for (auto [a, b, c] : {std::array {State::Error, State::Number, State::Start},
 		                       std::array {State::Space, State::Error, State::Space},
 		                       std::array {State {-128}, State {127}, State::Number}}) {
@@ -334,15 +322,13 @@ TEST_CASE("Control flow over a val<enum>", "[enum]") {
 	});
 }
 
-TEST_CASE("Flags of an enum class", "[enum]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto function = engine.registerFunction(addPermissions);
-		bool executable = false;
-		CHECK(function(Permission::Execute, &executable) == static_cast<uint8_t>(Permission::All));
-		CHECK(executable);
-		CHECK(function(Permission::None, &executable) == 3);
-		CHECK(!executable);
-	});
+// Flags of an enum class.
+PROGRAM_TEST("enum-tests/addPermissions", addPermissions) {
+	bool executable = false;
+	CHECK(f(Permission::Execute, &executable) == static_cast<uint8_t>(Permission::All));
+	CHECK(executable);
+	CHECK(f(Permission::None, &executable) == 3);
+	CHECK(!executable);
 }
 
 } // namespace nautilus::engine

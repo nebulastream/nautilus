@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
@@ -254,9 +254,9 @@ bool divisionIsDefined(T a, T b) {
 
 template <typename T>
 void checkReads() {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		const auto check = [&]<auto Traced, auto Native>(const auto& isDefined) {
-			auto f = engine.registerFunction(Traced);
+			auto f = stage.registerFunction(Traced);
 			for (T a : edgeValues<T>()) {
 				for (T b : edgeValues<T>()) {
 					if (!isDefined(a, b)) {
@@ -286,8 +286,7 @@ void checkReads() {
 		CHECK_BODY(divisionBody, divisionIsDefined<T>)
 		if constexpr (std::is_integral_v<T>) {
 			CHECK_BODY(bitwiseBody, always)
-			auto f =
-			    engine.registerFunction(&shiftBody<Pointer, ConstPointer, val<T>, val<uint64_t>, Integers, Floats>);
+			auto f = stage.registerFunction(&shiftBody<Pointer, ConstPointer, val<T>, val<uint64_t>, Integers, Floats>);
 			for (T a : edgeValues<T>()) {
 				// up to 31, since the forms with an int literal on the left shift an int
 				for (int amount : {0, 1, 7, static_cast<int>(std::min<size_t>(sizeof(T), 4) * 8) - 1}) {

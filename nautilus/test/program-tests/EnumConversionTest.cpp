@@ -1,5 +1,5 @@
 #include "EnumTestTypes.hpp"
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
@@ -86,36 +86,25 @@ val<E> identity(val<E> x) {
 }
 
 template <typename E>
-auto compile(NautilusEngine& engine) {
-	auto module = engine.createModule();
-	module.registerFunction("convert", convertKernel<E>);
-	module.registerFunction("convertBack", convertBackKernel<E>);
-	module.registerFunction("widen", widenArgument<E>);
-	module.registerFunction("identity", identity<E>);
-	return module.compile();
-}
-
-template <typename E>
-void checkConversions(CompiledModule& module) {
+void checkConversions(testing::Stage& stage) {
 	const auto values = valuesOf<E>();
 	const auto size = static_cast<int32_t>(values.size());
 	std::vector<int64_t> expected;
 	std::vector<double> expectedDoubles;
 	std::vector<float> expectedFloats;
-	auto widen = module.getFunction<int64_t(int8_t, E, bool)>("widen");
-	auto identityFunction = module.getFunction<E(E)>("identity");
+	auto widen = stage.registerFunction(widenArgument<E>);
+	auto identityFunction = stage.registerFunction(identity<E>);
 	for (E x : values) {
 		convertAll<false>(x, [&](int, int64_t result) { expected.push_back(result); });
 		expectedDoubles.push_back(static_cast<double>(x));
 		expectedFloats.push_back(static_cast<float>(x));
 		CHECK(widen(-1, x, true) == static_cast<int64_t>(x));
-		CHECK(identityFunction(x) == x);
+		CHECK(static_cast<E>(identityFunction(x)) == x);
 	}
 	std::vector<int64_t> results(expected.size());
 	std::vector<double> doubles(values.size());
 	std::vector<float> floats(values.size());
-	module.getFunction<void(const E*, int64_t*, double*, float*, int32_t)>("convert")(
-	    values.data(), results.data(), doubles.data(), floats.data(), size);
+	stage.registerFunction(convertKernel<E>)(values.data(), results.data(), doubles.data(), floats.data(), size);
 	CHECK(results == expected);
 	CHECK(doubles == expectedDoubles);
 	CHECK(floats == expectedFloats);
@@ -141,18 +130,14 @@ void checkConversions(CompiledModule& module) {
 		expect(static_cast<double>(x & 127));
 	}
 	std::vector<E> enums(expectedEnums.size());
-	module.getFunction<void(const int64_t*, E*, int32_t)>("convertBack")(integers.data(), enums.data(),
-	                                                                     static_cast<int32_t>(integers.size()));
+	stage.registerFunction(convertBackKernel<E>)(integers.data(), enums.data(), static_cast<int32_t>(integers.size()));
 	CHECK(enums == expectedEnums);
 }
 
 } // namespace
 
 TEMPLATE_TEST_CASE("Conversions of val<enum>", "[enum]", I8, U8, I16, U16, I32, U32, I64, U64, Flag, Plain, Fixed) {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto module = compile<TestType>(engine);
-		checkConversions<TestType>(module);
-	});
+	testing::forEachStage([](testing::Stage& stage) { checkConversions<TestType>(stage); });
 }
 
 } // namespace nautilus::engine

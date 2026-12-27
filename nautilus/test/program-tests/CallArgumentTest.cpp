@@ -1,380 +1,653 @@
-#include "ProgramTest.hpp"
+#include "ExecutionTest.hpp"
+#include "nautilus/Engine.hpp"
+#include "nautilus/common/DeclarationChecks.hpp"
+#include "nautilus/function.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
+#include "nautilus/val_enum.hpp"
 #include "nautilus/val_func.hpp"
+#include "nautilus/val_ptr.hpp"
+#include <array>
+#include <bit>
+#include <catch2/catch_all.hpp>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <limits>
-#include <nautilus/val_ptr.hpp>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <type_traits>
 #include <vector>
 
-/**
- * @file
- * @brief Narrow integer arguments of native calls must arrive with their own
- * signedness: a uint8_t 255 is 255 in the callee, not -1.
- *
- * The values are loaded from memory or passed in as function arguments and then
- * handed to a native function that widens them to 64 bit, so the callee
- * observes exactly what the backend put into the argument register.
- */
+// The arguments and results of invoke(), function() and memberFunc(): an argument converts to the type of the parameter
+// as in C++, whatever the type of the val is. CallConversionExecutionTest.cpp has the calls of NautilusFunctions.
+
 namespace nautilus::engine {
 
 namespace {
 
+enum class Level : uint8_t { Low = 1, High = 200 };
+enum class Offset : int8_t { Before = -128, None = 0, After = 127 };
+enum class Wide : int64_t { Lowest = INT64_MIN, MinusOne = -1, Large = INT64_C(1) << 40 };
+enum class Switch : bool { Off = false, On = true };
+enum Color : uint16_t { Red = 3, Blue = 65535 };
+
+/// What a callee saw: an integer with all its 64 bits, so that a narrow one that was not extended shows, and a floating
+/// point value as the bits of a double. Every NaN is the same one.
 template <typename T>
-auto widen(T value) {
-	if constexpr (std::is_signed_v<T>) {
-		return static_cast<int64_t>(value);
+uint64_t observed(T value) {
+	if constexpr (std::is_floating_point_v<T>) {
+		return std::isnan(value) ? ~uint64_t {0} : std::bit_cast<uint64_t>(static_cast<double>(value));
 	} else {
 		return static_cast<uint64_t>(value);
 	}
 }
 
-template <typename T>
-auto passLoaded(val<T*> ptr) {
-	val<T> value = *ptr;
-	return invoke(widen<T>, value);
+using ArithmeticTypes = std::tuple<int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t, int64_t, uint64_t, float,
+                                   double, bool, char, long, unsigned long long>;
+constexpr size_t TypeCount = std::tuple_size_v<ArithmeticTypes>;
+using Observations = std::array<uint64_t, TypeCount>;
+
+template <typename Body>
+void forEachType(Body&& body) {
+	[&]<size_t... I>(std::index_sequence<I...>) {
+		(body.template operator()<I, std::tuple_element_t<I, ArithmeticTypes>>(), ...);
+	}(std::make_index_sequence<TypeCount> {});
+}
+
+/// C++ leaves the conversion of a floating point value that the integer type cannot hold undefined.
+template <typename To, typename From>
+bool conversionIsDefined(From value) {
+	if constexpr (std::is_floating_point_v<From> && std::is_integral_v<To> && !std::is_same_v<To, bool>) {
+		const double truncated = std::trunc(static_cast<double>(value));
+		return truncated >= static_cast<double>(std::numeric_limits<To>::min()) &&
+		       truncated < std::ldexp(1.0, std::numeric_limits<To>::digits);
+	} else {
+		return true;
+	}
 }
 
 template <typename T>
-auto passArgument(val<T> value) {
-	return invoke(widen<T>, value);
+std::vector<T> boundaryValues() {
+	using Limits = std::numeric_limits<T>;
+	if constexpr (std::is_same_v<T, bool>) {
+		return {false, true};
+	} else if constexpr (std::is_integral_v<T>) {
+		return {T {0},
+		        T {1},
+		        static_cast<T>(-1),
+		        Limits::min(),
+		        Limits::max(),
+		        static_cast<T>(Limits::max() - 1),
+		        static_cast<T>(0x80),
+		        static_cast<T>(0x8000),
+		        static_cast<T>(INT64_C(0x80000000)),
+		        static_cast<T>(INT64_C(0x100000000)),
+		        static_cast<T>(300)};
+	} else {
+		return {T {0},
+		        -T {0},
+		        T {0.5},
+		        T {-0.5},
+		        T {1.5},
+		        T {-1.5},
+		        T {127.75},
+		        T {200},
+		        T {-300.5},
+		        T {70000},
+		        T {-3e9},
+		        T {4e9},
+		        T {1e15},
+		        Limits::max(),
+		        Limits::lowest(),
+		        Limits::denorm_min(),
+		        Limits::min(),
+		        Limits::epsilon(),
+		        Limits::infinity(),
+		        -Limits::infinity(),
+		        Limits::quiet_NaN()};
+	}
 }
 
-template <typename T>
-void checkNarrowArgument(const std::string& name, std::initializer_list<T> inputs) {
-	testing::checkProgram("call-argument-tests/loaded_" + name, passLoaded<T>, [&](auto& f) {
-		for (T in : inputs) {
-			INFO("input " << +in);
-			REQUIRE(f(&in) == widen<T>(in));
+/// Passes a value of each type to a parameter of every type with the call that @p Call makes.
+template <typename Call>
+void checkEveryConversion(NautilusEngine& engine) {
+	forEachType([&]<size_t, typename From>() {
+		// one argument per parameter type: a conversion that C++ does not define for x gets a 0 instead
+		auto passToAll = engine.registerFunction(+[](val<From*> in, val<uint64_t*> out) {
+			forEachType([&]<size_t To, typename Parameter>() {
+				const val<From> x = in[static_cast<int>(To)];
+				out[static_cast<int>(To)] = Call::template to<Parameter>(x);
+			});
+		});
+		for (const From x : boundaryValues<From>()) {
+			std::array<From, std::tuple_size_v<Observations>> in {};
+			forEachType(
+			    [&]<size_t To, typename Parameter>() { in[To] = conversionIsDefined<Parameter>(x) ? x : From {}; });
+			Observations out {};
+			passToAll(in.data(), out.data());
+			forEachType([&]<size_t To, typename Parameter>() {
+				if (conversionIsDefined<Parameter>(x)) {
+					CAPTURE(typeid(From).name(), typeid(Parameter).name(), x);
+					CHECK(out[To] == observed<Parameter>(static_cast<Parameter>(x)));
+				}
+			});
 		}
 	});
-	testing::checkProgram("call-argument-tests/argument_" + name, passArgument<T>, [&](auto& f) {
-		for (T in : inputs) {
-			INFO("input " << +in);
-			REQUIRE(f(in) == widen<T>(in));
+}
+
+struct Invoke {
+	template <typename Parameter, typename From>
+	static val<uint64_t> to(const val<From>& x) {
+		return invoke(observed<Parameter>, x);
+	}
+};
+
+} // namespace
+
+TEST_CASE("invoke converts a val of every type to a parameter of every type", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) { checkEveryConversion<Invoke>(engine); });
+}
+
+// ---- the ways to spell a call ---------------------------------------------------------------------------------------
+
+namespace {
+
+double half(double x) {
+	return x / 2;
+}
+double halfNoexcept(double x) noexcept {
+	return x / 2;
+}
+int64_t mixed(int8_t a, uint16_t b, double c, bool d) {
+	return a * int64_t {1000000} + b * int64_t {10} + static_cast<int64_t>(c * 4) + d;
+}
+
+static_assert(std::is_same_v<decltype(invoke(half, std::declval<val<int32_t>&>())), val<double>>);
+static_assert(std::is_same_v<decltype(function(half)(3)), val<double>>);
+static_assert(std::is_same_v<decltype(function(observed<int8_t>)(3)), val<uint64_t>>);
+template <typename Callable, typename... Arguments>
+concept callable = requires(Callable f, Arguments... arguments) { f(arguments...); };
+static_assert(callable<decltype(function(half)), val<int8_t>>);
+static_assert(!callable<decltype(function(half))>);
+static_assert(!callable<decltype(function(half)), val<double>, val<double>>);
+
+void everySpelling(val<int32_t> x, val<double*> out) {
+	constexpr FunctionAttributes readOnly {ModRefInfo::Ref};
+	int slot = 0;
+	out[slot++] = invoke(half, x);
+	out[slot++] = invoke(halfNoexcept, x);
+	out[slot++] = invoke(readOnly, half, x);
+	out[slot++] = invoke(readOnly, halfNoexcept, x);
+	out[slot++] = invoke<no_throw>(half, x);
+	out[slot++] = invoke<pure, no_throw>(half, x);
+	out[slot++] = invoke<pure>(halfNoexcept, x);
+	out[slot++] = invoke(std::function<double(double)>(half), x);
+	out[slot++] = invoke(readOnly, std::function<double(double)>(halfNoexcept), x);
+	out[slot++] = invoke<double, double>(half, x);
+	out[slot++] = invoke(+[](double d) { return d / 2; }, x);
+	auto callable = function(half);
+	out[slot++] = callable(x);
+	out[slot++] = callable.invoke(3);
+	out[slot++] = function(halfNoexcept)(x);
+	out[slot++] = function<pure, no_throw>(half)(x);
+	out[slot++] = function<pure>(halfNoexcept)(x);
+	out[slot++] = make_fn_val(half)(x);
+	out[slot++] = invoke(half, invoke(+[](double d) { return static_cast<int32_t>(d); }, x));
+}
+
+} // namespace
+
+TEST_CASE("Every way to call a function converts the arguments", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		auto f = engine.registerFunction(everySpelling);
+		std::array<double, 18> out {};
+		f(3, out.data());
+		for (size_t i = 0; i < out.size(); ++i) {
+			CAPTURE(i);
+			CHECK(out[i] == 1.5);
 		}
 	});
 }
 
-// The eight 64-bit arguments fill the argument registers, so the narrow ones that follow are passed on the
-// stack. AAPCS64 gives each of them an 8-byte slot; Apple arm64 packs them by their own size and alignment.
-int64_t sumStackArguments(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6,
-                          int64_t a7, int8_t s0, int8_t s1, int16_t s2, uint8_t s3, uint32_t s4, int32_t s5) {
-	return a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + s0 * int64_t {10} + s1 * int64_t {100} + s2 * int64_t {1000} +
-	       s3 * int64_t {100000} + s4 * int64_t {10000000} + s5 * int64_t {100000000};
+TEST_CASE("A std::function without a function pointer cannot be invoked", "[call-argument]") {
+	int captured = 1;
+	std::function<int(int)> function = [captured](int x) {
+		return x + captured;
+	};
+	CHECK_THROWS_AS(invoke(function, val<int>(1)), std::invalid_argument);
+	CHECK_THROWS_AS(invoke(std::function<int(int)>(), val<int>(1)), std::invalid_argument);
 }
 
-int64_t sumStackArgumentsNoexcept(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6,
-                                  int64_t a7, int8_t s0, int8_t s1, int16_t s2, uint8_t s3, uint32_t s4,
-                                  int32_t s5) noexcept {
-	return sumStackArguments(a0, a1, a2, a3, a4, a5, a6, a7, s0, s1, s2, s3, s4, s5);
-}
-
-val<int64_t> passStackArguments(val<int64_t> a, val<int8_t> s0, val<int8_t> s1, val<int16_t> s2, val<uint8_t> s3,
-                                val<uint32_t> s4, val<int32_t> s5) {
-	return invoke(sumStackArguments, a, a, a, a, a, a, a, a, s0, s1, s2, s3, s4, s5);
-}
-
-val<int64_t> passStackArgumentsNoexcept(val<int64_t> a, val<int8_t> s0, val<int8_t> s1, val<int16_t> s2,
-                                        val<uint8_t> s3, val<uint32_t> s4, val<int32_t> s5) {
-	return invoke(sumStackArgumentsNoexcept, a, a, a, a, a, a, a, a, s0, s1, s2, s3, s4, s5);
-}
-
-// The same arguments received by a compiled function instead of passed by it.
-val<int64_t> receiveStackArguments(val<int64_t> a0, val<int64_t> a1, val<int64_t> a2, val<int64_t> a3, val<int64_t> a4,
-                                   val<int64_t> a5, val<int64_t> a6, val<int64_t> a7, val<int8_t> s0, val<int8_t> s1,
-                                   val<int16_t> s2, val<uint8_t> s3, val<uint32_t> s4, val<int32_t> s5) {
-	return a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + val<int64_t>(s0) * 10 + val<int64_t>(s1) * 100 +
-	       val<int64_t>(s2) * 1000 + val<int64_t>(s3) * 100000 + val<int64_t>(s4) * 10000000 +
-	       val<int64_t>(s5) * 100000000;
-}
-
-constexpr int8_t s0 = -3, s1 = 7;
-constexpr int16_t s2 = -300;
-constexpr uint8_t s3 = 100;
-constexpr uint32_t s4 = 3;
-constexpr int32_t s5 = -9;
-
-} // namespace
-
-TEST_CASE("Narrow arguments of native calls", "[program]") {
-	checkNarrowArgument<uint8_t>("ui8", {0, 1, 127, 128, 255});
-	checkNarrowArgument<uint16_t>("ui16", {0, 1, 32767, 32768, 65535});
-	checkNarrowArgument<uint32_t>("ui32", {0, 1, 2147483647u, 2147483648u, 4294967295u});
-	checkNarrowArgument<int8_t>("i8", {0, 1, -1, 127, -128});
-	checkNarrowArgument<int16_t>("i16", {0, 1, -1, 32767, -32768});
-	checkNarrowArgument<int32_t>("i32", {0, 1, -1, INT32_MAX, INT32_MIN});
-}
-
-PROGRAM_TEST("call-argument-tests/passStackArguments", passStackArguments) {
-	REQUIRE(f(1, s0, s1, s2, s3, s4, s5) == sumStackArguments(1, 1, 1, 1, 1, 1, 1, 1, s0, s1, s2, s3, s4, s5));
-}
-
-PROGRAM_TEST("call-argument-tests/passStackArgumentsNoexcept", passStackArgumentsNoexcept) {
-	REQUIRE(f(1, s0, s1, s2, s3, s4, s5) == sumStackArguments(1, 1, 1, 1, 1, 1, 1, 1, s0, s1, s2, s3, s4, s5));
-}
-
-PROGRAM_TEST("call-argument-tests/receiveStackArguments", receiveStackArguments) {
-	REQUIRE(f(1, 1, 1, 1, 1, 1, 1, 1, s0, s1, s2, s3, s4, s5) ==
-	        sumStackArguments(1, 1, 1, 1, 1, 1, 1, 1, s0, s1, s2, s3, s4, s5));
-}
+// ---- literals, elements and constants -------------------------------------------------------------------------------
 
 namespace {
 
-// ---- constant arguments: asmjit moves them into the argument registers after it allocated the others --------------
-
-template <typename... Ts>
-uint64_t mixValues(Ts... values) {
-	uint64_t result = 17; // wraps
-	((result = result * 31 + static_cast<uint64_t>(static_cast<int64_t>(values))), ...);
-	return result;
+int64_t firstOr(const int32_t* p, int64_t fallback) noexcept {
+	return p == nullptr ? fallback : *p;
+}
+int32_t length(const char* text) {
+	return static_cast<int32_t>(std::strlen(text));
+}
+int32_t call(int32_t (*f)(int8_t), int8_t x) {
+	return f(x);
 }
 
-uint64_t mixNarrow(int8_t a, uint8_t b, int16_t c, uint16_t d, int32_t e, uint32_t f) {
-	return mixValues(a, b, c, d, e, f);
-}
-uint64_t mixNarrowNoexcept(int8_t a, uint8_t b, int16_t c, uint16_t d, int32_t e, uint32_t f) noexcept {
-	return mixValues(a, b, c, d, e, f);
-}
-uint64_t mixWide(int64_t a, int64_t b, bool c, int64_t d, double e, uint64_t f) noexcept {
-	return mixValues(a, b, c, d, e, f);
-}
-uint64_t mixFour(int64_t a, int64_t b, int64_t c, int64_t d) noexcept {
-	return mixValues(a, b, c, d);
-}
-uint64_t mixFourOrThrow(int64_t a, int64_t b, int64_t c, int64_t d) {
-	if (a == d) {
-		throw std::runtime_error(std::to_string(mixValues(a, b, c, d)));
-	}
-	return mixValues(a, b, c, d);
-}
-// eight or more integers: the last ones are on the stack
-uint64_t mixStack(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h, int64_t i,
-                  int8_t j, uint8_t k, int16_t l, int32_t m, int64_t n, int64_t o) noexcept {
-	return mixValues(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o);
+const int32_t forty = 40;
+
+void literalArguments(val<int32_t> x, val<int64_t*> out) {
+	int slot = 0;
+	out[slot++] = invoke(mixed, 1, 2, 3, true);
+	out[slot++] = invoke(mixed, 300, -1, 0.25f, 256); // 44, 65535, 0.25, true
+	out[slot++] = invoke(mixed, x, 7, x, x);
+	out[slot++] = invoke(mixed, 'a', int64_t {1} << 33, -2, '\0');
+	out[slot++] = invoke(mixed, static_val<int>(-5), static_val<uint64_t>(65536 + 9), static_val<short>(-3), 0.5);
+	out[slot++] = invoke(firstOr, &forty, 7);
+	out[slot++] = invoke(firstOr, nullptr, x);
+	out[slot++] = invoke(length, "literal");
+	out[slot++] = invoke(call, [](int8_t a) { return a * 3; }, 257);
+	out[slot++] = invoke(call, +[](int8_t a) { return a * 5; }, x);
+	int plain = 77;
+	const val<int32_t> constant = 300;
+	out[slot++] = invoke(mixed, plain, constant, constant, constant);
+	out[slot++] = invoke(mixed, constant, val<int32_t>(-1), val<bool>(true), val<float>(-0.0f));
+	out[slot++] = invoke(mixed, x + 1, x * 2, x == 4, !(x == 4));
 }
 
-val<uint64_t> constantNarrow() {
-	return invoke(mixNarrow, val<int8_t>(-3), val<uint8_t>(200), val<int16_t>(-300), val<uint16_t>(65000),
-	              val<int32_t>(INT32_MIN), val<uint32_t>(UINT32_MAX));
-}
-val<uint64_t> constantNarrowNoexcept() {
-	return invoke(mixNarrowNoexcept, val<int8_t>(127), val<uint8_t>(0), val<int16_t>(INT16_MIN), val<uint16_t>(1),
-	              val<int32_t>(-1), val<uint32_t>(1u << 31));
-}
-val<uint64_t> constantWide() {
-	return invoke(mixWide, val<int64_t>(INT64_MIN), val<int64_t>(-1), val<bool>(true), val<int64_t>(int64_t {1} << 32),
-	              val<double>(3.0), val<uint64_t>(UINT32_MAX));
-}
-// the variables are in the registers of the constants, live after the calls, and an argument more than once
-val<uint64_t> constantsBetweenVariables(val<int64_t> x, val<int64_t> y, val<int64_t> z) {
-	auto r = invoke(mixFour, val<int64_t>(5), x, val<int64_t>(-7), y);
-	r = r * 3 + invoke(mixFour, y, val<int64_t>(11), y, y);
-	r = r * 3 + invoke(mixFour, z, y, x, val<int64_t>(0));
-	return r * 3 + static_cast<val<uint64_t>>(x + y * 2 + z * 4);
-}
-val<uint64_t> constantsOnTheStack(val<int64_t> x) {
-	return invoke(mixStack, x, val<int64_t>(2), x, val<int64_t>(4), x, val<int64_t>(6), x, val<int64_t>(-8), x,
-	              val<int8_t>(-10), val<uint8_t>(250), val<int16_t>(-1200), val<int32_t>(-13),
-	              val<int64_t>(int64_t {-14} * (int64_t {1} << 40)), val<int64_t>(int64_t {15} << 33));
-}
-// more values than registers live across the calls
-val<uint64_t> constantsUnderPressure(val<int64_t> x) {
-	std::vector<val<int64_t>> live;
-	for (static_val<int> i = 0; i < 20; i++) {
-		live.push_back(x * val<int64_t>(i + 3));
-	}
-	val<uint64_t> r = 0;
-	for (val<int64_t> n = 0; n < val<int64_t>(3); n = n + 1) {
-		r = r + invoke(mixFour, val<int64_t>(1), live[7], val<int64_t>(3), n);
-		r = r + invoke(mixFourOrThrow, live[2], val<int64_t>(-2), n, val<int64_t>(1000));
-	}
-	for (static_val<int> i = 0; i < 20; i++) {
-		r = r * 31 + static_cast<val<uint64_t>>(live[i]);
-	}
-	return r;
-}
-val<uint64_t> constantsIndirect(val<decltype(&mixFourOrThrow)> target, val<int64_t> x) {
-	return target(val<int64_t>(1), val<int64_t>(2), x, val<int64_t>(4)) +
-	       target(x, val<int64_t>(-1), x, val<int64_t>(9));
-}
-val<uint64_t> constantsThrowing(val<int64_t> x) {
-	return invoke(mixFourOrThrow, x, val<int64_t>(8), val<int64_t>(-9), val<int64_t>(42));
-}
-val<int64_t> internalNarrowImpl(val<int8_t> a, val<uint16_t> b, val<int64_t> c) {
-	return static_cast<val<int64_t>>(a) * 1000000 + static_cast<val<int64_t>>(b) + c;
-}
-auto internalNarrow = NautilusFunction {"constant_arguments_internal", internalNarrowImpl};
-val<int64_t> constantsToInternal(val<int64_t> x) {
-	return internalNarrow(val<int8_t>(-5), val<uint16_t>(65535), x) +
-	       internalNarrow(val<int8_t>(5), val<uint16_t>(0), x);
-}
+struct Record {
+	int32_t i;
+	double d;
+	bool b;
+	int8_t narrow;
+	uint16_t* p;
+};
 
 } // namespace
 
-PROGRAM_TEST("call-argument-tests/constantNarrow", constantNarrow) {
-	REQUIRE(f() == mixNarrow(-3, 200, -300, 65000, INT32_MIN, UINT32_MAX));
+TEST_CASE("Literal arguments of a call", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		auto f = engine.registerFunction(literalArguments);
+		std::array<int64_t, 13> out {};
+		f(4, out.data());
+		CHECK(out[0] == mixed(1, 2, 3, true));
+		CHECK(out[1] == mixed(44, 65535, 0.25, true));
+		CHECK(out[2] == mixed(4, 7, 4, true));
+		CHECK(out[3] == mixed('a', 0, -2, false));
+		CHECK(out[4] == mixed(-5, 9, -3, true));
+		CHECK(out[5] == 40);
+		CHECK(out[6] == 4);
+		CHECK(out[7] == 7);
+		CHECK(out[8] == 3);
+		CHECK(out[9] == 20);
+		CHECK(out[10] == mixed(77, 300, 300, true));
+		CHECK(out[11] == mixed(44, 65535, 1, false));
+		CHECK(out[12] == mixed(5, 8, 1, false));
+	});
 }
 
-PROGRAM_TEST("call-argument-tests/constantNarrowNoexcept", constantNarrowNoexcept) {
-	REQUIRE(f() == mixNarrow(127, 0, INT16_MIN, 1, -1, 1u << 31));
+TEST_CASE("Elements and fields as arguments of a call", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		auto f = engine.registerFunction(+[](val<Record*> r, val<int32_t*> ints, val<bool*> bools, val<int64_t*> out) {
+			int slot = 0;
+			out[slot++] = invoke(mixed, ints[0], ints[1], ints[2], ints[3]);
+			out[slot++] = invoke(mixed, bools[0], bools[1], bools[0], ints[1]);
+			out[slot++] =
+			    invoke(mixed, r.get(&Record::i), r.get(&Record::d), r.get(&Record::narrow), r.get(&Record::d));
+			out[slot++] = invoke(mixed, r.get(&Record::b), *ints, 1, r.get(&Record::b));
+			// the element is read when the call is made, and stays what it is
+			invoke(+[](int32_t* p) { *p = 9; }, ints);
+			out[slot++] = invoke(mixed, ints[0], *ints, ints[0], ints[0]);
+			invoke(+[](uint16_t* p, float x) { *p = static_cast<uint16_t>(x * 2); }, r.get(&Record::p), ints[0]);
+		});
+		uint16_t target = 0;
+		Record record {-7, 2.75, true, -100, &target};
+		std::array<int32_t, 4> ints {300, -1, -2, 256};
+		std::array<bool, 2> bools {true, false};
+		std::array<int64_t, 5> out {};
+		f(&record, ints.data(), bools.data(), out.data());
+		CHECK(out[0] == mixed(44, 65535, -2, true));
+		CHECK(out[1] == mixed(1, 0, 1, true));
+		CHECK(out[2] == mixed(-7, 2, -100, true));
+		CHECK(out[3] == mixed(1, 300, 1, true));
+		CHECK(out[4] == mixed(9, 9, 9, true));
+		CHECK(target == 18);
+		CHECK(ints == std::array<int32_t, 4> {9, -1, -2, 256});
+	});
 }
 
-PROGRAM_TEST("call-argument-tests/constantWide", constantWide) {
-	REQUIRE(f() == mixWide(INT64_MIN, -1, true, int64_t {1} << 32, 3.0, UINT32_MAX));
-}
-
-PROGRAM_TEST("call-argument-tests/constantsBetweenVariables", constantsBetweenVariables) {
-	const int64_t x = 1001, y = -2002, z = 3003;
-	auto expected = mixFour(5, x, -7, y);
-	expected = expected * 3 + mixFour(y, 11, y, y);
-	expected = expected * 3 + mixFour(z, y, x, 0);
-	expected = expected * 3 + static_cast<uint64_t>(x + y * 2 + z * 4);
-	REQUIRE(f(x, y, z) == expected);
-}
-
-// (the evaluator calls functions of up to 14 integers)
-PROGRAM_TEST_WITH("call-argument-tests/constantsOnTheStack", ({.evaluator = false}), constantsOnTheStack) {
-	REQUIRE(f(-77) == mixStack(-77, 2, -77, 4, -77, 6, -77, -8, -77, -10, 250, -1200, -13,
-	                           int64_t {-14} * (int64_t {1} << 40), int64_t {15} << 33));
-}
-
-PROGRAM_TEST("call-argument-tests/constantsUnderPressure", constantsUnderPressure) {
-	const int64_t x = 7;
-	uint64_t expected = 0;
-	for (int64_t n = 0; n < 3; n++) {
-		expected += mixFour(1, x * 10, 3, n) + mixFourOrThrow(x * 5, -2, n, 1000);
-	}
-	for (int i = 0; i < 20; i++) {
-		expected = expected * 31 + static_cast<uint64_t>(x * (i + 3));
-	}
-	REQUIRE(f(x) == expected);
-}
-
-PROGRAM_TEST("call-argument-tests/constantsIndirect", constantsIndirect) {
-	REQUIRE(f(&mixFourOrThrow, 10) == mixFour(1, 2, 10, 4) + mixFour(10, -1, 10, 9));
-}
-
-PROGRAM_TEST("call-argument-tests/constantsThrowing", constantsThrowing) {
-	REQUIRE(f(1) == mixFour(1, 8, -9, 42));
-	REQUIRE_THROWS_WITH(f(42), std::to_string(mixFour(42, 8, -9, 42)));
-}
-
-PROGRAM_TEST("call-argument-tests/constantsToInternal", constantsToInternal) {
-	REQUIRE(f(3) == 65535 + 6);
-}
-
-namespace {
-
-// The last arguments do not fit into the registers of any ABI; floats do not count towards the integer registers.
-uint64_t mixedArguments(uint8_t a, float, uint16_t b, int8_t c, double, int16_t d, uint8_t e, uint16_t f, uint8_t g,
-                        uint16_t h, uint8_t i, uint16_t j, int8_t k, uint8_t l) {
-	const int64_t values[] = {a, b, c, d, e, f, g, h, i, j, k, l};
-	uint64_t result = 0; // wraps
-	for (auto value : values) {
-		result = result * 31 + static_cast<uint64_t>(value);
-	}
-	return result;
-}
-
-val<uint64_t> passMixed(val<uint8_t> a, val<uint16_t> b, val<int8_t> c, val<int16_t> d) {
-	return invoke(mixedArguments, a, val<float>(1.0f), b, c, val<double>(2.0), d, a, b, a, b, a, b, c, a);
-}
-
-// More arguments than tbc places itself on any target, so that they go through dyncall.
-int64_t manyIntegers(int64_t a, int8_t b, int64_t c, uint8_t d, int64_t e, int16_t f, int64_t g, uint16_t h, int64_t i,
-                     int32_t j, int64_t k, int8_t l, int64_t m, uint8_t n, int64_t o, int16_t p, int64_t q, int64_t r,
-                     int64_t s, double t) {
-	const int64_t values[] = {a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, static_cast<int64_t>(t)};
-	uint64_t result = 0; // wraps
-	for (auto value : values) {
-		result = result * 31 + static_cast<uint64_t>(value);
-	}
-	return static_cast<int64_t>(result);
-}
-
-template <typename F>
-val<int64_t> passManyTo(const F& f, val<int64_t> x, val<int8_t> y, val<uint16_t> z) {
-	return f(x, y, x + 1, static_cast<val<uint8_t>>(y), x + 2, static_cast<val<int16_t>>(z), x + 3, z, x + 4,
-	         static_cast<val<int32_t>>(x), x + 5, y, x + 6, static_cast<val<uint8_t>>(y), x + 7,
-	         static_cast<val<int16_t>>(z), x + 8, x + 9, x + 10, val<double>(2.5));
-}
-val<int64_t> passMany(val<int64_t> x, val<int8_t> y, val<uint16_t> z) {
-	return passManyTo([](auto... arguments) { return invoke(manyIntegers, arguments...); }, x, y, z);
-}
-val<int64_t> passManyIndirect(val<decltype(&manyIntegers)> target, val<int64_t> x, val<int8_t> y, val<uint16_t> z) {
-	return passManyTo([&](auto... arguments) { return target(arguments...); }, x, y, z);
-}
-
-// More floats than registers of any ABI.
-double manyFloats(double a, float b, double c, float d, double e, float f, double g, float h, double i, float j,
-                  double k, int32_t l) {
-	return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * j + 11 * k + 12 * l;
-}
-val<double> passFloats(val<double> x, val<float> y, val<int32_t> z) {
-	return invoke(manyFloats, x, y, x + 1.0, y + 1.0f, x + 2.0, y + 2.0f, x + 3.0, y + 3.0f, x + 4.0, y + 4.0f, x + 5.0,
-	              z);
-}
-
-} // namespace
-
-// tbc places the arguments itself, and on Apple arm64 a narrow one differently in a register and on the stack
-PROGRAM_TEST("call-argument-tests/passMixed", passMixed) {
-	for (int a : {0, 127, 128, 255}) {
-		for (int b : {1, 32768, 65535}) {
-			const auto u8 = static_cast<uint8_t>(a);
-			const auto u16 = static_cast<uint16_t>(b);
-			const auto i8 = static_cast<int8_t>(a);
-			const auto i16 = static_cast<int16_t>(b);
-			INFO(a << ", " << b);
-			REQUIRE(f(u8, u16, i8, i16) ==
-			        mixedArguments(u8, 1.0f, u16, i8, 2.0, i16, u8, u16, u8, u16, u8, u16, i8, u8));
-		}
-	}
-}
-
-namespace {
-
-int64_t manyExpected(int64_t x, int8_t i8, uint16_t u16) {
-	const auto u8 = static_cast<uint8_t>(i8);
-	const auto i16 = static_cast<int16_t>(u16);
-	return manyIntegers(x, i8, x + 1, u8, x + 2, i16, x + 3, u16, x + 4, static_cast<int32_t>(x), x + 5, i8, x + 6, u8,
-	                    x + 7, i16, x + 8, x + 9, x + 10, 2.5);
-}
-
-void checkMany(const std::function<int64_t(int64_t, int8_t, uint16_t)>& call) {
-	for (int64_t x : {int64_t {0}, int64_t {-1}, int64_t {1} << 40}) {
-		for (int y : {0, 127, -128}) {
-			for (int z : {1, 32768, 65535}) {
-				INFO(x << ", " << y << ", " << z);
-				const auto i8 = static_cast<int8_t>(y);
-				const auto u16 = static_cast<uint16_t>(z);
-				REQUIRE(call(x, i8, u16) == manyExpected(x, i8, u16));
+TEST_CASE("The argument of a converting call stays unchanged", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		auto f = engine.registerFunction(+[](val<int32_t> x, val<int32_t> n) {
+			val<int64_t> sum = 0;
+			for (val<int32_t> i = 0; i < n; i = i + 1) {
+				sum = sum + invoke(observed<uint8_t>, x);
+				if (i % 2 == 0) {
+					sum = sum + invoke(half, x);
+				} else {
+					sum = sum + invoke(observed<int8_t>, sum);
+				}
+				x = x + 200;
 			}
+			return sum * 1000 + x;
+		});
+		for (const int32_t n : {0, 1, 5}) {
+			int32_t x = -100;
+			int64_t sum = 0;
+			for (int32_t i = 0; i < n; ++i) {
+				sum += static_cast<uint8_t>(x);
+				sum = i % 2 == 0 ? static_cast<int64_t>(static_cast<double>(sum) + half(x))
+				                 : sum + static_cast<int8_t>(sum);
+				x += 200;
+			}
+			CAPTURE(n);
+			CHECK(f(-100, n) == sum * 1000 + x);
 		}
+	});
+}
+
+// ---- pointers -------------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct Shape {
+	int32_t id = 5;
+};
+struct Square : Shape {
+	int32_t side = 6;
+};
+
+} // namespace
+
+TEST_CASE("Pointer arguments of a call", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		auto addresses = engine.registerFunction(+[](val<int32_t*> p, val<void**> out) {
+			auto same = +[](const void* q) {
+				return const_cast<void*>(q);
+			};
+			out[0] = invoke(same, p);
+			out[1] = invoke(same, p + 1);
+			out[2] = invoke(+[](const int32_t* q) { return const_cast<int32_t*>(q) + 2; }, p);
+			const val<const int32_t*> readOnly = p;
+			out[3] = static_cast<val<void*>>(invoke(+[](const volatile int32_t* q) { return q + 3; }, readOnly));
+			out[4] = invoke(same, val<int32_t*>(nullptr));
+			out[5] = invoke(+[](void* q) { return q; }, out + 5);
+		});
+		std::array<int32_t, 4> data {1, 2, 3, 4};
+		std::array<void*, 6> out {};
+		addresses(data.data(), out.data());
+		CHECK(out[0] == &data[0]);
+		CHECK(out[1] == &data[1]);
+		CHECK(out[2] == &data[2]);
+		CHECK(out[3] == &data[3]);
+		CHECK(out[4] == nullptr);
+		CHECK(out[5] == &out[5]);
+
+		// a base class at the address of the object
+		auto base = engine.registerFunction(+[](val<Square*> square) {
+			return invoke(
+			           +[](const Shape* shape) { return shape == nullptr ? -1 : shape->id; }, square) *
+			           10 +
+			       invoke(+[](const Square* s) { return s == nullptr ? -1 : s->side; }, square);
+		});
+		Square square;
+		CHECK(base(&square) == 56);
+		CHECK(base(nullptr) == -11);
+	});
+}
+
+// ---- enums ----------------------------------------------------------------------------------------------------------
+
+namespace {
+
+template <typename E>
+E echoEnum(E e) {
+	return e;
+}
+template <typename E>
+E echoEnumNoexcept(E e) noexcept {
+	return e;
+}
+
+static_assert(std::is_same_v<decltype(invoke(echoEnum<Level>, std::declval<val<Level>&>())), val<Level>>);
+static_assert(std::is_same_v<decltype(invoke(echoEnum<Color>, Red)), val<Color>>);
+
+template <typename E>
+void checkEnum(NautilusEngine& engine, const std::vector<E>& values) {
+	using Underlying = std::underlying_type_t<E>;
+	auto echo = engine.registerFunction(+[](val<E> e, val<uint64_t*> out) {
+		constexpr FunctionAttributes readOnly {ModRefInfo::Ref};
+		out[0] = static_cast<val<Underlying>>(invoke(echoEnum<E>, e));
+		out[1] = static_cast<val<Underlying>>(invoke(echoEnumNoexcept<E>, e));
+		out[2] = static_cast<val<Underlying>>(invoke(readOnly, echoEnum<E>, e));
+		out[3] = static_cast<val<Underlying>>(function<pure, no_throw>(echoEnum<E>)(e));
+		// C++ would need a cast for these two, a val<E> converts to and from the val of its underlying type
+		out[4] = invoke(observed<Underlying>, e);
+		out[5] = static_cast<val<Underlying>>(invoke(echoEnum<E>, static_cast<val<Underlying>>(e)));
+		out[6] = invoke(+[](E a, E b) { return a == b; }, e, invoke(echoEnum<E>, e));
+		return invoke(echoEnum<E>, e);
+	});
+	for (const E e : values) {
+		std::array<uint64_t, 7> out {};
+		CHECK(echo(e, out.data()) == static_cast<Underlying>(e));
+		for (size_t i = 0; i < 6; ++i) {
+			CAPTURE(i);
+			CHECK(out[i] == static_cast<uint64_t>(static_cast<Underlying>(e)));
+		}
+		CHECK(out[6] == 1);
 	}
 }
 
 } // namespace
 
-// More arguments than registers, and more than the evaluator passes.
-PROGRAM_TEST_WITH("call-argument-tests/passMany", ({.evaluator = false}), passMany) {
-	checkMany([&](int64_t x, int8_t y, uint16_t z) { return f(x, y, z); });
+TEST_CASE("Enum arguments and results of a call", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		checkEnum<Level>(engine, {Level::Low, Level::High, static_cast<Level>(0), static_cast<Level>(255)});
+		checkEnum<Offset>(engine, {Offset::Before, Offset::None, Offset::After, static_cast<Offset>(-1)});
+		checkEnum<Wide>(engine, {Wide::Lowest, Wide::MinusOne, Wide::Large, static_cast<Wide>(INT64_MAX)});
+		checkEnum<Switch>(engine, {Switch::Off, Switch::On});
+		checkEnum<Color>(engine, {Red, Blue});
+
+		// enumerators, and an unscoped enum for an arithmetic parameter
+		auto f = engine.registerFunction(+[](val<Color> color, val<bool> high, val<double*> out) {
+			out[0] = invoke(half, color);
+			out[1] = invoke(+[](int32_t x) { return x + 1; }, color);
+			out[2] = invoke(+[](int8_t x) { return x; }, color);
+			out[3] = invoke(half, Red);
+			out[4] = invoke(+[](Level x) { return static_cast<int>(x); }, Level::High);
+			val<Level> level = invoke(+[](bool h) { return h ? Level::High : Level::Low; }, high);
+			if (level == Level::High) {
+				level = Level::Low;
+			} else {
+				level = invoke(echoEnum<Level>, Level::High);
+			}
+			return level;
+		});
+		std::array<double, 5> out {};
+		CHECK(static_cast<Level>(f(Blue, true, out.data())) == Level::Low);
+		CHECK(static_cast<Level>(f(Blue, false, out.data())) == Level::High);
+		CHECK(out == std::array<double, 5> {32767.5, 65536, -1, 1.5, 200});
+	});
 }
 
-// Known bug: on mlir an indirect call passes the narrowed int16_t without its sign (-32768 arrives as 32768), as the
-// call has no `signext`. A direct call has it (passMany).
-PROGRAM_TEST_WITH("call-argument-tests/passManyIndirect", ({.evaluator = false, .notOn = {"mlir"}}), passManyIndirect) {
-	checkMany([&](int64_t x, int8_t y, uint16_t z) { return f(&manyIntegers, x, y, z); });
+// ---- results --------------------------------------------------------------------------------------------------------
+
+namespace {
+
+/// The element @p index of the table at @p values; the index converts.
+template <typename R>
+R lookup(const R* values, int8_t index) {
+	return values[index];
+}
+template <typename R>
+R lookupNoexcept(const R* values, int8_t index) noexcept {
+	return values[index];
 }
 
-// Known bug: on asmjit the callee reads 0 for a double on the stack that follows a float on the stack.
-PROGRAM_TEST_WITH("call-argument-tests/passFloats", ({.evaluator = false, .notOn = {"asmjit"}}), passFloats) {
-	REQUIRE(f(0.5, 0.25f, -7) == manyFloats(0.5, 0.25f, 1.5, 1.25f, 2.5, 2.25f, 3.5, 3.25f, 4.5, 4.25f, 5.5, -7));
+template <typename R>
+void checkResults(NautilusEngine& engine, const std::vector<R>& values) {
+	auto f = engine.registerFunction(+[](val<const R*> table, val<int32_t> index, val<R*> out) {
+		out[0] = invoke(lookup<R>, table, index);
+		out[1] = invoke(lookupNoexcept<R>, table, index);
+		const val<R> result = invoke(lookup<R>, table, index);
+		return invoke(observed<R>, result); // all bits of a narrow result
+	});
+	for (size_t i = 0; i < values.size(); ++i) {
+		CAPTURE(typeid(R).name(), i);
+		std::array<R, 2> out {};
+		CHECK(f(values.data(), static_cast<int32_t>(i) - 256, out.data()) == observed<R>(values[i]));
+		CHECK(std::memcmp(&out[0], &values[i], sizeof(R)) == 0);
+		CHECK(std::memcmp(&out[1], &values[i], sizeof(R)) == 0);
+	}
+}
+
+} // namespace
+
+TEST_CASE("Results of every type", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		forEachType([&]<size_t, typename R>() {
+			if constexpr (std::is_same_v<R, bool>) {
+				auto f = engine.registerFunction(+[](val<const bool*> table, val<int32_t> index, val<int32_t*> out) {
+					const val<bool> result = invoke(lookup<bool>, table, index);
+					*out = result;
+					return invoke(+[](bool a, bool b) noexcept { return !a && b; }, result, true);
+				});
+				const std::array values {true, false};
+				int32_t out = -1;
+				CHECK(!f(values.data(), 256, &out));
+				CHECK(out == 1);
+				CHECK(f(values.data(), 1, &out));
+				CHECK(out == 0);
+			} else {
+				checkResults<R>(engine, boundaryValues<R>());
+			}
+		});
+	});
+}
+
+// ---- many arguments -------------------------------------------------------------------------------------------------
+
+namespace {
+
+std::string describe(int8_t a, double b, uint8_t c, float d, int16_t e, bool f, uint16_t g, double h, int32_t i,
+                     float j, uint32_t k, int64_t l, double m, int8_t n, uint8_t o, bool p, double q, double r, float s,
+                     uint16_t t, Offset u, const int32_t* v) {
+	std::string text;
+	auto add = [&](auto x) {
+		text += std::to_string(x) + ' ';
+	};
+	add(a), add(b), add(c), add(d), add(e), add(f), add(g), add(h), add(i), add(j), add(k), add(l), add(m), add(n);
+	add(o), add(p), add(q), add(r), add(s), add(t), add(static_cast<int>(u)), add(*v);
+	return text;
+}
+
+std::string described; // what the callee of the running test was called with
+
+template <typename... Arguments>
+int64_t describeThem(Arguments... arguments) {
+	described = describe(arguments...);
+	return static_cast<int64_t>(described.size());
+}
+int64_t (*const describeAll)(int8_t, double, uint8_t, float, int16_t, bool, uint16_t, double, int32_t, float, uint32_t,
+                             int64_t, double, int8_t, uint8_t, bool, double, double, float, uint16_t, Offset,
+                             const int32_t*) = describeThem;
+
+} // namespace
+
+TEST_CASE("Converted arguments in registers and on the stack", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		auto f =
+		    engine.registerFunction(+[](val<int32_t> i, val<double> d, val<uint8_t> n, val<Offset> e, val<int32_t*> p) {
+			    return invoke(describeAll, i, i, i, i, i, i, i, n, d, d, n, i, n, d, n, d, 7, i, d, -1, e, p);
+		    });
+		int32_t pointee = 99;
+		for (const auto& [i, d] : {std::pair {-300, 2.5}, {70000, -3.75}, {0, 0.0}}) {
+			const uint8_t n = 200;
+			described.clear();
+			const auto result = f(i, d, n, Offset::After, &pointee);
+			const auto expected = describe(
+			    static_cast<int8_t>(i), i, static_cast<uint8_t>(i), static_cast<float>(i), static_cast<int16_t>(i),
+			    i != 0, static_cast<uint16_t>(i), n, static_cast<int32_t>(d), static_cast<float>(d), n, i, n,
+			    static_cast<int8_t>(d), n, d != 0, 7, i, static_cast<float>(d), 65535, Offset::After, &pointee);
+			CHECK(described == expected);
+			CHECK(result == static_cast<int64_t>(expected.size()));
+		}
+	});
+}
+
+// ---- callees that throw ---------------------------------------------------------------------------------------------
+
+namespace {
+
+double throwing(double x, int8_t y) {
+	if (x > 10) {
+		throw std::out_of_range(std::to_string(x) + ' ' + std::to_string(y));
+	}
+	return x / 4 + y;
+}
+Level throwingEnum(Offset offset) {
+	if (offset == Offset::Before) {
+		throw std::runtime_error("before");
+	}
+	return Level::High;
+}
+
+} // namespace
+
+TEST_CASE("A callee that throws gets converted arguments", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		auto f = engine.registerFunction(+[](val<int32_t> x, val<int64_t> y) { return invoke(throwing, x, y); });
+		CHECK(f(5, 257) == 2.25);
+		CHECK_THROWS_WITH(f(11, 257), "11.000000 1");
+		CHECK_THROWS_AS(f(INT32_MAX, -1), std::out_of_range);
+		CHECK(f(10, -1) == 1.5);
+
+		auto enums = engine.registerFunction(+[](val<Offset> x) { return invoke(throwingEnum, x); });
+		CHECK(static_cast<Level>(enums(Offset::None)) == Level::High);
+		CHECK_THROWS_WITH(enums(Offset::Before), "before");
+		CHECK(static_cast<Level>(enums(Offset::After)) == Level::High);
+	});
+}
+
+// ---- engine.checkDeclarations ---------------------------------------------------------------------------------------
+
+namespace {
+
+std::vector<compiler::DeclarationViolationKind> violations;
+
+int32_t calls = 0;
+int32_t unstable(double) {
+	return ++calls;
+}
+
+} // namespace
+
+TEST_CASE("Checked declarations convert the arguments", "[call-argument][effects]") {
+	const auto previous = compiler::setDeclarationViolationHandler(
+	    +[](const compiler::DeclarationViolation& violation) { violations.push_back(violation.kind); });
+	testing::forEachBackend(
+	    [](NautilusEngine& engine) {
+		    auto f = engine.registerFunction(+[](val<int32_t> x, val<Level> level, val<double*> out) {
+			    out[0] = invoke<pure, no_throw>(half, x);
+			    out[1] = invoke<pure>(halfNoexcept, x);
+			    out[2] = invoke<readonly, no_throw>(mixed, x, x, x, x);
+			    out[3] = invoke<no_throw>(half, 7);
+			    return function<pure, no_throw>(echoEnum<Level>)(level);
+		    });
+		    violations.clear();
+		    std::array<double, 4> out {};
+		    CHECK(static_cast<Level>(f(-3, Level::High, out.data())) == Level::High);
+		    CHECK(out == std::array<double, 4> {-1.5, -1.5, static_cast<double>(mixed(-3, 65533, -3, true)), 3.5});
+		    CHECK(violations.empty());
+
+		    auto broken = engine.registerFunction(+[](val<int32_t> x) { return invoke<pure>(unstable, x); });
+		    const auto result = broken(1);
+		    CHECK(result == calls - (violations.empty() ? 0 : 1));
+	    },
+	    true, [](engine::Options& options) { options.setOption("engine.checkDeclarations", true); });
+	compiler::setDeclarationViolationHandler(previous);
 }
 
 } // namespace nautilus::engine

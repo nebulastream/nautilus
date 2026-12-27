@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/select.hpp"
 #include "nautilus/val.hpp"
@@ -419,13 +419,13 @@ void compareKernels(const Run& traced, void (*native)(Inputs..., Element*), Inpu
 } // namespace
 
 TEST_CASE("val<bool> operators: truth tables", "[bool]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// bool results stored as bools and, through a conversion, as integers
-		auto comparisons = engine.registerFunction(comparisonKernel<val<bool>, val<bool*>>);
-		auto comparisonsAsInt = engine.registerFunction(comparisonKernel<val<bool>, val<int32_t*>>);
-		auto logic = engine.registerFunction(logicKernel<val<bool>, val<bool*>>);
-		auto logical = engine.registerFunction(logicalKernel<val<bool>, val<bool*>>);
-		auto conditions = engine.registerFunction(logicalConditions<val<bool>, val<int32_t>>);
+		auto comparisons = stage.registerFunction(comparisonKernel<val<bool>, val<bool*>>);
+		auto comparisonsAsInt = stage.registerFunction(comparisonKernel<val<bool>, val<int32_t*>>);
+		auto logic = stage.registerFunction(logicKernel<val<bool>, val<bool*>>);
+		auto logical = stage.registerFunction(logicalKernel<val<bool>, val<bool*>>);
+		auto conditions = stage.registerFunction(logicalConditions<val<bool>, val<int32_t>>);
 		for (bool a : BOOLS) {
 			for (bool b : BOOLS) {
 				CAPTURE(a, b);
@@ -441,43 +441,40 @@ TEST_CASE("val<bool> operators: truth tables", "[bool]") {
 
 TEST_CASE("val<bool> operators: elements in memory", "[bool]") {
 	// not only the value: an ordered comparison of bools in the IR is rejected by the verifier
-	testing::forEachBackend(
-	    [](NautilusEngine& engine) {
-		    auto compare = engine.registerFunction(+[](val<bool> a, val<const bool*> p, val<bool*> out) {
-			    out[0] = a < p[0];
-			    out[1] = a <= p[0];
-			    out[2] = a > p[0];
-			    out[3] = a >= p[0];
-			    out[4] = p[0] < a;
-			    out[5] = p[0] <= a;
-			    out[6] = p[0] > a;
-			    out[7] = p[0] >= a;
-			    out[8] = a == p[0];
-			    out[9] = p[0] != a;
-			    out[10] = p[0] < p[1];
-			    out[11] = p[0] >= p[1];
-			    out[12] = true > p[0];
-			    out[13] = p[0] <= false;
-		    });
-		    for (bool a : BOOLS) {
-			    for (bool b : BOOLS) {
-				    CAPTURE(a, b);
-				    const std::array<bool, 2> memory {b, a};
-				    std::array<bool, 14> got {};
-				    compare(a, memory.data(), got.data());
-				    CHECK(got == std::array<bool, 14> {a<b, a <= b, a> b, a >= b, b<a, b <= a, b> a, b >= a, a == b,
-				                                       b != a, b<a, b >= a, true> b, b <= false});
-			    }
-		    }
-	    },
-	    true, [](engine::Options& options) { options.setOption("ir.verifyAfterEachPass", true); });
+	testing::forEachStage([](testing::Stage& stage) {
+		auto compare = stage.registerFunction(+[](val<bool> a, val<const bool*> p, val<bool*> out) {
+			out[0] = a < p[0];
+			out[1] = a <= p[0];
+			out[2] = a > p[0];
+			out[3] = a >= p[0];
+			out[4] = p[0] < a;
+			out[5] = p[0] <= a;
+			out[6] = p[0] > a;
+			out[7] = p[0] >= a;
+			out[8] = a == p[0];
+			out[9] = p[0] != a;
+			out[10] = p[0] < p[1];
+			out[11] = p[0] >= p[1];
+			out[12] = true > p[0];
+			out[13] = p[0] <= false;
+		});
+		for (bool a : BOOLS) {
+			for (bool b : BOOLS) {
+				CAPTURE(a, b);
+				const std::array<bool, 2> memory {b, a};
+				std::array<bool, 14> got {};
+				compare(a, memory.data(), got.data());
+				CHECK(got == std::array<bool, 14> {a<b, a <= b, a> b, a >= b, b<a, b <= a, b> a, b >= a, a == b, b != a,
+				                                   b<a, b >= a, true> b, b <= false});
+			}
+		}
+	});
 }
 
 TEST_CASE("val<bool> operators: promotion next to numbers", "[bool]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto promotion =
-		    engine.registerFunction(promotionKernel<val<bool>, val<int32_t>, val<uint64_t>, val<int64_t*>>);
-		auto floats = engine.registerFunction(floatKernel<val<bool>, val<double>, val<double*>>);
+	testing::forEachStage([](testing::Stage& stage) {
+		auto promotion = stage.registerFunction(promotionKernel<val<bool>, val<int32_t>, val<uint64_t>, val<int64_t*>>);
+		auto floats = stage.registerFunction(floatKernel<val<bool>, val<double>, val<double*>>);
 		for (bool a : BOOLS) {
 			for (bool b : BOOLS) {
 				for (int32_t i : {1, -1, 2, 256, std::numeric_limits<int32_t>::max() - 1}) {
@@ -495,25 +492,22 @@ TEST_CASE("val<bool> operators: promotion next to numbers", "[bool]") {
 	});
 }
 
-TEST_CASE("val<bool> operators: assignments", "[bool]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto assignments = engine.registerFunction(assignmentKernel<val<bool>, val<int32_t>, val<bool*>>);
-		for (bool a : BOOLS) {
-			for (bool b : BOOLS) {
-				for (int32_t i : {0, 1, 2, -1, 256, std::numeric_limits<int32_t>::min() + 2}) {
-					compareKernels<bool, bool, bool, int32_t>(assignments, assignmentKernel<bool, int32_t, bool*>, a, b,
-					                                          i);
-				}
+// Val<bool> operators: assignments.
+PROGRAM_TEST("bool-tests/boolAssignments", assignmentKernel<val<bool>, val<int32_t>, val<bool*>>) {
+	for (bool a : BOOLS) {
+		for (bool b : BOOLS) {
+			for (int32_t i : {0, 1, 2, -1, 256, std::numeric_limits<int32_t>::min() + 2}) {
+				compareKernels<bool, bool, bool, int32_t>(f, assignmentKernel<bool, int32_t, bool*>, a, b, i);
 			}
 		}
-	});
+	}
 }
 
 TEMPLATE_TEST_CASE("val<bool> conversions", "[bool]", char, int8_t, uint8_t, int16_t, uint16_t, int32_t, uint32_t,
                    int64_t, uint64_t, float, double) {
 	using T = TestType;
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto convert = engine.registerFunction(conversionKernel<T>);
+	testing::forEachStage([](testing::Stage& stage) {
+		auto convert = stage.registerFunction(conversionKernel<T>);
 		for (bool a : BOOLS) {
 			for (T x : {T {0}, T {1}, T {2}, std::numeric_limits<T>::lowest(), std::numeric_limits<T>::max(),
 			            std::numeric_limits<T>::min(), static_cast<T>(-1)}) {
@@ -645,42 +639,42 @@ val<int32_t> reduceColumn(val<bool*> column, val<int64_t> n) {
 } // namespace
 
 TEST_CASE("val<bool> as condition, flag and result", "[bool]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto flags = engine.registerFunction(flagsAcrossBranches);
+	testing::forEachStage([](testing::Stage& stage) {
+		auto flags = stage.registerFunction(flagsAcrossBranches);
 		for (int32_t x : {-4, -3, 0, 9, 10, 11, 100, 101, 102}) {
 			CAPTURE(x);
 			CHECK(flags(x) == flagsAcrossBranchesNative(x));
 		}
 
-		auto loop = engine.registerFunction(flagAsLoopCondition);
+		auto loop = stage.registerFunction(flagAsLoopCondition);
 		CHECK(loop(-1) == 0);
 		CHECK(loop(0) == 0);
 		CHECK(loop(1) == 1);
 		CHECK(loop(12) == 5); // 12 6 3 2 1 0
 
-		auto toggled = engine.registerFunction(toggledInLoop);
+		auto toggled = stage.registerFunction(toggledInLoop);
 		CHECK(toggled(0) == 0);
 		CHECK(toggled(1) == 1);
 		CHECK(toggled(6) == 2 * (1 + 3 + 5));
 		CHECK(toggled(7) == 2 * (1 + 3 + 5) + 1);
 
-		auto repeated = engine.registerFunction(doWhile);
+		auto repeated = stage.registerFunction(doWhile);
 		CHECK(repeated(-5) == 1);
 		CHECK(repeated(1) == 1);
 		CHECK(repeated(4) == 4);
 
-		auto picked = engine.registerFunction(ternary);
+		auto picked = stage.registerFunction(ternary);
 		CHECK(picked(true, 3, 7) == 37);
 		CHECK(picked(false, 3, 7) == 73);
 
-		auto called = engine.registerFunction(resultOfFunction);
+		auto called = stage.registerFunction(resultOfFunction);
 		CHECK(called(2) == 0);
 		CHECK(called(3) == 1);
 		CHECK(called(4) == 2);
 		CHECK(called(5) == 1);
 		CHECK(called(6) == 0);
 
-		auto reduce = engine.registerFunction(reduceColumn);
+		auto reduce = stage.registerFunction(reduceColumn);
 		std::array column {true, true, false, true};
 		CHECK(reduce(column.data(), 0) == 4);
 		CHECK(reduce(column.data(), 1) == 8 + 4 + 2 + 1);
@@ -745,7 +739,7 @@ TEST_CASE("Probability of a val<bool>", "[bool]") {
 }
 
 TEST_CASE("A probability hint never changes the result", "[bool]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		for (double probability : {-1.0, 0.0, 0.01, 0.5, 0.99, 1.0, 2.0}) {
 			CAPTURE(probability);
 			std::function<val<int32_t>(val<int32_t>)> count = [probability](val<int32_t> n) {
@@ -762,7 +756,7 @@ TEST_CASE("A probability hint never changes the result", "[bool]") {
 				}
 				return result;
 			};
-			auto f = engine.registerFunction(count);
+			auto f = stage.registerFunction(count);
 			CHECK(f(0) == 0);
 			CHECK(f(5) == 203);
 		}

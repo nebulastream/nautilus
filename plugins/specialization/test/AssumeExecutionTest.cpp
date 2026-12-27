@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/specialization/assume.hpp"
 #include "nautilus/specialization/plugin.hpp"
@@ -194,12 +194,12 @@ TEST_CASE("assumptions remove the code they rule out on every backend", "[specia
 }
 
 TEST_CASE("assumptions do not change the result where they hold", "[specialization][assume]") {
-	nautilus::testing::forEachBackend([](engine::NautilusEngine& engine) {
-		auto condition = engine.registerFunction(cfWithAssume);
+	nautilus::testing::forEachStage([](nautilus::testing::Stage& stage) {
+		auto condition = stage.registerFunction(cfWithAssume);
 		REQUIRE(condition(11) == 21);
 		REQUIRE(condition(std::numeric_limits<int32_t>::max() - 10) == std::numeric_limits<int32_t>::max());
 
-		auto divide = engine.registerFunction(divideAssumed);
+		auto divide = stage.registerFunction(divideAssumed);
 		for (int64_t a : {0, 1, 15, 16, 17, 999, 1000000}) {
 			for (int64_t b : {1, 2, 3, 7, 64}) {
 				REQUIRE(divide(a, b) == a / b + a % b + a / 16 + a % 16);
@@ -212,16 +212,16 @@ TEST_CASE("assumptions do not change the result where they hold", "[specializati
 			data[i] = i * i;
 			sum += data[i];
 		}
-		auto aligned = engine.registerFunction(sumAligned);
+		auto aligned = stage.registerFunction(sumAligned);
 		REQUIRE(aligned(data, 100) == sum);
 		REQUIRE(aligned(data, 1) == 0);
 
-		auto onePath = engine.registerFunction(assumeOnOnePath);
+		auto onePath = stage.registerFunction(assumeOnOnePath);
 		REQUIRE(onePath(7, true) == 1021);
 		REQUIRE(onePath(7, false) == 1028);
 		REQUIRE(onePath(5, false) == 20);
 
-		auto noalias = engine.registerFunction(cfWithNoalias);
+		auto noalias = stage.registerFunction(cfWithNoalias);
 		int32_t x = 0, y = 7;
 		REQUIRE(noalias(&x, &y) == 8);
 	});

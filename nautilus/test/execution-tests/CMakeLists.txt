@@ -1,5 +1,4 @@
 set(NAUTILUS_EXECUTION_TEST_SOURCES
-        ArithmeticEdgeCaseTest.cpp
         ArithmeticSemanticsTest.cpp
         backends/asmjit/AsmJitLoweringModeTest.cpp
         backends/asmjit/PostRAPeepholeTest.cpp
@@ -7,37 +6,16 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         backends/tbc/TBCJitModeTest.cpp
         backends/tbc/TBCJitWhiteBoxTest.cpp
         backends/tbc/TBCMemoryOffsetTest.cpp
-        BoolOperatorExecutionTest.cpp
-        CallArgumentExecutionTest.cpp
-        CallBaseClassExecutionTest.cpp
-        CallConversionExecutionTest.cpp
         CalleeConformanceTest.cpp
-        CastEdgeCaseTest.cpp
         CompatTest.cpp
-        CompoundAssignmentExecutionTest.cpp
         CompilationStatisticsTest.cpp
         DeclaredEffectsTest.cpp
-        ConditionExecutionTest.cpp
         ConcurrentCompilationTest.cpp
         DumpHelperTest.cpp
         ExplicitControlFlowTest.cpp
         ExtensionTypeTest.cpp
-        ElementAssignmentExecutionTest.cpp
-        ElementReferenceExecutionTest.cpp
-        ElementReferenceWideExecutionTest.cpp
-        ElementUsageExecutionTest.cpp
-        EnumCallExecutionTest.cpp
-        EnumConversionExecutionTest.cpp
-        EnumExecutionTest.cpp
-        EnumMemoryExecutionTest.cpp
-        EnumUnscopedExecutionTest.cpp
-        FunctionPtrEdgeCaseTest.cpp
-        IncrementExecutionTest.cpp
-        LiteralOperandExecutionTest.cpp
         NoThrowInferenceIntegrationTest.cpp
         OptionalPassesTest.cpp
-        MemoryIntrinsicSizeTest.cpp
-        MixedTypesExecutionTest.cpp
         ModuleExplainTest.cpp
         ModuleImageTest.cpp
         ModuleLinkingTest.cpp
@@ -46,20 +24,12 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         MLIRCodeQualityTest.cpp
         PassPipelineTest.cpp
         TieredCompilationTest.cpp
-        ValAliasingExecutionTest.cpp
         TracingDiagnosticsTest.cpp
         TracingFrontendTest.cpp
         PromotionServiceTest.cpp
         ArenaMemoryTest.cpp
-        PointerCastExecutionTest.cpp
-        PointerLoadStoreExecutionTest.cpp
-        PointerOperatorExecutionTest.cpp
         RegionTest.cpp
         RemovedOptionsTest.cpp
-        SelectEdgeCaseTest.cpp
-        StructValExecutionTest.cpp
-        ShiftExecutionTest.cpp
-        StaticValExecutionTest.cpp
 )
 
 if (ENABLE_TBC_BACKEND)

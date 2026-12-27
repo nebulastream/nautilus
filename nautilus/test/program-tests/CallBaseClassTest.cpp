@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/nautilus_function.hpp"
@@ -55,9 +55,9 @@ auto addressOf = NautilusFunction {"base_class_address",
 } // namespace
 
 TEST_CASE("Pointers to a base class as arguments of a call", "[call-argument]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		auto f =
-		    engine.registerFunction(+[](val<Plain*> item, val<int32_t (*)(const Counted*)> callee, val<int32_t*> out) {
+		    stage.registerFunction(+[](val<Plain*> item, val<int32_t (*)(const Counted*)> callee, val<int32_t*> out) {
 			    out[0] = invoke(countOf, item);
 			    out[1] = invoke(countOfNoexcept, item);
 			    out[2] = invoke(nameOf, item);
@@ -72,32 +72,36 @@ TEST_CASE("Pointers to a base class as arguments of a call", "[call-argument]") 
 		CHECK(f(nullptr, countOf, out.data()) == nullptr);
 		CHECK(out == std::array<int32_t, 5> {-1, -1, -1, -1, -1});
 
-		auto elements = engine.registerFunction(+[](val<Plain**> items, val<int32_t> i) {
+		auto elements = stage.registerFunction(+[](val<Plain**> items, val<int32_t> i) {
 			return invoke(countOf, items[i]) * 100 + invoke(nameOf, *items);
 		});
 		std::array<Plain*, 2> items {&item, nullptr};
 		CHECK(elements(items.data(), 0) == 2211);
 		CHECK(elements(items.data(), 1) == -89);
 
-		auto virtualBase = engine.registerFunction(
+		auto virtualBase = stage.registerFunction(
 		    +[](val<Item*> i) { return invoke(tagOf, i) * 1000 + invoke(countOf, i) + invoke(nameOf, i); });
 		Item derived;
 		CHECK(virtualBase(&derived) == 33033);
 	});
 }
 
-TEST_CASE("Member functions of a base class", "[call-argument][member-function]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto f = engine.registerFunction(+[](val<Item*> item, val<int32_t> step) {
-			memberFunc<&Counted::next>()(item, step);
-			val<int32_t> next = memberFunc<&Counted::next>()(item, 1);
-			return next * 100 + memberFunc<&Counted::current>()(item);
-		});
-		Item item;
-		CHECK(f(&item, 256 + 2) == 2525);
-		CHECK(item.count == 25);
-		CHECK(item.name == 11);
-	});
+namespace {
+
+auto memberFunctionsOfBase(val<Item*> item, val<int32_t> step) {
+	memberFunc<&Counted::next>()(item, step);
+	val<int32_t> next = memberFunc<&Counted::next>()(item, 1);
+	return next * 100 + memberFunc<&Counted::current>()(item);
+}
+
+} // namespace
+
+// Member functions of a base class.
+PROGRAM_TEST("call-argument-tests/memberFunctionsOfBase", memberFunctionsOfBase) {
+	Item item;
+	CHECK(f(&item, 256 + 2) == 2525);
+	CHECK(item.count == 25);
+	CHECK(item.name == 11);
 }
 
 } // namespace nautilus::engine

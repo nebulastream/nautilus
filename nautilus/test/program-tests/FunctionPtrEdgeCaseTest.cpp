@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/select.hpp"
 #include "nautilus/static.hpp"
@@ -89,9 +89,8 @@ int64_t widened(T x) {
 }
 
 template <typename T>
-void checkEcho(NautilusEngine& engine, const std::vector<T>& inputs) {
-	auto f =
-	    engine.registerFunction(+[](val<T (*)(T)> callee, val<T*> in, val<T*> out) { *out = callee(val<T>(*in)); });
+void checkEcho(testing::Stage& stage, const std::vector<T>& inputs) {
+	auto f = stage.registerFunction(+[](val<T (*)(T)> callee, val<T*> in, val<T*> out) { *out = callee(val<T>(*in)); });
 	for (T input : inputs) {
 		T memory = input;
 		T result {};
@@ -102,11 +101,11 @@ void checkEcho(NautilusEngine& engine, const std::vector<T>& inputs) {
 }
 
 template <typename T>
-void checkInteger(NautilusEngine& engine) {
+void checkInteger(testing::Stage& stage) {
 	const std::vector<T> inputs {T {0}, T {1}, static_cast<T>(-1), std::numeric_limits<T>::min(),
 	                             std::numeric_limits<T>::max()};
-	checkEcho<T>(engine, inputs);
-	auto f = engine.registerFunction(+[](val<int64_t (*)(T)> callee, val<T> x) { return callee(x); });
+	checkEcho<T>(stage, inputs);
+	auto f = stage.registerFunction(+[](val<int64_t (*)(T)> callee, val<T> x) { return callee(x); });
 	for (T input : inputs) {
 		CAPTURE(sizeof(T), input);
 		CHECK(f(widened<T>, input) == static_cast<int64_t>(input));
@@ -114,38 +113,38 @@ void checkInteger(NautilusEngine& engine) {
 }
 
 template <typename T>
-void checkFloat(NautilusEngine& engine) {
+void checkFloat(testing::Stage& stage) {
 	using Limits = std::numeric_limits<T>;
-	checkEcho<T>(engine, {T {0}, -T {0}, T {1.5}, Limits::lowest(), Limits::max(), Limits::denorm_min(),
-	                      Limits::infinity(), -Limits::infinity(), Limits::quiet_NaN()});
+	checkEcho<T>(stage, {T {0}, -T {0}, T {1.5}, Limits::lowest(), Limits::max(), Limits::denorm_min(),
+	                     Limits::infinity(), -Limits::infinity(), Limits::quiet_NaN()});
 }
 
 } // namespace
 
 TEST_CASE("Calls through a function pointer: argument and result types", "[function-ptr]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		checkInteger<int8_t>(engine);
-		checkInteger<uint8_t>(engine);
-		checkInteger<int16_t>(engine);
-		checkInteger<uint16_t>(engine);
-		checkInteger<int32_t>(engine);
-		checkInteger<uint32_t>(engine);
-		checkInteger<int64_t>(engine);
-		checkInteger<uint64_t>(engine);
-		checkFloat<float>(engine);
-		checkFloat<double>(engine);
+	testing::forEachStage([](testing::Stage& stage) {
+		checkInteger<int8_t>(stage);
+		checkInteger<uint8_t>(stage);
+		checkInteger<int16_t>(stage);
+		checkInteger<uint16_t>(stage);
+		checkInteger<int32_t>(stage);
+		checkInteger<uint32_t>(stage);
+		checkInteger<int64_t>(stage);
+		checkInteger<uint64_t>(stage);
+		checkFloat<float>(stage);
+		checkFloat<double>(stage);
 
-		auto boolean = engine.registerFunction(
+		auto boolean = stage.registerFunction(
 		    +[](val<bool (*)(bool)> f, val<bool> x) { return static_cast<val<int32_t>>(f(x)) * 10 + f(!x); });
 		CHECK(boolean(echo<bool>, true) == 10);
 		CHECK(boolean(echo<bool>, false) == 1);
 
 		std::array<int32_t, 2> data {3, 4};
 		auto pointer =
-		    engine.registerFunction(+[](val<int32_t* (*) (int32_t*)> f, val<int32_t*> p) { return f(p + 1); });
+		    stage.registerFunction(+[](val<int32_t* (*) (int32_t*)> f, val<int32_t*> p) { return f(p + 1); });
 		CHECK(pointer(echo<int32_t*>, data.data()) == &data[1]);
 
-		auto level = engine.registerFunction(+[](val<Level (*)(Level)> f, val<Level> x) { return f(x) == x; });
+		auto level = stage.registerFunction(+[](val<Level (*)(Level)> f, val<Level> x) { return f(x) == x; });
 		CHECK(level(echo<Level>, Level::Low));
 		CHECK(level(echo<Level>, Level::High));
 	});
@@ -207,49 +206,47 @@ using Plain = T;
 
 } // namespace
 
-TEST_CASE("Calls through a function pointer: literal and converted arguments", "[function-ptr]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto traced = engine.registerFunction(convertingCalls<val, val<double*>>);
-		for (int32_t i : {0, 1, -1, 200, 256, 70000}) {
-			for (double x : {0.0, -0.5, 100.75}) {
-				const int64_t l = (int64_t {i} << 32) + i;
-				std::array<double, 26> got {};
-				std::array<double, 26> want {};
-				traced(twice, halved, widened<int8_t>, widened<uint16_t>, echo<bool>, i, l, x, i > 0, got.data());
-				convertingCalls<Plain, double*>(twice, halved, widened<int8_t>, widened<uint16_t>, echo<bool>, i, l, x,
-				                                i > 0, want.data());
-				for (size_t slot = 0; slot < want.size(); ++slot) {
-					CAPTURE(i, x, slot);
-					CHECK(got[slot] == want[slot]);
-				}
+// Calls through a function pointer: literal and converted arguments.
+PROGRAM_TEST("function-ptr-tests/convertingCalls", convertingCalls<val, val<double*>>) {
+	for (int32_t i : {0, 1, -1, 200, 256, 70000}) {
+		for (double x : {0.0, -0.5, 100.75}) {
+			const int64_t l = (int64_t {i} << 32) + i;
+			std::array<double, 26> got {};
+			std::array<double, 26> want {};
+			f(twice, halved, widened<int8_t>, widened<uint16_t>, echo<bool>, i, l, x, i > 0, got.data());
+			convertingCalls<Plain, double*>(twice, halved, widened<int8_t>, widened<uint16_t>, echo<bool>, i, l, x,
+			                                i > 0, want.data());
+			for (size_t slot = 0; slot < want.size(); ++slot) {
+				CAPTURE(i, x, slot);
+				CHECK(got[slot] == want[slot]);
 			}
 		}
-	});
+	}
 }
 
 TEST_CASE("Calls through a function pointer: pointers, elements and static values", "[function-ptr]") {
 	std::array<int32_t, 3> data {5, 6, 7};
-	testing::forEachBackend([&](NautilusEngine& engine) {
+	testing::forEachStage([&](testing::Stage& stage) {
 		auto pointers =
-		    engine.registerFunction(+[](val<int64_t (*)(const int32_t*, int64_t)> f, val<int32_t*> p, val<int32_t> i) {
+		    stage.registerFunction(+[](val<int64_t (*)(const int32_t*, int64_t)> f, val<int32_t*> p, val<int32_t> i) {
 			    // a val<T*> for a const T*, nullptr, and an int for an int64_t
 			    return f(p, i) * 100 + f(nullptr, i) * 10 + f(p + 1, 0);
 		    });
 		CHECK(pointers(firstOr, data.data(), -2) == 500 - 20 + 6);
 
-		auto erased = engine.registerFunction(+[](val<bool (*)(const void*)> f, val<int32_t*> p) {
+		auto erased = stage.registerFunction(+[](val<bool (*)(const void*)> f, val<int32_t*> p) {
 			return static_cast<val<int32_t>>(f(p)) * 10 + f(nullptr);
 		});
 		CHECK(erased(isNull, data.data()) == 1);
 		CHECK(erased(isNull, nullptr) == 11);
 
 		static const char text[] = "nautilus";
-		auto literalPointer = engine.registerFunction(
+		auto literalPointer = stage.registerFunction(
 		    +[](val<const char* (*) (const char*, int8_t)> f) { return f(static_cast<const char*>(text), 3); });
 		CHECK(literalPointer(skipped) == text + 3);
 
 		auto elements =
-		    engine.registerFunction(+[](val<Unary> f, val<double (*)(double)> d, val<int32_t*> p, val<int64_t> i) {
+		    stage.registerFunction(+[](val<Unary> f, val<double (*)(double)> d, val<int32_t*> p, val<int64_t> i) {
 			    val<double> sum = d(p[i]); // an element that is converted
 			    for (static_val<int> k = 0; k < 3; ++k) {
 				    sum += f(p[k]) + f(k);
@@ -281,30 +278,33 @@ double mixed(int8_t a, double b, uint8_t c, float d, int16_t e, double f, uint16
 } // namespace
 
 TEST_CASE("Calls through a function pointer: many arguments", "[function-ptr]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto integers = engine.registerFunction(+[](val<decltype(&tenIntegers)> f, val<int64_t> x, val<int32_t> y) {
-			return f(x, 1, y, x + 1, -5, x, 7, y, x, y + 10);
-		});
-		const int64_t big = int64_t {1} << 40;
-		CHECK(integers(tenIntegers, big, -3) == tenIntegers(big, 1, -3, big + 1, -5, big, 7, -3, big, 7));
+	testing::forEachStage(
+	    [](testing::Stage& stage) {
+		    auto integers = stage.registerFunction(+[](val<decltype(&tenIntegers)> f, val<int64_t> x, val<int32_t> y) {
+			    return f(x, 1, y, x + 1, -5, x, 7, y, x, y + 10);
+		    });
+		    const int64_t big = int64_t {1} << 40;
+		    CHECK(integers(tenIntegers, big, -3) == tenIntegers(big, 1, -3, big + 1, -5, big, 7, -3, big, 7));
 
-		auto doubles = engine.registerFunction(+[](val<decltype(&tenDoubles)> f, val<double> x, val<int32_t> y) {
-			return f(x, 1, y, x + 1, -5.5, x, 7, y, x, y + 10);
-		});
-		CHECK(doubles(tenDoubles, 0.25, -3) == tenDoubles(0.25, 1, -3, 1.25, -5.5, 0.25, 7, -3, 0.25, 7));
+		    auto doubles = stage.registerFunction(+[](val<decltype(&tenDoubles)> f, val<double> x, val<int32_t> y) {
+			    return f(x, 1, y, x + 1, -5.5, x, 7, y, x, y + 10);
+		    });
+		    CHECK(doubles(tenDoubles, 0.25, -3) == tenDoubles(0.25, 1, -3, 1.25, -5.5, 0.25, 7, -3, 0.25, 7));
 
-		auto all = engine.registerFunction(
-		    +[](val<decltype(&mixed)> f, val<int8_t> a, val<double> b, val<uint8_t> c, val<float> d, val<uint32_t> e,
-		        val<bool> flag) { return f(a, b, c, d, a, b, c, d, a, b, e, d, a, b, flag, 2, a, b, c, 1.5f); });
-		CHECK(all(mixed, int8_t {-128}, 0.5, uint8_t {255}, 0.25f, UINT32_MAX, true) ==
-		      mixed(-128, 0.5, 255, 0.25f, -128, 0.5, 255, 0.25f, -128, 0.5, UINT32_MAX, 0.25f, -128, 0.5, true, 2,
-		            -128, 0.5, 255, 1.5f));
-	});
+		    auto all = stage.registerFunction(+[](val<decltype(&mixed)> f, val<int8_t> a, val<double> b, val<uint8_t> c,
+		                                          val<float> d, val<uint32_t> e, val<bool> flag) {
+			    return f(a, b, c, d, a, b, c, d, a, b, e, d, a, b, flag, 2, a, b, c, 1.5f);
+		    });
+		    CHECK(all(mixed, int8_t {-128}, 0.5, uint8_t {255}, 0.25f, UINT32_MAX, true) ==
+		          mixed(-128, 0.5, 255, 0.25f, -128, 0.5, 255, 0.25f, -128, 0.5, UINT32_MAX, 0.25f, -128, 0.5, true, 2,
+		                -128, 0.5, 255, 1.5f));
+	    },
+	    {.evaluator = false}); // which passes at most eight floats
 }
 
 TEST_CASE("Calls through a function pointer: void, no arguments, callbacks", "[function-ptr]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto store = engine.registerFunction(+[](val<void (*)(int32_t*, int32_t)> f, val<int32_t*> p, val<int32_t> n) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto store = stage.registerFunction(+[](val<void (*)(int32_t*, int32_t)> f, val<int32_t*> p, val<int32_t> n) {
 			f(p, 1);
 			for (val<int32_t> i = 0; i < n; i = i + 1) {
 				(*f)(p, i);
@@ -316,7 +316,7 @@ TEST_CASE("Calls through a function pointer: void, no arguments, callbacks", "[f
 
 		static int32_t calls = 0;
 		calls = 0;
-		auto none = engine.registerFunction(+[](val<void (*)()> f, val<int32_t (*)()> g) {
+		auto none = stage.registerFunction(+[](val<void (*)()> f, val<int32_t (*)()> g) {
 			f();
 			f();
 			val<int32_t> first = g();
@@ -325,7 +325,7 @@ TEST_CASE("Calls through a function pointer: void, no arguments, callbacks", "[f
 		CHECK(none(+[] { ++calls; }, +[] { return calls++; }) == 23);
 
 		// a callback as an argument, as a literal, and as a result
-		auto callback = engine.registerFunction(
+		auto callback = stage.registerFunction(
 		    +[](val<int32_t (*)(Unary, int32_t)> apply, val<Unary> f, val<Unary (*)(bool)> choose, val<int32_t> x) {
 			    return apply(f, x) * 100 + apply(twice, 4) * 10 + choose(x > 0)(1);
 		    });
@@ -343,14 +343,14 @@ TEST_CASE("Calls through a function pointer: void, no arguments, callbacks", "[f
 // ---- the pointer as a value -----------------------------------------------------------------------------------------
 
 TEST_CASE("Function pointers are copied, assigned and swapped", "[function-ptr]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto swapped = engine.registerFunction(+[](val<Unary> f, val<Unary> g, val<int32_t> x) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto swapped = stage.registerFunction(+[](val<Unary> f, val<Unary> g, val<int32_t> x) {
 			std::swap(f, g);
 			return f(x) * 100 + g(x);
 		});
 		CHECK(swapped(twice, negated, 3) == -300 + 6);
 
-		auto assigned = engine.registerFunction(+[](val<Unary> f, val<Unary> g, val<int32_t> x) {
+		auto assigned = stage.registerFunction(+[](val<Unary> f, val<Unary> g, val<int32_t> x) {
 			const val<Unary> original = f;
 			val<Unary> moved = std::move(f);
 			f = g; // neither copy follows
@@ -364,7 +364,7 @@ TEST_CASE("Function pointers are copied, assigned and swapped", "[function-ptr]"
 		CHECK(assigned(twice, negated, 3) == 6000 + 600 - 30 + 4 + 8);
 
 		// loop-carried: the two pointers change places in every iteration
-		auto alternating = engine.registerFunction(+[](val<Unary> f, val<Unary> g, val<int32_t> n) {
+		auto alternating = stage.registerFunction(+[](val<Unary> f, val<Unary> g, val<int32_t> n) {
 			val<int32_t> x = 1;
 			for (val<int32_t> i = 0; i < n; i = i + 1) {
 				x = f(x);
@@ -378,7 +378,7 @@ TEST_CASE("Function pointers are copied, assigned and swapped", "[function-ptr]"
 		CHECK(alternating(twice, plusOne, 1) == 2);
 		CHECK(alternating(twice, plusOne, 5) == 14); // 2 3 6 7 14
 
-		auto lambda = engine.registerFunction(+[](val<int32_t> x) {
+		auto lambda = stage.registerFunction(+[](val<int32_t> x) {
 			val<Unary> f = [](int32_t v) {
 				return v * v;
 			};
@@ -387,7 +387,7 @@ TEST_CASE("Function pointers are copied, assigned and swapped", "[function-ptr]"
 		});
 		CHECK(lambda(-3) == 90 - 4);
 
-		auto results = engine.registerFunction(+[](val<bool> first, val<Unary> f) {
+		auto results = stage.registerFunction(+[](val<bool> first, val<Unary> f) {
 			val<Unary> result = nullptr;
 			if (first) {
 				result = f;
@@ -400,8 +400,8 @@ TEST_CASE("Function pointers are copied, assigned and swapped", "[function-ptr]"
 }
 
 TEST_CASE("Function pointers chosen by select and by branches", "[function-ptr]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto selected = engine.registerFunction(+[](val<bool> c, val<Unary> f, val<Unary> g, val<int32_t> x) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto selected = stage.registerFunction(+[](val<bool> c, val<Unary> f, val<Unary> g, val<int32_t> x) {
 			val<int32_t> result = select(c, f, g)(x);
 			result = result * 10 + select(c, f, plusOne)(x);
 			result = result * 10 + select(c, twice, g)(x);
@@ -410,7 +410,7 @@ TEST_CASE("Function pointers chosen by select and by branches", "[function-ptr]"
 		CHECK(selected(true, twice, negated, 3) == 6660);
 		CHECK(selected(false, twice, negated, 3) == ((-3 * 10 + 4) * 10 - 3) * 10 + 1);
 
-		auto dispatched = engine.registerFunction(+[](val<int32_t> kind, val<int32_t> x) {
+		auto dispatched = stage.registerFunction(+[](val<int32_t> kind, val<int32_t> x) {
 			val<Unary> f = nullptr;
 			if (kind == 0) {
 				f = twice;
@@ -430,8 +430,8 @@ TEST_CASE("Function pointers chosen by select and by branches", "[function-ptr]"
 }
 
 TEST_CASE("Function pointers compare", "[function-ptr]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto compare = engine.registerFunction(+[](val<Unary> f, val<Unary> g, val<bool*> out) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto compare = stage.registerFunction(+[](val<Unary> f, val<Unary> g, val<bool*> out) {
 			const val<Unary> cf = f;
 			const val<Unary> cg = g;
 			int slot = 0;
@@ -465,7 +465,7 @@ TEST_CASE("Function pointers compare", "[function-ptr]") {
 		}
 
 		// the order is the one of the addresses
-		auto less = engine.registerFunction(+[](val<Unary> f, val<Unary> g) { return f < g; });
+		auto less = stage.registerFunction(+[](val<Unary> f, val<Unary> g) { return f < g; });
 		CHECK(less(nullptr, twice));
 		CHECK_FALSE(less(twice, nullptr));
 		CHECK(less(twice, negated) == std::less<> {}(twice, negated));
@@ -474,8 +474,8 @@ TEST_CASE("Function pointers compare", "[function-ptr]") {
 }
 
 TEST_CASE("Function pointer casts", "[function-ptr]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto erased = engine.registerFunction(+[](val<Unary> f, val<int32_t> x) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto erased = stage.registerFunction(+[](val<Unary> f, val<int32_t> x) {
 			val<void*> opaque = f;
 			val<Unary> again = static_cast<val<Unary>>(opaque);
 			f = nullptr; // the casts are values of their own
@@ -483,18 +483,18 @@ TEST_CASE("Function pointer casts", "[function-ptr]") {
 		});
 		CHECK(erased(twice, 4) == 81);
 
-		auto toVoid = engine.registerFunction(+[](val<Unary> f) { return static_cast<val<void*>>(f); });
+		auto toVoid = stage.registerFunction(+[](val<Unary> f) { return static_cast<val<void*>>(f); });
 		CHECK(toVoid(twice) == reinterpret_cast<void*>(twice));
 		CHECK(toVoid(nullptr) == nullptr);
 
-		auto toInteger = engine.registerFunction(+[](val<Unary> f) { return static_cast<val<uintptr_t>>(f); });
+		auto toInteger = stage.registerFunction(+[](val<Unary> f) { return static_cast<val<uintptr_t>>(f); });
 		CHECK(toInteger(twice) == reinterpret_cast<uintptr_t>(twice));
-		auto fromInteger = engine.registerFunction(
+		auto fromInteger = stage.registerFunction(
 		    +[](val<uintptr_t> address, val<int32_t> x) { return static_cast<val<Unary>>(address)(x); });
 		CHECK(fromInteger(reinterpret_cast<uintptr_t>(negated), 4) == -4);
 
 		// there and back through another function pointer type
-		auto other = engine.registerFunction(+[](val<Unary> f, val<int32_t> x) {
+		auto other = stage.registerFunction(+[](val<Unary> f, val<int32_t> x) {
 			auto disguised = static_cast<val<void (*)()>>(f);
 			return static_cast<val<Unary>>(disguised)(x);
 		});
@@ -523,9 +523,9 @@ val<int32_t> callThroughSubscript(Table table, val<int64_t> i, val<int32_t> x) {
 } // namespace
 
 TEST_CASE("Function pointers in memory", "[function-ptr]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
+	testing::forEachStage([](testing::Stage& stage) {
 		// an array of function pointers, walked as an array of addresses
-		auto table = engine.registerFunction(+[](val<Unary*> functions, val<int64_t> n, val<int32_t> x) {
+		auto table = stage.registerFunction(+[](val<Unary*> functions, val<int64_t> n, val<int32_t> x) {
 			val<void**> slots = static_cast<val<void**>>(functions);
 			for (val<int64_t> i = 0; i < n; i = i + 1) {
 				val<void*> address = slots[i];
@@ -537,12 +537,12 @@ TEST_CASE("Function pointers in memory", "[function-ptr]") {
 		CHECK(table(functions.data(), 0, 5) == 5);
 		CHECK(table(functions.data(), 3, 5) == -11);
 
-		auto subscript = engine.registerFunction(callThroughSubscript<val<Unary*>>);
+		auto subscript = stage.registerFunction(callThroughSubscript<val<Unary*>>);
 		functions = {twice, plusOne, nullptr};
 		CHECK(subscript(functions.data(), 1, 5) == 6 + 1000 + 100);
 		CHECK(functions[0] == plusOne);
 
-		auto fields = engine.registerFunction(+[](val<Handler*> h, val<int32_t> x) {
+		auto fields = stage.registerFunction(+[](val<Handler*> h, val<int32_t> x) {
 			val<Unary> f = h.get(&Handler::callback);
 			val<int32_t> result = f(x) * 100;
 			result += h.get(&Handler::callback)(1) * 10; // a load and a call
@@ -552,7 +552,7 @@ TEST_CASE("Function pointers in memory", "[function-ptr]") {
 		Handler handler {1, twice, plusOne};
 		CHECK(fields(&handler, 3) == 600 + 20 + 4);
 
-		auto exchange = engine.registerFunction(+[](val<Handler*> a, val<Handler*> b, val<Unary> f) {
+		auto exchange = stage.registerFunction(+[](val<Handler*> a, val<Handler*> b, val<Unary> f) {
 			val<Unary> old = a.get(&Handler::callback);
 			a.get(&Handler::callback) = b.get(&Handler::callback); // copies the pointer, not the reference
 			b.get(&Handler::callback) = f;
@@ -565,7 +565,7 @@ TEST_CASE("Function pointers in memory", "[function-ptr]") {
 		CHECK(other.callback == plusOne);
 		CHECK(other.id == 7);
 
-		auto set = engine.registerFunction(+[](val<Handler*> h, val<Unary> f) {
+		auto set = stage.registerFunction(+[](val<Handler*> h, val<Unary> f) {
 			h.set(&Handler::callback, f);
 			h.set(&Handler::quick, plusOne);
 		});
@@ -574,7 +574,7 @@ TEST_CASE("Function pointers in memory", "[function-ptr]") {
 		CHECK(handler.callback == twice);
 		CHECK(handler.quick == plusOne);
 
-		auto literals = engine.registerFunction(+[](val<Handler*> h, val<Handler*> cleared) {
+		auto literals = stage.registerFunction(+[](val<Handler*> h, val<Handler*> cleared) {
 			h.get(&Handler::callback) = negated;
 			cleared.get(&Handler::callback) = nullptr;
 		});
@@ -582,7 +582,7 @@ TEST_CASE("Function pointers in memory", "[function-ptr]") {
 		CHECK(handler.callback == negated);
 		CHECK(other.callback == nullptr);
 
-		auto compare = engine.registerFunction(+[](val<Handler*> a, val<Handler*> b, val<Unary> f, val<bool*> out) {
+		auto compare = stage.registerFunction(+[](val<Handler*> a, val<Handler*> b, val<Unary> f, val<bool*> out) {
 			int slot = 0;
 			out[slot++] = a.get(&Handler::callback) == nullptr;
 			out[slot++] = nullptr == a.get(&Handler::callback);
@@ -623,8 +623,8 @@ struct Guard {
 } // namespace
 
 TEST_CASE("A callee that throws through a function pointer", "[function-ptr]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto call = engine.registerFunction(+[](val<Unary> f, val<int32_t> x) { return f(x) + f(1); });
+	testing::forEachStage([](testing::Stage& stage) {
+		auto call = stage.registerFunction(+[](val<Unary> f, val<int32_t> x) { return f(x) + f(1); });
 		CHECK(call(throwsAboveTen, 3) == 4);
 		CHECK_THROWS_WITH(call(throwsAboveTen, 11), "above ten: 11");
 		CHECK_THROWS_AS(call(throwsAboveTen, 12), std::out_of_range);
@@ -632,7 +632,7 @@ TEST_CASE("A callee that throws through a function pointer", "[function-ptr]") {
 		CHECK(call(twice, 11) == 24);
 
 		// nothing after the throwing call runs
-		auto store = engine.registerFunction(+[](val<void (*)(int32_t)> f, val<int32_t> n, val<int32_t*> out) {
+		auto store = stage.registerFunction(+[](val<void (*)(int32_t)> f, val<int32_t> n, val<int32_t*> out) {
 			for (val<int32_t> i = 0; i < n; i = i + 1) {
 				f(i);
 				*out = i;
@@ -651,7 +651,7 @@ TEST_CASE("A callee that throws through a function pointer", "[function-ptr]") {
 		CHECK(last == 2);
 
 		// live values are destroyed
-		auto guarded = engine.registerFunction(+[](val<Unary> f, val<int32_t> x) {
+		auto guarded = stage.registerFunction(+[](val<Unary> f, val<int32_t> x) {
 			val<Guard> guard;
 			return f(x) + val<int32_t>(guard.get(&Guard::value));
 		});
@@ -664,14 +664,14 @@ TEST_CASE("A callee that throws through a function pointer", "[function-ptr]") {
 }
 
 TEST_CASE("Pointers to noexcept functions", "[function-ptr]") {
-	testing::forEachBackend([](NautilusEngine& engine) {
-		auto call = engine.registerFunction(+[](val<UnaryNoexcept> f, val<int32_t> x) {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto call = stage.registerFunction(+[](val<UnaryNoexcept> f, val<int32_t> x) {
 			val<Unary> general = f; // as in C++, the promise can be dropped
 			return f(x) * 100 + general(1) * 10 + (general == f);
 		});
 		CHECK(call(plusOne, 3) == 400 + 20 + 1);
 
-		auto chosen = engine.registerFunction(+[](val<UnaryNoexcept> f, val<bool> same, val<int32_t> x) {
+		auto chosen = stage.registerFunction(+[](val<UnaryNoexcept> f, val<bool> same, val<int32_t> x) {
 			val<Unary> g = select(same, plusOne, twice);
 			val<int32_t> result = 0;
 			if (f != nullptr) {
