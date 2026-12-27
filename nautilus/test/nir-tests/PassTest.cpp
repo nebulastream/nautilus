@@ -394,6 +394,182 @@ TEST_CASE("the loop passes analyze a function once, not once per loop", "[nir][p
 	}
 }
 
+namespace {
+
+/// A nest of `depth` loops, loop k in the body of loop k - 1. Every body has a product that no loop changes, and
+/// loads the element of its own counter. Blocks: b0, per loop its header 2k - 1 and body 2k, the latches of the loops
+/// from the innermost but one out, and the exit.
+std::string nestOf(int depth) {
+	const auto block = [](int b) {
+		return "^b" + std::to_string(b);
+	};
+	const auto header = [&](int k) {
+		return block(2 * k - 1);
+	};
+	const auto latch = [&](int k) {
+		return block(3 * depth - k);
+	};
+	std::string text = "nir 1.0\n\nfunc export @f : (ptr, i64) -> i64 {\n^b0(%0: ptr, %1: i64):\n";
+	int value = 2;
+	const auto fresh = [&] {
+		return "%" + std::to_string(value++);
+	};
+	++value;
+	text += "  br " + header(1) + "(0:i64, 0:i64)\n";
+	std::vector<std::string> counters(depth + 1);
+	for (int k = 1; k <= depth; ++k) {
+		const auto iv = fresh(), total = fresh(), condition = fresh();
+		counters[k] = iv;
+		text += header(k) + "(" + iv + ": i64, " + total + ": i64):\n";
+		text += "  " + condition + " = cmp.lt.s " + iv + ", %1\n";
+		++value;
+		text += "  condbr " + condition + ", " + block(2 * k) + ", " + (k == 1 ? block(3 * depth) : latch(k - 1)) +
+		        "(" + total + ")\n";
+		const auto invariant = fresh(), offset = fresh(), address = fresh(), loaded = fresh(), scaled = fresh(),
+		           next = fresh();
+		text += block(2 * k) + ":\n";
+		text += "  " + invariant + " = mul %1, " + std::to_string(k + 3) + ":i64\n";
+		text += "  " + offset + " = mul " + iv + ", 8:i64\n";
+		text += "  " + address + " = add %0, " + offset + "\n";
+		text += "  " + loaded + " = load " + address + " : i64\n";
+		text += "  " + scaled + " = mul " + loaded + ", " + invariant + "\n";
+		text += "  " + next + " = add " + total + ", " + scaled + "\n";
+		if (k < depth) {
+			++value;
+			text += "  br " + header(k + 1) + "(0:i64, " + next + ")\n";
+		} else {
+			const auto index = fresh();
+			text += "  " + index + " = add " + iv + ", 1:i64\n";
+			++value;
+			text += "  br " + header(k) + "(" + index + ", " + next + ")\n";
+		}
+	}
+	for (int k = depth - 1; k >= 1; --k) {
+		const auto total = fresh(), index = fresh();
+		text += latch(k) + "(" + total + ": i64):\n";
+		text += "  " + index + " = add " + counters[k] + ", 1:i64\n";
+		++value;
+		text += "  br " + header(k) + "(" + index + ", " + total + ")\n";
+	}
+	const auto result = fresh();
+	return text + block(3 * depth) + "(" + result + ": i64):\n  ret " + result + "\n}\n";
+}
+
+} // namespace
+
+TEST_CASE("the loop passes do not work once per loop around an instruction", "[nir][passes][licm][strength]") {
+	// In a nest of 20,000 loops a pass that walks out of the nest for every instruction, or scans the blocks of every
+	// loop, does 10^9 steps and more; one that does not takes a fraction of a second. The limit is far from both.
+	constexpr int depth = 20000;
+	const auto in = parseOk(nestOf(depth));
+	engine::Options options;
+	for (const bool licm : {true, false}) {
+		passes::PassContext context {options};
+		const auto pass = licm ? passes::makeLicmPass() : passes::makeStrengthReductionPass();
+		const auto start = std::chrono::steady_clock::now();
+		const auto out = pass->run(in, context);
+		const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+		REQUIRE(out.has_value());
+		CHECK(nir::verify(*out).empty());
+		CHECK(context.changes == depth);
+		CHECK(elapsed.count() < 5);
+		if (licm) {
+			// every product went all the way out, to the block ahead of the outermost loop
+			CHECK(count(*out, "f", Op::Mul) == 3 * depth);
+			const auto first = ops(*out, "f", 0);
+			CHECK(std::count(first.begin(), first.end(), Op::Mul) == depth);
+		} else {
+			// every address is a pointer that its loop carries: only the products with the loaded values are left
+			CHECK(count(*out, "f", Op::Mul) == 2 * depth);
+			CHECK(out->functionBlocks(0)[1].argCount == 3);
+		}
+	}
+	// and so does the layout, which places a loop where its header is
+	auto fn = passes::decode(in, 0);
+	const auto start = std::chrono::steady_clock::now();
+	passes::layoutBlocks(fn);
+	const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+	CHECK(elapsed.count() < 5);
+	for (uint32_t b = 0; b < fn.blocks.size(); ++b) {
+		REQUIRE(fn.blocks[b].uid == b); // (it was in that order)
+	}
+}
+
+TEST_CASE("a small nest comes out of the loop passes as before", "[nir][passes][licm][strength]") {
+	// the same nest, small enough to read: what the passes do to it does not depend on how they find it
+	const auto text = nestOf(3);
+	auto hoisted = run(passes::makeLicmPass(), text);
+	REQUIRE(hoisted.changes == 3);
+	REQUIRE(ops(hoisted.module, "f", 0) ==
+	        std::vector<Op> {Op::BlockArg, Op::BlockArg, Op::Mul, Op::Mul, Op::Mul, Op::Br});
+	auto reduced = run(passes::makeStrengthReductionPass(), text);
+	REQUIRE(reduced.changes == 3);
+	// the pointer of the outermost loop starts at the base; those of the loops in it start in the body around them
+	const auto blocks = reduced.module.functionBlocks(0);
+	REQUIRE(blocks[1].argCount == 3);
+	REQUIRE(blocks[3].argCount == 3);
+	REQUIRE(blocks[5].argCount == 3);
+	REQUIRE(count(reduced.module, "f", Op::Mul) == 6);
+}
+
+TEST_CASE("the loops of a function: bodies, nesting and the search outwards", "[nir][passes][loops]") {
+	const auto in = parseOk(nestOf(3));
+	const auto fn = passes::decode(in, 0);
+	const passes::Cfg cfg(fn);
+	const passes::LoopNest nest(cfg);
+	REQUIRE(nest.loops.size() == 3);
+	// inner before outer
+	const auto body = [&](uint32_t l) {
+		std::vector<uint32_t> blocks(nest.loops[l].body.begin(), nest.loops[l].body.end());
+		std::sort(blocks.begin(), blocks.end());
+		return blocks;
+	};
+	CHECK(nest.loops[0].header == 5);
+	CHECK(body(0) == std::vector<uint32_t> {5, 6});
+	CHECK(nest.loops[1].header == 3);
+	CHECK(body(1) == std::vector<uint32_t> {3, 4, 5, 6, 7});
+	CHECK(nest.loops[2].header == 1);
+	CHECK(body(2) == std::vector<uint32_t> {1, 2, 3, 4, 5, 6, 7, 8});
+	// the blocks of a loop itself come first, in layout order
+	CHECK(std::vector<uint32_t>(nest.loops[1].body.begin(), nest.loops[1].body.begin() + 3) ==
+	      std::vector<uint32_t> {3, 4, 7});
+	CHECK(nest.loops[2].parent == nir::NONE);
+	CHECK(nest.contains(2, 6));
+	CHECK_FALSE(nest.contains(0, 4));
+	for (uint32_t from = 0; from < 3; ++from) {
+		for (uint32_t wanted = from; wanted < 3; ++wanted) {
+			uint32_t asked = 0;
+			CHECK(nest.innermostAround(from, [&](uint32_t l) {
+				++asked;
+				return l >= wanted;
+			}) == wanted);
+			CHECK(asked <= 4);
+		}
+		CHECK(nest.innermostAround(from, [](uint32_t) { return false; }) == nir::NONE);
+	}
+	CHECK(nest.innermostAround(nir::NONE, [](uint32_t) { return true; }) == nir::NONE);
+}
+
+TEST_CASE("the search outwards asks a logarithmic number of loops", "[nir][passes][loops]") {
+	constexpr uint32_t depth = 1000;
+	const auto in = parseOk(nestOf(depth));
+	const auto fn = passes::decode(in, 0);
+	const passes::Cfg cfg(fn);
+	const passes::LoopNest nest(cfg);
+	REQUIRE(nest.loops.size() == depth);
+	uint32_t most = 0;
+	for (uint32_t wanted = 0; wanted <= depth; wanted += 37) {
+		uint32_t asked = 0;
+		const uint32_t found = nest.innermostAround(0, [&](uint32_t l) {
+			++asked;
+			return l >= wanted;
+		});
+		CHECK(found == (wanted == depth ? nir::NONE : wanted));
+		most = std::max(most, asked);
+	}
+	CHECK(most <= 64);
+}
+
 TEST_CASE("strength reduction needs a counted 64-bit loop and a multiplication used once", "[nir][passes][strength]") {
 	// the multiplication has a second use
 	auto twice = run(passes::makeStrengthReductionPass(), R"(nir 1.0
@@ -624,6 +800,23 @@ func export @outer : (i64) -> void {
 	REQUIRE(count(r.module, "outer", Op::Call) == 1);
 }
 
+TEST_CASE("inlining a chain of identities leaves the argument", "[nir][passes][inline]") {
+	// each call is replaced by its argument, which is the call before it: a chain of replacements as long as the
+	// function, which is followed once
+	constexpr int calls = 1000;
+	std::string text = "nir 1.0\ncallee #c0 = internal @id : (i64) -> i64\n\nfunc export @f : (i64) -> i64 {\n"
+	                   "^b0(%0: i64):\n";
+	for (int c = 1; c <= calls; ++c) {
+		text += "  %" + std::to_string(c) + " = call #c0(%" + std::to_string(c - 1) + ")\n";
+	}
+	text += "  ret %" + std::to_string(calls) + "\n}\nfunc @id : (i64) -> i64 {\n^b0(%0: i64):\n  ret %0\n}\n";
+	auto r = run(passes::makeInlinePass({}), text);
+	REQUIRE(r.changes == calls);
+	REQUIRE(r.module.functions.size() == 1);
+	REQUIRE(ops(r.module, "f", 0) == std::vector<Op> {Op::BlockArg, Op::Ret});
+	REQUIRE(r.module.functionInsts(0)[1].a == 0);
+}
+
 namespace {
 
 /// An exporter whose module is a text, for the inlining across modules.
@@ -692,6 +885,40 @@ func @helper : (i64) -> i64 {
 	REQUIRE(inlined.size() == 1);
 	REQUIRE(inlined[0].module == "lib");
 	REQUIRE(inlined[0].function == "twice");
+}
+
+TEST_CASE("inlining the bodies of many imports of one exporter", "[nir][passes][inline]") {
+	// every import is looked up in the exporter by name
+	constexpr int count = 300;
+	std::string lib = "nir 1.0 module \"lib\"\n", text = "nir 1.0\n";
+	for (int i = 0; i < count; ++i) {
+		const auto n = std::to_string(i);
+		lib += "\nfunc export @e" + n + " : (i64) -> i64 {\n^b0(%0: i64):\n  %1 = add %0, " + n + ":i64\n  ret %1\n}\n";
+		text += "import #i" + n + " = \"lib\" :: \"e" + n + "\" : (i64) -> i64\n";
+	}
+	for (int i = 0; i < count; ++i) {
+		const auto n = std::to_string(i);
+		text += "callee #c" + n + " = imported #i" + n + " : (i64) -> i64\n";
+	}
+	text += "\nfunc export @f : (i64) -> i64 {\n^b0(%0: i64):\n";
+	for (int i = 0; i < count; ++i) {
+		text += "  %" + std::to_string(i + 1) + " = call #c" + std::to_string(i) + "(%" + std::to_string(i) + ")\n";
+	}
+	text += "  ret %" + std::to_string(count) + "\n}\n";
+	FakeImports imports(std::make_shared<Module>(parseOk(lib)));
+	std::vector<passes::PassContext::InlinedImport> inlined;
+	auto in = parseOk(text);
+	engine::Options options;
+	passes::PassContext context {options};
+	context.imports = &imports;
+	context.inlinedImports = &inlined;
+	auto result = passes::makeInlinePass({})->run(in, context);
+	REQUIRE(result.has_value());
+	requireValid(*result);
+	REQUIRE(inlined.size() == count);
+	REQUIRE(count == static_cast<int>(::count(*result, "f", Op::Add)));
+	REQUIRE(::count(*result, "f", Op::Call) == 0);
+	REQUIRE(result->functions.size() == 1); // the copies are gone again
 }
 
 TEST_CASE("a function that uses bind.addr is not inlined across modules", "[nir][passes][inline]") {
