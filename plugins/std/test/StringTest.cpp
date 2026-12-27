@@ -2,10 +2,13 @@
 #include "ProgramTest.hpp"
 #include "nautilus/std/cstring.h"
 #include "nautilus/std/string.h"
+#include "nautilus/std/string_view.h"
 #include <array>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace nautilus::engine {
 
@@ -278,6 +281,84 @@ PROGRAM_TEST("string/stringAppendOpCopy", stringAppendOpCopy) {
 	auto array = std::array<char, 42> {"input"};
 	f(array.data());
 	REQUIRE(std::string(array.data()) == "input");
+}
+
+// A copy is a string of its own: changing one leaves the other, and each is destroyed once.
+val<size_t> stringCopies(val<const char*> input, val<char*> output) {
+	val<std::string> original(input);
+	val<std::string> copy = original;
+	copy.append(val<size_t>(2), val<char>('!'));
+	val<std::string> assigned;
+	assigned = copy;
+	auto& itself = assigned;
+	assigned = itself;
+	copy.clear();
+	val<std::string> moved = std::move(original);
+	val<std::string> taken("replaced");
+	taken = std::move(moved);
+	// taken: the input; assigned: the input and "!!"; copy: empty
+	taken.append(assigned);
+	taken.append(copy);
+	taken.copy(output, taken.size());
+	return taken.size();
+}
+
+PROGRAM_TEST("string/stringCopies", stringCopies) {
+	for (const std::string& text : std::initializer_list<std::string> {"", "ab", std::string(100, 'z')}) {
+		std::array<char, 256> output {};
+		const auto size = f(text.c_str(), output.data());
+		REQUIRE(std::string(output.data(), size) == text + text + "!!");
+	}
+}
+
+// An assignment on one path only: the string is that of the path taken.
+val<size_t> stringAssignedOnOnePath(val<const char*> input, val<bool> replace) {
+	val<std::string> str(input);
+	val<std::string> other("other");
+	if (replace) {
+		str = other;
+	}
+	return str.size();
+}
+
+PROGRAM_TEST("string/stringAssignedOnOnePath", stringAssignedOnOnePath) {
+	REQUIRE(f("ab", false) == 2);
+	REQUIRE(f("ab", true) == 5);
+}
+
+// A view is made when the code runs, of the characters of that call, and it is copied, assigned and destroyed like the
+// view of C++.
+val<size_t> stringViews(val<const char*> input, val<size_t> count, val<char*> output) {
+	val<std::string_view> whole(input);
+	val<std::string_view> part(input, count);
+	val<std::string_view> copy = part;
+	copy.remove_prefix(val<size_t>(1));
+	val<std::string_view> assigned;
+	assigned = whole;
+	assigned = std::move(copy);
+	val<std::string> owner(input);
+	val<std::string_view> ofString = owner;
+	output[0] = part.front();
+	output[1] = part.back();
+	output[2] = assigned.front();
+	return whole.size() * 1000000 + part.size() * 10000 + assigned.size() * 100 + ofString.size() +
+	       static_cast<val<size_t>>(whole.compare(part) > 0) * 100000000;
+}
+
+PROGRAM_TEST("string/stringViews", stringViews) {
+	for (const std::string& text : std::initializer_list<std::string> {"abcdef", "xy", "0123456789012345678"}) {
+		for (const size_t count : {size_t {2}, text.size()}) {
+			CAPTURE(text, count);
+			std::array<char, 4> output {};
+			const std::string_view whole(text), part(text.data(), count);
+			const auto expected = whole.size() * 1000000 + part.size() * 10000 + (part.size() - 1) * 100 + text.size() +
+			                      (whole.compare(part) > 0 ? 100000000 : 0);
+			REQUIRE(f(text.c_str(), count, output.data()) == expected);
+			REQUIRE(output[0] == part.front());
+			REQUIRE(output[1] == part.back());
+			REQUIRE(output[2] == part[1]);
+		}
+	}
 }
 
 } // namespace nautilus::engine

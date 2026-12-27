@@ -3,6 +3,7 @@
 #include "nautilus/std/string_view.h"
 #include "nautilus/val_ptr.hpp"
 #include <string>
+#include <utility>
 
 namespace nautilus {
 template <class CharT, class Traits>
@@ -30,8 +31,31 @@ public:
 	val(const CharT* s) : val(val<const CharT*>(s)) {
 	}
 
-	val<std::basic_string<CharT, Traits>>& operator=(const val<std::basic_string<CharT, Traits>>& other) {
-		this->data_ptr = other.data_ptr;
+	/// A copy is a string of its own. Sharing the pointer of `other` had both vals delete the same string.
+	val(const val& other) : data_ptr(nullptr) {
+		data_ptr = invoke(
+		    +[](base_type* other) -> base_type* { return other != nullptr ? new base_type(*other) : nullptr; },
+		    other.data_ptr);
+	}
+
+	val(val&& other) : data_ptr(other.data_ptr) {
+		other.data_ptr = nullptr;
+	}
+
+	val& operator=(const val& other) {
+		invoke(
+		    +[](base_type* ptr, base_type* other) -> void {
+			    if (ptr != nullptr && other != nullptr) {
+				    *ptr = *other;
+			    }
+		    },
+		    data_ptr, other.data_ptr);
+		return *this;
+	}
+
+	/// Takes the string of `other`, which destroys the one this val had.
+	val& operator=(val&& other) {
+		std::swap(data_ptr, other.data_ptr);
 		return *this;
 	}
 

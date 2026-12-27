@@ -240,6 +240,10 @@ Notable members:
   `reserve`, `clear`
 - Modifiers and queries delegated to thunks via `invoke(...)`
 - `copy(dest, count, pos)` to extract characters
+- Copying makes a string of its own and assigning copies the characters, as in
+  C++; moving hands the string over. A `val<std::string>` made from a
+  `val<std::string*>` takes that string and deletes it, unless `release()`
+  gives it back
 - `release()` to recover the underlying `val<base_type*>`
 
 Because each method forwards through `invoke`, all string operations are
@@ -252,6 +256,8 @@ recorded in the trace and execute correctly under every backend.
 Mirror class specialization for `val<std::basic_string_view<CharT, Traits>>`.
 The `val<std::basic_string>` wrapper provides an implicit conversion to it so
 strings interoperate with views the same way the underlying STL types do.
+The view is created when the compiled code runs and is destroyed with its
+`val`; copies and assignments are views of the same characters.
 
 ---
 
