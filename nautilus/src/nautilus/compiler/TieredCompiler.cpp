@@ -319,6 +319,7 @@ std::shared_ptr<PromotionJob> TieredJITCompiler::createPromotion(
 			return executable;
 		};
 	}
+	const bool repeatable = request != nullptr;
 	PromotionJob::CompileFunction compile =
 	    [pipeline = &pipeline_, backend = config_.tier1.backend, tier0UnitId = std::move(tier0UnitId),
 	     unit = std::move(unit), options = std::move(options),
@@ -369,7 +370,7 @@ std::shared_ptr<PromotionJob> TieredJITCompiler::createPromotion(
 		    std::static_pointer_cast<const CompilationStatistics>(std::move(statistics)));
 		return executable;
 	};
-	auto job = std::make_shared<PromotionJob>(state, std::move(compile), std::move(optimizeTier0));
+	auto job = std::make_shared<PromotionJob>(state, std::move(compile), std::move(optimizeTier0), repeatable);
 	state->promotionControl = std::make_unique<JobControl>(
 	    job, service_, engine::details::PromotionControl::TierBackends {config_.tier0.backend, config_.tier1.backend});
 	if (config_.policy == engine::PromotionPolicy::manual) {
@@ -430,6 +431,7 @@ void TieredJITCompiler::compileConverted(const std::shared_ptr<CacheRequest>& re
 		link::noteCompiledModule(*session, std::move(linked));
 	};
 	if (request->findInProcess(module, state)) {
+		promoteAgain(*state);
 		linkStored();
 		return;
 	}
@@ -595,6 +597,23 @@ void TieredJITCompiler::compileModuleFrom(const Frontend& frontend, const engine
 		}
 	}
 	tier0.reset(); // a tier-0 executable that lost against tier 1 is freed here, outside the lock
+}
+
+void TieredJITCompiler::promoteAgain(engine::details::ModuleState& state) const {
+	if (config_.policy != engine::PromotionPolicy::eager) {
+		return;
+	}
+	auto& owner = state.promotionState();
+	{
+		const std::lock_guard<std::mutex> lock(owner.promotionMutex);
+		if (owner.promotion.state != engine::PromotionState::skipped &&
+		    owner.promotion.state != engine::PromotionState::failed) {
+			return;
+		}
+	}
+	if (owner.promotionControl != nullptr) {
+		(void) owner.promotionControl->promote(); // does nothing for a job that has failed too often
+	}
 }
 
 void TieredJITCompiler::submitEager(const std::shared_ptr<PromotionJob>& job) const {

@@ -131,7 +131,9 @@ void PromotionService::park(const std::shared_ptr<PromotionJob>& job) {
 				std::erase_if(parked_, [](const std::weak_ptr<PromotionJob>& entry) { return entry.expired(); });
 				parkedPruneAt_ = std::max<std::size_t>(64, 2 * parked_.size());
 			}
-			parked_.push_back(job);
+			if (!std::exchange(job->tracked_, true)) {
+				parked_.push_back(job);
+			}
 		}
 	}
 	if (stopping) {
@@ -357,15 +359,27 @@ void PromotionService::runJob(const std::shared_ptr<PromotionJob>& job) {
 }
 
 void PromotionService::finish(const std::shared_ptr<PromotionJob>& job, PromotionJob::State state, std::string error) {
-	// first the IR and the options the compile function holds, then the status: whoever waits for the status sees the
-	// memory released
-	job->compile_ = nullptr;
-	job->optimizeTier0_ = nullptr;
-	job->state_.store(state, std::memory_order_release);
-	auto module = job->module_.lock();
-	if (module == nullptr) {
-		return;
+	const bool repeat =
+	    job->repeatable_ && (state == PromotionJob::State::skipped ||
+	                         (state == PromotionJob::State::failed && ++job->failures_ < PromotionJob::MAX_FAILURES));
+	if (!repeat) {
+		// first the IR and the options the compile function holds, then the status: whoever waits for the status sees
+		// the memory released
+		job->compile_ = nullptr;
+		job->optimizeTier0_ = nullptr;
+		job->state_.store(state, std::memory_order_release);
 	}
+	if (const auto module = job->module_.lock()) {
+		publish(*module, state, std::move(error));
+	}
+	if (repeat) {
+		// after the status: from here on another thread may submit the job, which publishes `queued`
+		job->state_.store(PromotionJob::State::parked, std::memory_order_release);
+		park(job);
+	}
+}
+
+void PromotionService::publish(engine::details::ModuleState& module, PromotionJob::State state, std::string error) {
 	engine::PromotionState published = engine::PromotionState::cancelled;
 	switch (state) {
 	case PromotionJob::State::done:
@@ -380,7 +394,7 @@ void PromotionService::finish(const std::shared_ptr<PromotionJob>& job, Promotio
 	default:
 		break;
 	}
-	module->setPromotion(published, std::move(error));
+	module.setPromotion(published, std::move(error));
 }
 
 } // namespace nautilus::compiler

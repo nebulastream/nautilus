@@ -62,11 +62,13 @@ enum class PromotionState : uint8_t {
 	running,
 	/// The tier-1 executable runs the module (or, if it was ready before tier 0, tier 0 was dropped).
 	done,
-	/// The tier-1 compile threw; the module stays on tier 0. `PromotionStatus::error` has the message. Not retried.
+	/// The tier-1 compile threw; the module stays on tier 0. `PromotionStatus::error` has the message. Not retried,
+	/// unless a cache finds the module again (docs/cache-plugin.md).
 	failed,
 	/// The module was dropped, or the engine shut down, before the promotion finished; nothing was installed.
 	cancelled,
-	/// The admission cap (`engine.tiered.maxQueuedPromotions`) was reached: the module stays on tier 0.
+	/// The admission cap (`engine.tiered.maxQueuedPromotions`) was reached: the module stays on tier 0,
+	/// unless a cache finds it again.
 	skipped,
 };
 

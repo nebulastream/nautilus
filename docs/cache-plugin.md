@@ -32,7 +32,8 @@ The [C API](c-api.md) has `nautilus_engine_create_cached` in `nautilus/c/cache.h
 | L2 | `engine.cache.directory` | its structure and the CPU it is compiled for | the tier-1 compile |
 
 **L0** needs no option. Modules that are equal share one piece of code, and one promotion. A module with a name or with
-imported functions does not take part, because its code belongs to its place in the module registry.
+imported functions does not take part, because its code belongs to its place in the module registry. If the promotion of
+the shared code was skipped or failed, the next equal module queues it again (up to three failures).
 
 **L1** is used when `engine.cache.key` is set. The key is a promise: *equal keys mean equal traced code*. It must change
 with function bodies, captured values and anything else that steers the trace. The cache cannot check this. It adds to

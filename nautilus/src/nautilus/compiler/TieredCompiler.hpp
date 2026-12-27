@@ -218,6 +218,10 @@ private:
 	                       std::shared_ptr<engine::details::ModuleState> state,
 	                       const std::shared_ptr<CacheRequest>& request = nullptr) const;
 
+	/// Queues the promotion of a module from the cache once more if it was skipped or failed (policy `eager`). Without
+	/// this every module that shares the entry would stay on tier 0.
+	void promoteAgain(engine::details::ModuleState& state) const;
+
 	/// Queues @p job for a module that was compiled just now.
 	void submitEager(const std::shared_ptr<PromotionJob>& job) const;
 

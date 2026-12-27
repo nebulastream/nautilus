@@ -124,7 +124,8 @@ of the hardware threads, but at least two unless there is only one) that compile
 with the first promotion, run at a lower OS priority than your threads, and live as long as the engine, so the number
 of threads stays the same however many modules you compile, and the state a backend keeps per thread (the MLIR context
 and target machines) is reused by every promotion after a worker's first. `engine.tiered.maxQueuedPromotions` caps how
-many promotions may wait: a module beyond the cap stays on tier 0 with the status `skipped`.
+many promotions may wait: a module beyond the cap stays on tier 0 with the status `skipped`. With the
+[cache plugin](cache-plugin.md) the promotion is queued again when an equal module is compiled.
 
 A promotion whose module is dropped is cancelled: it is dropped when a worker dequeues it, and a running one ends at the
 next stage boundary of the backend (after the MLIR generation, after the LLVM optimization), installing nothing.
@@ -177,7 +178,8 @@ engine.waitForPromotions();  // waits until no promotion of the engine is queued
 ```
 
 A promotion that throws leaves the module on tier 0 with the status `failed` and the message in
-`promotionStatus().error`; it is logged once and not retried. `engine.logStatistics` and `NAUTILUS_STATISTICS_FILE`
+`promotionStatus().error`; it is logged and not retried, except by the [cache plugin](cache-plugin.md), which tries it
+again when an equal module is compiled, up to three times in total. `engine.logStatistics` and `NAUTILUS_STATISTICS_FILE`
 report a promotion as its own compile: the unit ID is the tier-0 one plus `_tier1`, `compilation.tier0UnitId` links the
 two, and `promotion.queueMs`, `promotion.compileMs`, `promotion.timeToTier1Ms` and `promotion.status` (with
 `promotion.error` on failure) describe it.

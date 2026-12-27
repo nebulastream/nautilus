@@ -113,7 +113,8 @@ executables stay resident for as long as the handles that resolved them
 
 - **Failures** are caught with `catch (...)`, recorded in the status and in
   the statistics (`promotion.status`, `promotion.error`), and logged once.
-  A failed promotion is not retried; the module keeps tier 0.
+  A failed promotion is not retried; the module keeps tier 0. Exception:
+  a module that L0 hands out again (§4.6).
 - **Statistics:**
   - `promotion.queueMs`, `promotion.compileMs` and
     `promotion.timeToTier1Ms`;
@@ -232,6 +233,10 @@ and the tier-0 executable is then discarded unused:
   module's L0 entry (one entry for all tiers; its tier state is shared by every module that hit it, so it
   is promoted once, [08 §2](08-caching.md)) and, with a persisted native payload, its payload is added to the L1
   entry and stored in L2.
+- **A promotion that did not come about is repeated.** With the policy
+  `eager`, an L0 hit on an entry whose promotion was skipped (§4.1), or
+  failed fewer than three times, queues it again. Otherwise the entry, and
+  every module that hits it, would stay on tier 0.
 - **Tier-0 executables are cached only in L0.** They embed process
   addresses and are cheap to rebuild from the NIR image, so L1 holds no
   tier-0 payload in 0.4.

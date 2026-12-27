@@ -30,6 +30,9 @@ struct PromotionRun {
 ///
 ///   parked -> queued -> running -> done | failed | cancelled      (skipped: refused on admission)
 ///
+/// A repeatable job, which is one whose module a cache hands out again, goes back to `parked` when it was skipped, and
+/// up to MAX_FAILURES - 1 times when it failed: the module would stay on tier 0 for as long as the cache has it.
+///
 /// A job may have a first step: tier 0 once more, with the passes that the caller's tier-0 compile left out. It runs
 /// while the job is `queued`, ahead of the tier-1 compiles of all jobs, and its result replaces the caller's tier 0.
 ///
@@ -40,15 +43,20 @@ class PromotionJob {
 public:
 	enum class State : uint8_t { parked, queued, running, done, failed, cancelled, skipped };
 
+	/// How often a repeatable job may fail before it ends as `failed`.
+	static constexpr uint32_t MAX_FAILURES = 3;
+
 	/// Compiles the tier-1 executable. Returns null if it was cancelled. May throw: the service records the
 	/// message and marks the job `failed`.
 	using CompileFunction = std::function<std::unique_ptr<Executable>(const PromotionRun&)>;
 
 	/// @p optimizeTier0 is the first step, if there is one: null if there is nothing to install. If it throws, the
-	/// module keeps the tier 0 it has and goes on to tier 1.
+	/// module keeps the tier 0 it has and goes on to tier 1. The functions of a @p repeatable job may be called again
+	/// after they failed.
 	PromotionJob(std::weak_ptr<engine::details::ModuleState> module, CompileFunction compile,
-	             CompileFunction optimizeTier0 = {})
-	    : module_(std::move(module)), compile_(std::move(compile)), optimizeTier0_(std::move(optimizeTier0)) {
+	             CompileFunction optimizeTier0 = {}, bool repeatable = false)
+	    : module_(std::move(module)), compile_(std::move(compile)), optimizeTier0_(std::move(optimizeTier0)),
+	      repeatable_(repeatable) {
 	}
 
 	PromotionJob(const PromotionJob&) = delete;
@@ -70,6 +78,9 @@ private:
 	std::weak_ptr<engine::details::ModuleState> module_;
 	CompileFunction compile_; // the IR graph and options live in it; dropped when the job ends
 	CompileFunction optimizeTier0_;
+	const bool repeatable_;
+	uint32_t failures_ = 0; // written by the worker that runs the job
+	bool tracked_ = false;  // in PromotionService::parked_, guarded by its mutex
 	nirbackend::CancellationToken token_;
 	std::atomic<State> state_ {State::parked};
 	std::chrono::steady_clock::time_point submitted_ {};
@@ -124,7 +135,7 @@ public:
 	bool submit(const std::shared_ptr<PromotionJob>& job, std::chrono::milliseconds delay = {});
 
 	/**
-	 * @brief Tracks a job of policy `manual` that waits for `promote()`.
+	 * @brief Tracks a job that waits for `promote()`: one of the policy `manual`, or a repeatable one.
 	 *
 	 * At shutdown such a job is cancelled and its compile function (and the IR it holds) dropped, as a module can
 	 * outlive the engine that owns the memory that IR draws from.
@@ -160,8 +171,11 @@ private:
 		return first_.size() + queue_.size();
 	}
 	/// Ends @p job in the terminal state @p state: publishes it to the module (if it is alive) and drops the compile
-	/// function. Called without the service mutex.
+	/// function. A repeatable job is parked instead of ended if it may be tried again. Called without the service
+	/// mutex.
 	void finish(const std::shared_ptr<PromotionJob>& job, PromotionJob::State state, std::string error = {});
+	/// Gives @p module the status of a job that ended in @p state.
+	static void publish(engine::details::ModuleState& module, PromotionJob::State state, std::string error);
 
 	const PromotionServiceConfig config_;
 

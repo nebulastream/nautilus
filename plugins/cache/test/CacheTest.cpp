@@ -6,6 +6,7 @@
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/RuntimeBinding.hpp"
 #include "nautilus/cache/plugin.hpp"
+#include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/nir/Artifact.hpp"
 #include "nautilus/val.hpp"
@@ -281,6 +282,121 @@ TEST_CASE("L0: modules outlive the engine and its caches", "[cache][l0][tiering]
 	}
 	CHECK_FALSE(module->promote());
 	CHECK(call(*module, 2) == 11);
+}
+#endif
+
+#ifdef ENABLE_TBC_BACKEND
+namespace {
+
+/// A tier 1 that blocks or fails on demand and is `tbc` otherwise.
+class ProbeBackend : public compiler::CompilationBackend {
+public:
+	struct Control {
+		std::atomic<int> entered {0}, failures {0};
+		std::atomic<bool> open {true};
+	};
+	explicit ProbeBackend(std::shared_ptr<Control> control) : control_(std::move(control)) {
+	}
+	std::unique_ptr<compiler::Executable>
+	compile(const compiler::CompilationUnit& unit, const compiler::DumpHandler& dumpHandler, const Options& options,
+	        compiler::CompilationStatistics* statistics,
+	        const compiler::nirbackend::CancellationToken* cancellation) const override {
+		++control_->entered;
+		while (!control_->open) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		if (control_->failures > 0) {
+			--control_->failures;
+			throw std::runtime_error("injected");
+		}
+		return tbc().compile(unit, dumpHandler, options, statistics, cancellation);
+	}
+	[[nodiscard]] compiler::ExceptionPropagationMode getExceptionPropagationMode() const override {
+		return tbc().getExceptionPropagationMode();
+	}
+
+private:
+	static const compiler::CompilationBackend& tbc() {
+		return *compiler::CompilationBackendRegistry::getInstance()->getBackend("tbc");
+	}
+	std::shared_ptr<Control> control_;
+};
+
+/// The options of an engine with the tiers `tbc` and a probe.
+Options probeOptions(const std::shared_ptr<ProbeBackend::Control>& control) {
+	static std::atomic<int> counter {0};
+	// sorts after the real backends, so the default of the registry stays
+	const auto name = "zz-cache-probe-" + std::to_string(counter++);
+	compiler::CompilationBackendRegistry::getInstance()->registerBackend(name, std::make_unique<ProbeBackend>(control));
+	auto options = optionsFor("");
+	options.setOption("engine.tier0.backend", std::string("tbc"));
+	options.setOption("engine.tier1.backend", name);
+	options.setOption("engine.tiered.promotionThreads", 1);
+	return options;
+}
+
+} // namespace
+
+TEST_CASE("L0: a hit queues a promotion again that was skipped", "[cache][l0][tiering]") {
+	const auto control = std::make_shared<ProbeBackend::Control>();
+	control->open = false;
+	auto options = probeOptions(control);
+	options.setOption("engine.tiered.maxQueuedPromotions", 1);
+	std::atomic<int> traces {0};
+	CachedEngine cached(options);
+	auto running = cached.compile("", sample(traces, 2));
+	while (control->entered == 0) {
+		std::this_thread::yield();
+	}
+	auto queued = cached.compile("", sample(traces, 3));
+	auto skipped = cached.compile("", sample(traces, 4)); // one runs, one waits: beyond the cap
+	CHECK(skipped.promotionStatus().state == PromotionState::skipped);
+	SECTION("while the queue is full it is skipped again") {
+		auto again = cached.compile("", sample(traces, 4));
+		CHECK(statistic(again, "cache.level") == "L0");
+		CHECK(again.promotionStatus().state == PromotionState::skipped);
+	}
+	control->open = true;
+	REQUIRE(cached.engine.waitForPromotions(std::chrono::seconds(30)));
+	CHECK(skipped.tier() == Tier::tier0);
+	auto again = cached.compile("", sample(traces, 4));
+	CHECK(statistic(again, "cache.l0") == "hit");
+	REQUIRE(cached.engine.waitForPromotions(std::chrono::seconds(30)));
+	CHECK(again.promotionStatus().state == PromotionState::done);
+	CHECK(again.tier() == Tier::tier1);
+	CHECK(skipped.tier() == Tier::tier1); // the modules that shared the entry before have the code too
+	CHECK(call(skipped, 2) == 13);
+}
+
+TEST_CASE("L0: a hit queues a promotion again that failed, a few times", "[cache][l0][tiering]") {
+	const auto control = std::make_shared<ProbeBackend::Control>();
+	std::atomic<int> traces {0};
+	CachedEngine cached(probeOptions(control));
+	const auto compileAndWait = [&] {
+		auto module = cached.compile("", sample(traces));
+		REQUIRE(cached.engine.waitForPromotions(std::chrono::seconds(30)));
+		return module;
+	};
+	SECTION("it succeeds the second time") {
+		control->failures = 1;
+		auto first = compileAndWait();
+		CHECK(first.promotionStatus().state == PromotionState::failed);
+		CHECK(first.promotionStatus().error == "injected");
+		auto second = compileAndWait();
+		CHECK(second.promotionStatus().state == PromotionState::done);
+		CHECK(first.tier() == Tier::tier1);
+		CHECK(call(first, 2) == 11);
+	}
+	SECTION("it never succeeds") {
+		control->failures = 100;
+		for (int i = 0; i < 6; ++i) {
+			auto module = compileAndWait();
+			CHECK(module.promotionStatus().state == PromotionState::failed);
+			CHECK(module.tier() == Tier::tier0);
+			CHECK(call(module, 2) == 11);
+		}
+		CHECK(control->entered == 3);
+	}
 }
 #endif
 
