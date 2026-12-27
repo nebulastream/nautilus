@@ -1,5 +1,6 @@
 
 #include "nautilus/compiler/backends/asmjit/AsmJitExecutable.hpp"
+#include "nautilus/exceptions/RuntimeException.hpp"
 
 namespace nautilus::compiler::asmjit {
 
@@ -28,7 +29,11 @@ AsmJitExecutable::~AsmJitExecutable() {
 
 void* AsmJitExecutable::getInvocableFunctionPtr(const std::string& member) {
 	auto it = jitPtrs_.find(member);
-	return (it != jitPtrs_.end()) ? it->second : nullptr;
+	if (it == jitPtrs_.end()) {
+		// as the other backends: a null pointer would be called
+		throw RuntimeException("asmjit: unknown function \"" + member + "\"");
+	}
+	return it->second;
 }
 
 bool AsmJitExecutable::hasInvocableFunctionPtr() {

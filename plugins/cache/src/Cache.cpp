@@ -12,6 +12,7 @@
 #include "nautilus/nir/Artifact.hpp"
 #include "nautilus/nir/Canonicalize.hpp"
 #include "nautilus/nir/Diagnostics.hpp"
+#include "nautilus/nir/Eligibility.hpp"
 #include "nautilus/nir/Image.hpp"
 #include "nautilus/nir/ImageLoader.hpp"
 #include "nautilus/persist/ArtifactIO.hpp"
@@ -45,6 +46,46 @@ uint64_t sizeEstimate(const nir::Module& m) {
 uint64_t sizeInMemory(const nir::Module& m) {
 	return 1024 + m.insts.size() * sizeof(nir::Inst) + m.extra.size() * sizeof(uint32_t) + m.dataBytes.size() +
 	       m.consts.bytes().size();
+}
+
+/// The names of the application are kept apart from those that a shape gives.
+constexpr std::string_view SHAPE_PREFIX = "nautilus.cache.";
+
+/// The shape of @p module (08 §2, "Shapes"): the module with every native address replaced by a name for its place
+/// in the pointer table. The native code of a module imports every pointer as a symbol and never sees its value, so
+/// one piece of code serves all modules of one shape, each linked with its own addresses, in any process and any build
+/// of the application. @p dependence says for each pointer what the code takes from the function there besides the
+/// address (`NirBackend::payloadDependence`): that is part of the name, and an entry with a `*` stays as it is.
+/// Null if the module has no shape that can be stored: a raw address is left, or a constant was computed from one
+/// (that value is in the code).
+std::optional<nir::Module> shapeOf(const nir::Module& module, const std::vector<std::string>& dependence) {
+	nir::Module shape = module;
+	for (uint32_t i = 0; i < shape.pointers.size(); ++i) {
+		auto& pointer = shape.pointers[i];
+		if (pointer.mode == static_cast<uint8_t>(nir::PointerMode::PortableByName) &&
+		    shape.name(pointer.nameId).starts_with(SHAPE_PREFIX)) {
+			return std::nullopt; // an application that uses these names would be mistaken for a place
+		}
+		if (pointer.kind == static_cast<uint8_t>(nir::PointerKind::ExtensionPayload) || dependence[i] == "*") {
+			continue; // what lies there is read when the code is generated
+		}
+		const auto name =
+		    dependence[i].empty() ? "local." + std::to_string(i) : "code." + std::to_string(i) + "." + dependence[i];
+		pointer.mode = static_cast<uint8_t>(nir::PointerMode::PortableByName);
+		pointer.provenance = static_cast<uint8_t>(nir::Provenance::Literal);
+		pointer.nameId = shape.internName(std::string(SHAPE_PREFIX) + name);
+		pointer.address = 0;
+	}
+	shape.module.processToken = 0;
+	for (const auto& pointer : shape.pointers) {
+		if (pointer.mode == static_cast<uint8_t>(nir::PointerMode::ProcessLocal)) {
+			return std::nullopt;
+		}
+	}
+	if (!nir::scanEligibility(shape).eligible()) {
+		return std::nullopt;
+	}
+	return shape;
 }
 
 const char* reasonOf(StoreStatus status) {
@@ -211,7 +252,7 @@ public:
 				}
 				cache_->count(&Counters::structuralHits);
 			}
-			if (!semanticName_.empty() && (semantic_ != "hit" || found != nullptr)) {
+			if (!semanticName_.empty() && !shaped_ && (semantic_ != "hit" || found != nullptr)) {
 				storeSemantic(found != nullptr ? &found->artifact->payloads.front() : nullptr);
 			}
 			return found != nullptr ? found : module;
@@ -255,7 +296,7 @@ public:
 				auto loaded = compiler::CompilationPipeline::loadPayload(canonical_, *stored->artifact, tier1_, options,
 				                                                         &statistics);
 				if (loaded.executable != nullptr) {
-					if (!semanticName_.empty()) {
+					if (!semanticName_.empty() && !shaped_) {
 						storeSemantic(&stored->artifact->payloads.front());
 					}
 					cache_->count(&Counters::payloadsUsed);
@@ -278,7 +319,7 @@ public:
 				return nullptr;
 			}
 			store(structuralName_, artifactFor(anonymousImage_, *result.payload, false));
-			if (!semanticName_.empty()) {
+			if (!semanticName_.empty() && !shaped_) {
 				storeSemantic(&*result.payload);
 			}
 			cache_->count(&Counters::payloadsStored);
@@ -295,7 +336,7 @@ public:
 			return;
 		}
 		noteRejected(rejected);
-		if (!image_.empty()) {
+		if (!image_.empty() || shaped_) {
 			return;
 		}
 		// The payload was the one of the L1 entry, so nothing was prepared for L2 (findStructural). The code that is
@@ -325,6 +366,9 @@ public:
 		}
 		if (storeFailed_) {
 			statistics.set("cache.storeFailed", int64_t {1});
+		}
+		if (shaped_) {
+			statistics.set("cache.rawAddresses", int64_t {1});
 		}
 	}
 
@@ -390,19 +434,59 @@ private:
 
 	[[nodiscard]] std::string payloadTarget() const {
 		const auto* backend = compiler::nirbackend::NirBackendRegistry::instance().find(tier1_);
-		return backend == nullptr ? std::string {} : backend->payloadTarget(options_);
+		auto target = backend == nullptr ? std::string {} : backend->payloadTarget(options_);
+		if (!target.empty() && acrossBuilds_) {
+			// instead of the build of the application: the source that generates and loads the code
+			target += "\nsource " + std::string(sourceIdentity());
+		}
+		return target;
+	}
+
+	/// For every pointer of @p module what the code of the tier-1 backend takes from it besides the address.
+	[[nodiscard]] std::vector<std::string> dependenceOf(const nir::Module& module) const {
+		std::vector<std::string> dependence(module.pointers.size());
+		const auto* backend = compiler::nirbackend::NirBackendRegistry::instance().find(tier1_);
+		if (backend == nullptr) {
+			return dependence;
+		}
+		const auto host = compiler::nirbackend::hostEnvironmentFor(nullptr, options_);
+		std::vector<void*> addresses;
+		std::vector<uint32_t> callees;
+		for (uint32_t i = 0; i < module.pointers.size(); ++i) {
+			if (module.pointers[i].kind != static_cast<uint8_t>(nir::PointerKind::Callee)) {
+				continue; // only a function can be expanded or inlined
+			}
+			try {
+				if (void* address = compiler::nirbackend::resolvePointer(module, i, host)) {
+					addresses.push_back(address);
+					callees.push_back(i);
+					continue;
+				}
+			} catch (...) { // NOLINT(bugprone-empty-catch): the entry stays as it is
+			}
+			dependence[i] = "*";
+		}
+		const auto found = backend->payloadDependence(addresses, options_);
+		for (size_t n = 0; n < callees.size(); ++n) {
+			dependence[callees[n]] = found[n];
+		}
+		return dependence;
 	}
 
 	/// Reads the artifact of an entry; its payloads are dropped, with the reason, if this build may not use them.
-	std::string readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact) {
+	/// With @p anyBuild the code of another build of the application is used (`engine.cache.acrossBuilds`): the key of
+	/// the entry covers the source of Nautilus and of this plugin then.
+	std::string readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact, bool anyBuild = false) {
 		if (const auto status = cache_->readArtifact(name, artifact); status != StoreStatus::Ok) {
 			return reasonOf(status);
 		}
 		if (!artifact->payloads.empty()) {
 			auto rejected = persist::checkDescriptor(*artifact);
 			const auto* provider = artifact->get<Bytes>(nir::DescriptorKey::CacheProviderBuild);
-			if (rejected.empty() &&
-			    (provider == nullptr || providerBuildId().empty() || *provider != providerBuildId())) {
+			if (anyBuild && rejected == "buildId") {
+				rejected.clear();
+			} else if (rejected.empty() &&
+			           (provider == nullptr || providerBuildId().empty() || *provider != providerBuildId())) {
 				rejected = "providerBuildId";
 			}
 			if (!rejected.empty()) {
@@ -459,13 +543,18 @@ private:
 
 	/// Makes the images that the entries of this module hold, and the L2 key. False if the module cannot be stored.
 	bool prepareImages(const Persistence& module) {
-		if (!module.eligibility().eligible()) {
+		const auto ineligible = [&](std::string reason) {
 			structural_ = "ineligible";
-			setPayloadReason(module.eligibility().reason());
-			if (!semanticName_.empty() && semantic_ != "hit") {
-				semantic_ = "ineligible";
-			}
+			setPayloadReason(std::move(reason));
 			return false;
+		};
+		const bool portable = module.eligibility().eligible();
+		if (!portable && !semanticName_.empty() && semantic_ != "hit") {
+			semantic_ = "ineligible"; // the key cannot vouch for the addresses
+		}
+		// A module that is not portable may still have a shape (L2 only); only raw pointers are worth the image.
+		if (!portable && (target_.empty() || module.eligibility().reason() != "pointer.processLocal")) {
+			return ineligible(module.eligibility().reason());
 		}
 		const auto start = std::chrono::steady_clock::now();
 		auto* session = engine::details::LinkSession::current();
@@ -476,15 +565,22 @@ private:
 		if (!loaded.ok()) {
 			throw std::runtime_error("the image of the module does not load: " + loaded.error->message);
 		}
+		// The code is compiled from and linked with the module as it is; the entry is found by the shape of the module
+		// and holds the shape.
+		auto shape = shapeOf(*loaded.module, dependenceOf(*loaded.module));
 		if (loaded.module->module.processToken != 0) {
-			structural_ = "ineligible";
-			setPayloadReason("pointer.processLocal");
-			return false;
+			if (!shape) {
+				addHashTime(start);
+				return ineligible("pointer.processLocal");
+			}
+			// nothing with a raw address is written, and L1 has no such module
+			shaped_ = true;
+			image_.clear();
 		}
 		canonical_ = std::make_shared<const nir::Module>(std::move(*loaded.module));
 		nir::CanonOptions anonymous;
 		anonymous.anonymous = true;
-		anonymousImage_ = nir::writeImage(nir::canonicalize(*canonical_, anonymous));
+		anonymousImage_ = nir::writeImage(nir::canonicalize(shape ? *shape : *canonical_, anonymous));
 		structure_ = nir::structuralHash(anonymousImage_, optionsKey_->affectingCode);
 		if (target_.empty()) {
 			structural_ = "backend"; // only a backend with payloads has L2 entries
@@ -502,7 +598,7 @@ private:
 			return nullptr;
 		}
 		std::optional<nir::Artifact> artifact;
-		auto status = readArtifact(structuralName_, artifact);
+		auto status = readArtifact(structuralName_, artifact, acrossBuilds_);
 		if (status == "hit" && artifact->image != anonymousImage_) {
 			status = "incompatible";
 		} else if (status == "hit" && artifact->payloads.empty()) {
@@ -555,6 +651,7 @@ private:
 	const std::string tier0_, tier1_;
 	const std::shared_ptr<const OptionsKey> optionsKey_;
 	const std::chrono::steady_clock::time_point begin_ = std::chrono::steady_clock::now();
+	const bool acrossBuilds_ = options_.getOptionOrDefault("engine.cache.acrossBuilds", false);
 
 	std::string callerKey_;
 	Bytes semanticKey_;
@@ -569,6 +666,9 @@ private:
 	std::shared_ptr<const nir::Module> canonical_;
 	Bytes image_, anonymousImage_;
 	std::string target_; ///< what a payload would be compiled for; empty if the backend has none
+	/// The module has raw addresses: `image_` is empty. `anonymousImage_` and `structure_` are those of the shape of
+	/// the module, if it has one, whether it has raw addresses or not.
+	bool shaped_ = false;
 	nir::Hash128 structure_;
 
 	/// The promotion works while the compile that started it still runs: guards what `describe` reports.
@@ -587,7 +687,7 @@ Cache::Cache(const engine::Options& options) {
 	const auto number = [&](const char* name) {
 		const auto value = std::get<int64_t>(effective.values.at(name));
 		if (value < 0) {
-			throw std::invalid_argument("the option " + std::string(name) + " is not negative");
+			throw std::invalid_argument("the option " + std::string(name) + " must not be negative");
 		}
 		return static_cast<uint64_t>(value);
 	};

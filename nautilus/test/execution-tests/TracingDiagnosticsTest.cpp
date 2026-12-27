@@ -16,6 +16,8 @@
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <exception>
+#include <limits>
+#include <stdexcept>
 #include <string>
 
 namespace nautilus::engine {
@@ -170,6 +172,151 @@ TEST_CASE("Diagnostics: no warning below the thresholds", "[diagnostics]") {
 	auto stats = compiled.getStatistics();
 	REQUIRE(stats != nullptr);
 	CHECK(std::get<int64_t>(*stats->find("diagnostics.count")) == 0);
+}
+
+namespace {
+std::string codesOf(const compiler::CompilationStatistics& stats) {
+	std::string codes;
+	const auto count = std::get<int64_t>(*stats.find("diagnostics.count"));
+	for (int64_t i = 0; i < count; ++i) {
+		codes += std::get<std::string>(*stats.find("diagnostics." + std::to_string(i) + ".code")) + " ";
+	}
+	return codes;
+}
+} // namespace
+
+// The thresholds are compared as unsigned numbers: 0 is reached by every function, and a negative one by none.
+TEST_CASE("Diagnostics: the thresholds at their limits", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	SECTION("0 passes: a function without a branch is a path explosion") {
+		auto engine = testing::makeEngine(
+		    nirBackend(), [](Options& options) { options.setOption("tracing.diagnostics.maxPasses", 0); });
+		auto compiled = engine.registerFunction(manyBranches<0>);
+		REQUIRE(compiled(5) == 0);
+		CHECK(codesOf(*compiled.getStatistics()).find("NAUT-T002") != std::string::npos);
+	}
+	SECTION("the number of passes itself is reached, one less is not") {
+		// manyReturns<N> takes N + 1 passes
+		for (const int threshold : {9, 10, 11, 12}) {
+			CAPTURE(threshold);
+			auto engine = testing::makeEngine(nirBackend(), [&](Options& options) {
+				options.setOption("tracing.diagnostics.maxPasses", threshold);
+				options.setOption("tracing.diagnostics.replayedOperations", -1);
+			});
+			auto compiled = engine.registerFunction(manyReturns<10>);
+			REQUIRE(compiled(3) == 3);
+			const auto passes = std::get<int64_t>(*compiled.getStatistics()->find("tracing.maxScopeIterations"));
+			const bool raised = codesOf(*compiled.getStatistics()).find("NAUT-T002") != std::string::npos;
+			CHECK(raised == (passes >= threshold));
+		}
+	}
+	SECTION("negative thresholds turn both warnings off") {
+		auto engine = testing::makeEngine(nirBackend(), [](Options& options) {
+			options.setOption("tracing.diagnostics.maxPasses", -1);
+			options.setOption("tracing.diagnostics.replayedOperations", std::numeric_limits<int>::min());
+		});
+		auto compiled = engine.registerFunction(manyReturns<300>); // beyond both defaults
+		REQUIRE(compiled(299) == 299);
+		CHECK(codesOf(*compiled.getStatistics()).empty());
+	}
+	SECTION("the largest thresholds") {
+		auto engine = testing::makeEngine(nirBackend(), [](Options& options) {
+			options.setOption("tracing.diagnostics.maxPasses", std::numeric_limits<int>::max());
+			options.setOption("tracing.diagnostics.replayedOperations", std::numeric_limits<int>::max());
+		});
+		auto compiled = engine.registerFunction(manyReturns<300>);
+		REQUIRE(compiled(-4) == 4);
+		CHECK(codesOf(*compiled.getStatistics()).empty());
+	}
+}
+
+namespace {
+
+/// A host exception that the traced code throws on the path where x > 5, which a pass of the tracer takes.
+[[maybe_unused]] val<int64_t> throwsOnOnePath(val<int64_t> x) {
+	val<int64_t> result = x + 1;
+	if (x > 5) {
+		throw std::runtime_error("thrown by the traced function");
+	}
+	return result;
+}
+
+[[maybe_unused]] val<int64_t> throwsInsideConstructs(val<int64_t> x) {
+	val<int64_t> sum = 0;
+	region([&] {
+		While([&] { return sum < x; },
+		      [&] {
+			      If(sum > 3, [&] { throw std::logic_error("thrown inside a region, a loop and an arm"); });
+			      sum = sum + 1;
+		      });
+	});
+	return sum;
+}
+
+[[maybe_unused]] val<int64_t> addsOne(val<int64_t> x) {
+	return x + 1;
+}
+
+/// A helper that is not traced as a function of its own calls itself: every level is a frame of the call stack that
+/// identifies an operation.
+[[gnu::noinline, maybe_unused]] val<int64_t> nested(val<int64_t> x, int depth) {
+	if (depth == 0) {
+		return x + 1;
+	}
+	val<int64_t> inner = nested(x, depth - 1);
+	return inner + 1; // not a tail call
+}
+template <int Depth>
+[[maybe_unused]] val<int64_t> nestedCalls(val<int64_t> x) {
+	return nested(x, Depth);
+}
+
+} // namespace
+
+// The exception is the application's: it leaves registerFunction as it is, and the scopes of the tracer that it passed
+// are closed, so the engine and the thread trace the next function.
+TEST_CASE("Diagnostics: a host exception of the traced function leaves the engine usable", "[diagnostics]") {
+	for (const auto& backend : testing::availableBackends({"tbc", "asmjit", "cpp", "mlir"})) {
+		DYNAMIC_SECTION(backend) {
+			auto engine = testing::makeEngine(backend);
+			REQUIRE_THROWS_AS(engine.registerFunction(throwsOnOnePath), std::runtime_error);
+			REQUIRE_THROWS_WITH(engine.registerFunction(throwsOnOnePath), "thrown by the traced function");
+			REQUIRE_THROWS_AS(engine.registerFunction(throwsInsideConstructs), std::logic_error);
+			auto compiled = engine.registerFunction(addsOne);
+			CHECK(compiled(41) == 42);
+			// constructs after the ones that were left by the exception
+			auto loop = engine.registerFunction(manyBranches<8>);
+			CHECK(loop(3) == 3);
+			// a module that fails keeps the engine usable too
+			auto module = engine.createModule();
+			module.registerFunction("good", addsOne);
+			module.registerFunction("bad", throwsOnOnePath);
+			REQUIRE_THROWS_AS(module.compile(), std::runtime_error);
+			CHECK(engine.registerFunction(addsOne)(1) == 2);
+		}
+	}
+}
+
+// An operation is identified by the return addresses of the frames between it and the traced function, of which the
+// tracer reads a bounded number.
+TEST_CASE("Diagnostics: the depth of native calls between the function and an operation", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	auto engine = testing::makeEngine(nirBackend());
+	auto shallow = engine.registerFunction(nestedCalls<100>);
+	CHECK(shallow(1) == 102);
+	// far beyond the bound: an error that says so, not a wrong trace
+	try {
+		auto deep = engine.registerFunction(nestedCalls<2000>);
+		// a compiler that turned the recursion into a loop leaves one frame
+		CHECK(deep(1) == 2002);
+	} catch (const std::exception& e) {
+		CHECK_THAT(e.what(), Catch::Matchers::ContainsSubstring("Stack is too deep"));
+	}
+	CHECK(engine.registerFunction(addsOne)(1) == 2);
 }
 
 TEST_CASE("Diagnostics: NAUT-T004 a value escaping a region", "[diagnostics]") {

@@ -288,6 +288,60 @@ TEST_CASE("NIR-L007 strides", "[nir][image]") {
 	REQUIRE(rejection(u32.encode()).code == DiagCode::L007);
 }
 
+// A section that this version does not know is skipped, but its entry is checked like any other.
+TEST_CASE("NIR-L007 the stride of an unknown section", "[nir][image]") {
+	auto raw = RawImage::decode(imageOf(small));
+	raw.sections.push_back({1000, 0, 0, {}});
+	const auto error = rejection(raw.encode());
+	REQUIRE(error.code == DiagCode::L007);
+	REQUIRE_THAT(error.message, Catch::Matchers::ContainsSubstring("section 1000 has stride 0"));
+}
+
+TEST_CASE("NIR-L006 an image has one module record", "[nir][image]") {
+	auto raw = RawImage::decode(imageOf(small));
+	auto& module = raw.section(SecModule);
+	const auto record = module.bytes;
+	module.bytes.insert(module.bytes.end(), record.begin(), record.end());
+	module.count = 2;
+	const auto error = rejection(raw.encode());
+	REQUIRE(error.code == DiagCode::L006);
+	REQUIRE_THAT(error.message, Catch::Matchers::ContainsSubstring("more than one module record"));
+}
+
+// The loader hands the names of symbolic pointers to the resolver before the verifier has seen the module, so it
+// checks itself that the name is there.
+TEST_CASE("NIR-L015 a pointer whose name is outside of the image", "[nir][image]") {
+	LoadOptions options;
+	int asked = 0;
+	options.resolvePointer = [&](const Module&, uint32_t) {
+		++asked;
+		return std::string();
+	};
+	REQUIRE(loadImage(imageOf(small), options).ok());
+	REQUIRE(asked == 1);
+	for (const bool beyondTheNames : {true, false}) {
+		auto raw = RawImage::decode(imageOf(small));
+		if (beyondTheNames) {
+			PointerRecord pointer {};
+			auto& pointers = raw.section(SecPointers);
+			std::memcpy(&pointer, pointers.bytes.data(), sizeof pointer);
+			pointer.nameId = 1u << 20;
+			std::memcpy(pointers.bytes.data(), &pointer, sizeof pointer);
+		} else {
+			// the names stay, and the bytes they point into are gone
+			auto& bytes = raw.section(SecNameBytes);
+			bytes.bytes.clear();
+			bytes.count = 0;
+		}
+		asked = 0;
+		const auto error = rejection(raw.encode(), options);
+		CAPTURE(beyondTheNames, error.message);
+		REQUIRE(error.code == DiagCode::L015);
+		REQUIRE_THAT(error.message, Catch::Matchers::ContainsSubstring("names a string that does not exist"));
+		REQUIRE(asked == 0);
+	}
+}
+
 TEST_CASE("NIR-L008 limits", "[nir][image]") {
 	auto image = imageOf(small);
 	LoadOptions o;

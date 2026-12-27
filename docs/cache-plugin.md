@@ -52,15 +52,31 @@ once; the others wait, at most `engine.cache.waitMs`. The key vouches for the co
 holds for modules that [can be stored](#which-modules-are-stored) only. The others are traced each time.
 
 **L2** needs no key. It holds the native code of the `mlir` backend. With tiered compilation the promotion fills it, and
-a later compile of an equal module starts at tier 1 without a tier-0 compile.
+a later compile of an equal module starts at tier 1 without a tier-0 compile. Modules that differ only in addresses
+(a captured object, an operator state on the heap, the native functions they call) are equal for L2: the stored code
+imports every address, and each module is linked with its own. Two functions are told apart where the code depends on
+more than the address: the `inlining` plugin inlines a function, so the hash of its bitcode is part of the key.
 
 Both persistent levels store an artifact: the module image, and the native code once there is any. The code is used only
 by the build that made it, on a CPU that has the features it was compiled for. Otherwise the image is compiled again,
 which still saves tracing. Native code is stored on Linux x86-64 only; elsewhere the levels hold images.
 
+### Code for other builds
+
+With `engine.cache.acrossBuilds=true`, L2 also uses code that another build of the application stored: an application
+that is built again, in CI say, finds the code of every module whose trace and whose inlined functions did not change.
+The key then covers the source of Nautilus and its plugins as it was when the cache plugin was built, so another
+Nautilus has other entries. What Nautilus cannot see is the application's part: handlers of the MLIR backend and
+lowerings of extensions that it registers must mean the same in every build that shares the directory. (A function with
+a handler registered by its address keeps the build in its name, so modules that call one are still per build.)
+Set `engine.pointers.buildId=true` as well, or name the functions: a raw address is no obstacle for L2, but L1 and
+`saveModule` need names. A cache directory holds executable code. Share it only between builds you would run.
+
 ## Which modules are stored
 
-A module is stored if it can be loaded in another process. An address without a name prevents that. Give native
+A module is stored if it can be loaded in another process. An address without a name prevents that at L1, where the
+module would be loaded without tracing it; L2 stores native code for such a module all the same (above), unless an
+integer was computed from the address or the backend expands calls of the function at the address. Give native
 functions names with `NautilusEngine::setSymbolNamer`, or, on Linux, set `engine.pointers.buildId=true` and link
 with `-Wl,--build-id`; pass objects as arguments or as [runtime bindings](engine.md) instead of capturing their addresses. A
 module that cannot be stored compiles as usual, and the statistics say why (`cache.payloadIneligible`).
@@ -85,6 +101,7 @@ value of the wrong type, throws `std::invalid_argument` before anything is trace
 | `cache.hashMs` | time spent on the keys and images |
 | `cache.payloadRejected` | why stored native code was not used (`buildId`, `cpu: …`, …) |
 | `cache.payloadIneligible` | why the module's native code was not stored |
+| `cache.rawAddresses` | 1 if the module has raw addresses: L2 has its code, L1 does not have the module |
 | `cache.storeFailed` | 1 if the compile already knows that an entry cannot be written; the counter `storeFailures` has all |
 
 The answers are `hit`, `absent`, `corrupt`, `incompatible` (it needs something this process lacks, or belongs

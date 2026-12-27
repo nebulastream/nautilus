@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 
 /// nautilus/c/ir.h: modules built, read and changed at the SSA level.
@@ -478,6 +479,70 @@ TEST_CASE("C API: mistakes at the SSA level", "[c-api][ir]") {
 		nautilus_ir_build_call(b, callee, &a, 1, nautilus_ir_append_landing_pad(b)); // nothing is thrown
 	});
 
+	// constants and operations that have a function of their own
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { nautilus_ir_const_float(b, I64, 1.0); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT,
+	         [](auto*, auto* b) { nautilus_ir_const_float(b, NAUTILUS_TYPE_PTR, 0.0); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { nautilus_ir_const_int(b, NAUTILUS_TYPE_F64, 1); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { nautilus_ir_const_int(b, NAUTILUS_TYPE_U8, -1); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) {
+		nautilus_ir_build_cast(b, static_cast<NautilusIrCastKind>(NAUTILUS_IR_CAST_INTTOPTR + 1), param(b, 0), I64);
+	});
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT,
+	         [](auto*, auto* b) { nautilus_ir_build_cast(b, static_cast<NautilusIrCastKind>(-1), param(b, 0), I64); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) {
+		// only a division and a remainder can throw
+		nautilus_ir_build_checked_div(b, NAUTILUS_IR_OP_ADD, 0, param(b, 0), param(b, 1), NautilusIrBlock {});
+	});
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) {
+		// and a checked one is not made as a plain operation, which has no place for the exception
+		const NautilusIrValue operands[] = {param(b, 0), param(b, 1)};
+		nautilus_ir_build_op(b, NAUTILUS_IR_OP_DIV, NAUTILUS_IR_FLAG_CHECKED, operands, 2);
+	});
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT,
+	         [](auto*, auto* b) { nautilus_ir_build_op(b, NAUTILUS_IR_OP_ADD, 0, nullptr, 2); });
+	// data objects and bindings
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { nautilus_ir_build_data(b, "x", 0, 1); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { nautilus_ir_build_data(b, nullptr, 1, 1); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { nautilus_ir_build_data(b, "x", 1, 3); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { nautilus_ir_build_data(b, "x", 1, 8192); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { nautilus_ir_build_data(b, "x", 1, 0); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { nautilus_ir_build_binding(b, str(""), 8, 8); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { nautilus_ir_build_binding(b, str("state"), 8, 6); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) {
+		nautilus_ir_build_binding(b, str("state"), 8, 8);
+		nautilus_ir_build_binding(b, str("state"), 16, 8); // the same name with another size
+	});
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) {
+		nautilus_ir_build_binding(b, str("state"), 8, 8);
+		nautilus_ir_build_binding(b, str("state"), 8, 16); // and with another alignment
+	});
+
+	// functions and names: a mistake stays with the module, as one in a function does
+	const auto declaring = [](auto&& mistake) {
+		const IrModule module(nautilus_ir_module_create());
+		mistake(module);
+		CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_INVALID_ARGUMENT);
+		CHECK(add(module, "f", I64, {}) == nullptr);
+		CHECK(nautilus_ir_module_finish(module.get()) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	};
+	declaring([](const IrModule& m) { CHECK(add(m, "", I64, {}) == nullptr); });
+	declaring([](const IrModule& m) { CHECK(add(m, "f", I64, {}, 0, static_cast<NautilusLinkage>(7)) == nullptr); });
+	declaring([](const IrModule& m) { CHECK(add(m, "f", I64, {NAUTILUS_TYPE_VOID}) == nullptr); });
+	declaring([](const IrModule& m) {
+		CHECK(nautilus_ir_module_set_name(m.get(), str("")) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	});
+	CHECK(nautilus_ir_module_set_name(nullptr, str("m")) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	{
+		const IrModule module(nautilus_ir_module_create());
+		const auto b = add(module, "f", I64, {});
+		REQUIRE(b != nullptr);
+		nautilus_ir_build_ret(b, nautilus_ir_const_int(b, I64, 3));
+		CHECK(nautilus_ir_module_set_name(module.get(), str("named")) == NAUTILUS_OK);
+		CHECK(nautilus_ir_module_finish(module.get()) == NAUTILUS_OK);
+		CHECK(text(nautilus_ir_module_name(module.get())) == "named");
+	}
+
 	// the life of a module
 	const IrModule empty(nautilus_ir_module_create());
 	CHECK(nautilus_ir_functions(empty.get(), nullptr, 0) == 0);
@@ -495,6 +560,49 @@ TEST_CASE("C API: mistakes at the SSA level", "[c-api][ir]") {
 	CHECK(nautilus_ir_load("text", 4) == nullptr);
 	CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_INVALID_IMAGE);
 	CHECK(diagnostic().substr(0, 5) == "NIR-L");
+}
+
+namespace {
+int64_t hostCounter = 0;
+}
+
+// The constants of a bool, and the address of host memory by its address and of a null pointer.
+TEST_CASE("C API: bool constants and host pointers at the SSA level", "[c-api][ir]") {
+	const IrModule module(nautilus_ir_module_create());
+	{
+		// (x < y ? true : false) == true ? *&hostCounter + (null == null) : -1
+		const auto b = add(module, "f", I64, {I64, I64});
+		const auto less = nautilus_ir_build_compare(b, NAUTILUS_IR_CMP_LT, param(b, 0), param(b, 1));
+		const NautilusIrValue picked[] = {less, nautilus_ir_const_bool(b, true), nautilus_ir_const_bool(b, false)};
+		const auto flag = nautilus_ir_build_op(b, NAUTILUS_IR_OP_SELECT, 0, picked, 3);
+		const auto counter = nautilus_ir_build_pointer(b, nautilus_ir_address(&hostCounter));
+		const auto null = nautilus_ir_build_pointer(b, nautilus_ir_address(nullptr));
+		const auto isNull = nautilus_ir_build_compare(b, NAUTILUS_IR_CMP_EQ, null, nautilus_ir_build_pointer(b, {}));
+		const auto loaded = nautilus_ir_build_load(b, I64, counter);
+		const auto sum =
+		    binary(b, NAUTILUS_IR_OP_ADD, loaded, nautilus_ir_build_cast(b, NAUTILUS_IR_CAST_ZEXT, isNull, I64));
+		const NautilusIrValue result[] = {flag, sum, nautilus_ir_const_int(b, I64, -1)};
+		nautilus_ir_build_ret(b, nautilus_ir_build_op(b, NAUTILUS_IR_OP_SELECT, 0, result, 3));
+	}
+	INFO(lastError());
+	REQUIRE(nautilus_ir_module_finish(module.get()) == NAUTILUS_OK);
+	for (const auto* backend : backends()) {
+		DYNAMIC_SECTION(backend) {
+			const Engine engine(nautilus_engine_create(withOption("engine.backend", backend).get()));
+			const Executable executable(nautilus_ir_compile(engine.get(), module.get(), nullptr));
+			INFO(lastError());
+			REQUIRE(executable != nullptr);
+			NautilusScalar result;
+			hostCounter = 41;
+			REQUIRE(call(executable, "f", {nautilus_scalar_i64(1), nautilus_scalar_i64(2)}, result) == NAUTILUS_OK);
+			CHECK(result.as.i64 == 42);
+			hostCounter = std::numeric_limits<int64_t>::max() - 1; // the memory is read by every call
+			REQUIRE(call(executable, "f", {nautilus_scalar_i64(-5), nautilus_scalar_i64(-4)}, result) == NAUTILUS_OK);
+			CHECK(result.as.i64 == std::numeric_limits<int64_t>::max());
+			REQUIRE(call(executable, "f", {nautilus_scalar_i64(2), nautilus_scalar_i64(2)}, result) == NAUTILUS_OK);
+			CHECK(result.as.i64 == -1);
+		}
+	}
 }
 
 TEST_CASE("C API: calls and exceptions at the SSA level", "[c-api][ir]") {
@@ -760,6 +868,55 @@ TEST_CASE("C API: mistakes with a type of a plugin", "[c-api][ir]") {
 			CHECK(to[0] == 3);
 			CHECK(to[1] == 4);
 		}
+	}
+}
+
+// A value of a plugin's type without a C ABI cannot be handed to code that the module does not contain: a native
+// function, a function behind a pointer, or whoever gets the address of a function that takes one.
+TEST_CASE("C API: a value of a type of a plugin does not leave the module by value", "[c-api][ir]") {
+	const auto pair = nautilus_ir_extension_type(str("captest.pair"));
+	struct Case {
+		const char* name;
+		std::function<void(const IrModule&)> build;
+	};
+	const std::vector<Case> cases = {
+	    {"a native function",
+	     [&](const IrModule& m) {
+		     const auto target = symbol(sumPair);
+		     const auto callee =
+		         nautilus_ir_callee_native(m.get(), &target, nullptr, I64, &pair, 1, NAUTILUS_IR_ATTR_NO_UNWIND);
+		     const auto b = add(m, "f", I64, {PTR});
+		     const auto value = nautilus_ir_build_load(b, pair, param(b, 0));
+		     nautilus_ir_build_ret(b, nautilus_ir_build_call(b, callee, &value, 1, NautilusIrBlock {}));
+	     }},
+	    {"an indirect call",
+	     [&](const IrModule& m) {
+		     const auto callee =
+		         nautilus_ir_callee_native(m.get(), nullptr, nullptr, I64, &pair, 1, NAUTILUS_IR_ATTR_NO_UNWIND);
+		     const auto b = add(m, "f", I64, {PTR, PTR});
+		     const auto value = nautilus_ir_build_load(b, pair, param(b, 0));
+		     nautilus_ir_build_ret(
+		         b, nautilus_ir_build_call_indirect(b, callee, param(b, 1), &value, 1, NautilusIrBlock {}));
+	     }},
+	    {"the address of a function",
+	     [&](const IrModule& m) {
+		     const auto inner = add(m, "inner", pair, {pair}, NAUTILUS_IR_ATTR_NO_UNWIND, NAUTILUS_LINKAGE_INTERNAL);
+		     nautilus_ir_build_ret(inner, param(inner, 0));
+		     const auto b = add(m, "f", PTR, {});
+		     nautilus_ir_build_ret(b,
+		                           nautilus_ir_build_function_address(b, nautilus_ir_callee_internal(m.get(), inner)));
+	     }},
+	};
+	for (const auto& c : cases) {
+		CAPTURE(c.name);
+		const IrModule module(nautilus_ir_module_create());
+		c.build(module);
+		// the verifier stops it, so no backend has to refuse it while lowering
+		CHECK(nautilus_ir_module_finish(module.get()) == NAUTILUS_ERROR_VERIFICATION_FAILED);
+		CHECK(diagnostic() == "NIR-V035");
+		CHECK(lastError().find("a type without a C ABI") != std::string::npos);
+		const Engine engine(nautilus_engine_create(nullptr));
+		CHECK(nautilus_ir_compile(engine.get(), module.get(), nullptr) == nullptr);
 	}
 }
 

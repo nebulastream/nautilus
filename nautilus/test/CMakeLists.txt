@@ -168,6 +168,26 @@ if (ENABLE_TBC_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT (ENABLE_ADDRES
             ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:nautilus-no-executable-memory>")
 endif ()
 
+# The legs of CI that build nautilus-nir-run alone need the library for the tests above and below.
+if (TARGET nautilus-no-executable-memory AND TARGET nautilus-nir-run)
+    add_dependencies(nautilus-nir-run nautilus-no-executable-memory)
+endif ()
+
+# The backends that have nothing but native code where the system refuses executable memory: the compilation fails and
+# says so, or the first call does (mlir makes the code then; it called an address that was none).
+if (TARGET nautilus-no-executable-memory AND TARGET nautilus-nir-run)
+    foreach (backend asmjit mlir)
+        string(TOUPPER ${backend} BACKEND)
+        if (ENABLE_${BACKEND}_BACKEND)
+            add_test(NAME nir-run-${backend}-without-executable-memory
+                    COMMAND nautilus-nir-run --backend=${backend} ${CMAKE_CURRENT_SOURCE_DIR}/data/nir-run/loops.nir)
+            set_tests_properties(nir-run-${backend}-without-executable-memory PROPERTIES
+                    ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:nautilus-no-executable-memory>"
+                    PASS_REGULAR_EXPRESSION "asmjit: the JIT runtime refused the generated code|@consecutive: unexpected exception")
+        endif ()
+    endforeach ()
+endif ()
+
 
 # An installed Nautilus can be found, linked and run by another project. Not with a sanitizer, whose flags the project
 # would need too, and not in an interpreter-only build, where a division by zero is that of the host.

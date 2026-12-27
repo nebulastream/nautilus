@@ -29,6 +29,11 @@ PayloadResult NirBackend::compilePayload(const std::shared_ptr<const nir::Module
 	return {nullptr, "backend"};
 }
 
+std::vector<std::string> NirBackend::payloadDependence(const std::vector<void*>& addresses,
+                                                       const engine::Options&) const {
+	return std::vector<std::string>(addresses.size());
+}
+
 std::string NirBackend::payloadTarget(const engine::Options&) const {
 	return {};
 }

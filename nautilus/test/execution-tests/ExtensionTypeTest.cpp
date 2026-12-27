@@ -136,6 +136,13 @@ struct Plugin {
 		};
 		registry.registerOp(op);
 
+		// an expansion with a mistake: it leaves the high part of its result unset
+		op.name = "exttest.pair_add_low";
+		op.expand = [](ext::ExpandContext& c) {
+			c.setResult(0, c.emit(nir::Op::Add, TypeId::I64, 0, c.operand(0, 0), c.operand(1, 0)));
+		};
+		registry.registerOp(op);
+
 		// expansions only
 		op = {};
 		op.name = "exttest.pair_make";
@@ -497,6 +504,40 @@ func export @f : (ptr) -> i64 {
 		const auto legal = passes::legalizedFor(quads, target);
 		CHECK(legal != quads);
 		CHECK(passes::supportsExtensions(*legal, target));
+	}
+}
+
+// The plugin's mistake is reported with the operation's name instead of a module with a value that nothing defines;
+// without the expansions the same module runs through the fallback.
+TEST_CASE("extension types: an expansion that does not set its whole result is refused", "[extension]") {
+	const auto module = parseModule(R"(nir 1.0
+func export @f : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = exttest.pair_make %0, %1 : !exttest.pair
+  %3 = exttest.pair_add_low %2, %2 : !exttest.pair
+  %4 = exttest.pair_high %3 : i64
+  ret %4
+}
+)");
+	for (const char* name : {"tbc", "cpp", "asmjit", "mlir"}) {
+		const auto* backend = nirbackend::NirBackendRegistry::instance().find(name);
+		if (backend == nullptr) {
+			continue;
+		}
+		DYNAMIC_SECTION(name) {
+			engine::Options options;
+			options.setOption("tracing.verifyNir", true);
+			const DumpHandler dumps(options, "extension-type-test");
+			CHECK_THROWS_MATCHES(backend->compile(module, {dumps, options}), NotImplementedException,
+			                     Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring(
+			                         "the expansion of 'exttest.pair_add_low' does not set its result")));
+			options.setOption("ir.expandExtensions", false);
+			pairAddCalls = 0;
+			const auto executable = backend->compile(module, {dumps, options});
+			REQUIRE(executable != nullptr);
+			CHECK(executable->getInvocableMember<int64_t, int64_t, int64_t>("f")(3, 20) == 40);
+			CHECK(pairAddCalls == 1);
+		}
 	}
 }
 

@@ -8,6 +8,8 @@
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
 #include "nautilus/inline.hpp"
+#include "nautilus/nir/Artifact.hpp"
+#include <algorithm>
 #endif
 
 namespace nautilus::engine {
@@ -211,22 +213,92 @@ TEST_CASE("Inlining disabled path still executes correctly", "[inlining][unit]")
 }
 
 #if defined(__linux__) && defined(__x86_64__)
-// A native payload never holds bitcode of this process (07-serialization.md §2): a module that is compiled with
-// inlining is saved as an image, with the reason.
-TEST_CASE("A module with inlined calls has no native payload", "[inlining][payload]") {
+// Code with inlined calls is saved as a native payload (07-serialization.md §2.1): what the inlined functions refer to
+// is found by the name it was registered with, and the hash of the bitcode is in the payload.
+TEST_CASE("A module with inlined calls is saved with its native code", "[inlining][payload]") {
 	for (const bool inlining : {true, false}) {
 		CAPTURE(inlining);
-		auto engine = nautilus::testing::makeEngine("mlir", [inlining](engine::Options& opts) {
+		const auto configure = [inlining](engine::Options& opts) {
 			opts.setOption("mlir.enableMultithreading", false);
 			opts.setOption("mlir.inline_invoke_calls", inlining);
-			opts.setOption("engine.pointers.buildId", true); // the image is portable, so only inlining is in the way
-		});
+			opts.setOption("engine.pointers.buildId", true);
+		};
+		auto engine = nautilus::testing::makeEngine("mlir", configure);
 		auto module = engine.createModule();
-		module.registerFunction("f", simpleDirectCall);
+		module.registerFunction("direct", simpleDirectCall);
+		module.registerFunction("nested", directCallWithNestedCalls);
+		module.registerFunction("complex", directCallComplexFunction);
+		module.registerFunction("loop", loopDirectCall2);
+		module.registerFunction("count", callCountFuncCall);
 		const auto saved = saveArtifact(module.compile());
-		CHECK(saved.ineligibleReason == (inlining ? "inlining" : ""));
-		auto loaded = loadModule(engine, saved.bytes);
-		CHECK(loaded.getFunction<int32_t(int32_t, int32_t)>("f")(10, 10) == 20);
+		INFO(saved.ineligibleReason);
+		REQUIRE(saved.hasPayload());
+		const auto artifact = nir::readArtifact(saved.bytes);
+		REQUIRE(artifact.error.empty());
+		REQUIRE(artifact.artifact->payloads.size() == 1);
+		const auto& payload = artifact.artifact->payloads[0];
+		CHECK(payload.inlinedBitcode.has_value() == inlining);
+		// `add` and the like are in the code, not called; `countFuncCall` has no bitcode and stays a pointer
+		const auto pointers = std::count_if(payload.imports.begin(), payload.imports.end(),
+		                                    [](const auto& import) { return import.cls == nir::ImportClass::Pointer; });
+		if (inlining) {
+			CHECK(pointers == 1);
+		} else {
+			CHECK(pointers > 1);
+		}
+		for (const auto& import : payload.imports) {
+			CHECK(import.symbol.find("0x") == std::string::npos); // no address of this process
+		}
+
+		auto other = nautilus::testing::makeEngine("mlir", configure);
+		auto loaded = loadModule(other, saved.bytes);
+		const auto* used = loaded.getStatistics()->find("artifact.payload");
+		const auto* rejected = loaded.getStatistics()->find("cache.payloadRejected");
+		INFO((rejected != nullptr ? std::get<std::string>(*rejected) : std::string()));
+		REQUIRE(used != nullptr);
+		CHECK(std::get<int64_t>(*used) == 1);
+		CHECK(loaded.getFunction<int32_t(int32_t, int32_t)>("direct")(10, 10) == 20);
+		CHECK(loaded.getFunction<int32_t(int32_t, int32_t)>("nested")(10, 10) == 20);
+		CHECK(loaded.getFunction<int32_t(int32_t, int32_t)>("complex")(100, 100) == 1);
+		CHECK(loaded.getFunction<int32_t(int32_t)>("loop")(10) == 420);
+		// a function with state: the inlined code and the code of the application use the same counter
+		const auto before = loaded.getFunction<int32_t(bool)>("count")(true);
+		CHECK(loaded.getFunction<int32_t(bool)>("count")(false) == before + 1);
+
+		// code that was compiled with the other setting is not used: it would call what this process inlines
+		auto mismatched = nautilus::testing::makeEngine("mlir", [inlining](engine::Options& opts) {
+			opts.setOption("mlir.enableMultithreading", false);
+			opts.setOption("mlir.inline_invoke_calls", !inlining);
+			opts.setOption("engine.pointers.buildId", true);
+		});
+		auto recompiled = loadModule(mismatched, saved.bytes);
+		CHECK(recompiled.getFunction<int32_t(int32_t, int32_t)>("direct")(10, 10) == 20);
+	}
+}
+
+TEST_CASE("The identity of an inlined function is that of its bitcode", "[inlining][payload]") {
+	const auto& identity = nautilus::compiler::mlir::getLLVMBackendHooks().codeIdentity;
+	REQUIRE(static_cast<bool>(identity));
+	int local = 0;
+	CHECK_FALSE(identity(&local).has_value());
+	const auto ofAdd = identity(reinterpret_cast<void*>(&add));
+	const auto ofSub = identity(reinterpret_cast<void*>(&sub));
+	const auto ofBoth = identity(reinterpret_cast<void*>(&addAndSub));
+	REQUIRE(ofAdd.has_value());
+	REQUIRE(ofSub.has_value());
+	REQUIRE(ofBoth.has_value());
+	CHECK(*ofAdd != *ofSub);
+	CHECK(*ofBoth != *ofAdd);
+	CHECK(*ofAdd == *identity(reinterpret_cast<void*>(&add)));
+	// no address of this process is in it
+	CHECK(ofAdd->find("0x") == std::string::npos);
+
+	const auto& registry = InlineFunctionRegistry::instance();
+	const auto& hooks = nautilus::compiler::mlir::getLLVMBackendHooks();
+	for (const auto& [name, address] : registry.getSymbolTable()) {
+		const auto found = hooks.symbolName(address);
+		REQUIRE(found.has_value());
+		CHECK(hooks.symbolAddress(*found) == address);
 	}
 }
 #endif

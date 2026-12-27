@@ -1,10 +1,16 @@
 #include "ExecutionTest.hpp"
+#include "TemporaryDirectory.hpp"
 #include "catch2/catch_test_macros.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/function.hpp"
 #include <atomic>
 #include <catch2/catch_all.hpp>
+#include <cstdlib>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <sys/stat.h>
 #include <thread>
 #include <vector>
 
@@ -221,6 +227,148 @@ TEST_CASE("Module Single Function Test") {
 	auto fn = compiled.getFunction<int32_t(int32_t)>("add_one");
 	REQUIRE(fn(5) == 6);
 }
+
+// A function is found under exactly the name it was registered with, whatever a backend can use as a symbol.
+TEST_CASE("Module Function Names Test") {
+	const std::vector<std::string> names = {"a b",    "1abc",   "main",      "int",   "\xc3\xbcn\xc3\xaf",  "execute",
+	                                        "printf", "malloc", "add(one)!", "a.b$c", std::string(300, 'n')};
+	nautilus::testing::forEachBackend(
+	    [&](engine::NautilusEngine& engine) {
+		    auto module = engine.createModule();
+		    int32_t offset = 0;
+		    for (const auto& name : names) {
+			    ++offset;
+			    module.registerFunction<val<int32_t>(val<int32_t>)>(name,
+			                                                        [offset](val<int32_t> x) { return x + offset; });
+		    }
+		    auto compiled = module.compile();
+		    offset = 0;
+		    for (const auto& name : names) {
+			    CAPTURE(name);
+			    REQUIRE(compiled.getFunction<int32_t(int32_t)>(name)(100) == 100 + ++offset);
+		    }
+	    },
+	    true);
+}
+
+// A function that the module does not have: an exception when it is asked for or when it is first called, on every
+// backend. asmjit handed out a null pointer for it and mlir an address that is none, and the call crashed.
+TEST_CASE("Module Unknown Function Test") {
+	nautilus::testing::forEachBackend(
+	    [](engine::NautilusEngine& engine) {
+		    auto module = engine.createModule();
+		    module.registerFunction("add_one", addOne);
+		    auto compiled = module.compile();
+		    for (const char* name : {"add_two", "ADD_ONE", "add_one ", ""}) {
+			    CAPTURE(name);
+			    REQUIRE_THROWS(compiled.getFunction<int32_t(int32_t)>(name)(1));
+		    }
+		    REQUIRE(compiled.getFunction<int32_t(int32_t)>("add_one")(1) == 2);
+	    },
+	    true);
+}
+
+// A function without a name could be registered, and on the `mlir` backend calling it crashed.
+TEST_CASE("Module Function Without A Name Test") {
+	for (const bool compilation : {false, true}) {
+#ifndef ENABLE_TRACING
+		if (compilation) {
+			continue;
+		}
+#endif
+		engine::Options options;
+		options.setOption("engine.Compilation", compilation);
+		auto engine = engine::NautilusEngine(options);
+		auto module = engine.createModule();
+		REQUIRE_THROWS_WITH(module.registerFunction("", addOne), Catch::Matchers::ContainsSubstring("needs a name"));
+		REQUIRE_THROWS_AS(module.registerFunction<val<int32_t>(val<int32_t>)>("", [](val<int32_t> x) { return x; }),
+		                  std::invalid_argument);
+		// the module is as it was
+		module.registerFunction("add_one", addOne);
+		REQUIRE(module.compile().getFunction<int32_t(int32_t)>("add_one")(1) == 2);
+	}
+}
+
+#ifdef ENABLE_C_BACKEND
+// The cpp backend writes the name into an assembler label of the source, and refuses what it cannot write there.
+TEST_CASE("Module Function Names The cpp Backend Refuses Test") {
+	for (const char* name : {"quo\"te", "back\\slash", "new\nline"}) {
+		CAPTURE(name);
+		engine::Options options;
+		options.setOption("engine.backend", std::string("cpp"));
+		auto engine = engine::NautilusEngine(options);
+		auto module = engine.createModule();
+		module.registerFunction(name, addOne);
+		REQUIRE_THROWS_WITH(module.compile(), Catch::Matchers::ContainsSubstring("a function name with a quote"));
+	}
+}
+
+namespace {
+
+/// Puts a directory first in PATH while it lives.
+class PathGuard {
+public:
+	explicit PathGuard(const std::string& directory) {
+		const char* path = std::getenv("PATH");
+		previous_ = path != nullptr ? path : "";
+		::setenv("PATH", (directory + (previous_.empty() ? "" : ":" + previous_)).c_str(), 1);
+	}
+	/// Only `directory`.
+	PathGuard(const std::string& directory, bool) {
+		const char* path = std::getenv("PATH");
+		previous_ = path != nullptr ? path : "";
+		::setenv("PATH", directory.c_str(), 1);
+	}
+	~PathGuard() {
+		::setenv("PATH", previous_.c_str(), 1);
+	}
+
+private:
+	std::string previous_;
+};
+
+} // namespace
+
+// The cpp backend runs the `cc` of PATH: one that fails, and none at all, fail the compilation with what happened.
+TEST_CASE("Module The cpp Backend Reports A Failing Compiler Test") {
+	const testing::TemporaryDirectory directory;
+	const auto compile = [] {
+		engine::Options options;
+		options.setOption("engine.backend", std::string("cpp"));
+		auto engine = engine::NautilusEngine(options);
+		auto module = engine.createModule();
+		module.registerFunction("add_one", addOne);
+		return module.compile().getFunction<int32_t(int32_t)>("add_one")(1);
+	};
+	SECTION("a compiler that reports an error") {
+		const auto compiler = directory.path() + "/cc";
+		{
+			std::ofstream script(compiler);
+			script << "#!/bin/sh\necho 'error: the disk is on fire'\necho 'and more on stderr' >&2\nexit 3\n";
+		}
+		REQUIRE(::chmod(compiler.c_str(), 0755) == 0);
+		const PathGuard path(directory.path());
+		REQUIRE_THROWS_WITH(compile(), Catch::Matchers::ContainsSubstring("the disk is on fire") &&
+		                                   Catch::Matchers::ContainsSubstring("and more on stderr"));
+	}
+	SECTION("a compiler that is killed") {
+		const auto compiler = directory.path() + "/cc";
+		{
+			std::ofstream script(compiler);
+			script << "#!/bin/sh\nkill -KILL $$\n";
+		}
+		REQUIRE(::chmod(compiler.c_str(), 0755) == 0);
+		const PathGuard path(directory.path());
+		REQUIRE_THROWS(compile());
+	}
+	SECTION("no compiler") {
+		const PathGuard path(directory.path(), true);
+		REQUIRE_THROWS_WITH(compile(), Catch::Matchers::ContainsSubstring("cannot start the compiler 'cc'"));
+	}
+	// and the engine compiles again with the compiler back
+	REQUIRE(compile() == 2);
+}
+#endif
 
 TEST_CASE("Module Interpreter Test") {
 	engine::Options options;

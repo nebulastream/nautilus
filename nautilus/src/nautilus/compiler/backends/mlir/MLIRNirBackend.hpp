@@ -25,6 +25,8 @@ public:
 	[[nodiscard]] nirbackend::PayloadResult compilePayload(const std::shared_ptr<const nir::Module>& module,
 	                                                       const nirbackend::CompileContext& context) const override;
 	[[nodiscard]] std::string payloadTarget(const engine::Options& options) const override;
+	[[nodiscard]] std::vector<std::string> payloadDependence(const std::vector<void*>& addresses,
+	                                                         const engine::Options& options) const override;
 	[[nodiscard]] nirbackend::LoadedPayload loadPayload(const std::shared_ptr<const nir::Module>& module,
 	                                                    const nir::NativePayload& payload,
 	                                                    const nirbackend::CompileContext& context) const override;

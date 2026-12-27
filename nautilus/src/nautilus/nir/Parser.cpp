@@ -1025,9 +1025,11 @@ private:
 		if (body.rfind("nan(", 0) == 0) {
 			std::string inner = body.substr(4, body.size() - 5);
 			uint64_t v = 0;
-			if (inner.rfind("0x", 0) != 0 ||
-			    std::from_chars(inner.data() + 2, inner.data() + inner.size(), v, 16).ec != std::errc() || v == 0 ||
-			    v >= (1ull << mantissa)) {
+			const char* const end = inner.data() + inner.size();
+			// the whole significand or nothing: from_chars stops at the first character that is not a digit
+			const auto digits = inner.rfind("0x", 0) == 0 ? std::from_chars(inner.data() + 2, end, v, 16)
+			                                              : std::from_chars_result {end, std::errc::invalid_argument};
+			if (digits.ec != std::errc() || digits.ptr != end || v == 0 || v >= (1ull << mantissa)) {
 				fail(DiagCode::P006, t, "nan(0x...) needs a non-zero significand that fits the type");
 			}
 			return signBit | expAll | v;
