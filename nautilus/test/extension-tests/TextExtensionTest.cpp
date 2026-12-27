@@ -159,6 +159,45 @@ TEST_CASE("the flags of an extension instruction are one byte", "[text][extensio
 	CHECK(parseError(withFlags("256")) == "NIR-P002 at 4:25: flags are one byte");
 }
 
+TEST_CASE("an immediate of an extension instruction has 32 bits", "[text][extension]") {
+	Fixture fixture;
+	const auto withImmediates = [](const std::string& field, const std::string& listed) {
+		return "nir 1.0\nfunc export @f : (i64) -> i64 {\n^b0(%0: i64):\n  %1 = test.splat %0, " + field +
+		       " : i64\n  %2 = test.shuffle [%0, " + listed + ", %1, i64] : i64\n  ret %2\n}\n";
+	};
+	const auto ok = parse(withImmediates("4294967295", "4294967295"));
+	INFO((ok.error ? ok.error->str() : std::string()));
+	REQUIRE(ok.ok());
+	CHECK(print(*ok.module).find("test.splat %0, 4294967295") != std::string::npos);
+	const std::string error = ": a number below 4294967296 is expected";
+	CHECK(parseError(withImmediates("4294967296", "0")) == "NIR-P002 at 4:23" + error);
+	CHECK(parseError(withImmediates("0", "0x100000003")) == "NIR-P002 at 5:26" + error);
+}
+
+TEST_CASE("a plugin can have a name that begins like a core instruction", "[text][extension]") {
+	ExtOpInfo info;
+	info.name = "remote.send";
+	info.shape.a = FieldKind::Value;
+	info.sig.operands = 1;
+	info.sig.result = TypeId::I64;
+	info.expand = [](ext::ExpandContext&) {
+	};
+	ExtensionRegistryTestAccess::reset();
+	ExtensionRegistry::instance().registerOp(info);
+	const std::string text = "nir 1.0\n"
+	                         "extension \"remote.send@1\"\n"
+	                         "\n"
+	                         "func export @f : (i64) -> i64 {\n"
+	                         "^b0(%0: i64):\n"
+	                         "  %1 = remote.send %0 : i64\n"
+	                         "  ret %1\n"
+	                         "}\n";
+	const auto r = parse(text);
+	INFO((r.error ? r.error->str() : std::string()));
+	REQUIRE(r.ok());
+	CHECK(print(*r.module) == text);
+}
+
 TEST_CASE("a pointer in the payload of an extension instruction round-trips", "[text][extension]") {
 	Fixture fixture;
 	ExtOpInfo info;
