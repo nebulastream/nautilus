@@ -7,6 +7,7 @@
 #include "nautilus/Symbols.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/data.hpp"
+#include "nautilus/nautilus_function.hpp"
 #include "nautilus/nir/Artifact.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_memcpy.hpp"
@@ -58,6 +59,13 @@ val<int64_t> throwsPastGuard(val<int64_t> x) {
 	val<Guard> guard;
 	guard.set(&Guard::value, x);
 	return invoke(artifactThrow, x) + guard.get(&Guard::value);
+}
+
+auto guardedCallee = NautilusFunction {"guardedCallee", throwsPastGuard};
+
+/// Nothing to clean up here, so the call is a plain call that the MLIR inliner replaces by the callee.
+val<int64_t> callsGuardedCallee(val<int64_t> x) {
+	return guardedCallee(x);
 }
 
 val<int64_t> divides(val<int64_t> a, val<int64_t> b) {
@@ -151,6 +159,26 @@ TEST_CASE("Artifacts: the payload is linked instead of compiled", "[artifact][pa
 			}
 		}
 	}
+}
+
+// The MLIR inliner moves the landing pad of `guardedCallee` into `callsGuardedCallee`, which has none of its own, and
+// erases the callee, the only function that named the personality routine. The caller must then get the personality
+// of a payload (`nautilus_rt_personality`), not `__gxx_personality_v0`, which a persistable module does not declare:
+// translating a reference to it crashed `saveArtifact`.
+TEST_CASE("Artifacts: a landing pad that only inlining brings into a function", "[artifact][payload]") {
+	NautilusEngine engine(optionsFor("tbc"));
+	auto module = engine.createModule();
+	module.registerFunction("outer", callsGuardedCallee);
+	const auto saved = saveArtifact(module.compile());
+	INFO(saved.ineligibleReason);
+	REQUIRE(saved.hasPayload());
+	NautilusEngine receiver(optionsFor("mlir"));
+	auto loaded = loadModule(receiver, saved.bytes);
+	CHECK(statistic(loaded, "artifact.payload") == "1");
+	auto outer = loaded.getFunction<int64_t(int64_t)>("outer");
+	CHECK(outer(4) == 8);
+	CHECK_THROWS_AS(outer(-1), std::runtime_error);
+	CHECK(liveGuards == 0); // the destructor ran in the inlined landing pad
 }
 
 TEST_CASE("Artifacts: a payload is placed like compiled code", "[artifact][payload]") {

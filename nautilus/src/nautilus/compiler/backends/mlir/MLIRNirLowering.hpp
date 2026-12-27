@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/compiler/backends/mlir/ExceptionPersonality.hpp"
 #include "nautilus/compiler/backends/mlir/intrinsics/MLIRBackendIntrinsic.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
 #include "nautilus/nir/Artifact.hpp"
@@ -59,8 +60,6 @@ enum class NirLinkage {
 	Persistable,
 };
 
-/// The personality routine of a persistable module.
-constexpr const char* PAYLOAD_PERSONALITY = "nautilus_rt_personality";
 constexpr const char* PAYLOAD_THROW_ARITH = "nautilus_rt_throw_arith";
 
 /// What the lowering needs to point DWARF at the text form of the module (D14). The text is written to `sourceFile` by
