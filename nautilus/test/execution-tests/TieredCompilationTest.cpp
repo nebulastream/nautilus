@@ -515,6 +515,61 @@ TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Rejects An Entry Without A Valu
 	REQUIRE_THROWS(NautilusEngine(Options()));
 }
 
+TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Rejects An Entry Without A Key") {
+	for (const char* text : {"=x", " = x", "dump.all=true;=1"}) {
+		CAPTURE(text);
+		const NautilusOptionsGuard guard(text);
+		REQUIRE_THROWS_WITH(NautilusEngine(Options()), Catch::Matchers::ContainsSubstring("is not key=value"));
+	}
+}
+
+TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Ignores The Spaces Around Keys And Values") {
+	const NautilusOptionsGuard guard(" dump.all = true ; ir.maxPipelineIterations =7;\tcustom.name = a b ");
+	auto engine = NautilusEngine(Options());
+	const auto module = engine.createModule();
+	const auto& applied = module.getOptions();
+	REQUIRE(applied.getOptionOrDefault("dump.all", false) == true);
+	REQUIRE(applied.getOptionOrDefault("ir.maxPipelineIterations", 0) == 7);
+	REQUIRE(applied.getOptionOrDefault<std::string>("custom.name", "") == "a b");
+}
+
+// An option of docs/options.md has a type. A value of another one used to be stored as what it looked like, a double or
+// a string, and the option then silently kept its default.
+TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Reads A Registered Option As Its Type") {
+	for (const char* text :
+	     {"dump.all=TRUE", "dump.all=1", "dump.all=", "ir.maxPipelineIterations=+7", "ir.maxPipelineIterations=0x10",
+	      "ir.maxPipelineIterations=7.5", "ir.maxPipelineIterations=", "ir.maxPipelineIterations=seven",
+	      "ir.maxPipelineIterations=2147483648", "ir.maxPipelineIterations=-2147483649",
+	      "ir.maxPipelineIterations=99999999999999999999", "engine.diagnostics=loud"}) {
+		CAPTURE(text);
+		const NautilusOptionsGuard guard(text);
+		REQUIRE_THROWS_WITH(NautilusEngine(Options()), Catch::Matchers::ContainsSubstring("does not accept"));
+	}
+	const NautilusOptionsGuard guard("ir.maxPipelineIterations=2147483647;engine.diagnostics=json;dump.all=false");
+	auto engine = NautilusEngine(Options());
+	const auto module = engine.createModule();
+	const auto& applied = module.getOptions();
+	REQUIRE(applied.getOptionOrDefault("ir.maxPipelineIterations", 0) == 2147483647);
+	REQUIRE(applied.getOptionOrDefault<std::string>("engine.diagnostics", "") == "json");
+	REQUIRE(applied.getOptionOrDefault("dump.all", true) == false);
+}
+
+// An option that the registry does not know belongs to the application: its type is what the text looks like.
+TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Guesses The Type Of An Unregistered Option") {
+	const NautilusOptionsGuard guard(
+	    "custom.empty=;custom.pair=b=c;custom.wide=4294967296;custom.twice=1;custom.twice=2;"
+	    "custom.flag=TRUE;custom.exp=1e3");
+	auto engine = NautilusEngine(Options());
+	const auto module = engine.createModule();
+	const auto& applied = module.getOptions();
+	REQUIRE(applied.getOptionOrDefault<std::string>("custom.empty", "unset") == "");
+	REQUIRE(applied.getOptionOrDefault<std::string>("custom.pair", "") == "b=c"); // the first `=` separates
+	REQUIRE(applied.getOptionOrDefault("custom.wide", 0.0) == 4294967296.0);      // too wide for an int
+	REQUIRE(applied.getOptionOrDefault("custom.twice", 0) == 2);                  // the last entry wins
+	REQUIRE(applied.getOptionOrDefault<std::string>("custom.flag", "") == "TRUE");
+	REQUIRE(applied.getOptionOrDefault("custom.exp", 0.0) == 1000.0);
+}
+
 #if defined(ENABLE_TRACING) && defined(ENABLE_MLIR_BACKEND) && defined(ENABLE_ASMJIT_BACKEND)
 TEST_CASE("Tiered Compilation - NAUTILUS_OPTIONS Replaces The Selected Backend") {
 	// The environment wins over the application's own choice, so a workload can

@@ -18,6 +18,7 @@
 #include <catch2/catch_all.hpp>
 #include <fcntl.h>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <sys/file.h>
 #include <sys/mount.h>
@@ -216,6 +217,27 @@ TEST_CASE("L0: the number and the size of the entries are bounded", "[cache][l0]
 	CHECK(statistic(cached.compile("", sample(traces, 2)), "cache.level") == "L0");
 	CHECK(statistic(cached.compile("", sample(traces, 3)), "cache.level") == "miss");
 	CHECK(call(b, 1) == 8); // evicted, and still in use
+}
+
+// A size or a time below zero is a mistake, and not a very large unsigned number.
+TEST_CASE("Options: a bound must not be negative", "[cache][options]") {
+	for (const char* name :
+	     {"engine.cache.memoryEntries", "engine.cache.memoryBytes", "engine.cache.waitMs", "engine.cache.maxBytes"}) {
+		CAPTURE(name);
+		for (const int value : {-1, std::numeric_limits<int>::min()}) {
+			auto options = optionsFor(backends().front());
+			options.setOption(name, value);
+			CHECK_THROWS_WITH(cache::createCompiler(options),
+			                  Catch::Matchers::ContainsSubstring(std::string(name) + " must not be negative"));
+		}
+		// the largest value of an option is a bound like any other
+		auto options = optionsFor(backends().front());
+		options.setOption(name, std::numeric_limits<int>::max());
+		std::atomic<int> traces {0};
+		CachedEngine cached(options);
+		auto module = cached.compile("", sample(traces));
+		CHECK(call(module, 1) == 8);
+	}
 }
 
 TEST_CASE("L0: it can be turned off", "[cache][l0]") {

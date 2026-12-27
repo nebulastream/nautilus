@@ -16,7 +16,9 @@ TEST_CASE("DumpHelperFolderCreationNoDumpToFile") {
 	}
 
 	nautilus::engine::Options options;
-	options.setOption("dump.toFile", false);
+	// every dump is on, so only `dump.file` keeps the folder from being made
+	options.setOption("dump.all", true);
+	options.setOption("dump.file", false);
 	const compiler::DumpHandler dumpHandler(options, folderName);
 	dumpHandler.dump("after_nir_tracing", "trace", []() { return "Some fancy text"; });
 	dumpHandler.dump("after_nir_conversion", "trace", []() { return "Some fancy text"; });

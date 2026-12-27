@@ -1,6 +1,7 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/JITCompiler.hpp"
 #include "nautilus/common/Arena.hpp"
+#include "nautilus/common/OptionRegistry.hpp"
 #include "nautilus/compiler/EnvironmentOptions.hpp"
 #include "nautilus/compiler/RemovedOptions.hpp"
 #include "nautilus/compiler/TieredCompiler.hpp"
@@ -8,12 +9,51 @@
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/link/ModuleRegistry.hpp"
 #include "nautilus/logging.hpp"
+#include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
 namespace nautilus::engine {
+
+namespace {
+
+std::string_view trimmed(std::string_view text) {
+	const auto first = text.find_first_not_of(" \t");
+	if (first == std::string_view::npos) {
+		return {};
+	}
+	return text.substr(first, text.find_last_not_of(" \t") - first + 1);
+}
+
+/// A value of an option that the registry knows is read as the option's type, so that `+7`, `0x10`, `TRUE` or a
+/// number too large for the option are errors and not a value of another type, which the option would then ignore.
+void setRegisteredOption(Options& result, const OptionSpec& spec, const std::string& key, std::string_view value) {
+	nautilus::OptionValue parsed;
+	try {
+		parsed = parseOptionValue(spec, value);
+	} catch (const std::invalid_argument& e) {
+		throw RuntimeException("NAUTILUS_OPTIONS: " + std::string(e.what()));
+	}
+	if (const auto* integer = std::get_if<int64_t>(&parsed)) {
+		if (*integer < std::numeric_limits<int>::min() || *integer > std::numeric_limits<int>::max()) {
+			throw RuntimeException("NAUTILUS_OPTIONS: option " + key + " does not accept '" + std::string(value) +
+			                       "': an integer option holds 32 bits");
+		}
+		result.setOption(key, static_cast<int>(*integer));
+	} else if (const auto* flag = std::get_if<bool>(&parsed)) {
+		result.setOption(key, *flag);
+	} else if (const auto* decimal = std::get_if<double>(&parsed)) {
+		result.setOption(key, *decimal);
+	} else {
+		result.setOption(key, std::get<std::string>(parsed));
+	}
+}
+
+} // namespace
 
 Options applyEnvironmentOptions(const Options& options) {
 	const char* overrides = std::getenv("NAUTILUS_OPTIONS");
@@ -24,17 +64,24 @@ Options applyEnvironmentOptions(const Options& options) {
 	std::string_view rest(overrides);
 	while (!rest.empty()) {
 		const auto end = rest.find(';');
-		const auto entry = rest.substr(0, end);
+		const auto entry = trimmed(rest.substr(0, end));
 		rest = end == std::string_view::npos ? std::string_view {} : rest.substr(end + 1);
 		if (entry.empty()) {
 			continue;
 		}
 		const auto separator = entry.find('=');
-		if (separator == std::string_view::npos || separator == 0) {
+		const auto key = std::string(trimmed(entry.substr(0, separator)));
+		if (separator == std::string_view::npos || key.empty()) {
 			throw RuntimeException("NAUTILUS_OPTIONS entry '" + std::string(entry) + "' is not key=value");
 		}
-		const auto key = std::string(entry.substr(0, separator));
-		const auto value = std::string(entry.substr(separator + 1));
+		const auto value = std::string(trimmed(entry.substr(separator + 1)));
+		const auto& registry = optionRegistry();
+		const auto spec = std::find_if(registry.begin(), registry.end(), [&](const auto& s) { return s.name == key; });
+		if (spec != registry.end()) {
+			setRegisteredOption(result, *spec, key, value);
+			continue;
+		}
+		// An option of the application or of a plugin outside the registry: its type is the one the text looks like.
 		int integer = 0;
 		const auto [integerEnd, integerError] = std::from_chars(value.data(), value.data() + value.size(), integer);
 		char* decimalEnd = nullptr;

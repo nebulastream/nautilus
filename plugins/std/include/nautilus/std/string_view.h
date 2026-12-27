@@ -2,6 +2,7 @@
 
 #include "nautilus/val_ptr.hpp"
 #include <string_view>
+#include <utility>
 
 namespace nautilus {
 
@@ -18,26 +19,50 @@ public:
 	using pointer = typename base_type::pointer;
 	using const_pointer = typename base_type::const_pointer;
 
+	// The view lives on the heap of the compiled code, as a val<std::string> does: it is made when the code runs, not
+	// when it is traced, and it belongs to this val.
 	val() : data_ptr(nullptr) {
-		auto string_vew = new std::basic_string_view<CharT, Traits>();
-		data_ptr = val<base_type*>(string_vew);
+		data_ptr = invoke(+[]() -> base_type* { return new base_type(); });
 	}
 
 	val(const val<const CharT*>& s, const val<size_type>& count) : data_ptr(nullptr) {
-		// call new on val<base_type *>
-		auto raw_s = details::RawValueResolver<const CharT*>::getRawValue(s);
-		auto raw_count = details::RawValueResolver<size_type>::getRawValue(count);
-		auto string_vew = new std::basic_string_view<CharT, Traits>(raw_s, raw_count);
-		data_ptr = val<base_type*>(string_vew);
+		data_ptr = invoke(+[](const CharT* s, size_type count) -> base_type* { return new base_type(s, count); }, s, count);
 	}
 
 	val(const val<const CharT*>& s) : data_ptr(nullptr) {
-		// call new on val<base_type *>
-		// auto raw_s = details::RawValueResolver<typename
-		// std::remove_cvref_t<decltype((s))>::raw_type>::getRawValue(s); auto string_vew = new
-		// std::basic_string_view<CharT, Traits>(raw_s);
-		auto ptr = invoke(+[](const CharT* s) -> auto { return new std::basic_string_view<CharT, Traits>(s); }, s);
-		data_ptr = val<base_type*>(ptr);
+		data_ptr = invoke(+[](const CharT* s) -> base_type* { return new base_type(s); }, s);
+	}
+
+	/// A copy is another view of the same characters.
+	val(const val& other) : data_ptr(nullptr) {
+		data_ptr = invoke(
+		    +[](base_type* other) -> base_type* { return other != nullptr ? new base_type(*other) : nullptr; },
+		    other.data_ptr);
+	}
+
+	val(val&& other) : data_ptr(other.data_ptr) {
+		other.data_ptr = nullptr;
+	}
+
+	val& operator=(const val& other) {
+		invoke(
+		    +[](base_type* ptr, base_type* other) noexcept -> void {
+			    if (ptr != nullptr && other != nullptr) {
+				    *ptr = *other;
+			    }
+		    },
+		    data_ptr, other.data_ptr);
+		return *this;
+	}
+
+	/// Takes the view of `other`, which destroys the one this val had.
+	val& operator=(val&& other) {
+		std::swap(data_ptr, other.data_ptr);
+		return *this;
+	}
+
+	~val() {
+		invoke(+[](base_type* ptr) noexcept -> void { delete ptr; }, data_ptr);
 	}
 
 	val<const_iterator> begin() const {

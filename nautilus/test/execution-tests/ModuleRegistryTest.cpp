@@ -4,6 +4,7 @@
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 
 // The module registry and the import slots (docs/plans/nautilus-0.4/13-nir-spec.md §4.4, plan M4.6) without an engine:
@@ -218,6 +219,64 @@ TEST_CASE("Registry - an export has to give the guarantees an import assumes") {
 		auto importer = registry->begin("a");
 		REQUIRE_NOTHROW(importer->link(std::vector {importOf("lib.math", "hash", i64ToI64, nir::AttrDeclared)}));
 	}
+}
+
+namespace {
+
+/// An executable that has code for no function: an exporter that still runs interpreted.
+class NoEntryExecutable : public compiler::Executable {
+public:
+	explicit NoEntryExecutable(bool throws) : throws_(throws) {
+	}
+	void* getInvocableFunctionPtr(const std::string& name) override {
+		if (throws_) {
+			throw std::runtime_error("no function " + name);
+		}
+		return nullptr;
+	}
+	bool hasInvocableFunctionPtr() override {
+		return false;
+	}
+
+private:
+	bool throws_;
+};
+
+} // namespace
+
+TEST_CASE("Registry - an import needs a native entry point of its exporter") {
+	auto registry = std::make_shared<ModuleRegistry>();
+	const bool throws = GENERATE(false, true);
+	CAPTURE(throws);
+	auto exporterHandle = registry->begin("lib.interpreted");
+	auto exporter = std::make_shared<ModuleState>();
+	SECTION("an executable without the function") {
+		exporter->executable = std::make_shared<NoEntryExecutable>(throws);
+	}
+	SECTION("no executable at all") {
+	}
+	exporterHandle->publish(exporter, {ExportInfo {"hash", i64ToI64, 0}});
+
+	auto importer = registry->begin("a");
+	REQUIRE_THROWS_WITH(importer->link(std::vector {importOf("lib.interpreted")}),
+	                    Catch::Matchers::ContainsSubstring("has no native entry point for it yet"));
+	// the importer is as it was, and links once the exporter has code
+	REQUIRE(importer->stage() == ModuleStage::Built);
+	exporter->executable = std::make_shared<FakeExecutable>(reinterpret_cast<void*>(&entryA));
+	REQUIRE_NOTHROW(importer->link(std::vector {importOf("lib.interpreted")}));
+	REQUIRE(importer->stage() == ModuleStage::Linked);
+}
+
+TEST_CASE("Registry - a module links in the stage built only") {
+	auto registry = std::make_shared<ModuleRegistry>();
+	auto exporter = compiledModule(*registry, "lib.math", reinterpret_cast<void*>(&entryA));
+	auto importer = registry->begin("a");
+	REQUIRE_NOTHROW(importer->link(std::vector {importOf("lib.math")}));
+	REQUIRE_THROWS_WITH(importer->link(std::vector {importOf("lib.math")}),
+	                    Catch::Matchers::ContainsSubstring("cannot be linked"));
+	auto state = stateOf(reinterpret_cast<void*>(&entryB));
+	importer->publish(state, {});
+	REQUIRE_THROWS_WITH(importer->link({}), Catch::Matchers::ContainsSubstring("cannot be linked"));
 }
 
 TEST_CASE("Registry - the import graph is acyclic") {
