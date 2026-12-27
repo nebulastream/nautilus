@@ -2,13 +2,18 @@ name: Deploy benchmark UI
 
 # Publishes tools/benchmark-ui onto the `pages` branch next to the benchmark
 # data written by benchmark-action/github-action-benchmark (benchmark.yml).
-# The UI reads dev/bench/data.js at runtime, so it only needs redeploying when
-# the UI itself changes — benchmark runs keep updating data.js independently.
+# The UI reads the data.js files at runtime, so it only needs redeploying when
+# the UI itself changes — benchmark runs keep updating them independently.
+#
+# One page shows the histories of main and nautilus-0.4, so both branches deploy
+# it and the last push that changed it wins: a UI change on main has to be merged
+# into nautilus-0.4 before it stays.
 
 on:
   push:
     branches:
       - main
+      - nautilus-0.4
     paths:
       - 'tools/benchmark-ui/**'
       - '.github/workflows/deploy-benchmark-ui.yml'

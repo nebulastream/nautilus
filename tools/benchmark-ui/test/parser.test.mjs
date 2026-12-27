@@ -37,10 +37,18 @@ const cases = [
 	['exec_tbc_internalCall_jit', { phase: 'exec', backend: 'tbc', workload: 'internalCall', variant: 'jit' }],
 	['exec_asmjit_add_allOpts', { phase: 'exec', backend: 'asmjit', workload: 'add', variant: 'allOpts' }],
 	['exec_tbc_add_threaded_allOpts', { phase: 'exec', backend: 'tbc', workload: 'add', variant: 'threaded_allOpts' }],
+	// A mode of a backend is a series of its own, next to the backend:
+	['comp_tbc_jit_add', { phase: 'comp', backend: 'tbc_jit', workload: 'add', variant: 'default', seriesKey: 'tbc_jit' }],
+	['exec_tbc_interp_sum', { phase: 'exec', backend: 'tbc_interp', workload: 'sum', variant: 'default' }],
+	['exec_mlir_vectorize_selectRows', { phase: 'exec', backend: 'mlir_vectorize', workload: 'selectRows', variant: 'default' }],
+	// Only in the history of main, which the same page shows:
+	['exec_bc_add_threaded_noReuse', { phase: 'exec', backend: 'bc', workload: 'add', variant: 'threaded_noReuse' }],
+	['pass_constantFolding_chain10000', { phase: 'pass', backend: null, workload: 'constantFolding_chain10000', variant: 'default' }],
 	['single_compile_mlir_sumLoop', { phase: 'single_compile', backend: 'mlir', workload: 'sumLoop', variant: 'default' }],
 	['tiered_twotier_addOne', { phase: 'tiered', backend: 'twotier', workload: 'addOne', variant: 'default' }],
 	['tiered_singletier_sumLoop', { phase: 'tiered', backend: 'singletier', workload: 'sumLoop', variant: 'default' }],
 	['e2e_tiered_bc_to_mlir', { phase: 'e2e', backend: null, workload: 'tiered_bc_to_mlir', variant: 'default' }],
+	['e2e_tiered_tbc_to_mlir', { phase: 'e2e', backend: null, workload: 'tiered_tbc_to_mlir', variant: 'default' }],
 	['e2e_single_mlir', { phase: 'e2e', backend: null, workload: 'single_mlir', variant: 'default' }],
 ];
 

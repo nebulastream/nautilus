@@ -66,7 +66,7 @@ export function renderDeltaTables(container, model, run, baseRun, baseLabel) {
 		for (const [text, cls] of [
 			['benchmark', null],
 			['value', 'num'],
-			[model.prefix ? 'measured' : '± (raw)', 'num'],
+			[model.hasRange ? '± (raw)' : 'measured', 'num'],
 			[`Δ vs ${baseLabel}`, 'num'],
 		]) {
 			headRow.appendChild(el('th', cls, text));
@@ -166,9 +166,9 @@ export function renderRun(container, model, sha) {
 	const note = el('p', 'section-note');
 	note.textContent = baseRun
 		? `Deltas vs previous run ${shortHash(baseRun.commit.id)}; green/red beyond ±${DELTA_THRESHOLD_PCT}%. ` +
-			(model.prefix
-				? 'The measured column names the query, its pipelines and rounds.'
-				: 'The raw ± column is catch2 std-dev as published (unitless).')
+			(model.hasRange
+				? 'The raw ± column is catch2 std-dev as published (unitless).'
+				: 'The measured column names the query, its pipelines and rounds.')
 		: 'First recorded run — no baseline for deltas.';
 	container.appendChild(note);
 	renderDeltaTables(container, model, run, baseRun, baseRun ? shortHash(baseRun.commit.id) : 'previous');
@@ -179,7 +179,7 @@ export function renderRunList(container, model) {
 	container.innerHTML = '';
 	container.appendChild(el('h2', null, 'Benchmark runs'));
 	container.appendChild(
-		el('p', 'subtitle', `${model.runs.length} runs recorded on main, newest first. Counts use the ±${DELTA_THRESHOLD_PCT}% threshold vs the previous run.`),
+		el('p', 'subtitle', `${model.runs.length} runs recorded on ${model.branch}, newest first. Counts use the ±${DELTA_THRESHOLD_PCT}% threshold vs the previous run.`),
 	);
 	const wrap = el('div', 'table-wrap');
 	const table = el('table', 'bench');

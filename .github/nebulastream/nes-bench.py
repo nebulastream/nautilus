@@ -243,15 +243,18 @@ def per_query(result):
 
 
 FRONTEND_TOTAL, BACKEND_TOTAL, TOTAL = "frontend.totalMs", "backend.totalMs", "compilation.totalMs"
-FRONTEND_PASSES = ("tracing", "ssaCreation", "irGeneration", "irPasses.")
+FRONTEND_PASSES = ("tracing", "conversion", "irPasses.")
+# Statistics that split up another one (`tracing`, `asmjit.compile`, `jit.compile`), whose time already contains them.
+NESTED_PASSES = ("tracing.", "asmjit.lowering", "asmjit.finalize", "jit.codegen")
 
 
 def passes(phases):
     """Splits a compilation's time into its passes, tracing first, so they add up
-    to its total: every `.ms` statistic, plus `backend` for backend time no
-    statistic of its own covers (all of it for tbc), plus `other` for the
-    rest."""
+    to its total: every `.ms` statistic but the nested ones, plus `backend` for
+    backend time no statistic of its own covers (all of it for tbc), plus
+    `other` for the rest."""
     leaves = {k.removesuffix(".ms"): v for k, v in phases.items() if k.endswith(".ms")}
+    leaves = {k: v for k, v in leaves.items() if not k.startswith(NESTED_PASSES)}
     frontend = sum(v for k, v in leaves.items() if k.startswith(FRONTEND_PASSES))
     backend = sum(leaves.values()) - frontend
     leaves["backend"] = max(0.0, phases.get(BACKEND_TOTAL, 0.0) - backend)

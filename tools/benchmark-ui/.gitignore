@@ -1,3 +1,5 @@
 # Local development copies of the published benchmark data (see fetch-data.sh).
 data.js
+data-0.4.js
 nebulastream-data.js
+nebulastream-data-0.4.js
