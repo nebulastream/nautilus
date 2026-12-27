@@ -10,6 +10,8 @@
 #include "nautilus/static.hpp"
 #include "nautilus/tracing/TracingDiagnostics.hpp"
 #include "nautilus/val.hpp"
+#include "nautilus/val_ptr.hpp"
+#include "nautilus/val_std.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <exception>
@@ -320,6 +322,45 @@ TEST_CASE("Diagnostics: NAUT-T006 operands that differ per path", "[diagnostics]
 		});
 	}
 	CHECK(rejectedBodies > 0);
+}
+
+namespace {
+
+struct Guarded {
+	int64_t value = 0;
+	~Guarded() {
+		value = -1;
+	}
+};
+
+void fillGuarded(Guarded* guarded, int64_t value) {
+	guarded->value = value;
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: a trace that failed is not traced further by the destructors", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	// The destructor of a val of a class is a traced call. The exception of NAUT-T006 runs it on a path that has left
+	// the recording, where it failed again: an exception out of a destructor, which ended the process.
+	auto engine = testing::makeEngine(nirBackend(), [](engine::Options&) {});
+	try {
+		auto f = engine.registerFunction(+[](val<bool> c, val<int64_t> x, val<int64_t> y) -> val<int64_t> {
+			val<Guarded> guarded;
+			invoke(fillGuarded, &guarded, x);
+			const auto& picked = c ? x : y;
+			val<int64_t> z = x * y;
+			z = z - x;
+			return z + picked;
+		});
+		// a compiler may copy the addition into both arms, and then the trace is right
+		CHECK(f(true, 10, 20) == 200);
+		CHECK(f(false, 10, 20) == 210);
+	} catch (const std::exception& e) {
+		CHECK_THAT(e.what(), Catch::Matchers::StartsWith("NAUT-T006 "));
+	}
 }
 
 TEST_CASE("Diagnostics: a native ?: that initializes a val is accepted", "[diagnostics]") {
