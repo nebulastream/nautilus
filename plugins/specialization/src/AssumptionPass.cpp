@@ -366,13 +366,13 @@ private:
 	// Everything learned is undone when the walk leaves the blocks it holds in (`rollback`).
 
 	void replaceHere(uint32_t value, Ref by) {
-		undo_.push_back([this, value, old = replacement_[value]] { replacement_[value] = old; });
+		undo_.push_back(Undo {Undo::Replacement, 0, value, replacement_[value], {}, {}});
 		replacement_[value] = by;
 	}
 	void learnRelation(Relation::Kind kind, Ref x, Ref y, bool holds) {
 		const RelationKey key {kind, x, y};
 		if (relations_.emplace(key, holds).second) {
-			undo_.push_back([this, key] { relations_.erase(key); });
+			undo_.push_back(Undo {Undo::RelationLearned, 0, NONE, NONE, {}, key});
 		}
 	}
 
@@ -390,10 +390,7 @@ private:
 			// an assumption that contradicts what is known: the code does not run, and is left as it is
 			return;
 		}
-		undo_.push_back([this, ref, was = known_[ref], old = facts_[ref]] {
-			known_[ref] = was;
-			facts_[ref] = old;
-		});
+		undo_.push_back(Undo {Undo::FactLearned, known_[ref], ref, NONE, facts_[ref], {}});
 		known_[ref] = 1;
 		facts_[ref] = merged;
 		const auto single = merged.single(t);
@@ -790,7 +787,19 @@ private:
 
 	void rollback(size_t mark) {
 		while (undo_.size() > mark) {
-			undo_.back()();
+			const auto& undo = undo_.back();
+			switch (undo.kind) {
+			case Undo::Replacement:
+				replacement_[undo.ref] = undo.replacement;
+				break;
+			case Undo::RelationLearned:
+				relations_.erase(undo.relation);
+				break;
+			case Undo::FactLearned:
+				known_[undo.ref] = undo.known;
+				facts_[undo.ref] = undo.fact;
+				break;
+			}
 			undo_.pop_back();
 		}
 	}
@@ -1116,7 +1125,17 @@ private:
 	std::vector<Ref> replacement_; ///< what a value is known to equal here
 	std::vector<Ref> folded_;      ///< what replaces an instruction everywhere
 	std::map<RelationKey, bool> relations_;
-	std::vector<std::function<void()>> undo_;
+	/// What to put back when the walk leaves the block something was learned in. (A record and not a closure: one is
+	/// made for every fact, and a closure of this size is an allocation.)
+	struct Undo {
+		enum Kind : uint8_t { Replacement, RelationLearned, FactLearned } kind;
+		char known;
+		uint32_t ref;
+		Ref replacement;
+		Fact fact;
+		RelationKey relation;
+	};
+	std::vector<Undo> undo_;
 	bool graphChanged_ = false;
 };
 
