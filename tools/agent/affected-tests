@@ -32,6 +32,7 @@ TRACING_UNIT = "nautilus-tracing-unit-tests"
 VALUE = "nautilus-value-tests"
 COMMON = "nautilus-common-tests"
 NIR = "nautilus-nir-tests"
+RT = "nautilus-rt-tests"
 EXTENSION = "nautilus-extension-tests"
 C_API = "nautilus-c-api-tests"
 API_COMPAT = "nautilus-api-compat-tests"
@@ -54,7 +55,7 @@ OPTIONAL = {
     "nautilus-gpu-fuzz-replay", "nautilus-gpu-benchmark", "nautilus-api-compat-gpu-tests",
     "nautilus-cache-gpu-tests", "nautilus-lint-tests", "nautilus-simd-llvm-ir-test", "nautilus-inlining-llvm-ir-test",
 }
-ALL = sorted({EXECUTION, PROGRAM, TRACING_UNIT, VALUE, COMMON, NIR, EXTENSION, C_API}
+ALL = sorted({EXECUTION, PROGRAM, TRACING_UNIT, VALUE, COMMON, NIR, RT, EXTENSION, C_API}
              | {t for ts in PLUGINS.values() for t in ts if t not in OPTIONAL})
 
 FORMAT_CHECK = "./format.sh"
@@ -97,6 +98,8 @@ RULES = [
     (r"^nautilus/src/nautilus/link/", [EXECUTION], []),
     (r"^nautilus/src/nautilus/common/", [COMMON, EXECUTION], []),
     (r"^nautilus/src/nautilus/(exceptions/|logging\.)", [COMMON, EXECUTION], []),
+    # nautilus-rt: the helpers and the exception types that link without the core
+    (r"^nautilus/src/nautilus/(rt/|exceptions/)", [RT, EXECUTION], []),
     (r"^nautilus/src/nautilus/extensions/", [EXTENSION, EXECUTION], []),
     (r"^nautilus/src/nautilus/api/", [VALUE, EXECUTION], []),
     (r"^nautilus/src/", [EXECUTION, PROGRAM], []),
@@ -108,6 +111,7 @@ RULES = [
     (r"^nautilus/test/common/", ALL, []),
     (r"^nautilus/test/nir-tests/compat/", [EXECUTION], []),
     (r"^nautilus/test/nir-tests/(?!compat/)", [NIR], []),
+    (r"^nautilus/test/rt-tests/", [RT], []),
     (r"^nautilus/src/nautilus/(persist/|compiler/ModuleCache|compiler/TieredCompiler)", ["nautilus-cache-tests"], []),
     (r"^nautilus/test/extension-tests/", [EXTENSION], []),
     (r"^nautilus/test/c-api-tests/", [C_API], []),
@@ -216,6 +220,8 @@ def self_test():
         (["nautilus/src/nautilus/compiler/TieredCompiler.cpp"], [EXECUTION, PROGRAM, "nautilus-cache-tests"], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/link/ModuleRegistry.cpp"], [EXECUTION, PROGRAM], [FORMAT_CHECK]),
         (["nautilus/src/nautilus/common/Arena.cpp"], [COMMON, EXECUTION, PROGRAM], [FORMAT_CHECK]),
+        (["nautilus/src/nautilus/rt/Runtime.cpp"], [EXECUTION, PROGRAM, RT], [FORMAT_CHECK]),
+        (["nautilus/test/rt-tests/RtTest.cpp"], [RT], [FORMAT_CHECK]),
         (["nautilus/include/nautilus/val.hpp"], ALL, [FORMAT_CHECK]),
         (["plugins/std/src/string.cpp"], ["nautilus-std-tests"], [FORMAT_CHECK]),
         (["plugins/simd/include/nautilus/simd.hpp"], ["nautilus-simd-nir-tests", "nautilus-simd-tests"], [FORMAT_CHECK]),

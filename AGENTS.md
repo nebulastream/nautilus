@@ -52,6 +52,7 @@ Test binaries (Catch2) under `build/<preset>/`:
 | `nautilus/test/tracing-tests/nautilus-tracing-unit-tests` | tracer internals |
 | `nautilus/test/val-tests/nautilus-value-tests` | `val<T>` semantics |
 | `nautilus/test/common/nautilus-common-tests` | arenas, exception transport, utilities |
+| `nautilus/test/rt-tests/nautilus-rt-tests` | `nautilus-rt` linked without `nautilus`: the helpers compiled code calls by name, the exception types |
 | `nautilus/test/nir-tests/nautilus-nir-tests` | NIR (0.4): data structures, verifier, text form, canonical form and hash, images, option registry, conformance corpus |
 | `nautilus/test/c-api-tests/nautilus-c-api-tests` | the C API (`docs/c-api.md`): strict C11 programs on every backend, what the builder rejects, native callees that fail, imports, images, SSA-level NIR (`nautilus/c/ir.h`) |
 | `plugins/<name>/test/nautilus-<name>-tests` | each plugin (`std`, `simd`, `builtin`, `profiling`, `inlining`, …) |
@@ -105,6 +106,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `nautilus/src/nautilus/compiler/` | `CompilationPipeline`, `TieredCompiler` (tier 0 / tier 1 promotion), `Engine.cpp`, dumps and statistics |
 | `nautilus/src/nautilus/compiler/backends/` | `asmjit` (x86-64, AArch64), `tbc` (threaded bytecode, optional copy-and-patch JIT), `mlir` (MLIR → LLVM), `cpp` (C++ source + system compiler) |
 | `nautilus/src/nautilus/link/` | named modules, linking by signature and guarantees, import slots, the lifecycle (13 §4.4; see `compiler/AGENTS.md`) |
+| `nautilus/src/nautilus/rt/`, `nautilus/include/nautilus/rt/` | `nautilus-rt`: the `nautilus_rt_*` helpers and the exception types, a library that must link without the rest (`docs/plans/nautilus-0.4/19-aot.md` §4.5) |
 | `nautilus/src/nautilus/nir/` | NIR, the IR: data structures, verifier, text form, images (see its `AGENTS.md`) |
 | `nautilus/include/nautilus/c/`, `nautilus/src/nautilus/api/c/` | the C API on `tracing/nir/ModuleRecorder`; `-DENABLE_C_API_SHARED_LIBRARY=ON` builds `libnautilus-c`, `-DENABLE_C_API_RUST_TEST=ON` tests it from Rust |
 | `plugins/rust/` | the Rust API on the C API (`docs/rust-api.md`); `-DENABLE_RUST_PLUGIN=ON` with `-DENABLE_C_API_SHARED_LIBRARY=ON` tests it |

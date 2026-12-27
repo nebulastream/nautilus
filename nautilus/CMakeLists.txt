@@ -41,6 +41,8 @@ set_target_properties(nautilus PROPERTIES
 target_link_libraries(nautilus PRIVATE fmt::fmt)
 # the extension registry lives in nautilus-nir; plugins register their intrinsics into the one instance in nautilus
 target_link_libraries(nautilus PUBLIC nautilus-nir)
+# the runtime helpers and the exception types, which code compiled ahead of time links without the rest
+target_link_libraries(nautilus PUBLIC nautilus-rt)
 
 if (ENABLE_LOGGING)
     target_link_libraries(nautilus PRIVATE spdlog::spdlog)
@@ -69,7 +71,7 @@ endif ()
 include(GNUInstallDirs)
 add_library(${PROJECT_NAME}::nautilus ALIAS nautilus)
 
-list(APPEND EXPORT_TARGETS nautilus-nir)
+list(APPEND EXPORT_TARGETS nautilus-nir nautilus-rt)
 
 if (ENABLE_TBC_BACKEND AND NOT ENABLE_FFI_CLOSURES AND TARGET dyncallback_s)
     list(APPEND EXPORT_TARGETS dyncallback_s)
