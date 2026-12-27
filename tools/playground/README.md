@@ -18,6 +18,22 @@ write a Nautilus module (real `val<T>` C++ code with multiple functions), hit
 - and the **final backend code**: MLIR + LLVM IR, generated C, tiered
   bytecode, or AsmJit assembly.
 
+Around the stages it can
+
+- **link the output to the source**: lines of NIR, MLIR, C, bytecode and
+  assembly have the color of the C++ line they come from; hovering one
+  highlights its counterparts, and a click jumps to them,
+- **run a function** with arguments you enter, on one or more CPU backends,
+  and show the result, the buffers after the call and any exception,
+- **compare two compiles**: pin a result, then compile for another backend or
+  with other passes; the stages, the statistics and the report are shown side
+  by side,
+- **open NIR**: paste or load a `.nir` dump (`dump.after_nir_conversion=true`
+  writes one), see its control-flow graph at once, without a server, and
+  compile or run it like C++,
+- show the engine's **`explain()` report**: what was decided for the module
+  and each function, and why.
+
 The NIR text form is specified in `docs/plans/nautilus-0.4/13-nir-spec.md` §9.
 See `docs/exception_handling.md` for how calls that throw run destructors; the
 "Exception handling & landing pads" example is the shortest way to see it.
@@ -27,8 +43,9 @@ The "Passes & debug" menu also has an opt-in **DWARF debug info** toggle
 MLIR/LLVM IR stages show the `!dbg`/`llvm.dbg.value` annotations the backend
 emits when debug info is on.
 
-Nautilus itself needs **zero changes** — everything is driven through the
-engine's existing options (`dump.all`, `engine.backend`, …).
+Everything is driven through options of the engine that any program can set
+(`dump.all`, `engine.backend`, `tracing.sourceLocations`, …); see
+`docs/options.md`.
 
 ## Architecture
 
@@ -65,6 +82,14 @@ Key design points:
   `$TMPDIR/dump/*/` and writes a single `manifest.json`. A pass has one dump
   per round in which it changed the module, numbered in their order; the UI
   shows each as a diff against the stage before it.
+- **Source lines**: `tracing.sourceLocations` makes every dump name the line of
+  the user's code in a comment (`; user_module.cpp:12`), which needs line tables
+  in the object of the user (`-gline-tables-only -gdwarf-aranges`) and libdw in
+  the runner. The web app takes the comments out of the text again
+  (`web/src/lib/sourceLines.ts`). The option does not change the code.
+- **NIR and calls**: `/api/run`, and `/api/compile` with `input: "nir"`, use the
+  tools of the runner that also serve the MCP server (`runner/tool.cpp`), with
+  the same rules for what NIR may refer to (see "What a module may refer to").
 - **Graph view**: the React app reuses the NIR parser and Mermaid CFG builder
   from `tools/vscode-nautilus-ir` (via a ~50-line `vscode` shim aliased in
   Vite), so a CFG can be rendered for *every* NIR stage client-side — more
@@ -106,6 +131,7 @@ Residual risks and hardening options:
   dedicated VM per host mitigates.
 - Runner exit codes map failures to phases: 10 compile, 11 link, 12 trace
   timeout/crash, 13 nautilus pipeline error (partial stages still returned).
+  NIR that does not parse or verify is the phase `input`.
 
 ## Local development
 
@@ -150,15 +176,23 @@ docker compose up -d
 
 | Endpoint | Description |
 | --- | --- |
-| `POST /api/compile` | `{source, backend: mlir\|cpp\|tbc\|asmjit\|cuda\|metal, options?}` → `202 {jobId}` or `200 {cached, result}` |
+| `POST /api/compile` | `{source, input?: cpp\|nir, backend: mlir\|cpp\|tbc\|asmjit\|cuda\|metal, options?}` → `202 {jobId}` or `200 {cached, result}` |
+| `POST /api/run` | `{source, input?, backends: [mlir\|cpp\|tbc\|asmjit], options?, calls: [{function, args}]}` → `202 {jobId}`; results are not cached |
 | `GET /api/jobs/:id` | `{status, queuePosition?, result?, error?}` |
 | `GET /api/jobs/:id/events` | Server-sent events for status transitions |
 | `GET /api/examples` | Curated example gallery |
 | `GET /api/meta` | Backends, pass options, limits |
 
-The result payload contains ordered `stages` (`{key, title, phase, lang,
-order, text, truncated}`), `diagnostics` (failure phase + captured
-stdout/stderr; clang errors map onto editor squiggles), and `timings`.
+The result of a compile contains ordered `stages` (`{key, title, phase, lang,
+order, text, truncated}`), `statistics`, `functions` (`{name, signature,
+exported}`), `explanation` (the text of `explain()`), `diagnostics` (failure
+phase + captured stdout/stderr; the errors of clang and of the NIR parser map
+onto editor squiggles), and `timings`.
+
+The arguments of a call are what the MCP server takes (see "Input" below). The
+result of a run contains `results`, one per backend: `{backend, calls: [{function,
+result?: {type, value, bits?}, exception?: {type, message}, buffers?}]}`, or
+`{backend, error}` if the backend did not get as far as the calls.
 
 ## MCP server for agents
 
@@ -263,13 +297,14 @@ find where.
 ### Tests
 
 `npm test` covers the protocol and the arguments and needs nothing else.
-`npm run test:e2e` runs every tool against the real runner; it needs docker,
-the runner image and, in `FUZZ_REPLAY`, the path of `nautilus-fuzz-replay`
+`npm run test:e2e` runs every tool, and the API of the web UI, against the real
+runner; it needs docker, the runner image and, in `FUZZ_REPLAY`, the path of `nautilus-fuzz-replay`
 (`-DENABLE_FUZZER_REPLAY=ON`). `E2E_BACKENDS` lists the backends of the image
 to use (`asmjit,tbc,cpp`). An image can be made from a runner that was built
 outside of docker, which is what CI does:
 
 ```sh
+sudo apt-get install libdw-dev   # source lines in the dumps
 cmake -S tools/playground/runner -B build/runner/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21 -DENABLE_MLIR_BACKEND=OFF
 cmake --build build/runner/build --target playground-dist
@@ -295,8 +330,8 @@ user TU at compile time, which does not fit the prebuilt-core model.
 
 ## Permalinks
 
-The Share button compresses the full editor state (source, backend, pass
-options) into the URL fragment as `#code=<lz-string>` and copies the link.
+The Share button compresses the full editor state (source, whether it is C++ or
+NIR, backend, pass options) into the URL fragment as `#code=<lz-string>` and copies the link.
 Fragments never reach the server; opening a shared link restores the state
 but does not compile until **Compile** is pressed. Links from the 0.3
 playground keep working: its `bc` backend opens as `tbc`, and options 0.4 does
@@ -305,5 +340,3 @@ not have are ignored.
 ## Not in v1 (planned)
 
 - Dark mode
-- Execution panel (run compiled functions with user-provided arguments; the
-  MCP server's `run` does)
