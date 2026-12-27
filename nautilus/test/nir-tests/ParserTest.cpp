@@ -172,6 +172,44 @@ TEST_CASE("NIR-P001 lexical errors", "[nir][parser]") {
 	        DiagCode::P001);
 }
 
+// Each mistake that the lexer finds on its own, by the message: all of them have the code P001.
+TEST_CASE("NIR-P001 lexical errors say what is wrong", "[nir][parser]") {
+	const auto inFunction = [](const std::string& instruction) {
+		return "nir 1.0\nfunc @f : () -> void {\n^b0:\n  " + instruction + "\n  ret\n}\n";
+	};
+	struct Case {
+		std::string text;
+		const char* message;
+	};
+	const std::vector<Case> cases = {
+	    {inFunction("%x = add 1:i64, 1:i64"), "a decimal number is expected"},
+	    {"nir 1.0\nfunc @f : () -> void {\n^bx:\n  ret\n}\n", "a decimal number is expected"},
+	    {inFunction("%0 = add %4294967296, 1:i64"), "number out of range"},
+	    {inFunction("%0 = add %99999999999999999999999999, 1:i64"), "number out of range"},
+	    {"nir 1.0\nfunc @f : (!vec<4 x i32) -> void {\n^b0(%0: !vec<4 x i32):\n  ret\n}\n",
+	     "an unterminated extension type"},
+	    {"nir 1.0\nfunc @f : (!vec<", "an unterminated extension type"},
+	    {"nir 1.0\ndata #d0 align 1 = x\"0g\"", "bytes contain a character that is not a hex digit"},
+	    {"nir 1.0\ndata #d0 align 1 = x\"g0\"", "bytes contain a character that is not a hex digit"},
+	    {"nir 1.0\ndata #d0 align 1 = x\"abc\"", "bytes need an even number of hex digits"},
+	    {"nir 1.0\npointer #q0 = callee symbol \"f\"", "unknown reference kind"},
+	    {"nir 1.0\npointer #", "unknown reference kind"},
+	    {"nir 1.0\nfunc @ : () -> void {\n^b0:\n  ret\n}\n", "a function name is expected after @"},
+	    {"nir 1.0\nfunc @", "a function name is expected after @"},
+	    {inFunction("%0 = add nan(0x1:f64, 1:f64"), "unterminated nan literal"},
+	    {inFunction("%0 = add -nan(0x1"), "unterminated nan literal"},
+	    {inFunction("%0 = add -inf, 1:f64"), "a literal needs a type"},
+	    {inFunction("%0 = add nan(0x1), 1:f64"), "a literal needs a type"},
+	};
+	for (const auto& c : cases) {
+		CAPTURE(c.text);
+		const auto r = parse(c.text);
+		REQUIRE(r.error.has_value());
+		CHECK(r.error->code == DiagCode::P001);
+		CHECK_THAT(r.error->message, Catch::Matchers::ContainsSubstring(c.message));
+	}
+}
+
 TEST_CASE("NIR-P002 syntax errors", "[nir][parser]") {
 	REQUIRE(errorOf("") == DiagCode::P002);
 	REQUIRE(errorOf("nir 2.0") == DiagCode::P002);
