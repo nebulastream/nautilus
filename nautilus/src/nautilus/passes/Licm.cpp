@@ -83,6 +83,13 @@ size_t hoistInvariants(MutableFunction& fn, const nir::Module& m, bool useExtens
 			}
 		}
 	}
+	// per loop, how many of it and the loops around it can have a preheader, and the innermost of those
+	std::vector<uint32_t> possibleAround(nest.loops.size()), nearestPossible(nest.loops.size());
+	for (uint32_t l = static_cast<uint32_t>(nest.loops.size()); l-- > 0;) {
+		const uint32_t parent = nest.loops[l].parent;
+		possibleAround[l] = (possible[l] ? 1 : 0) + (parent == NONE ? 0 : possibleAround[parent]);
+		nearestPossible[l] = possible[l] ? l : parent == NONE ? NONE : nearestPossible[parent];
+	}
 	std::vector<uint32_t> definedIn(fn.nextUid, NONE); // the innermost loop that holds the definition of a value
 	std::vector<std::vector<MInst>> hoisted(nest.loops.size());
 	size_t total = 0;
@@ -96,15 +103,21 @@ size_t hoistInvariants(MutableFunction& fn, const nir::Module& m, bool useExtens
 		for (size_t i = 0; i < insts.size(); ++i) {
 			uint32_t target = NONE;
 			if (hoistable(insts[i], m, useExtensionTraits)) {
-				for (uint32_t l = innermost; l != NONE; l = nest.loops[l].parent) {
-					bool invariant = !(ends[l] && nir::isExtension(static_cast<nir::TypeId>(insts[i].inst.type)));
+				// the innermost loop the instruction varies in: every loop around that one has the operand too
+				const bool extension = nir::isExtension(static_cast<nir::TypeId>(insts[i].inst.type));
+				const uint32_t varies = nest.innermostAround(innermost, [&](uint32_t l) {
+					bool invariant = !(extension && ends[l]);
 					forEachValue(std::as_const(insts[i]), [&](const Ref& r) {
 						invariant = invariant && !(nir::isValueRef(r) && nest.containsLoop(l, definedIn[r]));
 					});
-					if (!invariant) {
-						break;
-					}
-					target = possible[l] ? l : target;
+					return !invariant;
+				});
+				// the outermost loop inside that one that can have a preheader: the one such loop around the
+				// innermost loop that has exactly one of them between itself and `varies`
+				const uint32_t outside = varies == NONE ? 0 : possibleAround[varies];
+				if (possibleAround[innermost] > outside) {
+					target = nearestPossible[nest.innermostAround(
+					    innermost, [&](uint32_t l) { return possibleAround[l] <= outside + 1; })];
 				}
 			}
 			if (target != NONE) {

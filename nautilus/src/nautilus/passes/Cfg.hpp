@@ -3,6 +3,7 @@
 #include "nautilus/nir/ControlFlow.hpp"
 #include "nautilus/passes/MutableFunction.hpp"
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace nautilus::passes {
@@ -46,10 +47,12 @@ public:
 /// header make one loop.
 struct Loop {
 	uint32_t header = nir::NONE;
-	uint32_t parent = nir::NONE; ///< the innermost loop around this one
-	std::vector<uint32_t> latches;
-	std::vector<uint32_t> body;         ///< block indices, ascending (layout order), header included
-	std::vector<uint32_t> outsidePreds; ///< predecessors of the header outside the loop
+	uint32_t parent = nir::NONE;       ///< the innermost loop around this one
+	std::span<const uint32_t> latches; ///< the sources of the back edges (as `body`, a view of an array of the nest)
+	/// The blocks of the loop, header included: first the ones of the loop itself in ascending (layout) order, then
+	/// those of the loops in it, loop by loop. A view of an array of the `LoopNest`, which holds every block once.
+	std::span<const uint32_t> body;
+	std::span<const uint32_t> outsidePreds; ///< predecessors of the header outside the loop
 };
 
 /// The natural loops of a function and how they nest (two of them are disjoint, or one contains the other).
@@ -69,8 +72,26 @@ struct LoopNest {
 		return containsLoop(loop, loopOf[block]);
 	}
 
+	/// The innermost loop among `loop` and the loops around it for which `holds(loop)` is true, or `NONE`. `holds` has
+	/// to be true for every loop around one it is true for. It is called O(log depth) times, not once per loop on
+	/// the way out, so that a pass that asks for every instruction stays linear in a deep nest.
+	template <class Holds>
+	uint32_t innermostAround(uint32_t loop, Holds&& holds) const {
+		while (loop != nir::NONE && !holds(loop)) {
+			const uint32_t far = jump_[loop];
+			loop = far != nir::NONE && !holds(far) ? far : loops[loop].parent;
+		}
+		return loop;
+	}
+
+	LoopNest(const LoopNest&) = delete;
+	LoopNest& operator=(const LoopNest&) = delete;
+
 private:
 	std::vector<uint32_t> first_, size_; // of a loop: the numbers of it and the loops in it, consecutive
+	std::vector<uint32_t> jump_;         // of a loop: a loop further out, see `innermostAround`
+	std::vector<uint32_t> blocks_;       // the blocks in loops, by the number of their innermost loop
+	std::vector<uint32_t> edges_;        // the latches of every loop, then the outside predecessors of every loop
 };
 
 /// Puts the blocks of the function in the order of 13 §6.3: reverse post-order, with every natural loop placed
