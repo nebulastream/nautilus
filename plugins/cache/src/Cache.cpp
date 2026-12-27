@@ -601,12 +601,13 @@ Cache::Cache(const engine::Options& options) {
 	if (!directory.empty()) {
 		storage_ = std::make_unique<Storage>(directory, maxBytes_, wait_);
 		if (storage_->usable()) {
-			writer_ = std::make_unique<Writer>(*storage_, [this, directory, logged = false]() mutable {
-				count(&Counters::storeFailures);
-				if (!std::exchange(logged, true)) {
-					log::warn("The cache could not write to the directory '{}'", directory);
-				}
-			});
+			writer_ = std::make_unique<Writer>(
+			    *storage_, [this, directory, logged = false](const std::string& problem) mutable {
+				    count(&Counters::storeFailures);
+				    if (!std::exchange(logged, true)) {
+					    log::warn("The cache could not write to the directory '{}': {}", directory, problem);
+				    }
+			    });
 		} else {
 			// a cache that does not work never fails the application (08 §3.1)
 			log::warn("The cache directory '{}' is not used: {}", directory, storage_->problem());

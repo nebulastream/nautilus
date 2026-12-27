@@ -2,9 +2,11 @@
 #include "Storage.hpp"
 #include "TemporaryDirectory.hpp"
 #include <atomic>
+#include <barrier>
 #include <catch2/catch_all.hpp>
 #include <fcntl.h>
 #include <fstream>
+#include <mutex>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -264,7 +266,9 @@ TEST_CASE("Storage: a lock that is not free in time fails the store only", "[cac
 	char locked = 0;
 	REQUIRE(::read(ready[0], &locked, 1) == 1);
 	REQUIRE(locked == 1);
-	CHECK(storage.write("b", bytesOf(40)) == StoreStatus::Failed);
+	std::string problem;
+	CHECK(storage.write("b", bytesOf(40), &problem) == StoreStatus::Failed);
+	CHECK(problem == "the lock was not free in time");
 	CHECK(storage.read("a").status == StoreStatus::Ok);
 	CHECK(storage.entries() == std::vector<std::string> {"a"});
 	for (const auto& file : fs::directory_iterator(directory.path())) {
@@ -279,18 +283,51 @@ TEST_CASE("Storage: a lock that is not free in time fails the store only", "[cac
 	}
 }
 
+TEST_CASE("Storage: threads that write to a new directory do not disturb each other", "[cache][storage][concurrency]") {
+	// the first stores create the lock and the usage file (see openOrCreate)
+	constexpr int THREADS = 8;
+	const TemporaryDirectory directory;
+	std::mutex mutex;
+	std::vector<std::string> problems;
+	for (int round = 0; round < 100; ++round) {
+		const Storage storage(directory.path() + "/" + std::to_string(round), 10000, 10s);
+		REQUIRE(storage.usable());
+		std::barrier start(THREADS);
+		std::vector<std::thread> threads;
+		for (int t = 0; t < THREADS; ++t) {
+			threads.emplace_back([&, t] {
+				std::string problem;
+				start.arrive_and_wait();
+				if (storage.write("e" + std::to_string(t), bytesOf(10), &problem) != StoreStatus::Ok) {
+					const std::lock_guard<std::mutex> lock(mutex);
+					problems.push_back(problem);
+				}
+			});
+		}
+		for (auto& thread : threads) {
+			thread.join();
+		}
+		CHECK(storage.totalBytes() == THREADS * 10);
+	}
+	CHECK(problems == std::vector<std::string> {});
+}
+
 TEST_CASE("Storage: threads that write and read see whole entries", "[cache][storage][concurrency]") {
 	const TemporaryDirectory directory;
 	const Storage storage(directory.path(), 4000, 10s);
-	std::atomic<int> bad {0}, failed {0};
+	std::atomic<int> bad {0};
+	std::mutex mutex;
+	std::vector<std::string> problems;
 	std::vector<std::thread> threads;
 	for (int t = 0; t < 4; ++t) {
 		threads.emplace_back([&, t] {
 			for (int i = 0; i < 40; ++i) {
 				const auto name = "e" + std::to_string((t + i) % 6);
 				const auto size = static_cast<size_t>(500 + 100 * t);
-				if (storage.write(name, bytesOf(size, static_cast<uint8_t>(size / 100))) != StoreStatus::Ok) {
-					++failed;
+				std::string problem;
+				if (storage.write(name, bytesOf(size, static_cast<uint8_t>(size / 100)), &problem) != StoreStatus::Ok) {
+					const std::lock_guard<std::mutex> lock(mutex);
+					problems.push_back(problem);
 				}
 				const auto read = storage.read(name);
 				if (read.status == StoreStatus::Ok &&
@@ -304,7 +341,7 @@ TEST_CASE("Storage: threads that write and read see whole entries", "[cache][sto
 		thread.join();
 	}
 	CHECK(bad == 0);
-	CHECK(failed == 0);
+	CHECK(problems == std::vector<std::string> {});
 	CHECK(storage.totalBytes() <= 4000);
 	uint64_t onDisk = 0;
 	for (const auto& file : fs::directory_iterator(directory.path())) {

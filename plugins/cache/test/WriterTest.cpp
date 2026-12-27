@@ -47,7 +47,7 @@ TEST_CASE("Writer: the last artifact of a name is written", "[cache][storage]") 
 	const TemporaryDirectory directory;
 	const Storage storage(directory.path(), 1 << 20, 10s);
 	std::atomic<int> failures {0};
-	Writer writer(storage, [&] { ++failures; });
+	Writer writer(storage, [&](const std::string&) { ++failures; });
 	const auto last = artifactOf(300);
 	{
 		const HeldLock lock(directory);
@@ -74,7 +74,7 @@ TEST_CASE("Writer: the end waits for the queue, but not for a lock again and aga
 	std::atomic<int> failures {0};
 	SECTION("everything is written") {
 		{
-			Writer writer(storage, [&] { ++failures; });
+			Writer writer(storage, [&](const std::string&) { ++failures; });
 			for (int i = 0; i < 20; ++i) {
 				CHECK(writer.write("e" + std::to_string(i), artifactOf(10)));
 			}
@@ -86,7 +86,7 @@ TEST_CASE("Writer: the end waits for the queue, but not for a lock again and aga
 		const HeldLock lock(directory);
 		const auto start = std::chrono::steady_clock::now();
 		{
-			Writer writer(storage, [&] { ++failures; });
+			Writer writer(storage, [&](const std::string&) { ++failures; });
 			for (int i = 0; i < 100; ++i) {
 				CHECK(writer.write("e" + std::to_string(i), artifactOf(10)));
 			}
@@ -99,7 +99,7 @@ TEST_CASE("Writer: the end waits for the queue, but not for a lock again and aga
 TEST_CASE("Writer: the queue is bounded", "[cache][storage]") {
 	const TemporaryDirectory directory;
 	const Storage storage(directory.path(), 1 << 30, 10s);
-	Writer writer(storage, [] {});
+	Writer writer(storage, [](const std::string&) {});
 	const HeldLock lock(directory);
 	CHECK(writer.write("large", artifactOf(Writer::MAX_QUEUED_BYTES + 1))); // one always fits
 	CHECK_FALSE(writer.write("small", artifactOf(1)));

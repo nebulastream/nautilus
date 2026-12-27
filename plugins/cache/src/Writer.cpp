@@ -16,7 +16,8 @@ uint64_t sizeOf(const nir::Artifact& artifact) {
 
 } // namespace
 
-Writer::Writer(const Storage& storage, std::function<void()> failed) : storage_(storage), failed_(std::move(failed)) {
+Writer::Writer(const Storage& storage, std::function<void(const std::string& problem)> failed)
+    : storage_(storage), failed_(std::move(failed)) {
 }
 
 Writer::~Writer() {
@@ -86,13 +87,14 @@ void Writer::run() {
 		const auto artifact = pending_.at(name);
 		lock.unlock();
 		bool written = false;
+		std::string problem;
 		try {
-			written = storage_.write(name, nir::writeArtifact(*artifact)) == StoreStatus::Ok;
+			written = storage_.write(name, nir::writeArtifact(*artifact), &problem) == StoreStatus::Ok;
 		} catch (...) {
-			// no memory for the bytes: like a full disk
+			problem = "no memory"; // for the bytes: like a full disk
 		}
 		if (!written) {
-			failed_();
+			failed_(problem);
 		}
 		lock.lock();
 		if (std::find(order_.begin(), order_.end(), name) == order_.end()) { // else a newer one is queued already
@@ -106,7 +108,7 @@ void Writer::run() {
 			bytes_ = 0;
 			lock.unlock();
 			for (size_t i = 0; i < dropped; ++i) {
-				failed_();
+				failed_(problem);
 			}
 			lock.lock();
 		}

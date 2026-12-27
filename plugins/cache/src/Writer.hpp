@@ -21,7 +21,7 @@ namespace nautilus::cache::detail {
 class Writer {
 public:
 	/// @p failed is called on the thread of the writer for every artifact that could not be written.
-	Writer(const Storage& storage, std::function<void()> failed);
+	Writer(const Storage& storage, std::function<void(const std::string& problem)> failed);
 	~Writer();
 	Writer(const Writer&) = delete;
 	Writer& operator=(const Writer&) = delete;
@@ -47,7 +47,7 @@ private:
 	void run();
 
 	const Storage& storage_;
-	const std::function<void()> failed_;
+	const std::function<void(const std::string& problem)> failed_;
 	mutable std::mutex mutex_;
 	std::condition_variable changed_;      // for the thread: something is queued, or `finish` was called
 	mutable std::condition_variable idle_; // nothing is queued

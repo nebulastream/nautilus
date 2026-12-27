@@ -226,10 +226,24 @@ struct Storage::Impl {
 	std::string problem;
 	mutable std::atomic<uint64_t> temporary {0};
 
+	/// Opens a file that is written in place, and creates it if there is none.
+	[[nodiscard]] Descriptor openOrCreate(const char* name) const {
+		// macOS may answer ENOENT, which has no other meaning here, to all but one of the threads or processes that
+		// create a file at the same time: it is there when they ask again
+		constexpr int ATTEMPTS = 100;
+		for (int attempt = 1;; ++attempt) {
+			Descriptor file(::openat(directory.get(), name, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+			                         S_IRUSR | S_IWUSR));
+			if (file.valid() || errno != ENOENT || attempt == ATTEMPTS) {
+				return file;
+			}
+			std::this_thread::yield();
+		}
+	}
+
 	/// Takes the lock of the directory; an invalid descriptor if it was not free in time. It ends with the descriptor.
 	[[nodiscard]] Descriptor lock() const {
-		Descriptor file(
-		    ::openat(directory.get(), LOCK, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, S_IRUSR | S_IWUSR));
+		auto file = openOrCreate(LOCK);
 		if (!file.valid()) {
 			failErrno("open the lock");
 		}
@@ -305,8 +319,7 @@ struct Storage::Impl {
 	/// The open file with the usage, which may be empty. One that is not of this class is replaced.
 	[[nodiscard]] Descriptor openUsage() const {
 		for (int attempt = 0; attempt < 2; ++attempt) {
-			Descriptor file(::openat(directory.get(), USAGE, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
-			                         S_IRUSR | S_IWUSR));
+			auto file = openOrCreate(USAGE);
 			if (file.valid() && acceptableFile(statusOf(file))) {
 				return file;
 			}
@@ -465,11 +478,17 @@ void Storage::touch(const std::string& name) const {
 	}
 }
 
-StoreStatus Storage::write(const std::string& name, const std::vector<uint8_t>& bytes) const {
-	if (!usable() || !validName(name) || bytes.size() > impl_->maxBytes) {
-		return StoreStatus::Failed;
-	}
+StoreStatus Storage::write(const std::string& name, const std::vector<uint8_t>& bytes, std::string* problem) const {
 	try {
+		if (!usable()) {
+			fail(impl_->problem);
+		}
+		if (!validName(name)) {
+			fail("not a name of an entry");
+		}
+		if (bytes.size() > impl_->maxBytes) {
+			fail("the entry is larger than the bound of the directory");
+		}
 		const auto temporary = impl_->writeTemporary(bytes);
 		try {
 			const auto lock = impl_->lock();
@@ -482,7 +501,10 @@ StoreStatus Storage::write(const std::string& name, const std::vector<uint8_t>& 
 			throw;
 		}
 		return StoreStatus::Ok;
-	} catch (const Failure&) {
+	} catch (const Failure& e) {
+		if (problem != nullptr) {
+			*problem = e.message;
+		}
 		return StoreStatus::Failed;
 	}
 }

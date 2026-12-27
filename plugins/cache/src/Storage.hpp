@@ -53,7 +53,8 @@ public:
 	void touch(const std::string& name) const;
 
 	/// Replaces the entry @p name. If there is no room, removes the entries that were not used for the longest time.
-	StoreStatus write(const std::string& name, const std::vector<uint8_t>& bytes) const;
+	/// @p problem gets the reason if it fails.
+	StoreStatus write(const std::string& name, const std::vector<uint8_t>& bytes, std::string* problem = nullptr) const;
 
 	/// The names of the entries, the least recently used first, and their total size.
 	[[nodiscard]] std::vector<std::string> entries() const;
