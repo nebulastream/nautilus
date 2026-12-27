@@ -28,10 +28,16 @@ namespace nautilus::compiler::mlir {
 
 namespace {
 
+passes::ExtensionTarget extensionTarget() {
+	return mlirExtensionTarget();
+}
+
+} // namespace
+
 /// Extensions in this backend: a type with a mapping (`NirExtensionHooks`) is an MLIR value; an operation without a
 /// lowering of its own is a call of its native fallback, which the intrinsic handlers expand and SROA turns back into
 /// values.
-passes::ExtensionTarget extensionTarget() {
+passes::ExtensionTarget mlirExtensionTarget() {
 	passes::ExtensionTarget target;
 	target.keepsType = [](nir::TypeId type) {
 		return NirExtensionHooks::instance().type(type) != nullptr;
@@ -44,6 +50,8 @@ passes::ExtensionTarget extensionTarget() {
 	};
 	return target;
 }
+
+namespace {
 
 /// The text of @p module; with @p sourceLines, a comment (`// file.cpp:12`) on the line of every operation whose
 /// location is a line of C++ (`tracing.sourceLocations`).

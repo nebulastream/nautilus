@@ -212,6 +212,12 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 	if (!module->imports.empty()) {
 		return {nullptr, "imports"};
 	}
+	// An extension operation or type that the backend does not lower by itself is legalized before a compile: it
+	// becomes its expansion or a call of its native fallback, an intrinsic that the image does not list. A payload
+	// refers to the tables of the image by index (07 §2.1), so such a module has none, and the image is compiled.
+	if (passes::usesExtensions(*module) && !passes::supportsExtensions(*module, mlirExtensionTarget())) {
+		return {nullptr, "extension.legalized"};
+	}
 	if (options.getOptionOrDefault("mlir.inline_invoke_calls", false)) {
 		const auto& hooks = getLLVMBackendHooks();
 		if (hooks.preOptModuleTransform || hooks.jitSymbolContributor || hooks.callNameOverride) {

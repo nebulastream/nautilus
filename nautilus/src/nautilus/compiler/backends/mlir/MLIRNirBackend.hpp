@@ -5,6 +5,9 @@
 
 namespace nautilus::compiler::mlir {
 
+/// What the backend does with extensions, for their legalization (04 §3.3).
+passes::ExtensionTarget mlirExtensionTarget();
+
 /// The `mlir` backend on NIR (M4.5): lowers the SSA module to MLIR (`cf`, `arith`, `func`, `llvm`), runs the MLIR and
 /// LLVM pipelines and links the result with ORC.
 class MLIRNirBackend : public nirbackend::NirBackend {
