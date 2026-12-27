@@ -25,6 +25,16 @@ val<bool> checkedWide(val<const void*> a, val<const void*> b, val<void*> out) {
 	return OP(a, b, out);
 }
 
+// The runtime helpers called by name, as code written for the intrinsics does. MLIR replaces the calls.
+template <class T, bool (*FN)(T, T, T*) noexcept>
+val<bool> callOf(val<T> a, val<T> b, val<T*> slot) {
+	return nautilus::invoke(FN, a, b, slot);
+}
+template <bool (*FN)(const void*, const void*, void*) noexcept>
+val<bool> wideCallOf(val<const void*> a, val<const void*> b, val<void*> out) {
+	return nautilus::invoke(FN, a, b, out);
+}
+
 // The flag feeding control flow (what kernels do: count overflowing rows).
 val<int64_t> countOverflows(val<int64_t*> xs, val<int64_t> n, val<int64_t> factor, val<int64_t*> slot) {
 	val<int64_t> overflows(0);
@@ -47,11 +57,13 @@ void expectScalar(F& fn, T a, T b, R reference) {
 	REQUIRE(got == expected);
 }
 
-template <class T>
+template <class T, val<bool> (*ADD)(val<T>, val<T>, val<T*>) = builtin::add_overflow,
+          val<bool> (*SUB)(val<T>, val<T>, val<T*>) = builtin::sub_overflow,
+          val<bool> (*MUL)(val<T>, val<T>, val<T*>) = builtin::mul_overflow>
 void exerciseScalar(Stage& stage) {
-	auto add = stage.registerFunction(checked<T, builtin::add_overflow>);
-	auto sub = stage.registerFunction(checked<T, builtin::sub_overflow>);
-	auto mul = stage.registerFunction(checked<T, builtin::mul_overflow>);
+	auto add = stage.registerFunction(checked<T, ADD>);
+	auto sub = stage.registerFunction(checked<T, SUB>);
+	auto mul = stage.registerFunction(checked<T, MUL>);
 	constexpr T MAX = std::numeric_limits<T>::max();
 	constexpr T MIN = std::numeric_limits<T>::min();
 	// around the square roots of the limits, where products start to overflow
@@ -69,10 +81,13 @@ void exerciseScalar(Stage& stage) {
 __extension__ typedef __int128 i128;
 __extension__ typedef unsigned __int128 u128;
 
+using WideOperation = val<bool> (*)(val<const void*>, val<const void*>, val<void*>);
+template <WideOperation ADD = builtin::add_overflow_i128, WideOperation SUB = builtin::sub_overflow_i128,
+          WideOperation MUL = builtin::mul_overflow_i128>
 void exerciseWide(Stage& stage) {
-	auto add = stage.registerFunction(checkedWide<builtin::add_overflow_i128>);
-	auto sub = stage.registerFunction(checkedWide<builtin::sub_overflow_i128>);
-	auto mul = stage.registerFunction(checkedWide<builtin::mul_overflow_i128>);
+	auto add = stage.registerFunction(checkedWide<ADD>);
+	auto sub = stage.registerFunction(checkedWide<SUB>);
+	auto mul = stage.registerFunction(checkedWide<MUL>);
 	const i128 MAX = static_cast<i128>((static_cast<u128>(1) << 127) - 1);
 	const i128 MIN = -MAX - 1;
 	const i128 values[] = {
@@ -102,7 +117,7 @@ void exerciseWide(Stage& stage) {
 void exercise(Stage& stage) {
 	exerciseScalar<int32_t>(stage);
 	exerciseScalar<int64_t>(stage);
-	exerciseWide(stage);
+	exerciseWide<>(stage);
 	auto count = stage.registerFunction(countOverflows);
 	int64_t xs[] = {1, 1LL << 40, -(1LL << 40), 3, INT64_MAX, 0};
 	int64_t slot = 0;
@@ -121,4 +136,18 @@ TEST_CASE("overflow: through the fallbacks, and with every operation kept", "[ov
 		                                           options.setOption("ir.expandExtensions", false);
 		                                           options.setOption("ir.extensionTraits", false);
 	                                           }});
+}
+
+TEST_CASE("overflow: calls of the runtime helpers", "[overflow]") {
+	namespace impl = builtin::detail;
+	nautilus::testing::forEachStage([](Stage& stage) {
+		exerciseScalar<int32_t, callOf<int32_t, impl::add_overflow_i32_impl>,
+		               callOf<int32_t, impl::sub_overflow_i32_impl>, callOf<int32_t, impl::mul_overflow_i32_impl>>(
+		    stage);
+		exerciseScalar<int64_t, callOf<int64_t, impl::add_overflow_i64_impl>,
+		               callOf<int64_t, impl::sub_overflow_i64_impl>, callOf<int64_t, impl::mul_overflow_i64_impl>>(
+		    stage);
+		exerciseWide<wideCallOf<impl::add_overflow_i128_impl>, wideCallOf<impl::sub_overflow_i128_impl>,
+		             wideCallOf<impl::mul_overflow_i128_impl>>(stage);
+	});
 }

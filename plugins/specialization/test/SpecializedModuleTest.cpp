@@ -77,6 +77,8 @@ TEST_CASE("the functions of a specialized module share their versions", "[specia
 		module.compile();
 		REQUIRE_THROWS_AS(module.compile(), std::logic_error);
 		REQUIRE_THROWS_AS(module.registerFunction<void(val<int64_t>)>("late", [](val<int64_t>) {}), std::logic_error);
+		SpecializedModule versions(engine, [] { return std::make_shared<int>(1); });
+		REQUIRE_THROWS_AS(versions.registerFunction<void(val<int64_t>)>("late", [](val<int64_t>) {}), std::logic_error);
 		REQUIRE_THROWS_AS(module.getFunction<void(int64_t*)>("scale"), std::invalid_argument);
 		REQUIRE_THROWS_AS(module.getFunction<void(int64_t*)>("nothing"), std::invalid_argument);
 

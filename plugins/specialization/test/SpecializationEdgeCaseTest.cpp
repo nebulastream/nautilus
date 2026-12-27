@@ -577,6 +577,9 @@ TEST_CASE("the number of failures that are tolerated", "[specialization][edge]")
 		REQUIRE(attempts == std::max(1u, maxFailures));
 		REQUIRE(f.mode() == SpecializationMode::Generic);
 		REQUIRE(f.status().lastError == "unknown error");
+		REQUIRE_THAT(f.status().toString(),
+		             Catch::Matchers::ContainsSubstring(std::to_string(attempts) +
+		                                                " failed compilations, the last with: unknown error"));
 	}
 }
 

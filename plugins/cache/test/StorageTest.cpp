@@ -1,16 +1,20 @@
 // The directory of the persistent caches (08-caching.md §3).
 #include "Storage.hpp"
 #include "TemporaryDirectory.hpp"
+#include "nautilus/nir/Image.hpp"
+#include <algorithm>
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <fcntl.h>
 #include <fstream>
+#include <iterator>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 
+using namespace nautilus;
 using namespace nautilus::cache::detail;
 using nautilus::testing::TemporaryDirectory;
 using namespace std::chrono_literals;
@@ -21,6 +25,50 @@ namespace {
 std::vector<uint8_t> bytesOf(size_t size, uint8_t fill = 7) {
 	return std::vector<uint8_t>(size, fill);
 }
+
+/// The manifest starts with 32 bytes, its checksum at 12, and has 80 bytes for each entry in the order of the names: 64
+/// for the name, the size, and at 72 the time of the last use, which the checksum does not cover.
+constexpr size_t HEADER = 32, RECORD = 80, ACCESSED = 72;
+
+std::vector<uint8_t> readFile(const std::string& path) {
+	std::ifstream in(path, std::ios::binary);
+	return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+/// Overwrites a part of an existing file, which stays the same file.
+void patch(const std::string& path, size_t offset, const void* bytes, size_t size) {
+	std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+	file.seekp(static_cast<std::streamoff>(offset));
+	file.write(static_cast<const char*>(bytes), static_cast<std::streamsize>(size));
+	REQUIRE(file.good());
+}
+
+std::vector<std::string> temporaryFilesIn(const std::string& directory) {
+	std::vector<std::string> names;
+	for (const auto& file : fs::directory_iterator(directory)) {
+		if (auto name = file.path().filename().string(); name.starts_with("tmp-")) {
+			names.push_back(std::move(name));
+		}
+	}
+	return names;
+}
+
+/// Holds the lock of a file as another process would.
+class HeldLock {
+public:
+	explicit HeldLock(const std::string& path) : file_(::open(path.c_str(), O_RDWR)) {
+		REQUIRE(file_ >= 0);
+		REQUIRE(::flock(file_, LOCK_EX | LOCK_NB) == 0);
+	}
+	~HeldLock() {
+		::close(file_);
+	}
+	HeldLock(const HeldLock&) = delete;
+	HeldLock& operator=(const HeldLock&) = delete;
+
+private:
+	int file_;
+};
 
 } // namespace
 
@@ -77,14 +125,81 @@ TEST_CASE("Storage: a lost or damaged manifest is rebuilt from the files", "[cac
 	SECTION("empty") {
 		std::ofstream(directory.path() + "/manifest", std::ios::trunc);
 	}
+	const auto path = directory.path() + "/manifest";
 	SECTION("changed") {
-		std::fstream file(directory.path() + "/manifest", std::ios::in | std::ios::out | std::ios::binary);
-		file.seekp(40);
-		file.put('Z');
+		patch(path, HEADER + 8, "Z", 1);
+	}
+	SECTION("of another version") {
+		patch(path, 4, "\x7", 1);
+	}
+	SECTION("longer than it says") {
+		std::ofstream(path, std::ios::app) << "x";
+	}
+	SECTION("with a name that leads out of the directory") {
+		patch(path, HEADER, "../a", 5);
+		auto records = readFile(path);
+		records.erase(records.begin(), records.begin() + HEADER);
+		for (size_t record = 0; record < records.size(); record += RECORD) {
+			std::fill_n(records.begin() + static_cast<ptrdiff_t>(record + ACCESSED), 8, 0);
+		}
+		const auto crc = nir::crc32c(records);
+		patch(path, 12, &crc, sizeof(crc));
+	}
+	SECTION("readable by others") {
+		fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write | fs::perms::others_read);
 	}
 	CHECK(storage.read("a").status == StoreStatus::Ok);
 	REQUIRE(storage.write("c", bytesOf(60)) == StoreStatus::Ok);
 	CHECK(storage.totalBytes() == 150);
+}
+
+TEST_CASE("Storage: a rebuilt manifest has the entries only", "[cache][storage]") {
+	const TemporaryDirectory directory;
+	const Storage storage(directory.path(), 1000, 1s);
+	REQUIRE(storage.write("a", bytesOf(40)) == StoreStatus::Ok);
+	fs::remove(directory.path() + "/manifest");
+	const auto add = [&](const std::string& name, fs::perms others = fs::perms::none) {
+		const auto path = directory.path() + "/" + name;
+		std::ofstream(path) << std::string(300, 'x');
+		fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write | others);
+		return path;
+	};
+	add("b.nart", fs::perms::others_read);
+	add(".hidden.nart");
+	add("with space.nart");
+	add("other.txt");
+	fs::create_symlink(directory.path() + "/other.txt", directory.path() + "/link.nart");
+	// what a process that died has left is removed after an hour, and that of one that writes now is not
+	fs::last_write_time(add("tmp-old"), fs::file_time_type::clock::now() - 2h);
+	add("tmp-new");
+
+	CHECK(storage.entries() == std::vector<std::string> {"a"});
+	CHECK(storage.totalBytes() == 40);
+	REQUIRE(storage.write("c", bytesOf(60)) == StoreStatus::Ok);
+	CHECK(storage.totalBytes() == 100);
+	CHECK(temporaryFilesIn(directory.path()) == std::vector<std::string> {"tmp-new"});
+	CHECK(fs::exists(directory.path() + "/other.txt"));
+}
+
+TEST_CASE("Storage: reading an entry makes it the most recent one, once a minute", "[cache][storage]") {
+	const TemporaryDirectory directory;
+	const Storage storage(directory.path(), 1000, 1s);
+	for (const auto* name : {"a", "b", "c"}) {
+		REQUIRE(storage.write(name, bytesOf(10)) == StoreStatus::Ok);
+	}
+	// long ago, b first
+	const auto now = static_cast<int64_t>(::time(nullptr));
+	const int64_t used[] = {now - 500, now - 1000, now - 30};
+	for (size_t i = 0; i < 3; ++i) {
+		patch(directory.path() + "/manifest", HEADER + i * RECORD + ACCESSED, &used[i], sizeof(used[i]));
+	}
+	CHECK(storage.entries() == std::vector<std::string> {"b", "a", "c"});
+	REQUIRE(storage.read("b").status == StoreStatus::Ok);
+	CHECK(storage.entries() == std::vector<std::string> {"a", "c", "b"});
+	// c was used less than a minute ago: the note is not worth a write
+	const auto manifest = readFile(directory.path() + "/manifest");
+	REQUIRE(storage.read("c").status == StoreStatus::Ok);
+	CHECK(readFile(directory.path() + "/manifest") == manifest);
 }
 
 TEST_CASE("Storage: a file that is gone but in the manifest was evicted", "[cache][storage]") {
@@ -119,6 +234,45 @@ TEST_CASE("Storage: nothing is read or written through a link or in a foreign pl
 	}
 	SECTION("the path goes up") {
 		CHECK_FALSE(Storage(real + "/../real", 1000, 1s).usable());
+	}
+	SECTION("no path") {
+		CHECK_FALSE(Storage("", 1000, 1s).usable());
+		CHECK_FALSE(Storage(std::string("/a\0b", 4), 1000, 1s).usable());
+	}
+	SECTION("a directory that cannot be made") {
+		std::ofstream(directory.path() + "/file") << "x";
+		const Storage storage(directory.path() + "/file/cache", 1000, 1s);
+		REQUIRE_FALSE(storage.usable());
+		CHECK_FALSE(storage.problem().empty());
+		// it stays unusable, and says so without an exception
+		CHECK(storage.read("a").status == StoreStatus::Failed);
+		CHECK(storage.write("a", bytesOf(3)) == StoreStatus::Failed);
+		CHECK(storage.entries().empty());
+		CHECK(storage.totalBytes() == 0);
+	}
+	SECTION("a lock file that others can open") {
+		fs::permissions(real + "/lock-directory",
+		                fs::perms::owner_read | fs::perms::owner_write | fs::perms::others_read);
+		const Storage storage(real, 1000, 1s);
+		CHECK(storage.write("a", bytesOf(3)) == StoreStatus::Failed);
+		CHECK(storage.read("a").bytes == bytesOf(40));
+		CHECK(temporaryFilesIn(real).empty());
+	}
+	SECTION("a lock file that is a directory") {
+		fs::remove(real + "/lock-directory");
+		fs::create_directory(real + "/lock-directory");
+		const Storage storage(real, 1000, 1s);
+		CHECK(storage.write("a", bytesOf(3)) == StoreStatus::Failed);
+		CHECK(temporaryFilesIn(real).empty());
+	}
+	SECTION("an entry is a directory") {
+		fs::remove(real + "/a.nart");
+		fs::create_directories(real + "/a.nart/something");
+		const Storage storage(real, 1000, 1s);
+		CHECK(storage.read("a").status == StoreStatus::Corrupt);
+		CHECK(storage.write("a", bytesOf(3)) == StoreStatus::Failed);
+		CHECK(temporaryFilesIn(real).empty());
+		CHECK(storage.write("b", bytesOf(3)) == StoreStatus::Ok);
 	}
 	SECTION("an entry is a symbolic link") {
 		std::ofstream(directory.path() + "/outside") << "secret";
@@ -174,6 +328,30 @@ TEST_CASE("Storage: a lock that is not free in time fails the store only", "[cac
 	for (const int fd : {ready[0], ready[1], stop[0], stop[1]}) {
 		::close(fd);
 	}
+}
+
+TEST_CASE("Storage: an entry that another writer replaces is not evicted", "[cache][storage]") {
+	const TemporaryDirectory directory;
+	const Storage storage(directory.path(), 100, 50ms);
+	REQUIRE(storage.write("a", bytesOf(60)) == StoreStatus::Ok);
+	std::string lock;
+	for (const auto& file : fs::directory_iterator(directory.path())) {
+		const auto name = file.path().filename().string();
+		if (name.starts_with("lock-") && name != "lock-directory") {
+			lock = file.path().string();
+		}
+	}
+	REQUIRE_FALSE(lock.empty()); // that of a
+	{
+		const HeldLock writer(lock);
+		CHECK(storage.write("b", bytesOf(60)) == StoreStatus::Failed); // nothing else would make room
+		CHECK(storage.write("c", bytesOf(40)) == StoreStatus::Ok);
+		CHECK(storage.read("a").status == StoreStatus::Ok);
+		CHECK(temporaryFilesIn(directory.path()).empty());
+	}
+	CHECK(storage.write("b", bytesOf(60)) == StoreStatus::Ok);
+	CHECK(storage.read("a").status == StoreStatus::Absent);
+	CHECK(storage.read("c").status == StoreStatus::Ok);
 }
 
 TEST_CASE("Storage: threads that write and read see whole entries", "[cache][storage][concurrency]") {

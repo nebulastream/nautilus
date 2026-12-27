@@ -6,7 +6,9 @@
 #include "nautilus/gpu/config.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <cstdlib>
 #include <map>
+#include <optional>
 #include <thread>
 
 // What a launch checks and reports, what device code may not contain, and how the device is selected.
@@ -63,6 +65,45 @@ TEST_CASE("The device is selected explicitly") {
 	}
 }
 
+namespace {
+struct EnvironmentOptions {
+	explicit EnvironmentOptions(const char* value) {
+		if (const char* old = std::getenv("NAUTILUS_OPTIONS")) {
+			old_ = old;
+		}
+		setenv("NAUTILUS_OPTIONS", value, 1);
+	}
+	~EnvironmentOptions() {
+		if (old_) {
+			setenv("NAUTILUS_OPTIONS", old_->c_str(), 1);
+		} else {
+			unsetenv("NAUTILUS_OPTIONS");
+		}
+	}
+
+private:
+	std::optional<std::string> old_;
+};
+} // namespace
+
+TEST_CASE("NAUTILUS_OPTIONS selects the device of a program that is not changed") {
+	engine::Options options;
+	options.setOption("gpu.device", std::string("emulator"));
+	{
+		const EnvironmentOptions environment("engine.logStatistics=false;gpu.device=cpu");
+		REQUIRE(gpu::deviceOf(options) == gpu::DeviceKind::Cpu);
+		REQUIRE(gpu::defaultDevice() == gpu::DeviceKind::Cpu);
+		REQUIRE(gpu::DeviceBuffer<int>(1).device() == gpu::DeviceKind::Cpu);
+	}
+	{
+		// another option that begins or ends with the name is another option
+		const EnvironmentOptions environment("gpu.deviceX=cpu;x.gpu.device=cpu;gpu.device");
+		REQUIRE(gpu::deviceOf(options) == gpu::DeviceKind::Emulator);
+	}
+	const EnvironmentOptions environment("gpu.device=tpu");
+	REQUIRE_THROWS_WITH(gpu::deviceOf(options), ContainsSubstring("gpu.device='tpu'"));
+}
+
 TEST_CASE("Buffers copy and check their bounds") {
 	const std::vector<int> values {1, 2, 3, 4};
 	gpu::DeviceBuffer<int> buffer(std::span<const int>(values), gpu::DeviceKind::Emulator);
@@ -76,6 +117,10 @@ TEST_CASE("Buffers copy and check their bounds") {
 	REQUIRE_THROWS_AS(buffer.copyFrom(read, SIZE_MAX / 8), gpu::GPUException);
 	auto moved = std::move(buffer);
 	REQUIRE(moved.size() == 4);
+	gpu::DeviceBuffer<int> assigned(1, gpu::DeviceKind::Cpu);
+	assigned = std::move(moved);
+	REQUIRE(assigned.device() == gpu::DeviceKind::Emulator);
+	REQUIRE(assigned.toVector() == std::vector<int> {1, 2, 2, 3});
 	REQUIRE(gpu::ManagedBuffer<int>(0, gpu::DeviceKind::Cpu).get() != nullptr);
 	const std::vector<double> doubles {1.5, 2.5};
 	gpu::DeviceBuffer deduced(doubles, gpu::DeviceKind::Cpu);
@@ -206,6 +251,31 @@ static void launchDivergent(val<uint32_t*> data) {
 	gpu::launch(divergentKernel, oneBlock(), fourThreads(), data);
 }
 
+/// Lanes [first, last) of the warp ask whether any of them is true, the others return or ask something else.
+template <uint32_t first, uint32_t last, bool othersAsk>
+static void divergentWarp(val<uint32_t*> data) {
+	auto t = gpu::threadIdx_x();
+	val<bool> answer(false);
+	if (t >= first && t < last) {
+		answer = gpu::warpAny(t == 1u);
+	} else if (othersAsk) {
+		answer = gpu::warpAll(t == 1u);
+	}
+	data[t] = static_cast<val<uint32_t>>(answer);
+}
+static auto lastLanesReturnKernel = gpu::NautilusKernelFunction {"lastLanesReturn", divergentWarp<0, 2, false>};
+static auto firstLanesReturnKernel = gpu::NautilusKernelFunction {"firstLanesReturn", divergentWarp<2, 4, false>};
+static auto twoQuestionsKernel = gpu::NautilusKernelFunction {"twoQuestions", divergentWarp<0, 2, true>};
+/// Lane 5 of a warp of 4 threads.
+static auto missingLaneKernel = gpu::NautilusKernelFunction {"missingLane", [](val<uint32_t*> data) {
+	                                                             auto t = gpu::threadIdx_x();
+	                                                             data[t] = gpu::warpShuffle(t, t + 2u);
+                                                             }};
+template <auto& kernel>
+static void launchFourThreads(val<uint32_t*> data) {
+	gpu::launch(kernel, oneBlock(), fourThreads(), data);
+}
+
 static std::vector<std::string> compilingBackends() {
 	return testing::availableBackends({"asmjit", "tbc", "cpp", "mlir"});
 }
@@ -226,6 +296,25 @@ TEST_CASE("Errors of a launch reach the caller as GPUException") {
 			REQUIRE(std::all_of(data.begin(), data.begin() + 1024, [](uint32_t x) { return x == 1; }));
 			REQUIRE_THROWS_AS(divergent(data.data()), gpu::GPUException);
 		}
+	}
+}
+
+TEST_CASE("The emulator reports warp operations that a GPU leaves undefined") {
+	std::vector<engine::NautilusEngine> engines;
+	engines.push_back(engineOn("emulator"));
+	engines.push_back(engineOn("emulator", {}, {{"engine.Compilation", false}}));
+	for (auto& engine : engines) {
+		const auto lastReturn = launchError(engine, launchFourThreads<lastLanesReturnKernel>);
+		CHECK_THAT(lastReturn, ContainsSubstring("divergent warp operation in block (0, 0, 0)") &&
+		                           ContainsSubstring("thread (0, 0, 0) waits, but thread (2, 0, 0) has returned"));
+		const auto firstReturn = launchError(engine, launchFourThreads<firstLanesReturnKernel>);
+		CHECK_THAT(firstReturn, ContainsSubstring("divergent warp operation") &&
+		                            ContainsSubstring("waits, but thread (0, 0, 0) has returned"));
+		const auto twoQuestions = launchError(engine, launchFourThreads<twoQuestionsKernel>);
+		CHECK_THAT(twoQuestions,
+		           ContainsSubstring("divergent warp operation") && ContainsSubstring("waits for something else"));
+		CHECK_THAT(launchError(engine, launchFourThreads<missingLaneKernel>),
+		           ContainsSubstring("thread (2, 0, 0) reads lane 4 of a warp of 4 threads"));
 	}
 }
 
@@ -255,6 +344,61 @@ TEST_CASE("Interpreted launches report the same errors") {
 	REQUIRE_THROWS_WITH(divergent(data.data()), ContainsSubstring("divergent barrier"));
 	f(data.data(), 1024u);
 	REQUIRE(data[1023] == 1);
+}
+
+static uint32_t throwForThreadTwo(uint32_t thread) {
+	if (thread == 2) {
+		throw std::runtime_error("thread 2 failed");
+	}
+	return thread;
+}
+static auto throwingKernel = gpu::NautilusKernelFunction {
+    "throwing", [](val<uint32_t*> data) { data[gpu::threadIdx_x()] = invoke(throwForThreadTwo, gpu::threadIdx_x()); }};
+
+/// Interpreted, a kernel is C++ that may call anything, so what a device rejects is found when it runs.
+TEST_CASE("Interpreted kernels report what a kernel cannot do") {
+	auto engine = engineOn("emulator", {}, {{"engine.Compilation", false}});
+	CHECK_THAT(launchError(engine, launchLaunching), ContainsSubstring("was launched from a kernel"));
+
+	uint32_t data[4] = {9, 9, 9, 9};
+	auto throwing = engine.registerFunction(launchFourThreads<throwingKernel>);
+	REQUIRE_THROWS_WITH(throwing(data), "thread 2 failed");
+	// the failed launch leaves nothing behind
+	auto works = engine.registerFunction(launchBarrier);
+	works(data);
+	REQUIRE(std::all_of(std::begin(data), std::end(data), [](uint32_t x) { return x == 1; }));
+}
+
+/// Device code that host code calls without a launch is a grid of one thread.
+TEST_CASE("Device functions outside a launch see one thread") {
+	auto engine = engineOn("emulator", {}, {{"engine.Compilation", false}});
+	auto warp = engine.registerFunction(+[](val<uint32_t> x) {
+		val<uint32_t> bits = gpu::gridDim_z() + gpu::warpShuffle(x, val<uint32_t>(0u)) * 10u;
+		if (gpu::warpAny(x == 7u)) {
+			bits = bits + 100u;
+		}
+		if (gpu::warpAll(x == 7u)) {
+			bits = bits + 200u;
+		}
+		return bits + gpu::warpBallot(x == 7u) * 400u;
+	});
+	REQUIRE(warp(7u) == 1 + 70 + 700);
+	REQUIRE(warp(3u) == 1 + 30);
+
+	// more shared arrays than are kept for the thread: the last ones are memory of their own
+	auto shared = engine.registerFunction(+[](val<uint32_t> n) {
+		val<uint32_t> sum(0u);
+		for (val<uint32_t> i(0u); i < n; i = i + 1u) {
+			auto a = gpu::sharedArray<uint32_t, 4>();
+			auto b = gpu::sharedArray<uint32_t, 4>();
+			a[3] = i;
+			b[3] = i * 1000u;
+			gpu::syncThreads();
+			sum = sum + a[3] + b[3];
+		}
+		return sum;
+	});
+	REQUIRE(shared(100u) == 4950 * 1001);
 }
 
 // ---- engines -------------------------------------------------------------------------------------------------------
