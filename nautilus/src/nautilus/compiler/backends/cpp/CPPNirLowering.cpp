@@ -123,7 +123,8 @@ std::string toAbi(nir::TypeWord word, const std::string& value) {
 /// The assembler label of a function symbol, as the string-literal expression of an `__asm__`. On Mach-O the label is
 /// not given the underscore that C names get, so the generated source adds the platform's prefix (NAUTILUS_PREFIX). A
 /// name with characters outside of [A-Za-z0-9_.$] (a signature such as `add(one)!`) must be quoted for the assembler,
-/// which accepts any other character in a quoted symbol.
+/// which accepts any other character in a quoted symbol. Clang takes the label as the name of the symbol and quotes it
+/// itself where it writes assembly, so the quotes would become part of the name (NAUTILUS_QUOTE).
 std::string symbolLabel(const std::string& name) {
 	bool plain = !name.empty();
 	for (const unsigned char c : name) {
@@ -132,7 +133,8 @@ std::string symbolLabel(const std::string& name) {
 		}
 		plain = plain && (std::isalnum(c) != 0 || c == '_' || c == '.' || c == '$');
 	}
-	return plain ? "NAUTILUS_PREFIX \"" + name + "\"" : "\"\\\"\" NAUTILUS_PREFIX \"" + name + "\" \"\\\"\"";
+	return plain ? "NAUTILUS_PREFIX \"" + name + "\""
+	             : "NAUTILUS_QUOTE NAUTILUS_PREFIX \"" + name + "\" NAUTILUS_QUOTE";
 }
 
 std::string hex(uint64_t value) {
@@ -162,6 +164,7 @@ public:
 		std::ostringstream out;
 		out << GENERATED_SOURCE_PREAMBLE;
 		out << "#if defined(__APPLE__)\n#define NAUTILUS_PREFIX \"_\"\n#else\n#define NAUTILUS_PREFIX \"\"\n#endif\n";
+		out << "#if defined(__clang__)\n#define NAUTILUS_QUOTE \"\"\n#else\n#define NAUTILUS_QUOTE \"\\\"\"\n#endif\n";
 		if (needsCapture) {
 			// The generated library cannot link against nautilus, so the helpers of the exception frame are baked in
 			// as raw addresses resolved in the host process.
