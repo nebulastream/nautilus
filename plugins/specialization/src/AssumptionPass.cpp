@@ -885,91 +885,190 @@ private:
 		fn_.blocks = std::move(kept);
 	}
 
-	/// Removes the block arguments that every edge passes the same value for.
+	/// Removes the block arguments that every edge passes the same value for. An argument that goes can make another
+	/// one the same on all edges, down a chain of merges or around a loop, so a sweep per link of such a chain would be
+	/// quadratic. Instead every argument reads its values once: it stops at the first that differs from the ones before
+	/// and goes on when one of the two, or the argument itself, has become another value.
 	void foldBlockArguments() {
-		for (bool changed = true; changed;) {
-			changed = false;
-			const auto index = fn_.blockIndex();
-			std::vector<Ref> subst(fn_.nextUid, NONE);
-			auto final = [&](Ref r) {
-				while (nir::isValueRef(r) && subst[r] != NONE) {
-					r = subst[r];
-				}
-				return r;
-			};
-			std::vector<std::vector<char>> drop(fn_.blocks.size());
-			for (size_t s = 1; s < fn_.blocks.size(); ++s) {
-				if (!fn_.blocks[s].isPad()) {
-					drop[s].assign(fn_.blocks[s].argCount(), 0);
-				}
+		const auto index = fn_.blockIndex();
+		const size_t blocks = fn_.blocks.size();
+		struct Slot {
+			uint32_t block, argument; ///< the uid of the argument
+			uint32_t next, end;       ///< of `passed`: the values before `next` are `one` or the argument itself
+			Ref one = NONE;
+			uint32_t waitsAt = NONE; ///< `next` when the slot was last put into the lists
+			bool dropped = false;
+		};
+		std::vector<uint32_t> firstSlot(blocks + 1, 0);
+		for (size_t s = 1; s < blocks; ++s) {
+			firstSlot[s + 1] = fn_.blocks[s].isPad() ? 0 : fn_.blocks[s].argCount();
+		}
+		for (size_t s = 0; s < blocks; ++s) {
+			firstSlot[s + 1] += firstSlot[s];
+		}
+		std::vector<Slot> slots(firstSlot[blocks]);
+		for (size_t s = 0; s < blocks; ++s) {
+			for (uint32_t i = firstSlot[s]; i < firstSlot[s + 1]; ++i) {
+				slots[i].block = static_cast<uint32_t>(s);
+				slots[i].argument = fn_.blocks[s].insts[i - firstSlot[s]].uid;
+				slots[i].end = 0;
 			}
-			// the one value of each argument, or `mixed`
-			constexpr Ref mixed = NONE - 1;
-			std::vector<std::vector<Ref>> incoming(fn_.blocks.size());
-			for (size_t s = 0; s < fn_.blocks.size(); ++s) {
-				incoming[s].assign(drop[s].size(), NONE);
-			}
+		}
+		if (slots.empty()) {
+			return;
+		}
+		auto forEachPassed = [&](auto&& f) {
 			for (const auto& block : fn_.blocks) {
 				const auto& term = block.terminator();
 				forEachEdge(term, [&](uint32_t uid, size_t first, uint32_t count) {
 					const uint32_t s = index[uid];
-					for (uint32_t j = 0; j < count && j < incoming[s].size(); ++j) {
-						const Ref value = term.list[first + j];
-						auto& slot = incoming[s][j];
-						if (value != fn_.blocks[s].insts[j].uid && slot != value) {
-							slot = slot == NONE ? value : mixed;
-						}
+					const uint32_t arguments = firstSlot[s + 1] - firstSlot[s];
+					for (uint32_t j = 0; j < count && j < arguments; ++j) {
+						f(slots[firstSlot[s] + j], term.list[first + j]);
 					}
 				});
 			}
-			for (size_t s = 0; s < fn_.blocks.size(); ++s) {
-				for (size_t j = 0; j < incoming[s].size(); ++j) {
-					const uint32_t argument = fn_.blocks[s].insts[j].uid;
-					// an earlier replacement of this sweep may have made the value the argument itself
-					if (incoming[s][j] != NONE && incoming[s][j] != mixed && final(incoming[s][j]) != argument) {
-						subst[argument] = incoming[s][j];
-						drop[s][j] = 1;
-						changed = true;
+		};
+		forEachPassed([](Slot& slot, Ref) { ++slot.end; });
+		uint32_t total = 0;
+		for (auto& slot : slots) {
+			slot.next = total;
+			total += std::exchange(slot.end, total);
+		}
+		std::vector<Ref> passed(total);
+		forEachPassed([&](Slot& slot, Ref value) { passed[slot.end++] = value; });
+
+		std::vector<Ref> subst(fn_.nextUid, NONE);
+		auto final = [&](Ref r) {
+			Ref last = r;
+			while (nir::isValueRef(last) && subst[last] != NONE) {
+				last = subst[last];
+			}
+			while (nir::isValueRef(r) && subst[r] != NONE) {
+				r = std::exchange(subst[r], last);
+			}
+			return last;
+		};
+		// by the uid of a value that is not replaced: the slots that go on when it is
+		std::vector<std::vector<uint32_t>> waiting(fn_.nextUid);
+		std::vector<uint32_t> work(slots.size());
+		for (uint32_t i = 0; i < slots.size(); ++i) {
+			work[i] = static_cast<uint32_t>(slots.size()) - 1 - i;
+		}
+		bool changed = false;
+		while (!work.empty()) {
+			const uint32_t i = work.back();
+			work.pop_back();
+			auto& slot = slots[i];
+			if (slot.dropped) {
+				continue;
+			}
+			Ref one = slot.one == NONE ? NONE : final(slot.one);
+			if (one == slot.argument) {
+				one = NONE; // the values so far have become the argument itself
+			}
+			Ref other = NONE;
+			for (; slot.next < slot.end; ++slot.next) {
+				const Ref value = final(passed[slot.next]);
+				if (value == slot.argument || value == one) {
+					continue;
+				}
+				if (one != NONE) {
+					other = value;
+					break;
+				}
+				one = value;
+			}
+			slot.one = one;
+			if (other != NONE) {
+				if (slot.waitsAt != slot.next) {
+					// (the lists follow their values, so a slot that did not move is still in them)
+					slot.waitsAt = slot.next;
+					for (const Ref r : {one, other, static_cast<Ref>(slot.argument)}) {
+						if (nir::isValueRef(r)) {
+							waiting[r].push_back(i);
+						}
 					}
 				}
+				continue;
 			}
-			if (changed) {
-				dropArguments(index, drop);
-				passes::substitute(fn_, subst);
+			if (one == NONE) {
+				continue;
+			}
+			subst[slot.argument] = one;
+			slot.dropped = true;
+			changed = true;
+			// Two values have become one: a slot that waits for both is in the shorter list, which is why only that
+			// one is looked at, and why a slot is looked at a logarithmic number of times.
+			auto& from = waiting[slot.argument];
+			if (nir::isValueRef(one)) {
+				auto& to = waiting[one];
+				if (from.size() > to.size()) {
+					std::swap(from, to);
+				}
+				work.insert(work.end(), from.begin(), from.end());
+				to.insert(to.end(), from.begin(), from.end());
+			} else {
+				work.insert(work.end(), from.begin(), from.end());
+			}
+			std::vector<uint32_t>().swap(from);
+		}
+		if (!changed) {
+			return;
+		}
+		std::vector<std::vector<char>> drop(blocks);
+		for (size_t s = 0; s < blocks; ++s) {
+			drop[s].resize(firstSlot[s + 1] - firstSlot[s]);
+			for (uint32_t i = firstSlot[s]; i < firstSlot[s + 1]; ++i) {
+				drop[s][i - firstSlot[s]] = slots[i].dropped;
 			}
 		}
+		dropArguments(index, drop);
+		passes::substitute(fn_, subst);
 	}
 
 	void dropArguments(const std::vector<uint32_t>& index, const std::vector<std::vector<char>>& drop) {
 		for (size_t s = 0; s < fn_.blocks.size(); ++s) {
 			auto& insts = fn_.blocks[s].insts;
-			for (size_t j = drop[s].size(); j-- > 0;) {
-				if (drop[s][j]) {
-					insts.erase(insts.begin() + static_cast<ptrdiff_t>(j));
+			const auto& flags = drop[s];
+			uint32_t kept = 0;
+			for (size_t j = 0; j < flags.size(); ++j) {
+				if (!flags[j]) {
+					if (kept != j) {
+						insts[kept] = std::move(insts[j]);
+					}
+					insts[kept].inst.a = kept;
+					++kept;
 				}
 			}
-			for (uint32_t j = 0; j < insts.size() && opOf(insts[j]) == Op::BlockArg; ++j) {
-				insts[j].inst.a = j;
-			}
+			insts.erase(insts.begin() + kept, insts.begin() + static_cast<ptrdiff_t>(flags.size()));
 		}
 		for (auto& block : fn_.blocks) {
 			auto& term = block.terminator();
-			auto prune = [&](uint32_t uid, size_t first) {
+			if (opOf(term) != Op::Br && opOf(term) != Op::CondBr) {
+				continue;
+			}
+			// the list again without the arguments that went; the words between the arguments of the edges stay
+			const MInst before = term;
+			const auto& old = before.list;
+			term.list.clear();
+			size_t copied = 0;
+			forEachEdge(before, [&](uint32_t uid, size_t first, uint32_t count) {
 				const auto& flags = drop[index[uid]];
-				uint32_t& count = term.list[first - 1];
-				for (size_t j = std::min<size_t>(count, flags.size()); j-- > 0;) {
-					if (flags[j]) {
-						term.list.erase(term.list.begin() + static_cast<ptrdiff_t>(first + j));
-						--term.list[first - 1];
+				for (; copied < first; ++copied) {
+					term.list.push_back(old[copied]);
+				}
+				const size_t countAt = term.list.size() - 1;
+				for (size_t j = 0; j < count; ++j) {
+					if (j >= flags.size() || !flags[j]) {
+						term.list.push_back(old[first + j]);
 					}
 				}
-			};
-			if (opOf(term) == Op::Br) {
-				prune(term.inst.a, 1);
-			} else if (opOf(term) == Op::CondBr) {
-				// the false edge first: it lies behind the arguments of the true one
-				prune(term.list[2 + term.list[1]], 4 + term.list[1]);
-				prune(term.inst.b, 2);
+				term.list[countAt] = static_cast<uint32_t>(term.list.size() - 1 - countAt);
+				copied = first + count;
+			});
+			for (; copied < old.size(); ++copied) {
+				term.list.push_back(old[copied]);
 			}
 		}
 	}
