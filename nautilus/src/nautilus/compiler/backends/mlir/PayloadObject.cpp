@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <dlfcn.h>
 #include <llvm/BinaryFormat/ELF.h>
 #include <llvm/Support/DynamicLibrary.h>
 #include <string_view>
@@ -223,7 +224,15 @@ void* systemSymbolAddress(const std::string& name) {
 	if (it == symbols.end()) {
 		return nullptr;
 	}
-	return it->second != nullptr ? it->second : llvm::sys::DynamicLibrary::SearchForAddressOfSymbol(name);
+	if (it->second != nullptr) {
+		return it->second;
+	}
+	if (void* address = llvm::sys::DynamicLibrary::SearchForAddressOfSymbol(name)) {
+		return address;
+	}
+	// LLVM searches only the libraries that it was told to load, which a process that has not compiled anything yet
+	// may not have done for itself
+	return ::dlsym(RTLD_DEFAULT, name.c_str());
 }
 
 } // namespace nautilus::compiler::mlir
