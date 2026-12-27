@@ -213,10 +213,13 @@ inline std::optional<uint64_t> evalCast(uint8_t kind, uint64_t v, TypeId from, T
 	case IntToPtr:
 	case Bitcast:
 		return canon(v, to);
+	// to a float directly: by way of a double, it would be rounded twice
 	case SiToFp:
-		return fromDouble(static_cast<double>(sext(v, from)), to);
+		return to == TypeId::F32 ? std::bit_cast<uint32_t>(static_cast<float>(sext(v, from)))
+		                         : fromDouble(static_cast<double>(sext(v, from)), to);
 	case UiToFp:
-		return fromDouble(static_cast<double>(canon(v, from)), to);
+		return to == TypeId::F32 ? std::bit_cast<uint32_t>(static_cast<float>(canon(v, from)))
+		                         : fromDouble(static_cast<double>(canon(v, from)), to);
 	case FpToSi:
 	case FpToUi: {
 		double d = asDouble(v, from);

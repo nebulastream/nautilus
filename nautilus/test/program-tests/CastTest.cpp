@@ -156,4 +156,23 @@ TEMPLATE_TEST_CASE("Casts of integers to pointers", "[program]", int64_t, uint64
 	numberToPointerTest<TestType>();
 }
 
+namespace {
+
+/// A constant that the conversion folds: rounded once, not first to a double and then to a float.
+template <typename Int>
+val<float> constantToFloat() {
+	val<Int> x = static_cast<Int>(4611686293305294849); // just above the middle of two floats
+	return static_cast<val<float>>(x);
+}
+
+} // namespace
+
+PROGRAM_TEST("cast-tests/constantToFloat_i64", constantToFloat<int64_t>) {
+	REQUIRE(f() == static_cast<float>(int64_t {4611686293305294849}));
+}
+
+PROGRAM_TEST("cast-tests/constantToFloat_ui64", constantToFloat<uint64_t>) {
+	REQUIRE(f() == static_cast<float>(uint64_t {4611686293305294849}));
+}
+
 } // namespace nautilus::engine
