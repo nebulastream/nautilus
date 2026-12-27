@@ -23,7 +23,7 @@ DOC = "docs/diagnostics.md"
 SOURCES = ("nautilus/include", "nautilus/src", "plugins", "tools")
 TESTS = ("nautilus/test", "plugins", "tools")
 # Codes without a test. Nothing may be added here: the entries are gaps that are known, and the check prints them.
-KNOWN_GAPS = {"NAUT-G006"}
+KNOWN_GAPS = set()
 SKIP = {".git", "build", "third_party", "node_modules"}
 
 
