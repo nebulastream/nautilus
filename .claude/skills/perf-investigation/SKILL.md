@@ -37,6 +37,10 @@ one engine, one tiny kernel registered over and over, the median wall time of `r
 statistic and the time no stage accounts for (`FIXED_COST_CALL=1` adds the first call). Compare two builds by running
 their binaries alternately, and use callgrind (`NautilusModule::compile()` inclusive) for the numbers to quote.
 
+`nautilus-pass-scaling [case [reps]]` (`nautilus/test/benchmark/PassScalingBench.cpp`) is the harness for the passes on
+NIR: LICM, strength reduction, inlining, bundling, the legalizers, the vectorizer and the verifier on generated modules
+of growing size, with the exponent of the growth per case (1.0 is linear). It needs no tracing and no backend.
+
 ## 3. A probe for one function shape
 
 For a controlled measurement, write a temporary executable that compiles one
