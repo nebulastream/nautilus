@@ -2158,6 +2158,13 @@ Error BaseRAPass::run_local_allocator() {
     return Error::kOk;
   }
 
+  // [Nautilus] `spill_after_allocation()` only acts on registers without a home, which the global allocator leaves
+  // behind when there are more live values than registers.
+  bool all_have_homes = true;
+  for (const RAWorkReg* work_reg : _work_regs) {
+    all_have_homes &= work_reg->has_home_reg_id();
+  }
+
   // The allocation is done when this reaches zero.
   size_t blocks_remaining = reachable_block_count();
 
@@ -2219,7 +2226,7 @@ Error BaseRAPass::run_local_allocator() {
         if (inst->type() == NodeType::kInvoke) {
           ASMJIT_PROPAGATE(emit_pre_call(inst->as<InvokeNode>()));
         }
-        else {
+        else if (!all_have_homes) {
           ASMJIT_PROPAGATE(lra.spill_after_allocation(inst));
         }
       }
