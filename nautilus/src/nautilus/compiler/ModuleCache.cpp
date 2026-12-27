@@ -18,7 +18,11 @@ void shareCode(const std::shared_ptr<engine::details::ModuleState>& owner,
 	state->cacheStatistics = std::move(statistics);
 
 	auto& sharers = owner->sharers;
-	std::erase_if(sharers, [](const std::weak_ptr<ModuleState>& s) { return s.expired(); });
+	if (sharers.size() == sharers.capacity()) {
+		// half of the capacity is free afterwards, so a module does not look at all others that run the same code
+		std::erase_if(sharers, [](const std::weak_ptr<ModuleState>& s) { return s.expired(); });
+		sharers.reserve(2 * sharers.size() + 1);
+	}
 	sharers.push_back(state);
 	if (owner->installObservers.empty()) {
 		// called with the mutex of the owner held; the lock order is owner, then sharer, everywhere
