@@ -10,8 +10,12 @@ returns the artifacts as a single JSON document.
 
   GET  /health   -> 200 once the agent is listening
   POST /compile  -> {"source": str, "backend": str, "options": {...}}
-                    {"exitCode", "timedOut", "manifest", "compileStderr",
-                     "linkStderr", "runStderr", "runStdout", "sandboxMs"}
+  POST /tool     -> {"files": {"request": str, "user_module.cpp" | "module": str}},
+                    a job of the runner's tool mode (tool.cpp)
+
+Both answer with {"exitCode", "timedOut", "manifest", "document",
+"compileStderr", "linkStderr", "runStderr", "runStdout", "sandboxMs"}, where
+`manifest` is what a compile left and `document` what the tool mode did.
 
 Jobs run strictly one at a time per instance. Between jobs the agent kills
 every process owned by the runner user and wipes /in, /work and /out, so
@@ -34,12 +38,14 @@ from typing import Optional
 PORT = int(os.environ.get("PORT", "8080"))
 ENTRYPOINT = os.environ.get("PG_ENTRYPOINT", "/opt/playground/entrypoint.sh")
 JOB_TIMEOUT_S = int(os.environ.get("CONTAINER_TIMEOUT_S", "120"))
-MAX_BODY = int(os.environ.get("SOURCE_MAX_BYTES", "131072")) + 4096
+# The source as JSON, which can take two bytes per character, and the arguments of a run.
+MAX_BODY = 2 * int(os.environ.get("SOURCE_MAX_BYTES", "131072")) + 512 * 1024
 RUNNER_USER = "runner"
 DIRS = ("/in", "/work", "/out")
 BACKENDS = {"mlir", "cpp", "tbc", "asmjit", "cuda", "metal"}
+TOOL_FILES = {"request", "user_module.cpp", "module"}
 READ_LIMIT = 128 * 1024  # same cap assemble.ts applies to diagnostics
-MANIFEST_LIMIT = 64 * 1024 * 1024  # and to the manifest
+MANIFEST_LIMIT = 64 * 1024 * 1024  # and to the manifest or result
 # Pass pipelines (MLIR `--pass-pipeline` / LLVM `-passes=` syntax). No `/`, quotes
 # or `$`, so a pass option cannot name a path outside the job's working directory.
 PIPELINE_RE = re.compile(r"[A-Za-z0-9_.,<>(){}=:; -]{0,2000}")
@@ -105,19 +111,17 @@ def _read(name: str) -> str:
     return text if len(data) <= READ_LIMIT else text + "\n… (truncated)"
 
 
-def run_job(source: str, backend: str, options: dict) -> dict:
-    _reset_dirs()
-    with open("/in/user_module.cpp", "w", encoding="utf-8") as f:
-        f.write(source)
-    os.chown("/in/user_module.cpp", _runner.pw_uid, _runner.pw_gid)
+def _read_json(name: str):
+    data = _read_regular(name, MANIFEST_LIMIT)
+    try:
+        return json.loads(data) if data is not None else None
+    except ValueError:
+        return None
 
-    env = {
-        "PATH": "/usr/local/bin:/usr/bin:/bin",
-        "HOME": "/work",
-        "PG_HOME": "/opt/playground",
-        "PG_OPT_LEVEL": "-O0",
-        "PG_BACKEND": backend,
-    }
+
+def compile_env(backend: str, options: dict) -> dict:
+    """The environment of a compile: the options of the driver, see entrypoint.sh."""
+    env = {"PG_BACKEND": backend}
     if options.get("enableInlining"):
         env["PG_ENABLE_INLINING"] = "1"
     if options.get("enableLICM"):
@@ -137,6 +141,24 @@ def run_job(source: str, backend: str, options: dict) -> dict:
     iterations = options.get("maxPipelineIterations")
     if isinstance(iterations, int) and 1 <= iterations <= 8:
         env["PG_MAX_ITERATIONS"] = str(iterations)
+    return env
+
+
+def run_job(files: dict, job_env: dict) -> dict:
+    _reset_dirs()
+    for name, text in files.items():
+        path = os.path.join("/in", name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chown(path, _runner.pw_uid, _runner.pw_gid)
+
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": "/work",
+        "PG_HOME": "/opt/playground",
+        "PG_OPT_LEVEL": "-O0",
+        **job_env,
+    }
 
     started = time.monotonic()
     timed_out = False
@@ -166,18 +188,12 @@ def run_job(source: str, backend: str, options: dict) -> dict:
         _kill_runner_processes()
     elapsed_ms = round((time.monotonic() - started) * 1000)
 
-    manifest = None
-    data = _read_regular("manifest.json", MANIFEST_LIMIT)
-    try:
-        manifest = json.loads(data) if data is not None else None
-    except ValueError:
-        pass
-
     result = {
         # A signal death is reported as the shell would: 128 + signal.
         "exitCode": None if exit_code is None else (128 - exit_code if exit_code < 0 else exit_code),
         "timedOut": timed_out,
-        "manifest": manifest,
+        "manifest": _read_json("manifest.json"),
+        "document": _read_json("result.json"),
         "compileStderr": _read("compile_stderr.txt"),
         "linkStderr": _read("link_stderr.txt"),
         "runStderr": _read("run_stderr.txt"),
@@ -209,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path != "/compile":
+        if self.path not in ("/compile", "/tool"):
             self._send(404, {"error": "not found"})
             return
         length = int(self.headers.get("Content-Length", "0"))
@@ -218,17 +234,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             req = json.loads(self.rfile.read(length))
-            source = req["source"]
-            backend = req["backend"]
-            options = req.get("options") or {}
-            if not isinstance(source, str) or backend not in BACKENDS or not isinstance(options, dict):
-                raise ValueError
+            if self.path == "/compile":
+                source, backend, options = req["source"], req["backend"], req.get("options") or {}
+                if not isinstance(source, str) or backend not in BACKENDS or not isinstance(options, dict):
+                    raise ValueError
+                files, env = {"user_module.cpp": source}, compile_env(backend, options)
+            else:
+                files, env = req["files"], {}
+                if not isinstance(files, dict) or "request" not in files or not TOOL_FILES.issuperset(files) or not all(
+                    isinstance(text, str) for text in files.values()
+                ):
+                    raise ValueError
         except (ValueError, KeyError, TypeError):
             self._send(400, {"error": "invalid request"})
             return
         with _job_lock:
             try:
-                result = run_job(source, backend, options)
+                result = run_job(files, env)
             except Exception as exc:  # report, never crash the agent
                 self._send(500, {"error": f"agent failure: {exc}"})
                 return

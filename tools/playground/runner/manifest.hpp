@@ -86,6 +86,15 @@ struct StatEntry {
 	std::string valueJson;
 };
 
+// What a compile reports besides its stages (report.hpp fills it in).
+struct CompileReport {
+	std::vector<StatEntry> statistics;
+	// JSON: [{"name", "signature", "exported"}]
+	std::string functions = "[]";
+	// The text of CompiledModule::explain().
+	std::string explanation;
+};
+
 inline std::string jsonEscape(std::string_view input) {
 	std::string out;
 	out.reserve(input.size() + 16);
@@ -242,43 +251,40 @@ inline std::vector<StageEntry> collectStages() {
 	return stages;
 }
 
+inline std::string statisticsJson(const std::vector<StatEntry>& statistics) {
+	std::string out;
+	for (const auto& stat : statistics) {
+		out += std::string(out.empty() ? "" : ",") + "{\"key\":\"" + jsonEscape(stat.key) + "\",\"type\":\"" +
+		       jsonEscape(stat.type) + "\",\"value\":" + stat.valueJson + "}";
+	}
+	return "[" + out + "]";
+}
+
+inline std::string stagesJson(const std::vector<StageEntry>& stages) {
+	std::string out;
+	for (const auto& stage : stages) {
+		out += std::string(out.empty() ? "" : ",") + "{\"key\":\"" + jsonEscape(stage.key) + "\",\"title\":\"" +
+		       jsonEscape(stage.title) + "\",\"phase\":\"" + jsonEscape(stage.phase) + "\",\"ext\":\"" +
+		       jsonEscape(stage.ext) + "\",\"order\":" + std::to_string(stage.order) +
+		       ",\"truncated\":" + (stage.truncated ? "true" : "false") + ",\"text\":\"" + jsonEscape(stage.text) +
+		       "\"}";
+	}
+	return "[" + out + "]";
+}
+
 // Writes `<outDir>/manifest.json`. On pipeline failure the caller passes the
 // exception text via `error`; whatever stages were dumped before the failure
 // are still included so partial results remain inspectable.
 inline void writeManifest(const std::filesystem::path& outDir, const std::string& backend,
-                          const std::string& error = "", const std::vector<StatEntry>& statistics = {}) {
+                          const std::string& error = "", const CompileReport& report = {}) {
 	const auto stages = collectStages();
 	std::ofstream out(outDir / "manifest.json", std::ios::binary | std::ios::trunc);
 	out << "{\"schema\":1,\"backend\":\"" << jsonEscape(backend) << "\"";
 	if (!error.empty()) {
 		out << ",\"error\":\"" << jsonEscape(error) << "\"";
 	}
-	if (!statistics.empty()) {
-		out << ",\"statistics\":[";
-		bool firstStat = true;
-		for (const auto& stat : statistics) {
-			if (!firstStat) {
-				out << ",";
-			}
-			firstStat = false;
-			out << "{\"key\":\"" << jsonEscape(stat.key) << "\",\"type\":\"" << jsonEscape(stat.type)
-			    << "\",\"value\":" << stat.valueJson << "}";
-		}
-		out << "]";
-	}
-	out << ",\"stages\":[";
-	bool first = true;
-	for (const auto& stage : stages) {
-		if (!first) {
-			out << ",";
-		}
-		first = false;
-		out << "{\"key\":\"" << jsonEscape(stage.key) << "\",\"title\":\"" << jsonEscape(stage.title)
-		    << "\",\"phase\":\"" << jsonEscape(stage.phase) << "\",\"ext\":\"" << jsonEscape(stage.ext)
-		    << "\",\"order\":" << stage.order << ",\"truncated\":" << (stage.truncated ? "true" : "false")
-		    << ",\"text\":\"" << jsonEscape(stage.text) << "\"}";
-	}
-	out << "]}\n";
+	out << ",\"statistics\":" << statisticsJson(report.statistics) << ",\"functions\":" << report.functions
+	    << ",\"explanation\":\"" << jsonEscape(report.explanation) << "\",\"stages\":" << stagesJson(stages) << "}\n";
 }
 
 } // namespace playground

@@ -63,6 +63,13 @@ run_fixture() {
 				return 1
 			fi
 		done
+		# What the web UI shows besides the stages: the links to the source, the signatures and the report.
+		for text in '; user_module.cpp:[0-9]' '"signature":"' '"explanation":"module.name'; do
+			if ! grep -q "$text" "$manifest"; then
+				echo "FAIL $name: manifest has no $text"
+				return 1
+			fi
+		done
 		# A dump that STAGE_TABLE (manifest.hpp) does not know.
 		if grep -q '"phase":"other"' "$manifest"; then
 			echo "FAIL $name: manifest has a stage without a title"

@@ -11,6 +11,7 @@ on:
       - 'nautilus/test/fuzz/**'
       - 'nautilus/src/nautilus/nir/**'
       - 'nautilus/src/nautilus/persist/**'
+      - 'nautilus/src/nautilus/tracing/SourceLocations.*'
       - '.github/workflows/playground-mcp.yml'
   workflow_dispatch:
 
@@ -55,6 +56,8 @@ jobs:
         uses: ./.github/actions/install-llvm
         with:
           llvm-version: "21"
+      - name: Install libdw, which reads the source lines of the stages
+        run: sudo apt-get install -y --no-install-recommends libdw-dev
       - name: Build the runner and the fuzzer's replay driver
         # Without MLIR, which the tests do not need; one build tree, because the runner builds all of nautilus.
         run: |

@@ -59,11 +59,13 @@ target_link_libraries(playground_core PRIVATE
 # libplayground_driver.a: the prebuilt driver holding main(). The per-request
 # link is `user_module.o + libplayground_driver.a + libplayground_core.so`;
 # the archive member containing main() is pulled in because crt1.o references
-# it, and the user TU's playground_register resolves the driver's extern.
+# it, and the user TU's playground_register resolves the driver's extern. It uses
+# internal headers of nautilus for the signatures of the functions (report.hpp).
 add_library(playground_driver STATIC driver.cpp)
-target_link_libraries(playground_driver PRIVATE nautilus)
+target_link_libraries(playground_driver PRIVATE nautilus nautilus-nir)
+target_include_directories(playground_driver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../nautilus/src)
 
-# The tool mode (tool.cpp), which serves the MCP server: an archive holding main(),
+# The tool mode (tool.cpp), which serves the MCP server and the Run panel: an archive holding main(),
 # linked with the user's object like the driver, and playground_nir, the same
 # program without a user module, so NIR needs no compiler run at all. It uses
 # internal headers of nautilus, hence the include directories.

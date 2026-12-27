@@ -11,11 +11,11 @@
 #   12 = driver killed (timeout/crash)    (/out/run_stderr.txt)
 #   13 = nautilus pipeline threw          (driver exit code, error also in manifest.json)
 #
-# With a file /in/request the container serves one call of the MCP server
-# instead (tool.cpp): the module is /in/user_module.cpp, compiled as above, or
+# With a file /in/request the container serves one call of the MCP server, or a
+# run or a NIR module of the web UI, instead (tool.cpp): the module is /in/user_module.cpp, compiled as above, or
 # NIR in /in/module, which needs no compiler. The answer is /out/result.json
 # with exit code 0; 10 and 11 mean the same as above, 12 that the program itself
-# ended without an answer. The hosted servers write no such file.
+# ended without an answer. The hosted servers build the file from checked values.
 #
 # The in-container `timeout`s bound template bombs and infinite tracing loops;
 # the orchestrator additionally hard-kills the whole container.
@@ -53,8 +53,9 @@ fi
 # diagnostics of the form `user_module.cpp:LINE:COL: ...` onto editor markers.
 cp /in/user_module.cpp /work/user_module.cpp
 
-# Flags must stay in sync with the PCH generation in Dockerfile.runner.
-CXX_FLAGS="-std=c++20 $PG_OPT_LEVEL -fPIC -fno-omit-frame-pointer -I$PG_HOME/include"
+# Flags must stay in sync with the PCH generation in Dockerfile.runner. The line
+# tables are for tracing.sourceLocations.
+CXX_FLAGS="-std=c++20 $PG_OPT_LEVEL -gline-tables-only -gdwarf-aranges -fPIC -fno-omit-frame-pointer -I$PG_HOME/include"
 
 PCH_ARG=""
 if [ -f "$PG_HOME/playground_pch.pch" ]; then
