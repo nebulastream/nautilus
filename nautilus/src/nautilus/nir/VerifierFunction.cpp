@@ -484,42 +484,73 @@ private:
 				}
 			}
 		}
-		// reducible natural loops are contiguous; the back edges to one header make one loop
-		std::vector<uint32_t> in(n, NONE); // the header of the last loop that was found to have the block
-		std::vector<uint32_t> work;
-		for (uint32_t h = 0; h < n; ++h) {
+		// reducible natural loops are contiguous; the back edges to one header make one loop. The headers are taken
+		// from the last in reverse postorder on, so that a loop is found after the loops in it, which are then passed
+		// as a whole: a block is visited once, not once per loop around it.
+		struct Extent {
+			uint32_t header, lo, hi, count;
+		};
+		std::vector<Extent> loops;
+		std::vector<uint32_t> loopOf(n, NONE); // the innermost loop that was found to have the block
+		std::vector<uint32_t> outermost;       // per loop a loop around it on the way to its outermost one so far
+		const auto outermostOf = [&](uint32_t l) {
+			while (outermost[l] != l) {
+				outermost[l] = outermost[outermost[l]];
+				l = outermost[l];
+			}
+			return l;
+		};
+		std::vector<uint32_t> work, split;
+		for (size_t i = order_.blocks.size(); i-- > 0;) {
+			const uint32_t h = order_.blocks[i];
 			if (isPad(h) || irreducible(h)) {
 				continue;
 			}
 			work.clear();
-			uint32_t lo = h, hi = h, count = 1;
-			const auto add = [&](uint32_t b) {
-				if (in[b] != h) {
-					in[b] = h;
-					lo = std::min(lo, b);
-					hi = std::max(hi, b);
-					++count;
-					work.push_back(b);
-				}
-			};
-			in[h] = h;
 			for (auto p : pred_[h]) {
 				if (!isPad(p) && dominates(h, p)) {
-					add(p);
+					work.push_back(p);
 				}
 			}
+			if (work.empty()) {
+				continue;
+			}
+			const auto l = static_cast<uint32_t>(loops.size());
+			loops.push_back({h, h, h, 1});
+			outermost.push_back(l);
+			loopOf[h] = l;
 			while (!work.empty()) {
-				auto x = work.back();
+				const uint32_t x = work.back();
 				work.pop_back();
-				for (auto p : pred_[x]) {
+				uint32_t from = x;
+				Extent part {x, x, x, 1};
+				if (loopOf[x] == NONE) {
+					loopOf[x] = l;
+				} else {
+					const uint32_t inner = outermostOf(loopOf[x]);
+					if (inner == l) {
+						continue;
+					}
+					outermost[inner] = l;
+					part = loops[inner];
+					from = part.header;
+				}
+				loops[l].lo = std::min(loops[l].lo, part.lo);
+				loops[l].hi = std::max(loops[l].hi, part.hi);
+				loops[l].count += part.count;
+				for (auto p : pred_[from]) {
 					if (!isPad(p)) {
-						add(p);
+						work.push_back(p);
 					}
 				}
 			}
-			if (hi - lo + 1 != count) {
-				report(DiagCode::V062, "the blocks of the loop headed by this block are not contiguous", NONE, h);
+			if (loops[l].hi - loops[l].lo + 1 != loops[l].count) {
+				split.push_back(h);
 			}
+		}
+		std::sort(split.begin(), split.end());
+		for (const uint32_t h : split) {
+			report(DiagCode::V062, "the blocks of the loop headed by this block are not contiguous", NONE, h);
 		}
 		// pads: after all other blocks, in order of first reference
 		uint32_t firstPad = n;
@@ -1544,7 +1575,10 @@ void verifyFunctions(const Module& m, const VerifyOptions& options, std::vector<
 		}
 	}
 	// NIR-V008: lists do not overlap (§3.3)
-	std::sort(ranges.begin(), ranges.end());
+	if (!std::is_sorted(ranges.begin(),
+	                    ranges.end())) { // (they are, in a module that was written function by function)
+		std::sort(ranges.begin(), ranges.end());
+	}
 	for (size_t k = 1; k < ranges.size(); ++k) {
 		if (ranges[k].first < ranges[k - 1].second) {
 			report(DiagCode::V008, "extra lists overlap at word " + std::to_string(ranges[k].first));
