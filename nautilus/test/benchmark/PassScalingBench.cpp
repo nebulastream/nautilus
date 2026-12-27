@@ -83,9 +83,15 @@ std::string loopsInARow(int loops) {
 std::string loopNest(int depth) {
 	// blocks: b0, then per level k (1..depth) the header 2k-1 and the body 2k, then the latches of the levels
 	// depth-1..1 (2 depth + depth - k), then the exit
-	const auto header = [](int k) { return b(2 * k - 1); };
-	const auto body = [](int k) { return b(2 * k); };
-	const auto latch = [&](int k) { return b(2 * depth + depth - k); };
+	const auto header = [](int k) {
+		return b(2 * k - 1);
+	};
+	const auto body = [](int k) {
+		return b(2 * k);
+	};
+	const auto latch = [&](int k) {
+		return b(2 * depth + depth - k);
+	};
 	const std::string exit = b(3 * depth);
 	std::string text = "nir 1.0\n\nfunc export @f : (ptr, i64) -> i64 {\n^b0(%0: ptr, %1: i64):\n";
 	int value = 2;
@@ -149,8 +155,7 @@ std::string manyCounters(int count) {
 	text += total + ": i64):\n";
 	std::vector<std::string> next;
 	for (int j = 0; j < count; ++j) {
-		const auto offset = v(value++), address = v(value++), loaded = v(value++), sum = v(value++),
-		           index = v(value++);
+		const auto offset = v(value++), address = v(value++), loaded = v(value++), sum = v(value++), index = v(value++);
 		text += "  " + offset + " = mul " + counters[j] + ", 8:i64\n";
 		text += "  " + address + " = add %0, " + offset + "\n";
 		text += "  " + loaded + " = load " + address + " : i64\n";
@@ -235,7 +240,8 @@ std::string exporter(int count) {
 	std::string text = "nir 1.0 module \"lib\"\n";
 	for (int i = 0; i < count; ++i) {
 		const auto n = std::to_string(i);
-		text += "\nfunc export @e" + n + " : (i64) -> i64 {\n^b0(%0: i64):\n  %1 = add %0, " + n + ":i64\n  ret %1\n}\n";
+		text +=
+		    "\nfunc export @e" + n + " : (i64) -> i64 {\n^b0(%0: i64):\n  %1 = add %0, " + n + ":i64\n  ret %1\n}\n";
 	}
 	return text;
 }
@@ -245,11 +251,15 @@ std::string exporter(int count) {
 struct Wide {
 	std::string header, type, splat, add, reduce, end;
 };
-const Wide QUAD {"nir 1.0\n\n", "!passbench.quad", "passbench.quad_splat", "passbench.quad_add", "passbench.quad_sum",
-                 ""};
+const Wide QUAD {"nir 1.0\n\n",        "!passbench.quad",    "passbench.quad_splat",
+                 "passbench.quad_add", "passbench.quad_sum", ""};
 const Wide VECTOR {"nir 1.0\nextension \"simd.splat@1\"\nextension \"simd.add@1\"\nextension "
                    "\"simd.reduce@1\"\nextension \"simd.end@1\"\n\n",
-                   "!simd.vec<i64,4>", "simd.splat", "simd.add", "simd.reduce", "  simd.end\n"};
+                   "!simd.vec<i64,4>",
+                   "simd.splat",
+                   "simd.add",
+                   "simd.reduce",
+                   "  simd.end\n"};
 
 /// One block with `count` values that are all read again at its end.
 std::string liveValues(const Wide& w, int count) {
@@ -276,7 +286,8 @@ std::string liveValues(const Wide& w, int count) {
 /// A loop that carries `count` values and rotates them on its back edge.
 std::string carriedValues(const Wide& w, int count) {
 	std::string text = w.header;
-	text += "func export @f : (i64) -> i64 {\n^b0(%0: i64):\n  %1 = " + w.splat + " %0 : " + w.type + "\n  br ^b1(0:i64";
+	text +=
+	    "func export @f : (i64) -> i64 {\n^b0(%0: i64):\n  %1 = " + w.splat + " %0 : " + w.type + "\n  br ^b1(0:i64";
 	for (int i = 0; i < count; ++i) {
 		text += ", %1";
 	}
@@ -393,8 +404,8 @@ std::string vectorizableLoops(int loops) {
 		text += "  br " + b(header) + "(0:i64)\n";
 		const auto iv = fresh(), condition = fresh();
 		++value;
-		text += b(header) + "(" + iv + ": i64):\n  " + condition + " = cmp.lt.s " + iv + ", %3\n  condbr " +
-		        condition + ", " + b(header + 1) + ", " + b(header + 2) + "\n" + b(header + 1) + ":\n";
+		text += b(header) + "(" + iv + ": i64):\n  " + condition + " = cmp.lt.s " + iv + ", %3\n  condbr " + condition +
+		        ", " + b(header + 1) + ", " + b(header + 2) + "\n" + b(header + 1) + ":\n";
 		const auto offset = fresh(), left = fresh(), right = fresh(), to = fresh(), x = fresh(), y = fresh(),
 		           sum = fresh();
 		text += "  " + offset + " = mul " + iv + ", 4:i64\n";
@@ -406,8 +417,8 @@ std::string vectorizableLoops(int loops) {
 		text += "  store " + to + ", " + sum + "\n";
 		const auto index = fresh();
 		++value;
-		text += "  " + index + " = add " + iv + ", 1:i64\n  br " + b(header) + "(" + index + ")\n" + b(header + 2) +
-		        ":\n";
+		text +=
+		    "  " + index + " = add " + iv + ", 1:i64\n  br " + b(header) + "(" + index + ")\n" + b(header + 2) + ":\n";
 	}
 	return text + "  ret\n}\n";
 }
@@ -418,8 +429,9 @@ nir::Module parse(const std::string& text) {
 	auto result = nir::parse(text, options);
 	if (!result.ok()) {
 		std::fprintf(stderr, "the generated module is not valid: %s\n",
-		             result.error ? result.error->str().c_str()
-		                          : result.verifierDiagnostics.empty() ? "?" : result.verifierDiagnostics[0].str().c_str());
+		             result.error                         ? result.error->str().c_str()
+		             : result.verifierDiagnostics.empty() ? "?"
+		                                                  : result.verifierDiagnostics[0].str().c_str());
 		std::exit(2);
 	}
 	return std::move(*result.module);
@@ -470,7 +482,9 @@ std::vector<Case> cases() {
 	const auto licm = pass([] { return passes::makeLicmPass(); });
 	const auto strength = pass([] { return passes::makeStrengthReductionPass(); });
 	const auto inlining = pass([] { return passes::makeInlinePass({}); });
-	const Action verify = [](const nir::Module& m) { return Outcome {nir::verify(m).size()}; };
+	const Action verify = [](const nir::Module& m) {
+		return Outcome {nir::verify(m).size()};
+	};
 	const Action layout = [](const nir::Module& m) {
 		auto fn = passes::decode(m, 0);
 		passes::layoutBlocks(fn);
