@@ -253,10 +253,14 @@ reach an AOT backend in `context` mode.
 
 ### 4.5 The runtime: `nautilus-rt` and plugin runtimes
 
-- **`nautilus-rt`** is a static library with what compiled code calls by name and nothing else: today
-  `nautilus_rt_throw_arith` (checked division, [06 §4](06-semantics.md)) and `nautilus_rt_fmod_f32`/`f64`. It depends on the
-  C++ runtime for exceptions and on nothing of Nautilus. The helpers move out of `libnautilus` into it and
-  `libnautilus` links it, so there is one definition. It is built for the *target* (§4.6).
+- **`nautilus-rt`** is a static library with what compiled code calls by name and what it throws, and nothing
+  else: `nautilus_rt_throw_arith` (checked division, [06 §4](06-semantics.md)), `nautilus_rt_fmod_f32`/`f64`, and the
+  exception types `RuntimeException` and `ArithmeticException`, so that an application catches the same type whether
+  the code was compiled ahead of time or by the engine. It depends on the C++ runtime and on nothing else of
+  Nautilus. `libnautilus` links it, so there is one definition. It is built for the *target* (§4.6). The interface
+  is the C header `nautilus/rt/runtime.h`.
+- **Stack traces.** `RuntimeException` collects a stack trace when `ENABLE_STACKTRACE` is on, so the runtime then
+  carries backward-cpp and its DWARF reader. A runtime for a small device is built with the option off.
 - **Version check at link time.** Every AOT object refers to the symbol `nautilus_rt_abi_<n>`, which `nautilus-rt`
   of that ABI defines. A runtime that is too old or too new fails the link with that name in the message, not a
   call at run time. *n* changes when a helper changes its signature or meaning, never otherwise.
@@ -389,7 +393,7 @@ Each is one PR against `nautilus-0.4` or its successor, in this order; A1 and A2
 
 | # | Package | Done when |
 |---|---|---|
-| A1 | **Runtime split.** `nautilus-rt` with the `nautilus_rt_*` helpers and the ABI symbol; `libnautilus` links it. Audit of the in-tree plugin fallbacks: which are free of the core | every existing test passes; `nm` of `nautilus-rt` shows no undefined `nautilus::` symbol; the audit is a table in this document |
+| A1 | **Runtime split.** `nautilus-rt` with the `nautilus_rt_*` helpers and the ABI symbol; `libnautilus` links it. Audit of the in-tree plugin fallbacks: which are free of the core. **Done**, §6.2 | every existing test passes; `nautilus-rt-tests` links the runtime without `nautilus`; the audit is a table in this document |
 | A2 | **Symbol policy in the MLIR payload lowering.** The lowering takes the names from a policy object; `loader` reproduces today's objects | payload objects are byte-identical before and after |
 | A3 | **`aot::emit` for modules without bindings and intrinsics.** Eligibility and `NAUT-A` codes, policy `linker`, native personality, object profile `linkable`, header | a test links an emitted object into an executable *that does not link `nautilus`* and calls it; exceptions of a callee reach `catch` |
 | A4 | **Bindings.** The context pass, and the `symbols` mode | two instances of one object with different bindings run concurrently under TSan |
@@ -411,6 +415,57 @@ Each is one PR against `nautilus-0.4` or its successor, in this order; A1 and A2
 - **Determinism:** emitting twice gives equal bytes.
 - **Fuzzer.** The differential fuzzer ([`nautilus/test/fuzz/README.md`](../../../nautilus/test/fuzz/README.md)) gains
   AOT as a backend behind an option, off in the smoke corpus because of the link time per case.
+
+### 6.2 A1 as built, and the audit of the plugin fallbacks
+
+`nautilus-rt` is `nautilus/src/nautilus/rt/` with the exception sources of `exceptions/`; its test,
+`nautilus-rt-tests`, links it without `nautilus` and so fails to link as soon as the runtime needs the core. The
+backends take the helpers from `nautilus/rt/runtime.h` (`backends/nir/NirRuntime.hpp`).
+
+The audit reads the sources, not `nm` output, and covers libstdc++ on Linux; libc++ and macOS symbol forms are open.
+"Inline" means that the MLIR backend emits no call of the fallback when the plugin's lowerings are registered (some
+translation unit of the generator includes `nautilus/<plugin>/plugin.hpp`) and `mlir.enableIntrinsics` is on. Inline
+code can still refer to libc, libm or compiler-rt, which the linker finds.
+
+| Plugin: group | Fallback symbol | MLIR | Body needs the core | For AOT |
+|---|---|---|---|---|
+| core: `memcpy`, `memmove`, `memset`, `memcmp` | libc | inline | no | works |
+| core: `core.check_raised` (C builder API) | none (anonymous namespace) | call | yes (raised-error state) | reject, or move the state to the runtime |
+| std: math, registered (62) | `double`: libm; `float` and integer overloads: inline libstdc++ functions (`_ZSt3sinf`), not `sinf` | inline | no | works |
+| std: math, not registered (`erf`, `cbrt`, `hypot`, `isnan`, …) | the same mix | call, except `fmod`, `fmin`, `fmax` | no | needs `linkName` with the C name; classification functions need wrappers |
+| std: bit, registered (23) | `extern "C"` (`popcount_u32_impl`, …) | inline | no | works |
+| std: bit, not registered (`bit_width`, `bit_ceil`, …; 24) | `extern "C"` | call | no | lower inline, or plugin runtime |
+| std: atomics (72 registered, 81 more) | `extern "C"` `nautilus_atomic_*` | inline, except the 8 `cmpxchg_strong` | no | `cmpxchg` needs a lowering or the plugin runtime |
+| std: `malloc`, `free`, `atoi`, … (`cstdlib.cpp`) | none (lambdas) | call | no | invoke the libc function itself, as `cstring.cpp` does |
+| std: `val<std::string>`, `vector`, streams | lambdas in class templates, static member templates | call | no | no stable name; out of scope for the first version |
+| builtin: overflow (9 intrinsics, 6 operations) | C++, mangled | inline | no | works |
+| builtin: prefetch (8) | `extern "C"` `nautilus_prefetch_*` | inline | no | works |
+| builtin: `int128` operations (20) | C++, mangled | inline | no | works |
+| builtin: `i128_div`, `i128_rem` | C++, mangled | call, deliberately | yes: throws `ArithmeticException` | plugin runtime; the check calls `nautilus_rt_throw_arith` |
+| specialization: `assume` (6) | C++, mangled, empty | inline | no | works |
+| specialization: profiles, `missed_*` | C++, mangled | call | embeds addresses of the profile objects | rejected (§4.8) |
+| simd: vector operations (33) | none; expanded by `simd.legalize` | inline | — | works |
+| simd: `simd.fma_f32`/`f64` | none (lambdas) | called only with `simd.isa=scalar` | no | give them a name in the plugin runtime |
+| gpu (73) | mixed; many without a symbol | call | yes (emulator, device runtime) | rejected |
+| inlining | — | renames callees to process addresses | — | rejected (`NAUT-A008`), as for payloads |
+| profiling, cache, lint, rust | no intrinsics | — | — | — |
+
+What follows for the later packages:
+
+- **The first version (A3) needs no plugin runtime** for the core, registered `std` math, bit and atomic
+  operations, `builtin` overflow, prefetch and `int128` without division, `assume`, and `simd`: all are inline.
+- **No fallback links without the core today, also not those whose body is free of it.** Every fallback is in the
+  translation unit of its `val` wrappers and of the registrar that calls the `ExtensionRegistry`, so taking the
+  object out of the plugin's archive takes the core with it. A5 moves the bodies that stay calls into sources of
+  their own: `cmpxchg`, the unregistered bit functions, `i128_div`/`rem`, `simd.fma_*`.
+- **The fallbacks that are `extern "C"` have names without a prefix** (`rotl_u8_impl`). Before they are part of a
+  runtime that applications link, they get one.
+- **Callees of `invoke` are the larger exposure**, not intrinsics: the lambdas of `cstdlib.cpp` (so `malloc` and
+  `free`), and everything behind `val<std::string>` and the containers. A5 fixes the first; the second stays
+  JIT-only until there is a naming scheme for template instantiations.
+- **A mismatch found on the way:** `val<float>` `exp2`, `fma` and `rint` invoke `std::exp2f`, `std::fmaf` and
+  `std::rintf`, but the registrations and the MLIR handlers use the overloads `std::exp2(float)` and so on. With
+  libstdc++ these are different functions, so the three stay calls of libm also in the JIT.
 
 ## 7. Later: hybrid AOT and JIT
 
