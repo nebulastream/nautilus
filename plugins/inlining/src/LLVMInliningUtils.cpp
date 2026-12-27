@@ -285,7 +285,9 @@ std::optional<std::string> stableText(void* fnPtr, const std::unordered_map<std:
 	auto buffer = llvm::MemoryBuffer::getMemBuffer(llvm::StringRef(bitcode->data(), bitcode->size()), "", false);
 	auto moduleOrErr = llvm::parseBitcodeFile(buffer->getMemBufferRef(), context);
 	if (!moduleOrErr) {
-		llvm::consumeError(moduleOrErr.takeError());
+		// not consumeError: its handler is a template that needs the typeinfo of LLVM's error classes, which a
+		// build of LLVM without RTTI does not have
+		llvm::logAllUnhandledErrors(moduleOrErr.takeError(), llvm::nulls(), "");
 		return std::nullopt;
 	}
 	auto& module = **moduleOrErr;

@@ -403,6 +403,13 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 		if (embedsAddress(*llvmModule)) {
 			return {nullptr, "embeddedAddress"};
 		}
+		// Spliced bitcode brings the requests of its translation unit to the static linker (autolinked libraries).
+		// They mean nothing for code that is linked into a process, and the object would have sections for them.
+		for (const char* name : {"llvm.linker.options", "llvm.dependent-libraries"}) {
+			if (auto* metadata = llvmModule->getNamedMetadata(name)) {
+				metadata->eraseFromParent();
+			}
+		}
 	}
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
