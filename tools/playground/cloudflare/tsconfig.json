@@ -9,7 +9,9 @@
 		"noEmit": true,
 		"skipLibCheck": true,
 		"resolveJsonModule": true,
-		"forceConsistentCasingInFileNames": true
+		"forceConsistentCasingInFileNames": true,
+		// for the files of ../server that the Worker uses, whose own node_modules need not be there
+		"paths": { "zod": ["./node_modules/zod"] }
 	},
-	"include": ["src/**/*.ts", "../server/src/types.ts"]
+	"include": ["src/**/*.ts"]
 }

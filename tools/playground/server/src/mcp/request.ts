@@ -2,7 +2,10 @@ import { constants, open } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { config } from '../config.js';
+import { calls, explainIssues, InputError, oneLine, requestText } from '../runnerRequest.js';
 import { BACKENDS } from '../types.js';
+
+export { InputError };
 
 /** The arguments of the tools: their validation, and the /in directory of the runner's tool mode made from them. */
 
@@ -12,40 +15,6 @@ export type ToolName = (typeof TOOL_NAMES)[number];
 export const IMAGE_MAX_BYTES = 16 * 1024 * 1024;
 export const MAX_RUN_SECONDS = 20;
 const IMAGE_MAGIC = Buffer.from('NIR\0', 'latin1');
-const BUFFER_TYPES = ['i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'f32', 'f64', 'bool'] as const;
-
-/** What the caller got wrong; the message goes back as a tool error. */
-export class InputError extends Error {}
-
-/** The request file has one entry per line, so a control character would start another entry. */
-const oneLine = (max: number) => z.string().min(1).max(max).regex(/^[^\x00-\x1f\x7f]*$/, 'control characters are not allowed');
-
-/**
- * A scalar: a JSON boolean or number, or a string, which is the only exact way to write a large 64-bit integer, a
- * hexadecimal float, a NaN or an infinity.
- */
-const scalar = z.union([
-	z.boolean().transform(String),
-	z.number()
-		.refine((value) => !Number.isInteger(value) || Number.isSafeInteger(value), 'write an integer beyond 2^53 as a string')
-		.transform((value) => (Object.is(value, -0) ? '-0' : String(value))),
-	z.string().regex(/^[0-9A-Za-z+.-]{1,64}$/, 'not a value: expected a number, true, false, null, nan, inf or -inf'),
-]);
-
-const buffer = z.object({ buffer: z.enum(BUFFER_TYPES), values: z.array(scalar).max(4096) }).strict();
-
-const expectation = z.object({
-	result: scalar.optional(),
-	throws: oneLine(256).optional(),
-	buffers: z.array(z.array(scalar).max(4096)).max(16).optional(),
-}).strict();
-
-const call = z.object({
-	function: oneLine(512),
-	args: z.array(z.union([scalar, buffer])).max(64).default([]),
-	expect: expectation.optional(),
-}).strict();
-
 const backends = z.array(z.enum(BACKENDS)).min(1).max(BACKENDS.length)
 	.refine((names) => new Set(names).size === names.length, 'a backend is named twice');
 const optionValues = z.record(
@@ -63,8 +32,6 @@ const common = {
 	options: optionValues.optional(),
 	timeoutSeconds: z.number().int().min(1).max(MAX_RUN_SECONDS).optional(),
 };
-
-const calls = z.array(call).min(1).max(64);
 
 const schemas = {
 	compile: z.object(common).strict(),
@@ -105,23 +72,6 @@ export interface PreparedJob {
 	env: Record<string, string>;
 	/** What the reproducer says about its finding. */
 	about?: { finding: string; note?: string };
-}
-
-/** The issues of a union are those of its members; the ones that say more than "another type" explain it best. */
-function leafIssues(issues: z.ZodIssue[]): z.ZodIssue[] {
-	return issues.flatMap((issue) => {
-		if (issue.code !== 'invalid_union') {
-			return [issue];
-		}
-		const leaves = leafIssues(issue.unionErrors.flatMap((error) => error.issues));
-		const specific = leaves.filter((leaf) => leaf.code !== 'invalid_type');
-		return specific.length > 0 ? specific : leaves;
-	});
-}
-
-function explainIssues(error: z.ZodError): string {
-	const text = leafIssues(error.issues).map((issue) => `${issue.path.length > 0 ? `${issue.path.join('.')}: ` : ''}${issue.message}`);
-	return [...new Set(text)].join('; ');
 }
 
 /** A regular file of the caller, bounded. What it says is not repeated in a message: it may be the wrong file. */
@@ -184,19 +134,19 @@ export async function prepareJob(tool: ToolName, args: unknown): Promise<Prepare
 	}
 
 	const files: PreparedJob['files'] = {};
-	const lines = [`tool ${tool}`];
+	let kind: string;
 	let wanted = input.calls;
 	let names = input.backends;
 	let options = input.options ?? {};
 	let about: PreparedJob['about'];
 	if (input.cpp !== undefined) {
-		lines.push('input cpp');
+		kind = 'cpp';
 		files['user_module.cpp'] = limitSource('cpp', input.cpp);
 	} else if (input.nir !== undefined) {
-		lines.push('input nir');
+		kind = 'nir';
 		files.module = limitSource('nir', input.nir);
 	} else {
-		lines.push('input image');
+		kind = 'image';
 		if (input.imageBase64 !== undefined) {
 			files.module = checkImage(decodeBase64(input.imageBase64));
 		} else {
@@ -216,40 +166,17 @@ export async function prepareJob(tool: ToolName, args: unknown): Promise<Prepare
 		throw new InputError('run needs calls: [{"function": "name", "args": [...]}]');
 	}
 
-	for (const name of names ?? ['asmjit']) {
-		lines.push(`backend ${name}`);
-	}
-	for (const [name, value] of Object.entries(options)) {
-		lines.push(`option ${name}=${String(value)}`);
-	}
-	for (const { function: name, args: values, expect } of wanted ?? []) {
-		lines.push(`call ${name}`);
-		for (const value of values) {
-			lines.push(typeof value === 'string' ? `arg ${value}` : ['arg-buffer', value.buffer, ...value.values].join(' '));
-		}
-		if (expect?.result !== undefined) {
-			lines.push(`expect-result ${expect.result}`);
-		}
-		if (expect?.throws !== undefined) {
-			lines.push(`expect-throws ${expect.throws}`);
-		}
-		for (const contents of expect?.buffers ?? []) {
-			lines.push(['expect-buffer', ...contents].join(' '));
-		}
-	}
-	for (const stage of input.stages ?? []) {
-		lines.push(`stage ${stage}`);
-	}
-	if (input.maxBytesPerStage !== undefined) {
-		lines.push(`stage-bytes ${input.maxBytesPerStage}`);
-	}
-	if (input.compiles !== undefined) {
-		lines.push(`compiles ${input.compiles}`);
-	}
-	if (input.executionMillis !== undefined) {
-		lines.push(`execution-ms ${input.executionMillis}`);
-	}
-	files.request = `${lines.join('\n')}\n`;
+	files.request = requestText({
+		tool,
+		input: kind,
+		backends: names ?? ['asmjit'],
+		options,
+		calls: wanted,
+		stages: input.stages,
+		maxBytesPerStage: input.maxBytesPerStage,
+		compiles: input.compiles,
+		executionMillis: input.executionMillis,
+	});
 	return { files, env: { PG_RUN_TIMEOUT: String(input.timeoutSeconds ?? MAX_RUN_SECONDS) }, about };
 }
 

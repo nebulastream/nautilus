@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { assembleResult } from '../src/result/assemble.js';
+import { readOutput } from '../src/result/assemble.js';
 import { readOutFile } from '../src/result/readOut.js';
 
 let dir: string;
@@ -38,7 +38,9 @@ test('a link, a directory and a FIFO in /out are not read', async () => {
 test('a result assembled from links of the user code shows nothing of the host', async () => {
 	await symlink(path.join(dir, 'secret'), path.join(outDir, 'run_stdout.txt'));
 	await symlink(path.join(dir, 'secret'), path.join(outDir, 'manifest.json'));
-	const result = await assembleResult({ exitCode: 0, timedOut: false, outDir, cleanup: async () => {} }, 'tbc', 0, 0);
-	assert.equal(result.diagnostics.runStdout, '');
-	assert.deepEqual(result.stages, []);
+	await symlink(path.join(dir, 'secret'), path.join(outDir, 'result.json'));
+	const output = await readOutput({ exitCode: 0, timedOut: false, outDir, cleanup: async () => {} });
+	assert.equal(output.runStdout, '');
+	assert.equal(output.manifest, null);
+	assert.equal(output.document, null);
 });

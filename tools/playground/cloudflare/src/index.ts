@@ -1,8 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
-import { z } from 'zod';
-import { assembleResult, type AgentOutcome } from './assemble';
+import type { z } from 'zod';
 import examples from './examples.generated.json';
-import { BACKENDS, PASS_OPTIONS, PASS_PIPELINE_MAX_LENGTH, PASS_PIPELINE_PATTERN, type CompileResult } from '../../server/src/types';
+import { compileResultOf, type RunnerOutput, runResultOf } from '../../server/src/result/results';
+import { compileBody, explainIssues, inspectFiles, RUN_BODY_EXTRA_BYTES, runBody, runFiles } from '../../server/src/runnerRequest';
+import { BACKENDS, type CompileResult, PASS_OPTIONS } from '../../server/src/types';
 
 interface Env {
 	RUNNER: DurableObjectNamespace<RunnerContainer>;
@@ -14,6 +15,9 @@ interface Env {
 	GIT_COMMIT: string;
 	DEPLOYED_AT: string;
 }
+
+/** What cf_agent.py returns for one job. */
+type AgentOutput = RunnerOutput & { sandboxMs: number };
 
 const AGENT_PORT = 8080;
 /** Cold start of a multi-GB image: allow generous time before giving up. */
@@ -83,23 +87,6 @@ export class RunnerContainer extends DurableObject<Env> {
 	}
 }
 
-const compileSchema = z.object({
-	source: z.string().min(1),
-	backend: z.enum(BACKENDS),
-	options: z
-		.object({
-			enableInlining: z.boolean().optional(),
-			enableLICM: z.boolean().optional(),
-			enableStrengthReduction: z.boolean().optional(),
-			enableVectorization: z.boolean().optional(),
-			enableDwarf: z.boolean().optional(),
-			maxPipelineIterations: z.number().int().min(1).max(8).optional(),
-			mlirPassPipeline: z.string().max(PASS_PIPELINE_MAX_LENGTH).regex(PASS_PIPELINE_PATTERN, 'invalid MLIR pass pipeline').optional(),
-			llvmPassPipeline: z.string().max(PASS_PIPELINE_MAX_LENGTH).regex(PASS_PIPELINE_PATTERN, 'invalid LLVM pass pipeline').optional(),
-		})
-		.optional(),
-});
-
 function json(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
@@ -111,35 +98,31 @@ async function cacheKeyFor(body: unknown): Promise<Request> {
 	return new Request(`https://playground-cache.invalid/${hex}`);
 }
 
-async function handleCompile(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+/** Validates the body of a request; the answer to it if it is not valid. */
+async function parseBody<T extends z.ZodTypeAny>(schema: T, request: Request, env: Env, extraBytes = 4096): Promise<z.output<T> | Response> {
 	const maxBytes = Number.parseInt(env.SOURCE_MAX_BYTES, 10) || 131_072;
 	const raw = await request.text();
-	if (raw.length > maxBytes + 4096) {
+	if (raw.length > maxBytes + extraBytes) {
 		return json({ error: `source exceeds ${maxBytes} bytes` }, 413);
 	}
-	let parsed: z.SafeParseReturnType<unknown, z.infer<typeof compileSchema>>;
+	let body: unknown;
 	try {
-		parsed = compileSchema.safeParse(JSON.parse(raw));
+		body = JSON.parse(raw);
 	} catch {
 		return json({ error: 'invalid request' }, 400);
 	}
+	const parsed = schema.safeParse(body);
 	if (!parsed.success) {
-		return json({ error: parsed.error.issues[0]?.message ?? 'invalid request' }, 400);
+		return json({ error: explainIssues(parsed.error) || 'invalid request' }, 400);
 	}
-	const { source, backend } = parsed.data;
-	const options = parsed.data.options ?? {};
-	if (new TextEncoder().encode(source).length > maxBytes) {
+	if (new TextEncoder().encode(parsed.data.source).length > maxBytes) {
 		return json({ error: `source exceeds ${maxBytes} bytes` }, 413);
 	}
+	return parsed.data;
+}
 
-	// Cache hits are free: no rate budget, no container start.
-	const cache = caches.default;
-	const cacheKey = await cacheKeyFor({ source, backend, options });
-	const hit = await cache.match(cacheKey);
-	if (hit) {
-		return json({ jobId: 'cached', cached: true, result: await hit.json() });
-	}
-
+/** Runs one job on an instance of the pool, within the budget of the caller; `queueMs` is the wait before it ran. */
+async function runOnAgent(request: Request, env: Env, path: '/compile' | '/tool', job: unknown): Promise<{ output: AgentOutput; queueMs: number } | Response> {
 	const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
 	const { success } = await env.COMPILE_LIMITER.limit({ key: ip });
 	if (!success) {
@@ -150,24 +133,45 @@ async function handleCompile(request: Request, env: Env, ctx: ExecutionContext):
 	const stub = env.RUNNER.getByName(`runner-${Math.floor(Math.random() * pool)}`);
 
 	const started = Date.now();
-	let outcome: AgentOutcome;
 	try {
-		const response = await stub.fetch('http://container/compile', {
+		const response = await stub.fetch(`http://container${path}`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ source, backend, options }),
+			body: JSON.stringify(job),
 		});
 		if (!response.ok) {
 			return json({ error: `runner failed (${response.status})` }, 502);
 		}
-		outcome = await response.json<AgentOutcome>();
+		const output = await response.json<AgentOutput>();
+		// Time spent waiting for a cold start or a busy instance, before the job ran.
+		return { output, queueMs: Math.max(0, Date.now() - started - output.sandboxMs) };
 	} catch (error) {
 		return json({ error: `runner unavailable: ${error instanceof Error ? error.message : String(error)}` }, 503);
 	}
+}
 
-	// Time spent waiting for a cold start or a busy instance, before the job ran.
-	const queueMs = Math.max(0, Date.now() - started - outcome.sandboxMs);
-	const result: CompileResult = assembleResult(outcome, backend, queueMs);
+async function handleCompile(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+	const body = await parseBody(compileBody, request, env);
+	if (body instanceof Response) {
+		return body;
+	}
+	const { source, input, backend, options } = body;
+
+	// Cache hits are free: no rate budget, no container start.
+	const cache = caches.default;
+	const cacheKey = await cacheKeyFor({ source, input, backend, options });
+	const hit = await cache.match(cacheKey);
+	if (hit) {
+		return json({ jobId: 'cached', cached: true, result: await hit.json() });
+	}
+
+	const ran = input === 'cpp'
+		? await runOnAgent(request, env, '/compile', { source, backend, options })
+		: await runOnAgent(request, env, '/tool', { files: inspectFiles(body) });
+	if (ran instanceof Response) {
+		return ran;
+	}
+	const result: CompileResult = compileResultOf(ran.output, backend, ran.queueMs, ran.output.sandboxMs);
 
 	// Failed jobs (timeouts, OOM) are not cached, same as a transient error.
 	if (result.diagnostics.phase !== 'timeout' && result.diagnostics.phase !== 'oom' && result.diagnostics.phase !== 'internal') {
@@ -181,11 +185,27 @@ async function handleCompile(request: Request, env: Env, ctx: ExecutionContext):
 	return json({ jobId: 'sync', cached: false, result });
 }
 
+/** Not cached: the code runs, and may do something else the next time. */
+async function handleRun(request: Request, env: Env): Promise<Response> {
+	const body = await parseBody(runBody, request, env, RUN_BODY_EXTRA_BYTES);
+	if (body instanceof Response) {
+		return body;
+	}
+	const ran = await runOnAgent(request, env, '/tool', { files: runFiles(body) });
+	if (ran instanceof Response) {
+		return ran;
+	}
+	return json({ jobId: 'sync', cached: false, result: runResultOf(ran.output, ran.queueMs, ran.output.sandboxMs) });
+}
+
 export default {
 	async fetch(request, env, ctx): Promise<Response> {
 		const url = new URL(request.url);
 		if (url.pathname === '/api/compile' && request.method === 'POST') {
 			return handleCompile(request, env, ctx);
+		}
+		if (url.pathname === '/api/run' && request.method === 'POST') {
+			return handleRun(request, env);
 		}
 		if (url.pathname === '/api/examples') {
 			return json(examples);
@@ -198,7 +218,7 @@ export default {
 				version: { commit: env.GIT_COMMIT, deployedAt: env.DEPLOYED_AT || new Date(0).toISOString() },
 			});
 		}
-		// Jobs complete inside the /api/compile request, so there is nothing to poll.
+		// Jobs complete inside the request, so there is nothing to poll.
 		return json({ error: 'not found' }, 404);
 	},
 } satisfies ExportedHandler<Env>;
