@@ -56,7 +56,7 @@ inline constexpr StageMeta STAGE_TABLE[] = {
     {"after_llvm_generation", "backend", "LLVM IR (optimized)", 43},
     {"after_c_generation", "backend", "Generated C", 43},
     {"after_cpp_generation", "backend", "Generated C++", 43},
-    {"after_tbc_generation", "backend", "Tiered bytecode", 45},
+    {"after_tbc_generation", "backend", "Threaded bytecode", 45},
     {"after_asmjit_generation", "backend", "AsmJit IR", 46},
     {"after_asmjit_assembly", "backend", "Assembly", 47},
     {"after_gpu_partition", "backend", "Device module (NIR)", 38},
@@ -84,6 +84,15 @@ struct StatEntry {
 	std::string key;
 	std::string type; // counter | duration | text
 	std::string valueJson;
+};
+
+// What a compile reports besides its stages (report.hpp fills it in).
+struct CompileReport {
+	std::vector<StatEntry> statistics;
+	// JSON: [{"name", "signature", "exported"}]
+	std::string functions = "[]";
+	// The text of CompiledModule::explain().
+	std::string explanation;
 };
 
 inline std::string jsonEscape(std::string_view input) {
@@ -164,17 +173,17 @@ inline std::string clangFormatFile(const std::filesystem::path& file, std::strin
 inline StageEntry readStageFile(const std::filesystem::path& file) {
 	StageEntry entry;
 	const auto filename = file.filename().string();
-	// Filenames are `<stage>.<ext>`; the cpp backend passes ".c" as the
-	// extension, producing `after_c_generation..c`, so split on the FIRST
-	// dot and strip any leading dots from the extension.
-	const auto dot = filename.find('.');
+	// Filenames are `<stage>.<ext>`. Split on the LAST dot: the names of the
+	// passes of plugins contain one (`after_nir_pass_01_simd.vectorize.nir`).
+	// The cpp backend passes ".c" as the extension, producing
+	// `after_c_generation..c`, so strip any dots left at the end of the stage.
+	const auto dot = filename.rfind('.');
 	entry.key = filename.substr(0, dot);
 	if (dot != std::string::npos) {
-		auto ext = filename.substr(dot + 1);
-		while (!ext.empty() && ext.front() == '.') {
-			ext.erase(ext.begin());
+		entry.ext = filename.substr(dot + 1);
+		while (entry.key.ends_with('.')) {
+			entry.key.pop_back();
 		}
-		entry.ext = ext;
 	}
 
 	if (const auto* meta = findStageMeta(entry.key)) {
@@ -242,43 +251,40 @@ inline std::vector<StageEntry> collectStages() {
 	return stages;
 }
 
+inline std::string statisticsJson(const std::vector<StatEntry>& statistics) {
+	std::string out;
+	for (const auto& stat : statistics) {
+		out += std::string(out.empty() ? "" : ",") + "{\"key\":\"" + jsonEscape(stat.key) + "\",\"type\":\"" +
+		       jsonEscape(stat.type) + "\",\"value\":" + stat.valueJson + "}";
+	}
+	return "[" + out + "]";
+}
+
+inline std::string stagesJson(const std::vector<StageEntry>& stages) {
+	std::string out;
+	for (const auto& stage : stages) {
+		out += std::string(out.empty() ? "" : ",") + "{\"key\":\"" + jsonEscape(stage.key) + "\",\"title\":\"" +
+		       jsonEscape(stage.title) + "\",\"phase\":\"" + jsonEscape(stage.phase) + "\",\"ext\":\"" +
+		       jsonEscape(stage.ext) + "\",\"order\":" + std::to_string(stage.order) +
+		       ",\"truncated\":" + (stage.truncated ? "true" : "false") + ",\"text\":\"" + jsonEscape(stage.text) +
+		       "\"}";
+	}
+	return "[" + out + "]";
+}
+
 // Writes `<outDir>/manifest.json`. On pipeline failure the caller passes the
 // exception text via `error`; whatever stages were dumped before the failure
 // are still included so partial results remain inspectable.
 inline void writeManifest(const std::filesystem::path& outDir, const std::string& backend,
-                          const std::string& error = "", const std::vector<StatEntry>& statistics = {}) {
+                          const std::string& error = "", const CompileReport& report = {}) {
 	const auto stages = collectStages();
 	std::ofstream out(outDir / "manifest.json", std::ios::binary | std::ios::trunc);
 	out << "{\"schema\":1,\"backend\":\"" << jsonEscape(backend) << "\"";
 	if (!error.empty()) {
 		out << ",\"error\":\"" << jsonEscape(error) << "\"";
 	}
-	if (!statistics.empty()) {
-		out << ",\"statistics\":[";
-		bool firstStat = true;
-		for (const auto& stat : statistics) {
-			if (!firstStat) {
-				out << ",";
-			}
-			firstStat = false;
-			out << "{\"key\":\"" << jsonEscape(stat.key) << "\",\"type\":\"" << jsonEscape(stat.type)
-			    << "\",\"value\":" << stat.valueJson << "}";
-		}
-		out << "]";
-	}
-	out << ",\"stages\":[";
-	bool first = true;
-	for (const auto& stage : stages) {
-		if (!first) {
-			out << ",";
-		}
-		first = false;
-		out << "{\"key\":\"" << jsonEscape(stage.key) << "\",\"title\":\"" << jsonEscape(stage.title)
-		    << "\",\"phase\":\"" << jsonEscape(stage.phase) << "\",\"ext\":\"" << jsonEscape(stage.ext)
-		    << "\",\"order\":" << stage.order << ",\"truncated\":" << (stage.truncated ? "true" : "false")
-		    << ",\"text\":\"" << jsonEscape(stage.text) << "\"}";
-	}
-	out << "]}\n";
+	out << ",\"statistics\":" << statisticsJson(report.statistics) << ",\"functions\":" << report.functions
+	    << ",\"explanation\":\"" << jsonEscape(report.explanation) << "\",\"stages\":" << stagesJson(stages) << "}\n";
 }
 
 } // namespace playground

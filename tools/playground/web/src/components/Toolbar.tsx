@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { useMediaQuery } from '@mantine/hooks';
-import { Anchor, Badge, Button, Checkbox, Divider, Group, Popover, Select, Text, Tooltip } from '@mantine/core';
-import { BACKENDS, type Backend, type CompileOptions, type Example } from '../api';
+import { Anchor, Badge, Button, Checkbox, Divider, FileButton, Group, Popover, SegmentedControl, Select, Text, Tooltip } from '@mantine/core';
+import { BACKENDS, type Backend, type CompileOptions, type Example, type SourceInput } from '../api';
 import { normalizePassConfig, presetLabel } from '../lib/passes';
 import { PassConfigDialog } from './PassConfigDialog';
 
 export type StatusKind = 'ready' | 'working' | 'done' | 'failed';
 
 interface ToolbarProps {
+	input: SourceInput;
+	onInputChange: (input: SourceInput) => void;
+	onOpenFile: (file: File) => void;
 	backend: Backend;
 	onBackendChange: (backend: Backend) => void;
 	options: CompileOptions;
@@ -24,10 +27,10 @@ interface ToolbarProps {
 	busy: boolean;
 }
 
-const BACKEND_LABELS: Record<Backend, string> = {
+export const BACKEND_LABELS: Record<Backend, string> = {
 	mlir: 'MLIR (LLVM JIT)',
 	cpp: 'C++ source',
-	tbc: 'Tiered bytecode',
+	tbc: 'Threaded bytecode',
 	asmjit: 'AsmJit',
 	cuda: 'CUDA (codegen)',
 	metal: 'Metal (codegen)',
@@ -37,7 +40,7 @@ const BACKEND_LABELS: Record<Backend, string> = {
 const BACKEND_SHORT_LABELS: Record<Backend, string> = {
 	mlir: 'MLIR',
 	cpp: 'C++',
-	tbc: 'Tiered BC',
+	tbc: 'Bytecode',
 	asmjit: 'AsmJit',
 	cuda: 'CUDA',
 	metal: 'Metal',
@@ -92,6 +95,9 @@ function BrandMark() {
  * secondary banners.
  */
 export function Toolbar({
+	input,
+	onInputChange,
+	onOpenFile,
 	backend,
 	onBackendChange,
 	options,
@@ -147,6 +153,27 @@ export function Toolbar({
 					</Text>
 				</Group>
 
+				<Group gap="xs" className="tb-input" wrap="nowrap">
+					<SegmentedControl
+						aria-label="Input"
+						size="xs"
+						value={input}
+						onChange={(value) => onInputChange(value as SourceInput)}
+						data={[
+							{ value: 'cpp', label: 'C++' },
+							{ value: 'nir', label: 'NIR' },
+						]}
+					/>
+					{/* The key forgets the last file, so that the same one can be opened again. */}
+					<FileButton key={input} accept=".nir,.cpp,.cc,.cxx,.txt" onChange={(file) => file && onOpenFile(file)}>
+						{(props) => (
+							<Button {...props} size={controlSize} variant="default" title="Open a .nir dump or a C++ file">
+								Open…
+							</Button>
+						)}
+					</FileButton>
+				</Group>
+
 				<Group gap="xs" className="tb-example" wrap="nowrap">
 					<Text size="xs" c="dimmed">
 						Example
@@ -189,6 +216,13 @@ export function Toolbar({
 						<Checkbox
 							size="xs"
 							mb={6}
+							label="Inlining"
+							checked={options.enableInlining ?? false}
+							onChange={(e) => onOptionsChange({ ...options, enableInlining: e.currentTarget.checked })}
+						/>
+						<Checkbox
+							size="xs"
+							mb={6}
 							label="Loop-invariant code motion"
 							checked={options.enableLICM ?? false}
 							onChange={(e) => onOptionsChange({ ...options, enableLICM: e.currentTarget.checked })}
@@ -200,6 +234,21 @@ export function Toolbar({
 							checked={options.enableStrengthReduction ?? false}
 							onChange={(e) => onOptionsChange({ ...options, enableStrengthReduction: e.currentTarget.checked })}
 						/>
+						<Tooltip
+							label="Loop vectorizer of the SIMD plugin (simd.vectorize). MLIR and AsmJit backends only."
+							maw={280}
+							multiline
+							withArrow
+							disabled={backend === 'mlir' || backend === 'asmjit'}
+						>
+							<Checkbox
+								size="xs"
+								mb={6}
+								label="Loop vectorization"
+								checked={options.enableVectorization ?? false}
+								onChange={(e) => onOptionsChange({ ...options, enableVectorization: e.currentTarget.checked })}
+							/>
+						</Tooltip>
 						<Divider my={8} />
 						<Text size="xs" c="dimmed" mb={8}>
 							Debug info

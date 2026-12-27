@@ -889,7 +889,7 @@ TEST_CASE("Region Attributes Are In The NIR", "[region]") {
 
 TEST_CASE("Region Dumps Name The Region Of An Instruction", "[region]") {
 	const auto module = checkedSsa(details::createFunctionWrapper(regionedBranch), withRegions());
-	const auto dump = nir::printWithRegions(module);
+	const auto dump = nir::printAnnotated(module);
 	INFO(dump);
 	CHECK(dump.find("  ; region #0\n") != std::string::npos);
 	CHECK(dump.find("; region #0 = \"branching\" at ") != std::string::npos);
@@ -904,7 +904,7 @@ TEST_CASE("Region Dumps Name The Region Of An Instruction", "[region]") {
 	CHECK(nir::print(*parsed.module) == nir::print(module));
 
 	const auto nested =
-	    nir::printWithRegions(checkedSsa(details::createFunctionWrapper(regionAttributed), withRegions()));
+	    nir::printAnnotated(checkedSsa(details::createFunctionWrapper(regionAttributed), withRegions()));
 	INFO(nested);
 	CHECK(nested.find("; region #1 = \"inner\" at ") != std::string::npos);
 	CHECK(nested.find(", nested in #0\n") != std::string::npos);
@@ -912,7 +912,7 @@ TEST_CASE("Region Dumps Name The Region Of An Instruction", "[region]") {
 
 	// without the region table the dump is the plain text
 	const auto plain = checkedSsa(details::createFunctionWrapper(regionedBranch));
-	CHECK(nir::printWithRegions(plain) == nir::print(plain));
+	CHECK(nir::printAnnotated(plain) == nir::print(plain));
 }
 
 TEST_CASE("Region NIR Table Names The Function And Holds One Entry Per Call Site", "[region]") {

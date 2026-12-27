@@ -56,6 +56,19 @@ uint32_t Module::regionOf(uint32_t function, uint32_t inst) const {
 	return at < debugInstRegions.size() ? debugInstRegions[at] : NONE;
 }
 
+uint32_t Module::locationOf(uint32_t function, uint32_t inst) const {
+	const auto at = static_cast<size_t>(functions[function].firstInst) + inst;
+	return at < debugInstLocations.size() ? debugInstLocations[at] : NONE;
+}
+
+std::string Module::locationText(uint32_t location) const {
+	const auto& record = debugLocations[location];
+	const auto file = debugName(record.file);
+	const auto slash = file.find_last_of('/');
+	return std::string(slash == std::string_view::npos ? file : file.substr(slash + 1)) + ":" +
+	       std::to_string(record.line);
+}
+
 uint32_t Module::internSignature(TypeWord result, std::span<const TypeWord> params) {
 	std::vector<uint32_t> key;
 	key.reserve(params.size() + 1);

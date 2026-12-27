@@ -234,10 +234,11 @@ class Lowerer final : private ExtensionOperands {
 public:
 	Lowerer(const nir::Module& module, CodeHolder& code, const engine::Options& options,
 	        CompilationStatistics* statistics, const AsmJitIntrinsicManager& intrinsics,
-	        const nirbackend::HostEnvironment& host)
+	        const nirbackend::HostEnvironment& host, bool dumped)
 	    : m_(module), cc(&code), intrinsics_(intrinsics), host_(host), statistics_(statistics),
 	      extensions_(module, cc, *this, options),
-	      bmi2_(code.cpuFeatures().x86().hasBMI2() && options.getOptionOrDefault<bool>("asmjit.enableBmi2", true)) {
+	      bmi2_(code.cpuFeatures().x86().hasBMI2() && options.getOptionOrDefault<bool>("asmjit.enableBmi2", true)),
+	      notes_(module, cc, dumped) {
 		if (CodeMarks::wanted(options)) {
 			marks_.attach(cc);
 		}
@@ -360,6 +361,7 @@ private:
 	const bool bmi2_; ///< shifts by a register other than cl, and into another register
 
 	CodeMarks marks_;
+	SourceNotes notes_;
 	std::vector<FuncNode*> nodes_;
 	std::unordered_map<std::string, FuncNode*> nodesByName_;
 	std::vector<int8_t> inlinable_;
@@ -1459,6 +1461,7 @@ private:
 
 	void lowerInstruction(uint32_t id) {
 		marks_.mark(cc, F().index, id);
+		const SourceNotes::Scope note(notes_, F().index, id);
 		const nir::Inst& inst = F().insts[id];
 		const auto op = static_cast<N>(inst.op);
 		if ((F().deferred[id] & kUpdate) != 0) {
@@ -4528,7 +4531,7 @@ NirLowerResult lowerNirModule(const nir::Module& module, ::asmjit::JitRuntime& r
 	static const AsmJitIntrinsicManager noHandlers;
 	const auto& intrinsicManager = handlers != nullptr ? *handlers : noHandlers;
 
-	Lowerer lowerer(module, code, options, statistics, intrinsicManager, host);
+	Lowerer lowerer(module, code, options, statistics, intrinsicManager, host, dumpAsmjitIR || dumpAssembly);
 	std::string asmjitIR;
 	lowerer.run(dumpAsmjitIR ? &asmjitIR : nullptr);
 

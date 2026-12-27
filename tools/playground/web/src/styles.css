@@ -311,9 +311,175 @@ body,
 	white-space: nowrap;
 }
 
+/* The decisions of the passes: one line per function or loop. */
+.stats-value.stats-text {
+	text-align: left;
+	white-space: pre-wrap;
+}
+
 .stats-empty {
 	padding: 26px;
 	color: var(--text-600);
+}
+
+.stats-table th {
+	padding: 3px 0 3px 28px;
+	font-weight: 600;
+	text-align: right;
+	color: var(--text-600);
+}
+
+.stats-table td + td + td {
+	padding-left: 28px;
+}
+
+.stats-changed td {
+	background: #fff6d9;
+}
+
+/* --- links between the source and the output: one color per source line --- */
+.source-link-0 {
+	background: rgba(60, 180, 164, 0.13);
+}
+
+.source-link-1 {
+	background: rgba(240, 180, 60, 0.16);
+}
+
+.source-link-2 {
+	background: rgba(90, 140, 230, 0.13);
+}
+
+.source-link-3 {
+	background: rgba(225, 110, 130, 0.13);
+}
+
+.source-link-4 {
+	background: rgba(150, 110, 210, 0.13);
+}
+
+.source-link-5 {
+	background: rgba(130, 170, 60, 0.16);
+}
+
+.source-link-active {
+	box-shadow: inset 3px 0 0 var(--teal-600);
+	filter: saturate(1.6) brightness(0.92);
+}
+
+/* --- comparing with a pinned result --- */
+.compare-button {
+	margin-left: auto;
+	flex-shrink: 0;
+}
+
+.compare-bar {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 5px 14px;
+	font-size: 12px;
+	color: var(--text-600);
+	background: #eef8f6;
+	border-bottom: 1px solid var(--line-200);
+}
+
+.compare-bar b {
+	color: var(--text-900);
+	font-weight: 600;
+}
+
+.compare-headings {
+	display: flex;
+	border-bottom: 1px solid var(--line-100);
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--text-600);
+}
+
+.compare-headings span {
+	flex: 1 1 0;
+	min-width: 0;
+	padding: 4px 14px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.compare-panes {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+}
+
+.compare-pane {
+	flex: 1 1 0;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.compare-pane + .compare-pane {
+	border-left: 1px solid var(--line-200);
+}
+
+/* --- running a function --- */
+.run-view {
+	flex: 1;
+	overflow: auto;
+	padding: 18px 22px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.run-view .diagnostics {
+	max-height: none;
+	flex-shrink: 0;
+	border: 1px solid #f0c7cd;
+}
+
+.run-table td {
+	overflow-wrap: anywhere;
+}
+
+.run-bits,
+.run-void {
+	margin-left: 12px;
+	color: var(--text-400);
+}
+
+.run-void {
+	margin-left: 0;
+}
+
+.run-error {
+	color: var(--red-700);
+	white-space: pre-wrap;
+}
+
+.run-buffer {
+	color: var(--text-600);
+}
+
+.run-output {
+	margin: 0;
+	padding: 10px 12px;
+	font-family: var(--mono);
+	font-size: 12px;
+	white-space: pre-wrap;
+	background: var(--paper-dim);
+	border: 1px solid var(--line-100);
+	border-radius: 6px;
+}
+
+/* --- windows too narrow for the whole toolbar in one row --- */
+@media (max-width: 100em) {
+	.tb-example > .mantine-Text-root,
+	.tb-backend > .mantine-Text-root,
+	.tb-actions > .mantine-Anchor-root {
+		display: none;
+	}
 }
 
 /* --- phones and narrow windows (matches Mantine's `sm` breakpoint, 48em) --- */
@@ -368,6 +534,24 @@ body,
 	.tb-actions {
 		order: 1;
 		margin-left: auto;
+	}
+
+	/* Next to the actions of the first row is no room for it. */
+	.tb-input {
+		order: 2;
+		flex: 1 1 100%;
+	}
+
+	.tb-input .mantine-SegmentedControl-root {
+		flex: 1;
+	}
+
+	.compare-headings span {
+		padding: 4px 8px;
+	}
+
+	.run-view {
+		padding: 12px;
 	}
 
 	/* The status moves into the Code/Output switch. */

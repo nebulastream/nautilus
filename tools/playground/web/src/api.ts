@@ -5,9 +5,18 @@ import { llvmPipelineFor, mlirPipelineFor, normalizePassConfig, type PassConfig 
 export const BACKENDS = ['mlir', 'cpp', 'tbc', 'asmjit', 'cuda', 'metal'] as const;
 export type Backend = (typeof BACKENDS)[number];
 
+/** The backends whose code the runner can execute; it has no GPU. */
+export const RUN_BACKENDS: readonly Backend[] = ['mlir', 'cpp', 'tbc', 'asmjit'];
+
+/** What the source is: C++ with `playground_register`, or NIR text. */
+export type SourceInput = 'cpp' | 'nir';
+
 export interface CompileOptions {
+	enableInlining?: boolean;
 	enableLICM?: boolean;
 	enableStrengthReduction?: boolean;
+	/** The loop vectorizer of the SIMD plugin (`simd.vectorize`); acts on the mlir and asmjit backends. */
+	enableVectorization?: boolean;
 	enableDwarf?: boolean;
 	maxPipelineIterations?: number;
 	/** MLIR backend: which MLIR passes run before lowering (edited in the pass dialog). */
@@ -65,19 +74,66 @@ export interface StatEntry {
 	value: number | string;
 }
 
+export interface FunctionInfo {
+	name: string;
+	/** `i64 (i32 sext, ptr)` */
+	signature: string;
+	exported: boolean;
+}
+
+export interface Timings {
+	queueMs: number;
+	sandboxMs: number;
+	totalMs: number;
+}
+
 export interface CompileResult {
 	status: 'done' | 'failed';
 	backend: Backend;
 	stages: Stage[];
 	statistics?: StatEntry[];
+	/** Absent from a result that an older server left in a cache, like `explanation`. */
+	functions?: FunctionInfo[];
+	/** The text of the engine's `explain()`. */
+	explanation?: string;
 	diagnostics: Diagnostics;
-	timings: { queueMs: number; sandboxMs: number; totalMs: number };
+	timings: Timings;
 }
 
-export interface JobView {
+/** A scalar as text, or the contents of a buffer for a pointer. */
+export type CallArgument = string | { buffer: string; values: string[] };
+
+export interface Call {
+	function: string;
+	args: CallArgument[];
+}
+
+export interface CallResult {
+	function: string;
+	/** Absent for a function that returns nothing, and after an exception. */
+	result?: { type: string; value: string; bits?: string };
+	exception?: { type: string; message: string };
+	/** The contents of the buffers after the call. */
+	buffers?: string[][];
+}
+
+export interface BackendRun {
+	backend: Backend;
+	calls?: CallResult[];
+	error?: { phase: string; message: string; diagnostics?: string[] };
+}
+
+export interface RunResult {
+	status: 'done' | 'failed';
+	results: BackendRun[];
+	diagnostics: Diagnostics;
+	timings: Timings;
+}
+
+export interface JobView<Result = CompileResult> {
 	status: 'queued' | 'running' | 'done' | 'failed';
 	queuePosition?: number;
-	result?: CompileResult;
+	result?: Result;
 	error?: string;
 }
 
@@ -110,23 +166,49 @@ export async function fetchMeta(): Promise<Meta | null> {
 
 export class ApiError extends Error {}
 
-/**
- * Submits a compile job and resolves with the terminal JobView. Progress
- * transitions (queued/running) are reported through `onProgress`. Prefers
- * SSE; falls back to 1s polling if the stream errors.
- */
-export async function compile(
+type Progress<Result> = (view: JobView<Result>) => void;
+
+/** Submits a compile job and resolves with the terminal JobView. */
+export function compile(
 	source: string,
+	input: SourceInput,
 	backend: Backend,
 	options: CompileOptions,
-	onProgress: (view: JobView) => void,
+	onProgress: Progress<CompileResult>,
 ): Promise<JobView> {
-	const response = await fetch('/api/compile', {
+	return submit('/api/compile', { source, input, backend, options: toWireOptions(backend, options) }, onProgress);
+}
+
+/** Compiles the module for each of `backends` and calls functions of it. */
+export function run(
+	source: string,
+	input: SourceInput,
+	backends: Backend[],
+	options: CompileOptions,
+	calls: Call[],
+	onProgress: Progress<RunResult>,
+): Promise<JobView<RunResult>> {
+	// the pass pipelines belong to the mlir backend and are ignored by the others
+	const wire = toWireOptions(backends.includes('mlir') ? 'mlir' : backends[0], options);
+	return submit('/api/run', { source, input, backends, options: wire, calls }, onProgress);
+}
+
+/**
+ * Submits a job and waits for it. Progress transitions (queued/running) are
+ * reported through `onProgress`. Prefers SSE; falls back to 1s polling if the
+ * stream errors.
+ */
+async function submit<Result extends { status: 'done' | 'failed' }>(
+	url: string,
+	request: unknown,
+	onProgress: Progress<Result>,
+): Promise<JobView<Result>> {
+	const response = await fetch(url, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ source, backend, options: toWireOptions(backend, options) }),
+		body: JSON.stringify(request),
 	});
-	const body = (await response.json()) as { jobId?: string; cached?: boolean; result?: CompileResult; error?: string };
+	const body = (await response.json()) as { jobId?: string; cached?: boolean; result?: Result; error?: string };
 	if (!response.ok) {
 		throw new ApiError(body.error ?? `request failed (${response.status})`);
 	}
@@ -141,10 +223,10 @@ export async function compile(
 	return waitForJob(body.jobId, onProgress);
 }
 
-function waitForJob(jobId: string, onProgress: (view: JobView) => void): Promise<JobView> {
+function waitForJob<Result>(jobId: string, onProgress: Progress<Result>): Promise<JobView<Result>> {
 	return new Promise((resolve, reject) => {
 		let settled = false;
-		const settle = (view: JobView) => {
+		const settle = (view: JobView<Result>) => {
 			if (!settled) {
 				settled = true;
 				resolve(view);
@@ -158,7 +240,7 @@ function waitForJob(jobId: string, onProgress: (view: JobView) => void): Promise
 					if (!response.ok) {
 						throw new ApiError('job expired');
 					}
-					const view = (await response.json()) as JobView;
+					const view = (await response.json()) as JobView<Result>;
 					onProgress(view);
 					if (view.status === 'done' || view.status === 'failed') {
 						settle(view);
@@ -176,7 +258,7 @@ function waitForJob(jobId: string, onProgress: (view: JobView) => void): Promise
 
 		const events = new EventSource(`/api/jobs/${jobId}/events`);
 		events.onmessage = (event) => {
-			const view = JSON.parse(event.data as string) as JobView;
+			const view = JSON.parse(event.data as string) as JobView<Result>;
 			onProgress(view);
 			if (view.status === 'done' || view.status === 'failed') {
 				events.close();

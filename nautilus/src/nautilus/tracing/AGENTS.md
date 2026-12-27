@@ -36,9 +36,11 @@ constant, its `ptr.const` and the assign).
 **Debug sections (D14).** With `debug`, `perf` or `perf.sample` the tracer writes the optional debug sections of the
 module (13 §4.9) in `SessionState::emitDebugData`, once per function: the region table (`debugRegions`: name, call-site
 location, parent; the flat trace already keeps it for `region()`), the location of the function (`debugFunctions`) and the
-region of every instruction, which is that of its block (`debugInstRegions`); `debugInstLocations` is `NONE` (the C++
-location of each operation is not recorded: DWARF points at the NIR text). The
-conversion copies the regions of the instructions it emits from their pre-SSA block (`FunctionConverter::emit`) and the
+region of every instruction, which is that of its block (`debugInstRegions`); `debugInstLocations` is `NONE` (DWARF
+points at the NIR text). `tracing.sourceLocations` fills it, and only it: `noteSource` keeps the tag of every operation,
+`noteSourceStacks` its call stack, and `resolveSourceLocations` (`SourceLocations.cpp`) replaces the stacks by lines after
+tracing. The dumps name them in comments (`nir::printAnnotated` and each backend). The
+conversion copies the regions and locations of the instructions it emits from their pre-SSA block (`FunctionConverter::emit`) and the
 passes that rebuild a function must do the same or the backends lose the regions. Off, a trace pays one branch per
 function.
 

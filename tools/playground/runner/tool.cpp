@@ -1,4 +1,6 @@
-// The runner's tool mode: one call of the playground's MCP server (plan M5.10, tools/playground/README.md).
+// The runner's tool mode: one call of the playground's MCP server (plan M5.10, tools/playground/README.md), or one of
+// the web UI that the driver does not serve: `run`, and `inspect`, which compiles NIR and reports what the driver
+// reports for C++.
 //
 //   tool --request=FILE --module=FILE --out=DIR --timeout=SECONDS
 //
@@ -14,7 +16,6 @@
 
 #include "../../../nautilus/test/fuzz/Symbols.hpp"
 #include "../../nir-run/RawCall.hpp"
-#include "manifest.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/common/OptionRegistry.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
@@ -24,6 +25,7 @@
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/persist/ImageLoading.hpp"
 #include "nautilus/persist/Persistence.hpp"
+#include "report.hpp"
 #include <algorithm>
 #include <bit>
 #include <cerrno>
@@ -41,7 +43,6 @@
 #include <iterator>
 #include <map>
 #include <nautilus/Engine.hpp>
-#include <nautilus/ModuleExplanation.hpp>
 #include <nautilus/ModuleImage.hpp>
 #include <optional>
 #include <shared_mutex>
@@ -173,7 +174,7 @@ Request parseRequest(std::istream& in) {
 			throw ToolError("request", "unknown request line '" + key + "'");
 		}
 	}
-	static const std::vector<std::string> tools {"compile", "stages", "run", "benchmark", "explain"};
+	static const std::vector<std::string> tools {"compile", "stages", "run", "benchmark", "explain", "inspect"};
 	if (std::find(tools.begin(), tools.end(), request.tool) == tools.end()) {
 		throw ToolError("request", "unknown tool '" + request.tool + "'");
 	}
@@ -185,6 +186,9 @@ Request parseRequest(std::istream& in) {
 	}
 	if (request.calls.empty() && request.tool == "run") {
 		throw ToolError("request", "nothing to call");
+	}
+	if (request.tool == "inspect") {
+		request.stageBytes = playground::MAX_ARTIFACT_BYTES; // the limit of the driver
 	}
 	return request;
 }
@@ -513,6 +517,8 @@ Input openInput(const Request& request, const std::string& path) {
 
 engine::Options engineOptions(const Request& request, const std::string& backend) {
 	engine::Options options;
+	// the runner has no GPU; `auto` would be an error for a module with kernels
+	options.setOption("gpu.device", std::string("cpu"));
 	// set below, or what makes the answer the one that was asked for
 	static const std::vector<std::string_view> reserved {"engine.backend",         "engine.Compilation",
 	                                                     "engine.compilation",     "engine.logStatistics",
@@ -552,14 +558,17 @@ engine::Options engineOptions(const Request& request, const std::string& backend
 		options.setOption("gpu.device", backend);
 		options.setOption("gpu.codegenOnly", true);
 	}
-	options.setOption("engine.backend", gpu ? std::string("cpp") : backend);
 	// one compile, finished when compile() returns
-	options.setOption("engine.tiered.backgroundPromotion", false);
+	options.setOption("engine.backend", gpu ? std::string("cpp") : backend);
 	options.setOption("mlir.eager_compilation", true);
 	options.setOption("tracing.verifyNir", true);
 	options.setOption("ir.verifyAfterEachPass", true);
-	if (request.tool == "stages") {
+	if (request.tool == "stages" || request.tool == "inspect") {
 		options.setOption("dump.all", true);
+	}
+	if (request.tool == "inspect") { // the graph tab of the web UI
+		options.setOption("dump.graph", true);
+		options.setOption("dump.graph.type", std::string("mermaid"));
 	}
 	return options;
 }
@@ -803,20 +812,6 @@ private:
 
 // ---- the tools ----------------------------------------------------------------------------------------------------
 
-std::string functionsJson(const engine::CompiledModule& compiled) {
-	if (compiled.getState()->persistence == nullptr) {
-		return "[]";
-	}
-	const auto info = inspectModule(persist::writeModule(*compiled.getState()->persistence->module, {}));
-	return array(info.functions, [](const auto& f) {
-		return Object()
-		    .text("name", f.name)
-		    .text("signature", f.signatureText)
-		    .raw("exported", f.exported ? "true" : "false")
-		    .str();
-	});
-}
-
 double median(std::vector<double> values) {
 	std::sort(values.begin(), values.end());
 	return values[values.size() / 2];
@@ -902,28 +897,19 @@ void benchmark(const Request& request, const Input& input, const engine::Options
 }
 
 std::string stagesJson(const Request& request) {
-	std::string out;
-	for (auto& stage : playground::collectStages()) {
-		if (!request.stages.empty() &&
-		    std::none_of(request.stages.begin(), request.stages.end(),
-		                 [&](const auto& wanted) { return stage.key.find(wanted) != std::string::npos; })) {
-			continue;
-		}
-		const auto size = stage.text.size();
-		if (size > request.stageBytes) {
+	auto stages = playground::collectStages();
+	std::erase_if(stages, [&](const auto& stage) {
+		return !request.stages.empty() &&
+		       std::none_of(request.stages.begin(), request.stages.end(),
+		                    [&](const auto& wanted) { return stage.key.find(wanted) != std::string::npos; });
+	});
+	for (auto& stage : stages) {
+		if (stage.text.size() > request.stageBytes) {
 			stage.text.resize(request.stageBytes);
 			stage.truncated = true;
 		}
-		out += (out.empty() ? "" : ",") + Object()
-		                                      .text("key", stage.key)
-		                                      .text("title", stage.title)
-		                                      .text("phase", stage.phase)
-		                                      .text("ext", stage.ext)
-		                                      .raw("truncated", stage.truncated ? "true" : "false")
-		                                      .text("text", stage.text)
-		                                      .str();
 	}
-	return "[" + out + "]";
+	return playground::stagesJson(stages);
 }
 
 /// Everything about one backend, as the members of its result.
@@ -939,18 +925,25 @@ void serveBackend(const Request& request, const Input& input, const std::string&
 	try {
 		compiled.emplace(compileOrFail(*engine, input));
 	} catch (const ToolError&) {
-		if (request.tool == "stages") { // the stages up to the failure are what explains it
+		if (request.tool == "stages" ||
+		    request.tool == "inspect") { // the stages up to the failure are what explains it
 			result.raw("stages", stagesJson(request));
 		}
 		throw;
 	}
-	result.raw("functions", functionsJson(*compiled));
+	result.raw("functions", playground::functionsJson(*compiled));
 	if (request.tool == "compile") {
 		if (const auto statistics = compiled->getStatistics()) {
 			result.raw("statistics", statistics->toJson());
 		}
 	} else if (request.tool == "stages") {
 		result.raw("stages", stagesJson(request));
+	} else if (request.tool == "inspect") {
+		result
+		    .raw("statistics",
+		         playground::statisticsJson(playground::encodeStatistics(compiled->getStatistics().get())))
+		    .text("explanation", compiled->explain().toString())
+		    .raw("stages", stagesJson(request));
 	} else if (request.tool == "explain") {
 		const auto explanation = compiled->explain();
 		result.raw("explanation", explanation.toJson()).text("report", explanation.toString());

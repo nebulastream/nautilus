@@ -20,9 +20,8 @@ struct SourceFrame {
 };
 
 /// Symbolises return addresses captured by the tag recorder into
-/// `(file, line, function)` triples and drops Nautilus-internal frames so
-/// callers see only the user's code-generation hierarchy.  The first call
-/// to a known PC parses DWARF; results are cached for the resolver's lifetime.
+/// `(file, line, function)` triples. The first call to a known PC parses DWARF;
+/// results are cached for the resolver's lifetime.
 class SourceLocationResolver {
 public:
 	SourceLocationResolver();
@@ -34,23 +33,14 @@ public:
 	const SourceFrame& resolve(TagAddress pc);
 
 	/// Every source frame @p pc lies in, innermost first: the frame resolve() returns, followed by the frames it was
-	/// inlined into, up to the function the return address belongs to. Internal frames are not dropped.
+	/// inlined into, up to the function the return address belongs to.
 	const std::vector<SourceFrame>& resolveInlined(TagAddress pc);
 
-	/// Order is outer-to-inner: element 0 is the caller furthest from the
-	/// traced operation, the last element is the innermost user frame.
-	std::vector<SourceFrame> resolveStack(const Tag* leaf);
-
-	void addInternalPathPrefix(std::string prefix);
-
 private:
-	bool isInternalFrame(const SourceFrame& frame) const;
-
 	struct Impl;
 	std::unique_ptr<Impl> impl_;
 	std::unordered_map<TagAddress, SourceFrame> cache_;
 	std::unordered_map<TagAddress, std::vector<SourceFrame>> inlinedCache_;
-	std::vector<std::string> internalPrefixes_;
 };
 
 } // namespace nautilus::tracing

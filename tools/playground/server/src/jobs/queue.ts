@@ -1,35 +1,39 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { config } from '../config.js';
-import { runInSandbox } from '../sandbox/dockerRunner.js';
-import { assembleResult } from '../result/assemble.js';
-import type { Backend, CompileOptions, CompileResult, JobStatus, JobView } from '../types.js';
+import type { CompileBody } from '../runnerRequest.js';
+import type { CompileResult, JobStatus, JobView, RunResult } from '../types.js';
+
+type JobResult = CompileResult | RunResult;
+
+/** What a job does once it is its turn. */
+export interface Work {
+	/** Where the result is kept for the next job with the same key; none for a job that has to run each time. */
+	cacheKey?: string;
+	run: (jobId: string, queueMs: number) => Promise<JobResult>;
+}
 
 interface Job {
 	id: string;
 	status: JobStatus;
-	backend: Backend;
-	options: CompileOptions;
-	source: string;
-	cacheKey: string;
+	work: Work;
 	createdAt: number;
-	startedAt?: number;
-	result?: CompileResult;
+	result?: JobResult;
 	error?: string;
 	events: EventEmitter;
 }
 
 /** Insertion-ordered Map used as an LRU: re-insert on hit, evict oldest. */
-const resultCache = new Map<string, CompileResult>();
+const resultCache = new Map<string, JobResult>();
 const jobs = new Map<string, Job>();
 const pending: Job[] = [];
 let runningCount = 0;
 
-export function cacheKeyFor(source: string, backend: Backend, options: CompileOptions): string {
-	return createHash('sha256').update(JSON.stringify({ source, backend, options })).digest('hex');
+export function cacheKeyFor({ source, input, backend, options }: CompileBody): string {
+	return createHash('sha256').update(JSON.stringify({ source, input, backend, options })).digest('hex');
 }
 
-export function cachedResult(cacheKey: string): CompileResult | undefined {
+export function cachedResult(cacheKey: string): JobResult | undefined {
 	const hit = resultCache.get(cacheKey);
 	if (hit) {
 		resultCache.delete(cacheKey);
@@ -44,17 +48,14 @@ export function queueDepth(): number {
 
 export class QueueFullError extends Error {}
 
-export function submitJob(source: string, backend: Backend, options: CompileOptions): Job {
+export function submitJob(work: Work): Job {
 	if (pending.length >= config.queueLimit) {
 		throw new QueueFullError('compile queue is full, try again shortly');
 	}
 	const job: Job = {
 		id: randomUUID(),
 		status: 'queued',
-		backend,
-		options,
-		source,
-		cacheKey: cacheKeyFor(source, backend, options),
+		work,
 		createdAt: Date.now(),
 		events: new EventEmitter(),
 	};
@@ -119,24 +120,21 @@ async function pump(): Promise<void> {
 
 async function execute(job: Job): Promise<void> {
 	// An identical job may have completed while this one sat in the queue.
-	const cached = cachedResult(job.cacheKey);
+	const { cacheKey } = job.work;
+	const cached = cacheKey === undefined ? undefined : cachedResult(cacheKey);
 	if (cached) {
 		job.result = cached;
 		transition(job, cached.status);
 		return;
 	}
 
-	job.startedAt = Date.now();
 	transition(job, 'running');
-	const queueMs = job.startedAt - job.createdAt;
 
 	try {
-		const outcome = await runInSandbox(job.id, job.source, job.backend, job.options);
-		const sandboxMs = Date.now() - job.startedAt;
-		job.result = await assembleResult(outcome, job.backend, queueMs, sandboxMs);
-		await outcome.cleanup();
-
-		resultCache.set(job.cacheKey, job.result);
+		job.result = await job.work.run(job.id, Date.now() - job.createdAt);
+		if (cacheKey !== undefined) {
+			resultCache.set(cacheKey, job.result);
+		}
 		while (resultCache.size > config.cacheMaxEntries) {
 			const oldest = resultCache.keys().next().value;
 			if (oldest === undefined) {

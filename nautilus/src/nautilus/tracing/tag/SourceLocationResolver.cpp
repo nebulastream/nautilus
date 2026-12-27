@@ -5,7 +5,6 @@
 #include <backward.hpp>
 #endif
 
-#include <algorithm>
 #include <utility>
 
 namespace nautilus::tracing {
@@ -26,29 +25,9 @@ struct SourceLocationResolver::Impl {
 };
 
 SourceLocationResolver::SourceLocationResolver() : impl_(std::make_unique<Impl>()) {
-	// Default filter: drop frames inside the Nautilus source / include trees
-	// so callers see only the user's code-generation hierarchy.  Paths match
-	// as substrings for portability (backward reports absolute paths whose
-	// leading segments depend on the build location).
-	internalPrefixes_.emplace_back("/nautilus/src/");
-	internalPrefixes_.emplace_back("/nautilus/include/");
-	internalPrefixes_.emplace_back("/nautilus/nautilus/src/");
-	internalPrefixes_.emplace_back("/nautilus/nautilus/include/");
 }
 
 SourceLocationResolver::~SourceLocationResolver() = default;
-
-void SourceLocationResolver::addInternalPathPrefix(std::string prefix) {
-	internalPrefixes_.emplace_back(std::move(prefix));
-}
-
-bool SourceLocationResolver::isInternalFrame(const SourceFrame& frame) const {
-	if (frame.file.empty()) {
-		return false;
-	}
-	return std::any_of(internalPrefixes_.begin(), internalPrefixes_.end(),
-	                   [&](const std::string& prefix) { return frame.file.find(prefix) != std::string::npos; });
-}
 
 const SourceFrame& SourceLocationResolver::resolve(TagAddress pc) {
 	if (auto it = cache_.find(pc); it != cache_.end()) {
@@ -104,23 +83,6 @@ const std::vector<SourceFrame>& SourceLocationResolver::resolveInlined(TagAddres
 	}
 	auto [it, _] = inlinedCache_.emplace(pc, std::move(frames));
 	return it->second;
-}
-
-std::vector<SourceFrame> SourceLocationResolver::resolveStack(const Tag* leaf) {
-	// Walk parent links leaf-to-root, push frames as we go (skipping
-	// unresolved and internal ones), then reverse so the result reads
-	// outer-to-inner. Folding the walk and the resolution into one pass
-	// avoids materialising the full address vector.
-	std::vector<SourceFrame> result;
-	for (const Tag* cur = leaf; cur != nullptr && cur->getParent() != nullptr; cur = cur->getParent()) {
-		const SourceFrame& resolved = resolve(cur->getContent());
-		if (resolved.file.empty() || isInternalFrame(resolved)) {
-			continue;
-		}
-		result.push_back(resolved);
-	}
-	std::reverse(result.begin(), result.end());
-	return result;
 }
 
 } // namespace nautilus::tracing

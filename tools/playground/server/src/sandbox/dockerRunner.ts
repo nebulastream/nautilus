@@ -27,14 +27,20 @@ export interface SandboxJob {
 	localImageOnly?: boolean;
 }
 
-/** Runs a compile of the web UI: the environment is the options of the driver. */
-export function runInSandbox(jobId: string, source: string, backend: Backend, options: CompileOptions): Promise<SandboxOutcome> {
+/** The environment of a compile by the driver: its options. */
+export function driverEnv(backend: Backend, options: CompileOptions): Record<string, string> {
 	const env: Record<string, string> = { PG_BACKEND: backend };
+	if (options.enableInlining) {
+		env.PG_ENABLE_INLINING = '1';
+	}
 	if (options.enableLICM) {
 		env.PG_ENABLE_LICM = '1';
 	}
 	if (options.enableStrengthReduction) {
 		env.PG_ENABLE_STRENGTH_REDUCTION = '1';
+	}
+	if (options.enableVectorization) {
+		env.PG_ENABLE_VECTORIZATION = '1';
 	}
 	if (options.enableDwarf) {
 		env.PG_ENABLE_DWARF = '1';
@@ -48,7 +54,7 @@ export function runInSandbox(jobId: string, source: string, backend: Backend, op
 	if (options.maxPipelineIterations !== undefined) {
 		env.PG_MAX_ITERATIONS = String(options.maxPipelineIterations);
 	}
-	return runJob(jobId, { files: { 'user_module.cpp': source }, env });
+	return env;
 }
 
 /**

@@ -42,6 +42,10 @@ std::unique_ptr<Executable> TBCNirBackend::compile(std::shared_ptr<const nir::Mo
 	}
 	createClosures(*program);
 
+	// the lines of the dump
+	program->recordSources |=
+	    !module.debugInstLocations.empty() && context.dumpHandler.shouldDump("after_tbc_generation");
+
 	int64_t totalInstructions = 0;
 	int64_t maxRegisters = 0;
 	for (uint32_t i = 0; i < module.functions.size(); ++i) {
@@ -54,10 +58,15 @@ std::unique_ptr<Executable> TBCNirBackend::compile(std::shared_ptr<const nir::Mo
 		maxRegisters = std::max<int64_t>(maxRegisters, function.regSlots);
 	}
 
-	context.dumpHandler.dump("after_tbc_generation", "tbc", [&program]() {
+	context.dumpHandler.dump("after_tbc_generation", "tbc", [&program, &module]() {
 		std::string out;
-		for (const auto& function : program->functions) {
-			out += function.toString();
+		for (uint32_t f = 0; f < program->functions.size(); ++f) {
+			const auto& function = program->functions[f];
+			out += function.toString([&](size_t pc) {
+				const auto inst = pc < function.nirInst.size() ? function.nirInst[pc] : nir::NONE;
+				const auto location = inst != nir::NONE ? module.locationOf(f, inst) : nir::NONE;
+				return location != nir::NONE ? "  ; " + module.locationText(location) : std::string();
+			});
 			out += "\n";
 		}
 		return out;

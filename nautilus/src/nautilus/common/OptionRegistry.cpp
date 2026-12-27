@@ -50,6 +50,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"tracing.checkOperands", OptionType::Bool, "true", false, {}},
 	    {"tracing.unwindPausedPasses", OptionType::Bool, "false", false, {}},
 	    {"tracing.forceConstructRestarts", OptionType::Bool, "false", false, {}},
+	    {"tracing.sourceLocations", OptionType::Bool, "false", false, {}},
 	    {"tracing.diagnostics.maxPasses", OptionType::Int, "256", false, {}},
 	    {"tracing.diagnostics.replayedOperations", OptionType::Int, "100000", false, {}},
 	    {"engine.diagnostics", OptionType::String, "off", false, {"off", "text", "json"}},

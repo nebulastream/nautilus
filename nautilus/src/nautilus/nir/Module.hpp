@@ -87,6 +87,10 @@ public:
 	/// The `debugRegions` index of the region that `function` runs in at instruction `inst` (a function-relative id),
 	/// or NONE. The sections are parallel to `insts`: `debugInstRegions[functions[f].firstInst + inst]`.
 	[[nodiscard]] uint32_t regionOf(uint32_t function, uint32_t inst) const;
+	/// The `debugLocations` index of the source location of instruction `inst` of `function`, or NONE.
+	[[nodiscard]] uint32_t locationOf(uint32_t function, uint32_t inst) const;
+	/// The spelling of a source location in the comments of a dump: `file.cpp:12`, without the directory.
+	[[nodiscard]] std::string locationText(uint32_t location) const;
 	[[nodiscard]] bool hasDebugData() const {
 		return !debugInstRegions.empty() || !debugInstLocations.empty() || !debugFunctions.empty() ||
 		       !debugRegions.empty();

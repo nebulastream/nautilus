@@ -91,7 +91,7 @@ std::shared_ptr<const nir::Module> legalize(std::shared_ptr<const nir::Module> m
 			                       nir::print(*legal) + "\nfrom\n" + nir::print(*module));
 		}
 	}
-	context.dumpHandler.dump("after_nir_legalization", "nir", [&]() { return nir::print(*legal); });
+	context.dumpHandler.dump("after_nir_legalization", "nir", [&]() { return nir::printAnnotated(*legal); });
 	if (context.statistics != nullptr) {
 		context.statistics->recordTimingMs("extensions.legalization.ms", start);
 		context.statistics->set("extensions.legalizedInstructions", static_cast<int64_t>(legal->insts.size()));

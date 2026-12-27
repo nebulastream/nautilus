@@ -19,8 +19,8 @@ Differences to the docker deployment (`../docker-compose.yml`):
 |---|---|---|
 | sandbox | `docker run --network=none --read-only …` per job | the instance is a micro-VM started with `enableInternet: false`; the agent runs each job as the `runner` user and wipes state between jobs |
 | queue | in-memory queue in the API server | one job at a time per instance, requests spread over `POOL_SIZE` instances |
-| API | `POST /api/compile` → job id → SSE/polling | `POST /api/compile` returns the result in the same response (the web app accepts both) |
-| cache / rate limit | in-process | Cache API / `ratelimits` binding (both per Cloudflare location) |
+| API | `POST /api/compile` → job id → SSE/polling | `POST /api/compile` returns the result in the same response (the web app accepts both); `POST /api/run` likewise |
+| cache / rate limit | in-process | Cache API / `ratelimits` binding (both per Cloudflare location); a deployment does not use the results of earlier ones |
 
 ## Deploy
 

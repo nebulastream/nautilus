@@ -5,6 +5,8 @@
 	"compatibility_date": "2026-11-29",
 	"compatibility_flags": ["nodejs_compat"],
 	"upload_source_maps": true,
+	// The Worker shares files with ../server; they get the zod of this package.
+	"alias": { "zod": "./node_modules/zod" },
 
 	// Public address. Wrangler creates the DNS record and certificate; the zone
 	// grulich.me must be on the same Cloudflare account as the Worker.
@@ -38,7 +40,7 @@
 		"RunnerContainer": { "type": "durable-object", "storage": "sqlite" }
 	},
 
-	// Per-IP limit on /api/compile, same budget as the docker deployment
+	// Per-IP limit on /api/compile and /api/run, same budget as the docker deployment
 	// (RATE_LIMIT_PER_MINUTE=10). Counters are per Cloudflare location.
 	"ratelimits": [
 		{

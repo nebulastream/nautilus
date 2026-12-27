@@ -30,7 +30,10 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ArenaMemoryTest.cpp
         RegionTest.cpp
         RemovedOptionsTest.cpp
+        SourceLocationsTest.cpp
 )
+# looks for lines of its own file
+set_source_files_properties(SourceLocationsTest.cpp PROPERTIES COMPILE_OPTIONS -g1)
 
 if (ENABLE_TBC_BACKEND)
     list(APPEND NAUTILUS_EXECUTION_TEST_SOURCES

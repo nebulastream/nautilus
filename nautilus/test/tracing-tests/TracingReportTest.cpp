@@ -3,8 +3,13 @@
 #include "NestedIfBenchmarks.hpp"
 #include "NirTestUtil.hpp"
 #include "PointerFunctions.hpp"
+#include "nautilus/control_flow.hpp"
+#include "nautilus/conversion/Conversion.hpp"
+#include "nautilus/nir/Printer.hpp"
+#include "nautilus/nir/Verifier.hpp"
 #include "nautilus/region.hpp"
 #include "nautilus/tracing/CopyAttribution.hpp"
+#include "nautilus/tracing/SourceLocations.hpp"
 #include "nautilus/tracing/tag/SourceLocationResolver.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
@@ -69,6 +74,75 @@ TEST_CASE("Copy sites are attributed in regions and in every function") {
 	for (const auto& stack : traced.copySites) {
 		CHECK_FALSE(stack.empty());
 	}
+}
+
+namespace {
+
+uint32_t loopLine = 0, regionLine = 0, armLine = 0;
+
+/// One operation per line that the test looks for: in a native loop, in a region, and in the arm of an explicit
+/// construct, whose scope records without snapshots.
+val<int32_t> knownLines(val<int32_t> n) {
+	val<int32_t> sum = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		loopLine = __LINE__ + 1;
+		sum = sum * 3;
+	}
+	region([&]() {
+		regionLine = __LINE__ + 1;
+		sum = sum - n;
+	});
+	If(sum > 7, [&]() {
+		armLine = __LINE__ + 1;
+		sum = sum ^ 5;
+	});
+	return sum;
+}
+
+/// Whether this build can read the line of a return address: it needs ENABLE_STACKTRACE and a DWARF reader.
+__attribute__((noinline)) bool hasLineTables() {
+	tracing::SourceLocationResolver resolver;
+	return resolver.resolve(reinterpret_cast<uint64_t>(__builtin_return_address(0)) - 1).line != 0;
+}
+
+} // namespace
+
+// tracing.sourceLocations gives every operation the line of C++ it comes from, and the conversion to SSA keeps it.
+TEST_CASE("Operations have source locations") {
+	const auto wrapper = details::createFunctionWrapper(knownLines);
+	common::Arena arena;
+	const auto plain = traceFunction(wrapper, arena);
+	CHECK(plain.sourceStacks.empty());
+	CHECK(plain.module.debugInstLocations.empty());
+
+	engine::Options options;
+	options.setOption("tracing.sourceLocations", true);
+	options.setOption("tracing.forceConstructRestarts", GENERATE(false, true));
+	auto traced = traceFunction(wrapper, arena, options);
+	CHECK_FALSE(traced.sourceStacks.empty());
+	tracing::resolveSourceLocations(traced.module, traced.sourceStacks);
+	CHECK(nir::verify(traced.module).empty());
+
+	// comments only: the module is the same
+	const auto ssa = conversion::convert(traced.module);
+	CHECK(nir::verify(ssa).empty());
+	CHECK(nir::print(traced.module) == nir::print(plain.module));
+	CHECK(nir::print(ssa) == nir::print(conversion::convert(plain.module)));
+
+	const auto text = nir::printAnnotated(ssa);
+	INFO(text);
+	const auto lineOf = [&](const std::string& operation) {
+		const auto at = text.find(operation);
+		REQUIRE(at != std::string::npos);
+		return text.substr(at, text.find('\n', at) - at);
+	};
+	if (!hasLineTables()) {
+		CHECK(text == nir::print(ssa));
+		return;
+	}
+	CHECK(lineOf(" = mul ").ends_with("  ; TracingReportTest.cpp:" + std::to_string(loopLine)));
+	CHECK(lineOf(" = sub ").ends_with("  ; TracingReportTest.cpp:" + std::to_string(regionLine)));
+	CHECK(lineOf(" = bxor ").ends_with("  ; TracingReportTest.cpp:" + std::to_string(armLine)));
 }
 
 // engine.foldStaticConstants=false traces offsets and literals the way they were traced before they were folded: the

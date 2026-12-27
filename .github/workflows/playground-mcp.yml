@@ -1,4 +1,4 @@
-name: Playground (MCP server)
+name: Playground (runner and MCP server)
 on:
   pull_request:
     branches:
@@ -11,6 +11,7 @@ on:
       - 'nautilus/test/fuzz/**'
       - 'nautilus/src/nautilus/nir/**'
       - 'nautilus/src/nautilus/persist/**'
+      - 'nautilus/src/nautilus/tracing/SourceLocations.*'
       - '.github/workflows/playground-mcp.yml'
   workflow_dispatch:
 
@@ -23,7 +24,7 @@ concurrency:
 
 jobs:
   test:
-    name: MCP server against the real runner
+    name: Gallery and MCP server against the real runner
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -55,6 +56,8 @@ jobs:
         uses: ./.github/actions/install-llvm
         with:
           llvm-version: "21"
+      - name: Install libdw, which reads the source lines of the stages
+        run: sudo apt-get install -y --no-install-recommends libdw-dev
       - name: Build the runner and the fuzzer's replay driver
         # Without MLIR, which the tests do not need; one build tree, because the runner builds all of nautilus.
         run: |
@@ -66,6 +69,8 @@ jobs:
         run: |
           docker build -f tools/playground/runner/Dockerfile.runner \
             --build-context build=build/runner -t nautilus-playground-runner .
+      - name: The web UI's path, with every example of the gallery
+        run: SMOKE_BACKENDS="cpp tbc asmjit" tools/playground/runner/smoke/run_smoke.sh
       - name: Every tool, end to end
         working-directory: tools/playground/server
         env:

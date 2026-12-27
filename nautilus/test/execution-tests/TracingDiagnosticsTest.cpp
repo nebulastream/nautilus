@@ -9,6 +9,7 @@
 #include "nautilus/region.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/tracing/TracingDiagnostics.hpp"
+#include "nautilus/tracing/tag/SourceLocationResolver.hpp"
 #include "nautilus/val.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdint>
@@ -39,6 +40,7 @@ namespace {
 
 // a bound the compiler cannot see through, so that it does not unroll the loop into distinct call sites
 int constantLoopCount = 64;
+int constantLoopLine = 0;
 
 [[maybe_unused]] val<int64_t> constantLoop(val<int64_t> x) {
 	val<int64_t> r = x;
@@ -46,6 +48,7 @@ int constantLoopCount = 64;
 	for (int i = 0; i < constantLoopCount; i++) {
 		// a plain C++ loop that repeats an operation whose result dies at once: the call stack and the alive values are
 		// the same on every pass, so the tracer takes the repetition for a loop
+		constantLoopLine = __LINE__ + 1;
 		val<int64_t> unused = r + 1;
 	}
 	return r;
@@ -118,6 +121,12 @@ TEST_CASE("Diagnostics: NAUT-T001 constant loop", "[diagnostics]") {
 	CHECK(message.find("NAUT-T001 constant loop at ") == 0);
 	CHECK(message.find(".cpp:") != std::string::npos);
 	CHECK(message.find("static_val") != std::string::npos);
+	tracing::SourceLocationResolver resolver;
+	if (resolver.resolve(reinterpret_cast<uint64_t>(__builtin_return_address(0)) - 1).line != 0) {
+		// the line of the operation, not one of the frames that called the function
+		CHECK(message.find("TracingDiagnosticsTest.cpp:" + std::to_string(constantLoopLine) + ":") !=
+		      std::string::npos);
+	}
 }
 
 TEST_CASE("Diagnostics: NAUT-T002 path explosion and NAUT-T003 replay share", "[diagnostics]") {

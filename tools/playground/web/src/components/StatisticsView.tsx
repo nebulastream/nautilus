@@ -33,7 +33,17 @@ function formatValue(entry: StatEntry): string {
 	if (entry.type === 'counter' && typeof entry.value === 'number') {
 		return isByteKey(entry.key) ? formatBytes(entry.value) : entry.value.toLocaleString('en-US');
 	}
-	return String(entry.value);
+	return String(entry.value).trimEnd();
+}
+
+/** The passes report their decisions as text, one line each. */
+function isMultiline(entry: StatEntry): boolean {
+	return entry.type === 'text' && String(entry.value).includes('\n');
+}
+
+/** Whether a difference between two compiles says something: timings and the id of the unit always differ. */
+function isComparable(entry: StatEntry): boolean {
+	return entry.type !== 'duration' && entry.key !== 'compilation.unitId';
 }
 
 interface StatGroup {
@@ -41,16 +51,39 @@ interface StatGroup {
 	entries: Array<StatEntry & { subkey: string }>;
 }
 
+/** The statistics of another compile to show next to these, and the names of the two. */
+export interface StatisticsBaseline {
+	statistics: StatEntry[];
+	label: string;
+	currentLabel: string;
+}
+
+/** All keys of both, in the order of `statistics`; a key that only `baseline` has goes behind the group it is in. */
+function mergedEntries(statistics: StatEntry[], baseline: StatEntry[]): StatEntry[] {
+	const known = new Set(statistics.map((entry) => entry.key));
+	return [...statistics, ...baseline.filter((entry) => !known.has(entry.key))];
+}
+
+function StatisticsValue({ entry }: { entry: StatEntry | undefined }) {
+	if (!entry) {
+		return <td className="stats-value">–</td>;
+	}
+	return <td className={isMultiline(entry) ? 'stats-value stats-text' : 'stats-value'}>{formatValue(entry)}</td>;
+}
+
 /**
  * Grouped read-only table of the engine's compilation statistics. Groups are
  * the key prefix before the first dot (matching formatReport's layout), in
- * insertion order; `total*` subkeys sort first within a group.
+ * insertion order; `total*` subkeys sort first within a group. With a
+ * baseline, a second column has its values and rows that differ stand out.
  */
-export function StatisticsView({ statistics }: { statistics: StatEntry[] }) {
+export function StatisticsView({ statistics, baseline }: { statistics: StatEntry[]; baseline?: StatisticsBaseline }) {
+	const current = useMemo(() => new Map(statistics.map((entry) => [entry.key, entry])), [statistics]);
+	const pinned = useMemo(() => new Map((baseline?.statistics ?? []).map((entry) => [entry.key, entry])), [baseline]);
 	const groups = useMemo(() => {
 		const byName = new Map<string, StatGroup>();
 		const ordered: StatGroup[] = [];
-		for (const entry of statistics) {
+		for (const entry of mergedEntries(statistics, baseline?.statistics ?? [])) {
 			const dot = entry.key.indexOf('.');
 			const name = dot === -1 ? 'general' : entry.key.slice(0, dot);
 			const subkey = dot === -1 ? entry.key : entry.key.slice(dot + 1);
@@ -67,9 +100,9 @@ export function StatisticsView({ statistics }: { statistics: StatEntry[] }) {
 			group.entries.sort((a, b) => Number(isTotal(b.subkey)) - Number(isTotal(a.subkey)));
 		}
 		return ordered;
-	}, [statistics]);
+	}, [statistics, baseline]);
 
-	if (statistics.length === 0) {
+	if (groups.length === 0) {
 		return <div className="stats-empty">No statistics were recorded for this compile.</div>;
 	}
 
@@ -79,13 +112,26 @@ export function StatisticsView({ statistics }: { statistics: StatEntry[] }) {
 				<section key={group.name} className="stats-group">
 					<h3 className="stats-group-title">{group.name}</h3>
 					<table className="stats-table">
+						{baseline && (
+							<thead>
+								<tr>
+									<th />
+									<th>{baseline.label}</th>
+									<th>{baseline.currentLabel}</th>
+								</tr>
+							</thead>
+						)}
 						<tbody>
 							{group.entries.map((entry) => (
-								<tr key={entry.key}>
+								<tr
+									key={entry.key}
+									className={baseline && isComparable(entry) && pinned.get(entry.key)?.value !== current.get(entry.key)?.value ? 'stats-changed' : undefined}
+								>
 									<td className="stats-key" title={entry.key}>
 										{entry.subkey}
 									</td>
-									<td className="stats-value">{formatValue(entry)}</td>
+									{baseline && <StatisticsValue entry={pinned.get(entry.key)} />}
+									<StatisticsValue entry={current.get(entry.key)} />
 								</tr>
 							))}
 						</tbody>

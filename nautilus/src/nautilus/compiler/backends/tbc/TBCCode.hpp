@@ -7,6 +7,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
@@ -144,10 +145,11 @@ struct TBCFunction {
 	std::vector<Type> argTypes;
 	Type returnType = Type::v;
 	/// The NIR instruction each word of `code` was lowered from (`nir::NONE`: none, the cold paths and the exit); only
-	/// recorded when the program is profiled (`TBCProgram::recordSources`).
+	/// recorded when the program is profiled or its dump names source lines (`TBCProgram::recordSources`).
 	std::vector<uint32_t> nirInst;
 
-	std::string toString() const;
+	/// A listing of the code, one instruction per line; @p comment gives what to append to the line of a word.
+	std::string toString(const std::function<std::string(size_t)>& comment = {}) const;
 };
 
 enum class DispatchMode : uint8_t { Tailcall, Goto, Switch };

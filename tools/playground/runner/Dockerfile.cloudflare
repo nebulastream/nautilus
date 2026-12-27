@@ -21,13 +21,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         cmake ninja-build git python3 xz-utils zstd \
     && curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh \
     && chmod +x /tmp/llvm.sh && /tmp/llvm.sh 21 \
-    && apt-get install -y --no-install-recommends clang-21 lld-21 \
+    && apt-get install -y --no-install-recommends clang-21 lld-21 libdw-dev \
     && rm -rf /var/lib/apt/lists/*
 
 COPY . /src
 
 # Release build of nautilus with every backend (MLIR download happens here),
-# pre-linked into libplayground_core.so + the prebuilt driver archive. The
+# pre-linked into libplayground_core.so + the prebuilt driver archive. libdw reads
+# the line tables for the links from the stages to the source. The
 # playground-dist target stages lib/ + include/ + playground_pch.hpp.
 RUN cmake -S /src/tools/playground/runner -B /build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
@@ -42,7 +43,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl gnupg lsb-release software-properties-common \
     && curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh \
     && chmod +x /tmp/llvm.sh && /tmp/llvm.sh 21 \
-    && apt-get install -y --no-install-recommends clang-21 lld-21 libc++-21-dev clang-format-21 \
+    && apt-get install -y --no-install-recommends clang-21 lld-21 libc++-21-dev clang-format-21 libdw1t64 \
     && apt-get purge -y curl gnupg lsb-release software-properties-common \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/* /tmp/llvm.sh
@@ -64,7 +65,7 @@ ENV PG_HOME=/opt/playground \
     PG_BACKEND=mlir
 
 # Precompiled header; flags must match entrypoint.sh's CXX_FLAGS.
-RUN clang++-21 -std=c++20 ${PG_OPT_LEVEL} -fPIC -fno-omit-frame-pointer \
+RUN clang++-21 -std=c++20 ${PG_OPT_LEVEL} -gline-tables-only -gdwarf-aranges -fPIC -fno-omit-frame-pointer \
         -I/opt/playground/include \
         -x c++-header /opt/playground/playground_pch.hpp \
         -o /opt/playground/playground_pch.pch
