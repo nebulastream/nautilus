@@ -569,8 +569,8 @@ peer of its own on `tbc` next to `nir-licm`. Check that its counter in the
 
 Any finding under that config's label is an option-gated miscompile: fix the
 pass (or revert the default-flip), then **pin** the minimized reproducer as a
-fixed `forEachBackend` regression test with the option tweak applied
-(`makeEngine(backend, tweak)` — see `test/common/ExecutionTest.hpp`), and note
+`PROGRAM_TEST` with the option applied (`PROGRAM_TEST_WITH(name, ({.tweak = ...}),
+fn)` — see `test/README.md`), and note
 it under [Known findings](#known-findings).
 
 ## Build & run
@@ -814,8 +814,8 @@ drivers tolerate it and the input replays as "OK".
 On a mismatch the harness prints the offending **backend**, the **config**
 (option permutation, see [Config sweep](#config-sweep)), the pretty-printed
 **program**, the **args**, and the expected/actual values. Drop the printed
-program + args into a fixed `forEachBackend` case under
-`test/execution-tests/` so the bug stays covered after it is fixed. When the
+program + args into a `PROGRAM_TEST` under
+`test/program-tests/` so the bug stays covered after it is fixed. When the
 `config` is anything other than `default`, the bug is **option-gated**: pass the
 same tweak to `makeEngine(backend, tweak)` (e.g.
 `[](engine::Options& o) { o.setOption("ir.enableStrengthReduction", true); }`)

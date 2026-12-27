@@ -43,7 +43,8 @@ $B -c nir                                 # every reference trace
 | what a traced function computes | `PROGRAM_TEST` in `program-tests/`, or in `plugins/<name>/test/` for a plugin |
 | the trace or the LLVM IR of a function | the same `PROGRAM_TEST`, and create its reference file |
 | that a function computes on every backend what it computes as C++ | `PROGRAM_TEST` with `f.matchesInterpreter({0, 1, -7, 100})` |
-| a family of functions from a template | `checkProgram(name, function, body)` in a `TEST_CASE` |
+| a family of functions from a template, each a program with a name | `checkProgram(name, function, body)` in a `TEST_CASE` |
+| several functions that share their checks, such as one for every type | `testing::forEachStage` in a `TEST_CASE` in `program-tests/` (below) |
 | that an engine option does not change results | `checkProgramsWith("loop-tests", tweak)`: every program of a category again, with the option |
 | something of the engine: modules, tiers, statistics, dumps, threads | a `TEST_CASE` with `testing::forEachBackend` or `testing::makeEngine` (`common/ExecutionTest.hpp`) in `execution-tests/` |
 | the tracer | a `TEST_CASE` on `testing::traceToNir` and `traceToSsa` (`common/NirTestUtil.hpp`) in `tracing-tests/` |
@@ -53,6 +54,21 @@ $B -c nir                                 # every reference trace
 `PROGRAM_TEST_WITH(name, ({.evaluator = false}), function)` deviates from the defaults: `interpreter`, `evaluator`,
 `notOn` (backends), `referenceDump`, `tweak` (engine options) and `dataFolder` (`ProgramOptions` in `common/ProgramTest.hpp`). Say in a
 comment why. Inside the body, `f.stage()` is the name of the section, for the rare expectation that depends on it.
+
+`forEachStage` runs a body on the same stages, but for `nir` and `llvm-ir`, and takes the same options. The body registers
+as many functions as it needs, and each is an `f` as above:
+
+```cpp
+TEST_CASE("Integer operators at the limits of a type") {
+	testing::forEachStage([](testing::Stage& stage) {
+		checkIntegers<int8_t>(stage); // auto f = stage.registerFunction(kernel<int8_t>); ...
+		checkIntegers<uint8_t>(stage);
+	});
+}
+```
+
+Every test process has a temporary directory of its own (`TMPDIR`), so tests can run at the same time. The dumps and
+generated sources in it are removed after a test case that passes; after a failure, the test says where they are.
 
 A new test binary is one call in CMake, in the core and in the plugins alike:
 
