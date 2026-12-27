@@ -7,6 +7,7 @@
 #include <functional>
 #include <limits>
 #include <nautilus/val_ptr.hpp>
+#include <nautilus/val_std.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -366,9 +367,7 @@ PROGRAM_TEST_WITH("call-argument-tests/passMany", ({.evaluator = false}), passMa
 	checkMany([&](int64_t x, int8_t y, uint16_t z) { return f(x, y, z); });
 }
 
-// Known bug: on mlir an indirect call passes the narrowed int16_t without its sign (-32768 arrives as 32768), as the
-// call has no `signext`. A direct call has it (passMany).
-PROGRAM_TEST_WITH("call-argument-tests/passManyIndirect", ({.evaluator = false, .notOn = {"mlir"}}), passManyIndirect) {
+PROGRAM_TEST_WITH("call-argument-tests/passManyIndirect", ({.evaluator = false}), passManyIndirect) {
 	checkMany([&](int64_t x, int8_t y, uint16_t z) { return f(&manyIntegers, x, y, z); });
 }
 
@@ -483,6 +482,170 @@ PROGRAM_TEST("call-argument-tests/passStackFloatsInternal", passStackFloatsInter
 
 PROGRAM_TEST("call-argument-tests/receiveStackFloats", receiveStackFloats) {
 	checkStackFloats([&](auto... values) { return callWithStackFloats(f, values...); });
+}
+
+namespace {
+
+// ---- narrowed values: their register still holds the wide value, so an argument that is not extended is noticed ----
+
+// Each narrow type once in a register and once on the stack, on every ABI.
+template <bool IsNoexcept>
+uint64_t mixNarrowTwice(int8_t a, uint8_t b, int16_t c, uint16_t d, bool e, int64_t f, int64_t g, int64_t h, int8_t i,
+                        uint8_t j, int16_t k, uint16_t l, bool m) noexcept(IsNoexcept) {
+	const auto result = mixValues(a, b, c, d, e, f, g, h, i, j, k, l, m);
+	if constexpr (!IsNoexcept) {
+		if (f == 0) {
+			throw std::runtime_error(std::to_string(result));
+		}
+	}
+	return result;
+}
+
+template <typename F>
+val<uint64_t> passNarrowedTo(const F& f, val<int64_t> x) {
+	const auto i8 = static_cast<val<int8_t>>(x);
+	const auto u8 = static_cast<val<uint8_t>>(x);
+	const auto i16 = static_cast<val<int16_t>>(x);
+	const auto u16 = static_cast<val<uint16_t>>(x);
+	const val<bool> positive = x > 0;
+	return f(i8, u8, i16, u16, positive, x, x, x, i8, u8, i16, u16, positive);
+}
+
+int cleanups = 0;
+struct Cleanup {
+	int32_t value = 1;
+	~Cleanup() {
+		++cleanups;
+	}
+};
+
+template <bool IsNoexcept>
+val<uint64_t> passNarrowedIndirect(val<decltype(&mixNarrowTwice<IsNoexcept>)> target, val<int64_t> x) {
+	return passNarrowedTo(target, x);
+}
+// While an object with a destructor is live, a call that may throw is an `invoke` with a landing pad in LLVM.
+val<uint64_t> passNarrowedIndirectWithCleanup(val<decltype(&mixNarrowTwice<false>)> target, val<int64_t> x) {
+	val<Cleanup> cleanup;
+	return passNarrowedTo(target, x);
+}
+val<uint64_t> passNarrowedWithCleanup(val<int64_t> x) {
+	val<Cleanup> cleanup;
+	return passNarrowedTo([](auto... arguments) { return invoke(mixNarrowTwice<false>, arguments...); }, x);
+}
+
+constexpr int64_t narrowedInputs[] = {1, 127, 128, 255, 32767, 32768, 65535, -1, -128, -32768, 0x123456789abcdef0};
+
+uint64_t narrowedExpected(int64_t x) {
+	const auto i8 = static_cast<int8_t>(x);
+	const auto u8 = static_cast<uint8_t>(x);
+	const auto i16 = static_cast<int16_t>(x);
+	const auto u16 = static_cast<uint16_t>(x);
+	return mixValues(i8, u8, i16, u16, x > 0, x, x, x, i8, u8, i16, u16, x > 0);
+}
+
+// The ABIs do not promise that the callee extends its result; GCC returns these with the bits of the wide value.
+template <typename T>
+T narrowedResult(int64_t x) {
+	if (x == 0) {
+		throw std::runtime_error("zero");
+	}
+	return static_cast<T>(x);
+}
+bool lowBit(int64_t x) {
+	return (x & 1) != 0;
+}
+
+template <typename T>
+using ResultOf = val<T (*)(int64_t)>;
+
+val<uint64_t> mixResults(ResultOf<int8_t> i8, ResultOf<uint8_t> u8, ResultOf<int16_t> i16, ResultOf<uint16_t> u16,
+                         ResultOf<bool> boolean, val<int64_t> x) {
+	val<uint64_t> result = 17; // wraps
+	result = result * 31 + static_cast<val<uint64_t>>(static_cast<val<int64_t>>(i8(x)));
+	result = result * 31 + static_cast<val<uint64_t>>(static_cast<val<int64_t>>(u8(x)));
+	result = result * 31 + static_cast<val<uint64_t>>(static_cast<val<int64_t>>(i16(x)));
+	result = result * 31 + static_cast<val<uint64_t>>(static_cast<val<int64_t>>(u16(x)));
+	result = result * 31 + static_cast<val<uint64_t>>(static_cast<val<int64_t>>(boolean(x)));
+	return result;
+}
+val<uint64_t> mixResultsWithCleanup(ResultOf<int8_t> i8, ResultOf<uint8_t> u8, ResultOf<int16_t> i16,
+                                    ResultOf<uint16_t> u16, ResultOf<bool> boolean, val<int64_t> x) {
+	val<Cleanup> cleanup;
+	return mixResults(i8, u8, i16, u16, boolean, x);
+}
+// the narrow result of the callee is the one of the function, whose caller may rely on its extension
+val<int16_t> returnResult(ResultOf<int16_t> target, val<int64_t> x) {
+	return target(x);
+}
+
+uint64_t resultsExpected(int64_t x) {
+	return mixValues(static_cast<int8_t>(x), static_cast<uint8_t>(x), static_cast<int16_t>(x), static_cast<uint16_t>(x),
+	                 (x & 1) != 0);
+}
+
+} // namespace
+
+PROGRAM_TEST("call-argument-tests/passNarrowedIndirect", passNarrowedIndirect<false>) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&mixNarrowTwice<false>, x) == narrowedExpected(x));
+	}
+	REQUIRE_THROWS_WITH(f(&mixNarrowTwice<false>, 0), std::to_string(narrowedExpected(0)));
+}
+
+PROGRAM_TEST("call-argument-tests/passNarrowedIndirectNoexcept", passNarrowedIndirect<true>) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&mixNarrowTwice<true>, x) == narrowedExpected(x));
+	}
+}
+
+PROGRAM_TEST("call-argument-tests/passNarrowedIndirectWithCleanup", passNarrowedIndirectWithCleanup) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&mixNarrowTwice<false>, x) == narrowedExpected(x));
+	}
+	cleanups = 0;
+	REQUIRE_THROWS_WITH(f(&mixNarrowTwice<false>, 0), std::to_string(narrowedExpected(0)));
+	REQUIRE(cleanups == 1);
+}
+
+PROGRAM_TEST("call-argument-tests/passNarrowedWithCleanup", passNarrowedWithCleanup) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(x) == narrowedExpected(x));
+	}
+	cleanups = 0;
+	REQUIRE_THROWS_WITH(f(0), std::to_string(narrowedExpected(0)));
+	REQUIRE(cleanups == 1);
+}
+
+PROGRAM_TEST("call-argument-tests/mixResults", mixResults) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&narrowedResult<int8_t>, &narrowedResult<uint8_t>, &narrowedResult<int16_t>,
+		          &narrowedResult<uint16_t>, &lowBit, x) == resultsExpected(x));
+	}
+}
+
+PROGRAM_TEST("call-argument-tests/mixResultsWithCleanup", mixResultsWithCleanup) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&narrowedResult<int8_t>, &narrowedResult<uint8_t>, &narrowedResult<int16_t>,
+		          &narrowedResult<uint16_t>, &lowBit, x) == resultsExpected(x));
+	}
+	cleanups = 0;
+	REQUIRE_THROWS_WITH(f(&narrowedResult<int8_t>, &narrowedResult<uint8_t>, &narrowedResult<int16_t>,
+	                      &narrowedResult<uint16_t>, &lowBit, 0),
+	                    "zero");
+	REQUIRE(cleanups == 1);
+}
+
+PROGRAM_TEST("call-argument-tests/returnResult", returnResult) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&narrowedResult<int16_t>, x) == static_cast<int16_t>(x));
+	}
 }
 
 } // namespace nautilus::engine
