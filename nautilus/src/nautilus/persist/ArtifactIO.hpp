@@ -16,6 +16,9 @@ namespace nautilus::persist {
 /// and then no payload is ever used.
 const std::vector<uint8_t>& coreBuildId();
 
+/// The options that are set, in the form of the option registry.
+OptionMap setOptionsOf(const engine::Options& options);
+
 /// The options of a module in the form of the option registry, with the defaults filled in. Throws
 /// `std::invalid_argument` for an option with a value of the wrong type.
 EffectiveOptions effectiveOptionsOf(const engine::Options& options);

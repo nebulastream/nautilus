@@ -36,12 +36,16 @@ const std::vector<uint8_t>& coreBuildId() {
 	return id;
 }
 
-EffectiveOptions effectiveOptionsOf(const engine::Options& options) {
+OptionMap setOptionsOf(const engine::Options& options) {
 	OptionMap set;
 	for (const auto& [name, value] : options.setOptions()) {
 		set.emplace(name, std::visit([](const auto& v) { return registryValue(v); }, value));
 	}
-	return effectiveOptions(set);
+	return set;
+}
+
+EffectiveOptions effectiveOptionsOf(const engine::Options& options) {
+	return effectiveOptions(setOptionsOf(options));
 }
 
 nir::Artifact makeArtifact(std::vector<uint8_t> image, const engine::Options& options) {

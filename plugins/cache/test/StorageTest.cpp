@@ -92,8 +92,15 @@ TEST_CASE("Storage: a hit is noted at most once a minute", "[cache][storage]") {
 	REQUIRE(storage.read("a").status == StoreStatus::Ok);
 	CHECK(fs::last_write_time(directory.path() + "/a.nart") == before);
 	setAge(directory, "a.nart", 90s);
-	REQUIRE(storage.read("a").status == StoreStatus::Ok);
+	SECTION("by reading") {
+		REQUIRE(storage.read("a").status == StoreStatus::Ok);
+	}
+	SECTION("without reading") {
+		storage.touch("a");
+		storage.touch("b"); // there is none
+	}
 	CHECK(fs::last_write_time(directory.path() + "/a.nart") > before);
+	CHECK(storage.entries().size() == 1);
 }
 
 TEST_CASE("Storage: a full directory makes room for more than one store", "[cache][storage]") {

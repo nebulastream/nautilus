@@ -11,6 +11,7 @@
 #include "nautilus/nir/Artifact.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_std.hpp"
+#include <array>
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <fcntl.h>
@@ -575,6 +576,158 @@ TEST_CASE("L1: an entry whose stored key differs is not used", "[cache][l1]") {
 	auto module = cached.compile("key", sample(traces));
 	CHECK(statistic(module, "cache.l1") == "incompatible");
 	CHECK(call(module, 2) == 11);
+}
+
+// ---- L1 in memory --------------------------------------------------------------------------------------------------
+
+TEST_CASE("L1: a key is found in memory, without a directory", "[cache][l1]") {
+	for (const auto& backend : backends()) {
+		DYNAMIC_SECTION(backend) {
+			std::atomic<int> traces {0};
+			CachedEngine cached(optionsFor(backend));
+			auto first = cached.compile("key", sample(traces));
+			CHECK(statistic(first, "cache.level") == "miss");
+			CHECK(statistic(first, "cache.l1") == "absent");
+			const int before = traces;
+			auto second = cached.compile("key", sample(traces));
+			CHECK(traces == before);
+			CHECK(statistic(second, "cache.level") == "L1");
+			CHECK(statistic(second, "cache.l0") == "hit");
+			CHECK(second.getExecutable() == first.getExecutable());
+			CHECK(call(second, 2) == 11);
+			CHECK(cached.counters().semanticHits == 1);
+
+			auto other = cached.compile("other", sample(traces, 4));
+			CHECK(statistic(other, "cache.level") == "miss");
+			CHECK(call(other, 2) == 13);
+
+			cache::clearMemory(cached.engine.getCompiler());
+			const int cleared = traces;
+			CHECK(statistic(cached.compile("key", sample(traces)), "cache.level") == "miss");
+			CHECK(traces > cleared);
+		}
+	}
+}
+
+TEST_CASE("L1: a module in memory outlives its code", "[cache][l1]") {
+	std::atomic<int> traces {0};
+	auto options = optionsFor(backends().front());
+	// room for the code of one module, and for what the keys of both refer to
+	options.setOption("engine.cache.memoryBytes", 30000);
+	CachedEngine cached(options);
+	(void) cached.compile("a", sample(traces, 2));
+	(void) cached.compile("b", sample(traces, 3));
+	const int before = traces;
+	auto again = cached.compile("a", sample(traces, 2));
+	CHECK(traces == before);
+	CHECK(statistic(again, "cache.level") == "L1");
+	CHECK(statistic(again, "cache.l0") == "absent");
+	CHECK(call(again, 1) == 7);
+}
+
+TEST_CASE("L1: the memory is turned off with that of L0", "[cache][l1]") {
+	std::atomic<int> traces {0};
+	auto options = optionsFor(backends().front());
+	options.setOption("engine.cache.memoryEntries", 0);
+	CachedEngine cached(options);
+	(void) cached.compile("key", sample(traces));
+	CHECK(statistic(cached.compile("key", sample(traces)), "cache.l1") == "disabled");
+}
+
+TEST_CASE("L1: a module in memory runs with the bindings of its request", "[cache][l1]") {
+	std::array<int64_t, 2> values {1, 2};
+	std::atomic<int> traces {0};
+	CachedEngine cached(optionsFor(backends().front()));
+	const auto compile = [&](int64_t* value, const std::string& name = "state") {
+		RuntimeBindings bindings;
+		auto state = bindings.bind<int64_t>(name, value);
+		auto module = cached.engine.createModule();
+		module.setOption("engine.cache.key", std::string("key"));
+		module.setRuntimeBindings(bindings);
+		module.registerFunction<val<int64_t>(val<int64_t>)>("f", [state, &traces](val<int64_t> x) -> val<int64_t> {
+			++traces;
+			return *state.get() + x;
+		});
+		return module.compile();
+	};
+	auto a = compile(&values[0]);
+	const int before = traces;
+	auto b = compile(&values[1]);
+	CHECK(traces == before);
+	CHECK(statistic(b, "cache.level") == "L1");
+	CHECK(statistic(b, "cache.l0") == "absent");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
+	// the module in memory needs a binding that this request does not have
+	auto c = compile(&values[1], "renamed");
+	CHECK(traces > before);
+	CHECK(call(c, 10) == 12);
+}
+
+TEST_CASE("L1: the module of a key is traced each time if its addresses are not portable", "[cache][l1]") {
+	auto options = optionsFor(backends().front());
+	options.setOption("engine.pointers.buildId", false);
+	CachedEngine cached(options);
+	std::array<int64_t, 2> values {1, 2};
+	const auto compile = [&](int64_t* value) {
+		return cached.compile("key", [value](val<int64_t> x) -> val<int64_t> { return *val<int64_t*>(value) + x; });
+	};
+	auto a = compile(&values[0]);
+	auto b = compile(&values[1]);
+	CHECK(statistic(b, "cache.level") == "miss");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
+}
+
+TEST_CASE("L1: threads with one key trace it once", "[cache][l1][concurrency]") {
+	std::atomic<int> alone {0}, traces {0}, wrong {0};
+	{
+		CachedEngine cached(optionsFor(backends().front()));
+		(void) cached.compile("key", sample(alone));
+	}
+	CachedEngine cached(optionsFor(backends().front()));
+	std::vector<std::thread> threads;
+	for (int i = 0; i < 8; ++i) {
+		threads.emplace_back([&] {
+			auto module = cached.compile("key", [&traces](val<int64_t> x) -> val<int64_t> {
+				std::this_thread::sleep_for(std::chrono::milliseconds(5)); // so that the threads meet
+				return sample(traces)(x);
+			});
+			wrong += call(module, 3) == 14 ? 0 : 1;
+		});
+	}
+	for (auto& t : threads) {
+		t.join();
+	}
+	CHECK(wrong == 0);
+	CHECK(traces == alone);
+	CHECK(cached.counters().semanticHits == 7);
+}
+
+TEST_CASE("L1: nobody waits for a trace that failed or that is of no use", "[cache][l1][concurrency]") {
+	std::atomic<int> traces {0};
+	auto options = optionsFor(backends().front());
+	const auto start = std::chrono::steady_clock::now(); // engine.cache.waitMs is 10 s
+	SECTION("the function throws") {
+		CachedEngine cached(options);
+		CHECK_THROWS(cached.compile("key", [](val<int64_t>) -> val<int64_t> { throw std::runtime_error("trace"); }));
+		auto module = cached.compile("key", sample(traces));
+		CHECK(call(module, 2) == 11);
+	}
+	SECTION("the module is not portable") {
+		options.setOption("engine.pointers.buildId", false);
+		CachedEngine cached(options);
+		(void) cached.compile("key", sample(traces)); // now that is known
+		auto outer = cached.compile("key", [&](val<int64_t> x) -> val<int64_t> {
+			std::thread([&] {
+				auto inner = cached.compile("key", sample(traces));
+				CHECK(call(inner, 2) == 11);
+			}).join();
+			return sample(traces)(x);
+		});
+		CHECK(call(outer, 2) == 11);
+	}
+	CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(8));
 }
 
 TEST_CASE("Options: the deprecated names work and must not contradict", "[cache][options]") {

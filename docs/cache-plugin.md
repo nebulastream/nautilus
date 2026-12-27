@@ -28,7 +28,7 @@ The [C API](c-api.md) has `nautilus_engine_create_cached` in `nautilus/c/cache.h
 | Level | Where | Finds a module by | Saves |
 |---|---|---|---|
 | L0 | memory of the engine | its structure, its native addresses and its bindings | everything after tracing |
-| L1 | `engine.cache.directory` | `engine.cache.key` and what surrounds it | tracing as well |
+| L1 | memory of the engine, `engine.cache.directory` | `engine.cache.key` and what surrounds it | tracing as well |
 | L2 | `engine.cache.directory` | its structure and the CPU it is compiled for | the tier-1 compile |
 
 **L0** needs no option. Modules that are equal share one piece of code, and one promotion. A module with a name or with
@@ -45,6 +45,11 @@ steers the trace. The cache cannot check this. It adds to the key by itself:
 - every option that affects the code, and every option that Nautilus does not know (options of the application);
 - the names and types of the registered functions, and the name of the module;
 - for each imported function its signature and the code of the module that exports it.
+
+An engine keeps the modules of its keys in memory too, with or without a directory: compiling with a key that it knows
+takes a few microseconds, whatever the size of the module. Threads that compile with one key at the same time trace it
+once; the others wait, at most `engine.cache.waitMs`. The key vouches for the code, not for the addresses in it, so this
+holds for modules that [can be stored](#which-modules-are-stored) only. The others are traced each time.
 
 **L2** needs no key. It holds the native code of the `mlir` backend. With tiered compilation the promotion fills it, and
 a later compile of an equal module starts at tier 1 without a tier-0 compile.

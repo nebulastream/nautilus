@@ -47,11 +47,15 @@ Hash128 hashWithOptions(Parts&& parts, std::span<const uint8_t> optionsBlock) {
 } // namespace
 
 Hash128 structuralHash(const Module& m, const EffectiveOptions& options, const CanonOptions& canon) {
+	return structuralHash(m, encodeOptionsBlock(options), canon);
+}
+
+Hash128 structuralHash(const Module& m, std::span<const uint8_t> optionsBlock, const CanonOptions& canon) {
 	CanonOptions co = canon;
 	co.anonymous = true;
 	// the image of the canonical form without its header
 	const ImageSections image(canonicalize(m, co), {});
-	return hashWithOptions([&](auto&& part) { image.forEachPart(part); }, encodeOptionsBlock(options));
+	return hashWithOptions([&](auto&& part) { image.forEachPart(part); }, optionsBlock);
 }
 
 Hash128 structuralHash(std::span<const uint8_t> image, std::span<const uint8_t> optionsBlock) {

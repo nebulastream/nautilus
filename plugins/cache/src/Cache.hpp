@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Keys.hpp"
 #include "Storage.hpp"
 #include "Writer.hpp"
 #include "nautilus/cache/plugin.hpp"
@@ -9,11 +10,73 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 
+namespace nautilus::persist {
+struct Persistence;
+} // namespace nautilus::persist
+
 namespace nautilus::cache::detail {
+
+/// Values by key within two bounds, of which the least recently used goes first. Not synchronized.
+template <class Value>
+class LruMap {
+public:
+	LruMap(uint64_t maxEntries, uint64_t maxBytes) : maxEntries_(maxEntries), maxBytes_(maxBytes) {
+	}
+
+	[[nodiscard]] Value* find(const std::string& key) {
+		const auto it = index_.find(key);
+		if (it == index_.end()) {
+			return nullptr;
+		}
+		entries_.splice(entries_.begin(), entries_, it->second);
+		return &it->second->value;
+	}
+
+	struct Entry {
+		std::string key;
+		Value value;
+		uint64_t bytes = 0;
+	};
+
+	/// Replaces the value of @p key. What had to go for it is moved to @p dropped, so that the caller can free it
+	/// outside its lock. Returns how many entries the bounds removed.
+	uint64_t add(const std::string& key, Value value, uint64_t bytes, std::list<Entry>& dropped) {
+		if (const auto it = index_.find(key); it != index_.end()) {
+			drop(it->second, dropped);
+		}
+		entries_.push_front({key, std::move(value), bytes});
+		index_.emplace(key, entries_.begin());
+		bytes_ += bytes;
+		uint64_t removed = 0;
+		for (; !entries_.empty() && (entries_.size() > maxEntries_ || bytes_ > maxBytes_); ++removed) {
+			drop(std::prev(entries_.end()), dropped);
+		}
+		return removed;
+	}
+
+	void clear(std::list<Entry>& dropped) {
+		dropped.splice(dropped.end(), entries_);
+		index_.clear();
+		bytes_ = 0;
+	}
+
+private:
+	void drop(typename std::list<Entry>::iterator entry, std::list<Entry>& dropped) {
+		bytes_ -= entry->bytes;
+		index_.erase(entry->key);
+		dropped.splice(dropped.end(), entries_, entry);
+	}
+
+	const uint64_t maxEntries_, maxBytes_;
+	std::list<Entry> entries_; // the most recently used first
+	std::unordered_map<std::string, typename std::list<Entry>::iterator> index_;
+	uint64_t bytes_ = 0;
+};
 
 /// The caches of one compiler: L0 in memory, L1 and L2 in a directory (docs/plans/nautilus-0.4/08-caching.md).
 class Cache : public compiler::ModuleCache, public std::enable_shared_from_this<Cache> {
@@ -36,14 +99,25 @@ private:
 	class Request;
 	using State = std::shared_ptr<engine::details::ModuleState>;
 
-	struct Entry {
-		std::string key;
-		State state;
-		uint64_t bytes = 0;
+	/// A module that was found or stored under an L1 key in this process, so that the next request reads no file and
+	/// canonicalizes nothing.
+	struct KnownModule {
+		/// Null if the module of the key is not portable. Then the key cannot vouch for the addresses in it, it has to
+		/// be traced each time, and nobody has to wait for another thread that does it.
+		std::shared_ptr<const persist::Persistence> module;
+		nir::Hash128 structure;
+		/// When its entry in the directory was last marked as used.
+		std::chrono::steady_clock::time_point noted;
 	};
 
+	/// The options of a module; most modules of an engine have the same.
+	[[nodiscard]] std::shared_ptr<const OptionsKey> optionsKeyOf(const engine::ModuleOptions& options);
+
+	[[nodiscard]] std::optional<KnownModule> findKnown(const std::string& semanticName);
+	void addKnown(const std::string& semanticName, KnownModule known, uint64_t bytes);
+
 	[[nodiscard]] State findEntry(const std::string& key);
-	void addEntry(std::string key, State state, uint64_t bytes);
+	void addEntry(const std::string& key, State state, uint64_t bytes);
 
 	/// Single flight: true if the caller is now the one that works on @p key and has to call `leave`. False if another
 	/// thread was: it is done, or `engine.cache.waitMs` passed.
@@ -58,15 +132,14 @@ private:
 	void count(uint64_t Counters::* counter);
 
 	std::unique_ptr<Storage> storage_;
-	uint64_t maxBytes_;
-	uint64_t memoryEntries_;
-	uint64_t memoryBytes_;
-	std::chrono::milliseconds wait_;
+	uint64_t maxBytes_ = 0;
+	bool inMemory_ = true;
+	std::chrono::milliseconds wait_ {};
 
 	mutable std::mutex mutex_;
-	std::list<Entry> entries_; // the most recently used first
-	std::unordered_map<std::string, std::list<Entry>::iterator> index_;
-	uint64_t entryBytes_ = 0;
+	std::optional<LruMap<State>> entries_;                                             // L0
+	std::optional<LruMap<KnownModule>> known_;                                         // L1
+	std::list<std::pair<std::string, std::shared_ptr<const OptionsKey>>> optionsKeys_; // the last few, latest first
 	Counters counters_;
 
 	std::mutex flightMutex_;

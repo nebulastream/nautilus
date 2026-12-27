@@ -14,7 +14,7 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
 | Level | Key | Lookup point | Hit skips | Scope |
 |---|---|---|---|---|
 | **L0 in-process** | structural hash of the in-memory canonical module ([13 §7.3](13-nir-spec.md)), pointers in whatever mode they resolved to (`ProcessLocal` allowed) + backend + the binding environment (names and addresses) | after conversion | everything after conversion: the executable already in memory is reused | one process, in memory |
-| **L1 semantic** | the L1 key (below): the build of the traced code, caller-supplied `engine.cache.key`, options, declared exports and declared imports (with each exporter's structural hash); the rest of the compatibility identity is checked on the stored entry | **before tracing** | tracing and conversion; code generation too when a native payload matches (otherwise recompiled from the NIR image) | persistent directory |
+| **L1 semantic** | the L1 key (below): the build of the traced code, caller-supplied `engine.cache.key`, options, declared exports and declared imports (with each exporter's structural hash); the rest of the compatibility identity is checked on the stored entry | **before tracing** | tracing and conversion; code generation too when a native payload matches (otherwise recompiled from the NIR image) | one process, in memory; persistent directory |
 | **L2 structural** | structural hash of the canonical NIR image ([13 §7.2](13-nir-spec.md); names, not ids; portable pointers; code-affecting options; extension versions) + backend + LLVM target triple, data layout, target CPU and feature string (+ the spliced-bitcode hash for `inlining` payloads) | after conversion | code generation, via a matching native payload; a hit's payload is used only if its compatibility descriptor matches ([07 §2.2](07-serialization.md)), otherwise the entry's NIR image is recompiled | persistent directory |
 
 - **Lookup order.** L1 is looked up before tracing; L0 (by the
@@ -104,6 +104,30 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
 - **Options:** `engine.cache.directory`, `engine.cache.key`. The deprecated
   aliases `engine.Blob.CacheDir` and `engine.Blob.CacheKey` are normalized;
   conflicting values are rejected before tracing.
+
+#### L1 in memory
+
+- **In front of the directory,** and without one: the L1 key maps to the
+  module (its `Persistence`) and its structural hash. With a hit in L0 behind
+  it, a request with a known key costs the hash of the key and two lookups:
+  no file is read, nothing is canonicalized, and the cost does not depend on
+  the size of the module.
+- **Portable modules only** ([07 §5](07-serialization.md)), the same as in
+  the directory. The key vouches for the code that is traced, not for the
+  addresses in it: the next request with the key may have captured another
+  object. Modules with a name or with imports are not kept either; their
+  code belongs to one place in the module registry.
+- **Checked at a hit:** the runtime bindings, as for an entry of the
+  directory.
+- **Single flight:** a request with a key that nobody has traced yet makes
+  others with the same key wait, bounded by `engine.cache.waitMs`, until the
+  module is known; they go on to L0, which has a single flight of its own.
+  The flight ends with a trace that fails. That the module of a key is not
+  portable is remembered, and nobody waits for such a key.
+- **Bounds:** `engine.cache.memoryEntries` and `engine.cache.memoryBytes`,
+  LRU, separate from those of L0. An entry whose code is still in L0 shares
+  the module with it. A key that is only ever found in memory marks its
+  entry in the directory as used every 10 minutes.
 
 ### L2: structural key (new)
 

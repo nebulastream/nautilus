@@ -49,6 +49,9 @@ public:
 	/// The entry @p name (letters, digits, `-` and `.`, at most 63), and a note of its use at most once a minute.
 	[[nodiscard]] StoredBytes read(const std::string& name) const;
 
+	/// Notes that the entry @p name is in use without reading it.
+	void touch(const std::string& name) const;
+
 	/// Replaces the entry @p name. If there is no room, removes the entries that were not used for the longest time.
 	StoreStatus write(const std::string& name, const std::vector<uint8_t>& bytes) const;
 

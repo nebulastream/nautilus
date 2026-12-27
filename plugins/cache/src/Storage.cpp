@@ -459,6 +459,12 @@ StoredBytes Storage::read(const std::string& name) const {
 	}
 }
 
+void Storage::touch(const std::string& name) const {
+	if (usable() && validName(name)) {
+		(void) ::utimensat(impl_->directory.get(), (name + ENTRY_SUFFIX).c_str(), nullptr, AT_SYMLINK_NOFOLLOW);
+	}
+}
+
 StoreStatus Storage::write(const std::string& name, const std::vector<uint8_t>& bytes) const {
 	if (!usable() || !validName(name) || bytes.size() > impl_->maxBytes) {
 		return StoreStatus::Failed;
