@@ -415,6 +415,10 @@ public:
   [[nodiscard]]
   Error build_cfg_dominators() noexcept;
 
+  //! [Nautilus] Sets the weight of every block from the loops it is in, needs the dominators.
+  [[nodiscard]]
+  Error build_cfg_loops() noexcept;
+
   [[nodiscard]]
   bool _strictly_dominates(const RABlock* a, const RABlock* b) const noexcept;
 
