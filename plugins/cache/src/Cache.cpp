@@ -48,8 +48,6 @@ const char* reasonOf(StoreStatus status) {
 		return "hit";
 	case StoreStatus::Absent:
 		return "absent";
-	case StoreStatus::Evicted:
-		return "evicted";
 	case StoreStatus::Corrupt:
 		return "corrupt";
 	case StoreStatus::Failed:

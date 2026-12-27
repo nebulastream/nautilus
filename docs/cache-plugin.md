@@ -82,7 +82,7 @@ value of the wrong type, throws `std::invalid_argument` before anything is trace
 | `cache.payloadIneligible` | why the module's native code was not stored |
 | `cache.storeFailed` | 1 if an entry could not be written |
 
-The answers are `hit`, `absent`, `evicted`, `corrupt`, `incompatible` (it needs something this process lacks, or belongs
+The answers are `hit`, `absent`, `corrupt`, `incompatible` (it needs something this process lacks, or belongs
 to another key), `stale` (native code of another build), `ineligible`, `keyless`, `linked`, `disabled`, `unneeded`,
 `storeFailed` and `fallback`.
 
@@ -93,7 +93,9 @@ with mode 0700, and does not use a directory that is open to others, that lies i
 contains a symbolic link. Checksums find damage, not manipulation: do not share a directory between users or load one
 from an untrusted source.
 
-Several processes may use one directory. Entries are written to a temporary file, synced and renamed. If the directory
-grows beyond `engine.cache.maxBytes`, the entries that were not used for the longest time go first. It can be deleted at
-any time. A directory that is full, read-only or unusable never fails a compile; the module is compiled as without a
+Several processes may use one directory. Entries are written to a temporary file and renamed. They are not synced: after
+a power failure some may be damaged, which their checksums reveal, and they are made again. If the directory grows beyond
+`engine.cache.maxBytes`, the entries that were not used for the longest time are removed, a tenth of the bound more than
+necessary so that this stays rare. The modification time of a file is the time of its last use, to a minute. The files
+can be deleted at any time. A directory that is full, read-only or unusable never fails a compile; the module is compiled as without a
 cache. Use a local file system: the locks are `flock` locks.

@@ -1,5 +1,5 @@
-// An application whose traced function changes with the build, under one key (RebuiltApplication.cmake runs its builds on
-// one directory). The function has no native calls: nothing in the stored module refers to the build.
+// An application whose traced function changes with the build, under one key (RebuiltApplication.cmake runs its builds
+// on one directory). The function has no native calls: nothing in the stored module refers to the build.
 //
 // application <directory> <factor that is expected> <cache level that is expected> [library with the traced function]
 #include "nautilus/CompilationStatistics.hpp"

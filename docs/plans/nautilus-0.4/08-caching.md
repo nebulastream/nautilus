@@ -187,9 +187,13 @@ Storage keeps #528's model:
 - private, effective-user-owned directories and files;
 - pinned directory descriptors; no symlink traversal;
 - bounded reads;
-- atomic, fsynced, manifest-last publication;
-- per-key mutexes and cooperative file locks (`flock` on Linux and macOS,
-  so the same code runs on both 0.4 platforms).
+- atomic publication by `renameat`;
+- one cooperative lock per directory to publish (`flock` on Linux and
+  macOS, so the same code runs on both 0.4 platforms); reading takes none.
+
+It departs from #528 in two points, which both cost most of the time of a
+store or a hit and gained nothing (§3.1): there is no manifest, and nothing
+is `fsync`ed. LLVM's ThinLTO cache and ccache do without either as well.
 
 Caches are trusted executable input. There is no authentication and no
 protection against hostile same-UID writers. There are no network-filesystem
@@ -198,28 +202,34 @@ guarantees.
 ### 3.1 Bounds, corruption and failures
 
 - **Size bound.** `engine.cache.maxBytes` (default 1 GiB) bounds the
-  directory. On store, entries are evicted oldest access first, under the
-  exclusive directory lock, until the new entry fits. Access times are kept
-  in the manifest, not taken from the file system (`noatime` mounts); a hit
-  updates its entry's access time at most once per minute, under the
-  entry's lock only, so hot hits do not serialize on the directory lock.
-  The directory's byte total is kept in the manifest and recomputed by a
-  scan if the manifest is missing or corrupt.
-- **Eviction under concurrency.** Evicting an entry unlinks its manifest
-  record first, then its file, while holding the entry's lock. A reader
-  that already opened the file keeps reading it (POSIX unlink semantics, on
-  Linux and macOS); a reader that loses the race finds no file and records
-  a miss with reason `evicted`. An entry being written (its lock held) is
-  never evicted.
+  directory. The time of an entry's last use is the modification time of
+  its file, which nothing else needs, as entries are replaced and never
+  changed (the access time would not do on `noatime` mounts). A hit sets it
+  at most once per minute and takes no lock. When a new entry does not fit,
+  the store removes entries, least recently used first, until a tenth of the
+  bound is free, so that most stores need not look at the other entries.
+- **The bytes in use** are noted in the file `usage` (magic, CRC32C, total,
+  time of the last scan; 24 bytes, written in place under the lock). It only
+  saves the scan of the directory: a store does the scan if the file is
+  missing, damaged or older than an hour, or if the entry would not fit. A
+  process that dies between two steps, or a file that somebody deletes,
+  makes the total wrong for at most an hour. A store therefore costs the
+  same however many entries there are; with the manifest it was
+  proportional to their number, and so was a hit.
+- **Eviction under concurrency.** A reader that already opened the file
+  keeps reading it (POSIX unlink semantics, on Linux and macOS); a reader
+  that loses the race finds no file and records a miss with reason
+  `absent`.
 - **Atomic replace.** A new entry is written to a uniquely named temporary
-  file in the same directory, `fsync`ed, and published by `renameat` over
-  the entry's name (atomic on Linux and macOS), then the directory is
-  `fsync`ed, then the manifest. On macOS, `fsync` does not flush the drive
-  cache; durability after power loss is not promised there, and a torn
-  entry is caught by its checksum as corrupt.
+  file in the same directory and published by `renameat` over the entry's
+  name (atomic on Linux and macOS). Without `fsync` a power failure can
+  leave an entry empty or torn. Its checksum shows that, and it is made
+  again like any corrupt entry: losing a cache entry costs one compile,
+  syncing cost about 1 ms per store. Temporary files older than an hour are
+  removed by the next scan.
 - **Corrupt or incompatible entries** (checksum, descriptor, stale build
   identity, CPU mismatch) are a miss with their reason. The new result
-  replaces the entry atomically (manifest last), so entries left behind by
+  replaces the entry atomically, so entries left behind by
   an upgrade are replaced on first use and otherwise age out by the size
   bound. For a stale payload with a valid image (D12) the image is still
   used, and only the payload is rebuilt.
@@ -239,11 +249,11 @@ guarantees.
   normally from the already-traced NIR. There is never a second trace.
 - **Single flight.** Concurrent misses on the same L0 or L2 key are single
   flight: the second caller waits for the first's code generation, bounded
-  by `engine.cache.waitMs`, and then compiles itself. L1 stores take the
-  per-key file lock; the last writer wins.
+  by `engine.cache.waitMs`, and then compiles itself. Of two processes that
+  store one entry the last one wins.
 - **Statistics:** for every lookup, the hit or miss level and a reason
   (keyless, ineligible, incompatible, cpuMismatch, corrupt, storeFailed,
-  evicted, fallback). Failed requests stay in the denominator.
+  fallback). Failed requests stay in the denominator.
 
 ## 5. Exit criteria (M5)
 

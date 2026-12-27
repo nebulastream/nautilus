@@ -7,11 +7,11 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <filesystem>
-#include <map>
 #include <span>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <thread>
+#include <tuple>
 #include <unistd.h>
 #include <utility>
 
@@ -19,9 +19,13 @@ namespace nautilus::cache::detail {
 
 namespace {
 
-constexpr const char* MANIFEST = "manifest";
+constexpr const char* USAGE = "usage";
+constexpr const char* LOCK = "lock";
 constexpr const char* ENTRY_SUFFIX = ".nart";
 constexpr int64_t TOUCH_INTERVAL_SECONDS = 60;
+/// How long the count of the bytes in use is trusted: it is wrong after a process died between two steps, or after
+/// somebody removed files.
+constexpr int64_t SCAN_INTERVAL_SECONDS = 3600;
 /// Temporary files older than this were left behind by a process that died.
 constexpr int64_t STALE_TEMPORARY_SECONDS = 3600;
 
@@ -60,6 +64,10 @@ public:
 	}
 	[[nodiscard]] bool valid() const {
 		return fd_ >= 0;
+	}
+	/// Gives up the descriptor without closing it.
+	void release() {
+		fd_ = -1;
 	}
 
 private:
@@ -170,6 +178,15 @@ int64_t now() {
 	return static_cast<int64_t>(::time(nullptr));
 }
 
+int64_t modifiedNs(const struct stat& status) {
+#ifdef __APPLE__
+	const auto& time = status.st_mtimespec;
+#else
+	const auto& time = status.st_mtim;
+#endif
+	return int64_t {time.tv_sec} * 1'000'000'000 + time.tv_nsec;
+}
+
 bool validName(const std::string& name) {
 	return !name.empty() && name.size() < 64 - std::strlen(ENTRY_SUFFIX) && name[0] != '.' &&
 	       std::all_of(
@@ -180,41 +197,25 @@ bool validName(const std::string& name) {
 	           });
 }
 
-// ---- the manifest ------------------------------------------------------------------------------------------------
+/// The content of the file `usage`, written in place under the lock.
+struct Usage {
+	char magic[4] {'N', 'C', 'U', '1'};
+	/// Over the fields below: a file that was written halfway does not count.
+	uint32_t crc = 0;
+	uint64_t totalBytes = 0;
+	int64_t scanned = 0; ///< when the total was last taken from the files, seconds since the epoch
 
-struct ManifestHeader {
-	char magic[4]; // "NCMF"
-	uint32_t version;
-	uint32_t count;
-	/// Over the records with their access times taken as 0: those are changed in place.
-	uint32_t crc;
-	uint64_t totalBytes;
-	uint64_t reserved;
-};
-static_assert(sizeof(ManifestHeader) == 32);
-
-struct ManifestRecord {
-	char name[64]; // zero-padded; the records are sorted by it
-	uint64_t size;
-	int64_t accessed; // seconds since the epoch
-};
-static_assert(sizeof(ManifestRecord) == 80);
-
-constexpr uint32_t MANIFEST_VERSION = 1;
-constexpr uint64_t MANIFEST_LIMIT = 64ull << 20;
-
-uint32_t manifestCrc(std::vector<ManifestRecord> records) {
-	for (auto& r : records) {
-		r.accessed = 0;
+	[[nodiscard]] uint32_t checksum() const {
+		return nir::crc32c({reinterpret_cast<const uint8_t*>(&totalBytes), sizeof(totalBytes) + sizeof(scanned)});
 	}
-	return nir::crc32c({reinterpret_cast<const uint8_t*>(records.data()), records.size() * sizeof(ManifestRecord)});
-}
+};
+static_assert(sizeof(Usage) == 24);
 
 struct Entry {
+	std::string name;
 	uint64_t size = 0;
-	int64_t accessed = 0;
+	int64_t used = 0; ///< the modification time of its file, in ns
 };
-using Manifest = std::map<std::string, Entry>;
 
 } // namespace
 
@@ -225,17 +226,17 @@ struct Storage::Impl {
 	std::string problem;
 	mutable std::atomic<uint64_t> temporary {0};
 
-	/// Takes the lock @p name; an invalid descriptor if it was not free in time. The lock ends with the descriptor.
-	[[nodiscard]] Descriptor lock(const std::string& name, std::chrono::milliseconds timeout) const {
-		Descriptor file(::openat(directory.get(), name.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
-		                         S_IRUSR | S_IWUSR));
+	/// Takes the lock of the directory; an invalid descriptor if it was not free in time. It ends with the descriptor.
+	[[nodiscard]] Descriptor lock() const {
+		Descriptor file(
+		    ::openat(directory.get(), LOCK, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, S_IRUSR | S_IWUSR));
 		if (!file.valid()) {
-			failErrno("open " + name);
+			failErrno("open the lock");
 		}
 		if (!acceptableFile(statusOf(file))) {
-			fail("the lock file " + name + " is not one of the cache");
+			fail("the lock file is not one of the cache");
 		}
-		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		const auto deadline = std::chrono::steady_clock::now() + lockTimeout;
 		auto pause = std::chrono::milliseconds(1);
 		while (::flock(file.get(), LOCK_EX | LOCK_NB) != 0) {
 			if (errno == EINTR) {
@@ -253,85 +254,78 @@ struct Storage::Impl {
 		return file;
 	}
 
-	/// The lock file of an entry: one of a fixed number, so that they need no cleaning up.
-	static std::string lockNameOf(const std::string& entry) {
-		const auto shard = nir::crc32c({reinterpret_cast<const uint8_t*>(entry.data()), entry.size()}) & 0xFF;
-		return "lock-" + std::to_string(shard);
-	}
-
-	/// The manifest file, or nothing if it is missing or damaged. @p file gets the open file.
-	std::optional<Manifest> readManifest(Descriptor* file = nullptr) const {
-		Descriptor input(::openat(directory.get(), MANIFEST, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
-		if (!input.valid()) {
-			return std::nullopt;
-		}
-		const auto status = statusOf(input);
-		std::vector<uint8_t> bytes;
-		ManifestHeader header {};
-		if (!acceptableFile(status) || static_cast<uint64_t>(status.st_size) > MANIFEST_LIMIT ||
-		    static_cast<uint64_t>(status.st_size) < sizeof(header) ||
-		    !readAll(input, static_cast<uint64_t>(status.st_size), bytes)) {
-			return std::nullopt;
-		}
-		std::memcpy(&header, bytes.data(), sizeof(header));
-		if (std::memcmp(header.magic, "NCMF", 4) != 0 || header.version != MANIFEST_VERSION ||
-		    bytes.size() != sizeof(header) + uint64_t {header.count} * sizeof(ManifestRecord)) {
-			return std::nullopt;
-		}
-		std::vector<ManifestRecord> records(header.count);
-		if (header.count != 0) {
-			std::memcpy(records.data(), bytes.data() + sizeof(header), records.size() * sizeof(ManifestRecord));
-		}
-		if (manifestCrc(records) != header.crc) {
-			return std::nullopt;
-		}
-		Manifest manifest;
-		for (const auto& r : records) {
-			const std::string name(r.name, ::strnlen(r.name, sizeof(r.name)));
-			if (!validName(name)) {
-				return std::nullopt;
-			}
-			manifest[name] = {r.size, r.accessed};
-		}
-		if (file != nullptr) {
-			*file = std::move(input);
-		}
-		return manifest;
-	}
-
-	/// The entries by what is in the directory. Also removes temporary files that nobody will finish.
-	Manifest scan() const {
-		Manifest manifest;
+	/// The entries by what is in the directory, the least recently used first. Also removes temporary files that nobody
+	/// will finish.
+	[[nodiscard]] std::vector<Entry> scan() const {
 		// a descriptor of its own: a directory stream moves the position of the one it is given
-		const int fd = ::openat(directory.get(), ".", O_RDONLY | O_CLOEXEC | O_DIRECTORY);
-		DIR* stream = fd < 0 ? nullptr : ::fdopendir(fd);
+		Descriptor own(::openat(directory.get(), ".", O_RDONLY | O_CLOEXEC | O_DIRECTORY));
+		DIR* stream = own.valid() ? ::fdopendir(own.get()) : nullptr;
 		if (stream == nullptr) {
 			failErrno("opendir");
 		}
+		own.release(); // the stream has it now
 		std::vector<std::string> names;
 		while (const auto* item = ::readdir(stream)) {
 			names.emplace_back(item->d_name);
 		}
 		::closedir(stream);
+		std::vector<Entry> entries;
 		for (const auto& file : names) {
+			const bool temporaryFile = file.starts_with("tmp-");
+			if (!temporaryFile && !file.ends_with(ENTRY_SUFFIX)) {
+				continue;
+			}
 			struct stat status {};
 			if (::fstatat(directory.get(), file.c_str(), &status, AT_SYMLINK_NOFOLLOW) != 0 ||
 			    !acceptableFile(status)) {
 				continue;
 			}
-			const auto modified = static_cast<int64_t>(status.st_mtime);
-			if (file.starts_with("tmp-")) {
-				if (modified + STALE_TEMPORARY_SECONDS < now()) {
+			if (temporaryFile) {
+				if (static_cast<int64_t>(status.st_mtime) + STALE_TEMPORARY_SECONDS < now()) {
 					::unlinkat(directory.get(), file.c_str(), 0);
 				}
-			} else if (file.ends_with(ENTRY_SUFFIX)) {
-				const auto name = file.substr(0, file.size() - std::strlen(ENTRY_SUFFIX));
-				if (validName(name)) {
-					manifest[name] = {static_cast<uint64_t>(status.st_size), modified};
-				}
+			} else if (auto name = file.substr(0, file.size() - std::strlen(ENTRY_SUFFIX)); validName(name)) {
+				entries.push_back({std::move(name), static_cast<uint64_t>(status.st_size), modifiedNs(status)});
 			}
 		}
-		return manifest;
+		std::sort(entries.begin(), entries.end(),
+		          [](const Entry& a, const Entry& b) { return std::tie(a.used, a.name) < std::tie(b.used, b.name); });
+		return entries;
+	}
+
+	/// The size of the file of the entry @p name, 0 if there is none that `scan` counts.
+	[[nodiscard]] uint64_t sizeOf(const std::string& name) const {
+		struct stat status {};
+		const bool counts =
+		    ::fstatat(directory.get(), (name + ENTRY_SUFFIX).c_str(), &status, AT_SYMLINK_NOFOLLOW) == 0 &&
+		    acceptableFile(status);
+		return counts ? static_cast<uint64_t>(status.st_size) : 0;
+	}
+
+	/// The open file with the usage, which may be empty. One that is not of this class is replaced.
+	[[nodiscard]] Descriptor openUsage() const {
+		for (int attempt = 0; attempt < 2; ++attempt) {
+			Descriptor file(::openat(directory.get(), USAGE, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+			                         S_IRUSR | S_IWUSR));
+			if (file.valid() && acceptableFile(statusOf(file))) {
+				return file;
+			}
+			if (::unlinkat(directory.get(), USAGE, 0) != 0) {
+				failErrno("remove the usage file");
+			}
+		}
+		fail("the usage file is not one of the cache");
+	}
+
+	/// The usage as it was noted, or nothing if that is missing, damaged or old.
+	static std::optional<Usage> readUsage(const Descriptor& file) {
+		Usage usage;
+		if (::pread(file.get(), &usage, sizeof(usage), 0) != static_cast<ssize_t>(sizeof(usage)) ||
+		    std::memcmp(usage.magic, Usage {}.magic, sizeof(usage.magic)) != 0 || usage.crc != usage.checksum() ||
+		    usage.scanned > now() || usage.scanned + SCAN_INTERVAL_SECONDS < now()) {
+			return std::nullopt;
+		}
+		return usage;
 	}
 
 	/// Writes @p bytes to a new temporary file and gives its name.
@@ -349,9 +343,6 @@ struct Storage::Impl {
 			}
 			try {
 				writeAll(file, bytes);
-				if (::fsync(file.get()) != 0) {
-					failErrno("fsync");
-				}
 			} catch (...) {
 				::unlinkat(directory.get(), name.c_str(), 0);
 				throw;
@@ -363,87 +354,56 @@ struct Storage::Impl {
 
 	void rename(const std::string& from, const std::string& to) const {
 		if (::renameat(directory.get(), from.c_str(), directory.get(), to.c_str()) != 0) {
-			const int error = errno;
-			::unlinkat(directory.get(), from.c_str(), 0);
-			errno = error;
 			failErrno("rename");
 		}
-		if (::fsync(directory.get()) != 0) {
-			failErrno("fsync of the directory");
-		}
 	}
 
-	void writeManifest(const Manifest& manifest) const {
-		std::vector<ManifestRecord> records;
-		uint64_t total = 0;
-		for (const auto& [name, entry] : manifest) {
-			ManifestRecord r {};
-			std::memcpy(r.name, name.data(), name.size());
-			r.size = entry.size;
-			r.accessed = entry.accessed;
-			records.push_back(r);
-			total += entry.size;
+	/// Publishes the temporary file with @p size bytes as the entry @p name and keeps the bound. The caller has the
+	/// lock. The common case costs the same however many entries there are.
+	void publish(const std::string& temporaryFile, const std::string& name, uint64_t size) const {
+		const auto file = openUsage();
+		auto usage = readUsage(file);
+		const auto replaced = sizeOf(name);
+		if (!usage || usage->totalBytes < replaced || usage->totalBytes - replaced + size > maxBytes) {
+			usage = prune(name, size);
+		} else {
+			usage->totalBytes -= replaced;
 		}
-		ManifestHeader header {{'N', 'C', 'M', 'F'},
-		                       MANIFEST_VERSION,
-		                       static_cast<uint32_t>(records.size()),
-		                       manifestCrc(records),
-		                       total,
-		                       0};
-		std::vector<uint8_t> bytes(sizeof(header) + records.size() * sizeof(ManifestRecord));
-		std::memcpy(bytes.data(), &header, sizeof(header));
-		if (!records.empty()) {
-			std::memcpy(bytes.data() + sizeof(header), records.data(), records.size() * sizeof(ManifestRecord));
+		usage->totalBytes += size;
+		usage->crc = usage->checksum();
+		// First the note: if the process ends in between, it counts too much, and the next scan comes earlier.
+		if (::pwrite(file.get(), &*usage, sizeof(*usage), 0) != static_cast<ssize_t>(sizeof(*usage))) {
+			failErrno("write the usage");
 		}
-		rename(writeTemporary(bytes), MANIFEST);
+		rename(temporaryFile, name + ENTRY_SUFFIX);
 	}
 
-	/// Notes the use of @p name in place, at most once a minute. A store that replaces the manifest meanwhile drops the
-	/// note, which costs nothing but precision of the order of eviction.
-	void touch(const std::string& name) const {
-		Descriptor file;
-		const auto manifest = readManifest(&file);
-		const auto it = manifest ? manifest->find(name) : Manifest::const_iterator {};
-		if (!manifest || it == manifest->end() || it->second.accessed + TOUCH_INTERVAL_SECONDS > now()) {
-			return;
+	/// The usage without the entry @p name, from the files. If @p size more bytes do not fit, removes the entries that
+	/// were not used for the longest time, a tenth of the bound more than necessary: that a store has to look at all
+	/// entries stays rare.
+	[[nodiscard]] Usage prune(const std::string& name, uint64_t size) const {
+		Usage usage;
+		usage.scanned = now();
+		auto entries = scan();
+		std::erase_if(entries, [&](const Entry& e) { return e.name == name; });
+		for (const auto& entry : entries) {
+			usage.totalBytes += entry.size;
 		}
-		const auto index = static_cast<uint64_t>(std::distance(manifest->begin(), it));
-		const int64_t time = now();
-		const auto offset =
-		    sizeof(ManifestHeader) + index * sizeof(ManifestRecord) + offsetof(ManifestRecord, accessed);
-		(void) !::pwrite(file.get(), &time, sizeof(time), static_cast<off_t>(offset));
-	}
-
-	/// Removes the least recently used entries of @p manifest until @p needed more bytes fit. The entry that is being
-	/// written, @p writing, stays, as do entries whose lock another writer holds. False if there is no room.
-	bool makeRoom(Manifest& manifest, uint64_t needed, const std::string& writing) const {
-		uint64_t total = 0;
-		std::vector<std::pair<int64_t, std::string>> byAge;
-		for (const auto& [name, entry] : manifest) {
-			total += entry.size;
-			if (name != writing) {
-				byAge.emplace_back(entry.accessed, name);
-			}
-		}
-		std::sort(byAge.begin(), byAge.end());
-		const auto ownLock = lockNameOf(writing);
-		for (const auto& [accessed, name] : byAge) {
-			if (total + needed <= maxBytes) {
-				break;
-			}
-			Descriptor held;
-			if (lockNameOf(name) != ownLock) {
-				held = lock(lockNameOf(name), std::chrono::milliseconds(0));
-				if (!held.valid()) {
-					continue;
+		if (usage.totalBytes + size > maxBytes) {
+			const auto target = maxBytes - maxBytes / 10;
+			for (const auto& entry : entries) {
+				if (usage.totalBytes + size <= target) {
+					break;
+				}
+				if (::unlinkat(directory.get(), (entry.name + ENTRY_SUFFIX).c_str(), 0) == 0 || errno == ENOENT) {
+					usage.totalBytes -= entry.size;
 				}
 			}
-			total -= manifest.at(name).size;
-			manifest.erase(name);
-			writeManifest(manifest); // the record goes first (08 §3.1)
-			::unlinkat(directory.get(), (name + ENTRY_SUFFIX).c_str(), 0);
+			if (usage.totalBytes + size > maxBytes) {
+				fail("no room");
+			}
 		}
-		return total + needed <= maxBytes;
+		return usage;
 	}
 };
 
@@ -479,8 +439,7 @@ StoredBytes Storage::read(const std::string& name) const {
 			if (errno != ENOENT) {
 				return {errno == ELOOP ? StoreStatus::Corrupt : StoreStatus::Failed, {}};
 			}
-			const auto manifest = impl_->readManifest();
-			return {manifest && manifest->contains(name) ? StoreStatus::Evicted : StoreStatus::Absent, {}};
+			return {StoreStatus::Absent, {}};
 		}
 		const auto status = statusOf(file);
 		if (!acceptableFile(status) || static_cast<uint64_t>(status.st_size) > impl_->maxBytes) {
@@ -491,7 +450,9 @@ StoredBytes Storage::read(const std::string& name) const {
 		if (!readAll(file, static_cast<uint64_t>(status.st_size), result.bytes)) {
 			return {StoreStatus::Corrupt, {}};
 		}
-		impl_->touch(name);
+		if (static_cast<int64_t>(status.st_mtime) + TOUCH_INTERVAL_SECONDS < now()) {
+			(void) ::futimens(file.get(), nullptr); // its last use; if that fails the entry is removed too early
+		}
 		return result;
 	} catch (const Failure&) {
 		return {StoreStatus::Failed, {}};
@@ -503,25 +464,13 @@ StoreStatus Storage::write(const std::string& name, const std::vector<uint8_t>& 
 		return StoreStatus::Failed;
 	}
 	try {
-		const auto entryLock = impl_->lock(Impl::lockNameOf(name), impl_->lockTimeout);
-		if (!entryLock.valid()) {
-			return StoreStatus::Failed;
-		}
 		const auto temporary = impl_->writeTemporary(bytes);
 		try {
-			const auto directoryLock = impl_->lock("lock-directory", impl_->lockTimeout);
-			if (!directoryLock.valid()) {
-				fail("the lock of the directory was not free in time");
+			const auto lock = impl_->lock();
+			if (!lock.valid()) {
+				fail("the lock was not free in time");
 			}
-			auto known = impl_->readManifest();
-			auto manifest = known ? std::move(*known) : impl_->scan();
-			manifest.erase(name); // replaced: its bytes do not count
-			if (!impl_->makeRoom(manifest, bytes.size(), name)) {
-				fail("no room");
-			}
-			impl_->rename(temporary, name + ENTRY_SUFFIX);
-			manifest[name] = {bytes.size(), now()};
-			impl_->writeManifest(manifest);
+			impl_->publish(temporary, name, bytes.size());
 		} catch (...) {
 			::unlinkat(impl_->directory.get(), temporary.c_str(), 0);
 			throw;
@@ -533,19 +482,11 @@ StoreStatus Storage::write(const std::string& name, const std::vector<uint8_t>& 
 }
 
 std::vector<std::string> Storage::entries() const {
-	if (!usable()) {
-		return {};
-	}
-	auto known = impl_->readManifest();
-	const auto manifest = known ? std::move(*known) : impl_->scan();
-	std::vector<std::pair<int64_t, std::string>> byAge;
-	for (const auto& [name, entry] : manifest) {
-		byAge.emplace_back(entry.accessed, name);
-	}
-	std::sort(byAge.begin(), byAge.end());
 	std::vector<std::string> names;
-	for (auto& [accessed, name] : byAge) {
-		names.push_back(std::move(name));
+	if (usable()) {
+		for (auto& entry : impl_->scan()) {
+			names.push_back(std::move(entry.name));
+		}
 	}
 	return names;
 }
@@ -553,8 +494,7 @@ std::vector<std::string> Storage::entries() const {
 uint64_t Storage::totalBytes() const {
 	uint64_t total = 0;
 	if (usable()) {
-		auto known = impl_->readManifest();
-		for (const auto& [name, entry] : known ? std::move(*known) : impl_->scan()) {
+		for (const auto& entry : impl_->scan()) {
 			total += entry.size;
 		}
 	}
