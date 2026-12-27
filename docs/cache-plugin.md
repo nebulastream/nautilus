@@ -52,7 +52,9 @@ once; the others wait, at most `engine.cache.waitMs`. The key vouches for the co
 holds for modules that [can be stored](#which-modules-are-stored) only. The others are traced each time.
 
 **L2** needs no key. It holds the native code of the `mlir` backend. With tiered compilation the promotion fills it, and
-a later compile of an equal module starts at tier 1 without a tier-0 compile.
+a later compile of an equal module starts at tier 1 without a tier-0 compile. Modules that differ only in raw addresses
+(a captured object, an operator state on the heap) are equal for L2: the stored code imports every address, and each
+module is linked with its own. `cache.rawAddresses` is 1 for them.
 
 Both persistent levels store an artifact: the module image, and the native code once there is any. The code is used only
 by the build that made it, on a CPU that has the features it was compiled for. Otherwise the image is compiled again,
@@ -60,7 +62,9 @@ which still saves tracing. Native code is stored on Linux x86-64 only; elsewhere
 
 ## Which modules are stored
 
-A module is stored if it can be loaded in another process. An address without a name prevents that. Give native
+A module is stored if it can be loaded in another process. An address without a name prevents that at L1, where the
+module would be loaded without tracing it; L2 stores native code for such a module all the same (above), unless an
+integer was computed from the address. Give native
 functions names with `NautilusEngine::setSymbolNamer`, or, on Linux, set `engine.pointers.buildId=true` and link
 with `-Wl,--build-id`; pass objects as arguments or as [runtime bindings](engine.md) instead of capturing their addresses. A
 module that cannot be stored compiles as usual, and the statistics say why (`cache.payloadIneligible`).
@@ -85,6 +89,7 @@ value of the wrong type, throws `std::invalid_argument` before anything is trace
 | `cache.hashMs` | time spent on the keys and images |
 | `cache.payloadRejected` | why stored native code was not used (`buildId`, `cpu: …`, …) |
 | `cache.payloadIneligible` | why the module's native code was not stored |
+| `cache.rawAddresses` | 1 if the module has raw addresses and L2 goes by its shape, which leaves them out |
 | `cache.storeFailed` | 1 if the compile already knows that an entry cannot be written; the counter `storeFailures` has all |
 
 The answers are `hit`, `absent`, `corrupt`, `incompatible` (it needs something this process lacks, or belongs

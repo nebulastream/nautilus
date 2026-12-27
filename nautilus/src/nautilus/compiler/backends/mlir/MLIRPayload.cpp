@@ -165,9 +165,8 @@ void* resolveImport(const nir::Module& module, const nir::PayloadImport& import,
 	switch (import.cls) {
 	case nir::ImportClass::Pointer:
 		inBounds(module.pointers.size());
-		if (module.pointers[import.index].mode == static_cast<uint8_t>(nir::PointerMode::ProcessLocal)) {
-			throw RuntimeException("import " + import.symbol + " is a raw address");
-		}
+		// A raw address (mode 0) is that of the module the payload is linked with, which is of this process: the code
+		// was compiled without it, perhaps for another module of the same shape (08 §2, "Raw addresses").
 		return nirbackend::resolvePointer(module, import.index, host);
 	case nir::ImportClass::Binding:
 		inBounds(module.bindings.size());

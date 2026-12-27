@@ -12,6 +12,7 @@
 #include "nautilus/nir/Artifact.hpp"
 #include "nautilus/nir/Canonicalize.hpp"
 #include "nautilus/nir/Diagnostics.hpp"
+#include "nautilus/nir/Eligibility.hpp"
 #include "nautilus/nir/Image.hpp"
 #include "nautilus/nir/ImageLoader.hpp"
 #include "nautilus/persist/ArtifactIO.hpp"
@@ -45,6 +46,39 @@ uint64_t sizeEstimate(const nir::Module& m) {
 uint64_t sizeInMemory(const nir::Module& m) {
 	return 1024 + m.insts.size() * sizeof(nir::Inst) + m.extra.size() * sizeof(uint32_t) + m.dataBytes.size() +
 	       m.consts.bytes().size();
+}
+
+/// The name that the raw address of pointer @p index has in the shape of a module (08 §2, "Raw addresses").
+std::string slotName(uint32_t index) {
+	return "nautilus.cache.local." + std::to_string(index);
+}
+
+/// The shape of @p module, which has raw addresses: the same module with every one of them replaced by the name of
+/// its place in the pointer table. Modules that differ only in their raw addresses have one shape, and one piece of
+/// native code serves all of them, because that code imports every pointer as a symbol and never sees its value. Null
+/// if something else keeps the module from being stored, such as a constant that was computed from a raw address:
+/// that value is in the code.
+std::optional<nir::Module> shapeOf(const nir::Module& module) {
+	nir::Module shape = module;
+	for (uint32_t i = 0; i < shape.pointers.size(); ++i) {
+		auto& pointer = shape.pointers[i];
+		if (pointer.mode != static_cast<uint8_t>(nir::PointerMode::ProcessLocal)) {
+			if (pointer.mode == static_cast<uint8_t>(nir::PointerMode::PortableByName) &&
+			    shape.name(pointer.nameId).starts_with("nautilus.cache.local.")) {
+				return std::nullopt; // an application that uses these names would be mistaken for a raw address
+			}
+			continue;
+		}
+		pointer.mode = static_cast<uint8_t>(nir::PointerMode::PortableByName);
+		pointer.provenance = static_cast<uint8_t>(nir::Provenance::Literal);
+		pointer.nameId = shape.internName(slotName(i));
+		pointer.address = 0;
+	}
+	shape.module.processToken = 0;
+	if (!nir::scanEligibility(shape).eligible()) {
+		return std::nullopt;
+	}
+	return shape;
 }
 
 const char* reasonOf(StoreStatus status) {
@@ -211,7 +245,7 @@ public:
 				}
 				cache_->count(&Counters::structuralHits);
 			}
-			if (!semanticName_.empty() && (semantic_ != "hit" || found != nullptr)) {
+			if (!semanticName_.empty() && !shaped_ && (semantic_ != "hit" || found != nullptr)) {
 				storeSemantic(found != nullptr ? &found->artifact->payloads.front() : nullptr);
 			}
 			return found != nullptr ? found : module;
@@ -255,7 +289,7 @@ public:
 				auto loaded = compiler::CompilationPipeline::loadPayload(canonical_, *stored->artifact, tier1_, options,
 				                                                         &statistics);
 				if (loaded.executable != nullptr) {
-					if (!semanticName_.empty()) {
+					if (!semanticName_.empty() && !shaped_) {
 						storeSemantic(&stored->artifact->payloads.front());
 					}
 					cache_->count(&Counters::payloadsUsed);
@@ -278,7 +312,7 @@ public:
 				return nullptr;
 			}
 			store(structuralName_, artifactFor(anonymousImage_, *result.payload, false));
-			if (!semanticName_.empty()) {
+			if (!semanticName_.empty() && !shaped_) {
 				storeSemantic(&*result.payload);
 			}
 			cache_->count(&Counters::payloadsStored);
@@ -295,7 +329,7 @@ public:
 			return;
 		}
 		noteRejected(rejected);
-		if (!image_.empty()) {
+		if (!image_.empty() || shaped_) {
 			return;
 		}
 		// The payload was the one of the L1 entry, so nothing was prepared for L2 (findStructural). The code that is
@@ -325,6 +359,9 @@ public:
 		}
 		if (storeFailed_) {
 			statistics.set("cache.storeFailed", int64_t {1});
+		}
+		if (shaped_) {
+			statistics.set("cache.rawAddresses", int64_t {1});
 		}
 	}
 
@@ -459,13 +496,18 @@ private:
 
 	/// Makes the images that the entries of this module hold, and the L2 key. False if the module cannot be stored.
 	bool prepareImages(const Persistence& module) {
-		if (!module.eligibility().eligible()) {
+		const auto ineligible = [&](std::string reason) {
 			structural_ = "ineligible";
-			setPayloadReason(module.eligibility().reason());
-			if (!semanticName_.empty() && semantic_ != "hit") {
-				semantic_ = "ineligible";
-			}
+			setPayloadReason(std::move(reason));
 			return false;
+		};
+		const bool portable = module.eligibility().eligible();
+		if (!portable && !semanticName_.empty() && semantic_ != "hit") {
+			semantic_ = "ineligible"; // the key cannot vouch for the addresses
+		}
+		// A module that is not portable may still have a shape (L2 only); only raw pointers are worth the image.
+		if (!portable && (target_.empty() || module.eligibility().reason() != "pointer.processLocal")) {
+			return ineligible(module.eligibility().reason());
 		}
 		const auto start = std::chrono::steady_clock::now();
 		auto* session = engine::details::LinkSession::current();
@@ -476,15 +518,22 @@ private:
 		if (!loaded.ok()) {
 			throw std::runtime_error("the image of the module does not load: " + loaded.error->message);
 		}
+		std::optional<nir::Module> shape;
 		if (loaded.module->module.processToken != 0) {
-			structural_ = "ineligible";
-			setPayloadReason("pointer.processLocal");
-			return false;
+			// The code is compiled from and linked with the module as it is, raw addresses included; the entry is found
+			// by its shape and holds the shape. Nothing with a raw address is written, and L1 has no such module.
+			shape = shapeOf(*loaded.module);
+			if (!shape) {
+				addHashTime(start);
+				return ineligible("pointer.processLocal");
+			}
+			shaped_ = true;
+			image_.clear();
 		}
 		canonical_ = std::make_shared<const nir::Module>(std::move(*loaded.module));
 		nir::CanonOptions anonymous;
 		anonymous.anonymous = true;
-		anonymousImage_ = nir::writeImage(nir::canonicalize(*canonical_, anonymous));
+		anonymousImage_ = nir::writeImage(nir::canonicalize(shape ? *shape : *canonical_, anonymous));
 		structure_ = nir::structuralHash(anonymousImage_, optionsKey_->affectingCode);
 		if (target_.empty()) {
 			structural_ = "backend"; // only a backend with payloads has L2 entries
@@ -569,6 +618,8 @@ private:
 	std::shared_ptr<const nir::Module> canonical_;
 	Bytes image_, anonymousImage_;
 	std::string target_; ///< what a payload would be compiled for; empty if the backend has none
+	/// The module has raw addresses: `anonymousImage_` and `structure_` are those of its shape, and `image_` is empty.
+	bool shaped_ = false;
 	nir::Hash128 structure_;
 
 	/// The promotion works while the compile that started it still runs: guards what `describe` reports.

@@ -148,12 +148,30 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
   only.
 - **Collisions:** a 128-bit hash, plus a full image comparison on hit
   (images are small and flat).
+- **Raw addresses.** A module whose only obstacle is `ProcessLocal`
+  pointers (an operator handler, a captured object, a function at an
+  address nobody names) has a *shape*: the module with every mode-0 entry
+  *i* replaced by a mode-1 entry named `nautilus.cache.local.<i>`. The L2
+  key and the stored image are those of the shape. This is sound because a
+  persistable payload imports every `pointers` entry as the symbol
+  `__nautilus_ptr_<i>` ([07 §2](07-serialization.md)) and no pass folds on
+  the value of a `ptr.const`: the code does not depend on the address. The
+  payload is compiled from the module as traced, and a hit links it with the
+  `pointers` table of the requesting module, so each module runs with its
+  own addresses. Entries are numbered in the order of first use, so which
+  uses share an address is part of the shape. Not covered: a
+  `RawProcessValue` constant (an integer computed from an address is in the
+  code), and non-portable extension payloads. The shape is never stored at
+  L1, where the key would have to vouch for addresses, and a module that
+  already uses a `nautilus.cache.local.` name has none. The statistic
+  `cache.rawAddresses` marks these modules.
 
 ### L0: in-process (new)
 
 - **Same construction as L2** ([13 §7](13-nir-spec.md)), over the module
   with its pointers in whatever mode they were resolved. L0 and L2 keys
-  therefore differ for modules with `ProcessLocal` pointers. Serves
+  therefore differ for modules with `ProcessLocal` pointers (L2 has their
+  shape, "Raw addresses" above). Serves
   repeated compiles inside one process (operators recompiled per query)
   with no filesystem involved.
 - **The L0 key also hashes the binding environment,** because in-process

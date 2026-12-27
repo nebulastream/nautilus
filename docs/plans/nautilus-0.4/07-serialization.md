@@ -115,7 +115,7 @@ instance at load from the image's tables and the load environment:
 
 | Symbol | Refers to | Resolved from |
 |---|---|---|
-| `__nautilus_ptr_<i>` | `pointers` entry *i* ([13 §4.7](13-nir-spec.md)): callees, thunks, destructors, traced addresses | mode 1 by the `SymbolResolver`, mode 2 by build ID + offset (§3); mode 0 entries never appear in a payload |
+| `__nautilus_ptr_<i>` | `pointers` entry *i* ([13 §4.7](13-nir-spec.md)): callees, thunks, destructors, traced addresses | mode 1 by the `SymbolResolver`, mode 2 by build ID + offset (§3); mode 0 by its address in the module the payload is linked with, which is of this process ([08 §2](08-caching.md), "Raw addresses"); no stored image has a mode 0 entry |
 | `__nautilus_bind_<i>` | `bindings` entry *i* | the binding environment of this load (§4) |
 | `__nautilus_data_<i>` | data object *i* ([13 §4.10](13-nir-spec.md)) | the address where the engine placed it; the same for every tier of the module |
 | `__nautilus_stub_<i>` | the `funcaddr` forwarding stub of callee *i* ([13 §5.7](13-nir-spec.md)) | the stub the engine creates for the loaded module |

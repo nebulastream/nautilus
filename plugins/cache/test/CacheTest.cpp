@@ -687,21 +687,31 @@ TEST_CASE("L1: an entry that needs what this process lacks is not used", "[cache
 	}
 }
 
-TEST_CASE("L1: a module that is not portable compiles and is not stored", "[cache][l1]") {
+TEST_CASE("L1: a module that is not portable compiles and is not stored under its key", "[cache][l1]") {
 	const TemporaryDirectory directory;
 	std::atomic<int> traces {0};
 	auto options = optionsFor(backends().back(), directory.path());
 	options.setOption("engine.pointers.buildId", false);
+	// with native payloads the code is stored under the shape of the module, which has no raw address (L2)
+	const bool shaped = HAS_PAYLOADS && backends().back() == "mlir";
 	for (int i = 0; i < 2; ++i) {
 		CachedEngine cached(options);
 		auto module = cached.compile("key", sample(traces));
-		CHECK(statistic(module, "cache.level") == "miss");
-		CHECK(statistic(module, "cache.l2") == "ineligible");
-		CHECK(statistic(module, "cache.payloadIneligible") == "pointer.processLocal");
+		CHECK(traces == i + 1);
+		CHECK(statistic(module, "cache.l1") == "ineligible");
+		if (shaped) {
+			CHECK(statistic(module, "cache.level") == (i == 0 ? "miss" : "L2"));
+			CHECK(statistic(module, "cache.rawAddresses") == "1");
+		} else {
+			CHECK(statistic(module, "cache.level") == "miss");
+			CHECK(statistic(module, "cache.l2") == "ineligible");
+			CHECK(statistic(module, "cache.payloadIneligible") == "pointer.processLocal");
+		}
 		CHECK(call(module, 2) == 11);
+		CHECK(cache::waitForStores(cached.engine.getCompiler()));
 	}
 	CHECK(entriesOf(directory.path(), "l1-").empty());
-	CHECK(entriesOf(directory.path(), "l2-").empty());
+	CHECK(entriesOf(directory.path(), "l2-").size() == (shaped ? 1 : 0));
 }
 
 TEST_CASE("L1: a damaged entry is a miss and is replaced", "[cache][l1]") {
@@ -1081,6 +1091,121 @@ TEST_CASE("L2: an entry with the image of another module is not used", "[cache][
 	auto module = cached.compile("", sample(traces, 4));
 	CHECK(statistic(module, "cache.l2") == "incompatible");
 	CHECK(call(module, 2) == 13);
+}
+
+namespace {
+
+/// *value + x: the address of @p value is in the code, as a raw address.
+Function reads(const int64_t* value) {
+	return [value](val<int64_t> x) -> val<int64_t> {
+		return *val<const int64_t*>(value) + x;
+	};
+}
+
+} // namespace
+
+TEST_CASE("L2: modules that differ only in raw addresses have one piece of code", "[cache][l2][raw]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	const TemporaryDirectory directory;
+	std::array<int64_t, 3> values {1, 2, 3};
+	{
+		CachedEngine cached(optionsFor("mlir", directory.path()));
+		auto a = cached.compile("", reads(&values[0]));
+		CHECK(statistic(a, "cache.level") == "miss");
+		CHECK(statistic(a, "cache.rawAddresses") == "1");
+		CHECK(cached.counters().payloadsStored == 1);
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "L2");
+		CHECK(statistic(b, "artifact.payload") == "1");
+		CHECK(cached.counters().payloadsStored == 1);
+		// each runs with its own address
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 12);
+		values[1] = 20;
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 30);
+		CHECK(cache::waitForStores(cached.engine.getCompiler()));
+	}
+	// another engine, as another process would: it traces, and its addresses are its own
+	CachedEngine other(optionsFor("mlir", directory.path()));
+	auto c = other.compile("", reads(&values[2]));
+	CHECK(statistic(c, "cache.level") == "L2");
+	CHECK(call(c, 10) == 13);
+	CHECK(other.counters().payloadsStored == 0);
+	// nothing with a raw address is in the directory: one entry, found by the shape
+	CHECK(entriesOf(directory.path(), "l2-").size() == 1);
+	CHECK(entriesOf(directory.path(), "l1-").empty());
+}
+
+TEST_CASE("L2: which raw addresses are equal is part of the shape", "[cache][l2][raw]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	const TemporaryDirectory directory;
+	std::array<int64_t, 3> values {1, 2, 4};
+	const auto sum = [](const int64_t* a, const int64_t* b) -> Function {
+		return [a, b](val<int64_t> x) -> val<int64_t> {
+			return *val<const int64_t*>(a) + *val<const int64_t*>(b) + x;
+		};
+	};
+	CachedEngine cached(optionsFor("mlir", directory.path()));
+	auto two = cached.compile("", sum(&values[0], &values[1]));
+	auto one = cached.compile("", sum(&values[2], &values[2]));
+	auto twoAgain = cached.compile("", sum(&values[1], &values[2]));
+	auto twoDescending = cached.compile("", sum(&values[2], &values[0])); // the order of the addresses is not
+	CHECK(statistic(one, "cache.level") == "miss");
+	CHECK(statistic(twoAgain, "cache.level") == "L2");
+	CHECK(statistic(twoDescending, "cache.level") == "L2");
+	CHECK(call(twoDescending, 10) == 15);
+	CHECK(call(two, 10) == 13);
+	CHECK(call(one, 10) == 18);
+	CHECK(call(twoAgain, 10) == 16);
+}
+
+TEST_CASE("L2: a key does not find a module with raw addresses, its shape does", "[cache][l1][l2][raw]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	const TemporaryDirectory directory;
+	std::array<int64_t, 2> values {1, 2};
+	std::atomic<int> traces {0};
+	const auto counted = [&](const int64_t* value) -> Function {
+		return [&traces, value](val<int64_t> x) -> val<int64_t> {
+			++traces;
+			return *val<const int64_t*>(value) + x;
+		};
+	};
+	CachedEngine cached(optionsFor("mlir", directory.path()));
+	auto a = cached.compile("key", counted(&values[0]));
+	const int before = traces;
+	auto b = cached.compile("key", counted(&values[1]));
+	CHECK(traces > before); // the key cannot vouch for the address
+	CHECK(statistic(b, "cache.l1") == "ineligible");
+	CHECK(statistic(b, "cache.level") == "L2");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
+	CHECK(cache::waitForStores(cached.engine.getCompiler()));
+	CHECK(entriesOf(directory.path(), "l1-").empty());
+}
+
+TEST_CASE("Tiering: a promotion stores the code of a module with raw addresses", "[cache][tiering][raw]") {
+	if (!HAS_PAYLOADS || testing::availableBackends({"asmjit", "tbc"}).empty()) {
+		return;
+	}
+	const TemporaryDirectory directory;
+	std::array<int64_t, 2> values {1, 2};
+	CachedEngine cached(optionsFor("", directory.path()));
+	auto a = cached.compile("", reads(&values[0]));
+	REQUIRE(a.waitForPromotion(std::chrono::seconds(60)));
+	CHECK(a.promotionStatus().error.empty());
+	CHECK(cached.counters().payloadsStored == 1);
+	auto b = cached.compile("", reads(&values[1]));
+	CHECK(b.tier() == Tier::tier1);
+	CHECK(statistic(b, "artifact.payload") == "1");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
 }
 
 TEST_CASE("Payloads: that of another build is not run, its image is used", "[cache][l1][payload]") {
