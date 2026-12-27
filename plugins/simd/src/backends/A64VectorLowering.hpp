@@ -48,6 +48,7 @@ private:
 	const nir::Module& m_;
 	ExtensionOperands& in_;
 	/// The calling conventions for `clobberVectorsInCalls`; the calls refer to them until the registers are allocated.
+	std::unordered_map<const ::asmjit::FuncDetail*, ::asmjit::FuncDetail> clobberingDetails_;
 	std::optional<Mem> sink_; ///< a slot of the frame that takes the lanes a packed store leaves out
 
 	Vec vec(Ref r) {

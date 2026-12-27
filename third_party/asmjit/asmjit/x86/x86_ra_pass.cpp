@@ -868,8 +868,9 @@ Error RACFGBuilder::on_before_invoke(InvokeNode* invoke_node) {
   }
 
   cc().set_cursor(invoke_node);
-  if (fd.has_flag(CallConvFlags::kCalleePopsStack) && fd.arg_stack_size() != 0) {
-    ASMJIT_PROPAGATE(cc().sub(cc().zsp(), fd.arg_stack_size()));
+  uint32_t arg_stack_size = invoke_node->detail().arg_stack_size(); // [Nautilus] `move_vec_to_ptr()` replaces the detail.
+  if (fd.has_flag(CallConvFlags::kCalleePopsStack) && arg_stack_size != 0) {
+    ASMJIT_PROPAGATE(cc().sub(cc().zsp(), arg_stack_size));
   }
 
   if (fd.has_ret()) {
@@ -935,7 +936,7 @@ Error RACFGBuilder::on_before_invoke(InvokeNode* invoke_node) {
   // This block has function call(s).
   _cur_block->add_flags(RABlockFlags::kHasFuncCalls);
   _pass.func()->frame().add_attributes(FuncAttributes::kHasFuncCalls);
-  _pass.func()->frame().update_call_stack_size(fd.arg_stack_size());
+  _pass.func()->frame().update_call_stack_size(arg_stack_size);
 
   return Error::kOk;
 }
@@ -1051,7 +1052,13 @@ Error RACFGBuilder::move_vec_to_ptr(InvokeNode* invoke_node, const FuncValue& ar
 
   uint32_t arg_stack_offset = axl::align_up(invoke_node->detail()._arg_stack_size, arg_size);
   _func_node->frame().update_call_stack_alignment(arg_size);
-  invoke_node->detail()._arg_stack_size = arg_stack_offset + arg_size;
+  // [Nautilus] The detail is shared by all calls with the signature, so the call that changes it gets one of its own.
+  FuncDetail* detail = cc()._builder_arena.new_oneshot<FuncDetail>(invoke_node->detail());
+  if (ASMJIT_UNLIKELY(!detail)) {
+    return make_error(Error::kOutOfMemory);
+  }
+  detail->_arg_stack_size = arg_stack_offset + arg_size;
+  invoke_node->_func_detail = detail;
 
   Vec vec_reg(vec_reg_signature_by_size(arg_size), src.id());
   Mem vec_ptr = ptr(_pass._sp.as<Gp>(), int32_t(arg_stack_offset));
