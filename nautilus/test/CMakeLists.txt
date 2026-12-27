@@ -14,7 +14,7 @@ add_library(nautilus-sanitizer-suppressions OBJECT
 add_library(nautilus-test-harness STATIC common/Golden.cpp common/LlvmIr.cpp common/ProgramTest.cpp)
 target_include_directories(nautilus-test-harness PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/common
         ${CMAKE_CURRENT_SOURCE_DIR}/../src)
-target_link_libraries(nautilus-test-harness PUBLIC nautilus Catch2::Catch2WithMain nautilus-sanitizer-suppressions)
+target_link_libraries(nautilus-test-harness PUBLIC nautilus Catch2::Catch2WithMain)
 if (ENABLE_LOGGING)
     target_link_libraries(nautilus-test-harness PUBLIC spdlog::spdlog)
 endif ()
@@ -22,9 +22,16 @@ if (ENABLE_LLVM_IR_TEST)
     target_compile_definitions(nautilus-test-harness PUBLIC ENABLE_LLVM_IR_TEST)
 endif ()
 
-# (its objects are linked, as nothing refers to a listener)
+# Like nautilus-sanitizer-suppressions, linked to the test executables directly: nothing refers to a listener or needs
+# the suppressions (the sanitizers have weak ones), so the linker would not take them from the library of the harness.
 add_library(nautilus-test-temporary-directory OBJECT common/ProcessTemporaryDirectory.cpp)
 target_link_libraries(nautilus-test-temporary-directory PRIVATE Catch2::Catch2)
+
+# GCC 14 with AddressSanitizer reports a spurious -Wmaybe-uninitialized inside std::regex, an error in our builds.
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(common/LlvmIr.cpp common/ProgramTest.cpp PROPERTIES
+            COMPILE_OPTIONS "-Wno-maybe-uninitialized")
+endif ()
 
 # nautilus_add_test(<target> SOURCES <file>... [LIBRARIES <library>...] [DEFINITIONS <definition>...]
 #                   [INCLUDES <directory>...] [TEST_PREFIX <prefix>] [TEST_SPEC <spec>...] [INLINE] [C_API] [BUILD_ID])
@@ -37,7 +44,8 @@ function(nautilus_add_test target)
     cmake_parse_arguments(PARSE_ARGV 1 TEST "INLINE;C_API;BUILD_ID" "TEST_PREFIX"
             "SOURCES;LIBRARIES;DEFINITIONS;INCLUDES;TEST_SPEC")
     add_executable(${target} ${TEST_SOURCES})
-    target_link_libraries(${target} PRIVATE nautilus-test-harness nautilus-test-temporary-directory ${TEST_LIBRARIES})
+    target_link_libraries(${target} PRIVATE nautilus-test-harness nautilus-test-temporary-directory
+            nautilus-sanitizer-suppressions ${TEST_LIBRARIES})
     target_compile_definitions(${target} PRIVATE ${TEST_DEFINITIONS})
     target_include_directories(${target} BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${TEST_INCLUDES})
     if (NOT CMAKE_CURRENT_SOURCE_DIR MATCHES "^${nautilus_SOURCE_DIR}/nautilus/")
