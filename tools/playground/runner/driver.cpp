@@ -115,9 +115,12 @@ int main(int argc, char** argv) {
 	options.setOption("dump.all", true);
 	options.setOption("dump.graph", true);
 	options.setOption("dump.graph.type", std::string("mermaid"));
+		// Kernels of the GPU plugin run on the host then, so a module with kernels
+		// compiles for the CPU backends too: the runner has no GPU to choose.
+		options.setOption("gpu.device", std::string("cpu"));
 	options.setOption("ir.maxPipelineIterations", args.maxPipelineIterations);
-	// The runner has no GPU: the plugin stops after generating the device
-	// source, which is all the playground needs to display.
+	// For cuda and metal the plugin stops after generating the device source,
+	// which is all the playground needs to display.
 	options.setOption("gpu.codegenOnly", true);
 	if (args.enableLICM) {
 		options.setOption("ir.enableLICM", true);

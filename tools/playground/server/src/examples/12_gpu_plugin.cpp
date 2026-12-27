@@ -13,7 +13,8 @@ using namespace nautilus;
 // the generated `.cu` source, or **Metal** for the shader; the function that
 // launches the kernel is compiled for the CPU. The playground runner has no
 // GPU, so it stops after code generation (gpu.codegenOnly) — on a machine
-// with one the same module compiles and runs.
+// with one the same module compiles and runs. With any other backend the
+// kernel runs on the host (gpu.device=cpu) and is compiled like the launch.
 static auto saxpyKernel =
     gpu::NautilusKernelFunction {"saxpy", [](val<float*> x, val<float*> y, val<float> a) {
 	                                 auto tid = gpu::blockIdx_x() * gpu::blockDim_x() + gpu::threadIdx_x();

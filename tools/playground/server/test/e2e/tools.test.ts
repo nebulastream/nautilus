@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -155,6 +156,13 @@ void playground_register(engine::NautilusModule& m) {
 	}
 	assert.equal(blocks.length, keys.length);
 	assert.match(blocks[keys.indexOf('after_nir_conversion')]!, /=== asmjit: after_nir_conversion[^\n]*===\nnir 1\.0[\s\S]*@four/);
+});
+
+test('stages: kernels compile without a GPU, and a pass of a plugin keeps its whole name', async () => {
+	const source = readFileSync(path.join(import.meta.dirname, '../../src/examples/12_gpu_plugin.cpp'), 'utf8');
+	const { summary } = await client.ok('stages', { cpp: source, backends: ['asmjit'] });
+	const pass = summary.results[0].stages.find((stage: any) => stage.key.startsWith('after_nir_pass_'));
+	assert.equal(pass.key, 'after_nir_pass_01_gpu.partition');
 });
 
 test('stages: a filter, a size limit, and a device backend that only generates', async () => {

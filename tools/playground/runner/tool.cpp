@@ -513,6 +513,8 @@ Input openInput(const Request& request, const std::string& path) {
 
 engine::Options engineOptions(const Request& request, const std::string& backend) {
 	engine::Options options;
+	// the runner has no GPU; `auto` would be an error for a module with kernels
+	options.setOption("gpu.device", std::string("cpu"));
 	// set below, or what makes the answer the one that was asked for
 	static const std::vector<std::string_view> reserved {"engine.backend",         "engine.Compilation",
 	                                                     "engine.compilation",     "engine.logStatistics",

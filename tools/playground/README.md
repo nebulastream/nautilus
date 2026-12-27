@@ -143,7 +143,7 @@ docker compose up -d
 
 | Endpoint | Description |
 | --- | --- |
-| `POST /api/compile` | `{source, backend: mlir\|cpp\|tbc\|asmjit, options?}` → `202 {jobId}` or `200 {cached, result}` |
+| `POST /api/compile` | `{source, backend: mlir\|cpp\|tbc\|asmjit\|cuda\|metal, options?}` → `202 {jobId}` or `200 {cached, result}` |
 | `GET /api/jobs/:id` | `{status, queuePosition?, result?, error?}` |
 | `GET /api/jobs/:id/events` | Server-sent events for status transitions |
 | `GET /api/examples` | Curated example gallery |
@@ -274,12 +274,15 @@ docker build -f tools/playground/runner/Dockerfile.runner \
 
 ## Plugins
 
-The runner image ships the `nautilus-std`, `nautilus-simd`, and
-`nautilus-specialization` plugins (whole-archive-linked into
+The runner image ships the `nautilus-std`, `nautilus-simd`,
+`nautilus-specialization` and `nautilus-gpu` plugins (whole-archive-linked into
 `libplayground_core.so` so their registration initializers run), and their
 headers are staged into the user include path — playground code can use
 `#include <nautilus/std/vector.h>`, `<nautilus/std/cmath.h>`,
-`<nautilus/vector.hpp>` (SIMD), and `<nautilus/specialization/...>`. The
+`<nautilus/vector.hpp>` (SIMD), `<nautilus/specialization/...>` and
+`<nautilus/gpu/gpu.hpp>`. The image has no GPU: the `cuda` and `metal` backends
+stop after generating the device code, and with the others the kernels are
+compiled for the host (`gpu.device=cpu`). The
 inlining plugin is excluded: it requires a Clang pass plugin attached to the
 user TU at compile time, which does not fit the prebuilt-core model.
 
