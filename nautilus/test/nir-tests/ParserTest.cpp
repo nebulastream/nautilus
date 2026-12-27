@@ -216,6 +216,10 @@ TEST_CASE("NIR-P006 literals out of range", "[nir][parser]") {
 	REQUIRE(errorOf(body("0:ptr")) == DiagCode::P006);
 	REQUIRE(errorOf(body("nan(0x0):f64")) == DiagCode::P006);
 	REQUIRE(errorOf(body("nan(0x1000000):f32")) == DiagCode::P006);
+	// the significand is hexadecimal to its end
+	REQUIRE(errorOf(body("nan(0x1zz):f64")) == DiagCode::P006);
+	REQUIRE(errorOf(body("nan(0x):f64")) == DiagCode::P006);
+	REQUIRE(errorOf(body("nan(1):f64")) == DiagCode::P006);
 	REQUIRE(errorOf(body("abc:f64")) == DiagCode::P002);
 }
 
