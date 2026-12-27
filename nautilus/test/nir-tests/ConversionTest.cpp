@@ -698,9 +698,10 @@ TEST_CASE("a function that the verifier would reject is an error, not a crash", 
 		const char* text;
 		const char* error;
 	};
-	// (exported, as the analysis of internal functions trusts that they are well-formed pre-SSA functions)
+	// (exported, as the analysis of internal functions trusts that pre-SSA functions are well-formed)
 	const auto& [text, error] = GENERATE(values<Malformed>({
 	    {"func export @f : () -> void {\n^b0:\n  ret\n}", "it is not a pre-SSA function"},
+	    {"func @f : () -> void {\n^b0:\n  ret\n}", "it is not a pre-SSA function"},
 	    {"func export pressa @f : () -> void {\n^b0:\n  [0] br ^b1\n^b1:\n}", "an empty block"},
 	    {"func export pressa @f : () -> void {\n^b0:\n  %0 = add 1:i64, 2:i64\n}",
 	     "a block does not end in a terminator"},
