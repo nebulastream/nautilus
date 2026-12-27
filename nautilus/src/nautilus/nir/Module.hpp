@@ -122,6 +122,12 @@ public:
 	/// compares it with a full copy).
 	Module copyTables() const;
 
+	/// Takes the interning tables of `from`, whose tables this module has a copy of (`copyTables`), instead of making
+	/// them again entry by entry. False, and nothing is taken, if `from` does not have one entry in them per record:
+	/// its tables were written without interning (a module read from an image, duplicates), and `rebuildIndexes` is
+	/// what to call.
+	bool copyIndexes(const Module& from);
+
 	/// Instructions, blocks and allocas of function `f`.
 	std::span<const Inst> functionInsts(uint32_t f) const;
 	std::span<Inst> functionInsts(uint32_t f);

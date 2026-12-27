@@ -495,6 +495,34 @@ TEST_CASE("the loop passes do not work once per loop around an instruction", "[n
 	}
 }
 
+TEST_CASE("the module a pass writes into finds what the tables already hold", "[nir][passes]") {
+	auto in = parseOk(R"(nir 1.0
+callee #c0 = internal @g : (i64) -> i64
+
+func export @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = call #c0(%0)
+  ret %1
+}
+
+func @g : (i64) -> i64 {
+^b0(%0: i64):
+  ret %0
+}
+)");
+	auto out = passes::copyForRewrite(in);
+	// (the interning tables are taken over, not made again)
+	const auto names = out.names.size(), callees = out.callees.size(), signatures = out.signatures.size();
+	REQUIRE(out.internName("f") == in.functions[0].nameId);
+	REQUIRE(out.internCallee(in.callees[0]) == 0);
+	const std::vector<nir::TypeWord> parameters {nir::makeTypeWord(nir::TypeId::I64)};
+	REQUIRE(out.internSignature(nir::makeTypeWord(nir::TypeId::I64), parameters) == in.functions[0].signature);
+	REQUIRE(out.names.size() == names);
+	REQUIRE(out.callees.size() == callees);
+	REQUIRE(out.signatures.size() == signatures);
+	REQUIRE(out.internName("another") == names);
+}
+
 TEST_CASE("a small nest comes out of the loop passes as before", "[nir][passes][licm][strength]") {
 	// the same nest, small enough to read: what the passes do to it does not depend on how they find it
 	const auto text = nestOf(3);

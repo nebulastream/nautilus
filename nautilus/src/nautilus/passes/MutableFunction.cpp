@@ -66,7 +66,10 @@ nir::Module copyForRewrite(const nir::Module& in) {
 		const auto words = std::span<const uint32_t>(in.extra.data() + sig.paramTypes, sig.paramCount);
 		sig.paramTypes = sig.paramCount == 0 ? 0 : out.addExtra(words);
 	}
-	out.rebuildIndexes();
+	// (the signatures are interned by their types, not by where these are)
+	if (!out.copyIndexes(in)) {
+		out.rebuildIndexes();
+	}
 	out.debugInstLocations.clear();
 	out.debugInstRegions.clear();
 	return out;
