@@ -414,4 +414,31 @@ PROGRAM_TEST("atomic/fenceRelaxedFunction", fenceRelaxedFunction) {
 	f();
 }
 
+namespace {
+
+val<int64_t> atomicWhenCallThrows(val<std::atomic<int64_t>*> shared, val<bool> fails) {
+	val<std::atomic<int64_t>> owned(val<int64_t>(40));
+	val<std::atomic<int64_t>> view(shared);
+	view.fetch_add(owned.fetch_add(val<int64_t>(2)));
+	invoke(
+	    +[](bool fails) {
+		    if (fails) {
+			    throw std::runtime_error("expected");
+		    }
+	    },
+	    fails);
+	return owned.load();
+}
+
+} // namespace
+
+// The atomic that the val created is deleted (a leak shows in the sanitizer builds), the one of the caller is not.
+PROGRAM_TEST("atomic/atomicWhenCallThrows", atomicWhenCallThrows) {
+	std::atomic<int64_t> shared {1};
+	REQUIRE(f(&shared, false) == 42);
+	REQUIRE(shared.load() == 41);
+	REQUIRE_THROWS_AS(f(&shared, true), std::runtime_error);
+	REQUIRE(shared.load() == 81);
+}
+
 } // namespace nautilus::engine

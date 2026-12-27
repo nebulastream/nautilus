@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/std/heap_object.h"
 #include "nautilus/val_ptr.hpp"
 #include <atomic>
 #include <cstdint>
@@ -227,12 +228,13 @@ class val<std::atomic<T>> {
 	using base_type = std::atomic<T>;
 
 public:
-	val() : data_ptr(nullptr), owning_(true) {
-		data_ptr = invoke(+[]() -> base_type* { return new base_type(); });
+	val() : data_ptr(invoke(+[]() -> base_type* { return new base_type(); })), owning_(true) {
+		detail::registerHeapObject(data_ptr);
 	}
 
-	explicit val(const val<T>& initial) : data_ptr(nullptr), owning_(true) {
-		data_ptr = invoke(+[](T v) -> base_type* { return new base_type(v); }, initial);
+	explicit val(const val<T>& initial)
+	    : data_ptr(invoke(+[](T v) -> base_type* { return new base_type(v); }, initial)), owning_(true) {
+		detail::registerHeapObject(data_ptr);
 	}
 
 	// Non-owning view: wrap an existing val<std::atomic<T>*> (e.g. one passed in as a
@@ -245,16 +247,9 @@ public:
 	val& operator=(const val&) = delete;
 
 	~val() {
-		if (!owning_) {
-			return;
+		if (owning_) {
+			detail::deleteHeapObject(data_ptr);
 		}
-		invoke(
-		    +[](base_type* p) noexcept {
-			    if (p != nullptr) {
-				    delete p;
-			    }
-		    },
-		    data_ptr);
 	}
 
 	val<base_type*> get() const noexcept {

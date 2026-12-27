@@ -1,5 +1,6 @@
 
 #include "nautilus/function.hpp"
+#include "nautilus/std/heap_object.h"
 #include "ostream.h"
 #include "sstream"
 #pragma once
@@ -18,12 +19,17 @@ namespace nautilus {
 template <class CharT, class Traits, class Allocator>
 class val<std::basic_stringstream<CharT, Traits, Allocator>> : public val<std::basic_ostream<CharT, Traits>> {
 public:
-	val() : val<std::basic_ostream<CharT, Traits>>(nullptr) {
-		auto data_ptr = invoke(+[]() -> auto* {
-			auto sb = new std::basic_stringstream<CharT, Traits, Allocator>();
-			return dynamic_cast<std::basic_ostream<CharT, Traits>*>(sb);
-		});
-		this->stream = data_ptr;
+	val()
+	    : val<std::basic_ostream<CharT, Traits>>(invoke(+[]() -> std::basic_ostream<CharT, Traits>* {
+		      return new std::basic_stringstream<CharT, Traits, Allocator>();
+	      })) {
+		detail::registerHeapObject(this->stream);
+	}
+
+	/// As a std::stringstream, it can be moved and not copied.
+	val(val&& other) : val<std::basic_ostream<CharT, Traits>>(other.stream) {
+		detail::registerHeapObject(this->stream);
+		other.stream = nullptr;
 	}
 	/*
 	val<std::basic_string_view<CharT, Traits>> view() {
@@ -51,7 +57,7 @@ public:
 	}
 
 	~val() {
-		invoke(+[](std::basic_ostream<CharT, Traits>* ptr) noexcept -> void { delete ptr; }, this->stream);
+		detail::deleteHeapObject(this->stream);
 	}
 };
 

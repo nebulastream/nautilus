@@ -1,12 +1,15 @@
 #pragma once
 
+#include "nautilus/std/heap_object.h"
 #include "nautilus/std/string_view.h"
 #include "nautilus/val_ptr.hpp"
 #include <string>
 
 namespace nautilus {
 template <class CharT, class Traits>
-class val<std::basic_string<CharT, Traits>> {
+class val<std::basic_string<CharT, Traits>> : detail::HeapObject<std::basic_string<CharT, Traits>> {
+	using owner = detail::HeapObject<std::basic_string<CharT, Traits>>;
+	using owner::data_ptr;
 	using base_type = std::basic_string<CharT, Traits>;
 	using value_type = typename base_type::value_type;
 	using size_type = typename base_type::size_type;
@@ -18,21 +21,15 @@ class val<std::basic_string<CharT, Traits>> {
 	using const_pointer = typename base_type::const_pointer;
 
 public:
-	val() : data_ptr(nullptr) {
-		data_ptr = invoke(+[]() -> base_type* { return new base_type(); });
+	val() : owner(invoke(+[]() -> base_type* { return new base_type(); })) {
 	}
-	val(const val<std::basic_string<CharT, Traits>*>& str) : data_ptr(str) {
+	/// Takes ownership of the string: it is deleted with this object, unless release() gives it back.
+	val(const val<std::basic_string<CharT, Traits>*>& str) : owner(str) {
 	}
-	val(const val<const CharT*>& s) : data_ptr(nullptr) {
-		data_ptr = invoke(+[](const CharT* s) -> base_type* { return new base_type(s); }, s);
+	val(const val<const CharT*>& s) : owner(invoke(+[](const CharT* s) -> base_type* { return new base_type(s); }, s)) {
 	}
 
 	val(const CharT* s) : val(val<const CharT*>(s)) {
-	}
-
-	val<std::basic_string<CharT, Traits>>& operator=(const val<std::basic_string<CharT, Traits>>& other) {
-		this->data_ptr = other.data_ptr;
-		return *this;
 	}
 
 	val<CharT> at(const val<size_type>& pos) {
@@ -241,24 +238,11 @@ public:
 		    data_ptr, dest, count, pos);
 	}
 
-	~val() {
-		invoke(
-		    +[](base_type* ptr) noexcept -> void {
-			    if (ptr != nullptr) {
-				    delete ptr;
-			    }
-		    },
-		    data_ptr);
-	}
-
 	val<base_type*> release() {
 		auto ptr = std::move(data_ptr);
 		data_ptr = nullptr;
 		return ptr;
 	}
-
-private:
-	val<base_type*> data_ptr;
 };
 
 } // namespace nautilus

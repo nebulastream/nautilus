@@ -1,12 +1,16 @@
 #pragma once
 
+#include "nautilus/std/heap_object.h"
 #include "nautilus/val_ptr.hpp"
 #include <string_view>
 
 namespace nautilus {
 
 template <class CharT, class Traits>
-class val<std::basic_string_view<CharT, Traits>> {
+class val<std::basic_string_view<CharT, Traits>> : detail::HeapObject<std::basic_string_view<CharT, Traits>> {
+	using owner = detail::HeapObject<std::basic_string_view<CharT, Traits>>;
+	using owner::data_ptr;
+
 public:
 	using base_type = std::basic_string_view<CharT, Traits>;
 	using value_type = typename base_type::value_type;
@@ -18,26 +22,15 @@ public:
 	using pointer = typename base_type::pointer;
 	using const_pointer = typename base_type::const_pointer;
 
-	val() : data_ptr(nullptr) {
-		auto string_vew = new std::basic_string_view<CharT, Traits>();
-		data_ptr = val<base_type*>(string_vew);
+	val() : owner(invoke(+[]() -> base_type* { return new base_type(); })) {
 	}
 
-	val(const val<const CharT*>& s, const val<size_type>& count) : data_ptr(nullptr) {
-		// call new on val<base_type *>
-		auto raw_s = details::RawValueResolver<const CharT*>::getRawValue(s);
-		auto raw_count = details::RawValueResolver<size_type>::getRawValue(count);
-		auto string_vew = new std::basic_string_view<CharT, Traits>(raw_s, raw_count);
-		data_ptr = val<base_type*>(string_vew);
+	val(const val<const CharT*>& s, const val<size_type>& count)
+	    : owner(invoke(
+	          +[](const CharT* s, size_type count) -> base_type* { return new base_type(s, count); }, s, count)) {
 	}
 
-	val(const val<const CharT*>& s) : data_ptr(nullptr) {
-		// call new on val<base_type *>
-		// auto raw_s = details::RawValueResolver<typename
-		// std::remove_cvref_t<decltype((s))>::raw_type>::getRawValue(s); auto string_vew = new
-		// std::basic_string_view<CharT, Traits>(raw_s);
-		auto ptr = invoke(+[](const CharT* s) -> auto { return new std::basic_string_view<CharT, Traits>(s); }, s);
-		data_ptr = val<base_type*>(ptr);
+	val(const val<const CharT*>& s) : owner(invoke(+[](const CharT* s) -> base_type* { return new base_type(s); }, s)) {
 	}
 
 	val<const_iterator> begin() const {
@@ -255,8 +248,6 @@ public:
 		    data_ptr, s);
 	}
 #endif
-private:
-	val<base_type*> data_ptr;
 };
 
 // using string_view = val<std::basic_string_view<char, std::char_traits<char>>>;

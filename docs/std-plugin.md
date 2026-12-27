@@ -233,7 +233,8 @@ A class specialization `val<std::basic_string<CharT, Traits>>` that wraps a
 `val<std::basic_string<CharT, Traits>*>` and exposes the familiar string API.
 Notable members:
 
-- Construction from a string pointer or from a `const CharT*` literal
+- Construction from a `const CharT*` literal, or from a string pointer, whose
+  string it then owns; copies and assignments copy the string
 - Element access: `at`, `operator[]`, `front`, `back`, `data`, `c_str`
 - Conversion to `val<std::basic_string_view<CharT, Traits>>`
 - Capacity / size: `empty`, `size`, `length`, `max_size`, `capacity`,
@@ -251,7 +252,9 @@ recorded in the trace and execute correctly under every backend.
 
 Mirror class specialization for `val<std::basic_string_view<CharT, Traits>>`.
 The `val<std::basic_string>` wrapper provides an implicit conversion to it so
-strings interoperate with views the same way the underlying STL types do.
+strings interoperate with views the same way the underlying STL types do. As
+with a `std::string_view`, a copy is a view of its own, and the characters must
+outlive it.
 
 ---
 
@@ -267,7 +270,9 @@ portably across libstdc++, libc++, and the MSVC STL.
 
 Exposed surface:
 
-- Construction from a `val<std::vector*>`, copy assignment via `invoke`
+- Construction from a `val<std::vector*>`, whose vector it then owns; a copy
+  copies the vector, an assignment `a = b` takes the vector of `b` over and
+  leaves `b` without one: it can only be assigned to or destroyed
 - Capacity: `empty`, `size`, `capacity`, `max_size`, `reserve`,
   `shrink_to_fit`, `clear`
 - Element access: `data()` (returns `val<T*>`)
@@ -316,6 +321,17 @@ building strings during a traced computation.
 Provides `cout_helper` and `cerr_helper` classes that wrap the process-global
 `std::cout` and `std::cerr` streams as `val<std::ostream>`s. Use them to print
 from inside a traced function for debugging or simple output.
+
+---
+
+## Ownership
+
+`val<std::vector>`, `val<std::string>`, `val<std::string_view>`,
+`val<std::stringstream>` and `val<std::atomic>` (unless it wraps a pointer) own
+an object on the heap, which the compiled code deletes where C++ would destroy
+the `val`: at the end of its scope, when a called function throws, and when
+`Break()` or `Return(v)` leaves the scope. `release()` of a vector or string
+gives the object, and the duty to delete it, to the caller.
 
 ---
 
