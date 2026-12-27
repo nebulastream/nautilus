@@ -1,6 +1,7 @@
 #include "nautilus/passes/MutableFunction.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include <algorithm>
+#include <span>
 #include <stdexcept>
 #include <string>
 
@@ -65,7 +66,10 @@ nir::Module copyForRewrite(const nir::Module& in) {
 		const auto words = std::span<const uint32_t>(in.extra.data() + sig.paramTypes, sig.paramCount);
 		sig.paramTypes = sig.paramCount == 0 ? 0 : out.addExtra(words);
 	}
-	out.rebuildIndexes();
+	// (the signatures are interned by their types, not by where these are)
+	if (!out.copyIndexes(in)) {
+		out.rebuildIndexes();
+	}
 	out.debugInstLocations.clear();
 	out.debugInstRegions.clear();
 	return out;
@@ -160,17 +164,42 @@ bool hasBackEdge(const nir::Module& m, uint32_t f) {
 }
 
 void substitute(MutableFunction& fn, const std::vector<Ref>& subst) {
-	auto resolve = [&](Ref r) {
-		// follow chains; a replacement is never part of a cycle (it is defined before the use it replaces)
-		for (size_t steps = 0; nir::isValueRef(r) && r < subst.size() && subst[r] != NONE && steps <= subst.size();
-		     ++steps) {
-			r = subst[r];
-		}
-		return r;
+	const auto replacedIn = [](const std::vector<Ref>& map, Ref r) {
+		return nir::isValueRef(r) && r < map.size() && map[r] != NONE;
 	};
+	// A replacement may be replaced itself (it is never part of a cycle: it is defined before the use it replaces).
+	// Then every entry is made to name the end of its chain once, so that a chain as long as the function, as the
+	// calls of an inlined identity make one, is not followed again for every use.
+	std::vector<Ref> ends;
+	for (Ref start = 0; start < subst.size(); ++start) {
+		if (replacedIn(subst, start) && replacedIn(subst, subst[start])) {
+			ends = subst;
+			break;
+		}
+	}
+	std::vector<Ref> chain;
+	for (Ref start = 0; start < ends.size(); ++start) {
+		if (!replacedIn(ends, start) || !replacedIn(ends, ends[start])) {
+			continue;
+		}
+		chain.clear();
+		Ref r = start;
+		while (replacedIn(ends, r) && chain.size() <= ends.size()) {
+			chain.push_back(r);
+			r = ends[r];
+		}
+		for (const Ref link : chain) {
+			ends[link] = r;
+		}
+	}
+	const auto& last = ends.empty() ? subst : ends;
 	for (auto& b : fn.blocks) {
 		for (auto& mi : b.insts) {
-			forEachValue(mi, [&](Ref& r) { r = resolve(r); });
+			forEachValue(mi, [&](Ref& r) {
+				if (replacedIn(last, r)) {
+					r = last[r];
+				}
+			});
 		}
 	}
 }
@@ -179,24 +208,33 @@ void encode(const MutableFunction& fn, nir::Module& out) {
 	const auto nBlocks = static_cast<uint32_t>(fn.blocks.size());
 	auto index = fn.blockIndex();
 
+	// the blocks that each block names, in the order of its instructions: read once, for the two walks below
+	std::vector<uint32_t> named, firstNamed(nBlocks + 1, 0);
+	for (uint32_t b = 0; b < nBlocks; ++b) {
+		for (const auto& mi : fn.blocks[b].insts) {
+			forEachBlock(mi, [&](const uint32_t& uid) { named.push_back(uid < index.size() ? index[uid] : NONE); });
+		}
+		firstNamed[b + 1] = static_cast<uint32_t>(named.size());
+	}
+	const auto namedBy = [&](uint32_t b) {
+		return std::span<const uint32_t>(named.data() + firstNamed[b], named.data() + firstNamed[b + 1]);
+	};
+
 	// the blocks reachable from the entry block, landing pads through the unwind entries and `br` of reachable blocks
 	std::vector<char> reachable(nBlocks, 0);
 	std::vector<uint32_t> work {0};
 	reachable[0] = 1;
-	auto reach = [&](uint32_t uid) {
-		if (uid == NONE || uid >= index.size() || index[uid] == NONE) {
-			throw std::logic_error("encode: a block operand names a block that does not exist");
-		}
-		if (!reachable[index[uid]]) {
-			reachable[index[uid]] = 1;
-			work.push_back(index[uid]);
-		}
-	};
 	while (!work.empty()) {
 		const uint32_t b = work.back();
 		work.pop_back();
-		for (const auto& mi : fn.blocks[b].insts) {
-			forEachBlock(mi, [&](const uint32_t& uid) { reach(uid); });
+		for (const uint32_t target : namedBy(b)) {
+			if (target == NONE) { // (an unreachable block may name one that is gone)
+				throw std::logic_error("encode: a block operand names a block that does not exist");
+			}
+			if (!reachable[target]) {
+				reachable[target] = 1;
+				work.push_back(target);
+			}
 		}
 	}
 
@@ -211,23 +249,13 @@ void encode(const MutableFunction& fn, nir::Module& out) {
 			placed[b] = 1;
 		}
 	}
-	const size_t firstPad = order.size();
-	auto scanForPads = [&](uint32_t b) {
-		for (const auto& mi : fn.blocks[b].insts) {
-			forEachBlock(mi, [&](const uint32_t& uid) {
-				const uint32_t target = index[uid];
-				if (fn.blocks[target].isPad() && !placed[target]) {
-					placed[target] = 1;
-					order.push_back(target);
-				}
-			});
+	for (size_t i = 0; i < order.size(); ++i) { // (the pads it appends as well)
+		for (const uint32_t target : namedBy(order[i])) {
+			if (fn.blocks[target].isPad() && !placed[target]) {
+				placed[target] = 1;
+				order.push_back(target);
+			}
 		}
-	};
-	for (size_t i = 0; i < firstPad; ++i) {
-		scanForPads(order[i]);
-	}
-	for (size_t i = firstPad; i < order.size(); ++i) {
-		scanForPads(order[i]);
 	}
 
 	// ids: the position of an instruction in the new function
@@ -251,7 +279,7 @@ void encode(const MutableFunction& fn, nir::Module& out) {
 	record.allocaCount = static_cast<uint32_t>(fn.allocas.size());
 	out.functions.push_back(record);
 	out.allocas.insert(out.allocas.end(), fn.allocas.begin(), fn.allocas.end());
-	out.insts.reserve(out.insts.size() + next);
+	// (no `reserve` of the exact size: it would copy the whole module once per function)
 
 	uint32_t first = 0;
 	for (uint32_t pos = 0; pos < order.size(); ++pos) {

@@ -40,6 +40,21 @@ if (ENABLE_TRACING AND ENABLE_BENCHMARKS)
     add_executable(nautilus-fixed-cost-bench FixedCostBench.cpp)
     target_link_libraries(nautilus-fixed-cost-bench PRIVATE nautilus)
 
+    # How the cost of the passes on NIR grows with their input: nautilus-pass-scaling [case-filter [repetitions]]
+    add_executable(nautilus-pass-scaling PassScalingBench.cpp)
+    target_include_directories(nautilus-pass-scaling PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../src>)
+    target_link_libraries(nautilus-pass-scaling PRIVATE nautilus-nir)
+    if (ENABLE_SIMD_PLUGIN)
+        target_link_libraries(nautilus-pass-scaling PRIVATE nautilus-simd-nir)
+        target_compile_definitions(nautilus-pass-scaling PRIVATE NAUTILUS_SIMD_PLUGIN)
+    endif ()
+    if (ENABLE_SPECIALIZATION_PLUGIN)
+        target_link_libraries(nautilus-pass-scaling PRIVATE nautilus-specialization) # the assumption pass
+        target_include_directories(nautilus-pass-scaling PRIVATE
+                $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/plugins/specialization/src>)
+        target_compile_definitions(nautilus-pass-scaling PRIVATE NAUTILUS_SPECIALIZATION_PLUGIN)
+    endif ()
+
     # The latency corpus (docs/plans/nautilus-0.4/10-observability.md). A plain executable that replaces the global
     # operator new to count allocations; it uses only the public engine API.
     add_executable(nautilus-latency-corpus latency-corpus/LatencyCorpus.cpp)

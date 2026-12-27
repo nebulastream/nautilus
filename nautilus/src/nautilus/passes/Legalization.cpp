@@ -232,9 +232,21 @@ private:
 		bool blockLocal = true; // no other block reads it
 	};
 
-	struct FreeSlot {
-		uint32_t size, align, slot;
+	/// The free slots of one size and alignment, the one that was freed first in front. A function has few sizes, and
+	/// a slot of another size is never looked at when one is asked for.
+	struct FreeSlots {
+		uint32_t size, align;
+		std::vector<uint32_t> slots;
+		size_t next = 0; // the slots before this one are in use again
 	};
+	FreeSlots& freeSlotsOf(uint32_t size, uint32_t align) {
+		for (auto& free : freeSlots_) {
+			if (free.size == size && free.align == align) {
+				return free;
+			}
+		}
+		return freeSlots_.emplace_back(FreeSlots {size, align, {}, 0});
+	}
 
 	Ref append(MInst inst) {
 		inst.uid = fn_.freshUid();
@@ -264,18 +276,16 @@ private:
 	/// block while it is live.
 	uint32_t newSlot(TypeId type, bool shared) {
 		const auto& info = typeInfo(type);
-		for (auto it = freeSlots_.begin(); shared && it != freeSlots_.end(); ++it) {
-			if (it->size == info.size && it->align == info.align) {
-				const auto slot = it->slot;
-				freeSlots_.erase(it);
-				return slot;
+		if (shared) {
+			if (auto& free = freeSlotsOf(info.size, info.align); free.next != free.slots.size()) {
+				return free.slots[free.next++];
 			}
 		}
 		fn_.allocas.push_back(nir::AllocaRecord {info.size, info.align});
 		return static_cast<uint32_t>(fn_.allocas.size() - 1);
 	}
 	void freeSlot(uint32_t slot) {
-		freeSlots_.push_back(FreeSlot {fn_.allocas[slot].size, fn_.allocas[slot].align, slot});
+		freeSlotsOf(fn_.allocas[slot].size, fn_.allocas[slot].align).slots.push_back(slot);
 	}
 	/// A slot that is free again after the instruction being lowered.
 	Ref temporary(TypeId type) {
@@ -656,10 +666,19 @@ private:
 			}
 		}
 		// the copies happen at once: a source that another copy overwrites is saved first
+		if (moves.size() > 1) {
+			++edge_;
+			written_.resize(fn_.allocas.size(), 0);
+			for (const auto& move : moves) {
+				written_[move.slot] = edge_;
+			}
+		}
 		for (auto& move : moves) {
-			move.aliased = !nir::isConstRef(move.value) && std::any_of(moves.begin(), moves.end(), [&](const Move& m) {
-				return m.slot == places_[move.value].slot;
-			});
+			if (nir::isConstRef(move.value)) {
+				continue;
+			}
+			const uint32_t source = places_[move.value].slot;
+			move.aliased = moves.size() > 1 && source != NONE && written_[source] == edge_;
 		}
 		std::vector<Ref> sources;
 		for (const auto& move : moves) {
@@ -762,21 +781,25 @@ private:
 			blocks[0].flags = block.flags;
 			std::vector<MInst> code;
 			code_ = &code;
+			// The slots of the temporaries are free after the instruction, and so is the slot of a value that only this
+			// block reads, after the last instruction that reads it. The values wait in a list per position, in the
+			// order of their definitions, so that an instruction looks at the values that end with it only.
+			lastReaders_.assign(block.insts.size(), {NONE, NONE});
 			auto release = [&](uint32_t position) {
 				for (auto slot : temporaries_) {
 					freeSlot(slot);
 				}
 				temporaries_.clear();
-				std::erase_if(localValues_, [&](uint32_t uid) {
-					const auto& place = places_[uid];
-					if (place.kind != Place::Kind::Slot || place.lastUse > position) {
-						return false;
-					}
-					freeSlot(place.slot);
-					return true;
-				});
+				for (uint32_t uid = lastReaders_[position].first; uid != NONE; uid = nextLocal_[uid]) {
+					freeSlot(places_[uid].slot);
+				}
 			};
-			localValues_.clear();
+			auto freeAfterLastUse = [&](uint32_t uid, uint32_t position) {
+				auto& [first, last] = lastReaders_[std::max(places_[uid].lastUse, position)];
+				(first == NONE ? first : nextLocal_[last]) = uid;
+				last = uid;
+				nextLocal_[uid] = NONE;
+			};
 			const uint32_t args = block.argCount();
 			lowerParameters(b, args, convention);
 			for (uint32_t i = args; i < block.insts.size(); ++i) {
@@ -788,7 +811,7 @@ private:
 					lowerInstruction(mi);
 				}
 				if (places_[uid].kind == Place::Kind::Slot && places_[uid].blockLocal) {
-					localValues_.push_back(uid);
+					freeAfterLastUse(uid, i);
 				}
 				release(i);
 			}
@@ -883,6 +906,7 @@ private:
 		types_.assign(fn_.nextUid, TypeId::Void);
 		places_.assign(fn_.nextUid, Place {});
 		replacement_.assign(fn_.nextUid, NONE);
+		nextLocal_.assign(fn_.nextUid, NONE);
 		blockIndex_ = fn_.blockIndex();
 		blockParams_.assign(fn_.blocks.size(), {});
 		for (uint32_t b = 0; b < fn_.blocks.size(); ++b) {
@@ -943,8 +967,15 @@ private:
 	std::vector<uint32_t> blockIndex_;
 	std::vector<std::vector<uint32_t>> blockParams_;
 	std::vector<MInst>* code_ = nullptr;
-	std::vector<FreeSlot> freeSlots_;
-	std::vector<uint32_t> temporaries_, localValues_;
+	std::vector<FreeSlots> freeSlots_;
+	std::vector<uint32_t> temporaries_;
+	/// Per position of the block being lowered, the first and the last of the values whose slot is free after it, and
+	/// per value the next one of its position.
+	std::vector<std::pair<uint32_t, uint32_t>> lastReaders_;
+	std::vector<uint32_t> nextLocal_;
+	/// Per slot the last edge that writes it (`edgeArguments`).
+	std::vector<uint32_t> written_;
+	uint32_t edge_ = 0;
 	Ref outPointer_ = NONE;
 	uint32_t location_ = NONE, region_ = NONE;
 };

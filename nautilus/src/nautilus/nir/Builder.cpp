@@ -1,4 +1,5 @@
 #include "nautilus/nir/Builder.hpp"
+#include <algorithm>
 #include <cassert>
 #include <numeric>
 #include <stdexcept>
@@ -122,8 +123,15 @@ Ref Builder::endPreSSABlock(size_t count) {
 }
 
 void Builder::reserve(size_t insts, size_t extraWords) {
-	m_.insts.reserve(m_.insts.size() + insts);
-	m_.extra.reserve(m_.extra.size() + extraWords);
+	// at least twice the capacity, as a vector that grows by itself: a module of many functions would otherwise be
+	// copied once per function
+	const auto grow = [](auto& words, size_t more) {
+		if (const size_t needed = words.size() + more; needed > words.capacity()) {
+			words.reserve(std::max(needed, 2 * words.capacity()));
+		}
+	};
+	grow(m_.insts, insts);
+	grow(m_.extra, extraWords);
 }
 
 void Builder::endFunction() {

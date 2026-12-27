@@ -6,6 +6,35 @@ namespace nautilus::passes {
 using nir::NONE;
 using nir::Op;
 
+namespace {
+
+/// Lists of blocks, one per key, in one array: the sizes are counted first, then the lists are filled.
+class BlockListsBuilder {
+public:
+	explicit BlockListsBuilder(uint32_t keys) : start_(keys + 2, 0) {
+	}
+	void count(uint32_t key) {
+		++start_[key + 2];
+	}
+	void allocate() {
+		for (size_t k = 2; k < start_.size(); ++k) {
+			start_[k] += start_[k - 1];
+		}
+		items_.resize(start_.back());
+	}
+	void add(uint32_t key, uint32_t block) {
+		items_[start_[key + 1]++] = block;
+	}
+	std::span<const uint32_t> operator[](uint32_t key) const {
+		return {items_.data() + start_[key], items_.data() + start_[key + 1]};
+	}
+
+private:
+	std::vector<uint32_t> start_, items_; // (counted two places late, as `BlockLists::invert`)
+};
+
+} // namespace
+
 Cfg::Cfg(const MutableFunction& fn) {
 	const auto n = static_cast<uint32_t>(fn.blocks.size());
 	const auto index = fn.blockIndex();
@@ -38,7 +67,7 @@ LoopNest::LoopNest(const Cfg& cfg) {
 	};
 	// the headers from the last in reverse post-order on, so that a loop is found after the loops in it, which are then
 	// passed as a whole
-	std::vector<uint32_t> work;
+	std::vector<uint32_t> work, firstLatch;
 	for (size_t i = cfg.rpo.size(); i-- > 0;) {
 		const uint32_t h = cfg.rpo[i];
 		work.clear();
@@ -53,7 +82,8 @@ LoopNest::LoopNest(const Cfg& cfg) {
 		const auto l = static_cast<uint32_t>(loops.size());
 		auto& loop = loops.emplace_back();
 		loop.header = h;
-		loop.latches = work;
+		firstLatch.push_back(static_cast<uint32_t>(edges_.size()));
+		edges_.insert(edges_.end(), work.begin(), work.end());
 		outermost.push_back(l);
 		loopOf[h] = l;
 		while (!work.empty()) {
@@ -95,46 +125,100 @@ LoopNest::LoopNest(const Cfg& cfg) {
 		from += size_[l];
 		next[l] = first_[l] + 1;
 	}
-	for (uint32_t b = 0; b < n; ++b) {
-		for (uint32_t l = loopOf[b]; l != NONE; l = loops[l].parent) {
-			loops[l].body.push_back(b);
+	// the jumps (Myers' skew-binary pointers): from a loop either to the loop around it or twice as far out as the
+	// jump of that loop, so that any loop around is reached in a logarithmic number of steps. `count` stands for
+	// what is around the outermost loops.
+	{
+		std::vector<uint32_t> depth(count + 1, 0), jump(count + 1, count);
+		for (uint32_t l = count; l-- > 0;) {
+			const uint32_t p = loops[l].parent == NONE ? count : loops[l].parent;
+			depth[l] = depth[p] + 1;
+			const uint32_t far = jump[p];
+			jump[l] = depth[p] - depth[far] == depth[far] - depth[jump[far]] ? jump[far] : p;
+		}
+		jump_.resize(count);
+		for (uint32_t l = 0; l < count; ++l) {
+			jump_[l] = jump[l] == count ? NONE : jump[l];
 		}
 	}
+	// the bodies: the blocks sorted by the number of their innermost loop, so that those of a loop and of the loops
+	// in it are next to each other and no block is listed once per loop around it
+	std::vector<uint32_t> begin(count + 1, 0); // by number, the first block of the loop itself
+	for (uint32_t b = 0; b < n; ++b) {
+		if (loopOf[b] != NONE) {
+			++begin[first_[loopOf[b]] + 1];
+		}
+	}
+	for (uint32_t k = 0; k < count; ++k) {
+		begin[k + 1] += begin[k];
+	}
+	blocks_.resize(begin[count]);
 	for (uint32_t l = 0; l < count; ++l) {
+		loops[l].body = {blocks_.data() + begin[first_[l]], blocks_.data() + begin[first_[l] + size_[l]]};
+	}
+	for (uint32_t b = 0; b < n; ++b) {
+		if (loopOf[b] != NONE) {
+			blocks_[begin[first_[loopOf[b]]]++] = b;
+		}
+	}
+	// the latches and the outside predecessors, in one array for all loops (it does not move any more once the views
+	// are made)
+	firstLatch.push_back(static_cast<uint32_t>(edges_.size()));
+	std::vector<uint32_t> firstOutside(count + 1);
+	for (uint32_t l = 0; l < count; ++l) {
+		firstOutside[l] = static_cast<uint32_t>(edges_.size());
 		for (const uint32_t p : cfg.preds[loops[l].header]) {
 			if (cfg.reachable(p) && !contains(l, p)) {
-				loops[l].outsidePreds.push_back(p);
+				edges_.push_back(p);
 			}
 		}
+	}
+	firstOutside[count] = static_cast<uint32_t>(edges_.size());
+	for (uint32_t l = 0; l < count; ++l) {
+		loops[l].latches = {edges_.data() + firstLatch[l], edges_.data() + firstLatch[l + 1]};
+		loops[l].outsidePreds = {edges_.data() + firstOutside[l], edges_.data() + firstOutside[l + 1]};
 	}
 }
 
 void layoutBlocks(MutableFunction& fn) {
 	const Cfg cfg(fn);
+	const LoopNest nest(cfg);
 	const auto n = cfg.size();
-	std::vector<std::vector<uint32_t>> loopOf(n); // of a header: the blocks of its loop in reverse post-order
-	for (auto& loop : LoopNest(cfg).loops) {
-		auto& body = loopOf[loop.header];
-		body = std::move(loop.body);
-		std::sort(body.begin(), body.end(),
-		          [&](uint32_t a, uint32_t b) { return cfg.rpoNumber[a] < cfg.rpoNumber[b]; });
-	}
+	// per loop what is placed where its header is, in reverse post-order: its own blocks and the headers of the loops
+	// directly in it, which bring their loops along
+	BlockListsBuilder members(static_cast<uint32_t>(nest.loops.size()));
+	const auto forEachMember = [&](auto&& f) {
+		for (const uint32_t b : cfg.rpo) {
+			const uint32_t l = nest.loopOf[b];
+			if (l == NONE) {
+				continue;
+			}
+			f(l, b);
+			if (nest.loops[l].header == b && nest.loops[l].parent != NONE) {
+				f(nest.loops[l].parent, b);
+			}
+		}
+	};
+	forEachMember([&](uint32_t l, uint32_t) { members.count(l); });
+	members.allocate();
+	forEachMember([&](uint32_t l, uint32_t b) { members.add(l, b); });
 	std::vector<uint32_t> order;
+	order.reserve(fn.blocks.size());
 	std::vector<char> placed(n, 0);
 	// the blocks still to place, one list per loop that is being placed
-	std::vector<std::pair<const std::vector<uint32_t>*, size_t>> stack {{&cfg.rpo, 0}};
+	std::vector<std::pair<std::span<const uint32_t>, size_t>> stack {{std::span<const uint32_t>(cfg.rpo), 0}};
 	while (!stack.empty()) {
 		auto& [blocks, next] = stack.back();
-		if (next == blocks->size()) {
+		if (next == blocks.size()) {
 			stack.pop_back();
 			continue;
 		}
-		const uint32_t b = (*blocks)[next++];
+		const uint32_t b = blocks[next++];
 		if (!placed[b]) {
 			placed[b] = 1;
 			order.push_back(b);
-			if (!loopOf[b].empty()) {
-				stack.emplace_back(&loopOf[b], 0);
+			if (const uint32_t l = nest.loopOf[b]; l != NONE && nest.loops[l].header == b) {
+				stack.emplace_back(members[l], 0);
 			}
 		}
 	}

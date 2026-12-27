@@ -36,7 +36,7 @@ public:
 		index_ = fn_.blockIndex();
 		for (const auto& block : fn_.blocks) {
 			auto& arguments = arguments_.emplace_back();
-			for (uint32_t i = 0; i < block.argCount(); ++i) {
+			for (uint32_t i = 0, count = block.argCount(); i < count; ++i) {
 				arguments.push_back(block.insts[i].uid);
 			}
 		}

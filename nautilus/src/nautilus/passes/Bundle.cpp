@@ -3,8 +3,12 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace nautilus::passes {
 
@@ -49,24 +53,54 @@ public:
 		fn.record.nameId = m_.internName(uniqueName(moduleName + "::" + std::string(e.name(fn.record.nameId))));
 		fn.record.signature = signature(e, fn.record.signature);
 		fn.record.visibility = static_cast<uint8_t>(nir::Visibility::Internal);
-		for (const auto& attribute : e.functionAttrs) {
-			if (attribute.function == f) {
-				attributes_.push_back(
-				    {index, std::string(e.name(attribute.keyNameId)), std::string(e.name(attribute.valueNameId))});
-			}
+		for (const uint32_t a : attributesOf(e, f)) {
+			const auto& attribute = e.functionAttrs[a];
+			attributes_.push_back(
+			    {index, std::string(e.name(attribute.keyNameId)), std::string(e.name(attribute.valueNameId))});
 		}
 		functions_[index] = std::move(fn);
 		return index;
 	}
 
-	/// The function a name of an exporter refers to.
-	static uint32_t functionNamed(const nir::Module& e, std::string_view name) {
-		for (uint32_t f = 0; f < e.functions.size(); ++f) {
-			if (e.name(e.functions[f].nameId) == name) {
-				return f;
+	/// The function attributes of function `f` of an exporter, as indices in its table and in the order of the table.
+	/// They are sorted by function once per exporter.
+	std::span<const uint32_t> attributesOf(const nir::Module& e, uint32_t f) {
+		auto [entry, fresh] = functionAttributes_.try_emplace(&e);
+		auto& [start, items] = entry->second;
+		if (fresh) {
+			start.assign(e.functions.size() + 2, 0);
+			for (const auto& attribute : e.functionAttrs) {
+				if (attribute.function < e.functions.size()) {
+					++start[attribute.function + 2];
+				}
+			}
+			for (size_t k = 2; k < start.size(); ++k) {
+				start[k] += start[k - 1];
+			}
+			items.resize(start.back());
+			for (uint32_t a = 0; a < e.functionAttrs.size(); ++a) {
+				if (e.functionAttrs[a].function < e.functions.size()) {
+					items[start[e.functionAttrs[a].function + 1]++] = a;
+				}
 			}
 		}
-		throw BundleError("the exporter has no function '" + std::string(name) + "'");
+		return {items.data() + start[f], items.data() + start[f + 1]};
+	}
+
+	/// The function a name of an exporter refers to. The names of an exporter are indexed once: a module may import
+	/// every function of it.
+	uint32_t functionNamed(const nir::Module& e, std::string_view name) {
+		auto [index, fresh] = functionNames_.try_emplace(&e);
+		if (fresh) {
+			for (uint32_t f = 0; f < e.functions.size(); ++f) {
+				index->second.emplace(e.name(e.functions[f].nameId), f); // (the first of a name)
+			}
+		}
+		const auto found = index->second.find(name);
+		if (found == index->second.end()) {
+			throw BundleError("the exporter has no function '" + std::string(name) + "'");
+		}
+		return found->second;
 	}
 
 	/// The internal callee of the copy of the function that import `i` of `source` names.
@@ -148,21 +182,33 @@ private:
 		const auto& rec = e.bindings[b];
 		const auto name = e.name(rec.nameId);
 		const auto id = m_.internName(name);
-		for (uint32_t i = 0; i < m_.bindings.size(); ++i) {
-			const auto& have = m_.bindings[i];
-			if (have.nameId != id) {
-				continue;
-			}
+		// the bindings of the destination by name, the first of a name: looked up per `bind.addr`
+		for (; indexedBindings_ < m_.bindings.size(); ++indexedBindings_) {
+			bindingNamed_.emplace(m_.bindings[indexedBindings_].nameId, indexedBindings_);
+		}
+		if (const auto found = bindingNamed_.find(id); found != bindingNamed_.end()) {
+			const auto& have = m_.bindings[found->second];
 			if (have.type != rec.type || have.size != rec.size || have.align != rec.align) {
 				throw BundleError("the runtime binding '" + std::string(name) +
 				                  "' has different schemas in the modules of the bundle");
 			}
-			return i;
+			return found->second;
 		}
 		return m_.addBinding(id, static_cast<nir::TypeId>(rec.type & 0xFF), rec.size, rec.align);
 	}
 
+	/// The callee of the destination for callee `c` of `source`: worked out for the first instruction that names it.
 	uint32_t callee(const BundleExporter& source, uint32_t c) {
+		auto& known = callees_[&source];
+		known.resize(source.module->callees.size(), NONE);
+		if (known[c] == NONE) {
+			const uint32_t result = convertCallee(source, c);
+			callees_[&source][c] = result; // (converting it may have copied functions and added sources)
+		}
+		return callees_[&source][c];
+	}
+
+	uint32_t convertCallee(const BundleExporter& source, uint32_t c) {
 		const nir::Module& e = *source.module;
 		nir::CalleeRecord rec = e.callees[c];
 		switch (static_cast<CalleeKind>(rec.kind)) {
@@ -232,6 +278,11 @@ private:
 	nir::Module& m_;
 	std::vector<MutableFunction>& functions_;
 	std::set<std::string> taken_;
+	std::unordered_map<const nir::Module*, std::unordered_map<std::string_view, uint32_t>> functionNames_;
+	std::unordered_map<const BundleExporter*, std::vector<uint32_t>> callees_;
+	std::unordered_map<const nir::Module*, std::pair<std::vector<uint32_t>, std::vector<uint32_t>>> functionAttributes_;
+	std::unordered_map<uint32_t, uint32_t> bindingNamed_; // by name id, the bindings below `indexedBindings_`
+	uint32_t indexedBindings_ = 0;
 	std::map<std::pair<const nir::Module*, uint32_t>, uint32_t> copies_;
 	std::vector<Attribute> attributes_;
 	bool hasLocations_ = false;

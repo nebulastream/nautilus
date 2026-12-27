@@ -153,7 +153,10 @@ public:
 	               const Cfg& cfg, const LoopNest& nest, uint32_t loop, uint32_t preheader,
 	               const std::vector<uint32_t>& blockIndex, Memory& memory)
 	    : fn_(fn), m_(m), e_(e), config_(config), cfg_(cfg), nest_(nest), loopIndex_(loop), loop_(nest.loops[loop]),
-	      index_(blockIndex), memory_(memory), header_(fn.blocks[loop_.header]), preheader_(index_[preheader]) {
+	      index_(blockIndex), memory_(memory), header_(fn.blocks[loop_.header]), preheader_(index_[preheader]),
+	      arguments_(header_.argCount()), order_(loop_.body.begin(), loop_.body.end()) {
+		std::sort(order_.begin(), order_.end(),
+		          [&](uint32_t a, uint32_t b) { return cfg_.rpoNumber[a] < cfg_.rpoNumber[b]; });
 	}
 
 	/// Appends the blocks of the vector loop to `made`; false with the reasons if the loop is left alone.
@@ -232,6 +235,11 @@ private:
 	Memory& memory_;
 	const MBlock& header_;
 	uint32_t preheader_;
+	const uint32_t arguments_;                                      ///< of the header; MBlock::argCount counts them
+	mutable std::vector<std::pair<Ref, const MInst*>> definitions_; ///< of the loop, by uid; made when first asked
+	/// The blocks of the loop in reverse post-order: a round walks these, not the function, which may have thousands
+	/// of loops.
+	std::vector<uint32_t> order_;
 
 	std::set<std::string> reasons_;
 	Found found_;
@@ -276,16 +284,21 @@ private:
 	// ---- the loop ------------------------------------------------------------------------------------------------
 
 	const MInst* definition(Ref r) const {
-		if (nir::isValueRef(r)) {
+		if (!nir::isValueRef(r)) {
+			return nullptr;
+		}
+		// asked once per value the loop carries, so the body is not searched each time
+		if (definitions_.empty()) {
 			for (const uint32_t b : loop_.body) {
 				for (const auto& mi : fn_.blocks[b].insts) {
-					if (mi.uid == r) {
-						return &mi;
-					}
+					definitions_.emplace_back(mi.uid, &mi);
 				}
 			}
+			std::sort(definitions_.begin(), definitions_.end());
 		}
-		return nullptr;
+		const auto at =
+		    std::lower_bound(definitions_.begin(), definitions_.end(), std::pair<Ref, const MInst*> {r, nullptr});
+		return at != definitions_.end() && at->first == r ? at->second : nullptr;
 	}
 
 	Ref initial(uint32_t k) const {
@@ -332,7 +345,7 @@ private:
 		for (const bool swapped : {false, true}) {
 			const Ref counter = swapped ? cmp->inst.b : cmp->inst.a, bound = swapped ? cmp->inst.a : cmp->inst.b;
 			const uint8_t p = swapped ? SWAPPED[predicate] : predicate;
-			for (uint32_t k = 0; k < header_.argCount(); ++k) {
+			for (uint32_t k = 0; k < arguments_; ++k) {
 				const auto type = static_cast<TypeId>(header_.insts[k].inst.type);
 				int64_t step = 0;
 				if (header_.insts[k].uid != counter || (type != TypeId::I64 && type != TypeId::I32) ||
@@ -403,7 +416,7 @@ private:
 				}
 			}
 		}
-		for (uint32_t k = 0; k < header_.argCount(); ++k) {
+		for (uint32_t k = 0; k < arguments_; ++k) {
 			orderedSum |= nir::isFloat(static_cast<TypeId>(header_.insts[k].inst.type));
 		}
 	}
@@ -640,8 +653,8 @@ private:
 		e_.at = &head_.insts;
 		e_.location = e_.region = NONE;
 		row_ = e_.blockArg(TypeId::I64);
-		state_.assign(header_.argCount(), NONE);
-		for (uint32_t k = 0; k < header_.argCount(); ++k) {
+		state_.assign(arguments_, NONE);
+		for (uint32_t k = 0; k < arguments_; ++k) {
 			const auto uid = header_.insts[k].uid;
 			const auto type = static_cast<TypeId>(header_.insts[k].inst.type);
 			Val v;
@@ -708,10 +721,7 @@ private:
 		std::vector<Block> state(loop_.body.size());
 		Edges edges(loop_.body.size());
 		const uint32_t latch = loop_.latches[0];
-		for (const uint32_t b : cfg_.rpo) {
-			if (!inBody(b)) {
-				continue;
-			}
+		for (const uint32_t b : order_) {
 			const auto& block = fn_.blocks[b];
 			auto& here = state[inLoop(b)];
 			if (b != loop_.header) {
@@ -730,7 +740,7 @@ private:
 					}
 					here.mask = m;
 				}
-				for (uint32_t k = 0; k < block.argCount(); ++k) {
+				for (uint32_t k = 0, count = block.argCount(); k < count; ++k) {
 					memory_.values.set(block.insts[k].uid, merge(in, k));
 				}
 			}
@@ -1670,7 +1680,7 @@ private:
 	void finishStates() {
 		stateMasks_.clear();
 		kept_.clear();
-		for (uint32_t k = 0; k < header_.argCount(); ++k) {
+		for (uint32_t k = 0; k < arguments_; ++k) {
 			if (k == counter_ || induction_.count(k) != 0) {
 				continue;
 			}
@@ -2319,7 +2329,7 @@ private:
 			left.push_back(s);
 		}
 		e_.vop(VOp::End, TypeId::Void, 0);
-		std::vector<Ref> onward(header_.argCount(), NONE);
+		std::vector<Ref> onward(arguments_, NONE);
 		const Ref at = e_.add(start, row_);
 		const auto counterType = static_cast<TypeId>(header_.insts[counter_].inst.type);
 		onward[counter_] = counterType == TypeId::I64 ? at : e_.cast(at, counterType, 2);

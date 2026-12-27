@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <bit>
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <optional>
 #include <random>
 #include <string>
@@ -138,6 +139,22 @@ func export @f : (i64, i64) -> i64 {
 	REQUIRE(r.has("div.u %0, %1"));
 	REQUIRE(r.has("band"));
 	REQUIRE(r.count(Op::Rem) == 0);
+}
+
+TEST_CASE("a fact follows a chain of computations to its end", "[specialization][assume][pass]") {
+	// every sum is derived from what is known of the one before, so the range of %0 reaches the comparison
+	const int steps = 2000;
+	std::string text = "func export @f : (i64) -> bool zext {\n^b0(%0: i64):\n  call #c3(%0, 0:i64, 10:i64)\n";
+	for (int i = 0; i < steps; ++i) {
+		text += "  %" + std::to_string(2 + i) + " = add %" + std::to_string(i == 0 ? 0 : 1 + i) + ", 1:i64\n";
+	}
+	const std::string last = "%" + std::to_string(1 + steps);
+	text += "  %" + std::to_string(2 + steps) + " = cmp.lt.s " + last + ", " + std::to_string(steps + 11) +
+	        ":i64\n  ret %" + std::to_string(2 + steps) + "\n}\n";
+	const auto r = run(text);
+	REQUIRE(r.count(Op::Cmp) == 0);
+	INFO(r.text.substr(r.text.size() > 200 ? r.text.size() - 200 : 0));
+	REQUIRE(r.has("ret true"));
 }
 
 TEST_CASE("the divisor check stays while an overflow is possible", "[specialization][assume][pass]") {
@@ -344,6 +361,74 @@ func export @f : (i64) -> i64 {
 
 // The interval arithmetic against pairs of i8 values, the bounds and some in between: the result of each operation lies
 // in the fact that is derived for it.
+TEST_CASE("a block argument that went makes the next one the same on all edges", "[specialization][assume][pass]") {
+	// ^b2 goes, so %8 is %1; then %12 is, and then %14, which the loop only passes on to itself
+	const auto r = run(R"(
+func export @f : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  call #c2(%0, 7:i64)
+  %3 = cmp.eq %0, 7:i64
+  %4 = cmp.lt.s %1, 0:i64
+  condbr %3, ^b1, ^b2
+^b1:
+  br ^b3(%1)
+^b2:
+  br ^b3(%0)
+^b3(%8: i64):
+  condbr %4, ^b4, ^b5
+^b4:
+  br ^b6(%8)
+^b5:
+  br ^b6(%1)
+^b6(%12: i64):
+  br ^b7(%12, 0:i64)
+^b7(%14: i64, %15: i64):
+  %16 = cmp.lt.s %15, %1
+  condbr %16, ^b8, ^b9
+^b8:
+  %18 = add %15, 1:i64
+  br ^b7(%14, %18)
+^b9:
+  %20 = add %14, %15
+  ret %20
+}
+)");
+	INFO(r.text);
+	REQUIRE(r.report.foldedBranches == 1);
+	REQUIRE(r.count(Op::BlockArg) == 3); // the two parameters and the counter of the loop
+	REQUIRE(r.has("= add %1, %"));
+}
+
+TEST_CASE("a long chain of such block arguments is not swept once per link", "[specialization][assume][pass]") {
+	// (the argument of a merge is the one of the merge before on one way and %1 on the other)
+	const int merges = 20000;
+	std::string text = "func export @f : (i64, i64) -> i64 {\n^b0(%0: i64, %1: i64):\n  call #c2(%0, 7:i64)\n"
+	                   "  %3 = cmp.eq %0, 7:i64\n  %4 = cmp.lt.s %1, 0:i64\n  condbr %3, ^b1, ^b2\n^b1:\n"
+	                   "  br ^b3(%1)\n^b2:\n  br ^b3(%0)\n^b3(%8: i64):\n";
+	std::string last = "%8";
+	for (int i = 0; i < merges; ++i) {
+		const auto block = [&](int k) {
+			return "^b" + std::to_string(4 + 3 * i + k);
+		};
+		const std::string argument = "%" + std::to_string(12 + 4 * i);
+		text += "  condbr %4, " + block(0) + ", " + block(1) + "\n" + block(0) + ":\n  br " + block(2) + "(" + last +
+		        ")\n" + block(1) + ":\n  br " + block(2) + "(%1)\n" + block(2) + "(" + argument + ": i64):\n";
+		last = argument;
+	}
+	text += "  ret " + last + "\n}\n";
+	auto module = parseWithHints(text);
+	specialization::AssumptionReport report;
+	const auto start = std::chrono::steady_clock::now();
+	const auto result = specialization::consumeAssumptions(module, engine::Options {}, report);
+	const std::chrono::duration<double> seconds = std::chrono::steady_clock::now() - start;
+	REQUIRE(result.has_value());
+	// (a sweep per link takes far longer than this)
+	REQUIRE(seconds.count() < 10.0);
+	REQUIRE(std::count_if(result->insts.begin(), result->insts.end(),
+	                      [](const nir::Inst& i) { return i.op == static_cast<uint16_t>(Op::BlockArg); }) == 2);
+	requireValid(*result);
+}
+
 TEST_CASE("derived facts contain every result", "[specialization][assume][pass]") {
 	using nir::TypeId;
 	using specialization::Fact;

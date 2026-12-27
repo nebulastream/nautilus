@@ -217,6 +217,20 @@ Module Module::copyTables() const {
 	return m;
 }
 
+bool Module::copyIndexes(const Module& from) {
+	if (from.nameIndex_.size() != from.names.size() || from.signatureIndex_.size() != from.signatures.size() ||
+	    from.calleeIndex_.size() != from.callees.size() || from.pointerIndex_.size() != from.pointers.size() ||
+	    from.dataIndex_.size() != from.data.size()) {
+		return false;
+	}
+	nameIndex_ = from.nameIndex_;
+	signatureIndex_ = from.signatureIndex_;
+	calleeIndex_ = from.calleeIndex_;
+	pointerIndex_ = from.pointerIndex_;
+	dataIndex_ = from.dataIndex_;
+	return true;
+}
+
 std::span<const Inst> Module::functionInsts(uint32_t f) const {
 	auto& fn = functions[f];
 	return std::span<const Inst>(insts).subspan(fn.firstInst, fn.instCount);

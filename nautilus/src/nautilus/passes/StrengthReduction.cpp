@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <iterator>
 #include <optional>
+#include <utility>
 
 namespace nautilus::passes {
 
@@ -25,6 +26,22 @@ struct Candidate {
 	Ref stride;
 	int64_t step;
 	Ref stepConst;
+};
+
+/// An addition that has the form of a candidate: where it is, and the counter its multiplication scales. Whether it
+/// is one is decided when its loop is reduced, since the reduction of the loops in it adds uses.
+struct Address {
+	uint32_t block;
+	uint32_t addUid;
+	uint32_t mulUid;
+	uint32_t location;
+	Ref base;
+	Ref stride;
+	uint32_t counter;
+
+	bool operator<(const Address& other) const {
+		return block != other.block ? block < other.block : addUid < other.addUid;
+	}
 };
 
 MInst makeBinary(Op op, TypeId type, Ref a, Ref b, uint32_t uid, uint32_t location) {
@@ -70,6 +87,10 @@ void appendEdgeArg(MInst& term, uint32_t target, Ref value) {
 /// The reduction of the loops of one function. The graph and the definitions are analyzed once: a reduced loop adds
 /// instructions to its header, latch and preheader, which the loops around it see, and the instructions it replaces
 /// stay until the end, marked as dead.
+///
+/// No loop scans its blocks: one scan of the function finds the counters of every loop and gives every addition that
+/// scales one to the loop of that counter, and so do the instructions a reduction adds. The work is linear in the
+/// function however deep its loops nest and however many counters a loop has.
 class Reducer {
 public:
 	Reducer(MutableFunction& fn, nir::Module& out)
@@ -87,9 +108,23 @@ public:
 				define(mi, nest_.loopOf[b]);
 			}
 		}
-		extraBlocks_.resize(nest_.loops.size());
+		const auto loops = static_cast<uint32_t>(nest_.loops.size());
+		counterOf_.assign(fn_.nextUid, NONE);
+		for (uint32_t l = 0; l < loops; ++l) {
+			findCounters(l);
+		}
+		if (counters_.empty()) {
+			return 0;
+		}
+		addresses_.resize(loops);
+		unordered_.assign(loops, 0);
+		for (uint32_t b = 0; b < cfg_.size(); ++b) {
+			for (const auto& mi : fn_.blocks[b].insts) {
+				note(mi, b, nest_.loopOf[b]);
+			}
+		}
 		size_t total = 0;
-		for (uint32_t l = 0; l < nest_.loops.size(); ++l) {
+		for (uint32_t l = 0; l < loops; ++l) {
 			total += reduceLoop(l);
 		}
 		if (total != 0) {
@@ -149,14 +184,19 @@ private:
 		return term.inst.b == headerUid ? term.list.data() + 1 : term.list.data() + 3 + term.list[1];
 	}
 
-	/// A counter of the loop: an `i64` argument of the header that the back edge updates by a constant.
+	/// A counter of a loop: an `i64` argument of the header that the back edge updates by a constant.
 	struct Counter {
-		uint32_t uid, slot;
+		uint32_t loop, slot;
 		int64_t step;
 		Ref stepConst;
 	};
-	std::vector<Counter> counters(uint32_t l, const uint32_t* args) const {
-		std::vector<Counter> result;
+
+	/// Records the counters of a loop that can be reduced: one back edge and a place for a preheader.
+	void findCounters(uint32_t l) {
+		const uint32_t* args = backEdgeArgs(nest_.loops[l]);
+		if (args == nullptr || !preheaders_.possible(l)) {
+			return;
+		}
 		const auto& header = fn_.blocks[nest_.loops[l].header];
 		const uint16_t argc = header.argCount();
 		for (uint32_t j = 0; j < argc && j < args[0]; ++j) {
@@ -172,45 +212,62 @@ private:
 			}
 			const Ref stepRef = update.a == iv ? update.b : update.b == iv ? update.a : NONE;
 			if (const auto step = i64Constant(out_, stepRef)) {
-				result.push_back({iv, j, *step, stepRef});
+				counterOf_[iv] = static_cast<uint32_t>(counters_.size());
+				counters_.push_back({l, j, *step, stepRef});
 			}
 		}
-		return result;
 	}
 
-	void findCandidates(uint32_t l, const std::vector<Counter>& counters, std::vector<Candidate>& found) const {
-		const auto scan = [&](uint32_t b) {
-			for (const auto& add : fn_.blocks[b].insts) {
-				// add base, mul: a pointer from outside the loop and a multiplication in it without another use
-				if (add.inst.op != static_cast<uint16_t>(Op::Add) ||
-				    static_cast<TypeId>(add.inst.type) != TypeId::Ptr || values_[add.uid].dead ||
-				    !nir::isValueRef(add.inst.a) || !nir::isValueRef(add.inst.b) || inLoop(l, add.inst.a) ||
-				    !inLoop(l, add.inst.b)) {
-					continue;
+	/// The counter that `value` is, or `NONE`.
+	uint32_t counterOf(Ref value) const {
+		return nir::isValueRef(value) && value < counterOf_.size() ? counterOf_[value] : NONE;
+	}
+
+	/// Gives an instruction of `block`, which is in `loop`, to the loop whose counter it scales, if it is
+	/// `add base, mul` with a multiplication of a counter of a loop around it and a positive constant.
+	void note(const MInst& add, uint32_t block, uint32_t loop) {
+		if (add.inst.op != static_cast<uint16_t>(Op::Add) || static_cast<TypeId>(add.inst.type) != TypeId::Ptr ||
+		    !nir::isValueRef(add.inst.a) || !nir::isValueRef(add.inst.b)) {
+			return;
+		}
+		const auto& mul = values_[add.inst.b].inst;
+		if (mul.op != static_cast<uint16_t>(Op::Mul) || static_cast<TypeId>(mul.type) != TypeId::I64) {
+			return;
+		}
+		for (const auto& [factor, stride] : {std::pair {mul.a, mul.b}, std::pair {mul.b, mul.a}}) {
+			const uint32_t counter = counterOf(factor);
+			if (const auto value = i64Constant(out_, stride); counter != NONE && value && *value > 0) {
+				const uint32_t l = counters_[counter].loop;
+				if (nest_.containsLoop(l, loop)) {
+					auto& found = addresses_[l];
+					const Address address {block, add.uid, add.inst.b, add.location, add.inst.a, stride, counter};
+					unordered_[l] = unordered_[l] || (!found.empty() && address < found.back());
+					found.push_back(address);
 				}
-				const auto& mul = values_[add.inst.b];
-				if (mul.inst.op != static_cast<uint16_t>(Op::Mul) ||
-				    static_cast<TypeId>(mul.inst.type) != TypeId::I64 || mul.uses != 1) {
-					continue;
-				}
-				for (const auto& counter : counters) {
-					const Ref stride = mul.inst.a == counter.uid   ? mul.inst.b
-					                   : mul.inst.b == counter.uid ? mul.inst.a
-					                                               : NONE;
-					if (const auto value = i64Constant(out_, stride); value && *value > 0) {
-						found.push_back({counter.slot, add.inst.b, add.uid, add.location, add.inst.a, stride,
-						                 counter.step, counter.stepConst});
-						break;
-					}
-				}
+				return;
 			}
-		};
-		for (const uint32_t b : nest_.loops[l].body) {
-			scan(b);
 		}
-		for (const uint32_t b : extraBlocks_[l]) {
-			scan(b);
+	}
+
+	/// The candidates of a loop among the additions that were given to it, in the order of the blocks and of the
+	/// instructions in them.
+	std::vector<Candidate> candidates(uint32_t l) {
+		auto& found = addresses_[l];
+		if (unordered_[l]) {
+			std::sort(found.begin(), found.end()); // (an instruction a reduction added to a block of the loop)
 		}
+		std::vector<Candidate> result;
+		for (const auto& address : found) {
+			// a pointer from outside the loop and a multiplication in it without another use
+			if (values_[address.addUid].dead || inLoop(l, address.base) || !inLoop(l, address.mulUid) ||
+			    values_[address.mulUid].uses != 1) {
+				continue;
+			}
+			const auto& counter = counters_[address.counter];
+			result.push_back({counter.slot, address.mulUid, address.addUid, address.location, address.base,
+			                  address.stride, counter.step, counter.stepConst});
+		}
+		return result;
 	}
 
 	nir::Provenance provenance(Ref a, Ref b) const {
@@ -220,16 +277,10 @@ private:
 
 	size_t reduceLoop(uint32_t l) {
 		const auto& loop = nest_.loops[l];
-		const uint32_t* args = backEdgeArgs(loop);
-		if (args == nullptr || !preheaders_.possible(l)) {
-			return 0;
+		if (addresses_[l].empty()) {
+			return 0; // (also a loop without a counter: nothing was given to it)
 		}
-		const auto ivs = counters(l, args);
-		if (ivs.empty()) {
-			return 0;
-		}
-		std::vector<Candidate> candidates;
-		findCandidates(l, ivs, candidates);
+		const auto candidates = this->candidates(l);
 		if (candidates.empty()) {
 			return 0;
 		}
@@ -240,9 +291,6 @@ private:
 			// the new block is part of the loops around this one
 			for (const auto& mi : fn_.blocks[preheader].insts) {
 				define(mi, loop.parent);
-			}
-			for (uint32_t outer = loop.parent; outer != NONE; outer = nest_.loops[outer].parent) {
-				extraBlocks_[outer].push_back(preheader);
 			}
 		}
 		auto& header = fn_.blocks[loop.header];
@@ -288,9 +336,9 @@ private:
 			use(initial);
 			use(atLatch.back().uid);
 		}
+		const uint32_t outside = nest_.loopOf.size() > preheader ? nest_.loopOf[preheader] : loop.parent;
 		insertAt(header, argc, newArgs, l);
-		insertAt(pre, pre.insts.size() - 1, atEntry,
-		         nest_.loopOf.size() > preheader ? nest_.loopOf[preheader] : loop.parent);
+		insertAt(pre, pre.insts.size() - 1, atEntry, outside);
 		insertAt(latch, latch.insts.size() - 1, atLatch, nest_.loopOf[loop.latches[0]]);
 		return candidates.size();
 	}
@@ -298,6 +346,11 @@ private:
 	void insertAt(MBlock& block, size_t position, std::vector<MInst>& insts, uint32_t loop) {
 		for (const auto& mi : insts) {
 			define(mi, loop);
+		}
+		// the first address of a loop may be one that a counter of a loop around it scales
+		const auto index = static_cast<uint32_t>(&block - fn_.blocks.data());
+		for (const auto& mi : insts) {
+			note(mi, index, loop);
 		}
 		block.insts.insert(block.insts.begin() + static_cast<ptrdiff_t>(position),
 		                   std::make_move_iterator(insts.begin()), std::make_move_iterator(insts.end()));
@@ -310,7 +363,10 @@ private:
 	Preheaders preheaders_;
 	std::vector<Value> values_;
 	std::vector<Ref> subst_;
-	std::vector<std::vector<uint32_t>> extraBlocks_; // per loop, the new preheaders of the loops in it
+	std::vector<Counter> counters_;               // of all loops
+	std::vector<uint32_t> counterOf_;             // per value of the function as it was: its counter, or NONE
+	std::vector<std::vector<Address>> addresses_; // per loop, the additions that scale one of its counters
+	std::vector<char> unordered_;                 // per loop: its additions are not in the order of the function
 };
 
 class StrengthReductionPass final : public Pass {
