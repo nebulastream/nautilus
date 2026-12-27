@@ -765,7 +765,12 @@ static ASMJIT_INLINE Error rw_handle_avx512(const BaseInst& inst, const InstDB::
     // AVX-512 instruction that uses a destination with {k} register (zeroing vs masking).
     out->_extra_reg.add_op_flags(OpRWFlags::kRead);
     out->_extra_reg.set_read_byte_mask(0xFF);
-    if (!inst.has_option(InstOptions::kX86_ZMask) && !common_info.has_avx512_flag(InstDB::Avx512Flags::kImplicitZ)) {
+    // [Nautilus] A blend takes the lanes that are off from its second operand and does not read the destination.
+    // Upstream says it does, which keeps the register alive (and spills it) all around a loop.
+    const InstId inst_id = inst.inst_id();
+    const bool is_blend = inst_id == Inst::kIdVpblendmb || inst_id == Inst::kIdVpblendmw || inst_id == Inst::kIdVpblendmd ||
+                          inst_id == Inst::kIdVpblendmq || inst_id == Inst::kIdVblendmps || inst_id == Inst::kIdVblendmpd;
+    if (!is_blend && !inst.has_option(InstOptions::kX86_ZMask) && !common_info.has_avx512_flag(InstDB::Avx512Flags::kImplicitZ)) {
       out->_operands[0].add_op_flags(OpRWFlags::kRead);
       out->_operands[0]._read_byte_mask |= out->_operands[0]._write_byte_mask;
     }
