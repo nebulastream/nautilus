@@ -69,7 +69,8 @@ public:
 	}
 
 	operator val<std::basic_string_view<CharT, Traits>>() const {
-		return val<std::basic_string_view<CharT, Traits>>(c_str());
+		// with the size, as the string may contain null characters
+		return val<std::basic_string_view<CharT, Traits>>(c_str(), size());
 	}
 
 	val<bool> empty() const {
@@ -176,12 +177,13 @@ public:
 	}
 
 	/**
-	 * Appends additional characters to the string.
+	 * Appends the characters of str from the position pos to its end. (With a pointer instead of a string, the second
+	 * argument is the number of characters.)
 	 */
-	auto& append(const val<std::basic_string<CharT, Traits>>& str, const val<size_type>& count) {
+	auto& append(const val<std::basic_string<CharT, Traits>>& str, const val<size_type>& pos) {
 		invoke(
-		    +[](base_type* ptr, base_type* other, size_type count) -> void { ptr->append(*other, count); }, data_ptr,
-		    str.data_ptr, count);
+		    +[](base_type* ptr, base_type* other, size_type pos) -> void { ptr->append(*other, pos); }, data_ptr,
+		    str.data_ptr, pos);
 		return *this;
 	}
 
