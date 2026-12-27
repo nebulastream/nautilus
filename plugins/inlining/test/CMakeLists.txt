@@ -6,6 +6,7 @@ nautilus_add_test(nautilus-inlining-tests INLINE LIBRARIES nautilus-inlining
         FunctionPtrInliningTest.cpp
         InliningExecutionTest.cpp
         RegistryThreadSafetyTest.cpp
+        common/TwoConstructors.cpp
 )
 if (ENABLE_MLIR_BACKEND)
     # writes the bitcode of its functions itself

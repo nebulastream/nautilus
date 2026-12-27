@@ -1,6 +1,7 @@
 #include "LLVMInliningUtils.hpp"
 #include "fmt/format.h"
 #include "nautilus/inline.hpp"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/IRBuilder.h"
@@ -28,6 +29,42 @@ std::string ptrToHex(const void* ptr) {
 	return fmt::format("0x{:X}", reinterpret_cast<uintptr_t>(ptr));
 }
 
+namespace {
+
+/// Gives the declaration `value` the name of its address, which the linker and the JIT find it by. If another
+/// declaration has that address, `value` becomes that one: a program may have several names for one address, such as
+/// the C1 and C2 constructors of a class. Returns whether it worked; `value` may be gone afterwards.
+bool nameByAddress(llvm::GlobalValue& value, const void* address) {
+	auto& module = *value.getParent();
+	const auto name = ptrToHex(address);
+	auto* existing = module.getNamedValue(name);
+	if (existing == nullptr) {
+		value.setName(name);
+		return true;
+	}
+	if (existing->getType() != value.getType()) {
+		return false; // pointers to different address spaces
+	}
+	// What only one of the declarations promises need not hold for the uses of the other one. (Calls and accesses have
+	// types of their own, so the types of the declarations need not agree.)
+	auto* function = llvm::dyn_cast<llvm::Function>(&value);
+	auto* existingFunction = llvm::dyn_cast<llvm::Function>(existing);
+	if (existingFunction != nullptr &&
+	    (function == nullptr || function->getAttributes() != existingFunction->getAttributes())) {
+		existingFunction->setAttributes({});
+	}
+	auto* variable = llvm::dyn_cast<llvm::GlobalVariable>(&value);
+	auto* existingVariable = llvm::dyn_cast<llvm::GlobalVariable>(existing);
+	if (existingVariable != nullptr && (variable == nullptr || !variable->isConstant())) {
+		existingVariable->setConstant(false);
+	}
+	value.replaceAllUsesWith(existing);
+	value.eraseFromParent();
+	return true;
+}
+
+} // namespace
+
 // look up invoked function in the bitcode registry and retrieve if available
 std::optional<std::unique_ptr<llvm::Module>>
 loadBitcodeIfAvailable(void* fnPtr, llvm::LLVMContext& ctx, const std::unordered_map<std::string, void*>& symbolTable) {
@@ -47,8 +84,15 @@ loadBitcodeIfAvailable(void* fnPtr, llvm::LLVMContext& ctx, const std::unordered
 
 	auto& inlineModule = **moduleOrErr;
 
+	// A definition that is named like an address would be taken for what is at that address.
+	for (auto& value : inlineModule.global_values()) {
+		if (!value.isDeclaration() && hexToPtr(value.getName()) != nullptr) {
+			value.setName("defined." + value.getName());
+		}
+	}
+
 	// rewrite names of function dependencies to runtime addresses for linkage + recursive inlining
-	for (auto& func : inlineModule) {
+	for (auto& func : llvm::make_early_inc_range(inlineModule)) {
 		if (!func.isDeclaration() || func.isIntrinsic()) {
 			continue;
 		}
@@ -58,17 +102,13 @@ loadBitcodeIfAvailable(void* fnPtr, llvm::LLVMContext& ctx, const std::unordered
 			             << " not contained in symbol registry.\n";
 			return std::nullopt;
 		}
-		auto hexStr = ptrToHex(it->second);
-		if (auto* existingFunc = inlineModule.getFunction(hexStr)) {
-			func.replaceAllUsesWith(existingFunc);
-			func.removeFromParent();
-		} else {
-			func.setName(hexStr);
+		if (!nameByAddress(func, it->second)) {
+			return std::nullopt;
 		}
 	}
 
 	// same for external global variables
-	for (auto& globalVar : inlineModule.globals()) {
+	for (auto& globalVar : llvm::make_early_inc_range(inlineModule.globals())) {
 		if (!globalVar.isDeclaration()) {
 			continue;
 		}
@@ -78,12 +118,8 @@ loadBitcodeIfAvailable(void* fnPtr, llvm::LLVMContext& ctx, const std::unordered
 			             << " not contained in symbol registry.\n";
 			return std::nullopt;
 		}
-		auto hexStr = ptrToHex(it->second);
-		if (auto* existingGV = inlineModule.getGlobalVariable(hexStr)) {
-			globalVar.replaceAllUsesWith(existingGV);
-			globalVar.removeFromParent();
-		} else {
-			globalVar.setName(hexStr);
+		if (!nameByAddress(globalVar, it->second)) {
+			return std::nullopt;
 		}
 	}
 
@@ -168,7 +204,7 @@ void inlineFunctions(llvm::Module& moduleToOptimize) {
 			// deduplicate functions that were previously retrieved already
 			if (auto it = inlinedFunctions.find(fnPtr); it != inlinedFunctions.end()) {
 				originalFunction->replaceAllUsesWith(it->second);
-				originalFunction->removeFromParent();
+				originalFunction->eraseFromParent();
 				continue;
 			}
 
@@ -232,7 +268,7 @@ void inlineFunctions(llvm::Module& moduleToOptimize) {
 
 			// replace uses of original function with inlinable version and give inlining instruction to optimizer
 			originalFunction->replaceAllUsesWith(inlinableFunction);
-			originalFunction->removeFromParent();
+			originalFunction->eraseFromParent();
 			doAnotherIteration = true;
 		}
 	} while (doAnotherIteration);

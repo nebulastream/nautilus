@@ -8,6 +8,7 @@
 #include <llvm/IR/Module.h>
 #include <llvm/Support/SourceMgr.h>
 #include <llvm/Support/raw_ostream.h>
+#include <sstream>
 
 // What the compiler does with the bitcode of a function. The Clang pass registers bitcode that is what the function
 // does; here it is written by hand and adds 100 where the function adds 1, so a result tells which of them ran.
@@ -126,8 +127,7 @@ TEST_CASE("A function whose bitcode cannot be used is called", "[inlining][fallb
 	}
 }
 
-/// The names of declarations become the addresses that the registry has for them. Two names of one address are left
-/// out: the compiler then removes a declaration from the list it is iterating over and crashes.
+/// The names of declarations become the addresses that the registry has for them.
 TEST_CASE("Bitcode that uses functions and variables of the program", "[inlining][fallback]") {
 	registerSymbol("twice_symbol", reinterpret_cast<void*>(&twice));
 	registerSymbol("fortyTwo_symbol", &fortyTwo);
@@ -139,6 +139,71 @@ TEST_CASE("Bitcode that uses functions and variables of the program", "[inlining
 	fortyTwo = 43;
 	REQUIRE(compiledResult<&addOne<10>>(5) == 5 + 100 + 10 + 43);
 	fortyTwo = 42;
+}
+
+/// Such as the names of an alias and of what it stands for.
+TEST_CASE("Bitcode with several names of one address", "[inlining][fallback]") {
+	for (const char* name : {"twice_a", "twice_b", "twice_c"}) {
+		registerSymbol(name, reinterpret_cast<void*>(&twice));
+	}
+	for (const char* name : {"fortyTwo_a", "fortyTwo_b", "fortyTwo_c"}) {
+		registerSymbol(name, &fortyTwo);
+	}
+	SECTION("the same declarations") {
+		registerIR(&addOne<11>, "declare i32 @twice_a(i32)\ndeclare i32 @twice_b(i32)\ndeclare i32 @twice_c(i32)\n"
+		                        "@fortyTwo_a = external global i32\n@fortyTwo_b = external global i32\n"
+		                        "@fortyTwo_c = external global i32\n" +
+		                            addsHundred("manyNames", "  %a = call i32 @twice_a(i32 %x)\n"
+		                                                     "  %b = call i32 @twice_b(i32 %a)\n"
+		                                                     "  %c = call i32 @twice_c(i32 %b)\n"
+		                                                     "  %d = load i32, ptr @fortyTwo_a\n"
+		                                                     "  %e = load i32, ptr @fortyTwo_b\n"
+		                                                     "  %f = load i32, ptr @fortyTwo_c\n"
+		                                                     "  %g = add i32 %c, %d\n"
+		                                                     "  %h = add i32 %g, %e\n"
+		                                                     "  %more = add i32 %h, %f\n"));
+		REQUIRE(compiledResult<&addOne<11>>(5) == 5 + 100 + 40 + 3 * 42);
+	}
+	SECTION("declarations that disagree") {
+		// twice_a has promises that the other names do not make, twice_c another type; the variable is a constant to
+		// one name, and bytes to another one
+		registerIR(&addOne<12>, "declare range(i32 0, 8) i32 @twice_a(i32 noundef range(i32 0, 4))\n"
+		                        "declare i32 @twice_b(i32)\ndeclare i64 @twice_c(i64)\n"
+		                        "@fortyTwo_a = external constant i32\n@fortyTwo_b = external global [4 x i8]\n" +
+		                            addsHundred("disagree", "  %a = call i32 @twice_a(i32 3)\n"
+		                                                    "  %b = call i32 @twice_b(i32 %x)\n"
+		                                                    "  %big = icmp ugt i32 %b, 7\n"
+		                                                    "  %c = select i1 %big, i32 1000, i32 0\n"
+		                                                    "  %wide = zext i32 %x to i64\n"
+		                                                    "  %d = call i64 @twice_c(i64 %wide)\n"
+		                                                    "  %e = trunc i64 %d to i32\n"
+		                                                    "  %before = load i32, ptr @fortyTwo_a\n"
+		                                                    "  store i8 7, ptr @fortyTwo_b\n"
+		                                                    "  %after = load i32, ptr @fortyTwo_a\n"
+		                                                    "  store i8 42, ptr @fortyTwo_b\n"
+		                                                    "  %f = add i32 %a, %c\n"
+		                                                    "  %g = add i32 %f, %e\n"
+		                                                    "  %h = add i32 %g, %before\n"
+		                                                    "  %i = mul i32 %after, 10000\n"
+		                                                    "  %more = add i32 %h, %i\n"));
+		REQUIRE(compiledResult<&addOne<12>>(50) == 50 + 100 + 6 + 1000 + 100 + 42 + 70000);
+		REQUIRE(fortyTwo == 42);
+	}
+	SECTION("a function whose name is that address") {
+		const auto address = [] {
+			std::ostringstream text;
+			text << "0x" << std::uppercase << std::hex << reinterpret_cast<uintptr_t>(&twice);
+			return text.str();
+		}();
+		registerIR(&addOne<13>, "declare i32 @twice_a(i32)\ndefine i32 @\"" + address +
+		                            "\"(i32 %x) noinline {\n  %r = add i32 %x, 1000\n  ret i32 %r\n}\n" +
+		                            addsHundred("namedLikeAnAddress", "  %a = call i32 @twice_a(i32 %x)\n"
+		                                                              "  %more = call i32 @\"" +
+		                                                                  address + "\"(i32 %a)\n"));
+		REQUIRE(compiledResult<&addOne<13>>(5) == 5 + 100 + 10 + 1000);
+		// the function of the program that has that address, called first
+		REQUIRE(compiledResult<&twice, &addOne<13>>(5) == 10 + 100 + 20 + 1000);
+	}
 }
 
 /// Functions with internal linkage of several source files, which may all have the same name.
