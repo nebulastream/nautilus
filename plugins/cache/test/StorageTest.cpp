@@ -90,7 +90,8 @@ TEST_CASE("Storage: a hit is noted at most once a minute", "[cache][storage]") {
 	setAge(directory, "a.nart", 30s);
 	const auto before = fs::last_write_time(directory.path() + "/a.nart");
 	REQUIRE(storage.read("a").status == StoreStatus::Ok);
-	CHECK(fs::last_write_time(directory.path() + "/a.nart") == before);
+	// in parentheses: Catch2 cannot print the file times of libc++, whose ticks are 128 bits wide
+	CHECK((fs::last_write_time(directory.path() + "/a.nart") == before));
 	setAge(directory, "a.nart", 90s);
 	SECTION("by reading") {
 		REQUIRE(storage.read("a").status == StoreStatus::Ok);
@@ -99,7 +100,7 @@ TEST_CASE("Storage: a hit is noted at most once a minute", "[cache][storage]") {
 		storage.touch("a");
 		storage.touch("b"); // there is none
 	}
-	CHECK(fs::last_write_time(directory.path() + "/a.nart") > before);
+	CHECK((fs::last_write_time(directory.path() + "/a.nart") > before));
 	CHECK(storage.entries().size() == 1);
 }
 
