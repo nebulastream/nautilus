@@ -6,9 +6,7 @@
 #include <optional>
 #include <string>
 
-namespace nautilus::testing {
-
-namespace {
+namespace nautilus::testing { namespace {
 
 /// Gives every test process a temporary directory of its own. The library writes dumps and generated sources under
 /// fixed names to the temporary directory, and tests look for them there: without this, tests that run at the same time
@@ -54,6 +52,4 @@ private:
 
 CATCH_REGISTER_LISTENER(ProcessTemporaryDirectory)
 
-} // namespace
-
-} // namespace nautilus::testing
+}} // namespace nautilus::testing
