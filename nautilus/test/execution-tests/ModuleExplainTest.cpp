@@ -159,6 +159,35 @@ TEST_CASE("Explain - the JSON is one well-formed object with stable keys", "[exp
 	}
 	// the module name is escaped
 	CHECK(contains(json, "explain.json \\\"quoted\\\""));
+
+	auto control = engine.createModule("a\\b\nc\rd\te\x01");
+	control.registerFunction("add_one", explainAddOne);
+	const auto escaped = control.compile().explain().toJson();
+	CHECK(wellFormedJson(escaped));
+	CHECK(contains(escaped, "\"a\\\\b\\nc\\rd\\te\\u0001\""));
+}
+
+namespace {
+int32_t explainNative(int32_t x) noexcept {
+	return x + 2;
+}
+} // namespace
+
+TEST_CASE("Explain - a module names what it imports and why it cannot be saved", "[explain]") {
+	auto engine = testing::makeEngine("tbc");
+	auto library = engine.createModule("explain.library");
+	library.registerFunction("add_one", explainAddOne);
+	const auto exporter = library.compile();
+	auto user = engine.createModule("explain.user");
+	const auto addOne = user.importFunction<int32_t(int32_t)>("explain.library", "add_one");
+	user.registerFunction<val<int32_t>(val<int32_t>)>(
+	    "f", [addOne](val<int32_t> x) { return addOne(invoke(explainNative, x)); });
+	const auto report = user.compile().explain();
+	CHECK(report.importedModules == std::vector<std::string> {"explain.library"});
+	CHECK(contains(report.toString(), "imports = explain.library\n"));
+	REQUIRE_FALSE(report.persistability.details.empty()); // the address of explainNative
+	CHECK(contains(report.persistability.details.front(), "pointer.processLocal"));
+	CHECK(contains(report.toString(), "\n  " + report.persistability.details.front() + "\n"));
 }
 
 TEST_CASE("Explain - a tiered module shows the promotion", "[explain]") {

@@ -40,6 +40,33 @@ TEST_CASE("Every reference dump belongs to a program") {
 
 #ifdef ENABLE_TRACING
 
+// How the tracer explores the paths of a function is not visible in what the function computes. Every operation is
+// also met by a pass that is over, by one that replays, and by one that goes on after a merge.
+TEST_CASE("Programs do not depend on how their paths are explored", "[program]") {
+	const auto category = GENERATE(as<std::string>(), "bool-tests", "control-flow-tests", "enum-tests",
+	                               "expression-tests", "function-ptr-tests", "loop-tests", "memory-intrinsic-tests",
+	                               "nautilus-function-call-tests", "nir-trace", "path-explosion-tests", "pointer-tests",
+	                               "region-tests", "runtime-call-tests", "static-loop-tests", "value-tracing-tests");
+	// (what "checkRefAttribute" counts is the only thing that differs on mlir)
+	const auto backends = availableBackends({"tbc", "asmjit", "cpp"});
+	if (backends.empty()) {
+		SKIP("no compilation backend available");
+	}
+	CAPTURE(category);
+	SECTION("a pass ends at its first merge") {
+		auto engine = makeEngine(
+		    backends.front(), [](engine::Options& options) { options.setOption("tracing.continueAfterMerge", false); });
+		checkProgramsOn(category, engine);
+	}
+	SECTION("a pass that is over leaves the function") {
+		auto engine = makeEngine(backends.front(), [](engine::Options& options) {
+			options.setOption("tracing.unwindPausedPasses", true);
+			options.setOption("tracing.continueAfterMerge", false);
+		});
+		checkProgramsOn(category, engine);
+	}
+}
+
 namespace {
 
 /// The tab-separated lines of a file, without comments.

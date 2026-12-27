@@ -748,6 +748,14 @@ val<int64_t> cfReturnNothingForValue(val<int64_t> x) {
 	If(x > 0, [&] { Return(); });
 	return x;
 }
+val<int64_t> cfContinueOutsideLoop(val<int64_t> x) {
+	If(x > 0, [&] { Continue(); });
+	return x;
+}
+val<int64_t> cfBreakInCondition(val<int64_t> x) {
+	While([&]() -> val<bool> { Break(); }, [&] { x = x + 1; });
+	return x;
+}
 val<uint8_t> cfReturnOtherSign(val<int64_t> x) {
 	If(x > 0, [&] { Return(val<int8_t>(static_cast<int8_t>(-1))); });
 	return val<uint8_t>(static_cast<uint8_t>(1));
@@ -806,8 +814,19 @@ TEST_CASE("Explicit control flow: an exit without a place to go is an error", "[
 			           StartsWith("NAUT-T005") && file &&
 			               ContainsSubstring("Return() of nothing in a function that returns an i64"));
 			CHECK_THAT(exitError(name, cfReturnOtherSign), StartsWith("NAUT-T005") && file);
+			CHECK_THAT(exitError(name, cfContinueOutsideLoop),
+			           StartsWith("NAUT-T005") && ContainsSubstring("Continue() outside of an explicit loop"));
+			CHECK_THAT(exitError(name, cfBreakInCondition),
+			           StartsWith("NAUT-T005") && ContainsSubstring("Break()") && ContainsSubstring("loop"));
 		}
 	}
+}
+
+TEST_CASE("Explicit control flow: Return needs a function that the engine runs", "[explicit-control-flow]") {
+	using Catch::Matchers::ContainsSubstring;
+	CHECK_THROWS_WITH(Return(val<int64_t>(1)), ContainsSubstring("NAUT-T005 invalid exit at") &&
+	                                               ContainsSubstring("ExplicitControlFlowTest.cpp:") &&
+	                                               ContainsSubstring("outside of a function that the engine runs"));
 }
 
 TEST_CASE("Explicit control flow: an engine works on after an exit failed", "[explicit-control-flow]") {

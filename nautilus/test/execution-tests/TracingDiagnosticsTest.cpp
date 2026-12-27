@@ -28,6 +28,9 @@ TEST_CASE("Diagnostics: the text and the JSON form", "[diagnostics]") {
 	      "constant\",\"hint\":\"use static_val\",\"file\":\"Query.cpp\",\"line\":42,\"function\":\"f\"}");
 	tracing::TracingDiagnostic unlocated {"NAUT-T002", "path explosion", "m", "", {}, 0, {}};
 	CHECK(unlocated.toText() == "NAUT-T002 path explosion at <unknown location>: m");
+	tracing::TracingDiagnostic special {"c", "t", "a\tb\nc\x01", "", "C:\\q.cpp", 1, {}};
+	CHECK(special.toJson() == R"({"code":"c","title":"t","message":"a\tb\nc\u0001","hint":"","file":"C:\\q.cpp",)"
+	                          R"("line":1,"function":""})");
 }
 
 namespace {
@@ -360,6 +363,40 @@ TEST_CASE("Diagnostics: a native ?: that initializes a val is accepted", "[diagn
 		}
 		return s;
 	});
+}
+
+namespace {
+
+/// Adds 1 in @p depth nested C++ calls. An operation is identified by its call stack, which holds 256 frames.
+[[gnu::noinline]] val<int64_t> addNested(val<int64_t> x, int depth) {
+	if (depth == 0) {
+		return x + 1;
+	}
+	val<int64_t> result = addNested(x, depth - 1);
+	return result;
+}
+
+/// @p before operations, so that the recorder of the call stacks caches them, and one in a deep call.
+template <int Before, int Depth>
+val<int64_t> addDeep(val<int64_t> x) {
+	val<int64_t> sum = x;
+	for (static_val<int> i = 0; i < Before; ++i) {
+		sum = sum * 3;
+	}
+	return addNested(sum, Depth);
+}
+
+} // namespace
+
+TEST_CASE("Diagnostics: an operation in too many nested calls", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	CHECK(compileError(addDeep<0, 300>, {}).find("Stack is too deep") != std::string::npos);
+	CHECK(compileError(addDeep<200, 300>, {}).find("Stack is too deep") != std::string::npos);
+	auto engine = testing::makeEngine(nirBackend());
+	CHECK(engine.registerFunction(addDeep<0, 100>)(41) == 42);
+	CHECK(engine.registerFunction(addDeep<2, 100>)(5) == 46);
 }
 
 TEST_CASE("Diagnostics: engine.diagnostics=json writes the error as it is raised", "[diagnostics]") {

@@ -247,6 +247,59 @@ TEST_CASE("Registry - the import graph is acyclic") {
 	}
 }
 
+TEST_CASE("Registry - a module that takes a released name cannot import what imported it") {
+	auto registry = std::make_shared<ModuleRegistry>();
+	auto first = registry->begin("a");
+	auto firstState = stateOf(reinterpret_cast<void*>(&entryA));
+	first->publish(firstState, {ExportInfo {"hash", i64ToI64, 0}});
+	auto user = registry->begin("b");
+	user->link(std::vector {importOf("a")});
+	auto userState = stateOf(reinterpret_cast<void*>(&entryB));
+	user->publish(userState, {ExportInfo {"hash", i64ToI64, 0}});
+	CHECK(user->exports().size() == 1);
+
+	first->release();
+	CHECK(first->stage() == ModuleStage::Released);
+	CHECK(first->exports().empty());
+	CHECK_THROWS_WITH(first->link({}),
+	                  Catch::Matchers::ContainsSubstring("module 'a' cannot be linked: it is released"));
+	auto second = registry->begin("a");
+	CHECK_THROWS_WITH(
+	    second->link(std::vector {importOf("b")}),
+	    Catch::Matchers::ContainsSubstring("cycle, module 'b' imports 'a', directly or through other modules"));
+	CHECK(second->stage() == ModuleStage::Built);
+}
+
+TEST_CASE("Registry - linking is rejected for an exporter without code") {
+	/// As the executable of a backend that did not compile the function.
+	class WithoutFunction : public FakeExecutable {
+	public:
+		WithoutFunction() : FakeExecutable(nullptr) {
+		}
+		void* getInvocableFunctionPtr(const std::string& name) override {
+			throw RuntimeException("no function " + name);
+		}
+	};
+	auto registry = std::make_shared<ModuleRegistry>();
+	auto state = std::make_shared<ModuleState>();
+	SECTION("it runs interpreted") {
+	}
+	SECTION("the executable has no pointer for the function") {
+		state->executable = std::make_shared<FakeExecutable>(nullptr);
+	}
+	SECTION("the executable does not know the function") {
+		state->executable = std::make_shared<WithoutFunction>();
+	}
+	auto exporter = registry->begin("lib.math");
+	exporter->publish(state, {ExportInfo {"hash", i64ToI64, 0}});
+	auto importer = registry->begin("nes.q");
+	CHECK_THROWS_WITH(importer->link(std::vector {importOf("lib.math")}),
+	                  Catch::Matchers::ContainsSubstring("module 'lib.math' has no native entry point for it yet"));
+	// once there is code, the same import links
+	state->executable = std::make_shared<FakeExecutable>(reinterpret_cast<void*>(&entryA));
+	CHECK(importer->link(std::vector {importOf("lib.math")})->slots.load(0) == reinterpret_cast<void*>(&entryA));
+}
+
 TEST_CASE("Registry - a promotion of the exporter is seen by the importer") {
 	auto registry = std::make_shared<ModuleRegistry>();
 	auto exporter = compiledModule(*registry, "lib.math", reinterpret_cast<void*>(&entryA));
@@ -300,6 +353,19 @@ TEST_CASE("Registry - a promotion that races with the link is not lost") {
 	for (const auto& [handle, link] : importers) {
 		REQUIRE(link->slots.load(0) == reinterpret_cast<void*>(&entryB));
 	}
+}
+
+TEST_CASE("Registry - a promotion skips the importers that are gone") {
+	auto registry = std::make_shared<ModuleRegistry>();
+	auto exporter = compiledModule(*registry, "lib.math", reinterpret_cast<void*>(&entryA));
+	auto kept = registry->begin("kept"), dropped = registry->begin("dropped");
+	const auto link = kept->link(std::vector {importOf("lib.math")});
+	const std::weak_ptr<const ImportLink> gone = dropped->link(std::vector {importOf("lib.math")});
+	dropped.reset();
+	REQUIRE(gone.expired());
+	exporter->executable = std::make_shared<FakeExecutable>(reinterpret_cast<void*>(&entryB));
+	exporter->version.fetch_add(1, std::memory_order_release);
+	CHECK(link->slots.load(0) == reinterpret_cast<void*>(&entryB));
 }
 
 TEST_CASE("Registry - slots are read while they are published") {

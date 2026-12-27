@@ -155,9 +155,9 @@ inline Inst& inst(Module& m, Op op, uint32_t f = 0) {
 	throw std::logic_error("no such instruction");
 }
 
-/// The module is valid, and after `corrupt` the verifier reports code `c`.
+/// The module is valid, and after `corrupt` the verifier reports code `c`, in a diagnostic that contains `message`.
 template <class F>
-void negative(DiagCode c, F corrupt) {
+void negative(DiagCode c, F corrupt, std::string_view message = {}) {
 	auto m = validModule();
 	{
 		auto d = verify(m);
@@ -176,7 +176,101 @@ void negative(DiagCode c, F corrupt) {
 		all += x.str() + "\n";
 	}
 	INFO(all);
-	REQUIRE(has(d, c));
+	REQUIRE(std::any_of(d.begin(), d.end(),
+	                    [&](auto& x) { return x.code == c && x.str().find(message) != std::string::npos; }));
 }
+
+/// What the calls and the address operations of `m` refer to, by content: the tables of a module that was put together
+/// from several are numbered anew. One line per operation, in order.
+inline std::string references(const Module& m) {
+	const auto pointer = [&](uint32_t p) {
+		return p == NONE ? std::string("none") : std::string(m.name(m.pointers.at(p).nameId));
+	};
+	const auto callee = [&](uint32_t c) -> std::string {
+		const auto& record = m.callees.at(c);
+		switch (static_cast<CalleeKind>(record.kind)) {
+		case CalleeKind::Internal:
+			return "@" + std::string(m.name(m.functions.at(record.target).nameId));
+		case CalleeKind::External:
+			return pointer(record.target);
+		case CalleeKind::Intrinsic:
+			return "intrinsic " + std::string(m.name(m.extensions.at(record.target).nameId));
+		default:
+			return "import";
+		}
+	};
+	std::string text;
+	for (const auto& i : m.insts) {
+		switch (static_cast<Op>(i.op)) {
+		case Op::Call:
+			text += "call " + callee(i.a) + " thunk " + pointer(m.extra.at(i.c + 2 + m.extra.at(i.c))) + "\n";
+			break;
+		case Op::CallIndirect:
+			text += "call.indirect thunk " + pointer(m.extra.at(i.c + 2 + m.extra.at(i.c))) + "\n";
+			break;
+		case Op::FuncAddr:
+			text += "funcaddr " + callee(i.a) + "\n";
+			break;
+		case Op::DataAddr:
+			text += "data " + std::to_string(std::to_integer<int>(m.dataBytes.at(m.data.at(i.a).byteOffset))) + "\n";
+			break;
+		case Op::PtrConst:
+			text += "ptr " + pointer(i.a) + "\n";
+			break;
+		default:
+			break;
+		}
+	}
+	return text;
+}
+
+/// A module that exports `lib.twice`, whose body refers to every kind of table entry, and one that calls it and has
+/// entries of its own in front.
+inline const char* const exporterWithReferences = R"(nir 1.0
+module "lib"
+pointer #p0 = callee symbol "may_throw"
+pointer #p1 = thunk symbol "may_throw$thunk"
+pointer #p2 = thunk symbol "indirect$thunk"
+pointer #p3 = address symbol "table"
+data #d0 align 8 = x"2a00000000000000"
+callee #c0 = external #p0 : (i64) -> i64
+callee #c1 = internal @helper : (i64) -> i64
+callee #c2 = intrinsic core.memmove : (ptr, ptr, i64) -> ptr
+
+func export @twice : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = call #c0(%0) unwind caller thunk #p1
+  %2 = funcaddr #c1
+  %3 = call.indirect %2(%1) : (i64) -> i64 unwind caller thunk #p2
+  %4 = data.addr #d0
+  %5 = ptr.const #p3
+  %6 = call #c2(%5, %4, 8:i64) unwind caller
+  %7 = load %6 : i64
+  %8 = add %3, %7
+  ret %8
+}
+func @helper : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = add %0, 7:i64
+  ret %1
+}
+)";
+inline const char* const importerWithReferences = R"(nir 1.0
+module "app"
+import #i0 = "lib" :: "twice" : (i64) -> i64
+pointer #p0 = address symbol "own"
+data #d0 align 8 = x"0100000000000000"
+callee #c0 = intrinsic core.memcpy : (ptr, ptr, i64) -> ptr
+callee #c1 = imported #i0 : (i64) -> i64
+
+func export @run : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = data.addr #d0
+  %2 = ptr.const #p0
+  %3 = call #c0(%2, %1, 8:i64) unwind caller
+  %4 = call #c1(%0) unwind caller
+  ret %4
+}
+)";
 
 } // namespace nautilus::nir::test

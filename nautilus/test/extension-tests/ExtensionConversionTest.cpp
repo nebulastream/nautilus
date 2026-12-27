@@ -2,6 +2,7 @@
 // have (13-nir-spec.md §8.4).
 #include "nautilus/conversion/Conversion.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
+#include "nautilus/nir/Eligibility.hpp"
 #include "nautilus/nir/Image.hpp"
 #include "nautilus/nir/ImageLoader.hpp"
 #include "nautilus/nir/Parser.hpp"
@@ -13,6 +14,7 @@
 namespace nautilus::ext {
 struct ExtensionRegistryTestAccess {
 	static void reset();
+	static void thaw();
 };
 } // namespace nautilus::ext
 
@@ -185,6 +187,71 @@ TEST_CASE("the conversion folds with the hook of an operation", "[conversion][ex
 	INFO(through);
 	CHECK(count(through, "test.") == 0);
 	CHECK(count(through, "ret %0") == 1);
+}
+
+TEST_CASE("the hook folds again once the variable of a loop turns out to have one value", "[conversion][extension]") {
+	Fixture fixture;
+	// %2 is assigned what it holds, so that only the end of the loop shows that it is the splat of %0
+	const auto text = converted("func export pressa @f : (i64) -> i64 {\n"
+	                            "^b0(%0: i64):\n"
+	                            "  %1 = test.splat %0 : !test.wide\n"
+	                            "  %2 = var %1\n"
+	                            "  %3 = var 0:i64\n"
+	                            "  %4 = var 0:i64\n"
+	                            "  [5] br ^b1\n"
+	                            "^b1:\n"
+	                            "  %6 = cmp.lt.s %3, %0\n"
+	                            "  [7] condbr %6, ^b2, ^b3\n"
+	                            "^b2:\n"
+	                            "  %8 = test.low %2 : i64\n"
+	                            "  %9 = add %4, %8\n"
+	                            "  [10] assign %4, %9\n"
+	                            "  %11 = var %2\n"
+	                            "  [12] assign %2, %11\n"
+	                            "  %13 = add %3, 1:i64\n"
+	                            "  [14] assign %3, %13\n"
+	                            "  [15] br ^b1\n"
+	                            "^b3:\n"
+	                            "  [16] ret %4\n"
+	                            "}\n");
+	INFO(text);
+	CHECK(count(text, "test.") == 0);
+}
+
+TEST_CASE("what a plugin does not call portable keeps a module out of an image for others", "[artifact][extension]") {
+	const auto reason = [](bool typeIsPortable, bool opIsPortable, const std::string& body) {
+		ExtensionRegistryTestAccess::reset();
+		auto& registry = ExtensionRegistry::instance();
+		TypeInfo type;
+		type.name = "test.wide";
+		type.size = type.align = 16;
+		type.portable = typeIsPortable;
+		registry.registerType(type);
+		ExtOpInfo op;
+		op.name = "test.op";
+		op.portable = opIsPortable;
+		op.shape.a = FieldKind::Value;
+		op.sig.operands = 1;
+		op.sig.result = TypeId::I64;
+		op.expand = [](ExpandContext&) {
+		};
+		registry.registerOp(op);
+		auto parsed = parse("nir 1.0\nfunc export @f : (i64) -> i64 {\n^b0(%0: i64):\n" + body + "}\n");
+		INFO((parsed.error ? parsed.error->str() : std::string()));
+		REQUIRE(parsed.ok());
+		// a process asks once whether anything registered is not portable, and keeps the answer from the freeze on
+		ExtensionRegistryTestAccess::thaw();
+		return scanEligibility(*parsed.module).reason();
+	};
+	const std::string constant = "  %1 = test.op x\"01000000000000000200000000000000\":!test.wide : i64\n  ret %1\n";
+	const std::string operation = "  %1 = test.op %0 : i64\n  ret %1\n";
+	const std::string plain = "  ret %0\n";
+	CHECK(reason(true, true, constant).empty());
+	CHECK(reason(false, true, constant) == "extension.nonPortable");
+	CHECK(reason(true, false, operation) == "extension.nonPortable");
+	// what is registered but not used does not matter
+	CHECK(reason(false, false, plain).empty());
+	CHECK(reason(false, true, operation).empty());
 }
 
 TEST_CASE("a pure operation that reads memory is not merged across a store", "[conversion][extension]") {

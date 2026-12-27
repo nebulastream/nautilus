@@ -217,6 +217,11 @@ TEST_CASE("CompilationStatistics: NAUTILUS_STATISTICS_FILE receives one JSON lin
 	REQUIRE(line == reported);
 	REQUIRE(line.find("\"compilation.totalMs\":") != std::string::npos);
 	REQUIRE_FALSE(std::getline(in, line));
+
+	// a file that cannot be written does not fail the compile
+	const EnvironmentGuard guard((directory.path() + "/missing/statistics.jsonl").c_str());
+	NautilusEngine engine(options);
+	REQUIRE(engine.registerFunction(statsAddOne)(1) == 2);
 }
 
 TEST_CASE("CompilationStatistics: a deferred group is filled when the statistics are read") {

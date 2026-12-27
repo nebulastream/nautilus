@@ -1,1 +1,1 @@
-nautilus_add_test(nautilus-common-tests SOURCES ExceptionTransportTest.cpp)
+nautilus_add_test(nautilus-common-tests SOURCES ExceptionTransportTest.cpp SymbolsTest.cpp)

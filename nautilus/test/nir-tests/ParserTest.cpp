@@ -233,3 +233,115 @@ TEST_CASE("comments and whitespace are insignificant", "[nir][parser]") {
 	auto r = parseOk("nir 1.0 ; header\nmodule \"m\"\n\nfunc @f : () -> void { ^b0: ret } ; done\n");
 	REQUIRE(print(*r.module) == "nir 1.0\nmodule \"m\"\n\nfunc @f : () -> void {\n^b0:\n  ret\n}\n");
 }
+
+namespace {
+
+/// The error of a text as `NIR-P002 at 3:7: message`, empty if there is none.
+std::string messageOf(const std::string& text) {
+	auto r = parse(text);
+	return r.error ? r.error->str() : std::string();
+}
+
+struct Rejected {
+	const char* text;
+	const char* error; ///< with the place: line and column of the token that is wrong
+};
+
+} // namespace
+
+TEST_CASE("a lexical error names its place and its reason", "[nir][parser]") {
+	const auto& [text, error] = GENERATE(values<Rejected>({
+	    {"nir 1.0\ncallee #c = external", "NIR-P001 at 2:8: a decimal number is expected"},
+	    {"nir 1.0\ncallee #c4294967296", "NIR-P001 at 2:8: number out of range"},
+	    {"nir 1.0\ncallee #x0", "NIR-P001 at 2:8: unknown reference kind"},
+	    {"nir 1.0\ndata #d0 align 1 = x\"0g\"", "NIR-P001 at 2:20: bytes contain a character that is not a hex digit"},
+	    {"nir 1.0\nfunc @1", "NIR-P001 at 2:6: a function name is expected after @"},
+	    {"nir 1.0\nbinding #b0 = \"b\" : !simd.vec<i32,4", "NIR-P001 at 2:21: an unterminated extension type"},
+	    {"nir 1.0\nbinding #b0 = \"b\" : !simd.vec<i32, 4>", "NIR-P001 at 2:21: an unterminated extension type"},
+	    {"nir 1.0\nret nan(0x1", "NIR-P001 at 2:5: unterminated nan literal"},
+	    {"nir 1.0\nret nan(0x1)", "NIR-P001 at 2:5: a literal needs a type"},
+	    {"nir 1.0\nret -nan(0x1", "NIR-P001 at 2:5: unterminated nan literal"},
+	    {"nir 1.0\nret -nan(0x1)", "NIR-P001 at 2:5: a literal needs a type: -nan(0x1):type"},
+	    {"nir 1.0\nret -inf", "NIR-P001 at 2:5: a literal needs a type: -inf:type"},
+	}));
+	CAPTURE(text);
+	CHECK(messageOf(text) == error);
+}
+
+TEST_CASE("an error in a declaration names its place and its reason", "[nir][parser]") {
+	const auto& [declaration, error] = GENERATE(values<Rejected>({
+	    {"module 1", "NIR-P002 at 2:8: a string is expected"},
+	    {"region #r0", "NIR-P002 at 2:1: 'region' is not a declaration (debug locations and regions come later)"},
+	    {"import #i0 = 7", "NIR-P002 at 2:14: a string is expected"},
+	    {"import 0 = \"m\"", "NIR-P002 at 2:8: a #iN reference is expected"},
+	    {"pointer #c0 = callee local 1", "NIR-P002 at 2:9: a #pN reference is expected"},
+	    {"pointer #p0 = function local 1", "NIR-P002 at 2:15: a pointer kind is expected"},
+	    {"pointer #p0 = callee global 1", "NIR-P002 at 2:22: local, symbol or image is expected"},
+	    {"pointer #p0 = callee local \"f\"", "NIR-P002 at 2:28: a number is expected"},
+	    {"pointer #p0 = callee local 1.5", "NIR-P002 at 2:28: an unsigned integer is expected"},
+	    {"pointer #p0 = callee image \"id\" 4", "NIR-P002 at 2:33: '+' is expected"},
+	    {"binding #b0 = \"b\" : i7 size 8 align 8", "NIR-P002 at 2:21: a type is expected"},
+	    {"binding #b0 = \"b\" : i64 align 8", "NIR-P002 at 2:25: 'size' is expected"},
+	    {"data #d0 align 1 = \"00\"", "NIR-P002 at 2:20: bytes are expected"},
+	    {"data #d0 align 3 = x\"00\"", "NIR-P002 at 2:1: the alignment of a data object is a power of two up to 4096"},
+	    {"data #d0 align 8192 = x\"00\"",
+	     "NIR-P002 at 2:1: the alignment of a data object is a power of two up to 4096"},
+	    {"callee #c0 = internal \"f\" : () -> void", "NIR-P002 at 2:23: a function name is expected"},
+	    {"callee #c0 = external #c0 : () -> void", "NIR-P002 at 2:23: a #pN reference is expected"},
+	    {"callee #c0 = indirect #p0 : () -> void",
+	     "NIR-P002 at 2:14: internal, external, imported or intrinsic is expected"},
+	    {"pointer #p0 = callee local 1\ncallee #c0 = external #p0 : () -> void attrs(pure)",
+	     "NIR-P002 at 3:46: an attribute name is expected"},
+	    {"callee #c0 = imported #i2 : () -> void", "NIR-P003 at 2:23: the import #i2 is not declared"},
+	}));
+	CAPTURE(declaration);
+	CHECK(messageOf(std::string("nir 1.0\n") + declaration) == error);
+}
+
+TEST_CASE("an error in a function names its place and its reason", "[nir][parser]") {
+	const auto& [function, error] = GENERATE(values<Rejected>({
+	    {"func f : () -> void {\n^b0:\n  ret\n}", "NIR-P002 at 2:6: a function name is expected"},
+	    {"func @f : () -> void {\n^b0:\n  ret\n}\nmodule \"late\"",
+	     "NIR-P002 at 6:1: a declaration or function is expected"},
+	    {"func @f : () -> void {\n^b0(x):\n  ret\n}", "NIR-P002 at 3:5: a block argument is %N: type"},
+	    {"func pressa @f : () -> void {\n^b0:\n  [0] br ^b1\n^b1(%1: i64):\n  [2] ret\n}",
+	     "NIR-P002 at 5:5: only block ^b0 of a pre-SSA function has arguments (the parameters)"},
+	    {"func pressa @f : () -> void {\n^b0:\n  [x] ret\n}", "NIR-P002 at 4:4: an instruction id is expected"},
+	    {"func @f : () -> void {\n^b0:\n  7\n}", "NIR-P002 at 4:3: an instruction is expected"},
+	    // a value that nothing defines, in a function that is complete otherwise
+	    {"func @f : (i64) -> i64 {\n^b0(%0: i64):\n  %1 = select true:bool, %0, %9\n  ret %1\n}",
+	     "NIR-P003 at 4:30: %9 is not defined"},
+	}));
+	CAPTURE(function);
+	CHECK(messageOf(std::string("nir 1.0\n") + function) == error);
+}
+
+TEST_CASE("an error in an instruction names its place and its reason", "[nir][parser]") {
+	// the instruction is line 4 and begins in column 3; %0 is an i64
+	const auto& [instruction, error] = GENERATE(values<Rejected>({
+	    {"add %0, 1:i64", "NIR-P002 at 4:3: an instruction with a result is written %N = ..."},
+	    {"[1] add %0, 1:i64", "NIR-P002 at 4:7: an instruction with a result is written %N = ..."},
+	    {"%1 = store %0, 1:i64", "NIR-P002 at 4:8: an instruction without a result has no %N ="},
+	    {"%1 = add %0 1:i64", "NIR-P002 at 4:15: ',' is expected"},
+	    {"%1 = add %0, ^b0", "NIR-P002 at 4:16: an operand (%N or a constant) is expected"},
+	    {"%1 = add %0, 1:i7", "NIR-P002 at 4:16: unknown constant type 'i7'"},
+	    {"%1 = add %0, 1:void", "NIR-P002 at 4:16: unknown constant type 'void'"},
+	    {"%1 = add %0, 1:!no.such", "NIR-P002 at 4:16: unknown constant type '!no.such'"},
+	    {"%1 = add 1..5:f64, 1:f64", "NIR-P006 at 4:12: not a float literal: 1..5"},
+	    {"%1 = add 1..5:f32, 1:f32", "NIR-P006 at 4:12: not a float literal: 1..5"},
+	    {"%1 = cmp.above %0, %0", "NIR-P002 at 4:8: unknown comparison predicate"},
+	    {"%1 = cmp.lt.x %0, %0", "NIR-P002 at 4:8: a comparison suffix is .s or .u"},
+	    {"%1 = cast.widen %0 : i64", "NIR-P002 at 4:8: unknown cast kind"},
+	    {"%1 = load %0 : i64 align 3", "NIR-P002 at 4:28: an alignment is a power of two from 1 to 4096"},
+	    {"%1 = load %0 : i64 align 8192", "NIR-P002 at 4:28: an alignment is a power of two from 1 to 4096"},
+	    {"assign 1:i64, %0", "NIR-P002 at 4:10: a variable (%N) is expected"},
+	    {"assign %7, %0", "NIR-P003 at 4:10: %7 is not defined"},
+	    {"br 0", "NIR-P002 at 4:6: a block reference is expected"},
+	    {"condbr true:bool, ^b0, ^b0 prob x", "NIR-P002 at 4:35: a probability is expected"},
+	    {"condbr true:bool, ^b0, ^b0 prob 1.5", "NIR-P006 at 4:35: a probability fraction is in [0, 1]"},
+	    {"jump ^b0", "NIR-P002 at 4:3: unknown instruction 'jump'"},
+	}));
+	CAPTURE(instruction);
+	CHECK(messageOf(std::string("nir 1.0\nfunc @f : (i64) -> void {\n^b0(%0: i64):\n  ") + instruction +
+	                "\n  ret\n}\n") == error);
+}

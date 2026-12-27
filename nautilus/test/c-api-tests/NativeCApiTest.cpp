@@ -381,6 +381,46 @@ TEST_CASE("C API: guarantees of native functions and probabilities", "[c-api]") 
 	CHECK_FALSE(nautilus_has_intrinsic(str("core.missing")));
 }
 
+TEST_CASE("C API: a native function that only reads or only writes", "[c-api]") {
+	static int reads = 0;
+	const auto load = +[](const int64_t* x) -> int64_t {
+		++reads;
+		return *x;
+	};
+	const auto store = +[](int64_t* x) {
+		*x = 20;
+	};
+	const Module module(nautilus_module_create());
+	const auto f = addFunction(module, "f", I64, {PTR});
+	const auto x = nautilus_build_param(f, 0);
+	const auto read = [&] {
+		return nautilus_build_call_native_guaranteed(f, reinterpret_cast<NautilusFunctionPointer>(load),
+		                                             NAUTILUS_GUARANTEE_READ_ONLY, I64, &x, 1);
+	};
+	const auto first = read(), again = read();
+	nautilus_build_call_native_guaranteed(f, reinterpret_cast<NautilusFunctionPointer>(store),
+	                                      NAUTILUS_GUARANTEE_WRITE_ONLY | NAUTILUS_GUARANTEE_ARGUMENT_MEMORY_ONLY,
+	                                      NAUTILUS_TYPE_VOID, &x, 1);
+	const auto sum = nautilus_build_binary(f, NAUTILUS_OP_ADD, first, again);
+	nautilus_build_return(f, nautilus_build_binary(f, NAUTILUS_OP_ADD, sum, read()));
+	INFO(lastError());
+	REQUIRE(nautilus_function_finish(f) == NAUTILUS_OK);
+	for (const auto* backend : backends()) {
+		DYNAMIC_SECTION(backend) {
+			const auto executable = compile(engineFor(backend), module);
+			int64_t memory = 1;
+			reads = 0;
+			NautilusScalar argument {}, result {};
+			argument.type = PTR;
+			argument.as.ptr = &memory;
+			REQUIRE(nautilus_executable_call(executable.get(), str("f"), &argument, 1, &result) == NAUTILUS_OK);
+			CHECK(result.as.i64 == 1 + 1 + 20); // the write is between the reads
+			CHECK(memory == 20);
+			CHECK(reads == 2); // the first two are one
+		}
+	}
+}
+
 TEST_CASE("C API: functions of other modules", "[c-api]") {
 	const Module library(nautilus_module_create());
 	REQUIRE(nautilus_module_set_name(library.get(), str("library")) == NAUTILUS_OK);

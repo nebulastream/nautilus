@@ -1,6 +1,7 @@
 #include "CApiPrograms.h"
 #include "CApiTestUtil.hpp"
 #include "PairLowering.hpp"
+#include "nautilus/ModuleImage.hpp"
 #include "nautilus/c/image.h"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
@@ -180,6 +181,15 @@ const PairExtension pairExtension = [] {
 	pair.add = operation("captest.add_pair", reinterpret_cast<void*>(&addPair), pair.type, {pair.type, pair.type});
 	pair.sum = operation("captest.sum_pair", reinterpret_cast<void*>(&sumPair), word, {pair.type});
 	pair.sumAll = operation("captest.sum_all", reinterpret_cast<void*>(&sumAll), word, {word, word, word});
+	ext::ExtOpInfo immediate;
+	immediate.name = "captest.with_immediate";
+	immediate.shape.a = ext::FieldKind::Value;
+	immediate.shape.b = ext::FieldKind::Imm;
+	immediate.sig.operands = 1;
+	immediate.sig.result = word;
+	immediate.expand = [](ext::ExpandContext&) {
+	};
+	registry.registerOp(immediate);
 #ifdef ENABLE_MLIR_BACKEND
 	registerPairLowering(pair);
 #endif
@@ -594,6 +604,13 @@ TEST_CASE("C API: extension operations at the SSA level", "[c-api][ir]") {
 		      nautilus_ir_build_extension(f, str("captest.unknown"), I64, 0, nullptr, 0);
 	      }) != NAUTILUS_OK);
 
+	// the functions of the C API have values only
+	CHECK(finishWith([&](NautilusIrModuleRef, NautilusIrBuilderRef f) {
+		      const auto x = param(f, 0);
+		      nautilus_ir_build_extension(f, str("captest.with_immediate"), I64, 0, &x, 1);
+	      }) == NAUTILUS_ERROR_UNAVAILABLE);
+	CHECK(lastError().find("immediate") != std::string::npos);
+
 	const IrModule parsed(nautilus_ir_parse(str("nir 1.0\n"
 	                                            "func export @g : (i64) -> i64 {\n"
 	                                            "^b0(%0: i64):\n"
@@ -606,6 +623,29 @@ TEST_CASE("C API: extension operations at the SSA level", "[c-api][ir]") {
 	CHECK(text(nautilus_ir_symbol_name(parsed.get(), pair)) == "captest.make_pair");
 	CHECK(nautilus_ir_value_type(parsed.get(), pair) == nautilus_ir_extension_type(str("captest.pair")));
 }
+
+#if defined(ENABLE_COMPILER)
+TEST_CASE("C API: an image names the types and operations of plugins", "[c-api][ir]") {
+	const auto pair = nautilus_ir_extension_type(str("captest.pair"));
+	const IrModule module(nautilus_ir_module_create());
+	const auto b = add(module, "make", pair, {I64, I64}, 0, NAUTILUS_LINKAGE_INTERNAL);
+	const NautilusIrValue operands[] = {param(b, 0), param(b, 1)};
+	nautilus_ir_build_ret(b, nautilus_ir_build_extension(b, str("captest.make_pair"), pair, 0, operands, 2));
+	const auto caller = add(module, "same", I64, {I64});
+	const NautilusIrValue both[] = {param(caller, 0), param(caller, 0)};
+	nautilus_ir_build_call(caller, nautilus_ir_callee_internal(module.get(), b), both, 2, NOWHERE);
+	nautilus_ir_build_ret(caller, both[0]);
+	const auto status = nautilus_ir_module_finish(module.get());
+	INFO(lastError());
+	REQUIRE(status == NAUTILUS_OK);
+	const auto info = inspectModule(save(module));
+	const auto text = info.toString();
+	CAPTURE(text);
+	CHECK(text.find("function make: captest.pair@1 (i64, i64)\n") != std::string::npos);
+	CHECK(text.find("\nextension captest.pair@1\n") != std::string::npos);
+	CHECK(text.find("\nextension captest.make_pair@1\n") != std::string::npos);
+}
+#endif
 
 TEST_CASE("C API: values of a type of a plugin", "[c-api][ir]") {
 	const auto pair = nautilus_ir_extension_type(str("captest.pair"));
@@ -763,6 +803,60 @@ TEST_CASE("C API: mistakes with a type of a plugin", "[c-api][ir]") {
 	}
 }
 
+TEST_CASE("C API: addresses and booleans at the SSA level", "[c-api][ir]") {
+	static int64_t memory = 0;
+	const IrModule module(nautilus_ir_module_create());
+	const auto pick = add(module, "pick", PTR, {I64});
+	const NautilusIrValue choice[] = {
+	    nautilus_ir_build_compare(pick, NAUTILUS_IR_CMP_EQ, param(pick, 0), nautilus_ir_const_int(pick, I64, 0)),
+	    nautilus_ir_build_pointer(pick, nautilus_ir_address(nullptr)),
+	    nautilus_ir_build_pointer(pick, nautilus_ir_address(&memory))};
+	nautilus_ir_build_ret(pick, nautilus_ir_build_op(pick, NAUTILUS_IR_OP_SELECT, 0, choice, 3));
+	const auto isTrue = add(module, "isTrue", NAUTILUS_TYPE_BOOL, {});
+	nautilus_ir_build_ret(isTrue, nautilus_ir_const_bool(isTrue, true));
+	const auto isFalse = add(module, "isFalse", NAUTILUS_TYPE_BOOL, {});
+	nautilus_ir_build_ret(isFalse, nautilus_ir_const_bool(isFalse, false));
+	const auto named = add(module, "named", PTR, {});
+	nautilus_ir_build_ret(named, nautilus_ir_build_pointer(named, nautilus_ir_symbol(str("addOne"))));
+	REQUIRE(nautilus_ir_module_finish(module.get()) == NAUTILUS_OK);
+	CHECK(text(nautilus_ir_symbol_name(module.get(), find(module, "named", NAUTILUS_IR_OP_PTR_CONST))) == "addOne");
+	CHECK(text(nautilus_ir_symbol_name(module.get(), find(module, "pick", NAUTILUS_IR_OP_PTR_CONST))).empty());
+
+	const Options options(nautilus_options_create());
+	REQUIRE(nautilus_options_set_resolver(options.get(), findAddOne, nullptr) == NAUTILUS_OK);
+	for (const auto* backend : backends()) {
+		DYNAMIC_SECTION(backend) {
+			const Engine engine(nautilus_engine_create(withOption("engine.backend", backend).get()));
+			const Executable executable(nautilus_ir_compile(engine.get(), module.get(), options.get()));
+			INFO(lastError());
+			REQUIRE(executable != nullptr);
+			NautilusScalar result;
+			REQUIRE(call(executable, "pick", {nautilus_scalar_i64(0)}, result) == NAUTILUS_OK);
+			CHECK(result.as.ptr == nullptr);
+			REQUIRE(call(executable, "pick", {nautilus_scalar_i64(1)}, result) == NAUTILUS_OK);
+			CHECK(result.as.ptr == &memory);
+			REQUIRE(call(executable, "isTrue", {}, result) == NAUTILUS_OK);
+			CHECK(result.as.b);
+			REQUIRE(call(executable, "isFalse", {}, result) == NAUTILUS_OK);
+			CHECK_FALSE(result.as.b);
+			REQUIRE(call(executable, "named", {}, result) == NAUTILUS_OK);
+			CHECK(result.as.ptr == reinterpret_cast<void*>(&addOne));
+		}
+	}
+}
+
+TEST_CASE("C API: the hash of a module depends on the options that change the code", "[c-api][ir]") {
+	const auto module = buildPrograms();
+	const Options options(nautilus_options_create());
+	REQUIRE(nautilus_options_set_int(options.get(), str("tbc.stackSizeKb"), 512) == NAUTILUS_OK);
+	CHECK(hashOf(module, options.get()) == hashOf(module)); // it does not
+	REQUIRE(nautilus_options_set_int(options.get(), str("optimizationLevel"), 1) == NAUTILUS_OK);
+	const auto one = hashOf(module, options.get());
+	CHECK(one != hashOf(module));
+	REQUIRE(nautilus_options_set_int(options.get(), str("optimizationLevel"), 2) == NAUTILUS_OK);
+	CHECK(hashOf(module, options.get()) != one);
+}
+
 TEST_CASE("C API: names, bindings and other modules at the SSA level", "[c-api][ir]") {
 	int64_t factor = 5;
 	const Options options(nautilus_options_create());
@@ -825,6 +919,7 @@ TEST_CASE("C API: names, bindings and other modules at the SSA level", "[c-api][
 	REQUIRE(status == NAUTILUS_OK);
 	const auto call0 = find(user, "f", NAUTILUS_IR_OP_CALL);
 	CHECK(text(nautilus_ir_callee_module(user.get(), nautilus_ir_value_callee(user.get(), call0))) == "library");
+	CHECK(text(nautilus_ir_callee_name(user.get(), nautilus_ir_value_callee(user.get(), call0))) == "divide$call");
 	NautilusBytes bytes {};
 	CHECK(nautilus_ir_save(user.get(), nullptr, nullptr, &bytes) == NAUTILUS_ERROR_UNAVAILABLE);
 
