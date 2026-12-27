@@ -96,7 +96,7 @@ When the MLIR backend is active, calls such as `sqrt`, `sin`, `cos`, `pow`,
 `fma`, `floor`, `ceil`, `fabs`, `fmin`, `fmax`, `exp`, `log`, `copysign`, … are
 recognised by `MLIRMathIntrinsics` and lowered directly to the corresponding
 LLVM math intrinsics. Other backends invoke the libm thunks normally. The
-`llvm-ir-test` reference files under `plugins/std/test/intrinsic-ir/` show the
+reference files under `plugins/std/test/data/math/llvm-ir/` show the
 expected IR with and without intrinsic lowering for each function.
 
 ```cpp
@@ -331,10 +331,11 @@ from inside a traced function for debugging or simple output.
   is added. It contains:
   - `STDProxyTest.cpp` — exercises the C-stdlib wrappers
   - `StringTest.cpp`, `VectorTest.cpp`, `OstreamTest.cpp`, `AtomicTest.cpp`
-  - `BitIntrinsicExecutionTest.cpp` and `MemoryIntrinsicExecutionTest.cpp`
-  - `LLVMIRBitIntrinsicTest.cpp` and `LLVMIRCMathIntrinsicTest.cpp`, which
-    diff generated LLVM IR against the reference files in
-    `plugins/std/test/intrinsic-ir/` to verify intrinsic lowering.
+  - `BitIntrinsicTest.cpp` and `MathIntrinsicTest.cpp`, which run every
+    function on every backend and, with `ENABLE_LLVM_IR_TEST=ON`, diff the
+    generated LLVM IR against the reference files in
+    `plugins/std/test/data/` to verify intrinsic lowering
+  - `MemoryIntrinsicTest.cpp`
 
 ---
 
@@ -351,7 +352,8 @@ To extend the plugin with a new standard-library entry point:
 3. (Optional) If the operation should map to an LLVM intrinsic, add a matcher
    entry to the appropriate `MLIR*Intrinsics.cpp` file so the MLIR backend
    recognises the thunk and lowers it directly.
-4. Add execution tests under `plugins/std/test/`, and (for intrinsic-lowered
-   operations) reference IR under `plugins/std/test/intrinsic-ir/`.
+4. Add a `PROGRAM_TEST` under `plugins/std/test/`, and (for intrinsic-lowered
+   operations) reference IR under `plugins/std/test/data/`
+   (`nautilus/test/README.md`).
 5. Run `cmake --build . --target format` and the test suite before
    committing.

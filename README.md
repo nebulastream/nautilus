@@ -187,7 +187,7 @@ nautilus/
 │   └── compiler/
 │       ├── ir/           Control-flow graph, SSA, and optimization phases
 │       └── backends/     Code-generation backends (mlir, cpp, tbc, asmjit)
-└── test/                execution-tests, val-tests, llvm-ir-test, benchmarks
+└── test/                Tests (test/README.md) and benchmarks
 ```
 
 | Component | Description |

@@ -1,12 +1,10 @@
 
-#include "ExecutionTest.hpp"
-#include "nautilus/Engine.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/std/iostream.h"
 #include "nautilus/std/ostream.h"
 #include "nautilus/std/sstream.h"
 #include "nautilus/std/string.h"
 #include "nautilus/std/string_view.h"
-#include <catch2/catch_all.hpp>
 
 namespace nautilus::engine {
 
@@ -53,50 +51,34 @@ val<char> sstreamToStrTest(val<int32_t> value) {
 	return ss.str().at(4);
 }
 
-void runOstreamTest(engine::NautilusEngine& engine) {
-	SECTION("sstreamToStrTest") {
-		auto f = engine.registerFunction(sstreamToStrTest);
-		auto ptr = f(42);
-		[[maybe_unused]] auto _ = ptr;
-	}
-	SECTION("cout") {
-		auto f = engine.registerFunction(coutTest);
-		f(42);
-		f(44);
-	}
-	SECTION("cerr") {
-		auto f = engine.registerFunction(cerrTest);
-		f(42);
-		f(44);
-	}
-
-	SECTION("hex") {
-		auto f = engine.registerFunction(sstreamHexTest);
-		f(42);
-		f(23);
-	}
-
-	SECTION("dec") {
-		auto f = engine.registerFunction(sstreamDecTest);
-		f(42);
-		f(23);
-	}
-
-	SECTION("oct") {
-		auto f = engine.registerFunction(sstreamOctTest);
-		f(42);
-		f(23);
-	}
+PROGRAM_TEST("ostream/sstreamToStrTest", sstreamToStrTest) {
+	auto ptr = f(42);
+	[[maybe_unused]] auto _ = ptr;
 }
 
-TEST_CASE("OstreamTest - Interpreter") {
-	auto engine = nautilus::testing::makeEngine("interpreter");
-	runOstreamTest(engine);
+PROGRAM_TEST("ostream/coutTest", coutTest) {
+	f(42);
+	f(44);
 }
 
-#ifdef ENABLE_TRACING
-TEST_CASE("OstreamTest - Compiler") {
-	nautilus::testing::forEachBackend([](engine::NautilusEngine& engine) { runOstreamTest(engine); }, false);
+PROGRAM_TEST("ostream/cerrTest", cerrTest) {
+	f(42);
+	f(44);
 }
-#endif
+
+PROGRAM_TEST("ostream/sstreamHexTest", sstreamHexTest) {
+	f(42);
+	f(23);
+}
+
+PROGRAM_TEST("ostream/sstreamDecTest", sstreamDecTest) {
+	f(42);
+	f(23);
+}
+
+PROGRAM_TEST("ostream/sstreamOctTest", sstreamOctTest) {
+	f(42);
+	f(23);
+}
+
 } // namespace nautilus::engine

@@ -38,7 +38,7 @@ The engine traces to NIR and converts it to SSA (`tracing/nir/`, `conversion/`, 
   and the corpus files in `nautilus/test/data/nir-conformance/text` change with it: regenerate them with
   `nautilus-nir-opt file.nir > file.nir`, in a commit of their own.
 - **Canonical form is the hash input.** Anything that changes `canonicalize` or the image layout changes every cache key:
-  that is a format change (spec §8.2), including the golden images (`NIR_UPDATE_GOLDEN=1 nautilus-nir-tests` rewrites
+  that is a format change (spec §8.2), including the golden images (`NAUTILUS_UPDATE_GOLDEN=1 nautilus-nir-tests` rewrites
   them; review the diff).
 - **Debug data is parallel to `insts`.** `debugInstRegions` and `debugInstLocations` have one entry per instruction of the
   module (all functions), so a pass that rebuilds the instruction array writes them anew; `Module::regionOf(function, id)`

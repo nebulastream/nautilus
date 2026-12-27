@@ -1,24 +1,12 @@
-// The corpus of the direct NIR tracer tests: traced functions and the helpers that trace them.
+// Traced functions of the tests of the direct NIR tracer. What a function computes and its whole trace are tested by
+// program-tests/TracerTest.cpp.
 #pragma once
 
 #include "DistinctSitesFunctions.hpp"
-#include "nautilus/CompilableFunction.hpp"
-#include "nautilus/Engine.hpp"
-#include "nautilus/common/Arena.hpp"
-#include "nautilus/conversion/Conversion.hpp"
+#include "NirTestUtil.hpp"
 #include "nautilus/extensions/ExtensionRegistry.hpp"
 #include "nautilus/function.hpp"
-#include "nautilus/nir/Printer.hpp"
-#include "nautilus/nir/Verifier.hpp"
-#include "nautilus/select.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
-#include "nautilus/tracing/nir/NirTracer.hpp"
-#include <catch2/catch_all.hpp>
-#include <cstdlib>
-#include <fstream>
-#include <functional>
-#include <list>
-#include <sstream>
 
 using namespace nautilus;
 using namespace nautilus::engine;
@@ -78,111 +66,6 @@ inline val<int32_t> guardedPointer(val<int32_t> x, val<int32_t*> values) {
 	return value + x;
 }
 
-inline val<int32_t> ifElse(val<int32_t> a, val<int32_t> b) {
-	val<int32_t> r = 0;
-	if (a < b) {
-		r = a;
-	} else {
-		r = b;
-	}
-	return r;
-}
-
-inline val<int32_t> countedLoop(val<int32_t> n) {
-	val<int32_t> sum = 0;
-	for (val<int32_t> i = 0; i < n; i = i + 1) {
-		sum = sum + i;
-	}
-	return sum;
-}
-
-// a val initialised from a constant and assigned later, in a loop
-inline val<int32_t> constantAssignedInLoop(val<int32_t> n) {
-	val<int32_t> k = 5;
-	for (val<int32_t> i = 0; i < n; i = i + 1) {
-		k = k + 1;
-	}
-	return k;
-}
-
-// a copy that is assigned later, in a loop
-inline val<int32_t> copyAssignedInLoop(val<int32_t> a, val<int32_t> n) {
-	val<int32_t> c = a;
-	for (val<int32_t> i = 0; i < n; i = i + 1) {
-		c = c + a;
-	}
-	return c;
-}
-
-// #95: a copy constructed from different sources on the two arms of a native ternary
-inline val<int32_t> copyFromTwoSources(val<int32_t> a, val<int32_t> b) {
-	val<int32_t> c = (a < b) ? a : b;
-	return c + 1;
-}
-
-inline val<int32_t> selectOperation(val<bool> condition, val<int32_t> a, val<int32_t> b) {
-	return select(condition, a, b);
-}
-
-inline val<int32_t> checkedDivision(val<int32_t> a, val<int32_t> b) {
-	return a / b + a % b;
-}
-
-// a zero-trip loop in an if-arm, merged after the if: the constant after the merge is declared on one path only
-inline val<float> zeroTripLoopMerge(val<float> p) {
-	val<float> result = 0.0f;
-	if (p != 0.0f) {
-		val<float> acc = 0.0f;
-		for (val<int32_t> i = 0; i < val<int32_t>(0); i = i + 1) {
-			acc = 0.0f;
-		}
-		result = acc;
-	}
-	return select(result != 0.0f, val<float>(1.0f), val<float>(0.0f));
-}
-
-/// Both arms of the `if` and the back edge merge at the header of the inner loop.
-inline val<int32_t> loopAfterBranchInLoop(val<int32_t> n) {
-	val<int32_t> r = 0;
-	for (val<int32_t> i = 0; i < n; i = i + 1) {
-		if (i % 3 == 0) {
-			r = r + i;
-		}
-		val<int32_t> j = i;
-		while (j > 0) {
-			r = r + 1;
-			j = j - 2;
-		}
-	}
-	return r;
-}
-
-/// Two ways back to the header of the loop.
-inline val<int32_t> loopWithContinue(val<int32_t> n) {
-	val<int32_t> r = 0;
-	val<int32_t> i = 0;
-	while (i < n) {
-		i = i + 1;
-		if (r > 100) {
-			continue;
-		}
-		r = r + i;
-	}
-	return r;
-}
-
-inline val<int32_t> nestedIf(val<int32_t> a, val<int32_t> b) {
-	val<int32_t> r = a;
-	if (a > 0) {
-		if (b > 0) {
-			r = a + b;
-		} else {
-			r = a - b;
-		}
-	}
-	return r * 2;
-}
-
 // An extension operation recorded through traceExtOp. The registry is the process-wide one; the operation is
 // target-restricted so that it needs no fallback.
 inline uint16_t testOpcode() {
@@ -204,57 +87,6 @@ inline uint16_t testOpcode() {
 inline val<int32_t> extensionOperation(val<int32_t> a, val<int32_t> b) {
 	return val<int32_t>(
 	    tracing::traceExtOp(testOpcode(), static_cast<uint8_t>(nir::TypeId::I32), {a.state, b.state, a.state}));
-}
-
-struct CorpusEntry {
-	std::string name;
-	std::function<void()> wrapper;
-};
-
-inline std::vector<CorpusEntry> corpus() {
-	return {{"linearSum", engine::details::createFunctionWrapper(linearSum)},
-	        {"ifElse", engine::details::createFunctionWrapper(ifElse)},
-	        {"countedLoop", engine::details::createFunctionWrapper(countedLoop)},
-	        {"constantAssignedInLoop", engine::details::createFunctionWrapper(constantAssignedInLoop)},
-	        {"copyAssignedInLoop", engine::details::createFunctionWrapper(copyAssignedInLoop)},
-	        {"copyFromTwoSources", engine::details::createFunctionWrapper(copyFromTwoSources)},
-	        {"selectOperation", engine::details::createFunctionWrapper(selectOperation)},
-	        {"checkedDivision", engine::details::createFunctionWrapper(checkedDivision)},
-	        {"zeroTripLoopMerge", engine::details::createFunctionWrapper(zeroTripLoopMerge)},
-	        {"loopAfterBranchInLoop", engine::details::createFunctionWrapper(loopAfterBranchInLoop)},
-	        {"loopWithContinue", engine::details::createFunctionWrapper(loopWithContinue)},
-	        {"nestedIf", engine::details::createFunctionWrapper(nestedIf)},
-	        {"extensionOperation", engine::details::createFunctionWrapper(extensionOperation)}};
-}
-
-inline nir::Module traceDirect(const std::function<void()>& wrapper, common::Arena& arena,
-                               uint64_t* operations = nullptr) {
-	std::list<compiler::CompilableFunction> functions;
-	functions.emplace_back("execute", wrapper);
-	auto result = tracing::nirtrace::NirTracer::Trace(functions, engine::Options {}, arena);
-	if (operations != nullptr) {
-		*operations = result.statistics.operations;
-	}
-	return std::move(result.module);
-}
-
-inline std::string diagnostics(const nir::Module& m) {
-	std::string text;
-	for (const auto& d : nir::verify(m)) {
-		text += d.str() + "\n";
-	}
-	return text;
-}
-
-inline std::string goldenPath(const std::string& name) {
-	return std::string(NIR_TRACE_GOLDEN_DIR) + "/" + name + ".nir";
-}
-
-inline std::string readFile(const std::string& path) {
-	std::ifstream in(path);
-	std::stringstream buffer;
-	buffer << in.rdbuf();
-	return buffer.str();
 }
 
 } // namespace nautilus::testing::nirtracer

@@ -5,15 +5,10 @@
 #include <catch2/catch_all.hpp>
 
 using namespace nautilus;
+using namespace nautilus::testing;
 using namespace nautilus::testing::nirtracer;
 
 namespace {
-
-nir::Module traceWith(const std::function<void()>& wrapper, common::Arena& arena, const engine::Options& options) {
-	std::list<compiler::CompilableFunction> functions;
-	functions.emplace_back("execute", wrapper);
-	return std::move(tracing::nirtrace::NirTracer::Trace(functions, options, arena).module);
-}
 
 std::shared_ptr<engine::details::SymbolEnvironment> environmentWith(const SymbolTable& table) {
 	auto env = std::make_shared<engine::details::SymbolEnvironment>();
@@ -26,7 +21,7 @@ std::shared_ptr<engine::details::SymbolEnvironment> environmentWith(const Symbol
 TEST_CASE("without a namer every pointer entry is a raw address and the module is process-local",
           "[nir-tracer][pointers]") {
 	common::Arena arena;
-	const auto module = traceDirect(engine::details::createFunctionWrapper(runtimeCalls), arena);
+	const auto module = traceToNir(engine::details::createFunctionWrapper(runtimeCalls), arena);
 	REQUIRE(module.pointers.size() == 2);
 	for (const auto& p : module.pointers) {
 		REQUIRE(p.mode == static_cast<uint8_t>(nir::PointerMode::ProcessLocal));
@@ -41,8 +36,8 @@ TEST_CASE("a namer makes the entries it names mode 1, and the module portable", 
 	engine::Options options;
 	options.setSymbolEnvironment(environmentWith(table));
 	common::Arena arena;
-	const auto module = traceWith(engine::details::createFunctionWrapper(runtimeCalls), arena, options);
-	REQUIRE(diagnostics(module).empty());
+	const auto module = traceToNir(engine::details::createFunctionWrapper(runtimeCalls), arena, options);
+	REQUIRE(nirProblems(module) == "");
 	REQUIRE(module.pointers.size() == 2);
 	std::vector<std::string> names;
 	for (const auto& p : module.pointers) {
@@ -61,7 +56,7 @@ TEST_CASE("an address the namer does not know falls back to the build id, else s
 	engine::Options options;
 	options.setSymbolEnvironment(environmentWith(table));
 	common::Arena arena;
-	const auto module = traceWith(engine::details::createFunctionWrapper(runtimeCalls), arena, options);
+	const auto module = traceToNir(engine::details::createFunctionWrapper(runtimeCalls), arena, options);
 	size_t raw = 0, named = 0, byBuildId = 0;
 	for (const auto& p : module.pointers) {
 		if (p.mode == static_cast<uint8_t>(nir::PointerMode::PortableByName)) {

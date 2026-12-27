@@ -1,3 +1,4 @@
+#include "TemporaryDirectory.hpp"
 #include "nautilus/config.hpp"
 
 #if defined(ENABLE_TRACING) && defined(ENABLE_MLIR_BACKEND) && defined(__linux__)
@@ -228,16 +229,11 @@ void runCompositeKernel(NautilusEngine& engine) {
 }
 
 /// Compiles @p kernel with the given option tweak, pointing JITDUMPDIR at a
-/// scratch directory of this call's own.
-std::optional<std::filesystem::path>
-compileWithJitDumpDir(const std::function<void(Options&)>& tweak,
-                      const std::function<void(NautilusEngine&)>& kernel = runCompositeKernel) {
-	const auto jitDumpDir =
-	    std::filesystem::temp_directory_path() / ("nautilus_perf_jitdump_" + std::to_string(::getpid()) + "_" +
-	                                              std::to_string(reinterpret_cast<uintptr_t>(&tweak)));
-	std::filesystem::remove_all(jitDumpDir);
-	std::filesystem::create_directories(jitDumpDir);
-	setenv("JITDUMPDIR", jitDumpDir.c_str(), 1);
+/// scratch directory of this call's own, and returns the dump it left there.
+std::optional<JitDump> compileWithJitDumpDir(const std::function<void(Options&)>& tweak,
+                                             const std::function<void(NautilusEngine&)>& kernel = runCompositeKernel) {
+	const nautilus::testing::TemporaryDirectory jitDumpDir;
+	setenv("JITDUMPDIR", jitDumpDir.path().c_str(), 1);
 
 	Options options;
 	options.setOption("engine.backend", std::string("mlir"));
@@ -255,17 +251,13 @@ compileWithJitDumpDir(const std::function<void(Options&)>& tweak,
 	// before `perf inject` reads the result.
 
 	unsetenv("JITDUMPDIR");
-	auto dumpPath = findJitDumpFile(jitDumpDir);
-	if (dumpPath) {
-		// Copy out of the directory we're about to delete.
-		auto kept = std::filesystem::temp_directory_path() /
-		            ("nautilus_perf_jitdump_kept_" + std::to_string(::getpid()) + ".dump");
-		std::filesystem::copy_file(*dumpPath, kept, std::filesystem::copy_options::overwrite_existing);
-		std::filesystem::remove_all(jitDumpDir);
-		return kept;
+	const auto dumpPath = findJitDumpFile(jitDumpDir.path());
+	if (!dumpPath) {
+		return std::nullopt;
 	}
-	std::filesystem::remove_all(jitDumpDir);
-	return std::nullopt;
+	auto parsed = parseJitDump(*dumpPath);
+	REQUIRE(parsed.has_value());
+	return parsed;
 }
 
 /// The configuration docs/profiling.md recommends, and the one both bugs this
@@ -277,19 +269,15 @@ void perfOnlyOptions(Options& o) {
 
 JitDump compilePerfJitDump(const std::function<void(Options&)>& tweak = perfOnlyOptions,
                            const std::function<void(NautilusEngine&)>& kernel = runCompositeKernel) {
-	auto path = compileWithJitDumpDir(tweak, kernel);
-	REQUIRE(path.has_value());
-	auto parsed = parseJitDump(*path);
-	std::filesystem::remove(*path);
-	REQUIRE(parsed.has_value());
-	return std::move(*parsed);
+	auto dump = compileWithJitDumpDir(tweak, kernel);
+	REQUIRE(dump.has_value());
+	return std::move(*dump);
 }
 
 } // namespace
 
 TEST_CASE("Perf jitdump: disabled by default writes no dump") {
-	auto path = compileWithJitDumpDir([](Options&) {});
-	REQUIRE_FALSE(path.has_value());
+	REQUIRE_FALSE(compileWithJitDumpDir([](Options&) {}).has_value());
 }
 
 TEST_CASE("Perf jitdump: magic and pid identify the file") {

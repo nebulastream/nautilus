@@ -1,37 +1,24 @@
 // The direct NIR tracer (tracing/nir/NirTracer): golden pre-SSA dumps of a small corpus, calls, extension
 // operations and debug sections.
+#include "Golden.hpp"
 #include "NirTracerCorpus.hpp"
 #include "nautilus/region.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
-#include <cstdlib>
-#include <fstream>
 #include <set>
 
 using namespace nautilus;
+using namespace nautilus::testing;
 using namespace nautilus::testing::nirtracer;
 
-TEST_CASE("the direct tracer's pre-SSA output verifies, converts and matches the golden dump", "[nir-tracer][golden]") {
-	for (const auto& entry : corpus()) {
-		DYNAMIC_SECTION(entry.name) {
-			common::Arena arena;
-			auto module = traceDirect(entry.wrapper, arena);
-			REQUIRE(diagnostics(module).empty());
-			const auto text = nir::print(module);
-			INFO(text);
-			REQUIRE_NOTHROW(conversion::convert(module));
-			REQUIRE(diagnostics(conversion::convert(module)).empty());
-			if (std::getenv("NAUTILUS_UPDATE_GOLDEN") != nullptr) {
-				std::ofstream(goldenPath(entry.name)) << text;
-			} else {
-#ifdef __clang__
-				// the order in which a compiler evaluates the operands of `a + b * c` is its own, and the dumps follow
-				// it (as the reference dumps of nautilus-tracing-tests, which are Clang only)
-				REQUIRE(text == readFile(goldenPath(entry.name)));
-#endif
-			}
-		}
-	}
+// Its operations have no lowering: every other whole trace is compared by a PROGRAM_TEST
+// (program-tests/TracerTest.cpp).
+TEST_CASE("the trace of an extension operation is the reference dump", "[nir-tracer][ext]") {
+	common::Arena arena;
+	const auto module = traceToNir(engine::details::createFunctionWrapper(extensionOperation), arena);
+	REQUIRE(nirProblems(module) == "");
+	REQUIRE(nirProblems(conversion::convert(module)) == "");
+	checkGolden(std::string(TEST_DATA_FOLDER) + "/nir-trace/extensionOperation.nir", nir::print(module));
 }
 
 namespace {
@@ -61,8 +48,8 @@ void checkCallArguments(const nir::Module& module) {
 TEST_CASE("runtime calls share their callee, signature and pointer entries", "[nir-tracer][calls]") {
 	// five calls of two functions: the callee cache of the tracer must hand out the ids interning would
 	common::Arena arena;
-	auto module = traceDirect(engine::details::createFunctionWrapper(runtimeCalls), arena);
-	REQUIRE(diagnostics(module).empty());
+	auto module = traceToNir(engine::details::createFunctionWrapper(runtimeCalls), arena);
+	REQUIRE(nirProblems(module) == "");
 	REQUIRE(module.callees.size() == 2);
 	REQUIRE(module.pointers.size() == 2);
 	REQUIRE(module.signatures.size() == 3); // the two callees and the function itself
@@ -73,8 +60,8 @@ TEST_CASE("a function that needs a hoisted declaration keeps the arguments of it
 	// the tracer writes the blocks in one pass and starts over, hoisting, when a declaration comes after a use; the
 	// calls renumbered by the first attempt must be back as they were
 	common::Arena arena;
-	auto module = traceDirect(engine::details::createFunctionWrapper(guardedCalls), arena);
-	REQUIRE(diagnostics(module).empty());
+	auto module = traceToNir(engine::details::createFunctionWrapper(guardedCalls), arena);
+	REQUIRE(nirProblems(module) == "");
 	const auto ssa = conversion::convert(module);
 	INFO(nir::print(ssa));
 	REQUIRE(callsOf(ssa) == std::vector<uint32_t> {1, 1});
@@ -83,12 +70,12 @@ TEST_CASE("a function that needs a hoisted declaration keeps the arguments of it
 
 TEST_CASE("the declaration of a pointer constant is hoisted too", "[nir-tracer][calls]") {
 	common::Arena arena;
-	auto module = traceDirect(engine::details::createFunctionWrapper(guardedPointer), arena);
+	auto module = traceToNir(engine::details::createFunctionWrapper(guardedPointer), arena);
 	INFO(nir::print(module));
-	REQUIRE(diagnostics(module).empty());
+	REQUIRE(nirProblems(module) == "");
 	const auto ssa = conversion::convert(module);
 	INFO(nir::print(ssa));
-	REQUIRE(diagnostics(ssa).empty());
+	REQUIRE(nirProblems(ssa) == "");
 	REQUIRE(callsOf(ssa) == std::vector<uint32_t> {1});
 	checkCallArguments(ssa);
 }
@@ -162,13 +149,13 @@ void pairs(val<int64_t*> out, val<int64_t> n) {
 TEST_CASE("extension operations take immediates, flags, lists and values of extension types", "[nir-tracer][ext]") {
 	VectorLikeExtension::get();
 	common::Arena arena;
-	const auto module = traceDirect(engine::details::createFunctionWrapper(pairs), arena);
+	const auto module = traceToNir(engine::details::createFunctionWrapper(pairs), arena);
 	INFO(nir::print(module));
-	REQUIRE(diagnostics(module) == "");
+	REQUIRE(nirProblems(module) == "");
 	const auto ssa = conversion::convert(module);
 	const auto converted = nir::print(ssa);
 	INFO(converted);
-	REQUIRE(diagnostics(ssa).empty());
+	REQUIRE(nirProblems(ssa) == "");
 	CHECK(converted.find("trace.make %1, 7 : !trace.pair") != std::string::npos);
 	CHECK(converted.find(": !trace.pair)") != std::string::npos); // the loop carries it
 	CHECK(converted.find("trace.combine") != std::string::npos);
@@ -180,7 +167,7 @@ TEST_CASE("an extension operation with too few or too many operands is an error"
 	const auto pair = static_cast<uint8_t>(e.type);
 	const auto traced = [](auto&& body) {
 		common::Arena arena;
-		traceDirect(engine::details::createFunctionWrapper(std::function<void(val<int64_t>)>(body)), arena);
+		traceToNir(engine::details::createFunctionWrapper(std::function<void(val<int64_t>)>(body)), arena);
 	};
 	CHECK_THROWS_WITH(traced([&](val<int64_t> n) { tracing::traceExtOp(e.make, pair, {n.state}); }),
 	                  Catch::Matchers::ContainsSubstring("missing an immediate"));
@@ -213,9 +200,7 @@ val<int32_t> pointerInRegion(val<int32_t> x, val<int32_t*> values) {
 
 nir::Module traceWith(const engine::Options& options, common::Arena& arena,
                       std::function<void()> wrapper = engine::details::createFunctionWrapper(nestedRegions)) {
-	std::list<compiler::CompilableFunction> functions;
-	functions.emplace_back("execute", std::move(wrapper));
-	return std::move(tracing::nirtrace::NirTracer::Trace(functions, options, arena).module);
+	return traceToNir(std::move(wrapper), arena, options);
 }
 
 std::string regionName(const nir::Module& m, uint32_t region) {
@@ -241,7 +226,7 @@ TEST_CASE("the instructions of a hoisted pointer constant keep their region", "[
 	common::Arena arena;
 	const auto module = traceWith(options, arena, engine::details::createFunctionWrapper(pointerInRegion));
 	INFO(nir::print(module));
-	REQUIRE(diagnostics(module).empty());
+	REQUIRE(nirProblems(module) == "");
 	const auto isOp = [&](size_t i, nir::Op op) {
 		return module.insts[i].op == static_cast<uint16_t>(op);
 	};
@@ -264,7 +249,7 @@ TEST_CASE("the regions of a trace reach the SSA module", "[nir-tracer][debug]") 
 			options.setOption(option, true);
 			common::Arena arena;
 			const auto pre = traceWith(options, arena);
-			REQUIRE(diagnostics(pre).empty());
+			REQUIRE(nirProblems(pre) == "");
 
 			// the region table: two regions, the inner one nested in the outer one, and the function
 			REQUIRE(pre.debugRegions.size() == 2);
@@ -286,7 +271,7 @@ TEST_CASE("the regions of a trace reach the SSA module", "[nir-tracer][debug]") 
 
 			// the conversion writes its own per-instruction sections, parallel to its instructions
 			const auto ssa = conversion::convert(pre);
-			REQUIRE(diagnostics(ssa).empty());
+			REQUIRE(nirProblems(ssa) == "");
 			REQUIRE(ssa.debugInstRegions.size() == ssa.insts.size());
 			REQUIRE(ssa.debugInstLocations.size() == ssa.insts.size());
 			std::set<std::string> seen;

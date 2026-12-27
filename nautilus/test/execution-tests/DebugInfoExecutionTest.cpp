@@ -3,7 +3,7 @@
 #if defined(ENABLE_TRACING) && defined(ENABLE_MLIR_BACKEND)
 
 #include "ExecutionTest.hpp"
-#include "ScratchDirectory.hpp"
+#include "TemporaryDirectory.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/nautilus_function.hpp"
 #include "nautilus/region.hpp"

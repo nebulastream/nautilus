@@ -47,8 +47,8 @@ Test binaries (Catch2) under `build/<preset>/`:
 
 | Binary | Covers |
 |---|---|
-| `nautilus/test/execution-tests/nautilus-execution-tests` | end-to-end behavior on every built backend |
-| `nautilus/test/execution-tests/nautilus-tracing-tests` | reference dumps in `nautilus/test/data` (**Clang only**) |
+| `nautilus/test/program-tests/nautilus-program-tests` | what traced functions compute, each on every stage: interpreter, reference trace (**Clang only**), evaluator, every backend, LLVM IR |
+| `nautilus/test/execution-tests/nautilus-execution-tests` | the engine end to end: modules, tiers, options, threads, statistics, what single backends do |
 | `nautilus/test/tracing-tests/nautilus-tracing-unit-tests` | tracer internals |
 | `nautilus/test/val-tests/nautilus-value-tests` | `val<T>` semantics |
 | `nautilus/test/common/nautilus-common-tests` | arenas, exception transport, utilities |
@@ -66,6 +66,8 @@ ctest --test-dir build/dev/nautilus --output-on-failure -R Tiered              #
 ctest --test-dir build/dev/plugins/std/test --output-on-failure                # one plugin
 ```
 
+- **A new test is usually a `PROGRAM_TEST`**: one function and what it computes, run on every stage.
+  `nautilus/test/README.md` shows it and says which other kind to write when.
 - Run the tests of what you changed before pushing; CI runs all of them on
   15 configurations (`.github/workflows/pr.yml`). `tools/agent/affected-tests`
   names them: it maps changed files (arguments, or `git diff --name-only <base>`
@@ -109,7 +111,7 @@ ctest --test-dir build/dev/plugins/std/test --output-on-failure                #
 | `third_party/asmjit/` | vendored AsmJit with Nautilus patches, marked `[Nautilus]` |
 | `third_party/xxhash/` | vendored xxHash (XXH3-128 for the NIR structural hash) |
 | `plugins/` | `std`, `simd`, `builtin`, `specialization`, `inlining`, `gpu`, `profiling`, `cache` (off by default, on in the presets), `lint` (clang-tidy checks, off by default), each with its own tests |
-| `nautilus/test/` | tests (§3), `data/` reference dumps, `benchmark/`, `fuzz/` |
+| `nautilus/test/` | tests (§3, `nautilus/test/README.md`), `common/` the harness, `data/` reference dumps, `benchmark/`, `fuzz/` |
 | `docs/` | user documentation; `docs/options.md` lists every option, `docs/diagnostics.md` every diagnostic code, `docs/vectorization.md` explains `simd.vectorize`. The target `nautilus-doc-examples` compiles every C++ and C example (`tools/doc-check/doc-examples.py` describes the annotations) |
 | `tools/` | playground (web UI, and an MCP server with the tools `compile`, `stages`, `run`, `benchmark`, `explain`: `tools/playground/README.md`), `tools/agent/` (`affected-tests`: the test targets for changed files), `tools/ci/` (`run-tests.sh <directory>`: the tests of a build directory in parallel, each part with its own `TMPDIR`), stencil generator for `tbc`, perf helpers, `nir-opt` (`nautilus-nir-opt`: read, verify, print, hash NIR), `nir-run` (`nautilus-nir-run`: compile `.nir` with a NIR backend and run its `; run` directives), `gpu-validate` (validation of the GPU plugin on hardware) |
 
@@ -166,6 +168,6 @@ Subsystem notes: `nautilus/src/nautilus/nir/AGENTS.md`, `nautilus/src/nautilus/t
 ## 9. Reference numbers
 
 Measured in a cloud session (Clang 21, `dev` preset): configure ~4 s, full
-build ~6.5 min from scratch, `ctest --preset dev -j8` (604 tests) ~25 s,
-`nautilus-execution-tests` alone ~45 s. The session hook takes ~30 s on a
+build ~6.5 min from scratch; `ctest -j4` in a build with every backend and the
+LLVM IR tests (2,798 tests) ~70 s. The session hook takes ~30 s on a
 fresh container and well under a second afterwards.

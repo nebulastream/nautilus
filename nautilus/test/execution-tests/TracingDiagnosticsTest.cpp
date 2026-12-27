@@ -33,14 +33,8 @@ TEST_CASE("Diagnostics: the text and the JSON form", "[diagnostics]") {
 namespace {
 
 [[maybe_unused]] std::string nirBackend() {
-	for (const auto* name : {"tbc", "asmjit", "cpp", "mlir"}) {
-		for (const auto& available : testing::availableBackends()) {
-			if (available == name) {
-				return available;
-			}
-		}
-	}
-	return {};
+	const auto backends = testing::availableBackends({"tbc", "asmjit", "cpp", "mlir"});
+	return backends.empty() ? std::string() : backends.front();
 }
 
 // a bound the compiler cannot see through, so that it does not unroll the loop into distinct call sites

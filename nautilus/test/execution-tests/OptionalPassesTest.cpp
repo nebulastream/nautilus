@@ -1,5 +1,7 @@
 // The optional passes in the engine (plan M3.8, M3.10): the statistics of a default compile and of one with the passes
 // on.
+#include "ExecutionTest.hpp"
+#include "TemporaryDirectory.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/config.hpp"
@@ -38,17 +40,7 @@ val<int64_t> optionalCaller(val<int64_t> x) {
 }
 
 std::vector<std::string> backends() {
-	std::vector<std::string> result;
-#ifdef ENABLE_TBC_BACKEND
-	result.push_back("tbc");
-#endif
-#ifdef ENABLE_ASMJIT_BACKEND
-	result.push_back("asmjit");
-#endif
-#ifdef ENABLE_C_BACKEND
-	result.push_back("cpp");
-#endif
-	return result;
+	return testing::availableBackends({"tbc", "asmjit", "cpp"});
 }
 
 int64_t statistic(const compiler::CompilationStatistics& stats, const std::string& key) {
@@ -57,30 +49,32 @@ int64_t statistic(const compiler::CompilationStatistics& stats, const std::strin
 	return std::get<int64_t>(*value);
 }
 
-/// A fresh directory that is the process's temporary directory while this object lives.
-struct TemporaryDirectory {
-	TemporaryDirectory() {
+/// A new directory that is the process's temporary directory while this object lives.
+class ProcessTemporaryDirectory {
+public:
+	ProcessTemporaryDirectory() {
 		if (const char* value = std::getenv("TMPDIR")) {
-			previous = value;
+			previous_ = value;
 		}
-		path = std::filesystem::temp_directory_path() / ("nautilus-optional-passes-" + std::to_string(::getpid()));
-		std::filesystem::create_directories(path);
-		::setenv("TMPDIR", path.c_str(), 1);
+		::setenv("TMPDIR", directory_.path().c_str(), 1);
 	}
-	~TemporaryDirectory() {
-		if (previous) {
-			::setenv("TMPDIR", previous->c_str(), 1);
+	~ProcessTemporaryDirectory() {
+		if (previous_) {
+			::setenv("TMPDIR", previous_->c_str(), 1);
 		} else {
 			::unsetenv("TMPDIR");
 		}
-		std::error_code ignored;
-		std::filesystem::remove_all(path, ignored);
 	}
-	TemporaryDirectory(const TemporaryDirectory&) = delete;
-	TemporaryDirectory& operator=(const TemporaryDirectory&) = delete;
+	ProcessTemporaryDirectory(const ProcessTemporaryDirectory&) = delete;
+	ProcessTemporaryDirectory& operator=(const ProcessTemporaryDirectory&) = delete;
 
-	std::filesystem::path path;
-	std::optional<std::string> previous;
+	[[nodiscard]] std::filesystem::path path() const {
+		return directory_.path();
+	}
+
+private:
+	testing::TemporaryDirectory directory_;
+	std::optional<std::string> previous_;
 };
 
 } // namespace
@@ -104,12 +98,12 @@ TEST_CASE("no pass runs on a default compile: irPasses.pipelineIterations is 0",
 TEST_CASE("dump.after_each_nir_pass writes the NIR of every pass that changed the module", "[passes][dump]") {
 	// A temporary directory of its own: the backend part of a compile dumps under another unit id than the one in the
 	// statistics, so the test looks at everything that is written.
-	const TemporaryDirectory temporary;
+	const ProcessTemporaryDirectory temporary;
 	const auto filesOf = [&](const engine::Options& options) {
 		NautilusEngine engine(options);
 		auto caller = engine.registerFunction(optionalCaller);
 		REQUIRE(caller(5) == 21);
-		const auto dumps = temporary.path / "dump";
+		const auto dumps = temporary.path() / "dump";
 		std::set<std::string> files;
 		if (std::filesystem::exists(dumps)) {
 			for (const auto& entry : std::filesystem::recursive_directory_iterator(dumps)) {
@@ -153,7 +147,7 @@ TEST_CASE("dump.graph draws a function with a stack slot", "[passes][dump]") {
 	const bool full = GENERATE(false, true);
 	for (const auto& backend : backends()) {
 		INFO(backend << " " << type << (full ? " full" : ""));
-		const TemporaryDirectory temporary;
+		const ProcessTemporaryDirectory temporary;
 		Options options;
 		options.setOption("engine.backend", backend);
 		options.setOption("dump.graph", true);
@@ -163,7 +157,7 @@ TEST_CASE("dump.graph draws a function with a stack slot", "[passes][dump]") {
 		auto function = engine.registerFunction(optionalStackSlot);
 		REQUIRE(function(4) == 8);
 		std::string graph;
-		for (const auto& entry : std::filesystem::recursive_directory_iterator(temporary.path)) {
+		for (const auto& entry : std::filesystem::recursive_directory_iterator(temporary.path())) {
 			if (entry.path().filename().string().starts_with(type)) {
 				std::ifstream in(entry.path());
 				graph.assign(std::istreambuf_iterator<char>(in), {});

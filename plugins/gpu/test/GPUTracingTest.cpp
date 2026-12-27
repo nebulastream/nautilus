@@ -1,6 +1,5 @@
 #include "common/DeviceSources.hpp"
 #include "nautilus/nir/Printer.hpp"
-#include "nautilus/nir/Verifier.hpp"
 #include <catch2/catch_all.hpp>
 #include <regex>
 
@@ -27,11 +26,11 @@ TEST_CASE("GPU Trace Test") {
 	};
 	for (const auto& [name, wrapper] : tests) {
 		DYNAMIC_SECTION(name) {
-			const auto module = traceToNir(wrapper);
-			REQUIRE(nir::verify(module).empty());
+			const auto module = testing::traceToSsa(wrapper);
+			REQUIRE(testing::nirProblems(module) == "");
 			// host addresses differ from run to run
 			const auto text = std::regex_replace(nir::print(module), std::regex("0x[0-9a-f]+"), "0x0");
-			REQUIRE(checkGpuDump(text, "nir", name, ".nir"));
+			checkGpuDump(text, "nir", name + ".nir");
 		}
 	}
 }

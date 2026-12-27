@@ -1,3 +1,4 @@
+#include "TemporaryDirectory.hpp"
 #include "nautilus/profiling/sample_report.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -229,14 +230,14 @@ TEST_CASE("a missing dump is reported, not fatal", "[profiling][annotate]") {
 }
 
 TEST_CASE("annotation puts a share against the lines samples landed on", "[profiling][annotate]") {
-	const auto path = std::filesystem::temp_directory_path() / "nautilus-annotate-test.ir";
+	const nautilus::testing::TemporaryDirectory directory;
+	const auto path = directory.path() + "/kernel.ir";
 	{
 		std::ofstream out(path);
 		out << "line one\nline two\nline three\nline four\nline five\n";
 	}
 
-	const auto text = makeAnnotatedReport(path.string()).annotateSource();
-	std::filesystem::remove(path);
+	const auto text = makeAnnotatedReport(path).annotateSource();
 
 	// Shares are of the whole profile, the same scale the symbol table uses, so
 	// they do not sum to 100 over one file.
@@ -248,7 +249,8 @@ TEST_CASE("annotation puts a share against the lines samples landed on", "[profi
 }
 
 TEST_CASE("a context window elides cold stretches", "[profiling][annotate]") {
-	const auto path = std::filesystem::temp_directory_path() / "nautilus-annotate-context.ir";
+	const nautilus::testing::TemporaryDirectory directory;
+	const auto path = directory.path() + "/kernel.ir";
 	{
 		std::ofstream out(path);
 		for (int line = 1; line <= 40; ++line) {
@@ -258,8 +260,7 @@ TEST_CASE("a context window elides cold stretches", "[profiling][annotate]") {
 
 	// Samples on lines 2 and 4 only; with one line of context the far end of a
 	// forty-line dump must not be printed.
-	const auto text = makeAnnotatedReport(path.string()).annotateSource({}, /*context=*/1);
-	std::filesystem::remove(path);
+	const auto text = makeAnnotatedReport(path).annotateSource({}, /*context=*/1);
 
 	CHECK(text.find("operation 3") != std::string::npos);
 	CHECK(text.find("operation 30") == std::string::npos);

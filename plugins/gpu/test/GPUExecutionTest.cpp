@@ -1,3 +1,4 @@
+#include "ExecutionTest.hpp"
 #include "common/DeviceFunctions.hpp"
 #include "common/GPUFunctions.hpp"
 #include "nautilus/Engine.hpp"
@@ -95,20 +96,7 @@ TEST_CASE("GPU Interpreter Test") {
 
 #ifdef ENABLE_TRACING
 static std::vector<std::string> hostBackends() {
-	std::vector<std::string> backends = {};
-#ifdef ENABLE_MLIR_BACKEND
-	backends.emplace_back("mlir");
-#endif
-#ifdef ENABLE_C_BACKEND
-	backends.emplace_back("cpp");
-#endif
-#ifdef ENABLE_TBC_BACKEND
-	backends.emplace_back("tbc");
-#endif
-#ifdef ENABLE_ASMJIT_BACKEND
-	backends.emplace_back("asmjit");
-#endif
-	return backends;
+	return testing::availableBackends({"mlir", "cpp", "tbc", "asmjit"});
 }
 
 static engine::Options optionsFor(const std::string& backend, const std::string& device) {

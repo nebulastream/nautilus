@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace nautilus::nir::test {
@@ -107,7 +108,8 @@ private:
 		std::vector<uint64_t> value;
 		std::vector<TypeId> type;
 		std::vector<Parts> parts; ///< the values of extension types; empty in a function without any
-		std::vector<std::vector<std::max_align_t>> slots;
+		std::vector<std::vector<std::byte>> slots;
+		std::vector<uint64_t> slotAddress; ///< of the first aligned byte
 	};
 
 	uint64_t get(const Frame& fr, Ref r) const {
@@ -127,7 +129,7 @@ private:
 	}
 
 	uint64_t run(uint32_t f, std::span<const uint64_t> args);
-	uint64_t callNative(const void* fn, const std::vector<uint64_t>& args, TypeId result) const;
+	uint64_t callNative(const void* fn, const std::vector<uint64_t>& args, const SignatureRecord& signature) const;
 	uint64_t cast(uint8_t kind, uint64_t v, TypeId from, TypeId to) const;
 	uint64_t compare(const Inst& inst, uint64_t a, uint64_t b, TypeId t) const;
 
@@ -138,17 +140,63 @@ private:
 	uint64_t budget_ = 50'000'000;
 };
 
-inline uint64_t Evaluator::callNative(const void* fn, const std::vector<uint64_t>& args, TypeId result) const {
-	if (args.size() > 6) {
-		throw std::runtime_error("the evaluator calls natives with at most six arguments");
-	}
-	uint64_t a[6] = {};
+inline uint64_t Evaluator::callNative(const void* fn, const std::vector<uint64_t>& args,
+                                      const SignatureRecord& signature) const {
+	// Integers and floats are passed in registers of their own, each kind in the order of the parameters, by both ABIs
+	// that Nautilus runs on (System V x86-64 and AAPCS64), so one function type stands for every callee with up to six
+	// integers and eight floats. Further integers are the last parameters of the type: x86-64 passes them on the stack,
+	// AAPCS64 the first two in registers and the rest on the stack, and that is where a callee looks for them.
+	constexpr size_t integerRegisters = 6, floatRegisters = 8, stackArguments = 8;
+	uint64_t n[integerRegisters + stackArguments] = {};
+	double d[floatRegisters] = {};
+	size_t integers = 0, floats = 0;
 	for (size_t i = 0; i < args.size(); ++i) {
-		a[i] = args[i];
+		const auto word = m_.paramType(signature, static_cast<uint32_t>(i));
+		if (isFloat(nir::typeOf(word))) {
+			if (floats == floatRegisters) {
+				throw std::runtime_error("the evaluator calls natives with at most eight float arguments");
+			}
+			// a float is the lower half of its register
+			d[floats++] = std::bit_cast<double>(args[i]);
+		} else {
+			if (integers == integerRegisters + stackArguments) {
+				throw std::runtime_error("the evaluator calls natives with at most 14 integer arguments");
+			}
+			// the caller extends a narrow argument the way its type says
+			n[integers++] =
+			    extKindOf(word) == ExtKind::Sext ? static_cast<uint64_t>(sext(args[i], nir::typeOf(word))) : args[i];
+		}
 	}
-	auto f = reinterpret_cast<uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t)>(
-	    const_cast<void*>(fn));
-	uint64_t r = f(a[0], a[1], a[2], a[3], a[4], a[5]);
+#if defined(__APPLE__) && defined(__aarch64__)
+	// Apple does not give an argument on the stack eight bytes, but its size and alignment.
+	constexpr size_t used = 8; // registers
+	uint8_t stack[(integerRegisters + stackArguments - used) * sizeof(uint64_t)] = {};
+	size_t offset = 0, integer = 0;
+	for (size_t i = 0; i < args.size(); ++i) {
+		const auto type = nir::typeOf(m_.paramType(signature, static_cast<uint32_t>(i)));
+		if (isFloat(type) || integer++ < used) {
+			continue;
+		}
+		const size_t size = (semantics::widthOf(type) + 7) / 8;
+		offset = (offset + size - 1) / size * size;
+		std::memcpy(stack + offset, &n[integer - 1], size);
+		offset += size;
+	}
+	std::memcpy(&n[used], stack, sizeof(stack));
+#endif
+	const auto call = [&]<typename R>(std::type_identity<R>) {
+		using I = uint64_t;
+		using F = R (*)(I, I, I, I, I, I, double, double, double, double, double, double, double, double, I, I, I, I, I,
+		                I, I, I);
+		return reinterpret_cast<F>(const_cast<void*>(fn))(n[0], n[1], n[2], n[3], n[4], n[5], d[0], d[1], d[2], d[3],
+		                                                  d[4], d[5], d[6], d[7], n[6], n[7], n[8], n[9], n[10], n[11],
+		                                                  n[12], n[13]);
+	};
+	const auto result = nir::typeOf(signature.result);
+	if (isFloat(result)) {
+		return canon(std::bit_cast<uint64_t>(call(std::type_identity<double> {})), result);
+	}
+	const uint64_t r = call(std::type_identity<uint64_t> {});
 	return result == TypeId::Void ? 0 : canon(r, result);
 }
 
@@ -198,7 +246,9 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 		fr.type[i] = static_cast<TypeId>(insts[i].type);
 	}
 	for (const auto& a : m_.functionAllocas(f)) {
-		fr.slots.emplace_back((a.size + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t) + 1);
+		const uint64_t align = std::max<uint64_t>(a.align, 1);
+		const auto& slot = fr.slots.emplace_back(a.size + align);
+		fr.slotAddress.push_back((reinterpret_cast<uint64_t>(slot.data()) + align - 1) / align * align);
 	}
 
 	uint32_t block = 0;
@@ -307,7 +357,7 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 					break;
 				}
 				case Op::Alloca:
-					fr.value[id] = reinterpret_cast<uint64_t>(fr.slots[inst.a].data());
+					fr.value[id] = fr.slotAddress[inst.a];
 					break;
 				case Op::PtrConst:
 					fr.value[id] = inst.a == NONE ? 0 : m_.pointers[inst.a].address;
@@ -326,7 +376,8 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 					const uint32_t unwind = list[1 + argc];
 					try {
 						if (static_cast<Op>(inst.op) == Op::CallIndirect) {
-							fr.value[id] = callNative(reinterpret_cast<const void*>(A()), callArgs, type);
+							fr.value[id] =
+							    callNative(reinterpret_cast<const void*>(A()), callArgs, m_.signatures[inst.b]);
 						} else {
 							const auto& callee = m_.callees[inst.a];
 							switch (static_cast<CalleeKind>(callee.kind)) {
@@ -334,11 +385,13 @@ inline uint64_t Evaluator::run(uint32_t f, std::span<const uint64_t> args) {
 								fr.value[id] = run(callee.target, callArgs);
 								break;
 							case CalleeKind::External:
-								fr.value[id] = callNative(
-								    reinterpret_cast<const void*>(m_.pointers[callee.target].address), callArgs, type);
+								fr.value[id] =
+								    callNative(reinterpret_cast<const void*>(m_.pointers[callee.target].address),
+								               callArgs, m_.signatures[callee.signature]);
 								break;
 							case CalleeKind::Intrinsic:
-								fr.value[id] = callNative(intrinsicOf(m_, callee)->fallback, callArgs, type);
+								fr.value[id] = callNative(intrinsicOf(m_, callee)->fallback, callArgs,
+								                          m_.signatures[callee.signature]);
 								break;
 							default:
 								throw std::runtime_error("the evaluator does not run imported callees");

@@ -6,6 +6,7 @@
 
 using namespace nautilus;
 using namespace nautilus::engine;
+using namespace nautilus::testing;
 using namespace nautilus::testing::nirtracer;
 
 TEST_CASE("a trace in steady state makes no heap allocation per recorded operation", "[nir-tracer][allocations]") {
@@ -15,12 +16,11 @@ TEST_CASE("a trace in steady state makes no heap allocation per recorded operati
 	};
 	auto measure = [](const std::function<void()>& wrapper) {
 		common::Arena arena;
-		traceDirect(wrapper, arena); // the first trace warms the caches the tracer keeps
+		traceToNir(wrapper, arena); // the first trace warms the caches the tracer keeps
 		arena.softReset();
-		uint64_t operations = 0;
 		const auto before = testing::allocations();
-		auto module = traceDirect(wrapper, arena, &operations);
-		return Run {operations, testing::allocations() - before};
+		const auto trace = traceFunction(wrapper, arena);
+		return Run {trace.statistics.operations, testing::allocations() - before};
 	};
 	// 1024 distinct call sites against a function of 4 operations: the allocations the longer trace makes beyond the
 	// short one's are the per-operation cost

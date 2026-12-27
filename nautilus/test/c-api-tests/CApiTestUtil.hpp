@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ExecutionTest.hpp"
 #include "nautilus/c/engine.h"
 #include "nautilus/config.hpp"
 #include <catch2/catch_test_macros.hpp>
@@ -66,19 +67,11 @@ inline NautilusScalar boolean(bool value) {
 
 /// The backends of this build that compile modules of the C API.
 inline std::vector<const char*> backends() {
+	static const auto names = nautilus::testing::availableBackends({"asmjit", "tbc", "cpp", "mlir"});
 	std::vector<const char*> result;
-#ifdef ENABLE_ASMJIT_BACKEND
-	result.push_back("asmjit");
-#endif
-#ifdef ENABLE_TBC_BACKEND
-	result.push_back("tbc");
-#endif
-#ifdef ENABLE_C_BACKEND
-	result.push_back("cpp");
-#endif
-#ifdef ENABLE_MLIR_BACKEND
-	result.push_back("mlir");
-#endif
+	for (const auto& name : names) {
+		result.push_back(name.c_str());
+	}
 	return result;
 }
 

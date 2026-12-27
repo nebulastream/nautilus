@@ -1,4 +1,4 @@
-#include "ExecutionTest.hpp"
+#include "ProgramTest.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <cstring>
@@ -9,6 +9,7 @@
 
 namespace {
 using nautilus::val;
+using nautilus::testing::Stage;
 namespace builtin = nautilus::builtin;
 
 // Each kernel returns the wrapped result (written through `slot`) and writes the overflow flag to `flag`.
@@ -46,11 +47,11 @@ void expectScalar(F& fn, T a, T b, R reference) {
 	REQUIRE(got == expected);
 }
 
-template <class T, class Engine>
-void exerciseScalar(Engine& engine) {
-	auto add = engine.registerFunction(checked<T, builtin::add_overflow>);
-	auto sub = engine.registerFunction(checked<T, builtin::sub_overflow>);
-	auto mul = engine.registerFunction(checked<T, builtin::mul_overflow>);
+template <class T>
+void exerciseScalar(Stage& stage) {
+	auto add = stage.registerFunction(checked<T, builtin::add_overflow>);
+	auto sub = stage.registerFunction(checked<T, builtin::sub_overflow>);
+	auto mul = stage.registerFunction(checked<T, builtin::mul_overflow>);
 	constexpr T MAX = std::numeric_limits<T>::max();
 	constexpr T MIN = std::numeric_limits<T>::min();
 	// around the square roots of the limits, where products start to overflow
@@ -68,11 +69,10 @@ void exerciseScalar(Engine& engine) {
 __extension__ typedef __int128 i128;
 __extension__ typedef unsigned __int128 u128;
 
-template <class Engine>
-void exerciseWide(Engine& engine) {
-	auto add = engine.registerFunction(checkedWide<builtin::add_overflow_i128>);
-	auto sub = engine.registerFunction(checkedWide<builtin::sub_overflow_i128>);
-	auto mul = engine.registerFunction(checkedWide<builtin::mul_overflow_i128>);
+void exerciseWide(Stage& stage) {
+	auto add = stage.registerFunction(checkedWide<builtin::add_overflow_i128>);
+	auto sub = stage.registerFunction(checkedWide<builtin::sub_overflow_i128>);
+	auto mul = stage.registerFunction(checkedWide<builtin::mul_overflow_i128>);
 	const i128 MAX = static_cast<i128>((static_cast<u128>(1) << 127) - 1);
 	const i128 MIN = -MAX - 1;
 	const i128 values[] = {
@@ -99,12 +99,11 @@ void exerciseWide(Engine& engine) {
 	}
 }
 
-template <class Engine>
-void exercise(Engine& engine) {
-	exerciseScalar<int32_t>(engine);
-	exerciseScalar<int64_t>(engine);
-	exerciseWide(engine);
-	auto count = engine.registerFunction(countOverflows);
+void exercise(Stage& stage) {
+	exerciseScalar<int32_t>(stage);
+	exerciseScalar<int64_t>(stage);
+	exerciseWide(stage);
+	auto count = stage.registerFunction(countOverflows);
 	int64_t xs[] = {1, 1LL << 40, -(1LL << 40), 3, INT64_MAX, 0};
 	int64_t slot = 0;
 	REQUIRE(count(xs, (int64_t) 6, (int64_t) (1LL << 30), &slot) == 3);
@@ -112,14 +111,14 @@ void exercise(Engine& engine) {
 } // namespace
 
 TEST_CASE("overflow: every backend", "[overflow]") {
-	nautilus::testing::forEachBackend([](auto& engine) { exercise(engine); });
+	// the evaluator does not know the operations of the plugin
+	nautilus::testing::forEachStage(exercise, {.evaluator = false});
 }
 
 TEST_CASE("overflow: through the fallbacks, and with every operation kept", "[overflow]") {
-	nautilus::testing::forEachBackend([](auto& engine) { exercise(engine); }, false,
-	                                  [](auto& options) {
-		                                  options.setOption("mlir.enableIntrinsics", false);
-		                                  options.setOption("ir.expandExtensions", false);
-		                                  options.setOption("ir.extensionTraits", false);
-	                                  });
+	nautilus::testing::forEachStage(exercise, {.interpreter = false, .evaluator = false, .tweak = [](auto& options) {
+		                                           options.setOption("mlir.enableIntrinsics", false);
+		                                           options.setOption("ir.expandExtensions", false);
+		                                           options.setOption("ir.extensionTraits", false);
+	                                           }});
 }

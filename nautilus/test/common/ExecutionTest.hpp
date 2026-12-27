@@ -1,9 +1,11 @@
 #pragma once
 
 #include "nautilus/Engine.hpp"
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cstdlib>
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -61,7 +63,20 @@ inline std::vector<std::string> availableBackends(bool include_asmjit = true) {
 	return backends;
 }
 
-inline engine::NautilusEngine makeEngine(const std::string& backend, const OptionsTweak& tweak = {}) {
+/// Those of @p wanted that this build has, in the order of @p wanted: for a test of what only some backends do.
+inline std::vector<std::string> availableBackends(std::initializer_list<const char*> wanted) {
+	const auto available = availableBackends();
+	std::vector<std::string> backends;
+	for (const auto* backend : wanted) {
+		if (std::find(available.begin(), available.end(), backend) != available.end()) {
+			backends.emplace_back(backend);
+		}
+	}
+	return backends;
+}
+
+/// The options that select a backend, one of `availableBackends()` or "interpreter".
+inline engine::Options backendOptions(const std::string& backend) {
 	engine::Options options;
 	if (backend == "interpreter") {
 		options.setOption("engine.Compilation", false);
@@ -73,6 +88,11 @@ inline engine::NautilusEngine makeEngine(const std::string& backend, const Optio
 		options.setOption("tbc.mode", std::string("interp")); // "tbc-jit" is the other mode
 	}
 	applyIrVerifyEnvHook(options);
+	return options;
+}
+
+inline engine::NautilusEngine makeEngine(const std::string& backend, const OptionsTweak& tweak = {}) {
+	auto options = backendOptions(backend);
 	if (tweak) {
 		tweak(options);
 	}

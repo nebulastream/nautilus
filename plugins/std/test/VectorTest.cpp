@@ -1,9 +1,7 @@
 
-#include "ExecutionTest.hpp"
-#include "nautilus/Engine.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/std/vector.h"
 #include "nautilus/val_std.hpp"
-#include <catch2/catch_all.hpp>
 
 namespace nautilus::engine {
 
@@ -826,401 +824,387 @@ val<int32_t> vectorIteratorStruct(val<int32_t> x, val<int32_t> y) {
 	return elem.get(&Point::x) + elem.get(&Point::y);
 }
 
-void runVectorTest(engine::NautilusEngine& engine, const std::string& /*backend*/ = "") {
-	// Iterator
-	SECTION("vectorIteratorSum") {
-		auto f = engine.registerFunction(vectorIteratorSum);
-		REQUIRE(f(1) == 10);
-	}
-	SECTION("vectorIteratorWrite") {
-		auto f = engine.registerFunction(vectorIteratorWrite);
-		REQUIRE(f(7) == 21);
-	}
-	SECTION("vectorIteratorDistance") {
-		auto f = engine.registerFunction(vectorIteratorDistance);
-		REQUIRE(f(0) == 5);
-	}
-	SECTION("vectorIteratorRandomAccess") {
-		auto f = engine.registerFunction(vectorIteratorRandomAccess);
-		REQUIRE(f(99) == 99);
-	}
-	SECTION("vectorIteratorEmptyDistance") {
-		auto f = engine.registerFunction(vectorIteratorEmptyDistance);
-		REQUIRE(f() == 0);
-	}
-	SECTION("vectorIteratorEmptyEqual") {
-		auto f = engine.registerFunction(vectorIteratorEmptyEqual);
-		REQUIRE(f() == true);
-	}
-	SECTION("vectorIteratorPlusOperator") {
-		auto f = engine.registerFunction(vectorIteratorPlusOperator);
-		REQUIRE(f(77) == 77);
-	}
-	SECTION("vectorIteratorMinusOperator") {
-		auto f = engine.registerFunction(vectorIteratorMinusOperator);
-		REQUIRE(f(55) == 55);
-	}
-	SECTION("vectorIteratorMinusEqual") {
-		auto f = engine.registerFunction(vectorIteratorMinusEqual);
-		REQUIRE(f(33) == 33);
-	}
-	SECTION("vectorIteratorPostIncrement") {
-		auto f = engine.registerFunction(vectorIteratorPostIncrement);
-		REQUIRE(f(1) == 100);
-	}
-	SECTION("vectorIteratorPreDecrement") {
-		auto f = engine.registerFunction(vectorIteratorPreDecrement);
-		REQUIRE(f(42) == 42);
-	}
-	SECTION("vectorIteratorPostDecrement") {
-		auto f = engine.registerFunction(vectorIteratorPostDecrement);
-		REQUIRE(f(99) == 11);
-	}
-	SECTION("vectorIteratorSubscript") {
-		auto f = engine.registerFunction(vectorIteratorSubscript);
-		REQUIRE(f(88) == 88);
-	}
-	SECTION("vectorIteratorPartialDistance") {
-		auto f = engine.registerFunction(vectorIteratorPartialDistance);
-		REQUIRE(f(0) == 3);
-	}
-	SECTION("vectorIteratorLess") {
-		auto f = engine.registerFunction(vectorIteratorLess);
-		REQUIRE(f(0) == true);
-	}
-	SECTION("vectorIteratorLessEqualSelf") {
-		auto f = engine.registerFunction(vectorIteratorLessEqualSelf);
-		REQUIRE(f(0) == true);
-	}
-	SECTION("vectorIteratorGreater") {
-		auto f = engine.registerFunction(vectorIteratorGreater);
-		REQUIRE(f(0) == true);
-	}
-	SECTION("vectorIteratorGreaterEqual") {
-		auto f = engine.registerFunction(vectorIteratorGreaterEqual);
-		REQUIRE(f(0) == true);
-	}
-	SECTION("vectorIteratorNotEqual") {
-		auto f = engine.registerFunction(vectorIteratorNotEqual);
-		REQUIRE(f(0) == true);
-	}
-	SECTION("vectorIteratorWriteSingle") {
-		auto f = engine.registerFunction(vectorIteratorWriteSingle);
-		REQUIRE(f(5) == 5);
-	}
-	SECTION("vectorIteratorDouble") {
-		auto f = engine.registerFunction(vectorIteratorDouble);
-		REQUIRE(f(2.25) == Catch::Approx(2.25));
-	}
-	SECTION("vectorIteratorBeginIsFront") {
-		auto f = engine.registerFunction(vectorIteratorBeginIsFront);
-		REQUIRE(f(13) == 13);
-	}
-	SECTION("vectorIteratorBackViaEnd") {
-		auto f = engine.registerFunction(vectorIteratorBackViaEnd);
-		REQUIRE(f(77) == 77);
-	}
-	SECTION("vectorIteratorStruct") {
-		auto f = engine.registerFunction(vectorIteratorStruct);
-		REQUIRE(f(10, 20) == 30);
-	}
+// Iterator
+PROGRAM_TEST("vector/vectorIteratorSum", vectorIteratorSum) {
+	REQUIRE(f(1) == 10);
+}
 
-	// Element access (fundamental)
-	SECTION("vectorPushBackAndRead") {
-		auto f = engine.registerFunction(vectorPushBackAndRead);
-		REQUIRE(f(10) == 52);
-	}
-	SECTION("vectorAt") {
-		auto f = engine.registerFunction(vectorAt);
-		REQUIRE(f(77) == 77);
-	}
-	SECTION("vectorFrontBack") {
-		auto f = engine.registerFunction(vectorFrontBack);
-		REQUIRE(f(20) == 40);
-	}
-	SECTION("vectorDataPtr") {
-		auto f = engine.registerFunction(vectorDataPtr);
-		REQUIRE(f(5) == 115);
-	}
+PROGRAM_TEST("vector/vectorIteratorWrite", vectorIteratorWrite) {
+	REQUIRE(f(7) == 21);
+}
 
-	// Capacity
-	SECTION("vectorEmpty") {
-		auto f = engine.registerFunction(vectorEmpty);
-		REQUIRE(f() == true);
-	}
-	SECTION("vectorNotEmptyAfterPush") {
-		auto f = engine.registerFunction(vectorNotEmptyAfterPush);
-		REQUIRE(f() == 1);
-	}
-	SECTION("vectorEmptyAfterClear") {
-		auto f = engine.registerFunction(vectorEmptyAfterClear);
-		REQUIRE(f() == true);
-	}
-	SECTION("vectorSize") {
-		auto f = engine.registerFunction(vectorSize);
-		REQUIRE(f(1) == 3);
-	}
-	SECTION("vectorReserveCapacity") {
-		auto f = engine.registerFunction(vectorReserveCapacity);
-		REQUIRE(f() == true);
-	}
+PROGRAM_TEST("vector/vectorIteratorDistance", vectorIteratorDistance) {
+	REQUIRE(f(0) == 5);
+}
 
-	// Modifiers
-	SECTION("vectorClear") {
-		auto f = engine.registerFunction(vectorClear);
-		REQUIRE(f(7) == 99);
-	}
-	SECTION("vectorPopBack") {
-		auto f = engine.registerFunction(vectorPopBack);
-		REQUIRE(f() == 2);
-	}
-	SECTION("vectorResizeGrow") {
-		auto f = engine.registerFunction(vectorResizeGrow);
-		REQUIRE(f() == 5);
-	}
-	SECTION("vectorResizeGrowReadsDefault") {
-		auto f = engine.registerFunction(vectorResizeGrowReadsDefault);
-		REQUIRE(f() == 0);
-	}
-	SECTION("vectorResizeShrink") {
-		auto f = engine.registerFunction(vectorResizeShrink);
-		REQUIRE(f() == 2);
-	}
-	SECTION("vectorResizeWithValue") {
-		auto f = engine.registerFunction(vectorResizeWithValue);
-		REQUIRE(f(7) == 21);
-	}
+PROGRAM_TEST("vector/vectorIteratorRandomAccess", vectorIteratorRandomAccess) {
+	REQUIRE(f(99) == 99);
+}
 
-	// Ownership & interop
-	SECTION("vectorReturnPtr") {
-		auto f = engine.registerFunction(vectorReturnPtr);
-		auto* vec = f(42);
-		REQUIRE(vec->size() == 2);
-		REQUIRE((*vec)[0] == 42);
-		REQUIRE((*vec)[1] == 100);
-		delete vec;
-	}
-	SECTION("vectorFromPtr") {
-		auto f = engine.registerFunction(vectorFromPtr);
-		auto vec = std::vector<int32_t> {5, 15};
-		REQUIRE(f(&vec) == 20);
-	}
+PROGRAM_TEST("vector/vectorIteratorEmptyDistance", vectorIteratorEmptyDistance) {
+	REQUIRE(f() == 0);
+}
 
-	// Assignment
-	SECTION("vectorAssign") {
-		auto f = engine.registerFunction(vectorAssign);
-		REQUIRE(f(10) == 30);
-	}
-	SECTION("vectorAssignElement") {
-		auto f = engine.registerFunction(vectorAssignElement);
-		REQUIRE(f(77) == 77);
-	}
-	SECTION("vectorAssignOverwrite") {
-		auto f = engine.registerFunction(vectorAssignOverwrite);
-		REQUIRE(f(42) == 42);
-	}
-	SECTION("vectorAssignDouble") {
-		auto f = engine.registerFunction(vectorAssignDouble);
-		REQUIRE(f(1.5) == Catch::Approx(4.0));
-	}
-	SECTION("vectorAssignFront") {
-		auto f = engine.registerFunction(vectorAssignFront);
-		REQUIRE(f(99) == 99);
-	}
-	SECTION("vectorAssignBack") {
-		auto f = engine.registerFunction(vectorAssignBack);
-		REQUIRE(f(99) == 99);
-	}
-	SECTION("vectorAssignViaData") {
-		auto f = engine.registerFunction(vectorAssignViaData);
-		REQUIRE(f(10) == 33);
-	}
-	SECTION("vectorAssignInt8") {
-		auto f = engine.registerFunction(vectorAssignInt8);
-		REQUIRE(f(static_cast<int8_t>(42)) == 42);
-	}
-	SECTION("vectorAssignInt64") {
-		auto f = engine.registerFunction(vectorAssignInt64);
-		REQUIRE(f(1234567890123LL) == 1234567890123LL);
-	}
-	SECTION("vectorAssignFloat") {
-		auto f = engine.registerFunction(vectorAssignFloat);
-		REQUIRE(f(2.5f) == Catch::Approx(2.5f));
-	}
-	SECTION("vectorShrinkToFitActual") {
-		auto f = engine.registerFunction(vectorShrinkToFitActual);
-		REQUIRE(f() == true);
-	}
-	SECTION("vectorEqualsFalse") {
-		auto f = engine.registerFunction(vectorEqualsFalse);
-		REQUIRE(f() == false);
-	}
-	SECTION("vectorEqualsDifferentSize") {
-		auto f = engine.registerFunction(vectorEqualsDifferentSize);
-		REQUIRE(f() == false);
-	}
-	SECTION("vectorSwapPtrs") {
-		auto f = engine.registerFunction(vectorSwapPtrs);
-		int32_t a = 10, b = 20;
-		REQUIRE(f(&a, &b) == 30);
-	}
-	SECTION("vectorReserveZero") {
-		auto f = engine.registerFunction(vectorReserveZero);
-		REQUIRE(f() == 0);
-	}
-	SECTION("vectorResizeZero") {
-		auto f = engine.registerFunction(vectorResizeZero);
-		REQUIRE(f() == 0);
-	}
-	// Optimized capacity
-	SECTION("vectorSizeAfterPushPop") {
-		auto f = engine.registerFunction(vectorSizeAfterPushPop);
-		REQUIRE(f() == 2);
-	}
-	SECTION("vectorCapacityAfterReserve") {
-		auto f = engine.registerFunction(vectorCapacityAfterReserve);
-		REQUIRE(f() == true);
-	}
+PROGRAM_TEST("vector/vectorIteratorEmptyEqual", vectorIteratorEmptyEqual) {
+	REQUIRE(f() == true);
+}
 
-	// New methods
-	SECTION("vectorMaxSize") {
-		auto f = engine.registerFunction(vectorMaxSize);
-		REQUIRE(f() == true);
-	}
-	SECTION("vectorShrinkToFit") {
-		auto f = engine.registerFunction(vectorShrinkToFit);
-		REQUIRE(f() == true);
-	}
-	SECTION("vectorSwap") {
-		auto f = engine.registerFunction(vectorSwap);
-		REQUIRE(f(5) == 105);
-	}
-	SECTION("vectorEquals") {
-		auto f = engine.registerFunction(vectorEquals);
-		REQUIRE(f() == true);
-	}
+PROGRAM_TEST("vector/vectorIteratorPlusOperator", vectorIteratorPlusOperator) {
+	REQUIRE(f(77) == 77);
+}
 
-	// Fundamental element types
-	SECTION("vectorDouble") {
-		auto f = engine.registerFunction(vectorDouble);
-		REQUIRE(f(1.0) == Catch::Approx(4.14));
-	}
-	SECTION("vectorInt64") {
-		auto f = engine.registerFunction(vectorInt64);
-		REQUIRE(f(42LL) == 1000000000042LL);
-	}
-	SECTION("vectorFloat") {
-		auto f = engine.registerFunction(vectorFloat);
-		REQUIRE(f(1.5f) == Catch::Approx(4.0f));
-	}
-	SECTION("vectorInt8") {
-		auto f = engine.registerFunction(vectorInt8);
-		REQUIRE(f(static_cast<int8_t>(5)) == 15);
-	}
+PROGRAM_TEST("vector/vectorIteratorMinusOperator", vectorIteratorMinusOperator) {
+	REQUIRE(f(55) == 55);
+}
 
-	// Combined operations
-	SECTION("vectorBuildAndSum") {
-		auto f = engine.registerFunction(vectorBuildAndSum);
-		REQUIRE(f(10) == 46);
-	}
-	SECTION("vectorPopToEmpty") {
-		auto f = engine.registerFunction(vectorPopToEmpty);
-		REQUIRE(f() == 0);
-	}
-	SECTION("vectorClearAndRefill") {
-		auto f = engine.registerFunction(vectorClearAndRefill);
-		REQUIRE(f(55) == 55);
-	}
+PROGRAM_TEST("vector/vectorIteratorMinusEqual", vectorIteratorMinusEqual) {
+	REQUIRE(f(33) == 33);
+}
 
-	// Pointer element types
-	SECTION("vectorOfPtrsReadThrough") {
-		auto f = engine.registerFunction(vectorOfPtrsReadThrough);
-		int32_t a = 10, b = 20;
-		REQUIRE(f(&a, &b) == 30);
-	}
-	SECTION("vectorOfPtrsSize") {
-		auto f = engine.registerFunction(vectorOfPtrsSize);
-		int32_t a = 1;
-		REQUIRE(f(&a) == 3);
-	}
-	SECTION("vectorOfPtrsFrontBack") {
-		auto f = engine.registerFunction(vectorOfPtrsFrontBack);
-		int32_t a = 10, b = 20, c = 30;
-		REQUIRE(f(&a, &b, &c) == 40);
-	}
-	SECTION("vectorOfPtrsPopBack") {
-		auto f = engine.registerFunction(vectorOfPtrsPopBack);
-		int32_t a = 100, b = 200;
-		REQUIRE(f(&a, &b) == 100);
-	}
-	SECTION("vectorOfDoublePtrs") {
-		auto f = engine.registerFunction(vectorOfDoublePtrs);
-		double a = 1.5, b = 2.5;
-		REQUIRE(f(&a, &b) == Catch::Approx(4.0));
-	}
+PROGRAM_TEST("vector/vectorIteratorPostIncrement", vectorIteratorPostIncrement) {
+	REQUIRE(f(1) == 100);
+}
 
-	// Struct pointer element types
-	SECTION("vectorOfStructPtrs") {
-		auto f = engine.registerFunction(vectorOfStructPtrs);
-		Point a = {10, 20}, b = {30, 40};
-		REQUIRE(f(&a, &b) == 50);
-	}
-	SECTION("vectorOfStructPtrsSize") {
-		auto f = engine.registerFunction(vectorOfStructPtrsSize);
-		Point a = {1, 2};
-		REQUIRE(f(&a) == 2);
-	}
-	SECTION("vectorOfStructPtrsFrontBack") {
-		auto f = engine.registerFunction(vectorOfStructPtrsFrontBack);
-		Point a = {10, 20}, b = {30, 40}, c = {50, 60};
-		REQUIRE(f(&a, &b, &c) == 70);
-	}
-	SECTION("vectorOfStructPtrsAt") {
-		auto f = engine.registerFunction(vectorOfStructPtrsAt);
-		Point a = {1, 2}, b = {30, 40};
-		REQUIRE(f(&a, &b) == 70);
-	}
-	SECTION("vectorOfStructPtrsPopBack") {
-		auto f = engine.registerFunction(vectorOfStructPtrsPopBack);
-		Point a = {10, 20}, b = {30, 40};
-		REQUIRE(f(&a, &b) == 30);
-	}
-	SECTION("vectorOfPairPtrs") {
-		auto f = engine.registerFunction(vectorOfPairPtrs);
-		Pair a = {1.5, 2.5}, b = {3.5, 4.5};
-		REQUIRE(f(&a, &b) == Catch::Approx(6.0));
-	}
+PROGRAM_TEST("vector/vectorIteratorPreDecrement", vectorIteratorPreDecrement) {
+	REQUIRE(f(42) == 42);
+}
 
-	// Struct value element types
-	SECTION("vectorOfStructValues") {
-		auto f = engine.registerFunction(vectorOfStructValues);
-		REQUIRE(f(10, 20) == 30);
-	}
-	SECTION("vectorOfStructValuesAt") {
-		auto f = engine.registerFunction(vectorOfStructValuesAt);
-		REQUIRE(f(10, 20) == 30);
-	}
-	SECTION("vectorOfStructValuesSize") {
-		auto f = engine.registerFunction(vectorOfStructValuesSize);
-		REQUIRE(f(5) == 2);
-	}
-	SECTION("vectorOfStructValuesFrontBack") {
-		auto f = engine.registerFunction(vectorOfStructValuesFrontBack);
-		REQUIRE(f(10, 20) == 30);
-	}
-	SECTION("vectorOfStructValuesClear") {
-		auto f = engine.registerFunction(vectorOfStructValuesClear);
-		REQUIRE(f(7) == 14);
-	}
-	SECTION("vectorOfPairValues") {
-		auto f = engine.registerFunction(vectorOfPairValues);
-		REQUIRE(f(1.5, 2.5) == Catch::Approx(4.0));
-	}
-	SECTION("vectorOfStructValuesMultiple") {
-		auto f = engine.registerFunction(vectorOfStructValuesMultiple);
-		// x=10: 10+11+12+13 = 46
-		REQUIRE(f(10) == 46);
-	}
+PROGRAM_TEST("vector/vectorIteratorPostDecrement", vectorIteratorPostDecrement) {
+	REQUIRE(f(99) == 11);
+}
+
+PROGRAM_TEST("vector/vectorIteratorSubscript", vectorIteratorSubscript) {
+	REQUIRE(f(88) == 88);
+}
+
+PROGRAM_TEST("vector/vectorIteratorPartialDistance", vectorIteratorPartialDistance) {
+	REQUIRE(f(0) == 3);
+}
+
+PROGRAM_TEST("vector/vectorIteratorLess", vectorIteratorLess) {
+	REQUIRE(f(0) == true);
+}
+
+PROGRAM_TEST("vector/vectorIteratorLessEqualSelf", vectorIteratorLessEqualSelf) {
+	REQUIRE(f(0) == true);
+}
+
+PROGRAM_TEST("vector/vectorIteratorGreater", vectorIteratorGreater) {
+	REQUIRE(f(0) == true);
+}
+
+PROGRAM_TEST("vector/vectorIteratorGreaterEqual", vectorIteratorGreaterEqual) {
+	REQUIRE(f(0) == true);
+}
+
+PROGRAM_TEST("vector/vectorIteratorNotEqual", vectorIteratorNotEqual) {
+	REQUIRE(f(0) == true);
+}
+
+PROGRAM_TEST("vector/vectorIteratorWriteSingle", vectorIteratorWriteSingle) {
+	REQUIRE(f(5) == 5);
+}
+
+PROGRAM_TEST("vector/vectorIteratorDouble", vectorIteratorDouble) {
+	REQUIRE(f(2.25) == Catch::Approx(2.25));
+}
+
+PROGRAM_TEST("vector/vectorIteratorBeginIsFront", vectorIteratorBeginIsFront) {
+	REQUIRE(f(13) == 13);
+}
+
+PROGRAM_TEST("vector/vectorIteratorBackViaEnd", vectorIteratorBackViaEnd) {
+	REQUIRE(f(77) == 77);
+}
+
+PROGRAM_TEST("vector/vectorIteratorStruct", vectorIteratorStruct) {
+	REQUIRE(f(10, 20) == 30);
+}
+
+// Element access (fundamental)
+PROGRAM_TEST("vector/vectorPushBackAndRead", vectorPushBackAndRead) {
+	REQUIRE(f(10) == 52);
+}
+
+PROGRAM_TEST("vector/vectorAt", vectorAt) {
+	REQUIRE(f(77) == 77);
+}
+
+PROGRAM_TEST("vector/vectorFrontBack", vectorFrontBack) {
+	REQUIRE(f(20) == 40);
+}
+
+PROGRAM_TEST("vector/vectorDataPtr", vectorDataPtr) {
+	REQUIRE(f(5) == 115);
+}
+
+// Capacity
+PROGRAM_TEST("vector/vectorEmpty", vectorEmpty) {
+	REQUIRE(f() == true);
+}
+
+PROGRAM_TEST("vector/vectorNotEmptyAfterPush", vectorNotEmptyAfterPush) {
+	REQUIRE(f() == 1);
+}
+
+PROGRAM_TEST("vector/vectorEmptyAfterClear", vectorEmptyAfterClear) {
+	REQUIRE(f() == true);
+}
+
+PROGRAM_TEST("vector/vectorSize", vectorSize) {
+	REQUIRE(f(1) == 3);
+}
+
+PROGRAM_TEST("vector/vectorReserveCapacity", vectorReserveCapacity) {
+	REQUIRE(f() == true);
+}
+
+// Modifiers
+PROGRAM_TEST("vector/vectorClear", vectorClear) {
+	REQUIRE(f(7) == 99);
+}
+
+PROGRAM_TEST("vector/vectorPopBack", vectorPopBack) {
+	REQUIRE(f() == 2);
+}
+
+PROGRAM_TEST("vector/vectorResizeGrow", vectorResizeGrow) {
+	REQUIRE(f() == 5);
+}
+
+PROGRAM_TEST("vector/vectorResizeGrowReadsDefault", vectorResizeGrowReadsDefault) {
+	REQUIRE(f() == 0);
+}
+
+PROGRAM_TEST("vector/vectorResizeShrink", vectorResizeShrink) {
+	REQUIRE(f() == 2);
+}
+
+PROGRAM_TEST("vector/vectorResizeWithValue", vectorResizeWithValue) {
+	REQUIRE(f(7) == 21);
+}
+
+// Ownership & interop
+PROGRAM_TEST("vector/vectorReturnPtr", vectorReturnPtr) {
+	auto* vec = f(42);
+	REQUIRE(vec->size() == 2);
+	REQUIRE((*vec)[0] == 42);
+	REQUIRE((*vec)[1] == 100);
+	delete vec;
+}
+
+PROGRAM_TEST("vector/vectorFromPtr", vectorFromPtr) {
+	auto vec = std::vector<int32_t> {5, 15};
+	REQUIRE(f(&vec) == 20);
+}
+
+// Assignment
+PROGRAM_TEST("vector/vectorAssign", vectorAssign) {
+	REQUIRE(f(10) == 30);
+}
+
+PROGRAM_TEST("vector/vectorAssignElement", vectorAssignElement) {
+	REQUIRE(f(77) == 77);
+}
+
+PROGRAM_TEST("vector/vectorAssignOverwrite", vectorAssignOverwrite) {
+	REQUIRE(f(42) == 42);
+}
+
+PROGRAM_TEST("vector/vectorAssignDouble", vectorAssignDouble) {
+	REQUIRE(f(1.5) == Catch::Approx(4.0));
+}
+
+PROGRAM_TEST("vector/vectorAssignFront", vectorAssignFront) {
+	REQUIRE(f(99) == 99);
+}
+
+PROGRAM_TEST("vector/vectorAssignBack", vectorAssignBack) {
+	REQUIRE(f(99) == 99);
+}
+
+PROGRAM_TEST("vector/vectorAssignViaData", vectorAssignViaData) {
+	REQUIRE(f(10) == 33);
+}
+
+PROGRAM_TEST("vector/vectorAssignInt8", vectorAssignInt8) {
+	REQUIRE(f(static_cast<int8_t>(42)) == 42);
+}
+
+PROGRAM_TEST("vector/vectorAssignInt64", vectorAssignInt64) {
+	REQUIRE(f(1234567890123LL) == 1234567890123LL);
+}
+
+PROGRAM_TEST("vector/vectorAssignFloat", vectorAssignFloat) {
+	REQUIRE(f(2.5f) == Catch::Approx(2.5f));
+}
+
+PROGRAM_TEST("vector/vectorShrinkToFitActual", vectorShrinkToFitActual) {
+	REQUIRE(f() == true);
+}
+
+PROGRAM_TEST("vector/vectorEqualsFalse", vectorEqualsFalse) {
+	REQUIRE(f() == false);
+}
+
+PROGRAM_TEST("vector/vectorEqualsDifferentSize", vectorEqualsDifferentSize) {
+	REQUIRE(f() == false);
+}
+
+PROGRAM_TEST("vector/vectorSwapPtrs", vectorSwapPtrs) {
+	int32_t a = 10, b = 20;
+	REQUIRE(f(&a, &b) == 30);
+}
+
+PROGRAM_TEST("vector/vectorReserveZero", vectorReserveZero) {
+	REQUIRE(f() == 0);
+}
+
+PROGRAM_TEST("vector/vectorResizeZero", vectorResizeZero) {
+	REQUIRE(f() == 0);
+}
+
+// Optimized capacity
+PROGRAM_TEST("vector/vectorSizeAfterPushPop", vectorSizeAfterPushPop) {
+	REQUIRE(f() == 2);
+}
+
+PROGRAM_TEST("vector/vectorCapacityAfterReserve", vectorCapacityAfterReserve) {
+	REQUIRE(f() == true);
+}
+
+// New methods
+PROGRAM_TEST("vector/vectorMaxSize", vectorMaxSize) {
+	REQUIRE(f() == true);
+}
+
+PROGRAM_TEST("vector/vectorShrinkToFit", vectorShrinkToFit) {
+	REQUIRE(f() == true);
+}
+
+PROGRAM_TEST("vector/vectorSwap", vectorSwap) {
+	REQUIRE(f(5) == 105);
+}
+
+PROGRAM_TEST("vector/vectorEquals", vectorEquals) {
+	REQUIRE(f() == true);
+}
+
+// Fundamental element types
+PROGRAM_TEST("vector/vectorDouble", vectorDouble) {
+	REQUIRE(f(1.0) == Catch::Approx(4.14));
+}
+
+PROGRAM_TEST("vector/vectorInt64", vectorInt64) {
+	REQUIRE(f(42LL) == 1000000000042LL);
+}
+
+PROGRAM_TEST("vector/vectorFloat", vectorFloat) {
+	REQUIRE(f(1.5f) == Catch::Approx(4.0f));
+}
+
+PROGRAM_TEST("vector/vectorInt8", vectorInt8) {
+	REQUIRE(f(static_cast<int8_t>(5)) == 15);
+}
+
+// Combined operations
+PROGRAM_TEST("vector/vectorBuildAndSum", vectorBuildAndSum) {
+	REQUIRE(f(10) == 46);
+}
+
+PROGRAM_TEST("vector/vectorPopToEmpty", vectorPopToEmpty) {
+	REQUIRE(f() == 0);
+}
+
+PROGRAM_TEST("vector/vectorClearAndRefill", vectorClearAndRefill) {
+	REQUIRE(f(55) == 55);
+}
+
+// Pointer element types
+PROGRAM_TEST("vector/vectorOfPtrsReadThrough", vectorOfPtrsReadThrough) {
+	int32_t a = 10, b = 20;
+	REQUIRE(f(&a, &b) == 30);
+}
+
+PROGRAM_TEST("vector/vectorOfPtrsSize", vectorOfPtrsSize) {
+	int32_t a = 1;
+	REQUIRE(f(&a) == 3);
+}
+
+PROGRAM_TEST("vector/vectorOfPtrsFrontBack", vectorOfPtrsFrontBack) {
+	int32_t a = 10, b = 20, c = 30;
+	REQUIRE(f(&a, &b, &c) == 40);
+}
+
+PROGRAM_TEST("vector/vectorOfPtrsPopBack", vectorOfPtrsPopBack) {
+	int32_t a = 100, b = 200;
+	REQUIRE(f(&a, &b) == 100);
+}
+
+PROGRAM_TEST("vector/vectorOfDoublePtrs", vectorOfDoublePtrs) {
+	double a = 1.5, b = 2.5;
+	REQUIRE(f(&a, &b) == Catch::Approx(4.0));
+}
+
+// Struct pointer element types
+PROGRAM_TEST("vector/vectorOfStructPtrs", vectorOfStructPtrs) {
+	Point a = {10, 20}, b = {30, 40};
+	REQUIRE(f(&a, &b) == 50);
+}
+
+PROGRAM_TEST("vector/vectorOfStructPtrsSize", vectorOfStructPtrsSize) {
+	Point a = {1, 2};
+	REQUIRE(f(&a) == 2);
+}
+
+PROGRAM_TEST("vector/vectorOfStructPtrsFrontBack", vectorOfStructPtrsFrontBack) {
+	Point a = {10, 20}, b = {30, 40}, c = {50, 60};
+	REQUIRE(f(&a, &b, &c) == 70);
+}
+
+PROGRAM_TEST("vector/vectorOfStructPtrsAt", vectorOfStructPtrsAt) {
+	Point a = {1, 2}, b = {30, 40};
+	REQUIRE(f(&a, &b) == 70);
+}
+
+PROGRAM_TEST("vector/vectorOfStructPtrsPopBack", vectorOfStructPtrsPopBack) {
+	Point a = {10, 20}, b = {30, 40};
+	REQUIRE(f(&a, &b) == 30);
+}
+
+PROGRAM_TEST("vector/vectorOfPairPtrs", vectorOfPairPtrs) {
+	Pair a = {1.5, 2.5}, b = {3.5, 4.5};
+	REQUIRE(f(&a, &b) == Catch::Approx(6.0));
+}
+
+// Struct value element types
+PROGRAM_TEST("vector/vectorOfStructValues", vectorOfStructValues) {
+	REQUIRE(f(10, 20) == 30);
+}
+
+PROGRAM_TEST("vector/vectorOfStructValuesAt", vectorOfStructValuesAt) {
+	REQUIRE(f(10, 20) == 30);
+}
+
+PROGRAM_TEST("vector/vectorOfStructValuesSize", vectorOfStructValuesSize) {
+	REQUIRE(f(5) == 2);
+}
+
+PROGRAM_TEST("vector/vectorOfStructValuesFrontBack", vectorOfStructValuesFrontBack) {
+	REQUIRE(f(10, 20) == 30);
+}
+
+PROGRAM_TEST("vector/vectorOfStructValuesClear", vectorOfStructValuesClear) {
+	REQUIRE(f(7) == 14);
+}
+
+PROGRAM_TEST("vector/vectorOfPairValues", vectorOfPairValues) {
+	REQUIRE(f(1.5, 2.5) == Catch::Approx(4.0));
+}
+
+PROGRAM_TEST("vector/vectorOfStructValuesMultiple", vectorOfStructValuesMultiple) {
+	// x=10: 10+11+12+13 = 46
+	REQUIRE(f(10) == 46);
 }
 
 val<int32_t> vectorAtOutOfRange(val<size_t> idx) {
@@ -1230,26 +1214,13 @@ val<int32_t> vectorAtOutOfRange(val<size_t> idx) {
 	return vec.at(idx);
 }
 
-TEST_CASE("VectorTest - Interpreter") {
-	auto engine = nautilus::testing::makeEngine("interpreter");
-	runVectorTest(engine);
-
-	SECTION("vectorAtOutOfRange") {
-		auto f = engine.registerFunction(vectorAtOutOfRange);
-		REQUIRE(f(0) == 1);
-		REQUIRE(f(1) == 2);
+PROGRAM_TEST("vector/vectorAtOutOfRange", vectorAtOutOfRange) {
+	REQUIRE(f(0) == 1);
+	REQUIRE(f(1) == 2);
+	// compiled code does not delete the vector when a call throws: val<std::vector> does not register its destructor
+	if (f.stage() == "interpreter") {
 		REQUIRE_THROWS_AS(f(5), std::out_of_range);
 	}
 }
 
-#ifdef ENABLE_TRACING
-TEST_CASE("VectorTest - Compiler") {
-	for (const auto& backend : nautilus::testing::availableBackends()) {
-		DYNAMIC_SECTION(backend) {
-			auto engine = nautilus::testing::makeEngine(backend);
-			runVectorTest(engine, backend);
-		}
-	}
-}
-#endif
 } // namespace nautilus::engine

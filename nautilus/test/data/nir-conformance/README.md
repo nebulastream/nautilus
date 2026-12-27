@@ -13,7 +13,7 @@ by one by ctest through `nautilus-nir-opt`.
 | `images/example2.hexdump.txt` | the second example of §9, canonicalized: its structural hash and an annotated hex dump of the image, checked byte for byte |
 
 The golden images change only with the format. After an intentional change (a new minor version, §8.2), regenerate them
-with `NIR_UPDATE_GOLDEN=1 nautilus-nir-tests` and review the diff.
+with `NAUTILUS_UPDATE_GOLDEN=1 nautilus-nir-tests` and review the diff.
 
 Not covered yet: `NIR-L010`-`L012` and `NIR-L015` (they need the extension registry and the pointer resolver, M1.7),
 `NIR-L008` (limits are options, tested in `ImageTest.cpp`), `NIR-L013` (reserved), the extension productions and

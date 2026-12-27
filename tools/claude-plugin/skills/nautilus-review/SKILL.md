@@ -185,7 +185,7 @@ Rewrite: `val<int32_t> y = select(x < 0, val<int32_t>(0), x);`
 
 Use this only for **simple value selection**. Don't use it when both arms have side effects — `select` evaluates both arms unconditionally.
 
-Note: LLVM's later mid-end pipeline often collapses tiny if/else-of-constants into a `select` automatically (see `test/llvm-ir-test/reference-ir/conditionalReturn.ll` and `ifElseIfElse.ll`, both of which boil down to a `select` chain even though the source uses if/else). Manual `select()` still wins because it (a) keeps the *Nautilus* IR shorter — fewer blocks, faster compilation — and (b) makes the intent explicit, so the conversion can fold it before MLIR ever runs. Reach for `select` whenever both arms are cheap, side-effect-free expressions. `select` is also the canonical rewrite when the single-return rule (H1) bans an early-return-of-constants pattern.
+Note: LLVM's later mid-end pipeline often collapses tiny if/else-of-constants into a `select` automatically (see `test/data/control-flow-tests/llvm-ir/conditionalReturn.ll` and `ifElseIfElse.ll`, both of which boil down to a `select` chain even though the source uses if/else). Manual `select()` still wins because it (a) keeps the *Nautilus* IR shorter — fewer blocks, faster compilation — and (b) makes the intent explicit, so the conversion can fold it before MLIR ever runs. Reach for `select` whenever both arms are cheap, side-effect-free expressions. `select` is also the canonical rewrite when the single-return rule (H1) bans an early-return-of-constants pattern.
 
 #### C2. No probability hint on a heavily skewed `val<bool>` condition
 
@@ -443,7 +443,7 @@ val<int32_t> findFirst(val<int32_t*> arr, val<int32_t> n, val<int32_t> needle) {
 
 #### H7. Probability hints on the single return's guard
 
-The single-return rule does not change `setIsTrueProbability` semantics: the hint still attaches to the conditional branch and propagates to LLVM as `!prof !{!"branch_weights", …}` metadata (`test/llvm-ir-test/reference-ir/withBranchProbability.ll:9, 23: br i1 %2, label %3, label %5, !prof !1`). When a hot guard now sets a result variable instead of returning early, place the hint on the same `val<bool>`:
+The single-return rule does not change `setIsTrueProbability` semantics: the hint still attaches to the conditional branch and propagates to LLVM as `!prof !{!"branch_weights", …}` metadata (`test/data/control-flow-tests/llvm-ir/withBranchProbability.ll:9, 23: br i1 %2, label %3, label %5, !prof !1`). When a hot guard now sets a result variable instead of returning early, place the hint on the same `val<bool>`:
 
 ```cpp
 val<int32_t> hotPath(val<int32_t> v) {
@@ -481,7 +481,7 @@ For probability-hint findings, dump the LLVM IR (`dump.after_llvm_generation`) a
 
 Many subtle bugs are catalogued there with the exact problematic trace. If a reviewed kernel matches the shape of an existing regression (e.g., the GH#90 implicit-store-narrowing case), reference the regression file in the finding.
 
-#### I3. Cross-check against `nautilus/test/llvm-ir-test/reference-ir/`
+#### I3. Cross-check against `nautilus/test/data/<category>/llvm-ir/`
 
 The reference LLVM IR is the ground truth for what the MLIR backend emits today. When a finding is "this should compile to a `select`" or "this should carry `!prof` metadata," confirm by pointing at the corresponding `.ll` file (e.g., `conditionalReturn.ll`, `withBranchProbability.ll`, `multipleReturns.ll`). If the reference IR contradicts the suggested rewrite, drop the finding — the backend is already doing the right thing.
 

@@ -2,7 +2,7 @@
 
 #if defined(ENABLE_TRACING) && defined(ENABLE_ASMJIT_BACKEND) && defined(__linux__)
 
-#include "ScratchDirectory.hpp"
+#include "TemporaryDirectory.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/compiler/JitSymbolRegistry.hpp"
 #include "nautilus/region.hpp"
@@ -246,10 +246,8 @@ TEST_CASE("the default tiers publish the code of tier 0", "[profiling][asmjit]")
 
 TEST_CASE("asmjit writes the perf jitdump", "[profiling][asmjit]") {
 	testing::ScratchDirectory scratch;
-	const auto dumpDir =
-	    std::filesystem::temp_directory_path() / ("nautilus_asmjit_jitdump_" + std::to_string(::getpid()));
-	std::filesystem::remove_all(dumpDir);
-	std::filesystem::create_directories(dumpDir);
+	const testing::TemporaryDirectory dumps;
+	const std::filesystem::path dumpDir = dumps.path();
 	setenv("JITDUMPDIR", dumpDir.c_str(), 1);
 
 	{
@@ -314,8 +312,6 @@ TEST_CASE("asmjit writes the perf jitdump", "[profiling][asmjit]") {
 	CHECK(std::find(loaded.begin(), loaded.end(), "execute::hot") != loaded.end());
 	CHECK(std::find(loaded.begin(), loaded.end(), "execute::cold") != loaded.end());
 	CHECK(std::any_of(loaded.begin(), loaded.end(), [](const auto& n) { return n == "execute"; }));
-
-	std::filesystem::remove_all(dumpDir);
 }
 
 #ifdef ENABLE_TBC_JIT

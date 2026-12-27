@@ -1,18 +1,7 @@
-add_executable(nautilus-value-tests
-        IntegerValTypeTest.cpp
-        FloatValTypeTest.cpp
-        FunctionPtrValTypeTest.cpp
-        PtrValTypeTest.cpp
-        FunctionTest.cpp
-        InvokeNonDefaultConstructibleReturnTest.cpp
-        ValConceptTest.cpp
+# The value tests of 0.3 are part of the API-compatibility suite (../api-compat), these are the later ones.
+nautilus_add_test(nautilus-value-tests SOURCES
+        IntegerOperatorTest.cpp
         ValIntrospectionTest.cpp
-        StaticValTypeTest.cpp
         CompilationStatisticsTest.cpp
-        #  Interface/IntegerTypeTest.cpp
-        #   Interface/FloatTypeTest.cpp
+        ValueConversionTest.cpp
 )
-
-target_link_libraries(nautilus-value-tests PRIVATE nautilus Catch2::Catch2WithMain nautilus-sanitizer-suppressions)
-list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
-catch_discover_tests(nautilus-value-tests EXTRA_ARGS --allow-running-no-tests)

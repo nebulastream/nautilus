@@ -28,8 +28,8 @@ cmake --build build/<preset> --target nautilus-execution-tests
 
 | Target | When |
 |---|---|
-| `nautilus-execution-tests` | almost always |
-| `nautilus-tracing-tests` | tracing or IR-shape changes (Clang only) |
+| `nautilus-program-tests` | almost always: every traced function on every stage and backend, with its reference trace and LLVM IR |
+| `nautilus-execution-tests` | the engine, options, tiers, threads, backend specifics |
 | `nautilus-tracing-unit-tests` | tracer internals |
 | `nautilus-nir-tests` | NIR, the conversion, passes |
 | `nautilus-value-tests` | `val<T>` API |
@@ -58,6 +58,8 @@ ctest --test-dir $B/plugins/<plugin>/test --output-on-failure             # one 
 - Under `asan`, set `ASAN_OPTIONS=detect_leaks=1`; the test binaries carry
   LLVM leak suppressions (`nautilus/test/common/SanitizerSuppressions.cpp`).
 
+A new test is usually a `PROGRAM_TEST`; `nautilus/test/README.md` says which kind to write when.
+
 ## 4. Before pushing
 
 1. `./format.sh` (clang-format 22; older versions report false violations).
@@ -69,9 +71,8 @@ ctest --test-dir $B/plugins/<plugin>/test --output-on-failure             # one 
 
 ## 5. Reading failures
 
-- **"File does not exist … Initializing with current dump"** from
-  `nautilus-tracing-tests`: a new reference dump was written; use the
-  `regenerate-dumps` skill.
+- **A program test** (`nautilus-program-tests`) names the stage that fails: `interpreter`, `nir` (a reference
+  trace differs: `regenerate-dumps` skill), `evaluator`, a backend or `llvm-ir`. Rerun one with `"<name>" -c <stage>`.
 - **A failure only on one backend:** rerun with
   `NAUTILUS_OPTIONS="engine.backend=<x>;dump.all=true;dump.console=true"`
   to see each stage.

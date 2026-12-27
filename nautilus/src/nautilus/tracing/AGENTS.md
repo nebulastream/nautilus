@@ -12,13 +12,13 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
   uses `-fno-omit-frame-pointer`, and inlining differences change traces:
   tracing behaves differently at `-O0` (#450, the `debug` preset).
 - **Changing what is recorded changes the reference dumps** in
-  `nautilus/test/data/*/nir`. Those tests only
-  build with Clang (`nautilus-tracing-tests`). Regenerate dumps in a separate
+  `nautilus/test/data/*/nir`, which `nautilus-program-tests -c nir`
+  compares in builds with Clang. Regenerate dumps in a separate
   commit (`regenerate-dumps` skill).
 - **Copies:** `val<T>` copy construction records a `var`;
   `dump.copySites=true` shows where copies come from.
-- **Tests:** `nautilus-tracing-unit-tests` for internals, `nautilus-tracing-tests`
-  for dumps, `nautilus-execution-tests` for behavior, the differential fuzzer for
+- **Tests:** `nautilus-tracing-unit-tests` for internals, `nautilus-program-tests`
+  for dumps and behavior, the differential fuzzer for
   mixed control flow.
 - **Statistics:** the tracer counts iterations, replayed and paused operations, snapshots and copies by kind
   (`TracingStatistics.hpp`) and times the first pass and the re-runs, split into follow, record and paused time. The

@@ -1,9 +1,7 @@
-#include "ExecutionTest.hpp"
-#include "nautilus/Engine.hpp"
+#include "ProgramTest.hpp"
 #include "nautilus/std/atomic.h"
 #include "nautilus/std/plugin.hpp" // so that all tests of this executable use the lowerings of the MLIR backend
 #include <atomic>
-#include <catch2/catch_all.hpp>
 #include <cstdint>
 
 namespace nautilus::engine {
@@ -193,223 +191,227 @@ void fenceRelaxedFunction() {
 	atomic_thread_fence<std::memory_order_relaxed>();
 }
 
-// -------------------------------------------------------------------------------------
-
-void atomicTest(engine::NautilusEngine& engine) {
-	SECTION("member load/store") {
-		auto f = engine.registerFunction(loadStoreFunction);
-		REQUIRE(f((int64_t) 5) == (int64_t) 12);
-		REQUIRE(f((int64_t) 0) == (int64_t) 7);
-	}
-
-	SECTION("member exchange") {
-		auto f = engine.registerFunction(exchangeFunction);
-		REQUIRE(f((int64_t) 3, (int64_t) 9) == (int64_t) (3 + 9));
-	}
-
-	SECTION("member fetch_add / fetch_sub") {
-		auto f = engine.registerFunction(fetchAddSubFunction);
-		// initial=4: oldAdd=4 (state→14), oldSub=14 (state→11), final=11 ⇒ 4+14+11 = 29
-		REQUIRE(f((int64_t) 4) == (int64_t) 29);
-	}
-
-	SECTION("member fetch_or / fetch_and / fetch_xor") {
-		auto f = engine.registerFunction(fetchBitwiseFunction);
-		// initial=0x05: |=0xF0 → 0xF5; &=0xFF → 0xF5; ^=0x0F → 0xFA
-		REQUIRE(f((uint64_t) 0x05) == (uint64_t) 0xFA);
-	}
-
-	SECTION("free function load/store/fetch_add on caller atomic") {
-		std::atomic<int64_t> shared {0};
-		auto store = engine.registerFunction(freeFunctionStore);
-		store(&shared, (int64_t) 100);
-		REQUIRE(shared.load() == 100);
-
-		auto load = engine.registerFunction(freeFunctionLoad);
-		REQUIRE(load(&shared) == 100);
-
-		auto fadd = engine.registerFunction(freeFunctionFetchAdd);
-		REQUIRE(fadd(&shared, (int64_t) 25) == 100);
-		REQUIRE(shared.load() == 125);
-	}
-
-	SECTION("wrap raw atomic pointer in non-owning val<std::atomic>") {
-		std::atomic<int64_t> shared {10};
-		auto f = engine.registerFunction(wrapPtrFunction);
-		// fetch_add(5): old=10, state=15; load=15 ⇒ 25
-		REQUIRE(f(&shared, (int64_t) 5) == (int64_t) 25);
-		REQUIRE(shared.load() == 15); // not deleted by the wrapper
-	}
-
-	SECTION("free function relaxed ordering overload") {
-		std::atomic<int64_t> shared {0};
-		auto f = engine.registerFunction(freeFunctionRelaxed);
-		REQUIRE(f(&shared, (int64_t) 42) == 42);
-		REQUIRE(shared.load() == 42);
-	}
-
-	SECTION("compare_exchange_strong success and failure") {
-		std::atomic<int64_t> shared {7};
-		int64_t expected = 7;
-		auto f = engine.registerFunction(freeFunctionCmpxchg);
-		REQUIRE(f(&shared, &expected, (int64_t) 99) == true);
-		REQUIRE(shared.load() == 99);
-
-		expected = 0; // wrong
-		REQUIRE(f(&shared, &expected, (int64_t) 1234) == false);
-		REQUIRE(shared.load() == 99);
-		REQUIRE(expected == 99); // updated to current
-	}
-
-	SECTION("atomic ops directly on val<int64_t*>") {
-		alignas(8) int64_t storage = 0;
-		auto f = engine.registerFunction(rawPtrAtomicFunction);
-		// store(7); fetch_add(8): old=7, state=15; load=15 ⇒ 22
-		REQUIRE(f(&storage, (int64_t) 7) == (int64_t) 22);
-		REQUIRE(storage == 15);
-	}
-
-	SECTION("relaxed ops on val<int64_t*>") {
-		alignas(8) int64_t storage = 0;
-		auto f = engine.registerFunction(rawPtrRelaxedFunction);
-		REQUIRE(f(&storage, (int64_t) 99) == (int64_t) 99);
-		REQUIRE(storage == 99);
-	}
-
-	SECTION("compare_exchange_strong on val<int64_t*>") {
-		alignas(8) int64_t storage = 5;
-		int64_t expected = 5;
-		auto f = engine.registerFunction(rawPtrCmpxchgFunction);
-		REQUIRE(f(&storage, &expected, (int64_t) 50) == true);
-		REQUIRE(storage == 50);
-		expected = 0;
-		REQUIRE(f(&storage, &expected, (int64_t) 1) == false);
-		REQUIRE(storage == 50);
-		REQUIRE(expected == 50);
-	}
-
-	SECTION("atomic_thread_fence smoke test") {
-		auto f = engine.registerFunction(freeFunctionFence);
-		f();
-	}
-
-	SECTION("int32_t member ops") {
-		auto f = engine.registerFunction(i32MemberFunction);
-		// initial=2: store→3; fetch_add(4) old=3 state=7; fetch_sub(2) old=7 state=5;
-		// exchange(100) old=5 state=100; load=100  ⇒ 3+7+5+100 = 115
-		REQUIRE(f((int32_t) 2) == (int32_t) 115);
-	}
-
-	SECTION("uint32_t fetch_or/and/xor on val<uint32_t*>") {
-		alignas(4) uint32_t storage = 0;
-		auto f = engine.registerFunction(u32RawPtrFunction);
-		// store(0xF0); or(0x0F) old=0xF0 state=0xFF; and(0xFE) old=0xFF state=0xFE;
-		// xor(0x10) old=0xFE state=0xEE; load=0xEE ⇒ 0xF0+0xFF+0xFE+0xEE = 0x3DB
-		REQUIRE(f(&storage) == (uint32_t) 0x3DB);
-		REQUIRE(storage == 0xEE);
-	}
-
-	SECTION("compare_exchange_strong on val<uint32_t*>") {
-		alignas(4) uint32_t storage = 11;
-		uint32_t expected = 11;
-		auto f = engine.registerFunction(u32CmpxchgFunction);
-		REQUIRE(f(&storage, &expected, (uint32_t) 22) == true);
-		REQUIRE(storage == 22);
-		expected = 0;
-		REQUIRE(f(&storage, &expected, (uint32_t) 99) == false);
-		REQUIRE(storage == 22);
-		REQUIRE(expected == 22);
-	}
-
-	SECTION("compare_exchange_strong on val<std::atomic<int32_t>*>") {
-		std::atomic<int32_t> shared {3};
-		int32_t expected = 3;
-		auto f = engine.registerFunction(i32StdAtomicCmpxchg);
-		REQUIRE(f(&shared, &expected, (int32_t) 8) == true);
-		REQUIRE(shared.load() == 8);
-		expected = -1;
-		REQUIRE(f(&shared, &expected, (int32_t) 0) == false);
-		REQUIRE(shared.load() == 8);
-		REQUIRE(expected == 8);
-	}
-
-	SECTION("acquire/release on val<std::atomic<int64_t>*>") {
-		std::atomic<int64_t> shared {0};
-		auto f = engine.registerFunction(acquireReleaseFunction);
-		REQUIRE(f(&shared, (int64_t) 77) == 77);
-		REQUIRE(shared.load() == 77);
-	}
-
-	SECTION("acquire/release on val<int64_t*>") {
-		alignas(8) int64_t storage = 0;
-		auto f = engine.registerFunction(rawPtrAcquireReleaseFunction);
-		REQUIRE(f(&storage, (int64_t) 88) == 88);
-		REQUIRE(storage == 88);
-	}
-
-	SECTION("member functions with explicit ordering template arg") {
-		auto f = engine.registerFunction(memberOrderingFunction);
-		// initial=10: store(11); fetch_add(2) old=11 state=13; load=13 ⇒ 24
-		REQUIRE(f((int64_t) 10) == (int64_t) 24);
-	}
-
-	SECTION("default constructor and a.get() interop") {
-		auto f = engine.registerFunction(defaultCtorAndGetFunction);
-		// default ctor → 0; store(v); load() + atomic_load(get()) = 2v
-		REQUIRE(f((int64_t) 21) == (int64_t) 42);
-	}
-
-	SECTION("member compare_exchange_strong success and failure") {
-		auto f = engine.registerFunction(memberCmpxchgFunction);
-		int64_t expected = 5;
-		// initial=5, expected=5 → success; cmpxchg sets state to 99; expected gets 99
-		REQUIRE(f((int64_t) 5, &expected, (int64_t) 99) == true);
-		REQUIRE(expected == 99);
-
-		expected = 0;
-		// initial=7, expected=0 → failure; expected updated to 7
-		REQUIRE(f((int64_t) 7, &expected, (int64_t) 1) == false);
-		REQUIRE(expected == 7);
-	}
-
-	SECTION("free atomic_exchange on std::atomic<int64_t>*") {
-		std::atomic<int64_t> shared {12};
-		auto f = engine.registerFunction(freeExchangeFunction);
-		REQUIRE(f(&shared, (int64_t) 34) == 12);
-		REQUIRE(shared.load() == 34);
-	}
-
-	SECTION("free atomic_fetch_or/and/xor/sub on std::atomic<uint64_t>*") {
-		std::atomic<uint64_t> shared {0xF0};
-		auto f = engine.registerFunction(freeBitwiseFunction);
-		// or(0x0F) → 0xFF; and(0xFE) → 0xFE; xor(0x10) → 0xEE; sub(1) → 0xED
-		REQUIRE(f(&shared) == (uint64_t) 0xED);
-		REQUIRE(shared.load() == 0xED);
-	}
-
-	SECTION("loop of atomic_fetch_add") {
-		std::atomic<int64_t> shared {0};
-		auto f = engine.registerFunction(loopFetchAddFunction);
-		REQUIRE(f(&shared, (int64_t) 1000) == 1000);
-		REQUIRE(shared.load() == 1000);
-	}
-
-	SECTION("boundary fetch_add wrap-around") {
-		auto f = engine.registerFunction(boundaryFunction);
-		// initial=INT64_MAX: fetch_add(1) old=MAX state=MIN; load=MIN ⇒ MAX+MIN = -1
-		REQUIRE(f((int64_t) INT64_MAX) == (int64_t) -1);
-	}
-
-	SECTION("atomic_thread_fence non-default orderings") {
-		engine.registerFunction(fenceAcquireFunction)();
-		engine.registerFunction(fenceReleaseFunction)();
-		engine.registerFunction(fenceAcqRelFunction)();
-		engine.registerFunction(fenceRelaxedFunction)();
-	}
+// Member load/store.
+PROGRAM_TEST("atomic/loadStoreFunction", loadStoreFunction) {
+	REQUIRE(f((int64_t) 5) == (int64_t) 12);
+	REQUIRE(f((int64_t) 0) == (int64_t) 7);
 }
 
-TEST_CASE("Atomic Test") {
-	nautilus::testing::forEachBackend([](engine::NautilusEngine& engine) { atomicTest(engine); });
+// Member exchange.
+PROGRAM_TEST("atomic/exchangeFunction", exchangeFunction) {
+	REQUIRE(f((int64_t) 3, (int64_t) 9) == (int64_t) (3 + 9));
+}
+
+// Member fetch_add / fetch_sub.
+PROGRAM_TEST("atomic/fetchAddSubFunction", fetchAddSubFunction) {
+	// initial=4: oldAdd=4 (state→14), oldSub=14 (state→11), final=11 ⇒ 4+14+11 = 29
+	REQUIRE(f((int64_t) 4) == (int64_t) 29);
+}
+
+// Member fetch_or / fetch_and / fetch_xor.
+PROGRAM_TEST("atomic/fetchBitwiseFunction", fetchBitwiseFunction) {
+	// initial=0x05: |=0xF0 → 0xF5; &=0xFF → 0xF5; ^=0x0F → 0xFA
+	REQUIRE(f((uint64_t) 0x05) == (uint64_t) 0xFA);
+}
+
+// Wrap raw atomic pointer in non-owning val<std::atomic>.
+PROGRAM_TEST("atomic/wrapPtrFunction", wrapPtrFunction) {
+	std::atomic<int64_t> shared {10};
+	// fetch_add(5): old=10, state=15; load=15 ⇒ 25
+	REQUIRE(f(&shared, (int64_t) 5) == (int64_t) 25);
+	REQUIRE(shared.load() == 15); // not deleted by the wrapper
+}
+
+// Free function relaxed ordering overload.
+PROGRAM_TEST("atomic/freeFunctionRelaxed", freeFunctionRelaxed) {
+	std::atomic<int64_t> shared {0};
+	REQUIRE(f(&shared, (int64_t) 42) == 42);
+	REQUIRE(shared.load() == 42);
+}
+
+// Compare_exchange_strong success and failure.
+PROGRAM_TEST("atomic/freeFunctionCmpxchg", freeFunctionCmpxchg) {
+	std::atomic<int64_t> shared {7};
+	int64_t expected = 7;
+	REQUIRE(f(&shared, &expected, (int64_t) 99) == true);
+	REQUIRE(shared.load() == 99);
+
+	expected = 0; // wrong
+	REQUIRE(f(&shared, &expected, (int64_t) 1234) == false);
+	REQUIRE(shared.load() == 99);
+	REQUIRE(expected == 99); // updated to current
+}
+
+// Atomic ops directly on val<int64_t*>.
+PROGRAM_TEST("atomic/rawPtrAtomicFunction", rawPtrAtomicFunction) {
+	alignas(8) int64_t storage = 0;
+	// store(7); fetch_add(8): old=7, state=15; load=15 ⇒ 22
+	REQUIRE(f(&storage, (int64_t) 7) == (int64_t) 22);
+	REQUIRE(storage == 15);
+}
+
+// Relaxed ops on val<int64_t*>.
+PROGRAM_TEST("atomic/rawPtrRelaxedFunction", rawPtrRelaxedFunction) {
+	alignas(8) int64_t storage = 0;
+	REQUIRE(f(&storage, (int64_t) 99) == (int64_t) 99);
+	REQUIRE(storage == 99);
+}
+
+// Compare_exchange_strong on val<int64_t*>.
+PROGRAM_TEST("atomic/rawPtrCmpxchgFunction", rawPtrCmpxchgFunction) {
+	alignas(8) int64_t storage = 5;
+	int64_t expected = 5;
+	REQUIRE(f(&storage, &expected, (int64_t) 50) == true);
+	REQUIRE(storage == 50);
+	expected = 0;
+	REQUIRE(f(&storage, &expected, (int64_t) 1) == false);
+	REQUIRE(storage == 50);
+	REQUIRE(expected == 50);
+}
+
+// Atomic_thread_fence smoke test.
+PROGRAM_TEST("atomic/freeFunctionFence", freeFunctionFence) {
+	f();
+}
+
+// Int32_t member ops.
+PROGRAM_TEST("atomic/i32MemberFunction", i32MemberFunction) {
+	// initial=2: store→3; fetch_add(4) old=3 state=7; fetch_sub(2) old=7 state=5;
+	// exchange(100) old=5 state=100; load=100  ⇒ 3+7+5+100 = 115
+	REQUIRE(f((int32_t) 2) == (int32_t) 115);
+}
+
+// Uint32_t fetch_or/and/xor on val<uint32_t*>.
+PROGRAM_TEST("atomic/u32RawPtrFunction", u32RawPtrFunction) {
+	alignas(4) uint32_t storage = 0;
+	// store(0xF0); or(0x0F) old=0xF0 state=0xFF; and(0xFE) old=0xFF state=0xFE;
+	// xor(0x10) old=0xFE state=0xEE; load=0xEE ⇒ 0xF0+0xFF+0xFE+0xEE = 0x3DB
+	REQUIRE(f(&storage) == (uint32_t) 0x3DB);
+	REQUIRE(storage == 0xEE);
+}
+
+// Compare_exchange_strong on val<uint32_t*>.
+PROGRAM_TEST("atomic/u32CmpxchgFunction", u32CmpxchgFunction) {
+	alignas(4) uint32_t storage = 11;
+	uint32_t expected = 11;
+	REQUIRE(f(&storage, &expected, (uint32_t) 22) == true);
+	REQUIRE(storage == 22);
+	expected = 0;
+	REQUIRE(f(&storage, &expected, (uint32_t) 99) == false);
+	REQUIRE(storage == 22);
+	REQUIRE(expected == 22);
+}
+
+// Compare_exchange_strong on val<std::atomic<int32_t>*>.
+PROGRAM_TEST("atomic/i32StdAtomicCmpxchg", i32StdAtomicCmpxchg) {
+	std::atomic<int32_t> shared {3};
+	int32_t expected = 3;
+	REQUIRE(f(&shared, &expected, (int32_t) 8) == true);
+	REQUIRE(shared.load() == 8);
+	expected = -1;
+	REQUIRE(f(&shared, &expected, (int32_t) 0) == false);
+	REQUIRE(shared.load() == 8);
+	REQUIRE(expected == 8);
+}
+
+// Acquire/release on val<std::atomic<int64_t>*>.
+PROGRAM_TEST("atomic/acquireReleaseFunction", acquireReleaseFunction) {
+	std::atomic<int64_t> shared {0};
+	REQUIRE(f(&shared, (int64_t) 77) == 77);
+	REQUIRE(shared.load() == 77);
+}
+
+// Acquire/release on val<int64_t*>.
+PROGRAM_TEST("atomic/rawPtrAcquireReleaseFunction", rawPtrAcquireReleaseFunction) {
+	alignas(8) int64_t storage = 0;
+	REQUIRE(f(&storage, (int64_t) 88) == 88);
+	REQUIRE(storage == 88);
+}
+
+// Member functions with explicit ordering template arg.
+PROGRAM_TEST("atomic/memberOrderingFunction", memberOrderingFunction) {
+	// initial=10: store(11); fetch_add(2) old=11 state=13; load=13 ⇒ 24
+	REQUIRE(f((int64_t) 10) == (int64_t) 24);
+}
+
+// Default constructor and a.get() interop.
+PROGRAM_TEST("atomic/defaultCtorAndGetFunction", defaultCtorAndGetFunction) {
+	// default ctor → 0; store(v); load() + atomic_load(get()) = 2v
+	REQUIRE(f((int64_t) 21) == (int64_t) 42);
+}
+
+// Member compare_exchange_strong success and failure.
+PROGRAM_TEST("atomic/memberCmpxchgFunction", memberCmpxchgFunction) {
+	int64_t expected = 5;
+	// initial=5, expected=5 → success; cmpxchg sets state to 99; expected gets 99
+	REQUIRE(f((int64_t) 5, &expected, (int64_t) 99) == true);
+	REQUIRE(expected == 99);
+
+	expected = 0;
+	// initial=7, expected=0 → failure; expected updated to 7
+	REQUIRE(f((int64_t) 7, &expected, (int64_t) 1) == false);
+	REQUIRE(expected == 7);
+}
+
+// Free atomic_exchange on std::atomic<int64_t>*.
+PROGRAM_TEST("atomic/freeExchangeFunction", freeExchangeFunction) {
+	std::atomic<int64_t> shared {12};
+	REQUIRE(f(&shared, (int64_t) 34) == 12);
+	REQUIRE(shared.load() == 34);
+}
+
+// Free atomic_fetch_or/and/xor/sub on std::atomic<uint64_t>*.
+PROGRAM_TEST("atomic/freeBitwiseFunction", freeBitwiseFunction) {
+	std::atomic<uint64_t> shared {0xF0};
+	// or(0x0F) → 0xFF; and(0xFE) → 0xFE; xor(0x10) → 0xEE; sub(1) → 0xED
+	REQUIRE(f(&shared) == (uint64_t) 0xED);
+	REQUIRE(shared.load() == 0xED);
+}
+
+// Loop of atomic_fetch_add.
+PROGRAM_TEST("atomic/loopFetchAddFunction", loopFetchAddFunction) {
+	std::atomic<int64_t> shared {0};
+	REQUIRE(f(&shared, (int64_t) 1000) == 1000);
+	REQUIRE(shared.load() == 1000);
+}
+
+// Boundary fetch_add wrap-around.
+PROGRAM_TEST("atomic/boundaryFunction", boundaryFunction) {
+	// initial=INT64_MAX: fetch_add(1) old=MAX state=MIN; load=MIN ⇒ MAX+MIN = -1
+	REQUIRE(f((int64_t) INT64_MAX) == (int64_t) -1);
+}
+
+PROGRAM_TEST("atomic/freeFunctionStore", freeFunctionStore) {
+	std::atomic<int64_t> shared {0};
+	f(&shared, (int64_t) 100);
+	REQUIRE(shared.load() == 100);
+}
+
+PROGRAM_TEST("atomic/freeFunctionLoad", freeFunctionLoad) {
+	std::atomic<int64_t> shared {100};
+	REQUIRE(f(&shared) == 100);
+}
+
+PROGRAM_TEST("atomic/freeFunctionFetchAdd", freeFunctionFetchAdd) {
+	std::atomic<int64_t> shared {100};
+	REQUIRE(f(&shared, (int64_t) 25) == 100);
+	REQUIRE(shared.load() == 125);
+}
+
+PROGRAM_TEST("atomic/fenceAcquireFunction", fenceAcquireFunction) {
+	f();
+}
+
+PROGRAM_TEST("atomic/fenceReleaseFunction", fenceReleaseFunction) {
+	f();
+}
+
+PROGRAM_TEST("atomic/fenceAcqRelFunction", fenceAcqRelFunction) {
+	f();
+}
+
+PROGRAM_TEST("atomic/fenceRelaxedFunction", fenceRelaxedFunction) {
+	f();
 }
 
 } // namespace nautilus::engine
