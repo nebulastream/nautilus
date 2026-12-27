@@ -10,8 +10,11 @@ on:
   pull_request:
     branches:
       - main
+      - nautilus-0.4
     paths:
       - 'tools/playground/**'
+      # The web app compiles the NIR parser of the VS Code extension.
+      - 'tools/vscode-nautilus-ir/src/**'
       - '.github/workflows/playground-cloudflare.yml'
   # The runner image bundles the whole repository (nautilus + MLIR), so changes
   # outside tools/playground/ do not redeploy on their own. Run this by hand to

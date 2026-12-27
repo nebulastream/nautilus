@@ -130,6 +130,12 @@ Smoke-test the runner without the server:
 tools/playground/runner/smoke/run_smoke.sh
 ```
 
+It compiles the fixtures and every example of the gallery on every backend.
+`SMOKE_BACKENDS="cpp tbc asmjit"` leaves out what the image was built without,
+and `SMOKE_JOBS` sets how many containers run at a time. CI runs it for each
+pull request that changes the runner or the server
+(`.github/workflows/playground-mcp.yml`), without MLIR.
+
 ## Deployment
 
 ```sh
