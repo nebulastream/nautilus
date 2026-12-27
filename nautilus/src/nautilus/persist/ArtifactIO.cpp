@@ -36,35 +36,44 @@ const std::vector<uint8_t>& coreBuildId() {
 	return id;
 }
 
-EffectiveOptions effectiveOptionsOf(const engine::Options& options) {
+OptionMap setOptionsOf(const engine::Options& options) {
 	OptionMap set;
 	for (const auto& [name, value] : options.setOptions()) {
 		set.emplace(name, std::visit([](const auto& v) { return registryValue(v); }, value));
 	}
-	return effectiveOptions(set);
+	return set;
+}
+
+EffectiveOptions effectiveOptionsOf(const engine::Options& options) {
+	return effectiveOptions(setOptionsOf(options));
 }
 
 nir::Artifact makeArtifact(std::vector<uint8_t> image, const engine::Options& options) {
 	const auto effective = effectiveOptionsOf(options);
-	nir::ImageHeader header {};
-	if (image.size() < sizeof(header)) {
-		throw std::invalid_argument("makeArtifact: not an image");
-	}
-	std::memcpy(&header, image.data(), sizeof(header));
 	nir::LoadOptions load;
 	load.ignoreProcessToken = true;
 	const auto loaded = nir::loadImage(image, load);
 	if (!loaded.ok()) {
 		throw std::invalid_argument("makeArtifact: " + loaded.error->message);
 	}
-	const auto hash = nir::structuralHash(*loaded.module, effective).bytes();
+	return makeArtifact(std::move(image), encodeOptionsBlock(effective),
+	                    nir::structuralHash(*loaded.module, effective));
+}
+
+nir::Artifact makeArtifact(std::vector<uint8_t> image, std::vector<uint8_t> optionsBlock, const nir::Hash128& hash) {
+	nir::ImageHeader header {};
+	if (image.size() < sizeof(header)) {
+		throw std::invalid_argument("makeArtifact: not an image");
+	}
+	std::memcpy(&header, image.data(), sizeof(header));
+	const auto hashBytes = hash.bytes();
 
 	nir::Artifact artifact;
 	artifact.set(nir::DescriptorKey::CoreVersion, std::string(NAUTILUS_VERSION));
 	artifact.set(nir::DescriptorKey::CoreBuildId, coreBuildId());
 	artifact.set(nir::DescriptorKey::NirVersion, uint64_t {header.major} << 16 | header.minor);
-	artifact.set(nir::DescriptorKey::OptionsBlock, encodeOptionsBlock(effective));
-	artifact.set(nir::DescriptorKey::StructuralHash, std::vector<uint8_t>(hash.begin(), hash.end()));
+	artifact.set(nir::DescriptorKey::OptionsBlock, std::move(optionsBlock));
+	artifact.set(nir::DescriptorKey::StructuralHash, std::vector<uint8_t>(hashBytes.begin(), hashBytes.end()));
 	artifact.image = std::move(image);
 	return artifact;
 }

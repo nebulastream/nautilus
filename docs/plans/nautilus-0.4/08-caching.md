@@ -14,7 +14,7 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
 | Level | Key | Lookup point | Hit skips | Scope |
 |---|---|---|---|---|
 | **L0 in-process** | structural hash of the in-memory canonical module ([13 §7.3](13-nir-spec.md)), pointers in whatever mode they resolved to (`ProcessLocal` allowed) + backend + the binding environment (names and addresses) | after conversion | everything after conversion: the executable already in memory is reused | one process, in memory |
-| **L1 semantic** | the L1 key (below): caller-supplied `engine.cache.key`, options, declared exports and declared imports (with each exporter's structural hash); the rest of the compatibility identity is checked on the stored entry | **before tracing** | tracing and conversion; code generation too when a native payload matches (otherwise recompiled from the NIR image) | persistent directory |
+| **L1 semantic** | the L1 key (below): the build of the traced code, caller-supplied `engine.cache.key`, options, declared exports and declared imports (with each exporter's structural hash); the rest of the compatibility identity is checked on the stored entry | **before tracing** | tracing and conversion; code generation too when a native payload matches (otherwise recompiled from the NIR image) | one process, in memory; persistent directory |
 | **L2 structural** | structural hash of the canonical NIR image ([13 §7.2](13-nir-spec.md); names, not ids; portable pointers; code-affecting options; extension versions) + backend + LLVM target triple, data layout, target CPU and feature string (+ the spliced-bitcode hash for `inlining` payloads) | after conversion | code generation, via a matching native payload; a hit's payload is used only if its compatibility descriptor matches ([07 §2.2](07-serialization.md)), otherwise the entry's NIR image is recompiled | persistent directory |
 
 - **Lookup order.** L1 is looked up before tracing; L0 (by the
@@ -32,11 +32,20 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
 
 ### L1: semantic key (#528)
 
-- **The caller's key must cover** interchangeable bodies, captures and
-  specialization choices. Neither function names nor an IR hash replace it.
+- **The caller's key must cover** the choice between interchangeable bodies,
+  captures and specialization choices. Neither function names nor an IR hash
+  replace it. It need not cover the bodies themselves: they change with the
+  build of the application, which item 0 below identifies.
 - **The L1 key** is computed before tracing, so it hashes only what is
   known before a trace exists. It is `XXH3_128bits_withSeed(input, length,
   0)` over:
+  0. the build of the code that can be traced: `u32 length`, bytes that
+     identify the main executable, the object that contains Nautilus and
+     every loaded object whose dynamic symbols name Nautilus, sorted. An
+     object is identified by its GNU build ID (`LC_UUID` on macOS), or by a
+     hash of its read-only segments if it has no build ID. Without this item a
+     rebuilt application with the same keys ran the code of the previous
+     build. Where the objects cannot be identified there is no L1;
   1. `engine.cache.key`: `u32 length`, bytes;
   2. the code-affecting options block: every option whose registry entry
      has `affectsCode` (M1.4a), with defaults filled in and `resolve` hooks
@@ -80,9 +89,9 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
     plugin's hooks the hash of the spliced bitcode
     ([07 §2.2](07-serialization.md)).
 
-  Missing or changed identities fail closed. A changed option, export, import
-  (including a changed exporter), extension or application option is a
-  miss. A changed core or provider
+  Missing or changed identities fail closed. A changed application build,
+  option, export, import (including a changed exporter), extension or
+  application option is a miss. A changed core or provider
   build, target, CPU, feature string or spliced bitcode makes only the
   entry's native payloads unusable: they are never executed, and the entry's NIR image is
   recompiled, still without tracing (D12, [07 §2.2](07-serialization.md)).
@@ -95,6 +104,30 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
 - **Options:** `engine.cache.directory`, `engine.cache.key`. The deprecated
   aliases `engine.Blob.CacheDir` and `engine.Blob.CacheKey` are normalized;
   conflicting values are rejected before tracing.
+
+#### L1 in memory
+
+- **In front of the directory,** and without one: the L1 key maps to the
+  module (its `Persistence`) and its structural hash. With a hit in L0 behind
+  it, a request with a known key costs the hash of the key and two lookups:
+  no file is read, nothing is canonicalized, and the cost does not depend on
+  the size of the module.
+- **Portable modules only** ([07 §5](07-serialization.md)), the same as in
+  the directory. The key vouches for the code that is traced, not for the
+  addresses in it: the next request with the key may have captured another
+  object. Modules with a name or with imports are not kept either; their
+  code belongs to one place in the module registry.
+- **Checked at a hit:** the runtime bindings, as for an entry of the
+  directory.
+- **Single flight:** a request with a key that nobody has traced yet makes
+  others with the same key wait, bounded by `engine.cache.waitMs`, until the
+  module is known; they go on to L0, which has a single flight of its own.
+  The flight ends with a trace that fails. That the module of a key is not
+  portable is remembered, and nobody waits for such a key.
+- **Bounds:** `engine.cache.memoryEntries` and `engine.cache.memoryBytes`,
+  LRU, separate from those of L0. An entry whose code is still in L0 shares
+  the module with it. A key that is only ever found in memory marks its
+  entry in the directory as used every 10 minutes.
 
 ### L2: structural key (new)
 
@@ -178,9 +211,13 @@ Storage keeps #528's model:
 - private, effective-user-owned directories and files;
 - pinned directory descriptors; no symlink traversal;
 - bounded reads;
-- atomic, fsynced, manifest-last publication;
-- per-key mutexes and cooperative file locks (`flock` on Linux and macOS,
-  so the same code runs on both 0.4 platforms).
+- atomic publication by `renameat`;
+- one cooperative lock per directory to publish (`flock` on Linux and
+  macOS, so the same code runs on both 0.4 platforms); reading takes none.
+
+It departs from #528 in two points, which both cost most of the time of a
+store or a hit and gained nothing (§3.1): there is no manifest, and nothing
+is `fsync`ed. LLVM's ThinLTO cache and ccache do without either as well.
 
 Caches are trusted executable input. There is no authentication and no
 protection against hostile same-UID writers. There are no network-filesystem
@@ -189,34 +226,58 @@ guarantees.
 ### 3.1 Bounds, corruption and failures
 
 - **Size bound.** `engine.cache.maxBytes` (default 1 GiB) bounds the
-  directory. On store, entries are evicted oldest access first, under the
-  exclusive directory lock, until the new entry fits. Access times are kept
-  in the manifest, not taken from the file system (`noatime` mounts); a hit
-  updates its entry's access time at most once per minute, under the
-  entry's lock only, so hot hits do not serialize on the directory lock.
-  The directory's byte total is kept in the manifest and recomputed by a
-  scan if the manifest is missing or corrupt.
-- **Eviction under concurrency.** Evicting an entry unlinks its manifest
-  record first, then its file, while holding the entry's lock. A reader
-  that already opened the file keeps reading it (POSIX unlink semantics, on
-  Linux and macOS); a reader that loses the race finds no file and records
-  a miss with reason `evicted`. An entry being written (its lock held) is
-  never evicted.
+  directory. The time of an entry's last use is the modification time of
+  its file, which nothing else needs, as entries are replaced and never
+  changed (the access time would not do on `noatime` mounts). A hit sets it
+  at most once per minute and takes no lock. When a new entry does not fit,
+  the store removes entries, least recently used first, until a tenth of the
+  bound is free, so that most stores need not look at the other entries.
+- **The bytes in use** are noted in the file `usage` (magic, CRC32C, total,
+  time of the last scan; 24 bytes, written in place under the lock). It only
+  saves the scan of the directory: a store does the scan if the file is
+  missing, damaged or older than an hour, or if the entry would not fit. A
+  process that dies between two steps, or a file that somebody deletes,
+  makes the total wrong for at most an hour. A store therefore costs the
+  same however many entries there are; with the manifest it was
+  proportional to their number, and so was a hit.
+- **Eviction under concurrency.** A reader that already opened the file
+  keeps reading it (POSIX unlink semantics, on Linux and macOS); a reader
+  that loses the race finds no file and records a miss with reason
+  `absent`.
 - **Atomic replace.** A new entry is written to a uniquely named temporary
-  file in the same directory, `fsync`ed, and published by `renameat` over
-  the entry's name (atomic on Linux and macOS), then the directory is
-  `fsync`ed, then the manifest. On macOS, `fsync` does not flush the drive
-  cache; durability after power loss is not promised there, and a torn
-  entry is caught by its checksum as corrupt.
+  file in the same directory and published by `renameat` over the entry's
+  name (atomic on Linux and macOS). Without `fsync` a power failure can
+  leave an entry empty or torn. Its checksum shows that, and it is made
+  again like any corrupt entry: losing a cache entry costs one compile,
+  syncing cost about 1 ms per store. Temporary files older than an hour are
+  removed by the next scan.
 - **Corrupt or incompatible entries** (checksum, descriptor, stale build
   identity, CPU mismatch) are a miss with their reason. The new result
-  replaces the entry atomically (manifest last), so entries left behind by
+  replaces the entry atomically, so entries left behind by
   an upgrade are replaced on first use and otherwise age out by the size
   bound. For a stale payload with a valid image (D12) the image is still
   used, and only the payload is rebuilt.
 - **Store failures** (`ENOSPC`, `EACCES`, a lock timeout) are a miss with
   reason `storeFailed`, never an error. The compiled module is returned
-  normally.
+  normally. The compile reports only what it knows at once (an unusable
+  directory, an entry beyond the bound, a full queue); the counters have the
+  failures of the writer thread (§3.2) too.
+
+### 3.2 Stores in the background
+
+- **A thread per cache** writes the entries. Whoever compiles, or promotes,
+  queues the artifact and goes on: neither the file system nor the lock of
+  another process holds up a compile.
+- **Lookups see the queue,** so within an engine an entry exists from the
+  moment it is stored. A second artifact for a name that is still queued
+  replaces the first: the image and the payload of a module that is promoted
+  quickly are written once.
+- **Bounded:** 64 MiB of images and payloads. Beyond that a store is
+  refused and counts as failed.
+- **At the end** of the engine, after its promotions, the queue is written.
+  If a store fails then, the rest is dropped, so that a lock that is held
+  elsewhere costs `engine.cache.waitMs` once.
+  `nautilus::cache::waitForStores` waits for the queue earlier.
 
 ## 4. Integration
 
@@ -230,11 +291,11 @@ guarantees.
   normally from the already-traced NIR. There is never a second trace.
 - **Single flight.** Concurrent misses on the same L0 or L2 key are single
   flight: the second caller waits for the first's code generation, bounded
-  by `engine.cache.waitMs`, and then compiles itself. L1 stores take the
-  per-key file lock; the last writer wins.
+  by `engine.cache.waitMs`, and then compiles itself. Of two processes that
+  store one entry the last one wins.
 - **Statistics:** for every lookup, the hit or miss level and a reason
   (keyless, ineligible, incompatible, cpuMismatch, corrupt, storeFailed,
-  evicted, fallback). Failed requests stay in the denominator.
+  fallback). Failed requests stay in the denominator.
 
 ## 5. Exit criteria (M5)
 
@@ -285,6 +346,10 @@ guarantees.
 
 ## 6. Risks
 
+- **The build identity is coarse.** Every change to an object with traced
+  functions misses L1 once for all modules, also for those it did not
+  change; L2 still has their native code. Loading an object with traced
+  functions late (`dlopen`) changes the identity too.
 - **An incomplete caller key** causes wrong reuse at L1. It is the caller's
   contract, documented with examples; debug mode can re-trace and compare
   on hit.

@@ -28,19 +28,28 @@ The [C API](c-api.md) has `nautilus_engine_create_cached` in `nautilus/c/cache.h
 | Level | Where | Finds a module by | Saves |
 |---|---|---|---|
 | L0 | memory of the engine | its structure, its native addresses and its bindings | everything after tracing |
-| L1 | `engine.cache.directory` | `engine.cache.key` and what surrounds it | tracing as well |
+| L1 | memory of the engine, `engine.cache.directory` | `engine.cache.key` and what surrounds it | tracing as well |
 | L2 | `engine.cache.directory` | its structure and the CPU it is compiled for | the tier-1 compile |
 
 **L0** needs no option. Modules that are equal share one piece of code, and one promotion. A module with a name or with
-imported functions does not take part, because its code belongs to its place in the module registry.
+imported functions does not take part, because its code belongs to its place in the module registry. If the promotion of
+the shared code was skipped or failed, the next equal module queues it again (up to three failures).
 
-**L1** is used when `engine.cache.key` is set. The key is a promise: *equal keys mean equal traced code*. It must change
-with function bodies, captured values and anything else that steers the trace. The cache cannot check this. It adds to
-the key by itself:
+**L1** is used when `engine.cache.key` is set. The key is a promise: *in one build of the application, equal keys mean
+equal traced code*. It must change with captured values, with the choice between functions, and with anything else that
+steers the trace. The cache cannot check this. It adds to the key by itself:
 
+- the build of the application, so that a rebuilt application does not run the code of the previous one: the build IDs
+  of the executable and of every loaded shared library that uses Nautilus. An executable or library without a build ID
+  is read and hashed once per process; link with `-Wl,--build-id` to avoid that (about 40 ms per 100 MB);
 - every option that affects the code, and every option that Nautilus does not know (options of the application);
 - the names and types of the registered functions, and the name of the module;
 - for each imported function its signature and the code of the module that exports it.
+
+An engine keeps the modules of its keys in memory too, with or without a directory: compiling with a key that it knows
+takes a few microseconds, whatever the size of the module. Threads that compile with one key at the same time trace it
+once; the others wait, at most `engine.cache.waitMs`. The key vouches for the code, not for the addresses in it, so this
+holds for modules that [can be stored](#which-modules-are-stored) only. The others are traced each time.
 
 **L2** needs no key. It holds the native code of the `mlir` backend. With tiered compilation the promotion fills it, and
 a later compile of an equal module starts at tier 1 without a tier-0 compile.
@@ -52,8 +61,8 @@ which still saves tracing. Native code is stored on Linux x86-64 only; elsewhere
 ## Which modules are stored
 
 A module is stored if it can be loaded in another process. An address without a name prevents that. Give native
-functions names with `NautilusEngine::setSymbolNamer`, or set `engine.pointers.buildId=true` and link with
-`-Wl,--build-id`; pass objects as arguments or as [runtime bindings](engine.md) instead of capturing their addresses. A
+functions names with `NautilusEngine::setSymbolNamer`, or, on Linux, set `engine.pointers.buildId=true` and link
+with `-Wl,--build-id`; pass objects as arguments or as [runtime bindings](engine.md) instead of capturing their addresses. A
 module that cannot be stored compiles as usual, and the statistics say why (`cache.payloadIneligible`).
 A module with GPU launches is found by its key without tracing it, but its host code and its kernels are compiled in every
 process.
@@ -76,9 +85,9 @@ value of the wrong type, throws `std::invalid_argument` before anything is trace
 | `cache.hashMs` | time spent on the keys and images |
 | `cache.payloadRejected` | why stored native code was not used (`buildId`, `cpu: …`, …) |
 | `cache.payloadIneligible` | why the module's native code was not stored |
-| `cache.storeFailed` | 1 if an entry could not be written |
+| `cache.storeFailed` | 1 if the compile already knows that an entry cannot be written; the counter `storeFailures` has all |
 
-The answers are `hit`, `absent`, `evicted`, `corrupt`, `incompatible` (it needs something this process lacks, or belongs
+The answers are `hit`, `absent`, `corrupt`, `incompatible` (it needs something this process lacks, or belongs
 to another key), `stale` (native code of another build), `ineligible`, `keyless`, `linked`, `disabled`, `unneeded`,
 `storeFailed` and `fallback`.
 
@@ -89,7 +98,14 @@ with mode 0700, and does not use a directory that is open to others, that lies i
 contains a symbolic link. Checksums find damage, not manipulation: do not share a directory between users or load one
 from an untrusted source.
 
-Several processes may use one directory. Entries are written to a temporary file, synced and renamed. If the directory
-grows beyond `engine.cache.maxBytes`, the entries that were not used for the longest time go first. It can be deleted at
-any time. A directory that is full, read-only or unusable never fails a compile; the module is compiled as without a
+A thread of the engine writes the entries, so a compile waits neither for the file system nor for another process.
+The engine finds what it has stored at once, others when it is written: at the latest when the engine is destroyed, or
+after `cache::waitForStores(engine.getCompiler())`. A process that ends without destroying the engine loses what is
+still queued.
+
+Several processes may use one directory. Entries are written to a temporary file and renamed. They are not synced: after
+a power failure some may be damaged, which their checksums reveal, and they are made again. If the directory grows beyond
+`engine.cache.maxBytes`, the entries that were not used for the longest time are removed, a tenth of the bound more than
+necessary so that this stays rare. The modification time of a file is the time of its last use, to a minute. The files
+can be deleted at any time. A directory that is full, read-only or unusable never fails a compile; the module is compiled as without a
 cache. Use a local file system: the locks are `flock` locks.

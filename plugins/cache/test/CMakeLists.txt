@@ -1,6 +1,6 @@
 nautilus_add_test(nautilus-cache-tests C_API BUILD_ID LIBRARIES nautilus-cache
         INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../src
-        SOURCES CacheTest.cpp StorageTest.cpp)
+        SOURCES CacheTest.cpp StorageTest.cpp WriterTest.cpp)
 
 if (TARGET nautilus-gpu)
     # static initializers register the operations and the pass of a plugin: only this file may link the GPU plugin, so
@@ -20,3 +20,30 @@ if (NOT APPLE)
 endif ()
 add_test(NAME cache-fresh-processes
         COMMAND nautilus-cache-processes selftest ${CMAKE_CURRENT_BINARY_DIR}/cache-processes)
+
+# The application is rebuilt with other traced functions, but the caller's key stays the same: once in the executable,
+# which has no build id, so that its content identifies it, and once in a shared library that the executable loads.
+foreach (factor 2 3)
+    add_executable(nautilus-cache-application-${factor} RebuiltApplication.cpp)
+    target_compile_definitions(nautilus-cache-application-${factor} PRIVATE FACTOR=${factor})
+    target_link_libraries(nautilus-cache-application-${factor} PRIVATE nautilus-cache nautilus-sanitizer-suppressions
+            ${CMAKE_DL_LIBS})
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(nautilus-cache-application-${factor} PRIVATE -Wl,--build-id=none)
+        set_target_properties(nautilus-cache-application-${factor} PROPERTIES ENABLE_EXPORTS ON)
+
+        # uses the Nautilus in the executable, so it has the compile options of the library but does not link it
+        add_library(nautilus-cache-traced-${factor} MODULE TracedLibrary.cpp)
+        target_compile_definitions(nautilus-cache-traced-${factor} PRIVATE FACTOR=${factor}
+                $<TARGET_PROPERTY:nautilus,INTERFACE_COMPILE_DEFINITIONS>)
+        target_include_directories(nautilus-cache-traced-${factor} PRIVATE
+                $<TARGET_PROPERTY:nautilus,INTERFACE_INCLUDE_DIRECTORIES>)
+        target_link_options(nautilus-cache-traced-${factor} PRIVATE -Wl,--build-id)
+        list(APPEND TRACED_LIBRARIES -DLIBRARY${factor}=$<TARGET_FILE:nautilus-cache-traced-${factor}>)
+    endif ()
+endforeach ()
+add_test(NAME cache-rebuilt-application
+        COMMAND ${CMAKE_COMMAND} -DAPPLICATION2=$<TARGET_FILE:nautilus-cache-application-2>
+        -DAPPLICATION3=$<TARGET_FILE:nautilus-cache-application-3> ${TRACED_LIBRARIES}
+        -DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/cache-rebuilt
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/RebuiltApplication.cmake)

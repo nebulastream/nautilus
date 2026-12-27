@@ -27,6 +27,14 @@ std::optional<ElfLocation> locateInElf(const void* address);
 /// outside its segments.
 void* resolveInElf(std::string_view buildId, uint64_t offset);
 
+/// Identifies the code of this process that a trace can come from, so that a process of another build of it has another
+/// identity: the main executable, the object with this library and every loaded object whose dynamic symbols name
+/// Nautilus, which one with traced functions has to (on macOS every loaded object that is not part of the system). An
+/// object counts with its GNU build id (the UUID on macOS), or with the content of its read-only segments if it has
+/// none. Loading another such object changes the identity. Nothing where that cannot be told. Cheap while no object is
+/// loaded or unloaded.
+std::optional<std::string> tracedCodeIdentity();
+
 /// Whether the page of @p address is mapped in this process (`mincore`). Used to recognise integers that are addresses.
 /// False on platforms without it, where the check is not available (`canTestMappedAddresses`).
 bool isMapped(uint64_t address);

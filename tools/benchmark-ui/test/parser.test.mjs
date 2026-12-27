@@ -45,6 +45,8 @@ const cases = [
 	['exec_bc_add_threaded_noReuse', { phase: 'exec', backend: 'bc', workload: 'add', variant: 'threaded_noReuse' }],
 	['pass_constantFolding_chain10000', { phase: 'pass', backend: null, workload: 'constantFolding_chain10000', variant: 'default' }],
 	['single_compile_mlir_sumLoop', { phase: 'single_compile', backend: 'mlir', workload: 'sumLoop', variant: 'default' }],
+	['cache_asmjit_hitDirectory', { phase: 'cache', backend: 'asmjit', workload: 'hitDirectory', variant: 'default' }],
+	['cache_mlir_off', { phase: 'cache', backend: 'mlir', workload: 'off', variant: 'default' }],
 	['tiered_twotier_addOne', { phase: 'tiered', backend: 'twotier', workload: 'addOne', variant: 'default' }],
 	['tiered_singletier_sumLoop', { phase: 'tiered', backend: 'singletier', workload: 'sumLoop', variant: 'default' }],
 	['e2e_tiered_bc_to_mlir', { phase: 'e2e', backend: null, workload: 'tiered_bc_to_mlir', variant: 'default' }],

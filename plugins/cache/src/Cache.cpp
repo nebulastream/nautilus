@@ -42,14 +42,17 @@ uint64_t sizeEstimate(const nir::Module& m) {
 	return 16384 + 64 * uint64_t {m.insts.size()} + m.dataBytes.size() + m.consts.bytes().size();
 }
 
+uint64_t sizeInMemory(const nir::Module& m) {
+	return 1024 + m.insts.size() * sizeof(nir::Inst) + m.extra.size() * sizeof(uint32_t) + m.dataBytes.size() +
+	       m.consts.bytes().size();
+}
+
 const char* reasonOf(StoreStatus status) {
 	switch (status) {
 	case StoreStatus::Ok:
 		return "hit";
 	case StoreStatus::Absent:
 		return "absent";
-	case StoreStatus::Evicted:
-		return "evicted";
 	case StoreStatus::Corrupt:
 		return "corrupt";
 	case StoreStatus::Failed:
@@ -79,10 +82,11 @@ public:
 	Request(std::shared_ptr<Cache> cache, const std::list<compiler::CompilableFunction>& functions,
 	        const engine::ModuleOptions& options, std::string tier0, std::string tier1)
 	    : cache_(std::move(cache)), functions_(&functions), options_(options), tier0_(std::move(tier0)),
-	      tier1_(std::move(tier1)), effective_(persist::effectiveOptionsOf(options)) {
+	      tier1_(std::move(tier1)), optionsKey_(cache_->optionsKeyOf(options)) {
 	}
 	~Request() override {
-		leaveFlight();
+		leaveFlight(flight_, memoryKey_);
+		leaveFlight(tracing_, semanticName_);
 	}
 
 	std::shared_ptr<const Persistence> findBeforeTracing() override {
@@ -91,12 +95,14 @@ public:
 			semantic_ = "keyless";
 			return nullptr;
 		}
-		if (cache_->storage_ == nullptr) {
+		// a module with a name or with imports belongs to one place in the module registry
+		const bool inMemory = cache_->inMemory_ && engine::details::LinkSession::current() == nullptr;
+		if (cache_->storage_ == nullptr && !inMemory) {
 			semantic_ = "disabled";
 			return nullptr;
 		}
 		const auto start = std::chrono::steady_clock::now();
-		const auto key = semanticKey(callerKey_, effective_, *functions_);
+		const auto key = semanticKey(callerKey_, *optionsKey_, *functions_);
 		addHashTime(start);
 		if (!key) {
 			semantic_ = "ineligible";
@@ -106,7 +112,12 @@ public:
 		semanticKey_.assign(bytes.begin(), bytes.end());
 		semanticName_ = "l1-" + key->hex();
 		std::shared_ptr<const Persistence> found;
-		semantic_ = readSemantic(found);
+		if (inMemory) {
+			found = findKnown();
+		}
+		if (found == nullptr) {
+			semantic_ = cache_->storage_ == nullptr ? "absent" : readSemantic(found);
+		}
 		if (found != nullptr) {
 			level_ = "L1";
 			cache_->count(&Counters::semanticHits);
@@ -117,7 +128,7 @@ public:
 
 	bool findInProcess(const std::shared_ptr<const Persistence>& module,
 	                   const std::shared_ptr<engine::details::ModuleState>& state) override {
-		if (cache_->memoryEntries_ == 0) {
+		if (!cache_->inMemory_) {
 			memory_ = "disabled";
 			return false;
 		}
@@ -127,9 +138,15 @@ public:
 			return false;
 		}
 		const auto start = std::chrono::steady_clock::now();
-		memoryKey_ = inProcessKey(*module->module, effective_, options_, tier0_, tier1_).hex();
+		const auto structure =
+		    known_ ? known_->structure : nir::structuralHash(*module->module, optionsKey_->affectingCode);
+		memoryKey_ = inProcessKey(*module->module, structure, options_, tier0_, tier1_).hex();
 		addHashTime(start);
 		memoryBytes_ = sizeEstimate(*module->module);
+		if (!semanticName_.empty() && !known_) {
+			remember(*module, structure);
+		}
+		leaveFlight(tracing_, semanticName_); // whoever waited for the trace has it now
 		auto owner = cache_->findEntry(memoryKey_);
 		if (owner == nullptr) {
 			if (cache_->enter(memoryKey_)) {
@@ -144,7 +161,7 @@ public:
 			memory_ = "absent";
 			return false;
 		}
-		leaveFlight();
+		leaveFlight(flight_, memoryKey_);
 		memory_ = "hit";
 		if (level_ == "miss") {
 			level_ = "L0"; // L1 already spared the trace otherwise, and that is what the report says
@@ -179,6 +196,11 @@ public:
 			return module; // L1 has a payload
 		}
 		try {
+			target_ = payloadTarget();
+			if (target_.empty() && (semanticName_.empty() || semantic_ == "hit")) {
+				structural_ = "backend"; // only a backend with payloads has L2 entries, and L1 has the image
+				return module;
+			}
 			if (!prepareImages(*module)) {
 				return module;
 			}
@@ -208,7 +230,7 @@ public:
 		compiler::shareCode(owner, state_, nullptr);
 		state_ = nullptr;
 		cache_->addEntry(memoryKey_, owner, memoryBytes_);
-		leaveFlight();
+		leaveFlight(flight_, memoryKey_);
 	}
 
 	std::unique_ptr<compiler::Executable>
@@ -279,6 +301,7 @@ public:
 		// The payload was the one of the L1 entry, so nothing was prepared for L2 (findStructural). The code that is
 		// generated now replaces it, or every process would reject it again.
 		try {
+			target_ = payloadTarget();
 			(void) prepareImages(*module);
 		} catch (...) {
 			structural_ = "fallback";
@@ -321,23 +344,60 @@ private:
 		const std::lock_guard<std::mutex> lock(mutex_);
 		payloadReason_ = std::move(reason);
 	}
-	void leaveFlight() {
-		if (std::exchange(flight_, false)) {
-			cache_->leave(memoryKey_);
+	/// @p flight says whether this request works on @p key.
+	void leaveFlight(bool& flight, const std::string& key) {
+		if (std::exchange(flight, false)) {
+			cache_->leave(key);
 		}
+	}
+
+	/// The module of the L1 key from memory. If there is none, this request becomes the one that reads or traces it,
+	/// and equal ones wait for it. Null also if this process has not what the module needs.
+	std::shared_ptr<const Persistence> findKnown() {
+		auto known = cache_->findKnown(semanticName_);
+		if (!known) {
+			tracing_ = cache_->enter(semanticName_);
+			known =
+			    cache_->findKnown(semanticName_); // it may have come between the two calls, or while this one waited
+		}
+		if (!known || known->module == nullptr) {
+			return nullptr;
+		}
+		leaveFlight(tracing_, semanticName_);
+		try {
+			persist::checkEnvironment(*known->module->module, options_, false);
+		} catch (...) {
+			return nullptr; // another binding: the directory may have its module, or it is traced
+		}
+		semantic_ = "hit";
+		known_ = std::move(known);
+		return known_->module;
+	}
+
+	/// Keeps @p module for the next request with this L1 key.
+	void remember(const Persistence& module, const nir::Hash128& structure) {
+		KnownModule known {nullptr, structure, std::chrono::steady_clock::now()};
+		uint64_t bytes = 0;
+		if (semantic_ == "hit" || module.eligibility().eligible()) {
+			// without the payload: L0 has the code, and L2 if it does not
+			auto kept = std::make_shared<Persistence>();
+			kept->module = module.module;
+			known.module = std::move(kept);
+			bytes = sizeInMemory(*module.module);
+		}
+		cache_->addKnown(semanticName_, std::move(known), bytes);
+	}
+
+	[[nodiscard]] std::string payloadTarget() const {
+		const auto* backend = compiler::nirbackend::NirBackendRegistry::instance().find(tier1_);
+		return backend == nullptr ? std::string {} : backend->payloadTarget(options_);
 	}
 
 	/// Reads the artifact of an entry; its payloads are dropped, with the reason, if this build may not use them.
 	std::string readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact) {
-		auto stored = cache_->storage_->read(name);
-		if (stored.status != StoreStatus::Ok) {
-			return reasonOf(stored.status);
+		if (const auto status = cache_->readArtifact(name, artifact); status != StoreStatus::Ok) {
+			return reasonOf(status);
 		}
-		auto read = nir::readArtifact(stored.bytes);
-		if (!read.ok()) {
-			return "corrupt";
-		}
-		artifact = std::move(read.artifact);
 		if (!artifact->payloads.empty()) {
 			auto rejected = persist::checkDescriptor(*artifact);
 			const auto* provider = artifact->get<Bytes>(nir::DescriptorKey::CacheProviderBuild);
@@ -425,12 +485,11 @@ private:
 		nir::CanonOptions anonymous;
 		anonymous.anonymous = true;
 		anonymousImage_ = nir::writeImage(nir::canonicalize(*canonical_, anonymous));
-		const auto* backend = compiler::nirbackend::NirBackendRegistry::instance().find(tier1_);
-		const auto target = backend == nullptr ? std::string {} : backend->payloadTarget(options_);
-		if (target.empty()) {
+		structure_ = nir::structuralHash(anonymousImage_, optionsKey_->affectingCode);
+		if (target_.empty()) {
 			structural_ = "backend"; // only a backend with payloads has L2 entries
 		} else {
-			structuralName_ = "l2-" + structuralKey(nir::structuralHash(*canonical_, effective_), tier1_, target).hex();
+			structuralName_ = "l2-" + structuralKey(structure_, tier1_, target_).hex();
 		}
 		addHashTime(start);
 		return true;
@@ -465,7 +524,7 @@ private:
 
 	nir::Artifact artifactFor(const Bytes& image, const std::optional<nir::NativePayload>& payload,
 	                          bool semantic) const {
-		auto artifact = persist::makeArtifact(image, options_);
+		auto artifact = persist::makeArtifact(image, optionsKey_->affectingCode, structure_);
 		artifact.set(nir::DescriptorKey::CacheProviderBuild, providerBuildId());
 		if (semantic) {
 			artifact.set(nir::DescriptorKey::CacheKey, Bytes(callerKey_.begin(), callerKey_.end()));
@@ -482,11 +541,10 @@ private:
 		      artifactFor(image_, payload != nullptr ? std::optional(*payload) : std::nullopt, /*semantic=*/true));
 	}
 
-	void store(const std::string& name, const nir::Artifact& artifact) {
-		if (cache_->storage_->write(name, nir::writeArtifact(artifact)) != StoreStatus::Ok) {
+	void store(const std::string& name, nir::Artifact artifact) {
+		if (!cache_->storeArtifact(name, std::move(artifact))) {
 			const std::lock_guard<std::mutex> lock(mutex_);
 			storeFailed_ = true;
-			cache_->count(&Counters::storeFailures);
 		}
 	}
 
@@ -495,19 +553,23 @@ private:
 	const std::list<compiler::CompilableFunction>* functions_;
 	const engine::ModuleOptions options_;
 	const std::string tier0_, tier1_;
-	const EffectiveOptions effective_;
+	const std::shared_ptr<const OptionsKey> optionsKey_;
 	const std::chrono::steady_clock::time_point begin_ = std::chrono::steady_clock::now();
 
 	std::string callerKey_;
 	Bytes semanticKey_;
 	std::string semanticName_, structuralName_, memoryKey_;
 	uint64_t memoryBytes_ = 0;
-	bool flight_ = false;
+	bool flight_ = false;  ///< works on `memoryKey_`
+	bool tracing_ = false; ///< works on `semanticName_`
+	std::optional<KnownModule> known_;
 	std::shared_ptr<engine::details::ModuleState> state_;
 
 	/// The self-contained module of the entries, its image, and that image without the name of the module (L2).
 	std::shared_ptr<const nir::Module> canonical_;
 	Bytes image_, anonymousImage_;
+	std::string target_; ///< what a payload would be compiled for; empty if the backend has none
+	nir::Hash128 structure_;
 
 	/// The promotion works while the compile that started it still runs: guards what `describe` reports.
 	mutable std::mutex mutex_;
@@ -529,17 +591,27 @@ Cache::Cache(const engine::Options& options) {
 		}
 		return static_cast<uint64_t>(value);
 	};
-	memoryEntries_ = number("engine.cache.memoryEntries");
-	memoryBytes_ = number("engine.cache.memoryBytes");
+	const auto memoryEntries = number("engine.cache.memoryEntries"), memoryBytes = number("engine.cache.memoryBytes");
+	inMemory_ = memoryEntries != 0;
+	entries_.emplace(memoryEntries, memoryBytes);
+	known_.emplace(memoryEntries, memoryBytes);
 	wait_ = std::chrono::milliseconds(number("engine.cache.waitMs"));
+	maxBytes_ = number("engine.cache.maxBytes");
 	const auto directory = options.getOptionOrDefault<std::string>("engine.cache.directory", "");
 	if (!directory.empty()) {
-		auto storage = std::make_unique<Storage>(directory, number("engine.cache.maxBytes"), wait_);
-		if (!storage->usable()) {
+		storage_ = std::make_unique<Storage>(directory, maxBytes_, wait_);
+		if (storage_->usable()) {
+			writer_ = std::make_unique<Writer>(
+			    *storage_, [this, directory, logged = false](const std::string& problem) mutable {
+				    count(&Counters::storeFailures);
+				    if (!std::exchange(logged, true)) {
+					    log::warn("The cache could not write to the directory '{}': {}", directory, problem);
+				    }
+			    });
+		} else {
 			// a cache that does not work never fails the application (08 §3.1)
-			log::warn("The cache directory '{}' is not used: {}", directory, storage->problem());
+			log::warn("The cache directory '{}' is not used: {}", directory, storage_->problem());
 		}
-		storage_ = std::move(storage);
 	}
 }
 
@@ -548,6 +620,44 @@ std::shared_ptr<compiler::CacheRequest> Cache::begin(const std::list<compiler::C
                                                      const std::string& tier1) {
 	count(&Counters::requests);
 	return std::make_shared<Request>(shared_from_this(), functions, options, tier0, tier1);
+}
+
+StoreStatus Cache::readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact) const {
+	if (writer_ != nullptr) {
+		if (const auto queued = writer_->pending(name)) {
+			artifact = *queued;
+			return StoreStatus::Ok;
+		}
+	}
+	const auto stored = storage_->read(name);
+	if (stored.status != StoreStatus::Ok) {
+		return stored.status;
+	}
+	auto read = nir::readArtifact(stored.bytes);
+	if (!read.ok()) {
+		return StoreStatus::Corrupt;
+	}
+	artifact = std::move(read.artifact);
+	return StoreStatus::Ok;
+}
+
+bool Cache::storeArtifact(const std::string& name, nir::Artifact artifact) {
+	if (writer_ != nullptr && artifact.image.size() <= maxBytes_ &&
+	    writer_->write(name, std::make_shared<const nir::Artifact>(std::move(artifact)))) {
+		return true;
+	}
+	count(&Counters::storeFailures);
+	return false;
+}
+
+bool Cache::waitForStores(std::chrono::milliseconds timeout) const {
+	return writer_ == nullptr || writer_->wait(timeout);
+}
+
+void Cache::finishStores() {
+	if (writer_ != nullptr) {
+		writer_->finish();
+	}
 }
 
 Counters Cache::counters() const {
@@ -561,42 +671,76 @@ void Cache::count(uint64_t Counters::* counter) {
 }
 
 void Cache::clearMemory() {
-	std::list<Entry> dropped; // freed outside the lock: the last reference to a module frees its code
+	// freed outside the lock: the last reference to a module frees its code
+	std::list<LruMap<State>::Entry> dropped;
+	std::list<LruMap<KnownModule>::Entry> droppedKnown;
 	const std::lock_guard<std::mutex> lock(mutex_);
-	index_.clear();
-	entryBytes_ = 0;
-	dropped.swap(entries_);
+	entries_->clear(dropped);
+	known_->clear(droppedKnown);
+}
+
+std::shared_ptr<const OptionsKey> Cache::optionsKeyOf(const engine::ModuleOptions& options) {
+	constexpr size_t KEPT = 8;
+	auto text = textOf(options);
+	const auto find = [&] {
+		return std::find_if(optionsKeys_.begin(), optionsKeys_.end(), [&](const auto& k) { return k.first == text; });
+	};
+	{
+		const std::lock_guard<std::mutex> lock(mutex_);
+		if (const auto it = find(); it != optionsKeys_.end()) {
+			optionsKeys_.splice(optionsKeys_.begin(), optionsKeys_, it);
+			return it->second;
+		}
+	}
+	auto key = std::make_shared<const OptionsKey>(options);
+	const std::lock_guard<std::mutex> lock(mutex_);
+	if (find() == optionsKeys_.end()) {
+		optionsKeys_.emplace_front(std::move(text), key);
+		if (optionsKeys_.size() > KEPT) {
+			optionsKeys_.pop_back();
+		}
+	}
+	return key;
+}
+
+std::optional<Cache::KnownModule> Cache::findKnown(const std::string& semanticName) {
+	constexpr auto NOTE_INTERVAL = std::chrono::minutes(10);
+	std::optional<KnownModule> known;
+	bool note = false;
+	{
+		const std::lock_guard<std::mutex> lock(mutex_);
+		if (auto* found = known_->find(semanticName)) {
+			const auto now = std::chrono::steady_clock::now();
+			if (found->module != nullptr && now - found->noted > NOTE_INTERVAL) {
+				found->noted = now;
+				note = storage_ != nullptr;
+			}
+			known = *found;
+		}
+	}
+	if (note) {
+		storage_->touch(semanticName); // else the entries that are used most would be the first to go
+	}
+	return known;
+}
+
+void Cache::addKnown(const std::string& semanticName, KnownModule known, uint64_t bytes) {
+	std::list<LruMap<KnownModule>::Entry> dropped;
+	const std::lock_guard<std::mutex> lock(mutex_);
+	known_->add(semanticName, std::move(known), bytes, dropped);
 }
 
 Cache::State Cache::findEntry(const std::string& key) {
 	const std::lock_guard<std::mutex> lock(mutex_);
-	const auto it = index_.find(key);
-	if (it == index_.end()) {
-		return nullptr;
-	}
-	entries_.splice(entries_.begin(), entries_, it->second);
-	return it->second->state;
+	const auto* state = entries_->find(key);
+	return state == nullptr ? nullptr : *state;
 }
 
-void Cache::addEntry(std::string key, State state, uint64_t bytes) {
-	std::list<Entry> dropped;
+void Cache::addEntry(const std::string& key, State state, uint64_t bytes) {
+	std::list<LruMap<State>::Entry> dropped;
 	const std::lock_guard<std::mutex> lock(mutex_);
-	if (const auto it = index_.find(key); it != index_.end()) {
-		// two threads compiled it, because one waited too long for the other
-		entryBytes_ -= it->second->bytes;
-		dropped.splice(dropped.end(), entries_, it->second);
-		index_.erase(it);
-	}
-	entries_.push_front({key, std::move(state), bytes});
-	index_.emplace(std::move(key), entries_.begin());
-	entryBytes_ += bytes;
-	while (!entries_.empty() && (entries_.size() > memoryEntries_ || entryBytes_ > memoryBytes_)) {
-		auto last = std::prev(entries_.end());
-		entryBytes_ -= last->bytes;
-		index_.erase(last->key);
-		dropped.splice(dropped.end(), entries_, last);
-		++counters_.memoryEvictions;
-	}
+	// there is one already if two threads compiled it, because one waited too long for the other
+	counters_.memoryEvictions += entries_->add(key, std::move(state), bytes, dropped);
 }
 
 bool Cache::enter(const std::string& key) {

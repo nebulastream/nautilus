@@ -16,7 +16,7 @@ namespace {
 class CachingCompiler final : public compiler::JITCompiler {
 public:
 	explicit CachingCompiler(const engine::Options& options)
-	    : cache_(std::make_shared<detail::Cache>(options)), compiler_(options, tracePool_) {
+	    : cache_(std::make_shared<detail::Cache>(options)), storeAtEnd_(*cache_), compiler_(options, tracePool_) {
 		compiler_.setCache(cache_);
 	}
 	~CachingCompiler() override {
@@ -60,7 +60,19 @@ public:
 	}
 
 private:
+	/// A module can keep the cache alive for longer, but what the engine stored is in the directory when it is gone.
+	struct StoreAtEnd {
+		explicit StoreAtEnd(detail::Cache& cache) : cache(cache) {
+		}
+		~StoreAtEnd() {
+			cache.finishStores();
+		}
+		StoreAtEnd(const StoreAtEnd&) = delete;
+		StoreAtEnd& operator=(const StoreAtEnd&) = delete;
+		detail::Cache& cache;
+	};
 	std::shared_ptr<detail::Cache> cache_;
+	StoreAtEnd storeAtEnd_;
 	common::ArenaPool tracePool_;
 	compiler::TieredJITCompiler compiler_; // destroyed first: ends the promotions, which use the caches
 };
@@ -86,6 +98,10 @@ Counters counters(const compiler::JITCompiler& compiler) {
 
 void clearMemory(const compiler::JITCompiler& compiler) {
 	cachingCompiler(compiler).cache().clearMemory();
+}
+
+bool waitForStores(const compiler::JITCompiler& compiler, std::chrono::milliseconds timeout) {
+	return cachingCompiler(compiler).cache().waitForStores(timeout);
 }
 
 } // namespace nautilus::cache

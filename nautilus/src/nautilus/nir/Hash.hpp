@@ -29,6 +29,12 @@ Hash128 hashBytes(std::span<const uint8_t> data);
 /// code-affecting options in effect. The module must be at the SSA level. A cache key, not a security property.
 Hash128 structuralHash(const Module& m, const EffectiveOptions& options, const CanonOptions& canon = {});
 
+/// The same with the options as `encodeOptionsBlock` gave them.
+Hash128 structuralHash(const Module& m, std::span<const uint8_t> optionsBlock, const CanonOptions& canon = {});
+/// The same from what the caller has already: @p image is the image (`writeImage`) of the module canonicalized as if it
+/// were anonymous, @p optionsBlock what `encodeOptionsBlock` gave.
+Hash128 structuralHash(std::span<const uint8_t> image, std::span<const uint8_t> optionsBlock);
+
 /// The key of compiled code that inlined imports (§7.3): XXH3-128 over the module's key, a u32 count and, per
 /// inlined exporter sorted by name, `u32 nameLength`, the name bytes and the exporter's structural hash.
 Hash128 keyWithInlinedImports(const Hash128& moduleKey, std::vector<std::pair<std::string, Hash128>> exporters);

@@ -1,7 +1,9 @@
 #include "Keys.hpp"
 #include "nautilus/Module.hpp"
+#include "nautilus/common/ProcessImage.hpp"
 #include "nautilus/compiler/backends/nir/NirBackend.hpp"
 #include "nautilus/link/LinkSession.hpp"
+#include "nautilus/persist/ArtifactIO.hpp"
 #include "nautilus/persist/ImageLoading.hpp"
 #include <algorithm>
 #include <stdexcept>
@@ -35,6 +37,9 @@ public:
 	}
 	[[nodiscard]] nir::Hash128 hash() const {
 		return nir::hashBytes(bytes_);
+	}
+	[[nodiscard]] std::vector<uint8_t> take() {
+		return std::move(bytes_);
 	}
 
 private:
@@ -83,6 +88,36 @@ std::optional<nir::Hash128> exporterHash(const std::shared_ptr<link::ModuleHandl
 
 } // namespace
 
+OptionsKey::OptionsKey(const engine::Options& options) {
+	const auto effective = persist::effectiveOptionsOf(options);
+	affectingCode = encodeOptionsBlock(effective);
+	std::vector<std::pair<std::string, std::string>> unknown;
+	for (const auto& [name, value] : effective.values) { // a map: sorted
+		if (!isRegistered(name)) {
+			unknown.emplace_back(name, textOf(value));
+		}
+	}
+	Input input;
+	input.u32(static_cast<uint32_t>(unknown.size()));
+	for (const auto& [name, value] : unknown) {
+		input.text(name);
+		input.text(value);
+	}
+	application = input.take();
+}
+
+std::string textOf(const engine::Options& options) {
+	Input input;
+	for (const auto& [name, value] : persist::setOptionsOf(options)) { // a map: sorted
+		if (name != "engine.cache.key" && name != "engine.Blob.CacheKey") {
+			input.text(name);
+			input.text(textOf(value));
+		}
+	}
+	const auto bytes = input.take();
+	return {bytes.begin(), bytes.end()};
+}
+
 template <class OptionsType>
 OptionsType normalized(const OptionsType& options) {
 	const auto set = options.setOptions();
@@ -116,23 +151,19 @@ OptionsType normalized(const OptionsType& options) {
 template engine::EngineOptions normalized(const engine::EngineOptions&);
 template engine::ModuleOptions normalized(const engine::ModuleOptions&);
 
-std::optional<nir::Hash128> semanticKey(const std::string& callerKey, const EffectiveOptions& options,
+std::optional<nir::Hash128> semanticKey(const std::string& callerKey, const OptionsKey& options,
                                         const std::list<compiler::CompilableFunction>& functions) {
+	// The caller's key names a query, not the functions that trace it: with another build of the application they may
+	// trace something else.
+	const auto code = process::tracedCodeIdentity();
+	if (!code) {
+		return std::nullopt;
+	}
 	Input input;
+	input.text(*code);
 	input.text(callerKey);
-	input.raw(encodeOptionsBlock(options));
-
-	std::vector<std::pair<std::string, std::string>> application;
-	for (const auto& [name, value] : options.values) { // a map: sorted
-		if (!isRegistered(name)) {
-			application.emplace_back(name, textOf(value));
-		}
-	}
-	input.u32(static_cast<uint32_t>(application.size()));
-	for (const auto& [name, value] : application) {
-		input.text(name);
-		input.text(value);
-	}
+	input.raw(options.affectingCode);
+	input.raw(options.application);
 
 	auto* session = engine::details::LinkSession::current();
 	std::vector<std::pair<std::string, std::vector<uint32_t>>> exports;
@@ -188,10 +219,10 @@ std::optional<nir::Hash128> semanticKey(const std::string& callerKey, const Effe
 	return input.hash();
 }
 
-nir::Hash128 inProcessKey(const nir::Module& module, const EffectiveOptions& effective,
+nir::Hash128 inProcessKey(const nir::Module& module, const nir::Hash128& structure,
                           const engine::ModuleOptions& options, const std::string& tier0, const std::string& tier1) {
 	Input input;
-	input.raw(nir::structuralHash(module, effective).bytes());
+	input.raw(structure.bytes());
 	input.text(tier0);
 	input.text(tier1);
 	const auto host = compiler::nirbackend::hostEnvironmentFor(nullptr, options);

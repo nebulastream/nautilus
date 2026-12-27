@@ -30,19 +30,36 @@ Hash128 hashBytes(std::span<const uint8_t> data) {
 	return {h.low64, h.high64};
 }
 
-Hash128 structuralHash(const Module& m, const EffectiveOptions& options, const CanonOptions& canon) {
-	CanonOptions co = canon;
-	co.anonymous = true;
-	// the image of the canonical form without its header, then the options, hashed without putting them together
-	const ImageSections image(canonicalize(m, co), {});
-	const auto block = encodeOptionsBlock(options);
+namespace {
+
+/// The hash of what @p parts passes to its argument, then the options, without putting them together.
+template <class Parts>
+Hash128 hashWithOptions(Parts&& parts, std::span<const uint8_t> optionsBlock) {
 	XXH3_state_t state;
 	XXH3_INITSTATE(&state);
 	XXH3_128bits_reset_withSeed(&state, 0);
-	image.forEachPart([&](std::span<const uint8_t> part) { XXH3_128bits_update(&state, part.data(), part.size()); });
-	XXH3_128bits_update(&state, block.data(), block.size());
+	parts([&](std::span<const uint8_t> part) { XXH3_128bits_update(&state, part.data(), part.size()); });
+	XXH3_128bits_update(&state, optionsBlock.data(), optionsBlock.size());
 	const auto h = XXH3_128bits_digest(&state);
 	return {h.low64, h.high64};
+}
+
+} // namespace
+
+Hash128 structuralHash(const Module& m, const EffectiveOptions& options, const CanonOptions& canon) {
+	return structuralHash(m, encodeOptionsBlock(options), canon);
+}
+
+Hash128 structuralHash(const Module& m, std::span<const uint8_t> optionsBlock, const CanonOptions& canon) {
+	CanonOptions co = canon;
+	co.anonymous = true;
+	// the image of the canonical form without its header
+	const ImageSections image(canonicalize(m, co), {});
+	return hashWithOptions([&](auto&& part) { image.forEachPart(part); }, optionsBlock);
+}
+
+Hash128 structuralHash(std::span<const uint8_t> image, std::span<const uint8_t> optionsBlock) {
+	return hashWithOptions([&](auto&& part) { part(image.subspan(sizeof(ImageHeader))); }, optionsBlock);
 }
 
 Hash128 keyWithInlinedImports(const Hash128& moduleKey, std::vector<std::pair<std::string, Hash128>> exporters) {
