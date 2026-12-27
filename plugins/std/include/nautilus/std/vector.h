@@ -99,19 +99,8 @@ public:
 
 	val(const val&) = default;
 	val(val&&) = default;
-
-	/// Move-assignment: take ownership of `other`'s underlying vector and
-	/// delete the previously owned one. Required to avoid leaks reported by
-	/// LeakSanitizer in CI when reassigning a default-constructed vector.
-	val<std::vector<T, Allocator>>& operator=(val<std::vector<T, Allocator>>& other) {
-		if (this == &other) {
-			return *this;
-		}
-		invoke(detail::deleteObject<base_type>, this->data_ptr);
-		this->data_ptr = other.data_ptr;
-		other.data_ptr = nullptr;
-		return *this;
-	}
+	val& operator=(const val&) = default;
+	val& operator=(val&&) = default;
 
 	// Element access — direct memory access (no invoke).
 	// - arithmetic T: returns val<T&>, supporting both `vec[i]` reads and `vec[i] = x` writes.

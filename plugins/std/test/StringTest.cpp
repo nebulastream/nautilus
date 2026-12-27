@@ -97,6 +97,15 @@ val<size_t> stringCopied(val<const char*> text, val<size_t> index) {
 	return str.size() * 10000 + copy.size() * 100 + assigned.size();
 }
 
+val<size_t> stringMoveAssigned(val<const char*> text, val<size_t> index) {
+	val<std::string> source(text);
+	val<std::string> target("target");
+	target = std::move(source);
+	target.at(index);
+	source += "??";
+	return target.size() * 100 + source.size();
+}
+
 val<size_t> stringAssignedInLoop(val<size_t> n, val<size_t> index) {
 	val<std::string> last(LONG);
 	for (val<size_t> i = 0; i < n; i = i + 1) {
@@ -134,6 +143,13 @@ PROGRAM_TEST("string/stringThrowsInConstruction", stringThrowsInConstruction) {
 PROGRAM_TEST("string/stringCopied", stringCopied) {
 	REQUIRE(f("abc", 0) == 30405);
 	REQUIRE(f(LONG, 0) == LONG_SIZE * 10101 + 102);
+	REQUIRE_THROWS_AS(f(LONG, 100), std::out_of_range);
+}
+
+PROGRAM_TEST("string/stringMoveAssigned", stringMoveAssigned) {
+	// (a string leaves the source of a move empty)
+	REQUIRE(f("abc", 0) == 302);
+	REQUIRE(f(LONG, 0) == LONG_SIZE * 100 + 2);
 	REQUIRE_THROWS_AS(f(LONG, 100), std::out_of_range);
 }
 

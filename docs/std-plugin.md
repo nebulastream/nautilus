@@ -280,9 +280,9 @@ portably across libstdc++, libc++, and the MSVC STL.
 
 Exposed surface:
 
-- Construction from a `val<std::vector*>`, whose vector it then owns; a copy
-  copies the vector, an assignment `a = b` takes the vector of `b` over and
-  leaves `b` without one: it can only be assigned to or destroyed
+- Construction from a `val<std::vector*>`, whose vector it then owns
+- Copy and move as in C++: `a = b` copies the elements, `a = std::move(b)`
+  moves them and leaves `b` empty
 - Capacity: `empty`, `size`, `capacity`, `max_size`, `reserve`,
   `shrink_to_fit`, `clear`
 - Element access: `data()` (returns `val<T*>`)
@@ -341,7 +341,9 @@ from inside a traced function for debugging or simple output.
 an object on the heap, which the compiled code deletes where C++ would destroy
 the `val`: at the end of its scope, when a called function throws, and when
 `Break()` or `Return(v)` leaves the scope. `release()` of a vector or string
-gives the object, and the duty to delete it, to the caller.
+gives the object, and the duty to delete it, to the caller. After that, and
+after `auto a = std::move(b)`, the `val` has no object: it can only be assigned
+to or destroyed.
 
 ---
 

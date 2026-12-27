@@ -2,6 +2,7 @@
 
 #include "nautilus/function.hpp"
 #include "nautilus/val_ptr.hpp"
+#include <utility>
 
 namespace nautilus::detail {
 
@@ -35,7 +36,8 @@ void deleteHeapObject(const val<T*>& object) {
 	invoke(deleteObject<T>, object);
 }
 
-/// The object on the heap that a val of a standard library type owns; null after it was moved or released.
+/// The object on the heap that a val of a standard library type owns; null after release() and after another val was
+/// constructed from it by a move. Copies and assignments are those of T.
 template <class T>
 class HeapObject {
 protected:
@@ -58,6 +60,13 @@ protected:
 		return *this;
 	}
 
+	HeapObject& operator=(HeapObject&& other) {
+		if (this != &other) {
+			data_ptr = invoke(moveAssign, data_ptr, other.data_ptr);
+		}
+		return *this;
+	}
+
 	~HeapObject() {
 		deleteHeapObject(data_ptr);
 	}
@@ -76,6 +85,16 @@ private:
 			return copy;
 		}
 		*target = *source;
+		return target;
+	}
+
+	static T* moveAssign(T* target, T* source) {
+		if (target == nullptr || source == nullptr) {
+			auto* moved = source == nullptr ? nullptr : new T(std::move(*source));
+			delete target;
+			return moved;
+		}
+		*target = std::move(*source);
 		return target;
 	}
 };
