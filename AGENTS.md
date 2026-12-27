@@ -168,6 +168,6 @@ Subsystem notes: `nautilus/src/nautilus/nir/AGENTS.md`, `nautilus/src/nautilus/t
 ## 9. Reference numbers
 
 Measured in a cloud session (Clang 21, `dev` preset): configure ~4 s, full
-build ~6.5 min from scratch, `ctest --preset dev -j8` (604 tests) ~25 s,
-`nautilus-execution-tests` alone ~45 s. The session hook takes ~30 s on a
+build ~6.5 min from scratch; `ctest -j4` in a build with every backend and the
+LLVM IR tests (2,798 tests) ~70 s. The session hook takes ~30 s on a
 fresh container and well under a second afterwards.
