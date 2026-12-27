@@ -68,7 +68,7 @@ compiled(&buffer, 42); // buffer is now 42
 
 `registerFunction` (and `NautilusFunction`, `NautilusModule::registerFunction`) captures the call site it was written at via a defaulted `std::source_location` parameter -- no cost to the caller, no debug info required. Diagnostics raised while tracing the function name it (e.g. a rejected `region()` body), and `debug`, `perf` and `perf.sample` record it in the debug sections of the module.
 
-This is where the function was *registered*, not necessarily where its body is *defined*. For `NautilusFunction{"f", fBody}` the two usually coincide; for `engine.registerFunction(myKernel)` the location is the call site in setup code, which may be far from `myKernel`'s own definition. Symbolising the callee's address to recover the true definition site would need debug info and a resolver lookup; that is a separate, opt-in enrichment (see `dump.sourceLocations` and `SourceLocationResolver`), not what this parameter provides.
+This is where the function was *registered*, not necessarily where its body is *defined*. For `NautilusFunction{"f", fBody}` the two usually coincide; for `engine.registerFunction(myKernel)` the location is the call site in setup code, which may be far from `myKernel`'s own definition. Symbolising the callee's address to recover the true definition site would need debug info and a resolver lookup; that is a separate, opt-in enrichment (see `tracing.sourceLocations` in [options.md](options.md) and `SourceLocationResolver`), not what this parameter provides.
 
 ## Backend Selection
 

@@ -2679,6 +2679,9 @@ void FunctionConverter::emit() {
 	const auto setRegion = [&](uint32_t region) {
 		debugRegions.resize(out().insts.size(), region);
 	};
+	// likewise its location; a block parameter has none
+	const bool locations = !pre().debugInstLocations.empty();
+	auto& debugLocations = out().debugInstLocations;
 	for (uint32_t li = 0; li < emitOrder_.size(); ++li) {
 		const auto b = emitOrder_[li];
 		builder.beginBlock(static_cast<uint16_t>(states_[b].finalPhis), 0);
@@ -2777,7 +2780,12 @@ void FunctionConverter::emit() {
 			(void) id;
 			++stats().instructions;
 			if (debug) {
-				setRegion(pre().regionOf(f_, bodySrc_[states_[b].bodyBegin + position_]));
+				const auto source = bodySrc_[states_[b].bodyBegin + position_];
+				setRegion(pre().regionOf(f_, source));
+				if (locations) {
+					debugLocations.resize(out().insts.size() - 1, NONE);
+					debugLocations.push_back(pre().locationOf(f_, source));
+				}
 			}
 		}
 		if (debug) {

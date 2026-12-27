@@ -329,7 +329,7 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 		const auto extraBefore = module.extra.size();
 		if (emitInLayoutOrder(module, trace, scratch, b, paramTypes)) {
 			b.endFunction();
-			if (debugInfo) {
+			if (debugInfo || sourceLocations) {
 				emitDebugData(index, trace, scratch.order, {});
 			}
 			scratch.trim();
@@ -506,7 +506,7 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 		b.appendPreSSABlock(blockInsts);
 	}
 	b.endFunction();
-	if (debugInfo) {
+	if (debugInfo || sourceLocations) {
 		emitDebugData(index, trace, scratch.order, hoisted);
 	}
 	scratch.trim();
@@ -523,7 +523,10 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 	std::vector<uint32_t> moduleRegions;
 	moduleRegions.reserve(trace.regions.size());
 	std::map<std::array<uint32_t, 3>, uint32_t> callSites;
-	for (const auto& spec : trace.regions) {
+	// `tracing.sourceLocations` alone records no regions: a module with a region table keeps functions that inlining
+	// would drop, and the option must not change the code.
+	const auto regions = debugInfo ? std::span(trace.regions) : std::span<const FlatRegionSpec>();
+	for (const auto& spec : regions) {
 		nir::RegionRecord record {index, nir::NONE, location(spec.attributes.location),
 		                          spec.parent == NO_FLAT_REGION ? nir::NONE : moduleRegions[spec.parent]};
 		if (spec.attributes.hasName()) {
@@ -536,7 +539,9 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 		}
 		moduleRegions.push_back(callSite->second);
 	}
-	module.debugFunctions.push_back(nir::DebugFunctionRecord {index, location(currentFunctionLocation), 0, 0});
+	if (debugInfo) {
+		module.debugFunctions.push_back(nir::DebugFunctionRecord {index, location(currentFunctionLocation), 0, 0});
+	}
 
 	// the sections are parallel to `insts`
 	module.debugInstRegions.resize(module.insts.size(), nir::NONE);
@@ -544,7 +549,7 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 	const auto& fn = module.functions[index];
 	const auto blocks = module.functionBlocks(index);
 	const auto moduleRegion = [&](FlatRegion region) {
-		return region == NO_FLAT_REGION ? nir::NONE : moduleRegions[region];
+		return region == NO_FLAT_REGION || !debugInfo ? nir::NONE : moduleRegions[region];
 	};
 	for (size_t i = 0; i < blocks.size() && i < order.size(); ++i) {
 		// The instructions of a block are, from the end, its records in order (the parameters of the entry block and
@@ -569,11 +574,52 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 		uint32_t at = count - records;
 		for (auto id : ops) {
 			for (auto n = instsOf(id); n > 0; --n) {
-				module.debugInstRegions[fn.firstInst + module.extra[blocks[i].first + at]] =
-				    moduleRegion(trace.regionOfRecord(id));
+				const auto inst = fn.firstInst + module.extra[blocks[i].first + at];
+				module.debugInstRegions[inst] = moduleRegion(trace.regionOfRecord(id));
+				if (sourceLocations) {
+					module.debugInstLocations[inst] = stackOfRecord[id];
+				}
 				++at;
 			}
 		}
+	}
+}
+
+namespace {
+
+/// The call stack of @p tag, innermost frame first. The recorder appends frames in this order, so the leaf of a tag is
+/// its outermost frame.
+std::vector<TagAddress> addressesOf(const Tag* tag) {
+	std::vector<TagAddress> stack;
+	for (const Tag* node = tag; node != nullptr && node->getParent() != nullptr; node = node->getParent()) {
+		stack.push_back(node->getContent());
+	}
+	std::reverse(stack.begin(), stack.end());
+	return stack;
+}
+
+} // namespace
+
+void NirTracer::SessionState::noteSourceStacks(const FlatTrace& trace, const std::vector<const Tag*>& operationTags) {
+	stackOfRecord.assign(trace.recs.size(), nir::NONE);
+	std::unordered_map<const Tag*, uint32_t> known;
+	uint32_t current = nir::NONE;
+	for (uint32_t id = 0; id < trace.recs.size(); ++id) {
+		// an operation is a group of records; the jumps in between belong to none
+		if ((trace.meta[id].flags & RecJump) != 0) {
+			current = nir::NONE;
+		} else if ((trace.meta[id].flags & RecGroup) != 0) {
+			const auto* tag = id < operationTags.size() ? operationTags[id] : nullptr;
+			current = nir::NONE;
+			if (tag != nullptr) {
+				const auto [entry, isNew] = known.try_emplace(tag, static_cast<uint32_t>(sourceStacks.size()));
+				if (isNew) {
+					sourceStacks.push_back(addressesOf(tag));
+				}
+				current = entry->second;
+			}
+		}
+		stackOfRecord[id] = current;
 	}
 }
 
@@ -625,6 +671,8 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	}
 	session.debugInfo = options.getOptionOrDefault("debug", false) || options.getOptionOrDefault("perf", false) ||
 	                    options.getOptionOrDefault("perf.sample", false);
+	session.sourceLocations = recordSources_ = options.getOptionOrDefault("tracing.sourceLocations", false);
+	operationTags_.clear();
 	// the names of the native addresses (07 §3): an engine without a namer and without `engine.pointers.buildId` leaves
 	// every pointer entry process-local and pays nothing here
 	const auto& symbols = options.symbolEnvironment();
@@ -722,20 +770,20 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		}
 		// the same holds for the tags of the copies
 		for (const Tag* tag : copyTags_) {
-			auto& stack = copySites.emplace_back();
-			for (const Tag* node = tag; node != nullptr && node->getParent() != nullptr; node = node->getParent()) {
-				stack.push_back(node->getContent());
-			}
-			// the recorder appends frames innermost first, so the leaf of a tag is its outermost frame
-			std::reverse(stack.begin(), stack.end());
+			copySites.push_back(addressesOf(tag));
 		}
 		copyTags_.clear();
+		if (recordSources_) {
+			session.noteSourceStacks(trace, operationTags_);
+			operationTags_.clear();
+		}
 		trace.collapseRegionSeams();
 		stats_.operations += trace.recs.size() - 1;
 		session.emitFunction(index, currentFunction.getName(), trace, exported);
 	}
 	session.finish();
-	NirTraceResult result {std::move(session.module), stats_, {}, std::move(copySites)};
+	NirTraceResult result {
+	    std::move(session.module), stats_, {}, std::move(copySites), std::move(session.sourceStacks)};
 	{
 		const auto maxPasses = maxPasses_;
 		const auto maxReplayed = maxReplayed_;
@@ -1023,8 +1071,21 @@ void NirTracer::checkOperands(uint32_t operation, uint32_t operands) {
 
 // ---- recording ---------------------------------------------------------------------------------------------------
 
+void NirTracer::noteSource(uint32_t first) {
+	if (!session_->recordSources_) [[likely]] {
+		return;
+	}
+	// not the tag of the snapshot, which an optimistic scope does not take
+	auto& tags = session_->operationTags_;
+	if (tags.size() <= first) {
+		tags.resize(first + 1, nullptr);
+	}
+	tags[first] = state->tagRecorder.createTag();
+}
+
 TypedValueRef& NirTracer::finish(uint32_t first, const Snapshot& tag, TypedValueRef result) {
 	state->trace.markOperation(first, &tag, result);
+	noteSource(first);
 	result_ = result;
 	return result_;
 }
@@ -1582,6 +1643,7 @@ void NirTracer::traceReturnOperation(Type resultType, const TypedValueRef& ref) 
 	emit(NOp::Ret, TypeId::Void, 0, ref.type == Type::v ? nir::NONE : ref.ref);
 	// the type of what is returned is kept on the record, for the signature
 	trace.markOperation(first, &tag, TypedValueRef(0, ref.type == Type::v ? resultType : ref.type));
+	noteSource(first);
 	if (ref.type == Type::v) {
 		trace.meta[first].type = Type::v;
 	}
@@ -1612,6 +1674,7 @@ void NirTracer::traceAssignment(const TypedValueRef& target, const TypedValueRef
 			const auto first = trace.nextId();
 			emit(NOp::Assign, TypeId::Void, 0, target.ref, source.ref);
 			trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
+			noteSource(first);
 			return;
 		}
 		if (trace.meta[existing].block != trace.currentBlock()) {
@@ -1627,6 +1690,7 @@ void NirTracer::traceAssignment(const TypedValueRef& target, const TypedValueRef
 	const auto first = trace.nextId();
 	emit(NOp::Assign, TypeId::Void, 0, target.ref, source.ref);
 	trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
+	noteSource(first);
 	trace.meta[first].operands = operands();
 }
 
@@ -1658,6 +1722,7 @@ bool NirTracer::traceBool(const TypedValueRef& value, double probability) {
 		const auto first = trace.nextId();
 		emit(NOp::CondBr, TypeId::Void, 0, value.ref, trueBlock, condIndex);
 		trace.markOperation(first, &tag, TypedValueRef(0, Type::v));
+		noteSource(first);
 		trace.meta[first].operands = operandsOf(JMP, value);
 		lastBranchTag_ = tag.getTag();
 		state->explorer.recorded(trace.conds, condIndex);

@@ -11,12 +11,16 @@
 #include "nautilus/compiler/backends/mlir/intrinsics/MLIRMemoryIntrinsics.hpp"
 #include "nautilus/exceptions/NotImplementedException.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <fmt/format.h>
 #include <llvm/Support/Error.h>
+#include <llvm/Support/Path.h>
 #include <llvm/Support/TargetSelect.h>
+#include <map>
+#include <mlir/IR/AsmState.h>
 #include <mlir/IR/BuiltinOps.h>
 #include <unistd.h>
 
@@ -39,6 +43,40 @@ passes::ExtensionTarget extensionTarget() {
 		return MLIRIntrinsicPluginRegistry::instance().handles(const_cast<void*>(function));
 	};
 	return target;
+}
+
+/// The text of @p module; with @p sourceLines, a comment (`// file.cpp:12`) on the line of every operation whose
+/// location is a line of C++ (`tracing.sourceLocations`).
+std::string printForDump(::mlir::ModuleOp module, bool sourceLines) {
+	std::string text;
+	auto output = llvm::raw_string_ostream(text);
+	::mlir::AsmState::LocationMap positions;
+	::mlir::AsmState state(module, ::mlir::OpPrintingFlags(), sourceLines ? &positions : nullptr);
+	module->print(output, state);
+	if (!sourceLines) {
+		return text;
+	}
+	std::map<unsigned, std::string> comments; // by line, from 1
+	for (const auto& [operation, position] : positions) {
+		// an operation with regions covers many lines, and one that a pass made of several has several locations
+		if (const auto at = operation->getLoc()->findInstanceOf<::mlir::FileLineColLoc>();
+		    at && operation->getNumRegions() == 0) {
+			comments[position.first] =
+			    "  // " + llvm::sys::path::filename(at.getFilename()).str() + ":" + std::to_string(at.getLine());
+		}
+	}
+	std::string result;
+	size_t begin = 0;
+	for (unsigned line = 1; begin < text.size(); ++line) {
+		const auto end = std::min(text.find('\n', begin), text.size());
+		result.append(text, begin, end - begin);
+		if (const auto comment = comments.find(line); comment != comments.end()) {
+			result += comment->second;
+		}
+		result += '\n';
+		begin = end + 1;
+	}
+	return result;
 }
 
 } // namespace
@@ -108,13 +146,8 @@ std::unique_ptr<Executable> MLIRNirBackend::compileNamed(std::shared_ptr<const n
 		return nullptr;
 	}
 
-	dumpHandler.dump("after_mlir_generation", "mlir", [&]() {
-		::mlir::OpPrintingFlags flags;
-		std::string result;
-		auto output = llvm::raw_string_ostream(result);
-		lowered.module->print(output, flags);
-		return result;
-	});
+	dumpHandler.dump("after_mlir_generation", "mlir",
+	                 [&]() { return printForDump(*lowered.module, !module->debugInstLocations.empty()); });
 
 	const auto pipelineStart = std::chrono::steady_clock::now();
 	// the module was verified once after the lowering; the pass pipeline does not verify after every pass
@@ -133,13 +166,8 @@ std::unique_ptr<Executable> MLIRNirBackend::compileNamed(std::shared_ptr<const n
 	}
 
 	// what is handed to the LLVM IR translation: after the optimization passes and the lowering to the LLVM dialect
-	dumpHandler.dump("after_mlir_lowering", "mlir", [&]() {
-		::mlir::OpPrintingFlags flags;
-		std::string result;
-		auto output = llvm::raw_string_ostream(result);
-		lowered.module->print(output, flags);
-		return result;
-	});
+	dumpHandler.dump("after_mlir_lowering", "mlir",
+	                 [&]() { return printForDump(*lowered.module, !module->debugInstLocations.empty()); });
 	if (compileContext.cancellation != nullptr && compileContext.cancellation->cancelled()) {
 		return nullptr;
 	}

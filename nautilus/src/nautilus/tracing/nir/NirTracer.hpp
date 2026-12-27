@@ -34,6 +34,9 @@ struct NirTraceResult {
 	std::vector<TracingDiagnostic> diagnostics;
 	/// With `dump.copySites`: the call stack of every copy, innermost frame first (`formatCopySites`).
 	std::vector<std::vector<TagAddress>> copySites;
+	/// With `tracing.sourceLocations`: the call stacks that `module.debugInstLocations` refers to until
+	/// `resolveSourceLocations` replaces them by lines, innermost frame first.
+	std::vector<std::vector<TagAddress>> sourceStacks;
 };
 
 /// Thrown to leave the body of a scope when its pass is finished: by an explicit exit (`Break`, `Continue`, `Return`),
@@ -331,6 +334,12 @@ private:
 	/// `dump.copySites` (on the session's tracer): the tags of the copies in the function that is traced.
 	bool recordCopySites_ = false;
 	std::vector<const Tag*> copyTags_;
+	/// `tracing.sourceLocations` (on the session's tracer): the tag of the operation that starts at each record of the
+	/// function that is traced. A restart of a construct reuses the ids of the records it takes back, and so the
+	/// entries.
+	bool recordSources_ = false;
+	std::vector<const Tag*> operationTags_;
+	void noteSource(uint32_t first);
 	/// `tracing.continueAfterMerge` (on the session's tracer).
 	bool continueAfterMerge_ = true;
 	/// `tracing.checkOperands` (on the session's tracer).

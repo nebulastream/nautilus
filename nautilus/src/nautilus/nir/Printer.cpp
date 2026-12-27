@@ -704,19 +704,26 @@ std::string print(const Module& m, PrintLines& lines) {
 	return buffer.str();
 }
 
-std::string printWithRegions(const Module& m) {
-	if (m.debugRegions.empty()) {
+std::string printAnnotated(const Module& m) {
+	if (m.debugRegions.empty() && m.debugInstLocations.empty()) {
 		return print(m);
 	}
 	PrintLines lines;
 	const auto text = print(m, lines);
-	std::vector<uint32_t> regionOfLine(std::count(text.begin(), text.end(), '\n') + 2, NONE);
+	std::vector<std::string> comments(std::count(text.begin(), text.end(), '\n') + 2);
 	for (uint32_t f = 0; f < m.functions.size(); ++f) {
 		for (uint32_t id = 0; id < m.functions[f].instCount; ++id) {
 			const auto index = m.functions[f].firstInst + id;
 			// the line of a block argument is the header of its block, which is in no region
-			if (m.insts[index].op != static_cast<uint16_t>(Op::BlockArg)) {
-				regionOfLine[lines.instruction[index]] = m.regionOf(f, id);
+			if (m.insts[index].op == static_cast<uint16_t>(Op::BlockArg)) {
+				continue;
+			}
+			auto& comment = comments[lines.instruction[index]];
+			if (const auto region = m.regionOf(f, id); region != NONE) {
+				comment += "  ; region #" + std::to_string(region);
+			}
+			if (const auto location = m.locationOf(f, id); location != NONE) {
+				comment += "  ; " + m.locationText(location);
 			}
 		}
 	}
@@ -725,8 +732,8 @@ std::string printWithRegions(const Module& m) {
 	for (uint32_t line = 1; begin < text.size(); ++line) {
 		const auto end = std::min(text.find('\n', begin), text.size());
 		os << std::string_view(text).substr(begin, end - begin);
-		if (line < regionOfLine.size() && regionOfLine[line] != NONE) {
-			os << "  ; region #" << regionOfLine[line];
+		if (line < comments.size()) {
+			os << comments[line];
 		}
 		os << '\n';
 		begin = end + 1;

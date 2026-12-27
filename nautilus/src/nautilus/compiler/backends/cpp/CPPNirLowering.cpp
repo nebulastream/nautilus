@@ -734,7 +734,14 @@ private:
 		for (uint32_t b = 0; b < blocks_.size(); ++b) {
 			body << label(b) << ":\n";
 			const auto& block = blocks_[b];
+			std::string noted; // the source line that the last comment of the block names
 			for (uint32_t k = block.argCount; k < block.count; ++k) {
+				if (const auto location = m_.locationOf(f, block.first + k); location != nir::NONE) {
+					if (auto text = m_.locationText(location); text != noted) {
+						body << "// " << text << "\n";
+						noted = std::move(text);
+					}
+				}
 				lowerInstruction(body, block.first + k);
 			}
 		}

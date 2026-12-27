@@ -37,6 +37,7 @@
 #include "nautilus/passes/Passes.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include "nautilus/tracing/CopyAttribution.hpp"
+#include "nautilus/tracing/SourceLocations.hpp"
 #include "nautilus/tracing/nir/NirTracer.hpp"
 #include "nautilus/tracing/tag/SourceLocationResolver.hpp"
 #endif
@@ -351,7 +352,7 @@ std::shared_ptr<const CompilationUnit> runLoweringPasses(const std::shared_ptr<c
 		if (dumpEachPass) {
 			// numbered: a pass that runs in several rounds writes one file per round that changed the module
 			dumpHandler.forceDump(fmt::format("after_nir_pass_{:02}_{}", ++changedModules, pass), "nir",
-			                      nir::printWithRegions(changed));
+			                      nir::printAnnotated(changed));
 		}
 		if (verify) {
 			verifyOrThrow(changed, "the module after the pass " + std::string(pass), module.get());
@@ -374,7 +375,7 @@ std::shared_ptr<const CompilationUnit> runLoweringPasses(const std::shared_ptr<c
 	derived->id = unit->id;
 	derived->module = std::make_shared<const nir::Module>(std::move(*result));
 	derived->importLink = unit->importLink;
-	dumpHandler.dump("after_nir_passes", "nir", [&]() { return nir::printWithRegions(*derived->module); });
+	dumpHandler.dump("after_nir_passes", "nir", [&]() { return nir::printAnnotated(*derived->module); });
 	return derived;
 }
 
@@ -429,6 +430,13 @@ std::shared_ptr<const CompilationUnit> CompilationPipeline::compileToIR(std::lis
 		tracing::SourceLocationResolver resolver;
 		dumpHandler.forceDump("copy_sites", "txt", tracing::formatCopySites(traced.copySites, resolver));
 	}
+	if (moduleOptions.getOptionOrDefault("tracing.sourceLocations", false)) {
+		const auto resolvingStart = std::chrono::steady_clock::now();
+		tracing::resolveSourceLocations(traced.module, traced.sourceStacks);
+		if (statistics != nullptr) {
+			statistics->recordTimingMs("tracing.sourceLocations.ms", resolvingStart);
+		}
+	}
 	auto unit = convertToUnit(traced.module, moduleOptions, statistics, compilationId, dumpHandler);
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("frontend.totalMs", frontendStart);
@@ -459,7 +467,7 @@ std::shared_ptr<const CompilationUnit> CompilationPipeline::convertToUnit(const 
                                                                           CompilationStatistics* statistics,
                                                                           const CompilationUnitID& compilationId,
                                                                           const DumpHandler& dumpHandler) const {
-	dumpHandler.dump("after_nir_tracing", "nir", [&]() { return nir::printWithRegions(preSSA); });
+	dumpHandler.dump("after_nir_tracing", "nir", [&]() { return nir::printAnnotated(preSSA); });
 
 	// The verifier is a debugging tool here: `tracing.verifyNir`, or the `ir.verifyAfterEachPass` hook of the tests.
 	const bool verify = moduleOptions.getOptionOrDefault("tracing.verifyNir", false) ||
@@ -476,7 +484,7 @@ std::shared_ptr<const CompilationUnit> CompilationPipeline::convertToUnit(const 
 	auto persistence = std::make_shared<persist::Persistence>();
 	auto ssa = convertToSSA(preSSA, moduleOptions, statistics, verify,
 	                        moduleOptions.getOptionOrDefault<std::string>("tracing.nirAttributesFile", ""));
-	dumpHandler.dump("after_nir_conversion", "nir", [&]() { return nir::printWithRegions(ssa); });
+	dumpHandler.dump("after_nir_conversion", "nir", [&]() { return nir::printAnnotated(ssa); });
 	if (ext::ExtensionRegistry::instance().hasPassesAt(ext::PassPoint::AfterConversion)) {
 		ssa = runRequiredPluginPasses(std::move(ssa), moduleOptions, statistics, verify);
 	}

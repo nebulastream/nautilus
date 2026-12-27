@@ -25,7 +25,7 @@ bool hasImmediate(Op op) {
 
 } // namespace
 
-std::string TBCFunction::toString() const {
+std::string TBCFunction::toString(const std::function<std::string(size_t)>& comment) const {
 	std::stringstream ss;
 	ss << "function " << name << " (regs=" << regSlots << ", frameSlots=" << frameSlots
 	   << ", allocaBytes=" << allocaBytes << ")\n";
@@ -87,6 +87,9 @@ std::string TBCFunction::toString() const {
 				}
 			}
 			break;
+		}
+		if (comment) {
+			ss << comment(pc);
 		}
 		ss << "\n";
 		pc += opWords(inst.op);

@@ -834,6 +834,15 @@ private:
 
 	void lowerInstruction(uint32_t id) {
 		if (debug_ == nullptr) {
+			// the source line, for the dumps (`tracing.sourceLocations`); LLVM IR gets no location without debug info
+			if (!m_.debugInstLocations.empty()) {
+				loc_ = M::UnknownLoc::get(&ctx_);
+				if (const auto at = m_.locationOf(f_, id); at != nir::NONE) {
+					const auto& location = m_.debugLocations[at];
+					loc_ = M::FileLineColLoc::get(builder_.getStringAttr(m_.debugName(location.file)), location.line,
+					                              location.column);
+				}
+			}
 			return lowerInstructionBody(id);
 		}
 		loc_ = instLocation(id);
@@ -1466,6 +1475,8 @@ private:
 		if (debug_ != nullptr) {
 			functionLine_ = debug_->lines->function[f];
 			loc_ = fileLine(functionLine_);
+		} else {
+			loc_ = M::UnknownLoc::get(&ctx_);
 		}
 
 		auto* entry = function.addEntryBlock();

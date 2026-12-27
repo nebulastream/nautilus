@@ -338,7 +338,7 @@ std::shared_ptr<runtime::DeviceModule> compileForDevice(const DeviceCode& code, 
 	const bool fastMath = options.getOptionOrDefault("gpu.fastMath", false);
 	const auto dialect = kind == DeviceKind::Cuda ? codegen::Dialect::Cuda : codegen::Dialect::Metal;
 	if (env.dumps != nullptr) {
-		env.dumps->dump("after_gpu_partition", "nir", [&] { return nir::print(program.module); });
+		env.dumps->dump("after_gpu_partition", "nir", [&] { return nir::printAnnotated(program.module); });
 	}
 	auto generate = [&] {
 		auto source = codegen::emitDeviceSource(program, dialect, fastMath);
