@@ -1252,11 +1252,8 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::build_liveness() noexcept {
   // Reserve the space in each `RAWorkReg` for references
   // ----------------------------------------------------
 
-  for (uint32_t i = 0; i < num_work_regs; i++) {
-    RAWorkReg* work_reg = work_reg_by_id(RAWorkId(i));
-    ASMJIT_PROPAGATE(work_reg->_refs.reserve_fit(arena(), n_uses_per_work_reg[i]));
-    ASMJIT_PROPAGATE(work_reg->_writes.reserve_fit(arena(), n_outs_per_work_reg[i]));
-  }
+  // [Nautilus] Not done: nothing reads `_refs` and `_writes` (the frequency of a register comes from its
+  // `_weighted_refs`), and they were two allocations per register.
 
   // These are not needed anymore, so release the memory now so other allocations can reuse it.
   n_uses_per_work_reg.release(arena());
@@ -1342,13 +1339,7 @@ ASMJIT_FAVOR_SPEED Error BaseRAPass::build_liveness() noexcept {
           RAWorkReg* work_reg = tied_reg->work_reg();
 
           RAWorkId work_id = work_reg->work_id();
-          work_reg->_weighted_refs += block_weight; // [Nautilus]
-
-          // Create refs and writes.
-          work_reg->_refs.append_unchecked(node);
-          if (tied_reg->is_write()) {
-            work_reg->_writes.append_unchecked(node);
-          }
+          work_reg->_weighted_refs += block_weight; // [Nautilus] (in place of `_refs` and `_writes`)
 
           // We couldn't calculate this in previous steps, but since we know all LIVE-OUT at this point it becomes
           // trivial. If this is the last instruction that uses this `work_reg` and it's not LIVE-OUT then it is a
