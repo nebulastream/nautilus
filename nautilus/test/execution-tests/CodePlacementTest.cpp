@@ -25,8 +25,8 @@ struct Mapping {
 /// What mmap does while a module is compiled. A thread has its own, the others get what the system gives.
 struct Placement {
 	bool active = false;
-	uint64_t page = 0;     ///< the page of a mapping that is at a multiple of 4 GiB
-	uint64_t multiple = 0; ///< the last one that was tried
+	uint64_t page = 0;      ///< the page of a mapping that is at a multiple of 4 GiB
+	uint64_t multiple = 0;  ///< the last one that was tried
 	uint64_t refusable = 0; ///< the size of the last mapping placed there: the next one of this size is left alone
 	std::array<Mapping, 64> second {}; ///< the mappings that were asked for after one placed there
 	size_t seconds = 0;
