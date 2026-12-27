@@ -53,8 +53,11 @@ inline double asDouble(uint64_t bits, TypeId t) {
 	return t == TypeId::F32 ? static_cast<double>(std::bit_cast<float>(static_cast<uint32_t>(bits)))
 	                        : std::bit_cast<double>(bits);
 }
-inline uint64_t fromDouble(double v, TypeId t) {
-	return t == TypeId::F32 ? std::bit_cast<uint32_t>(static_cast<float>(v)) : std::bit_cast<uint64_t>(v);
+/// The bits of an integer converted to the float type @p t: directly, as by way of a double it would be rounded twice.
+template <class Integer>
+uint64_t fromInteger(Integer v, TypeId t) {
+	return t == TypeId::F32 ? std::bit_cast<uint32_t>(static_cast<float>(v))
+	                        : std::bit_cast<uint64_t>(static_cast<double>(v));
 }
 
 /// Division and remainder by `b`: false if they would throw (zero, or the minimum divided by -1).
@@ -213,13 +216,10 @@ inline std::optional<uint64_t> evalCast(uint8_t kind, uint64_t v, TypeId from, T
 	case IntToPtr:
 	case Bitcast:
 		return canon(v, to);
-	// to a float directly: by way of a double, it would be rounded twice
 	case SiToFp:
-		return to == TypeId::F32 ? std::bit_cast<uint32_t>(static_cast<float>(sext(v, from)))
-		                         : fromDouble(static_cast<double>(sext(v, from)), to);
+		return fromInteger(sext(v, from), to);
 	case UiToFp:
-		return to == TypeId::F32 ? std::bit_cast<uint32_t>(static_cast<float>(canon(v, from)))
-		                         : fromDouble(static_cast<double>(canon(v, from)), to);
+		return fromInteger(canon(v, from), to);
 	case FpToSi:
 	case FpToUi: {
 		double d = asDouble(v, from);
