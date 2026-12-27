@@ -47,7 +47,8 @@ val<uint64_t> alignedObjects(val<uint64_t> x) {
 	       invoke(valueOf<Aligned<64>>, d) + invoke(valueOf<Aligned<16>>, e) + invoke(valueOf<Aligned<256>>, f);
 }
 
-PROGRAM_TEST("stack-object-tests/alignment", alignedObjects) {
+// Not on the interpreter: there, nautilus_alloca takes memory from the heap, which its caller has to free.
+PROGRAM_TEST_WITH("stack-object-tests/alignment", ({.interpreter = false}), alignedObjects) {
 	CHECK(f(uint64_t {10}) == 6 * 10 + 15);
 }
 
