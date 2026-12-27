@@ -321,7 +321,8 @@ val<float> rint(const val<float>& x) noexcept {
 	return invoke<float, float>(static_cast<float (*)(float)>(std::rint), x);
 }
 val<float> rintf(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::rintf), x);
+	// the overload that the intrinsic is registered with, like `rint`: `std::rintf` is another function
+	return invoke<float, float>(static_cast<float (*)(float)>(std::rint), x);
 }
 val<double> rint(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::rint), x);
@@ -628,7 +629,7 @@ val<double> fma(const val<double>& x, const val<double>& y, const val<double>& z
 }
 
 val<float> fma(const val<float>& x, const val<float>& y, const val<float>& z) noexcept {
-	return invoke<float, float, float, float>(static_cast<float (*)(float, float, float)>(std::fmaf), x, y, z);
+	return invoke<float, float, float, float>(static_cast<float (*)(float, float, float)>(std::fma), x, y, z);
 }
 #if defined(_LIBCPP_VERSION)
 val<float> fmaf(const val<float>& x, const val<float>& y, const val<float>& z) noexcept {
@@ -698,7 +699,7 @@ val<double> exp2(const val<double>& x) noexcept {
 	return invoke<double, double>(static_cast<double (*)(double)>(std::exp2), x);
 }
 val<float> exp2(const val<float>& x) noexcept {
-	return invoke<float, float>(static_cast<float (*)(float)>(std::exp2f), x);
+	return invoke<float, float>(static_cast<float (*)(float)>(std::exp2), x);
 }
 #if defined(_LIBCPP_VERSION)
 val<float> exp2f(const val<float>& x) noexcept {
