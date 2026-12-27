@@ -463,9 +463,9 @@ What follows for the later packages:
 - **Callees of `invoke` are the larger exposure**, not intrinsics: the lambdas of `cstdlib.cpp` (so `malloc` and
   `free`), and everything behind `val<std::string>` and the containers. A5 fixes the first; the second stays
   JIT-only until there is a naming scheme for template instantiations.
-- **A mismatch found on the way:** `val<float>` `exp2`, `fma` and `rint` invoke `std::exp2f`, `std::fmaf` and
-  `std::rintf`, but the registrations and the MLIR handlers use the overloads `std::exp2(float)` and so on. With
-  libstdc++ these are different functions, so the three stay calls of libm also in the JIT.
+- **A mismatch found on the way, and fixed:** `val<float>` `exp2`, `fma` and `rintf` invoked `std::exp2f`,
+  `std::fmaf` and `std::rintf`, while the registrations and the MLIR handlers use the overloads `std::exp2(float)`
+  and so on. With libstdc++ these are different functions, so the three were calls of libm also in the JIT.
 
 ## 7. Later: hybrid AOT and JIT
 
