@@ -371,15 +371,31 @@ bool removeUnreachableFunctions(std::vector<MutableFunction>& functions, nir::Mo
 	return true;
 }
 
-Ref copyConstant(nir::ConstPool& to, const nir::ConstPool& from, Ref ref) {
-	const auto& record = from.record(ref);
+Ref copyConstant(nir::Module& to, const nir::Module& from, Ref ref) {
+	const auto& record = from.consts.record(ref);
 	const auto type = static_cast<nir::TypeId>(record.type);
 	const auto provenance = static_cast<nir::Provenance>(record.provenance);
-	if (const auto* info = nir::isExtension(type) ? ext::ExtensionRegistry::instance().type(record.type) : nullptr) {
-		return to.internBytes(type, provenance, from.wideBytes(record, info->size),
-		                      std::min<uint32_t>(info->align, 16));
+	if (provenance == nir::Provenance::RawProcessValue) {
+		to.module.processToken = nir::currentProcessToken(); // (13 §4.4, NIR-V040)
 	}
-	return to.intern(type, provenance, record.bits);
+	if (const auto* info = nir::isExtension(type) ? ext::ExtensionRegistry::instance().type(record.type) : nullptr) {
+		return to.consts.internBytes(type, provenance, from.consts.wideBytes(record, info->size),
+		                             std::min<uint32_t>(info->align, 16));
+	}
+	return to.consts.intern(type, provenance, record.bits);
+}
+
+uint32_t copyPointer(nir::Module& to, const nir::Module& from, uint32_t index) {
+	if (index == NONE) {
+		return NONE;
+	}
+	auto record = from.pointers[index];
+	if (record.mode == static_cast<uint8_t>(nir::PointerMode::ProcessLocal)) {
+		to.module.processToken = nir::currentProcessToken(); // (13 §4.4, NIR-V040)
+	} else {
+		record.nameId = to.internName(from.name(record.nameId));
+	}
+	return to.internPointer(record);
 }
 
 uint32_t copyExtension(nir::Module& to, const nir::Module& from, uint32_t index) {

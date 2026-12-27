@@ -115,21 +115,10 @@ private:
 	}
 
 	uint32_t pointer(const nir::Module& e, uint32_t p) {
-		if (p == NONE) {
-			return NONE;
-		}
-		auto rec = e.pointers[p];
-		if (rec.kind == static_cast<uint8_t>(nir::PointerKind::ExtensionPayload)) {
+		if (p != NONE && e.pointers[p].kind == static_cast<uint8_t>(nir::PointerKind::ExtensionPayload)) {
 			throw BundleError("an exporter holds the address of an extension payload, which a bundle cannot copy");
 		}
-		if (rec.mode != static_cast<uint8_t>(nir::PointerMode::ProcessLocal)) {
-			rec.nameId = m_.internName(e.name(rec.nameId));
-		}
-		return m_.internPointer(rec);
-	}
-
-	Ref constant(const nir::Module& e, Ref r) {
-		return copyConstant(m_.consts, e.consts, r);
+		return copyPointer(m_, e, p);
 	}
 
 	uint32_t binding(const nir::Module& e, uint32_t b) {
@@ -182,7 +171,7 @@ private:
 		const nir::Module& e = *source.module;
 		forEachValue(mi, [&](Ref& r) {
 			if (nir::isConstRef(r)) {
-				r = constant(e, r);
+				r = copyConstant(m_, e, r);
 			}
 		});
 		switch (static_cast<Op>(mi.inst.op)) {

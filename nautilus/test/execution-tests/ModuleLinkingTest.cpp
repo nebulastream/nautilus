@@ -109,9 +109,7 @@ TEST_CASE("Modules - ir.inline copies the body of an imported function") {
 					options.setOption("ir.runOptimizationPasses", true);
 					options.setOption("ir.inline", true);
 					options.setOption("ir.inline.crossModule", crossModule);
-					// The pass copies the address of linkThrowIfNegative without marking the module as one of this
-					// process (NIR-V040), which NAUTILUS_IR_VERIFY=1 would report: remove once that is fixed.
-					options.setOption("ir.verifyAfterEachPass", false);
+					options.setOption("ir.verifyAfterEachPass", true);
 				});
 				auto library = compileLibrary(engine);
 				auto query = engine.createModule("query");

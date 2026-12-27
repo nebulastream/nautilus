@@ -152,9 +152,13 @@ void forEachSuccessor(const MBlock& block, F&& f) {
 /// that are `NONE` are not substituted.
 void substitute(MutableFunction& fn, const std::vector<nir::Ref>& subst);
 
-/// The constant @p ref of @p from in @p to, another pool. (A constant of an extension type has its value in the bytes
-/// of the pool, however small it is; `bits` does not have it.)
-nir::Ref copyConstant(nir::ConstPool& to, const nir::ConstPool& from, nir::Ref ref);
+/// The constant @p ref of @p from in @p to, another module. (A constant of an extension type has its value in the bytes
+/// of the pool, however small it is; `bits` does not have it.) A raw process value makes @p to process-local.
+nir::Ref copyConstant(nir::Module& to, const nir::Module& from, nir::Ref ref);
+
+/// The index in the `pointers` of @p to of the entry @p index of @p from, another module, or `NONE` for `NONE`. An
+/// address of this process makes @p to process-local.
+uint32_t copyPointer(nir::Module& to, const nir::Module& from, uint32_t index);
 
 /// The index in the `extensions` of @p to of the entry @p index of @p from, another module: an intrinsic callee refers
 /// to its intrinsic by the position in the table of its own module.

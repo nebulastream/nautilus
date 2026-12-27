@@ -734,6 +734,39 @@ TEST_CASE("the inlined body of an imported callee refers to what the exporter re
 	                                         "call intrinsic core.memmove@1 thunk none\n");
 }
 
+TEST_CASE("the first name of an exporter is translated like the others", "[nir][passes][inline]") {
+	// the exporter has no name of its own, so its name 0 is the one of the pointer
+	FakeImports imports(std::make_shared<Module>(parseOk(R"(nir 1.0
+pointer #p0 = address symbol "table"
+func export @twice : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = ptr.const #p0
+  %2 = load %1 : i64
+  ret %2
+}
+)")));
+	const auto r = run(passes::makeInlinePass({}), IMPORTER, &imports);
+	REQUIRE(r.changed);
+	CHECK(nir::test::references(r.module) == "ptr table\nptr table\n");
+}
+
+TEST_CASE("inlining a body with an address of this process makes the importer process-local", "[nir][passes][inline]") {
+	const auto inlined = [](const std::string& exporter) {
+		FakeImports imports(std::make_shared<Module>(parseOk("nir 1.0 module \"lib\"\n" + exporter)));
+		auto r = run(passes::makeInlinePass({}), IMPORTER, &imports); // (verifies the result)
+		REQUIRE(r.changed);
+		return r.module.module.processToken;
+	};
+	const std::string twice = "func export @twice : (i64) -> i64 {\n^b0(%0: i64):\n";
+	CHECK(inlined("pointer #p0 = callee local 0x1000\ncallee #c0 = external #p0 : (i64) -> i64 attrs(noUnwind)\n" +
+	              twice + "  %1 = call #c0(%0)\n  ret %1\n}\n") == nir::currentProcessToken());
+	CHECK(inlined(twice + "  %1 = add %0, 4096:i64[raw]\n  ret %1\n}\n") == nir::currentProcessToken());
+	// an address that only another function of the exporter uses stays behind
+	CHECK(inlined("pointer #p0 = address local 0x1000 raw\n" + twice +
+	              "  %1 = add %0, 4096:i64\n  ret %1\n}\n"
+	              "func export @other : () -> ptr {\n^b0:\n  %0 = ptr.const #p0\n  ret %0\n}\n") == 0);
+}
+
 TEST_CASE("the copy of an imported function takes a name that is free", "[nir][passes][inline]") {
 	// `twice` is recursive, so it is copied and stays a function
 	FakeImports imports(std::make_shared<Module>(parseOk(R"(nir 1.0 module "lib"

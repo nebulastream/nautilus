@@ -179,6 +179,32 @@ TEST_CASE("Images: a raw address is process-local, a save-time namer can name it
 	CHECK(loaded.getFunction<int64_t(int64_t)>("f")(2) == 7);
 }
 
+TEST_CASE("Images: what a compile inlined does not change the image", "[artifact][image]") {
+	// the exporter calls a function by its address, which inlining copies into the module that is compiled
+	const auto save = [](bool inlining) {
+		auto options = backendOptions("tbc");
+		options.setOption("ir.runOptimizationPasses", true);
+		options.setOption("ir.inline", inlining);
+		NautilusEngine engine(options);
+		auto lib = engine.createModule("lib");
+		lib.registerFunction("f", callTriple);
+		const auto exporter = lib.compile();
+		auto user = engine.createModule("app");
+		auto f = user.importFunction<int64_t(int64_t)>("lib", "f");
+		user.registerFunction<val<int64_t>(val<int64_t>)>("run",
+		                                                  [f](val<int64_t> x) { return f(x) * val<int64_t>(2); });
+		auto compiled = user.compile();
+		CHECK(compiled.getFunction<int64_t(int64_t)>("run")(2) == 14);
+		CHECK(compiled.explain().inlining.details.empty() == !inlining);
+		return saveModule(compiled);
+	};
+	const auto image = save(true);
+	CHECK(image == save(false));
+	CHECK_FALSE(inspectModule(image).portable()); // only this process has the address
+	NautilusEngine target(backendOptions("tbc"));
+	CHECK(loadModule(target, image).getFunction<int64_t(int64_t)>("run")(2) == 14);
+}
+
 TEST_CASE("Images: bindings are supplied by each load", "[artifact][image][runtime-bindings]") {
 	int64_t first = 1, second = 100;
 	RuntimeBindings producer;

@@ -286,6 +286,33 @@ TEST_CASE("the copies of a bundle refer to what the exporter referred to", "[nir
 	CHECK(nir::loadImage(image).ok());
 }
 
+TEST_CASE("a bundle with an address of this process is process-local", "[nir][bundle]") {
+	const auto exporter = parseOk(R"(nir 1.0
+module "lib"
+pointer #p0 = address local 0x1000 raw
+func export @g : () -> ptr {
+^b0:
+  %0 = ptr.const #p0
+  ret %0
+}
+)");
+	const auto importer = parseOk(R"(nir 1.0
+module "app"
+import #i0 = "lib" :: "g" : () -> ptr
+callee #c0 = imported #i0 : () -> ptr
+func export @f : () -> ptr {
+^b0:
+  %0 = call #c0() unwind caller
+  ret %0
+}
+)");
+	passes::BundleExporter node;
+	node.module = &exporter;
+	const auto bundled = passes::bundleImports(importer, std::vector<const passes::BundleExporter*> {&node});
+	CHECK(bundled.module.processToken == nir::currentProcessToken());
+	CHECK(nir::verify(bundled).empty());
+}
+
 TEST_CASE("bundling keeps the attributes of a function and the names of functions apart", "[nir][bundle]") {
 	const auto exporter = parseOk(R"(nir 1.0
 module "lib"
