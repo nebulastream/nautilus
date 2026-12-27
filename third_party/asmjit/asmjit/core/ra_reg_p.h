@@ -126,6 +126,13 @@ public:
   //! Global hint register ID (provided by RA or user).
   uint8_t _hint_reg_id = Reg::kIdBad;
 
+  //! [Nautilus] Work registers this one is copied from/to by a register-to-register move (at most two recorded).
+  //! The global allocator prefers their home register, so the move becomes a no-op the local allocator drops.
+  RAWorkReg* _copy_partners[2] {};
+  //! [Nautilus] The number of instructions that read or write this register, each counted with the weight of its
+  //! block (see `BaseRAPass::build_cfg_loops()`).
+  uint32_t _weighted_refs = 0;
+
   //! Live spans of the `VirtReg`.
   RALiveSpans _live_spans {};
   //! Live statistics.
@@ -274,6 +281,25 @@ public:
   ASMJIT_INLINE_NODEBUG uint32_t home_reg_id() const noexcept { return _home_reg_id; }
 
   ASMJIT_INLINE_NODEBUG void set_home_reg_id(uint32_t phys_id) noexcept { _home_reg_id = uint8_t(phys_id); }
+
+  //! [Nautilus] Returns a copy partner, null if `index` and all that follow have none.
+  [[nodiscard]]
+  ASMJIT_INLINE_NODEBUG RAWorkReg* copy_partner(size_t index) const noexcept { return _copy_partners[index]; }
+
+  [[nodiscard]]
+  ASMJIT_INLINE_NODEBUG bool has_copy_partners() const noexcept { return _copy_partners[0] != nullptr; }
+
+  inline void add_copy_partner(RAWorkReg* work_reg) noexcept {
+    for (RAWorkReg*& partner : _copy_partners) {
+      if (partner == work_reg) {
+        return;
+      }
+      if (partner == nullptr) {
+        partner = work_reg;
+        return;
+      }
+    }
+  }
 
   [[nodiscard]]
   ASMJIT_INLINE_NODEBUG bool has_hint_reg_id() const noexcept { return _hint_reg_id != Reg::kIdBad; }

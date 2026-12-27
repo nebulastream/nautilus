@@ -109,6 +109,8 @@ public:
   //! End position of this block (exclusive).
   NodePosition _end_position {};
 
+  //! [Nautilus] How often a run of the function is assumed to execute this block, set by `build_cfg_loops()`.
+  uint32_t _weight = 1;
   //! Post-order view order, used during POV construction.
   uint32_t _pov_index = Globals::kInvalidId;
   //! Shared assignment identifier or `Globals::kInvalidId` if this block doesn't have shared assignment.
@@ -267,6 +269,11 @@ public:
 
   [[nodiscard]]
   ASMJIT_INLINE_NODEBUG uint32_t pov_index() const noexcept { return _pov_index; }
+
+  [[nodiscard]]
+  ASMJIT_INLINE_NODEBUG uint32_t weight() const noexcept { return _weight; }
+
+  ASMJIT_INLINE_NODEBUG void set_weight(uint32_t weight) noexcept { _weight = weight; }
 
   //! \}
 
