@@ -1,0 +1,57 @@
+; Narrow arguments that are passed on the stack: the caller stores them and the callee loads them, each with the
+; width and the extension of its type.
+nir 1.0
+callee #c0 = internal @unsigned11 : (i64, i64, i64, i64, i64, i64, i64, i64, i8 zext, i16 zext, i32 zext) -> i64
+callee #c1 = internal @signed11 : (i64, i64, i64, i64, i64, i64, i64, i64, i8 sext, i16 sext, i32 sext) -> i64
+
+func export @stackUnsigned : (i8 zext, i16 zext, i32 zext) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32):
+  %3 = call #c0(1:i64, 2:i64, 3:i64, 4:i64, 5:i64, 6:i64, 7:i64, 8:i64, %0, %1, %2)
+  ret %3
+}
+; run @stackUnsigned(200, 60000, 4000000000) = 4000060236
+; run @stackUnsigned(255, 65535, 4294967295) = 4295033121
+
+func @unsigned11 : (i64, i64, i64, i64, i64, i64, i64, i64, i8 zext, i16 zext, i32 zext) -> i64 {
+^b0(%0: i64, %1: i64, %2: i64, %3: i64, %4: i64, %5: i64, %6: i64, %7: i64, %8: i8, %9: i16, %10: i32):
+  %11 = cast.zext %8 : i64
+  %12 = cast.zext %9 : i64
+  %13 = cast.zext %10 : i64
+  %14 = add %11, %12
+  %15 = add %14, %13
+  %16 = add %15, %0
+  %17 = add %16, %1
+  %18 = add %17, %2
+  %19 = add %18, %3
+  %20 = add %19, %4
+  %21 = add %20, %5
+  %22 = add %21, %6
+  %23 = add %22, %7
+  ret %23
+}
+
+func export @stackSigned : (i8 sext, i16 sext, i32 sext) -> i64 {
+^b0(%0: i8, %1: i16, %2: i32):
+  %3 = call #c1(1:i64, 2:i64, 3:i64, 4:i64, 5:i64, 6:i64, 7:i64, 8:i64, %0, %1, %2)
+  ret %3
+}
+; run @stackSigned(-100, -1000, -100000) = -101064
+; run @stackSigned(127, 32767, 2147483647) = 2147516577
+
+func @signed11 : (i64, i64, i64, i64, i64, i64, i64, i64, i8 sext, i16 sext, i32 sext) -> i64 {
+^b0(%0: i64, %1: i64, %2: i64, %3: i64, %4: i64, %5: i64, %6: i64, %7: i64, %8: i8, %9: i16, %10: i32):
+  %11 = cast.sext %8 : i64
+  %12 = cast.sext %9 : i64
+  %13 = cast.sext %10 : i64
+  %14 = add %11, %12
+  %15 = add %14, %13
+  %16 = add %15, %0
+  %17 = add %16, %1
+  %18 = add %17, %2
+  %19 = add %18, %3
+  %20 = add %19, %4
+  %21 = add %20, %5
+  %22 = add %21, %6
+  %23 = add %22, %7
+  ret %23
+}

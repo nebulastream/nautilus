@@ -101,7 +101,11 @@ ASMJIT_FAVOR_SIZE Error init_func_detail(FuncDetail& func, const FuncSignature& 
   // However, Apple has decided to not follow this rule and function argument can occupy less, for
   // example two consecutive 32-bit arguments would occupy 8 bytes total, instead of 16 as specified
   // by ARM.
-  uint32_t min_stack_arg_size = cc.strategy() == CallConvStrategy::kAArch64Apple ? 4u : 8u;
+  //
+  // [Nautilus] An argument occupies its own size there and is aligned to it: two consecutive 8-bit arguments
+  // occupy 2 bytes. Upstream gives each at least 4 bytes, which misplaces every argument after an 8-bit or a
+  // 16-bit one.
+  uint32_t min_stack_arg_size = cc.strategy() == CallConvStrategy::kAArch64Apple ? 1u : 8u;
 
   if (func.has_ret()) {
     for (uint32_t value_index = 0; value_index < Globals::kMaxValuePack; value_index++) {
@@ -170,9 +174,7 @@ ASMJIT_FAVOR_SIZE Error init_func_detail(FuncDetail& func, const FuncSignature& 
           }
           else {
             uint32_t size = axl::max<uint32_t>(TypeUtils::size_of(type_id), min_stack_arg_size);
-            if (size >= 8) {
-              stack_offset = axl::align_up(stack_offset, 8);
-            }
+            stack_offset = axl::align_up(stack_offset, axl::min<uint32_t>(size, 8)); // [Nautilus]
             arg.assign_stack_offset(int32_t(stack_offset));
             stack_offset += size;
           }
@@ -199,9 +201,7 @@ ASMJIT_FAVOR_SIZE Error init_func_detail(FuncDetail& func, const FuncSignature& 
           }
           else {
             uint32_t size = axl::max<uint32_t>(TypeUtils::size_of(type_id), min_stack_arg_size);
-            if (size >= 8) {
-              stack_offset = axl::align_up(stack_offset, 8);
-            }
+            stack_offset = axl::align_up(stack_offset, axl::min<uint32_t>(size, 8)); // [Nautilus]
             arg.assign_stack_offset(int32_t(stack_offset));
             stack_offset += size;
           }
