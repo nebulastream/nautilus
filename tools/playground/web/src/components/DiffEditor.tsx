@@ -5,10 +5,12 @@ interface DiffEditorProps {
 	original: string;
 	modified: string;
 	language: string;
+	/** Always two columns, whatever the width: Monaco would show a narrow diff inline. */
+	sideBySide?: boolean;
 }
 
-/** Read-only side-by-side Monaco diff, used for pass-snapshot comparisons. */
-export function DiffEditor({ original, modified, language }: DiffEditorProps) {
+/** Read-only Monaco diff of two stages. */
+export function DiffEditor({ original, modified, language, sideBySide = false }: DiffEditorProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const editorRef = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
 
@@ -46,6 +48,10 @@ export function DiffEditor({ original, modified, language }: DiffEditorProps) {
 		previous?.original.dispose();
 		previous?.modified.dispose();
 	}, [original, modified, language]);
+
+	useEffect(() => {
+		editorRef.current?.updateOptions({ useInlineViewWhenSpaceIsLimited: !sideBySide });
+	}, [sideBySide]);
 
 	return <div ref={containerRef} className="editor-container" />;
 }

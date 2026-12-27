@@ -1,13 +1,15 @@
-// Shareable permalinks: the full editor state (source, backend, pass
-// options) is LZ-compressed into the URL fragment as `#code=...`. The
+// Shareable permalinks: the full editor state (source and what it is, backend,
+// pass options) is LZ-compressed into the URL fragment as `#code=...`. The
 // fragment never reaches the server, so shared snippets stay client-side
 // until the recipient compiles.
 
 import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from 'lz-string';
-import { BACKENDS, type Backend, type CompileOptions } from '../api';
+import { BACKENDS, type Backend, type CompileOptions, type SourceInput } from '../api';
 
 export interface ShareState {
 	source: string;
+	/** Links from before the playground took NIR do not say, and hold C++. */
+	input: SourceInput;
 	backend: Backend;
 	options: CompileOptions;
 }
@@ -38,6 +40,7 @@ export function decodeShareHash(hash: string): ShareState | null {
 		}
 		return {
 			source: parsed.source,
+			input: parsed.input === 'nir' ? 'nir' : 'cpp',
 			backend: backendFrom(parsed.backend),
 			options: typeof parsed.options === 'object' && parsed.options !== null ? parsed.options : {},
 		};

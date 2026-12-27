@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { useMediaQuery } from '@mantine/hooks';
-import { Anchor, Badge, Button, Checkbox, Divider, Group, Popover, Select, Text, Tooltip } from '@mantine/core';
-import { BACKENDS, type Backend, type CompileOptions, type Example } from '../api';
+import { Anchor, Badge, Button, Checkbox, Divider, FileButton, Group, Popover, SegmentedControl, Select, Text, Tooltip } from '@mantine/core';
+import { BACKENDS, type Backend, type CompileOptions, type Example, type SourceInput } from '../api';
 import { normalizePassConfig, presetLabel } from '../lib/passes';
 import { PassConfigDialog } from './PassConfigDialog';
 
 export type StatusKind = 'ready' | 'working' | 'done' | 'failed';
 
 interface ToolbarProps {
+	input: SourceInput;
+	onInputChange: (input: SourceInput) => void;
+	onOpenFile: (file: File) => void;
 	backend: Backend;
 	onBackendChange: (backend: Backend) => void;
 	options: CompileOptions;
@@ -24,7 +27,7 @@ interface ToolbarProps {
 	busy: boolean;
 }
 
-const BACKEND_LABELS: Record<Backend, string> = {
+export const BACKEND_LABELS: Record<Backend, string> = {
 	mlir: 'MLIR (LLVM JIT)',
 	cpp: 'C++ source',
 	tbc: 'Threaded bytecode',
@@ -92,6 +95,9 @@ function BrandMark() {
  * secondary banners.
  */
 export function Toolbar({
+	input,
+	onInputChange,
+	onOpenFile,
 	backend,
 	onBackendChange,
 	options,
@@ -145,6 +151,27 @@ export function Toolbar({
 							Playground
 						</Text>
 					</Text>
+				</Group>
+
+				<Group gap="xs" className="tb-input" wrap="nowrap">
+					<SegmentedControl
+						aria-label="Input"
+						size="xs"
+						value={input}
+						onChange={(value) => onInputChange(value as SourceInput)}
+						data={[
+							{ value: 'cpp', label: 'C++' },
+							{ value: 'nir', label: 'NIR' },
+						]}
+					/>
+					{/* The key forgets the last file, so that the same one can be opened again. */}
+					<FileButton key={input} accept=".nir,.cpp,.cc,.cxx,.txt" onChange={(file) => file && onOpenFile(file)}>
+						{(props) => (
+							<Button {...props} size={controlSize} variant="default" title="Open a .nir dump or a C++ file">
+								Open…
+							</Button>
+						)}
+					</FileButton>
 				</Group>
 
 				<Group gap="xs" className="tb-example" wrap="nowrap">

@@ -1,14 +1,18 @@
+import type { ReactNode } from 'react';
 import type { Stage } from '../api';
 
 interface StageTabsProps {
 	stages: Stage[];
-	/** Whether the result carries compilation statistics ('statistics' is a synthetic client-side tab). */
-	hasStatistics: boolean;
+	/** The tabs that show something other than a stage. */
+	extraTabs: Array<{ key: string; title: string }>;
 	activeKey: string;
 	onSelect: (key: string) => void;
+	/** What else belongs into the bar, at its end. */
+	children?: ReactNode;
 }
 
 const PHASE_LABELS: Record<string, string> = {
+	input: 'Input',
 	frontend: 'Pipeline',
 	pass: 'Optimization passes',
 	backend: 'Backend',
@@ -16,11 +20,11 @@ const PHASE_LABELS: Record<string, string> = {
 };
 
 /**
- * Pipeline stepper: stages grouped by phase in pipeline order, plus the
- * synthetic Statistics tab. The engine's own graph/mermaid dumps are hidden —
+ * Pipeline stepper: stages grouped by phase in pipeline order, after
+ * the tabs about the whole compile. The engine's own graph/mermaid dumps are hidden —
  * every NIR stage offers its own Text|CFG toggle instead.
  */
-export function StageTabs({ stages, hasStatistics, activeKey, onSelect }: StageTabsProps) {
+export function StageTabs({ stages, extraTabs, activeKey, onSelect, children }: StageTabsProps) {
 	const groups = new Map<string, Stage[]>();
 	for (const stage of stages) {
 		if (stage.phase === 'graph') {
@@ -33,15 +37,14 @@ export function StageTabs({ stages, hasStatistics, activeKey, onSelect }: StageT
 
 	return (
 		<nav className="stage-tabs">
-			{hasStatistics && (
+			{extraTabs.length > 0 && (
 				<div className="stage-group">
 					<span className="stage-group-label">Compilation</span>
-					<button
-						className={activeKey === 'statistics' ? 'stage-tab active' : 'stage-tab'}
-						onClick={() => onSelect('statistics')}
-					>
-						Statistics
-					</button>
+					{extraTabs.map(({ key, title }) => (
+						<button key={key} className={key === activeKey ? 'stage-tab active' : 'stage-tab'} onClick={() => onSelect(key)}>
+							{title}
+						</button>
+					))}
 				</div>
 			)}
 			{[...groups.entries()].map(([phase, phaseStages]) => (
@@ -59,6 +62,7 @@ export function StageTabs({ stages, hasStatistics, activeKey, onSelect }: StageT
 					))}
 				</div>
 			))}
+			{children}
 		</nav>
 	);
 }

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, CopyButton, Group, SegmentedControl, Select, Switch, Text } from '@mantine/core';
-import { useMediaQuery } from '@mantine/hooks';
-import { parse } from '@nautilus-ir/parser';
-import { makeTextDocument } from './lib/vscodeShim';
+import { Anchor, Badge, SegmentedControl } from '@mantine/core';
+import { useDebouncedValue, useMediaQuery } from '@mantine/hooks';
 import { decodeShareHash, encodeShareHash } from './lib/permalink';
+import { describeCompile } from './lib/describe';
+import { linkedStage, sourceLineColors } from './lib/sourceLines';
 import {
 	compile,
 	fetchExamples,
@@ -13,15 +13,18 @@ import {
 	type CompileResult,
 	type Example,
 	type Meta,
+	type SourceInput,
 	type Stage,
 } from './api';
-import { Editor, type EditorMarker } from './components/Editor';
+import { Editor, type EditorMarker, type LineLinks } from './components/Editor';
 import { STATUS_COLORS, Toolbar, type StatusKind } from './components/Toolbar';
 import { StageTabs } from './components/StageTabs';
-import { GraphView } from './components/GraphView';
+import { StageView } from './components/StageView';
 import { StatisticsView } from './components/StatisticsView';
+import { CompareMenu } from './components/CompareMenu';
 import { DiffEditor } from './components/DiffEditor';
-import { DiagnosticsPanel, markersFromClangStderr } from './components/Diagnostics';
+import { RunPanel } from './components/RunPanel';
+import { DiagnosticsPanel, markersFromClangStderr, markersFromNirError } from './components/Diagnostics';
 
 const SKELETON = `#include <nautilus/Engine.hpp>
 #include <nautilus/val.hpp>
@@ -36,16 +39,57 @@ void playground_register(engine::NautilusModule& m) {
 }
 `;
 
+/** What the NIR editor starts with, until a dump is opened or pasted. */
+const NIR_SKELETON = `nir 1.0
+
+; Paste a .nir dump here (dump.after_nir_conversion=true writes one), or open a file.
+func export @sumTo : (i32) -> i64 {
+^b0(%0: i32):
+  br ^b1(0:i32, 0:i64)
+^b1(%2: i32, %3: i64):
+  %4 = cmp.lt.s %2, %0
+  condbr %4, ^b2, ^b3
+^b2:
+  %6 = cast.sext %2 : i64
+  %7 = add %3, %6
+  %8 = add %2, 1:i32
+  br ^b1(%8, %7)
+^b3:
+  ret %3
+}
+`;
+
 const DEFAULT_EXAMPLE_ID = '02_loops';
 
+/** A result with what it was made from. */
+interface Compiled {
+	result: CompileResult;
+	source: string;
+	input: SourceInput;
+	/** The backend and the passes, to tell two results apart. */
+	label: string;
+}
+
+const isShown = (stage: Stage) => stage.phase !== 'graph';
+
 export function App() {
-	const [source, setSource] = useState(SKELETON);
+	const [input, setInput] = useState<SourceInput>('cpp');
+	// One text per kind of input, so that switching between them loses nothing.
+	const [sources, setSources] = useState({ cpp: SKELETON, nir: NIR_SKELETON });
+	const source = sources[input];
+	const setSource = (kind: SourceInput, text: string) => setSources((current) => ({ ...current, [kind]: text }));
 	const [backend, setBackend] = useState<Backend>('mlir');
 	const [options, setOptions] = useState<CompileOptions>({});
 	const [examples, setExamples] = useState<Example[]>([]);
 	const [meta, setMeta] = useState<Meta | null>(null);
 	const [exampleId, setExampleId] = useState('');
-	const [result, setResult] = useState<CompileResult | null>(null);
+	const [compiled, setCompiled] = useState<Compiled | null>(null);
+	/** The result that later ones are compared with. */
+	const [pinned, setPinned] = useState<Compiled | null>(null);
+	const [linking, setLinking] = useState(true);
+	const [hoveredLine, setHoveredLine] = useState<number | undefined>();
+	const [revealInSource, setRevealInSource] = useState<{ line: number } | null>(null);
+	const [revealInOutput, setRevealInOutput] = useState<{ line: number } | null>(null);
 	const [status, setStatus] = useState('loading…');
 	const [statusKind, setStatusKind] = useState<StatusKind>('ready');
 	const [busy, setBusy] = useState(false);
@@ -60,18 +104,23 @@ export function App() {
 	const autoCompiledRef = useRef(false);
 	const sourceRef = useRef(source);
 	sourceRef.current = source;
+	const inputRef = useRef(input);
+	inputRef.current = input;
 	const backendRef = useRef(backend);
 	backendRef.current = backend;
 	const optionsRef = useRef(options);
 	optionsRef.current = options;
 
-	const doCompile = async (overrideSource?: string) => {
-		const compileSource = overrideSource ?? sourceRef.current;
+	const doCompile = async (override: { source?: string; input?: SourceInput; backend?: Backend } = {}) => {
+		const compileSource = override.source ?? sourceRef.current;
+		const compileInput = override.input ?? inputRef.current;
+		const compileBackend = override.backend ?? backendRef.current;
+		const compileOptions = optionsRef.current;
 		setBusy(true);
 		setStatus('submitting…');
 		setStatusKind('working');
 		try {
-			const view = await compile(compileSource, backendRef.current, optionsRef.current, (progress) => {
+			const view = await compile(compileSource, compileInput, compileBackend, compileOptions, (progress) => {
 				if (progress.status === 'queued') {
 					setStatus(progress.queuePosition ? `queued (#${progress.queuePosition})` : 'queued');
 				} else if (progress.status === 'running') {
@@ -79,7 +128,13 @@ export function App() {
 				}
 			});
 			if (view.result) {
-				setResult(view.result);
+				const { stages, statistics, explanation, functions } = view.result;
+				setCompiled({
+					result: view.result,
+					source: compileSource,
+					input: compileInput,
+					label: describeCompile(compileBackend, compileOptions),
+				});
 				setMobilePane('output');
 				if (view.result.status === 'done') {
 					setStatus(`done in ${(view.result.timings.totalMs / 1000).toFixed(1)}s`);
@@ -89,11 +144,13 @@ export function App() {
 					setStatusKind('failed');
 				}
 				setActiveKey((current) => {
-					const stats = view.result!.statistics ?? [];
-					if ((current === 'statistics' && stats.length > 0) || view.result!.stages.some((s) => s.key === current)) {
-						return current;
-					}
-					return view.result!.stages[0]?.key ?? '';
+					const available = [
+						...stages.map((s) => s.key),
+						...(statistics?.length ? ['statistics'] : []),
+						...(explanation ? ['explain'] : []),
+						...(functions?.length ? ['run'] : []),
+					];
+					return available.includes(current) ? current : (stages[0]?.key ?? '');
 				});
 			} else {
 				setStatus(`failed: ${view.error ?? 'unknown error'}`);
@@ -126,7 +183,9 @@ export function App() {
 			autoCompiledRef.current = true;
 			const shared = decodeShareHash(window.location.hash);
 			if (shared) {
-				setSource(shared.source);
+				setInput(shared.input);
+				setSource(shared.input, shared.source);
+				inputRef.current = shared.input;
 				setBackend(shared.backend);
 				setOptions(shared.options);
 				backendRef.current = shared.backend;
@@ -135,7 +194,7 @@ export function App() {
 			}
 			const example = loaded.find((x) => x.id === DEFAULT_EXAMPLE_ID) ?? loaded[0];
 			if (example) {
-				setSource(example.source);
+				setSource('cpp', example.source);
 				setExampleId(example.id);
 			}
 		});
@@ -155,23 +214,108 @@ export function App() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [busy]);
 
+	// A result of the other kind of input stays, for when the user switches back.
+	const shown = compiled?.input === input ? compiled : null;
+	const result = shown?.result ?? null;
+
 	const markers: EditorMarker[] = useMemo(() => {
-		if (result?.diagnostics.phase === 'compile') {
-			return markersFromClangStderr(result.diagnostics.compilerStderr);
+		switch (result?.diagnostics.phase) {
+			case 'compile':
+				return markersFromClangStderr(result.diagnostics.compilerStderr);
+			case 'input':
+				return markersFromNirError(result.diagnostics.pipelineError);
+			default:
+				return [];
 		}
-		return [];
 	}, [result]);
 
-	const stages = result?.stages ?? [];
-	const resolvedKey = activeKey || stages[0]?.key || '';
+	// NIR needs no compile to be looked at: its graph is drawn from the text in
+	// the editor, once the user stops typing.
+	const [settledNir] = useDebouncedValue(sources.nir, 400);
+	const inputStage = useMemo<Stage | null>(
+		() =>
+			input === 'nir'
+				? { key: 'input', title: 'Graph of the input', phase: 'input', lang: 'nautilus-ir', order: -1, text: settledNir, truncated: false }
+				: null,
+		[input, settledNir],
+	);
+	const stages = useMemo(() => [...(inputStage ? [inputStage] : []), ...(result?.stages ?? []).filter(isShown)], [inputStage, result]);
+	const extraTabs = [
+		...(result?.statistics?.length ? [{ key: 'statistics', title: 'Statistics' }] : []),
+		...(result?.explanation ? [{ key: 'explain', title: 'Explain' }] : []),
+		...(result?.functions?.length ? [{ key: 'run', title: 'Run' }] : []),
+	];
+	const resolvedKey = extraTabs.some(({ key }) => key === activeKey) || stages.some(({ key }) => key === activeKey) ? activeKey : (stages[0]?.key ?? '');
 	const activeStage = stages.find((s) => s.key === resolvedKey);
+
+	const baseline = pinned && shown && pinned !== shown ? pinned : null;
+
+	// The lines of the output link to those of the source for as long as the
+	// editor shows what was compiled.
+	const linkable = input === 'cpp' && shown !== null && shown.source === source;
+	const linkColors = useMemo(() => sourceLineColors(result?.stages ?? []), [result]);
+	const linksFor = (stage: Stage): LineLinks | undefined =>
+		linkable && linking
+			? {
+					lines: linkedStage(stage).lines,
+					colors: linkColors,
+					active: hoveredLine,
+					onHover: setHoveredLine,
+					onSelect: (line) => setRevealInSource({ line }),
+					reveal: revealInOutput,
+				}
+			: undefined;
+	/** The lines of the source that the stage on display comes from; each one is linked to itself. */
+	const sourceLines = useMemo(() => {
+		const lines: Array<number | undefined> = [];
+		for (const line of activeStage ? linkedStage(activeStage).lines : []) {
+			if (line !== undefined) {
+				lines[line - 1] = line;
+			}
+		}
+		return Array.from(lines);
+	}, [activeStage]);
+	const sourceLinks: LineLinks | undefined =
+		linkable && linking
+			? {
+					lines: sourceLines,
+					colors: linkColors,
+					active: hoveredLine,
+					onHover: setHoveredLine,
+					onSelect: (line) => setRevealInOutput({ line }),
+					reveal: revealInSource,
+				}
+			: undefined;
+
 	const selectedExample = examples.find((x) => x.id === exampleId);
 
+	const openFile = async (file: File) => {
+		const text = await file.text();
+		// a dump starts with its version, whatever its name is
+		const kind: SourceInput = /\.nir$/i.test(file.name) || /^\s*nir \d/.test(text) ? 'nir' : 'cpp';
+		userEditedRef.current = true;
+		setInput(kind);
+		setSource(kind, text);
+		if (kind === 'cpp') {
+			setExampleId('');
+		} else {
+			setActiveKey('input');
+			setMobilePane('output');
+		}
+		setStatus('ready');
+		setStatusKind('ready');
+	};
+
 	const makeShareUrl = () => {
-		const hash = encodeShareHash({ source: sourceRef.current, backend: backendRef.current, options: optionsRef.current });
+		const hash = encodeShareHash({ source: sourceRef.current, input: inputRef.current, backend: backendRef.current, options: optionsRef.current });
 		window.history.replaceState(null, '', hash);
 		return `${window.location.origin}${window.location.pathname}${hash}`;
 	};
+	const baselineLabel = baseline ? (baseline.source === shown?.source ? baseline.label : `${baseline.label} (earlier source)`) : '';
+	const statisticsBaseline = useMemo(
+		() => (baseline ? { statistics: baseline.result.statistics ?? [], label: baselineLabel, currentLabel: shown?.label ?? '' } : undefined),
+		[baseline, baselineLabel, shown],
+	);
 	const statusDetail = result
 		? `queue ${result.timings.queueMs} ms · sandbox ${result.timings.sandboxMs} ms · total ${result.timings.totalMs} ms`
 		: undefined;
@@ -179,18 +323,25 @@ export function App() {
 	return (
 		<div className="app">
 			<Toolbar
+				input={input}
+				onInputChange={(kind) => {
+					userEditedRef.current = true;
+					setInput(kind);
+				}}
+				onOpenFile={(file) => void openFile(file)}
 				backend={backend}
 				onBackendChange={setBackend}
 				options={options}
 				onOptionsChange={setOptions}
 				examples={examples}
-				selectedExampleId={exampleId}
+				selectedExampleId={input === 'cpp' ? exampleId : ''}
 				onExampleSelect={(example) => {
-					setSource(example.source);
+					setInput('cpp');
+					setSource('cpp', example.source);
 					setExampleId(example.id);
 					userEditedRef.current = false;
 					// Picking an example is an explicit user action, so it compiles right away.
-					void doCompile(example.source);
+					void doCompile({ source: example.source, input: 'cpp' });
 				}}
 				onCompile={() => void doCompile()}
 				makeShareUrl={makeShareUrl}
@@ -208,7 +359,7 @@ export function App() {
 						onChange={(value) => setMobilePane(value as 'code' | 'output')}
 						data={[
 							{ value: 'code', label: 'Code' },
-							{ value: 'output', label: result ? 'Output' : 'Output (not compiled yet)' },
+							{ value: 'output', label: result || input === 'nir' ? 'Output' : 'Output (not compiled yet)' },
 						]}
 					/>
 					<Badge
@@ -229,40 +380,98 @@ export function App() {
 						value={source}
 						onChange={(value) => {
 							userEditedRef.current = true;
-							if (exampleId && value !== selectedExample?.source) {
+							if (input === 'cpp' && exampleId && value !== selectedExample?.source) {
 								setExampleId('');
 							}
-							setSource(value);
+							setSource(input, value);
 						}}
-						language="cpp"
+						language={input === 'cpp' ? 'cpp' : 'nautilus-ir'}
 						markers={markers}
+						links={sourceLinks}
 						onSubmit={() => void doCompile()}
 						wordWrap
 					/>
 				</section>
 				<section className={showOutput ? 'pane inspector-pane' : 'pane inspector-pane pane-hidden'}>
-					{result ? (
+					{result?.diagnostics.phase && <DiagnosticsPanel diagnostics={result.diagnostics} />}
+					{stages.length > 0 ? (
 						<>
-							{result.diagnostics.phase && <DiagnosticsPanel diagnostics={result.diagnostics} />}
-							{stages.length > 0 && (
-								<>
-									<StageTabs
-										stages={stages}
-										hasStatistics={(result.statistics ?? []).length > 0}
-										activeKey={resolvedKey}
-										onSelect={setActiveKey}
+							<StageTabs stages={stages} extraTabs={extraTabs} activeKey={resolvedKey} onSelect={setActiveKey}>
+								{shown && (
+									<CompareMenu
+										backend={shown.result.backend}
+										busy={busy}
+										pinned={pinned !== null}
+										onPin={() => setPinned(shown)}
+										onUnpin={() => setPinned(null)}
+										onCompareWith={(other) => {
+											setPinned(shown);
+											setBackend(other);
+											void doCompile({ backend: other });
+										}}
 									/>
-									<div className="stage-content">
-										{resolvedKey === 'statistics' ? (
-											<StatisticsView statistics={result.statistics ?? []} />
-										) : (
-											activeStage && <StageBody stage={activeStage} stages={stages} />
-										)}
-									</div>
-								</>
+								)}
+							</StageTabs>
+							{pinned && (
+								<div className="compare-bar">
+									{baseline ? (
+										<span>
+											Comparing <b>{baselineLabel}</b> with <b>{shown?.label}</b>
+										</span>
+									) : (
+										<span>
+											Pinned <b>{pinned.label}</b>. Change the backend, the passes or the code, and compile to compare.
+										</span>
+									)}
+									<Anchor component="button" size="xs" onClick={() => setPinned(null)}>
+										Unpin
+									</Anchor>
+								</div>
 							)}
+							<div className="stage-content">
+								{resolvedKey === 'statistics' && (
+									<StatisticsView statistics={result?.statistics ?? []} baseline={statisticsBaseline} />
+								)}
+								{resolvedKey === 'explain' &&
+									(baseline?.result.explanation ? (
+										<DiffEditor original={baseline.result.explanation} modified={result?.explanation ?? ''} language="plaintext" sideBySide />
+									) : (
+										<Editor value={result?.explanation ?? ''} language="plaintext" readOnly />
+									))}
+								{/* Stays mounted, with what was entered and the last result. */}
+								{shown && result?.functions?.length ? (
+									<div className={resolvedKey === 'run' ? 'stage-body' : 'pane-hidden'}>
+										<RunPanel
+											functions={result.functions}
+											source={source}
+											input={input}
+											backend={backend}
+											options={options}
+											stale={shown.source !== source}
+										/>
+									</div>
+								) : null}
+								{activeStage && (
+									<StageView
+										stage={activeStage}
+										stages={stages}
+										linksFor={linksFor}
+										linking={{ available: linkable, enabled: linking, onChange: setLinking }}
+										baseline={
+											baseline
+												? {
+														label: baselineLabel,
+														currentLabel: shown?.label ?? '',
+														stages: baseline.result.stages,
+														sameSource: baseline.source === source,
+													}
+												: undefined
+										}
+									/>
+								)}
+							</div>
 						</>
-					) : (
+					) : result ? null : (
 						<div className="placeholder">
 							<h2>Welcome to the Nautilus Playground</h2>
 							<p>
@@ -272,7 +481,11 @@ export function App() {
 							<p>
 								You will see every stage of the pipeline: the NIR the tracer records, the NIR after the
 								conversion to SSA and after each optimization pass, a control-flow graph, and the code the
-								selected backend generates.
+								selected backend generates. Lines that come from the same line of your code have the same color.
+							</p>
+							<p>
+								The <b>Run</b> tab calls a function with arguments you enter, <b>Compare</b> puts two backends or pass
+								settings side by side, and <b>NIR</b> above the editor opens a dump instead of C++.
 							</p>
 						</div>
 					)}
@@ -289,85 +502,6 @@ export function App() {
 					</a>
 					<span> · deployed {new Date(meta.version.deployedAt).toLocaleString()}</span>
 				</footer>
-			)}
-		</div>
-	);
-}
-
-function StageBody({ stage, stages }: { stage: Stage; stages: Stage[] }) {
-	const [showDiff, setShowDiff] = useState(true);
-	// Shared across stage switches (the component stays mounted), so flipping
-	// to CFG and stepping through passes keeps showing graphs.
-	const [irView, setIrView] = useState<'text' | 'cfg'>('text');
-	const isIr = stage.lang === 'nautilus-ir';
-	const showCfg = isIr && irView === 'cfg';
-
-	// The module a pass stage changed: the nearest NIR stage before it. The
-	// stages are sorted, and those of the passes share one order number.
-	const previousIr = useMemo(() => {
-		if (stage.phase !== 'pass') {
-			return null;
-		}
-		return stages.slice(0, stages.indexOf(stage)).filter((s) => s.lang === 'nautilus-ir').at(-1) ?? null;
-	}, [stage, stages]);
-
-	const showDiffView = stage.phase === 'pass' && showDiff && previousIr !== null && !showCfg;
-
-	return (
-		<div className="stage-body">
-			<Group className="stage-toolbar" gap="md" px="md" py={6} wrap="wrap">
-				{isIr && (
-					<SegmentedControl
-						size="xs"
-						value={irView}
-						onChange={(value) => setIrView(value as 'text' | 'cfg')}
-						data={[
-							{ value: 'text', label: 'Text' },
-							{ value: 'cfg', label: 'CFG' },
-						]}
-					/>
-				)}
-				{stage.phase === 'pass' && (
-					<>
-						<Badge
-							variant="light"
-							color="gray"
-							radius="xl"
-							style={{ textTransform: 'none', fontWeight: 500 }}
-							title="A pass has one dump per round in which it changed the module"
-						>
-							module after this pass
-						</Badge>
-						{previousIr && !showCfg && (
-							<Switch
-								size="xs"
-								label={`Show changes vs. ${previousIr.title}`}
-								checked={showDiff}
-								onChange={(e) => setShowDiff(e.currentTarget.checked)}
-							/>
-						)}
-					</>
-				)}
-				{stage.truncated && (
-					<Badge variant="light" color="yellow" radius="xl" style={{ textTransform: 'none', fontWeight: 500 }}>
-						output truncated at 2 MB
-					</Badge>
-				)}
-				<div style={{ flex: 1 }} />
-				<CopyButton value={stage.text} timeout={1500}>
-					{({ copied, copy }) => (
-						<Button size="compact-xs" variant="default" onClick={copy}>
-							{copied ? 'Copied ✓' : 'Copy'}
-						</Button>
-					)}
-				</CopyButton>
-			</Group>
-			{showCfg ? (
-				<GraphView stage={stage} />
-			) : showDiffView ? (
-				<DiffEditor original={previousIr.text} modified={stage.text} language="nautilus-ir" />
-			) : (
-				<Editor value={stage.text} language={stage.lang} readOnly />
 			)}
 		</div>
 	);
