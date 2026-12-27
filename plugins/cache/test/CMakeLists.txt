@@ -4,7 +4,7 @@ nautilus_add_test(nautilus-cache-tests C_API BUILD_ID LIBRARIES nautilus-cache
 
 # native code is stored on Linux x86-64 only: elsewhere the binary would have no test, which ctest reports as a failure
 if (TARGET nautilus-inlining AND ENABLE_MLIR_BACKEND AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
-        AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+        AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
     # plugins that make the code depend on a native function itself; a binary of its own for the same reason as below
     nautilus_add_test(nautilus-cache-plugin-tests INLINE BUILD_ID LIBRARIES nautilus-cache nautilus-inlining
             SOURCES PluginCacheTest.cpp)
