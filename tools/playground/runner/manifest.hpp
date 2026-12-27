@@ -56,7 +56,7 @@ inline constexpr StageMeta STAGE_TABLE[] = {
     {"after_llvm_generation", "backend", "LLVM IR (optimized)", 43},
     {"after_c_generation", "backend", "Generated C", 43},
     {"after_cpp_generation", "backend", "Generated C++", 43},
-    {"after_tbc_generation", "backend", "Tiered bytecode", 45},
+    {"after_tbc_generation", "backend", "Threaded bytecode", 45},
     {"after_asmjit_generation", "backend", "AsmJit IR", 46},
     {"after_asmjit_assembly", "backend", "Assembly", 47},
     {"after_gpu_partition", "backend", "Device module (NIR)", 38},

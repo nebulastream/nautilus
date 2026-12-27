@@ -291,7 +291,9 @@ user TU at compile time, which does not fit the prebuilt-core model.
 The Share button compresses the full editor state (source, backend, pass
 options) into the URL fragment as `#code=<lz-string>` and copies the link.
 Fragments never reach the server; opening a shared link restores the state
-and compiles it automatically.
+but does not compile until **Compile** is pressed. Links from the 0.3
+playground keep working: its `bc` backend opens as `tbc`, and options 0.4 does
+not have are ignored.
 
 ## Not in v1 (planned)
 

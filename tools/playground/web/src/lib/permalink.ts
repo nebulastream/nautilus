@@ -16,6 +16,12 @@ export function encodeShareHash(state: ShareState): string {
 	return `#code=${compressToEncodedURIComponent(JSON.stringify(state))}`;
 }
 
+/** Links of the 0.3 playground may name its register-bytecode backend `bc`, whose place `tbc` has taken. */
+function backendFrom(value: unknown): Backend {
+	const name = value === 'bc' ? 'tbc' : value;
+	return BACKENDS.includes(name as Backend) ? (name as Backend) : 'mlir';
+}
+
 export function decodeShareHash(hash: string): ShareState | null {
 	const match = hash.match(/#code=([A-Za-z0-9+\-$_]+)/);
 	if (!match) {
@@ -32,7 +38,7 @@ export function decodeShareHash(hash: string): ShareState | null {
 		}
 		return {
 			source: parsed.source,
-			backend: BACKENDS.includes(parsed.backend as Backend) ? (parsed.backend as Backend) : 'mlir',
+			backend: backendFrom(parsed.backend),
 			options: typeof parsed.options === 'object' && parsed.options !== null ? parsed.options : {},
 		};
 	} catch {

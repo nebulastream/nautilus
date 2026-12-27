@@ -554,9 +554,8 @@ engine::Options engineOptions(const Request& request, const std::string& backend
 		options.setOption("gpu.device", backend);
 		options.setOption("gpu.codegenOnly", true);
 	}
-	options.setOption("engine.backend", gpu ? std::string("cpp") : backend);
 	// one compile, finished when compile() returns
-	options.setOption("engine.tiered.backgroundPromotion", false);
+	options.setOption("engine.backend", gpu ? std::string("cpp") : backend);
 	options.setOption("mlir.eager_compilation", true);
 	options.setOption("tracing.verifyNir", true);
 	options.setOption("ir.verifyAfterEachPass", true);

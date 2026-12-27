@@ -105,12 +105,11 @@ int main(int argc, char** argv) {
 		// The kernels go to the device, and the function that launches them to a CPU backend.
 		options.setOption("gpu.device", args.backend);
 		options.setOption("engine.backend", std::string("cpp"));
+	// A pinned backend compiles in a single tier, synchronously: no promotion in
+	// the background and no second dump directory of a tier-1 compile.
 	} else {
 		options.setOption("engine.backend", args.backend);
 	}
-	// Single-tier, synchronous compile: no background promotion threads and
-	// no second dump directory from a tier-1 recompile.
-	options.setOption("engine.tiered.backgroundPromotion", false);
 	// Every stage, and the module after each optional pass that changed it.
 	options.setOption("dump.all", true);
 	options.setOption("dump.graph", true);
