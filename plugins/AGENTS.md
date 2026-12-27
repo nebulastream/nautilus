@@ -78,8 +78,8 @@ nothing about vectors: a program without the plugin has no types, no operations 
 - **A new operation in a step needs a cost** (`costOf`): `findSkip` leaves a step early if no row passes a filter and what
   follows is worth the branch. Measure at 0%, 3%, 10% and 25% of the rows kept: the branch is mispredicted most at 10%.
 - **Masks are cheap, not free:** build them with `maskAnd` and `maskOr`, which leave out what cannot change a mask.
-- **Reference IR** (`plugins/simd/test/reference-ir*`, `-DENABLE_LLVM_IR_TEST=ON`): delete the changed files, run
-  `nautilus-simd-llvm-ir-test` twice, read the diff, and commit them on their own.
+- **Reference IR** (`plugins/simd/test/data/llvm-ir`, `-DENABLE_LLVM_IR_TEST=ON`, `nautilus-simd-llvm-ir-test`): update it
+  with `s/update-test-references.sh`, read the diff, and commit it on its own.
 
 ## The specialization plugin
 
@@ -126,8 +126,8 @@ the runtime.
 - **Hardware validation:** `tools/gpu-validate/gpu-validate.py`, with its benchmark `nautilus-gpu-benchmark` and
   hand-written kernels; reports go to `plugins/gpu/validation/`. Without a GPU only `--dry-run` works, which measures
   nothing. Never write a report by hand.
-- **Reference files** in `plugins/gpu/test/data/gpu-tests/`: delete the changed ones, run the test twice, read the diff, and commit
-  them on their own.
+- **Reference files** in `plugins/gpu/test/data/gpu-tests/`: update them with `s/update-test-references.sh`, read the diff, and
+  commit them on their own.
 - Nothing here can run CUDA. Do not claim more than "compiles with NVRTC, right results on the emulator".
 
 ## The Rust API

@@ -1192,7 +1192,7 @@ clean `main` checkout the same way):
    (`tracing::traceConstant(false)`), matching how `val(bool)` and
    `val_arith.hpp`'s `traceConstant<raw_type>(0)` already stamp their constants.
    Pinned by `defaultConstructedBoolBranch` in `test/common/BoolOperations.hpp`
-   (exercised across every backend by `BoolExecutionTest.cpp`), and the smoke
+   (exercised across every backend by `BoolTest.cpp`), and the smoke
    corpus no longer tolerates this exception.
 
 Investigating finding 3 above also caught the tolerance filter itself in
