@@ -56,6 +56,60 @@ PROGRAM_TEST("cstdlib/atof", parsed<double, &atof>) {
 	REQUIRE(std::isnan(f("nan")));
 }
 
+template <typename T, val<T> (*parse)(const val<const char*>&, const val<const char**>&, const val<int>&) noexcept>
+val<T> parsedInBase(val<const char*> text, val<const char**> end, val<int> base) {
+	return parse(text, end, base);
+}
+
+template <typename T, val<T> (*parse)(const val<const char*>&, const val<const char**>&) noexcept>
+val<T> parsedUpTo(val<const char*> text, val<const char**> end) {
+	return parse(text, end);
+}
+
+TEST_CASE("cstdlib: the functions that parse an integer in a base are those of C", "[std][cstdlib]") {
+	testing::forEachStage([](testing::Stage& stage) {
+		const auto check = [](const auto& f, auto* expected) {
+			for (const char* text : {"42", "  -7;", "0x1Fg", "077", "z", "", "99999999999999999999999", "-1"}) {
+				for (const int base : {0, 8, 10, 16, 36}) {
+					CAPTURE(text, base);
+					const char* end = nullptr;
+					char* expectedEnd = nullptr;
+					CHECK(f(text, &end, base) == expected(text, &expectedEnd, base));
+					CHECK(end == expectedEnd);
+				}
+			}
+			CHECK(f("12", nullptr, 10) == 12);
+		};
+		check(stage.registerFunction(parsedInBase<long, &strtol>), &std::strtol);
+		check(stage.registerFunction(parsedInBase<long long, &strtoll>), &std::strtoll);
+		check(stage.registerFunction(parsedInBase<unsigned long, &strtoul>), &std::strtoul);
+		check(stage.registerFunction(parsedInBase<unsigned long long, &strtoull>), &std::strtoull);
+	});
+}
+
+TEST_CASE("cstdlib: the functions that parse a floating point value are those of C", "[std][cstdlib]") {
+	testing::forEachStage([](testing::Stage& stage) {
+		const auto check = [](const auto& f, const auto& withBase, auto* expected) {
+			for (const char* text : {"0.1;", " -1.5e3", "0x1.8p1", "inf", "none", "", "1e999", "-0"}) {
+				CAPTURE(text);
+				const char* end = nullptr;
+				char* expectedEnd = nullptr;
+				const auto value = expected(text, &expectedEnd);
+				CHECK(testing::isResult(f(text, &end), value, testing::Accuracy::Exact));
+				CHECK(end == expectedEnd);
+				end = nullptr;
+				CHECK(testing::isResult(withBase(text, &end, 10), value, testing::Accuracy::Exact));
+				CHECK(end == expectedEnd);
+			}
+			CHECK(f("0.5", nullptr) == 0.5);
+		};
+		check(stage.registerFunction(parsedUpTo<float, &strtof>), stage.registerFunction(parsedInBase<float, &strtof>),
+		      &std::strtof);
+		check(stage.registerFunction(parsedUpTo<double, &strtod>),
+		      stage.registerFunction(parsedInBase<double, &strtod>), &std::strtod);
+	});
+}
+
 val<void*> allocateZeroed(val<size_t> num, val<size_t> size) {
 	return calloc(num, size);
 }

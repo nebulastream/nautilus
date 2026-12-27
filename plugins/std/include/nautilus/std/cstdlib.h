@@ -91,27 +91,30 @@ val<long long> atoll(const val<const char*>& str) noexcept;
 /**
  * @brief Interprets an integer value in a byte string pointed to by str.
  * @param str pointer to the null-terminated byte string to be interpreted
- * @param str_end pointer to a pointer to character
+ * @param str_end where the pointer to the first character after the value is stored, or null
  * @param base	base of the interpreted integer value
  */
-val<long> strtol(const val<const char*>& str, const val<const char**>& strstr, const val<int>& base) noexcept;
-val<long long> strtoll(const val<const char*>& str, const val<const char**>& strstr, const val<int>& base) noexcept;
+val<long> strtol(const val<const char*>& str, const val<const char**>& str_end, const val<int>& base) noexcept;
+val<long long> strtoll(const val<const char*>& str, const val<const char**>& str_end, const val<int>& base) noexcept;
 
 /**
  * @brief Interprets an integer value in a byte string pointed to by str.
  * @param str pointer to the null-terminated byte string to be interpreted
- * @param str_end pointer to a pointer to character
+ * @param str_end where the pointer to the first character after the value is stored, or null
  * @param base	base of the interpreted integer value
  */
-val<unsigned long> strtoul(const val<const char*>& str, const val<const char**>& strstr, const val<int>& base) noexcept;
-val<unsigned long long> strtoull(const val<const char*>& str, const val<const char**>& strstr, const val<int>& base) noexcept;
+val<unsigned long> strtoul(const val<const char*>& str, const val<const char**>& str_end, const val<int>& base) noexcept;
+val<unsigned long long> strtoull(const val<const char*>& str, const val<const char**>& str_end, const val<int>& base) noexcept;
 
 /**
  * @brief Interprets a floating point value in a byte string pointed to by str.
  * @param str pointer to the null-terminated byte string to be interpreted
- * @param str_end pointer to a pointer to character
+ * @param str_end where the pointer to the first character after the value is stored, or null
  */
-val<float> strtof(const val<const char*>& str, const val<const char**>& strstr, const val<int>& base) noexcept;
-val<double> strtod(const val<const char*>& str, const val<const char**>& strstr, const val<int>& base) noexcept;
+val<float> strtof(const val<const char*>& str, const val<const char**>& str_end) noexcept;
+val<double> strtod(const val<const char*>& str, const val<const char**>& str_end) noexcept;
+/// The same functions: a floating point value has no base, so the last argument has no effect.
+val<float> strtof(const val<const char*>& str, const val<const char**>& str_end, const val<int>& base) noexcept;
+val<double> strtod(const val<const char*>& str, const val<const char**>& str_end, const val<int>& base) noexcept;
 
 } // namespace nautilus
