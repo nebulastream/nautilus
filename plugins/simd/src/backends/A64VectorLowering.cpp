@@ -110,7 +110,13 @@ void A64VectorLowering::endFunction(FuncNode* function) {
 void A64VectorLowering::clobberVectorsInCalls(BaseNode* first) {
 	for (BaseNode* node = first; node != nullptr; node = node->next()) {
 		if (node->is_invoke()) {
-			node->as<InvokeNode>()->detail()._call_conv.set_preserved_regs(RegGroup::kVec, 0);
+			// (AsmJit shares the detail between the calls of a signature, of which the scalar functions need no other)
+			auto* call = node->as<InvokeNode>();
+			auto [detail, isNew] = clobberingDetails_.try_emplace(call->_func_detail, call->detail());
+			if (isNew) {
+				detail->second._call_conv.set_preserved_regs(RegGroup::kVec, 0);
+			}
+			call->_func_detail = &detail->second;
 		}
 	}
 }

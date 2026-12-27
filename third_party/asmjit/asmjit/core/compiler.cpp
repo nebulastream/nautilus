@@ -185,6 +185,34 @@ Error BaseCompiler::end_func() {
 
 static constexpr PAuthInfo unauthenticated_ptr_info {};
 
+// [Nautilus] Finds or computes the detail of a signature. Only the signatures used last are looked at, so that a
+// function that calls with ever new ones does not take quadratic time.
+static Error BaseCompiler_invoke_detail_of(BaseCompiler* self, const FuncSignature& signature, const FuncDetail** out) {
+  constexpr uint32_t kMaxLookups = 16;
+  BaseCompiler::InvokeDetail** link = &self->_invoke_details;
+
+  for (uint32_t i = 0; i < kMaxLookups && *link; i++, link = &(*link)->next) {
+    BaseCompiler::InvokeDetail* entry = *link;
+    if (entry->signature == signature) {
+      *link = entry->next;
+      entry->next = self->_invoke_details;
+      self->_invoke_details = entry;
+      *out = &entry->detail;
+      return Error::kOk;
+    }
+  }
+
+  BaseCompiler::InvokeDetail* entry = self->_builder_arena.new_oneshot<BaseCompiler::InvokeDetail>(BaseCompiler::InvokeDetail{self->_invoke_details, signature, FuncDetail()});
+  if (ASMJIT_UNLIKELY(!entry)) {
+    return make_error(Error::kOutOfMemory);
+  }
+  ASMJIT_PROPAGATE(entry->detail.init(signature, self->environment()));
+
+  self->_invoke_details = entry;
+  *out = &entry->detail;
+  return Error::kOk;
+}
+
 Error BaseCompiler::new_invoke_node(Out<InvokeNode*> out, InstId inst_id, const Operand_& o0, const FuncSignature& signature) {
   return new_invoke_node(out, inst_id, o0, signature, unauthenticated_ptr_info);
 }
@@ -197,7 +225,7 @@ Error BaseCompiler::new_invoke_node(Out<InvokeNode*> out, InstId inst_id, const 
   node->set_op(0, o0);
   node->reset_op_range(1, node->op_capacity());
 
-  Error err = node->detail().init(signature, environment());
+  Error err = BaseCompiler_invoke_detail_of(this, signature, &node->_func_detail); // [Nautilus]
   if (ASMJIT_UNLIKELY(err != Error::kOk)) {
     return report_error(err);
   }
@@ -560,6 +588,7 @@ static ASMJIT_INLINE void BaseCompiler_clear(BaseCompiler* self) noexcept {
   self->_func = nullptr;
   self->_const_pools[uint32_t(ConstPoolScope::kLocal)] = nullptr;
   self->_const_pools[uint32_t(ConstPoolScope::kGlobal)] = nullptr;
+  self->_invoke_details = nullptr; // [Nautilus]
   self->_virt_regs.reset();
 }
 

@@ -70,6 +70,15 @@ public:
   //! Local constant pool is flushed with each function, global constant pool is flushed only by \ref finalize().
   ConstPoolNode* _const_pools[2];
 
+  //! [Nautilus] The calling convention of a signature, which every \ref InvokeNode with that signature refers to.
+  struct InvokeDetail {
+    InvokeDetail* next;
+    FuncSignature signature;
+    FuncDetail detail;
+  };
+  //! [Nautilus] The details of the signatures called so far, the one used last first.
+  InvokeDetail* _invoke_details = nullptr;
+
   //! \}
 
   //! \name Construction & Destruction
@@ -692,8 +701,9 @@ public:
   //! \name Members
   //! \{
 
-  //! Function detail.
-  FuncDetail _func_detail;
+  //! [Nautilus] Function detail, shared by the calls with the same signature: a copy in each node is most of the node,
+  //! and computing it costs more than the rest of creating one. A call that needs another one points to a copy.
+  const FuncDetail* _func_detail;
 
   //! Pointer authentication information.
   PAuthInfo _pauth_info;
@@ -711,7 +721,7 @@ public:
   //! Creates a new `InvokeNode` instance.
   inline InvokeNode(InstId inst_id, InstOptions options, const PAuthInfo& pauth_info) noexcept
     : InstNodeWithOperands(inst_id, options, 0),
-      _func_detail(),
+      _func_detail(nullptr),
       _pauth_info(pauth_info),
       _args(nullptr) {
     _set_type(NodeType::kInvoke);
@@ -725,19 +735,9 @@ public:
   //! \name Accessors
   //! \{
 
-  //! Sets the function signature.
-  [[nodiscard]]
-  inline Error init(const FuncSignature& signature, const Environment& environment) noexcept {
-    return _func_detail.init(signature, environment);
-  }
-
   //! Returns the function detail.
   [[nodiscard]]
-  ASMJIT_INLINE_NODEBUG FuncDetail& detail() noexcept { return _func_detail; }
-
-  //! Returns the function detail.
-  [[nodiscard]]
-  ASMJIT_INLINE_NODEBUG const FuncDetail& detail() const noexcept { return _func_detail; }
+  ASMJIT_INLINE_NODEBUG const FuncDetail& detail() const noexcept { return *_func_detail; }
 
   //! Returns the pointer authentication information.
   //!
@@ -776,11 +776,11 @@ public:
 
   //! Returns the number of function return values.
   [[nodiscard]]
-  ASMJIT_INLINE_NODEBUG bool has_ret() const noexcept { return _func_detail.has_ret(); }
+  ASMJIT_INLINE_NODEBUG bool has_ret() const noexcept { return _func_detail->has_ret(); }
 
   //! Returns the number of function arguments.
   [[nodiscard]]
-  ASMJIT_INLINE_NODEBUG uint32_t arg_count() const noexcept { return _func_detail.arg_count(); }
+  ASMJIT_INLINE_NODEBUG uint32_t arg_count() const noexcept { return _func_detail->arg_count(); }
 
   //! Returns operand pack representing function return value(s).
   [[nodiscard]]
