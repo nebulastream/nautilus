@@ -85,6 +85,41 @@ static ASMJIT_INLINE RATiedFlags ra_mem_index_rw_flags(OpRWFlags flags) noexcept
 // x86::RACFGBuilder
 // =================
 
+// [Nautilus] These instructions have two forms, `x, y/mem, imm` and `x, y, z/mem`. Upstream takes the read/write
+// information of the first for both, and a spilled `y` of the second made an instruction that does not exist.
+static bool second_operand_in_memory_needs_imm(InstId inst_id) noexcept {
+  switch (inst_id) {
+    case Inst::kIdVpermilpd:
+    case Inst::kIdVpermilps:
+    case Inst::kIdVpermpd:
+    case Inst::kIdVpermq:
+    case Inst::kIdVpslld:
+    case Inst::kIdVpsllq:
+    case Inst::kIdVpsllw:
+    case Inst::kIdVpsrad:
+    case Inst::kIdVpsraq:
+    case Inst::kIdVpsraw:
+    case Inst::kIdVpsrld:
+    case Inst::kIdVpsrlq:
+    case Inst::kIdVpsrlw:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// [Nautilus] `bt mem, reg` reads the bit string that starts at `mem`: an amount that is not masked selects a bit outside
+// of the operand, where `bt reg, reg` takes it modulo the width. So the register must not become its spill slot.
+static ASMJIT_INLINE bool is_bit_offset_in_memory(InstId inst_id, size_t op_index, Span<const Operand> operands) noexcept {
+  return inst_id == Inst::kIdBt && op_index == 0 && !operands[1].is_imm();
+}
+
+// [Nautilus] Whether operand `op_index`, a register, must stay one for the instruction to keep its meaning.
+static ASMJIT_INLINE bool must_stay_in_register(InstId inst_id, size_t op_index, Span<const Operand> operands) noexcept {
+  return is_bit_offset_in_memory(inst_id, op_index, operands) ||
+         (op_index == 1 && operands.size() == 3 && !operands[2].is_imm() && second_operand_in_memory_needs_imm(inst_id));
+}
+
 class RACFGBuilder : public RACFGBuilderT<RACFGBuilder> {
 public:
   Arch _arch;
@@ -255,6 +290,11 @@ Error RACFGBuilder::on_instruction(InstNode* inst, InstControlFlow& cf, RAInstBu
               if (!cc().code()->cpu_features().has(rw_info.rm_feature())) {
                 flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
               }
+            }
+
+            // [Nautilus]
+            if (must_stay_in_register(inst_id, i, operands)) {
+              flags &= ~(RATiedFlags::kUseRM | RATiedFlags::kOutRM);
             }
 
             RegGroup group = work_reg->group();
@@ -1407,6 +1447,9 @@ ASMJIT_FAVOR_SPEED Error X86RAPass::rewrite() {
                 break;
               }
 
+              // [Nautilus] Upstream leaves `kmovw r32, m16` as it is, which does not exist and which the assembler does
+              // not reject.
+              case Inst::kIdKmovw:
               case Inst::kIdVmovw: {
                 if (operands[0].is_gp() && operands[1].is_mem()) {
                   // Transform from [V]MOVD to MOV.
