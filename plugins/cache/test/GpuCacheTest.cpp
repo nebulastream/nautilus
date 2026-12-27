@@ -1,5 +1,6 @@
 // Modules with GPU launches in the caches (plans M5.7 and M7.6): the entry of such a module is its image before the
 // partition, so a hit spares the trace, and the kernels are compiled for the device of the process that uses it.
+#include "HostFunctions.hpp"
 #include "TemporaryDirectory.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
@@ -50,6 +51,7 @@ std::string levelOf(const TemporaryDirectory& directory, const std::string& devi
 	options.setOption("engine.backend", std::string("tbc"));
 #endif
 	NautilusEngine engine(cache::createCompiler(options), options);
+	testing::nameHostFunctions(engine);
 	auto module = engine.createModule();
 	module.setOption("engine.cache.key", key);
 	module.registerFunction<void(val<uint32_t*>)>("run", [&traces](val<uint32_t*> out) {

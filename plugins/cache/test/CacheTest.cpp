@@ -1,5 +1,6 @@
 // The caches L0, L1 and L2 (docs/plans/nautilus-0.4/08-caching.md, plan M5.7).
 #include "ExecutionTest.hpp"
+#include "HostFunctions.hpp"
 #include "TemporaryDirectory.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
@@ -69,6 +70,9 @@ Options optionsFor(const std::string& backend, const std::string& directory = ""
 
 struct CachedEngine {
 	explicit CachedEngine(const Options& options) : engine(cache::createCompiler(options), options) {
+		if (options.getOptionOrDefault("engine.pointers.buildId", false)) {
+			testing::nameHostFunctions(engine);
+		}
 	}
 	[[nodiscard]] cache::Counters counters() const {
 		return cache::counters(engine.getCompiler());

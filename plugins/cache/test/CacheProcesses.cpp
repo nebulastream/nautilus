@@ -2,6 +2,7 @@
 // ones, with other addresses, find the module before tracing it.
 //
 // `selftest <dir>` runs the steps as processes of this executable; `cold` and `warm` are the steps.
+#include "HostFunctions.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/cache/plugin.hpp"
@@ -69,6 +70,7 @@ int run(const std::string& directory, bool warm) {
 		options.setOption("engine.cache.key", std::string("guarded"));
 		options.setOption("engine.pointers.buildId", true);
 		NautilusEngine engine(cache::createCompiler(options), options);
+		testing::nameHostFunctions(engine);
 		int traces = 0;
 		auto module = engine.createModule();
 		module.registerFunction<val<int64_t>(val<int64_t>)>("f", [&traces](val<int64_t> x) -> val<int64_t> {
