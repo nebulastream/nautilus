@@ -218,6 +218,11 @@ jobs:
         shell: bash
         run: |
           tools/ci/run-tests.sh build/plugins/inlining/test
+      - name: test cache plugin
+        if: ${{ !matrix.targets && contains(matrix.flags, 'ENABLE_CACHE_PLUGIN=ON') }}
+        shell: bash
+        run: |
+          tools/ci/run-tests.sh build/plugins/cache/test
       - name: test gpu plugin
         if: contains(matrix.flags, 'ENABLE_GPU_PLUGIN=ON')
         shell: bash
