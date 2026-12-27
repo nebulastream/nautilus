@@ -22,6 +22,10 @@ if (ENABLE_LLVM_IR_TEST)
     target_compile_definitions(nautilus-test-harness PUBLIC ENABLE_LLVM_IR_TEST)
 endif ()
 
+# (its objects are linked, as nothing refers to a listener)
+add_library(nautilus-test-temporary-directory OBJECT common/ProcessTemporaryDirectory.cpp)
+target_link_libraries(nautilus-test-temporary-directory PRIVATE Catch2::Catch2)
+
 # nautilus_add_test(<target> SOURCES <file>... [LIBRARIES <library>...] [DEFINITIONS <definition>...]
 #                   [INCLUDES <directory>...] [TEST_PREFIX <prefix>] [TEST_SPEC <spec>...] [INLINE] [C_API] [BUILD_ID])
 # A test executable on the harness, with every test case of it as a test of ctest. The plugins use it too: the
@@ -33,7 +37,7 @@ function(nautilus_add_test target)
     cmake_parse_arguments(PARSE_ARGV 1 TEST "INLINE;C_API;BUILD_ID" "TEST_PREFIX"
             "SOURCES;LIBRARIES;DEFINITIONS;INCLUDES;TEST_SPEC")
     add_executable(${target} ${TEST_SOURCES})
-    target_link_libraries(${target} PRIVATE nautilus-test-harness ${TEST_LIBRARIES})
+    target_link_libraries(${target} PRIVATE nautilus-test-harness nautilus-test-temporary-directory ${TEST_LIBRARIES})
     target_compile_definitions(${target} PRIVATE ${TEST_DEFINITIONS})
     target_include_directories(${target} BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${TEST_INCLUDES})
     if (NOT CMAKE_CURRENT_SOURCE_DIR MATCHES "^${nautilus_SOURCE_DIR}/nautilus/")

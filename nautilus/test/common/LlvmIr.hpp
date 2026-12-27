@@ -5,14 +5,13 @@
 // plugins call checkLlvmIr.
 
 #include "ExecutionTest.hpp"
-#include "TemporaryDirectory.hpp"
 #include <filesystem>
 #include <string>
 
 namespace nautilus::testing {
 
-/// An engine that dumps comparable LLVM IR to @p dumpPath: the same on every x86-64 machine and in every run.
-engine::NautilusEngine makeLlvmIrEngine(const std::string& dumpPath, bool enableIntrinsics, const OptionsTweak& tweak);
+/// An engine that dumps comparable LLVM IR: the same on every x86-64 machine and in every run.
+engine::NautilusEngine makeLlvmIrEngine(bool enableIntrinsics, const OptionsTweak& tweak);
 
 /// Requires that the LLVM IR in the file @p generated is that of @p reference, or updates it (Golden.hpp).
 void compareLlvmIr(const std::filesystem::path& generated, const std::filesystem::path& reference);
@@ -21,8 +20,7 @@ void compareLlvmIr(const std::filesystem::path& generated, const std::filesystem
 template <typename F>
 void checkLlvmIr(const std::filesystem::path& reference, const F& function, bool enableIntrinsics = true,
                  const OptionsTweak& tweak = {}) {
-	const TemporaryDirectory directory;
-	auto engine = makeLlvmIrEngine(directory.path(), enableIntrinsics, tweak);
+	auto engine = makeLlvmIrEngine(enableIntrinsics, tweak);
 	auto compiled = engine.registerFunction(function);
 	compareLlvmIr(compiled.getExecutable()->getGeneratedFile("after_llvm_generation"), reference);
 }

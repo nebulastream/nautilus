@@ -11,7 +11,6 @@
 #include "Golden.hpp"
 #include "InliningTestAnchors.hpp"
 #include "LlvmIr.hpp"
-#include "TemporaryDirectory.hpp"
 #include "common/RuntimeCallFunctions.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/inline.hpp"
@@ -62,8 +61,7 @@ const auto inlineCalls = [](engine::Options& options) {
 /// The LLVM IR of @p function with the calls inlined.
 template <typename Func>
 std::string inlinedIr(Func function) {
-	const testing::TemporaryDirectory directory;
-	auto engine = testing::makeLlvmIrEngine(directory.path(), true, inlineCalls);
+	auto engine = testing::makeLlvmIrEngine(true, inlineCalls);
 	auto compiled = engine.registerFunction(function);
 	return testing::readFile(compiled.getExecutable()->getGeneratedFile("after_llvm_generation"));
 }

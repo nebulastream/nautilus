@@ -22,6 +22,9 @@ public:
 		path_ = pattern;
 	}
 	~TemporaryDirectory() {
+		if (keep_) {
+			return;
+		}
 		std::error_code ignored;
 		std::filesystem::permissions(path_, std::filesystem::perms::owner_all, ignored);
 		std::filesystem::remove_all(path_, ignored);
@@ -33,8 +36,22 @@ public:
 		return path_;
 	}
 
+	/// Removes what is in it.
+	void clear() const {
+		std::error_code ignored;
+		for (const auto& entry : std::filesystem::directory_iterator(path_, ignored)) {
+			std::filesystem::remove_all(entry.path(), ignored);
+		}
+	}
+
+	/// Leaves it behind, for whoever looks into a failure.
+	void keep() {
+		keep_ = true;
+	}
+
 private:
 	std::string path_;
+	bool keep_ = false;
 };
 
 /// The same, and the working directory while it exists. A profiling compile writes the text form of the module to the

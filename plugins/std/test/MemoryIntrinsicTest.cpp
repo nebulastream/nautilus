@@ -2,7 +2,6 @@
 #include "../../../nautilus/test/program-tests/MemoryIntrinsicTest.cpp"
 #include "Golden.hpp"
 #include "LlvmIr.hpp"
-#include "TemporaryDirectory.hpp"
 #include "nautilus/std/cstring.h"
 
 // The expansion is a statement about generated code: this needs a build that generates LLVM IR.
@@ -16,8 +15,7 @@ TEST_CASE("Memory Intrinsic Linkage: a registered intrinsic is expanded, not cal
 	// catches a silent regression in the id plumbing: were the lookup to miss,
 	// the program would still compute the right answer -- by calling memcpy --
 	// and every behavioural test would still pass.
-	const testing::TemporaryDirectory dumps;
-	auto engine = testing::makeLlvmIrEngine(dumps.path(), true, {});
+	auto engine = testing::makeLlvmIrEngine(true, {});
 	auto function = engine.registerFunction(memcpyFunction);
 	const auto ir = testing::readFile(function.getExecutable()->getGeneratedFile("after_llvm_generation"));
 	REQUIRE_THAT(ir, Catch::Matchers::ContainsSubstring("llvm.mem"));

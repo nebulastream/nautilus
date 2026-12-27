@@ -55,13 +55,16 @@ bool sameModule(const std::string& left, const std::string& right) {
 	       std::system((llvmDiff() + " " + left + " " + right).c_str()) == 0;
 }
 
+/// For CI, which uploads them: the reference files as they would have to be. (This is initialized before the process
+/// gets a temporary directory of its own.)
+const auto mismatches = std::filesystem::temp_directory_path() / "nautilus-llvm-ir-mismatches";
+
 } // namespace
 
-engine::NautilusEngine makeLlvmIrEngine(const std::string& dumpPath, bool enableIntrinsics, const OptionsTweak& tweak) {
+engine::NautilusEngine makeLlvmIrEngine(bool enableIntrinsics, const OptionsTweak& tweak) {
 	return makeEngine("mlir", [&](engine::Options& options) {
 		options.setOption("dump.after_llvm_generation", true);
 		options.setOption("dump.all", true);
-		options.setOption("dump.path", dumpPath);
 		options.setOption("engine.normalizeFunctionNames", true);
 		options.setOption("mlir.enableIntrinsics", enableIntrinsics);
 		// A fixed CPU instead of the features of this one, for which the loop vectorizer and other transforms that ask
@@ -85,9 +88,7 @@ void compareLlvmIr(const std::filesystem::path& generated, const std::filesystem
 		if (sameModule(left, right)) {
 			return;
 		}
-		// for CI, which uploads them: the reference files as they would have to be
-		writeFile(std::filesystem::temp_directory_path() / "nautilus-llvm-ir-mismatches" / reference.filename(),
-		          actual);
+		writeFile(mismatches / reference.filename(), actual);
 	}
 	checkGolden(reference, actual);
 }

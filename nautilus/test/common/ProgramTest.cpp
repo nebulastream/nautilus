@@ -1,5 +1,4 @@
 #include "ProgramTest.hpp"
-#include "TemporaryDirectory.hpp"
 #include "nautilus/config.hpp"
 #include <algorithm>
 
@@ -63,12 +62,10 @@ namespace {
 	       (name.substr(separator + 1) + extension);
 }
 
-/// The stage of one backend, with a directory for the dumps that is gone afterwards.
+/// The stage of one backend.
 [[maybe_unused]] void runBackend(const std::string& backend, const ProgramStages& stages) {
-	const TemporaryDirectory dumps;
 	auto engine = makeEngine(backend, [&](engine::Options& options) {
 		options.setOption("dump.all", true);
-		options.setOption("dump.path", dumps.path());
 		options.setOption("ir.verifyAfterEachPass", true);
 		if (stages.options.tweak) {
 			stages.options.tweak(options);
@@ -135,8 +132,7 @@ void checkLlvmIrStage(const ProgramStages& stages) {
 	SECTION("llvm-ir") {
 		for (const auto& reference : {expanded, called}) {
 			if (std::filesystem::exists(reference) || (create && reference == expanded)) {
-				const TemporaryDirectory directory;
-				auto engine = makeLlvmIrEngine(directory.path(), reference == expanded, stages.options.tweak);
+				auto engine = makeLlvmIrEngine(reference == expanded, stages.options.tweak);
 				compareLlvmIr(stages.llvmIr(engine), reference);
 			}
 		}
