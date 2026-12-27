@@ -60,6 +60,19 @@ struct InliningPluginRegistrar {
 			}
 			return nautilus::compiler::mlir::ptrToHex(functionPtr);
 		};
+
+		// Hooks 4-6: what a cache needs to store code with inlined functions and to load it in another process.
+		// The bitcode that is spliced in is part of the key of the code, and what that bitcode refers to is found
+		// by the name it was registered with instead of by its address.
+		hooks.codeIdentity = [](void* functionPtr) {
+			return nautilus::compiler::mlir::inlineIdentity(functionPtr);
+		};
+		hooks.symbolName = [](void* address) {
+			return InlineFunctionRegistry::instance().getSymbolName(address);
+		};
+		hooks.symbolAddress = [](const std::string& name) {
+			return InlineFunctionRegistry::instance().getSymbolAddress(name);
+		};
 	}
 };
 

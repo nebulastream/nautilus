@@ -99,6 +99,13 @@ public:
 	/// Equal texts mean that one payload serves both. Empty if the backend makes no payloads here.
 	[[nodiscard]] virtual std::string payloadTarget(const engine::Options& options) const;
 
+	/// What the code of a payload takes from the native function at each of `addresses` besides its address, which the
+	/// payload imports: nothing (an empty text), something that has no name (`*`: a handler that expands calls of the
+	/// function, say), or something that the text identifies in every process, such as the bitcode that is inlined.
+	/// Two modules that differ only in native functions with equal texts other than `*` have the same payload.
+	[[nodiscard]] virtual std::vector<std::string> payloadDependence(const std::vector<void*>& addresses,
+	                                                                 const engine::Options& options) const;
+
 	/// Links `payload`, which was compiled from an equal module, into this process. Checks everything that 07 §2.2 asks
 	/// of the payload itself (versions, target, CPU features, sections, relocations, imports) before any of it can run.
 	/// Never throws for a payload that does not fit: it gives the reason, and the caller compiles the module.

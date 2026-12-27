@@ -323,7 +323,7 @@ ReadArtifact readArtifact(std::span<const uint8_t> bytes) {
 			}
 			for (uint32_t i = 0; i < r.importCount; ++i) {
 				const auto& import = imports[r.firstImport + i];
-				if (import.cls > static_cast<uint8_t>(ImportClass::IntrinsicThunk)) {
+				if (import.cls > static_cast<uint8_t>(ImportClass::RegisteredSymbol)) {
 					bad("a payload import has the unknown class " + std::to_string(import.cls));
 				}
 				p.imports.push_back({textAt(import.symbol), static_cast<ImportClass>(import.cls), import.index});

@@ -62,6 +62,8 @@ enum class NirLinkage {
 /// The personality routine of a persistable module.
 constexpr const char* PAYLOAD_PERSONALITY = "nautilus_rt_personality";
 constexpr const char* PAYLOAD_THROW_ARITH = "nautilus_rt_throw_arith";
+/// Before the name that a plugin registered for what its code refers to (`ImportClass::RegisteredSymbol`).
+constexpr const char* PAYLOAD_REGISTERED_PREFIX = "__nautilus_sym_";
 
 /// What the lowering needs to point DWARF at the text form of the module (D14). The text is written to `sourceFile` by
 /// the caller; `lines` says where each instruction, block and function of the module lies in it (the side output of the

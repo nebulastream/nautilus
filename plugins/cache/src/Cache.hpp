@@ -21,6 +21,11 @@ struct Persistence;
 
 namespace nautilus::cache::detail {
 
+/// A hash of the source of Nautilus and its plugins as it was when this library was built (SourceIdentity.cmake):
+/// what generates and loads native code. It stands in for the build of the application in the keys of code that
+/// other builds may use (`engine.cache.acrossBuilds`).
+const char* sourceIdentity();
+
 /// Values by key within two bounds, of which the least recently used goes first. Not synchronized.
 template <class Value>
 class LruMap {

@@ -5,12 +5,19 @@
 #include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/Linker/Linker.h"
+#include <algorithm>
+#include <llvm/Bitcode/BitcodeReader.h>
 #include <llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IRReader/IRReader.h>
 #include <llvm/Support/FileCollector.h>
+#include <llvm/Support/xxhash.h>
 #include <llvm/Transforms/Utils/Cloning.h>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace {
 void dropTargetFeature(llvm::Function& func, llvm::StringRef feature) {
@@ -262,5 +269,101 @@ void inlineFunctions(llvm::Module& moduleToOptimize) {
 	} while (doAnotherIteration);
 
 	StripDebugInfo(moduleToOptimize); // suppress more warnings from function cloning
+}
+
+namespace {
+
+// The bitcode registered for `fnPtr` as text that two builds of unchanged source agree on, and the addresses of what
+// it declares.
+std::optional<std::string> stableText(void* fnPtr, const std::unordered_map<std::string, void*>& symbolTable,
+                                      std::vector<void*>& declared) {
+	auto bitcode = InlineFunctionRegistry::instance().getBitcode(fnPtr);
+	if (!bitcode.has_value()) {
+		return std::nullopt;
+	}
+	llvm::LLVMContext context;
+	auto buffer = llvm::MemoryBuffer::getMemBuffer(llvm::StringRef(bitcode->data(), bitcode->size()), "", false);
+	auto moduleOrErr = llvm::parseBitcodeFile(buffer->getMemBufferRef(), context);
+	if (!moduleOrErr) {
+		llvm::consumeError(moduleOrErr.takeError());
+		return std::nullopt;
+	}
+	auto& module = **moduleOrErr;
+	llvm::StripDebugInfo(module);
+	module.setModuleIdentifier("");
+	module.setSourceFileName("");
+	for (auto& func : module) {
+		if (func.isDeclaration() && !func.isIntrinsic()) {
+			if (auto it = symbolTable.find(func.getName().str()); it != symbolTable.end()) {
+				declared.push_back(it->second);
+			}
+		}
+	}
+	std::string text;
+	llvm::raw_string_ostream stream(text);
+	module.print(stream, nullptr);
+	return text;
+}
+
+} // namespace
+
+std::optional<std::string> inlineIdentity(void* fnPtr) {
+	auto& registry = InlineFunctionRegistry::instance();
+	if (!registry.containsFunctionBitcode(fnPtr)) {
+		return std::nullopt;
+	}
+	// One parse per function and state of the registry: a shared object that is loaded later may register bitcode
+	// for something an earlier function calls.
+	static std::mutex mutex;
+	static uint64_t generation = 0;
+	static std::unordered_map<void*, std::string> known;
+	const auto current = registry.generation();
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		if (generation != current) {
+			known.clear();
+			generation = current;
+		}
+		if (auto it = known.find(fnPtr); it != known.end()) {
+			return it->second;
+		}
+	}
+	const auto symbolTable = registry.getSymbolTable();
+	std::vector<std::string> hashes;
+	std::unordered_set<void*> seen {fnPtr};
+	std::vector<void*> pending {fnPtr};
+	while (!pending.empty()) {
+		auto* next = pending.back();
+		pending.pop_back();
+		std::vector<void*> declared;
+		auto text = stableText(next, symbolTable, declared);
+		if (!text.has_value()) {
+			continue; // called, not inlined
+		}
+		const auto hash =
+		    llvm::xxh3_128bits(llvm::ArrayRef(reinterpret_cast<const uint8_t*>(text->data()), text->size()));
+		hashes.push_back(fmt::format("{:016x}{:016x}", hash.high64, hash.low64));
+		for (auto* address : declared) {
+			if (seen.insert(address).second) {
+				pending.push_back(address);
+			}
+		}
+	}
+	if (hashes.empty()) {
+		return std::nullopt;
+	}
+	// the function itself first: two functions that reach the same set are still two
+	std::sort(hashes.begin() + 1, hashes.end());
+	std::string all;
+	for (const auto& hash : hashes) {
+		all += hash;
+	}
+	const auto hash = llvm::xxh3_128bits(llvm::ArrayRef(reinterpret_cast<const uint8_t*>(all.data()), all.size()));
+	auto identity = fmt::format("{:016x}{:016x}", hash.high64, hash.low64);
+	std::lock_guard<std::mutex> lock(mutex);
+	if (generation == current) {
+		known.emplace(fnPtr, identity);
+	}
+	return identity;
 }
 } // namespace nautilus::compiler::mlir
