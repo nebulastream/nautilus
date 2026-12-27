@@ -89,7 +89,8 @@ export function passStage(name) {
 	if (name === 'tracing') {
 		return 'tracing';
 	}
-	if (name === 'ssaCreation') {
+	// 0.4 converts the trace to SSA and to the IR in one step, `conversion`.
+	if (name === 'ssaCreation' || name === 'conversion') {
 		return 'ssa';
 	}
 	if (name === 'irGeneration') {
@@ -98,7 +99,7 @@ export function passStage(name) {
 	if (name.startsWith('irPasses.')) {
 		return 'irPasses';
 	}
-	if (/lowering/i.test(name)) {
+	if (/lowering/i.test(name) || name === 'extensions.legalization') {
 		return 'lowering';
 	}
 	if (name === 'mlir.pipeline' || name.startsWith('llvm.')) {
