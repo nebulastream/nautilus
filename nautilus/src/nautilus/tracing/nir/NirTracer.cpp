@@ -10,10 +10,10 @@
 #include "nautilus/nir/AttributeBits.hpp"
 #include "nautilus/nir/Builder.hpp"
 #include "nautilus/nir/Operands.hpp"
+#include "nautilus/tracing/SourceLocations.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/tracing/nir/SessionState.hpp"
 #include "nautilus/tracing/nir/TypeMapping.hpp"
-#include "nautilus/tracing/tag/SourceLocationResolver.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -2732,14 +2732,10 @@ TracingDiagnostic NirTracer::makeDiagnostic(const char* code, std::string title,
 	}
 	if (!located && tag != nullptr) {
 		SourceLocationResolver resolver;
-		const auto stack = resolver.resolveStack(tag);
-		for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
-			if (!it->file.empty() && it->line != 0) {
-				diagnostic.file = it->file;
-				diagnostic.line = it->line;
-				located = true;
-				break;
-			}
+		if (const auto* frame = findUserFrame(addressesOf(tag), resolver)) {
+			diagnostic.file = frame->file;
+			diagnostic.line = frame->line;
+			located = true;
 		}
 	}
 	if (!located && session.currentFunctionLocation.isKnown()) {

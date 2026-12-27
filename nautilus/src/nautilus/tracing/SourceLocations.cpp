@@ -1,5 +1,4 @@
 #include "nautilus/tracing/SourceLocations.hpp"
-#include "nautilus/tracing/tag/SourceLocationResolver.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -19,19 +18,19 @@ bool isUserCode(const SourceFrame& frame) {
 	                    [&](std::string_view part) { return frame.file.find(part) != std::string::npos; });
 }
 
-uint32_t locate(nir::Module& module, const std::vector<TagAddress>& stack, SourceLocationResolver& resolver) {
+} // namespace
+
+const SourceFrame* findUserFrame(const std::vector<TagAddress>& stack, SourceLocationResolver& resolver) {
 	for (const auto address : stack) {
 		// a return address is behind its call, which can be on the line of the next statement
 		for (const auto& frame : resolver.resolveInlined(address - 1)) {
 			if (isUserCode(frame)) {
-				return module.internDebugLocation(frame.file, frame.line, frame.column);
+				return &frame;
 			}
 		}
 	}
-	return nir::NONE;
+	return nullptr;
 }
-
-} // namespace
 
 void resolveSourceLocations(nir::Module& module, const std::vector<std::vector<TagAddress>>& stacks) {
 	if (stacks.empty()) {
@@ -41,7 +40,9 @@ void resolveSourceLocations(nir::Module& module, const std::vector<std::vector<T
 	std::vector<uint32_t> locations;
 	locations.reserve(stacks.size());
 	for (const auto& stack : stacks) {
-		locations.push_back(locate(module, stack, resolver));
+		const auto* frame = findUserFrame(stack, resolver);
+		locations.push_back(frame == nullptr ? nir::NONE
+		                                     : module.internDebugLocation(frame->file, frame->line, frame->column));
 	}
 	for (auto& location : module.debugInstLocations) {
 		location = location == nir::NONE ? nir::NONE : locations.at(location);
