@@ -541,6 +541,11 @@ TEST_CASE("extension types: what cannot be legalized is an error that names it",
 	                   "func export @f : () -> ptr {\n^b0:\n  %0 = exttest.quad_splat 1:i64 : !exttest.quad\n"
 	                   "  %1 = funcaddr #c0\n  ret %1\n}\n"),
 	           ContainsSubstring("the address of a function with an extension type in its signature"));
+	CHECK_THAT(problem("callee #c0 = internal @g : (!exttest.quad) -> i64 attrs(noUnwind)\n"
+	                   "func export @f : () -> ptr {\n^b0:\n  %0 = funcaddr #c0\n  ret %0\n}\n"
+	                   "func @g : (!exttest.quad) -> i64 attrs(noUnwind) {\n^b0(%0: !exttest.quad):\n"
+	                   "  %1 = exttest.quad_sum %0 : i64\n  ret %1\n}\n"),
+	           ContainsSubstring("the address of a function with an extension type in its signature"));
 	CHECK_THAT(problem("func export @f : (ptr) -> i64 {\n^b0(%0: ptr):\n"
 	                   "  %1 = exttest.quad_splat 1:i64 : !exttest.quad\n"
 	                   "  %2 = call.indirect %0(%1) : (!exttest.quad) -> i64 attrs(noUnwind)\n  ret %2\n}\n"),
