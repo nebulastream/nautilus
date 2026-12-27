@@ -203,6 +203,11 @@ Error EmitHelper::emit_arg_move(
           default:
             return make_error(Error::kInvalidState);
         }
+        // [Nautilus] LDRB and LDRH only take a W destination, and LDR into an X register would read 8 bytes. Loading
+        // an unsigned value into the W half zero-extends it into the whole X register.
+        if (src_type_id == TypeId::kUInt8 || src_type_id == TypeId::kUInt16 || src_type_id == TypeId::kUInt32) {
+          dst.set_signature(OperandSignature{RegTraits<RegType::kGp32>::kSignature});
+        }
         return _emitter->emit(inst_id, dst, src);
       }
     }
