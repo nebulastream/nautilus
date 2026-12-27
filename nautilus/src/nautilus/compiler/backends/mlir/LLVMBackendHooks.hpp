@@ -38,6 +38,8 @@ struct LLVMBackendHooks {
 
 	// The three hooks below let code that `preOptModuleTransform` changed be stored and loaded by another process
 	// (07-serialization.md §2.1). A plugin that sets the hooks above and not these keeps its modules out of the caches.
+	// A plugin that sets them promises that its transform refers to addresses of the process by name only, never by
+	// an integer constant: the code is not searched for addresses after the transform.
 
 	// What `preOptModuleTransform` takes from the native function at `functionPtr` besides its address, as text that
 	// is equal exactly if the generated code is: for the inlining plugin a hash of the bitcode that it splices in.

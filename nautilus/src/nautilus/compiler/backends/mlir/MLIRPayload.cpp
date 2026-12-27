@@ -400,9 +400,9 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 		if (auto reason = importTransformedNames(*llvmModule, renamed, lowered.imports); !reason.empty()) {
 			return {nullptr, std::move(reason)};
 		}
-		if (embedsAddress(*llvmModule)) {
-			return {nullptr, "embeddedAddress"};
-		}
+		// Not checked for embedded addresses again: an integer that the spliced code uses as a pointer is a constant
+		// of its source (a sentinel, what a sanitizer compares with), the same wherever this bitcode is, and the
+		// bitcode is part of the payload's identity. The transform itself refers to addresses by name only.
 		// Spliced bitcode brings the requests of its translation unit to the static linker (autolinked libraries).
 		// They mean nothing for code that is linked into a process, and the object would have sections for them.
 		for (const char* name : {"llvm.linker.options", "llvm.dependent-libraries"}) {

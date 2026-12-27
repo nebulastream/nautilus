@@ -72,7 +72,10 @@ Artifact
   does: after the transform every address that is left in the module as a
   name becomes an import again, a callee that was not inlined as its
   `pointers` entry and what the spliced bitcode refers to as a
-  `__nautilus_sym_<name>` symbol (§2.1). The XXH3-128 hash of the
+  `__nautilus_sym_<name>` symbol (§2.1). The check for embedded addresses
+  runs before the transform only: the transform must refer to addresses
+  by name, and an integer that spliced code uses as a pointer is a
+  constant of its source. The XXH3-128 hash of the
   identities of the spliced functions (for the `inlining` plugin a hash of
   their bitcode and of the bitcode they reach, without debug information)
   is the payload's `inlinedBitcode`; the loader computes it for the
