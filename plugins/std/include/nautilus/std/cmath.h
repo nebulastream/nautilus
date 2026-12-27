@@ -785,10 +785,6 @@ val<float> comp_ellint_2f(const val<float>& k);
 val<float> comp_ellint_3(const val<float>& k, const val<float>& nu);
 val<double> comp_ellint_3(const val<double>& k, const val<double>& nu);
 val<float> comp_ellint_3f(const val<float>& k, const val<float>& nu);
-// Not defined: the integral of the third kind needs nu.
-val<float> comp_ellint_3(const val<float>& k);
-val<double> comp_ellint_3(const val<double>& k);
-val<float> comp_ellint_3f(const val<float>& k);
 
 /**
  * @brief regular modified cylindrical Bessel functions
@@ -871,10 +867,6 @@ val<float> ellint_2f(const val<float>& k, const val<float>& phi);
 val<float> ellint_3(const val<float>& k, const val<float>& nu, const val<float>& phi);
 val<double> ellint_3(const val<double>& k, const val<double>& nu, const val<double>& phi);
 val<float> ellint_3f(const val<float>& k, const val<float>& nu, const val<float>& phi);
-// Not defined: the integral of the third kind needs nu.
-val<float> ellint_3(const val<float>& k, const val<float>& phi);
-val<double> ellint_3(const val<double>& k, const val<double>& phi);
-val<float> expintf(const val<float>& k, const val<float>& phi);
 
 /**
  * @brief Computes the Exponential integral of num.
@@ -885,8 +877,6 @@ val<float> expintf(const val<float>& k, const val<float>& phi);
 val<float> expint(const val<float>& k);
 val<double> expint(const val<double>& k);
 val<float> expintf(const val<float>& k);
-// Not defined: no function has this name; expintf is the one of this group for a float.
-val<float> ellint_f(const val<float>& k);
 
 /**
  * @brief Computes the (physicist's) Hermite polynomials of the degree n and
