@@ -91,6 +91,14 @@ Provides traced `val`-aware overloads for the bulk of `<cmath>` for both
   `logb`
 - Classification: `fpclassify`, `isfinite`, `isinf`, `isnan`, `isnormal`,
   `signbit`, plus comparison helpers (`isgreater`, `isless`, …)
+- Special functions, where the standard library has them (libstdc++ does,
+  libc++ does not): `beta`, `legendre`, `hermite`, `riemann_zeta`,
+  `cyl_bessel_j`, … What the standard library throws for an argument outside
+  of the domain (`std::domain_error` in libstdc++) arrives at the caller, from the
+  interpreter and from compiled code
+
+The names of C for `float`, such as `sinf` and `fmaxf`, are the same functions as
+the overloads for `val<float>`.
 
 When the MLIR backend is active, calls such as `sqrt`, `sin`, `cos`, `pow`,
 `fma`, `floor`, `ceil`, `fabs`, `fmin`, `fmax`, `exp`, `log`, `copysign`, … are
@@ -204,7 +212,8 @@ Wraps the most common entries from `<cstdlib>`:
 
 - Allocation: `malloc`, `aligned_alloc`, `calloc`, `realloc`, `free`
 - Parsing: `atof`, `atoi`, `atol`, `atoll`, `strtol`, `strtoll`, `strtoul`,
-  `strtoull`, `strtof`, `strtod`
+  `strtoull`, `strtof`, `strtod`. The end of the value is stored through a
+  `val<const char**>`, which may be null
 
 These are pure runtime calls (no MLIR intrinsic lowering) and are exposed so
 that traced code can manage memory or convert text to numbers without escaping
@@ -236,7 +245,8 @@ Notable members:
 - Construction from a `const CharT*` literal, or from a string pointer, whose
   string it then owns; copies and assignments copy the string
 - Element access: `at`, `operator[]`, `front`, `back`, `data`, `c_str`
-- Conversion to `val<std::basic_string_view<CharT, Traits>>`
+- Conversion to `val<std::basic_string_view<CharT, Traits>>`, a view of the whole
+  string, with the null characters it may contain
 - Capacity / size: `empty`, `size`, `length`, `max_size`, `capacity`,
   `reserve`, `clear`
 - Modifiers and queries delegated to thunks via `invoke(...)`
