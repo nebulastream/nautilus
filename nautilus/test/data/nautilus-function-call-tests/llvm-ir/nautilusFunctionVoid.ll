@@ -11,14 +11,6 @@ define signext i32 @execute(ptr %0) local_unnamed_addr #0 {
   ret i32 %3
 }
 
-; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: readwrite)
-define void @voidHelper(ptr %0) local_unnamed_addr #0 {
-  %2 = load i32, ptr %0, align 4
-  %3 = add i32 %2, 10
-  store i32 %3, ptr %0, align 4
-  ret void
-}
-
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(argmem: readwrite) }
 
 !llvm.module.flags = !{!0}

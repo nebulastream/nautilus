@@ -9,15 +9,6 @@ define signext i32 @execute(i32 %0) local_unnamed_addr #0 {
   ret i32 %2
 }
 
-; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
-define signext i32 @recursiveHelper(i32 %0, i32 %1) local_unnamed_addr #0 {
-common.ret:
-  %2 = icmp sgt i32 %1, 0
-  %3 = zext i1 %2 to i32
-  %common.ret.op = add i32 %0, %3
-  ret i32 %common.ret.op
-}
-
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(none) }
 
 !llvm.module.flags = !{!0}

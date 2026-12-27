@@ -7,15 +7,9 @@ target triple = "x86_64-unknown-linux-gnu"
 define signext i32 @execute(i32 %0) local_unnamed_addr #0 {
 common.ret:
   %1 = icmp sgt i32 %0, 10
-  %2 = add i32 %0, 100
-  %common.ret.op = select i1 %1, i32 %2, i32 %0
-  ret i32 %common.ret.op
-}
-
-; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
-define signext i32 @conditionalHelper(i32 %0) local_unnamed_addr #0 {
-  %2 = add i32 %0, 100
-  ret i32 %2
+  %2 = add nuw i32 %0, 100
+  %spec.select = select i1 %1, i32 %2, i32 %0
+  ret i32 %spec.select
 }
 
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(none) }

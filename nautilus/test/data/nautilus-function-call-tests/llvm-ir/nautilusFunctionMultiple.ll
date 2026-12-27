@@ -10,24 +10,6 @@ define signext i32 @execute(i32 %0) local_unnamed_addr #0 {
   ret i32 %3
 }
 
-; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
-define signext i32 @add10(i32 %0) local_unnamed_addr #0 {
-  %2 = add i32 %0, 10
-  ret i32 %2
-}
-
-; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
-define signext i32 @multiply2(i32 %0) local_unnamed_addr #0 {
-  %2 = shl i32 %0, 1
-  ret i32 %2
-}
-
-; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
-define signext i32 @subtract5(i32 %0) local_unnamed_addr #0 {
-  %2 = add i32 %0, -5
-  ret i32 %2
-}
-
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(none) }
 
 !llvm.module.flags = !{!0}

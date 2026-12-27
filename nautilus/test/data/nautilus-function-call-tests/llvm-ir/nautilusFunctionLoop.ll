@@ -10,12 +10,6 @@ define signext i32 @execute(i32 %0) local_unnamed_addr #0 {
   ret i32 %spec.select
 }
 
-; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
-define signext i32 @loopHelper(i32 %0) local_unnamed_addr #0 {
-  %2 = add i32 %0, 1
-  ret i32 %2
-}
-
 ; Function Attrs: nocallback nofree nosync nounwind speculatable willreturn memory(none)
 declare i32 @llvm.smax.i32(i32, i32) #1
 

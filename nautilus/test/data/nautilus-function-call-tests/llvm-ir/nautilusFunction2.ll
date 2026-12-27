@@ -9,12 +9,6 @@ define signext i32 @execute(i32 %0, i32 %1) local_unnamed_addr #0 {
   ret i32 %3
 }
 
-; Function Attrs: mustprogress nofree norecurse nosync nounwind willreturn memory(none)
-define signext i32 @add(i32 %0, i32 %1) local_unnamed_addr #0 {
-  %3 = add i32 %1, %0
-  ret i32 %3
-}
-
 attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(none) }
 
 !llvm.module.flags = !{!0}
