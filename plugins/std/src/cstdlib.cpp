@@ -14,7 +14,7 @@ val<void*> aligned_alloc(const val<size_t>& alignment, const val<size_t>& size) 
 }
 
 val<void*> calloc(const val<size_t>& num, const val<size_t>& size) noexcept {
-	return invoke<>(+[](size_t num, size_t size) noexcept { return std::aligned_alloc(num, size); }, num, size);
+	return invoke<>(+[](size_t num, size_t size) noexcept { return std::calloc(num, size); }, num, size);
 }
 
 val<void*> realloc(const val<void*>& ptr, const val<size_t>& new_size) noexcept {

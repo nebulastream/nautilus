@@ -56,6 +56,25 @@ PROGRAM_TEST("cstdlib/atof", parsed<double, &atof>) {
 	REQUIRE(std::isnan(f("nan")));
 }
 
+val<void*> allocateZeroed(val<size_t> num, val<size_t> size) {
+	return calloc(num, size);
+}
+
+PROGRAM_TEST("cstdlib/allocateZeroed", allocateZeroed) {
+	for (const auto& [num, size] : {std::pair<size_t, size_t> {3, 100}, {100, 3}, {16, 64}, {1, 1}}) {
+		// calloc may get this memory again, which has other values then
+		void* used = std::malloc(num * size);
+		std::memset(used, 0x55, num * size);
+		std::free(used);
+
+		auto* memory = static_cast<uint8_t*>(f(num, size));
+		REQUIRE(memory != nullptr);
+		CHECK(std::all_of(memory, memory + num * size, [](uint8_t byte) { return byte == 0; }));
+		std::memset(memory, 1, num * size); // all of it can be used
+		std::free(memory);
+	}
+}
+
 val<uint64_t> allocateAndGrow(val<uint64_t> value, val<size_t> size) {
 	auto memory = static_cast<val<uint64_t*>>(malloc(size));
 	memory[0] = value;
