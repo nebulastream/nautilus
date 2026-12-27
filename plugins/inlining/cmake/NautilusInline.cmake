@@ -35,15 +35,6 @@ function(_detect_inlining_support result_var)
         return()
     endif ()
 
-    # The pass is built against the LLVM of the compiler. A toolchain without the LLVM development files of that
-    # version (Apple's Clang, or a Clang next to the LLVM of another release) cannot build it.
-    find_package(LLVM ${CMAKE_CXX_COMPILER_VERSION} CONFIG QUIET)
-    if (NOT LLVM_FOUND)
-        message(WARNING "Nautilus function inlining needs the LLVM development files of the compiler (${CMAKE_CXX_COMPILER_VERSION}); they were not found and inlining will not be applied. You can safely ignore this warning.")
-        set(${result_var} FALSE PARENT_SCOPE)
-        return()
-    endif ()
-
     set(${result_var} TRUE PARENT_SCOPE)
 endfunction()
 
