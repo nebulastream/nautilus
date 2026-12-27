@@ -168,9 +168,7 @@ val<float> logf(const val<float>& x) noexcept;
  */
 val<float> log10(const val<float>& x) noexcept;
 val<double> log10(const val<double>& x) noexcept;
-#if defined(_LIBCPP_VERSION)
 val<float> log10f(const val<float>& x) noexcept;
-#endif
 /**
  * @brief Computes the base-2 logarithm of x.
  *
@@ -587,7 +585,7 @@ val<int> ilogb(const val<float>& x) noexcept;
  * @return  exponent of the number
  */
 val<double> logb(const val<double>& x) noexcept;
-val<float> logbf(val<float>) noexcept;
+val<float> logbf(const val<float>& x) noexcept;
 val<float> logb(const val<float>& x) noexcept;
 
 /**

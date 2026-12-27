@@ -13,13 +13,13 @@ namespace nautilus {
 val<char*> strcpy(const val<char*>& s1, const val<const char*>& s2) noexcept {
 	return invoke<no_throw, arg_mem_only>(static_cast<char* (*) (char*, const char*)>(std::strcpy), s1, s2);
 }
-val<char*> strncpy(const val<char*>& s1, const val<char*> s2, const val<size_t>& n) noexcept {
+val<char*> strncpy(const val<char*>& s1, const val<const char*>& s2, const val<size_t>& n) noexcept {
 	return invoke<no_throw, arg_mem_only>(static_cast<char* (*) (char*, const char*, size_t)>(std::strncpy), s1, s2, n);
 }
-val<char*> strcat(const val<char*>& s1, const val<char*> s2) noexcept {
+val<char*> strcat(const val<char*>& s1, const val<const char*>& s2) noexcept {
 	return invoke<no_throw, arg_mem_only>(static_cast<char* (*) (char*, const char*)>(std::strcat), s1, s2);
 }
-val<char*> strncat(const val<char*>& s1, const val<char*> s2, const val<size_t>& n) noexcept {
+val<char*> strncat(const val<char*>& s1, const val<const char*>& s2, const val<size_t>& n) noexcept {
 	return invoke<no_throw, arg_mem_only>(static_cast<char* (*) (char*, const char*, size_t)>(std::strncat), s1, s2, n);
 }
 val<int> strcmp(const val<const char*>& s1, const val<const char*>& s2) noexcept {
