@@ -587,7 +587,7 @@ Cache::Cache(const engine::Options& options) {
 	const auto number = [&](const char* name) {
 		const auto value = std::get<int64_t>(effective.values.at(name));
 		if (value < 0) {
-			throw std::invalid_argument("the option " + std::string(name) + " is not negative");
+			throw std::invalid_argument("the option " + std::string(name) + " must not be negative");
 		}
 		return static_cast<uint64_t>(value);
 	};
