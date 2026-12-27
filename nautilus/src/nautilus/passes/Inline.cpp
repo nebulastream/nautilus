@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace nautilus::passes {
 
@@ -111,11 +112,32 @@ Components stronglyConnected(const std::vector<std::vector<uint32_t>>& edges) {
 /// internal functions of its module that it reaches, as internal functions of the importer. A function that uses
 /// `bind.addr` stays with its module, and so do extension operations and imported callees (a later version may lift
 /// the last two).
+/// What the pass looks up in an exporter for every import of it: made once per exporter, so that a module with many
+/// imports does not search the exporter's functions and attributes for each of them.
+struct ExporterIndex {
+	explicit ExporterIndex(const nir::Module& e) : withAttributes(e.functions.size(), 0) {
+		for (uint32_t f = 0; f < e.functions.size(); ++f) {
+			if (e.functions[f].visibility == static_cast<uint8_t>(nir::Visibility::Exported)) {
+				exported.insert_or_assign(e.name(e.functions[f].nameId), f);
+			}
+		}
+		for (const auto& fa : e.functionAttrs) {
+			if (fa.function < withAttributes.size()) {
+				withAttributes[fa.function] = 1;
+			}
+		}
+	}
+	std::unordered_map<std::string_view, uint32_t> exported; ///< by name (views of the exporter's names)
+	std::vector<char> withAttributes;                        ///< per function: it has function attributes
+};
+
 class Transplant {
 public:
-	Transplant(const nir::Module& exporter, std::string exporterName, nir::Module& importer,
-	           std::vector<MutableFunction>& functions)
-	    : e_(exporter), exporterName_(std::move(exporterName)), m_(importer), functions_(functions) {
+	/// `taken` has the names of the functions of the importer, and gets those of the copies.
+	Transplant(const nir::Module& exporter, const ExporterIndex& index, std::string exporterName, nir::Module& importer,
+	           std::vector<MutableFunction>& functions, std::unordered_set<std::string>& taken)
+	    : e_(exporter), index_(index), exporterName_(std::move(exporterName)), m_(importer), functions_(functions),
+	      taken_(taken) {
 	}
 
 	/// The functions to copy for `root`, or why not.
@@ -131,11 +153,9 @@ public:
 				why = "the callee reaches too many functions of its module";
 				return false;
 			}
-			for (const auto& fa : e_.functionAttrs) {
-				if (fa.function == f) {
-					why = "a function of its closure has function attributes";
-					return false;
-				}
+			if (index_.withAttributes[f]) {
+				why = "a function of its closure has function attributes";
+				return false;
 			}
 			total += e_.functions[f].instCount;
 			for (const auto& inst : e_.functionInsts(f)) {
@@ -201,20 +221,9 @@ public:
 
 private:
 	std::string uniqueName(std::string_view name) {
-		std::string candidate = exporterName_ + "::" + std::string(name);
-		auto taken = [&](const std::string& n) {
-			for (const auto& f : functions_) {
-				if (f.blocks.empty()) {
-					continue;
-				}
-				if (m_.name(f.record.nameId) == n) {
-					return true;
-				}
-			}
-			return false;
-		};
+		const std::string candidate = exporterName_ + "::" + std::string(name);
 		std::string unique = candidate;
-		for (int i = 1; taken(unique); ++i) {
+		for (int i = 1; !taken_.insert(unique).second; ++i) {
 			unique = candidate + "#" + std::to_string(i);
 		}
 		return unique;
@@ -294,9 +303,11 @@ private:
 	}
 
 	const nir::Module& e_;
+	const ExporterIndex& index_;
 	std::string exporterName_;
 	nir::Module& m_;
 	std::vector<MutableFunction>& functions_;
+	std::unordered_set<std::string>& taken_;
 	std::vector<uint32_t> closure_;
 	std::map<uint32_t, uint32_t> fnIndex_;
 };
@@ -337,10 +348,8 @@ public:
 		}
 		hasLocations_ = !functions_.empty() && functions_.front().hasLocations;
 		hasRegions_ = !functions_.empty() && functions_.front().hasRegions;
-		withAttributes_.clear();
-		for (const auto& fa : in.functionAttrs) {
-			withAttributes_.insert(fa.function);
-		}
+		exporters_.clear();
+		taken_.clear();
 
 		uint64_t changes = 0;
 		if (config_.crossModule && context.imports != nullptr) {
@@ -350,18 +359,26 @@ public:
 		// callees first
 		std::vector<std::vector<uint32_t>> edges(functions_.size());
 		for (uint32_t f = 0; f < functions_.size(); ++f) {
-			std::set<uint32_t> targets;
+			auto& targets = edges[f];
 			for (const auto& b : functions_[f].blocks) {
 				for (const auto& mi : b.insts) {
 					if (isOp(mi, Op::Call)) {
 						const auto& c = out.callees[mi.inst.a];
 						if (c.kind == static_cast<uint8_t>(CalleeKind::Internal)) {
-							targets.insert(c.target);
+							targets.push_back(c.target);
 						}
 					}
 				}
 			}
-			edges[f].assign(targets.begin(), targets.end());
+			std::sort(targets.begin(), targets.end());
+			targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
+		}
+		// (the functions that came from other modules have no attributes: `Transplant::plan`)
+		withAttributes_.assign(functions_.size(), 0);
+		for (const auto& fa : in.functionAttrs) {
+			if (fa.function < withAttributes_.size()) {
+				withAttributes_[fa.function] = 1;
+			}
 		}
 		auto components = stronglyConnected(edges);
 		recursive_ = std::move(components.recursive);
@@ -409,43 +426,51 @@ private:
 		struct Imported {
 			uint32_t callee = NONE;
 			uint32_t attrs = 0;
+			bool used = false;
 		};
 		// the imported callees the module calls, in order of first use; copying a body grows `functions_`, so the calls
 		// are visited only after all copies exist
-		std::map<uint32_t, Imported> byCallee;
+		std::vector<Imported> byCallee(out_->callees.size());
 		std::vector<uint32_t> used;
 		for (const auto& fn : functions_) {
 			for (const auto& block : fn.blocks) {
 				for (const auto& mi : block.insts) {
 					if (isOp(mi, Op::Call) &&
 					    out_->callees[mi.inst.a].kind == static_cast<uint8_t>(CalleeKind::Imported) &&
-					    byCallee.emplace(mi.inst.a, Imported {}).second) {
+					    !byCallee[mi.inst.a].used) {
+						byCallee[mi.inst.a].used = true;
 						used.push_back(mi.inst.a);
 					}
 				}
 			}
+		}
+		if (used.empty()) {
+			return 0;
+		}
+		for (const auto& fn : functions_) {
+			taken_.emplace(out_->name(fn.record.nameId));
 		}
 		for (uint32_t calleeIndex : used) {
 			const nir::CalleeRecord record = out_->callees[calleeIndex];
 			auto& imported = byCallee[calleeIndex];
 			tryImport(record, imported.callee, imported.attrs);
 		}
+		exporters_.clear(); // (the pass does not keep the exporters alive)
+		taken_.clear();
 		uint64_t count = 0;
 		for (auto& fn : functions_) {
 			for (auto& block : fn.blocks) {
 				for (auto& mi : block.insts) {
-					if (!isOp(mi, Op::Call)) {
-						continue;
-					}
-					auto it = byCallee.find(mi.inst.a);
-					if (it == byCallee.end() || it->second.callee == NONE) {
+					// (the copies call no imports, and their callees may be new ones)
+					if (!isOp(mi, Op::Call) || mi.inst.a >= byCallee.size() || byCallee[mi.inst.a].callee == NONE) {
 						continue;
 					}
 					if (out_->callees[mi.inst.a].kind != static_cast<uint8_t>(CalleeKind::Imported)) {
 						continue;
 					}
-					mi.inst.a = it->second.callee;
-					if (nir::attrsImply(it->second.attrs, nir::AttrNoUnwind)) {
+					const auto& imported = byCallee[mi.inst.a];
+					mi.inst.a = imported.callee;
+					if (nir::attrsImply(imported.attrs, nir::AttrNoUnwind)) {
 						mi.list[1 + mi.list[0]] = nir::NO_UNWIND;
 					}
 					++count;
@@ -469,23 +494,23 @@ private:
 			skip("the exporting module keeps no NIR");
 			return;
 		}
-		uint32_t root = NONE;
-		for (uint32_t f = 0; f < exporter.module->functions.size(); ++f) {
-			if (exporter.module->name(exporter.module->functions[f].nameId) == functionName &&
-			    exporter.module->functions[f].visibility == static_cast<uint8_t>(nir::Visibility::Exported)) {
-				root = f;
-			}
+		auto& index = exporters_[exporter.module.get()];
+		if (!index.index) {
+			index.module = exporter.module; // (kept: the index has views of its names)
+			index.index = std::make_unique<ExporterIndex>(*exporter.module);
 		}
-		if (root == NONE) {
+		const auto found = index.index->exported.find(functionName);
+		if (found == index.index->exported.end()) {
 			skip("the exporter has no such export");
 			return;
 		}
+		const uint32_t root = found->second;
 		if (exporter.module->functions[root].instCount > config_.maxInsts) {
 			skip("too large (" + std::to_string(exporter.module->functions[root].instCount) +
 			     " instructions, ir.inline.maxInsts " + std::to_string(config_.maxInsts) + ")");
 			return;
 		}
-		Transplant transplant(*exporter.module, moduleName, *out_, functions_);
+		Transplant transplant(*exporter.module, *index.index, moduleName, *out_, functions_, taken_);
 		std::string why;
 		if (!transplant.plan(root, config_.maxInsts, why)) {
 			skip(why);
@@ -504,7 +529,7 @@ private:
 		if (g == f || recursive_[g]) {
 			return "recursive";
 		}
-		if (withAttributes_.count(g) != 0) {
+		if (g < withAttributes_.size() && withAttributes_[g]) {
 			return "the callee has function attributes";
 		}
 		if (sizes_[g] > config_.maxInsts) {
@@ -736,7 +761,13 @@ private:
 	std::vector<MutableFunction> functions_;
 	std::vector<size_t> sizes_; // instructions per function, with what was inlined into it
 	std::vector<char> recursive_;
-	std::set<uint32_t> withAttributes_;
+	std::vector<char> withAttributes_; // per function of the module as it came
+	struct KnownExporter {
+		std::shared_ptr<const nir::Module> module;
+		std::unique_ptr<ExporterIndex> index;
+	};
+	std::unordered_map<const nir::Module*, KnownExporter> exporters_;
+	std::unordered_set<std::string> taken_; // the names of the functions, once a body is copied from another module
 	size_t notes_ = 0;
 	bool hasLocations_ = false;
 	bool hasRegions_ = false;
