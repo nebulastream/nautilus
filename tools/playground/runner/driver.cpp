@@ -25,8 +25,10 @@ namespace {
 struct DriverArgs {
 	std::string backend = "mlir";
 	std::string outDir = "/out";
+	bool enableInlining = false;
 	bool enableLICM = false;
 	bool enableStrengthReduction = false;
+	bool enableVectorization = false;
 	bool enableDwarf = false;
 	int maxPipelineIterations = 4;
 	// Pass selection of the MLIR backend: MLIR pass pipeline run before the
@@ -44,10 +46,14 @@ DriverArgs parseArgs(int argc, char** argv) {
 			args.backend = arg.substr(10);
 		} else if (arg.starts_with("--out=")) {
 			args.outDir = arg.substr(6);
+		} else if (arg == "--enable-inlining") {
+			args.enableInlining = true;
 		} else if (arg == "--enable-licm") {
 			args.enableLICM = true;
 		} else if (arg == "--enable-strength-reduction") {
 			args.enableStrengthReduction = true;
+		} else if (arg == "--enable-vectorization") {
+			args.enableVectorization = true;
 		} else if (arg == "--enable-dwarf") {
 			args.enableDwarf = true;
 		} else if (arg.starts_with("--mlir-passes=")) {
@@ -99,33 +105,40 @@ std::vector<playground::StatEntry> encodeStatistics(const nautilus::compiler::Co
 int main(int argc, char** argv) {
 	const auto args = parseArgs(argc, argv);
 
+	// A pinned backend compiles in a single tier, synchronously: no promotion in
+	// the background and no second dump directory of a tier-1 compile.
 	nautilus::engine::Options options;
 	const bool gpu = args.backend == "cuda" || args.backend == "metal";
 	if (gpu) {
 		// The kernels go to the device, and the function that launches them to a CPU backend.
 		options.setOption("gpu.device", args.backend);
 		options.setOption("engine.backend", std::string("cpp"));
-	// A pinned backend compiles in a single tier, synchronously: no promotion in
-	// the background and no second dump directory of a tier-1 compile.
 	} else {
 		options.setOption("engine.backend", args.backend);
+		// Kernels of the GPU plugin run on the host then, so a module with kernels
+		// compiles for the CPU backends too: the runner has no GPU to choose.
+		options.setOption("gpu.device", std::string("cpu"));
 	}
 	// Every stage, and the module after each optional pass that changed it.
 	options.setOption("dump.all", true);
 	options.setOption("dump.graph", true);
 	options.setOption("dump.graph.type", std::string("mermaid"));
-		// Kernels of the GPU plugin run on the host then, so a module with kernels
-		// compiles for the CPU backends too: the runner has no GPU to choose.
-		options.setOption("gpu.device", std::string("cpu"));
 	options.setOption("ir.maxPipelineIterations", args.maxPipelineIterations);
 	// For cuda and metal the plugin stops after generating the device source,
 	// which is all the playground needs to display.
 	options.setOption("gpu.codegenOnly", true);
+	if (args.enableInlining) {
+		options.setOption("ir.inline", true);
+	}
 	if (args.enableLICM) {
 		options.setOption("ir.enableLICM", true);
 	}
 	if (args.enableStrengthReduction) {
 		options.setOption("ir.enableStrengthReduction", true);
+	}
+	if (args.enableVectorization) {
+		// The pass of the SIMD plugin; only mlir and asmjit have vector instructions.
+		options.setOption("simd.vectorize", true);
 	}
 	if (args.enableDwarf) {
 		// Only consumed by the MLIR backend; harmless (ignored) on the others.

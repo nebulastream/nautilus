@@ -7,9 +7,10 @@ write a Nautilus module (real `val<T>` C++ code with multiple functions), hit
 - the **traced NIR** (pre-SSA), recorded while the functions run once,
 - the **NIR after the conversion to SSA**, which already folds constants and
   branches and removes duplicates and dead code,
-- the NIR **after each optimization pass** that changed the module. No pass
-  runs by default; loop-invariant code motion and strength reduction are
-  opt-in,
+- the NIR **after each optimization pass** that changed the module. Inlining,
+  loop-invariant code motion, strength reduction and the loop vectorizer of
+  the SIMD plugin are opt-in; the plugins run passes of their own on modules
+  that use them,
 - the NIR **after legalization**, if the module has extension operations the
   backend lowers,
 - an interactive **control-flow graph** for any NIR stage, landing pads

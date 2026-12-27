@@ -118,10 +118,14 @@ def run_job(source: str, backend: str, options: dict) -> dict:
         "PG_OPT_LEVEL": "-O0",
         "PG_BACKEND": backend,
     }
+    if options.get("enableInlining"):
+        env["PG_ENABLE_INLINING"] = "1"
     if options.get("enableLICM"):
         env["PG_ENABLE_LICM"] = "1"
     if options.get("enableStrengthReduction"):
         env["PG_ENABLE_STRENGTH_REDUCTION"] = "1"
+    if options.get("enableVectorization"):
+        env["PG_ENABLE_VECTORIZATION"] = "1"
     if options.get("enableDwarf"):
         env["PG_ENABLE_DWARF"] = "1"
     for key, var in (("mlirPassPipeline", "PG_MLIR_PASSES"), ("llvmPassPipeline", "PG_LLVM_PASSES")):

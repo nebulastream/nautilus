@@ -2,8 +2,11 @@ export const BACKENDS = ['mlir', 'cpp', 'tbc', 'asmjit', 'cuda', 'metal'] as con
 export type Backend = (typeof BACKENDS)[number];
 
 export interface CompileOptions {
+	enableInlining?: boolean;
 	enableLICM?: boolean;
 	enableStrengthReduction?: boolean;
+	/** The loop vectorizer of the SIMD plugin (`simd.vectorize`); acts on the mlir and asmjit backends. */
+	enableVectorization?: boolean;
 	enableDwarf?: boolean;
 	maxPipelineIterations?: number;
 	/** MLIR backend: MLIR pass pipeline run before the lowering to the LLVM dialect (`mlir-opt` syntax). */
@@ -11,6 +14,17 @@ export interface CompileOptions {
 	/** MLIR backend: LLVM pass pipeline (`opt -passes=` syntax); replaces the fixed -O3. */
 	llvmPassPipeline?: string;
 }
+
+/** The names of `CompileOptions` that select passes or debug output, as `/api/meta` lists them. */
+export const PASS_OPTIONS = [
+	'enableInlining',
+	'enableLICM',
+	'enableStrengthReduction',
+	'enableVectorization',
+	'enableDwarf',
+	'mlirPassPipeline',
+	'llvmPassPipeline',
+] as const satisfies ReadonlyArray<keyof CompileOptions>;
 
 /**
  * Characters a pass pipeline may contain. No `/`, quotes or `$`: a pass option

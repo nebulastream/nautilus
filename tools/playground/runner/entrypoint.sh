@@ -84,8 +84,10 @@ timeout -k 5 "$PG_LINK_TIMEOUT" clang++-21 -fuse-ld=lld \
 # Positional parameters instead of a flag string: the pass pipelines contain
 # `<`, `>`, `(`, `)` and `{`, which must reach the driver as single arguments.
 set -- "--backend=$PG_BACKEND" "--out=/out"
+[ "${PG_ENABLE_INLINING:-0}" = "1" ] && set -- "$@" --enable-inlining
 [ "${PG_ENABLE_LICM:-0}" = "1" ] && set -- "$@" --enable-licm
 [ "${PG_ENABLE_STRENGTH_REDUCTION:-0}" = "1" ] && set -- "$@" --enable-strength-reduction
+[ "${PG_ENABLE_VECTORIZATION:-0}" = "1" ] && set -- "$@" --enable-vectorization
 [ "${PG_ENABLE_DWARF:-0}" = "1" ] && set -- "$@" --enable-dwarf
 [ -n "${PG_MAX_ITERATIONS:-}" ] && set -- "$@" "--max-iterations=$PG_MAX_ITERATIONS"
 [ -n "${PG_MLIR_PASSES:-}" ] && set -- "$@" "--mlir-passes=$PG_MLIR_PASSES"

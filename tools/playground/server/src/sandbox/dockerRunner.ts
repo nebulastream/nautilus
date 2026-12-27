@@ -30,11 +30,17 @@ export interface SandboxJob {
 /** Runs a compile of the web UI: the environment is the options of the driver. */
 export function runInSandbox(jobId: string, source: string, backend: Backend, options: CompileOptions): Promise<SandboxOutcome> {
 	const env: Record<string, string> = { PG_BACKEND: backend };
+	if (options.enableInlining) {
+		env.PG_ENABLE_INLINING = '1';
+	}
 	if (options.enableLICM) {
 		env.PG_ENABLE_LICM = '1';
 	}
 	if (options.enableStrengthReduction) {
 		env.PG_ENABLE_STRENGTH_REDUCTION = '1';
+	}
+	if (options.enableVectorization) {
+		env.PG_ENABLE_VECTORIZATION = '1';
 	}
 	if (options.enableDwarf) {
 		env.PG_ENABLE_DWARF = '1';

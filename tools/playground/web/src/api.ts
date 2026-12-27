@@ -6,8 +6,11 @@ export const BACKENDS = ['mlir', 'cpp', 'tbc', 'asmjit', 'cuda', 'metal'] as con
 export type Backend = (typeof BACKENDS)[number];
 
 export interface CompileOptions {
+	enableInlining?: boolean;
 	enableLICM?: boolean;
 	enableStrengthReduction?: boolean;
+	/** The loop vectorizer of the SIMD plugin (`simd.vectorize`); acts on the mlir and asmjit backends. */
+	enableVectorization?: boolean;
 	enableDwarf?: boolean;
 	maxPipelineIterations?: number;
 	/** MLIR backend: which MLIR passes run before lowering (edited in the pass dialog). */

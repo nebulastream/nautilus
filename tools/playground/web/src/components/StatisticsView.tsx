@@ -33,7 +33,12 @@ function formatValue(entry: StatEntry): string {
 	if (entry.type === 'counter' && typeof entry.value === 'number') {
 		return isByteKey(entry.key) ? formatBytes(entry.value) : entry.value.toLocaleString('en-US');
 	}
-	return String(entry.value);
+	return String(entry.value).trimEnd();
+}
+
+/** The passes report their decisions as text, one line each. */
+function isMultiline(entry: StatEntry): boolean {
+	return entry.type === 'text' && String(entry.value).includes('\n');
 }
 
 interface StatGroup {
@@ -85,7 +90,7 @@ export function StatisticsView({ statistics }: { statistics: StatEntry[] }) {
 									<td className="stats-key" title={entry.key}>
 										{entry.subkey}
 									</td>
-									<td className="stats-value">{formatValue(entry)}</td>
+									<td className={isMultiline(entry) ? 'stats-value stats-text' : 'stats-value'}>{formatValue(entry)}</td>
 								</tr>
 							))}
 						</tbody>

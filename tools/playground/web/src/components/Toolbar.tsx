@@ -189,6 +189,13 @@ export function Toolbar({
 						<Checkbox
 							size="xs"
 							mb={6}
+							label="Inlining"
+							checked={options.enableInlining ?? false}
+							onChange={(e) => onOptionsChange({ ...options, enableInlining: e.currentTarget.checked })}
+						/>
+						<Checkbox
+							size="xs"
+							mb={6}
 							label="Loop-invariant code motion"
 							checked={options.enableLICM ?? false}
 							onChange={(e) => onOptionsChange({ ...options, enableLICM: e.currentTarget.checked })}
@@ -200,6 +207,21 @@ export function Toolbar({
 							checked={options.enableStrengthReduction ?? false}
 							onChange={(e) => onOptionsChange({ ...options, enableStrengthReduction: e.currentTarget.checked })}
 						/>
+						<Tooltip
+							label="Loop vectorizer of the SIMD plugin (simd.vectorize). MLIR and AsmJit backends only."
+							maw={280}
+							multiline
+							withArrow
+							disabled={backend === 'mlir' || backend === 'asmjit'}
+						>
+							<Checkbox
+								size="xs"
+								mb={6}
+								label="Loop vectorization"
+								checked={options.enableVectorization ?? false}
+								onChange={(e) => onOptionsChange({ ...options, enableVectorization: e.currentTarget.checked })}
+							/>
+						</Tooltip>
 						<Divider my={8} />
 						<Text size="xs" c="dimmed" mb={8}>
 							Debug info

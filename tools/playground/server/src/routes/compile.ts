@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { BACKENDS, PASS_PIPELINE_MAX_LENGTH, PASS_PIPELINE_PATTERN } from '../types.js';
+import { BACKENDS, PASS_OPTIONS, PASS_PIPELINE_MAX_LENGTH, PASS_PIPELINE_PATTERN } from '../types.js';
 import { allowRequest } from '../rateLimit.js';
 import { cachedResult, cacheKeyFor, getJob, QueueFullError, submitJob, subscribe } from '../jobs/queue.js';
 import type { Example } from '../examples/index.js';
@@ -11,8 +11,10 @@ const compileSchema = z.object({
 	backend: z.enum(BACKENDS),
 	options: z
 		.object({
+			enableInlining: z.boolean().optional(),
 			enableLICM: z.boolean().optional(),
 			enableStrengthReduction: z.boolean().optional(),
+			enableVectorization: z.boolean().optional(),
 			enableDwarf: z.boolean().optional(),
 			maxPipelineIterations: z.number().int().min(1).max(8).optional(),
 			mlirPassPipeline: z.string().max(PASS_PIPELINE_MAX_LENGTH).regex(PASS_PIPELINE_PATTERN, 'invalid MLIR pass pipeline').optional(),
@@ -94,7 +96,7 @@ export function registerRoutes(app: FastifyInstance, examples: Example[]): void 
 
 	app.get('/api/meta', async () => ({
 		backends: BACKENDS,
-		passOptions: ['enableLICM', 'enableStrengthReduction', 'enableDwarf', 'mlirPassPipeline', 'llvmPassPipeline'],
+		passOptions: PASS_OPTIONS,
 		limits: {
 			sourceMaxBytes: config.sourceMaxBytes,
 			maxPipelineIterations: 8,

@@ -311,6 +311,12 @@ body,
 	white-space: nowrap;
 }
 
+/* The decisions of the passes: one line per function or loop. */
+.stats-value.stats-text {
+	text-align: left;
+	white-space: pre-wrap;
+}
+
 .stats-empty {
 	padding: 26px;
 	color: var(--text-600);
