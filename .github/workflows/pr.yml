@@ -825,7 +825,8 @@ jobs:
             ./build/plugins/$plugin/test/nautilus-$plugin-tests "[program]" -c llvm-ir || status=1
           done
           ./build/plugins/simd/test/nautilus-simd-llvm-ir-test || status=1
-          ./build/plugins/inlining/test/nautilus-inlining-llvm-ir-test || status=1
+          # (by ctest, which accepts that the tests skip themselves where the inlining pass does not support this Clang)
+          ctest --test-dir build/plugins/inlining/test --output-on-failure -R "Inlining LLVM IR" --no-tests=error || status=1
           exit $status
       - name: upload mismatched LLVM IR
         if: failure()
