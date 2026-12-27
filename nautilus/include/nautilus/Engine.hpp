@@ -68,7 +68,7 @@ std::function<void()> createFunctionWrapper(std::index_sequence<Indices...>,
 
 template <typename R, typename... FunctionArguments>
 std::function<void()> createFunctionWrapper(std::function<R(FunctionArguments...)> func) {
-	return createFunctionWrapper(std::make_index_sequence<sizeof...(FunctionArguments)> {}, func);
+	return createFunctionWrapper(std::make_index_sequence<sizeof...(FunctionArguments)> {}, std::move(func));
 }
 
 // Optimized overload for raw function pointers - avoids std::function wrapper overhead

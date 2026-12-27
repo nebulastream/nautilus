@@ -31,7 +31,7 @@ using nautilus::engine::sub;
 // Returns true if the Clang inlining pass plugin actually ran over the test
 // binary at compile time and populated the registry with bitcode for the
 // annotated helpers. On hosts where the pass is unsupported (e.g. non-Clang,
-// Clang version outside the supported range, ARM), this returns false and
+// Clang version outside the supported range), this returns false and
 // the tests skip.
 static bool inliningPassActive() {
 	return InlineFunctionRegistry::instance().containsFunctionBitcode(reinterpret_cast<void*>(&add));

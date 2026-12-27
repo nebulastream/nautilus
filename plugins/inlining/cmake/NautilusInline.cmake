@@ -25,21 +25,12 @@ function(_detect_inlining_support result_var)
     endif ()
 
     # Check clang version
-    # Inlining is supported for clang 19 through 21.
+    # Inlining is supported for clang 19 through 22.
     # The LLVM pass API can change between major versions, so new versions should be validated before adding them here.
     if (NOT (CMAKE_CXX_COMPILER_ID MATCHES "Clang"
             AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "19.0.0"
-            AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "22"))
+            AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "23"))
         message(WARNING "Nautilus function inlining is not supported for the active compiler version and will not be applied. You can safely ignore this warning.")
-        set(${result_var} FALSE PARENT_SCOPE)
-        return()
-    endif ()
-
-    # Disable inlining for ARM
-    # There are unfixed issues where either LLVM or the JIT compiler introduces additional, unhandled components to the IR on ARM
-    string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" SYSTEM_PROCESSOR)
-    if (SYSTEM_PROCESSOR MATCHES "arm" OR SYSTEM_PROCESSOR MATCHES "aarch64")
-        message(WARNING "Nautilus function inlining is not supported on ARM and will not be applied. You can safely ignore this warning.")
         set(${result_var} FALSE PARENT_SCOPE)
         return()
     endif ()
@@ -82,6 +73,6 @@ function(nautilus_inline target)
             message(WARNING "nautilus_inline(${target}) called but the InliningPass target is not available. Enable both ENABLE_INLINING_PLUGIN (top-level) and ENABLE_INLINING_PASS (plugin-local) to build it. Skipping.")
         endif ()
     else ()
-        message(WARNING "Function inlining requires clang 19-21 during compilation.")
+        message(WARNING "Function inlining requires clang 19-22 during compilation.")
     endif ()
 endfunction()

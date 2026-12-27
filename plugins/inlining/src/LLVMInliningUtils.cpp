@@ -12,6 +12,23 @@
 #include <llvm/Support/FileCollector.h>
 #include <llvm/Transforms/Utils/Cloning.h>
 
+namespace {
+void dropTargetFeature(llvm::Function& func, llvm::StringRef feature) {
+	if (!func.hasFnAttribute("target-features")) {
+		return;
+	}
+	llvm::SmallVector<llvm::StringRef> features;
+	func.getFnAttribute("target-features").getValueAsString().split(features, ',', -1, false);
+	std::string kept;
+	for (auto f : features) {
+		if (f != feature) {
+			kept += (kept.empty() ? "" : ",") + f.str();
+		}
+	}
+	func.addFnAttr("target-features", kept);
+}
+} // namespace
+
 namespace nautilus::compiler::mlir {
 
 void* hexToPtr(const llvm::StringRef& hexString) {
@@ -193,6 +210,13 @@ void inlineFunctions(llvm::Module& moduleToOptimize) {
 			// suppress some warnings
 			inlineModule->setTargetTriple(moduleToOptimize.getTargetTriple());
 			inlineModule->setDataLayout(moduleToOptimize.getDataLayout().getStringRepresentation());
+
+			// On aarch64 Linux clang compiles with -moutline-atomics, which makes the backend lower atomics to calls
+			// into libgcc helpers (e.g. __aarch64_ldadd8_acq_rel). Those are hidden symbols the JIT cannot resolve,
+			// and the extra feature also blocks inlining into JIT functions. Let the JIT target emit inline atomics.
+			for (auto& func : *inlineModule) {
+				dropTargetFeature(func, "+outline-atomics");
+			}
 
 			if (moduleToOptimize.getFunction(inlinableFunctionFName) != nullptr) {
 				// Should not happen if fixFunctionNameConflicts did its job,
