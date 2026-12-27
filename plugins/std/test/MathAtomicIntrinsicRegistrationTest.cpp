@@ -4,6 +4,7 @@
 #include <catch2/matchers/catch_matchers_vector.hpp>
 #include <cmath>
 #include <nautilus/Engine.hpp>
+#include <nautilus/config.hpp>
 #include <nautilus/link/ModuleRegistry.hpp>
 #include <nautilus/nir/Module.hpp>
 #include <nautilus/std/cmath.h>
@@ -43,6 +44,8 @@ TEST_CASE("the math intrinsics are registered without a backend", "[std][intrins
 	CHECK(registry.findIntrinsic("std.abs_i64").has_value());
 }
 
+// without tracing a function is interpreted and has no NIR whose callees could be looked at
+#ifdef ENABLE_TRACING
 namespace {
 
 /// The names of the registered intrinsics whose fallback `function`, compiled alone, calls.
@@ -82,6 +85,8 @@ TEST_CASE("the float wrappers of the registered math functions call the register
 	CHECK_THAT(intrinsicsCalledBy(+[](val<float> x) { return rintf(x); }), VectorContains(std::string("std.rint_f32")));
 	CHECK_THAT(intrinsicsCalledBy(+[](val<float> x) { return sin(x); }), VectorContains(std::string("std.sin_f32")));
 }
+
+#endif
 
 TEST_CASE("the atomic intrinsics are registered and conservative", "[std][intrinsic]") {
 	auto& registry = ext::ExtensionRegistry::instance();
