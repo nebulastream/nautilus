@@ -6,7 +6,8 @@
 // A scheme describes one dataset: how its bench names parse, which phases the
 // views show and in what order, and the route prefix its views live under. The
 // views take everything dataset-specific from the model, so the tracing
-// benchmark and the NebulaStream benchmark share them.
+// benchmark and the NebulaStream benchmark share them. Each benchmark has one
+// dataset per branch that records a history: main and nautilus-0.4.
 
 import { parse, PHASE_ORDER, PHASE_LABELS } from './parser.js';
 import { parseNes, nesWorkloadRank, NES_PHASE_ORDER, NES_PHASE_LABELS } from './nes-parser.js';
@@ -14,6 +15,7 @@ import { toNs } from './format.js';
 
 export const TRACING_SCHEME = {
 	title: 'Nautilus',
+	branch: 'main',
 	parse,
 	phaseOrder: PHASE_ORDER,
 	phaseLabels: PHASE_LABELS,
@@ -24,10 +26,15 @@ export const TRACING_SCHEME = {
 	defaultLog: false,
 	workloadRank: () => 0,
 	passBreakdown: false,
+	// Benches carry catch2's standard deviation rather than a description.
+	hasRange: true,
 };
+
+export const TRACING_04_SCHEME = { ...TRACING_SCHEME, title: 'Nautilus 0.4', branch: 'nautilus-0.4', prefix: '0.4/' };
 
 export const NES_SCHEME = {
 	title: 'NebulaStream',
+	branch: 'main',
 	parse: parseNes,
 	phaseOrder: NES_PHASE_ORDER,
 	phaseLabels: NES_PHASE_LABELS,
@@ -43,6 +50,14 @@ export const NES_SCHEME = {
 	workloadRank: nesWorkloadRank,
 	// Query compilation metrics carry a per-pass breakdown (views/passes.js).
 	passBreakdown: true,
+	hasRange: false,
+};
+
+export const NES_04_SCHEME = {
+	...NES_SCHEME,
+	title: 'NebulaStream on 0.4',
+	branch: 'nautilus-0.4',
+	prefix: 'nes-0.4/',
 };
 
 export function buildModel(data, scheme = TRACING_SCHEME) {

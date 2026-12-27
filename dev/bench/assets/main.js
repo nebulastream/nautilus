@@ -6,8 +6,9 @@
 //   #/nes/trends/<phase>?w=<measurement>&hide=<configurations>&log=1
 //   #/nes/run/<sha>   #/nes/runs    #/nes/compare/<baseSha>..<targetSha>
 //   #/nes/passes?run=<sha>&hide=<configurations>&ms=1
+// The histories of nautilus-0.4 have the same views under #/0.4/ and #/nes-0.4/.
 
-import { buildModel, TRACING_SCHEME, NES_SCHEME } from './model.js';
+import { buildModel, TRACING_SCHEME, TRACING_04_SCHEME, NES_SCHEME, NES_04_SCHEME } from './model.js';
 import { renderTrends } from './views/trends.js';
 import { renderRun, renderRunList } from './views/run.js';
 import { renderCompare } from './views/compare.js';
@@ -16,14 +17,19 @@ import { renderPasses } from './views/passes.js';
 const content = document.getElementById('content');
 const sidebar = document.getElementById('sidebar');
 
-// The NebulaStream benchmark (.github/nebulastream) is published by
-// github-action-benchmark next to this page's directory, in dev/nebulastream.
-// Its data.js assigns the same global as ours, so it is fetched and parsed
-// rather than loaded as a script. fetch-data.sh writes the local copy.
-const NES_DATA_URLS = ['../nebulastream/data.js', './nebulastream-data.js'];
+// github-action-benchmark publishes the other datasets next to this page's
+// directory: the tracing benchmark of nautilus-0.4 in dev/bench-0.4, and the
+// NebulaStream benchmark (.github/nebulastream) of both branches. Each data.js
+// assigns the same global as ours, so they are fetched and parsed rather than
+// loaded as scripts. The second location is the local copy fetch-data.sh writes.
+const DATASETS = [
+	{ scheme: TRACING_04_SCHEME, urls: ['../bench-0.4/data.js', './data-0.4.js'] },
+	{ scheme: NES_SCHEME, urls: ['../nebulastream/data.js', './nebulastream-data.js'] },
+	{ scheme: NES_04_SCHEME, urls: ['../nebulastream-0.4/data.js', './nebulastream-data-0.4.js'] },
+];
 
-async function loadNesData() {
-	for (const url of NES_DATA_URLS) {
+async function loadData(urls) {
+	for (const url of urls) {
 		try {
 			const response = await fetch(url);
 			if (!response.ok) {
@@ -32,7 +38,7 @@ async function loadNesData() {
 			const text = await response.text();
 			return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
 		} catch {
-			// Try the next location; a page without NebulaStream data still works.
+			// Try the next location; a page without this dataset still works.
 		}
 	}
 	return null;
@@ -222,17 +228,15 @@ function route() {
 }
 
 async function main() {
-	if (window.BENCHMARK_DATA) {
-		const tracing = buildModel(window.BENCHMARK_DATA, TRACING_SCHEME);
-		if (tracing.runs.length > 0) {
-			models.push(tracing);
-		}
-	}
-	const nesData = await loadNesData();
-	if (nesData) {
-		const nes = buildModel(nesData, NES_SCHEME);
-		if (nes.runs.length > 0) {
-			models.push(nes);
+	const others = await Promise.all(DATASETS.map(({ urls }) => loadData(urls)));
+	const loaded = [
+		[window.BENCHMARK_DATA, TRACING_SCHEME],
+		...DATASETS.map(({ scheme }, i) => [others[i], scheme]),
+	];
+	for (const [data, scheme] of loaded) {
+		const model = data ? buildModel(data, scheme) : null;
+		if (model && model.runs.length > 0) {
+			models.push(model);
 		}
 	}
 	if (models.length === 0) {
