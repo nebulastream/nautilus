@@ -1043,33 +1043,30 @@ private:
 			}
 			insts.erase(insts.begin() + kept, insts.begin() + static_cast<ptrdiff_t>(flags.size()));
 		}
+		std::vector<uint32_t> words;
 		for (auto& block : fn_.blocks) {
 			auto& term = block.terminator();
 			if (opOf(term) != Op::Br && opOf(term) != Op::CondBr) {
 				continue;
 			}
 			// the list again without the arguments that went; the words between the arguments of the edges stay
-			const MInst before = term;
-			const auto& old = before.list;
-			term.list.clear();
+			const auto& old = term.list;
+			words.clear();
 			size_t copied = 0;
-			forEachEdge(before, [&](uint32_t uid, size_t first, uint32_t count) {
+			forEachEdge(term, [&](uint32_t uid, size_t first, uint32_t count) {
 				const auto& flags = drop[index[uid]];
-				for (; copied < first; ++copied) {
-					term.list.push_back(old[copied]);
-				}
-				const size_t countAt = term.list.size() - 1;
+				words.insert(words.end(), old.begin() + copied, old.begin() + first);
+				const size_t countAt = words.size() - 1;
 				for (size_t j = 0; j < count; ++j) {
 					if (j >= flags.size() || !flags[j]) {
-						term.list.push_back(old[first + j]);
+						words.push_back(old[first + j]);
 					}
 				}
-				term.list[countAt] = static_cast<uint32_t>(term.list.size() - 1 - countAt);
+				words[countAt] = static_cast<uint32_t>(words.size() - 1 - countAt);
 				copied = first + count;
 			});
-			for (; copied < old.size(); ++copied) {
-				term.list.push_back(old[copied]);
-			}
+			words.insert(words.end(), old.begin() + copied, old.end());
+			term.list.assign(words.begin(), words.end());
 		}
 	}
 
