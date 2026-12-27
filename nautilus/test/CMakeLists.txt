@@ -166,6 +166,11 @@ if (ENABLE_TBC_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT (ENABLE_ADDRES
             ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:nautilus-no-executable-memory>")
 endif ()
 
+# The legs of CI that build nautilus-nir-run alone need the library for the tests above and below.
+if (TARGET nautilus-no-executable-memory AND TARGET nautilus-nir-run)
+    add_dependencies(nautilus-nir-run nautilus-no-executable-memory)
+endif ()
+
 # The backends that have nothing but native code where the system refuses executable memory: the compilation fails and
 # says so, or the first call does (mlir makes the code then; it called an address that was none).
 if (TARGET nautilus-no-executable-memory AND TARGET nautilus-nir-run)
