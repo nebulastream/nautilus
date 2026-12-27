@@ -871,6 +871,55 @@ TEST_CASE("C API: mistakes with a type of a plugin", "[c-api][ir]") {
 	}
 }
 
+// A value of a plugin's type without a C ABI cannot be handed to code that the module does not contain: a native
+// function, a function behind a pointer, or whoever gets the address of a function that takes one.
+TEST_CASE("C API: a value of a type of a plugin does not leave the module by value", "[c-api][ir]") {
+	const auto pair = nautilus_ir_extension_type(str("captest.pair"));
+	struct Case {
+		const char* name;
+		std::function<void(const IrModule&)> build;
+	};
+	const std::vector<Case> cases = {
+	    {"a native function",
+	     [&](const IrModule& m) {
+		     const auto target = symbol(sumPair);
+		     const auto callee =
+		         nautilus_ir_callee_native(m.get(), &target, nullptr, I64, &pair, 1, NAUTILUS_IR_ATTR_NO_UNWIND);
+		     const auto b = add(m, "f", I64, {PTR});
+		     const auto value = nautilus_ir_build_load(b, pair, param(b, 0));
+		     nautilus_ir_build_ret(b, nautilus_ir_build_call(b, callee, &value, 1, NautilusIrBlock {}));
+	     }},
+	    {"an indirect call",
+	     [&](const IrModule& m) {
+		     const auto callee =
+		         nautilus_ir_callee_native(m.get(), nullptr, nullptr, I64, &pair, 1, NAUTILUS_IR_ATTR_NO_UNWIND);
+		     const auto b = add(m, "f", I64, {PTR, PTR});
+		     const auto value = nautilus_ir_build_load(b, pair, param(b, 0));
+		     nautilus_ir_build_ret(
+		         b, nautilus_ir_build_call_indirect(b, callee, param(b, 1), &value, 1, NautilusIrBlock {}));
+	     }},
+	    {"the address of a function",
+	     [&](const IrModule& m) {
+		     const auto inner = add(m, "inner", pair, {pair}, NAUTILUS_IR_ATTR_NO_UNWIND, NAUTILUS_LINKAGE_INTERNAL);
+		     nautilus_ir_build_ret(inner, param(inner, 0));
+		     const auto b = add(m, "f", PTR, {});
+		     nautilus_ir_build_ret(b,
+		                           nautilus_ir_build_function_address(b, nautilus_ir_callee_internal(m.get(), inner)));
+	     }},
+	};
+	for (const auto& c : cases) {
+		CAPTURE(c.name);
+		const IrModule module(nautilus_ir_module_create());
+		c.build(module);
+		// the verifier stops it, so no backend has to refuse it while lowering
+		CHECK(nautilus_ir_module_finish(module.get()) == NAUTILUS_ERROR_VERIFICATION_FAILED);
+		CHECK(diagnostic() == "NIR-V035");
+		CHECK(lastError().find("a type without a C ABI") != std::string::npos);
+		const Engine engine(nautilus_engine_create(nullptr));
+		CHECK(nautilus_ir_compile(engine.get(), module.get(), nullptr) == nullptr);
+	}
+}
+
 TEST_CASE("C API: names, bindings and other modules at the SSA level", "[c-api][ir]") {
 	int64_t factor = 5;
 	const Options options(nautilus_options_create());
