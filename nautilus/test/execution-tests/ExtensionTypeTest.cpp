@@ -155,6 +155,18 @@ struct Plugin {
 		};
 		registry.registerOp(op);
 
+		// what no backend here can compile: an operation of other targets, and an expansion that is wrong
+		op.name = "exttest.gpu_only";
+		op.sig = {1, TypeId::I64, 255, {TypeId::I64}};
+		op.expand = nullptr;
+		op.targets = 1u << 31;
+		registry.registerOp(op);
+		op.name = "exttest.no_result";
+		op.targets = 0;
+		op.expand = [](ext::ExpandContext&) {
+		};
+		registry.registerOp(op);
+
 		ext::registerIntrinsicFor(
 		    "exttest.quad_div", &quadCheckedDivide,
 		    {nir::makeTypeWord(quadType), nir::makeTypeWord(quadType), nir::makeTypeWord(TypeId::I64)});
@@ -498,6 +510,46 @@ func export @f : (ptr) -> i64 {
 		CHECK(legal != quads);
 		CHECK(passes::supportsExtensions(*legal, target));
 	}
+}
+
+TEST_CASE("extension types: what cannot be legalized is an error that names it", "[extension]") {
+	// the verifier rejects most of these too: the pass does not rely on it having run
+	const auto problem = [](const std::string& text) {
+		const auto parsed = nir::parse("nir 1.0\n" + text);
+		INFO((parsed.error ? parsed.error->str() : std::string()));
+		REQUIRE(parsed.module);
+		try {
+			(void) passes::legalizedFor(std::make_shared<const nir::Module>(*parsed.module), {});
+		} catch (const passes::UnsupportedExtension& e) {
+			return std::string(e.what());
+		}
+		return std::string("no error");
+	};
+	using Catch::Matchers::ContainsSubstring;
+	CHECK_THAT(problem("func export @f : (i64) -> i64 {\n^b0(%0: i64):\n"
+	                   "  %1 = exttest.gpu_only %0 : i64\n  ret %1\n}\n"),
+	           ContainsSubstring("'exttest.gpu_only' is restricted to other targets and has no fallback"));
+	CHECK_THAT(problem("func export @f : (i64) -> i64 {\n^b0(%0: i64):\n"
+	                   "  %1 = exttest.no_result %0 : i64\n  ret %1\n}\n"),
+	           ContainsSubstring("the expansion of 'exttest.no_result' does not set its result"));
+	CHECK_THAT(problem("import #i0 = \"other\" :: \"g\" : (!exttest.quad) -> i64 attrs(noUnwind)\n"
+	                   "callee #c0 = imported #i0 : (!exttest.quad) -> i64 attrs(noUnwind)\n"
+	                   "func export @f : (i64) -> i64 {\n^b0(%0: i64):\n"
+	                   "  %1 = exttest.quad_splat %0 : !exttest.quad\n  %2 = call #c0(%1)\n  ret %2\n}\n"),
+	           ContainsSubstring("a call of an external or imported function passes a value of an extension type"));
+	CHECK_THAT(problem("callee #c0 = intrinsic exttest.quad_div : (!exttest.quad, i64) -> !exttest.quad\n"
+	                   "func export @f : () -> ptr {\n^b0:\n  %0 = exttest.quad_splat 1:i64 : !exttest.quad\n"
+	                   "  %1 = funcaddr #c0\n  ret %1\n}\n"),
+	           ContainsSubstring("the address of a function with an extension type in its signature"));
+	CHECK_THAT(problem("callee #c0 = internal @g : (!exttest.quad) -> i64 attrs(noUnwind)\n"
+	                   "func export @f : () -> ptr {\n^b0:\n  %0 = funcaddr #c0\n  ret %0\n}\n"
+	                   "func @g : (!exttest.quad) -> i64 attrs(noUnwind) {\n^b0(%0: !exttest.quad):\n"
+	                   "  %1 = exttest.quad_sum %0 : i64\n  ret %1\n}\n"),
+	           ContainsSubstring("the address of a function with an extension type in its signature"));
+	CHECK_THAT(problem("func export @f : (ptr) -> i64 {\n^b0(%0: ptr):\n"
+	                   "  %1 = exttest.quad_splat 1:i64 : !exttest.quad\n"
+	                   "  %2 = call.indirect %0(%1) : (!exttest.quad) -> i64 attrs(noUnwind)\n  ret %2\n}\n"),
+	           ContainsSubstring("an indirect call passes a value of an extension type"));
 }
 
 TEST_CASE("extension types: a backend that cannot pass one by value says so", "[extension]") {

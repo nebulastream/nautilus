@@ -10,6 +10,7 @@ namespace nautilus::ext {
 struct ExtensionRegistryTestAccess {
 	static void reset();
 	static void resetWithCore();
+	static void thaw();
 };
 
 void ExtensionRegistryTestAccess::reset() {
@@ -24,6 +25,10 @@ void ExtensionRegistryTestAccess::reset() {
 	r.byName_.clear();
 	r.byFallback_.clear();
 	r.locks_.store(0);
+}
+
+void ExtensionRegistryTestAccess::thaw() {
+	ExtensionRegistry::instance().frozen_.store(false);
 }
 
 void ExtensionRegistryTestAccess::resetWithCore() {
@@ -143,6 +148,11 @@ TEST_CASE("an invalid registration is rejected", "[registry]") {
 	REQUIRE_THROWS_AS(r.registerOp(noFallback), RegistrationError);
 	noFallback.targets = 1; // target-restricted operations may omit the fallback
 	REQUIRE_NOTHROW(r.registerOp(noFallback));
+	auto untyped = opNamed("test.untyped");
+	untyped.nativeFallback = reinterpret_cast<void*>(&nativeFallback);
+	untyped.sig.operands = 1;
+	REQUIRE_THROWS_WITH(r.registerOp(untyped),
+	                    Catch::Matchers::ContainsSubstring("'test.untyped' has to state the type of every operand"));
 	auto noFn = intrinsicNamed("test.nofn");
 	noFn.fallback = nullptr;
 	REQUIRE_THROWS_AS(r.registerIntrinsic(noFn), RegistrationError);

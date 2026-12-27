@@ -3,7 +3,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
+#include <vector>
 
 using namespace nautilus;
 
@@ -133,6 +135,17 @@ TEST_CASE("csv carries the full module id", "[profiling][report]") {
 	CHECK(report.csv().find(",5,jit,2026-09-20_11-09-32.0_#AAAAAAA,execute\n") != std::string::npos);
 }
 
+TEST_CASE("a module id without a hash is printed as it is", "[profiling][report]") {
+	const profiling::SampleReport report({{"execute", profiling::SymbolOrigin::Jit, 3, 60.0, "one"},
+	                                      {"execute", profiling::SymbolOrigin::Jit, 2, 40.0, "two#"},
+	                                      {"execute", profiling::SymbolOrigin::Host, 0, 0.0, ""}},
+	                                     5);
+	CHECK(report.sites()[0].symbol == "execute @one");
+	CHECK(report.sites()[1].symbol == "execute @two#");
+	CHECK(report.sites()[2].symbol == "execute");
+	CHECK(report.modules() == std::vector<std::string> {"one", "two#"});
+}
+
 // Flame graphs. The SVG is generated here rather than handed to flamegraph.pl,
 // so its structure is ours to get right and worth pinning.
 
@@ -197,6 +210,35 @@ TEST_CASE("a templated symbol cannot break the svg", "[profiling][flamegraph]") 
 	const auto svg = report.flameGraph();
 	CHECK(svg.find("std::vector&lt;int&gt;::push_back") != std::string::npos);
 	CHECK(svg.find("<int>") == std::string::npos);
+}
+
+TEST_CASE("every character with a meaning in xml is escaped", "[profiling][flamegraph]") {
+	const profiling::SampleReport report({{"operator&(\"a\", 'b')", profiling::SymbolOrigin::Host, 5, 100.0, ""}}, 5);
+	const auto svg = report.flameGraph("a & b");
+	CHECK(svg.find(">a &amp; b</text>") != std::string::npos);
+	CHECK(svg.find("<title>operator&amp;(&quot;a&quot;, &apos;b&apos;) -- 5 samples") != std::string::npos);
+}
+
+TEST_CASE("a flame graph drops frames too narrow to see and cuts labels", "[profiling][flamegraph]") {
+	const std::string longName(400, 'x');
+	const profiling::SampleReport report({{longName, profiling::SymbolOrigin::Host, 1'000'000, 99.99, ""},
+	                                      {"invisible", profiling::SymbolOrigin::Host, 1, 0.01, ""}},
+	                                     1'000'001);
+	const auto svg = report.flameGraph();
+	CHECK(svg.find("invisible") == std::string::npos);
+	// the tooltip has the whole name, the label what fits into 1180 pixels
+	CHECK(svg.find("<title>" + longName + " -- ") != std::string::npos);
+	CHECK(svg.find("xx..</text>") != std::string::npos);
+	CHECK(svg.find(longName + "</text>") == std::string::npos);
+}
+
+TEST_CASE("writeFlameGraph writes the document", "[profiling][flamegraph]") {
+	const nautilus::testing::TemporaryDirectory directory;
+	const auto path = directory.path() + "/flame.svg";
+	REQUIRE(makeStackedReport().writeFlameGraph(path, "written"));
+	std::ifstream file(path);
+	const std::string text {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	CHECK(text == makeStackedReport().flameGraph("written"));
 }
 
 TEST_CASE("writeFlameGraph reports an unopenable path", "[profiling][flamegraph]") {
@@ -265,4 +307,21 @@ TEST_CASE("a context window elides cold stretches", "[profiling][annotate]") {
 	CHECK(text.find("operation 3") != std::string::npos);
 	CHECK(text.find("operation 30") == std::string::npos);
 	CHECK(text.find("| ... |") != std::string::npos);
+}
+
+TEST_CASE("elided lines between two hot ones are marked", "[profiling][annotate]") {
+	const nautilus::testing::TemporaryDirectory directory;
+	const auto path = directory.path() + "/kernel.ir";
+	std::ofstream(path) << "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+	const profiling::SampleReport report({{"execute", profiling::SymbolOrigin::Jit, 4, 100.0, ""}}, {},
+	                                     {{1, 1, 25.0}, {4, 0, 0.0}, {7, 3, 75.0}}, "elsewhere", 4);
+	const auto text = report.annotateSource(path, /*context=*/1);
+	// a line without samples (4) keeps nothing around it
+	CHECK(text.find(" 25.00 |    1 | one\n"
+	                "       |    2 | two\n"
+	                "       | ... |\n"
+	                "       |    6 | six\n"
+	                " 75.00 |    7 | seven\n") != std::string::npos);
+	CHECK(text.ends_with("seven\n"));
+	CHECK(text.find("# annotation of " + path) == 0);
 }

@@ -329,6 +329,186 @@ func export @f : (i64) -> i64 {
 	REQUIRE_FALSE(r.has("#c5(7:i64)"));
 }
 
+TEST_CASE("an assumption decides the conditions that were computed before it", "[specialization][assume][pass]") {
+	const auto r = run(R"(
+func export @f : (i64, bool zext) -> i64 {
+^b0(%0: i64, %1: bool):
+  %2 = cmp.lt.s %0, 10:i64
+  %3 = cmp.gt.s %0, 20:i64
+  %4 = not %3
+  %5 = and %2, %4
+  %6 = or %3, %5
+  %7 = and %1, %3
+  %8 = or %1, %2
+  %9 = or %3, %7
+  call #c0(%2)
+  %11 = select %5, 1:i64, 0:i64
+  %12 = select %6, 2:i64, 0:i64
+  %13 = select %7, 4:i64, 0:i64
+  %14 = select %8, 8:i64, 0:i64
+  %15 = select %9, 16:i64, 0:i64
+  %16 = add %11, %12
+  %17 = add %16, %13
+  %18 = add %17, %14
+  %19 = add %18, %15
+  ret %19
+}
+)");
+	INFO(r.text);
+	REQUIRE(r.has("ret 11:i64")); // 1, 2 and 8
+	REQUIRE(r.count(Op::Select) == 0);
+
+	const auto open = run(R"(
+func export @f : (i64, bool zext) -> i64 {
+^b0(%0: i64, %1: bool):
+  %2 = cmp.lt.s %0, 10:i64
+  %3 = and %1, %2
+  %4 = not %3
+  %5 = or %1, %4
+  call #c0(%2)
+  %7 = select %3, 1:i64, 0:i64
+  %8 = select %4, 2:i64, 0:i64
+  %9 = select %5, 4:i64, 0:i64
+  %10 = add %7, %8
+  %11 = add %10, %9
+  ret %11
+}
+)");
+	INFO(open.text);
+	REQUIRE(open.count(Op::Select) == 3); // all of them depend on %1
+}
+
+TEST_CASE("an assumption about a cast says something about its operand", "[specialization][assume][pass]") {
+	const auto r = run(R"(
+func export @f : (i32, ptr, i64) -> i64 {
+^b0(%0: i32, %1: ptr, %2: i64):
+  %3 = cast.zext %0 : i64
+  call #c3(%3, 5:i64, 9:i64)
+  %5 = cmp.lt.u %0, 5:i32
+  %6 = select %5, 1:i64, 0:i64
+  %7 = cast.ptrtoint %1 : i64
+  call #c4(%7)
+  %9 = cast.ptrtoint %1 : i64
+  %10 = cmp.eq %9, 0:i64
+  %11 = select %10, 2:i64, 0:i64
+  %12 = cast.inttoptr %2 : ptr
+  call #c1(%12, 16:i32)
+  %14 = band %2, 15:i64
+  %15 = add %6, %11
+  %16 = add %15, %14
+  ret %16
+}
+)");
+	INFO(r.text);
+	REQUIRE(r.has("ret 0:i64"));
+
+	// the upper half of a truncated value stays unknown, and so does a bool behind its sign extension
+	const auto narrowed = run(R"(
+func export @f : (i64, bool zext) -> i64 {
+^b0(%0: i64, %1: bool):
+  %2 = cast.trunc %0 : i32
+  %3 = cmp.lt.s %2, 5:i32
+  call #c0(%3)
+  %5 = cmp.lt.s %0, 5:i64
+  %6 = select %5, 1:i64, 0:i64
+  %7 = cast.sext %1 : i64
+  call #c3(%7, -1:i64, -1:i64)
+  %9 = add %7, %6
+  ret %9
+}
+)");
+	INFO(narrowed.text);
+	REQUIRE(narrowed.count(Op::Cmp) == 1);
+	REQUIRE(narrowed.has("cmp.lt.s %0, 5:i64"));
+	REQUIRE(narrowed.count(Op::Cast) == 0); // the extension is -1
+}
+
+TEST_CASE("operations on assumed constants are computed, but not those that raise", "[specialization][assume][pass]") {
+	const auto r = run(R"(
+func export @f : (i64, i64, f64) -> i64 {
+^b0(%0: i64, %1: i64, %2: f64):
+  call #c2(%0, 7:i64)
+  call #c2(%1, 0:i64)
+  %5 = bnot %0
+  %6 = cast.fptosi %2 : i64
+  %7 = bnot %6
+  %8 = div.s.checked %0, %1 unwind caller
+  %9 = div %2, 3:f64
+  %10 = cast.fptosi %9 : i64
+  %11 = add %5, %7
+  %12 = add %11, %8
+  %13 = add %12, %10
+  ret %13
+}
+)");
+	INFO(r.text);
+	REQUIRE(r.count(Op::BNot) == 1);
+	REQUIRE(r.has("-8:i64")); // ~7
+	REQUIRE(r.has("div.s.checked 7:i64, 0:i64"));
+	REQUIRE(r.has("3:f64"));
+	REQUIRE(r.report.uncheckedDivs == 0);
+}
+
+TEST_CASE("nothing is less than the smallest value", "[specialization][assume][pass]") {
+	// the comparison comes first, so that it is not folded before the second assumption contradicts it
+	for (const auto& [less, largest] : {std::pair("cmp.lt.s", "9223372036854775807"), std::pair("cmp.lt.u", "-1")}) {
+		const auto r =
+		    run(std::string("\nfunc export @f : (i64, i64) -> i64 {\n^b0(%0: i64, %1: i64):\n  %2 = ") + less +
+		        " %0, %1\n  call #c2(%0, " + largest + ":i64)\n  call #c0(%2)\n  %5 = add %0, %1\n  ret %5\n}\n");
+		INFO(r.text);
+		REQUIRE(r.report.assumptions == 2);
+		REQUIRE(r.has(std::string(largest) + ":i64"));
+		REQUIRE(r.count(Op::Add) == 1); // nothing was learned about %1
+	}
+}
+
+TEST_CASE("a function that is too large is only stripped", "[specialization][assume][pass]") {
+	std::string text =
+	    "\nfunc export @f : (i64) -> i64 {\n^b0(%0: i64):\n  call #c2(%0, 7:i64)\n  %2 = add %0, 1:i64\n";
+	constexpr int additions = 200000;
+	for (int i = 2; i <= additions; ++i) {
+		text += "  %" + std::to_string(i + 1) + " = add %" + std::to_string(i) + ", 1:i64\n";
+	}
+	const auto r = run(text + "  ret %" + std::to_string(additions + 1) + "\n}\n");
+	REQUIRE(r.report.foldingRejected == 1);
+	REQUIRE(r.report.assumptions == 1);
+	REQUIRE(r.count(Op::Call) == 0);
+	REQUIRE(r.count(Op::Add) == static_cast<size_t>(additions));
+}
+
+/// A module from another process names the functions it calls. One that this process does not have is no hint, and the
+/// backend reports it.
+TEST_CASE("a call of a function that cannot be found stays", "[specialization][assume][pass]") {
+	auto parsed = nir::parse(R"(nir 1.0
+pointer #p0 = callee symbol "nautilus_test_no_such_function"
+callee #c0 = external #p0 : (i64) -> void attrs(noUnwind)
+callee #c1 = intrinsic specialization.assume_nonzero : (i64) -> void
+
+func export @f : (i64) -> i64 {
+^b0(%0: i64):
+  call #c1(%0)
+  call #c0(%0)
+  %3 = cmp.eq %0, 0:i64
+  %4 = cast.zext %3 : i64
+  ret %4
+}
+)");
+	INFO((parsed.error ? parsed.error->str() : std::string()));
+	for (const auto& d : parsed.verifierDiagnostics) {
+		UNSCOPED_INFO(d.str());
+	}
+	REQUIRE(parsed.ok());
+	specialization::AssumptionReport report;
+	const auto result = specialization::consumeAssumptions(*parsed.module, engine::Options(), report);
+	REQUIRE(result.has_value());
+	requireValid(*result);
+	const auto text = nir::print(*result);
+	INFO(text);
+	REQUIRE(report.assumptions == 1);
+	REQUIRE(text.find("call #c0(%0)") != std::string::npos);
+	REQUIRE(text.find("ret 0:i64") != std::string::npos);
+}
+
 TEST_CASE("a module without assumptions is not rewritten", "[specialization][assume][pass]") {
 	auto parsed = nir::parse(R"(nir 1.0
 func export @f : (i64) -> i64 {

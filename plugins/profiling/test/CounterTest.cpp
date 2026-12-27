@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace nautilus;
@@ -49,6 +50,26 @@ TEST_CASE("an unavailable perf subsystem degrades instead of throwing", "[profil
 		CHECK(counters.result().empty());
 		CHECK_FALSE(counters.running());
 	}
+}
+
+TEST_CASE("the shape of a set does not depend on the counters of the host", "[profiling][counters]") {
+	// a platform without perf events has no slots for threads
+	const uint16_t threads = NAUTILUS_PROFILING_SUPPORTED ? 3 : 0;
+	CHECK((profiling::CounterSet().maxThreads() > 0) == (threads > 0));
+	profiling::CounterSet counters {{"instructions"}, /*maxThreads=*/3};
+	CHECK(counters.maxThreads() == threads);
+	// what is not programmed is not listed
+	CHECK(counters.events().size() == (counters.available() ? 1 : 0));
+	{
+		const profiling::CounterSet::Scope scope {counters};
+		CHECK(counters.running() == counters.available());
+	}
+	CHECK_FALSE(counters.running());
+	CHECK(counters.perThreadResults().size() == (counters.available() ? 1 : 0));
+
+	const profiling::CounterSet moved = std::move(counters);
+	CHECK(moved.maxThreads() == threads);
+	CHECK(moved.result().empty() == !moved.available());
 }
 
 TEST_CASE("a window counts the work inside it", "[profiling][counters]") {

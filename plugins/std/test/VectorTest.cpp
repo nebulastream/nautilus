@@ -1,5 +1,6 @@
 
 #include "ProgramTest.hpp"
+#include "nautilus/control_flow.hpp"
 #include "nautilus/std/vector.h"
 #include "nautilus/val_std.hpp"
 
@@ -1217,10 +1218,343 @@ val<int32_t> vectorAtOutOfRange(val<size_t> idx) {
 PROGRAM_TEST("vector/vectorAtOutOfRange", vectorAtOutOfRange) {
 	REQUIRE(f(0) == 1);
 	REQUIRE(f(1) == 2);
-	// compiled code does not delete the vector when a call throws: val<std::vector> does not register its destructor
-	if (f.stage() == "interpreter") {
-		REQUIRE_THROWS_AS(f(5), std::out_of_range);
+	REQUIRE_THROWS_AS(f(5), std::out_of_range);
+}
+
+// --- Who deletes a vector, on the normal path and when a call throws ---
+
+namespace {
+
+/// An element that records its destruction, and with that the one of the vector it is in.
+struct Tracked {
+	int32_t id = 0;
+
+	Tracked() : Tracked(0) {
 	}
+	explicit Tracked(int32_t id) : id(id) {
+		++alive;
+	}
+	Tracked(const Tracked& other) : Tracked(other.id) {
+	}
+	Tracked& operator=(const Tracked&) = default;
+	~Tracked() {
+		--alive;
+		destroyed.push_back(id);
+	}
+
+	static inline int32_t alive = 0;
+	static inline std::vector<int32_t> destroyed;
+};
+
+using TrackedVector = std::vector<Tracked>;
+
+void throwIf(bool fails) {
+	if (fails) {
+		throw std::runtime_error("expected");
+	}
+}
+
+/// A vector with one element, which the caller owns.
+TrackedVector* newTracked(int32_t id) {
+	auto vector = std::make_unique<TrackedVector>();
+	vector->reserve(1);
+	vector->emplace_back(id);
+	return vector.release();
+}
+
+val<TrackedVector> tracked(val<int32_t> id) {
+	return val<TrackedVector>(invoke(newTracked, id));
+}
+
+val<int32_t> idOf(val<TrackedVector>& vector) {
+	return vector[val<size_t>(0)].get(&Tracked::id);
+}
+
+/// Checks that @p call destroys the vectors with these ids, each once and in this order, and leaves no other behind.
+template <typename Call>
+void checkDestroys(const std::vector<int32_t>& ids, Call call) {
+	const auto aliveBefore = Tracked::alive;
+	Tracked::destroyed.clear();
+	call();
+	CHECK(Tracked::alive == aliveBefore);
+	CHECK(Tracked::destroyed == ids);
+}
+
+val<int32_t> vectorsInReverseOrder(val<bool> fails) {
+	auto first = tracked(1);
+	auto second = tracked(2);
+	auto third = tracked(3);
+	invoke(throwIf, fails);
+	return idOf(first) * 100 + idOf(second) * 10 + idOf(third);
+}
+
+val<size_t> vectorDefaultConstructed(val<bool> fails) {
+	val<Tracked> element(7);
+	val<TrackedVector> vec;
+	vec.push_back(&element);
+	invoke(throwIf, fails);
+	return vec.size();
+}
+
+val<int32_t> vectorThrowsInConstruction(val<bool> fails) {
+	auto first = tracked(1);
+	val<TrackedVector> second(invoke(
+	    +[](bool fails) {
+		    throwIf(fails);
+		    return newTracked(2);
+	    },
+	    fails));
+	return idOf(first) + idOf(second);
+}
+
+val<bool> vectorFromNull(val<TrackedVector*> pointer, val<bool> fails) {
+	val<TrackedVector> vec(pointer);
+	invoke(throwIf, fails);
+	return vec.release() == nullptr;
+}
+
+} // namespace
+
+PROGRAM_TEST("vector/vectorsInReverseOrder", vectorsInReverseOrder) {
+	checkDestroys({3, 2, 1}, [&] { CHECK(f(false) == 123); });
+	checkDestroys({3, 2, 1}, [&] { CHECK_THROWS_AS(f(true), std::runtime_error); });
+}
+
+PROGRAM_TEST("vector/vectorDefaultConstructed", vectorDefaultConstructed) {
+	// the copy in the vector, then the element
+	checkDestroys({7, 7}, [&] { CHECK(f(false) == 1); });
+	checkDestroys({7, 7}, [&] { CHECK_THROWS_AS(f(true), std::runtime_error); });
+}
+
+PROGRAM_TEST("vector/vectorThrowsInConstruction", vectorThrowsInConstruction) {
+	checkDestroys({2, 1}, [&] { CHECK(f(false) == 3); });
+	checkDestroys({1}, [&] { CHECK_THROWS_AS(f(true), std::runtime_error); });
+}
+
+PROGRAM_TEST("vector/vectorFromNull", vectorFromNull) {
+	checkDestroys({}, [&] { CHECK(f(nullptr, false)); });
+	checkDestroys({}, [&] { CHECK_THROWS_AS(f(nullptr, true), std::runtime_error); });
+}
+
+namespace {
+
+val<int32_t> vectorCopyAssigned(val<bool> fails) {
+	auto target = tracked(1);
+	auto between = tracked(2);
+	auto source = tracked(3);
+	const auto& constant = source;
+	target = constant;
+	source[val<size_t>(0)].set(&Tracked::id, 4);
+	invoke(throwIf, fails);
+	return idOf(target) * 100 + idOf(between) * 10 + idOf(source);
+}
+
+val<int32_t> vectorMoveAssigned(val<bool> fails) {
+	auto target = tracked(1);
+	auto between = tracked(2);
+	auto source = tracked(3);
+	target = std::move(source);
+	invoke(throwIf, fails);
+	return idOf(target) * 100 + idOf(between) * 10 + static_cast<val<int32_t>>(source.size());
+}
+
+val<int32_t> vectorAssignedToItself(val<bool> fails) {
+	auto vec = tracked(1);
+	auto& same = vec;
+	vec = same;
+	invoke(throwIf, fails);
+	return idOf(vec);
+}
+
+val<int32_t> vectorCopied(val<bool> fails) {
+	auto vec = tracked(1);
+	auto copy = vec;
+	copy[val<size_t>(0)].set(&Tracked::id, 2);
+	invoke(throwIf, fails);
+	return idOf(vec) * 10 + idOf(copy);
+}
+
+val<int32_t> vectorMoved(val<bool> fails) {
+	auto source = tracked(1);
+	auto between = tracked(2);
+	auto target = std::move(source);
+	invoke(throwIf, fails);
+	return idOf(target) * 10 + idOf(between);
+}
+
+val<TrackedVector> largerOf(val<int32_t> x, val<int32_t> y) {
+	auto first = tracked(x);
+	auto second = tracked(y);
+	if (x > y) {
+		return first;
+	}
+	return second;
+}
+
+val<int32_t> vectorReturnedFromBranch(val<int32_t> x, val<int32_t> y, val<bool> fails) {
+	auto larger = largerOf(x, y);
+	invoke(throwIf, fails);
+	return idOf(larger);
+}
+
+} // namespace
+
+PROGRAM_TEST("vector/vectorCopyAssigned", vectorCopyAssigned) {
+	// (the assignment overwrites the element of the target, whose id is that of the source then)
+	checkDestroys({4, 2, 3}, [&] { CHECK(f(false) == 324); });
+	checkDestroys({4, 2, 3}, [&] { CHECK_THROWS_AS(f(true), std::runtime_error); });
+}
+
+PROGRAM_TEST("vector/vectorMoveAssigned", vectorMoveAssigned) {
+	// the assignment destroys the element of the target and leaves the source empty
+	checkDestroys({1, 2, 3}, [&] { CHECK(f(false) == 320); });
+	checkDestroys({1, 2, 3}, [&] { CHECK_THROWS_AS(f(true), std::runtime_error); });
+}
+
+PROGRAM_TEST("vector/vectorAssignedToItself", vectorAssignedToItself) {
+	checkDestroys({1}, [&] { CHECK(f(false) == 1); });
+	checkDestroys({1}, [&] { CHECK_THROWS_AS(f(true), std::runtime_error); });
+}
+
+PROGRAM_TEST("vector/vectorCopied", vectorCopied) {
+	checkDestroys({2, 1}, [&] { CHECK(f(false) == 12); });
+	checkDestroys({2, 1}, [&] { CHECK_THROWS_AS(f(true), std::runtime_error); });
+}
+
+PROGRAM_TEST("vector/vectorMoved", vectorMoved) {
+	checkDestroys({1, 2}, [&] { CHECK(f(false) == 12); });
+	checkDestroys({1, 2}, [&] { CHECK_THROWS_AS(f(true), std::runtime_error); });
+}
+
+PROGRAM_TEST("vector/vectorReturnedFromBranch", vectorReturnedFromBranch) {
+	checkDestroys({3, 8}, [&] { CHECK(f(3, 8, false) == 8); });
+	checkDestroys({3, 8}, [&] { CHECK(f(8, 3, false) == 8); });
+	checkDestroys({3, 8}, [&] { CHECK_THROWS_AS(f(3, 8, true), std::runtime_error); });
+	checkDestroys({3, 8}, [&] { CHECK_THROWS_AS(f(8, 3, true), std::runtime_error); });
+}
+
+namespace {
+
+void vectorReleasedInBranch(val<TrackedVector**> out, val<bool> release, val<bool> fails) {
+	auto vec = tracked(1);
+	if (release) {
+		*out = vec.release();
+	}
+	invoke(throwIf, fails);
+}
+
+val<int32_t> vectorAfterRelease(val<TrackedVector**> out, val<bool> fails) {
+	auto vec = tracked(1);
+	*out = vec.release();
+	auto other = tracked(2);
+	vec = other;
+	invoke(throwIf, fails);
+	return idOf(vec);
+}
+
+} // namespace
+
+PROGRAM_TEST("vector/vectorReleasedInBranch", vectorReleasedInBranch) {
+	for (const bool fails : {false, true}) {
+		const auto call = [&](TrackedVector** out, bool release) {
+			if (fails) {
+				CHECK_THROWS_AS(f(out, release, true), std::runtime_error);
+			} else {
+				f(out, release, false);
+			}
+		};
+		TrackedVector* released = nullptr;
+		checkDestroys({1}, [&] { call(&released, false); });
+		CHECK(released == nullptr);
+		checkDestroys({1}, [&] {
+			call(&released, true);
+			CHECK(Tracked::destroyed.empty());
+			delete released;
+		});
+	}
+}
+
+PROGRAM_TEST("vector/vectorAfterRelease", vectorAfterRelease) {
+	for (const bool fails : {false, true}) {
+		TrackedVector* out = nullptr;
+		checkDestroys({2, 2, 1}, [&] {
+			if (fails) {
+				CHECK_THROWS_AS(f(&out, true), std::runtime_error);
+			} else {
+				CHECK(f(&out, false) == 2);
+			}
+			delete out;
+		});
+	}
+}
+
+namespace {
+
+val<int32_t> vectorInLoop(val<int32_t> n, val<int32_t> failing) {
+	auto outer = tracked(100);
+	val<int32_t> sum = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		auto current = tracked(i);
+		invoke(throwIf, i == failing);
+		sum = sum + idOf(current);
+	}
+	return sum + idOf(outer);
+}
+
+template <bool moves>
+val<int32_t> vectorCarriedByLoop(val<int32_t> n, val<int32_t> failing) {
+	auto last = tracked(0);
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		auto current = tracked(i + 1);
+		if (i % 2 == 0) {
+			if constexpr (moves) {
+				last = std::move(current);
+			} else {
+				last = current;
+			}
+		}
+		invoke(throwIf, i == failing);
+	}
+	return idOf(last);
+}
+
+val<int32_t> vectorLeftByExit(val<int32_t> breakAt, val<int32_t> returnAt) {
+	auto outer = tracked(100);
+	For(val<int32_t>(0), val<int32_t>(3), [&](val<int32_t> i) {
+		auto current = tracked(i);
+		If(i == breakAt, [] { Break(); });
+		If(i == returnAt, [] { Return(val<int32_t>(-1)); });
+	});
+	return idOf(outer);
+}
+
+} // namespace
+
+PROGRAM_TEST("vector/vectorInLoop", vectorInLoop) {
+	checkDestroys({0, 1, 2, 100}, [&] { CHECK(f(3, 3) == 103); });
+	checkDestroys({0, 1, 100}, [&] { CHECK_THROWS_AS(f(3, 1), std::runtime_error); });
+}
+
+// The orders of destruction are those of the same loops with a std::vector.
+PROGRAM_TEST("vector/vectorCopiedInLoop", vectorCarriedByLoop<false>) {
+	checkDestroys({0}, [&] { CHECK(f(0, 0) == 0); });
+	checkDestroys({1, 2, 3, 3}, [&] { CHECK(f(3, 3) == 3); });
+	checkDestroys({1, 1}, [&] { CHECK_THROWS_AS(f(3, 0), std::runtime_error); });
+	checkDestroys({1, 2, 1}, [&] { CHECK_THROWS_AS(f(3, 1), std::runtime_error); });
+}
+
+PROGRAM_TEST("vector/vectorMovedInLoop", vectorCarriedByLoop<true>) {
+	checkDestroys({0}, [&] { CHECK(f(0, 0) == 0); });
+	checkDestroys({0, 2, 1, 3}, [&] { CHECK(f(3, 3) == 3); });
+	checkDestroys({0, 1}, [&] { CHECK_THROWS_AS(f(3, 0), std::runtime_error); });
+	checkDestroys({0, 2, 1}, [&] { CHECK_THROWS_AS(f(3, 1), std::runtime_error); });
+}
+
+// Break() and Return() destroy the owned values that they leave, as native control flow does.
+PROGRAM_TEST("vector/vectorLeftByExit", vectorLeftByExit) {
+	checkDestroys({0, 1, 2, 100}, [&] { CHECK(f(9, 9) == 100); });
+	checkDestroys({0, 1, 100}, [&] { CHECK(f(1, 9) == 100); });
+	checkDestroys({0, 1, 100}, [&] { CHECK(f(9, 1) == -1); });
 }
 
 } // namespace nautilus::engine

@@ -4,6 +4,7 @@
 #include "NirTracerCorpus.hpp"
 #include "nautilus/region.hpp"
 #include <algorithm>
+#include <array>
 #include <catch2/catch_all.hpp>
 #include <set>
 
@@ -175,6 +176,35 @@ TEST_CASE("an extension operation with too few or too many operands is an error"
 	                  Catch::Matchers::ContainsSubstring("missing operands"));
 	CHECK_THROWS_WITH(traced([&](val<int64_t> n) { tracing::traceExtOp(e.make, pair, {n.state, n.state}, {1}); }),
 	                  Catch::Matchers::ContainsSubstring("more operands than its shape has"));
+}
+
+TEST_CASE("extension operations and constants of what the registry does not know are errors", "[nir-tracer][ext]") {
+	using Catch::Matchers::ContainsSubstring;
+	const auto& e = VectorLikeExtension::get();
+	const auto pair = static_cast<uint8_t>(e.type);
+	const auto traced = [](auto&& body) {
+		common::Arena arena;
+		traceToNir(engine::details::createFunctionWrapper(std::function<void(val<int64_t>)>(body)), arena);
+	};
+	CHECK_THROWS_WITH(traced([&](val<int64_t>) { tracing::traceExtOp(65000, pair, {}); }),
+	                  ContainsSubstring("extension operation 65000 is not registered"));
+	CHECK_THROWS_WITH(traced([&](val<int64_t> n) { tracing::traceExtOp(e.make, 250, {n.state}, {1}); }),
+	                  ContainsSubstring("the result type of 'trace.make' is not registered"));
+	// between the types of the core and those of the extensions, which start at 16
+	CHECK_THROWS_WITH(traced([&](val<int64_t> n) { tracing::traceExtOp(e.make, 12, {n.state}, {1}); }),
+	                  ContainsSubstring("'trace.make' has no result type 12"));
+	const std::array<std::byte, 8> half {};
+	CHECK_THROWS_WITH(traced([&](val<int64_t>) { tracing::extensionConstant(pair, half); }),
+	                  ContainsSubstring("8 bytes are not a constant of the type"));
+}
+
+TEST_CASE("what only a trace can record is an error outside of one", "[nir-tracer]") {
+	using Catch::Matchers::ContainsSubstring;
+	const std::array<std::byte, 8> bytes {};
+	CHECK_THROWS_WITH(tracing::traceExtOp(65000, 0, {}), ContainsSubstring("traceExtOp outside of a trace"));
+	CHECK_THROWS_WITH(tracing::extensionConstant(0, bytes), ContainsSubstring("extensionConstant outside of a trace"));
+	CHECK_THROWS_WITH(tracing::traceData(bytes, 8), ContainsSubstring("traceData outside of a trace"));
+	CHECK_THROWS_WITH(tracing::traceBinding("state", 8, 8), ContainsSubstring("traceBinding outside of a trace"));
 }
 
 // ---- debug sections (D14, 13 §4.9)

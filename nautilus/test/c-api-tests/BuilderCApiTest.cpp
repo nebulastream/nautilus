@@ -162,6 +162,40 @@ TEST_CASE("C API: operands are checked", "[c-api]") {
 	t.requireError(testCase.status, testCase.text);
 }
 
+TEST_CASE("C API: a constant has the value and the width of its type", "[c-api]") {
+	struct Constant {
+		NautilusType type;
+		int64_t value;
+	};
+	const std::vector<Constant> constants = {
+	    {NAUTILUS_TYPE_I8, -128}, {NAUTILUS_TYPE_I16, -32768}, {NAUTILUS_TYPE_I32, INT32_MIN},  {NAUTILUS_TYPE_I64, -1},
+	    {NAUTILUS_TYPE_U8, 255},  {NAUTILUS_TYPE_U16, 65535},  {NAUTILUS_TYPE_U32, 0xFFFFFFFF},
+	};
+	const Module module(nautilus_module_create());
+	for (const auto& [type, value] : constants) {
+		// widened, so that a constant with wrong upper bits is seen
+		const auto f = addFunction(module, ("f" + std::to_string(type)).c_str(), NAUTILUS_TYPE_I64, {});
+		nautilus_build_return(f, nautilus_build_cast(f, nautilus_build_int(f, type, value), NAUTILUS_TYPE_I64));
+		INFO(lastError());
+		REQUIRE(nautilus_function_finish(f) == NAUTILUS_OK);
+	}
+	for (const auto* backend : backends()) {
+		DYNAMIC_SECTION(backend) {
+			const Engine engine(nautilus_engine_create(withOption("engine.backend", backend).get()));
+			const Executable executable(nautilus_engine_compile(engine.get(), module.get(), nullptr));
+			INFO(lastError());
+			REQUIRE(executable != nullptr);
+			for (const auto& [type, value] : constants) {
+				CAPTURE(type);
+				NautilusScalar result {};
+				REQUIRE(nautilus_executable_call(executable.get(), str(("f" + std::to_string(type)).c_str()), nullptr,
+				                                 0, &result) == NAUTILUS_OK);
+				CHECK(result.as.i64 == value);
+			}
+		}
+	}
+}
+
 TEST_CASE("C API: the result of a void call is no operand", "[c-api]") {
 	Fixture t;
 	const auto g = addFunction(t.module, "g", NAUTILUS_TYPE_VOID, {}, NAUTILUS_LINKAGE_INTERNAL);

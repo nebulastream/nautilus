@@ -1,5 +1,6 @@
 #include "TestModules.hpp"
 #include "nautilus/common/FloatText.hpp"
+#include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include <catch2/catch_all.hpp>
 
@@ -100,6 +101,12 @@ TEST_CASE("NIR-V062 irreducible regions are exempt", "[nir][verifier][flow]") {
 	                        {Blk::CondBr, 2, 4},
 	                        {Blk::CondBr, 1, 5},
 	                        {Blk::Ret}}));
+	// a landing pad next to a region is no part of the order of the other blocks
+	requireValid(cfgModule({{Blk::CondBr, 1, 2, {4}},
+	                        {Blk::CondBr, 2, 3},
+	                        {Blk::CondBr, 1, 3},
+	                        {Blk::Ret},
+	                        {Blk::Resume, 0, 0, {}, true}}));
 	// an edge back that is on no cycle but that of the loop is still wrong, next to a region or not
 	auto wrong =
 	    cfgModule({{Blk::Br, 1}, {Blk::CondBr, 3, 2}, {Blk::Br, 4}, {Blk::Br, 2}, {Blk::CondBr, 1, 5}, {Blk::Ret}});
@@ -234,6 +241,38 @@ TEST_CASE("NIR-V051 pre-SSA definitions reach every use", "[nir][verifier][flow]
 	REQUIRE(has(verify(build(true)), DiagCode::V051));
 	// an assign onto the variable is a write on its path, so the use is reached on both
 	requireValid(build(true, true));
+}
+
+TEST_CASE("NIR-V051 an assign on some paths only does not define a variable", "[nir][verifier][flow]") {
+	// ^b1 declares %3; ^b2 goes to its use directly or by way of ^b4, which assigns it
+	const auto diagnostics = [](const std::string& otherWay) {
+		const auto parsed = parse("nir 1.0\n"
+		                          "func pressa @f : (i64) -> i64 {\n"
+		                          "^b0(%0: i64):\n"
+		                          "  %1 = cmp.eq %0, 0:i64\n"
+		                          "  [2] condbr %1, ^b1, ^b2\n"
+		                          "^b1:\n"
+		                          "  %3 = var %0\n"
+		                          "  [4] br ^b3\n"
+		                          "^b2:\n"
+		                          "  [5] condbr %1, ^b4, " +
+		                          otherWay +
+		                          "\n"
+		                          "^b3:\n"
+		                          "  [6] ret %3\n"
+		                          "^b4:\n"
+		                          "  [7] assign %3, %0\n"
+		                          "  [8] br ^b3\n"
+		                          "}\n");
+		REQUIRE_FALSE(parsed.error);
+		return parsed.verifierDiagnostics;
+	};
+	CHECK(diagnostics("^b4").empty());
+	const auto undefined = diagnostics("^b3");
+	REQUIRE(undefined.size() == 1);
+	CHECK(undefined[0].code == DiagCode::V051);
+	CHECK(undefined[0].inst == 6);
+	CHECK(undefined[0].message == "%3 is not defined on every path to this use");
 }
 
 TEST_CASE("a landing pad whose br has a bad extra offset is reported, not followed", "[nir][verifier][flow]") {

@@ -1151,6 +1151,538 @@ func export @kernel : (ptr, ptr, ptr, i64, i64) -> i64 {
   store %q, %s1
 )",
 		                    "", " %n")});
+		// ---- addresses that take a detour, and other forms of the same thing
+		const auto add = [&](const char* name, std::vector<Arg> args, const char* note, bool vectorized,
+		                     std::string body, bool noOverlap = false) {
+			all.push_back({name, std::move(args), note, noOverlap, vectorized, std::move(body)});
+		};
+		add("backwards", {I64, Out, Rows, Bound}, "overlap checks", true,
+		    loop("%a: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64", "", "",
+		         R"(  %back = mul %i, -8:i64
+  %p = add %a, %back
+  %q = add %p, 640:i64
+  %v = load %q : i64
+  %o = mul %i, 8:i64
+  %r = add %out, %o
+  %x = bxor %v, %c
+  store %r, %x
+)",
+		         "", " %n"));
+		add("integerAddresses", {I64, Out, Rows, Bound}, "append", true,
+		    loop("%a: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64", ", %k: i64", ", 0:i64",
+		         R"(  %ai = cast.ptrtoint %a : i64
+  %o = shl %i, 3:i64
+  %pi = add %ai, %o
+  %p = cast.inttoptr %pi : ptr
+  %p8i = cast.ptrtoint %p : i64
+  %p8j = add 8:i64, %p8i
+  %p8 = cast.inttoptr %p8j : ptr
+  %v = load %p8 : i64
+  %t = cmp.gt.s %v, %c
+  condbr %t, ^b3, ^b4(%k)
+^b3:
+  %ko = shl %k, 3:i64
+  %kp = add %out, %ko
+  store %kp, %v
+  %k1 = add %k, 1:i64
+  br ^b4(%k1)
+^b4(%k2: i64):
+)",
+		         ", %k2", " %k"));
+		add("integerCursor", {I32, Out, Rows, Bound}, "append", true, R"(nir 1.0
+
+func export @kernel : (ptr, ptr, i64, i64) -> i64 {
+^b0(%a: ptr, %out: ptr, %n: i64, %c: i64):
+  %c32 = cast.trunc %c : i32
+  %first = cast.ptrtoint %out : i64
+  br ^b1(0:i64, %first)
+^b1(%i: i64, %k: i64):
+  %more = cmp.lt.s %i, %n
+  condbr %more, ^b2, ^b9
+^b2:
+  %o = mul %i, 4:i64
+  %p = add %a, %o
+  %v = load %p : i32
+  %t = cmp.lt.s %v, %c32
+  condbr %t, ^b3, ^b4(%k)
+^b3:
+  %kp = cast.inttoptr %k : ptr
+  store %kp, %v
+  %k1 = add %k, 4:i64
+  br ^b4(%k1)
+^b4(%k2: i64):
+  %i1 = add %i, 1:i64
+  br ^b1(%i1, %k2)
+^b9:
+  %r = sub %k, %first
+  ret %r
+}
+)");
+		// a pointer for each row: as an address through an integer, as a value, and the one of the last row
+		// (the pointers lead to the first four columns, two of which only keep the others out of there)
+		add("pointerValues", {Pointer, I64, I64, I64, Out, Out, Rows}, "gather", true,
+		    loop("%a: ptr, %b: ptr, %c1: ptr, %c2: ptr, %o1: ptr, %o2: ptr, %n: i64|ptr, ptr, ptr, ptr, ptr, ptr, i64",
+		         "i64", ", %last: ptr", ", %a",
+		         R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %q = load %p : ptr
+  %qi = cast.ptrtoint %q : i64
+  %qj = add %qi, 16:i64
+  %q16 = cast.inttoptr %qj : ptr
+  %v = load %q16 : i64
+  %bp = add %b, %o
+  %w = load %bp : i64
+  %inside = add %b, %w
+  %diff = cast.ptrtoint %inside : i64
+  %bi = cast.ptrtoint %b : i64
+  %d = sub %diff, %bi
+  %x = add %v, %d
+  %r = add %o1, %o
+  store %r, %x
+  %above = cmp.gt %q, %b
+  %flag = cast.zext %above : i64
+  %r2 = add %o2, %o
+  store %r2, %flag
+)",
+		         ", %q", " %n"),
+		    true);
+		// ---- operations on bools, casts and divisions
+		add("boolsAsValues", {I64, I64, Out, Out, Rows, Bound}, "filter", true,
+		    loop("%a: ptr, %b: ptr, %o1: ptr, %o2: ptr, %n: i64, %c: i64|ptr, ptr, ptr, ptr, i64, i64", "i64",
+		         ", %k: i64", ", 0:i64", R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %q = add %b, %o
+  %w = load %q : i64
+  %t = cmp.lt.s %v, %c
+  %u = cmp.lt.s %w, 0:i64
+  %low = band %v, 1:i64
+  %odd = cmp.ne %low, 0:i64
+  %either = select %t, %u, %odd
+  condbr %t, ^b3, ^b4(%u)
+^b3:
+  %both = cmp.eq %u, %odd
+  br ^b4(%both)
+^b4(%g: bool):
+  %r = add %o1, %i
+  store %r, %g
+  %r2 = add %o2, %i
+  store %r2, %either
+  %one8 = cast.zext %g : i8
+  %one = cast.zext %one8 : i64
+  %k1 = add %k, %one
+)",
+		         ", %k1", " %k"));
+		add("divisions", {F64, I64, I32, Out, Out, Out, Rows, F64Bound}, "calls per row", true,
+		    loop("%a: ptr, %b: ptr, %d: ptr, %o1: ptr, %o2: ptr, %o3: ptr, %n: i64, %c: f64|"
+		         "ptr, ptr, ptr, ptr, ptr, ptr, i64, f64",
+		         "i64", "", "", R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : f64
+  %x = rem %v, %c
+  %r = add %o1, %o
+  store %r, %x
+  %q = add %b, %o
+  %w = load %q : i64
+  %y = div.s %w, 7:i64
+  %r2 = add %o2, %o
+  store %r2, %y
+  %o4 = mul %i, 4:i64
+  %s = add %d, %o4
+  %z = load %s : i32
+  %z1 = div.u %z, 10:i32
+  %z2 = rem.u %z, 10:i32
+  %z3 = sub %z1, %z2
+  %r3 = add %o3, %o4
+  store %r3, %z3
+)",
+		         "", " %n"));
+		add("callsUnderAFilter", {I64, Pointer, Out, Rows, Bound}, "calls per row", true,
+		    loop("%a: ptr, %b: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, ptr, i64, i64", "i64", ", %s: i64", ", 0:i64",
+		         R"(  %seed = call #c0(%c, 17:i64)
+  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %t = cmp.lt.s %v, %c
+  condbr %t, ^b3, ^b4(%s)
+^b3:
+  %h = call #c0(%v, %seed)
+  %q = add %b, %o
+  %w = load %q : ptr
+  %x = call #c1(%w, %h)
+  %y = cast.ptrtoint %x : i64
+  %r = add %out, %o
+  store %r, %y
+  %s1 = add %s, %h
+  br ^b4(%s1)
+^b4(%s2: i64):
+)",
+		         ", %s2", " %s",
+		         "pointer #p0 = callee local MIX\ncallee #c0 = external #p0 : (i64, i64) -> i64 attrs(noArgRead, "
+		         "noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)\ncallee #c1 = external #p0 : (ptr, "
+		         "i64) -> ptr attrs(noArgRead, noArgWrite, noOtherRead, noOtherWrite, noUnwind, willReturn)\n"));
+		// ---- states
+		add("minimumWithCompany", {I64, I64, Rows, Bound}, "rows per step", true,
+		    loop("%a: ptr, %b: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64",
+		         ", %lo: i64, %hi: i64, %s: i64, %u: i64", ", 9223372036854775807:i64, 0:i64, 0:i64, 1:i64",
+		         R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %q = add %b, %o
+  %w = load %q : i64
+  %t = cmp.lt.s %v, %lo
+  condbr %t, ^b3(%v, %lo, %c), ^b3(%lo, %lo, %c)
+^b3(%lo1: i64, %old: i64, %same: i64):
+  %x = cmp.gt.u %hi, %w
+  %hi1 = select %x, %hi, %w
+  %s1 = add %s, %same
+)",
+		         ", %lo1, %hi1, %s1, %c", " %lo"));
+		add("dictionaryBehindAFilter", {Index, I64, F64, Out, Rows, Bound}, "conflict checks", true,
+		    loop("%x: ptr, %a: ptr, %b: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, ptr, ptr, i64, i64", "i64",
+		         ", %k: i64", ", 0:i64", R"(  %o8 = mul %i, 8:i64
+  %ap = add %a, %o8
+  %v = load %ap : i64
+  %t = cmp.lt.s %v, %c
+  condbr %t, ^b3, ^b4(%k)
+^b3:
+  %o = mul %i, 4:i64
+  %p = add %x, %o
+  %y = load %p : i32
+  %w = cast.zext %y : i64
+  %z = mul %w, 8:i64
+  %q = add %b, %z
+  %f = load %q : f64
+  %ko = mul %k, 8:i64
+  %kp = add %out, %ko
+  store %kp, %f
+  %k1 = add %k, 1:i64
+  br ^b4(%k1)
+^b4(%k2: i64):
+)",
+		         ", %k2", " %k"));
+		// ---- columns of one memory, whose distance follows from how their addresses are computed
+		add("knownDistances", {I64, Rows, Bound}, "rows per step", true,
+		    loop("%a: ptr, %n: i64, %c: i64|ptr, i64, i64", "i64", "", "", R"(  %u = band %c, 7:i64
+  %o = mul %i, 8:i64
+  %u8 = shl %u, 3:i64
+  %twice = add %u8, %u8
+  %ai = cast.ptrtoint %a : i64
+  %bi = add %ai, %twice
+  %b = cast.inttoptr %bi : ptr
+  %p = add %b, %o
+  %p1 = add %p, 16:i64
+  %v = load %p1 : i64
+  %u2 = mul %u, 2:i64
+  %j = add %i, %u2
+  %jo = mul %j, 8:i64
+  %q = add %a, %jo
+  %q2 = add %q, 24:i64
+  %q1 = sub %q2, 16:i64
+  %w = mul %v, 3:i64
+  store %q1, %w
+)",
+		         "", " %n"));
+		add("previousRow", {I64, Rows, Bound}, "a row depends on one that the same step does", false,
+		    loop("%a: ptr, %n: i64, %c: i64|ptr, i64, i64", "i64", "", "", R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %q = add %p, 8:i64
+  %w = add %v, %c
+  store %q, %w
+)",
+		         "", " %n"));
+		add("storesInTurn", {I64, Out, Rows}, "a row depends on one that the same step does", false,
+		    loop("%a: ptr, %out: ptr, %n: i64|ptr, ptr, i64", "i64", "", "", R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %q = add %out, %o
+  store %q, %v
+  %q1 = add %q, 8:i64
+  store %q1, %i
+)",
+		         "", " %n"));
+		// ---- loops the pass leaves alone
+		add("movingBound", {I64, Rows}, "the number of rows changes in the loop", false, R"(nir 1.0
+
+func export @kernel : (ptr, i64) -> i64 {
+^b0(%a: ptr, %n: i64):
+  br ^b1(0:i64, %n, 0:i64)
+^b1(%i: i64, %m: i64, %s: i64):
+  %more = cmp.lt.s %i, %m
+  condbr %more, ^b2, ^b9
+^b2:
+  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %t = cmp.gt.s %v, 50:i64
+  %less = cast.zext %t : i64
+  %m1 = sub %m, %less
+  %s1 = add %s, %v
+  %i1 = add %i, 1:i64
+  br ^b1(%i1, %m1, %s1)
+^b9:
+  ret %s
+}
+)");
+		add("cycleWithTwoEntries", {I64, Rows, Bound}, "a cycle with two entries", false,
+		    loop("%a: ptr, %n: i64, %c: i64|ptr, i64, i64", "i64", ", %s: i64", ", 0:i64", R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %t = cmp.lt.s %v, %c
+  condbr %t, ^b3(%v), ^b4(%v)
+^b3(%x: i64):
+  %x1 = shr.s %x, 1:i64
+  %big = cmp.gt.s %x1, 9:i64
+  condbr %big, ^b4(%x1), ^b5(%x1)
+^b4(%y: i64):
+  %y1 = sub %y, 7:i64
+  %big2 = cmp.gt.s %y1, 9:i64
+  condbr %big2, ^b3(%y1), ^b5(%y1)
+^b5(%z: i64):
+  %s1 = add %s, %z
+)",
+		         ", %s1", " %s"));
+		add("storesTheRunningMinimum", {I64, Out, Rows}, "a branch depends on a running state", false,
+		    loop("%a: ptr, %out: ptr, %n: i64|ptr, ptr, i64", "i64", ", %lo: i64", ", 50:i64", R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %t = cmp.lt.s %v, %lo
+  condbr %t, ^b3, ^b4(%lo)
+^b3:
+  %q = add %out, %o
+  store %q, %v
+  br ^b4(%v)
+^b4(%lo1: i64):
+)",
+		         ", %lo1", " %lo"));
+		add("branchToOneBlock", {I64, Out, Rows, Bound}, "a branch to one block", false,
+		    loop("%a: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64", "", "", R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %t = cmp.lt.s %v, %c
+  condbr %t, ^b3(%v), ^b3(%c)
+^b3(%x: i64):
+  %q = add %out, %o
+  store %q, %x
+)",
+		         "", " %n"));
+		add("lastOfSome", {I64, Rows, Bound}, "a state is set, not updated", false,
+		    loop("%a: ptr, %n: i64, %c: i64|ptr, i64, i64", "i64", ", %s: i64", ", 0:i64", R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %t = cmp.lt.s %v, %c
+  condbr %t, ^b3, ^b4(%s)
+^b3:
+  br ^b4(%v)
+^b4(%s1: i64):
+)",
+		         ", %s1", " %s"));
+		add("countsTheRecords", {I64, Rows}, "a value depends on a running state", false,
+		    loop("%a: ptr, %n: i64|ptr, i64", "i64", ", %hi: i64, %k: i64", ", 0:i64, 0:i64", R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %t = cmp.gt.s %v, %hi
+  %hi1 = select %t, %v, %hi
+  %one = select %t, 1:i64, 0:i64
+  %k1 = add %k, %one
+)",
+		         ", %hi1, %k1", " %k"));
+		add("counterWithAnotherSign", {I64, Out, Rows, Bound}, "the counter is widened with another sign", false,
+		    R"(nir 1.0
+
+func export @kernel : (ptr, ptr, i64, i64) -> i64 {
+^b0(%a: ptr, %out: ptr, %n64: i64, %c: i64):
+  %n = cast.trunc %n64 : i32
+  %c32 = cast.trunc %c : i32
+  %start = band %c32, 7:i32
+  br ^b1(%start)
+^b1(%i: i32):
+  %more = cmp.lt.s %i, %n
+  condbr %more, ^b2, ^b9
+^b2:
+  %w = cast.zext %i : i64
+  %o = mul %w, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %q = add %out, %o
+  store %q, %v
+  %i1 = add %i, 1:i32
+  br ^b1(%i1)
+^b9:
+  %r = cast.sext %i : i64
+  ret %r
+}
+)");
+		add("cursorTwice", {I64, Out, Rows, Bound}, "a row reads a running state", false,
+		    loop("%a: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64", ", %k: i64", ", 0:i64",
+		         R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %ko = mul %k, 7:i64
+  %kp = add %out, %ko
+  %kq = add %kp, %k
+  store %kq, %v
+  %t = cmp.lt.s %v, %c
+  %one = cast.zext %t : i64
+  %k1 = add %k, %one
+)",
+		         ", %k1", " %k"));
+		add("readsThroughACursor", {I64, I64, Rows, Bound}, "reads through a running state", false,
+		    loop("%a: ptr, %b: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64", ", %q: ptr, %s: i64", ", %b, 0:i64",
+		         R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %t = cmp.lt.s %v, %c
+  condbr %t, ^b3, ^b4(%q)
+^b3:
+  %q1 = add %q, 8:i64
+  br ^b4(%q1)
+^b4(%q2: ptr):
+  %w = load %q2 : i64
+  %s1 = add %s, %w
+)",
+		         ", %q2, %s1", " %s"));
+		add("readsAtACursor", {I64, I64, Rows, Bound}, "reads what the loop appends", false,
+		    loop("%a: ptr, %b: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64", ", %q: ptr, %s: i64", ", %b, 0:i64",
+		         R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %w = load %q : i64
+  %s1 = add %s, %w
+  %t = cmp.lt.s %v, %c
+  condbr %t, ^b3, ^b4(%q)
+^b3:
+  %q1 = add %q, 8:i64
+  br ^b4(%q1)
+^b4(%q2: ptr):
+)",
+		         ", %q2, %s1", " %s"));
+		add("writesThroughACursor", {I64, Out, Rows, Bound}, "writes through a running state", false,
+		    loop("%a: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64", ", %q: ptr", ", %out",
+		         R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %t = cmp.lt.s %v, %c
+  condbr %t, ^b3, ^b4(%q)
+^b3:
+  %q1 = add %q, 8:i64
+  br ^b4(%q1)
+^b4(%q2: ptr):
+  store %q2, %v
+)",
+		         ", %q2", " %n"));
+		add("cursorAndRow", {I64, Out, Rows, Bound}, "writes through a running state", false,
+		    loop("%a: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64", ", %k: i64", ", 0:i64",
+		         R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %ko = mul %k, 8:i64
+  %kp = add %out, %ko
+  %kq = add %kp, %o
+  store %kq, %v
+  %t = cmp.lt.s %v, %c
+  %one = cast.zext %t : i64
+  %k1 = add %k, %one
+)",
+		         ", %k1", " %k"));
+		add("stateInMemory", {I64, Cell, Rows}, "a state is kept in memory", false,
+		    loop("%a: ptr, %cell: ptr, %n: i64|ptr, ptr, i64", "i64", "", "", R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %s = load %cell : i64
+  %s1 = add %s, %v
+  store %cell, %s1
+)",
+		         "", " %n"));
+		add("pointerLoadedLate", {PtrCell, Out, Rows}, "a pointer that is loaded behind a store", false,
+		    loop("%cell: ptr, %out: ptr, %n: i64|ptr, ptr, i64", "i64", ", %s: i64", ", 0:i64",
+		         R"(  %o = mul %i, 8:i64
+  %q = add %out, %o
+  store %q, %i
+  %p = load %cell : ptr
+  %p8 = add %p, 8:i64
+  %v = load %p8 : i64
+  %s1 = add %s, %v
+)",
+		         ", %s1", " %s"));
+		add("cursorOfOtherRows", {I64, Out, Rows, Bound}, "advances for other rows than it stores", false,
+		    loop("%a: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64", ", %k: i64", ", 0:i64",
+		         R"(  %o = mul %i, 8:i64
+  %p = add %a, %o
+  %v = load %p : i64
+  %t = cmp.lt.s %v, %c
+  condbr %t, ^b3, ^b4
+^b3:
+  %ko = mul %k, 8:i64
+  %kp = add %out, %ko
+  store %kp, %v
+  br ^b4
+^b4:
+  %u = cmp.gt.s %v, 0:i64
+  %one = cast.zext %u : i64
+  %k1 = add %k, %one
+)",
+		         ", %k1", " %k"));
+		add("groupReadElsewhere", {Groups, I64, Out, Out, Rows}, "a row reads the group it updates", false,
+		    loop("%g: ptr, %a: ptr, %o1: ptr, %o2: ptr, %n: i64|ptr, ptr, ptr, ptr, i64", "i64", "", "",
+		         R"(  %o = mul %i, 4:i64
+  %p = add %g, %o
+  %v = load %p : i32
+  %w = cast.zext %v : i64
+  %x = mul %w, 8:i64
+  %q = add %o1, %x
+  %o8 = mul %i, 8:i64
+  %ap = add %a, %o8
+  %y = load %ap : i64
+  %s = load %q : i64
+  %s1 = add %s, %y
+  store %q, %s1
+  %r = add %o2, %o8
+  store %r, %s
+)",
+		         "", " %n"),
+		    true);
+		add("dictionaryWithoutPromise", {Index, F64, Out, Rows}, "lookups that would have to be checked", false,
+		    loop("%a: ptr, %b: ptr, %out: ptr, %n: i64|ptr, ptr, ptr, i64", "i64", "", "", R"(  %o = mul %i, 4:i64
+  %p = add %a, %o
+  %v = load %p : i32
+  %w = cast.zext %v : i64
+  %x = mul %w, 8:i64
+  %q = add %b, %x
+  %y = load %q : f64
+  %o8 = mul %i, 8:i64
+  %r = add %out, %o8
+  store %r, %y
+)",
+		         "", " %n"));
+		// nine columns to read and eight to write, at distances that only the loop knows
+		std::string ranges = "  %o = mul %i, 8:i64\n", total = "%i";
+		const auto column = [&ranges](const std::string& name, const char* base, int number) {
+			const auto bits = std::to_string(number);
+			ranges += "  %b" + name + " = band %c, " + bits + ":i64\n  %f" + name + " = shl %b" + name +
+			          ", 3:i64\n  %p" + name + " = add " + base + ", %f" + name + "\n  %q" + name + " = add %p" + name +
+			          ", %o\n";
+		};
+		for (int k = 1; k <= 9; ++k) {
+			const auto n = "l" + std::to_string(k);
+			column(n, "%a", k);
+			ranges += "  %v" + n + " = load %q" + n + " : i64\n  %t" + n + " = add " + total + ", %v" + n + "\n";
+			total = "%t" + n;
+		}
+		for (int k = 1; k <= 8; ++k) {
+			const auto n = "s" + std::to_string(k);
+			column(n, "%out", k);
+			ranges += "  store %q" + n + ", " + total + "\n";
+		}
+		add("manyRanges", {I64, Out, Rows, Bound}, "needs too many overlap checks", false,
+		    loop("%a: ptr, %out: ptr, %n: i64, %c: i64|ptr, ptr, i64, i64", "i64", "", "", ranges, "", " %n"));
+		std::string rounds = "  %o = mul %i, 8:i64\n  %p = add %a, %o\n  %x0 = load %p : i64\n";
+		for (int k = 0; k < 1100; ++k) {
+			rounds += "  %x" + std::to_string(k + 1) + " = add %x" + std::to_string(k) + ", %c\n";
+		}
+		add("largeLoop", {I64, Rows, Bound}, "the loop is too large", false,
+		    loop("%a: ptr, %n: i64, %c: i64|ptr, i64, i64", "i64", "", "", rounds + "  store %p, %x1100\n", "", " %n"));
 		return all;
 	}();
 	return kernels;

@@ -14,7 +14,7 @@ if (ENABLE_TRACING AND ENABLE_CUDA_BACKEND AND ENABLE_METAL_BACKEND AND CMAKE_CX
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/../src
             DEFINITIONS NAUTILUS_GPU_TEST_CXX="${CMAKE_CXX_COMPILER}"
             NAUTILUS_GPU_TEST_SHIM="${CMAKE_CURRENT_SOURCE_DIR}/shim"
-            SOURCES GPUSourceTest.cpp)
+            SOURCES GPUSourceTest.cpp GPUEmitterTest.cpp)
     set_target_properties(nautilus-gpu-source-tests PROPERTIES ENABLE_EXPORTS ON)
 endif ()
 

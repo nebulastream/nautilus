@@ -272,6 +272,24 @@ TEST_CASE("NIR-L006 section table", "[nir][image]") {
 	        }) == DiagCode::L006);
 }
 
+TEST_CASE("NIR-L006 there is one module record", "[nir][image]") {
+	auto raw = RawImage::decode(imageOf(small));
+	auto& module = raw.section(SecModule);
+	module.bytes.insert(module.bytes.end(), module.bytes.begin(), module.bytes.begin() + module.stride);
+	module.count = 2;
+	const auto error = rejection(raw.encode());
+	REQUIRE(error.code == DiagCode::L006);
+	REQUIRE(error.message == "more than one module record");
+}
+
+TEST_CASE("NIR-L006 the size of a section does not wrap around", "[nir][image]") {
+	auto raw = RawImage::decode(imageOf(small));
+	raw.sections.push_back({1024, 64, 1ull << 58, {}}); // 2^64 bytes, which is 0
+	const auto error = rejection(raw.encode());
+	REQUIRE(error.code == DiagCode::L006);
+	REQUIRE(error.message == "section 1024 is out of bounds");
+}
+
 TEST_CASE("NIR-L007 strides", "[nir][image]") {
 	auto raw = RawImage::decode(imageOf(small));
 	auto narrow = raw;
@@ -286,6 +304,10 @@ TEST_CASE("NIR-L007 strides", "[nir][image]") {
 	u32.section(SecExtra).stride = 8;
 	u32.section(SecExtra).bytes.resize(u32.section(SecExtra).count * 8);
 	REQUIRE(rejection(u32.encode()).code == DiagCode::L007);
+	// a section that this version does not know has a stride too
+	auto unknown = raw;
+	unknown.sections.push_back({1024, 0, 3, {}});
+	REQUIRE(rejection(unknown.encode()).code == DiagCode::L007);
 }
 
 TEST_CASE("NIR-L008 limits", "[nir][image]") {
@@ -349,6 +371,24 @@ func export @f : () -> ptr {
 	(void) image;
 }
 
+TEST_CASE("NIR-L015 a pointer whose name is not in the image", "[nir][image]") {
+	auto raw = RawImage::decode(imageOf(small)); // its pointer is a symbol
+	PointerRecord pointer {};
+	std::memcpy(&pointer, raw.section(SecPointers).bytes.data(), sizeof pointer);
+	pointer.nameId = 1000;
+	std::memcpy(raw.section(SecPointers).bytes.data(), &pointer, sizeof pointer);
+	bool resolved = false;
+	LoadOptions options;
+	options.resolvePointer = [&](const Module&, uint32_t) {
+		resolved = true;
+		return std::string();
+	};
+	const auto error = rejection(raw.encode(), options);
+	REQUIRE(error.code == DiagCode::L015);
+	REQUIRE(error.message == "pointer #p0 names a string that does not exist");
+	REQUIRE_FALSE(resolved); // the callback would read the name
+}
+
 TEST_CASE("NIR-L016 and NIR-L017", "[nir][image]") {
 	Module m;
 	test::buildPreSSA(m);
@@ -409,6 +449,41 @@ TEST_CASE("an image with garbage in a record never crashes the loader", "[nir][i
 			REQUIRE((r.ok() != r.error.has_value()));
 		}
 	}
+}
+
+TEST_CASE("inspect describes an image that does not load", "[nir][image]") {
+	const auto image = imageOf(small);
+	InspectOptions all;
+	all.summary = all.hexDump = true;
+	// a section outside of the image is listed, and neither read nor dumped
+	auto raw = image;
+	SectionEntry e {};
+	uint32_t functions = 0;
+	for (std::memcpy(&e, raw.data() + 48, sizeof e); e.kind != SecFunctions; ++functions) {
+		std::memcpy(&e, raw.data() + 48 + 24 * (functions + 1), sizeof e);
+	}
+	e.offset = 1ull << 40;
+	std::memcpy(raw.data() + 48 + 24 * functions, &e, sizeof e);
+	const auto outside = inspectImage(raw, all);
+	REQUIRE(outside.find("functions: stride 40, offset 1099511627776") != std::string::npos);
+	REQUIRE(outside.find("functions (1 x 40 bytes)") == std::string::npos);
+	// and one whose size overflows
+	e.offset = 0;
+	e.count = 1ull << 62;
+	std::memcpy(raw.data() + 48 + 24 * functions, &e, sizeof e);
+	REQUIRE(inspectImage(raw, all).find("functions (") == std::string::npos);
+
+	auto noTable = image;
+	ImageHeader h {};
+	std::memcpy(&h, noTable.data(), sizeof h);
+	h.sectionCount = 1u << 30;
+	h.compatFeatures = FEATURE_DEBUG_V1;
+	h.incompatFeatures = FEATURE_EXTENSIONS | FEATURE_PROCESS_LOCAL;
+	std::memcpy(noTable.data(), &h, sizeof h);
+	const auto text = inspectImage(noTable, all);
+	REQUIRE(text.find("the section table is out of bounds") != std::string::npos);
+	REQUIRE(text.find("compat features: DEBUG_V1") != std::string::npos);
+	REQUIRE(text.find("incompat features: EXTENSIONS | PROCESS_LOCAL") != std::string::npos);
 }
 
 TEST_CASE("inspect describes an image without materializing it", "[nir][image]") {

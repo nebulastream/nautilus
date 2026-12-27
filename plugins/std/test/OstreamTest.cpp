@@ -81,4 +81,50 @@ PROGRAM_TEST("ostream/sstreamOctTest", sstreamOctTest) {
 	f(23);
 }
 
+// --- Who deletes a stream, on the normal path and when a call throws (the leaks show in the sanitizer builds) ---
+
+namespace {
+
+val<char> sstreamAtOutOfRange(val<int32_t> value, val<size_t> index) {
+	stringstream first;
+	stringstream second;
+	first << value;
+	second << value << value;
+	return second.str().at(index);
+}
+
+stringstream streamOf(val<int32_t> value) {
+	stringstream positive;
+	stringstream negative;
+	if (value >= 0) {
+		positive << "+" << value;
+		return positive;
+	}
+	negative << value;
+	return negative;
+}
+
+val<size_t> sstreamMoved(val<int32_t> value, val<size_t> index) {
+	stringstream returned = streamOf(value);
+	stringstream moved = std::move(returned);
+	moved << "!";
+	auto str = moved.str();
+	str.at(index);
+	return str.size();
+}
+
+} // namespace
+
+PROGRAM_TEST("ostream/sstreamAtOutOfRange", sstreamAtOutOfRange) {
+	REQUIRE(f(42, 3) == '2');
+	REQUIRE_THROWS_AS(f(42, 4), std::out_of_range);
+}
+
+PROGRAM_TEST("ostream/sstreamMoved", sstreamMoved) {
+	REQUIRE(f(42, 0) == 4);
+	REQUIRE(f(-7, 0) == 3);
+	REQUIRE_THROWS_AS(f(42, 100), std::out_of_range);
+	REQUIRE_THROWS_AS(f(-7, 100), std::out_of_range);
+}
+
 } // namespace nautilus::engine

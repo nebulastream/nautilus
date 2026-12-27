@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/std/heap_object.h"
 #include "nautilus/val_ptr.hpp"
 #include <cstdint>
 #include <cstring>
@@ -54,7 +55,9 @@ inline const std::size_t vector_data_offset = vector_layout<T, Allocator>.start_
 } // namespace detail
 
 template <class T, class Allocator>
-class val<std::vector<T, Allocator>> {
+class val<std::vector<T, Allocator>> : detail::HeapObject<std::vector<T, Allocator>> {
+	using owner = detail::HeapObject<std::vector<T, Allocator>>;
+	using owner::data_ptr;
 	using base_type = std::vector<T, Allocator>;
 	using value_type = typename base_type::value_type;
 	using size_type = typename base_type::size_type;
@@ -87,28 +90,17 @@ class val<std::vector<T, Allocator>> {
 	}
 
 public:
-	val() : data_ptr(nullptr) {
-		data_ptr = invoke(+[]() -> base_type* { return new base_type(); });
+	val() : owner(invoke(+[]() -> base_type* { return new base_type(); })) {
 	}
 
-	val(const val<std::vector<T, Allocator>*>& vec) : data_ptr(vec) {
+	/// Takes ownership of the vector: it is deleted with this object, unless release() gives it back.
+	val(const val<std::vector<T, Allocator>*>& vec) : owner(vec) {
 	}
 
-	/// Move-assignment: take ownership of `other`'s underlying vector and
-	/// delete the previously owned one. Required to avoid leaks reported by
-	/// LeakSanitizer in CI when reassigning a default-constructed vector.
-	val<std::vector<T, Allocator>>& operator=(val<std::vector<T, Allocator>>& other) {
-		invoke(
-		    +[](base_type* old_ptr) noexcept -> void {
-			    if (old_ptr != nullptr) {
-				    delete old_ptr;
-			    }
-		    },
-		    this->data_ptr);
-		this->data_ptr = other.data_ptr;
-		other.data_ptr = nullptr;
-		return *this;
-	}
+	val(const val&) = default;
+	val(val&&) = default;
+	val& operator=(const val&) = default;
+	val& operator=(val&&) = default;
 
 	// Element access — direct memory access (no invoke).
 	// - arithmetic T: returns val<T&>, supporting both `vec[i]` reads and `vec[i] = x` writes.
@@ -238,16 +230,6 @@ public:
 		return invoke(+[](base_type* a, base_type* b) -> bool { return *a == *b; }, data_ptr, other.data_ptr);
 	}
 
-	~val() {
-		invoke(
-		    +[](base_type* ptr) noexcept -> void {
-			    if (ptr != nullptr) {
-				    delete ptr;
-			    }
-		    },
-		    data_ptr);
-	}
-
 	val<base_type*> release() {
 		auto ptr = std::move(data_ptr);
 		data_ptr = nullptr;
@@ -369,9 +351,6 @@ public:
 	iterator end() {
 		return iterator(load_finish_ptr());
 	}
-
-private:
-	val<base_type*> data_ptr;
 };
 
 } // namespace nautilus

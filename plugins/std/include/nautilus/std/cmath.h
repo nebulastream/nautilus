@@ -3,9 +3,10 @@
 namespace nautilus {
 
 /**
- * @brief Computes the absolute value of the floating-point value x.
+ * @brief Computes the absolute value of x. The smallest integer of a type has none in that type: for int8_t and int16_t
+ * the result is x itself, for int32_t and int64_t it is undefined, as in C++.
  *
- * @param x floating-point
+ * @param x floating-point or integer
  * @return Absolute of x.
  */
 val<float> abs(const val<float>& x) noexcept;
@@ -30,7 +31,7 @@ val<float> fmodf(const val<float>& x, const val<float>& y) noexcept;
 val<double> fmod(const val<double>& x, const val<double>& y) noexcept;
 
 /**
- * @brief Computes the floating-point remainder of x/y (same as fmod).
+ * @brief Computes the IEEE remainder of x/y: x - n * y, where n is the integer nearest to x/y (fmod truncates it).
  *
  * @param x Numerator.
  * @param y Denominator.
@@ -113,7 +114,7 @@ val<float> fdimf(const val<float>& x, const val<float>& y) noexcept;
 val<float> nanf(const val<const char*>& tagp) noexcept;
 val<double> nan(const val<const char*>& tagp) noexcept;
 
-// Linear interpolation
+// Linear interpolation: a + c * (b - a)
 val<float> lerp(const val<float>& a, const val<float>& b, const val<float>& c) noexcept;
 val<double> lerp(const val<double>& a, const val<double>& b, const val<double>& c) noexcept;
 
@@ -168,9 +169,7 @@ val<float> logf(const val<float>& x) noexcept;
  */
 val<float> log10(const val<float>& x) noexcept;
 val<double> log10(const val<double>& x) noexcept;
-#if defined(_LIBCPP_VERSION)
 val<float> log10f(const val<float>& x) noexcept;
-#endif
 /**
  * @brief Computes the base-2 logarithm of x.
  *
@@ -587,7 +586,7 @@ val<int> ilogb(const val<float>& x) noexcept;
  * @return  exponent of the number
  */
 val<double> logb(const val<double>& x) noexcept;
-val<float> logbf(val<float>) noexcept;
+val<float> logbf(const val<float>& x) noexcept;
 val<float> logb(const val<float>& x) noexcept;
 
 /**
@@ -720,29 +719,30 @@ val<bool> islessgreater(const val<double>& x, const val<double>& y) noexcept;
  */
 val<bool> isunordered(const val<double>& x, const val<double>& y) noexcept;
 
-// Mathematical special functions
+// Mathematical special functions, where the standard library has them (that of GCC does, libc++ does not). They are not
+// noexcept: the standard library may throw for an argument outside of the domain, that of GCC a std::domain_error.
 #ifdef __STDCPP_MATH_SPEC_FUNCS__
 /**
- * @brief Computes the associated Laguerre polynomials
+ * @brief Computes the associated Laguerre polynomial of the degree n, the order m and the argument x.
  *
- * @param x First side.
- * @param y Second side.
- * @return Length of the hypotenuse.
+ * @param n the degree of the polynomial
+ * @param m the order of the polynomial
+ * @param x the argument
  */
-val<float> assoc_laguerre(const val<unsigned int>& n, const val<unsigned int>& m, const val<float>& x) noexcept;
-val<float> assoc_laguerref(const val<unsigned int>& n, const val<unsigned int>& m, const val<float>& x) noexcept;
-val<double> assoc_laguerre(const val<unsigned int>& n, const val<unsigned int>& m, const val<double>& x) noexcept;
+val<float> assoc_laguerre(const val<unsigned int>& n, const val<unsigned int>& m, const val<float>& x);
+val<float> assoc_laguerref(const val<unsigned int>& n, const val<unsigned int>& m, const val<float>& x);
+val<double> assoc_laguerre(const val<unsigned int>& n, const val<unsigned int>& m, const val<double>& x);
 
 /**
- * @brief Computes the associated Legendre functions.
+ * @brief Computes the associated Legendre function of the degree n, the order m and the argument x.
  *
- * @param x First side.
- * @param y Second side.
- * @return Length of the hypotenuse.
+ * @param n the degree of the function
+ * @param m the order of the function
+ * @param x the argument
  */
-val<float> assoc_legendre(const val<uint8_t>& n, const val<uint8_t>& m, const val<float>& x) noexcept;
-val<float> assoc_legendref(const val<uint8_t>& n, const val<uint8_t>& m, const val<float>& x) noexcept;
-val<double> assoc_legendre(const val<uint8_t>& n, const val<uint8_t>& m, const val<double>& x) noexcept;
+val<float> assoc_legendre(const val<uint8_t>& n, const val<uint8_t>& m, const val<float>& x);
+val<float> assoc_legendref(const val<uint8_t>& n, const val<uint8_t>& m, const val<float>& x);
+val<double> assoc_legendre(const val<uint8_t>& n, const val<uint8_t>& m, const val<double>& x);
 
 /**
  * @brief Computes the beta function
@@ -751,9 +751,9 @@ val<double> assoc_legendre(const val<uint8_t>& n, const val<uint8_t>& m, const v
  * @param y Second side.
  * @return beta function
  */
-val<float> betaf(const val<float>& n, const val<float>& m) noexcept;
-val<double> beta(const val<double>& n, const val<double>& m) noexcept;
-val<float> beta(const val<float>& n, const val<float>& m) noexcept;
+val<float> betaf(const val<float>& n, const val<float>& m);
+val<double> beta(const val<double>& n, const val<double>& m);
+val<float> beta(const val<float>& n, const val<float>& m);
 
 /**
  * @brief complete elliptic integral of the first kind
@@ -761,9 +761,9 @@ val<float> beta(const val<float>& n, const val<float>& m) noexcept;
  * @param k
  * @return comp_ellint_1
  */
-val<float> comp_ellint_1(const val<float>& k) noexcept;
-val<double> comp_ellint_1(const val<double>& k) noexcept;
-val<float> comp_ellint_1f(const val<float>& k) noexcept;
+val<float> comp_ellint_1(const val<float>& k);
+val<double> comp_ellint_1(const val<double>& k);
+val<float> comp_ellint_1f(const val<float>& k);
 
 /**
  * @brief complete elliptic integral of the second kind
@@ -771,19 +771,20 @@ val<float> comp_ellint_1f(const val<float>& k) noexcept;
  * @param k
  * @return comp_ellint_2
  */
-val<float> comp_ellint_2(const val<float>& k) noexcept;
-val<double> comp_ellint_2(const val<double>& k) noexcept;
-val<float> comp_ellint_2f(const val<float>& k) noexcept;
+val<float> comp_ellint_2(const val<float>& k);
+val<double> comp_ellint_2(const val<double>& k);
+val<float> comp_ellint_2f(const val<float>& k);
 
 /**
  * @brief complete elliptic integral of the third kind
  *
- * @param k
+ * @param k elliptic modulus or eccentricity
+ * @param nu elliptic characteristic
  * @return comp_ellint_3
  */
-val<float> comp_ellint_3(const val<float>& k) noexcept;
-val<double> comp_ellint_3(const val<double>& k) noexcept;
-val<float> comp_ellint_3f(const val<float>& k) noexcept;
+val<float> comp_ellint_3(const val<float>& k, const val<float>& nu);
+val<double> comp_ellint_3(const val<double>& k, const val<double>& nu);
+val<float> comp_ellint_3f(const val<float>& k, const val<float>& nu);
 
 /**
  * @brief regular modified cylindrical Bessel functions
@@ -791,9 +792,9 @@ val<float> comp_ellint_3f(const val<float>& k) noexcept;
  * @param k
  * @return comp_ellint_3
  */
-val<float> cyl_bessel_i(const val<float>& nu, const val<float>& x) noexcept;
-val<double> cyl_bessel_i(const val<double>& nu, const val<double>& x) noexcept;
-val<float> cyl_bessel_if(const val<float>& nu, const val<float>& x) noexcept;
+val<float> cyl_bessel_i(const val<float>& nu, const val<float>& x);
+val<double> cyl_bessel_i(const val<double>& nu, const val<double>& x);
+val<float> cyl_bessel_if(const val<float>& nu, const val<float>& x);
 
 /**
  * @brief Computes the cylindrical Bessel function of the first kind of nu and x
@@ -801,9 +802,9 @@ val<float> cyl_bessel_if(const val<float>& nu, const val<float>& x) noexcept;
  * @param k
  * @return cyl_bessel_j
  */
-val<float> cyl_bessel_j(const val<float>& nu, const val<float>& x) noexcept;
-val<double> cyl_bessel_j(const val<double>& nu, const val<double>& x) noexcept;
-val<float> cyl_bessel_jf(const val<float>& nu, const val<float>& x) noexcept;
+val<float> cyl_bessel_j(const val<float>& nu, const val<float>& x);
+val<double> cyl_bessel_j(const val<double>& nu, const val<double>& x);
+val<float> cyl_bessel_jf(const val<float>& nu, const val<float>& x);
 
 /**
  * @brief Computes the irregular modified cylindrical Bessel function (also
@@ -812,9 +813,9 @@ val<float> cyl_bessel_jf(const val<float>& nu, const val<float>& x) noexcept;
  * @param k
  * @return cyl_bessel_k
  */
-val<float> cyl_bessel_k(const val<float>& nu, const val<float>& x) noexcept;
-val<double> cyl_bessel_k(const val<double>& nu, const val<double>& x) noexcept;
-val<float> cyl_bessel_kf(const val<float>& nu, const val<float>& x) noexcept;
+val<float> cyl_bessel_k(const val<float>& nu, const val<float>& x);
+val<double> cyl_bessel_k(const val<double>& nu, const val<double>& x);
+val<float> cyl_bessel_kf(const val<float>& nu, const val<float>& x);
 
 /**
  * @brief Computes the cylindrical Neumann function (also known as Bessel
@@ -823,9 +824,9 @@ val<float> cyl_bessel_kf(const val<float>& nu, const val<float>& x) noexcept;
  * @param k
  * @return cyl_neumann
  */
-val<float> cyl_neumann(const val<float>& nu, const val<float>& x) noexcept;
-val<double> cyl_neumann(const val<double>& nu, const val<double>& x) noexcept;
-val<float> cyl_neumannf(const val<float>& nu, const val<float>& x) noexcept;
+val<float> cyl_neumann(const val<float>& nu, const val<float>& x);
+val<double> cyl_neumann(const val<double>& nu, const val<double>& x);
+val<float> cyl_neumannf(const val<float>& nu, const val<float>& x);
 
 /**
  * @brief Computes the incomplete elliptic integral of the first kind of k and
@@ -836,9 +837,9 @@ val<float> cyl_neumannf(const val<float>& nu, const val<float>& x) noexcept;
  * radians)
  * @return ellint_1f
  */
-val<float> ellint_1(const val<float>& k, const val<float>& phi) noexcept;
-val<double> ellint_1(const val<double>& k, const val<double>& phi) noexcept;
-val<float> ellint_1f(const val<float>& k, const val<float>& phi) noexcept;
+val<float> ellint_1(const val<float>& k, const val<float>& phi);
+val<double> ellint_1(const val<double>& k, const val<double>& phi);
+val<float> ellint_1f(const val<float>& k, const val<float>& phi);
 
 /**
  * @brief Computes the incomplete elliptic integral of the second kind of k and
@@ -849,22 +850,23 @@ val<float> ellint_1f(const val<float>& k, const val<float>& phi) noexcept;
  * radians)
  * @return ellint_2f
  */
-val<float> ellint_2(const val<float>& k, const val<float>& phi) noexcept;
-val<double> ellint_2(const val<double>& k, const val<double>& phi) noexcept;
-val<float> ellint_2f(const val<float>& k, const val<float>& phi) noexcept;
+val<float> ellint_2(const val<float>& k, const val<float>& phi);
+val<double> ellint_2(const val<double>& k, const val<double>& phi);
+val<float> ellint_2f(const val<float>& k, const val<float>& phi);
 
 /**
- * @brief Computes the incomplete elliptic integral of the third kind of k and
- * phi.
+ * @brief Computes the incomplete elliptic integral of the third kind of k, nu
+ * and phi.
  *
  * @param k elliptic modulus or eccentricity (a floating-point or integer value)
+ * @param nu elliptic characteristic (a floating-point or integer value)
  * @param phi Jacobi amplitude (a floating-point or integer value, measured in
  * radians)
  * @return ellint_3
  */
-val<float> ellint_3(const val<float>& k, const val<float>& phi) noexcept;
-val<double> ellint_3(const val<double>& k, const val<double>& phi) noexcept;
-val<float> expintf(const val<float>& k, const val<float>& phi) noexcept;
+val<float> ellint_3(const val<float>& k, const val<float>& nu, const val<float>& phi);
+val<double> ellint_3(const val<double>& k, const val<double>& nu, const val<double>& phi);
+val<float> ellint_3f(const val<float>& k, const val<float>& nu, const val<float>& phi);
 
 /**
  * @brief Computes the Exponential integral of num.
@@ -872,9 +874,9 @@ val<float> expintf(const val<float>& k, const val<float>& phi) noexcept;
  * @param num floating-point or integer value
  * @return expint
  */
-val<float> expint(const val<float>& k) noexcept;
-val<double> expint(const val<double>& k) noexcept;
-val<float> ellint_f(const val<float>& k) noexcept;
+val<float> expint(const val<float>& k);
+val<double> expint(const val<double>& k);
+val<float> expintf(const val<float>& k);
 
 /**
  * @brief Computes the (physicist's) Hermite polynomials of the degree n and
@@ -883,9 +885,9 @@ val<float> ellint_f(const val<float>& k) noexcept;
  * @param num floating-point or integer value
  * @return hermite
  */
-val<float> hermite(const val<unsigned int>& k, const val<float>& x) noexcept;
-val<double> hermite(const val<unsigned int>& k, const val<double>& x) noexcept;
-val<float> hermitef(const val<unsigned int>& k, const val<float>& x) noexcept;
+val<float> hermite(const val<unsigned int>& k, const val<float>& x);
+val<double> hermite(const val<unsigned int>& k, const val<double>& x);
+val<float> hermitef(const val<unsigned int>& k, const val<float>& x);
 
 /**
  * @brief Computes the unassociated Legendre polynomials of the degree n and
@@ -895,9 +897,9 @@ val<float> hermitef(const val<unsigned int>& k, const val<float>& x) noexcept;
  * @param x	the argument, a floating-point or integer value
  * @return legendre
  */
-val<float> legendre(const val<unsigned int>& n, const val<float>& x) noexcept;
-val<double> legendre(const val<unsigned int>& n, const val<double>& x) noexcept;
-val<float> legendref(const val<unsigned int>& n, const val<float>& x) noexcept;
+val<float> legendre(const val<unsigned int>& n, const val<float>& x);
+val<double> legendre(const val<unsigned int>& n, const val<double>& x);
+val<float> legendref(const val<unsigned int>& n, const val<float>& x);
 
 /**
  * @brief Computes the non-associated Laguerre polynomials of the degree n and
@@ -907,9 +909,9 @@ val<float> legendref(const val<unsigned int>& n, const val<float>& x) noexcept;
  * @param x	the argument, a floating-point or integer value
  * @return laguerre
  */
-val<float> laguerre(const val<unsigned int>& n, const val<float>& x) noexcept;
-val<double> laguerre(const val<unsigned int>& n, const val<double>& x) noexcept;
-val<float> laguerref(const val<unsigned int>& n, const val<float>& x) noexcept;
+val<float> laguerre(const val<unsigned int>& n, const val<float>& x);
+val<double> laguerre(const val<unsigned int>& n, const val<double>& x);
+val<float> laguerref(const val<unsigned int>& n, const val<float>& x);
 
 /**
  * @brief Computes the Riemann zeta function of num
@@ -917,9 +919,9 @@ val<float> laguerref(const val<unsigned int>& n, const val<float>& x) noexcept;
  * @param num floating-point or value
  * @return riemann_zeta
  */
-val<float> riemann_zeta(const val<float>& num) noexcept;
-val<double> riemann_zeta(const val<double>& num) noexcept;
-val<float> riemann_zetaf(const val<float>& num) noexcept;
+val<float> riemann_zeta(const val<float>& num);
+val<double> riemann_zeta(const val<double>& num);
+val<float> riemann_zetaf(const val<float>& num);
 
 /**
  * @brief Computes the Riemann zeta function of num
@@ -927,9 +929,9 @@ val<float> riemann_zetaf(const val<float>& num) noexcept;
  * @param n	the order of the function
  * @return x the argument of the function
  */
-val<float> sph_bessel(const val<unsigned int>& n, const val<float>& x) noexcept;
-val<double> sph_bessel(const val<unsigned int>& n, const val<double>& x) noexcept;
-val<float> sph_besself(const val<unsigned int>& n, const val<float>& x) noexcept;
+val<float> sph_bessel(const val<unsigned int>& n, const val<float>& x);
+val<double> sph_bessel(const val<unsigned int>& n, const val<double>& x);
+val<float> sph_besself(const val<unsigned int>& n, const val<float>& x);
 
 /**
  * @brief Computes the spherical associated Legendre function of degree l, order
@@ -939,9 +941,9 @@ val<float> sph_besself(const val<unsigned int>& n, const val<float>& x) noexcept
  * @param m order
  * @param theta polar angle, measured in radians
  */
-val<float> sph_legendre(const val<unsigned int>& l, const val<unsigned int>& m, const val<float>& theta) noexcept;
-val<double> sph_legendre(const val<unsigned int>& l, const val<unsigned int>& m, const val<double>& theta) noexcept;
-val<float> sph_legendref(const val<unsigned int>& l, const val<unsigned int>& m, const val<float>& theta) noexcept;
+val<float> sph_legendre(const val<unsigned int>& l, const val<unsigned int>& m, const val<float>& theta);
+val<double> sph_legendre(const val<unsigned int>& l, const val<unsigned int>& m, const val<double>& theta);
+val<float> sph_legendref(const val<unsigned int>& l, const val<unsigned int>& m, const val<float>& theta);
 
 /**
  * @brief Computes the spherical Bessel function of the second kind, also known
@@ -950,9 +952,9 @@ val<float> sph_legendref(const val<unsigned int>& l, const val<unsigned int>& m,
  * @param n the order of the function
  * @param x the argument of the function
  */
-val<float> sph_neumann(const val<unsigned int>& n, const val<float>& x) noexcept;
-val<double> sph_neumann(const val<unsigned int>& n, const val<double>& x) noexcept;
-val<float> sph_neumannf(const val<unsigned int>& n, const val<float>& x) noexcept;
+val<float> sph_neumann(const val<unsigned int>& n, const val<float>& x);
+val<double> sph_neumann(const val<unsigned int>& n, const val<double>& x);
+val<float> sph_neumannf(const val<unsigned int>& n, const val<float>& x);
 #endif
 
 } // namespace nautilus

@@ -2904,6 +2904,11 @@ Module convert(const Module& preSSA, const ConversionOptions& options, Conversio
 	auto& stats = statistics != nullptr ? *statistics : local;
 	stats = {};
 
+	for (uint32_t f = 0; f < preSSA.functions.size(); ++f) {
+		if (preSSA.functions[f].level != static_cast<uint8_t>(Level::PreSSA)) {
+			throw std::runtime_error("conversion of function #" + std::to_string(f) + ": it is not a pre-SSA function");
+		}
+	}
 	// the attribute pre-pass runs over all bodies before any function is converted (03 §3.5); it stores its bits in
 	// copies of the function and callee tables, so that the input is not copied as a whole
 	auto functions = preSSA.functions;
@@ -2935,10 +2940,6 @@ Module convert(const Module& preSSA, const ConversionOptions& options, Conversio
 	               options.useExtensionTraits);
 	try {
 		for (uint32_t f = 0; f < preSSA.functions.size(); ++f) {
-			if (preSSA.functions[f].level != static_cast<uint8_t>(Level::PreSSA)) {
-				throw std::runtime_error("conversion of function #" + std::to_string(f) +
-				                         ": it is not a pre-SSA function");
-			}
 			converter.run(f);
 		}
 	} catch (...) {

@@ -153,6 +153,15 @@ TEST_CASE("Artifacts: the payload is linked instead of compiled", "[artifact][pa
 	}
 }
 
+TEST_CASE("Artifacts: inspecting one names its producer and its payloads", "[artifact][payload]") {
+	auto bytes = sampleArtifact("generic");
+	const auto text = inspectModule(bytes).toString();
+	CAPTURE(text);
+	CHECK(text.find("\nartifact: written by nautilus " + std::string(NAUTILUS_VERSION)) != std::string::npos);
+	CHECK(text.find("\npayload mlir (LLVM ") != std::string::npos);
+	CHECK(text.find(", cpu generic, ") != std::string::npos);
+}
+
 TEST_CASE("Artifacts: a payload is placed like compiled code", "[artifact][payload]") {
 	const auto callee = reinterpret_cast<uint64_t>(&artifactTriple);
 	if (callee < (uint64_t {1} << 32)) {
@@ -166,7 +175,7 @@ TEST_CASE("Artifacts: a payload is placed like compiled code", "[artifact][paylo
 	auto loaded = loadModule(engine, saved.bytes);
 	REQUIRE(statistic(loaded, "artifact.payload") == "1");
 	REQUIRE(loaded.getFunction<int64_t(int64_t)>("loop")(5) == 30);
-	// in reach of a direct call, not behind a stub (NearCodeMemoryManager.hpp)
+	// in reach of a direct call, not behind a stub (CodeMemoryManager.hpp)
 	auto& executable = const_cast<compiler::Executable&>(*loaded.getExecutable());
 	const auto code = reinterpret_cast<uint64_t>(executable.getInvocableFunctionPtr("loop"));
 	CHECK((code < callee ? callee - code : code - callee) < (uint64_t {1} << 31));

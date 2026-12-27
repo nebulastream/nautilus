@@ -70,7 +70,7 @@ public:
 		bool perfRegionSymbols = true;
 
 		// The runtime functions the module calls. The code is placed near
-		// them if possible (see NearCodeMemoryManager.hpp).
+		// them if possible (see CodeMemoryManager.hpp).
 		std::vector<void*> callees;
 	};
 

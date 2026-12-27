@@ -1004,6 +1004,35 @@ void requireRejected(const std::string& backend, const char* name, F fn) {
 
 } // namespace
 
+namespace {
+
+/// No path leaves the region.
+val<int64_t> regionEndless(val<int64_t> x) {
+	region("spin", [&]() {
+		while (true) {
+			if (x > 5) {
+				x = x + 1;
+			} else {
+				x = x + 2;
+			}
+		}
+	});
+	return x;
+}
+
+} // namespace
+
+TEST_CASE("A Region Body That No Path Leaves Is An Error", "[region]") {
+	using Catch::Matchers::ContainsSubstring;
+	common::Arena arena;
+	// (without the option the body itself would never return: it is a host loop too)
+	engine::Options options;
+	options.setOption("tracing.unwindPausedPasses", true);
+	CHECK_THROWS_WITH(testing::traceToNir(details::createFunctionWrapper(regionEndless), arena, options),
+	                  ContainsSubstring("no path through the region body reached its end") &&
+	                      ContainsSubstring("spin"));
+}
+
 TEST_CASE("Region Rejects Values Outliving The Body", "[region]") {
 	// Rejection is decided while tracing, before code generation, so one backend is
 	// enough here; the suite above covers these paths across every backend.

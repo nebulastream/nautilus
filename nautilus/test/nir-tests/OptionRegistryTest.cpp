@@ -134,6 +134,29 @@ TEST_CASE("option values are type checked", "[nir][options]") {
 	REQUIRE_THROWS_AS(parseOptionValue(spec("tbc.dispatch"), "jump"), std::invalid_argument);
 }
 
+TEST_CASE("an option error names the option and the value", "[nir][options]") {
+	using Catch::Matchers::ContainsSubstring;
+	CHECK_THROWS_WITH(effectiveOptions({{"tbc.mode", int64_t(1)}}), "option tbc.mode has the wrong type");
+	CHECK_THROWS_WITH(effectiveOptions({{"engine.backend", std::string("bc")}}),
+	                  ContainsSubstring("option engine.backend does not accept 'bc'") && ContainsSubstring("use tbc"));
+	CHECK_THROWS_WITH(parseOptionValue(spec("optimizationLevel"), ""), "option optimizationLevel does not accept ''");
+	CHECK_THROWS_WITH(effectiveOptions({{"engine.tiered.backgroundPromotion", std::string("false")}}),
+	                  "engine.tiered.backgroundPromotion is a boolean");
+}
+
+TEST_CASE("an option of type double takes an integer", "[nir][options]") {
+	const std::vector<OptionSpec> registry = {{"ratio", OptionType::Double, "0.5", false, {}}};
+	const auto value = [&](const OptionValue& v) {
+		return std::get<double>(effectiveOptions({{"ratio", v}}, registry, {}).values.at("ratio"));
+	};
+	CHECK(std::get<double>(effectiveOptions({}, registry, {}).values.at("ratio")) == 0.5);
+	CHECK(value(0.25) == 0.25);
+	CHECK(value(int64_t(3)) == 3.0);
+	CHECK_THROWS_WITH(value(true), "option ratio has the wrong type");
+	CHECK(std::get<double>(parseOptionValue(registry[0], "1.5")) == 1.5);
+	CHECK_THROWS_WITH(parseOptionValue(registry[0], "1.5x"), "option ratio does not accept '1.5x'");
+}
+
 TEST_CASE("the deprecated alias maps onto engine.tiered.promotion", "[nir][options]") {
 	auto off = effectiveOptions({{"engine.tiered.backgroundPromotion", false}});
 	REQUIRE(std::get<std::string>(off.values.at("engine.tiered.promotion")) == "none");

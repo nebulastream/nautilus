@@ -101,6 +101,11 @@ private:
 		uint32_t callee = NONE;
 		bool outPointer = false;
 		std::vector<bool> byPointer; // per parameter
+
+		/// Whether an argument or the result, a value in the original signature, goes through a pointer.
+		[[nodiscard]] bool usesPointers() const {
+			return outPointer || std::find(byPointer.begin(), byPointer.end(), true) != byPointer.end();
+		}
 	};
 
 	/// `signature` with the types in `convert` through pointers.
@@ -561,7 +566,8 @@ private:
 			}
 			break;
 		case Op::FuncAddr:
-			if (calleeOf(mi.inst.a).callee != mi.inst.a) {
+			// (the callee index does not tell: the entry of an internal function is changed in place)
+			if (calleeOf(mi.inst.a).usesPointers()) {
 				throw UnsupportedExtension("the address of a function with an extension type in its signature, "
 				                           "which this backend cannot pass by value");
 			}

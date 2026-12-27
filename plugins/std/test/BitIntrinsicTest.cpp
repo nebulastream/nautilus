@@ -1,5 +1,7 @@
+#include "FunctionTable.hpp"
 #include "ProgramTest.hpp"
 #include "nautilus/std/plugin.hpp"
+#include <algorithm>
 #include <nautilus/std/bit.h>
 
 namespace nautilus::testing {
@@ -171,6 +173,69 @@ TEST_CASE("rotl and rotr are inverses", "[std][intrinsic]") {
 		auto right = stage.registerFunction(rotrFunction);
 		REQUIRE(right(left(0x12345678, 13), 13) == 0x12345678);
 		REQUIRE(left(right(0x12345678, 13), 13) == 0x12345678);
+	});
+}
+
+namespace {
+
+/// Every function of <bit>, for one unsigned type.
+template <typename T>
+void checkBits(Stage& stage) {
+	constexpr T max = std::numeric_limits<T>::max();
+	constexpr T width = std::numeric_limits<T>::digits;
+#define BIT_ROW(name)                                                                                                  \
+	{                                                                                                                  \
+		#name, [](val<T> x) -> val<T> { return static_cast<val<T>>(nautilus::name(x)); }, [](T x) -> T {               \
+			return static_cast<T>(std::name(x));                                                                       \
+		}                                                                                                              \
+	}
+	std::vector<Row<T, T>> rows {BIT_ROW(countl_zero),
+	                             BIT_ROW(countl_one),
+	                             BIT_ROW(countr_zero),
+	                             BIT_ROW(countr_one),
+	                             BIT_ROW(popcount),
+	                             BIT_ROW(has_single_bit),
+	                             BIT_ROW(bit_width),
+	                             BIT_ROW(bit_floor),
+	                             // half of the value, as the result has to be representable
+	                             {"bit_ceil", [](val<T> x) -> val<T> { return bit_ceil(val<T>(x / T(2))); },
+	                              [](T x) -> T { return std::bit_ceil(static_cast<T>(x / 2)); }}};
+	if constexpr (sizeof(T) > 1) {
+		rows.push_back({"byteswap", [](val<T> x) { return byteswap(x); },
+		                [](T x) { // std::byteswap is C++23
+			                auto bytes = std::bit_cast<std::array<uint8_t, sizeof(T)>>(x);
+			                std::ranges::reverse(bytes);
+			                return std::bit_cast<T>(bytes);
+		                }});
+	}
+	const std::vector<T> values {
+	    0, 1, 2, 3, 0x29, T(0x1234567890ABCDEF), T(max / 2), T(max / 2 + 1), T(max / 2 + 2), T(max - 1), max};
+	checkRows(stage, rows, std::vector<std::tuple<T>>(values.begin(), values.end()));
+
+	// A rotation by the width of the type or more is one by the rest.
+#define ROTATE_ROW(name)                                                                                               \
+	{                                                                                                                  \
+		#name, [](val<T> x, val<T> s) { return nautilus::name(x, s); }, [](T x, T s) {                                 \
+			return std::name(x, static_cast<int>(s));                                                                  \
+		}                                                                                                              \
+	}
+	std::vector<std::tuple<T, T>> rotations;
+	for (const T value : values) {
+		for (const T by : {T(0), T(1), T(3), T(width - 1), width, T(width + 1), max}) {
+			rotations.emplace_back(value, by);
+		}
+	}
+	checkRows(stage, std::vector<Row<T, T, T>> {ROTATE_ROW(rotl), ROTATE_ROW(rotr)}, rotations);
+}
+
+} // namespace
+
+TEST_CASE("bit: the functions are those of C++ for every width", "[std][bit]") {
+	forEachStage([](Stage& stage) {
+		checkBits<uint8_t>(stage);
+		checkBits<uint16_t>(stage);
+		checkBits<uint32_t>(stage);
+		checkBits<uint64_t>(stage);
 	});
 }
 

@@ -6,6 +6,7 @@
 #include "nautilus/function.hpp"
 #include "nautilus/link/ModuleRegistry.hpp"
 #include "nautilus/nir/Module.hpp"
+#include <algorithm>
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <optional>
@@ -98,6 +99,42 @@ TEST_CASE("Modules - an imported function is called through the import slot on e
 		REQUIRE(mixed(5) == (5 * 3 + 5) + (5 * 3 + 2));
 		REQUIRE(mixed(-4) == (-4 * 3 + -4) + (-4 * 3 + 2));
 	});
+}
+
+TEST_CASE("Modules - ir.inline copies the body of an imported function") {
+	for (const auto& backend : testing::availableBackends()) {
+		for (const bool crossModule : {true, false}) {
+			DYNAMIC_SECTION(backend << (crossModule ? "" : " without crossModule")) {
+				auto engine = testing::makeEngine(backend, [&](Options& options) {
+					options.setOption("ir.runOptimizationPasses", true);
+					options.setOption("ir.inline", true);
+					options.setOption("ir.inline.crossModule", crossModule);
+					options.setOption("ir.verifyAfterEachPass", true);
+				});
+				auto library = compileLibrary(engine);
+				auto query = engine.createModule("query");
+				auto hash = query.importFunction<uint64_t(uint64_t)>("lib.math", "hash");
+				auto checked = query.importFunction<int32_t(int32_t)>("lib.math", "checked");
+				query.registerFunction<val<uint64_t>(val<uint64_t>)>(
+				    "twice", [hash](val<uint64_t> x) -> val<uint64_t> { return hash(hash(x)) + 1; });
+				query.registerFunction<val<int32_t>(val<int32_t>)>(
+				    "check", [checked](val<int32_t> x) -> val<int32_t> { return checked(x) * 2; });
+				auto compiled = query.compile();
+				CHECK(compiled.getFunction<uint64_t(uint64_t)>("twice")(100) == (100 * 31 + 7) * 31 + 7 + 1);
+				auto check = compiled.getFunction<int32_t(int32_t)>("check");
+				CHECK(check(4) == 10);
+				CHECK_THROWS_WITH(check(-1), "negative value"); // out of the copied body, too
+				const auto& details = compiled.explain().inlining.details;
+				const auto inlined = [&](const std::string& function) {
+					return std::any_of(details.begin(), details.end(), [&](const std::string& line) {
+						return line.starts_with("inlined import lib.math." + function + "=");
+					});
+				};
+				CHECK(inlined("hash") == crossModule);
+				CHECK(inlined("checked") == crossModule);
+			}
+		}
+	}
 }
 
 TEST_CASE("Modules - narrow arguments and results cross the module boundary") {

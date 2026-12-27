@@ -75,7 +75,51 @@ TEST_CASE("profiling C API: sampler", "[profiling][c-api]") {
 	}
 	NautilusString text {};
 	CHECK(nautilus_sampler_report(sampler, 99, &text) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(nautilus_sampler_report(sampler, NAUTILUS_SAMPLE_REPORT_TABLE, nullptr) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(nautilus_sampler_reset(sampler) == NAUTILUS_OK);
+	CHECK(nautilus_sampler_total(sampler) == 0);
+	CHECK(nautilus_sampler_site_count(sampler) == 0);
 	nautilus_sampler_dispose(sampler);
+}
+
+TEST_CASE("profiling C API: defaults and arguments that are NULL", "[profiling][c-api]") {
+	// no events means the default ones, with and without a number of threads
+	for (const uint16_t threads : {0, 2}) {
+		const auto counters = nautilus_counters_create(nullptr, 0, threads);
+		REQUIRE(counters != nullptr);
+		CHECK((nautilus_counters_available(counters) || nautilus_counters_unavailable_reason(counters).length > 0));
+		nautilus_counters_dispose(counters);
+	}
+	CHECK(nautilus_counters_create(nullptr, 1, 1) == nullptr);
+	CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_INVALID_ARGUMENT);
+
+	CHECK_FALSE(nautilus_counters_available(nullptr));
+	CHECK(nautilus_counters_unavailable_reason(nullptr).length == 0);
+	CHECK(nautilus_counters_result_count(nullptr) == 0);
+	CHECK(nautilus_counters_start(nullptr) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	CHECK(nautilus_counters_reset(nullptr) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+
+	const auto sampler = nautilus_sampler_create(nullptr);
+	REQUIRE(sampler != nullptr);
+	nautilus_sampler_dispose(sampler);
+	NautilusSamplerSettings settings {};
+	settings.event = str("no-such-event"); // an error of the settings is a reason too, not a NULL
+	settings.buffer_pages = 8;
+	const auto unknown = nautilus_sampler_create(&settings);
+	REQUIRE(unknown != nullptr);
+	CHECK(nautilus_sampler_start(unknown) == NAUTILUS_OK);
+	CHECK(nautilus_sampler_stop_all(unknown) == NAUTILUS_OK);
+	CHECK(nautilus_sampler_unavailable_reason(unknown).length > 0);
+	CHECK(nautilus_sampler_total(unknown) == 0);
+	nautilus_sampler_dispose(unknown);
+
+	CHECK_FALSE(nautilus_sampler_available(nullptr));
+	CHECK(nautilus_sampler_total(nullptr) == 0);
+	CHECK(nautilus_sampler_jit_samples(nullptr) == 0);
+	CHECK(nautilus_sampler_site_count(nullptr) == 0);
+	CHECK(nautilus_sampler_unavailable_reason(nullptr).length == 0);
+	CHECK(nautilus_sampler_reset(nullptr) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+	nautilus_sampler_dispose(nullptr);
 }
 
 } // namespace nautilus::capi::test

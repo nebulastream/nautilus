@@ -7,6 +7,7 @@
 #include <functional>
 #include <limits>
 #include <nautilus/val_ptr.hpp>
+#include <nautilus/val_std.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -366,15 +367,285 @@ PROGRAM_TEST_WITH("call-argument-tests/passMany", ({.evaluator = false}), passMa
 	checkMany([&](int64_t x, int8_t y, uint16_t z) { return f(x, y, z); });
 }
 
-// Known bug: on mlir an indirect call passes the narrowed int16_t without its sign (-32768 arrives as 32768), as the
-// call has no `signext`. A direct call has it (passMany).
-PROGRAM_TEST_WITH("call-argument-tests/passManyIndirect", ({.evaluator = false, .notOn = {"mlir"}}), passManyIndirect) {
+PROGRAM_TEST_WITH("call-argument-tests/passManyIndirect", ({.evaluator = false}), passManyIndirect) {
 	checkMany([&](int64_t x, int8_t y, uint16_t z) { return f(&manyIntegers, x, y, z); });
 }
 
-// Known bug: on asmjit the callee reads 0 for a double on the stack that follows a float on the stack.
-PROGRAM_TEST_WITH("call-argument-tests/passFloats", ({.evaluator = false, .notOn = {"asmjit"}}), passFloats) {
+PROGRAM_TEST_WITH("call-argument-tests/passFloats", ({.evaluator = false}), passFloats) {
 	REQUIRE(f(0.5, 0.25f, -7) == manyFloats(0.5, 0.25f, 1.5, 1.25f, 2.5, 2.25f, 3.5, 3.25f, 4.5, 4.25f, 5.5, -7));
+}
+
+namespace {
+
+// ---- floats on the stack: each takes a slot of 8 bytes, but for Apple arm64, which packs them ---------------------
+
+/// The arguments by their positions; exact for the small multiples of 1/4 below.
+template <typename... Ts>
+double sumByPosition(Ts... values) {
+	double result = 0;
+	int position = 0;
+	((result += ++position * static_cast<double>(values)), ...);
+	return result;
+}
+
+// The first eight floats and eight integers fill the registers of every ABI.
+double stackFloats(double a0, double a1, double a2, double a3, double a4, double a5, double a6, double a7, int64_t b0,
+                   int64_t b1, int64_t b2, int64_t b3, int64_t b4, int64_t b5, int64_t b6, int64_t b7, float s0,
+                   double s1, double s2, float s3, float s4, float s5, int8_t s6, double s7, float s8, int32_t s9,
+                   double s10) {
+	return sumByPosition(a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7, s0, s1, s2, s3, s4, s5, s6, s7,
+	                     s8, s9, s10);
+}
+double stackFloatsNoexcept(double a0, double a1, double a2, double a3, double a4, double a5, double a6, double a7,
+                           int64_t b0, int64_t b1, int64_t b2, int64_t b3, int64_t b4, int64_t b5, int64_t b6,
+                           int64_t b7, float s0, double s1, double s2, float s3, float s4, float s5, int8_t s6,
+                           double s7, float s8, int32_t s9, double s10) noexcept {
+	return sumByPosition(a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7, s0, s1, s2, s3, s4, s5, s6, s7,
+	                     s8, s9, s10);
+}
+// the same in compiled code
+val<double> receiveStackFloats(val<double> a0, val<double> a1, val<double> a2, val<double> a3, val<double> a4,
+                               val<double> a5, val<double> a6, val<double> a7, val<int64_t> b0, val<int64_t> b1,
+                               val<int64_t> b2, val<int64_t> b3, val<int64_t> b4, val<int64_t> b5, val<int64_t> b6,
+                               val<int64_t> b7, val<float> s0, val<double> s1, val<double> s2, val<float> s3,
+                               val<float> s4, val<float> s5, val<int8_t> s6, val<double> s7, val<float> s8,
+                               val<int32_t> s9, val<double> s10) {
+	const auto d = [](auto value) {
+		return static_cast<val<double>>(value);
+	};
+	return a0 + a1 * 2.0 + a2 * 3.0 + a3 * 4.0 + a4 * 5.0 + a5 * 6.0 + a6 * 7.0 + a7 * 8.0 + d(b0) * 9.0 +
+	       d(b1) * 10.0 + d(b2) * 11.0 + d(b3) * 12.0 + d(b4) * 13.0 + d(b5) * 14.0 + d(b6) * 15.0 + d(b7) * 16.0 +
+	       d(s0) * 17.0 + s1 * 18.0 + s2 * 19.0 + d(s3) * 20.0 + d(s4) * 21.0 + d(s5) * 22.0 + d(s6) * 23.0 +
+	       s7 * 24.0 + d(s8) * 25.0 + d(s9) * 26.0 + s10 * 27.0;
+}
+auto internalStackFloats = NautilusFunction {"stack_floats_internal", receiveStackFloats};
+
+/// Calls `f` with arguments made of the five values, which are plain ones or `val`s.
+template <typename F, typename Double, typename Float, typename Int64, typename Int32, typename Int8>
+auto callWithStackFloats(F&& f, Double d, Float s, Int64 l, Int32 i, Int8 b) {
+	return f(d, d + 1.0, d + 2.0, d + 3.0, d + 4.0, d + 5.0, d + 6.0, d + 7.0, l, l + 1, l + 2, l + 3, l + 4, l + 5,
+	         l + 6, l + 7, s, d + 8.0, d + 9.0, s + 1.0f, s + 2.0f, s + 3.0f, b, d + 10.0, s + 4.0f, i, d + 11.0);
+}
+
+val<double> passStackFloats(val<double> d, val<float> s, val<int64_t> l, val<int32_t> i, val<int8_t> b) {
+	return callWithStackFloats([](auto... arguments) { return invoke(stackFloats, arguments...); }, d, s, l, i, b);
+}
+val<double> passStackFloatsNoexcept(val<double> d, val<float> s, val<int64_t> l, val<int32_t> i, val<int8_t> b) {
+	return callWithStackFloats([](auto... arguments) { return invoke(stackFloatsNoexcept, arguments...); }, d, s, l, i,
+	                           b);
+}
+val<double> passStackFloatsIndirect(val<decltype(&stackFloats)> target, val<double> d, val<float> s, val<int64_t> l,
+                                    val<int32_t> i, val<int8_t> b) {
+	return callWithStackFloats([&](auto... arguments) { return target(arguments...); }, d, s, l, i, b);
+}
+val<double> passStackFloatsInternal(val<double> d, val<float> s, val<int64_t> l, val<int32_t> i, val<int8_t> b) {
+	return callWithStackFloats([](auto... arguments) { return internalStackFloats(arguments...); }, d, s, l, i, b);
+}
+val<double> passConstantStackFloats() {
+	return passStackFloatsNoexcept(val<double>(-20.5), val<float>(0.25f), val<int64_t>(-3), val<int32_t>(-70000),
+	                               val<int8_t>(-128));
+}
+
+template <typename F>
+void checkStackFloats(F&& call) {
+	for (double d : {-20.5, 0.75}) {
+		for (float s : {0.25f, -1024.0f}) {
+			INFO(d << ", " << s);
+			REQUIRE(call(d, s, int64_t {-3}, -70000, int8_t {-128}) ==
+			        callWithStackFloats(stackFloats, d, s, int64_t {-3}, -70000, int8_t {-128}));
+		}
+	}
+}
+
+} // namespace
+
+// (the evaluator calls functions of up to 14 integers and 8 floats)
+PROGRAM_TEST_WITH("call-argument-tests/passStackFloats", ({.evaluator = false}), passStackFloats) {
+	checkStackFloats(f);
+}
+
+PROGRAM_TEST_WITH("call-argument-tests/passStackFloatsNoexcept", ({.evaluator = false}), passStackFloatsNoexcept) {
+	checkStackFloats(f);
+}
+
+PROGRAM_TEST_WITH("call-argument-tests/passStackFloatsIndirect", ({.evaluator = false}), passStackFloatsIndirect) {
+	checkStackFloats([&](auto... arguments) { return f(&stackFloats, arguments...); });
+}
+
+PROGRAM_TEST_WITH("call-argument-tests/passConstantStackFloats", ({.evaluator = false}), passConstantStackFloats) {
+	REQUIRE(f() == callWithStackFloats(stackFloats, -20.5, 0.25f, int64_t {-3}, -70000, int8_t {-128}));
+}
+
+PROGRAM_TEST("call-argument-tests/passStackFloatsInternal", passStackFloatsInternal) {
+	checkStackFloats(f);
+}
+
+PROGRAM_TEST("call-argument-tests/receiveStackFloats", receiveStackFloats) {
+	checkStackFloats([&](auto... values) { return callWithStackFloats(f, values...); });
+}
+
+namespace {
+
+// ---- narrowed values: their register still holds the wide value, so an argument that is not extended is noticed ----
+
+// Each narrow type once in a register and once on the stack, on every ABI.
+template <bool IsNoexcept>
+uint64_t mixNarrowTwice(int8_t a, uint8_t b, int16_t c, uint16_t d, bool e, int64_t f, int64_t g, int64_t h, int8_t i,
+                        uint8_t j, int16_t k, uint16_t l, bool m) noexcept(IsNoexcept) {
+	const auto result = mixValues(a, b, c, d, e, f, g, h, i, j, k, l, m);
+	if constexpr (!IsNoexcept) {
+		if (f == 0) {
+			throw std::runtime_error(std::to_string(result));
+		}
+	}
+	return result;
+}
+
+template <typename F>
+val<uint64_t> passNarrowedTo(const F& f, val<int64_t> x) {
+	const auto i8 = static_cast<val<int8_t>>(x);
+	const auto u8 = static_cast<val<uint8_t>>(x);
+	const auto i16 = static_cast<val<int16_t>>(x);
+	const auto u16 = static_cast<val<uint16_t>>(x);
+	const val<bool> positive = x > 0;
+	return f(i8, u8, i16, u16, positive, x, x, x, i8, u8, i16, u16, positive);
+}
+
+int cleanups = 0;
+struct Cleanup {
+	int32_t value = 1;
+	~Cleanup() {
+		++cleanups;
+	}
+};
+
+template <bool IsNoexcept>
+val<uint64_t> passNarrowedIndirect(val<decltype(&mixNarrowTwice<IsNoexcept>)> target, val<int64_t> x) {
+	return passNarrowedTo(target, x);
+}
+// While an object with a destructor is live, a call that may throw is an `invoke` with a landing pad in LLVM.
+val<uint64_t> passNarrowedIndirectWithCleanup(val<decltype(&mixNarrowTwice<false>)> target, val<int64_t> x) {
+	val<Cleanup> cleanup;
+	return passNarrowedTo(target, x);
+}
+val<uint64_t> passNarrowedWithCleanup(val<int64_t> x) {
+	val<Cleanup> cleanup;
+	return passNarrowedTo([](auto... arguments) { return invoke(mixNarrowTwice<false>, arguments...); }, x);
+}
+
+constexpr int64_t narrowedInputs[] = {1, 127, 128, 255, 32767, 32768, 65535, -1, -128, -32768, 0x123456789abcdef0};
+
+uint64_t narrowedExpected(int64_t x) {
+	const auto i8 = static_cast<int8_t>(x);
+	const auto u8 = static_cast<uint8_t>(x);
+	const auto i16 = static_cast<int16_t>(x);
+	const auto u16 = static_cast<uint16_t>(x);
+	return mixValues(i8, u8, i16, u16, x > 0, x, x, x, i8, u8, i16, u16, x > 0);
+}
+
+// The ABIs do not promise that the callee extends its result; GCC returns these with the bits of the wide value.
+template <typename T>
+T narrowedResult(int64_t x) {
+	if (x == 0) {
+		throw std::runtime_error("zero");
+	}
+	return static_cast<T>(x);
+}
+bool lowBit(int64_t x) {
+	return (x & 1) != 0;
+}
+
+template <typename T>
+using ResultOf = val<T (*)(int64_t)>;
+
+val<uint64_t> mixResults(ResultOf<int8_t> i8, ResultOf<uint8_t> u8, ResultOf<int16_t> i16, ResultOf<uint16_t> u16,
+                         ResultOf<bool> boolean, val<int64_t> x) {
+	val<uint64_t> result = 17; // wraps
+	result = result * 31 + static_cast<val<uint64_t>>(static_cast<val<int64_t>>(i8(x)));
+	result = result * 31 + static_cast<val<uint64_t>>(static_cast<val<int64_t>>(u8(x)));
+	result = result * 31 + static_cast<val<uint64_t>>(static_cast<val<int64_t>>(i16(x)));
+	result = result * 31 + static_cast<val<uint64_t>>(static_cast<val<int64_t>>(u16(x)));
+	result = result * 31 + static_cast<val<uint64_t>>(static_cast<val<int64_t>>(boolean(x)));
+	return result;
+}
+val<uint64_t> mixResultsWithCleanup(ResultOf<int8_t> i8, ResultOf<uint8_t> u8, ResultOf<int16_t> i16,
+                                    ResultOf<uint16_t> u16, ResultOf<bool> boolean, val<int64_t> x) {
+	val<Cleanup> cleanup;
+	return mixResults(i8, u8, i16, u16, boolean, x);
+}
+// the narrow result of the callee is the one of the function, whose caller may rely on its extension
+val<int16_t> returnResult(ResultOf<int16_t> target, val<int64_t> x) {
+	return target(x);
+}
+
+uint64_t resultsExpected(int64_t x) {
+	return mixValues(static_cast<int8_t>(x), static_cast<uint8_t>(x), static_cast<int16_t>(x), static_cast<uint16_t>(x),
+	                 (x & 1) != 0);
+}
+
+} // namespace
+
+PROGRAM_TEST("call-argument-tests/passNarrowedIndirect", passNarrowedIndirect<false>) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&mixNarrowTwice<false>, x) == narrowedExpected(x));
+	}
+	REQUIRE_THROWS_WITH(f(&mixNarrowTwice<false>, 0), std::to_string(narrowedExpected(0)));
+}
+
+PROGRAM_TEST("call-argument-tests/passNarrowedIndirectNoexcept", passNarrowedIndirect<true>) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&mixNarrowTwice<true>, x) == narrowedExpected(x));
+	}
+}
+
+PROGRAM_TEST("call-argument-tests/passNarrowedIndirectWithCleanup", passNarrowedIndirectWithCleanup) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&mixNarrowTwice<false>, x) == narrowedExpected(x));
+	}
+	cleanups = 0;
+	REQUIRE_THROWS_WITH(f(&mixNarrowTwice<false>, 0), std::to_string(narrowedExpected(0)));
+	REQUIRE(cleanups == 1);
+}
+
+PROGRAM_TEST("call-argument-tests/passNarrowedWithCleanup", passNarrowedWithCleanup) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(x) == narrowedExpected(x));
+	}
+	cleanups = 0;
+	REQUIRE_THROWS_WITH(f(0), std::to_string(narrowedExpected(0)));
+	REQUIRE(cleanups == 1);
+}
+
+PROGRAM_TEST("call-argument-tests/mixResults", mixResults) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&narrowedResult<int8_t>, &narrowedResult<uint8_t>, &narrowedResult<int16_t>,
+		          &narrowedResult<uint16_t>, &lowBit, x) == resultsExpected(x));
+	}
+}
+
+PROGRAM_TEST("call-argument-tests/mixResultsWithCleanup", mixResultsWithCleanup) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&narrowedResult<int8_t>, &narrowedResult<uint8_t>, &narrowedResult<int16_t>,
+		          &narrowedResult<uint16_t>, &lowBit, x) == resultsExpected(x));
+	}
+	cleanups = 0;
+	REQUIRE_THROWS_WITH(f(&narrowedResult<int8_t>, &narrowedResult<uint8_t>, &narrowedResult<int16_t>,
+	                      &narrowedResult<uint16_t>, &lowBit, 0),
+	                    "zero");
+	REQUIRE(cleanups == 1);
+}
+
+PROGRAM_TEST("call-argument-tests/returnResult", returnResult) {
+	for (int64_t x : narrowedInputs) {
+		INFO(x);
+		REQUIRE(f(&narrowedResult<int16_t>, x) == static_cast<int16_t>(x));
+	}
 }
 
 } // namespace nautilus::engine

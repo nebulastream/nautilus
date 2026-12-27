@@ -577,6 +577,68 @@ TEST_CASE("Converted arguments in registers and on the stack", "[call-argument]"
 	});
 }
 
+namespace {
+
+/// More arguments than the registers and eight stack slots take: `tbc` calls such a function through dyncall.
+template <typename R>
+R weigh(bool a, int8_t b, uint8_t c, int16_t d, uint16_t e, int32_t f, uint32_t g, int64_t h, uint64_t i, bool j,
+        int8_t k, uint8_t l, int16_t m, uint16_t n, int32_t o, uint32_t p, float q, double r, int64_t* last) {
+	const int64_t integers[] = {a, b, c, d, e, f, g, h, static_cast<int64_t>(i), j, k, l, m, n, o, p};
+	int64_t sum = static_cast<int64_t>(q * 4) + static_cast<int64_t>(r * 2);
+	for (int64_t weight = 1; const auto value : integers) {
+		sum += weight++ * value;
+	}
+	*last = sum;
+	if constexpr (std::is_same_v<R, bool>) {
+		return sum % 2 != 0;
+	} else if constexpr (std::is_pointer_v<R>) {
+		return last;
+	} else if constexpr (!std::is_void_v<R>) {
+		return static_cast<R>(sum);
+	}
+}
+
+template <typename R>
+void checkWeigh(NautilusEngine& engine) {
+	auto call = engine.registerFunction(+[](val<int32_t> i, val<double> d, val<int64_t*> last) {
+		if constexpr (std::is_void_v<R>) {
+			invoke(weigh<R>, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, d, d, last);
+		} else {
+			return val<R>(invoke(weigh<R>, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, d, d, last));
+		}
+	});
+	for (const auto& [i, d] : {std::pair {-300, 2.5}, {70001, -3.75}, {200, 0.0}, {40000, 1e6}}) {
+		int64_t last = 0, expectedLast = 0;
+		const auto direct = [&](int64_t* out) {
+			return weigh<R>(i != 0, static_cast<int8_t>(i), static_cast<uint8_t>(i), static_cast<int16_t>(i),
+			                static_cast<uint16_t>(i), i, static_cast<uint32_t>(i), i, static_cast<uint64_t>(i), i != 0,
+			                static_cast<int8_t>(i), static_cast<uint8_t>(i), static_cast<int16_t>(i),
+			                static_cast<uint16_t>(i), i, static_cast<uint32_t>(i), static_cast<float>(d), d, out);
+		};
+		CAPTURE(i, d);
+		if constexpr (std::is_void_v<R>) {
+			call(i, d, &last);
+			direct(&expectedLast);
+		} else if constexpr (std::is_pointer_v<R>) {
+			CHECK(call(i, d, &last) == &last);
+			direct(&expectedLast);
+		} else {
+			CHECK(call(i, d, &last) == direct(&expectedLast));
+		}
+		CHECK(last == expectedLast);
+	}
+}
+
+} // namespace
+
+TEST_CASE("Many arguments on the stack, and a result of every type", "[call-argument]") {
+	testing::forEachBackend([](NautilusEngine& engine) {
+		forEachType([&]<size_t, typename R>() { checkWeigh<R>(engine); });
+		checkWeigh<void>(engine);
+		checkWeigh<int64_t*>(engine);
+	});
+}
+
 // ---- callees that throw ---------------------------------------------------------------------------------------------
 
 namespace {

@@ -185,6 +185,25 @@ TEST_CASE("C API: calls are checked against the signature", "[c-api]") {
 	      NAUTILUS_ERROR_INVALID_ARGUMENT);
 }
 
+TEST_CASE("C API: options have types", "[c-api]") {
+	CHECK(nautilus_c_api_version() == NAUTILUS_C_API_VERSION);
+	const Module module(nautilus_module_create());
+	addAddition(module, "add", 1);
+	const auto compiles = [&](auto&& set) {
+		const auto options = withOption("engine.backend", backends().front());
+		REQUIRE(set(options.get()) == NAUTILUS_OK);
+		const Engine engine(nautilus_engine_create(options.get()));
+		const Executable executable(engine != nullptr ? nautilus_engine_compile(engine.get(), module.get(), nullptr)
+		                                              : nullptr);
+		if (executable == nullptr) {
+			return lastError();
+		}
+		return std::to_string(callI64(executable, "add", {41}));
+	};
+	CHECK(compiles([](auto* o) { return nautilus_options_set_int(o, str("ir.inline.maxInsts"), 10); }) == "42");
+	CHECK(compiles([](auto* o) { return nautilus_options_set_double(o, str("my.ratio"), 0.5); }) == "42");
+}
+
 TEST_CASE("C API: engines reject what they cannot do", "[c-api]") {
 	CHECK(nautilus_engine_create(withOption("engine.backend", "nothing").get()) == nullptr);
 	CHECK(nautilus_last_error_code() == NAUTILUS_ERROR_UNAVAILABLE);
@@ -401,6 +420,18 @@ TEST_CASE("C API: the tiers of an executable", "[c-api]") {
 		REQUIRE(nautilus_executable_explain(executable.get(), &text) == NAUTILUS_OK);
 		CHECK(std::string(text.data).find("tbc") != std::string::npos);
 		nautilus_string_dispose(text);
+	}
+	SECTION("a promotion that is not admitted") {
+		const auto options = withOption("engine.tier0.backend", "tbc");
+		REQUIRE(nautilus_options_set_string(options.get(), str("engine.tier1.backend"), str("cpp")) == NAUTILUS_OK);
+		REQUIRE(nautilus_options_set_int(options.get(), str("engine.tiered.maxQueuedPromotions"), 0) == NAUTILUS_OK);
+		const Engine engine(nautilus_engine_create(options.get()));
+		const Executable executable(nautilus_engine_compile(engine.get(), module.get(), nullptr));
+		INFO(lastError());
+		REQUIRE(executable != nullptr);
+		REQUIRE(nautilus_executable_promotion(executable.get(), &state, nullptr) == NAUTILUS_OK);
+		CHECK(state == NAUTILUS_PROMOTION_SKIPPED);
+		CHECK(callI64(executable, "increment", {41}) == 42);
 	}
 #endif
 }

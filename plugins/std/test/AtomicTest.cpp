@@ -1,8 +1,12 @@
 #include "ProgramTest.hpp"
 #include "nautilus/std/atomic.h"
 #include "nautilus/std/plugin.hpp" // so that all tests of this executable use the lowerings of the MLIR backend
+#include <array>
 #include <atomic>
 #include <cstdint>
+#include <limits>
+#include <stdexcept>
+#include <vector>
 
 namespace nautilus::engine {
 
@@ -412,6 +416,97 @@ PROGRAM_TEST("atomic/fenceAcqRelFunction", fenceAcqRelFunction) {
 
 PROGRAM_TEST("atomic/fenceRelaxedFunction", fenceRelaxedFunction) {
 	f();
+}
+
+namespace {
+
+val<int64_t> atomicWhenCallThrows(val<std::atomic<int64_t>*> shared, val<bool> fails) {
+	val<std::atomic<int64_t>> owned(val<int64_t>(40));
+	val<std::atomic<int64_t>> view(shared);
+	view.fetch_add(owned.fetch_add(val<int64_t>(2)));
+	invoke(
+	    +[](bool fails) {
+		    if (fails) {
+			    throw std::runtime_error("expected");
+		    }
+	    },
+	    fails);
+	return owned.load();
+}
+
+} // namespace
+
+// The atomic that the val created is deleted (a leak shows in the sanitizer builds), the one of the caller is not.
+PROGRAM_TEST("atomic/atomicWhenCallThrows", atomicWhenCallThrows) {
+	std::atomic<int64_t> shared {1};
+	REQUIRE(f(&shared, false) == 42);
+	REQUIRE(shared.load() == 41);
+	REQUIRE_THROWS_AS(f(&shared, true), std::runtime_error);
+	REQUIRE(shared.load() == 81);
+}
+
+// Every read-modify-write operation, on a pointer to a value and to a std::atomic -----------------------------------
+
+template <std::memory_order Order, typename T, typename Pointer>
+void readModifyWrite(const val<Pointer>& p, const val<T>& v, val<T*> previous) {
+	previous[0] = atomic_exchange<Order>(p, v);
+	previous[1] = atomic_fetch_add<Order>(p, v);
+	previous[2] = atomic_fetch_sub<Order>(p, val<T>(3));
+	previous[3] = atomic_fetch_or<Order>(p, val<T>(0x55));
+	previous[4] = atomic_fetch_and<Order>(p, val<T>(0x7C));
+	previous[5] = atomic_fetch_xor<Order>(p, v);
+	previous[6] = atomic_load<Order>(p);
+}
+
+/// The same operations as they are defined, without threads.
+template <typename T>
+std::array<T, 7> readModifyWriteResults(T initial, T v) {
+	const T sum = static_cast<T>(static_cast<uint64_t>(v) + static_cast<uint64_t>(v)); // wraps around
+	const T difference = static_cast<T>(static_cast<uint64_t>(sum) - 3);
+	const T united = difference | T(0x55), common = united & T(0x7C);
+	return {initial, v, sum, difference, united, common, static_cast<T>(common ^ v)};
+}
+
+template <typename T>
+void readModifyWriteFunction(val<T*> raw, val<std::atomic<T>*> atomic, val<T> v, val<T*> previous) {
+	readModifyWrite<std::memory_order_seq_cst>(raw, v, previous);
+	readModifyWrite<std::memory_order_relaxed>(raw, v, previous + 7);
+	readModifyWrite<std::memory_order_seq_cst>(atomic, v, previous + 14);
+	readModifyWrite<std::memory_order_relaxed>(atomic, v, previous + 21);
+}
+
+template <typename T>
+void checkReadModifyWrite(testing::Stage& stage) {
+	const auto f = stage.registerFunction(readModifyWriteFunction<T>);
+	const T min = std::numeric_limits<T>::min(), max = std::numeric_limits<T>::max();
+	for (const T initial : {T(0), T(0x1234), min, max}) {
+		for (const T v : {T(0), T(1), T(-1), min, max}) {
+			T raw = initial;
+			std::atomic<T> atomic {initial};
+			std::array<T, 28> previous {};
+			f(&raw, &atomic, v, previous.data());
+
+			const auto first = readModifyWriteResults(initial, v);
+			const auto second = readModifyWriteResults(first.back(), v);
+			std::vector<T> expected;
+			for (const auto& results : {first, second, first, second}) {
+				expected.insert(expected.end(), results.begin(), results.end());
+			}
+			CAPTURE(initial, v);
+			CHECK(std::vector<T>(previous.begin(), previous.end()) == expected);
+			CHECK(raw == second.back());
+			CHECK(atomic.load() == second.back());
+		}
+	}
+}
+
+TEST_CASE("atomic: every read-modify-write operation in every type and ordering", "[std][atomic]") {
+	testing::forEachStage([](testing::Stage& stage) {
+		checkReadModifyWrite<int32_t>(stage);
+		checkReadModifyWrite<uint32_t>(stage);
+		checkReadModifyWrite<int64_t>(stage);
+		checkReadModifyWrite<uint64_t>(stage);
+	});
 }
 
 } // namespace nautilus::engine

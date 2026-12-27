@@ -5,6 +5,7 @@
 
 #if defined(ENABLE_TRACING) && defined(ENABLE_MLIR_BACKEND)
 #include "InliningTestAnchors.hpp"
+#include "TwoConstructors.hpp"
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/compiler/backends/mlir/LLVMBackendHooks.hpp"
 #include "nautilus/inline.hpp"
@@ -140,6 +141,23 @@ TEST_CASE("Inlined Function Call Test") {
 		opts.setOption("mlir.inline_invoke_calls", true);
 	});
 	inlinedFunctionCallTests(engine);
+}
+
+NAUTILUS_INLINE int32_t constructBoth(int32_t x) {
+	const ConstructedBase base(x);
+	const ConstructedDerived derived(x + 1);
+	return base.value * 100 + derived.value;
+}
+
+TEST_CASE("Inlined functions that construct a class and the base of a class", "[inlining]") {
+#if NAUTILUS_INLINING_EXPECTED_ACTIVE
+	REQUIRE(InlineFunctionRegistry::instance().containsFunctionBitcode(reinterpret_cast<void*>(&constructBoth)));
+#endif
+	auto engine = nautilus::testing::makeEngine(
+	    "mlir", [](engine::Options& opts) { opts.setOption("mlir.inline_invoke_calls", true); });
+	auto f = engine.registerFunction(+[](val<int32_t> x) { return invoke(constructBoth, x); });
+	REQUIRE(f(5) == 1012);
+	REQUIRE(f(-3) == -604);
 }
 
 // --------------------------------------------------------------------------

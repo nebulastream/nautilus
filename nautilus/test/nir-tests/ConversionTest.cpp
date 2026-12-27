@@ -4,6 +4,7 @@
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <fstream>
 #include <sstream>
@@ -276,6 +277,68 @@ func export pressa @f : (i64) -> i64 {
 	CHECK(stats.mergedLoopHeaders == 1);
 	// the header's and the one of the shared block
 	CHECK(stats.phis == 2);
+}
+
+TEST_CASE("an empty block in front of another in front of a loop leaves the loop one header", "[nir][conversion]") {
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var %0
+  %2 = cmp.gt.s %0, 100:i64
+  [3] condbr %2, ^b1, ^b2
+^b1:
+  [4] br ^b3
+^b2:
+  %5 = add %0, 1:i64
+  [6] assign %1, %5
+  [7] br ^b3
+^b3:
+  %8 = cmp.gt.s %1, 0:i64
+  [9] condbr %8, ^b4, ^b5
+^b4:
+  %10 = sub %1, 3:i64
+  [11] assign %1, %10
+  [12] br ^b6
+^b5:
+  [13] ret %1
+^b6:
+  %14 = cmp.eq %1, 50:i64
+  [15] condbr %14, ^b7, ^b8
+^b7:
+  [16] br ^b8
+^b8:
+  [17] br ^b3
+}
+)",
+	                      &stats);
+	CHECK(stats.loops == 1);
+	CHECK(stats.irreducibleRegions == 0);
+}
+
+TEST_CASE("an endless loop of empty blocks converts", "[nir][conversion]") {
+	// `for (;;) {}` entered in two places
+	ConversionStatistics stats;
+	auto text = converted(R"(nir 1.0
+
+func export pressa @f : (bool zext) -> void {
+^b0(%0: bool):
+  [1] condbr %0, ^b1, ^b3
+^b1:
+  [2] br ^b2
+^b2:
+  [3] br ^b1
+^b3:
+  [4] condbr %0, ^b2, ^b4
+^b4:
+  [5] ret
+}
+)",
+	                      &stats);
+	INFO(text);
+	CHECK(text.find("ret") != std::string::npos);
+	CHECK(std::count(text.begin(), text.end(), '^') >= 5);
 }
 
 TEST_CASE("an empty block in front of a loop that only the entries take stays", "[nir][conversion]") {
@@ -559,6 +622,121 @@ func export pressa @f : (i64, i64) -> i64 {
 	// `x + 1` wraps to 0 for x = -1
 	CHECK(stats.provenDivisions == 0);
 	CHECK(stats.uncheckedDivisions == 0);
+}
+
+TEST_CASE("the range of a divisor follows the operations that computed it", "[nir][conversion][fold][d10]") {
+	struct Divisor {
+		const char* why;
+		const char* definition; ///< from %0 and %1, any i32; %3 is in 1..16; the last instruction is the divisor
+		bool mayBeZero;
+	};
+	const auto& [why, definition, mayBeZero] = GENERATE(values<Divisor>({
+	    {"1..256", "  %4 = mul %3, %3\n", false},
+	    {"16 * 2^28 wraps to 0", "  %4 = mul %3, 268435456:i32\n", true},
+	    {"4..64", "  %4 = shl %3, 2:i32\n", false},
+	    {"16 << 28 wraps to 0", "  %4 = shl %3, 28:i32\n", true},
+	    {"2 << 31 is 0", "  %4 = shl %3, %0\n", true},
+	    {"1 >> 1 is 0", "  %4 = shr.u %3, 1:i32\n", true},
+	    {"1..17", "  %4 = div.u.checked %3, 3:i32 cleanup []\n  %5 = add %4, 1:i32\n", false},
+	    {"-10 / 10 is -1", "  %4 = div.s.checked %1, 10:i32 cleanup []\n  %5 = add %4, 1:i32\n", true},
+	    {"1..10", "  %4 = rem.u.checked %1, 10:i32 cleanup []\n  %5 = add %4, 1:i32\n", false},
+	    {"1..16, by a divisor that is no constant", "  %4 = rem.u.checked %1, %3 cleanup []\n  %5 = add %4, 1:i32\n",
+	     false},
+	    {"-1 % 10 is -1", "  %4 = rem.s.checked %1, 10:i32 cleanup []\n  %5 = add %4, 1:i32\n", true},
+	    {"0xffffffff % 0 throws, and % 0xffffffff is up to 2^32 - 2",
+	     "  %4 = rem.u.checked %0, %1 cleanup []\n  %5 = add %4, 1:i32\n", false},
+	    {"1..16 fits an i8, and is not negative in it", "  %4 = cast.trunc %3 : i8\n  %5 = cast.sext %4 : i32\n",
+	     false},
+	    {"256 is 0 as an i8", "  %4 = bor %1, 256:i32\n  %5 = cast.trunc %4 : i8\n  %6 = cast.zext %5 : i32\n", true},
+	    {"0.0 is 0", "  %4 = cast.uitofp %2 : f32\n  %5 = cast.fptoui %4 : i32\n", true},
+	    {"a sum may be 0", "  %4 = add %3, %1\n", true},
+	    {"5 or 1..16", "  %4 = cmp.eq %1, 0:i32\n  %5 = select %4, %3, 5:i32\n", false},
+	    {"0 or 1..16", "  %4 = cmp.eq %1, 0:i32\n  %5 = select %4, %3, 0:i32\n", true},
+	}));
+	CAPTURE(why);
+	const std::string lines = definition;
+	const auto last = lines[lines.rfind("  %") + 3] - '0';
+	const auto text =
+	    converted("nir 1.0\n\n"
+	              "func export pressa @f : (i32, i32) -> i32 {\n"
+	              "^b0(%0: i32, %1: i32):\n"
+	              "  %2 = band %1, 15:i32\n"
+	              "  %3 = add %2, 1:i32\n" +
+	              lines + "  %" + std::to_string(last + 1) + " = div.u.checked %0, %" + std::to_string(last) +
+	              " cleanup []\n  [" + std::to_string(last + 2) + "] ret %" + std::to_string(last + 1) + "\n}\n");
+	INFO(text);
+	const auto division = text.rfind(" = div.u");
+	REQUIRE(division != std::string::npos);
+	CHECK((text.compare(division, 16, " = div.u.checked") == 0) == mayBeZero);
+}
+
+TEST_CASE("a load from constant data is folded inside the object and at the alignment of the type",
+          "[nir][conversion][fold]") {
+	const auto load = [](int64_t offset, const std::string& type, const std::string& result = "") {
+		return converted("nir 1.0\n"
+		                 "data #d0 align 4 = x\"0102030405060708\"\n\n"
+		                 "func export pressa @f : () -> " +
+		                 (result.empty() ? type : result) +
+		                 " {\n"
+		                 "^b0:\n"
+		                 "  %0 = data.addr #d0\n"
+		                 "  %1 = add %0, " +
+		                 std::to_string(offset) + ":i64\n  %2 = load %1 : " + type + "\n  [3] ret %2\n}\n");
+	};
+	CHECK(load(4, "i32").find("ret 134678021:i32") != std::string::npos); // 0x08070605
+	CHECK(load(7, "i8", "i8 sext").find("ret 8:i8") != std::string::npos);
+	// past the end, before the start, across the end, not aligned, and more aligned than the object: left as it is
+	CHECK(load(8, "i32").find("load") != std::string::npos);
+	CHECK(load(-4, "i32").find("load") != std::string::npos);
+	CHECK(load(4, "i64").find("load") != std::string::npos);
+	CHECK(load(2, "i32").find("load") != std::string::npos);
+	CHECK(load(0, "i64").find("load") != std::string::npos);
+}
+
+TEST_CASE("a function that the verifier would reject is an error, not a crash", "[nir][conversion]") {
+	struct Malformed {
+		const char* text;
+		const char* error;
+	};
+	// (exported, as the analysis of internal functions trusts that pre-SSA functions are well-formed)
+	const auto& [text, error] = GENERATE(values<Malformed>({
+	    {"func export @f : () -> void {\n^b0:\n  ret\n}", "it is not a pre-SSA function"},
+	    {"func @f : () -> void {\n^b0:\n  ret\n}", "it is not a pre-SSA function"},
+	    {"func export pressa @f : () -> void {\n^b0:\n  [0] br ^b1\n^b1:\n}", "an empty block"},
+	    {"func export pressa @f : () -> void {\n^b0:\n  %0 = add 1:i64, 2:i64\n}",
+	     "a block does not end in a terminator"},
+	    {"func export pressa @f : (bool) -> void {\n^b0(%0: bool):\n  [1] condbr %0, ^b0, ^b1\n^b1:\n  [2] ret\n}",
+	     "the entry block has a predecessor"},
+	    {"func export pressa @f : () -> i64 {\n^b0:\n  [0] ret %1\n^b1:\n  %1 = add 1:i64, 2:i64\n  [2] ret %1\n}",
+	     "%1 is used before it is defined"},
+	    {"func export pressa @f : () -> i64 {\n^b0:\n  [0] ret %1\n^b1:\n  %1 = var 2:i64\n  [2] assign %1, 3:i64\n"
+	     "  [3] ret %1\n}",
+	     "%1 is read before it is defined"},
+	}));
+	CAPTURE(text);
+	ParseOptions unverified;
+	unverified.verify = false;
+	auto parsed = parse(std::string("nir 1.0\n") + text, unverified);
+	INFO((parsed.error ? parsed.error->str() : std::string()));
+	REQUIRE(parsed.ok());
+	CHECK_THROWS_WITH(convert(*parsed.module), std::string("conversion of function #0: ") + error);
+}
+
+TEST_CASE("references that no text can have are errors of the conversion too", "[nir][conversion]") {
+	const auto pre = parseOk("nir 1.0\nfunc pressa @f : (i64) -> i64 {\n^b0(%0: i64):\n  [1] br ^b1\n^b1:\n"
+	                         "  %2 = bnot %0\n  [3] ret %2\n}\n");
+	auto noBlock = pre;
+	noBlock.insts[1].a = 7;
+	CHECK_THROWS_WITH(convert(noBlock), "conversion of function #0: a branch to a block that does not exist");
+	auto noOperand = pre;
+	noOperand.insts[2].a = 7;
+	CHECK_THROWS_WITH(convert(noOperand), "conversion of function #0: an operand that is not an instruction");
+	auto noOperation = pre;
+	noOperation.insts[2].op = 65000;
+	CHECK_THROWS_WITH(convert(noOperation),
+	                  "conversion of function #0: the extension operation 65000, which is not registered");
+	// the converter of the thread is usable after an error
+	CHECK(verify(convert(pre)).empty());
 }
 
 TEST_CASE("a branch that only sets a bool is the condition", "[nir][conversion][fold]") {

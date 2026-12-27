@@ -81,6 +81,23 @@ TEST_CASE("NIR-V006 operand and result types", "[nir][verifier]") {
 	negative(DiagCode::V006, [](Module& m) { inst(m, Op::Alloca).type = static_cast<uint8_t>(TypeId::I64); });
 	negative(DiagCode::V006, [](Module& m) { inst(m, Op::Call).type = static_cast<uint8_t>(TypeId::F32); });
 	negative(DiagCode::V006, [](Module& m) { inst(m, Op::Cmp).type = 12; });
+	negative(DiagCode::V006, [](Module& m) { inst(m, Op::BNot).a = 1; }, "bnot needs an integer");
+	negative(DiagCode::V006, [](Module& m) { inst(m, Op::Load).type = 0; }, "load needs a non-void result type");
+	negative(
+	    DiagCode::V006, [](Module& m) { inst(m, Op::FuncAddr).type = static_cast<uint8_t>(TypeId::I64); },
+	    "funcaddr yields ptr");
+	negative(DiagCode::V006, [](Module& m) { inst(m, Op::CallIndirect).a = 0; }, "call.indirect needs a ptr callee");
+	negative(
+	    DiagCode::V006, [](Module& m) { inst(m, Op::Br).type = static_cast<uint8_t>(TypeId::I64); },
+	    "a branch has no result");
+	negative(
+	    DiagCode::V006, [](Module& m) { inst(m, Op::Ret).type = static_cast<uint8_t>(TypeId::I64); },
+	    "ret has no result");
+	for (auto op : {Op::Alloca, Op::BindAddr, Op::DataAddr, Op::PtrConst}) {
+		negative(
+		    DiagCode::V006, [&](Module& m) { inst(m, op).type = static_cast<uint8_t>(TypeId::I64); },
+		    "the result type does not match the operation");
+	}
 }
 
 TEST_CASE("NIR-V007 table indices", "[nir][verifier]") {
@@ -103,6 +120,25 @@ TEST_CASE("NIR-V008 extra lists", "[nir][verifier]") {
 	negative(DiagCode::V008, [](Module& m) { m.extra[callList(m)] = 999999; });
 	negative(DiagCode::V008, [](Module& m) { inst(m, Op::Br).c = callList(m); }); // overlap with the call
 	negative(DiagCode::V008, [](Module& m) { m.blocks[m.functions[1].firstBlock].first = 99999; });
+	// a count that runs past the section, in every kind of list
+	negative(
+	    DiagCode::V008, [](Module& m) { m.extra[inst(m, Op::CallIndirect).c] = 999999; },
+	    "the call's extra list is out of bounds");
+	negative(
+	    DiagCode::V008, [](Module& m) { m.extra[inst(m, Op::Br).c] = 999999; },
+	    "the branch's extra list is out of bounds");
+	negative(
+	    DiagCode::V008, [](Module& m) { m.extra[inst(m, Op::CondBr).c + 1] = 999999; },
+	    "the branch's extra list is out of bounds");
+	negative(
+	    DiagCode::V008, [](Module& m) { m.extra[inst(m, Op::CondBr).c + 4] = 999999; },
+	    "the branch's extra list is out of bounds");
+	negative(
+	    DiagCode::V008, [](Module& m) { m.extra[inst(m, Op::Div, 1).c] = 999999; },
+	    "the cleanup list is out of bounds of extra");
+	negative(
+	    DiagCode::V008, [](Module& m) { inst(m, Op::Div, 1).c = 999999; },
+	    "the cleanup list is out of bounds of extra");
 }
 
 TEST_CASE("NIR-V009 branch arguments", "[nir][verifier]") {
@@ -150,6 +186,12 @@ TEST_CASE("NIR-V014 capture thunks", "[nir][verifier]") {
 	negative(DiagCode::V014, [](Module& m) { m.extra[callList(m) + 3] = NONE; });      // may throw, no thunk
 	negative(DiagCode::V014, [](Module& m) { m.extra[callList(m) + 2] = NO_UNWIND; }); // thunk on a NO_UNWIND call
 	negative(DiagCode::V014, [](Module& m) { m.extra[callList(m) + 3] = 0; });         // pointers[0] is a callee
+}
+
+TEST_CASE("NIR-V034 the attributes of an indirect call", "[nir][verifier]") {
+	negative(
+	    DiagCode::V034, [](Module& m) { m.extra[inst(m, Op::CallIndirect).c + 4] = 1u << 7; },
+	    "reserved attribute bits are set in the attrs word");
 }
 
 TEST_CASE("NIR-V015 funcaddr and intrinsics", "[nir][verifier]") {
@@ -233,6 +275,15 @@ TEST_CASE("NIR-V050 assign", "[nir][verifier]") {
 	negative(DiagCode::V050, [](Module& m) {
 		inst(m, Op::Assign, 1).b = makeConstRef(m.consts.intern(TypeId::F64, Provenance::Literal, 0));
 	});
+	negative(
+	    DiagCode::V050,
+	    [](Module& m) {
+		    auto& assign = inst(m, Op::Assign, 1);
+		    std::swap(assign.a, assign.b); // the variable is assigned to the quotient ...
+		    std::swap(assign, inst(m, Op::Div, 1));
+		    inst(m, Op::Assign, 1).a = 3; // ... which is now computed after it
+	    },
+	    "assign targets a variable defined earlier");
 }
 
 TEST_CASE("NIR-V052 and NIR-V053 pre-SSA blocks", "[nir][verifier]") {

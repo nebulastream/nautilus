@@ -1,5 +1,6 @@
 // Eligibility (docs/plans/nautilus-0.4/07-serialization.md §5, plan M5.3), self-contained export (13 §8.5, M5.4) and
 // the summary of `inspectImage` (M5.5).
+#include "TestModules.hpp"
 #include "nautilus/common/ProcessImage.hpp"
 #include "nautilus/nir/Canonicalize.hpp"
 #include "nautilus/nir/Eligibility.hpp"
@@ -263,6 +264,132 @@ func export @run : (i64) -> i64 {
 	REQUIRE(bundled.imports.empty());
 	// run, lib.mid::twice, lib.math::hash, lib.math::helper: one copy of hash for both calls
 	REQUIRE(bundled.functions.size() == 4);
+}
+
+TEST_CASE("the copies of a bundle refer to what the exporter referred to", "[nir][bundle]") {
+	const auto exporter = parseOk(nir::test::exporterWithReferences);
+	const auto importer = parseOk(nir::test::importerWithReferences);
+	passes::BundleExporter node;
+	node.module = &exporter;
+	const auto bundled = passes::bundleImports(importer, std::vector<const passes::BundleExporter*> {&node});
+	CHECK(nir::test::references(bundled) == "data 1\n"
+	                                        "ptr own\n"
+	                                        "call intrinsic core.memcpy@1 thunk none\n"
+	                                        "call @lib::twice thunk none\n"
+	                                        "call may_throw thunk may_throw$thunk\n"
+	                                        "funcaddr @lib::helper\n"
+	                                        "call.indirect thunk indirect$thunk\n"
+	                                        "data 42\n"
+	                                        "ptr table\n"
+	                                        "call intrinsic core.memmove@1 thunk none\n");
+	const auto image = nir::writeImage(nir::canonicalize(bundled));
+	CHECK(nir::loadImage(image).ok());
+}
+
+TEST_CASE("a bundle with an address of this process is process-local", "[nir][bundle]") {
+	const auto exporter = parseOk(R"(nir 1.0
+module "lib"
+pointer #p0 = address local 0x1000 raw
+func export @g : () -> ptr {
+^b0:
+  %0 = ptr.const #p0
+  ret %0
+}
+)");
+	const auto importer = parseOk(R"(nir 1.0
+module "app"
+import #i0 = "lib" :: "g" : () -> ptr
+callee #c0 = imported #i0 : () -> ptr
+func export @f : () -> ptr {
+^b0:
+  %0 = call #c0() unwind caller
+  ret %0
+}
+)");
+	passes::BundleExporter node;
+	node.module = &exporter;
+	const auto bundled = passes::bundleImports(importer, std::vector<const passes::BundleExporter*> {&node});
+	CHECK(bundled.module.processToken == nir::currentProcessToken());
+	CHECK(nir::verify(bundled).empty());
+}
+
+TEST_CASE("bundling keeps the attributes of a function and the names of functions apart", "[nir][bundle]") {
+	const auto exporter = parseOk(R"(nir 1.0
+module "lib"
+func export @g : () -> i64 {
+  attr "test.alpha" = "2"
+  attr "test.zeta" = "1"
+^b0:
+  ret 1:i64
+}
+)");
+	// a function of the importer already has the name of the copy
+	const auto importer = parseOk(R"(nir 1.0
+module "app"
+import #i0 = "lib" :: "g" : () -> i64
+callee #c0 = imported #i0 : () -> i64
+func export @"lib::g" : () -> i64 {
+  attr "test.own" = "3"
+^b0:
+  %0 = call #c0()
+  ret %0
+}
+)");
+	passes::BundleExporter node;
+	node.module = &exporter;
+	const auto bundled = passes::bundleImports(importer, std::vector<const passes::BundleExporter*> {&node});
+	std::vector<std::string> attributes;
+	for (const auto& a : bundled.functionAttrs) {
+		attributes.push_back(std::string(bundled.name(bundled.functions.at(a.function).nameId)) + " " +
+		                     std::string(bundled.name(a.keyNameId)) + "=" + std::string(bundled.name(a.valueNameId)));
+	}
+	CHECK(attributes ==
+	      std::vector<std::string> {"lib::g test.own=3", "lib::g#2 test.alpha=2", "lib::g#2 test.zeta=1"});
+	CHECK(nir::verify(bundled).empty());
+}
+
+TEST_CASE("bundling says which import it cannot bundle", "[nir][bundle]") {
+	using Catch::Matchers::Message;
+	const auto importer = parseOk(importerText(8));
+	CHECK_THROWS_MATCHES(passes::bundleImports(importer, {}), passes::BundleError,
+	                     Message("import #0 has no exporter to bundle"));
+	const auto other = parseOk(identity);
+	passes::BundleExporter node;
+	node.module = &other;
+	CHECK_THROWS_MATCHES(passes::bundleImports(importer, std::vector<const passes::BundleExporter*> {&node}),
+	                     passes::BundleError, Message("the exporter has no function 'hash'"));
+	// a payload is a structure of the plugin that made it: nothing knows how to copy it
+	// (only an extension operation can refer to it, and no plugin is registered here)
+	nir::ParseOptions unverified;
+	unverified.verify = false;
+	const auto payload = nir::parse(R"(nir 1.0
+module "lib.math"
+pointer #p0 = payload local 0x1000
+func export @hash : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = ptr.const #p0
+  ret %0
+}
+)",
+	                                unverified);
+	REQUIRE(payload.ok());
+	node.module = &*payload.module;
+	CHECK_THROWS_AS(passes::bundleImports(importer, std::vector<const passes::BundleExporter*> {&node}),
+	                passes::BundleError);
+	// without an import there is nothing to do
+	CHECK(passes::bundleImports(other, {}).functions.size() == 1);
+}
+
+TEST_CASE("a report of many problems is cut, and still counts them", "[nir][eligibility]") {
+	std::string text = "nir 1.0\nmodule \"m\"\n";
+	for (int i = 0; i < 100; ++i) {
+		text += "pointer #p" + std::to_string(i) + " = address local 0x" + std::to_string(1000 + i) + " raw\n";
+	}
+	const auto report = nir::scanEligibility(parseOk(text + "func export @f : () -> void {\n^b0:\n  ret\n}\n"));
+	CHECK(report.total == 100);
+	REQUIRE(report.issues.size() < 100);
+	CHECK(report.describe().ends_with("... and " + std::to_string(100 - report.issues.size()) + " more\n"));
+	CHECK(report.reason() == "pointer.processLocal"); // each code once
 }
 
 TEST_CASE("inspectImage summarizes the image without materializing it", "[nir][image][inspect]") {

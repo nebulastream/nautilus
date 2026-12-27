@@ -1,6 +1,6 @@
-#include "nautilus/compiler/backends/mlir/jit/NearCodeMemoryManager.hpp"
+#include "nautilus/compiler/backends/mlir/jit/CodeMemoryManager.hpp"
 
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__)
 
 #include <algorithm>
 #include <atomic>
@@ -25,6 +25,16 @@ namespace {
 
 namespace jitlink = llvm::jitlink;
 namespace orc = llvm::orc;
+
+/// Whether [@p begin, @p begin + @p size) has an address whose low 32 bits are zero. No function may start there: its
+/// unwind table entry has a 32-bit offset, and libgcc takes one that leads to such an address for the entry of a
+/// function the linker removed. It ignores the entry, and an exception that reaches the function calls std::terminate.
+bool hidesFunctionStart(uint64_t begin, uint64_t size) {
+	constexpr uint64_t DISTANCE = uint64_t {1} << 32;
+	return llvm::alignTo(begin, DISTANCE) < begin + size;
+}
+
+#if defined(__x86_64__)
 
 /// The distance below the executable that is used, and the largest executable whose end is in reach from there.
 constexpr uint64_t WINDOW = uint64_t {1} << 30;
@@ -72,7 +82,11 @@ void* mapNear(size_t size) {
 		if (offset > WINDOW) {
 			continue;
 		}
-		auto* hint = reinterpret_cast<void*>(mainExecutable().begin - offset);
+		const uint64_t begin = mainExecutable().begin - offset;
+		if (hidesFunctionStart(begin, size)) {
+			continue;
+		}
+		auto* hint = reinterpret_cast<void*>(begin);
 		void* address =
 		    mmap(hint, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
 		if (address == hint) {
@@ -88,14 +102,43 @@ void* mapNear(size_t size) {
 	return nullptr;
 }
 
+#else
+
+void* mapNear(size_t) {
+	return nullptr;
+}
+
+#endif
+
+/// Maps @p size bytes where the kernel picks. MAP_FAILED if it has none.
+void* mapAnywhere(size_t size) {
+	const auto map = [size] {
+		return mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	};
+	void* address = map();
+	if (address == MAP_FAILED || !hidesFunctionStart(reinterpret_cast<uint64_t>(address), size)) {
+		return address;
+	}
+	// The first one is still mapped, so the second is somewhere else.
+	void* other = map();
+	munmap(address, size);
+	return other;
+}
+
 /// jitlink::InProcessMemoryManager, except for where the memory is.
-class NearCodeMemoryManager final : public jitlink::JITLinkMemoryManager {
+class CodeMemoryManager final : public jitlink::JITLinkMemoryManager {
 public:
 	using JITLinkMemoryManager::allocate;
 	using JITLinkMemoryManager::deallocate;
 
+	explicit CodeMemoryManager(bool near) : near_(near) {
+	}
+
 	void allocate(const jitlink::JITLinkDylib*, jitlink::LinkGraph& graph, OnAllocatedFunction onAllocated) override;
 	void deallocate(std::vector<FinalizedAlloc> allocations, OnDeallocatedFunction onDeallocated) override;
+
+private:
+	bool near_; ///< below the main executable, if there is room
 };
 
 /// What a FinalizedAlloc points to.
@@ -109,10 +152,10 @@ llvm::Error release(llvm::sys::MemoryBlock block) {
 	return llvm::errorCodeToError(llvm::sys::Memory::releaseMappedMemory(block));
 }
 
-class NearCodeInFlight final : public jitlink::JITLinkMemoryManager::InFlightAlloc {
+class CodeInFlight final : public jitlink::JITLinkMemoryManager::InFlightAlloc {
 public:
-	NearCodeInFlight(jitlink::LinkGraph& graph, jitlink::BasicLayout layout, llvm::sys::MemoryBlock standard,
-	                 llvm::sys::MemoryBlock finalizeOnly, uint64_t pageSize)
+	CodeInFlight(jitlink::LinkGraph& graph, jitlink::BasicLayout layout, llvm::sys::MemoryBlock standard,
+	             llvm::sys::MemoryBlock finalizeOnly, uint64_t pageSize)
 	    : graph_(graph), layout_(std::move(layout)), standard_(standard), finalizeOnly_(finalizeOnly),
 	      pageSize_(pageSize) {
 	}
@@ -159,8 +202,8 @@ private:
 	uint64_t pageSize_;
 };
 
-void NearCodeMemoryManager::allocate(const jitlink::JITLinkDylib*, jitlink::LinkGraph& graph,
-                                     OnAllocatedFunction onAllocated) {
+void CodeMemoryManager::allocate(const jitlink::JITLinkDylib*, jitlink::LinkGraph& graph,
+                                 OnAllocatedFunction onAllocated) {
 	const uint64_t pageSize = llvm::sys::Process::getPageSizeEstimate();
 	jitlink::BasicLayout layout(graph);
 	auto sizes = layout.getContiguousPageBasedLayoutSizes(pageSize);
@@ -171,9 +214,11 @@ void NearCodeMemoryManager::allocate(const jitlink::JITLinkDylib*, jitlink::Link
 	char* memory = nullptr;
 	if (const auto total = static_cast<size_t>(sizes->total()); total != 0) {
 		// new mappings are zero-filled, which zero-fill segments and the padding rely on
-		memory = static_cast<char*>(mapNear(total));
+		if (near_) {
+			memory = static_cast<char*>(mapNear(total));
+		}
 		if (memory == nullptr) {
-			void* anywhere = mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+			void* anywhere = mapAnywhere(total);
 			if (anywhere == MAP_FAILED) {
 				onAllocated(llvm::errorCodeToError(std::error_code(errno, std::generic_category())));
 				return;
@@ -196,10 +241,10 @@ void NearCodeMemoryManager::allocate(const jitlink::JITLinkDylib*, jitlink::Link
 		onAllocated(llvm::joinErrors(std::move(error), llvm::joinErrors(release(finalizeOnly), release(standard))));
 		return;
 	}
-	onAllocated(std::make_unique<NearCodeInFlight>(graph, std::move(layout), standard, finalizeOnly, pageSize));
+	onAllocated(std::make_unique<CodeInFlight>(graph, std::move(layout), standard, finalizeOnly, pageSize));
 }
 
-void NearCodeMemoryManager::deallocate(std::vector<FinalizedAlloc> allocations, OnDeallocatedFunction onDeallocated) {
+void CodeMemoryManager::deallocate(std::vector<FinalizedAlloc> allocations, OnDeallocatedFunction onDeallocated) {
 	llvm::Error errors = llvm::Error::success();
 	// in reverse order, like the default: a later module may refer to an earlier one
 	for (; !allocations.empty(); allocations.pop_back()) {
@@ -210,23 +255,35 @@ void NearCodeMemoryManager::deallocate(std::vector<FinalizedAlloc> allocations, 
 	onDeallocated(std::move(errors));
 }
 
-} // namespace
+#if defined(__x86_64__)
 
-std::unique_ptr<jitlink::JITLinkMemoryManager> createNearCodeMemoryManager(const std::vector<void*>& callees) {
+/// Whether most of @p callees are in the main executable and there is room below it.
+bool belongsNearExecutable(const std::vector<void*>& callees) {
 	const auto& executable = mainExecutable();
 	// a position-dependent executable starts too low to have the window below it
 	if (executable.end <= executable.begin || executable.begin <= 2 * WINDOW ||
 	    executable.end - executable.begin > MAX_EXECUTABLE_SIZE) {
-		return nullptr;
+		return false;
 	}
 	const auto inExecutable = std::count_if(callees.begin(), callees.end(), [&](void* callee) {
 		const auto address = reinterpret_cast<uint64_t>(callee);
 		return address >= executable.begin && address < executable.end;
 	});
-	if (static_cast<size_t>(inExecutable) * 2 <= callees.size()) {
-		return nullptr;
-	}
-	return std::make_unique<NearCodeMemoryManager>();
+	return static_cast<size_t>(inExecutable) * 2 > callees.size();
+}
+
+#else
+
+bool belongsNearExecutable(const std::vector<void*>&) {
+	return false;
+}
+
+#endif
+
+} // namespace
+
+std::unique_ptr<jitlink::JITLinkMemoryManager> createCodeMemoryManager(const std::vector<void*>& callees) {
+	return std::make_unique<CodeMemoryManager>(belongsNearExecutable(callees));
 }
 
 } // namespace nautilus::compiler::mlir
@@ -235,7 +292,7 @@ std::unique_ptr<jitlink::JITLinkMemoryManager> createNearCodeMemoryManager(const
 
 namespace nautilus::compiler::mlir {
 
-std::unique_ptr<llvm::jitlink::JITLinkMemoryManager> createNearCodeMemoryManager(const std::vector<void*>&) {
+std::unique_ptr<llvm::jitlink::JITLinkMemoryManager> createCodeMemoryManager(const std::vector<void*>&) {
 	return nullptr;
 }
 

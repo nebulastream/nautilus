@@ -102,6 +102,8 @@ RULES = [
     (r"^nautilus/src/", [EXECUTION, PROGRAM], []),
     # the tests themselves
     (r"^nautilus/test/execution-tests/", [EXECUTION], []),
+    (r"^nautilus/(src/nautilus/compiler/backends/mlir/jit/|test/execution-tests/CodePlacementTest)",
+     ["nautilus-code-placement-tests"], []),
     (r"^nautilus/test/program-tests/", [PROGRAM], []),
     (r"^nautilus/test/tracing-tests/", [TRACING_UNIT, "nautilus-nir-tracer-allocation-tests"], []),
     (r"^nautilus/test/val-tests/", [VALUE], []),

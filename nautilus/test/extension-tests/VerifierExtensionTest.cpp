@@ -210,6 +210,46 @@ TEST_CASE("NIR-V070 operand shape: payload lists", "[verifier][extension]") {
 	});
 	past.insts[1].c = 100000;
 	REQUIRE(has(past, DiagCode::V008));
+	// and one whose count does
+	auto tooLong = two;
+	tooLong.extra[tooLong.insts[1].c] = 100000;
+	REQUIRE(has(tooLong, DiagCode::V008));
+}
+
+TEST_CASE("NIR-V070 payload constant words", "[verifier][extension]") {
+	Fixture f;
+	ExtOpInfo o;
+	o.expand = [](ext::ExpandContext&) {
+	};
+	o.name = "test.table";
+	o.shape.c = FieldKind::List;
+	o.shape.group = {WordKind::Const};
+	o.sig.operands = 1;
+	o.sig.result = TypeId::I64;
+	const auto op = ExtensionRegistry::instance().registerOp(o);
+	const auto build = [&](bool constant) {
+		return moduleWith([&](Module& m, Builder& b, Ref x) {
+			const uint32_t list[] = {1, constant ? m.consts.intern(TypeId::I64, Provenance::Literal, 3) : x};
+			return b.emit(Inst {op, static_cast<uint8_t>(TypeId::I64), 0, 0, 0, m.addExtra(list)});
+		});
+	};
+	CHECK(all(build(true)) == "");
+	CHECK(all(build(false)).find("payload word 0 must be a constant") != std::string::npos);
+}
+
+TEST_CASE("NIR-V070 only field c can be a list", "[verifier][extension]") {
+	Fixture f;
+	ExtOpInfo o;
+	o.expand = [](ext::ExpandContext&) {
+	};
+	o.name = "test.listInA";
+	o.shape.a = FieldKind::List;
+	o.sig.result = TypeId::I64;
+	const auto op = ExtensionRegistry::instance().registerOp(o);
+	CHECK(has(moduleWith([&](Module&, Builder& b, Ref) {
+		          return b.emit(Inst {op, static_cast<uint8_t>(TypeId::I64), 0, 0, 0, 0});
+	          }),
+	          DiagCode::V070));
 }
 
 TEST_CASE("NIR-V070 payload pointer words", "[verifier][extension]") {

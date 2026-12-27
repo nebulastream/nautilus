@@ -346,6 +346,54 @@ TEST_CASE("int128: a moved or copied value is independent of its source", "[int1
 	    onBackends);
 }
 
+/// Operations on constants, which the compiler evaluates or drops, and a value in memory.
+TEST_CASE("int128: constants and boxes", "[int128]") {
+	nautilus::testing::forEachStage(
+	    [](Stage& stage) {
+		    auto constants = stage.registerFunction(+[](val<uint64_t> a, val<int32_t> which) {
+			    const I128 c(UINT64_C(0xfedcba9876543210), INT64_C(-5));
+			    if (which == 0) {
+				    return (-c).low();
+			    }
+			    if (which == 1) {
+				    return static_cast<val<uint64_t>>((-c).high());
+			    }
+			    if (which == 2) {
+				    return static_cast<val<uint64_t>>((~c).high());
+			    }
+			    if (which == 3) {
+				    return (c << val<uint32_t>(0)).low();
+			    }
+			    if (which == 4) {
+				    return static_cast<val<uint64_t>>((c >> val<uint32_t>(66)).high());
+			    }
+			    return (I128(a) << val<uint32_t>(128)).low(); // the amount is taken modulo 128
+		    });
+		    const auto c = static_cast<native>((static_cast<unsignedNative>(static_cast<uint64_t>(-5)) << 64) |
+		                                       UINT64_C(0xfedcba9876543210));
+		    REQUIRE(constants(9, 0) == static_cast<uint64_t>(-c));
+		    REQUIRE(constants(9, 1) == static_cast<uint64_t>(static_cast<unsignedNative>(-c) >> 64));
+		    REQUIRE(constants(9, 2) == 4);
+		    REQUIRE(constants(9, 3) == UINT64_C(0xfedcba9876543210));
+		    REQUIRE(constants(9, 4) == UINT64_MAX);
+		    REQUIRE(constants(9, 5) == 9);
+
+		    using nautilus::builtin::detail::int128_data;
+		    auto boxed = stage.registerFunction(+[](val<int128_data*> box) {
+			    I128 value(box);
+			    value = value + I128(1);
+			    const val<int128_data*> copy = value.data();
+			    // the box keeps its value
+			    return static_cast<val<int64_t>>((I128(copy) - I128(box)).low()) * 100 + I128(copy).high();
+		    });
+		    alignas(16) int128_data box {UINT64_MAX, 6};
+		    REQUIRE(boxed(&box) == 107);
+		    REQUIRE(box.low == UINT64_MAX);
+		    REQUIRE(box.high == 6);
+	    },
+	    onBackends);
+}
+
 TEST_CASE("int128: every operation agrees with the native type", "[int128][equivalence]") {
 	nautilus::testing::forEachStage(exerciseEveryOperation, onBackends);
 }

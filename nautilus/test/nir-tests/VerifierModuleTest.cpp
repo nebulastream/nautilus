@@ -96,6 +96,35 @@ TEST_CASE("NIR-V035 C ABI types", "[nir][verifier]") {
 		return true;
 	};
 	REQUIRE_FALSE(has(verify(m, o), DiagCode::V035));
+	// native code cannot be handed the type either
+	const auto withParameter = [&](Module& m2) {
+		TypeWord p[] = {makeTypeWord(ext)};
+		return m2.internSignature(makeTypeWord(TypeId::Void), p);
+	};
+	negative(
+	    DiagCode::V035, [&](Module& m2) { m2.callees[0].signature = withParameter(m2); },
+	    "external callee uses a type without a C ABI");
+	negative(
+	    DiagCode::V035, [&](Module& m2) { test::inst(m2, Op::CallIndirect).b = withParameter(m2); },
+	    "call.indirect uses a type without a C ABI");
+	negative(
+	    DiagCode::V035,
+	    [&](Module& m2) {
+		    // an internal function can take one, but then its address must not leave the module
+		    Builder b(m2);
+		    const auto signature = withParameter(m2);
+		    CalleeRecord internal {};
+		    internal.kind = static_cast<uint8_t>(CalleeKind::Internal);
+		    internal.target =
+		        b.beginFunction(m2.internName("takesExtension"), signature, Visibility::Internal, Level::SSA);
+		    internal.signature = signature;
+		    b.beginBlock(1);
+		    b.emit(Op::BlockArg, ext, 0, 0);
+		    b.emit(Op::Ret, TypeId::Void, 0, NONE);
+		    b.endFunction();
+		    test::inst(m2, Op::FuncAddr).a = m2.internCallee(internal);
+	    },
+	    "the target of funcaddr uses a type without a C ABI");
 }
 
 TEST_CASE("NIR-V036 type words", "[nir][verifier]") {
@@ -132,6 +161,46 @@ TEST_CASE("NIR-V037 and NIR-V038 imports", "[nir][verifier]") {
 	});
 }
 
+TEST_CASE("the records of imports and of imported callees", "[nir][verifier]") {
+	// one import and the callee that calls it
+	const auto addImport = [](Module& m) -> CalleeRecord& {
+		const auto signature = m.functions[0].signature;
+		CalleeRecord c {};
+		c.kind = static_cast<uint8_t>(CalleeKind::Imported);
+		c.target = m.addImport(ImportRecord {m.internName("lib"), m.internName("f"), signature, 0});
+		c.signature = signature;
+		return m.callees[m.internCallee(c)];
+	};
+	auto valid = validModule();
+	addImport(valid);
+	REQUIRE(verify(valid).empty());
+	negative(DiagCode::V007, [&](Module& m) { addImport(m).target = 5; }, "import index out of range");
+	negative(
+	    DiagCode::V032, [&](Module& m) { addImport(m).signature = m.functions[1].signature; },
+	    "signature differs from the import's");
+	negative(
+	    DiagCode::V007,
+	    [&](Module& m) {
+		    addImport(m);
+		    m.imports[0].functionNameId = 9999;
+	    },
+	    "import #0: name index out of range");
+	negative(
+	    DiagCode::V007,
+	    [&](Module& m) {
+		    addImport(m);
+		    m.imports[0].signature = 9999;
+	    },
+	    "import #0: signature index out of range");
+	negative(
+	    DiagCode::V034,
+	    [&](Module& m) {
+		    addImport(m);
+		    m.imports[0].attrs = 1u << 7;
+	    },
+	    "import #0: reserved attribute bits are set");
+}
+
 TEST_CASE("NIR-V039 constants", "[nir][verifier]") {
 	negative(DiagCode::V039, [](Module& m) { m.consts.intern(TypeId::Bool, Provenance::Literal, 2); });
 	negative(DiagCode::V039, [](Module& m) { m.consts.intern(TypeId::I8, Provenance::Literal, 0x100); });
@@ -165,6 +234,7 @@ TEST_CASE("NIR-V040 pointers and the process token", "[nir][verifier]") {
 TEST_CASE("NIR-V041 bindings", "[nir][verifier]") {
 	negative(DiagCode::V041, [](Module& m) { m.addBinding(m.bindings[0].nameId, TypeId::Void, 8, 8); });
 	negative(DiagCode::V041, [](Module& m) { m.bindings[0].align = 3; });
+	negative(DiagCode::V041, [](Module& m) { m.bindings[0].nameId = 9999; }, "name index out of range");
 }
 
 TEST_CASE("NIR-V042 data objects", "[nir][verifier]") {
@@ -235,5 +305,14 @@ TEST_CASE("NIR-V007 and NIR-V008 table indices and extra bounds", "[nir][verifie
 	negative(DiagCode::V007, [](Module& m) { m.functions[0].signature = 999; });
 	negative(DiagCode::V007, [](Module& m) { m.callees[0].signature = 999; });
 	negative(DiagCode::V007, [](Module& m) { m.callees[0].target = 999; });
+	const auto addCallee = [](Module& m, CalleeKind kind) {
+		CalleeRecord c {};
+		c.kind = static_cast<uint8_t>(kind);
+		c.target = 999;
+		c.signature = m.functions[0].signature;
+		m.internCallee(c);
+	};
+	negative(DiagCode::V007, [&](Module& m) { addCallee(m, CalleeKind::Internal); }, "function index out of range");
+	negative(DiagCode::V007, [&](Module& m) { addCallee(m, CalleeKind::Intrinsic); }, "extension index out of range");
 	negative(DiagCode::V008, [](Module& m) { m.signatures[0].paramTypes = 100000; });
 }

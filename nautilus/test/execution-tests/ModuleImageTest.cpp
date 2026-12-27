@@ -79,6 +79,17 @@ TEST_CASE("RuntimeBindings: a handle of another registry is rejected", "[runtime
 	CHECK_THROWS_AS(module.compile(), std::invalid_argument);
 }
 
+TEST_CASE("RuntimeBindings: an identity names one object", "[runtime-bindings]") {
+	int64_t value = 1, other = 2;
+	RuntimeBindings bindings;
+	(void) bindings.bind<int64_t>("state", &value);
+	CHECK_THROWS_WITH(bindings.bind<int64_t>("state", &other), "Duplicate runtime binding identity: state");
+	CHECK_THROWS_AS(bindings.bind<int64_t>("", &other), std::invalid_argument);
+	CHECK_THROWS_AS(bindings.bind<int64_t>("null", static_cast<int64_t*>(nullptr)), std::invalid_argument);
+	CHECK(bindings.entries().size() == 1);
+	CHECK(bindings.entries().at("state")->address == &value);
+}
+
 TEST_CASE("Eligibility: a raw callee makes the module ineligible, a constant table does not", "[artifact]") {
 	NautilusEngine engine(backendOptions("tbc"));
 	auto raw = engine.createModule();
@@ -129,6 +140,24 @@ TEST_CASE("Images: save on one backend, load on every backend, same bytes on re-
 	}
 }
 
+TEST_CASE("Images: an interpreted module has nothing to save, and an interpreting engine loads nothing",
+          "[artifact][image]") {
+	Options interpreted;
+	interpreted.setOption("engine.compilation", false);
+	NautilusEngine interpreter(interpreted), engine(backendOptions("tbc"));
+	auto first = interpreter.createModule();
+	first.registerFunction("f", plusTen);
+	CHECK_THROWS_WITH(saveModule(first.compile()), Catch::Matchers::ContainsSubstring("it runs interpreted"));
+	auto second = engine.createModule();
+	second.registerFunction("f", plusTen);
+	const auto image = saveModule(second.compile());
+	CHECK_THROWS_WITH(loadModule(interpreter, image), Catch::Matchers::ContainsSubstring("it has no compiler"));
+	auto loaded = loadModule(engine, image);
+	CHECK(loaded.getFunction<int64_t(int64_t)>("f")(1) == 11);
+	CHECK_THROWS_WITH(loaded.getFunction<int64_t(int64_t)>("g"),
+	                  Catch::Matchers::ContainsSubstring("the image has no function 'g'"));
+}
+
 TEST_CASE("Images: a raw address is process-local, a save-time namer can name it", "[artifact][image]") {
 	NautilusEngine source(backendOptions("tbc"));
 	auto module = source.createModule();
@@ -148,6 +177,32 @@ TEST_CASE("Images: a raw address is process-local, a save-time namer can name it
 	CHECK_THROWS_AS(loadModule(target, named), ImageError); // no resolver
 	auto loaded = loadModule(target, named, {}, symbols.resolver());
 	CHECK(loaded.getFunction<int64_t(int64_t)>("f")(2) == 7);
+}
+
+TEST_CASE("Images: what a compile inlined does not change the image", "[artifact][image]") {
+	// the exporter calls a function by its address, which inlining copies into the module that is compiled
+	const auto save = [](bool inlining) {
+		auto options = backendOptions("tbc");
+		options.setOption("ir.runOptimizationPasses", true);
+		options.setOption("ir.inline", inlining);
+		NautilusEngine engine(options);
+		auto lib = engine.createModule("lib");
+		lib.registerFunction("f", callTriple);
+		const auto exporter = lib.compile();
+		auto user = engine.createModule("app");
+		auto f = user.importFunction<int64_t(int64_t)>("lib", "f");
+		user.registerFunction<val<int64_t>(val<int64_t>)>("run",
+		                                                  [f](val<int64_t> x) { return f(x) * val<int64_t>(2); });
+		auto compiled = user.compile();
+		CHECK(compiled.getFunction<int64_t(int64_t)>("run")(2) == 14);
+		CHECK(compiled.explain().inlining.details.empty() == !inlining);
+		return saveModule(compiled);
+	};
+	const auto image = save(true);
+	CHECK(image == save(false));
+	CHECK_FALSE(inspectModule(image).portable()); // only this process has the address
+	NautilusEngine target(backendOptions("tbc"));
+	CHECK(loadModule(target, image).getFunction<int64_t(int64_t)>("run")(2) == 14);
 }
 
 TEST_CASE("Images: bindings are supplied by each load", "[artifact][image][runtime-bindings]") {
@@ -189,6 +244,17 @@ TEST_CASE("Images: an importer is saved with its exporter bundled", "[artifact][
 	NautilusEngine other(backendOptions("tbc")); // has never seen lib.math
 	auto loaded = loadModule(other, image);
 	CHECK(loaded.getFunction<int64_t(int64_t)>("run")(1) == 22);
+
+	// an exporter of the exporter goes along
+	auto last = source.createModule("last");
+	auto run = last.importFunction<int64_t(int64_t)>("app", "run");
+	auto direct = last.importFunction<int64_t(int64_t)>("lib.math", "plusTen");
+	last.registerFunction<val<int64_t>(val<int64_t>)>(
+	    "both", [run, direct](val<int64_t> x) { return run(x) * val<int64_t>(100) + direct(x); });
+	const auto chain = saveModule(last.compile());
+	CHECK(inspectModule(chain).imports.empty());
+	NautilusEngine third(backendOptions("tbc"));
+	CHECK(loadModule(third, chain).getFunction<int64_t(int64_t)>("both")(1) == 2211);
 }
 
 namespace {

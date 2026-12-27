@@ -92,6 +92,9 @@ TEST_CASE("CompilationStatistics: formatValue renders units") {
 	REQUIRE(CompilationStatistics::formatValue("tbc.codeSize.bytes", int64_t {512}) == "512 B");
 	const auto kib = CompilationStatistics::formatValue("asmjit.codeSize.bytes", int64_t {2048});
 	REQUIRE(kib == "2.00 KiB");
+	REQUIRE(CompilationStatistics::formatValue("a.bytes", int64_t {5} << 19) == "2.50 MiB");
+	REQUIRE(CompilationStatistics::formatValue("a.bytes", int64_t {3} << 30) == "3.00 GiB");
+	REQUIRE(CompilationStatistics::formatValue("a.bytes", -(int64_t {3} << 30)) == "-3.00 GiB");
 
 	// Integer counters get thousands separators.
 	REQUIRE(CompilationStatistics::formatValue("ir.operations", int64_t {12345}) == "12,345");
@@ -145,4 +148,7 @@ TEST_CASE("CompilationStatistics: toJson renders each value type and escapes tex
 	stats.set("tracing.ms", 1.5);
 	stats.set("compilation.unitId", std::string {"a\"b\\c\nd"});
 	REQUIRE(stats.toJson() == R"({"ir.operations":42,"tracing.ms":1.5,"compilation.unitId":"a\"b\\c\nd"})");
+	CompilationStatistics control;
+	control.set("k", std::string {"a\tb\x01"});
+	REQUIRE(control.toJson() == R"({"k":"a\tb\u0001"})");
 }

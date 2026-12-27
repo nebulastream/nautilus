@@ -228,18 +228,7 @@ private:
 	}
 
 	uint32_t pointer(uint32_t p) {
-		if (p == NONE) {
-			return NONE;
-		}
-		auto rec = e_.pointers[p];
-		if (rec.nameId != NONE && rec.nameId != 0) {
-			rec.nameId = m_.internName(e_.name(rec.nameId));
-		}
-		return m_.internPointer(rec);
-	}
-
-	Ref constant(Ref r) {
-		return copyConstant(m_.consts, e_.consts, r);
+		return copyPointer(m_, e_, p);
 	}
 
 	uint32_t callee(uint32_t c) {
@@ -252,8 +241,11 @@ private:
 		case CalleeKind::External:
 			rec.target = pointer(rec.target);
 			break;
-		default:
-			break; // an intrinsic is identified by the process's registry
+		case CalleeKind::Intrinsic:
+			rec.target = copyExtension(m_, e_, rec.target);
+			break;
+		case CalleeKind::Imported:
+			break; // `plan` refuses a body that calls one
 		}
 		return m_.internCallee(rec);
 	}
@@ -261,7 +253,7 @@ private:
 	void remap(MInst& mi) {
 		forEachValue(mi, [&](Ref& r) {
 			if (nir::isConstRef(r)) {
-				r = constant(r);
+				r = copyConstant(m_, e_, r);
 			}
 		});
 		switch (static_cast<Op>(mi.inst.op)) {

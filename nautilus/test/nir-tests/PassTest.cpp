@@ -1,11 +1,14 @@
 // The optional passes (docs/plans/nautilus-0.4/03-conversion-and-passes.md §5, plan M3.8): LICM, strength reduction and
 // inlining as copy passes, and the pass manager that runs them.
+#include "../common/NirEval.hpp"
+#include "TestModules.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "nautilus/nir/Printer.hpp"
 #include "nautilus/nir/Verifier.hpp"
 #include "nautilus/passes/Cfg.hpp"
 #include "nautilus/passes/Passes.hpp"
 #include <algorithm>
+#include <array>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <map>
@@ -714,6 +717,218 @@ func export @twice : (i64) -> i64 {
 		explained = explained || n.find("bind.addr") != std::string::npos;
 	}
 	REQUIRE(explained);
+}
+
+TEST_CASE("the inlined body of an imported callee refers to what the exporter referred to", "[nir][passes][inline]") {
+	FakeImports imports(std::make_shared<Module>(parseOk(nir::test::exporterWithReferences)));
+	auto r = run(passes::makeInlinePass({}), nir::test::importerWithReferences, &imports);
+	REQUIRE(r.changed);
+	CHECK(nir::test::references(r.module) == "data 1\n"
+	                                         "ptr own\n"
+	                                         "call intrinsic core.memcpy@1 thunk none\n"
+	                                         "call may_throw thunk may_throw$thunk\n"
+	                                         "funcaddr @lib::helper\n"
+	                                         "call.indirect thunk indirect$thunk\n"
+	                                         "data 42\n"
+	                                         "ptr table\n"
+	                                         "call intrinsic core.memmove@1 thunk none\n");
+}
+
+TEST_CASE("the first name of an exporter is translated like the others", "[nir][passes][inline]") {
+	// the exporter has no name of its own, so its name 0 is the one of the pointer
+	FakeImports imports(std::make_shared<Module>(parseOk(R"(nir 1.0
+pointer #p0 = address symbol "table"
+func export @twice : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = ptr.const #p0
+  %2 = load %1 : i64
+  ret %2
+}
+)")));
+	const auto r = run(passes::makeInlinePass({}), IMPORTER, &imports);
+	REQUIRE(r.changed);
+	CHECK(nir::test::references(r.module) == "ptr table\nptr table\n");
+}
+
+TEST_CASE("inlining a body with an address of this process makes the importer process-local", "[nir][passes][inline]") {
+	const auto inlined = [](const std::string& exporter) {
+		FakeImports imports(std::make_shared<Module>(parseOk("nir 1.0 module \"lib\"\n" + exporter)));
+		auto r = run(passes::makeInlinePass({}), IMPORTER, &imports); // (verifies the result)
+		REQUIRE(r.changed);
+		return r.module.module.processToken;
+	};
+	const std::string twice = "func export @twice : (i64) -> i64 {\n^b0(%0: i64):\n";
+	CHECK(inlined("pointer #p0 = callee local 0x1000\ncallee #c0 = external #p0 : (i64) -> i64 attrs(noUnwind)\n" +
+	              twice + "  %1 = call #c0(%0)\n  ret %1\n}\n") == nir::currentProcessToken());
+	CHECK(inlined(twice + "  %1 = add %0, 4096:i64[raw]\n  ret %1\n}\n") == nir::currentProcessToken());
+	// an address that only another function of the exporter uses stays behind
+	CHECK(inlined("pointer #p0 = address local 0x1000 raw\n" + twice +
+	              "  %1 = add %0, 4096:i64\n  ret %1\n}\n"
+	              "func export @other : () -> ptr {\n^b0:\n  %0 = ptr.const #p0\n  ret %0\n}\n") == 0);
+}
+
+TEST_CASE("the copy of an imported function takes a name that is free", "[nir][passes][inline]") {
+	// `twice` is recursive, so it is copied and stays a function
+	FakeImports imports(std::make_shared<Module>(parseOk(R"(nir 1.0 module "lib"
+callee #c0 = internal @twice : (i64) -> i64
+func export @twice : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = call #c0(%0)
+  ret %1
+}
+)")));
+	auto r = run(passes::makeInlinePass({}), R"(nir 1.0
+import #i0 = "lib" :: "twice" : (i64) -> i64
+callee #c0 = imported #i0 : (i64) -> i64
+func export @"lib::twice" : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = call #c0(%0)
+  ret %1
+}
+)",
+	             &imports);
+	REQUIRE(r.module.functions.size() == 2);
+	CHECK(r.module.name(r.module.functions[1].nameId) == "lib::twice#1");
+}
+
+TEST_CASE("inlining says why an import stays a call", "[nir][passes][inline]") {
+	const std::string body = "^b0(%0: i64):\n  ret %0\n}\n";
+	const std::string sig = " : (i64) -> i64 {\n";
+	const std::string calls = "^b0(%0: i64):\n  %1 = call #c0(%0)\n  ret %1\n}\n";
+	// a chain of 17 functions
+	std::string chainCallees, chainFunctions = "func export @twice" + sig + calls;
+	for (int i = 1; i <= 16; ++i) {
+		const auto callee = "#c" + std::to_string(i - 1);
+		const auto name = "@h" + std::to_string(i);
+		chainCallees += "callee " + callee + " = internal " + name + " : (i64) -> i64\n";
+		chainFunctions +=
+		    "func " + name + sig +
+		    (i == 16 ? body : "^b0(%0: i64):\n  %1 = call #c" + std::to_string(i) + "(%0)\n  ret %1\n}\n");
+	}
+	// a small function in front of a long one
+	std::string longBody = "^b0(%0: i64):\n";
+	for (int i = 1; i <= 40; ++i) {
+		longBody += "  %" + std::to_string(i) + " = add %" + std::to_string(i - 1) + ", %0\n";
+	}
+	longBody += "  ret %40\n}\n";
+	struct Kept {
+		std::string exporter;
+		std::string why;
+	};
+	const std::vector<Kept> cases = {
+	    {"func @twice" + sig + body, "the exporter has no such export"},
+	    {chainCallees + chainFunctions, "the callee reaches too many functions of its module"},
+	    {"func export @twice" + sig + "  attr \"test.target\" = \"x\"\n" + body,
+	     "a function of its closure has function attributes"},
+	    {"import #i0 = \"other\" :: \"g\" : (i64) -> i64\ncallee #c0 = imported #i0 : (i64) -> i64\nfunc export "
+	     "@twice" +
+	         sig + calls,
+	     "its body calls an import of its own module"},
+	    {"func export @twice" + sig + longBody, "too large (42 instructions, ir.inline.maxInsts 8)"},
+	    {"callee #c0 = internal @h : (i64) -> i64\nfunc export @twice" + sig + calls + "func @h" + sig + longBody,
+	     "the callee and the functions it reaches are too large"},
+	};
+	passes::InlineConfig config;
+	config.maxInsts = 8;
+	for (const auto& [exporter, why] : cases) {
+		CAPTURE(exporter);
+		FakeImports imports(std::make_shared<Module>(parseOk("nir 1.0 module \"lib\"\n" + exporter)));
+		// (with the default limit, the chain is not too large)
+		auto r =
+		    run(passes::makeInlinePass(why.find("too many") != std::string::npos ? passes::InlineConfig {} : config),
+		        IMPORTER, &imports);
+		CHECK_FALSE(r.changed);
+		CHECK(r.notes == std::vector<std::string> {"not inlined: import lib.twice: " + why});
+	}
+	FakeImports noNir(nullptr);
+	CHECK(run(passes::makeInlinePass({}), IMPORTER, &noNir).notes ==
+	      std::vector<std::string> {"not inlined: import lib.twice: the exporting module keeps no NIR"});
+}
+
+TEST_CASE("inlining keeps a callee with attributes, and a caller within its limit", "[nir][passes][inline]") {
+	const auto text = [](const std::string& attribute) {
+		return "nir 1.0\ncallee #c0 = internal @h : (i64) -> i64\n"
+		       "func export @f : (i64) -> i64 {\n^b0(%0: i64):\n  %1 = call #c0(%0)\n  %2 = call #c0(%1)\n  ret %2\n}\n"
+		       "func @h : (i64) -> i64 {\n" +
+		       attribute + "^b0(%0: i64):\n  %1 = add %0, 1:i64\n  ret %1\n}\n";
+	};
+	const auto noted = [](const Outcome& r, const std::string& why) {
+		return std::any_of(r.notes.begin(), r.notes.end(),
+		                   [&](const std::string& note) { return note.find(why) != std::string::npos; });
+	};
+	auto attributed = run(passes::makeInlinePass({}), text("  attr \"test.target\" = \"x\"\n"));
+	CHECK_FALSE(attributed.changed);
+	CHECK(noted(attributed, "the callee has function attributes"));
+
+	passes::InlineConfig config;
+	config.maxCallerInsts = 8;
+	auto limited = run(passes::makeInlinePass(config), text(""));
+	CHECK(noted(limited, "the caller would grow beyond 8 instructions"));
+	CHECK(count(limited.module, "f", Op::Call) == 1);
+}
+
+TEST_CASE("a callee whose entry block is a loop header is inlined behind a jump", "[nir][passes][inline]") {
+	auto r = run(passes::makeInlinePass({}), R"(nir 1.0
+callee #c0 = internal @halve : (i64) -> i64
+func export @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = add %0, 1:i64
+  %2 = call #c0(%1)
+  ret %2
+}
+func @halve : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = cmp.gt.s %0, 10:i64
+  condbr %1, ^b1, ^b2
+^b1:
+  %3 = shr.s %0, 1:i64
+  br ^b0(%3)
+^b2:
+  ret %0
+}
+)");
+	REQUIRE(r.changed);
+	CHECK(count(r.module, "f", Op::Call) == 0);
+	nir::test::Evaluator eval(r.module);
+	for (uint64_t x : {0ull, 9ull, 10ull, 99ull}) {
+		uint64_t expected = x + 1;
+		while (expected > 10) {
+			expected /= 2;
+		}
+		CHECK(eval.call("f", std::array {x}) == expected);
+	}
+}
+
+TEST_CASE("the passes keep the debug data of the instructions they move", "[nir][passes][debug]") {
+	auto in = parseOk(INVARIANT);
+	in.debugNames = in.names;
+	in.debugNameBytes = in.nameBytes;
+	const auto line = [](uint32_t inst) {
+		return 100 + inst;
+	};
+	for (uint32_t i = 0; i < in.insts.size(); ++i) {
+		in.debugLocations.push_back({0, line(i), 1});
+		in.debugInstLocations.push_back(i);
+	}
+	const auto multiplication = [](const Module& m) {
+		for (uint32_t i = 0; i < m.insts.size(); ++i) {
+			if (m.insts[i].op == static_cast<uint16_t>(Op::Mul)) {
+				return i;
+			}
+		}
+		return nir::NONE;
+	};
+	const auto before = multiplication(in);
+	engine::Options options;
+	passes::PassContext context {options};
+	const auto out = passes::makeLicmPass()->run(in, context);
+	REQUIRE(out.has_value());
+	const auto after = multiplication(*out);
+	REQUIRE(after < before); // it moved in front of the loop
+	REQUIRE(out->debugInstLocations.size() == out->insts.size());
+	const auto location = out->debugInstLocations[after];
+	REQUIRE(location < out->debugLocations.size());
+	CHECK(out->debugLocations[location].line == line(before));
 }
 
 TEST_CASE("the pass manager runs a group until nothing changes and reports every pass", "[nir][passes][manager]") {

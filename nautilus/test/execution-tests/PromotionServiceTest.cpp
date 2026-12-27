@@ -279,6 +279,7 @@ TEST_CASE("Promotion Service - A Promotion Of A Dropped Module Is Cancelled Whil
 	auto a = fixture.compileOne();
 	REQUIRE(eventually([&] { return probe->entered.load() == 1; }));
 	REQUIRE(a.promotionStatus().state == PromotionState::running);
+	REQUIRE(a.explain().promotion == "running");
 	{
 		auto b = fixture.compileOne();
 		REQUIRE(b.promotionStatus().state == PromotionState::queued);
@@ -348,6 +349,7 @@ TEST_CASE("Promotion Service - Destroying The Engine Waits For At Most One Compi
 	int cancelled = 0;
 	for (auto& module : modules) {
 		cancelled += module.promotionStatus().state == PromotionState::cancelled;
+		REQUIRE(module.explain().promotion == "cancelled");
 		REQUIRE(module.tier() == Tier::tier0);
 		REQUIRE(module.getFunction<int32_t(int32_t)>("add_one")(1) == 2);
 	}
@@ -374,6 +376,9 @@ TEST_CASE("Promotion Service - A Tier-1 Compile That Throws Leaves The Module On
 		REQUIRE(compiled.waitForPromotion(30s));
 		REQUIRE(compiled.promotionStatus().state == PromotionState::failed);
 		REQUIRE(compiled.promotionStatus().error == "injected");
+		const auto report = compiled.explain();
+		REQUIRE(report.promotion == "failed");
+		REQUIRE(report.toString().find("\npromotion.error = injected\n") != std::string::npos);
 		REQUIRE(compiled.tier() == Tier::tier0);
 	}
 	// a failure is not retried, and the worker and the service survive it
@@ -477,6 +482,7 @@ TEST_CASE("Promotion Service - The Admission Cap Skips Promotions", "[promotion]
 		auto c = fixture.compileOne(); // beyond the cap
 		REQUIRE(b.promotionStatus().state == PromotionState::queued);
 		REQUIRE(c.promotionStatus().state == PromotionState::skipped);
+		REQUIRE(c.explain().promotion == "skipped");
 		REQUIRE(c.tier() == Tier::tier0);
 		REQUIRE(c.getFunction<int32_t(int32_t)>("add_one")(2) == 3);
 		REQUIRE(c.waitForPromotion(0ms));

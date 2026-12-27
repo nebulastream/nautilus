@@ -390,7 +390,9 @@ ASMJIT_FAVOR_SIZE Error initFuncDetail(FuncDetail& func, const FuncSignature& si
               vecPos++;
             }
             else {
-              uint32_t size = TypeUtils::sizeOf(typeId);
+              // [Nautilus] An argument on the stack takes at least a slot of the register size, as the integers above.
+              // Upstream gives a float in 64-bit mode 4 bytes, and what follows it is not where the callee reads it.
+              uint32_t size = Support::max<uint32_t>(TypeUtils::sizeOf(typeId), registerSize);
               arg.assignStackOffset(int32_t(stackOffset));
               stackOffset += size;
             }

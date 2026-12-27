@@ -3,6 +3,8 @@
 #if defined(ENABLE_TRACING) && defined(ENABLE_MLIR_BACKEND)
 
 #include "nautilus/Engine.hpp"
+#include "nautilus/val_func.hpp"
+#include "nautilus/val_std.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <filesystem>
@@ -62,6 +64,25 @@ val<int32_t> abiInt32Identity(val<int32_t> x) {
 val<int32_t> abiMixedNarrowArgs(val<bool> flag, val<int8_t> a, val<uint16_t> b, val<int32_t> c) {
 	val<int32_t> widened = c + static_cast<val<int32_t>>(a) + static_cast<val<int32_t>>(b);
 	return flag ? widened : val<int32_t>(0);
+}
+
+using NarrowTarget = int64_t (*)(int8_t, uint8_t, int16_t, uint16_t, bool, int32_t);
+
+val<int64_t> callNarrowIndirect(val<NarrowTarget> target, val<int32_t> x) {
+	return target(static_cast<val<int8_t>>(x), static_cast<val<uint8_t>>(x), static_cast<val<int16_t>>(x),
+	              static_cast<val<uint16_t>>(x), x > 0, x);
+}
+
+struct NeedsDestruction {
+	int32_t value = 0;
+	~NeedsDestruction() {
+		value = 0;
+	}
+};
+
+val<int64_t> callNarrowIndirectWithCleanup(val<NarrowTarget> target, val<int32_t> x) {
+	val<NeedsDestruction> cleanup;
+	return callNarrowIndirect(target, x);
 }
 
 std::string readWholeFile(std::string_view path) {
@@ -253,6 +274,35 @@ TEST_CASE("ABI: mixed-width parameters are annotated positionally") {
 
 	// A 32-bit argument is unannotated on every ABI.
 	CHECK_FALSE(hasExtensionAttr(params[3]));
+}
+
+// A callee compiled by Clang relies on its caller for the extension. Its attribute is on the declaration of a direct
+// callee; an indirect call has no declaration, so it has to be on the call itself, and on the `invoke` with which a
+// function that has to destroy something calls.
+TEST_CASE("ABI: calls through a function pointer extend narrow arguments") {
+	const auto callLine = [](const std::string& ir, const std::string& instruction) {
+		std::istringstream lines(ir);
+		std::string line;
+		while (std::getline(lines, line)) {
+			if (line.find(instruction) != std::string::npos) {
+				return line;
+			}
+		}
+		return std::string();
+	};
+	const auto check = [](const std::string& line) {
+		INFO(line);
+		const auto arguments = parameterList(line);
+		REQUIRE(arguments.size() == 6);
+		CHECK(arguments[0].find("i8 signext ") != std::string::npos);
+		CHECK(arguments[1].find("i8 zeroext ") != std::string::npos);
+		CHECK(arguments[2].find("i16 signext ") != std::string::npos);
+		CHECK(arguments[3].find("i16 zeroext ") != std::string::npos);
+		CHECK(arguments[4].find("i1 zeroext ") != std::string::npos);
+		CHECK(arguments[5].find("ext ") == std::string::npos); // 32 bits
+	};
+	check(callLine(generatedLLVMIR(callNarrowIndirect), "call i64 %"));
+	check(callLine(generatedLLVMIR(callNarrowIndirectWithCleanup), "invoke i64 %"));
 }
 
 TEST_CASE("ABI: narrow arguments round-trip through the native call boundary") {

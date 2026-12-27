@@ -4,6 +4,7 @@
 #include "nautilus/ModuleImage.hpp"
 #include "nautilus/nir/Parser.hpp"
 #include "partition/GpuPartition.hpp"
+#include <array>
 #include <atomic>
 #include <catch2/catch_all.hpp>
 #include <thread>
@@ -11,6 +12,8 @@
 
 // Runs the generated CUDA and Metal sources without a GPU (see SourceDevice.hpp).
 namespace nautilus::engine {
+
+using Catch::Matchers::ContainsSubstring;
 
 static engine::NautilusEngine engineFor(gpu::DeviceKind kind) {
 	static bool installed = [] {
@@ -302,6 +305,108 @@ TEST_CASE("The negation of a negative constant") {
 	CHECK(out.data()[0] == 1.5f);
 	CHECK(out.data()[1] == -3.5f);
 	CHECK(out.data()[2] == 3.0f);
+}
+
+/// A device does not reach the memory of the host, which only the runtime can tell from the address.
+TEST_CASE("A host pointer of unknown size is rejected") {
+	std::vector<uint32_t> host(16, 5);
+	for (const auto kind : {gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal}) {
+		auto engine = engineFor(kind);
+		auto f = engine.registerFunction(launchChosen<addOne, addTen>);
+		REQUIRE_THROWS_WITH(f(host.data(), false),
+		                    ContainsSubstring("kernel 'addTen', argument 0: the pointer is not in memory the device " +
+		                                      std::string(gpu::deviceName(kind)) + " can access") &&
+		                        ContainsSubstring("gpu::copyIn"));
+	}
+	REQUIRE(host == std::vector<uint32_t>(16, 5));
+
+	// the deprecated option states one size for all of them, on Metal
+	for (const auto kind : {gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal}) {
+		engine::Options options;
+		options.setOption("gpu.device", std::string(gpu::deviceName(kind)));
+		options.setOption("gpu.metal.bufferSize", 8 * 4);
+		auto f = engine::NautilusEngine(options).registerFunction(launchChosen<addOne, addTen>);
+		if (kind == gpu::DeviceKind::Cuda) {
+			REQUIRE_THROWS_AS(f(host.data(), false), gpu::GPUException);
+			continue;
+		}
+		f(host.data(), false);
+		REQUIRE(host[0] == 15);
+		REQUIRE(host[7] == 15);
+		REQUIRE(host[8] == 5);
+	}
+}
+
+/// A device whose driver loses it at some point.
+class UnreliableDevice final : public gpu::testing::SourceDevice {
+public:
+	explicit UnreliableDevice(gpu::DeviceKind kind) : SourceDevice(kind) {
+		setToolchain("unreliable"); // whose modules no other device uses
+	}
+	void synchronize() override {
+		++synchronized;
+		if (lost) {
+			throw gpu::GPUException("the " + std::string(gpu::deviceName(info().kind)) + " device is lost");
+		}
+	}
+	uint32_t synchronized = 0;
+	bool lost = false;
+};
+
+TEST_CASE("An error of an asynchronous launch does not hide the other devices") {
+	std::array<UnreliableDevice*, 2> devices {};
+	std::vector<uint32_t> results;
+	for (const auto kind : {gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal}) {
+		engineFor(kind); // installs the devices that this test replaces
+		auto device = std::make_unique<UnreliableDevice>(kind);
+		devices[static_cast<size_t>(kind)] = device.get();
+		gpu::runtime::replaceDevice(kind, std::move(device));
+	}
+	auto launchBoth = [&] {
+		for (const auto kind : {gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal}) {
+			auto f = engineFor(kind).registerFunction(+[](val<uint32_t*> data) {
+				gpu::launchAsync(addOne, gpu::GridDim {val<uint32_t>(1u)}, gpu::BlockDim {val<uint32_t>(8u)},
+				                 gpu::copyInOut(data, val<uint64_t>(uint64_t(8))));
+			});
+			std::vector<uint32_t> data(8, 1);
+			f(data.data());
+			results.push_back(data[7]);
+		}
+	};
+	launchBoth();
+	REQUIRE(results == std::vector<uint32_t> {2, 2});
+	devices[0]->synchronized = devices[1]->synchronized = 0;
+	gpu::synchronize();
+	CHECK(devices[0]->synchronized == 1);
+	CHECK(devices[1]->synchronized == 1);
+	gpu::synchronize(); // nothing is pending
+	CHECK(devices[0]->synchronized == 1);
+
+	launchBoth();
+	devices[0]->synchronized = devices[1]->synchronized = 0;
+	devices[0]->lost = devices[1]->lost = true;
+	REQUIRE_THROWS_WITH(gpu::synchronize(), "the cuda device is lost"); // the first error
+	CHECK(devices[1]->synchronized == 1);
+	gpu::synchronize(); // an error is reported once
+	for (const auto kind : {gpu::DeviceKind::Cuda, gpu::DeviceKind::Metal}) {
+		gpu::runtime::replaceDevice(kind, std::make_unique<gpu::testing::SourceDevice>(kind));
+	}
+}
+
+static auto largeShared = gpu::NautilusKernelFunction {"largeShared", [](val<uint32_t*> data) {
+	                                                       auto shared = gpu::sharedArray<uint32_t, 8193>();
+	                                                       shared[gpu::threadIdx_x()] = 1u;
+	                                                       gpu::syncThreads();
+	                                                       data[0] = val<uint32_t>(shared[0]);
+                                                       }};
+
+TEST_CASE("Shared memory that a device does not have is an error of the compilation") {
+	auto engine = engineFor(gpu::DeviceKind::Cuda);
+	REQUIRE_THROWS_WITH(engine.registerFunction(+[](val<uint32_t*> data) {
+		gpu::launch(largeShared, gpu::GridDim {val<uint32_t>(1u)}, gpu::BlockDim {val<uint32_t>(1u)}, data);
+	}),
+	                    ContainsSubstring("NAUT-G006") && ContainsSubstring("largeShared") &&
+	                        ContainsSubstring("uses 32772 bytes of shared memory; the device has 32768"));
 }
 
 } // namespace nautilus::engine

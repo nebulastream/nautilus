@@ -89,18 +89,6 @@ public:
 		return m_.internCallee(callee);
 	}
 
-	/// The entry of `m_` for the intrinsic that entry `i` of `e` names.
-	uint32_t extension(const nir::Module& e, uint32_t i) {
-		auto record = e.extensions[i];
-		record.nameId = m_.internName(e.name(record.nameId));
-		const auto known = std::find(m_.extensions.begin(), m_.extensions.end(), record);
-		if (known != m_.extensions.end()) {
-			return static_cast<uint32_t>(known - m_.extensions.begin());
-		}
-		m_.extensions.push_back(record);
-		return static_cast<uint32_t>(m_.extensions.size() - 1);
-	}
-
 	struct Attribute {
 		uint32_t function;
 		std::string key, value;
@@ -127,21 +115,10 @@ private:
 	}
 
 	uint32_t pointer(const nir::Module& e, uint32_t p) {
-		if (p == NONE) {
-			return NONE;
-		}
-		auto rec = e.pointers[p];
-		if (rec.kind == static_cast<uint8_t>(nir::PointerKind::ExtensionPayload)) {
+		if (p != NONE && e.pointers[p].kind == static_cast<uint8_t>(nir::PointerKind::ExtensionPayload)) {
 			throw BundleError("an exporter holds the address of an extension payload, which a bundle cannot copy");
 		}
-		if (rec.mode != static_cast<uint8_t>(nir::PointerMode::ProcessLocal)) {
-			rec.nameId = m_.internName(e.name(rec.nameId));
-		}
-		return m_.internPointer(rec);
-	}
-
-	Ref constant(const nir::Module& e, Ref r) {
-		return copyConstant(m_.consts, e.consts, r);
+		return copyPointer(m_, e, p);
 	}
 
 	uint32_t binding(const nir::Module& e, uint32_t b) {
@@ -184,7 +161,7 @@ private:
 			return m_.internCallee(rec);
 		case CalleeKind::Intrinsic:
 			rec.signature = signature(e, rec.signature);
-			rec.target = extension(e, rec.target);
+			rec.target = copyExtension(m_, e, rec.target);
 			return m_.internCallee(rec);
 		}
 		throw BundleError("a callee of an unknown kind");
@@ -194,7 +171,7 @@ private:
 		const nir::Module& e = *source.module;
 		forEachValue(mi, [&](Ref& r) {
 			if (nir::isConstRef(r)) {
-				r = constant(e, r);
+				r = copyConstant(m_, e, r);
 			}
 		});
 		switch (static_cast<Op>(mi.inst.op)) {

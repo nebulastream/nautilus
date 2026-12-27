@@ -91,6 +91,14 @@ Provides traced `val`-aware overloads for the bulk of `<cmath>` for both
   `logb`
 - Classification: `fpclassify`, `isfinite`, `isinf`, `isnan`, `isnormal`,
   `signbit`, plus comparison helpers (`isgreater`, `isless`, …)
+- Special functions, where the standard library has them (libstdc++ does,
+  libc++ does not): `beta`, `legendre`, `hermite`, `riemann_zeta`,
+  `cyl_bessel_j`, … What the standard library throws for an argument outside
+  of the domain (`std::domain_error` in libstdc++) arrives at the caller, from the
+  interpreter and from compiled code
+
+The names of C for `float`, such as `sinf` and `fmaxf`, are the same functions as
+the overloads for `val<float>`.
 
 When the MLIR backend is active, calls such as `sqrt`, `sin`, `cos`, `pow`,
 `fma`, `floor`, `ceil`, `fabs`, `fmin`, `fmax`, `exp`, `log`, `copysign`, … are
@@ -204,7 +212,8 @@ Wraps the most common entries from `<cstdlib>`:
 
 - Allocation: `malloc`, `aligned_alloc`, `calloc`, `realloc`, `free`
 - Parsing: `atof`, `atoi`, `atol`, `atoll`, `strtol`, `strtoll`, `strtoul`,
-  `strtoull`, `strtof`, `strtod`
+  `strtoull`, `strtof`, `strtod`. The end of the value is stored through a
+  `val<const char**>`, which may be null
 
 These are pure runtime calls (no MLIR intrinsic lowering) and are exposed so
 that traced code can manage memory or convert text to numbers without escaping
@@ -233,9 +242,11 @@ A class specialization `val<std::basic_string<CharT, Traits>>` that wraps a
 `val<std::basic_string<CharT, Traits>*>` and exposes the familiar string API.
 Notable members:
 
-- Construction from a string pointer or from a `const CharT*` literal
+- Construction from a `const CharT*` literal, or from a string pointer, whose
+  string it then owns; copies and assignments copy the string
 - Element access: `at`, `operator[]`, `front`, `back`, `data`, `c_str`
-- Conversion to `val<std::basic_string_view<CharT, Traits>>`
+- Conversion to `val<std::basic_string_view<CharT, Traits>>`, a view of the whole
+  string, with the null characters it may contain
 - Capacity / size: `empty`, `size`, `length`, `max_size`, `capacity`,
   `reserve`, `clear`
 - Modifiers and queries delegated to thunks via `invoke(...)`
@@ -251,7 +262,9 @@ recorded in the trace and execute correctly under every backend.
 
 Mirror class specialization for `val<std::basic_string_view<CharT, Traits>>`.
 The `val<std::basic_string>` wrapper provides an implicit conversion to it so
-strings interoperate with views the same way the underlying STL types do.
+strings interoperate with views the same way the underlying STL types do. As
+with a `std::string_view`, a copy is a view of its own, and the characters must
+outlive it.
 
 ---
 
@@ -267,7 +280,9 @@ portably across libstdc++, libc++, and the MSVC STL.
 
 Exposed surface:
 
-- Construction from a `val<std::vector*>`, copy assignment via `invoke`
+- Construction from a `val<std::vector*>`, whose vector it then owns
+- Copy and move as in C++: `a = b` copies the elements, `a = std::move(b)`
+  moves them and leaves `b` empty
 - Capacity: `empty`, `size`, `capacity`, `max_size`, `reserve`,
   `shrink_to_fit`, `clear`
 - Element access: `data()` (returns `val<T*>`)
@@ -316,6 +331,19 @@ building strings during a traced computation.
 Provides `cout_helper` and `cerr_helper` classes that wrap the process-global
 `std::cout` and `std::cerr` streams as `val<std::ostream>`s. Use them to print
 from inside a traced function for debugging or simple output.
+
+---
+
+## Ownership
+
+`val<std::vector>`, `val<std::string>`, `val<std::string_view>`,
+`val<std::stringstream>` and `val<std::atomic>` (unless it wraps a pointer) own
+an object on the heap, which the compiled code deletes where C++ would destroy
+the `val`: at the end of its scope, when a called function throws, and when
+`Break()` or `Return(v)` leaves the scope. `release()` of a vector or string
+gives the object, and the duty to delete it, to the caller. After that, and
+after `auto a = std::move(b)`, the `val` has no object: it can only be assigned
+to or destroyed.
 
 ---
 

@@ -494,6 +494,16 @@ private:
 	uint64_t expectUInt() {
 		return parseUInt(next());
 	}
+	uint32_t parseUInt32(const Token& t) {
+		const auto v = parseUInt(t);
+		if (v > 0xFFFFFFFFull) {
+			fail(DiagCode::P002, t, "a number below 4294967296 is expected");
+		}
+		return static_cast<uint32_t>(v);
+	}
+	uint32_t expectUInt32() {
+		return parseUInt32(next());
+	}
 
 	/// A table reference `#<letter>N` that must be the next declaration.
 	uint32_t declId(char letter, size_t expected) {
@@ -675,14 +685,14 @@ private:
 			expectPunct(":");
 			auto type = parseType();
 			expectIdent("size");
-			auto size = static_cast<uint32_t>(expectUInt());
+			auto size = expectUInt32();
 			expectIdent("align");
-			auto align = static_cast<uint32_t>(expectUInt());
+			auto align = expectUInt32();
 			m_.addBinding(name, type, size, align);
 		} else if (w == "data") {
 			declId('d', m_.data.size());
 			expectIdent("align");
-			auto align = static_cast<uint32_t>(expectUInt());
+			auto align = expectUInt32();
 			expectPunct("=");
 			auto bytes = next();
 			if (bytes.kind != Tok::Bytes) {
@@ -779,9 +789,9 @@ private:
 		while (!isPunct("}") && peek().kind == Tok::Ident && (peek().text == "alloca" || peek().text == "attr")) {
 			auto kw = next();
 			if (kw.text == "alloca") {
-				auto size = static_cast<uint32_t>(expectUInt());
+				auto size = expectUInt32();
 				expectIdent("align");
-				auto align = static_cast<uint32_t>(expectUInt());
+				auto align = expectUInt32();
 				m_.allocas.push_back(AllocaRecord {size, align});
 				m_.functions[fnIndex_].allocaCount++;
 			} else {
@@ -1025,15 +1035,21 @@ private:
 		if (body.rfind("nan(", 0) == 0) {
 			std::string inner = body.substr(4, body.size() - 5);
 			uint64_t v = 0;
-			if (inner.rfind("0x", 0) != 0 ||
-			    std::from_chars(inner.data() + 2, inner.data() + inner.size(), v, 16).ec != std::errc() || v == 0 ||
-			    v >= (1ull << mantissa)) {
+			const char* const end = inner.data() + inner.size();
+			std::from_chars_result r {end, std::errc::invalid_argument};
+			if (inner.rfind("0x", 0) == 0) {
+				r = std::from_chars(inner.data() + 2, end, v, 16);
+			}
+			if (r.ec != std::errc() || r.ptr != end || v == 0 || v >= (1ull << mantissa)) {
 				fail(DiagCode::P006, t, "nan(0x...) needs a non-zero significand that fits the type");
 			}
 			return signBit | expAll | v;
 		}
 		bool hex = body.rfind("0x", 0) == 0 || body.rfind("0X", 0) == 0;
 		std::string_view digits = std::string_view(body).substr(hex ? 2 : 0);
+		if (body.empty() || !isDigit(body[0])) {
+			fail(DiagCode::P006, t, "not a float literal: " + lit); // `-nan` and `-infinity`, which from_chars accepts
+		}
 		if (single) {
 			float f = 0;
 			if (!nautilus::parseFloatText(digits, f, hex)) {
@@ -1119,7 +1135,7 @@ private:
 			if (idTok.kind != Tok::Number) {
 				fail(DiagCode::P002, idTok, "an instruction id is expected");
 			}
-			idTok.number = static_cast<uint32_t>(parseUInt(idTok));
+			idTok.number = parseUInt32(idTok);
 			expectPunct("]");
 			hasId = true;
 			bracket = true;
@@ -1138,6 +1154,21 @@ private:
 			fail(DiagCode::P002, mn, "an instruction without a result has no %N =");
 		}
 		define(idTok, inst, block, hasId);
+	}
+
+	/// The flags of the instruction `mnemonic` if that is `div` or `rem` with one of their suffixes (13 §9.2).
+	static std::optional<uint8_t> divisionFlags(std::string_view mnemonic) {
+		if (!mnemonic.starts_with("div") && !mnemonic.starts_with("rem")) {
+			return std::nullopt;
+		}
+		static constexpr std::pair<std::string_view, uint8_t> suffixes[] = {
+		    {"", 0}, {".s", 0}, {".u", 1}, {".s.checked", 2}, {".u.checked", 3}};
+		for (const auto& [suffix, flags] : suffixes) {
+			if (mnemonic.substr(3) == suffix) {
+				return flags;
+			}
+		}
+		return std::nullopt;
 	}
 
 	Inst op(const Token& mn, TypeId& type) {
@@ -1191,15 +1222,9 @@ private:
 			type = a.type;
 			return I(Op::Shr, n == "shr.u" ? 1 : 0, a.ref, b.ref);
 		}
-		if (n.rfind("div", 0) == 0 || n.rfind("rem", 0) == 0) {
+		if (const auto division = divisionFlags(n)) {
 			Op o = n[0] == 'd' ? Op::Div : Op::Rem;
-			uint8_t flags = 0;
-			if (n.find(".u") != std::string::npos) {
-				flags |= 1;
-			}
-			if (n.find(".checked") != std::string::npos) {
-				flags |= 2;
-			}
+			const uint8_t flags = *division;
 			auto a = typedOperand();
 			expectPunct(",");
 			auto b = operand();
@@ -1281,7 +1306,7 @@ private:
 		}
 		if (n == "alloca") {
 			type = TypeId::Ptr;
-			return I(Op::Alloca, 0, static_cast<uint32_t>(expectUInt()));
+			return I(Op::Alloca, 0, expectUInt32());
 		}
 		if (n == "call") {
 			auto c = peek();
@@ -1376,7 +1401,7 @@ private:
 					}
 					prob = static_cast<uint32_t>(std::nearbyint(p * 4294967294.0));
 				} else {
-					prob = static_cast<uint32_t>(parseUInt(pt));
+					prob = parseUInt32(pt);
 				}
 			}
 			std::vector<uint32_t> list {prob, static_cast<uint32_t>(targs.size())};
@@ -1501,7 +1526,7 @@ private:
 				return operand().ref;
 			case ext::FieldKind::Imm: {
 				separator();
-				return static_cast<uint32_t>(expectUInt());
+				return expectUInt32();
 			}
 			case ext::FieldKind::List: {
 				separator();
@@ -1527,7 +1552,7 @@ private:
 							list.push_back(static_cast<uint32_t>(parseType()));
 							break;
 						case ext::WordKind::Imm:
-							list.push_back(static_cast<uint32_t>(expectUInt()));
+							list.push_back(expectUInt32());
 							break;
 						}
 						list[0]++;
