@@ -11,6 +11,7 @@
 // A function that is larger than a backend can encode: it compiles and computes the right result, or the compilation
 // fails with what is too large. tbc numbers registers and call sites with 16 bits.
 
+#ifdef ENABLE_TRACING
 namespace nautilus::engine {
 
 namespace {
@@ -63,7 +64,6 @@ void compilesOrSaysWhy(const std::string& backend, const char* limit, int64_t ex
 
 } // namespace
 
-#ifdef ENABLE_TRACING
 TEST_CASE("Backend limits: within the limits of tbc", "[limits]") {
 	for (const auto& backend : testing::availableBackends({"tbc"})) {
 		DYNAMIC_SECTION(backend) {
@@ -91,6 +91,6 @@ TEST_CASE("Backend limits: more call sites than tbc can number", "[limits]") {
 		}
 	}
 }
-#endif
 
 } // namespace nautilus::engine
+#endif
