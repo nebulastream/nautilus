@@ -68,6 +68,11 @@ if (NOT APPLE)
     target_link_options(nautilus-execution-tests PRIVATE -Wl,--build-id)
 endif ()
 
+# An executable of its own, because its mmap takes the place of the one of libc in the whole process.
+if (ENABLE_MLIR_BACKEND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    nautilus_add_test(nautilus-code-placement-tests SOURCES CodePlacementTest.cpp)
+endif ()
+
 # Save in one process, load in another (07 §6, M5.1): the helper starts itself as the second process, so the module is
 # loaded under a new process token and a new address space layout. It needs a build id to name the thunks and the
 # destructors of the portable module (the mode 2 pointers).

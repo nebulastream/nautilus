@@ -175,7 +175,7 @@ TEST_CASE("Artifacts: a payload is placed like compiled code", "[artifact][paylo
 	auto loaded = loadModule(engine, saved.bytes);
 	REQUIRE(statistic(loaded, "artifact.payload") == "1");
 	REQUIRE(loaded.getFunction<int64_t(int64_t)>("loop")(5) == 30);
-	// in reach of a direct call, not behind a stub (NearCodeMemoryManager.hpp)
+	// in reach of a direct call, not behind a stub (CodeMemoryManager.hpp)
 	auto& executable = const_cast<compiler::Executable&>(*loaded.getExecutable());
 	const auto code = reinterpret_cast<uint64_t>(executable.getInvocableFunctionPtr("loop"));
 	CHECK((code < callee ? callee - code : code - callee) < (uint64_t {1} << 31));

@@ -1,6 +1,6 @@
 add_source_files(nautilus
         MLIRJit.cpp
-        NearCodeMemoryManager.cpp
+        CodeMemoryManager.cpp
 )
 
 # MLIRJit drives llvm::orc::LLJIT directly; ORC's error types (e.g.
@@ -19,7 +19,7 @@ get_filename_component(_nautilus_target_dir
         ABSOLUTE)
 set_source_files_properties(
         ${CMAKE_CURRENT_SOURCE_DIR}/MLIRJit.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/NearCodeMemoryManager.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/CodeMemoryManager.cpp
         DIRECTORY ${_nautilus_target_dir}
         PROPERTIES COMPILE_OPTIONS "-fno-rtti;-fno-exceptions"
 )

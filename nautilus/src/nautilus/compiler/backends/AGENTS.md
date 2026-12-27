@@ -105,9 +105,11 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   - The host target machine uses the small code model and PIC. LLVM's default for a JIT is the large one, and
     `LLJIT` only corrects it when it creates the linking layer itself. Then nothing the module merely declares may be
     `dso_local`: `LLVMIROptimizer` clears it on the bitcode the inlining plugin links.
-  - On x86-64 Linux `NearCodeMemoryManager` maps a module below the main executable, within 2 GB of the runtime functions
+  - On x86-64 Linux `CodeMemoryManager` maps a module below the main executable, within 2 GB of the runtime functions
     it calls, so JITLink replaces the PLT stubs by direct calls. Otherwise (callees in shared libraries, no room) calls
     go through the stub, which is faster than an indirect call on some CPUs and slower on others.
+    On all of Linux it keeps modules off the multiples of 4 GiB: libgcc ignores the unwind table entry of a function that
+    starts at one, and an exception that reaches it ends the process (`CodePlacementTest.cpp`).
   - Internal functions have internal linkage, so an inlined one leaves no code. The profiling plugins therefore take the
     function names from the module before it is optimized, and keep the symbols JITLink would prune.
   - LLVM inlines, MLIR only canonicalizes (LLVM's results depend on the block structure that leaves). The calls in loops

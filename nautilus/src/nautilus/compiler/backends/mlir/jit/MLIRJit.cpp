@@ -2,7 +2,7 @@
 #include "nautilus/compiler/JitSymbolRegistry.hpp"
 #include "nautilus/compiler/backends/mlir/MLIRThreadState.hpp"
 #include "nautilus/compiler/backends/mlir/ThreadTargetMachineCompiler.hpp"
-#include "nautilus/compiler/backends/mlir/jit/NearCodeMemoryManager.hpp"
+#include "nautilus/compiler/backends/mlir/jit/CodeMemoryManager.hpp"
 #include <llvm/ADT/StringSet.h>
 #include <llvm/ExecutionEngine/Orc/Debugging/DebuggerSupport.h>
 #include <llvm/ExecutionEngine/Orc/ExecutionUtils.h>
@@ -184,7 +184,7 @@ llvm::Expected<std::unique_ptr<MLIRJit>> MLIRJit::create(::mlir::ModuleOp module
 	     perfRegionSymbols = options.perfRegionSymbols,
 	     enableJitSymbolRegistration = options.enableJitSymbolRegistration, moduleIndex, &moduleFunctions,
 	     &callees = options.callees](llvm::orc::ExecutionSession& session) -> std::unique_ptr<llvm::orc::ObjectLayer> {
-		auto memoryManager = createNearCodeMemoryManager(callees);
+		auto memoryManager = createCodeMemoryManager(callees);
 		auto layer = memoryManager != nullptr
 		                 ? std::make_unique<llvm::orc::ObjectLinkingLayer>(session, std::move(memoryManager))
 		                 : std::make_unique<llvm::orc::ObjectLinkingLayer>(session);
@@ -316,7 +316,7 @@ MLIRJit::createFromObject(std::unique_ptr<llvm::MemoryBuffer> object, std::strin
 	        .setObjectLinkingLayerCreator(
 	            [&callees](llvm::orc::ExecutionSession& session) -> std::unique_ptr<llvm::orc::ObjectLayer> {
 		            // placed like compiled code, so that a loaded module calls the runtime as directly
-		            if (auto memoryManager = createNearCodeMemoryManager(callees)) {
+		            if (auto memoryManager = createCodeMemoryManager(callees)) {
 			            return std::make_unique<llvm::orc::ObjectLinkingLayer>(session, std::move(memoryManager));
 		            }
 		            return std::make_unique<llvm::orc::ObjectLinkingLayer>(session);
