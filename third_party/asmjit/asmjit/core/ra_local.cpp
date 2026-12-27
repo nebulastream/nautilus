@@ -416,6 +416,10 @@ Error RALocalAllocator::alloc_instruction(InstNode* node) {
   // Whether we already replaced register operand with memory operand.
   bool rm_allocated = false;
 
+  // [Nautilus] Most instructions only use registers of the first group and clobber none: then nothing below has an
+  // effect for the others. (Step 9 looks at every group of a call.)
+  const bool only_first_group = this->tied_count(RegGroup::kGp) == _tied_total && ra_inst->_clobbered_regs.is_empty() && !node->is_invoke();
+
   for (RegGroup group : axl::enumerate(RegGroup::kMaxVirt)) {
     uint32_t i, count = this->tied_count(group);
     RATiedReg* tied_regs = this->tied_regs(group);
@@ -1061,6 +1065,10 @@ Error RALocalAllocator::alloc_instruction(InstNode* node) {
     }
 
     _clobbered_regs[group] |= clobbered_by_inst;
+
+    if (only_first_group) {
+      break;
+    }
   }
 
   return Error::kOk;
