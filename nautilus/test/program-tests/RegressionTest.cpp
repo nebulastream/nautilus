@@ -30,6 +30,7 @@ void ternary_double_jump_gh_95(val<int32_t*> x, val<int32_t*> y) {
 	*x = (val<int32_t>) (a > b ? a : b);
 }
 
+#ifdef ENABLE_TRACING // the references are those of the tracer
 struct Pair {
 	int32_t first, second;
 };
@@ -84,8 +85,10 @@ void checkMerge(testing::Stage& stage) {
 		}
 	}
 }
+#endif
 } // namespace
 
+#ifdef ENABLE_TRACING
 TEST_CASE("Paths with different values alive are not merged") {
 	// (the backends make no difference, and a system compiler or LLVM would take long)
 	testing::forEachStage(
@@ -95,6 +98,7 @@ TEST_CASE("Paths with different values alive are not merged") {
 	    },
 	    {.notOn = {"cpp", "mlir"}, .image = false});
 }
+#endif
 
 PROGRAM_TEST("regressions/store_mising_downcast-gh_#90", store_missing_downcast) {
 	unsigned int value = 0;
