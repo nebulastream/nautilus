@@ -129,10 +129,17 @@ private:
 	[[nodiscard]] bool enter(const std::string& key);
 	void leave(const std::string& key);
 
+	/// True if there is a place for native code that is linked again for every module of its shape (L2): the
+	/// directory, or the memory of this engine (`engine.cache.relink`).
+	[[nodiscard]] bool storesCode() const {
+		return storage_ != nullptr || codes_.has_value();
+	}
 	/// What the entry @p name holds or will hold.
-	[[nodiscard]] StoreStatus readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact) const;
+	[[nodiscard]] StoreStatus readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact);
 	/// Queues @p artifact for the entry @p name. False if it cannot be stored, which also counts as a failure.
 	bool storeArtifact(const std::string& name, nir::Artifact artifact);
+	/// Keeps the artifact of an L2 entry in memory, if `engine.cache.relink` asks for it.
+	void keepCode(const std::string& name, std::shared_ptr<const nir::Artifact> artifact);
 
 	void count(uint64_t Counters::* counter);
 
@@ -144,6 +151,7 @@ private:
 	mutable std::mutex mutex_;
 	std::optional<LruMap<State>> entries_;                                             // L0
 	std::optional<LruMap<KnownModule>> known_;                                         // L1
+	std::optional<LruMap<std::shared_ptr<const nir::Artifact>>> codes_;                // L2, if it is kept in memory
 	std::list<std::pair<std::string, std::shared_ptr<const OptionsKey>>> optionsKeys_; // the last few, latest first
 	Counters counters_;
 

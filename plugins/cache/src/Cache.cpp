@@ -48,6 +48,9 @@ uint64_t sizeInMemory(const nir::Module& m) {
 	       m.consts.bytes().size();
 }
 
+/// The prefix of the names of L2 entries.
+constexpr std::string_view CODE_PREFIX = "l2-";
+
 /// The names of the application are kept apart from those that a shape gives.
 constexpr std::string_view SHAPE_PREFIX = "nautilus.cache.";
 
@@ -228,7 +231,7 @@ public:
 	}
 
 	std::shared_ptr<const Persistence> findStructural(const std::shared_ptr<const Persistence>& module) override {
-		if (cache_->storage_ == nullptr) {
+		if (!cache_->storesCode()) {
 			structural_ = "disabled";
 			return module;
 		}
@@ -247,10 +250,7 @@ public:
 			}
 			auto found = lookupStructural();
 			if (found != nullptr) {
-				if (level_ == "miss") {
-					level_ = "L2";
-				}
-				cache_->count(&Counters::structuralHits);
+				foundStructural();
 			}
 			if (!semanticName_.empty() && !shaped_ && (semantic_ != "hit" || found != nullptr)) {
 				storeSemantic(found != nullptr ? &found->artifact->payloads.front() : nullptr);
@@ -300,6 +300,7 @@ public:
 						storeSemantic(&stored->artifact->payloads.front());
 					}
 					cache_->count(&Counters::payloadsUsed);
+					foundStructural();
 					statistics.set("artifact.payload", int64_t {1});
 					return std::move(loaded.executable);
 				}
@@ -383,6 +384,14 @@ private:
 		const std::lock_guard<std::mutex> lock(mutex_);
 		payloadRejected_ = rejected;
 		cache_->count(&Counters::payloadsRejected);
+	}
+	/// The code of the module came from L2, perhaps after a wait for the thread that generated it.
+	void foundStructural() {
+		cache_->count(&Counters::structuralHits);
+		const std::lock_guard<std::mutex> lock(mutex_);
+		if (level_ == "miss") {
+			level_ = "L2";
+		}
 	}
 	void setPayloadReason(std::string reason) {
 		const std::lock_guard<std::mutex> lock(mutex_);
@@ -585,7 +594,7 @@ private:
 		if (target_.empty()) {
 			structural_ = "backend"; // only a backend with payloads has L2 entries
 		} else {
-			structuralName_ = "l2-" + structuralKey(structure_, tier1_, target_).hex();
+			structuralName_ = std::string(CODE_PREFIX) + structuralKey(structure_, tier1_, target_).hex();
 		}
 		addHashTime(start);
 		return true;
@@ -633,6 +642,9 @@ private:
 	}
 
 	void storeSemantic(const nir::NativePayload* payload) {
+		if (cache_->storage_ == nullptr) {
+			return; // the module of the key is in memory already
+		}
 		store(semanticName_,
 		      artifactFor(image_, payload != nullptr ? std::optional(*payload) : std::nullopt, /*semantic=*/true));
 	}
@@ -695,6 +707,9 @@ Cache::Cache(const engine::Options& options) {
 	inMemory_ = memoryEntries != 0;
 	entries_.emplace(memoryEntries, memoryBytes);
 	known_.emplace(memoryEntries, memoryBytes);
+	if (inMemory_ && options.getOptionOrDefault("engine.cache.relink", false)) {
+		codes_.emplace(memoryEntries, memoryBytes);
+	}
 	wait_ = std::chrono::milliseconds(number("engine.cache.waitMs"));
 	maxBytes_ = number("engine.cache.maxBytes");
 	const auto directory = options.getOptionOrDefault<std::string>("engine.cache.directory", "");
@@ -722,7 +737,23 @@ std::shared_ptr<compiler::CacheRequest> Cache::begin(const std::list<compiler::C
 	return std::make_shared<Request>(shared_from_this(), functions, options, tier0, tier1);
 }
 
-StoreStatus Cache::readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact) const {
+StoreStatus Cache::readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact) {
+	if (codes_) {
+		std::shared_ptr<const nir::Artifact> kept;
+		{
+			const std::lock_guard<std::mutex> lock(mutex_);
+			if (const auto* found = codes_->find(name)) {
+				kept = *found;
+			}
+		}
+		if (kept != nullptr) {
+			artifact = *kept;
+			return StoreStatus::Ok;
+		}
+	}
+	if (storage_ == nullptr) {
+		return StoreStatus::Absent;
+	}
 	if (writer_ != nullptr) {
 		if (const auto queued = writer_->pending(name)) {
 			artifact = *queued;
@@ -738,12 +769,32 @@ StoreStatus Cache::readArtifact(const std::string& name, std::optional<nir::Arti
 		return StoreStatus::Corrupt;
 	}
 	artifact = std::move(read.artifact);
+	if (codes_) {
+		keepCode(name, std::make_shared<const nir::Artifact>(*artifact));
+	}
 	return StoreStatus::Ok;
 }
 
+void Cache::keepCode(const std::string& name, std::shared_ptr<const nir::Artifact> artifact) {
+	if (!codes_ || !name.starts_with(CODE_PREFIX)) {
+		return;
+	}
+	uint64_t bytes = 1024 + artifact->image.size();
+	for (const auto& payload : artifact->payloads) {
+		bytes += payload.object.size() + (payload.inlinedBitcode ? payload.inlinedBitcode->size() : 0);
+	}
+	std::list<LruMap<std::shared_ptr<const nir::Artifact>>::Entry> dropped;
+	const std::lock_guard<std::mutex> lock(mutex_);
+	codes_->add(name, std::move(artifact), bytes, dropped);
+}
+
 bool Cache::storeArtifact(const std::string& name, nir::Artifact artifact) {
-	if (writer_ != nullptr && artifact.image.size() <= maxBytes_ &&
-	    writer_->write(name, std::make_shared<const nir::Artifact>(std::move(artifact)))) {
+	const auto shared = std::make_shared<const nir::Artifact>(std::move(artifact));
+	keepCode(name, shared);
+	if (storage_ == nullptr) {
+		return true; // there is no directory, and nobody asked for one
+	}
+	if (writer_ != nullptr && shared->image.size() <= maxBytes_ && writer_->write(name, shared)) {
 		return true;
 	}
 	count(&Counters::storeFailures);
@@ -774,9 +825,13 @@ void Cache::clearMemory() {
 	// freed outside the lock: the last reference to a module frees its code
 	std::list<LruMap<State>::Entry> dropped;
 	std::list<LruMap<KnownModule>::Entry> droppedKnown;
+	std::list<LruMap<std::shared_ptr<const nir::Artifact>>::Entry> droppedCodes;
 	const std::lock_guard<std::mutex> lock(mutex_);
 	entries_->clear(dropped);
 	known_->clear(droppedKnown);
+	if (codes_) {
+		codes_->clear(droppedCodes);
+	}
 }
 
 std::shared_ptr<const OptionsKey> Cache::optionsKeyOf(const engine::ModuleOptions& options) {

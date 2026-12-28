@@ -18,6 +18,8 @@ namespace nautilus::cache {
  *  - shares the code of modules with equal NIR and equal bindings (L0, in memory; no option needed);
  *  - with `engine.cache.directory`, stores the native code of a module and uses it for equal modules, in this and in
  *    other processes (L2);
+ *  - with `engine.cache.relink`, keeps the native code of L2 in memory, with or without a directory, and links it again
+ *    for modules that differ only in addresses;
  *  - with `engine.cache.directory` and `engine.cache.key`, finds a module before tracing it (L1). The key must change
  *    whenever the traced code would: the cache cannot check that.
  *
@@ -38,7 +40,7 @@ struct Counters {
 	/// Native payloads that were linked instead of compiled, and those that did not fit.
 	uint64_t payloadsUsed = 0;
 	uint64_t payloadsRejected = 0;
-	/// Native payloads that were made for the directory.
+	/// Native payloads that were made for the directory or, with `engine.cache.relink`, for the memory.
 	uint64_t payloadsStored = 0;
 	/// Entries that could not be written. They are written in the background: `waitForStores` first.
 	uint64_t storeFailures = 0;
