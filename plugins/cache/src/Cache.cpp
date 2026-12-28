@@ -48,8 +48,8 @@ uint64_t sizeInMemory(const nir::Module& m) {
 	       m.consts.bytes().size();
 }
 
-/// The prefix of the names of L2 entries.
-constexpr std::string_view CODE_PREFIX = "l2-";
+/// How often an entry of the directory is marked as used while its content is found in memory.
+constexpr auto NOTE_INTERVAL = std::chrono::minutes(10);
 
 /// The names of the application are kept apart from those that a shape gives.
 constexpr std::string_view SHAPE_PREFIX = "nautilus.cache.";
@@ -319,7 +319,7 @@ public:
 				setPayloadReason(loaded.reason);
 				return nullptr;
 			}
-			store(structuralName_, artifactFor(anonymousImage_, *result.payload, false));
+			storeStructural(*result.payload);
 			if (!semanticName_.empty() && !shaped_) {
 				storeSemantic(&*result.payload);
 			}
@@ -598,24 +598,37 @@ private:
 		if (target_.empty()) {
 			structural_ = "backend"; // only a backend with payloads has L2 entries
 		} else {
-			structuralName_ = std::string(CODE_PREFIX) + structuralKey(structure_, tier1_, target_).hex();
+			structuralName_ = "l2-" + structuralKey(structure_, tier1_, target_).hex();
 		}
 		addHashTime(start);
 		return true;
 	}
 
 	/// The L2 entry as a module with a payload, or null; `structural_` says why. A hash that is equal by accident does
-	/// no harm: the images are compared.
+	/// no harm: the images are compared. The memory of the engine is asked first; what the directory has is kept there
+	/// for the next module, once this build may run it.
 	std::shared_ptr<const Persistence> lookupStructural() {
 		if (structuralName_.empty()) {
 			return nullptr;
 		}
-		std::optional<nir::Artifact> artifact;
-		auto status = readArtifact(structuralName_, artifact, acrossBuilds_);
-		if (status == "hit" && artifact->image != anonymousImage_) {
-			status = "incompatible";
-		} else if (status == "hit" && artifact->payloads.empty()) {
-			status = "stale"; // of another build
+		std::string status = "absent";
+		std::shared_ptr<const nir::Artifact> code;
+		if (const auto kept = cache_->findCode(structuralName_)) {
+			status = *kept->image == anonymousImage_ ? "hit" : "incompatible";
+			code = kept->code;
+		} else {
+			std::optional<nir::Artifact> artifact;
+			status = readArtifact(structuralName_, artifact, acrossBuilds_);
+			if (status == "hit" && artifact->image != anonymousImage_) {
+				status = "incompatible";
+			} else if (status == "hit" && artifact->payloads.empty()) {
+				status = "stale"; // of another build
+			}
+			if (status == "hit") {
+				artifact->image.clear();
+				code = std::make_shared<const nir::Artifact>(std::move(*artifact));
+				cache_->keepCode(structuralName_, anonymousImage_, code);
+			}
 		}
 		{
 			const std::lock_guard<std::mutex> lock(mutex_);
@@ -626,9 +639,25 @@ private:
 		}
 		auto persistence = std::make_shared<Persistence>();
 		persistence->module = canonical_;
-		artifact->image.clear();
-		persistence->artifact = std::make_shared<const nir::Artifact>(std::move(*artifact));
+		persistence->artifact = std::move(code);
 		return persistence;
+	}
+
+	/// Puts the code that was generated for the shape of this module where the next module of the shape finds it.
+	void storeStructural(const nir::NativePayload& payload) {
+		auto artifact = artifactFor(anonymousImage_, payload, false);
+		const bool inDirectory = cache_->storage_ != nullptr;
+		if (!cache_->keepsCode()) {
+			if (inDirectory) {
+				store(structuralName_, std::move(artifact));
+			}
+			return;
+		}
+		if (inDirectory) {
+			store(structuralName_, artifact);
+		}
+		artifact.image.clear();
+		cache_->keepCode(structuralName_, anonymousImage_, std::make_shared<const nir::Artifact>(std::move(artifact)));
 	}
 
 	nir::Artifact artifactFor(const Bytes& image, const std::optional<nir::NativePayload>& payload,
@@ -741,20 +770,7 @@ std::shared_ptr<compiler::CacheRequest> Cache::begin(const std::list<compiler::C
 	return std::make_shared<Request>(shared_from_this(), functions, options, tier0, tier1);
 }
 
-StoreStatus Cache::readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact) {
-	if (codes_) {
-		std::shared_ptr<const nir::Artifact> kept;
-		{
-			const std::lock_guard<std::mutex> lock(mutex_);
-			if (const auto* found = codes_->find(name)) {
-				kept = *found;
-			}
-		}
-		if (kept != nullptr) {
-			artifact = *kept;
-			return StoreStatus::Ok;
-		}
-	}
+StoreStatus Cache::readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact) const {
 	if (storage_ == nullptr) {
 		return StoreStatus::Absent;
 	}
@@ -773,36 +789,57 @@ StoreStatus Cache::readArtifact(const std::string& name, std::optional<nir::Arti
 		return StoreStatus::Corrupt;
 	}
 	artifact = std::move(read.artifact);
-	if (codes_) {
-		keepCode(name, std::make_shared<const nir::Artifact>(*artifact));
-	}
 	return StoreStatus::Ok;
 }
 
-void Cache::keepCode(const std::string& name, std::shared_ptr<const nir::Artifact> artifact) {
-	if (!codes_ || !name.starts_with(CODE_PREFIX)) {
-		return;
-	}
-	uint64_t bytes = 1024 + artifact->image.size();
-	for (const auto& payload : artifact->payloads) {
-		bytes += payload.object.size() + (payload.inlinedBitcode ? payload.inlinedBitcode->size() : 0);
-	}
-	std::list<LruMap<std::shared_ptr<const nir::Artifact>>::Entry> dropped;
-	const std::lock_guard<std::mutex> lock(mutex_);
-	codes_->add(name, std::move(artifact), bytes, dropped);
-}
-
 bool Cache::storeArtifact(const std::string& name, nir::Artifact artifact) {
-	const auto shared = std::make_shared<const nir::Artifact>(std::move(artifact));
-	keepCode(name, shared);
-	if (storage_ == nullptr) {
-		return true; // there is no directory, and nobody asked for one
-	}
-	if (writer_ != nullptr && shared->image.size() <= maxBytes_ && writer_->write(name, shared)) {
+	if (writer_ != nullptr && artifact.image.size() <= maxBytes_ &&
+	    writer_->write(name, std::make_shared<const nir::Artifact>(std::move(artifact)))) {
 		return true;
 	}
 	count(&Counters::storeFailures);
 	return false;
+}
+
+std::optional<Cache::KeptCode> Cache::findCode(const std::string& name) {
+	if (!codes_) {
+		return std::nullopt;
+	}
+	std::optional<KeptCode> kept;
+	bool note = false;
+	{
+		const std::lock_guard<std::mutex> lock(mutex_);
+		if (auto* found = codes_->find(name)) {
+			const auto now = std::chrono::steady_clock::now();
+			if (storage_ != nullptr && now - found->noted > NOTE_INTERVAL) {
+				found->noted = now;
+				note = true;
+			}
+			kept = *found;
+		}
+	}
+	if (note) {
+		storage_->touch(name); // else the entries that are used most would be the first to go
+	}
+	return kept;
+}
+
+void Cache::keepCode(const std::string& name, const std::vector<uint8_t>& image,
+                     std::shared_ptr<const nir::Artifact> code) {
+	if (!codes_) {
+		return;
+	}
+	uint64_t bytes = 1024 + image.size();
+	for (const auto& payload : code->payloads) {
+		bytes += payload.object.size();
+	}
+	KeptCode kept {std::make_shared<const std::vector<uint8_t>>(image), std::move(code),
+	               std::chrono::steady_clock::now()};
+	// freed outside the lock
+	std::list<LruMap<KeptCode>::Entry> dropped;
+	const std::lock_guard<std::mutex> lock(mutex_);
+	// there is one already if two threads generated it, because one waited too long for the other
+	counters_.memoryEvictions += codes_->add(name, std::move(kept), bytes, dropped);
 }
 
 bool Cache::waitForStores(std::chrono::milliseconds timeout) const {
@@ -829,7 +866,7 @@ void Cache::clearMemory() {
 	// freed outside the lock: the last reference to a module frees its code
 	std::list<LruMap<State>::Entry> dropped;
 	std::list<LruMap<KnownModule>::Entry> droppedKnown;
-	std::list<LruMap<std::shared_ptr<const nir::Artifact>>::Entry> droppedCodes;
+	std::list<LruMap<KeptCode>::Entry> droppedCodes;
 	const std::lock_guard<std::mutex> lock(mutex_);
 	entries_->clear(dropped);
 	known_->clear(droppedKnown);
@@ -863,7 +900,6 @@ std::shared_ptr<const OptionsKey> Cache::optionsKeyOf(const engine::ModuleOption
 }
 
 std::optional<Cache::KnownModule> Cache::findKnown(const std::string& semanticName) {
-	constexpr auto NOTE_INTERVAL = std::chrono::minutes(10);
 	std::optional<KnownModule> known;
 	bool note = false;
 	{
