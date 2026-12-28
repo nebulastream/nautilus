@@ -130,6 +130,11 @@ public:
 	    : fn_(fn), out_(out), kinds_(kinds), report_(report) {
 	}
 
+	/// What holds for a value from the entry of the function on: @p uid is an argument of the entry block.
+	void assumeOnEntry(uint32_t uid, const Fact& fact) {
+		onEntry_.emplace_back(uid, fact);
+	}
+
 	void run() {
 		// A round folds what the facts decide. A folded branch removes edges, which can make a block argument a plain
 		// value and a merge a straight line, so that facts reach further.
@@ -781,6 +786,11 @@ private:
 				rollback(mark);
 				return; // the one edge into the block was folded away, and with it everything the block dominates
 			}
+			if (b == 0) {
+				for (const auto& [uid, fact] : onEntry_) {
+					learnFact(uid, fact);
+				}
+			}
 			branchFolded = foldBlock(fn_.blocks[b]) || branchFolded;
 			stack.push_back({b, 0, mark});
 		};
@@ -1080,6 +1090,7 @@ private:
 	nir::Module& out_;
 	const std::vector<AssumeKind>& kinds_;
 	AssumptionReport& report_;
+	std::vector<std::pair<uint32_t, Fact>> onEntry_;
 	std::vector<const MInst*> defs_;
 	std::vector<Fact> facts_; ///< valid where `known_` is set
 	std::vector<char> known_;
@@ -1184,11 +1195,49 @@ std::optional<nir::Module> consumeAssumptions(const nir::Module& in, const engin
 	return changed ? std::optional(std::move(out)) : std::nullopt;
 }
 
+passes::FoldReport foldParameterRanges(MutableFunction& root, nir::Module& out,
+                                       std::span<const passes::ParameterConstraint> ranges) {
+	passes::FoldReport folded;
+	constexpr size_t maxInstructions = 200000; // as `consumeAssumptions`
+	if (root.blocks.empty() || root.instCount() > maxInstructions) {
+		return folded;
+	}
+	// (no callee is an assumption here: a module that has assume calls loses them in the pass, after this)
+	const std::vector<AssumeKind> kinds(out.callees.size(), AssumeKind::None);
+	AssumptionReport report;
+	FunctionFolder folder(root, out, kinds, report);
+	const auto& entry = root.blocks.front();
+	bool any = false;
+	for (const auto& range : ranges) {
+		if (range.parameter >= entry.insts.size() || opOf(entry.insts[range.parameter]) != Op::BlockArg) {
+			continue;
+		}
+		const auto& argument = entry.insts[range.parameter];
+		if (!nir::isInteger(typeOf(argument))) {
+			continue;
+		}
+		folder.assumeOnEntry(argument.uid, Fact::signedRange(range.low, range.high, typeOf(argument)));
+		any = true;
+	}
+	if (!any) {
+		return folded;
+	}
+	folder.run();
+	strip(root, kinds, report); // what computed the folded conditions
+	folded.values = report.foldedValues + report.uncheckedDivs + report.reducedDivs;
+	folded.branches = report.foldedBranches;
+	// Under a range a value that folds is a comparison or a check that the range decides, never data.
+	folded.decisions = folded.values + folded.branches;
+	return folded;
+}
+
 void registerAssumptionPass() {
 	static bool registered = false; // static initializers run on one thread
 	if (std::exchange(registered, true)) {
 		return;
 	}
+	// the variants of a hot function may rely on the sign of an argument (20-function-tiering.md §5.4)
+	passes::setRangeFolder(&foldParameterRanges);
 	ext::PassInfo info;
 	info.name = "specialization.assume";
 	info.point = ext::PassPoint::BeforeLowering;
