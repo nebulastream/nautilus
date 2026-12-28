@@ -175,8 +175,7 @@ private:
 	void initConstructScope(NirTracer& parent, uint32_t entry, uint32_t exit, TagRecorder& recorder, ScopeKind kind);
 	/// Runs @p scopeBody as a scope of kind @p kind of this scope, between @p entry and @p exit, and takes the
 	/// destructor list it ends with back.
-	void runConstructScope(std::function<void()>& scopeBody, uint32_t entry, uint32_t exit, ScopeKind kind,
-	                       TagAddress root);
+	void runConstructScope(std::function<void()>& scopeBody, uint32_t entry, uint32_t exit, ScopeKind kind);
 	/// Ends the pass of an arm, loop body or step: the jump to the construct's continuation.
 	void constructExit();
 	/// Ends the current block with a branch to one of two blocks; with @p tag null nothing merges with it.

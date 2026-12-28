@@ -10,7 +10,7 @@ namespace nautilus::tracing::nirtrace {
 
 FunctionRecorder::FunctionRecorder(NirTracer& session, nir::Module& module, common::Arena& arena,
                                    const engine::Options& options, std::span<const Type> parameters)
-    : trace_(module), tagRecorder_(TagAddress {}, arena) {
+    : trace_(module), tagRecorder_(arena) {
 	trace_.reset(module);
 	tracer_.session_ = &session;
 	// Without snapshots no operation is ever taken for another one, so the scope runs in one pass by construction.

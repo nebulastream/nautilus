@@ -7,8 +7,13 @@ namespace nautilus::tracing {
 
 #pragma GCC diagnostic ignored "-Wframe-address"
 
-TagRecorder::TagRecorder(TagAddress startAddress, common::Arena& arena) : startAddress(startAddress), arena(arena) {
+TagRecorder::TagRecorder(common::Arena& arena) : arena(arena) {
 	useBuiltinTagCreation = __builtin_return_address(1) != nullptr;
+}
+
+void TagRecorder::setRoot(const void* frame, const void* returnAddress) {
+	rootFrame = frame;
+	rootAddress = reinterpret_cast<TagAddress>(returnAddress);
 }
 
 // Walks the frame-pointer chain, which -fno-omit-frame-pointer guarantees: frame[0] is the frame of the caller and
@@ -17,13 +22,16 @@ const Tag* TagRecorder::createTag() {
 	auto** const first = static_cast<void**>(__builtin_frame_address(0));
 	Tag* tag = last != nullptr ? last->next : nullptr;
 	if (tag != nullptr && useBuiltinTagCreation) {
-		// the stack is that of `tag` if every return address up to the root is the same
+		// The stack is that of `tag` if it has the same return addresses up to the root. While they are the same, each
+		// frame has a caller, as it had when the tag was made.
 		const auto* expected = tag->stack();
-		for (auto** frame = first; frame != nullptr; frame = static_cast<void**>(frame[0]), ++expected) {
-			if (reinterpret_cast<TagAddress>(frame[1]) != *expected) {
-				break;
-			}
-			if (*expected == startAddress) {
+		for (auto** frame = first; reinterpret_cast<TagAddress>(frame[1]) == *expected;) {
+			frame = static_cast<void**>(frame[0]);
+			++expected;
+			if (frame == rootFrame) {
+				if (*expected != 0) {
+					break;
+				}
 				return last = tag;
 			}
 		}
@@ -47,21 +55,23 @@ __attribute__((noinline)) Tag* TagRecorder::find(void** frame) {
 	TagAddress stack[MAX_TAG_SIZE + 1];
 	size_t depth = 0;
 	if (useBuiltinTagCreation) {
-		while ((stack[depth] = reinterpret_cast<TagAddress>(frame[1])) != startAddress) {
-			frame = static_cast<void**>(frame[0]);
-			if (++depth > MAX_TAG_SIZE || frame == nullptr) {
+		do {
+			if (depth == MAX_TAG_SIZE || frame == nullptr) {
 				stackTooDeep();
 			}
-		}
+			stack[depth++] = reinterpret_cast<TagAddress>(frame[1]);
+			frame = static_cast<void**>(frame[0]);
+		} while (frame != rootFrame);
 	} else {
 		const auto count = static_cast<size_t>(backtrace(reinterpret_cast<void**>(stack), MAX_TAG_SIZE));
-		while (depth < count && stack[depth] != startAddress) {
+		while (depth < count && stack[depth] != rootAddress) {
 			++depth;
 		}
 		if (depth == count) {
 			stackTooDeep();
 		}
 	}
+	stack[depth] = 0;
 	uint64_t hash = 0;
 	for (size_t i = 0; i < depth; ++i) {
 		hash = (hash ^ stack[i]) * 0x9E3779B97F4A7C15ull;

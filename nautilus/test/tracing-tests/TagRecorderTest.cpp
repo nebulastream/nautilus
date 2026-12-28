@@ -14,10 +14,11 @@ void noTailCall() {
 	asm volatile("");
 }
 
-/// Runs @p body with a recorder whose root is the caller, as the tracer does with the function that it traces.
+/// Runs @p body with a recorder whose root is this function, as the tracer does with the function that it traces.
 template <typename Body>
 __attribute__((noinline)) void withRecorder(common::Arena& arena, Body&& body) {
-	TagRecorder recorder(reinterpret_cast<TagAddress>(__builtin_return_address(0)), arena);
+	TagRecorder recorder(arena);
+	recorder.setRoot(__builtin_frame_address(0), __builtin_return_address(0));
 	body(recorder);
 	noTailCall();
 }
@@ -108,8 +109,9 @@ TEST_CASE("The addresses of a tag stay when the recorder is gone", "[TagRecorder
 
 TEST_CASE("Recorders that share an arena do not share tags", "[TagRecorder]") {
 	common::Arena arena;
-	withRecorder(arena, [&](TagRecorder& outer) {
-		TagRecorder inner(reinterpret_cast<TagAddress>(__builtin_return_address(0)), arena);
+	withRecorder(arena, [&](TagRecorder& outer) __attribute__((noinline)) {
+		TagRecorder inner(arena);
+		inner.setRoot(__builtin_frame_address(0), __builtin_return_address(0));
 		std::vector<const Tag*> tags;
 		for (size_t pass = 0; pass < 2; ++pass) {
 			size_t next = 0;

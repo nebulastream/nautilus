@@ -5,14 +5,20 @@
 
 namespace nautilus::tracing {
 
-/// Derives the tag of an operation from its call stack: the return addresses up to the root of the recorder.
+/// Derives the tag of an operation from its call stack: the return addresses up to the root, which is the function that
+/// runs the traced code.
 class TagRecorder final {
 public:
 	static constexpr size_t MAX_TAG_SIZE = 256;
 
-	/// The recorder of the operations whose stack leads to @p startAddress. @p arena holds the tags, so they stay
-	/// valid as long as the trace they are attached to, not only as long as the recorder.
-	explicit TagRecorder(TagAddress startAddress, common::Arena& arena);
+	/// @p arena holds the tags, so they stay valid as long as the trace they are attached to, not only as long as the
+	/// recorder.
+	explicit TagRecorder(common::Arena& arena);
+
+	/// The operations are those that the function with the frame @p frame calls, directly or not: a tag is the stack
+	/// below it. @p returnAddress is the one of that function, for a platform without frame pointers. Before the
+	/// first tag.
+	void setRoot(const void* frame, const void* returnAddress);
 
 	/// The tag of the caller. Out of line, so that the frame of this function is the first one of the walk.
 	[[nodiscard]] __attribute__((noinline)) const Tag* createTag();
@@ -22,7 +28,8 @@ private:
 	Tag* find(void** frame);
 	void grow();
 
-	const TagAddress startAddress;
+	const void* rootFrame = nullptr;
+	TagAddress rootAddress = 0;
 	Tag* last = nullptr;
 	/// The tags by their stack, an open-addressing table that is at most half full.
 	Tag** table = nullptr;

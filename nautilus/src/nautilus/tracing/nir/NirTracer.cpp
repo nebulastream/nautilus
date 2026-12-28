@@ -733,8 +733,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		static thread_local FlatTrace flatTrace(session.module);
 		auto& trace = flatTrace;
 		trace.reset(session.module);
-		auto rootAddress = __builtin_return_address(0);
-		auto tr = TagRecorder((TagAddress) rootAddress, arena);
+		TagRecorder tr(arena);
 		// kept by the thread: its tables survive from one function to the next
 		static thread_local PathExplorer explorer;
 		explorer.reset(continueAfterMerge_, checkOperands_);
@@ -876,8 +875,8 @@ void NirTracer::endPass() {
 	phase_ = Phase::None;
 }
 
-// The tag of an operation is the chain of return addresses between the scope's root and the operation, so it includes
-// the address in this function the body is called from; peeling the loop below would give the first pass another
+// The tag of an operation is the chain of return addresses from the operation to this function, so it includes the
+// address in this function the body is called from; peeling the loop below would give the first pass another
 // call site than the later ones.
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC push_options
@@ -885,6 +884,7 @@ void NirTracer::endPass() {
 #endif
 void NirTracer::runScope(std::function<void()>& body) {
 	auto& explorer = state->explorer;
+	state->tagRecorder.setRoot(__builtin_frame_address(0), __builtin_return_address(0));
 	auto traceIteration = 0;
 	unwindEnabled_ = session_->unwindPaused_;
 	unwindThrown_ = false;
@@ -2383,9 +2383,7 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 	trace.addJump(entry, &key);
 	trace.setCurrentBlock(entry);
 
-	// the recorder is rooted at this frame's return address: tags in the body are the path from the region entry
-	auto& recorder = session_->regionState().tagRecorders.emplace_back(
-	    reinterpret_cast<TagAddress>(__builtin_return_address(0)), *session_->arena_);
+	auto& recorder = session_->regionState().tagRecorders.emplace_back(*session_->arena_);
 	auto& child = acquireChildScope();
 	child.initRegionScope(*this, entry, exit, recorder, attributes);
 
@@ -2468,10 +2466,8 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
 }
 
-void NirTracer::runConstructScope(std::function<void()>& scopeBody, uint32_t entry, uint32_t exit, ScopeKind kind,
-                                  TagAddress root) {
-	// the recorder is rooted at the construct's call site: tags in the scope are the path from there
-	auto& recorder = session_->regionState().tagRecorders.emplace_back(root, *session_->arena_);
+void NirTracer::runConstructScope(std::function<void()>& scopeBody, uint32_t entry, uint32_t exit, ScopeKind kind) {
+	auto& recorder = session_->regionState().tagRecorders.emplace_back(*session_->arena_);
 	auto& child = acquireChildScope();
 	child.initConstructScope(*this, entry, exit, recorder, kind);
 	setActiveTracer(&child);
@@ -2517,7 +2513,6 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 		return;
 	}
 	auto& trace = state->trace;
-	const auto root = reinterpret_cast<TagAddress>(__builtin_return_address(0));
 	Snapshot key;
 	if (!isFollowing()) {
 		// the construct is an operation to its enclosing scope: the one snapshot it takes is the memo key
@@ -2547,8 +2542,8 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 	trace.setCurrentBlock(entry);
 	emitBranch(condition, probability, thenBlock, elseBlock, nullptr);
 
-	runConstructScope(thenArm, thenBlock, exit, ScopeKind::Arm, root);
-	runConstructScope(elseArm, elseBlock, exit, ScopeKind::Arm, root);
+	runConstructScope(thenArm, thenBlock, exit, ScopeKind::Arm);
+	runConstructScope(elseArm, elseBlock, exit, ScopeKind::Arm);
 
 	trace.setCurrentBlock(exit);
 	if (trace.blocks[exit].preds.empty()) {
@@ -2564,7 +2559,6 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 		return;
 	}
 	auto& trace = state->trace;
-	const auto root = reinterpret_cast<TagAddress>(__builtin_return_address(0));
 	Snapshot key;
 	if (!isFollowing()) {
 		key = recordSnapshot(true);
@@ -2596,11 +2590,11 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 	frames.push_back(LoopFrame {exitBlock, stepBlock, bodyBlock, &child, activeDestructors.size(), true});
 	const auto depth = frames.size();
 	try {
-		runConstructScope(header, headerBlock, nir::NONE, ScopeKind::LoopHeader, root);
+		runConstructScope(header, headerBlock, nir::NONE, ScopeKind::LoopHeader);
 		frames.back().inHeader = false;
-		runConstructScope(body, bodyBlock, stepBlock, ScopeKind::LoopBody, root);
+		runConstructScope(body, bodyBlock, stepBlock, ScopeKind::LoopBody);
 		if (step != nullptr && !trace.blocks[stepBlock].preds.empty()) {
-			runConstructScope(*step, stepBlock, headerBlock, ScopeKind::LoopStep, root);
+			runConstructScope(*step, stepBlock, headerBlock, ScopeKind::LoopStep);
 		}
 	} catch (...) {
 		frames.erase(frames.begin() + static_cast<std::ptrdiff_t>(depth - 1), frames.end());
