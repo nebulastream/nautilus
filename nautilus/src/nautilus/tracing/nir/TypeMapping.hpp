@@ -2,6 +2,7 @@
 
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/tracing/Types.hpp"
+#include <iterator>
 
 /// The types of the tracing interface in NIR (docs/plans/nautilus-0.4/01-tracing-frontend.md §6). This namespace is not
 /// `nautilus::tracing::nir` so that `nir::` keeps meaning the IR library.
@@ -16,35 +17,25 @@ struct TypeInfo {
 TypeInfo extensionTypeInfo(Type type); // throws for a value that is no type
 inline TypeInfo typeInfo(Type type) {
 	using ::nautilus::nir::TypeId;
-	switch (type) {
-	case Type::v:
-		return {TypeId::Void, false, false};
-	case Type::b:
-		return {TypeId::Bool, false, false};
-	case Type::i8:
-		return {TypeId::I8, true, false};
-	case Type::i16:
-		return {TypeId::I16, true, false};
-	case Type::i32:
-		return {TypeId::I32, true, false};
-	case Type::i64:
-		return {TypeId::I64, true, false};
-	case Type::ui8:
-		return {TypeId::I8, false, false};
-	case Type::ui16:
-		return {TypeId::I16, false, false};
-	case Type::ui32:
-		return {TypeId::I32, false, false};
-	case Type::ui64:
-		return {TypeId::I64, false, false};
-	case Type::f32:
-		return {TypeId::F32, false, true};
-	case Type::f64:
-		return {TypeId::F64, false, true};
-	case Type::ptr:
-		return {TypeId::Ptr, false, false};
-	}
-	return extensionTypeInfo(type);
+	// in the order of `Type`; a table, since the tracer asks for every operation
+	static constexpr TypeInfo core[] = {
+	    {TypeId::Void, false, false}, // v
+	    {TypeId::Bool, false, false}, // b
+	    {TypeId::I8, true, false},    // i8
+	    {TypeId::I16, true, false},   // i16
+	    {TypeId::I32, true, false},   // i32
+	    {TypeId::I64, true, false},   // i64
+	    {TypeId::I8, false, false},   // ui8
+	    {TypeId::I16, false, false},  // ui16
+	    {TypeId::I32, false, false},  // ui32
+	    {TypeId::I64, false, false},  // ui64
+	    {TypeId::F32, false, true},   // f32
+	    {TypeId::F64, false, true},   // f64
+	    {TypeId::Ptr, false, false},  // ptr
+	};
+	static_assert(std::size(core) == static_cast<size_t>(Type::ptr) + 1);
+	const auto index = static_cast<size_t>(type);
+	return index < std::size(core) ? core[index] : extensionTypeInfo(type);
 }
 
 /// The type word of `type` at a native boundary (13 §4.5.1): narrow integers carry the extension their signedness

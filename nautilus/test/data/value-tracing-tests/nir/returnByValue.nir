@@ -7,10 +7,9 @@ func export pressa @execute : (i32 sext) -> i32 sext {
   %2 = alloca 0
   [3] store %2, %1
   %4 = var 0:i32
-  %5 = var 4:i64
-  %6 = add %2, %5
-  [7] store %6, %4
-  %8 = var %2
-  %9 = load %8 : i32
-  [10] ret %9
+  %5 = add %2, 4:i64
+  [6] store %5, %4
+  %7 = var %2
+  %8 = load %7 : i32
+  [9] ret %8
 }

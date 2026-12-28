@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nautilus/val_concepts.hpp"
+#include <bit>
 #include <cstdint>
 #include <cstdlib>
 #include <iosfwd>
@@ -66,6 +67,21 @@ constexpr ConstantLiteral createConstLiteral(T&& t) noexcept {
 		return ConstantLiteral(static_cast<std::conditional_t<std::is_signed_v<char>, int8_t, uint8_t>>(t));
 	} else {
 		return ConstantLiteral(t);
+	}
+}
+
+/// The bits of a constant, zero-extended, as NIR holds it.
+template <typename T>
+    requires is_fundamental<std::remove_cvref_t<T>> || is_bool<std::remove_cvref_t<T>>
+constexpr uint64_t constantBits(const T& value) noexcept {
+	if constexpr (std::is_same_v<T, float>) {
+		return std::bit_cast<uint32_t>(value);
+	} else if constexpr (std::is_floating_point_v<T>) {
+		return std::bit_cast<uint64_t>(static_cast<double>(value));
+	} else if constexpr (is_bool<T>) {
+		return value ? 1 : 0;
+	} else {
+		return static_cast<uint64_t>(static_cast<std::make_unsigned_t<T>>(value));
 	}
 }
 

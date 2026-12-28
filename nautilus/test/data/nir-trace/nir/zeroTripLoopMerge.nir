@@ -3,36 +3,32 @@ nir 1.0
 func export pressa @execute : (f32) -> f32 {
 ^b0(%0: f32):
   %1 = var 0:f32
-  %2 = var 0:f32
-  %3 = cmp.ne %0, %2
-  [4] condbr %3, ^b1, ^b5 prob 2147483647
+  %2 = cmp.ne %0, 0:f32
+  [3] condbr %2, ^b1, ^b5 prob 2147483647
 ^b1:
-  %5 = var 0:f32
+  %4 = var 0:f32
+  %5 = var 0:i32
   %6 = var 0:i32
-  %7 = var 0:i32
-  [8] br ^b2
+  [7] br ^b2
 ^b2:
-  %9 = cmp.lt.s %6, %7
-  [10] condbr %9, ^b3, ^b4 prob 2147483647
+  %8 = cmp.lt.s %5, %6
+  [9] condbr %8, ^b3, ^b4 prob 2147483647
 ^b3:
-  %11 = var 0:f32
-  [12] assign %5, %11
-  %13 = var 1:i32
-  %14 = add %6, %13
-  [15] assign %6, %14
-  [16] assign %7, 0:i32
-  [17] br ^b2
+  %10 = var 0:f32
+  [11] assign %4, %10
+  %12 = add %5, 1:i32
+  [13] assign %5, %12
+  [14] assign %6, 0:i32
+  [15] br ^b2
 ^b4:
-  [18] assign %1, %5
-  %19 = var 0:f32
-  [20] br ^b6
+  [16] assign %1, %4
+  [17] br ^b6
 ^b5:
-  [21] assign %19, 0:f32
-  [22] br ^b6
+  [18] br ^b6
 ^b6:
-  %23 = cmp.ne %1, %19
-  %24 = var 1:f32
-  %25 = var 0:f32
-  %26 = select %23, %24, %25
-  [27] ret %26
+  %19 = cmp.ne %1, 0:f32
+  %20 = var 1:f32
+  %21 = var 0:f32
+  %22 = select %19, %20, %21
+  [23] ret %22
 }

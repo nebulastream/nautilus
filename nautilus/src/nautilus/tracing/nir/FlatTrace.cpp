@@ -9,6 +9,9 @@ namespace nautilus::tracing::nirtrace {
 
 namespace {
 
+/// The capacity of the tables of the records of a thread's first trace.
+constexpr size_t INITIAL_RECORDS = 256;
+
 constexpr size_t roundUpToPowerOfTwo(size_t n) {
 	size_t p = 16;
 	while (p < n) {
@@ -22,13 +25,13 @@ constexpr size_t roundUpToPowerOfTwo(size_t n) {
 // ---- TagMap ------------------------------------------------------------------------------------------------------
 
 TagMap::TagMap(size_t expected) {
-	// kept at most 5/8 full
 	capacity_ = roundUpToPowerOfTwo(expected * 2);
 	table_ = static_cast<Entry*>(std::calloc(capacity_, sizeof(Entry)));
 	if (table_ == nullptr) {
 		throw std::bad_alloc();
 	}
 	mask_ = capacity_ - 1;
+	limit_ = capacity_ / 8 * 5;
 }
 
 TagMap::~TagMap() {
@@ -47,6 +50,7 @@ void TagMap::erase(const Snapshot& key) {
 		return;
 	}
 	--size_;
+	freeKey_ = {};
 	// shift back the entries of the probe sequence that would not be found past the hole
 	size_t next = hole;
 	for (;;) {
@@ -68,6 +72,7 @@ void TagMap::erase(const Snapshot& key) {
 void TagMap::grow() {
 	Entry* old = table_;
 	const size_t oldCapacity = capacity_;
+	freeKey_ = {}; // its slot is one of the old table
 	// fewer rehashes of the entries a long trace adds: four times up to 64 K slots, then twice
 	capacity_ *= capacity_ < 65536 ? 4 : 2;
 	table_ = static_cast<Entry*>(std::calloc(capacity_, sizeof(Entry)));
@@ -77,6 +82,7 @@ void TagMap::grow() {
 		throw std::bad_alloc();
 	}
 	mask_ = capacity_ - 1;
+	limit_ = capacity_ / 8 * 5;
 	for (size_t i = 0; i < oldCapacity; ++i) {
 		if (old[i].epoch == epoch_) {
 			size_t slot = hashOf(old[i].key) & mask_;
@@ -91,6 +97,7 @@ void TagMap::grow() {
 
 void TagMap::clear(size_t keepCapacity) {
 	size_ = 0;
+	freeKey_ = {};
 	if (capacity_ > keepCapacity) {
 		// one very large trace must not leave every later small one a table it never fills
 		std::free(table_);
@@ -100,6 +107,7 @@ void TagMap::clear(size_t keepCapacity) {
 			throw std::bad_alloc();
 		}
 		mask_ = capacity_ - 1;
+		limit_ = capacity_ / 8 * 5;
 		epoch_ = 1;
 		return;
 	}
@@ -110,11 +118,22 @@ void TagMap::clear(size_t keepCapacity) {
 	}
 }
 
+void TagMap::setSlow(const Snapshot& key, uint32_t op) {
+	if (size_ >= limit_) {
+		grow();
+	}
+	size_t slot = hashOf(key) & mask_;
+	while (table_[slot].epoch == epoch_ && table_[slot].key != key) {
+		slot = (slot + 1) & mask_;
+	}
+	size_ += table_[slot].epoch != epoch_ ? 1 : 0;
+	table_[slot] = Entry {key, op, epoch_};
+}
+
 // ---- FlatTrace ---------------------------------------------------------------------------------------------------
 
 FlatTrace::FlatTrace(nir::Module& module) : module_(&module) {
-	recs.reserve(256);
-	meta.reserve(256);
+	setRecordCapacity(INITIAL_RECORDS);
 	blocks.reserve(8);
 	// record 0 is "no value"
 	recs.push_back(nir::Inst {});
@@ -130,6 +149,24 @@ void FlatTrace::recycle(RecordList& ops) {
 	}
 }
 
+uint32_t FlatTrace::appendGrowing(uint32_t block, const nir::Inst& inst, uint8_t flags) {
+	const auto copy = inst; // may be a record
+	if (recs.size() == recs.capacity()) {
+		setRecordCapacity(recs.capacity() * 2);
+	}
+	auto& ops = blocks[block].ops;
+	if (ops.isInline() && !spareLists_.empty()) {
+		// the memory of a list that an earlier trace used
+		RecordList spare = std::move(spareLists_.back());
+		spareLists_.pop_back();
+		spare.append(ops.begin(), ops.end());
+		ops = std::move(spare);
+	} else {
+		ops.makeRoom();
+	}
+	return appendTo(block, copy, flags);
+}
+
 void FlatTrace::recycleBlocks() {
 	for (auto& block : blocks) {
 		recycle(block.ops);
@@ -141,15 +178,11 @@ void FlatTrace::reset(nir::Module& module) {
 	module_ = &module;
 	recycleBlocks();
 	// a trace that outgrew the usual size does not keep its tables
-	auto shrink = [](auto& v, size_t limit) {
-		v.clear();
-		if (v.capacity() > limit) {
-			v = {};
-			v.reserve(256);
-		}
-	};
-	shrink(recs, 1u << 20);
-	shrink(meta, 1u << 20);
+	recs.truncate(0);
+	meta.truncate(0);
+	if (recs.capacity() > (1u << 20)) {
+		setRecordCapacity(INITIAL_RECORDS);
+	}
 	regionLog.clear();
 	conds.clear();
 	allocas.clear();
@@ -169,6 +202,9 @@ void FlatTrace::reset(nir::Module& module) {
 }
 
 uint32_t FlatTrace::addParameter(const nir::Inst& inst, Type type) {
+	if (recs.size() == recs.capacity()) {
+		setRecordCapacity(recs.capacity() * 2);
+	}
 	const auto id = static_cast<uint32_t>(recs.size());
 	recs.push_back(inst);
 	meta.push_back(RecordMeta {id, type, 0});
@@ -183,100 +219,107 @@ uint32_t FlatTrace::createBlock() {
 	return id;
 }
 
-void FlatTrace::setCurrentBlock(uint32_t index) {
-	if (index >= blocks.size()) {
-		throw RuntimeException("Cannot set current block to out of bounds index: " + std::to_string(index));
-	}
-	cursor_ = 0;
-	currentBlock_ = index;
+void FlatTrace::blockOutOfBounds(uint32_t index) {
+	throw RuntimeException("Cannot set current block to out of bounds index: " + std::to_string(index));
 }
 
-void FlatTrace::passJumps() {
+namespace {
+/// Out of line, so that a replay does not save registers for the message.
+[[noreturn]] __attribute__((noinline)) void outOfBounds(uint32_t cursor) {
+	throw RuntimeException("Current operation index out of bounds: " + std::to_string(cursor));
+}
+} // namespace
+
+uint32_t FlatTrace::recordAhead() {
 	for (;;) {
 		const auto& ops = blocks[currentBlock_].ops;
 		if (cursor_ >= ops.size()) {
-			throw RuntimeException("Current operation index out of bounds: " + std::to_string(cursor_));
+			return nir::NONE;
 		}
 		const auto id = ops[cursor_];
-		if (!isJump(id)) {
-			return;
+		const auto flags = meta[id].flags;
+		if ((flags & (RecJump | RecConstant)) == 0) [[likely]] {
+			return id;
 		}
-		setCurrentBlock(recs[id].a);
-	}
-}
-
-const nir::Inst* FlatTrace::recordAhead() {
-	for (;;) {
-		const auto& ops = blocks[currentBlock_].ops;
-		if (cursor_ >= ops.size()) {
-			return nullptr;
+		if ((flags & RecConstant) != 0) {
+			++cursor_;
+		} else {
+			setCurrentBlock(recs[id].a);
 		}
-		if (!isJump(ops[cursor_])) {
-			return &recs[ops[cursor_]];
-		}
-		setCurrentBlock(recs[ops[cursor_]].a);
 	}
 }
 
 bool FlatTrace::atOperation() {
-	const auto* record = recordAhead();
-	return record != nullptr && record->op != static_cast<uint16_t>(nir::Op::CondBr) &&
-	       record->op != static_cast<uint16_t>(nir::Op::Ret);
+	const auto id = recordAhead();
+	return id != nir::NONE && recs[id].op != static_cast<uint16_t>(nir::Op::CondBr) &&
+	       recs[id].op != static_cast<uint16_t>(nir::Op::Ret);
 }
 
 bool FlatTrace::atBranch() {
-	const auto* record = recordAhead();
-	return record != nullptr && record->op == static_cast<uint16_t>(nir::Op::CondBr);
+	const auto id = recordAhead();
+	return id != nir::NONE && recs[id].op == static_cast<uint16_t>(nir::Op::CondBr);
 }
 
 const nir::Inst& FlatTrace::currentRecord() {
-	passJumps();
-	return recs[blocks[currentBlock_].ops[cursor_]];
+	return recs[currentRecordId()];
 }
 
 uint32_t FlatTrace::currentRecordId() {
-	passJumps();
-	return blocks[currentBlock_].ops[cursor_];
+	const auto id = recordAhead();
+	if (id == nir::NONE) [[unlikely]] {
+		outOfBounds(cursor_);
+	}
+	return id;
 }
 
 TypedValueRef FlatTrace::consumeOperation() {
 	// the replay's hot path: look through the jumps a merge or a region boundary added, take the operation's result,
 	// and step over its records
 	const FlatBlock* block = &blocks[currentBlock_];
+	const uint32_t* ids = block->ops.begin();
+	uint32_t cursor = cursor_;
 	uint32_t first;
 	for (;;) {
-		if (cursor_ >= block->ops.size()) {
-			throw RuntimeException("Current operation index out of bounds: " + std::to_string(cursor_));
+		if (cursor >= block->ops.size()) [[unlikely]] {
+			outOfBounds(cursor);
 		}
-		first = block->ops[cursor_];
-		if ((meta[first].flags & RecJump) == 0) {
+		first = ids[cursor];
+		const auto flags = meta[first].flags;
+		if ((flags & (RecJump | RecConstant)) == 0) [[likely]] {
 			break;
 		}
+		if ((flags & RecConstant) != 0) {
+			++cursor;
+			continue;
+		}
 		setCurrentBlock(recs[first].a);
+		cursor = cursor_;
 		block = &blocks[currentBlock_];
+		ids = block->ops.begin();
 	}
-	const auto& ops = block->ops;
 	const TypedValueRef result(meta[first].result, meta[first].type);
 	// the operation is the record and those after it that are not the start of another
-	++cursor_;
-	while (cursor_ < ops.size() && (meta[ops[cursor_]].flags & (RecGroup | RecJump)) == 0) {
-		++cursor_;
-	}
-	if (cursor_ >= ops.size()) {
-		throw RuntimeException("Operation index out of bounds: " + std::to_string(cursor_));
-	}
-	if (isJump(ops[cursor_])) {
-		setCurrentBlock(recs[ops[cursor_]].a);
+	const auto count = static_cast<uint32_t>(block->ops.size());
+	uint8_t flags;
+	do {
+		if (++cursor >= count) [[unlikely]] {
+			outOfBounds(cursor);
+		}
+		flags = meta[ids[cursor]].flags;
+	} while ((flags & (RecGroup | RecJump)) == 0);
+	cursor_ = cursor;
+	if ((flags & RecJump) != 0) {
+		setCurrentBlock(recs[ids[cursor]].a);
 	}
 	return result;
 }
 
-bool FlatTrace::checkTag(const Snapshot& snapshot) {
+bool FlatTrace::checkTag(const Snapshot& snapshot, const OperandConstants& constants) {
 	// the operation exists: it is reached again, which is a control-flow merge
 	const auto op = tags.find(snapshot);
 	if (op != nir::NONE) {
 		lastMerge_ = snapshot; // for the diagnostic of a constant loop, which this merge may turn out to be
-		processControlFlowMerge(op);
+		processControlFlowMerge(op, constants);
 		return false;
 	}
 	return true;
@@ -293,7 +336,7 @@ uint32_t FlatTrace::addJump(uint32_t target, const Snapshot* snapshot) {
 	return id;
 }
 
-uint32_t FlatTrace::processControlFlowMerge(uint32_t op) {
+uint32_t FlatTrace::processControlFlowMerge(uint32_t op, const OperandConstants& constants) {
 	const uint32_t referenceIndex = meta[op].block;
 	if (referenceIndex == currentBlock_) {
 		throw ConstantLoopError();
@@ -310,6 +353,33 @@ uint32_t FlatTrace::processControlFlowMerge(uint32_t op) {
 		meta[id].block = merged;
 	}
 	reference.ops.truncate(position);
+
+	const auto mergeConstant = [&](nir::Ref nir::Inst::* operand, nir::Ref constant) {
+		const nir::Ref recorded = recs[op].*operand;
+		if (constant == nir::NONE || recorded == constant) {
+			return;
+		}
+		nir::Ref variable = recorded;
+		if (nir::isConstRef(recorded)) {
+			// every path that reached the operation so far passes the end of the reference block
+			nir::Inst declaration {};
+			declaration.op = static_cast<uint16_t>(nir::Op::Var);
+			declaration.type = module_->consts.record(recorded).type;
+			declaration.a = recorded;
+			variable = appendTo(referenceIndex, declaration, RecConstant);
+			recs[op].*operand = variable;
+		} else if ((meta[recorded].flags & RecConstant) == 0) {
+			return; // a value: the paths differ in more than a constant (NAUT-T006)
+		}
+		nir::Inst assignment {};
+		assignment.op = static_cast<uint16_t>(nir::Op::Assign);
+		assignment.type = static_cast<uint8_t>(nir::TypeId::Void);
+		assignment.a = variable;
+		assignment.b = constant;
+		appendTo(currentBlock_, assignment, RecConstant);
+	};
+	mergeConstant(&nir::Inst::a, constants.a);
+	mergeConstant(&nir::Inst::b, constants.b);
 
 	nir::Inst jump {};
 	jump.op = static_cast<uint16_t>(nir::Op::Br);
@@ -386,8 +456,8 @@ void FlatTrace::rollback(const Checkpoint& cp) {
 		recycle(blocks.back().ops);
 		blocks.pop_back();
 	}
-	recs.resize(cp.records);
-	meta.resize(cp.records);
+	recs.truncate(cp.records);
+	meta.truncate(cp.records);
 	conds.resize(cp.conds);
 	allocas.resize(cp.allocas);
 	returns.resize(cp.returns);
@@ -428,7 +498,7 @@ void FlatTrace::collapseRegionSeams() {
 		return;
 	}
 	const auto blockCount = static_cast<uint32_t>(blocks.size());
-	std::vector<uint8_t> dead(blockCount, 0);
+	std::vector<uint32_t> renumbering(blockCount, 0); // NONE for a block that is part of its predecessor now
 	bool anyMerged = false;
 	// One pass in index order is enough: along a chain of seams every link is absorbed by whichever block its
 	// predecessor has become.
@@ -438,7 +508,7 @@ void FlatTrace::collapseRegionSeams() {
 			continue;
 		}
 		const auto predecessorIndex = block.preds.front();
-		if (predecessorIndex == index || predecessorIndex >= blockCount || dead[predecessorIndex]) {
+		if (predecessorIndex == index || predecessorIndex >= blockCount || renumbering[predecessorIndex] == nir::NONE) {
 			continue;
 		}
 		auto& predecessor = blocks[predecessorIndex];
@@ -465,24 +535,22 @@ void FlatTrace::collapseRegionSeams() {
 		predecessor.region = commonRegionAncestor(predecessor.region, block.region);
 		block.ops.clear();
 		block.preds.clear();
-		dead[index] = 1;
+		renumbering[index] = nir::NONE;
 		anyMerged = true;
 	}
 	if (!anyMerged) {
 		return;
 	}
 	// renumber the survivors densely, and everything that names a block with them
-	std::vector<uint32_t> renumbering(blockCount, 0);
 	uint32_t next = 0;
-	for (uint32_t index = 0; index < blockCount; ++index) {
-		if (!dead[index]) {
-			renumbering[index] = next++;
+	for (auto& number : renumbering) {
+		if (number != nir::NONE) {
+			number = next++;
 		}
 	}
-	std::vector<FlatBlock> survivors;
-	survivors.reserve(next);
 	for (uint32_t index = 0; index < blockCount; ++index) {
-		if (dead[index]) {
+		const auto number = renumbering[index];
+		if (number == nir::NONE) {
 			continue;
 		}
 		auto& block = blocks[index];
@@ -492,16 +560,25 @@ void FlatTrace::collapseRegionSeams() {
 		if (!block.ops.empty()) {
 			forEachTarget(recs[block.ops.back()], [&](uint32_t& target) { target = renumbering[target]; });
 		}
-		for (auto id : block.ops) {
-			meta[id].block = renumbering[index];
+		if (number != index) {
+			for (auto id : block.ops) {
+				meta[id].block = number;
+			}
+			blocks[number] = std::move(block); // a smaller index: one that was moved or is part of its predecessor
 		}
-		survivors.push_back(std::move(block));
 	}
-	blocks = std::move(survivors);
+	blocks.erase(blocks.begin() + next, blocks.end());
 	// the tag map names records, which stay valid, but no scope replays this trace any more
 	tags.clear();
 	currentBlock_ = 0;
 	cursor_ = 0;
+}
+
+uint32_t FlatTrace::recordOperationSlow(const nir::Inst& inst, const Snapshot& snapshot, Type type, uint32_t operands) {
+	const auto id = append(inst);
+	markOperation(id, &snapshot, TypedValueRef(type == Type::v ? 0 : id, type));
+	meta[id].operands = operands;
+	return id;
 }
 
 } // namespace nautilus::tracing::nirtrace

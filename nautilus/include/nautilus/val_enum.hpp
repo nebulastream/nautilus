@@ -95,11 +95,21 @@ public:
 	}
 
 	friend val<bool> operator==(const val<T>& left, const T& right) {
-		return left == val<T>(right);
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			return val<bool>(tracing::traceBinaryOp(tracing::EQ, Type::b, left.state, constantOperand(right)));
+		}
+#endif
+		return left.value == right;
 	}
 
 	friend val<bool> operator==(const T& left, const val<T>& right) {
-		return val<T>(left) == right;
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			return val<bool>(tracing::traceBinaryOp(tracing::EQ, Type::b, constantOperand(left), right.state));
+		}
+#endif
+		return left == right.value;
 	}
 
 	friend val<bool> operator!=(const val<T>& left, const val<T>& right) {
@@ -113,11 +123,21 @@ public:
 	}
 
 	friend val<bool> operator!=(const val<T>& left, const T& right) {
-		return left != val<T>(right);
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			return val<bool>(tracing::traceBinaryOp(tracing::NEQ, Type::b, left.state, constantOperand(right)));
+		}
+#endif
+		return left.value != right;
 	}
 
 	friend val<bool> operator!=(const T& left, const val<T>& right) {
-		return val<T>(left) != right;
+#ifdef ENABLE_TRACING
+		if (tracing::inTracer()) {
+			return val<bool>(tracing::traceBinaryOp(tracing::NEQ, Type::b, constantOperand(left), right.state));
+		}
+#endif
+		return left != right.value;
 	}
 
 	operator val<underlying_type_t>() const {
@@ -158,6 +178,13 @@ public:
 #endif
 
 private:
+#ifdef ENABLE_TRACING
+	/// An enumerator that is compared with a val: a part of the comparison, not a traced value of its own.
+	static tracing::TypedValueRef constantOperand(const T& enumerator) {
+		return tracing::constantOperand(static_cast<underlying_type_t>(enumerator));
+	}
+#endif
+
 	friend details::RawValueResolver<T>;
 	// Not const: operator=() above assigns through this member, which would
 	// be ill-formed (and was, until this fix -- never previously exercised)

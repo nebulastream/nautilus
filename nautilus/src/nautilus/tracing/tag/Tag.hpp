@@ -1,37 +1,32 @@
-
 #pragma once
 
-#include "Trie.hpp"
-#include <memory>
-#include <ostream>
-#include <vector>
+#include <cstddef>
+#include <cstdint>
+#include <span>
 
 namespace nautilus::tracing {
 
-/**
- * @brief The tag address references a function on the callstack.
- */
+/// A return address on the call stack.
 using TagAddress = uint64_t;
-using Tag = TrieNode<TagAddress>;
 
-/**
- * @brief The tag identifies a specific executed operation in the interpreter.
- * It is represented by a list of all stack frame addresses between the operation and the execution root.
- */
-class TagVector {
-public:
-	/**
-	 * @brief Constructor to create a new tag.
-	 * @param addresses
-	 */
-	TagVector(const std::vector<TagAddress>& addresses);
+/// The call stack of a traced operation, from the innermost return address to the one in the root of its recorder.
+/// A recorder makes one per stack, so two operations have the same stack if they have the same tag.
+struct Tag {
+	uint64_t hash;
+	size_t depth;
+	/// The tag that followed this one the last time: a loop repeats its operations in the same order.
+	Tag* next;
 
-	friend std::ostream& operator<<(std::ostream& os, const TagVector& tag);
-
-	const std::vector<TagAddress>& getAddresses();
+	[[nodiscard]] std::span<const TagAddress> addresses() const {
+		return {stack(), depth};
+	}
 
 private:
-	std::vector<TagAddress> addresses;
+	friend class TagRecorder;
+	/// `depth` addresses and then a zero, behind the tag.
+	[[nodiscard]] const TagAddress* stack() const {
+		return reinterpret_cast<const TagAddress*>(this + 1);
+	}
 };
 
 } // namespace nautilus::tracing

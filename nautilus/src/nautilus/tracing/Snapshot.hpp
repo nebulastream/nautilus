@@ -2,12 +2,13 @@
 
 #include "nautilus/tracing/tag/Tag.hpp"
 #include <cinttypes>
+#include <functional>
 
 namespace nautilus::tracing {
 
 struct Snapshot {
 public:
-	Snapshot(Tag* tag, uint64_t staticValueHash) : staticValueHash(staticValueHash), tag(tag) {
+	Snapshot(const Tag* tag, uint64_t staticValueHash) : staticValueHash(staticValueHash), tag(tag) {
 	}
 
 	Snapshot() : staticValueHash(), tag() {
@@ -36,7 +37,7 @@ public:
 private:
 	friend std::hash<Snapshot>;
 	uint64_t staticValueHash;
-	Tag* tag;
+	const Tag* tag;
 };
 } // namespace nautilus::tracing
 

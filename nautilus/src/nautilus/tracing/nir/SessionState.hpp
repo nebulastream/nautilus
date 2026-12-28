@@ -29,10 +29,13 @@ struct NirTracer::SessionState {
 	std::unordered_set<std::string> usedFunctionNames;
 	/// Function name -> index in the module; assigned when a name is first seen, in the order the functions are traced.
 	std::unordered_map<std::string, uint32_t> functionIndex;
-	std::vector<uint8_t> traced;            // function index -> whether its body was recorded
-	std::vector<uint32_t> internalCalleeOf; // function index -> callee record, or NONE
-	std::vector<uint32_t> internalAttrs;    // function index -> the guarantees every call of it states
-	std::vector<uint8_t> internalAttrsSeen;
+	struct FunctionState {
+		uint32_t callee = nir::NONE; ///< its callee record, or NONE
+		uint32_t attrs = 0;          ///< the guarantees every call of it states
+		bool attrsSeen = false;
+		bool traced = false; ///< its body was recorded
+	};
+	std::vector<FunctionState> functionStates; // by function index
 	std::unordered_map<std::string, uint32_t> bindingIndex;
 	/// (module name id, function name id) -> index in the module's `imports`
 	std::unordered_map<uint64_t, uint32_t> importIndex;
@@ -73,21 +76,15 @@ struct NirTracer::SessionState {
 	uint32_t indexOf(const std::string& name) {
 		auto [it, inserted] = functionIndex.try_emplace(name, static_cast<uint32_t>(functionIndex.size()));
 		if (inserted) {
-			internalCalleeOf.push_back(nir::NONE);
-			internalAttrs.push_back(0);
-			internalAttrsSeen.push_back(0);
-			traced.push_back(0);
+			functionStates.emplace_back();
 		}
 		return it->second;
 	}
 
 	void noteCallAttributes(uint32_t function, uint32_t bits) {
-		if (!internalAttrsSeen[function]) {
-			internalAttrsSeen[function] = 1;
-			internalAttrs[function] = bits;
-		} else {
-			internalAttrs[function] &= bits;
-		}
+		auto& state = functionStates[function];
+		state.attrs = state.attrsSeen ? state.attrs & bits : bits;
+		state.attrsSeen = true;
 	}
 
 	/// Writes the finished trace of function `index` into the module as a pre-SSA function.

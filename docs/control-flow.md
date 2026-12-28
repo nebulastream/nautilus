@@ -147,6 +147,20 @@ val<int64_t> picked(val<bool> c, val<int64_t> x, val<int64_t> y) {
 }
 ```
 
+A literal can differ per path, as in `x + (c ? 5 : 11)`, but only where the operation that takes it is the first one after
+the branch. The paths merge at the first operation they share, and a plain C++ value that differs between them behind that
+point is not noticed: the compiled function uses the one of the first path on both. C++ does not say which operand of `+` is
+evaluated first, so `x * 3 + (c ? 5 : 11)` may pick its literal before the multiplication. Initialize a `val` with the
+literal, or use `select`:
+
+```cpp
+val<int64_t> scaled(val<bool> c, val<int64_t> x) {
+    // return x * 3 + (c ? 5 : 11);  // may add 5 on both paths
+    val<int64_t> offset = c ? 5 : 11; // or select(c, val<int64_t>(5), val<int64_t>(11))
+    return x * 3 + offset;
+}
+```
+
 The check does not see a reference such as `const auto& r = c ? x : y` that is used only in the body of a `region()` or an
 explicit construct, because that body is traced once.
 

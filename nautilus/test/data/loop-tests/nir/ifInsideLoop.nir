@@ -9,24 +9,19 @@ func export pressa @execute : (i32 sext) -> i32 sext {
   %4 = cmp.lt.s %2, %0
   [5] condbr %4, ^b2, ^b6 prob 2147483647
 ^b2:
-  %6 = var 2:i32
-  %7 = rem.s.checked %2, %6 cleanup []
-  %8 = var 0:i32
-  %9 = cmp.eq %7, %8
-  [10] condbr %9, ^b3, ^b4 prob 2147483647
+  %6 = rem.s.checked %2, 2:i32 cleanup []
+  %7 = cmp.eq %6, 0:i32
+  [8] condbr %7, ^b3, ^b4 prob 2147483647
 ^b3:
-  %11 = var 1:i32
-  %12 = add %1, %11
-  [13] assign %1, %12
-  %14 = var 1:i32
-  [15] br ^b5
+  %9 = add %1, 1:i32
+  [10] assign %1, %9
+  [11] br ^b5
 ^b4:
-  [16] assign %14, 1:i32
-  [17] br ^b5
+  [12] br ^b5
 ^b5:
-  %18 = add %2, %14
-  [19] assign %2, %18
-  [20] br ^b1
+  %13 = add %2, 1:i32
+  [14] assign %2, %13
+  [15] br ^b1
 ^b6:
-  [21] ret %1
+  [16] ret %1
 }

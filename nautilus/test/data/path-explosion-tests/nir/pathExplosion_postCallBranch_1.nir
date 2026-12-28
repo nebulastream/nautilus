@@ -3,49 +3,40 @@ nir 1.0
 func export pressa @execute : (i32 sext) -> i32 sext {
 ^b0(%0: i32):
   %1 = var %0
-  %2 = var 1:i32
-  %3 = cmp.eq %1, %2
-  [4] condbr %3, ^b1, ^b4 prob 2147483647
+  %2 = cmp.eq %1, 1:i32
+  [3] condbr %2, ^b1, ^b4 prob 2147483647
 ^b1:
-  %5 = var 1:i32
-  %6 = var 42:i32
-  %7 = cmp.eq %5, %6
-  [8] condbr %7, ^b2, ^b3 prob 2147483647
+  %4 = var 1:i32
+  %5 = cmp.eq %4, 42:i32
+  [6] condbr %5, ^b2, ^b3 prob 2147483647
 ^b2:
-  %9 = var 1:i32
-  %10 = add %5, %9
-  [11] ret %10
+  %7 = add %4, 1:i32
+  [8] ret %7
 ^b3:
-  %12 = var %5
-  [13] ret %12
+  %9 = var %4
+  [10] ret %9
 ^b4:
-  %14 = var 10:i32
-  %15 = cmp.lt.s %1, %14
-  [16] condbr %15, ^b5, ^b8 prob 2147483647
+  %11 = cmp.lt.s %1, 10:i32
+  [12] condbr %11, ^b5, ^b8 prob 2147483647
 ^b5:
-  %17 = var 42:i32
-  %18 = var 42:i32
-  %19 = cmp.eq %17, %18
-  [20] condbr %19, ^b6, ^b7 prob 2147483647
+  %13 = var 42:i32
+  %14 = cmp.eq %13, 42:i32
+  [15] condbr %14, ^b6, ^b7 prob 2147483647
 ^b6:
-  %21 = var 1:i32
-  %22 = add %17, %21
-  [23] ret %22
+  %16 = add %13, 1:i32
+  [17] ret %16
 ^b7:
-  %24 = var %17
-  [25] ret %24
+  %18 = var %13
+  [19] ret %18
 ^b8:
-  %26 = add %1, %1
-  %27 = var 1:i32
-  %28 = add %26, %27
-  %29 = var 42:i32
-  %30 = cmp.eq %28, %29
-  [31] condbr %30, ^b9, ^b10 prob 2147483647
+  %20 = add %1, %1
+  %21 = add %20, 1:i32
+  %22 = cmp.eq %21, 42:i32
+  [23] condbr %22, ^b9, ^b10 prob 2147483647
 ^b9:
-  %32 = var 1:i32
-  %33 = add %28, %32
-  [34] ret %33
+  %24 = add %21, 1:i32
+  [25] ret %24
 ^b10:
-  %35 = var %28
-  [36] ret %35
+  %26 = var %21
+  [27] ret %26
 }

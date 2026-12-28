@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <memory>
+#include <type_traits>
 #include <utility>
 
 namespace nautilus::tracing::nirtrace {
@@ -66,10 +68,20 @@ public:
 		return begin()[size_ - 1];
 	}
 
-	void push_back(uint32_t id) {
+	/// Makes room for another entry.
+	void makeRoom() {
 		if (size_ == capacity_) {
 			grow(size_ + 1);
 		}
+	}
+	void push_back(uint32_t id) {
+		if (size_ == capacity_) [[unlikely]] {
+			grow(size_ + 1);
+		}
+		push_back_unchecked(id);
+	}
+	/// The list must have room for it.
+	void push_back_unchecked(uint32_t id) {
 		begin()[size_++] = id;
 	}
 	void pop_back() {
@@ -110,7 +122,7 @@ private:
 			delete[] heap_;
 		}
 	}
-	void grow(uint32_t needed) {
+	__attribute__((noinline)) void grow(uint32_t needed) {
 		const uint32_t capacity = std::max({needed, capacity_ * 2, 16u});
 		auto* memory = new uint32_t[capacity];
 		std::copy(begin(), end(), memory);
@@ -125,6 +137,55 @@ private:
 		uint32_t inline_[INLINE_CAPACITY] = {};
 		uint32_t* heap_;
 	};
+};
+
+/// The part of `std::vector` that the tables of the records need. Its growth is not a part of `push_back`: the tracer
+/// checks once per record that all tables have room, so that recording one saves no registers for a reallocation.
+template <class T>
+class RecordTable {
+	static_assert(std::is_trivially_copyable_v<T>);
+
+public:
+	[[nodiscard]] const T* begin() const {
+		return data_.get();
+	}
+	[[nodiscard]] const T* end() const {
+		return data_.get() + size_;
+	}
+	[[nodiscard]] size_t size() const {
+		return size_;
+	}
+	[[nodiscard]] size_t capacity() const {
+		return capacity_;
+	}
+	T& operator[](size_t index) {
+		return data_[index];
+	}
+	const T& operator[](size_t index) const {
+		return data_[index];
+	}
+	/// The table must have room for it.
+	void push_back(const T& value) {
+		data_[size_++] = value;
+	}
+	/// This table with room for @p capacity entries, which are at least those it has.
+	[[nodiscard]] RecordTable copyWithCapacity(size_t capacity) const {
+		RecordTable copy;
+		copy.data_ = std::make_unique_for_overwrite<T[]>(capacity);
+		copy.size_ = size_;
+		copy.capacity_ = capacity;
+		std::copy(begin(), end(), copy.data_.get());
+		return copy;
+	}
+	/// Drops the entries from @p size on, and keeps the capacity.
+	void truncate(size_t size) {
+		size_ = size;
+	}
+
+private:
+	std::unique_ptr<T[]> data_;
+	size_t size_ = 0;
+	size_t capacity_ = 0;
 };
 
 } // namespace nautilus::tracing::nirtrace

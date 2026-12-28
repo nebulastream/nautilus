@@ -56,6 +56,9 @@ private:
 	static uint32_t fold(uint64_t hash) {
 		return static_cast<uint32_t>(hash ^ (hash >> 32));
 	}
+	/// Adds a constant of at most 8 bytes that the pool does not have. Out of line, so that a lookup that finds its
+	/// constant saves no registers for it.
+	__attribute__((noinline)) Ref add(uint64_t hash, const ConstRecord& record);
 	void place(Slot entry);
 	void insertIndex(uint64_t hash, uint32_t index);
 	void growIndex();

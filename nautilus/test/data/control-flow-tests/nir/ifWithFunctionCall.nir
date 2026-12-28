@@ -4,15 +4,13 @@ func export pressa @execute : (i32 sext) -> i32 sext {
 ^b0(%0: i32):
   %1 = var 0:i32
   %2 = var %0
-  %3 = var 2:i32
-  %4 = mul %2, %3
-  %5 = var 10:i32
-  %6 = cmp.gt.s %4, %5
-  [7] condbr %6, ^b1, ^b2 prob 2147483647
+  %3 = mul %2, 2:i32
+  %4 = cmp.gt.s %3, 10:i32
+  [5] condbr %4, ^b1, ^b2 prob 2147483647
 ^b1:
-  %8 = var 1:i32
-  [9] assign %1, %8
-  [10] ret %1
+  %6 = var 1:i32
+  [7] assign %1, %6
+  [8] ret %1
 ^b2:
-  [11] ret %1
+  [9] ret %1
 }
