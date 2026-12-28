@@ -22,8 +22,8 @@ namespace nir = ::nautilus::nir;
 struct NirTracer::SessionState {
 	nir::Module module;
 	std::list<compiler::CompilableFunction> functionsToTrace;
-	/// Definition identity -> the name that definition is traced under (the names of the others are made unique).
-	std::unordered_map<const void*, std::string> registeredFunctions;
+	/// Definition identity -> the index of its function (`indexOf` the name it is traced under, which is made unique).
+	std::unordered_map<const void*, uint32_t> registeredFunctions;
 	std::unordered_set<std::string> usedFunctionNames;
 	/// Function name -> index in the module; assigned when a name is first seen, in the order the functions are traced.
 	std::unordered_map<std::string, uint32_t> functionIndex;

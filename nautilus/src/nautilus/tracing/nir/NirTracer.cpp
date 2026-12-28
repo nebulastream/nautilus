@@ -1917,12 +1917,12 @@ TypedValueRef& NirTracer::recordIndirectCall(const Snapshot& tag, bool exception
 uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
                                           FunctionAttributes fnAttrs, bool takesAddress) {
 	auto& session = *session_->sessionState_;
-	// the name of the definition, registered for tracing on first sight (two functions of one name get distinct ones)
-	std::string name;
+	uint32_t index;
 	if (const auto it = session.registeredFunctions.find(definition); it != session.registeredFunctions.end()) {
-		name = it->second;
+		index = it->second;
 	} else {
-		name = definition->name();
+		// registered for tracing on first sight, by its name (two functions of one name get distinct ones)
+		std::string name = definition->name();
 		if (session.usedFunctionNames.contains(name)) {
 			const std::string base = name;
 			uint32_t suffix = 1;
@@ -1935,11 +1935,11 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
 			          base, name);
 		}
 		session.usedFunctionNames.insert(name);
-		session.registeredFunctions.emplace(definition, name);
+		index = session.indexOf(name);
+		session.registeredFunctions.emplace(definition, index);
 		session.functionsToTrace.push_back(compiler::CompilableFunction(
 		    name, std::move(fwrapper), definition->attributes(), definition, definition->location()));
 	}
-	const auto index = session.indexOf(name);
 	// what every call of the function states is what the function may be assumed to guarantee; taking the address
 	// makes no promise
 	session.noteCallAttributes(index, takesAddress ? 0u : attrBits(fnAttrs));
