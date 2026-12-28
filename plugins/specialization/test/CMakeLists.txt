@@ -5,6 +5,7 @@ nautilus_add_test(nautilus-specialization-tests INLINE C_API LIBRARIES nautilus-
         AssumeIntrinsicTest.cpp
         AssumeIrTest.cpp
         AssumptionPassTest.cpp
+        FunctionVariantTest.cpp
         ProfileTest.cpp
         SpecializationEdgeCaseTest.cpp
         SpecializedModuleTest.cpp
