@@ -42,7 +42,7 @@
  *
  * A loop takes `LoopAttributes` as its last argument: what its author knows about it or wants for it, which the
  * compiler cannot see (`nautilus/common/LoopAttributes.hpp`). They are recorded with the loop and change nothing while
- * it is traced.
+ * it is traced. `annotateLoop` says the same about a native loop from inside its body.
  *
  * Without tracing the lambdas run natively.
  *
@@ -294,6 +294,31 @@ void For(InitFn&& init, CondFn&& cond, StepFn&& step, BodyFn&& body, const LoopA
 	cf_detail::requireNoResult<std::invoke_result_t<BodyFn&>>();
 	init();
 	cf_detail::loop(cond, &step, body, attributes);
+}
+
+/**
+ * @brief Says @p attributes about a native loop from inside its body. A C++ `for`, `while` or `do` over `val`s has no
+ * argument to take them:
+ *
+ *   for (val<int64_t> i = 0; i < n; i = i + 1) {
+ *       annotateLoop({.vectorize = LoopAttributes::Vectorize::Enable});
+ *       sum = sum + column[i];
+ *   }
+ *
+ * The attributes go to the innermost loop of the compiled function that the call is in. Call it first in the body: a
+ * place from which every path leaves the loop, such as in front of a `break`, belongs to the loop around it. Inside
+ * the body of a `While` or `For` it adds to the attributes of that loop, and where two calls speak about one loop,
+ * the later one decides what both say. Outside a loop the call says nothing, and a loop over plain C++ values is
+ * no loop of the compiled function: tracing unrolls it.
+ *
+ * Like the attributes of an explicit loop it changes nothing that is computed, and without tracing it does nothing.
+ */
+inline void annotateLoop([[maybe_unused]] const LoopAttributes& attributes) {
+#ifdef ENABLE_TRACING
+	if (tracing::inTracer()) {
+		tracing::getActiveTracer()->traceLoopAttributes(attributes);
+	}
+#endif
 }
 
 } // namespace nautilus

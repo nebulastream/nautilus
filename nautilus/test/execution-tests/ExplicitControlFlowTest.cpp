@@ -693,6 +693,147 @@ int64_t cfAttributedLoopThatNeverRunsRef(int64_t n) {
 	return n;
 }
 
+// ---- native loops that say their attributes in the body -------------------------------------------------------------
+
+/// A `for`, a `while` in a `for`, a `do` and a loop that says nothing.
+val<int64_t> nativeAnnotatedLoops(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		annotateLoop(HINTED);
+		sum = sum + i;
+	}
+	for (val<int64_t> i = 0; i < n; i = i + 2) {
+		annotateLoop({.noOverlap = true});
+		val<int64_t> j = 0;
+		while (j < i) {
+			annotateLoop(SCALAR);
+			j = j + 3;
+		}
+		sum = sum + j;
+	}
+	val<int64_t> k = n;
+	do {
+		annotateLoop({.unroll = 2});
+		sum = sum + 1;
+		k = k - 1;
+	} while (k > 0);
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		sum = sum - i;
+	}
+	return sum;
+}
+
+int64_t nativeAnnotatedLoopsRef(int64_t n) {
+	int64_t sum = 0;
+	for (int64_t i = 0; i < n; i = i + 1) {
+		sum = sum + i;
+	}
+	for (int64_t i = 0; i < n; i = i + 2) {
+		int64_t j = 0;
+		while (j < i) {
+			j = j + 3;
+		}
+		sum = sum + j;
+	}
+	int64_t k = n;
+	do {
+		sum = sum + 1;
+		k = k - 1;
+	} while (k > 0);
+	for (int64_t i = 0; i < n; i = i + 1) {
+		sum = sum - i;
+	}
+	return sum;
+}
+
+/// Two calls about one loop with `continue` and `break` between them: the later one decides what both say.
+val<int64_t> nativeAnnotatedLoopWithExits(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		annotateLoop({.vectorize = LoopAttributes::Vectorize::Enable, .unroll = 8});
+		if (i % 3 == 0) {
+			continue;
+		}
+		if (i > 20) {
+			break;
+		}
+		annotateLoop({.vectorize = LoopAttributes::Vectorize::Disable, .noOverlap = true});
+		sum = sum + i;
+	}
+	return sum;
+}
+
+int64_t nativeAnnotatedLoopWithExitsRef(int64_t n) {
+	int64_t sum = 0;
+	for (int64_t i = 0; i < n; i = i + 1) {
+		if (i % 3 == 0) {
+			continue;
+		}
+		if (i > 20) {
+			break;
+		}
+		sum = sum + i;
+	}
+	return sum;
+}
+
+/// A call in front of a `break` is on a path that leaves the inner loop: it speaks about the loop around it. A call in
+/// a loop over plain C++ values speaks about the loop of `val`s around that, and calls outside every loop say nothing.
+val<int64_t> nativeAnnotatedPlaces(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	annotateLoop(HINTED);
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		for (val<int64_t> j = 0; j < i; j = j + 1) {
+			if (j > 4) {
+				annotateLoop({.unroll = 3});
+				break;
+			}
+			sum = sum + j;
+		}
+		for (int k = 0; k < 2; ++k) {
+			annotateLoop({.noOverlap = true});
+			sum = sum + k;
+		}
+	}
+	annotateLoop(SCALAR);
+	return sum;
+}
+
+int64_t nativeAnnotatedPlacesRef(int64_t n) {
+	int64_t sum = 0;
+	for (int64_t i = 0; i < n; i = i + 1) {
+		for (int64_t j = 0; j < i; j = j + 1) {
+			if (j > 4) {
+				break;
+			}
+			sum = sum + j;
+		}
+		sum = sum + 1;
+	}
+	return sum;
+}
+
+/// In the body of an explicit loop the call adds to what the loop was given.
+val<int64_t> annotatedExplicitLoop(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	For(
+	    val<int64_t>(0), n,
+	    [&](val<int64_t> i) {
+		    annotateLoop({.unroll = 3});
+		    If(i > 2, [&] { sum = sum + i; });
+	    },
+	    LoopAttributes {.noOverlap = true, .unroll = 2});
+	return sum;
+}
+
+int64_t annotatedExplicitLoopRef(int64_t n) {
+	int64_t sum = 0;
+	for (int64_t i = 3; i < n; ++i) {
+		sum = sum + i;
+	}
+	return sum;
+}
+
 #ifdef ENABLE_TRACING
 /// The NIR of @p function after the conversion, as text.
 std::string nirOf(val<int64_t> (*function)(val<int64_t>), const std::string& backend, bool restarts = false) {
@@ -770,7 +911,55 @@ TEST_CASE("Explicit control flow: loops with attributes compute what they comput
 	}
 }
 
+TEST_CASE("Native loops that say their attributes compute what they compute without", "[explicit-control-flow]") {
+	SECTION("for, while and do") {
+		checkAgainstOracle(allEngines(), nativeAnnotatedLoops, nativeAnnotatedLoopsRef, {-1, 0, 1, 2, 7, 20});
+	}
+	SECTION("continue and break in the body") {
+		checkAgainstOracle(allEngines(), nativeAnnotatedLoopWithExits, nativeAnnotatedLoopWithExitsRef,
+		                   {0, 1, 8, 9, 30});
+	}
+	SECTION("calls in other places") {
+		checkAgainstOracle(allEngines(), nativeAnnotatedPlaces, nativeAnnotatedPlacesRef, {0, 1, 5, 9});
+	}
+	SECTION("in the body of an explicit loop") {
+		checkAgainstOracle(allEngines(), annotatedExplicitLoop, annotatedExplicitLoopRef, {0, 3, 4, 11});
+	}
+}
+
 #ifdef ENABLE_TRACING
+TEST_CASE("Native loops: what the body says about its loop is in the NIR, with the header of that loop",
+          "[explicit-control-flow][nir]") {
+	const auto engines = tracedEngines();
+	if (engines.empty()) {
+		SKIP("No compilation backend available");
+	}
+	const auto& backend = engines.front();
+	SECTION("for, while and do have their own, and a loop that says nothing has none") {
+		const auto nir = nirOf(nativeAnnotatedLoops, backend);
+		INFO(nir);
+		CHECK(loopLabels(nir) == std::vector<std::string> {"loop(vectorize, nooverlap, unroll 4)", "loop(nooverlap)",
+		                                                   "loop(novectorize, unroll 1)", "loop(unroll 2)"});
+		CHECK(nir.find("loop.attributes") == std::string::npos);
+	}
+	SECTION("the later of two calls decides what both say") {
+		const auto nir = nirOf(nativeAnnotatedLoopWithExits, backend);
+		INFO(nir);
+		CHECK(loopLabels(nir) == std::vector<std::string> {"loop(novectorize, nooverlap, unroll 8)"});
+	}
+	SECTION("a call speaks about the innermost loop its place is in") {
+		const auto nir = nirOf(nativeAnnotatedPlaces, backend);
+		INFO(nir);
+		CHECK(loopLabels(nir) == std::vector<std::string> {"loop(nooverlap, unroll 3)"});
+	}
+	SECTION("a call in an explicit loop adds to what the loop was given") {
+		const auto nir = nirOf(annotatedExplicitLoop, backend);
+		INFO(nir);
+		CHECK(loopLabels(nir) == std::vector<std::string> {"loop(nooverlap, unroll 3)"});
+		CHECK(nirOf(annotatedExplicitLoop, backend, true) == nir);
+	}
+}
+
 TEST_CASE("Explicit control flow: the attributes of a loop are in the NIR, with its header",
           "[explicit-control-flow][nir]") {
 	const auto engines = tracedEngines();

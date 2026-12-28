@@ -199,6 +199,10 @@ public:
 	virtual void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step,
 	                       const LoopAttributes& attributes) = 0;
 
+	/// What the body of a native loop says about that loop: @p attributes go to the innermost loop around the call,
+	/// which is known when its back edge is recorded.
+	virtual void traceLoopAttributes(const LoopAttributes& attributes) = 0;
+
 	/// The condition of the loop whose header is being traced: branches to the body (true) or leaves the loop.
 	virtual void traceLoopCondition(const TypedValueRef& condition, double probability) = 0;
 

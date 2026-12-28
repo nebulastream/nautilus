@@ -695,6 +695,23 @@ TypedValueRef& NirTracer::traceUnaryOp(Op op, Type resultType, TypedValueRef inp
 	    });
 }
 
+void NirTracer::traceLoopAttributes(const LoopAttributes& attributes) {
+	const auto word = attributes.word();
+	if (word == 0) {
+		return; // nothing said
+	}
+	if (paused_) {
+		++session_->stats_.pausedOperations;
+		return;
+	}
+	// An operation like any other: a path that reaches it again merges here, and a replay finds it where it was
+	// recorded. Which loop it is in is the conversion's to say (13 §4.3.1).
+	traceOperation([&] { return mixOperand(static_cast<uint32_t>(NOp::LoopAttributes), word); },
+	               [&](Snapshot& tag) -> TypedValueRef& {
+		               return record(tag, instruction(NOp::LoopAttributes, TypeId::Void, word), Type::v);
+	               });
+}
+
 TypedValueRef& NirTracer::traceTernaryOp(Op op, Type resultType, TypedValueRef a, TypedValueRef b, TypedValueRef c) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;

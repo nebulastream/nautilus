@@ -203,6 +203,7 @@ val<int64_t> clampedSum(val<int64_t*> data, val<int64_t> n, val<int64_t> limit) 
 | `val<T> v = If(c, [&] { return a; }, [&] { return b; })` | the value form: only the taken arm is evaluated |
 | `While(cond, body)` | `cond` returns a fresh `val<bool>` |
 | `While(…, attributes)`, `For(…, attributes)` | the same loop with `LoopAttributes`, see below |
+| `annotateLoop(attributes)` | the `LoopAttributes` of the native loop whose body it is called in, see below |
 | `For(begin, end, body)`, `For(begin, end, step, body)` | a counted loop over `[begin, end)`; `body` gets the index |
 | `For(init, cond, step, body)` | the three-clause loop |
 | `Break()`, `Continue()` | leave the innermost explicit loop, or start its next iteration (`For` runs the step first) |
@@ -228,8 +229,29 @@ For(val<int64_t>(0), n, [&](val<int64_t> i) { out[i] = lookup[in[i]]; },
 `vectorize` and `unroll` are wishes: they change how fast the loop runs, never what it computes, and a compiler that
 cannot follow one ignores it. `noOverlap` is a promise: a loop that does not keep it computes wrong results once it is
 vectorized. The attributes are recorded with the loop in the IR (`loop(vectorize, nooverlap)` after the label of its
-header in a dump), are part of what the code cache keys on, and do not change how the loop is traced. A native `for` or
-`while` has no attributes: the tracer finds such a loop, it is not told about it.
+header in a dump), are part of what the code cache keys on, and do not change how the loop is traced.
+
+**Attributes of a native loop.** A native `for`, `while` or `do` has no argument that could take them: the tracer finds
+such a loop, it is not told about it. `annotateLoop` says them from inside the body:
+
+<!-- example: given val<int32_t*> in, val<int32_t*> lookup, val<int32_t*> out, val<int64_t> n -->
+```cpp
+for (val<int64_t> i = 0; i < n; i = i + 1) {
+    annotateLoop({.vectorize = LoopAttributes::Vectorize::Enable, .noOverlap = true});
+    out[i] = lookup[in[i]];
+}
+```
+
+The attributes mean what they mean on a `For`, and the same compilers read them. They go to the innermost loop of the
+compiled function that the call is in, so where the call stands matters:
+
+- Call it first in the body. A place from which every path leaves the loop, such as in front of a `break` or a
+  `return`, is not part of that loop: a call there speaks about the loop around it, or about none.
+- A loop over plain C++ values (`for (int k = 0; k < 4; ++k)`) is unrolled while it is traced and is no loop of the
+  compiled function. A call in it speaks about the loop of `val`s around it.
+- In the body of a `For` or `While` the call adds to the attributes of that loop. Where two speak about one loop, the
+  later one decides `vectorize` and `unroll` if it gives them, and a promise stays once it is made.
+- Outside every loop the call says nothing, as it does in a function that runs without being compiled.
 
 **Mixing with native control flow.** Every arm, loop header, body and step is a scope of its own, as a `region()` body
 is. A native `if` inside an arm replays only that arm, and a native `if` outside a construct skips the construct when

@@ -86,6 +86,29 @@ const Filters firstPromises = +[](val<int32_t*> in, val<int32_t*> low, val<int32
 	return twoFilters(in, low, high, n, limit, {.vectorize = LoopAttributes::Vectorize::Enable, .noOverlap = true}, {});
 };
 
+/// The same two filters as native loops, of which the first says in its body that it wants vector code.
+val<int64_t> nativeFilters(val<int32_t*> in, val<int32_t*> low, val<int32_t*> high, val<int64_t> n,
+                           val<int32_t> limit) {
+	val<int64_t> below = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		annotateLoop({.vectorize = LoopAttributes::Vectorize::Enable});
+		val<int32_t> x = *(in + i);
+		if (x < limit) {
+			*(low + below) = x;
+			below = below + 1;
+		}
+	}
+	val<int64_t> above = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		val<int32_t> x = *(in + i);
+		if (x >= limit) {
+			*(high + above) = x;
+			above = above + 1;
+		}
+	}
+	return below * 1000 + above;
+}
+
 /// A lookup for every row: vectorized only with the promise that `out` is memory of its own.
 template <bool PROMISE>
 val<int64_t> lookUp(val<int32_t*> key, val<int64_t*> table, val<int64_t*> out, val<int64_t> n) {
@@ -214,6 +237,9 @@ TEST_CASE("what is said about a loop decides whether it is vectorized", "[passes
 	    {"refuses, option off", firstRefuses, false, 0, 0, false},
 	    // a promise about the one loop: no checks for it
 	    {"promises, option off", firstPromises, false, 1, 0, false},
+	    // a native loop says it from its body
+	    {"native loop asks, option off", nativeFilters, false, 1, 0, true},
+	    {"native loop asks, option on", nativeFilters, true, 2, 0, true},
 	};
 	for (const auto& backend : backends()) {
 		for (const auto& c : cases) {
