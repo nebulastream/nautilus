@@ -6,7 +6,7 @@ by one by ctest through `nautilus-nir-opt`.
 
 | Path | Content |
 |---|---|
-| `text/*.nir` | valid modules in the printer's canonical form: `print(parse(t)) == t`. Together they use every core opcode, every table, both levels, landing pads and every constant spelling |
+| `text/*.nir` | valid modules in the printer's canonical form: `print(parse(t)) == t`. Together they use every core opcode, every table, both levels, landing pads, loop attributes and every constant spelling |
 | `text/invalid/*.nir` | modules that must be rejected; the first line is `; expect: NIR-XNNN`, the code the parser or verifier reports |
 | `images/valid/*.bin` | canonical images of the non-process-local texts (pre-SSA ones are written as they are); `images/valid.txt` lists each with its structural hash (default options) |
 | `images/invalid/*.bin` | damaged images; `images/invalid.txt` lists the `NIR-L` code the loader answers with |
