@@ -1,6 +1,7 @@
 #include "ProgramTest.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/control_flow.hpp"
+#include "nautilus/select.hpp"
 #include "nautilus/static.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_enum.hpp"
@@ -11,6 +12,7 @@
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -278,6 +280,120 @@ TEST_CASE("A list walk through a cast pointer", "[aliasing]") {
 		});
 		CHECK(sum(&first) == 102010);
 	});
+}
+
+namespace {
+
+/// Vals as members: moving the aggregate moves each of them.
+struct Accumulator {
+	val<int64_t> sum;
+	val<bool> seen;
+	val<const int64_t*> cursor;
+};
+
+Accumulator advance(Accumulator accumulator, const val<int64_t>& limit) {
+	accumulator.sum += val<int64_t>(*accumulator.cursor);
+	accumulator.seen = accumulator.seen || accumulator.sum > limit;
+	++accumulator.cursor;
+	return accumulator;
+}
+
+val<int64_t> movedAggregate(val<const int64_t*> data, val<int64_t> n, val<int64_t> limit) {
+	Accumulator accumulator {0, false, data};
+	for (val<int64_t> i = 0; i < n; ++i) {
+		accumulator = advance(std::move(accumulator), limit);
+	}
+	return select(accumulator.seen, accumulator.sum, -accumulator.sum);
+}
+
+void addTwice(val<int32_t>& target, const val<int32_t>& amount) {
+	target += amount;
+	target += amount;
+}
+
+/// The parameters may be the same variable.
+val<int32_t> aliasedParameters(val<int32_t> x, val<int32_t> y) {
+	addTwice(x, y);
+	addTwice(y, y);
+	return x * 100 + y;
+}
+
+val<int32_t> selfAssigned(val<int32_t> x) {
+	auto& same = x;
+	x = same;
+	x = std::move(same);
+	std::swap(x, same);
+	x += x;
+	x -= x + x;
+	return x;
+}
+
+val<int32_t> nativeConditionalOperand(val<int32_t> x, val<int32_t> y, val<bool> c) {
+	val<int32_t> result = 1;
+	result += c ? x : y;
+	result = result * 100 + ~(c ? y : x);
+	return result * 100 + select(x < y, c ? x : y, y);
+}
+
+val<int32_t> optionalVal(val<int32_t> x) {
+	std::optional<val<int32_t>> value;
+	value = x + 1;
+	std::optional<val<int32_t>> moved = std::move(value);
+	value.emplace(x);
+	*value += *moved;
+	moved.reset();
+	return *value;
+}
+
+/// The move is the first operation after the paths merge.
+val<int32_t> structMovedAfterMerge(val<int32_t> x) {
+	val<Pair> pair;
+	pair.set(&Pair::a, x);
+	pair.set(&Pair::b, x);
+	if (x > 3) {
+		pair.set(&Pair::a, x * 2);
+	}
+	val<Pair> moved = std::move(pair);
+	return val<int32_t>(moved.get(&Pair::a)) + val<int32_t>(moved.get(&Pair::b));
+}
+
+} // namespace
+
+PROGRAM_TEST("val-aliasing-tests/movedAggregate", movedAggregate) {
+	const std::array<int64_t, 4> data {5, -2, 40, 1};
+	CHECK(f(data.data(), 0, 10) == 0);
+	CHECK(f(data.data(), 2, 10) == -3);
+	CHECK(f(data.data(), 4, 10) == 44);
+}
+
+PROGRAM_TEST("val-aliasing-tests/aliasedParameters", aliasedParameters) {
+	CHECK(f(1, 3) == 712);
+}
+
+PROGRAM_TEST("val-aliasing-tests/selfAssigned", selfAssigned) {
+	CHECK(f(7) == -14);
+}
+
+// A native `?:` picks a different source on each path: the operators and select take their operands by value for it.
+PROGRAM_TEST("val-aliasing-tests/nativeConditionalOperand", nativeConditionalOperand) {
+	CHECK(f(2, 5, true) == (3 * 100 - 6) * 100 + 2);
+	CHECK(f(2, 5, false) == (6 * 100 - 3) * 100 + 5);
+	CHECK(f(5, 2, true) == (6 * 100 - 3) * 100 + 2);
+}
+
+PROGRAM_TEST("val-aliasing-tests/optionalVal", optionalVal) {
+	CHECK(f(4) == 9);
+}
+
+PROGRAM_TEST("val-aliasing-tests/structMovedAfterMerge", structMovedAfterMerge) {
+	CHECK(f(1) == 2);
+	CHECK(f(5) == 15);
+}
+
+TEST_CASE("The moves of vals when a finished pass unwinds", "[aliasing]") {
+	// a move records an operation, which can end the pass with an exception (tracing.unwindPausedPasses)
+	testing::checkProgramsWith("val-aliasing-tests",
+	                           [](engine::Options& options) { options.setOption("tracing.unwindPausedPasses", true); });
 }
 
 } // namespace nautilus::engine
