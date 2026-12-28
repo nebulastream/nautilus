@@ -2663,6 +2663,8 @@ void FunctionConverter::emit() {
 		return padBlock_[pad];
 	};
 
+	// every instruction but those of the landing pads, and the argument lists of calls and branches
+	builder.reserve(next, words_.size() + 4 * static_cast<size_t>(blockCount));
 	auto signature = rec_->signature;
 	builder.beginFunction(rec_->nameId, signature, static_cast<Visibility>(rec_->visibility), Level::SSA, rec_->attrs);
 	for (const auto& a : pre().functionAllocas(f_)) {
