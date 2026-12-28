@@ -26,6 +26,8 @@ struct TracingStatistics {
 	/// recorded without snapshots and had to start over.
 	uint64_t constructs = 0;
 	uint64_t constructRestarts = 0;
+	/// `&&` and `||` whose right operand was put under a branch (the others stayed an `and` or `or`).
+	uint64_t shortCircuits = 0;
 	/// Copies recorded, by kind: `val` copy construction, assignment, and the copies the library makes on purpose
 	/// (`ptr + 0`).
 	uint64_t copiesConstruct = 0;

@@ -73,7 +73,9 @@ val<int32_t> elseIfChain(val<int32_t> x) {
 
 ## Logical Operators in Conditions
 
-Conditions can use `||` (logical OR) and `&&` (logical AND) to combine `val<bool>` expressions.
+Conditions can use `||` (logical OR) and `&&` (logical AND) to combine `val<bool>` expressions. Both operands are
+evaluated; with the option `tracing.shortCircuit` compiled code skips the right one as C++ does, see
+[val-type.md](val-type.md#short-circuit-evaluation).
 
 ### Logical OR
 

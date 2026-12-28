@@ -31,6 +31,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         ArenaMemoryTest.cpp
         RegionTest.cpp
         RemovedOptionsTest.cpp
+        ShortCircuitTracingTest.cpp
         SourceLocationsTest.cpp
 )
 # looks for lines of its own file

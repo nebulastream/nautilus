@@ -190,6 +190,48 @@ val<bool> eq = (x == y);   // false
 val<bool> ne = (x != y);   // true
 ```
 
+### Short-circuit evaluation
+
+By default `&&` and `||` of two `val`s evaluate both operands: they are overloads, and the trace holds an `and` or `or`
+of two values. A guard such as `p != nullptr && *p > 3` then loads from the null pointer. With the option
+`tracing.shortCircuit=true`, compiled code skips the right operand as C++ does:
+
+<!-- example: given val<int32_t*> p, val<int32_t> n, val<int32_t> total, val<int32_t> limit, val<int32_t> hits -->
+```cpp
+if (p != nullptr && *p > 3) {         // no load from a null pointer
+    hits += 1;
+}
+if (n != 0 && total / n > limit) {    // no division by zero
+    hits += 1;
+}
+val<bool> found = hits > 0 || *p == 0; // the result is a val<bool>
+```
+
+The operators are overloads, so C++ itself evaluates both operands while the function is traced. That only records the
+operations of the right operand, and the tracer puts them under a branch on the left one. It does so in the pass that
+reaches the operator: unlike an `if`, a `&&` or `||` adds no pass and no path to explore.
+
+A right operand that is short, cannot fault and has no effect, such as `x > 1 && y < 5`, is not worth a branch. It is
+evaluated whatever the left operand is, and the operator is an `and` or `or` of two values. Loads, calls, divisions,
+assignments to variables and control flow in the right operand, or more than a handful of operations, make it a branch.
+`tracing.shortCircuits` in the statistics counts those.
+
+Three things to know:
+
+- **A function that is interpreted evaluates both operands** (`engine.compilation=false`, or a build without
+  `ENABLE_TRACING`): there the overloads are plain C++ functions. Code that has to run interpreted with a right operand
+  that faults uses `if (a) { if (b) { ... } }`.
+- **A plain C++ value on the left is a constant of the trace.** In `enabled && v`, with a `bool enabled`, C++ has
+  evaluated `v` before the operator is called, and its operations are part of the compiled code whatever `enabled` is.
+- **The option changes what runs.** A right operand with an effect (a call, an assignment) that ran whatever the left
+  operand was is skipped with it. That is why it is off by default.
+
+With the CMake option `ENABLE_SHORT_CIRCUIT_BOOL` the overloads do not exist. `&&` and `||` are then the operators of
+C++: each operand is converted to a native `bool`, which is a branch that the tracer explores with a pass of its own,
+and the result is a native `bool`. They skip the right operand in interpreted functions too. The result has to be used
+as a condition at once: the tracer does not see a `bool` that is kept in a variable, see
+[migration-0.3-to-0.4.md](migration-0.3-to-0.4.md#conditions).
+
 ### Probability Hints
 
 `val<bool>` supports probability hints that the JIT compiler uses for branch prediction optimization. Setting accurate probabilities can improve generated code quality by placing the likely branch on the fast path.

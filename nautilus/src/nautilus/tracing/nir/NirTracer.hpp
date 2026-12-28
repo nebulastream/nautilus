@@ -92,6 +92,8 @@ public:
 	TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
 	                                        const std::function<void()>& fwrapper) override;
 	bool traceBool(TypedValueRef value, double probability) override;
+	TypedValueRef& traceShortCircuit(TypedValueRef left) override;
+	TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability) override;
 	void traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) override;
 	TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
 	                          std::span<const uint32_t> immediates, uint8_t flags) override;
@@ -342,6 +344,11 @@ private:
 	bool continueAfterMerge_ = true;
 	/// `tracing.checkOperands` (on the session's tracer).
 	bool checkOperands_ = true;
+	/// `tracing.shortCircuit` (on the session's tracer).
+	bool shortCircuit_ = true;
+	/// Whether the `&&` or `||` of the marker @p marker evaluates its right operand whatever the left one is: what was
+	/// recorded since the marker is short, cannot fault and has no effect.
+	[[nodiscard]] bool speculatesShortCircuit(uint32_t marker) const;
 	bool unwindEnabled_ = false;
 	bool unwindThrown_ = false;
 

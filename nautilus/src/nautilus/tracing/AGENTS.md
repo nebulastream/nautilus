@@ -85,6 +85,30 @@ What to keep in mind when changing the tracer:
 - A traced operation handles a merge with `continueAfterMerge()`, never with `pauseAndUnwind()` alone.
 - `tracing.continueAfterMerge=false` ends passes at their first merge; the fuzzer compares both.
 
+## `&&` and `||` (`traceShortCircuit`, `traceShortCircuitEnd`)
+
+With `tracing.shortCircuit` (off by default: the operator is then `traceBinaryOp` of both operands, and no marker is
+recorded) the compiled code skips the right operand of `&&` and `||`. The operators of `val<T>` are overloads, so C++
+evaluates both operands while tracing. `details::ShortCircuitOperand` (val_bool.hpp), the parameter of the left operand, is constructed when the
+left operand is evaluated, which C++17 guarantees to be before the right one. Its constructor records the *marker*, a
+`var` that copies the left operand, and the operator then calls `traceShortCircuitEnd` with the marker and the right
+operand. Everything recorded in between is the right operand.
+
+- **Speculated:** if those records are few, pure (`OpPure`, which NIR defines for all operands) and in the marker's
+  block, the operator is `and`/`or` of the left operand and the right one, and the marker stays unused.
+- **Split:** otherwise `FlatTrace::splitShortCircuit` moves the records behind the marker to a new block and ends the
+  marker's block with a `condbr` on it (`CondInfo::shortCircuit`). The right operand's path assigns the marker and jumps
+  to the join block; the marker is the result. `PathExplorer` never sees this branch: both sides exist after one pass.
+- The marker has a snapshot like any operation, so a second path that reaches the operator merges in front of the
+  branch. Do not record it without one.
+- A replay steps over the marker and enters the block of the right operand (`FlatTrace::enterShortCircuit`);
+  `FlatTrace::atBranch` is false at such a `condbr`.
+- A right operand with a native branch reaches `traceShortCircuitEnd` once per path. The first splits; the others only
+  assign the marker and record on until their snapshot is a recorded one, like any two paths.
+- The split truncates and appends to a block that may be older than an open checkpoint, with records that are newer than
+  it, so `FlatTrace::rollback` undoes it. `ShortCircuitTracingTest.cpp` runs it with `tracing.forceConstructRestarts`.
+- With `ENABLE_SHORT_CIRCUIT_BOOL` none of this runs: the built-in operators call `traceBool` per operand.
+
 ## Features of the tracer
 
 - **Paused passes (R3, R4, R2).** A paused scope publishes `detail::pausedFast` (`syncAlive`), so the holders of `val<T>`
