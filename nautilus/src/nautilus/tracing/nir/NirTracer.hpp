@@ -57,6 +57,7 @@ class NirTracer final : public TracingInterface {
 public:
 	TypedValueRef& registerFunctionArgument(Type type, size_t index) override;
 	TypedValueRef& traceConstant(Type type, const ConstantLiteral& value) override;
+	TypedValueRef constantOperand(Type type, const ConstantLiteral& value) override;
 	TypedValueRef& traceAlloca(size_t size, size_t align) override;
 	TypedValueRef& traceCopy(TypedValueRef ref) override;
 	void noteExplicitCopy() override {
@@ -159,7 +160,7 @@ private:
 	std::optional<bool> followBranch(const Snapshot& tag);
 	/// @p operands returns the hash of the operands (`checkOperands`).
 	template <typename Operands, typename OnCreation>
-	TypedValueRef& traceOperation(Operands&& operands, OnCreation&& onCreation);
+	TypedValueRef& traceOperation(Operands&& operands, OnCreation&& onCreation, const OperandConstants& constants = {});
 	/// The snapshot of the operation being recorded: a frame walk and a hash of the static and alive values. An
 	/// optimistic scope (explicit constructs, 01 §5.2) records its operations without one, which is a snapshot with no
 	/// tag; @p force takes it anyway, for the constructs and regions that are memo keys.

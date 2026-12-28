@@ -603,8 +603,8 @@ void NirTracer::SessionState::noteSourceStacks(const FlatTrace& trace, const std
 	std::unordered_map<const Tag*, uint32_t> known;
 	uint32_t current = nir::NONE;
 	for (uint32_t id = 0; id < trace.recs.size(); ++id) {
-		// an operation is a group of records; the jumps in between belong to none
-		if ((trace.meta[id].flags & RecJump) != 0) {
+		// an operation is a group of records; what merges add in between belongs to none
+		if ((trace.meta[id].flags & (RecJump | RecConstant)) != 0) {
 			current = nir::NONE;
 		} else if ((trace.meta[id].flags & RecGroup) != 0) {
 			const auto* tag = id < operationTags.size() ? operationTags[id] : nullptr;
@@ -1028,7 +1028,8 @@ TypedValueRef& NirTracer::follow() {
 }
 
 template <typename Operands, typename OnCreation>
-TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&& onCreation) {
+TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&& onCreation,
+                                         const OperandConstants& constants) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
@@ -1052,7 +1053,7 @@ TypedValueRef& NirTracer::traceOperation(Operands&& operands, OnCreation&& onCre
 	if (session_->checkOperands_ && trace.meta[existing].block != trace.currentBlock()) {
 		checkOperands(existing, operands());
 	}
-	trace.checkTag(tag); // merges
+	trace.checkTag(tag, constants); // merges
 	// already explored from here
 	return continueAfterMerge() ? follow(operands) : dummyRef_;
 }
@@ -1426,6 +1427,16 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 	return finish(first, tag, created, type);
 }
 
+TypedValueRef NirTracer::constantOperand(Type type, const ConstantLiteral& value) {
+	if (typeInfo(type).id == TypeId::Ptr) {
+		return traceConstant(type, value); // `ptr.const` is an instruction
+	}
+	if (paused_ || isFollowing()) {
+		return {nir::CONST_BIT, type}; // some constant: the operation is recorded already
+	}
+	return {state->trace.module().consts.intern(typeInfo(type).id, nir::Provenance::Literal, literalBits(value)), type};
+}
+
 TypedValueRef& NirTracer::traceAlloca(size_t size, size_t align) {
 	return traceOperation([] { return 0u; },
 	                      [&, size, align](Snapshot& tag) -> TypedValueRef& {
@@ -1473,8 +1484,14 @@ TypedValueRef& NirTracer::traceBinaryOp(Op op, Type resultType, TypedValueRef le
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
+	const OperandConstants constants {nir::isConstRef(left.ref) ? left.ref : nir::NONE,
+	                                  nir::isConstRef(right.ref) ? right.ref : nir::NONE};
 	return traceOperation(
-	    [&] { return operandsOf(op, left, right); },
+	    [&] {
+		    // paths may have different constants, which their merge takes care of
+		    return operandsOf(op, constants.a == nir::NONE ? left : TypedValueRef(nir::CONST_BIT, left.type),
+		                      constants.b == nir::NONE ? right : TypedValueRef(nir::CONST_BIT, right.type));
+	    },
 	    [&](Snapshot& tag) -> TypedValueRef& {
 		    auto& trace = state->trace;
 		    const auto first = trace.nextId();
@@ -1576,7 +1593,8 @@ TypedValueRef& NirTracer::traceBinaryOp(Op op, Type resultType, TypedValueRef le
 			    throw RuntimeException(fmt::format("NIR trace: {} is not a binary operation", toString(op)));
 		    }
 		    return finish(first, tag, id, resultType);
-	    });
+	    },
+	    constants);
 }
 
 TypedValueRef& NirTracer::traceUnaryOp(Op op, Type resultType, TypedValueRef input) {

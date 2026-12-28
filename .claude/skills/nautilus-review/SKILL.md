@@ -234,7 +234,7 @@ Or build the structure with two `if`s. See `include/nautilus/val_bool.hpp` lines
 
 #### D1. Wrapping a literal in `val<T>` only to pass it as an operand
 
-`val<int32_t>(0) + x` records the `0` as a constant of its own. That's fine — the conversion (`src/nautilus/conversion/`) folds the operation if the other operand is also constant. But avoid wrapping `static_val` constants where the framework already handles the propagation natively — the unrolled trace already has the constant inline.
+`val<int32_t>(1) + x` records a variable for the `1`, as for any `val`; in `1 + x` the literal is a part of the operation. The generated code is the same, since the conversion (`src/nautilus/conversion/`) replaces the variable by its constant, but the trace is longer. Also avoid wrapping `static_val` constants where the framework already handles the propagation natively — the unrolled trace already has the constant inline.
 
 #### D2. Implicit cross-width conversions in arithmetic
 

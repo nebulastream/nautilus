@@ -87,6 +87,9 @@ enum RecordFlags : uint8_t {
 	RecGroup = 1,
 	/// A `br` that the cursor passes through: the ones a merge or a region boundary adds.
 	RecJump = 2,
+	/// A `var` or `assign` that a merge adds for a constant that differs between the paths (`OperandConstants`). It is
+	/// of no traced operation, so the cursor steps over it.
+	RecConstant = 4,
 };
 
 /// What a replay needs to know about a record without decoding it.
@@ -99,6 +102,12 @@ struct RecordMeta {
 	uint32_t block = 0;
 	/// For the first record of an operation: a hash of its operands (NirTracer::checkOperands), 0 if it has none.
 	uint32_t operands = 0;
+};
+
+/// The operands of a binary operation that are constants, `NONE` for one that is a value. A constant has no record that
+/// a path could write its own value to, so the merge has to know them.
+struct OperandConstants {
+	nir::Ref a = nir::NONE, b = nir::NONE;
 };
 
 struct FlatBlock {
@@ -171,6 +180,7 @@ public:
 			if (cursor_ == 0 && isWanted(currentBlock_)) {
 				return true;
 			}
+			passConstants();
 			if (cursor_ >= ops.size() || !isJump(ops[cursor_])) {
 				return false;
 			}
@@ -187,7 +197,8 @@ public:
 
 	/// A tagged snapshot that exists means the same operation was reached again: the tail of the other path merges
 	/// with the current block and the recording returns false. True if the snapshot is new.
-	bool checkTag(const Snapshot& snapshot);
+	/// @p constants are those of the operation on this path.
+	bool checkTag(const Snapshot& snapshot, const OperandConstants& constants = {});
 	/// The snapshot of the last operation that was reached again.
 	[[nodiscard]] const Snapshot& lastMerge() const {
 		return lastMerge_;
@@ -196,8 +207,9 @@ public:
 	/// Appends a `br` to `target` (a jump a replay passes through) to the current block.
 	uint32_t addJump(uint32_t target, const Snapshot* snapshot);
 
-	/// Splits the block of record `op` there and joins the tail with the current block's path.
-	uint32_t processControlFlowMerge(uint32_t op);
+	/// Splits the block of record `op` there and joins the tail with the current block's path. An operand that is
+	/// another constant on this path than on the recorded one becomes a variable that both write before they join.
+	uint32_t processControlFlowMerge(uint32_t op, const OperandConstants& constants = {});
 
 	// ---- checkpoints (optimistic recording of explicit constructs, 01 §5.2) ------------------------------------
 
@@ -290,6 +302,12 @@ private:
 	/// A new record of a block that is not the current one never happens, so the position of the cursor in the current
 	/// block is all a replay needs.
 	void passJumps();
+	void passConstants() {
+		const auto& ops = blocks[currentBlock_].ops;
+		while (cursor_ < ops.size() && (meta[ops[cursor_]].flags & RecConstant) != 0) {
+			++cursor_;
+		}
+	}
 	/// The same, but the end of an unfinished block is not an error: null.
 	[[nodiscard]] const nir::Inst* recordAhead();
 	uint32_t appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags);

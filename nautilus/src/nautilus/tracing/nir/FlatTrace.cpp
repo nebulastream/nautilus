@@ -193,6 +193,7 @@ void FlatTrace::setCurrentBlock(uint32_t index) {
 
 void FlatTrace::passJumps() {
 	for (;;) {
+		passConstants();
 		const auto& ops = blocks[currentBlock_].ops;
 		if (cursor_ >= ops.size()) {
 			throw RuntimeException("Current operation index out of bounds: " + std::to_string(cursor_));
@@ -207,6 +208,7 @@ void FlatTrace::passJumps() {
 
 const nir::Inst* FlatTrace::recordAhead() {
 	for (;;) {
+		passConstants();
 		const auto& ops = blocks[currentBlock_].ops;
 		if (cursor_ >= ops.size()) {
 			return nullptr;
@@ -249,8 +251,13 @@ TypedValueRef FlatTrace::consumeOperation() {
 			throw RuntimeException("Current operation index out of bounds: " + std::to_string(cursor_));
 		}
 		first = block->ops[cursor_];
-		if ((meta[first].flags & RecJump) == 0) {
+		const auto flags = meta[first].flags;
+		if ((flags & (RecJump | RecConstant)) == 0) {
 			break;
+		}
+		if ((flags & RecConstant) != 0) {
+			++cursor_;
+			continue;
 		}
 		setCurrentBlock(recs[first].a);
 		block = &blocks[currentBlock_];
@@ -271,12 +278,12 @@ TypedValueRef FlatTrace::consumeOperation() {
 	return result;
 }
 
-bool FlatTrace::checkTag(const Snapshot& snapshot) {
+bool FlatTrace::checkTag(const Snapshot& snapshot, const OperandConstants& constants) {
 	// the operation exists: it is reached again, which is a control-flow merge
 	const auto op = tags.find(snapshot);
 	if (op != nir::NONE) {
 		lastMerge_ = snapshot; // for the diagnostic of a constant loop, which this merge may turn out to be
-		processControlFlowMerge(op);
+		processControlFlowMerge(op, constants);
 		return false;
 	}
 	return true;
@@ -293,7 +300,7 @@ uint32_t FlatTrace::addJump(uint32_t target, const Snapshot* snapshot) {
 	return id;
 }
 
-uint32_t FlatTrace::processControlFlowMerge(uint32_t op) {
+uint32_t FlatTrace::processControlFlowMerge(uint32_t op, const OperandConstants& constants) {
 	const uint32_t referenceIndex = meta[op].block;
 	if (referenceIndex == currentBlock_) {
 		throw ConstantLoopError();
@@ -310,6 +317,33 @@ uint32_t FlatTrace::processControlFlowMerge(uint32_t op) {
 		meta[id].block = merged;
 	}
 	reference.ops.truncate(position);
+
+	const auto mergeConstant = [&](nir::Ref nir::Inst::* operand, nir::Ref constant) {
+		const nir::Ref recorded = recs[op].*operand;
+		if (constant == nir::NONE || recorded == constant) {
+			return;
+		}
+		nir::Ref variable = recorded;
+		if (nir::isConstRef(recorded)) {
+			// every path that reached the operation so far passes the end of the reference block
+			nir::Inst declaration {};
+			declaration.op = static_cast<uint16_t>(nir::Op::Var);
+			declaration.type = module_->consts.record(recorded).type;
+			declaration.a = recorded;
+			variable = appendTo(referenceIndex, declaration, RecConstant);
+			recs[op].*operand = variable;
+		} else if ((meta[recorded].flags & RecConstant) == 0) {
+			return; // a value: the paths differ in more than a constant (NAUT-T006)
+		}
+		nir::Inst assignment {};
+		assignment.op = static_cast<uint16_t>(nir::Op::Assign);
+		assignment.type = static_cast<uint8_t>(nir::TypeId::Void);
+		assignment.a = variable;
+		assignment.b = constant;
+		appendTo(currentBlock_, assignment, RecConstant);
+	};
+	mergeConstant(&nir::Inst::a, constants.a);
+	mergeConstant(&nir::Inst::b, constants.b);
 
 	nir::Inst jump {};
 	jump.op = static_cast<uint16_t>(nir::Op::Br);

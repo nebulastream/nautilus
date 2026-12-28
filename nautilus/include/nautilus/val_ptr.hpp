@@ -203,7 +203,7 @@ tracing::TypedValueRef tracePointerCast(const tracing::TypedValueRef& pointer, S
 		const auto offset = classCastOffset<To, From>();
 		if (offset != 0 && tracing::inTracer()) {
 			// a null pointer stays null: (p == nullptr) ? p : p + offset
-			const tracing::TypedValueRef offsetRef = tracing::traceConstant(static_cast<size_t>(offset));
+			const tracing::TypedValueRef offsetRef = tracing::constantOperand(static_cast<size_t>(offset));
 			const tracing::TypedValueRef moved = tracing::traceBinaryOp(tracing::ADD, Type::ptr, pointer, offsetRef);
 			const tracing::TypedValueRef null = tracing::traceConstant<void*>(nullptr);
 			const tracing::TypedValueRef isNull = tracing::traceBinaryOp(tracing::EQ, Type::b, pointer, null);
@@ -955,7 +955,7 @@ val<ValueType> inline ptrAdd(const val<ValueType>& left, const IndexType& offset
 
 /// Pointer arithmetic with an offset C++ already knows (a raw integral, bool or static_val), given as an element
 /// count converted to size_t. The byte offset is computed in C++, in size_t, so a negative count wraps exactly like
-/// the traced ui64 multiplication would: `ptr + n` traces one CONST and the ADD, and `ptr + 0` a copy of `ptr`.
+/// the traced ui64 multiplication would: `ptr + n` traces one ADD, and `ptr + 0` a copy of `ptr`.
 /// The copy is what keeps `ptr + 0` a fresh value: the result may be assigned to, and that must not reassign `ptr`.
 template <is_ptr ValueType>
 val<ValueType> inline ptrAddStatic(const val<ValueType>& left, size_t count) {
@@ -969,7 +969,7 @@ val<ValueType> inline ptrAddStatic(const val<ValueType>& left, size_t count) {
 			tracing::noteExplicitCopy();
 			return val<ValueType>(left.value, tracing::traceCopy(left.state));
 		}
-		auto offsetRef = tracing::traceConstant(offsetBytes);
+		auto offsetRef = tracing::constantOperand(offsetBytes);
 		auto tc =
 		    tracing::traceBinaryOp(tracing::ADD, tracing::TypeResolver<ValueType>::to_type(), left.state, offsetRef);
 		return val<ValueType>(tc);
