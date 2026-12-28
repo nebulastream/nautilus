@@ -275,6 +275,49 @@ template <int Depth>
 
 } // namespace
 
+namespace {
+int regionBranchLine = 0;
+
+val<int64_t> branchInRegion(val<int64_t> x) {
+	val<int64_t> r = 0;
+	region([&] {
+		regionBranchLine = __LINE__ + 1;
+		if (x > 3) {
+			r = r + 1;
+		}
+	});
+	return r;
+}
+
+val<int64_t> noBranchInRegion(val<int64_t> x) {
+	val<int64_t> r = 0;
+	region([&] { r = x + 1; });
+	return r;
+}
+} // namespace
+
+// Regression: the tracer of a region is used again for the next one, also in the next compilation, and kept the tag of
+// its last branch. Without a branch of its own, a region was then reported at a tag in memory that was gone.
+TEST_CASE("Diagnostics: a region without branches is not reported at the branch of another", "[diagnostics]") {
+	if (nirBackend().empty()) {
+		SKIP("No compilation backend available");
+	}
+	const auto placeOf = [](auto function) {
+		auto engine = testing::makeEngine(
+		    nirBackend(), [](Options& options) { options.setOption("tracing.diagnostics.maxPasses", 1); });
+		auto compiled = engine.registerFunction(function);
+		CHECK(compiled(5) != 0);
+		const auto stats = compiled.getStatistics();
+		REQUIRE(stats != nullptr);
+		REQUIRE(codesOf(*stats).find("NAUT-T002") != std::string::npos);
+		return std::get<std::string>(*stats->find("diagnostics.0.location"));
+	};
+	const auto expected = placeOf(noBranchInRegion);
+	const auto branch = placeOf(branchInRegion);
+	CAPTURE(expected, branch, regionBranchLine);
+	CHECK(placeOf(noBranchInRegion) == expected);
+}
+
 // The exception is the application's: it leaves registerFunction as it is, and the scopes of the tracer that it passed
 // are closed, so the engine and the thread trace the next function.
 TEST_CASE("Diagnostics: a host exception of the traced function leaves the engine usable", "[diagnostics]") {
