@@ -1323,6 +1323,24 @@ TEST_CASE("Relink: with a directory the code is found in memory first, and by ot
 	CHECK(other.counters().payloadsUsed == 2);
 }
 
+TEST_CASE("Relink: a backend without native code to store pays nothing for the option", "[cache][relink]") {
+	const auto others = testing::availableBackends({"asmjit", "tbc"});
+	if (others.empty()) {
+		return;
+	}
+	std::array<int64_t, 2> values {1, 2};
+	auto options = optionsFor(others.front());
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	// with a key, which has an image to store if there is a directory
+	(void) cached.compile("key", reads(&values[0]));
+	auto b = cached.compile("key", reads(&values[1]));
+	CHECK(statistic(b, "cache.level") == "miss");
+	CHECK(statistic(b, "cache.l2") == "backend"); // nothing was hashed for it
+	CHECK(statistic(b, "cache.payloadIneligible").empty());
+	CHECK(call(b, 10) == 12);
+}
+
 TEST_CASE("Relink: which raw addresses are equal counts in memory too", "[cache][relink]") {
 	if (!HAS_PAYLOADS) {
 		return;
