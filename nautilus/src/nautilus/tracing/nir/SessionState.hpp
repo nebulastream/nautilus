@@ -21,13 +21,14 @@ namespace nir = ::nautilus::nir;
 /// What the functions of a module share while they are recorded: by a tracing session, or by a `ModuleRecorder`.
 struct NirTracer::SessionState {
 	nir::Module module;
+	/// The functions met while tracing, which are traced after the ones the session was started with.
 	std::list<compiler::CompilableFunction> functionsToTrace;
 	/// Definition identity -> the index of its function (`indexOf` the name it is traced under, which is made unique).
 	std::unordered_map<const void*, uint32_t> registeredFunctions;
 	std::unordered_set<std::string> usedFunctionNames;
 	/// Function name -> index in the module; assigned when a name is first seen, in the order the functions are traced.
 	std::unordered_map<std::string, uint32_t> functionIndex;
-	std::unordered_set<std::string> traced;
+	std::vector<uint8_t> traced;            // function index -> whether its body was recorded
 	std::vector<uint32_t> internalCalleeOf; // function index -> callee record, or NONE
 	std::vector<uint32_t> internalAttrs;    // function index -> the guarantees every call of it states
 	std::vector<uint8_t> internalAttrsSeen;
@@ -73,6 +74,7 @@ struct NirTracer::SessionState {
 			internalCalleeOf.push_back(nir::NONE);
 			internalAttrs.push_back(0);
 			internalAttrsSeen.push_back(0);
+			traced.push_back(0);
 		}
 		return it->second;
 	}

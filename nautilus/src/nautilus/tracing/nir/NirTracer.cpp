@@ -664,7 +664,6 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	session_ = this;
 	parent_ = nullptr;
 	stats_ = {};
-	session.functionsToTrace = functions;
 	// the functions of the list get their indices up front, the entry first; the others are numbered as they are met
 	for (const auto& f : functions) {
 		session.indexOf(f.getName());
@@ -710,21 +709,25 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 
 	// Every function the caller registered is an export of the module (13 §4.5), not only the first: a saved image
 	// keeps exactly its exports and what they reach. The functions traced on demand are internal.
-	std::unordered_set<std::string> rootNames;
-	for (const auto& f : functions) {
-		rootNames.insert(f.getName());
-	}
+	// They have the first indices.
+	const auto rootCount = session.functionIndex.size();
 	std::vector<std::vector<TagAddress>> copySites;
-	while (!session.functionsToTrace.empty()) {
-		auto currentFunction = session.functionsToTrace.front();
-		session.functionsToTrace.pop_front();
-		if (session.traced.contains(currentFunction.getName())) {
+	auto nextRoot = functions.begin();
+	std::list<compiler::CompilableFunction> taken; // the function being traced, if it was met while tracing
+	while (nextRoot != functions.end() || !session.functionsToTrace.empty()) {
+		const bool isRoot = nextRoot != functions.end();
+		if (!isRoot) {
+			taken.clear();
+			taken.splice(taken.begin(), session.functionsToTrace, session.functionsToTrace.begin());
+		}
+		const auto& currentFunction = isRoot ? *nextRoot++ : taken.front();
+		const auto index = session.indexOf(currentFunction.getName());
+		if (session.traced[index]) {
 			log::debug("Function '{}' already traced, skipping.", currentFunction.getName());
 			continue;
 		}
-		session.traced.insert(currentFunction.getName());
-		const auto index = session.indexOf(currentFunction.getName());
-		const bool exported = rootNames.contains(currentFunction.getName());
+		session.traced[index] = 1;
+		const bool exported = index < rootCount;
 		session.currentFunctionName = currentFunction.getName();
 		session.currentFunctionLocation = currentFunction.getLocation();
 		auto wrapperFunc = currentFunction.getFunction();
