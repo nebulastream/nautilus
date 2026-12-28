@@ -182,7 +182,7 @@ void traceReturnOperation(Type type, TypedValueRef ref);
 /// Traces @p regionFunction as an isolated tracing region described by @p attributes;
 /// see docs/region.md.
 ///
-/// Forced inline (like TagRecorder::createTag(), for the same reason) so this dispatch never
+/// Forced inline so that this dispatch never
 /// shows up as its own stack frame: NirTracer::traceRegion roots a new region scope's
 /// tags at __builtin_return_address(0), which is only call-site-specific if its immediate
 /// caller is region()'s own (per-lambda) instantiation. A real, out-of-line frame for this
