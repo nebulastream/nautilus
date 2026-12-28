@@ -43,6 +43,10 @@ public:
 	/// Trace a constant value of the given type.
 	virtual TypedValueRef& traceConstant(Type type, const ConstantLiteral& value) = 0;
 
+	/// A constant that is an operand of the binary operation traced next and that no `val` holds: it is part of the
+	/// operation, not a traced value of its own, and must not be assigned to, copied or held.
+	virtual TypedValueRef constantOperand(Type type, const ConstantLiteral& value) = 0;
+
 	/// Trace a stack allocation of @p size bytes with @p align byte alignment.
 	/// Each call appends a fresh entry to the function's alloca table on the
 	/// execution trace; the returned ref points to that entry's index.

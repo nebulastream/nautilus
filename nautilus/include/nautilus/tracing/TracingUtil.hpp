@@ -102,6 +102,12 @@ TypedValueRef traceConstant(T&& value) {
 	}
 	return {0, TypeResolver<T>::to_type()};
 }
+/// A constant operand of the binary operation that is traced next; see TracingInterface::constantOperand.
+TypedValueRef constantOperand(Type type, const ConstantLiteral& value);
+template <typename T>
+TypedValueRef constantOperand(T&& value) {
+	return constantOperand(TypeResolver<T>::to_type(), createConstLiteral(value));
+}
 
 /// Extension operations, data objects and runtime bindings; see TracingInterface. They throw when no tracer is active.
 TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,

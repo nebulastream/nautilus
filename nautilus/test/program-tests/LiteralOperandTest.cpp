@@ -547,4 +547,121 @@ TEST_CASE("Literal operands: static_val loop counters") {
 	});
 }
 
+namespace {
+
+// ---- literals that differ between the paths -------------------------------------------------------------------------
+// A literal is a part of the operation it is an operand of. Paths that reach the operation with different ones still
+// have to compute with their own: each of these functions has an operation like that.
+
+/// The branch leaves plain C++ behind in another state; three paths reach the addition.
+val<int32_t> literalOfThreePaths(val<int32_t> x) {
+	int k = 1;
+	if (x > 10) {
+		k = 100;
+	} else if (x > 5) {
+		k = 10;
+	}
+	return x + k;
+}
+
+/// Two of the paths have the same literal, and it is neither the first nor the last one that is recorded.
+val<int32_t> literalSharedByPaths(val<int32_t> x) {
+	int k = 7;
+	if (x > 15) {
+		k = 1;
+	} else if (x > 10) {
+		k = 2;
+	} else if (x > 5) {
+		k = 1;
+	}
+	return k - x;
+}
+
+val<bool> literalOfComparison(val<int64_t> x, val<bool> small) {
+	return x < (small ? 10 : 1000);
+}
+
+/// The operation is reached over the back edge of a traced loop too, and its result is used after it.
+val<int32_t> literalInLoop(val<int32_t> n) {
+	val<int32_t> sum = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		sum = sum * 3 + (i % 2 == 0 ? 5 : 11);
+		sum = sum ^ (sum > 1000 ? 0x55 : 0x2a);
+	}
+	return sum;
+}
+
+/// The operands of two operations in a row.
+val<double> literalsInARow(val<double> x) {
+	double factor = 2.0, offset = 0.5;
+	if (x < 0.0) {
+		factor = -4.0;
+	}
+	val<double> scaled = x * factor;
+	if (scaled > 100.0) {
+		offset = 1000.0;
+	}
+	return scaled - offset;
+}
+
+val<int32_t> literalOffset(val<int32_t*> p, val<bool> last) {
+	return *(p + (last ? 3 : 1));
+}
+
+enum class Color : uint8_t { Red = 1, Green = 2, Blue = 3 };
+
+val<bool> literalEnumerator(val<Color> color, val<bool> blue) {
+	return color == (blue ? Color::Blue : Color::Green);
+}
+
+/// A checked division, which has more than its operands.
+val<int32_t> literalDivisor(val<int32_t> x, val<bool> zero) {
+	return x / (zero ? 4 : 9);
+}
+} // namespace
+
+TEST_CASE("Literal operands: another literal on every path") {
+	testing::forEachStage([](testing::Stage& stage) {
+		auto threePaths = stage.registerFunction(literalOfThreePaths);
+		auto shared = stage.registerFunction(literalSharedByPaths);
+		for (int32_t x : {0, 5, 6, 10, 11, 15, 16, 50}) {
+			CAPTURE(x);
+			CHECK(threePaths(x) == x + (x > 10 ? 100 : x > 5 ? 10 : 1));
+			CHECK(shared(x) == (x > 15 ? 1 : x > 10 ? 2 : x > 5 ? 1 : 7) - x);
+		}
+		auto comparison = stage.registerFunction(literalOfComparison);
+		auto divisor = stage.registerFunction(literalDivisor);
+		auto enumerator = stage.registerFunction(literalEnumerator);
+		std::array<int32_t, 4> values {10, 11, 12, 13};
+		auto offset = stage.registerFunction(literalOffset);
+		for (bool flag : {false, true}) {
+			CAPTURE(flag);
+			CHECK(comparison(5, flag));
+			CHECK(comparison(500, flag) == !flag);
+			CHECK_FALSE(comparison(5000, flag));
+			CHECK(divisor(-37, flag) == -37 / (flag ? 4 : 9));
+			CHECK(enumerator(Color::Blue, flag) == flag);
+			CHECK(enumerator(Color::Green, flag) == !flag);
+			CHECK_FALSE(enumerator(Color::Red, flag));
+			CHECK(offset(values.data(), flag) == (flag ? 13 : 11));
+		}
+		auto loop = stage.registerFunction(literalInLoop);
+		for (int32_t n : {0, 1, 2, 3, 7, 12}) {
+			CAPTURE(n);
+			int32_t sum = 0;
+			for (int32_t i = 0; i < n; ++i) {
+				sum = sum * 3 + (i % 2 == 0 ? 5 : 11);
+				sum = sum ^ (sum > 1000 ? 0x55 : 0x2a);
+			}
+			CHECK(loop(n) == sum);
+		}
+		auto inARow = stage.registerFunction(literalsInARow);
+		for (double x : {-100.0, -1.0, 0.0, 1.0, 50.0, 51.0}) {
+			CAPTURE(x);
+			const double scaled = x * (x < 0.0 ? -4.0 : 2.0);
+			CHECK(inARow(x) == scaled - (scaled > 100.0 ? 1000.0 : 0.5));
+		}
+	});
+}
+
 } // namespace nautilus::engine

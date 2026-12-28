@@ -168,8 +168,8 @@ TEST_CASE("Static constant folding can be disabled") {
 	check(details::createFunctionWrapper(bytePointerIndexSizeT), nir::Op::Mul);
 	check(details::createFunctionWrapper(addInt64AndLiteral), nir::Op::Cast);
 	check(details::createFunctionWrapper(addInt64AndStaticVal), nir::Op::Cast);
-	// the integers of NIR have no sign, so the cast to uint32_t is a copy
-	check(details::createFunctionWrapper(compareUInt32AndStaticVal), nir::Op::Var, 1);
+	// the integers of NIR have no sign, so the cast of the constant to uint32_t is a copy
+	check(details::createFunctionWrapper(compareUInt32AndStaticVal), nir::Op::Var);
 }
 
 namespace {

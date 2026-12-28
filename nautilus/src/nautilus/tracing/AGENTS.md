@@ -17,6 +17,11 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
   commit (`regenerate-dumps` skill).
 - **Copies:** `val<T>` copy construction records a `var`;
   `dump.copySites=true` shows where copies come from.
+- **Constants:** a literal that initializes a `val` is a `var`, since the `val` can be assigned to. A literal operand
+  (`x + 1`) is a `constant_operand` (`val_details.hpp`) and part of the operation: `constantOperand` returns a reference
+  of the constant pool, which nothing may hold, copy or assign to. While the tracer follows a recording it is a
+  placeholder. Paths with different constants for one operation are joined by `FlatTrace::processControlFlowMerge`
+  (`RecConstant`).
 - **The cost of a `val<T>`** outside a trace is one thread-local test per constructor and operator: its reference is 0,
   which its holder (`ValueRefHolder`) does not count, so holder and destructor fold away. Keep it so: what a constructor needs
   while tracing goes behind one out-of-line call (`holdCopy`, `holdConstant`), not into the header. Do not mark those

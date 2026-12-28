@@ -13,6 +13,20 @@ class val;
 
 namespace details {
 
+/// A value C++ knows (a literal or a `static_val`) as the operand of an operation, which records it as a part of
+/// itself. A `val<T>` of it would be a traced variable, with a record, a tag and a lifetime, for a value nothing
+/// assigns to.
+template <typename T>
+struct constant_operand {
+	using raw_type = T;
+	using basic_type = T;
+	T value;
+};
+template <typename T>
+inline constexpr bool is_constant_operand = false;
+template <typename T>
+inline constexpr bool is_constant_operand<constant_operand<T>> = true;
+
 /// Helper struct to extract raw values from val<T> wrappers.
 ///
 /// This allows access to the underlying value stored in a val<T> instance.
@@ -22,6 +36,10 @@ struct RawValueResolver {
 	/// Extracts the raw value from a val<LHS> wrapper
 	static LHS inline getRawValue(const val<LHS>& val) {
 		return val.value;
+	}
+	template <typename T>
+	static LHS inline getRawValue(const constant_operand<T>& constant) {
+		return static_cast<LHS>(constant.value);
 	}
 };
 
@@ -43,7 +61,11 @@ struct StateResolver {
 	/// The reference and the type of the traced value of @p value, which has to stay alive while they are used.
 	template <typename U = T>
 	static tracing::TypedValueRef getState(U&& value) {
-		return value.state;
+		if constexpr (is_constant_operand<std::remove_cvref_t<U>>) {
+			return tracing::constantOperand(value.value);
+		} else {
+			return value.state;
+		}
 	}
 };
 

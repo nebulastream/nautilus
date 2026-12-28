@@ -462,17 +462,19 @@ DEFINE_BINARY_OPERATOR_HELPER(^, bXOr, BXOR, COMMON_RETURN_TYPE)
 /// val<ValBase>`), where the operator converts both operands to `Operand<ValBase, Raw>`. When that conversion gives
 /// the same result as the traced CAST for every value of the literal's type (integral to integral, floating point to
 /// floating point, or an integer every value of which the floating-point type represents exactly), the literal is
-/// converted in C++ and traced as one CONST of the operand type; otherwise it stays a CONST of its own type, and the
-/// operator traces the CAST.
+/// converted in C++; otherwise it is traced with its own type, and the operator traces the CAST. A literal that has the
+/// type of the operand, converted or not, is a part of the traced operation (constant_operand).
 template <template <typename, typename> typename Operand, typename ValBase, typename Raw>
 struct literal_operand {
 	static constexpr bool converts_in_cpp = false;
+	static constexpr bool has_operand_type = false;
 };
 
 template <template <typename, typename> typename Operand, typename ValBase, typename Raw>
     requires(is_arithmetic<ValBase> && is_arithmetic<Raw>)
 struct literal_operand<Operand, ValBase, Raw> {
 	using type = Operand<ValBase, Raw>;
+	static constexpr bool has_operand_type = tracing::same_nautilus_type<Raw, type>::value;
 	static constexpr bool converts_in_cpp = !tracing::same_nautilus_type<Raw, type>::value &&
 	                                        ((std::is_integral_v<Raw> && std::is_integral_v<type>) ||
 	                                         (std::is_floating_point_v<Raw> && std::is_floating_point_v<type>) ||
@@ -513,12 +515,18 @@ bool inline convertsLiteralsInCpp() {
 			if constexpr (std::is_same_v<details::FUNC##_result_t<LBase, details::literal_raw_t<RHS>>,                 \
 			                             details::FUNC##_result_t<LBase, Operand>>) {                                  \
 				if (details::convertsLiteralsInCpp()) {                                                                \
-					return details::FUNC(std::forward<LHS>(left), val<Operand>(static_cast<Operand>(right)));          \
+					return details::FUNC(std::forward<LHS>(left),                                                      \
+					                     details::constant_operand<Operand> {static_cast<Operand>(right)});            \
 				}                                                                                                      \
 			}                                                                                                          \
 		}                                                                                                              \
-		auto&& rhsV = make_value(std::forward<RHS>(right));                                                            \
-		return details::FUNC(std::forward<LHS>(left), std::forward<decltype(rhsV)>(rhsV));                             \
+		if constexpr (Literal::has_operand_type) {                                                                     \
+			using Raw = details::literal_raw_t<RHS>;                                                                   \
+			return details::FUNC(std::forward<LHS>(left), details::constant_operand<Raw> {static_cast<Raw>(right)});   \
+		} else {                                                                                                       \
+			auto&& rhsV = make_value(std::forward<RHS>(right));                                                        \
+			return details::FUNC(std::forward<LHS>(left), std::forward<decltype(rhsV)>(rhsV));                         \
+		}                                                                                                              \
 	}                                                                                                                  \
                                                                                                                        \
 	template <typename LHS, typename RHS>                                                                              \
@@ -534,12 +542,18 @@ bool inline convertsLiteralsInCpp() {
 			if constexpr (std::is_same_v<details::FUNC##_result_t<details::literal_raw_t<LHS>, RBase>,                 \
 			                             details::FUNC##_result_t<Operand, RBase>>) {                                  \
 				if (details::convertsLiteralsInCpp()) {                                                                \
-					return details::FUNC(val<Operand>(static_cast<Operand>(left)), std::forward<RHS>(right));          \
+					return details::FUNC(details::constant_operand<Operand> {static_cast<Operand>(left)},              \
+					                     std::forward<RHS>(right));                                                    \
 				}                                                                                                      \
 			}                                                                                                          \
 		}                                                                                                              \
-		auto&& lhsV = make_value(std::forward<LHS>(left));                                                             \
-		return details::FUNC(std::forward<decltype(lhsV)>(lhsV), std::forward<RHS>(right));                            \
+		if constexpr (Literal::has_operand_type) {                                                                     \
+			using Raw = details::literal_raw_t<LHS>;                                                                   \
+			return details::FUNC(details::constant_operand<Raw> {static_cast<Raw>(left)}, std::forward<RHS>(right));   \
+		} else {                                                                                                       \
+			auto&& lhsV = make_value(std::forward<LHS>(left));                                                         \
+			return details::FUNC(std::forward<decltype(lhsV)>(lhsV), std::forward<RHS>(right));                        \
+		}                                                                                                              \
 	}                                                                                                                  \
                                                                                                                        \
 	template <typename LHS, typename RHS>                                                                              \
