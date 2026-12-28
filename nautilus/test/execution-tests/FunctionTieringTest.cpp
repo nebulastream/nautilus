@@ -61,10 +61,30 @@ int64_t scaleOf(int32_t mode, int64_t x) {
 	return mode == 0 ? x + 1 : mode == 1 ? x * 2 : x - 7;
 }
 
-val<bool> tieringNarrow(val<uint8_t> small, val<bool> flag, val<int16_t> negative) {
-	val<bool> result = flag;
-	if (small == 200 && negative == -3) {
-		result = !flag;
+/// Each parameter decides a branch of its own.
+val<int32_t> tieringNarrow(val<uint8_t> small, val<bool> flag, val<int16_t> negative) {
+	val<int32_t> result = 0;
+	if (small == 200) {
+		result = result + 1;
+	}
+	if (flag) {
+		result = result + 2;
+	}
+	if (negative == -3) {
+		result = result + 4;
+	}
+	return result;
+}
+
+int32_t narrowOf(uint8_t small, bool flag, int16_t negative) {
+	return (small == 200 ? 1 : 0) + (flag ? 2 : 0) + (negative == -3 ? 4 : 0);
+}
+
+/// Only both parameters together decide the branch.
+val<int64_t> tieringBoth(val<int32_t> a, val<int32_t> b, val<int64_t> x) {
+	val<int64_t> result = x;
+	if (a == 1 && b == 2) {
+		result = x * 10;
 	}
 	return result;
 }
@@ -475,19 +495,79 @@ TEST_CASE("Function Tiering - Narrow, Bool And Negative Arguments Are Bound As T
 	auto module = engine.createModule();
 	module.registerFunction("narrow", tieringNarrow);
 	auto compiled = module.compile();
-	auto narrow = compiled.getFunction<bool(uint8_t, bool, int16_t)>("narrow");
-	REQUIRE(narrow(200, true, -3) == false);
-	REQUIRE(narrow(200, true, -3) == false);
+	auto narrow = compiled.getFunction<int32_t(uint8_t, bool, int16_t)>("narrow");
+	REQUIRE(narrow(200, true, -3) == 7);
+	REQUIRE(narrow(200, true, -3) == 7);
 	REQUIRE(compiled.waitForPromotion(30s));
 	const auto status = compiled.functionStatus("narrow");
 	REQUIRE(status.variants.size() == 1);
 	REQUIRE(status.variants[0].constraints == std::vector<ArgumentConstraint> {{0, 200, 200}, {1, 1, 1}, {2, -3, -3}});
-	REQUIRE(narrow(200, true, -3) == false);
+	INFO(probe->units().at(1).text);
+	REQUIRE(probe->units().at(1).text.find("condbr") == std::string::npos);
+	REQUIRE(narrow(200, true, -3) == 7);
 	REQUIRE(compiled.functionStatus("narrow").guardFailures == 0);
-	REQUIRE(narrow(200, false, -3) == true);
-	REQUIRE(narrow(201, true, -3) == true);
-	REQUIRE(narrow(200, true, 3) == true);
-	REQUIRE(compiled.functionStatus("narrow").guardFailures == 3);
+	REQUIRE(narrow(200, false, -3) == 5);
+	REQUIRE(narrow(201, true, -3) == 6);
+	REQUIRE(narrow(200, true, 3) == 3);
+	REQUIRE(narrow(56, true, -3) == narrowOf(56, true, -3));
+	REQUIRE(compiled.functionStatus("narrow").guardFailures == 4);
+}
+
+TEST_CASE("Function Tiering - A Variant Binds Only The Arguments That Steer The Function", "[function-tiering]") {
+	const auto probe = std::make_shared<Probe>();
+	NautilusEngine engine(tieringOptions(registerProbe(probe), 3));
+	auto module = engine.createModule();
+	module.registerFunction("scale", tieringScale);
+	module.registerFunction("both", tieringBoth);
+	module.registerFunction("add_one", tieringAddOne);
+	auto compiled = module.compile();
+
+	SECTION("a value that was the same on every call, but is only data, stays free") {
+		auto scale = compiled.getFunction<int64_t(int32_t, int64_t)>("scale");
+		for (int i = 0; i < 3; ++i) {
+			REQUIRE(scale(1, 5) == 10);
+		}
+		REQUIRE(compiled.waitForPromotion(30s));
+		const auto status = compiled.functionStatus("scale");
+		REQUIRE(status.variants.size() == 1);
+		REQUIRE(status.variants[0].constraints == std::vector<ArgumentConstraint> {{0, 1, 1}});
+		for (int64_t x = 0; x < 10; ++x) {
+			REQUIRE(scale(1, x) == scaleOf(1, x)); // every value runs the variant
+		}
+		REQUIRE(compiled.functionStatus("scale").guardFailures == 0);
+	}
+	SECTION("arguments that decide a branch only together are both bound") {
+		auto both = compiled.getFunction<int64_t(int32_t, int32_t, int64_t)>("both");
+		for (int i = 0; i < 3; ++i) {
+			REQUIRE(both(1, 2, 4) == 40);
+		}
+		REQUIRE(compiled.waitForPromotion(30s));
+		const auto status = compiled.functionStatus("both");
+		REQUIRE(status.variants.size() == 1);
+		REQUIRE(status.variants[0].constraints == std::vector<ArgumentConstraint> {{0, 1, 1}, {1, 2, 2}});
+		REQUIRE(both(1, 2, 5) == 50);
+		REQUIRE(both(1, 3, 5) == 5);
+		REQUIRE(both(0, 2, 5) == 5);
+		REQUIRE(compiled.functionStatus("both").guardFailures == 2);
+	}
+	SECTION("a function that no argument steers gets no variant, and no compile for one") {
+		auto addOne = compiled.getFunction<int32_t(int32_t)>("add_one");
+		for (int i = 0; i < 3; ++i) {
+			REQUIRE(addOne(7) == 8);
+		}
+		REQUIRE(compiled.waitForPromotion(30s));
+		const auto status = compiled.functionStatus("add_one");
+		REQUIRE(status.tier == Tier::tier1);
+		REQUIRE(status.promotion.state == PromotionState::done);
+		REQUIRE(status.variants.empty());
+		REQUIRE(probe->entered.load() == 1);
+		for (int i = 0; i < 20; ++i) {
+			REQUIRE(addOne(i) == i + 1);
+		}
+		REQUIRE(engine.waitForPromotions(30s));
+		REQUIRE(probe->entered.load() == 1);
+		REQUIRE(compiled.functionStatus("add_one").guardFailures == 0);
+	}
 }
 
 TEST_CASE("Function Tiering - Only Integer Arguments Are Specialized On", "[function-tiering]") {
@@ -594,8 +674,13 @@ TEST_CASE("Function Tiering - promote() Promotes The Whole Module In One Compile
 		const auto status = compiled.functionStatus(name);
 		REQUIRE(status.tier == Tier::tier1);
 		REQUIRE(status.promotion.state == PromotionState::done);
-		REQUIRE(status.variants.empty()); // the module's code runs every function now
+		// the module's code runs every function now; a variant stays what it was
+		REQUIRE(status.variants.size() == (std::string(name) == "scale" ? 1 : 0));
 	}
+	REQUIRE(compiled.functionStatistics("scale").size() == 2);
+	REQUIRE(compiled.functionStatistics("scale")[0] == compiled.getStatistics());
+	REQUIRE(scale(0, 5) == 6);
+	REQUIRE(compiled.functionStatus("scale").guardFailures == 1);
 	// nothing is hot any more, and nothing is promoted twice
 	for (int i = 0; i < 20; ++i) {
 		REQUIRE(addOne(i) == i + 1);
@@ -604,6 +689,26 @@ TEST_CASE("Function Tiering - promote() Promotes The Whole Module In One Compile
 	REQUIRE_FALSE(compiled.promote("add_one"));
 	REQUIRE(engine.waitForPromotions(30s));
 	REQUIRE(probe->entered.load() == 3);
+}
+
+TEST_CASE("Function Tiering - The Only Function Of A Module Is Promoted As The Module", "[function-tiering]") {
+	const auto probe = std::make_shared<Probe>();
+	NautilusEngine engine(tieringOptions(registerProbe(probe), 3));
+	auto addOne = engine.registerFunction(tieringAddOne);
+	REQUIRE(addOne.tier() == Tier::tier0);
+	REQUIRE(std::get<std::string>(*addOne.getStatistics()->find("tier")) == "tier0");
+	for (int i = 0; i < 3; ++i) {
+		REQUIRE(addOne(i) == i + 1);
+	}
+	REQUIRE(addOne.waitForPromotion(30s));
+	// the executable and the statistics of the function are those of tier 1, as with a promotion of the module
+	REQUIRE(addOne.tier() == Tier::tier1);
+	REQUIRE(addOne.promotionStatus().state == PromotionState::done);
+	REQUIRE(std::get<std::string>(*addOne.getStatistics()->find("tier")) == "tier1");
+	REQUIRE(addOne.getStatistics()->find("promotion.timeToTier1Ms") != nullptr);
+	REQUIRE(probe->entered.load() == 1);
+	REQUIRE(addOne(41) == 42);
+	REQUIRE_FALSE(addOne.promote());
 }
 
 TEST_CASE("Function Tiering - The Policy eager Promotes The Module As Before", "[function-tiering]") {
@@ -826,9 +931,8 @@ TEST_CASE("Function Tiering - An Importer Calls The Promoted Code Of A Function"
 
 	auto query = engine.createModule("tiering.query");
 	auto imported = query.importFunction<int64_t(int32_t, int64_t)>("tiering.lib", "scale");
-	query.registerFunction<val<int64_t>(val<int64_t>)>("run", [imported](val<int64_t> x) {
-		return imported(val<int32_t>(1), x) + 1;
-	});
+	query.registerFunction<val<int64_t>(val<int64_t>)>(
+	    "run", [imported](val<int64_t> x) { return imported(val<int32_t>(1), x) + 1; });
 	auto compiled = query.compile();
 	auto run = compiled.getFunction<int64_t(int64_t)>("run");
 	REQUIRE(run(5) == 11);
@@ -1000,7 +1104,7 @@ TEST_CASE("Function Tiering - The Slice Of A Function Is A Valid Module Of Its O
 		REQUIRE(slice.functions.size() == 2);
 		REQUIRE(slice.name(slice.functions[report.root].nameId) == "outer");
 		REQUIRE(slice.functions[report.root].visibility == static_cast<uint8_t>(nir::Visibility::Exported));
-		REQUIRE(report.foldedBranches == 0);
+		REQUIRE(report.folded.branches == 0);
 		(void) functionNamed(slice, "tiering_inner");
 	}
 	SECTION("a function that calls nothing") {
@@ -1011,7 +1115,7 @@ TEST_CASE("Function Tiering - The Slice Of A Function Is A Valid Module Of Its O
 	}
 	SECTION("a bound parameter is a constant in the root, and still a parameter") {
 		const auto mode = GENERATE(0, 1, 2);
-		const passes::BoundParameter bound[] = {{0, mode}};
+		const passes::ParameterConstraint bound[] = {{0, mode, mode}};
 		passes::SliceReport report;
 		const auto slice = passes::sliceFunction(*module, functionNamed(*module, "scale"), bound, &report);
 		REQUIRE(nir::verify(slice).empty());
@@ -1023,14 +1127,31 @@ TEST_CASE("Function Tiering - The Slice Of A Function Is A Valid Module Of Its O
 		REQUIRE(slice.functions[0].blockCount == 1);
 		REQUIRE(text.find("condbr") == std::string::npos);
 		REQUIRE(text.find("cmp.eq") == std::string::npos);
-		REQUIRE(text.find(mode == 0 ? "add %1, 1:i64" : mode == 1 ? "mul %1, 2:i64" : "sub %1, 7:i64") !=
-		        std::string::npos);
-		REQUIRE(report.foldedBranches == 2); // (a sweep also folds the branch that the first one cut off)
+		REQUIRE(text.find(mode == 0   ? "add %1, 1:i64"
+		                  : mode == 1 ? "mul %1, 2:i64"
+		                              : "sub %1, 7:i64") != std::string::npos);
+		REQUIRE(report.folded.branches == 2); // (a sweep also folds the branch that the first one cut off)
 		REQUIRE(nir::print(*module).find("cmp.eq %0") != std::string::npos); // the module itself is untouched
+	}
+	SECTION("the constraints that steer the function") {
+		const auto scale = functionNamed(*module, "scale");
+		const passes::ParameterConstraint constraints[] = {{1, 5, 5}, {0, 1, 1}};
+		REQUIRE(passes::decisiveConstraints(*module, scale, constraints) == 0b10);
+		const passes::ParameterConstraint data[] = {{1, 5, 5}};
+		REQUIRE(passes::decisiveConstraints(*module, scale, data) == 0);
+		REQUIRE(passes::decisiveConstraints(*module, scale, {}) == 0);
+		// a range is nothing to the core without a fold that knows ranges
+		const passes::ParameterConstraint range[] = {{0, 0, 100}};
+		REQUIRE(passes::rangeFolder() == nullptr);
+		REQUIRE(passes::decisiveConstraints(*module, scale, range) == 0);
+		passes::SliceReport report;
+		const auto slice = passes::sliceFunction(*module, scale, range, &report);
+		REQUIRE_FALSE(report.folded.changed());
+		REQUIRE(nir::print(slice).find("cmp.eq %0") != std::string::npos);
 	}
 	SECTION("what cannot be bound is refused") {
 		const auto scale = functionNamed(*module, "scale");
-		const passes::BoundParameter missing[] = {{2, 1}};
+		const passes::ParameterConstraint missing[] = {{2, 1, 1}};
 		REQUIRE_THROWS_AS(passes::sliceFunction(*module, scale, missing), std::invalid_argument);
 		REQUIRE_THROWS_AS(passes::sliceFunction(*module, 17), std::invalid_argument);
 	}

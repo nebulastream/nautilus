@@ -17,12 +17,15 @@
 #include "nautilus/compiler/PromotionService.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "nautilus/nir/Module.hpp"
+#include "nautilus/nir/Semantics.hpp"
 #include "nautilus/passes/FunctionSlice.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <mutex>
+#include <optional>
 
 namespace nautilus::compiler {
 
@@ -95,9 +98,9 @@ PromotionServiceConfig promotionServiceConfig(const engine::Options& options) {
 	return config;
 }
 
-/// What the promotions of the single functions of one module compile from (20-function-tiering.md §4). The module's
-/// own promotion job holds it, so it goes when that job ends or the engine shuts down: a module can outlive the engine
-/// that owns the memory the unit draws from. The control of the module holds it weakly.
+/// What the promotions of the single functions of one module compile from (20-function-tiering.md §4). The control
+/// of the module holds it, for as long as the module lives: a function can get a variant long after it was promoted.
+/// A module can outlive its engine, and with it `pipeline`; nothing reads this once the promotion service is gone.
 struct FunctionTiering {
 	const CompilationPipeline* pipeline = nullptr;
 	std::string backend; ///< of tier 1
@@ -118,53 +121,75 @@ std::string unitNameOf(const std::string& function) {
 	return name;
 }
 
-/// The unit that the promotion of @p function compiles: the function and what it calls, with the parameters that
-/// @p constraints fix bound to their constants. A module of one function is its own slice.
+/// The unit that the promotion of @p function compiles: the function and what it calls, specialized for
+/// @p constraints. A module of one function is its own slice.
 std::shared_ptr<const CompilationUnit> sliceUnit(const FunctionTiering& source,
                                                  const engine::details::FunctionState& function,
-                                                 const std::vector<engine::ArgumentConstraint>& constraints,
+                                                 const std::vector<passes::ParameterConstraint>& constraints,
                                                  const CompilationUnitID& unitId, CompilationStatistics& statistics) {
 	const auto& module = *source.unit->module;
-	std::vector<passes::BoundParameter> bound;
-	for (const auto& constraint : constraints) {
-		if (constraint.isConstant()) {
-			bound.push_back({constraint.parameter, constraint.low});
-		}
-	}
-	if (bound.empty() && module.functions.size() == 1) {
+	if (constraints.empty() && module.functions.size() == 1) {
 		return source.unit;
 	}
 	auto unit = std::make_shared<CompilationUnit>();
 	unit->id = unitId;
 	passes::SliceReport report;
 	unit->module =
-	    std::make_shared<const nir::Module>(passes::sliceFunction(module, function.irFunction, bound, &report));
+	    std::make_shared<const nir::Module>(passes::sliceFunction(module, function.irFunction, constraints, &report));
 	unit->importLink = source.unit->importLink;
-	if (!bound.empty()) {
-		statistics.set("tiering.foldedValues", static_cast<int64_t>(report.foldedValues));
-		statistics.set("tiering.foldedBranches", static_cast<int64_t>(report.foldedBranches));
+	if (!constraints.empty()) {
+		statistics.set("tiering.foldedValues", static_cast<int64_t>(report.folded.values));
+		statistics.set("tiering.foldedBranches", static_cast<int64_t>(report.folded.branches));
 	}
 	return unit;
 }
 
-/// The compile function of the job that promotes @p function, or compiles the variant of it for @p constraints.
+/// What a variant job and its compile function share.
+struct VariantPlan {
+	/// What the variant requires of the arguments; the job installs the variant with them.
+	std::shared_ptr<std::vector<engine::ArgumentConstraint>> constraints;
+	/// The constraints come from the profile of the function: those that decide nothing are taken away first.
+	bool fromProfile = false;
+	size_t ordinal = 0;
+};
+
+/// Takes the constraints away that do not steer the function (20 §5.2) and makes the parameters that stay bound to a
+/// constant the ones every later variant binds. False if none is left: there is nothing to specialize for.
+bool keepDecisive(const FunctionTiering& source, engine::details::FunctionState& function,
+                  std::vector<engine::ArgumentConstraint>& constraints) {
+	std::vector<passes::ParameterConstraint> candidates;
+	for (const auto& constraint : constraints) {
+		candidates.push_back({constraint.parameter, constraint.low, constraint.high});
+	}
+	const uint32_t decisive = passes::decisiveConstraints(*source.unit->module, function.irFunction, candidates);
+	std::vector<engine::ArgumentConstraint> kept;
+	uint32_t shape = 0;
+	for (size_t i = 0; i < constraints.size(); ++i) {
+		if ((decisive >> i & 1u) != 0) {
+			kept.push_back(constraints[i]);
+			shape |= constraints[i].isConstant() ? 1u << constraints[i].parameter : 0u;
+		}
+	}
+	// (no handle reads the shape before the first variant is installed)
+	function.shape.store(shape, std::memory_order_relaxed);
+	constraints = std::move(kept);
+	return !constraints.empty();
+}
+
+/// The compile function of the job that promotes @p function or, with @p variant, compiles a variant of it.
 PromotionJob::CompileFunction compileFunctionOf(std::shared_ptr<const FunctionTiering> source,
-                                                const engine::details::FunctionState& function,
-                                                std::vector<engine::ArgumentConstraint> constraints, bool variant,
-                                                size_t ordinal) {
-	return [source = std::move(source), function = &function, constraints = std::move(constraints), variant,
-	        ordinal](const PromotionRun& run) -> std::unique_ptr<Executable> {
+                                                engine::details::FunctionState& function,
+                                                std::optional<VariantPlan> variant) {
+	return [source = std::move(source), function = &function,
+	        variant = std::move(variant)](const PromotionRun& run) -> std::unique_ptr<Executable> {
 		const auto unitId = source->tier0UnitId + "_" + unitNameOf(function->name) +
-		                    (variant ? "_variant" + std::to_string(ordinal) : std::string {}) + "_tier1";
+		                    (variant ? "_variant" + std::to_string(variant->ordinal) : std::string {}) + "_tier1";
 		auto statistics = std::make_shared<CompilationStatistics>();
 		statistics->set("compilation.unitId", unitId);
 		statistics->set("compilation.tier0UnitId", source->tier0UnitId);
 		statistics->set("tier", std::string {"tier1"});
 		statistics->set("tiering.function", function->name);
 		statistics->set("tiering.calls", static_cast<int64_t>(function->calls.load(std::memory_order_relaxed)));
-		if (variant) {
-			statistics->set("tiering.variant", engine::toString(constraints));
-		}
 		statistics->set("promotion.queueMs", millisecondsBetween(run.submitted, run.started));
 		const auto recordFailure = [&](const std::string& message) {
 			statistics->set("promotion.status", std::string {"failed"});
@@ -173,6 +198,16 @@ PromotionJob::CompileFunction compileFunctionOf(std::shared_ptr<const FunctionTi
 		};
 		std::unique_ptr<Executable> executable;
 		try {
+			std::vector<passes::ParameterConstraint> constraints;
+			if (variant) {
+				if (variant->fromProfile && !keepDecisive(*source, *function, *variant->constraints)) {
+					return nullptr; // the arguments were the same on every call, and none of them matters
+				}
+				statistics->set("tiering.variant", engine::toString(*variant->constraints));
+				for (const auto& constraint : *variant->constraints) {
+					constraints.push_back({constraint.parameter, constraint.low, constraint.high});
+				}
+			}
 			const auto unit = sliceUnit(*source, *function, constraints, unitId, *statistics);
 			statistics->set("tiering.sliceFunctions", static_cast<int64_t>(unit->module->functions.size()));
 			executable = source->pipeline->compileIR(unit, source->backend, source->options, statistics.get(), unitId,
@@ -202,12 +237,36 @@ PromotionJob::CompileFunction compileFunctionOf(std::shared_ptr<const FunctionTi
 	};
 }
 
+/// The signed range that an integer of @p width bits has in common with every value seen in [@p low, @p high], if
+/// their sign says something: positive, not negative, or negative (20 §5.4). The class and not the range that was
+/// seen, which the next call may leave.
+std::optional<engine::ArgumentConstraint> signClass(uint32_t parameter, uint32_t width, int64_t low, int64_t high) {
+	if (width < 8 || width > 64) {
+		return std::nullopt;
+	}
+	const int64_t max = width == 64 ? std::numeric_limits<int64_t>::max() : (int64_t {1} << (width - 1)) - 1;
+	const int64_t min = -max - 1;
+	if (low < min || high > max) {
+		return std::nullopt; // an unsigned value that the type does not hold as a signed one
+	}
+	if (low >= 1) {
+		return engine::ArgumentConstraint {parameter, 1, max};
+	}
+	if (low >= 0) {
+		return engine::ArgumentConstraint {parameter, 0, max};
+	}
+	if (high <= -1) {
+		return engine::ArgumentConstraint {parameter, min, -1};
+	}
+	return std::nullopt;
+}
+
 /// The module's side of its promotions: `promote()` queues the job of the whole module, a hot function or
 /// `promote(name)` that of one function, and destroying the module's state cancels them all.
 class JobControl final : public engine::details::PromotionControl {
 public:
 	JobControl(std::shared_ptr<PromotionJob> job, std::weak_ptr<PromotionService> service, TierBackends backends,
-	           std::weak_ptr<engine::details::ModuleState> module, std::weak_ptr<const FunctionTiering> functions)
+	           std::weak_ptr<engine::details::ModuleState> module, std::shared_ptr<const FunctionTiering> functions)
 	    : job_(std::move(job)), service_(std::move(service)), backends_(std::move(backends)),
 	      module_(std::move(module)), functions_(std::move(functions)) {
 	}
@@ -229,7 +288,7 @@ public:
 	}
 
 	bool promoteFunction(uint32_t index) override {
-		const auto source = functions_.lock();
+		const auto& source = functions_;
 		const auto service = service_.lock();
 		if (source == nullptr || service == nullptr || index >= source->table->functions.size()) {
 			return false;
@@ -239,37 +298,51 @@ public:
 		if (function.submitted.exchange(true, std::memory_order_acq_rel)) {
 			return false;
 		}
+		if (source->table->functions.size() == 1) {
+			// The only function that can be called is the module: its own job promotes it, with what belongs to
+			// that (the statistics and the executable of the module, tier 0 with the optional passes, the cache).
+			return service->submit(job_);
+		}
 		return submit(*service, std::make_shared<PromotionJob>(
-		                            module_, compileFunctionOf(source, function, {}, false, 0),
-		                            PromotionJob::FunctionTarget {source->table, &function, {}, false}));
+		                            module_, compileFunctionOf(source, function, std::nullopt),
+		                            PromotionJob::FunctionTarget {source->table, &function, nullptr, false}));
 	}
 
 	void functionHot(uint32_t index) noexcept override {
 		try {
 			(void) promoteFunction(index);
-			const auto source = functions_.lock();
+			const auto& source = functions_;
 			if (source == nullptr || !source->specialize || index >= source->table->functions.size()) {
 				return;
 			}
-			// The arguments that had one value on every counted call become the constants of the first variant, and
-			// their parameters the ones every later variant binds.
+			// The first variant is for what the counted calls had in common: an argument that had one value on every
+			// call is a constant and, where a fold knows ranges, one whose values had a sign in common has that sign.
+			// The job keeps of them what steers the function.
 			auto& function = source->table->functions[index];
+			const bool ranges = passes::rangeFolder() != nullptr;
 			std::vector<engine::ArgumentConstraint> constraints;
-			uint32_t shape = 0;
 			for (uint32_t i = 0; i < engine::details::FunctionState::MAX_PROFILED; ++i) {
 				const auto& parameter = function.parameters[i];
-				if ((function.specializable >> i & 1u) != 0 && parameter.seen.load(std::memory_order_relaxed) == 1) {
+				const auto seen = parameter.seen.load(std::memory_order_relaxed);
+				if ((function.specializable >> i & 1u) == 0 || seen == 0) {
+					continue;
+				}
+				if (seen == 1) {
 					const auto value = static_cast<int64_t>(parameter.first.load(std::memory_order_relaxed));
 					constraints.push_back({i, value, value});
-					shape |= 1u << i;
+				} else if (ranges) {
+					if (const auto constraint =
+					        signClass(i, function.widths[i], parameter.low.load(std::memory_order_relaxed),
+					                  parameter.high.load(std::memory_order_relaxed))) {
+						constraints.push_back(*constraint);
+					}
 				}
 			}
 			if (constraints.empty()) {
 				return;
 			}
-			function.shape.store(shape, std::memory_order_relaxed);
 			function.candidateRequested.store(true, std::memory_order_release);
-			submitVariant(source, function, std::move(constraints));
+			submitVariant(source, function, std::move(constraints), true);
 		} catch (...) {
 			// (a call must not fail because its function could not be queued)
 		}
@@ -277,7 +350,7 @@ public:
 
 	void variantHot(uint32_t index, const uint64_t* words) noexcept override {
 		try {
-			const auto source = functions_.lock();
+			const auto& source = functions_;
 			if (source == nullptr || index >= source->table->functions.size()) {
 				return;
 			}
@@ -290,7 +363,7 @@ public:
 				}
 			}
 			if (!constraints.empty()) {
-				submitVariant(source, function, std::move(constraints));
+				submitVariant(source, function, std::move(constraints), false);
 			}
 		} catch (...) {
 		}
@@ -298,20 +371,23 @@ public:
 
 private:
 	void submitVariant(const std::shared_ptr<const FunctionTiering>& source, engine::details::FunctionState& function,
-	                   std::vector<engine::ArgumentConstraint> constraints) {
+	                   std::vector<engine::ArgumentConstraint> constraints, bool fromProfile) {
 		const auto service = service_.lock();
 		const auto module = module_.lock();
 		if (service == nullptr || module == nullptr) {
 			return;
 		}
-		const size_t ordinal = variants_.fetch_add(1, std::memory_order_relaxed);
-		auto compile = compileFunctionOf(source, function, constraints, true, ordinal);
+		VariantPlan plan;
+		plan.constraints = std::make_shared<std::vector<engine::ArgumentConstraint>>(std::move(constraints));
+		plan.fromProfile = fromProfile;
+		plan.ordinal = variants_.fetch_add(1, std::memory_order_relaxed);
+		const auto shared = plan.constraints;
+		auto compile = compileFunctionOf(source, function, std::move(plan));
 		// counted until the job ends, whichever way: `PromotionService::publish` takes it back
 		module->countPendingVariant(function, 1);
-		(void) submit(*service,
-		              std::make_shared<PromotionJob>(
-		                  module_, std::move(compile),
-		                  PromotionJob::FunctionTarget {source->table, &function, std::move(constraints), true}));
+		(void) submit(*service, std::make_shared<PromotionJob>(
+		                            module_, std::move(compile),
+		                            PromotionJob::FunctionTarget {source->table, &function, shared, true}));
 	}
 
 	bool submit(PromotionService& service, const std::shared_ptr<PromotionJob>& job) {
@@ -327,7 +403,7 @@ private:
 	std::weak_ptr<PromotionService> service_;
 	TierBackends backends_;
 	std::weak_ptr<engine::details::ModuleState> module_;
-	std::weak_ptr<const FunctionTiering> functions_;
+	std::shared_ptr<const FunctionTiering> functions_; // null for a module that is promoted only as a whole
 	std::mutex mutex_;
 	std::vector<std::weak_ptr<PromotionJob>> functionJobs_; // guarded by mutex_; cancelled with the module
 	std::atomic<size_t> variants_ {0};
@@ -577,11 +653,10 @@ std::shared_ptr<PromotionJob> TieredJITCompiler::createPromotion(
 		state->functions = functions->table;
 	}
 	const bool repeatable = request != nullptr;
-	PromotionJob::CompileFunction compile = [pipeline = &pipeline_, backend = config_.tier1.backend,
-	                                         tier0UnitId = std::move(tier0UnitId), unit = std::move(unit),
-	                                         options = std::move(options), request = std::move(request),
-	                                         functions](const PromotionRun& run) -> std::unique_ptr<Executable> {
-		(void) functions; // kept for the promotions of single functions, as long as this job may run
+	PromotionJob::CompileFunction compile =
+	    [pipeline = &pipeline_, backend = config_.tier1.backend, tier0UnitId = std::move(tier0UnitId),
+	     unit = std::move(unit), options = std::move(options),
+	     request = std::move(request)](const PromotionRun& run) -> std::unique_ptr<Executable> {
 		const auto unitId = tier0UnitId + "_tier1";
 		auto statistics = std::make_shared<CompilationStatistics>();
 		statistics->set("compilation.unitId", unitId);
@@ -658,6 +733,8 @@ TieredJITCompiler::makeFunctionTable(engine::details::ModuleState& owner, const 
 				const auto type = nir::typeOf(module.paramType(signature, i));
 				if (type == nir::TypeId::Bool || nir::isInteger(type)) {
 					function.specializable |= 1u << i;
+					function.widths[i] =
+					    static_cast<uint8_t>(type == nir::TypeId::Bool ? 1 : nir::semantics::widthOf(type));
 				}
 			}
 		}

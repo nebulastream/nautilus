@@ -219,6 +219,8 @@ struct FunctionState {
 	uint32_t irFunction = 0;
 	/// Bit i: parameter i is an integer that a variant may bind. 0 if the engine does not specialize.
 	uint32_t specializable = 0;
+	/// The width in bits of each such parameter (1 for a bool).
+	std::array<uint8_t, MAX_PROFILED> widths {};
 
 	// ---- written by the handles ----
 	std::atomic<uint64_t> calls {0};
@@ -383,23 +385,25 @@ struct FunctionTable {
 		}
 	}
 
-	/// The module as a whole got new code of tier @p tier: every function runs it, without variants, and with tier 1
-	/// nothing is counted any more. Returns what the functions ran until now, for the caller to release outside its
-	/// locks.
-	[[nodiscard]] std::vector<std::shared_ptr<const FunctionCode>> reset(Tier tier) {
+	/// The module as a whole was promoted: every function runs its code now, and nothing is counted any more. A
+	/// function keeps its variants, which are tier-1 code for some of its calls as before. Returns what the functions
+	/// ran until now, for the caller to release outside its locks.
+	[[nodiscard]] std::vector<std::shared_ptr<const FunctionCode>> promoted() {
 		std::vector<std::shared_ptr<const FunctionCode>> superseded;
 		const std::lock_guard<std::mutex> lock(mutex);
 		for (auto& function : functions) {
-			if (function.code) {
-				superseded.push_back(std::move(function.code));
-				function.code.reset();
+			if (function.code && function.code->generic) {
+				std::shared_ptr<const FunctionCode> next;
+				if (!function.code->variants.empty()) {
+					auto variants = std::make_shared<FunctionCode>();
+					variants->variants = function.code->variants;
+					next = std::move(variants);
+				}
+				superseded.push_back(std::exchange(function.code, std::move(next)));
 			}
-			function.shape.store(0, std::memory_order_relaxed);
-			function.tier.store(tier, std::memory_order_relaxed);
-			if (tier == Tier::tier1) {
-				function.hot.store(true, std::memory_order_relaxed);
-				function.submitted.store(true, std::memory_order_relaxed);
-			}
+			function.tier.store(Tier::tier1, std::memory_order_relaxed);
+			function.hot.store(true, std::memory_order_relaxed);
+			function.submitted.store(true, std::memory_order_relaxed);
 		}
 		return superseded;
 	}

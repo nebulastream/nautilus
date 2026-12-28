@@ -64,7 +64,9 @@ public:
 	struct FunctionTarget {
 		std::shared_ptr<engine::details::FunctionTable> table;
 		engine::details::FunctionState* function = nullptr;
-		std::vector<engine::ArgumentConstraint> constraints;
+		/// What the variant requires of the arguments. The compile function of the job shares it and may take
+		/// constraints away that decide nothing (20 §5.2); a variant that is left with none is not installed.
+		std::shared_ptr<std::vector<engine::ArgumentConstraint>> constraints;
 		bool variant = false;
 	};
 

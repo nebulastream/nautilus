@@ -483,7 +483,8 @@ public:
 	 * promotion, the calls counted so far and its specialized variants.
 	 *
 	 * A module that is promoted only as a whole (a single-tier compile, the policy `eager`) answers with the tier
-	 * and the promotion of the module. Throws `std::invalid_argument` if the module counts its functions and has
+	 * and the promotion of the module, and so does a function that is promoted with its module (`promote()`, or the
+	 * only exported function of a module). Throws `std::invalid_argument` if the module counts its functions and has
 	 * none of this name.
 	 */
 	[[nodiscard]] FunctionStatus functionStatus(const std::string& name) const {
@@ -515,27 +516,36 @@ public:
 		const auto& state = state_->promotionState();
 		const std::lock_guard<std::mutex> lock(state.promotionMutex);
 		status.promotion = function->promotion;
-		if (status.promotion.state == PromotionState::none && status.tier == Tier::tier1) {
-			status.promotion = state.promotion; // promoted with the module
+		if (status.promotion.state == PromotionState::none) {
+			status.promotion = state.promotion; // promoted with the module, if at all
 		}
 		return status;
 	}
 
 	/**
-	 * @brief The statistics of the compiles that produced the code of the function @p name alone: that of its
-	 * promotion first, then one per specialized variant that is installed (`tiering.function`, `tiering.calls`,
-	 * `tiering.variant`). Empty while the function runs the code of its module, whose statistics are
-	 * `getStatistics()`.
+	 * @brief The statistics of the tier-1 compiles whose code the function @p name runs: that of its promotion first
+	 * (`tiering.function`, `tiering.calls`; or that of the module, if the function was promoted with it), then one
+	 * per specialized variant that is installed (`tiering.variant`). Empty while the function runs tier 0, whose
+	 * statistics are `getStatistics()`.
 	 */
 	[[nodiscard]] std::vector<std::shared_ptr<const compiler::CompilationStatistics>>
 	functionStatistics(const std::string& name) const {
 		std::vector<std::shared_ptr<const compiler::CompilationStatistics>> statistics;
 		const auto table = functionTable();
 		const auto* function = table ? table->find(name) : nullptr;
-		if (const auto code = function != nullptr ? table->codeOf(*function) : nullptr) {
-			if (code->generic) {
-				statistics.push_back(code->generic->getCompilationStatistics());
+		if (function == nullptr) {
+			return statistics;
+		}
+		const auto code = table->codeOf(*function);
+		if (code && code->generic) {
+			statistics.push_back(code->generic->getCompilationStatistics());
+		} else if (function->tier.load(std::memory_order_relaxed) == Tier::tier1) {
+			std::shared_lock<std::shared_mutex> lock(state_->mutex);
+			if (state_->executable) {
+				statistics.push_back(state_->executable->getCompilationStatistics());
 			}
+		}
+		if (code) {
 			for (const auto& variant : code->variants) {
 				statistics.push_back(variant.executable->getCompilationStatistics());
 			}

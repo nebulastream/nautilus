@@ -97,9 +97,18 @@ private:
 		const Ref a = mi.inst.a, b = mi.inst.b;
 		if (op == Op::Select) {
 			if (const auto condition = constantOf(a)) {
+				++report_.decisions;
 				return (*condition & 1) != 0 ? b : mi.inst.c;
 			}
 			return NONE;
+		}
+		if (op == Op::And || op == Op::Or) {
+			// one constant operand is enough: it is the result, or leaves the other operand
+			const auto x = constantOf(a), y = constantOf(b);
+			if (x.has_value() != y.has_value()) {
+				const bool absorbs = ((x ? *x : *y) & 1) == (op == Op::Or ? 1u : 0u);
+				return absorbs ? (x ? a : b) : (x ? b : a);
+			}
 		}
 		if (!isIntegral(type)) {
 			return NONE;
@@ -195,6 +204,7 @@ private:
 		term.inst = nir::Inst {static_cast<uint16_t>(Op::Br), static_cast<uint8_t>(TypeId::Void), 0, target, 0, 0};
 		term.list = WordList(list);
 		++report_.branches;
+		++report_.decisions;
 	}
 
 	void removeUnreachableBlocks() {

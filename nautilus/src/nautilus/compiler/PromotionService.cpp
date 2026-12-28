@@ -302,8 +302,11 @@ bool PromotionService::install(PromotionJob& job, std::unique_ptr<Executable> ex
 		// The code of one function: a new snapshot in the table, then the version, which makes every handle resolve
 		// again and the registry point the importers of the function at it (20 §4.3). The module's own executable
 		// stays what it is for the other functions.
+		if (job.target_.variant && (job.target_.constraints == nullptr || job.target_.constraints->empty())) {
+			return false; // nothing would tell the calls of the variant from the others
+		}
 		job.target_.table->install(*job.target_.function, std::move(executable),
-		                           job.target_.variant ? &job.target_.constraints : nullptr);
+		                           job.target_.variant ? job.target_.constraints.get() : nullptr);
 		const std::unique_lock<std::shared_mutex> lock(module->mutex);
 		module->version.fetch_add(1, std::memory_order_release);
 		return true;
@@ -315,7 +318,7 @@ bool PromotionService::install(PromotionJob& job, std::unique_ptr<Executable> ex
 		const std::unique_lock<std::shared_mutex> lock(module->mutex);
 		if (tier == engine::Tier::tier1 && module->functions) {
 			// the whole module is tier 1 now: what single functions were promoted to before goes
-			supersededFunctions = module->functions->reset(tier);
+			supersededFunctions = module->functions->promoted();
 		}
 		superseded = module->installExecutable(std::move(executable), tier);
 	}
