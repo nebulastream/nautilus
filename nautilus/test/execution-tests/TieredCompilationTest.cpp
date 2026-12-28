@@ -24,6 +24,9 @@ val<int32_t> tieredMultiply(val<int32_t> a, val<int32_t> b) {
 	return a * b;
 }
 
+// These tests are about a module that is promoted at once and as a whole, so they ask for the policy `eager`. The
+// default, `hot`, promotes function by function: FunctionTieringTest.cpp.
+
 /// Returns a pair of backend names suitable for tiered compilation (tier0, tier1).
 /// Returns empty strings if not enough backends available.
 std::pair<std::string, std::string> getTieredBackends() {
@@ -43,6 +46,7 @@ TEST_CASE("Tiered Compilation - Tier 0 Executes Correctly") {
 	}
 
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = tier0Backend;
 	config.tier1.backend = tier1Backend;
 
@@ -80,6 +84,7 @@ TEST_CASE("Tiered Compilation - Background Promotion Completes") {
 	}
 
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = tier0Backend;
 	config.tier1.backend = tier1Backend;
 
@@ -113,6 +118,7 @@ TEST_CASE("Tiered Compilation - Results Correct After Promotion") {
 	}
 
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = tier0Backend;
 	config.tier1.backend = tier1Backend;
 
@@ -150,6 +156,7 @@ TEST_CASE("Tiered Compilation - MLIR Tier 1 Generates Machine Code On The Promot
 	for (const int setting : {-1, 0, 1}) {
 		DYNAMIC_SECTION("mlir.eager_compilation " << (setting < 0 ? "unset" : setting == 1 ? "true" : "false")) {
 			TieredCompilationConfig config;
+			config.policy = PromotionPolicy::eager;
 			config.tier0.backend = "tbc";
 			config.tier1.backend = "mlir";
 			Options options;
@@ -199,6 +206,7 @@ TEST_CASE("Tiered Compilation - Custom Backend Per Tier") {
 	for (auto& [t0, t1] : combos) {
 		DYNAMIC_SECTION("tier0=" + t0 + " tier1=" + t1) {
 			TieredCompilationConfig config;
+			config.policy = PromotionPolicy::eager;
 			config.tier0.backend = t0;
 			config.tier1.backend = t1;
 
@@ -257,6 +265,7 @@ TEST_CASE("Tiered Compilation - Multiple Functions In Module") {
 	}
 
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = tier0Backend;
 	config.tier1.backend = tier1Backend;
 
@@ -298,6 +307,7 @@ TEST_CASE("Tiered Compilation - Single Tier Mode") {
 	// Single-tier mode: the compiler should compile directly with the
 	// high-performance tier-1 backend and perform no background promotion.
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = tier0Backend;
 	config.tier1.backend = tier1Backend;
 	config.backgroundPromotion = false;
@@ -361,6 +371,7 @@ TEST_CASE("Tiered Compilation - Interpreter Tier 0") {
 	// of the original callables) until the background tier-1 promotion swaps
 	// in its executable.
 	TieredCompilationConfig config;
+	config.policy = PromotionPolicy::eager;
 	config.tier0.backend = INTERPRETER_BACKEND;
 	config.tier1.backend = tier1Backend;
 

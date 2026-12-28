@@ -36,6 +36,22 @@ struct ModuleExplanation {
 		bool exported = false;
 	};
 
+	/// A function of the module as a unit of tiering (docs/plans/nautilus-0.4/20-function-tiering.md): what
+	/// `CompiledModule::functionStatus()` reports for it.
+	struct Tiering {
+		std::string name;
+		std::string tier;
+		/// The promotion of the function alone, with the message of a failed one.
+		std::string promotion;
+		std::string promotionError;
+		/// Calls through handles that were counted before the function was promoted.
+		uint64_t calls = 0;
+		/// What each installed variant requires of the arguments, as text: `#0 == 1`.
+		std::vector<std::string> variants;
+		/// Calls that no variant accepted.
+		uint64_t guardFailures = 0;
+	};
+
 	/// A GPU kernel that the module launches (the GPU plugin, docs/gpu.md).
 	struct Kernel {
 		std::string name;
@@ -71,6 +87,9 @@ struct ModuleExplanation {
 	/// are in the statistics, as far as the pipeline records them).
 	bool functionsAvailable = false;
 	std::vector<Function> functions;
+	/// The functions that are promoted one by one; empty for a module that is promoted only as a whole (a single-tier
+	/// compile, `engine.tiered.promotion=eager`).
+	std::vector<Tiering> tiering;
 	std::vector<std::string> importedModules;
 	std::vector<Kernel> kernels;
 	/// The statistics of the compile that produced the running executable; null when there is none.

@@ -676,6 +676,7 @@ TEST_CASE("Promotion Service - One Backend For Both Tiers Promotes Only For The 
 	Options options = licm ? withLicm() : Options();
 	options.setOption("engine.tier0.backend", name);
 	options.setOption("engine.tier1.backend", name);
+	options.setOption("engine.tiered.promotion", std::string("eager"));
 	NautilusEngine engine(options);
 	REQUIRE(engine.getNameOfBackend() == name);
 	auto module = engine.createModule();
@@ -736,6 +737,7 @@ TEST_CASE("Promotion Service - Tier 1 Waits For The Delay", "[promotion]") {
 		options.setOption("engine.tier1.backend", name1);
 		options.setOption("engine.tiered.promotionDelayMs", 50);
 		options.setOption("engine.tiered.optimizeTier0", false);
+		options.setOption("engine.tiered.promotion", std::string("eager"));
 		NautilusEngine engine(options);
 		auto module = engine.createModule();
 		module.registerFunction("loop", promotionLoop);
@@ -795,6 +797,7 @@ TEST_CASE("Promotion Service - The Tier Options Can Be Set Alone", "[promotion]"
 		const auto name = registerProbe(probe);
 		Options options;
 		options.setOption("engine.tier1.backend", name);
+		options.setOption("engine.tiered.promotion", std::string("eager"));
 		NautilusEngine engine(options);
 		REQUIRE(engine.getNameOfBackend().find(name) != std::string::npos);
 		auto module = engine.createModule();

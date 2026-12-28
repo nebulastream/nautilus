@@ -234,13 +234,39 @@ ModuleExplanation CompiledModule::explain() const {
 		report.importedModules = handle->importedModules();
 		module = handle->module();
 	}
+	// The functions as units of tiering: each has a tier, a count and variants of its own.
+	if (const auto table = functionTable(); table != nullptr) {
+		for (const auto& function : table->functions) {
+			const auto status = functionStatus(function.name);
+			ModuleExplanation::Tiering entry;
+			entry.name = function.name;
+			entry.tier = tierName(status.tier);
+			entry.promotion = promotionName(status.promotion.state);
+			entry.promotionError = status.promotion.error;
+			entry.calls = status.calls;
+			for (const auto& variant : status.variants) {
+				entry.variants.push_back(toString(variant.constraints));
+			}
+			entry.guardFailures = status.guardFailures;
+			report.tiering.push_back(std::move(entry));
+		}
+	}
+	const auto tierOf = [&report](const std::string& function) -> const std::string& {
+		for (const auto& entry : report.tiering) {
+			if (entry.name == function) {
+				return entry.tier;
+			}
+		}
+		return report.tier;
+	};
 	if (module != nullptr) {
 		report.functionsAvailable = true;
 		for (const auto& function : module->functions) {
 			ModuleExplanation::Function entry;
 			entry.name = std::string {module->name(function.nameId)};
-			entry.tier = report.tier;
-			entry.backend = report.backend;
+			entry.tier = tierOf(entry.name);
+			// a function that was promoted alone runs the backend of tier 1, whatever its module runs
+			entry.backend = entry.tier == report.tier ? report.backend : report.tiers.back().backend;
 			entry.blocks = function.blockCount;
 			entry.instructions = function.instCount;
 			entry.attributes = attributeNames(function.attrs);
@@ -280,6 +306,16 @@ std::string ModuleExplanation::toString() const {
 		}
 		out += fmt::format("function {}: {} blocks, {} instructions, {}{}, attributes [{}]\n", f.name, f.blocks,
 		                   f.instructions, f.tier, f.backend.empty() ? "" : " on " + f.backend, attributesText);
+	}
+	for (const auto& t : tiering) {
+		out += fmt::format("tiering {}: {}, {} calls counted, promotion {}{}\n", t.name, t.tier, t.calls, t.promotion,
+		                   t.promotionError.empty() ? "" : " (" + t.promotionError + ")");
+		for (const auto& variant : t.variants) {
+			out += fmt::format("  variant for {}\n", variant);
+		}
+		if (t.guardFailures != 0) {
+			out += fmt::format("  {} calls that no variant accepted\n", t.guardFailures);
+		}
 	}
 	for (const auto& k : kernels) {
 		out += fmt::format("kernel {}: on {}", k.name, k.device);
@@ -342,6 +378,21 @@ std::string ModuleExplanation::toJson() const {
 		out += fmt::format(",\"blocks\":{},\"instructions\":{},\"exported\":{},\"attributes\":", f.blocks,
 		                   f.instructions, f.exported ? "true" : "false");
 		appendJsonStrings(out, f.attributes);
+		out += '}';
+	}
+	out += "],\"tiering\":[";
+	for (size_t i = 0; i < tiering.size(); ++i) {
+		const auto& t = tiering[i];
+		out += i == 0 ? "{\"name\":" : ",{\"name\":";
+		appendJsonString(out, t.name);
+		out += ",\"tier\":";
+		appendJsonString(out, t.tier);
+		out += ",\"promotion\":{\"status\":";
+		appendJsonString(out, t.promotion);
+		out += ",\"error\":";
+		appendJsonString(out, t.promotionError);
+		out += fmt::format("}},\"calls\":{},\"guardFailures\":{},\"variants\":", t.calls, t.guardFailures);
+		appendJsonStrings(out, t.variants);
 		out += '}';
 	}
 	out += "],\"kernels\":[";

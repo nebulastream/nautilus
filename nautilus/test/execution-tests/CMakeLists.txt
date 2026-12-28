@@ -28,6 +28,7 @@ set(NAUTILUS_EXECUTION_TEST_SOURCES
         TracingDiagnosticsTest.cpp
         TracingFrontendTest.cpp
         PromotionServiceTest.cpp
+        FunctionTieringTest.cpp
         ArenaMemoryTest.cpp
         RegionTest.cpp
         RemovedOptionsTest.cpp
