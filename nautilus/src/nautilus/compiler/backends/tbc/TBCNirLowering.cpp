@@ -106,6 +106,7 @@ public:
 	void run() {
 		const uint32_t blockCount = static_cast<uint32_t>(blocks_.size());
 		blockLabel_.resize(blockCount);
+		labelPos_.reserve(blockCount + 8); // one per block, and those of the code that is moved out of line
 		for (uint32_t b = 0; b < blockCount; ++b) {
 			blockLabel_[b] = newLabel();
 		}
