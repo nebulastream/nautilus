@@ -47,6 +47,8 @@ public:
 			}
 			slot = (slot + 1) & mask_;
 		}
+		freeKey_ = key;
+		freeSlot_ = slot;
 		return nir::NONE;
 	}
 	/// @p key must have a tag.
@@ -73,11 +75,17 @@ private:
 		                   key.getStaticValueHash() * 0xC2B2AE3D27D4EB4Full;
 		return static_cast<size_t>(h ^ (h >> 29));
 	}
+	void setSlow(const Snapshot& key, uint32_t op);
 	void grow();
+	/// The key `find` did not have last and the free slot its probe ended at, where `set` puts it: an operation is
+	/// looked up right before it is recorded.
+	mutable Snapshot freeKey_;
+	mutable size_t freeSlot_ = 0;
 	/// Zero-filled, which is a free slot (epoch 0): obtained from `calloc`, so that a table no function fills costs a
 	/// page map instead of a constructor per entry.
 	Entry* table_ = nullptr;
 	size_t capacity_ = 0, mask_ = 0, size_ = 0;
+	size_t limit_ = 0; // of the size: at most 5/8 full
 	uint32_t epoch_ = 1;
 };
 
@@ -132,8 +140,8 @@ public:
 
 	// ---- the records ----------------------------------------------------------------------------------------
 
-	std::vector<nir::Inst> recs;
-	std::vector<RecordMeta> meta;
+	RecordTable<nir::Inst> recs;
+	RecordTable<RecordMeta> meta;
 	/// Where the current region changed: the id of the first record made in it, and the region. The regions of the
 	/// records follow from it (`regionOfRecord`), which costs nothing per record; a block can hold the code of several
 	/// regions after a seam collapses, so the region of a block alone cannot name the region of its instructions (D14).
@@ -311,6 +319,14 @@ private:
 	/// The same, but the end of an unfinished block is not an error: null.
 	[[nodiscard]] const nir::Inst* recordAhead();
 	uint32_t appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags);
+	/// `appendTo` if a table has no room for the record. Called last there, so that the common case is a leaf function.
+	__attribute__((noinline)) uint32_t appendGrowing(uint32_t block, const nir::Inst& inst, uint8_t flags);
+	/// Sets the capacity of the tables of the records, which are of one size.
+	void setRecordCapacity(size_t capacity) {
+		auto grownRecs = recs.copyWithCapacity(capacity);
+		meta = meta.copyWithCapacity(capacity);
+		recs = std::move(grownRecs); // neither changes if there is no memory
+	}
 	[[nodiscard]] bool isJump(uint32_t id) const {
 		return (meta[id].flags & RecJump) != 0;
 	}
@@ -319,34 +335,24 @@ private:
 // ---- what every recorded operation runs, inline in the tracer ----------------------------------------------------
 
 inline void TagMap::set(const Snapshot& key, uint32_t op) {
-	if ((size_ + 1) * 8 > capacity_ * 5) { // at most 5/8 full
-		grow();
+	auto& entry = table_[freeSlot_];
+	if (key != freeKey_ || entry.epoch == epoch_ || size_ >= limit_) [[unlikely]] {
+		return setSlow(key, op);
 	}
-	size_t slot = hashOf(key) & mask_;
-	while (table_[slot].epoch == epoch_) {
-		if (table_[slot].key == key) {
-			table_[slot].op = op;
-			return;
-		}
-		slot = (slot + 1) & mask_;
-	}
-	table_[slot].key = key;
-	table_[slot].op = op;
-	table_[slot].epoch = epoch_;
+	entry.key = key;
+	entry.op = op;
+	entry.epoch = epoch_;
 	++size_;
 }
 
 inline uint32_t FlatTrace::appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags) {
+	auto& ops = blocks[block].ops;
+	if (recs.size() == recs.capacity() || ops.size() == ops.capacity()) [[unlikely]] {
+		return appendGrowing(block, inst, flags);
+	}
 	const auto id = static_cast<uint32_t>(recs.size());
 	recs.push_back(inst);
 	meta.push_back(RecordMeta {0, Type::v, flags, block});
-	auto& ops = blocks[block].ops;
-	if (ops.size() == RecordList::INLINE_CAPACITY && ops.isInline() && !spareLists_.empty()) {
-		RecordList spare = std::move(spareLists_.back());
-		spareLists_.pop_back();
-		spare.append(ops.begin(), ops.end());
-		ops = std::move(spare);
-	}
 	ops.push_back(id);
 	return id;
 }
@@ -359,15 +365,16 @@ inline uint32_t FlatTrace::append(const nir::Inst& inst, uint8_t flags) {
 }
 
 inline void FlatTrace::markOperation(uint32_t first, const Snapshot* snapshot, TypedValueRef result) {
-	meta[first].flags |= RecGroup;
-	meta[first].result = result.ref;
-	meta[first].type = result.type;
+	auto& record = meta[first];
+	record.flags |= RecGroup;
+	record.result = result.ref;
+	record.type = result.type;
 	// a snapshot without a tag is the one of an operation recorded optimistically: it has no entry
 	if (snapshot != nullptr && snapshot->getTag() != nullptr) {
-		tags.set(*snapshot, first);
-		if (openCheckpoints_ > 0) {
+		if (openCheckpoints_ > 0) [[unlikely]] {
 			tagLog_.push_back(*snapshot);
 		}
+		tags.set(*snapshot, first);
 	}
 }
 

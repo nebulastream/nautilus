@@ -9,6 +9,9 @@ namespace nautilus::tracing::nirtrace {
 
 namespace {
 
+/// The capacity of the tables of the records of a thread's first trace.
+constexpr size_t INITIAL_RECORDS = 256;
+
 constexpr size_t roundUpToPowerOfTwo(size_t n) {
 	size_t p = 16;
 	while (p < n) {
@@ -22,13 +25,13 @@ constexpr size_t roundUpToPowerOfTwo(size_t n) {
 // ---- TagMap ------------------------------------------------------------------------------------------------------
 
 TagMap::TagMap(size_t expected) {
-	// kept at most 5/8 full
 	capacity_ = roundUpToPowerOfTwo(expected * 2);
 	table_ = static_cast<Entry*>(std::calloc(capacity_, sizeof(Entry)));
 	if (table_ == nullptr) {
 		throw std::bad_alloc();
 	}
 	mask_ = capacity_ - 1;
+	limit_ = capacity_ / 8 * 5;
 }
 
 TagMap::~TagMap() {
@@ -47,6 +50,7 @@ void TagMap::erase(const Snapshot& key) {
 		return;
 	}
 	--size_;
+	freeKey_ = {};
 	// shift back the entries of the probe sequence that would not be found past the hole
 	size_t next = hole;
 	for (;;) {
@@ -68,6 +72,7 @@ void TagMap::erase(const Snapshot& key) {
 void TagMap::grow() {
 	Entry* old = table_;
 	const size_t oldCapacity = capacity_;
+	freeKey_ = {}; // its slot is one of the old table
 	// fewer rehashes of the entries a long trace adds: four times up to 64 K slots, then twice
 	capacity_ *= capacity_ < 65536 ? 4 : 2;
 	table_ = static_cast<Entry*>(std::calloc(capacity_, sizeof(Entry)));
@@ -77,6 +82,7 @@ void TagMap::grow() {
 		throw std::bad_alloc();
 	}
 	mask_ = capacity_ - 1;
+	limit_ = capacity_ / 8 * 5;
 	for (size_t i = 0; i < oldCapacity; ++i) {
 		if (old[i].epoch == epoch_) {
 			size_t slot = hashOf(old[i].key) & mask_;
@@ -91,6 +97,7 @@ void TagMap::grow() {
 
 void TagMap::clear(size_t keepCapacity) {
 	size_ = 0;
+	freeKey_ = {};
 	if (capacity_ > keepCapacity) {
 		// one very large trace must not leave every later small one a table it never fills
 		std::free(table_);
@@ -100,6 +107,7 @@ void TagMap::clear(size_t keepCapacity) {
 			throw std::bad_alloc();
 		}
 		mask_ = capacity_ - 1;
+	limit_ = capacity_ / 8 * 5;
 		epoch_ = 1;
 		return;
 	}
@@ -110,11 +118,22 @@ void TagMap::clear(size_t keepCapacity) {
 	}
 }
 
+void TagMap::setSlow(const Snapshot& key, uint32_t op) {
+	if (size_ >= limit_) {
+		grow();
+	}
+	size_t slot = hashOf(key) & mask_;
+	while (table_[slot].epoch == epoch_ && table_[slot].key != key) {
+		slot = (slot + 1) & mask_;
+	}
+	size_ += table_[slot].epoch != epoch_ ? 1 : 0;
+	table_[slot] = Entry {key, op, epoch_};
+}
+
 // ---- FlatTrace ---------------------------------------------------------------------------------------------------
 
 FlatTrace::FlatTrace(nir::Module& module) : module_(&module) {
-	recs.reserve(256);
-	meta.reserve(256);
+	setRecordCapacity(INITIAL_RECORDS);
 	blocks.reserve(8);
 	// record 0 is "no value"
 	recs.push_back(nir::Inst {});
@@ -130,6 +149,24 @@ void FlatTrace::recycle(RecordList& ops) {
 	}
 }
 
+uint32_t FlatTrace::appendGrowing(uint32_t block, const nir::Inst& inst, uint8_t flags) {
+	const auto copy = inst; // may be a record
+	if (recs.size() == recs.capacity()) {
+		setRecordCapacity(recs.capacity() * 2);
+	}
+	auto& ops = blocks[block].ops;
+	if (ops.isInline() && !spareLists_.empty()) {
+		// the memory of a list that an earlier trace used
+		RecordList spare = std::move(spareLists_.back());
+		spareLists_.pop_back();
+		spare.append(ops.begin(), ops.end());
+		ops = std::move(spare);
+	} else {
+		ops.makeRoom();
+	}
+	return appendTo(block, copy, flags);
+}
+
 void FlatTrace::recycleBlocks() {
 	for (auto& block : blocks) {
 		recycle(block.ops);
@@ -141,15 +178,11 @@ void FlatTrace::reset(nir::Module& module) {
 	module_ = &module;
 	recycleBlocks();
 	// a trace that outgrew the usual size does not keep its tables
-	auto shrink = [](auto& v, size_t limit) {
-		v.clear();
-		if (v.capacity() > limit) {
-			v = {};
-			v.reserve(256);
-		}
-	};
-	shrink(recs, 1u << 20);
-	shrink(meta, 1u << 20);
+	recs.truncate(0);
+	meta.truncate(0);
+	if (recs.capacity() > (1u << 20)) {
+		setRecordCapacity(INITIAL_RECORDS);
+	}
 	regionLog.clear();
 	conds.clear();
 	allocas.clear();
@@ -169,6 +202,9 @@ void FlatTrace::reset(nir::Module& module) {
 }
 
 uint32_t FlatTrace::addParameter(const nir::Inst& inst, Type type) {
+	if (recs.size() == recs.capacity()) {
+		setRecordCapacity(recs.capacity() * 2);
+	}
 	const auto id = static_cast<uint32_t>(recs.size());
 	recs.push_back(inst);
 	meta.push_back(RecordMeta {id, type, 0});
@@ -420,8 +456,8 @@ void FlatTrace::rollback(const Checkpoint& cp) {
 		recycle(blocks.back().ops);
 		blocks.pop_back();
 	}
-	recs.resize(cp.records);
-	meta.resize(cp.records);
+	recs.truncate(cp.records);
+	meta.truncate(cp.records);
 	conds.resize(cp.conds);
 	allocas.resize(cp.allocas);
 	returns.resize(cp.returns);
