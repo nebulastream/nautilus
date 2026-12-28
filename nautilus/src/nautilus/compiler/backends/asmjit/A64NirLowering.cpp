@@ -1106,6 +1106,26 @@ private:
 				narrowResult(d, t);
 				return;
 			}
+			// by 2^k + 1 or 2^k - 1: an add or a subtraction of the shifted value, which is ready a cycle or two
+			// before a product and needs no register for the constant
+			if (const auto c = constOf(b); c.has_value() && constFolding_ && (*c & maskOf(ow)) == *c && *c > 2) {
+				const Gp av = view(gp(a), ow);
+				if (std::has_single_bit(*c - 1)) {
+					cc.add(dv, av, av, arm::lsl(static_cast<uint32_t>(std::countr_zero(*c - 1))));
+					++foldedImmediates_;
+					narrowResult(d, t);
+					return;
+				}
+				// (2^ow - 1 is -1: there is no shift by the width)
+				if (std::has_single_bit(*c + 1) && static_cast<unsigned>(std::countr_zero(*c + 1)) < ow) {
+					const Gp shifted = view(cc.newInt64(), ow);
+					cc.lsl(shifted, av, Imm(std::countr_zero(*c + 1)));
+					cc.sub(dv, shifted, av);
+					++foldedImmediates_;
+					narrowResult(d, t);
+					return;
+				}
+			}
 			cc.mul(dv, view(gp(a), ow), view(gp(b), ow));
 			narrowResult(d, t);
 			return;
