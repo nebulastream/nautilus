@@ -33,7 +33,8 @@ std::unique_ptr<compiler::JITCompiler> createCompiler(const engine::Options& opt
 /// What the caches of a compiler did so far.
 struct Counters {
 	uint64_t requests = 0;
-	/// The requests by where the module was found; the rest are misses.
+	/// The requests by where the module was found; the rest are misses. A structural hit is one of L2, in the directory
+	/// or, with `engine.cache.relink`, in memory.
 	uint64_t memoryHits = 0;
 	uint64_t semanticHits = 0;
 	uint64_t structuralHits = 0;
@@ -44,7 +45,8 @@ struct Counters {
 	uint64_t payloadsStored = 0;
 	/// Entries that could not be written. They are written in the background: `waitForStores` first.
 	uint64_t storeFailures = 0;
-	/// Entries that were removed from the memory cache to keep its bounds.
+	/// Entries that were removed from the memory cache to keep its bounds: shared modules (L0) and kept code
+	/// (`engine.cache.relink`).
 	uint64_t memoryEvictions = 0;
 };
 
