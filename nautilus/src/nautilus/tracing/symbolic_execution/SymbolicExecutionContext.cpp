@@ -1,6 +1,7 @@
 
 #include "SymbolicExecutionContext.hpp"
 #include <cassert>
+#include <iterator>
 
 namespace nautilus::tracing {
 
@@ -11,7 +12,7 @@ SymbolicExecutionContext::SymbolicExecutionContext(size_t expectedTags) {
 void SymbolicExecutionContext::reset() {
 	// clear() keeps the bucket array, which is the point of pooling scopes.
 	tagMap.clear();
-	decidedPaths.clear();
+	heldBackPaths.clear();
 	inflightExecutionPaths.clear();
 	currentExecutionPath = SymbolicExecutionPath();
 	currentMode = MODE::RECORD;
@@ -57,25 +58,21 @@ RecordResult SymbolicExecutionContext::record(const Snapshot& tag) {
 	return {false, true};
 }
 
-RecordResult SymbolicExecutionContext::decide(const Snapshot& tag, bool direction) {
+HeldBackPath SymbolicExecutionContext::decide(const Snapshot& tag, bool direction) {
 	assert(getCurrentMode() == MODE::RECORD);
 	tagMap.insert_or_assign(tag, SymbolicExecutionContext::TagState::Decided);
 	currentExecutionPath.append(direction);
 	currentExecutionPath.setFinalTag(tag);
-	decidedPaths.insert_or_assign(tag, currentExecutionPath);
-	return {direction, false};
+	heldBackPaths.emplace_back(currentExecutionPath);
+	return std::prev(heldBackPaths.end());
 }
 
-void SymbolicExecutionContext::takeBack(const Snapshot& tag) {
-	auto decided = decidedPaths.find(tag);
-	if (decided == decidedPaths.end()) {
-		return;
-	}
-	const bool direction = decided->second.getPath().back();
-	tagMap.insert_or_assign(tag, direction ? SymbolicExecutionContext::TagState::FirstVisit
-	                                       : SymbolicExecutionContext::TagState::FirstVisitFalse);
-	inflightExecutionPaths.emplace_back(std::move(decided->second));
-	decidedPaths.erase(decided);
+void SymbolicExecutionContext::takeBack(HeldBackPath path) {
+	const bool direction = path->getPath().back();
+	tagMap.insert_or_assign(path->getFinalTag(), direction ? SymbolicExecutionContext::TagState::FirstVisit
+	                                                       : SymbolicExecutionContext::TagState::FirstVisitFalse);
+	// Moves the list node, so that a decision that is taken back costs no more than a branch that was recorded.
+	inflightExecutionPaths.splice(inflightExecutionPaths.end(), heldBackPaths, path);
 }
 
 RecordResult SymbolicExecutionContext::follow() {

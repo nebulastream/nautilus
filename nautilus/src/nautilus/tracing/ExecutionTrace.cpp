@@ -106,7 +106,8 @@ std::vector<std::string> TraceModule::getFunctionNames() const {
 	return names;
 }
 
-ExecutionTrace::ExecutionTrace(Arena& arena) : arena(&arena), currentBlockIndex(0), currentOperationIndex(0), blocks() {
+ExecutionTrace::ExecutionTrace(Arena& arena)
+    : arena(&arena), currentBlockIndex(0), currentOperationIndex(0), blocks(), constantBranches(arena) {
 	// A typical short trace has only a handful of blocks; reserving a small
 	// initial capacity eliminates the first few reallocations of the pointer
 	// vector in the tracing hot path.
@@ -401,18 +402,18 @@ void renameBlockTargets(TraceOperation& operation, Rename&& rename) {
 
 } // namespace
 
-void ExecutionTrace::foldDecidedBranches() {
-	if (constantBranches.getDecisions().empty()) {
+void ExecutionTrace::foldRemainingDecisions() {
+	// Often every decision was taken back, as in a loop over a constant bound: find that out before anything is
+	// set up.
+	const auto decisions = constantBranches.getDecisions();
+	if (std::ranges::all_of(decisions, [](const auto& decision) { return decision.takenBack; })) {
 		return;
 	}
 	std::unordered_map<const TraceOperation*, bool> directions;
-	for (const auto& decision : constantBranches.getDecisions()) {
+	for (const auto& decision : decisions) {
 		if (!decision.takenBack) {
 			directions.emplace(decision.branch, decision.direction);
 		}
-	}
-	if (directions.empty()) {
-		return;
 	}
 	for (auto* block : blocks) {
 		// A block that was dropped below, as the direction of an earlier branch that was never explored.

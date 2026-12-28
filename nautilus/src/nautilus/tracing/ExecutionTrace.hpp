@@ -390,7 +390,12 @@ public:
 	 * Only valid once tracing is complete, and followed by collapseRegionSeams(), which
 	 * splices the jumps out and drops the blocks that were never entered.
 	 */
-	void foldDecidedBranches();
+	void foldDecidedBranches() {
+		// Almost every trace has no decided branch, so that case stays inline.
+		if (constantBranches.getDecisionCount() != 0) {
+			foldRemainingDecisions();
+		}
+	}
 
 	/**
 	 * @brief Sets the region every operation recorded from now on belongs to, and
@@ -447,6 +452,8 @@ public:
 	RegionIndex currentRegion = NO_REGION;
 
 	/// The constants of this trace and the branches decided from them (`engine.foldConstantBranches`).
+	void foldRemainingDecisions();
+
 	ConstantBranches constantBranches;
 
 	/// Whether foldDecidedBranches() left jumps and unreachable blocks for collapseRegionSeams() to remove.

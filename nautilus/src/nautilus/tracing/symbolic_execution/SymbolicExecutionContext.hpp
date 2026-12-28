@@ -82,15 +82,15 @@ public:
 	 * Only @p direction is explored; the path to the other one is kept back until takeBack().
 	 * @param tag The snapshot tag for this branch
 	 * @param direction The direction to take
-	 * @return RecordResult with @p direction as the branch direction
+	 * @return The path that is kept back
 	 */
-	RecordResult decide(const Snapshot& tag, bool direction);
+	HeldBackPath decide(const Snapshot& tag, bool direction);
 
 	/**
-	 * @brief Takes the decision recorded for @p tag back: the direction that was not explored is queued like that of
-	 * any other branch.
+	 * @brief Takes the decision that kept @p path back back: the direction that was not explored is queued like
+	 * that of any other branch.
 	 */
-	void takeBack(const Snapshot& tag);
+	void takeBack(HeldBackPath path);
 
 private:
 	friend TraceContext;
@@ -114,8 +114,8 @@ private:
 		Decided
 	};
 	std::unordered_map<Snapshot, TagState> tagMap;
-	/// The paths to the decided branches, which takeBack() queues.
-	std::unordered_map<Snapshot, SymbolicExecutionPath> decidedPaths;
+	/// The paths to the decided branches, which takeBack() moves to inflightExecutionPaths.
+	std::list<SymbolicExecutionPath> heldBackPaths;
 	std::list<SymbolicExecutionPath> inflightExecutionPaths;
 	MODE currentMode = MODE::RECORD;
 	SymbolicExecutionPath currentExecutionPath = SymbolicExecutionPath();

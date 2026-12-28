@@ -1,7 +1,10 @@
 #include "ConstantBranches.hpp"
 #include "nautilus/exceptions/RuntimeException.hpp"
 #include "symbolic_execution/SymbolicExecutionContext.hpp"
+#include <cstring>
 #include <limits>
+#include <memory>
+#include <new>
 #include <type_traits>
 
 namespace nautilus::tracing {
@@ -10,6 +13,12 @@ namespace {
 
 /// A condition computed from more values than this is not evaluated.
 constexpr size_t MAX_SUPPORT = 64;
+
+constexpr uint32_t INITIAL_VALUES = 64;
+constexpr uint32_t INITIAL_DECISIONS = 8;
+
+// Decisions and the table of values live in the arena and are never destroyed.
+static_assert(std::is_trivially_destructible_v<ConstantBranches::Decision>);
 
 /// Integers and bools are evaluated. Floating-point values and pointers are not: the IR passes that fold constants
 /// leave pointers alone as well (ConstantFoldingAndCopyPropagationPass).
@@ -169,26 +178,39 @@ std::optional<ConstantValue> evaluateBinary(Op op, Type resultType, const Consta
 
 } // namespace
 
-void ConstantBranches::define(ValueRef ref, const TraceOperation* definition) {
-	if (ref >= definitions.size()) {
-		definitions.resize(static_cast<size_t>(ref) * 2 + 16, nullptr);
-		assigned.resize(definitions.size(), 0);
+void ConstantBranches::growValues(ValueRef ref) {
+	auto capacity = valueCapacity == 0 ? INITIAL_VALUES : valueCapacity * 2;
+	while (capacity <= ref) {
+		capacity *= 2;
 	}
-	definitions[ref] = definition;
+	auto* grown = static_cast<Value*>(arena->allocate(sizeof(Value) * capacity, alignof(Value)));
+	if (valueCapacity != 0) {
+		std::memcpy(grown, values, sizeof(Value) * valueCapacity);
+	}
+	// A value nothing is known about is all zero.
+	std::memset(static_cast<void*>(grown + valueCapacity), 0, sizeof(Value) * (capacity - valueCapacity));
+	values = grown;
+	valueCapacity = capacity;
 }
 
 std::optional<ConstantValue> ConstantBranches::evaluate(ValueRef ref, std::vector<ValueRef>& support) const {
-	if (support.size() >= MAX_SUPPORT || ref >= definitions.size()) {
+	if (ref >= valueCapacity || support.size() >= MAX_SUPPORT) {
 		return std::nullopt;
 	}
-	const auto* definition = definitions[ref];
-	if (definition == nullptr || assigned[ref] != 0) {
+	const auto* definition = values[ref].definition;
+	if (definition == nullptr) {
 		return std::nullopt;
 	}
 	support.push_back(ref);
 	const auto operand = [&](size_t index) -> std::optional<ConstantValue> {
 		const auto* input = std::get_if<TypedValueRef>(&definition->input[index]);
 		return input != nullptr ? evaluate(input->ref, support) : std::nullopt;
+	};
+	// Whether an operand can be a constant at all. Most conditions compare with a value that is not one, and
+	// are turned down here before anything is evaluated.
+	const auto isDefined = [&](size_t index) {
+		const auto* input = std::get_if<TypedValueRef>(&definition->input[index]);
+		return input != nullptr && input->ref < valueCapacity && values[input->ref].definition != nullptr;
 	};
 	switch (definition->op) {
 	case CONST: {
@@ -249,6 +271,9 @@ std::optional<ConstantValue> ConstantBranches::evaluate(ValueRef ref, std::vecto
 	case BAND:
 	case BOR:
 	case BXOR: {
+		if (!isDefined(0) || !isDefined(1)) {
+			return std::nullopt;
+		}
 		const auto left = operand(0);
 		if (!left) {
 			return std::nullopt;
@@ -264,27 +289,37 @@ std::optional<ConstantValue> ConstantBranches::evaluate(ValueRef ref, std::vecto
 	}
 }
 
-void ConstantBranches::decide(const TraceOperation* branch, bool direction, const Snapshot& tag,
-                              SymbolicExecutionContext& explorer, const std::vector<ValueRef>& support) {
-	const auto index = static_cast<uint32_t>(decisions.size());
-	decisions.push_back(Decision {branch, direction, tag, &explorer});
+void ConstantBranches::decide(const TraceOperation* branch, bool direction, SymbolicExecutionContext& explorer,
+                              HeldBackPath heldBack, const std::vector<ValueRef>& support) {
+	if (decisionCount == decisionCapacity) {
+		const auto capacity = decisionCapacity == 0 ? INITIAL_DECISIONS : decisionCapacity * 2;
+		auto* grown = static_cast<Decision*>(arena->allocate(sizeof(Decision) * capacity, alignof(Decision)));
+		std::uninitialized_copy_n(decisions, decisionCount, grown);
+		decisions = grown;
+		decisionCapacity = capacity;
+	}
+	const auto index = decisionCount++;
+	::new (&decisions[index]) Decision {branch, &explorer, heldBack, direction, false};
 	for (const auto ref : support) {
-		dependents[ref].push_back(index);
+		// evaluate() only reports values that have a definition, so every one of them has an entry.
+		auto& value = values[ref];
+		value.watchers = arena->createUnmanaged<Watcher>(Watcher {index, value.watchers});
 	}
 }
 
-void ConstantBranches::assign(ValueRef ref) {
-	if (ref >= assigned.size() || assigned[ref] != 0) {
-		// A value without a recorded definition is not a constant to begin with.
-		return;
+void ConstantBranches::takeBack(Value& value) {
+	// The list holds the latest decision first. The decisions are taken back in the order they were taken in, so
+	// that the directions they kept back are explored in the order the branches were met.
+	Watcher* watcher = nullptr;
+	for (auto* latest = value.watchers; latest != nullptr;) {
+		auto* earlier = latest->next;
+		latest->next = watcher;
+		watcher = latest;
+		latest = earlier;
 	}
-	assigned[ref] = 1;
-	const auto found = dependents.find(ref);
-	if (found == dependents.end()) {
-		return;
-	}
-	for (const auto index : found->second) {
-		auto& decision = decisions[index];
+	value.watchers = nullptr;
+	for (; watcher != nullptr; watcher = watcher->next) {
+		auto& decision = decisions[watcher->decision];
 		if (decision.takenBack) {
 			continue;
 		}
@@ -293,17 +328,8 @@ void ConstantBranches::assign(ValueRef ref) {
 			    "Invalid trace: a branch was folded on a constant (engine.foldConstantBranches) that "
 			    "is assigned after the scope it was folded in was completely traced.");
 		}
-		decision.explorer->takeBack(decision.tag);
+		decision.explorer->takeBack(decision.heldBack);
 		decision.takenBack = true;
-	}
-	dependents.erase(found);
-}
-
-void ConstantBranches::seal(const SymbolicExecutionContext& explorer) {
-	for (auto& decision : decisions) {
-		if (decision.explorer == &explorer) {
-			decision.explorer = nullptr;
-		}
 	}
 }
 

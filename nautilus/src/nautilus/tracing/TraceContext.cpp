@@ -32,12 +32,15 @@ static const std::string FOLD_CONSTANT_BRANCHES_OPTION = "engine.foldConstantBra
 TraceState::TraceState(TagRecorder& tr, ExecutionTrace& et, SymbolicExecutionContext& sec, const engine::Options& opts)
     : tagRecorder(tr), executionTrace(et), symbolicExecutionContext(sec), options(opts),
       normalizeFunctionNames(opts.getOptionOrDefault("engine.normalizeFunctionNames", false)),
-      recordCopySites(opts.getOptionOrDefault("dump.copySites", false)),
-      foldConstantBranches(opts.getOptionOrDefault(FOLD_CONSTANT_BRANCHES_OPTION, false)) {
+      recordCopySites(opts.getOptionOrDefault("dump.copySites", false)) {
 	// TraceState only holds references - the actual objects are stack-allocated in trace()
 	// The val<T> layer asks for this on every pointer offset, so it is kept in a thread-local, not looked up here.
 	setFoldStaticConstants(opts.getOptionOrDefault("engine.foldStaticConstants", true));
-	et.constantBranches.enabled = foldConstantBranches;
+	if (!et.constantBranches.configured) {
+		et.constantBranches.enabled = opts.getOptionOrDefault(FOLD_CONSTANT_BRANCHES_OPTION, false);
+		et.constantBranches.configured = true;
+	}
+	foldConstantBranches = et.constantBranches.enabled;
 }
 
 TraceContext* TraceContext::initialize(TagRecorder& tagRecorder, ExecutionTrace& executionTrace,
@@ -551,19 +554,20 @@ bool TraceContext::traceBool(const TypedValueRef& value, const double probabilit
 		auto tag = recordSnapshot();
 		if (state->executionTrace.checkTag(tag)) {
 			state->executionTrace.addCmpOperation(tag, value, probability);
-			RecordResult recordResult;
 			if (const auto direction = state->foldConstantBranches ? constantDirection(value) : std::nullopt) {
 				// The condition is a constant so far: explore the direction it selects, and the other one only
 				// if a value it was computed from turns out to be assigned (see ConstantBranches).
 				auto& trace = state->executionTrace;
-				trace.constantBranches.decide(trace.getCurrentBlock().operations.back(), *direction, tag,
-				                              state->symbolicExecutionContext, constantSupport_);
-				recordResult = state->symbolicExecutionContext.decide(tag, *direction);
+				auto& explorer = state->symbolicExecutionContext;
+				trace.constantBranches.decide(trace.getCurrentBlock().operations.back(), *direction, explorer,
+				                              explorer.decide(tag, *direction), constantSupport_);
+				result = *direction;
+				shouldTerminate = false;
 			} else {
-				recordResult = state->symbolicExecutionContext.record(tag);
+				auto recordResult = state->symbolicExecutionContext.record(tag);
+				result = recordResult.branchDirection;
+				shouldTerminate = recordResult.shouldTerminate;
 			}
-			result = recordResult.branchDirection;
-			shouldTerminate = recordResult.shouldTerminate;
 		} else {
 			// Control flow merge/loop detected. Enter passive mode.
 			paused_ = true;
@@ -771,6 +775,7 @@ void TraceContext::traceRegion(std::function<void()>& regionFunction, const Regi
 	    reinterpret_cast<TagAddress>(__builtin_return_address(0)), trace.getArena());
 	auto& child = acquireChildScope();
 	child.initRegionScope(*this, entry, exit, recorder, attributes);
+	const auto firstDecision = trace.constantBranches.getDecisionCount();
 
 	// The region's attributes are metadata on the enclosing trace, not an operation in it:
 	// recorded once, here, against the blocks that bound the body about to be traced.
@@ -791,7 +796,7 @@ void TraceContext::traceRegion(std::function<void()>& regionFunction, const Regi
 	setActiveTracer(this);
 	trace.setCurrentRegion(enclosingRegion);
 	// The body is completely explored, so the branches it decided from constants stay decided.
-	trace.constantBranches.seal(child.state->symbolicExecutionContext);
+	trace.constantBranches.seal(firstDecision);
 
 	// The body may have released or re-keyed destructors this scope registered (a
 	// move-assignment between two vals declared outside the region does both), and it
