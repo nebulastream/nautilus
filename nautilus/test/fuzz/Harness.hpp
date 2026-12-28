@@ -256,11 +256,31 @@ inline engine::NautilusEngine makeEngine(const std::string& backend, const Optio
 	return engine::NautilusEngine(makeOptions(backend, tweak));
 }
 
-/// Whether the native oracle threw for the input being checked (edge-arithmetic mode only, see Types.hpp): every peer
-/// then has to throw `ArithmeticException`. Set by oracleResult, read by runAcrossSwap.
-inline bool& oracleThrew() {
-	static thread_local bool threw = false;
-	return threw;
+/// What the native oracle threw for the input being checked, if anything; every peer then has to throw the same.
+enum class OracleThrow {
+	Nothing,
+	Arithmetic, // `ArithmeticException`, in the edge-arithmetic mode only (Types.hpp)
+	Callee      // `CalleeException`, from Kind::CallMayThrow
+};
+
+/// Set by oracleResult, read by runAgainstOracle.
+inline OracleThrow& oracleThrow() {
+	static thread_local OracleThrow thrown = OracleThrow::Nothing;
+	return thrown;
+}
+inline bool oracleThrew() {
+	return oracleThrow() != OracleThrow::Nothing;
+}
+/// The type of that exception as the playground prints it (tools/playground/runner/tool.cpp), or null.
+inline const char* oracleThrowName() {
+	switch (oracleThrow()) {
+	case OracleThrow::Arithmetic:
+		return "ArithmeticException";
+	case OracleThrow::Callee:
+		return "nautilus::fuzz::CalleeException";
+	default:
+		return nullptr;
+	}
 }
 
 /// The number of inputs for which the oracle threw, so that a driver can report that the mode reaches them.
@@ -269,23 +289,25 @@ inline uint64_t& oracleThrowCount() {
 	return count;
 }
 
-/// Runs the native oracle. In the edge-arithmetic mode a division that D10 makes throw ends it: the value returned
-/// is then unused, and oracleThrew() says so.
+/// Runs the native oracle. An exception ends it: the value returned is then T(), and oracleThrow() says which one it
+/// was. What the program had stored by then is in the buffer, and the harness compares it.
 template <typename Eval>
 auto oracleResult(Eval&& eval) -> decltype(eval()) {
-	oracleThrew() = false;
+	oracleThrow() = OracleThrow::Nothing;
 	try {
 		return eval();
 	} catch (const OracleArithmeticException&) {
-		oracleThrew() = true;
-		++oracleThrowCount();
-		return {};
+		oracleThrow() = OracleThrow::Arithmetic;
+	} catch (const CalleeException&) {
+		oracleThrow() = OracleThrow::Callee;
 	}
+	++oracleThrowCount();
+	return {};
 }
 
-/// Runs a kernel with @p run and checks the result with @p check. Where the oracle threw, the kernel has to throw
-/// `ArithmeticException` instead of returning: a kernel that returns is reported through the exception path of the
-/// caller, like one that throws where the oracle has a value.
+/// Runs a kernel with @p run and checks the result with @p check. Where the oracle threw, the kernel has to throw the
+/// same instead of returning, with the same stores done: a kernel that returns is reported through the exception path
+/// of the caller, like one that throws something else, or where the oracle has a value.
 template <typename Run, typename Check>
 void runAgainstOracle(Run&& run, Check&& check) {
 	if (!oracleThrew()) {
@@ -296,9 +318,19 @@ void runAgainstOracle(Run&& run, Check&& check) {
 	try {
 		run();
 	} catch (const ArithmeticException&) {
+		if (oracleThrow() != OracleThrow::Arithmetic) {
+			throw;
+		}
+		check();
+		return;
+	} catch (const CalleeException&) {
+		if (oracleThrow() != OracleThrow::Callee) {
+			throw;
+		}
+		check();
 		return;
 	}
-	throw std::runtime_error("the oracle expects an ArithmeticException (D10), the kernel returned a value");
+	throw std::runtime_error(std::string("the oracle throws ") + oracleThrowName() + ", the kernel returned a value");
 }
 
 /// runAgainstOracle, and for a config that promotes once more after the promotion, so a miscompile of tier 1 or a
@@ -737,7 +769,7 @@ std::vector<Finding> checkOneArity(ByteReader& reader, bool extended) {
 				TracedArgs<T, static_cast<std::size_t>(N)> traced {a...};
 				return evalNautilus<T>(ast, mem, traced, &outlined);
 			};
-			captureReproducer(cfg, kernel, initialMemory, std::tuple_cat(args), expected, oracleThrew());
+			captureReproducer(cfg, kernel, initialMemory, std::tuple_cat(args), expected, oracleThrowName());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			T got {};
@@ -824,7 +856,7 @@ std::vector<Finding> checkOneMixed(ByteReader& reader, bool extended) {
 				return evalNautilus<T>(ast, mem, traced, &outlined);
 			};
 			captureReproducer(cfg, kernel, initialMemory, std::tuple(secondaryRaw, arg1, arg2), expected,
-			                  oracleThrew());
+			                  oracleThrowName());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			T got {};
@@ -896,7 +928,7 @@ std::vector<Finding> checkOneNarrowReturn(ByteReader& reader, bool extended) {
 				TracedValue<T> result = evalNautilus<T>(ast, mem, traced, &outlined);
 				return convertClampedTraced<T, NarrowReturnType>(result);
 			};
-			captureReproducer(cfg, kernel, initialMemory, std::tuple_cat(args), expected, oracleThrew());
+			captureReproducer(cfg, kernel, initialMemory, std::tuple_cat(args), expected, oracleThrowName());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			NarrowReturnType got {};
@@ -947,7 +979,9 @@ std::vector<Finding> checkOneVoidReturn(ByteReader& reader, bool extended) {
 	std::array<T, BUFFER_ELEMS> memory = initialMemory;
 
 	const T rootValue = oracleResult([&] { return evalNative<T>(ast, args, memory); });
-	memory[0] = rootValue;
+	if (!oracleThrew()) {
+		memory[0] = rootValue;
+	}
 	const std::array<T, BUFFER_ELEMS> expectedMemory = memory;
 
 	const std::string program = toString<T>(ast);
@@ -973,7 +1007,7 @@ std::vector<Finding> checkOneVoidReturn(ByteReader& reader, bool extended) {
 				TracedValue<T> result = evalNautilus<T>(ast, mem, traced, &outlined);
 				*mem = result;
 			};
-			captureReproducer(cfg, kernel, initialMemory, std::tuple_cat(args), expectedMemory, oracleThrew());
+			captureReproducer(cfg, kernel, initialMemory, std::tuple_cat(args), expectedMemory, oracleThrowName());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			const auto run = [&](const auto& fn) {
@@ -1103,7 +1137,7 @@ std::vector<Finding> checkOneEnum(ByteReader& reader, bool extended) {
 				    val<E> result = evalNautilusEnum<E, Element>(ast, mem, traced);
 				    return static_cast<val<Underlying>>(result);
 			    };
-			captureReproducer(cfg, kernel, initialUnderlying, std::tuple_cat(args), expected, oracleThrew());
+			captureReproducer(cfg, kernel, initialUnderlying, std::tuple_cat(args), expected, oracleThrowName());
 			auto compiled = engine.registerFunction(kernel);
 			countOptimizations(cfg, compiled);
 			E got {};
