@@ -224,6 +224,8 @@ struct TraceState {
 	bool normalizeFunctionNames;
 	/// `dump.copySites`: remember where each recorded copy was made (ExecutionTrace::copySites).
 	bool recordCopySites;
+	/// `engine.foldConstantBranches`: explore only the direction a constant condition selects (ConstantBranches).
+	bool foldConstantBranches;
 	std::unordered_map<void*, uint32_t> normalizedFunctionNameCache; // Maps function pointers to normalized indices
 	uint32_t nextNormalizedFunctionIndex = 0;                        // Counter for normalized function names
 
@@ -345,6 +347,9 @@ private:
 	template <typename OnCreation>
 	TypedValueRef& traceOperation(Op op, OnCreation&& onCreation);
 	Snapshot recordSnapshot();
+	/// The direction the branch on @p condition takes if the trace defines the condition as a constant so far and
+	/// this scope can still take the decision back, with the values it was computed from in constantSupport_.
+	std::optional<bool> constantDirection(const TypedValueRef& condition);
 	std::string formatStaticVars() const;
 	/// The normalized name ("runtimeFuncN") of the native callee @p fnptr when
 	/// `engine.normalizeFunctionNames` is set, empty otherwise. Indices follow the order
@@ -439,6 +444,10 @@ private:
 		/// Region scopes only: the block the enclosing scope resumes in.
 		uint32_t exitBlock = 0;
 
+		/// Region scopes only: the last value that existed when the region was entered. Every later one was
+		/// created by its body.
+		ValueRef lastOuterRef = 0;
+
 		/// Region scopes only: what the region() call site whose body this scope traces
 		/// said about itself -- its optional name and its source location (see
 		/// docs/region.md). Carried here so a body this scope has to reject can be
@@ -498,6 +507,9 @@ private:
 	// Persistent state - reset between trace iterations via resume()
 	std::vector<StaticVarHolder> staticVars;
 	AliveVariableHash aliveVars;
+
+	/// Scratch space of constantDirection().
+	std::vector<ValueRef> constantSupport_;
 
 	// Passive mode state
 	bool paused_ = false;

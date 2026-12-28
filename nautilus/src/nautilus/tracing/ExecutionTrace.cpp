@@ -226,6 +226,9 @@ TypedValueRef& ExecutionTrace::addOperationWithResult(Snapshot& snapshot, Op& op
 	    makeTraceOp(*arena, snapshot, operation, resultType, TypedValueRef(getNextValueRef(), resultType), inputs);
 	to->regionIndex = currentRegion;
 	operations.push_back(to);
+	if (constantBranches.enabled) {
+		constantBranches.define(to->resultRef.ref, to);
+	}
 
 	auto operationIdentifier = getNextOperationIdentifier();
 	addTag(snapshot, operationIdentifier);
@@ -398,19 +401,52 @@ void renameBlockTargets(TraceOperation& operation, Rename&& rename) {
 
 } // namespace
 
+void ExecutionTrace::foldDecidedBranches() {
+	std::unordered_map<const TraceOperation*, bool> directions;
+	for (const auto& decision : constantBranches.getDecisions()) {
+		if (!decision.takenBack) {
+			directions.emplace(decision.branch, decision.direction);
+		}
+	}
+	if (directions.empty()) {
+		return;
+	}
+	for (auto* block : blocks) {
+		// A block that was dropped below, as the direction of an earlier branch that was never explored.
+		if (block == nullptr || block->operations.empty() || block->operations.back()->op != Op::CMP) {
+			continue;
+		}
+		auto*& branch = block->operations.back();
+		const auto decided = directions.find(branch);
+		if (decided == directions.end()) {
+			continue;
+		}
+		auto* taken = std::get<BlockRef*>(branch->input[decided->second ? 1 : 2]);
+		auto* skipped = std::get<BlockRef*>(branch->input[decided->second ? 2 : 1]);
+		if (!getBlock(skipped->block).operations.empty()) {
+			throw RuntimeException(
+			    "Invalid trace: a branch that was folded on a constant has operations on both sides.");
+		}
+		blocks[skipped->block] = nullptr;
+		branch = makeTraceOp(*arena, Op::JMP, taken);
+		hasFoldedBranches = true;
+	}
+}
+
 void ExecutionTrace::collapseRegionSeams() {
-	if (regions.empty()) {
+	if (regions.empty() && !hasFoldedBranches) {
 		return;
 	}
 	const auto blockCount = static_cast<uint32_t>(blocks.size());
-	bool anyMerged = false;
+	// The blocks foldDecidedBranches() dropped are gone already and have to be renumbered away.
+	bool anyMerged = hasFoldedBranches;
 	// One pass in index order is enough: along a chain of seams (a region opened first
 	// thing in another region's body) every link is absorbed by whichever block its
 	// predecessor has become, whether that one was itself absorbed before or is only
 	// absorbed later.
 	for (uint32_t index = 1; index < blockCount; index++) {
 		auto* block = blocks[index];
-		if (block->predecessors.size() != 1) {
+		if (block == nullptr || block->predecessors.size() != 1) {
 			continue;
 		}
 		const auto predecessorIndex = block->predecessors.front();

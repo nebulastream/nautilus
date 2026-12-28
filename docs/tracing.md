@@ -157,6 +157,33 @@ The probability is a `double` in the range [0.0, 1.0], where 0.5 (the default) i
 
 Setting accurate probabilities can improve generated code quality by reducing branch misprediction penalties and enabling better instruction cache utilization. Inaccurate probabilities may produce suboptimal branch ordering.
 
+## Constant Branches
+
+A `val<T>` that is built from a literal is a constant, but the tracer does not treat it as one: converting a `val<bool>` to `bool` records a `CMP` and both directions are traced, also when the condition can only go one way. The dead direction is removed later, in the IR, by constant folding and constant branch folding. Nothing is wrong with the result, but the tracer has run the function once more for every such branch, and each constant branch inside a dead direction adds another run.
+
+With `engine.foldConstantBranches` (off by default) the tracer follows only the direction a constant condition takes:
+
+```cpp
+val<int32_t> scaled(val<int32_t> x) {
+    val<int32_t> mode = 3;
+    if (mode == 3) {     // constant: only this direction is traced
+        return x + 1;
+    }
+    return x * 2;        // never traced
+}
+```
+
+A `val<T>` is a variable, so a literal in its definition does not make it a constant: a loop counter starts as `val<int32_t> i = 0` and is assigned afterwards. The tracer therefore treats a value as a constant only as long as nothing assigns it:
+
+- A value is a constant when the trace defines it once -- as a literal, as a copy of a constant, or as an integer or boolean operation over constants -- and no traced path assigns it. Floating point and pointer values are never constants.
+- A constant condition is still recorded as a `CMP`, but only its direction is explored. The other one is kept back.
+- When a later traced path assigns a value the condition was computed from, the decision is taken back and the other direction is explored like that of any other branch. A loop over a constant bound, a flag that is cleared on some path and a variable that is assigned in an `if` are all traced as they are without the option.
+- The decisions that are left when tracing ends are folded: the `CMP` becomes a jump and the blocks are merged.
+
+Operations on constants are still recorded (`CONST`, `ADD`, ...); folding those is left to the IR passes. An assignment in a direction that is never explored does not count, so a variable that is only assigned in dead code stays a constant.
+
+Inside a [`region`](region.md) only values created in the region are considered, as the region is traced on its own, before the code that follows it.
+
 ## Debugging the Trace
 
 Nautilus provides extensive dump options for inspecting intermediate results at each stage of the compilation pipeline. These are set through `engine::Options` before creating the engine.

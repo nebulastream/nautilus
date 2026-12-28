@@ -11,6 +11,7 @@ SymbolicExecutionContext::SymbolicExecutionContext(size_t expectedTags) {
 void SymbolicExecutionContext::reset() {
 	// clear() keeps the bucket array, which is the point of pooling scopes.
 	tagMap.clear();
+	decidedPaths.clear();
 	inflightExecutionPaths.clear();
 	currentExecutionPath = SymbolicExecutionPath();
 	currentMode = MODE::RECORD;
@@ -42,12 +43,39 @@ RecordResult SymbolicExecutionContext::record(const Snapshot& tag) {
 		currentExecutionPath.append(false);
 		return {false, false};
 	};
-	case SymbolicExecutionContext::TagState::SecondVisit: {
-		// The tag is in SecondVisit state -> signal termination.
+	case SymbolicExecutionContext::TagState::FirstVisitFalse: {
+		foundTag->second = SymbolicExecutionContext::TagState::SecondVisit;
+		currentExecutionPath.append(true);
+		return {true, false};
+	};
+	case SymbolicExecutionContext::TagState::SecondVisit:
+	case SymbolicExecutionContext::TagState::Decided: {
+		// Both directions are accounted for -> signal termination.
 		return {false, true};
 	};
 	}
 	return {false, true};
+}
+
+RecordResult SymbolicExecutionContext::decide(const Snapshot& tag, bool direction) {
+	assert(getCurrentMode() == MODE::RECORD);
+	tagMap.insert_or_assign(tag, SymbolicExecutionContext::TagState::Decided);
+	currentExecutionPath.append(direction);
+	currentExecutionPath.setFinalTag(tag);
+	decidedPaths.insert_or_assign(tag, currentExecutionPath);
+	return {direction, false};
+}
+
+void SymbolicExecutionContext::takeBack(const Snapshot& tag) {
+	auto decided = decidedPaths.find(tag);
+	if (decided == decidedPaths.end()) {
+		return;
+	}
+	const bool direction = decided->second.getPath().back();
+	tagMap.insert_or_assign(tag, direction ? SymbolicExecutionContext::TagState::FirstVisit
+	                                       : SymbolicExecutionContext::TagState::FirstVisitFalse);
+	inflightExecutionPaths.emplace_back(std::move(decided->second));
+	decidedPaths.erase(decided);
 }
 
 RecordResult SymbolicExecutionContext::follow() {
@@ -79,9 +107,10 @@ bool SymbolicExecutionContext::shouldContinue() {
 		auto element = tagMap.find(trace.getFinalTag());
 		// NES_ASSERT(element != tagMap.end(), "the tag should exists at this
 		// point");
-		if (element->second == SymbolicExecutionContext::TagState::FirstVisit) {
+		if (element->second == SymbolicExecutionContext::TagState::FirstVisit ||
+		    element->second == SymbolicExecutionContext::TagState::FirstVisitFalse) {
 			return true;
-		} else if (element->second == SymbolicExecutionContext::TagState::SecondVisit) {
+		} else {
 			// the target tag of this path was already visited two times, so tracing
 			// can skip it. NES_DEBUG("Skip tag " << element->first);
 			inflightExecutionPaths.pop_front();
