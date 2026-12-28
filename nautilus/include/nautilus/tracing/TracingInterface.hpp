@@ -121,21 +121,22 @@ public:
 
 	/// Trace a call to a nested Nautilus function. Registers the function for later tracing.
 	virtual TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition,
-	                                         std::function<void()> fwrapper, Type resultType,
+	                                         const std::function<void()>& fwrapper, Type resultType,
 	                                         const std::vector<TypedValueRef>& arguments,
 	                                         FunctionAttributes fnAttrs) = 0;
 
 	/// Trace a potentially throwing call to a nested Nautilus function together with
 	/// the destructors that are live at this point in the traced function.
 	virtual TypedValueRef& traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-	                                                              std::function<void()> fwrapper, Type resultType,
+	                                                              const std::function<void()>& fwrapper,
+	                                                              Type resultType,
 	                                                              const std::vector<TypedValueRef>& arguments,
 	                                                              FunctionAttributes fnAttrs) = 0;
 
 	/// Get the address of a Nautilus function as a function pointer value.
 	/// Registers the function for later tracing and returns a ptr-typed value.
 	virtual TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
-	                                                std::function<void()> fwrapper) = 0;
+	                                                const std::function<void()>& fwrapper) = 0;
 
 	/// Trace a conditional branch. Returns the taken branch direction.
 	virtual bool traceBool(const TypedValueRef& value, double probability) = 0;

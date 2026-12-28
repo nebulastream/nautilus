@@ -1926,8 +1926,9 @@ TypedValueRef& NirTracer::recordIndirectCall(const Snapshot& tag, bool exception
 	return finish(first, tag, id, resultType);
 }
 
-uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
-                                          FunctionAttributes fnAttrs, bool takesAddress) {
+uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* definition,
+                                          const std::function<void()>& fwrapper, FunctionAttributes fnAttrs,
+                                          bool takesAddress) {
 	auto& session = *session_->sessionState_;
 	uint32_t index;
 	if (const auto it = session.registeredFunctions.find(definition); it != session.registeredFunctions.end()) {
@@ -1949,8 +1950,8 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
 		session.usedFunctionNames.insert(name);
 		index = session.indexOf(name);
 		session.registeredFunctions.emplace(definition, index);
-		session.functionsToTrace.push_back(compiler::CompilableFunction(
-		    name, std::move(fwrapper), definition->attributes(), definition, definition->location()));
+		session.functionsToTrace.push_back(
+		    compiler::CompilableFunction(name, fwrapper, definition->attributes(), definition, definition->location()));
 	}
 	// what every call of the function states is what the function may be assumed to guarantee; taking the address
 	// makes no promise
@@ -1959,13 +1960,13 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
 }
 
 TypedValueRef& NirTracer::traceNautilusCall(const NautilusFunctionDefinition* definition,
-                                            std::function<void()> fwrapper, Type resultType,
+                                            const std::function<void()>& fwrapper, Type resultType,
                                             const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), fnAttrs, false);
+	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
 	return traceOperation([&] { return operandsOf(arguments); },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
 		                      const auto first = state->trace.nextId();
@@ -1975,14 +1976,14 @@ TypedValueRef& NirTracer::traceNautilusCall(const NautilusFunctionDefinition* de
 }
 
 TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-                                                                 std::function<void()> fwrapper, Type resultType,
+                                                                 const std::function<void()>& fwrapper, Type resultType,
                                                                  const std::vector<TypedValueRef>& arguments,
                                                                  FunctionAttributes fnAttrs) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), fnAttrs, false);
+	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
 	return traceOperation([&] { return operandsOf(arguments); },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
 		                      const auto first = state->trace.nextId();
@@ -1992,12 +1993,12 @@ TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusF
 }
 
 TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
-                                                   std::function<void()> fwrapper) {
+                                                   const std::function<void()>& fwrapper) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), {}, true);
+	const auto function = nautilusFunctionIndex(definition, fwrapper, {}, true);
 	return traceOperation([] { return 0u; },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
 		                      const auto first = state->trace.nextId();

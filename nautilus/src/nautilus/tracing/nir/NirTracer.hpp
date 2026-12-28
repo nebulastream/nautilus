@@ -83,15 +83,15 @@ public:
 	                                                      const std::vector<TypedValueRef>& arguments,
 	                                                      FunctionAttributes fnAttrs,
 	                                                      void* captureFunc = nullptr) override;
-	TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
-	                                 Type resultType, const std::vector<TypedValueRef>& arguments,
-	                                 FunctionAttributes fnAttrs) override;
+	TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition,
+	                                 const std::function<void()>& fwrapper, Type resultType,
+	                                 const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) override;
 	TypedValueRef& traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-	                                                      std::function<void()> fwrapper, Type resultType,
+	                                                      const std::function<void()>& fwrapper, Type resultType,
 	                                                      const std::vector<TypedValueRef>& arguments,
 	                                                      FunctionAttributes fnAttrs) override;
 	TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
-	                                        std::function<void()> fwrapper) override;
+	                                        const std::function<void()>& fwrapper) override;
 	bool traceBool(const TypedValueRef& value, double probability) override;
 	void traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) override;
 	TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
@@ -239,7 +239,7 @@ private:
 	uint32_t pointerEntry(::nautilus::nir::PointerKind kind, std::string_view name);
 	uint32_t signatureOf(Type result, const std::vector<TypedValueRef>& arguments);
 	uint32_t cleanupList();
-	uint32_t nautilusFunctionIndex(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
+	uint32_t nautilusFunctionIndex(const NautilusFunctionDefinition* definition, const std::function<void()>& fwrapper,
 	                               FunctionAttributes fnAttrs, bool takesAddress);
 	const TypedValueRef& valueOf(const TypedValueRef& ref) const {
 		return ref;
