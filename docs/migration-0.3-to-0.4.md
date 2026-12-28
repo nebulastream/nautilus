@@ -16,6 +16,7 @@ plugin.
 | combines an array element with a value of a wider type (`ints[i] /= 1.5`) | expect the C++ result, see [Types of operators](#types-of-operators) |
 | sets `engine.backend=bc`, `ENABLE_BC_BACKEND` or a `bc.*` option | use `tbc` |
 | sets `engine.tiered.backgroundPromotion` | use `engine.tiered.promotion` |
+| waits for tier 1 after `compile()` (`waitForPromotion()`, a benchmark of optimized code) | functions are promoted when they are hot: set `engine.tiered.promotion=eager` or call `promote()` first, see [engine.md](engine.md#policy) |
 | parses trace or IR dumps | the text format is new, see [graphs.md](graphs.md) |
 | writes GPU kernels | on a host without a GPU, set `gpu.device=cpu`; the launch then runs the whole grid, not one thread; see [gpu.md, "Coming from 0.3"](gpu.md#coming-from-03) |
 | uses `val_base` | use `val_view` or `any_val`, see [Vals behind val_base](#vals-behind-val_base) |
@@ -117,7 +118,7 @@ To keep the narrow type, assign to it: `val<uint16_t> inverse = ~x;`.
 | 0.3 | 0.4 |
 |---|---|
 | `engine.Compilation` | `engine.compilation`; the old name still works |
-| `engine.tiered.backgroundPromotion=true` / `false` | `engine.tiered.promotion=eager` / `engine.backend=<tier-1 backend>`; the old name still works |
+| `engine.tiered.backgroundPromotion=true` / `false` | nothing (the default, which now promotes a function when it is hot; `engine.tiered.promotion=eager` promotes the module at once as 0.3 did) / `engine.backend=<tier-1 backend>`; the old name still works |
 | `engine.Blob.CacheDir`, `engine.Blob.CacheKey` | `engine.cache.directory`, `engine.cache.key` ([cache plugin](cache-plugin.md)); the old names still work |
 | `engine.backend=bc`, `bc.*` | `engine.backend=tbc`; `bc` fails with an error that says so |
 | `tbc.mode=interp` by default | `tbc.mode=auto`: `tbc` runs machine code where the build and the system support it; set `interp` to interpret always |
