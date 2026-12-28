@@ -67,17 +67,16 @@ inline size_t getStaticVarValue(const StaticVarHolder& holder) {
  * incrementally in O(1) time.
  *
  * Implementation details:
- * - Uses XOR-based hashing for O(1) incremental updates
- * - Each variable ID is mixed with a constant multiplier for better hash distribution
- * - The hash incorporates both variable identity (ID) and reference count
+ * - The hash is the sum of a mixed value for every reference, so that it covers both the ID and the number of
+ *   references and is updated in O(1) time, in any order
  * - Uses a growable vector indexed by id - no allocation on increment/decrement beyond
  *   the amortized growth needed to cover the highest id seen so far
  * - A separate alive-count is maintained so size() stays O(1) even though zero-count
  *   entries are not removed from the vector
  *
  * Performance characteristics:
- * - increment(): O(1) amortized - vector index + two XOR operations, two multiplications
- * - decrement(): O(1) - vector index + two XOR operations, two multiplications
+ * - increment(): O(1) amortized - vector index, mix() and an addition
+ * - decrement(): O(1) - vector index, mix() and a subtraction
  * - hash(): O(1) - returns cached value
  * - size(): O(1) - returns cached alive count
  *
@@ -87,6 +86,16 @@ inline size_t getStaticVarValue(const StaticVarHolder& holder) {
  */
 class AliveVariableHash {
 	static constexpr uint64_t HASH_MULTIPLIER = 0x9e3779b97f4a7c15; // Golden ratio constant for good mixing
+
+	/// What one reference to @p id adds to the hash. Two sets of references with the same hash are one state for the
+	/// tracer, which then merges paths that differ. So no step may be left out that keeps this from being linear: with
+	/// `id * constant` two references to 5 are one to 10.
+	static constexpr uint64_t mix(uint32_t id) {
+		uint64_t h = id * HASH_MULTIPLIER + 0xC2B2AE3D27D4EB4Full;
+		h ^= h >> 32;
+		h *= 0xC2B2AE3D27D4EB4Full;
+		return h ^ (h >> 29);
+	}
 
 	std::vector<uint32_t> counts;
 	// The entries from here on are zero: nothing incremented them since the last reset. The table itself keeps the size
@@ -113,22 +122,16 @@ public:
 	/**
 	 * @brief Increments the reference count for a variable and updates the hash.
 	 *
-	 * The hash is updated by XOR-ing out the old contribution ((id * HASH_MULTIPLIER) * old_count)
-	 * and XOR-ing in the new contribution ((id * HASH_MULTIPLIER) * new_count).
-	 *
 	 * @param id Variable identifier (32-bit value)
 	 */
 	inline void increment(uint32_t id) noexcept {
 		if (__builtin_expect(id >= top, 0)) {
 			raiseTop(id);
 		}
-		uint32_t& c = counts[id];
-		alive_hash ^= (id * HASH_MULTIPLIER) * c;
-		if (c == 0) {
+		alive_hash += mix(id);
+		if (counts[id]++ == 0) {
 			++aliveCount;
 		}
-		++c;
-		alive_hash ^= (id * HASH_MULTIPLIER) * c;
 	}
 
 	/**
@@ -139,15 +142,15 @@ public:
 		if (id >= counts.size() || counts[id] == 0) {
 			return false;
 		}
-		decrement(id);
+		alive_hash -= mix(id);
+		if (--counts[id] == 0) {
+			--aliveCount;
+		}
 		return true;
 	}
 
 	/**
 	 * @brief Decrements the reference count for a variable and updates the hash.
-	 *
-	 * The hash is updated by XOR-ing out the old contribution ((id * HASH_MULTIPLIER) * old_count)
-	 * and XOR-ing in the new contribution ((id * HASH_MULTIPLIER) * new_count).
 	 *
 	 * @param id Variable identifier (32-bit value), previously passed to increment()
 	 */
@@ -161,16 +164,7 @@ public:
 		// unconditionally refilling the vector; it no longer is, and the invariant that
 		// aliveCount equals the number of non-zero entries is what reset() and
 		// forEachAlive now rely on to stay O(1).
-		if (id >= counts.size() || counts[id] == 0) {
-			return;
-		}
-		uint32_t& c = counts[id];
-		alive_hash ^= (id * HASH_MULTIPLIER) * c;
-		--c;
-		alive_hash ^= (id * HASH_MULTIPLIER) * c;
-		if (c == 0) {
-			--aliveCount;
-		}
+		tryDecrement(id);
 	}
 
 	/**

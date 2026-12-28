@@ -1,4 +1,11 @@
 #include "ProgramTest.hpp"
+#include "nautilus/static.hpp"
+#include "nautilus/val_ptr.hpp"
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <utility>
 
 namespace nautilus::engine {
 
@@ -22,7 +29,72 @@ void ternary_double_jump_gh_95(val<int32_t*> x, val<int32_t*> y) {
 	val<int32_t> b {*y};
 	*x = (val<int32_t>) (a > b ? a : b);
 }
+
+struct Pair {
+	int32_t first, second;
+};
+
+/// Pointers that share one traced value, which is alive once per reference that a val holds.
+template <size_t N>
+struct Aliases {
+	explicit Aliases(val<Pair*>& p) : Aliases(p + 1, std::make_index_sequence<N> {}) {
+	}
+	template <size_t... I>
+	Aliases(const val<Pair*>& next, std::index_sequence<I...>)
+	    : pointers {val<Pair*>((static_cast<void>(I), nullptr),
+	                           ::nautilus::details::StateResolver<const val<Pair*>&>::getState(next))...} {
+	}
+	std::array<val<Pair*>, N> pointers;
+};
+
+// Regression: the hash of the values that are alive was linear, so that a value with two references looked like one
+// with twice its number and one reference. The arms of the `if` leave behind either, and were merged after it: the path
+// that C++ takes in `aliases ? 100 : 200` was then the same for both. `before` moves the numbers until they collide.
+template <size_t N>
+val<int32_t> merge_of_different_alive_values(val<int32_t> x, val<Pair*> p, int before, int after) {
+	for (static_val<int> i = 0; i < before; ++i) {
+		val<int32_t> unused = x;
+	}
+	std::optional<Aliases<N>> aliases;
+	std::optional<val<int32_t>> value;
+	if (x > 5) {
+		aliases.emplace(p);
+	} else {
+		value.emplace(x * 2 + 7);
+	}
+	val<int32_t> y = x + 3;
+	y = y + (aliases ? 100 : 200);
+	for (static_val<int> i = 0; i < after; ++i) {
+		val<int32_t> unused = x;
+	}
+	return y;
+}
+
+template <size_t N>
+void checkMerge(testing::Stage& stage) {
+	Pair pair {1, 2};
+	for (int before = 0; before < 4; ++before) {
+		for (int after = 0; after < 14; ++after) {
+			CAPTURE(N, before, after);
+			auto f = stage.registerFunction(std::function([before, after](val<int32_t> x, val<Pair*> p) {
+				return merge_of_different_alive_values<N>(x, p, before, after);
+			}));
+			REQUIRE(f(1, &pair) == 204);
+			REQUIRE(f(50, &pair) == 153);
+		}
+	}
+}
 } // namespace
+
+TEST_CASE("Paths with different values alive are not merged") {
+	// (the backends make no difference, and a system compiler or LLVM would take long)
+	testing::forEachStage(
+	    [](testing::Stage& stage) {
+		    checkMerge<2>(stage);
+		    checkMerge<3>(stage);
+	    },
+	    {.notOn = {"cpp", "mlir"}, .image = false});
+}
 
 PROGRAM_TEST("regressions/store_mising_downcast-gh_#90", store_missing_downcast) {
 	unsigned int value = 0;
