@@ -322,7 +322,7 @@ void ModuleRecorder::inferNoUnwind() {
 	}
 	for (uint32_t index = 0; index < functions_.size(); ++index) {
 		if (!throws[index]) {
-			session.internalAttrs[index] = nir::AttrNoUnwind;
+			session.functionStates[index].attrs = nir::AttrNoUnwind;
 		}
 		for (const auto& call : functions_[index].recorder.calls_) {
 			if (!throws[call.callee]) {

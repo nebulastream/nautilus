@@ -166,6 +166,38 @@ void layoutBlocks(FlatTrace& trace, WriteScratch& scratch) {
 
 namespace {
 
+/// Which words of an instruction are values, for the operations that have no other operands: nearly all of a trace.
+class PlainOperands {
+public:
+	static constexpr uint8_t A = 1, B = 2, C = 4;
+	/// The operation has operands in lists, or words that the write-out changes.
+	static constexpr uint8_t SPECIAL = 8;
+
+	constexpr PlainOperands() {
+		for (size_t op = 0; op < masks_.size(); ++op) {
+			masks_[op] = nir::detail::coreOpTable.valid[op] ? maskOf(nir::detail::coreOpTable.info[op]) : SPECIAL;
+		}
+		// a division may have a cleanup list, a parameter is written with the entry block
+		for (const auto op : {NOp::Div, NOp::Rem, NOp::Call, NOp::CallIndirect, NOp::Br, NOp::CondBr, NOp::BlockArg}) {
+			masks_[static_cast<size_t>(op)] = SPECIAL;
+		}
+	}
+	uint8_t operator[](uint16_t op) const {
+		return op < masks_.size() ? masks_[op] : SPECIAL;
+	}
+
+private:
+	static constexpr uint8_t maskOf(const nir::OpInfo& info) {
+		using nir::OperandKind;
+		uint8_t mask = info.a == OperandKind::Value || info.a == OperandKind::ValueOpt ? A : 0;
+		mask |= info.b == OperandKind::Value ? B : 0;
+		mask |= info.c == OperandKind::Value ? C : 0;
+		return mask;
+	}
+	std::array<uint8_t, nir::FIRST_EXTENSION_OP> masks_ {};
+};
+constexpr PlainOperands plainOperands;
+
 /// Writes the blocks of a trace in layout order in one pass: a record gets its id when it is reached and its operands
 /// are looked up. Returns false, with the blocks written so far left in the module, if an operand has not been reached
 /// yet: a declaration that the layout places after a use (the caller then hoists it).
@@ -204,54 +236,69 @@ bool emitInLayoutOrder(nir::Module& module, FlatTrace& trace, WriteScratch& scra
 		}
 		remap(r);
 	};
-	for (uint32_t i = 0; i < order.size(); ++i) {
-		const auto& blockOps = trace.blocks[order[i]].ops;
-		const nir::Ref blockFirst = b.instCount();
-		// written in place at the end of the module: room for every record of the block and, in the entry block, the
-		// parameters
-		nir::Inst* out = b.beginPreSSABlock(blockOps.size() + (i == 0 ? trace.parameters.size() : 0));
-		size_t count = 0;
-		if (i == 0) {
-			for (uint32_t p = 0; p < trace.parameters.size(); ++p) {
-				if (blockFirst + count != newId[trace.parameters[p]]) {
-					throw RuntimeException("NIR trace: the instruction numbering of the parameters moved");
+	nir::Ref* const ids = newId.data();
+	const size_t idCount = newId.size();
+	const nir::Inst* const records = trace.recs.begin();
+	// every record is in one block at most, and a block has one terminator, whose list is four words at most
+	nir::Builder::PreSSAWriter out(b, trace.recs.size(), trace.recs.size() + 4 * order.size());
+	for (uint32_t p = 0; p < trace.parameters.size(); ++p) {
+		out.emit({static_cast<uint16_t>(NOp::BlockArg), static_cast<uint8_t>(typeInfo(paramTypes[p]).id), 0, p, 0, 0});
+	}
+	for (const auto block : order) {
+		for (auto id : trace.blocks[block].ops) {
+			nir::Inst inst = records[id];
+			const auto operands = plainOperands[inst.op];
+			if (operands != PlainOperands::SPECIAL) [[likely]] {
+				const auto lookUp = [&](nir::Ref& r) {
+					if (r < idCount) {
+						r = ids[r];
+						complete &= r != nir::NONE;
+					} else {
+						complete &= nir::isConstRef(r) || r == nir::NONE;
+					}
+				};
+				if ((operands & PlainOperands::A) != 0) {
+					lookUp(inst.a);
 				}
-				out[count++] = nir::Inst {
-				    static_cast<uint16_t>(NOp::BlockArg), static_cast<uint8_t>(typeInfo(paramTypes[p]).id), 0, p, 0, 0};
+				if ((operands & PlainOperands::B) != 0) {
+					lookUp(inst.b);
+				}
+				if ((operands & PlainOperands::C) != 0) {
+					lookUp(inst.c);
+				}
+				if (!complete) {
+					return false;
+				}
+				ids[id] = out.nextInst();
+				out.emit(inst);
+				continue;
 			}
-		}
-		for (auto id : blockOps) {
-			nir::Inst inst = trace.recs[id];
 			if (inst.op == static_cast<uint16_t>(NOp::BlockArg)) {
 				continue; // emitted with the entry block
 			}
 			if (inst.op == static_cast<uint16_t>(NOp::Br)) {
 				const uint32_t args[] = {0};
 				inst.a = newBlockId[inst.a];
-				inst.c = module.addExtra(args);
+				inst.c = out.addExtra(args);
 			} else if (inst.op == static_cast<uint16_t>(NOp::CondBr)) {
 				const auto& cond = trace.conds[inst.c];
 				remap(inst.a);
 				const uint32_t args[] = {cond.probability, 0, newBlockId[cond.falseBlock], 0};
 				inst.b = newBlockId[inst.b];
-				inst.c = module.addExtra(args);
-			} else if (nir::coreOpInfo(inst.op) == nullptr || inst.op == static_cast<uint16_t>(NOp::Call) ||
-			           inst.op == static_cast<uint16_t>(NOp::CallIndirect) ||
-			           ((inst.op == static_cast<uint16_t>(NOp::Div) || inst.op == static_cast<uint16_t>(NOp::Rem)) &&
-			            (inst.flags & 2) != 0)) {
+				inst.c = out.addExtra(args);
+			} else {
 				// calls, checked divisions and operations of extensions hold operands in lists
 				nir::forEachRef(inst, module.extra.data(), nir::Level::PreSSA, remapListOperand);
-			} else {
-				nir::forEachRef(inst, module.extra.data(), nir::Level::PreSSA, remap);
 			}
 			if (!complete) {
 				return false;
 			}
-			newId[id] = blockFirst + static_cast<nir::Ref>(count);
-			out[count++] = inst;
+			newId[id] = out.nextInst();
+			out.emit(inst);
 		}
-		b.endPreSSABlock(count);
+		out.endBlock();
 	}
+	out.finish();
 	return true;
 }
 
@@ -620,20 +667,20 @@ void NirTracer::SessionState::noteSourceStacks(const FlatTrace& trace, const std
 }
 
 void NirTracer::SessionState::finish() {
-	for (uint32_t f = 0; f < internalCalleeOf.size(); ++f) {
+	for (uint32_t f = 0; f < functionStates.size(); ++f) {
 		if (f >= module.functions.size()) {
 			throw RuntimeException("NIR trace: a function was called but never traced");
 		}
-		module.functions[f].attrs = internalAttrs[f];
-		if (internalCalleeOf[f] != nir::NONE) {
-			auto& callee = module.callees[internalCalleeOf[f]];
+		module.functions[f].attrs = functionStates[f].attrs;
+		if (functionStates[f].callee != nir::NONE) {
+			auto& callee = module.callees[functionStates[f].callee];
 			callee.signature = module.functions[f].signature;
-			callee.attrs = internalAttrs[f];
+			callee.attrs = functionStates[f].attrs;
 		}
 	}
 	// only the signatures of internal callees changed after they were interned, so a module without one keeps the
 	// interning tables the tracer built
-	if (std::any_of(internalCalleeOf.begin(), internalCalleeOf.end(), [](uint32_t c) { return c != nir::NONE; })) {
+	if (std::any_of(functionStates.begin(), functionStates.end(), [](const auto& f) { return f.callee != nir::NONE; })) {
 		module.rebuildIndexes();
 	}
 	if (processLocal) {
@@ -718,11 +765,11 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		}
 		const auto& currentFunction = isRoot ? *nextRoot++ : taken.front();
 		const auto index = session.indexOf(currentFunction.getName());
-		if (session.traced[index]) {
+		if (session.functionStates[index].traced) {
 			log::debug("Function '{}' already traced, skipping.", currentFunction.getName());
 			continue;
 		}
-		session.traced[index] = 1;
+		session.functionStates[index].traced = true;
 		const bool exported = index < rootCount;
 		session.currentFunctionName = currentFunction.getName();
 		session.currentFunctionLocation = currentFunction.getLocation();
@@ -1317,16 +1364,16 @@ TypedValueRef& NirTracer::traceImportedCall(std::string_view moduleName, std::st
 
 uint32_t NirTracer::internalCallee(uint32_t functionIndex) {
 	auto& session = *session_->sessionState_;
-	if (session.internalCalleeOf[functionIndex] == nir::NONE) {
+	if (session.functionStates[functionIndex].callee == nir::NONE) {
 		// the signature and the attributes are those of the function, which is only known when it is traced: they are
 		// written in when the session ends (SessionState::finish)
 		nir::CalleeRecord record {};
 		record.kind = static_cast<uint8_t>(nir::CalleeKind::Internal);
 		record.target = functionIndex;
 		session.module.callees.push_back(record);
-		session.internalCalleeOf[functionIndex] = static_cast<uint32_t>(session.module.callees.size() - 1);
+		session.functionStates[functionIndex].callee = static_cast<uint32_t>(session.module.callees.size() - 1);
 	}
-	return session.internalCalleeOf[functionIndex];
+	return session.functionStates[functionIndex].callee;
 }
 
 uint32_t NirTracer::cleanupList() {
