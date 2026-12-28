@@ -183,7 +183,13 @@ public:
 	// ---- blocks and the replay cursor -----------------------------------------------------------------------
 
 	uint32_t createBlock();
-	void setCurrentBlock(uint32_t index);
+	void setCurrentBlock(uint32_t index) {
+		if (index >= blocks.size()) [[unlikely]] {
+			blockOutOfBounds(index);
+		}
+		cursor_ = 0;
+		currentBlock_ = index;
+	}
 	[[nodiscard]] uint32_t currentBlock() const {
 		return currentBlock_;
 	}
@@ -319,17 +325,15 @@ private:
 	Snapshot lastMerge_;
 	std::vector<uint32_t> predLog_; // blocks whose predecessor list got an entry while a checkpoint was open
 	std::vector<Snapshot> tagLog_;  // the keys that got into the tag map while a checkpoint was open
-	/// A new record of a block that is not the current one never happens, so the position of the cursor in the current
-	/// block is all a replay needs.
-	void passJumps();
 	void passConstants() {
 		const auto& ops = blocks[currentBlock_].ops;
 		while (cursor_ < ops.size() && (meta[ops[cursor_]].flags & RecConstant) != 0) {
 			++cursor_;
 		}
 	}
-	/// The same, but the end of an unfinished block is not an error: null.
-	[[nodiscard]] const nir::Inst* recordAhead();
+	/// The record the cursor is at after it passed the jumps and the constants, `NONE` at the end of an unfinished block.
+	[[nodiscard]] uint32_t recordAhead();
+	[[noreturn]] __attribute__((noinline)) static void blockOutOfBounds(uint32_t index);
 	uint32_t appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags);
 	/// `appendTo` if a table has no room for the record. Called last there, so that the common case is a leaf function.
 	__attribute__((noinline)) uint32_t appendGrowing(uint32_t block, const nir::Inst& inst, uint8_t flags);

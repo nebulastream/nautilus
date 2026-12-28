@@ -51,31 +51,37 @@ namespace {
 }
 } // namespace
 
+size_t TagRecorder::backtraceStack(TagAddress* stack) const {
+	const auto count = static_cast<size_t>(backtrace(reinterpret_cast<void**>(stack), MAX_TAG_SIZE));
+	const auto depth = static_cast<size_t>(std::find(stack, stack + count, rootAddress) - stack);
+	if (depth == count) {
+		stackTooDeep();
+	}
+	return depth;
+}
+
 __attribute__((noinline)) Tag* TagRecorder::find(void** frame) {
 	TagAddress stack[MAX_TAG_SIZE + 1];
 	size_t depth = 0;
-	if (useBuiltinTagCreation) {
+	uint64_t hash = 0;
+	const auto mix = [&](TagAddress address) {
+		hash = (hash ^ address) * 0x9E3779B97F4A7C15ull;
+	};
+	if (useBuiltinTagCreation) [[likely]] {
 		do {
 			if (depth == MAX_TAG_SIZE || frame == nullptr) {
 				stackTooDeep();
 			}
-			stack[depth++] = reinterpret_cast<TagAddress>(frame[1]);
+			const auto address = reinterpret_cast<TagAddress>(frame[1]);
+			mix(address);
+			stack[depth++] = address;
 			frame = static_cast<void**>(frame[0]);
 		} while (frame != rootFrame);
 	} else {
-		const auto count = static_cast<size_t>(backtrace(reinterpret_cast<void**>(stack), MAX_TAG_SIZE));
-		while (depth < count && stack[depth] != rootAddress) {
-			++depth;
-		}
-		if (depth == count) {
-			stackTooDeep();
-		}
+		depth = backtraceStack(stack);
+		std::for_each(stack, stack + depth, mix);
 	}
 	stack[depth] = 0;
-	uint64_t hash = 0;
-	for (size_t i = 0; i < depth; ++i) {
-		hash = (hash ^ stack[i]) * 0x9E3779B97F4A7C15ull;
-	}
 
 	if (size * 2 >= capacity) {
 		grow();
@@ -90,7 +96,10 @@ __attribute__((noinline)) Tag* TagRecorder::find(void** frame) {
 	// aligned to 16 bytes for the TagMap, which hashes the address without its last four bits
 	auto* tag = static_cast<Tag*>(arena.allocate(sizeof(Tag) + (depth + 1) * sizeof(TagAddress), 16));
 	*tag = Tag {hash, depth, nullptr};
-	std::copy_n(stack, depth + 1, reinterpret_cast<TagAddress*>(tag + 1));
+	auto* copy = reinterpret_cast<TagAddress*>(tag + 1);
+	for (size_t i = 0; i <= depth; ++i) {
+		copy[i] = stack[i];
+	}
 	table[slot] = tag;
 	++size;
 	return tag;
@@ -98,7 +107,7 @@ __attribute__((noinline)) Tag* TagRecorder::find(void** frame) {
 
 void TagRecorder::grow() {
 	const std::span<Tag*> old(table, capacity);
-	const auto grown = std::max<size_t>(16, capacity * 4);
+	const auto grown = std::max<size_t>(64, capacity * 4);
 	table = static_cast<Tag**>(arena.allocate(grown * sizeof(Tag*), alignof(Tag*)));
 	capacity = grown; // only now, since the arena may throw
 	std::fill_n(table, capacity, nullptr);

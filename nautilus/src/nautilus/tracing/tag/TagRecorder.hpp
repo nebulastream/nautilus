@@ -26,6 +26,8 @@ public:
 private:
 	/// The tag of the stack that starts at @p frame: looked up, and added if it is new.
 	Tag* find(void** frame);
+	/// Writes the stack below the root to @p stack without frame pointers; its depth.
+	size_t backtraceStack(TagAddress* stack) const;
 	void grow();
 
 	const void* rootFrame = nullptr;

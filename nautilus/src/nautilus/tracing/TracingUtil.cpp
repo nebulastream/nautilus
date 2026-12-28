@@ -12,11 +12,20 @@
 namespace nautilus::tracing {
 
 namespace detail {
-void acquireValRef(ValueRef ref) noexcept {
+namespace {
+/// Out of line and called last, so that the common case of `acquireValRef` saves no registers.
+__attribute__((noinline)) void acquireSlow(ValueRef ref) noexcept {
 	if (auto* alive = aliveFast) {
 		alive->increment(ref);
 	} else if (activeTracer != nullptr && !pausedFast) {
 		activeTracer->allocateValRef(ref);
+	}
+}
+} // namespace
+
+void acquireValRef(ValueRef ref) noexcept {
+	if (auto* alive = aliveFast; alive == nullptr || !alive->tryIncrement(ref)) [[unlikely]] {
+		acquireSlow(ref);
 	}
 }
 
