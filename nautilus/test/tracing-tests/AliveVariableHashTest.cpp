@@ -174,7 +174,7 @@ TEST_CASE("TypedValueRefHolder owns one reference", "[AliveVariableHash]") {
 			expected.increment(1);
 			expected.increment(1);
 			REQUIRE(alive.hash() == expected.hash());
-			REQUIRE(moved.valueRef == a.valueRef);
+			REQUIRE(moved.ref == a.ref);
 		}
 		expected.decrement(1);
 		expected.decrement(1);
@@ -209,7 +209,7 @@ TEST_CASE("A val without a trace is not counted", "[AliveVariableHash]") {
 		val<int> y = std::move(x);
 		x = y + 1;
 		const val<bool> c = x > y;
-		REQUIRE(c.state.valueRef.ref == 0);
+		REQUIRE(c.state.ref == 0);
 		REQUIRE(alive.size() == 0);
 	}
 	REQUIRE(alive.size() == 0);

@@ -54,10 +54,10 @@ namespace detail {
 inline constinit thread_local bool foldStaticConstants = true;
 
 /// What traceAssignment, traceCopy, holdCopy and holdConstant do while a tracer is active.
-void recordAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType);
-TypedValueRef recordCopy(const TypedValueRef& ref);
-TypedValueRefHolder recordHeldCopy(const TypedValueRef& ref);
-TypedValueRefHolder recordHeldConstant(Type type, const ConstantLiteral& value);
+void recordAssignment(TypedValueRef target, TypedValueRef source, Type resultType);
+TypedValueRef recordCopy(TypedValueRef ref);
+CountedRef recordHeldCopy(TypedValueRef ref);
+CountedRef recordHeldConstant(Type type, const ConstantLiteral& value);
 } // namespace detail
 
 /// Whether the val<T> layer folds operations over values C++ already knows while tracing, e.g. the byte offset of
@@ -86,15 +86,14 @@ struct ActiveTracerGuard {
 	ActiveTracerGuard& operator=(ActiveTracerGuard&&) = delete;
 };
 
-TypedValueRef& traceBinaryOp(Op op, Type resultType, const TypedValueRef& left, const TypedValueRef& right);
-TypedValueRef& traceUnaryOp(Op op, Type resultType, const TypedValueRef& input);
-TypedValueRef& traceTernaryOp(Op op, Type resultType, const TypedValueRef& first, const TypedValueRef& second,
-                              const TypedValueRef& third);
+TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
+TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input);
+TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second, TypedValueRef third);
 
 TypedValueRef& traceAlloca(size_t size, size_t align);
 
 /// Traces a boolean branch with an associated taken-probability hint.
-bool traceBool(const TypedValueRef& value, double probability);
+bool traceBool(TypedValueRef value, double probability);
 TypedValueRef& traceConstant(Type type, const ConstantLiteral& value);
 template <typename T>
 TypedValueRef traceConstant(T&& value) {
@@ -119,25 +118,23 @@ TypedValueRef& traceBinding(std::string_view name, size_t size, size_t align);
 TypedValueRef& traceRuntimeBinding(const runtime_binding::Entry& entry);
 
 /// An assignment and a copy of a `val<T>`. Both also run outside a trace, where they only test for a tracer.
-inline void traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType) {
+inline void traceAssignment(TypedValueRef target, TypedValueRef source, Type resultType) {
 	if (inTracer()) {
 		detail::recordAssignment(target, source, resultType);
 	}
 }
-inline TypedValueRef traceCopy(const TypedValueRef& ref) {
+inline TypedValueRef traceCopy(TypedValueRef ref) {
 	return inTracer() ? detail::recordCopy(ref) : TypedValueRef();
 }
-/// traceCopy and traceConstant for the `state` of a new `val<T>`: the result is constructed in place, with its
-/// reference counted, so recording it is one call in the code of the user and not constructing it (outside a trace) is
-/// none.
-inline TypedValueRefHolder holdCopy(const TypedValueRef& ref) {
-	return inTracer() ? detail::recordHeldCopy(ref) : TypedValueRefHolder(TypedValueRef());
+/// traceCopy and traceConstant for the `state` of a new `val<T>`: the reference they return is counted already, so
+/// recording it is one call in the code of the user and not constructing it (outside a trace) is none.
+inline CountedRef holdCopy(TypedValueRef ref) {
+	return inTracer() ? detail::recordHeldCopy(ref) : CountedRef {0};
 }
 template <typename T>
-TypedValueRefHolder holdConstant(T&& value) {
-	constexpr auto type = TypeResolver<T>::to_type();
-	return inTracer() ? detail::recordHeldConstant(type, createConstLiteral(value))
-	                  : TypedValueRefHolder(TypedValueRef(0, type));
+CountedRef holdConstant(T&& value) {
+	return inTracer() ? detail::recordHeldConstant(TypeResolver<T>::to_type(), createConstLiteral(value))
+	                  : CountedRef {0};
 }
 /// The next traceCopy is a copy the library makes on purpose (`ptr + 0`); see TracingInterface::noteExplicitCopy.
 void noteExplicitCopy();
@@ -180,7 +177,7 @@ TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* defini
 
 TypedValueRef& registerFunctionArgument(Type type, size_t index);
 
-void traceReturnOperation(Type type, const TypedValueRef& ref);
+void traceReturnOperation(Type type, TypedValueRef ref);
 
 /// Traces @p regionFunction as an isolated tracing region described by @p attributes;
 /// see docs/region.md.

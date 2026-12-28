@@ -1,9 +1,9 @@
 #pragma once
 #include "nautilus/config.hpp"
 #include "nautilus/val.hpp"
-#include "nautilus/val_base.hpp"
 #include "nautilus/val_concepts.hpp"
 #include "nautilus/val_details.hpp"
+#include "nautilus/val_queries.hpp"
 #include <iostream>
 #include <memory>
 #include <type_traits>
@@ -32,18 +32,14 @@ struct TypeResolver<E&> : TypeResolver<E> {};
 /// only explicitly.
 template <typename T>
     requires std::is_enum_v<T>
-class val<T> : public val_base {
+class val<T> : public val_queries<val<T>> {
 public:
 	using underlying_type_t = std::underlying_type_t<T>;
 	using raw_type = underlying_type_t;
 	using basic_type = T;
 
-	[[nodiscard]] Type getType() const override {
+	[[nodiscard]] static constexpr Type getType() {
 		return tracing::TypeResolver<underlying_type_t>::to_type();
-	}
-
-	[[nodiscard]] TypeId getTypeId() const override {
-		return typeIdOf<val<T>>();
 	}
 
 #ifdef ENABLE_TRACING
@@ -59,12 +55,20 @@ public:
 	}
 	val(T val) : state(tracing::holdConstant(static_cast<std::underlying_type_t<T>>(val))), value(val) {
 	}
+	val<T>& operator=(const val<T>& other) {
+		tracing::traceAssignment(state, other.state, getType());
+		this->value = other.value;
+		return *this;
+	}
 #else
 	val() : val(static_cast<T>(0)) {
 	}
 	val(val<underlying_type_t> t) : value((T) details::RawValueResolver<underlying_type_t>::getRawValue(t)) {
 	}
-	val(const val<T>& t) : value(t.value) {
+	val(const val<T>& t) = default;
+	val<T>& operator=(const val<T>& other) {
+		value = other.value;
+		return *this;
 	}
 	val(T val) : value(val) {
 	}
@@ -119,11 +123,8 @@ public:
 	operator val<underlying_type_t>() const {
 #ifdef ENABLE_TRACING
 		if (tracing::inTracer()) {
-			// Mirrors val_arith.hpp's cross-type cast operator: `state` is a
-			// const TypedValueRefHolder, but val<underlying_type_t>'s
-			// trace-state constructor takes a non-const TypedValueRef&, so a
-			// real CAST op (rather than reusing `state` directly) is needed to
-			// get a bindable, non-const result reference.
+			// A CAST like that of val_arith.hpp's conversions: the result is a value of its own, which can be
+			// assigned to independently of this one.
 			auto resultRef =
 			    tracing::traceUnaryOp(tracing::CAST, tracing::TypeResolver<underlying_type_t>::to_type(), state);
 			return val<underlying_type_t>(resultRef);
@@ -152,22 +153,8 @@ public:
 		}
 	}
 
-	val<T>& operator=(const val<T>& other) {
 #ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			tracing::traceAssignment(state, other.state, tracing::TypeResolver<underlying_type_t>::to_type());
-		}
-#endif
-		this->value = other.value;
-		return *this;
-	}
-
-#ifdef ENABLE_TRACING
-	[[nodiscard]] tracing::TypedValueRef getState() const override {
-		return state;
-	}
-
-	tracing::TypedValueRefHolder state;
+	tracing::StaticValueRefHolder<tracing::TypeResolver<underlying_type_t>::to_type()> state;
 #endif
 
 private:

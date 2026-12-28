@@ -36,13 +36,13 @@ struct RawValueResolver {
 
 /// Helper struct to extract tracing state from val<T> wrappers.
 ///
-/// When tracing is enabled, val<T> instances carry state information in the
-/// TypedValueRefHolder. This resolver provides uniform access to that state.
+/// When tracing is enabled, val<T> instances hold the reference of their traced value in `state`.
+/// This resolver provides uniform access to it.
 template <typename T>
 struct StateResolver {
-	/// The tracing state of a val<T> wrapper: that of @p value itself, not a copy.
+	/// The reference and the type of the traced value of @p value, which has to stay alive while they are used.
 	template <typename U = T>
-	static const tracing::TypedValueRef& getState(U&& value) {
+	static tracing::TypedValueRef getState(U&& value) {
 		return value.state;
 	}
 };

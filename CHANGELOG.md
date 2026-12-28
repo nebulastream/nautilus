@@ -21,6 +21,10 @@
 - An installed Nautilus with the `mlir` backend looks for MLIR and warns if it is missing.
 - `engine.compilation=false` works in the documented spelling, not only as `engine.Compilation`.
 
+- A `val<T>` is smaller, 8 bytes for a `val<int32_t>` and 16 for a pointer (24 before), and has no virtual functions:
+  `val_base` is gone. `nautilus/any_val.hpp` has `val_view` and `any_val` for vals of several types behind one, with `isa`,
+  `cast` and `dyn_cast` ([migration](docs/migration-0.3-to-0.4.md#vals-behind-val_base)).
+
 ### Added
 
 - Array elements (`p[i]`, `*p`, a `val<T&>`) take every operator of the value: with a literal on the left, shifts, unary
