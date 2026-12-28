@@ -61,8 +61,7 @@ Goals, in priority order:
 **Scope:**
 
 - **Platforms:** Linux x86-64 and AArch64, macOS AArch64. Persisted native
-  payloads target Linux ELF (x86-64 first; AArch64 if the loader work
-  allows). Every other platform reuses artifacts through the portable NIR
+  payloads target Linux ELF (x86-64 and AArch64). Every other platform reuses artifacts through the portable NIR
   image.
 - **Concurrency:** concurrent compiles stay safe, as in 0.3. Each compile
   owns its trace and NIR arenas, and a finished NIR module is immutable.

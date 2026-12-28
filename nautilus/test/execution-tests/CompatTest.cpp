@@ -232,7 +232,7 @@ TEST_CASE("Compatibility: the files of every version load and run", "[compat]") 
 	}
 }
 
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 TEST_CASE("Compatibility: the payload of another build is rejected, its image used", "[compat]") {
 	for (const auto& file : fs::recursive_directory_iterator(NAUTILUS_COMPAT_DIR)) {
 		if (file.path().extension() != ".nart") {
@@ -257,7 +257,7 @@ TEST_CASE("Compatibility: the payload of another build is rejected, its image us
 #endif
 
 // hidden: runs only when named, with the directory to write to (README.md of the fixtures), and only where there are
-// payloads: x86-64 Linux with mlir
+// payloads: Linux with mlir
 TEST_CASE("Compatibility: write the files of this version", "[.][compat-write]") {
 	const char* out = std::getenv("NAUTILUS_COMPAT_OUT");
 	REQUIRE(out != nullptr);

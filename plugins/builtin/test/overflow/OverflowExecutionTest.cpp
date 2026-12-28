@@ -116,8 +116,8 @@ TEST_CASE("overflow: every backend", "[overflow]") {
 	nautilus::testing::forEachStage(exercise, {.evaluator = false});
 }
 
-// payloads are ELF x86-64 only
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+// payloads are ELF only
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 // `mlir` has no lowering of its own for the operations of the plugin: a compile legalizes them into calls of their
 // fallbacks, which a payload cannot refer to. `saveArtifact` threw for such a module instead of saying so.
 TEST_CASE("overflow: an artifact has no payload and says why", "[overflow][artifact]") {

@@ -13,7 +13,7 @@ that exist as PRs:
 | PR | What it does | Restrictions |
 |---|---|---|
 | **#532, IR images** | portable IR plus a manifest of signatures and options; recompiled on the receiving engine with any backend | no machine code shipped |
-| **#527, native artifacts** | relocatable native objects from MLIR/LLVM with checked imports; loaded without tracing, IR, MLIR parsing or code generation; MLIR bytecode as a repair path | Linux x86-64 ELF |
+| **#527, native artifacts** | relocatable native objects from MLIR/LLVM with checked imports; loaded without tracing, IR, MLIR parsing or code generation; MLIR bytecode as a repair path | Linux ELF (x86-64, AArch64) |
 
 ## 2. Artifact layout
 
@@ -62,8 +62,8 @@ Artifact
   L2 key ([08 §2](08-caching.md)). The option `engine.mlir.targetCpu`
   (`host` by default, `generic`, or an LLVM CPU name) selects them; it is
   code-affecting (M1.4a). `host` gives the best code for in-process and
-  same-machine caches; `generic` gives payloads that ship to any x86-64
-  host. A mismatch recompiles from the NIR image.
+  same-machine caches; `generic` gives payloads that ship to any
+  host of the architecture. A mismatch recompiles from the NIR image.
 - **The `inlining` plugin's LLVM hooks** rename external calls to process
   addresses (`callNameOverride` → `ptrToHex`) and splice registered bitcode
   into the module. A payload compiled with those hooks active is
@@ -171,12 +171,16 @@ instance at load from the image's tables and the load environment:
   before linking. Any other type or section, or an undefined symbol that
   is not in the import table, rejects the payload, and the module is
   recompiled from the NIR image.
-- **Other targets.** 0.4 accepts payloads for x86-64 ELF only. An AArch64
-  ELF payload loader, if it lands in 0.4 (README §1), adds its own list
-  (`R_AARCH64_CALL26`, `JUMP26`, `ADR_PREL_PG_HI21`, `ADD_ABS_LO12_NC`,
+- **AArch64.** The section rules are the same, and the accepted relocations
+  are `R_AARCH64_CALL26`, `JUMP26`, `ADR_PREL_PG_HI21`, `ADD_ABS_LO12_NC`,
   `LDST{8,16,32,64,128}_ABS_LO12_NC`, `ADR_GOT_PAGE`, `LD64_GOT_LO12_NC`,
-  `PREL32`, and `ABS64` in non-executable sections) with the same section
-  rules; until then, and on macOS, artifacts carry only the NIR image.
+  `PREL32`, `PREL64` (what `.eh_frame` refers to: LLVM does not assume that
+  it is within 2 GB), and `ABS64` in non-executable sections. Linux reports
+  only some of the extensions of a CPU, and LLVM derives the others from the
+  CPU's name, so the feature string of a payload lists every extension and
+  architecture version that LLVM compiled for, not only those that host
+  detection knows.
+- **Other targets.** On macOS artifacts carry only the NIR image.
 - **The import table** lists every undefined symbol with its class
   (pointer, binding, data, stub, intrinsic, intrinsic thunk, runtime
   helper, system symbol) and index,
@@ -435,7 +439,7 @@ pass**:
 - Runtime bindings resolve per load across concurrent modules.
 - A payload built with `engine.mlir.targetCpu` set to a CPU whose features
   the host lacks is rejected and the module recompiled from the image; a
-  `generic` payload loads on every x86-64 runner.
+  `generic` payload loads on every runner of its architecture.
 - A payload with an unaccepted relocation type, or an undefined symbol
   missing from its import table, is rejected before linking (§2.1).
 - With a namer set on the engine, a traced module with external callees
@@ -456,7 +460,7 @@ pass**:
 - **A raw-address path the provenance classes miss.** Fail closed by
   default; keep #527's negative corpus; add fuzzing of
   traced-native-value patterns.
-- **Native payloads are platform-specific** (Linux x86-64 ELF first).
+- **Native payloads are platform-specific** (Linux ELF on x86-64 and AArch64).
   Other targets use the NIR image path until their payloads are supported.
 - **Schema equality is not program equivalence.** The caller's semantic
   key ([08](08-caching.md)) stays responsible for that.

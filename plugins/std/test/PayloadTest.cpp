@@ -9,7 +9,7 @@
 #include <catch2/catch_all.hpp>
 #include <cmath>
 
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 
 namespace nautilus::engine {
 namespace {

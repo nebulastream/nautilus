@@ -24,7 +24,7 @@ auto squares = gpu::NautilusKernelFunction {"cachedSquares", [](val<uint32_t*> o
                                             }};
 
 constexpr const char* PAYLOAD_REASON =
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
     "resources";
 #else
     "";

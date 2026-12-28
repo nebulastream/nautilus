@@ -640,7 +640,7 @@ void checkCaches(const Config& cfg, const Kernel& kernel, const Run& run) {
 	if (cfg.backend == "mlir") {
 		engine::NautilusEngine other(cache::createCompiler(options), options);
 		auto structural = compile(other, "b");
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 		expect(structural, "L2");
 #endif
 		run(structural, "cache-l2");

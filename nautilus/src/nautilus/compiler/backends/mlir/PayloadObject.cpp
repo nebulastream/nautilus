@@ -20,6 +20,14 @@ struct Bad {
 	std::string message;
 };
 
+#if defined(__aarch64__)
+constexpr uint16_t MACHINE = ELF::EM_AARCH64;
+constexpr const char* MACHINE_NAME = "AArch64";
+#else
+constexpr uint16_t MACHINE = ELF::EM_X86_64;
+constexpr const char* MACHINE_NAME = "x86-64";
+#endif
+
 /// `count` records of type `T` at `offset`, copied: nothing in the file is aligned for sure.
 template <class T>
 std::vector<T> records(std::span<const uint8_t> object, uint64_t offset, uint64_t count, const char* what) {
@@ -48,6 +56,25 @@ std::string_view stringAt(std::span<const uint8_t> table, uint64_t offset) {
 
 bool acceptedRelocation(uint32_t type, bool executable) {
 	switch (type) {
+#if defined(__aarch64__)
+	case ELF::R_AARCH64_NONE:
+	case ELF::R_AARCH64_PREL32:
+	case ELF::R_AARCH64_PREL64:
+	case ELF::R_AARCH64_CALL26:
+	case ELF::R_AARCH64_JUMP26:
+	case ELF::R_AARCH64_ADR_PREL_PG_HI21:
+	case ELF::R_AARCH64_ADD_ABS_LO12_NC:
+	case ELF::R_AARCH64_LDST8_ABS_LO12_NC:
+	case ELF::R_AARCH64_LDST16_ABS_LO12_NC:
+	case ELF::R_AARCH64_LDST32_ABS_LO12_NC:
+	case ELF::R_AARCH64_LDST64_ABS_LO12_NC:
+	case ELF::R_AARCH64_LDST128_ABS_LO12_NC:
+	case ELF::R_AARCH64_ADR_GOT_PAGE:
+	case ELF::R_AARCH64_LD64_GOT_LO12_NC:
+		return true;
+	case ELF::R_AARCH64_ABS64:
+		return !executable;
+#else
 	case ELF::R_X86_64_NONE:
 	case ELF::R_X86_64_PC32:
 	case ELF::R_X86_64_PLT32:
@@ -57,6 +84,7 @@ bool acceptedRelocation(uint32_t type, bool executable) {
 		return true;
 	case ELF::R_X86_64_64:
 		return !executable;
+#endif
 	default:
 		return false;
 	}
@@ -73,7 +101,9 @@ void checkSection(const ELF::Elf64_Shdr& section, std::string_view name) {
 	case ELF::SHT_GROUP:
 	case ELF::SHT_NOTE:
 	case ELF::SHT_LLVM_ADDRSIG:
+#if !defined(__aarch64__)
 	case ELF::SHT_X86_64_UNWIND:
+#endif
 		break;
 	default:
 		throw Bad {"section " + std::string(name) + " has the type " + std::to_string(section.sh_type)};
@@ -145,8 +175,8 @@ PayloadObjectInfo inspectPayloadObject(std::span<const uint8_t> object) {
 		const auto header = records<ELF::Elf64_Ehdr>(object, 0, 1, "ELF header").front();
 		if (std::memcmp(header.e_ident, ELF::ElfMagic, 4) != 0 || header.e_ident[ELF::EI_CLASS] != ELF::ELFCLASS64 ||
 		    header.e_ident[ELF::EI_DATA] != ELF::ELFDATA2LSB || header.e_type != ELF::ET_REL ||
-		    header.e_machine != ELF::EM_X86_64 || header.e_shentsize != sizeof(ELF::Elf64_Shdr)) {
-			throw Bad {"not a relocatable x86-64 ELF object"};
+		    header.e_machine != MACHINE || header.e_shentsize != sizeof(ELF::Elf64_Shdr)) {
+			throw Bad {std::string("not a relocatable ELF object for ") + MACHINE_NAME};
 		}
 		const auto sections = records<ELF::Elf64_Shdr>(object, header.e_shoff, header.e_shnum, "section table");
 		const auto contents = [&](uint64_t index) -> std::span<const uint8_t> {
