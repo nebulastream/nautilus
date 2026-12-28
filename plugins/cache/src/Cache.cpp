@@ -332,6 +332,10 @@ public:
 		}
 	}
 
+	void payloadInstalled() override {
+		cache_->count(&Counters::payloadsUsed);
+	}
+
 	void payloadTried(const std::shared_ptr<const Persistence>& module, const std::string& rejected) override {
 		if (rejected.empty()) {
 			return;

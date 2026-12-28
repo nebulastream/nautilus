@@ -1142,6 +1142,7 @@ TEST_CASE("L2: modules that differ only in raw addresses have one piece of code"
 		CHECK(statistic(b, "cache.level") == "L2");
 		CHECK(statistic(b, "artifact.payload") == "1");
 		CHECK(cached.counters().payloadsStored == 1);
+		CHECK(cached.counters().payloadsUsed == 1);
 		// each runs with its own address
 		CHECK(call(a, 10) == 11);
 		CHECK(call(b, 10) == 12);
@@ -1195,6 +1196,7 @@ TEST_CASE("Relink: modules that differ only in raw addresses share their code wi
 		CHECK(statistic(other, "cache.level") == "miss");
 		CHECK(call(other, 10) == -9);
 		CHECK(cached.counters().payloadsStored == 2);
+		CHECK(cached.counters().payloadsUsed == 1);
 		CHECK(cached.counters().storeFailures == 0);
 	}
 }
