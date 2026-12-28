@@ -4,7 +4,9 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/config.hpp"
+#include "nautilus/control_flow.hpp"
 #include "nautilus/simd/plugin.hpp"
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <fstream>
 #include <random>
@@ -40,6 +42,57 @@ val<double> filteredRevenue(val<int32_t*> date, val<double*> price, val<double*>
 		}
 	}
 	return sum;
+}
+
+/// Two filters over a column, as explicit loops with what their author says about each.
+val<int64_t> twoFilters(val<int32_t*> in, val<int32_t*> low, val<int32_t*> high, val<int64_t> n, val<int32_t> limit,
+                        const LoopAttributes& first, const LoopAttributes& second) {
+	val<int64_t> below = 0;
+	For(
+	    val<int64_t>(0), n,
+	    [&](val<int64_t> i) {
+		    val<int32_t> x = *(in + i);
+		    If(x < limit, [&] {
+			    *(low + below) = x;
+			    below = below + 1;
+		    });
+	    },
+	    first);
+	val<int64_t> above = 0;
+	For(
+	    val<int64_t>(0), n,
+	    [&](val<int64_t> i) {
+		    val<int32_t> x = *(in + i);
+		    If(x >= limit, [&] {
+			    *(high + above) = x;
+			    above = above + 1;
+		    });
+	    },
+	    second);
+	return below * 1000 + above;
+}
+
+using Filters = val<int64_t> (*)(val<int32_t*>, val<int32_t*>, val<int32_t*>, val<int64_t>, val<int32_t>);
+const Filters firstAsks =
+    +[](val<int32_t*> in, val<int32_t*> low, val<int32_t*> high, val<int64_t> n, val<int32_t> limit) {
+	    return twoFilters(in, low, high, n, limit, {.vectorize = LoopAttributes::Vectorize::Enable}, {});
+    };
+const Filters firstRefuses =
+    +[](val<int32_t*> in, val<int32_t*> low, val<int32_t*> high, val<int64_t> n, val<int32_t> limit) {
+	    return twoFilters(in, low, high, n, limit, {.vectorize = LoopAttributes::Vectorize::Disable}, {});
+    };
+const Filters firstPromises = +[](val<int32_t*> in, val<int32_t*> low, val<int32_t*> high, val<int64_t> n,
+                                  val<int32_t> limit) {
+	return twoFilters(in, low, high, n, limit, {.vectorize = LoopAttributes::Vectorize::Enable, .noOverlap = true}, {});
+};
+
+/// A lookup for every row: vectorized only with the promise that `out` is memory of its own.
+template <bool PROMISE>
+val<int64_t> lookUp(val<int32_t*> key, val<int64_t*> table, val<int64_t*> out, val<int64_t> n) {
+	For(
+	    val<int64_t>(0), n, [&](val<int64_t> i) { *(out + i) = *(table + *(key + i)); },
+	    LoopAttributes {.vectorize = LoopAttributes::Vectorize::Enable, .noOverlap = PROMISE});
+	return n;
 }
 
 std::vector<std::string> backends() {
@@ -127,6 +180,101 @@ TEST_CASE("a loop is not vectorized unless the option is set", "[passes][vectori
 		int32_t in[] = {1, 5, 2}, out[] = {0, 0, 0};
 		REQUIRE(select(in, out, 3, 3) == 2);
 		REQUIRE(decisions(*select.getStatistics()).empty());
+	}
+}
+
+TEST_CASE("what is said about a loop decides whether it is vectorized", "[passes][vectorize]") {
+	std::mt19937_64 random(5);
+	std::vector<int32_t> in(301);
+	for (auto& x : in) {
+		x = static_cast<int32_t>(random() % 100);
+	}
+	const int64_t below = std::count_if(in.begin(), in.end(), [](int32_t x) { return x < 40; });
+	const int64_t expected = below * 1000 + (static_cast<int64_t>(in.size()) - below);
+	const auto count = [](const std::string& text, const std::string& part) {
+		size_t n = 0;
+		for (auto at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) {
+			++n;
+		}
+		return n;
+	};
+	struct Case {
+		const char* name;
+		Filters function;
+		bool option;
+		size_t vectorized, refused;
+		bool checks;
+	};
+	const Case cases[] = {
+	    // only the loop that asks, where the option is off
+	    {"asks, option off", firstAsks, false, 1, 0, true},
+	    {"asks, option on", firstAsks, true, 2, 0, true},
+	    // the loop that says no stays, where the option is on
+	    {"refuses, option on", firstRefuses, true, 1, 1, true},
+	    {"refuses, option off", firstRefuses, false, 0, 0, false},
+	    // a promise about the one loop: no checks for it
+	    {"promises, option off", firstPromises, false, 1, 0, false},
+	};
+	for (const auto& backend : backends()) {
+		for (const auto& c : cases) {
+			DYNAMIC_SECTION(backend << ", " << c.name) {
+				auto options = optionsFor(backend);
+				options.setOption("simd.vectorize", c.option);
+				if (backend == "tbc" || backend == "cpp") {
+					// these have no vectors of their own: the vector loop is made and then written as scalar code
+					options.setOption("simd.isa", std::string("scalar"));
+				}
+				NautilusEngine engine(options);
+				auto filters = engine.registerFunction(c.function);
+				std::vector<int32_t> low(in.size() + 16, -1), high(in.size() + 16, -1);
+				REQUIRE(filters(in.data(), low.data(), high.data(), static_cast<int64_t>(in.size()), 40) == expected);
+				CHECK(std::all_of(low.begin(), low.begin() + below, [](int32_t x) { return x >= 0 && x < 40; }));
+				CHECK(std::all_of(high.begin(), high.end() - 16 - below, [](int32_t x) { return x >= 40; }));
+				CHECK(low[static_cast<size_t>(below)] == -1);
+				const auto said = decisions(*filters.getStatistics());
+				INFO(said);
+				CHECK(count(said, ": vectorized, ") == c.vectorized);
+				CHECK(count(said, "its author keeps it scalar") == c.refused);
+				CHECK(count(said, " loop ^b") == c.vectorized + c.refused);
+				CHECK((said.find("overlap checks") != std::string::npos) == c.checks);
+			}
+		}
+	}
+}
+
+TEST_CASE("a promise about one loop lets its lookups be vectorized", "[passes][vectorize]") {
+	std::vector<int64_t> table(64);
+	std::vector<int32_t> key(203);
+	for (size_t i = 0; i < table.size(); ++i) {
+		table[i] = static_cast<int64_t>(i * i) - 9;
+	}
+	for (size_t i = 0; i < key.size(); ++i) {
+		key[i] = static_cast<int32_t>((i * 37) % table.size());
+	}
+	for (const auto& backend : backends()) {
+		for (const bool promise : {false, true}) {
+			DYNAMIC_SECTION(backend << (promise ? ", with the promise" : ", without")) {
+				auto options = optionsFor(backend);
+				options.setOption("simd.vectorize", false);
+				if (backend == "tbc" || backend == "cpp") {
+					options.setOption("simd.isa", std::string("scalar"));
+				}
+				NautilusEngine engine(options);
+				auto look = promise ? engine.registerFunction(lookUp<true>) : engine.registerFunction(lookUp<false>);
+				std::vector<int64_t> out(key.size(), 0);
+				REQUIRE(look(key.data(), table.data(), out.data(), static_cast<int64_t>(key.size())) ==
+				        static_cast<int64_t>(key.size()));
+				for (size_t i = 0; i < key.size(); ++i) {
+					REQUIRE(out[i] == table[static_cast<size_t>(key[i])]);
+				}
+				const auto said = decisions(*look.getStatistics());
+				INFO(said);
+				// the loop asked, so there is a decision either way
+				CHECK((said.find(": vectorized, ") != std::string::npos) == promise);
+				CHECK((said.find(": not vectorized:") != std::string::npos) == !promise);
+				CHECK(said.find("checks") == std::string::npos);
+			}
+		}
 	}
 }
 
