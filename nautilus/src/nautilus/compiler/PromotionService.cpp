@@ -64,7 +64,7 @@ bool PromotionService::submit(const std::shared_ptr<PromotionJob>& job, std::chr
 	job->submitted_ = std::chrono::steady_clock::now();
 	job->notBefore_ = job->submitted_ + delay;
 	if (auto module = job->module_.lock()) {
-		module->setPromotion(engine::PromotionState::queued);
+		announce(*job, *module, engine::PromotionState::queued);
 	}
 
 	bool admitted = false;
@@ -298,10 +298,25 @@ bool PromotionService::install(PromotionJob& job, std::unique_ptr<Executable> ex
 	if (module == nullptr) {
 		return false;
 	}
+	if (job.target_.function != nullptr) {
+		// The code of one function: a new snapshot in the table, then the version, which makes every handle resolve
+		// again and the registry point the importers of the function at it (20 §4.3). The module's own executable
+		// stays what it is for the other functions.
+		job.target_.table->install(*job.target_.function, std::move(executable),
+		                           job.target_.variant ? &job.target_.constraints : nullptr);
+		const std::unique_lock<std::shared_mutex> lock(module->mutex);
+		module->version.fetch_add(1, std::memory_order_release);
+		return true;
+	}
 	// whether or not the caller's tier 0 is installed yet: the caller installs it only while the version is 0, under
 	// this same lock, so the two never overwrite each other in the wrong order (11 §4.5)
+	std::vector<std::shared_ptr<const engine::details::FunctionCode>> supersededFunctions;
 	{
 		const std::unique_lock<std::shared_mutex> lock(module->mutex);
+		if (tier == engine::Tier::tier1 && module->functions) {
+			// the whole module is tier 1 now: what single functions were promoted to before goes
+			supersededFunctions = module->functions->reset(tier);
+		}
 		superseded = module->installExecutable(std::move(executable), tier);
 	}
 	// `superseded` and `module` are released after the lock: freeing an executable can take a while
@@ -322,7 +337,7 @@ void PromotionService::runJob(const std::shared_ptr<PromotionJob>& job) {
 			finish(job, PromotionJob::State::cancelled);
 			return;
 		}
-		module->setPromotion(engine::PromotionState::running);
+		announce(*job, *module, engine::PromotionState::running);
 	}
 
 	const PromotionRun run {job->token_, job->submitted_, std::chrono::steady_clock::now()};
@@ -339,7 +354,9 @@ void PromotionService::runJob(const std::shared_ptr<PromotionJob>& job) {
 		error = describeCurrentException();
 	}
 	if (failed) {
-		log::error("Tier 1 promotion failed, the module stays on tier 0: {}", error);
+		log::error("Tier 1 promotion failed, the {} stays on tier 0: {}",
+		           job->target_.function != nullptr ? "function '" + job->target_.function->name + "'" : "module",
+		           error);
 		finish(job, PromotionJob::State::failed, std::move(error));
 		return;
 	}
@@ -367,7 +384,7 @@ void PromotionService::finish(const std::shared_ptr<PromotionJob>& job, Promotio
 		job->state_.store(state, std::memory_order_release);
 	}
 	if (const auto module = job->module_.lock()) {
-		publish(*module, state, std::move(error));
+		publish(*job, *module, state, std::move(error));
 	}
 	if (repeat) {
 		// after the status: from here on another thread may submit the job, which publishes `queued`
@@ -376,7 +393,17 @@ void PromotionService::finish(const std::shared_ptr<PromotionJob>& job, Promotio
 	}
 }
 
-void PromotionService::publish(engine::details::ModuleState& module, PromotionJob::State state, std::string error) {
+void PromotionService::announce(PromotionJob& job, engine::details::ModuleState& module, engine::PromotionState state) {
+	if (job.target_.function == nullptr) {
+		module.setPromotion(state);
+	} else if (!job.target_.variant) {
+		module.setFunctionPromotion(*job.target_.function, state);
+	}
+	// (a variant is counted as pending by whoever queued it, until its job ends)
+}
+
+void PromotionService::publish(PromotionJob& job, engine::details::ModuleState& module, PromotionJob::State state,
+                               std::string error) {
 	engine::PromotionState published = engine::PromotionState::cancelled;
 	switch (state) {
 	case PromotionJob::State::done:
@@ -391,7 +418,14 @@ void PromotionService::publish(engine::details::ModuleState& module, PromotionJo
 	default:
 		break;
 	}
-	module.setPromotion(published, std::move(error));
+	if (job.target_.function == nullptr) {
+		module.setPromotion(published, std::move(error));
+	} else if (job.target_.variant) {
+		// a variant that did not come about leaves the function as it is; its arguments are not tried again
+		module.countPendingVariant(*job.target_.function, -1);
+	} else {
+		module.setFunctionPromotion(*job.target_.function, published, std::move(error));
+	}
 }
 
 } // namespace nautilus::compiler

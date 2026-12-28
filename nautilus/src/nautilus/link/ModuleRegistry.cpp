@@ -230,11 +230,12 @@ void ModuleHandle::addDependent(const std::shared_ptr<ImportLink>& link, size_t 
 	dependents_.push_back({link, index});
 }
 
-void ModuleHandle::onInstalled(const std::shared_ptr<compiler::Executable>& executable) {
+void ModuleHandle::onInstalled(const engine::details::ModuleState& installed) {
 	std::lock_guard lock(dependentsMutex_);
 	for (auto it = dependents_.begin(); it != dependents_.end();) {
 		if (const auto link = it->link.lock()) {
-			link->refresh(it->index, executable);
+			// the code of the function the import names: its own if it was promoted alone (20-function-tiering.md §4.3)
+			link->refresh(it->index, installed.executableOf(link->bindings[it->index].function));
 			++it;
 		} else {
 			it = dependents_.erase(it);
@@ -314,7 +315,7 @@ std::shared_ptr<const ImportLink> ModuleHandle::link(std::span<const ImportReque
 		// The state's lock is held from reading the executable until the importer is a dependent: a promotion that
 		// installs new code in between would be missed by both.
 		std::shared_lock stateLock(resolved[i].state->mutex);
-		if (!link->refresh(i, resolved[i].state->executable)) {
+		if (!link->refresh(i, resolved[i].state->executableOf(request.function))) {
 			throw LinkError(fmt::format("import '{}'.'{}' of module '{}': module '{}' has no native entry point for it "
 			                            "yet (it still runs interpreted)",
 			                            request.module, request.function, importer, request.module));
@@ -352,8 +353,7 @@ void ModuleHandle::publish(const std::shared_ptr<engine::details::ModuleState>& 
 	{
 		std::unique_lock stateLock(state->mutex);
 		state->link = shared_from_this();
-		state->installObservers.push_back(
-		    [this](engine::details::ModuleState& installed) { onInstalled(installed.executable); });
+		state->installObservers.push_back([this](engine::details::ModuleState& installed) { onInstalled(installed); });
 	}
 	std::lock_guard lock(registry_->mutex_);
 	state_ = state;

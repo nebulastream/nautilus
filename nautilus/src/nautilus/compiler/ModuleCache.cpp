@@ -14,6 +14,8 @@ void shareCode(const std::shared_ptr<engine::details::ModuleState>& owner,
 	state->compileOptions = owner->compileOptions;
 	// the state is not published yet: no handle and no other thread knows it
 	state->setInitialExecutable(owner->executable, owner->tier.load(std::memory_order_relaxed));
+	// the functions are counted and promoted once for all modules that run this code (20-function-tiering.md §6)
+	state->functions = owner->functions;
 	state->cacheStatistics = std::move(statistics);
 
 	auto& sharers = owner->sharers;

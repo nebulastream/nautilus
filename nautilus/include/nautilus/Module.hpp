@@ -11,6 +11,7 @@
 #include "nautilus/core.hpp"
 #include "nautilus/options.hpp"
 #include <any>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -23,6 +24,7 @@
 #include <shared_mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -99,12 +101,13 @@ class ModuleFunction<R(Args...)> {
 	using ValFuncType = std::function<ValReturnType(val<Args>...)>;
 	using ImplType = std::function<R(Args...)>;
 
-	/// One resolved implementation, keyed by the executable it dispatches into
-	/// (null for interpreted mode). The functor captures a shared_ptr to that
-	/// executable, so the key's address cannot be reused by another executable
-	/// while the entry exists.
+	/// One resolved implementation, keyed by what it dispatches into: the executable
+	/// of the module (null for interpreted mode) or, for a function that was promoted
+	/// on its own, the snapshot of its code (details::FunctionCode). The functor
+	/// captures a shared_ptr to that object, so the key's address cannot be reused by
+	/// another one while the entry exists.
 	struct Entry {
-		const compiler::Executable* executable;
+		const void* key;
 		std::unique_ptr<const ImplType> impl;
 	};
 
@@ -140,10 +143,16 @@ class ModuleFunction<R(Args...)> {
 			return;
 		}
 		std::shared_lock<std::shared_mutex> lock(state_->mutex);
-		const compiler::Executable* key = state_->executable.get();
+		// A function that is promoted on its own (20-function-tiering.md) runs the code of its snapshot, which then is
+		// the key; every other one runs the executable of its module.
+		const std::shared_ptr<details::FunctionTable> table = state_->functions;
+		details::FunctionState* function = table ? table->find(name_) : nullptr;
+		const std::shared_ptr<const details::FunctionCode> code =
+		    function != nullptr ? table->codeOf(*function) : nullptr;
+		const void* key = code ? static_cast<const void*>(code.get()) : state_->executable.get();
 		const ImplType* reused = nullptr;
 		for (const auto& entry : cache_->entries) {
-			if (entry.executable == key) {
+			if (entry.key == key) {
 				reused = entry.impl.get();
 				break;
 			}
@@ -151,26 +160,43 @@ class ModuleFunction<R(Args...)> {
 		if (reused != nullptr) {
 			cache_->current.store(reused, std::memory_order_release);
 		} else {
-			cache_->entries.push_back({key, makeImpl()});
+			cache_->entries.push_back({key, makeImpl(table, function, code)});
 			cache_->current.store(cache_->entries.back().impl.get(), std::memory_order_release);
 		}
 		cache_->version.store(state_->version.load(std::memory_order_relaxed), std::memory_order_release);
 	}
 
-	/// Builds the implementation for the module's current executable (or its
-	/// interpreted function). Caller holds cache_->mutex and a shared lock on
-	/// state_->mutex.
-	std::unique_ptr<const ImplType> makeImpl() const {
-		std::unique_ptr<const ImplType> impl;
-		if (state_->executable) {
-			// Take our own reference to the executable so it outlives a concurrent
+	/// How one piece of code is called: through the raw entry point where that is allowed, else through a functor.
+	/// The wrappers of a counted or specialized function call it without a second std::function in between.
+	struct Callee {
+		using Pointer = R (*)(compiler::generated_code_argument_t<Args>...);
+		/// Keeps the code alive for as long as the implementation that calls it is reachable.
+		std::shared_ptr<compiler::Executable> executable;
+		Pointer pointer = nullptr;
+		ImplType function;
+
+		// See NAUTILUS_NO_SANITIZE_FUNCTION in Executable.hpp: the pointer is a JIT entry point with no UBSan
+		// type-hash prologue, so the indirect call through it must be exempted from -fsanitize=function.
+		R operator()(Args... args) const NAUTILUS_NO_SANITIZE_FUNCTION {
+			if (pointer != nullptr) {
+				return pointer(static_cast<compiler::generated_code_argument_t<Args>>(args)...);
+			}
+			return function(std::forward<Args>(args)...);
+		}
+	};
+
+	/// The way to call this function in @p executable, or the interpreted function for null. Caller holds a shared
+	/// lock on state_->mutex.
+	Callee calleeOf(std::shared_ptr<compiler::Executable> executable) const {
+		Callee callee;
+		if (executable) {
+			// The callee takes its own reference to the executable so it outlives a concurrent
 			// swap: the impl published below captures it, keeping the executable (and its
 			// JIT'd code) alive for as long as this cached impl is reachable, even
 			// after ModuleState::executable itself has moved on to a newer tier.
 			// The version check in operator() is unlocked and happens *before* the
 			// call, so ownership has to be held across the call itself, not just
 			// checked ahead of it (see issue #449).
-			std::shared_ptr<compiler::Executable> executable = state_->executable;
 			// A NativeUnwind backend (MLIR), or a captured-host-rethrow function
 			// with no exceptional call sites of its own, can be called through
 			// the raw function pointer: neither ever touches the ExceptionFrame
@@ -178,39 +204,90 @@ class ModuleFunction<R(Args...)> {
 			// so the frame is pushed/rethrown around the call.
 			if (executable->hasInvocableFunctionPtr() &&
 			    executable->getExceptionPropagationMode(name_) == compiler::ExceptionPropagationMode::NativeUnwind) {
-				auto* fptr = reinterpret_cast<R (*)(compiler::generated_code_argument_t<Args>...)>(
-				    executable->getInvocableFunctionPtr(name_));
-				// See NAUTILUS_NO_SANITIZE_FUNCTION in Executable.hpp: fptr is a JIT
-				// entry point with no UBSan type-hash prologue, so the indirect call
-				// through it must be exempted from -fsanitize=function.
-				impl = std::make_unique<const ImplType>(
-				    [executable, fptr](Args... args) NAUTILUS_NO_SANITIZE_FUNCTION -> R {
-					    return fptr(static_cast<compiler::generated_code_argument_t<Args>>(args)...);
-				    });
+				callee.pointer = reinterpret_cast<typename Callee::Pointer>(executable->getInvocableFunctionPtr(name_));
 			} else {
 				auto invocable = std::make_shared<compiler::Executable::Invocable<R, Args...>>(
 				    executable->getInvocableMember<R, Args...>(name_));
-				impl = std::make_unique<const ImplType>(
-				    [executable, invocable](Args... args) -> R { return (*invocable)(std::forward<Args>(args)...); });
+				callee.function = [executable, invocable](Args... args) -> R {
+					return (*invocable)(std::forward<Args>(args)...);
+				};
 			}
-		} else {
-			try {
-				auto typedFunc = std::any_cast<ValFuncType>(state_->interpretedFunctions.at(name_));
-				impl = std::make_unique<const ImplType>([typedFunc = std::move(typedFunc)](Args... args) -> R {
-					if constexpr (std::is_void_v<R>) {
-						nautilus::details::callAsFunction([&]() { typedFunc(make_value(args)...); });
-					} else {
-						auto result =
-						    nautilus::details::callAsFunction([&]() { return typedFunc(make_value(args)...); });
-						return static_cast<R>(
-						    nautilus::details::RawValueResolver<typename ValReturnType::raw_type>::getRawValue(result));
-					}
-				});
-			} catch (const std::bad_any_cast&) {
-				throw std::runtime_error("ModuleFunction type mismatch for '" + name_ + "'");
-			}
+			callee.executable = std::move(executable);
+			return callee;
 		}
-		return impl;
+		try {
+			auto typedFunc = std::any_cast<ValFuncType>(state_->interpretedFunctions.at(name_));
+			callee.function = [typedFunc = std::move(typedFunc)](Args... args) -> R {
+				if constexpr (std::is_void_v<R>) {
+					nautilus::details::callAsFunction([&]() { typedFunc(make_value(args)...); });
+				} else {
+					auto result = nautilus::details::callAsFunction([&]() { return typedFunc(make_value(args)...); });
+					return static_cast<R>(
+					    nautilus::details::RawValueResolver<typename ValReturnType::raw_type>::getRawValue(result));
+				}
+			};
+		} catch (const std::bad_any_cast&) {
+			throw std::runtime_error("ModuleFunction type mismatch for '" + name_ + "'");
+		}
+		return callee;
+	}
+
+	/// Builds the implementation for the current code of the function: that of @p code if the function was promoted
+	/// on its own, else the module's current executable (or its interpreted function). Caller holds cache_->mutex and
+	/// a shared lock on state_->mutex.
+	std::unique_ptr<const ImplType> makeImpl(const std::shared_ptr<details::FunctionTable>& table,
+	                                         details::FunctionState* function,
+	                                         const std::shared_ptr<const details::FunctionCode>& code) const {
+		Callee generic = calleeOf(code && code->generic ? code->generic : state_->executable);
+		if (code && !code->variants.empty()) {
+			// Specialized variants: the first whose guard accepts the arguments runs, else the unspecialized code.
+			// The snapshot is captured: it is the key of this implementation.
+			struct Variant {
+				const details::FunctionCode::Variant* guard;
+				Callee callee;
+			};
+			std::vector<Variant> variants;
+			variants.reserve(code->variants.size());
+			for (const auto& variant : code->variants) {
+				variants.push_back({&variant, calleeOf(variant.executable)});
+			}
+			return std::make_unique<const ImplType>([table, function, code, variants = std::move(variants),
+			                                         generic = std::move(generic)](Args... args) -> R {
+				const uint64_t words[sizeof...(Args) + 1] = {details::argumentWord(args)..., 0};
+				for (const auto& variant : variants) {
+					if (variant.guard->accepts(words)) {
+						return variant.callee(std::forward<Args>(args)...);
+					}
+				}
+				if (function->miss(words)) [[unlikely]] {
+					table->variantHot(*function, words);
+				}
+				return generic(std::forward<Args>(args)...);
+			});
+		}
+		if (function != nullptr && function->counts()) {
+			// Tier 0 of a function that is promoted when it is hot: count the call and record its integer arguments.
+			// The implementation that a promotion publishes does neither.
+			const uint32_t profiled = function->specializable & details::profiledArguments<Args...>() &
+			                          ((1u << details::FunctionState::MAX_PROFILED) - 1);
+			return std::make_unique<const ImplType>(
+			    [table, function, profiled, generic = std::move(generic)](Args... args) -> R {
+				    const uint64_t words[sizeof...(Args) + 1] = {details::argumentWord(args)..., 0};
+				    if (function->enter(words, profiled)) [[unlikely]] {
+					    table->hot(*function);
+				    }
+				    return generic(std::forward<Args>(args)...);
+			    });
+		}
+		if (generic.pointer != nullptr) {
+			return std::make_unique<const ImplType>(
+			    [executable = std::move(generic.executable), fptr = generic.pointer](Args... args)
+			        NAUTILUS_NO_SANITIZE_FUNCTION -> R {
+				        return fptr(static_cast<compiler::generated_code_argument_t<Args>>(args)...);
+			        });
+		}
+		// (a functor of `calleeOf` holds the executable it calls into itself)
+		return std::make_unique<const ImplType>(std::move(generic.function));
 	}
 
 public:
@@ -322,6 +399,9 @@ public:
 		std::shared_ptr<compiler::Executable> superseded;
 		{
 			std::unique_lock<std::shared_mutex> lock(state_->mutex);
+			// the caller's executable runs every function from now on: what the engine promoted on its own must
+			// not shadow it
+			state_->functions.reset();
 			superseded = state_->installExecutable(std::move(executable), state_->tier.load(std::memory_order_relaxed));
 		}
 	}
@@ -357,6 +437,7 @@ public:
 	 */
 	std::shared_ptr<compiler::Executable> releaseExecutable() {
 		std::unique_lock<std::shared_mutex> lock(state_->mutex);
+		state_->functions.reset(); // interpreted means every function, also one that was promoted on its own
 		return state_->installExecutable(nullptr, state_->tier.load(std::memory_order_relaxed));
 	}
 
@@ -364,18 +445,102 @@ public:
 	 * @brief The tier that runs the module now (11-tiered-compilation.md §4.3).
 	 *
 	 * `interpreted` while the module has no executable, `tier0` after the fast compile, `tier1` once a promotion
-	 * installed the optimized executable (or from the start, for a single-tier compile).
+	 * installed the optimized executable (or from the start, for a single-tier compile). With functions that are
+	 * promoted one by one (20-function-tiering.md) it is the lowest tier of any of them: `tier1` once every function
+	 * was promoted.
 	 */
 	[[nodiscard]] Tier tier() const {
 		std::shared_lock<std::shared_mutex> lock(state_->mutex);
+		if (const auto& table = state_->functions; table && !table->functions.empty()) {
+			bool promoted = true;
+			for (const auto& function : table->functions) {
+				promoted = promoted && function.tier.load(std::memory_order_relaxed) == Tier::tier1;
+			}
+			if (promoted) {
+				return Tier::tier1;
+			}
+		}
 		return state_->executable ? state_->tier.load(std::memory_order_relaxed) : Tier::interpreted;
 	}
 
-	/// Where the promotion to tier 1 stands, with the error message of a failed one.
+	/**
+	 * @brief Where the promotion to tier 1 stands, with the error message of a failed one.
+	 *
+	 * For a module whose functions are promoted one by one: `running` or `queued` while any function is compiled,
+	 * `done` once all are promoted (or the module was promoted as a whole), the status of the first function whose
+	 * promotion failed, was skipped or cancelled otherwise, and `none` while the functions that were not promoted
+	 * are simply not hot. `functionStatus()` has each function.
+	 */
 	[[nodiscard]] PromotionStatus promotionStatus() const {
+		const auto table = functionTable();
 		const auto& state = state_->promotionState();
 		const std::lock_guard<std::mutex> lock(state.promotionMutex);
-		return state.promotion;
+		return state.promotionOf(table.get());
+	}
+
+	/**
+	 * @brief Where the function @p name stands as a unit of tiering (20-function-tiering.md): its tier, its
+	 * promotion, the calls counted so far and its specialized variants.
+	 *
+	 * A module that is promoted only as a whole (a single-tier compile, the policy `eager`) answers with the tier
+	 * and the promotion of the module. Throws `std::invalid_argument` if the module counts its functions and has
+	 * none of this name.
+	 */
+	[[nodiscard]] FunctionStatus functionStatus(const std::string& name) const {
+		FunctionStatus status;
+		const auto table = functionTable();
+		auto* function = table ? table->find(name) : nullptr;
+		if (function == nullptr) {
+			if (table && !table->functions.empty()) {
+				throw std::invalid_argument("the module has no function '" + name + "'");
+			}
+			status.tier = tier();
+			status.promotion = promotionStatus();
+			return status;
+		}
+		status.calls = function->calls.load(std::memory_order_relaxed);
+		status.guardFailures = function->guardFailures.load(std::memory_order_relaxed);
+		if (const auto code = table->codeOf(*function)) {
+			for (const auto& variant : code->variants) {
+				status.variants.push_back({variant.constraints});
+			}
+		}
+		{
+			std::shared_lock<std::shared_mutex> lock(state_->mutex);
+			status.tier = function->tier.load(std::memory_order_relaxed);
+			if (status.tier != Tier::tier1 && !state_->executable) {
+				status.tier = Tier::interpreted;
+			}
+		}
+		const auto& state = state_->promotionState();
+		const std::lock_guard<std::mutex> lock(state.promotionMutex);
+		status.promotion = function->promotion;
+		if (status.promotion.state == PromotionState::none && status.tier == Tier::tier1) {
+			status.promotion = state.promotion; // promoted with the module
+		}
+		return status;
+	}
+
+	/**
+	 * @brief The statistics of the compiles that produced the code of the function @p name alone: that of its
+	 * promotion first, then one per specialized variant that is installed (`tiering.function`, `tiering.calls`,
+	 * `tiering.variant`). Empty while the function runs the code of its module, whose statistics are
+	 * `getStatistics()`.
+	 */
+	[[nodiscard]] std::vector<std::shared_ptr<const compiler::CompilationStatistics>>
+	functionStatistics(const std::string& name) const {
+		std::vector<std::shared_ptr<const compiler::CompilationStatistics>> statistics;
+		const auto table = functionTable();
+		const auto* function = table ? table->find(name) : nullptr;
+		if (const auto code = function != nullptr ? table->codeOf(*function) : nullptr) {
+			if (code->generic) {
+				statistics.push_back(code->generic->getCompilationStatistics());
+			}
+			for (const auto& variant : code->variants) {
+				statistics.push_back(variant.executable->getCompilationStatistics());
+			}
+		}
+		return statistics;
 	}
 
 	/**
@@ -388,16 +553,19 @@ public:
 	[[nodiscard]] ModuleExplanation explain() const;
 
 	/**
-	 * @brief Waits until this module's promotion is no longer queued or running.
+	 * @brief Waits until no promotion of this module is queued or running: neither that of the module as a whole
+	 * nor that of one of its functions or of a specialized variant.
 	 *
-	 * Waits for this module only. Returns at once if no promotion is pending (single-tier compile, policy `manual`
-	 * before `promote()`, or a promotion that ended). Returns false if @p timeout passed first.
+	 * Waits for this module only. Returns at once if no promotion is pending (single-tier compile, a module whose
+	 * functions are not hot, policy `manual` before `promote()`, or a promotion that ended). Returns false if
+	 * @p timeout passed first.
 	 */
 	bool waitForPromotion(std::chrono::milliseconds timeout = std::chrono::milliseconds::max()) const {
+		const auto table = functionTable();
 		const auto& state = state_->promotionState();
 		std::unique_lock<std::mutex> lock(state.promotionMutex);
-		const auto settled = [&state] {
-			return state.promotion.state != PromotionState::queued && state.promotion.state != PromotionState::running;
+		const auto settled = [&state, &table] {
+			return !state.promotionPending(table.get());
 		};
 		if (timeout == std::chrono::milliseconds::max()) {
 			state.promotionChanged.wait(lock, settled);
@@ -407,7 +575,7 @@ public:
 	}
 
 	/**
-	 * @brief Requests the promotion to tier 1 now (policy `manual`, `engine.tiered.promotion`).
+	 * @brief Requests the promotion of the whole module to tier 1 now, in one compile (`engine.tiered.promotion`).
 	 *
 	 * Queues one promotion job however many threads call it at once. Returns true if this call queued it, false if
 	 * it was requested already, the policy is `eager` (the job was queued by `compile()`), the module has nothing to
@@ -416,6 +584,19 @@ public:
 	bool promote() {
 		const auto& control = state_->promotionState().promotionControl;
 		return control != nullptr && control->promote();
+	}
+
+	/**
+	 * @brief Requests the promotion of the function @p name alone, as if it had become hot (20-function-tiering.md).
+	 *
+	 * Returns true if this call queued it; false if it was requested before (by a hot call as well), the module is
+	 * promoted only as a whole, it has no such function, or the engine was destroyed.
+	 */
+	bool promote(const std::string& name) {
+		const auto table = functionTable();
+		const auto* function = table ? table->find(name) : nullptr;
+		const auto& control = state_->promotionState().promotionControl;
+		return function != nullptr && control != nullptr && control->promoteFunction(function->index);
 	}
 
 	/// Get the shared module state (used by NautilusModule for tiered compilation).
@@ -447,6 +628,12 @@ private:
 	template <typename Signature>
 	static std::vector<uint32_t> requestedSignature() {
 		return SignatureWords<Signature>::get();
+	}
+
+	/// The table of the functions that are promoted one by one, or null.
+	[[nodiscard]] std::shared_ptr<details::FunctionTable> functionTable() const {
+		std::shared_lock<std::shared_mutex> lock(state_->mutex);
+		return state_->functions;
 	}
 
 	std::shared_ptr<details::ModuleState> state_;
