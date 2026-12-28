@@ -92,7 +92,7 @@ A `val<T>` object stores two pieces of information:
 
 - **`value`** (type `T`): the actual runtime value. This field is always present, in both tracing and direct mode. It ensures that the function produces a correct result even during the tracing execution.
 
-- **`state`** (type `tracing::TypedValueRefHolder`): a reference into the execution trace. This field is only present when the `ENABLE_TRACING` preprocessor macro is defined. It identifies this value's position in the trace graph.
+- **`state`** (type `tracing::StaticValueRefHolder`): a reference into the execution trace, 4 bytes; the type of the value is that of the `val<T>`. This field is only present when the `ENABLE_TRACING` preprocessor macro is defined. It identifies this value's position in the trace graph.
 
 When an operation like `x + y` is performed on two `val<T>` objects, two things happen simultaneously:
 

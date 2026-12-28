@@ -11,6 +11,7 @@
 #include "nautilus/tracing/CopyAttribution.hpp"
 #include "nautilus/tracing/SourceLocations.hpp"
 #include "nautilus/tracing/tag/SourceLocationResolver.hpp"
+#include "nautilus/val_std.hpp"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 
@@ -217,6 +218,24 @@ TEST_CASE("Tracing statistics: copies by kind", "[tracing][statistics]") {
 	CHECK(pointers.copiesExplicit == 1);
 	CHECK(pointers.copiesConstruct == 0);
 	CHECK(pointers.copies() == pointers.copiesExplicit + pointers.copiesConstruct);
+}
+
+namespace {
+struct Pair {
+	int32_t a;
+	int64_t b;
+};
+val<int64_t> constructStruct(val<int64_t> x) {
+	val<Pair> pair;
+	pair.set(&Pair::b, x);
+	return pair.get(&Pair::b);
+}
+} // namespace
+
+// With every compiler: the reference traces, which would show a copy, are compared in builds with Clang only.
+TEST_CASE("Tracing statistics: constructing a struct records no copy", "[tracing][statistics]") {
+	auto stats = statisticsOf(details::createFunctionWrapper(constructStruct));
+	CHECK(stats.copiesConstruct == 0);
 }
 
 } // namespace nautilus::engine
