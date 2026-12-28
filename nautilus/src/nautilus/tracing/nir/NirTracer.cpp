@@ -587,15 +587,13 @@ void NirTracer::SessionState::emitDebugData(uint32_t index, const FlatTrace& tra
 
 namespace {
 
-/// The call stack of @p tag, innermost frame first. The recorder appends frames in this order, so the leaf of a tag is
-/// its outermost frame.
+/// The call stack of @p tag, innermost frame first.
 std::vector<TagAddress> addressesOf(const Tag* tag) {
-	std::vector<TagAddress> stack;
-	for (const Tag* node = tag; node != nullptr && node->getParent() != nullptr; node = node->getParent()) {
-		stack.push_back(node->getContent());
+	if (tag == nullptr) {
+		return {};
 	}
-	std::reverse(stack.begin(), stack.end());
-	return stack;
+	const auto stack = tag->addresses();
+	return {stack.begin(), stack.end()};
 }
 
 } // namespace
@@ -765,7 +763,7 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 		state.reset();
 		if (hotTag_ != nullptr &&
 		    (stats_.maxScopeIterations >= maxPasses_ || stats_.replayedOperations >= maxReplayed_)) {
-			// the tags are nodes of this function's recorder, which does not outlive the iteration
+			// the tags are in the arena of this iteration, which they do not outlive
 			auto located = makeDiagnostic("", "", "", "", nullptr, hotTag_);
 			hotFile_ = located.file;
 			hotLine_ = located.line;

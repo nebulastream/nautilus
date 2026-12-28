@@ -121,8 +121,8 @@ public:
 	NirTracer();
 
 	/// Traces all functions of the list, and the Nautilus functions they invoke, into one pre-SSA module: the first
-	/// function is the exported entry, the others internal, in the order they were first seen. @p arena backs the tag
-	/// trie and must outlive the call only.
+	/// function is the exported entry, the others internal, in the order they were first seen. @p arena backs the
+	/// tags and must outlive the call only.
 	static NirTraceResult Trace(std::list<compiler::CompilableFunction>& functions, const engine::Options& options,
 	                            common::Arena& arena);
 
@@ -349,7 +349,7 @@ private:
 	std::vector<StaticVarHolder> staticVars;
 	AliveVariableHash aliveVars;
 	bool paused_ = false;
-	/// The arena of the trie nodes; set on the session's tracer and read through `session_`.
+	/// The arena of the tags; set on the session's tracer and read through `session_`.
 	common::Arena* arena_ = nullptr;
 	TypedValueRef dummyRef_ = {0, Type::v};
 	/// What a traced operation hands back; the `val<T>` copies it before the next call.
