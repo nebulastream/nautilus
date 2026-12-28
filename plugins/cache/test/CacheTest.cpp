@@ -1279,6 +1279,89 @@ TEST_CASE("Relink: a function that the backend expands needs no name", "[cache][
 	}
 }
 
+TEST_CASE("Relink: modules with other binding addresses share their code", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	int64_t first = 1, second = 2;
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	const auto compile = [&](int64_t* value) {
+		RuntimeBindings bindings;
+		auto state = bindings.bind<int64_t>("state", value);
+		auto module = cached.engine.createModule();
+		module.setRuntimeBindings(bindings);
+		module.registerFunction<val<int64_t>(val<int64_t>)>(
+		    "f", [state](val<int64_t> x) -> val<int64_t> { return *state.get() + x; });
+		return module.compile();
+	};
+	auto a = compile(&first);
+	auto b = compile(&second);
+	CHECK(statistic(b, "cache.l0") == "absent"); // the code of L0 has the address of the binding in it
+	CHECK(statistic(b, "cache.level") == "L2");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
+}
+
+TEST_CASE("Relink: modules in the registry and their importers share code", "[cache][relink][link]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 2> values {1, 2};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	const auto named = [&](const std::string& name, const int64_t* value) {
+		auto module = cached.engine.createModule(name);
+		module.registerFunction("f", reads(value));
+		return module.compile();
+	};
+	auto a = named("a", &values[0]);
+	auto b = named("b", &values[1]);
+	CHECK(statistic(b, "cache.l0") == "linked"); // L0 leaves them alone
+	CHECK(statistic(b, "cache.level") == "L2");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
+
+	auto exporter = cached.engine.createModule("exporter");
+	exporter.registerFunction<val<int64_t>(val<int64_t>)>(
+	    "scale", [](val<int64_t> x) -> val<int64_t> { return x * val<int64_t>(2); });
+	const auto compiledExporter = exporter.compile();
+	const auto importer = [&](const std::string& name, const int64_t* value) {
+		auto module = cached.engine.createModule(name);
+		auto scale = module.importFunction<int64_t(int64_t)>("exporter", "scale");
+		module.registerFunction<val<int64_t>(val<int64_t>)>(
+		    "f", [scale, value](val<int64_t> x) -> val<int64_t> { return scale(x) + *val<const int64_t*>(value); });
+		return module.compile();
+	};
+	auto first = importer("first", &values[0]);
+	auto second = importer("second", &values[1]);
+	CHECK(statistic(second, "cache.level") == "L2");
+	CHECK(call(first, 10) == 21);
+	CHECK(call(second, 10) == 22);
+}
+
+TEST_CASE("Relink: exceptions pass through code that was linked again", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 2> values {1, 2};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	const auto checked = [](const int64_t* value) -> Function {
+		return [value](val<int64_t> x) -> val<int64_t> {
+			return invoke(throwIfNegative, x) + *val<const int64_t*>(value);
+		};
+	};
+	(void) cached.compile("", checked(&values[0]));
+	auto b = cached.compile("", checked(&values[1]));
+	CHECK(statistic(b, "cache.level") == "L2");
+	CHECK(call(b, 1) == 3);
+	CHECK_THROWS_AS(call(b, -1), std::runtime_error);
+}
+
 TEST_CASE("Relink: with a directory the code is found in memory first, and by other engines", "[cache][relink]") {
 	if (!HAS_PAYLOADS) {
 		return;
@@ -1527,6 +1610,71 @@ TEST_CASE("Tiering: a promotion stores the code of a module with raw addresses",
 	CHECK(statistic(b, "artifact.payload") == "1");
 	CHECK(call(a, 10) == 11);
 	CHECK(call(b, 10) == 12);
+}
+
+TEST_CASE("Tiering: with relink a promotion keeps the code, and a module of its shape starts at tier 1",
+          "[cache][tiering][relink]") {
+	if (!HAS_PAYLOADS || testing::availableBackends({"asmjit", "tbc"}).empty()) {
+		return;
+	}
+	std::array<int64_t, 3> values {1, 2, 3};
+	auto options = optionsFor("");
+	options.setOption("engine.cache.relink", true);
+	const bool manual = GENERATE(false, true);
+	options.setOption("engine.tiered.promotion", std::string(manual ? "manual" : "eager"));
+	CachedEngine cached(options);
+	auto a = cached.compile("", reads(&values[0]));
+	if (manual) {
+		// nothing was promoted yet, so there is no code to link: the next module starts at tier 0 as well
+		auto early = cached.compile("", reads(&values[2]));
+		CHECK(early.tier() == Tier::tier0);
+		CHECK(a.promote());
+		REQUIRE(a.waitForPromotion(std::chrono::seconds(60)));
+		// and its promotion links what the first one generated
+		CHECK(early.promote());
+		REQUIRE(early.waitForPromotion(std::chrono::seconds(60)));
+		CHECK(early.tier() == Tier::tier1);
+		CHECK(statistic(early, "cache.level") == "L2");
+		CHECK(call(early, 10) == 13);
+	} else {
+		REQUIRE(a.waitForPromotion(std::chrono::seconds(60)));
+	}
+	CHECK(a.promotionStatus().error.empty());
+	CHECK(cached.counters().payloadsStored == 1);
+	auto b = cached.compile("", reads(&values[1]));
+	CHECK(b.tier() == Tier::tier1);
+	CHECK(b.promotionStatus().state == PromotionState::none);
+	CHECK(statistic(b, "cache.level") == "L2");
+	CHECK(statistic(b, "artifact.payload") == "1");
+	CHECK(call(a, 10) == 11);
+	CHECK(call(b, 10) == 12);
+	CHECK(cached.counters().payloadsStored == 1);
+}
+
+TEST_CASE("Tiering: with relink modules of one shape that come together are promoted with one compile",
+          "[cache][tiering][relink][concurrency]") {
+	if (!HAS_PAYLOADS || testing::availableBackends({"asmjit", "tbc"}).empty()) {
+		return;
+	}
+	std::array<int64_t, 8> values {0, 1, 2, 3, 4, 5, 6, 7};
+	auto options = optionsFor("");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	std::vector<CompiledModule> modules;
+	for (const auto& value : values) {
+		modules.push_back(cached.compile("", reads(&value)));
+	}
+	for (size_t i = 0; i < modules.size(); ++i) {
+		REQUIRE(modules[i].waitForPromotion(std::chrono::seconds(60)));
+		CHECK(modules[i].promotionStatus().error.empty());
+		CHECK(modules[i].tier() == Tier::tier1);
+		CHECK(call(modules[i], 10) == 10 + values[i]);
+	}
+	// one of them generated the code; the others linked it, at the start or in their promotion
+	const auto counters = cached.counters();
+	CHECK(counters.payloadsStored == 1);
+	CHECK(counters.payloadsUsed == 7);
+	CHECK(counters.structuralHits == 7);
 }
 
 TEST_CASE("Payloads: that of another build is not run, its image is used", "[cache][l1][payload]") {
