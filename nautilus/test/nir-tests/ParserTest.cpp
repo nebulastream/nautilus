@@ -248,6 +248,31 @@ TEST_CASE("the loop attributes of a block label", "[nir][parser]") {
 	}
 }
 
+TEST_CASE("loop.attributes lists what a block label lists", "[nir][parser]") {
+	const auto withInstruction = [](const std::string& instruction) {
+		return "nir 1.0\n\nfunc pressa @f : () -> void {\n^b0:\n  [0] " + instruction + "\n  [1] br ^b0\n}\n";
+	};
+	auto r = parse(withInstruction("loop.attributes(unroll 8, nooverlap, novectorize)"));
+	REQUIRE(r.ok());
+	const auto& inst = r.module->insts[0];
+	REQUIRE(inst.op == static_cast<uint16_t>(Op::LoopAttributes));
+	REQUIRE(inst.type == static_cast<uint8_t>(TypeId::Void));
+	REQUIRE(inst.a == (LOOP_NO_VECTORIZE | LOOP_NO_OVERLAP | (8u << LOOP_UNROLL_SHIFT)));
+	REQUIRE(r.module->blocks[0].loop == 0);
+	REQUIRE(print(*r.module) == withInstruction("loop.attributes(novectorize, nooverlap, unroll 8)"));
+	for (const char* wrong :
+	     {"loop.attributes", "loop.attributes()", "loop.attributes(fast)", "loop.attributes(unroll 0)",
+	      "loop.attributes(vectorize, novectorize)", "loop.attributes vectorize", "loop(vectorize)"}) {
+		INFO(wrong);
+		REQUIRE(errorOf(withInstruction(wrong)) == DiagCode::P002);
+	}
+	// the SSA level has no such instruction: there the header of the loop says it
+	const auto ssa = parse("nir 1.0\n\nfunc @f : () -> void {\n^b0:\n  loop.attributes(vectorize)\n  br ^b0\n}\n");
+	REQUIRE(ssa.module.has_value());
+	REQUIRE(ssa.verifierDiagnostics.size() == 1);
+	REQUIRE(ssa.verifierDiagnostics[0].code == DiagCode::V060);
+}
+
 TEST_CASE("NIR-P003 undefined or out-of-order references", "[nir][parser]") {
 	REQUIRE(errorOf("nir 1.0\ncallee #c1 = external #p0 : () -> void") == DiagCode::P003);
 	REQUIRE(errorOf("nir 1.0\nfunc @f : () -> void {\n^b0:\n  br ^b5\n}\n") == DiagCode::P003);

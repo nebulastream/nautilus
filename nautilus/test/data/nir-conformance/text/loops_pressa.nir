@@ -8,9 +8,10 @@ func export pressa @down : (i64) -> i64 {
   %3 = cmp.gt.s %1, 0:i64
   [4] condbr %3, ^b2, ^b3
 ^b2:
-  %5 = sub %1, 1:i64
-  [6] assign %1, %5
-  [7] br ^b1
+  [5] loop.attributes(vectorize, unroll 4)
+  %6 = sub %1, 1:i64
+  [7] assign %1, %6
+  [8] br ^b1
 ^b3:
-  [8] ret %1
+  [9] ret %1
 }

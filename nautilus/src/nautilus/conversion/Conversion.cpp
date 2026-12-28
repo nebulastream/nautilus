@@ -128,6 +128,21 @@ struct Layout {
 	uint32_t loopSize(uint32_t header) const {
 		return bodyEnd[header] - bodyBegin[header] + 1;
 	}
+	/// The header of the innermost loop that @p b is in, or NONE. (Loops with different headers are nested or apart,
+	/// so the innermost is the smallest.) A walk over the loops: for the few blocks that ask.
+	uint32_t innermostLoop(uint32_t b) const {
+		uint32_t innermost = NONE;
+		for (const auto h : headers) {
+			if (innermost != NONE && loopSize(h) >= loopSize(innermost)) {
+				continue;
+			}
+			const auto begin = body.begin() + bodyBegin[h], end = body.begin() + bodyEnd[h];
+			if (h == b || std::find(begin, end, b) != end) {
+				innermost = h;
+			}
+		}
+		return innermost;
+	}
 	void compute(uint32_t n, const BlockLists& succ, const BlockLists& pred);
 	size_t capacityBytes() const {
 		return (layout.capacity() + headers.capacity() + body.capacity() + bodyBegin.capacity() + bodyEnd.capacity() +
@@ -628,6 +643,12 @@ private:
 	bool graphChanged_ = false;
 	uint32_t irreducibleHere_ = 0;
 	std::vector<uint32_t> emitOrder_;
+	/// What `loop.attributes` instructions said, with the block each is in (13 §4.3.1). `emit` gives it to the headers.
+	struct LoopNote {
+		uint32_t block, attributes;
+	};
+	std::vector<LoopNote> loopNotes_;
+	std::vector<uint32_t> loopSaid_; // by block: what the notes say of the loop it heads
 
 	uint32_t n_ = 0;                           // blocks
 	std::optional<bool> takesFunctionAddress_; // whether the module does, once a division asked for it
@@ -703,10 +724,10 @@ private:
 size_t FunctionConverter::retainedBytes() const {
 	return mergeEdges_.capacity() * sizeof(MergeEdge) + mergeBlocks_.capacity() * sizeof(MergeBlock) +
 	       emptyMerges_.capacity() * 4 + searchStack_.capacity() * sizeof(searchStack_[0]) + searchState_.capacity() +
-	       emitOrder_.capacity() * 4 + isVariable_.capacity() + succ_.capacityBytes() + preds_.capacityBytes() +
-	       cfg_.capacityBytes() + liveCfg_.capacityBytes() + currentDef_.capacityBytes() +
-	       lastDef_.capacity() * sizeof(Definition) + layoutIndex_.capacity() * 4 +
-	       (definitionStart_.capacity() + definitions_.capacity()) * 4 +
+	       emitOrder_.capacity() * 4 + loopNotes_.capacity() * sizeof(LoopNote) + loopSaid_.capacity() * 4 +
+	       isVariable_.capacity() + succ_.capacityBytes() + preds_.capacityBytes() + cfg_.capacityBytes() +
+	       liveCfg_.capacityBytes() + currentDef_.capacityBytes() + lastDef_.capacity() * sizeof(Definition) +
+	       layoutIndex_.capacity() * 4 + (definitionStart_.capacity() + definitions_.capacity()) * 4 +
 	       definitionWork_.capacity() * sizeof(definitionWork_[0]) + temps_.capacity() * sizeof(Temp) +
 	       fwd_.capacity() * 4 + states_.capacity() * sizeof(BlockState) + bodyAll_.capacity() * 4 +
 	       incomingEdges_.capacity() * 4 + valueOf_.capacity() * 4 + phiInfo_.capacity() * sizeof(PhiInfo) +
@@ -876,6 +897,7 @@ void FunctionConverter::reset(uint32_t function) {
 	writes_ = 0;
 	nextWrite_ = 0;
 	emitOrder_.clear();
+	loopNotes_.clear();
 	temps_.clear();
 	fwd_.clear();
 	phiInfo_.clear();

@@ -774,6 +774,87 @@ func export pressa @f : (i64) -> i64 {
 	CHECK(text.find("99") == std::string::npos);
 }
 
+TEST_CASE("what the body of a loop says about it goes to the header of the innermost loop around the place",
+          "[nir][conversion][loops]") {
+	// `for (i..) { for (j..) { A; if (j > 9) { B; break; } j++; C; } i++; }`, the outer header with a word of its own
+	const auto text = converted(R"(nir 1.0
+
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  %2 = var 0:i64
+  [3] loop.attributes(vectorize)
+  [4] br ^b1
+^b1 loop(nooverlap, unroll 2):
+  %5 = cmp.lt.s %1, %0
+  [6] condbr %5, ^b2, ^b7
+^b2:
+  %7 = cmp.lt.s %2, %1
+  [8] condbr %7, ^b3, ^b6
+^b3:
+  [9] loop.attributes(novectorize)
+  %10 = cmp.gt.s %2, 9:i64
+  [11] condbr %10, ^b4, ^b5
+^b4:
+  [12] loop.attributes(unroll 5)
+  [13] br ^b6
+^b5:
+  %14 = add %2, 1:i64
+  [15] assign %2, %14
+  [16] loop.attributes(vectorize, unroll 3)
+  [17] br ^b2
+^b6:
+  %18 = add %1, 1:i64
+  [19] assign %1, %18
+  [20] br ^b1
+^b7:
+  [21] ret %2
+}
+)");
+	INFO(text);
+	CHECK(text.find("loop.attributes") == std::string::npos);
+	// ^b0 is in no loop: what it says is dropped. ^b4 leaves the inner loop and speaks about the outer one, where it
+	// replaces the count of the header's word and keeps the promise.
+	CHECK(text.find(") loop(nooverlap, unroll 5):") != std::string::npos);
+	// ^b3 and ^b5 are in the inner loop, and the later one decides about vector code
+	CHECK(text.find(") loop(vectorize, unroll 3):") != std::string::npos);
+	size_t labels = 0;
+	for (auto at = text.find(" loop("); at != std::string::npos; at = text.find(" loop(", at + 1)) {
+		++labels;
+	}
+	CHECK(labels == 2);
+}
+
+TEST_CASE("what a body said about a loop whose back edge folds away is dropped", "[nir][conversion][loops][fold]") {
+	const std::string pre = R"(nir 1.0
+
+func export pressa @f : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  %2 = cmp.lt.s 2:i64, 1:i64
+  [3] br ^b1
+^b1:
+  [4] loop.attributes(vectorize, nooverlap)
+  %5 = add %1, %0
+  [6] assign %1, %5
+  [7] condbr %2, ^b1, ^b2
+^b2:
+  [8] ret %1
+}
+)";
+	ConversionStatistics stats;
+	const auto text = converted(pre, &stats);
+	INFO(text);
+	CHECK(stats.foldedBranches == 1);
+	CHECK(text.find("loop") == std::string::npos);
+	// without folding the loop stays, and so does what was said about it
+	auto module = parseOk(pre);
+	const auto kept = print(convert(module, {.optimize = false}));
+	INFO(kept);
+	CHECK(kept.find(" loop(vectorize, nooverlap):") != std::string::npos);
+	CHECK(kept.find("loop.attributes") == std::string::npos);
+}
+
 TEST_CASE("a loop behind a dead branch is dropped with its header", "[nir][conversion][fold]") {
 	ConversionStatistics stats;
 	converted(R"(nir 1.0

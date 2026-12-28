@@ -799,8 +799,8 @@ private:
 		}
 		auto op = static_cast<Op>(inst.op);
 		auto type = static_cast<TypeId>(inst.type);
-		if (level_ == Level::SSA && (op == Op::Assign || op == Op::Var)) {
-			report(DiagCode::V060, "assign and var occur only at the pre-SSA level", i);
+		if (level_ == Level::SSA && (op == Op::Assign || op == Op::Var || op == Op::LoopAttributes)) {
+			report(DiagCode::V060, "assign, var and loop.attributes occur only at the pre-SSA level", i);
 			return;
 		}
 
@@ -1008,6 +1008,12 @@ private:
 		case Op::Var:
 			if (A()) {
 				resultIs(ta);
+			}
+			break;
+		case Op::LoopAttributes:
+			resultIs(TypeId::Void);
+			if (inst.a == 0 || !validLoopAttributes(inst.a)) {
+				report(DiagCode::V004, "loop.attributes carries valid loop attributes that are not 0", i);
 			}
 			break;
 		}
