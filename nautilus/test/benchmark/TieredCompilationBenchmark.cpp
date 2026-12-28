@@ -41,6 +41,7 @@ TEST_CASE("Tiered Compilation Latency Benchmark") {
 				    config.tier0.backend = "tbc";
 				    config.tier1.backend = "mlir";
 				    config.backgroundPromotion = true;
+				    config.policy = PromotionPolicy::eager; // the promotion of the module is part of what is measured
 				    common::ArenaPool traceArenaPool;
 				    auto engine = NautilusEngine(
 				        std::make_unique<compiler::TieredJITCompiler>(Options(), config, traceArenaPool));
@@ -130,6 +131,7 @@ TEST_CASE("Tiered End-to-End Benchmark") {
 	Catch::Benchmark::Benchmark("e2e_tiered_tbc_to_mlir").operator=([](Catch::Benchmark::Chronometer meter) {
 		meter.measure([] {
 			TieredCompilationConfig config;
+			config.policy = PromotionPolicy::eager;
 			config.tier0.backend = "tbc";
 			config.tier1.backend = "mlir";
 			common::ArenaPool traceArenaPool;

@@ -387,6 +387,7 @@ Options probeOptions(const std::shared_ptr<ProbeBackend::Control>& control) {
 	auto options = optionsFor("");
 	options.setOption("engine.tier0.backend", std::string("tbc"));
 	options.setOption("engine.tier1.backend", name);
+	options.setOption("engine.tiered.promotion", std::string("eager")); // the module, as soon as it is compiled
 	options.setOption("engine.tiered.promotionThreads", 1);
 	return options;
 }
@@ -437,6 +438,43 @@ TEST_CASE("L0: a hit queues a promotion again that was skipped", "[cache][l0][ti
 	CHECK(again.tier() == Tier::tier1);
 	CHECK(skipped.tier() == Tier::tier1); // the modules that shared the entry before have the code too
 	CHECK(call(skipped, 2) == 13);
+}
+
+TEST_CASE("L0: a function that is hot is promoted once, for every module that shares the code",
+          "[cache][l0][tiering]") {
+	std::atomic<int> traces {0};
+	const auto control = std::make_shared<ProbeBackend::Control>();
+	auto options = probeOptions(control);
+	options.setOption("engine.tiered.promotion", std::string("hot"));
+	options.setOption("engine.tiered.hotThreshold", 4);
+	CachedEngine cached(options);
+	auto a = cached.compile("", sample(traces));
+	auto b = cached.compile("", sample(traces));
+	REQUIRE(a.waitForPromotion(std::chrono::seconds(60))); // nothing is queued before a function is hot
+	CHECK(a.tier() == Tier::tier0);
+	CHECK(b.tier() == Tier::tier0);
+	// the calls of both modules count for the one function they share
+	CHECK(call(a, 1) == 8);
+	CHECK(call(b, 1) == 8);
+	CHECK(call(a, 2) == 11);
+	CHECK(a.functionStatus("f").calls == 3);
+	CHECK(b.functionStatus("f").calls == 3);
+	CHECK(b.tier() == Tier::tier0);
+	CHECK(call(b, 2) == 11);
+	REQUIRE(a.waitForPromotion(std::chrono::seconds(60)));
+	REQUIRE(b.waitForPromotion(std::chrono::seconds(60)));
+	CHECK(a.promotionStatus().state == PromotionState::done);
+	CHECK(b.promotionStatus().state == PromotionState::done);
+	CHECK(a.tier() == Tier::tier1);
+	CHECK(b.tier() == Tier::tier1);
+	CHECK(a.getExecutable() == b.getExecutable());
+	CHECK(control->entered == 1);
+	CHECK(call(a, 2) == 11);
+	CHECK(call(b, 3) == 14);
+	// a module that comes later starts with the optimized code
+	auto c = cached.compile("", sample(traces));
+	CHECK(c.tier() == Tier::tier1);
+	CHECK(call(c, 2) == 11);
 }
 
 TEST_CASE("L0: a hit queues a promotion again that failed, a few times", "[cache][l0][tiering]") {
