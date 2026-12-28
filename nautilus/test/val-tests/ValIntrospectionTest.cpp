@@ -1,5 +1,5 @@
+#include "nautilus/any_val.hpp"
 #include "nautilus/val.hpp"
-#include "nautilus/val_base.hpp"
 #include "nautilus/val_enum.hpp"
 #include "nautilus/val_func.hpp"
 #include "nautilus/val_ptr.hpp"
@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -20,8 +19,8 @@ struct Catch::StringMaker<nautilus::Type> {
 	}
 };
 
-// The queries of val_base (type, kind, width, identity) and isa / cast / dyn_cast, for every kind of val, through the
-// static type and through a reference to the base class.
+// The queries of a val (type, kind, width, identity) and isa / cast / dyn_cast, for every kind of val, through the
+// static type, through a val_view and through an any_val.
 
 namespace nautilus {
 
@@ -41,8 +40,7 @@ enum class Kind { Bool, Integer, Float, Pointer };
 
 template <typename Val>
 void checkQueries(const Val& value, Type type, Kind kind, int bits) {
-	static_assert(std::is_base_of_v<val_base, Val>);
-	const val_base& base = value;
+	const val_view view = value;
 	const auto check = [&](const auto& v) {
 		CHECK(v.getType() == type);
 		CHECK(v.isType(type));
@@ -56,34 +54,33 @@ void checkQueries(const Val& value, Type type, Kind kind, int bits) {
 	};
 	CAPTURE(toString(type));
 	check(value);
-	check(base);
+	check(view);
 	CHECK(isa<Val>(value));
-	CHECK(isa<Val>(&base));
-	CHECK(&cast<Val>(base) == &value);
-	CHECK(cast<Val>(&base) == &value);
-	CHECK(dyn_cast<Val>(&base) == &value);
+	CHECK(isa<Val>(view));
+	CHECK(&cast<Val>(view) == &value);
+	CHECK(dyn_cast<Val>(view) == &value);
 	// no other type
 	using Other = std::conditional_t<std::is_same_v<Val, val<int32_t>>, val<uint32_t>, val<int32_t>>;
-	CHECK_FALSE(isa<Other>(base));
-	CHECK(dyn_cast<Other>(&base) == nullptr);
+	CHECK_FALSE(isa<Other>(view));
+	CHECK(dyn_cast<Other>(view) == nullptr);
+	static_assert(std::is_same_v<decltype(cast<Val>(view)), const Val&>);
+	static_assert(std::is_same_v<decltype(dyn_cast<Val>(view)), const Val*>);
 
-	// the mutable overloads
-	Val copy = value;
-	val_base* pointer = &copy;
-	static_assert(std::is_same_v<decltype(cast<Val>(pointer)), Val*>);
-	static_assert(std::is_same_v<decltype(cast<Val>(*pointer)), Val&>);
-	static_assert(std::is_same_v<decltype(dyn_cast<Val>(pointer)), Val*>);
-	static_assert(std::is_same_v<decltype(cast<Val>(base)), const Val&>);
-	static_assert(std::is_same_v<decltype(dyn_cast<Val>(&base)), const Val*>);
-	CHECK(cast<Val>(pointer) == &copy);
-	CHECK(&cast<Val>(*pointer) == &copy);
-	CHECK(dyn_cast<Val>(pointer) == &copy);
-	CHECK(dyn_cast<Other>(pointer) == nullptr);
+	// an owned copy, which can be changed
+	any_val owned(value);
+	check(owned);
+	static_assert(std::is_same_v<decltype(cast<Val>(owned)), Val&>);
+	static_assert(std::is_same_v<decltype(dyn_cast<Val>(owned)), Val*>);
+	static_assert(std::is_same_v<decltype(dyn_cast<Val>(std::as_const(owned))), const Val*>);
+	CHECK(isa<Val>(owned));
+	CHECK(dyn_cast<Val>(owned) == &cast<Val>(owned));
+	CHECK(dyn_cast<Val>(owned) != &value);
+	CHECK(dyn_cast<Other>(owned) == nullptr);
 }
 
 } // namespace
 
-TEST_CASE("Type queries: arithmetic vals", "[val-base]") {
+TEST_CASE("Type queries: arithmetic vals", "[val-queries]") {
 	checkQueries(val<int8_t>(-1), Type::i8, Kind::Integer, 8);
 	checkQueries(val<int16_t>(-1), Type::i16, Kind::Integer, 16);
 	checkQueries(val<int32_t>(-1), Type::i32, Kind::Integer, 32);
@@ -101,9 +98,9 @@ TEST_CASE("Type queries: arithmetic vals", "[val-base]") {
 	checkQueries(val<int32_t>(), Type::i32, Kind::Integer, 32);
 }
 
-TEST_CASE("Type queries: enums have the type of their underlying integer", "[val-base]") {
+TEST_CASE("Type queries: enums have the type of their underlying integer", "[val-queries]") {
 	val<Color> color = Color::Green;
-	const val_base& base = color;
+	const val_view base = color;
 	CHECK(base.getType() == Type::i16);
 	CHECK(base.isInteger());
 	CHECK(int {base.getBitWidth()} == 16);
@@ -111,14 +108,14 @@ TEST_CASE("Type queries: enums have the type of their underlying integer", "[val
 	CHECK_FALSE(isa<val<int16_t>>(base)); // the same type in the trace, another val
 
 	val<Unscoped> unscoped = B;
-	const val_base& unscopedBase = unscoped;
+	const val_view unscopedBase = unscoped;
 	CHECK(unscopedBase.getType() == Type::ui32);
 	CHECK(unscopedBase.isInteger());
-	CHECK(dyn_cast<val<Unscoped>>(&unscopedBase) == &unscoped);
-	CHECK(dyn_cast<val<Color>>(&unscopedBase) == nullptr);
+	CHECK(dyn_cast<val<Unscoped>>(unscopedBase) == &unscoped);
+	CHECK(dyn_cast<val<Color>>(unscopedBase) == nullptr);
 }
 
-TEST_CASE("Type queries: pointers", "[val-base]") {
+TEST_CASE("Type queries: pointers", "[val-queries]") {
 	int32_t x = 0;
 	int32_t* p = &x;
 	Pair pair {};
@@ -133,7 +130,7 @@ TEST_CASE("Type queries: pointers", "[val-base]") {
 	checkQueries(val<void (*)() noexcept>(nullptr), Type::ptr, Kind::Pointer, 64);
 }
 
-TEST_CASE("Type queries: element references have the type of the element", "[val-base]") {
+TEST_CASE("Type queries: element references have the type of the element", "[val-queries]") {
 	double numbers[] = {1, 2};
 	bool flags[] = {true, false};
 	int32_t x = 0;
@@ -150,25 +147,57 @@ TEST_CASE("Type queries: element references have the type of the element", "[val
 	checkQueries(pairVal.get(&Pair::p), Type::ptr, Kind::Pointer, 64);
 	checkQueries(pairVal.get(&Pair::f), Type::ptr, Kind::Pointer, 64);
 	const auto pointer = pointersVal[0];
-	const val_base& pointerBase = pointer;
+	const val_view pointerBase = pointer;
 	CHECK(pointerBase.isPointer());
 	CHECK(isa<val<int32_t*&>>(pointerBase));
 	CHECK_FALSE(isa<val<int32_t*>>(pointerBase));
 }
 
-TEST_CASE("Type queries: structs are addressed by a pointer", "[val-base]") {
+// A val costs its value and, with tracing, a reference of 4 bytes: neither the type of the traced value nor the pointer
+// below an element reference or a function pointer is stored a second time, and there are no virtual functions.
+#ifdef ENABLE_TRACING
+constexpr size_t reference = sizeof(tracing::ValueRef);
+static_assert(std::is_empty_v<val_queries<val<int32_t>>>);
+static_assert(sizeof(void*) != 8 || sizeof(val<Pair>) == 16);
+#else
+constexpr size_t reference = 0;
+static_assert(sizeof(void*) != 8 || sizeof(val<Pair>) == 16);
+// passed in registers, like the value: copying and destroying is trivial
+template <typename... Vals>
+constexpr bool inRegisters =
+    ((std::is_trivially_copy_constructible_v<Vals> && std::is_trivially_destructible_v<Vals>) && ...);
+static_assert(inRegisters<val<int32_t>, val<bool>, val<Color>, val<int32_t*>, val<void*>, val<Function>>);
+#endif
+static_assert(sizeof(val<int32_t>) == sizeof(int32_t) + reference);
+static_assert(sizeof(val<float>) == sizeof(float) + reference);
+static_assert(sizeof(val<int8_t>) <= 8 && sizeof(val<Color>) <= 8);
+static_assert(sizeof(void*) != 8 || sizeof(val<int64_t>) == 8 + 2 * reference);
+static_assert(sizeof(void*) != 8 || sizeof(val<double>) == 8 + 2 * reference);
+static_assert(sizeof(void*) != 8 || sizeof(val<int32_t*>) == 8 + 2 * reference);
+static_assert(sizeof(void*) != 8 || sizeof(val<int32_t&>) == 8 + 2 * reference);
+static_assert(sizeof(void*) != 8 || sizeof(val<Function>) == 8 + 2 * reference);
+static_assert(sizeof(void*) != 8 || sizeof(val<Function&>) == 8 + 2 * reference);
+static_assert(sizeof(void*) != 8 || sizeof(val<bool>) == 16);
+
+// An element is constructed from the pointer to it, not from an integer that would convert to one.
+static_assert(std::is_constructible_v<val<int32_t&>, val<int32_t*>>);
+static_assert(!std::is_constructible_v<val<int32_t&>, val<int32_t>>);
+static_assert(!std::is_constructible_v<val<int32_t&>, val<uint64_t>&>);
+static_assert(!std::is_convertible_v<Function&, val<Function&>>);
+
+TEST_CASE("Type queries: structs are addressed by a pointer", "[val-queries]") {
 	const val<Pair> pair;
-	const val_base& base = pair;
+	const val_view base = pair;
 	CHECK(base.getType() == Type::ptr);
 	CHECK(base.isPointer());
 	CHECK_FALSE(base.isInteger());
 	CHECK(int {base.getBitWidth()} == 64);
 	CHECK(isa<val<Pair>>(base));
 	CHECK_FALSE(isa<val<Pair*>>(base));
-	CHECK(dyn_cast<val<Pair>>(&base) == &pair);
+	CHECK(dyn_cast<val<Pair>>(base) == &pair);
 }
 
-TEST_CASE("The type id tells vals of one Type apart", "[val-base]") {
+TEST_CASE("The type id tells vals of one Type apart", "[val-queries]") {
 	const std::vector<TypeId> ids {typeIdOf<val<int64_t>>(),        typeIdOf<val<int64_t*>>(),
 	                               typeIdOf<val<const int64_t*>>(), typeIdOf<val<int64_t&>>(),
 	                               typeIdOf<val<void*>>(),          typeIdOf<val<double*>>(),
@@ -183,32 +212,42 @@ TEST_CASE("The type id tells vals of one Type apart", "[val-base]") {
 	CHECK(typeIdOf<val<int64_t>>() == typeIdOf<val<int64_t>>());
 }
 
-TEST_CASE("dyn_cast of a null pointer is null", "[val-base]") {
-	CHECK(dyn_cast<val<int32_t>>(static_cast<val_base*>(nullptr)) == nullptr);
-	CHECK(dyn_cast<val<int32_t>>(static_cast<const val_base*>(nullptr)) == nullptr);
-}
+TEST_CASE("Vals of several types in one container", "[val-queries]") {
+	std::vector<any_val> row;
+	row.emplace_back(std::in_place_type<val<int32_t>>, 3);
+	row.emplace_back(std::in_place_type<val<double>>, 0.5);
+	row.emplace_back(val<bool>(true));
+	row.emplace_back(std::in_place_type<val<int32_t>>, 4); // growing the vector moves the others
 
-TEST_CASE("Vals behind the base class", "[val-base]") {
-	std::vector<std::unique_ptr<val_base>> row;
-	row.push_back(std::make_unique<val<int32_t>>(3));
-	row.push_back(std::make_unique<val<double>>(0.5));
-	row.push_back(std::make_unique<val<bool>>(true));
-	row.push_back(std::make_unique<val<int32_t>>(4));
-
-	// a change through the cast pointer is one of the value itself
-	*cast<val<int32_t>>(row[3].get()) += 10;
+	// a change through the cast is one of the value itself
+	cast<val<int32_t>>(row[3]) += 10;
 	val<double> sum = 0;
 	for (const auto& column : row) {
-		if (const auto* integer = dyn_cast<val<int32_t>>(column.get())) {
+		if (const auto* integer = dyn_cast<val<int32_t>>(column)) {
 			sum += *integer;
-		} else if (const auto* number = dyn_cast<val<double>>(column.get())) {
+		} else if (const auto* number = dyn_cast<val<double>>(column)) {
 			sum += *number;
 		} else {
-			REQUIRE(column->isBool());
-			sum += cast<val<bool>>(*column);
+			REQUIRE(column.isBool());
+			sum += cast<val<bool>>(column);
 		}
 	}
 	CHECK(details::RawValueResolver<double>::getRawValue(sum) == 3 + 0.5 + 1 + 14);
+}
+
+TEST_CASE("An any_val moves the val without touching it", "[val-queries]") {
+	any_val a(std::in_place_type<val<int32_t>>, 1);
+	const auto* value = dyn_cast<val<int32_t>>(a);
+	any_val b(std::move(a));
+	CHECK_FALSE(a.hasValue());
+	CHECK(dyn_cast<val<int32_t>>(b) == value);
+	any_val c(std::in_place_type<val<Pair>>); // released by the assignment
+	c = std::move(b);
+	CHECK_FALSE(b.hasValue());
+	CHECK(dyn_cast<val<int32_t>>(c) == value);
+	auto& same = c;
+	c = std::move(same);
+	CHECK(dyn_cast<val<int32_t>>(c) == value);
 }
 
 } // namespace nautilus

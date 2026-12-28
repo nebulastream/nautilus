@@ -1,6 +1,7 @@
 #include "nautilus/tracing/AliveVariableHash.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
 #include "nautilus/val.hpp"
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <optional>
 #include <utility>
@@ -67,6 +68,31 @@ TEST_CASE("AliveVariableHash hash reflects reference counts", "[AliveVariableHas
 
 	twice.decrement(9);
 	REQUIRE(twice.hash() == once.hash());
+}
+
+TEST_CASE("AliveVariableHash tells apart all small sets of references", "[AliveVariableHash]") {
+	// The refs of a trace are small consecutive numbers, and the tracer merges two paths if this hash is the same.
+	std::vector<uint64_t> hashes;
+	AliveVariableHash avh;
+	constexpr uint32_t IDS = 120;
+	for (uint32_t a = 1; a <= IDS; ++a) {
+		avh.increment(a);
+		hashes.push_back(avh.hash());
+		for (uint32_t b = a; b <= IDS; ++b) {
+			avh.increment(b);
+			hashes.push_back(avh.hash());
+			for (uint32_t c = b; c <= IDS; ++c) {
+				avh.increment(c);
+				hashes.push_back(avh.hash());
+				avh.decrement(c);
+			}
+			avh.decrement(b);
+		}
+		avh.decrement(a);
+	}
+	std::sort(hashes.begin(), hashes.end());
+	REQUIRE(std::adjacent_find(hashes.begin(), hashes.end()) == hashes.end());
+	REQUIRE(avh.hash() == 0);
 }
 
 TEST_CASE("AliveVariableHash id churn neither perturbs the hash nor grows the map", "[AliveVariableHash]") {
@@ -148,7 +174,7 @@ TEST_CASE("TypedValueRefHolder owns one reference", "[AliveVariableHash]") {
 			expected.increment(1);
 			expected.increment(1);
 			REQUIRE(alive.hash() == expected.hash());
-			REQUIRE(moved.valueRef == a.valueRef);
+			REQUIRE(moved.ref == a.ref);
 		}
 		expected.decrement(1);
 		expected.decrement(1);
@@ -183,7 +209,7 @@ TEST_CASE("A val without a trace is not counted", "[AliveVariableHash]") {
 		val<int> y = std::move(x);
 		x = y + 1;
 		const val<bool> c = x > y;
-		REQUIRE(c.state.valueRef.ref == 0);
+		REQUIRE(c.state.ref == 0);
 		REQUIRE(alive.size() == 0);
 	}
 	REQUIRE(alive.size() == 0);

@@ -1,9 +1,9 @@
 #pragma once
 
 #include "nautilus/val_arith.hpp"
-#include "nautilus/val_base.hpp"
 #include "nautilus/val_concepts.hpp"
 #include "nautilus/val_details.hpp"
+#include "nautilus/val_queries.hpp"
 #include <utility>
 
 namespace nautilus {
@@ -146,7 +146,7 @@ using TrueProbability = double;
 /// @see val.hpp for main header and operators
 ///
 template <>
-class val<bool> : public val_base {
+class val<bool> : public val_queries<val<bool>> {
 public:
 	/// The raw type stored by this value wrapper
 	using raw_type = bool;
@@ -154,21 +154,13 @@ public:
 	/// The basic underlying type
 	using basic_type = bool;
 
-	[[nodiscard]] Type getType() const override {
+	[[nodiscard]] static constexpr Type getType() {
 		return Type::b;
 	}
 
-	[[nodiscard]] TypeId getTypeId() const override {
-		return typeIdOf<val<bool>>();
-	}
-
 #ifdef ENABLE_TRACING
-	[[nodiscard]] tracing::TypedValueRef getState() const override {
-		return state;
-	}
-
 	/// Holds the tracing state for this value when tracing is enabled
-	const tracing::TypedValueRefHolder state;
+	const tracing::StaticValueRefHolder<Type::b> state;
 #endif
 
 	/// Default constructor.
@@ -232,8 +224,7 @@ public:
 	    : state(tracing::holdCopy(other.state)), value(other.value), probability(other.probability) {
 	}
 #else
-	val(const val<bool>& other) : value(other.value), probability(other.probability) {
-	}
+	val(const val<bool>& other) = default;
 #endif
 
 	/// Move constructor.
@@ -254,9 +245,6 @@ public:
 #ifdef ENABLE_TRACING
 	val(val<bool>&& other) : state(tracing::holdCopy(other.state)), value(other.value), probability(other.probability) {
 	}
-#else
-	val(val<bool>&& other) noexcept : value(std::move(other.value)), probability(other.probability) {
-	}
 #endif
 
 	/// Constructs a val<bool> from a TypedValueRef for internal tracing use.
@@ -274,7 +262,7 @@ public:
 	}
 #endif
 
-	/// Copy assignment operator.
+	/// Assignment operator, of a copied and of a moved value.
 	///
 	/// Assigns the value and state from another val<bool> to this instance.
 	/// The assignment is recorded in the execution trace when tracing is enabled.
@@ -292,40 +280,20 @@ public:
 	/// b = a;  // b now contains true
 	/// assert(b == a);
 	/// ```
-	val<bool>& operator=(const val<bool>& other) {
 #ifdef ENABLE_TRACING
+	val<bool>& operator=(const val<bool>& other) {
 		tracing::traceAssignment(state, other.state, Type::b);
-#endif
 		this->value = other.value;
 		this->probability = other.probability;
 		return *this;
 	}
-
-	/// Move assignment operator.
-	///
-	/// Moves the value and state from another val<bool> to this instance.
-	/// The assignment is recorded in the execution trace when tracing is enabled.
-	///
-	/// # Arguments
-	/// * `other` - The val<bool> to move from
-	///
-	/// # Returns
-	/// A reference to this val<bool> instance (for chaining assignments)
-	///
-	/// # Example
-	/// ```cpp
-	/// val<bool> a = true;
-	/// val<bool> b = false;
-	/// b = std::move(a);  // b now contains true
-	/// ```
-	val<bool>& operator=(val<bool>&& other) {
-#ifdef ENABLE_TRACING
-		tracing::traceAssignment(state, other.state, Type::b);
-#endif
-		this->value = std::move(other.value);
-		this->probability = std::move(other.probability);
+#else
+	val<bool>& operator=(const val<bool>& other) {
+		value = other.value;
+		probability = other.probability;
 		return *this;
 	}
+#endif
 
 	/// Assignment of a static_val: that of its value, as a native value.
 	template <typename OtherType>

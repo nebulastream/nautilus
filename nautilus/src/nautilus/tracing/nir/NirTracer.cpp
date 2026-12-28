@@ -1440,7 +1440,7 @@ TypedValueRef& NirTracer::traceAlloca(size_t size, size_t align) {
 	                      });
 }
 
-TypedValueRef& NirTracer::traceCopy(const TypedValueRef& ref) {
+TypedValueRef& NirTracer::traceCopy(TypedValueRef ref) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
@@ -1470,7 +1470,7 @@ TypedValueRef& NirTracer::traceCopy(const TypedValueRef& ref) {
 	return finish(first, tag, id, ref.type);
 }
 
-TypedValueRef& NirTracer::traceBinaryOp(Op op, Type resultType, const TypedValueRef& left, const TypedValueRef& right) {
+TypedValueRef& NirTracer::traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
@@ -1581,7 +1581,7 @@ TypedValueRef& NirTracer::traceBinaryOp(Op op, Type resultType, const TypedValue
 	    });
 }
 
-TypedValueRef& NirTracer::traceUnaryOp(Op op, Type resultType, const TypedValueRef& input) {
+TypedValueRef& NirTracer::traceUnaryOp(Op op, Type resultType, TypedValueRef input) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
@@ -1613,8 +1613,7 @@ TypedValueRef& NirTracer::traceUnaryOp(Op op, Type resultType, const TypedValueR
 	                      });
 }
 
-TypedValueRef& NirTracer::traceTernaryOp(Op op, Type resultType, const TypedValueRef& a, const TypedValueRef& b,
-                                         const TypedValueRef& c) {
+TypedValueRef& NirTracer::traceTernaryOp(Op op, Type resultType, TypedValueRef a, TypedValueRef b, TypedValueRef c) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
@@ -1631,7 +1630,7 @@ TypedValueRef& NirTracer::traceTernaryOp(Op op, Type resultType, const TypedValu
 	                      });
 }
 
-void NirTracer::traceReturnOperation(Type resultType, const TypedValueRef& ref) {
+void NirTracer::traceReturnOperation(Type resultType, TypedValueRef ref) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return;
@@ -1662,7 +1661,7 @@ void NirTracer::traceReturnOperation(Type resultType, const TypedValueRef& ref) 
 	trace.returns.push_back(first);
 }
 
-void NirTracer::traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type) {
+void NirTracer::traceAssignment(TypedValueRef target, TypedValueRef source, Type) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return;
@@ -1706,7 +1705,7 @@ void NirTracer::traceAssignment(const TypedValueRef& target, const TypedValueRef
 	trace.meta[first].operands = operands();
 }
 
-bool NirTracer::traceBool(const TypedValueRef& value, double probability) {
+bool NirTracer::traceBool(TypedValueRef value, double probability) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		// in passive mode, return false to guarantee loop termination
@@ -2258,6 +2257,7 @@ void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit
 	entryBlock_ = entry;
 	kind_ = ScopeKind::Region;
 	optimistic_ = false;
+	lastBranchTag_ = nullptr; // of the scope before, maybe of another compilation, whose tags are gone
 	paused_ = false;
 	staticVars.clear();
 	aliveVars.reset();
@@ -2440,6 +2440,7 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 	optimistic_ = true;
 	restart_ = false;
 	checkpoint_.reset();
+	lastBranchTag_ = nullptr; // of the scope before, maybe of another compilation, whose tags are gone
 	paused_ = false;
 	staticVars.clear();
 	aliveVars.reset();

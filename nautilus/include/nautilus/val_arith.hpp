@@ -1,8 +1,8 @@
 #pragma once
 
-#include "nautilus/val_base.hpp"
 #include "nautilus/val_concepts.hpp"
 #include "nautilus/val_details.hpp"
+#include "nautilus/val_queries.hpp"
 #include <concepts>
 #include <limits>
 #include <type_traits>
@@ -63,7 +63,7 @@ val<LHS> neg(const val<LHS>& value);
 // Partial specialization for arithmetic types only
 template <typename ValueType>
     requires is_arithmetic<ValueType>
-class val<ValueType> : public val_base {
+class val<ValueType> : public val_queries<val<ValueType>> {
 public:
 	/// The raw type stored by this value wrapper
 	using raw_type = ValueType;
@@ -93,6 +93,13 @@ public:
 	/// Tracing constructor. Creates from TypedValueRef for internal use.
 	val(tracing::TypedValueRef& tc) : state(tc), value() {
 	}
+
+	/// Assignment operator, of a copied and of a moved value. Assigns value and records it in the trace.
+	val<ValueType>& operator=(const val<ValueType>& other) {
+		tracing::traceAssignment(state, other.state, tracing::TypeResolver<ValueType>::to_type());
+		this->value = other.value;
+		return *this;
+	}
 #else
 	/// Default constructor. Initializes with 0.
 	val() : value(0) {
@@ -102,32 +109,14 @@ public:
 	val(ValueType value) : value(value) {
 	}
 
-	/// Copy constructor. Copies the value.
-	val(const val<ValueType>& other) : value(other.value) {
-	}
-
-	/// Move constructor. Moves the value.
-	val(val<ValueType>&& other) noexcept : value(std::move(other.value)) {
-	}
-#endif
-
-	/// Copy assignment operator. Assigns value and traces if enabled.
+	/// Copies and moves the value. Trivial, so that a val<T> is passed in registers like a T.
+	val(const val<ValueType>& other) = default;
+	/// Not trivial, here and in the other vals: GCC takes `a = a = b` for an unsequenced one then (-Wsequence-point).
 	val<ValueType>& operator=(const val<ValueType>& other) {
-#ifdef ENABLE_TRACING
-		tracing::traceAssignment(state, other.state, tracing::TypeResolver<ValueType>::to_type());
-#endif
-		this->value = other.value;
+		value = other.value;
 		return *this;
 	}
-
-	/// Move assignment operator. Moves value and traces if enabled.
-	val<ValueType>& operator=(val<ValueType>&& other) {
-#ifdef ENABLE_TRACING
-		tracing::traceAssignment(state, other.state, tracing::TypeResolver<ValueType>::to_type());
 #endif
-		this->value = std::move(other.value);
-		return *this;
-	}
 
 	/// Assignment of a static_val: that of its value, converted to ValueType as in C++.
 	template <typename OtherType>
@@ -240,21 +229,13 @@ public:
 		return temp;
 	}
 
-	[[nodiscard]] Type getType() const override {
+	[[nodiscard]] static constexpr Type getType() {
 		return tracing::TypeResolver<ValueType>::to_type();
 	}
 
-	[[nodiscard]] TypeId getTypeId() const override {
-		return typeIdOf<val<ValueType>>();
-	}
-
 #ifdef ENABLE_TRACING
-	[[nodiscard]] tracing::TypedValueRef getState() const override {
-		return state;
-	}
-
 	/// Holds the tracing state for this value when tracing is enabled
-	const tracing::TypedValueRefHolder state;
+	const tracing::StaticValueRefHolder<tracing::TypeResolver<ValueType>::to_type()> state;
 #endif
 
 private:

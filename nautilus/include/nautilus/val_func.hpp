@@ -4,10 +4,10 @@
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/function.hpp"
 #include "nautilus/tracing/TracingUtil.hpp"
-#include "nautilus/val_base.hpp"
 #include "nautilus/val_concepts.hpp"
 #include "nautilus/val_details.hpp"
 #include "nautilus/val_ptr.hpp"
+#include "nautilus/val_queries.hpp"
 #include <cstddef>
 #include <type_traits>
 #include <utility>
@@ -16,8 +16,8 @@ namespace nautilus {
 
 /// val<> specialization for function pointer types R(*)(Args...) and R(*)(Args...) noexcept.
 ///
-/// Internally wraps a val<void*> to carry the function address and its
-/// tracing state, following the same pattern as val<T*> in val_ptr.hpp.
+/// Holds the function address and its tracing state like val<T*> in val_ptr.hpp;
+/// its operations are those of a val<void*>.
 ///
 /// Supported operations:
 ///   - Construction from a raw function pointer, nullptr or a lambda without captures
@@ -42,33 +42,24 @@ namespace nautilus {
 ///     use memberFunc() in function.hpp.
 
 template <typename R, bool IsNoexcept, typename... Args>
-class val<R (*)(Args...) noexcept(IsNoexcept)> : public val_base {
+class val<R (*)(Args...) noexcept(IsNoexcept)> : public val_queries<val<R (*)(Args...) noexcept(IsNoexcept)>> {
 public:
 	using raw_type = R (*)(Args...) noexcept(IsNoexcept);
 	using basic_type = raw_type;
 	using return_type = R;
 
-	[[nodiscard]] Type getType() const override {
+	[[nodiscard]] static constexpr Type getType() {
 		return Type::ptr;
 	}
 
-	[[nodiscard]] TypeId getTypeId() const override {
-		return typeIdOf<val<raw_type>>();
-	}
-
 #ifdef ENABLE_TRACING
-	[[nodiscard]] tracing::TypedValueRef getState() const override {
-		return state;
-	}
+	const tracing::StaticValueRefHolder<Type::ptr> state;
 #endif
 
-	val() : ptr(static_cast<void*>(nullptr)) {
+	val() : val(static_cast<raw_type>(nullptr)) {
 	}
 
-	val(raw_type fnptr) : ptr(reinterpret_cast<void*>(fnptr)) {
-	}
-
-	val(std::nullptr_t) : ptr(static_cast<void*>(nullptr)) {
+	val(std::nullptr_t) : val(static_cast<raw_type>(nullptr)) {
 	}
 
 	/// A lambda without captures, which converts to the function pointer.
@@ -77,44 +68,50 @@ public:
 	val(const Callable& callable) : val(static_cast<raw_type>(callable)) {
 	}
 
+#ifdef ENABLE_TRACING
+	val(raw_type fnptr) : state(tracing::holdConstant(reinterpret_cast<void*>(fnptr))), value(fnptr) {
+	}
+
 	/// A pointer to a noexcept function converts to one that may throw, as in C++.
 	val(const val<R (*)(Args...) noexcept>& other)
 	    requires(!IsNoexcept)
-	    : ptr(static_cast<val<void*>>(other)) {
+	    : state(tracing::holdCopy(other.state)),
+	      value(details::RawValueResolver<R (*)(Args...) noexcept>::getRawValue(other)) {
 	}
 
-	val(const val& other) : ptr(other.ptr) {
+	/// Also moves: see val<T>'s move constructor in val_arith.hpp.
+	val(const val& other) : state(tracing::holdCopy(other.state)), value(other.value) {
 	}
 
-	val(val&& other) : ptr(std::move(other.ptr)) {
-	}
-
-	val& operator=(const val& other) {
-		ptr = other.ptr;
-		return *this;
-	}
-
-#ifdef ENABLE_TRACING
-	// Constructors used by val<void*>::operator val<OtherType>() when casting
-	// an opaque void* back to a typed function pointer val.
-	val(raw_type fnptr, tracing::TypedValueRef tc) : ptr(reinterpret_cast<void*>(fnptr), tc) {
-	}
-
-	val(raw_type fnptr, const tracing::TypedValueRefHolder& tc)
-	    : ptr(reinterpret_cast<void*>(fnptr), static_cast<tracing::TypedValueRef>(tc)) {
+	// Used by the pointer casts, val<void*>::operator val<OtherType>().
+	val(raw_type fnptr, tracing::TypedValueRef tc) : state(tc), value(fnptr) {
 	}
 
 	// Constructor used by createTraceableArgument() in Engine.hpp: receives a
 	// traced function argument reference with no known concrete address yet.
-	explicit val(tracing::TypedValueRef tc) : ptr(tc) {
+	explicit val(tracing::TypedValueRef tc) : state(tc), value(nullptr) {
 	}
-#endif
 
-	// ---- Tracing state ----
-	// StateResolver<val<FuncPtr>> accesses .state, so expose it as a const
-	// reference to the inner val<void*>'s state.
-#ifdef ENABLE_TRACING
-	const tracing::TypedValueRefHolder& state = ptr.state;
+	val& operator=(const val& other) {
+		tracing::traceAssignment(state, other.state, Type::ptr);
+		value = other.value;
+		return *this;
+	}
+#else
+	val(raw_type fnptr) : value(fnptr) {
+	}
+
+	/// A pointer to a noexcept function converts to one that may throw, as in C++.
+	val(const val<R (*)(Args...) noexcept>& other)
+	    requires(!IsNoexcept)
+	    : value(details::RawValueResolver<R (*)(Args...) noexcept>::getRawValue(other)) {
+	}
+
+	val(const val& other) = default;
+	val& operator=(const val& other) {
+		value = other.value;
+		return *this;
+	}
 #endif
 
 	// ---- Null check ----
@@ -127,43 +124,47 @@ public:
 	// ---- Equality ----
 
 	val<bool> operator==(const val& other) const {
-		return ptr == other.ptr;
+		return opaque() == other.opaque();
 	}
 
 	val<bool> operator==(std::nullptr_t) const {
-		return ptr == nullptr;
+		return opaque() == nullptr;
 	}
 
 	val<bool> operator!=(const val& other) const {
-		return ptr != other.ptr;
+		return opaque() != other.opaque();
 	}
 
 	val<bool> operator!=(std::nullptr_t) const {
-		return ptr != nullptr;
+		return opaque() != nullptr;
 	}
 
 	// ---- Order: by address ----
 
 	val<bool> operator<(const val& other) const {
-		return ptr < other.ptr;
+		return opaque() < other.opaque();
 	}
 
 	val<bool> operator<=(const val& other) const {
-		return ptr <= other.ptr;
+		return opaque() <= other.opaque();
 	}
 
 	val<bool> operator>(const val& other) const {
-		return ptr > other.ptr;
+		return opaque() > other.opaque();
 	}
 
 	val<bool> operator>=(const val& other) const {
-		return ptr >= other.ptr;
+		return opaque() >= other.opaque();
 	}
 
 	// ---- Conversion to val<void*> ----
 
 	operator val<void*>() const {
-		return ptr;
+#ifdef ENABLE_TRACING
+		return val<void*>(reinterpret_cast<void*>(value), tracing::holdCopy(state));
+#else
+		return opaque();
+#endif
 	}
 
 	/// The casts C++ spells reinterpret_cast: to another function pointer type, and to an integer.
@@ -171,7 +172,7 @@ public:
 	    requires((is_function_ptr<OtherType> && !std::is_same_v<OtherType, raw_type>) ||
 	             (is_arithmetic<OtherType> && std::is_integral_v<OtherType> && !std::is_same_v<OtherType, bool>) )
 	explicit operator val<OtherType>() const {
-		return static_cast<val<OtherType>>(ptr);
+		return static_cast<val<OtherType>>(opaque());
 	}
 
 	// ---- Dereference ----
@@ -202,13 +203,22 @@ public:
 	}
 
 private:
+	/// The pointer as an operand of the operations of val<void*>. The two share a reference, so neither may be assigned
+	/// to while the result is alive.
+	val<void*> opaque() const {
+#ifdef ENABLE_TRACING
+		return val<void*>(reinterpret_cast<void*>(value), static_cast<tracing::TypedValueRef>(state));
+#else
+		return val<void*>(reinterpret_cast<void*>(value));
+#endif
+	}
+
 	template <typename... ValueArgs>
 	decltype(auto) call(ValueArgs&&... args) const {
 #ifdef ENABLE_TRACING
 		if (tracing::inTracer()) {
-			auto fnPtrRef = details::StateResolver<const val<void*>&>::getState(ptr);
 			auto argRefs = getArgumentReferences(std::forward<ValueArgs>(args)...);
-			auto& resultRef = traceCall(fnPtrRef, argRefs);
+			auto& resultRef = traceCall(state, argRefs);
 			if constexpr (std::is_void_v<R>) {
 				(void) resultRef;
 				return;
@@ -217,11 +227,10 @@ private:
 			}
 		}
 #endif
-		auto rawPtr = reinterpret_cast<raw_type>(details::RawValueResolver<void*>::getRawValue(ptr));
 		if constexpr (std::is_void_v<R>) {
-			rawPtr(details::RawValueResolver<Args>::getRawValue(std::forward<ValueArgs>(args))...);
+			value(details::RawValueResolver<Args>::getRawValue(std::forward<ValueArgs>(args))...);
 		} else {
-			return val<R>(rawPtr(details::RawValueResolver<Args>::getRawValue(std::forward<ValueArgs>(args))...));
+			return val<R>(value(details::RawValueResolver<Args>::getRawValue(std::forward<ValueArgs>(args))...));
 		}
 	}
 
@@ -242,75 +251,36 @@ private:
 	}
 #endif
 
-	val<void*> ptr;
-
 	template <typename>
 	friend struct details::RawValueResolver;
+
+	raw_type value;
 };
 
 /// The element reference of a function pointer in memory: what `node.get(&Node::callback)` returns for a function
 /// pointer field. Reads load the pointer, assignments store one; see val<T&> in val_ptr.hpp.
 template <typename ValueType>
     requires(std::is_reference_v<ValueType> && is_function_ptr<std::remove_cvref_t<ValueType>>)
-class val<ValueType> : public val_base {
+class val<ValueType> : public base_ref_val<ValueType> {
 public:
-	using baseType = std::remove_cvref_t<ValueType>;
-	using ptrType = std::remove_reference_t<ValueType>*;
-
-	[[nodiscard]] Type getType() const override {
-		return Type::ptr;
-	}
-
-	[[nodiscard]] TypeId getTypeId() const override {
-		return typeIdOf<val<ValueType>>();
-	}
-
-#ifdef ENABLE_TRACING
-	[[nodiscard]] tracing::TypedValueRef getState() const override {
-		return state;
-	}
-
-	const tracing::TypedValueRefHolder state;
-
-	// See val<T&>: an rvalue pointer is adopted, an lvalue one copied.
-	val(const val<ptrType>& ptr, tracing::TypedValueRef ref) : state(ref), ptr(ptr) {
-	}
-	val(val<ptrType>&& ptr, tracing::TypedValueRef ref)
-	    : state(ref), ptr(details::RawValueResolver<ptrType>::getRawValue(ptr), ptr.state) {
-	}
-#else
-	val(const val<ptrType>& ptr) : ptr(ptr) {
-	}
-#endif
-
-	val(const val&) = default;
-	val(val&&) = default;
+	using typename base_ref_val<ValueType>::baseType;
+	using base_ref_val<ValueType>::base_ref_val;
 
 	/// Loads the function pointer.
 	operator val<baseType>() const {
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			auto& ref = tracing::traceUnaryOp(tracing::LOAD, Type::ptr, ptr.state);
-			return val<baseType>(ref);
-		}
-#endif
-		return val<baseType>(*details::RawValueResolver<ptrType>::getRawValue(ptr));
+		return this->load();
 	}
+
+	val(const val&) = default;
 
 	/// Copies the element, as for a C++ reference: it does not make this one refer to the other.
 	void operator=(const val& other) {
-		*this = static_cast<val<baseType>>(other);
+		this->store(other.load());
 	}
 
 	/// Stores @p value.
 	void operator=(const val<baseType>& value) {
-#ifdef ENABLE_TRACING
-		if (tracing::inTracer()) {
-			tracing::traceBinaryOp(tracing::STORE, Type::v, ptr.state, value.state);
-			return;
-		}
-#endif
-		*details::RawValueResolver<ptrType>::getRawValue(ptr) = details::RawValueResolver<baseType>::getRawValue(value);
+		this->store(value);
 	}
 
 	val<baseType> operator*() const {
@@ -322,9 +292,6 @@ public:
 	decltype(auto) operator()(ValueArgs&&... args) const {
 		return static_cast<val<baseType>>(*this)(std::forward<ValueArgs>(args)...);
 	}
-
-private:
-	val<ptrType> ptr;
 };
 
 namespace details {
@@ -414,21 +381,3 @@ val<R (*)(Args...)> make_fn_val(R (*fnptr)(Args...)) {
 }
 
 } // namespace nautilus
-
-namespace nautilus::details {
-
-/// RawValueResolver specialisation for function pointer types R(*)(Args...).
-///
-/// Recovers the typed function pointer from a val<R(*)(Args...)> by extracting
-/// the stored void* and reinterpreting it as the concrete type.  This lets
-/// invoke() pass a val<FuncPtr> to a callee that declares the exact typed
-/// function pointer parameter.
-template <typename R, bool IsNoexcept, typename... Args>
-struct RawValueResolver<R (*)(Args...) noexcept(IsNoexcept)> {
-	using raw_type = R (*)(Args...) noexcept(IsNoexcept);
-	static raw_type getRawValue(const val<raw_type>& v) {
-		return reinterpret_cast<raw_type>(RawValueResolver<void*>::getRawValue(static_cast<val<void*>>(v)));
-	}
-};
-
-} // namespace nautilus::details

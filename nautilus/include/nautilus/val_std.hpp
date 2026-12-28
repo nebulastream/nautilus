@@ -116,9 +116,9 @@
 
 #include "nautilus/function.hpp"
 #include "nautilus/static.hpp"
-#include "nautilus/val_base.hpp"
 #include "nautilus/val_concepts.hpp"
 #include "nautilus/val_memcpy.hpp"
+#include "nautilus/val_queries.hpp"
 #include <concepts>
 #include <cstdint>
 #include <cstring>
@@ -162,14 +162,7 @@ decltype(auto) constructorArgument(Argument&& argument) {
 
 template <typename ValueType>
 val<ValueType*> nautilus_alloca() {
-#ifdef ENABLE_TRACING
-	if (tracing::inTracer()) {
-		auto valueRef = tracing::traceAlloca(sizeof(ValueType), alignof(ValueType));
-		return val<ValueType*>(valueRef);
-	}
-#endif
-	ValueType* ptr = static_cast<ValueType*>(::operator new(sizeof(ValueType), std::align_val_t {alignof(ValueType)}));
-	return val<ValueType*>(ptr);
+	return val<ValueType*>(NewStorage {});
 }
 } // namespace details
 
@@ -180,18 +173,14 @@ val<ValueType*> nautilus_alloca() {
  */
 template <typename ValueType>
     requires(std::is_class_v<ValueType> && !std::is_pointer_v<ValueType>)
-class val<ValueType> : public val_base {
+class val<ValueType> : public val_queries<val<ValueType>> {
 public:
-	[[nodiscard]] Type getType() const override {
+	[[nodiscard]] static constexpr Type getType() {
 		return Type::ptr;
 	}
 
-	[[nodiscard]] TypeId getTypeId() const override {
-		return typeIdOf<val<ValueType>>();
-	}
-
 #ifdef ENABLE_TRACING
-	[[nodiscard]] tracing::TypedValueRef getState() const override {
+	[[nodiscard]] tracing::TypedValueRef getState() const {
 		return value_ptr.getState();
 	}
 #endif
@@ -199,7 +188,9 @@ public:
 private:
 	// All data lives behind a traced pointer so that loads, stores and the
 	// alloca itself appear as first-class operations in the IR.
-	val<ValueType*> value_ptr;
+	// Without an address of its own: moved_ then lies in the padding at its end. Construct it in place, from
+	// details::NewStorage or a val: GCC copies the result of a function into such a member, and a copy is recorded.
+	[[no_unique_address]] val<ValueType*> value_ptr;
 
 	// True after a move transferred ownership of value_ptr to another object.
 	// Suppresses the destructor's traced destruct() call and the heap free so
@@ -300,7 +291,7 @@ private:
 public:
 	// Default-constructs the object on the traced stack.
 	// For trivially-default-constructible types the ctor call is elided.
-	val() : value_ptr(details::nautilus_alloca<ValueType>()) {
+	val() : value_ptr(details::NewStorage {}) {
 		if constexpr (!std::is_trivially_default_constructible_v<ValueType>) {
 			invoke(val<ValueType>::construct, value_ptr);
 		}
@@ -309,7 +300,7 @@ public:
 
 	// Copy-constructs from another val<ValueType>.
 	// Trivially-copyable types use a traced memcpy; others use copy_construct via invoke().
-	val(const val<ValueType>& other) : value_ptr(details::nautilus_alloca<ValueType>()) {
+	val(const val<ValueType>& other) : value_ptr(details::NewStorage {}) {
 		copy_into_new_storage(other);
 	}
 
@@ -338,7 +329,7 @@ public:
 	template <typename... ValArgs>
 	    requires(sizeof...(ValArgs) > 0 &&
 	             !(sizeof...(ValArgs) == 1 && (std::same_as<std::remove_cvref_t<ValArgs>, val<ValueType>> || ...)))
-	val(ValArgs&&... args) : value_ptr(details::nautilus_alloca<ValueType>()) {
+	val(ValArgs&&... args) : value_ptr(details::NewStorage {}) {
 		FunctionAttributes attrs;
 		attrs.noUnwind = std::is_nothrow_constructible_v<ValueType, details::constructor_argument_t<ValArgs>...>;
 		invoke(attrs, construct_with<details::constructor_argument_t<ValArgs>...>, value_ptr,

@@ -31,17 +31,25 @@ void releaseValRef(ValueRef ref) noexcept {
 	}
 }
 
-void recordAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType) {
+void recordAssignment(TypedValueRef target, TypedValueRef source, Type resultType) {
 	activeTracer->traceAssignment(target, source, resultType);
 }
-TypedValueRef recordCopy(const TypedValueRef& ref) {
+TypedValueRef recordCopy(TypedValueRef ref) {
 	return activeTracer->traceCopy(ref);
 }
-TypedValueRefHolder recordHeldCopy(const TypedValueRef& ref) {
-	return TypedValueRefHolder(activeTracer->traceCopy(ref));
+namespace {
+CountedRef counted(ValueRef ref) {
+	if (ref != 0) {
+		acquireValRef(ref);
+	}
+	return {ref};
 }
-TypedValueRefHolder recordHeldConstant(Type type, const ConstantLiteral& value) {
-	return TypedValueRefHolder(activeTracer->traceConstant(type, value));
+} // namespace
+CountedRef recordHeldCopy(TypedValueRef ref) {
+	return counted(activeTracer->traceCopy(ref).ref);
+}
+CountedRef recordHeldConstant(Type type, const ConstantLiteral& value) {
+	return counted(activeTracer->traceConstant(type, value).ref);
 }
 } // namespace detail
 
@@ -104,7 +112,7 @@ void popStaticVal() {
 // --- Unguarded wrappers: only called from within SHOULD_TRACE() blocks,
 //     where detail::activeTracer is guaranteed non-null.
 
-void traceReturnOperation(Type type, const TypedValueRef& ref) {
+void traceReturnOperation(Type type, TypedValueRef ref) {
 	detail::activeTracer->traceReturnOperation(type, ref);
 }
 
@@ -116,20 +124,19 @@ TypedValueRef& traceConstant(Type type, const ConstantLiteral& value) {
 	return detail::activeTracer->traceConstant(type, value);
 }
 
-bool traceBool(const TypedValueRef& value, double probability) {
+bool traceBool(TypedValueRef value, double probability) {
 	return detail::activeTracer->traceBool(value, probability);
 }
 
-TypedValueRef& traceBinaryOp(Op op, Type resultType, const TypedValueRef& left, const TypedValueRef& right) {
+TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right) {
 	return detail::activeTracer->traceBinaryOp(op, resultType, left, right);
 }
 
-TypedValueRef& traceUnaryOp(Op op, Type resultType, const TypedValueRef& input) {
+TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input) {
 	return detail::activeTracer->traceUnaryOp(op, resultType, input);
 }
 
-TypedValueRef& traceTernaryOp(Op op, Type resultType, const TypedValueRef& first, const TypedValueRef& second,
-                              const TypedValueRef& third) {
+TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second, TypedValueRef third) {
 	return detail::activeTracer->traceTernaryOp(op, resultType, first, second, third);
 }
 

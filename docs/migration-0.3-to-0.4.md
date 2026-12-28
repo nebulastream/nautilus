@@ -18,6 +18,7 @@ plugin.
 | sets `engine.tiered.backgroundPromotion` | use `engine.tiered.promotion` |
 | parses trace or IR dumps | the text format is new, see [graphs.md](graphs.md) |
 | writes GPU kernels | on a host without a GPU, set `gpu.device=cpu`; the launch then runs the whole grid, not one thread; see [gpu.md, "Coming from 0.3"](gpu.md#coming-from-03) |
+| uses `val_base` | use `val_view` or `any_val`, see [Vals behind val_base](#vals-behind-val_base) |
 | registers intrinsics or IR passes | see [Plugins](#plugins) |
 
 ## Conditions
@@ -36,6 +37,35 @@ With GCC, the same holds for assertions of Catch2: write `REQUIRE(static_cast<bo
 
 The conversion is a traced branch, and the trace does not see the C++ `bool` that it gives. After the paths of the branch
 meet, a second use of the `bool` followed only one of them. A `val<bool>` can be used any number of times.
+
+## Vals behind `val_base`
+
+`val<T>` has no virtual functions any more, which made every `val` 8 bytes larger. The queries (`getType()`, `isInteger()`, …)
+are still members of each `val<T>`. For vals of several types behind one, include `nautilus/any_val.hpp`:
+
+| 0.3 | 0.4 |
+|---|---|
+| `const val_base&`, `const val_base*` | `val_view`, passed by value |
+| `std::unique_ptr<val_base>` | `any_val` |
+| `std::make_unique<val<int32_t>>(3)` | `any_val(std::in_place_type<val<int32_t>>, 3)` |
+| `isa<val<int32_t>>(p)`, `dyn_cast<val<int32_t>>(p)` | the same, with a `val_view` or an `any_val` |
+| `class val<MyType> : public val_base` with `override` | `class val<MyType> : public val_queries<val<MyType>>` with a `getType()` |
+
+```cpp
+#include <nautilus/any_val.hpp>
+
+val<double> sumOf(const std::vector<any_val>& row) {
+	val<double> sum = 0;
+	for (const auto& column : row) {
+		if (const auto* integer = dyn_cast<val<int32_t>>(column)) {
+			sum += *integer;
+		} else if (const auto* number = dyn_cast<val<double>>(column)) {
+			sum += *number;
+		}
+	}
+	return sum;
+}
+```
 
 ## Arithmetic
 
