@@ -1,6 +1,6 @@
 #include "nautilus/passes/FunctionSlice.hpp"
-#include "nautilus/passes/ConstantFold.hpp"
 #include "nautilus/passes/MutableFunction.hpp"
+#include <atomic>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -26,10 +26,59 @@ uint64_t bitsOf(nir::TypeId type, int64_t value) {
 	}
 }
 
-} // namespace
+/// Specializes @p function, function @p root of @p in, for @p constraints; @p out has the tables.
+FoldReport specialize(MutableFunction& function, const nir::Module& in, nir::Module& out,
+                      std::span<const ParameterConstraint> constraints) {
+	FoldReport report;
+	if (constraints.empty()) {
+		return report;
+	}
+	const auto& signature = in.signatures[function.record.signature];
+	std::vector<nir::Ref> replacement(function.nextUid, nir::NONE);
+	std::vector<ParameterConstraint> ranges;
+	const auto& entry = function.blocks.front();
+	bool constants = false;
+	for (const auto& constraint : constraints) {
+		if (constraint.parameter >= signature.paramCount || constraint.parameter >= entry.insts.size()) {
+			throw std::invalid_argument("sliceFunction: there is no parameter " + std::to_string(constraint.parameter));
+		}
+		const auto type = nir::typeOf(in.paramType(signature, constraint.parameter));
+		if (type != nir::TypeId::Bool && !nir::isInteger(type)) {
+			throw std::invalid_argument("sliceFunction: parameter " + std::to_string(constraint.parameter) +
+			                            " is not an integer");
+		}
+		const auto& argument = entry.insts[constraint.parameter];
+		if (argument.inst.op != static_cast<uint16_t>(nir::Op::BlockArg)) {
+			throw std::invalid_argument("sliceFunction: the entry block does not declare parameter " +
+			                            std::to_string(constraint.parameter));
+		}
+		if (constraint.isConstant()) {
+			replacement[argument.uid] = out.consts.intern(type, nir::Provenance::Literal, bitsOf(type, constraint.low));
+			constants = true;
+		} else if (constraint.low < constraint.high) {
+			ranges.push_back(constraint);
+		}
+	}
+	// A branch to the entry block makes its arguments the values of a loop, which the argument of a call is only the
+	// first of.
+	for (const auto& block : function.blocks) {
+		bool entryIsTarget = false;
+		forEachSuccessor(block, [&](uint32_t uid) { entryIsTarget = entryIsTarget || uid == entry.uid; });
+		if (entryIsTarget) {
+			return report;
+		}
+	}
+	if (constants) {
+		substitute(function, replacement);
+		report += foldConstants(function, out);
+	}
+	if (const auto folder = rangeFolder(); folder != nullptr && !ranges.empty()) {
+		report += folder(function, out, ranges);
+	}
+	return report;
+}
 
-nir::Module sliceFunction(const nir::Module& in, uint32_t root, std::span<const BoundParameter> bound,
-                          SliceReport* report) {
+void checkModule(const nir::Module& in, uint32_t root) {
 	if (root >= in.functions.size()) {
 		throw std::invalid_argument("sliceFunction: the module has no function " + std::to_string(root));
 	}
@@ -38,47 +87,57 @@ nir::Module sliceFunction(const nir::Module& in, uint32_t root, std::span<const 
 			throw std::invalid_argument("sliceFunction: the module is not SSA-level");
 		}
 	}
+}
+
+std::atomic<RangeFolder> registeredRangeFolder {nullptr};
+
+} // namespace
+
+void setRangeFolder(RangeFolder folder) noexcept {
+	registeredRangeFolder.store(folder, std::memory_order_release);
+}
+
+RangeFolder rangeFolder() noexcept {
+	return registeredRangeFolder.load(std::memory_order_acquire);
+}
+
+uint32_t decisiveConstraints(const nir::Module& in, uint32_t root, std::span<const ParameterConstraint> constraints) {
+	checkModule(in, root);
+	if (constraints.empty()) {
+		return 0;
+	}
+	if (constraints.size() > 32) {
+		throw std::invalid_argument("decisiveConstraints: more than 32 constraints");
+	}
+	nir::Module out = copyForRewrite(in); // (only its constant pool is used)
+	const MutableFunction decoded = decode(in, root);
+	const auto decisionsOf = [&](std::span<const ParameterConstraint> subset) {
+		MutableFunction function = decoded;
+		return specialize(function, in, out, subset).decisions;
+	};
+	const auto all = decisionsOf(constraints);
+	uint32_t decisive = 0;
+	std::vector<ParameterConstraint> others;
+	for (size_t i = 0; all != 0 && i < constraints.size(); ++i) {
+		others.assign(constraints.begin(), constraints.end());
+		others.erase(others.begin() + static_cast<ptrdiff_t>(i));
+		if (decisionsOf(others) < all) {
+			decisive |= 1u << i;
+		}
+	}
+	return decisive;
+}
+
+nir::Module sliceFunction(const nir::Module& in, uint32_t root, std::span<const ParameterConstraint> constraints,
+                          SliceReport* report) {
+	checkModule(in, root);
 	nir::Module out = copyForRewrite(in);
 	std::vector<MutableFunction> functions;
 	functions.reserve(in.functions.size());
 	for (uint32_t f = 0; f < in.functions.size(); ++f) {
 		functions.push_back(decode(in, f));
 	}
-
-	FoldReport folded;
-	if (!bound.empty()) {
-		auto& function = functions[root];
-		const auto& signature = in.signatures[function.record.signature];
-		std::vector<nir::Ref> replacement(function.nextUid, nir::NONE);
-		const auto& entry = function.blocks.front();
-		for (const auto& binding : bound) {
-			if (binding.parameter >= signature.paramCount || binding.parameter >= entry.insts.size()) {
-				throw std::invalid_argument("sliceFunction: there is no parameter " +
-				                            std::to_string(binding.parameter));
-			}
-			const auto type = nir::typeOf(in.paramType(signature, binding.parameter));
-			if (type != nir::TypeId::Bool && !nir::isInteger(type)) {
-				throw std::invalid_argument("sliceFunction: parameter " + std::to_string(binding.parameter) +
-				                            " is not an integer");
-			}
-			const auto& argument = entry.insts[binding.parameter];
-			if (argument.inst.op != static_cast<uint16_t>(nir::Op::BlockArg)) {
-				throw std::invalid_argument("sliceFunction: the entry block does not declare parameter " +
-				                            std::to_string(binding.parameter));
-			}
-			replacement[argument.uid] = out.consts.intern(type, nir::Provenance::Literal, bitsOf(type, binding.value));
-		}
-		// A branch to the entry block makes its arguments the values of a loop, which the argument of a call is only
-		// the first of.
-		bool entryIsTarget = false;
-		for (const auto& block : function.blocks) {
-			forEachSuccessor(block, [&](uint32_t uid) { entryIsTarget = entryIsTarget || uid == entry.uid; });
-		}
-		if (!entryIsTarget) {
-			substitute(function, replacement);
-			folded = foldConstants(function, out);
-		}
-	}
+	const FoldReport folded = specialize(functions[root], in, out, constraints);
 
 	// Only the root stays exported, so that the functions it does not reach go; if nothing can go (the module has
 	// debug sections, or the root reaches everything) the module keeps the functions it has, as they are.
@@ -111,8 +170,7 @@ nir::Module sliceFunction(const nir::Module& in, uint32_t root, std::span<const 
 	}
 	if (report != nullptr) {
 		report->root = newRoot;
-		report->foldedValues = folded.values;
-		report->foldedBranches = folded.branches;
+		report->folded = folded;
 	}
 	return out;
 }
