@@ -67,11 +67,31 @@ L0 finds a module only if its addresses are the same. An application that builds
 query engine that starts a query twice say, misses it each time. With `engine.cache.relink=true` the engine keeps the
 code of L2 in memory: the second module is traced, and the code of the first one is linked with its addresses. That
 takes less than a millisecond, where a compile takes tens of them. It needs no directory, and with one it saves reading
-the file again. The code of modules that are linked again is not shared: each has a copy with its own addresses.
+the file again.
 
-The option does nothing for the other backends or outside of Linux on x86-64 and AArch64. An address that the application
-passes as an argument or as a [runtime binding](engine.md) is not in the code. With arguments, L0 finds the module and
-nothing has to be linked.
+- **What may differ.** Everything that L2 takes for equal: captured objects, the native functions that are called,
+  and the addresses of [runtime bindings](engine.md), which the code of L0 has in it. Modules with a name and modules
+  that import functions take part, which L0 leaves alone.
+- **What is shared.** The modules of one shape share the object that they are linked from. Each has machine code of its
+  own, with its addresses in it.
+- **Functions that the backend expands,** such as `memcpy` or the bit operations of the `std` plugin, need a name in the
+  directory ([below](#which-modules-are-stored)). In memory the address of such a function is its name, so no option
+  is needed. That code is never written to the directory.
+- **Tiering.** A promotion keeps its code. A later module of the shape starts at tier 1: it has no tier-0 compile and
+  no promotion. Linking takes about 0.25 ms, which is more than the tier-0 compile of a small module and less than
+  that of a large one. Modules of one shape that come before there is code start at tier 0; one promotion generates
+  the code, and the others link it.
+- **Cost.** Every module is hashed on the thread that calls `compile()`, before its first code: 0.02 ms for a module
+  of 30 instructions and 0.1 ms for one of 700 (x86-64). With `asmjit` as tier 0 that is about a fifth of what
+  `compile()` takes without the option, which is why it is off by default.
+- **Bounds.** `engine.cache.memoryEntries` and `engine.cache.memoryBytes`, counted apart from the modules of L0.
+  `cache::clearMemory` drops the code; the modules that were linked from it keep running.
+
+The option does nothing for the other backends or outside of Linux on x86-64 and AArch64: only the `mlir` backend
+makes code that can be linked again. `asmjit` and `tbc` have little to gain from it. They trace and compile a module of
+700 instructions in 0.7 ms and 0.4 ms; tracing it, finding the stored code and linking it takes 0.5 ms, where `mlir`
+compiles for 50 ms. An address that the application passes as an argument is not in the code: L0 finds such a module,
+and nothing has to be linked.
 
 ### Code for other builds
 
@@ -113,6 +133,7 @@ value of the wrong type, throws `std::invalid_argument` before anything is trace
 |---|---|
 | `cache.level` | `L0`, `L1`, `L2` or `miss` |
 | `cache.l0`, `cache.l1`, `cache.l2` | what each level answered, see below |
+| `artifact.payload` | 1 if the code of the module was linked from stored code, from the directory or the memory |
 | `cache.hashMs` | time spent on the keys and images |
 | `cache.payloadRejected` | why stored native code was not used (`buildId`, `cpu: …`, …) |
 | `cache.payloadIneligible` | why the module's native code was not stored |

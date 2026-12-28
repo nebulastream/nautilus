@@ -19,7 +19,7 @@ namespace nautilus::cache {
  *  - with `engine.cache.directory`, stores the native code of a module and uses it for equal modules, in this and in
  *    other processes (L2);
  *  - with `engine.cache.relink`, keeps the native code of L2 in memory, with or without a directory, and links it again
- *    for modules that differ only in addresses;
+ *    for modules that differ only in addresses. With tiering such a module starts at tier 1;
  *  - with `engine.cache.directory` and `engine.cache.key`, finds a module before tracing it (L1). The key must change
  *    whenever the traced code would: the cache cannot check that.
  *
