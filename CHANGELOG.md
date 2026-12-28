@@ -43,6 +43,9 @@
   that code after it checked the arguments (`engine.tiered.specialize`, `engine.tiered.maxVariants`,
   `CompiledModule::functionStatus`, `promote(name)`). With the specialization plugin, also for the sign of an argument.
 - Explicit control flow: `If`, `While`, `For` (`nautilus/control_flow.hpp`).
+- Loop attributes: `For` and `While` take a `LoopAttributes` (`nautilus_set_loop_attributes` in C), with which one loop
+  asks for vector code or refuses it, promises that its accesses do not overlap, and says how often LLVM should unroll
+  it ([control-flow.md](docs/control-flow.md#explicit-control-flow)).
 - Named modules that import functions of other modules, and inlining across modules.
 - Saving, inspecting and loading compiled modules (`nautilus/ModuleImage.hpp`), portable pointers and runtime bindings.
 - Artifacts with native code (`saveArtifact`), on Linux x86-64 and AArch64.
