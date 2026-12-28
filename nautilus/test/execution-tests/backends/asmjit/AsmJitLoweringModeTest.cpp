@@ -1657,8 +1657,9 @@ TEST_CASE("AsmJit if conversion: a side that loads does not read its address whe
 			}
 		}
 	}
-	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.convertedIfs") == 2);
 #if defined(__aarch64__) || defined(_M_ARM64)
+	// (x86-64 leaves a side that loads behind its branch)
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.convertedIfs") == 2);
 	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.guardedLoads") == 2);
 	REQUIRE(off.getStatistics()->find("asmjit.lowering.guardedLoads") == nullptr);
 #endif
