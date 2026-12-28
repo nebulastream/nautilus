@@ -61,7 +61,12 @@ constexpr std::string_view SHAPE_PREFIX = "nautilus.cache.";
 /// address (`NirBackend::payloadDependence`): that is part of the name, and an entry with a `*` stays as it is.
 /// Null if the module has no shape that can be stored: a raw address is left, or a constant was computed from one
 /// (that value is in the code).
-std::optional<nir::Module> shapeOf(const nir::Module& module, const std::vector<std::string>& dependence) {
+///
+/// With @p inProcess the shape is for this process only, and a function with a `*` that has no name is named by its
+/// address: here the address is the function, and with it what the backend makes of its calls. @p local is set if
+/// the shape has such a name. It must not leave the process then: elsewhere the address is another function.
+std::optional<nir::Module> shapeOf(const nir::Module& module, const std::vector<std::string>& dependence,
+                                   bool inProcess, bool& local) {
 	nir::Module shape = module;
 	for (uint32_t i = 0; i < shape.pointers.size(); ++i) {
 		auto& pointer = shape.pointers[i];
@@ -69,11 +74,20 @@ std::optional<nir::Module> shapeOf(const nir::Module& module, const std::vector<
 		    shape.name(pointer.nameId).starts_with(SHAPE_PREFIX)) {
 			return std::nullopt; // an application that uses these names would be mistaken for a place
 		}
-		if (pointer.kind == static_cast<uint8_t>(nir::PointerKind::ExtensionPayload) || dependence[i] == "*") {
-			continue; // what lies there is read when the code is generated
+		if (pointer.kind == static_cast<uint8_t>(nir::PointerKind::ExtensionPayload)) {
+			continue; // what lies there is read when the code is generated, and may change while the address stays
 		}
-		const auto name =
-		    dependence[i].empty() ? "local." + std::to_string(i) : "code." + std::to_string(i) + "." + dependence[i];
+		std::string name;
+		if (dependence[i] != "*") {
+			name = dependence[i].empty() ? "local." + std::to_string(i)
+			                             : "code." + std::to_string(i) + "." + dependence[i];
+		} else if (inProcess && pointer.mode == static_cast<uint8_t>(nir::PointerMode::ProcessLocal) &&
+		           pointer.address != 0) {
+			name = "address." + std::to_string(pointer.address);
+			local = true;
+		} else {
+			continue; // its name says which function it is, or nothing does
+		}
 		pointer.mode = static_cast<uint8_t>(nir::PointerMode::PortableByName);
 		pointer.provenance = static_cast<uint8_t>(nir::Provenance::Literal);
 		pointer.nameId = shape.internName(std::string(SHAPE_PREFIX) + name);
@@ -580,7 +594,7 @@ private:
 		}
 		// The code is compiled from and linked with the module as it is; the entry is found by the shape of the module
 		// and holds the shape.
-		auto shape = shapeOf(*loaded.module, dependenceOf(*loaded.module));
+		auto shape = shapeOf(*loaded.module, dependenceOf(*loaded.module), cache_->keepsCode(), processLocal_);
 		if (loaded.module->module.processToken != 0) {
 			if (!shape) {
 				addHashTime(start);
@@ -616,7 +630,7 @@ private:
 		if (const auto kept = cache_->findCode(structuralName_)) {
 			status = *kept->image == anonymousImage_ ? "hit" : "incompatible";
 			code = kept->code;
-		} else {
+		} else if (!processLocal_) {
 			std::optional<nir::Artifact> artifact;
 			status = readArtifact(structuralName_, artifact, acrossBuilds_);
 			if (status == "hit" && artifact->image != anonymousImage_) {
@@ -646,7 +660,7 @@ private:
 	/// Puts the code that was generated for the shape of this module where the next module of the shape finds it.
 	void storeStructural(const nir::NativePayload& payload) {
 		auto artifact = artifactFor(anonymousImage_, payload, false);
-		const bool inDirectory = cache_->storage_ != nullptr;
+		const bool inDirectory = !processLocal_ && cache_->storage_ != nullptr;
 		if (!cache_->keepsCode()) {
 			if (inDirectory) {
 				store(structuralName_, std::move(artifact));
@@ -714,6 +728,9 @@ private:
 	/// The module has raw addresses: `image_` is empty. `anonymousImage_` and `structure_` are those of the shape of
 	/// the module, if it has one, whether it has raw addresses or not.
 	bool shaped_ = false;
+	/// The shape names a function by its address in this process: its code is kept in memory and never in the
+	/// directory.
+	bool processLocal_ = false;
 	nir::Hash128 structure_;
 
 	/// The promotion works while the compile that started it still runs: guards what `describe` reports.
