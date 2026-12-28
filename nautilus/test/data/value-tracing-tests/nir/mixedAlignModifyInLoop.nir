@@ -7,59 +7,50 @@ func export pressa @execute : (i32 sext) -> i64 {
   %2 = var 0:i8
   [3] store %1, %2
   %4 = var 0:i32
-  %5 = var 4:i64
-  %6 = add %1, %5
-  [7] store %6, %4
-  %8 = var 0:i64
-  %9 = var 8:i64
-  %10 = add %1, %9
-  [11] store %10, %8
-  %12 = var 0:i32
-  [13] br ^b1
+  %5 = add %1, 4:i64
+  [6] store %5, %4
+  %7 = var 0:i64
+  %8 = add %1, 8:i64
+  [9] store %8, %7
+  %10 = var 0:i32
+  [11] br ^b1
 ^b1:
-  %14 = cmp.lt.s %12, %0
-  [15] condbr %14, ^b2, ^b3 prob 2147483647
+  %12 = cmp.lt.s %10, %0
+  [13] condbr %12, ^b2, ^b3 prob 2147483647
 ^b2:
-  %16 = var %1
-  %17 = load %16 : i8
-  %18 = var 1:i8
-  %19 = cast.sext %17 : i32
-  %20 = cast.sext %18 : i32
-  %21 = add %19, %20
-  %22 = cast.trunc %21 : i8
-  [23] store %1, %22
-  %24 = var 4:i64
-  %25 = add %1, %24
-  %26 = load %25 : i32
-  %27 = var 10:i32
-  %28 = add %26, %27
-  %29 = var 4:i64
-  %30 = add %1, %29
-  [31] store %30, %28
-  %32 = var 8:i64
-  %33 = add %1, %32
-  %34 = load %33 : i64
-  %35 = var 100:i64
-  %36 = add %34, %35
-  %37 = var 8:i64
-  %38 = add %1, %37
-  [39] store %38, %36
-  %40 = var 1:i32
-  %41 = add %12, %40
-  [42] assign %12, %41
-  [43] br ^b1
+  %14 = var %1
+  %15 = load %14 : i8
+  %16 = var 1:i8
+  %17 = cast.sext %15 : i32
+  %18 = cast.sext %16 : i32
+  %19 = add %17, %18
+  %20 = cast.trunc %19 : i8
+  [21] store %1, %20
+  %22 = add %1, 4:i64
+  %23 = load %22 : i32
+  %24 = var 10:i32
+  %25 = add %23, %24
+  %26 = add %1, 4:i64
+  [27] store %26, %25
+  %28 = add %1, 8:i64
+  %29 = load %28 : i64
+  %30 = var 100:i64
+  %31 = add %29, %30
+  %32 = add %1, 8:i64
+  [33] store %32, %31
+  %34 = add %10, 1:i32
+  [35] assign %10, %34
+  [36] br ^b1
 ^b3:
-  %44 = var %1
-  %45 = load %44 : i8
-  %46 = var 4:i64
-  %47 = add %1, %46
-  %48 = load %47 : i32
-  %49 = var 8:i64
-  %50 = add %1, %49
-  %51 = load %50 : i64
-  %52 = cast.sext %45 : i64
-  %53 = cast.sext %48 : i64
-  %54 = add %52, %53
-  %55 = add %54, %51
-  [56] ret %55
+  %37 = var %1
+  %38 = load %37 : i8
+  %39 = add %1, 4:i64
+  %40 = load %39 : i32
+  %41 = add %1, 8:i64
+  %42 = load %41 : i64
+  %43 = cast.sext %38 : i64
+  %44 = cast.sext %40 : i64
+  %45 = add %43, %44
+  %46 = add %45, %42
+  [47] ret %46
 }

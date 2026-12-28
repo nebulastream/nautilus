@@ -3,11 +3,10 @@ nir 1.0
 func export pressa @execute : (ptr, i32 sext) -> i8 sext {
 ^b0(%0: ptr, %1: i32):
   %2 = cast.sext %1 : i64
-  %3 = var 0:i64
-  %4 = sub %3, %2
-  %5 = add %0, %4
-  [6] assign %0, %5
-  %7 = var %0
-  %8 = load %7 : i8
-  [9] ret %8
+  %3 = sub 0:i64, %2
+  %4 = add %0, %3
+  [5] assign %0, %4
+  %6 = var %0
+  %7 = load %6 : i8
+  [8] ret %7
 }

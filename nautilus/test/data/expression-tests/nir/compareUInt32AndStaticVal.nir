@@ -2,7 +2,6 @@ nir 1.0
 
 func export pressa @execute : (i32 zext) -> bool zext {
 ^b0(%0: i32):
-  %1 = var -1:i32
-  %2 = cmp.lt.u %1, %0
-  [3] ret %2
+  %1 = cmp.lt.u -1:i32, %0
+  [2] ret %1
 }

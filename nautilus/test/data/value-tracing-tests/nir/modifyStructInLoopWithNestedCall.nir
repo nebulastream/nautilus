@@ -17,14 +17,13 @@ func export pressa @execute : (i32 sext) -> i32 sext {
   %8 = var %1
   %9 = var 1:i32
   [10] call #c0(%8, %9) cleanup []
-  %11 = var 1:i32
-  %12 = add %4, %11
-  [13] assign %4, %12
-  [14] br ^b1
+  %11 = add %4, 1:i32
+  [12] assign %4, %11
+  [13] br ^b1
 ^b3:
-  %15 = var %1
-  %16 = call #c1(%15) cleanup []
-  [17] ret %16
+  %14 = var %1
+  %15 = call #c1(%14) cleanup []
+  [16] ret %15
 }
 
 func pressa @incrementFieldA : (ptr, i32 sext) -> void {

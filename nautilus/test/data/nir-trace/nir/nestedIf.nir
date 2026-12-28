@@ -3,29 +3,24 @@ nir 1.0
 func export pressa @execute : (i32 sext, i32 sext) -> i32 sext {
 ^b0(%0: i32, %1: i32):
   %2 = var %0
-  %3 = var 0:i32
-  %4 = cmp.gt.s %0, %3
-  [5] condbr %4, ^b1, ^b4 prob 2147483647
+  %3 = cmp.gt.s %0, 0:i32
+  [4] condbr %3, ^b1, ^b4 prob 2147483647
 ^b1:
-  %6 = var 0:i32
-  %7 = cmp.gt.s %1, %6
-  [8] condbr %7, ^b2, ^b3 prob 2147483647
+  %5 = cmp.gt.s %1, 0:i32
+  [6] condbr %5, ^b2, ^b3 prob 2147483647
 ^b2:
-  %9 = add %0, %1
-  [10] assign %2, %9
-  %11 = var 2:i32
-  [12] br ^b5
+  %7 = add %0, %1
+  [8] assign %2, %7
+  [9] br ^b5
 ^b3:
-  %13 = sub %0, %1
-  [14] assign %2, %13
-  [15] assign %11, 2:i32
-  [16] br ^b6
+  %10 = sub %0, %1
+  [11] assign %2, %10
+  [12] br ^b6
 ^b4:
-  [17] assign %11, 2:i32
-  [18] br ^b5
+  [13] br ^b5
 ^b5:
-  [19] br ^b6
+  [14] br ^b6
 ^b6:
-  %20 = mul %2, %11
-  [21] ret %20
+  %15 = mul %2, 2:i32
+  [16] ret %15
 }
