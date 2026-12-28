@@ -265,6 +265,22 @@ Module Module::copyTables() const {
 	return m;
 }
 
+Module Module::takeTables() {
+	Module m = std::move(*this);
+	insts = std::move(m.insts);
+	extra = std::move(m.extra);
+	blocks = std::move(m.blocks);
+	functions = std::move(m.functions);
+	allocas = std::move(m.allocas);
+	m.insts.clear();
+	m.extra.clear();
+	m.blocks.clear();
+	m.functions.clear();
+	m.allocas.clear();
+	m.rebuildIndexes();
+	return m;
+}
+
 bool Module::copyIndexes(const Module& from) {
 	if (from.indexesStale_) {
 		rebuildIndexes(); // the tables are equal, so are the indexes built from them

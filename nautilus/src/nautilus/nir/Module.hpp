@@ -126,6 +126,8 @@ public:
 	/// Every section that is not a body is copied: a new section belongs in this function (the module-tables test
 	/// compares it with a full copy).
 	Module copyTables() const;
+	/// The same tables, moved out of this module, which keeps nothing but the function bodies.
+	Module takeTables();
 
 	/// Takes the interning tables of `from`, whose tables this module has a copy of (`copyTables`), instead of making
 	/// them again entry by entry. False, and nothing is taken, if `from` does not have one entry in them per record:

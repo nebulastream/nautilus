@@ -119,7 +119,11 @@ void checkTrace(const std::string& name, const ProgramOptions& options, const st
 	common::Arena arena;
 	const auto module = traceToNir(wrapper, arena);
 	REQUIRE(nirProblems(module) == "");
-	REQUIRE(nirProblems(conversion::convert(module)) == "");
+	const auto converted = conversion::convert(module);
+	REQUIRE(nirProblems(converted) == "");
+	// a conversion that may take the tables of the trace makes the same module
+	auto consumed = module;
+	REQUIRE(nir::print(conversion::convert(std::move(consumed))) == nir::print(converted));
 #ifdef __clang__
 	// The order in which a compiler evaluates the operands of `a + b * c` is its own, and the trace follows it: the
 	// reference dumps are those of Clang.

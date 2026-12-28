@@ -140,7 +140,7 @@ private:
 
 	/// The front end after tracing: converts the pre-SSA @p module, runs the passes that plugins require, and returns
 	/// the unit of the result.
-	[[nodiscard]] std::shared_ptr<const CompilationUnit> convertToUnit(const nir::Module& preSSA,
+	[[nodiscard]] std::shared_ptr<const CompilationUnit> convertToUnit(const nir::Module& preSSA, nir::Module* owned,
 	                                                                   const engine::ModuleOptions& moduleOptions,
 	                                                                   CompilationStatistics* statistics,
 	                                                                   const CompilationUnitID& compilationId,

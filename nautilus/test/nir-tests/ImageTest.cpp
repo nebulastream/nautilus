@@ -517,4 +517,19 @@ TEST_CASE("copyTables copies every section but the bodies", "[nir][module]") {
 	REQUIRE(copy.functions.empty());
 	REQUIRE(copy.allocas.empty());
 	REQUIRE(writeImage(copy, o) == writeImage(expected, o));
+
+	// moved out, the tables are the same and the module keeps its bodies
+	const Module before = m;
+	const auto taken = m.takeTables();
+	REQUIRE(taken.insts.empty());
+	REQUIRE(taken.extra.empty());
+	REQUIRE(taken.blocks.empty());
+	REQUIRE(taken.functions.empty());
+	REQUIRE(taken.allocas.empty());
+	REQUIRE(writeImage(taken, o) == writeImage(expected, o));
+	REQUIRE(m.insts.size() == before.insts.size());
+	REQUIRE(m.extra == before.extra);
+	REQUIRE(m.blocks.size() == before.blocks.size());
+	REQUIRE(m.functions.size() == before.functions.size());
+	REQUIRE(m.allocas.size() == before.allocas.size());
 }

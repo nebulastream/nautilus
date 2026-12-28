@@ -169,18 +169,20 @@ void verifyOrThrow(const nir::Module& module, const std::string& what, const nir
 
 /// The conversion of a pre-SSA module (03-conversion-and-passes.md), with its statistics, the verification of its
 /// result when `verify` is set and the recorded attribute bits when `attributesFile` names a file.
-nir::Module convertToSSA(const nir::Module& pre, const engine::ModuleOptions& moduleOptions,
+/// `owned` is `pre` if the caller does not need it afterwards, else null.
+nir::Module convertToSSA(const nir::Module& pre, nir::Module* owned, const engine::ModuleOptions& moduleOptions,
                          CompilationStatistics* statistics, bool verify, const std::string& attributesFile) {
 	conversion::ConversionStatistics conversionStats;
 	const auto conversionStart = std::chrono::steady_clock::now();
 	nir::Module ssa;
 	try {
-		ssa = conversion::convert(
-		    pre,
-		    {.countExceptionHandling = moduleOptions.getOptionOrDefault("ir.exceptionStatistics", false),
-		     .useExtensionTraits =
-		         !moduleOptions.hasIrOptions() || moduleOptions.getOptionOrDefault("ir.extensionTraits", true)},
-		    &conversionStats);
+		const conversion::ConversionOptions options {
+		    .countExceptionHandling = moduleOptions.getOptionOrDefault("ir.exceptionStatistics", false),
+		    .useExtensionTraits =
+		        !moduleOptions.hasIrOptions() || moduleOptions.getOptionOrDefault("ir.extensionTraits", true)};
+		// with `verify` the input is printed if the conversion fails
+		ssa = owned != nullptr && !verify ? conversion::convert(std::move(*owned), options, &conversionStats)
+		                                  : conversion::convert(pre, options, &conversionStats);
 	} catch (const std::exception& e) {
 		if (!verify) {
 			throw;
@@ -437,7 +439,7 @@ std::shared_ptr<const CompilationUnit> CompilationPipeline::compileToIR(std::lis
 			statistics->recordTimingMs("tracing.sourceLocations.ms", resolvingStart);
 		}
 	}
-	auto unit = convertToUnit(traced.module, moduleOptions, statistics, compilationId, dumpHandler);
+	auto unit = convertToUnit(traced.module, &traced.module, moduleOptions, statistics, compilationId, dumpHandler);
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("frontend.totalMs", frontendStart);
 	}
@@ -454,7 +456,7 @@ CompilationPipeline::unitFromRecording(const std::shared_ptr<const void>& module
 	if (statistics != nullptr) {
 		statistics->set("compilation.unitId", compilationId);
 	}
-	auto unit = convertToUnit(*std::static_pointer_cast<const nir::Module>(module), moduleOptions, statistics,
+	auto unit = convertToUnit(*std::static_pointer_cast<const nir::Module>(module), nullptr, moduleOptions, statistics,
 	                          compilationId, dumpHandler);
 	if (statistics != nullptr) {
 		statistics->recordTimingMs("frontend.totalMs", frontendStart);
@@ -462,7 +464,7 @@ CompilationPipeline::unitFromRecording(const std::shared_ptr<const void>& module
 	return unit;
 }
 
-std::shared_ptr<const CompilationUnit> CompilationPipeline::convertToUnit(const nir::Module& preSSA,
+std::shared_ptr<const CompilationUnit> CompilationPipeline::convertToUnit(const nir::Module& preSSA, nir::Module* owned,
                                                                           const engine::ModuleOptions& moduleOptions,
                                                                           CompilationStatistics* statistics,
                                                                           const CompilationUnitID& compilationId,
@@ -482,7 +484,7 @@ std::shared_ptr<const CompilationUnit> CompilationPipeline::convertToUnit(const 
 	}
 	// 07 §5: the module keeps what a save and `explain()` need; the eligibility scan runs when one of them asks
 	auto persistence = std::make_shared<persist::Persistence>();
-	auto ssa = convertToSSA(preSSA, moduleOptions, statistics, verify,
+	auto ssa = convertToSSA(preSSA, owned, moduleOptions, statistics, verify,
 	                        moduleOptions.getOptionOrDefault<std::string>("tracing.nirAttributesFile", ""));
 	dumpHandler.dump("after_nir_conversion", "nir", [&]() { return nir::printAnnotated(ssa); });
 	if (ext::ExtensionRegistry::instance().hasPassesAt(ext::PassPoint::AfterConversion)) {

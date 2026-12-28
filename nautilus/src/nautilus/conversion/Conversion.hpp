@@ -96,5 +96,9 @@ struct ConversionOptions {
 /// `functions`. Throws std::runtime_error for a function that is not a valid pre-SSA function (verify first).
 nir::Module convert(const nir::Module& preSSA, const ConversionOptions& options = {},
                     ConversionStatistics* statistics = nullptr);
+/// The same for an input that nobody needs afterwards: the result takes its module-level tables instead of copying
+/// them.
+nir::Module convert(nir::Module&& preSSA, const ConversionOptions& options = {},
+                    ConversionStatistics* statistics = nullptr);
 
 } // namespace nautilus::conversion
