@@ -1689,8 +1689,7 @@ void NirTracer::traceAssignment(TypedValueRef target, TypedValueRef source, Type
 		if (trace.meta[existing].block != trace.currentBlock()) {
 			checkOperands(existing, operands());
 		}
-	}
-	if (!trace.checkTag(tag)) {
+		trace.checkTag(tag); // merges
 		if (continueAfterMerge()) {
 			follow(operands);
 		}
