@@ -5,61 +5,58 @@ func export pressa @execute : (i32 sext) -> bool zext {
   %1 = var true:bool
   [2] condbr %1, ^b1, ^b5 prob 2147483647
 ^b1:
-  %3 = var 42:i64
-  %4 = cast.sext %0 : i64
-  %5 = cmp.eq %4, %3
-  [6] condbr %5, ^b2, ^b3 prob 2147483647
+  %3 = cast.sext %0 : i64
+  %4 = cmp.eq %3, 42:i64
+  [5] condbr %4, ^b2, ^b3 prob 2147483647
 ^b2:
-  %7 = var true:bool
-  [8] br ^b4
+  %6 = var true:bool
+  [7] br ^b4
 ^b3:
-  [9] assign %7, false:bool
-  [10] br ^b4
+  [8] assign %6, false:bool
+  [9] br ^b4
 ^b4:
-  [11] assign %1, %7
-  [12] br ^b6
+  [10] assign %1, %6
+  [11] br ^b6
 ^b5:
-  %13 = var false:bool
-  [14] assign %1, %13
-  [15] br ^b6
+  %12 = var false:bool
+  [13] assign %1, %12
+  [14] br ^b6
 ^b6:
-  [16] condbr %1, ^b7, ^b11 prob 2147483647
+  [15] condbr %1, ^b7, ^b11 prob 2147483647
 ^b7:
-  %17 = var 42:i64
-  %18 = cast.sext %0 : i64
-  %19 = cmp.eq %18, %17
-  [20] condbr %19, ^b8, ^b9 prob 2147483647
+  %16 = cast.sext %0 : i64
+  %17 = cmp.eq %16, 42:i64
+  [18] condbr %17, ^b8, ^b9 prob 2147483647
 ^b8:
-  %21 = var true:bool
-  [22] br ^b10
+  %19 = var true:bool
+  [20] br ^b10
 ^b9:
-  [23] assign %21, false:bool
-  [24] br ^b10
+  [21] assign %19, false:bool
+  [22] br ^b10
 ^b10:
-  [25] assign %1, %21
-  [26] br ^b12
+  [23] assign %1, %19
+  [24] br ^b12
 ^b11:
-  %27 = var false:bool
-  [28] assign %1, %27
-  [29] br ^b12
+  %25 = var false:bool
+  [26] assign %1, %25
+  [27] br ^b12
 ^b12:
-  [30] condbr %1, ^b13, ^b17 prob 2147483647
+  [28] condbr %1, ^b13, ^b17 prob 2147483647
 ^b13:
-  %31 = var 42:i64
-  %32 = cast.sext %0 : i64
-  %33 = cmp.eq %32, %31
-  [34] condbr %33, ^b14, ^b15 prob 2147483647
+  %29 = cast.sext %0 : i64
+  %30 = cmp.eq %29, 42:i64
+  [31] condbr %30, ^b14, ^b15 prob 2147483647
 ^b14:
-  %35 = var true:bool
-  [36] br ^b16
+  %32 = var true:bool
+  [33] br ^b16
 ^b15:
-  [37] assign %35, false:bool
-  [38] br ^b16
+  [34] assign %32, false:bool
+  [35] br ^b16
 ^b16:
-  [39] assign %1, %35
-  [40] ret %1
+  [36] assign %1, %32
+  [37] ret %1
 ^b17:
-  %41 = var false:bool
-  [42] assign %1, %41
-  [43] ret %1
+  %38 = var false:bool
+  [39] assign %1, %38
+  [40] ret %1
 }

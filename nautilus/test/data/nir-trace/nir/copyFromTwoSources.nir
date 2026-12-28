@@ -6,13 +6,11 @@ func export pressa @execute : (i32 sext, i32 sext) -> i32 sext {
   [3] condbr %2, ^b1, ^b2 prob 2147483647
 ^b1:
   %4 = var %0
-  %5 = var 1:i32
-  [6] br ^b3
+  [5] br ^b3
 ^b2:
-  [7] assign %4, %1
-  [8] assign %5, 1:i32
-  [9] br ^b3
+  [6] assign %4, %1
+  [7] br ^b3
 ^b3:
-  %10 = add %4, %5
-  [11] ret %10
+  %8 = add %4, 1:i32
+  [9] ret %8
 }

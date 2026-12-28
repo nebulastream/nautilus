@@ -9,17 +9,15 @@ func export pressa @execute : (ptr, i32 sext) -> i32 sext {
   %5 = cmp.lt.s %3, %1
   [6] condbr %5, ^b2, ^b3 prob 2147483647
 ^b2:
-  %7 = var 4:i64
-  %8 = cast.sext %3 : i64
-  %9 = mul %8, %7
-  %10 = add %0, %9
-  %11 = load %10 : i32
-  %12 = add %2, %11
-  [13] assign %2, %12
-  %14 = var 1:i32
-  %15 = add %3, %14
-  [16] assign %3, %15
-  [17] br ^b1
+  %7 = cast.sext %3 : i64
+  %8 = mul %7, 4:i64
+  %9 = add %0, %8
+  %10 = load %9 : i32
+  %11 = add %2, %10
+  [12] assign %2, %11
+  %13 = add %3, 1:i32
+  [14] assign %3, %13
+  [15] br ^b1
 ^b3:
-  [18] ret %2
+  [16] ret %2
 }

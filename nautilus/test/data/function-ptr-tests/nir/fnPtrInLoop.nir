@@ -12,10 +12,9 @@ func export pressa @execute : (ptr, i32 sext, i32 sext) -> i32 sext {
 ^b2:
   %8 = call.indirect %0(%3, %1) : (i32 sext, i32 sext) -> i32 sext cleanup [] thunk #p0
   [9] assign %3, %8
-  %10 = var 1:i32
-  %11 = add %4, %10
-  [12] assign %4, %11
-  [13] br ^b1
+  %10 = add %4, 1:i32
+  [11] assign %4, %10
+  [12] br ^b1
 ^b3:
-  [14] ret %3
+  [13] ret %3
 }
