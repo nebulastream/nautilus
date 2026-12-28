@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <map>
 #include <mutex>
+#include <utility>
 
 #if defined(ENABLE_TRACING) && defined(ENABLE_TBC_BACKEND)
 
@@ -18,12 +19,26 @@ val<int32_t> arenaAddOne(val<int32_t> x) {
 	return x + 1;
 }
 
+/// Has operations at many places, so that tracing it takes more memory than the buffer that is a part of every arena.
+template <int32_t... I>
+val<int32_t> manyOperations(val<int32_t> x, std::integer_sequence<int32_t, I...>) {
+	((x = (x ^ I) + I), ...);
+	return x;
+}
+
+int32_t manyOperationsNative(int32_t x) {
+	for (int32_t i = 0; i < 200; ++i) {
+		x = (x ^ i) + i;
+	}
+	return x;
+}
+
 val<int32_t> arenaLoop(val<int32_t> n) {
 	val<int32_t> sum = 0;
 	for (val<int32_t> i = 0; i < n; i = i + 1) {
 		sum = sum + i * 3;
 	}
-	return sum;
+	return manyOperations(sum, std::make_integer_sequence<int32_t, 200> {});
 }
 
 class CountingProvider : public common::ChunkProvider {
@@ -61,7 +76,7 @@ TEST_CASE("the engine keeps at most engine.arena.retainedBytes idle and trimMemo
 	NautilusEngine engine(singleTier(budget));
 	for (int i = 0; i < 20; ++i) {
 		auto f = engine.registerFunction(arenaLoop);
-		REQUIRE(f(10) == 135);
+		REQUIRE(f(10) == manyOperationsNative(135));
 	}
 	auto stats = engine.arenaStatistics();
 	CHECK(stats.chunksAllocated > 0);
@@ -79,7 +94,7 @@ TEST_CASE("an embedder's provider backs the engine's arenas", "[arena][engine]")
 	{
 		NautilusEngine engine(singleTier(0), provider);
 		auto f = engine.registerFunction(arenaLoop);
-		REQUIRE(f(10) == 135);
+		REQUIRE(f(10) == manyOperationsNative(135));
 		CHECK(engine.arenaStatistics().chunksAllocated > 0);
 		// the budget is 0: whatever the compile used was handed back as soon as it finished
 		engine.trimMemory();
