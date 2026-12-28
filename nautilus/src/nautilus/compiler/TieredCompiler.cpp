@@ -439,6 +439,7 @@ void TieredJITCompiler::compileConverted(const std::shared_ptr<CacheRequest>& re
 	const auto found = request->findStructural(module);
 	std::string rejected;
 	if (installPayload(found->module, found, moduleOptions, *owner, rejected, request.get())) {
+		request->payloadInstalled();
 		linkStored();
 		owner->compileOptions = std::make_shared<const engine::ModuleOptions>(moduleOptions);
 		request->publish(owner);
