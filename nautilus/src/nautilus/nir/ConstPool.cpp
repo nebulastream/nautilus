@@ -20,6 +20,19 @@ uint64_t mix(uint64_t h, uint64_t v) {
 }
 } // namespace
 
+uint64_t ConstPool::hashOf(uint32_t index) const {
+	const auto& r = records_[index];
+	uint64_t h = mix(static_cast<uint64_t>(r.type), static_cast<uint64_t>(r.provenance));
+	const auto size = wideSizeOf(index);
+	if (size == 0) {
+		return mix(h, r.bits);
+	}
+	for (auto b : wideBytes(r, size)) {
+		h = mix(h, static_cast<uint8_t>(b));
+	}
+	return h;
+}
+
 void ConstPool::insertIndex(uint64_t hash, uint32_t index) {
 	if ((records_.size() + 1) * 2 > slots_.size()) {
 		growIndex();
@@ -36,8 +49,9 @@ void ConstPool::growIndex() {
 	const size_t capacity = slots_.empty() ? 32 : slots_.size() * 2;
 	slots_.assign(capacity, EMPTY);
 	const size_t mask = capacity - 1;
-	for (uint32_t i = 0; i < hashes_.size(); ++i) {
-		size_t slot = (hashes_[i] ^ (hashes_[i] >> 32)) & mask;
+	for (uint32_t i = 0; i < records_.size(); ++i) {
+		const uint64_t h = hashOf(i);
+		size_t slot = (h ^ (h >> 32)) & mask;
 		while (slots_[slot] != EMPTY) {
 			slot = (slot + 1) & mask;
 		}
@@ -52,8 +66,8 @@ Ref ConstPool::intern(TypeId type, Provenance provenance, uint64_t bits) {
 		for (size_t slot = (h ^ (h >> 32)) & mask; slots_[slot] != EMPTY; slot = (slot + 1) & mask) {
 			const auto candidate = slots_[slot];
 			auto& r = records_[candidate];
-			if (hashes_[candidate] == h && wideSizes_[candidate] == 0 && r.type == static_cast<uint8_t>(type) &&
-			    r.provenance == static_cast<uint8_t>(provenance) && r.bits == bits) {
+			if (r.bits == bits && r.type == static_cast<uint8_t>(type) &&
+			    r.provenance == static_cast<uint8_t>(provenance) && wideSizeOf(candidate) == 0) {
 				return makeConstRef(candidate);
 			}
 		}
@@ -64,8 +78,6 @@ Ref ConstPool::intern(TypeId type, Provenance provenance, uint64_t bits) {
 	auto index = static_cast<uint32_t>(records_.size());
 	insertIndex(h, index);
 	records_.push_back(ConstRecord {static_cast<uint8_t>(type), static_cast<uint8_t>(provenance), 0, 0, bits});
-	hashes_.push_back(h);
-	wideSizes_.push_back(0);
 	return makeConstRef(index);
 }
 
@@ -79,8 +91,8 @@ Ref ConstPool::internBytes(TypeId type, Provenance provenance, std::span<const s
 		for (size_t slot = (h ^ (h >> 32)) & mask; slots_[slot] != EMPTY; slot = (slot + 1) & mask) {
 			const auto candidate = slots_[slot];
 			auto& r = records_[candidate];
-			if (hashes_[candidate] == h && wideSizes_[candidate] == bytes.size() &&
-			    r.type == static_cast<uint8_t>(type) && r.provenance == static_cast<uint8_t>(provenance) &&
+			if (wideSizeOf(candidate) == bytes.size() && r.type == static_cast<uint8_t>(type) &&
+			    r.provenance == static_cast<uint8_t>(provenance) &&
 			    std::memcmp(bytes_.data() + r.byteOffset, bytes.data(), bytes.size()) == 0) {
 				return makeConstRef(candidate);
 			}
@@ -97,7 +109,7 @@ Ref ConstPool::internBytes(TypeId type, Provenance provenance, std::span<const s
 	bytes_.insert(bytes_.end(), bytes.begin(), bytes.end());
 	insertIndex(h, index);
 	records_.push_back(ConstRecord {static_cast<uint8_t>(type), static_cast<uint8_t>(provenance), 0, offset, 0});
-	hashes_.push_back(h);
+	wideSizes_.resize(index, 0);
 	wideSizes_.push_back(static_cast<uint32_t>(bytes.size()));
 	return makeConstRef(index);
 }
@@ -105,19 +117,15 @@ Ref ConstPool::internBytes(TypeId type, Provenance provenance, std::span<const s
 void ConstPool::reset(std::vector<ConstRecord> records, std::vector<std::byte> bytes) {
 	records_ = std::move(records);
 	bytes_ = std::move(bytes);
-	wideSizes_.assign(records_.size(), 0);
-	hashes_.clear();
-	hashes_.reserve(records_.size());
-	for (auto& r : records_) {
-		hashes_.push_back(mix(mix(static_cast<uint64_t>(r.type), static_cast<uint64_t>(r.provenance)), r.bits));
-	}
+	wideSizes_.clear();
 	slots_.clear();
 	while (slots_.size() < records_.size() * 2) {
 		slots_.assign(slots_.empty() ? 32 : slots_.size() * 2, EMPTY);
 	}
 	const size_t mask = slots_.empty() ? 0 : slots_.size() - 1;
 	for (uint32_t i = 0; i < records_.size(); ++i) {
-		size_t slot = (hashes_[i] ^ (hashes_[i] >> 32)) & mask;
+		const uint64_t h = hashOf(i);
+		size_t slot = (h ^ (h >> 32)) & mask;
 		while (slots_[slot] != EMPTY) {
 			slot = (slot + 1) & mask;
 		}

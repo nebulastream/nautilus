@@ -45,13 +45,18 @@ private:
 	std::vector<ConstRecord> records_;
 	std::vector<std::byte> bytes_;
 	// An open-addressing table of constant indices (a power-of-two number of slots, `EMPTY` for a free one, at most
-	// half full), probed by the hash of (type, provenance, value); the hash of each constant is kept for the rehash.
+	// half full), probed by the hash of (type, provenance, value).
 	static constexpr uint32_t EMPTY = 0xFFFFFFFFu;
 	std::vector<uint32_t> slots_;
-	std::vector<uint64_t> hashes_;
 	void insertIndex(uint64_t hash, uint32_t index);
 	void growIndex();
-	std::vector<uint32_t> wideSizes_; // per constant: byte size, 0 for narrow
+	uint64_t hashOf(uint32_t index) const;
+	// Per constant: its byte size, 0 for a narrow one. Ends with the last wide constant, so a pool without any, which
+	// is nearly every pool, has no such table to fill and to copy.
+	std::vector<uint32_t> wideSizes_;
+	uint32_t wideSizeOf(uint32_t index) const {
+		return index < wideSizes_.size() ? wideSizes_[index] : 0;
+	}
 };
 
 } // namespace nautilus::nir
