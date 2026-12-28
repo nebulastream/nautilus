@@ -236,7 +236,7 @@ bool emitInLayoutOrder(nir::Module& module, FlatTrace& trace, WriteScratch& scra
 			newId[id] = out.nextInst();
 			out.emit(inst);
 		}
-		out.endBlock();
+		out.endBlock(trace.blocks[block].loop);
 	}
 	out.finish();
 	return true;
@@ -488,7 +488,7 @@ void NirTracer::SessionState::emitFunction(uint32_t index, const std::string& na
 			}
 			blockInsts.push_back(out);
 		}
-		b.appendPreSSABlock(blockInsts);
+		b.appendPreSSABlock(blockInsts, trace.blocks[order[i]].loop);
 	}
 	b.endFunction();
 	if (debugInfo || sourceLocations) {

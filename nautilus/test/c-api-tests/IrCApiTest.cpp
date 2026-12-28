@@ -262,6 +262,8 @@ TEST_CASE("C API: a recorded module at the SSA level", "[c-api][ir]") {
 	const auto i =
 	    nautilus_begin_for(f, nautilus_build_int(f, I64, 0), nautilus_build_param(f, 0), nautilus_build_int(f, I64, 1));
 	nautilus_build_assign(f, total, nautilus_build_binary(f, NAUTILUS_OP_ADD, total, i));
+	REQUIRE(nautilus_set_loop_attributes(f, NAUTILUS_LOOP_VECTORIZE | NAUTILUS_LOOP_NO_OVERLAP |
+	                                            NAUTILUS_LOOP_UNROLL(65535)) == NAUTILUS_OK);
 	nautilus_end_for(f);
 	nautilus_build_return(f, total);
 	REQUIRE(nautilus_function_finish(f) == NAUTILUS_OK);
@@ -269,6 +271,15 @@ TEST_CASE("C API: a recorded module at the SSA level", "[c-api][ir]") {
 	const IrModule module(nautilus_ir_from_module(recorded.get()));
 	INFO(lastError());
 	REQUIRE(module != nullptr);
+	// what was said about the loop came through the conversion, with the block that the loop comes back to
+	std::vector<NautilusLoopAttributes> said;
+	for (const auto block : blocksOf(module, nautilus_ir_find_function(module.get(), str("sum")))) {
+		if (const auto attributes = nautilus_ir_block_loop_attributes(module.get(), block)) {
+			said.push_back(attributes);
+		}
+	}
+	CHECK(said == std::vector<NautilusLoopAttributes> {NAUTILUS_LOOP_VECTORIZE | NAUTILUS_LOOP_NO_OVERLAP |
+	                                                   NAUTILUS_LOOP_UNROLL(65535)});
 	CHECK(text(nautilus_ir_module_name(module.get())) == "recorded");
 	// the adapter that calls the function is one too
 	const auto functions =
@@ -304,6 +315,11 @@ TEST_CASE("C API: a finished module can be read", "[c-api][ir]") {
 	// entry, header, body and done; the block that nothing jumps to is gone
 	const auto blocks = blocksOf(module, gcd);
 	REQUIRE(blocks.size() == 4);
+	// what was said about the loop is with its header, which was made last and is the second block
+	CHECK(nautilus_ir_block_loop_attributes(m, blocks[0]) == NAUTILUS_LOOP_NONE);
+	CHECK(nautilus_ir_block_loop_attributes(m, blocks[1]) == (NAUTILUS_LOOP_NO_VECTORIZE | NAUTILUS_LOOP_UNROLL(2)));
+	CHECK(nautilus_ir_block_loop_attributes(m, blocks[2]) == NAUTILUS_LOOP_NONE);
+	CHECK(print(module).find(" loop(novectorize, unroll 2):") != std::string::npos);
 	const auto entry = instructionsOf(module, blocks[0]);
 	REQUIRE(entry.size() == 5);
 	CHECK(nautilus_ir_value_op(m, entry[0]) == NAUTILUS_IR_OP_BLOCKARG);
@@ -461,6 +477,17 @@ TEST_CASE("C API: mistakes at the SSA level", "[c-api][ir]") {
 	});
 	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { nautilus_ir_const_int(b, NAUTILUS_TYPE_I8, 128); });
 	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) { param(b, 2); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) {
+		nautilus_ir_set_loop_attributes(b, nautilus_ir_entry_block(b),
+		                                NAUTILUS_LOOP_VECTORIZE | NAUTILUS_LOOP_NO_VECTORIZE);
+	});
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT,
+	         [](auto*, auto* b) { nautilus_ir_set_loop_attributes(b, nautilus_ir_entry_block(b), 1u << 3); });
+	building(NAUTILUS_ERROR_INVALID_ARGUMENT, [](auto*, auto* b) {
+		nautilus_ir_set_loop_attributes(b, nautilus_ir_append_landing_pad(b), NAUTILUS_LOOP_NO_OVERLAP);
+	});
+	building(NAUTILUS_ERROR_STALE_HANDLE,
+	         [](auto*, auto* b) { nautilus_ir_set_loop_attributes(b, NOWHERE, NAUTILUS_LOOP_NO_OVERLAP); });
 	building(NAUTILUS_ERROR_STALE_HANDLE, [](auto*, auto* b) { binary(b, NAUTILUS_IR_OP_ADD, param(b, 0), NOTHING); });
 	building(NAUTILUS_ERROR_INVALID_STATE, [](auto*, auto* b) {
 		nautilus_ir_build_ret(b, param(b, 0));

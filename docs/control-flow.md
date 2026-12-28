@@ -202,10 +202,34 @@ val<int64_t> clampedSum(val<int64_t*> data, val<int64_t> n, val<int64_t> limit) 
 | `If(c, then)`, `If(c, then, else)` | a branch; the arms are lambdas |
 | `val<T> v = If(c, [&] { return a; }, [&] { return b; })` | the value form: only the taken arm is evaluated |
 | `While(cond, body)` | `cond` returns a fresh `val<bool>` |
+| `While(…, attributes)`, `For(…, attributes)` | the same loop with `LoopAttributes`, see below |
 | `For(begin, end, body)`, `For(begin, end, step, body)` | a counted loop over `[begin, end)`; `body` gets the index |
 | `For(init, cond, step, body)` | the three-clause loop |
 | `Break()`, `Continue()` | leave the innermost explicit loop, or start its next iteration (`For` runs the step first) |
 | `Return(v)` | return `v` from the traced function; the function still needs its own `return` for C++ |
+
+**Loop attributes.** `While` and every `For` take a `LoopAttributes` as their last argument: what you know about the
+loop, or want for it, that the compiler cannot find in the loop itself. Without it only the options of the engine say
+such things, for every loop of a module at once.
+
+<!-- example: given val<int32_t*> in, val<int32_t*> lookup, val<int32_t*> out, val<int64_t> n -->
+```cpp
+For(val<int64_t>(0), n, [&](val<int64_t> i) { out[i] = lookup[in[i]]; },
+    LoopAttributes {.vectorize = LoopAttributes::Vectorize::Enable, .noOverlap = true});
+```
+
+| Attribute | Meaning | Read by |
+|---|---|---|
+| `vectorize = Vectorize::Enable` | make vector code of this loop where that is possible, also without `simd.vectorize` | the vectorizer of the SIMD plugin ([Vectorization](vectorization.md)); the `mlir` backend passes it to LLVM for a loop that the plugin did not vectorize |
+| `vectorize = Vectorize::Disable` | keep this loop scalar | the same two |
+| `noOverlap = true` | a **promise**: no memory that the loop writes overlaps other memory that the loop reads or writes, except where one iteration reads and writes the same address | the vectorizer, as `simd.vectorize.noOverlap` for this loop |
+| `unroll = n` | `n` copies of the body per step of the compiled loop; 1 keeps the loop as it is, 0 (the default) leaves it to the compiler | the `mlir` backend |
+
+`vectorize` and `unroll` are wishes: they change how fast the loop runs, never what it computes, and a compiler that
+cannot follow one ignores it. `noOverlap` is a promise: a loop that does not keep it computes wrong results once it is
+vectorized. The attributes are recorded with the loop in the IR (`loop(vectorize, nooverlap)` after the label of its
+header in a dump), are part of what the code cache keys on, and do not change how the loop is traced. A native `for` or
+`while` has no attributes: the tracer finds such a loop, it is not told about it.
 
 **Mixing with native control flow.** Every arm, loop header, body and step is a scope of its own, as a `region()` body
 is. A native `if` inside an arm replays only that arm, and a native `if` outside a construct skips the construct when

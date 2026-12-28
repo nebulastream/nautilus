@@ -455,6 +455,72 @@ TEST_CASE("C API: guarantees of native functions and probabilities", "[c-api]") 
 	CHECK_FALSE(nautilus_has_intrinsic(str("core.missing")));
 }
 
+TEST_CASE("C API: what is said about a loop", "[c-api]") {
+	const auto module = oneFunction("f", [&](NautilusFunctionRef f, NautilusValue x) {
+		const auto sum = nautilus_build_variable(f, nautilus_build_int(f, I64, 0));
+		const auto one = nautilus_build_int(f, I64, 1);
+		// in the condition part, in a construct of the body, and of the two calls the last one counts
+		const auto i = nautilus_begin_for(f, nautilus_build_int(f, I64, 0), x, one);
+		CHECK(nautilus_set_loop_attributes(f, NAUTILUS_LOOP_NO_VECTORIZE) == NAUTILUS_OK);
+		nautilus_begin_loop(f);
+		CHECK(nautilus_set_loop_attributes(f, NAUTILUS_LOOP_UNROLL(3)) == NAUTILUS_OK);
+		nautilus_loop_while(f, nautilus_build_compare(f, NAUTILUS_CMP_LT, sum, i));
+		nautilus_begin_if(f, nautilus_build_compare(f, NAUTILUS_CMP_GT, sum, x));
+		CHECK(nautilus_set_loop_attributes(f, NAUTILUS_LOOP_NO_OVERLAP | NAUTILUS_LOOP_UNROLL(3)) == NAUTILUS_OK);
+		nautilus_build_break(f);
+		nautilus_end_if(f);
+		nautilus_build_assign(f, sum, nautilus_build_binary(f, NAUTILUS_OP_ADD, sum, one));
+		nautilus_end_loop(f);
+		CHECK(nautilus_set_loop_attributes(f, NAUTILUS_LOOP_VECTORIZE) == NAUTILUS_OK);
+		nautilus_end_for(f);
+		return sum;
+	});
+	NautilusString text;
+	REQUIRE(nautilus_module_print(module.get(), &text) == NAUTILUS_OK);
+	const std::string printed(text.data, text.length);
+	nautilus_string_dispose(text);
+	INFO(printed);
+	const auto outer = printed.find(" loop(vectorize):");
+	const auto inner = printed.find(" loop(nooverlap, unroll 3):");
+	CHECK(outer != std::string::npos);
+	CHECK(inner != std::string::npos);
+	CHECK(outer < inner);
+	CHECK(printed.find(" loop(", inner + 1) == std::string::npos);
+	for (const auto* backend : backends()) {
+		DYNAMIC_SECTION(backend) {
+			CHECK(callI64(compile(engineFor(backend), module), "f", 10) == 9);
+		}
+	}
+	const auto rejects = [&](NautilusStatus status, auto&& body) {
+		const Module rejected(nautilus_module_create());
+		const auto f = addFunction(rejected, "f", I64, {I64});
+		body(f);
+		return nautilus_last_error_code() == status && nautilus_function_finish(f) == status;
+	};
+	// no loop is open: not before one, not in an `if`, not after one
+	CHECK(rejects(NAUTILUS_ERROR_INVALID_STATE,
+	              [](NautilusFunctionRef f) { nautilus_set_loop_attributes(f, NAUTILUS_LOOP_NO_OVERLAP); }));
+	CHECK(rejects(NAUTILUS_ERROR_INVALID_STATE, [](NautilusFunctionRef f) {
+		nautilus_begin_if(f, nautilus_build_bool(f, true));
+		nautilus_set_loop_attributes(f, NAUTILUS_LOOP_NO_OVERLAP);
+	}));
+	CHECK(rejects(NAUTILUS_ERROR_INVALID_STATE, [](NautilusFunctionRef f) {
+		nautilus_begin_loop(f);
+		nautilus_loop_while(f, nautilus_build_bool(f, false));
+		nautilus_end_loop(f);
+		nautilus_set_loop_attributes(f, NAUTILUS_LOOP_NO_OVERLAP);
+	}));
+	const auto inLoop = [](NautilusLoopAttributes attributes) {
+		return [attributes](NautilusFunctionRef f) {
+			nautilus_begin_loop(f);
+			nautilus_set_loop_attributes(f, attributes);
+		};
+	};
+	CHECK(rejects(NAUTILUS_ERROR_INVALID_ARGUMENT, inLoop(NAUTILUS_LOOP_VECTORIZE | NAUTILUS_LOOP_NO_VECTORIZE)));
+	CHECK(rejects(NAUTILUS_ERROR_INVALID_ARGUMENT, inLoop(1u << 3)));
+	CHECK(rejects(NAUTILUS_ERROR_INVALID_ARGUMENT, inLoop(1u << 15)));
+}
+
 TEST_CASE("C API: functions of other modules", "[c-api]") {
 	const Module library(nautilus_module_create());
 	REQUIRE(nautilus_module_set_name(library.get(), str("library")) == NAUTILUS_OK);
