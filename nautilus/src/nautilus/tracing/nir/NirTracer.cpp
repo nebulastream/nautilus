@@ -2258,6 +2258,7 @@ void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit
 	entryBlock_ = entry;
 	kind_ = ScopeKind::Region;
 	optimistic_ = false;
+	lastBranchTag_ = nullptr; // of the scope before, maybe of another compilation, whose tags are gone
 	paused_ = false;
 	staticVars.clear();
 	aliveVars.reset();
@@ -2440,6 +2441,7 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 	optimistic_ = true;
 	restart_ = false;
 	checkpoint_.reset();
+	lastBranchTag_ = nullptr; // of the scope before, maybe of another compilation, whose tags are gone
 	paused_ = false;
 	staticVars.clear();
 	aliveVars.reset();
