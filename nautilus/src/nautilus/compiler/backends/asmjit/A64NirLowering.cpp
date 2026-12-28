@@ -433,6 +433,10 @@ private:
 		if (isExtendedIndexDeferred(r)) {
 			// its user does not fold it after all
 			const auto index = extendedIndex(r);
+			if (const Ref narrow = F().insts[r].a;
+			    index.isSigned && nir::isValueRef(narrow) && F().signExtended[narrow] != 0) {
+				return regOf(narrow).as<Gp>().x(); // loaded by `ldrsw`
+			}
 			const Gp wide = cc.newInt64();
 			index.isSigned ? cc.sxtw(wide.x(), index.reg) : cc.mov(wide.w(), index.reg);
 			return wide;
@@ -1748,7 +1752,7 @@ private:
 		// an operand of 8 or 16 bits is extended to 32 first; the extension follows the order of the compare
 		const bool signedOrder = (predicate >= 2) && !isUnsigned;
 		Gp left = gp(l);
-		if (bits < 32 && type != TypeId::Bool) {
+		if (bits < 32 && type != TypeId::Bool && !isLoadedExtended(l, signedOrder)) {
 			Gp e = cc.newInt64();
 			extendNarrow(e, left, bits, signedOrder);
 			left = e;
@@ -1799,7 +1803,7 @@ private:
 			}
 		}
 		Gp right = gp(r);
-		if (bits < 32 && type != TypeId::Bool) {
+		if (bits < 32 && type != TypeId::Bool && !isLoadedExtended(r, signedOrder)) {
 			Gp e = cc.newInt64();
 			extendNarrow(e, right, bits, signedOrder);
 			right = e;
@@ -2207,6 +2211,14 @@ private:
 		}
 		case 1: { // zext
 			Gp src = gp(inst.a);
+			if (isLoadedExtended(inst.a, false)) {
+				bool reused = false;
+				Gp d = destGp(id, inst.a, &reused);
+				if (!reused) {
+					cc.mov(d.x(), src.x());
+				}
+				return;
+			}
 			Gp d = destGp(id, inst.a);
 			switch (bitsOf(from)) {
 			case 8:
@@ -2292,6 +2304,11 @@ private:
 		const unsigned bits = bitsOf(from);
 		Gp src = gp(inst.a);
 		Vec d = defVec(id, to);
+		if (bits == 32) {
+			// the conversions read a W register as it is
+			isSigned ? cc.scvtf(d, src.w()) : cc.ucvtf(d, src.w());
+			return;
+		}
 		if (bits < 64) {
 			// the source is extended to a register of its own: scvtf/ucvtf read the whole register
 			Gp wide = cc.newInt64();
@@ -2339,6 +2356,14 @@ private:
 
 	/// True when one of the next instructions sign-extends the loaded value: the load can do that itself, and whoever
 	/// reads the value at its own width does not see it.
+	/// True when `r` is a narrow value as its load left it: extended to the whole register, by sign or by zeros. An
+	/// operation on it may leave anything above its width; the load does not.
+	bool isLoadedExtended(Ref r, bool bySign) const {
+		return nir::isValueRef(r) && static_cast<N>(f_->insts[r].op) == N::Load && f_->deferred[r] == 0 &&
+		       f_->regs[r].isValid() && bitsOf(static_cast<TypeId>(f_->insts[r].type)) < 32 &&
+		       static_cast<TypeId>(f_->insts[r].type) != TypeId::Bool && (f_->signExtended[r] != 0) == bySign;
+	}
+
 	bool isSignExtendedLater(uint32_t id) const {
 		constexpr uint32_t MAX_DISTANCE = 8;
 		const auto end = std::min(static_cast<uint32_t>(f_->insts.size()), id + MAX_DISTANCE);
@@ -2690,9 +2715,9 @@ private:
 			if (isFp(static_cast<TypeId>(inst.type))) {
 				return direct;
 			}
-			const bool inAddress = f.useCount[i] > 0 && (f.addressUses[i] == f.useCount[i] ||
-			                                             f.scaledUses[i] == f.useCount[i] ||
-			                                             (static_cast<N>(inst.op) == N::Cast && foldsIntoAddress(i, inst)));
+			const bool inAddress =
+			    f.useCount[i] > 0 && (f.addressUses[i] == f.useCount[i] || f.scaledUses[i] == f.useCount[i] ||
+			                          (static_cast<N>(inst.op) == N::Cast && foldsIntoAddress(i, inst)));
 			operations += inAddress ? 0 : 1;
 			switch (static_cast<N>(inst.op)) {
 			case N::Load:
