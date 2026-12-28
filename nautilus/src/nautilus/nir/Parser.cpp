@@ -1092,9 +1092,11 @@ private:
 
 	/// `loop(…)` of a block label (13 §4.3.1), or nothing: 0.
 	uint32_t parseLoopAttributes() {
-		if (!acceptIdent("loop")) {
-			return 0;
-		}
+		return acceptIdent("loop") ? loopAttributeList() : 0;
+	}
+
+	/// `(vectorize, unroll 4)`: the attributes of a block label and of `loop.attributes` (13 §9.2).
+	uint32_t loopAttributeList() {
 		uint32_t loop = 0;
 		expectPunct("(");
 		do {
@@ -1480,6 +1482,8 @@ private:
 			type = a.type;
 			return I(Op::Var, 0, a.ref);
 		}
+		case Op::LoopAttributes:
+			return I(Op::LoopAttributes, 0, loopAttributeList());
 		case Op::BlockArg:
 			// the arguments of a block are written in its header
 			break;

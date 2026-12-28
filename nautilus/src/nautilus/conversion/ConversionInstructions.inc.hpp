@@ -494,6 +494,10 @@ void FunctionConverter::convertInstruction(uint32_t b, uint32_t id, const Inst& 
 	case Op::Assign:
 		define(inst.a, b, operand(inst.b, b));
 		return;
+	case Op::LoopAttributes:
+		// which loop the block is in is known when the branches are folded
+		loopNotes_.push_back({b, inst.a});
+		return;
 	default:
 		break;
 	}

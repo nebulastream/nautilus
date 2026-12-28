@@ -344,14 +344,13 @@ private:
 		os_ << "}\n";
 	}
 
-	/// ` loop(…)`: the attributes of 13 §4.3.1 in bit order.
-	void loopAttributes(uint32_t loop) {
-		const char* separator = "";
-		const auto attribute = [&](const char* name) {
-			os_ << separator << name;
-			separator = ", ";
+	/// `(…)`: the attributes of 13 §4.3.1 in bit order, as a block label and `loop.attributes` list them.
+	static std::string loopAttributesText(uint32_t loop) {
+		std::string text = "(";
+		const auto attribute = [&](std::string_view name) {
+			text += text.size() > 1 ? ", " : "";
+			text += name;
 		};
-		os_ << " loop(";
 		if ((loop & LOOP_VECTORIZE_MASK) == LOOP_VECTORIZE) {
 			attribute("vectorize");
 		} else if ((loop & LOOP_VECTORIZE_MASK) == LOOP_NO_VECTORIZE) {
@@ -361,10 +360,9 @@ private:
 			attribute("nooverlap");
 		}
 		if (loopUnroll(loop) != 0) {
-			attribute("unroll ");
-			os_ << loopUnroll(loop);
+			attribute("unroll " + std::to_string(loopUnroll(loop)));
 		}
-		os_ << ")";
+		return text + ")";
 	}
 
 	void block(uint32_t f, uint32_t b, std::span<const Inst> insts, const BlockRecord& blk) {
@@ -398,7 +396,7 @@ private:
 			os_ << " pad";
 		}
 		if (blk.loop != 0) {
-			loopAttributes(blk.loop);
+			os_ << " loop" << loopAttributesText(blk.loop);
 		}
 		os_ << ":\n";
 		if (lines_ != nullptr) {
@@ -593,6 +591,9 @@ private:
 			break;
 		case Op::Var:
 			text = "var " + A();
+			break;
+		case Op::LoopAttributes:
+			text = "loop.attributes" + loopAttributesText(inst.a);
 			break;
 		}
 		return lhs + text;

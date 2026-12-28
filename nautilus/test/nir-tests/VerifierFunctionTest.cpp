@@ -71,6 +71,11 @@ TEST_CASE("NIR-V004 reserved bits", "[nir][verifier]") {
 		}
 	}
 	REQUIRE(verify(m).empty());
+	// what a loop.attributes says: the same attributes, and never nothing
+	negative(DiagCode::V004, [](Module& m) { inst(m, Op::LoopAttributes, 1).a = 0; });
+	negative(DiagCode::V004, [](Module& m) { inst(m, Op::LoopAttributes, 1).a = 8; });
+	negative(DiagCode::V004, [](Module& m) { inst(m, Op::LoopAttributes, 1).a = LOOP_VECTORIZE | LOOP_NO_VECTORIZE; });
+	negative(DiagCode::V004, [](Module& m) { inst(m, Op::LoopAttributes, 1).b = 1; });
 	negative(DiagCode::V004, [](Module& m) { inst(m, Op::Resume).a = 1; });
 }
 
@@ -285,7 +290,10 @@ TEST_CASE("NIR-V056 cleanup lists", "[nir][verifier]") {
 	negative(DiagCode::V056, [&](Module& m) { build(m, addDtor(m), 0); }); // object is i64, not ptr
 }
 
-TEST_CASE("NIR-V060 SSA has no assign or var", "[nir][verifier]") {
+TEST_CASE("NIR-V060 SSA has no assign, var or loop.attributes", "[nir][verifier]") {
+	negative(DiagCode::V060, [](Module& m) {
+		inst(m, Op::Not) = Inst {static_cast<uint16_t>(Op::LoopAttributes), 0, 0, LOOP_VECTORIZE, 0, 0};
+	});
 	negative(DiagCode::V060,
 	         [](Module& m) { inst(m, Op::Not) = Inst {static_cast<uint16_t>(Op::Var), 1, 0, 0, 0, 0}; });
 	negative(DiagCode::V060,

@@ -100,7 +100,13 @@ on its own until the cut-over ([16 §2](16-implementation-plan.md)):
      current value in the block, exactly as an `assign` writes its
      target. A later `assign` to the source does not change it, which is
      what makes a copy a copy ([01 §6](01-tracing-frontend.md) walks
-     through an example).
+     through an example);
+   - a `loop.attributes` record ([13 §4.3.1](13-nir-spec.md)) emits
+     nothing either. It is what the body of a loop says about the loop,
+     recorded before the loop had a header. When the blocks are emitted,
+     the conversion gives it to the header of the innermost loop that its
+     block is in, in the graph after the folding of branches, and drops
+     it if that block is in no loop.
 2. **Fold and simplify on emission.** The rules of today's
    `ConstantFoldingAndCopyPropagation` and `AlgebraicSimplification` become
    builder rules, along with the rules of extension ops
@@ -413,7 +419,8 @@ internal form below this point ([05](05-backends.md)).
   target lacks.
   User documentation: [`docs/vectorization.md`](../../vectorization.md).
 - **Loop attributes** ([13 §4.3.1](13-nir-spec.md)) are what the author of
-  an explicit loop said about it; they travel with the header of the loop
+  a loop said about it, as the last argument of an explicit loop or with
+  `annotateLoop` in the body of a native one; they travel with the header of the loop
   and are read by two consumers. The loop vectorizer takes `vectorize` as
   `simd.vectorize` for the loop, `novectorize` as its opposite, and
   `nooverlap` as `simd.vectorize.noOverlap` for the loop; a loop that got

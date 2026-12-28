@@ -1,0 +1,42 @@
+; What the body of a loop says about it (13 §4.3.1, `loop.attributes`): the conversion gives it to the header of the
+; loop, and the loop computes what it computes without.
+nir 1.0
+
+; a loop in a loop, each with what its body says, and something said where no loop is
+func export pressa @triangle : (i64) -> i64 {
+^b0(%0: i64):
+  %1 = var 0:i64
+  %2 = var 0:i64
+  [3] loop.attributes(novectorize)
+  [4] br ^b1
+^b1:
+  %5 = cmp.lt.s %1, %0
+  [6] condbr %5, ^b2, ^b6
+^b2:
+  [7] loop.attributes(nooverlap, unroll 2)
+  %8 = var 0:i64
+  [9] br ^b3
+^b3:
+  %10 = cmp.lt.s %8, %1
+  [11] condbr %10, ^b4, ^b5
+^b4:
+  [12] loop.attributes(vectorize, unroll 4)
+  %13 = add %2, %8
+  [14] assign %2, %13
+  %15 = add %8, 1:i64
+  [16] assign %8, %15
+  [17] br ^b3
+^b5:
+  %18 = add %1, 1:i64
+  [19] assign %1, %18
+  [20] br ^b1
+^b6:
+  [21] ret %2
+}
+; run @triangle(0) = 0
+; run @triangle(1) = 0
+; run @triangle(2) = 0
+; run @triangle(3) = 1
+; run @triangle(10) = 120
+; run @triangle(40) = 9880
+; run @triangle(-5) = 0

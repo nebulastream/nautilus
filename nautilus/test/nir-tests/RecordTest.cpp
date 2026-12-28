@@ -64,10 +64,11 @@ TEST_CASE("opcode table", "[nir][opcodes]") {
 	}
 #include "nautilus/nir/Opcodes.def"
 #undef NIR_OP
-	REQUIRE(count == 34);
+	REQUIRE(count == 35);
 	REQUIRE(coreOpInfo(0) == nullptr);
 	REQUIRE(coreOpInfo(7) == nullptr);
 	REQUIRE(coreOpInfo(256) == nullptr);
 	REQUIRE((coreOpInfo(static_cast<uint16_t>(Op::Br))->flags & OpTerminator) != 0);
 	REQUIRE((coreOpInfo(static_cast<uint16_t>(Op::Var))->flags & OpPreSSAOnly) != 0);
+	REQUIRE((coreOpInfo(static_cast<uint16_t>(Op::LoopAttributes))->flags & OpPreSSAOnly) != 0);
 }

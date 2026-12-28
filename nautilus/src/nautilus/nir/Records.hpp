@@ -52,6 +52,17 @@ constexpr uint32_t loopUnroll(uint32_t loop) {
 constexpr bool validLoopAttributes(uint32_t loop) {
 	return (loop & LOOP_RESERVED) == 0 && (loop & LOOP_VECTORIZE_MASK) != LOOP_VECTORIZE_MASK;
 }
+/// The attributes of a loop of which @p loop was said and then @p more: what @p more says about vector code or
+/// unrolling replaces what was said before, and a promise stays (13 §4.3.1).
+constexpr uint32_t loopAttributesWith(uint32_t loop, uint32_t more) {
+	if ((more & LOOP_VECTORIZE_MASK) != 0) {
+		loop = (loop & ~LOOP_VECTORIZE_MASK) | (more & LOOP_VECTORIZE_MASK);
+	}
+	if (loopUnroll(more) != 0) {
+		loop = (loop & ((1u << LOOP_UNROLL_SHIFT) - 1)) | (more & ~((1u << LOOP_UNROLL_SHIFT) - 1));
+	}
+	return loop | (more & LOOP_NO_OVERLAP);
+}
 
 enum class Level : uint8_t { PreSSA = 0, SSA = 1 };
 enum class Visibility : uint8_t { Internal = 0, Exported = 1 };
