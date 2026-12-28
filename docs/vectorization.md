@@ -162,6 +162,10 @@ For(val<int64_t>(0), n, [&](val<int64_t> i) { *(out + i) = *(table + *(key + i))
 | `vectorize = Vectorize::Disable` | the loop stays as it is; the decisions say `its author keeps it scalar` | the loop stays as it is |
 | `noOverlap = true` | `simd.vectorize.noOverlap` for this loop | the same, if the loop also asks for vector code |
 
+With the `mlir` backend LLVM gets the wish too, for the loops that the pass leaves to it: `Vectorize::Enable` makes it
+vectorize a loop that it would not have thought worth it, `Vectorize::Disable` keeps it from vectorizing the loop, and
+`unroll` says how many copies of the body a step has ([Control Flow](control-flow.md#explicit-control-flow)).
+
 A candidate is vectorized under the rules above, and the decisions give the reason where it is not: asking does not make
 a loop vectorizable. The plugin must be linked and included, and only innermost loops are candidates. In C the
 attributes are set with `nautilus_set_loop_attributes` ([c-api.md](c-api.md#control-flow)). A native `for` has none:
