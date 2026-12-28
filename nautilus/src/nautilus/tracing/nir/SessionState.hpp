@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <list>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -48,7 +49,8 @@ struct NirTracer::SessionState {
 	};
 	static constexpr size_t CALLEE_CACHE_SIZE = 64;
 	static constexpr size_t CALLEE_CACHE_MAX_ARGUMENTS = 16;
-	std::array<CalleeCacheEntry, CALLEE_CACHE_SIZE> calleeCache {};
+	/// Null until the first external call: many functions make none, and the entries have to be filled.
+	std::unique_ptr<std::array<CalleeCacheEntry, CALLEE_CACHE_SIZE>> calleeCache;
 	bool processLocal = false;
 	/// The namer of the engine (07 §3), null when there is none and `buildId` is off: every pointer entry stays mode 0.
 	const SymbolNamer* namer = nullptr;

@@ -1247,7 +1247,10 @@ uint32_t NirTracer::externalCallee(void* fptn, Type resultType, const std::vecto
 		                   (types * 0xC2B2AE3D27D4EB4Full) ^ (static_cast<uint64_t>(attrs) << 7) ^
 		                   static_cast<uint64_t>(resultType);
 		auto& cache = session_->sessionState_->calleeCache;
-		entry = &cache[(h >> 24) % SessionState::CALLEE_CACHE_SIZE];
+		if (cache == nullptr) {
+			cache = std::make_unique<std::array<SessionState::CalleeCacheEntry, SessionState::CALLEE_CACHE_SIZE>>();
+		}
+		entry = &(*cache)[(h >> 24) % SessionState::CALLEE_CACHE_SIZE];
 		if (entry->callee != nir::NONE && entry->target == fptn && entry->argumentTypes == types &&
 		    entry->attrs == attrs && entry->resultType == static_cast<uint8_t>(resultType) &&
 		    entry->argumentCount == arguments.size()) {
