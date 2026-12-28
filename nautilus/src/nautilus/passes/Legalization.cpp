@@ -772,6 +772,7 @@ private:
 			blocks.emplace_back();
 			blocks[0].uid = block.uid;
 			blocks[0].flags = block.flags;
+			blocks[0].loop = block.loop;
 			std::vector<MInst> code;
 			code_ = &code;
 			// The slots of the temporaries are free after the instruction, and so is the slot of a value that only this

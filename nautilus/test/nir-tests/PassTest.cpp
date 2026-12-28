@@ -660,6 +660,56 @@ func @twice : (i64) -> i64 {
 }
 )";
 
+TEST_CASE("a pass keeps the attributes of a loop with its header", "[nir][passes][licm][inline]") {
+	const std::string program = R"(nir 1.0
+callee #c0 = internal @sum : (i64, i64) -> i64
+
+func @sum : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = cmp.gt.s %0, 0:i64
+  condbr %2, ^b1(0:i64, 0:i64), ^b2(-1:i64)
+^b1(%4: i64, %5: i64) loop(vectorize, nooverlap, unroll 4):
+  %6 = mul %1, 3:i64
+  %7 = add %5, %6
+  %8 = add %4, 1:i64
+  %9 = cmp.lt.s %8, %0
+  condbr %9, ^b1(%8, %7), ^b2(%7)
+^b2(%11: i64):
+  ret %11
+}
+
+func export @f : (i64, i64) -> i64 {
+^b0(%0: i64, %1: i64):
+  %2 = call #c0(%0, %1)
+  %3 = add %2, 1:i64
+  ret %3
+}
+)";
+	const std::string label = " loop(vectorize, nooverlap, unroll 4):";
+	const auto labels = [&](const Module& m) {
+		const auto text = nir::print(m);
+		size_t n = 0;
+		for (auto at = text.find(label); at != std::string::npos; at = text.find(label, at + 1)) {
+			++n;
+		}
+		return n;
+	};
+	// the preheader that LICM makes is not the header
+	auto hoisted = run(passes::makeLicmPass(), program);
+	REQUIRE(hoisted.changed);
+	REQUIRE(hoisted.module.functions[0].blockCount == 4);
+	REQUIRE(labels(hoisted.module) == 1);
+	REQUIRE(hoisted.module.functionBlocks(0)[1].loop == 0);
+	REQUIRE(hoisted.module.functionBlocks(0)[2].loop != 0);
+	// the copy of the loop in the caller has the attributes of the callee's
+	auto inlined = run(passes::makeInlinePass({}), program);
+	REQUIRE(inlined.changed);
+	REQUIRE(inlined.module.functions.size() == 1);
+	REQUIRE(labels(inlined.module) == 1);
+	auto reduced = run(passes::makeStrengthReductionPass(), program);
+	REQUIRE(labels(reduced.module) == 1);
+}
+
 TEST_CASE("inlining replaces a call of a leaf by its body and drops the callee", "[nir][passes][inline]") {
 	auto r = run(passes::makeInlinePass({}), LEAF);
 	REQUIRE(r.changed);

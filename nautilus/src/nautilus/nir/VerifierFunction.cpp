@@ -62,8 +62,13 @@ private:
 		bool ok = true;
 		for (uint32_t b = 0; b < blocks_.size(); ++b) {
 			auto& blk = blocks_[b];
-			if (blk.pad != 0 || (blk.flags & ~BLOCK_LANDING_PAD) != 0) {
-				report(DiagCode::V004, "reserved block flags or padding are set", NONE, b);
+			if ((blk.flags & ~BLOCK_LANDING_PAD) != 0) {
+				report(DiagCode::V004, "reserved block flags are set", NONE, b);
+			}
+			if (!validLoopAttributes(blk.loop)) {
+				report(DiagCode::V004, "reserved bits or values of the loop attributes are set", NONE, b);
+			} else if (blk.loop != 0 && (blk.flags & BLOCK_LANDING_PAD) != 0) {
+				report(DiagCode::V004, "a landing pad has loop attributes", NONE, b);
 			}
 			if (level_ == Level::SSA) {
 				if (uint64_t(blk.first) + blk.count > insts_.size()) {

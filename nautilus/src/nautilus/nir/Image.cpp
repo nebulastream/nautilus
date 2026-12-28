@@ -145,7 +145,6 @@ ImageSections::ImageSections(Module source, const WriteOptions& options) : modul
 		f.pad = 0;
 	}
 	for (auto& b : m.blocks) {
-		b.pad = 0;
 		b.flags &= BLOCK_LANDING_PAD;
 	}
 	for (auto& c : m.callees) {
