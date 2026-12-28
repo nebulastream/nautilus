@@ -298,4 +298,59 @@ private:
 	}
 };
 
+// ---- what every recorded operation runs, inline in the tracer ----------------------------------------------------
+
+inline void TagMap::set(const Snapshot& key, uint32_t op) {
+	if ((size_ + 1) * 8 > capacity_ * 5) { // at most 5/8 full
+		grow();
+	}
+	size_t slot = hashOf(key) & mask_;
+	while (table_[slot].epoch == epoch_) {
+		if (table_[slot].key == key) {
+			table_[slot].op = op;
+			return;
+		}
+		slot = (slot + 1) & mask_;
+	}
+	table_[slot].key = key;
+	table_[slot].op = op;
+	table_[slot].epoch = epoch_;
+	++size_;
+}
+
+inline uint32_t FlatTrace::appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags) {
+	const auto id = static_cast<uint32_t>(recs.size());
+	recs.push_back(inst);
+	meta.push_back(RecordMeta {0, Type::v, flags, block});
+	auto& ops = blocks[block].ops;
+	if (ops.size() == RecordList::INLINE_CAPACITY && ops.isInline() && !spareLists_.empty()) {
+		RecordList spare = std::move(spareLists_.back());
+		spareLists_.pop_back();
+		spare.append(ops.begin(), ops.end());
+		ops = std::move(spare);
+	}
+	ops.push_back(id);
+	return id;
+}
+
+inline uint32_t FlatTrace::append(const nir::Inst& inst, uint8_t flags) {
+	const auto id = appendTo(currentBlock_, inst, flags);
+	// the cursor of a recording is on the last record, where the branch of a traced condition reads its targets
+	cursor_ = static_cast<uint32_t>(blocks[currentBlock_].ops.size() - 1);
+	return id;
+}
+
+inline void FlatTrace::markOperation(uint32_t first, const Snapshot* snapshot, TypedValueRef result) {
+	meta[first].flags |= RecGroup;
+	meta[first].result = result.ref;
+	meta[first].type = result.type;
+	// a snapshot without a tag is the one of an operation recorded optimistically: it has no entry
+	if (snapshot != nullptr && snapshot->getTag() != nullptr) {
+		tags.set(*snapshot, first);
+		if (openCheckpoints_ > 0) {
+			tagLog_.push_back(*snapshot);
+		}
+	}
+}
+
 } // namespace nautilus::tracing::nirtrace
