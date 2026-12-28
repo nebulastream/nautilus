@@ -116,7 +116,8 @@ public:
 	uint32_t addExtra(std::span<const uint32_t> words);
 
 	/// Recomputes the interning tables from the sections, for modules assembled by writing the arrays directly (the
-	/// parser, the image loader). Of equal records the first one wins.
+	/// parser, the image loader). Of equal records the first one wins. The work waits for the next `intern…`: most
+	/// modules are finished when they get here and never intern again.
 	void rebuildIndexes();
 
 	/// A copy of the module's tables without the sections of function bodies (`insts`, `extra`, `blocks`, `functions`,
@@ -139,6 +140,14 @@ public:
 	std::span<const AllocaRecord> functionAllocas(uint32_t f) const;
 
 private:
+	void ensureIndexes() {
+		if (indexesStale_) [[unlikely]] {
+			buildIndexes();
+		}
+	}
+	void buildIndexes();
+	/// The interning tables are empty and have to be made from the sections before they are used.
+	bool indexesStale_ = false;
 	std::unordered_map<std::string, uint32_t> nameIndex_;
 	std::map<std::vector<uint32_t>, uint32_t> signatureIndex_;
 	std::map<std::array<uint32_t, 4>, uint32_t> calleeIndex_;

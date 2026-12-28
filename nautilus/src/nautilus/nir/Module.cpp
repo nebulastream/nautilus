@@ -6,6 +6,7 @@
 namespace nautilus::nir {
 
 uint32_t Module::internName(std::string_view s) {
+	ensureIndexes();
 	auto it = nameIndex_.find(std::string(s));
 	if (it != nameIndex_.end()) {
 		return it->second;
@@ -70,6 +71,7 @@ std::string Module::locationText(uint32_t location) const {
 }
 
 uint32_t Module::internSignature(TypeWord result, std::span<const TypeWord> params) {
+	ensureIndexes();
 	std::vector<uint32_t> key;
 	key.reserve(params.size() + 1);
 	key.push_back(result);
@@ -90,6 +92,7 @@ uint32_t Module::internSignature(TypeWord result, std::span<const TypeWord> para
 }
 
 uint32_t Module::internCallee(const CalleeRecord& r) {
+	ensureIndexes();
 	std::array<uint32_t, 4> key {r.kind, r.target, r.signature, r.attrs};
 	auto it = calleeIndex_.find(key);
 	if (it != calleeIndex_.end()) {
@@ -102,6 +105,7 @@ uint32_t Module::internCallee(const CalleeRecord& r) {
 }
 
 uint32_t Module::internPointer(const PointerRecord& r) {
+	ensureIndexes();
 	std::array<uint64_t, 4> key {static_cast<uint64_t>(r.kind) | (static_cast<uint64_t>(r.mode) << 8) |
 	                                 (static_cast<uint64_t>(r.provenance) << 16),
 	                             r.nameId, r.address, r.reserved};
@@ -121,6 +125,7 @@ uint32_t Module::addBinding(uint32_t nameId, TypeId type, uint32_t size, uint32_
 }
 
 uint32_t Module::internData(std::span<const std::byte> bytes, uint32_t align) {
+	ensureIndexes();
 	auto key = std::make_pair(align, std::vector<std::byte>(bytes.begin(), bytes.end()));
 	auto it = dataIndex_.find(key);
 	if (it != dataIndex_.end()) {
@@ -142,6 +147,11 @@ void Module::rebuildIndexes() {
 	calleeIndex_.clear();
 	pointerIndex_.clear();
 	dataIndex_.clear();
+	indexesStale_ = true;
+}
+
+void Module::buildIndexes() {
+	indexesStale_ = false;
 	// records that point out of their byte or word sections are skipped: a module read from an image has not been
 	// verified yet
 	for (uint32_t i = 0; i < names.size(); ++i) {
@@ -218,6 +228,10 @@ Module Module::copyTables() const {
 }
 
 bool Module::copyIndexes(const Module& from) {
+	if (from.indexesStale_) {
+		rebuildIndexes(); // the tables are equal, so are the indexes built from them
+		return true;
+	}
 	if (from.nameIndex_.size() != from.names.size() || from.signatureIndex_.size() != from.signatures.size() ||
 	    from.calleeIndex_.size() != from.callees.size() || from.pointerIndex_.size() != from.pointers.size() ||
 	    from.dataIndex_.size() != from.data.size()) {
@@ -228,6 +242,7 @@ bool Module::copyIndexes(const Module& from) {
 	calleeIndex_ = from.calleeIndex_;
 	pointerIndex_ = from.pointerIndex_;
 	dataIndex_ = from.dataIndex_;
+	indexesStale_ = false;
 	return true;
 }
 
