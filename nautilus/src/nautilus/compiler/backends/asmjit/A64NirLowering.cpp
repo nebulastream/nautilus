@@ -272,6 +272,7 @@ public:
 		}
 		if (statistics_ != nullptr && ifConversion_) {
 			statistics_->add("asmjit.lowering.convertedIfs", convertedIfs_);
+			statistics_->add("asmjit.lowering.guardedLoads", guardedLoadCount_);
 		}
 		if (statistics_ != nullptr && tailDuplication_) {
 			statistics_->add("asmjit.lowering.duplicatedTails", duplicatedTails_);
@@ -328,6 +329,8 @@ private:
 	     inlining_ = true, loopRotation_ = true, invariantHoisting_ = true, tailDuplication_ = true,
 	     constantDivision_ = true, ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
+	std::optional<CC> guardedLoads_; ///< set while the side of a converted `if` is lowered: when its loads may read
+	int64_t guardedLoadCount_ = 0;
 	bool branchesOnBit_ = false; ///< a `tbz` or `tbnz` was emitted
 	int64_t factoredSelects_ = 0, chainedCompares_ = 0, bitTests_ = 0, rotations_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
@@ -1154,7 +1157,10 @@ private:
 				dying = candidate;
 			}
 		}
-		Gp d = destGp(id, dying);
+		emitAddressInto(destGp(id, dying), parts, foldsIndex);
+	}
+
+	void emitAddressInto(const Gp& d, const AddressParts& parts, bool foldsIndex) {
 		Gp base = gp(parts.base);
 		if (parts.offset == nir::NONE) {
 			emitAddConst(d.x(), base.x(), static_cast<uint64_t>(static_cast<int64_t>(parts.disp)), false, 64);
@@ -2345,9 +2351,28 @@ private:
 		return false;
 	}
 
+	/// The operand of a load that is executed whether or not its block is: it reads `address` if `holds`, and the
+	/// stack of this function otherwise, which can always be read (the 16 bytes at `sp` belong to this frame or to
+	/// the one of the caller). What it read there is not used.
+	Mem guardedOperand(Ref address, CC holds) {
+		Gp target;
+		if (isAddressPartDeferred(address)) {
+			const auto parts = *matchAddress(address);
+			target = cc.newInt64();
+			emitAddressInto(target, parts, parts.scaledInput != nir::NONE && isScaledIndexDeferred(parts.offset));
+		} else {
+			target = gp(address).x();
+		}
+		const Gp stack = cc.newInt64(), chosen = cc.newInt64();
+		cc.mov(stack, a64::sp);
+		cc.csel(chosen, target, stack, Imm(static_cast<uint32_t>(holds)));
+		++guardedLoadCount_;
+		return a64::ptr(chosen);
+	}
+
 	void lowerLoad(uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
-		const auto mem = memOperand(inst.a);
+		const auto mem = guardedLoads_.has_value() ? guardedOperand(inst.a, *guardedLoads_) : memOperand(inst.a);
 		if (isFp(t)) {
 			Vec d = defVec(id, t);
 			cc.ldr(d, mem);
@@ -2636,6 +2661,7 @@ private:
 		uint32_t join = nir::NONE;
 		std::span<const uint32_t> args;
 		uint32_t block = nir::NONE;
+		bool loads = false; ///< the block reads memory
 	};
 
 	/// The side of an `if` that enters `target`; an arm of its own is a block that only this branch enters and that
@@ -2644,7 +2670,9 @@ private:
 		auto& f = F();
 		const Arm direct {target, args, nir::NONE};
 		const auto& block = f.blocks[target];
-		if (f.preds[target] != 1 || block.argCount != 0 || block.count - 1u > budget || target <= f.block ||
+		// (an address takes up to three instructions that become part of one operand)
+		constexpr uint32_t maxInstructions = 8;
+		if (f.preds[target] != 1 || block.argCount != 0 || block.count - 1u > maxInstructions || target <= f.block ||
 		    (block.flags & nir::BLOCK_LANDING_PAD) != 0) {
 			return direct;
 		}
@@ -2652,6 +2680,8 @@ private:
 		if (static_cast<N>(last.op) != N::Br) {
 			return direct;
 		}
+		uint32_t operations = 0;
+		bool loads = false;
 		for (uint32_t i = block.first; i + 1 < block.first + block.count; ++i) {
 			const auto& inst = f.insts[i];
 			if (isComputedAhead(i)) {
@@ -2660,7 +2690,27 @@ private:
 			if (isFp(static_cast<TypeId>(inst.type))) {
 				return direct;
 			}
+			const bool inAddress = f.useCount[i] > 0 && (f.addressUses[i] == f.useCount[i] ||
+			                                             f.scaledUses[i] == f.useCount[i] ||
+			                                             (static_cast<N>(inst.op) == N::Cast && foldsIntoAddress(i, inst)));
+			operations += inAddress ? 0 : 1;
 			switch (static_cast<N>(inst.op)) {
+			case N::Load:
+				// One load, behind the condition (guardedOperand): free here, since it is what makes the branch
+				// worth removing, and the result of a compare that read memory is seldom one that repeats.
+				if (loads) {
+					return direct;
+				}
+				loads = true;
+				--operations;
+				break;
+			case N::Mul:
+				// (a product takes three cycles, but waits for nothing that the loop carries; behind a load it is
+				// `sum += price[i] * discount`, the body of a filtered aggregation)
+				if (inAddress || loads || constOf(inst.b).has_value()) {
+					break;
+				}
+				return direct;
 			case N::Add:
 			case N::Sub:
 			case N::BAnd:
@@ -2683,9 +2733,12 @@ private:
 				return direct;
 			}
 		}
-		budget -= block.count - 1u;
+		if (operations > budget) {
+			return direct;
+		}
+		budget -= operations;
 		const uint32_t* list = m_.extra.data() + last.c;
-		return {last.a, std::span<const uint32_t>(list + 1, list[0]), target};
+		return {last.a, std::span<const uint32_t>(list + 1, list[0]), target, loads};
 	}
 
 	/// An argument that one side of an `if` computes from the one that the other side passes: `base op amount`
@@ -2773,13 +2826,23 @@ private:
 				++selects;
 			}
 		}
+		// A side that loads needs the condition before it. Nothing that a side may consist of changes the flags, so
+		// they are still there for the choices after it.
+		std::optional<CC> early;
+		if (yes.loads || no.loads) {
+			early = emitBranchCondition(id, inst, false).cond;
+		}
 		const uint32_t here = f.block;
-		for (const Arm& arm : {yes, no}) {
+		for (const bool onTrueSide : {true, false}) {
+			const Arm& arm = onTrueSide ? yes : no;
 			if (arm.block == nir::NONE) {
 				continue;
 			}
 			f.converted[arm.block] = 1; // lowered here, and never entered
 			f.block = arm.block;
+			if (arm.loads) {
+				guardedLoads_ = onTrueSide ? *early : arm::negateCond(*early);
+			}
 			const auto& block = f.blocks[arm.block];
 			for (uint32_t k = 0; k + 1 < block.count; ++k) {
 				const uint32_t value = block.first + k;
@@ -2798,6 +2861,7 @@ private:
 					op.id = nir::NONE;
 				}
 			}
+			guardedLoads_.reset();
 			f.block = here;
 		}
 		std::vector<Copy> copies;
@@ -2826,7 +2890,7 @@ private:
 			copies.push_back(copy);
 		}
 		if (selects != 0) {
-			const CC holdsIf = emitBranchCondition(id, inst, false).cond;
+			const CC holdsIf = early.has_value() ? *early : emitBranchCondition(id, inst, false).cond;
 			const Imm holds(static_cast<uint32_t>(holdsIf));
 			for (uint32_t k = 0; k < selects; ++k) {
 				const auto& op = conditional[k];
