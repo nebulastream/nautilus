@@ -255,8 +255,10 @@ public:
 		}
 		try {
 			target_ = payloadTarget();
-			if (target_.empty() && (semanticName_.empty() || semantic_ == "hit")) {
-				structural_ = "backend"; // only a backend with payloads has L2 entries, and L1 has the image
+			// Only a backend with payloads has L2 entries. Without one there is the image to store under the key of
+			// the caller, which needs a directory and a key that has none yet.
+			if (target_.empty() && (cache_->storage_ == nullptr || semanticName_.empty() || semantic_ == "hit")) {
+				structural_ = "backend";
 				return module;
 			}
 			if (!prepareImages(*module)) {
