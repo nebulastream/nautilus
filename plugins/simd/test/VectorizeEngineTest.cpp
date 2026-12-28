@@ -160,6 +160,7 @@ TEST_CASE("the promoted tier has the vector loop", "[passes][vectorize][tiering]
 	}
 	Options options;
 	vectorizeIn(options);
+	options.setOption("engine.tiered.promotion", std::string("eager")); // promoted before it is hot
 	NautilusEngine engine(options);
 	auto select = engine.registerFunction(selectBelow);
 	std::vector<int32_t> in(100), out(100);

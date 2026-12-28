@@ -137,9 +137,10 @@ NAUTILUS_C_API NautilusStatus nautilus_executable_function_pointer(NautilusExecu
 /* -- Tiers ---------------------------------------------------------------- */
 
 /* An engine with two tiers compiles a module with a fast backend first, and again with an optimizing one, which
- * replaces the code when it is ready ("engine.tiered.promotion" in docs/options.md). */
+ * replaces the code when it is ready ("engine.tiered.promotion" in docs/options.md). By default a function is compiled
+ * again when it was called often enough, and the calls through this API count. */
 
-/* 0 while the code of the first of two tiers runs, otherwise 1. */
+/* 0 while a function of the executable runs the code of the first of two tiers, otherwise 1. */
 NAUTILUS_C_API int32_t nautilus_executable_tier(NautilusExecutableRef executable);
 
 typedef int32_t NautilusPromotionState;

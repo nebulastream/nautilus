@@ -139,7 +139,7 @@ TEST_CASE("the deprecated alias maps onto engine.tiered.promotion", "[nir][optio
 	REQUIRE(std::get<std::string>(off.values.at("engine.tiered.promotion")) == "none");
 	REQUIRE(off.warnings.size() == 1);
 	auto on = effectiveOptions({{"engine.tiered.backgroundPromotion", true}});
-	REQUIRE(std::get<std::string>(on.values.at("engine.tiered.promotion")) == "eager");
+	REQUIRE(std::get<std::string>(on.values.at("engine.tiered.promotion")) == "hot"); // the default
 	REQUIRE(on.warnings.size() == 1);
 	// when both are set the alias wins, with a second warning
 	auto both = effectiveOptions(
