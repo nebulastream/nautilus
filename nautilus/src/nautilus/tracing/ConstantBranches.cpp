@@ -169,6 +169,14 @@ std::optional<ConstantValue> evaluateBinary(Op op, Type resultType, const Consta
 
 } // namespace
 
+void ConstantBranches::define(ValueRef ref, const TraceOperation* definition) {
+	if (ref >= definitions.size()) {
+		definitions.resize(static_cast<size_t>(ref) * 2 + 16, nullptr);
+		assigned.resize(definitions.size(), 0);
+	}
+	definitions[ref] = definition;
+}
+
 std::optional<ConstantValue> ConstantBranches::evaluate(ValueRef ref, std::vector<ValueRef>& support) const {
 	if (support.size() >= MAX_SUPPORT || ref >= definitions.size()) {
 		return std::nullopt;

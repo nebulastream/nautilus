@@ -52,14 +52,9 @@ public:
 	/// Set from `engine.foldConstantBranches` when a function starts being traced.
 	bool enabled = false;
 
-	/// Records @p definition as the operation that creates @p ref.
-	void define(ValueRef ref, const TraceOperation* definition) {
-		if (ref >= definitions.size()) {
-			definitions.resize(static_cast<size_t>(ref) * 2 + 16, nullptr);
-			assigned.resize(definitions.size(), 0);
-		}
-		definitions[ref] = definition;
-	}
+	/// Records @p definition as the operation that creates @p ref. Out of line, so that recording an operation
+	/// costs one branch when the option is off.
+	void define(ValueRef ref, const TraceOperation* definition);
 
 	/// The operation that created @p ref, if it was recorded.
 	[[nodiscard]] const TraceOperation* definitionOf(ValueRef ref) const {

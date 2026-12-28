@@ -26,11 +26,14 @@ namespace nautilus::tracing {
 // Thread-local TraceContext object (not a pointer)
 static thread_local TraceContext traceContext;
 
+// A std::string, so that looking the option up does not allocate one for every traced function.
+static const std::string FOLD_CONSTANT_BRANCHES_OPTION = "engine.foldConstantBranches";
+
 TraceState::TraceState(TagRecorder& tr, ExecutionTrace& et, SymbolicExecutionContext& sec, const engine::Options& opts)
     : tagRecorder(tr), executionTrace(et), symbolicExecutionContext(sec), options(opts),
       normalizeFunctionNames(opts.getOptionOrDefault("engine.normalizeFunctionNames", false)),
       recordCopySites(opts.getOptionOrDefault("dump.copySites", false)),
-      foldConstantBranches(opts.getOptionOrDefault("engine.foldConstantBranches", false)) {
+      foldConstantBranches(opts.getOptionOrDefault(FOLD_CONSTANT_BRANCHES_OPTION, false)) {
 	// TraceState only holds references - the actual objects are stack-allocated in trace()
 	// The val<T> layer asks for this on every pointer offset, so it is kept in a thread-local, not looked up here.
 	setFoldStaticConstants(opts.getOptionOrDefault("engine.foldStaticConstants", true));

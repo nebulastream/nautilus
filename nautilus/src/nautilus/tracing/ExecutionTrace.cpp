@@ -402,6 +402,9 @@ void renameBlockTargets(TraceOperation& operation, Rename&& rename) {
 } // namespace
 
 void ExecutionTrace::foldDecidedBranches() {
+	if (constantBranches.getDecisions().empty()) {
+		return;
+	}
 	std::unordered_map<const TraceOperation*, bool> directions;
 	for (const auto& decision : constantBranches.getDecisions()) {
 		if (!decision.takenBack) {
