@@ -211,6 +211,11 @@ merge). There the call stack, the static values and the live `val`s are those of
 recording from there to the next branch with a missing side, and records that as well. A chain of N branches takes two
 passes, and a loop ends in the pass that ran its body.
 
+A `&&` or `||` of two `val`s is no branch in this sense. Both of its operands are recorded by the pass that reaches it.
+With the option `tracing.shortCircuit`, where the compiled code has to skip the right one, the tracer puts it under a
+branch that no pass has to decide
+(`tracing.shortCircuits` counts them, [val-type.md](val-type.md#short-circuit-evaluation)).
+
 A pass is finished at a merge with no missing side left, or when it leaves the function: a chain of
 `if (x == i) return ...` still takes a pass per branch, because each one ends in its `return`. After a last merge the C++
 body still runs to its end on a *paused* path. `engine.logStatistics=true` shows what that costs: `tracing.iterations`,

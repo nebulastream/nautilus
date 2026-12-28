@@ -221,7 +221,8 @@ public:
 	/// Whether the cursor is at an operation that `consumeOperation` can step over: not at the branch or return that
 	/// ends the block. Passes through jumps.
 	[[nodiscard]] bool atOperation();
-	/// Whether the cursor is at a `condbr`. Passes through jumps.
+	/// Whether the cursor is at the `condbr` of a branch that native control flow made (not at the one of a `&&` or
+	/// `||`, which no pass decides). Passes through jumps.
 	[[nodiscard]] bool atBranch();
 	/// The result of the operation under the cursor, then steps over it.
 	TypedValueRef consumeOperation();
@@ -241,6 +242,18 @@ public:
 	/// Splits the block of record `op` there and joins the tail with the current block's path. An operand that is
 	/// another constant on this path than on the recorded one becomes a variable that both write before they join.
 	uint32_t processControlFlowMerge(uint32_t op, const OperandConstants& constants = {});
+
+	// ---- `&&` and `||` whose right operand is skipped (NirTracer::traceShortCircuitEnd) -------------------------
+
+	/// Puts what was recorded behind the record @p marker under a branch on it: the records that follow @p marker in
+	/// its block move to a new block, which the block of @p marker enters if @p marker is true (@p isAnd) or false, and
+	/// otherwise it goes to a second new block. Returns that one, where the two paths join; the path that was recorded
+	/// has to be led there by the caller. The current block stays the one that is recorded into.
+	uint32_t splitShortCircuit(uint32_t marker, bool isAnd, uint32_t probability);
+	/// Whether the block of @p marker was split behind it.
+	[[nodiscard]] bool isShortCircuit(uint32_t marker) const;
+	/// A replay that stepped over the marker of such a branch enters the block of the right operand.
+	void enterShortCircuit();
 
 	// ---- checkpoints (optimistic recording of explicit constructs, 01 §5.2) ------------------------------------
 
@@ -304,7 +317,11 @@ public:
 		bool falseExplored = false;
 		/// Its true side led back to it.
 		bool loops = false;
+		/// The branch of a `&&` (`SHORT_CIRCUIT_AND`) or `||` (`SHORT_CIRCUIT_OR`) that skips the right operand. Both
+		/// of its sides are recorded by the pass that made it, so no pass decides it and `PathExplorer` never sees it.
+		uint8_t shortCircuit = 0;
 	};
+	static constexpr uint8_t SHORT_CIRCUIT_AND = 1, SHORT_CIRCUIT_OR = 2;
 	std::vector<CondInfo> conds;
 
 	/// Calls `f(uint32_t& block)` for every block id a terminator record holds (`br`: the target; `condbr`: both).

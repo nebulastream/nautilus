@@ -121,7 +121,7 @@ engine::CompiledModule reloadSaved(const engine::CompiledModule& compiled, engin
 /// The function on the reference evaluator.
 class EvaluatedProgram {
 public:
-	explicit EvaluatedProgram(const std::function<void()>& wrapper);
+	explicit EvaluatedProgram(const std::function<void()>& wrapper, const engine::Options& options = {});
 	~EvaluatedProgram();
 	uint64_t call(std::span<const uint64_t> arguments);
 
@@ -192,8 +192,8 @@ public:
 	/// On @p engine, that of a backend or the interpreter, which has to outlive the stage.
 	Stage(std::string name, engine::NautilusEngine& engine) : name_(std::move(name)), engine_(&engine) {
 	}
-	/// On the reference evaluator.
-	Stage() : name_("evaluator") {
+	/// On the reference evaluator, traced with the options of @p tweak.
+	explicit Stage(OptionsTweak tweak = {}) : name_("evaluator"), tweak_(std::move(tweak)) {
 	}
 	/// From a saved module: compiled on @p engine, saved as an image or as an artifact, and loaded on @p loader.
 	Stage(std::string name, engine::NautilusEngine& engine, engine::NautilusEngine& loader, bool artifact)
@@ -220,8 +220,12 @@ private:
 		};
 #ifdef ENABLE_TRACING
 		if (engine_ == nullptr) {
+			engine::Options options;
+			if (tweak_) {
+				tweak_(options);
+			}
 			auto program =
-			    std::make_shared<details::EvaluatedProgram>(engine::details::createFunctionWrapper(function));
+			    std::make_shared<details::EvaluatedProgram>(engine::details::createFunctionWrapper(function), options);
 			return {name_,
 			        [program](Args... args) -> R {
 				        const std::array<uint64_t, sizeof...(Args)> bits {details::toBits(args)...};
@@ -245,6 +249,7 @@ private:
 	}
 
 	std::string name_;
+	OptionsTweak tweak_;
 	engine::NautilusEngine* engine_ = nullptr;
 	/// Set for the stages that run a saved module.
 	[[maybe_unused]] engine::NautilusEngine* loader_ = nullptr;

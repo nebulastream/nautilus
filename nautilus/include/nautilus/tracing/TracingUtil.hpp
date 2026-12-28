@@ -58,6 +58,7 @@ void recordAssignment(TypedValueRef target, TypedValueRef source, Type resultTyp
 TypedValueRef recordCopy(TypedValueRef ref);
 CountedRef recordHeldCopy(TypedValueRef ref);
 CountedRef recordHeldConstant(Type type, const ConstantLiteral& value);
+CountedRef recordShortCircuit(TypedValueRef left);
 } // namespace detail
 
 /// Whether the val<T> layer folds operations over values C++ already knows while tracing, e.g. the byte offset of
@@ -94,6 +95,12 @@ TypedValueRef& traceAlloca(size_t size, size_t align);
 
 /// Traces a boolean branch with an associated taken-probability hint.
 bool traceBool(TypedValueRef value, double probability);
+/// The left operand of a `&&` or `||` and the operator itself, see TracingInterface. The first is for a constructor
+/// that also runs outside a trace, like holdCopy; the second is only called while a tracer is active.
+inline CountedRef holdShortCircuit(TypedValueRef left) {
+	return inTracer() ? detail::recordShortCircuit(left) : CountedRef {0};
+}
+TypedValueRef& traceShortCircuitEnd(Op op, TypedValueRef marker, TypedValueRef right, double probability);
 TypedValueRef& traceConstant(Type type, const ConstantLiteral& value);
 template <typename T>
 TypedValueRef traceConstant(T&& value) {
