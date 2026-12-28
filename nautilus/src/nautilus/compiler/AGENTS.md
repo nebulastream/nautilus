@@ -9,13 +9,29 @@
   (MLIR) by the engine's `PromotionService`: a fixed pool of `engine.tiered.promotionThreads` workers (lower OS
   priority) that run `PromotionJob`s (`queued -> running -> done | failed | cancelled`, or `skipped` past
   `engine.tiered.maxQueuedPromotions`) and swap the module's executable. A job holds its module weakly; dropping
-  the module cancels the job, and the backends check the token at stage boundaries. With the policy `eager` the job
+  the module cancels the job, and the backends check the token at stage boundaries. A module's job runs with the
+  policy `eager` or on `promote()`; under the default `hot` it stays parked (next item). With the policy `eager` the job
   is queued right after conversion, before the tier-0 code generation, but only if both backends compile the
   immutable NIR (`canStartEarly`); tier 0 is installed only while `ModuleState::version` is 0. If an optional pass that
   the tier-0 compile left out applies to the module (`CompilationPipeline::leavesOutPasses`), the job has a first step:
   tier 0 again, with the passes. First steps run ahead of all tier-1 compiles and must stay short. The service mutex is
   never held while compiling, publishing a status, joining or waiting. Promotions turn
   `mlir.enableMultithreading` off: workers own no thread pool (11 §4.1).
+- **Function tiering** (`docs/plans/nautilus-0.4/20-function-tiering.md`): with the default policy `hot` the unit of
+  promotion is a function. `createPromotion` makes a `FunctionTable` (`Module.hpp`, in `ModuleState::functions`) with a
+  `FunctionState` per exported function; the handles count calls and record integer arguments in it while the function
+  runs tier 0, and the call that reaches `engine.tiered.hotThreshold` calls `PromotionControl::functionHot`. `JobControl`
+  then submits a job with a `FunctionTarget`: it compiles a slice (`passes::sliceFunction`: the function and what it
+  calls) and installs a new immutable `FunctionCode` for that function, then bumps the version. A second job compiles a
+  variant for the constraints that steer the function (`passes::decisiveConstraints`): constants are folded by
+  `passes::foldConstants`, sign ranges by the specialization plugin (`passes::setRangeFolder`). A module with one exported function is promoted
+  by the module's job when the function is hot. Rules to keep: the control of the module owns what function jobs
+  compile from (`FunctionTiering`), and nothing runs them once the promotion service is gone; a variant
+  is only entered through its guard in `ModuleFunction::makeImpl`, so everything the handles write may be relaxed;
+  `FunctionTable::mutex` is a leaf; a promotion of the whole module keeps the variants and drops the functions' own code
+  (`FunctionTable::promoted`), code installed from outside drops the table
+  (`CompiledModule::setExecutable`, `releaseExecutable`); `ModuleState::executableOf(name)` is the code another module's import slot gets.
+  Tests of whole-module promotion set the policy `eager`.
 - **Modules and linking** (`../link/`, 13 §4.4): `createModule(name)` registers a module with the engine's
   `ModuleRegistry` when it is compiled; `NautilusModule::importFunction` declares a call into another compiled module.
   `NautilusModule::compile` opens a `LinkSession` (the thread's current one), `CompilationPipeline::traceToNir` hands the

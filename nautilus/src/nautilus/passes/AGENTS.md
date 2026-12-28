@@ -12,6 +12,7 @@ use it without the engine.
 | `WordList.hpp` | the `extra` list of an `MInst`: a vector of words that holds up to six without an allocation |
 | `Cfg.*` | CFG over normal edges and dominators (`nir/ControlFlow.hpp`, shared with the conversion and the verifier), `LoopNest` (natural loops, inner before outer; `body`, `latches` and `outsidePreds` are views of arrays of the nest), `Preheaders`, `layoutBlocks` |
 | `Licm.cpp`, `StrengthReduction.cpp`, `Inline.cpp` | the three core optional passes; `Passes.*` builds them from the options |
+| `FunctionSlice.*`, `ConstantFold.*` | not passes of the manager: what the promotion of one function compiles (`docs/plans/nautilus-0.4/20-function-tiering.md`). `sliceFunction` copies a module down to a root and what it calls, optionally with parameters bound to constants or ranges; `foldConstants` folds what constants decide in a `MutableFunction` (integers and bools only, nothing that can throw), `decisiveConstraints` says which constraints decide a branch or a `select`. Ranges are folded by the specialization plugin through `setRangeFolder` |
 | `Legalization.*` | not a pass of the manager: the lowering of extension types and operations to what a backend supports, called by every NIR backend (`compiler/backends/AGENTS.md`) |
 
 ## Rules that are easy to break

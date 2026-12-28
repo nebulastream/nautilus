@@ -122,6 +122,11 @@ executables stay resident for as long as the handles that resolved them
 
 ### 4.4 Promotion policy (F8)
 
+> **Revised by [20 Function tiering](20-function-tiering.md):** the default is
+> now `hot`, which counts the calls of each function and promotes functions
+> one by one. What follows describes `eager` and `manual`, which are
+> unchanged.
+
 `engine.tiered.promotion` selects when a module is promoted (D8, decided):
 
 | Value | Behavior |
@@ -353,4 +358,5 @@ and the tier-0 executable is then discarded unused:
   buffer, so a promotion takes effect at the next buffer.
 - Releasing superseded executables before their handles are destroyed.
 - Profile-guided tier-1 compilation (feeding tier-0 counters into MLIR).
-- A call-count promotion policy (`calls:<N>`, §4.4).
+- A call-count promotion policy (`calls:<N>`, §4.4). (Added after all, per
+  function: [20](20-function-tiering.md).)
