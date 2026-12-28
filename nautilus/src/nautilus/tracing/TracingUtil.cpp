@@ -174,22 +174,23 @@ TypedValueRef& traceIndirectCallWithExceptionHandling(const TypedValueRef& fnPtr
 	                                                                    captureFunc);
 }
 
-TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
+TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition, const std::function<void()>& fwrapper,
                                  Type resultType, const std::vector<tracing::TypedValueRef>& arguments,
                                  FunctionAttributes fnAttrs) {
 	return detail::activeTracer->traceNautilusCall(definition, fwrapper, resultType, arguments, fnAttrs);
 }
 
 TypedValueRef& traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-                                                      std::function<void()> fwrapper, Type resultType,
+                                                      const std::function<void()>& fwrapper, Type resultType,
                                                       const std::vector<tracing::TypedValueRef>& arguments,
                                                       FunctionAttributes fnAttrs) {
 	return detail::activeTracer->traceNautilusCallWithExceptionHandling(definition, fwrapper, resultType, arguments,
 	                                                                    fnAttrs);
 }
 
-TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper) {
-	return detail::activeTracer->traceNautilusFunctionPtr(definition, std::move(fwrapper));
+TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
+                                        const std::function<void()>& fwrapper) {
+	return detail::activeTracer->traceNautilusFunctionPtr(definition, fwrapper);
 }
 
 TypedValueRef& traceAlloca(size_t size, size_t align) {

@@ -166,16 +166,17 @@ TypedValueRef& traceIndirectCallWithExceptionHandling(const TypedValueRef& fnPtr
                                                       const std::vector<tracing::TypedValueRef>& arguments,
                                                       FunctionAttributes fnAttrs, void* captureFunc = nullptr);
 
-TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
+TypedValueRef& traceNautilusCall(const NautilusFunctionDefinition* definition, const std::function<void()>& fwrapper,
                                  Type resultType, const std::vector<tracing::TypedValueRef>& arguments,
                                  FunctionAttributes fnAttrs);
 
 TypedValueRef& traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-                                                      std::function<void()> fwrapper, Type resultType,
+                                                      const std::function<void()>& fwrapper, Type resultType,
                                                       const std::vector<tracing::TypedValueRef>& arguments,
                                                       FunctionAttributes fnAttrs);
 
-TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper);
+TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
+                                        const std::function<void()>& fwrapper);
 
 TypedValueRef& registerFunctionArgument(Type type, size_t index);
 

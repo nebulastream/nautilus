@@ -26,7 +26,17 @@ public:
 	/// Appends an instruction to the current block and returns its function-local id, which is also its value
 	/// reference. Instructions without a result have ids too.
 	Ref emit(Op op, TypeId type, uint8_t flags, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0);
-	Ref emit(const Inst& inst);
+	Ref emit(const Inst& inst) {
+		// the case of a producer that writes a finished function: nothing to do but to append and to count
+		if (blockOpen_ && !trackUses_ && level() == Level::SSA) [[likely]] {
+			if (const auto id = instCount(); id <= MAX_VALUE_ID) [[likely]] {
+				m_.insts.push_back(inst);
+				m_.blocks.back().count++;
+				return id;
+			}
+		}
+		return emitTracked(inst);
+	}
 	/// Closes the open function.
 	void endFunction();
 	/// Appends a whole pre-SSA block: the instructions in order and the block's id list (the ids are consecutive).
@@ -70,6 +80,7 @@ private:
 		return m_.functions[fn_];
 	}
 	void closeBlock();
+	Ref emitTracked(const Inst& inst);
 
 	Module& m_;
 	uint32_t fn_ = NONE;

@@ -664,7 +664,6 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 	session_ = this;
 	parent_ = nullptr;
 	stats_ = {};
-	session.functionsToTrace = functions;
 	// the functions of the list get their indices up front, the entry first; the others are numbered as they are met
 	for (const auto& f : functions) {
 		session.indexOf(f.getName());
@@ -710,21 +709,25 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 
 	// Every function the caller registered is an export of the module (13 §4.5), not only the first: a saved image
 	// keeps exactly its exports and what they reach. The functions traced on demand are internal.
-	std::unordered_set<std::string> rootNames;
-	for (const auto& f : functions) {
-		rootNames.insert(f.getName());
-	}
+	// They have the first indices.
+	const auto rootCount = session.functionIndex.size();
 	std::vector<std::vector<TagAddress>> copySites;
-	while (!session.functionsToTrace.empty()) {
-		auto currentFunction = session.functionsToTrace.front();
-		session.functionsToTrace.pop_front();
-		if (session.traced.contains(currentFunction.getName())) {
+	auto nextRoot = functions.begin();
+	std::list<compiler::CompilableFunction> taken; // the function being traced, if it was met while tracing
+	while (nextRoot != functions.end() || !session.functionsToTrace.empty()) {
+		const bool isRoot = nextRoot != functions.end();
+		if (!isRoot) {
+			taken.clear();
+			taken.splice(taken.begin(), session.functionsToTrace, session.functionsToTrace.begin());
+		}
+		const auto& currentFunction = isRoot ? *nextRoot++ : taken.front();
+		const auto index = session.indexOf(currentFunction.getName());
+		if (session.traced[index]) {
 			log::debug("Function '{}' already traced, skipping.", currentFunction.getName());
 			continue;
 		}
-		session.traced.insert(currentFunction.getName());
-		const auto index = session.indexOf(currentFunction.getName());
-		const bool exported = rootNames.contains(currentFunction.getName());
+		session.traced[index] = 1;
+		const bool exported = index < rootCount;
 		session.currentFunctionName = currentFunction.getName();
 		session.currentFunctionLocation = currentFunction.getLocation();
 		auto wrapperFunc = currentFunction.getFunction();
@@ -1244,7 +1247,10 @@ uint32_t NirTracer::externalCallee(void* fptn, Type resultType, const std::vecto
 		                   (types * 0xC2B2AE3D27D4EB4Full) ^ (static_cast<uint64_t>(attrs) << 7) ^
 		                   static_cast<uint64_t>(resultType);
 		auto& cache = session_->sessionState_->calleeCache;
-		entry = &cache[(h >> 24) % SessionState::CALLEE_CACHE_SIZE];
+		if (cache == nullptr) {
+			cache = std::make_unique<std::array<SessionState::CalleeCacheEntry, SessionState::CALLEE_CACHE_SIZE>>();
+		}
+		entry = &(*cache)[(h >> 24) % SessionState::CALLEE_CACHE_SIZE];
 		if (entry->callee != nir::NONE && entry->target == fptn && entry->argumentTypes == types &&
 		    entry->attrs == attrs && entry->resultType == static_cast<uint8_t>(resultType) &&
 		    entry->argumentCount == arguments.size()) {
@@ -1328,7 +1334,13 @@ uint32_t NirTracer::internalCallee(uint32_t functionIndex) {
 
 uint32_t NirTracer::cleanupList() {
 	auto& module = state->trace.module();
+	if (activeDestructors.empty()) {
+		// nearly every call: nothing to destroy, and no list to put together on the heap
+		constexpr uint32_t none[] = {0};
+		return module.addExtra(none);
+	}
 	std::vector<uint32_t> list;
+	list.reserve(1 + 2 * activeDestructors.size());
 	list.push_back(static_cast<uint32_t>(activeDestructors.size()));
 	// destruction order (13 §3.4): the reverse of the order the objects were registered in
 	for (auto it = activeDestructors.rbegin(); it != activeDestructors.rend(); ++it) {
@@ -1914,15 +1926,16 @@ TypedValueRef& NirTracer::recordIndirectCall(const Snapshot& tag, bool exception
 	return finish(first, tag, id, resultType);
 }
 
-uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* definition, std::function<void()> fwrapper,
-                                          FunctionAttributes fnAttrs, bool takesAddress) {
+uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* definition,
+                                          const std::function<void()>& fwrapper, FunctionAttributes fnAttrs,
+                                          bool takesAddress) {
 	auto& session = *session_->sessionState_;
-	// the name of the definition, registered for tracing on first sight (two functions of one name get distinct ones)
-	std::string name;
+	uint32_t index;
 	if (const auto it = session.registeredFunctions.find(definition); it != session.registeredFunctions.end()) {
-		name = it->second;
+		index = it->second;
 	} else {
-		name = definition->name();
+		// registered for tracing on first sight, by its name (two functions of one name get distinct ones)
+		std::string name = definition->name();
 		if (session.usedFunctionNames.contains(name)) {
 			const std::string base = name;
 			uint32_t suffix = 1;
@@ -1935,11 +1948,11 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
 			          base, name);
 		}
 		session.usedFunctionNames.insert(name);
-		session.registeredFunctions.emplace(definition, name);
-		session.functionsToTrace.push_back(compiler::CompilableFunction(
-		    name, std::move(fwrapper), definition->attributes(), definition, definition->location()));
+		index = session.indexOf(name);
+		session.registeredFunctions.emplace(definition, index);
+		session.functionsToTrace.push_back(
+		    compiler::CompilableFunction(name, fwrapper, definition->attributes(), definition, definition->location()));
 	}
-	const auto index = session.indexOf(name);
 	// what every call of the function states is what the function may be assumed to guarantee; taking the address
 	// makes no promise
 	session.noteCallAttributes(index, takesAddress ? 0u : attrBits(fnAttrs));
@@ -1947,13 +1960,13 @@ uint32_t NirTracer::nautilusFunctionIndex(const NautilusFunctionDefinition* defi
 }
 
 TypedValueRef& NirTracer::traceNautilusCall(const NautilusFunctionDefinition* definition,
-                                            std::function<void()> fwrapper, Type resultType,
+                                            const std::function<void()>& fwrapper, Type resultType,
                                             const std::vector<TypedValueRef>& arguments, FunctionAttributes fnAttrs) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), fnAttrs, false);
+	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
 	return traceOperation([&] { return operandsOf(arguments); },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
 		                      const auto first = state->trace.nextId();
@@ -1963,14 +1976,14 @@ TypedValueRef& NirTracer::traceNautilusCall(const NautilusFunctionDefinition* de
 }
 
 TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusFunctionDefinition* definition,
-                                                                 std::function<void()> fwrapper, Type resultType,
+                                                                 const std::function<void()>& fwrapper, Type resultType,
                                                                  const std::vector<TypedValueRef>& arguments,
                                                                  FunctionAttributes fnAttrs) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), fnAttrs, false);
+	const auto function = nautilusFunctionIndex(definition, fwrapper, fnAttrs, false);
 	return traceOperation([&] { return operandsOf(arguments); },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
 		                      const auto first = state->trace.nextId();
@@ -1980,12 +1993,12 @@ TypedValueRef& NirTracer::traceNautilusCallWithExceptionHandling(const NautilusF
 }
 
 TypedValueRef& NirTracer::traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
-                                                   std::function<void()> fwrapper) {
+                                                   const std::function<void()>& fwrapper) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return dummyRef_;
 	}
-	const auto function = nautilusFunctionIndex(definition, std::move(fwrapper), {}, true);
+	const auto function = nautilusFunctionIndex(definition, fwrapper, {}, true);
 	return traceOperation([] { return 0u; },
 	                      [&](Snapshot& tag) -> TypedValueRef& {
 		                      const auto first = state->trace.nextId();

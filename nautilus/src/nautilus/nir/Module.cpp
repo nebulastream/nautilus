@@ -1,19 +1,29 @@
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/common/Deterministic.hpp"
+#include <algorithm>
 #include <cstring>
 #include <random>
 
 namespace nautilus::nir {
 
 uint32_t Module::internName(std::string_view s) {
-	auto it = nameIndex_.find(std::string(s));
-	if (it != nameIndex_.end()) {
+	const bool search = searches(names.size());
+	if (search) {
+		for (uint32_t i = 0; i < names.size(); ++i) {
+			// a module read from an image has not been verified yet
+			if (uint64_t(names[i].offset) + names[i].length <= nameBytes.size() && name(i) == s) {
+				return i;
+			}
+		}
+	} else if (auto it = nameIndex_.find(std::string(s)); it != nameIndex_.end()) {
 		return it->second;
 	}
 	auto id = static_cast<uint32_t>(names.size());
 	names.push_back(NameRecord {static_cast<uint32_t>(nameBytes.size()), static_cast<uint32_t>(s.size())});
 	nameBytes.insert(nameBytes.end(), s.begin(), s.end());
-	nameIndex_.emplace(std::string(s), id);
+	if (!search) {
+		nameIndex_.emplace(std::string(s), id);
+	}
 	return id;
 }
 
@@ -70,13 +80,24 @@ std::string Module::locationText(uint32_t location) const {
 }
 
 uint32_t Module::internSignature(TypeWord result, std::span<const TypeWord> params) {
+	const bool search = searches(signatures.size());
 	std::vector<uint32_t> key;
-	key.reserve(params.size() + 1);
-	key.push_back(result);
-	key.insert(key.end(), params.begin(), params.end());
-	auto it = signatureIndex_.find(key);
-	if (it != signatureIndex_.end()) {
-		return it->second;
+	if (search) {
+		for (uint32_t i = 0; i < signatures.size(); ++i) {
+			const auto& r = signatures[i];
+			if (r.result == result && r.paramCount == params.size() &&
+			    uint64_t(r.paramTypes) + r.paramCount <= extra.size() &&
+			    std::equal(params.begin(), params.end(), extra.begin() + r.paramTypes)) {
+				return i;
+			}
+		}
+	} else {
+		key.reserve(params.size() + 1);
+		key.push_back(result);
+		key.insert(key.end(), params.begin(), params.end());
+		if (auto it = signatureIndex_.find(key); it != signatureIndex_.end()) {
+			return it->second;
+		}
 	}
 	auto id = static_cast<uint32_t>(signatures.size());
 	uint32_t offset = 0;
@@ -85,33 +106,54 @@ uint32_t Module::internSignature(TypeWord result, std::span<const TypeWord> para
 		extra.insert(extra.end(), params.begin(), params.end());
 	}
 	signatures.push_back(SignatureRecord {result, static_cast<uint32_t>(params.size()), offset});
-	signatureIndex_.emplace(std::move(key), id);
+	if (!search) {
+		signatureIndex_.emplace(std::move(key), id);
+	}
 	return id;
 }
 
 uint32_t Module::internCallee(const CalleeRecord& r) {
+	const bool search = searches(callees.size());
 	std::array<uint32_t, 4> key {r.kind, r.target, r.signature, r.attrs};
-	auto it = calleeIndex_.find(key);
-	if (it != calleeIndex_.end()) {
+	if (search) {
+		for (uint32_t i = 0; i < callees.size(); ++i) {
+			const auto& c = callees[i];
+			if (c.target == r.target && c.kind == r.kind && c.signature == r.signature && c.attrs == r.attrs) {
+				return i;
+			}
+		}
+	} else if (auto it = calleeIndex_.find(key); it != calleeIndex_.end()) {
 		return it->second;
 	}
 	auto id = static_cast<uint32_t>(callees.size());
 	callees.push_back(r);
-	calleeIndex_.emplace(key, id);
+	if (!search) {
+		calleeIndex_.emplace(key, id);
+	}
 	return id;
 }
 
 uint32_t Module::internPointer(const PointerRecord& r) {
+	const bool search = searches(pointers.size());
 	std::array<uint64_t, 4> key {static_cast<uint64_t>(r.kind) | (static_cast<uint64_t>(r.mode) << 8) |
 	                                 (static_cast<uint64_t>(r.provenance) << 16),
 	                             r.nameId, r.address, r.reserved};
-	auto it = pointerIndex_.find(key);
-	if (it != pointerIndex_.end()) {
+	if (search) {
+		for (uint32_t i = 0; i < pointers.size(); ++i) {
+			const auto& p = pointers[i];
+			if (p.address == r.address && p.kind == r.kind && p.mode == r.mode && p.provenance == r.provenance &&
+			    p.nameId == r.nameId && p.reserved == r.reserved) {
+				return i;
+			}
+		}
+	} else if (auto it = pointerIndex_.find(key); it != pointerIndex_.end()) {
 		return it->second;
 	}
 	auto id = static_cast<uint32_t>(pointers.size());
 	pointers.push_back(r);
-	pointerIndex_.emplace(key, id);
+	if (!search) {
+		pointerIndex_.emplace(key, id);
+	}
 	return id;
 }
 
@@ -121,6 +163,7 @@ uint32_t Module::addBinding(uint32_t nameId, TypeId type, uint32_t size, uint32_
 }
 
 uint32_t Module::internData(std::span<const std::byte> bytes, uint32_t align) {
+	ensureIndexes();
 	auto key = std::make_pair(align, std::vector<std::byte>(bytes.begin(), bytes.end()));
 	auto it = dataIndex_.find(key);
 	if (it != dataIndex_.end()) {
@@ -142,6 +185,11 @@ void Module::rebuildIndexes() {
 	calleeIndex_.clear();
 	pointerIndex_.clear();
 	dataIndex_.clear();
+	indexesStale_ = true;
+}
+
+void Module::buildIndexes() {
+	indexesStale_ = false;
 	// records that point out of their byte or word sections are skipped: a module read from an image has not been
 	// verified yet
 	for (uint32_t i = 0; i < names.size(); ++i) {
@@ -217,7 +265,27 @@ Module Module::copyTables() const {
 	return m;
 }
 
+Module Module::takeTables() {
+	Module m = std::move(*this);
+	insts = std::move(m.insts);
+	extra = std::move(m.extra);
+	blocks = std::move(m.blocks);
+	functions = std::move(m.functions);
+	allocas = std::move(m.allocas);
+	m.insts.clear();
+	m.extra.clear();
+	m.blocks.clear();
+	m.functions.clear();
+	m.allocas.clear();
+	m.rebuildIndexes();
+	return m;
+}
+
 bool Module::copyIndexes(const Module& from) {
+	if (from.indexesStale_) {
+		rebuildIndexes(); // the tables are equal, so are the indexes built from them
+		return true;
+	}
 	if (from.nameIndex_.size() != from.names.size() || from.signatureIndex_.size() != from.signatures.size() ||
 	    from.calleeIndex_.size() != from.callees.size() || from.pointerIndex_.size() != from.pointers.size() ||
 	    from.dataIndex_.size() != from.data.size()) {
@@ -228,6 +296,7 @@ bool Module::copyIndexes(const Module& from) {
 	calleeIndex_ = from.calleeIndex_;
 	pointerIndex_ = from.pointerIndex_;
 	dataIndex_ = from.dataIndex_;
+	indexesStale_ = false;
 	return true;
 }
 

@@ -906,7 +906,7 @@ FunctionConverter::BoolDiamond FunctionConverter::boolDiamond(const Inst& branch
 		if (!isConstRef(constant) || static_cast<TypeId>(insts_[variable[k]].type) != TypeId::Bool) {
 			return {};
 		}
-		value[k] = (pre().consts.record(constant).bits & 1) != 0;
+		value[k] = (out().consts.record(constant).bits & 1) != 0;
 		join[k] = jump.a;
 	}
 	if (join[0] != join[1] || variable[0] != variable[1] || value[0] == value[1]) {
@@ -1854,16 +1854,16 @@ Ref FunctionConverter::foldDataLoad(const Inst& ni) {
 			return NONE;
 		}
 		if (t.inst.op == static_cast<uint16_t>(Op::DataAddr)) {
-			if (t.inst.a >= pre().data.size()) {
+			if (t.inst.a >= out().data.size()) {
 				return NONE;
 			}
-			const auto& object = pre().data[t.inst.a];
+			const auto& object = out().data[t.inst.a];
 			const uint64_t size = widthOf(type) / 8;
 			if (offset > object.size || size > object.size - offset || offset % size != 0 || object.align < size) {
 				return NONE; // outside the object or not aligned: undefined, so left to run
 			}
 			uint64_t bits = 0;
-			std::memcpy(&bits, pre().dataBytes.data() + object.byteOffset + offset, size);
+			std::memcpy(&bits, out().dataBytes.data() + object.byteOffset + offset, size);
 			return make(bits, type, {});
 		}
 		if (t.inst.op == static_cast<uint16_t>(Op::Add) && t.type == TypeId::Ptr && isC(t.inst.b)) {
@@ -2663,6 +2663,8 @@ void FunctionConverter::emit() {
 		return padBlock_[pad];
 	};
 
+	// every instruction but those of the landing pads, and the argument lists of calls and branches
+	builder.reserve(next, words_.size() + 4 * static_cast<size_t>(blockCount));
 	auto signature = rec_->signature;
 	builder.beginFunction(rec_->nameId, signature, static_cast<Visibility>(rec_->visibility), Level::SSA, rec_->attrs);
 	for (const auto& a : pre().functionAllocas(f_)) {
@@ -2905,9 +2907,9 @@ void FunctionConverter::run(uint32_t function) {
 	hasExtensions_ ? emit<true>() : emit<false>();
 }
 
-} // namespace
-
-Module convert(const Module& preSSA, const ConversionOptions& options, ConversionStatistics* statistics) {
+/// `owned` is `preSSA` if its tables may be taken, else null.
+Module convertModule(const Module& preSSA, Module* owned, const ConversionOptions& options,
+                     ConversionStatistics* statistics) {
 	ConversionStatistics local;
 	auto& stats = statistics != nullptr ? *statistics : local;
 	stats = {};
@@ -2925,11 +2927,11 @@ Module convert(const Module& preSSA, const ConversionOptions& options, Conversio
 		stats.declaredFunctions = inferred.declared;
 	}
 	// the result shares the tables of the input and writes the bodies anew
-	Module out = preSSA.copyTables();
+	Module out = owned != nullptr ? owned->takeTables() : preSSA.copyTables();
 	// the per-instruction debug sections are parallel to the pre-SSA instructions: the conversion writes its own
 	out.debugInstRegions.clear();
 	out.debugInstLocations.clear();
-	out.callees = callees;
+	out.callees = std::move(callees);
 	// the signatures keep their parameter types in `extra`; the instruction lists of the pre-SSA functions do not
 	// come along
 	for (auto& sig : out.signatures) {
@@ -2939,7 +2941,7 @@ Module convert(const Module& preSSA, const ConversionOptions& options, Conversio
 	// the tables of the converter are reused by the next conversion of this thread, unless a big function made them big
 	static thread_local FunctionConverter converter;
 	constexpr size_t RetainedBytesLimit = size_t(8) << 20;
-	converter.bind(preSSA, functions, callees, out, stats, options.optimize, options.countExceptionHandling,
+	converter.bind(preSSA, functions, out.callees, out, stats, options.optimize, options.countExceptionHandling,
 	               options.useExtensionTraits);
 	try {
 		for (uint32_t f = 0; f < preSSA.functions.size(); ++f) {
@@ -2958,6 +2960,17 @@ Module convert(const Module& preSSA, const ConversionOptions& options, Conversio
 	}
 	out.rebuildIndexes();
 	return out;
+}
+
+} // namespace
+
+Module convert(const Module& preSSA, const ConversionOptions& options, ConversionStatistics* statistics) {
+	return convertModule(preSSA, nullptr, options, statistics);
+}
+
+Module convert(Module&& preSSA, const ConversionOptions& options, ConversionStatistics* statistics) {
+	// the debug sections of the input are read while the ones of the result are written
+	return convertModule(preSSA, preSSA.hasDebugData() ? nullptr : &preSSA, options, statistics);
 }
 
 } // namespace nautilus::conversion
