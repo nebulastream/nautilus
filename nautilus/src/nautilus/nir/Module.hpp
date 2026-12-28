@@ -140,6 +140,19 @@ public:
 	std::span<const AllocaRecord> functionAllocas(uint32_t f) const;
 
 private:
+	/// Whether a table of `size` records is searched instead of its index. A module of a few names, signatures and
+	/// callees never makes an index, whose nodes would cost more than everything else these tables do.
+	bool searches(size_t size) {
+		if (!indexesStale_) {
+			return false;
+		}
+		if (size <= MAX_SEARCHED) {
+			return true;
+		}
+		buildIndexes();
+		return false;
+	}
+	static constexpr size_t MAX_SEARCHED = 8;
 	void ensureIndexes() {
 		if (indexesStale_) [[unlikely]] {
 			buildIndexes();
@@ -147,7 +160,7 @@ private:
 	}
 	void buildIndexes();
 	/// The interning tables are empty and have to be made from the sections before they are used.
-	bool indexesStale_ = false;
+	bool indexesStale_ = true;
 	std::unordered_map<std::string, uint32_t> nameIndex_;
 	std::map<std::vector<uint32_t>, uint32_t> signatureIndex_;
 	std::map<std::array<uint32_t, 4>, uint32_t> calleeIndex_;

@@ -1,20 +1,29 @@
 #include "nautilus/nir/Module.hpp"
 #include "nautilus/common/Deterministic.hpp"
+#include <algorithm>
 #include <cstring>
 #include <random>
 
 namespace nautilus::nir {
 
 uint32_t Module::internName(std::string_view s) {
-	ensureIndexes();
-	auto it = nameIndex_.find(std::string(s));
-	if (it != nameIndex_.end()) {
+	const bool search = searches(names.size());
+	if (search) {
+		for (uint32_t i = 0; i < names.size(); ++i) {
+			// a module read from an image has not been verified yet
+			if (uint64_t(names[i].offset) + names[i].length <= nameBytes.size() && name(i) == s) {
+				return i;
+			}
+		}
+	} else if (auto it = nameIndex_.find(std::string(s)); it != nameIndex_.end()) {
 		return it->second;
 	}
 	auto id = static_cast<uint32_t>(names.size());
 	names.push_back(NameRecord {static_cast<uint32_t>(nameBytes.size()), static_cast<uint32_t>(s.size())});
 	nameBytes.insert(nameBytes.end(), s.begin(), s.end());
-	nameIndex_.emplace(std::string(s), id);
+	if (!search) {
+		nameIndex_.emplace(std::string(s), id);
+	}
 	return id;
 }
 
@@ -71,14 +80,24 @@ std::string Module::locationText(uint32_t location) const {
 }
 
 uint32_t Module::internSignature(TypeWord result, std::span<const TypeWord> params) {
-	ensureIndexes();
+	const bool search = searches(signatures.size());
 	std::vector<uint32_t> key;
-	key.reserve(params.size() + 1);
-	key.push_back(result);
-	key.insert(key.end(), params.begin(), params.end());
-	auto it = signatureIndex_.find(key);
-	if (it != signatureIndex_.end()) {
-		return it->second;
+	if (search) {
+		for (uint32_t i = 0; i < signatures.size(); ++i) {
+			const auto& r = signatures[i];
+			if (r.result == result && r.paramCount == params.size() &&
+			    uint64_t(r.paramTypes) + r.paramCount <= extra.size() &&
+			    std::equal(params.begin(), params.end(), extra.begin() + r.paramTypes)) {
+				return i;
+			}
+		}
+	} else {
+		key.reserve(params.size() + 1);
+		key.push_back(result);
+		key.insert(key.end(), params.begin(), params.end());
+		if (auto it = signatureIndex_.find(key); it != signatureIndex_.end()) {
+			return it->second;
+		}
 	}
 	auto id = static_cast<uint32_t>(signatures.size());
 	uint32_t offset = 0;
@@ -87,35 +106,54 @@ uint32_t Module::internSignature(TypeWord result, std::span<const TypeWord> para
 		extra.insert(extra.end(), params.begin(), params.end());
 	}
 	signatures.push_back(SignatureRecord {result, static_cast<uint32_t>(params.size()), offset});
-	signatureIndex_.emplace(std::move(key), id);
+	if (!search) {
+		signatureIndex_.emplace(std::move(key), id);
+	}
 	return id;
 }
 
 uint32_t Module::internCallee(const CalleeRecord& r) {
-	ensureIndexes();
+	const bool search = searches(callees.size());
 	std::array<uint32_t, 4> key {r.kind, r.target, r.signature, r.attrs};
-	auto it = calleeIndex_.find(key);
-	if (it != calleeIndex_.end()) {
+	if (search) {
+		for (uint32_t i = 0; i < callees.size(); ++i) {
+			const auto& c = callees[i];
+			if (c.target == r.target && c.kind == r.kind && c.signature == r.signature && c.attrs == r.attrs) {
+				return i;
+			}
+		}
+	} else if (auto it = calleeIndex_.find(key); it != calleeIndex_.end()) {
 		return it->second;
 	}
 	auto id = static_cast<uint32_t>(callees.size());
 	callees.push_back(r);
-	calleeIndex_.emplace(key, id);
+	if (!search) {
+		calleeIndex_.emplace(key, id);
+	}
 	return id;
 }
 
 uint32_t Module::internPointer(const PointerRecord& r) {
-	ensureIndexes();
+	const bool search = searches(pointers.size());
 	std::array<uint64_t, 4> key {static_cast<uint64_t>(r.kind) | (static_cast<uint64_t>(r.mode) << 8) |
 	                                 (static_cast<uint64_t>(r.provenance) << 16),
 	                             r.nameId, r.address, r.reserved};
-	auto it = pointerIndex_.find(key);
-	if (it != pointerIndex_.end()) {
+	if (search) {
+		for (uint32_t i = 0; i < pointers.size(); ++i) {
+			const auto& p = pointers[i];
+			if (p.address == r.address && p.kind == r.kind && p.mode == r.mode && p.provenance == r.provenance &&
+			    p.nameId == r.nameId && p.reserved == r.reserved) {
+				return i;
+			}
+		}
+	} else if (auto it = pointerIndex_.find(key); it != pointerIndex_.end()) {
 		return it->second;
 	}
 	auto id = static_cast<uint32_t>(pointers.size());
 	pointers.push_back(r);
-	pointerIndex_.emplace(key, id);
+	if (!search) {
+		pointerIndex_.emplace(key, id);
+	}
 	return id;
 }
 
