@@ -346,7 +346,7 @@ result like an image:
 
 <!-- example: given engine::CompiledModule& compiled, engine::NautilusEngine& engine, RuntimeBindings& bindings -->
 ```cpp
-auto artifact = nautilus::saveArtifact(compiled, {"generic"}); // code for every x86-64 CPU; the default is this CPU
+auto artifact = nautilus::saveArtifact(compiled, {"generic"}); // code for every CPU of this architecture; the default is this CPU
 auto loaded = nautilus::loadModule(engine, artifact.bytes, bindings);
 ```
 
@@ -354,7 +354,7 @@ auto loaded = nautilus::loadModule(engine, artifact.bytes, bindings);
   backend of the engine is `mlir`. Then nothing is compiled, and the module starts at tier 1
   (`artifact.payload=1` in the statistics). Otherwise the image is compiled and `cache.payloadRejected` says why.
 * **When there is none:** `artifact.ineligibleReason` says why. A payload needs a portable module (see below), Linux on
-  x86-64, a module compiled without `mlir.inline_invoke_calls`, and no operation of a plugin that `mlir` reaches
+  x86-64 or AArch64, a module compiled without `mlir.inline_invoke_calls`, and no operation of a plugin that `mlir` reaches
   through its fallback only (`extension.legalized`).
 * **An artifact is executable input.** The checksum finds damage, not manipulation. Load only files that you would also
   load as a shared library.

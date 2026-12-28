@@ -59,7 +59,7 @@ more than the address: the `inlining` plugin inlines a function, so the hash of 
 
 Both persistent levels store an artifact: the module image, and the native code once there is any. The code is used only
 by the build that made it, on a CPU that has the features it was compiled for. Otherwise the image is compiled again,
-which still saves tracing. Native code is stored on Linux x86-64 only; elsewhere the levels hold images.
+which still saves tracing. Native code is stored on Linux only (x86-64 and AArch64); elsewhere the levels hold images.
 
 ### Code for other builds
 

@@ -184,9 +184,9 @@ void runStages(const ProgramStages& stages) {
 #ifdef ENABLE_TRACING
 namespace {
 
-// native payloads are ELF x86-64 only (07 §2.1)
+// native payloads are ELF only (07 §2.1)
 constexpr bool HAS_PAYLOADS =
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
     true;
 #else
     false;

@@ -25,7 +25,7 @@ PROGRAM_TEST("expression-tests/addFive", addFive) {
 | `evaluator` | the body, on the reference evaluator of NIR (`common/NirEval.hpp`) |
 | `mlir`, `cpp`, `tbc`, `tbc-jit`, `asmjit` | the body, on each backend of the build, with every dump written and the IR verified after every pass |
 | `image` | the body, on the module that `loadModule` makes of what `saveModule` wrote, on another engine; saving it again gives the same bytes |
-| `artifact` | where the build has native payloads (`mlir` on Linux x86-64): the body, on what `loadModule` makes of what `saveArtifact` wrote; a payload has to be linked, not compiled again |
+| `artifact` | where the build has native payloads (`mlir` on Linux): the body, on what `loadModule` makes of what `saveArtifact` wrote; a payload has to be linked, not compiled again |
 | `llvm-ir` | with `-DENABLE_LLVM_IR_TEST=ON`: the LLVM IR is `data/<category>/llvm-ir/<name>.ll`, if there is such a file; `<name>.no-intrinsics.ll` is the one with `mlir.enableIntrinsics=false` |
 
 A bug that is in one backend fails one section, and a bug in the tracer fails all but `interpreter`: the first failing

@@ -212,7 +212,7 @@ TEST_CASE("Inlining disabled path still executes correctly", "[inlining][unit]")
 	REQUIRE(f(1, 2) == 3);
 }
 
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 // Code with inlined calls is saved as a native payload (07-serialization.md §2.1): what the inlined functions refer to
 // is found by the name it was registered with, and the hash of the bitcode is in the payload.
 TEST_CASE("A module with inlined calls is saved with its native code", "[inlining][payload]") {

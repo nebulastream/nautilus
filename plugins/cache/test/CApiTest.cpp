@@ -68,7 +68,7 @@ TEST_CASE("cache C API: another engine finds the native code in the directory", 
 		CHECK(scale(compileScale(engine, 3), 5) == 15);
 		const auto counters = countersOf(engine);
 		CHECK(counters.store_failures == 0);
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 		CHECK(counters.payloads_stored == stored);
 		CHECK(counters.directory_hits == 1 - stored);
 #else

@@ -36,7 +36,7 @@
 - Explicit control flow: `If`, `While`, `For` (`nautilus/control_flow.hpp`).
 - Named modules that import functions of other modules, and inlining across modules.
 - Saving, inspecting and loading compiled modules (`nautilus/ModuleImage.hpp`), portable pointers and runtime bindings.
-- Artifacts with native code (`saveArtifact`), on Linux x86-64.
+- Artifacts with native code (`saveArtifact`), on Linux x86-64 and AArch64.
 - The cache plugin (`ENABLE_CACHE_PLUGIN`): compiled modules are reused in memory and between processes.
 - Declared effects of callees (`invoke<no_throw, pure, …>`), and `engine.checkDeclarations` to test them.
 - Constant data objects (`constData`).

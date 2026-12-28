@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <llvm/ADT/StringSet.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/ExecutionEngine/Orc/CompileUtils.h>
 #include <llvm/IR/Constants.h>
@@ -32,6 +33,7 @@
 #include <llvm/Support/Error.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/xxhash.h>
+#include <llvm/TargetParser/AArch64TargetParser.h>
 #include <llvm/TargetParser/Host.h>
 #include <map>
 #include <mlir/Target/LLVMIR/Export.h>
@@ -45,30 +47,69 @@ constexpr const char* BACKEND = "mlir";
 constexpr auto CODEGEN_LEVEL = llvm::CodeGenOptLevel::Aggressive;
 
 constexpr bool platformHasPayloads() {
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 	return true;
 #else
 	return false;
 #endif
 }
 
-/// The instruction-set features the host has, as LLVM names them. Host detection knows every feature that makes code
-/// fault on a CPU without it; what a target machine enables beyond them is tuning.
-const llvm::StringMap<bool>& hostFeatures() {
+#if defined(__aarch64__)
+/// Whether code that uses the feature `name` faults on a CPU without it. The other features of a target machine are
+/// tuning. Linux reports only some of the extensions of an AArch64 CPU, and LLVM derives the others from its name, so
+/// what counts here is LLVM's list of extensions, and the versions of the architecture (`v8.2a`), which stand for
+/// several.
+bool isInstructionSetFeature(llvm::StringRef name) {
+	static const llvm::StringSet<> extensions = [] {
+		llvm::StringSet<> names;
+		for (const auto& extension : llvm::AArch64::Extensions) {
+			names.insert(extension.PosTargetFeature.ltrim('+'));
+		}
+		return names;
+	}();
+	return extensions.contains(name) || name.starts_with("v8") || name.starts_with("v9");
+}
+#else
+/// Whether code that uses the feature `name` faults on a CPU without it. Host detection knows every such feature; what
+/// a target machine enables beyond them is tuning.
+bool isInstructionSetFeature(llvm::StringRef name) {
 	static const llvm::StringMap<bool> features = llvm::sys::getHostCPUFeatures();
-	return features;
+	return features.contains(name);
+}
+#endif
+
+/// The instruction-set features `machine` compiles for.
+std::set<std::string> enabledFeatures(const llvm::TargetMachine& machine) {
+	std::set<std::string> enabled;
+	for (const auto& feature : machine.getMCSubtargetInfo()->getEnabledProcessorFeatures()) {
+		if (isInstructionSetFeature(feature.Key)) {
+			enabled.insert(feature.Key);
+		}
+	}
+	return enabled;
+}
+
+/// Whether the host has the instruction-set feature `name`, as LLVM names it.
+bool hostHasFeature(const std::string& name) {
+#if defined(__aarch64__)
+	// what LLVM compiles for on this host, and the baseline that it assumes of every CPU
+	static const std::set<std::string> features = [] {
+		auto& state = MLIRThreadState::current();
+		auto all = enabledFeatures(state.targetMachineFor("host", CODEGEN_LEVEL, /*relocatable=*/true));
+		all.merge(enabledFeatures(state.targetMachineFor("generic", CODEGEN_LEVEL, /*relocatable=*/true)));
+		return all;
+	}();
+	return features.contains(name);
+#else
+	static const llvm::StringMap<bool> features = llvm::sys::getHostCPUFeatures();
+	return features.lookup(name);
+#endif
 }
 
 /// The instruction-set features `machine` compiles for, sorted: `+avx2,+fma,...`.
 std::string featuresOf(const llvm::TargetMachine& machine) {
-	std::set<std::string> enabled;
-	for (const auto& feature : machine.getMCSubtargetInfo()->getEnabledProcessorFeatures()) {
-		if (hostFeatures().contains(feature.Key)) {
-			enabled.insert(feature.Key);
-		}
-	}
 	std::string text;
-	for (const auto& name : enabled) {
+	for (const auto& name : enabledFeatures(machine)) {
 		text += (text.empty() ? "+" : ",+") + name;
 	}
 	return text;
@@ -82,8 +123,7 @@ std::string missingFeature(const std::string& features) {
 		const auto entry = features.substr(begin, end - begin);
 		begin = end + 1;
 		if (entry.starts_with('+')) {
-			const auto known = hostFeatures().find(entry.substr(1));
-			if (known == hostFeatures().end() || !known->second) {
+			if (!hostHasFeature(entry.substr(1))) {
 				return entry.substr(1);
 			}
 		} else if (!entry.starts_with('-')) {

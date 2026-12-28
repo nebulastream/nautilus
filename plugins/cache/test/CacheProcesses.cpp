@@ -98,7 +98,7 @@ int run(const std::string& directory, bool warm) {
 		if (destroyed != 2) {
 			return fail("'" + backend + "' did not run the destructor when an exception passed");
 		}
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 		if (warm && (backend.empty() || backend == "mlir") && !compiled.getStatistics()->contains("artifact.payload")) {
 			return fail("'" + backend + "' compiled instead of using the stored code:\n" +
 			            compiled.getStatistics()->toString());

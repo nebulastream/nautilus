@@ -21,7 +21,7 @@
 //                 compiled by each backend that is built, with the IR verified after every pass and every dump written
 //   image         compiled, saved with saveModule and loaded on another engine: the body runs on what was loaded, and
 //                 saving that again gives the same bytes
-//   artifact      (builds with native payloads: mlir on Linux x86-64) the same with saveArtifact, loaded on mlir: if
+//   artifact      (builds with native payloads: mlir on Linux) the same with saveArtifact, loaded on mlir: if
 //   the
 //                 artifact has a payload, the body runs on its native code, which was linked and not compiled
 //   llvm-ir       (does not run the body; with ENABLE_LLVM_IR_TEST) the LLVM IR is the one in

@@ -51,7 +51,7 @@ std::vector<std::string> backends() {
 }
 
 constexpr bool HAS_PAYLOADS =
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
     true;
 #else
     false;
@@ -1043,7 +1043,7 @@ TEST_CASE("Storage failures never fail a compile", "[cache][storage]") {
 
 // ---- payloads and L2 -----------------------------------------------------------------------------------------------
 
-#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && defined(__x86_64__)
+#if defined(ENABLE_MLIR_BACKEND) && defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 
 TEST_CASE("L2: a structurally equal module under another key has its code", "[cache][l2]") {
 	const TemporaryDirectory directory;
