@@ -526,11 +526,19 @@ std::string MLIRNirBackend::payloadTarget(const engine::Options& options) const 
 	if (!platformHasPayloads()) {
 		return {};
 	}
-	const auto& machine = MLIRThreadState::current().targetMachineFor(
-	    options.getOptionOrDefault<std::string>("engine.mlir.targetCpu", "host"), CODEGEN_LEVEL, /*relocatable=*/true);
-	return std::string(LLVM_VERSION_STRING) + "\n" + machine.getTargetTriple().str() + "\n" +
-	       machine.createDataLayout().getStringRepresentation() + "\n" + machine.getTargetCPU().str() + "\n" +
-	       featuresOf(machine);
+	// A cache asks for every module that it looks up, and the text of a CPU never changes. Per thread, as the machines.
+	const auto cpu = options.getOptionOrDefault<std::string>("engine.mlir.targetCpu", "host");
+	static thread_local std::map<std::string, std::string> texts;
+	auto text = texts.find(cpu);
+	if (text == texts.end()) {
+		const auto& machine = MLIRThreadState::current().targetMachineFor(cpu, CODEGEN_LEVEL, /*relocatable=*/true);
+		text = texts
+		           .emplace(cpu, std::string(LLVM_VERSION_STRING) + "\n" + machine.getTargetTriple().str() + "\n" +
+		                             machine.createDataLayout().getStringRepresentation() + "\n" +
+		                             machine.getTargetCPU().str() + "\n" + featuresOf(machine))
+		           .first;
+	}
+	return text->second;
 }
 
 nirbackend::LoadedPayload MLIRNirBackend::loadPayload(const std::shared_ptr<const nir::Module>& module,
