@@ -1334,7 +1334,13 @@ uint32_t NirTracer::internalCallee(uint32_t functionIndex) {
 
 uint32_t NirTracer::cleanupList() {
 	auto& module = state->trace.module();
+	if (activeDestructors.empty()) {
+		// nearly every call: nothing to destroy, and no list to put together on the heap
+		constexpr uint32_t none[] = {0};
+		return module.addExtra(none);
+	}
 	std::vector<uint32_t> list;
+	list.reserve(1 + 2 * activeDestructors.size());
 	list.push_back(static_cast<uint32_t>(activeDestructors.size()));
 	// destruction order (13 §3.4): the reverse of the order the objects were registered in
 	for (auto it = activeDestructors.rbegin(); it != activeDestructors.rend(); ++it) {
