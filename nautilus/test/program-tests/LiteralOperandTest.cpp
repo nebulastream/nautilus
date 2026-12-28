@@ -585,7 +585,10 @@ val<bool> literalOfComparison(val<int64_t> x, val<bool> small) {
 val<int32_t> literalInLoop(val<int32_t> n) {
 	val<int32_t> sum = 0;
 	for (val<int32_t> i = 0; i < n; i = i + 1) {
-		sum = sum * 3 + (i % 2 == 0 ? 5 : 11);
+		// a statement of its own: in `sum * 3 + (... ? 5 : 11)` the compiler may evaluate the literal first, and then
+		// the paths merge at the multiplication, before the operation that has the literal
+		val<int32_t> tripled = sum * 3;
+		sum = tripled + (i % 2 == 0 ? 5 : 11);
 		sum = sum ^ (sum > 1000 ? 0x55 : 0x2a);
 	}
 	return sum;
