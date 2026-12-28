@@ -308,7 +308,7 @@ void For(InitFn&& init, CondFn&& cond, StepFn&& step, BodyFn&& body, const LoopA
  * The attributes go to the innermost loop of the compiled function that the call is in. Call it first in the body: a
  * place from which every path leaves the loop, such as in front of a `break`, belongs to the loop around it. Inside
  * the body of a `While` or `For` it adds to the attributes of that loop, and where two calls speak about one loop,
- * the later one decides what both say. Outside a loop the call says nothing, and a loop over plain C++ values is
+ * the later one decides what both say. Outside a loop the call says nothing, and a loop over a `static_val` is
  * no loop of the compiled function: tracing unrolls it.
  *
  * Like the attributes of an explicit loop it changes nothing that is computed, and without tracing it does nothing.

@@ -778,7 +778,8 @@ int64_t nativeAnnotatedLoopWithExitsRef(int64_t n) {
 }
 
 /// A call in front of a `break` is on a path that leaves the inner loop: it speaks about the loop around it. A call in
-/// a loop over plain C++ values speaks about the loop of `val`s around that, and calls outside every loop say nothing.
+/// a loop over a `static_val`, which tracing unrolls, speaks about the loop of `val`s around that, and calls outside
+/// every loop say nothing.
 val<int64_t> nativeAnnotatedPlaces(val<int64_t> n) {
 	val<int64_t> sum = 0;
 	annotateLoop(HINTED);
@@ -790,9 +791,9 @@ val<int64_t> nativeAnnotatedPlaces(val<int64_t> n) {
 			}
 			sum = sum + j;
 		}
-		for (int k = 0; k < 2; ++k) {
+		for (static_val<int> k = 0; k < 2; ++k) {
 			annotateLoop({.noOverlap = true});
-			sum = sum + k;
+			sum = sum + static_cast<int>(k);
 		}
 	}
 	annotateLoop(SCALAR);

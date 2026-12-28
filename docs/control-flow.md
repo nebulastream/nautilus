@@ -247,8 +247,8 @@ compiled function that the call is in, so where the call stands matters:
 
 - Call it first in the body. A place from which every path leaves the loop, such as in front of a `break` or a
   `return`, is not part of that loop: a call there speaks about the loop around it, or about none.
-- A loop over plain C++ values (`for (int k = 0; k < 4; ++k)`) is unrolled while it is traced and is no loop of the
-  compiled function. A call in it speaks about the loop of `val`s around it.
+- A loop over a `static_val` (`for (static_val<int> k = 0; k < 4; ++k)`) is unrolled while it is traced and is no loop
+  of the compiled function. A call in it speaks about the loop of `val`s around it.
 - In the body of a `For` or `While` the call adds to the attributes of that loop. Where two speak about one loop, the
   later one decides `vectorize` and `unroll` if it gives them, and a promise stays once it is made.
 - Outside every loop the call says nothing, as it does in a function that runs without being compiled.
