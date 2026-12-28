@@ -11,6 +11,7 @@
 #include "nautilus/compiler/backends/CompilationBackend.hpp"
 #include "nautilus/config.hpp"
 #include "nautilus/nir/Artifact.hpp"
+#include "nautilus/persist/Persistence.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/val_std.hpp"
 #include <array>
@@ -1201,6 +1202,75 @@ TEST_CASE("Relink: modules that differ only in raw addresses share their code wi
 	}
 }
 
+TEST_CASE("Relink: the modules that are linked from one piece of code share its bytes", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 3> values {1, 2, 3};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	(void) cached.compile("", reads(&values[0]));
+	auto b = cached.compile("", reads(&values[1]));
+	auto c = cached.compile("", reads(&values[2]));
+	const auto codeOf = [](const CompiledModule& module) {
+		return module.getState()->persistence->artifact;
+	};
+	REQUIRE(codeOf(b) != nullptr);
+	CHECK(codeOf(b) == codeOf(c));
+	CHECK(codeOf(b)->image.empty());
+	CHECK(b.getExecutable() != c.getExecutable()); // the machine code is linked for each
+	// the modules keep the bytes when the cache drops them
+	cache::clearMemory(cached.engine.getCompiler());
+	CHECK(codeOf(b)->payloads.size() == 1);
+	CHECK(call(b, 10) == 12);
+	CHECK(call(c, 10) == 13);
+}
+
+TEST_CASE("Relink: with a directory the code is found in memory first, and by other engines", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	const TemporaryDirectory directory;
+	std::array<int64_t, 4> values {1, 2, 3, 4};
+	auto options = optionsFor("mlir", directory.path());
+	options.setOption("engine.cache.relink", true);
+	{
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		CHECK(cache::waitForStores(cached.engine.getCompiler()));
+		const auto entries = entriesOf(directory.path(), "l2-");
+		REQUIRE(entries.size() == 1);
+		// the directory may lose the entry at any time
+		fs::remove(entries.front());
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "L2");
+		CHECK(call(b, 10) == 12);
+		CHECK(cached.counters().payloadsStored == 1);
+		// and what was only in memory is not written again
+		CHECK(cache::waitForStores(cached.engine.getCompiler()));
+		CHECK(entriesOf(directory.path(), "l2-").empty());
+	}
+	{
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		CHECK(cached.counters().payloadsStored == 1);
+	}
+	// another engine reads the entry once, and links the next modules from its memory
+	CachedEngine other(options);
+	auto c = other.compile("", reads(&values[2]));
+	CHECK(statistic(c, "cache.level") == "L2");
+	for (const auto& entry : entriesOf(directory.path(), "l2-")) {
+		fs::remove(entry);
+	}
+	auto d = other.compile("", reads(&values[3]));
+	CHECK(statistic(d, "cache.level") == "L2");
+	CHECK(call(c, 10) == 13);
+	CHECK(call(d, 10) == 14);
+	CHECK(other.counters().payloadsStored == 0);
+	CHECK(other.counters().payloadsUsed == 2);
+}
+
 TEST_CASE("Relink: which raw addresses are equal counts in memory too", "[cache][relink]") {
 	if (!HAS_PAYLOADS) {
 		return;
@@ -1261,6 +1331,32 @@ TEST_CASE("Relink: the code in memory is bounded and can be cleared", "[cache][r
 		auto b = cached.compile("", reads(&values[1]));
 		CHECK(statistic(b, "cache.level") == "miss");
 		CHECK(call(b, 10) == 12);
+	}
+	SECTION("one entry") {
+		options.setOption("engine.cache.memoryEntries", 1);
+		CachedEngine cached(options);
+		const auto negated = [](const int64_t* value) -> Function {
+			return [value](val<int64_t> x) -> val<int64_t> {
+				return *val<const int64_t*>(value) - x;
+			};
+		};
+		(void) cached.compile("", reads(&values[0]));
+		CHECK(statistic(cached.compile("", reads(&values[1])), "cache.level") == "L2");
+		const auto before = cached.counters().memoryEvictions;
+		(void) cached.compile("", negated(&values[0])); // the code of another shape takes the place
+		CHECK(cached.counters().memoryEvictions > before);
+		auto c = cached.compile("", reads(&values[2]));
+		CHECK(statistic(c, "cache.level") == "miss");
+		CHECK(call(c, 10) == 13);
+	}
+	SECTION("code that is larger than the bound is not kept, and what is there stays") {
+		options.setOption("engine.cache.memoryBytes", 1024);
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "miss");
+		CHECK(call(b, 10) == 12);
+		CHECK(cached.counters().memoryEvictions == 0);
 	}
 }
 
