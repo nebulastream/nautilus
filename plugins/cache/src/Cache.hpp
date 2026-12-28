@@ -54,6 +54,11 @@ public:
 		if (const auto it = index_.find(key); it != index_.end()) {
 			drop(it->second, dropped);
 		}
+		if (bytes > maxBytes_) {
+			// it would push out every other entry, and then go itself
+			dropped.push_back({key, std::move(value), bytes});
+			return 0;
+		}
 		entries_.push_front({key, std::move(value), bytes});
 		index_.emplace(key, entries_.begin());
 		bytes_ += bytes;
@@ -83,7 +88,8 @@ private:
 	uint64_t bytes_ = 0;
 };
 
-/// The caches of one compiler: L0 in memory, L1 and L2 in a directory (docs/plans/nautilus-0.4/08-caching.md).
+/// The caches of one compiler: L0 in memory, L1 and L2 in a directory and in memory
+/// (docs/plans/nautilus-0.4/08-caching.md).
 class Cache : public compiler::ModuleCache, public std::enable_shared_from_this<Cache> {
 public:
 	explicit Cache(const engine::Options& options);
@@ -115,6 +121,17 @@ private:
 		std::chrono::steady_clock::time_point noted;
 	};
 
+	/// The native code of a shape in memory (`engine.cache.relink`): what an L2 entry holds. It is of this build, which
+	/// is checked before it is kept.
+	struct KeptCode {
+		/// The image of the shape. The name of an entry is only a hash of it, so a request compares the images.
+		std::shared_ptr<const std::vector<uint8_t>> image;
+		/// The payload, without the image. The modules that are linked from it share these bytes.
+		std::shared_ptr<const nir::Artifact> code;
+		/// When its entry in the directory was last marked as used.
+		std::chrono::steady_clock::time_point noted;
+	};
+
 	/// The options of a module; most modules of an engine have the same.
 	[[nodiscard]] std::shared_ptr<const OptionsKey> optionsKeyOf(const engine::ModuleOptions& options);
 
@@ -129,17 +146,28 @@ private:
 	[[nodiscard]] bool enter(const std::string& key);
 	void leave(const std::string& key);
 
-	/// True if there is a place for native code that is linked again for every module of its shape (L2): the
-	/// directory, or the memory of this engine (`engine.cache.relink`).
-	[[nodiscard]] bool storesCode() const {
-		return storage_ != nullptr || codes_.has_value();
+	/// True if the native code of L2 is kept in the memory of this engine (`engine.cache.relink`).
+	[[nodiscard]] bool keepsCode() const {
+		return codes_.has_value();
 	}
-	/// What the entry @p name holds or will hold.
-	[[nodiscard]] StoreStatus readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact);
-	/// Queues @p artifact for the entry @p name. False if it cannot be stored, which also counts as a failure.
+	/// True if there is a place for native code that is linked again for every module of its shape (L2): the
+	/// directory, or the memory of this engine.
+	[[nodiscard]] bool storesCode() const {
+		return storage_ != nullptr || keepsCode();
+	}
+	/// What the entry @p name of the directory holds or will hold.
+	[[nodiscard]] StoreStatus readArtifact(const std::string& name, std::optional<nir::Artifact>& artifact) const;
+	/// Queues @p artifact for the entry @p name of the directory. False if it cannot be stored, which also counts as a
+	/// failure.
 	bool storeArtifact(const std::string& name, nir::Artifact artifact);
-	/// Keeps the artifact of an L2 entry in memory, if `engine.cache.relink` asks for it.
-	void keepCode(const std::string& name, std::shared_ptr<const nir::Artifact> artifact);
+
+	/// The code that is kept in memory for the L2 entry @p name. Marks the entry of the directory as used now and then:
+	/// the code that is found here is never read from there.
+	[[nodiscard]] std::optional<KeptCode> findCode(const std::string& name);
+	/// Keeps @p code, the artifact of the L2 entry @p name without its image @p image, if the engine keeps code. The
+	/// caller has checked that this build may run it.
+	void keepCode(const std::string& name, const std::vector<uint8_t>& image,
+	              std::shared_ptr<const nir::Artifact> code);
 
 	void count(uint64_t Counters::* counter);
 
@@ -151,7 +179,7 @@ private:
 	mutable std::mutex mutex_;
 	std::optional<LruMap<State>> entries_;                                             // L0
 	std::optional<LruMap<KnownModule>> known_;                                         // L1
-	std::optional<LruMap<std::shared_ptr<const nir::Artifact>>> codes_;                // L2, if it is kept in memory
+	std::optional<LruMap<KeptCode>> codes_;                                            // L2, if it is kept in memory
 	std::list<std::pair<std::string, std::shared_ptr<const OptionsKey>>> optionsKeys_; // the last few, latest first
 	Counters counters_;
 
