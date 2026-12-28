@@ -71,6 +71,10 @@ TEST_CASE("changing the program changes the hash", "[nir][hash]") {
 	REQUIRE(hashOf(parseOk(replace(program, "add %1", "sub %1"))) != base);
 	REQUIRE(hashOf(parseOk(replace(program, "\"ext_a\"", "\"ext_b\""))) != base);
 	REQUIRE(hashOf(parseOk(replace(program, "@f", "@g"))) != base); // the name of an exported function is the interface
+	// the attributes of a loop are a promise or a wish of its author, which the code that is cached depends on
+	const auto attributed = hashOf(parseOk(replace(program, "^b0(%0: i64):", "^b0(%0: i64) loop(nooverlap):")));
+	REQUIRE(attributed != base);
+	REQUIRE(hashOf(parseOk(replace(program, "^b0(%0: i64):", "^b0(%0: i64) loop(vectorize):"))) != attributed);
 }
 
 TEST_CASE("options enter the hash only when they affect code", "[nir][hash]") {

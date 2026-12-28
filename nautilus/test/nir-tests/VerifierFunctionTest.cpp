@@ -54,7 +54,23 @@ TEST_CASE("NIR-V004 reserved bits", "[nir][verifier]") {
 	negative(DiagCode::V004, [](Module& m) { inst(m, Op::Add).flags = 1; });
 	negative(DiagCode::V004, [](Module& m) { inst(m, Op::Shr).flags = 2; });
 	negative(DiagCode::V004, [](Module& m) { m.blocks[0].flags = 4; });
-	negative(DiagCode::V004, [](Module& m) { m.blocks[0].pad = 1; });
+	// the loop attributes of 13 §4.3.1: a reserved bit, the reserved value of the two `vectorize` bits
+	negative(DiagCode::V004, [](Module& m) { m.blocks[0].loop = 8; });
+	negative(DiagCode::V004, [](Module& m) { m.blocks[0].loop = LOOP_VECTORIZE | LOOP_NO_VECTORIZE; });
+	negative(DiagCode::V004, [](Module& m) {
+		const auto pad = std::find_if(m.blocks.begin(), m.blocks.end(),
+		                              [](const BlockRecord& b) { return (b.flags & BLOCK_LANDING_PAD) != 0; });
+		REQUIRE(pad != m.blocks.end());
+		pad->loop = LOOP_NO_OVERLAP;
+	});
+	// every attribute at once is valid, on a block of either level and whether or not a back edge enters it
+	auto m = test::validModule();
+	for (auto& block : m.blocks) {
+		if ((block.flags & BLOCK_LANDING_PAD) == 0) {
+			block.loop = LOOP_VECTORIZE | LOOP_NO_OVERLAP | (65535u << LOOP_UNROLL_SHIFT);
+		}
+	}
+	REQUIRE(verify(m).empty());
 	negative(DiagCode::V004, [](Module& m) { inst(m, Op::Resume).a = 1; });
 }
 

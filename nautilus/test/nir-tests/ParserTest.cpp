@@ -224,6 +224,30 @@ TEST_CASE("NIR-P002 syntax errors", "[nir][parser]") {
 	REQUIRE(errorOf("nir 1.0\nfunc @f : () -> void {\n^b0:\n  %0 = ret\n}\n") == DiagCode::P002);
 }
 
+TEST_CASE("the loop attributes of a block label", "[nir][parser]") {
+	const auto withLabel = [](const std::string& attributes) {
+		return "nir 1.0\n\nfunc @f : () -> void {\n^b0:\n  br ^b1\n^b1" + attributes + ":\n  br ^b1\n}\n";
+	};
+	// in any order; printed in the order of the bits
+	auto r = parse(withLabel(" loop(unroll 8, nooverlap, novectorize)"));
+	REQUIRE(r.ok());
+	REQUIRE(r.module->blocks[0].loop == 0);
+	REQUIRE(r.module->blocks[1].loop == (LOOP_NO_VECTORIZE | LOOP_NO_OVERLAP | (8u << LOOP_UNROLL_SHIFT)));
+	REQUIRE(print(*r.module) == withLabel(" loop(novectorize, nooverlap, unroll 8)"));
+	for (const char* one : {" loop(vectorize)", " loop(nooverlap)", " loop(unroll 1)", " loop(unroll 65535)", ""}) {
+		auto same = parse(withLabel(one));
+		REQUIRE(same.ok());
+		REQUIRE(print(*same.module) == withLabel(one));
+	}
+	for (const char* wrong :
+	     {" loop", " loop()", " loop(fast)", " loop(unroll)", " loop(unroll 0)", " loop(unroll 65536)",
+	      " loop(vectorize, vectorize)", " loop(vectorize, novectorize)", " loop(unroll 2, unroll 2)",
+	      " loop(nooverlap,)", " loop(nooverlap", " pad loop(nooverlap)", " loop(nooverlap) pad"}) {
+		INFO(wrong);
+		REQUIRE(errorOf(withLabel(wrong)) == DiagCode::P002);
+	}
+}
+
 TEST_CASE("NIR-P003 undefined or out-of-order references", "[nir][parser]") {
 	REQUIRE(errorOf("nir 1.0\ncallee #c1 = external #p0 : () -> void") == DiagCode::P003);
 	REQUIRE(errorOf("nir 1.0\nfunc @f : () -> void {\n^b0:\n  br ^b5\n}\n") == DiagCode::P003);

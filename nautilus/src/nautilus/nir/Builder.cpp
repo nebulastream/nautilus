@@ -43,13 +43,14 @@ void Builder::closeBlock() {
 	blockOpen_ = false;
 }
 
-uint32_t Builder::beginBlock(uint16_t argCount, uint16_t flags) {
+uint32_t Builder::beginBlock(uint16_t argCount, uint16_t flags, uint32_t loop) {
 	assert(fn_ != NONE);
 	closeBlock();
 	BlockRecord b {};
 	b.first = level() == Level::SSA ? instCount() : 0;
 	b.argCount = level() == Level::SSA ? argCount : 0;
 	b.flags = flags;
+	b.loop = loop;
 	m_.blocks.push_back(b);
 	blockOpen_ = true;
 	return fn().blockCount++;
@@ -82,7 +83,7 @@ Ref Builder::emitTracked(const Inst& inst) {
 	return id;
 }
 
-Ref Builder::appendPreSSABlock(std::span<const Inst> insts) {
+Ref Builder::appendPreSSABlock(std::span<const Inst> insts, uint32_t loop) {
 	assert(fn_ != NONE && !blockOpen_ && level() == Level::PreSSA);
 	const auto first = instCount();
 	if (static_cast<uint64_t>(first) + insts.size() > static_cast<uint64_t>(MAX_VALUE_ID) + 1) {
@@ -92,6 +93,7 @@ Ref Builder::appendPreSSABlock(std::span<const Inst> insts) {
 	BlockRecord b {};
 	b.first = static_cast<uint32_t>(m_.extra.size());
 	b.count = static_cast<uint32_t>(insts.size());
+	b.loop = loop;
 	m_.blocks.push_back(b);
 	m_.extra.resize(m_.extra.size() + insts.size());
 	std::iota(m_.extra.end() - static_cast<std::ptrdiff_t>(insts.size()), m_.extra.end(), first);
@@ -112,12 +114,13 @@ Builder::PreSSAWriter::PreSSAWriter(Builder& b, size_t insts, size_t extraWords)
 	extra_ = m.extra.data();
 }
 
-void Builder::PreSSAWriter::endBlock() {
+void Builder::PreSSAWriter::endBlock(uint32_t loop) {
 	const uint32_t count = nextInst_ - blockStart_;
 	assert(nextExtra_ + count <= extraLimit_);
 	BlockRecord block {};
 	block.first = static_cast<uint32_t>(nextExtra_);
 	block.count = count;
+	block.loop = loop;
 	b_.m_.blocks.push_back(block);
 	b_.fn().blockCount++;
 	auto* const ids = extra_ + nextExtra_;

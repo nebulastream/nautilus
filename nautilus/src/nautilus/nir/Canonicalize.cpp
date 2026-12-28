@@ -311,6 +311,7 @@ private:
 			nb.count = b.count;
 			nb.argCount = b.argCount;
 			nb.flags = b.flags;
+			nb.loop = b.loop;
 			d_.blocks.push_back(nb);
 		}
 		nr.instCount = old.instCount;

@@ -30,11 +30,28 @@ struct BlockRecord {
 	uint32_t count;
 	uint16_t argCount;
 	uint16_t flags;
-	uint32_t pad;
+	uint32_t loop; ///< the attributes of the loop that the block is the header of (13 §4.3.1); 0: none
 	bool operator==(const BlockRecord&) const = default;
 };
 static_assert(sizeof(BlockRecord) == 16);
 constexpr uint16_t BLOCK_LANDING_PAD = 1;
+
+// The loop attributes of a block (13 §4.3.1).
+constexpr uint32_t LOOP_VECTORIZE_MASK = 3; ///< 0: nothing said, or one of the two values below
+constexpr uint32_t LOOP_VECTORIZE = 1;
+constexpr uint32_t LOOP_NO_VECTORIZE = 2;
+constexpr uint32_t LOOP_NO_OVERLAP = 4;
+constexpr uint32_t LOOP_UNROLL_SHIFT = 16; ///< the bits above: 0 nothing said, 1 not unrolled, n copies
+constexpr uint32_t LOOP_RESERVED = 0xFFF8;
+
+/// How often the loop asks to be unrolled: 0 nothing said, 1 not at all.
+constexpr uint32_t loopUnroll(uint32_t loop) {
+	return loop >> LOOP_UNROLL_SHIFT;
+}
+/// Whether the word is one of 13 §4.3.1: no reserved bit and no reserved value.
+constexpr bool validLoopAttributes(uint32_t loop) {
+	return (loop & LOOP_RESERVED) == 0 && (loop & LOOP_VECTORIZE_MASK) != LOOP_VECTORIZE_MASK;
+}
 
 enum class Level : uint8_t { PreSSA = 0, SSA = 1 };
 enum class Visibility : uint8_t { Internal = 0, Exported = 1 };

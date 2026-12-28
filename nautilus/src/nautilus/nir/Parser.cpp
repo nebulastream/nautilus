@@ -868,6 +868,8 @@ private:
 		}
 		if (acceptIdent("pad")) {
 			m_.blocks[idx].flags |= BLOCK_LANDING_PAD;
+		} else {
+			m_.blocks[idx].loop = parseLoopAttributes();
 		}
 		expectPunct(":");
 		while (peek().kind != Tok::Block && !isPunct("}")) {
@@ -1086,6 +1088,44 @@ private:
 			return m_.addExtra(list);
 		}
 		return NO_UNWIND;
+	}
+
+	/// `loop(…)` of a block label (13 §4.3.1), or nothing: 0.
+	uint32_t parseLoopAttributes() {
+		if (!acceptIdent("loop")) {
+			return 0;
+		}
+		uint32_t loop = 0;
+		expectPunct("(");
+		do {
+			const auto t = next();
+			uint32_t bits = 0, field = 0;
+			if (t.kind == Tok::Ident && t.text == "vectorize") {
+				bits = LOOP_VECTORIZE;
+				field = LOOP_VECTORIZE_MASK;
+			} else if (t.kind == Tok::Ident && t.text == "novectorize") {
+				bits = LOOP_NO_VECTORIZE;
+				field = LOOP_VECTORIZE_MASK;
+			} else if (t.kind == Tok::Ident && t.text == "nooverlap") {
+				bits = field = LOOP_NO_OVERLAP;
+			} else if (t.kind == Tok::Ident && t.text == "unroll") {
+				const auto count = peek();
+				const auto n = expectUInt();
+				if (n == 0 || n > 0xFFFF) {
+					fail(DiagCode::P002, count, "a loop is unrolled 1 to 65535 times");
+				}
+				bits = static_cast<uint32_t>(n) << LOOP_UNROLL_SHIFT;
+				field = 0xFFFFu << LOOP_UNROLL_SHIFT;
+			} else {
+				fail(DiagCode::P002, t, "a loop attribute is expected: vectorize, novectorize, nooverlap or unroll N");
+			}
+			if ((loop & field) != 0) {
+				fail(DiagCode::P002, t, "the loop attribute is given twice, or with its opposite");
+			}
+			loop |= bits;
+		} while (acceptPunct(","));
+		expectPunct(")");
+		return loop;
 	}
 
 	uint8_t alignCode() {
