@@ -59,7 +59,7 @@ Ref Builder::emit(Op op, TypeId type, uint8_t flags, uint32_t a, uint32_t b, uin
 	return emit(Inst {static_cast<uint16_t>(op), static_cast<uint8_t>(type), flags, a, b, c});
 }
 
-Ref Builder::emit(const Inst& inst) {
+Ref Builder::emitTracked(const Inst& inst) {
 	assert(blockOpen_ && "emit needs an open block");
 	auto id = instCount();
 	if (id > MAX_VALUE_ID) {
