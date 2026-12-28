@@ -589,8 +589,11 @@ private:
 		auto* session = engine::details::LinkSession::current();
 		image_ = persist::writeModule(
 		    persist::selfContained(*module.module, session != nullptr ? link::handleOf(*session) : nullptr), {});
-		// what a reader of the entry gets: a payload refers to the tables of this module
-		auto loaded = nir::loadImage(image_, {});
+		// What a reader of the entry gets: a payload refers to the tables of this module. An image for the directory is
+		// verified as its readers will; one that stays in this process is the module that is compiled in any case.
+		nir::LoadOptions load;
+		load.verify = cache_->storage_ != nullptr;
+		auto loaded = nir::loadImage(image_, load);
 		if (!loaded.ok()) {
 			throw std::runtime_error("the image of the module does not load: " + loaded.error->message);
 		}
