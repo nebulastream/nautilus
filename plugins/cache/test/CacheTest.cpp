@@ -13,6 +13,7 @@
 #include "nautilus/nir/Artifact.hpp"
 #include "nautilus/persist/Persistence.hpp"
 #include "nautilus/val.hpp"
+#include "nautilus/val_memcpy.hpp"
 #include "nautilus/val_std.hpp"
 #include <array>
 #include <atomic>
@@ -1225,6 +1226,57 @@ TEST_CASE("Relink: the modules that are linked from one piece of code share its 
 	CHECK(codeOf(b)->payloads.size() == 1);
 	CHECK(call(b, 10) == 12);
 	CHECK(call(c, 10) == 13);
+}
+
+TEST_CASE("Relink: a function that the backend expands needs no name", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	// The handler of memcpy is found by the address of the function. Without a name for it only this process knows
+	// which function that is.
+	static int64_t scratch = 0;
+	std::array<int64_t, 3> values {1, 2, 3};
+	const auto copies = [](const int64_t* value) -> Function {
+		return [value](val<int64_t> x) -> val<int64_t> {
+			nautilus::memcpy(val<void*>(static_cast<void*>(&scratch)),
+			                 val<const void*>(static_cast<const void*>(value)), val<size_t>(sizeof(int64_t)));
+			return *val<int64_t*>(&scratch) + x;
+		};
+	};
+	Options options;
+	options.setOption("engine.backend", std::string("mlir"));
+	SECTION("in memory its address is its name") {
+		options.setOption("engine.cache.relink", true);
+		CachedEngine cached(options);
+		auto a = cached.compile("", copies(&values[0]));
+		auto b = cached.compile("", copies(&values[1]));
+		CHECK(statistic(a, "cache.level") == "miss");
+		CHECK(statistic(b, "cache.level") == "L2");
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 12);
+	}
+	SECTION("and such code never reaches the directory") {
+		const TemporaryDirectory directory;
+		options.setOption("engine.cache.directory", directory.path());
+		{
+			options.setOption("engine.cache.relink", true);
+			CachedEngine cached(options);
+			(void) cached.compile("", copies(&values[0]));
+			auto b = cached.compile("", copies(&values[1]));
+			CHECK(statistic(b, "cache.level") == "L2");
+			CHECK(call(b, 10) == 12);
+			CHECK(cached.counters().storeFailures == 0);
+			CHECK(cache::waitForStores(cached.engine.getCompiler()));
+		}
+		CHECK(entriesOf(directory.path(), "l2-").empty());
+		// a directory alone cannot tell which function it is
+		options.setOption("engine.cache.relink", false);
+		CachedEngine other(options);
+		auto c = other.compile("", copies(&values[2]));
+		CHECK(statistic(c, "cache.level") == "miss");
+		CHECK(statistic(c, "cache.payloadIneligible") == "pointer.processLocal");
+		CHECK(call(c, 10) == 13);
+	}
 }
 
 TEST_CASE("Relink: with a directory the code is found in memory first, and by other engines", "[cache][relink]") {
