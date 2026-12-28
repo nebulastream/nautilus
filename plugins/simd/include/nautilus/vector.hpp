@@ -26,8 +26,12 @@ void SetSimdWidth(size_t widthInBytes);
 void ResetSimdWidth();
 
 /// Fixed-size aligned SIMD storage: the lanes of a vector in memory.
+///
+/// A `val<vec<T>>` has room for the widest vector, and the fallbacks access its first lanes as a vector_data of fewer.
+/// These are different types, so without may_alias the compiler could assume that such a store does not change the val:
+/// GCC dropped that of Set().
 template <typename T, size_t N>
-struct alignas(sizeof(T) * N) vector_data {
+struct [[gnu::may_alias]] alignas(sizeof(T) * N) vector_data {
 	static_assert(std::is_arithmetic_v<T>, "T must be an arithmetic type");
 	static_assert((N & (N - 1)) == 0, "N must be a power of 2");
 	static_assert(N >= 2, "N must be at least 2");
