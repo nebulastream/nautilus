@@ -107,7 +107,7 @@ void TagMap::clear(size_t keepCapacity) {
 			throw std::bad_alloc();
 		}
 		mask_ = capacity_ - 1;
-	limit_ = capacity_ / 8 * 5;
+		limit_ = capacity_ / 8 * 5;
 		epoch_ = 1;
 		return;
 	}
@@ -572,6 +572,13 @@ void FlatTrace::collapseRegionSeams() {
 	tags.clear();
 	currentBlock_ = 0;
 	cursor_ = 0;
+}
+
+uint32_t FlatTrace::recordOperationSlow(const nir::Inst& inst, const Snapshot& snapshot, Type type, uint32_t operands) {
+	const auto id = append(inst);
+	markOperation(id, &snapshot, TypedValueRef(type == Type::v ? 0 : id, type));
+	meta[id].operands = operands;
+	return id;
 }
 
 } // namespace nautilus::tracing::nirtrace

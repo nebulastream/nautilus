@@ -53,6 +53,14 @@ public:
 	}
 	/// @p key must have a tag.
 	void set(const Snapshot& key, uint32_t op);
+	/// `find` did not have @p key last, and its free slot can take it: `setFree` may set it.
+	[[nodiscard]] bool isFree(const Snapshot& key) const {
+		return freeKey_ == key && size_ < limit_ && table_[freeSlot_].epoch != epoch_;
+	}
+	void setFree(const Snapshot& key, uint32_t op) {
+		table_[freeSlot_] = {key, op, epoch_};
+		++size_;
+	}
 	/// Removes @p key (backward-shift deletion, which keeps the probe sequences of linear probing intact).
 	void erase(const Snapshot& key);
 	/// Empties the map in constant time (the entries of an earlier epoch count as free); a table that grew beyond
@@ -167,6 +175,10 @@ public:
 	/// Declares the records from `first` on one traced operation that handed `result` to the `val`, and registers
 	/// its snapshot. `snapshot` is null for an operation without one (the jumps a merge adds).
 	void markOperation(uint32_t first, const Snapshot* snapshot, TypedValueRef result);
+	/// `append` and `markOperation` for an operation that is the one record @p inst, which defines its result unless
+	/// @p type is void.
+	uint32_t recordOperation(const nir::Inst& inst, const Snapshot& snapshot, Type type, uint32_t operands);
+	uint32_t recordOperationSlow(const nir::Inst& inst, const Snapshot& snapshot, Type type, uint32_t operands);
 
 	// ---- blocks and the replay cursor -----------------------------------------------------------------------
 
@@ -376,6 +388,25 @@ inline void FlatTrace::markOperation(uint32_t first, const Snapshot* snapshot, T
 		}
 		tags.set(*snapshot, first);
 	}
+}
+
+inline uint32_t FlatTrace::recordOperation(const nir::Inst& inst, const Snapshot& snapshot, Type type,
+                                           uint32_t operands) {
+	auto& ops = blocks[currentBlock_].ops;
+	const bool tagged = snapshot.getTag() != nullptr;
+	if (recs.size() == recs.capacity() || ops.size() == ops.capacity() || openCheckpoints_ > 0 ||
+	    (tagged && !tags.isFree(snapshot))) [[unlikely]] {
+		return recordOperationSlow(inst, snapshot, type, operands);
+	}
+	const auto id = static_cast<uint32_t>(recs.size());
+	recs.push_back(inst);
+	meta.push_back(RecordMeta {type == Type::v ? 0 : id, type, RecGroup, currentBlock_, operands});
+	cursor_ = static_cast<uint32_t>(ops.size());
+	ops.push_back_unchecked(id);
+	if (tagged) {
+		tags.setFree(snapshot, id);
+	}
+	return id;
 }
 
 } // namespace nautilus::tracing::nirtrace

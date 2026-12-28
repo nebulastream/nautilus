@@ -139,7 +139,7 @@ public:
 	 * The inline fast path of a value's release: the caller falls back to the tracer's own logic on false.
 	 */
 	inline bool tryDecrement(uint32_t id) noexcept {
-		if (id >= counts.size() || counts[id] == 0) {
+		if (id >= top || counts[id] == 0) {
 			return false;
 		}
 		alive_hash -= mix(id);
@@ -192,7 +192,7 @@ public:
 	 * @brief Returns whether @p id currently has a non-zero reference count.
 	 */
 	inline bool isAlive(uint32_t id) const noexcept {
-		return id < counts.size() && counts[id] != 0;
+		return id < top && counts[id] != 0;
 	}
 
 	/**

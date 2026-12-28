@@ -78,6 +78,10 @@ public:
 		if (size_ == capacity_) [[unlikely]] {
 			grow(size_ + 1);
 		}
+		push_back_unchecked(id);
+	}
+	/// The list must have room for it.
+	void push_back_unchecked(uint32_t id) {
 		begin()[size_++] = id;
 	}
 	void pop_back() {

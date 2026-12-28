@@ -143,7 +143,7 @@ private:
 	TypedValueRef& follow();
 	/// The same, and compares @p operands (a function that returns their hash) with the recorded ones after a merge.
 	template <typename Operands>
-	TypedValueRef& follow(Operands&& operands);
+	__attribute__((always_inline)) inline TypedValueRef& follow(Operands&& operands);
 	/// Fails (NAUT-T006) if @p operation was recorded with other operands than those with the hash @p operands: the
 	/// merge would drop the ones of this path.
 	void checkOperands(uint32_t operation, uint32_t operands);
@@ -160,7 +160,8 @@ private:
 	std::optional<bool> followBranch(const Snapshot& tag);
 	/// @p operands returns the hash of the operands (`checkOperands`).
 	template <typename Operands, typename OnCreation>
-	TypedValueRef& traceOperation(Operands&& operands, OnCreation&& onCreation, const OperandConstants& constants = {});
+	__attribute__((always_inline)) inline TypedValueRef& traceOperation(Operands&& operands, OnCreation&& onCreation,
+	                                                                    const OperandConstants& constants = {});
 	/// The snapshot of the operation being recorded: a frame walk and a hash of the static and alive values. An
 	/// optimistic scope (explicit constructs, 01 §5.2) records its operations without one, which is a snapshot with no
 	/// tag; @p force takes it anyway, for the constructs and regions that are memo keys.
@@ -213,6 +214,13 @@ private:
 	NirTracer& acquireChildScope();
 	std::string describeCurrentFunction() const;
 
+	/// The instruction of a binary operation; records the conversion it needs of an operand before.
+	::nautilus::nir::Inst binaryInst(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
+	/// The binary operations that need more than their instruction.
+	::nautilus::nir::Inst specialBinaryInst(Op op, Type resultType, TypedValueRef left, TypedValueRef right);
+	/// Records an operation that is the one instruction @p inst, which defines its result unless @p type is void.
+	/// @p operands is what `checkOperands` compares, 0 if it is set elsewhere or not known.
+	TypedValueRef& record(const Snapshot& tag, const ::nautilus::nir::Inst& inst, Type type, uint32_t operands = 0);
 	/// Records the operations of the traced operations; each is a group of records handed to `FlatTrace`.
 	TypedValueRef& finish(uint32_t first, const Snapshot& tag, TypedValueRef result);
 	TypedValueRef& finish(uint32_t first, const Snapshot& tag, uint32_t resultRecord, Type resultType);
@@ -220,8 +228,6 @@ private:
 	                          uint32_t b = 0, uint32_t c = 0);
 	::nautilus::nir::Ref emitCast(::nautilus::nir::Ref value, uint8_t kind, ::nautilus::nir::TypeId to);
 	::nautilus::nir::Ref emitConversion(const TypedValueRef& source, Type target);
-	::nautilus::nir::Ref emitBinary(::nautilus::nir::Op op, Type resultType, const TypedValueRef& a,
-	                                const TypedValueRef& b, uint8_t flags = 0, uint32_t c = 0);
 	TypedValueRef& recordCallRecord(uint32_t first, const Snapshot& tag, uint32_t callee, bool exceptionHandling,
 	                                Type resultType, const std::vector<TypedValueRef>& arguments,
 	                                FunctionAttributes fnAttrs, bool external, void* captureFunc);
