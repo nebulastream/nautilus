@@ -135,8 +135,36 @@ if (const auto* decisions = statistics->find("irPasses.simd.vectorize.decisions"
   columns are compared once ahead of a loop, which costs next to nothing. The addresses of a lookup are known only in the
   loop, so without the promise each one is compared with what the loop writes, and a loop of lookups without a filter
   or append is not vectorized at all. If you know that the output columns are memory of their own, set this option.
-  If it is not true, results are wrong.
-- **`simd.vectorize.groupUpdates`** (experimental, needs `noOverlap`): also vectorizes loops that update memory at
+  If it is not true, results are wrong. `LoopAttributes {.noOverlap = true}` promises the same for one loop
+  ([below](#deciding-for-one-loop)).
+- **`simd.vectorize.groupUpdates`** (experimental, needs `noOverlap`, as an option or for the loop): also vectorizes loops that update memory at
   computed addresses, such as `groups[key[i]].sum += value[i]`.
+
+## Deciding for one loop
+
+The options speak for every loop of a module. A loop written with `For` or `While` of
+[`nautilus/control_flow.hpp`](control-flow.md#explicit-control-flow) can speak for itself, with `LoopAttributes` as its
+last argument:
+
+<!-- example: given val<int32_t*> key, val<int64_t*> table, val<int64_t*> out, val<int64_t> n -->
+```cpp
+#include <nautilus/control_flow.hpp>
+
+// vectorized also without simd.vectorize, and without checks that `out` overlaps `key` or `table`
+For(val<int64_t>(0), n, [&](val<int64_t> i) { *(out + i) = *(table + *(key + i)); },
+    LoopAttributes {.vectorize = LoopAttributes::Vectorize::Enable, .noOverlap = true});
+```
+
+| Attribute | With `simd.vectorize` | Without |
+|---|---|---|
+| none | the loop is a candidate | the loop stays as it is |
+| `vectorize = Vectorize::Enable` | the loop is a candidate | the loop is a candidate, and the only kind there is |
+| `vectorize = Vectorize::Disable` | the loop stays as it is; the decisions say `its author keeps it scalar` | the loop stays as it is |
+| `noOverlap = true` | `simd.vectorize.noOverlap` for this loop | the same, if the loop also asks for vector code |
+
+A candidate is vectorized under the rules above, and the decisions give the reason where it is not: asking does not make
+a loop vectorizable. The plugin must be linked and included, and only innermost loops are candidates. In C the
+attributes are set with `nautilus_set_loop_attributes` ([c-api.md](c-api.md#control-flow)). A native `for` has none:
+use the options for it, or write it as a `For`.
 
 All options are in [options.md](options.md).
