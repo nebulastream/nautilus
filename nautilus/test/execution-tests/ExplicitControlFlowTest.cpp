@@ -3,6 +3,8 @@
 // single-pass guarantees through the tracing statistics.
 
 #include "ExecutionTest.hpp"
+#include "Golden.hpp"
+#include "TemporaryDirectory.hpp"
 #include "nautilus/CompilationStatistics.hpp"
 #include "nautilus/Engine.hpp"
 #include "nautilus/config.hpp"
@@ -14,6 +16,7 @@
 #include "nautilus/val_std.hpp"
 #include <catch2/catch_all.hpp>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
@@ -603,6 +606,123 @@ void checkAgainstOracle(const std::vector<std::string>& engines, val<int64_t> (*
 	}
 }
 
+// ---- loops with attributes ------------------------------------------------------------------------------------------
+
+constexpr LoopAttributes HINTED {.vectorize = LoopAttributes::Vectorize::Enable, .noOverlap = true, .unroll = 4};
+constexpr LoopAttributes SCALAR {.vectorize = LoopAttributes::Vectorize::Disable, .unroll = 1};
+
+/// Every form of a loop with attributes, one nested in another, and one loop without.
+val<int64_t> cfAttributedLoops(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	For(val<int64_t>(0), n, [&](val<int64_t> i) { sum = sum + i; }, HINTED);
+	For(
+	    val<int64_t>(0), n, val<int64_t>(2),
+	    [&](val<int64_t> i) {
+		    val<int64_t> j = 0;
+		    While([&] { return j < i; }, [&] { j = j + 3; }, SCALAR);
+		    sum = sum + j;
+	    },
+	    LoopAttributes {.noOverlap = true});
+	val<int64_t> k = n;
+	For([&] {}, [&] { return k > 0; }, [&] { k = k - 1; }, [&] { sum = sum + 1; }, LoopAttributes {.unroll = 2});
+	For(val<int64_t>(0), n, [&](val<int64_t> i) { sum = sum - i; });
+	return sum;
+}
+int64_t cfAttributedLoopsRef(int64_t n) {
+	int64_t sum = 0;
+	for (int64_t i = 0; i < n; ++i) {
+		sum += i;
+	}
+	for (int64_t i = 0; i < n; i += 2) {
+		int64_t j = 0;
+		while (j < i) {
+			j += 3;
+		}
+		sum += j;
+	}
+	for (int64_t k = n; k > 0; --k) {
+		sum += 1;
+	}
+	for (int64_t i = 0; i < n; ++i) {
+		sum -= i;
+	}
+	return sum;
+}
+
+/// A native branch in the body makes the tracer run the body again; `Break` and `Continue` give the header more than
+/// one way in and the loop more than one way out.
+val<int64_t> cfAttributedLoopWithExits(val<int64_t> n) {
+	val<int64_t> sum = 0;
+	For(
+	    val<int64_t>(0), n,
+	    [&](val<int64_t> i) {
+		    if (i % 3 == 0) {
+			    sum = sum + 1;
+		    }
+		    If(i == 7, [&] { Continue(); });
+		    If(sum > 40, [&] { Break(); });
+		    sum = sum + i;
+	    },
+	    HINTED);
+	return sum;
+}
+int64_t cfAttributedLoopWithExitsRef(int64_t n) {
+	int64_t sum = 0;
+	for (int64_t i = 0; i < n; ++i) {
+		if (i % 3 == 0) {
+			sum += 1;
+		}
+		if (i == 7) {
+			continue;
+		}
+		if (sum > 40) {
+			break;
+		}
+		sum += i;
+	}
+	return sum;
+}
+
+/// The condition of the loop is a constant: the loop goes, and what was said about it goes with it.
+val<int64_t> cfAttributedLoopThatNeverRuns(val<int64_t> n) {
+	val<int64_t> sum = n;
+	While([&] { return val<bool>(false); }, [&] { sum = sum + 1; }, HINTED);
+	return sum;
+}
+int64_t cfAttributedLoopThatNeverRunsRef(int64_t n) {
+	return n;
+}
+
+#ifdef ENABLE_TRACING
+/// The NIR of @p function after the conversion, as text.
+std::string nirOf(val<int64_t> (*function)(val<int64_t>), const std::string& backend, bool restarts = false) {
+	// the dump of the conversion is not among the files of the executable, which are those of its backend
+	const testing::ProcessTemporaryDirectory temporary;
+	auto engine = testing::makeEngine(backend, [&](Options& options) {
+		options.setOption("dump.after_nir_conversion", true);
+		options.setOption("dump.console", false);
+		options.setOption("tracing.forceConstructRestarts", restarts);
+	});
+	engine.registerFunction(function)(0);
+	std::string nir;
+	for (const auto& entry : std::filesystem::recursive_directory_iterator(temporary.path())) {
+		if (entry.path().filename() == "after_nir_conversion.nir") {
+			nir += testing::readFile(entry.path());
+		}
+	}
+	return nir;
+}
+
+/// The loop attributes of the block labels of @p nir, in the order of the blocks.
+std::vector<std::string> loopLabels(const std::string& nir) {
+	std::vector<std::string> labels;
+	for (auto at = nir.find(" loop("); at != std::string::npos; at = nir.find(" loop(", at + 1)) {
+		labels.push_back(nir.substr(at + 1, nir.find(')', at) - at));
+	}
+	return labels;
+}
+#endif
+
 [[maybe_unused]] int64_t counter(const compiler::CompilationStatistics& stats, const char* key) {
 	const auto* value = stats.find(key);
 	REQUIRE(value != nullptr);
@@ -637,6 +757,52 @@ TEST_CASE("Explicit control flow: If, value If, For, While with Break and Contin
 		checkAgainstOracle(allEngines(), cfNested, cfNestedRef, {0, 1, 2, 5, 8});
 	}
 }
+
+TEST_CASE("Explicit control flow: loops with attributes compute what they compute without", "[explicit-control-flow]") {
+	SECTION("every form") {
+		checkAgainstOracle(allEngines(), cfAttributedLoops, cfAttributedLoopsRef, {-1, 0, 1, 2, 7, 20});
+	}
+	SECTION("Break, Continue and a native branch in the body") {
+		checkAgainstOracle(allEngines(), cfAttributedLoopWithExits, cfAttributedLoopWithExitsRef, {0, 1, 8, 9, 30});
+	}
+	SECTION("a loop that never runs") {
+		checkAgainstOracle(allEngines(), cfAttributedLoopThatNeverRuns, cfAttributedLoopThatNeverRunsRef, {0, 5});
+	}
+}
+
+#ifdef ENABLE_TRACING
+TEST_CASE("Explicit control flow: the attributes of a loop are in the NIR, with its header",
+          "[explicit-control-flow][nir]") {
+	const auto engines = tracedEngines();
+	if (engines.empty()) {
+		SKIP("No compilation backend available");
+	}
+	const auto& backend = engines.front();
+	SECTION("each loop has its own, and a loop without has none") {
+		const auto nir = nirOf(cfAttributedLoops, backend);
+		INFO(nir);
+		CHECK(loopLabels(nir) == std::vector<std::string> {"loop(vectorize, nooverlap, unroll 4)", "loop(nooverlap)",
+		                                                   "loop(novectorize, unroll 1)", "loop(unroll 2)"});
+	}
+	SECTION("a body that is traced more than once") {
+		const auto nir = nirOf(cfAttributedLoopWithExits, backend);
+		INFO(nir);
+		CHECK(loopLabels(nir) == std::vector<std::string> {"loop(vectorize, nooverlap, unroll 4)"});
+	}
+	SECTION("a scope that starts over records them once more, with the same block") {
+		CHECK(nirOf(cfAttributedLoops, backend, true) == nirOf(cfAttributedLoops, backend));
+		CHECK(nirOf(cfAttributedLoopWithExits, backend, true) == nirOf(cfAttributedLoopWithExits, backend));
+	}
+	SECTION("a loop that folds away takes them with it") {
+		const auto nir = nirOf(cfAttributedLoopThatNeverRuns, backend);
+		INFO(nir);
+		CHECK(loopLabels(nir).empty());
+	}
+	SECTION("a loop without attributes is the NIR it was") {
+		CHECK(loopLabels(nirOf(cfSumFor, backend)).empty());
+	}
+}
+#endif
 
 TEST_CASE("Explicit control flow: Return from nested arms", "[explicit-control-flow]") {
 	SECTION("Return in an arm") {
@@ -997,6 +1163,8 @@ TEST_CASE("Explicit control flow: every arm restarted once gives the same result
 		checkAgainstOracle(engines, cfWhileBreak, cfWhileBreakRef, {0, 7, 150}, force);
 		checkAgainstOracle(engines, cfForContinue, cfForContinueRef, {0, 1, 10}, force);
 		checkAgainstOracle(engines, cfOpsAfterBreak, cfOpsAfterBreakRef, {0, 3, 10}, force);
+		checkAgainstOracle(engines, cfAttributedLoops, cfAttributedLoopsRef, {0, 1, 7}, force);
+		checkAgainstOracle(engines, cfAttributedLoopWithExits, cfAttributedLoopWithExitsRef, {0, 9, 30}, force);
 	}
 	SECTION("Return and mixed") {
 		checkAgainstOracle(engines, cfReturnNested, cfReturnNestedRef, {0, 3, 9}, force);

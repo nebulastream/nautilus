@@ -2,6 +2,7 @@
 #pragma once
 
 #include "nautilus/common/FunctionAttributes.hpp"
+#include "nautilus/common/LoopAttributes.hpp"
 #include "nautilus/common/RegionAttributes.hpp"
 #include "nautilus/tracing/Operations.hpp"
 #include "nautilus/tracing/TypedValueRef.hpp"
@@ -193,8 +194,10 @@ public:
 	                     std::function<void()>& elseArm) = 0;
 
 	/// Trace a loop: @p header evaluates the condition and reports it with `traceLoopCondition`, @p body is the loop
-	/// body, and the optional @p step runs after the body and on `Continue`.
-	virtual void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step) = 0;
+	/// body, and the optional @p step runs after the body and on `Continue`. @p attributes are recorded with the
+	/// header.
+	virtual void traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step,
+	                       const LoopAttributes& attributes) = 0;
 
 	/// The condition of the loop whose header is being traced: branches to the body (true) or leaves the loop.
 	virtual void traceLoopCondition(const TypedValueRef& condition, double probability) = 0;

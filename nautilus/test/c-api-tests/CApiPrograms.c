@@ -104,6 +104,8 @@ static NautilusStatus build_exits(NautilusModuleRef module, const char* name) {
 	const NautilusValue i = nautilus_begin_for(f, i64(f, 0), i64(f, 12), i64(f, 1));
 	{
 		const NautilusValue j = nautilus_begin_for(f, i, i64(f, 20), i64(f, 3));
+		/* what is said about a loop changes nothing that it computes */
+		nautilus_set_loop_attributes(f, NAUTILUS_LOOP_NO_VECTORIZE | NAUTILUS_LOOP_UNROLL(2));
 		nautilus_begin_if(f, cmp(f, NAUTILUS_CMP_EQ, op(f, NAUTILUS_OP_AND, j, i64(f, 3)), i64(f, 1)));
 		nautilus_build_continue(f);
 		nautilus_end_if(f);
@@ -156,6 +158,7 @@ static NautilusStatus build_while(NautilusModuleRef module, const char* name) {
 	nautilus_loop_step(f);
 	nautilus_build_assign(f, x, rest);
 	nautilus_build_assign(f, steps, op(f, NAUTILUS_OP_ADD, steps, b));
+	nautilus_set_loop_attributes(f, NAUTILUS_LOOP_VECTORIZE | NAUTILUS_LOOP_NO_OVERLAP);
 	nautilus_end_loop(f);
 	nautilus_build_return(f, steps);
 	return nautilus_function_finish(f);

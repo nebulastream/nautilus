@@ -370,7 +370,15 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 	trace.blocks[entry].scopeExit = exit;
 }
 
-void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step) {
+// `LoopAttributes::word` is the encoding of the block record
+static_assert(LoopAttributes {LoopAttributes::Vectorize::Enable, false, 0}.word() == nir::LOOP_VECTORIZE);
+static_assert(LoopAttributes {LoopAttributes::Vectorize::Disable, false, 0}.word() == nir::LOOP_NO_VECTORIZE);
+static_assert(LoopAttributes {LoopAttributes::Vectorize::Default, true, 0}.word() == nir::LOOP_NO_OVERLAP);
+static_assert(nir::loopUnroll(LoopAttributes {LoopAttributes::Vectorize::Default, false, 7}.word()) == 7);
+static_assert(nir::validLoopAttributes(LoopAttributes {LoopAttributes::Vectorize::Disable, true, 65535}.word()));
+
+void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step,
+                          const LoopAttributes& attributes) {
 	if (paused_) {
 		++session_->stats_.pausedOperations;
 		return;
@@ -399,6 +407,8 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 	const auto bodyBlock = trace.createBlock();
 	const auto exitBlock = trace.createBlock();
 	const auto stepBlock = step != nullptr ? trace.createBlock() : headerBlock;
+	// with the block that the back edges enter; a scope that starts over keeps the blocks that were there before it
+	trace.blocks[headerBlock].loop = attributes.word();
 	trace.addPred(headerBlock, trace.currentBlock());
 	trace.addJump(headerBlock, &key);
 

@@ -132,6 +132,9 @@ struct FlatBlock {
 	/// For the entry block of a region or construct that was recorded to its end: the block after it. A replay finds
 	/// the scope it re-enters by the block its recorded path enters, and goes on at its exit.
 	uint32_t scopeExit = nir::NONE;
+	/// For the header of an explicit loop: the attributes its author gave it, as the block record holds them
+	/// (13 §4.3.1).
+	uint32_t loop = 0;
 	bool merge = false;
 };
 
