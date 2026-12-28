@@ -1,6 +1,7 @@
 #include "nautilus/nir/ConstPool.hpp"
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace nautilus::nir {
 
@@ -37,25 +38,24 @@ void ConstPool::insertIndex(uint64_t hash, uint32_t index) {
 	if ((records_.size() + 1) * 2 > slots_.size()) {
 		growIndex();
 	}
+	place({index, fold(hash)});
+}
+
+void ConstPool::place(Slot entry) {
 	const size_t mask = slots_.size() - 1;
-	size_t slot = (hash ^ (hash >> 32)) & mask;
-	while (slots_[slot] != EMPTY) {
+	size_t slot = entry.hash & mask;
+	while (slots_[slot].index != EMPTY) {
 		slot = (slot + 1) & mask;
 	}
-	slots_[slot] = index;
+	slots_[slot] = entry;
 }
 
 void ConstPool::growIndex() {
-	const size_t capacity = slots_.empty() ? 32 : slots_.size() * 2;
-	slots_.assign(capacity, EMPTY);
-	const size_t mask = capacity - 1;
-	for (uint32_t i = 0; i < records_.size(); ++i) {
-		const uint64_t h = hashOf(i);
-		size_t slot = (h ^ (h >> 32)) & mask;
-		while (slots_[slot] != EMPTY) {
-			slot = (slot + 1) & mask;
+	const std::vector<Slot> old = std::exchange(slots_, std::vector<Slot>(slots_.empty() ? 32 : slots_.size() * 2));
+	for (const auto& entry : old) {
+		if (entry.index != EMPTY) {
+			place(entry);
 		}
-		slots_[slot] = i;
 	}
 }
 
@@ -63,8 +63,8 @@ Ref ConstPool::intern(TypeId type, Provenance provenance, uint64_t bits) {
 	uint64_t h = mix(mix(static_cast<uint64_t>(type), static_cast<uint64_t>(provenance)), bits);
 	if (!slots_.empty()) {
 		const size_t mask = slots_.size() - 1;
-		for (size_t slot = (h ^ (h >> 32)) & mask; slots_[slot] != EMPTY; slot = (slot + 1) & mask) {
-			const auto candidate = slots_[slot];
+		for (size_t slot = fold(h) & mask; slots_[slot].index != EMPTY; slot = (slot + 1) & mask) {
+			const auto candidate = slots_[slot].index;
 			auto& r = records_[candidate];
 			if (r.bits == bits && r.type == static_cast<uint8_t>(type) &&
 			    r.provenance == static_cast<uint8_t>(provenance) && wideSizeOf(candidate) == 0) {
@@ -88,8 +88,8 @@ Ref ConstPool::internBytes(TypeId type, Provenance provenance, std::span<const s
 	}
 	if (!slots_.empty()) {
 		const size_t mask = slots_.size() - 1;
-		for (size_t slot = (h ^ (h >> 32)) & mask; slots_[slot] != EMPTY; slot = (slot + 1) & mask) {
-			const auto candidate = slots_[slot];
+		for (size_t slot = fold(h) & mask; slots_[slot].index != EMPTY; slot = (slot + 1) & mask) {
+			const auto candidate = slots_[slot].index;
 			auto& r = records_[candidate];
 			if (wideSizeOf(candidate) == bytes.size() && r.type == static_cast<uint8_t>(type) &&
 			    r.provenance == static_cast<uint8_t>(provenance) &&
@@ -120,16 +120,10 @@ void ConstPool::reset(std::vector<ConstRecord> records, std::vector<std::byte> b
 	wideSizes_.clear();
 	slots_.clear();
 	while (slots_.size() < records_.size() * 2) {
-		slots_.assign(slots_.empty() ? 32 : slots_.size() * 2, EMPTY);
+		slots_.assign(slots_.empty() ? 32 : slots_.size() * 2, Slot {});
 	}
-	const size_t mask = slots_.empty() ? 0 : slots_.size() - 1;
 	for (uint32_t i = 0; i < records_.size(); ++i) {
-		const uint64_t h = hashOf(i);
-		size_t slot = (h ^ (h >> 32)) & mask;
-		while (slots_[slot] != EMPTY) {
-			slot = (slot + 1) & mask;
-		}
-		slots_[slot] = i;
+		place({i, fold(hashOf(i))});
 	}
 }
 

@@ -44,10 +44,19 @@ public:
 private:
 	std::vector<ConstRecord> records_;
 	std::vector<std::byte> bytes_;
-	// An open-addressing table of constant indices (a power-of-two number of slots, `EMPTY` for a free one, at most
-	// half full), probed by the hash of (type, provenance, value).
+	// An open-addressing table of the constants (a power-of-two number of slots, `EMPTY` for a free one, at most half
+	// full), probed by the hash of (type, provenance, value). A slot keeps the bits of the hash that place it, so that
+	// a growing table does not compute the hashes again.
 	static constexpr uint32_t EMPTY = 0xFFFFFFFFu;
-	std::vector<uint32_t> slots_;
+	struct Slot {
+		uint32_t index = EMPTY;
+		uint32_t hash = 0;
+	};
+	std::vector<Slot> slots_;
+	static uint32_t fold(uint64_t hash) {
+		return static_cast<uint32_t>(hash ^ (hash >> 32));
+	}
+	void place(Slot entry);
 	void insertIndex(uint64_t hash, uint32_t index);
 	void growIndex();
 	uint64_t hashOf(uint32_t index) const;
