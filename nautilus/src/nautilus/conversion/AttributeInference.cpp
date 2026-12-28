@@ -3,6 +3,7 @@
 #include "nautilus/nir/Operands.hpp"
 #include "nautilus/nir/Semantics.hpp"
 #include <algorithm>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -23,7 +24,7 @@ struct Local {
 	bool loops = false;
 	/// An indirect call or a call that does not resolve: nothing can be said.
 	bool opaque = false;
-	std::vector<uint32_t> callees; // functions called through internal callees
+	uint32_t firstCallee = 0, calleeCount = 0; // `Scratch::callees`: functions called through internal callees
 };
 
 bool divisorIsSafeConstant(const Module& m, std::span<const Inst> insts, const std::vector<uint8_t>& assigned,
@@ -47,6 +48,15 @@ struct Scratch {
 	std::vector<uint8_t> assigned, color;
 	std::vector<uint32_t> succ; // two per block: its successors, NONE for none
 	std::vector<std::pair<uint32_t, uint32_t>> stack;
+	std::vector<Local> locals;
+	std::vector<uint32_t> callees; // the callees of every function, one list after the other
+	std::vector<uint32_t> index, low, sccStack, bits;
+	std::vector<uint8_t> onStack;
+	std::vector<std::pair<uint32_t, uint32_t>> work;
+	std::vector<uint32_t> members, componentEnds; // the components, one after the other
+	std::span<const uint32_t> calleesOf(const Local& local) const {
+		return {callees.data() + local.firstCallee, local.calleeCount};
+	}
 };
 
 /// What the extension operations of a function do: they never throw and always return, but they may access memory.
@@ -64,6 +74,8 @@ struct Scratch {
 
 Local analyze(const Module& m, uint32_t f, Scratch& scratch) {
 	Local local;
+	auto& callees = scratch.callees;
+	local.firstCallee = static_cast<uint32_t>(callees.size());
 	const auto insts = m.functionInsts(f);
 	const auto blocks = m.functionBlocks(f);
 	const auto& rec = m.functions[f];
@@ -105,8 +117,9 @@ Local analyze(const Module& m, uint32_t f, Scratch& scratch) {
 			}
 			const auto& callee = m.callees[inst.a];
 			if (callee.kind == static_cast<uint8_t>(CalleeKind::Internal)) {
-				if (local.callees.empty() || local.callees.back() != callee.target) {
-					local.callees.push_back(callee.target); // a repeated call adds nothing to the call graph
+				if (local.calleeCount == 0 || callees.back() != callee.target) {
+					callees.push_back(callee.target); // a repeated call adds nothing to the call graph
+					++local.calleeCount;
 				}
 			} else {
 				// external, imported and intrinsic callees are as declared
@@ -188,8 +201,10 @@ InferenceStatistics inferAttributes(const Module& m, std::vector<FunctionRecord>
 		return stats;
 	}
 	const uint32_t count = static_cast<uint32_t>(m.functions.size());
-	std::vector<Local> locals(count);
 	static thread_local Scratch scratch;
+	auto& locals = scratch.locals;
+	locals.resize(count);
+	scratch.callees.clear();
 	for (uint32_t f = 0; f < count; ++f) {
 		locals[f] = analyze(m, f, scratch);
 	}
@@ -201,23 +216,33 @@ InferenceStatistics inferAttributes(const Module& m, std::vector<FunctionRecord>
 
 	// strongly connected components of the call graph (Tarjan, iterative); a component is complete when all of its
 	// callees are, so the order of completion is the order of the analysis
-	std::vector<uint32_t> index(count, NONE), low(count, 0), component(count, NONE);
-	std::vector<uint8_t> onStack(count, 0);
-	std::vector<uint32_t> sccStack;
-	std::vector<std::vector<uint32_t>> components;
+	auto& index = scratch.index;
+	auto& low = scratch.low;
+	auto& onStack = scratch.onStack;
+	auto& sccStack = scratch.sccStack;
+	auto& work = scratch.work;
+	auto& componentMembers = scratch.members;
+	auto& componentEnds = scratch.componentEnds;
+	auto& bits = scratch.bits;
+	index.assign(count, NONE);
+	low.assign(count, 0);
+	onStack.assign(count, 0);
+	sccStack.clear();
+	componentMembers.clear();
+	componentEnds.clear();
 	uint32_t counter = 0;
 	for (uint32_t root = 0; root < count; ++root) {
 		if (index[root] != NONE) {
 			continue;
 		}
-		std::vector<std::pair<uint32_t, size_t>> work {{root, 0}};
+		work.assign(1, {root, 0});
 		index[root] = low[root] = counter++;
 		sccStack.push_back(root);
 		onStack[root] = 1;
 		while (!work.empty()) {
 			auto& [f, next] = work.back();
-			if (next < locals[f].callees.size()) {
-				const auto to = locals[f].callees[next++];
+			if (next < locals[f].calleeCount) {
+				const auto to = scratch.callees[locals[f].firstCallee + next++];
 				if (to >= count) {
 					continue;
 				}
@@ -236,25 +261,27 @@ InferenceStatistics inferAttributes(const Module& m, std::vector<FunctionRecord>
 					low[work.back().first] = std::min(low[work.back().first], low[done]);
 				}
 				if (low[done] == index[done]) {
-					components.emplace_back();
 					uint32_t member;
 					do {
 						member = sccStack.back();
 						sccStack.pop_back();
 						onStack[member] = 0;
-						component[member] = static_cast<uint32_t>(components.size() - 1);
-						components.back().push_back(member);
+						componentMembers.push_back(member);
 					} while (member != done);
+					componentEnds.push_back(static_cast<uint32_t>(componentMembers.size()));
 				}
 			}
 		}
 	}
 
-	std::vector<uint32_t> bits(count, 0);
-	for (const auto& members : components) {
+	bits.assign(count, 0);
+	uint32_t firstMember = 0;
+	for (const auto end : componentEnds) {
+		const auto members = std::span<const uint32_t>(componentMembers).subspan(firstMember, end - firstMember);
+		firstMember = end;
 		bool cyclic = members.size() > 1;
 		if (!cyclic) {
-			for (auto callee : locals[members[0]].callees) {
+			for (auto callee : scratch.calleesOf(locals[members[0]])) {
 				cyclic |= callee == members[0];
 			}
 		}
@@ -272,7 +299,7 @@ InferenceStatistics inferAttributes(const Module& m, std::vector<FunctionRecord>
 			}
 			bool reads = locals[f].reads, writes = locals[f].writes, mayThrow = locals[f].mayThrow,
 			     mayNotReturn = locals[f].loops;
-			for (auto callee : locals[f].callees) {
+			for (auto callee : scratch.calleesOf(locals[f])) {
 				if (callee >= count) {
 					reads = writes = mayThrow = mayNotReturn = true;
 					continue;
