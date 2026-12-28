@@ -20,7 +20,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -269,16 +268,10 @@ private:
 	NirTracer* parent_ = nullptr;
 	NirTracer* session_ = this;
 
-	struct RegionRecord {
-		uint32_t entryBlock;
-		uint32_t exitBlock;
-	};
 	struct RegionScopeState {
 		uint32_t exitBlock = 0;
 		RegionAttributes attributes;
 		std::optional<Snapshot> exitSnapshot;
-		/// by the region's entry block: a replay finds the region it re-enters by the block its recorded path enters
-		std::unordered_map<uint32_t, RegionRecord> regionMemo;
 		PathExplorer explorer;
 		std::deque<TagRecorder> tagRecorders;
 		std::unique_ptr<NirTracer> childScope;

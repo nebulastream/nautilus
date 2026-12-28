@@ -787,7 +787,6 @@ NirTraceResult NirTracer::traceSession(std::list<compiler::CompilableFunction>& 
 
 		if (regionState_) {
 			regionState_->tagRecorders.clear();
-			regionState_->regionMemo.clear();
 		}
 		entryBlock_ = 0;
 		parent_ = nullptr;
@@ -2323,7 +2322,6 @@ void NirTracer::initRegionScope(NirTracer& parent, uint32_t entry, uint32_t exit
 	region.exitBlock = exit;
 	region.attributes = attributes;
 	region.exitSnapshot.reset();
-	region.regionMemo.clear();
 	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
 	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
 }
@@ -2382,11 +2380,10 @@ bool NirTracer::skipRecordedScope() {
 	// The region or construct is found by the entry block the recorded path enters here, not by a snapshot of the call
 	// site: no frame walk (R2).
 	auto& trace = state->trace;
-	auto& memo = regionState().regionMemo;
-	if (!trace.seekBlock([&](uint32_t block) { return memo.contains(block); })) {
+	if (!trace.seekBlock([&](uint32_t block) { return trace.blocks[block].scopeExit != nir::NONE; })) {
 		return false;
 	}
-	trace.setCurrentBlock(memo.find(trace.currentBlock())->second.exitBlock);
+	trace.setCurrentBlock(trace.blocks[trace.currentBlock()].scopeExit);
 	return true;
 }
 
@@ -2457,7 +2454,7 @@ void NirTracer::traceRegion(std::function<void()>& regionFunction, const RegionA
 
 	child.state.reset();
 	trace.setCurrentBlock(exit);
-	regionState().regionMemo[entry] = RegionRecord {entry, exit};
+	trace.blocks[entry].scopeExit = exit;
 }
 
 // ---- the control flow of the explicit constructs, recorded by the tracer and by `FunctionRecorder` ------------------
@@ -2504,7 +2501,6 @@ void NirTracer::initConstructScope(NirTracer& parent, uint32_t entry, uint32_t e
 	region.exitBlock = exit;
 	region.attributes = {};
 	region.exitSnapshot.reset();
-	region.regionMemo.clear();
 	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
 	state.emplace(TraceScope {recorder, parent.state->trace, region.explorer, parent.state->options});
 }
@@ -2540,8 +2536,6 @@ void NirTracer::restartScope() {
 	optimistic_ = false;
 	restart_ = false;
 	auto& region = regionState();
-	// the nested constructs and regions recorded after the checkpoint are gone, and so are their memo entries
-	region.regionMemo.clear();
 	region.exitSnapshot.reset();
 	region.explorer.reset(session_->continueAfterMerge_, session_->checkOperands_);
 	// the restarting pass is paused, and not an explored path
@@ -2593,7 +2587,7 @@ void NirTracer::traceIf(const TypedValueRef& condition, double probability, std:
 		// every path through the arms left non-locally: the code after the construct is unreachable
 		throw finishPass();
 	}
-	regionState().regionMemo[entry] = RegionRecord {entry, exit};
+	trace.blocks[entry].scopeExit = exit;
 }
 
 void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& body, std::function<void()>* step) {
@@ -2649,7 +2643,7 @@ void NirTracer::traceLoop(std::function<void()>& header, std::function<void()>& 
 	if (trace.blocks[exitBlock].preds.empty()) {
 		throw finishPass();
 	}
-	regionState().regionMemo[headerBlock] = RegionRecord {headerBlock, exitBlock};
+	trace.blocks[headerBlock].scopeExit = exitBlock;
 }
 
 void NirTracer::traceLoopCondition(const TypedValueRef& condition, double probability) {

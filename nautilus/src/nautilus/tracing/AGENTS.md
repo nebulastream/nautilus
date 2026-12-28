@@ -7,10 +7,14 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
   replay cursor). `runScope` executes a scope body once per pass: a pass *follows* the recording up to the first open
   branch, *records* from there, and after a control-flow merge goes on through the recording or runs *paused*.
 - **Tags** (`tag/`): every recorded operation is identified by a frame-pointer
-  walk (`TagRecorder`, which keeps one `Tag` per stack) plus static values, as a
+  walk (`TagRecorder`, which keeps one `Tag` per stack) up to the frame of `runScope` plus static values, as a
   `Snapshot`. Equal snapshots mean a control-flow merge. The build therefore
   uses `-fno-omit-frame-pointer`, and inlining differences change traces:
   tracing behaves differently at `-O0` (#450, the `debug` preset).
+- **What runs per operation** (`createTag`, `TagMap::find`, `FlatTrace::recordOperation`, `consumeOperation`,
+  `acquireValRef`, `ConstPool::intern`) is a leaf function or close to one. Clang saves the registers of a rare path at
+  the start of the function, so a rare path (growth, errors, conversions) is an out-of-line function that is called
+  last. An operation of one instruction goes through `NirTracer::record`, others through `emit` and `finish`.
 - **Changing what is recorded changes the reference dumps** in
   `nautilus/test/data/*/nir`, which `nautilus-program-tests -c nir`
   compares in builds with Clang. Regenerate dumps in a separate
@@ -88,7 +92,7 @@ What to keep in mind when changing the tracer:
   `tracing.unwindPausedPasses` makes `pauseAndUnwind` throw `PausedPass` (derived from nothing), which `runScope`
   catches; a body that returns after the throw swallowed it (`tracing.unwindFallbacks`). Every place that finishes a pass
   calls `pauseAndUnwind`, except `traceScopeExit`, which runs after the body. A region or construct in a replay is found
-  by its entry block (`FlatTrace::seekBlock`, `regionMemo`), not by a snapshot.
+  by its entry block (`FlatTrace::seekBlock`, `FlatBlock::scopeExit`), not by a snapshot.
 - **Explicit constructs (`control_flow.hpp`).** `traceIf`/`traceLoop` run the arms, header, body and step as child scopes
   (`runConstructScope`, kinds in `ScopeKind`) between blocks the construct creates; the construct is memoized by its entry
   block like a region. A construct scope is *optimistic*: `recordSnapshot()` returns the tag-less snapshot (which

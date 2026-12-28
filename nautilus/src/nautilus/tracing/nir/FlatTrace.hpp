@@ -53,7 +53,7 @@ public:
 	}
 	/// @p key must have a tag.
 	void set(const Snapshot& key, uint32_t op);
-	/// `find` did not have @p key last, and its free slot can take it: `setFree` may set it.
+	/// Whether `find` did not have @p key last and its free slot can take it: then `setFree` puts it there.
 	[[nodiscard]] bool isFree(const Snapshot& key) const {
 		return freeKey_ == key && size_ < limit_ && table_[freeSlot_].epoch != epoch_;
 	}
@@ -131,6 +131,9 @@ struct FlatBlock {
 	RecordList ops;
 	RecordList preds;
 	FlatRegion region = NO_FLAT_REGION;
+	/// For the entry block of a region or construct that was recorded to its end: the block after it. A replay finds
+	/// the scope it re-enters by the block its recorded path enters, and goes on at its exit.
+	uint32_t scopeExit = nir::NONE;
 	bool merge = false;
 };
 
@@ -176,8 +179,10 @@ public:
 	/// its snapshot. `snapshot` is null for an operation without one (the jumps a merge adds).
 	void markOperation(uint32_t first, const Snapshot* snapshot, TypedValueRef result);
 	/// `append` and `markOperation` for an operation that is the one record @p inst, which defines its result unless
-	/// @p type is void.
+	/// @p type is void. @p operands is the hash of its operands, 0 if it is not known. A leaf function: every traced
+	/// operation gets here.
 	uint32_t recordOperation(const nir::Inst& inst, const Snapshot& snapshot, Type type, uint32_t operands);
+	/// The same if a table has no room, a checkpoint is open or `find` was not asked for @p snapshot last.
 	uint32_t recordOperationSlow(const nir::Inst& inst, const Snapshot& snapshot, Type type, uint32_t operands);
 
 	// ---- blocks and the replay cursor -----------------------------------------------------------------------
@@ -331,7 +336,8 @@ private:
 			++cursor_;
 		}
 	}
-	/// The record the cursor is at after it passed the jumps and the constants, `NONE` at the end of an unfinished block.
+	/// The record the cursor is at after it passed the jumps and the constants, `NONE` at the end of an unfinished
+	/// block.
 	[[nodiscard]] uint32_t recordAhead();
 	[[noreturn]] __attribute__((noinline)) static void blockOutOfBounds(uint32_t index);
 	uint32_t appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags);
@@ -351,14 +357,10 @@ private:
 // ---- what every recorded operation runs, inline in the tracer ----------------------------------------------------
 
 inline void TagMap::set(const Snapshot& key, uint32_t op) {
-	auto& entry = table_[freeSlot_];
-	if (key != freeKey_ || entry.epoch == epoch_ || size_ >= limit_) [[unlikely]] {
+	if (!isFree(key)) [[unlikely]] {
 		return setSlow(key, op);
 	}
-	entry.key = key;
-	entry.op = op;
-	entry.epoch = epoch_;
-	++size_;
+	setFree(key, op);
 }
 
 inline uint32_t FlatTrace::appendTo(uint32_t block, const nir::Inst& inst, uint8_t flags) {
