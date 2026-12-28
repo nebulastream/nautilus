@@ -1551,6 +1551,275 @@ TEST_CASE("AsmJit calls: the epilog restores every callee-saved register that th
 	CHECK(restored == used);
 }
 
+// ---- if conversion of an operation on what a loop carries, and of sides that load ---------------------------------
+
+// `if (c) s = s op x`: the amount is chosen, not the result, so no `csel` stands between two iterations.
+val<int64_t> conditionalOperations(val<int32_t*> a, val<int32_t> n, val<int32_t> limit) {
+	val<int32_t> count = 0;
+	val<int64_t> sum = 0, rest = 1000, bits = 0, parity = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		val<int32_t> x = a[i];
+		if (x != 0) {
+			count = count + 1;
+		}
+		if (x > limit) {
+			sum = sum + val<int64_t>(x);
+		}
+		if (x < limit) {
+			rest = rest - val<int64_t>(x);
+		}
+		if ((x & 1) != 0) {
+			bits = bits | val<int64_t>(x);
+		}
+		if (x <= 3) {
+			parity = parity ^ val<int64_t>(x);
+		}
+	}
+	return val<int64_t>(count) + sum * 3 + rest * 5 + bits * 7 + parity * 11;
+}
+
+TEST_CASE("AsmJit if conversion: an operation on what a loop carries") {
+	auto engineOn = nautilus::testing::makeEngine("asmjit", [](engine::Options& options) {
+		options.setOption("dump.after_asmjit_assembly", true);
+		options.setOption("dump.console", false);
+	});
+	auto on = engineOn.registerFunction(conditionalOperations);
+	auto off = makeAsmJitOptionEngine("asmjit.enableIfConversion", false).registerFunction(conditionalOperations);
+	std::vector<int32_t> values = {0, 1, -1, 2, 3, 4, 0, INT32_MAX, INT32_MIN, 7, -8, 0, 100, 3, 5};
+	for (int32_t limit : {INT32_MIN, -1, 0, 3, 50, INT32_MAX}) {
+		for (int32_t n : {0, 1, 2, static_cast<int32_t>(values.size())}) {
+			uint64_t count = 0, sum = 0, rest = 1000, bits = 0, parity = 0;
+			for (int32_t i = 0; i < n; ++i) {
+				const int32_t x = values[i];
+				const auto wide = static_cast<uint64_t>(static_cast<int64_t>(x));
+				count += x != 0 ? 1 : 0;
+				sum += x > limit ? wide : 0;
+				rest -= x < limit ? wide : 0;
+				bits |= (x & 1) != 0 ? wide : 0;
+				parity ^= x <= 3 ? wide : 0;
+			}
+			const auto expected = static_cast<int64_t>(count + sum * 3 + rest * 5 + bits * 7 + parity * 11);
+			INFO("conditionalOperations limit=" << limit << " n=" << n);
+			REQUIRE(on(values.data(), n, limit) == expected);
+			REQUIRE(off(values.data(), n, limit) == expected);
+		}
+	}
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.convertedIfs") == 5);
+#if defined(__aarch64__) || defined(_M_ARM64)
+	// `count + 1` behind a condition is one instruction
+	std::ifstream file(std::string(on.getExecutable()->getGeneratedFile("after_asmjit_assembly")));
+	const std::string code((std::istreambuf_iterator<char>(file)), {});
+	INFO(code);
+	CHECK(code.find("csinc") != std::string::npos);
+#endif
+}
+
+// The sides read memory that must not be read when the condition fails: with no flag set, `data` is no address.
+val<int64_t> loadsBehindConditions(val<uint8_t*> flags, val<int64_t*> data, val<int32_t> n, val<int64_t> weight) {
+	val<int64_t> sum = 0, weighted = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		if (flags[i] != 0) {
+			sum = sum + data[i];
+		}
+		if (flags[i] > 1) {
+			weighted = weighted + data[i] * weight;
+		}
+	}
+	return sum * 31 + weighted;
+}
+
+TEST_CASE("AsmJit if conversion: a side that loads does not read its address when the condition fails") {
+	auto on = makeAsmJitOptionEngine("asmjit.enableIfConversion", true).registerFunction(loadsBehindConditions);
+	auto off = makeAsmJitOptionEngine("asmjit.enableIfConversion", false).registerFunction(loadsBehindConditions);
+	constexpr int32_t count = 64;
+	std::vector<uint8_t> flags(count);
+	std::vector<int64_t> data(count);
+	for (int32_t i = 0; i < count; ++i) {
+		data[i] = (static_cast<int64_t>(i) * 0x9E3779B97F4A7C15LL) ^ (i << 7);
+	}
+	for (int32_t pattern = 0; pattern < 4; ++pattern) {
+		for (const int64_t weight : {int64_t {0}, int64_t {-3}, INT64_MAX}) {
+			uint64_t sum = 0, weighted = 0;
+			for (int32_t i = 0; i < count; ++i) {
+				flags[i] = static_cast<uint8_t>(pattern == 0 ? 0 : pattern == 1 ? 1 + i % 2 : (i * 7 + pattern) % 3);
+				sum += flags[i] != 0 ? static_cast<uint64_t>(data[i]) : 0;
+				weighted += flags[i] > 1 ? static_cast<uint64_t>(data[i]) * static_cast<uint64_t>(weight) : 0;
+			}
+			const auto expected = static_cast<int64_t>(sum * 31 + weighted);
+			INFO("loadsBehindConditions pattern=" << pattern << " weight=" << weight);
+			REQUIRE(on(flags.data(), data.data(), count, weight) == expected);
+			REQUIRE(off(flags.data(), data.data(), count, weight) == expected);
+			if (pattern == 0) {
+				for (const uintptr_t nowhere : {uintptr_t {0}, uintptr_t {8}, ~uintptr_t {0} - 4095}) {
+					REQUIRE(on(flags.data(), reinterpret_cast<int64_t*>(nowhere), count, weight) == 0);
+					REQUIRE(off(flags.data(), reinterpret_cast<int64_t*>(nowhere), count, weight) == 0);
+				}
+			}
+		}
+	}
+#if defined(__aarch64__) || defined(_M_ARM64)
+	// (x86-64 leaves a side that loads behind its branch)
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.convertedIfs") == 2);
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.lowering.guardedLoads") == 2);
+	REQUIRE(off.getStatistics()->find("asmjit.lowering.guardedLoads") == nullptr);
+#endif
+}
+
+// ---- products by 2^k + 1 and 2^k - 1 ------------------------------------------------------------------------------
+
+template <typename T>
+val<T> productsByConstants(val<T> x) {
+	val<T> r = x * T(3);
+	r = r ^ (x * T(5));
+	r = r + (x * T(7));
+	r = r ^ (x * T(9));
+	r = r + (x * T(15));
+	r = r ^ (x * T(17));
+	r = r + (x * T(31));
+	r = r ^ (x * T(127));
+	r = r + (x * T(129));
+	r = r ^ (x * T(255));
+	r = r + (x * T(257));
+	r = r ^ (x * static_cast<T>(0x7FFFFFFFU));
+	r = r + (x * static_cast<T>(0x80000001U));
+	r = r ^ (x * static_cast<T>(0xFFFFFFFFU));
+	r = r + (x * static_cast<T>(0x7FFFFFFFFFFFFFFFULL));
+	r = r ^ (x * static_cast<T>(0x8000000000000001ULL));
+	r = r + (x * static_cast<T>(0xFFFFFFFFFFFFFFFFULL));
+	return r;
+}
+
+TEMPLATE_TEST_CASE("AsmJit products by 2^k + 1 and 2^k - 1", "", uint8_t, uint16_t, uint32_t, uint64_t) {
+	using T = TestType;
+	auto f = nautilus::testing::makeEngine("asmjit").registerFunction(productsByConstants<T>);
+	const uint64_t inputs[] = {0,
+	                           1,
+	                           2,
+	                           3,
+	                           0x7F,
+	                           0x80,
+	                           0xFF,
+	                           0x7FFF,
+	                           0x8000,
+	                           0xFFFF,
+	                           0x7FFFFFFF,
+	                           0x80000000,
+	                           0xFFFFFFFF,
+	                           0x12345678,
+	                           0xDEADBEEF,
+	                           UINT64_MAX,
+	                           uint64_t {1} << 63,
+	                           0x0123456789ABCDEF};
+	for (const uint64_t input : inputs) {
+		const T x = static_cast<T>(input);
+		// (in 64 bits and cut to T: a product of two uint16_t is one of int, which overflows)
+		const auto times = [x](uint64_t c) {
+			return static_cast<T>(uint64_t {x} * c);
+		};
+		T r = times(3);
+		r = static_cast<T>(r ^ times(5));
+		r = static_cast<T>(r + times(7));
+		r = static_cast<T>(r ^ times(9));
+		r = static_cast<T>(r + times(15));
+		r = static_cast<T>(r ^ times(17));
+		r = static_cast<T>(r + times(31));
+		r = static_cast<T>(r ^ times(127));
+		r = static_cast<T>(r + times(129));
+		r = static_cast<T>(r ^ times(255));
+		r = static_cast<T>(r + times(257));
+		r = static_cast<T>(r ^ times(0x7FFFFFFFU));
+		r = static_cast<T>(r + times(0x80000001U));
+		r = static_cast<T>(r ^ times(0xFFFFFFFFU));
+		r = static_cast<T>(r + times(0x7FFFFFFFFFFFFFFFULL));
+		r = static_cast<T>(r ^ times(0x8000000000000001ULL));
+		r = static_cast<T>(r + times(0xFFFFFFFFFFFFFFFFULL));
+		INFO("productsByConstants x=" << static_cast<uint64_t>(x));
+		REQUIRE(f(x) == r);
+	}
+}
+
+// ---- values that their load extended ------------------------------------------------------------------------------
+
+val<int64_t> loadedNarrowValues(val<int8_t*> s8, val<uint8_t*> u8, val<int16_t*> s16, val<uint16_t*> u16,
+                                val<int32_t*> index, val<int64_t*> data, val<int32_t> n) {
+	val<int64_t> r = 0;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		// compares in the order of the type: -1 is below 1 as a signed byte, and above it as an unsigned one
+		if (s8[i] < s8[i + 1]) {
+			r = r + 1;
+		}
+		if (u8[i] < u8[i + 1]) {
+			r = r + 16;
+		}
+		if (s16[i] >= s16[i + 1]) {
+			r = r + 256;
+		}
+		if (u16[i] >= u16[i + 1]) {
+			r = r + 4096;
+		}
+		// extensions by zeros and by the sign
+		r = r + val<int64_t>(val<uint64_t>(u8[i])) * 3 + val<int64_t>(s8[i]) * 5;
+		r = r + val<int64_t>(val<uint32_t>(u16[i])) * 7 + val<int64_t>(s16[i]) * 11;
+		// an index that is loaded by its sign, also a negative one
+		r = r ^ data[index[i]];
+	}
+	return r;
+}
+
+TEST_CASE("AsmJit narrow values: what a load extended is not extended again") {
+	auto f = nautilus::testing::makeEngine("asmjit").registerFunction(loadedNarrowValues);
+	const std::vector<int8_t> s8 = {0, 1, -1, 127, -128, 5, -5, 100, -100, 1, 0};
+	const std::vector<uint8_t> u8 = {0, 1, 255, 127, 128, 5, 251, 100, 156, 1, 0};
+	const std::vector<int16_t> s16 = {0, 1, -1, 32767, -32768, 300, -300, 255, 256, -256, 0};
+	const std::vector<uint16_t> u16 = {0, 1, 65535, 32767, 32768, 300, 65236, 255, 256, 65280, 0};
+	const std::vector<int32_t> index = {0, -1, 1, -8, 7, 3, -3, 2, -2, 5};
+	std::vector<int64_t> data(16);
+	for (size_t i = 0; i < data.size(); ++i) {
+		data[i] = static_cast<int64_t>(0x0101010101010101ULL * (i + 1));
+	}
+	const int64_t* middle = data.data() + 8;
+	const auto n = static_cast<int32_t>(index.size());
+	uint64_t r = 0;
+	for (int32_t i = 0; i < n; ++i) {
+		r += s8[i] < s8[i + 1] ? 1 : 0;
+		r += u8[i] < u8[i + 1] ? 16 : 0;
+		r += s16[i] >= s16[i + 1] ? 256 : 0;
+		r += u16[i] >= u16[i + 1] ? 4096 : 0;
+		r += uint64_t {u8[i]} * 3 + static_cast<uint64_t>(int64_t {s8[i]}) * 5;
+		r += uint64_t {u16[i]} * 7 + static_cast<uint64_t>(int64_t {s16[i]}) * 11;
+		r ^= static_cast<uint64_t>(middle[index[i]]);
+	}
+	REQUIRE(f(const_cast<int8_t*>(s8.data()), const_cast<uint8_t*>(u8.data()), const_cast<int16_t*>(s16.data()),
+	          const_cast<uint16_t*>(u16.data()), const_cast<int32_t*>(index.data()), const_cast<int64_t*>(middle),
+	          n) == static_cast<int64_t>(r));
+}
+
+val<double> integersToFloats(val<int32_t*> s32, val<uint32_t*> u32, val<int32_t> n) {
+	val<double> sum = 0.0;
+	val<float> single = 0.0F;
+	for (val<int32_t> i = 0; i < n; i = i + 1) {
+		sum = sum + val<double>(s32[i]) + val<double>(u32[i]) * 0.5;
+		single = single + val<float>(s32[i]) - val<float>(u32[i]);
+	}
+	return sum + val<double>(single);
+}
+
+TEST_CASE("AsmJit conversions: a 32-bit integer to a float, by its sign and without") {
+	auto f = nautilus::testing::makeEngine("asmjit").registerFunction(integersToFloats);
+	std::vector<int32_t> s32 = {0, 1, -1, INT32_MAX, INT32_MIN, 1 << 24, -(1 << 24) - 1, 123456789};
+	std::vector<uint32_t> u32 = {0, 1, UINT32_MAX, 0x80000000U, 0x7FFFFFFFU, 1U << 24, (1U << 24) + 1, 4000000000U};
+	for (int32_t n : {0, 1, 3, static_cast<int32_t>(s32.size())}) {
+		double sum = 0.0;
+		float single = 0.0F;
+		for (int32_t i = 0; i < n; ++i) {
+			sum = sum + static_cast<double>(s32[i]) + static_cast<double>(u32[i]) * 0.5;
+			single = single + static_cast<float>(s32[i]) - static_cast<float>(u32[i]);
+		}
+		INFO("integersToFloats n=" << n);
+		REQUIRE(f(s32.data(), u32.data(), n) == sum + static_cast<double>(single));
+	}
+}
+
 #endif // ENABLE_TRACING
 #endif // ENABLE_ASMJIT_BACKEND
 

@@ -272,6 +272,7 @@ public:
 		}
 		if (statistics_ != nullptr && ifConversion_) {
 			statistics_->add("asmjit.lowering.convertedIfs", convertedIfs_);
+			statistics_->add("asmjit.lowering.guardedLoads", guardedLoadCount_);
 		}
 		if (statistics_ != nullptr && tailDuplication_) {
 			statistics_->add("asmjit.lowering.duplicatedTails", duplicatedTails_);
@@ -328,6 +329,8 @@ private:
 	     inlining_ = true, loopRotation_ = true, invariantHoisting_ = true, tailDuplication_ = true,
 	     constantDivision_ = true, ifConversion_ = true;
 	size_t inliningMaxOperations_ = 24;
+	std::optional<CC> guardedLoads_; ///< set while the side of a converted `if` is lowered: when its loads may read
+	int64_t guardedLoadCount_ = 0;
 	bool branchesOnBit_ = false; ///< a `tbz` or `tbnz` was emitted
 	int64_t factoredSelects_ = 0, chainedCompares_ = 0, bitTests_ = 0, rotations_ = 0;
 	int64_t fusedBranches_ = 0, foldedImmediates_ = 0, fusedAddresses_ = 0, inlinedCalls_ = 0, rotatedLoops_ = 0,
@@ -430,6 +433,10 @@ private:
 		if (isExtendedIndexDeferred(r)) {
 			// its user does not fold it after all
 			const auto index = extendedIndex(r);
+			if (const Ref narrow = F().insts[r].a;
+			    index.isSigned && nir::isValueRef(narrow) && F().signExtended[narrow] != 0) {
+				return regOf(narrow).as<Gp>().x(); // loaded by `ldrsw`
+			}
 			const Gp wide = cc.newInt64();
 			index.isSigned ? cc.sxtw(wide.x(), index.reg) : cc.mov(wide.w(), index.reg);
 			return wide;
@@ -1106,6 +1113,26 @@ private:
 				narrowResult(d, t);
 				return;
 			}
+			// by 2^k + 1 or 2^k - 1: an add or a subtraction of the shifted value, which is ready a cycle or two
+			// before a product and needs no register for the constant
+			if (const auto c = constOf(b); c.has_value() && constFolding_ && (*c & maskOf(ow)) == *c && *c > 2) {
+				const Gp av = view(gp(a), ow);
+				if (std::has_single_bit(*c - 1)) {
+					cc.add(dv, av, av, arm::lsl(static_cast<uint32_t>(std::countr_zero(*c - 1))));
+					++foldedImmediates_;
+					narrowResult(d, t);
+					return;
+				}
+				// (2^ow - 1 is -1: there is no shift by the width)
+				if (std::has_single_bit(*c + 1) && static_cast<unsigned>(std::countr_zero(*c + 1)) < ow) {
+					const Gp shifted = view(cc.newInt64(), ow);
+					cc.lsl(shifted, av, Imm(std::countr_zero(*c + 1)));
+					cc.sub(dv, shifted, av);
+					++foldedImmediates_;
+					narrowResult(d, t);
+					return;
+				}
+			}
 			cc.mul(dv, view(gp(a), ow), view(gp(b), ow));
 			narrowResult(d, t);
 			return;
@@ -1134,7 +1161,10 @@ private:
 				dying = candidate;
 			}
 		}
-		Gp d = destGp(id, dying);
+		emitAddressInto(destGp(id, dying), parts, foldsIndex);
+	}
+
+	void emitAddressInto(const Gp& d, const AddressParts& parts, bool foldsIndex) {
 		Gp base = gp(parts.base);
 		if (parts.offset == nir::NONE) {
 			emitAddConst(d.x(), base.x(), static_cast<uint64_t>(static_cast<int64_t>(parts.disp)), false, 64);
@@ -1722,7 +1752,7 @@ private:
 		// an operand of 8 or 16 bits is extended to 32 first; the extension follows the order of the compare
 		const bool signedOrder = (predicate >= 2) && !isUnsigned;
 		Gp left = gp(l);
-		if (bits < 32 && type != TypeId::Bool) {
+		if (bits < 32 && type != TypeId::Bool && !isLoadedExtended(l, signedOrder)) {
 			Gp e = cc.newInt64();
 			extendNarrow(e, left, bits, signedOrder);
 			left = e;
@@ -1773,7 +1803,7 @@ private:
 			}
 		}
 		Gp right = gp(r);
-		if (bits < 32 && type != TypeId::Bool) {
+		if (bits < 32 && type != TypeId::Bool && !isLoadedExtended(r, signedOrder)) {
 			Gp e = cc.newInt64();
 			extendNarrow(e, right, bits, signedOrder);
 			right = e;
@@ -2181,6 +2211,14 @@ private:
 		}
 		case 1: { // zext
 			Gp src = gp(inst.a);
+			if (isLoadedExtended(inst.a, false)) {
+				bool reused = false;
+				Gp d = destGp(id, inst.a, &reused);
+				if (!reused) {
+					cc.mov(d.x(), src.x());
+				}
+				return;
+			}
 			Gp d = destGp(id, inst.a);
 			switch (bitsOf(from)) {
 			case 8:
@@ -2266,6 +2304,11 @@ private:
 		const unsigned bits = bitsOf(from);
 		Gp src = gp(inst.a);
 		Vec d = defVec(id, to);
+		if (bits == 32) {
+			// the conversions read a W register as it is
+			isSigned ? cc.scvtf(d, src.w()) : cc.ucvtf(d, src.w());
+			return;
+		}
 		if (bits < 64) {
 			// the source is extended to a register of its own: scvtf/ucvtf read the whole register
 			Gp wide = cc.newInt64();
@@ -2313,6 +2356,14 @@ private:
 
 	/// True when one of the next instructions sign-extends the loaded value: the load can do that itself, and whoever
 	/// reads the value at its own width does not see it.
+	/// True when `r` is a narrow value as its load left it: extended to the whole register, by sign or by zeros. An
+	/// operation on it may leave anything above its width; the load does not.
+	bool isLoadedExtended(Ref r, bool bySign) const {
+		return nir::isValueRef(r) && static_cast<N>(f_->insts[r].op) == N::Load && f_->deferred[r] == 0 &&
+		       f_->regs[r].isValid() && bitsOf(static_cast<TypeId>(f_->insts[r].type)) < 32 &&
+		       static_cast<TypeId>(f_->insts[r].type) != TypeId::Bool && (f_->signExtended[r] != 0) == bySign;
+	}
+
 	bool isSignExtendedLater(uint32_t id) const {
 		constexpr uint32_t MAX_DISTANCE = 8;
 		const auto end = std::min(static_cast<uint32_t>(f_->insts.size()), id + MAX_DISTANCE);
@@ -2325,9 +2376,28 @@ private:
 		return false;
 	}
 
+	/// The operand of a load that is executed whether or not its block is: it reads `address` if `holds`, and the
+	/// stack of this function otherwise, which can always be read (the 16 bytes at `sp` belong to this frame or to
+	/// the one of the caller). What it read there is not used.
+	Mem guardedOperand(Ref address, CC holds) {
+		Gp target;
+		if (isAddressPartDeferred(address)) {
+			const auto parts = *matchAddress(address);
+			target = cc.newInt64();
+			emitAddressInto(target, parts, parts.scaledInput != nir::NONE && isScaledIndexDeferred(parts.offset));
+		} else {
+			target = gp(address).x();
+		}
+		const Gp stack = cc.newInt64(), chosen = cc.newInt64();
+		cc.mov(stack, a64::sp);
+		cc.csel(chosen, target, stack, Imm(static_cast<uint32_t>(holds)));
+		++guardedLoadCount_;
+		return a64::ptr(chosen);
+	}
+
 	void lowerLoad(uint32_t id, const nir::Inst& inst) {
 		const auto t = static_cast<TypeId>(inst.type);
-		const auto mem = memOperand(inst.a);
+		const auto mem = guardedLoads_.has_value() ? guardedOperand(inst.a, *guardedLoads_) : memOperand(inst.a);
 		if (isFp(t)) {
 			Vec d = defVec(id, t);
 			cc.ldr(d, mem);
@@ -2616,6 +2686,7 @@ private:
 		uint32_t join = nir::NONE;
 		std::span<const uint32_t> args;
 		uint32_t block = nir::NONE;
+		bool loads = false; ///< the block reads memory
 	};
 
 	/// The side of an `if` that enters `target`; an arm of its own is a block that only this branch enters and that
@@ -2624,7 +2695,9 @@ private:
 		auto& f = F();
 		const Arm direct {target, args, nir::NONE};
 		const auto& block = f.blocks[target];
-		if (f.preds[target] != 1 || block.argCount != 0 || block.count - 1u > budget || target <= f.block ||
+		// (an address takes up to three instructions that become part of one operand)
+		constexpr uint32_t maxInstructions = 8;
+		if (f.preds[target] != 1 || block.argCount != 0 || block.count - 1u > maxInstructions || target <= f.block ||
 		    (block.flags & nir::BLOCK_LANDING_PAD) != 0) {
 			return direct;
 		}
@@ -2632,6 +2705,8 @@ private:
 		if (static_cast<N>(last.op) != N::Br) {
 			return direct;
 		}
+		uint32_t operations = 0;
+		bool loads = false;
 		for (uint32_t i = block.first; i + 1 < block.first + block.count; ++i) {
 			const auto& inst = f.insts[i];
 			if (isComputedAhead(i)) {
@@ -2640,7 +2715,27 @@ private:
 			if (isFp(static_cast<TypeId>(inst.type))) {
 				return direct;
 			}
+			const bool inAddress =
+			    f.useCount[i] > 0 && (f.addressUses[i] == f.useCount[i] || f.scaledUses[i] == f.useCount[i] ||
+			                          (static_cast<N>(inst.op) == N::Cast && foldsIntoAddress(i, inst)));
+			operations += inAddress ? 0 : 1;
 			switch (static_cast<N>(inst.op)) {
+			case N::Load:
+				// One load, behind the condition (guardedOperand): free here, since it is what makes the branch
+				// worth removing, and the result of a compare that read memory is seldom one that repeats.
+				if (loads) {
+					return direct;
+				}
+				loads = true;
+				--operations;
+				break;
+			case N::Mul:
+				// (a product takes three cycles, but waits for nothing that the loop carries; behind a load it is
+				// `sum += price[i] * discount`, the body of a filtered aggregation)
+				if (inAddress || loads || constOf(inst.b).has_value()) {
+					break;
+				}
+				return direct;
 			case N::Add:
 			case N::Sub:
 			case N::BAnd:
@@ -2663,9 +2758,53 @@ private:
 				return direct;
 			}
 		}
-		budget -= block.count - 1u;
+		if (operations > budget) {
+			return direct;
+		}
+		budget -= operations;
 		const uint32_t* list = m_.extra.data() + last.c;
-		return {last.a, std::span<const uint32_t>(list + 1, list[0]), target};
+		return {last.a, std::span<const uint32_t>(list + 1, list[0]), target, loads};
+	}
+
+	/// An argument that one side of an `if` computes from the one that the other side passes: `base op amount`
+	/// against `base`, where 0 as the amount leaves `base` as it is.
+	struct ConditionalOp {
+		uint32_t id = nir::NONE; ///< the operation; NONE if there is none
+		Ref base = nir::NONE;
+		Ref amount = nir::NONE;
+		N op = N::Add;
+		bool onTrue = false; ///< the side of the branch that computes it
+		bool increment = false;
+
+		bool isIncrement() const {
+			return increment;
+		}
+	};
+
+	ConditionalOp conditionalOpOf(const Arm& arm, Ref computed, Ref passed, bool onTrue) const {
+		const auto& f = *f_;
+		if (arm.block == nir::NONE || !nir::isValueRef(computed) || !nir::isValueRef(passed) ||
+		    f.blockOf[computed] != arm.block || isComputedAhead(computed) || f.useCount[computed] != 1 ||
+		    f.deferred[computed] != 0 || constOf(passed).has_value()) {
+			return {};
+		}
+		const auto& inst = f.insts[computed];
+		const auto t = static_cast<TypeId>(inst.type);
+		const auto op = static_cast<N>(inst.op);
+		if (isFp(t) || bitsOf(t) < 32 || typeOfRef(passed) != t) {
+			return {};
+		}
+		Ref amount = nir::NONE;
+		if (op == N::Add || op == N::BOr || op == N::BXor) {
+			amount = inst.a == passed ? inst.b : inst.b == passed ? inst.a : nir::NONE;
+		} else if (op == N::Sub && inst.a == passed) {
+			amount = inst.b;
+		}
+		if (amount == nir::NONE || amount == passed) {
+			return {};
+		}
+		const auto c = constOf(amount);
+		return {computed, passed, amount, op, onTrue, op == N::Add && c.has_value() && *c == 1};
 	}
 
 	/// `if (c) x = x + 1;` and the like without a branch: the arms are computed ahead of the condition, and conditional
@@ -2698,19 +2837,56 @@ private:
 				}
 			}
 		}
+		// `if (c) s = s + x;`: one side passes `s op x` where the other passes `s`. Choosing between the two puts the
+		// operation and the `csel` between one `s` and the next; choosing between `x` and 0 leaves the operation
+		// alone there (and `x` = 1 is a `cinc`).
+		std::array<ConditionalOp, MAX_SELECTS> conditional;
+		selects = 0;
+		for (size_t i = 0; i < yes.args.size(); ++i) {
+			if (yes.args[i] != no.args[i]) {
+				conditional[selects] = conditionalOpOf(yes, yes.args[i], no.args[i], true);
+				if (conditional[selects].id == nir::NONE) {
+					conditional[selects] = conditionalOpOf(no, no.args[i], yes.args[i], false);
+				}
+				++selects;
+			}
+		}
+		// A side that loads needs the condition before it. Nothing that a side may consist of changes the flags, so
+		// they are still there for the choices after it.
+		std::optional<CC> early;
+		if (yes.loads || no.loads) {
+			early = emitBranchCondition(id, inst, false).cond;
+		}
 		const uint32_t here = f.block;
-		for (const Arm& arm : {yes, no}) {
+		for (const bool onTrueSide : {true, false}) {
+			const Arm& arm = onTrueSide ? yes : no;
 			if (arm.block == nir::NONE) {
 				continue;
 			}
 			f.converted[arm.block] = 1; // lowered here, and never entered
 			f.block = arm.block;
+			if (arm.loads) {
+				guardedLoads_ = onTrueSide ? *early : arm::negateCond(*early);
+			}
 			const auto& block = f.blocks[arm.block];
 			for (uint32_t k = 0; k + 1 < block.count; ++k) {
-				if (!isComputedAhead(block.first + k)) {
-					lowerInstruction(block.first + k);
+				const uint32_t value = block.first + k;
+				const bool isConditional = std::any_of(conditional.begin(), conditional.end(),
+				                                       [&](const ConditionalOp& op) { return op.id == value; });
+				if (!isComputedAhead(value) && !isConditional) {
+					lowerInstruction(value);
 				}
 			}
+			for (auto& op : conditional) {
+				// an amount that has no register after all (it is part of an address, say): as before
+				if (op.id != nir::NONE && f.blockOf[op.id] == arm.block && !constOf(op.amount).has_value() &&
+				    !isExtendedIndexDeferred(op.amount) &&
+				    !(nir::isValueRef(op.amount) && f.deferred[op.amount] == 0 && f.regs[op.amount].isValid())) {
+					lowerInstruction(op.id);
+					op.id = nir::NONE;
+				}
+			}
+			guardedLoads_.reset();
 			f.block = here;
 		}
 		std::vector<Copy> copies;
@@ -2721,8 +2897,16 @@ private:
 		for (size_t i = 0; i < yes.args.size(); ++i) {
 			Copy copy {argRegOf(yes.join, static_cast<uint32_t>(i)), yes.args[i]};
 			if (yes.args[i] != no.args[i]) {
-				onTrueReg[selects] = gpOrZero(yes.args[i]);
-				onFalseReg[selects] = gpOrZero(no.args[i]);
+				const auto& op = conditional[selects];
+				if (op.id != nir::NONE) {
+					onTrueReg[selects] = gp(op.base);
+					if (!op.isIncrement()) {
+						onFalseReg[selects] = gp(op.amount);
+					}
+				} else {
+					onTrueReg[selects] = gpOrZero(yes.args[i]);
+					onFalseReg[selects] = gpOrZero(no.args[i]);
+				}
 				chosen[selects] = cc.newInt64();
 				widths[selects] = opBitsOf(typeOfRef(yes.args[i]));
 				copy.reg = chosen[selects];
@@ -2731,10 +2915,39 @@ private:
 			copies.push_back(copy);
 		}
 		if (selects != 0) {
-			const Imm holds(static_cast<uint32_t>(emitBranchCondition(id, inst, false).cond));
+			const CC holdsIf = early.has_value() ? *early : emitBranchCondition(id, inst, false).cond;
+			const Imm holds(static_cast<uint32_t>(holdsIf));
 			for (uint32_t k = 0; k < selects; ++k) {
-				cc.csel(view(chosen[k], widths[k]), view(onTrueReg[k], widths[k]), view(onFalseReg[k], widths[k]),
-				        holds);
+				const auto& op = conditional[k];
+				const Gp d = view(chosen[k], widths[k]);
+				if (op.id == nir::NONE) {
+					cc.csel(d, view(onTrueReg[k], widths[k]), view(onFalseReg[k], widths[k]), holds);
+					continue;
+				}
+				const Gp base = view(onTrueReg[k], widths[k]);
+				const CC applies = op.onTrue ? holdsIf : arm::negateCond(holdsIf);
+				if (op.isIncrement()) {
+					cc.csinc(d, base, base, Imm(static_cast<uint32_t>(arm::negateCond(applies))));
+					continue;
+				}
+				// (none of these changes the flags)
+				const Gp amount = view(cc.newInt64(), widths[k]);
+				cc.csel(amount, view(onFalseReg[k], widths[k]), view(Gp(xzr), widths[k]),
+				        Imm(static_cast<uint32_t>(applies)));
+				switch (op.op) {
+				case N::Add:
+					cc.add(d, base, amount);
+					break;
+				case N::Sub:
+					cc.sub(d, base, amount);
+					break;
+				case N::BOr:
+					cc.orr(d, base, amount);
+					break;
+				default:
+					cc.eor(d, base, amount);
+					break;
+				}
 			}
 		}
 		emitParallelCopy(std::move(copies));

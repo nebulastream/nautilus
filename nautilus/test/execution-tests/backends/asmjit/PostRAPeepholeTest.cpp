@@ -4,6 +4,7 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/val.hpp"
 #include <catch2/catch_all.hpp>
+#include <vector>
 
 // Tests for the Post-Register-Allocation peephole pass on the AsmJit backend.
 //
@@ -179,6 +180,48 @@ TEST_CASE("PostRA peephole: jumps to the next instruction are removed") {
 	auto stats = kernel.getStatistics();
 	REQUIRE(stats != nullptr);
 	REQUIRE(getCounter(stats, "asmjit.peephole.jumpsRemoved") >= 1);
+}
+
+// The value that the loop carries is computed into another register and copied back, here for four of them.
+val<int64_t> rotatingSums(val<int64_t*> values, val<int64_t> n) {
+	val<int64_t> a = 0, b = 1, c = 2, d = 3;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		val<int64_t> x = values[i];
+		val<int64_t> next = a + x;
+		a = b ^ x;
+		b = c - x;
+		c = d + (x << 1);
+		d = next;
+	}
+	return a + b * 3 + c * 5 + d * 7;
+}
+
+TEST_CASE("PostRA peephole: a copy of a value is computed where it goes") {
+	auto on = makeAsmJitEngine(true).registerFunction(rotatingSums);
+	auto off = makeAsmJitEngine(false).registerFunction(rotatingSums);
+	std::vector<int64_t> values(37);
+	for (size_t i = 0; i < values.size(); ++i) {
+		values[i] = static_cast<int64_t>(0x9E3779B97F4A7C15ULL * (i + 1)) >> (i % 5);
+	}
+	for (int64_t n : {int64_t {0}, int64_t {1}, int64_t {2}, int64_t {5}, static_cast<int64_t>(values.size())}) {
+		uint64_t a = 0, b = 1, c = 2, d = 3;
+		for (int64_t i = 0; i < n; ++i) {
+			const auto x = static_cast<uint64_t>(values[i]);
+			const uint64_t next = a + x;
+			a = b ^ x;
+			b = c - x;
+			c = d + (x << 1);
+			d = next;
+		}
+		const auto expected = static_cast<int64_t>(a + b * 3 + c * 5 + d * 7);
+		INFO("rotatingSums n=" << n);
+		REQUIRE(on(values.data(), n) == expected);
+		REQUIRE(off(values.data(), n) == expected);
+	}
+#if defined(__aarch64__) || defined(_M_ARM64)
+	REQUIRE(getCounter(on.getStatistics(), "asmjit.peephole.copiesForwarded") >= 1);
+#endif
+	REQUIRE(off.getStatistics()->find("asmjit.peephole.copiesForwarded") == nullptr);
 }
 
 TEST_CASE("PostRA peephole: disabling pass suppresses counter emission") {

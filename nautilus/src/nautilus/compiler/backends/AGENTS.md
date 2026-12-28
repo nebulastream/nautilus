@@ -285,6 +285,21 @@ GPUs are not backends: the GPU plugin moves kernels out of the module in a pass,
   floats are `mov v.16b`, not `fmov`, because only a copy of the whole register to itself can be removed
   (`A64PostRAPeepholePass`), and one in a loop is as slow as an addition. Estimates of `llvm-mca -mcpu=...` for a
   conditional sum, in cycles per row: Neoverse V2 6 -> 2, Apple M1 9 -> 5, Cortex-A55 (in order) 17 -> 20.
+- If conversion on AArch64 beyond a `csel` of the results (`tryConvertIf`; times of `tools/asm-diff` on an Apple M-series
+  core, measured against the same binary without the rule):
+  - `if (c) s = s op x` chooses the amount, not the result (`conditionalOpOf`: `csel x, x, zr` and the operation, or one
+    `csinc` for `+ 1`), so no `csel` stands between one `s` and the next: countNonZero and filterSum 0.4.
+  - A side may load once. The load must not happen when the condition fails, so its address is chosen between the real
+    one and `sp` (`guardedOperand`, `asmjit.lowering.guardedLoads`): flagSum 0.22, scanFilter 0.44. A branch that is
+    predicted well is faster than this; only the probability of the branch keeps it (`tryConvertIf`).
+  - Constants that take several instructions are loaded at every use. Loading them once per function gained nothing in
+    the kernels, and `farBitTests` of `AsmJitLoweringModeTest` counts on the size of that code.
+- `A64PostRAPeepholePass` forwards copies (`forwardCopies`, `asmjit.peephole.copiesForwarded`): `op s, ...; mov d, s`
+  with `s` dead afterwards becomes `op d, ...`, by a liveness of the physical registers over the allocated code. Only
+  instructions of the list in `isPureDefinition` are rewritten; a call reads every register, a return those of the
+  result and the callee-saved ones. It runs after the removal of self moves, which would look like definitions.
+- A loop of a few instructions is not unrolled: its speed is that of the chain of its counter and of what it carries,
+  and a second copy of the body behind the exit test changed no kernel.
 - AArch64 code runs in an x86-64 session under QEMU: `apt-get install qemu-user-static g++-14-aarch64-linux-gnu`, a
   toolchain file with `CMAKE_SYSTEM_NAME Linux`, `CMAKE_SYSTEM_PROCESSOR aarch64`, clang-21 with
   `CMAKE_<LANG>_COMPILER_TARGET aarch64-linux-gnu` (C, CXX, ASM), `CMAKE_CXX_FLAGS_INIT
