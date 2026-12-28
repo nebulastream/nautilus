@@ -2668,6 +2668,47 @@ private:
 		return {last.a, std::span<const uint32_t>(list + 1, list[0]), target};
 	}
 
+	/// An argument that one side of an `if` computes from the one that the other side passes: `base op amount`
+	/// against `base`, where 0 as the amount leaves `base` as it is.
+	struct ConditionalOp {
+		uint32_t id = nir::NONE; ///< the operation; NONE if there is none
+		Ref base = nir::NONE;
+		Ref amount = nir::NONE;
+		N op = N::Add;
+		bool onTrue = false; ///< the side of the branch that computes it
+		bool increment = false;
+
+		bool isIncrement() const {
+			return increment;
+		}
+	};
+
+	ConditionalOp conditionalOpOf(const Arm& arm, Ref computed, Ref passed, bool onTrue) const {
+		const auto& f = *f_;
+		if (arm.block == nir::NONE || !nir::isValueRef(computed) || !nir::isValueRef(passed) ||
+		    f.blockOf[computed] != arm.block || isComputedAhead(computed) || f.useCount[computed] != 1 ||
+		    f.deferred[computed] != 0 || constOf(passed).has_value()) {
+			return {};
+		}
+		const auto& inst = f.insts[computed];
+		const auto t = static_cast<TypeId>(inst.type);
+		const auto op = static_cast<N>(inst.op);
+		if (isFp(t) || bitsOf(t) < 32 || typeOfRef(passed) != t) {
+			return {};
+		}
+		Ref amount = nir::NONE;
+		if (op == N::Add || op == N::BOr || op == N::BXor) {
+			amount = inst.a == passed ? inst.b : inst.b == passed ? inst.a : nir::NONE;
+		} else if (op == N::Sub && inst.a == passed) {
+			amount = inst.b;
+		}
+		if (amount == nir::NONE || amount == passed) {
+			return {};
+		}
+		const auto c = constOf(amount);
+		return {computed, passed, amount, op, onTrue, op == N::Add && c.has_value() && *c == 1};
+	}
+
 	/// `if (c) x = x + 1;` and the like without a branch: the arms are computed ahead of the condition, and conditional
 	/// moves choose the values that they pass to the block where they join. A few cycles at most, where a branch on
 	/// data that does not repeat costs a misprediction every other time.
@@ -2698,6 +2739,20 @@ private:
 				}
 			}
 		}
+		// `if (c) s = s + x;`: one side passes `s op x` where the other passes `s`. Choosing between the two puts the
+		// operation and the `csel` between one `s` and the next; choosing between `x` and 0 leaves the operation
+		// alone there (and `x` = 1 is a `cinc`).
+		std::array<ConditionalOp, MAX_SELECTS> conditional;
+		selects = 0;
+		for (size_t i = 0; i < yes.args.size(); ++i) {
+			if (yes.args[i] != no.args[i]) {
+				conditional[selects] = conditionalOpOf(yes, yes.args[i], no.args[i], true);
+				if (conditional[selects].id == nir::NONE) {
+					conditional[selects] = conditionalOpOf(no, no.args[i], yes.args[i], false);
+				}
+				++selects;
+			}
+		}
 		const uint32_t here = f.block;
 		for (const Arm& arm : {yes, no}) {
 			if (arm.block == nir::NONE) {
@@ -2707,8 +2762,20 @@ private:
 			f.block = arm.block;
 			const auto& block = f.blocks[arm.block];
 			for (uint32_t k = 0; k + 1 < block.count; ++k) {
-				if (!isComputedAhead(block.first + k)) {
-					lowerInstruction(block.first + k);
+				const uint32_t value = block.first + k;
+				const bool isConditional = std::any_of(conditional.begin(), conditional.end(),
+				                                       [&](const ConditionalOp& op) { return op.id == value; });
+				if (!isComputedAhead(value) && !isConditional) {
+					lowerInstruction(value);
+				}
+			}
+			for (auto& op : conditional) {
+				// an amount that has no register after all (it is part of an address, say): as before
+				if (op.id != nir::NONE && f.blockOf[op.id] == arm.block && !constOf(op.amount).has_value() &&
+				    !isExtendedIndexDeferred(op.amount) &&
+				    !(nir::isValueRef(op.amount) && f.deferred[op.amount] == 0 && f.regs[op.amount].isValid())) {
+					lowerInstruction(op.id);
+					op.id = nir::NONE;
 				}
 			}
 			f.block = here;
@@ -2721,8 +2788,16 @@ private:
 		for (size_t i = 0; i < yes.args.size(); ++i) {
 			Copy copy {argRegOf(yes.join, static_cast<uint32_t>(i)), yes.args[i]};
 			if (yes.args[i] != no.args[i]) {
-				onTrueReg[selects] = gpOrZero(yes.args[i]);
-				onFalseReg[selects] = gpOrZero(no.args[i]);
+				const auto& op = conditional[selects];
+				if (op.id != nir::NONE) {
+					onTrueReg[selects] = gp(op.base);
+					if (!op.isIncrement()) {
+						onFalseReg[selects] = gp(op.amount);
+					}
+				} else {
+					onTrueReg[selects] = gpOrZero(yes.args[i]);
+					onFalseReg[selects] = gpOrZero(no.args[i]);
+				}
 				chosen[selects] = cc.newInt64();
 				widths[selects] = opBitsOf(typeOfRef(yes.args[i]));
 				copy.reg = chosen[selects];
@@ -2731,10 +2806,39 @@ private:
 			copies.push_back(copy);
 		}
 		if (selects != 0) {
-			const Imm holds(static_cast<uint32_t>(emitBranchCondition(id, inst, false).cond));
+			const CC holdsIf = emitBranchCondition(id, inst, false).cond;
+			const Imm holds(static_cast<uint32_t>(holdsIf));
 			for (uint32_t k = 0; k < selects; ++k) {
-				cc.csel(view(chosen[k], widths[k]), view(onTrueReg[k], widths[k]), view(onFalseReg[k], widths[k]),
-				        holds);
+				const auto& op = conditional[k];
+				const Gp d = view(chosen[k], widths[k]);
+				if (op.id == nir::NONE) {
+					cc.csel(d, view(onTrueReg[k], widths[k]), view(onFalseReg[k], widths[k]), holds);
+					continue;
+				}
+				const Gp base = view(onTrueReg[k], widths[k]);
+				const CC applies = op.onTrue ? holdsIf : arm::negateCond(holdsIf);
+				if (op.isIncrement()) {
+					cc.csinc(d, base, base, Imm(static_cast<uint32_t>(arm::negateCond(applies))));
+					continue;
+				}
+				// (none of these changes the flags)
+				const Gp amount = view(cc.newInt64(), widths[k]);
+				cc.csel(amount, view(onFalseReg[k], widths[k]), view(Gp(xzr), widths[k]),
+				        Imm(static_cast<uint32_t>(applies)));
+				switch (op.op) {
+				case N::Add:
+					cc.add(d, base, amount);
+					break;
+				case N::Sub:
+					cc.sub(d, base, amount);
+					break;
+				case N::BOr:
+					cc.orr(d, base, amount);
+					break;
+				default:
+					cc.eor(d, base, amount);
+					break;
+				}
 			}
 		}
 		emitParallelCopy(std::move(copies));
