@@ -142,9 +142,9 @@ if (const auto* decisions = statistics->find("irPasses.simd.vectorize.decisions"
 
 ## Deciding for one loop
 
-The options speak for every loop of a module. A loop written with `For` or `While` of
-[`nautilus/control_flow.hpp`](control-flow.md#explicit-control-flow) can speak for itself, with `LoopAttributes` as its
-last argument:
+The options speak for every loop of a module. A loop can speak for itself with the `LoopAttributes` of
+[`nautilus/control_flow.hpp`](control-flow.md#explicit-control-flow). One written with `For` or `While` takes them as
+its last argument:
 
 <!-- example: given val<int32_t*> key, val<int64_t*> table, val<int64_t*> out, val<int64_t> n -->
 ```cpp
@@ -168,7 +168,16 @@ vectorize a loop that it would not have thought worth it, `Vectorize::Disable` k
 
 A candidate is vectorized under the rules above, and the decisions give the reason where it is not: asking does not make
 a loop vectorizable. The plugin must be linked and included, and only innermost loops are candidates. In C the
-attributes are set with `nautilus_set_loop_attributes` ([c-api.md](c-api.md#control-flow)). A native `for` has none:
-use the options for it, or write it as a `For`.
+attributes are set with `nautilus_set_loop_attributes` ([c-api.md](c-api.md#control-flow)).
+
+A native `for` or `while` says the same from its body, with `annotateLoop` first in it:
+
+<!-- example: given val<int32_t*> key, val<int64_t*> table, val<int64_t*> out, val<int64_t> n -->
+```cpp
+for (val<int64_t> i = 0; i < n; i = i + 1) {
+    annotateLoop({.vectorize = LoopAttributes::Vectorize::Enable, .noOverlap = true});
+    *(out + i) = *(table + *(key + i));
+}
+```
 
 All options are in [options.md](options.md).
