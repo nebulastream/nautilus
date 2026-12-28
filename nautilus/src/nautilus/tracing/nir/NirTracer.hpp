@@ -57,7 +57,7 @@ class NirTracer final : public TracingInterface {
 public:
 	TypedValueRef& registerFunctionArgument(Type type, size_t index) override;
 	TypedValueRef& traceConstant(Type type, const ConstantLiteral& value) override;
-	TypedValueRef constantOperand(Type type, const ConstantLiteral& value) override;
+	TypedValueRef constantOperand(Type type, uint64_t bits) override;
 	TypedValueRef& traceAlloca(size_t size, size_t align) override;
 	TypedValueRef& traceCopy(TypedValueRef ref) override;
 	void noteExplicitCopy() override {

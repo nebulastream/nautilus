@@ -19,15 +19,24 @@ uint64_t mix(uint64_t h, uint64_t v) {
 	h ^= h >> 33;
 	return h;
 }
+
+/// The hash of a constant of at most 8 bytes, which the tracer looks up for every literal of the traced code. Two
+/// multiplications spread sequential values as well as `mix` does.
+uint64_t hashOfBits(uint8_t type, uint8_t provenance, uint64_t bits) {
+	const uint64_t kind = static_cast<uint64_t>(type) << 8 | provenance;
+	uint64_t h = (bits ^ kind * 0x9e3779b97f4a7c15ull) * 0xff51afd7ed558ccdull;
+	h ^= h >> 32;
+	return h * 0xc4ceb9fe1a85ec53ull;
+}
 } // namespace
 
 uint64_t ConstPool::hashOf(uint32_t index) const {
 	const auto& r = records_[index];
-	uint64_t h = mix(static_cast<uint64_t>(r.type), static_cast<uint64_t>(r.provenance));
 	const auto size = wideSizeOf(index);
 	if (size == 0) {
-		return mix(h, r.bits);
+		return hashOfBits(r.type, r.provenance, r.bits);
 	}
+	uint64_t h = mix(static_cast<uint64_t>(r.type), static_cast<uint64_t>(r.provenance));
 	for (auto b : wideBytes(r, size)) {
 		h = mix(h, static_cast<uint8_t>(b));
 	}
@@ -60,24 +69,29 @@ void ConstPool::growIndex() {
 }
 
 Ref ConstPool::intern(TypeId type, Provenance provenance, uint64_t bits) {
-	uint64_t h = mix(mix(static_cast<uint64_t>(type), static_cast<uint64_t>(provenance)), bits);
+	const ConstRecord record {static_cast<uint8_t>(type), static_cast<uint8_t>(provenance), 0, 0, bits};
+	const uint64_t h = hashOfBits(record.type, record.provenance, bits);
 	if (!slots_.empty()) {
 		const size_t mask = slots_.size() - 1;
 		for (size_t slot = fold(h) & mask; slots_[slot].index != EMPTY; slot = (slot + 1) & mask) {
 			const auto candidate = slots_[slot].index;
-			auto& r = records_[candidate];
-			if (r.bits == bits && r.type == static_cast<uint8_t>(type) &&
-			    r.provenance == static_cast<uint8_t>(provenance) && wideSizeOf(candidate) == 0) {
+			const auto& r = records_[candidate];
+			if (r.bits == bits && r.type == record.type && r.provenance == record.provenance &&
+			    wideSizeOf(candidate) == 0) {
 				return makeConstRef(candidate);
 			}
 		}
 	}
+	return add(h, record);
+}
+
+Ref ConstPool::add(uint64_t hash, const ConstRecord& record) {
 	if (records_.size() >= MAX_CONSTANTS) {
 		throw std::length_error("constant pool is full");
 	}
-	auto index = static_cast<uint32_t>(records_.size());
-	insertIndex(h, index);
-	records_.push_back(ConstRecord {static_cast<uint8_t>(type), static_cast<uint8_t>(provenance), 0, 0, bits});
+	const auto index = static_cast<uint32_t>(records_.size());
+	insertIndex(hash, index);
+	records_.push_back(record);
 	return makeConstRef(index);
 }
 

@@ -36,22 +36,20 @@ static thread_local NirTracer nirTracer;
 namespace {
 
 uint64_t literalBits(const ConstantLiteral& value) {
-	return std::visit(
-	    [](auto v) -> uint64_t {
-		    using T = decltype(v);
-		    if constexpr (std::is_same_v<T, void*>) {
-			    return reinterpret_cast<uintptr_t>(v);
-		    } else if constexpr (std::is_same_v<T, float>) {
-			    return std::bit_cast<uint32_t>(v);
-		    } else if constexpr (std::is_same_v<T, double>) {
-			    return std::bit_cast<uint64_t>(v);
-		    } else if constexpr (std::is_same_v<T, bool>) {
-			    return v ? 1 : 0;
-		    } else {
-			    return static_cast<uint64_t>(static_cast<std::make_unsigned_t<T>>(v));
-		    }
-	    },
-	    value);
+	// not std::visit, which calls a function of a table for as many alternatives
+	uint64_t bits = 0;
+	[&]<size_t... I>(std::index_sequence<I...>) {
+		const auto take = [&](const auto& v) {
+			if constexpr (std::is_same_v<decltype(v), void* const&>) {
+				bits = reinterpret_cast<uintptr_t>(v);
+			} else {
+				bits = constantBits(v);
+			}
+			return true;
+		};
+		(void) ((value.index() == I && take(*std::get_if<I>(&value))) || ...);
+	}(std::make_index_sequence<std::variant_size_v<ConstantLiteral>> {});
+	return bits;
 }
 
 uint32_t probabilityWord(double p) {
@@ -1427,14 +1425,11 @@ TypedValueRef& NirTracer::traceConstant(Type type, const ConstantLiteral& value)
 	return finish(first, tag, created, type);
 }
 
-TypedValueRef NirTracer::constantOperand(Type type, const ConstantLiteral& value) {
-	if (typeInfo(type).id == TypeId::Ptr) {
-		return traceConstant(type, value); // `ptr.const` is an instruction
-	}
+TypedValueRef NirTracer::constantOperand(Type type, uint64_t bits) {
 	if (paused_ || isFollowing()) {
 		return {nir::CONST_BIT, type}; // some constant: the operation is recorded already
 	}
-	return {state->trace.module().consts.intern(typeInfo(type).id, nir::Provenance::Literal, literalBits(value)), type};
+	return {state->trace.module().consts.intern(typeInfo(type).id, nir::Provenance::Literal, bits), type};
 }
 
 TypedValueRef& NirTracer::traceAlloca(size_t size, size_t align) {

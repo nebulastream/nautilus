@@ -124,8 +124,8 @@ TypedValueRef& traceConstant(Type type, const ConstantLiteral& value) {
 	return detail::activeTracer->traceConstant(type, value);
 }
 
-TypedValueRef constantOperand(Type type, const ConstantLiteral& value) {
-	return detail::activeTracer->constantOperand(type, value);
+TypedValueRef constantOperand(Type type, uint64_t bits) {
+	return detail::activeTracer->constantOperand(type, bits);
 }
 
 bool traceBool(TypedValueRef value, double probability) {
