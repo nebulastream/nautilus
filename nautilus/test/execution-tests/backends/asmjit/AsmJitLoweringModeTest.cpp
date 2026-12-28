@@ -1712,30 +1712,32 @@ TEMPLATE_TEST_CASE("AsmJit products by 2^k + 1 and 2^k - 1", "", uint8_t, uint16
 	                           0x0123456789ABCDEF};
 	for (const uint64_t input : inputs) {
 		const T x = static_cast<T>(input);
-		// (every step in T: an unsigned char promotes to int)
+		// (in 64 bits and cut to T: a product of two uint16_t is one of int, which overflows)
 		const auto times = [x](uint64_t c) {
-			return static_cast<T>(x * static_cast<T>(c));
+			return static_cast<T>(uint64_t {x} * c);
 		};
-		T r = times(3);
-		r = static_cast<T>(r ^ times(5));
-		r = static_cast<T>(r + times(7));
-		r = static_cast<T>(r ^ times(9));
-		r = static_cast<T>(r + times(15));
-		r = static_cast<T>(r ^ times(17));
-		r = static_cast<T>(r + times(31));
-		r = static_cast<T>(r ^ times(127));
-		r = static_cast<T>(r + times(129));
-		r = static_cast<T>(r ^ times(255));
-		r = static_cast<T>(r + times(257));
-		r = static_cast<T>(r ^ times(0x7FFFFFFFU));
-		r = static_cast<T>(r + times(0x80000001U));
-		r = static_cast<T>(r ^ times(0xFFFFFFFFU));
-		r = static_cast<T>(r + times(0x7FFFFFFFFFFFFFFFULL));
-		r = static_cast<T>(r ^ times(0x8000000000000001ULL));
-		r = static_cast<T>(r + times(0xFFFFFFFFFFFFFFFFULL));
-		INFO("productsByConstants x=" << static_cast<uint64_t>(x));
-		REQUIRE(f(x) == r);
-	}
+		return static_cast<T>(x * static_cast<T>(c));
+	};
+	T r = times(3);
+	r = static_cast<T>(r ^ times(5));
+	r = static_cast<T>(r + times(7));
+	r = static_cast<T>(r ^ times(9));
+	r = static_cast<T>(r + times(15));
+	r = static_cast<T>(r ^ times(17));
+	r = static_cast<T>(r + times(31));
+	r = static_cast<T>(r ^ times(127));
+	r = static_cast<T>(r + times(129));
+	r = static_cast<T>(r ^ times(255));
+	r = static_cast<T>(r + times(257));
+	r = static_cast<T>(r ^ times(0x7FFFFFFFU));
+	r = static_cast<T>(r + times(0x80000001U));
+	r = static_cast<T>(r ^ times(0xFFFFFFFFU));
+	r = static_cast<T>(r + times(0x7FFFFFFFFFFFFFFFULL));
+	r = static_cast<T>(r ^ times(0x8000000000000001ULL));
+	r = static_cast<T>(r + times(0xFFFFFFFFFFFFFFFFULL));
+	INFO("productsByConstants x=" << static_cast<uint64_t>(x));
+	REQUIRE(f(x) == r);
+}
 }
 
 // ---- values that their load extended ------------------------------------------------------------------------------
