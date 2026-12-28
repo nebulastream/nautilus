@@ -412,6 +412,17 @@ internal form below this point ([05](05-backends.md)).
   pass `simd.legalize` at `legalization`, last of all, then expands what the
   target lacks.
   User documentation: [`docs/vectorization.md`](../../vectorization.md).
+- **Loop attributes** ([13 §4.3.1](13-nir-spec.md)) are what the author of
+  an explicit loop said about it; they travel with the header of the loop
+  and are read by two consumers. The loop vectorizer takes `vectorize` as
+  `simd.vectorize` for the loop, `novectorize` as its opposite, and
+  `nooverlap` as `simd.vectorize.noOverlap` for the loop; a loop that got
+  its vector loop keeps the promise and loses the hints. The `mlir` backend
+  passes the hints of every other loop to LLVM as loop metadata
+  (`llvm.loop.vectorize.enable`, `llvm.loop.unroll.count` and
+  `llvm.loop.unroll.disable`), and not the promise, for which LLVM has no
+  word that says as little. No pass unrolls on NIR: `unroll` is read by
+  LLVM only, and the other backends compile the loop as it is.
 - **Analyses** come from `BlockRecord`, the derived loop table and
   `useCount`; plugins do not recompute them.
 - The options `ir.runOptimizationPasses` and `ir.disable*` keep their meaning
