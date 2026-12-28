@@ -58,17 +58,16 @@ public:
 	TypedValueRef& registerFunctionArgument(Type type, size_t index) override;
 	TypedValueRef& traceConstant(Type type, const ConstantLiteral& value) override;
 	TypedValueRef& traceAlloca(size_t size, size_t align) override;
-	TypedValueRef& traceCopy(const TypedValueRef& ref) override;
+	TypedValueRef& traceCopy(TypedValueRef ref) override;
 	void noteExplicitCopy() override {
 		nextCopyExplicit_ = true;
 	}
-	TypedValueRef& traceBinaryOp(Op op, Type resultType, const TypedValueRef& left,
-	                             const TypedValueRef& right) override;
-	TypedValueRef& traceUnaryOp(Op op, Type resultType, const TypedValueRef& input) override;
-	TypedValueRef& traceTernaryOp(Op op, Type resultType, const TypedValueRef& first, const TypedValueRef& second,
-	                              const TypedValueRef& third) override;
-	void traceReturnOperation(Type type, const TypedValueRef& ref) override;
-	void traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType) override;
+	TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right) override;
+	TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input) override;
+	TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second,
+	                              TypedValueRef third) override;
+	void traceReturnOperation(Type type, TypedValueRef ref) override;
+	void traceAssignment(TypedValueRef target, TypedValueRef source, Type resultType) override;
 	TypedValueRef& traceCall(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
 	                         FunctionAttributes fnAttrs) override;
 	TypedValueRef& traceCallWithExceptionHandling(void* fptn, Type resultType,
@@ -92,7 +91,7 @@ public:
 	                                                      FunctionAttributes fnAttrs) override;
 	TypedValueRef& traceNautilusFunctionPtr(const NautilusFunctionDefinition* definition,
 	                                        const std::function<void()>& fwrapper) override;
-	bool traceBool(const TypedValueRef& value, double probability) override;
+	bool traceBool(TypedValueRef value, double probability) override;
 	void traceRegion(std::function<void()>& regionFunction, const RegionAttributes& attributes) override;
 	TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
 	                          std::span<const uint32_t> immediates, uint8_t flags) override;

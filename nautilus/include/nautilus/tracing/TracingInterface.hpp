@@ -49,7 +49,7 @@ public:
 	virtual TypedValueRef& traceAlloca(size_t size, size_t align) = 0;
 
 	/// Trace a copy of an existing traced value.
-	virtual TypedValueRef& traceCopy(const TypedValueRef& ref) = 0;
+	virtual TypedValueRef& traceCopy(TypedValueRef ref) = 0;
 
 	/// The next traceCopy is a copy the library makes on purpose (`ptr + 0`), not a `val` copy construction. Only the
 	/// statistics tell the two apart.
@@ -57,21 +57,20 @@ public:
 	}
 
 	/// Trace a binary operation (e.g. ADD, MUL, EQ, ...).
-	virtual TypedValueRef& traceBinaryOp(Op op, Type resultType, const TypedValueRef& left,
-	                                     const TypedValueRef& right) = 0;
+	virtual TypedValueRef& traceBinaryOp(Op op, Type resultType, TypedValueRef left, TypedValueRef right) = 0;
 
 	/// Trace a unary operation (e.g. NEGATE, CAST, ...).
-	virtual TypedValueRef& traceUnaryOp(Op op, Type resultType, const TypedValueRef& input) = 0;
+	virtual TypedValueRef& traceUnaryOp(Op op, Type resultType, TypedValueRef input) = 0;
 
 	/// Trace a ternary operation (e.g. SELECT).
-	virtual TypedValueRef& traceTernaryOp(Op op, Type resultType, const TypedValueRef& first,
-	                                      const TypedValueRef& second, const TypedValueRef& third) = 0;
+	virtual TypedValueRef& traceTernaryOp(Op op, Type resultType, TypedValueRef first, TypedValueRef second,
+	                                      TypedValueRef third) = 0;
 
 	/// Trace a return statement.
-	virtual void traceReturnOperation(Type type, const TypedValueRef& ref) = 0;
+	virtual void traceReturnOperation(Type type, TypedValueRef ref) = 0;
 
 	/// Trace a value assignment from source to target.
-	virtual void traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType) = 0;
+	virtual void traceAssignment(TypedValueRef target, TypedValueRef source, Type resultType) = 0;
 
 	/// Trace a runtime function call.
 	virtual TypedValueRef& traceCall(void* fptn, Type resultType, const std::vector<TypedValueRef>& arguments,
@@ -139,7 +138,7 @@ public:
 	                                                const std::function<void()>& fwrapper) = 0;
 
 	/// Trace a conditional branch. Returns the taken branch direction.
-	virtual bool traceBool(const TypedValueRef& value, double probability) = 0;
+	virtual bool traceBool(TypedValueRef value, double probability) = 0;
 
 	/// Trace @p regionFunction as an isolated tracing region at the current call site,
 	/// described by @p attributes. See docs/region.md.
