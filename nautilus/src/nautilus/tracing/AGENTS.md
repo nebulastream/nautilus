@@ -17,6 +17,13 @@ The tracer turns a C++ function written with `val<T>` into pre-SSA NIR, which `.
   commit (`regenerate-dumps` skill).
 - **Copies:** `val<T>` copy construction records a `var`;
   `dump.copySites=true` shows where copies come from.
+- **The cost of a `val<T>`** outside a trace is one thread-local test per constructor and operator: its reference is 0,
+  which `TypedValueRefHolder` does not count, so holder and destructor fold away. Keep it so: what a constructor needs
+  while tracing goes behind one out-of-line call (`holdCopy`, `holdConstant`), not into the header. Do not mark those
+  calls or the traced branches cold: the compiler may merge calls there, and a tag is the address of its call.
+- **A move records a copy**, since the moved-from `val` is a variable that can be assigned again (`std::swap`, a loop);
+  taking its reference over would give the variable another one in every iteration of a loop. Operators that take a `val`
+  by value do so for `sum += c ? x : y` (`ValAliasingTest.cpp`).
 - **Tests:** `nautilus-tracing-unit-tests` for internals, `nautilus-program-tests`
   for dumps and behavior, the differential fuzzer for
   mixed control flow.

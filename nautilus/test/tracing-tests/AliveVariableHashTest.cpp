@@ -1,5 +1,9 @@
 #include "nautilus/tracing/AliveVariableHash.hpp"
+#include "nautilus/tracing/TracingUtil.hpp"
+#include "nautilus/val.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace nautilus::tracing {
@@ -114,6 +118,75 @@ TEST_CASE("AliveVariableHash reset clears every live entry wherever it is", "[Al
 			REQUIRE_FALSE(avh.tryDecrement(id));
 		}
 	}
+}
+
+namespace {
+/// Makes @p alive the reference counts that the holders of `val<T>` update, as a tracer does for its scope.
+struct PublishedCounts {
+	explicit PublishedCounts(AliveVariableHash& alive) {
+		publishAliveVariables(&alive);
+	}
+	~PublishedCounts() {
+		publishAliveVariables(nullptr);
+	}
+	PublishedCounts(const PublishedCounts&) = delete;
+	PublishedCounts& operator=(const PublishedCounts&) = delete;
+};
+} // namespace
+
+TEST_CASE("TypedValueRefHolder owns one reference", "[AliveVariableHash]") {
+	AliveVariableHash alive;
+	const PublishedCounts published(alive);
+	AliveVariableHash expected;
+	{
+		TypedValueRefHolder a = TypedValueRef(1, Type::i32);
+		expected.increment(1);
+		REQUIRE(alive.hash() == expected.hash());
+		{
+			const TypedValueRefHolder copy = a;
+			const TypedValueRefHolder moved = std::move(a); // the source keeps its own
+			expected.increment(1);
+			expected.increment(1);
+			REQUIRE(alive.hash() == expected.hash());
+			REQUIRE(moved.valueRef == a.valueRef);
+		}
+		expected.decrement(1);
+		expected.decrement(1);
+		REQUIRE(alive.hash() == expected.hash());
+
+		TypedValueRefHolder b = TypedValueRef(2, Type::i64);
+		a = b; // gives back 1, takes 2
+		expected.increment(2);
+		expected.increment(2);
+		expected.decrement(1);
+		REQUIRE(alive.hash() == expected.hash());
+		REQUIRE_FALSE(alive.isAlive(1));
+		REQUIRE(static_cast<const TypedValueRef&>(a).type == Type::i64);
+
+		auto& same = a;
+		a = same;
+		REQUIRE(alive.hash() == expected.hash());
+		a = TypedValueRefHolder(TypedValueRef(3, Type::b));
+		REQUIRE(alive.isAlive(3));
+	}
+	REQUIRE(alive.size() == 0);
+	REQUIRE(alive.hash() == 0);
+}
+
+TEST_CASE("A val without a trace is not counted", "[AliveVariableHash]") {
+	AliveVariableHash alive;
+	std::optional<val<int>> before = val<int>(1); // released where counts are published
+	const PublishedCounts published(alive);
+	before.reset();
+	{
+		val<int> x = 2;
+		val<int> y = std::move(x);
+		x = y + 1;
+		const val<bool> c = x > y;
+		REQUIRE(c.state.valueRef.ref == 0);
+		REQUIRE(alive.size() == 0);
+	}
+	REQUIRE(alive.size() == 0);
 }
 
 } // namespace nautilus::tracing

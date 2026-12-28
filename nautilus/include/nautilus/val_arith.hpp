@@ -73,21 +73,21 @@ public:
 
 #ifdef ENABLE_TRACING
 	/// Default constructor. Initializes with constant 0 and records in trace.
-	val() : state(tracing::traceConstant<raw_type>(0)), value(0) {
+	val() : state(tracing::holdConstant<raw_type>(0)), value(0) {
 	}
 
 	/// Value constructor. Initializes with provided value and records in trace.
-	val(ValueType value) : state(tracing::traceConstant(value)), value(value) {
+	val(ValueType value) : state(tracing::holdConstant(value)), value(value) {
 	}
 
 	/// Copy constructor. Copies value and tracing state.
-	val(const val<ValueType>& other) : state(tracing::traceCopy(other.state)), value(other.value) {
+	val(const val<ValueType>& other) : state(tracing::holdCopy(other.state)), value(other.value) {
 	}
 
 	/// Move constructor. Copies the traced value: the source stays a variable that can be assigned again (std::swap
 	/// does), and an assignment is recorded on its reference, which must not be the one of this value too. Not
 	/// noexcept, since recording an operation can throw.
-	val(val<ValueType>&& other) : state(tracing::traceCopy(other.state)), value(other.value) {
+	val(val<ValueType>&& other) : state(tracing::holdCopy(other.state)), value(other.value) {
 	}
 
 	/// Tracing constructor. Creates from TypedValueRef for internal use.
@@ -586,7 +586,8 @@ DEFINE_ARITHMETIC_OPERATOR(|, bOr, integral)
 DEFINE_ARITHMETIC_OPERATOR(&, bAnd, integral)
 DEFINE_ARITHMETIC_OPERATOR(^, bXOr, integral)
 
-// Compound assignment operators for arithmetic types
+// Compound assignment operators for arithmetic types. The operand is taken by value: the copy of an lvalue is what
+// makes `sum += c ? x : y` work, where each path of the native `?:` has another source (NAUT-T006 by reference).
 template <typename LHS, typename RHS>
     requires(is_arithmetic<LHS> && requires(val<LHS>& l, RHS r) { l = l + r; })
 auto& operator+=(val<LHS>& left, RHS right) {

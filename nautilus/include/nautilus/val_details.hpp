@@ -40,9 +40,9 @@ struct RawValueResolver {
 /// TypedValueRefHolder. This resolver provides uniform access to that state.
 template <typename T>
 struct StateResolver {
-	/// Extracts the tracing state from a val<T> wrapper
+	/// The tracing state of a val<T> wrapper: that of @p value itself, not a copy.
 	template <typename U = T>
-	static tracing::TypedValueRef getState(U&& value) {
+	static const tracing::TypedValueRef& getState(U&& value) {
 		return value.state;
 	}
 };

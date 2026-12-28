@@ -53,11 +53,11 @@ public:
 	val(val<underlying_type_t> t)
 	    : state(t.state), value((T) details::RawValueResolver<underlying_type_t>::getRawValue(t)) {
 	}
-	val(const val<T>& t) : state(tracing::traceCopy(t.state)), value(t.value) {
+	val(const val<T>& t) : state(tracing::holdCopy(t.state)), value(t.value) {
 	}
-	val(val<T>&& t) : state(tracing::traceCopy(t.state)), value(t.value) {
+	val(val<T>&& t) : state(tracing::holdCopy(t.state)), value(t.value) {
 	}
-	val(T val) : state(tracing::traceConstant(static_cast<std::underlying_type_t<T>>(val))), value(val) {
+	val(T val) : state(tracing::holdConstant(static_cast<std::underlying_type_t<T>>(val))), value(val) {
 	}
 #else
 	val() : val(static_cast<T>(0)) {

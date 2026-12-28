@@ -12,44 +12,40 @@
 namespace nautilus::tracing {
 
 namespace detail {
-void allocateValRefSlow(ValueRef ref) {
-	if (activeTracer != nullptr) {
+void acquireValRef(ValueRef ref) noexcept {
+	if (auto* alive = aliveFast) {
+		alive->increment(ref);
+	} else if (activeTracer != nullptr && !pausedFast) {
 		activeTracer->allocateValRef(ref);
 	}
 }
-void freeValRefSlow(ValueRef ref) {
-	if (activeTracer != nullptr) {
-		activeTracer->freeValRef(ref);
+
+void releaseValRef(ValueRef ref) noexcept {
+	if (auto* alive = aliveFast) {
+		if (alive->tryDecrement(ref)) {
+			return;
+		}
 	}
+	if (activeTracer != nullptr && !pausedFast) {
+		activeTracer->freeValRef(ref); // a value of an enclosing region
+	}
+}
+
+void recordAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType) {
+	activeTracer->traceAssignment(target, source, resultType);
+}
+TypedValueRef recordCopy(const TypedValueRef& ref) {
+	return activeTracer->traceCopy(ref);
+}
+TypedValueRefHolder recordHeldCopy(const TypedValueRef& ref) {
+	return TypedValueRefHolder(activeTracer->traceCopy(ref));
+}
+TypedValueRefHolder recordHeldConstant(Type type, const ConstantLiteral& value) {
+	return TypedValueRefHolder(activeTracer->traceConstant(type, value));
 }
 } // namespace detail
 
-// `engine.foldStaticConstants` of the function being traced on this thread.
-static thread_local bool foldStaticConstants = true;
-
-bool foldsStaticConstants() {
-	return foldStaticConstants;
-}
-
-void setFoldStaticConstants(bool fold) {
-	foldStaticConstants = fold;
-}
-
-// --- Guarded wrappers: may be called from val<T> constructors/destructors
-//     that run outside a tracing context (e.g. copies, assignments, ref-counting).
-
-void traceAssignment(const TypedValueRef& target, const TypedValueRef& source, Type resultType) {
-	if (detail::activeTracer) {
-		detail::activeTracer->traceAssignment(target, source, resultType);
-	}
-}
-
-TypedValueRef traceCopy(const TypedValueRef& ref) {
-	if (detail::activeTracer) {
-		return detail::activeTracer->traceCopy(ref);
-	}
-	return {};
-}
+// --- Guarded wrappers: may be called where no tracer is active.
 
 TypedValueRef& traceExtOp(uint16_t opcode, uint8_t resultType, std::span<const TypedValueRef> inputs,
                           std::span<const uint32_t> immediates, uint8_t flags) {

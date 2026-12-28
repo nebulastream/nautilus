@@ -493,6 +493,8 @@ template <is_ptr ValueType, is_integral_val IndexType>
 val<ValueType> ptrAdd(const val<ValueType>& left, const IndexType& offset);
 template <is_ptr ValueType>
 val<ValueType> ptrAddStatic(const val<ValueType>& left, size_t count);
+/// Selects the constructor of base_ptr_val that records a copy.
+struct CopyPointer {};
 } // namespace details
 
 template <is_ptr ValuePtrType>
@@ -504,9 +506,9 @@ public:
 	using pointer_type = ValuePtrType;
 
 #ifdef ENABLE_TRACING
-	base_ptr_val() : state(tracing::traceConstant<void*>(nullptr)), value() {
+	base_ptr_val() : state(tracing::holdConstant<void*>(nullptr)), value() {
 	}
-	base_ptr_val(ValuePtrType ptr) : state(tracing::traceConstant((void*) ptr)), value(ptr) {
+	base_ptr_val(ValuePtrType ptr) : state(tracing::holdConstant((void*) ptr)), value(ptr) {
 	}
 	base_ptr_val(ValuePtrType ptr, tracing::TypedValueRef tc) : state(tc), value(ptr) {
 	}
@@ -514,6 +516,11 @@ public:
 	}
 
 	base_ptr_val(tracing::TypedValueRef ref) : state(ref), value(nullptr) {
+	}
+	/// A variable of its own with the value of @p other: the copy and move constructors of `val<T*>`. The implicit copy
+	/// constructor of this class shares the reference.
+	base_ptr_val(details::CopyPointer, const base_ptr_val& other)
+	    : state(tracing::holdCopy(other.state)), value(other.value) {
 	}
 #else
 	base_ptr_val(ValuePtrType ptr) : value(ptr) {
@@ -692,8 +699,7 @@ public:
 	}
 
 #ifdef ENABLE_TRACING
-	val(const val<ValuePtrType>& otherValue)
-	    : base_ptr_val<ValuePtrType>(otherValue.value, tracing::traceCopy(otherValue.state)) {
+	val(const val<ValuePtrType>& otherValue) : base_ptr_val<ValuePtrType>(details::CopyPointer {}, otherValue) {
 	}
 #else
 	val(const val<ValuePtrType>& otherValue) : base_ptr_val<ValuePtrType>(otherValue.value) {
@@ -830,8 +836,7 @@ public:
 	using base_ptr_val<ValuePtrType>::base_ptr_val;
 
 #ifdef ENABLE_TRACING
-	val(const val<ValuePtrType>& otherValue)
-	    : base_ptr_val<ValuePtrType>(otherValue.value, tracing::traceCopy(otherValue.state)) {
+	val(const val<ValuePtrType>& otherValue) : base_ptr_val<ValuePtrType>(details::CopyPointer {}, otherValue) {
 	}
 #else
 	val(const val<ValuePtrType>& otherValue) : base_ptr_val<ValuePtrType>(otherValue.value) {

@@ -57,10 +57,10 @@ public:
 	/// A value of a trace.
 	explicit ExtensionValue(const tracing::TypedValueRef& ref) : state(ref) {
 	}
-	ExtensionValue(const ExtensionValue& other) : state(tracing::traceCopy(other.state)), value(other.value) {
+	ExtensionValue(const ExtensionValue& other) : state(tracing::holdCopy(other.state)), value(other.value) {
 	}
 	/// Copies, as the other val types do: the source can be assigned again, which must not change this value.
-	ExtensionValue(ExtensionValue&& other) : state(tracing::traceCopy(other.state)), value(other.value) {
+	ExtensionValue(ExtensionValue&& other) : state(tracing::holdCopy(other.state)), value(other.value) {
 	}
 	/// Takes over @p temporary, the result of an operation, without recording a copy. The two share a reference, so
 	/// nothing may be assigned to @p temporary after this: it has to be about to go out of scope.

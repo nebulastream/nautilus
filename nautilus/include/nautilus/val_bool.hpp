@@ -184,7 +184,7 @@ public:
 	/// val<bool> b;  // b = false, probability = 0.5
 	/// ```
 #ifdef ENABLE_TRACING
-	val() : state(tracing::traceConstant(false)), value(false) {
+	val() : state(tracing::holdConstant(false)), value(false) {
 	}
 #else
 	val() {
@@ -205,7 +205,7 @@ public:
 	/// val<bool> b = false;  // b = false, probability = 0.5
 	/// ```
 #ifdef ENABLE_TRACING
-	val(bool value) : state(tracing::traceConstant(value)), value(value) {
+	val(bool value) : state(tracing::holdConstant(value)), value(value) {
 	}
 #else
 	val(bool value) : value(value) {
@@ -229,7 +229,7 @@ public:
 	/// ```
 #ifdef ENABLE_TRACING
 	val(const val<bool>& other)
-	    : state(tracing::traceCopy(other.state)), value(other.value), probability(other.probability) {
+	    : state(tracing::holdCopy(other.state)), value(other.value), probability(other.probability) {
 	}
 #else
 	val(const val<bool>& other) : value(other.value), probability(other.probability) {
@@ -252,8 +252,7 @@ public:
 	/// }
 	/// ```
 #ifdef ENABLE_TRACING
-	val(val<bool>&& other)
-	    : state(tracing::traceCopy(other.state)), value(other.value), probability(other.probability) {
+	val(val<bool>&& other) : state(tracing::holdCopy(other.state)), value(other.value), probability(other.probability) {
 	}
 #else
 	val(val<bool>&& other) noexcept : value(std::move(other.value)), probability(other.probability) {
