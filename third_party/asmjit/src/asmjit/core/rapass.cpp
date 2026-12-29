@@ -534,6 +534,9 @@ Error BaseRAPass::buildCFGLoops() noexcept {
   ZoneVector<int32_t> depthDelta;
   uint32_t numBlocks = blockCount();
 
+  RABlock* previousHeader = nullptr;
+  uint32_t previousEnd = 0;
+
   for (uint32_t i = 0; i < numBlocks; i++) {
     RABlock* header = _blocks[i];
     if (!header->isReachable())
@@ -554,6 +557,11 @@ Error BaseRAPass::buildCFGLoops() noexcept {
     }
 
     if (end) {
+      header->setLoopEnd(end);
+      if (previousEnd > i)
+        previousHeader->makeOuterLoopHeader();
+      previousHeader = header;
+      previousEnd = end;
       if (depthDelta.empty())
         ASMJIT_PROPAGATE(depthDelta.resize(allocator(), numBlocks + 1));
       depthDelta[i]++;
