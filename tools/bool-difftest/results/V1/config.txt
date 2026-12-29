@@ -1,0 +1,1 @@
+harness 1989673d, Nautilus prototype 7a24a6a6 (claude/verify-merges, base a52b3c6d) with implicit val<bool>::operator bool in the installed header copy, generated 300 cases seed 1 cxx, -O0, timeout 20 s

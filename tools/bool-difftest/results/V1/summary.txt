@@ -1,0 +1,11 @@
+status without verification    caught   partly   silent  changed
+DEVIATION                          84        0      428        0
+MISMATCH                          458        0      129        0
+OK                                 54        0      871        0
+TRACE-HANG                          4        0        8        0
+
+DEVIATION / caught: 84 rows, cases: gen_cxx_1_1 gen_cxx_1_103 gen_cxx_1_117 gen_cxx_1_118 gen_cxx_1_125 gen_cxx_1_137 gen_cxx_1_140 gen_cxx_1_166 gen_cxx_1_175 gen_cxx_1_196 gen_cxx_1_208 gen_cxx_1_21 gen_cxx_1_219 gen_cxx_1_231 gen_cxx_1_238 gen_cxx_1_261 gen_cxx_1_28 gen_cxx_1_295 gen_cxx_1_43 gen_cxx_1_44 gen_cxx_1_51 gen_cxx_1_52 gen_cxx_1_55 gen_cxx_1_56 gen_cxx_1_6 gen_cxx_1_65 gen_cxx_1_83 gen_cxx_1_93
+MISMATCH / silent: 129 rows, cases: cf_continueAfterWrite cf_doWhileFlag cf_staticIterableNoBreak cf_tracedLoopCounter cf_tracedLoopFlag flagNoBreakReadAfterLoop gen_cxx_1_10 gen_cxx_1_122 gen_cxx_1_168 gen_cxx_1_172 gen_cxx_1_183 gen_cxx_1_213 gen_cxx_1_222 gen_cxx_1_239 gen_cxx_1_245 gen_cxx_1_252 gen_cxx_1_258 gen_cxx_1_264 gen_cxx_1_270 gen_cxx_1_284 gen_cxx_1_43 gen_cxx_1_47 gen_cxx_1_60 gen_cxx_1_69 gen_cxx_1_84 gen_cxx_1_9 obj_rawPtrRepointVal src_boolSumOp src_clampCopy src_clampLocalRefHeldOp src_clampRefHeldOp src_loopCountOp src_minRefHeldOp src_staticLoopFoundOp src_ternValRefHeldOp storedBoolInLoop
+OK / caught: 54 rows, cases: gen_cxx_1_105 gen_cxx_1_119 gen_cxx_1_12 gen_cxx_1_148 gen_cxx_1_154 gen_cxx_1_191 gen_cxx_1_192 gen_cxx_1_210 gen_cxx_1_237 gen_cxx_1_242 gen_cxx_1_248 gen_cxx_1_251 gen_cxx_1_265 gen_cxx_1_280 gen_cxx_1_293 gen_cxx_1_36 gen_cxx_1_37 gen_cxx_1_71 gen_cxx_1_73 gen_cxx_1_98
+TRACE-HANG / caught: 4 rows, cases: cf_hostWhileGuard
+TRACE-HANG / silent: 8 rows, cases: boolFlagLoopExit cf_hostWhileDone
