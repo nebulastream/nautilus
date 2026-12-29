@@ -156,6 +156,9 @@ public:
 		insts_ = insts;
 		blocks_ = blocks;
 		useCount_ = useCount;
+		if (!hasTest()) {
+			return; // like most functions, which pay for nothing but this look at their blocks
+		}
 		tests_.assign(blocks.size(), Unknown);
 		kept_.assign(blocks.size(), 0);
 		const auto isTest = [&](uint32_t b) {
@@ -164,9 +167,7 @@ public:
 			}
 			return tests_[b] == Yes;
 		};
-		if (!findLeads()) {
-			return; // like most functions
-		}
+		findLeads();
 		plans_.assign(blocks.size() * 2, Plan());
 		findEntries();
 		for (uint32_t b = 0; b < blocks.size(); ++b) {
@@ -426,11 +427,18 @@ private:
 		return useCount_[param] != uses;
 	}
 
-	/// Marks the blocks through which an edge may get to a test, so that the others cost nothing. False if there are
-	/// none.
-	bool findLeads() {
+	bool hasTest() const {
+		for (uint32_t b = 0; b < blocks_.size(); ++b) {
+			if (isTestOfParameter(b)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/// Marks the blocks through which an edge may get to a test, so that the others cost nothing.
+	void findLeads() {
 		leads_.assign(blocks_.size(), 0);
-		bool found = false;
 		for (uint32_t b = static_cast<uint32_t>(blocks_.size()); b-- > 0;) {
 			if (!holdsOnlyTerminator(b)) {
 				continue;
@@ -439,10 +447,8 @@ private:
 				leads_[b] = terminator(b).a <= b ? 1 : leads_[terminator(b).a];
 			} else if (isTestOfParameter(b)) {
 				leads_[b] = 1;
-				found = true;
 			}
 		}
-		return found;
 	}
 
 	/// The one edge into each block that has only one.

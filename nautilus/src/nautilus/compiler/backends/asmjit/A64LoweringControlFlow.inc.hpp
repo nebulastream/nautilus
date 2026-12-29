@@ -230,9 +230,21 @@ bool tryRotateLoop(uint32_t header) {
 	if (list[1] != 0 || list[3] != 0) {
 		return false;
 	}
+	if (f.threading.empty()) {
+		emitBranchOn(emitCompare(cmp, true), true, f.labels[br.b]);
+		cc.b(f.labels[list[2]]);
+		++rotatedLoops_;
+		return true;
+	}
+	return rotateThreadedLoop(header, cmpId, br);
+}
+
+/// The rest of `tryRotateLoop` for a function with threaded edges.
+bool rotateThreadedLoop(uint32_t header, uint32_t cmpId, const nir::Inst& br) {
+	auto& f = F();
 	std::array<BranchThreading::Exit, 2> exits;
 	exits[0].target = br.b;
-	exits[1].target = list[2];
+	exits[1].target = nir::condBrList(m_.extra.data() + br.c).falseBlock();
 	for (const uint32_t side : {0u, 1u}) {
 		if (f.threading.isThreaded(header, side)) {
 			exits[side] = f.threading.follow(header, side).onTrue;
@@ -246,7 +258,7 @@ bool tryRotateLoop(uint32_t header) {
 		return false;
 	}
 	const uint32_t jumps = copies(exits[0]) ? 1 : 0;
-	emitBranchOn(emitCompare(cmp, true), jumps == 0, f.labels[exits[jumps].target]);
+	emitBranchOn(emitCompare(f.insts[cmpId], true), jumps == 0, f.labels[exits[jumps].target]);
 	emitExit(exits[1 - jumps]);
 	cc.b(f.labels[exits[1 - jumps].target]);
 	++rotatedLoops_;
