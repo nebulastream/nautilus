@@ -1,5 +1,6 @@
 #include "LLVMInliningUtils.hpp"
 #include "fmt/format.h"
+#include "nautilus/compiler/backends/mlir/PayloadObject.hpp"
 #include "nautilus/inline.hpp"
 #include <algorithm>
 #include <llvm/ADT/STLExtras.h>
@@ -57,12 +58,12 @@ namespace {
 
 using SymbolTable = std::unordered_map<std::string, void*>;
 
-// Gives every global in `globals` that is declared only the name of its runtime address, by which the inliner and the
-// JIT find it. Returns false if one is not registered.
+// Names every global in `globals` that the application defines by its runtime address: the inliner and the JIT find it
+// by that name. Returns false if one is not registered.
 template <class Globals>
 bool nameByAddress(Globals&& globals, const SymbolTable& symbolTable) {
 	for (auto& global : llvm::make_early_inc_range(globals)) {
-		if (!global.isDeclaration() || global.getName().starts_with("llvm.")) {
+		if (!global.isDeclarationForLinker() || global.getName().starts_with("llvm.")) {
 			continue;
 		}
 		auto it = symbolTable.find(global.getName().str());
@@ -84,6 +85,9 @@ bool nameByAddress(Globals&& globals, const SymbolTable& symbolTable) {
 // The attribute with the name that a function has in the application. While functions are put together, each has the
 // name of its address: LLVM then links a call to the body, and two functions of the same name do not collide.
 constexpr const char* ORIGINAL_NAME = "nautilus-inline-name";
+
+// The attribute with the name of a library function, which the pass gives its declaration.
+constexpr const char* LIBRARY_NAME = "nautilus-library-name";
 
 // The module registered for `fnPtr`: the definition of that function and declarations of what it refers to. Null if
 // there is none or it cannot be used; calls of the function then stay calls.
@@ -121,8 +125,10 @@ std::unique_ptr<llvm::Module> loadRegistered(void* fnPtr, llvm::LLVMContext& con
 		dropTargetFeature(function, "+outline-atomics");
 	}
 	llvm::StripDebugInfo(*module);
-	// what the translation unit says about itself, and what it asks of the static linker
-	for (const char* name : {"llvm.ident", "llvm.linker.options", "llvm.dependent-libraries"}) {
+	// What the translation unit says about itself, and what it asks of the static linker. The flags are those of its
+	// own code: merged into the module of the JIT, they would change the code model or conflict with those of another
+	// one.
+	for (const char* name : {"llvm.ident", "llvm.linker.options", "llvm.dependent-libraries", "llvm.module.flags"}) {
 		if (auto* metadata = module->getNamedMetadata(name)) {
 			metadata->eraseFromParent();
 		}
@@ -150,6 +156,47 @@ std::vector<void*> declaredAddresses(const llvm::Module& module) {
 		}
 	}
 	return result;
+}
+
+// Gives the library functions that spliced code calls their own names, by which LLVM knows what they do: it removes an
+// allocation that nothing uses, and compares a few bytes without a call. This is done last. While functions are put
+// together, a name could be that of a function of the traced program.
+void nameLibraryFunctions(llvm::Module& module) {
+	for (auto& function : module) {
+		if (!function.isDeclaration() || !function.hasFnAttribute(LIBRARY_NAME)) {
+			continue;
+		}
+		const auto name = function.getFnAttribute(LIBRARY_NAME).getValueAsString().str();
+		// The JIT and a stored payload look the name up. The application may have bound its call to something else.
+		if (module.getNamedValue(name) == nullptr && systemSymbolAddress(name) == hexToPtr(function.getName())) {
+			function.setName(name);
+		}
+	}
+}
+
+// LLVM does not inline a function into one with another personality. Generated code reaches the personality of C++
+// under a name of its own; the spliced functions take that one if the module has it.
+void sharePersonality(llvm::Module& module) {
+	const auto usesCxxPersonality = [](const llvm::Function& function) {
+		const auto* personality = llvm::dyn_cast<llvm::Function>(function.getPersonalityFn()->stripPointerCasts());
+		return personality != nullptr &&
+		       personality->getFnAttribute(LIBRARY_NAME).getValueAsString() == "__gxx_personality_v0";
+	};
+	llvm::Constant* generated = nullptr;
+	for (const auto& function : module) {
+		if (function.hasPersonalityFn() && !function.hasFnAttribute("is_target")) {
+			generated = function.getPersonalityFn();
+			break;
+		}
+	}
+	if (generated == nullptr) {
+		return;
+	}
+	for (auto& function : module) {
+		if (function.hasPersonalityFn() && function.hasFnAttribute("is_target") && usesCxxPersonality(function)) {
+			function.setPersonalityFn(generated);
+		}
+	}
 }
 
 // Inlines the calls of the functions that `module` defines and drops those that are not used any more.
@@ -293,8 +340,9 @@ void inlineFunctions(llvm::Module& moduleToOptimize) {
 				makeInternal(*function);
 			}
 		}
+		sharePersonality(moduleToOptimize);
+		nameLibraryFunctions(moduleToOptimize);
 	}
-	llvm::StripDebugInfo(moduleToOptimize); // suppress more warnings from function cloning
 }
 
 namespace {

@@ -1,18 +1,18 @@
 #include "InliningUtils.hpp"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DIBuilder.h"
 #include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/InlineAsm.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Value.h"
 #include "llvm/IR/Verifier.h"
-#include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/MD5.h"
 #include "llvm/Support/raw_ostream.h"
-#include "llvm/Transforms/IPO/ExtractGV.h"
-#include "llvm/Transforms/IPO/GlobalDCE.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 #include <memory>
 #include <string>
@@ -48,94 +48,138 @@ std::string getUniqueName(llvm::GlobalValue* gv, SymbolMap& symbolMap, const llv
 	return name;
 }
 
-void runExtractionPass(std::vector<llvm::GlobalValue*>& targetFunction, llvm::Module& module) {
-	llvm::ModuleAnalysisManager MAM;
-	llvm::FunctionAnalysisManager FAM;
-	llvm::CGSCCAnalysisManager CGAM;
-	llvm::LoopAnalysisManager LAM;
+namespace {
 
-	llvm::PassBuilder PB;
-	PB.registerModuleAnalyses(MAM);
-	PB.registerFunctionAnalyses(FAM);
-	PB.registerCGSCCAnalyses(CGAM);
-	PB.registerLoopAnalyses(LAM);
-	PB.crossRegisterProxies(LAM, FAM, CGAM, MAM);
+// Larger tables stay out of the bitcode, which has a copy per function that uses them.
+constexpr uint64_t MAX_CONSTANT_BYTES = 4096;
 
-	llvm::ModulePassManager MPM;
-	MPM.addPass(llvm::ExtractGVPass(targetFunction, false, false));
-	MPM.addPass(llvm::GlobalDCEPass());
-	MPM.run(module, MAM);
+// Whether a constant is made of numbers only: it means the same in every process, unlike the address of a global.
+bool isPlainData(const llvm::Constant& constant) {
+	if (llvm::isa<llvm::GlobalValue>(constant)) {
+		return false;
+	}
+	return llvm::all_of(constant.operands(), [](const llvm::Use& operand) {
+		const auto* element = llvm::dyn_cast<llvm::Constant>(operand.get());
+		return element != nullptr && isPlainData(*element);
+	});
 }
 
-std::optional<std::string> serializeFunctionWithDependencySymbols(llvm::Function& inlineFunction,
-                                                                  SymbolMap& symbolMap) {
-	auto originalModule = inlineFunction.getParent();
-	llvm::ValueToValueMapTy v2v {};
-	auto wrapperModule = llvm::CloneModule(*originalModule, v2v);
-	auto clonedTarget = wrapperModule->getFunction(inlineFunction.getName());
-
-	llvm::DenseMap<llvm::Value*, llvm::Value*> v2vInverted;
-	for (const auto& entry : v2v) {
-		v2vInverted[entry.second] = const_cast<llvm::Value*>(entry.first);
+// The value of a constant variable that the JIT may read at compile time, or null.
+llvm::Constant* foldableValue(llvm::GlobalValue& global) {
+	auto* variable = llvm::dyn_cast<llvm::GlobalVariable>(&global);
+	if (variable == nullptr || !variable->isConstant() || !variable->hasDefinitiveInitializer() ||
+	    !isPlainData(*variable->getInitializer()) ||
+	    variable->getParent()->getDataLayout().getTypeAllocSize(variable->getValueType()).getKnownMinValue() >
+	        MAX_CONSTANT_BYTES) {
+		return nullptr;
 	}
+	return variable->getInitializer();
+}
 
-	std::vector<llvm::GlobalValue*> targetFunction {};
-	targetFunction.push_back(clonedTarget);
+// Whether the function has assembler code, for which the JIT has no parser. An empty text, as in a compiler barrier,
+// needs none.
+bool hasAssembly(const llvm::Function& function) {
+	return llvm::any_of(llvm::instructions(function), [](const llvm::Instruction& instruction) {
+		const auto* call = llvm::dyn_cast<llvm::CallBase>(&instruction);
+		const auto* assembly = call != nullptr ? llvm::dyn_cast<llvm::InlineAsm>(call->getCalledOperand()) : nullptr;
+		return assembly != nullptr && !assembly->getAsmString().empty();
+	});
+}
 
-	runExtractionPass(targetFunction, *wrapperModule);
+// Drops the globals that nothing in the module uses.
+template <class Globals>
+void dropUnused(Globals&& globals, const llvm::GlobalValue* keep) {
+	for (auto& global : llvm::make_early_inc_range(globals)) {
+		global.removeDeadConstantUsers();
+		if (&global != keep && global.use_empty()) {
+			global.eraseFromParent();
+		}
+	}
+}
 
-	wrapperModule->setDataLayout(originalModule->getDataLayout());
-	wrapperModule->setTargetTriple(originalModule->getTargetTriple());
+} // namespace
+
+std::optional<std::string> serializeFunctionWithDependencySymbols(llvm::Function& inlineFunction, SymbolMap& symbolMap,
+                                                                  const llvm::TargetLibraryInfoImpl& library,
+                                                                  std::string& failure) {
+	if (hasAssembly(inlineFunction)) {
+		failure = "it has inline assembly";
+		return std::nullopt;
+	}
+	auto* originalModule = inlineFunction.getParent();
+	// Only the body of this function is copied. Everything else becomes a declaration, also an alias.
+	llvm::ValueToValueMapTy v2v {};
+	auto wrapperModule = llvm::CloneModule(*originalModule, v2v,
+	                                       [&](const llvm::GlobalValue* global) { return global == &inlineFunction; });
+	auto* clonedTarget = llvm::cast<llvm::Function>(static_cast<llvm::Value*>(v2v[&inlineFunction]));
+
+	dropUnused(wrapperModule->globals(), nullptr);
+	dropUnused(wrapperModule->functions(), clonedTarget);
+
+	// belongs to the translation unit, for example a request of <iostream> to the static linker
+	wrapperModule->setModuleInlineAsm("");
+
 	clonedTarget->addFnAttr("is_target");
 	clonedTarget->setLinkage(llvm::GlobalValue::ExternalLinkage);
+	clonedTarget->setComdat(nullptr);
 
 	StripDebugInfo(*wrapperModule); // to suppress some llvm warning messages for invalid debug info
 
-	for (auto& globalVariable : wrapperModule->globals()) {
-		// ExtractGVPass may introduce fresh globals that were not present in
-		// the original module; those are absent from v2vInverted. Skipping
-		// them is safe: without a runtime address in the registry they
-		// can't be rewritten anyway.
-		auto it = v2vInverted.find(&globalVariable);
-		if (it == v2vInverted.end()) {
-			continue;
+	llvm::DenseMap<llvm::Value*, llvm::GlobalValue*> originals;
+	for (const auto& entry : v2v) {
+		if (auto* global = llvm::dyn_cast<llvm::GlobalValue>(const_cast<llvm::Value*>(entry.first))) {
+			originals[entry.second] = global;
 		}
-		auto* originalGV = llvm::dyn_cast<llvm::GlobalValue>(it->second);
-		if (!originalGV) {
-			continue;
-		}
-		auto uniqueName = getUniqueName(originalGV, symbolMap, originalModule);
-		globalVariable.setName(uniqueName);
-		globalVariable.setInitializer(nullptr);
-		globalVariable.setLinkage(llvm::GlobalValue::ExternalLinkage);
-		// note: even constant variables need to be converted to external linkage because the user code may check
-		// address equality on them
 	}
 
+	for (auto& globalVariable : wrapperModule->globals()) {
+		if (globalVariable.isThreadLocal()) {
+			// The registry has one address per symbol, and this variable has one per thread.
+			failure = "it uses the thread_local variable " + globalVariable.getName().str();
+			return std::nullopt;
+		}
+		auto* original = originals.lookup(&globalVariable);
+		if (original == nullptr) {
+			continue;
+		}
+		globalVariable.setName(getUniqueName(original, symbolMap, originalModule));
+		globalVariable.setComdat(nullptr);
+		// Also a constant refers to the variable of the application, because the user code may check address equality
+		// on it. The JIT knows its value besides, and folds what it reads from it.
+		if (auto* value = foldableValue(*original)) {
+			globalVariable.setInitializer(value);
+			globalVariable.setLinkage(llvm::GlobalValue::AvailableExternallyLinkage);
+		}
+	}
+
+	// The optimizer knows library functions by their names. Code that must not be optimized by that knowledge says so.
+	const bool noBuiltins = llvm::any_of(inlineFunction.getAttributes().getFnAttrs(), [](const auto& attribute) {
+		return attribute.isStringAttribute() && attribute.getKindAsString().starts_with("no-builtin");
+	});
 	for (auto& function : wrapperModule->functions()) {
 		if (&function == clonedTarget || function.isIntrinsic()) {
 			continue;
 		}
-		auto it = v2vInverted.find(&function);
-		if (it == v2vInverted.end()) {
+		auto* original = originals.lookup(&function);
+		if (original == nullptr) {
 			continue;
 		}
-		auto* originalFunction = llvm::dyn_cast<llvm::GlobalValue>(it->second);
-		if (!originalFunction) {
-			continue;
+		if (const auto* declared = llvm::dyn_cast<llvm::Function>(original);
+		    declared != nullptr && declared->isDeclaration()) {
+			llvm::LibFunc known;
+			if (declared->getName() == "__gxx_personality_v0" ||
+			    (!noBuiltins && library.getLibFunc(*declared, known))) {
+				function.addFnAttr("nautilus-library-name", declared->getName());
+			}
 		}
-		auto uniqueName = getUniqueName(originalFunction, symbolMap, originalModule);
-		function.setName(uniqueName);
-		function.deleteBody();
-		function.setLinkage(llvm::GlobalValue::ExternalLinkage);
+		function.setName(getUniqueName(original, symbolMap, originalModule));
 	}
 
 	// serialize wrapperModule to bitcode string
 	llvm::SmallVector<char, 0> buffer;
 	llvm::raw_svector_ostream OS(buffer);
 	WriteBitcodeToFile(*wrapperModule, OS);
-	std::string bitcodeStr(buffer.begin(), buffer.end());
-	return std::make_optional(std::move(bitcodeStr));
+	return std::string(buffer.begin(), buffer.end());
 }
 
 // inserts call to the bitcode registry to associate the IR bitstring with the target function

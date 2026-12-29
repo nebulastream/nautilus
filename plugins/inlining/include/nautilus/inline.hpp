@@ -11,7 +11,7 @@
 // e.g. NAUTILUS_INLINE int foo(int bar) {...}
 // this marker is used by an LLVM pass to detect those functions and extract LLVM IR code for them.
 //
-// Version counter: bump the `_v0001` suffix whenever any of the following
+// Version counter: bump the `_v0002` suffix whenever any of the following
 // change, so ccache / build caches re-run the pass over existing TUs:
 //   - the ABI of `registerBitcodePleaseIgnoreThisThanks` /
 //     `registerSymbolPleaseIgnoreThisThanks`
@@ -22,7 +22,7 @@
 // The pass uses `starts_with("nautilus_inline")` so multiple versions can
 // coexist in one build, but bumping is what forces a recompile.
 #if defined(__clang__)
-#define NAUTILUS_INLINE __attribute__((annotate("nautilus_inline_v0001")))
+#define NAUTILUS_INLINE __attribute__((annotate("nautilus_inline_v0002")))
 #else
 // GCC and other compilers don't support the annotate attribute, so we make it a no-op
 // The inlining pass only works with Clang anyway

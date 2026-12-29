@@ -1,9 +1,10 @@
 #pragma once
 #include "llvm/ADT/MapVector.h"
+#include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Module.h"
-#include "llvm/Passes/PassBuilder.h"
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 
@@ -21,6 +22,13 @@ void insertBitcodeRegistryCall(std::shared_ptr<llvm::IRBuilder<>> builder, llvm:
 void insertSymbolRegistryCalls(std::shared_ptr<llvm::IRBuilder<>> builder, llvm::Function* symbolRegistrationFunction,
                                SymbolMap& symbols);
 
-std::optional<std::string> serializeFunctionWithDependencySymbols(llvm::Function& inlineFunction, SymbolMap& symbols);
+// A module with the body of `inlineFunction` and declarations of what it refers to, as bitcode. std::nullopt if the
+// function cannot be inlined; `failure` then says why.
+//   - A declaration has the name under which insertSymbolRegistryCalls registers its address.
+//   - A small constant of plain data has its value too, with available_externally linkage.
+//   - A library function has its own name in the attribute "nautilus-library-name", for the optimizer.
+std::optional<std::string> serializeFunctionWithDependencySymbols(llvm::Function& inlineFunction, SymbolMap& symbols,
+                                                                  const llvm::TargetLibraryInfoImpl& library,
+                                                                  std::string& failure);
 
 } // namespace nautilus::passes

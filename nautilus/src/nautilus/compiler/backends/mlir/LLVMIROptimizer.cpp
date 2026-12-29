@@ -237,27 +237,6 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			        : &state.targetMachine(pinnedCpu, codegenLevel);
 		}
 
-		// Add target-specific attributes to all non-declaration functions in the module.
-		for (auto& func : *llvmIRModule) {
-			if (func.isDeclaration()) {
-				continue;
-			}
-			func.addAttributeAtIndex(
-			    ~0, llvm::Attribute::get(llvmIRModule->getContext(), "target-cpu", targetMachinePtr->getTargetCPU()));
-			func.addAttributeAtIndex(~0, llvm::Attribute::get(llvmIRModule->getContext(), "target-features",
-			                                                  targetMachinePtr->getTargetFeatureString()));
-			func.addAttributeAtIndex(
-			    ~0, llvm::Attribute::get(llvmIRModule->getContext(), "tune-cpu", targetMachinePtr->getTargetCPU()));
-			// At -O3 LLVM omits frame pointers by default, so a
-			// frame-pointer-based unwinder cannot walk out of a JIT frame into
-			// the host application's stack. That is true of `perf record -g`
-			// out of process and of an in-process sampler's callchain alike,
-			// so both `perf` and `perf.sample` ask for this. Cheap either way.
-			if (debugInfoForCodegen.emitPerfMetadata() && debugInfoForCodegen.perfFramePointers) {
-				func.addAttributeAtIndex(~0, llvm::Attribute::get(llvmIRModule->getContext(), "frame-pointer", "all"));
-			}
-		}
-
 		// When debug info was requested during MLIR lowering, the translated
 		// LLVM module needs the `Debug Info Version` and `Dwarf Version` module
 		// flags so LLVM's codegen emits the DWARF sections that GDB's JIT
@@ -285,11 +264,33 @@ std::function<llvm::Error(llvm::Module*)> LLVMIROptimizer::getLLVMOptimizerPipel
 			}
 		}
 
+		// Add target-specific attributes to all non-declaration functions in the module, also to those
+		// that the transform added: what is left of them runs on the same CPU.
+		for (auto& func : *llvmIRModule) {
+			if (func.isDeclaration()) {
+				continue;
+			}
+			func.addAttributeAtIndex(
+			    ~0, llvm::Attribute::get(llvmIRModule->getContext(), "target-cpu", targetMachinePtr->getTargetCPU()));
+			func.addAttributeAtIndex(~0, llvm::Attribute::get(llvmIRModule->getContext(), "target-features",
+			                                                  targetMachinePtr->getTargetFeatureString()));
+			func.addAttributeAtIndex(
+			    ~0, llvm::Attribute::get(llvmIRModule->getContext(), "tune-cpu", targetMachinePtr->getTargetCPU()));
+			// At -O3 LLVM omits frame pointers by default, so a
+			// frame-pointer-based unwinder cannot walk out of a JIT frame into
+			// the host application's stack. That is true of `perf record -g`
+			// out of process and of an in-process sampler's callchain alike,
+			// so both `perf` and `perf.sample` ask for this. Cheap either way.
+			if (debugInfoForCodegen.emitPerfMetadata() && debugInfoForCodegen.perfFramePointers) {
+				func.addAttributeAtIndex(~0, llvm::Attribute::get(llvmIRModule->getContext(), "frame-pointer", "all"));
+			}
+		}
+
 		// Nothing the module only declares is within reach of a 32-bit offset from its code. The bitcode that the
 		// inlining plugin links was compiled for the host program, where `dso_local` and hidden visibility state the
 		// opposite.
 		for (auto& global : llvmIRModule->global_values()) {
-			if (global.isDeclaration()) {
+			if (global.isDeclarationForLinker()) {
 				global.setVisibility(llvm::GlobalValue::DefaultVisibility);
 				global.setDSOLocal(false);
 			}

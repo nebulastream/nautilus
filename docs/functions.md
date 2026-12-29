@@ -131,6 +131,15 @@ options.setOption("mlir.inline_invoke_calls", true);
 
 Functions that the marked function calls are inlined with it if they are marked too. The first module that calls a function puts it together with everything it calls; later modules of the process take the result, so the first compiles take a few milliseconds longer than the ones after them.
 
+The body is taken before Clang vectorizes and unrolls its loops, so that this happens for the CPU the generated code runs on. The optimizer also knows the values of small constants the function reads and what the library functions it calls do: a `std::vector` whose size turns out to be constant can disappear.
+
+Some functions stay calls although they are marked. The pass names them while your code is compiled:
+
+- a function that uses a `thread_local` variable,
+- a function with inline assembly (an empty compiler barrier is fine).
+
+In a build with a sanitizer, inlined code is not instrumented, like all generated code.
+
 Note: `NAUTILUS_INLINE` only works with Clang. On GCC, it is a no-op.
 
 ## Function Attributes

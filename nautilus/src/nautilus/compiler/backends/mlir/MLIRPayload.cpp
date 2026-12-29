@@ -336,7 +336,8 @@ std::string importTransformedNames(llvm::Module& llvmModule, const std::map<std:
                                    std::vector<nir::PayloadImport>& imports) {
 	std::vector<llvm::GlobalValue*> declarations;
 	for (auto& global : llvmModule.global_values()) {
-		if (global.isDeclaration()) {
+		// a constant whose value the optimizer knew is one too
+		if (global.isDeclarationForLinker()) {
 			declarations.push_back(&global);
 		}
 	}
