@@ -229,8 +229,9 @@ does not compile, does not link, or is not part of the library.
 
 A program without `unsafe` has no undefined behavior, neither in the function that builds code nor in the compiled code.
 `unsafe` is needed for raw pointers, for calling a compiled function that has them as parameters (`call_unchecked`), for
-calling something by address or name, for promises to the optimizer, and for loading an image. Unbounded recursion of
-compiled code overflows the stack, which is not checked.
+calling something by address or name, for promises to the optimizer, and for loading an image. Compiled code that needs
+more stack than the thread has, because of a large `stack_array` or unbounded recursion, ends the process at the guard page
+below the stack, like Rust itself.
 
 ## Native-looking functions
 

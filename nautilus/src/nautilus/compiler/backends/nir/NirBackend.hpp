@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -150,5 +151,12 @@ inline std::shared_ptr<const nir::Module> legalizeExtensions(std::shared_ptr<con
 /// resolution of the symbol (mode 1), or the load bias of the ELF object with the build id plus the offset (mode 2).
 /// Throws for an entry that does not resolve.
 void* resolvePointer(const nir::Module& module, uint32_t pointerIndex, const HostEnvironment& host);
+
+/// What the stack slots of one function may take together, unless a backend can do less. The backends compute the
+/// layout of a frame in 32 bits: a larger frame would wrap around to a small one.
+inline constexpr uint64_t MAX_STACK_SLOT_BYTES = uint64_t {1} << 30;
+/// Throws NotImplementedException for `backend` if the stack slots `allocas` of a function take more than `limit`.
+void checkStackSlots(std::span<const nir::AllocaRecord> allocas, const char* backend,
+                     uint64_t limit = MAX_STACK_SLOT_BYTES);
 
 } // namespace nautilus::compiler::nirbackend

@@ -24,12 +24,20 @@ int optimizationLevel(const engine::Options& options) {
 }
 
 std::vector<std::string> codegenFlags(int level) {
+	std::vector<std::string> flags {"-O" + std::to_string(level)};
+#ifdef __linux__
+	// A frame larger than the guard page must not reach past it. Not every compiler does this by default. On macOS it
+	// has no flag, and Clang always does it.
+	flags.emplace_back("-fstack-clash-protection");
+#endif
 	if (level == 0) {
-		return {"-O0", "-g"};
+		flags.emplace_back("-g");
+		return flags;
 	}
 	// The semantics of NIR, not of C++: a loop without side effects may run forever, and a multiplication and an
 	// addition round separately on targets with a fused instruction as well.
-	return {"-O" + std::to_string(level), "-fno-finite-loops", "-ffp-contract=off"};
+	flags.insert(flags.end(), {"-fno-finite-loops", "-ffp-contract=off"});
+	return flags;
 }
 
 } // namespace
