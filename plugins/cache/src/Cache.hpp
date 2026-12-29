@@ -69,6 +69,12 @@ public:
 		return removed;
 	}
 
+	void remove(const std::string& key, std::list<Entry>& dropped) {
+		if (const auto it = index_.find(key); it != index_.end()) {
+			drop(it->second, dropped);
+		}
+	}
+
 	void clear(std::list<Entry>& dropped) {
 		dropped.splice(dropped.end(), entries_);
 		index_.clear();
@@ -121,6 +127,16 @@ private:
 		std::chrono::steady_clock::time_point noted;
 	};
 
+	/// A module that L0 does not keep alive. L0 keeps a module so that the next one that is equal to it has nothing to
+	/// compile. That is not worth the memory of a module whose code is linked again from what the engine keeps for its
+	/// shape (`engine.cache.relink`): most of them differ from every later one in an address. Such a module is found
+	/// while something else runs it, and it is kept from the second request on.
+	struct SeenModule {
+		std::weak_ptr<engine::details::ModuleState> state;
+		/// What the module counts once it is kept.
+		uint64_t bytes = 0;
+	};
+
 	/// The native code of a shape in memory (`engine.cache.relink`): what an L2 entry holds. It is of this build, which
 	/// is checked before it is kept.
 	struct KeptCode {
@@ -139,7 +155,8 @@ private:
 	void addKnown(const std::string& semanticName, KnownModule known, uint64_t bytes);
 
 	[[nodiscard]] State findEntry(const std::string& key);
-	void addEntry(const std::string& key, State state, uint64_t bytes);
+	/// @p relinkable says that the code of @p state is linked again from what the engine keeps for its shape.
+	void addEntry(const std::string& key, State state, uint64_t bytes, bool relinkable);
 
 	/// Single flight: true if the caller is now the one that works on @p key and has to call `leave`. False if another
 	/// thread was: it is done, or `engine.cache.waitMs` passed.
@@ -165,8 +182,8 @@ private:
 	/// the code that is found here is never read from there.
 	[[nodiscard]] std::optional<KeptCode> findCode(const std::string& name);
 	/// Keeps @p code, the artifact of the L2 entry @p name without its image @p image, if the engine keeps code. The
-	/// caller has checked that this build may run it.
-	void keepCode(const std::string& name, const std::vector<uint8_t>& image,
+	/// caller has checked that this build may run it. False if it is not kept.
+	bool keepCode(const std::string& name, const std::vector<uint8_t>& image,
 	              std::shared_ptr<const nir::Artifact> code);
 
 	void count(uint64_t Counters::* counter);
@@ -178,6 +195,7 @@ private:
 
 	mutable std::mutex mutex_;
 	std::optional<LruMap<State>> entries_;                                             // L0
+	std::optional<LruMap<SeenModule>> seen_;                                           // L0, not kept alive
 	std::optional<LruMap<KnownModule>> known_;                                         // L1
 	std::optional<LruMap<KeptCode>> codes_;                                            // L2, if it is kept in memory
 	std::list<std::pair<std::string, std::shared_ptr<const OptionsKey>>> optionsKeys_; // the last few, latest first

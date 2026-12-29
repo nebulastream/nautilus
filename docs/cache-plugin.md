@@ -74,6 +74,11 @@ the file again.
   that import functions take part, which L0 leaves alone.
 - **What is shared.** The modules of one shape share the object that they are linked from. Each has machine code of its
   own, with its addresses in it.
+- **What L0 keeps.** L0 keeps the code of a module alive, so that an equal module has nothing to compile. A module
+  that can be linked again does not need that, and one with addresses of its own is never asked for again. So L0
+  finds such a module while something runs it, and keeps it from the second request on, which links it once more if
+  nothing runs it any longer. Modules that are asked for once leave no code behind: 20,000 of them, each with an
+  address of its own, take less than 1 MB, where L0 held the last 1024 of them with 120 MB.
 - **Functions that the backend expands,** such as `memcpy` or the bit operations of the `std` plugin, need a name in the
   directory ([below](#which-modules-are-stored)). In memory the address of such a function is its name, so no option
   is needed. That code is never written to the directory.
