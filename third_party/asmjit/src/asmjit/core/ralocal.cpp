@@ -1276,32 +1276,49 @@ uint32_t RALocalAllocator::decideOnReassignment(RegGroup group, uint32_t workId,
   return RAAssignment::kPhysNone;
 }
 
-uint32_t RALocalAllocator::decideOnSpillFor(RegGroup group, uint32_t workId, RegMask spillableRegs, uint32_t* spillWorkId) const noexcept {
+bool RALocalAllocator::calculateSpillKeys() noexcept {
+  const RAWorkRegs& workRegs = _pass->workRegs();
+  _spillKeys = _pass->zone()->allocT<uint64_t>(workRegs.size() * sizeof(uint64_t));
+  if (ASMJIT_UNLIKELY(!_spillKeys))
+    return false;
+
+  for (uint32_t i = 0; i < workRegs.size(); i++)
+    _spillKeys[i] = uint64_t(costByFrequency(workRegs[i]->liveStats().freq())) << kSpillKeyShift;
+  return true;
+}
+
+// [Nautilus] With more live values than registers this runs for most operands, over all registers. So the cost of a work
+// register is calculated once, and the lowest one is found as a single number, together with its register: of equal
+// costs, the lowest register.
+uint32_t RALocalAllocator::decideOnSpillFor(RegGroup group, uint32_t workId, RegMask spillableRegs, uint32_t* spillWorkId) noexcept {
   // May be used in the future to decide which register would be best to spill so `workId` can be assigned.
   DebugUtils::unused(workId);
   ASMJIT_ASSERT(spillableRegs != 0);
 
-  Support::BitWordIterator<RegMask> it(spillableRegs);
-  uint32_t bestPhysId = it.next();
-  uint32_t bestWorkId = _curAssignment.physToWorkId(group, bestPhysId);
+  uint32_t bestPhysId = Support::ctz(spillableRegs);
 
-  // Avoid calculating the cost model if there is only one spillable register.
-  if (it.hasNext()) {
-    uint32_t bestCost = calculateSpillCost(group, bestWorkId, bestPhysId);
-    do {
-      uint32_t localPhysId = it.next();
-      uint32_t localWorkId = _curAssignment.physToWorkId(group, localPhysId);
-      uint32_t localCost = calculateSpillCost(group, localWorkId, localPhysId);
-
-      if (localCost < bestCost) {
-        bestCost = localCost;
-        bestPhysId = localPhysId;
-        bestWorkId = localWorkId;
+  // Avoid calculating the cost model if there is only one spillable register. (Without memory for the costs any choice
+  // is correct.)
+  if (!Support::isPowerOf2(spillableRegs) && ASMJIT_LIKELY(_spillKeys || calculateSpillKeys())) {
+    const uint64_t* spillKeys = _spillKeys;
+    auto cheapestOf = [&](RegMask regs) noexcept {
+      uint64_t best = ~uint64_t(0);
+      Support::BitWordIterator<RegMask> it(regs);
+      while (it.hasNext()) {
+        uint32_t physId = it.next();
+        best = Support::min(best, spillKeys[_curAssignment.physToWorkId(group, physId)] | physId);
       }
-    } while (it.hasNext());
+      return best;
+    };
+
+    RegMask dirtyRegs = spillableRegs & _curAssignment.dirty(group);
+    uint64_t best = cheapestOf(spillableRegs & ~dirtyRegs);
+    if (dirtyRegs)
+      best = Support::min(best, cheapestOf(dirtyRegs) + (uint64_t(kCostOfDirtyFlag) << kSpillKeyShift));
+    bestPhysId = uint32_t(best) & ((1u << kSpillKeyShift) - 1u);
   }
 
-  *spillWorkId = bestWorkId;
+  *spillWorkId = _curAssignment.physToWorkId(group, bestPhysId);
   return bestPhysId;
 }
 
