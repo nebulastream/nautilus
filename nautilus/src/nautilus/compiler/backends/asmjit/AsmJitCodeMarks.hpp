@@ -8,15 +8,17 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace nautilus::compiler::asmjit {
 
-/// Records where the code of each NIR instruction lands (D14, 05 §7): the lowering puts a marker before the code of an
-/// instruction, and AsmJit reports the buffer offset of every marker when it serializes the node list (a patch of
-/// `BaseBuilder::serializeTo`, marked `[Nautilus]`). A marker is a comment node: register allocation and the peephole
-/// passes leave it alone, so it keeps its place in the final code, which a node of the instruction itself would not
-/// (the peephole pass erases nodes). Off, `mark` does nothing and the node list is the one the lowering always built.
+/// Records where the code of each NIR instruction lands (D14, 05 §7). The lowering puts a marker before the code of an
+/// instruction. A marker is a comment node: register allocation and the peephole passes leave it alone, so it keeps
+/// its place in the final code, which a node of the instruction itself would not (the peephole pass erases nodes), and
+/// unlike a label it does not end a basic block of the register allocator. When the passes have run, `finalize` puts a
+/// label behind every marker, assembles the code and reads the offsets of the labels. Off, `mark` does nothing and the
+/// node list is the one the lowering always built.
 class CodeMarks {
 public:
 	/// Whether the options ask for the code of this module to be profiled (`perf` or `perf.sample`).
@@ -24,10 +26,8 @@ public:
 		return options.getOptionOrDefault("perf", false) || options.getOptionOrDefault("perf.sample", false);
 	}
 
-	void attach(::asmjit::BaseBuilder& builder) {
+	void attach() {
 		enabled_ = true;
-		builder._markerFn = &CodeMarks::onMark;
-		builder._markerCtx = this;
 	}
 
 	void mark(::asmjit::BaseBuilder& builder, uint32_t function, uint32_t inst) {
@@ -35,11 +35,47 @@ public:
 			return;
 		}
 		::asmjit::CommentNode* node = nullptr;
-		if (builder.newCommentNode(&node, nullptr, 0) == ::asmjit::kErrorOk && node != nullptr) {
+		if (builder.new_comment_node(::asmjit::Out(node), nullptr, 0) == ::asmjit::Error::kOk && node != nullptr) {
 			// never 0: that is "no marker"
-			node->setUserDataAsUInt64((static_cast<uint64_t>(function) + 1) << 32 | inst);
-			builder.addNode(node);
+			node->set_user_data_as_uint64((static_cast<uint64_t>(function) + 1) << 32 | inst);
+			builder.add_node(node);
 		}
+	}
+
+	/// `Compiler::finalize()`, which also records the offsets of the markers.
+	template <class Compiler, class Assembler>
+	::asmjit::Error finalize(Compiler& cc) {
+		if (!enabled_) {
+			return cc.finalize();
+		}
+		if (const auto err = cc.run_passes(); err != ::asmjit::Error::kOk) {
+			return err;
+		}
+		std::vector<std::pair<uint64_t, uint32_t>> labels;
+		for (::asmjit::BaseNode* node = cc.first_node(); node != nullptr; node = node->next()) {
+			if (!node->is_comment() || node->user_data_as_uint64() == 0) {
+				continue;
+			}
+			::asmjit::LabelNode* label = nullptr;
+			if (const auto err = cc.new_label_node(::asmjit::Out(label)); err != ::asmjit::Error::kOk) {
+				return err;
+			}
+			labels.emplace_back(node->user_data_as_uint64(), label->label_id());
+			node = cc.add_after(label, node);
+		}
+		Assembler assembler(cc.code());
+		assembler.add_encoding_options(cc.encoding_options());
+		assembler.add_diagnostic_options(cc.diagnostic_options());
+		if (const auto err = cc.serialize_to(&assembler); err != ::asmjit::Error::kOk) {
+			return err;
+		}
+		marks_.reserve(labels.size());
+		for (const auto& [data, label] : labels) {
+			marks_.push_back(NirCodeMark {static_cast<uint32_t>((data >> 32) - 1),
+			                              static_cast<uint32_t>(data & 0xFFFFFFFFu),
+			                              static_cast<uint32_t>(cc.code()->label_offset(label))});
+		}
+		return ::asmjit::Error::kOk;
 	}
 
 	std::vector<NirCodeMark> take() {
@@ -47,12 +83,6 @@ public:
 	}
 
 private:
-	static void onMark(void* self, uint64_t data, size_t offset) {
-		static_cast<CodeMarks*>(self)->marks_.push_back(NirCodeMark {static_cast<uint32_t>((data >> 32) - 1),
-		                                                             static_cast<uint32_t>(data & 0xFFFFFFFFu),
-		                                                             static_cast<uint32_t>(offset)});
-	}
-
 	bool enabled_ = false;
 	std::vector<NirCodeMark> marks_;
 };
@@ -100,10 +130,10 @@ private:
 		if (before == last) {
 			return;
 		}
-		for (auto* node = before != nullptr ? before->next() : builder_.firstNode(); node != nullptr;
+		for (auto* node = before != nullptr ? before->next() : builder_.first_node(); node != nullptr;
 		     node = node->next()) {
-			if (node->isInst() && !node->hasInlineComment()) {
-				node->setInlineComment(text->second.c_str());
+			if (node->is_inst() && !node->has_inline_comment()) {
+				node->set_inline_comment(text->second.c_str());
 			}
 			if (node == last) {
 				break;

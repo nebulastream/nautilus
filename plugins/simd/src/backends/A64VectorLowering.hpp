@@ -19,13 +19,13 @@ public:
 	}
 
 	/// A register for a value of vector or mask type `t`.
-	::asmjit::BaseReg newRegister(nir::TypeId t) override;
+	::asmjit::Reg newRegister(nir::TypeId t) override;
 	/// Whether `r` is a `q` register, which `move` copies and nothing else does.
-	[[nodiscard]] bool ownsRegister(const ::asmjit::BaseReg& r) const override {
-		return r.isVec() && r.size() > 8;
+	[[nodiscard]] bool ownsRegister(const ::asmjit::Reg& r) const override {
+		return r.is_vec() && r.size() > 8;
 	}
-	::asmjit::BaseReg newRegisterLike(const ::asmjit::BaseReg& r) override;
-	void move(const ::asmjit::BaseReg& dst, const ::asmjit::BaseReg& src) override;
+	::asmjit::Reg newRegisterLike(const ::asmjit::Reg& r) override;
+	void move(const ::asmjit::Reg& dst, const ::asmjit::Reg& src) override;
 	/// Makes the calls after `first` clobber all vector registers: a callee preserves only the lower halves of v8-v15.
 	void clobberVectorsInCalls(::asmjit::BaseNode* first);
 
@@ -34,7 +34,7 @@ public:
 	void endFunction(::asmjit::FuncNode* function) override;
 
 	/// Emits the vector instruction; returns the register of its result, invalid if it has none.
-	::asmjit::BaseReg lower(const nir::Inst& inst) override;
+	::asmjit::Reg lower(const nir::Inst& inst) override;
 
 private:
 	using Gp = ::asmjit::a64::Gp;
@@ -48,7 +48,6 @@ private:
 	const nir::Module& m_;
 	ExtensionOperands& in_;
 	/// The calling conventions for `clobberVectorsInCalls`; the calls refer to them until the registers are allocated.
-	std::unordered_map<const ::asmjit::FuncDetail*, ::asmjit::FuncDetail> clobberingDetails_;
 	std::optional<Mem> sink_; ///< a slot of the frame that takes the lanes a packed store leaves out
 
 	Vec vec(Ref r) {
@@ -67,21 +66,21 @@ private:
 	void extend(const Vec& dst, const Vec& src, uint32_t from, uint32_t to, bool sign);
 	void truncate(const Vec& dst, const Vec& src, uint32_t from, uint32_t to);
 
-	::asmjit::BaseReg splat(const nir::Inst& inst, Shape s);
-	::asmjit::BaseReg step(const nir::Inst& inst, Shape s);
-	::asmjit::BaseReg arithmetic(simd::VOp op, const nir::Inst& inst, Shape s);
-	::asmjit::BaseReg shuffle(const nir::Inst& inst, Shape s);
+	::asmjit::Reg splat(const nir::Inst& inst, Shape s);
+	::asmjit::Reg step(const nir::Inst& inst, Shape s);
+	::asmjit::Reg arithmetic(simd::VOp op, const nir::Inst& inst, Shape s);
+	::asmjit::Reg shuffle(const nir::Inst& inst, Shape s);
 	/// Writes 16 bytes to a register.
 	void constant(const Vec& dst, const void* data);
-	::asmjit::BaseReg shift(bool left, const nir::Inst& inst, Shape s);
-	::asmjit::BaseReg compare(const nir::Inst& inst);
-	::asmjit::BaseReg select(const nir::Inst& inst, Shape s);
-	::asmjit::BaseReg cast(const nir::Inst& inst, Shape to);
+	::asmjit::Reg shift(bool left, const nir::Inst& inst, Shape s);
+	::asmjit::Reg compare(const nir::Inst& inst);
+	::asmjit::Reg select(const nir::Inst& inst, Shape s);
+	::asmjit::Reg cast(const nir::Inst& inst, Shape to);
 	void storePacked(const nir::Inst& inst);
 	/// The sum of the lanes, of 4 or 8 bytes.
 	Gp sum(const Vec& v, uint32_t elemBytes, uint32_t lanes);
-	::asmjit::BaseReg extract(const nir::Inst& inst);
-	::asmjit::BaseReg insert(const nir::Inst& inst, Shape s);
+	::asmjit::Reg extract(const nir::Inst& inst);
+	::asmjit::Reg insert(const nir::Inst& inst, Shape s);
 };
 
 } // namespace nautilus::compiler::asmjit

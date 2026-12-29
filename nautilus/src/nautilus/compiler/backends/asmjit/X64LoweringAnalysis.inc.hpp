@@ -36,7 +36,7 @@ void prepare(Fn& f, uint32_t function) {
 	f.insts = m_.functionInsts(function);
 	f.blocks = m_.functionBlocks(function);
 	const auto n = f.insts.size();
-	f.regs.assign(n, BaseReg());
+	f.regs.assign(n, Reg());
 	f.useCount.assign(n, 0);
 	f.lastUse.assign(n, 0);
 	f.blockOf.assign(n, 0);
@@ -730,6 +730,6 @@ Mem memOperand(Ref address, uint32_t size) {
 	} else {
 		mem = x86::ptr(gp(address));
 	}
-	mem.setSize(size);
+	mem.set_size(size);
 	return mem;
 }

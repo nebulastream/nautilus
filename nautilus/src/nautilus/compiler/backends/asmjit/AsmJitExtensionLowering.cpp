@@ -61,7 +61,7 @@ ExtensionLowering& ModuleExtensions::type(nir::TypeId type) const {
 	    " are not supported");
 }
 
-ExtensionLowering* ModuleExtensions::ownerOf(const ::asmjit::BaseReg& r) const {
+ExtensionLowering* ModuleExtensions::ownerOf(const ::asmjit::Reg& r) const {
 	for (const auto& lowering : lowerings_) {
 		if (lowering->ownsRegister(r)) {
 			return lowering.get();

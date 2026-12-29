@@ -23,16 +23,16 @@ public:
 		packs_.clear();
 	}
 	/// A register for a value of vector or mask type `t`.
-	::asmjit::BaseReg newRegister(nir::TypeId t) override;
-	static bool isMask(const ::asmjit::BaseReg& r) {
-		return r.isGroup(::asmjit::RegGroup::kMask);
+	::asmjit::Reg newRegister(nir::TypeId t) override;
+	static bool isMask(const ::asmjit::Reg& r) {
+		return r.is_reg(::asmjit::RegGroup::kMask);
 	}
 	/// Whether `r` holds a mask or more than an `xmm` register, which `move` copies and nothing else does.
-	[[nodiscard]] bool ownsRegister(const ::asmjit::BaseReg& r) const override {
-		return isMask(r) || (r.isVec() && r.size() > 16);
+	[[nodiscard]] bool ownsRegister(const ::asmjit::Reg& r) const override {
+		return isMask(r) || (r.is_vec() && r.size() > 16);
 	}
-	::asmjit::BaseReg newRegisterLike(const ::asmjit::BaseReg& r) override;
-	void move(const ::asmjit::BaseReg& dst, const ::asmjit::BaseReg& src) override;
+	::asmjit::Reg newRegisterLike(const ::asmjit::Reg& r) override;
+	void move(const ::asmjit::Reg& dst, const ::asmjit::Reg& src) override;
 
 	/// Gives the scalar float instructions after `first` their VEX form. In the legacy form each would keep, and wait
 	/// for, the upper half that a vector instruction has written to its register, or switch the state of the unit.
@@ -43,7 +43,7 @@ public:
 	void endFunction(::asmjit::FuncNode* function) override;
 
 	/// Emits the vector instruction; returns the register of its result, invalid if it has none.
-	::asmjit::BaseReg lower(const nir::Inst& inst) override;
+	::asmjit::Reg lower(const nir::Inst& inst) override;
 
 private:
 	using Gp = ::asmjit::x86::Gp;
@@ -94,39 +94,39 @@ private:
 	void loadPlain(const Vec& dst, const Mem& mem);
 	void storePlain(const Mem& mem, const Vec& src);
 
-	::asmjit::BaseReg splat(const nir::Inst& inst, Shape s);
+	::asmjit::Reg splat(const nir::Inst& inst, Shape s);
 	void broadcast(const Vec& dst, const Gp& scalar, uint32_t elemBytes);
-	::asmjit::BaseReg step(const nir::Inst& inst, Shape s);
-	::asmjit::BaseReg arithmetic(simd::VOp op, const nir::Inst& inst, Shape s);
-	::asmjit::BaseReg fma(const nir::Inst& inst, Shape s);
+	::asmjit::Reg step(const nir::Inst& inst, Shape s);
+	::asmjit::Reg arithmetic(simd::VOp op, const nir::Inst& inst, Shape s);
+	::asmjit::Reg fma(const nir::Inst& inst, Shape s);
 	/// The smaller (reduction `SMin`, `UMin`) or larger lane of a and b, a if they are equal or not ordered.
 	void extremum(uint8_t reduction, TypeId elem, const Vec& dst, const Vec& a, const Vec& b);
-	::asmjit::BaseReg shuffle(const nir::Inst& inst, Shape s);
+	::asmjit::Reg shuffle(const nir::Inst& inst, Shape s);
 	void multiply64(const Vec& dst, const Vec& a, const Vec& b);
-	::asmjit::BaseReg bitwise(simd::VOp op, const nir::Inst& inst, Shape s);
-	::asmjit::BaseReg shift(bool left, const nir::Inst& inst, Shape s);
-	::asmjit::BaseReg compare(const nir::Inst& inst);
+	::asmjit::Reg bitwise(simd::VOp op, const nir::Inst& inst, Shape s);
+	::asmjit::Reg shift(bool left, const nir::Inst& inst, Shape s);
+	::asmjit::Reg compare(const nir::Inst& inst);
 	void compareIntegers(const Vec& dst, const Vec& a, const Vec& b, uint8_t flags, uint32_t elemBytes);
-	::asmjit::BaseReg select(const nir::Inst& inst, Shape s);
-	::asmjit::BaseReg cast(const nir::Inst& inst, Shape to);
+	::asmjit::Reg select(const nir::Inst& inst, Shape s);
+	::asmjit::Reg cast(const nir::Inst& inst, Shape to);
 	void extend(const Vec& dst, const Vec& src, uint32_t from, uint32_t to, bool sign);
 	void truncate(const Vec& dst, const Vec& src, uint32_t from, uint32_t to, uint32_t lanes);
-	::asmjit::BaseReg floatToInt(const Vec& src, Shape from, Shape to, bool isSigned);
+	::asmjit::Reg floatToInt(const Vec& src, Shape from, Shape to, bool isSigned);
 	/// The mask in AVX2 form with lanes of `elemBytes`.
 	Vec maskFor(Ref r, uint32_t elemBytes);
 
-	::asmjit::BaseReg loadMasked(const nir::Inst& inst, Shape s);
+	::asmjit::Reg loadMasked(const nir::Inst& inst, Shape s);
 	void storeMasked(const nir::Inst& inst);
-	void maskedStore(const Mem& mem, const Vec& value, const ::asmjit::BaseReg& on, uint32_t elemBytes);
+	void maskedStore(const Mem& mem, const Vec& value, const ::asmjit::Reg& on, uint32_t elemBytes);
 	Pack& packOf(Ref mask);
 	void storePacked(const nir::Inst& inst);
-	::asmjit::BaseReg gather(const nir::Inst& inst, Shape s);
+	::asmjit::Reg gather(const nir::Inst& inst, Shape s);
 	void scatter(const nir::Inst& inst);
 	Gp maskBits(Ref r);
-	::asmjit::BaseReg reduce(const nir::Inst& inst);
+	::asmjit::Reg reduce(const nir::Inst& inst);
 	void fold(uint8_t reduction, uint32_t elemBytes, const Vec& dst, const Vec& a, const Vec& b);
-	::asmjit::BaseReg extract(const nir::Inst& inst);
-	::asmjit::BaseReg insert(const nir::Inst& inst, Shape s);
+	::asmjit::Reg extract(const nir::Inst& inst);
+	::asmjit::Reg insert(const nir::Inst& inst, Shape s);
 };
 
 } // namespace nautilus::compiler::asmjit

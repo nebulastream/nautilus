@@ -53,14 +53,14 @@ void lowerArithmetic(N op, uint32_t id, const nir::Inst& inst) {
 		if (const auto c = constOf(b); c.has_value() && constFolding_ && (*c & maskOf(ow)) == *c && *c > 2) {
 			const Gp av = view(gp(a), ow);
 			if (std::has_single_bit(*c - 1)) {
-				cc.add(dv, av, av, arm::lsl(static_cast<uint32_t>(std::countr_zero(*c - 1))));
+				cc.add(dv, av, av, a64::lsl(static_cast<uint32_t>(std::countr_zero(*c - 1))));
 				++foldedImmediates_;
 				narrowResult(d, t);
 				return;
 			}
 			// (2^ow - 1 is -1: there is no shift by the width)
 			if (std::has_single_bit(*c + 1) && static_cast<unsigned>(std::countr_zero(*c + 1)) < ow) {
-				const Gp shifted = view(cc.newInt64(), ow);
+				const Gp shifted = view(newInt64(cc), ow);
 				cc.lsl(shifted, av, Imm(std::countr_zero(*c + 1)));
 				cc.sub(dv, shifted, av);
 				++foldedImmediates_;
@@ -107,19 +107,19 @@ void emitAddressInto(const Gp& d, const AddressParts& parts, bool foldsIndex) {
 	}
 	if (isExtendedIndexDeferred(parts.offset)) {
 		const auto index = extendedIndex(parts.offset);
-		cc.add(d.x(), base.x(), index.reg.x(), index.by(0));
+		cc.add(d.x(), base.x(), index.reg.w(), index.by(0));
 	} else if (foldsIndex && isExtendedIndexDeferred(parts.scaledInput)) {
 		const auto index = extendedIndex(parts.scaledInput);
-		cc.add(d.x(), base.x(), index.reg.x(), index.by(parts.shift));
+		cc.add(d.x(), base.x(), index.reg.w(), index.by(parts.shift));
 	} else if (foldsIndex) {
-		cc.add(d.x(), base.x(), gp(parts.scaledInput).x(), arm::lsl(parts.shift));
+		cc.add(d.x(), base.x(), gp(parts.scaledInput).x(), a64::lsl(parts.shift));
 	} else {
 		cc.add(d.x(), base.x(), gp(parts.offset).x());
 	}
 }
 
 static bool isLogicalImm(uint64_t value, unsigned ow) {
-	return arm::Utils::isLogicalImm(value & maskOf(ow), ow);
+	return arm::Utils::is_logical_imm(value & maskOf(ow), ow);
 }
 
 void lowerBitwise(N op, uint32_t id, const nir::Inst& inst) {
@@ -215,7 +215,7 @@ void lowerShift(N op, uint32_t id, const nir::Inst& inst) {
 		Gp amount = gp(inst.b);
 		if (bits < 32) {
 			// the register forms take the count modulo 32, not modulo the width
-			Gp masked = cc.newInt64();
+			Gp masked = newInt64(cc);
 			cc.and_(masked.w(), amount.w(), Imm(bits - 1));
 			amount = masked;
 		}
@@ -242,19 +242,19 @@ void lowerDivision(N op, uint32_t id, const nir::Inst& inst) {
 		}
 		Vec d = defVec(id, t);
 		FuncSignature sig;
-		sig.setRet(asmjitType(nir::makeTypeWord(t)));
-		sig.addArg(asmjitType(nir::makeTypeWord(t)));
-		sig.addArg(asmjitType(nir::makeTypeWord(t)));
+		sig.set_ret(asmjitType(nir::makeTypeWord(t)));
+		sig.add_arg(asmjitType(nir::makeTypeWord(t)));
+		sig.add_arg(asmjitType(nir::makeTypeWord(t)));
 		Vec a = vec(inst.a), b = vec(inst.b);
 		void* helper = t == TypeId::F32 ? reinterpret_cast<void*>(&nirbackend::nautilus_rt_fmod_f32)
 		                                : reinterpret_cast<void*>(&nirbackend::nautilus_rt_fmod_f64);
-		Gp target = cc.newIntPtr();
+		Gp target = newIntPtr(cc);
 		cc.mov(target, reinterpret_cast<uint64_t>(helper));
 		InvokeNode* node = nullptr;
-		cc.invoke(&node, target, sig);
-		node->setArg(0, a);
-		node->setArg(1, b);
-		node->setRet(0, d);
+		cc.invoke(Out(node), target, sig);
+		node->set_arg(0, a);
+		node->set_arg(1, b);
+		node->set_ret(0, d);
 		return;
 	}
 	const bool isUnsigned = nir::hasUnsignedBit(inst.flags);
@@ -274,7 +274,7 @@ void lowerDivision(N op, uint32_t id, const nir::Inst& inst) {
 	// the operands of the division, narrow ones extended
 	Gp left = gp(inst.a), right = gp(inst.b);
 	if (bits < 32) {
-		Gp l = cc.newInt64(), r = cc.newInt64();
+		Gp l = newInt64(cc), r = newInt64(cc);
 		extendNarrow(l, left, bits, !isUnsigned);
 		extendNarrow(r, right, bits, !isUnsigned);
 		left = l;
@@ -283,10 +283,10 @@ void lowerDivision(N op, uint32_t id, const nir::Inst& inst) {
 	if (checked) {
 		// the divisor is zero, or the signed minimum is divided by -1: compare and branch to a cold block that
 		// throws (13 §5.10)
-		Label cold = cc.newLabel();
+		Label cold = cc.new_label();
 		cc.cbz(view(right, ow), cold);
 		if (!isUnsigned) {
-			Label ok = cc.newLabel();
+			Label ok = cc.new_label();
 			cc.cmn(view(right, ow), Imm(1));
 			cc.b(CC::kNE, ok);
 			if (bits >= 32) {
@@ -312,7 +312,7 @@ void lowerDivision(N op, uint32_t id, const nir::Inst& inst) {
 		           : cc.sdiv(view(d, ow), view(left, ow), view(right, ow));
 	} else {
 		// there is no remainder instruction: dividend - quotient * divisor
-		Gp q = cc.newInt64();
+		Gp q = newInt64(cc);
 		isUnsigned ? cc.udiv(view(q, ow), view(left, ow), view(right, ow))
 		           : cc.sdiv(view(q, ow), view(left, ow), view(right, ow));
 		cc.msub(view(d, ow), view(q, ow), view(right, ow), view(left, ow));
@@ -352,7 +352,7 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 	const auto log = static_cast<unsigned>(std::countr_zero(magnitude));
 	Gp x = gp(inst.a);
 	if (bits < 64) {
-		const Gp wide = cc.newInt64();
+		const Gp wide = newInt64(cc);
 		emitExtend(wide, x, t, !isUnsigned);
 		x = wide;
 	}
@@ -367,13 +367,13 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 			return;
 		}
 		// round toward zero: a negative dividend is moved up by |divisor| - 1 first
-		Gp sum = cc.newInt64();
+		Gp sum = newInt64(cc);
 		if (log == 1) {
-			cc.add(sum.x(), x.x(), x.x(), arm::lsr(63));
+			cc.add(sum.x(), x.x(), x.x(), a64::lsr(63));
 		} else {
-			Gp sign = cc.newInt64();
+			Gp sign = newInt64(cc);
 			cc.asr(sign.x(), x.x(), Imm(63));
-			cc.add(sum.x(), x.x(), sign.x(), arm::lsr(64 - log));
+			cc.add(sum.x(), x.x(), sign.x(), a64::lsr(64 - log));
 		}
 		if (isDiv) {
 			cc.asr(d.x(), sum.x(), Imm(log));
@@ -386,7 +386,7 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 		}
 		return;
 	}
-	Gp quotient = cc.newInt64();
+	Gp quotient = newInt64(cc);
 	const auto narrow = bits < 64 ? narrowMagic(magnitude, isUnsigned ? bits : bits - 1, !isUnsigned) : NarrowMagic {};
 	const auto wide = narrow.fits  ? WideMagic {narrow.multiplier, narrow.shift, false}
 	                  : bits < 64  ? WideMagic {~uint64_t {0} / magnitude + 1, 0, false}
@@ -402,9 +402,9 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 	}
 	unsigned shift = wide.shift;
 	if (wide.add && isUnsigned) {
-		Gp rest = cc.newInt64();
+		Gp rest = newInt64(cc);
 		cc.sub(rest.x(), x.x(), quotient.x());
-		cc.add(quotient.x(), quotient.x(), rest.x(), arm::lsr(1));
+		cc.add(quotient.x(), quotient.x(), rest.x(), a64::lsr(1));
 		--shift;
 	} else if (wide.add) {
 		cc.add(quotient.x(), quotient.x(), x.x());
@@ -413,7 +413,7 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 		isUnsigned ? cc.lsr(quotient.x(), quotient.x(), Imm(shift)) : cc.asr(quotient.x(), quotient.x(), Imm(shift));
 	}
 	if (!isUnsigned) {
-		cc.add(quotient.x(), quotient.x(), x.x(), arm::lsr(63));
+		cc.add(quotient.x(), quotient.x(), x.x(), a64::lsr(63));
 	}
 	if (!isDiv) {
 		cc.msub(d.x(), quotient.x(), gpConst(magnitude).x(), x.x());
@@ -426,13 +426,13 @@ void lowerConstantDivision(bool isDiv, uint32_t id, const nir::Inst& inst, TypeI
 
 void emitThrowArith() {
 	FuncSignature sig;
-	sig.setRet(::asmjit::TypeId::kVoid);
-	sig.addArg(::asmjit::TypeId::kUIntPtr);
-	Gp target = cc.newIntPtr();
+	sig.set_ret(::asmjit::TypeId::kVoid);
+	sig.add_arg(::asmjit::TypeId::kUIntPtr);
+	Gp target = newIntPtr(cc);
 	cc.mov(target, reinterpret_cast<uint64_t>(nirbackend::throwArithTarget()));
-	Gp thunk = cc.newIntPtr();
+	Gp thunk = newIntPtr(cc);
 	cc.mov(thunk, reinterpret_cast<uint64_t>(nirbackend::throwArithThunk()));
 	InvokeNode* node = nullptr;
-	cc.invoke(&node, thunk, sig);
-	node->setArg(0, target);
+	cc.invoke(Out(node), thunk, sig);
+	node->set_arg(0, target);
 }

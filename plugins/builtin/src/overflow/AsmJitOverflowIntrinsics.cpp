@@ -29,7 +29,7 @@ Gp argGp(IntrinsicCallContext& ctx, size_t idx, unsigned bits) {
 template <Checked Op, unsigned Bits>
 bool handleOverflows(IntrinsicCallContext& ctx) {
 	auto& cc = ctx.cc;
-	const Gp value = cc.newInt64(), flag = cc.newInt64();
+	const Gp value = newInt64(cc), flag = newInt64(cc);
 	const Gp result = Bits == 64 ? Gp(value.r64()) : Gp(value.r32());
 	const Gp b = argGp(ctx, 1, Bits);
 	// `seto` writes the low byte only, and `xor` changes the flags: zero the register before the operation
@@ -72,13 +72,13 @@ bool handleOverflows(IntrinsicCallContext& ctx) {
 	} else {
 		// a multiplication sets no flags: the product fits if its upper half is the sign of the lower one
 		static_assert(Bits == 64);
-		const Gp low = cc.newInt64(), high = cc.newInt64();
+		const Gp low = newInt64(cc), high = newInt64(cc);
 		cc.mul(low, a, b);
 		cc.smulh(high, a, b);
-		cc.cmp(high, low, arm::asr(63));
+		cc.cmp(high, low, a64::asr(63));
 		overflows = arm::CondCode::kNE;
 	}
-	const Gp flag = cc.newInt64();
+	const Gp flag = newInt64(cc);
 	cc.cset(flag.w(), Imm(static_cast<uint32_t>(overflows)));
 	ctx.result = AsmReg(flag);
 	return true;
