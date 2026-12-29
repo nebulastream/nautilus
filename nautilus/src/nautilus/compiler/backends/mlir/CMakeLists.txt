@@ -53,6 +53,7 @@ if (ENABLE_MLIR_BACKEND)
             MLIRNirLowering.cpp
             MLIRPayload.cpp
             PayloadObject.cpp
+            SymbolPolicy.cpp
             ExceptionPersonality.cpp
             MLIRThreadState.cpp
             MLIRExecutable.cpp

@@ -394,7 +394,7 @@ Each is one PR against `nautilus-0.4` or its successor, in this order; A1 and A2
 | # | Package | Done when |
 |---|---|---|
 | A1 | **Runtime split.** `nautilus-rt` with the `nautilus_rt_*` helpers and the ABI symbol; `libnautilus` links it. Audit of the in-tree plugin fallbacks: which are free of the core. **Done**, §6.2 | every existing test passes; `nautilus-rt-tests` links the runtime without `nautilus`; the audit is a table in this document |
-| A2 | **Symbol policy in the MLIR payload lowering.** The lowering takes the names from a policy object; `loader` reproduces today's objects | payload objects are byte-identical before and after |
+| A2 | **Symbol policy in the MLIR payload lowering.** The lowering takes the names from a policy object; `loader` reproduces today's objects. **Done**, §6.3 | payload objects are byte-identical before and after |
 | A3 | **`aot::emit` for modules without bindings and intrinsics.** Eligibility and `NAUT-A` codes, policy `linker`, native personality, object profile `linkable`, header | a test links an emitted object into an executable *that does not link `nautilus`* and calls it; exceptions of a callee reach `catch` |
 | A4 | **Bindings.** The context pass, and the `symbols` mode | two instances of one object with different bindings run concurrently under TSan |
 | A5 | **Intrinsics and plugin runtimes.** `IntrinsicInfo::linkName`; runtime libraries of `std` and `builtin` as far as A1 allows | the program tests that use those plugins pass ahead of time (§6.1) |
@@ -466,6 +466,26 @@ What follows for the later packages:
 - **A mismatch found on the way, and fixed:** `val<float>` `exp2`, `fma` and `rintf` invoked `std::exp2f`,
   `std::fmaf` and `std::rintf`, while the registrations and the MLIR handlers use the overloads `std::exp2(float)`
   and so on. With libstdc++ these are different functions, so the three were calls of libm also in the JIT.
+
+### 6.3 A2 as built, and what it leaves to A3
+
+`lowerNirToMLIR` takes a `SymbolPolicy` (`compiler/backends/mlir/SymbolPolicy.hpp`) in place of the flag for payloads.
+Without one it puts host addresses into the code, as every compile for this process does. With one it asks the policy
+for the name of every table entry it refers to, of every function of the module, and of the personality routine.
+`loaderSymbolPolicy()` gives the names of [07 §2.1](07-serialization.md). `nautilus_rt_throw_arith` is not part of the
+policy, since it has the same name everywhere (§4.3).
+
+The policy `linker` is a second implementation of that class, but names alone are not enough for it. Three things that
+the loader does not need are left to A3:
+
+- **One symbol for one entry.** The loader binds any number of symbols to one address, so the lowering declares an
+  entry that is called with two signatures, or called and used as an address, once for each use. For the linker they
+  are one symbol, which a module can declare once: the lowering then has to share the declaration, with the guarantees
+  that hold for all uses, and call it with the type of each call.
+- **Data objects** are declarations that the loader binds to the bytes in the image. In a linked object they are
+  definitions with these bytes.
+- **An intrinsic without an inline lowering** needs the link name of its fallback (A5); until then the policy has to be
+  able to refuse an entry, with the `NAUT-A` code.
 
 ## 7. Later: hybrid AOT and JIT
 

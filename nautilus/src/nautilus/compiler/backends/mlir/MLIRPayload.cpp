@@ -417,7 +417,7 @@ nirbackend::PayloadResult MLIRNirBackend::compilePayload(const std::shared_ptr<c
 		MLIRIntrinsicPluginRegistry::instance().registerAllIntrinsics(intrinsics);
 	}
 	auto lowered =
-	    lowerNirToMLIR(context, *module, compileContext.host, options, &intrinsics, nullptr, NirLinkage::Persistable);
+	    lowerNirToMLIR(context, *module, compileContext.host, options, &intrinsics, nullptr, &loaderSymbolPolicy());
 	endPhase("artifact.payloadLowering.ms");
 	if (cancelled()) {
 		return {nullptr, "cancelled"};
