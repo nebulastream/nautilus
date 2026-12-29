@@ -2,6 +2,7 @@
 #include "nautilus/Engine.hpp"
 #include "nautilus/common/ExceptionTransport.hpp"
 #include "nautilus/extensions/IntrinsicRegistration.hpp"
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -174,6 +175,79 @@ TEST_CASE("C API: native functions by name", "[c-api]") {
 			CHECK(callI64(compile(resolving, module), "f", 2) == 18);
 		}
 	}
+}
+
+namespace {
+
+/// A resolver that can be stopped while a compile calls it, and that counts how often it was released.
+struct StoppableNames {
+	std::atomic<bool> stop {false}, stopped {false}, goOn {false};
+	std::atomic<int> released {0};
+	static void* resolve(void* self, NautilusStringRef) {
+		auto& names = *static_cast<StoppableNames*>(self);
+		if (names.stop) {
+			names.stopped = true;
+			names.stopped.notify_all();
+			names.goOn.wait(false);
+		}
+		return names.released == 0 ? nautilus_function_address(fn(triple)) : nullptr;
+	}
+	static void release(void* self) {
+		++static_cast<StoppableNames*>(self)->released;
+	}
+};
+
+} // namespace
+
+TEST_CASE("C API: a resolver that is owned is released once", "[c-api]") {
+	StoppableNames names;
+	const auto set = [&](NautilusOptionsRef options, NautilusSymbolResolver resolver) {
+		return nautilus_options_set_owned_resolver(options, resolver, &names, &StoppableNames::release);
+	};
+	Options options(nautilus_options_create());
+	SECTION("when it is replaced, and with the options") {
+		REQUIRE(set(options.get(), &StoppableNames::resolve) == NAUTILUS_OK);
+		CHECK(names.released == 0);
+		REQUIRE(set(options.get(), &StoppableNames::resolve) == NAUTILUS_OK);
+		CHECK(names.released == 1);
+		options.reset();
+		CHECK(names.released == 2);
+	}
+	SECTION("when there is nothing to call or to set it on") {
+		REQUIRE(set(options.get(), nullptr) == NAUTILUS_OK);
+		CHECK(names.released == 1);
+		CHECK(set(nullptr, &StoppableNames::resolve) == NAUTILUS_ERROR_INVALID_ARGUMENT);
+		CHECK(names.released == 2);
+	}
+	SECTION("not without a function that does it") {
+		CHECK(nautilus_options_set_owned_resolver(options.get(), &StoppableNames::resolve, &names, nullptr) ==
+		      NAUTILUS_ERROR_INVALID_ARGUMENT);
+	}
+#if defined(ENABLE_TBC_BACKEND) && defined(ENABLE_C_BACKEND)
+	SECTION("not before a compile in the background is over") {
+		const auto module = oneFunction("f", [](NautilusFunctionRef f, NautilusValue x) {
+			return nautilus_build_call_symbol(f, str("triple"), I64, &x, 1);
+		});
+		const auto tiers = withOption("engine.tier0.backend", "tbc");
+		REQUIRE(nautilus_options_set_string(tiers.get(), str("engine.tier1.backend"), str("cpp")) == NAUTILUS_OK);
+		REQUIRE(nautilus_options_set_string(tiers.get(), str("engine.tiered.promotion"), str("manual")) == NAUTILUS_OK);
+		Engine engine(nautilus_engine_create(tiers.get()));
+		REQUIRE(set(options.get(), &StoppableNames::resolve) == NAUTILUS_OK);
+		auto executable = compile(engine, module, options.get());
+		CHECK(callI64(executable, "f", 5) == 15);
+		names.stop = true;
+		REQUIRE(nautilus_executable_promote(executable.get()));
+		names.stopped.wait(false);
+		// the second tier is looking up a name: nobody but the library holds the resolver any more
+		executable.reset();
+		options.reset();
+		CHECK(names.released == 0);
+		names.goOn = true;
+		names.goOn.notify_all();
+		engine.reset(); // waits for the compile
+		CHECK(names.released == 1);
+	}
+#endif
 }
 
 TEST_CASE("C API: native functions that fail", "[c-api]") {

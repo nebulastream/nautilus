@@ -188,6 +188,35 @@ fn an_image_without_names_is_not_portable() {
     assert!(matches!(error, Err(Error::InvalidImage(_))));
 }
 
+/// A second tier looks the names up in the background, when what they were given with may be gone.
+#[test]
+fn the_symbols_of_a_compile_live_as_long_as_it_needs_them() {
+    fn increment(x: i64) -> i64 {
+        x + 1
+    }
+    let symbols = || Symbols::new().function("increment", increment);
+    // default tiers: the second one is the slowest that the library has
+    let engine = Engine::builder()
+        .symbols(symbols())
+        .option("engine.tiered.promotion", "manual")
+        .build()
+        .unwrap();
+    for i in 0..100 {
+        let mut module = Module::new();
+        let f = module.function("f", |x: Val<i64>| invoke(increment, (x,))).unwrap();
+        let mut options = Options::new();
+        options.symbols(&symbols());
+        let executable = engine.compile_with(&module, &options).unwrap();
+        drop(options);
+        assert_eq!(executable.function(&f).call(i).unwrap(), i + 1);
+        executable.promote();
+        std::thread::sleep(std::time::Duration::from_micros(20 * i as u64));
+        drop(executable);
+        // takes the memory that the table would have left
+        std::hint::black_box((0..200).map(|i| vec![0x41u8; 16 + i]).collect::<Vec<_>>());
+    }
+}
+
 #[test]
 fn a_module_is_text() {
     let mut module = Module::new();

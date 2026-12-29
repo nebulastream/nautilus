@@ -87,6 +87,17 @@ impl Table {
     pub(crate) fn into_any(self) -> Arc<dyn Any + Send + Sync> {
         self.0
     }
+    /// The address with the ownership of the table, which [`release`] takes back.
+    pub(crate) fn into_raw(self) -> *mut c_void {
+        Arc::into_raw(self.0).cast_mut().cast()
+    }
+}
+
+/// # Safety
+/// `user` is of [`Table::into_raw`], and not used afterwards.
+pub(crate) unsafe extern "C" fn release(user: *mut c_void) {
+    // SAFETY: the caller promises it
+    drop(unsafe { Arc::from_raw(user.cast_const().cast::<Symbols>()) });
 }
 
 /// # Safety

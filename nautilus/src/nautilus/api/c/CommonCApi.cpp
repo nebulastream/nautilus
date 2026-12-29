@@ -85,11 +85,15 @@ SymbolNamer namerOf(NautilusSymbolNamer namer, void* user) {
 }
 
 SymbolResolver resolverOf(NautilusSymbolResolver resolver, void* user) {
+	return resolverOf(resolver, std::shared_ptr<void>(std::shared_ptr<void>(), user)); // owns nothing
+}
+
+SymbolResolver resolverOf(NautilusSymbolResolver resolver, std::shared_ptr<void> user) {
 	if (resolver == nullptr) {
 		return {};
 	}
-	return [resolver, user](std::string_view name) {
-		return resolver(user, {name.data(), name.size()});
+	return [resolver, user = std::move(user)](std::string_view name) {
+		return resolver(user.get(), {name.data(), name.size()});
 	};
 }
 
@@ -284,6 +288,16 @@ NautilusStatus nautilus_options_set_resolver(NautilusOptionsRef options, Nautilu
 	return status([&] {
 		require(options != nullptr, "options is NULL");
 		options->resolver = resolverOf(resolver, user);
+	});
+}
+
+NautilusStatus nautilus_options_set_owned_resolver(NautilusOptionsRef options, NautilusSymbolResolver resolver,
+                                                   void* user, NautilusRelease release) {
+	return status([&] {
+		require(release != nullptr, "release is NULL");
+		std::shared_ptr<void> owned(user, release); // from here on it is released whatever fails
+		require(options != nullptr, "options is NULL");
+		options->resolver = resolverOf(resolver, std::move(owned));
 	});
 }
 
