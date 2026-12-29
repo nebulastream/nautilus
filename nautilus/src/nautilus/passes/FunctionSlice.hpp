@@ -47,7 +47,9 @@ struct SliceReport {
 ///    by the constant and what the constants decide is folded (`foldConstants`); the ranges of the other constraints
 ///    are folded by the `RangeFolder`, if there is one. The parameters themselves stay: the signature does not change,
 ///    and a caller passes the arguments as before, after it has checked them. Nothing is specialized in a root whose
-///    entry block is the target of a branch, where a parameter is not one value.
+///    entry block is the target of a branch, where a parameter is not one value, or that calls itself, directly or
+///    through the functions it reaches (also by its address): those calls would enter the specialized code
+///    unchecked.
 ///  - The other tables are those of @p in. A module with debug sections keeps every function, as those sections
 ///    refer to functions by index; only the specialization happens then.
 ///

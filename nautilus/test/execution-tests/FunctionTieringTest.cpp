@@ -98,6 +98,59 @@ val<int64_t> tieringOuter(val<int64_t> x) {
 	return tieringInner(x) + 1;
 }
 
+// A function that calls itself with another mode than it was called with.
+val<int32_t> tieringRecursiveBody(val<int32_t> mode, val<int32_t> n);
+auto tieringRecursive = NautilusFunction {"tiering_recursive", tieringRecursiveBody};
+val<int32_t> tieringRecursiveBody(val<int32_t> mode, val<int32_t> n) {
+	val<int32_t> result = n;
+	if (mode == 1) {
+		result = n * 100;
+	}
+	if (n > 0) {
+		result = result + tieringRecursive(mode - 1, n - 1);
+	}
+	return result;
+}
+int32_t recursiveOf(int32_t mode, int32_t n) {
+	return (mode == 1 ? n * 100 : n) + (n > 0 ? recursiveOf(mode - 1, n - 1) : 0);
+}
+
+val<int64_t> tieringCountDownBody(val<int64_t> n);
+auto tieringCountDown = NautilusFunction {"tiering_count_down", tieringCountDownBody};
+val<int64_t> tieringCountDownBody(val<int64_t> n) {
+	if (n <= 0) {
+		return 0;
+	}
+	return n + tieringCountDown(n - 1);
+}
+
+// A loop that the bound mode leaves early: the block of the early return is between the blocks of the loop.
+val<int64_t> tieringStrictSum(val<int32_t> mode, val<int64_t> n) {
+	val<int64_t> sum = 0;
+	for (val<int64_t> i = 0; i < n; i = i + 1) {
+		if (i == 5) {
+			if (mode == 1) {
+				return -1;
+			}
+		}
+		if (i == 7) {
+			sum = sum + 3;
+		}
+		sum = sum + i;
+	}
+	return sum;
+}
+int64_t strictSumOf(int32_t mode, int64_t n) {
+	int64_t sum = 0;
+	for (int64_t i = 0; i < n; ++i) {
+		if (i == 5 && mode == 1) {
+			return -1;
+		}
+		sum += (i == 7 ? 3 : 0) + i;
+	}
+	return sum;
+}
+
 val<double> tieringHalf(val<double> x, val<int64_t*> counter) {
 	*counter = *counter + 1;
 	return x / 2;
@@ -185,6 +238,11 @@ public:
 	        const compiler::nirbackend::CancellationToken* cancellation) const override {
 		probe_->entered.fetch_add(1);
 		probe_->record(*unit.module);
+		// every unit of a promotion is checked, also where the options of a test do not ask for it
+		if (const auto diagnostics = nir::verify(*unit.module); !diagnostics.empty()) {
+			throw std::logic_error("the unit of a promotion does not verify: " + diagnostics.front().message + "\n" +
+			                       nir::print(*unit.module));
+		}
 		if (probe_->fail.load()) {
 			throw std::runtime_error("injected");
 		}
@@ -511,6 +569,68 @@ TEST_CASE("Function Tiering - Narrow, Bool And Negative Arguments Are Bound As T
 	REQUIRE(narrow(200, true, 3) == 3);
 	REQUIRE(narrow(56, true, -3) == narrowOf(56, true, -3));
 	REQUIRE(compiled.functionStatus("narrow").guardFailures == 4);
+}
+
+TEST_CASE("Function Tiering - A Function That Calls Itself Gets No Variant", "[function-tiering]") {
+	// The slice has one copy of the function. If that were specialized, the calls of the function to itself would
+	// run the specialized code with arguments that no guard has seen.
+	const auto probe = std::make_shared<Probe>();
+	NautilusEngine engine(tieringOptions(registerProbe(probe), 4));
+	auto module = engine.createModule();
+	module.registerFunction("tiering_recursive", tieringRecursiveBody);
+	module.registerFunction("tiering_count_down", tieringCountDownBody);
+	auto compiled = module.compile();
+
+	SECTION("with a mode that decides a branch") {
+		auto recursive = compiled.getFunction<int32_t(int32_t, int32_t)>("tiering_recursive");
+		for (int32_t n = 2; n < 6; ++n) {
+			REQUIRE(recursive(1, n) == recursiveOf(1, n));
+		}
+		REQUIRE(compiled.waitForPromotion(30s));
+		const auto status = compiled.functionStatus("tiering_recursive");
+		REQUIRE(status.tier == Tier::tier1);
+		REQUIRE(status.variants.empty());
+		for (int32_t mode = 0; mode < 3; ++mode) {
+			for (int32_t n = 0; n < 6; ++n) {
+				REQUIRE(recursive(mode, n) == recursiveOf(mode, n));
+			}
+		}
+	}
+	SECTION("with the argument that ends the recursion") {
+		auto countDown = compiled.getFunction<int64_t(int64_t)>("tiering_count_down");
+		for (int i = 0; i < 4; ++i) {
+			REQUIRE(countDown(4) == 10);
+		}
+		REQUIRE(compiled.waitForPromotion(30s));
+		REQUIRE(compiled.functionStatus("tiering_count_down").tier == Tier::tier1);
+		REQUIRE(compiled.functionStatus("tiering_count_down").variants.empty());
+		REQUIRE(countDown(4) == 10);
+		REQUIRE(countDown(3) == 6);
+	}
+}
+
+TEST_CASE("Function Tiering - A Variant That Leaves A Loop Early Is Valid Code", "[function-tiering]") {
+	const auto probe = std::make_shared<Probe>();
+	NautilusEngine engine(tieringOptions(registerProbe(probe), 3));
+	auto module = engine.createModule();
+	module.registerFunction("strict_sum", tieringStrictSum);
+	auto compiled = module.compile();
+	auto strictSum = compiled.getFunction<int64_t(int32_t, int64_t)>("strict_sum");
+	const int32_t mode = GENERATE(0, 1);
+	for (int64_t n = 8; n < 11; ++n) {
+		REQUIRE(strictSum(mode, n) == strictSumOf(mode, n));
+	}
+	REQUIRE(compiled.waitForPromotion(30s));
+	// the probe verifies the unit of the variant: a promotion that it refused would have failed
+	const auto status = compiled.functionStatus("strict_sum");
+	REQUIRE(status.promotion.state == PromotionState::done);
+	REQUIRE(status.variants.size() == 1);
+	REQUIRE(status.variants[0].constraints == std::vector<ArgumentConstraint> {{0, mode, mode}});
+	for (int32_t m = 0; m < 3; ++m) {
+		for (int64_t n = 0; n < 12; ++n) {
+			REQUIRE(strictSum(m, n) == strictSumOf(m, n));
+		}
+	}
 }
 
 TEST_CASE("Function Tiering - A Variant Binds Only The Arguments That Steer The Function", "[function-tiering]") {
@@ -1106,6 +1226,34 @@ TEST_CASE("Function Tiering - The Slice Of A Function Is A Valid Module Of Its O
 		REQUIRE(slice.functions[report.root].visibility == static_cast<uint8_t>(nir::Visibility::Exported));
 		REQUIRE(report.folded.branches == 0);
 		(void) functionNamed(slice, "tiering_inner");
+	}
+	SECTION("the blocks of a loop stay together when a bound parameter takes one out") {
+		const auto loops =
+		    convertedModule([](NautilusModule& m) { m.registerFunction("strict_sum", tieringStrictSum); });
+		const auto mode = GENERATE(0, 1, 2);
+		const passes::ParameterConstraint bound[] = {{0, mode, mode}};
+		passes::SliceReport report;
+		const auto slice = passes::sliceFunction(*loops, 0, bound, &report);
+		const auto diagnostics = nir::verify(slice);
+		INFO(nir::print(slice));
+		INFO((diagnostics.empty() ? std::string() : diagnostics.front().message));
+		REQUIRE(diagnostics.empty());
+		REQUIRE(report.folded.branches >= 1);
+	}
+	SECTION("a function that calls itself is not specialized") {
+		const auto recursive = convertedModule([](NautilusModule& m) {
+			m.registerFunction("tiering_recursive", tieringRecursiveBody);
+			m.registerFunction("tiering_count_down", tieringCountDownBody);
+		});
+		const passes::ParameterConstraint bound[] = {{0, 1, 1}};
+		for (const auto* name : {"tiering_recursive", "tiering_count_down"}) {
+			const auto root = functionNamed(*recursive, name);
+			passes::SliceReport report;
+			const auto slice = passes::sliceFunction(*recursive, root, bound, &report);
+			REQUIRE(nir::verify(slice).empty());
+			REQUIRE(report.folded.decisions == 0);
+			REQUIRE(passes::decisiveConstraints(*recursive, root, bound) == 0);
+		}
 	}
 	SECTION("a function that calls nothing") {
 		const auto slice = passes::sliceFunction(*module, functionNamed(*module, "add_one"));
