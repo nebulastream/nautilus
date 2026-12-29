@@ -134,17 +134,26 @@ TypedValueRef& TraceContext::follow([[maybe_unused]] Op op) {
 	// soon as it stepped over such a pair, corrupting every subsequent follow()
 	// in the block (this was the root cause of #384). Skip any run of
 	// same-tagged reconciliation operations here to keep the cursor aligned.
+	TraceOperation* reconciliation = nullptr;
 	while (true) {
 		auto& block = state->executionTrace.getCurrentBlock();
 		if (state->executionTrace.currentOperationIndex >= block.operations.size()) {
 			break;
 		}
-		if (!(block.operations[state->executionTrace.currentOperationIndex]->tag == consumedTag)) {
+		auto* next = block.operations[state->executionTrace.currentOperationIndex];
+		if (!(next->tag == consumedTag)) {
 			break;
+		}
+		if (next->op == Op::ASSIGN) {
+			reconciliation = next;
 		}
 		state->executionTrace.nextOperation();
 	}
-	return currentOperation.resultRef;
+	// The call that recorded such a pair returned the value its call site created first, the one the
+	// reconciliation assigns. A replay has to hand out that value as well: the value of the primary operation
+	// is not touched by the assignments that follow, so reading it after one of them is replayed reads a value
+	// that is out of date.
+	return reconciliation != nullptr ? reconciliation->resultRef : currentOperation.resultRef;
 }
 
 TypedValueRef& TraceContext::traceConstant(Type type, const ConstantLiteral& constValue) {
