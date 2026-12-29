@@ -175,6 +175,15 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
     module that itself uses a `nautilus.cache.` name. A module with raw
     addresses is never stored at L1, where the key would have to vouch
     for them; the statistic `cache.rawAddresses` marks it.
+- **In memory** (`engine.cache.relink`). The artifacts of L2 are kept in the
+  memory of the engine too, in front of the directory or without one, so
+  that modules of one shape share the code within a process. Bounds:
+  `engine.cache.memoryEntries` and `engine.cache.memoryBytes`, LRU,
+  separate from those of L0 and L1. A hit costs the shape, its image and
+  hash, and the link. It is off by default, because an engine whose modules
+  never differ only in addresses would keep code that nobody asks for.
+  A module that waited for another thread to generate the code of its shape
+  counts as a hit of L2, not as a miss, with a directory too.
 - **Other builds** (`engine.cache.acrossBuilds`). A payload is bound to
   the build that made it ([07 §2.2](07-serialization.md)) because nothing
   else is known to mean the same in two builds. With shapes, the key of an

@@ -29,7 +29,7 @@ The [C API](c-api.md) has `nautilus_engine_create_cached` in `nautilus/c/cache.h
 |---|---|---|---|
 | L0 | memory of the engine | its structure, its native addresses and its bindings | everything after tracing |
 | L1 | memory of the engine, `engine.cache.directory` | `engine.cache.key` and what surrounds it | tracing as well |
-| L2 | `engine.cache.directory` | its structure and the CPU it is compiled for | the tier-1 compile |
+| L2 | `engine.cache.directory`, memory of the engine with `engine.cache.relink` | its structure and the CPU it is compiled for | the tier-1 compile |
 
 **L0** needs no option. Modules that are equal share one piece of code, and one promotion. A module with a name or with
 imported functions does not take part, because its code belongs to its place in the module registry. If the promotion of
@@ -61,6 +61,18 @@ Both persistent levels store an artifact: the module image, and the native code 
 by the build that made it, on a CPU that has the features it was compiled for. Otherwise the image is compiled again,
 which still saves tracing. Native code is stored on Linux only (x86-64 and AArch64); elsewhere the levels hold images.
 
+### Code in memory
+
+L0 finds a module only if its addresses are the same. An application that builds its objects again for every module, a
+query engine that starts a query twice say, misses it each time. With `engine.cache.relink=true` the engine keeps the
+code of L2 in memory: the second module is traced, and the code of the first one is linked with its addresses. That
+takes less than a millisecond, where a compile takes tens of them. It needs no directory, and with one it saves reading
+the file again. The code of modules that are linked again is not shared: each has a copy with its own addresses.
+
+The option does nothing for the other backends or outside of Linux on x86-64 and AArch64. An address that the application
+passes as an argument or as a [runtime binding](engine.md) is not in the code. With arguments, L0 finds the module and
+nothing has to be linked.
+
 ### Code for other builds
 
 With `engine.cache.acrossBuilds=true`, L2 also uses code that another build of the application stored: an application
@@ -88,7 +100,8 @@ process.
 ## Options
 
 All of them are described in [options.md](options.md): `engine.cache.directory`, `engine.cache.key`,
-`engine.cache.maxBytes`, `engine.cache.memoryEntries`, `engine.cache.memoryBytes`, `engine.cache.waitMs`. The former names
+`engine.cache.maxBytes`, `engine.cache.memoryEntries`, `engine.cache.memoryBytes`, `engine.cache.waitMs`,
+`engine.cache.acrossBuilds`, `engine.cache.relink`. The former names
 `engine.Blob.CacheDir` and `engine.Blob.CacheKey` still work. A contradiction between an option and its former name, or a
 value of the wrong type, throws `std::invalid_argument` before anything is traced.
 

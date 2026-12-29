@@ -1161,6 +1161,137 @@ TEST_CASE("L2: modules that differ only in raw addresses have one piece of code"
 	CHECK(entriesOf(directory.path(), "l1-").empty());
 }
 
+TEST_CASE("Relink: modules that differ only in raw addresses share their code without a directory", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 2> values {1, 2};
+	auto options = optionsFor("mlir");
+	SECTION("off, each address has its own code") {
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "miss");
+		CHECK(statistic(b, "cache.l2") == "disabled");
+	}
+	SECTION("on, the code is linked again") {
+		options.setOption("engine.cache.relink", true);
+		CachedEngine cached(options);
+		auto a = cached.compile("", reads(&values[0]));
+		CHECK(statistic(a, "cache.level") == "miss");
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "L2");
+		CHECK(statistic(b, "artifact.payload") == "1");
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 12);
+		values[1] = 20;
+		CHECK(call(a, 10) == 11);
+		CHECK(call(b, 10) == 30);
+		// the same address again is a hit of L0, which links nothing
+		CHECK(statistic(cached.compile("", reads(&values[1])), "cache.level") == "L0");
+		// other code is no hit
+		auto other = cached.compile(
+		    "", [&values](val<int64_t> x) -> val<int64_t> { return *val<const int64_t*>(&values[0]) - x; });
+		CHECK(statistic(other, "cache.level") == "miss");
+		CHECK(call(other, 10) == -9);
+		CHECK(cached.counters().payloadsStored == 2);
+		CHECK(cached.counters().storeFailures == 0);
+	}
+}
+
+TEST_CASE("Relink: which raw addresses are equal counts in memory too", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 2> values {1, 2};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	const auto sum = [&](const int64_t* a, const int64_t* b) {
+		return cached.compile("", [a, b](val<int64_t> x) -> val<int64_t> {
+			return *val<const int64_t*>(a) + *val<const int64_t*>(b) * x;
+		});
+	};
+	auto same = sum(&values[0], &values[0]);
+	auto different = sum(&values[0], &values[1]);
+	auto swapped = sum(&values[1], &values[0]);
+	CHECK(statistic(different, "cache.level") == "miss");
+	CHECK(statistic(swapped, "cache.level") == "L2");
+	CHECK(call(same, 10) == 11);
+	CHECK(call(different, 10) == 21);
+	CHECK(call(swapped, 10) == 12);
+}
+
+TEST_CASE("Relink: a module with a key works without a directory", "[cache][l1][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::atomic<int> traces {0};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	auto a = cached.compile("first", sample(traces));
+	auto b = cached.compile("first", sample(traces));
+	CHECK(statistic(b, "cache.level") == "L1");
+	CHECK(call(a, 2) == 11);
+	CHECK(call(b, 2) == 11);
+	CHECK(cached.counters().storeFailures == 0);
+}
+
+TEST_CASE("Relink: the code in memory is bounded and can be cleared", "[cache][relink]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 3> values {1, 2, 3};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	SECTION("cleared") {
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		cache::clearMemory(cached.engine.getCompiler());
+		CHECK(statistic(cached.compile("", reads(&values[1])), "cache.level") == "miss");
+		CHECK(statistic(cached.compile("", reads(&values[2])), "cache.level") == "L2");
+	}
+	SECTION("no memory") {
+		options.setOption("engine.cache.memoryEntries", 0);
+		CachedEngine cached(options);
+		(void) cached.compile("", reads(&values[0]));
+		auto b = cached.compile("", reads(&values[1]));
+		CHECK(statistic(b, "cache.level") == "miss");
+		CHECK(call(b, 10) == 12);
+	}
+}
+
+TEST_CASE("Relink: threads that miss with other addresses generate the code once", "[cache][relink][concurrency]") {
+	if (!HAS_PAYLOADS) {
+		return;
+	}
+	std::array<int64_t, 8> values {0, 1, 2, 3, 4, 5, 6, 7};
+	std::atomic<int> wrong {0}, misses {0}, linked {0};
+	auto options = optionsFor("mlir");
+	options.setOption("engine.cache.relink", true);
+	CachedEngine cached(options);
+	std::vector<std::thread> threads;
+	for (size_t i = 0; i < values.size(); ++i) {
+		threads.emplace_back([&, i] {
+			auto module = cached.compile("", reads(&values[i]));
+			wrong += call(module, 10) == 10 + values[i] ? 0 : 1;
+			// a thread that waited for the code of another one did not miss
+			const auto level = statistic(module, "cache.level");
+			misses += level == "miss" ? 1 : 0;
+			linked += level == "L2" ? 1 : 0;
+		});
+	}
+	for (auto& t : threads) {
+		t.join();
+	}
+	CHECK(wrong == 0);
+	CHECK(misses == 1);
+	CHECK(linked == 7);
+	CHECK(cached.counters().payloadsStored == 1);
+	CHECK(cached.counters().structuralHits == 7);
+}
+
 TEST_CASE("L2: which raw addresses are equal is part of the shape", "[cache][l2][raw]") {
 	if (!HAS_PAYLOADS) {
 		return;

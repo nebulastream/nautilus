@@ -26,6 +26,7 @@ const std::vector<OptionSpec>& optionRegistry() {
 	    {"engine.cache.memoryBytes", OptionType::Int, "268435456", false, {}},
 	    {"engine.cache.waitMs", OptionType::Int, "10000", false, {}},
 	    {"engine.cache.acrossBuilds", OptionType::Bool, "false", false, {}},
+	    {"engine.cache.relink", OptionType::Bool, "false", false, {}},
 	    {"engine.mlir.targetCpu", OptionType::String, "host", true, {}},
 	    {"engine.normalizeFunctionNames", OptionType::Bool, "false", false, {}},
 	    {"engine.foldStaticConstants", OptionType::Bool, "true", true, {}},
