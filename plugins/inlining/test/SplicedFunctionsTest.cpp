@@ -14,8 +14,8 @@ namespace nautilus::engine {
 namespace {
 
 // `noinline` keeps clang from inlining the functions into each other: they reach the inliner as calls of functions that
-// have bitcode of their own.
-#define SPLICED NAUTILUS_INLINE __attribute__((noinline))
+// have bitcode of their own. The checks of UBSan would be calls in the code that these tests look at.
+#define SPLICED NAUTILUS_INLINE __attribute__((noinline, no_sanitize("undefined")))
 
 SPLICED int32_t splicedLeaf(int32_t x) {
 	return x * 3 + 1;
