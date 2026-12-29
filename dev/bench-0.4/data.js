@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798578284351,
+  "lastUpdate": 1798582334992,
   "repoUrl": "https://github.com/nebulastream/nautilus",
   "entries": {
     "Tracing Benchmark": [
@@ -76871,6 +76871,1507 @@ window.BENCHMARK_DATA = {
             "range": "± 2.4958",
             "unit": "us",
             "extra": "100 samples\n2 iterations"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "philippgrulich@hotmail.de",
+            "name": "Philipp Grulich",
+            "username": "PhilippGrulich"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a8107427ae7a5c85a669b388efa1f3d216fe1304",
+          "message": "Record the cost of #698 in a callgrind threshold (#719)",
+          "timestamp": "2026-12-29T23:07:00+01:00",
+          "tree_id": "e900a2167a364aa4074a83e11406e3af1168cc9a",
+          "url": "https://github.com/nebulastream/nautilus/commit/a8107427ae7a5c85a669b388efa1f3d216fe1304"
+        },
+        "date": 1798582333883,
+        "tool": "catch2",
+        "benches": [
+          {
+            "name": "exec_tbc_addOne",
+            "value": 15.2582,
+            "range": "± 1.58659",
+            "unit": "ns",
+            "extra": "100 samples\n1491 iterations"
+          },
+          {
+            "name": "exec_mlir_addOne",
+            "value": 1.81365,
+            "range": "± 0.0299093",
+            "unit": "ns",
+            "extra": "100 samples\n12308 iterations"
+          },
+          {
+            "name": "exec_cpp_addOne",
+            "value": 2.10139,
+            "range": "± 0.133592",
+            "unit": "ns",
+            "extra": "100 samples\n10713 iterations"
+          },
+          {
+            "name": "exec_interpreted_addOne",
+            "value": 8.06124,
+            "range": "± 0.493096",
+            "unit": "ns",
+            "extra": "100 samples\n2780 iterations"
+          },
+          {
+            "name": "completing_trace_add",
+            "value": 885.919,
+            "range": "± 90.136",
+            "unit": "ns",
+            "extra": "100 samples\n25 iterations"
+          },
+          {
+            "name": "completing_trace_ifThenElse",
+            "value": 1.31967,
+            "range": "± 122.758",
+            "unit": "us",
+            "extra": "100 samples\n18 iterations"
+          },
+          {
+            "name": "completing_trace_deeplyNestedIfElse",
+            "value": 2.62434,
+            "range": "± 258.063",
+            "unit": "us",
+            "extra": "100 samples\n9 iterations"
+          },
+          {
+            "name": "completing_trace_loop",
+            "value": 1.36217,
+            "range": "± 118.077",
+            "unit": "us",
+            "extra": "100 samples\n18 iterations"
+          },
+          {
+            "name": "completing_trace_ifInsideLoop",
+            "value": 1.99369,
+            "range": "± 153.493",
+            "unit": "us",
+            "extra": "100 samples\n12 iterations"
+          },
+          {
+            "name": "completing_trace_loopDirectCall",
+            "value": 1.55065,
+            "range": "± 233.494",
+            "unit": "us",
+            "extra": "100 samples\n15 iterations"
+          },
+          {
+            "name": "completing_trace_pointerLoop",
+            "value": 1.55504,
+            "range": "± 273.268",
+            "unit": "us",
+            "extra": "100 samples\n15 iterations"
+          },
+          {
+            "name": "completing_trace_staticLoop",
+            "value": 1.50277,
+            "range": "± 183.687",
+            "unit": "us",
+            "extra": "100 samples\n16 iterations"
+          },
+          {
+            "name": "completing_trace_fibonacci",
+            "value": 1.46726,
+            "range": "± 154.295",
+            "unit": "us",
+            "extra": "100 samples\n16 iterations"
+          },
+          {
+            "name": "completing_trace_gcd",
+            "value": 1.30745,
+            "range": "± 128.688",
+            "unit": "us",
+            "extra": "100 samples\n18 iterations"
+          },
+          {
+            "name": "completing_trace_nestedIf10",
+            "value": 6.9142,
+            "range": "± 574.493",
+            "unit": "us",
+            "extra": "100 samples\n4 iterations"
+          },
+          {
+            "name": "completing_trace_nestedIf100",
+            "value": 261.653,
+            "range": "± 6.43343",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "completing_trace_chainedIf10",
+            "value": 5.02808,
+            "range": "± 338.914",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "completing_trace_chainedIf100",
+            "value": 42.0658,
+            "range": "± 5.93999",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "completing_trace_chainedIf10Region",
+            "value": 6.17223,
+            "range": "± 1.02382",
+            "unit": "us",
+            "extra": "100 samples\n4 iterations"
+          },
+          {
+            "name": "completing_trace_chainedIf100Region",
+            "value": 56.5767,
+            "range": "± 9.87653",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "completing_trace_distinctSites1024",
+            "value": 115.366,
+            "range": "± 30.481",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_add",
+            "value": 1.598,
+            "range": "± 116.491",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_ifThenElse",
+            "value": 1.71026,
+            "range": "± 127.764",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_deeplyNestedIfElse",
+            "value": 1.40806,
+            "range": "± 98.147",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_loop",
+            "value": 2.19034,
+            "range": "± 148.284",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_ifInsideLoop",
+            "value": 4.49564,
+            "range": "± 197.131",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_loopDirectCall",
+            "value": 2.81751,
+            "range": "± 193.87",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_pointerLoop",
+            "value": 4.68161,
+            "range": "± 191.05",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_staticLoop",
+            "value": 1.414,
+            "range": "± 109.416",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_fibonacci",
+            "value": 2.62165,
+            "range": "± 177.206",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_gcd",
+            "value": 3.01993,
+            "range": "± 169.699",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_nestedIf10",
+            "value": 2.62013,
+            "range": "± 139.994",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_nestedIf100",
+            "value": 12.8844,
+            "range": "± 198.159",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_chainedIf10",
+            "value": 2.92173,
+            "range": "± 172.912",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_chainedIf100",
+            "value": 10.5786,
+            "range": "± 181.614",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_chainedIf10Region",
+            "value": 2.91753,
+            "range": "± 164.955",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_chainedIf100Region",
+            "value": 10.5153,
+            "range": "± 160.412",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_mlir_distinctSites1024",
+            "value": 16.7523,
+            "range": "± 144.519",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_add",
+            "value": 13.0833,
+            "range": "± 364.84",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_ifThenElse",
+            "value": 13.4936,
+            "range": "± 413.078",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_deeplyNestedIfElse",
+            "value": 12.8135,
+            "range": "± 419.307",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_loop",
+            "value": 14.1228,
+            "range": "± 423.519",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_ifInsideLoop",
+            "value": 14.8004,
+            "range": "± 465.902",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_loopDirectCall",
+            "value": 15.2055,
+            "range": "± 515.408",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_pointerLoop",
+            "value": 14.7073,
+            "range": "± 434.891",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_staticLoop",
+            "value": 12.8591,
+            "range": "± 385.311",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_fibonacci",
+            "value": 14.4126,
+            "range": "± 401.729",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_gcd",
+            "value": 33.976,
+            "range": "± 921.854",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_nestedIf10",
+            "value": 14.5886,
+            "range": "± 472.856",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_nestedIf100",
+            "value": 21.9277,
+            "range": "± 496.004",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_chainedIf10",
+            "value": 14.9086,
+            "range": "± 480.938",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_chainedIf100",
+            "value": 26.7745,
+            "range": "± 513.987",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_chainedIf10Region",
+            "value": 14.7012,
+            "range": "± 410.133",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_chainedIf100Region",
+            "value": 26.7224,
+            "range": "± 512.569",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_cpp_distinctSites1024",
+            "value": 40.2497,
+            "range": "± 596.803",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_tbc_add",
+            "value": 0.684347,
+            "range": "± 0.0700962",
+            "unit": "us",
+            "extra": "100 samples\n34 iterations"
+          },
+          {
+            "name": "comp_tbc_ifThenElse",
+            "value": 0.910773,
+            "range": "± 0.0601114",
+            "unit": "us",
+            "extra": "100 samples\n25 iterations"
+          },
+          {
+            "name": "comp_tbc_deeplyNestedIfElse",
+            "value": 0.568879,
+            "range": "± 0.0581295",
+            "unit": "us",
+            "extra": "100 samples\n42 iterations"
+          },
+          {
+            "name": "comp_tbc_loop",
+            "value": 1.07645,
+            "range": "± 70.4681",
+            "unit": "us",
+            "extra": "100 samples\n21 iterations"
+          },
+          {
+            "name": "comp_tbc_ifInsideLoop",
+            "value": 1.38228,
+            "range": "± 123.794",
+            "unit": "us",
+            "extra": "100 samples\n17 iterations"
+          },
+          {
+            "name": "comp_tbc_loopDirectCall",
+            "value": 1.19954,
+            "range": "± 121.767",
+            "unit": "us",
+            "extra": "100 samples\n19 iterations"
+          },
+          {
+            "name": "comp_tbc_pointerLoop",
+            "value": 1.27598,
+            "range": "± 91.5456",
+            "unit": "us",
+            "extra": "100 samples\n18 iterations"
+          },
+          {
+            "name": "comp_tbc_staticLoop",
+            "value": 0.5415530000000001,
+            "range": "± 0.0346517",
+            "unit": "us",
+            "extra": "100 samples\n42 iterations"
+          },
+          {
+            "name": "comp_tbc_fibonacci",
+            "value": 1.20915,
+            "range": "± 103.438",
+            "unit": "us",
+            "extra": "100 samples\n19 iterations"
+          },
+          {
+            "name": "comp_tbc_gcd",
+            "value": 1.3198,
+            "range": "± 105.11",
+            "unit": "us",
+            "extra": "100 samples\n18 iterations"
+          },
+          {
+            "name": "comp_tbc_nestedIf10",
+            "value": 2.01616,
+            "range": "± 163.606",
+            "unit": "us",
+            "extra": "100 samples\n12 iterations"
+          },
+          {
+            "name": "comp_tbc_nestedIf100",
+            "value": 11.4513,
+            "range": "± 848.569",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "comp_tbc_chainedIf10",
+            "value": 2.78106,
+            "range": "± 196.034",
+            "unit": "us",
+            "extra": "100 samples\n9 iterations"
+          },
+          {
+            "name": "comp_tbc_chainedIf100",
+            "value": 19.1526,
+            "range": "± 1.24576",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "comp_tbc_chainedIf10Region",
+            "value": 2.90509,
+            "range": "± 339.096",
+            "unit": "us",
+            "extra": "100 samples\n9 iterations"
+          },
+          {
+            "name": "comp_tbc_chainedIf100Region",
+            "value": 19.1918,
+            "range": "± 1.25725",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "comp_tbc_distinctSites1024",
+            "value": 0.0436738,
+            "range": "± 0.0034950199999999997",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_add",
+            "value": 1.27811,
+            "range": "± 99.23",
+            "unit": "us",
+            "extra": "100 samples\n18 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_ifThenElse",
+            "value": 1.67517,
+            "range": "± 146.018",
+            "unit": "us",
+            "extra": "100 samples\n14 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_deeplyNestedIfElse",
+            "value": 1.04679,
+            "range": "± 74.361",
+            "unit": "us",
+            "extra": "100 samples\n22 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_loop",
+            "value": 2.22193,
+            "range": "± 213.937",
+            "unit": "us",
+            "extra": "100 samples\n11 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_ifInsideLoop",
+            "value": 3.15682,
+            "range": "± 361.964",
+            "unit": "us",
+            "extra": "100 samples\n8 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_loopDirectCall",
+            "value": 2.55096,
+            "range": "± 290.512",
+            "unit": "us",
+            "extra": "100 samples\n9 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_pointerLoop",
+            "value": 2.68229,
+            "range": "± 245.924",
+            "unit": "us",
+            "extra": "100 samples\n9 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_staticLoop",
+            "value": 1.05022,
+            "range": "± 94.6698",
+            "unit": "us",
+            "extra": "100 samples\n22 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_fibonacci",
+            "value": 2.53963,
+            "range": "± 226.062",
+            "unit": "us",
+            "extra": "100 samples\n9 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_gcd",
+            "value": 2.9311,
+            "range": "± 523.535",
+            "unit": "us",
+            "extra": "100 samples\n8 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_nestedIf10",
+            "value": 3.28395,
+            "range": "± 223.246",
+            "unit": "us",
+            "extra": "100 samples\n7 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_nestedIf100",
+            "value": 17.6917,
+            "range": "± 941.201",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_chainedIf10",
+            "value": 4.70468,
+            "range": "± 432.714",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_chainedIf100",
+            "value": 31.3592,
+            "range": "± 2.23043",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_chainedIf10Region",
+            "value": 4.78374,
+            "range": "± 712.61",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_chainedIf100Region",
+            "value": 31.1305,
+            "range": "± 1.67173",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_tbc_jit_distinctSites1024",
+            "value": 0.0934198,
+            "range": "± 0.0031988200000000002",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_asmjit_add",
+            "value": 3.85018,
+            "range": "± 401.099",
+            "unit": "us",
+            "extra": "100 samples\n6 iterations"
+          },
+          {
+            "name": "comp_asmjit_ifThenElse",
+            "value": 4.87945,
+            "range": "± 401.844",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "comp_asmjit_deeplyNestedIfElse",
+            "value": 3.29421,
+            "range": "± 397.07",
+            "unit": "us",
+            "extra": "100 samples\n7 iterations"
+          },
+          {
+            "name": "comp_asmjit_loop",
+            "value": 6.69563,
+            "range": "± 723.028",
+            "unit": "us",
+            "extra": "100 samples\n4 iterations"
+          },
+          {
+            "name": "comp_asmjit_ifInsideLoop",
+            "value": 9.12752,
+            "range": "± 2.4753",
+            "unit": "us",
+            "extra": "100 samples\n3 iterations"
+          },
+          {
+            "name": "comp_asmjit_loopDirectCall",
+            "value": 8.06348,
+            "range": "± 645.5",
+            "unit": "us",
+            "extra": "100 samples\n3 iterations"
+          },
+          {
+            "name": "comp_asmjit_pointerLoop",
+            "value": 7.69734,
+            "range": "± 1.40824",
+            "unit": "us",
+            "extra": "100 samples\n3 iterations"
+          },
+          {
+            "name": "comp_asmjit_staticLoop",
+            "value": 3.27193,
+            "range": "± 314.224",
+            "unit": "us",
+            "extra": "100 samples\n7 iterations"
+          },
+          {
+            "name": "comp_asmjit_fibonacci",
+            "value": 7.30048,
+            "range": "± 760.95",
+            "unit": "us",
+            "extra": "100 samples\n4 iterations"
+          },
+          {
+            "name": "comp_asmjit_gcd",
+            "value": 9.74773,
+            "range": "± 1.24395",
+            "unit": "us",
+            "extra": "100 samples\n3 iterations"
+          },
+          {
+            "name": "comp_asmjit_nestedIf10",
+            "value": 12.2279,
+            "range": "± 1.09871",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "comp_asmjit_nestedIf100",
+            "value": 78.7544,
+            "range": "± 4.99686",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_asmjit_chainedIf10",
+            "value": 14.9421,
+            "range": "± 2.04956",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "comp_asmjit_chainedIf100",
+            "value": 100.286,
+            "range": "± 7.07488",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_asmjit_chainedIf10Region",
+            "value": 14.1884,
+            "range": "± 1.83833",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "comp_asmjit_chainedIf100Region",
+            "value": 99.1656,
+            "range": "± 3.77644",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "comp_asmjit_distinctSites1024",
+            "value": 0.192479,
+            "range": "± 0.0110101",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "ir_add",
+            "value": 611.459,
+            "range": "± 44.6175",
+            "unit": "ns",
+            "extra": "100 samples\n37 iterations"
+          },
+          {
+            "name": "ir_ifThenElse",
+            "value": 0.98005,
+            "range": "± 0.0734723",
+            "unit": "us",
+            "extra": "100 samples\n24 iterations"
+          },
+          {
+            "name": "ir_deeplyNestedIfElse",
+            "value": 1.24311,
+            "range": "± 128.108",
+            "unit": "us",
+            "extra": "100 samples\n18 iterations"
+          },
+          {
+            "name": "ir_loop",
+            "value": 1.17988,
+            "range": "± 87.2057",
+            "unit": "us",
+            "extra": "100 samples\n20 iterations"
+          },
+          {
+            "name": "ir_ifInsideLoop",
+            "value": 1.72363,
+            "range": "± 137.688",
+            "unit": "us",
+            "extra": "100 samples\n14 iterations"
+          },
+          {
+            "name": "ir_loopDirectCall",
+            "value": 1.23441,
+            "range": "± 87.5795",
+            "unit": "us",
+            "extra": "100 samples\n19 iterations"
+          },
+          {
+            "name": "ir_pointerLoop",
+            "value": 1.3636,
+            "range": "± 99.7571",
+            "unit": "us",
+            "extra": "100 samples\n17 iterations"
+          },
+          {
+            "name": "ir_staticLoop",
+            "value": 0.750066,
+            "range": "± 0.053749899999999996",
+            "unit": "us",
+            "extra": "100 samples\n30 iterations"
+          },
+          {
+            "name": "ir_fibonacci",
+            "value": 1.28994,
+            "range": "± 102.706",
+            "unit": "us",
+            "extra": "100 samples\n18 iterations"
+          },
+          {
+            "name": "ir_gcd",
+            "value": 1.1473,
+            "range": "± 84.0138",
+            "unit": "us",
+            "extra": "100 samples\n20 iterations"
+          },
+          {
+            "name": "ir_nestedIf10",
+            "value": 2.83688,
+            "range": "± 248.138",
+            "unit": "us",
+            "extra": "100 samples\n8 iterations"
+          },
+          {
+            "name": "ir_nestedIf100",
+            "value": 22.3353,
+            "range": "± 1.68034",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "ir_chainedIf10",
+            "value": 4.48292,
+            "range": "± 436.494",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "ir_chainedIf100",
+            "value": 39.283,
+            "range": "± 3.99398",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "ir_chainedIf10Region",
+            "value": 4.65919,
+            "range": "± 288.458",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "ir_chainedIf100Region",
+            "value": 38.66,
+            "range": "± 2.77766",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "ir_distinctSites1024",
+            "value": 87.9125,
+            "range": "± 2.74611",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "e2e_tiered_tbc_to_mlir",
+            "value": 3.32084,
+            "range": "± 170.617",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "e2e_single_mlir",
+            "value": 1.65905,
+            "range": "± 23.7117",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "cache_asmjit_off",
+            "value": 27.5764,
+            "range": "± 5.44126",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "cache_asmjit_miss",
+            "value": 44.82,
+            "range": "± 6.49818",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "cache_asmjit_store",
+            "value": 92.8397,
+            "range": "± 15.0747",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "cache_asmjit_hitStructure",
+            "value": 16.3145,
+            "range": "± 2.64589",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "cache_asmjit_hitKey",
+            "value": 2.78119,
+            "range": "± 227.778",
+            "unit": "us",
+            "extra": "100 samples\n9 iterations"
+          },
+          {
+            "name": "cache_asmjit_hitDirectory",
+            "value": 30.0407,
+            "range": "± 8.73353",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "cache_mlir_off",
+            "value": 3.13616,
+            "range": "± 77.2082",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "cache_mlir_miss",
+            "value": 3.14245,
+            "range": "± 88.3557",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "cache_mlir_store",
+            "value": 3.36686,
+            "range": "± 144.191",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "cache_mlir_hitStructure",
+            "value": 17.3499,
+            "range": "± 3.13218",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "cache_mlir_hitKey",
+            "value": 3.9103,
+            "range": "± 600.427",
+            "unit": "us",
+            "extra": "100 samples\n6 iterations"
+          },
+          {
+            "name": "cache_mlir_hitDirectory",
+            "value": 126.177,
+            "range": "± 27.4424",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "inline_exec_scalar_called",
+            "value": 4.29363,
+            "range": "± 231.658",
+            "unit": "us",
+            "extra": "100 samples\n6 iterations"
+          },
+          {
+            "name": "inline_exec_loop_called",
+            "value": 1.24543,
+            "range": "± 70.5439",
+            "unit": "us",
+            "extra": "100 samples\n18 iterations"
+          },
+          {
+            "name": "inline_exec_alloc_called",
+            "value": 116.179,
+            "range": "± 4.08856",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "inline_comp_scalar_called",
+            "value": 3.18186,
+            "range": "± 24.4224",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "inline_exec_scalar_inlined",
+            "value": 390.265,
+            "range": "± 18.6638",
+            "unit": "ns",
+            "extra": "100 samples\n58 iterations"
+          },
+          {
+            "name": "inline_exec_loop_inlined",
+            "value": 317.043,
+            "range": "± 18.463",
+            "unit": "ns",
+            "extra": "100 samples\n71 iterations"
+          },
+          {
+            "name": "inline_exec_alloc_inlined",
+            "value": 237.231,
+            "range": "± 13.6931",
+            "unit": "ns",
+            "extra": "100 samples\n95 iterations"
+          },
+          {
+            "name": "inline_comp_scalar_inlined",
+            "value": 6.65488,
+            "range": "± 20.0995",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_mlir_add",
+            "value": 2.63989,
+            "range": "± 0.394089",
+            "unit": "ns",
+            "extra": "100 samples\n10847 iterations"
+          },
+          {
+            "name": "exec_mlir_fibonacci",
+            "value": 6.04512,
+            "range": "± 965.973",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "exec_mlir_sum",
+            "value": 1.3676,
+            "range": "± 37.1086",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_mlir_internalCall",
+            "value": 876.061,
+            "range": "± 205.186",
+            "unit": "ns",
+            "extra": "100 samples\n36 iterations"
+          },
+          {
+            "name": "exec_mlir_externalCall",
+            "value": 6.43975,
+            "range": "± 962.641",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "exec_mlir_perfComposite",
+            "value": 6.26352,
+            "range": "± 787.589",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "exec_mlir_selectRows",
+            "value": 113.02,
+            "range": "± 7.95473",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_mlir_filteredSum",
+            "value": 116.345,
+            "range": "± 7.79767",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_cpp_add",
+            "value": 2.43442,
+            "range": "± 0.334977",
+            "unit": "ns",
+            "extra": "100 samples\n9799 iterations"
+          },
+          {
+            "name": "exec_cpp_fibonacci",
+            "value": 5.12921,
+            "range": "± 513.033",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "exec_cpp_sum",
+            "value": 1.94038,
+            "range": "± 11.1829",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_cpp_internalCall",
+            "value": 5.58442,
+            "range": "± 373.836",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "exec_cpp_externalCall",
+            "value": 11.6604,
+            "range": "± 1.37606",
+            "unit": "us",
+            "extra": "100 samples\n3 iterations"
+          },
+          {
+            "name": "exec_cpp_perfComposite",
+            "value": 8.48527,
+            "range": "± 312.911",
+            "unit": "us",
+            "extra": "100 samples\n3 iterations"
+          },
+          {
+            "name": "exec_cpp_selectRows",
+            "value": 119.93,
+            "range": "± 4.39646",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_cpp_filteredSum",
+            "value": 117.708,
+            "range": "± 5.59931",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_asmjit_add",
+            "value": 2.07713,
+            "range": "± 0.091287",
+            "unit": "ns",
+            "extra": "100 samples\n10782 iterations"
+          },
+          {
+            "name": "exec_asmjit_fibonacci",
+            "value": 3.92345,
+            "range": "± 228.16",
+            "unit": "us",
+            "extra": "100 samples\n6 iterations"
+          },
+          {
+            "name": "exec_asmjit_sum",
+            "value": 1.92707,
+            "range": "± 10.2094",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_asmjit_internalCall",
+            "value": 2.61755,
+            "range": "± 150.5",
+            "unit": "us",
+            "extra": "100 samples\n9 iterations"
+          },
+          {
+            "name": "exec_asmjit_externalCall",
+            "value": 10.9151,
+            "range": "± 861.633",
+            "unit": "us",
+            "extra": "100 samples\n3 iterations"
+          },
+          {
+            "name": "exec_asmjit_perfComposite",
+            "value": 6.48942,
+            "range": "± 423.161",
+            "unit": "us",
+            "extra": "100 samples\n4 iterations"
+          },
+          {
+            "name": "exec_asmjit_selectRows",
+            "value": 104.534,
+            "range": "± 3.90409",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_asmjit_filteredSum",
+            "value": 103.36,
+            "range": "± 4.71924",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_tbc_interp_add",
+            "value": 17.6566,
+            "range": "± 1.15936",
+            "unit": "ns",
+            "extra": "100 samples\n1279 iterations"
+          },
+          {
+            "name": "exec_tbc_interp_fibonacci",
+            "value": 57.8945,
+            "range": "± 2.19828",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_tbc_interp_sum",
+            "value": 7.4112,
+            "range": "± 15.7489",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_tbc_interp_internalCall",
+            "value": 23.8965,
+            "range": "± 1.50114",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_tbc_interp_externalCall",
+            "value": 26.9364,
+            "range": "± 1.67506",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_tbc_interp_perfComposite",
+            "value": 94.0428,
+            "range": "± 1.90135",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_tbc_interp_selectRows",
+            "value": 309.625,
+            "range": "± 4.60693",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_tbc_interp_filteredSum",
+            "value": 327.632,
+            "range": "± 5.32758",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_tbc_jit_add",
+            "value": 12.6004,
+            "range": "± 0.931459",
+            "unit": "ns",
+            "extra": "100 samples\n1789 iterations"
+          },
+          {
+            "name": "exec_tbc_jit_fibonacci",
+            "value": 3.95769,
+            "range": "± 285.854",
+            "unit": "us",
+            "extra": "100 samples\n6 iterations"
+          },
+          {
+            "name": "exec_tbc_jit_sum",
+            "value": 1.93088,
+            "range": "± 19.8701",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_tbc_jit_internalCall",
+            "value": 2.64507,
+            "range": "± 214.642",
+            "unit": "us",
+            "extra": "100 samples\n9 iterations"
+          },
+          {
+            "name": "exec_tbc_jit_externalCall",
+            "value": 11.1025,
+            "range": "± 835.859",
+            "unit": "us",
+            "extra": "100 samples\n3 iterations"
+          },
+          {
+            "name": "exec_tbc_jit_perfComposite",
+            "value": 6.53415,
+            "range": "± 477.879",
+            "unit": "us",
+            "extra": "100 samples\n4 iterations"
+          },
+          {
+            "name": "exec_tbc_jit_selectRows",
+            "value": 110.457,
+            "range": "± 3.10231",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_tbc_jit_filteredSum",
+            "value": 105.732,
+            "range": "± 3.43251",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_mlir_vectorize_add",
+            "value": 2.5921,
+            "range": "± 0.255347",
+            "unit": "ns",
+            "extra": "100 samples\n10832 iterations"
+          },
+          {
+            "name": "exec_mlir_vectorize_fibonacci",
+            "value": 6.03642,
+            "range": "± 961.82",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "exec_mlir_vectorize_sum",
+            "value": 1.36886,
+            "range": "± 40.7436",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_mlir_vectorize_internalCall",
+            "value": 0.7958010000000001,
+            "range": "± 0.0658229",
+            "unit": "us",
+            "extra": "100 samples\n36 iterations"
+          },
+          {
+            "name": "exec_mlir_vectorize_externalCall",
+            "value": 6.36837,
+            "range": "± 762.441",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "exec_mlir_vectorize_perfComposite",
+            "value": 6.31811,
+            "range": "± 898.986",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "exec_mlir_vectorize_selectRows",
+            "value": 6.45306,
+            "range": "± 814.615",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "exec_mlir_vectorize_filteredSum",
+            "value": 19.4769,
+            "range": "± 2.55717",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "exec_asmjit_vectorize_add",
+            "value": 2.06797,
+            "range": "± 0.0467714",
+            "unit": "ns",
+            "extra": "100 samples\n10857 iterations"
+          },
+          {
+            "name": "exec_asmjit_vectorize_fibonacci",
+            "value": 3.93984,
+            "range": "± 298.804",
+            "unit": "us",
+            "extra": "100 samples\n6 iterations"
+          },
+          {
+            "name": "exec_asmjit_vectorize_sum",
+            "value": 1.39033,
+            "range": "± 40.1538",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "exec_asmjit_vectorize_internalCall",
+            "value": 2.62458,
+            "range": "± 146.387",
+            "unit": "us",
+            "extra": "100 samples\n9 iterations"
+          },
+          {
+            "name": "exec_asmjit_vectorize_externalCall",
+            "value": 10.9537,
+            "range": "± 760.942",
+            "unit": "us",
+            "extra": "100 samples\n3 iterations"
+          },
+          {
+            "name": "exec_asmjit_vectorize_perfComposite",
+            "value": 6.5572,
+            "range": "± 497.974",
+            "unit": "us",
+            "extra": "100 samples\n4 iterations"
+          },
+          {
+            "name": "exec_asmjit_vectorize_selectRows",
+            "value": 5.46354,
+            "range": "± 367.991",
+            "unit": "us",
+            "extra": "100 samples\n5 iterations"
+          },
+          {
+            "name": "exec_asmjit_vectorize_filteredSum",
+            "value": 17.1875,
+            "range": "± 1.63126",
+            "unit": "us",
+            "extra": "100 samples\n2 iterations"
+          },
+          {
+            "name": "tiered_twotier_addOne",
+            "value": 54.9121,
+            "range": "± 25.9662",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "tiered_singletier_addOne",
+            "value": 692.896,
+            "range": "± 50.8388",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "single_compile_mlir_addOne",
+            "value": 701.034,
+            "range": "± 66.8358",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "single_compile_cpp_addOne",
+            "value": 12.9783,
+            "range": "± 474.296",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "single_compile_tbc_addOne",
+            "value": 9.10789,
+            "range": "± 4.04686",
+            "unit": "us",
+            "extra": "100 samples\n3 iterations"
+          },
+          {
+            "name": "tiered_twotier_sumLoop",
+            "value": 66.4586,
+            "range": "± 75.4453",
+            "unit": "us",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "tiered_singletier_sumLoop",
+            "value": 1.32178,
+            "range": "± 73.7113",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "single_compile_mlir_sumLoop",
+            "value": 1.32746,
+            "range": "± 92.8884",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "single_compile_cpp_sumLoop",
+            "value": 14.0053,
+            "range": "± 636.138",
+            "unit": "ms",
+            "extra": "100 samples\n1 iterations"
+          },
+          {
+            "name": "single_compile_tbc_sumLoop",
+            "value": 11.6965,
+            "range": "± 3.21593",
+            "unit": "us",
+            "extra": "100 samples\n3 iterations"
           }
         ]
       }
