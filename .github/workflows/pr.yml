@@ -259,7 +259,7 @@ jobs:
         env:
           NAUTILUS_WASM_REQUIRE_NODE: 1
         run: |
-          tools/ci/run-tests.sh build/plugins/wasm/test
+          tools/ci/run-tests.sh build/plugins/wasm
       - name: test gpu plugin
         if: contains(matrix.flags, 'ENABLE_GPU_PLUGIN=ON')
         shell: bash

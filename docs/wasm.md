@@ -37,6 +37,8 @@ const query = await instantiate(fetch('query.wasm'), { functions: { hash: (x) =>
 const sum = query.functions.query(BigInt64Array.of(1n, 2n, 3n), 3);
 ```
 
+[plugins/wasm/example](../plugins/wasm/example/README.md) has a query with a program for Node.js and a web page.
+
 ## Types
 
 | `val<T>` | in a signature | notes |

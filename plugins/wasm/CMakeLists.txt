@@ -32,6 +32,7 @@ endif ()
 if (ENABLE_TESTS)
     add_subdirectory(test)
 endif ()
+add_subdirectory(example)
 
 install(TARGETS nautilus-wasm
         EXPORT ${PROJECT_NAME}-config

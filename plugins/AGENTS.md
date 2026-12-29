@@ -159,7 +159,7 @@ engine. `plugins/wasm/src/WasmLowering.hpp` describes the lowering, `WasmWriter.
   that are registered here and there, and fails for one that is missing or computes something else.
 - **Tests:** ctest runs `run-nir.mjs` in Node.js on the corpus of `nautilus-nir-run` and on `plugins/wasm/test/data`, each with 32-
   and 64-bit addresses, own and imported memory, all through the JavaScript library; `library.test.mjs` tests what the corpus does not
-  reach of it. `WasmTest.cpp` compares traced functions with their native results. An
+  reach of it, and `wasm-example` runs the example. `WasmTest.cpp` compares traced functions with their native results. An
   engine without a needed feature is a skip, or a failure with `NAUTILUS_WASM_REQUIRE_NODE=1` (CI).
 
 ## The Rust API
