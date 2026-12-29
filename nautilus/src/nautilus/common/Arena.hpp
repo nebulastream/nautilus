@@ -117,6 +117,12 @@ public:
 		return reinterpret_cast<void*>(aligned);
 	}
 
+	/// Gives the memory behind @p end back, which is in the last allocation: for an object whose size is only known
+	/// once it is written.
+	void endAt(void* end) noexcept {
+		current = static_cast<std::byte*>(end);
+	}
+
 	/**
 	 * @brief Captures the current bump position and destructor depth.
 	 *

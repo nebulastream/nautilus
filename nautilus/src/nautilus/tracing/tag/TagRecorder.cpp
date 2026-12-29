@@ -61,34 +61,34 @@ size_t TagRecorder::backtraceStack(TagAddress* stack) const {
 }
 
 __attribute__((noinline)) Tag* TagRecorder::makeTag(void** frame) {
-	TagAddress stack[MAX_TAG_SIZE + 1];
-	size_t depth = 0;
+	// written in place: the depth is known only at the end of the walk
+	constexpr size_t MAX_SIZE = sizeof(Tag) + (MAX_TAG_SIZE + 1) * sizeof(TagAddress);
+	auto* tag = static_cast<Tag*>(arena.allocate(MAX_SIZE, alignof(Tag)));
+	auto* const stack = reinterpret_cast<TagAddress*>(tag + 1);
+	auto* end = stack;
 	uint64_t hash = id;
 	const auto mix = [&](TagAddress address) {
 		hash = (hash ^ address) * 0x9E3779B97F4A7C15ull;
 	};
 	if (useBuiltinTagCreation) [[likely]] {
+		const auto* const root = rootFrame;
 		do {
-			if (depth == MAX_TAG_SIZE || frame == nullptr) {
+			if (end == stack + MAX_TAG_SIZE || frame == nullptr) {
+				arena.endAt(tag);
 				stackTooDeep();
 			}
 			const auto address = reinterpret_cast<TagAddress>(frame[1]);
 			mix(address);
-			stack[depth++] = address;
+			*end++ = address;
 			frame = static_cast<void**>(frame[0]);
-		} while (frame != rootFrame);
+		} while (static_cast<const void*>(frame) != root);
 	} else {
-		depth = backtraceStack(stack);
-		std::for_each(stack, stack + depth, mix);
+		end = stack + backtraceStack(stack);
+		std::for_each(stack, end, mix);
 	}
-	stack[depth] = 0;
-
-	auto* tag = static_cast<Tag*>(arena.allocate(sizeof(Tag) + (depth + 1) * sizeof(TagAddress), alignof(Tag)));
-	*tag = Tag {hash, static_cast<uint32_t>(depth), id, nullptr};
-	auto* copy = reinterpret_cast<TagAddress*>(tag + 1);
-	for (size_t i = 0; i <= depth; ++i) {
-		copy[i] = stack[i];
-	}
+	*end = 0;
+	arena.endAt(end + 1);
+	*tag = Tag {hash, static_cast<uint32_t>(end - stack), id, nullptr};
 	return tag;
 }
 
