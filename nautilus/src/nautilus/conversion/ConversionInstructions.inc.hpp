@@ -94,6 +94,9 @@ Ref FunctionConverter::simplify(Inst& ni) {
 		if (!integer && !isBool) {
 			return NONE; // floats: no algebra (IEEE keeps x + 0.0 and x * 1.0 apart from x for -0.0 and NaN payloads)
 		}
+		if (ni.a == ni.b && (op == Op::And || op == Op::Or || op == Op::BAnd || op == Op::BOr)) {
+			return ni.a;
+		}
 		const bool aZero = isC(ni.a) && canon(bitsOf(ni.a), type) == 0;
 		const bool bZero = isC(ni.b) && canon(bitsOf(ni.b), type) == 0;
 		const bool aOne = isC(ni.a) && canon(bitsOf(ni.a), type) == 1;
