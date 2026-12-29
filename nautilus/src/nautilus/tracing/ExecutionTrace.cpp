@@ -150,7 +150,7 @@ bool ExecutionTrace::checkTag(Snapshot& snapshot) {
 	auto globalTabIter = globalTagMap.find(snapshot);
 	if (globalTabIter != globalTagMap.end()) {
 		auto& ref = globalTabIter->second;
-		processControlFlowMerge(ref);
+		lastMergeBlock = processControlFlowMerge(ref).blockId;
 		return false;
 	}
 

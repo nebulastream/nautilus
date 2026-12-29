@@ -224,6 +224,8 @@ struct TraceState {
 	bool normalizeFunctionNames;
 	/// `dump.copySites`: remember where each recorded copy was made (ExecutionTrace::copySites).
 	bool recordCopySites;
+	/// `engine.verifyMerges`: after a control-flow merge, check that the merged path traces the same operations
+	bool verifyMerges;
 	/// `engine.foldConstantBranches`: explore only the direction a constant condition selects (ConstantBranches).
 	bool foldConstantBranches;
 	std::unordered_map<void*, uint32_t> normalizedFunctionNameCache; // Maps function pointers to normalized indices
@@ -513,6 +515,21 @@ private:
 
 	// Passive mode state
 	bool paused_ = false;
+
+	/// `engine.verifyMerges`: a merged path keeps running in passive mode; each operation it would trace is compared
+	/// with the operations recorded after the merge point. A difference means that the two paths are not the same
+	/// from the merge point on, although their snapshots are: plain C++ state (a bool, a std::function, ...) differs.
+	struct MergeVerification {
+		bool active = false;
+		uint32_t block = 0;      /// the recorded operation the next traced one is compared with
+		uint32_t index = 0;
+		uint32_t steps = 0;
+		uint32_t mergeBlock = 0; /// where the paths merged
+	};
+	MergeVerification verification_;
+	void startMergeVerification(bool atBranch);
+	void verifyPausedOperation(Op op, Type type, const ConstantLiteral* literal = nullptr, void* callee = nullptr);
+	const TraceOperation* nextRecordedOperation();
 	// Returned by all trace methods when paused. Safe because callers (val<T> constructors)
 	// always copy the TypedValueRef by value — no one holds the reference across calls.
 	TypedValueRef dummyRef_ = {0, Type::v};
