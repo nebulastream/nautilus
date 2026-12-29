@@ -1,0 +1,9 @@
+cases evaluated: 209
+  wrong and reported        46
+  wrong, NOT reported       57
+  correct, reported         18
+  correct, not reported     88
+
+wrong, not reported: storedBoolTwice storedBoolTwiceAcc storedBoolSameTail storedBoolAfterCall storedBoolNoUseBetween storedBoolAndStatic storedBoolFromCall twoStoredBools storedBoolInLoop storedAutoTwice storedAutoMixed notStoredAndVal storedBoolEarlyReturn boolHelperFunction orResultEqTraced orResultAsArgument src_ternIntOp src_ternFnPtrOp src_ternStdFunctionOp src_ternEnumOp src_ternValRefHeldOp src_staticCastOp src_directInitOp src_boolSumOp src_helperBoolOp src_helperSignOp src_minRefHeldOp src_clampCopy src_clampRefHeldOp src_derefCmpOp src_outParamOp src_calleeOpFirstOp src_clampLocalRefHeldOp src_pairSameValOp obj_vecIntPush obj_vecIntPushBothDiff obj_vecIntPop obj_vecIntClear obj_vecIntResize obj_vecIntIterate obj_mapIntInsert obj_mapIntErase obj_unorderedMapIntInsert obj_setInsert obj_classSetter obj_lambdaCaptureRef obj_lambdaMutableState obj_sharedPtrReset obj_writeThroughPtr obj_arrayElement cf_hostWhileDone cf_hostWhileGuard cf_flagAndCmpReadFirst cf_readTwice cf_lambdaCopyCapture cf_copiedFlagThenOp cf_castFlagThenOp
+
+correct, reported: optionalThenTracedOp src_liveValDiffersOp obj_vecValPushBoth obj_classAssignSame obj_variantSameAlt obj_variantToVal obj_optionalValBothPlainDiff obj_optionalValPlusInt obj_uniquePtrVal cf_staticLoopFlagInCondition cf_constantBetween cf_valCopyBetween cf_calleeReadsFirst cf_lambdaCalledFirst cf_refParamReadFirst cf_sameValueBothArms cf_liveValInArm cf_flagWithStaticVal

@@ -1,0 +1,146 @@
+cases evaluated: 209
+  wrong and reported        98
+  wrong, NOT reported        5
+  correct, reported         34
+  correct, not reported     72
+
+wrong, not reported: storedAutoTwice storedAutoMixed orResultEqTraced src_clampCopy obj_writeThroughPtr
+
+correct, reported: optionalThenTracedOp src_ternIntSameOp src_optionalTernOp src_variantOp src_pairReturnOp src_pairReturnFirst src_structReturnOp src_liveValDiffersOp src_diffSiteOp obj_vecIntPushBothSame obj_vecIntPushPop obj_vecValPush obj_vecValPushBoth obj_vecValPushBothCount obj_vecValPop obj_vecValIterate obj_mapValInsert obj_mapValErase obj_recordFieldOnePath obj_recordFieldEachPath obj_recordFieldOverwrite obj_classAssignSame obj_variantSameAlt obj_variantToVal obj_variantValAlts obj_optionalValReset obj_optionalValBothPlainDiff obj_optionalValPlusInt obj_uniquePtrVal cf_staticLoopFlagInCondition cf_refParamReadFirst cf_sameValueBothArms cf_liveValInArm cf_flagWithStaticVal
+  storedBoolTwice:62: 'c' is plain C++ state that depends on the traced condition at line 62 and is read after a traced op
+  storedBoolTwiceAcc:75: 'c' is plain C++ state that depends on the traced condition at line 75 and is read after a traced op
+  storedBoolSameTail:89: 'c' is plain C++ state that depends on the traced condition at line 89 and is read after a traced op
+  storedBoolAfterCall:104: 'c' is plain C++ state that depends on the traced condition at line 104 and is read after a traced o
+  storedBoolNoUseBetween:114: 'c' is plain C++ state that depends on the traced condition at line 114 and is read after a traced o
+  storedBoolAndStatic:125: 'c' is plain C++ state that depends on the traced condition at line 125 and is read after a traced o
+  storedBoolFromCall:138: 'c' is plain C++ state that depends on the traced condition at line 138 and is read after a traced o
+  twoStoredBools:148: 'c1' is plain C++ state that depends on the traced condition at line 148 and is read after a traced 
+  twoStoredBools:149: 'c2' is plain C++ state that depends on the traced condition at line 149 and is read after a traced 
+  storedBoolInLoop:162: 'c' is plain C++ state that depends on the traced condition at line 162 and is read after a traced o
+  boolFlagLoopExit:181: 'done' is plain C++ state that depends on the traced condition at line 180 and is read after a trace
+  notStoredAndVal:229: 'c' is plain C++ state that depends on the traced condition at line 229 and is read after a traced o
+  storedBoolEarlyReturn:274: 'c' is plain C++ state that depends on the traced condition at line 274 and is read after a traced o
+  boolHelperFunction:289: 'c' is plain C++ state that depends on the traced condition at line 289 and is read after a traced o
+  orResultAsArgument:443: 'x' is plain C++ state that depends on the traced condition at line 443 and is read after a traced o
+  flagThenTracedOp:16: 'useMul' is plain C++ state that depends on the traced condition at line 15 and is read after a trac
+  functionThenTracedOp:47: 'h' is plain C++ state that depends on the traced condition at line 46 and is read after a traced op
+  flagNoBreakReadAfterLoop:90: 'matched' is plain C++ state that depends on the traced condition at line 88 and is read after a tra
+  counterThenTracedOp:103: 'hits' is plain C++ state that depends on the traced condition at line 102 and is read after a trace
+  optionalThenTracedOp:116: 'o' is plain C++ state that depends on the traced condition at line 115 and is read after a traced o
+  enumThenTracedOp:130: 'm' is plain C++ state that depends on the traced condition at line 129 and is read after a traced o
+  flagThroughReference:157: 'flag' is plain C++ state that depends on the traced condition at line 156 and outlives the function
+  src_ternIntOp:28: 'k' is plain C++ state that depends on the traced condition at line 28 and is read after a traced op
+  src_ternIntSameOp:50: 'k' is plain C++ state that depends on the traced condition at line 50 and is read after a traced op
+  src_ternFnPtrOp:73: 'fn' is plain C++ state that depends on the traced condition at line 73 and is read after a traced o
+  src_ternStdFunctionOp:86: 'fn' is plain C++ state that depends on the traced condition at line 86 and is read after a traced o
+  src_ternEnumOp:95: 'm' is plain C++ state that depends on the traced condition at line 95 and is read after a traced op
+  src_ternValRefHeldOp:133: 'r' is plain C++ state that depends on the traced condition at line 133 and is read after a traced o
+  src_staticCastOp:142: 'c' is plain C++ state that depends on the traced condition at line 142 and is read after a traced o
+  src_directInitOp:161: 'c' is plain C++ state that depends on the traced condition at line 161 and is read after a traced o
+  src_boolSumOp:181: 'k' is plain C++ state that depends on the traced condition at line 181 and is read after a traced o
+  src_helperBoolOp:217: 'p' is plain C++ state that depends on the traced condition at line 217 and is read after a traced o
+  src_helperSignOp:232: 's' is plain C++ state that depends on the traced condition at line 232 and is read after a traced o
+  src_helperOpInsideOp:251: 'r' is plain C++ state that depends on the traced condition at line 250 and is read after a traced o
+  src_minRefHeldOp:274: 'm' is plain C++ state that depends on the traced condition at line 274 and is read after a traced o
+  src_clampRefHeldOp:298: 'c' is plain C++ state that depends on the traced condition at line 298 and is read after a traced o
+  src_derefCmpOp:321: 'eq' is plain C++ state that depends on the traced condition at line 321 and is read after a traced 
+  src_loopCountOp:346: 'iterations' is plain C++ state that depends on the traced condition at line 345 and is read after a
+  src_staticLoopFoundOp:367: 'found' is plain C++ state that depends on the traced condition at line 366 and is read after a trac
+  src_optionalTernOp:401: 'o' is plain C++ state that depends on the traced condition at line 401 and is read after a traced o
+  src_variantOp:413: 'v' is plain C++ state that depends on the traced condition at line 412 and is read after a traced o
+  src_pairReturnOp:448: '[ok, v]' is plain C++ state that depends on the traced condition at line 448 and is read after a tr
+  src_pairReturnFirst:455: '[ok, v]' is plain C++ state that depends on the traced condition at line 455 and is read after a tr
+  src_outParamOp:466: 'result' is plain C++ state that depends on the traced condition at line 466 and outlives the functi
+  src_structReturnOp:499: 'r' is plain C++ state that depends on the traced condition at line 499 and is read after a traced o
+  src_calleeOpFirstOp:533: 'c' is plain C++ state that depends on the traced condition at line 533 and is read after a traced o
+  src_liveValDiffersOp:550: 'c' is plain C++ state that depends on the traced condition at line 549 and is read after a traced o
+  src_liveValDiffersOp:551: 'keep' is plain C++ state that depends on the traced condition at line 549 and is read after a trace
+  src_diffSiteOp:562: 'c' is plain C++ state that depends on the traced condition at line 562 and is read after a traced o
+  src_clampLocalRefHeldOp:586: 'c' is plain C++ state that depends on the traced condition at line 586 and is read after a traced o
+  src_liveValAssignOp:596: 'c' is plain C++ state that depends on the traced condition at line 595 and is read after a traced o
+  src_pairSameValOp:616: '[ok, v]' is plain C++ state that depends on the traced condition at line 616 and is read after a tr
+  src_structFlagOnlyOp:625: 'r' is plain C++ state that depends on the traced condition at line 624 and is read after a traced o
+  obj_vecIntPush:31: 'v' is plain C++ state that depends on the traced condition at line 30 and is read after a traced op
+  obj_vecIntPushBothDiff:53: 'v' is plain C++ state that depends on the traced condition at line 52 and is read after a traced op
+  obj_vecIntPushBothSame:65: 'v' is plain C++ state that depends on the traced condition at line 64 and is read after a traced op
+  obj_vecIntPushPop:77: 'v' is plain C++ state that depends on the traced condition at line 76 and is read after a traced op
+  obj_vecIntPop:87: 'v' is plain C++ state that depends on the traced condition at line 86 and is read after a traced op
+  obj_vecIntClear:96: 'v' is plain C++ state that depends on the traced condition at line 95 and is read after a traced op
+  obj_vecIntResize:105: 'v' is plain C++ state that depends on the traced condition at line 104 and is read after a traced o
+  obj_vecIntIterate:115: 'v' is plain C++ state that depends on the traced condition at line 114 and is read after a traced o
+  obj_vecValPush:131: 'v' is plain C++ state that depends on the traced condition at line 130 and is read after a traced o
+  obj_vecValPushBoth:142: 'v' is plain C++ state that depends on the traced condition at line 141 and is read after a traced o
+  obj_vecValPushBoth:143: 'k' is plain C++ state that depends on the traced condition at line 141 and is read after a traced o
+  obj_vecValPushBothCount:156: 'v' is plain C++ state that depends on the traced condition at line 155 and is read after a traced o
+  obj_vecValPop:169: 'v' is plain C++ state that depends on the traced condition at line 168 and is read after a traced o
+  obj_vecValIterate:179: 'v' is plain C++ state that depends on the traced condition at line 178 and is read after a traced o
+  obj_vecValPushClear:195: 'k' is plain C++ state that depends on the traced condition at line 193 and is read after a traced o
+  obj_vecValDiesBetweenOps:209: 'k' is plain C++ state that depends on the traced condition at line 207 and is read after a traced o
+  obj_mapIntInsert:222: 'm' is plain C++ state that depends on the traced condition at line 221 and is read after a traced o
+  obj_mapIntErase:231: 'm' is plain C++ state that depends on the traced condition at line 230 and is read after a traced o
+  obj_unorderedMapIntInsert:240: 'm' is plain C++ state that depends on the traced condition at line 239 and is read after a traced o
+  obj_setInsert:249: 's' is plain C++ state that depends on the traced condition at line 248 and is read after a traced o
+  obj_mapValInsert:259: 'm' is plain C++ state that depends on the traced condition at line 258 and is read after a traced o
+  obj_mapValErase:271: 'm' is plain C++ state that depends on the traced condition at line 270 and is read after a traced o
+  obj_recordFieldOnePath:295: 'r' is plain C++ state that depends on the traced condition at line 294 and is read after a traced o
+  obj_recordFieldEachPath:305: 'r' is plain C++ state that depends on the traced condition at line 304 and is read after a traced o
+  obj_recordFieldOverwrite:318: 'r' is plain C++ state that depends on the traced condition at line 317 and is read after a traced o
+  obj_stringAppend:329: 's' is plain C++ state that depends on the traced condition at line 328 and is read after a traced o
+  obj_classSetter:351: 'acc' is plain C++ state that depends on the traced condition at line 350 and is read after a traced
+  obj_classAssignDiff:361: 'acc' is plain C++ state that depends on the traced condition at line 360 and is read after a traced
+  obj_classAssignSame:373: 'acc' is plain C++ state that depends on the traced condition at line 372 and is read after a traced
+  obj_stdFunctionReassign:401: 'f' is plain C++ state that depends on the traced condition at line 400 and is read after a traced o
+  obj_functionPointer:418: 'f' is plain C++ state that depends on the traced condition at line 417 and is read after a traced o
+  obj_lambdaCaptureRef:429: 'k' is plain C++ state that depends on the traced condition at line 428 and is read after a traced o
+  obj_lambdaMutableState:439: 'n' is plain C++ state that depends on the traced condition at line 438 and is read after a traced o
+  obj_lambdaMutableState:439: 'next' is plain C++ state that depends on the traced condition at line 438 and is read after a trace
+  obj_variantOtherAlt:450: 'v' is plain C++ state that depends on the traced condition at line 449 and is read after a traced o
+  obj_variantSameAlt:460: 'v' is plain C++ state that depends on the traced condition at line 459 and is read after a traced o
+  obj_variantToVal:472: 'v' is plain C++ state that depends on the traced condition at line 471 and is read after a traced o
+  obj_variantValAlts:482: 'v' is plain C++ state that depends on the traced condition at line 481 and is read after a traced o
+  obj_optionalInt:495: 'o' is plain C++ state that depends on the traced condition at line 494 and is read after a traced o
+  obj_optionalValReset:505: 'o' is plain C++ state that depends on the traced condition at line 504 and is read after a traced o
+  obj_optionalValBothPlainDiff:516: 'o' is plain C++ state that depends on the traced condition at line 515 and is read after a traced o
+  obj_optionalValBothPlainDiff:517: 'k' is plain C++ state that depends on the traced condition at line 515 and is read after a traced o
+  obj_optionalValPlusInt:532: 'k' is plain C++ state that depends on the traced condition at line 530 and is read after a traced o
+  obj_uniquePtrInt:543: 'p' is plain C++ state that depends on the traced condition at line 542 and is read after a traced o
+  obj_uniquePtrVal:552: 'p' is plain C++ state that depends on the traced condition at line 551 and is read after a traced o
+  obj_sharedPtrReset:561: 'p' is plain C++ state that depends on the traced condition at line 560 and is read after a traced o
+  obj_rawPtrRepoint:573: 'p' is plain C++ state that depends on the traced condition at line 572 and is read after a traced o
+  obj_rawPtrRepointVal:585: 'p' is plain C++ state that depends on the traced condition at line 584 and is read after a traced o
+  obj_arrayElement:606: 'arr' is plain C++ state that depends on the traced condition at line 605 and is read after a traced
+  obj_refParamMember:618: 's' is plain C++ state that depends on the traced condition at line 617 and outlives the function; t
+  obj_optionalValBothResetBeforeOp:637: 'k' is plain C++ state that depends on the traced condition at line 635 and is read after a traced o
+  obj_valTempInBranch:653: 'k' is plain C++ state that depends on the traced condition at line 650 and is read after a traced o
+  obj_vecValAssignElement:665: 'k' is plain C++ state that depends on the traced condition at line 663 and is read after a traced o
+  cf_nestedInnerWriteReadAfterOuter:20: 'flag' is plain C++ state that depends on the traced condition at line 19 and is read after a traced
+  cf_elseIfEnumThenOp:63: 'm' is plain C++ state that depends on the traced condition at line 62 and is read after a traced op
+  cf_writeInElseArm:92: 'flag' is plain C++ state that depends on the traced condition at line 89 and is read after a traced
+  cf_writeAfterOpInArm:135: 'flag' is plain C++ state that depends on the traced condition at line 133 and is read after a trace
+  cf_gotoOverOp:147: 'flag' is plain C++ state that depends on the traced condition at line 146 and is read after a trace
+  cf_continueAfterWrite:178: 'flag' is plain C++ state that depends on the traced condition at line 177 and is read after a trace
+  cf_staticLoopFlagInCondition:206: 'found' is plain C++ state that depends on the traced condition at line 205 and is read after a trac
+  cf_tracedLoopFlag:217: 'seen' is plain C++ state that depends on the traced condition at line 216 and is read after a trace
+  cf_tracedLoopCounter:243: 'n' is plain C++ state that depends on the traced condition at line 242 and is read after a traced o
+  cf_doWhileFlag:255: 'any' is plain C++ state that depends on the traced condition at line 254 and is read after a traced
+  cf_staticIterableNoBreak:268: 'flag' is plain C++ state that depends on the traced condition at line 267 and is read after a trace
+  cf_hostWhileDone:299: 'done' is plain C++ state that depends on the traced condition at line 298 and is read after a trace
+  cf_hostWhileGuard:312: 'done' is plain C++ state that depends on the traced condition at line 311 and is read after a trace
+  cf_opAndFlagSameExpr:343: 'flag' is plain C++ state that depends on the traced condition at line 342 and is read after a trace
+  cf_cmpOrFlag:352: 'flag' is plain C++ state that depends on the traced condition at line 351 and is read after a trace
+  cf_flagAndCmpAfterOp:364: 'flag' is plain C++ state that depends on the traced condition at line 363 and is read after a trace
+  cf_flagAndCmpReadFirst:377: 'flag' is plain C++ state that depends on the traced condition at line 376 and is read after a trace
+  cf_readTwice:411: 'flag' is plain C++ state that depends on the traced condition at line 410 and is read after a trace
+  cf_calleeReadsAfterOp:439: 'flag' is plain C++ state that depends on the traced condition at line 438 and is read after a trace
+  cf_lambdaCopyCapture:457: 'flag' is plain C++ state that depends on the traced condition at line 456 and is read after a trace
+  cf_lambdaRefCapture:469: 'flag' is plain C++ state that depends on the traced condition at line 468 and is read after a trace
+  cf_helperReturnsStructThenOp:501: 'r' is plain C++ state that depends on the traced condition at line 501 and is read after a traced o
+  cf_memberThenOp:520: 'hit' is plain C++ state that depends on the traced condition at line 519 and outlives the function;
+  cf_refParamReadFirst:552: 'flag' is plain C++ state that depends on the traced condition at line 551 and outlives the function
+  cf_sameValueBothArms:583: 'flag' is plain C++ state that depends on the traced condition at line 582 and is read after a trace
+  cf_differentIntsBothArms:595: 'k' is plain C++ state that depends on the traced condition at line 594 and is read after a traced o
+  cf_switchThenOp:607: 'mode' is plain C++ state that depends on the traced condition at line 606 and is read after a trace
+  cf_copiedFlagThenOp:646: 'f2' is plain C++ state that depends on the traced condition at line 643 and is read after a traced 
+  cf_castFlagThenOp:654: 'flag' is plain C++ state that depends on the traced condition at line 654 and is read after a trace
+  cf_liveValInArm:676: 'flag' is plain C++ state that depends on the traced condition at line 675 and is read after a trace
+  cf_flagWithStaticVal:689: 'flag' is plain C++ state that depends on the traced condition at line 688 and is read after a trace

@@ -1,0 +1,1 @@
+lint plugin from nautilus claude/lint-untraced-state (baseline 35f22516, final e118e70e), clang-tidy-22 on the harness TU (build against inst-verify-implicit, -O0) and on 412 NES TUs (bc89dcd88b, debug build); truth = B3-B7 results

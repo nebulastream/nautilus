@@ -1,0 +1,86 @@
+Filters: "Tracing Benchmark"
+Randomness seeded to: 1579523034
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+nautilus-benchmarks is a Catch2 v3.11.0 host application.
+Run with -? for options
+
+-------------------------------------------------------------------------------
+Tracing Benchmark
+-------------------------------------------------------------------------------
+/data-ssd/lukas/nautilus-verify/nautilus/test/benchmark/TracingBenchmark.cpp:45
+...............................................................................
+
+benchmark name                       samples       iterations    est run time
+                                     mean          low mean      high mean
+                                     std dev       low std dev   high std dev
+-------------------------------------------------------------------------------
+completing_trace_add                           100            23     5.0347 ms 
+                                        2.28808 us    2.24921 us    2.34722 us 
+                                        242.534 ns    176.035 ns    319.551 ns 
+                                                                               
+completing_trace_ifThenElse                    100            11      4.939 ms 
+                                        4.47625 us    4.40981 us    4.60641 us 
+                                        454.276 ns    289.338 ns    791.361 ns 
+                                                                               
+completing_trace_deeplyNestedIfElse            100             5      5.954 ms 
+                                        11.9729 us    11.8257 us    12.1867 us 
+                                        890.148 ns    664.952 ns    1.13989 us 
+                                                                               
+completing_trace_loop                          100            11     4.9709 ms 
+                                        4.62441 us    4.50279 us    5.07502 us 
+                                        1.05305 us    274.836 ns    2.42133 us 
+                                                                               
+completing_trace_ifInsideLoop                  100             6     4.8354 ms 
+                                        7.94215 us    7.83657 us    8.12316 us 
+                                        687.041 ns    469.616 ns    1.03364 us 
+                                                                               
+completing_trace_loopDirectCall                100            11     5.0754 ms 
+                                        4.62211 us     4.5639 us    4.71053 us 
+                                        361.477 ns    265.699 ns    472.514 ns 
+                                                                               
+completing_trace_pointerLoop                   100             9     5.2569 ms 
+                                        5.85829 us     5.7755 us    5.98471 us 
+                                        515.139 ns    372.974 ns    686.269 ns 
+                                                                               
+completing_trace_staticLoop                    100             7     5.3592 ms 
+                                        7.65815 us    7.57444 us    7.78449 us 
+                                        515.966 ns    377.831 ns    671.133 ns 
+                                                                               
+completing_trace_fibonacci                     100            10      5.358 ms 
+                                        5.32153 us    5.26088 us    5.41852 us 
+                                        386.298 ns    276.277 ns    539.173 ns 
+                                                                               
+completing_trace_gcd                           100            12     4.9872 ms 
+                                        4.17802 us    4.12024 us    4.27402 us 
+                                        371.551 ns    259.858 ns    561.767 ns 
+                                                                               
+completing_trace_nestedIf10                    100             2     9.0064 ms 
+                                        45.1028 us    44.5756 us    45.8024 us 
+                                        3.06593 us    2.48063 us     3.6956 us 
+                                                                               
+completing_trace_nestedIf100                   100             1    223.711 ms 
+                                        2.23877 ms     2.2331 ms    2.24877 ms 
+                                        37.4709 us    25.1206 us    64.0894 us 
+                                                                               
+completing_trace_chainedIf10                   100             1     5.5333 ms 
+                                        55.1053 us     54.294 us    56.3163 us 
+                                        4.99684 us    3.64848 us    6.48652 us 
+                                                                               
+completing_trace_chainedIf100                  100             1    291.832 ms 
+                                        2.91902 ms    2.91171 ms    2.92907 ms 
+                                         43.394 us    33.6203 us    55.9626 us 
+                                                                               
+completing_trace_chainedIf10Region             100             2     9.5208 ms 
+                                        47.8839 us    47.3637 us    48.5544 us 
+                                         3.0117 us    2.45204 us    3.57635 us 
+                                                                               
+completing_trace_chainedIf100Region            100             1    52.6884 ms 
+                                        528.636 us    524.906 us     533.58 us 
+                                        21.6624 us    17.2147 us    34.9711 us 
+                                                                               
+
+===============================================================================
+test cases: 1 | 1 passed
+assertions: - none -
+
