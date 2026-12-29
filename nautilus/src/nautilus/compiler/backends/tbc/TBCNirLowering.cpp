@@ -134,6 +134,7 @@ public:
 		}
 
 		// one pinned register per alloca, laid out with its alignment; the pointers are computed at frame-push time
+		nirbackend::checkStackSlots(m_.functionAllocas(f_), "tbc");
 		uint32_t allocaOffset = 0;
 		for (const auto& alloca : m_.functionAllocas(f_)) {
 			const uint32_t align = alloca.align == 0 ? 1 : alloca.align;

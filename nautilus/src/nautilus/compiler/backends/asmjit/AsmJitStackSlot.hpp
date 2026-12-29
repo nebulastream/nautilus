@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nautilus/compiler/backends/nir/NirBackend.hpp"
 #include <algorithm>
 #include <asmjit/core.h>
 #include <cstdint>
@@ -18,6 +19,12 @@ template <class Compiler>
 auto newAlignedStackSlot(Compiler& cc, uint32_t size, uint32_t align) {
 	constexpr auto native = maxStackSlotAlignment<Compiler>();
 	return cc.newStack(size + (align > native ? align - native : 0), std::clamp<uint32_t>(align, 1, native));
+}
+
+/// The most that the stack slots of a function may take. AsmJit's AArch64 prologue subtracts less than 16 MiB.
+template <class Compiler>
+constexpr uint64_t maxStackSlotBytes() {
+	return maxStackSlotAlignment<Compiler>() == 64 ? nirbackend::MAX_STACK_SLOT_BYTES : uint64_t {1} << 24;
 }
 
 /// Sets `address` to the address of the object in a slot from `newAlignedStackSlot` with the same alignment.

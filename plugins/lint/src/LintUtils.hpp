@@ -25,6 +25,7 @@ using clang::tidy::ClangTidyOptions;
 void registerJumpOverTracedDestructorCheck(ClangTidyCheckFactories& factories);
 void registerLoopWithoutStaticIterationCheck(ClangTidyCheckFactories& factories);
 void registerTracedBranchReturnsCheck(ClangTidyCheckFactories& factories);
+void registerNoreturnInTracedBranchCheck(ClangTidyCheckFactories& factories);
 void registerTracedBranchTailCollisionCheck(ClangTidyCheckFactories& factories);
 
 namespace detail {

@@ -68,8 +68,8 @@ The program has to find the library when it starts, too: `cargo run` and `cargo 
 `==` is not available because Rust fixes its result to `bool`. It does not compile for `Val`, and neither does assigning to
 one in a loop: both would run once, while the function is built.
 
-Overflow wraps, shifts take the count modulo the width, casts from floats saturate, and a division by zero is an
-[error](#errors).
+Overflow wraps, shifts take the count modulo the width, and casts from floats saturate. A division by zero is an
+[error](#errors), and so is `MIN / -1`, with which Rust panics as well.
 
 ## Control flow
 
@@ -229,8 +229,9 @@ does not compile, does not link, or is not part of the library.
 
 A program without `unsafe` has no undefined behavior, neither in the function that builds code nor in the compiled code.
 `unsafe` is needed for raw pointers, for calling a compiled function that has them as parameters (`call_unchecked`), for
-calling something by address or name, for promises to the optimizer, and for loading an image. Unbounded recursion of
-compiled code overflows the stack, which is not checked.
+calling something by address or name, for promises to the optimizer, and for loading an image. Compiled code that needs
+more stack than the thread has, because of a large `stack_array` or unbounded recursion, ends the process at the guard page
+below the stack, like Rust itself.
 
 ## Native-looking functions
 
@@ -288,8 +289,9 @@ fn main() -> nautilus_jit::Result<()> {
 }
 ```
 
-Code that calls Rust functions refers to them by name in an image. `Symbols` lists them, for saving and for loading. Data
-of the program needs a `Binding`. [Engine configuration](engine.md) says which backends can save code.
+Code that calls Rust functions refers to them by name in an image. `Symbols` lists them, for saving and for loading. The
+signature is part of the name: a function that takes or returns something else is not found, which is an error of the load.
+Data of the program needs a `Binding`. [Engine configuration](engine.md) says which backends can save code.
 
 ## Plugins
 

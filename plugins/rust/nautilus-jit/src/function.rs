@@ -27,8 +27,12 @@ pub trait Signature: 'static {
 pub trait StagedFunction<Args> {
     /// The signature of the compiled function.
     type Signature: Signature;
+    /// Builds the function that is being built from the body.
+    ///
+    /// # Safety
+    /// That function has the signature `Self::Signature`.
     #[doc(hidden)]
-    fn build(&self);
+    unsafe fn build(&self);
 }
 
 /// A function of a [`Module`](crate::Module), which other functions of the module can [`call`](FunctionRef::call), and
@@ -227,10 +231,11 @@ macro_rules! signature {
             F: Fn($($name),*) -> R,
         {
             type Signature = fn($($name::Param),*) -> R::Host;
-            fn build(&self) {
+            unsafe fn build(&self) {
                 #[allow(unused_mut, unused_variables)]
                 let mut index = 0;
-                $(let $x = $name::parameter(&mut index);)*
+                // SAFETY: the caller promises that these are the parameters
+                $(let $x = unsafe { $name::parameter(&mut index) };)*
                 self($($x),*).build();
             }
         }
@@ -356,6 +361,7 @@ pub unsafe fn import<S: Signature>(module: &str, name: &str) -> Import<S> {
 ///
 /// # Safety
 /// It has the C calling convention and the signature `S`, where a slice is a pointer and a `usize`. It does not unwind.
+/// That holds for the function that any symbols have for the name with which the module is compiled or loaded.
 pub unsafe fn symbol<S: Signature>(name: &str) -> Import<S> {
     Import {
         target: Target::Symbol,

@@ -485,7 +485,36 @@ ASMJIT_FAVOR_SIZE Error EmitHelper::emitProlog(const FuncFrame& frame) {
 
   // Emit: 'sub zsp, StackAdjustment'.
   if (frame.hasStackAdjustment()) {
-    ASMJIT_PROPAGATE(emitter->sub(zsp, frame.stackAdjustment()));
+    uint32_t adjustment = frame.stackAdjustment();
+
+    // [Nautilus] A frame that is larger than a page could reach past the guard page below the stack and into memory of
+    // something else. So touch every page of it from the top down, as '-fstack-clash-protection' does. Upstream leaves
+    // that to its user. No access goes more than a page below the previous one: the last was the PUSH of a register or
+    // of the return address, from which the dynamic alignment may have moved away.
+    constexpr uint32_t kPageSize = 4096;
+    uint32_t alignmentGap = frame.hasDynamicAlignment() ? frame.finalStackAlignment() : 0u;
+
+    if (emitter->is64Bit() && adjustment >= kPageSize - alignmentGap) {
+      // Neither R10 nor R11 is an argument or preserved by a callee.
+      Gp counter = saRegId == Gp::kIdR11 ? r10d : r11d;
+      Label probe = emitter->newLabel();
+
+      if (frame.hasDynamicAlignment())
+        ASMJIT_PROPAGATE(emitter->test(ptr(zsp, 0, 8), zsp));
+
+      if (adjustment >= kPageSize) {
+        ASMJIT_PROPAGATE(emitter->mov(counter, adjustment / kPageSize));
+        ASMJIT_PROPAGATE(emitter->bind(probe));
+        ASMJIT_PROPAGATE(emitter->sub(zsp, kPageSize));
+        ASMJIT_PROPAGATE(emitter->test(ptr(zsp, 0, 8), zsp));
+        ASMJIT_PROPAGATE(emitter->sub(counter, 1));
+        ASMJIT_PROPAGATE(emitter->jnz(probe));
+        adjustment %= kPageSize;
+      }
+    }
+
+    if (adjustment)
+      ASMJIT_PROPAGATE(emitter->sub(zsp, adjustment));
   }
 
   // Emit: 'mov [zsp + DAOffset], saReg'.

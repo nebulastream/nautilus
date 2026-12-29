@@ -63,7 +63,7 @@ extern "C" {
 /* The major version changes on any incompatible change to the API or ABI; the minor version when functions or
  * enumeration values are added. While the major version is 0 the API is not frozen yet. */
 #define NAUTILUS_C_API_VERSION_MAJOR 0
-#define NAUTILUS_C_API_VERSION_MINOR 3
+#define NAUTILUS_C_API_VERSION_MINOR 4
 #define NAUTILUS_C_API_VERSION ((NAUTILUS_C_API_VERSION_MAJOR << 16) | NAUTILUS_C_API_VERSION_MINOR)
 
 /* Version of the library actually loaded, encoded as NAUTILUS_C_API_VERSION. Bindings should check that its major
@@ -178,10 +178,21 @@ typedef NautilusStringRef (*NautilusSymbolNamer)(void* user, const void* address
 typedef void* (*NautilusSymbolResolver)(void* user, NautilusStringRef name);
 
 /* Uses `resolver` instead of the engine's for the compile or load these options are passed to, or for every one of the
- * engine that is created with them. `user` is passed on to it, and must stay valid for as long as the engine or
- * executable. NULL takes it back. */
+ * engine that is created with them. `user` is passed on to it, and must stay valid for as long as the options, and the
+ * engine that they are used with and its executables: it is not enough that the executable of one compile is disposed
+ * of, since a tier that is being compiled in the background may still look names up. NULL takes it back. */
 NAUTILUS_C_API NautilusStatus nautilus_options_set_resolver(NautilusOptionsRef options, NautilusSymbolResolver resolver,
                                                             void* user);
+
+/* Frees what a callback was given as `user`. Must not unwind. */
+typedef void (*NautilusRelease)(void* user);
+
+/* nautilus_options_set_resolver() that takes over `user`: `release` is called with it once, when neither the options
+ * nor a compile, not even one in the background, will call `resolver` again. That may be on another thread. It is also
+ * called if this function fails. */
+NAUTILUS_C_API NautilusStatus nautilus_options_set_owned_resolver(NautilusOptionsRef options,
+                                                                  NautilusSymbolResolver resolver, void* user,
+                                                                  NautilusRelease release);
 
 /* Gives the runtime binding `name` (nautilus_build_binding()) its memory: `size` bytes at `address` with the alignment
  * `align`, both as the module states them. The memory must stay valid for as long as the compiled code runs. Options

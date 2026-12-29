@@ -188,6 +188,123 @@ fn an_image_without_names_is_not_portable() {
     assert!(matches!(error, Err(Error::InvalidImage(_))));
 }
 
+/// Any safe code can give a name to any function. One that takes something else must not be called for it.
+#[test]
+fn a_name_belongs_to_a_signature() {
+    fn takes_u8(x: u8) -> i64 {
+        x.into()
+    }
+    fn takes_bool(x: bool) -> i64 {
+        [10, 20][usize::from(x)]
+    }
+    fn nothing(_: usize, _: usize) {}
+    fn twice(x: u8) -> i64 {
+        2 * i64::from(x)
+    }
+    on_every_backend(|engine| {
+        let engine = Engine::builder()
+            .backend(&engine.backend_name())
+            .symbols(Symbols::new().function("f", takes_u8).function_no_throw("g", takes_u8))
+            .build()
+            .unwrap();
+        let mut module = Module::new();
+        let f = module.function("f", |x: Val<u8>| invoke(takes_u8, (x,))).unwrap();
+        let set = module
+            .function("set", |s: SliceMut<u8>, i: Val<usize>| s.set(i, 1))
+            .unwrap();
+        let compile = |symbols: Symbols| engine.compile_with(&module, Options::new().symbols(&symbols));
+        for wrong in [
+            Symbols::new().function("f", takes_bool),
+            Symbols::new().function("f: fn(u8) -> i64", takes_bool),
+            Symbols::new().function_no_throw("f", takes_u8),
+        ] {
+            let error = compile(wrong).unwrap_err();
+            assert!(
+                matches!(&error, Error::Link(text) if text.contains("f: fn(u8) -> i64")),
+                "{error}"
+            );
+        }
+        let right = Symbols::new()
+            .function("f", twice)
+            .function("nautilus-jit.out_of_bounds", nothing);
+        let executable = compile(right).unwrap();
+        assert_eq!(executable.function(&f).call(77).unwrap(), 154);
+        let mut bytes = [0; 8];
+        let error = executable.function(&set).call(&mut bytes[..4], 6).unwrap_err();
+        assert!(error.to_string().contains("index out of bounds"), "{error}");
+        assert_eq!(bytes, [0; 8]);
+    });
+}
+
+/// With optimizations the compiler merges functions that have the same code, and with it their addresses.
+#[test]
+fn functions_with_the_same_code_keep_their_names() {
+    fn next(x: i64) -> i64 {
+        x.wrapping_add(1)
+    }
+    fn successor(x: i64) -> i64 {
+        x.wrapping_add(1)
+    }
+    fn after(x: u64) -> u64 {
+        x.wrapping_add(1)
+    }
+    let symbols = Symbols::new()
+        .function("next", next)
+        .function("successor", successor)
+        .function("after", after)
+        .function_no_throw("next", next)
+        .function_no_throw("successor", successor)
+        .function_no_throw("after", after);
+    on_every_backend(|engine| {
+        let mut module = Module::new();
+        module
+            .function("f", |x: Val<i64>| invoke(next, (x,)) + invoke_no_throw(successor, (x,)))
+            .unwrap();
+        let image = engine.compile(&module).unwrap().save(Some(&symbols)).unwrap();
+        let info = image.info().unwrap();
+        assert!(info.portable, "{}", info.text);
+        // another program, in which they do different things
+        let mut options = Options::new();
+        options.symbols(
+            &Symbols::new()
+                .function("next", |x: i64| x + 10)
+                .function_no_throw("successor", |x: i64| x + 100),
+        );
+        // SAFETY: the image was made above
+        let loaded = unsafe { engine.load(&image, &options) }.unwrap();
+        assert_eq!(loaded.find::<fn(i64) -> i64>("f").unwrap().call(0).unwrap(), 110);
+    });
+}
+
+/// A second tier looks the names up in the background, when what they were given with may be gone.
+#[test]
+fn the_symbols_of_a_compile_live_as_long_as_it_needs_them() {
+    fn increment(x: i64) -> i64 {
+        x + 1
+    }
+    let symbols = || Symbols::new().function("increment", increment);
+    // default tiers: the second one is the slowest that the library has
+    let engine = Engine::builder()
+        .symbols(symbols())
+        .option("engine.tiered.promotion", "manual")
+        .build()
+        .unwrap();
+    for i in 0..100 {
+        let mut module = Module::new();
+        let f = module.function("f", |x: Val<i64>| invoke(increment, (x,))).unwrap();
+        let mut options = Options::new();
+        options.symbols(&symbols());
+        let executable = engine.compile_with(&module, &options).unwrap();
+        drop(options);
+        assert_eq!(executable.function(&f).call(i).unwrap(), i + 1);
+        executable.promote();
+        std::thread::sleep(std::time::Duration::from_micros(20 * i as u64));
+        drop(executable);
+        // takes the memory that the table would have left
+        std::hint::black_box((0..200).map(|i| vec![0x41u8; 16 + i]).collect::<Vec<_>>());
+    }
+}
+
 #[test]
 fn a_module_is_text() {
     let mut module = Module::new();
