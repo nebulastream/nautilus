@@ -7,6 +7,12 @@ bool isBranch(uint32_t id) const {
 	return static_cast<N>(insts_[id].op) == N::CondBr;
 }
 
+/// Whether `user`, the only user of `id`, is the branch that ends `block` and `id` its condition. A value that the
+/// branch passes on instead, as an argument of an edge, needs a register.
+bool isConditionOfBranch(const nir::BlockRecord& block, uint32_t user, uint32_t id) const {
+	return user == block.first + block.count - 1 && isBranch(user) && insts_[user].a == id;
+}
+
 /// Whether there is a compare-and-branch for `cmp`: not for all comparisons of narrow values.
 bool fusesIntoBranch(const nir::Inst& cmp) const {
 	return nir::sizeOf(typeOfRef(cmp.a)) >= 4 || fusedBranchOp(cmp, false) != Op::COUNT;
@@ -20,8 +26,8 @@ bool foldsIntoCondition(const nir::BlockRecord& block, uint32_t id, const nir::I
 		return false;
 	}
 	const uint32_t user = users[0];
-	if (user == block.first + block.count - 1) {
-		return isBranch(user) && fusesIntoBranch(cmp);
+	if (isConditionOfBranch(block, user, id)) {
+		return fusesIntoBranch(cmp);
 	}
 	const auto op = static_cast<N>(insts_[user].op);
 	if (op != N::And && op != N::Or) {
@@ -62,10 +68,10 @@ bool foldsAsCondition(uint32_t b, uint32_t id, const nir::Inst& inst, std::span<
 	}
 	if (range && range->rest == nir::NONE) { // one comparison
 		const nir::Inst& select = insts_[user];
-		return (user == block.first + block.count - 1 && isBranch(user)) || isSplit(user) ||
+		return isConditionOfBranch(block, user, id) || isSplit(user) ||
 		       (static_cast<N>(select.op) == N::Select && select.a == id && select.b != id && select.c != id);
 	}
-	const bool splits = user == block.first + block.count - 1 && isBranch(user)
+	const bool splits = isConditionOfBranch(block, user, id)
 	                        ? ifRole_[b] != IfRole::Branches && leavesLoop(b, inst, insts_[user])
 	                        : isSplit(user) && insts_[user].op == inst.op;
 	if (splits) {
