@@ -1,0 +1,10 @@
+sameFunction      direct    swap=false: 1245  swap=true: 205
+sameFunction      compiled  swap=false: 1245  swap=true: 205
+inlinableWrapper  direct    swap=false: 1245  swap=true: 205
+inlinableWrapper  compiled  swap=false: 1245  swap=true: 205
+noInlineWrapper   direct    swap=false: 1245  swap=true: 205
+noInlineWrapper   compiled  swap=false: 1245  swap=true: 205
+wrapperBothPaths  direct    swap=false: 1245  swap=true: 205
+wrapperBothPaths  compiled  swap=false: 1245  swap=true: 205
+identicalCopies   direct    swap=false: 1245  swap=true: 205
+identicalCopies   compiled  swap=false: 1245  swap=true: 205

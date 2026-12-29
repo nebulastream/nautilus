@@ -1,0 +1,8 @@
+invokeReturn           direct 7/-7  compiled 7/-7
+invokeAssign           direct 70/-70  compiled 70/-70
+invokeDifferentArg     direct 111/222  compiled 111/222
+operatorReturn         direct 7/-7  compiled 7/-7
+operatorAssign         direct 70/-70  compiled 70/-70
+loadDifferentPointer   direct 111/222  compiled 111/222
+storeDifferentPointer direct    swap=false writes p: p[1]=77 q[1]=2
+storeDifferentPointer compiled  swap=false writes p: p[1]=77 q[1]=2

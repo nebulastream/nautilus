@@ -1,0 +1,2 @@
+direct        withBreak=3  exitInCondition=3  breakWithoutDestructor=3  (expected 3)
+compiled (mlir)  withBreak=1  exitInCondition=3  breakWithoutDestructor=3  (expected 3)

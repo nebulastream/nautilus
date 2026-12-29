@@ -1,0 +1,3 @@
+invokeDifferentFunctions    direct 7/13  compiled 7/13
+operatorDifferentConstants  direct 11/12  compiled 11/12
+streamDifferentLiterals     direct 5/4  compiled 5/4

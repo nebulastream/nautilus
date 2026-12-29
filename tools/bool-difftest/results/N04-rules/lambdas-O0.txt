@@ -1,0 +1,8 @@
+sameLambdaSwapped             direct 7/-7  compiled 7/-7
+identicalLambdas              direct 7/-7  compiled 7/-7
+captureByReference            direct 7/-7  compiled 7/-7
+captureByValue                direct 7/-7  compiled 7/-7
+sameClosureDifferentCaptures  direct 7/-7  compiled 7/-7
+stdFunctionDifferentCaptures  direct 7/-7  compiled 7/-7
+lambdaWithInvoke              direct 7/-7  compiled 7/-7
+lambdaAssign                  direct 70/-70  compiled 70/-70

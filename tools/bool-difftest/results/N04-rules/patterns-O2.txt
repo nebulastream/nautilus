@@ -1,0 +1,2 @@
+direct            continue=4 (expect 4)  return=3 (expect 3)  macroBreak=3 (expect 3)  lambdaBreak=3 (expect 3)  noMatch: macroBreak=6 lambdaBreak=6 (expect 6)
+compiled (mlir)  continue=4 (expect 4)  return=1 (expect 3)  macroBreak=3 (expect 3)  lambdaBreak=3 (expect 3)  noMatch: macroBreak=6 lambdaBreak=6 (expect 6)

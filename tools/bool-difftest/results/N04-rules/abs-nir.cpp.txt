@@ -1,0 +1,128 @@
+#include <chrono>
+#include <cstdint>
+#include <iostream>
+#include <string>
+#include <vector>
+#include <nautilus/static.hpp>
+#include <nautilus/Engine.hpp>
+#include <nautilus/core.hpp>
+
+using namespace nautilus;
+
+/// Main's ABS shape: a return on each side of a traced condition
+val<int64_t> absTwoReturns(val<int64_t> x)
+{
+    if (x < val<int64_t>(0))
+    {
+        return x * val<int64_t>(-1);
+    }
+    return x;
+}
+
+/// Philipp's fix: both paths assign one value declared before the branch
+val<int64_t> absOneValue(val<int64_t> x)
+{
+    val<int64_t> result = x;
+    if (x < val<int64_t>(0))
+    {
+        result = x * val<int64_t>(-1);
+    }
+    return result;
+}
+
+/// Early return decided by a plain C++ bool: only one path exists per trace
+val<int64_t> absStaticReturn(val<int64_t> x, bool isUnsigned)
+{
+    if (isUnsigned)
+    {
+        return x;
+    }
+    val<int64_t> result = x;
+    if (x < val<int64_t>(0))
+    {
+        result = x * val<int64_t>(-1);
+    }
+    return result;
+}
+
+/// Shape A: chain, each result consumed right away
+template <val<int64_t> (*Abs)(val<int64_t>)>
+val<int64_t> chain(val<int64_t> x, int n)
+{
+    for (nautilus::static_val<int> i = 0; i < n; ++i)
+        x = Abs(x - val<int64_t>(5)) + val<int64_t>(1);
+    return x;
+}
+
+/// Shape B: sum of ABS over several inputs, like ABS(a) + ABS(b) + ...: earlier results stay alive during later calls
+template <val<int64_t> (*Abs)(val<int64_t>)>
+val<int64_t> sum(val<int64_t> x, int n)
+{
+    val<int64_t> total = Abs(x - val<int64_t>(1));
+    for (nautilus::static_val<int> i = 1; i < n; ++i)
+        total = total + Abs(x - val<int64_t>(static_cast<int64_t>(int(i)) + 1));
+    return total;
+}
+
+/// Shape C: like B, but the input of each call stays alive after the call (e.g. a field read once, used twice)
+template <val<int64_t> (*Abs)(val<int64_t>)>
+val<int64_t> keepInput(val<int64_t> x, int n)
+{
+    val<int64_t> total = 0;
+    for (nautilus::static_val<int> i = 0; i < n; ++i)
+    {
+        val<int64_t> input = x - val<int64_t>(static_cast<int64_t>(int(i)) + 1);
+        val<int64_t> magnitude = Abs(input);
+        total = total + magnitude + input;
+    }
+    return total;
+}
+
+val<int64_t> absStaticUnsigned(val<int64_t> x) { return absStaticReturn(x, true); }
+val<int64_t> absStaticSigned(val<int64_t> x) { return absStaticReturn(x, false); }
+
+int main(int argc, char** argv)
+{
+    /// abs <twoReturns|oneValue|staticSigned> <chain|sum|keepInput> <N>
+    const std::string variant = argv[1];
+    const std::string shape = argv[2];
+    static int n = std::stoi(argv[3]);
+    engine::Options options;
+    options.setOption("engine.Compilation", true);
+    options.setOption("engine.backend", std::string("mlir"));
+    options.setOption("dump.after_nir_tracing", true);
+    options.setOption("engine.diagnostics", std::string("text"));
+    options.setOption("dump.console", true);
+    options.setOption("dump.file", false);
+    auto engine = engine::NautilusEngine(options);
+
+    using Abs = val<int64_t> (*)(val<int64_t>);
+    const Abs abs = variant == "twoReturns" ? absTwoReturns : variant == "oneValue" ? absOneValue : absStaticSigned;
+    static Abs chosen = abs;
+    std::function<val<int64_t>(val<int64_t>)> f;
+    if (shape == "chain")
+        f = [](val<int64_t> x) { val<int64_t> r = x; for (nautilus::static_val<int> i = 0; i < n; ++i) r = chosen(r - val<int64_t>(5)) + val<int64_t>(1); return r; };
+    else if (shape == "sum")
+        f = [](val<int64_t> x) { val<int64_t> total = chosen(x - val<int64_t>(1)); for (nautilus::static_val<int> i = 1; i < n; ++i) total = total + chosen(x - val<int64_t>(static_cast<int64_t>(int(i)) + 1)); return total; };
+    else if (shape == "keepResults")
+        /// Like a projection: every ABS result stays alive until all of them are combined at the end
+        f = [](val<int64_t> x)
+        {
+            std::vector<val<int64_t>> results;
+            results.reserve(16);
+            for (nautilus::static_val<int> i = 0; i < n; ++i)
+                results.push_back(chosen(x - val<int64_t>(static_cast<int64_t>(int(i)) + 1)));
+            val<int64_t> total = 0;
+            for (auto& r : nautilus::static_iterable(results))
+                total = total + r;
+            return total;
+        };
+    else
+        f = [](val<int64_t> x) { val<int64_t> total = 0; for (nautilus::static_val<int> i = 0; i < n; ++i) { val<int64_t> input = x - val<int64_t>(static_cast<int64_t>(int(i)) + 1); val<int64_t> magnitude = chosen(input); total = total + magnitude + input; } return total; };
+
+    const auto start = std::chrono::steady_clock::now();
+    auto compiled = engine.registerFunction(f);
+    const int64_t result = compiled(3);
+    const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    std::cout << "RESULT " << result << " MS " << ms << std::endl;
+}

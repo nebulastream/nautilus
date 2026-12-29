@@ -1,0 +1,26 @@
+terminate called after throwing an instance of 'nautilus::RuntimeException'
+  what():  NAUT-T006 operands differ per path at /data-ssd/lukas/nes-tidy-plugin/toy/constructs.cpp:83: two paths reach the same operation with different operands, and the trace has room for those of one of them only; use select(c, x, y) or copy into a val (`val<T> v = c ? x : y`) instead of using `c ? x : y` or a reference to it as an operand; do not let a traced branch change plain C++ stateStack trace (most recent call last):
+#22   Object "[0xffffffffffffffff]", at 0xffffffffffffffff, in 
+#21   Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa90fa84, in 
+#20   Object "/usr/lib/x86_64-linux-gnu/libc.so.6", at 0x7b7d9d02a717, in __libc_start_main
+#19   Object "/usr/lib/x86_64-linux-gnu/libc.so.6", at 0x7b7d9d02a600, in 
+#18   Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa91070a, in 
+#17   Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa91136f, in 
+#16   Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa912a04, in 
+#15   Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa9137c3, in 
+#14   Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa943591, in 
+#13   Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa94400c, in 
+#12   Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa9401f8, in 
+#11   Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa9f832c, in 
+#10   Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aaa69ddc, in 
+#9    Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aaa6b267, in 
+#8    Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aaa6d905, in 
+#7    Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa917009, in 
+#6    Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa90fc2a, in 
+#5    Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa9121db, in 
+#4    Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aaa79d8a, in 
+#3    Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aaa6e0ca, in 
+#2    Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aaa7dda1, in 
+#1    Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa92dcc4, in 
+#0    Object "/tmp/claude-2545/-data-ssd-lukas-nebulastream--claude-worktrees-bridge-cse-01Suf3zGraXELxThXVNjggS7/42de12d3-ea12-5cfc-a2f3-3ed6fd2b580d/scratchpad/toy04-O2/constructs", at 0x5cf6aa92e090, in 
+

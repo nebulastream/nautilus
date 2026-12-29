@@ -1,0 +1,68 @@
+#include <cstdlib>
+// nautilus#487: do differing plain C++ inputs (literals, function pointers) collide?
+#include <cstdint>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <nautilus/Engine.hpp>
+#include <nautilus/core.hpp>
+#include <nautilus/std/sstream.h>
+#include <nautilus/std/string.h>
+
+using namespace nautilus;
+
+int64_t minusProxy(int64_t a, int64_t b) { return a - b; }
+int64_t plusProxy(int64_t a, int64_t b) { return a + b; }
+
+/// invoke of two different functions with the same traced arguments
+val<int64_t> invokeDifferentFunctions(val<int64_t> a, val<int64_t> b, val<bool> swap)
+{
+    if (swap)
+        return invoke(plusProxy, a, b);
+    return invoke(minusProxy, a, b);
+}
+/// an operator with different plain constants
+val<int64_t> operatorDifferentConstants(val<int64_t> a, val<int64_t> b, val<bool> swap)
+{
+    if (swap)
+        return a + 2;
+    return a + 1;
+}
+/// a stringstream written with different literals, like NautilusTestUtils::compareRecords
+val<int64_t> streamDifferentLiterals(val<int64_t> a, val<int64_t> b, val<bool> swap)
+{
+    val<std::stringstream> ss;
+    if (swap)
+    {
+        ss << " != ";
+    }
+    else
+    {
+        ss << " == !";
+    }
+    return static_cast<val<int64_t>>(ss.str().size());
+}
+
+int main()
+{
+    using Fn = val<int64_t> (*)(val<int64_t>, val<int64_t>, val<bool>);
+    const std::pair<const char*, Fn> cases[] = {{"invokeDifferentFunctions  ", invokeDifferentFunctions},
+                                                {"operatorDifferentConstants", operatorDifferentConstants},
+                                                {"streamDifferentLiterals   ", streamDifferentLiterals}};
+    for (const auto& [name, fn] : cases)
+    {
+        std::pair<int64_t, int64_t> results[2];
+        for (bool compile : {false, true})
+        {
+            engine::Options options;
+            options.setOption("engine.Compilation", compile);
+            options.setOption("engine.backend", std::string("mlir"));
+            if (std::getenv("NOCHECK")) options.setOption("tracing.checkOperands", false);
+            auto engine = engine::NautilusEngine(options);
+            auto f = engine.registerFunction(fn);
+            results[compile] = {f(int64_t{10}, int64_t{3}, false), f(int64_t{10}, int64_t{3}, true)};
+        }
+        std::cout << name << "  direct " << results[0].first << "/" << results[0].second << "  compiled " << results[1].first << "/"
+                  << results[1].second << (results[0] != results[1] ? "   <-- WRONG" : "") << std::endl;
+    }
+}

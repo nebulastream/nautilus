@@ -1,0 +1,1 @@
+toy programs of /data-ssd/lukas/nes-tidy-plugin/toy (not in a repository; copies of the changed ones here) built against Nautilus nautilus-0.4 f6e07cdd (inst-04), clang++-22 -O0 and -O2, backend mlir. ABS: abs-nir.cpp (dump.after_nir_tracing, engine.diagnostics=text), keepResults, N=3,6,8,10: twoReturns 15/127/511/2047 blocks (NAUT-T002 from N=8), oneValue 10/19/25/31

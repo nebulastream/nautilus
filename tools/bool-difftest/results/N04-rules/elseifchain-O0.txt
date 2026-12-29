@@ -1,0 +1,4 @@
+A chainReturns           direct -7/30/7  compiled -7/30/7
+B chainVoid                direct -7/30/7  compiled -7/30/7
+C chainLambda              direct -7/30/7  compiled -7/30/7
+D chainLambdaFreshInputs   direct -7/30/7  compiled -7/30/7
