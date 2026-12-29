@@ -57,6 +57,55 @@ ValType binaryType(ValueType type) {
 	}
 }
 
+/// The type of a value in a signature as the section `nautilus` spells it: with the sign that NIR keeps for a narrow
+/// integer, which the types of WebAssembly have lost. Null for one that is not a core type.
+const char* interfaceType(nir::TypeWord word) {
+	const bool isUnsigned = nir::extKindOf(word) == nir::ExtKind::Zext;
+	switch (nir::typeOf(word)) {
+	case TypeId::Bool:
+		return "bool";
+	case TypeId::I8:
+		return isUnsigned ? "u8" : "i8";
+	case TypeId::I16:
+		return isUnsigned ? "u16" : "i16";
+	case TypeId::I32:
+		return isUnsigned ? "u32" : "i32";
+	case TypeId::I64:
+		return "i64";
+	case TypeId::F32:
+		return "f32";
+	case TypeId::F64:
+		return "f64";
+	case TypeId::Ptr:
+		return "ptr";
+	default:
+		return nullptr;
+	}
+}
+
+std::string jsonString(std::string_view text) {
+	std::string out = "\"";
+	for (const char c : text) {
+		if (c == '"' || c == '\\') {
+			out += '\\';
+			out += c;
+		} else if (static_cast<unsigned char>(c) < 0x20) {
+			constexpr std::string_view digits = "0123456789abcdef";
+			out += "\\u00";
+			out += digits[static_cast<unsigned char>(c) >> 4];
+			out += digits[c & 0xF];
+		} else {
+			out += c;
+		}
+	}
+	return out + '"';
+}
+
+std::string jsonType(nir::TypeWord word) {
+	const char* name = interfaceType(word);
+	return name == nullptr ? "null" : jsonString(name);
+}
+
 bool isNarrow(TypeId type) {
 	return type == TypeId::I8 || type == TypeId::I16;
 }
@@ -178,6 +227,7 @@ private:
 	/// The imports by kind; the binary lists the linkage, then the globals, then the functions.
 	std::vector<Import> functionImports_, globalImports_;
 	std::vector<uint32_t> functionImportTypes_;
+	std::vector<std::string> functionImportInterfaces_; ///< the signatures, for the section `nautilus`
 	std::map<std::pair<std::string, std::string>, uint32_t> functionImportIndex_;
 	/// Per callee: the function index of an external, intrinsic or imported callee, NONE while it is not used.
 	std::vector<uint32_t> calleeImport_;
@@ -251,8 +301,17 @@ private:
 		return static_cast<uint32_t>(types_.size() - 1);
 	}
 
+	/// `"params":["ptr","i64"],"result":"i64"`; the result of a function without one is null.
+	std::string interfaceOf(const nir::SignatureRecord& signature) const {
+		std::string out = "\"params\":[";
+		for (uint32_t p = 0; p < signature.paramCount; ++p) {
+			out += (p == 0 ? "" : ",") + jsonType(m_.paramType(signature, p));
+		}
+		return out + "],\"result\":" + jsonType(signature.result);
+	}
+
 	uint32_t importFunction(const std::string& module, const std::string& name, Import::Role role,
-	                        const FunctionType& type) {
+	                        const FunctionType& type, std::string description) {
 		const uint32_t index = typeIndex(type);
 		// one name may be called with several signatures; each is an import of its own
 		const auto key = std::make_pair(module + '\0' + name, std::to_string(index));
@@ -267,6 +326,7 @@ private:
 		import.type = type;
 		functionImports_.push_back(std::move(import));
 		functionImportTypes_.push_back(index);
+		functionImportInterfaces_.push_back(std::move(description));
 		const auto function = static_cast<uint32_t>(functionImports_.size() - 1);
 		functionImportIndex_.emplace(key, function);
 		return function;
@@ -309,22 +369,24 @@ private:
 			return calleeImport_[index];
 		}
 		const auto type = functionType(m_.signatures.at(callee.signature));
+		const auto description = interfaceOf(m_.signatures.at(callee.signature));
 		uint32_t function = NONE;
 		switch (static_cast<CalleeKind>(callee.kind)) {
 		case CalleeKind::External:
 			function = importFunction(options_.importModule, pointerName(callee.target, "native function"),
-			                          Import::Role::NativeFunction, type);
+			                          Import::Role::NativeFunction, type, description);
 			break;
 		case CalleeKind::Intrinsic: {
 			const auto& extension = m_.extensions.at(callee.target);
 			function = importFunction(options_.importModule, std::string(m_.name(extension.nameId)),
-			                          Import::Role::Intrinsic, type);
+			                          Import::Role::Intrinsic, type, description);
 			break;
 		}
 		case CalleeKind::Imported: {
 			const auto& import = m_.imports.at(callee.target);
-			function = importFunction(std::string(m_.name(import.moduleNameId)),
-			                          std::string(m_.name(import.functionNameId)), Import::Role::ModuleFunction, type);
+			function =
+			    importFunction(std::string(m_.name(import.moduleNameId)), std::string(m_.name(import.functionNameId)),
+			                   Import::Role::ModuleFunction, type, description);
 			break;
 		}
 		default:
@@ -431,11 +493,12 @@ private:
 		}
 		if (needsThrow) {
 			throwArith_ = importFunction(options_.importModule, "nautilus_rt_throw_arith", Import::Role::Runtime,
-			                             FunctionType {});
+			                             FunctionType {}, R"("params":[],"result":null)");
 		}
 		if (needsFmod) {
 			fmod_ = importFunction(options_.importModule, "fmod", Import::Role::Runtime,
-			                       FunctionType {{ValueType::F64, ValueType::F64}, ValueType::F64});
+			                       FunctionType {{ValueType::F64, ValueType::F64}, ValueType::F64},
+			                       R"("params":["f64","f64"],"result":"f64")");
 		}
 		if (options_.importMemory) {
 			if (usesStack_) {
@@ -1906,6 +1969,60 @@ private:
 		out.u8(op::END);
 	}
 
+	/// What a host has to know of the module and cannot read from the binary, as JSON: the types of NIR, the objects
+	/// that imported globals point to, and the size of the data and of the table. plugins/wasm/js reads it.
+	std::string interfaceJson(bool hasData) const {
+		std::string out = "{\"version\":1,\"memory64\":";
+		out += options_.memory64 ? "true" : "false";
+		out += ",\"importMemory\":";
+		out += options_.importMemory ? "true" : "false";
+		out += ",\"data\":{\"size\":" + std::to_string(hasData ? m_.dataBytes.size() : 0) +
+		       ",\"align\":" + std::to_string(hasData ? dataAlign_ : 1) +
+		       "},\"table\":" + std::to_string(elements_.size()) + ",\"exports\":[";
+		bool first = true;
+		for (const auto& function : m_.functions) {
+			if (function.visibility == static_cast<uint8_t>(nir::Visibility::Exported)) {
+				out += first ? "{" : ",{";
+				first = false;
+				out += "\"name\":" + jsonString(m_.name(function.nameId)) + "," +
+				       interfaceOf(m_.signatures[function.signature]) + "}";
+			}
+		}
+		out += "],\"functions\":[";
+		for (size_t i = 0; i < functionImports_.size(); ++i) {
+			const auto& import = functionImports_[i];
+			const char* role = import.role == Import::Role::Intrinsic        ? "intrinsic"
+			                   : import.role == Import::Role::ModuleFunction ? "module"
+			                   : import.role == Import::Role::Runtime        ? "runtime"
+			                                                                 : "native";
+			out += i == 0 ? "{" : ",{";
+			out += "\"module\":" + jsonString(import.module) + ",\"name\":" + jsonString(import.name) + ",\"role\":\"" +
+			       role + "\"," + functionImportInterfaces_[i] + "}";
+		}
+		out += "],\"objects\":[";
+		first = true;
+		auto object = [&](std::string_view name, const std::string& description) {
+			out += first ? "{" : ",{";
+			first = false;
+			out +=
+			    "\"module\":" + jsonString(options_.importModule) + ",\"name\":" + jsonString(name) + description + "}";
+		};
+		for (uint32_t b = 0; b < m_.bindings.size(); ++b) {
+			if (bindingGlobal_[b] != NONE) {
+				const auto& binding = m_.bindings[b];
+				object(m_.name(binding.nameId), ",\"role\":\"binding\",\"type\":" + jsonType(binding.type) +
+				                                    ",\"size\":" + std::to_string(binding.size) +
+				                                    ",\"align\":" + std::to_string(binding.align));
+			}
+		}
+		for (uint32_t p = 0; p < m_.pointers.size(); ++p) {
+			if (pointerGlobal_[p] != NONE) {
+				object(m_.name(m_.pointers[p].nameId), ",\"role\":\"address\"");
+			}
+		}
+		return out + "]}";
+	}
+
 	Module assemble(const Bytes& code) {
 		Module result;
 		const bool ownMemory = !options_.importMemory;
@@ -2124,6 +2241,14 @@ private:
 			names.u8(1);
 			names.sized(functionNames);
 			out.section(Section::Custom, names);
+		}
+
+		if (options_.interfaceSection) {
+			Bytes section;
+			section.name("nautilus");
+			const auto json = interfaceJson(hasData);
+			section.append(reinterpret_cast<const uint8_t*>(json.data()), json.size());
+			out.section(Section::Custom, section);
 		}
 
 		result.bytes = std::move(out.data());

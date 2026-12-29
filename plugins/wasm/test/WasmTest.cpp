@@ -8,6 +8,7 @@
 #include "nautilus/Symbols.hpp"
 #include "nautilus/exceptions/ArithmeticException.hpp"
 #include "nautilus/nir/Parser.hpp"
+#include "nautilus/select.hpp"
 #include "nautilus/val.hpp"
 #include "nautilus/wasm/wasm.hpp"
 #include <algorithm>
@@ -52,6 +53,10 @@ val<double> scale(val<double> x, val<int32_t> n) {
 
 val<int32_t> quotient(val<int32_t> a, val<int32_t> b) {
 	return a / b;
+}
+
+val<uint16_t> narrow(val<uint32_t> a, val<int8_t> b, val<bool> c) {
+	return static_cast<val<uint16_t>>(select(c, a, static_cast<val<uint32_t>>(b)));
 }
 
 val<int64_t> callsNative(val<int64_t> x) {
@@ -191,6 +196,20 @@ TEST_CASE("Wasm: the description of a module", "[wasm]") {
 	SECTION("another import module") {
 		const auto other = compileModule(compiled, Options {.importModule = "host"});
 		CHECK(findImport(other, "wasmTestTriple")->module == "host");
+	}
+	SECTION("the section for the JavaScript library") {
+		auto named = engine.createModule();
+		named.registerFunction("with \"quotes\"", narrow);
+		const auto source = named.compile();
+		auto contains = [](const Module& binary, std::string_view text) {
+			return std::string_view(reinterpret_cast<const char*>(binary.bytes.data()), binary.bytes.size())
+			           .find(text) != std::string_view::npos;
+		};
+		// the sign and the width that the types of the binary do not have
+		const auto* description =
+		    R"("exports":[{"name":"with \"quotes\"","params":["u32","i8","bool"],"result":"u16"}])";
+		CHECK(contains(compileModule(source), description));
+		CHECK_FALSE(contains(compileModule(source, Options {.interfaceSection = false}), "\"exports\""));
 	}
 	SECTION("an image gives the same functions") {
 		// not the same bytes: the image orders the functions its own way

@@ -62,6 +62,10 @@ struct Options {
 	std::string importModule = "env";
 	/// Write the names of the functions into the binary (the `name` section), for the stack traces of an engine.
 	bool names = true;
+	/// Describe the module in the section `nautilus`: the types of the signatures as NIR has them (the binary does not
+	/// say which `i32` is a `bool`, unsigned or a pointer) and the objects that imported globals point to. The
+	/// JavaScript library needs it.
+	bool interfaceSection = true;
 	/**
 	 * @brief Intrinsics that WebAssembly has an instruction for are that instruction and not an import.
 	 *

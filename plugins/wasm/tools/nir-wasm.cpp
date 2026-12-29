@@ -8,6 +8,7 @@
 //   --stack-size=N     the stack of a self-contained module, in bytes
 //   --import-module=M  the module name of the imports (default: env)
 //   --no-names         leave out the name section
+//   --no-interface     leave out the section that the JavaScript library reads
 //   --no-inline        import every intrinsic (Options::inlineIntrinsics off)
 //   --describe         print the imports and exports instead of the binary
 //
@@ -46,13 +47,15 @@ int main(int argc, char** argv) {
 			options.importModule = arg.substr(16);
 		} else if (arg == "--no-names") {
 			options.names = false;
+		} else if (arg == "--no-interface") {
+			options.interfaceSection = false;
 		} else if (arg == "--no-inline") {
 			options.inlineIntrinsics = false;
 		} else if (arg == "--describe") {
 			describe = true;
 		} else if (arg == "-h" || arg == "--help") {
 			std::cout << "usage: nautilus-nir-wasm [-o FILE] [--memory64] [--import-memory] [--stack-size=N] "
-			             "[--import-module=M] [--no-names] [--no-inline] [--describe] [file | -]\n";
+			             "[--import-module=M] [--no-names] [--no-interface] [--no-inline] [--describe] [file | -]\n";
 			return 0;
 		} else if (arg.size() > 1 && arg[0] == '-') {
 			std::cerr << "unknown option " << arg << "\n";
