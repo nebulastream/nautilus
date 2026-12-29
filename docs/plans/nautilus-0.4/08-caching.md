@@ -189,6 +189,18 @@ produce and consume the artifacts of [07-serialization.md](07-serialization.md).
     image, and the image beside it for the comparison. The modules that
     are linked from it share the artifact, as what a save writes again
     ([07 §2](07-serialization.md)); the machine code is linked for each.
+  - **L0 keeps such a module from its second request on.** An L0 entry
+    keeps the code of its module alive to spare a compile. A module whose
+    code was linked from the artifact of its shape, or was just kept as
+    that artifact, is made again in 0.2 ms, and one with addresses of its
+    own is never asked for again: 1024 entries of them held 120 MB (117 kB
+    each, x86-64). The first compile of such a module therefore only
+    records its key, with a weak reference: an equal module shares the code
+    while something runs it. The second request makes it an entry, whether
+    it found the reference or linked the code again. The records have
+    bounds of their own, of the size of those of L0, and their eviction is
+    not counted. A module that was compiled while there was no code for its
+    shape, at tier 0 before the first promotion say, is an entry at once.
   - **Of this build.** An artifact is kept once the checks of the
     descriptor ([07 §2.2](07-serialization.md)) have passed: what this
     engine generated, or what it read from the directory and may run.
