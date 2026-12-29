@@ -184,6 +184,8 @@ Operations on constants are still recorded (`CONST`, `ADD`, ...); folding those 
 
 Inside a [`region`](region.md) only values created in the region are considered, as the region is traced on its own, before the code that follows it.
 
+A function has to return and a region has to reach its end on some traced path. If the only way out is a direction a constant rules out -- `while (always) { ... }` with nothing that leaves the loop -- the decisions of that scope are given up and it is traced as it is without the option.
+
 ## Debugging the Trace
 
 Nautilus provides extensive dump options for inspecting intermediate results at each stage of the compilation pipeline. These are set through `engine::Options` before creating the engine.

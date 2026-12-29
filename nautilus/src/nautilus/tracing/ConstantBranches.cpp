@@ -333,4 +333,17 @@ void ConstantBranches::takeBack(Value& value) {
 	}
 }
 
+bool ConstantBranches::takeBackFrom(uint32_t firstDecision) {
+	bool any = false;
+	for (auto index = firstDecision; index < decisionCount; ++index) {
+		auto& decision = decisions[index];
+		if (!decision.takenBack && decision.explorer != nullptr) {
+			decision.explorer->takeBack(decision.heldBack);
+			decision.takenBack = true;
+			any = true;
+		}
+	}
+	return any;
+}
+
 } // namespace nautilus::tracing

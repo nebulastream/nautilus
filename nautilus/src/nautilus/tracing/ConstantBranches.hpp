@@ -100,6 +100,9 @@ public:
 		}
 	}
 
+	/// Takes back every decision from @p firstDecision on that still can be, and returns whether there was one.
+	bool takeBackFrom(uint32_t firstDecision);
+
 	[[nodiscard]] uint32_t getDecisionCount() const {
 		return decisionCount;
 	}

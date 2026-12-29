@@ -797,6 +797,12 @@ void TraceContext::traceRegion(std::function<void()>& regionFunction, const Regi
 	setActiveTracer(&child);
 	try {
 		child.runScope(regionFunction);
+		// A body that only reaches its end in a direction that a constant ruled out never completes when it
+		// runs. Tracing it has to complete all the same, as it does without constant branch folding: the
+		// decisions of the body are given up and the directions they kept back are explored.
+		while (trace.getBlock(exit).predecessors.empty() && trace.constantBranches.takeBackFrom(firstDecision)) {
+			child.runScope(regionFunction);
+		}
 	} catch (...) {
 		setActiveTracer(this);
 		trace.setCurrentRegion(enclosingRegion);
@@ -857,6 +863,11 @@ std::unique_ptr<ExecutionTrace> TraceContext::trace(std::function<void()>& trace
 	tc->entryBlock_ = 0;
 	tc->parent_ = nullptr;
 	tc->runScope(traceFunction);
+	// A function that only returns in a direction that a constant ruled out is traced without a return. Its
+	// trace has to have the one it has without constant branch folding, so the decisions are given up.
+	while (executionTrace->returnRefs.empty() && executionTrace->constantBranches.takeBackFrom(0)) {
+		tc->runScope(traceFunction);
+	}
 	executionTrace->materializeCopySites();
 
 	// Clean up: reset state pointer. activeTracer is cleared by ActiveTracerGuard.
@@ -940,6 +951,10 @@ std::unique_ptr<TraceModule> TraceContext::startTrace(std::list<compiler::Compil
 		entryBlock_ = 0;
 		parent_ = nullptr;
 		runScope(wrapperFunc);
+		// See Trace(): a function that only returns in a direction that a constant ruled out.
+		while (executionTrace.returnRefs.empty() && executionTrace.constantBranches.takeBackFrom(0)) {
+			runScope(wrapperFunc);
+		}
 		executionTrace.materializeCopySites();
 
 		state.reset();
